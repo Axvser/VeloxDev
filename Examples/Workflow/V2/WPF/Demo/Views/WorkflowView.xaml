@@ -32,9 +32,7 @@
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
                     <local:NodeView Width="{Binding Size.Width}"
-                                    Height="{Binding Size.Height}"
-                                    IsEnabled="{Binding IsEnabled}"
-                                    IsWorking="{Binding Path=IsExecuting}"/>
+                                    Height="{Binding Size.Height}"/>
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>
@@ -50,22 +48,18 @@
             <!-- 省略 -->
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                    <local:BezierCurveView StartLeft="{Binding Sender.Anchor.Left}"
-                                           StartTop="{Binding Sender.Anchor.Top}"
-                                           EndLeft="{Binding Receiver.Anchor.Left}"
-                                           EndTop="{Binding Receiver.Anchor.Top}"
-                                           CanRender="{Binding IsVisible}" />
+                    <local:BezierCurveView StartAnchor="{Binding Sender.Anchor}"
+                                           EndAnchor="{Binding Sender.Anchor}"
+                                           CanRender="{Binding IsEnabled}" />
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>
 
         <!-- IWorkflowLink VirtualLink | 预览曲线的视图模型 -->
         <local:BezierCurveView DataContext="{Binding VirtualLink}"
-                               StartLeft="{Binding Sender.Anchor.Left}"
-                               StartTop="{Binding Sender.Anchor.Top}"
-                               EndLeft="{Binding Receiver.Anchor.Left}"
-                               EndTop="{Binding Receiver.Anchor.Top}"
-                               CanRender="{Binding IsVisible}" />
+                               StartAnchor="{Binding Sender.Anchor}"
+                               EndAnchor="{Binding Sender.Anchor}"
+                               CanRender="{Binding IsEnabled}" />
 
     </Canvas>
 </UserControl>
