@@ -116,8 +116,10 @@ try {
 
         # Normalise both sides to the same namespace so the only remaining differences are edits the mirror is
         # allowed to carry: the symbol values it spells out instead of parsing, and the demo-only HUD.
-        $a = (Get-Content $generated -Raw).Replace($probeNamespace, '<ns>').Replace("`r", '') -split "`n"
-        $b = (Get-Content $mirror -Raw).Replace($mirrorNamespace, '<ns>').Replace("`r", '') -split "`n"
+        # -Encoding UTF8 is load-bearing: Windows PowerShell 5.1 otherwise decodes BOM-less UTF-8 as the system
+        # ANSI code page, and a mis-decoded multi-byte sequence can swallow the following newline.
+        $a = (Get-Content $generated -Raw -Encoding UTF8).Replace($probeNamespace, '<ns>').Replace("`r", '') -split "`n"
+        $b = (Get-Content $mirror -Raw -Encoding UTF8).Replace($mirrorNamespace, '<ns>').Replace("`r", '') -split "`n"
 
         # A positional comparison, not a set comparison: one inserted line must read as one insertion, not as
         # every following line drifting.
