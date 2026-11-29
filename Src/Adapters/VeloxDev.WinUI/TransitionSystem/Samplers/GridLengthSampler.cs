@@ -21,7 +21,7 @@ namespace VeloxDev.Adapters.NativeSamplers
             if (g1.GridUnitType != g2.GridUnitType)
             {
                 // 单位类型不同就直接切到目标值。
-                property.SetValue(target, t >= 1 ? g2 : g1);
+                property.WriteTyped(ref working, target, t >= 1 ? g2 : g1);
                 return;
             }
 
@@ -30,7 +30,7 @@ namespace VeloxDev.Adapters.NativeSamplers
             // 与 Avalonia 的同一个采样器一致（那里也是 Math.Max(0, ...)）。
             var delta = g2.Value - g1.Value;
             var value = g1.Value + delta * t;
-            property.SetValue(target, new GridLength(Math.Max(0d, value), g1.GridUnitType));
+            property.WriteTyped(ref working, target, new GridLength(Math.Max(0d, value), g1.GridUnitType));
         }
     }
 }

@@ -18,7 +18,7 @@ namespace VeloxDev.Adapters.NativeSamplers
             var t1 = start is Thickness s ? s : new(0);
             var t2 = end is Thickness e ? e : t1;
 
-            property.SetValue(target, new Thickness(
+            property.WriteTyped(ref working, target, new Thickness(
                 Lerp(t1.Left, t2.Left, t),
                 Lerp(t1.Top, t2.Top, t),
                 Lerp(t1.Right, t2.Right, t),

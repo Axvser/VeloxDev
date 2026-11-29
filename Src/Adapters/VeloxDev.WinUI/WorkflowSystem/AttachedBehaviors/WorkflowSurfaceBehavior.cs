@@ -846,8 +846,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             e.Handled = true;
 
             var handle = RoutePointer(reportState, viewModel, e, host, e.OriginalSource as DependencyObject,
-                (position, target, h) => new Wf.PointerWheelEventArgs(
-                    position, Modifiers(e.KeyModifiers), host, target, deltaX, deltaY, h));
+                PointerRouteKind.Wheel, deltaX: deltaX, deltaY: deltaY);
 
             if (!handle.PreventDefault)
             {
@@ -861,8 +860,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         if (host.GetValue(StateProperty) is SurfaceState zoomState)
         {
             var zoomHandle = RoutePointer(zoomState, viewModel, e, host, e.OriginalSource as DependencyObject,
-                (position, target, handle) => new Wf.PointerWheelEventArgs(
-                    position, Modifiers(e.KeyModifiers), host, target, 0d, delta, handle));
+                PointerRouteKind.Wheel, deltaX: 0d, deltaY: delta);
 
             if (zoomHandle.PreventDefault)
             {
@@ -1066,8 +1064,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         // 表面是自己的身体，这一笔只能自己路由：句柄在手才能让订阅者否决这一次平移。若留给更外层
         // （连线那一处）去路由，本处理器先跑，读到的只会是上一次按下的句柄。
         var handle = RoutePointer(state, viewModel, e, host, e.OriginalSource as DependencyObject,
-            (position, target, h) => new Wf.PointerPressedEventArgs(
-                position, Modifiers(e.KeyModifiers), host, target, button, 1, h));
+            PointerRouteKind.Pressed, button: button);
         state.PressRouted = true;
 
         if (handle.PreventDefault || !ShouldStartPan(e, state))
@@ -1115,8 +1112,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
         // 把同一份 canvas-local 坐标交给输入面：被指到的对象由适配器从来源视觉的 DataContext 判出来。
         // 位置已经算过一次（上面给 SetPointerCommand），这里传进去复用，不再重复换算。
-        RoutePointer(state, viewModel, e, host, e.OriginalSource as DependencyObject, anchor,
-            (position, target, handle) => new Wf.PointerMovedEventArgs(position, Modifiers(e.KeyModifiers), host, target, handle));
+        RoutePointer(state, viewModel, e, host, e.OriginalSource as DependencyObject,
+            PointerRouteKind.Moved, canvasX: anchor.Horizontal, canvasY: anchor.Vertical);
     }
 
     // 指针进入宿主边界。
@@ -1133,13 +1130,14 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         RoutePointer(state, viewModel, e, host, e.OriginalSource as DependencyObject,
-            (position, target, handle) => new Wf.PointerEnteredEventArgs(position, Modifiers(e.KeyModifiers), host, target, handle));
+            PointerRouteKind.Entered);
     }
 
     // 指针 → canvas-local（槽锚点所在的坐标系）。画布自带 RenderTransform（WinUI demo 里的刻度带）
     // 与 ActualOffset 平移，所以鼠标进入连线所在的坐标系要逐段减回去；曲线也是以这个坐标系发布的，
     // 少减一段不会报错，只会在平移/缩放后命中另一条线。
-    private static Anchor ToCanvasLocalAnchor(SurfaceState state, PointerRoutedEventArgs e, CanvasLayout layout)
+    private static (double X, double Y) ToCanvasLocalCoordinates(
+        SurfaceState state, PointerRoutedEventArgs e, CanvasLayout layout)
     {
         var point = e.GetCurrentPoint(state.ScrollViewer!).Position;
         var canvasTranslateX = 0d;
@@ -1150,11 +1148,16 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             canvasTranslateY = transform.Y;
         }
 
-        return WorkflowSurfaceMath.ToCanvasLocalAnchor(
-            EffectiveScrollX(state) + point.X - canvasTranslateX,
-            EffectiveScrollY(state) + point.Y - canvasTranslateY,
-            0,
-            layout);
+        return (
+            EffectiveScrollX(state) + point.X - canvasTranslateX - layout.ActualOffset.Horizontal,
+            EffectiveScrollY(state) + point.Y - canvasTranslateY - layout.ActualOffset.Vertical);
+    }
+
+    // 只给还需要 Anchor 的调用方（SetPointerCommand / SlotHitTest）：坐标本身走上面的元组，不额外分配。
+    private static Anchor ToCanvasLocalAnchor(SurfaceState state, PointerRoutedEventArgs e, CanvasLayout layout)
+    {
+        var (x, y) = ToCanvasLocalCoordinates(state, e, layout);
+        return new Anchor(x, y, 0);
     }
 
     // 指针真的离开宿主边界（而不是在子元素之间移动 —— 那条 PointerExited 也会冒泡到这里）。
@@ -1174,7 +1177,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
-        input.Route(new Wf.PointerExitedEventArgs(new Anchor(), Modifiers(e.KeyModifiers), host, null, new WorkflowEventHandle()));
+        // 位置取 (0,0,0)：离开表面时它没有意义；池化实例避免每搬一次鼠标出一趟边界就多两个对象。
+        input.Route(PointerEventPool.RentExited(0d, 0d, 0, Modifiers(e.KeyModifiers), host, null));
     }
 
     // 按下：转发给输入面裁决（是否落在某条连线上、哪个键）。不置 Handled —— 画布手势照旧。
@@ -1226,8 +1230,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         RoutePointer(state, viewModel, e, host, e.OriginalSource as DependencyObject,
-            (position, target, handle) => new Wf.PointerPressedEventArgs(
-                position, Modifiers(e.KeyModifiers), host, target, button, 1, handle));
+            PointerRouteKind.Pressed, button: button);
     }
 
     // 落在可编辑控件或按钮里的按下，焦点归那个控件 —— 表面不该把它抢走。
@@ -1277,27 +1280,60 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             ToKey(e.Key), (int)e.Key, KeyModifiersNow(), false, host, input.PointerTarget, new WorkflowEventHandle()));
     }
 
+    // 一个物理指针动作对应哪种路由参数。这里取代原先每个调用点各传一个捕获闭包的做法（每次路由省 88 B）。
+    private enum PointerRouteKind
+    {
+        Moved,
+        Entered,
+        Exited,
+        Pressed,
+        Released,
+        Wheel,
+    }
+
     // 指针进来时统一在这里翻译：位置的 Z 取来源视图所在图层，被指到的对象由 ResolveTarget 回答。
     // 返回这一笔输入的句柄 —— 订阅者说「这一次不要框架那一手」的地方，而框架那一手就在调用方手上；
     // 丢掉句柄，订阅者的否决就没有任何人会读（Ctrl+滚轮缩放现在读它）。
+    // 参数对象从 PointerEventPool 租：Route 返回时自动归还，句柄在归还后仍可立刻读取（见池的约定）。
     private static WorkflowEventHandle RoutePointer(
         SurfaceState state, ITreeComponent tree, PointerRoutedEventArgs e, UserControl host,
-        DependencyObject? hit,
-        Func<Anchor, IWorkflowComponent?, WorkflowEventHandle, Wf.PointerEventArgs> args)
-        => RoutePointer(state, tree, e, host, hit, anchor: null, args);
-
-    // 调用方已经算过 canvas-local 位置时传入，避免同一次移动里 ToCanvasLocalAnchor 跑两遍（它按事件分配一个 Anchor）。
-    private static WorkflowEventHandle RoutePointer(
-        SurfaceState state, ITreeComponent tree, PointerRoutedEventArgs e, UserControl host,
-        DependencyObject? hit, Anchor? anchor,
-        Func<Anchor, IWorkflowComponent?, WorkflowEventHandle, Wf.PointerEventArgs> args)
+        DependencyObject? hit, PointerRouteKind kind,
+        double? canvasX = null, double? canvasY = null,
+        Wf.MouseButton button = Wf.MouseButton.None, int clickCount = 1,
+        double deltaX = 0d, double deltaY = 0d)
     {
-        anchor ??= ToCanvasLocalAnchor(state, e, tree.Layout);
-        var input = WorkflowInput.For(tree);
-        var target = ResolveTarget(hit, tree, anchor.Horizontal, anchor.Vertical, input.HitRadius);
+        var x = 0d;
+        var y = 0d;
+        if (canvasX is { } knownX && canvasY is { } knownY)
+        {
+            x = knownX;
+            y = knownY;
+        }
+        else
+        {
+            (x, y) = ToCanvasLocalCoordinates(state, e, tree.Layout);
+        }
 
-        var handle = new WorkflowEventHandle();
-        input.Route(args(anchor, target, handle));
+        var input = WorkflowInput.For(tree);
+        var target = ResolveTarget(hit, tree, x, y, input.HitRadius);
+        var modifiers = Modifiers(e.KeyModifiers);
+
+        var args = kind switch
+        {
+            PointerRouteKind.Moved => (Wf.PointerEventArgs)PointerEventPool.RentMoved(
+                x, y, 0, modifiers, host, target),
+            PointerRouteKind.Entered => PointerEventPool.RentEntered(x, y, 0, modifiers, host, target),
+            PointerRouteKind.Exited => PointerEventPool.RentExited(x, y, 0, modifiers, host, target),
+            PointerRouteKind.Pressed => PointerEventPool.RentPressed(
+                x, y, 0, modifiers, host, target, button, clickCount),
+            PointerRouteKind.Released => PointerEventPool.RentReleased(
+                x, y, 0, modifiers, host, target, button, clickCount),
+            PointerRouteKind.Wheel => PointerEventPool.RentWheel(
+                x, y, 0, modifiers, host, target, deltaX, deltaY),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+
+        input.Route(args);
 
         // 悬停到连线上就把焦点收到表面：Delete 要的按键事件经过它，而「悬停（不点）就能删」是契约。
         // 焦点放在滚动容器上，不放在宿主（理由见 Attach 上方的注释）。
@@ -1306,7 +1342,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             state.ScrollViewer?.Focus(FocusState.Pointer);
         }
 
-        return handle;
+        // Route 已把实例还给池；句柄在下一次同种租借前仍然有效，调用方紧接着读它的否决位。
+        return args.Handle;
     }
 
     // 组件（节点卡片 / 插槽）把落在自己身上的按下交回来路由：这家没有隧道相，组件在表面的冒泡处理器
@@ -1323,14 +1360,14 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return null;
         }
 
-        var anchor = ToCanvasLocalAnchor(state, e, tree.Layout);
-        var handle = new WorkflowEventHandle();
-        WorkflowInput.For(tree).Route(new Wf.PointerPressedEventArgs(
-            anchor, Modifiers(e.KeyModifiers), host, component, CurrentButton(e, host), 1, handle));
+        var (x, y) = ToCanvasLocalCoordinates(state, e, tree.Layout);
+        var args = PointerEventPool.RentPressed(
+            x, y, 0, Modifiers(e.KeyModifiers), host, component, CurrentButton(e, host), 1);
+        WorkflowInput.For(tree).Route(args);
 
         // 标记这一笔已路由：表面那两处（平移、连线）到此为止，不重复路由同一个物理按下。
         state.PressRouted = true;
-        return handle;
+        return args.Handle;
     }
 
     // 沿父链找启用着本行为的表面宿主 —— 组件把自己那一笔交回表面时用它定位。
@@ -1472,8 +1509,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             : properties.IsMiddleButtonPressed ? Wf.MouseButton.Middle
             : Wf.MouseButton.Left;
         RoutePointer(state, viewModel, e, host, e.OriginalSource as DependencyObject,
-            (position, target, handle) => new Wf.PointerReleasedEventArgs(
-                position, Modifiers(e.KeyModifiers), host, target, button, 1, handle));
+            PointerRouteKind.Released, button: button);
     }
 
     private static void OnScrollViewerSizeChanged(object sender, SizeChangedEventArgs e)

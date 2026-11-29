@@ -190,8 +190,11 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
     private Rectangle? _bgRect;
     private Rectangle? _borderRect;
 
-    // 上一次绘制时的节点映射引用：视口块滚动时 Core 复用同一份列表，引用不变就跳过整轮节点形状写入。
-    private System.Collections.Generic.IReadOnlyList<WorkflowBounds>? _lastMappedNodes;
+    // 上一次绘制时的节点几何指纹：Core-A 的 InvalidateNode / InvalidateViewport 会原地改写同一份
+    // MappedNodes 列表，列表引用不再随节点移动而变，所以按内容算一个无分配的指纹（索引循环 + 节点矩形
+    // + 画刷/圆角/放置偏移），不是每次滚动都重建 O(节点数) 个形状。
+    private ulong _lastMappedFingerprint;
+    private bool _hasMappedFingerprint;
 
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer? _refreshTimer;
 
@@ -463,7 +466,7 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
         Children.Clear();
         _nodeRects.Clear();
         _viewportRect = _bgRect = _borderRect = null;
-        _lastMappedNodes = null;
+        _hasMappedFingerprint = false;
         Clip = null;
     }
 
@@ -537,8 +540,11 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
             return;
         }
 
-        // 节点：视口块滚动时 Core 复用同一份 MappedNodes，引用没变就跳过整轮写入（否则每次滚动都写 O(节点数) 个形状）。
-        if (!ReferenceEquals(_lastMappedNodes, context.MappedNodes))
+        // 节点：先比内容指纹。视口滚动不改变节点矩形，指纹不变就跳过整轮 O(节点数) 的形状写入；
+        // InvalidateNode 原地改写了一个矩形，指纹随之变化，这一趟必须重画。
+        var fingerprint = ComputeNodeFingerprint(
+            context.MappedNodes, NodeBrush, context.NodeCornerRadius, offsetX, offsetY);
+        if (!_hasMappedFingerprint || fingerprint != _lastMappedFingerprint)
         {
             while (_nodeRects.Count < context.MappedNodes.Count)
             {
@@ -566,7 +572,8 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
                 }
             }
 
-            _lastMappedNodes = context.MappedNodes;
+            _lastMappedFingerprint = fingerprint;
+            _hasMappedFingerprint = true;
         }
 
         // 视口指示块
@@ -593,4 +600,34 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
             _viewportRect?.Visibility = Visibility.Collapsed;
         }
     }
+
+    // 节点形状的内容指纹：FNV-1a 混入节点数、每个映射矩形的四个双精度位型、画刷身份与绘制参数。
+    // 索引循环，不分配列表/闭包；视口滚动时每个数都没变，这一趟只付 O(节点数) 次除法级别的读数。
+    private static ulong ComputeNodeFingerprint(
+        System.Collections.Generic.IReadOnlyList<WorkflowBounds> nodes,
+        Brush? brush, double cornerRadius, double offsetX, double offsetY)
+    {
+        var hash = 14695981039346656037UL;
+        hash = MixFingerprint(hash, nodes.Count);
+        for (var index = 0; index < nodes.Count; index++)
+        {
+            var node = nodes[index];
+            hash = MixFingerprint(hash, node.Left);
+            hash = MixFingerprint(hash, node.Top);
+            hash = MixFingerprint(hash, node.Width);
+            hash = MixFingerprint(hash, node.Height);
+        }
+
+        hash = MixFingerprint(hash, brush is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(brush));
+        hash = MixFingerprint(hash, cornerRadius);
+        hash = MixFingerprint(hash, offsetX);
+        hash = MixFingerprint(hash, offsetY);
+        return hash;
+    }
+
+    private static ulong MixFingerprint(ulong hash, double value)
+        => (hash ^ unchecked((ulong)System.BitConverter.DoubleToInt64Bits(value))) * 1099511628211UL;
+
+    private static ulong MixFingerprint(ulong hash, int value)
+        => (hash ^ unchecked((ulong)(uint)value)) * 1099511628211UL;
 }
