@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Easel;
@@ -21,6 +22,11 @@ namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 /// </remarks>
 public sealed class WorkflowInfoOverlay : VisualElement
 {
+    private const int LineCount = 6;
+    // 单行最长约 80 字符；固定缓冲区按行复用，只写不分配。
+    private const int LineCapacity = 128;
+    private const string NoTreeLine = "VeloxDev Workflow — 未绑定画布";
+
     private static readonly Font InfoFont = new("Segoe UI", 12f, GraphicsUnit.Pixel);
 
     // GDI+ 对象按进程共享：HUD 每帧重绘，逐帧 new/Dispose 是纯 GC 与句柄开销。
@@ -64,9 +70,25 @@ public sealed class WorkflowInfoOverlay : VisualElement
     private INotifyPropertyChanged? _layout;
     private readonly System.Windows.Forms.Timer _copyResetTimer = new() { Interval = 1500 };
 
-    // HUD 会因为与自身无关的原因重画；输入没变时复用上一帧的六行文本，避掉插值与可视集枚举。
-    private string[]? cachedLines;
-    private SizeF cachedViewport;
+    // 每行只在自己的输入变化时重建：滚动偏移每帧变时只有第 2、3 行需要重写。
+    private readonly char[][] _lineBuffers = CreateLineBuffers();
+    private readonly int[] _lineLengths = new int[LineCount];
+#if !NET8_0_OR_GREATER
+    // 只有 net8+ 的 System.Drawing 才有接收 ReadOnlySpan<char> 的 DrawString；旧 TFM 在成行时物化字符串。
+    private readonly string?[] _lineText = new string?[LineCount];
+#endif
+    private bool _linesValid;
+    private bool _countsDirty = true;
+    private int _visibleNodes;
+    private int _visibleLinks;
+
+    // 各行自己那份输入快照；行与行之间不共享，避免“某行先更新快照影响另一行判断”。
+    private double _line0Width, _line0Height;
+    private double _line1ScrollX, _line1ScrollY, _line1Width, _line1Height;
+    private double _line2ScrollX, _line2ScrollY, _line2OriginX, _line2OriginY, _line2Zoom, _line2Width, _line2Height;
+    private double _line3Zoom;
+    private double _line4OriginX, _line4OriginY;
+
     private VisualElement? viewportHost;
     private bool viewportResolved;
 
@@ -138,7 +160,25 @@ public sealed class WorkflowInfoOverlay : VisualElement
     }
 
     /// <summary>The lines the HUD is currently showing, in display order; a host can copy them as text.</summary>
-    public IReadOnlyList<string> Lines => BuildLinesCore(FindViewport());
+    public IReadOnlyList<string> Lines
+    {
+        get
+        {
+            if (_tree is null)
+            {
+                return [NoTreeLine];
+            }
+
+            EnsureLines(FindViewport());
+            var lines = new string[LineCount];
+            for (var index = 0; index < LineCount; index++)
+            {
+                lines[index] = GetLineText(index);
+            }
+
+            return lines;
+        }
+    }
 
     /// <inheritdoc />
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
@@ -147,20 +187,8 @@ public sealed class WorkflowInfoOverlay : VisualElement
         if (ReferenceEquals(e.Property, DataContextProperty))
         {
             SubscribeTree();
-            return;
-        }
-
-        if (ReferenceEquals(e.Property, ScrollOffsetXProperty)
-            || ReferenceEquals(e.Property, ScrollOffsetYProperty)
-            || ReferenceEquals(e.Property, ContentOffsetXProperty)
-            || ReferenceEquals(e.Property, ContentOffsetYProperty)
-            || ReferenceEquals(e.Property, ZoomProperty))
-        {
-            InvalidateLines();
         }
     }
-
-    private void InvalidateLines() => cachedLines = null;
 
     private void SubscribeTree()
     {
@@ -203,23 +231,25 @@ public sealed class WorkflowInfoOverlay : VisualElement
         InvalidateLines();
     }
 
-    private void OnModelChanged(object? sender, PropertyChangedEventArgs e)
+    private void InvalidateLines()
     {
-        InvalidateLines();
-        InvalidateVisual();
+        _linesValid = false;
+        _countsDirty = true;
     }
+
+    private void OnModelChanged(object? sender, PropertyChangedEventArgs e) => InvalidateVisual();
 
     private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        InvalidateLines();
+        // 只让元素计数那一行作废并重扫一次 VisibleItems。
+        _countsDirty = true;
         InvalidateVisual();
     }
 
     /// <inheritdoc />
     protected override System.Drawing.Size MeasureOverride(System.Drawing.Size availableSize)
     {
-        // 版面变化可能换掉具名视口部件，缓存的文本同时作废。
-        InvalidateLines();
+        // 版面变化可能换掉具名视口部件，下一帧重新解析；行文本按视口尺寸自行失效。
         viewportResolved = false;
         var width = double.IsNaN(Width) ? availableSize.Width : (int)Math.Round(Width);
         var height = double.IsNaN(Height) ? availableSize.Height : (int)Math.Round(Height);
@@ -290,58 +320,128 @@ public sealed class WorkflowInfoOverlay : VisualElement
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.FillRectangle(InfoBackground, 0f, 0f, width, height);
         graphics.DrawRectangle(InfoBorder, 0f, 0f, Math.Max(0f, width - 1f), Math.Max(0f, height - 1f));
+        graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
         var y = 8f;
-        foreach (var line in RenderLines())
+        var lineBounds = new RectangleF(10f, y, Math.Max(1f, width - 20f - 66f), 20f);
+        if (_tree is null)
         {
-            DrawInfoLine(
-                graphics,
-                line,
-                new RectangleF(10f, y, Math.Max(1f, width - 20f - 66f), 20f));
+            DrawNoTreeLine(graphics, lineBounds);
+            return;
+        }
+
+        EnsureLines(FindViewport());
+        for (var index = 0; index < LineCount; index++)
+        {
+            lineBounds.Y = y;
+            DrawLine(graphics, index, lineBounds);
             y += 20f;
         }
     }
 
-    // Easel 的 VisualText 不在公开面；这里用的是像素单位字体，等价于它的 NoWrap + Ellipsis 分支。
-    private static void DrawInfoLine(Graphics graphics, string text, RectangleF bounds)
+    private void EnsureLines(SizeF viewport)
     {
-        graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        graphics.DrawString(text, InfoFont, InfoText, bounds, InfoFormat);
-    }
-
-    private string[] RenderLines()
-    {
-        var viewport = FindViewport();
-        if (cachedLines is not null && cachedViewport == viewport)
-        {
-            return cachedLines;
-        }
-
-        cachedViewport = viewport;
-        cachedLines = BuildLinesCore(viewport);
-        return cachedLines;
-    }
-
-    private string[] BuildLinesCore(SizeF viewport)
-    {
-        if (_tree is null)
-        {
-            return ["VeloxDev Workflow — 未绑定画布"];
-        }
-
-        var layout = _tree.Layout;
+        var layout = _tree!.Layout;
         var actual = layout.ActualSize;
-        var sx = ScrollOffsetX;
-        var sy = ScrollOffsetY;
-        var ox = ContentOffsetX;
-        var oy = ContentOffsetY;
-        var worldX = sx - ox;
-        var worldY = sy - oy;
+        var scrollX = ScrollOffsetX;
+        var scrollY = ScrollOffsetY;
+        var originX = ContentOffsetX;
+        var originY = ContentOffsetY;
         var zoom = Zoom <= 0d ? 1d : Zoom;
 
+        if (!_linesValid)
+        {
+            CountVisible();
+            _countsDirty = false;
+            _linesValid = true;
+
+            RebuildLine0(actual.Width, actual.Height);
+            _line0Width = actual.Width;
+            _line0Height = actual.Height;
+
+            RebuildLine1(scrollX, scrollY, viewport);
+            _line1ScrollX = scrollX;
+            _line1ScrollY = scrollY;
+            _line1Width = viewport.Width;
+            _line1Height = viewport.Height;
+
+            RebuildLine2(scrollX, scrollY, originX, originY, zoom, viewport);
+            _line2ScrollX = scrollX;
+            _line2ScrollY = scrollY;
+            _line2OriginX = originX;
+            _line2OriginY = originY;
+            _line2Zoom = zoom;
+            _line2Width = viewport.Width;
+            _line2Height = viewport.Height;
+
+            RebuildLine3(zoom);
+            _line3Zoom = zoom;
+
+            RebuildLine4(originX, originY);
+            _line4OriginX = originX;
+            _line4OriginY = originY;
+
+            RebuildLine5();
+            return;
+        }
+
+        if (actual.Width != _line0Width || actual.Height != _line0Height)
+        {
+            RebuildLine0(actual.Width, actual.Height);
+            _line0Width = actual.Width;
+            _line0Height = actual.Height;
+        }
+
+        if (scrollX != _line1ScrollX || scrollY != _line1ScrollY
+            || viewport.Width != _line1Width || viewport.Height != _line1Height)
+        {
+            RebuildLine1(scrollX, scrollY, viewport);
+            _line1ScrollX = scrollX;
+            _line1ScrollY = scrollY;
+            _line1Width = viewport.Width;
+            _line1Height = viewport.Height;
+        }
+
+        if (scrollX != _line2ScrollX || scrollY != _line2ScrollY
+            || originX != _line2OriginX || originY != _line2OriginY || zoom != _line2Zoom
+            || viewport.Width != _line2Width || viewport.Height != _line2Height)
+        {
+            RebuildLine2(scrollX, scrollY, originX, originY, zoom, viewport);
+            _line2ScrollX = scrollX;
+            _line2ScrollY = scrollY;
+            _line2OriginX = originX;
+            _line2OriginY = originY;
+            _line2Zoom = zoom;
+            _line2Width = viewport.Width;
+            _line2Height = viewport.Height;
+        }
+
+        if (zoom != _line3Zoom)
+        {
+            RebuildLine3(zoom);
+            _line3Zoom = zoom;
+        }
+
+        if (originX != _line4OriginX || originY != _line4OriginY)
+        {
+            RebuildLine4(originX, originY);
+            _line4OriginX = originX;
+            _line4OriginY = originY;
+        }
+
+        if (_countsDirty)
+        {
+            CountVisible();
+            _countsDirty = false;
+            RebuildLine5();
+        }
+    }
+
+    private void CountVisible()
+    {
         var visibleNodes = 0;
         var visibleLinks = 0;
-        foreach (var item in _tree.GetHelper().VisibleItems)
+        foreach (var item in _tree!.GetHelper().VisibleItems)
         {
             if (item is INodeComponent)
             {
@@ -353,15 +453,196 @@ public sealed class WorkflowInfoOverlay : VisualElement
             }
         }
 
-        return
-        [
-            $"画布 {Format(actual.Width)} × {Format(actual.Height)}",
-            $"视口(画布) {Format(sx)}, {Format(sy)}  {Format(viewport.Width)}×{Format(viewport.Height)}",
-            $"视口(世界) {Format(worldX)}, {Format(worldY)}  {Format(viewport.Width / zoom)}×{Format(viewport.Height / zoom)}",
-            $"缩放 {Math.Round(zoom * 100d)}%  ·  相机 {zoom:0.00}",
-            $"原点 {Format(ox)}, {Format(oy)}",
-            $"元素 节点 {visibleNodes}/{_tree.Nodes.Count} · 连线 {visibleLinks}/{_tree.Links.Count}",
-        ];
+        _visibleNodes = visibleNodes;
+        _visibleLinks = visibleLinks;
+    }
+
+    private static char[][] CreateLineBuffers()
+    {
+        var buffers = new char[LineCount][];
+        for (var index = 0; index < LineCount; index++)
+        {
+            buffers[index] = new char[LineCapacity];
+        }
+
+        return buffers;
+    }
+
+    private void RebuildLine0(double width, double height)
+    {
+        var buffer = _lineBuffers[0];
+        var position = 0;
+        AppendLiteral(buffer, ref position, "画布 ");
+        AppendNumber(buffer, ref position, width);
+        AppendLiteral(buffer, ref position, " × ");
+        AppendNumber(buffer, ref position, height);
+        FinishLine(0, position);
+    }
+
+    private void RebuildLine1(double scrollX, double scrollY, SizeF viewport)
+    {
+        var buffer = _lineBuffers[1];
+        var position = 0;
+        AppendLiteral(buffer, ref position, "视口(画布) ");
+        AppendNumber(buffer, ref position, scrollX);
+        AppendLiteral(buffer, ref position, ", ");
+        AppendNumber(buffer, ref position, scrollY);
+        AppendLiteral(buffer, ref position, "  ");
+        AppendNumber(buffer, ref position, viewport.Width);
+        AppendLiteral(buffer, ref position, "×");
+        AppendNumber(buffer, ref position, viewport.Height);
+        FinishLine(1, position);
+    }
+
+    private void RebuildLine2(double scrollX, double scrollY, double originX, double originY, double zoom, SizeF viewport)
+    {
+        var buffer = _lineBuffers[2];
+        var position = 0;
+        AppendLiteral(buffer, ref position, "视口(世界) ");
+        AppendNumber(buffer, ref position, scrollX - originX);
+        AppendLiteral(buffer, ref position, ", ");
+        AppendNumber(buffer, ref position, scrollY - originY);
+        AppendLiteral(buffer, ref position, "  ");
+        AppendNumber(buffer, ref position, viewport.Width / zoom);
+        AppendLiteral(buffer, ref position, "×");
+        AppendNumber(buffer, ref position, viewport.Height / zoom);
+        FinishLine(2, position);
+    }
+
+    private void RebuildLine3(double zoom)
+    {
+        var buffer = _lineBuffers[3];
+        var position = 0;
+        AppendLiteral(buffer, ref position, "缩放 ");
+        AppendDouble(buffer, ref position, Math.Round(zoom * 100d), null);
+        AppendLiteral(buffer, ref position, "%  ·  相机 ");
+        AppendDouble(buffer, ref position, zoom, "0.00");
+        FinishLine(3, position);
+    }
+
+    private void RebuildLine4(double originX, double originY)
+    {
+        var buffer = _lineBuffers[4];
+        var position = 0;
+        AppendLiteral(buffer, ref position, "原点 ");
+        AppendNumber(buffer, ref position, originX);
+        AppendLiteral(buffer, ref position, ", ");
+        AppendNumber(buffer, ref position, originY);
+        FinishLine(4, position);
+    }
+
+    private void RebuildLine5()
+    {
+        var buffer = _lineBuffers[5];
+        var position = 0;
+        AppendLiteral(buffer, ref position, "元素 节点 ");
+        AppendInteger(buffer, ref position, _visibleNodes);
+        AppendLiteral(buffer, ref position, "/");
+        AppendInteger(buffer, ref position, _tree!.Nodes.Count);
+        AppendLiteral(buffer, ref position, " · 连线 ");
+        AppendInteger(buffer, ref position, _visibleLinks);
+        AppendLiteral(buffer, ref position, "/");
+        AppendInteger(buffer, ref position, _tree.Links.Count);
+        FinishLine(5, position);
+    }
+
+    private void FinishLine(int index, int length)
+    {
+        _lineLengths[index] = length;
+#if !NET8_0_OR_GREATER
+        _lineText[index] = new string(_lineBuffers[index], 0, length);
+#endif
+    }
+
+    private static void AppendLiteral(char[] buffer, ref int position, string literal)
+    {
+        literal.CopyTo(0, buffer, position, literal.Length);
+        position += literal.Length;
+    }
+
+    // 与原 Format 相同的单位：<1e4 取整，<1e6 以 K 计 1 位小数，再往上以 M 计。
+    private static void AppendNumber(char[] buffer, ref int position, double value)
+    {
+        var abs = Math.Abs(value);
+        if (abs < 10000d)
+        {
+            AppendDouble(buffer, ref position, Math.Round(value), null);
+            return;
+        }
+
+        if (abs < 1000000d)
+        {
+            AppendDouble(buffer, ref position, Math.Round(value / 1000d, 1), null);
+            buffer[position++] = 'K';
+            return;
+        }
+
+        AppendDouble(buffer, ref position, Math.Round(value / 1000000d, 1), null);
+        buffer[position++] = 'M';
+    }
+
+    private static void AppendDouble(char[] buffer, ref int position, double value, string? format)
+    {
+#if NETFRAMEWORK
+        var text = format is null ? value.ToString(CultureInfo.CurrentCulture) : value.ToString(format, CultureInfo.CurrentCulture);
+        text.CopyTo(0, buffer, position, text.Length);
+        position += text.Length;
+#else
+        if (!value.TryFormat(buffer.AsSpan(position), out var written, format, CultureInfo.CurrentCulture))
+        {
+            // 仅当缓冲区不足（理论上不可能）时退回字符串，保证显示值完整。
+            var text = format is null ? value.ToString(CultureInfo.CurrentCulture) : value.ToString(format, CultureInfo.CurrentCulture);
+            text.CopyTo(0, buffer, position, text.Length);
+            written = text.Length;
+        }
+
+        position += written;
+#endif
+    }
+
+    private static void AppendInteger(char[] buffer, ref int position, int value)
+    {
+#if NETFRAMEWORK
+        var text = value.ToString(CultureInfo.CurrentCulture);
+        text.CopyTo(0, buffer, position, text.Length);
+        position += text.Length;
+#else
+        if (!value.TryFormat(buffer.AsSpan(position), out var written, default, CultureInfo.CurrentCulture))
+        {
+            var text = value.ToString(CultureInfo.CurrentCulture);
+            text.CopyTo(0, buffer, position, text.Length);
+            written = text.Length;
+        }
+
+        position += written;
+#endif
+    }
+
+    private string GetLineText(int index)
+    {
+#if NET8_0_OR_GREATER
+        return new string(_lineBuffers[index], 0, _lineLengths[index]);
+#else
+        return _lineText[index] ?? string.Empty;
+#endif
+    }
+
+    private void DrawLine(Graphics graphics, int index, RectangleF bounds)
+    {
+#if NET8_0_OR_GREATER
+        graphics.DrawString(_lineBuffers[index].AsSpan(0, _lineLengths[index]), InfoFont, InfoText, bounds, InfoFormat);
+#else
+        graphics.DrawString(GetLineText(index), InfoFont, InfoText, bounds, InfoFormat);
+#endif
+    }
+
+    private static void DrawNoTreeLine(Graphics graphics, RectangleF bounds)
+    {
+#if NET8_0_OR_GREATER
+        graphics.DrawString(NoTreeLine.AsSpan(), InfoFont, InfoText, bounds, InfoFormat);
+#else
+        graphics.DrawString(NoTreeLine, InfoFont, InfoText, bounds, InfoFormat);
+#endif
     }
 
     private SizeF FindViewport()
@@ -402,13 +683,5 @@ public sealed class WorkflowInfoOverlay : VisualElement
         }
 
         return null;
-    }
-
-    private static string Format(double value)
-    {
-        var abs = Math.Abs(value);
-        if (abs < 10000d) return Math.Round(value).ToString();
-        if (abs < 1000000d) return (Math.Round(value / 1000d, 1)).ToString() + "K";
-        return (Math.Round(value / 1000000d, 1)).ToString() + "M";
     }
 }
