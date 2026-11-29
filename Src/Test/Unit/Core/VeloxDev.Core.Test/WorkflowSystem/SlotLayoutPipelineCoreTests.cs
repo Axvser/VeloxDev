@@ -401,6 +401,86 @@ public class SlotLayoutPipelineCoreTests
         Assert.AreEqual(typeof(object), configuration.CoordinateHostType);
     }
 
+    [TestMethod]
+    public void LayoutTrigger_SkipsTheControlIdentityWalk_WhenTheCheapGenerationIsUnchanged()
+    {
+        var node = Node(40d, 40d);
+        var slot = new SlotDefaultViewModel();
+        var host = new FakeHost { RunPostedImmediately = true };
+        var locator = new GenerationalIdentityLocator { Identity = 1 };
+        locator.Named["PART_A"] = Part(slot, nodeCenter: new SlotCenter(16d, 16d));
+        var pipeline = new SlotLayoutPipelineCore(
+            node, new object(), locator, host, new SlotLayoutConfiguration("PART_A", null, null, null));
+
+        pipeline.RequestMeasure(SlotLayoutTrigger.Layout);
+        Assert.AreEqual(1, locator.IdentityCalls);
+        Assert.AreEqual(1, locator.FindNamedCalls);
+
+        pipeline.RequestMeasure(SlotLayoutTrigger.Layout);
+        Assert.AreEqual(1, locator.IdentityCalls, "an unchanged generation and model slot set must reuse the control identity");
+        Assert.AreEqual(1, locator.FindNamedCalls, "the unchanged stamp still suppresses the measure");
+
+        // Geometry alone does not affect the realized control identity, so the walk must stay skipped while the
+        // stamp change still re-measures.
+        node.Anchor = new Anchor(41d, 40d, 0);
+        pipeline.RequestMeasure(SlotLayoutTrigger.Layout);
+        Assert.AreEqual(1, locator.IdentityCalls, "a geometry-only change must not re-walk the controls");
+        Assert.AreEqual(2, locator.FindNamedCalls, "a geometry change still re-measures");
+    }
+
+    [TestMethod]
+    public void LayoutTrigger_ReComputesTheControlIdentity_WhenTheChildrenGenerationChanged()
+    {
+        var node = Node(40d, 40d);
+        var slot = new SlotDefaultViewModel();
+        var host = new FakeHost { RunPostedImmediately = true };
+        var locator = new GenerationalIdentityLocator { Identity = 1 };
+        locator.Named["PART_A"] = Part(slot, nodeCenter: new SlotCenter(16d, 16d));
+        var pipeline = new SlotLayoutPipelineCore(
+            node, new object(), locator, host, new SlotLayoutConfiguration("PART_A", null, null, null));
+
+        pipeline.RequestMeasure(SlotLayoutTrigger.Layout);
+        Assert.AreEqual(1, locator.IdentityCalls);
+
+        // Containers rebuilt for the same model slots: only the cheap generation changes before the walk.
+        locator.Generation = 1;
+        locator.Identity = 2;
+        pipeline.RequestMeasure(SlotLayoutTrigger.Layout);
+        Assert.AreEqual(2, locator.IdentityCalls, "a children-generation change must re-walk the realized controls");
+        Assert.AreEqual(2, locator.FindNamedCalls, "the changed control identity re-measures");
+    }
+
+    [TestMethod]
+    public void LayoutTrigger_DoesNotReuseTheCachedIdentity_AfterAnIncompletePass()
+    {
+        var node = Node(40d, 40d);
+        var first = new SlotDefaultViewModel();
+        var second = new SlotDefaultViewModel();
+        var host = new FakeHost { RunPostedImmediately = true };
+        var locator = new GenerationalIdentityLocator { Identity = 5, Expected = 2 };
+        var pipeline = new SlotLayoutPipelineCore(
+            node, new object(), locator, host, new SlotLayoutConfiguration(null, "PART_Outputs", null, null));
+
+        // Expected two parts but no container is realized yet: this pass must not certify the identity cache.
+        pipeline.RequestMeasure(SlotLayoutTrigger.Layout);
+        Assert.AreEqual(1, locator.IdentityCalls);
+
+        // Containers appear without a generation bump (the cheap signal is allowed to lag): the incomplete pass
+        // must force the identity walk again so the retry is not suppressed.
+        locator.Enumerated["PART_Outputs"] =
+        [
+            Part(first, nodeCenter: new SlotCenter(8d, 9d)),
+            Part(second, nodeCenter: new SlotCenter(18d, 19d)),
+        ];
+        pipeline.RequestMeasure(SlotLayoutTrigger.Layout);
+        Assert.AreEqual(2, locator.IdentityCalls, "an uncertified pass must re-walk instead of reusing the cache");
+        Assert.AreEqual(2, locator.FindEnumeratedCalls);
+
+        // Now the pass saw every part: the next unchanged layout request reuses the cached identity.
+        pipeline.RequestMeasure(SlotLayoutTrigger.Layout);
+        Assert.AreEqual(2, locator.IdentityCalls);
+    }
+
     // ── helpers ────────────────────────────────────────────────────────────
 
     private static (SlotLayoutPipelineCore Pipeline, FakeHost Host) Create(
@@ -532,6 +612,49 @@ public class SlotLayoutPipelineCoreTests
             slotCount = Named.Count;
             return Identity;
         }
+    }
+
+    private sealed class GenerationalIdentityLocator : ISlotPartLocator, ISlotPartIdentityLocator, ISlotPartGenerationLocator
+    {
+        public Dictionary<string, ISlotPart> Named { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, List<ISlotPart>> Enumerated { get; } = new(StringComparer.Ordinal);
+        public int Identity { get; set; }
+        public int Generation { get; set; }
+        // int.MinValue 表示「用 NAME 数量」；否则作为报出的 expected。
+        public int Expected { get; set; } = int.MinValue;
+        public int IdentityCalls { get; private set; }
+        public int FindNamedCalls { get; private set; }
+        public int FindEnumeratedCalls { get; private set; }
+
+        public SlotCoordinateSpace CoordinateSpace => SlotCoordinateSpace.NodeLocal;
+
+        public ISlotPart? FindNamedSlot(string name)
+        {
+            FindNamedCalls++;
+            return Named.GetValueOrDefault(name);
+        }
+
+        public IReadOnlyList<ISlotPart> FindEnumeratedSlots(string name)
+        {
+            FindEnumeratedCalls++;
+            return Enumerated.TryGetValue(name, out var parts) ? parts : Array.Empty<ISlotPart>();
+        }
+
+        public object? ResolveCoordinateHost(string? hostName, Type? hostType) => null;
+
+        public int CountSlots(IReadOnlyList<string> slotNames, IReadOnlyList<string> enumeratorNames) => Named.Count;
+
+        public int ComputeSlotIdentity(
+            IReadOnlyList<string> slotNames,
+            IReadOnlyList<string> enumeratorNames,
+            out int slotCount)
+        {
+            IdentityCalls++;
+            slotCount = Expected == int.MinValue ? Named.Count : Expected;
+            return Identity;
+        }
+
+        public int GetChildrenGeneration() => Generation;
     }
 
     private sealed class FakeHost : ISlotMeasurementHost

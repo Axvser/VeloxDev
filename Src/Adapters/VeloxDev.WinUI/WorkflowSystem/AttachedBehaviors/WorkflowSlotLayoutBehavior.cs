@@ -39,9 +39,10 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
 
         // 坐标宿（PART_Canvas）在节点自身子树布局完成后才重排其子元素。WinUI 的 LayoutUpdated 是逐元素的，所以同步在节点自身的 LayoutUpdated 上可能在节点移动前的画布位置量插槽，
         // 而连线端点（绑到量到的锚点）在折叠缩放中就比节点慢一帧 —— 表现为「缩放时连线端点从端口上垂下来」。
-        // 挂宿主的 LayoutUpdated 读到的是排完后的几何（WPF 家免疫，因为 WPF 的 LayoutUpdated 整棵树布局趟只触发一次，总是排完之后）。
+        // 宿主的 LayoutUpdated 读到的是排完后的几何（WPF 家免疫，因为 WPF 的 LayoutUpdated 整棵树布局趟只触发一次，总是排完之后）。
+        // A7：不再让每个节点各挂一份宿主的 LayoutUpdated；宿主只订阅一次，经 Core 的 WorkflowCanvasArrangeHook 扇出。
         public FrameworkElement? CoordinateHost { get; set; }
-        public EventHandler<object>? CoordinateHostLayoutHandler { get; set; }
+        public IDisposable? CanvasArrangeLease { get; set; }
 
         // 枚举插槽的容器可能还没生成；低优先级重试只保留一份，避免每个布局趟都叠一条队列。
         public bool RetryQueued { get; set; }
@@ -66,6 +67,14 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
         public bool LayoutDirty { get; set; } = true;
         public List<INotifyCollectionChanged>? CollectionSources { get; set; }
         public NotifyCollectionChangedEventHandler? CollectionHandler { get; set; }
+
+        // 廉价的「子元素代次」：容器集合或 ItemsSource 变化时自增。Core 据此决定要不要重走控件身份遍历；
+        // 不实现这个信号时 Core 每趟都会遍历，所以漏掉一次自增只会多走一趟，不会漏测。
+        public int ChildrenGeneration { get; set; }
+
+        // ItemsSource 或 ItemTemplate 被替换时容器会重建，但旧集合的 CollectionChanged 不再触发；
+        // 用 DP 回调置脏并重订阅。
+        public List<(ItemsControl Items, DependencyProperty Property, long Token)>? EnumeratorSourceHooks { get; set; }
     }
 
     public static readonly DependencyProperty IsEnabledProperty = DependencyProperty.RegisterAttached(
@@ -247,6 +256,13 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
     // 模型属性通知与配置/上下文变化。
     private static void OnNodeLayoutUpdated(UserControl control, LayoutState state)
     {
+        // 有坐标宿时，画布会在节点子树之后重排子元素；节点自身的 LayoutUpdated 早于那一刻，读到的还是旧位置。
+        // 交给宿主级 hook 的单一回调统一处理，避免每趟对每个节点读两遍几何 DP。
+        if (state.CoordinateHost is not null)
+        {
+            return;
+        }
+
         var width = control.ActualWidth;
         var height = control.ActualHeight;
         var left = Canvas.GetLeft(control);
@@ -282,8 +298,14 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
             return;
         }
 
-        state.CollectionHandler = (_, _) => state.LayoutDirty = true;
+        // 集合变化既是「下一趟布局要重测」的脏标记，也是 Core 的廉价子元素代次：容器可能被增删/重建。
+        state.CollectionHandler = (_, _) =>
+        {
+            state.LayoutDirty = true;
+            state.ChildrenGeneration++;
+        };
         state.CollectionSources = [];
+        state.EnumeratorSourceHooks = [];
 
         foreach (var name in pipeline.Configuration.EnumeratorNames)
         {
@@ -292,15 +314,60 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
                 continue;
             }
 
-            if (items.ItemsSource is INotifyCollectionChanged fromSource)
+            // ItemsSource 整体替换会重建容器，但旧集合不再通知；ItemTemplate 替换同样会重建容器。
+            state.EnumeratorSourceHooks.Add((items, ItemsControl.ItemsSourceProperty,
+                items.RegisterPropertyChangedCallback(
+                    ItemsControl.ItemsSourceProperty,
+                    (_, _) => OnEnumeratorSourceReplaced(control, state))));
+            state.EnumeratorSourceHooks.Add((items, ItemsControl.ItemTemplateProperty,
+                items.RegisterPropertyChangedCallback(
+                    ItemsControl.ItemTemplateProperty,
+                    (_, _) => OnEnumeratorSourceReplaced(control, state))));
+
+            SubscribeSource(state, items.ItemsSource as INotifyCollectionChanged);
+        }
+    }
+
+    private static void SubscribeSource(LayoutState state, INotifyCollectionChanged? source)
+    {
+        if (source is null || state.CollectionHandler is null || state.CollectionSources is null)
+        {
+            return;
+        }
+
+        if (state.CollectionSources.Contains(source))
+        {
+            return;
+        }
+
+        source.CollectionChanged += state.CollectionHandler;
+        state.CollectionSources.Add(source);
+    }
+
+    // ItemsSource 被替换：旧集合退订、新集合订阅；容器会重建，代次自增让 Core 重走控制身份。
+    private static void OnEnumeratorSourceReplaced(UserControl control, LayoutState state)
+    {
+        state.LayoutDirty = true;
+        state.ChildrenGeneration++;
+
+        if (state.Pipeline is not { } pipeline)
+        {
+            return;
+        }
+
+        ReleaseCollectionSubscriptions(state);
+        state.CollectionSources = [];
+
+        foreach (var name in pipeline.Configuration.EnumeratorNames)
+        {
+            if (control.FindName(name) is ItemsControl items)
             {
-                fromSource.CollectionChanged += state.CollectionHandler;
-                state.CollectionSources.Add(fromSource);
+                SubscribeSource(state, items.ItemsSource as INotifyCollectionChanged);
             }
         }
     }
 
-    private static void ReleaseEnumeratorChanges(LayoutState state)
+    private static void ReleaseCollectionSubscriptions(LayoutState state)
     {
         if (state.CollectionSources is null || state.CollectionHandler is null)
         {
@@ -311,9 +378,25 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
         {
             source.CollectionChanged -= state.CollectionHandler;
         }
+    }
 
+    private static void ReleaseEnumeratorChanges(LayoutState state)
+    {
+        ReleaseCollectionSubscriptions(state);
         state.CollectionSources = null;
         state.CollectionHandler = null;
+
+        if (state.EnumeratorSourceHooks is null)
+        {
+            return;
+        }
+
+        foreach (var (items, property, token) in state.EnumeratorSourceHooks)
+        {
+            items.UnregisterPropertyChangedCallback(property, token);
+        }
+
+        state.EnumeratorSourceHooks = null;
     }
 
     // 坐标宿的 LayoutUpdated：它只在画布重排完子元素后才报，正是节点被搬动那一刻。位置没变就跳过；
@@ -325,7 +408,10 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
         var left = Canvas.GetLeft(control);
         var top = Canvas.GetTop(control);
 
-        if (!double.IsNaN(left) && !double.IsNaN(top)
+        // LayoutDirty 现在也在这里消费：节点自身的 LayoutUpdated 在有坐标宿时已让位，枚举行增删
+        // （外框不变）只能靠这个标记在画布排完后重测。
+        if (!state.LayoutDirty
+            && !double.IsNaN(left) && !double.IsNaN(top)
             && state.HasHostKey
             && Same(width, state.HostWidth)
             && Same(height, state.HostHeight)
@@ -335,6 +421,7 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
             return;
         }
 
+        state.LayoutDirty = false;
         state.HasHostKey = true;
         state.HostWidth = width;
         state.HostHeight = height;
@@ -345,6 +432,16 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
 
     private static bool Same(double left, double right)
         => (double.IsNaN(left) && double.IsNaN(right)) || left == right;
+
+    // 每个坐标宿一份平台订阅：A7 之前每个节点各挂一个宿主 LayoutUpdated，宿主每趟要扇出 N 个委托。
+    // 现在宿主只订阅一次，经 Core 的 WorkflowCanvasArrangeHook 把通知扇到注册的节点。
+    private sealed class HostArrangeState
+    {
+        public EventHandler<object>? Handler { get; set; }
+        public int References { get; set; }
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FrameworkElement, HostArrangeState> HostArrangeStates = new();
 
     private static void AttachCoordinateHost(UserControl control)
     {
@@ -361,19 +458,41 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
 
         state.CoordinateHost = host;
         state.HasHostKey = false;
-        state.CoordinateHostLayoutHandler = (_, _) => OnCoordinateHostLayout(control, state);
-        host.LayoutUpdated += state.CoordinateHostLayoutHandler;
+
+        var hook = WorkflowCanvasArrangeHook.For(host);
+        var arrangeState = HostArrangeStates.GetValue(host, static _ => new HostArrangeState());
+        if (arrangeState.Handler is null)
+        {
+            arrangeState.Handler = (_, _) => hook.OnArranged();
+            host.LayoutUpdated += arrangeState.Handler;
+        }
+
+        arrangeState.References++;
+        state.CanvasArrangeLease = hook.Subscribe(() => OnCoordinateHostLayout(control, state));
     }
 
     private static void DetachCoordinateHost(LayoutState state)
     {
-        if (state.CoordinateHost is not null && state.CoordinateHostLayoutHandler is not null)
+        state.CanvasArrangeLease?.Dispose();
+        state.CanvasArrangeLease = null;
+
+        var host = state.CoordinateHost;
+        if (host is not null && HostArrangeStates.TryGetValue(host, out var arrangeState))
         {
-            state.CoordinateHost.LayoutUpdated -= state.CoordinateHostLayoutHandler;
+            arrangeState.References--;
+            if (arrangeState.References <= 0)
+            {
+                if (arrangeState.Handler is not null)
+                {
+                    host.LayoutUpdated -= arrangeState.Handler;
+                    arrangeState.Handler = null;
+                }
+
+                HostArrangeStates.Remove(host);
+            }
         }
 
         state.CoordinateHost = null;
-        state.CoordinateHostLayoutHandler = null;
         state.HasHostKey = false;
     }
 
@@ -478,7 +597,7 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
 
     // ── 平台层：可视树遍历与坐标转换 ────────────────────────────────────────
 
-    private sealed class WinUiSlotPartLocator(UserControl owner, LayoutState state) : ISlotPartLocator, ISlotPartIdentityLocator
+    private sealed class WinUiSlotPartLocator(UserControl owner, LayoutState state) : ISlotPartLocator, ISlotPartIdentityLocator, ISlotPartGenerationLocator
     {
         // TransformToVisual 到画布已经反转了画布平移，中心就是世界/画布局部坐标，不能再减 ActualOffset。
         public SlotCoordinateSpace CoordinateSpace => SlotCoordinateSpace.CanvasLocal;
@@ -563,6 +682,9 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
 
             return count;
         }
+
+        // 廉价信号：集合/ItemsSource 变化时自增。没有变化时 Core 跳过上面那趟 FindName + ContainerFromIndex 遍历。
+        public int GetChildrenGeneration() => state.ChildrenGeneration;
 
         // 与 CountSlots 同一趟遍历，额外哈希已实现的元素身份：同一模型槽位换一批容器时数量不变，
         // 只有它能发现容器重建。无分配。
