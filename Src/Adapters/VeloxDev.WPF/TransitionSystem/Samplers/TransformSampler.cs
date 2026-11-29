@@ -205,10 +205,10 @@ namespace VeloxDev.Adapters.NativeSamplers
 
         private static double LerpAngle(double start, double end, double t, RotationDirection direction)
         {
-            bool reverse = direction.HasFlag(RotationDirection.CounterClockWise)
-                        || direction.HasFlag(RotationDirection.CounterClockWiseZ);
-            bool forceClockWise = direction.HasFlag(RotationDirection.ClockWise)
-                               || direction.HasFlag(RotationDirection.ClockWiseZ);
+            // 位与而不是 Enum.HasFlag：HasFlag(Enum) 的实参是枚举，调用点会装箱；这是 [Flags] 枚举，
+            // 位与判断语义完全相同。
+            bool reverse = (direction & (RotationDirection.CounterClockWise | RotationDirection.CounterClockWiseZ)) != 0;
+            bool forceClockWise = (direction & (RotationDirection.ClockWise | RotationDirection.ClockWiseZ)) != 0;
             if (reverse)
                 return LerpDirectionalAngle(start, end, t, reverse: true);
             if (forceClockWise)

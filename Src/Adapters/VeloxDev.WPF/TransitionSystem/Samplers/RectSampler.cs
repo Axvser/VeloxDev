@@ -20,7 +20,7 @@ namespace VeloxDev.Adapters.NativeSamplers
             size.Add(rect1.Width, rect2.Width);
             size.Add(rect1.Height, rect2.Height);
 
-            property.SetValue(target, new Rect(
+            property.WriteTyped(ref working, target, new Rect(
                 rect1.X + t * (rect2.X - rect1.X),
                 rect1.Y + t * (rect2.Y - rect1.Y),
                 rect1.Width + size.Progress * (rect2.Width - rect1.Width),

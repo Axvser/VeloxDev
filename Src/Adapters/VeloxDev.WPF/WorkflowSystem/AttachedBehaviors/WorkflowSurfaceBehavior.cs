@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -659,8 +659,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         {
             WorkflowEventHandle zoomHandle = RoutePointer(zoomState, viewModel,
                 e.GetPosition(zoomState.Canvas ?? zoomSource), zoomSource, e.OriginalSource as DependencyObject,
-                (anchor, target, handle) => new Wf.PointerWheelEventArgs(
-                    anchor, Modifiers(), host, target, 0d, e.Delta, handle));
+                PointerRouteKind.Wheel, wheelDelta: e.Delta);
 
             if (zoomHandle.PreventDefault)
             {
@@ -835,8 +834,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
-        RoutePointer(state, viewModel, point, host, e.OriginalSource as DependencyObject,
-            (anchor, target, handle) => new Wf.PointerMovedEventArgs(anchor, Modifiers(), host, target, handle));
+        RoutePointer(state, viewModel, point, host, e.OriginalSource as DependencyObject, PointerRouteKind.Moved);
     }
 
     // 悬停到连线上的指针消息：进入与移动走同一条翻译 —— 输入面只看点在哪，不看事件叫什么。
@@ -855,7 +853,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         RoutePointer(state, viewModel, e.GetPosition(state.Canvas), host, e.OriginalSource as DependencyObject,
-            (anchor, target, handle) => new Wf.PointerEnteredEventArgs(anchor, Modifiers(), host, target, handle));
+            PointerRouteKind.Entered);
     }
 
     // 指针离开整块输入面：指针目标跟着走。菜单弹出引起的那一次离开由输入面按 IsSuspended 认出并忽略。
@@ -872,7 +870,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         var input = WorkflowInput.For(viewModel);
-        input.Route(new Wf.PointerExitedEventArgs(new Anchor(), Modifiers(), host, null, new WorkflowEventHandle()));
+        // 离开事件不带位置（合成 entered/exited 才需要）；租借实例由 Route 在同步返回时归还。
+        input.Route(PointerEventPool.RentExited(0d, 0d, 0, Modifiers(), host, null));
         FocusHoveredLink(input, state);
     }
 
@@ -897,9 +896,16 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
-        state.PressHandle = RoutePointer(state, viewModel, e.GetPosition(state.Canvas), host, e.OriginalSource as DependencyObject,
-            (anchor, target, handle) => new Wf.PointerPressedEventArgs(
-                anchor, Modifiers(), host, target, button, e.ClickCount, handle));
+        var pressHandle = RoutePointer(state, viewModel, e.GetPosition(state.Canvas), host, e.OriginalSource as DependencyObject,
+            PointerRouteKind.Pressed, button, e.ClickCount);
+
+        // 池化句柄归池、下一次按下会被清位；这个字段要读到同一笔的冒泡阶段（以及其它行为的 GetPressHandle），
+        // 所以留一份脱池副本。每次按下一次，不在移动路径上。
+        state.PressHandle = new WorkflowEventHandle
+        {
+            PreventDefault = pressHandle.PreventDefault,
+            StopPropagation = pressHandle.StopPropagation,
+        };
 
         // 键要有人接：焦点得落在表面自己身上，Ctrl+Z 才有路由 —— 先前只在**悬停到连线**时收焦点，
         // 点一下空白画布是收不到的，键于是静默不来。卡片里的可编辑控件除外：在那里按 Ctrl+Z 撤的该是文字。
@@ -942,8 +948,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         RoutePointer(state, viewModel, e.GetPosition(state.Canvas), host, e.OriginalSource as DependencyObject,
-            (anchor, target, handle) => new Wf.PointerReleasedEventArgs(
-                anchor, Modifiers(), host, target, button, e.ClickCount, handle));
+            PointerRouteKind.Released, button, e.ClickCount);
     }
 
     // 滚轮也进输入面（缩放那条路是 Ctrl+滚轮，归 ScrollViewer 的预览事件，两者不重叠）。
@@ -981,8 +986,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         var handle = RoutePointer(state, viewModel, e.GetPosition(state.Canvas), host, e.OriginalSource as DependencyObject,
-            (anchor, target, h) => new Wf.PointerWheelEventArgs(
-                anchor, Modifiers(), host, target, 0d, e.Delta, h));
+            PointerRouteKind.Wheel, wheelDelta: e.Delta);
 
         // 到这里为止平台一次都没滚过 —— 拦下来，再按裁决决定这一笔的归属。
         e.Handled = true;
@@ -1079,16 +1083,37 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
     // 表面一个人画完所有线、没有「每线的可视对象」，所以命中只能对着发布出去的曲线做。
     private static WorkflowEventHandle RoutePointer(
         SurfaceState state, ITreeComponent tree, Point point, FrameworkElement source, DependencyObject? hit,
-        Func<Anchor, IWorkflowComponent?, WorkflowEventHandle, Wf.PointerEventArgs> args)
+        PointerRouteKind kind, Wf.MouseButton button = Wf.MouseButton.None, int clickCount = 0, double wheelDelta = 0d)
     {
-        var anchor = WorkflowSurfaceMath.ToCanvasLocalAnchor(point.X, point.Y, Panel.GetZIndex(source), tree.Layout);
+        // 位置按数值算，不建 Anchor：租借的实参自带一只池化 Anchor，Reset 会就地写回。
+        var horizontal = WorkflowSurfaceMath.ToCanvasLocal(point.X, tree.Layout.ActualOffset.Horizontal);
+        var vertical = WorkflowSurfaceMath.ToCanvasLocal(point.Y, tree.Layout.ActualOffset.Vertical);
+        var layer = Panel.GetZIndex(source);
         var input = WorkflowInput.For(tree);
-        var target = ResolveTarget(hit, tree, anchor.Horizontal, anchor.Vertical, input.HitRadius);
+        var target = ResolveTarget(hit, tree, horizontal, vertical, input.HitRadius);
+        var modifiers = Modifiers();
 
-        var handle = new WorkflowEventHandle();
-        input.Route(args(anchor, target, handle));
+        Wf.PointerEventArgs args = kind switch
+        {
+            PointerRouteKind.Moved => PointerEventPool.RentMoved(horizontal, vertical, layer, modifiers, source, target),
+            PointerRouteKind.Entered => PointerEventPool.RentEntered(horizontal, vertical, layer, modifiers, source, target),
+            PointerRouteKind.Pressed => PointerEventPool.RentPressed(horizontal, vertical, layer, modifiers, source, target, button, clickCount),
+            PointerRouteKind.Released => PointerEventPool.RentReleased(horizontal, vertical, layer, modifiers, source, target, button, clickCount),
+            _ => PointerEventPool.RentWheel(horizontal, vertical, layer, modifiers, source, target, 0d, wheelDelta),
+        };
+
+        input.Route(args);
         FocusHoveredLink(input, state);
-        return handle;
+        return args.Handle;
+    }
+
+    private enum PointerRouteKind
+    {
+        Moved,
+        Entered,
+        Pressed,
+        Released,
+        Wheel,
     }
 
     // 内层闸门用：沿可视祖先链找**最近的、且不是画布自己那台的** ScrollViewer，判它沿这一笔方向还有没有余量。
