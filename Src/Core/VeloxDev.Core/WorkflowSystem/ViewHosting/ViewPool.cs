@@ -40,6 +40,9 @@ public abstract class ViewPoolCore<THost, TView, TItem, TPriorityCore> : IDispos
     private readonly Queue<object> pending = new();
     private readonly HashSet<object> pendingSet = new(ViewReferenceComparer<object>.Instance);
     private readonly HashSet<Type> unsupportedTypes = [];
+    private readonly List<object> recycleBuffer = [];
+    private readonly List<TItem> linkBuffer = [];
+    private readonly bool rendersLinksOnChange;
     private int createdViewCount;
     private int reusedViewCount;
     private int destroyedViewCount;
@@ -67,9 +70,11 @@ public abstract class ViewPoolCore<THost, TView, TItem, TPriorityCore> : IDispos
         }
 
         sourceItems = enumerable.Cast<object>();
+        rendersLinksOnChange = host.LinkLayer.IsActive
+            && (host.LinkLayer is not IViewLinkLayerRenderMode mode || mode.RendersOnCollectionChange);
         this.source.CollectionChanged += OnCollectionChanged;
         SeedFromSource();
-        if (host.LinkLayer.IsActive)
+        if (rendersLinksOnChange)
         {
             RenderLinks();
         }
@@ -115,11 +120,59 @@ public abstract class ViewPoolCore<THost, TView, TItem, TPriorityCore> : IDispos
 
         disposed = true;
         source.CollectionChanged -= OnCollectionChanged;
-        RecycleAll();
+        DestroyAll();
         pending.Clear();
         pendingSet.Clear();
-        pools.Clear();
         unsupportedTypes.Clear();
+    }
+
+    // 销毁必须走 Container.Destroy：五家的 Detach 是空实现，只丢引用会把整棵树留在宿主画布上。
+    private void DestroyAll()
+    {
+        recycleBuffer.Clear();
+        foreach (var item in active.Keys)
+        {
+            recycleBuffer.Add(item);
+        }
+
+        foreach (var item in recycleBuffer)
+        {
+            if (!active.TryGetValue(item, out var view))
+            {
+                continue;
+            }
+
+            active.Remove(item);
+            if (item is TItem typedItem)
+            {
+                TryRelease(typedItem, view);
+            }
+
+            DestroyView(view);
+        }
+
+        recycleBuffer.Clear();
+        foreach (var pool in pools.Values)
+        {
+            while (pool.Count > 0)
+            {
+                DestroyView(pool.Dequeue());
+            }
+        }
+
+        pools.Clear();
+    }
+
+    private void DestroyView(TView view)
+    {
+        try
+        {
+            host.Container.Destroy(hostElement, view);
+        }
+        catch (Exception exception)
+        {
+            host.Diagnostics.Failed(null, ViewStage.Destroy, exception);
+        }
     }
 
     private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -156,7 +209,7 @@ public abstract class ViewPoolCore<THost, TView, TItem, TPriorityCore> : IDispos
                 break;
         }
 
-        if (host.LinkLayer.IsActive)
+        if (rendersLinksOnChange)
         {
             RenderLinks();
         }
@@ -230,24 +283,23 @@ public abstract class ViewPoolCore<THost, TView, TItem, TPriorityCore> : IDispos
 
     private void RenderLinks()
     {
-        if (disposed || !host.LinkLayer.IsActive)
+        if (disposed || !rendersLinksOnChange)
         {
             return;
         }
 
-        List<TItem>? links = null;
+        linkBuffer.Clear();
         foreach (var item in sourceItems)
         {
             if (item is TItem typedItem && host.LinkLayer.Handles(typedItem))
             {
-                links ??= [];
-                links.Add(typedItem);
+                linkBuffer.Add(typedItem);
             }
         }
 
         try
         {
-            host.LinkLayer.Render(hostElement, links ?? (IReadOnlyList<TItem>)Array.Empty<TItem>());
+            host.LinkLayer.Render(hostElement, linkBuffer);
         }
         catch (Exception exception)
         {
@@ -421,10 +473,18 @@ public abstract class ViewPoolCore<THost, TView, TItem, TPriorityCore> : IDispos
             return;
         }
 
-        foreach (var item in active.Keys.ToArray())
+        recycleBuffer.Clear();
+        foreach (var item in active.Keys)
+        {
+            recycleBuffer.Add(item);
+        }
+
+        foreach (var item in recycleBuffer)
         {
             Recycle(item);
         }
+
+        recycleBuffer.Clear();
     }
 
     private void TryRelease(TItem item, TView view)

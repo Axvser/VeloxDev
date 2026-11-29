@@ -63,9 +63,15 @@ public sealed class ViewPoolOptions
     public double ShrinkThreshold { get; set; } = 0.8d;
 
     /// <summary>
-    /// Gets or sets the maximum recycled views kept per runtime type; zero or negative means unlimited.
+    /// Gets or sets the maximum recycled views kept per runtime type. Defaults to 256; zero or negative means
+    /// unlimited.
     /// </summary>
-    public int MaxRecycledViewsPerType { get; set; }
+    /// <remarks>
+    /// A finite default bounds the parked heap after a full-visibility pass. Normal scrolling recycles fewer views
+    /// than the cap, so it does not destroy and re-create them; an unlimited pool keeps every one of the thousands
+    /// of views a full pass materialized until the pipeline is disposed.
+    /// </remarks>
+    public int MaxRecycledViewsPerType { get; set; } = 256;
 
     /// <summary>Creates an independent copy of this profile.</summary>
     /// <returns>A new profile with the same values.</returns>
