@@ -62,13 +62,19 @@ public static class WorkflowTreeEx
     /// <remarks>
     /// The number-based counterpart of <see cref="StandardSetPointer(ITreeComponent, Anchor)"/>: a surface move with
     /// no connection drag stores nothing, so it allocates nothing; only a live receiver port gets a placement.
+    /// <para>
+    /// A connection drag is exactly when the virtual link is visible: <see cref="StandardSendConnection"/> shows it
+    /// and <see cref="StandardResetVirtualLink"/> hides it. While it is hidden its endpoints are never drawn, so a
+    /// write there is not observable. The guard is what makes the promise hold for a default tree, whose virtual
+    /// link always carries both endpoints — without it every surface move paid for a placement nobody reads.
+    /// </para>
     /// </remarks>
     /// <param name="component">The tree whose virtual link is being moved.</param>
     /// <param name="horizontal">Canvas-local x.</param>
     /// <param name="vertical">Canvas-local y.</param>
     public static void StandardSetPointer(this ITreeComponent component, double horizontal, double vertical)
     {
-        if (component.VirtualLink is not { Sender: { } sender, Receiver: { } receiver })
+        if (component.VirtualLink is not { IsVisible: true, Sender: { } sender, Receiver: { } receiver })
         {
             return;
         }
