@@ -4,6 +4,9 @@
    input route. *@
 <CascadingValue TValue="WorkflowSurfaceBehavior" Value="@this" IsFixed="true">
 <CascadingValue TValue="SurfaceViewportFeed" Value="_feed">
+@* One module import for the whole surface: descendant node/slot/minimap behaviors borrow it instead of
+   importing again per component. *@
+<CascadingValue TValue="WorkflowJsModuleHandle" Value="_sharedModule">
     @* The surface is the key host: Delete reaches the input route and Escape closes the menu with no host
        code. Focus is taken on link hover with preventScroll, and contextmenu is the menu's entry point.
        The wheel is not bound here: the plain wheel needs a synchronous preventDefault, which only JS can do
@@ -60,5 +63,6 @@
             </div>
         }
     </div>
+</CascadingValue>
 </CascadingValue>
 </CascadingValue>

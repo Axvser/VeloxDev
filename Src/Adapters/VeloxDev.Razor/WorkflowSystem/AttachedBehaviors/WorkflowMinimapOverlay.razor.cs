@@ -140,6 +140,15 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
     private IJSObjectReference? _module;
     private DotNetObjectReference<WorkflowMinimapOverlay>? _dotNetRef;
     private IJSObjectReference? _handle;
+    private bool _ownsModule;
+
+    // 表面级共享的模块句柄：小地图不再自 import 一次。
+    [CascadingParameter]
+    private WorkflowJsModuleHandle? SharedModule { get; set; }
+
+    // 表面本身（级联）：小地图登记后表面才逐帧推视口块，没挂小地图时省掉这次 interop。
+    [CascadingParameter]
+    private WorkflowSurfaceBehavior? Surface { get; set; }
 
     // Core 状态下这层只保留渲染期快照与 JS 握手：订阅、缓存、映射、放置都在 MinimapPipelineCore。
     private readonly RazorMinimapViewportHost _viewportHost;
@@ -169,11 +178,16 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
     private const double MinimapMinSize = 20;
 
     // 树内容变化由 Core 的 RenderRequested 通知；这里只做 16ms 去抖 + 编组到渲染器上下文。
-    private readonly object _rebuildLock = new();
-    private bool _rebuildScheduled;
-    private CancellationTokenSource? _throttleCts;
+    // 去抖用「一个待处理标记 + 一次 Task.Delay」，不再每个脏事件新建并取消一个 CTS。
+    private int _rebuildScheduled;
     private bool _suppressRenderRequested;
-    private bool _disposed;
+    private volatile bool _disposed;
+
+    // 本次渲染是否重算过映射：只有那时才需要让 JS 按新映射复位视口块。
+    private bool _refreshViewport;
+
+    // 是否已向表面登记过视口块消费者（只有能成功 initMinimap 时才登记）。
+    private bool _registeredWithSurface;
 
     /// <summary>Creates the overlay and its Core pipeline.</summary>
     public WorkflowMinimapOverlay()
@@ -284,17 +298,46 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
 
         if (firstRender && !string.IsNullOrWhiteSpace(ScrollViewerId))
         {
-            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/VeloxDev.Razor/veloxdev.workflow.js");
-            _dotNetRef = DotNetObjectReference.Create(this);
-            _handle = await _module.InvokeAsync<IJSObjectReference>("initMinimap", _element, ScrollViewerId, _dotNetRef);
-            PushMapping();
+            _module = await ResolveModuleAsync();
+            if (_module is not null)
+            {
+                _dotNetRef = DotNetObjectReference.Create(this);
+                _handle = await _module.InvokeAsync<IJSObjectReference>("initMinimap", _element, ScrollViewerId, _dotNetRef);
+                PushMapping();
+
+                // 登记之后表面才逐帧推视口块；登记时它补推一次当前视口。
+                if (Surface is { } surface
+                    && string.Equals(surface.ScrollViewerId, ScrollViewerId, StringComparison.Ordinal))
+                {
+                    surface.RegisterMinimapViewport();
+                    _registeredWithSurface = true;
+                }
+            }
         }
 
-        // 每次重渲染后重新同步 JS 持有的视口块：重渲染会用陈旧的 .NET 状态（MappedViewport）重写它，而 refreshMinimapViewport 会再应用表面最近推过的当前世界矩形，块在平移中因此不会跳走。
-        if (_module is not null && !string.IsNullOrWhiteSpace(ScrollViewerId))
+        // 只有本次渲染重算过映射（框尺寸/内容适配可能变了）才让 JS 复位视口块；块 x/y/w/h 归 JS，
+        // 普通重渲染不改它，不必每帧跨一次 interop。
+        if (_refreshViewport && _module is not null && !string.IsNullOrWhiteSpace(ScrollViewerId))
         {
+            _refreshViewport = false;
             _ = _module.InvokeVoidAsync("refreshMinimapViewport", ScrollViewerId);
         }
+    }
+
+    // 表面已导入就借用（不释放），否则自己导入并负责释放。
+    private async ValueTask<IJSObjectReference?> ResolveModuleAsync()
+    {
+        if (SharedModule is { } shared)
+        {
+            var module = await shared.Ready;
+            if (module is not null)
+            {
+                return module;
+            }
+        }
+
+        _ownsModule = true;
+        return await JS.InvokeAsync<IJSObjectReference>("import", "./_content/VeloxDev.Razor/veloxdev.workflow.js");
     }
 
     /// <summary>
@@ -372,6 +415,7 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
         _mappedNodes = _drawContext?.MappedNodes;
         UpdatePlacement();
         PushMapping();
+        _refreshViewport = true;
     }
 
     // 可用区 → 小地图矩形。首次测量前 Available* 为 0，Core 退回原点 + 请求尺寸；内层盒子此时隐藏。
@@ -424,7 +468,8 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
             content.Left, content.Top, content.Right, content.Bottom);
     }
 
-    // Core 的 RenderRequested 可能从任意线程来；去抖后编组回渲染器上下文。
+    // Core 的 RenderRequested 可能从任意线程来；一个待处理标记 + 一次 16ms 延时把连续脏事件
+    // 合并成一次重算，不再每个脏事件分配并取消一个 CTS。
     private void OnPipelineRenderRequested(object? sender, EventArgs e)
     {
         if (_suppressRenderRequested || _disposed)
@@ -432,41 +477,30 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
             return;
         }
 
-        lock (_rebuildLock)
-        {
-            if (_rebuildScheduled)
-            {
-                return;
-            }
-
-            _rebuildScheduled = true;
-        }
-
-        _throttleCts?.Cancel();
-        _throttleCts?.Dispose();
-        var cts = new CancellationTokenSource();
-        _throttleCts = cts;
-        _ = RebuildAfterThrottleAsync(cts.Token);
-    }
-
-    private async Task RebuildAfterThrottleAsync(CancellationToken ct)
-    {
-        try
-        {
-            await Task.Delay(16, ct);
-        }
-        catch (OperationCanceledException)
+        if (Interlocked.Exchange(ref _rebuildScheduled, 1) != 0)
         {
             return;
         }
 
-        lock (_rebuildLock)
+        _ = RebuildAfterThrottleAsync();
+    }
+
+    private async Task RebuildAfterThrottleAsync()
+    {
+        await Task.Delay(16);
+        Interlocked.Exchange(ref _rebuildScheduled, 0);
+        if (_disposed)
         {
-            _rebuildScheduled = false;
+            return;
         }
 
         await InvokeAsync(() =>
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             Recompute();
             StateHasChanged();
         });
@@ -482,11 +516,10 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
         _pipeline.RenderRequested -= OnPipelineRenderRequested;
         _pipeline.Dispose();
 
-        _throttleCts?.Cancel();
-        _throttleCts?.Dispose();
-        lock (_rebuildLock)
+        if (_registeredWithSurface)
         {
-            _rebuildScheduled = false;
+            _registeredWithSurface = false;
+            Surface?.UnregisterMinimapViewport();
         }
 
         if (_handle is not null)
@@ -509,7 +542,7 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
         }
 
         _dotNetRef?.Dispose();
-        if (_module is not null)
+        if (_ownsModule && _module is not null)
         {
             try
             {

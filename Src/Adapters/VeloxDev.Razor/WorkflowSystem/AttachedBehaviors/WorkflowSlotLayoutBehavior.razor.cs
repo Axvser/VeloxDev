@@ -43,10 +43,15 @@ public partial class WorkflowSlotLayoutBehavior : ComponentBase, IAsyncDisposabl
     [Parameter]
     public RenderFragment? ChildContent { get; set; }
 
+    // 表面级共享的模块句柄：同一表面上每个节点不再各 import 一次。
+    [CascadingParameter]
+    private WorkflowJsModuleHandle? SharedModule { get; set; }
+
     private ElementReference _element;
     private IJSObjectReference? _module;
     private DotNetObjectReference<WorkflowSlotLayoutBehavior>? _dotNetRef;
     private IJSObjectReference? _handle;
+    private bool _ownsModule;
 
     // 测量时机归 JS；这里只把最近一批读数喂给 Core，由它套用共享的写回规则。
     private SlotLayoutPipelineCore? _pipeline;
@@ -61,10 +66,31 @@ public partial class WorkflowSlotLayoutBehavior : ComponentBase, IAsyncDisposabl
 
         if (firstRender && IsEnabled)
         {
-            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/VeloxDev.Razor/veloxdev.workflow.js");
+            _module = await ResolveModuleAsync();
+            if (_module is null)
+            {
+                return;
+            }
+
             _dotNetRef = DotNetObjectReference.Create(this);
             _handle = await _module.InvokeAsync<IJSObjectReference>("initSlotLayout", _element, _dotNetRef);
         }
+    }
+
+    // 表面已导入就借用（不释放），否则自己导入并负责释放。
+    private async ValueTask<IJSObjectReference?> ResolveModuleAsync()
+    {
+        if (SharedModule is { } shared)
+        {
+            var module = await shared.Ready;
+            if (module is not null)
+            {
+                return module;
+            }
+        }
+
+        _ownsModule = true;
+        return await JS.InvokeAsync<IJSObjectReference>("import", "./_content/VeloxDev.Razor/veloxdev.workflow.js");
     }
 
     /// <summary>
@@ -175,7 +201,7 @@ public partial class WorkflowSlotLayoutBehavior : ComponentBase, IAsyncDisposabl
         }
 
         _dotNetRef?.Dispose();
-        if (_module is not null)
+        if (_ownsModule && _module is not null)
         {
             try
             {
