@@ -15,7 +15,7 @@ namespace VeloxDev.Adapters.NativeSamplers
 
             var thickness1 = (Thickness)(start ?? new Thickness(0));
             var thickness2 = (Thickness)(end ?? thickness1);
-            property.SetValue(target, new Thickness(
+            property.WriteTyped(ref working, target, new Thickness(
                 thickness1.Left + t * (thickness2.Left - thickness1.Left),
                 thickness1.Top + t * (thickness2.Top - thickness1.Top),
                 thickness1.Right + t * (thickness2.Right - thickness1.Right),

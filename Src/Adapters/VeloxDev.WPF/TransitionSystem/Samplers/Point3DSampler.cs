@@ -15,7 +15,7 @@ namespace VeloxDev.Adapters.NativeSamplers
 
             var point1 = (Point3D)(start ?? new Point3D(0, 0, 0));
             var point2 = (Point3D)(end ?? point1);
-            property.SetValue(target, new Point3D(
+            property.WriteTyped(ref working, target, new Point3D(
                 point1.X + t * (point2.X - point1.X),
                 point1.Y + t * (point2.Y - point1.Y),
                 point1.Z + t * (point2.Z - point1.Z)));

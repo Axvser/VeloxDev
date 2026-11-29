@@ -15,7 +15,7 @@ namespace VeloxDev.Adapters.NativeSamplers
 
             var radius1 = (CornerRadius)(start ?? new CornerRadius(0));
             var radius2 = (CornerRadius)(end ?? radius1);
-            property.SetValue(target, new CornerRadius(
+            property.WriteTyped(ref working, target, new CornerRadius(
                 radius1.TopLeft + t * (radius2.TopLeft - radius1.TopLeft),
                 radius1.TopRight + t * (radius2.TopRight - radius1.TopRight),
                 radius1.BottomRight + t * (radius2.BottomRight - radius1.BottomRight),

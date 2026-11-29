@@ -15,7 +15,7 @@ namespace VeloxDev.Adapters.NativeSamplers
 
             var vector1 = (Vector)(start ?? new Vector(0, 0));
             var vector2 = (Vector)(end ?? vector1);
-            property.SetValue(target, new Vector(
+            property.WriteTyped(ref working, target, new Vector(
                 vector1.X + t * (vector2.X - vector1.X),
                 vector1.Y + t * (vector2.Y - vector1.Y)));
         }

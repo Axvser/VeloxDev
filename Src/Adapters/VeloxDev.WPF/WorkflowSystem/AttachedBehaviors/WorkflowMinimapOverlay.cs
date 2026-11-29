@@ -398,11 +398,107 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
     private Pen? _viewportPen;
     private RectangleGeometry? _clipGeometry;
 
+    // 节点层只在几何换了时重建：视口每滚一步都逐节点重画，会让 WPF 的保留式绘制内容每帧多分配
+    // O(节点数)。不能拿 MappedNodes 的实例当版本 —— Core 的视口更新与单节点更新都就地改写同一份
+    // 映射数组 —— 所以缓存键用映射几何的指纹 + 画刷/圆角/偏移，滚动每帧只追加一条 DrawDrawing。
+    private DrawingGroup? _nodeLayer;
+    private int _nodeLayerFingerprint;
+    private bool _nodeLayerKeyValid;
+    private Brush? _nodeLayerBrush;
+    private double _nodeLayerRadius;
+    private double _nodeLayerOffsetX;
+    private double _nodeLayerOffsetY;
+    private int _nodeLayerStableFrames;
+
     private static Pen GetPen(ref Pen? cache, Brush brush, double thickness)
     {
         if (cache is null || !ReferenceEquals(cache.Brush, brush) || cache.Thickness != thickness)
             cache = new Pen(brush, thickness);
         return cache;
+    }
+
+    private DrawingGroup? GetNodeLayer(
+        MinimapDrawContext context, double offsetX, double offsetY, double radius)
+    {
+        var brush = NodeBrush;
+        if (brush is null)
+        {
+            _nodeLayer = null;
+            _nodeLayerKeyValid = false;
+            _nodeLayerBrush = null;
+            return null;
+        }
+
+        var fingerprint = FingerprintMappedNodes(context);
+        var sameGeometry = _nodeLayerKeyValid
+            && _nodeLayerFingerprint == fingerprint
+            && ReferenceEquals(brush, _nodeLayerBrush)
+            && _nodeLayerRadius == radius
+            && _nodeLayerOffsetX == offsetX
+            && _nodeLayerOffsetY == offsetY;
+
+        if (!sameGeometry)
+        {
+            // 几何换了（拖动节点、选择器重建）：这一帧按原路直接画，不在这里重建绘制层 ——
+            // 连续拖动时每帧都重建一份保留式几何比原路径更贵，而拖动本身每帧都在换几何。
+            _nodeLayer = null;
+            _nodeLayerFingerprint = fingerprint;
+            _nodeLayerKeyValid = true;
+            _nodeLayerBrush = brush;
+            _nodeLayerRadius = radius;
+            _nodeLayerOffsetX = offsetX;
+            _nodeLayerOffsetY = offsetY;
+            _nodeLayerStableFrames = 0;
+            return null;
+        }
+
+        if (_nodeLayer is not null)
+        {
+            return _nodeLayer;
+        }
+
+        // 同一份映射连续第三帧才建：拖着节点时每帧都换映射，永远到不了这个门槛；滚动时第二帧起就走缓存。
+        if (++_nodeLayerStableFrames < 2)
+        {
+            return null;
+        }
+
+        var layer = new DrawingGroup();
+        using (var layerDc = layer.Open())
+        {
+            foreach (var node in context.MappedNodes)
+            {
+                layerDc.DrawRoundedRectangle(brush, null,
+                    new Rect(offsetX + node.Left, offsetY + node.Top, node.Width, node.Height), radius, radius);
+            }
+        }
+
+        // 默认画刷是冻结的，整层可冻结；冻结后 WPF 缓存它的绘制实现，滚动时不必每帧重走 2000 个子项。
+        // 调用方传入可变画刷时 CanFreeze 为假，保持不冻结以免画刷变色被吞掉。
+        if (layer.CanFreeze)
+        {
+            layer.Freeze();
+        }
+
+        _nodeLayer = layer;
+        return layer;
+    }
+
+    // 映射几何的指纹：就地改写让实例不再是版本，只能逐项哈希。索引遍历不装箱枚举器，也不分配。
+    private static int FingerprintMappedNodes(MinimapDrawContext context)
+    {
+        var nodes = context.MappedNodes;
+        var hash = 17;
+        for (var index = 0; index < nodes.Count; index++)
+        {
+            var node = nodes[index];
+            hash = unchecked(hash * 31 + node.Left.GetHashCode());
+            hash = unchecked(hash * 31 + node.Top.GetHashCode());
+            hash = unchecked(hash * 31 + node.Width.GetHashCode());
+            hash = unchecked(hash * 31 + node.Height.GetHashCode());
+        }
+
+        return hash;
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -437,14 +533,18 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
         dc.PushClip(_clipGeometry);
         try
         {
-            // 节点
-            if (NodeBrush is not null)
+            // 节点：同一份映射沿用缓存的绘制层，滚动时不再逐节点重建保留式绘制内容。
+            var nodeRadius = Math.Max(0, context.NodeCornerRadius);
+            if (GetNodeLayer(context, offsetX, offsetY, nodeRadius) is { } nodeLayer)
             {
-                var ncr = Math.Max(0, context.NodeCornerRadius);
+                dc.DrawDrawing(nodeLayer);
+            }
+            else if (NodeBrush is { } nodeBrush)
+            {
                 foreach (var node in context.MappedNodes)
                 {
-                    dc.DrawRoundedRectangle(NodeBrush, null,
-                        new Rect(offsetX + node.Left, offsetY + node.Top, node.Width, node.Height), ncr, ncr);
+                    dc.DrawRoundedRectangle(nodeBrush, null,
+                        new Rect(offsetX + node.Left, offsetY + node.Top, node.Width, node.Height), nodeRadius, nodeRadius);
                 }
             }
 
