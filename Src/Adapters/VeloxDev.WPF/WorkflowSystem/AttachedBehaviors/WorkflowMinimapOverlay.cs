@@ -23,21 +23,23 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
 {
     // ── 依赖属性 ────────────────────────────────────────────────────────────
 
+    // 滚动/视口偏移只移动视口块，不动节点几何：走 OnViewportChanged（只重算视口矩形），
+    // 而非 OnPropChanged（整套放置与 O(节点数) 的映射列表）。
     public static readonly DependencyProperty ScrollOffsetXProperty =
         DependencyProperty.Register(nameof(ScrollOffsetX), typeof(double), typeof(WorkflowMinimapOverlay),
-            new FrameworkPropertyMetadata(0d, OnPropChanged));
+            new FrameworkPropertyMetadata(0d, OnViewportChanged));
 
     public static readonly DependencyProperty ScrollOffsetYProperty =
         DependencyProperty.Register(nameof(ScrollOffsetY), typeof(double), typeof(WorkflowMinimapOverlay),
-            new FrameworkPropertyMetadata(0d, OnPropChanged));
+            new FrameworkPropertyMetadata(0d, OnViewportChanged));
 
     public static readonly DependencyProperty ContentOffsetXProperty =
         DependencyProperty.Register(nameof(ContentOffsetX), typeof(double), typeof(WorkflowMinimapOverlay),
-            new FrameworkPropertyMetadata(0d, OnPropChanged));
+            new FrameworkPropertyMetadata(0d, OnViewportChanged));
 
     public static readonly DependencyProperty ContentOffsetYProperty =
         DependencyProperty.Register(nameof(ContentOffsetY), typeof(double), typeof(WorkflowMinimapOverlay),
-            new FrameworkPropertyMetadata(0d, OnPropChanged));
+            new FrameworkPropertyMetadata(0d, OnViewportChanged));
 
     public static readonly DependencyProperty WorkflowTreeProperty =
         DependencyProperty.Register(nameof(WorkflowTree), typeof(ITreeComponent), typeof(WorkflowMinimapOverlay),
@@ -45,11 +47,11 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
 
     public static readonly DependencyProperty ViewportWidthProperty =
         DependencyProperty.Register(nameof(ViewportWidth), typeof(double), typeof(WorkflowMinimapOverlay),
-            new FrameworkPropertyMetadata(1d, OnPropChanged));
+            new FrameworkPropertyMetadata(1d, OnViewportChanged));
 
     public static readonly DependencyProperty ViewportHeightProperty =
         DependencyProperty.Register(nameof(ViewportHeight), typeof(double), typeof(WorkflowMinimapOverlay),
-            new FrameworkPropertyMetadata(1d, OnPropChanged));
+            new FrameworkPropertyMetadata(1d, OnViewportChanged));
 
     public static readonly DependencyProperty IsMinimapVisibleProperty =
         DependencyProperty.Register(nameof(IsMinimapVisible), typeof(bool), typeof(WorkflowMinimapOverlay),
@@ -91,27 +93,27 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
 
     public static readonly DependencyProperty MinimapBackgroundProperty =
         DependencyProperty.Register(nameof(MinimapBackground), typeof(Brush), typeof(WorkflowMinimapOverlay),
-            new FrameworkPropertyMetadata(new SolidColorBrush(Color.FromArgb(0x33, 0x1E, 0x1E, 0x1E)), OnPropChanged));
+            new FrameworkPropertyMetadata(FrozenBrush(Color.FromArgb(0x33, 0x1E, 0x1E, 0x1E)), OnPropChanged));
 
     public static readonly DependencyProperty MinimapBorderBrushProperty =
         DependencyProperty.Register(nameof(MinimapBorderBrush), typeof(Brush), typeof(WorkflowMinimapOverlay),
-            new FrameworkPropertyMetadata(new SolidColorBrush(Color.FromArgb(220, 148, 163, 184)), OnPropChanged));
+            new FrameworkPropertyMetadata(FrozenBrush(Color.FromArgb(220, 148, 163, 184)), OnPropChanged));
 
     public static readonly DependencyProperty NodeBrushProperty =
         DependencyProperty.Register(nameof(NodeBrush), typeof(Brush), typeof(WorkflowMinimapOverlay),
-            new FrameworkPropertyMetadata(new SolidColorBrush(Color.FromArgb(220, 56, 189, 248)), OnPropChanged));
+            new FrameworkPropertyMetadata(FrozenBrush(Color.FromArgb(220, 56, 189, 248)), OnPropChanged));
 
     public static readonly DependencyProperty LinkBrushProperty =
         DependencyProperty.Register(nameof(LinkBrush), typeof(Brush), typeof(WorkflowMinimapOverlay),
-            new FrameworkPropertyMetadata(new SolidColorBrush(Color.FromArgb(180, 180, 200, 220)), OnPropChanged));
+            new FrameworkPropertyMetadata(FrozenBrush(Color.FromArgb(180, 180, 200, 220)), OnPropChanged));
 
     public static readonly DependencyProperty ViewportStrokeProperty =
         DependencyProperty.Register(nameof(ViewportStroke), typeof(Brush), typeof(WorkflowMinimapOverlay),
-            new FrameworkPropertyMetadata(new SolidColorBrush(Color.FromArgb(240, 255, 255, 255)), OnPropChanged));
+            new FrameworkPropertyMetadata(FrozenBrush(Color.FromArgb(240, 255, 255, 255)), OnPropChanged));
 
     public static readonly DependencyProperty ViewportFillProperty =
         DependencyProperty.Register(nameof(ViewportFill), typeof(Brush), typeof(WorkflowMinimapOverlay),
-            new FrameworkPropertyMetadata(new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)), OnPropChanged));
+            new FrameworkPropertyMetadata(FrozenBrush(Color.FromArgb(40, 255, 255, 255)), OnPropChanged));
 
     public static readonly DependencyProperty ViewportStrokeThicknessProperty =
         DependencyProperty.Register(nameof(ViewportStrokeThickness), typeof(double), typeof(WorkflowMinimapOverlay),
@@ -183,10 +185,12 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
 
     private readonly MinimapPipeline pipeline;
     private readonly MinimapInputHost inputHost;
+    private readonly Action invalidateVisual;
     private ScrollViewer? scrollViewer;
 
     public WorkflowMinimapOverlay()
     {
+        invalidateVisual = InvalidateVisual;
         inputHost = new MinimapInputHost(this);
         pipeline = new MinimapPipeline(new MinimapRenderer(this), new MinimapViewportHost(this), inputHost);
         pipeline.RenderRequested += OnPipelineRenderRequested;
@@ -261,10 +265,28 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
     private static void OnPropChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         => ((WorkflowMinimapOverlay)d).OnSettingChanged();
 
+    private static void OnViewportChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        => ((WorkflowMinimapOverlay)d).OnViewportSettingChanged();
+
+    // 默认画刷是类型级共享的 Freezable：冻结后既不会被误改，也能跨 dispatcher 使用。
+    private static SolidColorBrush FrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
     private void OnSettingChanged()
     {
+        // 尺寸/放置/可用区/节点圆角变了：整套映射都要重算。
         RefreshPipelineSettings();
         pipeline.Invalidate();
+    }
+
+    private void OnViewportSettingChanged()
+    {
+        // 只移动视口块：节点映射与放置沿用上一趟，避免每次滚动重建 O(节点数) 的列表。
+        pipeline.InvalidateViewport();
     }
 
     private void OnPipelineRenderRequested(object? s, EventArgs e) => MarkDirty();
@@ -283,7 +305,8 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
         }
         else
         {
-            Dispatcher.BeginInvoke(InvalidateVisual);
+            // 复用缓存的委托：方法组转委托每次都会分配一枚。
+            Dispatcher.BeginInvoke(invalidateVisual);
         }
     }
 
