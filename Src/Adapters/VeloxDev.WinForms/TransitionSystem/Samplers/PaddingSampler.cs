@@ -16,7 +16,7 @@
 
             var padding1 = (Padding)(start ?? DefaultPadding);
             var padding2 = (Padding)(end ?? padding1);
-            property.SetValue(target, new Padding(
+            property.WriteTyped(ref working, target, new Padding(
                 padding1.Left + (int)(t * (padding2.Left - padding1.Left)),
                 padding1.Top + (int)(t * (padding2.Top - padding1.Top)),
                 padding1.Right + (int)(t * (padding2.Right - padding1.Right)),
