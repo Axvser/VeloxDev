@@ -121,7 +121,11 @@ public sealed class ViewContainer : IViewContainer<Panel, FrameworkElement, IWor
         var count = VisualTreeHelper.GetChildrenCount(node);
         for (var index = 0; index < count; index++)
         {
-            CollectItems(VisualTreeHelper.GetChild(node, index), controls);
+            var child = VisualTreeHelper.GetChild(node, index);
+            if (child is not null)
+            {
+                CollectItems(child, controls);
+            }
         }
     }
 
