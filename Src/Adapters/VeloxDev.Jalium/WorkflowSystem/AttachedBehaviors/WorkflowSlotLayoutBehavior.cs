@@ -130,12 +130,43 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
     public static void Refresh(FrameworkElement control) => RequestMeasure(control, SlotLayoutTrigger.Viewport);
 
     /// <summary>Re-measures the slots immediately, for callers that already ran the layout pass.</summary>
+    /// <remarks>
+    /// <para>
+    /// A caller uses this after it changed the canvas transform, because the layout trigger cannot see a
+    /// transform-only change. Two shapes answer that differently:
+    /// </para>
+    /// <list type="bullet">
+    /// <item>
+    /// The shipped template binds the card's size to <see cref="INodeComponent.Size"/>, and that getter
+    /// collapses with <see cref="CanvasLayout.Scale"/>. So a zoom notch changes the view's measured size,
+    /// the layout pass that already ran fired <see cref="FrameworkElement.SizeChanged"/> and the pipeline
+    /// measured — this call would only recompute anchors that are already correct. It goes through the
+    /// stamp-checked request instead: identical inputs are suppressed, and inputs that moved since the
+    /// certified pass still flush synchronously inside this call.
+    /// </item>
+    /// <item>
+    /// A template with a fixed design size (its view size does not track the model size) hides the zoom
+    /// from the stamp, so it keeps the unconditional measure — the reason this method exists.
+    /// </item>
+    /// </list>
+    /// </remarks>
     public static void SyncNow(FrameworkElement control)
     {
-        if (control.GetValue(StateProperty) is LayoutState { Pipeline: { } pipeline })
+        if (control.GetValue(StateProperty) is not LayoutState { Pipeline: { } pipeline })
         {
-            pipeline.Measure();
+            return;
         }
+
+        var size = pipeline.Node.Size;
+        var tracksModel = Math.Abs(control.ActualWidth - size.Width) <= 0.5d
+                       && Math.Abs(control.ActualHeight - size.Height) <= 0.5d;
+        if (tracksModel)
+        {
+            pipeline.RequestMeasure(SlotLayoutTrigger.Layout);
+            return;
+        }
+
+        pipeline.Measure();
     }
 
     private static void OnIsEnabledChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)

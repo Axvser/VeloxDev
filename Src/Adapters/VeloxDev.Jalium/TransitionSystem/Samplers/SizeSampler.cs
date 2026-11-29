@@ -1,4 +1,4 @@
-﻿using Jalium.UI;
+using Jalium.UI;
 
 namespace VeloxDev.Adapters.NativeSamplers
 {
@@ -21,7 +21,7 @@ namespace VeloxDev.Adapters.NativeSamplers
             var size = new BoundedProgress(t, 0d, double.PositiveInfinity);
             size.Add(s1.Width, s2.Width);
             size.Add(s1.Height, s2.Height);
-            property.SetValue(target, new Size(
+            property.WriteTyped(ref working, target, new Size(
                 s1.Width + deltaWidth * size.Progress,
                 s1.Height + deltaHeight * size.Progress));
         }

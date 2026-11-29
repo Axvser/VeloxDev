@@ -150,6 +150,18 @@ public static class WorkflowSurfaceBehavior
 
         // 视口恢复状态机：捕获、排队、只恢复一次都在 Core，本类只提供延迟与落点。
         public SurfaceViewportRestoreCore? Restore;
+
+        // 键盘路由的句柄：键不进 PointerEventPool（池只有指针族），而一次按键路由同样是同步读完的，
+        // 所以本表面留一个，每次路由开头清零 —— 上一笔的裁决不会漏进这一笔（见 BeginRoute）。
+        public WorkflowEventHandle RouteHandle { get; } = new();
+
+        // 虚拟连线端点的落点：SetPointer 会把它拷成新 Anchor，所以这个实例同样只在一次移动内有效。
+        public Anchor PointerAnchor { get; } = new();
+
+        // 一次缩放提交里先测量节点、后重画连线；两趟合并成一趟时收集到的连线视图，到这里复用。
+        public List<FrameworkElement> ZoomLinks { get; } = [];
+
+        public Action? ZoomLinksAction;
     }
 
     /// <summary>The attached property that turns the surface on for a host.</summary>
@@ -343,34 +355,46 @@ public static class WorkflowSurfaceBehavior
         // stay at the pre-zoom visual, and the error survives zooming back out.
         if (state.Canvas is not null)
         {
+            // One pass over the canvas: measure node views inline, and collect the link views instead of
+            // walking the whole child list a second time in the deferred callback. The deferred callback
+            // replays only what this pass found; a link materialized after it renders fresh anyway.
+            state.ZoomLinks.Clear();
             foreach (var child in state.Canvas.Children)
             {
-                if (child is FrameworkElement view && view.DataContext is INodeComponent)
+                if (child is not FrameworkElement view)
                 {
-                    // NotifyZoomCommitted runs after the caller's UpdateLayout, so the slot geometry is
-                    // final: measure inline. Scheduling it for the render batch leaves one frame where
-                    // the nodes have moved and the links still use the previous anchors (jitter).
+                    continue;
+                }
+
+                // NotifyZoomCommitted runs after the caller's UpdateLayout, so the slot geometry is
+                // final: measure inline. Scheduling it for the render batch leaves one frame where
+                // the nodes have moved and the links still use the previous anchors (jitter).
+                if (view.DataContext is INodeComponent)
+                {
                     WorkflowSlotLayoutBehavior.SyncNow(view);
+                }
+                else if (view.DataContext is ILinkComponent)
+                {
+                    state.ZoomLinks.Add(view);
                 }
             }
 
             // The slot anchors are written later in the render batch; repaint the link views once
             // after it so a zoom notch never lands with the previous frame's endpoints.
-            host.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
+            var links = state.ZoomLinks;
+            state.ZoomLinksAction ??= () =>
             {
                 if (state.Canvas is null)
                 {
                     return;
                 }
 
-                foreach (var child in state.Canvas.Children)
+                foreach (var link in links)
                 {
-                    if (child is FrameworkElement view && view.DataContext is ILinkComponent)
-                    {
-                        view.InvalidateVisual();
-                    }
+                    link.InvalidateVisual();
                 }
-            }));
+            };
+            host.Dispatcher.BeginInvoke(DispatcherPriority.Render, state.ZoomLinksAction);
         }
 
         host.InvalidateVisual();
@@ -670,8 +694,7 @@ public static class WorkflowSurfaceBehavior
         // Ctrl+滚轮也先过路由：订阅者在树自己的 InputRelay 上置 PreventDefault 就是「这一次别缩放」。
         // 不读它，这条唯一不进路由的手势就没人能否决。非 Ctrl 的滚轮走 OnMouseWheel 那条，两支笔互不重叠。
         var zoomHandle = RoutePointer(state, host, e.GetPosition(host), WorldPoint(state, e), e.OriginalSource as DependencyObject,
-            (p, t, h) => new Wf.PointerWheelEventArgs(
-                p, Modifiers(e.KeyboardModifiers), host, t, 0d, e.Delta / 120d, h));
+            PointerRouteKind.Wheel, e.KeyboardModifiers, wheelDelta: e.Delta / 120d);
         if (zoomHandle.PreventDefault)
         {
             return;
@@ -1210,8 +1233,7 @@ public static class WorkflowSurfaceBehavior
         }
 
         state.PressHandle = RoutePointer(state, host, e.GetPosition(host), WorldPoint(state, e), e.OriginalSource as DependencyObject,
-            (p, t, h) => new Wf.PointerPressedEventArgs(
-                p, Modifiers(e.KeyboardModifiers), host, t, ButtonOf(e.ChangedButton), 1, h));
+            PointerRouteKind.Pressed, e.KeyboardModifiers, ButtonOf(e.ChangedButton));
         state.RoutedPress = e;
 
         // 订阅者在这一笔上说「走自己的路」，平移就让开。
@@ -1249,7 +1271,18 @@ public static class WorkflowSurfaceBehavior
         // 拉线时指针下挂着橡皮筋：把指针的世界坐标喂给树，虚拟连线那一端就跟着走，
         // 池化出来的连线视图按绑定重画 —— 预览是这么来的，表面不自己画一笔。
         var world = WorldPoint(state, e);
-        tree.SetPointerCommand.Execute(new Anchor(world.X, world.Y, 0));
+
+        // 橡皮筋只在拖拽期间可见：StandardSendConnection 把两端锚点设到发起槽位、置 IsVisible 之后，
+        // 移动才需要把另一端喂给 StandardSetPointer；StandardResetVirtualLink 置回 false 并清空锚点。
+        // 隐藏时那条命令对模型没有任何可观察的效果，整条命令（及其通知）这一笔移动可以省掉。
+        // 复用的 PointerAnchor 只在这条命令内有效：它把坐标拷进 Receiver.Anchor，不留引用。
+        if (tree.VirtualLink is { IsVisible: true, Sender: not null, Receiver: not null })
+        {
+            state.PointerAnchor.Horizontal = world.X;
+            state.PointerAnchor.Vertical = world.Y;
+            state.PointerAnchor.Layer = 0;
+            tree.SetPointerCommand.Execute(state.PointerAnchor);
+        }
 
         // 橡皮筋挂着的那段时间不转发 PointerMoved，否则沿途经过的实连线会一路亮起；
         // 候选接收口仍报给树，槽的 preview 位与虚拟连线的阶段由几何命中回答。
@@ -1260,8 +1293,7 @@ public static class WorkflowSurfaceBehavior
         }
 
         RoutePointer(state, host, e.GetPosition(host), world, e.OriginalSource as DependencyObject,
-            (p, t, h) => new Wf.PointerMovedEventArgs(
-                p, Modifiers(e.KeyboardModifiers), host, t, h));
+            PointerRouteKind.Moved, e.KeyboardModifiers);
     }
 
     private static void PanMoved(FrameworkElement host, SurfaceState state, MouseEventArgs e)
@@ -1323,8 +1355,7 @@ public static class WorkflowSurfaceBehavior
         if (state.Tree is not null)
         {
             RoutePointer(state, host, e.GetPosition(host), WorldPoint(state, e), e.OriginalSource as DependencyObject,
-                (p, t, h) => new Wf.PointerReleasedEventArgs(
-                    p, Modifiers(e.KeyboardModifiers), host, t, ButtonOf(e.ChangedButton), 1, h));
+                PointerRouteKind.Released, e.KeyboardModifiers, ButtonOf(e.ChangedButton));
         }
 
         if (state.IsPanning)
@@ -1360,8 +1391,8 @@ public static class WorkflowSurfaceBehavior
     {
         if (sender is FrameworkElement host && States.TryGetValue(host, out var state) && state.Tree is { } tree)
         {
-            WorkflowInput.For(tree).Route(new Wf.PointerExitedEventArgs(
-                new Anchor(), Wf.InputModifiers.None, host, null, new WorkflowEventHandle()));
+            WorkflowInput.For(tree).Route(PointerEventPool.RentExited(
+                0d, 0d, 0, Wf.InputModifiers.None, host, null));
         }
     }
 
@@ -1397,8 +1428,7 @@ public static class WorkflowSurfaceBehavior
         }
 
         var handle = RoutePointer(state, host, e.GetPosition(host), WorldPoint(state, e), e.OriginalSource as DependencyObject,
-            (p, t, h) => new Wf.PointerWheelEventArgs(
-                p, Modifiers(e.KeyboardModifiers), host, t, 0d, e.Delta / 120d, h));
+            PointerRouteKind.Wheel, e.KeyboardModifiers, wheelDelta: e.Delta / 120d);
 
         // 到这里为止平台一次都没滚过 —— 拦下来，再按裁决决定这一笔的归属。
         e.Handled = true;
@@ -1525,7 +1555,7 @@ public static class WorkflowSurfaceBehavior
         // 键也过输入路由。target 用路由**已经在维护**的那个指针目标，不再要求「指针停在一条线上」：
         // Ctrl+Z 是树级的键，指针在空白画布上时链的尽头仍是树。
         input.Route(new Wf.KeyDownEventArgs(
-            ToKey(e.Key), (int)e.Key, Modifiers(e.KeyboardModifiers), false, host, input.PointerTarget, new WorkflowEventHandle()));
+            ToKey(e.Key), (int)e.Key, Modifiers(e.KeyboardModifiers), false, host, input.PointerTarget, BeginRoute(state)));
 
         // 只吞本层自己那一手管的键。先前只在指针下有连线时才转发、且无条件吞 Delete，方向键与翻页键因此
         // 进不来；其余六家也只吞 Delete，与它们同形。
@@ -1543,7 +1573,34 @@ public static class WorkflowSurfaceBehavior
         }
 
         input.Route(new Wf.KeyUpEventArgs(
-            ToKey(e.Key), (int)e.Key, Modifiers(e.KeyboardModifiers), false, host, input.PointerTarget, new WorkflowEventHandle()));
+            ToKey(e.Key), (int)e.Key, Modifiers(e.KeyboardModifiers), false, host, input.PointerTarget, BeginRoute(state)));
+    }
+
+    // 四种指针动作只差构造哪个 args；句柄、位置与目标的取法相同。用枚举而不是 Func<...>：每个事件
+    // 捕获宿主与平台事件对象的闭包是这条路径上最大的一笔托管分配。
+    private enum PointerRouteKind
+    {
+        Moved,
+        Pressed,
+        Released,
+        Wheel,
+    }
+
+    // ── 路由寿命契约 ──────────────────────────────────────────────────────
+    // 指针事件从 Core 的 PointerEventPool 租用（Rent*），句柄与位置都随实例走：
+    //   1. 租到的实例只在本次同步 Route 期间有效；Route 在 finally 里把它还回池，下一次同种 Rent 会改写
+    //      位置、清零句柄否决位。订阅者要在路由之后留存，必须 Snapshot()（或 Position.Clone()）。
+    //   2. 句柄的标志在 **Rent 时** 清零、归还时不清，所以本类可以像其余六家一样在 Route 返回后立刻读
+    //      args.Handle 的裁决；但不要把这个句柄存进跨事件的字段。
+    //   3. 回车/退出等 Core 在路由里合成的 entered/exited 已经各自 Snapshot 位置，可以安全留存。
+    // 这条契约在 Jalium 的输入面上成立：订阅者（含本类 OnLinkPointerPressed）都在回调内同步读完，
+    // 没有任何一处把 e.Position / e.Handle 存进字段。
+    private static WorkflowEventHandle BeginRoute(SurfaceState state)
+    {
+        var handle = state.RouteHandle;
+        handle.PreventDefault = false;
+        handle.StopPropagation = false;
+        return handle;
     }
 
     // 两个系各取一次：anchor 是宿主系（菜单定位按宿主坐标算屏幕坐标），world 是画布系。
@@ -1555,15 +1612,19 @@ public static class WorkflowSurfaceBehavior
         Point anchorPoint,
         Point worldPoint,
         DependencyObject? hit,
-        Func<Anchor, IWorkflowComponent?, WorkflowEventHandle, Wf.PointerEventArgs> args)
+        PointerRouteKind kind,
+        ModifierKeys modifiers,
+        Wf.MouseButton button = Wf.MouseButton.None,
+        double wheelDelta = 0d)
     {
         if (state.Input is not { } input)
         {
+            // 表面还没绑树，这一笔不会被路由 —— 返回一个不参与池的句柄，调用方读到的就是「没否决」。
             return new WorkflowEventHandle();
         }
 
         var target = ResolveTarget(hit, input.Tree, worldPoint.X, worldPoint.Y, input.HitRadius);
-        return RouteTo(state, host, anchorPoint, target, args);
+        return RouteTo(state, host, anchorPoint, target, kind, modifiers, button, wheelDelta);
     }
 
     // 已经知道目标是谁的那一处（组件自报家门）走这里，不再由指针位置反推。
@@ -1572,24 +1633,39 @@ public static class WorkflowSurfaceBehavior
         FrameworkElement host,
         Point anchorPoint,
         IWorkflowComponent? target,
-        Func<Anchor, IWorkflowComponent?, WorkflowEventHandle, Wf.PointerEventArgs> args)
+        PointerRouteKind kind,
+        ModifierKeys modifiers,
+        Wf.MouseButton button,
+        double wheelDelta = 0d)
     {
-        var handle = new WorkflowEventHandle();
-
         if (state.Input is not { } input)
         {
-            return handle;
+            return new WorkflowEventHandle();
         }
 
-        input.Route(args(new Anchor(anchorPoint.X, anchorPoint.Y, 0), target, handle));
+        var inputModifiers = Modifiers(modifiers);
+        Wf.PointerEventArgs args = kind switch
+        {
+            PointerRouteKind.Pressed => PointerEventPool.RentPressed(
+                anchorPoint.X, anchorPoint.Y, 0, inputModifiers, host, target, button, 1),
+            PointerRouteKind.Released => PointerEventPool.RentReleased(
+                anchorPoint.X, anchorPoint.Y, 0, inputModifiers, host, target, button, 1),
+            PointerRouteKind.Wheel => PointerEventPool.RentWheel(
+                anchorPoint.X, anchorPoint.Y, 0, inputModifiers, host, target, 0d, wheelDelta),
+            _ => PointerEventPool.RentMoved(
+                anchorPoint.X, anchorPoint.Y, 0, inputModifiers, host, target),
+        };
 
+        input.Route(args);
+
+        // Route 已把池化实例还回池，但句柄的否决位在 Rent 之前保持原样，所以这里读到的仍是本次裁决。
         // 命中一条线就把键盘焦点收到表面：Delete 才进得来（与其余六家一致）。
         if (input.HoveredLink is not null)
         {
             host.Focus();
         }
 
-        return handle;
+        return args.Handle;
     }
 
     // 指针底下是什么，由适配器回答 —— 节点和插槽也是答案的一部分。只认连线的话，路由的 Target 就永远
@@ -1597,18 +1673,22 @@ public static class WorkflowSurfaceBehavior
     private static IWorkflowComponent? ResolveTarget(
         DependencyObject? hit, ITreeComponent tree, double x, double y, double radius)
     {
-        if (hit is not null)
+        // 直接走父链，不用 yield：每次移动一个迭代器对象，是这条路径上第二大的固定分配。
+        var candidate = hit;
+        while (candidate is not null)
         {
-            foreach (var candidate in EnumerateSelfAndVisualAncestors(hit))
+            if (candidate is FrameworkElement element)
             {
-                switch (candidate)
+                switch (element.DataContext)
                 {
-                    case FrameworkElement { DataContext: INodeComponent node }:
+                    case INodeComponent node:
                         return node;
-                    case FrameworkElement { DataContext: ISlotComponent slot }:
+                    case ISlotComponent slot:
                         return slot;
                 }
             }
+
+            candidate = VisualTreeHelper.GetParent(candidate);
         }
 
         return tree.HitTestVisibleLinks(x, y, radius);
@@ -1643,8 +1723,7 @@ public static class WorkflowSurfaceBehavior
         }
 
         var handle = RouteTo(state, host, e.GetPosition(host), component,
-            (p, t, h) => new Wf.PointerPressedEventArgs(
-                p, Modifiers(e.KeyboardModifiers), host, component, ButtonOf(e.ChangedButton), 1, h));
+            PointerRouteKind.Pressed, e.KeyboardModifiers, ButtonOf(e.ChangedButton));
 
         // 标记这一笔已路由：表面在按下源上不再重复路由同一个物理按下。
         state.RoutedPress = e;
@@ -1672,25 +1751,26 @@ public static class WorkflowSurfaceBehavior
     // 画布 / 滚动视口 / 指定的按下源 / 网格装饰器之一 —— `PointerPressSourceName` 就是在这里被消费的。
     private static bool IsBlankSurfaceInteraction(DependencyObject source, SurfaceState state)
     {
-        if (IsNodeOrSlotVisual(source))
+        // 一条父链一次走完，三个判据各记一个标志：原先 ToArray() + 三次 LINQ 每按一次分配一个数组。
+        var onNodeOrSlot = false;
+        var onScrollBar = false;
+        var onSurfacePart = false;
+        var onPresenter = false;
+
+        var candidate = source;
+        while (candidate is not null)
         {
-            return false;
+            onNodeOrSlot |= IsNodeOrSlotVisual(candidate);
+            onScrollBar |= candidate is ScrollBar;
+            onSurfacePart |= IsSurfacePart(candidate, state);
+            onPresenter |= candidate is ScrollContentPresenter;
+            candidate = VisualTreeHelper.GetParent(candidate);
         }
 
-        var ancestors = EnumerateSelfAndVisualAncestors(source).ToArray();
-        if (ancestors.Any(IsNodeOrSlotVisual))
-        {
-            return false;
-        }
-
-        // 按在滚动条上是要滚，不是要平移画布。
-        if (source is ScrollBar || ancestors.Any(x => x is ScrollBar))
-        {
-            return false;
-        }
-
-        return IsSurfacePart(source, state)
-            || ancestors.Any(x => IsSurfacePart(x, state) || x is ScrollContentPresenter);
+        // 先排除节点与端口的视觉，再排除滚动条（按在滚动条上是要滚，不是要平移画布），
+        // 最后要求命中链上出现画布 / 滚动视口 / 指定的按下源 / 网格装饰器之一 ——
+        // `PointerPressSourceName` 就是在这里被消费的。
+        return !onNodeOrSlot && !onScrollBar && (onSurfacePart || onPresenter);
     }
 
     private static bool IsSurfacePart(DependencyObject candidate, SurfaceState state)
