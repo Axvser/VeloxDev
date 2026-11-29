@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -304,10 +305,9 @@ public sealed class WorkflowSurfaceBehavior
 
     private static void OnVisualConfigurationChanged(IWinformsObject target, DependencyPropertyChangedEventArgs e)
     {
-        _ = e;
         if (target is VisualElement root && Controllers.TryGetValue(root, out var controller))
         {
-            controller.OnConfigurationChanged();
+            controller.OnConfigurationChanged(e.Property);
         }
     }
 
@@ -385,15 +385,31 @@ public sealed class WorkflowSurfaceBehavior
             _host = null;
         }
 
-        public void OnConfigurationChanged()
+        public void OnConfigurationChanged(DependencyProperty? property)
         {
             if (_host is not { } host || !States.TryGetValue(host, out var state) || !state.Attached)
             {
                 return;
             }
 
+            // 连线外观只写已有视图的 DP：旧行为让任何配置变化都丢掉并重物化整个可见集。
+            if (IsLinkStyleProperty(property))
+            {
+                ApplyConfig(host);
+                ApplyLinkStyles(state);
+                return;
+            }
+
             ApplyAndRefresh(host);
         }
+
+        private static bool IsLinkStyleProperty(DependencyProperty? property)
+            => ReferenceEquals(property, VisualLinkColorProperty)
+               || ReferenceEquals(property, VisualLinkThicknessProperty)
+               || ReferenceEquals(property, VisualLinkHoverColorProperty)
+               || ReferenceEquals(property, VisualLinkHoverThicknessProperty)
+               || ReferenceEquals(property, VisualLinkVirtualColorProperty)
+               || ReferenceEquals(property, VisualLinkGlowProperty);
 
         private void ApplyAndRefresh(VisualHost host)
         {
@@ -890,6 +906,8 @@ public sealed class WorkflowSurfaceBehavior
             return;
         }
 
+        state.WatchTreeNodes(resolved);
+
         // The visual surface zooms through its camera, not through the model's collapse factor.
         if (resolved.Layout is { } layout
             && (Math.Abs(layout.Scale.Horizontal - 1d) > 0.0001d || Math.Abs(layout.Scale.Vertical - 1d) > 0.0001d))
@@ -916,6 +934,10 @@ public sealed class WorkflowSurfaceBehavior
     {
         if (state.Tree is { } tree)
         {
+            state.UnwatchTreeNodes(tree);
+            state.WorldBoundsValid = false;
+            state.WorldBoundsTree = null;
+
             if (tree.Layout is { } layout)
             {
                 layout.ViewportOffset = new Wf.Offset(
@@ -1063,13 +1085,14 @@ public sealed class WorkflowSurfaceBehavior
 
         state.ExternalOriginX = (float)(bounds.MinX * cameraZoom);
         state.ExternalOriginY = (float)(bounds.MinY * cameraZoom);
-        canvas.Transform = new Matrix(
-            (float)state.Zoom,
-            0f,
-            0f,
-            (float)state.Zoom,
-            state.Pan.X + state.Content.X,
-            state.Pan.Y + state.Content.Y);
+
+        // 一块画布一个矩阵：原地改元素，不再每次相机调用 new 一个 GDI+ Matrix 丢给终结器。
+        // 旧矩阵已被 Easel 的 Transform setter 丢掉且从不 Dispose（VisualElement.Dispose 也不管它）。
+        var matrix = state.CameraMatrix ??= new Matrix();
+        matrix.Reset();
+        matrix.Scale((float)state.Zoom, (float)state.Zoom);
+        matrix.Translate(state.Pan.X + state.Content.X, state.Pan.Y + state.Content.Y, MatrixOrder.Append);
+        canvas.Transform = matrix;
         canvas.InvalidateVisual();
 
         if (state.Scroll is VisualScrollViewer viewer)
@@ -1248,25 +1271,8 @@ public sealed class WorkflowSurfaceBehavior
         var maxX = Math.Max(0d, layout?.ActualSize.Width ?? 0d);
         var maxY = Math.Max(0d, layout?.ActualSize.Height ?? 0d);
 
-        if (state.Tree is { } tree && tree.Nodes is { } nodes)
-        {
-            foreach (var node in nodes)
-            {
-                if (node.Anchor is not { } anchor || node.Size is not { } size)
-                {
-                    // 反序列化/构造中的节点可能暂时没有几何；没有几何就不参与滚动范围。
-                    continue;
-                }
-
-                minX = Math.Min(minX, anchor.Horizontal);
-                minY = Math.Min(minY, anchor.Vertical);
-                maxX = Math.Max(maxX, anchor.Horizontal + size.Width);
-                maxY = Math.Max(maxY, anchor.Vertical + size.Height);
-            }
-        }
-
-        // 换树时从内容范围重新起算；同一棵树里一旦被相机拖出去过，就保留扩展后的范围（WPF 的
-        // Negative/PositiveOffset 也是只长不回），拖回内容区时条不会缩回原长度。
+        // 节点包围盒只在树挂上/重置时整趟量一次；之后靠节点 Anchor/Size 通知 O(1) 扩边，
+        // 相机平移/缩放不再逐帧走全部 tree.Nodes。
         if (!state.WorldBoundsValid || !ReferenceEquals(state.WorldBoundsTree, state.Tree))
         {
             state.WorldBoundsTree = state.Tree;
@@ -1275,9 +1281,18 @@ public sealed class WorkflowSurfaceBehavior
             state.WorldMinY = minY;
             state.WorldMaxX = maxX;
             state.WorldMaxY = maxY;
+
+            if (state.Tree is { } resetTree && resetTree.Nodes is { } resetNodes)
+            {
+                foreach (var node in resetNodes)
+                {
+                    state.ExpandNodeBounds(node);
+                }
+            }
         }
         else
         {
+            // 同一条树里范围只长不回（WPF 的 Negative/PositiveOffset 也是只长不回）。
             state.WorldMinX = Math.Min(state.WorldMinX, minX);
             state.WorldMinY = Math.Min(state.WorldMinY, minY);
             state.WorldMaxX = Math.Max(state.WorldMaxX, maxX);
@@ -1960,6 +1975,139 @@ public sealed class WorkflowSurfaceBehavior
         public double WorldMaxX { get; set; }
 
         public double WorldMaxY { get; set; }
+
+        // 相机矩阵复用：Visual.Transform 不接管所有权，丢了也不会 Dispose。
+        public Matrix? CameraMatrix { get; set; }
+
+        private readonly HashSet<Wf.INodeComponent> watchedNodes = new(ReferenceComparer.Instance);
+
+        public void WatchTreeNodes(Wf.ITreeComponent tree)
+        {
+            tree.Nodes.CollectionChanged += OnNodesChanged;
+            foreach (var node in tree.Nodes)
+            {
+                WatchNode(node);
+            }
+        }
+
+        public void UnwatchTreeNodes(Wf.ITreeComponent tree)
+        {
+            tree.Nodes.CollectionChanged -= OnNodesChanged;
+            foreach (var node in watchedNodes)
+            {
+                node.PropertyChanged -= OnNodePropertyChanged;
+            }
+
+            watchedNodes.Clear();
+        }
+
+        // O(1) 扩边：节点包围盒只并入缓存，不缩小（与只长不回的滚动范围语义一致）。
+        public void ExpandNodeBounds(Wf.INodeComponent node)
+        {
+            if (!WorldBoundsValid || node.Anchor is not { } anchor || node.Size is not { } size)
+            {
+                return;
+            }
+
+            WorldMinX = Math.Min(WorldMinX, anchor.Horizontal);
+            WorldMinY = Math.Min(WorldMinY, anchor.Vertical);
+            WorldMaxX = Math.Max(WorldMaxX, anchor.Horizontal + size.Width);
+            WorldMaxY = Math.Max(WorldMaxY, anchor.Vertical + size.Height);
+        }
+
+        private void WatchNode(Wf.INodeComponent node)
+        {
+            if (watchedNodes.Add(node))
+            {
+                node.PropertyChanged += OnNodePropertyChanged;
+            }
+        }
+
+        private void UnwatchNode(Wf.INodeComponent node)
+        {
+            if (watchedNodes.Remove(node))
+            {
+                node.PropertyChanged -= OnNodePropertyChanged;
+            }
+        }
+
+        private void OnNodePropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (sender is Wf.INodeComponent node
+                && e.PropertyName is nameof(Wf.INodeComponent.Anchor) or nameof(Wf.INodeComponent.Size))
+            {
+                ExpandNodeBounds(node);
+            }
+        }
+
+        private void OnNodesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        {
+            switch (e.Action)
+            {
+                case NotifyCollectionChangedAction.Add when e.NewItems is not null:
+                    foreach (Wf.INodeComponent node in e.NewItems)
+                    {
+                        WatchNode(node);
+                        ExpandNodeBounds(node);
+                    }
+
+                    break;
+
+                case NotifyCollectionChangedAction.Remove when e.OldItems is not null:
+                    foreach (Wf.INodeComponent node in e.OldItems)
+                    {
+                        UnwatchNode(node);
+                    }
+
+                    break;
+
+                case NotifyCollectionChangedAction.Replace when e.OldItems is not null && e.NewItems is not null:
+                    foreach (Wf.INodeComponent node in e.OldItems)
+                    {
+                        UnwatchNode(node);
+                    }
+
+                    foreach (Wf.INodeComponent node in e.NewItems)
+                    {
+                        WatchNode(node);
+                        ExpandNodeBounds(node);
+                    }
+
+                    break;
+
+                case NotifyCollectionChangedAction.Reset:
+                    // 整表替换（反序列化/重建）：重新订阅，并让下一次相机调用整趟量一遍。
+                    foreach (var node in watchedNodes)
+                    {
+                        node.PropertyChanged -= OnNodePropertyChanged;
+                    }
+
+                    watchedNodes.Clear();
+                    if (Tree is { } tree)
+                    {
+                        foreach (var node in tree.Nodes)
+                        {
+                            WatchNode(node);
+                        }
+                    }
+
+                    WorldBoundsValid = false;
+                    break;
+
+                default:
+                    WorldBoundsValid = false;
+                    break;
+            }
+        }
+
+        private sealed class ReferenceComparer : IEqualityComparer<Wf.INodeComponent>
+        {
+            public static readonly ReferenceComparer Instance = new();
+
+            public bool Equals(Wf.INodeComponent? x, Wf.INodeComponent? y) => ReferenceEquals(x, y);
+
+            public int GetHashCode(Wf.INodeComponent obj) => RuntimeHelpers.GetHashCode(obj);
+        }
 
         public Wf.IWorkflowSurfaceScroller? Scroller { get; set; }
 
