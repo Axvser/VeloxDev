@@ -708,7 +708,8 @@ namespace VeloxDev.Generators.Base
                 }
 
                 // ObservableCollection：在 getter 里惰性订阅 CollectionChanged。字段初始化器（[] = ...）直接赋值给字段、不经过 setter，所以这次 tracker 调用让订阅保持有效（只有首次真正订阅，之后是 O(1) 空操作）。
-                var handlerName = $"On{PropertyName}CollectionChanged";
+                // 传缓存的委托而不是方法组：方法组每次求值都会新建一个委托实例，getter 每次读都分配。
+                var handlerName = $"{PropertyName}CollectionChangedHandler";
                 return $$"""
                     {{RETRACT}}    {{getterAccessModifier}}get
                     {{RETRACT}}    {
@@ -745,7 +746,7 @@ namespace VeloxDev.Generators.Base
                     yield break;
                 }
 
-                yield return $"global::VeloxDev.MVVM.ObservableCollectionTracker.Unsubscribe(old, On{PropertyName}CollectionChanged);";
+                yield return $"global::VeloxDev.MVVM.ObservableCollectionTracker.Unsubscribe(old, {PropertyName}CollectionChangedHandler);";
                 yield return "if (old is not null)";
                 yield return "{";
                 if (UseWorkflowSlotCollectionLifecycle)
@@ -766,7 +767,7 @@ namespace VeloxDev.Generators.Base
                     yield break;
                 }
 
-                yield return $"global::VeloxDev.MVVM.ObservableCollectionTracker.EnsureSubscribed(value, On{PropertyName}CollectionChanged);";
+                yield return $"global::VeloxDev.MVVM.ObservableCollectionTracker.EnsureSubscribed(value, {PropertyName}CollectionChangedHandler);";
                 yield return "if (value is not null)";
                 yield return "{";
                 if (UseWorkflowSlotCollectionLifecycle)
@@ -829,9 +830,21 @@ namespace VeloxDev.Generators.Base
 
             private string GenerateCollectionMembers()
             {
-                if (!HasSetter || !IsNotifyCollectionChanged)
+                if (!IsNotifyCollectionChanged)
                 {
                     return string.Empty;
+                }
+
+                // getter 无条件惰性订阅，所以缓存字段对只读集合属性同样必需；setter 的订阅/退订也复用它。
+                var handlerCache = $$"""
+                    {{RETRACT}}private global::System.Collections.Specialized.NotifyCollectionChangedEventHandler? _on{{PropertyName}}CollectionChangedHandler;
+                    {{RETRACT}}private global::System.Collections.Specialized.NotifyCollectionChangedEventHandler {{PropertyName}}CollectionChangedHandler
+                    {{RETRACT}}    => _on{{PropertyName}}CollectionChangedHandler ??= On{{PropertyName}}CollectionChanged;
+                    """;
+
+                if (!HasSetter)
+                {
+                    return handlerCache;
                 }
 
                 var itemParameterType = string.IsNullOrWhiteSpace(CollectionItemTypeName)
@@ -840,7 +853,7 @@ namespace VeloxDev.Generators.Base
 
                 if (string.IsNullOrWhiteSpace(CollectionItemTypeName))
                 {
-                    return $$"""
+                    return handlerCache + "\n" + $$"""
                         {{RETRACT}}private static {{itemParameterType}} Enumerate{{PropertyName}}Items({{NonNullableFullTypeName}} collection)
                         {{RETRACT}}{
                         {{RETRACT}}    return collection;
@@ -903,7 +916,7 @@ namespace VeloxDev.Generators.Base
                     ? $"{RETRACT}            foreach (var _slotItem in Enumerate{PropertyName}Items(e.NewItems))\n{RETRACT}            {{\n{RETRACT}                OnSlotComponentAdded(_slotItem);\n{RETRACT}            }}"
                     : string.Empty;
 
-                return $$"""
+                return handlerCache + "\n" + $$"""
                     {{RETRACT}}private static {{itemParameterType}} Enumerate{{PropertyName}}Items({{NonNullableFullTypeName}} collection)
                     {{RETRACT}}{
                     {{RETRACT}}    return global::System.Linq.Enumerable.ToArray(collection);
