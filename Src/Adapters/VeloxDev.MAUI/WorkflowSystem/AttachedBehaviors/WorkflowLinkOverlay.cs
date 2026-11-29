@@ -55,6 +55,9 @@ public sealed class WorkflowLinkOverlay : GraphicsView
 {
     private const double CullMargin = 24d;
 
+    // 虚拟连线的虚线样式：整层复用这一段，不在每帧的绘制里新建数组。
+    private static readonly float[] VirtualDashPattern = [4f, 2f];
+
     private static readonly Color DefaultWhite = Color.FromArgb("#DDFFFFFF");
 
     public static readonly BindableProperty WorkflowTreeProperty = BindableProperty.Create(
@@ -155,6 +158,15 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         public CurveKey Key;
         public LinkCurve Curve = null!;
         public int LastFrame;
+
+        // 本线的视口路径。PathF 由 Win2D 的 GetPath 把几何体缓存在 PathF.PlatformPath 上；只要不再
+        // SetPoint 使它 Invalidate，同一条几何就在后续帧里被复用，不再每帧把 128 点重新三角化成
+        // CanvasGeometry。键：路径真正依赖的曲线对象 + 视口平移量（平移变了才改点）。
+        public PathF Path = new();
+        public int PathCount;
+        public LinkCurve? PathCurve;
+        public float PathOffsetX;
+        public float PathOffsetY;
     }
 
     private readonly record struct CurveKey(
@@ -198,6 +210,10 @@ public sealed class WorkflowLinkOverlay : GraphicsView
     private int _keyUpgradeAttempts;
 
     private const int KeyUpgradeAttempts = 30;
+
+    // 缓存的 PathF 上挂着 Win2D 的 CanvasGeometry，而几何绑在设备上：设备丢失（驱动重置、显示器变化）
+    // 后旧几何不再能画。CreateResources 在每次设备（重）建时来一发，借此把整份几何缓存丢掉重建。
+    private Microsoft.Graphics.Canvas.UI.Xaml.CanvasControl? _geometryHost;
 #endif
 
     public WorkflowLinkOverlay()
@@ -218,6 +234,9 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         {
             DetachInteractionSource();
             StopFlow();
+#if WINDOWS
+            UnhookGeometryHost();
+#endif
             // 树 VM 通常活得比这层久：离树不退订，整层视图就被树、节点、连线的事件拓住。
             AttachTree(null);
         };
@@ -383,13 +402,6 @@ public sealed class WorkflowLinkOverlay : GraphicsView
     // 曲线按 Core 的默认密度采样，这里只留一份平移后的视口副本给绘制用：
     // 采样点、弧长、命中判定都归 LinkCurve，本层不再各存一份。
     private readonly PointF[] _samples = new PointF[LinkCurve.DefaultSampleCount];
-    private PathF? _body;
-
-    /// <summary>The resting curve of the link currently in the table, as one strokeable path.</summary>
-    private PathF Body => _body!;
-
-    /// <summary>Whether the curve last built has any length to draw.</summary>
-    private bool HasCurve => _curve is { Length: > 0 } && _body is not null;
 
     /// <summary>
     /// Prepares the viewport copy of one link's published curve for painting: the curve itself stays in
@@ -401,8 +413,9 @@ public sealed class WorkflowLinkOverlay : GraphicsView
     /// brightness stops tracking the bend and the light appears to speed up and slow down as it goes round.
     /// A translation does not change length, so the arc-length table stays the curve's and is read from there.
     /// </remarks>
-    private void BuildViewportGeometry(LinkCurve curve, float offsetX, float offsetY)
+    private PathF BuildViewportGeometry(CurveCacheEntry entry, float offsetX, float offsetY)
     {
+        var curve = entry.Curve;
         _curve = curve;
         _curveOffsetX = offsetX;
         _curveOffsetY = offsetY;
@@ -413,30 +426,45 @@ public sealed class WorkflowLinkOverlay : GraphicsView
             _samples[i] = new PointF((float)curve.XAt(i) + offsetX, (float)curve.YAt(i) + offsetY);
         }
 
-        // 同一时刻只有一条链接在画，采样点数固定：复用同一个 PathF，原地改点，不再每帧每条链接分配一条路径。
-        if (_body is { } body && body.Count == _samples.Length)
+        // 每条链接持有自己的 PathF：同一条线跨帧复用同一份几何。曲线对象或视口平移真的变了才改点 ——
+        // 平移/缩放时点会变，几何随之重建；静止与流动高亮（只改彗星相位、不改端点）时几何原样复用。
+        if (!ReferenceEquals(entry.PathCurve, curve)
+            || entry.PathCount != _samples.Length
+            || entry.PathOffsetX != offsetX
+            || entry.PathOffsetY != offsetY)
         {
-            for (var i = 0; i < _samples.Length; i++)
+            var body = entry.Path;
+            if (entry.PathCount == _samples.Length)
             {
-                body.SetPoint(i, _samples[i].X, _samples[i].Y);
+                for (var i = 0; i < _samples.Length; i++)
+                {
+                    body.SetPoint(i, _samples[i].X, _samples[i].Y);
+                }
+            }
+            else
+            {
+                body = new PathF();
+                body.MoveTo(_samples[0]);
+                for (var i = 1; i < _samples.Length; i++)
+                {
+                    body.LineTo(_samples[i]);
+                }
+
+                entry.Path = body;
+                entry.PathCount = _samples.Length;
             }
 
-            return;
+            entry.PathCurve = curve;
+            entry.PathOffsetX = offsetX;
+            entry.PathOffsetY = offsetY;
         }
 
-        body = new PathF();
-        body.MoveTo(_samples[0]);
-        for (var i = 1; i < _samples.Length; i++)
-        {
-            body.LineTo(_samples[i]);
-        }
-
-        _body = body;
+        return entry.Path;
     }
 
-    // 本帧要画的曲线：键没变就复用上一份（连同它的采样/弧长数组），变了才重建。
+    // 本帧要画的曲线：键没变就复用上一份（连同它的采样/弧长数组与已缓存的 PathF），变了才重建。
     // 仍在每帧发布一次 —— 发布是引用存储，不分配；这样视图撤掉自己曲线的那几帧命中判定不会断。
-    private LinkCurve ResolveCurve(ILinkComponent link, float startX, float startY, float endX, float endY)
+    private CurveCacheEntry ResolveCurve(ILinkComponent link, float startX, float startY, float endX, float endY)
     {
         var key = CurveKey.From(link, startX, startY, endX, endY);
         if (_curveCache.TryGetValue(link, out var entry))
@@ -446,7 +474,7 @@ public sealed class WorkflowLinkOverlay : GraphicsView
 
             if (entry.Key.Equals(key))
             {
-                return entry.Curve;
+                return entry;
             }
         }
 
@@ -455,7 +483,8 @@ public sealed class WorkflowLinkOverlay : GraphicsView
 
         if (entry is null)
         {
-            _curveCache[link] = new CurveCacheEntry { Key = key, Curve = curve, LastFrame = _curveCacheFrame };
+            entry = new CurveCacheEntry { Key = key, Curve = curve, LastFrame = _curveCacheFrame };
+            _curveCache[link] = entry;
             _curveCacheDrawn++;
         }
         else
@@ -464,7 +493,7 @@ public sealed class WorkflowLinkOverlay : GraphicsView
             entry.Curve = curve;
         }
 
-        return curve;
+        return entry;
     }
 
     // 平移经过的链接会不断换进换出缓存；条目跟可见集同量级就够，多出来的按「本帧没再用到」清掉。
@@ -487,10 +516,25 @@ public sealed class WorkflowLinkOverlay : GraphicsView
 
         foreach (var link in stale)
         {
-            _curveCache.Remove(link);
+            if (_curveCache.Remove(link, out var entry))
+            {
+                // PathF 里可能挂着 Win2D 的 CanvasGeometry：丢掉引用不会释放它，必须显式 Dispose。
+                entry.Path.Dispose();
+            }
         }
 
         stale.Clear();
+    }
+
+    // 丢弃整份曲线缓存时，逐条释放 PathF 上缓存的 Win2D 几何（Dispose → ReleaseNative）。
+    private void DisposeCurveCache()
+    {
+        foreach (var entry in _curveCache.Values)
+        {
+            entry.Path.Dispose();
+        }
+
+        _curveCache.Clear();
     }
 
     // 画布局部锚点 → 视口像素：px = Ruler + 锚点 + 内容偏移 − 滚动偏移（与网格 drawable 同一身份）。
@@ -1149,6 +1193,45 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         _keyUpHandler = null;
     }
 
+    // 首次绘制时平台视图一定已建好；之后设备丢失时平台的 CreateResources 会清空几何缓存。
+    // 平台视图是 PlatformTouchGraphicsView，里面套着 Win2D 的 W2DGraphicsView，再里面才是 CanvasControl。
+    private void EnsureGeometryHostHooked()
+    {
+        if (Handler?.PlatformView is not Microsoft.Maui.Platform.PlatformTouchGraphicsView touch
+            || touch.Content is not Microsoft.Maui.Graphics.Win2D.W2DGraphicsView w2d
+            || w2d.Content is not Microsoft.Graphics.Canvas.UI.Xaml.CanvasControl canvas)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(_geometryHost, canvas))
+        {
+            return;
+        }
+
+        if (_geometryHost is not null)
+        {
+            _geometryHost.CreateResources -= OnGeometryResourcesCreated;
+        }
+
+        _geometryHost = canvas;
+        canvas.CreateResources += OnGeometryResourcesCreated;
+    }
+
+    private void OnGeometryResourcesCreated(
+        Microsoft.Graphics.Canvas.UI.Xaml.CanvasControl sender,
+        Microsoft.Graphics.Canvas.UI.CanvasCreateResourcesEventArgs args)
+        => DisposeCurveCache();
+
+    private void UnhookGeometryHost()
+    {
+        if (_geometryHost is not null)
+        {
+            _geometryHost.CreateResources -= OnGeometryResourcesCreated;
+            _geometryHost = null;
+        }
+    }
+
     /// <summary>
     /// The pointer position in this layer's own coordinates — the frame the draw pass works in.
     /// <para>
@@ -1295,8 +1378,8 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         Unsubscribe();
         DetachInteraction();
         _tree = tree;
-        // 换树/离树时缓存里的链接引用属于旧的可见集，留着只会把它们连同曲线一起拖住。
-        _curveCache.Clear();
+        // 换树/离树时缓存里的链接引用属于旧的可见集，留着只会把它们连同曲线与已缓存的 PathF/几何一起拖住。
+        DisposeCurveCache();
         _curveCacheDrawn = 0;
         _slotAnchorDirty = false;
         // 换树时旧的选中项已经不属于这棵树了，留着它会让 Delete 去打一个不在场上的连线
@@ -1683,6 +1766,11 @@ public sealed class WorkflowLinkOverlay : GraphicsView
                 return;
             }
 
+#if WINDOWS
+            // 首帧时平台 CanvasControl 一定已建好；顺带在设备丢失时丢掉缓存的几何（CreateResources）。
+            owner.EnsureGeometryHostHooked();
+#endif
+
             var ruler = Math.Max(0d, owner.RulerThickness);
             var ox = owner.ContentOffsetX;
             var oy = owner.ContentOffsetY;
@@ -1701,6 +1789,11 @@ public sealed class WorkflowLinkOverlay : GraphicsView
             // 把每个折叠后的画布局部锚点换算成视口像素：px = Ruler + 锚点 + 内容偏移 − 滚动偏移（与网格 drawable 共用）。
             owner._curveCacheFrame++;
             owner._curveCacheDrawn = 0;
+
+            // 线帽与虚线是**整层**的属性，不是逐线的：Win2D 的 StrokeLineCap setter 会 Dispose 掉共享的
+            // CanvasStrokeStyle，下一次描边再新建一个。逐线设置等于每帧每条线重建一次原生 stroke style。
+            canvas.StrokeLineCap = LineCap.Round;
+
             foreach (var link in EnumerateVisibleLinks(tree))
             {
                 // 这条线已经有自己的视图在画（视图发布曲线时把「画它的那个控件」一并交了上来）——
@@ -1725,18 +1818,18 @@ public sealed class WorkflowLinkOverlay : GraphicsView
                 // 几何在 canvas-local 定下来：曲线发布给 Core 做命中，本层只把它平移到视口来画。
                 // 于是「画出来的」与「能点中的」是同一条曲线，不是两次各自推导的结果。
                 // 控制点由 Core 按每个口自己那条边的外法线给（拖拽预览两端是占位插槽，回退房规）。
-                // 曲线按端点缓存：同一端点下平移/缩放不再每帧重采样一条 128 点的折线。
-                var curve = owner.ResolveCurve(link, csx, csy, cex, cey);
-                link.PublishCurve(curve);
-
-                owner.BuildViewportGeometry(
-                    curve,
-                    ToViewport(ruler, ox, scrollX, 0),
-                    ToViewport(ruler, oy, scrollY, 0));
-                if (!owner.HasCurve)
+                // 曲线与视口路径都按条目缓存：同一端点、同一视口平移下，跨帧复用同一份几何。
+                var entry = owner.ResolveCurve(link, csx, csy, cex, cey);
+                link.PublishCurve(entry.Curve);
+                if (entry.Curve.Length <= 0)
                 {
                     continue;
                 }
+
+                var body = owner.BuildViewportGeometry(
+                    entry,
+                    ToViewport(ruler, ox, scrollX, 0),
+                    ToViewport(ruler, oy, scrollY, 0));
 
                 // 整条连线按包围盒裁剪：视口外的段反正会被画布裁掉，画了纯属浪费（深缩放下还能避免把巨大坐标喂进 Win2D）。
                 if (!owner.IntersectsViewport(left, right, top, bottom))
@@ -1744,8 +1837,12 @@ public sealed class WorkflowLinkOverlay : GraphicsView
                     continue;
                 }
 
-                canvas.StrokeDashPattern = isVirtual ? [4f, 2f] : null;
-                canvas.StrokeLineCap = LineCap.Round;
+                // 虚拟连线是指针下的橡皮筋：虚线、不流动。虚线只在这一条线上开一次，画完复原；
+                // 实连线的虚线保持 null，不必每条线再写一遍。
+                if (isVirtual)
+                {
+                    canvas.StrokeDashPattern = VirtualDashPattern;
+                }
 
                 var thickness = strokeWidth;
 
@@ -1753,18 +1850,18 @@ public sealed class WorkflowLinkOverlay : GraphicsView
                 // 两端才不像被截断的横截面
                 canvas.StrokeColor = owner.FadeCached(color, 0);
                 canvas.StrokeSize = thickness + 9;
-                canvas.DrawPath(owner.Body);
+                canvas.DrawPath(body);
 
                 canvas.StrokeColor = owner.FadeCached(color, 1);
                 canvas.StrokeSize = thickness + 4;
-                canvas.DrawPath(owner.Body);
+                canvas.DrawPath(body);
 
                 // 虚拟连线是指针下的橡皮筋：虚线、不流动
                 if (isVirtual)
                 {
                     canvas.StrokeColor = owner.FadeCached(color, 2);
                     canvas.StrokeSize = thickness;
-                    canvas.DrawPath(owner.Body);
+                    canvas.DrawPath(body);
                     canvas.StrokeDashPattern = null;
                     continue;
                 }
@@ -1772,14 +1869,12 @@ public sealed class WorkflowLinkOverlay : GraphicsView
                 // 线体本身是静息的：光不在时它只是一根暗线，有了对比彗星才亮得出来
                 canvas.StrokeColor = owner.FadeCached(color, 3);
                 canvas.StrokeSize = thickness;
-                canvas.DrawPath(owner.Body);
+                canvas.DrawPath(body);
 
                 if (owner.LinkFlowEnabled && owner.BandMix > 0.001)
                 {
                     owner.DrawComet(canvas, color, thickness);
                 }
-
-                canvas.StrokeDashPattern = null;
             }
 
             // 缓存条目只保留最近参与过绘制的链接：平移离开视口的链接不必继续占着一份曲线。
