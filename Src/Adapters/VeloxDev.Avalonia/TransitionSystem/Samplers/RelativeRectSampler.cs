@@ -20,7 +20,7 @@ namespace VeloxDev.Adapters.NativeSamplers
             // 单位不同就无法插值，保持起始值。
             if (r1.Unit != r2.Unit)
             {
-                property.SetValue(target, r1);
+                property.WriteTyped(ref working, target, r1);
                 return;
             }
 
@@ -33,7 +33,7 @@ namespace VeloxDev.Adapters.NativeSamplers
             var size = new BoundedProgress(t, 0d, double.PositiveInfinity);
             size.Add(r1.Rect.Width, r2.Rect.Width);
             size.Add(r1.Rect.Height, r2.Rect.Height);
-            property.SetValue(target, new RelativeRect(
+            property.WriteTyped(ref working, target, new RelativeRect(
                 r1.Rect.X + deltaX * t,
                 r1.Rect.Y + deltaY * t,
                 Math.Max(0, r1.Rect.Width + deltaWidth * size.Progress),

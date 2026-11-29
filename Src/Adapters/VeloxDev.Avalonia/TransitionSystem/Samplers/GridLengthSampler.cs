@@ -20,13 +20,13 @@ namespace VeloxDev.Adapters.NativeSamplers
             // 网格单位不同就无法插值，保持起始值。
             if (g1.GridUnitType != g2.GridUnitType)
             {
-                property.SetValue(target, g1);
+                property.WriteTyped(ref working, target, g1);
                 return;
             }
 
             var delta = g2.Value - g1.Value;
 
-            property.SetValue(target, new GridLength(
+            property.WriteTyped(ref working, target, new GridLength(
                 Math.Max(0, g1.Value + delta * t),
                 g1.GridUnitType
             ));

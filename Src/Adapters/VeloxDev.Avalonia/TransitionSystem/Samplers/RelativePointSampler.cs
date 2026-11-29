@@ -19,14 +19,14 @@ namespace VeloxDev.Adapters.NativeSamplers
             // 单位不同就无法插值，保持起始值。
             if (p1.Unit != p2.Unit)
             {
-                property.SetValue(target, p1);
+                property.WriteTyped(ref working, target, p1);
                 return;
             }
 
             var deltaX = p2.Point.X - p1.Point.X;
             var deltaY = p2.Point.Y - p1.Point.Y;
 
-            property.SetValue(target, new RelativePoint(
+            property.WriteTyped(ref working, target, new RelativePoint(
                 p1.Point.X + deltaX * t,
                 p1.Point.Y + deltaY * t,
                 p1.Unit

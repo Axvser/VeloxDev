@@ -19,7 +19,7 @@ namespace VeloxDev.Adapters.NativeSamplers
             var deltaX = p2.X - p1.X;
             var deltaY = p2.Y - p1.Y;
 
-            property.SetValue(target, new PixelPoint(
+            property.WriteTyped(ref working, target, new PixelPoint(
                 p1.X + (int)(deltaX * t),
                 p1.Y + (int)(deltaY * t)
             ));
