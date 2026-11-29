@@ -178,7 +178,7 @@ window.veloxdevWorkflow = (() => {
     function setMinimapViewport(scrollerId, worldX, worldY, vw, vh) {
         minimapLastWorld[scrollerId] = { x: worldX, y: worldY, w: vw, h: vh };
         const reg = minimapRects[scrollerId];
-        if (!reg) return;
+        if (!reg || !reg.rect) return;
         const m = minimapMappings[scrollerId];
         if (!m || !(m.scale > 0)) return;
         let x = m.ox + (worldX - m.minX) * m.scale;
@@ -214,6 +214,44 @@ window.veloxdevWorkflow = (() => {
         const last = minimapLastWorld[scrollerId];
         if (!last) return;
         setMinimapViewport(scrollerId, last.x, last.y, last.w, last.h);
+    }
+
+    // The .NET node-rect layer renders its <rect>s once, keyed by node id; after that this module owns
+    // their geometry. refreshMinimapNodes re-reads them in DOM order after a .NET re-render replaced the
+    // layer; setMinimapNodeRect / applyMinimapNodeRects then update only the nodes whose mapping changed,
+    // so a 16 ms throttle costs a few interop values instead of a full render tree of every rect.
+    function refreshMinimapNodes(scrollerId) {
+        const reg = minimapRects[scrollerId];
+        if (!reg || !reg.el) return;
+        const layer = reg.el.querySelector('.veloxdev-wf-minimap-nodes');
+        reg.nodeRects = layer
+            ? Array.prototype.slice.call(layer.querySelectorAll('.veloxdev-wf-minimap-node'))
+            : [];
+    }
+
+    function setMinimapNodeRect(scrollerId, index, x, y, w, h) {
+        const reg = minimapRects[scrollerId];
+        const rects = reg && reg.nodeRects;
+        const el = rects ? rects[index] : null;
+        if (!el) return;
+        el.setAttribute('x', x.toFixed(1));
+        el.setAttribute('y', y.toFixed(1));
+        el.setAttribute('width', w.toFixed(1));
+        el.setAttribute('height', h.toFixed(1));
+    }
+
+    function applyMinimapNodeRects(scrollerId, indices, xs, ys, ws, hs) {
+        const reg = minimapRects[scrollerId];
+        const rects = reg && reg.nodeRects;
+        if (!rects) return;
+        for (let i = 0; i < indices.length; i++) {
+            const el = rects[indices[i]];
+            if (!el) continue;
+            el.setAttribute('x', xs[i].toFixed(1));
+            el.setAttribute('y', ys[i].toFixed(1));
+            el.setAttribute('width', ws[i].toFixed(1));
+            el.setAttribute('height', hs[i].toFixed(1));
+        }
     }
 
     // Scrolls a surface by a world delta, routing through the surface's edge-aware scrollBy so a
@@ -1699,16 +1737,18 @@ window.veloxdevWorkflow = (() => {
         let dragState = null;
 
         // Register the viewport-block <rect> so the surface can move it directly on scroll (no .NET
-        // re-render). Its dimensions come from the SVG width/height attributes (= the minimap size).
+        // re-render), and index the node rects rendered once by .NET. The SVG dimensions are the
+        // minimap size the block clamp uses.
         const vpRect = minimapEl.querySelector('.veloxdev-wf-minimap-viewport');
-        if (vpRect) {
-            const svg = vpRect.closest('svg');
-            minimapRects[scrollerId] = {
-                rect: vpRect,
-                width: svg ? parseFloat(svg.getAttribute('width')) || 0 : 0,
-                height: svg ? parseFloat(svg.getAttribute('height')) || 0 : 0
-            };
-        }
+        const svg = vpRect ? vpRect.closest('svg') : minimapEl.querySelector('svg');
+        minimapRects[scrollerId] = {
+            rect: vpRect,
+            el: minimapEl,
+            width: svg ? parseFloat(svg.getAttribute('width')) || 0 : 0,
+            height: svg ? parseFloat(svg.getAttribute('height')) || 0 : 0,
+            nodeRects: []
+        };
+        refreshMinimapNodes(scrollerId);
 
         // Report the free corner so .NET positions the inner box there and maps the nodes at the
         // box's actual size. Re-measured when the surface resizes or scrolls (scrollbar presence can
@@ -1971,6 +2011,9 @@ window.veloxdevWorkflow = (() => {
         setNodeSize,
         setMinimapViewport,
         refreshMinimapViewport,
+        refreshMinimapNodes,
+        setMinimapNodeRect,
+        applyMinimapNodeRects,
         scrollByDelta,
         scrollSurfaceBy,
         setSurfaceLayout,
@@ -2000,6 +2043,9 @@ export const setNodePosition = window.veloxdevWorkflow.setNodePosition;
 export const setNodeSize = window.veloxdevWorkflow.setNodeSize;
 export const setMinimapViewport = window.veloxdevWorkflow.setMinimapViewport;
 export const refreshMinimapViewport = window.veloxdevWorkflow.refreshMinimapViewport;
+export const refreshMinimapNodes = window.veloxdevWorkflow.refreshMinimapNodes;
+export const setMinimapNodeRect = window.veloxdevWorkflow.setMinimapNodeRect;
+export const applyMinimapNodeRects = window.veloxdevWorkflow.applyMinimapNodeRects;
 export const scrollByDelta = window.veloxdevWorkflow.scrollByDelta;
 export const scrollSurfaceBy = window.veloxdevWorkflow.scrollSurfaceBy;
 export const setSurfaceLayout = window.veloxdevWorkflow.setSurfaceLayout;

@@ -120,8 +120,27 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
     /// <inheritdoc />
     public ITreeComponent? WorkflowTree { get; set; }
 
+    private bool _isMinimapVisible = true;
+
     /// <inheritdoc />
-    public bool IsMinimapVisible { get; set; } = true;
+    public bool IsMinimapVisible
+    {
+        get => _isMinimapVisible;
+        set
+        {
+            if (_isMinimapVisible == value)
+            {
+                return;
+            }
+
+            _isMinimapVisible = value;
+            _pipeline.IsVisible = value;
+            // 隐藏/显示会摘掉再插回 <svg> 子树，旧的 JS rect 引用随之失效：换一代图层并重新登记。
+            _jsLayerReady = false;
+            _layerDirty = true;
+            _layerGeneration++;
+        }
+    }
 
     /// <summary>Gets or sets the gap in pixels kept between the minimap and the available corner.</summary>
     [Parameter]
@@ -158,6 +177,20 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
 
     private MinimapDrawContext? _drawContext;
     private IReadOnlyList<WorkflowBounds>? _mappedNodes;
+
+    // 节点矩形层：首次渲染后 DOM 归 JS 管（setMinimapNodeRect / applyMinimapNodeRects），
+    // 16ms throttle 只推变化项，不再重跑 O(节点数) 的渲染树。_layerNodes 用引用比较识别增删/换树，
+    // _layerMapped 保留上一趟几何用于逐项 diff；两者只在层重建时分配。
+    private INodeComponent[] _layerNodes = [];
+    private WorkflowBounds[] _layerMapped = [];
+    private readonly List<int> _dirtyIndices = new();
+    private int _layerGeneration;
+    private bool _layerDirty = true;
+    private bool _jsLayerReady;
+
+    // 上一趟推给 JS 的内容适配映射；只有缩放/原点/包围盒变化才需要再跨一次 interop。
+    private (double Scale, double OriginX, double OriginY, double Left, double Top, double Right, double Bottom) _lastMapping;
+    private bool _hasLastMapping;
 
     private double _rectLeft;
     private double _rectTop;
@@ -322,6 +355,14 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
             _refreshViewport = false;
             _ = _module.InvokeVoidAsync("refreshMinimapViewport", ScrollViewerId);
         }
+
+        // 节点层刚（重）渲染过：按 DOM 顺序把新 rect 交给 JS 登记，之后位置更新只按索引改属性。
+        if (_layerDirty && _module is not null && !string.IsNullOrWhiteSpace(ScrollViewerId))
+        {
+            _layerDirty = false;
+            _jsLayerReady = true;
+            _ = _module.InvokeVoidAsync("refreshMinimapNodes", ScrollViewerId);
+        }
     }
 
     // 表面已导入就借用（不释放），否则自己导入并负责释放。
@@ -415,7 +456,139 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
         _mappedNodes = _drawContext?.MappedNodes;
         UpdatePlacement();
         PushMapping();
+        UpdateNodeLayer();
         _refreshViewport = true;
+    }
+
+    // 节点层的三档路径：换树/增删 → 整层重建；同批节点 → 只挑几何变了的项推给 JS；
+    // 没有 JS 层（未传 ScrollViewerId 或模块未就绪）→ 退回整层重渲染，保证视觉同步。
+    private void UpdateNodeLayer()
+    {
+        var mapped = _mappedNodes;
+        var order = _drawContext?.Tree?.Nodes;
+        if (mapped is null || order is null || mapped.Count == 0)
+        {
+            if (_layerNodes.Length != 0)
+            {
+                _layerNodes = [];
+                _layerMapped = [];
+                _dirtyIndices.Clear();
+                _layerGeneration++;
+                _layerDirty = true;
+                _jsLayerReady = false;
+            }
+
+            return;
+        }
+
+        if (_layerNodes.Length != order.Count || _layerMapped.Length != mapped.Count)
+        {
+            RebuildNodeLayer(order, mapped);
+            return;
+        }
+
+        for (var i = 0; i < order.Count; i++)
+        {
+            if (!ReferenceEquals(_layerNodes[i], order[i]))
+            {
+                RebuildNodeLayer(order, mapped);
+                return;
+            }
+        }
+
+        _dirtyIndices.Clear();
+        for (var i = 0; i < mapped.Count; i++)
+        {
+            var next = mapped[i];
+            var last = _layerMapped[i];
+            if (next.Left != last.Left || next.Top != last.Top
+                || next.Width != last.Width || next.Height != last.Height)
+            {
+                _dirtyIndices.Add(i);
+                _layerMapped[i] = next;
+            }
+        }
+
+        if (_dirtyIndices.Count == 0)
+        {
+            return;
+        }
+
+        if (_jsLayerReady && _module is not null && !string.IsNullOrWhiteSpace(ScrollViewerId))
+        {
+            PushNodeRects();
+            return;
+        }
+
+        _layerGeneration++;
+        _layerDirty = true;
+    }
+
+    private void RebuildNodeLayer(IReadOnlyList<INodeComponent> order, IReadOnlyList<WorkflowBounds> mapped)
+    {
+        if (_layerNodes.Length != order.Count)
+        {
+            _layerNodes = new INodeComponent[order.Count];
+        }
+
+        for (var i = 0; i < order.Count; i++)
+        {
+            _layerNodes[i] = order[i];
+        }
+
+        if (_layerMapped.Length != mapped.Count)
+        {
+            _layerMapped = new WorkflowBounds[mapped.Count];
+        }
+
+        for (var i = 0; i < mapped.Count; i++)
+        {
+            _layerMapped[i] = mapped[i];
+        }
+
+        _dirtyIndices.Clear();
+        _layerGeneration++;
+        _layerDirty = true;
+        _jsLayerReady = false;
+    }
+
+    // 单节点走 setMinimapNodeRect，多项走一次带索引数组的批调用；两者都不重建渲染树。
+    private void PushNodeRects()
+    {
+        var mapped = _mappedNodes;
+        var module = _module;
+        if (mapped is null || module is null)
+        {
+            return;
+        }
+
+        var count = _dirtyIndices.Count;
+        if (count == 1)
+        {
+            var index = _dirtyIndices[0];
+            var rect = mapped[index];
+            _ = module.InvokeVoidAsync(
+                "setMinimapNodeRect", ScrollViewerId, index, rect.Left, rect.Top, rect.Width, rect.Height);
+            return;
+        }
+
+        var indices = new int[count];
+        var xs = new double[count];
+        var ys = new double[count];
+        var ws = new double[count];
+        var hs = new double[count];
+        for (var i = 0; i < count; i++)
+        {
+            var index = _dirtyIndices[i];
+            var rect = mapped[index];
+            indices[i] = index;
+            xs[i] = rect.Left;
+            ys[i] = rect.Top;
+            ws[i] = rect.Width;
+            hs[i] = rect.Height;
+        }
+
+        _ = module.InvokeVoidAsync("applyMinimapNodeRects", ScrollViewerId, indices, xs, ys, ws, hs);
     }
 
     // 可用区 → 小地图矩形。首次测量前 Available* 为 0，Core 退回原点 + 请求尺寸；内层盒子此时隐藏。
@@ -457,11 +630,25 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
         var context = _pipeline.DrawContext;
         if (context is null || context.Scale <= 0d)
         {
-            _ = _module.InvokeVoidAsync("setMinimapMapping", ScrollViewerId, 0d, 0d, 0d, 0d, 0d, 0d, 0d);
+            if (_hasLastMapping)
+            {
+                _hasLastMapping = false;
+                _ = _module.InvokeVoidAsync("setMinimapMapping", ScrollViewerId, 0d, 0d, 0d, 0d, 0d, 0d, 0d);
+            }
+
             return;
         }
 
         var content = context.ContentBounds;
+        var next = (context.Scale, context.OriginX, context.OriginY,
+            content.Left, content.Top, content.Right, content.Bottom);
+        if (_hasLastMapping && next == _lastMapping)
+        {
+            return;
+        }
+
+        _lastMapping = next;
+        _hasLastMapping = true;
         _ = _module.InvokeVoidAsync("setMinimapMapping",
             ScrollViewerId,
             context.Scale, context.OriginX, context.OriginY,

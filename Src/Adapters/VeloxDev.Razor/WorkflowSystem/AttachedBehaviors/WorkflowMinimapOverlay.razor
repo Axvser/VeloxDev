@@ -7,14 +7,15 @@
              style="width:@RectWidthCss;height:@RectHeightCss;top:@RectTopCss;right:@RectRightCss;background:@Background;border:1px solid @BorderColor;visibility:@InnerVisibilityCss;"
              @ref="_element">
             <svg class="veloxdev-wf-minimap-svg" width="@RectWidthCss" height="@RectHeightCss">
-                @if (MappedNodes is not null)
-                {
-                    @foreach (var n in MappedNodes)
+                @* Node rects render once (keyed by node id, maintained by MinimapNodeLayer); afterwards
+                   JS moves them by index, so a 16 ms throttle no longer rebuilds this subtree. *@
+                <g class="veloxdev-wf-minimap-nodes">
+                    @if (MappedNodes is not null && WorkflowTree?.Nodes is { Count: > 0 } nodeOrder)
                     {
-                        <rect x="@Css(n.Left)" y="@Css(n.Top)" width="@Css(n.Width)" height="@Css(n.Height)"
-                              fill="@NodeFill" rx="@NodeRadiusCss" />
+                        <MinimapNodeLayer @key="_layerGeneration" Nodes="nodeOrder" Rects="MappedNodes"
+                                          Fill="NodeFill" RadiusCss="NodeRadiusCss" />
                     }
-                }
+                </g>
                 @* Viewport block x/y/width/height are owned entirely by JS (setMinimapViewport),
                    so a re-render cannot overwrite it with stale coordinates. *@
                 <rect class="veloxdev-wf-minimap-viewport"

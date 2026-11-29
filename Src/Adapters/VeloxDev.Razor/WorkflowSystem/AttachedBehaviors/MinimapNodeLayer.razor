@@ -1,0 +1,67 @@
+@namespace VeloxDev.WorkflowSystem.AttachedBehaviors
+@using System.Globalization
+
+@for (var i = 0; i < Count; i++)
+{
+    var rect = Rects![i];
+    <rect @key="Ids[i]" class="veloxdev-wf-minimap-node"
+          x="@Css(rect.Left)" y="@Css(rect.Top)" width="@Css(rect.Width)" height="@Css(rect.Height)"
+          fill="@Fill" rx="@RadiusCss" />
+}
+
+@code {
+    /// <summary>Gets or sets the nodes whose ids key the rects; order matches <see cref="Rects"/>.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<INodeComponent>? Nodes { get; set; }
+
+    /// <summary>Gets or sets the minimap-local node rectangles, in the same order as <see cref="Nodes"/>.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<WorkflowBounds>? Rects { get; set; }
+
+    /// <summary>Gets or sets the rect fill color.</summary>
+    [Parameter]
+    public string Fill { get; set; } = "#DC38BDF8";
+
+    /// <summary>Gets or sets the already-formatted corner radius for the rects.</summary>
+    [Parameter]
+    public string RadiusCss { get; set; } = "2";
+
+    private string[] _ids = [];
+    private bool _rendered;
+
+    private int Count => Rects?.Count ?? 0;
+
+    private IReadOnlyList<string> Ids => _ids;
+
+    /// <inheritdoc />
+    protected override void OnInitialized()
+    {
+        var count = Count;
+        _ids = new string[count];
+        var nodes = Nodes;
+        if (nodes is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < count && i < nodes.Count; i++)
+        {
+            _ids[i] = WorkflowRuntimeIds.Get(nodes[i]);
+        }
+    }
+
+    // 节点层只在挂载/层重建时渲染一次，之后位置由 JS 直接改属性；父组件的每次重渲染都跳过这里。
+    /// <inheritdoc />
+    protected override bool ShouldRender()
+    {
+        if (_rendered)
+        {
+            return false;
+        }
+
+        _rendered = true;
+        return true;
+    }
+
+    private static string Css(double value) => value.ToString("0.#", CultureInfo.InvariantCulture);
+}
