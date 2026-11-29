@@ -25,7 +25,7 @@ namespace VeloxDev.Adapters.NativeSamplers
             var size = new BoundedProgress(t, 0d, double.PositiveInfinity);
             size.Add(r1.Width, r2.Width);
             size.Add(r1.Height, r2.Height);
-            property.SetValue(target, new Rect(
+            property.WriteTyped(ref working, target, new Rect(
                 r1.X + deltaX * t,
                 r1.Y + deltaY * t,
                 r1.Width + deltaWidth * size.Progress,

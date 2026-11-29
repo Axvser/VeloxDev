@@ -23,7 +23,7 @@ namespace VeloxDev.Adapters.NativeSamplers
 
             // 四个角各自钳制，不共用进度：圆角不是颜色那种"一个通道越界就整组失真"的量，四个分量本就互不相干，
             // 谁先缩到 0 与另外三个无关，逼它们同进同退只会让还能缩的角无谓地停住。
-            property.SetValue(target, new CornerRadius(
+            property.WriteTyped(ref working, target, new CornerRadius(
                 ClampAtZero(Lerp(c1.TopLeft, c2.TopLeft, t)),
                 ClampAtZero(Lerp(c1.TopRight, c2.TopRight, t)),
                 ClampAtZero(Lerp(c1.BottomRight, c2.BottomRight, t)),

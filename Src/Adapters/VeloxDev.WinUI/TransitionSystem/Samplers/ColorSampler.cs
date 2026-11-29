@@ -22,7 +22,7 @@ namespace VeloxDev.Adapters.NativeSamplers
             rgb.Add(c1.G, c2.G);
             rgb.Add(c1.B, c2.B);
 
-            property.SetValue(target, Color.FromArgb(
+            property.WriteTyped(ref working, target, Color.FromArgb(
                 Channel(c1.A + (c2.A - c1.A) * t),
                 Channel(rgb.At(c1.R, c2.R)),
                 Channel(rgb.At(c1.G, c2.G)),

@@ -17,6 +17,11 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
         public bool IsDragging { get; set; }
         public Windows.Foundation.Point LastPosition { get; set; }
         public FrameworkElement? CoordinateHost { get; set; }
+        // 按下时解析一次：每次 PointerMoved 再沿可视树找节点会分配迭代器与 OfType，拖动热路径上没必要。
+        public INodeComponent? Node { get; set; }
+        // 一次拖动复用同一个 Offset：Move 的命令体在起点同步读走水平/垂直增量（NodeDefaultViewModel.Move
+        // → Helper.Move → StandardMove），不在命令里留存这个参数。
+        public Offset Delta { get; } = new();
     }
 
     public static readonly DependencyProperty IsEnabledProperty = DependencyProperty.RegisterAttached(
@@ -132,6 +137,7 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
         }
 
         state.LastPosition = e.GetCurrentPoint(state.CoordinateHost).Position;
+        state.Node = node;
         state.IsDragging = true;
         control.CapturePointer(e.Pointer);
         e.Handled = true;
@@ -159,14 +165,16 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
             return;
         }
 
-        var node = ResolveNode(control);
+        var node = state.Node ??= ResolveNode(control);
         if (node is null)
         {
             return;
         }
 
         var current = e.GetCurrentPoint(state.CoordinateHost).Position;
-        node.MoveCommand.Execute(new Offset(current.X - state.LastPosition.X, current.Y - state.LastPosition.Y));
+        state.Delta.Horizontal = current.X - state.LastPosition.X;
+        state.Delta.Vertical = current.Y - state.LastPosition.Y;
+        node.MoveCommand.Execute(state.Delta);
         state.LastPosition = current;
         e.Handled = true;
     }
@@ -180,6 +188,7 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
 
         state.IsDragging = false;
         state.CoordinateHost = null;
+        state.Node = null;
         element.ReleasePointerCapture(e.Pointer);
         e.Handled = true;
     }
@@ -193,6 +202,7 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
 
         state.IsDragging = false;
         state.CoordinateHost = null;
+        state.Node = null;
     }
 
     private static FrameworkElement? ResolveCoordinateHost(FrameworkElement control)

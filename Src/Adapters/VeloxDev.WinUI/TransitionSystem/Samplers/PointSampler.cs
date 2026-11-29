@@ -18,7 +18,7 @@ namespace VeloxDev.Adapters.NativeSamplers
             var p1 = start is Point s ? s : new(0, 0);
             var p2 = end is Point e ? e : p1;
 
-            property.SetValue(target, new Point(Lerp(p1.X, p2.X, t), Lerp(p1.Y, p2.Y, t)));
+            property.WriteTyped(ref working, target, new Point(Lerp(p1.X, p2.X, t), Lerp(p1.Y, p2.Y, t)));
         }
     }
 }

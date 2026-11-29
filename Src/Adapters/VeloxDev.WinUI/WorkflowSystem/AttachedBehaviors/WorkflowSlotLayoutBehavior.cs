@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
 using VeloxDev.WorkflowSystem;
@@ -44,6 +45,27 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
 
         // 枚举插槽的容器可能还没生成；低优先级重试只保留一份，避免每个布局趟都叠一条队列。
         public bool RetryQueued { get; set; }
+
+        // 布局趟的成本闸门：WinUI 的 LayoutUpdated 对整棵可视树逐元素触发，每个节点每趟都会收到；
+        // 每趟都跑 Core 的指纹与测量会对每个槽位做一次 TransformToVisual（实测约 16 µs/次）。
+        // 闸门只看几何（尺寸 + 画布位置）；槽位集合变化由下面的 CollectionChanged 订阅置脏，
+        // 模型属性、尺寸、配置、装载各自有自己的同步测量入口。
+        public bool HasLayoutKey { get; set; }
+        public double KeyWidth { get; set; }
+        public double KeyHeight { get; set; }
+        public double KeyLeft { get; set; }
+        public double KeyTop { get; set; }
+
+        public bool HasHostKey { get; set; }
+        public double HostWidth { get; set; }
+        public double HostHeight { get; set; }
+        public double HostLeft { get; set; }
+        public double HostTop { get; set; }
+
+        // 枚举插槽的行增删不改节点外框，只能由集合通知发现；只置脏，下一趟布局再同步测量。
+        public bool LayoutDirty { get; set; } = true;
+        public List<INotifyCollectionChanged>? CollectionSources { get; set; }
+        public NotifyCollectionChangedEventHandler? CollectionHandler { get; set; }
     }
 
     public static readonly DependencyProperty IsEnabledProperty = DependencyProperty.RegisterAttached(
@@ -137,7 +159,7 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
         // 异步 DispatcherQueue 跳转会让插槽锚点（及绑到它的连线）比节点折叠慢一帧。
         if (control.GetValue(StateProperty) is LayoutState state)
         {
-            state.LayoutUpdatedHandler = (_, _) => Measure(control, SlotLayoutTrigger.Layout);
+            state.LayoutUpdatedHandler = (_, _) => OnNodeLayoutUpdated(control, state);
             control.LayoutUpdated += state.LayoutUpdatedHandler;
         }
         control.SizeChanged += OnSizeChanged;
@@ -168,6 +190,7 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
                 state.PropertyChangedSource.PropertyChanged -= state.PropertyChangedHandler;
             }
 
+            ReleaseEnumeratorChanges(state);
             state.Pipeline?.Stop();
             state.Pipeline = null;
         }
@@ -184,6 +207,11 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
 
         state.Pipeline?.Stop();
         state.Pipeline = null;
+        // 配置或节点换了：布局趟的闸门必须重新打开，让下一趟照旧走 Core 的指纹与测量。
+        state.HasLayoutKey = false;
+        state.HasHostKey = false;
+        state.LayoutDirty = true;
+        ReleaseEnumeratorChanges(state);
 
         if (control.DataContext is not INodeComponent node)
         {
@@ -202,6 +230,9 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
             new WinUiSlotPartLocator(control, state),
             new WinUiSlotMeasurementHost(control),
             configuration);
+
+        // 行增删不改节点外框，只能订阅集合；容器尚未生成时的补测仍由流水线自己的重试负责。
+        SubscribeEnumeratorChanges(control, state);
     }
 
     private static void Measure(UserControl control, SlotLayoutTrigger trigger)
@@ -211,6 +242,109 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
             pipeline.RequestMeasure(trigger);
         }
     }
+
+    // 节点自己的 LayoutUpdated：几何没变且没有置脏才跳过。脏来自枚举插槽的行增删（集合通知）、
+    // 模型属性通知与配置/上下文变化。
+    private static void OnNodeLayoutUpdated(UserControl control, LayoutState state)
+    {
+        var width = control.ActualWidth;
+        var height = control.ActualHeight;
+        var left = Canvas.GetLeft(control);
+        var top = Canvas.GetTop(control);
+
+        if (!state.LayoutDirty
+            && state.HasLayoutKey
+            && Same(width, state.KeyWidth)
+            && Same(height, state.KeyHeight)
+            && Same(left, state.KeyLeft)
+            && Same(top, state.KeyTop))
+        {
+            return;
+        }
+
+        state.LayoutDirty = false;
+        state.HasLayoutKey = true;
+        state.KeyWidth = width;
+        state.KeyHeight = height;
+        state.KeyLeft = left;
+        state.KeyTop = top;
+        Measure(control, SlotLayoutTrigger.Layout);
+    }
+
+    // 枚举插槽的 ItemsSource 行增删时置脏：它们不改节点外框尺寸，只能这样发现。模板若直接往
+    // ItemsControl.Items 里塞对象（没有可通知的 ItemsSource），仍只能靠 Core 的指纹在别的触发上补。
+    // 只置脏、不在通知里测量：下一趟布局会把新容器量进去；容器若还没生成，流水线自己的重试会补。
+    private static void SubscribeEnumeratorChanges(UserControl control, LayoutState state)
+    {
+        ReleaseEnumeratorChanges(state);
+        if (state.Pipeline is not { } pipeline)
+        {
+            return;
+        }
+
+        state.CollectionHandler = (_, _) => state.LayoutDirty = true;
+        state.CollectionSources = [];
+
+        foreach (var name in pipeline.Configuration.EnumeratorNames)
+        {
+            if (control.FindName(name) is not ItemsControl items)
+            {
+                continue;
+            }
+
+            if (items.ItemsSource is INotifyCollectionChanged fromSource)
+            {
+                fromSource.CollectionChanged += state.CollectionHandler;
+                state.CollectionSources.Add(fromSource);
+            }
+        }
+    }
+
+    private static void ReleaseEnumeratorChanges(LayoutState state)
+    {
+        if (state.CollectionSources is null || state.CollectionHandler is null)
+        {
+            return;
+        }
+
+        foreach (var source in state.CollectionSources)
+        {
+            source.CollectionChanged -= state.CollectionHandler;
+        }
+
+        state.CollectionSources = null;
+        state.CollectionHandler = null;
+    }
+
+    // 坐标宿的 LayoutUpdated：它只在画布重排完子元素后才报，正是节点被搬动那一刻。位置没变就跳过；
+    // 节点不在 Canvas 上（拿不到 Left/Top）时保持旧行为，每趟都测。部件集合变化由节点自己那一路负责。
+    private static void OnCoordinateHostLayout(UserControl control, LayoutState state)
+    {
+        var width = control.ActualWidth;
+        var height = control.ActualHeight;
+        var left = Canvas.GetLeft(control);
+        var top = Canvas.GetTop(control);
+
+        if (!double.IsNaN(left) && !double.IsNaN(top)
+            && state.HasHostKey
+            && Same(width, state.HostWidth)
+            && Same(height, state.HostHeight)
+            && Same(left, state.HostLeft)
+            && Same(top, state.HostTop))
+        {
+            return;
+        }
+
+        state.HasHostKey = true;
+        state.HostWidth = width;
+        state.HostHeight = height;
+        state.HostLeft = left;
+        state.HostTop = top;
+        Measure(control, SlotLayoutTrigger.Layout);
+    }
+
+    private static bool Same(double left, double right)
+        => (double.IsNaN(left) && double.IsNaN(right)) || left == right;
 
     private static void AttachCoordinateHost(UserControl control)
     {
@@ -226,7 +360,8 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
         }
 
         state.CoordinateHost = host;
-        state.CoordinateHostLayoutHandler = (_, _) => Measure(control, SlotLayoutTrigger.Layout);
+        state.HasHostKey = false;
+        state.CoordinateHostLayoutHandler = (_, _) => OnCoordinateHostLayout(control, state);
         host.LayoutUpdated += state.CoordinateHostLayoutHandler;
     }
 
@@ -239,12 +374,18 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
 
         state.CoordinateHost = null;
         state.CoordinateHostLayoutHandler = null;
+        state.HasHostKey = false;
     }
 
     private static void OnLoaded(object sender, RoutedEventArgs e)
     {
         if (sender is UserControl control)
         {
+            if (control.GetValue(StateProperty) is LayoutState state)
+            {
+                state.LayoutDirty = true;
+            }
+
             AttachCoordinateHost(control);
             Measure(control, SlotLayoutTrigger.Attachment);
         }
@@ -267,6 +408,14 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
             return;
         }
 
+        // 换节点等于换了一套几何输入：闸门先打开，让下一趟布局照旧重测。
+        if (control.GetValue(StateProperty) is LayoutState state)
+        {
+            state.HasLayoutKey = false;
+            state.HasHostKey = false;
+            state.LayoutDirty = true;
+        }
+
         UpdatePropertyChangedSubscription(control);
         RebuildPipeline(control);
         AttachCoordinateHost(control);
@@ -278,13 +427,18 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
         if (sender is UserControl control)
         {
             // SizeChanged 只在布局趟定稿后触发（微软文档）；同步执行，插槽锚点与节点 resize 同帧更新。
+            if (control.GetValue(StateProperty) is LayoutState state)
+            {
+                state.LayoutDirty = true;
+            }
+
             Measure(control, SlotLayoutTrigger.Layout);
         }
     }
 
     private static void OnNodePropertyChanged(UserControl control, PropertyChangedEventArgs e)
     {
-        if (control.GetValue(StateProperty) is not LayoutState { Pipeline: { } pipeline })
+        if (control.GetValue(StateProperty) is not LayoutState { Pipeline: { } pipeline } state)
         {
             return;
         }
@@ -295,6 +449,8 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
             return;
         }
 
+        // 模型变了：下一趟布局也要同步重测（槽位模型换了位置但外框尺寸不变时，布局趟是唯一时机）。
+        state.LayoutDirty = true;
         pipeline.RequestMeasure(SlotLayoutTrigger.Model);
     }
 
