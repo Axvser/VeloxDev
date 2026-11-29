@@ -41,19 +41,42 @@ namespace VeloxDev.TimeLine
         private sealed class BehaviorWrapper
         {
             public ITickable? Behavior;
+            // 弱注册：只留弱引用。字段本身不能缓存解析结果，否则又变回强引用，对象永远死不掉。
+            private WeakReference<ITickable>? weakBehavior;
             public int ExecutionOrder;
             public volatile bool IsActive;
 
             public void Reset(ITickable behavior, int order)
             {
                 Behavior = behavior;
+                weakBehavior = null;
                 ExecutionOrder = order;
                 IsActive = true;
             }
 
+            public void ResetWeak(ITickable behavior, int order)
+            {
+                Behavior = null;
+                weakBehavior = new WeakReference<ITickable>(behavior);
+                ExecutionOrder = order;
+                IsActive = true;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ITickable? Resolve()
+            {
+                var strong = Behavior;
+                if (strong is not null) return strong;
+                return weakBehavior is not null && weakBehavior.TryGetTarget(out var target) ? target : null;
+            }
+
+            public bool IsDeadWeak()
+                => weakBehavior is not null && !weakBehavior.TryGetTarget(out _);
+
             public void Clear()
             {
                 Behavior = null;
+                weakBehavior = null;
                 IsActive = false;
             }
         }
@@ -104,6 +127,7 @@ namespace VeloxDev.TimeLine
 
             private readonly ConcurrentDictionary<int, BehaviorWrapper> _behaviors = new();
             private readonly ConcurrentQueue<ITickable> _addQueue = new();
+            private readonly ConcurrentQueue<ITickable> _weakAddQueue = new();
             private readonly ConcurrentQueue<ITickable> _removeQueue = new();
             private readonly ConcurrentQueue<ConfigChangeRequest> _configQueue = new();
             private readonly ConcurrentQueue<Action> _mainThreadQueue = new();
@@ -182,7 +206,19 @@ namespace VeloxDev.TimeLine
             public TimeSpan TotalTime => TimeSpan.FromTicks(Interlocked.Read(ref _totalTimeTicks));
             public long TotalTimeMs => (long)TotalTime.TotalMilliseconds;
             public long TotalFrames => Interlocked.Read(ref _totalFrames);
-            public int ActiveBehaviorCount => _behaviors.Count;
+            public int ActiveBehaviorCount
+            {
+                get
+                {
+                    var count = 0;
+                    foreach (var wrapper in _behaviors.Values)
+                    {
+                        if (wrapper.IsActive && wrapper.Resolve() is not null) count++;
+                    }
+
+                    return count;
+                }
+            }
             public float TimeScale => (float)_bus.Rate;
             public string SystemStatus => !_isRunning ? "Stopped" : _bus.IsPaused ? "Paused" : "Running";
 
@@ -432,6 +468,12 @@ namespace VeloxDev.TimeLine
             public void RegisterBehaviour(ITickable behavior)
             {
                 if (behavior != null) _addQueue.Enqueue(behavior);
+            }
+
+            // 弱注册：渠道只在 owner 还持有它时驱动它；死条目由下一次缓存重建清掉，不再永久 root。
+            public void RegisterBehaviourWeak(ITickable behavior)
+            {
+                if (behavior != null) _weakAddQueue.Enqueue(behavior);
             }
 
             public void UnregisterBehaviour(ITickable behavior)
@@ -695,9 +737,9 @@ namespace VeloxDev.TimeLine
                 {
                     if (frameArgs.Handled || token.IsCancellationRequested) break;
                     var w = wrappers[i];
-                    if (w is { IsActive: true, Behavior: not null })
+                    if (w.IsActive && w.Resolve() is { } behavior)
                     {
-                        try { w.Behavior.InvokeUpdate(frameArgs); }
+                        try { behavior.InvokeUpdate(frameArgs); }
                         catch (Exception ex) { ReportBehaviorError(Name, "Update", ex); }
                     }
                 }
@@ -711,9 +753,9 @@ namespace VeloxDev.TimeLine
                 {
                     if (frameArgs.Handled || token.IsCancellationRequested) break;
                     var w = wrappers[i];
-                    if (w is { IsActive: true, Behavior: not null })
+                    if (w.IsActive && w.Resolve() is { } behavior)
                     {
-                        try { w.Behavior.InvokeLateUpdate(frameArgs); }
+                        try { behavior.InvokeLateUpdate(frameArgs); }
                         catch (Exception ex) { ReportBehaviorError(Name, "LateUpdate", ex); }
                     }
                 }
@@ -727,9 +769,9 @@ namespace VeloxDev.TimeLine
                 {
                     if (frameArgs.Handled || token.IsCancellationRequested) break;
                     var w = wrappers[i];
-                    if (w is { IsActive: true, Behavior: not null })
+                    if (w.IsActive && w.Resolve() is { } behavior)
                     {
-                        try { w.Behavior.InvokeFixedUpdate(frameArgs); }
+                        try { behavior.InvokeFixedUpdate(frameArgs); }
                         catch (Exception ex) { ReportBehaviorError(Name, "FixedUpdate", ex); }
                     }
                 }
@@ -799,6 +841,20 @@ namespace VeloxDev.TimeLine
                     SafeExecute(behavior.InvokeStart, "Start");
                     added = true;
                 }
+
+                while (_weakAddQueue.TryDequeue(out var behavior))
+                {
+                    if (behavior == null) continue;
+
+                    var wrapper = _wrapperPool.Get();
+                    wrapper.ResetWeak(behavior, Interlocked.Increment(ref _instanceCounter));
+
+                    _behaviors[RuntimeHelpers.GetHashCode(behavior)] = wrapper;
+                    SafeExecute(behavior.InvokeAwake, "Awake");
+                    SafeExecute(behavior.InvokeStart, "Start");
+                    added = true;
+                }
+
                 if (added) _wrappersNeedSort = true;
             }
 
@@ -873,12 +929,23 @@ namespace VeloxDev.TimeLine
 
             private void RebuildCachedWrappers()
             {
+                // 先清掉弱注册里已经死掉的条目：不清就会每丢弃一个 helper 留下空 wrapper。
+                foreach (var pair in _behaviors)
+                {
+                    if (!pair.Value.IsDeadWeak()) continue;
+                    if (((System.Collections.Generic.ICollection<KeyValuePair<int, BehaviorWrapper>>)_behaviors).Remove(pair))
+                    {
+                        pair.Value.Clear();
+                        _wrapperPool.Return(pair.Value);
+                    }
+                }
+
                 var values = _behaviors.Values;
                 var arr = new BehaviorWrapper[values.Count];
                 int idx = 0;
                 foreach (var v in values)
                 {
-                    if (v is { IsActive: true })
+                    if (v.IsActive && v.Resolve() is not null)
                         arr[idx++] = v;
                 }
 
@@ -963,6 +1030,7 @@ namespace VeloxDev.TimeLine
 
                 while (_mainThreadQueue.TryDequeue(out _)) { }
                 while (_addQueue.TryDequeue(out _)) { }
+                while (_weakAddQueue.TryDequeue(out _)) { }
                 while (_removeQueue.TryDequeue(out _)) { }
             }
 
@@ -1080,6 +1148,18 @@ namespace VeloxDev.TimeLine
 
         public static void RegisterBehaviour(ITickable behavior, string channel = DEFAULT_CHANNEL)
             => GetOrCreateChannel(channel).RegisterBehaviour(behavior);
+
+        /// <summary>
+        /// Registers <paramref name="behavior"/> without keeping it alive: the channel stops calling it once its owner
+        /// drops the last reference, and the dead entry is swept on the next cache rebuild.
+        /// </summary>
+        /// <remarks>
+        /// Use this for a behavior whose lifetime is owned by another object (a tree helper, for example), so
+        /// discarding that owner without calling <see cref="UnregisterBehaviour(ITickable, string)"/> does not root it
+        /// in the static channel. A strongly registered behavior is rooted until it is explicitly unregistered.
+        /// </remarks>
+        public static void RegisterBehaviourWeak(ITickable behavior, string channel = DEFAULT_CHANNEL)
+            => GetOrCreateChannel(channel).RegisterBehaviourWeak(behavior);
 
         public static void UnregisterBehaviour(ITickable behavior, string channel = DEFAULT_CHANNEL)
             => GetOrCreateChannel(channel).UnregisterBehaviour(behavior);

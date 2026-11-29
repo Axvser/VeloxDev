@@ -9,6 +9,7 @@ namespace VeloxDev.Generators.Writers
         private bool IsTickable { get; set; } = false;
         private string Channel { get; set; } = "default";
         private int TargetFPS { get; set; } = -1;
+        private bool IsWeak { get; set; } = false;
 
         /// <inheritdoc />
         public override void Initialize(ClassDeclarationSyntax classDeclaration, INamedTypeSymbol namedTypeSymbol)
@@ -47,6 +48,11 @@ namespace VeloxDev.Generators.Writers
                     .FirstOrDefault(kv => kv.Key == "TargetFPS");
                 if (fpsArg.Value.Value is int fpsValue)
                     TargetFPS = fpsValue;
+
+                var weakArg = attributeData.NamedArguments
+                    .FirstOrDefault(kv => kv.Key == "Weak");
+                if (weakArg.Value.Value is bool weakValue)
+                    IsWeak = weakValue;
             }
         }
 
@@ -81,11 +87,12 @@ namespace VeloxDev.Generators.Writers
             var setFpsLine = TargetFPS >= 1
                 ? $"{NAMESPACE_VELOX_TIMELINE}.TickManager.SetTargetFPS({TargetFPS}, \"{Channel}\");\n                    "
                 : string.Empty;
+            var registerMethod = IsWeak ? "RegisterBehaviourWeak" : "RegisterBehaviour";
 
             return $$"""
                 public void InitializeTickable()
                 {
-                    {{setFpsLine}}{{NAMESPACE_VELOX_TIMELINE}}.TickManager.RegisterBehaviour(this, "{{Channel}}");
+                    {{setFpsLine}}{{NAMESPACE_VELOX_TIMELINE}}.TickManager.{{registerMethod}}(this, "{{Channel}}");
                 }
 
                 public void CloseTickable()
