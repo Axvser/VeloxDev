@@ -15,5 +15,12 @@
         /// The target FPS for the channel. -1 means use the channel's existing setting.
         /// </summary>
         public int TargetFPS { get; set; } = fps;
+
+        /// <summary>
+        /// Whether the tick loop holds this instance weakly. A weak tickable is not rooted by the static registry:
+        /// dropping every other reference stops its callbacks and lets it be collected without
+        /// <see cref="ITickable.CloseTickable"/>.
+        /// </summary>
+        public bool Weak { get; set; }
     }
 }

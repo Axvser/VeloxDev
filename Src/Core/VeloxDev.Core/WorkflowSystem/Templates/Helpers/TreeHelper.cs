@@ -30,7 +30,7 @@ public class TreeHelper : TreeHelper<ITreeComponent>
 /// [ Component Helper ] Provide standard supports for Tree Component
 /// </summary>
 /// <typeparam name="T">The type of the Tree ViewModel that this helper is designed for.</typeparam>
-[Tickable(channel: nameof(TreeHelper), fps: 10)]
+[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]
 public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, IWorkflowLayoutHost
     where T : class, ITreeComponent
 {

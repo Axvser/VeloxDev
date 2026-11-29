@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
+using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.WorkflowSystem;
 
@@ -66,6 +67,14 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
 {
     private readonly HashSet<INodeComponent> subscribedNodes = [];
     private readonly HashSet<ILinkComponent> subscribedLinks = [];
+    // 单个节点变化的缓存：索引与节点顺序只在完整重建时换，单节点路径据此原地改写一项。
+    private readonly HashSet<int> dirtyNodeIndices = [];
+    private List<(double X, double Y, double W, double H)>? nodeRects;
+    private Dictionary<INodeComponent, int>? nodeIndices;
+    private List<INodeComponent>? nodeOrder;
+    private List<WorkflowBounds>? nodeBounds;
+    private List<WorkflowBounds>? mappedNodeBounds;
+    private bool nodesDirty;
     private ITreeComponent? tree;
     private MinimapDrawContext? drawContext;
     private MinimapMetrics metrics;
@@ -131,7 +140,8 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
     }
 
     /// <summary>Gets whether the cached mapping is stale and will be recomputed on the next <see cref="Refresh"/>.</summary>
-    public bool IsDirty => dirty;
+    /// <remarks>A single-node or full invalidation reports <see langword="true"/>; a viewport-only invalidation does not, because the node mapping stays valid.</remarks>
+    public bool IsDirty => dirty || nodesDirty;
 
     /// <summary>Gets whether the viewport block is currently being dragged.</summary>
     public bool IsDragging => dragging;
@@ -191,7 +201,35 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         RenderRequested?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Recomputes the cached mapping and viewport when either is stale; otherwise does nothing.</summary>
+    /// <summary>
+    /// Marks one node's cached rectangle stale and asks the adapter to schedule a render.
+    /// </summary>
+    /// <remarks>
+    /// A node that moves or resizes changes one cached entry and the content bounds; every other node mapping is
+    /// reused. When the node is unknown to the current mapping, when the cached content bounds are empty, or when a
+    /// full rebuild is already pending, this falls back to <see cref="Invalidate"/> so the result is identical to a
+    /// full refresh.
+    /// </remarks>
+    /// <param name="node">The node whose <see cref="INodeComponent.Anchor"/> or <see cref="INodeComponent.Size"/> changed.</param>
+    public void InvalidateNode(INodeComponent node)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        if (dirty || drawContext is null || nodeIndices is null || !nodeIndices.TryGetValue(node, out var index))
+        {
+            Invalidate();
+            return;
+        }
+
+        dirtyNodeIndices.Add(index);
+        nodesDirty = true;
+        RenderRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Recomputes the cached mapping and viewport when any of them is stale; otherwise does nothing.</summary>
     public void Refresh()
     {
         if (disposed)
@@ -203,8 +241,16 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         {
             dirty = false;
             viewportDirty = false;
+            nodesDirty = false;
+            dirtyNodeIndices.Clear();
             drawContext = BuildDrawContext();
             return;
+        }
+
+        if (nodesDirty)
+        {
+            nodesDirty = false;
+            UpdateNodes();
         }
 
         if (!viewportDirty)
@@ -215,7 +261,7 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         viewportDirty = false;
         if (drawContext is not null)
         {
-            drawContext = UpdateViewport(drawContext);
+            UpdateViewport(drawContext);
         }
     }
 
@@ -316,6 +362,13 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         UnsubscribeFromTree();
         tree = null;
         drawContext = null;
+        nodeRects = null;
+        nodeIndices = null;
+        nodeOrder = null;
+        nodeBounds = null;
+        mappedNodeBounds = null;
+        dirtyNodeIndices.Clear();
+        nodesDirty = false;
     }
 
     private WorkflowBounds InteractionRect()
@@ -333,16 +386,33 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         {
             ContentBounds = default;
             ViewportBounds = default;
+            nodeRects = null;
+            nodeIndices = null;
+            nodeOrder = null;
+            nodeBounds = null;
+            mappedNodeBounds = null;
             return null;
         }
 
-        var nodeRects = new List<(double X, double Y, double W, double H)>(tree.Nodes.Count);
+        var count = tree.Nodes.Count;
+        // 三份索引缓存跨完整重建复用：它们不挂在 context 上，重用不会让外部看到被改写的旧上下文。
+        var rects = nodeRects ??= new List<(double X, double Y, double W, double H)>(count);
+        var index = nodeIndices ??= new Dictionary<INodeComponent, int>(count, WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
+        var order = nodeOrder ??= new List<INodeComponent>(count);
+        rects.Clear();
+        index.Clear();
+        order.Clear();
+        if (rects.Capacity < count) rects.Capacity = count;
+        if (order.Capacity < count) order.Capacity = count;
+
         foreach (var node in tree.Nodes)
         {
-            nodeRects.Add((node.Anchor.Horizontal, node.Anchor.Vertical, node.Size.Width, node.Size.Height));
+            index[node] = rects.Count;
+            order.Add(node);
+            rects.Add((node.Anchor.Horizontal, node.Anchor.Vertical, node.Size.Width, node.Size.Height));
         }
 
-        ContentBounds = WorkflowBounds.FromNodes(nodeRects);
+        ContentBounds = WorkflowBounds.FromNodes(rects);
 
         var placement = MinimapRect;
         var mmW = Math.Max(1, placement.Width);
@@ -355,23 +425,29 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         var (viewportBounds, mappedViewport) = BuildViewport(ox, oy, sc, mmW, mmH);
         ViewportBounds = viewportBounds;
 
+        var nodes = new List<WorkflowBounds>(count);
+        var mapped = new List<WorkflowBounds>(count);
+        for (var i = 0; i < count; i++)
+        {
+            nodes.Add(default);
+            mapped.Add(default);
+        }
+
+        nodeRects = rects;
+        nodeIndices = index;
+        nodeOrder = order;
+        nodeBounds = nodes;
+        mappedNodeBounds = mapped;
+
         if (ContentBounds.IsEmpty)
         {
             return null;
         }
 
-        var nodes = new List<WorkflowBounds>(nodeRects.Count);
-        var mapped = new List<WorkflowBounds>(nodeRects.Count);
         var minThumb = Math.Max(0, Metrics.MinimumThumbSize);
-        foreach (var (nx, ny, nw, nh) in nodeRects)
+        for (var i = 0; i < count; i++)
         {
-            nodes.Add(WorkflowBounds.FromNode(nx, ny, nw, nh));
-            var (l, t) = WorkflowSurfaceMath.MinimapLocal(
-                nx, ny, ContentBounds.Left, ContentBounds.Top, ox, oy, sc);
-            mapped.Add(WorkflowBounds.FromNode(
-                l, t,
-                WorkflowSurfaceMath.MinThumbSize(nw, sc, minThumb),
-                WorkflowSurfaceMath.MinThumbSize(nh, sc, minThumb)));
+            MapNode(i, ox, oy, sc, minThumb);
         }
 
         return new MinimapDrawContext
@@ -419,35 +495,88 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         return (bounds, WorkflowBounds.FromNode(vx, vy, vwid, vhei));
     }
 
-    // 只换视口：节点列表、缩放与放置全部沿用上一趟，避免每次滚动重算 O(节点数) 的三份列表。
-    private MinimapDrawContext UpdateViewport(MinimapDrawContext context)
+    // 只换视口：节点列表、缩放与放置全部沿用上一趟，并就地改写同一个 context，不再每帧新建。
+    private void UpdateViewport(MinimapDrawContext context)
     {
         var (bounds, mapped) = BuildViewport(
             context.OriginX, context.OriginY, context.Scale, context.MinimapWidth, context.MinimapHeight);
         ViewportBounds = bounds;
-
-        return new MinimapDrawContext
-        {
-            Tree = context.Tree,
-            ContentBounds = context.ContentBounds,
-            ViewportBounds = bounds,
-            Nodes = context.Nodes,
-            MappedNodes = context.MappedNodes,
-            MappedViewport = mapped,
-            MinimapWidth = context.MinimapWidth,
-            MinimapHeight = context.MinimapHeight,
-            Padding = context.Padding,
-            OriginX = context.OriginX,
-            OriginY = context.OriginY,
-            Scale = context.Scale,
-            NodeCornerRadius = context.NodeCornerRadius,
-            MinimapCornerRadius = context.MinimapCornerRadius,
-            AvailableRight = context.AvailableRight,
-            AvailableTop = context.AvailableTop,
-            AvailableBottom = context.AvailableBottom,
-            MinimapMargin = context.MinimapMargin,
-        };
+        context.ApplyViewport(bounds, mapped);
     }
+
+    // 单节点路径：只重算脏掉的几项；包围盒变了才退化成完整重建（缩放/原点跟着变，整张映射都得重算）。
+    private void UpdateNodes()
+    {
+        if (dirtyNodeIndices.Count == 0)
+        {
+            return;
+        }
+
+        if (drawContext is null || nodeRects is null || nodeOrder is null || nodeBounds is null || mappedNodeBounds is null)
+        {
+            dirtyNodeIndices.Clear();
+            drawContext = BuildDrawContext();
+            return;
+        }
+
+        foreach (var index in dirtyNodeIndices)
+        {
+            if ((uint)index >= (uint)nodeRects.Count)
+            {
+                continue;
+            }
+
+            var node = nodeOrder[index];
+            nodeRects[index] = (node.Anchor.Horizontal, node.Anchor.Vertical, node.Size.Width, node.Size.Height);
+        }
+
+        // 手写并集循环：FromNodes 接 IEnumerable，传 List 会把结构体枚举器装箱。
+        var bounds = default(WorkflowBounds);
+        var firstRect = true;
+        for (var index = 0; index < nodeRects.Count; index++)
+        {
+            var (nx, ny, nw, nh) = nodeRects[index];
+            var rect = WorkflowBounds.FromNode(nx, ny, nw, nh);
+            bounds = firstRect ? rect : WorkflowBounds.Union(bounds, rect);
+            firstRect = false;
+        }
+
+        if (!SameBounds(bounds, ContentBounds))
+        {
+            dirtyNodeIndices.Clear();
+            drawContext = BuildDrawContext();
+            return;
+        }
+
+        var context = drawContext;
+        var minThumb = Math.Max(0, Metrics.MinimumThumbSize);
+        foreach (var index in dirtyNodeIndices)
+        {
+            if ((uint)index >= (uint)nodeRects.Count)
+            {
+                continue;
+            }
+
+            MapNode(index, context.OriginX, context.OriginY, context.Scale, minThumb);
+        }
+
+        dirtyNodeIndices.Clear();
+    }
+
+    private void MapNode(int index, double ox, double oy, double sc, double minThumb)
+    {
+        var (nx, ny, nw, nh) = nodeRects![index];
+        nodeBounds![index] = WorkflowBounds.FromNode(nx, ny, nw, nh);
+        var (l, t) = WorkflowSurfaceMath.MinimapLocal(
+            nx, ny, ContentBounds.Left, ContentBounds.Top, ox, oy, sc);
+        mappedNodeBounds![index] = WorkflowBounds.FromNode(
+            l, t,
+            WorkflowSurfaceMath.MinThumbSize(nw, sc, minThumb),
+            WorkflowSurfaceMath.MinThumbSize(nh, sc, minThumb));
+    }
+
+    private static bool SameBounds(WorkflowBounds a, WorkflowBounds b)
+        => a.Left == b.Left && a.Top == b.Top && a.Width == b.Width && a.Height == b.Height;
 
     private void NavigateTo(double overlayX, double overlayY)
     {
@@ -692,7 +821,14 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
     {
         if (e.PropertyName is nameof(INodeComponent.Anchor) or nameof(INodeComponent.Size))
         {
-            Invalidate();
+            if (sender is INodeComponent node)
+            {
+                InvalidateNode(node);
+            }
+            else
+            {
+                Invalidate();
+            }
         }
     }
 

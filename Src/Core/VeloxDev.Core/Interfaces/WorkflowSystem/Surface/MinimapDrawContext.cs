@@ -17,6 +17,9 @@ namespace VeloxDev.WorkflowSystem;
 /// </remarks>
 public sealed class MinimapDrawContext
 {
+    private WorkflowBounds viewportBounds;
+    private WorkflowBounds mappedViewport;
+
     /// <summary>The tree whose nodes the minimap renders.</summary>
     public ITreeComponent? Tree { get; init; }
 
@@ -24,7 +27,11 @@ public sealed class MinimapDrawContext
     public WorkflowBounds ContentBounds { get; init; }
 
     /// <summary>Canvas-local rectangle currently visible in the surface.</summary>
-    public WorkflowBounds ViewportBounds { get; init; }
+    public WorkflowBounds ViewportBounds
+    {
+        get => viewportBounds;
+        init => viewportBounds = value;
+    }
 
     /// <summary>Node rectangles in canvas-local space.</summary>
     public IReadOnlyList<WorkflowBounds> Nodes { get; init; } = System.Array.Empty<WorkflowBounds>();
@@ -33,7 +40,11 @@ public sealed class MinimapDrawContext
     public IReadOnlyList<WorkflowBounds> MappedNodes { get; init; } = System.Array.Empty<WorkflowBounds>();
 
     /// <summary>The viewport indicator mapped into minimap-local space; empty when there is no viewport.</summary>
-    public WorkflowBounds MappedViewport { get; init; }
+    public WorkflowBounds MappedViewport
+    {
+        get => mappedViewport;
+        init => mappedViewport = value;
+    }
 
     /// <summary>The drawable minimap width in device-independent pixels.</summary>
     public double MinimapWidth { get; init; }
@@ -96,4 +107,11 @@ public sealed class MinimapDrawContext
 
     /// <summary>Whether the surface reported a non-empty viewport box.</summary>
     public bool HasViewport => !ViewportBounds.IsEmpty;
+
+    // 视口滚动不改变任何节点几何：核心就地改写这两块，避免每帧新建一个 context。
+    internal void ApplyViewport(WorkflowBounds bounds, WorkflowBounds mapped)
+    {
+        viewportBounds = bounds;
+        mappedViewport = mapped;
+    }
 }
