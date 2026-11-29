@@ -131,8 +131,18 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     // 集合/树变化重建表面；节点的纯位置变化不重建 —— 见 OnNodePropertyChanged。
     private readonly HashSet<INodeComponent> _subscribedNodes = [];
     private ITreeComponent? _subscribedTreeModel;
+    private ITreeHelper? _subscribedHelper;
     private INotifyPropertyChanged? _subscribedTreeNotifier;
     private INotifyPropertyChanged? _subscribedVirtualLink;
+
+    // 可见集的线程安全投影：虚拟化 tick 可能在后台线程改 VisibleItems，缩放时直接枚举它会撞上
+    // 「集合已修改」。增删事件本身就在改集合的那条线程上，这里只把它们记进并发字典；缩放只编组
+    // DOM 里真有包装元素的节点（= 可见集），不再把全部 Tree.Nodes 编成字符串。
+    private readonly ConcurrentDictionary<INodeComponent, byte> _visibleNodes =
+        new(ReferenceEqualityComparer.Instance);
+    private EventHandler<IWorkflowComponent>? _visibleItemAdded;
+    private EventHandler<IWorkflowComponent>? _visibleItemRemoved;
+    private INotifyCollectionChanged? _visibleItemsNotifier;
 
     // 挂在输入路由上的画布滚动口。本类拥有它、宿主拿它去滚；滚动容器是库渲染的 DOM，所以滚动走 JS。
     private SurfaceScroller? _surfaceScroller;
@@ -340,6 +350,56 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         }
 
         SubscribeNodeChanges(tree);
+        SubscribeVisibleItemChanges(tree);
+    }
+
+    // 维护可见节点的并发投影（见 _visibleNodes）。事件在改 VisibleItems 的线程上触发，字典本身线程安全。
+    private void SubscribeVisibleItemChanges(ITreeComponent tree)
+    {
+        var helper = tree.GetHelper();
+        _subscribedHelper = helper;
+
+        _visibleItemAdded = (_, item) =>
+        {
+            if (item is INodeComponent node) _visibleNodes[node] = 0;
+        };
+        _visibleItemRemoved = (_, item) =>
+        {
+            if (item is INodeComponent node) _visibleNodes.TryRemove(node, out byte _);
+        };
+
+        helper.VisibleItemAdded += _visibleItemAdded;
+        helper.VisibleItemRemoved += _visibleItemRemoved;
+
+        // Reset（Clear）不逐项发增删事件（生成的集合只调用 OnItemsResetIn*，TreeHelper 未实现）：
+        // 这里跟着清空投影，否则 Uninstall 后仍留着一整棵树的陈旧条目。
+        if (helper.VisibleItems is INotifyCollectionChanged notifier)
+        {
+            _visibleItemsNotifier = notifier;
+            _visibleItemsNotifier.CollectionChanged += OnVisibleItemsCollectionChanged;
+        }
+
+        // 订阅前已在可见集里的节点补一次。若宿主没把虚拟化 tick 钉在 UI 线程上，这里可能撞上正在
+        // 进行的增删 —— 忽略即可，之后的事件会补齐；缩放端在集合为空时退回 Tree.Nodes。
+        try
+        {
+            foreach (var item in helper.VisibleItems)
+            {
+                if (item is INodeComponent node) _visibleNodes[node] = 0;
+            }
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    private void OnVisibleItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        // 只有 Clear/Reset 会走到这里，且之后集合为空；随后的 Add 事件会重新填充。
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            _visibleNodes.Clear();
+        }
     }
 
     private void UnsubscribeTree()
@@ -363,6 +423,22 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
             _subscribedVirtualLink = null;
         }
 
+        if (_subscribedHelper is not null)
+        {
+            if (_visibleItemAdded is not null) _subscribedHelper.VisibleItemAdded -= _visibleItemAdded;
+            if (_visibleItemRemoved is not null) _subscribedHelper.VisibleItemRemoved -= _visibleItemRemoved;
+            if (_visibleItemsNotifier is not null)
+            {
+                _visibleItemsNotifier.CollectionChanged -= OnVisibleItemsCollectionChanged;
+                _visibleItemsNotifier = null;
+            }
+
+            _visibleItemAdded = null;
+            _visibleItemRemoved = null;
+            _subscribedHelper = null;
+        }
+
+        _visibleNodes.Clear();
         UnsubscribeNodeChanges();
     }
 
@@ -416,17 +492,15 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         {
             if (WorkflowGeometryScope.IsZooming) return;
 
-            _canvasSizeDirty = true;
-
-            // 纯位置变化不重建表面：节点包装元素由 WorkflowNodeDragBehavior 经 JS 重定位（拖拽中
-            // 位置归 JS），连线视图订着端点各自重画。整棵重渲染只会每帧重建 O(可见节点+连线) 的
-            // 渲染树。
+            // 位置变了，画布右/下边界可能增长。
             if (e.PropertyName is nameof(INodeComponent.Anchor))
             {
+                _canvasSizeDirty = true;
                 return;
             }
 
-            // 虚拟化 tick 无条件重发 Size：值没变就不重建。
+            // 虚拟化 tick 每 100ms 对每个可见节点无条件重发 Anchor/Size。Size 值没变就什么也不做（否则空闲时
+            // 仍会 10 次/秒把画布标脏）；变了才记画布需要重扫。几何本身不重建表面，见下。
             if (sender is INodeComponent node)
             {
                 var size = node.Size;
@@ -440,7 +514,12 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
                 _lastSizes[node] = (size.Width, size.Height);
             }
 
-            RequestRender();
+            _canvasSizeDirty = true;
+
+            // 纯几何变化不重建表面：节点包装元素/尺寸由 WorkflowNodeDragBehavior 经 JS 更新（拖拽中
+            // 位置归 JS，Size 归 setNodeSize），连线视图订着端点各自重画。整棵重渲染只会每帧重建
+            // O(可见节点+连线) 的渲染树 —— 这是本家最大的服务端开销。
+            return;
         }
     }
 
@@ -627,19 +706,23 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
             return;
         }
 
-        var anchor = new Anchor(local[0], local[1], 0);
-        target ??= input.Tree.HitTestVisibleLinks(anchor.Horizontal, anchor.Vertical, input.HitRadius);
-        WorkflowEventHandle handle = new();
+        var x = local[0];
+        var y = local[1];
+        target ??= input.Tree.HitTestVisibleLinks(x, y, input.HitRadius);
 
-        input.Route(kind switch
+        // 租借而非新建：Route 在 finally 里归还池化实例；这里在 Route 返回后不再读它，所以完全满足
+        // 「同步路由期间有效」的契约（见 PointerEventPool）。
+        PointerEventArgs args = kind switch
         {
-            SurfacePointerKind.Entered => new Wf.PointerEnteredEventArgs(anchor, modifiers, _surfaceRoot, target, handle),
-            SurfacePointerKind.Exited => new Wf.PointerExitedEventArgs(anchor, modifiers, _surfaceRoot, target, handle),
-            SurfacePointerKind.Pressed => new Wf.PointerPressedEventArgs(anchor, modifiers, _surfaceRoot, target, button, 1, handle),
-            SurfacePointerKind.Released => new Wf.PointerReleasedEventArgs(anchor, modifiers, _surfaceRoot, target, button, 1, handle),
-            SurfacePointerKind.Wheel => new Wf.PointerWheelEventArgs(anchor, modifiers, _surfaceRoot, target, 0d, deltaY, handle),
-            _ => new Wf.PointerMovedEventArgs(anchor, modifiers, _surfaceRoot, target, handle),
-        });
+            SurfacePointerKind.Entered => PointerEventPool.RentEntered(x, y, 0, modifiers, _surfaceRoot, target),
+            SurfacePointerKind.Exited => PointerEventPool.RentExited(x, y, 0, modifiers, _surfaceRoot, target),
+            SurfacePointerKind.Pressed => PointerEventPool.RentPressed(x, y, 0, modifiers, _surfaceRoot, target, button, 1),
+            SurfacePointerKind.Released => PointerEventPool.RentReleased(x, y, 0, modifiers, _surfaceRoot, target, button, 1),
+            SurfacePointerKind.Wheel => PointerEventPool.RentWheel(x, y, 0, modifiers, _surfaceRoot, target, 0d, deltaY),
+            _ => PointerEventPool.RentMoved(x, y, 0, modifiers, _surfaceRoot, target),
+        };
+
+        input.Route(args);
 
         // 悬停到连线上就把焦点收到表面根：Delete 才有路由，而「悬停（不点）就能删」是契约。
         // preventScroll 是本家对那一次「焦点把画布卷进视口」的防护 —— 不用它，鼠标碰到线画布就跳一段。
@@ -663,7 +746,7 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     public bool RequestPressVerdict(double localX, double localY, int button, int modifiers, string? targetId)
         => Tree is { } tree
            && RoutePress(tree, ResolveComponentTarget(targetId, tree), localX, localY,
-                  ToButton(button), (Wf.InputModifiers)modifiers).PreventDefault;
+                  ToButton(button), (Wf.InputModifiers)modifiers);
 
     /// <summary>
     /// Answers the JavaScript's Ctrl + wheel before it zooms: routes the wheel through <see cref="WorkflowInput"/>
@@ -686,10 +769,11 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         var input = WorkflowInput.For(tree);
         var target = ResolveComponentTarget(targetId, tree)
                      ?? tree.HitTestVisibleLinks(localX, localY, input.HitRadius);
-        var handle = new WorkflowEventHandle();
-        input.Route(new Wf.PointerWheelEventArgs(
-            new Anchor(localX, localY, 0), (Wf.InputModifiers)modifiers, null, target, 0d, deltaY, handle));
-        return handle.PreventDefault;
+        var args = PointerEventPool.RentWheel(
+            localX, localY, 0, (Wf.InputModifiers)modifiers, null, target, 0d, deltaY);
+        input.Route(args);
+        // 归还发生在 Route 的 finally，句柄的否决位到下一次同种租借才清 —— 这里读到的就是这次裁决。
+        return args.Handle.PreventDefault;
     }
 
     /// <summary>
@@ -716,11 +800,11 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         var input = WorkflowInput.For(tree);
         var target = ResolveComponentTarget(targetId, tree)
                      ?? tree.HitTestVisibleLinks(localX, localY, input.HitRadius);
-        var handle = new WorkflowEventHandle();
-        input.Route(new Wf.PointerWheelEventArgs(
-            new Anchor(localX, localY, 0), (Wf.InputModifiers)modifiers, null, target, deltaX, deltaY, handle));
+        var args = PointerEventPool.RentWheel(
+            localX, localY, 0, (Wf.InputModifiers)modifiers, null, target, deltaX, deltaY);
+        input.Route(args);
 
-        if (handle.PreventDefault)
+        if (args.Handle.PreventDefault)
         {
             return true;
         }
@@ -743,22 +827,23 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
 
     // 这一笔按下建一次句柄：订阅者在树上置 PreventDefault，本家的手势（平移/拖拽/连线/缩放）就不执行 ——
     // 与六家原生适配器读句柄同一契约，只是这里裁决要跨一次 JS↔.NET 往返。
-    private static WorkflowEventHandle RoutePress(
+    private static bool RoutePress(
         ITreeComponent tree, IWorkflowComponent? target, double x, double y,
         Wf.MouseButton button, Wf.InputModifiers modifiers)
     {
         var input = WorkflowInput.For(tree);
         target ??= tree.HitTestVisibleLinks(x, y, input.HitRadius);
-        var handle = new WorkflowEventHandle();
-        input.Route(new Wf.PointerPressedEventArgs(new Anchor(x, y, 0), modifiers, null, target, button, 1, handle));
-        return handle;
+        var args = PointerEventPool.RentPressed(x, y, 0, modifiers, null, target, button, 1);
+        input.Route(args);
+        // 句柄在租借时清零、归还时不清，所以 Route 返回后读到的正是这一笔的裁决。
+        return args.Handle.PreventDefault;
     }
 
     // 落在节点/插槽上的按下由组件自己路由 —— Blazor 没有隧道相，表面的起手（JS mousedown）比组件晚，
     // 句柄只能由组件这一侧取。返回订阅者是否否决了这一笔。
     internal static bool RouteComponentPress(
         ITreeComponent tree, IWorkflowComponent target, double x, double y, int button, int modifiers)
-        => RoutePress(tree, target, x, y, ToButton(button), (Wf.InputModifiers)modifiers).PreventDefault;
+        => RoutePress(tree, target, x, y, ToButton(button), (Wf.InputModifiers)modifiers);
 
     // JS 回传的 data-veloxdev-node-id / -slot-id 换回组件；认不到（空白、连线、已换树）返回 null。
     private static IWorkflowComponent? ResolveComponentTarget(string? id, ITreeComponent? tree)
@@ -1016,12 +1101,15 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     /// </summary>
     private string[][]? NodeZoomGeometry()
     {
-        // 不遍历 VisibleItems：虚拟化 tick 在后台线程增删它，从电路线程枚举会撞上「集合已修改」。
-        // Tree.Nodes 只由命令在电路线程改，和这里同一条线程。缩放到可见集之外时 JS 找不到包装元素会跳过。
+        // 只编组 DOM 里真有包装元素的节点（= 可见集）；其余节点的包装元素不存在，JS 也会跳过，编出来纯属浪费
+        // （2000 节点 × 5 个 invariant 字符串 ≈ 0.4 MB/次连发）。可见集经 _visibleNodes 的并发投影读取，
+        // 不直接枚举 VisibleItems —— 虚拟化 tick 可能正在后台线程改它。
         if (Tree?.Nodes is null) return null;
 
-        var batch = new List<string[]>(Tree.Nodes.Count);
-        foreach (var node in Tree.Nodes)
+        var visible = _visibleNodes.Count;
+        var source = visible > 0 ? (IEnumerable<INodeComponent>)_visibleNodes.Keys : Tree.Nodes;
+        var batch = new List<string[]>(visible > 0 ? visible : Tree.Nodes.Count);
+        foreach (var node in source)
         {
             if (node is null) continue;
             var id = WorkflowRuntimeIds.Get(node);
