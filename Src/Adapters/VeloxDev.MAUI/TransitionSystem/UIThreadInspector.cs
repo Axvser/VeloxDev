@@ -5,12 +5,13 @@ namespace VeloxDev.TransitionSystem
 {
     public class UIThreadInspector() : TransitionHostBase<NonPriority>
     {
-        // Sampling asks IsAlive once per property per frame. Reading Application.Current.Windows each time
-        // is at best redundant and at worst a wrapper allocation per property; a per-frame memo answers
-        // the loop from one read. The window set only changes on shutdown, so a one-frame lag is harmless.
+        // Sampling asks IsAlive once per property per frame. A per-frame memo answers the loop from one
+        // window-set read. The window set only changes on shutdown, so a one-frame lag is harmless.
         private const int AliveCacheMilliseconds = 16;
 
-        private long _aliveCheckedAt = long.MinValue;
+        // 哨兵必须让「now - _aliveCheckedAt」是个大的正数。long.MinValue 会溢出成负数，首次读取因此
+        // 落进缓存分支返回默认的 false，而且这个分支从不刷新时间戳 —— IsAlive 会永远为 false，采样整条停掉。
+        private long _aliveCheckedAt = -AliveCacheMilliseconds;
         private bool _aliveValue;
 
         /// <inheritdoc />

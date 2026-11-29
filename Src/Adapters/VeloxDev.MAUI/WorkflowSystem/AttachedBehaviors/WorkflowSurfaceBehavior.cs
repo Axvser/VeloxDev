@@ -1932,12 +1932,12 @@ public sealed class WorkflowSurfaceBehavior
         return RoutePressOnce(input.Tree, () =>
         {
             var routed = WorkflowInput.For(input.Tree);
-            var handle = new WorkflowEventHandle();
-            routed.Route(new Wf.PointerPressedEventArgs(
-                new Anchor(input.Point.X, input.Point.Y, 0), Modifiers(e.KeyModifiers), input.Canvas,
+            var args = Wf.PointerEventPool.RentPressed(
+                input.Point.X, input.Point.Y, 0, Modifiers(e.KeyModifiers), input.Canvas,
                 ResolveTarget(null, input.Tree, input.Point, routed.HitRadius),
-                Wf.MouseButton.Left, 1, handle));
-            return handle;
+                Wf.MouseButton.Left, 1);
+            routed.Route(args);
+            return args.Handle;
         });
     }
 
@@ -1952,13 +1952,13 @@ public sealed class WorkflowSurfaceBehavior
 
         return RouteWheelOnce(e, () =>
         {
-            var handle = new WorkflowEventHandle();
             var routed = WorkflowInput.For(input.Tree);
-            routed.Route(new Wf.PointerWheelEventArgs(
-                new Anchor(input.Point.X, input.Point.Y, 0), Modifiers(e.KeyModifiers), input.Canvas,
+            var args = Wf.PointerEventPool.RentWheel(
+                input.Point.X, input.Point.Y, 0, Modifiers(e.KeyModifiers), input.Canvas,
                 ResolveTarget(null, input.Tree, input.Point, routed.HitRadius),
-                deltaX, deltaY, handle));
-            return handle;
+                deltaX, deltaY);
+            routed.Route(args);
+            return args.Handle;
         });
     }
 #endif
@@ -2301,12 +2301,16 @@ public sealed class WorkflowSurfaceBehavior
     // 同一笔再让后到者转发一次，宿主就会一笔听见两次，还会多收一对 Entered/Exited。
     // 按下的登记留到转发松手时才作废（平移在 Started 与第一帧读的是同一条），滚轮的由后到者读走。
     private static ITreeComponent? RoutedPressTree;
-    private static WorkflowEventHandle? RoutedPressHandle;
+    private static bool RoutedPressRegistered;
+    // 句柄不留在池里：租来的实例在下一次同类租借时会被改写。登记的是否决位的副本，
+    // 因此 PeekRoutedPress 与后到的转发者读到的仍是这一笔按下当时的裁决。
+    private static readonly WorkflowEventHandle RoutedPressMirror = new();
     // 滚轮的登记按**事件对象**认，不按树：一次物理滚轮必然是新实例，所以没有谁需要负责收尾，也漏不到
     // 下一笔。按树登记时，普通滚轮只有链接层一条来者，登记没人消费就留到下一笔上，那笔会被判成「已经
     // 路由过」而静默丢掉（实测：三格滚轮到得了订阅者的行数与格数对不上）。
     private static object? RoutedWheelEvent;
-    private static WorkflowEventHandle? RoutedWheelHandle;
+    private static bool RoutedWheelRegistered;
+    private static readonly WorkflowEventHandle RoutedWheelMirror = new();
 
     // 组件把落在自己身上的一笔按下转发出去：目标就是它自己（沿视图的 BindingContext 链认，含自身）。
     // 于是 WorkflowInput.Chain 里 slot → node → tree 那条链走得到 —— 只认连线的路由永远只答「连线或
@@ -2324,36 +2328,38 @@ public sealed class WorkflowSurfaceBehavior
 
         var input = WorkflowInput.For(tree);
         var target = ResolveTarget(source, tree, pointerInCanvas, input.HitRadius);
-        var handle = new WorkflowEventHandle();
+        var (horizontal, vertical, layer) = AnchorFor(target, pointerInCanvas);
 
-        input.Route(new Wf.PointerPressedEventArgs(
-            AnchorFor(target, pointerInCanvas), ModifiersNow(), source, target,
-            Wf.MouseButton.Left, 1, handle));
+        var args = Wf.PointerEventPool.RentPressed(
+            horizontal, vertical, layer, ModifiersNow(), source, target, Wf.MouseButton.Left, 1);
+        input.Route(args);
 
         RoutedPressTree = tree;
-        RoutedPressHandle = handle;
-        return handle;
+        RoutedPressRegistered = true;
+        CopyHandle(args.Handle, RoutedPressMirror);
+        return RoutedPressMirror;
     }
 
     // 一笔按下只转发一次：已经转发过（登记在案）就读现成的，否则自己转发并登记。链接层与平移都用它 ——
     // 两者谁先跑到由平台的钩子顺序决定，先到的那条转发，后到的那条只是读。
     internal static WorkflowEventHandle RoutePressOnce(ITreeComponent tree, Func<WorkflowEventHandle> route)
     {
-        if (ReferenceEquals(RoutedPressTree, tree) && RoutedPressHandle is { } routed)
+        if (RoutedPressRegistered && ReferenceEquals(RoutedPressTree, tree))
         {
-            return routed;
+            return RoutedPressMirror;
         }
 
         var handle = route();
         RoutedPressTree = tree;
-        RoutedPressHandle = handle;
-        return handle;
+        RoutedPressRegistered = true;
+        CopyHandle(handle, RoutedPressMirror);
+        return RoutedPressMirror;
     }
 
     // 只读这一笔按下的句柄（不转发、不登记）：非 Windows 的平移手势读的就是它 —— 那一笔由链接层
     // 转发过（PanUpdated 不给位置，手势自己转发不出来）。
     internal static WorkflowEventHandle? PeekRoutedPress(ITreeComponent tree)
-        => ReferenceEquals(RoutedPressTree, tree) ? RoutedPressHandle : null;
+        => RoutedPressRegistered && ReferenceEquals(RoutedPressTree, tree) ? RoutedPressMirror : null;
 
     // 松手：这一笔按下的登记作废，下一次按下重新开始记。
     internal static void ClearRoutedPress(ITreeComponent tree)
@@ -2364,7 +2370,14 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         RoutedPressTree = null;
-        RoutedPressHandle = null;
+        RoutedPressRegistered = false;
+    }
+
+    // 登记句柄的否决位：租来的句柄马上要回池，留着引用只会读到下一笔的裁决。
+    private static void CopyHandle(WorkflowEventHandle from, WorkflowEventHandle to)
+    {
+        to.PreventDefault = from.PreventDefault;
+        to.StopPropagation = from.StopPropagation;
     }
 
     // 滚轮：链接层与缩放两条路可能都跑在同一笔滚轮上，谁先到谁转发、后到的读现成的 —— 两份都要拿到同一个
@@ -2372,17 +2385,18 @@ public sealed class WorkflowSurfaceBehavior
     // （普通滚轮）它就自己留着，而下一笔是新实例，不会被它挡住。
     internal static WorkflowEventHandle RouteWheelOnce(object? eventKey, Func<WorkflowEventHandle> route)
     {
-        if (ReferenceEquals(RoutedWheelEvent, eventKey) && RoutedWheelHandle is { } routed)
+        if (RoutedWheelRegistered && ReferenceEquals(RoutedWheelEvent, eventKey))
         {
             RoutedWheelEvent = null;
-            RoutedWheelHandle = null;
-            return routed;
+            RoutedWheelRegistered = false;
+            return RoutedWheelMirror;
         }
 
         var handle = route();
         RoutedWheelEvent = eventKey;
-        RoutedWheelHandle = handle;
-        return handle;
+        RoutedWheelRegistered = true;
+        CopyHandle(handle, RoutedWheelMirror);
+        return RoutedWheelMirror;
     }
 
     // 指针底下是什么：沿命中视图及其可视祖先找 BindingContext 是节点/插槽的那个（含自身），找不到
@@ -2407,18 +2421,19 @@ public sealed class WorkflowSurfaceBehavior
     }
 
     // 转发用的锚点：量到指针就用指针（画布坐标系，与插槽布局、平移同一条），量不到就用组件自己的。
-    private static Anchor AnchorFor(IWorkflowComponent? target, Point? pointerInCanvas)
+    private static (double Horizontal, double Vertical, int Layer) AnchorFor(
+        IWorkflowComponent? target, Point? pointerInCanvas)
     {
         if (pointerInCanvas is { } point)
         {
-            return new Anchor(point.X, point.Y, 0);
+            return (point.X, point.Y, 0);
         }
 
         return target switch
         {
-            INodeComponent node => node.Anchor,
-            ISlotComponent slot => slot.Anchor,
-            _ => new Anchor(),
+            INodeComponent node => (node.Anchor.Horizontal, node.Anchor.Vertical, node.Anchor.Layer),
+            ISlotComponent slot => (slot.Anchor.Horizontal, slot.Anchor.Vertical, slot.Anchor.Layer),
+            _ => (0d, 0d, 0),
         };
     }
 
