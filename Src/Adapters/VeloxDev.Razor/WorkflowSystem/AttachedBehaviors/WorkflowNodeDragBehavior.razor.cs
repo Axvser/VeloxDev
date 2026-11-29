@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
 using VeloxDev.WorkflowSystem;
@@ -38,11 +39,16 @@ public partial class WorkflowNodeDragBehavior : ComponentBase, IAsyncDisposable
     [Parameter]
     public RenderFragment? ChildContent { get; set; }
 
+    // 表面级共享的模块句柄：同一表面上每个节点不再各 import 一次。
+    [CascadingParameter]
+    private WorkflowJsModuleHandle? SharedModule { get; set; }
+
     private ElementReference _element;
     private IJSObjectReference? _module;
     private DotNetObjectReference<WorkflowNodeDragBehavior>? _dotNetRef;
     private IJSObjectReference? _handle;
     private INodeComponent? _subscribedNode;
+    private bool _ownsModule;
 
     // 指针拖拽本节点期间为真。拖拽中包装元素位置归 JS（即时、利于合成器），所以 Anchor 的 PropertyChanged 处理器在拖拽中不能重新定位或重渲染 —— 那会每帧把节点弹回陈旧的 .NET 值。
     private bool _isDragging;
@@ -136,10 +142,32 @@ public partial class WorkflowNodeDragBehavior : ComponentBase, IAsyncDisposable
 
         if (firstRender && IsEnabled)
         {
-            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/VeloxDev.Razor/veloxdev.workflow.js");
+            _module = await ResolveModuleAsync();
+            if (_module is null)
+            {
+                return;
+            }
+
             _dotNetRef = DotNetObjectReference.Create(this);
             _handle = await _module.InvokeAsync<IJSObjectReference>("initNodeDrag", _element, _dotNetRef);
         }
+    }
+
+    // 表面已导入就借用（不释放），否则自己导入并负责释放。共享句柄尚未就绪时等它 ——
+    // 表面的 firstRender 回调一定会先给出结果（模块或「不可用」），等待不会悬空。
+    private async ValueTask<IJSObjectReference?> ResolveModuleAsync()
+    {
+        if (SharedModule is { } shared)
+        {
+            var module = await shared.Ready;
+            if (module is not null)
+            {
+                return module;
+            }
+        }
+
+        _ownsModule = true;
+        return await JS.InvokeAsync<IJSObjectReference>("import", "./_content/VeloxDev.Razor/veloxdev.workflow.js");
     }
 
     /// <summary>
@@ -220,7 +248,7 @@ public partial class WorkflowNodeDragBehavior : ComponentBase, IAsyncDisposable
         }
 
         _dotNetRef?.Dispose();
-        if (_module is not null)
+        if (_ownsModule && _module is not null)
         {
             try
             {

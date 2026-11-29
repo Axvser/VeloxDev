@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
+using System.Threading;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using PlatformInput = Microsoft.AspNetCore.Components.Web;
@@ -124,9 +127,9 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     private double _offsetY;
     private SurfaceViewport _viewport = null!;
 
-    // 树模型不会自动刷新视图：这里订上节点/连线集合、树自身、虚拟连线与每个节点的锚点/尺寸，
-    // 变化时重渲染表面。ChildContent 随表面重渲染重新执行，模板的标记因此跟着刷新。
-    private readonly List<INodeComponent> _subscribedNodes = [];
+    // 树模型不会自动刷新视图：这里订上节点/连线集合、树自身、虚拟连线与每个节点的锚点/尺寸。
+    // 集合/树变化重建表面；节点的纯位置变化不重建 —— 见 OnNodePropertyChanged。
+    private readonly HashSet<INodeComponent> _subscribedNodes = [];
     private ITreeComponent? _subscribedTreeModel;
     private INotifyPropertyChanged? _subscribedTreeNotifier;
     private INotifyPropertyChanged? _subscribedVirtualLink;
@@ -145,11 +148,34 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     // 认不到才回退到共享的连线曲线命中。
     private IWorkflowComponent? _hoverTarget;
 
-    // 上一棵被挂上来的树（引用比较）。恢复只因「换了树」触发一次，之后的渲染不再把用户滚回去。
+    // 上一次被挂上来的树（引用比较）。恢复只因「换了树」触发一次，之后的渲染不再把用户滚回去。
     private ITreeComponent? _lastRestoreTree;
     private bool _hasPendingRestore;
     private double _pendingScrollX;
     private double _pendingScrollY;
+
+    // 渲染闸门：只有结构变化才重建内容子树。纯位置变化（拖拽的每帧 Anchor）由节点包装元素经
+    // JS 重定位、连线视图订着端点自绘，表面不重建 —— 这是本家最大的服务端开销。
+    // volatile：虚拟化 tick 在后台线程置位，渲染线程消费。
+    private volatile bool _renderRequested = true;
+
+    // 小地图把视口块交给 JS 自行移动；没有小地图注册时不必每帧跨一次 interop。
+    private int _minimapViewportSinks;
+
+    // 虚拟化 tick 每 100ms 对每个可见节点无条件重发 Anchor/Size；缓存最后尺寸，
+    // 尺寸没变就不重建表面（否则空闲时仍有 10 次/秒的整棵重渲染）。
+    private readonly ConcurrentDictionary<INodeComponent, (double W, double H)> _lastSizes =
+        new(ReferenceEqualityComparer.Instance);
+
+    // 画布尺寸是「所有节点右下角的最大值」：只在集合/几何变化后重算，不在每次结构渲染重扫。
+    // volatile：几何变化可能来自后台 tick 线程。
+    private int _canvasSizeCount = -1;
+    private volatile bool _canvasSizeDirty = true;
+    private double _canvasMaxX;
+    private double _canvasMaxY;
+
+    // 表面导入一次模块，子孙行为共用（不再每节点/每插槽各 import 一次）。
+    private readonly WorkflowJsModuleHandle _sharedModule = new();
 
     // 表面自己就是按键宿主（见 .razor 的 tabindex），生成的工程没有宿主代码，Delete 与 Escape 也有路由。
     // 删哪条仍由输入路由决定：这里只把按键翻译过去。
@@ -344,11 +370,29 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     {
         foreach (var node in tree.Nodes)
         {
-            if (node is INotifyPropertyChanged npc)
-            {
-                npc.PropertyChanged += OnNodePropertyChanged;
-                _subscribedNodes.Add(node);
-            }
+            SubscribeNode(node);
+        }
+    }
+
+    private void SubscribeNode(INodeComponent? node)
+    {
+        if (node is INotifyPropertyChanged npc && _subscribedNodes.Add(node))
+        {
+            npc.PropertyChanged += OnNodePropertyChanged;
+        }
+    }
+
+    private void UnsubscribeNode(INodeComponent? node)
+    {
+        if (node is null)
+        {
+            return;
+        }
+
+        _lastSizes.TryRemove(node, out _);
+        if (_subscribedNodes.Remove(node) && node is INotifyPropertyChanged npc)
+        {
+            npc.PropertyChanged -= OnNodePropertyChanged;
         }
     }
 
@@ -360,6 +404,7 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
                 npc.PropertyChanged -= OnNodePropertyChanged;
         }
         _subscribedNodes.Clear();
+        _lastSizes.Clear();
     }
 
     private void OnNodePropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -370,23 +415,99 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         if (e.PropertyName is nameof(INodeComponent.Anchor) or nameof(INodeComponent.Size))
         {
             if (WorkflowGeometryScope.IsZooming) return;
-            InvokeAsync(StateHasChanged);
+
+            _canvasSizeDirty = true;
+
+            // 纯位置变化不重建表面：节点包装元素由 WorkflowNodeDragBehavior 经 JS 重定位（拖拽中
+            // 位置归 JS），连线视图订着端点各自重画。整棵重渲染只会每帧重建 O(可见节点+连线) 的
+            // 渲染树。
+            if (e.PropertyName is nameof(INodeComponent.Anchor))
+            {
+                return;
+            }
+
+            // 虚拟化 tick 无条件重发 Size：值没变就不重建。
+            if (sender is INodeComponent node)
+            {
+                var size = node.Size;
+                if (_lastSizes.TryGetValue(node, out var cached)
+                    && cached.W == size.Width
+                    && cached.H == size.Height)
+                {
+                    return;
+                }
+
+                _lastSizes[node] = (size.Width, size.Height);
+            }
+
+            RequestRender();
         }
     }
 
     private void OnNodesOrLinksChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        // 节点增删会改变逐节点订阅集合；两者都喂给池化层。
-        UnsubscribeNodeChanges();
-        if (_subscribedTreeModel is not null) SubscribeNodeChanges(_subscribedTreeModel);
-        InvokeAsync(StateHasChanged);
+        _canvasSizeDirty = true;
+
+        // 逐项增量维护订阅；只有整表 Reset（Clear / 批量替换）才走全量重接。链路的增删不进
+        // _subscribedNodes（过滤掉），所以两条集合共用这一个处理器。
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            if (ReferenceEquals(sender, _subscribedTreeModel?.Nodes))
+            {
+                UnsubscribeNodeChanges();
+                if (_subscribedTreeModel is not null) SubscribeNodeChanges(_subscribedTreeModel);
+            }
+        }
+        else
+        {
+            if (e.OldItems is not null)
+            {
+                foreach (var item in e.OldItems)
+                {
+                    if (item is INodeComponent node) UnsubscribeNode(node);
+                }
+            }
+
+            if (e.NewItems is not null)
+            {
+                foreach (var item in e.NewItems)
+                {
+                    if (item is INodeComponent node) SubscribeNode(node);
+                }
+            }
+        }
+
+        RequestRender();
     }
 
     private void OnTreePropertyChanged(object? sender, PropertyChangedEventArgs e)
-        => InvokeAsync(StateHasChanged);
+    {
+        _canvasSizeDirty = true;
+        RequestRender();
+    }
 
     private void OnVirtualLinkPropertyChanged(object? sender, PropertyChangedEventArgs e)
-        => InvokeAsync(StateHasChanged);
+        => RequestRender();
+
+    // 请求一次结构渲染。几何变化不在这里 —— 见 OnNodePropertyChanged。
+    private void RequestRender()
+    {
+        _renderRequested = true;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    /// <inheritdoc />
+    protected override bool ShouldRender()
+    {
+        // 没有结构变化就不重建；StateHasChanged 只在 RequestRender / 宿主参数进来时放行。
+        if (!_renderRequested)
+        {
+            return false;
+        }
+
+        _renderRequested = false;
+        return true;
+    }
 
     // 订输入面：右键按下与「菜单指着的那条线离树」两相都在这。路由按树取用（Core 缓存），
     // 换树就换实例，所以按实例比对重新接。
@@ -456,7 +577,7 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         MenuLink = link;
         // 菜单在屏期间挂起悬停：指针移到菜单上不会清掉这次选中的连线。
         if (_input is { } input) input.IsSuspended = true;
-        _ = InvokeAsync(StateHasChanged);
+        RequestRender();
     }
 
     // 收起即放开挂起。点条目、点背景、按 Escape 都走这里。
@@ -466,7 +587,7 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
 
         MenuLink = null;
         if (_input is { } input) input.IsSuspended = false;
-        _ = InvokeAsync(StateHasChanged);
+        RequestRender();
     }
 
     // 点面板里任何一处都收起菜单 —— 与平台原生的右键菜单一致：条目一击即散。
@@ -722,9 +843,17 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     {
         base.OnParametersSet();
 
+        // 宿主重新下发参数（可能改了配色/尺寸/树）：放行一次渲染。
+        _renderRequested = true;
+
         // 预留标尺带：世界 0 位于内容边界（标尺右/下方），网格线与标尺刻度因此和节点锚点对齐。只增不减，与 JS 侧经 OnSurfaceScroll 上报的边界扩展一致（向左/上平移只增大偏移）。
         _offsetX = Math.Max(_offsetX, RulerThickness);
         _offsetY = Math.Max(_offsetY, RulerThickness);
+
+        if (!ReferenceEquals(_subscribedTreeModel, Tree))
+        {
+            _canvasSizeDirty = true;
+        }
 
         SyncTreeSubscriptions();
         WireLinkMenu();
@@ -746,26 +875,43 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
 
         if (firstRender && IsEnabled)
         {
-            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/VeloxDev.Razor/veloxdev.workflow.js");
-            _dotNetRef = DotNetObjectReference.Create(this);
-            var layout = Tree?.Layout;
-            var contentX = layout?.ActualOffset.Horizontal ?? 0;
-            var contentY = layout?.ActualOffset.Vertical ?? 0;
-            // 恢复随初始表面一起进来，而不是后续调用，所以第一次上报就带着已保存位置而非原点。
-            _handle = await _module.InvokeAsync<IJSObjectReference>("initSurface",
-                _scroller, _canvasHost, _dotNetRef, _canvasW, _canvasH, contentX, contentY, _offsetX, _offsetY,
-                _hasPendingRestore ? _pendingScrollX : 0, _hasPendingRestore ? _pendingScrollY : 0);
-            _hasPendingRestore = false;
-
-            if (ZoomEnabled)
+            try
             {
-                _wheelHandle = await _module.InvokeAsync<IJSObjectReference>("initWheelZoom", _scroller, _dotNetRef);
-            }
+                _module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/VeloxDev.Razor/veloxdev.workflow.js");
+                // 子孙行为共用这一份导入；表面收尾时释放一次。
+                _sharedModule.SetModule(_module);
 
-            // 普通滚轮整笔归适配器：JS 在滚轮事件里**同步** preventDefault（平台的滚动容器一次都不许滚画布），
-            // 再把这一笔交给 RequestWheelScroll 定夺 —— 没被拦下时默认竖滚由适配器补上。与 Ctrl+滚轮那条
-            // 缩放路互斥（两边都按 ctrlKey 分流），一笔物理滚轮因此只路由一次。
-            _scrollHandle = await _module.InvokeAsync<IJSObjectReference>("initWheelScroll", _scroller, _dotNetRef);
+                _dotNetRef = DotNetObjectReference.Create(this);
+                var layout = Tree?.Layout;
+                var contentX = layout?.ActualOffset.Horizontal ?? 0;
+                var contentY = layout?.ActualOffset.Vertical ?? 0;
+                // 恢复随初始表面一起进来，而不是后续调用，所以第一次上报就带着已保存位置而非原点。
+                _handle = await _module.InvokeAsync<IJSObjectReference>("initSurface",
+                    _scroller, _canvasHost, _dotNetRef, _canvasW, _canvasH, contentX, contentY, _offsetX, _offsetY,
+                    _hasPendingRestore ? _pendingScrollX : 0, _hasPendingRestore ? _pendingScrollY : 0);
+                _hasPendingRestore = false;
+
+                if (ZoomEnabled)
+                {
+                    _wheelHandle = await _module.InvokeAsync<IJSObjectReference>("initWheelZoom", _scroller, _dotNetRef);
+                }
+
+                // 普通滚轮整笔归适配器：JS 在滚轮事件里**同步** preventDefault（平台的滚动容器一次都不许滚画布），
+                // 再把这一笔交给 RequestWheelScroll 定夺 —— 没被拦下时默认竖滚由适配器补上。与 Ctrl+滚轮那条
+                // 缩放路互斥（两边都按 ctrlKey 分流），一笔物理滚轮因此只路由一次。
+                _scrollHandle = await _module.InvokeAsync<IJSObjectReference>("initWheelScroll", _scroller, _dotNetRef);
+            }
+            catch
+            {
+                // 导入失败时不留下永远等模块的子孙。
+                _sharedModule.SetUnavailable();
+                throw;
+            }
+        }
+        else if (firstRender)
+        {
+            // 表面未启用：子孙若各自启用则回退到自己的导入（与共享前一致）。
+            _sharedModule.SetUnavailable();
         }
         else if (_hasPendingRestore && IsEnabled && _module is not null && !string.IsNullOrWhiteSpace(ScrollViewerId))
         {
@@ -870,6 +1016,8 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     /// </summary>
     private string[][]? NodeZoomGeometry()
     {
+        // 不遍历 VisibleItems：虚拟化 tick 在后台线程增删它，从电路线程枚举会撞上「集合已修改」。
+        // Tree.Nodes 只由命令在电路线程改，和这里同一条线程。缩放到可见集之外时 JS 找不到包装元素会跳过。
         if (Tree?.Nodes is null) return null;
 
         var batch = new List<string[]>(Tree.Nodes.Count);
@@ -967,7 +1115,7 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
             PushSurfaceLayout(contentX, contentY);
             if (grew)
             {
-                InvokeAsync(StateHasChanged);
+                RequestRender();
             }
         }
     }
@@ -978,12 +1126,29 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     /// </summary>
     private void PushMinimapViewport(double localX, double localY)
     {
-        if (_module is not null && !string.IsNullOrWhiteSpace(ScrollViewerId))
+        if (_minimapViewportSinks > 0
+            && _module is not null
+            && !string.IsNullOrWhiteSpace(ScrollViewerId))
         {
             _ = _module.InvokeVoidAsync("setMinimapViewport",
                 ScrollViewerId, localX, localY, _viewportW, _viewportH);
         }
     }
+
+    // 小地图初始化完成后登记：此后才值得每帧推视口块。登记时立刻补推一次当前视口，
+    // 免得「小地图晚于首次滚动挂载」时块停在原点。
+    internal void RegisterMinimapViewport()
+    {
+        Interlocked.Increment(ref _minimapViewportSinks);
+        if (Tree?.Layout is { } layout)
+        {
+            var physX = WorkflowSurfaceMath.ToCanvasLocal(_scrollLeft, _offsetX + layout.ActualOffset.Horizontal);
+            var physY = WorkflowSurfaceMath.ToCanvasLocal(_scrollTop, _offsetY + layout.ActualOffset.Vertical);
+            PushMinimapViewport(physX, physY);
+        }
+    }
+
+    internal void UnregisterMinimapViewport() => Interlocked.Decrement(ref _minimapViewportSinks);
 
     /// <summary>
     /// Pushes the content translate (layout.ActualOffset) to JS so the grid/axis layers can align
@@ -1008,19 +1173,34 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         var layout = Tree?.Layout;
         double w = layout?.ActualSize.Width ?? 0;
         double h = layout?.ActualSize.Height ?? 0;
-        double maxX = 0, maxY = 0;
 
         if (Tree?.Nodes is not null)
         {
-            foreach (var node in Tree.Nodes)
+            // 只在集合或几何变化后重扫；纯滚动/结构渲染复用上次的最大右下角。
+            if (_canvasSizeDirty || Tree.Nodes.Count != _canvasSizeCount)
             {
-                maxX = Math.Max(maxX, node.Anchor.Horizontal + node.Size.Width);
-                maxY = Math.Max(maxY, node.Anchor.Vertical + node.Size.Height);
+                double maxX = 0, maxY = 0;
+                foreach (var node in Tree.Nodes)
+                {
+                    maxX = Math.Max(maxX, node.Anchor.Horizontal + node.Size.Width);
+                    maxY = Math.Max(maxY, node.Anchor.Vertical + node.Size.Height);
+                }
+
+                _canvasMaxX = maxX;
+                _canvasMaxY = maxY;
+                _canvasSizeCount = Tree.Nodes.Count;
+                _canvasSizeDirty = false;
             }
+
+            w = Math.Max(w, Math.Max(_canvasMaxX + 200, _viewportW + 600));
+            h = Math.Max(h, Math.Max(_canvasMaxY + 200, _viewportH + 600));
+        }
+        else
+        {
+            w = Math.Max(w, Math.Max(_canvasMaxX + 200, _viewportW + 600));
+            h = Math.Max(h, Math.Max(_canvasMaxY + 200, _viewportH + 600));
         }
 
-        w = Math.Max(w, Math.Max(maxX + 200, _viewportW + 600));
-        h = Math.Max(h, Math.Max(maxY + 200, _viewportH + 600));
         return (w, h);
     }
 
@@ -1186,15 +1366,7 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         }
 
         _dotNetRef?.Dispose();
-        if (_module is not null)
-        {
-            try
-            {
-                await _module.DisposeAsync();
-            }
-            catch
-            {
-            }
-        }
+        // 模块由表面唯一持有：共享句柄释放它（子孙只借用，不释放）。
+        await _sharedModule.DisposeAsync();
     }
 }

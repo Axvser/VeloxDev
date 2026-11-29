@@ -1,6 +1,6 @@
 using System.Collections;
+using System.Collections.Generic;
 using System.Collections.Specialized;
-using System.Linq;
 using Microsoft.AspNetCore.Components;
 
 namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
@@ -36,12 +36,31 @@ public partial class ViewPool : ComponentBase, IDisposable
     [Parameter]
     public Func<object, object>? KeySelector { get; set; }
 
+    private readonly List<object> _buffer = new();
     private IReadOnlyList<object>? _items;
     private INotifyCollectionChanged? _notifier;
     private object? _lastSource;
     private bool _refreshQueued;
 
     private IReadOnlyList<object>? Items => _items;
+
+    // 复用同一个 List 缓冲，避免每次滚动步的 O(可见) 数组分配。快照与枚举都在渲染器线程上同步完成。
+    private void Snapshot()
+    {
+        if (ItemsSource is null)
+        {
+            _items = null;
+            return;
+        }
+
+        _buffer.Clear();
+        foreach (var item in ItemsSource)
+        {
+            _buffer.Add(item);
+        }
+
+        _items = _buffer;
+    }
 
     /// <inheritdoc />
     protected override void OnParametersSet()
@@ -67,7 +86,7 @@ public partial class ViewPool : ComponentBase, IDisposable
         if (!ReferenceEquals(ItemsSource, _lastSource))
         {
             _lastSource = ItemsSource;
-            _items = ItemsSource is null ? null : ItemsSource.Cast<object>().ToArray();
+            Snapshot();
         }
     }
 
@@ -85,7 +104,7 @@ public partial class ViewPool : ComponentBase, IDisposable
         {
             await Task.Yield();
             _refreshQueued = false;
-            _items = ItemsSource is null ? null : ItemsSource.Cast<object>().ToArray();
+            Snapshot();
             StateHasChanged();
         });
     }
