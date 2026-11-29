@@ -24,22 +24,22 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
 
     /// <summary>The surface's horizontal scroll offset, pushed by the surface behavior.</summary>
     public static readonly DependencyProperty ScrollOffsetXProperty = DependencyProperty.Register(
-        "ScrollOffsetX", typeof(double), typeof(WorkflowMinimapOverlay), new PropertyMetadata(0.0, OnVisualChanged));
+        "ScrollOffsetX", typeof(double), typeof(WorkflowMinimapOverlay), new PropertyMetadata(0.0, OnOffsetChanged));
     /// <summary>The surface's vertical scroll offset, pushed by the surface behavior.</summary>
     public static readonly DependencyProperty ScrollOffsetYProperty = DependencyProperty.Register(
-        "ScrollOffsetY", typeof(double), typeof(WorkflowMinimapOverlay), new PropertyMetadata(0.0, OnVisualChanged));
+        "ScrollOffsetY", typeof(double), typeof(WorkflowMinimapOverlay), new PropertyMetadata(0.0, OnOffsetChanged));
     /// <summary>The canvas content offset on the horizontal axis, pushed by the surface behavior.</summary>
     public static readonly DependencyProperty ContentOffsetXProperty = DependencyProperty.Register(
-        "ContentOffsetX", typeof(double), typeof(WorkflowMinimapOverlay), new PropertyMetadata(0.0, OnVisualChanged));
+        "ContentOffsetX", typeof(double), typeof(WorkflowMinimapOverlay), new PropertyMetadata(0.0, OnOffsetChanged));
     /// <summary>The canvas content offset on the vertical axis, pushed by the surface behavior.</summary>
     public static readonly DependencyProperty ContentOffsetYProperty = DependencyProperty.Register(
-        "ContentOffsetY", typeof(double), typeof(WorkflowMinimapOverlay), new PropertyMetadata(0.0, OnVisualChanged));
+        "ContentOffsetY", typeof(double), typeof(WorkflowMinimapOverlay), new PropertyMetadata(0.0, OnOffsetChanged));
     /// <summary>The visible viewport width, pushed by the surface behavior.</summary>
     public static readonly DependencyProperty ViewportWidthProperty = DependencyProperty.Register(
-        "ViewportWidth", typeof(double), typeof(WorkflowMinimapOverlay), new PropertyMetadata(0.0, OnVisualChanged));
+        "ViewportWidth", typeof(double), typeof(WorkflowMinimapOverlay), new PropertyMetadata(0.0, OnOffsetChanged));
     /// <summary>The visible viewport height, pushed by the surface behavior.</summary>
     public static readonly DependencyProperty ViewportHeightProperty = DependencyProperty.Register(
-        "ViewportHeight", typeof(double), typeof(WorkflowMinimapOverlay), new PropertyMetadata(0.0, OnVisualChanged));
+        "ViewportHeight", typeof(double), typeof(WorkflowMinimapOverlay), new PropertyMetadata(0.0, OnOffsetChanged));
     /// <summary>Whether the minimap draws at all.</summary>
     public static readonly DependencyProperty IsMinimapVisibleProperty = DependencyProperty.Register(
         "IsMinimapVisible", typeof(bool), typeof(WorkflowMinimapOverlay), new PropertyMetadata(true, OnVisualChanged));
@@ -284,13 +284,26 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
 
     private static void OnVisualChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        if (d is not WorkflowMinimapOverlay overlay)
+        if (d is not WorkflowMinimapOverlay overlay || Equals(e.OldValue, e.NewValue))
+        {
+            return;
+        }
+
+        // 尺寸 / 可用区 / 内边距变了：节点映射要重算。
+        overlay.RefreshPipelineSettings();
+        overlay.pipeline.Invalidate();
+    }
+
+    // 只有滚动与视口读数变了：节点、缩放与放置都没动，只重算视口矩形，不重映射每个节点。
+    private static void OnOffsetChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not WorkflowMinimapOverlay overlay || Equals(e.OldValue, e.NewValue))
         {
             return;
         }
 
         overlay.RefreshPipelineSettings();
-        overlay.pipeline.Invalidate();
+        overlay.pipeline.InvalidateViewport();
     }
 
     private static void OnTreeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)

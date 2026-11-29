@@ -47,10 +47,33 @@ public partial class TemplateClass : UserControl
     private PropertyChangedEventHandler? _modelChanged;
     private readonly List<INotifyPropertyChanged> _watchedModels = [];
     private bool _refreshPending;
-    private readonly List<Point> _curve = [];
+
+    // Reused across geometry changes so a repaint never allocates: the four control points and the
+    // drawing objects are cached, and the pen only follows a colour / thickness / dash change.
+    private readonly Point[] _points = new Point[4];
+    private int _pointCount;
     private double _originX;
     private double _originY;
     private bool _hasBounds;
+
+    private PathGeometry? _geometry;
+    private PathFigure? _figure;
+    private BezierSegment? _segment;
+
+    private SolidColorBrush? _strokeBrush;
+    private Pen? _strokePen;
+    private DashStyle? _dashStyle;
+    private Color _penColor;
+    private double _penThickness;
+    private bool _penDashed;
+    private bool _penBuilt;
+
+    // Geometry-change cache: a repaint that asks for the same four endpoints reuses the built geometry.
+    private ILinkComponent? _geometryLink;
+    private double _geometryStartLeft;
+    private double _geometryStartTop;
+    private double _geometryEndLeft;
+    private double _geometryEndTop;
 
     public TemplateClass()
     {
@@ -228,17 +251,24 @@ public partial class TemplateClass : UserControl
     /// <summary>Re-reads the geometry and moves the layout box onto it; never runs while drawing.</summary>
     private void Refresh()
     {
-        _curve.Clear();
-        _hasBounds = false;
-
-        if (!CanRender || _link is not { } link || !link.IsVisible || !link.IsRenderReady())
+        // Draw nothing until the model says visible and the geometry has been measured.
+        var link = _link;
+        if (!CanRender || link is null || !link.IsVisible || !link.IsRenderReady()
+            || double.IsNaN(StartLeft) || double.IsNaN(StartTop) || double.IsNaN(EndLeft) || double.IsNaN(EndTop))
         {
+            _pointCount = 0;
+            _hasBounds = false;
+            _geometryLink = null;
             InvalidateVisual();
             return;
         }
 
-        // Bound values may be NaN before the slots are measured.
-        if (double.IsNaN(StartLeft) || double.IsNaN(StartTop) || double.IsNaN(EndLeft) || double.IsNaN(EndTop))
+        // Same link, same four endpoints: no geometry to rebuild. A repaint (scroll, hover, colour change)
+        // reuses the cached geometry; the pen follows a colour/thickness change lazily in OnRender.
+        if (_geometryLink is not null
+            && ReferenceEquals(link, _geometryLink)
+            && StartLeft == _geometryStartLeft && StartTop == _geometryStartTop
+            && EndLeft == _geometryEndLeft && EndTop == _geometryEndTop)
         {
             InvalidateVisual();
             return;
@@ -247,17 +277,39 @@ public partial class TemplateClass : UserControl
         var points = LinkCurve.LinkCurvePoints(link, StartLeft, StartTop, EndLeft, EndTop, MinimumPull);
         if (points.Length < 4)
         {
+            _pointCount = 0;
+            _hasBounds = false;
+            _geometryLink = null;
             InvalidateVisual();
             return;
         }
 
         // Size the box to all four control points; the endpoints alone clip the curve's bulge.
-        foreach (var (x, y) in points)
+        for (var i = 0; i < 4; i++)
         {
-            _curve.Add(new Point(x, y));
+            _points[i] = new Point(points[i].X, points[i].Y);
+        }
+        _pointCount = 4;
+
+        _hasBounds = WorkflowLinkBounds.Apply(this, _points, out _originX, out _originY);
+        if (!_hasBounds)
+        {
+            _pointCount = 0;
+            _geometryLink = null;
+            InvalidateVisual();
+            return;
         }
 
-        _hasBounds = WorkflowLinkBounds.Apply(this, _curve, out _originX, out _originY);
+        UpdateGeometry();
+
+        // Publish the curve the surface hit-tests against — on geometry change, not on every paint.
+        PublishCurve(link, LinkCurve.BuildLinkCubic(link, StartLeft, StartTop, EndLeft, EndTop, MinimumPull));
+
+        _geometryLink = link;
+        _geometryStartLeft = StartLeft;
+        _geometryStartTop = StartTop;
+        _geometryEndLeft = EndLeft;
+        _geometryEndTop = EndTop;
         InvalidateVisual();
     }
 
@@ -271,22 +323,14 @@ public partial class TemplateClass : UserControl
         base.OnRender(ctx);
 
         // Draw nothing until the model says visible and the geometry has been measured.
-        if (!_hasBounds || _link is not { } link || _curve.Count < 4)
+        if (!_hasBounds || _geometry is null || _pointCount < 4)
         {
             return;
         }
 
-        // Publish the curve the surface hit-tests against — the same control points as the drawing below, in
-        // canvas-local space. Replace this together with BuildCurve if you change the shape.
-        PublishCurve(link, LinkCurve.BuildLinkCubic(link, StartLeft, StartTop, EndLeft, EndTop, MinimumPull));
-
-        var thickness = LineThickness;
-        var brush = new SolidColorBrush(LineColor);
-        var pen = IsVirtual || IsVirtualLink(link)
-            ? new Pen(brush, thickness) { DashStyle = new DashStyle([4d, 2d], 0d) }
-            : new Pen(brush, thickness);
-
-        ctx.DrawGeometry(null, pen, BuildCurve());
+        // The curve was published from Refresh (geometry change), so a repaint only draws the cached geometry
+        // with the cached pen — no LinkCurve, brush, pen or PathGeometry is rebuilt here.
+        ctx.DrawGeometry(null, EnsurePen(), _geometry);
     }
 
     // Drag preview: both endpoints are parentless placeholder slots.
@@ -295,23 +339,69 @@ public partial class TemplateClass : UserControl
 
     // Extension point: the control points set the curve's shape. Core derives them from each port's own edge
     // (LinkCurve.LinkCurvePoints) — keep that source if you replace the drawing.
-    private Geometry BuildCurve()
+    private void UpdateGeometry()
     {
-        var figure = new PathFigure
-        {
-            StartPoint = new Point(_curve[0].X - _originX, _curve[0].Y - _originY),
-            IsClosed = false,
-            IsFilled = false,
-        };
-        figure.Segments.Add(new BezierSegment(
-            new Point(_curve[1].X - _originX, _curve[1].Y - _originY),
-            new Point(_curve[2].X - _originX, _curve[2].Y - _originY),
-            new Point(_curve[3].X - _originX, _curve[3].Y - _originY),
-            true));
+        var p0 = new Point(_points[0].X - _originX, _points[0].Y - _originY);
+        var p1 = new Point(_points[1].X - _originX, _points[1].Y - _originY);
+        var p2 = new Point(_points[2].X - _originX, _points[2].Y - _originY);
+        var p3 = new Point(_points[3].X - _originX, _points[3].Y - _originY);
 
-        var geometry = new PathGeometry();
-        geometry.Figures.Add(figure);
-        return geometry;
+        if (_geometry is null)
+        {
+            _figure = new PathFigure { StartPoint = p0, IsClosed = false, IsFilled = false };
+            _segment = new BezierSegment(p1, p2, p3, true);
+            _figure.Segments.Add(_segment);
+            _geometry = new PathGeometry();
+            _geometry.Figures.Add(_figure);
+            return;
+        }
+
+        // Reuse the objects across geometry changes rather than allocating a new Path each time.
+        _figure!.StartPoint = p0;
+        _segment!.Point1 = p1;
+        _segment.Point2 = p2;
+        _segment.Point3 = p3;
+    }
+
+    // The pen follows colour / thickness / dash changes; it is built once and mutated afterwards.
+    private Pen EnsurePen()
+    {
+        var color = LineColor;
+        var thickness = LineThickness;
+        var dashed = IsVirtual || (_link is { } link && IsVirtualLink(link));
+
+        if (_strokePen is null)
+        {
+            _strokeBrush = new SolidColorBrush(color);
+            _strokePen = new Pen(_strokeBrush, thickness);
+            _penColor = color;
+            _penThickness = thickness;
+            _penBuilt = true;
+        }
+        else
+        {
+            if (_penColor != color)
+            {
+                _strokeBrush!.Color = color;
+                _penColor = color;
+            }
+
+            if (_penThickness != thickness)
+            {
+                _strokePen.Thickness = thickness;
+                _penThickness = thickness;
+            }
+        }
+
+        if (!_penBuilt || _penDashed != dashed)
+        {
+            _dashStyle ??= new DashStyle([4d, 2d], 0d);
+            _strokePen!.DashStyle = dashed ? _dashStyle : DashStyles.Solid;
+            _penDashed = dashed;
+            _penBuilt = false;
+        }
+
+        return _strokePen!;
     }
 
     // Extension point: change the second argument if one view no longer draws exactly one link.
