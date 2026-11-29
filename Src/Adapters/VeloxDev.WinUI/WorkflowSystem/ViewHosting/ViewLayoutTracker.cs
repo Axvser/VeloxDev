@@ -25,6 +25,9 @@ internal sealed class ViewLayoutTracker
             return;
         }
 
+        var queued = false;
+        Microsoft.UI.Dispatching.DispatcherQueueHandler? queuedWork = null;
+
         PropertyChangedEventHandler handler = (_, e) =>
         {
             if (!IsLayoutProperty(e.PropertyName))
@@ -39,14 +42,28 @@ internal sealed class ViewLayoutTracker
                 return;
             }
 
-            // 落地时确认这一对仍然是当前绑定：排队期间视图可能已被回收并复用到另一个 item。
-            dispatcher.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            // 每个 view 只排一条（落地时会读到最新模型）；委托只在第一次跨线程变更时建，之后复用。
+            if (queued)
             {
+                return;
+            }
+
+            queued = true;
+            queuedWork ??= () =>
+            {
+                queued = false;
+                // 落地时确认这一对仍然是当前绑定：排队期间视图可能已被回收并复用到另一个 item。
                 if (_entries.TryGetValue(view, out var current) && ReferenceEquals(current.Source, item))
                 {
                     arrange(view, item);
                 }
-            });
+            };
+
+            if (!dispatcher.TryEnqueue(DispatcherQueuePriority.Low, queuedWork))
+            {
+                // 队列拒绝时必须复位，否则这条 view 再也不会被排。
+                queued = false;
+            }
         };
 
         notify.PropertyChanged += handler;

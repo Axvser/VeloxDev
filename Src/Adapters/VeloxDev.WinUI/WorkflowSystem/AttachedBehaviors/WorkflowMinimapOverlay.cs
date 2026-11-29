@@ -27,19 +27,19 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
 
     public static readonly DependencyProperty ScrollOffsetXProperty =
         DependencyProperty.Register(nameof(ScrollOffsetX), typeof(double), typeof(WorkflowMinimapOverlay),
-            new PropertyMetadata(0d, OnPropChanged));
+            new PropertyMetadata(0d, OnViewportPropChanged));
 
     public static readonly DependencyProperty ScrollOffsetYProperty =
         DependencyProperty.Register(nameof(ScrollOffsetY), typeof(double), typeof(WorkflowMinimapOverlay),
-            new PropertyMetadata(0d, OnPropChanged));
+            new PropertyMetadata(0d, OnViewportPropChanged));
 
     public static readonly DependencyProperty ContentOffsetXProperty =
         DependencyProperty.Register(nameof(ContentOffsetX), typeof(double), typeof(WorkflowMinimapOverlay),
-            new PropertyMetadata(0d, OnPropChanged));
+            new PropertyMetadata(0d, OnViewportPropChanged));
 
     public static readonly DependencyProperty ContentOffsetYProperty =
         DependencyProperty.Register(nameof(ContentOffsetY), typeof(double), typeof(WorkflowMinimapOverlay),
-            new PropertyMetadata(0d, OnPropChanged));
+            new PropertyMetadata(0d, OnViewportPropChanged));
 
     public static readonly DependencyProperty WorkflowTreeProperty =
         DependencyProperty.Register(nameof(WorkflowTree), typeof(ITreeComponent), typeof(WorkflowMinimapOverlay),
@@ -190,6 +190,9 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
     private Rectangle? _bgRect;
     private Rectangle? _borderRect;
 
+    // 上一次绘制时的节点映射引用：视口块滚动时 Core 复用同一份列表，引用不变就跳过整轮节点形状写入。
+    private System.Collections.Generic.IReadOnlyList<WorkflowBounds>? _lastMappedNodes;
+
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer? _refreshTimer;
 
     public WorkflowMinimapOverlay()
@@ -235,6 +238,12 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
             // 防内存泄漏：覆盖层离树时退订所有树事件，清掉对 ViewModel 对象的强引用。
             // 先退订再停表：Tree 置空会触发一次 MarkDirty（可能重启定时器），停表放在它后面。
             pipeline.Tree = null;
+            // 滚动容器通常活得比覆盖层久：不退订会让它根住已离树的覆盖层。
+            if (_scrollViewer is not null)
+            {
+                _scrollViewer.SizeChanged -= OnScrollViewerResized;
+                _scrollViewer = null;
+            }
             _isUnloaded = true;
             _refreshTimer?.Stop();
             pipeline.PointerCaptureLost();
@@ -289,6 +298,10 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
 
     private static void OnPropChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         => ((WorkflowMinimapOverlay)d).OnSettingChanged();
+
+    // 只有滚动/内容偏移在滚动热路径上变：它们只移动视口块，节点映射可以沿用，避免每 16ms 重建 O(节点数) 的列表。
+    private static void OnViewportPropChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        => ((WorkflowMinimapOverlay)d).pipeline.InvalidateViewport();
 
     private void OnSettingChanged()
     {
@@ -450,6 +463,7 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
         Children.Clear();
         _nodeRects.Clear();
         _viewportRect = _bgRect = _borderRect = null;
+        _lastMappedNodes = null;
         Clip = null;
     }
 
@@ -523,31 +537,36 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
             return;
         }
 
-        // 节点
-        while (_nodeRects.Count < context.MappedNodes.Count)
+        // 节点：视口块滚动时 Core 复用同一份 MappedNodes，引用没变就跳过整轮写入（否则每次滚动都写 O(节点数) 个形状）。
+        if (!ReferenceEquals(_lastMappedNodes, context.MappedNodes))
         {
-            var rect = new Rectangle();
-            _nodeRects.Add(rect);
-            Children.Add(rect);
-        }
-        for (int i = 0; i < _nodeRects.Count; i++)
-        {
-            var rect = _nodeRects[i];
-            if (i < context.MappedNodes.Count)
+            while (_nodeRects.Count < context.MappedNodes.Count)
             {
-                var node = context.MappedNodes[i];
-                SetLeft(rect, offsetX + node.Left);
-                SetTop(rect, offsetY + node.Top);
-                rect.Width = node.Width;
-                rect.Height = node.Height;
-                rect.Fill = NodeBrush;
-                rect.RadiusX = rect.RadiusY = context.NodeCornerRadius;
-                rect.Visibility = Visibility.Visible;
+                var rect = new Rectangle();
+                _nodeRects.Add(rect);
+                Children.Add(rect);
             }
-            else
+            for (int i = 0; i < _nodeRects.Count; i++)
             {
-                rect.Visibility = Visibility.Collapsed;
+                var rect = _nodeRects[i];
+                if (i < context.MappedNodes.Count)
+                {
+                    var node = context.MappedNodes[i];
+                    SetLeft(rect, offsetX + node.Left);
+                    SetTop(rect, offsetY + node.Top);
+                    rect.Width = node.Width;
+                    rect.Height = node.Height;
+                    rect.Fill = NodeBrush;
+                    rect.RadiusX = rect.RadiusY = context.NodeCornerRadius;
+                    rect.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    rect.Visibility = Visibility.Collapsed;
+                }
             }
+
+            _lastMappedNodes = context.MappedNodes;
         }
 
         // 视口指示块

@@ -44,7 +44,7 @@ public sealed class ViewSourcePipeline : ViewSourcePipelineCore<
             new ViewFactory(panel, templateSelector),
             new ViewContainer(layout),
             new ViewArranger(layout),
-            new ViewScheduler(panel.DispatcherQueue),
+            new ViewScheduler(() => panel.DispatcherQueue),
             new ViewDiagnostics(),
             source,
             poolPolicy ?? new AdaptiveViewPoolPolicy(),

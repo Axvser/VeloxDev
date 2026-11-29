@@ -21,23 +21,46 @@ namespace VeloxDev.WorkflowSystem.ViewHosting;
 /// </remarks>
 public sealed class ViewScheduler : IViewScheduler<DispatcherQueuePriority>
 {
-    private readonly ViewBatchPump<DispatcherQueuePriority>? _pump;
+    private readonly Func<DispatcherQueue?>? _queueProvider;
+    private ViewBatchPump<DispatcherQueuePriority>? _pump;
+    private bool _resolved;
 
     // 面板的 DispatcherQueue 由 ViewSourcePipeline 传入；脱离 UI 线程时可能为 null。
     internal ViewScheduler(DispatcherQueue? queue)
-    {
-        if (queue is not null)
-        {
-            _pump = new ViewBatchPump<DispatcherQueuePriority>(
-                (priority, action) => queue.TryEnqueue(priority, () => action()),
-                DispatcherQueuePriority.Low);
-        }
-    }
+        => _queueProvider = queue is null ? null : () => queue;
+
+    // 面板在构造时可能还没挂上 UI 线程：队列推迟到第一次 Schedule 再取，取到之前每一次都重试。
+    internal ViewScheduler(Func<DispatcherQueue?> queueProvider)
+        => _queueProvider = queueProvider ?? throw new ArgumentNullException(nameof(queueProvider));
 
     /// <inheritdoc />
     public DispatcherQueuePriority BatchPriority => DispatcherQueuePriority.Normal;
 
     /// <inheritdoc />
     public bool Schedule(Action batch, DispatcherQueuePriority priority)
-        => _pump is not null && _pump.Schedule(batch, priority);
+    {
+        var pump = ResolvePump();
+        return pump is not null && pump.Schedule(batch, priority);
+    }
+
+    private ViewBatchPump<DispatcherQueuePriority>? ResolvePump()
+    {
+        if (_resolved && _pump is not null)
+        {
+            return _pump;
+        }
+
+        var queue = _queueProvider?.Invoke();
+        if (queue is null)
+        {
+            // 还没拿到队列：保持未解析，下一次 Schedule 继续尝试（否则这一批永远被拒）。
+            return null;
+        }
+
+        _pump = new ViewBatchPump<DispatcherQueuePriority>(
+            (priority, action) => queue.TryEnqueue(priority, () => action()),
+            DispatcherQueuePriority.Low);
+        _resolved = true;
+        return _pump;
+    }
 }
