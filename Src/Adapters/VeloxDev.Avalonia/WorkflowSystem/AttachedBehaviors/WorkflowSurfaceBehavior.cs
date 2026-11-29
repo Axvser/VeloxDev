@@ -456,11 +456,13 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
 
     private static Wf.InputModifiers Modifiers(KeyModifiers keys)
     {
+        // Bit tests, not Enum.HasFlag: HasFlag boxes both the receiver and the argument on every call, and this
+        // runs on each routed pointer move. KeyModifiers is [Flags], so the two forms are equivalent.
         var modifiers = Wf.InputModifiers.None;
-        if (keys.HasFlag(KeyModifiers.Alt)) modifiers |= Wf.InputModifiers.Alt;
-        if (keys.HasFlag(KeyModifiers.Control)) modifiers |= Wf.InputModifiers.Control;
-        if (keys.HasFlag(KeyModifiers.Shift)) modifiers |= Wf.InputModifiers.Shift;
-        if (keys.HasFlag(KeyModifiers.Meta)) modifiers |= Wf.InputModifiers.Meta;
+        if ((keys & KeyModifiers.Alt) != 0) modifiers |= Wf.InputModifiers.Alt;
+        if ((keys & KeyModifiers.Control) != 0) modifiers |= Wf.InputModifiers.Control;
+        if ((keys & KeyModifiers.Shift) != 0) modifiers |= Wf.InputModifiers.Shift;
+        if ((keys & KeyModifiers.Meta) != 0) modifiers |= Wf.InputModifiers.Meta;
         return modifiers;
     }
 
@@ -831,7 +833,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             return;
         }
 
-        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        if ((e.KeyModifiers & KeyModifiers.Control) == 0)
         {
             return;
         }
@@ -1019,7 +1021,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         if (sender is not UserControl host || host.GetValue(StateProperty) is not SurfaceState state)
             return;
 
-        if (Modifiers(e.KeyModifiers).HasFlag(Wf.InputModifiers.Control))
+        if ((Modifiers(e.KeyModifiers) & Wf.InputModifiers.Control) != 0)
             return;
 
         // 内层闸门：指针底下最近的、且不是画布自己那台的滚动容器，若沿这一笔方向还有余量，这一笔归它。
