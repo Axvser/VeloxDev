@@ -183,6 +183,8 @@ Core 的 `TransitionCore` **不提供** `Property(...)`。所以每个适配器�
 
 9. **`ViewFactory` 会「探测」它没法物化的 item**：选择器抛异常或返回 null 时，该运行时类型记进 `_unsupportedTypes`、返回 null，而不是让整个批次炸。⇒ 选择器「按 item 类型分派、不认识的返回 null」是受支持的写法；但**跳过是静默的**，item 永远不出现也不报错。
 
+10. **小地图的可用区取 `ScrollView` 视口，不取 `MinimapOverlay.Width/Height`。** 同一趟布局里 `ScrollView` 先 arrange、同级浮层后 arrange；表面在 `ScrollView.SizeChanged` 里 `Refresh` 时读浮层尺寸拿到的是上一次的，窗口每 resize 一次小地图就慢一档（缩小后被右边缘裁掉、放大时停在旧右边）。`ReadMetrics` 只用传入的 `viewportWidth/Height`。
+
 ---
 
 ## 六、`GlobalUsings.cs` 与 `VeloxDev.MAUI.csproj`
