@@ -97,6 +97,8 @@ internal sealed class DefaultViewPoolPolicy : IViewPoolPolicy
     public double FrameBudgetMilliseconds => 0d;
 
     public int MaxRecycledViewsPerType => 0;
+
+    public int MaxActiveViews => 0;
 }
 
 // 默认层级策略：不写 z 序，交给模板。

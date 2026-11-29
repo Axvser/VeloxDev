@@ -86,6 +86,9 @@ public abstract class ViewPoolCore<THost, TView, TItem, TPriorityCore> : IDispos
     /// <summary>Gets the number of items waiting for a scheduled materialization batch.</summary>
     public int PendingViewCount => pendingSet.Count;
 
+    // 队列长度，含已从可见集移除、还没出队跳过的墓碑；容量已满时它只增不减，供测试与诊断看延迟队列是否会无限增长。
+    internal int PendingQueueLength => pending.Count;
+
     /// <summary>Gets the cumulative number of views the factory created for this pool.</summary>
     public int CreatedViewCount => createdViewCount;
 
@@ -250,6 +253,9 @@ public abstract class ViewPoolCore<THost, TView, TItem, TPriorityCore> : IDispos
 
             Recycle(item);
         }
+
+        // 回收后的活动视图可能已低于容量上限，排下一批把延迟项补进来；仍满时 ScheduleNextBatch 只做压实。
+        ScheduleNextBatch();
     }
 
     private void SeedFromSource()
@@ -309,7 +315,19 @@ public abstract class ViewPoolCore<THost, TView, TItem, TPriorityCore> : IDispos
 
     private void ScheduleNextBatch()
     {
-        if (disposed || scheduled || pendingSet.Count == 0)
+        if (disposed || scheduled)
+        {
+            return;
+        }
+
+        // 容量已满时没有可物化的名额，排批只会空转；等 RemoveItems 回收出名额再排。
+        if (IsAtActiveCapacity())
+        {
+            CompactPendingIfNeeded();
+            return;
+        }
+
+        if (pendingSet.Count == 0)
         {
             return;
         }
@@ -323,6 +341,30 @@ public abstract class ViewPoolCore<THost, TView, TItem, TPriorityCore> : IDispos
         }
     }
 
+    // 策略的 MaxActiveViews 为正且 active 已达上限。0 / 负数是默认的不限量。
+    private bool IsAtActiveCapacity()
+    {
+        var cap = host.PoolPolicy.MaxActiveViews;
+        return cap > 0 && active.Count >= cap;
+    }
+
+    // 达到容量上限后批次不再出队，被移出可见集的延迟项只能在队列里留下墓碑。不压实的话，滚动越久
+    // 队列里的死条目越多，pending 的内存会随操作次数而不是可见集大小增长。只在墓碑明显多于活项时重建。
+    private void CompactPendingIfNeeded()
+    {
+        var live = pendingSet.Count;
+        if (pending.Count <= live + 64)
+        {
+            return;
+        }
+
+        pending.Clear();
+        foreach (var item in pendingSet)
+        {
+            pending.Enqueue(item);
+        }
+    }
+
     private void ProcessNextBatch()
     {
         scheduled = false;
@@ -332,6 +374,7 @@ public abstract class ViewPoolCore<THost, TView, TItem, TPriorityCore> : IDispos
         }
 
         var processed = 0;
+        var maxActive = host.PoolPolicy.MaxActiveViews;
         var batchSize = Math.Max(1, host.PoolPolicy.BatchSize);
         var budgetMilliseconds = host.PoolPolicy.FrameBudgetMilliseconds;
         var budgetTicks = budgetMilliseconds > 0d
@@ -341,6 +384,12 @@ public abstract class ViewPoolCore<THost, TView, TItem, TPriorityCore> : IDispos
 
         while (processed < batchSize && pending.Count > 0)
         {
+            // 名额用完就停下，剩余项留在 pending 里；不在这里重排，等某个活动项离开可见集腾出名额。
+            if (maxActive > 0 && active.Count >= maxActive)
+            {
+                break;
+            }
+
             var item = pending.Dequeue();
             // Removed while it was still queued: the tombstone is simply skipped.
             if (!pendingSet.Remove(item))
@@ -362,7 +411,7 @@ public abstract class ViewPoolCore<THost, TView, TItem, TPriorityCore> : IDispos
             feedback.OnBatchCompleted(processed, Stopwatch.GetTimestamp() - started, pendingSet.Count);
         }
 
-        if (pendingSet.Count > 0)
+        if (pendingSet.Count > 0 && !(maxActive > 0 && active.Count >= maxActive))
         {
             ScheduleNextBatch();
         }

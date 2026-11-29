@@ -73,6 +73,18 @@ public sealed class ViewPoolOptions
     /// </remarks>
     public int MaxRecycledViewsPerType { get; set; } = 256;
 
+    /// <summary>
+    /// Gets or sets the maximum number of items that may hold an active view at once. Defaults to zero, meaning
+    /// unlimited.
+    /// </summary>
+    /// <remarks>
+    /// A positive value turns on the active-view cap: items beyond it wait in the pending queue until a visible item
+    /// leaves and frees a slot. The visible-item collection is not truncated, so hit testing, selection and link
+    /// rendering still see every visible item; a host opts in when it prefers a bounded view heap over drawing the
+    /// whole visible set.
+    /// </remarks>
+    public int MaxActiveViews { get; set; }
+
     /// <summary>Creates an independent copy of this profile.</summary>
     /// <returns>A new profile with the same values.</returns>
     public ViewPoolOptions Clone()
@@ -92,6 +104,7 @@ public sealed class ViewPoolOptions
             GrowThreshold = GrowThreshold,
             ShrinkThreshold = ShrinkThreshold,
             MaxRecycledViewsPerType = MaxRecycledViewsPerType,
+            MaxActiveViews = MaxActiveViews,
         };
 
     /// <summary>Clamps every field into the range the policy can execute.</summary>
@@ -115,6 +128,7 @@ public sealed class ViewPoolOptions
         GrowThreshold = GrowThreshold > 1d ? GrowThreshold : 1.25d;
         ShrinkThreshold = ShrinkThreshold > 0d && ShrinkThreshold < 1d ? ShrinkThreshold : 0.8d;
         MaxRecycledViewsPerType = Math.Max(0, MaxRecycledViewsPerType);
+        MaxActiveViews = Math.Max(0, MaxActiveViews);
     }
 
     private static int Clamp(int value, int minimum, int maximum)

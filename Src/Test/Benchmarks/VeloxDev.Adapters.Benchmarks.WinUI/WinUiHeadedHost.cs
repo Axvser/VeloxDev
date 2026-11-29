@@ -54,9 +54,25 @@ internal sealed class WinUiHeadedHost : IHeadedBenchmarkHost
         _panel.Children.Clear();
 
         _workflow = SyntheticWorkflow.Create(_options);
-        IViewPoolPolicy policy = _options.Policy == "adaptive"
-            ? new AdaptiveViewPoolPolicy(_options.BatchSize, _options.FrameBudgetMilliseconds)
-            : new WinUiBenchmarkFixedPoolPolicy(_options.BatchSize, _options.FrameBudgetMilliseconds);
+        IViewPoolPolicy policy;
+        if (_options.Policy == "adaptive" && _options.MaxActiveViews == 0)
+        {
+            policy = new AdaptiveViewPoolPolicy(_options.BatchSize, _options.FrameBudgetMilliseconds);
+        }
+        else if (_options.Policy == "adaptive")
+        {
+            policy = AdaptiveViewPoolPolicy.FromOptions(new ViewPoolOptions
+            {
+                InitialBatchSize = _options.BatchSize,
+                InitialBudgetMilliseconds = _options.FrameBudgetMilliseconds,
+                MaxActiveViews = _options.MaxActiveViews,
+            });
+        }
+        else
+        {
+            policy = new WinUiBenchmarkFixedPoolPolicy(
+                _options.BatchSize, _options.FrameBudgetMilliseconds, _options.MaxActiveViews);
+        }
         _system = new WinUiViewHosting.ViewSourcePipeline(
             _panel,
             _templateSelector,
@@ -162,8 +178,15 @@ internal sealed class WinUiHeadedHost : IHeadedBenchmarkHost
             ?? throw new InvalidOperationException("The panel is not attached to a dispatcher queue.");
 
         // 池的批排在 DispatcherQueuePriority.Low；同优先级空操作排在已排批次之后，返回时该批已执行。
+        // 容量封顶后 pending 永远不为 0，到达上限即视为这一轮已经排空。
+        var maxActive = _options.MaxActiveViews;
         for (var spins = 0; spins < 10_000 && system.Pool.PendingViewCount > 0; spins++)
         {
+            if (maxActive > 0 && system.Pool.ActiveViewCount >= maxActive)
+            {
+                break;
+            }
+
             await EnqueueAsync(queue, DispatcherQueuePriority.Low);
         }
 

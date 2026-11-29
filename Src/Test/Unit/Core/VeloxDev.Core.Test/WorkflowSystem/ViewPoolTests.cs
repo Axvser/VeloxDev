@@ -224,6 +224,121 @@ public sealed class ViewPoolTests
         Assert.AreEqual(1, scene.Container.DestroyCount);
     }
 
+    [TestMethod]
+    public void ActiveCapDefersItemsBeyondTheLimitAndKeepsTheSourceIntact()
+    {
+        var source = new ObservableCollection<IWorkflowComponent>();
+        for (var index = 0; index < 10; index++)
+        {
+            source.Add(new FakeItemA());
+        }
+
+        using var scene = new FakeScene(source, batchSize: 4, maxActiveViews: 3);
+        scene.Scheduler.RunAll();
+
+        Assert.AreEqual(3, scene.Pool.ActiveViewCount);
+        Assert.AreEqual(7, scene.Pool.PendingViewCount);
+        Assert.AreEqual(3, scene.Factory.CreatedViews.Count);
+        // 容量只约束视图物化，不截断可见集；命中/选中/连线读的仍是这 10 项。
+        Assert.AreEqual(10, source.Count);
+    }
+
+    [TestMethod]
+    public void ZeroCapMaterializesEveryItem()
+    {
+        var source = new ObservableCollection<IWorkflowComponent>
+        {
+            new FakeItemA(),
+            new FakeItemA(),
+            new FakeItemA(),
+            new FakeItemA(),
+            new FakeItemA(),
+        };
+
+        using var scene = new FakeScene(source, batchSize: 2, maxActiveViews: 0);
+        scene.Scheduler.RunAll();
+
+        Assert.AreEqual(5, scene.Pool.ActiveViewCount);
+        Assert.AreEqual(0, scene.Pool.PendingViewCount);
+        Assert.AreEqual(5, scene.Factory.CreatedViews.Count);
+    }
+
+    [TestMethod]
+    public void RemovingAnActiveItemAdmitsADeferredItem()
+    {
+        var first = new FakeItemA();
+        var source = new ObservableCollection<IWorkflowComponent> { first, new FakeItemA(), new FakeItemA(), new FakeItemA() };
+        using var scene = new FakeScene(source, batchSize: 8, maxActiveViews: 2);
+        scene.Scheduler.RunAll();
+
+        Assert.AreEqual(2, scene.Pool.ActiveViewCount);
+        Assert.AreEqual(2, scene.Pool.PendingViewCount);
+        Assert.AreEqual(2, scene.Factory.CreatedViews.Count);
+
+        // 滚出一个活动项后，空出的名额由延迟队列补上，视图从回收池复用而不是重建。
+        source.Remove(first);
+        scene.Scheduler.RunAll();
+
+        Assert.AreEqual(2, scene.Pool.ActiveViewCount);
+        Assert.AreEqual(1, scene.Pool.PendingViewCount);
+        Assert.AreEqual(2, scene.Factory.CreatedViews.Count);
+        Assert.AreEqual(1, scene.Pool.ReusedViewCount);
+        Assert.IsTrue(scene.Factory.CreatedViews.TrueForAll(view => view.Context is not null));
+    }
+
+    [TestMethod]
+    public void RemovedDeferredItemsNeverGetAView()
+    {
+        var first = new FakeItemA();
+        var removed = new FakeItemA();
+        var last = new FakeItemA();
+        var source = new ObservableCollection<IWorkflowComponent> { first, removed, last };
+        using var scene = new FakeScene(source, batchSize: 8, maxActiveViews: 1);
+        scene.Scheduler.RunAll();
+
+        Assert.AreEqual(1, scene.Pool.ActiveViewCount);
+        Assert.AreEqual(2, scene.Pool.PendingViewCount);
+
+        source.Remove(removed);
+        Assert.AreEqual(1, scene.Pool.PendingViewCount);
+
+        source.Remove(first);
+        scene.Scheduler.RunAll();
+
+        Assert.AreEqual(1, scene.Pool.ActiveViewCount);
+        Assert.AreEqual(0, scene.Pool.PendingViewCount);
+        Assert.AreEqual(1, scene.Factory.CreatedViews.Count);
+        Assert.AreSame(last, scene.Factory.CreatedViews[0].Context);
+    }
+
+    [TestMethod]
+    public void CappedPendingQueueStaysBoundedUnderChurn()
+    {
+        var source = new ObservableCollection<IWorkflowComponent>();
+        for (var index = 0; index < 300; index++)
+        {
+            source.Add(new FakeItemA());
+        }
+
+        using var scene = new FakeScene(source, batchSize: 64, maxActiveViews: 1);
+        scene.Scheduler.RunAll();
+
+        Assert.AreEqual(1, scene.Pool.ActiveViewCount);
+        Assert.AreEqual(299, scene.Pool.PendingViewCount);
+
+        // 封顶后排批停止，被移出可见集的延迟项只能在队列里留墓碑；不压实就会随操作次数无限增长。
+        for (var index = source.Count - 1; index >= 1; index--)
+        {
+            source.RemoveAt(index);
+        }
+
+        Assert.AreEqual(1, scene.Pool.ActiveViewCount);
+        Assert.AreEqual(0, scene.Pool.PendingViewCount);
+        Assert.IsTrue(
+            scene.Pool.PendingQueueLength <= scene.Pool.PendingViewCount + 64,
+            $"pending queue retained {scene.Pool.PendingQueueLength} entries for {scene.Pool.PendingViewCount} live items.");
+    }
+
     private sealed class FakeView
     {
         public IWorkflowComponent? Context { get; set; }
@@ -341,11 +456,13 @@ public sealed class ViewPoolTests
         public FakePoolPolicy(
             int batchSize = 3,
             int maxRecycledViewsPerType = 0,
-            double frameBudgetMilliseconds = 0d)
+            double frameBudgetMilliseconds = 0d,
+            int maxActiveViews = 0)
         {
             BatchSize = batchSize;
             MaxRecycledViewsPerType = maxRecycledViewsPerType;
             FrameBudgetMilliseconds = frameBudgetMilliseconds;
+            MaxActiveViews = maxActiveViews;
         }
 
         public int BatchSize { get; }
@@ -353,6 +470,8 @@ public sealed class ViewPoolTests
         public int MaxRecycledViewsPerType { get; }
 
         public double FrameBudgetMilliseconds { get; }
+
+        public int MaxActiveViews { get; }
     }
 
     private sealed class FakeLayerPolicy : IViewLayerPolicy<IWorkflowComponent>
@@ -442,14 +561,15 @@ public sealed class ViewPoolTests
             bool scheduleAccepted = true,
             int maxRecycledViewsPerType = 0,
             Func<IWorkflowComponent, bool>? handlesLinks = null,
-            int zOrder = 0)
+            int zOrder = 0,
+            int maxActiveViews = 0)
         {
             Factory = new FakeFactory();
             Container = new FakeContainer();
             Arranger = new FakeArranger();
             Scheduler = new FakeScheduler { ScheduleAccepted = scheduleAccepted };
             Diagnostics = new FakeDiagnostics();
-            PoolPolicy = new FakePoolPolicy(batchSize, maxRecycledViewsPerType);
+            PoolPolicy = new FakePoolPolicy(batchSize, maxRecycledViewsPerType, 0d, maxActiveViews);
             LayerPolicy = new FakeLayerPolicy(zOrder);
             LinkLayer = new FakeLinkLayer
             {

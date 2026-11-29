@@ -20,4 +20,7 @@ public sealed class ViewPoolPolicy : IViewPoolPolicy
 
     /// <inheritdoc />
     public int MaxRecycledViewsPerType => 0;
+
+    /// <inheritdoc />
+    public int MaxActiveViews => 0;
 }

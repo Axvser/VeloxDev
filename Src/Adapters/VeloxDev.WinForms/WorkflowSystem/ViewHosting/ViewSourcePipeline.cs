@@ -87,6 +87,8 @@ internal sealed class WinFormsViewPoolPolicy : IViewPoolPolicy, IViewBatchFeedba
 
     public int MaxRecycledViewsPerType => _inner.MaxRecycledViewsPerType;
 
+    public int MaxActiveViews => _inner.MaxActiveViews;
+
     public void OnBatchCompleted(int processed, long elapsedTicks, int pending)
     {
         _feedback?.OnBatchCompleted(processed, elapsedTicks, pending);

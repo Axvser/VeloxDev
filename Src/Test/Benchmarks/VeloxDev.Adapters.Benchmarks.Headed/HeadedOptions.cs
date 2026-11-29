@@ -15,6 +15,9 @@ public sealed class HeadedOptions
     /// <summary>Gets or sets the pool policy: <c>adaptive</c> or <c>fixed</c>.</summary>
     public string Policy { get; set; } = "adaptive";
 
+    /// <summary>Gets or sets the active-view cap passed to the pool policy; zero means unlimited.</summary>
+    public int MaxActiveViews { get; set; }
+
     /// <summary>Gets or sets the number of nodes in the synthetic workflow.</summary>
     public int Nodes { get; set; } = 2000;
 
@@ -63,7 +66,8 @@ public sealed class HeadedOptions
         headed --adapter avalonia|wpf|winforms|jalium [--policy adaptive|fixed]
                [--nodes 2000] [--links 3000] [--iterations 5] [--warmup 1]
                [--steps 20] [--viewport 1200x800] [--node 160x90]
-               [--cell 256] [--batch 64] [--budget 8] [--seed 12345] [--out path]
+               [--cell 256] [--batch 64] [--budget 8] [--seed 12345]
+               [--max-active 0] [--out path]
         """;
 
     /// <summary>Parses one headed benchmark command line.</summary>
@@ -91,6 +95,9 @@ public sealed class HeadedOptions
                     break;
                 case "--policy":
                     options.Policy = value.ToLowerInvariant();
+                    break;
+                case "--max-active":
+                    options.MaxActiveViews = ParseInt(key, value);
                     break;
                 case "--nodes":
                     options.Nodes = ParseInt(key, value);
@@ -146,6 +153,11 @@ public sealed class HeadedOptions
         if (options.Nodes < 1 || options.Links < 0 || options.Iterations < 1 || options.ScrollSteps < 0)
         {
             throw new ArgumentException("Nodes >= 1, Links >= 0, Iterations >= 1 and Steps >= 0 are required.");
+        }
+
+        if (options.MaxActiveViews < 0)
+        {
+            throw new ArgumentException("--max-active expects zero (unlimited) or a positive cap.");
         }
 
         return options;

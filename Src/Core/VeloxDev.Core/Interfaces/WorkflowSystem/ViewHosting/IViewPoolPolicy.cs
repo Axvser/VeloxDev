@@ -23,4 +23,18 @@ public interface IViewPoolPolicy
 
     /// <summary>Gets the maximum number of recycled views kept per runtime type; zero or negative means unlimited.</summary>
     int MaxRecycledViewsPerType { get; }
+
+    /// <summary>Gets the maximum number of items that may hold an active view at once; zero or negative means unlimited.</summary>
+    /// <remarks>
+    /// <para>
+    /// The default is unlimited, so every visible item is materialized and scrolling only recycles views. A positive
+    /// value is an opt-in cap: once that many items are active, the remaining visible items wait in the pending queue
+    /// and occupy a slot only after an active item leaves the visible set.
+    /// </para>
+    /// <para>
+    /// The pool does not truncate the visible-item collection itself. Link rendering, hit testing and selection read
+    /// that collection, so they keep working against the whole visible set; only view materialization is bounded.
+    /// </para>
+    /// </remarks>
+    int MaxActiveViews { get; }
 }

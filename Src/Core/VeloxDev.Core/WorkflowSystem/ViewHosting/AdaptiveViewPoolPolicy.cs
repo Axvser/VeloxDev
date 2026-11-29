@@ -77,6 +77,9 @@ public sealed class AdaptiveViewPoolPolicy : IViewPoolPolicy, IViewBatchFeedback
     public int MaxRecycledViewsPerType => options.MaxRecycledViewsPerType;
 
     /// <inheritdoc />
+    public int MaxActiveViews => options.MaxActiveViews;
+
+    /// <inheritdoc />
     public void OnBatchCompleted(int processed, long elapsedTicks, int pending)
     {
         if (processed <= 0 || elapsedTicks <= 0)
