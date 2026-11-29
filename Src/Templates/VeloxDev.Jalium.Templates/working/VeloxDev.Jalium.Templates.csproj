@@ -24,6 +24,8 @@
   <ItemGroup>
     <None Include="content\**\*" Pack="true" PackagePath="content" />
     <None Include="..\..\..\..\Assets\veloxdev-logo.png" Pack="true" PackagePath="\" Visible="false" />
+    <!-- Ships with the generated node view; consumers add it as a TrimmerRootDescriptor for trimmed builds. -->
+    <TrimmerRootDescriptor Include="content\workflow-node-view\ILLink.Descriptors.xml" />
   </ItemGroup>
 
 </Project>
