@@ -90,21 +90,41 @@ public sealed class WorkflowEvents
     /// <param name="value">The host's handler, or <see langword="null"/> to detach.</param>
     public static void SetTree(VisualElement element, ITreeEventSink? value) => element.SetValue(TreeProperty, value);
 
+    /// <summary>True when any of the three sinks is attached to <paramref name="element"/>.</summary>
+    /// <param name="element">The element to inspect.</param>
+    public static bool HasSink(VisualElement element)
+        => element.IsSet(NodeProperty) || element.IsSet(SlotProperty) || element.IsSet(TreeProperty);
+
     /// <summary>Ensures the element has a relay attachment, then connects its current sinks to its current data context.</summary>
-    /// <param name="element">The element to attach.</param>
+    /// <remarks>
+    /// Only elements carrying a sink get an attachment: the surface walks every visual, and a view that binds none of
+    /// the three properties has nothing to relay. The attachment is also a host behavior, so a pooled view's relay
+    /// subscriptions are released when the view is disposed instead of staying on the model.
+    /// </remarks>
     public static void Ensure(VisualElement element)
     {
+        if (!HasSink(element))
+        {
+            if (Attachments.TryGetValue(element, out var stale))
+            {
+                stale.Disconnect();
+            }
+
+            return;
+        }
+
         if (!Attachments.TryGetValue(element, out var attachment))
         {
             attachment = new Attachment(element);
             Attachments.Add(element, attachment);
         }
 
+        attachment.EnsureHosted();
         attachment.Connect();
     }
 
     // 元素上的三条线（node / slot / tree）共用一个 Attachment：Dispose 旧的、按当前 DataContext 与三个值重接。
-    private sealed class Attachment
+    private sealed class Attachment : IVisualHostBehavior
     {
         private readonly VisualElement _element;
         private IDisposable? _node;
@@ -114,11 +134,24 @@ public sealed class WorkflowEvents
         private INodeEventSink? _connectedNodeSink;
         private ISlotEventSink? _connectedSlotSink;
         private ITreeEventSink? _connectedTreeSink;
+        private bool _subscribed;
+        private bool _hosted;
 
         public Attachment(VisualElement element)
         {
             _element = element;
-            element.PropertyChanged += OnPropertyChanged;
+            Subscribe();
+        }
+
+        public void EnsureHosted()
+        {
+            if (_hosted)
+            {
+                return;
+            }
+
+            _hosted = true;
+            _element.AddHostBehavior(this);
         }
 
         public void Connect()
@@ -159,7 +192,7 @@ public sealed class WorkflowEvents
             }
         }
 
-        private void Disconnect()
+        public void Disconnect()
         {
             _node?.Dispose();
             _slot?.Dispose();
@@ -167,6 +200,46 @@ public sealed class WorkflowEvents
             _node = null;
             _slot = null;
             _tree = null;
+            _connectedContext = null;
+            _connectedNodeSink = null;
+            _connectedSlotSink = null;
+            _connectedTreeSink = null;
+        }
+
+        // 宿主行为接口：视图释放时 Easel 回调 Detach，把模型上的转发订阅摘干净。
+        public void Attach(VisualHost host)
+        {
+            _ = host;
+            Subscribe();
+            Connect();
+        }
+
+        public void Detach()
+        {
+            Unsubscribe();
+            Disconnect();
+        }
+
+        private void Subscribe()
+        {
+            if (_subscribed)
+            {
+                return;
+            }
+
+            _element.PropertyChanged += OnPropertyChanged;
+            _subscribed = true;
+        }
+
+        private void Unsubscribe()
+        {
+            if (!_subscribed)
+            {
+                return;
+            }
+
+            _element.PropertyChanged -= OnPropertyChanged;
+            _subscribed = false;
         }
 
         private void OnPropertyChanged(object? sender, DependencyPropertyChangedEventArgs e)

@@ -64,6 +64,12 @@ public sealed class WorkflowInfoOverlay : VisualElement
     private INotifyPropertyChanged? _layout;
     private readonly System.Windows.Forms.Timer _copyResetTimer = new() { Interval = 1500 };
 
+    // HUD 会因为与自身无关的原因重画；输入没变时复用上一帧的六行文本，避掉插值与可视集枚举。
+    private string[]? cachedLines;
+    private SizeF cachedViewport;
+    private VisualElement? viewportHost;
+    private bool viewportResolved;
+
     /// <summary>Creates the HUD, its built-in copy button and the model subscriptions.</summary>
     public WorkflowInfoOverlay()
     {
@@ -132,7 +138,7 @@ public sealed class WorkflowInfoOverlay : VisualElement
     }
 
     /// <summary>The lines the HUD is currently showing, in display order; a host can copy them as text.</summary>
-    public IReadOnlyList<string> Lines => BuildLines();
+    public IReadOnlyList<string> Lines => BuildLinesCore(FindViewport());
 
     /// <inheritdoc />
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
@@ -141,8 +147,20 @@ public sealed class WorkflowInfoOverlay : VisualElement
         if (ReferenceEquals(e.Property, DataContextProperty))
         {
             SubscribeTree();
+            return;
+        }
+
+        if (ReferenceEquals(e.Property, ScrollOffsetXProperty)
+            || ReferenceEquals(e.Property, ScrollOffsetYProperty)
+            || ReferenceEquals(e.Property, ContentOffsetXProperty)
+            || ReferenceEquals(e.Property, ContentOffsetYProperty)
+            || ReferenceEquals(e.Property, ZoomProperty))
+        {
+            InvalidateLines();
         }
     }
+
+    private void InvalidateLines() => cachedLines = null;
 
     private void SubscribeTree()
     {
@@ -162,6 +180,7 @@ public sealed class WorkflowInfoOverlay : VisualElement
         _tree.Nodes.CollectionChanged += OnCollectionChanged;
         _tree.Links.CollectionChanged += OnCollectionChanged;
         _tree.GetHelper().VisibleItems.CollectionChanged += OnCollectionChanged;
+        InvalidateLines();
         InvalidateVisual();
     }
 
@@ -180,15 +199,28 @@ public sealed class WorkflowInfoOverlay : VisualElement
             _tree.GetHelper().VisibleItems.CollectionChanged -= OnCollectionChanged;
             _tree = null;
         }
+
+        InvalidateLines();
     }
 
-    private void OnModelChanged(object? sender, PropertyChangedEventArgs e) => InvalidateVisual();
+    private void OnModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        InvalidateLines();
+        InvalidateVisual();
+    }
 
-    private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => InvalidateVisual();
+    private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        InvalidateLines();
+        InvalidateVisual();
+    }
 
     /// <inheritdoc />
     protected override System.Drawing.Size MeasureOverride(System.Drawing.Size availableSize)
     {
+        // 版面变化可能换掉具名视口部件，缓存的文本同时作废。
+        InvalidateLines();
+        viewportResolved = false;
         var width = double.IsNaN(Width) ? availableSize.Width : (int)Math.Round(Width);
         var height = double.IsNaN(Height) ? availableSize.Height : (int)Math.Round(Height);
         CopyButton.Measure(new System.Drawing.Size((int)Math.Round(CopyButton.Width), (int)Math.Round(CopyButton.Height)));
@@ -260,7 +292,7 @@ public sealed class WorkflowInfoOverlay : VisualElement
         graphics.DrawRectangle(InfoBorder, 0f, 0f, Math.Max(0f, width - 1f), Math.Max(0f, height - 1f));
 
         var y = 8f;
-        foreach (var line in BuildLines())
+        foreach (var line in RenderLines())
         {
             DrawInfoLine(
                 graphics,
@@ -277,7 +309,20 @@ public sealed class WorkflowInfoOverlay : VisualElement
         graphics.DrawString(text, InfoFont, InfoText, bounds, InfoFormat);
     }
 
-    private string[] BuildLines()
+    private string[] RenderLines()
+    {
+        var viewport = FindViewport();
+        if (cachedLines is not null && cachedViewport == viewport)
+        {
+            return cachedLines;
+        }
+
+        cachedViewport = viewport;
+        cachedLines = BuildLinesCore(viewport);
+        return cachedLines;
+    }
+
+    private string[] BuildLinesCore(SizeF viewport)
     {
         if (_tree is null)
         {
@@ -290,7 +335,6 @@ public sealed class WorkflowInfoOverlay : VisualElement
         var sy = ScrollOffsetY;
         var ox = ContentOffsetX;
         var oy = ContentOffsetY;
-        var viewport = FindViewport();
         var worldX = sx - ox;
         var worldY = sy - oy;
         var zoom = Zoom <= 0d ? 1d : Zoom;
@@ -322,18 +366,24 @@ public sealed class WorkflowInfoOverlay : VisualElement
 
     private SizeF FindViewport()
     {
-        VisualElement root = this;
-        while (root.ParentElement is { } parent)
+        if (!viewportResolved)
         {
-            root = parent;
+            // 具名视口部件只在版面变化时重新查找；每帧重画不该为此再扫一遍整棵树。
+            viewportResolved = true;
+            viewportHost = null;
+
+            VisualElement root = this;
+            while (root.ParentElement is { } parent)
+            {
+                root = parent;
+            }
+
+            viewportHost = FindNamed(root, "PART_SurfaceBorder");
         }
 
-        if (FindNamed(root, "PART_SurfaceBorder") is { } border)
-        {
-            return new SizeF(border.Bounds.Width, border.Bounds.Height);
-        }
-
-        return Bounds.Size;
+        return viewportHost is { } border
+            ? new SizeF(border.Bounds.Width, border.Bounds.Height)
+            : Bounds.Size;
     }
 
     private static VisualElement? FindNamed(VisualElement root, string name)

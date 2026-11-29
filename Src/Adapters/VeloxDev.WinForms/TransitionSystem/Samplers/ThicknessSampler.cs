@@ -4,8 +4,8 @@ namespace VeloxDev.Adapters.NativeSamplers
 {
     /// <summary>Samples the four sides of a <see cref="Thickness"/> independently.</summary>
     /// <remarks>
-    /// Each frame builds one value type; the box handed to <see cref="ITransitionProperty.SetValue"/> is unavoidable
-    /// because the dependency-property store keys on <see cref="object"/>.
+    /// Each frame builds one value type; the typed write path hands it to the property by value, so the frame no
+    /// longer boxes it on the way into the property store.
     /// </remarks>
     public class ThicknessSampler : ISampler
     {
@@ -20,7 +20,7 @@ namespace VeloxDev.Adapters.NativeSamplers
             var from = start is Thickness startThickness ? startThickness : Thickness.Empty;
             var to = end is Thickness endThickness ? endThickness : from;
 
-            property.SetValue(target, new Thickness(
+            property.WriteTyped(ref working, target, new Thickness(
                 from.Left + (float)(t * (to.Left - from.Left)),
                 from.Top + (float)(t * (to.Top - from.Top)),
                 from.Right + (float)(t * (to.Right - from.Right)),

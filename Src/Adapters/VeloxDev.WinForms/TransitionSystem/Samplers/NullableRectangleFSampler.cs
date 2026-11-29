@@ -24,7 +24,8 @@ namespace VeloxDev.Adapters.NativeSamplers
         {
             var from = start is RectangleF startRect ? startRect : RectangleF.Empty;
             var to = end is RectangleF endRect ? endRect : RectangleF.Empty;
-            property.SetValue(target, new RectangleF(
+            // T 取可空矩形：路径的属性类型是 RectangleF?，只有同类型才拿到编译好的 setter；否则退回装箱。
+            property.WriteTyped<RectangleF?>(ref working, target, new RectangleF(
                 Lerp(from.X, to.X, t),
                 Lerp(from.Y, to.Y, t),
                 Lerp(from.Width, to.Width, t),

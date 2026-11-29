@@ -1,7 +1,10 @@
 using System.Collections.Specialized;
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq.Expressions;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using Easel;
@@ -495,7 +498,7 @@ public sealed class WorkflowSurfaceBehavior
         EnsureTree(host, state);
         EnsurePool(host, state);
         ApplyCamera(state);
-        EnsureAttachedBehaviors(state.Surface ?? state.Root);
+        EnsureAttachedBehaviors(state.Surface ?? state.Root, state);
     }
 
     /// <summary>Re-reads the parts, tree, selector and camera through the visual root's controller.</summary>
@@ -708,7 +711,7 @@ public sealed class WorkflowSurfaceBehavior
         EnsureTree(host, state);
         EnsurePool(host, state);
         ApplyCamera(state);
-        EnsureAttachedBehaviors(state.Surface ?? state.Root);
+        EnsureAttachedBehaviors(state.Surface ?? state.Root, state);
     }
 
     private static void DetachCore(Control host)
@@ -997,7 +1000,7 @@ public sealed class WorkflowSurfaceBehavior
             state.RefreshingPool = false;
         }
 
-        EnsureAttachedBehaviors(state.Surface ?? state.Root);
+        EnsureAttachedBehaviors(state.Surface ?? state.Root, state);
         ApplyLinkStyles(state);
     }
 
@@ -1029,7 +1032,7 @@ public sealed class WorkflowSurfaceBehavior
 
     // 首装与修复扫描：附着属性的变更回调（Easel 的 VisualPropertyChangedCallback）已经能安装后续变化，
     // 所以这一趟只负责「表面挂上来时，树上已经存在、但回调发生在它入树之前」的元素，以及池重建后的补装。
-    private static void EnsureAttachedBehaviors(VisualElement? root)
+    private static void EnsureAttachedBehaviors(VisualElement? root, SurfaceState? state = null)
     {
         if (root is null)
         {
@@ -1037,6 +1040,8 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         Walk(root);
+        // 这一趟本来就扫过整棵树：顺带重建悬停用的连线视图清单，指针移动就不必再扫。
+        state?.InvalidateLinkViews();
         return;
 
         void Walk(VisualElement element)
@@ -1346,6 +1351,8 @@ public sealed class WorkflowSurfaceBehavior
         }
     }
 
+    private const string HoverPropertyName = "IsHighlighted";
+
     private static void UpdateHover(SurfaceState state)
     {
         if (state.Canvas is not { } canvas || state.Tree is not { } tree)
@@ -1354,34 +1361,196 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         var hovered = Wf.WorkflowInput.For(tree).HoveredLink;
-        foreach (var view in EnumerateVisuals(canvas))
+        foreach (var view in state.GetLinkViews(canvas))
         {
-            if (view.DataContext is Wf.ILinkComponent link)
+            // 缓存可能比池落后一拍：被回收上限销毁的视图已经摘下父级，跳过它。
+            if (view.ParentElement is null || view.DataContext is not Wf.ILinkComponent link)
             {
-                var highlighted = ReferenceEquals(link, hovered);
-                if (SetIfPresent(view, "IsHighlighted", highlighted))
-                {
-                    view.InvalidateVisual();
-                }
+                continue;
+            }
+
+            // 走 bool 专用入口：object 形参会把每帧的标记装箱。
+            if (SetBooleanIfPresent(view, HoverPropertyName, ReferenceEquals(link, hovered)))
+            {
+                view.InvalidateVisual();
             }
         }
     }
 
+    private static bool SetBooleanIfPresent(VisualElement view, string propertyName, bool value)
+    {
+        var access = GetPropertyAccess(view.GetType(), propertyName);
+        if (access.ValueType != typeof(bool) || !access.IsWritable || access.GetBoolean(view) == value)
+        {
+            return false;
+        }
+
+        access.SetBoolean(view, value);
+        return true;
+    }
+
     private static bool SetIfPresent(VisualElement view, string propertyName, object? value)
     {
-        var property = view.GetType().GetProperty(propertyName);
-        if (property is null || !property.CanWrite || value is null || !property.PropertyType.IsInstanceOfType(value))
+        var access = GetPropertyAccess(view.GetType(), propertyName);
+        if (access.ValueType is null || !access.IsWritable || value is null)
         {
             return false;
         }
 
-        if (Equals(property.GetValue(view), value))
+        if (access.ValueType == typeof(bool) && value is bool flag)
+        {
+            if (access.GetBoolean(view) == flag)
+            {
+                return false;
+            }
+
+            access.SetBoolean(view, flag);
+            return true;
+        }
+
+        if (!access.ValueType.IsInstanceOfType(value) || Equals(access.Get(view), value))
         {
             return false;
         }
 
-        property.SetValue(view, value);
+        access.Set(view, value);
         return true;
+    }
+
+    // 视图类型 -> 属性名 -> 编译好的读取/写入器。模板视图的运行时类型固定，反射元数据只需查一次；
+    // 逐次 GetProperty/GetValue 在每次指针移动上按「每条连线」计费。
+    private static readonly ConditionalWeakTable<Type, ConcurrentDictionary<string, PropertyAccess>> PropertyAccesses = new();
+
+    private static PropertyAccess GetPropertyAccess(Type type, string name)
+    {
+        var byName = PropertyAccesses.GetValue(type, static _ => new ConcurrentDictionary<string, PropertyAccess>());
+        if (byName.TryGetValue(name, out var access))
+        {
+            return access;
+        }
+
+        return byName.GetOrAdd(name, PropertyAccess.Create(type, name));
+    }
+
+    // 逐属性的访问器：bool 属性走不装箱的强类型委托，其余保持 object 形态。
+    private sealed class PropertyAccess
+    {
+        private static readonly PropertyAccess Missing = new();
+
+        private readonly System.Reflection.PropertyInfo? property;
+        private readonly Func<object, object?>? getter;
+        private readonly Action<object, object?>? setter;
+        private readonly Func<object, bool>? booleanGetter;
+        private readonly Action<object, bool>? booleanSetter;
+
+        private PropertyAccess()
+        {
+        }
+
+        private PropertyAccess(
+            System.Reflection.PropertyInfo property,
+            Func<object, object?> getter,
+            Action<object, object?> setter,
+            Func<object, bool>? booleanGetter,
+            Action<object, bool>? booleanSetter)
+        {
+            this.property = property;
+            this.getter = getter;
+            this.setter = setter;
+            this.booleanGetter = booleanGetter;
+            this.booleanSetter = booleanSetter;
+        }
+
+        public Type? ValueType => property?.PropertyType;
+
+        public bool IsWritable => property is { CanWrite: true };
+
+        public object? Get(object view) => getter is not null ? getter(view) : property!.GetValue(view);
+
+        public void Set(object view, object? value)
+        {
+            if (setter is not null)
+            {
+                setter(view, value);
+                return;
+            }
+
+            property!.SetValue(view, value);
+        }
+
+        public bool GetBoolean(object view) => booleanGetter is not null ? booleanGetter(view) : (bool)property!.GetValue(view)!;
+
+        public void SetBoolean(object view, bool value)
+        {
+            if (booleanSetter is not null)
+            {
+                booleanSetter(view, value);
+                return;
+            }
+
+            property!.SetValue(view, value);
+        }
+
+        public static PropertyAccess Create(Type type, string name)
+        {
+            System.Reflection.PropertyInfo? found;
+            try
+            {
+#pragma warning disable IL2070 // 视图类型是模板在运行时给的，属性元数据由宿主保留；查不到时按 Missing 跳过。
+                found = type.GetProperty(name);
+#pragma warning restore IL2070
+            }
+            catch (AmbiguousMatchException)
+            {
+                return Missing;
+            }
+
+            if (found is null || !found.CanWrite)
+            {
+                return Missing;
+            }
+
+            try
+            {
+                var instance = Expression.Parameter(typeof(object), "instance");
+                var value = Expression.Parameter(typeof(object), "value");
+                var typed = Expression.Convert(instance, type);
+
+#pragma warning disable IL3050 // 模板视图是运行时类型，这条路本来就要反射；失败时回退到 PropertyInfo。
+                var getter = Expression.Lambda<Func<object, object?>>(
+                    Expression.Convert(Expression.Property(typed, found), typeof(object)),
+                    instance).Compile();
+                var setter = Expression.Lambda<Action<object, object?>>(
+                    Expression.Assign(Expression.Property(typed, found), Expression.Convert(value, found.PropertyType)),
+                    instance,
+                    value).Compile();
+                Func<object, bool>? booleanGetter = null;
+                Action<object, bool>? booleanSetter = null;
+                if (found.PropertyType == typeof(bool))
+                {
+                    booleanGetter = Expression.Lambda<Func<object, bool>>(
+                        Expression.Property(typed, found),
+                        instance).Compile();
+                    booleanSetter = Expression.Lambda<Action<object, bool>>(
+                        Expression.Assign(Expression.Property(typed, found), Expression.Convert(value, typeof(bool))),
+                        instance,
+                        value).Compile();
+                }
+#pragma warning restore IL3050
+
+                return new PropertyAccess(found, getter, setter, booleanGetter, booleanSetter);
+            }
+            catch (Exception)
+            {
+                // 表达式编译被裁剪或安全策略拒绝时仍可写，只是走反射的慢路径。
+                return new PropertyAccess(
+                    found,
+                    view => found.GetValue(view),
+                    (view, v) => found.SetValue(view, v),
+                    null,
+                    null);
+            }
+        }
     }
 
     private static IEnumerable<VisualElement> EnumerateVisuals(VisualElement root)
@@ -1442,16 +1611,21 @@ public sealed class WorkflowSurfaceBehavior
 
         var world = SurfaceToWorld(state.Host!, surfacePoint);
         var target = ResolveTarget(state, surfacePoint);
-        var handle = new Wf.WorkflowEventHandle();
-        Wf.WorkflowInput.For(tree).Route(new Wf.PointerPressedEventArgs(
-            new Wf.Anchor(world.X, world.Y, 0),
+        var pressed = Wf.PointerEventPool.RentPressed(
+            world.X, world.Y, 0,
             ToModifiers(args.Modifiers),
             state.VisualHost,
             target,
             ToButton(args.Button),
-            args.ClickCount,
-            handle));
+            args.ClickCount);
+        Wf.WorkflowInput.For(tree).Route(pressed);
 
+        // 按下句柄要活到拖拽/连线结束：池化实例的下一次 Rent 会清掉标志位，留一份脱钩副本。
+        var handle = new Wf.WorkflowEventHandle
+        {
+            PreventDefault = pressed.Handle.PreventDefault,
+            StopPropagation = pressed.Handle.StopPropagation,
+        };
         StorePressHandles(state, surfacePoint, handle);
 
         if (args.Button == MouseButtons.Left
@@ -1486,12 +1660,11 @@ public sealed class WorkflowSurfaceBehavior
             return;
         }
 
-        Wf.WorkflowInput.For(tree).Route(new Wf.PointerMovedEventArgs(
-            new Wf.Anchor(world.X, world.Y, 0),
+        Wf.WorkflowInput.For(tree).Route(Wf.PointerEventPool.RentMoved(
+            world.X, world.Y, 0,
             ToModifiers(args.Modifiers),
             state.VisualHost,
-            ResolveTarget(state, surfacePoint),
-            new Wf.WorkflowEventHandle()));
+            ResolveTarget(state, surfacePoint)));
         UpdateHover(state);
     }
 
@@ -1504,14 +1677,13 @@ public sealed class WorkflowSurfaceBehavior
 
         var world = SurfaceToWorld(state.Host!, surfacePoint);
         var target = ResolveTarget(state, surfacePoint);
-        Wf.WorkflowInput.For(tree).Route(new Wf.PointerReleasedEventArgs(
-            new Wf.Anchor(world.X, world.Y, 0),
+        Wf.WorkflowInput.For(tree).Route(Wf.PointerEventPool.RentReleased(
+            world.X, world.Y, 0,
             ToModifiers(args.Modifiers),
             state.VisualHost,
             target,
             ToButton(args.Button),
-            args.ClickCount,
-            new Wf.WorkflowEventHandle()));
+            args.ClickCount));
 
         if (tree.VirtualLink is { IsVisible: true })
         {
@@ -1545,9 +1717,8 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         var world = SurfaceToWorld(state.Host!, surfacePoint);
-        var wheelHandle = new Wf.WorkflowEventHandle();
-        Wf.WorkflowInput.For(tree).Route(new Wf.PointerWheelEventArgs(
-            new Wf.Anchor(world.X, world.Y, 0),
+        var wheel = Wf.PointerEventPool.RentWheel(
+            world.X, world.Y, 0,
             ToModifiers(modifiers),
             state.VisualHost,
             ResolveTarget(state, surfacePoint),
@@ -1555,10 +1726,10 @@ public sealed class WorkflowSurfaceBehavior
             // PointerWheelEventArgs carries on the other adapters. Normalizing here made a host's
             // documented `ScrollBy(-e.DeltaY, 0)` divide by 120 a second time (barely any movement).
             horizontalWheel ? delta : 0d,
-            horizontalWheel ? 0d : delta,
-            wheelHandle));
+            horizontalWheel ? 0d : delta);
+        Wf.WorkflowInput.For(tree).Route(wheel);
 
-        if (wheelHandle.PreventDefault)
+        if (wheel.Handle.PreventDefault)
         {
             return;
         }
@@ -1979,6 +2150,44 @@ public sealed class WorkflowSurfaceBehavior
         // 相机矩阵复用：Visual.Transform 不接管所有权，丢了也不会 Dispose。
         public Matrix? CameraMatrix { get; set; }
 
+        // 悬停只需要「带 IsHighlighted 的连线视图」：池每次换视图集时重建一次，指针移动只遍历这份清单。
+        private readonly List<VisualElement> linkViews = [];
+        private bool linkViewsDirty = true;
+
+        public void InvalidateLinkViews() => linkViewsDirty = true;
+
+        public IReadOnlyList<VisualElement> GetLinkViews(VisualElement canvas)
+        {
+            if (linkViewsDirty)
+            {
+                linkViewsDirty = false;
+                linkViews.Clear();
+                CollectLinkViews(canvas, linkViews);
+            }
+
+            return linkViews;
+        }
+
+        private static void CollectLinkViews(VisualElement root, List<VisualElement> sink)
+        {
+            foreach (var child in root.Children)
+            {
+                if (child is not VisualElement element)
+                {
+                    continue;
+                }
+
+                // 没有可写 IsHighlighted 的视图本来就不会被悬停写值，放进清单只会白遍历。
+                if (element.DataContext is Wf.ILinkComponent
+                    && GetPropertyAccess(element.GetType(), HoverPropertyName) is { IsWritable: true })
+                {
+                    sink.Add(element);
+                }
+
+                CollectLinkViews(element, sink);
+            }
+        }
+
         private readonly HashSet<Wf.INodeComponent> watchedNodes = new(ReferenceComparer.Instance);
 
         public void WatchTreeNodes(Wf.ITreeComponent tree)
@@ -2236,7 +2445,7 @@ public sealed class WorkflowSurfaceBehavior
                         poolRefreshPending = false;
                         if (Attached)
                         {
-                            EnsureAttachedBehaviors(Surface ?? Root);
+                            EnsureAttachedBehaviors(Surface ?? Root, this);
                             ApplyLinkStyles(this);
                         }
                     }));
@@ -2248,7 +2457,7 @@ public sealed class WorkflowSurfaceBehavior
             }
 
             poolRefreshPending = false;
-            EnsureAttachedBehaviors(Surface ?? Root);
+            EnsureAttachedBehaviors(Surface ?? Root, this);
             ApplyLinkStyles(this);
         }
 
@@ -2332,12 +2541,11 @@ public sealed class WorkflowSurfaceBehavior
             if (Tree is { } tree)
             {
                 var input = Wf.WorkflowInput.For(tree);
-                input.Route(new Wf.PointerExitedEventArgs(
-                    new Wf.Anchor(0d, 0d, 0),
+                input.Route(Wf.PointerEventPool.RentExited(
+                    0d, 0d, 0,
                     Wf.InputModifiers.None,
                     VisualHost,
-                    null,
-                    new Wf.WorkflowEventHandle()));
+                    null));
             }
 
             UpdateHover(this);
