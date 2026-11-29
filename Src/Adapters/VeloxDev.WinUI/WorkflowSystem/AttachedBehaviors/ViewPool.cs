@@ -82,9 +82,26 @@ public sealed class ViewPool : DependencyObject
             return;
         }
 
+        // 面板还没挂到 UI 线程时 DispatcherQueue 为 null，调度器建不出来、第一批会被永久拒绝。
+        // 等 Loaded 再建，而不是建一个永远说不的调度器。
+        if (panel.DispatcherQueue is null)
+        {
+            panel.Loaded += OnPanelLoadedForRebuild;
+            return;
+        }
+
         var system = new ViewSourcePipeline(panel, GetTemplateSelector(panel), source);
         Systems.Add(panel, system);
         panel.Unloaded += OnPanelUnloaded;
+    }
+
+    private static void OnPanelLoadedForRebuild(object sender, RoutedEventArgs e)
+    {
+        if (sender is Panel panel)
+        {
+            panel.Loaded -= OnPanelLoadedForRebuild;
+            Rebuild(panel);
+        }
     }
 
     private static void OnPanelUnloaded(object sender, RoutedEventArgs e)
@@ -99,6 +116,7 @@ public sealed class ViewPool : DependencyObject
     {
         // 换源/换模板都会重新 +=，不先 -= 会让面板根住旧的处理链。
         panel.Unloaded -= OnPanelUnloaded;
+        panel.Loaded -= OnPanelLoadedForRebuild;
 
         if (Systems.TryGetValue(panel, out var system))
         {

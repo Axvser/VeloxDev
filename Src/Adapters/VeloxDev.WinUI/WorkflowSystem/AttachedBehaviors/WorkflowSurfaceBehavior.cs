@@ -77,6 +77,23 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         // 在途目标的最长寿命：ChangeView 落地会立即清；若它被夹取/忽略、或用户在途中自己拖了滚动条，
         // 这个 150ms 的定时器兜底清掉补偿，避免画面永远挂在到不了的目标上。每次请求都重新计时。
         public Microsoft.UI.Dispatching.DispatcherQueueTimer? PendingScrollTimer { get; set; }
+        public Windows.Foundation.TypedEventHandler<Microsoft.UI.Dispatching.DispatcherQueueTimer, object>? PendingScrollTick { get; set; }
+
+        // 滚动热路径的复用对象：翻译变换与视口恢复宿主只建一次。LastTranslate 记上一次写进画布的值，
+        // 偏移没变时跳过 DP 写入 —— 它会传播到所有绑定到画布变换的视图。
+        public TranslateTransform? CanvasTransform { get; set; }
+        public double LastTranslateX { get; set; }
+        public double LastTranslateY { get; set; }
+        public bool HasTranslation { get; set; }
+        public WinUiViewportRestoreHost? RestoreHost { get; set; }
+        public Action? AfterRestore { get; set; }
+
+        // 五个命名部件的解析缓存：名字都没变时不重复 FindName（滚动落地那一帧的 Refresh 走这条）。
+        public string?[] LastPartNames { get; } = new string?[5];
+        public bool NamesResolved { get; set; }
+
+        // 已经接线过的菜单资源键：键没变且菜单已解析时不再走 FindResource 的可视树查找。
+        public string? LinkMenuKey { get; set; }
     }
 
     public static readonly DependencyProperty IsEnabledProperty = DependencyProperty.RegisterAttached(
@@ -175,18 +192,28 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
     public static void SetLinkMenuKey(DependencyObject element, string? value) => element.SetValue(LinkMenuKeyProperty, value);
 
-    public static void Refresh(UserControl host)
+    /// <summary>Re-resolves the surface's named parts and re-drives layout, visible region and viewport restore.</summary>
+    /// <param name="host">The <see cref="UserControl"/> that carries the attached properties.</param>
+    public static void Refresh(UserControl host) => RefreshCore(host, resolveParts: true);
+
+    // resolveParts=false 是滚动落地那一路：名称域不会因为滚动而改变，跳过五次 FindName。
+    private static void RefreshCore(UserControl host, bool resolveParts)
     {
         if (!GetIsEnabled(host))
         {
             return;
         }
 
-        var state = host.GetValue(StateProperty) as SurfaceState ?? new SurfaceState();
+        var state = host.GetValue(StateProperty) as SurfaceState;
+        if (state is null)
+        {
+            state = new SurfaceState();
+            host.SetValue(StateProperty, state);
+        }
+
         state.Restore ??= new SurfaceViewportRestoreCore();
-        host.SetValue(StateProperty, state);
         state.Host = host;
-        ResolveNamedControls(host, state);
+        ResolveNamedControls(host, state, force: resolveParts);
         WireLinkMenu(host, state);
         CaptureViewportRestore(host, state);
         ApplyLayout(host, state);
@@ -200,9 +227,19 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
     // 挂起指针跟踪，模板因此没有一行交互代码。菜单指着的那条线离树时树会报 LinkRemoved，这里收自己那份。
     private static void WireLinkMenu(UserControl host, SurfaceState state)
     {
-        // 资源在 attach 之后才一定就绪（第一次 Refresh 可能早于 Resources 解析完），所以每次 Refresh 都重查一次。
+        // 资源在 attach 之后才一定就绪（第一次 Refresh 可能早于 Resources 解析完），所以没解析到时每次 Refresh 都重查一次；
+        // 解析到之后同一个键不再重查。
         var key = GetLinkMenuKey(host);
-        var menu = key is { Length: > 0 } ? FindResource(host, key) as MenuFlyout : null;
+        MenuFlyout? menu;
+        if (string.Equals(state.LinkMenuKey, key) && (state.LinkMenu is not null || string.IsNullOrEmpty(key)))
+        {
+            menu = state.LinkMenu;
+        }
+        else
+        {
+            state.LinkMenuKey = key;
+            menu = key is { Length: > 0 } ? FindResource(host, key) as MenuFlyout : null;
+        }
 
         if (!ReferenceEquals(menu, state.LinkMenu))
         {
@@ -278,6 +315,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
         state.MenuOpened = null;
         state.MenuClosed = null;
+        state.LinkMenuKey = null;
 
         UnsubscribeMenu(state);
     }
@@ -370,9 +408,17 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
     // 布局稳定后再滚：DataContext 变化这一刻控件往往还没排版，Extent 还是 0，直接滚会被夹没。
     // 控件也还没解析出来时 Core 保留待恢复标记 —— 下一次 Refresh 会再排一次。
+    // 宿主与 afterRestore 委托随 SurfaceState 缓存：没有待恢复时连对象都不建。
     private static void QueueViewportRestore(UserControl host, SurfaceState state)
     {
-        state.Restore?.Schedule(new WinUiViewportRestoreHost(host, state), () => ApplyVisibleRegion(host, state));
+        if (state.Restore is not { HasPendingRestore: true } restore)
+        {
+            return;
+        }
+
+        state.RestoreHost ??= new WinUiViewportRestoreHost(host, state);
+        state.AfterRestore ??= () => ApplyVisibleRegion(host, state);
+        restore.Schedule(state.RestoreHost, state.AfterRestore);
     }
 
     private static void OnIsEnabledChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -417,7 +463,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         control.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnLinkPointerPressed), true);
         control.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnLinkKeyDown), false);
         control.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler(OnLinkKeyUp), false);
-        ResolveNamedControls(control, state);
+        ResolveNamedControls(control, state, force: true);
         Refresh(control);
     }
 
@@ -436,7 +482,12 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
         if (control.GetValue(StateProperty) is SurfaceState state)
         {
-            state.PendingScrollTimer?.Stop();
+            if (state.PendingScrollTimer is { } timer && state.PendingScrollTick is { } tick)
+            {
+                timer.Stop();
+                timer.Tick -= tick;
+            }
+
             state.PendingScrollTimer = null;
             ReleaseParts(state);
             UnwireLinkMenu(state);
@@ -477,7 +528,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
     }
 
-    private static void ResolveNamedControls(UserControl control, SurfaceState state)
+    private static void ResolveNamedControls(UserControl control, SurfaceState state, bool force)
     {
         // 状态可能由 Refresh 自己新建（先于 Attach）：绑定没建过就先补上，否则部件会被登记但没人订阅。
         if (state.PartBindings.Count == 0)
@@ -485,12 +536,38 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             BindParts(state);
         }
 
-        // 每次 Refresh 都重解析；注册表按引用比较，没换过的部件不会重订任何东西。
-        state.Parts.Set(WorkflowSurfacePart.ScrollViewer, ResolveNamed<ScrollViewer>(control, GetScrollViewerName(control)));
-        state.Parts.Set(WorkflowSurfacePart.Canvas, ResolveNamed<Canvas>(control, GetCanvasName(control)));
-        state.Parts.Set(WorkflowSurfacePart.GridDecorator, ResolveNamed<FrameworkElement>(control, GetGridDecoratorName(control)));
-        state.Parts.Set(WorkflowSurfacePart.MinimapOverlay, ResolveNamed<FrameworkElement>(control, GetMinimapOverlayName(control)));
-        state.Parts.Set(WorkflowSurfacePart.PointerPressSource, ResolveNamed<FrameworkElement>(control, GetPointerPressSourceName(control)));
+        var viewerName = GetScrollViewerName(control);
+        var canvasName = GetCanvasName(control);
+        var gridName = GetGridDecoratorName(control);
+        var minimapName = GetMinimapOverlayName(control);
+        var pressName = GetPointerPressSourceName(control);
+
+        // 名字都没变且已解析过就不再 FindName：滚动落地那一路（force=false）名称域不会换实例。
+        // 换模板由 Loaded / DataContextChanged / 公开 Refresh 的 force 路径重新解析。
+        if (!force
+            && state.NamesResolved
+            && string.Equals(state.LastPartNames[0], viewerName)
+            && string.Equals(state.LastPartNames[1], canvasName)
+            && string.Equals(state.LastPartNames[2], gridName)
+            && string.Equals(state.LastPartNames[3], minimapName)
+            && string.Equals(state.LastPartNames[4], pressName))
+        {
+            return;
+        }
+
+        state.LastPartNames[0] = viewerName;
+        state.LastPartNames[1] = canvasName;
+        state.LastPartNames[2] = gridName;
+        state.LastPartNames[3] = minimapName;
+        state.LastPartNames[4] = pressName;
+        state.NamesResolved = true;
+
+        // 每次解析；注册表按引用比较，没换过的部件不会重订任何东西。
+        state.Parts.Set(WorkflowSurfacePart.ScrollViewer, ResolveNamed<ScrollViewer>(control, viewerName));
+        state.Parts.Set(WorkflowSurfacePart.Canvas, ResolveNamed<Canvas>(control, canvasName));
+        state.Parts.Set(WorkflowSurfacePart.GridDecorator, ResolveNamed<FrameworkElement>(control, gridName));
+        state.Parts.Set(WorkflowSurfacePart.MinimapOverlay, ResolveNamed<FrameworkElement>(control, minimapName));
+        state.Parts.Set(WorkflowSurfacePart.PointerPressSource, ResolveNamed<FrameworkElement>(control, pressName));
     }
 
     private static T? ResolveNamed<T>(UserControl control, string? name) where T : FrameworkElement
@@ -536,7 +613,12 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         state.PartBindings.Add(new SurfacePartBinding<Canvas>(
             parts,
             WorkflowSurfacePart.Canvas,
-            _ => RehookWheel(state),
+            _ =>
+            {
+                // 换了画布：上一份翻译值不属于新元素，必须重写一次。
+                state.HasTranslation = false;
+                RehookWheel(state);
+            },
             _ => RehookWheel(state)));
 
         state.PartBindings.Add(new SurfacePartBinding<FrameworkElement>(
@@ -1032,7 +1114,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         // 把同一份 canvas-local 坐标交给输入面：被指到的对象由适配器从来源视觉的 DataContext 判出来。
-        RoutePointer(state, viewModel, e, host, e.OriginalSource as DependencyObject,
+        // 位置已经算过一次（上面给 SetPointerCommand），这里传进去复用，不再重复换算。
+        RoutePointer(state, viewModel, e, host, e.OriginalSource as DependencyObject, anchor,
             (position, target, handle) => new Wf.PointerMovedEventArgs(position, Modifiers(e.KeyModifiers), host, target, handle));
     }
 
@@ -1201,8 +1284,15 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         SurfaceState state, ITreeComponent tree, PointerRoutedEventArgs e, UserControl host,
         DependencyObject? hit,
         Func<Anchor, IWorkflowComponent?, WorkflowEventHandle, Wf.PointerEventArgs> args)
+        => RoutePointer(state, tree, e, host, hit, anchor: null, args);
+
+    // 调用方已经算过 canvas-local 位置时传入，避免同一次移动里 ToCanvasLocalAnchor 跑两遍（它按事件分配一个 Anchor）。
+    private static WorkflowEventHandle RoutePointer(
+        SurfaceState state, ITreeComponent tree, PointerRoutedEventArgs e, UserControl host,
+        DependencyObject? hit, Anchor? anchor,
+        Func<Anchor, IWorkflowComponent?, WorkflowEventHandle, Wf.PointerEventArgs> args)
     {
-        var anchor = ToCanvasLocalAnchor(state, e, tree.Layout);
+        anchor ??= ToCanvasLocalAnchor(state, e, tree.Layout);
         var input = WorkflowInput.For(tree);
         var target = ResolveTarget(hit, tree, anchor.Horizontal, anchor.Vertical, input.HitRadius);
 
@@ -1426,16 +1516,41 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         var host = EnumerateVisualAncestors(viewer).OfType<UserControl>().FirstOrDefault(GetIsEnabled);
-        if (host is not null)
+        if (host is null)
         {
-            // 滚动落地后才清目标；Refresh 里的 ApplyLayout 于是回到 ActualOffset，与已落地的滚动对齐。
-            if (host.GetValue(StateProperty) is SurfaceState state)
+            return;
+        }
+
+        // 滚动落地后才清目标；Refresh 里的 ApplyLayout 于是回到 ActualOffset，与已落地的滚动对齐。
+        if (host.GetValue(StateProperty) is SurfaceState state)
+        {
+            TryClearPendingScroll(state);
+        }
+
+        if (e.IsIntermediate)
+        {
+            // 中间帧只更新滚动反馈：名称域、菜单资源、视口恢复都不会在滚动途中变化，全量 Refresh 放到落地那一帧。
+            if (host.GetValue(StateProperty) is SurfaceState scrollState)
             {
-                TryClearPendingScroll(state);
+                RefreshScrollFeedback(host, scrollState);
             }
 
-            Refresh(host);
+            return;
         }
+
+        RefreshCore(host, resolveParts: false);
+    }
+
+    // 滚动中间帧的轻量路径：翻译与可见区跟着滚，但不重解析部件、不接线、不排恢复。
+    private static void RefreshScrollFeedback(UserControl host, SurfaceState state)
+    {
+        if (host.DataContext is not ITreeComponent)
+        {
+            return;
+        }
+
+        ApplyLayout(host, state, pushParts: false);
+        UpdateVisibleRegion(host, state);
     }
 
     private static void OnCanvasPanMoved(UserControl host, SurfaceState state, PointerRoutedEventArgs e)
@@ -1570,7 +1685,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             var timer = viewer.DispatcherQueue.CreateTimer();
             timer.Interval = TimeSpan.FromMilliseconds(150);
             timer.IsRepeating = false;
-            timer.Tick += (_, _) =>
+            state.PendingScrollTick ??= (_, _) =>
             {
                 if (state.Host is not { } host
                     || (double.IsNaN(state.PendingScrollX) && double.IsNaN(state.PendingScrollY)))
@@ -1582,6 +1697,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
                 state.PendingScrollY = double.NaN;
                 Refresh(host);
             };
+            timer.Tick += state.PendingScrollTick;
             state.PendingScrollTimer = timer;
         }
 
@@ -1608,7 +1724,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         ArmPendingScrollTimer(state);
     }
 
-    private static void ApplyLayout(UserControl host, SurfaceState state)
+    private static void ApplyLayout(UserControl host, SurfaceState state, bool pushParts = true)
     {
         if (host.DataContext is not ITreeComponent viewModel || state.Canvas is null)
         {
@@ -1632,19 +1748,30 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             }
         }
 
-        var transform = new TranslateTransform
+        // 翻译没变时跳过三处写入（复用变换、DP 写入会传播到所有绑定视图）：纯滚动不改变 ActualOffset。
+        if (!state.HasTranslation || translateX != state.LastTranslateX || translateY != state.LastTranslateY)
         {
-            X = translateX,
-            Y = translateY
-        };
+            var transform = state.CanvasTransform ??= new TranslateTransform();
+            transform.X = translateX;
+            transform.Y = translateY;
 
-        // WinUI 子元素（不同于 WPF）不把 RenderTransform 绑到 CanvasTransformBehavior.Transform；直接经合成变换把偏移应用到画布（布局感知的做法）。
-        state.Canvas.Translation = new System.Numerics.Vector3(
-            (float)translateX,
-            (float)translateY,
-            0f);
+            // WinUI 子元素（不同于 WPF）不把 RenderTransform 绑到 CanvasTransformBehavior.Transform；直接经合成变换把偏移应用到画布（布局感知的做法）。
+            state.Canvas.Translation = new System.Numerics.Vector3(
+                (float)translateX,
+                (float)translateY,
+                0f);
 
-        WorkflowCanvasTransformBehavior.Apply(host, transform);
+            WorkflowCanvasTransformBehavior.Apply(host, transform);
+
+            state.LastTranslateX = translateX;
+            state.LastTranslateY = translateY;
+            state.HasTranslation = true;
+        }
+
+        if (!pushParts)
+        {
+            return;
+        }
 
         UpdateGridDecorator(viewModel, state);
         UpdateMinimapOverlay(viewModel, state);
