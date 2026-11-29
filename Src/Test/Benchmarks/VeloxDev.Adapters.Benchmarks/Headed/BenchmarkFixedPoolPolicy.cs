@@ -17,4 +17,6 @@ internal sealed class BenchmarkFixedPoolPolicy : IViewPoolPolicy
     public double FrameBudgetMilliseconds { get; }
 
     public int MaxRecycledViewsPerType => 0;
+
+    public int MaxActiveViews => 0;
 }

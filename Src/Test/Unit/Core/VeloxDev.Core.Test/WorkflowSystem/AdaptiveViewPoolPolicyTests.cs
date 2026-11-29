@@ -16,6 +16,8 @@ public sealed class AdaptiveViewPoolPolicyTests
         Assert.AreEqual(8d, policy.FrameBudgetMilliseconds, 0.0001d);
         // 上一轮把默认回收上限从 0（不限）改成 256/类型；这条断言当时没跟着改，一直是红的。
         Assert.AreEqual(256, policy.MaxRecycledViewsPerType);
+        // 活动视图上限默认关闭：不改变现有“可见即物化”的语义。
+        Assert.AreEqual(0, policy.MaxActiveViews);
     }
 
     [TestMethod]

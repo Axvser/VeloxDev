@@ -16,4 +16,6 @@ internal sealed class FixedViewPoolPolicy : IViewPoolPolicy
     public double FrameBudgetMilliseconds { get; }
 
     public int MaxRecycledViewsPerType => 0;
+
+    public int MaxActiveViews => 0;
 }

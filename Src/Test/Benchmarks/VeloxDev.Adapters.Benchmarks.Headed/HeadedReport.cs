@@ -69,6 +69,7 @@ public static class HeadedReport
         builder.AppendLine($"| Node size | {Number(options.NodeWidth)} × {Number(options.NodeHeight)} |");
         builder.AppendLine($"| Spatial cell | {Number(options.CellSize)} |");
         builder.AppendLine($"| Policy | {options.Policy} |");
+        builder.AppendLine($"| Max active views | {(options.MaxActiveViews > 0 ? options.MaxActiveViews.ToString(CultureInfo.InvariantCulture) : "unlimited")} |");
         builder.AppendLine($"| Initial batch size / time budget | {options.BatchSize} / {Number(options.FrameBudgetMilliseconds)} ms |");
         builder.AppendLine($"| Scroll steps | {options.ScrollSteps} |");
         builder.AppendLine($"| Warmup / measured iterations | {options.WarmupIterations} / {options.Iterations} |");
@@ -134,6 +135,7 @@ public static class HeadedReport
                 options.NodeHeight,
                 options.CellSize,
                 options.Policy,
+                options.MaxActiveViews,
                 options.BatchSize,
                 options.FrameBudgetMilliseconds,
                 options.ScrollSteps,
