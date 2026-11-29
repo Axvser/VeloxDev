@@ -412,7 +412,7 @@ function New-ProbeProject($config, [string] $probeDir) {
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <NoWarn>CA1416</NoWarn>
-    <MauiVersion>10.0.20</MauiVersion>
+    <MauiVersion>10.0.110</MauiVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.Controls" Version="`$(MauiVersion)" />
