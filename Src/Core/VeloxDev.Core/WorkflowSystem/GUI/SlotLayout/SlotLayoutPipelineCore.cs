@@ -31,6 +31,14 @@ public sealed class SlotLayoutPipelineCore
     private readonly Action _work;
     private readonly Func<bool> _measureExpected;
     private int _expectedPartCount = int.MaxValue;
+    // 控制身份是 O(槽位) 的控件遍历。廉价元组（平台子元素代次 + 模型槽位签名）不变时可以直接复用上一次的
+    // 结果；只有上一趟认证成功才允许复用，否则容器未实例化的重试会被旧指纹挡掉。
+    private bool _hasCachedIdentity;
+    private bool _lastPassComplete;
+    private int _cachedGeneration;
+    private int _cachedSlotSignature;
+    private int _cachedControlIdentity;
+    private int _cachedExpected;
     private WorkflowLayoutBatch? _batch;
     private object? _batchOwner;
     private bool _active = true;
@@ -100,19 +108,39 @@ public sealed class SlotLayoutPipelineCore
         if (trigger == SlotLayoutTrigger.Layout)
         {
             var (width, height) = _host.ReadNodeSize();
+            var modelSlotSignature = ComputeSlotSignature();
             int expected;
             var controlIdentity = 0;
-            if (_locator is ISlotPartIdentityLocator identityLocator)
+
+            // 廉价元组：平台子元素代次 + 模型槽位签名。两者都没变时，已实现控件的身份必然不变，
+            // 不必再遍历一遍控件。几何变化不影响控制身份，所以不放进元组 —— 它由指纹负责。
+            var hasGeneration = _locator is ISlotPartGenerationLocator;
+            var generation = hasGeneration
+                ? ((ISlotPartGenerationLocator)_locator).GetChildrenGeneration()
+                : 0;
+            if (hasGeneration
+                && _hasCachedIdentity
+                && _lastPassComplete
+                && _cachedGeneration == generation
+                && _cachedSlotSignature == modelSlotSignature)
+            {
+                controlIdentity = _cachedControlIdentity;
+                expected = _cachedExpected;
+            }
+            else if (_locator is ISlotPartIdentityLocator identityLocator)
             {
                 controlIdentity = identityLocator.ComputeSlotIdentity(
                     Configuration.SlotNames, Configuration.EnumeratorNames, out expected);
+                CacheIdentity(hasGeneration, generation, modelSlotSignature, controlIdentity, expected);
             }
             else
             {
                 expected = _locator.CountSlots(Configuration.SlotNames, Configuration.EnumeratorNames);
+                // 只数数量看不到「数量相同、容器重建」，不能再拿它给控制身份做缓存。
+                _hasCachedIdentity = false;
             }
 
-            var slotSignature = unchecked(ComputeSlotSignature() * 397 ^ controlIdentity);
+            var slotSignature = unchecked(modelSlotSignature * 397 ^ controlIdentity);
             var stamp = WorkflowLayoutStamp.Capture(Node, width, height, expected, slotSignature);
 
             // expected 用字段传给缓存的委托：每个节点每趟布局都新建一个闭包是这条路径上唯一的托管分配。
@@ -299,7 +327,22 @@ public sealed class SlotLayoutPipelineCore
         }
     }
 
-    private bool MeasureExpected() => MeasureParts(_expectedPartCount);
+    private bool MeasureExpected()
+    {
+        var complete = MeasureParts(_expectedPartCount);
+        // 只有看全了的这一趟才能作为「控制身份没变」的证据；否则下一次布局必须重新遍历。
+        _lastPassComplete = complete;
+        return complete;
+    }
+
+    private void CacheIdentity(bool hasGeneration, int generation, int slotSignature, int controlIdentity, int expected)
+    {
+        _hasCachedIdentity = true;
+        _cachedGeneration = hasGeneration ? generation : 0;
+        _cachedSlotSignature = slotSignature;
+        _cachedControlIdentity = controlIdentity;
+        _cachedExpected = expected;
+    }
 
     // 槽位实例集的指纹：选择器切换会换一套槽位，数量可能不变；只看数量会让新槽位停在 NaN，
     // 连线被隐藏到下一次几何变化（拖动）为止。按引用身份哈希，无分配。平台容器身份由
