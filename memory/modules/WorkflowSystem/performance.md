@@ -43,7 +43,7 @@
 - WinForms：`WorkflowSlotLayoutBehavior` 的 `LayoutUpdated` 订阅必须随视图 dispose（`IVisualHostBehavior`）；相机复用 `Matrix`，world bounds 缓存后按 `Anchor`/`Size` O(1) 扩展；hover 用 realized-link registry + 编译属性访问；BrushSampler 用两只 owned brush 交替；`WorkflowEvents` 只挂有 sink 的视图且随 dispose 释放；HUD 用六条固定缓冲，只重写输入变化的行。
 - MAUI：连线 overlay 按 link 端点缓存 `LinkCurve`；`ViewLinkLayer` 实现 `IViewLinkLayerRenderMode`；`UIThreadInspector` 的 `IsAlive` memo 哨兵必须是 `-AliveCacheMilliseconds`（`long.MinValue` 会让首读溢出并永远返回 false，静默丢弃所有过渡帧）；Win2D 侧缓存 `PathF`/`CanvasGeometry` 并把 `StrokeLineCap`/dash 提出 per-link 循环。
 - Razor：`WorkflowSurfaceBehavior.ShouldRender` 只在结构变化时渲染；节点 `Anchor` 由 JS 处理；`Size` 走 `setNodeSize`，不请求 surface 渲染；`NodeZoomGeometry` 用可见节点并发投影，投影为空才回退全树；minimap 节点层由 `MinimapNodeLayer` 一次渲染、JS 更新位置。
-- Jalium：link view 复用 `Point[]`/`PathGeometry`/brush/pen；`ContextMenu.Closed` 每个菜单只订一次；`s_owners` 在 detach 时移除；pointer 路由复用 handle/anchor 并使用池化 args；`Modifiers()` 用按位测试；zoom 的 `SyncNow` 对跟踪 `Node.Size` 的模板走 stamp 检查。
+- Jalium：link view 复用 `Point[]`/`PathGeometry`/brush/pen；`ContextMenu.Closed` 每个菜单只订一次；`s_owners` 在 detach 时移除；pointer 路由复用 handle/anchor 并使用池化 args；`Modifiers()` 用按位测试；zoom 的 `SyncNow` 对跟踪 `Node.Size` 的模板走 stamp 检查。池化回收的 `ItemsSource` 释放与批次宿主的弱引用见 `adapters/jalium.md` 坑 5。
 - WPF：渐变 brush 的 `RenderTargetBitmap`/`ImageBrush` 按 sampler 复用；minimap 节点层用几何指纹而不是 `MappedNodes` 引用。
 - Avalonia：`BoxShadowsSampler` 按属性复用 List；祖先遍历用 `GetVisualParent()` 循环；指针路由用池化 args；`Modifiers()` 用按位测试而不是 `Enum.HasFlag`。
 - WinUI：`ViewChanged` 中间 tick 走轻路径；`ViewLayoutTracker` 复用 `DispatcherQueueHandler`；`WorkflowSlotLayoutBehavior` 的 `LayoutUpdated` 用 `ActualWidth/Height + Canvas.Left/Top` 廉价键门控；minimap 节点层用几何指纹。
@@ -58,5 +58,5 @@
 
 - `Anchor`/`Offset` 仍是类；`Offset` 不池化。
 - `StructAssembler` 只对全 double 结构走 `IDoubleSampleable` typed lane；其它结构仍按 `object?[]` 装箱。
-- Jalium 的枚举 OutputSlots：`WorkflowSlotLayoutBehavior` 先 `ContainerFromIndex`，null 时回退 items-host 视觉子元素；模板 `PART_OutputSlots` 用 `VirtualizingStackPanel`，SlotView 由 `ContentControl Content="{Binding Slot}"` 传入（该 Jalium 版本不解析 item template 内的 `DataContext` 绑定）。裸 `ItemsControl` 与虚拟化模板都在 headless 19/19 下测到非 NaN 锚点。Jalium 的 templated views 在模型存活时由 binding engine 持有，headless leakgate 0/20 是平台行为，不是 slot-layout 泄漏。
+- Jalium 的枚举 OutputSlots：`WorkflowSlotLayoutBehavior` 先 `ContainerFromIndex`，null 时回退 items-host 视觉子元素；模板 `PART_OutputSlots` 用 `VirtualizingStackPanel`，SlotView 由 `ContentControl Content="{Binding Slot}"` 传入（该 Jalium 版本不解析 item template 内的 `DataContext` 绑定）。裸 `ItemsControl` 与虚拟化模板都在 headless 19/19 下测到非 NaN 锚点。
 - `dotnet test` 的 vstest testhost 在本机因父进程句柄 `Win32Exception (5)` 中止；用直接/STA runner。

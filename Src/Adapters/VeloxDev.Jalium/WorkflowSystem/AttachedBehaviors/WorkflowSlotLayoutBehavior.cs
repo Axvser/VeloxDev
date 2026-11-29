@@ -621,19 +621,33 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
         }
     }
 
-    private sealed class JaliumSlotMeasurementHost(FrameworkElement owner) : ISlotMeasurementHost
+    private sealed class JaliumSlotMeasurementHost : ISlotMeasurementHost
     {
-        public (double Width, double Height) ReadNodeSize() => (owner.ActualWidth, owner.ActualHeight);
+        // 批次（键是树）长期保存第一个视图送进来的 Post 委托。宿主若强引用视图，树活着视图就回收不了；
+        // 这里只留弱引用和 UI 线程的 Dispatcher，视图销毁后 Post 仍能把批次送进队列。
+        private readonly WeakReference<FrameworkElement> owner;
+        private readonly Dispatcher dispatcher;
+
+        public JaliumSlotMeasurementHost(FrameworkElement owner)
+        {
+            this.owner = new WeakReference<FrameworkElement>(owner);
+            dispatcher = owner.Dispatcher;
+        }
+
+        private FrameworkElement? Owner => owner.TryGetTarget(out var target) ? target : null;
+
+        public (double Width, double Height) ReadNodeSize()
+            => Owner is { } element ? (element.ActualWidth, element.ActualHeight) : (0d, 0d);
 
         public Anchor ReadAnchor(ISlotComponent slot) => slot.Anchor;
 
         public void WriteAnchor(ISlotComponent slot, Anchor anchor) => slot.Anchor = anchor;
 
-        public void InvalidateMeasure() => owner.InvalidateMeasure();
+        public void InvalidateMeasure() => Owner?.InvalidateMeasure();
 
         public bool Post(Action flush)
         {
-            owner.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(flush));
+            dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(flush));
             return true;
         }
     }
