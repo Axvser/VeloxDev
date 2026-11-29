@@ -54,12 +54,8 @@ namespace VeloxDev.Adapters.NativeSamplers
                 working = scratch;
             }
 
-            // 每帧新出的只有这层壳：位图与 DrawingVisual 都在便签里复用，而把画刷也复用会改掉失效语义。
-            property.SetValue(target, new ImageBrush(scratch.Redraw(startBr, endBr, t))
-            {
-                Stretch = Stretch.Fill,
-                TileMode = TileMode.None,
-            });
+            // 位图、DrawingVisual 与 ImageBrush 全部复用：每帧只重画位图，把同一枚画刷交回去。
+            property.SetValue(target, scratch.Redraw(startBr, endBr, t));
         }
 
         private static Color InterpolateColor(Color c1, Color c2, double t)
@@ -87,9 +83,12 @@ namespace VeloxDev.Adapters.NativeSamplers
 
         /// <summary>The two endpoints' cross-fade, drawn again into a bitmap that outlives the frame.</summary>
         /// <remarks>
-        /// The bitmap and its <see cref="DrawingVisual"/> are the expensive part — 100×100 Pbgra32 is 40 KB of managed
-        /// bytes over a native surface of the same size, and this used to run once per frame per animated property.
-        /// <c>Render</c> accumulates rather than replaces, so every frame clears first.
+        /// The bitmap, its <see cref="DrawingVisual"/> and the <see cref="ImageBrush"/> are all cached per animated
+        /// property: 100×100 Pbgra32 is 40 KB of managed bytes over a native surface of the same size, and this used to
+        /// run once per frame per animated property. <c>Render</c> accumulates rather than replaces, so every frame
+        /// clears first. The bitmap is mutated in place; after re-rendering, the brush is pointed at it again (via a
+        /// null hop, because assigning the same reference is a no-op) so the visual re-reads the new pixels without
+        /// allocating a fresh brush each frame.
         /// </remarks>
         private sealed class BlendScratch
         {
@@ -98,7 +97,18 @@ namespace VeloxDev.Adapters.NativeSamplers
 
             private readonly DrawingVisual _visual = new();
 
-            public RenderTargetBitmap Redraw(Brush start, Brush end, double t)
+            private readonly ImageBrush _brush;
+
+            public BlendScratch()
+            {
+                _brush = new ImageBrush(_target)
+                {
+                    Stretch = Stretch.Fill,
+                    TileMode = TileMode.None,
+                };
+            }
+
+            public ImageBrush Redraw(Brush start, Brush end, double t)
             {
                 // 淡出系数是比例，表达不了越界：它在两端饱和，而不是接收 [0,1] 之外的值 —— 缓动时间现在可以越界。
                 var blend = t <= 0d ? 0d : (t >= 1d ? 1d : t);
@@ -116,7 +126,12 @@ namespace VeloxDev.Adapters.NativeSamplers
 
                 _target.Clear();
                 _target.Render(_visual);
-                return _target;
+
+                // 同引用赋回 ImageSource 是 DP 空操作；先置空再指回去，逼画刷重读就地更新的位图。
+                // 视觉结果与「每帧 new 一枚 ImageBrush」相同，但不再分配。
+                _brush.ImageSource = null;
+                _brush.ImageSource = _target;
+                return _brush;
             }
         }
     }
