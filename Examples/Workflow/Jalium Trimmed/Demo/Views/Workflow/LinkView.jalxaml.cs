@@ -53,10 +53,37 @@ public partial class LinkView : UserControl
     private PropertyChangedEventHandler? _modelChanged;
     private readonly List<INotifyPropertyChanged> _watchedModels = [];
     private bool _refreshPending;
-    private readonly List<Point> _curve = [];
+
+    // Reused across geometry changes so a repaint never allocates: the four control points and the
+    // drawing objects are cached, and the pen only follows a colour / thickness / dash change.
+    private readonly Point[] _points = new Point[4];
+    private int _pointCount;
     private double _originX;
     private double _originY;
     private bool _hasBounds;
+
+    private PathGeometry? _geometry;
+    private PathFigure? _figure;
+    private BezierSegment? _segment;
+
+    private SolidColorBrush? _strokeBrush;
+    private Pen? _strokePen;
+    private DashStyle? _dashStyle;
+    private Color _penColor;
+    private double _penThickness;
+    private bool _penDashed;
+    private bool _penBuilt;
+
+    private SolidColorBrush? _glowBrush;
+    private Pen? _glowPen;
+    private double _glowPenThickness;
+
+    // Geometry-change cache: a repaint that asks for the same four endpoints reuses the built geometry.
+    private ILinkComponent? _geometryLink;
+    private double _geometryStartLeft;
+    private double _geometryStartTop;
+    private double _geometryEndLeft;
+    private double _geometryEndTop;
 
     public LinkView()
     {
@@ -303,17 +330,23 @@ public partial class LinkView : UserControl
     /// <summary>Re-reads the geometry and moves the layout box onto it; never runs while drawing.</summary>
     private void Refresh()
     {
-        _curve.Clear();
-        _hasBounds = false;
-
-        if (!CanRender || _link is not { } link || !link.IsVisible || !link.IsRenderReady())
+        var link = _link;
+        if (!CanRender || link is null || !link.IsVisible || !link.IsRenderReady()
+            || double.IsNaN(StartLeft) || double.IsNaN(StartTop) || double.IsNaN(EndLeft) || double.IsNaN(EndTop))
         {
+            _pointCount = 0;
+            _hasBounds = false;
+            _geometryLink = null;
             InvalidateVisual();
             return;
         }
 
-        // 绑定送来的可能是 NaN（占位槽的默认锚点就是 NaN），NaN 进盒子会让渲染器抛「宽高为负」。
-        if (double.IsNaN(StartLeft) || double.IsNaN(StartTop) || double.IsNaN(EndLeft) || double.IsNaN(EndTop))
+        // 同一条线、同样四个端点：几何不必重算。滚动 / 悬停 / 换色引起的重画直接复用缓存，
+        // 线宽与颜色在 OnRender 里按需更新画笔。
+        if (_geometryLink is not null
+            && ReferenceEquals(link, _geometryLink)
+            && StartLeft == _geometryStartLeft && StartTop == _geometryStartTop
+            && EndLeft == _geometryEndLeft && EndTop == _geometryEndTop)
         {
             InvalidateVisual();
             return;
@@ -322,17 +355,39 @@ public partial class LinkView : UserControl
         var points = LinkCurve.LinkCurvePoints(link, StartLeft, StartTop, EndLeft, EndTop, MinimumPull);
         if (points.Length < 4)
         {
+            _pointCount = 0;
+            _hasBounds = false;
+            _geometryLink = null;
             InvalidateVisual();
             return;
         }
 
         // 四个控制点一起进盒子 —— 曲线的凸包由它们界定；只按两端点算盒子，会把鼓出端点矩形的那一段切掉。
-        foreach (var (x, y) in points)
+        for (var i = 0; i < 4; i++)
         {
-            _curve.Add(new Point(x, y));
+            _points[i] = new Point(points[i].X, points[i].Y);
+        }
+        _pointCount = 4;
+
+        _hasBounds = WorkflowLinkBounds.Apply(this, _points, out _originX, out _originY);
+        if (!_hasBounds)
+        {
+            _pointCount = 0;
+            _geometryLink = null;
+            InvalidateVisual();
+            return;
         }
 
-        _hasBounds = WorkflowLinkBounds.Apply(this, _curve, out _originX, out _originY);
+        UpdateGeometry();
+
+        // 命中判定用的曲线在几何变化时发布，不再每次重画都新建一条 LinkCurve。
+        PublishCurve(link, LinkCurve.BuildLinkCubic(link, StartLeft, StartTop, EndLeft, EndTop, MinimumPull));
+
+        _geometryLink = link;
+        _geometryStartLeft = StartLeft;
+        _geometryStartTop = StartTop;
+        _geometryEndLeft = EndLeft;
+        _geometryEndTop = EndTop;
         InvalidateVisual();
     }
 
@@ -346,32 +401,19 @@ public partial class LinkView : UserControl
         base.OnRender(ctx);
 
         // 模型没让画、或者几何还没量过（盒子也还没摆）—— 一笔都不画。
-        // 这一步挡掉的正是「刚建好那一瞬从原点画一条」：那时模型还没说这条线可见。
-        if (!_hasBounds || _link is not { } link || _curve.Count < 4)
+        if (!_hasBounds || _geometry is null || _pointCount < 4)
         {
             return;
         }
 
-        // Publish the curve the surface hit-tests against — the same control points as the drawing below, in
-        // canvas-local space. Replace this together with BuildCurve if you change the shape.
-        PublishCurve(link, LinkCurve.BuildLinkCubic(link, StartLeft, StartTop, EndLeft, EndTop, MinimumPull));
-
-        var thickness = LineThickness;
-        var geometry = BuildCurve();
-
+        // 曲线在 Refresh（几何变化）时已发布；这里只画缓存的几何与画笔，不再每帧重建。
         // VeloxDev customization: the hover glow. Delete this block to ship without it.
         if (_lit)
         {
-            var halo = Color.FromArgb(0x40, GlowColor.R, GlowColor.G, GlowColor.B);
-            ctx.DrawGeometry(null, new Pen(new SolidColorBrush(halo), thickness + GlowSpread), geometry);
+            ctx.DrawGeometry(null, EnsureGlowPen(), _geometry);
         }
 
-        var brush = new SolidColorBrush(LineColor);
-        var pen = IsVirtual || IsVirtualLink(link)
-            ? new Pen(brush, thickness) { DashStyle = new DashStyle([4d, 2d], 0d) }
-            : new Pen(brush, thickness);
-
-        ctx.DrawGeometry(null, pen, geometry);
+        ctx.DrawGeometry(null, EnsurePen(), _geometry);
     }
 
     // 拖拽预览：两端都是占位槽（没有父节点），也就是一条还没落到任何卡片上的线。
@@ -380,23 +422,88 @@ public partial class LinkView : UserControl
 
     // Extension point: the control points set the curve's shape. Core derives them from each port's own edge
     // (LinkCurve.LinkCurvePoints) — keep that source if you replace the drawing.
-    private Geometry BuildCurve()
+    private void UpdateGeometry()
     {
-        var figure = new PathFigure
-        {
-            StartPoint = new Point(_curve[0].X - _originX, _curve[0].Y - _originY),
-            IsClosed = false,
-            IsFilled = false,
-        };
-        figure.Segments.Add(new BezierSegment(
-            new Point(_curve[1].X - _originX, _curve[1].Y - _originY),
-            new Point(_curve[2].X - _originX, _curve[2].Y - _originY),
-            new Point(_curve[3].X - _originX, _curve[3].Y - _originY),
-            true));
+        var p0 = new Point(_points[0].X - _originX, _points[0].Y - _originY);
+        var p1 = new Point(_points[1].X - _originX, _points[1].Y - _originY);
+        var p2 = new Point(_points[2].X - _originX, _points[2].Y - _originY);
+        var p3 = new Point(_points[3].X - _originX, _points[3].Y - _originY);
 
-        var geometry = new PathGeometry();
-        geometry.Figures.Add(figure);
-        return geometry;
+        if (_geometry is null)
+        {
+            _figure = new PathFigure { StartPoint = p0, IsClosed = false, IsFilled = false };
+            _segment = new BezierSegment(p1, p2, p3, true);
+            _figure.Segments.Add(_segment);
+            _geometry = new PathGeometry();
+            _geometry.Figures.Add(_figure);
+            return;
+        }
+
+        _figure!.StartPoint = p0;
+        _segment!.Point1 = p1;
+        _segment.Point2 = p2;
+        _segment.Point3 = p3;
+    }
+
+    // 画笔按颜色 / 线宽 / 虚线状态就地更新，不每次重画都新建 Pen 与 Brush。
+    private Pen EnsurePen()
+    {
+        var color = LineColor;
+        var thickness = LineThickness;
+        var dashed = IsVirtual || (_link is { } link && IsVirtualLink(link));
+
+        if (_strokePen is null)
+        {
+            _strokeBrush = new SolidColorBrush(color);
+            _strokePen = new Pen(_strokeBrush, thickness);
+            _penColor = color;
+            _penThickness = thickness;
+            _penBuilt = true;
+        }
+        else
+        {
+            if (_penColor != color)
+            {
+                _strokeBrush!.Color = color;
+                _penColor = color;
+            }
+
+            if (_penThickness != thickness)
+            {
+                _strokePen.Thickness = thickness;
+                _penThickness = thickness;
+            }
+        }
+
+        if (!_penBuilt || _penDashed != dashed)
+        {
+            _dashStyle ??= new DashStyle([4d, 2d], 0d);
+            _strokePen!.DashStyle = dashed ? _dashStyle : DashStyles.Solid;
+            _penDashed = dashed;
+            _penBuilt = false;
+        }
+
+        return _strokePen!;
+    }
+
+    // 悬停光晕（本 demo 专属）：颜色恒定，只有线宽会随属性变化。
+    private Pen EnsureGlowPen()
+    {
+        var thickness = LineThickness + GlowSpread;
+        if (_glowPen is null)
+        {
+            var halo = Color.FromArgb(0x40, GlowColor.R, GlowColor.G, GlowColor.B);
+            _glowBrush = new SolidColorBrush(halo);
+            _glowPen = new Pen(_glowBrush, thickness);
+            _glowPenThickness = thickness;
+        }
+        else if (_glowPenThickness != thickness)
+        {
+            _glowPen.Thickness = thickness;
+            _glowPenThickness = thickness;
+        }
+
+        return _glowPen;
     }
 
     // Extension point: change the second argument if one view no longer draws exactly one link.

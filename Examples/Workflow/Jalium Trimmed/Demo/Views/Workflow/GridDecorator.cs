@@ -1,6 +1,7 @@
 ﻿// VeloxDev customization: The workflow grid. The whole grid lives here — the world-coordinate maths,
 // the tick layout and the label formatting — so this file is where its look and its spacing are decided.
 using System;
+using System.Collections.Generic;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Interop;
@@ -298,7 +299,9 @@ public sealed class GridDecorator : Grid, IWorkflowGridDecorator
     {
         _minorPen = _majorPen = _axisPen = _tickPen = _dividerPen = null;
         _rulerLabelBrush = null;
+        _rulerBandBrush = null;
         _surfaceBrush = null;
+        _labels.Clear();
     }
 
     private void EnsureResources()
@@ -311,12 +314,37 @@ public sealed class GridDecorator : Grid, IWorkflowGridDecorator
         _tickPen = new Pen(new SolidColorBrush(RulerTickColor), 1);
         _dividerPen = new Pen(new SolidColorBrush(RulerDividerColor), 1);
         _rulerLabelBrush = new SolidColorBrush(RulerLabelColor);
+        _rulerBandBrush = new SolidColorBrush(RulerBackground);
         _surfaceBrush = new SolidColorBrush(SurfaceBackground);
     }
 
     private Pen? _minorPen, _majorPen, _axisPen, _tickPen, _dividerPen;
     private SolidColorBrush? _rulerLabelBrush;
+    private SolidColorBrush? _rulerBandBrush;
     private SolidColorBrush? _surfaceBrush;
+
+    // 标尺标签会随视口滚过同一批主刻度反复出现：按取整后的刻度值缓存原生文本对象，并设上限。
+    private const int MaxCachedLabels = 512;
+    private readonly Dictionary<double, FormattedText> _labels = [];
+
+    private FormattedText GetLabel(double value)
+    {
+        var key = Math.Round(value);
+        if (_labels.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        if (_labels.Count >= MaxCachedLabels)
+        {
+            _labels.Clear();
+        }
+
+        var label = new FormattedText(Format(value), "Segoe UI", 13) { Foreground = _rulerLabelBrush! };
+        TextMeasurement.MeasureText(label);
+        _labels[key] = label;
+        return label;
+    }
 
     // 底层第一笔：整块表面填充，网格画在它上面。
     private void DrawSurface(DrawingContext dc, double width, double height)
@@ -366,7 +394,7 @@ public sealed class GridDecorator : Grid, IWorkflowGridDecorator
         double step = Math.Max(1, GridSpacing);
         double majorStep = step * Math.Max(1, MajorLineEvery);
 
-        var bg = new SolidColorBrush(RulerBackground);
+        var bg = _rulerBandBrush!;
         dc.DrawRectangle(bg, null, new Rect(scrollX, scrollY, viewportWidth, ruler));
         dc.DrawRectangle(bg, null, new Rect(scrollX, scrollY, ruler, viewportHeight));
         dc.DrawLine(_dividerPen!, new Point(scrollX + ruler, scrollY), new Point(scrollX + ruler, scrollY + viewportHeight));
@@ -384,9 +412,7 @@ public sealed class GridDecorator : Grid, IWorkflowGridDecorator
             dc.DrawLine(pen, new Point(x, scrollY + ruler), new Point(x, scrollY + ruler - tick));
             if (major)
             {
-                var label = new FormattedText(Format(g), "Segoe UI", 13) { Foreground = _rulerLabelBrush! };
-                TextMeasurement.MeasureText(label);
-                dc.DrawText(label, new Point(x + 3, scrollY + 2));
+                dc.DrawText(GetLabel(g), new Point(x + 3, scrollY + 2));
             }
         }
 
@@ -402,9 +428,7 @@ public sealed class GridDecorator : Grid, IWorkflowGridDecorator
             dc.DrawLine(pen, new Point(scrollX + ruler, y), new Point(scrollX + ruler - tick, y));
             if (major)
             {
-                var label = new FormattedText(Format(g), "Segoe UI", 13) { Foreground = _rulerLabelBrush! };
-                TextMeasurement.MeasureText(label);
-                dc.DrawText(label, new Point(scrollX + 3, y + 2));
+                dc.DrawText(GetLabel(g), new Point(scrollX + 3, y + 2));
             }
         }
     }

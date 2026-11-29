@@ -92,6 +92,15 @@ public static class WorkflowSurfaceBehavior
 
         public ILinkComponent? MenuLink;
 
+        // 菜单处理器按菜单实例只挂一次：资源里的 ContextMenu 是复用的，每次右键都 += 会越积越多，
+        // 且每个闭包都把当次点中的连线留住。换菜单先退旧的，Detach 时一并退掉。
+        public ContextMenu? MenuHandlerMenu;
+
+        public RoutedEventHandler? MenuClosedHandler;
+
+        // 复用的画布位移：模板把 RenderTransform 绑到它上面，就地改 X/Y 不再每次滚动新建一个。
+        public TranslateTransform? CanvasTransform;
+
         public bool IsPanning;
 
         public Point PanStart;
@@ -814,6 +823,12 @@ public static class WorkflowSurfaceBehavior
     {
         DetachInteraction(state);
 
+        // 换树 / 拆表面时把菜单处理器一起退掉，否则复用的 ContextMenu 会留住上一棵树的闭包。
+        state.LinkMenu?.Close();
+        DetachMenuHandler(state);
+        state.LinkMenu = null;
+        state.MenuLink = null;
+
         if (state.LayoutSource is not null && state.LayoutChangedHandler is not null)
         {
             state.LayoutSource.PropertyChanged -= state.LayoutChangedHandler;
@@ -853,8 +868,16 @@ public static class WorkflowSurfaceBehavior
             return;
         }
 
-        state.Canvas.Width = Math.Max(CanvasWidth, state.Tree.Layout.ActualSize.Width);
-        state.Canvas.Height = Math.Max(CanvasHeight, state.Tree.Layout.ActualSize.Height);
+        // 滚动不改变 max(2000, ActualSize)；同值再 InvalidateMeasure 会让每个滚动步都重测整块画布。
+        var width = Math.Max(CanvasWidth, state.Tree.Layout.ActualSize.Width);
+        var height = Math.Max(CanvasHeight, state.Tree.Layout.ActualSize.Height);
+        if (state.Canvas.Width == width && state.Canvas.Height == height)
+        {
+            return;
+        }
+
+        state.Canvas.Width = width;
+        state.Canvas.Height = height;
         state.Canvas.InvalidateMeasure();
     }
 
@@ -865,11 +888,26 @@ public static class WorkflowSurfaceBehavior
             return;
         }
 
-        // 世界位移**发布在宿主上**（附着属性），由节点/连线模板绑到各自的 RenderTransform —— 与 WPF 同一条路。
-        // 挂在宿主而不是画布上，是槽锚点能用其余六家那个契约的前提：位移在被测量子树之内，测量时就该减掉它。
-        SetCanvasTransform(state.Host, new TranslateTransform(
-            state.Tree.Layout.ActualOffset.Horizontal,
-            state.Tree.Layout.ActualOffset.Vertical));
+        var offset = state.Tree.Layout.ActualOffset;
+        var transform = state.CanvasTransform;
+        if (transform is null)
+        {
+            // 世界位移**发布在宿主上**（附着属性），由节点/连线模板绑到各自的 RenderTransform —— 与 WPF 同一条路。
+            // 挂在宿主而不是画布上，是槽锚点能用其余六家那个契约的前提：位移在被测量子树之内，测量时就该减掉它。
+            state.CanvasTransform = transform = new TranslateTransform(offset.Horizontal, offset.Vertical);
+            SetCanvasTransform(state.Host, transform);
+            return;
+        }
+
+        if (transform.X == offset.Horizontal && transform.Y == offset.Vertical)
+        {
+            return;
+        }
+
+        // 复用同一个 TranslateTransform：绑到它上面的每个模板都跟着变，不再每步换一个新对象。
+        transform.X = offset.Horizontal;
+        transform.Y = offset.Vertical;
+        state.Host.InvalidateVisual();
     }
 
     private static void UpdateViewport(SurfaceState state)
@@ -1717,24 +1755,14 @@ public static class WorkflowSurfaceBehavior
         // 菜单不在视觉树里，继承不到宿主的 DataContext，所以必须在这里显式给。
         menu.DataContext = link;
 
-        menu.Closed += (_, _) =>
+        // 资源里的菜单是同一个实例，处理器只挂一次：每次右键都 += 会让它按右键次数增长。
+        if (!ReferenceEquals(state.MenuHandlerMenu, menu))
         {
-            // 收起即放开挂起：宿主自己记这一笔账，输入路由只管照做。
-            if (state.Input is { } input)
-            {
-                input.IsSuspended = false;
-            }
-
-            if (ReferenceEquals(state.LinkMenu, menu))
-            {
-                state.LinkMenu = null;
-            }
-
-            if (ReferenceEquals(state.MenuLink, link))
-            {
-                state.MenuLink = null;
-            }
-        };
+            DetachMenuHandler(state);
+            state.MenuHandlerMenu = menu;
+            state.MenuClosedHandler = (_, _) => OnLinkMenuClosed(state, menu);
+            menu.Closed += state.MenuClosedHandler;
+        }
 
         // 菜单一开指针就飞到弹层上：先挂起指针跟踪，那之后的移动不会清掉这次选中的线。
         if (state.Input is { } opening)
@@ -1743,6 +1771,34 @@ public static class WorkflowSurfaceBehavior
         }
 
         menu.Open(ToMenuPosition(host, e.Position));
+    }
+
+    // 收起即放开挂起：宿主自己记这一笔账，输入路由只管照做。
+    private static void OnLinkMenuClosed(SurfaceState state, ContextMenu menu)
+    {
+        if (state.Input is { } input)
+        {
+            input.IsSuspended = false;
+        }
+
+        if (ReferenceEquals(state.LinkMenu, menu))
+        {
+            state.LinkMenu = null;
+        }
+
+        state.MenuLink = null;
+    }
+
+    // 解订菜单上的 Closed 处理器；换菜单与表面 Detach 都走这里。
+    private static void DetachMenuHandler(SurfaceState state)
+    {
+        if (state.MenuHandlerMenu is { } menu && state.MenuClosedHandler is { } handler)
+        {
+            menu.Closed -= handler;
+        }
+
+        state.MenuHandlerMenu = null;
+        state.MenuClosedHandler = null;
     }
 
     private static void OnLinkRemoved(SurfaceState state, ILinkComponent link)

@@ -194,9 +194,16 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
 
         if (control.GetValue(StateProperty) is LayoutState state)
         {
-            if (state.PropertyChangedSource is not null && state.PropertyChangedHandler is not null)
+            if (state.PropertyChangedSource is not null)
             {
-                state.PropertyChangedSource.PropertyChanged -= state.PropertyChangedHandler;
+                if (state.PropertyChangedHandler is not null)
+                {
+                    state.PropertyChangedSource.PropertyChanged -= state.PropertyChangedHandler;
+                }
+
+                RemoveOwner(state.PropertyChangedSource, control);
+                state.PropertyChangedSource = null;
+                state.PropertyChangedHandler = null;
             }
 
             state.Pipeline?.Stop();
@@ -331,9 +338,14 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
             return;
         }
 
-        if (state.PropertyChangedSource is not null && state.PropertyChangedHandler is not null)
+        if (state.PropertyChangedSource is not null)
         {
-            state.PropertyChangedSource.PropertyChanged -= state.PropertyChangedHandler;
+            if (state.PropertyChangedHandler is not null)
+            {
+                state.PropertyChangedSource.PropertyChanged -= state.PropertyChangedHandler;
+            }
+
+            RemoveOwner(state.PropertyChangedSource, control);
             state.PropertyChangedSource = null;
             state.PropertyChangedHandler = null;
         }
@@ -344,6 +356,16 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
             state.PropertyChangedSource = source;
             s_owners.AddOrUpdate(source, control);
             source.PropertyChanged += state.PropertyChangedHandler;
+        }
+    }
+
+    // 池化卡片换绑 / 摘树时把旧模型的回指删掉；否则销毁的视图被模型强引用留住。
+    // 只在表里仍指向这张卡时才删：同一模型可能已被另一张卡认领。
+    private static void RemoveOwner(INotifyPropertyChanged model, FrameworkElement control)
+    {
+        if (s_owners.TryGetValue(model, out var owner) && ReferenceEquals(owner, control))
+        {
+            s_owners.Remove(model);
         }
     }
 
