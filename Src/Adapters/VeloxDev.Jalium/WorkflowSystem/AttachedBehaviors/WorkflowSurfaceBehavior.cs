@@ -1905,11 +1905,13 @@ public static class WorkflowSurfaceBehavior
 
     private static Wf.InputModifiers Modifiers(ModifierKeys keys)
     {
+        // Bit tests, not Enum.HasFlag: HasFlag boxes both the receiver and the argument on every call, and this
+        // runs on each routed pointer move. ModifierKeys is [Flags], so the two forms are value-identical.
         var modifiers = Wf.InputModifiers.None;
-        if (keys.HasFlag(ModifierKeys.Alt)) modifiers |= Wf.InputModifiers.Alt;
-        if (keys.HasFlag(ModifierKeys.Control)) modifiers |= Wf.InputModifiers.Control;
-        if (keys.HasFlag(ModifierKeys.Shift)) modifiers |= Wf.InputModifiers.Shift;
-        if (keys.HasFlag(ModifierKeys.Windows)) modifiers |= Wf.InputModifiers.Meta;
+        if ((keys & ModifierKeys.Alt) != 0) modifiers |= Wf.InputModifiers.Alt;
+        if ((keys & ModifierKeys.Control) != 0) modifiers |= Wf.InputModifiers.Control;
+        if ((keys & ModifierKeys.Shift) != 0) modifiers |= Wf.InputModifiers.Shift;
+        if ((keys & ModifierKeys.Windows) != 0) modifiers |= Wf.InputModifiers.Meta;
         return modifiers;
     }
 
