@@ -24,7 +24,7 @@
             var size = new BoundedProgress(t, 0d, double.PositiveInfinity);
             size.Add(r1.Width, r2.Width);
             size.Add(r1.Height, r2.Height);
-            property.SetValue(target, new RectF(
+            property.WriteTyped(ref working, target, new RectF(
                 r1.X + deltaX * (float)t,
                 r1.Y + deltaY * (float)t,
                 r1.Width + deltaWidth * (float)size.Progress,

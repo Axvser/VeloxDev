@@ -130,6 +130,9 @@ public sealed class WorkflowLinkOverlay : GraphicsView
 #endif
     private Point? _lastPointer;
 
+    // 没有树可路由时返回的占位句柄：调用方可能立刻读它，但它不参与任何一次真实路由。
+    private static readonly WorkflowEventHandle NoRouteHandle = new();
+
     // 当前这条链接的几何：canvas-local 的曲线（发布给 Core 做命中）+ 把它平移到视口的那一个偏移。
     // 绘制、弧长取点、命中三边共用这一份 —— 各处自己推一遍几何，弯的地方就会互相对不上。
     private LinkCurve? _curve;
@@ -740,36 +743,49 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         // 键盘钩子要升级到窗口根，而 XamlRoot 在挂钩子那会儿还没就绪（见 AttachKeyHook 的注释）
         TryUpgradeKeyHook();
 #endif
-        RoutePointer(point, (p, t, h) => new Wf.PointerMovedEventArgs(p, WorkflowSurfaceBehavior.ModifiersNow(), this, t, h));
+        RoutePointer(point, (x, y, layer, t) =>
+            Wf.PointerEventPool.RentMoved(x, y, layer, WorkflowSurfaceBehavior.ModifiersNow(), this, t));
     }
 
     // 指针离开整块输入面：指针目标跟着走 —— 留在身后会让「现在按 Delete 删哪条」变得没有答案。
     // 菜单弹出引起的那一次离开由输入路由自己挡（它认 IsSuspended），本层不再重复拦一遍。
     private void OnHoverExited()
     {
-        _input?.Route(new Wf.PointerExitedEventArgs(new Anchor(), WorkflowSurfaceBehavior.ModifiersNow(), this, null, new WorkflowEventHandle()));
+        if (_input is null)
+        {
+            return;
+        }
+
+        _input.Route(Wf.PointerEventPool.RentExited(
+            0d, 0d, 0, WorkflowSurfaceBehavior.ModifiersNow(), this, null));
     }
 
     // 指针进入整块输入面。
     private void OnHoverEntered(Point point)
     {
-        RoutePointer(point, (p, t, h) => new Wf.PointerEnteredEventArgs(p, WorkflowSurfaceBehavior.ModifiersNow(), this, t, h));
+        RoutePointer(point, (x, y, layer, t) =>
+            Wf.PointerEventPool.RentEntered(x, y, layer, WorkflowSurfaceBehavior.ModifiersNow(), this, t));
     }
 
     // 指针进来时统一在这里翻译：被指到的线由共享的曲线命中判出来，事件交给输入路由。
     // 返回这一笔的句柄 —— 订阅者说「这一次不要框架那一手」的地方；丢掉句柄，否决就没人读。
+    // 位置直接以三个分量交给租借方法，锚点由池内就地重写，热路径不再分配 Anchor。
     private WorkflowEventHandle RoutePointer(
-        Point point, Func<Anchor, IWorkflowComponent?, WorkflowEventHandle, Wf.PointerEventArgs> args)
+        Point point, Func<double, double, int, IWorkflowComponent?, Wf.PointerEventArgs> args)
     {
-        var handle = new WorkflowEventHandle();
-        if (_input is not { } input) return handle;
+        if (_input is not { } input) return NoRouteHandle;
 
-        var anchor = ToCanvasLocal(point);
-        var target = input.Tree.HitTestVisibleLinks(anchor.Horizontal, anchor.Vertical, input.HitRadius);
+        var ruler = Math.Max(0d, RulerThickness);
+        var horizontal = point.X - ruler - ContentOffsetX + ScrollOffsetX;
+        var vertical = point.Y - ruler - ContentOffsetY + ScrollOffsetY;
+        var target = input.Tree.HitTestVisibleLinks(horizontal, vertical, input.HitRadius);
 
-        input.Route(args(anchor, target, handle));
+        var routed = args(horizontal, vertical, 0, target);
+        input.Route(routed);
         FocusHoveredLink();
-        return handle;
+        // Route 在 finally 里把租来的实例还给池；句柄的否决位要到下一次同类租借才清零，
+        // 调用方（RoutePressOnce/RouteWheelOnce）在这里立刻拷走即可。
+        return routed.Handle;
     }
 
     /// <summary>
@@ -786,8 +802,9 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         if (_input is { } input)
         {
             WorkflowSurfaceBehavior.RoutePressOnce(input.Tree, () =>
-                RoutePointer(onOverlay, (p, t, h) => new Wf.PointerPressedEventArgs(
-                    p, WorkflowSurfaceBehavior.ModifiersNow(), this, t, button, 1, h)));
+                RoutePointer(onOverlay, (x, y, layer, t) =>
+                    Wf.PointerEventPool.RentPressed(
+                        x, y, layer, WorkflowSurfaceBehavior.ModifiersNow(), this, t, button, 1)));
         }
     }
 
@@ -810,8 +827,9 @@ public sealed class WorkflowLinkOverlay : GraphicsView
     // 松手：这一笔按下的登记到此作废（组件与表面读的是同一条，见 RoutePressOnce），下一次按下重新记。
     private void OnReleased(Point onOverlay, Wf.MouseButton button)
     {
-        RoutePointer(onOverlay, (p, t, h) => new Wf.PointerReleasedEventArgs(
-            p, WorkflowSurfaceBehavior.ModifiersNow(), this, t, button, 1, h));
+        RoutePointer(onOverlay, (x, y, layer, t) =>
+            Wf.PointerEventPool.RentReleased(
+                x, y, layer, WorkflowSurfaceBehavior.ModifiersNow(), this, t, button, 1));
 
         if (WorkflowTree is { } tree)
         {
@@ -826,19 +844,9 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         if (WorkflowTree is not { }) return;
 
         WorkflowSurfaceBehavior.RouteWheelOnce(eventKey, () =>
-            RoutePointer(onOverlay, (p, t, h) => new Wf.PointerWheelEventArgs(
-                p, WorkflowSurfaceBehavior.ModifiersNow(), this, t, 0d, delta, h)));
-    }
-
-    // 视口像素 → canvas-local 锚点：ToViewport 的逆（一条纯平移，所以逐轴减回去就是）。
-    // 指针只有过了这一步才能和发布给 Core 的曲线比 —— 两边不在一个坐标系里，命中的就是另一条线。
-    private Anchor ToCanvasLocal(Point point)
-    {
-        var ruler = Math.Max(0d, RulerThickness);
-        return new Anchor(
-            point.X - ruler - ContentOffsetX + ScrollOffsetX,
-            point.Y - ruler - ContentOffsetY + ScrollOffsetY,
-            0);
+            RoutePointer(onOverlay, (x, y, layer, t) =>
+                Wf.PointerEventPool.RentWheel(
+                    x, y, layer, WorkflowSurfaceBehavior.ModifiersNow(), this, t, 0d, delta)));
     }
 
 #if !WINDOWS
@@ -900,8 +908,9 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         if (origin is { } point)
         {
             // 长按只存在于非 Windows 平台（Android/iOS/MacCatalyst），这些平台没有键态来源，修饰键保持 None。
-            RoutePointer(point, (p, t, h) => new Wf.PointerPressedEventArgs(
-                p, Wf.InputModifiers.None, this, t, Wf.MouseButton.Right, 1, h));
+            RoutePointer(point, (x, y, layer, t) =>
+                Wf.PointerEventPool.RentPressed(
+                    x, y, layer, Wf.InputModifiers.None, this, t, Wf.MouseButton.Right, 1));
         }
     }
 

@@ -18,7 +18,7 @@
             var deltaX = p2.X - p1.X;
             var deltaY = p2.Y - p1.Y;
 
-            property.SetValue(target, new PointF(
+            property.WriteTyped(ref working, target, new PointF(
                 p1.X + deltaX * (float)t,
                 p1.Y + deltaY * (float)t
             ));
