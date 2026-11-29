@@ -417,10 +417,12 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
                 return Array.Empty<ISlotPart>();
             }
 
+            Panel? itemsHost = null;
+            var hostResolved = false;
             var parts = new List<ISlotPart>(itemsControl.Items.Count);
             for (var i = 0; i < itemsControl.Items.Count; i++)
             {
-                if (itemsControl.ItemContainerGenerator?.ContainerFromIndex(i) is not DependencyObject container)
+                if (ResolveContainer(itemsControl, ref itemsHost, ref hostResolved, i) is not { } container)
                 {
                     continue;
                 }
@@ -480,9 +482,11 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
                     continue;
                 }
 
+                Panel? itemsHost = null;
+                var hostResolved = false;
                 for (var i = 0; i < items.Items.Count; i++)
                 {
-                    if (items.ItemContainerGenerator?.ContainerFromIndex(i) is not null)
+                    if (ResolveContainer(items, ref itemsHost, ref hostResolved, i) is not null)
                     {
                         count++;
                     }
@@ -518,9 +522,11 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
                     continue;
                 }
 
+                Panel? itemsHost = null;
+                var hostResolved = false;
                 for (var i = 0; i < items.Items.Count; i++)
                 {
-                    if (items.ItemContainerGenerator?.ContainerFromIndex(i) is { } container)
+                    if (ResolveContainer(items, ref itemsHost, ref hostResolved, i) is { } container)
                     {
                         count++;
                         hash = unchecked(hash * 31 + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(container));
@@ -530,6 +536,62 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
 
             slotCount = count;
             return hash;
+        }
+
+        // 已实现的容器按 item 序号取：生成器登过记的（虚拟化宿主）以它为准；未登记时退回 items host
+        // 的可视子项。退回只在宿主把每一项都实现出来（子项数与 item 数相等）时才按位取 —— 窗口化的宿主
+        // 子项数是另一套序号，错位会把锚点写到别的槽上，宁可留到下一趟。未实现的 item 得到 null，
+        // 既不计数也不量测，等它实现出来后的那一趟再补。items host 只在第一次需要退回时才找（虚拟化宿主
+        // 这一趟一条都退不到），所以常见路径不在每趟布局里分配一次可视树遍历。
+        private static DependencyObject? ResolveContainer(
+            ItemsControl itemsControl,
+            ref Panel? itemsHost,
+            ref bool hostResolved,
+            int index)
+        {
+            if (itemsControl.ItemContainerGenerator?.ContainerFromIndex(index) is { } container)
+            {
+                return container;
+            }
+
+            if (!hostResolved)
+            {
+                itemsHost = FindItemsHost(itemsControl);
+                hostResolved = true;
+            }
+
+            if (itemsHost is not null
+                && itemsHost.Children.Count == itemsControl.Items.Count
+                && index >= 0
+                && index < itemsHost.Children.Count)
+            {
+                return itemsHost.Children[index];
+            }
+
+            return null;
+        }
+
+        // items host 是 ItemsControl 可视树下第一个 Panel —— 无模板时它直接挂在控件下（非虚拟化的
+        // 回退 StackPanel 或 ItemsPanel 指定的 VirtualizingStackPanel），有模板时它挂在 ItemsPresenter 下。
+        private static Panel? FindItemsHost(ItemsControl itemsControl)
+        {
+            Panel? firstPanel = null;
+            foreach (var descendant in EnumerateVisualDescendants(itemsControl))
+            {
+                if (descendant is not Panel panel)
+                {
+                    continue;
+                }
+
+                if (panel.Children.Count == itemsControl.Items.Count)
+                {
+                    return panel;
+                }
+
+                firstPanel ??= panel;
+            }
+
+            return firstPanel;
         }
     }
 
@@ -627,6 +689,24 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
         {
             yield return current;
             current = VisualTreeHelper.GetParent(current);
+        }
+    }
+
+    private static IEnumerable<DependencyObject> EnumerateVisualDescendants(DependencyObject root)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            if (VisualTreeHelper.GetChild(root, i) is not { } child)
+            {
+                continue;
+            }
+
+            yield return child;
+            foreach (var descendant in EnumerateVisualDescendants(child))
+            {
+                yield return descendant;
+            }
         }
     }
 }

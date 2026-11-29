@@ -50,6 +50,13 @@
                           Grid.Row="1"
                           Margin="12,6"
                           VerticalAlignment="Center">
+                <!-- A virtualizing host registers its realized containers with the item generator;
+                     WorkflowSlotLayoutBehavior reads them to place the output slot anchors. -->
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <VirtualizingStackPanel />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <Grid Margin="0,3" ClipToBounds="False">
@@ -62,11 +69,20 @@
                                        Margin="0,0,10,0"
                                        HorizontalAlignment="Right"
                                        VerticalAlignment="Center" />
-                            <local:SlotView DataContext="{Binding Slot}"
-                                            Grid.Column="1"
-                                            Width="14"
-                                            Height="14"
-                                            Margin="0" />
+                            <!-- Jalium does not resolve DataContext="{Binding Slot}" inside an item template;
+                                 routing the slot through Content lets the ContentPresenter hand it down as DataContext. -->
+                            <ContentControl Grid.Column="1"
+                                            Content="{Binding Slot}"
+                                            HorizontalContentAlignment="Stretch"
+                                            VerticalContentAlignment="Center">
+                                <ContentControl.ContentTemplate>
+                                    <DataTemplate>
+                                        <local:SlotView Width="14"
+                                                        Height="14"
+                                                        Margin="0" />
+                                    </DataTemplate>
+                                </ContentControl.ContentTemplate>
+                            </ContentControl>
                         </Grid>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
