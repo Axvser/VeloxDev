@@ -55,6 +55,17 @@ public class MinimapPipelineBenchmarks
         }
     }
 
+    // 滚动只移动视口块：这条路径不应重建 O(节点数) 的映射。
+    [Benchmark(OperationsPerInvoke = Frames)]
+    public void RefreshViewport60()
+    {
+        for (var i = 0; i < Frames; i++)
+        {
+            _pipeline.InvalidateViewport();
+            _pipeline.Refresh();
+        }
+    }
+
     [Benchmark(OperationsPerInvoke = Frames)]
     public void Render60()
     {

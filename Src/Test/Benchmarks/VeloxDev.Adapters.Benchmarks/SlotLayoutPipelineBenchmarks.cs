@@ -55,6 +55,10 @@ public class SlotLayoutPipelineBenchmarks
     [Benchmark]
     public void StablePass() => _pipeline.Measure();
 
+    // 布局触发、指纹相同：旧的 RequestMeasure 会在指纹短路之前分配一个闭包，新实现复用缓存委托。
+    [Benchmark]
+    public void LayoutSuppressedPass() => _pipeline.RequestMeasure(SlotLayoutTrigger.Layout);
+
     [Benchmark]
     public void FirstPass()
     {

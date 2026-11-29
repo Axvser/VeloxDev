@@ -25,6 +25,7 @@ internal static class HeadedBenchmarkRunner
                 "avalonia" => AvaloniaHeadedProgram.Run(options),
                 "wpf" => WpfHeadedProgram.Run(options),
                 "jalium" => JaliumHeadedProgram.Run(options),
+                "winforms" => WinFormsHeadedProgram.Run(options),
                 _ => UnknownAdapter(options.Adapter),
             };
         }
@@ -38,7 +39,7 @@ internal static class HeadedBenchmarkRunner
     private static int UnknownAdapter(string adapter)
     {
         Console.Error.WriteLine(
-            $"No headed host is registered for '{adapter}'. Available: avalonia, wpf, jalium.\n" +
+            $"No headed host is registered for '{adapter}'. Available: avalonia, wpf, jalium, winforms.\n" +
             "WinUI, MAUI and Razor need their own executable host that references VeloxDev.Adapters.Benchmarks.Headed.\n" +
             HeadedOptions.Usage);
         return 2;
