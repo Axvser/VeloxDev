@@ -29,6 +29,8 @@ public sealed class SlotLayoutPipelineCore
     private readonly ISlotMeasurementHost _host;
     private readonly object _view;
     private readonly Action _work;
+    private readonly Func<bool> _measureExpected;
+    private int _expectedPartCount = int.MaxValue;
     private WorkflowLayoutBatch? _batch;
     private object? _batchOwner;
     private bool _active = true;
@@ -54,6 +56,7 @@ public sealed class SlotLayoutPipelineCore
         _host = host ?? throw new ArgumentNullException(nameof(host));
         Configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _work = RunQueued;
+        _measureExpected = MeasureExpected;
         WatchedPropertyNames = BuildWatchedPropertyNames(configuration);
     }
 
@@ -111,7 +114,10 @@ public sealed class SlotLayoutPipelineCore
 
             var slotSignature = unchecked(ComputeSlotSignature() * 397 ^ controlIdentity);
             var stamp = WorkflowLayoutStamp.Capture(Node, width, height, expected, slotSignature);
-            if (batch.Request(_view, stamp, () => MeasureParts(expected)))
+
+            // expected 用字段传给缓存的委托：每个节点每趟布局都新建一个闭包是这条路径上唯一的托管分配。
+            _expectedPartCount = expected;
+            if (batch.Request(_view, stamp, _measureExpected))
             {
                 batch.Flush();
             }
@@ -292,6 +298,8 @@ public sealed class SlotLayoutPipelineCore
             Measure();
         }
     }
+
+    private bool MeasureExpected() => MeasureParts(_expectedPartCount);
 
     // 槽位实例集的指纹：选择器切换会换一套槽位，数量可能不变；只看数量会让新槽位停在 NaN，
     // 连线被隐藏到下一次几何变化（拖动）为止。按引用身份哈希，无分配。平台容器身份由

@@ -70,6 +70,7 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
     private MinimapDrawContext? drawContext;
     private MinimapMetrics metrics;
     private bool dirty = true;
+    private bool viewportDirty;
     private bool dragging;
     private bool disposed;
 
@@ -171,16 +172,51 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         RenderRequested?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Recomputes the cached mapping when it is stale; otherwise does nothing.</summary>
-    public void Refresh()
+    /// <summary>
+    /// Marks only the viewport rectangle stale and asks the adapter to schedule a render.
+    /// </summary>
+    /// <remarks>
+    /// A scroll offset moves the viewport block but does not move, add or resize a node. Calling this instead of
+    /// <see cref="Invalidate"/> keeps the cached node mapping and recomputes only the viewport rectangle, so a
+    /// scroll tick no longer allocates one list per node.
+    /// </remarks>
+    public void InvalidateViewport()
     {
-        if (disposed || !dirty)
+        if (disposed)
         {
             return;
         }
 
-        dirty = false;
-        drawContext = BuildDrawContext();
+        viewportDirty = true;
+        RenderRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Recomputes the cached mapping and viewport when either is stale; otherwise does nothing.</summary>
+    public void Refresh()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        if (dirty)
+        {
+            dirty = false;
+            viewportDirty = false;
+            drawContext = BuildDrawContext();
+            return;
+        }
+
+        if (!viewportDirty)
+        {
+            return;
+        }
+
+        viewportDirty = false;
+        if (drawContext is not null)
+        {
+            drawContext = UpdateViewport(drawContext);
+        }
     }
 
     /// <summary>Refreshes the cached mapping and hands it to the renderer layer when the minimap is visible and has content.</summary>
@@ -308,25 +344,21 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
 
         ContentBounds = WorkflowBounds.FromNodes(nodeRects);
 
-        // 视口换算与 WPF 旧实现一致：scroll − contentOffset 得到画布局部坐标。
-        var vw = Math.Max(1, Viewport.ViewportWidth);
-        var vh = Math.Max(1, Viewport.ViewportHeight);
-        ViewportBounds = WorkflowBounds.FromNode(
-            WorkflowSurfaceMath.ToCanvasLocal(Viewport.ScrollOffsetX, Viewport.ContentOffsetX),
-            WorkflowSurfaceMath.ToCanvasLocal(Viewport.ScrollOffsetY, Viewport.ContentOffsetY),
-            vw, vh);
-
-        if (ContentBounds.IsEmpty)
-        {
-            return null;
-        }
-
         var placement = MinimapRect;
         var mmW = Math.Max(1, placement.Width);
         var mmH = Math.Max(1, placement.Height);
         var pad = Math.Max(0, Metrics.Padding);
         var (ox, oy, sc) = WorkflowSurfaceMath.MinimapFit(
             ContentBounds.Width, ContentBounds.Height, mmW - pad * 2, mmH - pad * 2, pad);
+
+        // 视口换算与 WPF 旧实现一致：scroll − contentOffset 得到画布局部坐标。
+        var (viewportBounds, mappedViewport) = BuildViewport(ox, oy, sc, mmW, mmH);
+        ViewportBounds = viewportBounds;
+
+        if (ContentBounds.IsEmpty)
+        {
+            return null;
+        }
 
         var nodes = new List<WorkflowBounds>(nodeRects.Count);
         var mapped = new List<WorkflowBounds>(nodeRects.Count);
@@ -342,21 +374,11 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
                 WorkflowSurfaceMath.MinThumbSize(nh, sc, minThumb)));
         }
 
-        var mappedViewport = default(WorkflowBounds);
-        if (!ViewportBounds.IsEmpty)
-        {
-            var (vx, vy, vwid, vhei) = WorkflowSurfaceMath.MinimapViewportRect(
-                ox, oy, sc,
-                ViewportBounds.Left, ViewportBounds.Top, ViewportBounds.Width, ViewportBounds.Height,
-                ContentBounds.Left, ContentBounds.Top, mmW, mmH, minRectSize: 2d);
-            mappedViewport = WorkflowBounds.FromNode(vx, vy, vwid, vhei);
-        }
-
         return new MinimapDrawContext
         {
             Tree = tree,
             ContentBounds = ContentBounds,
-            ViewportBounds = ViewportBounds,
+            ViewportBounds = viewportBounds,
             Nodes = nodes,
             MappedNodes = mapped,
             MappedViewport = mappedViewport,
@@ -372,6 +394,58 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
             AvailableTop = Metrics.Available.Top,
             AvailableBottom = Metrics.Available.Bottom,
             MinimapMargin = Metrics.Available.Margin,
+        };
+    }
+
+    private (WorkflowBounds Bounds, WorkflowBounds Mapped) BuildViewport(
+        double ox, double oy, double sc, double mmW, double mmH)
+    {
+        var vw = Math.Max(1, Viewport.ViewportWidth);
+        var vh = Math.Max(1, Viewport.ViewportHeight);
+        var bounds = WorkflowBounds.FromNode(
+            WorkflowSurfaceMath.ToCanvasLocal(Viewport.ScrollOffsetX, Viewport.ContentOffsetX),
+            WorkflowSurfaceMath.ToCanvasLocal(Viewport.ScrollOffsetY, Viewport.ContentOffsetY),
+            vw, vh);
+
+        if (bounds.IsEmpty)
+        {
+            return (bounds, default);
+        }
+
+        var (vx, vy, vwid, vhei) = WorkflowSurfaceMath.MinimapViewportRect(
+            ox, oy, sc,
+            bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+            ContentBounds.Left, ContentBounds.Top, mmW, mmH, minRectSize: 2d);
+        return (bounds, WorkflowBounds.FromNode(vx, vy, vwid, vhei));
+    }
+
+    // 只换视口：节点列表、缩放与放置全部沿用上一趟，避免每次滚动重算 O(节点数) 的三份列表。
+    private MinimapDrawContext UpdateViewport(MinimapDrawContext context)
+    {
+        var (bounds, mapped) = BuildViewport(
+            context.OriginX, context.OriginY, context.Scale, context.MinimapWidth, context.MinimapHeight);
+        ViewportBounds = bounds;
+
+        return new MinimapDrawContext
+        {
+            Tree = context.Tree,
+            ContentBounds = context.ContentBounds,
+            ViewportBounds = bounds,
+            Nodes = context.Nodes,
+            MappedNodes = context.MappedNodes,
+            MappedViewport = mapped,
+            MinimapWidth = context.MinimapWidth,
+            MinimapHeight = context.MinimapHeight,
+            Padding = context.Padding,
+            OriginX = context.OriginX,
+            OriginY = context.OriginY,
+            Scale = context.Scale,
+            NodeCornerRadius = context.NodeCornerRadius,
+            MinimapCornerRadius = context.MinimapCornerRadius,
+            AvailableRight = context.AvailableRight,
+            AvailableTop = context.AvailableTop,
+            AvailableBottom = context.AvailableBottom,
+            MinimapMargin = context.MinimapMargin,
         };
     }
 

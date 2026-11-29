@@ -93,7 +93,7 @@ public sealed class WorkflowLayoutBatch
     public void Request(object key, Action work)
     {
         if (work is null) throw new ArgumentNullException(nameof(work));
-        Request(key, () => { work(); return true; });
+        Request(key, new PendingEntry(work, hasStamp: false, default));
     }
 
     /// <summary>
@@ -108,12 +108,17 @@ public sealed class WorkflowLayoutBatch
     /// </remarks>
     public void Request(object key, Func<bool> work)
     {
-        if (key is null) throw new ArgumentNullException(nameof(key));
         if (work is null) throw new ArgumentNullException(nameof(work));
+        Request(key, new PendingEntry(work, hasStamp: false, default));
+    }
+
+    private void Request(object key, PendingEntry entry)
+    {
+        if (key is null) throw new ArgumentNullException(nameof(key));
 
         lock (gate)
         {
-            pending[key] = new PendingEntry(work, hasStamp: false, default);
+            pending[key] = entry;
         }
     }
 
@@ -132,7 +137,7 @@ public sealed class WorkflowLayoutBatch
     public bool Request(object key, WorkflowLayoutStamp stamp, Action work)
     {
         if (work is null) throw new ArgumentNullException(nameof(work));
-        return Request(key, stamp, () => { work(); return true; });
+        return Request(key, stamp, new PendingEntry(work, hasStamp: true, stamp));
     }
 
     /// <summary>
@@ -154,6 +159,12 @@ public sealed class WorkflowLayoutBatch
     {
         if (key is null) throw new ArgumentNullException(nameof(key));
         if (work is null) throw new ArgumentNullException(nameof(work));
+        return Request(key, stamp, new PendingEntry(work, hasStamp: true, stamp));
+    }
+
+    private bool Request(object key, WorkflowLayoutStamp stamp, PendingEntry entry)
+    {
+        if (key is null) throw new ArgumentNullException(nameof(key));
 
         lock (gate)
         {
@@ -175,7 +186,7 @@ public sealed class WorkflowLayoutBatch
                 return false;
             }
 
-            pending[key] = new PendingEntry(work, hasStamp: true, stamp);
+            pending[key] = entry;
             return true;
         }
     }
@@ -269,7 +280,7 @@ public sealed class WorkflowLayoutBatch
         {
             try
             {
-                var complete = pair.Value.Work();
+                var complete = pair.Value.Run();
 
                 if (pair.Value.HasStamp && complete)
                 {
@@ -292,13 +303,42 @@ public sealed class WorkflowLayoutBatch
         return true;
     }
 
-    private readonly struct PendingEntry(Func<bool> work, bool hasStamp, WorkflowLayoutStamp stamp)
+    // 两种工作形态分开存：Action 重载若包成 Func<bool> 闭包，每个节点每趟布局都多一次分配。
+    private readonly struct PendingEntry
     {
-        public Func<bool> Work { get; } = work;
+        private readonly Func<bool>? funcWork;
+        private readonly Action? actionWork;
 
-        public bool HasStamp { get; } = hasStamp;
+        public PendingEntry(Func<bool> work, bool hasStamp, WorkflowLayoutStamp stamp)
+        {
+            funcWork = work;
+            actionWork = null;
+            HasStamp = hasStamp;
+            Stamp = stamp;
+        }
 
-        public WorkflowLayoutStamp Stamp { get; } = stamp;
+        public PendingEntry(Action work, bool hasStamp, WorkflowLayoutStamp stamp)
+        {
+            funcWork = null;
+            actionWork = work;
+            HasStamp = hasStamp;
+            Stamp = stamp;
+        }
+
+        public bool HasStamp { get; }
+
+        public WorkflowLayoutStamp Stamp { get; }
+
+        public bool Run()
+        {
+            if (funcWork is not null)
+            {
+                return funcWork();
+            }
+
+            actionWork!();
+            return true;
+        }
     }
 
     // 按 key 的弱引用记录：上一次完整跑完时的指纹。CWT 不持有 key，视图被回收后记录随之消失。
