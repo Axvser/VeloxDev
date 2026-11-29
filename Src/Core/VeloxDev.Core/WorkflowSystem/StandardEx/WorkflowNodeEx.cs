@@ -113,25 +113,75 @@ public static class WorkflowNodeEx
     public static void StandardMove(this INodeComponent component, Offset offset)
     {
         if (component is null) return;
-        // `offset` is a view-space (drag) delta: the collapsed anchor moves by it, then convert back
-        // to world so the node visual follows the pointer exactly (world' = (collapsed + offset) * scale).
-        var view = component.Anchor;
-        var scale = component.Parent?.Layout?.Scale;
+        StandardMove(component, offset.Horizontal, offset.Vertical);
+    }
 
-        // 事件里的两端都写成**世界坐标的完整落位**（含图层）：宿主若拿 `To` 自己落位、或存 `From` 以后撤销，
-        // 都不会把节点的图层悄悄抹成 0。`Expand` 在 1 缩放时返回原实例，事件里各拷一份，免得宿主改到模型。
-        var world = view.Expand(scale);
-        var from = new Anchor(world.Horizontal, world.Vertical, world.Layer);
-        var to = new Anchor(view.Horizontal + offset.Horizontal, view.Vertical + offset.Vertical, view.Layer)
-            .Expand(scale);
+    /// <summary>Moves the node by the view-space delta <paramref name="horizontal"/>/<paramref name="vertical"/> once the moving hooks allow it.</summary>
+    /// <remarks>
+    /// The two-number form is what an adapter's drag loop calls: the delta is a value, so no <see cref="Offset"/> is
+    /// created and no later mutation of the caller's numbers can reach a delayed execution. A helper implementing
+    /// <see cref="INodeMoveEvents"/> raises both phases from one <see cref="NodeMoveEventArgs"/>; with no subscribers
+    /// the event shape — both anchors, the handle and the argument — is skipped entirely.
+    /// </remarks>
+    public static void StandardMove(this INodeComponent component, double horizontal, double vertical)
+    {
+        if (component is null) return;
+
+        if (component.GetHelper() is INodeMoveEvents shared)
+        {
+            if (!shared.HasMoveSubscribers)
+            {
+                MoveModel(component, horizontal, vertical);
+                return;
+            }
+
+            var (from, to) = ComputePlacement(component, horizontal, vertical);
+            var handle = new WorkflowEventHandle();
+            var args = new NodeMoveEventArgs(component, from, to, handle);
+            shared.RaiseMoving(args);
+            if (handle.PreventDefault) return;
+
+            component.Anchor = to;
+            shared.RaiseMoved(args);
+            return;
+        }
 
         var events = component.GetHelper() as INodeEvents;
-        var handle = events?.RaiseMoving(from, to) ?? new WorkflowEventHandle();
-        if (handle.PreventDefault) return;
+        if (events is null)
+        {
+            MoveModel(component, horizontal, vertical);
+            return;
+        }
 
-        component.Anchor = to;
+        var (legacyFrom, legacyTo) = ComputePlacement(component, horizontal, vertical);
+        var legacyHandle = events.RaiseMoving(legacyFrom, legacyTo);
+        if (legacyHandle.PreventDefault) return;
 
-        events?.RaiseMoved(from, to, handle);
+        component.Anchor = legacyTo;
+        events.RaiseMoved(legacyFrom, legacyTo, legacyHandle);
+    }
+
+    // 事件里的两端都写成**世界坐标的完整落位**（含图层）：宿主若拿 `To` 自己落位、或存 `From` 以后撤销，
+    // 都不会把节点的图层悄悄抹成 0。`Expand` 在 1 缩放时返回原实例，事件里各拷一份，免得宿主改到模型。
+    private static (Anchor From, Anchor To) ComputePlacement(
+        INodeComponent component, double horizontal, double vertical)
+    {
+        // `horizontal`/`vertical` are a view-space (drag) delta: the collapsed anchor moves by them, then convert back
+        // to world so the node visual follows the pointer exactly (world' = (collapsed + delta) * scale).
+        var view = component.Anchor;
+        var scale = component.Parent?.Layout?.Scale;
+        var world = view.Expand(scale);
+        var from = new Anchor(world.Horizontal, world.Vertical, world.Layer);
+        var to = new Anchor(view.Horizontal + horizontal, view.Vertical + vertical, view.Layer).Expand(scale);
+        return (from, to);
+    }
+
+    // 没有监听者、Helper 也没有事件能力时只写模型：不造锚点副本、句柄或事件参数。
+    private static void MoveModel(INodeComponent component, double horizontal, double vertical)
+    {
+        var view = component.Anchor;
+        var scale = component.Parent?.Layout?.Scale;
+        component.Anchor = new Anchor(view.Horizontal + horizontal, view.Vertical + vertical, view.Layer).Expand(scale);
     }
 
     /// <summary>Delivers <paramref name="parameter"/> along every outgoing connection, after access validation.</summary>

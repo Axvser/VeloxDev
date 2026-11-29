@@ -132,10 +132,17 @@ public partial class WorkflowSlotConnectionBehavior : ComponentBase, IAsyncDispo
             return;
         }
 
-        var anchor = new Anchor(worldX, worldY, 0);
-        if (Tree.SetPointerCommand.CanExecute(anchor))
+        if (Tree.GetHelper() is ITreePointerTarget pointerTarget)
         {
-            Tree.SetPointerCommand.Execute(anchor);
+            pointerTarget.SetPointerPosition(worldX, worldY);
+        }
+        else
+        {
+            var anchor = new Anchor(worldX, worldY, 0);
+            if (Tree.SetPointerCommand.CanExecute(anchor))
+            {
+                Tree.SetPointerCommand.Execute(anchor);
+            }
         }
 
         // 拖拽中指针下的候选接收口：JS 只在按下/松手时报目标，拖动路径由锚点几何命中补上。

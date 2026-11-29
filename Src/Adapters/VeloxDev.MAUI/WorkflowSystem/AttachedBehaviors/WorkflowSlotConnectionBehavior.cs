@@ -274,8 +274,13 @@ public sealed class WorkflowSlotConnectionBehavior
             return;
         }
 
-        active.Pointer = new Anchor(pointer.Value.X, pointer.Value.Y, active.Pointer.Layer);
-        if (active.Tree.SetPointerCommand.CanExecute(active.Pointer))
+        active.Pointer.Horizontal = pointer.Value.X;
+        active.Pointer.Vertical = pointer.Value.Y;
+        if (active.Tree.GetHelper() is ITreePointerTarget pointerTarget)
+        {
+            pointerTarget.SetPointerPosition(active.Pointer.Horizontal, active.Pointer.Vertical);
+        }
+        else if (active.Tree.SetPointerCommand.CanExecute(active.Pointer))
         {
             active.Tree.SetPointerCommand.Execute(active.Pointer);
         }

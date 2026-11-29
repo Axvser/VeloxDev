@@ -58,6 +58,27 @@ public static class WorkflowTreeEx
         component.OnPropertyChanged(nameof(component.VirtualLink));
     }
 
+    /// <summary>Moves the virtual link's receiver to a canvas-local point, keeping the sender's layer.</summary>
+    /// <remarks>
+    /// The number-based counterpart of <see cref="StandardSetPointer(ITreeComponent, Anchor)"/>: a surface move with
+    /// no connection drag stores nothing, so it allocates nothing; only a live receiver port gets a placement.
+    /// </remarks>
+    /// <param name="component">The tree whose virtual link is being moved.</param>
+    /// <param name="horizontal">Canvas-local x.</param>
+    /// <param name="vertical">Canvas-local y.</param>
+    public static void StandardSetPointer(this ITreeComponent component, double horizontal, double vertical)
+    {
+        if (component.VirtualLink is not { Sender: { } sender, Receiver: { } receiver })
+        {
+            return;
+        }
+
+        var start = sender.Anchor;
+        receiver.Anchor = new Anchor(horizontal, vertical, start.Layer);
+        component.VirtualLink.OnPropertyChanged(nameof(component.VirtualLink.Receiver));
+        component.OnPropertyChanged(nameof(component.VirtualLink));
+    }
+
     /// <summary>Closes the tree and every node, slot and link under it.</summary>
     public static async Task StandardCloseAsync(this ITreeComponent component)
     {

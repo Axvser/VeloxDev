@@ -3,7 +3,7 @@ namespace VeloxDev.WorkflowSystem;
 /// <summary>Raised when a key comes up.</summary>
 /// <remarks>Core has no default reaction to a key going up; it is what a host's own gesture bookkeeping needs.</remarks>
 /// <seealso cref="KeyEventArgs"/>
-public sealed class KeyUpEventArgs : KeyEventArgs
+public sealed class KeyUpEventArgs : KeyEventArgs, IPooledKeyEventArgs
 {
     /// <summary>Creates the argument.</summary>
     /// <param name="key">The key, or <see cref="InputKey.Unknown"/>.</param>
@@ -17,6 +17,11 @@ public sealed class KeyUpEventArgs : KeyEventArgs
         InputKey key, int rawKeyCode, InputModifiers modifiers, bool isRepeat,
         object? source, IWorkflowComponent? target, WorkflowEventHandle handle)
         : base(key, rawKeyCode, modifiers, isRepeat, source, target, handle)
+    {
+    }
+
+    /// <summary>Creates the reusable shape used by <see cref="KeyEventPool"/>.</summary>
+    internal KeyUpEventArgs()
     {
     }
 }

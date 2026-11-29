@@ -1652,7 +1652,14 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         var world = SurfaceToWorld(state.Host!, surfacePoint);
-        tree.SetPointerCommand.Execute(new Wf.Anchor(world.X, world.Y, 0));
+        if (tree.GetHelper() is Wf.ITreePointerTarget pointerTarget)
+        {
+            pointerTarget.SetPointerPosition(world.X, world.Y);
+        }
+        else
+        {
+            tree.SetPointerCommand.Execute(new Wf.Anchor(world.X, world.Y, 0));
+        }
 
         if (tree.VirtualLink is { IsVisible: true })
         {
@@ -2559,14 +2566,13 @@ public sealed class WorkflowSurfaceBehavior
             }
 
             var input = Wf.WorkflowInput.For(tree);
-            input.Route(new Wf.KeyDownEventArgs(
+            input.Route(Wf.KeyEventPool.RentKeyDown(
                 ToKey(args.KeyCode),
                 (int)args.KeyCode,
                 ToModifiers(args.Modifiers),
                 args.IsRepeat,
                 VisualHost,
-                input.PointerTarget,
-                new Wf.WorkflowEventHandle()));
+                input.PointerTarget));
         }
 
         public void OnKeyUp(object? sender, VisualKeyEventArgs args)
@@ -2577,14 +2583,13 @@ public sealed class WorkflowSurfaceBehavior
             }
 
             var input = Wf.WorkflowInput.For(tree);
-            input.Route(new Wf.KeyUpEventArgs(
+            input.Route(Wf.KeyEventPool.RentKeyUp(
                 ToKey(args.KeyCode),
                 (int)args.KeyCode,
                 ToModifiers(args.Modifiers),
                 false,
                 VisualHost,
-                input.PointerTarget,
-                new Wf.WorkflowEventHandle()));
+                input.PointerTarget));
         }
 
         public void OnMinimapScrollRequested(double scrollX, double scrollY)

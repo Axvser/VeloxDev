@@ -249,10 +249,17 @@ public partial class WorkflowNodeDragBehavior : ComponentBase, IAsyncDisposable
         }
 
         _isDragging = true;
-        var offset = new Offset(dx, dy);
-        if (Node.MoveCommand.CanExecute(offset))
+        if (Node.GetHelper() is INodeDeltaMove delta)
         {
-            Node.MoveCommand.Execute(offset);
+            delta.MoveBy(dx, dy);
+        }
+        else
+        {
+            var offset = new Offset(dx, dy);
+            if (Node.MoveCommand.CanExecute(offset))
+            {
+                Node.MoveCommand.Execute(offset);
+            }
         }
     }
 
