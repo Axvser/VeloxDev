@@ -2,7 +2,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
-using System.Linq;
 using Easel;
 using VeloxDev.WorkflowSystem;
 using DrawingPen = System.Drawing.Pen;
@@ -15,6 +14,19 @@ public sealed partial class LinkView : Easel.Visuals.Controls.UserControl
     private const double MinimumPull = 40d;
     private ILinkComponent? _publishedLink;
     private RectangleF _lastInvalidationBounds;
+
+    // Reuse the draw objects and the curve: a pan only moves the camera, so unchanged endpoints allocate nothing per frame.
+    private readonly GraphicsPath _path = new();
+    private readonly DrawingPen _pen = new(Color.White);
+    private static readonly float[] VirtualDashPattern = [4f, 2f];
+    private double _p0x, _p0y, _p1x, _p1y, _p2x, _p2y, _p3x, _p3y;
+    private double _boundsLeft, _boundsTop, _boundsRight, _boundsBottom;
+    private LinkCurve? _curve;
+    private LinkCurve? _publishedCurve;
+    private ILinkComponent? _cachedLink;
+    private double _cachedStartLeft, _cachedStartTop, _cachedEndLeft, _cachedEndTop;
+    private bool _cachedVirtual;
+    private bool _geometryCached;
 
     #region Dependency properties
 
@@ -129,6 +141,7 @@ public sealed partial class LinkView : Easel.Visuals.Controls.UserControl
         {
             _publishedLink?.PublishCurve(null);
             _publishedLink = null;
+            _publishedCurve = null;
             InvalidateVisual();
         }
     }
@@ -142,18 +155,15 @@ public sealed partial class LinkView : Easel.Visuals.Controls.UserControl
             && double.IsFinite(StartLeft) && double.IsFinite(StartTop)
             && double.IsFinite(EndLeft) && double.IsFinite(EndTop))
         {
-            var points = LinkCurve.LinkCurvePoints(link, StartLeft, StartTop, EndLeft, EndTop, MinimumPull);
-            var minX = points.Min(point => point.X);
-            var minY = points.Min(point => point.Y);
-            var maxX = points.Max(point => point.X);
-            var maxY = points.Max(point => point.Y);
-            var bounds = RectangleF.FromLTRB((float)minX, (float)minY, (float)maxX, (float)maxY);
+            EnsureGeometry(link, out var isVirtual);
+            var bounds = RectangleF.FromLTRB(
+                (float)_boundsLeft, (float)_boundsTop, (float)_boundsRight, (float)_boundsBottom);
             bounds.Inflate(12f, 12f);
 
             // The rubber band moves every pointer frame and can run into negative world coordinates:
             // cover the whole view AND the curve's own box. The view box alone is 0..Width (positive
             // only), which is what clipped the rubber band to the positive quadrant.
-            if (IsVirtual || (link.Sender?.Parent is null && link.Receiver?.Parent is null))
+            if (isVirtual || (link.Sender?.Parent is null && link.Receiver?.Parent is null))
             {
                 return RectangleF.Union(new RectangleF(0f, 0f, Bounds.Width, Bounds.Height), bounds);
             }
@@ -188,49 +198,90 @@ public sealed partial class LinkView : Easel.Visuals.Controls.UserControl
             return;
         }
 
-        var points = LinkCurve.LinkCurvePoints(link, StartLeft, StartTop, EndLeft, EndTop, MinimumPull);
-        var drawnMinX = points.Min(point => point.X);
-        var drawnMinY = points.Min(point => point.Y);
-        var drawnMaxX = points.Max(point => point.X);
-        var drawnMaxY = points.Max(point => point.Y);
-        _lastInvalidationBounds = RectangleF.FromLTRB((float)drawnMinX, (float)drawnMinY, (float)drawnMaxX, (float)drawnMaxY);
+        EnsureGeometry(link, out var isVirtual);
+        _lastInvalidationBounds = RectangleF.FromLTRB(
+            (float)_boundsLeft, (float)_boundsTop, (float)_boundsRight, (float)_boundsBottom);
         _lastInvalidationBounds.Inflate(12f, 12f);
-
-        var curve = LinkCurve.FromCubic(
-            points[0].X, points[0].Y, points[1].X, points[1].Y,
-            points[2].X, points[2].Y, points[3].X, points[3].Y);
 
         if (!ReferenceEquals(_publishedLink, link))
         {
             _publishedLink?.PublishCurve(null);
             _publishedLink = link;
+            _publishedCurve = null;
         }
 
-        link.PublishCurve(curve, this);
-
-        var color = IsHighlighted ? HighlightColor : LineColor;
-        var isVirtual = IsVirtual || (link.Sender?.Parent is null && link.Receiver?.Parent is null);
-        var thickness = IsHighlighted ? HighlightThickness : LineThickness;
-
-        graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var path = new GraphicsPath();
-        path.AddBezier(
-            (float)points[0].X, (float)points[0].Y,
-            (float)points[1].X, (float)points[1].Y,
-            (float)points[2].X, (float)points[2].Y,
-            (float)points[3].X, (float)points[3].Y);
-        using var pen = new DrawingPen(color, thickness)
+        // The curve is replaced only on a geometry change; GetInvalidationBounds may build it first,
+        // so publish on object identity rather than a separate dirty flag.
+        if (!ReferenceEquals(_publishedCurve, _curve))
         {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-            DashStyle = isVirtual ? DashStyle.Custom : DashStyle.Solid,
-        };
+            link.PublishCurve(_curve, this);
+            _publishedCurve = _curve;
+        }
+
+        _pen.Color = IsHighlighted ? HighlightColor : LineColor;
+        _pen.Width = IsHighlighted ? HighlightThickness : LineThickness;
+        _pen.StartCap = LineCap.Round;
+        _pen.EndCap = LineCap.Round;
         if (isVirtual)
         {
-            pen.DashPattern = [4f, 2f];
+            _pen.DashStyle = DashStyle.Custom;
+            _pen.DashPattern = VirtualDashPattern;
+        }
+        else
+        {
+            _pen.DashStyle = DashStyle.Solid;
         }
 
-        graphics.DrawPath(pen, path);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        graphics.DrawPath(_pen, _path);
+    }
+
+    // Recompute the control points, curve and path only when an endpoint or the virtual flag changes.
+    private bool EnsureGeometry(ILinkComponent link, out bool isVirtual)
+    {
+        isVirtual = IsVirtual || (link.Sender?.Parent is null && link.Receiver?.Parent is null);
+        if (_geometryCached
+            && ReferenceEquals(_cachedLink, link)
+            && _cachedVirtual == isVirtual
+            && _cachedStartLeft == StartLeft && _cachedStartTop == StartTop
+            && _cachedEndLeft == EndLeft && _cachedEndTop == EndTop)
+        {
+            return false;
+        }
+
+        var points = LinkCurve.LinkCurvePoints(link, StartLeft, StartTop, EndLeft, EndTop, MinimumPull);
+        _p0x = points[0].X;
+        _p0y = points[0].Y;
+        _p1x = points[1].X;
+        _p1y = points[1].Y;
+        _p2x = points[2].X;
+        _p2y = points[2].Y;
+        _p3x = points[3].X;
+        _p3y = points[3].Y;
+        _boundsLeft = Math.Min(Math.Min(_p0x, _p1x), Math.Min(_p2x, _p3x));
+        _boundsTop = Math.Min(Math.Min(_p0y, _p1y), Math.Min(_p2y, _p3y));
+        _boundsRight = Math.Max(Math.Max(_p0x, _p1x), Math.Max(_p2x, _p3x));
+        _boundsBottom = Math.Max(Math.Max(_p0y, _p1y), Math.Max(_p2y, _p3y));
+
+        _path.Reset();
+        _path.AddBezier(
+            (float)_p0x, (float)_p0y,
+            (float)_p1x, (float)_p1y,
+            (float)_p2x, (float)_p2y,
+            (float)_p3x, (float)_p3y);
+
+        _curve = LinkCurve.FromCubic(
+            _p0x, _p0y, _p1x, _p1y,
+            _p2x, _p2y, _p3x, _p3y);
+
+        _cachedLink = link;
+        _cachedStartLeft = StartLeft;
+        _cachedStartTop = StartTop;
+        _cachedEndLeft = EndLeft;
+        _cachedEndTop = EndTop;
+        _cachedVirtual = isVirtual;
+        _geometryCached = true;
+        return true;
     }
 
     #endregion
@@ -242,6 +293,9 @@ public sealed partial class LinkView : Easel.Visuals.Controls.UserControl
         {
             _publishedLink?.PublishCurve(null);
             _publishedLink = null;
+            _publishedCurve = null;
+            _path.Dispose();
+            _pen.Dispose();
         }
 
         base.Dispose(disposing);

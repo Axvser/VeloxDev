@@ -50,7 +50,14 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
     // 拖拽期间盯住宿主的原生捕获，丢失时替管线收尾。
     private VisualHost? _captureHost;
 
+    // 绘制对象缓存：颜色变化时在 setter 里丢弃重建，Dispose 时释放。
+    private SolidBrush? _backgroundBrush;
+    private DrawingPen? _borderPen;
+    private SolidBrush? _nodeFill;
+    private DrawingPen? _viewportPen;
+
     // 相机每帧推入这六个值；它们不在 MinimapMetrics 里，Metrics 的相等比较看不出变化，必须显式标脏。
+    // 六个值只移动/缩放视口块，用 InvalidateViewport 保留已缓存的节点映射（全量 Invalidate 会重走全部节点）。
     private double _scrollOffsetX;
     private double _scrollOffsetY;
     private double _contentOffsetX;
@@ -76,28 +83,28 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
     public Color MinimapBackground
     {
         get => _minimapBackground;
-        set { _minimapBackground = value; InvalidateVisual(); }
+        set { _minimapBackground = value; _backgroundBrush?.Dispose(); _backgroundBrush = null; InvalidateVisual(); }
     }
 
     /// <summary>Panel border colour.</summary>
     public Color MinimapBorderBrush
     {
         get => _minimapBorderBrush;
-        set { _minimapBorderBrush = value; InvalidateVisual(); }
+        set { _minimapBorderBrush = value; _borderPen?.Dispose(); _borderPen = null; InvalidateVisual(); }
     }
 
     /// <summary>Fill for each node's thumbnail.</summary>
     public Color NodeBrush
     {
         get => _nodeBrush;
-        set { _nodeBrush = value; InvalidateVisual(); }
+        set { _nodeBrush = value; _nodeFill?.Dispose(); _nodeFill = null; InvalidateVisual(); }
     }
 
     /// <summary>Stroke for the draggable viewport block.</summary>
     public Color ViewportStroke
     {
         get => _viewportStroke;
-        set { _viewportStroke = value; InvalidateVisual(); }
+        set { _viewportStroke = value; _viewportPen?.Dispose(); _viewportPen = null; InvalidateVisual(); }
     }
 
     /// <inheritdoc />
@@ -106,7 +113,7 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
     public double ScrollOffsetX
     {
         get => _scrollOffsetX;
-        set { if (_scrollOffsetX == value) return; _scrollOffsetX = value; _pipeline.Invalidate(); }
+        set { if (_scrollOffsetX == value) return; _scrollOffsetX = value; _pipeline.InvalidateViewport(); }
     }
 
     /// <inheritdoc />
@@ -115,7 +122,7 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
     public double ScrollOffsetY
     {
         get => _scrollOffsetY;
-        set { if (_scrollOffsetY == value) return; _scrollOffsetY = value; _pipeline.Invalidate(); }
+        set { if (_scrollOffsetY == value) return; _scrollOffsetY = value; _pipeline.InvalidateViewport(); }
     }
 
     /// <inheritdoc />
@@ -124,7 +131,7 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
     public double ContentOffsetX
     {
         get => _contentOffsetX;
-        set { if (_contentOffsetX == value) return; _contentOffsetX = value; _pipeline.Invalidate(); }
+        set { if (_contentOffsetX == value) return; _contentOffsetX = value; _pipeline.InvalidateViewport(); }
     }
 
     /// <inheritdoc />
@@ -133,7 +140,7 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
     public double ContentOffsetY
     {
         get => _contentOffsetY;
-        set { if (_contentOffsetY == value) return; _contentOffsetY = value; _pipeline.Invalidate(); }
+        set { if (_contentOffsetY == value) return; _contentOffsetY = value; _pipeline.InvalidateViewport(); }
     }
 
     /// <summary>Always zero: the minimap reserves no ruler band of its own.</summary>
@@ -145,7 +152,7 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
     public double ViewportWidth
     {
         get => _viewportWidth;
-        set { if (_viewportWidth == value) return; _viewportWidth = value; _pipeline.Invalidate(); }
+        set { if (_viewportWidth == value) return; _viewportWidth = value; _pipeline.InvalidateViewport(); }
     }
 
     /// <inheritdoc />
@@ -154,7 +161,7 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
     public double ViewportHeight
     {
         get => _viewportHeight;
-        set { if (_viewportHeight == value) return; _viewportHeight = value; _pipeline.Invalidate(); }
+        set { if (_viewportHeight == value) return; _viewportHeight = value; _pipeline.InvalidateViewport(); }
     }
 
     /// <inheritdoc />
@@ -257,8 +264,8 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
         var height = (float)bounds.Height;
         var rect = new RectangleF(left, top, width, height);
 
-        using var background = new SolidBrush(_minimapBackground);
-        using var border = new DrawingPen(_minimapBorderBrush, 1f);
+        var background = _backgroundBrush ??= new SolidBrush(_minimapBackground);
+        var border = _borderPen ??= new DrawingPen(_minimapBorderBrush, 1f);
         graphics.FillRectangle(background, rect);
         graphics.DrawRectangle(border, left, top, Math.Max(0f, width - 1f), Math.Max(0f, height - 1f));
 
@@ -267,7 +274,7 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
         graphics.SetClip(rect);
         try
         {
-            using var nodeBrush = new SolidBrush(_nodeBrush);
+            var nodeBrush = _nodeFill ??= new SolidBrush(_nodeBrush);
             foreach (var node in context.MappedNodes)
             {
                 graphics.FillRectangle(nodeBrush,
@@ -277,7 +284,7 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
 
             if (context.HasViewport && !context.MappedViewport.IsEmpty)
             {
-                using var viewportPen = new DrawingPen(_viewportStroke, 1.5f);
+                var viewportPen = _viewportPen ??= new DrawingPen(_viewportStroke, 1.5f);
                 var vp = context.MappedViewport;
                 graphics.DrawRectangle(viewportPen,
                     left + (float)vp.Left, top + (float)vp.Top,
@@ -446,6 +453,14 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
             ReleaseCaptureTracking();
             _pipeline.RenderRequested -= OnPipelineRenderRequested;
             _pipeline.Dispose();
+            _backgroundBrush?.Dispose();
+            _backgroundBrush = null;
+            _borderPen?.Dispose();
+            _borderPen = null;
+            _nodeFill?.Dispose();
+            _nodeFill = null;
+            _viewportPen?.Dispose();
+            _viewportPen = null;
         }
 
         base.Dispose(disposing);

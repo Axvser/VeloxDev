@@ -23,6 +23,18 @@ public sealed class WorkflowInfoOverlay : VisualElement
 {
     private static readonly Font InfoFont = new("Segoe UI", 12f, GraphicsUnit.Pixel);
 
+    // GDI+ 对象按进程共享：HUD 每帧重绘，逐帧 new/Dispose 是纯 GC 与句柄开销。
+    private static readonly SolidBrush InfoBackground = new(Color.FromArgb(0xE6, 0x12, 0x15, 0x1B));
+    private static readonly DrawingPen InfoBorder = new(Color.FromArgb(0xCC, 0x8E, 0xA3, 0xB8), 1f);
+    private static readonly SolidBrush InfoText = new(Color.FromArgb(0xDD, 0xE4, 0xEA));
+    private static readonly StringFormat InfoFormat = new()
+    {
+        Alignment = StringAlignment.Near,
+        LineAlignment = StringAlignment.Near,
+        Trimming = StringTrimming.EllipsisCharacter,
+        FormatFlags = StringFormatFlags.NoWrap,
+    };
+
     /// <summary>The horizontal scroll offset, in surface pixels.</summary>
     public static readonly DependencyProperty ScrollOffsetXProperty = DependencyProperty.Register(
         nameof(ScrollOffsetX), typeof(double), typeof(WorkflowInfoOverlay),
@@ -244,10 +256,8 @@ public sealed class WorkflowInfoOverlay : VisualElement
         }
 
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var background = new SolidBrush(Color.FromArgb(0xE6, 0x12, 0x15, 0x1B));
-        using var border = new DrawingPen(Color.FromArgb(0xCC, 0x8E, 0xA3, 0xB8), 1f);
-        graphics.FillRectangle(background, 0f, 0f, width, height);
-        graphics.DrawRectangle(border, 0f, 0f, Math.Max(0f, width - 1f), Math.Max(0f, height - 1f));
+        graphics.FillRectangle(InfoBackground, 0f, 0f, width, height);
+        graphics.DrawRectangle(InfoBorder, 0f, 0f, Math.Max(0f, width - 1f), Math.Max(0f, height - 1f));
 
         var y = 8f;
         foreach (var line in BuildLines())
@@ -263,16 +273,8 @@ public sealed class WorkflowInfoOverlay : VisualElement
     // Easel 的 VisualText 不在公开面；这里用的是像素单位字体，等价于它的 NoWrap + Ellipsis 分支。
     private static void DrawInfoLine(Graphics graphics, string text, RectangleF bounds)
     {
-        using var brush = new SolidBrush(Color.FromArgb(0xDD, 0xE4, 0xEA));
-        using var format = new StringFormat
-        {
-            Alignment = StringAlignment.Near,
-            LineAlignment = StringAlignment.Near,
-            Trimming = StringTrimming.EllipsisCharacter,
-            FormatFlags = StringFormatFlags.NoWrap,
-        };
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        graphics.DrawString(text, InfoFont, brush, bounds, format);
+        graphics.DrawString(text, InfoFont, InfoText, bounds, InfoFormat);
     }
 
     private string[] BuildLines()

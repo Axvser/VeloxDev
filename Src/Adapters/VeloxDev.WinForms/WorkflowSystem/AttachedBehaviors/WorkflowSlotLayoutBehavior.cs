@@ -114,10 +114,15 @@ public sealed class WorkflowSlotLayoutBehavior
         }
     }
 
-    private sealed class SlotState
+    // 每张节点视图一个状态：LayoutUpdated 订阅活到视图被释放为止。
+    // 宿主行为只是释放钩子 —— VisualElement.Dispose 会走 DetachHostBehaviors，池子回收视图时由此退订；
+    // 只靠 Ensure(false) 不够，因为池销毁视图从不调用它（WorkflowSlotLayoutBehavior.cs 历史泄漏）。
+    private sealed class SlotState : IVisualHostBehavior
     {
         private readonly VisualElement owner;
         private readonly List<VisualItemsControl> enumerators = [];
+        private string[] enumeratorNames = [];
+        private string? enumeratorNamesText;
         private VisualHost? surface;
         private SlotLayoutPipelineCore? pipeline;
         private bool subscribed;
@@ -154,19 +159,17 @@ public sealed class WorkflowSlotLayoutBehavior
             }
 
             enumerators.Clear();
-            if (surface is not null)
-            {
-                surface.LayoutUpdated -= OnLayoutUpdated;
-                surface = null;
-            }
 
+            // RemoveHostBehavior 会回调 Detach，LayoutUpdated 订阅在这里释放。
+            owner.RemoveHostBehavior(this);
+            Detach();
             StopPipeline();
         }
 
-        private void HookSurface()
+        // 宿主行为接口：视图释放或换宿主时由 Easel 调用。
+        public void Attach(VisualHost host)
         {
-            var next = owner.Surface;
-            if (ReferenceEquals(next, surface))
+            if (ReferenceEquals(host, surface))
             {
                 return;
             }
@@ -176,16 +179,48 @@ public sealed class WorkflowSlotLayoutBehavior
                 surface.LayoutUpdated -= OnLayoutUpdated;
             }
 
-            surface = next;
+            surface = host;
+            surface.LayoutUpdated += OnLayoutUpdated;
+        }
+
+        public void Detach()
+        {
+            // 释放/换宿主时撤掉批次里的待办，别让树的共享批继续握着这张视图。
+            pipeline?.CancelPending();
             if (surface is not null)
             {
-                surface.LayoutUpdated += OnLayoutUpdated;
+                surface.LayoutUpdated -= OnLayoutUpdated;
+                surface = null;
+            }
+        }
+
+        private void HookSurface()
+        {
+            // Surface 尚不存在时（模板构造早于入树）先不注册；下一次 Ensure 扫描会再进来。
+            // 注册时机必须在 Surface 就绪后：AddHostBehavior 只在这个时刻同步到位，
+            // 之后 Dispose 才能通过 DetachHostBehaviors 摘掉订阅。
+            if (surface is not null)
+            {
+                return;
+            }
+
+            if (owner.Surface is not null)
+            {
+                owner.AddHostBehavior(this);
             }
         }
 
         private void EnsureEnumerators()
         {
-            foreach (var name in ParseNames(GetSlotEnumeratorNames(owner)))
+            // 布局每拍都会进来：名字没变就别再 Split+LINQ，缓存按原始文本比较即可。
+            var text = GetSlotEnumeratorNames(owner);
+            if (!string.Equals(text, enumeratorNamesText, StringComparison.Ordinal))
+            {
+                enumeratorNamesText = text;
+                enumeratorNames = ParseNames(text);
+            }
+
+            foreach (var name in enumeratorNames)
             {
                 if (FindNamed(owner, name) is VisualItemsControl items && !enumerators.Contains(items))
                 {
