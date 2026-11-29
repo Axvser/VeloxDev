@@ -73,8 +73,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         public AvaloniaViewportRestoreHost? RestoreHost { get; set; }
         public Action? RestoreAction { get; set; }
 
-        // 指针/按键路由复用同一具句柄：一次动作的路由是同步的，进门清零即可。
-        public WorkflowEventHandle RouteHandle { get; } = new();
+        // 键路由复用同一具句柄；指针句柄随 PointerEventPool 租来的参数一起走，不再自备。
         public WorkflowEventHandle KeyHandle { get; } = new();
 
         // 悬停时取焦点的那个连线控件（引用比较，避免每次指针移动都重复 Focus）。
@@ -390,39 +389,45 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
     // 返回这一笔输入的句柄。句柄是订阅者说「这一次不要框架那一手」的地方，而框架那一手就在调用方手上 ——
     // 平移、拖动、连线、缩放都在路由之后才决定动不动。丢掉句柄，订阅者的否决就没有任何人会读。
     private static WorkflowEventHandle? RoutePointer(
-        UserControl host, SurfaceState state, PlatformInput.PointerEventArgs e, PointerRouteKind kind)
+        UserControl host, SurfaceState state, PlatformInput.PointerEventArgs e, PointerRouteKind kind,
+        Point? canvasPoint = null)
     {
         if (host.DataContext is not ITreeComponent viewModel || state.Canvas is null)
             return null;
 
-        var point = e.GetPosition(state.Canvas);
+        // The move path already mapped the pointer to the canvas; reuse it rather than map the same event twice.
+        var point = canvasPoint ?? e.GetPosition(state.Canvas);
         var layer = (e.Source as Visual)?.ZIndex ?? 0;
-        var anchor = WorkflowSurfaceMath.ToCanvasLocalAnchor(point.X, point.Y, layer, viewModel.Layout);
+        // Canvas-local doubles: the rent resets the pooled Anchor in place, so no Anchor is allocated here.
+        var horizontal = point.X - viewModel.Layout.ActualOffset.Horizontal;
+        var vertical = point.Y - viewModel.Layout.ActualOffset.Vertical;
         var input = WorkflowInput.For(viewModel);
-        var target = ResolveTarget(e.Source, viewModel, anchor.Horizontal, anchor.Vertical, input.HitRadius);
+        var target = ResolveTarget(e.Source, viewModel, horizontal, vertical, input.HitRadius);
 
-        // 一条动作一具句柄；路由是同步的，所以复用同一具、进门清零即可。
-        var handle = state.RouteHandle;
-        handle.PreventDefault = false;
-        handle.StopPropagation = false;
-
+        // 一条动作一具（池化）句柄：租用时清零，Route 同步返回后仍可读，下一次同类租用才被复用。
         var modifiers = Modifiers(e.KeyModifiers);
         Wf.PointerEventArgs args = kind switch
         {
-            PointerRouteKind.Entered => new Wf.PointerEnteredEventArgs(anchor, modifiers, host, target, handle),
-            PointerRouteKind.Moved => new Wf.PointerMovedEventArgs(anchor, modifiers, host, target, handle),
-            PointerRouteKind.Exited => new Wf.PointerExitedEventArgs(anchor, modifiers, host, null, handle),
-            PointerRouteKind.Pressed => new Wf.PointerPressedEventArgs(
-                anchor, modifiers, state.PointerPressSource ?? host, target,
-                ButtonOf(e, state), ((PlatformInput.PointerPressedEventArgs)e).ClickCount, handle),
-            PointerRouteKind.Released => new Wf.PointerReleasedEventArgs(
-                anchor, modifiers, host, target, ButtonOf(e, state), 1, handle),
-            _ => new Wf.PointerWheelEventArgs(
-                anchor, modifiers, host, target,
-                -((PlatformInput.PointerWheelEventArgs)e).Delta.X, ((PlatformInput.PointerWheelEventArgs)e).Delta.Y, handle),
+            PointerRouteKind.Entered => Wf.PointerEventPool.RentEntered(
+                horizontal, vertical, layer, modifiers, host, target),
+            PointerRouteKind.Moved => Wf.PointerEventPool.RentMoved(
+                horizontal, vertical, layer, modifiers, host, target),
+            PointerRouteKind.Exited => Wf.PointerEventPool.RentExited(
+                horizontal, vertical, layer, modifiers, host, null),
+            PointerRouteKind.Pressed => Wf.PointerEventPool.RentPressed(
+                horizontal, vertical, layer, modifiers, state.PointerPressSource ?? host, target,
+                ButtonOf(e, state), ((PlatformInput.PointerPressedEventArgs)e).ClickCount),
+            PointerRouteKind.Released => Wf.PointerEventPool.RentReleased(
+                horizontal, vertical, layer, modifiers, host, target, ButtonOf(e, state), 1),
+            _ => Wf.PointerEventPool.RentWheel(
+                horizontal, vertical, layer, modifiers, host, target,
+                -((PlatformInput.PointerWheelEventArgs)e).Delta.X, ((PlatformInput.PointerWheelEventArgs)e).Delta.Y),
         };
 
         input.Route(args);
+
+        // Route 归还的是池里的实例，但句柄对象直到下一次同类租用才重置 —— 约定允许这里读它。
+        var handle = args.Handle;
         FocusHoveredLink(input, state);
         return handle;
     }
@@ -435,7 +440,9 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
     {
         if (source is Visual visual)
         {
-            foreach (Visual candidate in visual.GetSelfAndVisualAncestors())
+            // Self-then-parent chain, walked without the per-call enumerable GetSelfAndVisualAncestors() allocates.
+            // Same candidates in the same order; only the allocation differs.
+            for (Visual? candidate = visual; candidate is not null; candidate = candidate.GetVisualParent())
             {
                 switch (candidate)
                 {
@@ -1195,7 +1202,8 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             return;
         }
 
-        RoutePointer(host, state, e, PointerRouteKind.Moved);
+        // Reuse the canvas-local point computed above instead of mapping the same event a second time.
+        RoutePointer(host, state, e, PointerRouteKind.Moved, point);
     }
 
     private static void OnPointerExited(object? sender, PlatformInput.PointerEventArgs e)

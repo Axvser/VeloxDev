@@ -20,7 +20,7 @@ namespace VeloxDev.Adapters.NativeSamplers
             var topRight = radius1.TopRight + t * (radius2.TopRight - radius1.TopRight);
             var bottomLeft = radius1.BottomLeft + t * (radius2.BottomLeft - radius1.BottomLeft);
             var bottomRight = radius1.BottomRight + t * (radius2.BottomRight - radius1.BottomRight);
-            property.SetValue(target, new CornerRadius(topLeft, topRight, bottomRight, bottomLeft));
+            property.WriteTyped(ref working, target, new CornerRadius(topLeft, topRight, bottomRight, bottomLeft));
         }
     }
 }

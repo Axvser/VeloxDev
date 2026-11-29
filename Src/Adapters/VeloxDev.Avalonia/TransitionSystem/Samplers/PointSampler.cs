@@ -18,7 +18,7 @@ namespace VeloxDev.Adapters.NativeSamplers
 
             var x = point1.X + t * (point2.X - point1.X);
             var y = point1.Y + t * (point2.Y - point1.Y);
-            property.SetValue(target, new Point(x, y));
+            property.WriteTyped(ref working, target, new Point(x, y));
         }
     }
 }
