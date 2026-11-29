@@ -316,6 +316,99 @@ public sealed class MinimapPipelineTests
         Assert.IsTrue(scene.Pipeline.IsDirty);
     }
 
+    [TestMethod]
+    public void SingleNodeChangeUpdatesOneEntryWithoutRebuildingTheContext()
+    {
+        var tree = new StubTree();
+        var first = NewNode(0, 0);
+        var second = NewNode(1000, 0);
+        tree.Nodes.Add(first);
+        tree.Nodes.Add(second);
+        // 第三点钉住包围盒的右边与下边，让中间节点的移动不改变内容范围。
+        tree.Nodes.Add(NewNode(2000, 2000));
+
+        using var scene = new Scene(tree);
+        scene.Pipeline.Refresh();
+        var initial = scene.Pipeline.DrawContext!;
+
+        second.Anchor = new Anchor(1020, 20, 0);
+        scene.Pipeline.InvalidateNode(second);
+        Assert.IsTrue(scene.Pipeline.IsDirty);
+        scene.Pipeline.Refresh();
+
+        var incremental = scene.Pipeline.DrawContext!;
+        Assert.AreSame(initial, incremental, "a node change inside the content extents must reuse the context");
+
+        scene.Pipeline.Invalidate();
+        scene.Pipeline.Refresh();
+        var rebuilt = scene.Pipeline.DrawContext!;
+
+        Assert.AreEqual(rebuilt.Nodes[1].Left, incremental.Nodes[1].Left, 1e-9);
+        Assert.AreEqual(rebuilt.Nodes[1].Top, incremental.Nodes[1].Top, 1e-9);
+        Assert.AreEqual(rebuilt.MappedNodes[1].Left, incremental.MappedNodes[1].Left, 1e-9);
+        Assert.AreEqual(rebuilt.MappedNodes[1].Top, incremental.MappedNodes[1].Top, 1e-9);
+        Assert.AreEqual(rebuilt.ContentBounds.Left, incremental.ContentBounds.Left, 1e-9);
+        Assert.AreEqual(rebuilt.ContentBounds.Width, incremental.ContentBounds.Width, 1e-9);
+    }
+
+    [TestMethod]
+    public void NodeChangeThatMovesTheContentExtentsFallsBackToAFullRebuild()
+    {
+        var tree = new StubTree();
+        tree.Nodes.Add(NewNode(0, 0));
+        var edge = NewNode(1000, 0);
+        tree.Nodes.Add(edge);
+
+        using var scene = new Scene(tree);
+        scene.Pipeline.Refresh();
+        var initial = scene.Pipeline.DrawContext!;
+
+        edge.Anchor = new Anchor(4000, 3000, 0);
+        scene.Pipeline.InvalidateNode(edge);
+        scene.Pipeline.Refresh();
+        var refreshed = scene.Pipeline.DrawContext!;
+
+        Assert.AreNotSame(initial, refreshed);
+        Assert.AreEqual(4160d, refreshed.ContentBounds.Width, 1e-9);
+        Assert.AreEqual(3090d, refreshed.ContentBounds.Height, 1e-9);
+        Assert.AreEqual(4000d, refreshed.Nodes[1].Left, 1e-9);
+    }
+
+    [TestMethod]
+    public void ViewportUpdateReusesTheDrawContext()
+    {
+        var tree = new StubTree();
+        tree.Nodes.Add(NewNode(0, 0));
+        tree.Nodes.Add(NewNode(1000, 0));
+
+        using var scene = new Scene(tree);
+        scene.Pipeline.Refresh();
+        var initial = scene.Pipeline.DrawContext!;
+        var initialMapped = initial.MappedViewport;
+
+        scene.Viewport.ScrollOffsetX = 400d;
+        scene.Pipeline.InvalidateViewport();
+        Assert.IsFalse(scene.Pipeline.IsDirty, "a viewport-only change must not mark the node mapping stale");
+        scene.Pipeline.Refresh();
+
+        Assert.AreSame(initial, scene.Pipeline.DrawContext);
+        Assert.AreNotEqual(initialMapped.Left, scene.Pipeline.DrawContext!.MappedViewport.Left);
+    }
+
+    [TestMethod]
+    public void InvalidateNodeForAnUnknownNodeFallsBackToAFullInvalidation()
+    {
+        var tree = new StubTree();
+        tree.Nodes.Add(NewNode(0, 0));
+
+        using var scene = new Scene(tree);
+        scene.Pipeline.Refresh();
+
+        scene.Pipeline.InvalidateNode(NewNode(500, 500));
+
+        Assert.IsTrue(scene.Pipeline.IsDirty);
+    }
+
     private static StubNode NewNode(double x, double y)
         => new()
         {

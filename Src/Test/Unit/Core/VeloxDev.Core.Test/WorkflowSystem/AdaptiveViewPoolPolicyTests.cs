@@ -14,7 +14,8 @@ public sealed class AdaptiveViewPoolPolicyTests
 
         Assert.AreEqual(64, policy.BatchSize);
         Assert.AreEqual(8d, policy.FrameBudgetMilliseconds, 0.0001d);
-        Assert.AreEqual(0, policy.MaxRecycledViewsPerType);
+        // 上一轮把默认回收上限从 0（不限）改成 256/类型；这条断言当时没跟着改，一直是红的。
+        Assert.AreEqual(256, policy.MaxRecycledViewsPerType);
     }
 
     [TestMethod]
