@@ -2,6 +2,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Rendering;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -101,29 +102,30 @@ public class WorkflowMinimapOverlay : Control, IWorkflowMinimapOverlay, ICustomH
 
     // ── 画刷 ────────────────────────────────────────────────────────────────
 
+    // 默认画刷是属性默认值，会被每个浮层实例共享 —— 用不可变画刷，避免改一个实例的颜色影响全部。
     public static readonly StyledProperty<IBrush?> MinimapBackgroundProperty =
         AvaloniaProperty.Register<WorkflowMinimapOverlay, IBrush?>(nameof(MinimapBackground),
-            new SolidColorBrush(Color.FromArgb(0x33, 0x1E, 0x1E, 0x1E)));
+            new ImmutableSolidColorBrush(Color.FromArgb(0x33, 0x1E, 0x1E, 0x1E)));
 
     public static readonly StyledProperty<IBrush?> MinimapBorderBrushProperty =
         AvaloniaProperty.Register<WorkflowMinimapOverlay, IBrush?>(nameof(MinimapBorderBrush),
-            new SolidColorBrush(Color.FromArgb(220, 148, 163, 184)));
+            new ImmutableSolidColorBrush(Color.FromArgb(220, 148, 163, 184)));
 
     public static readonly StyledProperty<IBrush?> NodeBrushProperty =
         AvaloniaProperty.Register<WorkflowMinimapOverlay, IBrush?>(nameof(NodeBrush),
-            new SolidColorBrush(Color.FromArgb(220, 56, 189, 248)));
+            new ImmutableSolidColorBrush(Color.FromArgb(220, 56, 189, 248)));
 
     public static readonly StyledProperty<IBrush?> LinkBrushProperty =
         AvaloniaProperty.Register<WorkflowMinimapOverlay, IBrush?>(nameof(LinkBrush),
-            new SolidColorBrush(Color.FromArgb(180, 180, 200, 220)));
+            new ImmutableSolidColorBrush(Color.FromArgb(180, 180, 200, 220)));
 
     public static readonly StyledProperty<IBrush?> ViewportStrokeProperty =
         AvaloniaProperty.Register<WorkflowMinimapOverlay, IBrush?>(nameof(ViewportStroke),
-            new SolidColorBrush(Color.FromArgb(240, 255, 255, 255)));
+            new ImmutableSolidColorBrush(Color.FromArgb(240, 255, 255, 255)));
 
     public static readonly StyledProperty<IBrush?> ViewportFillProperty =
         AvaloniaProperty.Register<WorkflowMinimapOverlay, IBrush?>(nameof(ViewportFill),
-            new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)));
+            new ImmutableSolidColorBrush(Color.FromArgb(40, 255, 255, 255)));
 
     public static readonly StyledProperty<double> ViewportStrokeThicknessProperty =
         AvaloniaProperty.Register<WorkflowMinimapOverlay, double>(nameof(ViewportStrokeThickness), 1.5);
@@ -148,13 +150,19 @@ public class WorkflowMinimapOverlay : Control, IWorkflowMinimapOverlay, ICustomH
     public static readonly StyledProperty<double> MinimapMinSizeProperty =
         AvaloniaProperty.Register<WorkflowMinimapOverlay, double>(nameof(MinimapMinSize), 20d);
 
-    // 这些属性一变，映射或放置就过期：Metrics 只覆盖尺寸与可用角，滚动/内容偏移和视口尺寸不在其中。
-    private static readonly AvaloniaProperty[] MappingProperties =
+    // 只移动视口矩形、不改变任何节点几何的属性：滚动/内容偏移与视口尺寸。
+    // 它们走 InvalidateViewport：保留缓存好的节点映射，滚动一格不再重建 O(节点数) 的三份列表。
+    private static readonly AvaloniaProperty[] ViewportProperties =
     [
-        WorkflowTreeProperty,
         ScrollOffsetXProperty, ScrollOffsetYProperty,
         ContentOffsetXProperty, ContentOffsetYProperty,
         ViewportWidthProperty, ViewportHeightProperty,
+    ];
+
+    // 这些一变，映射或放置就过期：Metrics 只覆盖尺寸与可用角，滚动/内容偏移和视口尺寸不在其中。
+    private static readonly AvaloniaProperty[] MappingProperties =
+    [
+        WorkflowTreeProperty,
         IsMinimapVisibleProperty,
         MinimapWidthProperty, MinimapHeightProperty, MinimapMarginProperty, MinimapMinSizeProperty,
         AvailableRightProperty, AvailableTopProperty, AvailableBottomProperty,
@@ -309,7 +317,13 @@ public class WorkflowMinimapOverlay : Control, IWorkflowMinimapOverlay, ICustomH
         if (change.Property == WorkflowTreeProperty)
             pipeline.Tree = change.NewValue as ITreeComponent;
 
-        if (Array.IndexOf(MappingProperties, change.Property) >= 0)
+        if (Array.IndexOf(ViewportProperties, change.Property) >= 0)
+        {
+            // 只移动视口块：节点映射沿用上一趟，滚动不再重算 O(节点数) 的映射。
+            RefreshPipelineSettings();
+            pipeline.InvalidateViewport();
+        }
+        else if (Array.IndexOf(MappingProperties, change.Property) >= 0)
         {
             RefreshPipelineSettings();
             pipeline.Invalidate();
