@@ -31,7 +31,7 @@ public class TreeHelper : TreeHelper<ITreeComponent>
 /// </summary>
 /// <typeparam name="T">The type of the Tree ViewModel that this helper is designed for.</typeparam>
 [Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]
-public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, IWorkflowLayoutHost
+public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITreePointerTarget, IWorkflowLayoutHost
     where T : class, ITreeComponent
 {
     private IWorkflowLayoutSolver? layoutSolver;
@@ -265,6 +265,10 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, IWo
     /// <inheritdoc />
     public virtual void SetPointer(Anchor anchor)
         => Component?.StandardSetPointer(anchor);
+
+    /// <inheritdoc />
+    public virtual void SetPointerPosition(double horizontal, double vertical)
+        => Component?.StandardSetPointer(horizontal, vertical);
 
     /// <inheritdoc />
     public virtual void Virtualize(Viewport viewport)

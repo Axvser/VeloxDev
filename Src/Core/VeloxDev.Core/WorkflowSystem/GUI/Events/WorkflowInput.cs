@@ -295,7 +295,18 @@ public sealed class WorkflowInput
         // Keys have no default action: Core only routes them. Deleting is the host's — subscribe to KeyDown
         // and run link.DeleteCommand (the demos and the overlay take the same path: the library reports, the
         // host decides).
-        Bubble(e);
+        try
+        {
+            Bubble(e);
+        }
+        finally
+        {
+            // 池化键事件在同步路由结束时归还；适配器仍可在返回后立刻读它的句柄（见 KeyEventPool 的约定）。
+            if (e is IPooledKeyEventArgs)
+            {
+                KeyEventPool.Return(e);
+            }
+        }
     }
 
     // 指针换了目标：先给留下那个发一次 Exited，再给新那个发一次 Entered，然后才是这一条本身。

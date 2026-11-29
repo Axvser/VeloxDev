@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+
 namespace VeloxDev.WorkflowSystem;
 
 /// <summary>
@@ -65,8 +68,12 @@ public static class LinkHitTestEx
     /// the one on top, and skips the tree's own drag preview: the rubber band sits under the pointer by
     /// construction and must never be the thing that answers.
     ///
+    /// The same order is produced from <see cref="LinkHitIndex"/>: the index only narrows the candidates to the
+    /// links whose published bounds reach the point, and the three rules above run on them unchanged. A tree whose
+    /// link helpers do not publish change notifications falls back to the literal walk.
+    ///
     /// A node card is opaque, so a link that passes underneath one is not drawn there and does not answer
-    /// either — see <see cref="IsCoveredByANode"/>. A link's own port is the exception: the port is drawn on
+    /// either — see <c>IsCoveredByANode</c>. A link's own port is the exception: the port is drawn on
     /// the card's edge, and stopping on it still means "this link".
     /// </summary>
     /// <param name="tree">The tree to search.</param>
@@ -76,10 +83,32 @@ public static class LinkHitTestEx
     public static ILinkComponent? HitTestVisibleLinks(
         this ITreeComponent tree, double x, double y, double radius = DefaultHitRadius)
     {
-        var items = tree.GetHelper()?.VisibleItems;
-        if (items is null) return null;
+        var helper = tree.GetHelper();
+        if (helper is null) return null;
 
         var dragPreview = tree.VirtualLink;
+
+        // 空间索引只负责把候选缩到指针附近；命中、图层、遮挡与最上层规则仍按 VisibleItems 倒序逐条判 ——
+        // 与线性遍历同一条代码路径，所以两条路的结果不可能分叉。索引顺手把可见集返回，省掉第二次 getter。
+        var index = LinkHitIndexCache.For(tree);
+        var items = index.CollectCandidates(helper, x, y, radius, CandidateBuffer);
+        if (items is null) return null;
+
+        if (index.IsUsable)
+        {
+            var visibleNodes = index.VisibleNodes;
+            foreach (var link in CandidateBuffer)
+            {
+                if (ReferenceEquals(link, dragPreview)) continue;
+                if (!link.HitTest(x, y, radius)) continue;
+                if (IsCoveredByANode(visibleNodes, link, x, y, radius)) continue;
+                return link;
+            }
+
+            return null;
+        }
+
+        // 没有索引能力（自定义 Helper 未实现 ILinkCurveObservable）：保持原来的线性遍历。
         for (var i = items.Count - 1; i >= 0; i--)
         {
             if (items[i] is not ILinkComponent link) continue;
@@ -91,6 +120,11 @@ public static class LinkHitTestEx
 
         return null;
     }
+
+    // 候选列表按线程复用：一次查询是同步的，返回前不会再有第二趟。
+    [ThreadStatic] private static List<ILinkComponent>? candidateBuffer;
+
+    private static List<ILinkComponent> CandidateBuffer => candidateBuffer ??= [];
 
     /// <summary>
     /// Whether a node card is drawn over <paramref name="x"/>/<paramref name="y"/>, in which case the link
@@ -116,15 +150,40 @@ public static class LinkHitTestEx
                 continue;
             }
 
-            var left = node.Anchor.Horizontal;
-            var top = node.Anchor.Vertical;
-            if (x >= left && x <= left + node.Size.Width && y >= top && y <= top + node.Size.Height)
+            if (Covers(node, x, y))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    // 已索引路径：只看可见节点本身，不再为了找节点而越过整张可见集里的连线。
+    private static bool IsCoveredByANode(
+        List<INodeComponent> nodes, ILinkComponent link, double x, double y, double radius)
+    {
+        if (NearOwnPort(link, x, y, radius))
+        {
+            return false;
+        }
+
+        for (var i = nodes.Count - 1; i >= 0; i--)
+        {
+            if (Covers(nodes[i], x, y))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool Covers(INodeComponent node, double x, double y)
+    {
+        var left = node.Anchor.Horizontal;
+        var top = node.Anchor.Vertical;
+        return x >= left && x <= left + node.Size.Width && y >= top && y <= top + node.Size.Height;
     }
 
     private static bool NearOwnPort(ILinkComponent link, double x, double y, double radius)

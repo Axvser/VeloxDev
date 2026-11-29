@@ -1192,8 +1192,8 @@ public sealed class WorkflowLinkOverlay : GraphicsView
 
         // target 用路由**已经在维护**的那个指针目标，不再要求「指针停在一条线上」：Ctrl+Z 是树级的键，
         // 指针在空白画布上时链的尽头仍是树（占位/拖拽预览那类旧 sender 也不参与判定）。
-        input.Route(new Wf.KeyDownEventArgs(
-            ToKey(e.Key), (int)e.Key, WorkflowSurfaceBehavior.ModifiersNow(), false, this, input.PointerTarget, new WorkflowEventHandle()));
+        input.Route(Wf.KeyEventPool.RentKeyDown(
+            ToKey(e.Key), (int)e.Key, WorkflowSurfaceBehavior.ModifiersNow(), false, this, input.PointerTarget));
 
         // 只吞本层自己那一手管的键，否则方向键、翻页键、空格会被一起吃掉（与 WinUI/Avalonia/Jalium 同形）。
         if (e.Key == Windows.System.VirtualKey.Delete)
@@ -1210,8 +1210,8 @@ public sealed class WorkflowLinkOverlay : GraphicsView
             return;
         }
 
-        input.Route(new Wf.KeyUpEventArgs(
-            ToKey(e.Key), (int)e.Key, WorkflowSurfaceBehavior.ModifiersNow(), false, this, input.PointerTarget, new WorkflowEventHandle()));
+        input.Route(Wf.KeyEventPool.RentKeyUp(
+            ToKey(e.Key), (int)e.Key, WorkflowSurfaceBehavior.ModifiersNow(), false, this, input.PointerTarget));
     }
 
     // 键按字母/数字/功能键三段连续区间做算术映射（两边枚举的这几段都是连续的），其余逐个点名，没点到的报 Unknown。

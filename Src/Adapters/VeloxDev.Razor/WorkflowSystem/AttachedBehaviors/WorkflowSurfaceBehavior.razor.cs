@@ -208,19 +208,18 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
 
         var mapped = ToKey(e.Key, e.Code);
         var modifiers = ModifiersOf(e.CtrlKey, e.ShiftKey, e.AltKey, e.MetaKey);
-        WorkflowEventHandle handle = new();
 
         // 键没有坐标，目标取路由**已经在跟踪**的那个指针目标（与六家原生适配器同形）：指针停在空白画布上时
         // 它是 null，链的尽头仍是树，Ctrl+Z 这类树级的键因此照常走得到。
         if (isDown)
         {
-            input.Route(new Wf.KeyDownEventArgs(
-                mapped, RawKeyCode(e.Key), modifiers, e.Repeat, _surfaceRoot, input.PointerTarget, handle));
+            input.Route(Wf.KeyEventPool.RentKeyDown(
+                mapped, RawKeyCode(e.Key), modifiers, e.Repeat, _surfaceRoot, input.PointerTarget));
         }
         else
         {
-            input.Route(new Wf.KeyUpEventArgs(
-                mapped, RawKeyCode(e.Key), modifiers, e.Repeat, _surfaceRoot, input.PointerTarget, handle));
+            input.Route(Wf.KeyEventPool.RentKeyUp(
+                mapped, RawKeyCode(e.Key), modifiers, e.Repeat, _surfaceRoot, input.PointerTarget));
         }
 
         await Task.CompletedTask;

@@ -197,7 +197,11 @@ public sealed class WorkflowNodeDragBehavior
             pendingY = 0f;
             applyClock.Restart();
 
-            if (node.MoveCommand.CanExecute(new Offset(dx, dy)))
+            if (node.GetHelper() is INodeDeltaMove delta)
+            {
+                delta.MoveBy(dx, dy);
+            }
+            else if (node.MoveCommand.CanExecute(new Offset(dx, dy)))
             {
                 node.MoveCommand.Execute(new Offset(dx, dy));
             }

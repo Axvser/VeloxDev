@@ -1099,21 +1099,27 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
-        var anchor = ToCanvasLocalAnchor(state, e, viewModel.Layout);
-        viewModel.SetPointerCommand.Execute(anchor);
+        var (canvasX, canvasY) = ToCanvasLocalCoordinates(state, e, viewModel.Layout);
+        if (viewModel.GetHelper() is ITreePointerTarget pointerTarget)
+        {
+            pointerTarget.SetPointerPosition(canvasX, canvasY);
+        }
+        else
+        {
+            viewModel.SetPointerCommand.Execute(new Anchor(canvasX, canvasY, 0));
+        }
 
         // 拉线期间把指针下的候选接收口报给树：槽的 preview 位和虚拟连线的阶段都靠它；
         // 这一笔输入路由本来就没被压掉，所以不额外改写它。
         if (viewModel.VirtualLink.IsVisible)
         {
-            viewModel.StandardSetPreviewReceiver(
-                SlotHitTestEx.HitTest(viewModel, anchor.Horizontal, anchor.Vertical));
+            viewModel.StandardSetPreviewReceiver(SlotHitTestEx.HitTest(viewModel, canvasX, canvasY));
         }
 
         // 把同一份 canvas-local 坐标交给输入面：被指到的对象由适配器从来源视觉的 DataContext 判出来。
-        // 位置已经算过一次（上面给 SetPointerCommand），这里传进去复用，不再重复换算。
+        // 位置已经算过一次（上面给 SetPointer），这里传进去复用，不再重复换算。
         RoutePointer(state, viewModel, e, host, e.OriginalSource as DependencyObject,
-            PointerRouteKind.Moved, canvasX: anchor.Horizontal, canvasY: anchor.Vertical);
+            PointerRouteKind.Moved, canvasX: canvasX, canvasY: canvasY);
     }
 
     // 指针进入宿主边界。
@@ -1151,13 +1157,6 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         return (
             EffectiveScrollX(state) + point.X - canvasTranslateX - layout.ActualOffset.Horizontal,
             EffectiveScrollY(state) + point.Y - canvasTranslateY - layout.ActualOffset.Vertical);
-    }
-
-    // 只给还需要 Anchor 的调用方（SetPointerCommand / SlotHitTest）：坐标本身走上面的元组，不额外分配。
-    private static Anchor ToCanvasLocalAnchor(SurfaceState state, PointerRoutedEventArgs e, CanvasLayout layout)
-    {
-        var (x, y) = ToCanvasLocalCoordinates(state, e, layout);
-        return new Anchor(x, y, 0);
     }
 
     // 指针真的离开宿主边界（而不是在子元素之间移动 —— 那条 PointerExited 也会冒泡到这里）。
@@ -1257,8 +1256,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
         // target 用路由**已经在维护**的那个指针目标，不再要求「指针停在一条线上」：Ctrl+Z 是树级的键，
         // 指针在空白画布上时链的尽头仍是树（占位/拖拽预览那类旧 sender 也不参与判定）。
-        input.Route(new Wf.KeyDownEventArgs(
-            ToKey(e.Key), (int)e.Key, KeyModifiersNow(), false, host, input.PointerTarget, new WorkflowEventHandle()));
+        input.Route(Wf.KeyEventPool.RentKeyDown(
+            ToKey(e.Key), (int)e.Key, KeyModifiersNow(), false, host, input.PointerTarget));
 
         // 只吞本层自己那一手管的键。先前无条件吞，于是指针停在一条线上时方向键、翻页键、空格全被吃掉，
         // 画布那段时间对键盘整段无响应；Avalonia 只有 Delete 走得到这里、Jalium 也只吞 Delete，与它们同形。
@@ -1276,8 +1275,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         var input = WorkflowInput.For(viewModel);
-        input.Route(new Wf.KeyUpEventArgs(
-            ToKey(e.Key), (int)e.Key, KeyModifiersNow(), false, host, input.PointerTarget, new WorkflowEventHandle()));
+        input.Route(Wf.KeyEventPool.RentKeyUp(
+            ToKey(e.Key), (int)e.Key, KeyModifiersNow(), false, host, input.PointerTarget));
     }
 
     // 一个物理指针动作对应哪种路由参数。这里取代原先每个调用点各传一个捕获闭包的做法（每次路由省 88 B）。

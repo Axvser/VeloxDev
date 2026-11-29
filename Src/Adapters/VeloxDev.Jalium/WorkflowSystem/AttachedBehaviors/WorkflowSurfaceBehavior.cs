@@ -151,11 +151,8 @@ public static class WorkflowSurfaceBehavior
         // 视口恢复状态机：捕获、排队、只恢复一次都在 Core，本类只提供延迟与落点。
         public SurfaceViewportRestoreCore? Restore;
 
-        // 键盘路由的句柄：键不进 PointerEventPool（池只有指针族），而一次按键路由同样是同步读完的，
-        // 所以本表面留一个，每次路由开头清零 —— 上一笔的裁决不会漏进这一笔（见 BeginRoute）。
-        public WorkflowEventHandle RouteHandle { get; } = new();
-
         // 虚拟连线端点的落点：SetPointer 会把它拷成新 Anchor，所以这个实例同样只在一次移动内有效。
+        // 只在 Helper 没实现 ITreePointerTarget 的回退路径里用；键事件已走 KeyEventPool。
         public Anchor PointerAnchor { get; } = new();
 
         // 一次缩放提交里先测量节点、后重画连线；两趟合并成一趟时收集到的连线视图，到这里复用。
@@ -1278,10 +1275,17 @@ public static class WorkflowSurfaceBehavior
         // 复用的 PointerAnchor 只在这条命令内有效：它把坐标拷进 Receiver.Anchor，不留引用。
         if (tree.VirtualLink is { IsVisible: true, Sender: not null, Receiver: not null })
         {
-            state.PointerAnchor.Horizontal = world.X;
-            state.PointerAnchor.Vertical = world.Y;
-            state.PointerAnchor.Layer = 0;
-            tree.SetPointerCommand.Execute(state.PointerAnchor);
+            if (tree.GetHelper() is ITreePointerTarget pointerTarget)
+            {
+                pointerTarget.SetPointerPosition(world.X, world.Y);
+            }
+            else
+            {
+                state.PointerAnchor.Horizontal = world.X;
+                state.PointerAnchor.Vertical = world.Y;
+                state.PointerAnchor.Layer = 0;
+                tree.SetPointerCommand.Execute(state.PointerAnchor);
+            }
         }
 
         // 橡皮筋挂着的那段时间不转发 PointerMoved，否则沿途经过的实连线会一路亮起；
@@ -1554,8 +1558,8 @@ public static class WorkflowSurfaceBehavior
 
         // 键也过输入路由。target 用路由**已经在维护**的那个指针目标，不再要求「指针停在一条线上」：
         // Ctrl+Z 是树级的键，指针在空白画布上时链的尽头仍是树。
-        input.Route(new Wf.KeyDownEventArgs(
-            ToKey(e.Key), (int)e.Key, Modifiers(e.KeyboardModifiers), false, host, input.PointerTarget, BeginRoute(state)));
+        input.Route(Wf.KeyEventPool.RentKeyDown(
+            ToKey(e.Key), (int)e.Key, Modifiers(e.KeyboardModifiers), false, host, input.PointerTarget));
 
         // 只吞本层自己那一手管的键。先前只在指针下有连线时才转发、且无条件吞 Delete，方向键与翻页键因此
         // 进不来；其余六家也只吞 Delete，与它们同形。
@@ -1572,8 +1576,8 @@ public static class WorkflowSurfaceBehavior
             return;
         }
 
-        input.Route(new Wf.KeyUpEventArgs(
-            ToKey(e.Key), (int)e.Key, Modifiers(e.KeyboardModifiers), false, host, input.PointerTarget, BeginRoute(state)));
+        input.Route(Wf.KeyEventPool.RentKeyUp(
+            ToKey(e.Key), (int)e.Key, Modifiers(e.KeyboardModifiers), false, host, input.PointerTarget));
     }
 
     // 四种指针动作只差构造哪个 args；句柄、位置与目标的取法相同。用枚举而不是 Func<...>：每个事件
@@ -1595,14 +1599,6 @@ public static class WorkflowSurfaceBehavior
     //   3. 回车/退出等 Core 在路由里合成的 entered/exited 已经各自 Snapshot 位置，可以安全留存。
     // 这条契约在 Jalium 的输入面上成立：订阅者（含本类 OnLinkPointerPressed）都在回调内同步读完，
     // 没有任何一处把 e.Position / e.Handle 存进字段。
-    private static WorkflowEventHandle BeginRoute(SurfaceState state)
-    {
-        var handle = state.RouteHandle;
-        handle.PreventDefault = false;
-        handle.StopPropagation = false;
-        return handle;
-    }
-
     // 两个系各取一次：anchor 是宿主系（菜单定位按宿主坐标算屏幕坐标），world 是画布系。
     // 命中判定在 Core 里拿指针去比 node.Anchor / node.Size（模型系），画布自己带着世界位移，
     // 所以画布系坐标**就是**模型系 —— 不需要再减什么，减了就是那个静默的系统性偏移。

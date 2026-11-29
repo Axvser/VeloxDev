@@ -174,7 +174,17 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
         }
 
         var current = e.GetPosition(state.CoordinateHost);
-        node.MoveCommand.Execute(new Offset(current.X - state.LastPosition.X, current.Y - state.LastPosition.Y));
+        var dx = current.X - state.LastPosition.X;
+        var dy = current.Y - state.LastPosition.Y;
+        if (node.GetHelper() is INodeDeltaMove delta)
+        {
+            delta.MoveBy(dx, dy);
+        }
+        else
+        {
+            node.MoveCommand.Execute(new Offset(dx, dy));
+        }
+
         state.LastPosition = current;
         e.Handled = true;
     }

@@ -16,7 +16,7 @@ public class NodeHelper : NodeHelper<INodeComponent>
 /// [ Component Helper ] Provide standard supports for Node Component
 /// </summary>
 /// <typeparam name="T"> The type of the Node ViewModel that this helper is designed for. </typeparam>
-public class NodeHelper<T> : INodeHelper, INodeEvents, IInputEvents, IConditionalSlotProviders
+public class NodeHelper<T> : INodeHelper, INodeEvents, INodeMoveEvents, INodeDeltaMove, IInputEvents, IConditionalSlotProviders
     where T : class, INodeComponent
 {
     /// <summary>The node this helper is installed on, when it matches <typeparamref name="T"/>.</summary>
@@ -102,6 +102,13 @@ public class NodeHelper<T> : INodeHelper, INodeEvents, IInputEvents, IConditiona
     }
 
     /// <inheritdoc />
+    public virtual void MoveBy(double horizontal, double vertical)
+    {
+        Component?.StandardMove(horizontal, vertical);
+        Component?.Parent?.GetHelper().MarkDirty();
+    }
+
+    /// <inheritdoc />
     public virtual void Delete() => Component?.StandardDelete();
 
     /// <summary>
@@ -128,7 +135,7 @@ public class NodeHelper<T> : INodeHelper, INodeEvents, IInputEvents, IConditiona
 
     /// <summary>
     /// Asks the host whether a placement may happen, and hands back the handle the caller must pass on to
-    /// <see cref="RaiseMoved"/>. Called by the framework after it has computed both ends, before it touches the
+    /// <c>RaiseMoved</c>. Called by the framework after it has computed both ends, before it touches the
     /// model.
     /// </summary>
     /// <param name="from">Where the node is now, layer included.</param>
@@ -143,14 +150,32 @@ public class NodeHelper<T> : INodeHelper, INodeEvents, IInputEvents, IConditiona
     /// <summary>Reports a placement that happened, unless the handle silenced it.</summary>
     /// <param name="from">Where the node was, layer included.</param>
     /// <param name="to">Where it is now, layer included.</param>
-    /// <param name="handle">The handle <see cref="RaiseMoving"/> returned.</param>
+    /// <param name="handle">The handle <c>RaiseMoving</c> returned.</param>
     public virtual void RaiseMoved(Anchor from, Anchor to, WorkflowEventHandle handle)
     {
         if (handle.StopPropagation || Component is not { } node) return;
         Moved?.Invoke(node, new NodeMoveEventArgs(node, from, to, handle));
     }
 
-    /// <summary>Asks the host whether a resize may happen; see <see cref="RaiseMoving"/>.</summary>
+    /// <inheritdoc />
+    public bool HasMoveSubscribers => Moving is not null || Moved is not null;
+
+    /// <summary>Raises <c>Moving</c> with an argument the caller built for one move.</summary>
+    /// <param name="args">The argument; <see cref="NodeMoveEventArgs.From"/>/<see cref="NodeMoveEventArgs.To"/> are complete placements.</param>
+    public virtual void RaiseMoving(NodeMoveEventArgs args)
+    {
+        if (Component is { } node) Moving?.Invoke(node, args);
+    }
+
+    /// <summary>Raises <c>Moved</c> with the same argument the moving phase used.</summary>
+    /// <param name="args">The argument from the moving phase.</param>
+    public virtual void RaiseMoved(NodeMoveEventArgs args)
+    {
+        if (args.Handle.StopPropagation || Component is not { } node) return;
+        Moved?.Invoke(node, args);
+    }
+
+    /// <summary>Asks the host whether a resize may happen; see <c>RaiseMoving</c>.</summary>
     /// <param name="from">The current size.</param>
     /// <param name="to">The size it is going to.</param>
     public virtual WorkflowEventHandle RaiseResizing(Size from, Size to)
@@ -170,7 +195,7 @@ public class NodeHelper<T> : INodeHelper, INodeEvents, IInputEvents, IConditiona
         Resized?.Invoke(node, new NodeResizeEventArgs(node, from, to, handle));
     }
 
-    /// <summary>Asks the host whether the node may be torn down; see <see cref="RaiseMoving"/>.</summary>
+    /// <summary>Asks the host whether the node may be torn down; see <c>RaiseMoving</c>.</summary>
     public virtual WorkflowEventHandle RaiseDeleting()
     {
         var handle = new WorkflowEventHandle();

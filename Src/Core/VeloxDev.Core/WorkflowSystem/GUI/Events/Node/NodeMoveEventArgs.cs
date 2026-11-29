@@ -13,8 +13,9 @@ namespace VeloxDev.WorkflowSystem;
 /// </para>
 /// <para>
 /// Raised twice for one move: <c>Moving</c> before the framework applies it — where
-/// <see cref="WorkflowEventHandle.PreventDefault"/> pins the node where it is — and <c>Moved</c> after, carrying
-/// the same handle.
+/// <see cref="WorkflowEventHandle.PreventDefault"/> pins the node where it is — and <c>Moved</c> after.
+/// A helper implementing <see cref="INodeMoveEvents"/> raises both phases with one instance; it belongs to that
+/// move and is never reused for the next one, so a subscriber may keep it (and <see cref="From"/>) to undo later.
 /// </para>
 /// </remarks>
 public sealed class NodeMoveEventArgs : EventArgs

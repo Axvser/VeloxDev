@@ -7,7 +7,7 @@ namespace VeloxDev.WorkflowSystem;
 /// closer to the target can refuse that one press.
 /// </remarks>
 /// <seealso cref="KeyEventArgs"/>
-public sealed class KeyDownEventArgs : KeyEventArgs
+public sealed class KeyDownEventArgs : KeyEventArgs, IPooledKeyEventArgs
 {
     /// <summary>Creates the argument.</summary>
     /// <param name="key">The key, or <see cref="InputKey.Unknown"/>.</param>
@@ -21,6 +21,11 @@ public sealed class KeyDownEventArgs : KeyEventArgs
         InputKey key, int rawKeyCode, InputModifiers modifiers, bool isRepeat,
         object? source, IWorkflowComponent? target, WorkflowEventHandle handle)
         : base(key, rawKeyCode, modifiers, isRepeat, source, target, handle)
+    {
+    }
+
+    /// <summary>Creates the reusable shape used by <see cref="KeyEventPool"/>.</summary>
+    internal KeyDownEventArgs()
     {
     }
 }

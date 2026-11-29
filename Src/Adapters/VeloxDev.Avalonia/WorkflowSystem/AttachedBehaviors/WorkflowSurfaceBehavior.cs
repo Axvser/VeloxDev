@@ -73,9 +73,6 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         public AvaloniaViewportRestoreHost? RestoreHost { get; set; }
         public Action? RestoreAction { get; set; }
 
-        // 键路由复用同一具句柄；指针句柄随 PointerEventPool 租来的参数一起走，不再自备。
-        public WorkflowEventHandle KeyHandle { get; } = new();
-
         // 悬停时取焦点的那个连线控件（引用比较，避免每次指针移动都重复 Focus）。
         public Control? HoverFocus { get; set; }
 
@@ -1190,15 +1187,23 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             return;
 
         var point = e.GetPosition(state.Canvas);
-        var pointer = WorkflowSurfaceMath.ToCanvasLocalAnchor(point.X, point.Y, 0, viewModel.Layout);
-        viewModel.SetPointerCommand.Execute(pointer);
+        var layout = viewModel.Layout;
+        var localX = WorkflowSurfaceMath.ToCanvasLocal(point.X, layout.ActualOffset.Horizontal);
+        var localY = WorkflowSurfaceMath.ToCanvasLocal(point.Y, layout.ActualOffset.Vertical);
+        if (viewModel.GetHelper() is ITreePointerTarget pointerTarget)
+        {
+            pointerTarget.SetPointerPosition(localX, localY);
+        }
+        else
+        {
+            viewModel.SetPointerCommand.Execute(new Anchor(localX, localY, 0));
+        }
 
         // 连线建立过程中橡皮筋就在指针底下，逐帧判悬停只会把沿途那些实连线点亮（VirtualLink 仅在拖时可见）。
         // 候选接收口仍要报给树：几何命中不看可视树，Slot 的 preview 位与虚拟连线的阶段都由它驱动。
         if (viewModel.VirtualLink is { IsVisible: true })
         {
-            viewModel.StandardSetPreviewReceiver(
-                SlotHitTestEx.HitTest(viewModel, pointer.Horizontal, pointer.Vertical));
+            viewModel.StandardSetPreviewReceiver(SlotHitTestEx.HitTest(viewModel, localX, localY));
             return;
         }
 
@@ -1227,12 +1232,9 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         // 键也过输入路由。target 用路由**已经在维护**的那个指针目标，不再要求「指针停在一条线上」：
         // Ctrl+Z 是树级的键，指针在空白画布上时链的尽头仍是树。
         // Avalonia 的键事件参数不带自动重复标记（WPF 的 IsRepeat 在这里没有对应），所以一律报 false。
-        var handle = state.KeyHandle;
-        handle.PreventDefault = false;
-        handle.StopPropagation = false;
-        input.Route(new Wf.KeyDownEventArgs(
+        input.Route(Wf.KeyEventPool.RentKeyDown(
             ToKey(e.Key), (int)e.Key, Modifiers(e.KeyModifiers), false,
-            host, input.PointerTarget, handle));
+            host, input.PointerTarget));
 
         // 只吞本层自己那一手管的键。先前无条件吞，于是指针停在一条线上时方向键、翻页键、空格全被吃掉，
         // 画布那段时间对键盘整段无响应；其它适配器也只吞 Delete，与它们同形。
@@ -1251,12 +1253,9 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             return;
 
         var input = WorkflowInput.For(viewModel);
-        var handle = state.KeyHandle;
-        handle.PreventDefault = false;
-        handle.StopPropagation = false;
-        input.Route(new Wf.KeyUpEventArgs(
+        input.Route(Wf.KeyEventPool.RentKeyUp(
             ToKey(e.Key), (int)e.Key, Modifiers(e.KeyModifiers), false,
-            host, input.PointerTarget, handle));
+            host, input.PointerTarget));
     }
 
     private static Wf.MouseButton ButtonOf(PlatformInput.PointerEventArgs e, SurfaceState state)

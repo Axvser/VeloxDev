@@ -246,7 +246,15 @@ public sealed class WorkflowNodeDragBehavior
             return;
         }
 
-        node.MoveCommand.Execute(new Offset(deltaX, deltaY));
+        if (node.GetHelper() is INodeDeltaMove delta)
+        {
+            delta.MoveBy(deltaX, deltaY);
+        }
+        else
+        {
+            node.MoveCommand.Execute(new Offset(deltaX, deltaY));
+        }
+
         state.LastX = point.Position.X;
         state.LastY = point.Position.Y;
 
@@ -344,7 +352,15 @@ public sealed class WorkflowNodeDragBehavior
                     return;
                 }
 
-                node.MoveCommand.Execute(new Offset(deltaX, deltaY));
+                if (node.GetHelper() is INodeDeltaMove delta)
+                {
+                    delta.MoveBy(deltaX, deltaY);
+                }
+                else
+                {
+                    node.MoveCommand.Execute(new Offset(deltaX, deltaY));
+                }
+
                 state.LastPanX = e.TotalX;
                 state.LastPanY = e.TotalY;
 

@@ -19,9 +19,6 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
         public FrameworkElement? CoordinateHost { get; set; }
         // 按下时解析一次：每次 PointerMoved 再沿可视树找节点会分配迭代器与 OfType，拖动热路径上没必要。
         public INodeComponent? Node { get; set; }
-        // 一次拖动复用同一个 Offset：Move 的命令体在起点同步读走水平/垂直增量（NodeDefaultViewModel.Move
-        // → Helper.Move → StandardMove），不在命令里留存这个参数。
-        public Offset Delta { get; } = new();
     }
 
     public static readonly DependencyProperty IsEnabledProperty = DependencyProperty.RegisterAttached(
@@ -172,9 +169,17 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
         }
 
         var current = e.GetCurrentPoint(state.CoordinateHost).Position;
-        state.Delta.Horizontal = current.X - state.LastPosition.X;
-        state.Delta.Vertical = current.Y - state.LastPosition.Y;
-        node.MoveCommand.Execute(state.Delta);
+        var dx = current.X - state.LastPosition.X;
+        var dy = current.Y - state.LastPosition.Y;
+        if (node.GetHelper() is INodeDeltaMove delta)
+        {
+            delta.MoveBy(dx, dy);
+        }
+        else
+        {
+            node.MoveCommand.Execute(new Offset(dx, dy));
+        }
+
         state.LastPosition = current;
         e.Handled = true;
     }

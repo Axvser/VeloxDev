@@ -822,15 +822,23 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         var point = e.GetPosition(state.Canvas);
-        var pointer = WorkflowSurfaceMath.ToCanvasLocalAnchor(point.X, point.Y, 0, viewModel.Layout);
-        viewModel.SetPointerCommand.Execute(pointer);
+        var layout = viewModel.Layout;
+        var localX = WorkflowSurfaceMath.ToCanvasLocal(point.X, layout.ActualOffset.Horizontal);
+        var localY = WorkflowSurfaceMath.ToCanvasLocal(point.Y, layout.ActualOffset.Vertical);
+        if (viewModel.GetHelper() is ITreePointerTarget pointerTarget)
+        {
+            pointerTarget.SetPointerPosition(localX, localY);
+        }
+        else
+        {
+            viewModel.SetPointerCommand.Execute(new Anchor(localX, localY, 0));
+        }
 
         // 拉线时指针下正挂着橡皮筋，那段时间不转发，否则沿途实连线会一路亮起；
         // 但候选接收口仍要报给树 —— 拖动经过哪些口由几何命中回答，Slot 的 preview 位和虚拟连线的阶段都靠它。
         if (viewModel.VirtualLink.IsVisible)
         {
-            viewModel.StandardSetPreviewReceiver(
-                SlotHitTestEx.HitTest(viewModel, pointer.Horizontal, pointer.Vertical));
+            viewModel.StandardSetPreviewReceiver(SlotHitTestEx.HitTest(viewModel, localX, localY));
             return;
         }
 
@@ -1291,8 +1299,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
         // target 用路由**已经在维护**的那个指针目标，不再要求「指针停在一条线上」：Ctrl+Z 是树级的键，
         // 指针在空白画布上时链的尽头仍是树（占位/拖拽预览那类旧 sender 也不参与判定）。
-        input.Route(new Wf.KeyDownEventArgs(
-            ToKey(e.Key), (int)e.Key, Modifiers(), e.IsRepeat, host, input.PointerTarget, new WorkflowEventHandle()));
+        input.Route(Wf.KeyEventPool.RentKeyDown(
+            ToKey(e.Key), (int)e.Key, Modifiers(), e.IsRepeat, host, input.PointerTarget));
 
         // 只吞本层自己那一手管的键。先前无条件吞，于是指针停在一条线上时方向键、翻页键、空格全被吃掉，
         // 画布那段时间对键盘整段无响应；Avalonia 只有 Delete 走得到这里、Jalium 也只吞 Delete，与它们同形。
@@ -1316,8 +1324,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         var input = WorkflowInput.For(viewModel);
-        input.Route(new Wf.KeyUpEventArgs(
-            ToKey(e.Key), (int)e.Key, Modifiers(), e.IsRepeat, host, input.PointerTarget, new WorkflowEventHandle()));
+        input.Route(Wf.KeyEventPool.RentKeyUp(
+            ToKey(e.Key), (int)e.Key, Modifiers(), e.IsRepeat, host, input.PointerTarget));
     }
 
     private static void OnMouseUp(object sender, MouseButtonEventArgs e)
