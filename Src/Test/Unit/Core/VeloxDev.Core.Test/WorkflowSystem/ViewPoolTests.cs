@@ -128,11 +128,34 @@ public sealed class ViewPoolTests
 
         Assert.IsFalse(view.Visible);
         Assert.AreEqual(1, scene.Factory.CreatedViews.Count);
+        Assert.AreEqual(1, scene.Container.DestroyCount);
+        Assert.AreEqual(0, scene.Pool.ActiveViewCount);
 
         source.Add(new FakeItemB());
         scene.Scheduler.RunAll();
 
         Assert.AreEqual(1, scene.Factory.CreatedViews.Count);
+    }
+
+    [TestMethod]
+    public void DisposeDestroysActiveAndRecycledViews()
+    {
+        var source = new ObservableCollection<IWorkflowComponent> { new FakeItemA(), new FakeItemB() };
+        var scene = new FakeScene(source, batchSize: 2);
+        scene.Scheduler.RunAll();
+
+        Assert.AreEqual(2, scene.Pool.ActiveViewCount);
+
+        // 移除一项后视图进回收池；Dispose 必须连池里的视图也销毁，不能只清 active。
+        source.RemoveAt(1);
+        Assert.AreEqual(1, scene.Pool.ActiveViewCount);
+        Assert.AreEqual(1, scene.Pool.RecycledViewCount);
+
+        scene.System.Dispose();
+
+        Assert.AreEqual(2, scene.Container.DestroyCount);
+        Assert.AreEqual(0, scene.Pool.ActiveViewCount);
+        Assert.AreEqual(0, scene.Pool.RecycledViewCount);
     }
 
     [TestMethod]
