@@ -27,7 +27,7 @@ namespace VeloxDev.TransitionSystem.NativeSamplers
             {
                 value = d1 + (d2 - d1) * t;
             }
-            property.SetValue(target, value);
+            property.WriteTyped(ref working, target, value);
         }
     }
 }

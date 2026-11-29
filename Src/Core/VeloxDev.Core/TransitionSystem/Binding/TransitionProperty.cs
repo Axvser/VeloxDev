@@ -21,7 +21,7 @@ namespace VeloxDev.TransitionSystem.Abstractions;
 /// deliberately, since narrowing that would silently stop animations that work today.
 /// </para>
 /// </remarks>
-public sealed class TransitionProperty : ITransitionProperty, IEquatable<TransitionProperty>
+public sealed class TransitionProperty : ITransitionProperty, ITypedTransitionProperty, IEquatable<TransitionProperty>
 {
     private readonly PathSegment[] _segments;
     private readonly ParameterExpression? _parameter;
@@ -122,6 +122,44 @@ public sealed class TransitionProperty : ITransitionProperty, IEquatable<Transit
     internal bool SetValue(object target, object? value, object?[]? boundArguments)
         => (_compiledSetter ??= CompileSetter())(target, boundArguments, value);
 
+    /// <inheritdoc />
+    public Func<object, T, bool>? GetTypedSetter<T>()
+    {
+        if (!CanWrite || PropertyType != typeof(T))
+        {
+            return null;
+        }
+
+        return TypedSetterCache<T>.Get(this);
+    }
+
+    // 每个 (路径, T) 只编译一次。值不引用键，所以 WeakTable 不会把路径钉在进程里。
+    private static class TypedSetterCache<T>
+    {
+        private static readonly ConditionalWeakTable<TransitionProperty, Func<object, T, bool>> Setters = new();
+
+        internal static Func<object, T, bool> Get(TransitionProperty property)
+            => Setters.GetValue(property, static owner => owner.CompileTypedSetter<T>(null));
+    }
+
+    // 冻结实参直接落成常量数组，编译出的委托因而不再需要 object?[] 形参，也没有闭包。
+    internal Func<object, T, bool> CompileTypedSetter<T>(object?[]? boundArguments)
+    {
+        if (!CanWrite)
+        {
+            return static (_, _) => false;
+        }
+
+        var target = Expression.Parameter(typeof(object), "target");
+        var arguments = boundArguments is null
+            ? Expression.Constant(null, typeof(object?[]))
+            : Expression.Constant(boundArguments, typeof(object?[]));
+        var value = Expression.Parameter(typeof(T), "value");
+
+        return Expression.Lambda<Func<object, T, bool>>(
+            GuardIndexExceptions(BuildSetterBody(target, arguments, value, typeof(T)), false), target, value).Compile();
+    }
+
     /// <summary>
     /// Resolves the arguments that are marked frozen against <paramref name="target"/>, once, and returns a property
     /// whose reads and writes reuse them for the whole animation.
@@ -154,8 +192,11 @@ public sealed class TransitionProperty : ITransitionProperty, IEquatable<Transit
     }
 
     /// <summary>Reads and writes through another instance's compiled accessors with a fixed set of index arguments.</summary>
-    private sealed class BoundTransitionProperty(TransitionProperty inner, object?[] arguments) : ITransitionProperty
+    private sealed class BoundTransitionProperty(TransitionProperty inner, object?[] arguments)
+        : ITransitionProperty, ITypedTransitionProperty
     {
+        private Delegate? _typedSetter;
+
         public string Path => inner.Path;
         public Type PropertyType => inner.PropertyType;
         public bool CanRead => inner.CanRead;
@@ -163,6 +204,23 @@ public sealed class TransitionProperty : ITransitionProperty, IEquatable<Transit
 
         public object? GetValue(object? target) => inner.GetValue(target, arguments);
         public bool SetValue(object target, object? value) => inner.SetValue(target, value, arguments);
+
+        public Func<object, T, bool>? GetTypedSetter<T>()
+        {
+            if (!CanWrite || PropertyType != typeof(T))
+            {
+                return null;
+            }
+
+            if (_typedSetter is Func<object, T, bool> cached)
+            {
+                return cached;
+            }
+
+            var built = inner.CompileTypedSetter<T>(arguments);
+            _typedSetter = built;
+            return built;
+        }
     }
 
     private static IEnumerable<IndexArgument> ArgumentsOf(PathSegment segment) => segment switch
@@ -526,6 +584,15 @@ public sealed class TransitionProperty : ITransitionProperty, IEquatable<Transit
         var arguments = Expression.Parameter(typeof(object?[]), "arguments");
         var value = Expression.Parameter(typeof(object), "value");
 
+        return Expression.Lambda<Func<object, object?[]?, object?, bool>>(
+            GuardIndexExceptions(BuildSetterBody(target, arguments, value, typeof(object)), false),
+            target, arguments, value).Compile();
+    }
+
+    // 装箱档与类型化档共用这一段：唯一的分歧是 value 的静态类型，以及「同类型时跳过检查」。
+    private Expression BuildSetterBody(
+        ParameterExpression target, Expression arguments, ParameterExpression value, Type valueType)
+    {
         var current = Expression.Variable(typeof(object), "current");
         var exit = Expression.Label(typeof(bool), "exit");
         var fail = Expression.Return(exit, Expression.Constant(false));
@@ -566,19 +633,21 @@ public sealed class TransitionProperty : ITransitionProperty, IEquatable<Transit
             finalSegment, target, arguments, ref slot);
 
         var propertyType = finalSegment.ValueType;
-        Expression valueCheck = Expression.TypeIs(value, propertyType);
-        if (!propertyType.IsValueType)
+        if (valueType != propertyType)
         {
-            valueCheck = Expression.OrElse(valueCheck, Expression.Equal(value, Expression.Constant(null)));
+            Expression valueCheck = Expression.TypeIs(value, propertyType);
+            if (!propertyType.IsValueType)
+            {
+                valueCheck = Expression.OrElse(valueCheck, Expression.Equal(value, Expression.Constant(null)));
+            }
+
+            statements.Add(Expression.IfThen(Expression.Not(valueCheck), fail));
         }
 
-        statements.Add(Expression.IfThen(Expression.Not(valueCheck), fail));
         statements.Add(Expression.Assign(finalAccess, Expression.Convert(value, propertyType)));
         statements.Add(Expression.Label(exit, Expression.Constant(true)));
 
-        var body = Expression.Block([current], statements);
-        return Expression.Lambda<Func<object, object?[]?, object?, bool>>(
-            GuardIndexExceptions(body, false), target, arguments, value).Compile();
+        return Expression.Block([current], statements);
     }
 
     /// <summary>

@@ -7,7 +7,7 @@ namespace VeloxDev.WorkflowSystem;
 /// <see cref="WorkflowEventHandle.PreventDefault"/>.
 /// </remarks>
 /// <seealso cref="PointerEventArgs"/>
-public sealed class PointerPressedEventArgs : PointerEventArgs
+public sealed class PointerPressedEventArgs : PointerEventArgs, IPooledPointerEventArgs
 {
     /// <summary>Creates the argument.</summary>
     /// <param name="position">Where the pointer is, layer included.</param>
@@ -26,9 +26,24 @@ public sealed class PointerPressedEventArgs : PointerEventArgs
         ClickCount = clickCount;
     }
 
+    /// <summary>Creates the reusable shape used by <see cref="PointerEventPool"/>.</summary>
+    internal PointerPressedEventArgs() : base()
+    {
+    }
+
     /// <summary>Which button went down, or <see cref="MouseButton.None"/> when the platform cannot say.</summary>
-    public MouseButton Button { get; }
+    public MouseButton Button { get; internal set; }
 
     /// <summary>How many clicks this press completes — 2 for the second press of a double click.</summary>
-    public int ClickCount { get; }
+    public int ClickCount { get; internal set; }
+
+    internal void Reset(
+        double horizontal, double vertical, int layer,
+        InputModifiers modifiers, object? source, IWorkflowComponent? target,
+        MouseButton button, int clickCount)
+    {
+        ResetBase(horizontal, vertical, layer, modifiers, source, target);
+        Button = button;
+        ClickCount = clickCount;
+    }
 }
