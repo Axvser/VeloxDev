@@ -9,10 +9,17 @@ namespace VeloxDev.WorkflowSystem.ViewHosting;
 /// <see cref="ITreeHelper.VisibleItems"/> and paints the link items from that set. This
 /// layer exists so the pool never materializes a link view.
 /// </remarks>
-public sealed class ViewLinkLayer : IViewLinkLayer<Layout, IWorkflowComponent>
+public sealed class ViewLinkLayer : IViewLinkLayer<Layout, IWorkflowComponent>, IViewLinkLayerRenderMode
 {
     /// <inheritdoc />
     public bool IsActive => true;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Links are pulled from the visible set by the overlay, so the pool must not scan that set and call
+    /// <see cref="Render"/> once per collection notification.
+    /// </remarks>
+    public bool RendersOnCollectionChange => false;
 
     /// <inheritdoc />
     public bool Handles(IWorkflowComponent item) => item is ILinkComponent;

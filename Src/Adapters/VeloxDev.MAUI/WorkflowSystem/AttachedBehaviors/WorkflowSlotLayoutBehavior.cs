@@ -416,9 +416,17 @@ public sealed class WorkflowSlotLayoutBehavior
                 }
             }
 
-            return EnumerateSelfAndAncestors(owner)
-                .OfType<VisualElement>()
-                .FirstOrDefault(x => type.IsAssignableFrom(x.GetType()));
+            // 循环而非 EnumerateSelfAndAncestors(...).OfType<>(...).FirstOrDefault()：这条路径每趟布局都跑，
+            // 迭代器 + LINQ 的逐级分配不值得。
+            for (Element? current = owner; current is not null; current = current.Parent)
+            {
+                if (current is VisualElement visual && type.IsAssignableFrom(visual.GetType()))
+                {
+                    return visual;
+                }
+            }
+
+            return null;
         }
 
         public int CountSlots(IReadOnlyList<string> slotNames, IReadOnlyList<string> enumeratorNames)
@@ -512,8 +520,16 @@ public sealed class WorkflowSlotLayoutBehavior
         }
     }
 
-    private sealed class MauiSlotMeasurementHost(ContentView owner) : ISlotMeasurementHost
+    private sealed class MauiSlotMeasurementHost : ISlotMeasurementHost
     {
+        private readonly ContentView owner;
+        // 一条批量调度重建一支定时器纯属浪费：同一批动作都是 () => Flush()，复用一支、
+        // 在 tick 里取最新的即可（Core 的 Schedule 已经把重复请求合并成一次 Post）。
+        private Microsoft.Maui.Dispatching.IDispatcherTimer? timer;
+        private Action? pendingFlush;
+
+        public MauiSlotMeasurementHost(ContentView owner) => this.owner = owner;
+
         public (double Width, double Height) ReadNodeSize() => (owner.Width, owner.Height);
 
         public Anchor ReadAnchor(ISlotComponent slot) => slot.Anchor;
@@ -525,26 +541,44 @@ public sealed class WorkflowSlotLayoutBehavior
         public bool Post(Action flush)
         {
             // 用 IDispatcherTimer（约一帧延迟）取代嵌套 BeginInvoke：MAUI 没有 WPF 的 DispatcherPriority.Render，
-            // 原来的两级派发是依赖队列顺序的脆弱 hack。共享批次保证一次请求潮只创建一个定时器。
-            var timer = owner.Dispatcher.CreateTimer();
-            timer.Interval = TimeSpan.FromMilliseconds(16);  // ≈1 frame
-            timer.IsRepeating = false;
-            timer.Tick += (_, _) =>
+            // 原来的两级派发是依赖队列顺序的脆弱 hack。
+            pendingFlush = flush;
+            if (timer is null)
             {
-                try
-                {
-                    timer.Stop();
-                    flush();
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    // MAUI 不捕获 IDispatcherTimer.Tick 的异常，它会未处理地冒到 WinUI 的 UnhandledException；这是已知的 MAUI/WinUI 缺口（dotnet/maui #12245、#10341）。
-                    System.Diagnostics.Debug.WriteLine(
-                        $"[WorkflowSlotLayout] Sync error: {ex.Message}");
-                }
-            };
+                timer = owner.Dispatcher.CreateTimer();
+                timer.Interval = TimeSpan.FromMilliseconds(16);  // ≈1 frame
+                timer.IsRepeating = false;
+                timer.Tick += OnTick;
+            }
+            else if (timer.IsRunning)
+            {
+                return true;  // 本拍已在路上，tick 会跑最新的 flush
+            }
+
             timer.Start();
             return true;
+        }
+
+        private void OnTick(object? sender, EventArgs e)
+        {
+            timer!.Stop();
+            var flush = pendingFlush;
+            pendingFlush = null;
+            if (flush is null)
+            {
+                return;
+            }
+
+            try
+            {
+                flush();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // MAUI 不捕获 IDispatcherTimer.Tick 的异常，它会未处理地冒到 WinUI 的 UnhandledException；这是已知的 MAUI/WinUI 缺口（dotnet/maui #12245、#10341）。
+                System.Diagnostics.Debug.WriteLine(
+                    $"[WorkflowSlotLayout] Sync error: {ex.Message}");
+            }
         }
     }
 

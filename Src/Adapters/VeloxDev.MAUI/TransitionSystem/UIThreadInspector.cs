@@ -5,8 +5,30 @@ namespace VeloxDev.TransitionSystem
 {
     public class UIThreadInspector() : TransitionHostBase<NonPriority>
     {
+        // Sampling asks IsAlive once per property per frame. Reading Application.Current.Windows each time
+        // is at best redundant and at worst a wrapper allocation per property; a per-frame memo answers
+        // the loop from one read. The window set only changes on shutdown, so a one-frame lag is harmless.
+        private const int AliveCacheMilliseconds = 16;
+
+        private long _aliveCheckedAt = long.MinValue;
+        private bool _aliveValue;
+
         /// <inheritdoc />
-        public override bool IsAlive => Microsoft.Maui.Controls.Application.Current?.Windows?.Count > 0;
+        public override bool IsAlive
+        {
+            get
+            {
+                var now = Environment.TickCount64;
+                if (now - _aliveCheckedAt < AliveCacheMilliseconds)
+                {
+                    return _aliveValue;
+                }
+
+                _aliveCheckedAt = now;
+                _aliveValue = Microsoft.Maui.Controls.Application.Current?.Windows?.Count > 0;
+                return _aliveValue;
+            }
+        }
 
         /// <inheritdoc />
         public override ThreadRef ThreadFor(object target) => ThreadRef.From(DispatcherFor(target));

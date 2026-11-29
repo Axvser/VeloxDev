@@ -31,12 +31,17 @@ public class WorkflowMinimapOverlay : Grid, IDrawable, IWorkflowMinimapOverlay
     private static void OnVisualProp(BindableObject b, object o, object n)
         => ((WorkflowMinimapOverlay)b).OnSettingChanged();
 
-    public static readonly BindableProperty ScrollOffsetXProperty = BindableProperty.Create(nameof(ScrollOffsetX), typeof(double), typeof(WorkflowMinimapOverlay), 0d, propertyChanged: OnVisualProp);
-    public static readonly BindableProperty ScrollOffsetYProperty = BindableProperty.Create(nameof(ScrollOffsetY), typeof(double), typeof(WorkflowMinimapOverlay), 0d, propertyChanged: OnVisualProp);
-    public static readonly BindableProperty ContentOffsetXProperty = BindableProperty.Create(nameof(ContentOffsetX), typeof(double), typeof(WorkflowMinimapOverlay), 0d, propertyChanged: OnVisualProp);
-    public static readonly BindableProperty ContentOffsetYProperty = BindableProperty.Create(nameof(ContentOffsetY), typeof(double), typeof(WorkflowMinimapOverlay), 0d, propertyChanged: OnVisualProp);
-    public static readonly BindableProperty ViewportWidthProperty = BindableProperty.Create(nameof(ViewportWidth), typeof(double), typeof(WorkflowMinimapOverlay), 1d, propertyChanged: OnVisualProp);
-    public static readonly BindableProperty ViewportHeightProperty = BindableProperty.Create(nameof(ViewportHeight), typeof(double), typeof(WorkflowMinimapOverlay), 1d, propertyChanged: OnVisualProp);
+    // 只影响视口矩形的属性（滚动/内容偏移与视口尺寸）：映射节点没动，走只刷新视口的路径，
+    // 不再每帧重走全部节点、重建三份列表。
+    private static void OnViewportProp(BindableObject b, object o, object n)
+        => ((WorkflowMinimapOverlay)b).OnViewportSettingChanged();
+
+    public static readonly BindableProperty ScrollOffsetXProperty = BindableProperty.Create(nameof(ScrollOffsetX), typeof(double), typeof(WorkflowMinimapOverlay), 0d, propertyChanged: OnViewportProp);
+    public static readonly BindableProperty ScrollOffsetYProperty = BindableProperty.Create(nameof(ScrollOffsetY), typeof(double), typeof(WorkflowMinimapOverlay), 0d, propertyChanged: OnViewportProp);
+    public static readonly BindableProperty ContentOffsetXProperty = BindableProperty.Create(nameof(ContentOffsetX), typeof(double), typeof(WorkflowMinimapOverlay), 0d, propertyChanged: OnViewportProp);
+    public static readonly BindableProperty ContentOffsetYProperty = BindableProperty.Create(nameof(ContentOffsetY), typeof(double), typeof(WorkflowMinimapOverlay), 0d, propertyChanged: OnViewportProp);
+    public static readonly BindableProperty ViewportWidthProperty = BindableProperty.Create(nameof(ViewportWidth), typeof(double), typeof(WorkflowMinimapOverlay), 1d, propertyChanged: OnViewportProp);
+    public static readonly BindableProperty ViewportHeightProperty = BindableProperty.Create(nameof(ViewportHeight), typeof(double), typeof(WorkflowMinimapOverlay), 1d, propertyChanged: OnViewportProp);
     public static readonly BindableProperty IsMinimapVisibleProperty = BindableProperty.Create(nameof(IsMinimapVisible), typeof(bool), typeof(WorkflowMinimapOverlay), true, propertyChanged: OnVisualProp);
     public static readonly BindableProperty MinimapWidthProperty = BindableProperty.Create(nameof(MinimapWidth), typeof(double), typeof(WorkflowMinimapOverlay), 200d, propertyChanged: OnVisualProp);
     public static readonly BindableProperty MinimapHeightProperty = BindableProperty.Create(nameof(MinimapHeight), typeof(double), typeof(WorkflowMinimapOverlay), 140d, propertyChanged: OnVisualProp);
@@ -183,6 +188,8 @@ public class WorkflowMinimapOverlay : Grid, IDrawable, IWorkflowMinimapOverlay
         _inputView.HandlerChanged += OnInputHandlerChanged;
         _inputView.HandlerChanging += OnInputHandlerChanging;
         Loaded += OnLoaded;
+        // 树 VM 通常活得比这一页久；离树不退订，树/节点/连线的事件会把整层（连它两个 GraphicsView）拓住。
+        Unloaded += OnUnloaded;
 
 #if WINDOWS
         // 静态挂接（而非拖拽开始时才挂），这样即使手势压掉了 MAUI 在输入层上的触摸交互，按下也总被捕获；
@@ -222,6 +229,19 @@ public class WorkflowMinimapOverlay : Grid, IDrawable, IWorkflowMinimapOverlay
         // 元素已进入活动树、平台视图已存在，在这里挂原生指针处理器。
         AttachPlatformPressedHandler();
 #endif
+
+        // 重新进树：离树时退过树订阅，这里接回去（同树时是空操作）。
+        _pipeline.Tree = WorkflowTree;
+    }
+
+    private void OnUnloaded(object? s, EventArgs e)
+    {
+        // 退订树 —— 树 VM 活得比这一页久，不退订就会一直引用这层和它的管道。
+        _pipeline.Tree = null;
+        // 释放拖拽状态与父视图上的指针捕获识别器；它们反向持有宿主视图。
+        _inputHost.IsPressed = false;
+        _pipeline.PointerReleased();
+        UnsubscribeDragCapture();
     }
 
     private void OnInputHandlerChanged(object? sender, EventArgs e)
@@ -400,6 +420,13 @@ public class WorkflowMinimapOverlay : Grid, IDrawable, IWorkflowMinimapOverlay
         // 视口偏移不在 MinimapMetrics 里，Metrics 的相等比较看不出它变了；显式标脏让下一趟重算映射。
         // Invalidate 会经 RenderRequested 走到 MarkDirty。
         _pipeline.Invalidate();
+    }
+
+    private void OnViewportSettingChanged()
+    {
+        // 指标仍要重算（表面尺寸可能刚变），但映射只在指标真变时才需要重建。
+        RefreshPipelineSettingsForCurrentSize();
+        _pipeline.InvalidateViewport();
     }
 
     // ── 布局与绘制中间量 ────────────────────────────────────────────────────

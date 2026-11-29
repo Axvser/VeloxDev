@@ -286,7 +286,8 @@ public sealed class WorkflowSlotConnectionBehavior
 
         if (active.Surface is not null)
         {
-            WorkflowSurfaceBehavior.Refresh(active.Surface);
+            // 指针事件可能一帧来多次：合并成每轮一次 Refresh，而不是每次移动都跑一趟完整刷新。
+            WorkflowSurfaceBehavior.RequestRefresh(active.Surface);
         }
     }
 
