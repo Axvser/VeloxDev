@@ -118,9 +118,9 @@
    **用户侧的症状就叫「demo 起不来」**：双击 `bin/.../Demo.exe` 一闪即退，从命令行才看得到上句（它走 stderr，进程立刻退出）。**判据是窗口句柄**：`Get-Process Demo | Select MainWindowHandle` 非 0、且 `Responding=True`，才算起来了；「跑 N 秒没输出」不是证据。
 6. **kill 掉一个 Avalonia workflow demo 会留下它自己的 WebView2 子进程**，占着 `bin/.../<App>.exe.WebView2\EBWebView`；下一次启动死在
    `COMException 0x800700AA`（资源正在使用中，栈在 `WebView2HwndAdapter.InitializeAsync`）。
-   来源是 **`md:MarkdownView`**：`AvalonMarkdown`（当前 12.0.0）直接依赖 `Avalonia.Controls.WebView`（nuspec 里写着），于是每个带对话面板的 workflow demo 都真的起一个 WebView2 —— Debug / Release 都有，与 `AvaloniaUI.DiagnosticsSupport` 无关。
+   来源是 **`md:MarkdownView`**：`AvalonMarkdown`（当前 12.1.0）直接依赖 `Avalonia.Controls.WebView`（nuspec 里写着），于是每个带对话面板的 workflow demo 都真的起一个 WebView2 —— Debug / Release 都有，与 `AvaloniaUI.DiagnosticsSupport` 无关。
    收尾要连子进程一起收：`taskkill /PID <pid> /T /F`，或按命令行筛 `msedgewebview2.exe`（`CommandLine -like '*<demo 目录>*'`），别只关主进程。
-   同一处还有两件 demo 侧的约定：**对话面板的 Markdown 由 `TreeViewModel.ConversationMarkdownOptions` 打开 `ChatFences`**（推理与工具结果各折成 `chat` 面板，其余六家绑 `ToPlainTextLines` 不受影响）；**预览的配色在 `WorkflowView.OnConversationReady` 里用 `MarkdownThemeViewModel` 钉成侧栏的深色** —— 侧栏硬编码为暗色，而 `MarkdownView` 默认跟随系统主题，浅色模式下会露出一块白底。
+   同一处还有两件 demo 侧的约定：**Avalonia 对话面板由 `Examples/Workflow/Avalonia/Demo/Views/Workflow/ConversationMarkdownStream.cs` 直接读转录 `Entries` 增量写入**（正文 `AppendStreamAsync`，推理与工具调用 `UpsertStepAsync` 步骤块，推理固定 `expanded: false` 初始折叠；`TreeViewModel.ConversationMarkdownOptions` 的 `ChatFences` 只作用于 `ConversationMarkdown` 标量）；**预览的配色在 `WorkflowView.OnConversationReady` 里用 `MarkdownThemeViewModel` 钉成侧栏的深色** —— 侧栏硬编码为暗色，而 `MarkdownView` 默认跟随系统主题，浅色模式下会露出一块白底。`choice` 围栏的答案分两路：Agent 的 `RequestSelection` 由 `ShowSelectionDialogAsync` 在对话内联呈现并 `await WaitForChoiceAsync`；模型自己写的 choice 由 `WorkflowView.OnChoiceSubmitted` 作为下一轮用户消息发回（`selection-` 前缀的宿主选择题只由 `ShowSelectionDialogAsync` 消费）。
 
 ---
 
