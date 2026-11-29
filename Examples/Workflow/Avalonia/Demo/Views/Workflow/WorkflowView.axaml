@@ -659,9 +659,9 @@
 											  OnContent="流式" OffContent="普通" FontSize="11" Margin="0,-6,0,-6" />
 							</Grid>
 							<!-- MarkdownView scrolls internally; put it straight in the page, not in a ScrollViewer.
-							     TreeViewModel emits chat fences for reasoning and tool calls, and the code-behind
-							     pins the preview to the panel's dark palette. -->
-							<md:MarkdownView x:Name="ConversationView" Grid.Row="2" Text="{Binding ConversationMarkdown}"
+							     The code-behind streams the transcript into it incrementally, and pins the preview
+							     to the panel's dark palette. -->
+							<md:MarkdownView x:Name="ConversationView" Grid.Row="2"
 											 Placeholder="输入消息开始对话…" Margin="8,0"
 											 MinHeight="120" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
 							<Grid Grid.Row="3" Margin="12,6,12,8" ColumnDefinitions="*,Auto">

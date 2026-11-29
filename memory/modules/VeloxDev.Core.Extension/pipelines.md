@@ -51,6 +51,12 @@
 
 **宿主侧的消费契约**（`Examples/Workflow/Common/Lib/ViewModels/Workflow/TreeViewModel.cs`，七家共用）：内容增长走 120 ms 节流（`QueueConversationRender`），而**新开一个条目会立刻整篇重渲**（`OnTranscriptEntriesChanged`）——`AgentTranscriptTests.ConversationMarkdown_WrapsReasoningInAChatPanel` 钉的就是后者，把新条目也并进节流会打破它（实测过）。`AgentLog` 由尾巴对齐同步（只动与前缀不同的那几条），不再是 `Clear` + 逐条 `Add`。
 
+**Avalonia 面板的增量消费**（`Examples/Workflow/Avalonia/Demo/Views/Workflow/ConversationMarkdownStream.cs`）：直接读 `Entries`，正文用 `MarkdownView.AppendStreamAsync` 追加尾块，推理与工具调用用 `UpsertStepAsync` / `AppendStepAsync` 按 `entry-{序号}` 原地改标签、状态与正文；面板不绑 `ConversationMarkdown`。三条承重点：
+
+- 操作先入队、再由 `MarkdownView.OnReady` 起泵 —— 流式调用在预览未就绪时各自等 5 秒，逐条重放会叠加。**构造时必须先调一次 `RenderMarkdownAsync(string.Empty)`**：`MarkdownView` 把 WebView 创建推迟到第一次整篇渲染，只等 `OnReady` 的队列会永远等不到，面板全空。
+- `Settle()` 的依据是 `WorkflowView.OnSendToAgent` 用 `AskCommand.ExecuteAndWaitAsync` 等这一轮结束；`AgentTranscript.CloseOpen` 没有通知，回合以推理块结尾时只能由发起方给出信号。
+- 工具载荷按 4000 字符截断、按正文最长反引号串加长围栏，与 `AgentTranscript` 的 chat 面板同口径。
+
 **`AgentLog` 只有一个写者：那条投影。** 错误走转录：`TreeViewModel.AppendAgentError(message)` → `AgentTranscript.AddError`，两条渲染路径各自加自己的前缀（行内 `[Error] …`、markdown `**错误：**`），所以**传裸消息**；同一条错误因此在七家都出现。`AppendAgentLog` 不碰 `AgentLog`，只喂 `AgentMessages` —— 它没有生产调用者，但 `AgentMessages` 是**有意留着的第三种形状**（按角色渲染的宿主可以绑它，见 `Src/.../Test/Examples/AgentTranscriptTests.cs` 的类注释）。MAUI 的发送失败提示调 `AppendAgentError`。
 
 **它不是会话状态**：它只是「有序的角色 + 文本」记录。会话是 MAF 的 `AgentSession`。宿主样例读它做三件事 —— `ToMarkdown(AgentMarkdownOptions?)`、`ToPlainTextLines()`，以及从 `Entries` 拿结构化条目；见 `Examples/Workflow/Common/Lib/ViewModels/Workflow/TreeViewModel.cs` 的 `ToMarkdown` / `ToPlainTextLines` 调用点。`ToJson()` / `Restore()` 持久化的也只是这份**显示记录**（角色 / 文本 / 时间戳 / 工具名 / 详情 / 结局），恢复它不会恢复模型的记忆 —— 要续对话仍需持久化 `AgentSession`。`ToMarkdown` 默认把**连续的**工具调用攒成一个块；`ChatFences` 打开时改为每个工具一格折叠面板。
@@ -114,5 +120,5 @@
 
 - `Agent/Pipelines/` 下的文件在仓库内都有真实调用者，没有死面（`TextPipeline`、`ToolPipeline`、`AgentPipelineAgent` 由 `WorkflowAgentScope.Pipeline` 组装；`AgentTranscript` 由 demo 的 `TreeViewModel` 消费）。
 - `AgentMarkdownOptions` 与 `AgentTranscript` **同文件**（同一文件承载多个公开类型是本目录既有做法，`AgentEvent.cs`、`AgentPipeline.cs` 都是）。
-- **`AgentMarkdownOptions` 的生产消费者只有一个**：`Examples/Workflow/Common/Lib/ViewModels/Workflow/TreeViewModel.cs` 的 `ConversationMarkdownOptions`（`ChatFences = true`，只对绑 `ConversationMarkdown` 的 Avalonia 生效）。其余成员仍走默认值；测试里 `AgentTranscriptTests.cs` 也显式构造它。**形状回归没有编译期信号** —— 守卫在 `VeloxDev.Core.Extension.Test/Agent/Pipelines/AgentTranscriptTests.cs` 的测试里。
+- **`AgentMarkdownOptions` 的生产消费者只有一个**：`Examples/Workflow/Common/Lib/ViewModels/Workflow/TreeViewModel.cs` 的 `ConversationMarkdownOptions`（`ChatFences = true`）。它生成的字符串仍进 `ConversationMarkdown` 标量（持久化与其它宿主可读）；Avalonia 面板读 `Entries`，不读该标量。其余成员仍走默认值；测试里 `AgentTranscriptTests.cs` 也显式构造它。**形状回归没有编译期信号** —— 守卫在 `VeloxDev.Core.Extension.Test/Agent/Pipelines/AgentTranscriptTests.cs` 的测试里。
 - **事件种类里没有「交互」类**：`RequestSelection` / `RequestConfirmation` 走的是工具返回 + 宿主 handler，不走事件管线。想在 UI 上看到它们，订阅 `WorkflowAgentScope.ToolCalled` 或让工具自己回调。

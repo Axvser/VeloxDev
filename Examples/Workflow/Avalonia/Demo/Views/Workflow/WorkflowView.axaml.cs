@@ -11,6 +11,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvalonMarkdown.ViewModels;
+using AvalonMarkdown.Views;
 using Demo.ViewModels;
 using Demo.ViewModels.Workflow.Helper;
 using Demo.Workflow;
@@ -24,6 +25,7 @@ using VeloxDev.AI.MCP;
 using VeloxDev.AI.Safety;
 using VeloxDev.AI.SubAgents;
 using VeloxDev.AI.Workflow;
+using VeloxDev.MVVM;
 using VeloxDev.Serialization;
 using WorkflowBehaviors = VeloxDev.WorkflowSystem.AttachedBehaviors;
 using PlatformInput = Avalonia.Input;
@@ -55,9 +57,14 @@ public partial class WorkflowView : UserControl
     // 所以跨会话切换仍然有效。
     private readonly CoalescedRefresh _surfaceRefresh;
 
+    // 面板按增量喂：正文追加尾块，推理与工具调用走按 id 更新的步骤块。
+    private readonly ConversationMarkdownStream _conversationStream;
+
     public WorkflowView()
     {
         InitializeComponent();
+
+        _conversationStream = new ConversationMarkdownStream(ConversationView);
 
         // 跳到 Background 是有意的——本视图给 Agent 自身更新用的就是这个优先级——这样一串刷新永远抢不到输入前面。
         _surfaceRefresh = new CoalescedRefresh(
@@ -77,6 +84,7 @@ public partial class WorkflowView : UserControl
         _manager = new WindowNotificationManager(TopLevel.GetTopLevel(this)) { MaxItems = 3 };
 
         ConversationView.OnReady += OnConversationReady;
+        ConversationView.ChoiceSubmitted += OnChoiceSubmitted;
 
         // The command-center hint is a promise: wire the shortcuts it advertises. Tunnel so a focused
         // input box cannot swallow them before the shell sees them.
@@ -523,12 +531,46 @@ public partial class WorkflowView : UserControl
     private void OnClearFinishedRuns(object? sender, RoutedEventArgs e)
         => _workflowViewModel.Runs.ClearFinished();
 
-    private void OnSendToAgent(object? sender, RoutedEventArgs e)
+    private async void OnSendToAgent(object? sender, RoutedEventArgs e)
     {
         var text = AgentInput?.Text?.Trim();
         if (string.IsNullOrEmpty(text)) return;
-        _workflowViewModel.AskCommand.Execute(text);
+        await SendToAgentAsync(text);
+    }
+
+    // 选择栏的答案直接进入下一轮：模型用 choice 围栏提问，用户点选后这里把标签当回答发回去。
+    private void OnChoiceSubmitted(object? sender, MarkdownChoiceEventArgs e)
+    {
+        // Host-owned selections are awaited by ShowSelectionDialogAsync itself; only
+        // assistant-authored fences start another turn.
+        if (e.Choice.Id.StartsWith("selection-", StringComparison.Ordinal)) return;
+        if (e.Choice.Labels.Count == 0 && string.IsNullOrEmpty(e.Choice.FreeText)) return;
+
+        var answer = e.Choice.Labels.Count > 0
+            ? $"我选择：{string.Join("、", e.Choice.Labels)}"
+            : e.Choice.FreeText!;
+        if (Dispatcher.UIThread.CheckAccess()) _ = SendToAgentAsync(answer);
+        else Dispatcher.UIThread.Post(() => _ = SendToAgentAsync(answer));
+    }
+
+    private async Task SendToAgentAsync(string text)
+    {
         AgentInput!.Text = string.Empty;
+
+        try
+        {
+            // 等这一轮真正结束再收尾：ExecuteAsync 在调用被接受时就返回，步骤块会一直停在「进行中」。
+            await _workflowViewModel.AskCommand.ExecuteAndWaitAsync(text);
+        }
+        catch (Exception ex)
+        {
+            // 运行自己的失败已经进了转录；这里只保证面板的开启步骤仍然收尾。
+            System.Diagnostics.Debug.WriteLine($"[Demo] Agent turn failed: {ex}");
+        }
+        finally
+        {
+            _conversationStream.Settle();
+        }
     }
 
     private void OnAgentInputKeyDown(object? sender, PlatformInput.KeyEventArgs e)
@@ -631,6 +673,7 @@ public partial class WorkflowView : UserControl
             helper.VisualRefreshRequested += OnVisualRefreshRequested;
 
             AttachSubAgents(helper);
+            _conversationStream.Attach(helper.Transcript);
         }
     }
 
@@ -648,238 +691,25 @@ public partial class WorkflowView : UserControl
         // Outside the guard on purpose: the panel belongs to this view, so it goes when the view lets go of
         // the tree — whether or not the helper turned out to be an AgentHelper.
         DetachSubAgents();
+        _conversationStream.Detach();
     }
 
     // ── Agent interaction dialogs ────────────────────────────────────────────
 
+    // 选择直接落在对话面板里：Agent 通过 choice 围栏提问，答案经 WebView 桥异步返回；
+    // 等待期间不占用弹窗，也不打断正文流。
     private async Task ShowSelectionDialogAsync(AgentSelectionEventArgs args)
     {
-        await Dispatcher.UIThread.InvokeAsync(async () =>
-        {
-            var prompt = args.Prompt;
-            var options = args.Options;
-            var isMulti = args.AllowMultiSelect;
+        var id = "selection-" + Guid.NewGuid().ToString("N");
+        var result = await _conversationStream.AskChoiceAsync(
+            id, args.Prompt, args.Options, args.AllowMultiSelect,
+            args.FreeTextPrompt, CancellationToken.None);
 
-            var dialog = new Window
-            {
-                Title = isMulti ? "Agent · 请多选" : "Agent · 请选择",
-                Width = 440,
-                MinHeight = 160,
-                SizeToContent = SizeToContent.Height,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                CanResize = false,
-                Background = new SolidColorBrush(Color.Parse("#1a1a2e")),
-            };
-
-            // ── Header ────────────────────────────────────────────────────
-            var headerPanel = new StackPanel { Spacing = 4, Margin = new Thickness(18, 14) };
-            headerPanel.Children.Add(new TextBlock
-            {
-                Text = isMulti ? "Agent · 请多选" : "Agent · 请选择",
-                Foreground = new SolidColorBrush(Color.Parse("#7ec8ff")),
-                FontSize = 13,
-                FontWeight = FontWeight.Bold,
-            });
-            headerPanel.Children.Add(new TextBlock
-            {
-                Text = prompt,
-                Foreground = new SolidColorBrush(Color.Parse("#e0e0e0")),
-                TextWrapping = TextWrapping.Wrap,
-                FontSize = 12,
-            });
-            var header = new Border
-            {
-                Background = new SolidColorBrush(Color.Parse("#16213e")),
-                Child = headerPanel,
-            };
-
-            // ── Options ───────────────────────────────────────────────────
-            var optionsPanel = new StackPanel { Spacing = 6, Margin = new Thickness(16, 12) };
-
-            List<CheckBox>? checkBoxes = isMulti ? [] : null;
-            var freeTextBox = new TextBox
-            {
-                Background = new SolidColorBrush(Color.Parse("#2d2d2d")),
-                Foreground = new SolidColorBrush(Colors.White),
-                BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(Color.Parse("#555555")),
-                Padding = new Thickness(8, 6),
-                FontSize = 12,
-            };
-
-            foreach (var opt in options)
-            {
-                if (isMulti)
-                {
-                    var cb = new CheckBox
-                    {
-                        Content = opt,
-                        Foreground = new SolidColorBrush(Color.Parse("#e0e0e0")),
-                        FontSize = 12,
-                        Margin = new Thickness(0, 0, 0, 2),
-                    };
-                    checkBoxes!.Add(cb);
-                    optionsPanel.Children.Add(cb);
-                }
-                else
-                {
-                    var captured = opt;
-                    var btn = new Button
-                    {
-                        Content = opt,
-                        HorizontalAlignment = HorizontalAlignment.Stretch,
-                        HorizontalContentAlignment = HorizontalAlignment.Left,
-                        Padding = new Thickness(14, 10),
-                        FontSize = 12,
-                        Background = new SolidColorBrush(Color.Parse("#0f3460")),
-                        Foreground = new SolidColorBrush(Color.Parse("#e0e0e0")),
-                        BorderThickness = new Thickness(1),
-                        BorderBrush = new SolidColorBrush(Color.Parse("#7ec8ff")),
-                        CornerRadius = new CornerRadius(6),
-                    };
-                    btn.Click += (_, _) =>
-                    {
-                        args.SelectedOption = captured;
-                        args.FreeTextResponse = freeTextBox.Text?.Trim();
-                        args.FreeTextResponse = string.IsNullOrWhiteSpace(args.FreeTextResponse) ? null : args.FreeTextResponse;
-                        dialog.Close();
-                    };
-                    optionsPanel.Children.Add(btn);
-                }
-            }
-
-            // ── Free text input (always shown) ───────────────────────────
-            optionsPanel.Children.Add(new TextBlock
-            {
-                Text = args.FreeTextPrompt,
-                Foreground = new SolidColorBrush(Color.Parse("#b0b0b0")),
-                FontSize = 11,
-                Margin = new Thickness(0, 6, 0, 2),
-            });
-            optionsPanel.Children.Add(freeTextBox);
-
-            // ── Confirm / Cancel ──────────────────────────────────────────
-            if (isMulti)
-            {
-                var confirmBtn = new Button
-                {
-                    Content = "确认选择",
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    Padding = new Thickness(16, 9),
-                    FontSize = 12,
-                    Margin = new Thickness(0, 8, 0, 0),
-                    Background = new SolidColorBrush(Color.Parse("#0f3460")),
-                    Foreground = new SolidColorBrush(Color.Parse("#7ec8ff")),
-                    BorderThickness = new Thickness(1),
-                    BorderBrush = new SolidColorBrush(Color.Parse("#7ec8ff")),
-                    CornerRadius = new CornerRadius(6),
-                };
-                confirmBtn.Click += (_, _) =>
-                {
-                    args.SelectedOptions = checkBoxes!
-                        .Where(cb => cb.IsChecked == true)
-                        .Select(cb => (string)cb.Content!)
-                        .ToList();
-                    args.FreeTextResponse = freeTextBox?.Text?.Trim();
-                    args.FreeTextResponse = string.IsNullOrWhiteSpace(args.FreeTextResponse) ? null : args.FreeTextResponse;
-                    dialog.Close();
-                };
-                optionsPanel.Children.Add(confirmBtn);
-
-                var cancelBtn = new Button
-                {
-                    Content = "取消",
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    Padding = new Thickness(14, 8),
-                    FontSize = 11,
-                    Background = new SolidColorBrush(Color.Parse("#2a2a3e")),
-                    Foreground = new SolidColorBrush(Color.Parse("#888888")),
-                    BorderThickness = new Thickness(1),
-                    BorderBrush = new SolidColorBrush(Color.Parse("#444444")),
-                    CornerRadius = new CornerRadius(6),
-                };
-                cancelBtn.Click += (_, _) =>
-                {
-                    // A typed custom response is still a valid answer even when the user cancels.
-                    args.FreeTextResponse = freeTextBox.Text?.Trim();
-                    args.FreeTextResponse = string.IsNullOrWhiteSpace(args.FreeTextResponse) ? null : args.FreeTextResponse;
-                    dialog.Close();
-                };
-                optionsPanel.Children.Add(cancelBtn);
-            }
-            else
-            {
-                var submitBtn = new Button
-                {
-                    Content = "使用输入",
-                    IsEnabled = false,
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Center,
-                    Padding = new Thickness(14, 8),
-                    FontSize = 11,
-                    Margin = new Thickness(0, 4, 0, 0),
-                    Background = new SolidColorBrush(Color.Parse("#0f3460")),
-                    Foreground = new SolidColorBrush(Color.Parse("#7ec8ff")),
-                    BorderThickness = new Thickness(1),
-                    BorderBrush = new SolidColorBrush(Color.Parse("#7ec8ff")),
-                    CornerRadius = new CornerRadius(6),
-                };
-                freeTextBox.TextChanged += (_, _) => submitBtn.IsEnabled = !string.IsNullOrWhiteSpace(freeTextBox.Text);
-                submitBtn.Click += (_, _) =>
-                {
-                    args.SelectedOption = null;
-                    args.FreeTextResponse = freeTextBox.Text?.Trim();
-                    args.FreeTextResponse = string.IsNullOrWhiteSpace(args.FreeTextResponse) ? null : args.FreeTextResponse;
-                    dialog.Close();
-                };
-                optionsPanel.Children.Add(submitBtn);
-
-                var cancelBtn = new Button
-                {
-                    Content = "取消（不选择）",
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Center,
-                    Padding = new Thickness(14, 8),
-                    FontSize = 11,
-                    Margin = new Thickness(0, 4, 0, 0),
-                    Background = new SolidColorBrush(Color.Parse("#2a2a3e")),
-                    Foreground = new SolidColorBrush(Color.Parse("#888888")),
-                    BorderThickness = new Thickness(1),
-                    BorderBrush = new SolidColorBrush(Color.Parse("#444444")),
-                    CornerRadius = new CornerRadius(6),
-                };
-                cancelBtn.Click += (_, _) =>
-                {
-                    // A typed custom response is still a valid answer even when the user cancels.
-                    args.FreeTextResponse = freeTextBox.Text?.Trim();
-                    args.FreeTextResponse = string.IsNullOrWhiteSpace(args.FreeTextResponse) ? null : args.FreeTextResponse;
-                    dialog.Close();
-                };
-                optionsPanel.Children.Add(cancelBtn);
-            }
-
-            dialog.Content = new StackPanel
-            {
-                Background = new SolidColorBrush(Color.Parse("#1a1a2e")),
-                Children =
-                {
-                    header,
-                    new ScrollViewer
-                    {
-                        MaxHeight = 420,
-                        VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-                        Content = optionsPanel,
-                    },
-                },
-            };
-
-            var owner = TopLevel.GetTopLevel(this) as Window;
-            if (owner is not null)
-                await dialog.ShowDialog(owner);
-            else
-                dialog.Show();
-        });
-        // Note: args properties are set inline in button handlers before dialog.Close()
+        if (result.Multiple)
+            args.SelectedOptions = result.Values;
+        else
+            args.SelectedOption = result.Values.Count > 0 ? result.Values[0] : null;
+        args.FreeTextResponse = result.FreeText;
     }
 
     private async Task ShowConfirmationDialogAsync(AgentConfirmationEventArgs args)

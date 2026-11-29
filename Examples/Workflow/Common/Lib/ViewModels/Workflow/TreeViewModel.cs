@@ -215,10 +215,10 @@ public partial class TreeViewModel
         AgentMessages.Add(AgentMessageViewModel.ToolCall(toolName, result));
     }
 
-    // ── Session Markdown transcript (fed directly to the AvalonMarkdown MarkdownView in the Avalonia Full Demo) ──
+    // ── Session Markdown transcript (a derived scalar for persistence and plain-Markdown hosts) ──
 
-    // 只有 Avalonia 绑 ConversationMarkdown（其余六家绑 ToPlainTextLines），而 AvalonMarkdown 12 的
-    // chat 围栏能把推理与工具载荷折成一行 —— 对话才不会被思考过程和 JSON 结果淹没。
+    // ConversationMarkdown 由转录整篇渲染而来，供持久化与纯 Markdown 宿主读取；Avalonia 面板读 Entries，
+    // 按条目增量写 MarkdownView。ChatFences 只决定这个标量的形状。
     private static readonly AgentMarkdownOptions ConversationMarkdownOptions = new() { ChatFences = true };
 
     /// <summary>
