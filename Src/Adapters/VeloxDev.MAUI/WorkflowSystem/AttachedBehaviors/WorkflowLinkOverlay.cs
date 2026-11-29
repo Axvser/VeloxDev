@@ -136,6 +136,44 @@ public sealed class WorkflowLinkOverlay : GraphicsView
     private float _curveOffsetX;
     private float _curveOffsetY;
 
+    // 每条可见链接的曲线缓存：BuildLinkCubic 每趟要分配 ≈3 KB（4 元组数组 + 三个 double[128]），
+    // 平移/缩放时同一个端点每帧重算一遍纯属浪费。键是曲线真正依赖的输入 —— 两端插槽锚点，
+    // 加上两端所属节点的锚点与尺寸（PortOutward 从它们读方向），任何一项变了才重建。
+    private readonly Dictionary<ILinkComponent, CurveCacheEntry> _curveCache = new(ReferenceEqualityComparer.Instance);
+    private readonly List<ILinkComponent> _pruneScratch = [];
+    private int _curveCacheFrame;
+    private int _curveCacheDrawn;
+
+    // 插槽锚点在布局回合末尾才写入；只有这一轮真的写过锚点，才需要额外补一帧重绘。
+    private bool _slotAnchorDirty;
+
+    private sealed class CurveCacheEntry
+    {
+        public CurveKey Key;
+        public LinkCurve Curve = null!;
+        public int LastFrame;
+    }
+
+    private readonly record struct CurveKey(
+        float StartX, float StartY, float EndX, float EndY,
+        bool HasSenderNode, bool HasReceiverNode,
+        double SenderAnchorX, double SenderAnchorY, double SenderWidth, double SenderHeight,
+        double ReceiverAnchorX, double ReceiverAnchorY, double ReceiverWidth, double ReceiverHeight)
+    {
+        public static CurveKey From(ILinkComponent link, float sx, float sy, float ex, float ey)
+        {
+            var senderNode = link.Sender.Parent;
+            var receiverNode = link.Receiver.Parent;
+            return new CurveKey(
+                sx, sy, ex, ey,
+                senderNode is not null, receiverNode is not null,
+                senderNode?.Anchor.Horizontal ?? 0d, senderNode?.Anchor.Vertical ?? 0d,
+                senderNode?.Size.Width ?? 0d, senderNode?.Size.Height ?? 0d,
+                receiverNode?.Anchor.Horizontal ?? 0d, receiverNode?.Anchor.Vertical ?? 0d,
+                receiverNode?.Size.Width ?? 0d, receiverNode?.Size.Height ?? 0d);
+        }
+    }
+
     // 指针与键盘翻译成 Core 的标准输入事件后交给它裁决；本层只负责「把事件转发进去、把结果画出来」
     private WorkflowInput? _input;
 
@@ -391,6 +429,65 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         }
 
         _body = body;
+    }
+
+    // 本帧要画的曲线：键没变就复用上一份（连同它的采样/弧长数组），变了才重建。
+    // 仍在每帧发布一次 —— 发布是引用存储，不分配；这样视图撤掉自己曲线的那几帧命中判定不会断。
+    private LinkCurve ResolveCurve(ILinkComponent link, float startX, float startY, float endX, float endY)
+    {
+        var key = CurveKey.From(link, startX, startY, endX, endY);
+        if (_curveCache.TryGetValue(link, out var entry))
+        {
+            entry.LastFrame = _curveCacheFrame;
+            _curveCacheDrawn++;
+
+            if (entry.Key.Equals(key))
+            {
+                return entry.Curve;
+            }
+        }
+
+        var curve = LinkCurve.BuildLinkCubic(
+            link, startX, startY, endX, endY, PullMinimum, LinkCurve.DefaultSampleCount);
+
+        if (entry is null)
+        {
+            _curveCache[link] = new CurveCacheEntry { Key = key, Curve = curve, LastFrame = _curveCacheFrame };
+            _curveCacheDrawn++;
+        }
+        else
+        {
+            entry.Key = key;
+            entry.Curve = curve;
+        }
+
+        return curve;
+    }
+
+    // 平移经过的链接会不断换进换出缓存；条目跟可见集同量级就够，多出来的按「本帧没再用到」清掉。
+    private void PruneCurveCache()
+    {
+        if (_curveCache.Count <= 1)
+        {
+            return;
+        }
+
+        var stale = _pruneScratch;
+        stale.Clear();
+        foreach (var pair in _curveCache)
+        {
+            if (pair.Value.LastFrame != _curveCacheFrame)
+            {
+                stale.Add(pair.Key);
+            }
+        }
+
+        foreach (var link in stale)
+        {
+            _curveCache.Remove(link);
+        }
+
+        stale.Clear();
     }
 
     // 画布局部锚点 → 视口像素：px = Ruler + 锚点 + 内容偏移 − 滚动偏移（与网格 drawable 同一身份）。
@@ -1189,6 +1286,10 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         Unsubscribe();
         DetachInteraction();
         _tree = tree;
+        // 换树/离树时缓存里的链接引用属于旧的可见集，留着只会把它们连同曲线一起拖住。
+        _curveCache.Clear();
+        _curveCacheDrawn = 0;
+        _slotAnchorDirty = false;
         // 换树时旧的选中项已经不属于这棵树了，留着它会让 Delete 去打一个不在场上的连线
         if (tree is null)
         {
@@ -1461,6 +1562,8 @@ public sealed class WorkflowLinkOverlay : GraphicsView
     {
         if (e.PropertyName is nameof(ISlotComponent.Anchor))
         {
+            // 布局回合末尾写的锚点：记下来，本帧重绘之后再补一帧（见 FlushInvalidate）。
+            _slotAnchorDirty = true;
             ScheduleInvalidate();
         }
     }
@@ -1488,7 +1591,14 @@ public sealed class WorkflowLinkOverlay : GraphicsView
 
         // The slot anchors are written at the END of the layout pass; an Invalidate raised during that
         // pass can be absorbed by the frame already being composed, leaving the links at their pre-zoom
-        // endpoints until the next input event. Request one more repaint after the queued layout work.
+        // endpoints until the next input event. Only an anchor write can leave geometry that stale —
+        // offsets are read at draw time — so skip the extra pass otherwise.
+        if (!_slotAnchorDirty)
+        {
+            return;
+        }
+
+        _slotAnchorDirty = false;
         if (_followUpPending)
         {
             return;
@@ -1580,6 +1690,8 @@ public sealed class WorkflowLinkOverlay : GraphicsView
             var bottom = dirtyRect.Bottom + (float)CullMargin;
 
             // 把每个折叠后的画布局部锚点换算成视口像素：px = Ruler + 锚点 + 内容偏移 − 滚动偏移（与网格 drawable 共用）。
+            owner._curveCacheFrame++;
+            owner._curveCacheDrawn = 0;
             foreach (var link in EnumerateVisibleLinks(tree))
             {
                 // 这条线已经有自己的视图在画（视图发布曲线时把「画它的那个控件」一并交了上来）——
@@ -1604,8 +1716,8 @@ public sealed class WorkflowLinkOverlay : GraphicsView
                 // 几何在 canvas-local 定下来：曲线发布给 Core 做命中，本层只把它平移到视口来画。
                 // 于是「画出来的」与「能点中的」是同一条曲线，不是两次各自推导的结果。
                 // 控制点由 Core 按每个口自己那条边的外法线给（拖拽预览两端是占位插槽，回退房规）。
-                var curve = LinkCurve.BuildLinkCubic(
-                    link, csx, csy, cex, cey, PullMinimum, LinkCurve.DefaultSampleCount);
+                // 曲线按端点缓存：同一端点下平移/缩放不再每帧重采样一条 128 点的折线。
+                var curve = owner.ResolveCurve(link, csx, csy, cex, cey);
                 link.PublishCurve(curve);
 
                 owner.BuildViewportGeometry(
@@ -1659,6 +1771,12 @@ public sealed class WorkflowLinkOverlay : GraphicsView
                 }
 
                 canvas.StrokeDashPattern = null;
+            }
+
+            // 缓存条目只保留最近参与过绘制的链接：平移离开视口的链接不必继续占着一份曲线。
+            if (owner._curveCache.Count > 64 && owner._curveCache.Count > owner._curveCacheDrawn * 3)
+            {
+                owner.PruneCurveCache();
             }
         }
 

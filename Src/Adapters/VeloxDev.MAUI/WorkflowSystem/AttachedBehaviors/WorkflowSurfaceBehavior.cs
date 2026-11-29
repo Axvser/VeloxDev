@@ -55,13 +55,17 @@ public sealed class WorkflowSurfaceBehavior
         // 视口恢复状态机：捕获、排队、只恢复一次都在 Core，本类只提供延迟与落点。
         public SurfaceViewportRestoreCore? Restore { get; set; }
         public bool IsRefreshing { get; set; }
+        public bool RefreshQueued { get; set; }
         public bool IsVisibleRegionUpdateQueued { get; set; }
         // MAUI 的 ScrollViewHandler.ViewChanged 先写 VerticalOffset 再写 HorizontalOffset，各发一次 Scrolled。
         // 逐次 Refresh 会让装饰块/缩略图先只动 Y、再只动 X；合并到下一个 UI 轮次后两轴已经都是最终值。
         public bool IsScrollRefreshQueued { get; set; }
-        /// <summary>Cancels the previous in-flight ScrollToAsync on each new pan delta,
-        /// preventing stack-up of outdated scroll operations.</summary>
+        /// <summary>One cancellation source per pan sequence, reused by every frame of it.
+        /// It is cancelled and disposed when the sequence settles, never replaced per frame.</summary>
         public CancellationTokenSource? PanCts { get; set; }
+
+        /// <summary>Generation of the newest pan frame; a settled frame must not write the visible region.</summary>
+        public long PanFrameId { get; set; }
 
         /// <summary>True while a pan gesture is active (Started through Completed/Canceled).
         /// No longer gates OnScrolled or the decorator writers — those are always active now so
@@ -230,6 +234,31 @@ public sealed class WorkflowSurfaceBehavior
         {
             state.IsRefreshing = false;
         }
+    }
+
+    // 拖拽路径（连线预览、节点移动）在每次指针移动后都想要一次完整 Refresh。指针事件可能一帧来多次，
+    // 这里把同一轮内的请求合并成一次主线程冲刷 —— 与链接层/小地图的 ScheduleInvalidate 同一做法。
+    internal static void RequestRefresh(ContentView host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+
+        if (!GetIsEnabled(host))
+        {
+            return;
+        }
+
+        var state = (SurfaceState?)host.GetValue(StateProperty);
+        if (state is null || state.RefreshQueued)
+        {
+            return;
+        }
+
+        state.RefreshQueued = true;
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            state.RefreshQueued = false;
+            Refresh(host);
+        });
     }
 
     // 连线右键菜单：**条目由模板声明**（挂在 LinkMenuKey 上），**接线在这里** —— 订输入面、定位、弹出、
@@ -858,8 +887,30 @@ public sealed class WorkflowSurfaceBehavior
         state.Parts.Clear();
 
         UnhookZoom(state);
-        state.PanCts?.Cancel();
+        EndPanCancellation(state);
+    }
+
+    // 一次平移序列收尾：取消并释放这一个 CTS（不是每帧换一个），并让还在飞的帧失效。
+    private static void EndPanCancellation(SurfaceState state)
+    {
+        state.PanFrameId++;
+        var cts = state.PanCts;
         state.PanCts = null;
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 已经释放过，没有可取消的东西了。
+        }
+
+        cts.Dispose();
     }
 
     private static void OnZoomEnabledChanged(BindableObject bindable, object? oldValue, object? newValue)
@@ -1626,8 +1677,7 @@ public sealed class WorkflowSurfaceBehavior
                 case GestureStatus.Canceled:
                 case GestureStatus.Completed:
                     {
-                        state.PanCts?.Cancel();
-                        state.PanCts = null;
+                        EndPanCancellation(state);
                         state.PanGestureActive = false;
                         state.PanPrevented = false;
                         state.PanAccumulatedX = state.ScrollViewer.ScrollX;
@@ -1843,8 +1893,7 @@ public sealed class WorkflowSurfaceBehavior
     {
         state.PointerPanActive = false;
         state.PanGestureActive = false;
-        state.PanCts?.Cancel();
-        state.PanCts = null;
+        EndPanCancellation(state);
 
         if (state.ScrollViewer is not null)
         {
@@ -1923,10 +1972,11 @@ public sealed class WorkflowSurfaceBehavior
             return;
         }
 
-        // 取消上一个在飞的 ScrollToAsync，防止级联。
-        state.PanCts?.Cancel();
-        state.PanCts = new CancellationTokenSource();
+        // 一次平移序列只有一个 CTS：取消并重建会让每帧都分配一个（且从不释放）。
+        // 旧帧的作废改由帧序号判定，CTS 只在序列收尾时取消/释放。
+        state.PanCts ??= new CancellationTokenSource();
         var ct = state.PanCts.Token;
+        var frameId = ++state.PanFrameId;
 
         // 绝对目标传来时已解析好（非 Windows 是手势增量，Windows 是原始指针位移）；下面全是共用的夹取/扩展/应用。
         var maxH = GetHorizontalScrollMaximum(state);
@@ -1981,7 +2031,7 @@ public sealed class WorkflowSurfaceBehavior
             return;
         }
 
-        if (!ct.IsCancellationRequested)
+        if (frameId == state.PanFrameId && !ct.IsCancellationRequested)
         {
             UpdateVisibleRegion(host, state);
         }
