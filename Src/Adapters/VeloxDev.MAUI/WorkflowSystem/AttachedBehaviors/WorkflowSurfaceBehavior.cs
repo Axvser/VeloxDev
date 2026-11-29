@@ -2195,8 +2195,11 @@ public sealed class WorkflowSurfaceBehavior
         double viewportWidth,
         double viewportHeight)
     {
-        var surfaceWidth = SafeDimension(state.MinimapOverlay?.Width ?? 0d, viewportWidth);
-        var surfaceHeight = SafeDimension(state.MinimapOverlay?.Height ?? 0d, viewportHeight);
+        // 可用区取内容视口的整幅宽高：MAUI 的滚动条覆盖式，不占宽高。
+        // 不能读 MinimapOverlay.Width/Height —— 同一趟布局里浮层排在 ScrollView 之后 arrange，
+        // 表面在 ScrollView.SizeChanged 里刷新时读到的是上一次的尺寸，小地图会永远慢一次 resize。
+        var surfaceWidth = SafeDimension(viewportWidth, 1d);
+        var surfaceHeight = SafeDimension(viewportHeight, 1d);
         var rulerBand = state.GridDecorator is IWorkflowGridDecorator decorator
             ? Math.Max(0d, decorator.RulerBand)
             : 0d;
