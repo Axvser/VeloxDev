@@ -2,7 +2,7 @@ namespace VeloxDev.WorkflowSystem;
 
 /// <summary>Raised while the pointer moves over the surface.</summary>
 /// <seealso cref="PointerEventArgs"/>
-public sealed class PointerMovedEventArgs : PointerEventArgs
+public sealed class PointerMovedEventArgs : PointerEventArgs, IPooledPointerEventArgs
 {
     /// <summary>Creates the argument.</summary>
     /// <param name="position">Where the pointer is, layer included.</param>
@@ -15,4 +15,14 @@ public sealed class PointerMovedEventArgs : PointerEventArgs
         : base(position, modifiers, source, target, handle)
     {
     }
+
+    /// <summary>Creates the reusable shape used by <see cref="PointerEventPool"/>.</summary>
+    internal PointerMovedEventArgs() : base()
+    {
+    }
+
+    internal void Reset(
+        double horizontal, double vertical, int layer,
+        InputModifiers modifiers, object? source, IWorkflowComponent? target)
+        => ResetBase(horizontal, vertical, layer, modifiers, source, target);
 }

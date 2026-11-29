@@ -45,6 +45,15 @@ public sealed partial class Anchor(double left = 0d, double top = 0d, int layer 
     /// <summary>Returns whether <paramref name="other"/> has the same coordinates and layer.</summary>
     public bool Equals(Anchor? other) => other is not null && Horizontal == other.Horizontal && Vertical == other.Vertical && Layer == other.Layer;
 
+    // 池化位置专用：直接写字段，不发通知。池里的 Anchor 只挂在瞬时事件上、从不作为模型被订阅，
+    // 走生成的 setter 反而会为「值没变」逐次装箱。
+    internal void SetPooledPosition(double horizontal, double vertical, int layer)
+    {
+        _horizontal = horizontal;
+        _vertical = vertical;
+        _layer = layer;
+    }
+
     /// <summary>View value collapsed toward the world origin by <paramref name="scale"/> (identity when null/1). The transient remembers its scale and owner so serialization can restore the raw value.</summary>
     public Anchor Collapse(Scale? scale)
     {

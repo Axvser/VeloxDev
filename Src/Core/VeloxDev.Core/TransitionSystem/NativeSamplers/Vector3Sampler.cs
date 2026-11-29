@@ -17,7 +17,7 @@ namespace VeloxDev.TransitionSystem.NativeSamplers
 
             var v1 = (Vector3)(start ?? default(Vector3));
             var v2 = (Vector3)(end ?? v1);
-            property.SetValue(target, v1 + (v2 - v1) * (float)t);
+            property.WriteTyped(ref working, target, v1 + (v2 - v1) * (float)t);
         }
     }
 #endif

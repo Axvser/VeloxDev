@@ -15,7 +15,7 @@ namespace VeloxDev.WorkflowSystem;
 /// </para>
 /// </remarks>
 /// <seealso cref="PointerEventArgs"/>
-public sealed class PointerWheelEventArgs : PointerEventArgs
+public sealed class PointerWheelEventArgs : PointerEventArgs, IPooledPointerEventArgs
 {
     /// <summary>Creates the argument.</summary>
     /// <param name="position">Where the pointer is, layer included.</param>
@@ -34,6 +34,21 @@ public sealed class PointerWheelEventArgs : PointerEventArgs
         DeltaY = deltaY;
     }
 
+    /// <summary>Creates the reusable shape used by <see cref="PointerEventPool"/>.</summary>
+    internal PointerWheelEventArgs() : base()
+    {
+    }
+
+    internal void Reset(
+        double horizontal, double vertical, int layer,
+        InputModifiers modifiers, object? source, IWorkflowComponent? target,
+        double deltaX, double deltaY)
+    {
+        ResetBase(horizontal, vertical, layer, modifiers, source, target);
+        DeltaX = deltaX;
+        DeltaY = deltaY;
+    }
+
     /// <summary>
     /// Horizontal wheel movement, positive towards the right; <c>0</c> on a mouse that has no tilt wheel.
     /// </summary>
@@ -48,7 +63,7 @@ public sealed class PointerWheelEventArgs : PointerEventArgs
     /// therefore moves towards the content on its right — see <see cref="IWorkflowSurfaceScroller.ScrollBy"/>.
     /// </para>
     /// </remarks>
-    public double DeltaX { get; }
+    public double DeltaX { get; internal set; }
 
     /// <summary>Vertical wheel movement, positive away from the user (scrolling up).</summary>
     /// <remarks>
@@ -57,5 +72,5 @@ public sealed class PointerWheelEventArgs : PointerEventArgs
     /// the user as positive. An adapter therefore passes the platform value through only when the platform already
     /// agrees, and negates it otherwise.
     /// </remarks>
-    public double DeltaY { get; }
+    public double DeltaY { get; internal set; }
 }

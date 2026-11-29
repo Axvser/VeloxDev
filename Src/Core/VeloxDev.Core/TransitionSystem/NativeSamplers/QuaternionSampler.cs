@@ -23,7 +23,7 @@ namespace VeloxDev.TransitionSystem.NativeSamplers
             var q1 = (Quaternion)(start ?? Quaternion.Identity);
             var q2 = (Quaternion)(end ?? q1);
             var direction = options is RotationDirection d ? d : RotationDirection.Auto;
-            property.SetValue(target, SlerpDirectional(q1, q2, (float)t, direction));
+            property.WriteTyped(ref working, target, SlerpDirectional(q1, q2, (float)t, direction));
         }
 
         private static Quaternion SlerpDirectional(Quaternion q1, Quaternion q2, float t, RotationDirection direction)

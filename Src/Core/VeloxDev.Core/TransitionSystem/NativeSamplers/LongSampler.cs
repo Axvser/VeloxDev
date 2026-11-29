@@ -14,12 +14,12 @@ namespace VeloxDev.TransitionSystem.NativeSamplers
 
             var l1 = (long)(start ?? 0L);
             var l2 = (long)(end ?? l1);
-            if (l1 == l2) { property.SetValue(target, l1); return; }
+            if (l1 == l2) { property.WriteTyped(ref working, target, l1); return; }
 
             // 中间计算用 decimal，避免溢出。
             var delta = (decimal)l2 - (decimal)l1;
             var intermediateValue = (decimal)l1 + (decimal)t * delta;
-            property.SetValue(target, (long)intermediateValue);
+            property.WriteTyped(ref working, target, (long)intermediateValue);
         }
     }
 }

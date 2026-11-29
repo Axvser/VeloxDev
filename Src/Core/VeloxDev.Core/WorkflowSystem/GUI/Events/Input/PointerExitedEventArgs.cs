@@ -6,7 +6,7 @@ namespace VeloxDev.WorkflowSystem;
 /// what <see cref="WorkflowInput.IsSuspended"/> exists for.
 /// </remarks>
 /// <seealso cref="PointerEventArgs"/>
-public sealed class PointerExitedEventArgs : PointerEventArgs
+public sealed class PointerExitedEventArgs : PointerEventArgs, IPooledPointerEventArgs
 {
     /// <summary>Creates the argument.</summary>
     /// <param name="position">Where the pointer is, layer included.</param>
@@ -19,4 +19,14 @@ public sealed class PointerExitedEventArgs : PointerEventArgs
         : base(position, modifiers, source, target, handle)
     {
     }
+
+    /// <summary>Creates the reusable shape used by <see cref="PointerEventPool"/>.</summary>
+    internal PointerExitedEventArgs() : base()
+    {
+    }
+
+    internal void Reset(
+        double horizontal, double vertical, int layer,
+        InputModifiers modifiers, object? source, IWorkflowComponent? target)
+        => ResetBase(horizontal, vertical, layer, modifiers, source, target);
 }

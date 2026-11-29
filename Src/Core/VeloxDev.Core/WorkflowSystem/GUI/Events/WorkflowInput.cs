@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
 namespace VeloxDev.WorkflowSystem;
@@ -268,11 +267,22 @@ public sealed class WorkflowInput
     {
         if (e is null) throw new ArgumentNullException(nameof(e));
 
-        EnterAndLeaveTargets(e);
+        try
+        {
+            EnterAndLeaveTargets(e);
 
-        if (Bubble(e)) return;
+            if (Bubble(e)) return;
 
-        ApplyDefault(e);
+            ApplyDefault(e);
+        }
+        finally
+        {
+            // 池化事件在同步路由结束时归还；适配器仍可在返回后立刻读它的句柄（见 PointerEventPool 的约定）。
+            if (e is IPooledPointerEventArgs)
+            {
+                PointerEventPool.Return(e);
+            }
+        }
     }
 
     /// <summary>Routes a key event to the target and its ancestors, then applies the framework's own reaction.</summary>
@@ -303,34 +313,47 @@ public sealed class WorkflowInput
         var previous = pointerTarget;
         if (ReferenceEquals(previous, e.Target)) return;
 
+        // 池化来源的 Position 会被下一次租借改写，而这里合成的两条是全新的、可被订阅者留存的实例 ——
+        // 位置必须跟它们一起脱离池；只在换目标时付这一份，不在每次移动。
+        var position = e is IPooledPointerEventArgs ? (Anchor)e.Position.Clone() : e.Position;
+
         if (previous is not null)
         {
             Bubble(new PointerExitedEventArgs(
-                e.Position, e.Modifiers, e.Source, previous, new WorkflowEventHandle()));
+                position, e.Modifiers, e.Source, previous, new WorkflowEventHandle()));
         }
 
         if (e.Target is not null)
         {
             Bubble(new PointerEnteredEventArgs(
-                e.Position, e.Modifiers, e.Source, e.Target, new WorkflowEventHandle()));
+                position, e.Modifiers, e.Source, e.Target, new WorkflowEventHandle()));
         }
     }
 
     // 冒泡：目标先看到，再逐级上溯。返 true 表示这次被否决 —— 框架默认动作整体不执行。
+    //
+    // 不写成共享的迭代器：Chain 的 yield 每趟都分配一具状态机，而这是每次指针移动都要走的路。
     private bool Bubble(PointerEventArgs e)
     {
         var prevented = false;
 
-        foreach (var helper in Chain(e.Target))
+        switch (e.Target)
         {
-            if (helper is not IInputEvents events) continue;
+            case ISlotComponent slot:
+                if (RaiseInput(slot.GetHelper(), e, ref prevented)) return true;
+                if (slot.Parent is { } owner && RaiseInput(owner.GetHelper(), e, ref prevented)) return true;
+                break;
 
-            events.Input.Raise(e);
+            case INodeComponent node:
+                if (RaiseInput(node.GetHelper(), e, ref prevented)) return true;
+                break;
 
-            if (e.Handle.PreventDefault) prevented = true;
-            if (e.Handle.StopPropagation) break;
+            case ILinkComponent link:
+                if (RaiseInput(link.GetHelper(), e, ref prevented)) return true;
+                break;
         }
 
+        RaiseInput(tree.GetHelper(), e, ref prevented);
         return prevented;
     }
 
@@ -338,43 +361,43 @@ public sealed class WorkflowInput
     {
         var prevented = false;
 
-        foreach (var helper in Chain(e.Target))
+        switch (e.Target)
         {
-            if (helper is not IInputEvents events) continue;
+            case ISlotComponent slot:
+                if (RaiseInput(slot.GetHelper(), e, ref prevented)) return true;
+                if (slot.Parent is { } owner && RaiseInput(owner.GetHelper(), e, ref prevented)) return true;
+                break;
 
-            events.Input.Raise(e);
+            case INodeComponent node:
+                if (RaiseInput(node.GetHelper(), e, ref prevented)) return true;
+                break;
 
-            if (e.Handle.PreventDefault) prevented = true;
-            if (e.Handle.StopPropagation) break;
+            case ILinkComponent link:
+                if (RaiseInput(link.GetHelper(), e, ref prevented)) return true;
+                break;
         }
 
+        RaiseInput(tree.GetHelper(), e, ref prevented);
         return prevented;
     }
 
     // 目标 -> 祖先，**树永远是最后一级**。
     // 树的取法一律用适配器传进来的那棵（`tree`），**不从模型的 Parent 推**：拖拽预览的插槽、还没挂到树上的
     // 节点、以及占位用的旧 Sender，它们的 Parent 链随时可能是 null 或指向别处，而适配器手里那棵永远是对的。
-    // 中间那几级才走模型关系（只有 slot → 它所属的 node 这一跳）。
-    private IEnumerable<IWorkflowHelper> Chain(IWorkflowComponent? target)
+    // 中间那几级才走模型关系（只有 slot → 它所属的 node 这一跳）。空白画布（target 为 null）与树本身
+    // 也落到最后那一行：链上只剩树一级。
+    private static bool RaiseInput(IWorkflowHelper helper, PointerEventArgs e, ref bool prevented)
     {
-        switch (target)
-        {
-            case ISlotComponent slot:
-                yield return slot.GetHelper();
-                if (slot.Parent is { } owner) yield return owner.GetHelper();
-                break;
+        if (helper is IInputEvents events) events.Input.Raise(e);
+        if (e.Handle.PreventDefault) prevented = true;
+        return e.Handle.StopPropagation;
+    }
 
-            case INodeComponent node:
-                yield return node.GetHelper();
-                break;
-
-            case ILinkComponent link:
-                yield return link.GetHelper();
-                break;
-        }
-
-        // 空白画布（target 为 null）与树本身也落到这里：链上只剩树一级。
-        yield return tree.GetHelper();
+    private static bool RaiseInput(IWorkflowHelper helper, KeyEventArgs e, ref bool prevented)
+    {
+        if (helper is IInputEvents events) events.Input.Raise(e);
+        if (e.Handle.PreventDefault) prevented = true;
+        return e.Handle.StopPropagation;
     }
 
     // 框架自己的反应只有一件：记住指针停在哪。宿主与 Delete 读它，**七家的键盘也一律拿它当 target**

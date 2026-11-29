@@ -19,7 +19,7 @@ namespace VeloxDev.TransitionSystem.NativeSamplers
             var deltaX = p2.X - p1.X;
             var deltaY = p2.Y - p1.Y;
 
-            property.SetValue(target, new Point(
+            property.WriteTyped(ref working, target, new Point(
                 p1.X + (int)Math.Round(deltaX * t),
                 p1.Y + (int)Math.Round(deltaY * t)
             ));

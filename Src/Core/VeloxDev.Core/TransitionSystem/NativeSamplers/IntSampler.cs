@@ -14,10 +14,10 @@ namespace VeloxDev.TransitionSystem.NativeSamplers
 
             var i1 = (int)(start ?? 0);
             var i2 = (int)(end ?? i1);
-            if (i1 == i2) { property.SetValue(target, i1); return; }
+            if (i1 == i2) { property.WriteTyped(ref working, target, i1); return; }
 
             var delta = (double)i2 - i1;
-            property.SetValue(target, (int)Math.Round(i1 + t * delta));
+            property.WriteTyped(ref working, target, (int)Math.Round(i1 + t * delta));
         }
     }
 }
