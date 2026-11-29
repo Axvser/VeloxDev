@@ -46,6 +46,7 @@
     <RuntimeHostConfigurationOption Include="Jalium.UI.Markup.RazorScripting"
                                     Value="false"
                                     Trim="true" />
+    <TrimmerRootDescriptor Include="ILLink.Descriptors.xml" />
   </ItemGroup>
 
   <!-- In-repo demos reference the adapter by project (consistent with the other
