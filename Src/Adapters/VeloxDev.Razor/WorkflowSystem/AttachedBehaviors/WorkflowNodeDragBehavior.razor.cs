@@ -53,6 +53,10 @@ public partial class WorkflowNodeDragBehavior : ComponentBase, IAsyncDisposable
     // 指针拖拽本节点期间为真。拖拽中包装元素位置归 JS（即时、利于合成器），所以 Anchor 的 PropertyChanged 处理器在拖拽中不能重新定位或重渲染 —— 那会每帧把节点弹回陈旧的 .NET 值。
     private bool _isDragging;
 
+    // 尺寸归节点自己：模块尚未就绪时先记下，OnAfterRender 拿到模块后补一次；不请求表面重渲染。
+    // 首帧的 WrapperStyle 已带 SizeStyle，所以初始为 false —— 首帧后不额外多一次 setNodeSize。
+    private bool _sizeDirty;
+
     /// <summary>
     /// Stable per-node id rendered as <c>data-veloxdev-node-id</c> so the surface's JS
     /// <c>applyZoomSurface</c> can map a collapsed-geometry array to this exact wrapper
@@ -68,7 +72,25 @@ public partial class WorkflowNodeDragBehavior : ComponentBase, IAsyncDisposable
             var position = anchor is null
                 ? "position:absolute;left:0px;top:0px;"
                 : $"position:absolute;left:{anchor.Horizontal.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}px;top:{anchor.Vertical.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}px;z-index:{anchor.Layer + 2};";
-            return position + Style;
+
+            // 尺寸由节点自己算出并排在 Style 之后：宿主仍可经 Style 传 width/height（shipped 模板就是这么做的），
+            // 但 Node.Size 是权威的最后一笔 —— 表面不再为 Size 重渲染时，旧 Style 不会把节点缩回去。
+            return position + Style + SizeStyle;
+        }
+    }
+
+    // 节点当前（折叠后）尺寸的 CSS；0/负值不写，交给 Style 或内容自身决定。
+    private string SizeStyle
+    {
+        get
+        {
+            if (Node?.Size is not { } size || size.Width <= 0d || size.Height <= 0d)
+            {
+                return string.Empty;
+            }
+
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"width:{size.Width:0.###}px;height:{size.Height:0.###}px;");
         }
     }
 
@@ -116,9 +138,25 @@ public partial class WorkflowNodeDragBehavior : ComponentBase, IAsyncDisposable
                 return;
             }
 
-            // 尺寸变化很少（选择器换内容），重渲染即可。
-            InvokeAsync(StateHasChanged);
+            // 尺寸是节点本地状态：直接改自己的包装元素/卡片，不请求表面重渲染。模板的 Style 参数只会在
+            // 宿主自身重渲染时刷新，拿它当尺寸来源会让每次尺寸变化都重建整棵内容子树。
+            ApplySize();
         }
+    }
+
+    // 把当前尺寸写到自己的 DOM 上（包装元素 width/height + 卡片的折叠缩放），不经过 Blazor 渲染。
+    // 模块未就绪（首帧前 / 表面未启用）只记脏，OnAfterRender 拿到模块后补一次。
+    private void ApplySize()
+    {
+        if (_module is null || Node is not { } node)
+        {
+            _sizeDirty = true;
+            return;
+        }
+
+        _sizeDirty = false;
+        var size = node.Size;
+        _ = _module.InvokeVoidAsync("setNodeSize", _element, size.Width, size.Height);
     }
 
     /// <summary>
@@ -150,6 +188,12 @@ public partial class WorkflowNodeDragBehavior : ComponentBase, IAsyncDisposable
 
             _dotNetRef = DotNetObjectReference.Create(this);
             _handle = await _module.InvokeAsync<IJSObjectReference>("initNodeDrag", _element, _dotNetRef);
+
+            // 首帧前或模块就绪前发生的尺寸变化在这里补上（首帧渲染已带 SizeStyle，这次只为两者不一致时兜底）。
+            if (_sizeDirty)
+            {
+                ApplySize();
+            }
         }
     }
 

@@ -157,6 +157,20 @@ window.veloxdevWorkflow = (() => {
         nodeEl.style.top = y + 'px';
     }
 
+    // Applies one node's size to its wrapper + card in place, without a Blazor re-render. The card is
+    // laid out at the shipped template's DESIGN width (260px) and uniformly scaled by width/260, the
+    // same rule applyNodeGeometry uses inside applyZoomSurface. Used for Size changes outside zoom.
+    function setNodeSize(nodeEl, width, height) {
+        if (!nodeEl) return;
+        if (width > 0) nodeEl.style.width = width + 'px';
+        if (height > 0) nodeEl.style.height = height + 'px';
+        const card = nodeEl.querySelector('.veloxdev-wf-node-card');
+        if (card && width > 0) {
+            card.style.transform = 'scale(' + (width / 260).toFixed(4) + ')';
+            card.style.transformOrigin = 'top left';
+        }
+    }
+
     // Moves the minimap's viewport-block <rect> to the current viewport world rect. Inverts the same
     // content-fit mapping used to render the minimap and applies the same clamp, so the block stays
     // inside the minimap even when the viewport is larger than the fitted content. Also stores the
@@ -1954,6 +1968,7 @@ window.veloxdevWorkflow = (() => {
         setMinimapMapping,
         measureMinimapArea,
         setNodePosition,
+        setNodeSize,
         setMinimapViewport,
         refreshMinimapViewport,
         scrollByDelta,
@@ -1982,6 +1997,7 @@ export const scrollToPosition = window.veloxdevWorkflow.scrollToPosition;
 export const setMinimapMapping = window.veloxdevWorkflow.setMinimapMapping;
 export const measureMinimapArea = window.veloxdevWorkflow.measureMinimapArea;
 export const setNodePosition = window.veloxdevWorkflow.setNodePosition;
+export const setNodeSize = window.veloxdevWorkflow.setNodeSize;
 export const setMinimapViewport = window.veloxdevWorkflow.setMinimapViewport;
 export const refreshMinimapViewport = window.veloxdevWorkflow.refreshMinimapViewport;
 export const scrollByDelta = window.veloxdevWorkflow.scrollByDelta;
