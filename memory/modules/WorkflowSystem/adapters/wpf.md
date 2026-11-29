@@ -212,6 +212,8 @@ notch6 同上
 
 14. **`OnLinkKeyDown` 只在 `PlatformInput.Key.Delete` 上置 `e.Handled`**（`WorkflowSurfaceBehavior.cs` 的 `OnLinkKeyDown`，置位在 `e.Key == PlatformInput.Key.Delete`；与 Avalonia 的「非 Delete 直接 `return`」（`Src/Adapters/VeloxDev.Avalonia/WorkflowSystem/AttachedBehaviors/WorkflowSurfaceBehavior.cs` 的 `OnLinkKeyDown`）、Jalium 的「只吞 Delete」同形），**不代表画布不再丢键盘**。**实测（完整版 demo，悬停连线上按 PageDown）**：视口从 `0,0` 滚到 `0,437` —— `ScrollViewer` 是宿主的**下代**，冒泡相里它先处理，宿主再置 `Handled` 追不上它；被吞的只是继续往**宿主之上**（窗口级处理器）的那一段。
 
+15. **WPF 的 `UIElement.LayoutUpdated` 是 Dispatcher 级（`ContextLayoutManager`）事件，handler 的 sender 不是控件**（实测触发 13–16 次，`sender` 恒为 null）。`WorkflowSlotLayoutBehavior.Attach` 因此在闭包里把 `control` 带给静态 `OnLayoutUpdated`；不要改回 `control.LayoutUpdated += OnLayoutUpdated` —— 那样 `sender is UserControl` 恒假，布局尾的插槽重测整段不跑：平移/小地图新物化的节点视图若其 ItemsControl 容器在 `DataContextChanged` 的一次性延迟测量之后才生成，槽锚点停在 `NaN`（`_expectedPartCount` 停在 `int.MaxValue`、`_lastPassComplete=false`），引用它的连线 `PolylineCurveView` 曲线长度为 NaN、整条不画（拖动节点会经 Model 触发器补测，症状因此只在「不动节点」时出现）。
+
 ---
 
 ## 五、非 Trimmed demo 的连线交互落点（含右键菜单）

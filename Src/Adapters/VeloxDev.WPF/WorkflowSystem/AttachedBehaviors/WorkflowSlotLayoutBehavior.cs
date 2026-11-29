@@ -34,6 +34,9 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
         public SlotLayoutPipelineCore? Pipeline { get; set; }
         public INotifyPropertyChanged? PropertyChangedSource { get; set; }
         public PropertyChangedEventHandler? PropertyChangedHandler { get; set; }
+        // WPF's LayoutUpdated is the dispatcher-wide ContextLayoutManager event: its sender is that manager, not
+        // this control, so the handler has to carry the control from its closure. Kept here so Detach can unhook it.
+        public EventHandler? LayoutUpdatedHandler { get; set; }
     }
 
     /// <summary>Whether the behavior measures the node view's declared slot parts.</summary>
@@ -152,12 +155,17 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
     {
         Detach(control);
 
-        control.SetValue(StateProperty, new LayoutState());
+        var state = new LayoutState();
+        control.SetValue(StateProperty, state);
+        // WPF 的 LayoutUpdated 是 Dispatcher 级（ContextLayoutManager）的事件，sender 是那个管理器（实测为 null）、
+        // 不是本控件，静态处理器里 `sender is UserControl` 一次也进不来。闭包把控件带进来再交给同一个入口；
+        // Detach 凭同一引用退订。
+        state.LayoutUpdatedHandler = (_, _) => OnLayoutUpdated(control, EventArgs.Empty);
         control.Loaded += OnLoaded;
         control.Unloaded += OnUnloaded;
         control.DataContextChanged += OnDataContextChanged;
         control.IsVisibleChanged += OnIsVisibleChanged;
-        control.LayoutUpdated += OnLayoutUpdated;
+        control.LayoutUpdated += state.LayoutUpdatedHandler;
         control.SizeChanged += OnSizeChanged;
         UpdatePropertyChangedSubscription(control);
         RebuildPipeline(control);
@@ -170,11 +178,16 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
         control.Unloaded -= OnUnloaded;
         control.DataContextChanged -= OnDataContextChanged;
         control.IsVisibleChanged -= OnIsVisibleChanged;
-        control.LayoutUpdated -= OnLayoutUpdated;
         control.SizeChanged -= OnSizeChanged;
 
         if (control.GetValue(StateProperty) is LayoutState state)
         {
+            if (state.LayoutUpdatedHandler is not null)
+            {
+                control.LayoutUpdated -= state.LayoutUpdatedHandler;
+                state.LayoutUpdatedHandler = null;
+            }
+
             if (state.PropertyChangedSource is not null && state.PropertyChangedHandler is not null)
             {
                 state.PropertyChangedSource.PropertyChanged -= state.PropertyChangedHandler;
@@ -261,10 +274,11 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
         }
     }
 
+    // 布局后同步回写：在渲染前读插槽中心，保证连线端点锚点与节点折叠同帧刷新。
+    // 整棵树每次布局都会走到这里，所以交给流水线先用指纹挡掉「输入没变」的节点，再进共享批次同步执行。
+    // 真实事件经 Attach 里的闭包进来（WPF 的全局 LayoutUpdated 不带控件）；测试直接以控件为 sender 调用。
     private static void OnLayoutUpdated(object? sender, EventArgs e)
     {
-        // 布局后同步回写：在渲染前读插槽中心，保证连线端点锚点与节点折叠同帧刷新。
-        // 整棵树每次布局都会走到这里，所以交给流水线先用指纹挡掉「输入没变」的节点，再进共享批次同步执行。
         if (sender is UserControl control)
         {
             Measure(control, SlotLayoutTrigger.Layout);
