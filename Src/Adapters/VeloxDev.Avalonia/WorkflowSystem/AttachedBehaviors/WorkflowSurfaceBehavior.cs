@@ -46,6 +46,37 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         // 视口恢复状态机：捕获、排队、只恢复一次都在 Core，本类只提供延迟与落点。
         public SurfaceViewportRestoreCore? Restore { get; set; }
 
+        // 上一次刷新采到的定位输入。ScrollChanged 会在同一偏移上重复触发，五项都没变就整趟跳过。
+        public bool LayoutValid { get; set; }
+        public bool ForceRefresh { get; set; } = true;
+        public ITreeComponent? LastTree { get; set; }
+        public Vector LastScrollOffset { get; set; }
+        public Avalonia.Size LastViewport { get; set; }
+        public Avalonia.Size LastExtent { get; set; }
+        public double LastActualOffsetX { get; set; }
+        public double LastActualOffsetY { get; set; }
+
+        // 部件解析结果按名字缓存：名字没变就不必每次滚动都沿名字域重找五个控件。
+        public bool PartsResolved { get; set; }
+        public string? ResolvedScrollViewerName { get; set; }
+        public string? ResolvedCanvasName { get; set; }
+        public string? ResolvedGridDecoratorName { get; set; }
+        public string? ResolvedMinimapOverlayName { get; set; }
+        public string? ResolvedPointerPressSourceName { get; set; }
+
+        // 复用同一件变换：每次换成新对象会让每个节点/连线视图重推自己的 RenderTransform。
+        public TransformGroup? CanvasTransform { get; set; }
+        public TranslateTransform? CanvasTranslate { get; set; }
+        public Canvas? TransformCanvas { get; set; }
+
+        // 视口恢复的宿主与回调只建一次，不必每次刷新各分配一个对象与闭包。
+        public AvaloniaViewportRestoreHost? RestoreHost { get; set; }
+        public Action? RestoreAction { get; set; }
+
+        // 指针/按键路由复用同一具句柄：一次动作的路由是同步的，进门清零即可。
+        public WorkflowEventHandle RouteHandle { get; } = new();
+        public WorkflowEventHandle KeyHandle { get; } = new();
+
         // 悬停时取焦点的那个连线控件（引用比较，避免每次指针移动都重复 Focus）。
         public Control? HoverFocus { get; set; }
 
@@ -151,11 +182,47 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
 
         var state = host.GetValue(StateProperty) ?? new SurfaceState();
         host.SetValue(StateProperty, state);
-        ResolveNamedControls(host, state);
+        if (ResolveNamedControls(host, state))
+            state.ForceRefresh = true;
         WireLinkMenu(host, state);
+
+        // 部件或树还没就绪：恢复排队要保留，等控件挂上或上下文到位后下一次刷新再来。
+        if (host.DataContext is not ITreeComponent viewModel || state.ScrollViewer is not { } viewer)
+        {
+            CaptureViewportRestore(host, state);
+            QueueViewportRestore(host, state);
+            return;
+        }
+
+        // 定位输入全都没变就整趟跳过 —— ScrollChanged 会在同一偏移上反复触发。
+        if (!state.ForceRefresh
+            && ReferenceEquals(viewModel, state.LastTree)
+            && state.LayoutValid
+            && viewer.Offset == state.LastScrollOffset
+            && viewer.Viewport == state.LastViewport
+            && viewer.Extent == state.LastExtent
+            && viewModel.Layout.ActualOffset.Horizontal == state.LastActualOffsetX
+            && viewModel.Layout.ActualOffset.Vertical == state.LastActualOffsetY)
+        {
+            return;
+        }
+
+        state.ForceRefresh = false;
+        state.LastTree = viewModel;
+        state.LayoutValid = true;
+        state.LastScrollOffset = viewer.Offset;
+        state.LastViewport = viewer.Viewport;
+        state.LastExtent = viewer.Extent;
+        state.LastActualOffsetX = viewModel.Layout.ActualOffset.Horizontal;
+        state.LastActualOffsetY = viewModel.Layout.ActualOffset.Vertical;
+
+        // 捕获必须早于写回视口位置，否则存档会被当前位置覆盖。
         CaptureViewportRestore(host, state);
-        ApplyLayout(host, state);
-        UpdateVisibleRegion(host, state);
+
+        // 一次 Refresh 只量一次表面读数，三个推送共用同一份快照。
+        var metrics = ReadMetrics(viewModel, state);
+        ApplyLayout(host, state, viewModel, metrics);
+        SurfaceMetricsPush.PushViewport(metrics, viewModel);
         QueueViewportRestore(host, state);
     }
 
@@ -305,6 +372,17 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         state.LinkMenu.Open(host);
     }
 
+    // 路由动作的种类：args 只在路由内部构造一次，调用方不再各分配一个捕获闭包。
+    private enum PointerRouteKind
+    {
+        Entered,
+        Moved,
+        Exited,
+        Pressed,
+        Released,
+        Wheel,
+    }
+
     // 指针位置换算到连线发布曲线的那个坐标系（canvas-local 锚点空间）：指针在 Canvas 的局部坐标里，
     // 减去 ActualOffset 即连线视图自身的几何空间（见 WorkflowSurfaceMath / 各连线视图的 StartLeft 绑定）。
     // 命中由共享的曲线判定器回答（适配器负责「谁被指到」），事件交给输入路由（负责「谁听到」）。
@@ -312,8 +390,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
     // 返回这一笔输入的句柄。句柄是订阅者说「这一次不要框架那一手」的地方，而框架那一手就在调用方手上 ——
     // 平移、拖动、连线、缩放都在路由之后才决定动不动。丢掉句柄，订阅者的否决就没有任何人会读。
     private static WorkflowEventHandle? RoutePointer(
-        UserControl host, SurfaceState state, PlatformInput.PointerEventArgs e,
-        Func<Anchor, IWorkflowComponent?, WorkflowEventHandle, Wf.PointerEventArgs> args)
+        UserControl host, SurfaceState state, PlatformInput.PointerEventArgs e, PointerRouteKind kind)
     {
         if (host.DataContext is not ITreeComponent viewModel || state.Canvas is null)
             return null;
@@ -324,8 +401,28 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         var input = WorkflowInput.For(viewModel);
         var target = ResolveTarget(e.Source, viewModel, anchor.Horizontal, anchor.Vertical, input.HitRadius);
 
-        var handle = new WorkflowEventHandle();
-        input.Route(args(anchor, target, handle));
+        // 一条动作一具句柄；路由是同步的，所以复用同一具、进门清零即可。
+        var handle = state.RouteHandle;
+        handle.PreventDefault = false;
+        handle.StopPropagation = false;
+
+        var modifiers = Modifiers(e.KeyModifiers);
+        Wf.PointerEventArgs args = kind switch
+        {
+            PointerRouteKind.Entered => new Wf.PointerEnteredEventArgs(anchor, modifiers, host, target, handle),
+            PointerRouteKind.Moved => new Wf.PointerMovedEventArgs(anchor, modifiers, host, target, handle),
+            PointerRouteKind.Exited => new Wf.PointerExitedEventArgs(anchor, modifiers, host, null, handle),
+            PointerRouteKind.Pressed => new Wf.PointerPressedEventArgs(
+                anchor, modifiers, state.PointerPressSource ?? host, target,
+                ButtonOf(e, state), ((PlatformInput.PointerPressedEventArgs)e).ClickCount, handle),
+            PointerRouteKind.Released => new Wf.PointerReleasedEventArgs(
+                anchor, modifiers, host, target, ButtonOf(e, state), 1, handle),
+            _ => new Wf.PointerWheelEventArgs(
+                anchor, modifiers, host, target,
+                -((PlatformInput.PointerWheelEventArgs)e).Delta.X, ((PlatformInput.PointerWheelEventArgs)e).Delta.Y, handle),
+        };
+
+        input.Route(args);
         FocusHoveredLink(input, state);
         return handle;
     }
@@ -434,7 +531,12 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
     // 控件也还没解析出来时由 Core 保留待恢复标记 —— 下一次 Refresh 会再排一次，这就是重试。
     private static void QueueViewportRestore(UserControl host, SurfaceState state)
     {
-        state.Restore?.Schedule(new AvaloniaViewportRestoreHost(host, state), () => UpdateVisibleRegion(host, state));
+        if (state.Restore is not { } restore)
+            return;
+
+        state.RestoreHost ??= new AvaloniaViewportRestoreHost(host, state);
+        state.RestoreAction ??= () => UpdateVisibleRegion(host, state);
+        restore.Schedule(state.RestoreHost, state.RestoreAction);
     }
 
     private static void OnIsEnabledChanged(UserControl control, AvaloniaPropertyChangedEventArgs e)
@@ -505,7 +607,12 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
     private static void OnAttachedToVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
     {
         if (sender is UserControl control)
+        {
+            // 重新挂树：名字域与部件都可能换了，下一次刷新不能走“读数没变”的短路。
+            if (control.GetValue(StateProperty) is SurfaceState state)
+                state.ForceRefresh = true;
             Refresh(control);
+        }
     }
 
     private static void OnDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
@@ -517,10 +624,15 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
     private static void OnDataContextChanged(object? sender, EventArgs e)
     {
         if (sender is UserControl control)
+        {
+            if (control.GetValue(StateProperty) is SurfaceState state)
+                state.ForceRefresh = true;
             Refresh(control);
+        }
     }
 
-    private static void ResolveNamedControls(UserControl control, SurfaceState state)
+    // 返回「这次解析是否换了部件」。名字不变且每个部件都已解析时直接跳过：滚动路径每个 tick 都会到这里。
+    private static bool ResolveNamedControls(UserControl control, SurfaceState state)
     {
         // 状态可能由 Refresh 自己新建（先于 Attach）：绑定没建过就先补上，否则部件会被登记但没人订阅。
         if (state.PartBindings.Count == 0)
@@ -528,18 +640,56 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             BindParts(control, state);
         }
 
-        // 每次 Refresh 都重解析；注册表按引用比较，没换过的部件不会重订任何东西。
-        state.Parts.Set(
-            WorkflowSurfacePart.ScrollViewer, ResolveNamed<ScrollViewer>(control, GetScrollViewerName(control)));
-        state.Parts.Set(
-            WorkflowSurfacePart.Canvas, ResolveNamed<Canvas>(control, GetCanvasName(control)));
-        state.Parts.Set(
-            WorkflowSurfacePart.GridDecorator, ResolveNamed<Control>(control, GetGridDecoratorName(control)));
-        state.Parts.Set(
-            WorkflowSurfacePart.MinimapOverlay, ResolveNamed<Control>(control, GetMinimapOverlayName(control)));
-        state.Parts.Set(
-            WorkflowSurfacePart.PointerPressSource, ResolveNamed<Control>(control, GetPointerPressSourceName(control)));
+        var scrollViewerName = GetScrollViewerName(control);
+        var canvasName = GetCanvasName(control);
+        var gridDecoratorName = GetGridDecoratorName(control);
+        var minimapOverlayName = GetMinimapOverlayName(control);
+        var pointerPressSourceName = GetPointerPressSourceName(control);
+
+        // 名字与上次相同、且上次每个非空名字都解析到了控件：不必再沿名字域找一遍。
+        if (!state.ForceRefresh
+            && state.PartsResolved
+            && string.Equals(scrollViewerName, state.ResolvedScrollViewerName)
+            && string.Equals(canvasName, state.ResolvedCanvasName)
+            && string.Equals(gridDecoratorName, state.ResolvedGridDecoratorName)
+            && string.Equals(minimapOverlayName, state.ResolvedMinimapOverlayName)
+            && string.Equals(pointerPressSourceName, state.ResolvedPointerPressSourceName))
+        {
+            return false;
+        }
+
+        var changed = false;
+        changed |= SetPart(state, WorkflowSurfacePart.ScrollViewer,
+            ResolveNamed<ScrollViewer>(control, scrollViewerName));
+        changed |= SetPart(state, WorkflowSurfacePart.Canvas,
+            ResolveNamed<Canvas>(control, canvasName));
+        changed |= SetPart(state, WorkflowSurfacePart.GridDecorator,
+            ResolveNamed<Control>(control, gridDecoratorName));
+        changed |= SetPart(state, WorkflowSurfacePart.MinimapOverlay,
+            ResolveNamed<Control>(control, minimapOverlayName));
+        changed |= SetPart(state, WorkflowSurfacePart.PointerPressSource,
+            ResolveNamed<Control>(control, pointerPressSourceName));
+
+        state.ResolvedScrollViewerName = scrollViewerName;
+        state.ResolvedCanvasName = canvasName;
+        state.ResolvedGridDecoratorName = gridDecoratorName;
+        state.ResolvedMinimapOverlayName = minimapOverlayName;
+        state.ResolvedPointerPressSourceName = pointerPressSourceName;
+
+        // 只有一个非空名字真的解析到了控件（或名字本来就留空）才算解析完成；
+        // 名字域还没挂上时保持 false，下一次刷新会再找（见 FindNamed 的说明）。
+        state.PartsResolved =
+            (string.IsNullOrWhiteSpace(scrollViewerName) || state.Parts.Get(WorkflowSurfacePart.ScrollViewer) is not null)
+            && (string.IsNullOrWhiteSpace(canvasName) || state.Parts.Get(WorkflowSurfacePart.Canvas) is not null)
+            && (string.IsNullOrWhiteSpace(gridDecoratorName) || state.Parts.Get(WorkflowSurfacePart.GridDecorator) is not null)
+            && (string.IsNullOrWhiteSpace(minimapOverlayName) || state.Parts.Get(WorkflowSurfacePart.MinimapOverlay) is not null)
+            && (string.IsNullOrWhiteSpace(pointerPressSourceName) || state.Parts.Get(WorkflowSurfacePart.PointerPressSource) is not null);
+
+        return changed;
     }
+
+    private static bool SetPart(SurfaceState state, WorkflowSurfacePart part, object? value)
+        => !ReferenceEquals(state.Parts.Set(part, value), value);
 
     // 订阅随部件走：绑定负责「先退旧、再进新」，并把每个部件持有的处理器收在一条订阅里。
     private static void BindParts(UserControl host, SurfaceState state)
@@ -689,9 +839,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         // 适配器吸收它，好让契约在七家一致。纵轴不动。
         if (host.GetValue(StateProperty) is SurfaceState zoomState)
         {
-            WorkflowEventHandle? wheelHandle = RoutePointer(host, zoomState, e, (position, target, handle) =>
-                new Wf.PointerWheelEventArgs(
-                    position, Modifiers(e.KeyModifiers), host, target, -e.Delta.X, e.Delta.Y, handle));
+            WorkflowEventHandle? wheelHandle = RoutePointer(host, zoomState, e, PointerRouteKind.Wheel);
 
             if (wheelHandle?.PreventDefault == true)
             {
@@ -790,11 +938,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             return;
 
         // Source 仍是「输入来自哪个视图」：原来那个冒泡处理器收到的 sender 就是按下源，这里保持同一个值。
-        object? source = state.PointerPressSource ?? host;
-
-        state.PressHandle = RoutePointer(host, state, e,
-            (position, target, handle) => new Wf.PointerPressedEventArgs(
-                position, Modifiers(e.KeyModifiers), source, target, ButtonOf(e, state), e.ClickCount, handle));
+        state.PressHandle = RoutePointer(host, state, e, PointerRouteKind.Pressed);
 
         // 键要有人接：焦点得落在表面自己身上，Ctrl+Z 才有路由 —— 先前只在**悬停到连线**时收焦点，
         // 点一下空白画布是收不到的，键于是静默不来。卡片里的可编辑控件除外：在那里按 Ctrl+Z 撤的该是文字。
@@ -859,8 +1003,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         if (sender is not UserControl host || host.GetValue(StateProperty) is not SurfaceState state)
             return;
 
-        RoutePointer(host, state, e,
-            (position, target, handle) => new Wf.PointerEnteredEventArgs(position, Modifiers(e.KeyModifiers), host, target, handle));
+        RoutePointer(host, state, e, PointerRouteKind.Entered);
     }
 
     // 滚轮也进输入路由（缩放那条路是 Ctrl+滚轮，挂在 ScrollViewer 上，两者不重叠）。
@@ -888,9 +1031,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
 
         // 横轴取反同上（这家平台事件横轴与 OS 相反）；这处的 InnerScrollViewerHasRoom 判的是平台内层
         // 自己的余量，用平台原样的 e.Delta.X，不改。
-        var handle = RoutePointer(host, state, e,
-            (position, target, h) => new Wf.PointerWheelEventArgs(
-                position, Modifiers(e.KeyModifiers), host, target, -e.Delta.X, e.Delta.Y, h));
+        var handle = RoutePointer(host, state, e, PointerRouteKind.Wheel);
 
         if (handle is null)
             return;
@@ -1054,8 +1195,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             return;
         }
 
-        RoutePointer(host, state, e,
-            (position, target, handle) => new Wf.PointerMovedEventArgs(position, Modifiers(e.KeyModifiers), host, target, handle));
+        RoutePointer(host, state, e, PointerRouteKind.Moved);
     }
 
     private static void OnPointerExited(object? sender, PlatformInput.PointerEventArgs e)
@@ -1063,8 +1203,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         if (sender is not UserControl host || host.GetValue(StateProperty) is not SurfaceState state)
             return;
 
-        RoutePointer(host, state, e,
-            (position, target, handle) => new Wf.PointerExitedEventArgs(position, Modifiers(e.KeyModifiers), host, null, handle));
+        RoutePointer(host, state, e, PointerRouteKind.Exited);
     }
 
     private static void OnKeyDown(object? sender, PlatformInput.KeyEventArgs e)
@@ -1080,9 +1219,12 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         // 键也过输入路由。target 用路由**已经在维护**的那个指针目标，不再要求「指针停在一条线上」：
         // Ctrl+Z 是树级的键，指针在空白画布上时链的尽头仍是树。
         // Avalonia 的键事件参数不带自动重复标记（WPF 的 IsRepeat 在这里没有对应），所以一律报 false。
+        var handle = state.KeyHandle;
+        handle.PreventDefault = false;
+        handle.StopPropagation = false;
         input.Route(new Wf.KeyDownEventArgs(
             ToKey(e.Key), (int)e.Key, Modifiers(e.KeyModifiers), false,
-            host, input.PointerTarget, new WorkflowEventHandle()));
+            host, input.PointerTarget, handle));
 
         // 只吞本层自己那一手管的键。先前无条件吞，于是指针停在一条线上时方向键、翻页键、空格全被吃掉，
         // 画布那段时间对键盘整段无响应；其它适配器也只吞 Delete，与它们同形。
@@ -1101,14 +1243,20 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             return;
 
         var input = WorkflowInput.For(viewModel);
+        var handle = state.KeyHandle;
+        handle.PreventDefault = false;
+        handle.StopPropagation = false;
         input.Route(new Wf.KeyUpEventArgs(
             ToKey(e.Key), (int)e.Key, Modifiers(e.KeyModifiers), false,
-            host, input.PointerTarget, new WorkflowEventHandle()));
+            host, input.PointerTarget, handle));
     }
 
     private static Wf.MouseButton ButtonOf(PlatformInput.PointerEventArgs e, SurfaceState state)
     {
-        var properties = e.GetCurrentPoint(state.ScrollViewer!).Properties;
+        if (state.ScrollViewer is not { } viewer)
+            return Wf.MouseButton.None;
+
+        var properties = e.GetCurrentPoint(viewer).Properties;
         if (properties.IsRightButtonPressed) return Wf.MouseButton.Right;
         if (properties.IsLeftButtonPressed) return Wf.MouseButton.Left;
         if (properties.IsMiddleButtonPressed) return Wf.MouseButton.Middle;
@@ -1137,9 +1285,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         viewModel.ResetVirtualLinkCommand.Execute(null);
 
         // 松手也进输入路由：谁要收「这次手势结束了」就订它。
-        RoutePointer(host, state, e,
-            (position, target, handle) => new Wf.PointerReleasedEventArgs(
-                position, Modifiers(e.KeyModifiers), host, target, ButtonOf(e, state), 1, handle));
+        RoutePointer(host, state, e, PointerRouteKind.Released);
     }
 
     private static void OnPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
@@ -1231,23 +1377,44 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
 
     private static void ApplyLayout(UserControl host, SurfaceState state)
     {
-        if (host.DataContext is not ITreeComponent viewModel || state.Canvas is null)
+        if (host.DataContext is not ITreeComponent viewModel)
             return;
 
-        state.Canvas.RenderTransformOrigin = new RelativePoint(0, 0, RelativeUnit.Relative);
-        var transform = new TransformGroup
+        ApplyLayout(host, state, viewModel, ReadMetrics(viewModel, state));
+    }
+
+    // 复用同一件变换：换新对象会让每个节点/连线视图重推自己的 RenderTransform。只改内层
+    // TranslateTransform，TransformGroup 会把子变换的变化冒上去，视图照样重绘。
+    private static void ApplyLayout(UserControl host, SurfaceState state, ITreeComponent viewModel, in SurfaceMetrics metrics)
+    {
+        if (state.Canvas is { } canvas)
         {
-            Children = [
-                new TranslateTransform(
-                    viewModel.Layout.ActualOffset.Horizontal,
-                    viewModel.Layout.ActualOffset.Vertical)
-            ]
-        };
+            if (state.CanvasTransform is null || state.CanvasTranslate is null)
+            {
+                state.CanvasTranslate = new TranslateTransform();
+                state.CanvasTransform = new TransformGroup { Children = [state.CanvasTranslate] };
+            }
 
-        WorkflowCanvasTransformBehavior.Apply(host, transform);
+            // RenderTransformOrigin 必须保持 (0,0) —— ActualOffset 的语义依赖它；只在画布换件时写一次。
+            if (!ReferenceEquals(state.TransformCanvas, canvas))
+            {
+                canvas.RenderTransformOrigin = new RelativePoint(0, 0, RelativeUnit.Relative);
+                state.TransformCanvas = canvas;
+            }
 
-        UpdateGridDecorator(viewModel, state);
-        UpdateMinimapOverlay(viewModel, state);
+            state.CanvasTranslate.X = viewModel.Layout.ActualOffset.Horizontal;
+            state.CanvasTranslate.Y = viewModel.Layout.ActualOffset.Vertical;
+            WorkflowCanvasTransformBehavior.Apply(host, state.CanvasTransform);
+        }
+
+        if (state.ScrollViewer is null)
+            return;
+
+        if (state.GridDecorator is IWorkflowGridDecorator decorator)
+            SurfaceMetricsPush.PushGrid(metrics, decorator, viewModel);
+
+        if (state.MinimapOverlay is IWorkflowMinimapOverlay minimap)
+            SurfaceMetricsPush.PushMinimap(metrics, minimap, viewModel);
     }
 
     private static void UpdateVisibleRegion(UserControl host, SurfaceState state)
@@ -1263,14 +1430,6 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             SurfaceMetricsPush.PushMinimap(metrics, minimap, viewModel);
 
         SurfaceMetricsPush.PushViewport(metrics, viewModel);
-    }
-
-    private static void UpdateGridDecorator(ITreeComponent viewModel, SurfaceState state)
-    {
-        if (state.GridDecorator is not IWorkflowGridDecorator decorator || state.ScrollViewer is null)
-            return;
-
-        SurfaceMetricsPush.PushGrid(ReadMetrics(viewModel, state), decorator, viewModel);
     }
 
     private static void UpdateMinimapOverlay(ITreeComponent viewModel, SurfaceState state)

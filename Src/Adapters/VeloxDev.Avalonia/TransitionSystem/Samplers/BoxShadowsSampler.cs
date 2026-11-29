@@ -24,9 +24,17 @@ namespace VeloxDev.Adapters.NativeSamplers
                 return;
             }
 
-            var count = Math.Max(shadows1.Count, shadows2.Count);
+            // 复用的暂存挂在 working 上（每个属性一份）；动画循环在 UI 线程上同步跑，同一属性不会重入。
+            if (working is not Scratch scratch)
+            {
+                scratch = new Scratch();
+                working = scratch;
+            }
 
-            var interpolatedShadows = new List<BoxShadow>();
+            var interpolatedShadows = scratch.Shadows;
+            interpolatedShadows.Clear();
+
+            var count = Math.Max(shadows1.Count, shadows2.Count);
 
             for (int j = 0; j < count; j++)
             {
@@ -37,22 +45,46 @@ namespace VeloxDev.Adapters.NativeSamplers
             }
 
             BoxShadows resultShadows;
-            if (interpolatedShadows.Count == 0)
+            if (count == 0)
             {
                 resultShadows = default;
             }
-            else if (interpolatedShadows.Count == 1)
+            else if (count == 1)
             {
                 resultShadows = new BoxShadows(interpolatedShadows[0]);
             }
             else
             {
-                var first = interpolatedShadows[0];
-                var rest = interpolatedShadows.GetRange(1, interpolatedShadows.Count - 1).ToArray();
-                resultShadows = new BoxShadows(first, rest);
+                // BoxShadows 的构造函数会把 rest 复制进自己的数组，所以缓冲可以跨帧复用；
+                // 但它按 rest.Length 取个数，缓冲长度必须正好是 count - 1。
+                var rest = scratch.Rent(count - 1);
+                for (int i = 1; i < count; i++)
+                {
+                    rest[i - 1] = interpolatedShadows[i];
+                }
+
+                resultShadows = new BoxShadows(interpolatedShadows[0], rest);
             }
 
             property.SetValue(target, resultShadows);
+        }
+
+        // 每帧可复用的暂存：一个 List 与一条按长度缓存的数组。
+        private sealed class Scratch
+        {
+            public readonly List<BoxShadow> Shadows = new();
+
+            private BoxShadow[] rest = Array.Empty<BoxShadow>();
+
+            public BoxShadow[] Rent(int length)
+            {
+                if (rest.Length != length)
+                {
+                    rest = new BoxShadow[length];
+                }
+
+                return rest;
+            }
         }
 
         private static BoxShadow InterpolateBoxShadow(BoxShadow s1, BoxShadow s2, double t)
