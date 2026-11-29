@@ -101,6 +101,7 @@ public static class WorkflowEvents
         {
             _element = element;
             element.DataContextChanged += OnDataContextChanged;
+            element.Loaded += OnLoaded;
             element.Unloaded += OnUnloaded;
         }
 
@@ -137,11 +138,13 @@ public static class WorkflowEvents
 
         private void OnDataContextChanged(object? sender, DependencyPropertyChangedEventArgs e) => Connect();
 
+        private void OnLoaded(object? sender, RoutedEventArgs e) => Connect();
+
         private void OnUnloaded(object? sender, RoutedEventArgs e)
         {
-            // 视图离树：订阅必须解掉，否则宿主与节点互相持有。
-            _element.DataContextChanged -= OnDataContextChanged;
-            _element.Unloaded -= OnUnloaded;
+            // 视图离树：订阅必须解掉，否则宿主与节点互相持有。但附着属性不会因为重新 Loaded 再通知一次，
+            // 所以这里只断开、不退钩子 —— 退掉就再也没人把订阅接回来（池化视图第二次上场时事件全哑）。
+            // 元素被丢弃时这个 Attachment 随它一起回收，钩子不必手动摘。
             Disconnect();
         }
     }

@@ -1,4 +1,4 @@
-﻿using Jalium.UI;
+using Jalium.UI;
 
 namespace VeloxDev.Adapters.NativeSamplers
 {
@@ -15,7 +15,7 @@ namespace VeloxDev.Adapters.NativeSamplers
 
             var t1 = (Thickness)(start ?? new Thickness(0));
             var t2 = (Thickness)(end ?? t1);
-            property.SetValue(target, new Thickness(
+            property.WriteTyped(ref working, target, new Thickness(
                 t1.Left + (t2.Left - t1.Left) * t,
                 t1.Top + (t2.Top - t1.Top) * t,
                 t1.Right + (t2.Right - t1.Right) * t,

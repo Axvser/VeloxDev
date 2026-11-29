@@ -1,4 +1,4 @@
-﻿using Jalium.UI;
+using Jalium.UI;
 
 namespace VeloxDev.Adapters.NativeSamplers
 {
@@ -15,7 +15,7 @@ namespace VeloxDev.Adapters.NativeSamplers
 
             var point1 = (Point)(start ?? new Point(0, 0));
             var point2 = (Point)(end ?? point1);
-            property.SetValue(target, new Point(
+            property.WriteTyped(ref working, target, new Point(
                 point1.X + t * (point2.X - point1.X),
                 point1.Y + t * (point2.Y - point1.Y)));
         }
