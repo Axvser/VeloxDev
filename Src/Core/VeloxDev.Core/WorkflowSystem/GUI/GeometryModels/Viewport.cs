@@ -7,7 +7,7 @@ namespace VeloxDev.WorkflowSystem;
 /// A readonly rectangle (left, top, width, height). Declares its members for animation via
 /// <see cref="ISampleable"/> — as a struct it is reassembled through its constructor (member order == ctor order).
 /// </summary>
-public readonly struct Viewport : IEquatable<Viewport>, ISampleable
+public readonly struct Viewport : IEquatable<Viewport>, ISampleable, IDoubleSampleable
 {
     private readonly double _horizontal;
     private readonly double _vertical;
@@ -58,6 +58,14 @@ public readonly struct Viewport : IEquatable<Viewport>, ISampleable
             (double?)memberValues[1] ?? 0d,
             (double?)memberValues[2] ?? 0d,
             (double?)memberValues[3] ?? 0d);
+
+    /// <inheritdoc />
+    public int DoubleMemberCount => 4;
+
+    /// <inheritdoc />
+    public void WriteDoubleFrame(object target, ITransitionProperty property, ref object? working, double[] memberValues)
+        => property.WriteTyped(ref working, target,
+            new Viewport(memberValues[0], memberValues[1], memberValues[2], memberValues[3]));
 
     /// <summary>Returns whether this viewport intersects the rectangle at <paramref name="left"/>/<paramref name="top"/>.</summary>
     public bool IntersectsWith(double left, double top, double width, double height)
