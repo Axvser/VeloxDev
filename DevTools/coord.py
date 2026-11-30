@@ -424,11 +424,23 @@ def read_base_marker(path: Path) -> dict | None:
     return data
 
 
-def base_parent_sha(base: dict | None) -> str | None:
-    if not isinstance(base, dict):
-        return None
-    value = base.get("parent")
-    return value.strip() if isinstance(value, str) and value.strip() else None
+def resolve_base_sha(path: Path, base: dict | None) -> str | None:
+    candidates: list[str] = []
+    if isinstance(base, dict):
+        for key in ("base_commit", "parent"):
+            value = base.get(key)
+            if isinstance(value, str) and value.strip():
+                candidates.append(value.strip())
+    for sha in candidates:
+        verify = run_git(path, "rev-parse", "--verify", f"{sha}^{{commit}}")
+        if verify.returncode == 0 and verify.stdout.strip():
+            return sha
+    root = run_git(path, "rev-list", "--max-parents=0", "HEAD")
+    if root.returncode == 0:
+        commits = [line.strip() for line in root.stdout.splitlines() if line.strip()]
+        if commits:
+            return commits[-1]
+    return None
 
 
 def validate_copy_path(repo_root: Path, slug: str, path: Path) -> Path:
@@ -625,19 +637,15 @@ def verify_deletable(
         base = json.loads(row["base_json"] or "{}")
     except ValueError:
         base = {}
-    sha = base_parent_sha(base)
+    sha = resolve_base_sha(path, base)
     if not sha:
         reasons.append("no baseline commit recorded; use --force")
     else:
-        verify = run_git(path, "rev-parse", "--verify", sha)
-        if verify.returncode != 0:
-            reasons.append(f"baseline {sha} not found; use --force")
-        else:
-            log = run_git(path, "log", "--oneline", f"{sha}..HEAD")
-            if log.returncode != 0:
-                reasons.append("git log failed")
-            elif log.stdout.strip():
-                reasons.append("has commits after the baseline; use --force")
+        log = run_git(path, "log", "--oneline", f"{sha}..HEAD")
+        if log.returncode != 0:
+            reasons.append("git log failed")
+        elif log.stdout.strip():
+            reasons.append("has commits after the baseline; use --force")
     status = run_git(path, "status", "--porcelain")
     if status.returncode != 0:
         reasons.append("git status failed")
