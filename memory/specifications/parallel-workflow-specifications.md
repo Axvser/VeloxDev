@@ -35,11 +35,12 @@ python3.11 DevTools/coord.py release --owner $env:VELOXDEV_SESSION_ID --scope ma
 `robocopy` 的退出码 1–7 都是成功；`/XF .git` 同时排掉各子仓库根部的 `.git` 文件（那是指向父仓库 `.git/modules` 的指针，复制过去会坏）。`.veloxdev` 必须排除——它是本机协调状态，不属于副本内容。
 
 - 目标在仓库外（同级目录），命名为 `VeloxDev-<slug>`；放在仓库内会被下一次复制带进去。
-- 复制完成后在副本里 `git init`、`git add -A`、提交一个 `base:` 快照；把父仓库与各子仓库的基线 SHA、`parent_root`、`coord_db` 绝对路径写进副本 `.git/veloxdev-base.json`：
+- 复制完成后在副本里 `git init`、`git add -A`、提交一个 `base:` 快照；把父仓库与各子仓库的基线 SHA、副本 `base:` 提交 SHA、`parent_root`、`coord_db` 绝对路径写进副本 `.git/veloxdev-base.json`：
 
   ```json
   {
     "parent": "<父仓库基线 SHA>",
+    "base_commit": "<副本 base: 提交 SHA>",
     "subrepos": { "Easel": "<SHA>", "Wiki": "<SHA>", "AvalonMarkdown": "<SHA>" },
     "parent_root": "<主工作树绝对路径>",
     "coord_db": "<主工作树>/.veloxdev/coord.db"
@@ -72,10 +73,18 @@ python3.11 DevTools/coord.py release --owner $env:VELOXDEV_SESSION_ID --scope ma
    - 父仓库应用补丁，跑 Headless / 模板 harness / demo 构建，提交；
    - `git push` 按版本与记忆门禁检查；`DevTools/verify_pushes.py` 同时扫描父仓库与 `SubRepos/`。
 4. 推送完成后标记副本：`python3.11 DevTools/coord.py copy set-state <slug> merged`。
-5. 释放全部锁。
+5. 把副本重置回 base 快照并清掉未跟踪文件；这一步之后副本才可被 `copy gc` 回收：
+
+   ```powershell
+   cd ..\VeloxDev-<slug>
+   git reset --hard <base_commit>
+   git clean -fdx
+   ```
+6. 释放全部锁。
 
 - 应用前先 `git apply --check`；失败就回副本修，不在主树手改。
 - 主树构建会向 `Src/` 写生成文件；需要构建时在副本里构建。
+- 重置会丢弃副本里的提交和未跟踪文件；执行前确认已推送。
 
 ---
 
@@ -138,7 +147,7 @@ python3.11 DevTools/coord.py acquire --scope module:WinForms --ttl 30
 
 副本登记在 `copies` 表，状态机：
 
-```
+```text
 active ──合并完成──▶ merged ──gc──▶ deleting ──▶ deleted
    └────放弃──────▶ abandoned ──gc──▶ deleting ──▶ deleted
 ```
@@ -146,7 +155,7 @@ active ──合并完成──▶ merged ──gc──▶ deleting ──▶ d
 - `copy add` / `copy adopt` 登记；`copy list` / `copy show` 查询（`--json` 给 agent）。
 - 推送完成后执行 `copy set-state <slug> merged`；放弃则标 `abandoned`。
 - `copy scan` 报告同级目录中未登记（有 base 标记）、无标记、已失联的副本；`copy adopt` 逐个纳入。
-- `copy gc` 默认只报告。候选必须 `merged`/`abandoned`、无存活 `copy:<slug>` 锁，并验证路径为同级 `VeloxDev-<slug>`、工作树干净、`base..HEAD` 无提交。`--apply` 才删除；删除前先写 `deleting`，防止并发使用。
+- `copy gc` 默认只报告。候选必须 `merged`/`abandoned`、无存活 `copy:<slug>` 锁，并验证路径为同级 `VeloxDev-<slug>`、工作树干净、基线之后无提交；基线取 marker 的 `base_commit`，旧副本缺该字段时回退到副本自己的根提交。`--apply` 才删除；删除前先写 `deleting`，防止并发使用。未重置回 base 的副本会因工作树/提交检查被拒绝。
 - 已删除副本保留墓碑；`prune` 清理旧墓碑。
 
 ---

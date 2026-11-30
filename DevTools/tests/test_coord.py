@@ -168,6 +168,16 @@ class CopyTests(unittest.TestCase):
         reasons = coord.verify_deletable(self.repo, row, force=False)
         self.assertTrue(any("after the baseline" in reason for reason in reasons))
 
+    def test_gc_falls_back_to_the_copy_root_commit(self) -> None:
+        (self.copy / coord.BASE_MARKER).write_text(
+            json.dumps({"parent": self.repo_sha, "parent_root": str(self.repo)}),
+            encoding="utf-8",
+        )
+        self.register()
+        coord.set_copy_state(self.connection, "demo", "merged", None)
+        row = coord.get_copy(self.connection, "demo")
+        self.assertEqual(coord.verify_deletable(self.repo, row, force=False), [])
+
     def test_gc_deletes_a_clean_merged_copy(self) -> None:
         self.register()
         coord.set_copy_state(self.connection, "demo", "merged", None)
