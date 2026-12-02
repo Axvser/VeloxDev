@@ -1,5 +1,6 @@
 namespace VeloxDev.MVVM;
 
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 
 /// <summary>
@@ -80,6 +81,10 @@ public abstract class CommandPipeline<TParam, TResult> :
     private readonly HashSet<CommandEventArgs<TParam, TResult>> _active = [];
 
     private int _maxConcurrency;
+    // 已接受但未结束的执行数（含排队与在跑）。IsBusy 只读它，避免两个 Count 之间出现「都不忙」的假窗口。
+    private int _busyCount;
+    // 测试用：在「出队 → 进 active」之间停顿，锁定交接窗口。仅 Debug 构建调用（见 OnPendingActivation）。
+    internal Action? PendingActivationBarrier;
     // CanExecuteCore 在锁外读它，LockCoreAsync/UnlockAsync 在锁内写：volatile 是这两条路径的配对。
     private volatile bool _isForceLocked = false;
 
@@ -264,13 +269,13 @@ public abstract class CommandPipeline<TParam, TResult> :
     private volatile SynchronizationContext? _eventContext;
 
     /// <summary>
-    /// Whether an execution is running or waiting for a free slot.
+    /// Whether an execution has been accepted and has not finished yet.
     /// </summary>
     /// <remarks>
-    /// Read without taking the command's own lock, so a concurrent update can leave this one step stale — that
-    /// is deliberate, since a property getter must not block.
+    /// Backed by a single atomic count, so the queued-to-active handoff cannot make it read false while an
+    /// accepted call is in flight. It is still a lock-free read and may be one step stale.
     /// </remarks>
-    public bool IsBusy => _active.Count > 0 || _pendingQueue.Count > 0;
+    public bool IsBusy => Volatile.Read(ref _busyCount) > 0;
 
     /// <summary>How many executions are running right now.</summary>
     /// <remarks>
@@ -684,11 +689,13 @@ public abstract class CommandPipeline<TParam, TResult> :
                 if (_active.Count < _maxConcurrency)
                 {
                     _active.Add(item);
+                    Interlocked.Increment(ref _busyCount);
                     startNow = true;
                 }
                 else
                 {
                     _pendingQueue.Enqueue(item);
+                    Interlocked.Increment(ref _busyCount);
                     enqueued = true;
                 }
             }
@@ -795,7 +802,7 @@ public abstract class CommandPipeline<TParam, TResult> :
 
     private async Task OnExecutionCompletedAsync(CommandEventArgs<TParam, TResult> completed)
     {
-        // 已 Dispose：门不再接受获取，但把这一项从 _active 摘掉，别让忙碌读数永久说谎。
+        // 已 Dispose：门不再接受获取，但把这一项从 _active 与忙碌计数里摘掉，别让读数永久说谎。
         if (Volatile.Read(ref _disposed) != 0)
         {
             if (_stateLock.Wait(TimeSpan.FromMilliseconds(100)))
@@ -803,6 +810,7 @@ public abstract class CommandPipeline<TParam, TResult> :
                 try { _active.Remove(completed); }
                 finally { _stateLock.Release(); }
             }
+            Interlocked.Decrement(ref _busyCount);
             return;
         }
 
@@ -810,6 +818,7 @@ public abstract class CommandPipeline<TParam, TResult> :
         try
         {
             _active.Remove(completed);
+            Interlocked.Decrement(ref _busyCount);
         }
         finally
         {
@@ -932,6 +941,7 @@ public abstract class CommandPipeline<TParam, TResult> :
             while (_pendingQueue.Count > 0)
             {
                 pendingToCancel.Add(_pendingQueue.Dequeue());
+                Interlocked.Decrement(ref _busyCount);
             }
         }
         finally
@@ -1043,6 +1053,7 @@ public abstract class CommandPipeline<TParam, TResult> :
                    !_isForceLocked)
             {
                 var next = _pendingQueue.Dequeue();
+                OnPendingActivation();
                 _active.Add(next);
                 toStart.Add(next);
             }
@@ -1105,12 +1116,17 @@ public abstract class CommandPipeline<TParam, TResult> :
         }
     }
 
+    // 仅 Debug 构建调用：Release 下调用点被 [Conditional] 移除，测试钩子不进入生产路径。
+    [Conditional("DEBUG")]
+    private void OnPendingActivation() => PendingActivationBarrier?.Invoke();
+
     private void DrainPendingOnDispose()
     {
         var disposed = new ObjectDisposedException(GetType().FullName);
         while (_pendingQueue.Count > 0)
         {
             var item = _pendingQueue.Dequeue();
+            Interlocked.Decrement(ref _busyCount);
             item.Cts?.Cancel();
             item.TakeCts()?.Dispose();
             item.CompleteTyped(CommandOutcome.Failed, disposed, default!);

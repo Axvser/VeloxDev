@@ -309,7 +309,9 @@ OnExecutionCompletedAsync(item)
 
 **为什么需要**：`CanExecute` 只读谓词与 `_isForceLocked`，**完全不看队列**（§二），所以槽位占满时按钮照样显示为可执行。`VeloxCommandStatusTests` 专门把这个反直觉行为钉住。
 
-**无锁读**：直接读 `_active.Count` / `_pendingQueue.Count`，并发下可能差一步 —— 刻意如此，属性 getter 不能阻塞在 `SemaphoreSlim` 上。
+**`IsBusy` 读单一原子计数**：`_busyCount` 在接受时（进 `_active` 或 `_pendingQueue`）递增，在完成或从队列丢弃时递减；`IsBusy` 只读它；「出队 → 进 active」的交接窗口不会读出 false。`ActiveCount` / `PendingCount` 仍直接读两个集合的 `Count`，并发下可能差一步 —— 刻意如此，属性 getter 不能阻塞在 `SemaphoreSlim` 上。
+
+**交接窗口的确定性测试**：`PendingActivationBarrier`（internal）在 `TryStartPendingAsync` 的 `Dequeue` 与 `_active.Add` 之间回调，`OnPendingActivation` 带 `[Conditional("DEBUG")]`，Release 不进入生产路径。`CommandBusyStateTests.IsBusy_StaysTrueAcrossTheQueuedToActiveHandoff` 用它把窗口钉死。
 
 **`_isForceLocked` 是 `volatile`**：`CanExecuteCore` 在锁外读它，`LockCoreAsync` / `UnlockAsync` 在 `_stateLock` 内写，volatile 是这两条路径唯一的配对。忙碌读模型的两个 `Count` 仍是单个 `int` 字段的无锁读 —— 不撕裂，只过期。
 

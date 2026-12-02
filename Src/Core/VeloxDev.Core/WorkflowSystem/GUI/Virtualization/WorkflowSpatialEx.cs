@@ -10,11 +10,9 @@ public static class WorkflowSpatialEx
 {
     private static readonly ConditionalWeakTable<object, WorkflowSpatialManager> SpatialManagers = new();
     private static readonly ConditionalWeakTable<object, object> Observables = new();
-    // Re-entrancy guard: keyed by the tree, tracks whether Virtualize is currently in progress.
-    // If OnViewportChanged triggers a nested Virtualize call (e.g. because updating VisibleItems
-    // fires CollectionChanged → event handler → Viewport changes again), we bail early — the
-    // outer call already computes the correct final state.
-    private static readonly ConcurrentDictionary<object, byte> Virtualizing = new();
+    // 重入守卫 + 跨线程最新值：同一线程的嵌套调用沿用「外层趟赢」；别的线程的调用只更新 Pending，
+    // 由持有者跑完再补一趟。直接丢弃跨线程调用会让可见集停在旧 viewport。
+    private static readonly ConditionalWeakTable<object, VirtualizeState> VirtualizeStates = new();
     // Per-tree visible-region correction: an external surface can account for a floating ruler /
     // scale band that overlays a strip of the canvas (top/left by default) whose thickness the
     // Viewport does not know about. The inset is applied ONLY to the virtualization query bounds
@@ -114,18 +112,52 @@ public static class WorkflowSpatialEx
         if (viewport.Width <= 0 || viewport.Height <= 0)
             return;
 
-        // Re-entrancy guard: suppress nested Virtualize calls that arise when
-        // updating VisibleItems fires CollectionChanged → event handler → Viewport change
-        // → another Virtualize.  The outermost call already reaches the correct final state.
-        if (!Virtualizing.TryAdd(tree, 0))
-            return;
+        var state = VirtualizeStates.GetValue(tree, static _ => new VirtualizeState());
+        var threadId = Environment.CurrentManagedThreadId;
+
+        lock (state)
+        {
+            // 同线程嵌套：外层趟已经会算到最终状态。
+            if (state.OwnerThreadId == threadId) return;
+
+            if (state.OwnerThreadId != 0)
+            {
+                // 别的线程正在跑：只留最新一次，由持有者补跑。
+                state.Pending = viewport;
+                return;
+            }
+
+            state.OwnerThreadId = threadId;
+        }
+
         try
         {
-            VirtualizeCore(tree, viewport);
+            var current = viewport;
+            while (true)
+            {
+                VirtualizeCore(tree, current);
+
+                lock (state)
+                {
+                    if (state.Pending is not { } pending)
+                    {
+                        state.OwnerThreadId = 0;
+                        return;
+                    }
+
+                    current = pending;
+                    state.Pending = null;
+                }
+            }
         }
-        finally
+        catch
         {
-            Virtualizing.TryRemove(tree, out _);
+            lock (state)
+            {
+                state.OwnerThreadId = 0;
+                state.Pending = null;
+            }
+            throw;
         }
     }
 
@@ -265,9 +297,9 @@ public static class WorkflowSpatialEx
                 r2 = Observables.Remove(tree) ? 4 : 8;
             }
 
-            // 外挂状态跟着树一起清：否则重新 EnableMap 的树会继承旧的 inset 与未释放的重入标记。
+            // 外挂状态跟着树一起清：否则重新 EnableMap 的树会继承旧的 inset 与重入状态。
             lock (InsetGate) Insets.Remove(tree);
-            Virtualizing.TryRemove(tree, out _);
+            VirtualizeStates.Remove(tree);
         }
 
         return r1 | r2;
@@ -415,6 +447,12 @@ public static class WorkflowSpatialEx
         {
             desiredItems.Add(item);
         }
+    }
+
+    private sealed class VirtualizeState
+    {
+        public int OwnerThreadId;
+        public Viewport? Pending;
     }
 
     /// <summary>Per-tree virtualization visible-region correction (see <see cref="SetVirtualizeInset"/>).</summary>

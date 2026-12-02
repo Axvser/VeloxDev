@@ -70,6 +70,65 @@ public sealed class SpatialVirtualizationVisibleSetTests
         Assert.IsFalse(after.Contains(tree.Nodes[2]), "the inset is 100 px, not unbounded");
     }
 
+    /// <summary>
+    /// A viewport that arrives while another thread is mid-pass must not be dropped: the holder runs the latest one
+    /// after it finishes, so the visible set ends on the newer viewport.
+    /// </summary>
+    [TestMethod]
+    public async Task AConcurrentNewerViewport_IsNotDropped()
+    {
+        var tree = Chain(6);
+        var visible = tree.GetHelper().VisibleItems;
+        var firstNode = tree.Nodes[0];
+        var lastNode = tree.Nodes[5];
+
+        using var firstPassEntered = new ManualResetEventSlim();
+        using var releaseFirstPass = new ManualResetEventSlim();
+        var armed = 1;
+
+        void BlockFirstPass(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+        {
+            if (Interlocked.Exchange(ref armed, 0) != 1) return;
+            firstPassEntered.Set();
+            releaseFirstPass.Wait();
+        }
+
+        visible.CollectionChanged += BlockFirstPass;
+        try
+        {
+            // Chain places node0 at x=0 and node5 at x=1000, 200 apart.
+            var first = Task.Run(() => tree.Virtualize(new Viewport(0d, 0d, 100d, 100d)));
+            Assert.IsTrue(firstPassEntered.Wait(2_000), "the first pass never reached the visible set");
+
+            var second = Task.Run(() => tree.Virtualize(new Viewport(1_000d, 0d, 100d, 100d)));
+            Assert.IsTrue(second.Wait(2_000), "a concurrent pass must return instead of blocking");
+
+            releaseFirstPass.Set();
+            await Task.WhenAll(first, second);
+
+            Assert.IsTrue(await WaitUntilAsync(() => Snapshot(tree).Contains(lastNode), 2_000),
+                "the concurrent newer viewport was dropped; the visible set stayed on the older one");
+            Assert.IsFalse(Snapshot(tree).Contains(firstNode), "the older viewport's node should be gone");
+        }
+        finally
+        {
+            visible.CollectionChanged -= BlockFirstPass;
+            releaseFirstPass.Set();
+        }
+    }
+
+    private static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMilliseconds)
+    {
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (deadline.ElapsedMilliseconds < timeoutMilliseconds)
+        {
+            if (condition()) return true;
+            await Task.Delay(10);
+        }
+
+        return condition();
+    }
+
     private static List<IWorkflowComponent> Snapshot(TreeDefaultViewModel tree)
         => [.. tree.GetHelper().VisibleItems];
 
