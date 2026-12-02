@@ -13,9 +13,10 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// attempt at this change failed exactly there, and the engine's existing redirect/prefix tests caught it.
 /// </para>
 /// <para>
-/// So each branch gets its own object instead. It owns the payload and the redirect request; everything else —
-/// identity, progress, the log, the output registry, the shared variables — is forwarded to the session the host
-/// created. Forwarding the log rather than buffering it is deliberate: the run's lines must read in the order they
+/// So each branch gets its own object instead. It owns the payload, the redirect request and the progress
+/// position; identity, the log, the output registry and the shared variables are forwarded to the session the host
+/// created. Progress is aggregated at the group boundary, so a sibling cannot overwrite what the session shows.
+/// Forwarding the log rather than buffering it is deliberate: the run's lines must read in the order they
 /// happened, interleaved branches included, so that a file-backed <see cref="ILogWriter"/> and
 /// <see cref="IRuntimeContext.Logs"/> tell exactly the same story. That is also what keeps the host's single
 /// session meaningful (the UI still binds one session) and keeps join points aggregating one registry.
@@ -29,6 +30,16 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeContext
 {
     private readonly IRuntimeContext _session = session;
+
+    // 进度是分支私有的：扇出时每个分支都在推进自己的位置，写回共享会话只会让 UI 读到 last-writer-wins。
+    // 组结束由 RunParallelAsync 汇总 TargetReached / EndedWithError；Status 由会话自己维护。
+    private CompileSegment? _currentEntry = session.CurrentEntry;
+    private int _nodeIndex = session.NodeIndex;
+    private object? _branchKey = session.BranchKey;
+    private string _status = session.Status;
+    private int _currentOrder = session.CurrentOrder;
+    private bool _targetReached = session.TargetReached;
+    private bool _endedWithError = session.EndedWithError;
 
     /// <summary>
     /// The session this branch belongs to. The engine reads it so a capability configured on the session — the
@@ -81,13 +92,13 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
     public int Sequence { get => _session.Sequence; set => _session.Sequence = value; }
 
     /// <inheritdoc />
-    public CompileSegment? CurrentEntry { get => _session.CurrentEntry; set => _session.CurrentEntry = value; }
+    public CompileSegment? CurrentEntry { get => _currentEntry; set => _currentEntry = value; }
 
     /// <inheritdoc />
-    public int NodeIndex { get => _session.NodeIndex; set => _session.NodeIndex = value; }
+    public int NodeIndex { get => _nodeIndex; set => _nodeIndex = value; }
 
     /// <inheritdoc />
-    public object? BranchKey { get => _session.BranchKey; set => _session.BranchKey = value; }
+    public object? BranchKey { get => _branchKey; set => _branchKey = value; }
 
     /// <inheritdoc />
     public int Attempt { get => _session.Attempt; set => _session.Attempt = value; }
@@ -96,19 +107,19 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
     public bool IsRunning { get => _session.IsRunning; set => _session.IsRunning = value; }
 
     /// <inheritdoc />
-    public string Status { get => _session.Status; set => _session.Status = value; }
+    public string Status { get => _status; set => _status = value; }
 
     /// <inheritdoc />
-    public int CurrentOrder { get => _session.CurrentOrder; set => _session.CurrentOrder = value; }
+    public int CurrentOrder { get => _currentOrder; set => _currentOrder = value; }
 
     /// <inheritdoc />
     public INodeComponent? Target { get => _session.Target; set => _session.Target = value; }
 
     /// <inheritdoc />
-    public bool TargetReached { get => _session.TargetReached; set => _session.TargetReached = value; }
+    public bool TargetReached { get => _targetReached; set => _targetReached = value; }
 
     /// <inheritdoc />
-    public bool EndedWithError { get => _session.EndedWithError; set => _session.EndedWithError = value; }
+    public bool EndedWithError { get => _endedWithError; set => _endedWithError = value; }
 
     /// <inheritdoc />
     public int? ActiveRedirectTarget { get => _session.ActiveRedirectTarget; set => _session.ActiveRedirectTarget = value; }

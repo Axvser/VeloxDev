@@ -148,6 +148,9 @@ public sealed class CommandEventArgs<TParam, TResult> : CommandEventArgs
     /// </remarks>
     public TResult TypedResult { get; private set; } = default!;
 
+    // 终态事件之前写入；CompleteTyped 在 finally 里再写一次同样的值，供等结果的 sink。
+    internal void SetTypedResult(TResult result) => TypedResult = result;
+
     /// <summary>
     /// The argument, boxed if it is a value type.
     /// </summary>

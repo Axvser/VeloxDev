@@ -68,6 +68,8 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
     private volatile SynchronizationContext? hostContext;
     // 宿主显式设过（包括显式设成 null 表示「就地执行」）时，Install 不再猜。
     private bool hostContextSet;
+    // 没有上下文时只在 Debug 下提示一次；行为不变，仍按既有契约在 tick 线程就地执行。
+    private bool warnedMissingHostContext;
     private int uiPassQueued;
     // 每次 Install 递增；投递时把版本一并带走，卸载/换线程重装后旧上下文里的回投才会被丢掉。
     private int installVersion;
@@ -87,6 +89,7 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
         var context = hostContext;
         if (context is null || ReferenceEquals(context, SynchronizationContext.Current))
         {
+            if (context is null) WarnMissingHostContextOnce();
             RunVirtualizationPass();
             return;
         }
@@ -106,6 +109,15 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
             Interlocked.Exchange(ref uiPassQueued, 0);
             Debug.WriteLine($"TreeHelper: failed to post the virtualization pass to the host context: {ex.Message}");
         }
+    }
+
+    // 只提示，不改行为：headless 宿主没有上下文时，虚拟化趟一直在 tick 线程执行。
+    [Conditional("DEBUG")]
+    private void WarnMissingHostContextOnce()
+    {
+        if (warnedMissingHostContext) return;
+        warnedMissingHostContext = true;
+        Debug.WriteLine($"TreeHelper[{typeof(T).Name}]: no SynchronizationContext was captured on Install; the virtualization pass runs on the tick thread.");
     }
 
     private void RunQueuedVirtualizationPass(int version)
@@ -206,6 +218,7 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
 
         // 上下文跟着这一次安装走：每次安装都重新取安装线程的上下文（宿主显式指定的除外）。
         if (!hostContextSet) hostContext = SynchronizationContext.Current;
+        warnedMissingHostContext = false;
         Interlocked.Increment(ref installVersion);
         // 上一次安装可能留下没被消费的投递；新安装必须能重新排队，否则这一树永远等不到虚拟化。
         Interlocked.Exchange(ref uiPassQueued, 0);
@@ -234,6 +247,8 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
         VisibleItems.Clear();
         // 自动捕获的上下文属于这一次安装；卸载后不再持有，免得移除 tickable 生效前还往旧 UI 投递。
         if (!hostContextSet) hostContext = null;
+        // 卸载也是一代结束：没被消费的投递必须在版本检查处被丢掉，不能拿 Component == null 再跑一趟。
+        Interlocked.Increment(ref installVersion);
         Interlocked.Exchange(ref uiPassQueued, 0);
         CloseTickable();
     }

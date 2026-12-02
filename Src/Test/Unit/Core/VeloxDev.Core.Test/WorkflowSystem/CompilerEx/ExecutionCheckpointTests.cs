@@ -46,10 +46,9 @@ public class ExecutionCheckpointTests
     }
 
     /// <summary>
-    /// `p → {a, b} → join`, stopped while the group was half done: `a` stops the run as it finishes. The resume
-    /// must drive the branch that never ran and the join behind it, leave `p` and `a` alone, and still have `a`'s
-    /// output in the group the join reads — that last part is what proves the outputs were carried over rather
-    /// than merely skipped.
+    /// `p → {a, b} → join`, stopped while the group was half done: `a` stops the run as it finishes. A partial
+    /// fan-out is not checkpointed — only the linear prefix `p` is — so the resume re-drives both branches and
+    /// still hands the join what they produced.
     /// </summary>
     [TestMethod]
     public async Task Resuming_SkipsWhatTheCheckpointRecords_AndKeepsWhatThoseNodesProduced()
@@ -73,20 +72,48 @@ public class ExecutionCheckpointTests
 
         var checkpoint = await store.LoadAsync(CancellationToken.None);
         Assert.IsNotNull(checkpoint);
+        Assert.HasCount(1, checkpoint.Outputs, "a partial fan-out is not checkpointed; only the linear prefix is");
 
         var resumed = new RuntimeContext { CheckpointStore = store };
         await new RuntimeEngine().RunAsync(ProbeGraph.Compile(p), resumed, CancellationToken.None, checkpoint);
 
         Assert.AreEqual("Completed", resumed.Status);
         Assert.HasCount(1, p.Calls, "a node the checkpoint records as done must not be driven again");
-        Assert.HasCount(1, a.Calls, "its effect is already there — running it twice would do it twice");
-        Assert.HasCount(1, b.Calls, "the branch that never ran is the one the resume drives");
+        Assert.HasCount(2, a.Calls, "the finished branch is re-driven: its half of the group was never written down");
+        Assert.HasCount(1, b.Calls, "the branch that never ran is driven by the resume");
         Assert.HasCount(1, join.Calls);
         var group = Assert.IsInstanceOfType<IGroupData>(seen, "the join receives the group of upstream outputs");
         Assert.AreEqual(2, group.Count, "both upstreams are in it — one restored, one just produced");
         Assert.IsTrue(group.TryGetValue(a, out var fromA) && Equals(fromA, "A"),
             "the restored output is what the join reads for the node that was skipped");
         Assert.IsTrue(group.TryGetValue(b, out var fromB) && Equals(fromB, "B"));
+    }
+
+    /// <summary>
+    /// A completed fan-out is written down once, at the group boundary: the branches do not each save their own
+    /// half, so a resume never sees a group that only half ran.
+    /// </summary>
+    [TestMethod]
+    public async Task ACompletedFanOut_IsCheckpointedOnceAtTheGroupBoundary()
+    {
+        var p = new ProbeNode("p") { Handler = (_, _) => "SRC" };
+        var a = new ProbeNode("a") { Handler = (_, _) => "A" };
+        var b = new ProbeNode("b") { Handler = (_, _) => "B" };
+        var join = new ProbeNode("join") { Handler = (_, _) => "J" };
+        ProbeGraph.Wire(p, a);
+        ProbeGraph.Wire(p, b);
+        ProbeGraph.Wire(a, join);
+        ProbeGraph.Wire(b, join);
+
+        var store = new CountingStore();
+        var context = new RuntimeContext { CheckpointStore = store };
+        await new RuntimeEngine().RunAsync(ProbeGraph.Compile(p), context, CancellationToken.None);
+
+        Assert.AreEqual(3, store.Saves, "p, the group boundary, and join — the two branches share one save");
+        var checkpoint = await store.LoadAsync(CancellationToken.None);
+        Assert.IsNotNull(checkpoint);
+        Assert.HasCount(4, checkpoint.Outputs);
+        Assert.AreEqual("J", checkpoint.Data);
     }
 
     /// <summary>
@@ -157,6 +184,23 @@ public class ExecutionCheckpointTests
         Assert.HasCount(1, b.Calls);
         Assert.IsTrue(context.Logs.Any(l => l.Contains("[Checkpoint]", StringComparison.Ordinal)),
             $"the store's own failure has to be visible somewhere; got: {string.Join(" | ", context.Logs)}");
+    }
+
+    private sealed class CountingStore : IExecutionCheckpointStore
+    {
+        private ExecutionCheckpoint? _checkpoint;
+
+        public int Saves;
+
+        public Task SaveAsync(ExecutionCheckpoint checkpoint, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Saves);
+            _checkpoint = checkpoint;
+            return Task.CompletedTask;
+        }
+
+        public Task<ExecutionCheckpoint?> LoadAsync(CancellationToken cancellationToken)
+            => Task.FromResult(_checkpoint);
     }
 
     private sealed class ThrowingStore : IExecutionCheckpointStore

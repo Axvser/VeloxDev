@@ -24,9 +24,9 @@
 
 | 分支私有（否则兄弟之间会互相覆盖） | 转发给宿主那一个会话 |
 |---|---|
-| `Data`、`RedirectRequested`、`PendingRedirectTarget` | `Uid`、`Sequence`、`Status`、`IsRunning`、`Attempt`、`CurrentEntry`/`NodeIndex`/`BranchKey`/`CurrentOrder`、`Target`/`TargetReached`、`EndedWithError`、`ActiveRedirectTarget`、`Set`/`TryGet`、**`Logs`**、`RegisterOutput`/`ResetOutputs`/`CollectGroupedInputs` |
+| `Data`、`RedirectRequested`、`PendingRedirectTarget`、`CurrentEntry`/`NodeIndex`/`BranchKey`/`Status`/`CurrentOrder`、`TargetReached`、`EndedWithError` | `Uid`、`Sequence`、`Attempt`、`IsRunning`、`Target`、`ActiveRedirectTarget`、`Set`/`TryGet`、**`Logs`**、`RegisterOutput`/`ResetOutputs`/`CollectGroupedInputs` |
 
-节点拿到的永远是**本分支**的门面（以 `IRuntimeContext` 出现），所以载荷与旗标天然归属正确；而身份/进度/产物表/黑板仍只有一个 → UI 仍只绑一个会话、汇合点仍聚合一个产物表。
+节点拿到的永远是**本分支**的门面（以 `IRuntimeContext` 出现），所以载荷、旗标与进度天然归属正确；而身份/产物表/黑板仍只有一个 → UI 仍只绑一个会话、汇合点仍聚合一个产物表。进度的组级汇总由 `RunParallelAsync` 在 `Task.WhenAll` 之后做：任一分支 `TargetReached`/`EndedWithError` 即置位会话；`Status` 不再由分支写回。
 
 **链式图不受影响**：不在扇出里的节点仍拿到宿主那一个会话。`EntrySemanticsTests.OneRunSession_IsInjectedAsTheSameInstance_ToEveryNode` 用的是 a→b→c 链。
 
@@ -125,7 +125,7 @@ Node 侧接口按方向分：
 | `IExecutionErrorSink` | 结构化错误 | 引擎每次记错误处 + 节点自己调 `ErrorAsync`/`WarnAsync` 时 | `ExecutionError` 记录（取消也送一条，带 `ExecutionReportLevel`，见 §六） |
 | `IExecutionCompensation` | 补偿 | `RunAsync` 的 finally，逆序 | 失败/取消收尾时的逐节点回调 |
 
-**解析点只有一个**：`RuntimeEngine.Session(IRuntimeContext)`。扇出里节点拿到的是 `BranchRuntimeContext` 门面，能力必须透过它的 `Session` 去取 —— 直接 `context as RuntimeContext` 会在扇出里静默失效。判别测试：把解析改回裸转型，`ExecutionGateTests.AClosedGate_AlsoHoldsTheBranchesOfAFanOut` 失败（「门关着，两条分支都跑了」）。
+**解析点只有一个**：`RuntimeEngine.Session(IRuntimeContext)`。扇出里节点拿到的是 `BranchRuntimeContext` 门面，能力必须透过它的 `Session` 去取 —— 直接 `context as RuntimeContext` 会在扇出里静默失效。它**递归**拆门面：嵌套扇出的内层拿到的是套着外层门面的门面，只拆一层会让内层的门/观察者/重试/检查点在最宽的地方静默失效（`ExecutionGateTests.AClosedGate_AlsoHoldsANestedFanOut` 钉住）。判别测试：把解析改回裸转型，`AClosedGate_AlsoHoldsTheBranchesOfAFanOut` 失败（「门关着，两条分支都跑了」）。
 
 其余几条容易记错的：
 
@@ -151,7 +151,7 @@ Node 侧接口按方向分：
 | `CheckpointEx` + `FileCheckpointStore` | `Extensions/CheckpointEx.cs` | JSON 往返 + 文件 store（写入串行化） |
 
 - 配置点是 `RuntimeContext.CheckpointStore`（具体类成员，同其它能力）；恢复入口是 `RuntimeEngine.RunAsync(graph, context, ct, resumeFrom)` 的**第四个参数**（可选，老调用点不受影响）。
-- **保存**在 `DriveAsync` 里每次「成功驱动」之后（`Snapshot()`）。失败那次不写 —— 恢复会**重新驱动那个节点**。
+- **保存**在 `DriveAsync` 里每次「成功驱动」之后（`Snapshot()`），**但扇出分支内部不保存**：`context is BranchRuntimeContext` 时跳过，整组结束由 `RunParallelAsync` 在组边界保存一次（`context.PendingRedirectTarget` 非空时不写）。所以**半途被取消的扇出没有恢复点**，恢复会重驱整组；失败的那次同样不写 —— 恢复会重新驱动那个节点。
 - **跳过按节点、不按 Order**：`RunGraphAsync` 多带一个「已完成节点集合」。用 Order 阈值在扇出里是错的 —— 几个分支的 Order 交错，一个阈值会连带跳过没跑过的兄弟（这与重定向的按 Order 跳过不同：那是「契约保留前缀」，一刀切本来就是它的语义）。该集合只作用于恢复的那一轮，一旦发生重定向就交回按 Order 的旧规则。
 - **恢复的那一轮原样沿用检查点里的 `Attempt`，不是加一**：产物表按 `Attempt` 盖戳，加一等于把铺回去的产物降级成陈旧产物，汇合点立刻读不到它们（`Resuming_SkipsWhatTheCheckpointRecords_...` 钉住）。此后的重定向照旧一轮加一。
 - **形状不符直接拒**，而且在动会话之前抛 `InvalidOperationException`（`Status` 仍停在 `Idle`，不是谎称在跑）—— `RequireSameShape`。
