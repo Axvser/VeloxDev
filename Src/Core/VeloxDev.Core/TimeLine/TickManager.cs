@@ -155,7 +155,7 @@ namespace VeloxDev.TimeLine
 
             private int _targetFPS = DEFAULT_TARGET_FPS;
             private long _totalTimeTicks;
-            private int _currentFPS;
+            private volatile int _currentFPS;
             private int _fpsCounter;
             private long _fpsLastUpdateTimestamp;
             private long _totalFrames;
@@ -182,6 +182,13 @@ namespace VeloxDev.TimeLine
             private long _lastConfigCheckTimestamp;
             private volatile BehaviorWrapper[] _cachedWrappers = [];
             private volatile bool _wrappersNeedSort;
+
+            // Start/StopAsync 的状态翻转与 `_cts` 换代数必须互斥：只靠 `_isRunning` 是 check-then-act。
+            private readonly object _lifecycleGate = new();
+            // 缓存重建只允许一个线程做；固定泵只读发布的数组。
+            private readonly object _wrappersGate = new();
+            // 每一代循环带自己的代号；旧一代的 finally 不能把新一代的活跃标志清掉。
+            private int _generation;
 
             public LoopChannel(string name)
             {
@@ -284,10 +291,13 @@ namespace VeloxDev.TimeLine
             /// <exception cref="InvalidOperationException">Thrown when the channel is already running.</exception>
             public void SetUseAsyncLoop(bool useAsyncLoop)
             {
-                if (_isRunning)
-                    throw new InvalidOperationException(
-                        $"Cannot change UseAsyncLoop while channel '{Name}' is running. Stop the channel first.");
-                _useAsyncLoopOverride = useAsyncLoop;
+                lock (_lifecycleGate)
+                {
+                    if (_isRunning)
+                        throw new InvalidOperationException(
+                            $"Cannot change UseAsyncLoop while channel '{Name}' is running. Stop the channel first.");
+                    _useAsyncLoopOverride = useAsyncLoop;
+                }
             }
 
             /// <summary>
@@ -297,10 +307,13 @@ namespace VeloxDev.TimeLine
             /// <exception cref="InvalidOperationException">Thrown when the channel is already running.</exception>
             public void ClearUseAsyncLoopOverride()
             {
-                if (_isRunning)
-                    throw new InvalidOperationException(
-                        $"Cannot clear UseAsyncLoop override while channel '{Name}' is running. Stop the channel first.");
-                _useAsyncLoopOverride = null;
+                lock (_lifecycleGate)
+                {
+                    if (_isRunning)
+                        throw new InvalidOperationException(
+                            $"Cannot clear UseAsyncLoop override while channel '{Name}' is running. Stop the channel first.");
+                    _useAsyncLoopOverride = null;
+                }
             }
 
             private bool EffectiveUseAsyncLoop => _useAsyncLoopOverride ?? TickManager.UseAsyncLoop;
@@ -311,54 +324,60 @@ namespace VeloxDev.TimeLine
 
             public void Start()
             {
-                if (_isRunning) return;
-
-                _isRunning = true;
-                _isUpdateThreadActive = false;
-                _isFixedUpdateThreadActive = false;
-                Interlocked.Exchange(ref _updateThreadLastActivityTimestamp, 0);
-                Interlocked.Exchange(ref _fixedUpdateThreadLastActivityTimestamp, 0);
-
-                _cts = new CancellationTokenSource();
-
-                // 采样器重新锚定到「现在」：这就是原来那句 _lastFrameTimestamp = GetTimestamp()，只是累计量
-                // 现在归采样器所有。不清的话，重启后的第一帧会带上整个停机时间。
-                _updateSampler.Reset();
-                _fixedSampler.Reset();
-
-                // 启动要清掉上一个生命周期留下的暂停，与旧实现的 _isPaused = false 对齐。不清的话，
-                // 一个「暂停中被停掉」的渠道重启后会立刻 park，再也跑不起来。
-                _bus.Resume();
-
-                _fpsLastUpdateTimestamp = GetTimestamp();
-
-                RebuildCachedWrappers();
-
-                var token = _cts.Token;
-
-                if (EffectiveUseAsyncLoop)
+                lock (_lifecycleGate)
                 {
-                    _fixedUpdateTask = FixedUpdateLoopAsync(token);
-                    _updateTask = UpdateLoopAsync(token);
-                }
-                else
-                {
-                    _fixedUpdateThread = new Thread(() => FixedUpdateLoop(token))
-                    {
-                        Name = $"VeloxDev.FixedUpdate[{Name}]",
-                        IsBackground = true,
-                        Priority = ThreadPriority.AboveNormal
-                    };
+                    // 判断与置位必须在同一临界区：并发的两个 Start 各自通过检查会起两套循环。
+                    if (_isRunning) return;
 
-                    _updateThread = new Thread(() => UpdateLoop(token))
-                    {
-                        Name = $"VeloxDev.Update[{Name}]",
-                        IsBackground = true,
-                        Priority = ThreadPriority.AboveNormal
-                    };
+                    _isRunning = true;
+                    _isUpdateThreadActive = false;
+                    _isFixedUpdateThreadActive = false;
+                    Interlocked.Exchange(ref _updateThreadLastActivityTimestamp, 0);
+                    Interlocked.Exchange(ref _fixedUpdateThreadLastActivityTimestamp, 0);
 
-                    _fixedUpdateThread.Start();
-                    _updateThread.Start();
+                    var generation = ++_generation;
+                    _cts = new CancellationTokenSource();
+
+                    // 采样器重新锚定到「现在」：这就是原来那句 _lastFrameTimestamp = GetTimestamp()，只是累计量
+                    // 现在归采样器所有。不清的话，重启后的第一帧会带上整个停机时间。
+                    _updateSampler.Reset();
+                    _fixedSampler.Reset();
+
+                    // 启动要清掉上一个生命周期留下的暂停，与旧实现的 _isPaused = false 对齐。不清的话，
+                    // 一个「暂停中被停掉」的渠道重启后会立刻 park，再也跑不起来。
+                    _bus.Resume();
+
+                    Interlocked.Exchange(ref _fpsLastUpdateTimestamp, GetTimestamp());
+
+                    RebuildCachedWrappers();
+
+                    // 只捕获一次：之后字段即使被 ForceCleanup 换掉，这一代的令牌也不会变。
+                    var token = _cts.Token;
+
+                    if (EffectiveUseAsyncLoop)
+                    {
+                        _fixedUpdateTask = FixedUpdateLoopAsync(token, generation);
+                        _updateTask = UpdateLoopAsync(token, generation);
+                    }
+                    else
+                    {
+                        _fixedUpdateThread = new Thread(() => FixedUpdateLoop(token, generation))
+                        {
+                            Name = $"VeloxDev.FixedUpdate[{Name}]",
+                            IsBackground = true,
+                            Priority = ThreadPriority.AboveNormal
+                        };
+
+                        _updateThread = new Thread(() => UpdateLoop(token, generation))
+                        {
+                            Name = $"VeloxDev.Update[{Name}]",
+                            IsBackground = true,
+                            Priority = ThreadPriority.AboveNormal
+                        };
+
+                        _fixedUpdateThread.Start();
+                        _updateThread.Start();
+                    }
                 }
 
                 Started?.Invoke(this, EventArgs.Empty);
@@ -366,25 +385,41 @@ namespace VeloxDev.TimeLine
 
             public async Task StopAsync()
             {
-                if (!_isRunning) return;
+                CancellationTokenSource cts;
+                Thread? updateThread;
+                Thread? fixedUpdateThread;
+                Task? updateTask;
+                Task? fixedUpdateTask;
 
-                _isRunning = false;
-                _isUpdateThreadActive = false;
-                _isFixedUpdateThreadActive = false;
+                lock (_lifecycleGate)
+                {
+                    if (!_isRunning) return;
+
+                    _isRunning = false;
+                    _isUpdateThreadActive = false;
+                    _isFixedUpdateThreadActive = false;
+
+                    // 捕获这一代的句柄：字段可能已被并发的 Start 换成下一代，Join 不能去等新的那套。
+                    cts = _cts;
+                    updateThread = _updateThread;
+                    fixedUpdateThread = _fixedUpdateThread;
+                    updateTask = _updateTask;
+                    fixedUpdateTask = _fixedUpdateTask;
+                }
 
                 // 与旧实现的 _isPaused = false 对齐：停下的渠道不留一个暂停状态给下一个生命周期。
                 // 注意这不会解除 rate 为 0 造成的冻结——那不是一个暂停，只有把 rate 调回非零才行。
                 _bus.Resume();
 
-                _cts.Cancel();
+                cts.Cancel();
 
                 try
                 {
-                    if (EffectiveUseAsyncLoop)
+                    if (updateTask is not null || fixedUpdateTask is not null)
                     {
                         var pending = new System.Collections.Generic.List<Task>(2);
-                        if (_updateTask != null) pending.Add(_updateTask);
-                        if (_fixedUpdateTask != null) pending.Add(_fixedUpdateTask);
+                        if (updateTask is not null) pending.Add(updateTask);
+                        if (fixedUpdateTask is not null) pending.Add(fixedUpdateTask);
                         if (pending.Count > 0)
                             await Task.WhenAny(Task.WhenAll(pending), Task.Delay(RESTART_SHUTDOWN_TIMEOUT_MS)).ConfigureAwait(false);
                     }
@@ -392,20 +427,27 @@ namespace VeloxDev.TimeLine
                     {
                         await Task.Run(() =>
                         {
-                            _updateThread?.Join(RESTART_SHUTDOWN_TIMEOUT_MS);
-                            _fixedUpdateThread?.Join(RESTART_SHUTDOWN_TIMEOUT_MS);
+                            updateThread?.Join(RESTART_SHUTDOWN_TIMEOUT_MS);
+                            fixedUpdateThread?.Join(RESTART_SHUTDOWN_TIMEOUT_MS);
                         }).ConfigureAwait(false);
                     }
                 }
                 catch (Exception) { }
                 finally
                 {
-                    _updateThread = null;
-                    _fixedUpdateThread = null;
-                    _updateTask = null;
-                    _fixedUpdateTask = null;
-                    ResetStatistics();
-                    ClearQueues();
+                    // 只清理自己捕获的那一代：并发的 Start 可能已经把字段换成下一代，抹掉它会毁掉新循环。
+                    lock (_lifecycleGate)
+                    {
+                        if (ReferenceEquals(_cts, cts))
+                        {
+                            _updateThread = null;
+                            _fixedUpdateThread = null;
+                            _updateTask = null;
+                            _fixedUpdateTask = null;
+                            ResetStatistics();
+                            ClearQueues();
+                        }
+                    }
                 }
 
                 Stopped?.Invoke(this, EventArgs.Empty);
@@ -487,8 +529,10 @@ namespace VeloxDev.TimeLine
 
             #region Main loop
 
-            private void FixedUpdateLoop(CancellationToken token)
+            private void FixedUpdateLoop(CancellationToken token, int generation)
             {
+                // 旧一代晚起的线程不能把新一代的活跃标志写成 true。
+                if (Volatile.Read(ref _generation) != generation) return;
                 _isFixedUpdateThreadActive = true;
                 Interlocked.Exchange(ref _fixedUpdateThreadLastActivityTimestamp, GetTimestamp());
 
@@ -499,10 +543,10 @@ namespace VeloxDev.TimeLine
                         Interlocked.Exchange(ref _fixedUpdateThreadLastActivityTimestamp, GetTimestamp());
 
                         // 步长只能在这条线程上落：采样器归它所有（理由见 SetFixedUpdateInterval）。
-                        var pendingInterval = Volatile.Read(ref _pendingFixedIntervalMs);
+                        // 取出必须是原子的：Read 后再 Write(0) 会把这两步之间写入的新步长静默抹掉。
+                        var pendingInterval = Interlocked.Exchange(ref _pendingFixedIntervalMs, 0);
                         if (pendingInterval != 0)
                         {
-                            Volatile.Write(ref _pendingFixedIntervalMs, 0);
                             _fixedSampler.Step = TimeSpan.FromMilliseconds(pendingInterval);
                         }
 
@@ -546,12 +590,14 @@ namespace VeloxDev.TimeLine
                 catch (OperationCanceledException) { }
                 finally
                 {
-                    _isFixedUpdateThreadActive = false;
+                    // 只有自己仍是当前代时才清：新 Start 的 true 不能被旧线程的 finally 抹掉。
+                    if (Volatile.Read(ref _generation) == generation) _isFixedUpdateThreadActive = false;
                 }
             }
 
-            private void UpdateLoop(CancellationToken token)
+            private void UpdateLoop(CancellationToken token, int generation)
             {
+                if (Volatile.Read(ref _generation) != generation) return;
                 _isUpdateThreadActive = true;
                 Interlocked.Exchange(ref _updateThreadLastActivityTimestamp, GetTimestamp());
 
@@ -593,13 +639,14 @@ namespace VeloxDev.TimeLine
                 catch (OperationCanceledException) { }
                 finally
                 {
-                    _isUpdateThreadActive = false;
+                    if (Volatile.Read(ref _generation) == generation) _isUpdateThreadActive = false;
                 }
             }
 
             // WASM-compatible path: replaces Thread + Thread.Sleep with async/await + Task.Delay
-            private async Task FixedUpdateLoopAsync(CancellationToken token)
+            private async Task FixedUpdateLoopAsync(CancellationToken token, int generation)
             {
+                if (Volatile.Read(ref _generation) != generation) return;
                 _isFixedUpdateThreadActive = true;
                 Interlocked.Exchange(ref _fixedUpdateThreadLastActivityTimestamp, GetTimestamp());
 
@@ -610,10 +657,10 @@ namespace VeloxDev.TimeLine
                         Interlocked.Exchange(ref _fixedUpdateThreadLastActivityTimestamp, GetTimestamp());
 
                         // 步长只能在这条线程上落：采样器归它所有（理由见 SetFixedUpdateInterval）。
-                        var pendingInterval = Volatile.Read(ref _pendingFixedIntervalMs);
+                        // 取出必须是原子的：Read 后再 Write(0) 会把这两步之间写入的新步长静默抹掉。
+                        var pendingInterval = Interlocked.Exchange(ref _pendingFixedIntervalMs, 0);
                         if (pendingInterval != 0)
                         {
-                            Volatile.Write(ref _pendingFixedIntervalMs, 0);
                             _fixedSampler.Step = TimeSpan.FromMilliseconds(pendingInterval);
                         }
 
@@ -659,12 +706,13 @@ namespace VeloxDev.TimeLine
                 catch (OperationCanceledException) { }
                 finally
                 {
-                    _isFixedUpdateThreadActive = false;
+                    if (Volatile.Read(ref _generation) == generation) _isFixedUpdateThreadActive = false;
                 }
             }
 
-            private async Task UpdateLoopAsync(CancellationToken token)
+            private async Task UpdateLoopAsync(CancellationToken token, int generation)
             {
+                if (Volatile.Read(ref _generation) != generation) return;
                 _isUpdateThreadActive = true;
                 Interlocked.Exchange(ref _updateThreadLastActivityTimestamp, GetTimestamp());
 
@@ -721,7 +769,7 @@ namespace VeloxDev.TimeLine
                 catch (OperationCanceledException) { }
                 finally
                 {
-                    _isUpdateThreadActive = false;
+                    if (Volatile.Read(ref _generation) == generation) _isUpdateThreadActive = false;
                 }
             }
 
@@ -764,7 +812,9 @@ namespace VeloxDev.TimeLine
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private void ExecuteBehaviorsFixedUpdateSync(FrameEventArgs frameArgs, CancellationToken token)
             {
-                var wrappers = GetCachedWrappers();
+                // 固定泵只读更新线程发布的数组：两条线程同时重建会回收对方手里的 wrapper，
+                // 把它 Reset 给新行为后，同一帧会被驱动两次。字段是 volatile，这里就是一次 volatile 读。
+                var wrappers = _cachedWrappers;
                 for (int i = 0; i < wrappers.Length; i++)
                 {
                     if (frameArgs.Handled || token.IsCancellationRequested) break;
@@ -836,7 +886,8 @@ namespace VeloxDev.TimeLine
                     var wrapper = _wrapperPool.Get();
                     wrapper.Reset(behavior, Interlocked.Increment(ref _instanceCounter));
 
-                    _behaviors[RuntimeHelpers.GetHashCode(behavior)] = wrapper;
+                    // 与 RebuildCachedWrappers 的快照同门：否则新增可能落在快照之后、标志又在清位之后被抹掉。
+                    lock (_wrappersGate) _behaviors[RuntimeHelpers.GetHashCode(behavior)] = wrapper;
                     SafeExecute(behavior.InvokeAwake, "Awake");
                     SafeExecute(behavior.InvokeStart, "Start");
                     added = true;
@@ -849,13 +900,13 @@ namespace VeloxDev.TimeLine
                     var wrapper = _wrapperPool.Get();
                     wrapper.ResetWeak(behavior, Interlocked.Increment(ref _instanceCounter));
 
-                    _behaviors[RuntimeHelpers.GetHashCode(behavior)] = wrapper;
+                    lock (_wrappersGate) _behaviors[RuntimeHelpers.GetHashCode(behavior)] = wrapper;
                     SafeExecute(behavior.InvokeAwake, "Awake");
                     SafeExecute(behavior.InvokeStart, "Start");
                     added = true;
                 }
 
-                if (added) _wrappersNeedSort = true;
+                if (added) { lock (_wrappersGate) _wrappersNeedSort = true; }
             }
 
             private void ProcessRemovedBehaviors()
@@ -863,14 +914,17 @@ namespace VeloxDev.TimeLine
                 bool removed = false;
                 while (_removeQueue.TryDequeue(out var behavior))
                 {
-                    if (behavior != null && _behaviors.TryRemove(RuntimeHelpers.GetHashCode(behavior), out var wrapper))
+                    lock (_wrappersGate)
                     {
-                        wrapper.Clear();
-                        _wrapperPool.Return(wrapper);
-                        removed = true;
+                        if (behavior != null && _behaviors.TryRemove(RuntimeHelpers.GetHashCode(behavior), out var wrapper))
+                        {
+                            wrapper.Clear();
+                            _wrapperPool.Return(wrapper);
+                            removed = true;
+                        }
                     }
                 }
-                if (removed) _wrappersNeedSort = true;
+                if (removed) { lock (_wrappersGate) _wrappersNeedSort = true; }
             }
 
             /// <summary>
@@ -929,44 +983,48 @@ namespace VeloxDev.TimeLine
 
             private void RebuildCachedWrappers()
             {
-                // 先清掉弱注册里已经死掉的条目：不清就会每丢弃一个 helper 留下空 wrapper。
-                foreach (var pair in _behaviors)
+                // 注册/注销也在这把门内改 _behaviors 与排序标志，所以快照与「清标志」之间不会漏掉一次新增。
+                lock (_wrappersGate)
                 {
-                    if (!pair.Value.IsDeadWeak()) continue;
-                    if (((System.Collections.Generic.ICollection<KeyValuePair<int, BehaviorWrapper>>)_behaviors).Remove(pair))
+                    // 先清掉弱注册里已经死掉的条目：不清就会每丢弃一个 helper 留下空 wrapper。
+                    foreach (var pair in _behaviors)
                     {
-                        pair.Value.Clear();
-                        _wrapperPool.Return(pair.Value);
+                        if (!pair.Value.IsDeadWeak()) continue;
+                        if (((System.Collections.Generic.ICollection<KeyValuePair<int, BehaviorWrapper>>)_behaviors).Remove(pair))
+                        {
+                            pair.Value.Clear();
+                            _wrapperPool.Return(pair.Value);
+                        }
                     }
-                }
 
-                var values = _behaviors.Values;
-                var arr = new BehaviorWrapper[values.Count];
-                int idx = 0;
-                foreach (var v in values)
-                {
-                    if (v.IsActive && v.Resolve() is not null)
-                        arr[idx++] = v;
-                }
-
-                // Insertion sort — behavior counts are usually small, avoiding LINQ allocations
-                for (int i = 1; i < idx; i++)
-                {
-                    var key = arr[i];
-                    int j = i - 1;
-                    while (j >= 0 && arr[j].ExecutionOrder > key.ExecutionOrder)
+                    var values = _behaviors.Values;
+                    var arr = new BehaviorWrapper[values.Count];
+                    int idx = 0;
+                    foreach (var v in values)
                     {
-                        arr[j + 1] = arr[j];
-                        j--;
+                        if (v.IsActive && v.Resolve() is not null)
+                            arr[idx++] = v;
                     }
-                    arr[j + 1] = key;
+
+                    // Insertion sort — behavior counts are usually small, avoiding LINQ allocations
+                    for (int i = 1; i < idx; i++)
+                    {
+                        var key = arr[i];
+                        int j = i - 1;
+                        while (j >= 0 && arr[j].ExecutionOrder > key.ExecutionOrder)
+                        {
+                            arr[j + 1] = arr[j];
+                            j--;
+                        }
+                        arr[j + 1] = key;
+                    }
+
+                    if (idx < arr.Length)
+                        Array.Resize(ref arr, idx);
+
+                    _cachedWrappers = arr;
+                    _wrappersNeedSort = false;
                 }
-
-                if (idx < arr.Length)
-                    Array.Resize(ref arr, idx);
-
-                _cachedWrappers = arr;
-                _wrappersNeedSort = false;
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -986,11 +1044,11 @@ namespace VeloxDev.TimeLine
                 _fpsCounter++;
 
                 // FPS 量的是墙钟，所以这里用泵的开始时刻而不是虚拟时间。
-                if (frameStartTime - _fpsLastUpdateTimestamp >= Stopwatch.Frequency)
+                if (frameStartTime - Interlocked.Read(ref _fpsLastUpdateTimestamp) >= Stopwatch.Frequency)
                 {
                     _currentFPS = _fpsCounter;
                     _fpsCounter = 0;
-                    _fpsLastUpdateTimestamp = frameStartTime;
+                    Interlocked.Exchange(ref _fpsLastUpdateTimestamp, frameStartTime);
                 }
             }
 
@@ -1015,7 +1073,7 @@ namespace VeloxDev.TimeLine
                 Interlocked.Exchange(ref _totalTimeTicks, 0);
                 _currentFPS = 0;
                 _fpsCounter = 0;
-                _fpsLastUpdateTimestamp = 0;
+                Interlocked.Exchange(ref _fpsLastUpdateTimestamp, 0);
                 Interlocked.Exchange(ref _totalFrames, 0);
                 Interlocked.Exchange(ref _lastConfigCheckTimestamp, 0);
             }
@@ -1036,19 +1094,26 @@ namespace VeloxDev.TimeLine
 
             private void ForceCleanup()
             {
-                _cts?.Cancel();
-                _cts?.Dispose();
-                _cts = new CancellationTokenSource();
+                lock (_lifecycleGate)
+                {
+                    // 并发的 Start 已经起了新一代：这里清的是上一次超时没关掉的那些，不能动新的。
+                    if (_isRunning) return;
 
-                _updateThread = null;
-                _fixedUpdateThread = null;
-                _updateTask = null;
-                _fixedUpdateTask = null;
-                _isRunning = false;
-                _isUpdateThreadActive = false;
-                _isFixedUpdateThreadActive = false;
+                    _cts?.Cancel();
+                    // 不 Dispose：没退出的循环可能还会在旧令牌上 Register，Dispose 会让它抛
+                    // ObjectDisposedException —— 那个异常不在循环的 catch (OperationCanceledException) 里。
+                    _cts = new CancellationTokenSource();
 
-                ClearQueues();
+                    _updateThread = null;
+                    _fixedUpdateThread = null;
+                    _updateTask = null;
+                    _fixedUpdateTask = null;
+                    _isRunning = false;
+                    _isUpdateThreadActive = false;
+                    _isFixedUpdateThreadActive = false;
+
+                    ClearQueues();
+                }
             }
 
             private static async Task<bool> WaitForConditionAsync(TimeSpan timeout, TimeSpan checkInterval, Func<bool> condition)

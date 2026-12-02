@@ -36,7 +36,8 @@
 - **重定向**：多个分支同时请求时**分支序最先者胜**，其余写一行日志忽略。「最先」实现为**按编译顺序**而非按墙钟先到，为的是让一轮运行可复现。
 - **`Data`**：跑完留下**最后一支**的载荷，与串行时留下的残留值逐字一致（Agent 工具在 `RunAsync` 返回后读它，见 `WorkflowAgentToolkit` 的结果 JSON）。
 - **异常语义**：`Task.WhenAll` 下一个分支抛异常时整组跑完再抛，不立即中止兄弟。节点异常在它自己的驱动里就被消化成「报告 + 记 null」（§六），到不了 `Task.WhenAll`。
-- 汇合点仍在整组之后，且分支是**单线程交错**（不是线程并行），所以产物表 `_outputs` **没有加锁**、也不需要。前提是宿主把运行钉在一个 `SynchronizationContext` 上；节点内部若自己 `Task.Run` 就会破坏这个前提。
+- 产物表 `_outputs`、完成列表 `_completed` 与黑板 `_variables` 共用 `RuntimeContext._stateGate`：`RegisterOutput` / `ResetOutputs` / `Snapshot` / `CollectGroupedInputs` / `Set` / `TryGet` 都在它下面读写。这把锁不是可选的 —— 宿主没有 `SynchronizationContext` 时（`WorkflowAgentToolkit` 的 `new RuntimeEngine().RunAsync`、CLI），或节点内任一处 `ConfigureAwait(false)` 之后，两条分支的续体会落在池线程；`DriveAsync` 每节点成功后调 `SaveCheckpointAsync` → `Snapshot()` 枚举产物表，是最短的一条并发路径。
+- 日志用另一把 `_logsGate`：取号、`ILogWriter.Write`、`_logs.Add` 在同一临界区完成，所以 `Logs` 的次序与序号一致；`SnapshotLogs` 从同一把锁取副本。两把锁不嵌套。
 
 ## 四、编译身份归编译产物；Node 侧接口分两类
 

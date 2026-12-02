@@ -202,6 +202,9 @@ ExecuteBehaviorsUpdateSync / LateUpdateSync
 15. **`UseAsyncLoop` 的默认值按 TFM 分叉**：`NET5_0_OR_GREATER` 时是 `IsBrowser() || IsIOS()`，**否则是 `true`**（`TickManager.UseAsyncLoop` 的属性初始化器）。也就是 netstandard2.0 / netframework 目标**默认走异步模式**，桌面老框架上并没有原生线程泵。
 16. **`IsUpdateThreadAlive` 把「停摆」也算活着**：`!_bus.IsAdvancing || IsRecentActivity(...)`（`LoopChannel.IsUpdateThreadAlive`）。注释写死了理由——停摆中的循环 park 在总线上，「最近有没有活动」必然为假，不改会把一条好线程报成已死，`RestartAsync` 也会因此走 `ForceCleanup`（该属性上方的注释）。
 17. **`SetTargetFPS` 越界静默丢弃**（`LoopChannel.SetTargetFPS` 的 `if (fps < MIN_FPS || fps > MAX_FPS) return;`），不抛也不日志。合法值也只是**入队**，由更新泵在下一帧应用。
+18. **`Start` / `StopAsync` 在 `_lifecycleGate` 内翻转状态。** `_isRunning`、`_cts` 与线程/任务句柄的换代号都由这把门串起来；`StopAsync` 捕获自己那一代的 `cts` 与句柄，Join 完只在 `ReferenceEquals(_cts, cts)` 时清理字段/统计/队列 —— 并发的 `Start` 已经起的新一代不会被抹掉。每个循环带 `_generation`，旧一代的 `finally` 不会清掉新一代的活跃标志。`ForceCleanup` 也在同一把门下且只在未运行时动手；它**不 Dispose** 旧 CTS（未退出的循环可能还会在令牌上 Register）。
+19. **固定步长交接是原子的。** `FixedUpdateLoop` 用 `Interlocked.Exchange(ref _pendingFixedIntervalMs, 0)` 取出，`SetFixedUpdateInterval` 用 `Volatile.Write` 发布。FPS 侧：`_currentFPS` 是 `volatile`，`_fpsLastUpdateTimestamp` 走 `Interlocked.Read`/`Exchange`。
+20. **缓存重建只在更新线程（或 `Start`）做，且过 `_wrappersGate`。** `ProcessAddedBehaviors` / `ProcessRemovedBehaviors` 改 `_behaviors` 与 `_wrappersNeedSort` 也在这把门下；固定泵只读发布的 `_cachedWrappers` 数组，不再调用 `GetCachedWrappers()` 触发重建。
 
 ---
 

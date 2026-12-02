@@ -21,6 +21,9 @@ public static class WorkflowSpatialEx
     // (never to the authoritative Viewport property or to rendering), so nodes near the ruler's
     // inner-facing edge are not culled a ruler-thickness too early.
     private static readonly ConditionalWeakTable<object, VirtualizeInsets> Insets = new();
+    // 两张 CWT 的首次启用是 check-then-act；inset 的四个 double 是一组状态。各用一把门串起来。
+    private static readonly object MapGate = new();
+    private static readonly object InsetGate = new();
 
     /// <summary>
     /// Enables spatial virtualization for the specified workflow tree view model by creating or retrieving a spatial
@@ -51,19 +54,23 @@ public static class WorkflowSpatialEx
         {
             return -1;
         }
-        if (SpatialManagers.TryGetValue(tree, out _) && Observables.TryGetValue(tree, out _))
+
+        lock (MapGate)
         {
-            return 0;
+            if (SpatialManagers.TryGetValue(tree, out _) && Observables.TryGetValue(tree, out _))
+            {
+                return 0;
+            }
+
+            var manager = new WorkflowSpatialManager(tree, cellSize);
+            SpatialManagers.Add(tree, manager);
+            Observables.Add(tree, observable);
+
+            observable.Clear();
+            observable.Add(tree.VirtualLink);
+
+            return 1;
         }
-
-        var manager = new WorkflowSpatialManager(tree, cellSize);
-        SpatialManagers.Add(tree, manager);
-        Observables.Add(tree, observable);
-
-        observable.Clear();
-        observable.Add(tree.VirtualLink);
-
-        return 1;
     }
 
     /// <summary>
@@ -129,15 +136,29 @@ public static class WorkflowSpatialEx
         // floating ruler band thickness on an edge) WITHOUT touching the authoritative Viewport
         // property or any rendering — nodes near the ruler's inner-facing edge are then only culled
         // once they leave the (corrected) visible region, not a ruler-thickness earlier.
-        Insets.TryGetValue(tree, out var inset);
+        // 四个 double 是一组状态：SetVirtualizeInset 可能正在改另一组，锁内拷成局部量再算。
+        double insetLeft = 0d, insetTop = 0d, insetRight = 0d, insetBottom = 0d;
+        var hasInset = false;
+        lock (InsetGate)
+        {
+            if (Insets.TryGetValue(tree, out var inset) && inset is not null)
+            {
+                hasInset = true;
+                insetLeft = inset.Left;
+                insetTop = inset.Top;
+                insetRight = inset.Right;
+                insetBottom = inset.Bottom;
+            }
+        }
+
         var query = viewport;
-        if (inset is not null && (inset.Left > 0 || inset.Top > 0 || inset.Right > 0 || inset.Bottom > 0))
+        if (hasInset && (insetLeft > 0d || insetTop > 0d || insetRight > 0d || insetBottom > 0d))
         {
             query = new Viewport(
-                viewport.Horizontal - inset.Left,
-                viewport.Vertical - inset.Top,
-                viewport.Width + inset.Left + inset.Right,
-                viewport.Height + inset.Top + inset.Bottom);
+                viewport.Horizontal - insetLeft,
+                viewport.Vertical - insetTop,
+                viewport.Width + insetLeft + insetRight,
+                viewport.Height + insetTop + insetBottom);
             if (query.Width <= 0 || query.Height <= 0)
                 return;
         }
@@ -256,22 +277,25 @@ public static class WorkflowSpatialEx
         right = Math.Max(0, right);
         bottom = Math.Max(0, bottom);
 
-        if (!Insets.TryGetValue(tree, out var inset))
+        lock (InsetGate)
         {
-            inset = new VirtualizeInsets { Left = left, Top = top, Right = right, Bottom = bottom };
-            Insets.Add(tree, inset);
-            return;
-        }
+            if (!Insets.TryGetValue(tree, out var inset))
+            {
+                inset = new VirtualizeInsets { Left = left, Top = top, Right = right, Bottom = bottom };
+                Insets.Add(tree, inset);
+                return;
+            }
 
-        if (inset.Left == left && inset.Top == top && inset.Right == right && inset.Bottom == bottom)
-        {
-            return;
-        }
+            if (inset.Left == left && inset.Top == top && inset.Right == right && inset.Bottom == bottom)
+            {
+                return;
+            }
 
-        inset.Left = left;
-        inset.Top = top;
-        inset.Right = right;
-        inset.Bottom = bottom;
+            inset.Left = left;
+            inset.Top = top;
+            inset.Right = right;
+            inset.Bottom = bottom;
+        }
     }
 
     /// <summary>
