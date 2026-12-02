@@ -71,7 +71,8 @@ public sealed class WorkflowLayoutBatch
         if (post is not null)
         {
             // 同一条树上所有节点给的是同一个平台的投递委托；先到的那份胜出，后来的重复赋值不影响行为。
-            batch.post ??= post;
+            // Schedule() 在 gate 内读这个字段，所以发布也必须过同一把门。
+            lock (batch.gate) batch.post ??= post;
         }
 
         return batch;
@@ -201,9 +202,8 @@ public sealed class WorkflowLayoutBatch
         lock (gate)
         {
             pending.Remove(key);
+            applied.Remove(key);
         }
-
-        applied.Remove(key);
     }
 
     /// <summary>
@@ -284,18 +284,19 @@ public sealed class WorkflowLayoutBatch
 
                 if (pair.Value.HasStamp && complete)
                 {
-                    Record(pair.Key).Stamp = pair.Value.Stamp;
+                    // 指纹是 9 个字段的 struct：写入必须与 Request() 在 gate 内的读取互斥，否则可能读到撕裂的一半。
+                    lock (gate) Record(pair.Key).Stamp = pair.Value.Stamp;
                 }
                 else
                 {
                     // 没测全 / 强制请求：忘掉旧指纹，下一次带指纹的请求必须再跑一遍才可能跳过。
-                    applied.Remove(pair.Key);
+                    lock (gate) applied.Remove(pair.Key);
                 }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 failure ??= ExceptionDispatchInfo.Capture(ex);
-                applied.Remove(pair.Key);
+                lock (gate) applied.Remove(pair.Key);
             }
         }
 

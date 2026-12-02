@@ -86,6 +86,13 @@ public class CommandEventArgs(
     // 首次声明者胜，用来让一次执行只报一条 Canceled。理由见 VeloxCommand.RaiseCanceled。
     internal bool TryMarkCancelReported() => Interlocked.Exchange(ref _cancelReported, 1) == 0;
 
+    private int _finished;
+
+    // 体已结束、终态事件就要发出：此刻的 Interrupt/Clear 不该再给这次执行补一条 Canceled。
+    internal bool TryMarkFinished() => Interlocked.Exchange(ref _finished, 1) == 0;
+
+    internal bool IsFinished => Volatile.Read(ref _finished) == 1;
+
     // 恰好收尾一次。没有等的人在时是空操作。
     internal void Complete(CommandOutcome outcome, Exception? exception, object? result = null)
         => Completion?.TrySetResult(new CommandCompletion(outcome, exception, result));

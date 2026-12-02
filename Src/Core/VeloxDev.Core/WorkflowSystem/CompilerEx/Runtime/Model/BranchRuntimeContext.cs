@@ -191,7 +191,7 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
     /// <inheritdoc />
     /// <remarks>
     /// Shared: the registry is keyed by source node, each branch touches distinct nodes, and the join point runs
-    /// after the whole group — so one registry serves both, and the session's lock covers it.
+    /// after the whole group — so one registry serves both, and the session serialises it under its own gate.
     /// </remarks>
     public void RegisterOutput(INodeComponent node, object? value) => _session.RegisterOutput(node, value);
 

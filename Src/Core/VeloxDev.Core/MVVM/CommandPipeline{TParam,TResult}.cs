@@ -77,7 +77,8 @@ public abstract class CommandPipeline<TParam, TResult> :
     private readonly HashSet<CommandEventArgs<TParam, TResult>> _active = [];
 
     private int _maxConcurrency;
-    private bool _isForceLocked = false;
+    // CanExecuteCore 在锁外读它，LockCoreAsync/UnlockAsync 在锁内写：volatile 是这两条路径的配对。
+    private volatile bool _isForceLocked = false;
 
     private bool _isCtsNeeded;
     private static readonly CancellationToken _defct = new();
@@ -136,29 +137,56 @@ public abstract class CommandPipeline<TParam, TResult> :
     private CommandEventHandler<TParam, TResult>? _canceledTyped;
     private CommandEventHandler<TParam, TResult>? _exitedTyped;
 
+    // 显式事件访问器里的 += 不是编译器的 CAS 版本：两个线程同时订阅会丢一个。与字段式事件对齐。
+    private static void AddTypedHandler(
+        ref CommandEventHandler<TParam, TResult>? slot,
+        CommandEventHandler<TParam, TResult>? value)
+    {
+        CommandEventHandler<TParam, TResult>? current, updated;
+        do
+        {
+            current = slot;
+            updated = (CommandEventHandler<TParam, TResult>?)Delegate.Combine(current, value);
+        }
+        while (!ReferenceEquals(Interlocked.CompareExchange(ref slot, updated, current), current));
+    }
+
+    private static void RemoveTypedHandler(
+        ref CommandEventHandler<TParam, TResult>? slot,
+        CommandEventHandler<TParam, TResult>? value)
+    {
+        CommandEventHandler<TParam, TResult>? current, updated;
+        do
+        {
+            current = slot;
+            updated = (CommandEventHandler<TParam, TResult>?)Delegate.Remove(current, value);
+        }
+        while (!ReferenceEquals(Interlocked.CompareExchange(ref slot, updated, current), current));
+    }
+
     event CommandEventHandler<TParam, TResult>? IVeloxCommandEvents<TParam, TResult>.Created
-    { add => _createdTyped += value; remove => _createdTyped -= value; }
+    { add => AddTypedHandler(ref _createdTyped, value); remove => RemoveTypedHandler(ref _createdTyped, value); }
 
     event CommandEventHandler<TParam, TResult>? IVeloxCommandEvents<TParam, TResult>.Enqueued
-    { add => _enqueuedTyped += value; remove => _enqueuedTyped -= value; }
+    { add => AddTypedHandler(ref _enqueuedTyped, value); remove => RemoveTypedHandler(ref _enqueuedTyped, value); }
 
     event CommandEventHandler<TParam, TResult>? IVeloxCommandEvents<TParam, TResult>.Dequeued
-    { add => _dequeuedTyped += value; remove => _dequeuedTyped -= value; }
+    { add => AddTypedHandler(ref _dequeuedTyped, value); remove => RemoveTypedHandler(ref _dequeuedTyped, value); }
 
     event CommandEventHandler<TParam, TResult>? IVeloxCommandEvents<TParam, TResult>.Started
-    { add => _startedTyped += value; remove => _startedTyped -= value; }
+    { add => AddTypedHandler(ref _startedTyped, value); remove => RemoveTypedHandler(ref _startedTyped, value); }
 
     event CommandEventHandler<TParam, TResult>? IVeloxCommandEvents<TParam, TResult>.Completed
-    { add => _completedTyped += value; remove => _completedTyped -= value; }
+    { add => AddTypedHandler(ref _completedTyped, value); remove => RemoveTypedHandler(ref _completedTyped, value); }
 
     event CommandEventHandler<TParam, TResult>? IVeloxCommandEvents<TParam, TResult>.Failed
-    { add => _failedTyped += value; remove => _failedTyped -= value; }
+    { add => AddTypedHandler(ref _failedTyped, value); remove => RemoveTypedHandler(ref _failedTyped, value); }
 
     event CommandEventHandler<TParam, TResult>? IVeloxCommandEvents<TParam, TResult>.Canceled
-    { add => _canceledTyped += value; remove => _canceledTyped -= value; }
+    { add => AddTypedHandler(ref _canceledTyped, value); remove => RemoveTypedHandler(ref _canceledTyped, value); }
 
     event CommandEventHandler<TParam, TResult>? IVeloxCommandEvents<TParam, TResult>.Exited
-    { add => _exitedTyped += value; remove => _exitedTyped -= value; }
+    { add => AddTypedHandler(ref _exitedTyped, value); remove => RemoveTypedHandler(ref _exitedTyped, value); }
 
     private CommandEventHandler<TParam, TResult>? TypedHandlerFor(CommandEventType type) => type switch
     {
@@ -189,13 +217,24 @@ public abstract class CommandPipeline<TParam, TResult> :
         CommandPipeline<TParam, TResult> command,
         CommandEventHandler<TParam, TResult> handler,
         CommandEventArgs<TParam, TResult> args)
-        => context.Post(
-            static state =>
-            {
-                var (target, h, a) = ((CommandPipeline<TParam, TResult>, CommandEventHandler<TParam, TResult>, CommandEventArgs<TParam, TResult>))state!;
-                target.InvokeTyped(h, a);
-            },
-            (command, handler, args));
+    {
+        // Post 自己也会抛（调度器已关闭、自定义上下文）：它与处理器异常同一种后果，
+        // 不能让它从状态机中间穿出去 —— Started 的投递在 try 之前，抛出去会永久占住一个槽。
+        try
+        {
+            context.Post(
+                static state =>
+                {
+                    var (target, h, a) = ((CommandPipeline<TParam, TResult>, CommandEventHandler<TParam, TResult>, CommandEventArgs<TParam, TResult>))state!;
+                    target.InvokeTyped(h, a);
+                },
+                (command, handler, args));
+        }
+        catch (Exception ex)
+        {
+            ReportHandlerException(ex);
+        }
+    }
 
     /// <summary>
     /// The context lifecycle events are raised on, or <see langword="null"/> (the default) to raise them on
@@ -250,14 +289,23 @@ public abstract class CommandPipeline<TParam, TResult> :
         CommandPipeline<TParam, TResult> command,
         CommandEventHandler handler,
         CommandEventArgs args)
-        => context.Post(
-            static state =>
-            {
-                // 元组里装的是**基类** args —— 兜底处理器收的就是它，强类型投递走另一条路（见 RaiseCommandEventAs）。
-                var (target, h, a) = ((CommandPipeline<TParam, TResult>, CommandEventHandler, CommandEventArgs))state!;
-                target.Invoke(h, a);
-            },
-            (command, handler, args));
+    {
+        try
+        {
+            context.Post(
+                static state =>
+                {
+                    // 元组里装的是**基类** args —— 兜底处理器收的就是它，强类型投递走另一条路（见 RaiseCommandEventAs）。
+                    var (target, h, a) = ((CommandPipeline<TParam, TResult>, CommandEventHandler, CommandEventArgs))state!;
+                    target.Invoke(h, a);
+                },
+                (command, handler, args));
+        }
+        catch (Exception ex)
+        {
+            ReportHandlerException(ex);
+        }
+    }
 
     private void Invoke(CommandEventHandler handler, CommandEventArgs args)
     {
@@ -280,7 +328,14 @@ public abstract class CommandPipeline<TParam, TResult> :
         }
         else
         {
-            context!.Post(static state => ((CommandPipeline<TParam, TResult>)state!).InvokeCanExecuteChanged(), this);
+            try
+            {
+                context!.Post(static state => ((CommandPipeline<TParam, TResult>)state!).InvokeCanExecuteChanged(), this);
+            }
+            catch (Exception ex)
+            {
+                ReportHandlerException(ex);
+            }
         }
     }
 
@@ -662,17 +717,20 @@ public abstract class CommandPipeline<TParam, TResult> :
             {
                 await _command(item.ResolveParameter(), _defct).ConfigureAwait(false);
             }
+            item.TryMarkFinished();
             RaiseCommandEventAs(Completed, item, CommandEventType.Completed);
         }
         catch (OperationCanceledException)
         {
             outcome = CommandOutcome.Canceled;
+            item.TryMarkFinished();
             RaiseCanceled(item);
         }
         catch (Exception ex)
         {
             outcome = CommandOutcome.Failed;
             failure = ex;
+            item.TryMarkFinished();
             RaiseCommandEventAs(Failed, item, CommandEventType.Failed, ex);
         }
         finally
@@ -768,7 +826,11 @@ public abstract class CommandPipeline<TParam, TResult> :
         await _stateLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            activeToCancel.AddRange(_active);
+            foreach (var it in _active)
+            {
+                // 体已结束、终态已经报过的那条不算在跑：再取消它只会在 Completed 之后再补一条 Canceled。
+                if (!it.IsFinished) activeToCancel.Add(it);
+            }
             _active.Clear();
         }
         finally
@@ -813,7 +875,11 @@ public abstract class CommandPipeline<TParam, TResult> :
         await _stateLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            activeToCancel.AddRange(_active);
+            foreach (var it in _active)
+            {
+                // 体已结束、终态已经报过的那条不算在跑：再取消它只会在 Completed 之后再补一条 Canceled。
+                if (!it.IsFinished) activeToCancel.Add(it);
+            }
             _active.Clear();
 
             while (_pendingQueue.Count > 0)

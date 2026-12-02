@@ -307,3 +307,9 @@ OnExecutionCompletedAsync(item)
 **为什么需要**：`CanExecute` 只读谓词与 `_isForceLocked`，**完全不看队列**（§二），所以槽位占满时按钮照样显示为可执行。`VeloxCommandStatusTests` 专门把这个反直觉行为钉住。
 
 **无锁读**：直接读 `_active.Count` / `_pendingQueue.Count`，并发下可能差一步 —— 刻意如此，属性 getter 不能阻塞在 `SemaphoreSlim` 上。
+
+**`_isForceLocked` 是 `volatile`**：`CanExecuteCore` 在锁外读它，`LockCoreAsync` / `UnlockAsync` 在 `_stateLock` 内写，volatile 是这两条路径唯一的配对。忙碌读模型的两个 `Count` 仍是单个 `int` 字段的无锁读 —— 不撕裂，只过期。
+
+**事件投递的两处防线**：显式强类型事件访问器经 `AddTypedHandler` / `RemoveTypedHandler` 的 `Interlocked.CompareExchange` 增删（`+=` 在显式访问器里不是编译器的 CAS 版本）；`SynchronizationContext.Post` 自身的异常在 `PostEvent` / `PostEventTyped` / `RaiseCanExecuteChanged` 里被 `ReportHandlerException` 吞掉 —— 处理器异常与调度异常同一种后果，不能让 `Started` 的投递在 try 之前穿出去占住槽位。
+
+**终态标志 `TryMarkFinished`**：体结束、`Completed`/`Failed` 即将发出时置位；`Interrupt`/`Clear` 清空 `_active` 时跳过已置位的项，避免一条已完成的执行再报 `Canceled`。

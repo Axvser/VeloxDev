@@ -58,6 +58,10 @@ public sealed partial class RuntimeContext : IRuntimeContext
     private readonly Dictionary<INodeComponent, (int Attempt, object? Value)> _outputs =
         new(WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
 
+    // 扇出分支与检查点读取方可能落在不同线程：产物表、完成列表与黑板共用这一把门。
+    // 日志另有 _logsGate（见 AppendLog），两把锁不嵌套。
+    private readonly object _stateGate = new();
+
     // 这次驱动报了什么级别：null = 干净返回，Warning = Warn()，Error = Error() 或抛异常。
     // 引擎按它决定停不停 —— Warning 完全不影响控制流（值照常传下去），Error 在没有处理者时结束整轮。
     internal ExecutionReportLevel? ReportedLevel { get; set; }
@@ -210,7 +214,10 @@ public sealed partial class RuntimeContext : IRuntimeContext
     private readonly List<(INodeComponent Node, object? Output)> _completed = [];
 
     // 本轮的成功列表（含产物），补偿器按它逆序回调。
-    internal IReadOnlyList<(INodeComponent Node, object? Output)> CompletedThisRun => [.. _completed];
+    internal IReadOnlyList<(INodeComponent Node, object? Output)> CompletedThisRun
+    {
+        get { lock (_stateGate) return [.. _completed]; }
+    }
 
     // 检查点用：这次运行那张图的「节点 → 键」有序表，RunAsync 开头算一次。形状与键都从它来。
     internal IReadOnlyList<(INodeComponent Node, string Key)>? CheckpointNodes { get; set; }
@@ -218,28 +225,32 @@ public sealed partial class RuntimeContext : IRuntimeContext
     // 把当前状态打成一份检查点：本 pass 的产物 + 重定向保留的前缀，外加运行自身的状态（Attempt / 跳过的目标 / 载荷）。
     internal ExecutionCheckpoint Snapshot()
     {
-        var nodes = CheckpointNodes;
-        var outputs = new Dictionary<string, object?>();
-        if (nodes is not null)
+        // 逐节点保存检查点，扇出里两条分支会同时走到这里；枚举必须与 RegisterOutput 互斥。
+        lock (_stateGate)
         {
-            // 显式取 Key/Value：KeyValuePair 的 Deconstruct 在 netstandard2.0 / net461 上不存在。
-            foreach (var pair in _outputs)
+            var nodes = CheckpointNodes;
+            var outputs = new Dictionary<string, object?>();
+            if (nodes is not null)
             {
-                if (!IsCurrentPassOrPreserved(pair.Key, pair.Value)) continue;
-                if (!TryKeyOf(nodes, pair.Key, out var key)) continue;
-                outputs[key] = Normalize(pair.Value.Value, nodes);
+                // 显式取 Key/Value：KeyValuePair 的 Deconstruct 在 netstandard2.0 / net461 上不存在。
+                foreach (var pair in _outputs)
+                {
+                    if (!IsCurrentPassOrPreserved(pair.Key, pair.Value)) continue;
+                    if (!TryKeyOf(nodes, pair.Key, out var key)) continue;
+                    outputs[key] = Normalize(pair.Value.Value, nodes);
+                }
             }
-        }
 
-        return new ExecutionCheckpoint
-        {
-            Attempt = Attempt,
-            ActiveRedirectTarget = ActiveRedirectTarget,
-            Data = Normalize(Data, nodes),
-            Outputs = outputs,
-            Shape = nodes is null ? [] : [.. nodes.Select(entry => entry.Key)],
-            Types = nodes is null ? [] : [.. nodes.Select(entry => entry.Node.GetType().Name)],
-        };
+            return new ExecutionCheckpoint
+            {
+                Attempt = Attempt,
+                ActiveRedirectTarget = ActiveRedirectTarget,
+                Data = Normalize(Data, nodes),
+                Outputs = outputs,
+                Shape = nodes is null ? [] : [.. nodes.Select(entry => entry.Key)],
+                Types = nodes is null ? [] : [.. nodes.Select(entry => entry.Node.GetType().Name)],
+            };
+        }
     }
 
     private static bool TryKeyOf(
@@ -293,41 +304,45 @@ public sealed partial class RuntimeContext : IRuntimeContext
     }
 
     /// <summary>Appends one line: the writer first (it is the complete record), then the retained view.</summary>
-    private void AppendLog(string line)
+    private void AppendLog(string prefix, string entry)
     {
-        // The line is handed to the writer before the retention check, and a writer that throws is not allowed to
-        // reach the run: AppendLog runs inside node frames, so an escaping exception would surface as a *node*
-        // failure and the engine would read it as a redirect request. AgentPipeline isolates its stages for the
-        // same reason; here the equivalent is to report and drop.
-        if (LogWriter is { } writer)
-        {
-            try { writer.Write(line); }
-            catch (Exception ex) { LogWriteFailed?.Invoke(this, new LogWriteFailedEventArgs(line, ex)); }
-        }
-
+        // 取号与追加必须在同一临界区：并行分支先取号后入队，Logs 的次序会与序号相反。
+        // writer 留在锁内是先写完整记录的一部分；它抛异常不能穿出节点帧，所以只记下来、出锁再报。
+        string line;
+        Exception? writeFailure = null;
         lock (_logsGate)
         {
+            line = $"{Next():00}. {prefix}{entry}";
+            if (LogWriter is { } writer)
+            {
+                try { writer.Write(line); }
+                catch (Exception ex) { writeFailure = ex; }
+            }
+
             _logs.Add(line);
 
             if (MaxRetainedLogs is int cap && cap >= 0)
                 while (_logs.Count > cap) _logs.RemoveAt(0);
         }
+
+        if (writeFailure is not null)
+            LogWriteFailed?.Invoke(this, new LogWriteFailedEventArgs(line, writeFailure));
     }
 
     /// <summary>Nodes/the engine push a plain log line (with a sequence prefix).</summary>
-    public void Log(string entry) => AppendLog($"{Next():00}. {entry}");
+    public void Log(string entry) => AppendLog(string.Empty, entry);
 
     /// <inheritdoc />
     public void Error(string message)
     {
-        AppendLog($"{Next():00}. [Error] {message}");
+        AppendLog("[Error] ", message);
         ReportedLevel = ExecutionReportLevel.Error;
     }
 
     /// <inheritdoc />
     public void Warn(string message)
     {
-        AppendLog($"{Next():00}. [Warning] {message}");
+        AppendLog("[Warning] ", message);
         ReportedLevel = ExecutionReportLevel.Warning;
     }
 
@@ -373,7 +388,7 @@ public sealed partial class RuntimeContext : IRuntimeContext
         }
         catch (Exception ex)
         {
-            AppendLog($"{Next():00}. [ErrorSink] the report was not recorded: {ex.Message}");
+            AppendLog("[ErrorSink] ", $"the report was not recorded: {ex.Message}");
         }
     }
 
@@ -381,23 +396,30 @@ public sealed partial class RuntimeContext : IRuntimeContext
     public void Set(string key, object? value)
     {
         if (string.IsNullOrWhiteSpace(key)) return;
-        _variables[key] = value;
+        lock (_stateGate) _variables[key] = value;
     }
 
     /// <summary>Reads a shared variable.</summary>
-    public bool TryGet(string key, out object? value) => _variables.TryGetValue(key, out value);
+    public bool TryGet(string key, out object? value)
+    {
+        lock (_stateGate) return _variables.TryGetValue(key, out value);
+    }
 
     /// <summary>Registers the node's output for this run (written by the engine after a drive — a failed drive registers <see langword="null"/>), stamped with the current pass.</summary>
     public void RegisterOutput(INodeComponent node, object? value)
     {
         if (node is null) return;
-        _outputs[node] = (Attempt, value);
 
-        // 登记即「这个节点本轮驱动过」，补偿走的就是这个信号；失败的驱动同样在这里登记 null。
-        // 放在这里而不是引擎的调用点上，是因为这个方法本身就是驱动完毕的信号。重跑把它移到末尾：一轮结束时
-        // 立着的效果，是这个节点最近一次驱动留下的那个。
-        _completed.RemoveAll(entry => ReferenceEquals(entry.Node, node));
-        _completed.Add((node, value));
+        lock (_stateGate)
+        {
+            _outputs[node] = (Attempt, value);
+
+            // 登记即「这个节点本轮驱动过」，补偿走的就是这个信号；失败的驱动同样在这里登记 null。
+            // 放在这里而不是引擎的调用点上，是因为这个方法本身就是驱动完毕的信号。重跑把它移到末尾：一轮结束时
+            // 立着的效果，是这个节点最近一次驱动留下的那个。
+            _completed.RemoveAll(entry => ReferenceEquals(entry.Node, node));
+            _completed.Add((node, value));
+        }
     }
 
     /// <summary>
@@ -406,22 +428,28 @@ public sealed partial class RuntimeContext : IRuntimeContext
     /// </summary>
     public void ResetOutputs()
     {
-        _outputs.Clear();
-        _completed.Clear();
+        lock (_stateGate)
+        {
+            _outputs.Clear();
+            _completed.Clear();
+        }
     }
 
     // 重定向那一趟会跳过目标之前的节点，但它们的产物仍是这一趟的输入。按驱动顺序把这些产物补回 Data，
     // 目标才拿得到与上一趟相同的载荷；这里刻意不套「本趟 / 保留前缀」的过滤 —— 要取的正是上一趟的条目。
     internal bool TryGetRegisteredOutput(INodeComponent node, out object? value)
     {
-        if (_outputs.TryGetValue(node, out var entry))
+        lock (_stateGate)
         {
-            value = entry.Value;
-            return true;
-        }
+            if (_outputs.TryGetValue(node, out var entry))
+            {
+                value = entry.Value;
+                return true;
+            }
 
-        value = null;
-        return false;
+            value = null;
+            return false;
+        }
     }
 
     /// <summary>
@@ -437,11 +465,14 @@ public sealed partial class RuntimeContext : IRuntimeContext
         var capacity = inputNodes is IReadOnlyCollection<INodeComponent> rc ? rc.Count : 0;
         var result = new Dictionary<INodeComponent, object?>(capacity,
             WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
-        if (inputNodes is not null)
+        lock (_stateGate)
         {
-            foreach (var n in inputNodes)
-                if (n is not null && _outputs.TryGetValue(n, out var entry) && IsCurrentPassOrPreserved(n, entry))
-                    result[n] = entry.Value;
+            if (inputNodes is not null)
+            {
+                foreach (var n in inputNodes)
+                    if (n is not null && _outputs.TryGetValue(n, out var entry) && IsCurrentPassOrPreserved(n, entry))
+                        result[n] = entry.Value;
+            }
         }
         return new ReadOnlyDictionary<INodeComponent, object?>(result);
     }
