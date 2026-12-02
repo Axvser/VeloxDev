@@ -1,3 +1,5 @@
+using System.Collections;
+using System.Collections.ObjectModel;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
@@ -51,5 +53,65 @@ public class RuntimeContextLogConcurrencyTests
 
         Assert.IsTrue(reads > 0, "the reader has to have actually run");
         Assert.IsTrue(context.SnapshotLogs().Length <= 16, "the cap still holds under contention");
+    }
+
+    /// <summary>
+    /// The other side of the same coin: enumerating the live <see cref="RuntimeContext.Logs"/> collection while
+    /// the run appends is unsafe. The blocking enumerator pins the exact mutation point, so the failure is
+    /// deterministic rather than a stress race.
+    /// </summary>
+    [TestMethod]
+    public void EnumeratingTheLiveCollectionAcrossAMutation_Throws()
+    {
+        var context = new RuntimeContext();
+        var collection = new BlockingLogCollection();
+        context.Logs = collection;
+        context.Log("one");
+        context.Log("two");
+
+        Exception? observed = null;
+        var reader = new Thread(() =>
+        {
+            try
+            {
+                // 不用 ToList()：它会走 ICollection<T> 的 Count/CopyTo 快路径，绕过这里的枚举器。
+                foreach (var _ in (IEnumerable<string>)collection)
+                {
+                }
+            }
+            catch (Exception ex) { observed = ex; }
+        });
+
+        reader.Start();
+        Assert.IsTrue(collection.FirstMoveNext.Wait(2_000), "the reader never started enumerating");
+
+        context.Log("three");
+        collection.Continue.Set();
+        reader.Join(2_000);
+
+        Assert.IsInstanceOfType<InvalidOperationException>(observed,
+            "enumerating the live Logs collection across an append must throw; SnapshotLogs is the safe path");
+    }
+
+    // 枚举到第一项后停下，让测试在枚举中途追加一行；内层仍是 Collection<T> 的版本检查枚举器。
+    private sealed class BlockingLogCollection : ObservableCollection<string>, IEnumerable<string>
+    {
+        public readonly ManualResetEventSlim FirstMoveNext = new();
+        public readonly ManualResetEventSlim Continue = new();
+
+        IEnumerator<string> IEnumerable<string>.GetEnumerator() => Enumerate(base.GetEnumerator());
+
+        IEnumerator IEnumerable.GetEnumerator() => ((IEnumerable<string>)this).GetEnumerator();
+
+        private IEnumerator<string> Enumerate(IEnumerator<string> inner)
+        {
+            using (inner)
+            {
+                if (inner.MoveNext()) yield return inner.Current;
+                FirstMoveNext.Set();
+                Continue.Wait();
+                while (inner.MoveNext()) yield return inner.Current;
+            }
+        }
     }
 }
