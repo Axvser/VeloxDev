@@ -429,7 +429,8 @@ public sealed class RuntimeEngine
 
         // The cap is per group, and read off the host's session when that is the concrete type. Deliberately not
         // a member of IRuntimeContext: adding one would break every external implementation of the contract.
-        var limit = (context as RuntimeContext)?.MaxParallelBranches;
+        // 嵌套扇出拿到的 context 是外层分支门面，必须递归到宿主会话才能取到策略。
+        var limit = Session(context)?.MaxParallelBranches;
         using var gate = limit is int n && n > 0 ? new SemaphoreSlim(n, n) : null;
 
         var branchContexts = new BranchRuntimeContext[count];
@@ -462,7 +463,19 @@ public sealed class RuntimeEngine
         }
         if (winner is int target) context.PendingRedirectTarget = target;
 
+        // 进度不再由分支直接写会话：组结束时汇总一次，UI 不会读到某一支的中间值。
+        for (var i = 0; i < count; i++)
+        {
+            if (branchContexts[i].TargetReached) context.TargetReached = true;
+            if (branchContexts[i].EndedWithError) context.EndedWithError = true;
+        }
+
         context.Data = branchContexts[count - 1].Data;   // what the sequential loop used to leave behind
+
+        // 检查点只在组边界保存：分支内部逐节点保存会混入某一支的载荷与半组产物。
+        // 已经请求重定向的这一趟不算完成，不写一个会被下一趟覆盖的恢复点。
+        if (context.PendingRedirectTarget is null)
+            await SaveCheckpointAsync(Session(context), context, ct);
 
         foreach (var ended in terminated)
             if (ended) return true;
@@ -579,7 +592,9 @@ public sealed class RuntimeEngine
                 context.RegisterOutput(node, result);   // register the output after driving, for downstream join points to aggregate
                 context.Data = result;
                 await ObserveAsync(session, context, ExecutionObservationKind.NodeSucceeded, node, null, ElapsedSince(startedAt), ct);
-                await SaveCheckpointAsync(session, context, ct);
+                // 扇出内部的分支不逐节点保存：检查点在组边界保存一次，避免把半组产物写成恢复点。
+                if (context is not BranchRuntimeContext)
+                    await SaveCheckpointAsync(session, context, ct);
                 return;
             }
             catch (OperationCanceledException)
@@ -785,7 +800,8 @@ public sealed class RuntimeEngine
         => context switch
         {
             RuntimeContext session => session,
-            BranchRuntimeContext branch => branch.Session as RuntimeContext,
+            // 嵌套扇出的门面套着外层门面，递归到宿主会话；只拆一层会让内层的门/观察者/检查点静默失效。
+            BranchRuntimeContext branch => Session(branch.Session),
             _ => null,
         };
 

@@ -26,8 +26,43 @@ public sealed partial class RuntimeContext : IRuntimeContext
 
     // ── Shared context ──
     [VeloxProperty] private Guid _uid = Guid.NewGuid();
-    [VeloxProperty] private int _sequence = 0;
-    [VeloxProperty] private ObservableCollection<string> _logs = [];
+
+    private int _sequence;
+    private ObservableCollection<string> _logs = [];
+
+    /// <summary>The last sequence number issued; setting it atomically rebases the counter.</summary>
+    /// <remarks>
+    /// The setter and <see cref="Next"/> are both read-modify-writes on the same field: a host that rebases the
+    /// counter is serialised against an increment instead of racing it with a plain store.
+    /// </remarks>
+    public int Sequence
+    {
+        get => Volatile.Read(ref _sequence);
+        set
+        {
+            var old = Interlocked.Exchange(ref _sequence, value);
+            if (old != value) OnPropertyChanged(nameof(Sequence));
+        }
+    }
+
+    /// <summary>The run's log view, shared by the engine, nodes and the host.</summary>
+    /// <remarks>
+    /// For display use <see cref="SnapshotLogs"/>: appends are serialised under <c>_logsGate</c>, but enumerating
+    /// the live collection from another thread is not.
+    /// </remarks>
+    public ObservableCollection<string> Logs
+    {
+        get { lock (_logsGate) return _logs; }
+        set
+        {
+            lock (_logsGate)
+            {
+                if (ReferenceEquals(_logs, value)) return;
+                _logs = value ?? [];
+            }
+            OnPropertyChanged(nameof(Logs));
+        }
+    }
 
     // ── Execution position / decision state (maintained by the engine) ──
     [VeloxProperty] private CompileSegment? _currentEntry;

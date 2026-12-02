@@ -64,10 +64,20 @@ public static class WorkflowSpatialEx
 
             var manager = new WorkflowSpatialManager(tree, cellSize);
             SpatialManagers.Add(tree, manager);
-            Observables.Add(tree, observable);
-
-            observable.Clear();
-            observable.Add(tree.VirtualLink);
+            try
+            {
+                Observables.Add(tree, observable);
+                observable.Clear();
+                observable.Add(tree.VirtualLink);
+            }
+            catch
+            {
+                // 两个表必须同进同退：只留下 manager 的话，下一次 EnableMap 会在 Add 上永久失败。
+                Observables.Remove(tree);
+                SpatialManagers.Remove(tree);
+                manager.Dispose();
+                throw;
+            }
 
             return 1;
         }
@@ -241,16 +251,23 @@ public static class WorkflowSpatialEx
         var r1 = 2;
         var r2 = 8;
 
-        if (SpatialManagers.TryGetValue(tree, out var manager))
+        lock (MapGate)
         {
-            manager.Dispose();
-            r1 = SpatialManagers.Remove(tree) ? 1 : 2;
-        }
+            if (SpatialManagers.TryGetValue(tree, out var manager))
+            {
+                manager.Dispose();
+                r1 = SpatialManagers.Remove(tree) ? 1 : 2;
+            }
 
-        if (Observables.TryGetValue(tree, out var _observable) && _observable is Collection<IWorkflowComponent> observable)
-        {
-            observable.Remove(tree.VirtualLink);
-            r2 = Observables.Remove(tree) ? 4 : 8;
+            if (Observables.TryGetValue(tree, out var _observable) && _observable is Collection<IWorkflowComponent> observable)
+            {
+                observable.Remove(tree.VirtualLink);
+                r2 = Observables.Remove(tree) ? 4 : 8;
+            }
+
+            // 外挂状态跟着树一起清：否则重新 EnableMap 的树会继承旧的 inset 与未释放的重入标记。
+            lock (InsetGate) Insets.Remove(tree);
+            Virtualizing.TryRemove(tree, out _);
         }
 
         return r1 | r2;

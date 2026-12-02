@@ -82,11 +82,63 @@ public class ExecutionGateTests
 
         Assert.AreEqual(1, a.Calls.Count + b.Calls.Count,
             "the second branch must be held too — a gate the branches cannot see is a gate that does nothing");
+        Assert.AreEqual("Running", context.Status,
+            "the fan-out's pause is branch-local; the session keeps its own status");
 
         gate.Resume();
         await run;
 
         Assert.HasCount(1, a.Calls);
+        Assert.HasCount(1, b.Calls);
+        Assert.AreEqual("Completed", context.Status);
+    }
+
+    /// <summary>
+    /// A fan-out inside a fan-out: the inner branches receive a facade over the outer facade, so resolving the
+    /// session one level at a time comes up empty and skips the gate exactly where the graph is widest.
+    /// </summary>
+    [TestMethod]
+    public async Task AClosedGate_AlsoHoldsANestedFanOut()
+    {
+        var a1 = new ProbeNode("a1") { Handler = (_, _) => "A1" };
+        var a2 = new ProbeNode("a2") { Handler = (_, _) => "A2" };
+        var b = new ProbeNode("b") { Handler = (_, _) => "B" };
+
+        var inner = new ParallelSegment
+        {
+            Branches =
+            [
+                new CompiledGraph { Entries = [new ChainSegment { Nodes = [a1] }] },
+                new CompiledGraph { Entries = [new ChainSegment { Nodes = [a2] }] },
+            ],
+        };
+        var outer = new ParallelSegment
+        {
+            Branches =
+            [
+                new CompiledGraph { Entries = [inner] },
+                new CompiledGraph { Entries = [new ChainSegment { Nodes = [b] }] },
+            ],
+        };
+        var graph = new CompiledGraph { Entries = [outer] };
+
+        var gate = new ManualExecutionGate();
+        gate.Pause();
+        var context = new RuntimeContext { ExecutionGate = gate };
+
+        var run = new RuntimeEngine().RunAsync(graph, context, CancellationToken.None);
+        await Task.Delay(200);
+
+        Assert.IsEmpty(a1.Calls, "a nested fan-out must resolve the session's gate");
+        Assert.IsEmpty(a2.Calls);
+        Assert.IsEmpty(b.Calls);
+        Assert.IsFalse(run.IsCompleted);
+
+        gate.Resume();
+        await run;
+
+        Assert.HasCount(1, a1.Calls);
+        Assert.HasCount(1, a2.Calls);
         Assert.HasCount(1, b.Calls);
         Assert.AreEqual("Completed", context.Status);
     }

@@ -72,6 +72,9 @@ public abstract class CommandPipeline<TParam, TResult> :
     // 因此绝不能在持锁期间调用任何用户代码（事件处理器、命令体），否则同线程再取锁即自锁。
     // 所有 RaiseCommandEvent 都在 Release() 之后；RaiseCanExecuteChanged 同理。
     private readonly SemaphoreSlim _stateLock = new(1, 1);
+    // SemaphoreSlim 的 Dispose 不会唤醒已经挂起的 WaitAsync；Dispose 要拒绝等待者，就得有自己的取消源。
+    private readonly CancellationTokenSource _disposeCts = new();
+    private int _disposed;
     private readonly Queue<CommandEventArgs<TParam, TResult>> _pendingQueue = new();
     // HashSet 而非 List：OnExecutionCompletedAsync 按项摘除，是热路径；顺序无关紧要。
     private readonly HashSet<CommandEventArgs<TParam, TResult>> _active = [];
@@ -252,7 +255,13 @@ public abstract class CommandPipeline<TParam, TResult> :
     /// must observe the command at the exact moment the event is raised.
     /// </para>
     /// </remarks>
-    public SynchronizationContext? EventContext { get; set; }
+    public SynchronizationContext? EventContext
+    {
+        get => _eventContext;
+        set => _eventContext = value;
+    }
+
+    private volatile SynchronizationContext? _eventContext;
 
     /// <summary>
     /// Whether an execution is running or waiting for a free slot.
@@ -624,9 +633,34 @@ public abstract class CommandPipeline<TParam, TResult> :
         return await sink.Task.ConfigureAwait(false);
     }
 
+    // 状态门的唯一入口：Dispose 之后拒绝新的获取，并唤醒已经挂起的等待者（SemaphoreSlim 自身不做这件事）。
+    private async Task WaitStateLockAsync()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            throw new ObjectDisposedException(GetType().FullName);
+
+        try
+        {
+            await _stateLock.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (Volatile.Read(ref _disposed) != 0)
+        {
+            throw new ObjectDisposedException(GetType().FullName);
+        }
+
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            _stateLock.Release();
+            throw new ObjectDisposedException(GetType().FullName);
+        }
+    }
+
     // ExecuteAsync 与 ExecuteAndWaitAsync 的唯一差别，就是有没有一个在等结果的 sink.
     private async Task ExecuteCore(CommandEventArgs<TParam, TResult> item)
     {
+        // 先于 Created 与 Cts 分配：Dispose 之后的调用不该留下一个没人释放的取消源。
+        if (Volatile.Read(ref _disposed) != 0)
+            throw new ObjectDisposedException(GetType().FullName);
 
         if (_isCtsNeeded)
         {
@@ -641,7 +675,7 @@ public abstract class CommandPipeline<TParam, TResult> :
         var enqueued = false;
         var startNow = false;
 
-        await _stateLock.WaitAsync().ConfigureAwait(false);
+        await WaitStateLockAsync().ConfigureAwait(false);
         try
         {
             forceLocked = _isForceLocked;
@@ -717,6 +751,8 @@ public abstract class CommandPipeline<TParam, TResult> :
             {
                 await _command(item.ResolveParameter(), _defct).ConfigureAwait(false);
             }
+            // 终态事件之前写入：捕获了 Created 那个原件的处理器在 Completed/Exited 里读到的是结果，不是默认值。
+            item.SetTypedResult(result);
             item.TryMarkFinished();
             RaiseCommandEventAs(Completed, item, CommandEventType.Completed);
         }
@@ -759,7 +795,18 @@ public abstract class CommandPipeline<TParam, TResult> :
 
     private async Task OnExecutionCompletedAsync(CommandEventArgs<TParam, TResult> completed)
     {
-        await _stateLock.WaitAsync().ConfigureAwait(false);
+        // 已 Dispose：门不再接受获取，但把这一项从 _active 摘掉，别让忙碌读数永久说谎。
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            if (_stateLock.Wait(TimeSpan.FromMilliseconds(100)))
+            {
+                try { _active.Remove(completed); }
+                finally { _stateLock.Release(); }
+            }
+            return;
+        }
+
+        await WaitStateLockAsync().ConfigureAwait(false);
         try
         {
             _active.Remove(completed);
@@ -786,7 +833,7 @@ public abstract class CommandPipeline<TParam, TResult> :
     // 调用方原本就锁着的话，它们必须继续保持锁定，否则排队项会被意外放行。
     private async Task<bool> LockCoreAsync()
     {
-        await _stateLock.WaitAsync().ConfigureAwait(false);
+        await WaitStateLockAsync().ConfigureAwait(false);
         try
         {
             var alreadyLocked = _isForceLocked;
@@ -802,7 +849,7 @@ public abstract class CommandPipeline<TParam, TResult> :
     /// <inheritdoc />
     public async Task UnlockAsync()
     {
-        await _stateLock.WaitAsync().ConfigureAwait(false);
+        await WaitStateLockAsync().ConfigureAwait(false);
         try
         {
             _isForceLocked = false;
@@ -823,7 +870,7 @@ public abstract class CommandPipeline<TParam, TResult> :
 
         var wasLocked = await LockCoreAsync().ConfigureAwait(false);
 
-        await _stateLock.WaitAsync().ConfigureAwait(false);
+        await WaitStateLockAsync().ConfigureAwait(false);
         try
         {
             foreach (var it in _active)
@@ -872,7 +919,7 @@ public abstract class CommandPipeline<TParam, TResult> :
 
         var wasLocked = await LockCoreAsync().ConfigureAwait(false);
 
-        await _stateLock.WaitAsync().ConfigureAwait(false);
+        await WaitStateLockAsync().ConfigureAwait(false);
         try
         {
             foreach (var it in _active)
@@ -942,7 +989,7 @@ public abstract class CommandPipeline<TParam, TResult> :
     {
         var locked = false;
 
-        await _stateLock.WaitAsync().ConfigureAwait(false);
+        await WaitStateLockAsync().ConfigureAwait(false);
         try
         {
             locked = _isForceLocked;
@@ -969,7 +1016,7 @@ public abstract class CommandPipeline<TParam, TResult> :
             throw new ArgumentOutOfRangeException(nameof(semaphore), semaphore, "Semaphore must be >= 1.");
         }
 
-        await _stateLock.WaitAsync().ConfigureAwait(false);
+        await WaitStateLockAsync().ConfigureAwait(false);
         try
         {
             _maxConcurrency = semaphore;
@@ -984,9 +1031,11 @@ public abstract class CommandPipeline<TParam, TResult> :
 
     private async Task TryStartPendingAsync()
     {
+        if (Volatile.Read(ref _disposed) != 0) return;
+
         List<CommandEventArgs<TParam, TResult>> toStart = [];
 
-        await _stateLock.WaitAsync().ConfigureAwait(false);
+        await WaitStateLockAsync().ConfigureAwait(false);
         try
         {
             while (_pendingQueue.Count > 0 &&
@@ -1013,12 +1062,59 @@ public abstract class CommandPipeline<TParam, TResult> :
     }
 
     /// <summary>
-    /// Releases the command's internal lock.
+    /// Releases the command and rejects every call that has not finished.
     /// </summary>
     /// <remarks>
-    /// For teardown, and only once nothing is in flight — disposing while a call is queued or running makes that
-    /// call's next lock acquisition throw. A command that is merely dropped needs no teardown: the lock holds no
-    /// unmanaged resource. Disposal is final; a disposed command cannot be used again.
+    /// <para>
+    /// New calls and every control call (<c>Lock</c>/<c>Interrupt</c>/…) fail with
+    /// <see cref="ObjectDisposedException"/>; waiters already parked on the state lock are woken and fail the same
+    /// way; queued calls are completed with <see cref="CommandOutcome.Failed"/> carrying that exception. An
+    /// execution whose body is already running is allowed to finish — its sink is completed by its own finally.
+    /// </para>
+    /// <para>
+    /// A command that is merely dropped needs no teardown: the lock and its wake source hold no unmanaged
+    /// resource, so they are left to the GC rather than disposed under a possible holder. Disposal is final.
+    /// </para>
     /// </remarks>
-    public void Dispose() => _stateLock.Dispose();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
+        // 唤醒所有挂在状态门上的等待者；它们以 ObjectDisposedException 结束。
+        _disposeCts.Cancel();
+
+        // 排队项不占锁，但它们等的是各自的 sink；尽力在短窗口内把它们一并收掉。
+        if (_stateLock.Wait(TimeSpan.FromMilliseconds(100)))
+        {
+            try { DrainPendingOnDispose(); }
+            finally { _stateLock.Release(); }
+        }
+        else
+        {
+            // 有人正持锁：等它释放后再收；不在这里阻塞调用方。
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _stateLock.WaitAsync().ConfigureAwait(false);
+                    try { DrainPendingOnDispose(); }
+                    finally { _stateLock.Release(); }
+                }
+                catch (Exception) { }
+            });
+        }
+    }
+
+    private void DrainPendingOnDispose()
+    {
+        var disposed = new ObjectDisposedException(GetType().FullName);
+        while (_pendingQueue.Count > 0)
+        {
+            var item = _pendingQueue.Dequeue();
+            item.Cts?.Cancel();
+            item.TakeCts()?.Dispose();
+            item.CompleteTyped(CommandOutcome.Failed, disposed, default!);
+            if (item.Completion is not null) item.Complete(CommandOutcome.Failed, disposed);
+        }
+    }
 }

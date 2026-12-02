@@ -198,6 +198,8 @@ OnExecutionCompletedAsync(item)
 
 **事件的两副面孔**：一个类不能有两个同名公开事件，所以强类型那些走 `IVeloxCommandEvents<TParam,TResult>` 的**显式实现**，类上的名字留给兜底形状。投递时**只建一份副本**，两副面孔共用；一边都没订阅就一份都不建。事件槽是每个命令实例一份，不是每次执行。
 
+**`TypedResult` 在终态事件之前写入**（`SetTypedResult`）：从 `Created` 捕获到的那份原件在 `Completed`/`Exited` 里读得到结果。`With()` 的副本不带结果，与 `CompleteTyped` 的 sink 槽一样只属于原件。
+
 **`HandlerException` 不能进泛型类型**：它是 static 事件，泛型类型上的静态成员是每个闭合类型一份，搬进去就等于让订阅者只收到自己那个形状的命令上报的异常。它留在非泛型的 `CommandDiagnostics` 上，`CommandPipeline<TParam,TResult>` 上的同名事件转发过去。
 
 **兜底路径的代价**：每次执行的 item 现在是 `CommandEventArgs<TParam,TResult>`，强类型命令还要多带一个 `object?` 原始参数槽（用 `object?` 入口进来时值已经装箱了，但转换必须推迟到命令体调用那一刻，否则传错类型会变成同步抛而不是 `Failed`）。**既有路径不是逐字节不变。**
@@ -259,7 +261,7 @@ OnExecutionCompletedAsync(item)
    `With` 的 `ex ?? Exception`（`CommandEventArgs.With`）本身是**粘性**的：对一份已带异常的 args 再 `With(别的 stage)` 会继承下去。命令自己走不到（它只从「出厂 args」投影），只有**外部手工链式调用 `With`** 才会碰到 —— 所以它是 `With` 的契约细节，不是运行时行为。
    `VeloxCommandLifecycleTests` / `CommandEventArgsTests` 把这两条都钉住了。
 6. **`CommandEventArgs.Cts` 整个是 `internal`**。理由：命令在本次执行结束时就把它释放掉，公开读只会让人从 `Exited` 里拿到一个正在失效的对象 —— 实测全仓**零外部读取**。要让自定义命令拿到 CTS，只能在 `_command` 闭包里自己接 `CancellationToken`。
-7. **`CommandPipeline` 实现了 `IDisposable`**，`Dispose()` 只释放 `_stateLock`。**只在确认没有在执行时调用** —— 有排队或正在跑的调用时释放，会让它的下一次取锁抛 `ObjectDisposedException`。只是被丢弃的命令**不需要**释放：那把锁没有非托管资源。生成出来的命令属性是惰性缓存的，没有谁会去释放它们，所以这个 API 目前是**给手动 teardown 用的**。
+7. **`CommandPipeline` 实现了 `IDisposable`**：`Dispose()` 置 `_disposed`、取消 `_disposeCts` 唤醒所有挂在状态门上的等待者（以 `ObjectDisposedException` 结束），并把排队项以 `CommandOutcome.Failed` + `ObjectDisposedException` 收尾；已在跑的体允许跑完，它的 `finally` 完成自己的 sink，`OnExecutionCompletedAsync` 只把项从 `_active` 摘掉、不再发 `Exited`。`_stateLock` / `_disposeCts` **不 Dispose**（可能仍有持有者，且没有非托管资源）。只是被丢弃的命令不需要释放。生成出来的命令属性是惰性缓存的，没有谁会去释放它们，所以这个 API 是**给手动 teardown 用的**。
 8. **`_active` 是 `HashSet<CommandEventArgs>`**：`OnExecutionCompletedAsync` 的按项摘除是热路径，O(1)。`CommandEventArgs` 没重写 `Equals`/`GetHashCode`，仍是引用语义。**代价**：`Interrupt`/`Clear` 收集多个在跑项时顺序不再确定 —— 但仓库里 `semaphore` 恒为 1，`_active` 至多一项。
 9. **`Exited` 在池线程上触发 —— UI 处理器必须自己跳回界面线程，而且它抛的异常会被吞掉（现在至少能被钩子看见）。** `ExecuteCoreAsync` 以 `ConfigureAwait(false)` 等待命令体，所以 `RaiseCommandEvent` 发出的事件不在 UI 线程上；而它把处理器包在 `try/catch` 里**静默吞掉**异常 ⇒ 一个在 `Exited` 里写控件属性的 WPF/WinUI 处理器会抛 `InvalidOperationException`、被吞、**界面看起来只是"什么都没发生"**（典型症状：按钮永远不亮）。实测（把 demo 的运行控制接进各家时撞上）：WPF 用 `Dispatcher.InvokeAsync`、WinUI 用 `DispatcherQueue.TryEnqueue`、Avalonia 用 `Dispatcher.UIThread.Post`、Blazor 用 `InvokeAsync(StateHasChanged)`、MAUI 用 `MainThread.BeginInvokeOnMainThread`。这些被吞的异常会经 `VeloxCommand.HandlerException` 报出来（订阅它即可定位「代码没跑也不报错」），但**吞掉本身没有变**。**要读 `CommandEventArgs` 也顺手**：委托是 `CommandEventHandler(CommandEventArgs e)` —— 一个参数，写 `+= (_, _)` 编译不过。
 
@@ -297,6 +299,7 @@ OnExecutionCompletedAsync(item)
 - **默认关 ⇒ 行为不变**（`VeloxCommandEventContextTests` 钉的就是这个）。
 - 开启后**发事件变成异步的**：`Post` 有序，但事件可能在其触发调用返回之后才到达处理器。需要处理器「在事件触发那一刻」观察命令的话，不要开。
 - 编组路径每次 `Post` 一次装箱分配；未开启时零额外分配（快路径只做一次字段读 + 引用比较）。
+- 后备字段 `_eventContext` 是 `volatile`：设置与读取可能跨线程。
 
 ---
 
