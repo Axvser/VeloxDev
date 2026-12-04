@@ -47,6 +47,11 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo ln -sf "$(command -v python3)" /usr/local/bin/python
 
+      - name: Build every Core target framework
+        run: |
+          dotnet build Src/Core/VeloxDev.Core/VeloxDev.Core.csproj -c Debug --nologo
+          dotnet build Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj -c Debug --nologo
+
       - name: Core tests
         run: dotnet test Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj -c Debug --nologo
 
@@ -56,6 +61,13 @@ jobs:
       # The industrial project runs on Microsoft.Testing.Platform; on .NET 10 SDK `dotnet test` requires a
       # solution-wide opt-in, so the project is executed directly. The soak is excluded; the nightly job owns it.
       - name: Industrial stress tests
+        run: dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory!=Soak"
+
+      # Server GC changes collection behaviour; the absolute budgets must still hold.
+      - name: Industrial stress tests (server GC)
+        if: runner.os == 'Windows'
+        env:
+          DOTNET_gcServer: '1'
         run: dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory!=Soak"
 
   headless:
