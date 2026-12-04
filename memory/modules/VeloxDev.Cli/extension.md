@@ -139,7 +139,7 @@ MCP 客户端会看到重复工具；`WorkflowSession` 的 `InProcessExecution` 
   Unix 区分）；用 `OrdinalIgnoreCase` 在 Linux 上会把仅大小写不同的两个目录当成同一个，漏掉第二个目录里的依赖。
   程序集简单名的比较仍可保持忽略大小写，那是 CLR 自己的规则。
 - **CLI 测试不需要模型 key。** demo `TreeViewModel` 构造时安装的 `AgentHelper` 在缺 `API_KEY_DEEPSEEK`
-  时跳过 agent 初始化，不再把测试宿主带崩。
+  时跳过 agent 初始化，测试宿主保持存活。
 - **工具包会无条件附带 `ResetToolCallLimit` 与自定义工具。** `CreateTools(category)` 不是纯类别过滤；
   CLI 必须按名字排除预算出口，否则会给出一个永远用不上的工具。
 - **Hosting 的 console logger 默认写 stdout。** stdio MCP 下必须
