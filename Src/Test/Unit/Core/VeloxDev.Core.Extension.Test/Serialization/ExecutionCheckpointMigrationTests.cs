@@ -50,7 +50,7 @@ public class ExecutionCheckpointMigrationTests
     /// <summary>The demo graph with a stubbed interpreter, so a run costs neither a process nor a Python install.</summary>
     private WorkflowDemoSession Stubbed(TimeSpan? perCall = null)
     {
-        var session = WorkflowDemoSession.Create(Scratch());
+        var session = HeadlessDemo.Create(Scratch());
         _sessions.Add(session);
         foreach (var node in session.Tree.Nodes.OfType<PythonScriptNodeViewModel>())
             node.SetHelper(new StubPythonHelper { PerCallDelay = perCall ?? TimeSpan.Zero });

@@ -84,7 +84,7 @@ public class ResultCapCoverageTests
     [TestMethod]
     public void GetExecutionLog_KeepsTheMostRecentEntries()
     {
-        var session = WorkflowDemoSession.Create(Scratch());
+        var session = HeadlessDemo.Create(Scratch());
         _sessions.Add(session);
         for (var i = 1; i <= 5; i++)
             session.Tree.ExecutionLog.Add($"entry {i}");

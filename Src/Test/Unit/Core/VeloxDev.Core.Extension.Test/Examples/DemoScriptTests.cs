@@ -54,7 +54,7 @@ public class DemoScriptTests
 
     /// <summary>Every Python node's script, by title — read off the demo's own graph rather than copied here.</summary>
     private static Dictionary<string, string> Scripts()
-        => WorkflowDemoSession.Create().Tree.Nodes.OfType<PythonScriptNodeViewModel>()
+        => HeadlessDemo.Create().Tree.Nodes.OfType<PythonScriptNodeViewModel>()
             .ToDictionary(n => n.Title, n => n.Script);
 
     /// <summary>Runs one script the way <c>PythonHelper</c> does: <c>python script.py input.json output.json</c>.</summary>

@@ -53,7 +53,7 @@ public partial class ProbeRouterNode : ICompileTimeRouter
 /// tests that put a <see cref="CompiledGraph"/> through <see cref="ComponentModelEx"/>.
 /// <para>
 /// The graph under test is the demo session's own: controller → timer → generator → fan-out → join → enum-keyed
-/// router → three branches. It is built by production code (<see cref="WorkflowDemoSession.Create"/>), so the shape
+/// router → three branches. It is built by production code (<see cref="HeadlessDemo.Create"/>), so the shape
 /// — fan-out, a static-or-dynamic branch and a join — needs no hand-wiring and no probe stubs.
 /// </para>
 /// </summary>
@@ -62,7 +62,7 @@ public class CompiledGraphSerializationTests
 {
     private static (WorkflowDemoSession Session, TreeViewModel Tree, CompiledGraph Graph) CompiledDemo()
     {
-        var session = WorkflowDemoSession.Create();
+        var session = HeadlessDemo.Create();
         var graphs = new CompilerViewModel()
             .CompileAsync(session.Controller, CompileRole.Root)
             .GetAwaiter().GetResult();

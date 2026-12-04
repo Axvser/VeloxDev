@@ -19,7 +19,7 @@ public class CompiledStructurePanelTests
     [TestMethod]
     public async Task CompilingThroughTheController_FillsTheTreesCompiledStructure()
     {
-        var session = WorkflowDemoSession.Create();
+        var session = HeadlessDemo.Create();
         Assert.IsEmpty(session.Tree.CompiledStructure, "nothing is compiled yet");
 
         await CompileAsync(session);
@@ -38,7 +38,7 @@ public class CompiledStructurePanelTests
     [TestMethod]
     public async Task CompilingTwice_ReplacesTheRows_RatherThanAppending()
     {
-        var session = WorkflowDemoSession.Create();
+        var session = HeadlessDemo.Create();
         await CompileAsync(session);
         var once = session.Tree.CompiledStructure.Count;
         Assert.IsTrue(once > 0, "precondition: the first compile produced rows");
@@ -56,7 +56,7 @@ public class CompiledStructurePanelTests
     [TestMethod]
     public async Task CompilingThroughTheController_AlsoFillsTheRunManager()
     {
-        var session = WorkflowDemoSession.Create();
+        var session = HeadlessDemo.Create();
         Assert.IsEmpty(session.Tree.Runs.Tasks, "nothing has been compiled or run yet");
 
         await CompileAsync(session);
@@ -78,7 +78,7 @@ public class CompiledStructurePanelTests
     [TestMethod]
     public void AnAgentCompile_BecomesARowFromItsOwnOutline()
     {
-        var session = WorkflowDemoSession.Create();
+        var session = HeadlessDemo.Create();
         const string result = """
             {"status":"ok","role":"Root","graphCount":1,
              "entries":[
@@ -103,7 +103,7 @@ public class CompiledStructurePanelTests
     [TestMethod]
     public void TheSelectedElement_IsNotPartOfTheSavedTree()
     {
-        var session = WorkflowDemoSession.Create();
+        var session = HeadlessDemo.Create();
         session.Tree.SelectedElement = new WorkflowElementEntry(
             session.Tree.Nodes[0], "selection", WorkflowElementKind.Node);
 

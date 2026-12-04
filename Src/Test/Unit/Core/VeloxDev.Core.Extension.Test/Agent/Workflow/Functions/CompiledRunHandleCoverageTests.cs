@@ -47,7 +47,7 @@ public class CompiledRunHandleCoverageTests
 
     private WorkflowDemoSession Session(TimeSpan? perCall = null)
     {
-        var session = WorkflowDemoSession.Create(Scratch());
+        var session = HeadlessDemo.Create(Scratch());
         _sessions.Add(session);
         foreach (var node in session.Tree.Nodes.OfType<PythonScriptNodeViewModel>())
             node.SetHelper(new StubPythonHelper { PerCallDelay = perCall ?? TimeSpan.Zero });
