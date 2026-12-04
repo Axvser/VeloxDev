@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <EnableMSTestRunner>true</EnableMSTestRunner>
+    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <DefineConstants>$(DefineConstants);NET5_ASSET</DefineConstants>
+    <NoWarn>$(NoWarn);MSTEST0032;MSTEST0037;CS0067</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MSTest" Version="4.0.2" />
+    <PackageReference Include="coverlet.collector" Version="6.0.4">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!-- Bind the net5.0 Core asset explicitly; a plain net10 ProjectReference would pick net8.0. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\Core\VeloxDev.Core\VeloxDev.Core.csproj"
+                      SetTargetFramework="TargetFramework=net5.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\CoreTfmSmokeTests.cs" Link="CoreTfmSmokeTests.cs" />
+    <Compile Include="..\Shared\TfmMSTestSettings.cs" Link="TfmMSTestSettings.cs" />
+    <Compile Include="..\..\Unit\Core\VeloxDev.Core.Test\WorkflowSystem\CompilerEx\ProbeNodes.cs" Link="Support\ProbeNodes.cs" />
+    <Compile Include="..\..\Unit\Core\VeloxDev.Core.Test\WorkflowSystem\CompilerEx\ProbeGraph.cs" Link="Support\ProbeGraph.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
+  </ItemGroup>
+
+</Project>
