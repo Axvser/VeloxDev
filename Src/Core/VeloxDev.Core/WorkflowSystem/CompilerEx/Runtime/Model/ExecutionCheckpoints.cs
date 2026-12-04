@@ -27,6 +27,15 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 [Archivable]
 public sealed class ExecutionCheckpoint
 {
+    /// <summary>The checkpoint format this build reads and writes.</summary>
+    public const int CurrentFormatVersion = 1;
+
+    /// <summary>
+    /// The on-disk format this checkpoint was written with. A document written before versioning existed has no
+    /// member and deserializes to <c>0</c>; that is accepted as the legacy format and normalized on load.
+    /// </summary>
+    public int FormatVersion { get; set; } = CurrentFormatVersion;
+
     /// <summary>The pass the run was on when this was taken — <see cref="IRuntimeContext.Attempt"/>.</summary>
     public int Attempt { get; set; }
 

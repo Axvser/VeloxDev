@@ -61,11 +61,31 @@ public static class CheckpointEx
 
         try
         {
-            return VeloxJsonSerializer.Deserialize<ExecutionCheckpoint>(json);
+            var checkpoint = VeloxJsonSerializer.Deserialize<ExecutionCheckpoint>(json);
+            if (checkpoint is null) return null;
+
+            EnsureSupported(checkpoint, "the checkpoint text");
+            checkpoint.FormatVersion = ExecutionCheckpoint.CurrentFormatVersion;
+            return checkpoint;
+        }
+        catch (InvalidDataException)
+        {
+            throw;
         }
         catch
         {
             return null;
+        }
+    }
+
+    // 版本比本编译新就无法安全解释：字段可能已被重新解释。缺失（0）是版本化之前的文档，按当前格式读入。
+    internal static void EnsureSupported(ExecutionCheckpoint checkpoint, string source)
+    {
+        if (checkpoint.FormatVersion < 0 || checkpoint.FormatVersion > ExecutionCheckpoint.CurrentFormatVersion)
+        {
+            throw new InvalidDataException(
+                $"{source} uses checkpoint format {checkpoint.FormatVersion}; " +
+                $"this build reads format {ExecutionCheckpoint.CurrentFormatVersion} and older.");
         }
     }
 }
@@ -139,8 +159,12 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
 
             try
             {
-                return VeloxJsonSerializer.Deserialize<ExecutionCheckpoint>(json)
+                var checkpoint = VeloxJsonSerializer.Deserialize<ExecutionCheckpoint>(json)
                     ?? throw new InvalidDataException($"The checkpoint file '{Path}' contains JSON null.");
+
+                CheckpointEx.EnsureSupported(checkpoint, $"The checkpoint file '{Path}'");
+                checkpoint.FormatVersion = ExecutionCheckpoint.CurrentFormatVersion;
+                return checkpoint;
             }
             catch (InvalidDataException)
             {

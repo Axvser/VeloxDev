@@ -112,6 +112,8 @@
 - **`FileCheckpointStore` 的落盘按 `#if NET8_0_OR_GREATER` 分档**：两档都走「同目录临时文件 → `Flush(true)` →
   替换目标」，只有异步/同步 I/O API 不同；读者以 `FileShare.ReadWrite | FileShare.Delete` 打开并重试一次
   替换窗口。损坏的非空文件抛 `InvalidDataException`，缺失/空文件才返回 `null`（`CheckpointEx.cs`）。
+- **`ExecutionCheckpoint.FormatVersion` 当前为 1**：缺失（旧文档读成 `0`）按当前格式接受并在读入时归一化；
+  `> 1` 或 `< 0` 抛 `InvalidDataException`（`CheckpointEx.EnsureSupported`）。新增成员先判断能否在不提版本的前提下读旧文档。
 
 ---
 
