@@ -146,7 +146,7 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 
 **扇出是并发的**：`RunParallelAsync` 用 `Task.WhenAll` 让分支交错执行（不是线程并行，也不离开宿主的 `SynchronizationContext`），每分支一个 `BranchRuntimeContext` 门面。**并发的取舍、确定性政策、以及「为什么不能用 `AsyncLocal`」——见 [compiler-execution.md](compiler-execution.md)。**
 
-**执行引擎只依赖接口**：`RuntimeEngine` 从 `context` 解析 `IRuntimeCapabilities` / `IRuntimeExecutionState` / `INextSequence` / `IIdempotentTaskContext`（写侧 `IIdempotencyKeySink`）；`RuntimeContext` 与 `BranchRuntimeContext` 实现并转发。引擎不再对 `RuntimeContext` 做能力/状态的具体类分支；唯一保留的具体类是引擎自建的 `BranchRuntimeContext` 门面（`IBranchExecutionScope` 标记扇出）。宿主自定义 `IRuntimeContext` 实现这些接口即可获得 gate/observer/retry/sink/compensation/checkpoint/并发上限/Outcome/幂等键；只实现 `IRuntimeContext` 仍能跑线性链。
+**执行引擎只依赖接口**：`RuntimeEngine` 从 `context` 解析 `IRuntimeCapabilities` / `IRuntimeExecutionState` / `INextSequence` / `IIdempotentTaskContext`（写侧 `IIdempotencyKeySink`）；`RuntimeContext` 与 `BranchRuntimeContext` 实现并转发。引擎不对 `RuntimeContext` 做能力/状态的具体类分支；唯一保留的具体类是引擎自建的 `BranchRuntimeContext` 门面（`IBranchExecutionScope` 标记扇出）。宿主自定义 `IRuntimeContext` 实现这些接口即可获得 gate/observer/retry/sink/compensation/checkpoint/并发上限/Outcome/幂等键；只实现 `IRuntimeContext` 仍能跑线性链。
 
 编译期的三个身份：`Order`（全局执行序，**`-1` = 绝对停止**）、`ChainIndex`（链内下标）、`Offset`（子图入口偏移）。定义在 `CompilerEx/Compile/Contracts/ICompileContext.cs`。
 
