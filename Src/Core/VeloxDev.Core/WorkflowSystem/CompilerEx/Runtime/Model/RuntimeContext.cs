@@ -237,6 +237,30 @@ public sealed partial class RuntimeContext : IRuntimeContext
     /// <seealso cref="IExecutionCheckpointStore"/>
     public IExecutionCheckpointStore? CheckpointStore { get; set; }
 
+    private int _checkpointInterval = 1;
+
+    /// <summary>
+    /// How many completed nodes may accumulate between checkpoint saves. <c>1</c> (the default) saves after every
+    /// node; a larger value bounds the re-drive window to at most this many nodes while cutting full-snapshot
+    /// writes by the same factor.
+    /// </summary>
+    /// <remarks>
+    /// A checkpoint is a full snapshot: on a large graph, saving one after every node is quadratic work and, with
+    /// a file-backed store such as <c>FileCheckpointStore</c>, one fsync per node. The run still saves at a
+    /// fan-out boundary and once at the end, so a completed group or a stopped run is not left unsaved.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> is less than <c>1</c>.</exception>
+    public int CheckpointInterval
+    {
+        get => _checkpointInterval;
+        set
+        {
+            if (value < 1)
+                throw new ArgumentOutOfRangeException(nameof(value), value, "CheckpointInterval must be at least 1.");
+            _checkpointInterval = value;
+        }
+    }
+
     /// <summary>
     /// How the last run ended, as a precise reading of <see cref="Status"/> + <see cref="EndedWithError"/>;
     /// <see cref="RunOutcome.Unknown"/> until a run ends.
@@ -258,6 +282,14 @@ public sealed partial class RuntimeContext : IRuntimeContext
     {
         get { lock (_stateGate) return [.. _completed]; }
     }
+
+    // 检查点节流用：当前完成数，以及最后一次成功保存时的完成数（避免结束时重复保存同一份快照）。
+    internal int CompletedCount
+    {
+        get { lock (_stateGate) return _completed.Count; }
+    }
+
+    internal int LastCheckpointCount { get; set; }
 
     // 检查点用：这次运行那张图的「节点 → 键」有序表，RunAsync 开头算一次。形状与键都从它来。
     internal IReadOnlyList<(INodeComponent Node, string Key)>? CheckpointNodes { get; set; }
@@ -346,6 +378,13 @@ public sealed partial class RuntimeContext : IRuntimeContext
     /// <summary>Appends one line: the writer first (it is the complete record), then the retained view.</summary>
     private void AppendLog(string prefix, string entry)
     {
+        // 不保留、也不落盘时，这一行没有任何读者；跳过格式化与集合事件，序号仍前进。
+        if (MaxRetainedLogs == 0 && LogWriter is null)
+        {
+            Next();
+            return;
+        }
+
         // 取号与追加必须在同一临界区：并行分支先取号后入队，Logs 的次序会与序号相反。
         // writer 留在锁内是先写完整记录的一部分；它抛异常不能穿出节点帧，所以只记下来、出锁再报。
         string line;
@@ -480,6 +519,7 @@ public sealed partial class RuntimeContext : IRuntimeContext
             _outputs.Clear();
             _completed.Clear();
             _completedNodes.Clear();
+            LastCheckpointCount = 0;
         }
     }
 

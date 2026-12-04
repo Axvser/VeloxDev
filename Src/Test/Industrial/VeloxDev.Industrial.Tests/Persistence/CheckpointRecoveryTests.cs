@@ -38,7 +38,7 @@ public sealed class CheckpointRecoveryTests
         await new RuntimeEngine().RunAsync(ProbeGraph.Compile(start), first, cancellation.Token);
 
         Assert.AreEqual(RunOutcome.Cancelled, first.Outcome);
-        Assert.AreEqual(1, store.FailedSaves, "exactly the injected save must fail");
+        Assert.IsTrue(store.FailedSaves >= 1, "the injected save and every later one must fail");
 
         var checkpoint = await store.LoadAsync(CancellationToken.None);
         Assert.IsNotNull(checkpoint);
@@ -85,7 +85,8 @@ public sealed class CheckpointRecoveryTests
         public Task SaveAsync(ExecutionCheckpoint checkpoint, CancellationToken cancellationToken)
         {
             _saves++;
-            if (_saves == _failOnSave)
+            // 从注入点起所有保存都失败：模拟磁盘已经不可写，结束时的强制保存也救不回来。
+            if (_saves >= _failOnSave)
             {
                 FailedSaves++;
                 throw new IOException("the disk is full");

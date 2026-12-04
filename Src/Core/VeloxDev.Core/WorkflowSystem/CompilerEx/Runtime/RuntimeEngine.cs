@@ -66,8 +66,11 @@ public sealed class RuntimeEngine
         if (session is not null) session.CompileBindings = bindings;
 
         // 形状先校验、后动会话：不符就抛，会话一个字段都不碰（Status 还停在 "Idle"，不是谎称在跑）。
-        var nodes = ExecutionCheckpoint.NodesOf(graph);
-        if (resumeFrom is not null) RequireSameShape(nodes, resumeFrom);
+        // 没有检查点 store、也不是恢复时，形状没有读者；10 万节点上省掉整棵图的键表构建。
+        IReadOnlyList<(INodeComponent Node, string Key)>? nodes = null;
+        if (resumeFrom is not null || session?.CheckpointStore is not null)
+            nodes = ExecutionCheckpoint.NodesOf(graph);
+        if (resumeFrom is not null) RequireSameShape(nodes!, resumeFrom);
 
         context.IsRunning = true;
         context.Status = "Running";
@@ -79,7 +82,7 @@ public sealed class RuntimeEngine
 
         // 恢复放在清空之后：ResetOutputs 会把产物表清掉，检查点要在这之后再铺回去。
         if (session is not null) session.CheckpointNodes = nodes;
-        var done = resumeFrom is null ? null : Restore(context, nodes, resumeFrom);
+        var done = resumeFrom is null ? null : Restore(context, nodes!, resumeFrom);
 
         // 重定向重跑从这一轮最初进图时的载荷起步：目标若是图的首节点，它没有可跳过的前缀，唯一的输入
         // 就是这份 seed。其余情况下，每跳过一个前缀节点都会用它的产物覆盖 Data（RunExecuteAsync）。
@@ -135,6 +138,10 @@ public sealed class RuntimeEngine
             context.IsRunning = false;
             var outcome = OutcomeOf(context);
             if (session is not null) session.Outcome = outcome;   // 只有具体类装得下；宿主自带的会话没地方放
+            // 只在一轮完整结束时补最后一份。取消/失败可能停在扇出中间，此时保存会把半组产物写成恢复点；
+            // 线性节点由周期保存覆盖，恢复重驱未保存的尾部即可（至少一次）。
+            if (outcome == RunOutcome.Completed && session?.CheckpointStore is not null)
+                await SaveCheckpointAsync(session, context, CancellationToken.None, force: true);
             await CompensateAsync(session, context, bindings, outcome);
             // 放在最后：宿主在 RunEnded 里收尾时，补偿已经走完。不传运行令牌 —— 取消之后它已取消，观察者会拒掉这条唯一能收束的观察。
             await ObserveAsync(session, context, ExecutionObservationKind.RunEnded, null, null, ElapsedSince(startedAt), CancellationToken.None);
@@ -475,7 +482,7 @@ public sealed class RuntimeEngine
         // 检查点只在组边界保存：分支内部逐节点保存会混入某一支的载荷与半组产物。
         // 已经请求重定向的这一趟不算完成，不写一个会被下一趟覆盖的恢复点。
         if (context.PendingRedirectTarget is null)
-            await SaveCheckpointAsync(Session(context), context, ct);
+            await SaveCheckpointAsync(Session(context), context, ct, force: true);
 
         foreach (var ended in terminated)
             if (ended) return true;
@@ -709,11 +716,19 @@ public sealed class RuntimeEngine
 
     // 发一条观察给可选的观察者，它拿它做什么都不影响运行：抛异常只换回一行日志。
     // 与日志写入器的契约正好相反（那边失败本身就是证据，必须上报），观察不是证据。
-    private static async Task ObserveAsync(
+    private static Task ObserveAsync(
         RuntimeContext? session, IRuntimeContext context, ExecutionObservationKind kind, INodeComponent? node,
         string? detail, TimeSpan elapsed, CancellationToken ct)
     {
-        if (session?.Observer is not { } observer) return;
+        // 没有观察者时不要进 async 状态机：这是每节点数次的热路径。
+        if (session?.Observer is not { } observer) return Task.CompletedTask;
+        return ObserveCoreAsync(observer, context, kind, node, detail, elapsed, ct);
+    }
+
+    private static async Task ObserveCoreAsync(
+        IExecutionObserver observer, IRuntimeContext context, ExecutionObservationKind kind, INodeComponent? node,
+        string? detail, TimeSpan elapsed, CancellationToken ct)
+    {
         var observation = new ExecutionObservation(kind, node, detail, context.Attempt, elapsed);
         try
         {
@@ -776,12 +791,28 @@ public sealed class RuntimeEngine
     }
 
     // 每成功驱动一个节点就把位置写下来（配了 store 才做）。写不下来不改变运行：一行日志，照常往下走。
-    private static async Task SaveCheckpointAsync(RuntimeContext? session, IRuntimeContext context, CancellationToken ct)
+    private static Task SaveCheckpointAsync(
+        RuntimeContext? session, IRuntimeContext context, CancellationToken ct, bool force = false)
     {
-        if (session?.CheckpointStore is not { } store) return;
+        if (session?.CheckpointStore is not { } store) return Task.CompletedTask;
+
+        var completed = session.CompletedCount;
+        // 同一份快照只写一次；结束时的强制保存因此不会把最后一个周期保存重复一遍。
+        if (completed == session.LastCheckpointCount) return Task.CompletedTask;
+        if (!force && session.CheckpointInterval > 1 && completed % session.CheckpointInterval != 0)
+            return Task.CompletedTask;
+
+        return SaveCheckpointCoreAsync(session, context, store, completed, ct);
+    }
+
+    private static async Task SaveCheckpointCoreAsync(
+        RuntimeContext session, IRuntimeContext context, IExecutionCheckpointStore store,
+        int completed, CancellationToken ct)
+    {
         try
         {
             await store.SaveAsync(session.Snapshot(), ct);
+            session.LastCheckpointCount = completed;
         }
         catch (Exception ex)
         {
