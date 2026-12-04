@@ -327,6 +327,63 @@ public class SubAgentTreeViewModelTests
         Assert.AreEqual("▾", node.ExpandGlyph);
     }
 
+    [TestMethod]
+    public async Task ARebuild_DoesNotBreakAnOpenRootsEnumerator()
+    {
+        // A panel is free to walk Roots across ticks. Reconciling the live collection in place invalidated
+        // any enumerator already holding it, so the next MoveNext threw; replacing the collection leaves
+        // that enumerator reading the snapshot it was handed.
+        await using var fx = new SubAgentFixture(client: new InstantChatClient());
+        fx.Spawn("the first job");
+        using var tree = new SubAgentTreeViewModel(fx.SubAgents);
+        Assert.HasCount(1, tree.Roots);
+
+        using var enumerator = tree.Roots.GetEnumerator();
+        Assert.IsTrue(enumerator.MoveNext(), "the enumerator has the first root to read");
+
+        fx.Spawn("the second job");
+        SubAgentFixture.WaitFor(() => tree.Roots.Count == 2);
+
+        try
+        {
+            enumerator.MoveNext();
+        }
+        catch (InvalidOperationException ex)
+        {
+            Assert.Fail($"a rebuild mutated the live collection under an open enumerator: {ex.Message}");
+        }
+    }
+
+    [TestMethod]
+    public async Task ARebuild_DoesNotBreakAnOpenChildrenEnumerator()
+    {
+        // The same contract one level down: a node's Children is handed out to a template as well, so a
+        // rebuild must not invalidate an enumerator that already has it.
+        await using var fx = new SubAgentFixture(client: new InstantChatClient());
+        var parentId = fx.Spawn("the outer job");
+        SubAgentFixture.WaitFor(() => fx.RowOf(parentId).IsFinished);
+        SpawnGrandchild(fx, parentId, "the first nested job");
+
+        using var tree = new SubAgentTreeViewModel(fx.SubAgents);
+        var parent = tree.Roots.Single();
+        Assert.HasCount(1, parent.Children);
+
+        using var enumerator = parent.Children.GetEnumerator();
+        Assert.IsTrue(enumerator.MoveNext(), "the enumerator has the nested row to read");
+
+        SpawnGrandchild(fx, parentId, "the second nested job");
+        SubAgentFixture.WaitFor(() => parent.Children.Count == 2);
+
+        try
+        {
+            enumerator.MoveNext();
+        }
+        catch (InvalidOperationException ex)
+        {
+            Assert.Fail($"a rebuild mutated the live collection under an open enumerator: {ex.Message}");
+        }
+    }
+
     /// <summary>Spawns a grandchild through the child scope a row stands for, as the child's own agent would.</summary>
     private static string SpawnGrandchild(SubAgentFixture fx, string parentId, string task)
     {

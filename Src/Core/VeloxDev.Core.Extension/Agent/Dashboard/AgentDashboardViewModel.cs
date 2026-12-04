@@ -207,9 +207,12 @@ public sealed partial class AgentDashboardViewModel : IDisposable
                 source.Changed += OnSubAgentsChanged;
         }
 
-        SubAgents.Clear();
-        if (source is null) return;
-        foreach (var row in source.Children) SubAgents.Add(row);
+        // Published as a new collection rather than cleared in place: a view or test enumerating the one it
+        // was handed must not be invalidated by the roster moving.
+        var next = new ObservableCollection<SubAgentStatusViewModel>();
+        if (source is not null)
+            foreach (var row in source.Children) next.Add(row);
+        SubAgents = next;
     }
 
     private void OnSubAgentsChanged(object? sender, EventArgs e) => QueueRebuild();
@@ -219,7 +222,7 @@ public sealed partial class AgentDashboardViewModel : IDisposable
         // CreateAllTools, not CreateTools: the panel has to list the switched-off ones too, or nothing
         // could ever be switched back on. Same for the four skill tools below.
         var live = _scope.CreateToolkit().CreateAllTools();
-        SyncTools(SystemTools, live);
+        SystemTools = SyncTools(SystemTools, live);
     }
 
     private void RebuildSkillTools()
@@ -228,17 +231,21 @@ public sealed partial class AgentDashboardViewModel : IDisposable
             ? []
             : _scope.CreateSkillToolkit().CreateTools();
 
-        SyncTools(SkillTools, tools);
+        SkillTools = SyncTools(SkillTools, tools);
     }
 
-    private void SyncTools(ObservableCollection<ToolMemberViewModel> target, IEnumerable<Microsoft.Extensions.AI.AITool> tools)
+    // Builds the next collection instead of clearing and refilling the current one: the collection is bound,
+    // and mutating it in place invalidates any enumerator already walking it.
+    private ObservableCollection<ToolMemberViewModel> SyncTools(
+        ObservableCollection<ToolMemberViewModel> current, IEnumerable<Microsoft.Extensions.AI.AITool> tools)
     {
-        var kept = target.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
-        target.Clear();
+        var kept = current.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
+        var next = new ObservableCollection<ToolMemberViewModel>();
         foreach (var tool in tools)
-            target.Add(kept.TryGetValue(tool.Name, out var existing)
+            next.Add(kept.TryGetValue(tool.Name, out var existing)
                 ? existing
                 : new ToolMemberViewModel(_scope, tool.Name, tool.Description ?? string.Empty, GateNote(tool.Name)));
+        return next;
     }
 
     /// <summary>
@@ -305,15 +312,16 @@ public sealed partial class AgentDashboardViewModel : IDisposable
     private void RebuildSkills()
     {
         var rows = _scope.Skills?.Status.Skills;
-        if (rows is null) { Skills.Clear(); return; }
+        if (rows is null) { Skills = []; return; }
 
         var kept = Skills.ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase);
-        Skills.Clear();
+        var next = new ObservableCollection<SkillMemberViewModel>();
         foreach (var row in rows)
         {
-            if (kept.TryGetValue(row.Name, out var existing)) { existing.Sync(row); Skills.Add(existing); }
-            else Skills.Add(new SkillMemberViewModel(_scope.Skills!, row));
+            if (kept.TryGetValue(row.Name, out var existing)) { existing.Sync(row); next.Add(existing); }
+            else next.Add(new SkillMemberViewModel(_scope.Skills!, row));
         }
+        Skills = next;
     }
 
     // ── MCP ─────────────────────────────────────────────────────────────────
@@ -355,10 +363,10 @@ public sealed partial class AgentDashboardViewModel : IDisposable
     private void RebuildMcpServers()
     {
         var rows = _scope.Mcp?.Status.Servers;
-        if (rows is null) { McpServers.Clear(); return; }
+        if (rows is null) { McpServers = []; return; }
 
         var kept = McpServers.ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase);
-        McpServers.Clear();
+        var next = new ObservableCollection<McpServerMemberViewModel>();
         foreach (var row in rows)
         {
             var member = kept.TryGetValue(row.Name, out var existing)
@@ -367,8 +375,9 @@ public sealed partial class AgentDashboardViewModel : IDisposable
             member.Sync(row);
             member.RebuildTools();
             member.DescribeTools();
-            McpServers.Add(member);
+            next.Add(member);
         }
+        McpServers = next;
     }
 
     private void NotifyAggregates()

@@ -74,8 +74,24 @@ public sealed partial class SubAgentTreeNodeViewModel
     /// <summary>The node that spawned this one, or <c>null</c> at the top of the tree.</summary>
     public SubAgentTreeNodeViewModel? Parent { get; internal set; }
 
+    private ObservableCollection<SubAgentTreeNodeViewModel> children = [];
+
     /// <summary>The sub-agents this one dispatched, in spawn order.</summary>
-    public ObservableCollection<SubAgentTreeNodeViewModel> Children { get; } = [];
+    /// <remarks>
+    /// Replaced rather than mutated on a rebuild: this collection is handed out to a template, and an
+    /// enumerator already holding it must not be invalidated by a row appearing or disappearing.
+    /// </remarks>
+    public ObservableCollection<SubAgentTreeNodeViewModel> Children
+    {
+        get => children;
+        internal set
+        {
+            if (ReferenceEquals(children, value)) return;
+            children = value;
+            OnPropertyChanged(nameof(Children));
+            OnPropertyChanged(nameof(HasChildren));
+        }
+    }
 
     /// <summary>The handle, forwarded so a template can bind it without reaching through <see cref="Row"/>.</summary>
     public string Id => Row?.Id ?? ScopeRootId;
@@ -267,8 +283,8 @@ public sealed partial class SubAgentTreeNodeViewModel
 /// <para>
 /// Node identity survives a rebuild: a node already showing a row is kept and re-parented rather than
 /// replaced, so an expanded node stays expanded and a template's selection is not thrown away by an
-/// unrelated child changing state. The reconcile also moves rather than rebuilds, so a change to one child
-/// does not tear down the containers of its siblings.
+/// unrelated child changing state. The collections themselves are not mutated in place — each level is
+/// published as a new collection — so an enumerator or binding already holding one is not invalidated.
 /// </para>
 /// <para>
 /// <see cref="Dispose"/> detaches from the scopes and <b>does not cancel anything</b>. Closing a panel is
@@ -386,24 +402,26 @@ public sealed partial class SubAgentTreeViewModel : IDisposable
 
             var flat = new List<SubAgentStatusViewModel>();
             Watch(_scope);
-            Fill(ScopeRoot.Children, _scope, ScopeRoot, flat);
+            ScopeRoot.Children = Fill(ScopeRoot.Children, _scope, ScopeRoot, flat);
             ScopeRoot.RecomputeAggregates();
             _flat = flat;
 
+            // The scope root's children are replaced above, so a binding to Roots has to be told; without
+            // this it would keep rendering the collection from before the rebuild.
+            OnPropertyChanged(nameof(Roots));
             NotifyCounts();
         }
     }
 
     /// <summary>
-    /// Projection of one scope's roster onto one level of the tree, merging into the nodes already there.
+    /// Projects one scope's roster onto one level of the tree, reusing the nodes already there.
     /// <para>
-    /// Merging, not replacing: a level is reconciled in place so that only the rows that actually appeared or
-    /// vanished reach the view as an add or a remove. Clearing the collection instead would publish a reset
-    /// on every rebuild, and the roster republishes on every property write of every row — so a reset would
-    /// throw away and rebuild every container in the panel several times per child.
+    /// The existing level is read to find the nodes to keep, but it is never written: the rebuild produces
+    /// a new collection and the caller assigns it. A level is handed out to templates, so mutating it in
+    /// place would invalidate enumerators and reset the containers bound to it.
     /// </para>
     /// </summary>
-    private void Fill(
+    private ObservableCollection<SubAgentTreeNodeViewModel> Fill(
         ObservableCollection<SubAgentTreeNodeViewModel> level,
         SubAgentScope scope,
         SubAgentTreeNodeViewModel? parent,
@@ -413,30 +431,15 @@ public sealed partial class SubAgentTreeViewModel : IDisposable
         var existing = new Dictionary<string, SubAgentTreeNodeViewModel>(StringComparer.Ordinal);
         foreach (var node in level) existing[node.Id] = node;
 
-        // Departures first, walking backwards so a removal cannot skip the node after it. Looked up by id
-        // rather than by reference, because a row that a spawn replaced keeps its id but not its instance.
-        var alive = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var row in rows) alive.Add(row.Id);
-        for (int i = level.Count - 1; i >= 0; i--)
-            if (!alive.Contains(level[i].Id)) level.RemoveAt(i);
+        var next = new ObservableCollection<SubAgentTreeNodeViewModel>();
 
-        // Then arrivals and reordering. IndexOf is linear and this is quadratic in the width of one level;
-        // that is the right trade at the widths a fan-out reaches, and the alternative — an index maintained
-        // across the mutations below — is the kind of bookkeeping that is wrong exactly when it matters.
-        for (int i = 0; i < rows.Count; i++)
+        // Rows are added in roster order, so a node that moved is placed where the roster now says rather
+        // than where the previous pass left it.
+        foreach (var row in rows)
         {
-            var row = rows[i];
-
-            if (!existing.TryGetValue(row.Id, out var node))
-            {
-                node = new SubAgentTreeNodeViewModel(row, parent);
-                level.Insert(i, node);
-            }
-            else
-            {
-                var at = IndexOf(level, row.Id);
-                if (at != i) level.Move(at, i);
-            }
+            var node = existing.TryGetValue(row.Id, out var kept)
+                ? kept
+                : new SubAgentTreeNodeViewModel(row, parent);
 
             node.Parent = parent;
             flat.Add(row);
@@ -444,28 +447,25 @@ public sealed partial class SubAgentTreeViewModel : IDisposable
             if (scope.SubAgentsOf(row.Id) is { } childScope)
             {
                 Watch(childScope);
-                Fill(node.Children, childScope, node, flat);
+                node.Children = Fill(node.Children, childScope, node, flat);
             }
             else if (node.Children.Count > 0)
             {
                 // A child that had grandchildren and no longer does — its scope is gone, so the nodes under
-                // it describe nothing. Cleared rather than left, or the subtree totals would keep counting
+                // it describe nothing. Emptied rather than left, or the subtree totals would keep counting
                 // agents that are no longer part of the tree.
-                node.Children.Clear();
+                node.Children = [];
             }
 
             // After the children, so the recursion is bottom-up.
             node.RecomputeAggregates();
             node.NotifyHasChildren();
             node.NotifyRow();
-        }
-    }
 
-    private static int IndexOf(ObservableCollection<SubAgentTreeNodeViewModel> level, string id)
-    {
-        for (int i = 0; i < level.Count; i++)
-            if (string.Equals(level[i].Id, id, StringComparison.Ordinal)) return i;
-        return -1;
+            next.Add(node);
+        }
+
+        return next;
     }
 
     /// <summary>Every node in the tree, the scope root first.</summary>
@@ -547,7 +547,9 @@ public sealed partial class SubAgentTreeViewModel : IDisposable
             //
             // The scope root stays in Tree: it is this panel's own node, not the roster's, and a second
             // Rebuild is impossible, so nothing can repopulate it with children the panel does not hold.
-            Roots.Clear();
+            // Replaced rather than cleared in place, for the same reason a rebuild replaces it.
+            ScopeRoot.Children = [];
+            OnPropertyChanged(nameof(Roots));
             _flat = [];
             ScopeRoot.RecomputeAggregates();
             NotifyCounts();

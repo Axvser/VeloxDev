@@ -163,11 +163,12 @@ public class SubAgentMetricsTests
     }
 
     [TestMethod]
-    public async Task ARebuild_ReconcilesTheLevelInPlace()
+    public async Task ARebuild_ReplacesTheLevel_ButKeepsItsNodes()
     {
         // The reason this is a test and not an implementation detail: the roster republishes on every
-        // property write of every row, so a rebuild that cleared its level would reset the panel's containers
-        // several times per child. A reset would also throw away expansion and selection along with them.
+        // property write of every row, so a rebuild must not mutate a collection a view is already walking.
+        // It publishes a new collection instead — the nodes inside are the ones that were already there, so
+        // expansion and selection survive.
         var gate = new GateChatClient();
         await using var fx = new SubAgentFixture(client: gate);
 
@@ -176,12 +177,13 @@ public class SubAgentMetricsTests
         gate.WaitForCalls(2);
 
         using var tree = new SubAgentTreeViewModel(fx.SubAgents);
-        var before = tree.Roots.ToArray();
+        var level = tree.Roots;
+        var before = level.ToArray();
         Assert.HasCount(2, before);
 
         var resets = 0;
         var added = 0;
-        tree.Roots.CollectionChanged += (_, e) =>
+        level.CollectionChanged += (_, e) =>
         {
             if (e.Action == NotifyCollectionChangedAction.Reset) resets++;
             if (e.Action == NotifyCollectionChangedAction.Add) added++;
@@ -193,8 +195,9 @@ public class SubAgentMetricsTests
         fx.Spawn("the third job", ("name", "gamma"));
         SubAgentFixture.WaitFor(() => tree.Roots.Count == 3);
 
-        Assert.AreEqual(0, resets, "a rebuild reconciles in place instead of clearing the level");
-        Assert.AreEqual(1, added, "only the arrival is an add");
+        Assert.AreNotSame(level, tree.Roots, "a rebuild publishes a new collection instead of mutating the old one");
+        Assert.AreEqual(0, resets, "the collection a consumer already holds is left untouched");
+        Assert.AreEqual(0, added, "and gains no items behind its back");
         Assert.AreSame(before[0], tree.Roots[0], "the nodes that were there are the nodes still there");
         Assert.AreSame(before[1], tree.Roots[1]);
     }

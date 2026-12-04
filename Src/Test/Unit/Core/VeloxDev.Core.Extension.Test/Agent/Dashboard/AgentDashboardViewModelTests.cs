@@ -521,6 +521,52 @@ public class AgentDashboardViewModelTests
         context.Post(_ => panel.Dispose(), null);
     }
 
+    // ── Rebuild snapshots ───────────────────────────────────────────────────
+
+    [TestMethod]
+    public void ARebuild_DoesNotBreakAnOpenSystemToolsEnumerator()
+    {
+        // A view can walk a bound collection across ticks. Clearing and refilling it in place invalidated
+        // any enumerator already holding it; a rebuild publishes a new collection instead.
+        using var panel = AgentDashboardViewModel.Create(new WorkflowAgentScope(new TreeDefaultViewModel()));
+        Assert.IsNotEmpty(panel.SystemTools);
+
+        using var enumerator = panel.SystemTools.GetEnumerator();
+        Assert.IsTrue(enumerator.MoveNext(), "the enumerator has a tool to read");
+
+        panel.Rebuild();
+
+        try
+        {
+            enumerator.MoveNext();
+        }
+        catch (InvalidOperationException ex)
+        {
+            Assert.Fail($"a rebuild mutated the live collection under an open enumerator: {ex.Message}");
+        }
+    }
+
+    [TestMethod]
+    public void ARebuild_DoesNotBreakAnOpenSkillsEnumerator()
+    {
+        using var panel = AgentDashboardViewModel.Create(ScopeWithSkills());
+        Assert.IsNotEmpty(panel.Skills);
+
+        using var enumerator = panel.Skills.GetEnumerator();
+        Assert.IsTrue(enumerator.MoveNext(), "the enumerator has a skill to read");
+
+        panel.Rebuild();
+
+        try
+        {
+            enumerator.MoveNext();
+        }
+        catch (InvalidOperationException ex)
+        {
+            Assert.Fail($"a rebuild mutated the live collection under an open enumerator: {ex.Message}");
+        }
+    }
+
     /// <summary>
     /// The sub-agent roster used to live only on its own tree panel. The dashboard mirrors the attached
     /// subsystem's rows — the same view-models, not a second projection — so one screen can answer "what can
