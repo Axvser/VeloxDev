@@ -63,6 +63,9 @@ public sealed class SoakTests
         var midCaptured = false;
         long midHeap = baselineHeap;
         var probes = new List<WeakReference>(64);
+        var sampler = SoakSampler.ForEnvironment();
+
+        sampler?.Write(clock.Elapsed, cycles, baselineHeap, ThreadCount(), probes);
 
         while (clock.Elapsed < TimeSpan.FromSeconds(seconds))
         {
@@ -76,10 +79,16 @@ public sealed class SoakTests
                 midHeap = ForceCollection();
                 midCaptured = true;
             }
+
+            if (sampler is not null && sampler.IsDue(clock.Elapsed))
+            {
+                sampler.Write(clock.Elapsed, cycles, ForceCollection(), ThreadCount(), probes);
+            }
         }
 
         clock.Stop();
         var endHeap = ForceCollection();
+        sampler?.Write(clock.Elapsed, cycles, endHeap, ThreadCount(), probes);
         var retained = endHeap - baselineHeap;
         var secondHalfGrowth = endHeap - midHeap;
         var threadDelta = ThreadCount() - baselineThreads;
@@ -215,6 +224,69 @@ public sealed class SoakTests
     }
 
     private static int ThreadCount() => Process.GetCurrentProcess().Threads.Count;
+
+    // 采样只在设置 VELOXDEV_SOAK_SAMPLES 时开启；默认路径完全不碰文件。
+    private sealed class SoakSampler
+    {
+        private readonly string _path;
+        private readonly TimeSpan _interval;
+        private TimeSpan _next;
+        private bool _headerWritten;
+
+        private SoakSampler(string path, TimeSpan interval)
+        {
+            _path = path;
+            _interval = interval;
+            _next = interval;
+        }
+
+        public static SoakSampler? ForEnvironment()
+        {
+            var path = Environment.GetEnvironmentVariable("VELOXDEV_SOAK_SAMPLES");
+            if (string.IsNullOrWhiteSpace(path)) return null;
+
+            var seconds = int.TryParse(
+                Environment.GetEnvironmentVariable("VELOXDEV_SOAK_SAMPLE_SECONDS"),
+                NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
+                ? parsed
+                : 5;
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            return new SoakSampler(path, TimeSpan.FromSeconds(seconds));
+        }
+
+        public bool IsDue(TimeSpan elapsed) => elapsed >= _next;
+
+        public void Write(TimeSpan elapsed, int cycles, long heap, int threads, List<WeakReference> probes)
+        {
+            while (_next <= elapsed) _next += _interval;
+
+            var alive = probes.Count(probe => probe.IsAlive);
+            var line = string.Join(',',
+                elapsed.TotalSeconds.ToString("F3", CultureInfo.InvariantCulture),
+                cycles.ToString(CultureInfo.InvariantCulture),
+                heap.ToString(CultureInfo.InvariantCulture),
+                GC.CollectionCount(0).ToString(CultureInfo.InvariantCulture),
+                GC.CollectionCount(1).ToString(CultureInfo.InvariantCulture),
+                GC.CollectionCount(2).ToString(CultureInfo.InvariantCulture),
+                threads.ToString(CultureInfo.InvariantCulture),
+                alive.ToString(CultureInfo.InvariantCulture));
+
+            if (!_headerWritten)
+            {
+                if (!File.Exists(_path) || new FileInfo(_path).Length == 0)
+                {
+                    File.AppendAllText(
+                        _path,
+                        "elapsed_seconds,cycles,heap_bytes,gen0,gen1,gen2,threads,live_probes" + Environment.NewLine);
+                }
+
+                _headerWritten = true;
+            }
+
+            File.AppendAllText(_path, line + Environment.NewLine);
+        }
+    }
 
     private string NewDirectory()
     {
