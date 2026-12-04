@@ -13,7 +13,8 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <see cref="INodeHelper.ReceiveAsync"/> and writes <see cref="Data"/> per node.
 /// <see cref="IRuntimeAware"/> is only an optional extra notification of that same object.
 /// </summary>
-public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskContext
+public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskContext, IIdempotencyKeySink,
+    IRuntimeCapabilities, IRuntimeExecutionState, INextSequence
 {
     /// <summary>Runtime execution session — always false (only the compile phase is true).</summary>
     public bool IsCompilePhase => false;
@@ -610,4 +611,60 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
         => entry.Attempt == Attempt
            || (ActiveRedirectTarget is int t
                && TryGetCompileInfo(source, out var info) && info!.Order < t);
+
+    // The engine resolves these through the optional interfaces; explicit implementations keep the concrete
+    // public surface unchanged.
+    bool IRuntimeCapabilities.LogsEnabled => LogsEnabled;
+
+    string? IIdempotencyKeySink.CurrentIdempotencyKey
+    {
+        set => CurrentIdempotencyKey = value;
+    }
+
+    IReadOnlyDictionary<INodeComponent, NodeCompileInfo>? IRuntimeExecutionState.CompileBindings
+    {
+        get => CompileBindings;
+        set => CompileBindings = value;
+    }
+
+    INodeComponent? IRuntimeExecutionState.CurrentNode
+    {
+        get => CurrentNode;
+        set => CurrentNode = value;
+    }
+
+    ExecutionReportLevel? IRuntimeExecutionState.ReportedLevel
+    {
+        get => ReportedLevel;
+        set => ReportedLevel = value;
+    }
+
+    IReadOnlyList<(INodeComponent Node, object? Output)> IRuntimeExecutionState.CompletedThisRun => CompletedThisRun;
+
+    int IRuntimeExecutionState.CompletedCount => CompletedCount;
+
+    int IRuntimeExecutionState.CompletedVersion => CompletedVersion;
+
+    int IRuntimeExecutionState.LastCheckpointVersion
+    {
+        get => LastCheckpointVersion;
+        set => LastCheckpointVersion = value;
+    }
+
+    IReadOnlyList<(INodeComponent Node, string Key)>? IRuntimeExecutionState.CheckpointNodes
+    {
+        get => CheckpointNodes;
+        set => CheckpointNodes = value;
+    }
+
+    void IRuntimeExecutionState.BuildCheckpointIndex(IReadOnlyList<(INodeComponent Node, string Key)> nodes)
+        => BuildCheckpointIndex(nodes);
+
+    ExecutionCheckpoint IRuntimeExecutionState.Snapshot() => Snapshot();
+
+    bool IRuntimeExecutionState.TryGetRegisteredOutput(INodeComponent node, out object? value)
+        => TryGetRegisteredOutput(node, out value);
+
+    Task IRuntimeExecutionState.ReportNodeAsync(INodeComponent? node, ExecutionReportLevel level, string message)
+        => ReportNodeAsync(node, level, message);
 }
