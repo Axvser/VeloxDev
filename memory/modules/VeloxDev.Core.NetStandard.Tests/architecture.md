@@ -1,22 +1,23 @@
 # VeloxDev.Core.NetStandard.Tests — 架构
 
 > 代码：`Src/Test/Compatibility/VeloxDev.Core.NetStandard.Tests/`。不放进 `VeloxDev.slnx`。
+> 同目录的兼容家族还有 `VeloxDev.Core.Net5.Tests`、`VeloxDev.Core.NetCoreApp30.Tests`、`VeloxDev.Core.Net461.Smoke`，共享 `Shared/CoreTfmSmokeTests.cs`。
 
 ---
 
 ## 一、是什么
 
-在 net10 测试宿主里**实际加载 netstandard2.0 的 `VeloxDev.Core` 资产**，让 `#if NETSTANDARD2_0` 分支进入执行，而不是只被编译。其余 Core 测试项目从 ProjectReference 选中的都是 net8.0 资产。
+在 net10 测试宿主里**实际加载指定 TFM 的 `VeloxDev.Core` 资产**，让对应 `#if` 分支进入执行，而不是只被编译。其余 Core 测试项目从 ProjectReference 选中的都是 net8.0 资产。
 
 ## 二、怎么绑定
 
-`VeloxDev.Core.NetStandard.Tests.csproj` 的 ProjectReference 带：
+MTP 项目（netstandard/net5/netcoreapp3.0）的 ProjectReference 带：
 
 ```xml
 SetTargetFramework="TargetFramework=netstandard2.0"
 ```
 
-项目启用 `EnableMSTestRunner` + `OutputType=Exe`，因此不在 `VeloxDev.slnx`：.NET 10 的根 `dotnet test` 会要求全仓 MTP opt-in。CI 在 `test.yml` 的 unit job 里按路径 `dotnet run`。
+net461 用独立控制台 runner（net461 资产不能加载进 net10 宿主）。项目启用 `EnableMSTestRunner` + `OutputType=Exe`，因此不在 `VeloxDev.slnx`：.NET 10 的根 `dotnet test` 会要求全仓 MTP opt-in。CI 在 `test.yml` 的 unit job 里按路径 `dotnet run`；net461 步骤只在 Windows 跑。
 
 ## 三、测试覆盖
 
