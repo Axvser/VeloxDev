@@ -60,6 +60,10 @@ jobs:
         run: dotnet test Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj -c Debug --nologo
 
       - name: Core.Extension tests
+        env:
+          # The demo's AgentHelper is async void and throws when the key is absent; the tests never call the
+          # model, but the construction path still runs. A placeholder keeps the test host alive.
+          API_KEY_DEEPSEEK: ci-placeholder
         run: dotnet test Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/VeloxDev.Core.Extension.Test.csproj -c Debug --nologo
 
       # The industrial project runs on Microsoft.Testing.Platform; on .NET 10 SDK `dotnet test` requires a
