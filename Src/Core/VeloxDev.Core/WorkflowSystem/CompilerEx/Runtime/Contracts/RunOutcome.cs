@@ -34,4 +34,7 @@ public enum RunOutcome
 
     /// <summary>A failure ended the flow early.</summary>
     Failed,
+
+    /// <summary>The run's own <see cref="IRuntimeTimeoutCapabilities.RunTimeout"/> ended it.</summary>
+    TimedOut,
 }

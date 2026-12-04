@@ -28,7 +28,8 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </para>
 /// </summary>
 internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeContext, IIdempotentTaskContext,
-    IIdempotencyKeySink, IRuntimeCapabilities, IRuntimeExecutionState, INextSequence, IBranchExecutionScope
+    IIdempotencyKeySink, IRuntimeCapabilities, IRuntimeExecutionState, INextSequence, IRuntimeTimeoutCapabilities,
+    IBranchExecutionScope
 {
     private readonly IRuntimeContext _session = session;
 
@@ -257,6 +258,15 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
     IExecutionCheckpointStore? IRuntimeCapabilities.CheckpointStore => Caps?.CheckpointStore;
     int? IRuntimeCapabilities.MaxParallelBranches => Caps?.MaxParallelBranches;
     Func<IRuntimeContext, INodeComponent, INodeComponent?>? IRuntimeCapabilities.HostRedirect => Caps?.HostRedirect;
+
+    TimeSpan? IRuntimeTimeoutCapabilities.RunTimeout
+        => (_session as IRuntimeTimeoutCapabilities)?.RunTimeout;
+
+    TimeSpan? IRuntimeTimeoutCapabilities.NodeTimeout
+        => (_session as IRuntimeTimeoutCapabilities)?.NodeTimeout;
+
+    INodeTimeoutPolicy? IRuntimeTimeoutCapabilities.NodeTimeoutPolicy
+        => (_session as IRuntimeTimeoutCapabilities)?.NodeTimeoutPolicy;
 
     string? IIdempotencyKeySink.CurrentIdempotencyKey
     {
