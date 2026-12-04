@@ -14,13 +14,14 @@ namespace VeloxDev.AI.Workflow;
 public sealed class WorkflowStateTracker(ITreeComponent tree)
 {
     private readonly ITreeComponent _tree = tree ?? throw new ArgumentNullException(nameof(tree));
+    private readonly object _sync = new();
     private VeloxJsonObject? _lastSnapshot;
     private long _version;
 
     /// <summary>
     /// Current snapshot version number (monotonically increasing).
     /// </summary>
-    public long Version => _version;
+    public long Version => Volatile.Read(ref _version);
 
     /// <summary>
     /// Takes a snapshot of the current tree state and stores it internally.
@@ -28,10 +29,15 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
     /// </summary>
     public string TakeSnapshot()
     {
-        var snapshot = BuildSnapshot();
-        _lastSnapshot = snapshot;
-        Interlocked.Increment(ref _version);
-        return snapshot.ToJson(VeloxJsonFormat.Indented);
+        // 基线的读-改-写与 GetChangesSinceLastSnapshot 共用一把锁：分开执行时两个调用都可能
+        // 读到空基线，各自提交一份「full」，把真正的增量吞掉。
+        lock (_sync)
+        {
+            var snapshot = BuildSnapshot();
+            _lastSnapshot = snapshot;
+            Interlocked.Increment(ref _version);
+            return snapshot.ToJson(VeloxJsonFormat.Indented);
+        }
     }
 
     /// <summary>
@@ -41,31 +47,34 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
     /// </summary>
     public string GetChangesSinceLastSnapshot()
     {
-        var current = BuildSnapshot();
-
-        if (_lastSnapshot == null)
+        lock (_sync)
         {
+            var current = BuildSnapshot();
+
+            if (_lastSnapshot == null)
+            {
+                _lastSnapshot = current;
+                Interlocked.Increment(ref _version);
+                return new VeloxJsonObject
+                {
+                    ["status"] = "full",
+                    ["message"] = "No previous snapshot; returning full state.",
+                    ["version"] = _version,
+                    ["state"] = current,
+                }.ToJson(VeloxJsonFormat.Indented);
+            }
+
+            var diff = ComputeDiff(_lastSnapshot, current);
             _lastSnapshot = current;
             Interlocked.Increment(ref _version);
+
             return new VeloxJsonObject
             {
-                ["status"] = "full",
-                ["message"] = "No previous snapshot; returning full state.",
+                ["status"] = "diff",
                 ["version"] = _version,
-                ["state"] = current,
+                ["changes"] = diff,
             }.ToJson(VeloxJsonFormat.Indented);
         }
-
-        var diff = ComputeDiff(_lastSnapshot, current);
-        _lastSnapshot = current;
-        Interlocked.Increment(ref _version);
-
-        return new VeloxJsonObject
-        {
-            ["status"] = "diff",
-            ["version"] = _version,
-            ["changes"] = diff,
-        }.ToJson(VeloxJsonFormat.Indented);
     }
 
     private VeloxJsonObject BuildSnapshot()

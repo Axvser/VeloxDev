@@ -3,6 +3,7 @@ using VeloxDev.AI.Pipelines;
 using Microsoft.Extensions.AI;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -420,7 +421,7 @@ public class SkillScope
             group.Add(descriptor);
         }
 
-        RunOnUI(() =>
+        if (!RunOnUI(() =>
         {
             // Enabled flags survive a refresh; new skills start enabled so that adding a root does not
             // silently produce an empty prompt. Read inside the marshalled block — Skills is an
@@ -453,7 +454,8 @@ public class SkillScope
                     IsEnabled = !previous.TryGetValue(name, out var wasEnabled) || wasEnabled,
                 });
             }
-        });
+        }))
+            return;
 
         lock (_gate)
         {
@@ -467,14 +469,26 @@ public class SkillScope
         Interlocked.Increment(ref _version);
     }
 
-    private void RunOnUI(Action action)
+    // 返回是否真的执行了。阻塞的 Send 在调度器已关闭时会抛，抛出去就等于刷新半途而废：
+    // 调用方据此不提交发现结果，版本号也就不动，缓存看到的状态与界面保持一致。
+    private bool RunOnUI(Action action)
     {
         var ui = UIContext;
         if (ui is null || ReferenceEquals(ui, SynchronizationContext.Current))
         {
             action();
-            return;
+            return true;
         }
-        ui.Send(_ => action(), null);
+
+        try
+        {
+            ui.Send(_ => action(), null);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[SkillScope] UI dispatch failed: {ex.Message}");
+            return false;
+        }
     }
 }

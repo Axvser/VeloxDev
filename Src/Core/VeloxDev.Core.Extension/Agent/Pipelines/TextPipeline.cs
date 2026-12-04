@@ -159,15 +159,18 @@ public sealed class TextPipeline(Func<AgentTranscript?> transcript, Func<Synchro
 
         var text = _pending.ToString();
         var reasoning = _pendingIsReasoning;
-        _pending.Clear();
-        _hasPending = false;
-        _deliveredSinceBoundary = true;
 
+        // 只有落地成功才清空：投递失败（调度器已关闭）时文本必须留在缓冲里，
+        // 否则这一段回答既没进转录，也没有下一个边界能再把它交出去。
         await PipelineDispatch.RunAsync(context, () =>
         {
             if (reasoning) transcript.AppendReasoning(text);
             else transcript.AppendAnswer(text);
         }).ConfigureAwait(false);
+
+        _pending.Clear();
+        _hasPending = false;
+        _deliveredSinceBoundary = true;
     }
 
     private void DiscardPending()
