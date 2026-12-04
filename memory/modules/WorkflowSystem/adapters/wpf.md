@@ -249,3 +249,7 @@ notch6 同上
 - 怎么在 WPF 上从零搭一个工作流视图（XAML 片段、绑定写法、demo 位置）—— 在 `skills/veloxdev-create-workflow/references/gui/wpf.md`（其中「本适配器**没有**连线交互 helper」那条也以那份为准）。
 - 坐标换算与缩放的数学 —— 在 `WorkflowSurfaceMath`（`Src/Core/VeloxDev.Core/WorkflowSystem/GUI/Math/WorkflowSurfaceMath.cs`），七家共用，不在本文。
 - 节点拖拽需要真 `Background` 这类 WPF 命中测试通则 —— 见模板给拖拽头铺的 `Background="Transparent"`（`Src/Templates/VeloxDev.WPF.Templates/working/content/workflow-node-view/TemplateClass.xaml` 里拖拽头 `Grid` 的 `Background="Transparent"`）。
+
+## 七、slot 测量的投递结果
+
+`WorkflowSlotLayoutBehavior` 的 `WpfSlotMeasurementHost.Post` 先看 `Dispatcher.HasShutdownStarted`，再捕 `BeginInvoke` 的 `InvalidOperationException`，失败返回 false；Core 的 `WorkflowLayoutBatch.scheduled` 据此复位，不会永久闩住（`SlotMeasurementHostConcurrencyHeadlessTests.MeasurementHost_PostReturnsFalseWhenTheDispatcherIsShutDown`）。

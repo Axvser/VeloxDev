@@ -125,3 +125,7 @@
 - 坐标与缩放数学：`Src/Core/VeloxDev.Core/WorkflowSystem/GUI/Math/WorkflowSurfaceMath.cs`（七家共用）。
 - 视觉运行时：Easel 子模块的 `SubRepos/Easel/Src/Easel`；记忆见 `SubRepos/Easel/memory/modules/Easel/`。
 - WPF 对照：`memory/modules/WorkflowSystem/adapters/wpf.md`。
+
+## 六、InfoOverlay 的线程边界
+
+`WorkflowInfoOverlay.CountVisible` 先对 `VisibleItems` 取 `ToArray`，Nodes/Links 计数同刻读入 `_nodeCount`/`_linkCount`，快照失败就保留旧值并在下一帧重试；模型/集合通知经 `RequestInvalidate` 回到 UI 线程（`InvokeRequired` 时 `BeginInvoke`）。判别测试 `InfoOverlayConcurrencyHeadlessTests.InfoOverlay_SurvivesVisibleItemsChangingDuringTheCountScan`。

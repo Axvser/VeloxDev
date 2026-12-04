@@ -443,7 +443,8 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
 
     private void SubscribeNodeChanges(ITreeComponent tree)
     {
-        foreach (var node in tree.Nodes)
+        // 集合可能被虚拟化/输入在枚举途中改动：先快照再逐项订阅。
+        foreach (var node in tree.Nodes.ToArray())
         {
             SubscribeNode(node);
         }
@@ -1267,7 +1268,8 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
             if (_canvasSizeDirty || Tree.Nodes.Count != _canvasSizeCount)
             {
                 double maxX = 0, maxY = 0;
-                foreach (var node in Tree.Nodes)
+                // 节点的几何 getter 可能改动集合：先快照，扫描只读自己的副本。
+                foreach (var node in Tree.Nodes.ToArray())
                 {
                     maxX = Math.Max(maxX, node.Anchor.Horizontal + node.Size.Width);
                     maxY = Math.Max(maxY, node.Anchor.Vertical + node.Size.Height);

@@ -81,6 +81,8 @@ public sealed class WorkflowInfoOverlay : VisualElement
     private bool _countsDirty = true;
     private int _visibleNodes;
     private int _visibleLinks;
+    private int _nodeCount;
+    private int _linkCount;
 
     // 各行自己那份输入快照；行与行之间不共享，避免“某行先更新快照影响另一行判断”。
     private double _line0Width, _line0Height;
@@ -237,12 +239,31 @@ public sealed class WorkflowInfoOverlay : VisualElement
         _countsDirty = true;
     }
 
-    private void OnModelChanged(object? sender, PropertyChangedEventArgs e) => InvalidateVisual();
+    private void OnModelChanged(object? sender, PropertyChangedEventArgs e) => RequestInvalidate();
 
     private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         // 只让元素计数那一行作废并重扫一次 VisibleItems。
         _countsDirty = true;
+        RequestInvalidate();
+    }
+
+    private void RequestInvalidate()
+    {
+        // 模型的属性/集合通知可能来自后台线程；InvalidateVisual 必须回到 UI 线程。
+        var surface = Surface;
+        if (surface is { IsHandleCreated: true, IsDisposed: false } && surface.InvokeRequired)
+        {
+            try
+            {
+                surface.BeginInvoke(new Action(InvalidateVisual));
+                return;
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+
         InvalidateVisual();
     }
 
@@ -351,8 +372,7 @@ public sealed class WorkflowInfoOverlay : VisualElement
 
         if (!_linesValid)
         {
-            CountVisible();
-            _countsDirty = false;
+            _countsDirty = !CountVisible();
             _linesValid = true;
 
             RebuildLine0(actual.Width, actual.Height);
@@ -431,17 +451,30 @@ public sealed class WorkflowInfoOverlay : VisualElement
 
         if (_countsDirty)
         {
-            CountVisible();
-            _countsDirty = false;
+            _countsDirty = !CountVisible();
             RebuildLine5();
         }
     }
 
-    private void CountVisible()
+    private bool CountVisible()
     {
+        // 虚拟化在别的线程增删 VisibleItems：先快照再枚举，节点/连线总数与可见集取自同一时刻。
+        IWorkflowComponent[] items;
+        try
+        {
+            items = _tree!.GetHelper().VisibleItems.ToArray();
+        }
+        catch (InvalidOperationException)
+        {
+            // 快照途中集合又变了：保留上一次的计数，下一帧再扫。
+            return false;
+        }
+
+        var nodeCount = _tree!.Nodes.Count;
+        var linkCount = _tree.Links.Count;
         var visibleNodes = 0;
         var visibleLinks = 0;
-        foreach (var item in _tree!.GetHelper().VisibleItems)
+        foreach (var item in items)
         {
             if (item is INodeComponent)
             {
@@ -455,6 +488,9 @@ public sealed class WorkflowInfoOverlay : VisualElement
 
         _visibleNodes = visibleNodes;
         _visibleLinks = visibleLinks;
+        _nodeCount = nodeCount;
+        _linkCount = linkCount;
+        return true;
     }
 
     private static char[][] CreateLineBuffers()
@@ -538,11 +574,11 @@ public sealed class WorkflowInfoOverlay : VisualElement
         AppendLiteral(buffer, ref position, "元素 节点 ");
         AppendInteger(buffer, ref position, _visibleNodes);
         AppendLiteral(buffer, ref position, "/");
-        AppendInteger(buffer, ref position, _tree!.Nodes.Count);
+        AppendInteger(buffer, ref position, _nodeCount);
         AppendLiteral(buffer, ref position, " · 连线 ");
         AppendInteger(buffer, ref position, _visibleLinks);
         AppendLiteral(buffer, ref position, "/");
-        AppendInteger(buffer, ref position, _tree.Links.Count);
+        AppendInteger(buffer, ref position, _linkCount);
         FinishLine(5, position);
     }
 

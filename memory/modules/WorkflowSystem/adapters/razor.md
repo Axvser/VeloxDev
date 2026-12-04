@@ -416,3 +416,8 @@ z 序、连线、测量分别由 CSS / 各自的 `.razor` 组件 / 浏览器负�
 
 - **多 circuit（Blazor Server）下的选中/菜单状态**：`MenuLink` 是**组件实例字段**（`WorkflowSurfaceBehavior.razor.cs`，一个表面一份；demo 的选中态读的就是它，`IsSelected="@(_surface?.MenuLink == link)"`）。刻意不是 static，避开 Avalonia 那种进程级 static 在 Server 上串户，但只跑了单标签页。
 - **触摸/笔**：CDP 只打了鼠标；`pointer-events: stroke` 本身与指针类型无关，未实测。
+
+## 八、并发边界
+
+- `ComputeCanvasSize` 与 `SubscribeNodeChanges` 先对 `Tree.Nodes` 取 `ToArray`：节点几何 getter 可能改动集合（`WorkflowSurfaceConcurrencyHeadlessTests.Surface_SurvivesNodesChangingDuringTheCanvasSizeScan`）。
+- `TransitionSystem/UIThreadInspector.PostCore` 把 `context.Post` 的异常转成 false；`PostAsync` 不会拿着永不完成的 TCS 等下去（`UIThreadInspectorHeadlessTests.PostAsync_ReturnsFalseWhenTheContextThrows`）。静默丢弃仍只能由帧侧取消标记兜住。
