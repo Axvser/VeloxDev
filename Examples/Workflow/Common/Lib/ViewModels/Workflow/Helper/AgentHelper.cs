@@ -159,7 +159,11 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
     {
         base.Install(tree);
 
-        // Initialize the agent
+        // The agent is optional: a demo must still load without a model key. Leaving Agent/Session null lets
+        // every non-model surface run; the live-model tests set the key and VELOXDEV_LIVE explicitly.
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(EnvironmentVariableName)))
+            return;
+
         Agent = await ProvideAgent(tree, this);
         Session = await Agent.CreateSessionAsync();
     }
