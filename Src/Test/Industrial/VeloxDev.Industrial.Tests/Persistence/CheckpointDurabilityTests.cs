@@ -259,9 +259,12 @@ public sealed class CheckpointDurabilityTests
             await store.SaveAsync(Checkpoint(attempt, entries: 50), CancellationToken.None);
         }
 
-        var files = Directory.GetFiles(directory);
-        Assert.HasCount(1, files);
-        Assert.AreEqual(Path.GetFullPath(path), Path.GetFullPath(files[0]));
+        var files = Directory.GetFiles(directory).Select(Path.GetFullPath).ToArray();
+        CollectionAssert.AreEquivalent(
+            new[] { Path.GetFullPath(path), Path.GetFullPath(path + ".lock") },
+            files,
+            "only the checkpoint and its lock file may remain");
+        Assert.IsFalse(files.Any(file => file.EndsWith(".tmp", StringComparison.Ordinal)));
     }
 
     /// <summary>A 10,000-entry checkpoint round-trips as one document inside the calibrated budget.</summary>

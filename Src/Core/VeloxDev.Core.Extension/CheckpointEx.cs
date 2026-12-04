@@ -108,14 +108,18 @@ public static class CheckpointEx
 /// therefore observes the previous complete document or the new one, never a half-written file. By default the
 /// document is streamed in both directions, so no whole-document string or byte array is allocated; the caller's
 /// thread performs the write. Pass <c>offloadWrites: true</c> to serialize synchronously into a pooled buffer (a
-/// snapshot) and move the blocking file I/O to the thread pool. Two store instances over the same path (the shape
-/// of two processes) are not gated against each other; the last complete save wins whole.
+/// snapshot) and move the blocking file I/O to the thread pool. A lock file serialises store instances across
+/// processes, and an expected <see cref="RunId"/> refuses a checkpoint written by another run.
 /// </para>
 /// </remarks>
 public sealed class FileCheckpointStore : IExecutionCheckpointStore
 {
+    private const int LockAttempts = 100;
+    private const int LockRetryMilliseconds = 10;
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private PooledBufferStream? _offloadBuffer;
+    private bool _runSidecarVerified;
 
     /// <summary>Creates the store.</summary>
     /// <param name="path">The file to keep the checkpoint in. Created, with its directory, on the first save.</param>
@@ -124,12 +128,17 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
     /// copy. <see langword="true"/> serializes it synchronously into a pooled buffer, then performs the blocking
     /// write and fsync on the thread pool — use it when saves are issued from a UI thread.
     /// </param>
+    /// <param name="runId">
+    /// The run this store serves; <see langword="null"/> (the default) accepts any checkpoint. When set, saving or
+    /// loading a checkpoint whose <see cref="ExecutionCheckpoint.RunId"/> differs is refused.
+    /// </param>
     /// <exception cref="ArgumentNullException"><paramref name="path"/> is <c>null</c> or empty.</exception>
-    public FileCheckpointStore(string path, bool offloadWrites = false)
+    public FileCheckpointStore(string path, bool offloadWrites = false, string? runId = null)
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentNullException(nameof(path));
         Path = path;
         OffloadWrites = offloadWrites;
+        RunId = string.IsNullOrWhiteSpace(runId) ? null : runId;
     }
 
     /// <summary>The file this store reads and writes.</summary>
@@ -138,13 +147,20 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
     /// <summary>Whether the blocking write runs on the thread pool.</summary>
     public bool OffloadWrites { get; }
 
+    /// <summary>The run this store serves, or <see langword="null"/> when it accepts any run.</summary>
+    public string? RunId { get; }
+
     /// <inheritdoc />
     public async Task SaveAsync(ExecutionCheckpoint checkpoint, CancellationToken cancellationToken)
     {
-        if (OffloadWrites)
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
+            EnsureSaveBelongsToThisRun(checkpoint);
+            using var fileLock = await AcquireFileLockAsync(cancellationToken).ConfigureAwait(false);
+            EnsureRunSidecar();
+
+            if (OffloadWrites)
             {
                 // 缓冲归 store 所有，跨保存复用；只有在门下才碰它，因此不需要再分配一份文档。
                 var buffer = _offloadBuffer ??= new PooledBufferStream();
@@ -157,18 +173,10 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
                     () => WriteBufferAtomically(buffer.Buffer, length), CancellationToken.None)
                     .ConfigureAwait(false);
             }
-            finally
+            else
             {
-                _gate.Release();
+                WriteAtomically(checkpoint);
             }
-
-            return;
-        }
-
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            WriteAtomically(checkpoint);
         }
         finally
         {
@@ -186,6 +194,9 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // 没有文件就不创建目录或锁文件：加载一个从未保存过的位置仍然是「无事发生」。
+            if (!File.Exists(Path)) return null;
+            using var fileLock = await AcquireFileLockAsync(cancellationToken).ConfigureAwait(false);
             using var stream = await OpenWhenPresentAsync(cancellationToken).ConfigureAwait(false);
             if (stream is null || stream.Length == 0) return null;
             if (IsWhitespaceOnly(stream)) return null;
@@ -197,6 +208,7 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
                     ?? throw new InvalidDataException($"The checkpoint file '{Path}' contains JSON null.");
 
                 CheckpointEx.EnsureSupported(checkpoint, $"The checkpoint file '{Path}'");
+                EnsureLoadBelongsToThisRun(checkpoint);
                 checkpoint.FormatVersion = ExecutionCheckpoint.CurrentFormatVersion;
                 return checkpoint;
             }
@@ -225,6 +237,81 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
         finally
         {
             _gate.Release();
+        }
+    }
+
+    private void EnsureSaveBelongsToThisRun(ExecutionCheckpoint checkpoint)
+    {
+        if (RunId is not { Length: > 0 } expected) return;
+        if (string.Equals(checkpoint.RunId, expected, StringComparison.Ordinal)) return;
+        throw new InvalidOperationException(
+            $"The checkpoint store '{Path}' belongs to run '{expected}', " +
+            $"but this checkpoint is for run '{checkpoint.RunId ?? "<none>"}'.");
+    }
+
+    private void EnsureLoadBelongsToThisRun(ExecutionCheckpoint checkpoint)
+    {
+        if (RunId is not { Length: > 0 } expected) return;
+        if (string.Equals(checkpoint.RunId, expected, StringComparison.Ordinal)) return;
+        throw new InvalidDataException(
+            $"The checkpoint file '{Path}' belongs to run '{checkpoint.RunId ?? "<none>"}', " +
+            $"not run '{expected}'.");
+    }
+
+    // 同一路径只服务一个 run：第一次保存时把 run id 写进 sidecar，之后别的 run 的 store 一眼就能拒绝，
+    // 不需要为了判断归属去反序列化整份 checkpoint。
+    private void EnsureRunSidecar()
+    {
+        if (RunId is not { Length: > 0 } expected || _runSidecarVerified) return;
+
+        var sidecar = Path + ".run";
+        if (File.Exists(sidecar))
+        {
+            var existing = File.ReadAllText(sidecar).Trim();
+            if (existing.Length > 0 && !string.Equals(existing, expected, StringComparison.Ordinal))
+                throw new InvalidOperationException(
+                    $"The checkpoint file '{Path}' belongs to run '{existing}', not run '{expected}'.");
+        }
+        else if (File.Exists(Path))
+        {
+            // 旧文件没有 sidecar：只读一次它的 RunId，然后由 sidecar 接管后续判断。
+            using var stream = new FileStream(
+                Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 8192, useAsync: false);
+            var checkpoint = VeloxJsonSerializer.Deserialize<ExecutionCheckpoint>(stream);
+            if (checkpoint?.RunId is { Length: > 0 } existing &&
+                !string.Equals(existing, expected, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"The checkpoint file '{Path}' belongs to run '{existing}', not run '{expected}'.");
+            }
+        }
+
+        var directory = System.IO.Path.GetDirectoryName(sidecar);
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        File.WriteAllText(sidecar, expected);
+        _runSidecarVerified = true;
+    }
+
+    // 跨进程锁：同一路径的 store 在写/读期间独占一个 .lock 文件；同进程的并发先由 _gate 串行化。
+    private async Task<FileStream> AcquireFileLockAsync(CancellationToken cancellationToken)
+    {
+        var directory = System.IO.Path.GetDirectoryName(Path);
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+        var lockPath = Path + ".lock";
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return new FileStream(
+                    lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.None);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= LockAttempts)
+                    throw new IOException($"The checkpoint lock '{lockPath}' is held by another process.", exception);
+                await Task.Delay(LockRetryMilliseconds, cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 
