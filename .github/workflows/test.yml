@@ -63,7 +63,15 @@ jobs:
           dotnet build Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj -c Debug -f net8.0 --nologo
 
       - name: Core tests
-        run: dotnet test Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj -c Debug --nologo
+        timeout-minutes: 20
+        run: dotnet test Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj -c Debug --nologo --logger "trx;LogFileName=core-test.trx" --results-directory "${{ runner.temp }}/test-results"
+
+      - name: Upload core test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-test-results-${{ matrix.os }}
+          path: ${{ runner.temp }}/test-results
 
       - name: Core.Extension tests
         run: dotnet test Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/VeloxDev.Core.Extension.Test.csproj -c Debug --nologo
