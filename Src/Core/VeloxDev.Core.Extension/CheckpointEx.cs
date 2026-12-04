@@ -1,6 +1,6 @@
 ﻿using System;
+using System.Buffers;
 using System.IO;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.Serialization;
@@ -107,21 +107,22 @@ public static class CheckpointEx
 /// A save writes a temporary file, flushes it to disk and replaces the target. A crash or a concurrent reader
 /// therefore observes the previous complete document or the new one, never a half-written file. By default the
 /// document is streamed in both directions, so no whole-document string or byte array is allocated; the caller's
-/// thread performs the write. Pass <c>offloadWrites: true</c> to serialize synchronously (a snapshot) and move the
-/// blocking file I/O to the thread pool, at the cost of one full document string. Two store instances over the
-/// same path (the shape of two processes) are not gated against each other; the last complete save wins whole.
+/// thread performs the write. Pass <c>offloadWrites: true</c> to serialize synchronously into a pooled buffer (a
+/// snapshot) and move the blocking file I/O to the thread pool. Two store instances over the same path (the shape
+/// of two processes) are not gated against each other; the last complete save wins whole.
 /// </para>
 /// </remarks>
 public sealed class FileCheckpointStore : IExecutionCheckpointStore
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private PooledBufferStream? _offloadBuffer;
 
     /// <summary>Creates the store.</summary>
     /// <param name="path">The file to keep the checkpoint in. Created, with its directory, on the first save.</param>
     /// <param name="offloadWrites">
     /// <see langword="false"/> (the default) streams the document on the caller's thread with no whole-document
-    /// copy. <see langword="true"/> snapshots it to a string synchronously, then performs the blocking write and
-    /// fsync on the thread pool — use it when saves are issued from a UI thread.
+    /// copy. <see langword="true"/> serializes it synchronously into a pooled buffer, then performs the blocking
+    /// write and fsync on the thread pool — use it when saves are issued from a UI thread.
     /// </param>
     /// <exception cref="ArgumentNullException"><paramref name="path"/> is <c>null</c> or empty.</exception>
     public FileCheckpointStore(string path, bool offloadWrites = false)
@@ -142,12 +143,19 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
     {
         if (OffloadWrites)
         {
-            // 先同步序列化，拿到一份不受后续运行影响的快照；随后只把阻塞 I/O 交给线程池。
-            var json = checkpoint.SerializeCheckpoint();
             await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await Task.Run(() => WriteStringAtomically(json), CancellationToken.None).ConfigureAwait(false);
+                // 缓冲归 store 所有，跨保存复用；只有在门下才碰它，因此不需要再分配一份文档。
+                var buffer = _offloadBuffer ??= new PooledBufferStream();
+                buffer.Reset();
+                VeloxJsonSerializer.WriteTo(buffer, checkpoint, indented: true);
+                var length = (int)buffer.Length;
+
+                // 序列化已拍下快照；阻塞的写盘与 fsync 交给线程池，调用线程只 await。
+                await Task.Run(
+                    () => WriteBufferAtomically(buffer.Buffer, length), CancellationToken.None)
+                    .ConfigureAwait(false);
             }
             finally
             {
@@ -222,8 +230,8 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
 
     // 先写同目录临时文件并刷盘，再替换目标：崩溃或并发读只会看到旧版或新版，不会看到半份 JSON。
     // 直接写流，不先拼整份 string 与 byte[]：检查点越大，这两份临时副本越接近文档本身。
-    // 已序列化字符串的落盘路径：用于把阻塞 I/O 从调用线程移走。字符串本身是调用时拍下的快照。
-    private void WriteStringAtomically(string json)
+    // 已序列化字节的落盘路径：用于把阻塞 I/O 从调用线程移走。字节是调用时拍下的快照。
+    private void WriteBufferAtomically(byte[] buffer, int length)
     {
         var directory = System.IO.Path.GetDirectoryName(Path);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
@@ -233,11 +241,8 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
         {
             using (var stream = new FileStream(
                        temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 8192, useAsync: false))
-            using (var writer = new StreamWriter(
-                       stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), 8192, leaveOpen: true))
             {
-                writer.Write(json);
-                writer.Flush();
+                stream.Write(buffer, 0, length);
                 stream.Flush(flushToDisk: true);
             }
 
@@ -372,6 +377,81 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
         }
         catch (UnauthorizedAccessException)
         {
+        }
+    }
+
+    // 一次保存独占的池化 UTF-8 缓冲；写满时租更大的数组、归还旧的，Dispose 归还最后的。
+    private sealed class PooledBufferStream : Stream
+    {
+        private byte[] _buffer;
+        private int _length;
+
+        public PooledBufferStream() => _buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+
+        public byte[] Buffer => _buffer;
+
+        public void Reset() => _length = 0;
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => _length;
+
+        public override long Position
+        {
+            get => _length;
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            Ensure(count);
+            System.Buffer.BlockCopy(buffer, offset, _buffer, _length, count);
+            _length += count;
+        }
+
+#if NET8_0_OR_GREATER
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            Ensure(buffer.Length);
+            buffer.CopyTo(_buffer.AsSpan(_length));
+            _length += buffer.Length;
+        }
+#endif
+
+        private void Ensure(int extra)
+        {
+            if (extra <= _buffer.Length - _length) return;
+
+            var required = _length + extra;
+            var size = _buffer.Length > int.MaxValue / 2
+                ? required
+                : Math.Max(_buffer.Length * 2, required);
+            var next = ArrayPool<byte>.Shared.Rent(size);
+            System.Buffer.BlockCopy(_buffer, 0, next, 0, _length);
+            ArrayPool<byte>.Shared.Return(_buffer);
+            _buffer = next;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _buffer.Length > 0)
+            {
+                ArrayPool<byte>.Shared.Return(_buffer);
+                _buffer = Array.Empty<byte>();
+            }
+
+            base.Dispose(disposing);
         }
     }
 }

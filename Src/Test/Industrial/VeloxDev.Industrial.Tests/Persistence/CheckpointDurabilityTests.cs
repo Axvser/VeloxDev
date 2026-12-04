@@ -35,10 +35,12 @@ public sealed class CheckpointDurabilityTests
     /// document: every successful read is a complete, parseable checkpoint.
     /// </summary>
     [TestMethod]
-    public async Task ConcurrentSavesAndLoads_NeverExposeATornCheckpoint()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ConcurrentSavesAndLoads_NeverExposeATornCheckpoint(bool offloadWrites)
     {
         var path = Path.Combine(NewDirectory(), "run.json");
-        var writerStore = new FileCheckpointStore(path);
+        var writerStore = new FileCheckpointStore(path, offloadWrites);
         var readerStore = new FileCheckpointStore(path);
 
         await writerStore.SaveAsync(Checkpoint(0, TornReadEntries), CancellationToken.None);
@@ -99,7 +101,8 @@ public sealed class CheckpointDurabilityTests
         Assert.IsEmpty(errors.ToArray(), string.Join(Environment.NewLine, errors.Take(5)));
         Assert.IsTrue(reads > 0, "the reader never observed a saved checkpoint");
 
-        TestContext.WriteLine($"parallel reads={reads}, saves={TornReadSaves}, entries={TornReadEntries}");
+        TestContext.WriteLine(
+            $"parallel reads={reads}, saves={TornReadSaves}, entries={TornReadEntries}, offload={offloadWrites}");
     }
 
     /// <summary>
@@ -147,11 +150,13 @@ public sealed class CheckpointDurabilityTests
     /// the last complete save wins whole.
     /// </summary>
     [TestMethod]
-    public async Task TwoStoresOnOnePath_LeaveAWholeCheckpoint()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task TwoStoresOnOnePath_LeaveAWholeCheckpoint(bool offloadWrites)
     {
         var path = Path.Combine(NewDirectory(), "run.json");
-        var first = new FileCheckpointStore(path);
-        var second = new FileCheckpointStore(path);
+        var first = new FileCheckpointStore(path, offloadWrites);
+        var second = new FileCheckpointStore(path, offloadWrites);
 
         for (var attempt = 0; attempt < 50; attempt++)
         {
@@ -185,13 +190,69 @@ public sealed class CheckpointDurabilityTests
         Assert.AreEqual(checkpoint.Attempt, loaded.Attempt);
     }
 
+    /// <summary>
+    /// The offloaded path serializes before it yields, so mutating the checkpoint after the call must not change
+    /// what reaches the file.
+    /// </summary>
+    [TestMethod]
+    public async Task OffloadedWrite_CapturesTheSnapshotAtCallTime()
+    {
+        var path = Path.Combine(NewDirectory(), "run.json");
+        var checkpoint = Checkpoint(1, entries: 100);
+        var store = new FileCheckpointStore(path, offloadWrites: true);
+
+        var save = store.SaveAsync(checkpoint, CancellationToken.None);
+        checkpoint.Outputs["late"] = "late";
+        await save;
+
+        var loaded = await new FileCheckpointStore(path).LoadAsync(CancellationToken.None);
+        Assert.IsNotNull(loaded);
+        Assert.IsFalse(loaded.Outputs.ContainsKey("late"), "a later mutation must not reach the saved document");
+    }
+
+    /// <summary>The two write modes must produce byte-identical documents.</summary>
+    [TestMethod]
+    public async Task BothWriteModes_ProduceTheSameBytes()
+    {
+        var directory = NewDirectory();
+        var streaming = Path.Combine(directory, "streaming.json");
+        var offloaded = Path.Combine(directory, "offloaded.json");
+        var checkpoint = Checkpoint(3, entries: 200);
+
+        await new FileCheckpointStore(streaming).SaveAsync(checkpoint, CancellationToken.None);
+        await new FileCheckpointStore(offloaded, offloadWrites: true).SaveAsync(checkpoint, CancellationToken.None);
+
+        CollectionAssert.AreEqual(File.ReadAllBytes(streaming), File.ReadAllBytes(offloaded));
+    }
+
+    /// <summary>The pooled offload path must not fall back to a whole-document per-save allocation.</summary>
+    [TestMethod]
+    public async Task OffloadedLargeCheckpoint_StaysWithinAllocationBudget()
+    {
+        const int entries = 10_000;
+        var path = Path.Combine(NewDirectory(), "run.json");
+        var store = new FileCheckpointStore(path, offloadWrites: true);
+        var checkpoint = Checkpoint(1, entries, characters: 64);
+
+        // 第一次把池撑到文档大小；测量的是复用后的稳态分配。
+        await store.SaveAsync(checkpoint, CancellationToken.None);
+        var measurement = await Measure.RunAsync(() => store.SaveAsync(checkpoint, CancellationToken.None));
+
+        Assert.IsTrue(
+            measurement.BytesPer(entries) < 256,
+            $"offloaded write allocated {measurement.BytesPer(entries):F0} B/entry (budget 256); {measurement.Describe(entries)}");
+        TestContext.WriteLine($"offloaded: {measurement.Describe(entries)}");
+    }
+
     /// <summary>A successful save leaves only the checkpoint file, never its temporary sibling.</summary>
     [TestMethod]
-    public async Task Saves_LeaveNoTemporaryFilesBehind()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Saves_LeaveNoTemporaryFilesBehind(bool offloadWrites)
     {
         var directory = NewDirectory();
         var path = Path.Combine(directory, "run.json");
-        var store = new FileCheckpointStore(path);
+        var store = new FileCheckpointStore(path, offloadWrites);
 
         for (var attempt = 0; attempt < 20; attempt++)
         {
