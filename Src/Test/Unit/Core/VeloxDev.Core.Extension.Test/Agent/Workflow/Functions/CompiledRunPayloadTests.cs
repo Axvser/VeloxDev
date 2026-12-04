@@ -69,7 +69,7 @@ public class CompiledRunPayloadTests
     [TestMethod]
     public void Status_ReportsAPayloadTheArchiveCannotCarry_InsteadOfFailing()
     {
-        var session = WorkflowDemoSession.Create(Scratch());
+        var session = HeadlessDemo.Create(Scratch());
         _sessions.Add(session);
 
         // The payload the archive has no writer for — neither a scalar, a container, a component nor annotated,

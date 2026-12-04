@@ -55,7 +55,7 @@ public class DemoGraphTests
 
     private WorkflowDemoSession Stubbed()
     {
-        var session = WorkflowDemoSession.Create(Scratch());
+        var session = HeadlessDemo.Create(Scratch());
         _sessions.Add(session);
         foreach (var node in session.Tree.Nodes.OfType<PythonScriptNodeViewModel>())
             node.SetHelper(new StubPythonHelper());
@@ -124,7 +124,7 @@ public class DemoGraphTests
     [TestMethod]
     public async Task TheCompiledGraph_CarriesEveryShapeTheEngineDrives()
     {
-        var session = WorkflowDemoSession.Create(Scratch());
+        var session = HeadlessDemo.Create(Scratch());
         await CompileAsync(session);
         var graph = session.Controller.Compiler.Graphs.First();
 

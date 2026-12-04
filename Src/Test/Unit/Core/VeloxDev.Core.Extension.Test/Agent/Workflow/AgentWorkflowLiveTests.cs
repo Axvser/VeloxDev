@@ -74,7 +74,7 @@ public class AgentWorkflowLiveTests
         var client = LiveModelGate.ClientOrNull();
         if (client is null) Assert.Inconclusive(LiveModelGate.Skipped);
 
-        using var session = WorkflowDemoSession.Create(Scratch());
+        using var session = HeadlessDemo.Create(Scratch());
 
         var scope = session.Tree.AsAgentScope().WithMaxToolCalls(40);
 
