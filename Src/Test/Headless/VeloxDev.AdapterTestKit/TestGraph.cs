@@ -86,6 +86,50 @@ public sealed class TestGraph
         return new TestGraph(tree, left, right, output, input, link, far);
     }
 
+    /// <summary>
+    /// Builds a deterministic near-square grid with <paramref name="nodeCount"/> nodes and
+    /// <paramref name="linkCount"/> local links, for adapter load/GC budgets.
+    /// </summary>
+    public static TestGraph CreateLoad(int nodeCount, int linkCount)
+    {
+        if (nodeCount < 2) throw new ArgumentOutOfRangeException(nameof(nodeCount));
+
+        var tree = new TreeDefaultViewModel();
+        tree.SetHelper(new TreeHelper(200d));
+
+        var columns = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(nodeCount * 1.6d)));
+        var nodes = new NodeDefaultViewModel[nodeCount];
+        var outputs = new SlotDefaultViewModel[nodeCount];
+        var inputs = new SlotDefaultViewModel[nodeCount];
+
+        for (var index = 0; index < nodeCount; index++)
+        {
+            var node = NewNode(40d + index % columns * 200d, 40d + index / columns * 120d);
+            var output = new SlotDefaultViewModel { Anchor = new Anchor(160, 45, 0) };
+            var input = new SlotDefaultViewModel { Anchor = new Anchor(0, 45, 0) };
+            node.GetHelper().CreateSlot(output);
+            node.GetHelper().CreateSlot(input);
+            tree.GetHelper().CreateNode(node);
+            nodes[index] = node;
+            outputs[index] = output;
+            inputs[index] = input;
+        }
+
+        ILinkComponent? firstLink = null;
+        for (var index = 0; index < linkCount; index++)
+        {
+            var sender = index % nodeCount;
+            var receiver = (sender + 1 + index / nodeCount) % nodeCount;
+            if (receiver == sender) receiver = (receiver + 1) % nodeCount;
+            tree.GetHelper().SendConnection(outputs[sender]);
+            tree.GetHelper().ReceiveConnection(inputs[receiver]);
+            firstLink ??= tree.Links.Count > 0 ? tree.Links[0] : null;
+        }
+
+        return new TestGraph(
+            tree, nodes[0], nodes[1], outputs[0], inputs[1], firstLink, nodes[nodes.Length - 1]);
+    }
+
     private static NodeDefaultViewModel NewNode(double x, double y)
         => new()
         {
