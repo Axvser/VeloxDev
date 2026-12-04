@@ -583,8 +583,19 @@ public sealed class RuntimeEngine
 
         // 记下这次驱动的是哪个节点：节点经 context.ErrorAsync/WarnAsync 报错时要带进结构化记录。
         // 扇出里必须写在门面上 —— 写在会话上会被交错的分支互相覆盖。
-        if (context is BranchRuntimeContext branch) branch.CurrentNode = node;
-        else if (session is not null) session.CurrentNode = node;
+        // 幂等键同样按「当前节点」写：RunId 决定运行，Order 决定逻辑节点；重试/重驱/恢复都拿到同一个键，
+        // 不同 run 或不同节点则不同。
+        var idempotencyKey = $"{session?.RunId ?? string.Empty}:{(info is null ? -1 : info.Order)}";
+        if (context is BranchRuntimeContext branch)
+        {
+            branch.CurrentNode = node;
+            branch.CurrentIdempotencyKey = idempotencyKey;
+        }
+        else if (session is not null)
+        {
+            session.CurrentNode = node;
+            session.CurrentIdempotencyKey = idempotencyKey;
+        }
 
         // 节点即将收到的载荷。留一份是为了重试从同一个输入开始，而不是接着失败那次留下的半成品。
         var input = context.Data;

@@ -27,7 +27,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <c>EntrySemanticsTests.OneRunSession_IsInjectedAsTheSameInstance_ToEveryNode</c> pins.
 /// </para>
 /// </summary>
-internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeContext
+internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeContext, IIdempotentTaskContext
 {
     private readonly IRuntimeContext _session = session;
 
@@ -111,6 +111,9 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
 
     /// <inheritdoc />
     public int CurrentOrder { get => _currentOrder; set => _currentOrder = value; }
+
+    /// <summary>The stable key of the node this branch most recently drove; branch-local because branches interleave.</summary>
+    public string? CurrentIdempotencyKey { get; internal set; }
 
     /// <inheritdoc />
     public INodeComponent? Target { get => _session.Target; set => _session.Target = value; }
