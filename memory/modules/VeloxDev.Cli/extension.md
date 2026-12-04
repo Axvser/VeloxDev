@@ -138,9 +138,8 @@ MCP 客户端会看到重复工具；`WorkflowSession` 的 `InProcessExecution` 
 - **`PluginLoader` 的路径去重要按文件系统语义。** `_loaded` / `_directories` 走 `PathComparer`（Windows 忽略大小写、
   Unix 区分）；用 `OrdinalIgnoreCase` 在 Linux 上会把仅大小写不同的两个目录当成同一个，漏掉第二个目录里的依赖。
   程序集简单名的比较仍可保持忽略大小写，那是 CLR 自己的规则。
-- **CLI 测试在干净环境要先塞一个 dummy `API_KEY_DEEPSEEK`。** demo `TreeViewModel` 构造时安装 AgentHelper，
-  没有 key 会在后台任务里抛未处理异常、直接把测试宿主带崩。`TestAssemblySetup` 的
-  `[AssemblyInitialize]` 只在变量为空时写占位值。
+- **CLI 测试不需要模型 key。** demo `TreeViewModel` 构造时安装的 `AgentHelper` 在缺 `API_KEY_DEEPSEEK`
+  时跳过 agent 初始化，不再把测试宿主带崩。
 - **工具包会无条件附带 `ResetToolCallLimit` 与自定义工具。** `CreateTools(category)` 不是纯类别过滤；
   CLI 必须按名字排除预算出口，否则会给出一个永远用不上的工具。
 - **Hosting 的 console logger 默认写 stdout。** stdio MCP 下必须
