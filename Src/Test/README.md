@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | `Unit/` | 产品自身的 MSTest 套件（`Core/`、`Cli/`）；CLI 的 `Test.Copy` / `Test.Plugin` 两个夹具工程也在里面 | `dotnet test <csproj>` |
 | `Headless/` | 适配器的无头回归（WPF/Avalonia/WinForms/Razor/Jalium）与共享夹具 `VeloxDev.AdapterTestKit`：不显示窗口，普通 CI runner 可跑 | `Headless/run-headless-tests.ps1` |
+| `Industrial/` | 串行压力套件：执行引擎规模/延迟/GC、故障注入、checkpoint 耐久性、长稳；预算按机器校准 | `dotnet run --project Industrial/... -c Debug -- --filter "TestCategory!=Soak"` |
 | `Benchmarks/` | BenchmarkDotNet 基准与有头视图管线基准（含 WinUI/MAUI/Razor 独立宿主） | 见下文各节 |
 | `AutoTest/` | 维护中的真实窗口验收套件：七家 demo 的端到端行为（UI Automation / Playwright），刻意不在 `VeloxDev.slnx` 里 | `AutoTest/run-autotest.ps1`（一键构建 demo + 跑验收） |
 | `Harness/` | 一次性验证脚本：UI 探针、CDP 浏览器探针、模板项校验 | `Harness/agent-ui-probe.ps1` 等 |
@@ -80,6 +81,23 @@ VELOXDEV_LIVE=1 dotnet test Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/Velo
 
 **闸门为什么不是「环境里有没有 key」**：那样一来，手里有 key 的人（也就是唯一跑得动它们的人）每次全量跑都要付
 七次真模型调用，而且要红要绿取决于模型当次怎么答 —— 套件对最该跑它的人反而不确定。key 是凭据，不是开关。
+
+---
+
+## 跑工业压力套件
+
+```powershell
+# 快速档：引擎规模/延迟/GC、故障注入、checkpoint 耐久性；不含长稳
+dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory!=Soak"
+
+# 长稳：默认 15 秒；夜间 CI 用 1800
+$env:VELOXDEV_SOAK_SECONDS = 1800
+dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory=Soak"
+```
+
+- 套件整体 `[assembly: DoNotParallelize]`：压力预算按本机 CPU 校准，方法并行会让两个工作负载互相抢 CPU/GC。
+- 时间预算按固定 CPU 工作负载校准；分配预算按字节，不随机型缩放。
+- 不在 `VeloxDev.slnx`：项目使用 Microsoft.Testing.Platform，而 .NET 10 SDK 的 `dotnet test` 需要全仓 opt-in；按路径 `dotnet run` 即可，CI 也这样跑。
 
 ---
 

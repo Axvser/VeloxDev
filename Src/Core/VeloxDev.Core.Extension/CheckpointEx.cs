@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.Serialization;
@@ -82,6 +83,12 @@ public static class CheckpointEx
 /// but an await is enough to overlap them), so writes are serialised behind a gate — two writers on one file would
 /// otherwise be free to interleave their bytes.
 /// </para>
+/// <para>
+/// A save writes a temporary file, flushes it to disk and replaces the target. A crash or a concurrent reader
+/// therefore observes the previous complete document or the new one, never a half-written file. Two store
+/// instances over the same path (the shape of two processes) are not gated against each other; the last complete
+/// save wins whole.
+/// </para>
 /// </remarks>
 public sealed class FileCheckpointStore : IExecutionCheckpointStore
 {
@@ -108,16 +115,7 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var directory = System.IO.Path.GetDirectoryName(Path);
-            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-
-#if NET8_0_OR_GREATER
-            await File.WriteAllTextAsync(Path, json, cancellationToken).ConfigureAwait(false);
-#else
-            // netstandard2.0 / net461 没有 WriteAllTextAsync（那是 .NET Core 2.0 起的 API）。
-            // 这两档保留同步写：兼容优先，而且它们不是流式那条路的目标。
-            File.WriteAllText(Path, json);
-#endif
+            await WriteAtomicallyAsync(json, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -126,22 +124,185 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
     }
 
     /// <inheritdoc />
+    /// <exception cref="InvalidDataException">
+    /// The file exists and is not empty, but its contents are not a checkpoint. A missing or empty file still
+    /// returns <see langword="null"/> — that is "nothing was saved", not corruption.
+    /// </exception>
     public async Task<ExecutionCheckpoint?> LoadAsync(CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!File.Exists(Path)) return null;
+            var json = await ReadAllTextWhenPresentAsync(cancellationToken).ConfigureAwait(false);
+            if (json is null) return null;
+            if (string.IsNullOrWhiteSpace(json)) return null;
 
-#if NET8_0_OR_GREATER
-            return (await File.ReadAllTextAsync(Path, cancellationToken).ConfigureAwait(false)).DeserializeCheckpoint();
-#else
-            return File.ReadAllText(Path).DeserializeCheckpoint();
-#endif
+            try
+            {
+                return VeloxJsonSerializer.Deserialize<ExecutionCheckpoint>(json)
+                    ?? throw new InvalidDataException($"The checkpoint file '{Path}' contains JSON null.");
+            }
+            catch (InvalidDataException)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (IOException)
+            {
+                throw;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                throw new InvalidDataException(
+                    $"The checkpoint file '{Path}' is not a readable checkpoint.", exception);
+            }
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    // 先写同目录临时文件并刷盘，再替换目标：崩溃或并发读只会看到旧版或新版，不会看到半份 JSON。
+    private async Task WriteAtomicallyAsync(string json, CancellationToken cancellationToken)
+    {
+        var directory = System.IO.Path.GetDirectoryName(Path);
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+        var temp = Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(json);
+#if NET8_0_OR_GREATER
+            await using (var stream = new FileStream(
+                             temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true))
+            {
+                await stream.WriteAsync(bytes, 0, bytes.Length, cancellationToken).ConfigureAwait(false);
+                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                stream.Flush(flushToDisk: true);
+            }
+#else
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush(flushToDisk: true);
+            }
+#endif
+            Publish(temp);
+        }
+        finally
+        {
+            TryDelete(temp);
+        }
+    }
+
+    // 替换的瞬间目录项可能短暂不可见；对「文件曾经存在」的调用方重试几次，把平台窗口挡在存储内部。
+    private async Task<string?> ReadAllTextWhenPresentAsync(CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (!File.Exists(Path))
+                {
+                    if (attempt < 4)
+                    {
+                        await Task.Delay(5, cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    return null;
+                }
+
+                return await ReadAllTextSharedAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (FileNotFoundException) when (attempt < 4)
+            {
+                await Task.Delay(5, cancellationToken).ConfigureAwait(false);
+            }
+            catch (DirectoryNotFoundException) when (attempt < 4)
+            {
+                await Task.Delay(5, cancellationToken).ConfigureAwait(false);
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                // Windows 在替换目标时可能短暂要求独占；重试比把一次正常的替换报成损坏更接近真实语义。
+                await Task.Delay(5, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    // 读者带 FileShare.Delete，Windows 上的替换才不会与正在读的句柄互相阻塞。
+    private async Task<string> ReadAllTextSharedAsync(CancellationToken cancellationToken)
+    {
+#if NET8_0_OR_GREATER
+        await using var stream = new FileStream(
+            Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true);
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+#else
+        using var stream = new FileStream(
+            Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
+#endif
+    }
+
+    private void Publish(string temp)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (File.Exists(Path))
+                {
+                    File.Replace(temp, Path, destinationBackupFileName: null);
+                }
+                else
+                {
+                    File.Move(temp, Path);
+                }
+
+                return;
+            }
+            catch (IOException) when (attempt < 3)
+            {
+                // 杀毒软件或另一个打开句柄可能短暂挡住替换；重试比把半份文件留给读者好。
+                Thread.Sleep(10);
+            }
+            catch (FileNotFoundException)
+            {
+                File.Move(temp, Path);
+                return;
+            }
+            catch (PlatformNotSupportedException)
+            {
+                // 某些平台不实现 File.Replace；退化为删除后移动，至少保证最终只留完整文件。
+                if (File.Exists(Path)) File.Delete(Path);
+                File.Move(temp, Path);
+                return;
+            }
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
         }
     }
 }

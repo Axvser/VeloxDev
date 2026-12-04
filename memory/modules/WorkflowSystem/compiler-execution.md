@@ -148,8 +148,9 @@ Node 侧接口按方向分：
 | `IExecutionCheckpointStore` | `Runtime/Contracts/` | `SaveAsync` / `LoadAsync`。一个 store 一个运行，只存「最后一次」；`LoadAsync` 是宿主自己调的，引擎不会去读 |
 | `ExecutionCheckpoint` | `Runtime/Model/ExecutionCheckpoints.cs` | `Attempt` / `ActiveRedirectTarget` / `Data` / `Outputs`（节点键 → 产物）/ `Shape`（指纹） |
 | `InMemoryCheckpointStore` | 同上 | 默认实现，保留对象图本身 |
-| `CheckpointEx` + `FileCheckpointStore` | `Extensions/CheckpointEx.cs` | JSON 往返 + 文件 store（写入串行化） |
+| `CheckpointEx` + `FileCheckpointStore` | `Src/Core/VeloxDev.Core.Extension/CheckpointEx.cs` | JSON 往返 + 文件 store（临时文件 + 刷盘 + 原子替换；损坏文件抛 `InvalidDataException`） |
 
+- **落盘是原子替换**：`FileCheckpointStore.SaveAsync` 写同目录临时文件、`Flush(true)`、再 `File.Replace`/`Move`；崩溃或并发读只看到上一次完整保存的文档或本次完整保存的文档。`LoadAsync` 在文件缺失/空时返回 `null`，非空但解析失败抛 `InvalidDataException`（损坏不是「没保存过」）。实例级 `SemaphoreSlim` 只串行同一个 store；两个 store/进程共用一条路径时，最后一次完整保存胜出。
 - 配置点是 `RuntimeContext.CheckpointStore`（具体类成员，同其它能力）；恢复入口是 `RuntimeEngine.RunAsync(graph, context, ct, resumeFrom)` 的**第四个参数**（可选，老调用点不受影响）。
 - **保存**在 `DriveAsync` 里每次「成功驱动」之后（`Snapshot()`），**但扇出分支内部不保存**：`context is BranchRuntimeContext` 时跳过，整组结束由 `RunParallelAsync` 在组边界保存一次（`context.PendingRedirectTarget` 非空时不写）。所以**半途被取消的扇出没有恢复点**，恢复会重驱整组；失败的那次同样不写 —— 恢复会重新驱动那个节点。
 - **跳过按节点、不按 Order**：`RunGraphAsync` 多带一个「已完成节点集合」。用 Order 阈值在扇出里是错的 —— 几个分支的 Order 交错，一个阈值会连带跳过没跑过的兄弟（这与重定向的按 Order 跳过不同：那是「契约保留前缀」，一刀切本来就是它的语义）。该集合只作用于恢复的那一轮，一旦发生重定向就交回按 Order 的旧规则。
@@ -160,7 +161,7 @@ Node 侧接口按方向分：
 - **数字不保类型（实测）**：载荷是 `object`，归档格式按设计把 primitive 写成裸 JSON 值、把 enum 写成底层整数 ⇒ `int` 回来是 `long`、`float` 是 `double`，没有设置能救（`CheckpointEx` 的 remarks 写明这是格式的形状，不是缺陷）。引擎自己的字段精确；`InMemoryCheckpointStore` 没有这个缺口。三个 TFM 里 `KeyValuePair` 也没有 `Deconstruct`，遍历产物表要显式取 `Key`/`Value`。
 - DTO 是**纯数据**，所以不走 `ViewModelSerializer` 的公开序列化面（那一面约束在 `INotifyPropertyChanged`，是为 VM 写的）：它用 `[Archivable]` 加入归档格式，再由 `VeloxJsonSerializer` 直接读写（`CheckpointEx.cs` 的 `SerializeCheckpoint` / `DeserializeCheckpoint`）。
 
-测试：`Core.Test/…/ExecutionCheckpointTests.cs` + `Core.Extension.Test/Serialization/ExecutionCheckpointSerializationTests.cs`。判别用例是「半途停 → 恢复」：断言既要求没跑过的分支被驱动，也要求**被跳过的那个节点在汇合点里仍读得到它当初的产物**。
+测试：`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/ExecutionCheckpointTests.cs` + `Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/Serialization/ExecutionCheckpointSerializationTests.cs` + `Src/Test/Industrial/VeloxDev.Industrial.Tests/Persistence/CheckpointDurabilityTests.cs`（原子替换、损坏/截断、并发读写、大文档）。判别用例是「半途停 → 恢复」：断言既要求没跑过的分支被驱动，也要求**被跳过的那个节点在汇合点里仍读得到它当初的产物**。
 
 **demo 侧已接**：门与检查点需要人手动触发（其余能力在运行里自己生效），所以它们在 demo 里有可点的东西 —— `WorkflowDemoSession.Gate` 交给每一轮运行、`HasCheckpoint` 给按钮判可用；`ControllerViewModel` 因此有了 `ResumeCommand`（`Run`/`Resume` 共用 `DriveAsync`，`CheckpointSource` 由会话注册且是 `internal`，所以不进序列化）。**七家 demo 都有**一块「运行控制」（Pause / Resume / 从检查点继续）：Avalonia / WPF / WinUI / MAUI / Blazor / Jalium 放在各自宿主外壳的侧栏，WinForms 放在 `Form1` 的工具栏（与「停止工作流 / 重置示例」同一排）。**放在外壳而不是节点卡上**：门与检查点是**会话级**的，而节点卡（如 WinForms 的 `Controls/WorkflowNodeCard.cs` 的 `BuildController`）上下文只有节点 VM，要够到会话得顺着 `Parent` 往上爬。`ConfigureRun` 每次都 `Gate.Resume()`（一轮运行不带着上一轮的暂停开始）⇒ **「运行前先暂停」不成立**，暂停只能在运行中途按（也正是 UI 的用法）；会话的暂存目录可指定（`Create(scratchDirectory)`）—— 并行测试各自一个目录，否则日志与检查点这两条**固定路径**会互相踩。
 
