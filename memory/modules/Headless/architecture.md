@@ -87,6 +87,10 @@ Razor 41.9%、Jalium 35.6%；地板 44/55/35/41/35，只许上调（理由见 [e
 
 ---
 
+**负载预算**：`Shared/PerformanceBudget.cs` 与各套件 `AdapterLoadBudgetTests.cs` 用 400 节点 `TestGraph.CreateLoad` 钉分配与校准时间预算。Razor 只量 C# 网格装饰器（JS 布局不在 .NET）；Avalonia 只断言时间/预算，分配量没有从 UI 线程体内传出。
+
+---
+
 ## 六、其余五家
 
 不是遗漏，是没有可用的无头宿主：
