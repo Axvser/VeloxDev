@@ -27,9 +27,13 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <c>EntrySemanticsTests.OneRunSession_IsInjectedAsTheSameInstance_ToEveryNode</c> pins.
 /// </para>
 /// </summary>
-internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeContext, IIdempotentTaskContext
+internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeContext, IIdempotentTaskContext,
+    IIdempotencyKeySink, IRuntimeCapabilities, IRuntimeExecutionState, INextSequence, IBranchExecutionScope
 {
     private readonly IRuntimeContext _session = session;
+
+    private IRuntimeCapabilities? Caps => _session as IRuntimeCapabilities;
+    private IRuntimeExecutionState? State => _session as IRuntimeExecutionState;
 
     // 进度是分支私有的：扇出时每个分支都在推进自己的位置，写回共享会话只会让 UI 读到 last-writer-wins。
     // 组结束由 RunParallelAsync 汇总 TargetReached / EndedWithError；Status 由会话自己维护。
@@ -44,8 +48,8 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
     /// <summary>
     /// The session this branch belongs to. The engine reads it so a capability configured on the session — the
     /// pause gate, the observer, the retry policy, the error sink, the compensator — keeps working <i>inside</i> a
-    /// fan-out: without this, a cast to <see cref="RuntimeContext"/> would come up empty in exactly the place a
-    /// wide graph spends its time.
+    /// fan-out: this facade forwards <see cref="IRuntimeCapabilities"/> and <see cref="IRuntimeExecutionState"/>
+    /// to that session, so the engine never has to cast to a concrete type.
     /// </summary>
     internal IRuntimeContext Session => _session;
 
@@ -145,7 +149,9 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
     /// </para>
     /// </summary>
     public int Next()
-        => _session is RuntimeContext concrete ? concrete.Next() : System.Threading.Interlocked.Increment(ref _localSequence);
+        => _session is INextSequence sequence
+            ? sequence.Next()
+            : System.Threading.Interlocked.Increment(ref _localSequence);
 
     /// <inheritdoc />
     public void Log(string entry) => _session.Log(entry);
@@ -187,9 +193,7 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
         if (level == ExecutionReportLevel.Warning) Warn(message);
         else Error(message);
 
-        return _session is RuntimeContext session
-            ? session.ReportNodeAsync(CurrentNode, level, message)
-            : Task.CompletedTask;
+        return State?.ReportNodeAsync(CurrentNode, level, message) ?? Task.CompletedTask;
     }
 
     /// <inheritdoc />
@@ -216,4 +220,112 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
     public IReadOnlyDictionary<INodeComponent, object?> CollectGroupedInputs(
         System.Collections.Generic.IEnumerable<INodeComponent> inputNodes)
         => _session.CollectGroupedInputs(inputNodes);
+
+    // ── Optional engine interfaces: forward everything except the branch-local report/node state ─────────────
+    private string? _runId;
+    private RunOutcome _outcome;
+    private IReadOnlyDictionary<INodeComponent, NodeCompileInfo>? _compileBindings;
+    private int _lastCheckpointVersion;
+    private IReadOnlyList<(INodeComponent Node, string Key)>? _checkpointNodes;
+
+    string? IRuntimeCapabilities.RunId
+    {
+        get => Caps?.RunId ?? _runId;
+        set
+        {
+            if (Caps is { } caps) caps.RunId = value;
+            else _runId = value;
+        }
+    }
+
+    RunOutcome IRuntimeCapabilities.Outcome
+    {
+        get => Caps?.Outcome ?? _outcome;
+        set
+        {
+            if (Caps is { } caps) caps.Outcome = value;
+            else _outcome = value;
+        }
+    }
+
+    bool IRuntimeCapabilities.LogsEnabled => Caps?.LogsEnabled ?? true;
+    IExecutionGate? IRuntimeCapabilities.ExecutionGate => Caps?.ExecutionGate;
+    IExecutionObserver? IRuntimeCapabilities.Observer => Caps?.Observer;
+    INodeRetryPolicy? IRuntimeCapabilities.RetryPolicy => Caps?.RetryPolicy;
+    IExecutionErrorSink? IRuntimeCapabilities.ErrorSink => Caps?.ErrorSink;
+    IExecutionCompensation? IRuntimeCapabilities.Compensation => Caps?.Compensation;
+    IExecutionCheckpointStore? IRuntimeCapabilities.CheckpointStore => Caps?.CheckpointStore;
+    int? IRuntimeCapabilities.MaxParallelBranches => Caps?.MaxParallelBranches;
+    Func<IRuntimeContext, INodeComponent, INodeComponent?>? IRuntimeCapabilities.HostRedirect => Caps?.HostRedirect;
+
+    string? IIdempotencyKeySink.CurrentIdempotencyKey
+    {
+        set => CurrentIdempotencyKey = value;
+    }
+
+    IReadOnlyDictionary<INodeComponent, NodeCompileInfo>? IRuntimeExecutionState.CompileBindings
+    {
+        get => State?.CompileBindings ?? _compileBindings;
+        set
+        {
+            if (State is { } state) state.CompileBindings = value;
+            else _compileBindings = value;
+        }
+    }
+
+    INodeComponent? IRuntimeExecutionState.CurrentNode
+    {
+        get => CurrentNode;
+        set => CurrentNode = value;
+    }
+
+    ExecutionReportLevel? IRuntimeExecutionState.ReportedLevel
+    {
+        get => ReportedLevel;
+        set => ReportedLevel = value;
+    }
+
+    IReadOnlyList<(INodeComponent Node, object? Output)> IRuntimeExecutionState.CompletedThisRun
+        => State?.CompletedThisRun ?? [];
+
+    int IRuntimeExecutionState.CompletedCount => State?.CompletedCount ?? 0;
+    int IRuntimeExecutionState.CompletedVersion => State?.CompletedVersion ?? 0;
+
+    int IRuntimeExecutionState.LastCheckpointVersion
+    {
+        get => State?.LastCheckpointVersion ?? _lastCheckpointVersion;
+        set
+        {
+            if (State is { } state) state.LastCheckpointVersion = value;
+            else _lastCheckpointVersion = value;
+        }
+    }
+
+    int IRuntimeExecutionState.CheckpointInterval => State?.CheckpointInterval ?? 1;
+
+    IReadOnlyList<(INodeComponent Node, string Key)>? IRuntimeExecutionState.CheckpointNodes
+    {
+        get => State?.CheckpointNodes ?? _checkpointNodes;
+        set
+        {
+            if (State is { } state) state.CheckpointNodes = value;
+            else _checkpointNodes = value;
+        }
+    }
+
+    void IRuntimeExecutionState.BuildCheckpointIndex(IReadOnlyList<(INodeComponent Node, string Key)> nodes)
+        => State?.BuildCheckpointIndex(nodes);
+
+    ExecutionCheckpoint IRuntimeExecutionState.Snapshot()
+        => State?.Snapshot() ?? new ExecutionCheckpoint();
+
+    bool IRuntimeExecutionState.TryGetRegisteredOutput(INodeComponent node, out object? value)
+    {
+        if (State is { } state) return state.TryGetRegisteredOutput(node, out value);
+        value = null;
+        return false;
+    }
+
+    Task IRuntimeExecutionState.ReportNodeAsync(INodeComponent? node, ExecutionReportLevel level, string message)
+        => State?.ReportNodeAsync(node, level, message) ?? Task.CompletedTask;
 }

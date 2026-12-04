@@ -28,10 +28,12 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// from the graph's binding table (<see cref="CompiledGraph.TryGetCompileInfo"/>), never from the node, so a node
 /// that implements neither interface still takes part in joins and redirects.
 /// <para>
-/// Six capabilities are optional and read off the host's <see cref="RuntimeContext"/> — the pause gate, the
-/// observer, the retry policy, the error sink, the compensator and the host-level redirect fallback. Every one of them is a bypass: with none
-/// configured, the run behaves exactly as it did before they existed, down to the log lines and the number of
-/// drives. They are resolved through <c>Session</c>, so they also work inside a fan-out.
+/// Optional capabilities and engine state are read from optional interfaces on the session —
+/// <see cref="IRuntimeCapabilities"/> and <see cref="IRuntimeExecutionState"/> — so a host-side
+/// <see cref="IRuntimeContext"/> implementation gets the same gate, observer, retry, error sink, compensation,
+/// checkpointing, idempotency key and outcome as the built-in <see cref="RuntimeContext"/>. A context that
+/// implements neither still runs the linear contract and simply has no optional behaviour. The branch facade
+/// forwards both interfaces, so they also work inside a fan-out.
 /// </para>
 /// </summary>
 public sealed class RuntimeEngine
@@ -39,13 +41,13 @@ public sealed class RuntimeEngine
     /// <summary>
     /// Drives the graph to its end: every entry is walked, a pass that requests a redirect ends at that node, the
     /// next pass skips the nodes before its target, and how it ended is written to
-    /// <see cref="RuntimeContext.Outcome"/>.
+    /// <see cref="IRuntimeCapabilities.Outcome"/> when the session exposes that capability.
     /// </summary>
     /// <param name="graph">The compiled graph to drive.</param>
     /// <param name="context">The session to drive it with.</param>
     /// <param name="ct">The host's token: cancelling stops the run at the next node boundary.</param>
     /// <param name="resumeFrom">
-    /// A checkpoint to carry on from, usually the one its <see cref="RuntimeContext.CheckpointStore"/> holds. The
+    /// A checkpoint to carry on from, usually the one its <see cref="IRuntimeCapabilities.CheckpointStore"/> holds. The
     /// nodes it records as done are not driven again, and its <see cref="ExecutionCheckpoint.Shape"/> has to match
     /// this graph.
     /// </param>
@@ -57,37 +59,38 @@ public sealed class RuntimeEngine
     {
         if (graph is null || context is null) return;
         const int MaxRedirects = 50;
-        var session = Session(context);
+        var capabilities = context as IRuntimeCapabilities;
+        var state = context as IRuntimeExecutionState;
         var startedAt = Stopwatch.GetTimestamp();
 
         // 编译身份是图的属性，不是节点的属性。整趟运行只取这一份，随调用链往下传；具体类会话也存一份，
         // 供节点自己调 ErrorAsync/WarnAsync 时取 Order，以及汇合聚合判定「目标前保留前缀」。
         var bindings = graph.CompileBindings;
-        if (session is not null) session.CompileBindings = bindings;
+        if (state is not null) state.CompileBindings = bindings;
 
         // 形状先校验、后动会话：不符就抛，会话一个字段都不碰（Status 还停在 "Idle"，不是谎称在跑）。
         // 没有检查点 store、也不是恢复时，形状没有读者；10 万节点上省掉整棵图的键表构建。
         IReadOnlyList<(INodeComponent Node, string Key)>? nodes = null;
-        if (resumeFrom is not null || session?.CheckpointStore is not null)
+        if (resumeFrom is not null || capabilities?.CheckpointStore is not null)
             nodes = ExecutionCheckpoint.NodesOf(graph);
         if (resumeFrom is not null) RequireSameShape(nodes!, resumeFrom);
 
-        if (session is not null)
+        if (capabilities is not null)
         {
             // The id is what lets a store refuse another run's checkpoint; a new run gets one, a resume adopts
             // the checkpoint's, and an explicit mismatch is refused before the session is touched.
             var resumedId = resumeFrom?.RunId;
-            if (string.IsNullOrEmpty(session.RunId))
+            if (string.IsNullOrEmpty(capabilities.RunId))
             {
-                session.RunId = string.IsNullOrEmpty(resumedId)
+                capabilities.RunId = string.IsNullOrEmpty(resumedId)
                     ? Guid.NewGuid().ToString("N")
                     : resumedId;
             }
             else if (!string.IsNullOrEmpty(resumedId) &&
-                     !string.Equals(session.RunId, resumedId, StringComparison.Ordinal))
+                     !string.Equals(capabilities.RunId, resumedId, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
-                    $"The checkpoint belongs to run '{resumedId}', not run '{session.RunId}'.");
+                    $"The checkpoint belongs to run '{resumedId}', not run '{capabilities.RunId}'.");
             }
         }
 
@@ -100,10 +103,10 @@ public sealed class RuntimeEngine
         context.TargetReached = false;
 
         // 恢复放在清空之后：ResetOutputs 会把产物表清掉，检查点要在这之后再铺回去。
-        if (session is not null)
+        if (state is not null)
         {
-            session.CheckpointNodes = nodes;
-            if (nodes is not null) session.BuildCheckpointIndex(nodes);
+            state.CheckpointNodes = nodes;
+            if (nodes is not null) state.BuildCheckpointIndex(nodes);
         }
 
         var done = resumeFrom is null ? null : Restore(context, nodes!, resumeFrom);
@@ -124,7 +127,7 @@ public sealed class RuntimeEngine
                 // 加一等于把它们降级成陈旧产物 —— 汇合点立刻读不到它们。此后的重定向照旧一轮加一。
                 context.Attempt = resumeFrom is null ? redirects + 1 : resumeFrom.Attempt + redirects;   // graph re-run count (increments per redirect)
                 if (redirects == 0)
-                    await ObserveAsync(session, context, ExecutionObservationKind.RunStarted, null, null, TimeSpan.Zero, ct);
+                    await ObserveAsync(capabilities, state, context, ExecutionObservationKind.RunStarted, null, null, TimeSpan.Zero, ct);
                 context.PendingRedirectTarget = null;
                 if (redirects > 0) context.Data = passSeed;
                 context.ActiveRedirectTarget = redirectTarget;   // null on the first pass; output collection uses it to tell contract-preserved prefix from stale branches
@@ -139,7 +142,7 @@ public sealed class RuntimeEngine
                         context.CurrentOrder = -1;
                         context.EndedWithError = true;
                         context.Status = "Stopped";
-                        await ReportErrorAsync(session, context, bindings, ExecutionFailurePhase.Run, null,
+                        await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Run, null,
                             $"Redirected more than {MaxRedirects} times. Aborting.", null, ct);
                         throw new InvalidOperationException($"Redirected more than {MaxRedirects} times. Aborting.");
                     }
@@ -155,20 +158,20 @@ public sealed class RuntimeEngine
         {
             context.Status = "Stopped";
             // 只报给 sink，不写日志：宿主自己停的运行不是失败，加一行 [Error] 会让以后读 Logs 的人以为出过错。
-            await NotifyErrorAsync(session, context, bindings, ExecutionFailurePhase.Run, null, "The run was cancelled.", ex, CancellationToken.None);
+            await NotifyErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Run, null, "The run was cancelled.", ex, CancellationToken.None);
         }
         finally
         {
             context.IsRunning = false;
             var outcome = OutcomeOf(context);
-            if (session is not null) session.Outcome = outcome;   // 只有具体类装得下；宿主自带的会话没地方放
+            if (capabilities is not null) capabilities.Outcome = outcome;
             // 只在一轮完整结束时补最后一份。取消/失败可能停在扇出中间，此时保存会把半组产物写成恢复点；
             // 线性节点由周期保存覆盖，恢复重驱未保存的尾部即可（至少一次）。
-            if (outcome == RunOutcome.Completed && session?.CheckpointStore is not null)
-                await SaveCheckpointAsync(session, context, CancellationToken.None, force: true);
-            await CompensateAsync(session, context, bindings, outcome);
+            if (outcome == RunOutcome.Completed && capabilities?.CheckpointStore is not null)
+                await SaveCheckpointAsync(capabilities, state, context, CancellationToken.None, force: true);
+            await CompensateAsync(capabilities, state, context, bindings, outcome);
             // 放在最后：宿主在 RunEnded 里收尾时，补偿已经走完。不传运行令牌 —— 取消之后它已取消，观察者会拒掉这条唯一能收束的观察。
-            await ObserveAsync(session, context, ExecutionObservationKind.RunEnded, null, null, ElapsedSince(startedAt), CancellationToken.None);
+            await ObserveAsync(capabilities, state, context, ExecutionObservationKind.RunEnded, null, null, ElapsedSince(startedAt), CancellationToken.None);
         }
     }
 
@@ -219,7 +222,8 @@ public sealed class RuntimeEngine
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
         CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done)
     {
-        var session = Session(context);
+        var capabilities = context as IRuntimeCapabilities;
+        var state = context as IRuntimeExecutionState;
         for (int i = 0; i < exec.Nodes.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -232,7 +236,7 @@ public sealed class RuntimeEngine
             {
                 // 跳过不等于没发生：目标读的是链式 Data，不是产物表。把被跳节点的产物按顺序补回 Data，
                 // 目标才拿到与上一趟相同的载荷；不补时它拿到的是上一趟结尾留下的 null。
-                if (session is not null && session.TryGetRegisteredOutput(node, out var preserved))
+                if (state is not null && state.TryGetRegisteredOutput(node, out var preserved))
                     context.Data = preserved;
                 continue;
             }
@@ -248,7 +252,7 @@ public sealed class RuntimeEngine
             try
             {
                 await DriveAsync(node, context, bindings, ct);
-                reported = ReportedLevel(context, session);
+                reported = ReportedLevel(context, state);
             }
             catch (OperationCanceledException)
             {
@@ -267,7 +271,7 @@ public sealed class RuntimeEngine
             // 只有非 IRedirectable 的节点才会走到这里 —— 实现了契约的节点自己拥有决定权，包括「我不管」（null）。
             if (node is not IRedirectable redirectable)
             {
-                if (session?.HostRedirect is { } hostPolicy)
+                if (capabilities?.HostRedirect is { } hostPolicy)
                 {
                     INodeComponent? hostTarget;
                     try
@@ -283,7 +287,7 @@ public sealed class RuntimeEngine
                         // A host hook is no more allowed to throw than a node resolver: there is no answer left.
                         context.CurrentOrder = -1;
                         context.EndedWithError = true;
-                        await ReportErrorAsync(session, context, bindings, ExecutionFailurePhase.Redirect, node, ex.Message, ex, ct);
+                        await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Redirect, node, ex.Message, ex, ct);
                         return true;
                     }
 
@@ -305,7 +309,7 @@ public sealed class RuntimeEngine
                 // 没有策略、策略说不管、或给了一个非法目标 ⇒ 整轮就此结束，与从前一样（CurrentOrder = -1、EndedWithError）。
                 context.CurrentOrder = -1;
                 context.EndedWithError = true;
-                await ReportErrorAsync(session, context, bindings, ExecutionFailurePhase.Node, node,
+                await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Node, node,
                     "Node reported an error but does not implement IRedirectable; the flow ends (status -1).", null, ct);
                 return true;
             }
@@ -327,7 +331,7 @@ public sealed class RuntimeEngine
                 // RunAsync 并把 Status 停在 "Running" —— 明明什么都没在跑，会话却说还在跑。
                 context.CurrentOrder = -1;
                 context.EndedWithError = true;
-                await ReportErrorAsync(session, context, bindings, ExecutionFailurePhase.Redirect, node, ex.Message, ex, ct);
+                await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Redirect, node, ex.Message, ex, ct);
                 return true;
             }
 
@@ -362,7 +366,8 @@ public sealed class RuntimeEngine
         CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done)
     {
         if (branch.Router is null) return false;
-        var session = Session(context);
+        var capabilities = context as IRuntimeCapabilities;
+        var state = context as IRuntimeExecutionState;
         var routerOrder = NodeOrder(bindings, branch.Router);
 
         // 目标在路由器之后（含落在这条分支内部）⇒ 路由器属于目标之前的前缀，不驱动它。**但分支要进**：
@@ -373,7 +378,7 @@ public sealed class RuntimeEngine
         {
             await DriveAsync(branch.Router, context, bindings, ct);
         }
-        else if (session is not null && session.TryGetRegisteredOutput(branch.Router, out var routerOutput))
+        else if (state is not null && state.TryGetRegisteredOutput(branch.Router, out var routerOutput))
         {
             // 路由器被跳过（目标在它之后，或目标就是它）时，分支的输入就是它上一趟的输出。
             context.Data = routerOutput;
@@ -397,7 +402,7 @@ public sealed class RuntimeEngine
                 // "Running"。没有键就没有可走的路，所以在这里结束，而不是随便挑一条。
                 context.CurrentOrder = -1;
                 context.EndedWithError = true;
-                await ReportErrorAsync(session, context, bindings, ExecutionFailurePhase.Router, branch.Router, ex.Message, ex, ct);
+                await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Router, branch.Router, ex.Message, ex, ct);
                 return true;
             }
 
@@ -458,10 +463,11 @@ public sealed class RuntimeEngine
             return await RunGraphAsync(branches[0], context, bindings, ct, redirectTarget, done);
         }
 
-        // The cap is per group, and read off the host's session when that is the concrete type. Deliberately not
-        // a member of IRuntimeContext: adding one would break every external implementation of the contract.
-        // 嵌套扇出拿到的 context 是外层分支门面，必须递归到宿主会话才能取到策略。
-        var limit = Session(context)?.MaxParallelBranches;
+        // The cap is per group and comes from the optional capability interface; a context that does not
+        // implement it simply runs uncapped.
+        var capabilities = context as IRuntimeCapabilities;
+        var state = context as IRuntimeExecutionState;
+        var limit = capabilities?.MaxParallelBranches;
         using var gate = limit is int n && n > 0 ? new SemaphoreSlim(n, n) : null;
 
         var branchContexts = new BranchRuntimeContext[count];
@@ -506,7 +512,7 @@ public sealed class RuntimeEngine
         // 检查点只在组边界保存：分支内部逐节点保存会混入某一支的载荷与半组产物。
         // 已经请求重定向的这一趟不算完成，不写一个会被下一趟覆盖的恢复点。
         if (context.PendingRedirectTarget is null)
-            await SaveCheckpointAsync(Session(context), context, ct, force: true);
+            await SaveCheckpointAsync(capabilities, state, context, ct, force: true);
 
         foreach (var ended in terminated)
             if (ended) return true;
@@ -525,7 +531,10 @@ public sealed class RuntimeEngine
         if (gate is not null) await gate.WaitAsync(ct);
         try
         {
-            await ObserveAsync(Session(branchContext), branchContext, ExecutionObservationKind.BranchStarted, null, $"branch {index}", TimeSpan.Zero, ct);
+            await ObserveAsync(
+                branchContext as IRuntimeCapabilities,
+                branchContext as IRuntimeExecutionState,
+                branchContext, ExecutionObservationKind.BranchStarted, null, $"branch {index}", TimeSpan.Zero, ct);
             return await RunGraphAsync(branch, branchContext, bindings, ct, redirectTarget, done);
         }
         finally
@@ -553,11 +562,12 @@ public sealed class RuntimeEngine
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings, CancellationToken ct)
     {
         if (node is null || context is null) return;
-        var session = Session(context);
+        var capabilities = context as IRuntimeCapabilities;
+        var state = context as IRuntimeExecutionState;
 
         // 暂停点：每个节点驱动前问一次，节点体内绝不打断（与工具层「半个变更不允许中途丢弃」同一条规矩）。
         // 只在门真的关上时才写 Status —— 开着的门不该让会话每过一个节点闪一次 "Paused"。
-        if (session?.ExecutionGate is { } gate)
+        if (capabilities?.ExecutionGate is { } gate)
         {
             var wait = gate.WaitAsync(ct);
             if (wait.IsCompleted)
@@ -578,24 +588,17 @@ public sealed class RuntimeEngine
         bindings.TryGetValue(node, out var info);
         if (info is not null)
             context.CurrentOrder = info.Order;
-        if (session is null || session.LogsEnabled)
+        if (capabilities is null || capabilities.LogsEnabled)
             context.Log(node.GetType().Name);
 
         // 记下这次驱动的是哪个节点：节点经 context.ErrorAsync/WarnAsync 报错时要带进结构化记录。
         // 扇出里必须写在门面上 —— 写在会话上会被交错的分支互相覆盖。
         // 幂等键同样按「当前节点」写：RunId 决定运行，Order 决定逻辑节点；重试/重驱/恢复都拿到同一个键，
         // 不同 run 或不同节点则不同。
-        var idempotencyKey = $"{session?.RunId ?? string.Empty}:{(info is null ? -1 : info.Order)}";
-        if (context is BranchRuntimeContext branch)
-        {
-            branch.CurrentNode = node;
-            branch.CurrentIdempotencyKey = idempotencyKey;
-        }
-        else if (session is not null)
-        {
-            session.CurrentNode = node;
-            session.CurrentIdempotencyKey = idempotencyKey;
-        }
+        var idempotencyKey = $"{capabilities?.RunId ?? string.Empty}:{(info is null ? -1 : info.Order)}";
+        if (state is not null) state.CurrentNode = node;
+        if (context is IIdempotencyKeySink idempotent)
+            idempotent.CurrentIdempotencyKey = idempotencyKey;
 
         // 节点即将收到的载荷。留一份是为了重试从同一个输入开始，而不是接着失败那次留下的半成品。
         var input = context.Data;
@@ -603,7 +606,7 @@ public sealed class RuntimeEngine
         while (true)
         {
             var startedAt = Stopwatch.GetTimestamp();
-            await ObserveAsync(session, context, ExecutionObservationKind.NodeStarted, node, null, TimeSpan.Zero, ct);
+            await ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeStarted, node, null, TimeSpan.Zero, ct);
 
             try
             {
@@ -630,14 +633,14 @@ public sealed class RuntimeEngine
                 var result = await node.GetHelper().ReceiveAsync(context, ct);
 
                 // 报了错 ⇒ 这次驱动视为返回 null（日志已经忠实记下）；只是警告 ⇒ 值照常传下去，提醒不该吃掉结果。
-                if (ReportedLevel(context, session) == ExecutionReportLevel.Error) result = null;
+                if (ReportedLevel(context, state) == ExecutionReportLevel.Error) result = null;
 
                 context.RegisterOutput(node, result);   // register the output after driving, for downstream join points to aggregate
                 context.Data = result;
-                await ObserveAsync(session, context, ExecutionObservationKind.NodeSucceeded, node, null, ElapsedSince(startedAt), ct);
+                await ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeSucceeded, node, null, ElapsedSince(startedAt), ct);
                 // 扇出内部的分支不逐节点保存：检查点在组边界保存一次，避免把半组产物写成恢复点。
-                if (context is not BranchRuntimeContext)
-                    await SaveCheckpointAsync(session, context, ct);
+                if (context is not IBranchExecutionScope)
+                    await SaveCheckpointAsync(capabilities, state, context, ct);
                 return;
             }
             catch (OperationCanceledException)
@@ -648,20 +651,20 @@ public sealed class RuntimeEngine
             {
                 failures++;
                 var elapsed = ElapsedSince(startedAt);
-                await ObserveAsync(session, context, ExecutionObservationKind.NodeFailed, node, ex.Message, elapsed, ct);
+                await ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeFailed, node, ex.Message, elapsed, ct);
 
-                var delay = await NextRetryAsync(session, context, node, ex, failures, elapsed, ct);
+                var delay = await NextRetryAsync(capabilities, context, node, ex, failures, elapsed, ct);
                 if (delay is { } wait)
                 {
                     // 重试不是新一轮：Attempt 数的是「过图的趟数」，同时是产物表的戳，重试时动它会让汇合聚合跟着变。
                     context.Log($"[Retry {failures}] {node.GetType().Name}: {ex.Message}");
-                    await ObserveAsync(session, context, ExecutionObservationKind.NodeRetried, node, failures.ToString(), TimeSpan.Zero, ct);
+                    await ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeRetried, node, failures.ToString(), TimeSpan.Zero, ct);
                     await Task.Delay(wait, ct);
                     context.Data = input;
                     continue;
                 }
 
-                await ReportErrorAsync(session, context, bindings, ExecutionFailurePhase.Node, node, ex.Message, ex, ct);
+                await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Node, node, ex.Message, ex, ct);
                 context.RegisterOutput(node, null);   // 同上：抛异常的这次驱动同样记为「返回 null」
                 context.Data = null;
                 throw;
@@ -673,11 +676,11 @@ public sealed class RuntimeEngine
     // 只有抛出的异常会被问，而且节点自己请求过重定向时不问 —— Error()/Warn() 是节点选择的控制流，不是待重试的失败。
     // 策略自己抛异常当作「不再试」：宿主的 bug 不该顶替节点本来的失败。
     private static async Task<TimeSpan?> NextRetryAsync(
-        RuntimeContext? session, IRuntimeContext context, INodeComponent node, Exception error, int failures,
+        IRuntimeCapabilities? capabilities, IRuntimeContext context, INodeComponent node, Exception error, int failures,
         TimeSpan elapsed, CancellationToken ct)
     {
         if (context.RedirectRequested) return null;
-        if (session?.RetryPolicy is not { } policy) return null;
+        if (capabilities?.RetryPolicy is not { } policy) return null;
 
         try
         {
@@ -696,23 +699,23 @@ public sealed class RuntimeEngine
 
     // 按引擎原有方式记一次失败（一行日志），并把同一条失败交给可选的 sink。
     private static async Task ReportErrorAsync(
-        RuntimeContext? session, IRuntimeContext context,
+        IRuntimeCapabilities? capabilities, IRuntimeExecutionState? state, IRuntimeContext context,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
         ExecutionFailurePhase phase, INodeComponent? node,
         string message, Exception? error, CancellationToken ct)
     {
         context.Error(message);
-        await NotifyErrorAsync(session, context, bindings, phase, node, message, error, ct);
+        await NotifyErrorAsync(capabilities, state, context, bindings, phase, node, message, error, ct);
     }
 
     // 只交给 sink、不写日志：日志里已经有这条失败，或者本就不该有（宿主主动取消不是错误）。
     private static async Task NotifyErrorAsync(
-        RuntimeContext? session, IRuntimeContext context,
+        IRuntimeCapabilities? capabilities, IRuntimeExecutionState? state, IRuntimeContext context,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
         ExecutionFailurePhase phase, INodeComponent? node,
         string message, Exception? error, CancellationToken ct)
     {
-        if (session?.ErrorSink is not { } sink) return;
+        if (capabilities?.ErrorSink is not { } sink) return;
         var record = new ExecutionError(phase, node, message, error, context.Attempt, node is null ? -1 : NodeOrder(bindings, node));
         try
         {
@@ -727,13 +730,14 @@ public sealed class RuntimeEngine
     // 把这一轮驱动过的节点按逆序交给可选的补偿器（失败的驱动也以 null 登记）—— 前提是运行以 Failed/Cancelled 收尾。
     // 引擎自己什么都不回滚：一个节点的副作用是什么、哪些可逆，只有宿主知道。
     private static async Task CompensateAsync(
-        RuntimeContext? session, IRuntimeContext context,
+        IRuntimeCapabilities? capabilities, IRuntimeExecutionState? state, IRuntimeContext context,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings, RunOutcome outcome)
     {
-        if (session?.Compensation is not { } compensation) return;
+        if (capabilities?.Compensation is not { } compensation) return;
         if (outcome is not (RunOutcome.Failed or RunOutcome.Cancelled)) return;
+        if (state is null) return;
 
-        var completed = session.CompletedThisRun;
+        var completed = state.CompletedThisRun;
         for (var i = completed.Count - 1; i >= 0; i--)
         {
             var (node, output) = completed[i];
@@ -753,11 +757,12 @@ public sealed class RuntimeEngine
     // 发一条观察给可选的观察者，它拿它做什么都不影响运行：抛异常只换回一行日志。
     // 与日志写入器的契约正好相反（那边失败本身就是证据，必须上报），观察不是证据。
     private static Task ObserveAsync(
-        RuntimeContext? session, IRuntimeContext context, ExecutionObservationKind kind, INodeComponent? node,
+        IRuntimeCapabilities? capabilities, IRuntimeExecutionState? state, IRuntimeContext context,
+        ExecutionObservationKind kind, INodeComponent? node,
         string? detail, TimeSpan elapsed, CancellationToken ct)
     {
         // 没有观察者时不要进 async 状态机：这是每节点数次的热路径。
-        if (session?.Observer is not { } observer) return Task.CompletedTask;
+        if (capabilities?.Observer is not { } observer) return Task.CompletedTask;
         return ObserveCoreAsync(observer, context, kind, node, detail, elapsed, ct);
     }
 
@@ -828,28 +833,30 @@ public sealed class RuntimeEngine
 
     // 每成功驱动一个节点就把位置写下来（配了 store 才做）。写不下来不改变运行：一行日志，照常往下走。
     private static Task SaveCheckpointAsync(
-        RuntimeContext? session, IRuntimeContext context, CancellationToken ct, bool force = false)
+        IRuntimeCapabilities? capabilities, IRuntimeExecutionState? state, IRuntimeContext context,
+        CancellationToken ct, bool force = false)
     {
-        if (session?.CheckpointStore is not { } store) return Task.CompletedTask;
+        if (capabilities?.CheckpointStore is not { } store) return Task.CompletedTask;
+        if (state is null) return Task.CompletedTask;
 
-        var completed = session.CompletedCount;
-        var version = session.CompletedVersion;
+        var completed = state.CompletedCount;
+        var version = state.CompletedVersion;
         // 同一份快照只写一次；用登记版本而不是数量：重定向重驱同一节点时数量不变、产物却变了。
-        if (version == session.LastCheckpointVersion) return Task.CompletedTask;
-        if (!force && session.CheckpointInterval > 1 && completed % session.CheckpointInterval != 0)
+        if (version == state.LastCheckpointVersion) return Task.CompletedTask;
+        if (!force && state.CheckpointInterval > 1 && completed % state.CheckpointInterval != 0)
             return Task.CompletedTask;
 
-        return SaveCheckpointCoreAsync(session, context, store, version, ct);
+        return SaveCheckpointCoreAsync(state, context, store, version, ct);
     }
 
     private static async Task SaveCheckpointCoreAsync(
-        RuntimeContext session, IRuntimeContext context, IExecutionCheckpointStore store,
+        IRuntimeExecutionState state, IRuntimeContext context, IExecutionCheckpointStore store,
         int version, CancellationToken ct)
     {
         try
         {
-            await store.SaveAsync(session.Snapshot(), ct);
-            session.LastCheckpointVersion = version;
+            await store.SaveAsync(state.Snapshot(), ct);
+            state.LastCheckpointVersion = version;
         }
         catch (Exception ex)
         {
@@ -858,20 +865,8 @@ public sealed class RuntimeEngine
     }
 
     // 这次驱动报的级别：门面自带一份（分支私有，与 Data 同理），不在门面上时读会话。
-    private static ExecutionReportLevel? ReportedLevel(IRuntimeContext context, RuntimeContext? session)
-        => context is BranchRuntimeContext branch ? branch.ReportedLevel : session?.ReportedLevel;
-
-    // 引擎手里那个上下文背后的宿主会话。扇出分支拿到的是 BranchRuntimeContext 门面，
-    // 能力要透过它去取，否则门/观察者恰好在宽图最花时间的地方静默失效。
-    // 宿主自带 IRuntimeContext 实现时返回 null —— 与 MaxParallelBranches 同样的取舍：拿不到这些可选能力。
-    private static RuntimeContext? Session(IRuntimeContext context)
-        => context switch
-        {
-            RuntimeContext session => session,
-            // 嵌套扇出的门面套着外层门面，递归到宿主会话；只拆一层会让内层的门/观察者/检查点静默失效。
-            BranchRuntimeContext branch => Session(branch.Session),
-            _ => null,
-        };
+    private static ExecutionReportLevel? ReportedLevel(IRuntimeContext context, IRuntimeExecutionState? state)
+        => state?.ReportedLevel;
 
     // 距某个 Stopwatch.GetTimestamp 读数过了多久，供观察事件用。
     private static TimeSpan ElapsedSince(long timestamp)
