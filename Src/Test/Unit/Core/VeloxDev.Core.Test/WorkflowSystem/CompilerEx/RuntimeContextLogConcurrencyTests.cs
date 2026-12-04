@@ -80,15 +80,28 @@ public class RuntimeContextLogConcurrencyTests
                 }
             }
             catch (Exception ex) { observed = ex; }
-        });
+        })
+        {
+            // 测试失败时也必须让测试宿主退出：前台线程会一直等在 Continue 上，整个 dotnet test 随之挂住。
+            IsBackground = true,
+        };
 
         reader.Start();
-        Assert.IsTrue(collection.FirstMoveNext.Wait(2_000), "the reader never started enumerating");
+        var entered = collection.FirstMoveNext.Wait(TimeSpan.FromSeconds(10));
+        bool joined;
+        try
+        {
+            if (entered) context.Log("three");
+        }
+        finally
+        {
+            // 无论断言是否走到，都放行枚举器；否则这条线程会留在进程里。
+            collection.Continue.Set();
+            joined = reader.Join(TimeSpan.FromSeconds(10));
+        }
 
-        context.Log("three");
-        collection.Continue.Set();
-        reader.Join(2_000);
-
+        Assert.IsTrue(entered, "the reader never started enumerating");
+        Assert.IsTrue(joined, "the reader never left the blocking enumerator");
         Assert.IsInstanceOfType<InvalidOperationException>(observed,
             "enumerating the live Logs collection across an append must throw; SnapshotLogs is the safe path");
     }
