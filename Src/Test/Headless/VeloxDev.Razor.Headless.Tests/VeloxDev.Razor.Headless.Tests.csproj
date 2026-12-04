@@ -36,4 +36,8 @@
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../Shared/PerformanceBudget.cs" Link="PerformanceBudget.cs" />
+  </ItemGroup>
+
 </Project>
