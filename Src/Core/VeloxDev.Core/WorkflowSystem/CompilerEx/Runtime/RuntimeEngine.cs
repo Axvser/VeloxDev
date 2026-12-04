@@ -803,22 +803,23 @@ public sealed class RuntimeEngine
         if (session?.CheckpointStore is not { } store) return Task.CompletedTask;
 
         var completed = session.CompletedCount;
-        // 同一份快照只写一次；结束时的强制保存因此不会把最后一个周期保存重复一遍。
-        if (completed == session.LastCheckpointCount) return Task.CompletedTask;
+        var version = session.CompletedVersion;
+        // 同一份快照只写一次；用登记版本而不是数量：重定向重驱同一节点时数量不变、产物却变了。
+        if (version == session.LastCheckpointVersion) return Task.CompletedTask;
         if (!force && session.CheckpointInterval > 1 && completed % session.CheckpointInterval != 0)
             return Task.CompletedTask;
 
-        return SaveCheckpointCoreAsync(session, context, store, completed, ct);
+        return SaveCheckpointCoreAsync(session, context, store, version, ct);
     }
 
     private static async Task SaveCheckpointCoreAsync(
         RuntimeContext session, IRuntimeContext context, IExecutionCheckpointStore store,
-        int completed, CancellationToken ct)
+        int version, CancellationToken ct)
     {
         try
         {
             await store.SaveAsync(session.Snapshot(), ct);
-            session.LastCheckpointCount = completed;
+            session.LastCheckpointVersion = version;
         }
         catch (Exception ex)
         {

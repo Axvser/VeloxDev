@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.Serialization;
@@ -104,9 +105,11 @@ public static class CheckpointEx
 /// </para>
 /// <para>
 /// A save writes a temporary file, flushes it to disk and replaces the target. A crash or a concurrent reader
-/// therefore observes the previous complete document or the new one, never a half-written file. The document is
-/// streamed in both directions, so no whole-document string or byte array is allocated. Two store instances over
-/// the same path (the shape of two processes) are not gated against each other; the last complete save wins whole.
+/// therefore observes the previous complete document or the new one, never a half-written file. By default the
+/// document is streamed in both directions, so no whole-document string or byte array is allocated; the caller's
+/// thread performs the write. Pass <c>offloadWrites: true</c> to serialize synchronously (a snapshot) and move the
+/// blocking file I/O to the thread pool, at the cost of one full document string. Two store instances over the
+/// same path (the shape of two processes) are not gated against each other; the last complete save wins whole.
 /// </para>
 /// </remarks>
 public sealed class FileCheckpointStore : IExecutionCheckpointStore
@@ -115,19 +118,45 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
 
     /// <summary>Creates the store.</summary>
     /// <param name="path">The file to keep the checkpoint in. Created, with its directory, on the first save.</param>
+    /// <param name="offloadWrites">
+    /// <see langword="false"/> (the default) streams the document on the caller's thread with no whole-document
+    /// copy. <see langword="true"/> snapshots it to a string synchronously, then performs the blocking write and
+    /// fsync on the thread pool — use it when saves are issued from a UI thread.
+    /// </param>
     /// <exception cref="ArgumentNullException"><paramref name="path"/> is <c>null</c> or empty.</exception>
-    public FileCheckpointStore(string path)
+    public FileCheckpointStore(string path, bool offloadWrites = false)
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentNullException(nameof(path));
         Path = path;
+        OffloadWrites = offloadWrites;
     }
 
     /// <summary>The file this store reads and writes.</summary>
     public string Path { get; }
 
+    /// <summary>Whether the blocking write runs on the thread pool.</summary>
+    public bool OffloadWrites { get; }
+
     /// <inheritdoc />
     public async Task SaveAsync(ExecutionCheckpoint checkpoint, CancellationToken cancellationToken)
     {
+        if (OffloadWrites)
+        {
+            // 先同步序列化，拿到一份不受后续运行影响的快照；随后只把阻塞 I/O 交给线程池。
+            var json = checkpoint.SerializeCheckpoint();
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await Task.Run(() => WriteStringAtomically(json), CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+
+            return;
+        }
+
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -193,6 +222,33 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
 
     // 先写同目录临时文件并刷盘，再替换目标：崩溃或并发读只会看到旧版或新版，不会看到半份 JSON。
     // 直接写流，不先拼整份 string 与 byte[]：检查点越大，这两份临时副本越接近文档本身。
+    // 已序列化字符串的落盘路径：用于把阻塞 I/O 从调用线程移走。字符串本身是调用时拍下的快照。
+    private void WriteStringAtomically(string json)
+    {
+        var directory = System.IO.Path.GetDirectoryName(Path);
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+        var temp = Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(
+                       temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 8192, useAsync: false))
+            using (var writer = new StreamWriter(
+                       stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), 8192, leaveOpen: true))
+            {
+                writer.Write(json);
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+
+            Publish(temp);
+        }
+        finally
+        {
+            TryDelete(temp);
+        }
+    }
+
     private void WriteAtomically(ExecutionCheckpoint checkpoint)
     {
         var directory = System.IO.Path.GetDirectoryName(Path);
