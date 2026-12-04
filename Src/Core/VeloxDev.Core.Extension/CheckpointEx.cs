@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Buffers;
+using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.Serialization;
@@ -114,10 +116,11 @@ public static class CheckpointEx
 /// </remarks>
 public sealed class FileCheckpointStore : IExecutionCheckpointStore
 {
-    private const int LockAttempts = 100;
     private const int LockRetryMilliseconds = 10;
+    private static readonly TimeSpan DefaultLockTimeout = TimeSpan.FromSeconds(5);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly TimeSpan _lockTimeout;
     private PooledBufferStream? _offloadBuffer;
     private bool _runSidecarVerified;
 
@@ -130,15 +133,27 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
     /// </param>
     /// <param name="runId">
     /// The run this store serves; <see langword="null"/> (the default) accepts any checkpoint. When set, saving or
-    /// loading a checkpoint whose <see cref="ExecutionCheckpoint.RunId"/> differs is refused.
+    /// loading a checkpoint whose <see cref="ExecutionCheckpoint.RunId"/> differs is refused; a legacy checkpoint
+    /// with no id is accepted and stamped with this id.
+    /// </param>
+    /// <param name="lockTimeout">
+    /// How long a save/load waits for the cross-process lock; <see langword="null"/> (the default) waits five
+    /// seconds. Zero makes one attempt and throws.
     /// </param>
     /// <exception cref="ArgumentNullException"><paramref name="path"/> is <c>null</c> or empty.</exception>
-    public FileCheckpointStore(string path, bool offloadWrites = false, string? runId = null)
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="lockTimeout"/> is negative.</exception>
+    public FileCheckpointStore(
+        string path, bool offloadWrites = false, string? runId = null, TimeSpan? lockTimeout = null)
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentNullException(nameof(path));
+        var timeout = lockTimeout ?? DefaultLockTimeout;
+        if (timeout < TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(lockTimeout), timeout, "The lock timeout cannot be negative.");
+
         Path = path;
         OffloadWrites = offloadWrites;
         RunId = string.IsNullOrWhiteSpace(runId) ? null : runId;
+        _lockTimeout = timeout;
     }
 
     /// <summary>The file this store reads and writes.</summary>
@@ -150,6 +165,9 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
     /// <summary>The run this store serves, or <see langword="null"/> when it accepts any run.</summary>
     public string? RunId { get; }
 
+    /// <summary>How long a save/load waits for the cross-process lock.</summary>
+    public TimeSpan LockTimeout => _lockTimeout;
+
     /// <inheritdoc />
     public async Task SaveAsync(ExecutionCheckpoint checkpoint, CancellationToken cancellationToken)
     {
@@ -159,6 +177,8 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
             EnsureSaveBelongsToThisRun(checkpoint);
             using var fileLock = await AcquireFileLockAsync(cancellationToken).ConfigureAwait(false);
             EnsureRunSidecar();
+            if (checkpoint.RunId is null && RunId is { Length: > 0 } expected)
+                checkpoint.RunId = expected;
 
             if (OffloadWrites)
             {
@@ -243,18 +263,26 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
     private void EnsureSaveBelongsToThisRun(ExecutionCheckpoint checkpoint)
     {
         if (RunId is not { Length: > 0 } expected) return;
+        // 旧文档没有 id：先让 sidecar 核对归属，成功后再在 SaveAsync 里补上，避免失败路径改到调用方对象。
+        if (checkpoint.RunId is null) return;
         if (string.Equals(checkpoint.RunId, expected, StringComparison.Ordinal)) return;
         throw new InvalidOperationException(
             $"The checkpoint store '{Path}' belongs to run '{expected}', " +
-            $"but this checkpoint is for run '{checkpoint.RunId ?? "<none>"}'.");
+            $"but this checkpoint is for run '{checkpoint.RunId}'.");
     }
 
     private void EnsureLoadBelongsToThisRun(ExecutionCheckpoint checkpoint)
     {
         if (RunId is not { Length: > 0 } expected) return;
+        if (checkpoint.RunId is null)
+        {
+            checkpoint.RunId = expected;
+            return;
+        }
+
         if (string.Equals(checkpoint.RunId, expected, StringComparison.Ordinal)) return;
         throw new InvalidDataException(
-            $"The checkpoint file '{Path}' belongs to run '{checkpoint.RunId ?? "<none>"}', " +
+            $"The checkpoint file '{Path}' belongs to run '{checkpoint.RunId}', " +
             $"not run '{expected}'.");
     }
 
@@ -286,10 +314,38 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
             }
         }
 
+        WriteSidecarAtomically(sidecar, expected);
+        _runSidecarVerified = true;
+    }
+
+    // sidecar 很小，但半份 id 会让下一次启动把合法文件判成别人的 run；与 checkpoint 一样走临时文件 + 刷盘 + 替换。
+    private static void WriteSidecarAtomically(string sidecar, string id)
+    {
         var directory = System.IO.Path.GetDirectoryName(sidecar);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-        File.WriteAllText(sidecar, expected);
-        _runSidecarVerified = true;
+
+        var temp = sidecar + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(
+                       temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 256, useAsync: false))
+            using (var writer = new StreamWriter(
+                       stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), 256, leaveOpen: true))
+            {
+                writer.Write(id);
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+
+            if (File.Exists(sidecar))
+                File.Replace(temp, sidecar, destinationBackupFileName: null);
+            else
+                File.Move(temp, sidecar);
+        }
+        finally
+        {
+            TryDelete(temp);
+        }
     }
 
     // 跨进程锁：同一路径的 store 在写/读期间独占一个 .lock 文件；同进程的并发先由 _gate 串行化。
@@ -299,7 +355,8 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
 
         var lockPath = Path + ".lock";
-        for (var attempt = 1; ; attempt++)
+        var clock = Stopwatch.StartNew();
+        while (true)
         {
             try
             {
@@ -308,9 +365,18 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                if (attempt >= LockAttempts)
-                    throw new IOException($"The checkpoint lock '{lockPath}' is held by another process.", exception);
-                await Task.Delay(LockRetryMilliseconds, cancellationToken).ConfigureAwait(false);
+                var remaining = _lockTimeout - clock.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    throw new IOException(
+                        $"The checkpoint lock '{lockPath}' is still held after " +
+                        $"{_lockTimeout.TotalSeconds:F1} s.", exception);
+                }
+
+                var delay = remaining < TimeSpan.FromMilliseconds(LockRetryMilliseconds)
+                    ? remaining
+                    : TimeSpan.FromMilliseconds(LockRetryMilliseconds);
+                await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
             }
         }
     }

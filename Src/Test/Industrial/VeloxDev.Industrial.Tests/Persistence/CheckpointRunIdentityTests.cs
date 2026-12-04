@@ -92,13 +92,13 @@ public sealed class CheckpointRunIdentityTests
         Assert.IsFalse(mismatched.IsRunning);
     }
 
-    /// <summary>A lock held by another owner makes a save fail with a clear message instead of waiting forever.</summary>
+    /// <summary>A lock held by another owner makes a save fail within the configured timeout.</summary>
     [TestMethod]
-    public async Task AHeldLockFile_MakesASaveFailWithinTheRetryBudget()
+    public async Task AHeldLockFile_MakesASaveFailWithinTheConfiguredBudget()
     {
         var directory = NewDirectory();
         var path = Path.Combine(directory, "run.json");
-        var store = new FileCheckpointStore(path);
+        var store = new FileCheckpointStore(path, lockTimeout: TimeSpan.FromMilliseconds(150));
         using var held = new FileStream(
             path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 
@@ -108,7 +108,70 @@ public sealed class CheckpointRunIdentityTests
         clock.Stop();
 
         StringAssert.Contains(exception.Message, ".lock");
-        Assert.IsTrue(clock.Elapsed < TimeSpan.FromSeconds(10), $"the save waited {clock.Elapsed}");
+        Assert.IsTrue(clock.Elapsed < TimeSpan.FromSeconds(2), $"the save waited {clock.Elapsed}");
+    }
+
+    /// <summary>A lock released before the timeout lets the waiting save through.</summary>
+    [TestMethod]
+    public async Task ALockReleasedWithinTheBudget_LetsTheSaveThrough()
+    {
+        var directory = NewDirectory();
+        var path = Path.Combine(directory, "run.json");
+        var store = new FileCheckpointStore(path, lockTimeout: TimeSpan.FromSeconds(2));
+        var held = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
+        var save = store.SaveAsync(Checkpoint(null), CancellationToken.None);
+        await Task.Delay(100);
+        held.Dispose();
+
+        await save.WaitAsync(TimeSpan.FromSeconds(5));
+        var loaded = await store.LoadAsync(CancellationToken.None);
+        Assert.IsNotNull(loaded);
+    }
+
+    /// <summary>A legacy checkpoint with no RunId is accepted, normalized and stamped by an expected-id store.</summary>
+    [TestMethod]
+    public async Task LegacyCheckpointWithoutRunId_IsAcceptedAndStamped()
+    {
+        var directory = NewDirectory();
+        var path = Path.Combine(directory, "run.json");
+        await File.WriteAllTextAsync(path, Checkpoint(null).SerializeCheckpoint());
+
+        var store = new FileCheckpointStore(path, runId: "run-a");
+        var loaded = await store.LoadAsync(CancellationToken.None);
+        Assert.IsNotNull(loaded);
+        Assert.AreEqual("run-a", loaded.RunId, "an expected store normalizes a legacy document");
+
+        var toSave = Checkpoint(null);
+        await store.SaveAsync(toSave, CancellationToken.None);
+        Assert.AreEqual("run-a", toSave.RunId, "a save through an expected store stamps the caller's checkpoint");
+
+        var again = await store.LoadAsync(CancellationToken.None);
+        Assert.IsNotNull(again);
+        Assert.AreEqual("run-a", again.RunId);
+    }
+
+    /// <summary>The sidecar is a complete id after repeated saves, with no temporary file left behind.</summary>
+    [TestMethod]
+    public async Task Sidecar_IsCompleteAfterRepeatedSaves()
+    {
+        var directory = NewDirectory();
+        var path = Path.Combine(directory, "run.json");
+        var store = new FileCheckpointStore(path, runId: "run-a");
+
+        await store.SaveAsync(Checkpoint("run-a"), CancellationToken.None);
+        await store.SaveAsync(Checkpoint("run-a"), CancellationToken.None);
+
+        Assert.AreEqual("run-a", (await File.ReadAllTextAsync(path + ".run")).Trim());
+        Assert.IsEmpty(Directory.GetFiles(directory, "*.tmp"));
+    }
+
+    /// <summary>A negative lock timeout is a configuration error, not an immediate or infinite wait.</summary>
+    [TestMethod]
+    public void ANegativeLockTimeout_IsRejected()
+    {
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(
+            () => new FileCheckpointStore("unused.json", lockTimeout: TimeSpan.FromMilliseconds(-1)));
     }
 
     private string NewDirectory()
