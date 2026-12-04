@@ -113,6 +113,10 @@
   不先拼整份 string/byte[]，`Flush(true)` 后替换目标；读取同样从 `FileStream` 流式反序列化，读者以
   `FileShare.ReadWrite | FileShare.Delete` 打开并重试替换窗口。损坏的非空文件抛 `InvalidDataException`，
   缺失/空文件才返回 `null`（`CheckpointEx.cs`）。
+- **保存默认同步、可 opt-in 线程池**：默认在调用线程上流式同步写（最低分配）；`new FileCheckpointStore(path, offloadWrites: true)`
+  先同步 `SerializeCheckpoint()` 拍下字符串快照，再用 `Task.Run` 写盘，UI 线程不被序列化/fsync 堵住，代价是整份 string。
+  `VeloxJsonSerializer.WriteToAsync` 本身是异步的，但 async 写对每 token 分配，10k 条目约 21.6 MB
+  （同步流式约 0.36 MB），未采用。
 - **`ExecutionCheckpoint.FormatVersion` 当前为 1**：缺失（旧文档读成 `0`）按当前格式接受并在读入时归一化；
   `> 1` 或 `< 0` 抛 `InvalidDataException`（`CheckpointEx.EnsureSupported`）。新增成员先判断能否在不提版本的前提下读旧文档。
 

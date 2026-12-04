@@ -281,13 +281,16 @@ public sealed partial class RuntimeContext : IRuntimeContext
         get { lock (_stateGate) return [.. _completed]; }
     }
 
-    // 检查点节流用：当前完成数，以及最后一次成功保存时的完成数（避免结束时重复保存同一份快照）。
+    // 检查点节流用：当前完成数（决定保存周期）与登记版本（决定“这份快照是否已经保存过”）。
+    // 版本而不是数量：重定向会重驱同一节点，数量可能不变，但产物变了，仍必须保存。
     internal int CompletedCount
     {
         get { lock (_stateGate) return _completed.Count; }
     }
 
-    internal int LastCheckpointCount { get; set; }
+    internal int CompletedVersion { get; private set; }
+
+    internal int LastCheckpointVersion { get; set; }
 
     // 检查点用：这次运行那张图的「节点 → 键」有序表，RunAsync 开头算一次。形状与键都从它来。
     internal IReadOnlyList<(INodeComponent Node, string Key)>? CheckpointNodes { get; set; }
@@ -519,6 +522,8 @@ public sealed partial class RuntimeContext : IRuntimeContext
                 _completed.RemoveAll(entry => ReferenceEquals(entry.Node, node));
                 _completed.Add((node, value));
             }
+
+            CompletedVersion++;
         }
     }
 
@@ -532,7 +537,8 @@ public sealed partial class RuntimeContext : IRuntimeContext
         {
             _outputs.Clear();
             _completed.Clear();
-            LastCheckpointCount = 0;
+            CompletedVersion = 0;
+            LastCheckpointVersion = 0;
         }
     }
 

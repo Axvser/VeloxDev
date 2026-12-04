@@ -166,6 +166,25 @@ public sealed class CheckpointDurabilityTests
         Assert.IsTrue(loaded.Attempt is 1 or 2, $"the winner is one whole save, not a mix; got attempt {loaded.Attempt}");
     }
 
+    /// <summary>
+    /// The offloaded-write mode produces the same document; it exists so a UI host can keep its thread free.
+    /// </summary>
+    [TestMethod]
+    public async Task OffloadedWrites_ProduceTheSameCheckpoint()
+    {
+        var path = Path.Combine(NewDirectory(), "run.json");
+        var checkpoint = Checkpoint(7, entries: 500);
+
+        var store = new FileCheckpointStore(path, offloadWrites: true);
+        Assert.IsTrue(store.OffloadWrites);
+        await store.SaveAsync(checkpoint, CancellationToken.None);
+
+        var loaded = await new FileCheckpointStore(path).LoadAsync(CancellationToken.None);
+        Assert.IsNotNull(loaded);
+        Assert.AreEqual(checkpoint.Outputs.Count, loaded.Outputs.Count);
+        Assert.AreEqual(checkpoint.Attempt, loaded.Attempt);
+    }
+
     /// <summary>A successful save leaves only the checkpoint file, never its temporary sibling.</summary>
     [TestMethod]
     public async Task Saves_LeaveNoTemporaryFilesBehind()
