@@ -93,3 +93,4 @@
 
 - **闩锁必须在 Post 失败时复位**：Dashboard 与 SubAgentTree 的 `_rebuildQueued` 在 Post 抛异常时复位并写 `Debug`；否则面板/树此后不再刷新（`DispatchFailureTests.AFailedDashboardRebuildPost_DoesNotLatchTheQueuedFlag`、`SubAgentTreeDispatchFailureTests.AFailedTreeRebuildPost_DoesNotLatchTheQueuedFlag`）。
 - **UI 集合的清理回 UI 上下文**：`McpServerMemberViewModel.UnloadAsync` 的 `Tools.Clear()`/`LoadedToolCount` 经 `McpScope.RunOnUIAsync`（`DispatchFailureTests.UnloadingAServer_ClearsItsToolRowsOnTheUiContext`）。
+- **Rebuild 替换集合实例，不就地清理**：`AgentDashboardViewModel` 的 SystemTools/SkillTools/Skills/McpServers/SubAgents 每次重建都赋新 `ObservableCollection`（`[VeloxProperty]` setter 发通知）；`SubAgentTreeViewModel.Fill` 返回新集合，`ScopeRoot.Children` 与每个 `node.Children` 替换实例；`SubAgentTreeNodeViewModel.Children` 是 internal setter 并通知 `Children`/`HasChildren`，`Roots` 变化由 `OnPropertyChanged(nameof(Roots))` 广播。持有旧枚举器的消费者不会被打断（`ARebuild_DoesNotBreakAnOpen{SystemTools,Skills,Roots,Children}Enumerator`）。
