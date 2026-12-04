@@ -67,9 +67,17 @@ namespace VeloxDev.TransitionSystem
         {
             if (!thread.TryGet<SynchronizationContext>(out var context)) return false;
 
-            // Post 没有失败信号，只能按"已接受"记；真正的丢弃由帧侧的取消标记兜住。
-            context.Post(_ => action(), null);
-            return true;
+            // Post 没有失败信号：投递本身抛错时必须报 false，否则 PostAsync 会拿着永不完成的 TCS 等下去。
+            // 静默丢弃（关闭中的队列）仍只能由帧侧的取消标记兜住。
+            try
+            {
+                context.Post(_ => action(), null);
+                return true;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                return false;
+            }
         }
     }
 }

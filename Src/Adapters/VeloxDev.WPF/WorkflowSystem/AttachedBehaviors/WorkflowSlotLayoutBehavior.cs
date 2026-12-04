@@ -494,8 +494,21 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
 
         public bool Post(Action flush)
         {
-            owner.Dispatcher.BeginInvoke(flush, DispatcherPriority.Render);
-            return true;
+            var dispatcher = owner.Dispatcher;
+            if (dispatcher.HasShutdownStarted)
+            {
+                return false;
+            }
+
+            try
+            {
+                dispatcher.BeginInvoke(flush, DispatcherPriority.Render);
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
         }
     }
 

@@ -339,3 +339,7 @@ VeloxDev 的 Jalium 包引用低于 26.11.1，以上慢化与回归在当前树�
 - 契约本身（七角色职责、绑定挂在哪、`Viewport` 谁写、渲染就绪门、滚轮方向、缩放提交顺序、注册位置表、`dotnet new` 模板约定）—— 在 `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3 与 `skills/veloxdev-create-workflow/references/new-adapter.md`。
 - 这家怎么用（模板包怎么生成、demo 怎么跑、七个 GUI 页面的对照）—— `skills/veloxdev-create-workflow/references/gui/jalium.md` 与 `references/view-layer.md`。
 - 其余六家的差异 —— 同目录另外六份。
+
+## 七、slot 测量的投递结果
+
+`WorkflowSlotLayoutBehavior` 的 `JaliumSlotMeasurementHost.Post` 先看 `dispatcher.HasShutdownStarted`，再捕 `BeginInvoke` 的 `InvalidOperationException`，失败返回 false；Core 的 `WorkflowLayoutBatch.scheduled` 据此复位（`SlotMeasurementHostConcurrencyHeadlessTests.MeasurementHost_PostReturnsFalseWhenTheDispatcherIsShutDown`）。
