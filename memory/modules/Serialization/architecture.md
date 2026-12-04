@@ -119,6 +119,9 @@
   本身是异步的，但 async 写对每 token 分配，10k 条目约 21.6 MB，未采用。
 - **`ExecutionCheckpoint.FormatVersion` 当前为 1**：缺失（旧文档读成 `0`）按当前格式接受并在读入时归一化；
   `> 1` 或 `< 0` 抛 `InvalidDataException`（`CheckpointEx.EnsureSupported`）。新增成员先判断能否在不提版本的前提下读旧文档。
+- **run 归属与跨进程锁**：`ExecutionCheckpoint.RunId` 由引擎赋值；store 可带 expected run id，首次保存写
+  `<path>.run` sidecar，`<path>.lock` 在每次 Save/Load 期间以 `FileShare.None` 持有（100×10 ms 重试）。
+  同一路径上不同 run 的保存/加载被拒绝；同一 run 的并发由锁串行。
 
 ---
 

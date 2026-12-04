@@ -19,7 +19,7 @@
 | 验适配器采样器的覆盖面 | `Src/Test/AutoTest/`（独立 csproj，不在 `VeloxDev.slnx`） |
 | 验 AOT / 裁剪 | **仓库外**。仓库里没有探针源码或工程文件（`git ls-files` 零命中，`VeloxDev.slnx` 无 `TrimProbe`）—— 它不跑这里的测试，这里的测试也覆盖不到它（它有自己的验证线） |
 | 验 CLI 入口 | `Src/Cli/`，独立模块 |
-| 跨 TFM 行为一致 | 只有 **net8.0** 这一份资产被真正执行，见 §二 |
+| 跨 TFM 行为一致 | Core.Test 只执行 **net8.0** 资产（§二）；netstandard2.0 另由 `VeloxDev.Core.NetStandard.Tests` 绑定执行；net461 / net5.0 / netcoreapp3.0 仍只编译 |
 
 ---
 
