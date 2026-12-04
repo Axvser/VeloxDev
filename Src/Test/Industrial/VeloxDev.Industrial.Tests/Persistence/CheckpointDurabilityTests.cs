@@ -1,0 +1,246 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using VeloxDev.Core.WorkflowSystem.CompilerEx;
+using VeloxDev.Industrial.Tests.Support;
+using VeloxDev.Serialization;
+
+namespace VeloxDev.Industrial.Tests.Persistence;
+
+/// <summary>
+/// File-backed checkpoint durability: a reader never sees a half-written document, corruption is reported rather
+/// than silently treated as "no checkpoint", and independent store instances can share one path without leaving
+/// a broken file.
+/// </summary>
+[TestClass]
+public sealed class CheckpointDurabilityTests
+{
+    private const int TornReadEntries = 2_000;
+    private const int TornReadSaves = 20;
+
+    private readonly List<string> _directories = [];
+
+    /// <summary>Gets the per-test output sink.</summary>
+    public TestContext TestContext { get; set; } = null!;
+
+    /// <summary>Removes every scratch directory created by the test.</summary>
+    [TestCleanup]
+    public void Cleanup()
+    {
+        foreach (var directory in _directories) Scratch.Delete(directory);
+        _directories.Clear();
+    }
+
+    /// <summary>
+    /// A writer saving 2,000-entry checkpoints while a second store instance reads never exposes a partial
+    /// document: every successful read is a complete, parseable checkpoint.
+    /// </summary>
+    [TestMethod]
+    public async Task ConcurrentSavesAndLoads_NeverExposeATornCheckpoint()
+    {
+        var path = Path.Combine(NewDirectory(), "run.json");
+        var writerStore = new FileCheckpointStore(path);
+        var readerStore = new FileCheckpointStore(path);
+
+        await writerStore.SaveAsync(Checkpoint(0, TornReadEntries), CancellationToken.None);
+
+        var errors = new ConcurrentBag<string>();
+        var reads = 0;
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var writer = Task.Run(async () =>
+        {
+            for (var attempt = 1; attempt <= TornReadSaves; attempt++)
+            {
+                stop.Token.ThrowIfCancellationRequested();
+                await writerStore.SaveAsync(Checkpoint(attempt, TornReadEntries), stop.Token).ConfigureAwait(false);
+                await Task.Delay(1, stop.Token).ConfigureAwait(false);
+            }
+        });
+
+        var reader = Task.Run(async () =>
+        {
+            while (!writer.IsCompleted && !stop.IsCancellationRequested)
+            {
+                try
+                {
+                    var loaded = await readerStore.LoadAsync(stop.Token).ConfigureAwait(false);
+                    if (loaded is null)
+                    {
+                        errors.Add("a saved checkpoint read back as null");
+                    }
+                    else if (loaded.Outputs.Count != TornReadEntries)
+                    {
+                        errors.Add($"torn read: {loaded.Outputs.Count}/{TornReadEntries} entries");
+                    }
+                    else if (loaded.Attempt is < 0 or > TornReadSaves)
+                    {
+                        errors.Add($"impossible attempt {loaded.Attempt}");
+                    }
+                    else
+                    {
+                        Interlocked.Increment(ref reads);
+                    }
+                }
+                catch (InvalidDataException exception)
+                {
+                    errors.Add("torn read threw: " + exception.Message);
+                }
+                catch (IOException exception)
+                {
+                    errors.Add("read failed: " + exception.Message);
+                }
+
+                await Task.Delay(1, stop.Token).ConfigureAwait(false);
+            }
+        });
+
+        await Task.WhenAll(writer, reader);
+
+        Assert.IsEmpty(errors.ToArray(), string.Join(Environment.NewLine, errors.Take(5)));
+        Assert.IsTrue(reads > 0, "the reader never observed a saved checkpoint");
+
+        TestContext.WriteLine($"parallel reads={reads}, saves={TornReadSaves}, entries={TornReadEntries}");
+    }
+
+    /// <summary>
+    /// A file with content that is not a checkpoint is corruption and must be reported, not returned as
+    /// <see langword="null"/>.
+    /// </summary>
+    [TestMethod]
+    public async Task TruncatedFile_IsReportedAsCorrupt()
+    {
+        var path = Path.Combine(NewDirectory(), "run.json");
+        var complete = Checkpoint(1, entries: 10).SerializeCheckpoint();
+        await File.WriteAllTextAsync(path, complete[..(complete.Length / 2)]);
+
+        var exception = await Assert.ThrowsExactlyAsync<InvalidDataException>(
+            () => new FileCheckpointStore(path).LoadAsync(CancellationToken.None));
+
+        StringAssert.Contains(exception.Message, path, "the failure must name the file a host has to inspect");
+    }
+
+    /// <summary>An empty file means nothing was saved yet; it is not corruption.</summary>
+    [TestMethod]
+    public async Task EmptyFile_MeansNothingWasSaved()
+    {
+        var path = Path.Combine(NewDirectory(), "run.json");
+        await File.WriteAllTextAsync(path, string.Empty);
+
+        var loaded = await new FileCheckpointStore(path).LoadAsync(CancellationToken.None);
+
+        Assert.IsNull(loaded);
+    }
+
+    /// <summary>Text that is not JSON is corruption, and the file store says so.</summary>
+    [TestMethod]
+    public async Task UnrelatedText_IsReportedAsCorrupt()
+    {
+        var path = Path.Combine(NewDirectory(), "run.json");
+        await File.WriteAllTextAsync(path, "not a checkpoint");
+
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(
+            () => new FileCheckpointStore(path).LoadAsync(CancellationToken.None));
+    }
+
+    /// <summary>
+    /// Two store instances — the shape of two processes sharing one checkpoint path — never leave a broken file;
+    /// the last complete save wins whole.
+    /// </summary>
+    [TestMethod]
+    public async Task TwoStoresOnOnePath_LeaveAWholeCheckpoint()
+    {
+        var path = Path.Combine(NewDirectory(), "run.json");
+        var first = new FileCheckpointStore(path);
+        var second = new FileCheckpointStore(path);
+
+        for (var attempt = 0; attempt < 50; attempt++)
+        {
+            await first.SaveAsync(Checkpoint(1, entries: 100), CancellationToken.None);
+            await second.SaveAsync(Checkpoint(2, entries: 100), CancellationToken.None);
+        }
+
+        var loaded = await new FileCheckpointStore(path).LoadAsync(CancellationToken.None);
+
+        Assert.IsNotNull(loaded);
+        Assert.AreEqual(100, loaded.Outputs.Count, "the winning document is complete");
+        Assert.IsTrue(loaded.Attempt is 1 or 2, $"the winner is one whole save, not a mix; got attempt {loaded.Attempt}");
+    }
+
+    /// <summary>A successful save leaves only the checkpoint file, never its temporary sibling.</summary>
+    [TestMethod]
+    public async Task Saves_LeaveNoTemporaryFilesBehind()
+    {
+        var directory = NewDirectory();
+        var path = Path.Combine(directory, "run.json");
+        var store = new FileCheckpointStore(path);
+
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            await store.SaveAsync(Checkpoint(attempt, entries: 50), CancellationToken.None);
+        }
+
+        var files = Directory.GetFiles(directory);
+        Assert.HasCount(1, files);
+        Assert.AreEqual(Path.GetFullPath(path), Path.GetFullPath(files[0]));
+    }
+
+    /// <summary>A 10,000-entry checkpoint round-trips as one document inside the calibrated budget.</summary>
+    [TestMethod]
+    public async Task LargeCheckpoint_RoundTripsWithinBudget()
+    {
+        var path = Path.Combine(NewDirectory(), "run.json");
+        var store = new FileCheckpointStore(path);
+        var checkpoint = Checkpoint(7, entries: 10_000, characters: 64);
+
+        var write = await Measure.RunAsync(() => store.SaveAsync(checkpoint, CancellationToken.None));
+        var read = await Measure.RunAsync(async () =>
+        {
+            var loaded = await store.LoadAsync(CancellationToken.None);
+            Assert.IsNotNull(loaded);
+            Assert.AreEqual(10_000, loaded.Outputs.Count);
+        });
+
+        Assert.IsTrue(
+            write.Elapsed < MachineProfile.Budget(10_000),
+            $"writing 10,000 entries took {write.Elapsed.TotalSeconds:F1} s; {MachineProfile.Current.Describe()}");
+        Assert.IsTrue(
+            read.Elapsed < MachineProfile.Budget(10_000),
+            $"reading 10,000 entries took {read.Elapsed.TotalSeconds:F1} s; {MachineProfile.Current.Describe()}");
+
+        TestContext.WriteLine($"write: {write.Describe(10_000)}; read: {read.Describe(10_000)}");
+    }
+
+    private string NewDirectory()
+    {
+        var directory = Scratch.Create();
+        _directories.Add(directory);
+        return directory;
+    }
+
+    private static ExecutionCheckpoint Checkpoint(int attempt, int entries = 100, int characters = 128)
+    {
+        var outputs = new Dictionary<string, object?>(entries);
+        for (var index = 0; index < entries; index++)
+        {
+            outputs[$"n{index}"] = string.Create(
+                characters,
+                index,
+                static (span, value) =>
+                {
+                    for (var position = 0; position < span.Length; position++)
+                    {
+                        span[position] = (char)('a' + (value + position) % 26);
+                    }
+                });
+        }
+
+        return new ExecutionCheckpoint
+        {
+            Attempt = attempt,
+            Data = "root",
+            Outputs = outputs,
+            Shape = outputs.Keys.ToList(),
+            Types = outputs.Keys.Select(key => key + "#type").ToList(),
+        };
+    }
+}

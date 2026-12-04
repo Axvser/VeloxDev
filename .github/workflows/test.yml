@@ -1,0 +1,87 @@
+name: test
+
+# The industrial gate: every PR runs the core suites, the industrial stress suite, and the headless adapters.
+# Stress tests are serial by construction (`[assembly: DoNotParallelize]` in VeloxDev.Industrial.Tests) because
+# their budgets are measured on one machine. The nightly run adds the long soak.
+
+on:
+  pull_request:
+    paths:
+      - 'Src/**'
+      - 'VeloxDev.slnx'
+      - '.github/workflows/test.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'Src/**'
+      - 'VeloxDev.slnx'
+      - '.github/workflows/test.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veloxdev-test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  unit:
+    name: Core + industrial (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      # DemoScriptTests starts `python`; Ubuntu ships `python3` only.
+      - name: Provide the python entry point
+        if: runner.os == 'Linux'
+        run: sudo ln -sf "$(command -v python3)" /usr/local/bin/python
+
+      - name: Core tests
+        run: dotnet test Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj -c Debug --nologo
+
+      - name: Core.Extension tests
+        run: dotnet test Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/VeloxDev.Core.Extension.Test.csproj -c Debug --nologo
+
+      # The industrial project runs on Microsoft.Testing.Platform; on .NET 10 SDK `dotnet test` requires a
+      # solution-wide opt-in, so the project is executed directly. The soak is excluded; the nightly job owns it.
+      - name: Industrial stress tests
+        run: dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory!=Soak"
+
+  headless:
+    name: Headless adapters (windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run the headless adapter suites
+        shell: pwsh
+        run: ./Src/Test/Headless/run-headless-tests.ps1
+
+  soak:
+    name: Nightly soak
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      VELOXDEV_SOAK_SECONDS: '1800'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Soak
+        run: dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory=Soak"

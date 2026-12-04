@@ -109,8 +109,9 @@
 - **写侧缓冲只给异步面。** 同步写入器**不**缓冲，仍然直接写进 `TextWriter`。给同步面加缓冲会改变字符到达输出的**时机**，而那是对直接使用 `VeloxJsonWriter` 的调用方可见的行为。异步面有内部缓冲，收尾必须 `CompleteAsync()`。
 - **`Task` 而不是 `ValueTask`**：`ValueTask` 在 netstandard2.0/net461 上不在框架里，用它就得让生成产物
   随 TFM 变化 —— 而生成器跑在消费者的编译里，判断不了 TFM。
-- **`FileCheckpointStore` 的异步文件读写按 `#if NET8_0_OR_GREATER` 分档**：`File.WriteAllTextAsync`
-  是 .NET Core 2.0 起的 API，旧档保留同步写。
+- **`FileCheckpointStore` 的落盘按 `#if NET8_0_OR_GREATER` 分档**：两档都走「同目录临时文件 → `Flush(true)` →
+  替换目标」，只有异步/同步 I/O API 不同；读者以 `FileShare.ReadWrite | FileShare.Delete` 打开并重试一次
+  替换窗口。损坏的非空文件抛 `InvalidDataException`，缺失/空文件才返回 `null`（`CheckpointEx.cs`）。
 
 ---
 

@@ -1,0 +1,42 @@
+# VeloxDev.Industrial.Tests — 架构
+
+> 代码：`Src/Test/Industrial/VeloxDev.Industrial.Tests/`。按路径运行，不在 `VeloxDev.slnx`。
+
+---
+
+## 一、是什么
+
+串行压力套件，回答四件事：引擎在 1 万节点 / 256 分支 / 32 并发下是否仍完成；每节点分配与 Gen2 是否在预算内；失败注入后是否按重试/补偿/取消语义收尾；checkpoint 在并发、截断与崩溃窗口下是否仍是完整文档。
+
+它不替代 `Unit/` 的契约断言、`Headless/` 的适配器回归、`Benchmarks/` 的离线测量。压力数字只用于与本机预算比较，不是跨机器绝对基准。
+
+## 二、运行
+
+- 项目启用 `Microsoft.Testing.Platform`（`EnableMSTestRunner` + `OutputType=Exe`）。.NET 10 SDK 的 `dotnet test` 要求全仓 opt-in，因此用 `dotnet run --project ... -- --filter ...`，CI 同样。
+- `[assembly: DoNotParallelize]`：时间预算与 GC 读数是进程级的，两个测试并行会互相污染。测试内部的并发（并发 run、扇出分支）才是被测对象。
+- `VELOXDEV_SOAK_SECONDS` 控制长稳时长，默认 15 秒；夜间 CI 设 1800。`TestCategory=Soak` 用于分离长稳。
+
+## 三、预算模型
+
+- `MachineProfile` 用固定 1M 次整数循环校准本机，`SpeedFactor` 夹在 `[0.5, 20]`；`Budget(nominal)` 与 `ParallelBudget(nominal, workers)` 按它缩放，后者再按 `workers / ProcessorCount` 计波次。
+- 分配量、Gen2 次数、保留堆是绝对量，不随机型缩放。
+- `Measure.RunAsync` 先做全收集，再量 `GC.GetTotalAllocatedBytes`、Gen2 与墙钟。
+- 长稳在每次取样前设置 `GCLargeObjectHeapCompactionMode.CompactOnce`；断言看「后半段仍增长」与最近 64 个 `WeakReference` 探针，而不是单个绝对数。
+
+## 四、夹具
+
+- 引擎探针直接链接 `Core.Test` 的 `ProbeNodes.cs` / `ProbeGraph.cs`，不复制。
+- `Scratch.Create` 先试 OS 临时目录，被沙箱拒绝时退到测试输出目录；`Scratch.Delete` 收尾。
+- 复用同一张 `ProbeGraph` 时，每轮后 `ProbeNode.Calls` 与 `AttachedContexts` 必须清空；它们会按轮累积，读数看起来像产品泄漏。
+
+## 五、入口
+
+| 要改 | 打开 |
+|---|---|
+| 引擎规模 / 延迟 / 分配 | `Engine/EngineScaleTests.cs` |
+| 重试、补偿、取消风暴、失败汇 | `Engine/EngineFaultTests.cs` |
+| checkpoint 原子性、损坏、并发 | `Persistence/CheckpointDurabilityTests.cs` |
+| 截断文档不得静默变小 | `Persistence/SerializerCorruptionTests.cs` |
+| 长稳与保留量 | `Soak/SoakTests.cs` |
+| 预算 / 校准 / 测量 | `Support/MachineProfile.cs`、`Support/Measurement.cs` |
+| 可写目录选择 | `Support/Scratch.cs` |
