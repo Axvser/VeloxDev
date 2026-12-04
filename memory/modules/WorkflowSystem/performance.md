@@ -50,7 +50,9 @@
 
 ## 运行时状态
 
-- `RuntimeContext.RegisterOutput` 用 `_completedNodes` 去重：首次登记只追加，重定向/重试重登记才 `RemoveAll`。改回每节点扫描 `_completed` 会让 10 万节点链从约 0.9 s 退化到约 12 s（本机 16 逻辑核、Debug；`EngineCeilingTests.RegisteringOneHundredThousandDistinctOutputs_StaysLinear` 钉住）。
+- `RuntimeContext.RegisterOutput` 用 `_completedNodes` 去重：首次登记只追加，重定向/重试重登记才 `RemoveAll`。改回每节点扫描 `_completed` 会让 10 万节点链从约 0.5 s 退化到约 12 s（本机 16 逻辑核、Debug；`EngineCeilingTests` 钉住）。
+- `MaxRetainedLogs=0` 且无 `LogWriter` 时，`AppendLog` 只推进序号；观察者或检查点 store 为空时走非 async 快路径；没有检查点 store/恢复时不构建整图键表。10 万节点链从约 0.9 s 降到约 0.5 s。
+- `RuntimeContext.CheckpointInterval` 默认 1（每节点保存）。检查点是全量快照：1500 节点上 N=1 约 2.2 s，N=100 约 25 ms（内存 store，本机；文件 store 另有每写一次 fsync）。扇出组边界与 Completed 结束仍强制保存。
 
 ## 计时
 

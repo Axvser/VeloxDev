@@ -31,11 +31,11 @@ public sealed class EngineCeilingTests
         var graph = ProbeGraph.Compile(start);
         compileClock.Stop();
         Assert.IsTrue(
-            compileClock.Elapsed < MachineProfile.Budget(4_000),
+            compileClock.Elapsed < MachineProfile.Budget(2_000),
             $"compiling {count} nodes took {compileClock.Elapsed.TotalMilliseconds:F0} ms; {MachineProfile.Current.Describe()}");
 
         var context = new RuntimeContext { MaxRetainedLogs = 0 };
-        var budget = MachineProfile.Budget(4_000);
+        var budget = MachineProfile.Budget(2_000);
         var runClock = Stopwatch.StartNew();
         await RunWithinBudget(graph, context, budget);
         runClock.Stop();

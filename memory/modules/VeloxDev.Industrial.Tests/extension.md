@@ -27,6 +27,7 @@
 | 损坏文件 | 非空且解析失败断言 `InvalidDataException` | 把损坏当成 `null`：静默丢恢复点，生产上会从头重跑 |
 | 规模 | 10k 与 100k 两档，或直接测 per-node 操作 | 只测 2k：O(n²) 在小图上仍像线性 |
 | checkpoint 新字段 | 先判断能否不提 `FormatVersion` 读旧文档；提版本就加拒绝测试 | 直接加成员：缺字段读成默认值，旧文档被当成合法 |
+| 大图 checkpoint | 设 `CheckpointInterval`，让写入次数与重驱窗口成反比 | 默认每节点保存：全量快照 O(n²)，文件 store 还每节点 fsync |
 
 ## 三、联动
 
