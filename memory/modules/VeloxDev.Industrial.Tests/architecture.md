@@ -43,6 +43,7 @@
 | checkpoint 节流、最终保存、重驱窗口 | `Persistence/CheckpointIntervalTests.cs` |
 | checkpoint 的 run 归属、sidecar、跨进程锁 | `Persistence/CheckpointRunIdentityTests.cs` |
 | 节点的稳定 idempotency key | `Engine/IdempotencyKeyTests.cs` |
+| 运行/节点超时语义 | `Engine/TimeoutSemanticsTests.cs` |
 | 真实 kill 后的进程级恢复 | `Persistence/CheckpointCrashRecoveryTests.cs` + `VeloxDev.Industrial.CrashHost` |
 | 旧/当前/更高版本 checkpoint 文档矩阵与 Rekey | `Persistence/CheckpointSchemaMatrixTests.cs` |
 | 截断文档不得静默变小 | `Persistence/SerializerCorruptionTests.cs` |
