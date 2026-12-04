@@ -248,6 +248,11 @@ public sealed partial class RuntimeContext : IRuntimeContext
     // 只有 ResetOutputs 清它，绝不按趟清 —— 于是重定向跳过的前缀（第一趟驱动过、之后再不驱动）也仍在这一轮该负责的范围内。
     private readonly List<(INodeComponent Node, object? Output)> _completed = [];
 
+    // 与 _completed 同步：首次登记不必扫描列表；只有重定向/重试把同一节点再登记时才走一次删除。
+    // 用引用比较与 _outputs 保持一致，避免节点重写 Equals 后两个结构给出不同答案。
+    private readonly HashSet<INodeComponent> _completedNodes =
+        new(WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
+
     // 本轮的成功列表（含产物），补偿器按它逆序回调。
     internal IReadOnlyList<(INodeComponent Node, object? Output)> CompletedThisRun
     {
@@ -452,8 +457,15 @@ public sealed partial class RuntimeContext : IRuntimeContext
             // 登记即「这个节点本轮驱动过」，补偿走的就是这个信号；失败的驱动同样在这里登记 null。
             // 放在这里而不是引擎的调用点上，是因为这个方法本身就是驱动完毕的信号。重跑把它移到末尾：一轮结束时
             // 立着的效果，是这个节点最近一次驱动留下的那个。
-            _completed.RemoveAll(entry => ReferenceEquals(entry.Node, node));
-            _completed.Add((node, value));
+            if (_completedNodes.Add(node))
+            {
+                _completed.Add((node, value));
+            }
+            else
+            {
+                _completed.RemoveAll(entry => ReferenceEquals(entry.Node, node));
+                _completed.Add((node, value));
+            }
         }
     }
 
@@ -467,6 +479,7 @@ public sealed partial class RuntimeContext : IRuntimeContext
         {
             _outputs.Clear();
             _completed.Clear();
+            _completedNodes.Clear();
         }
     }
 

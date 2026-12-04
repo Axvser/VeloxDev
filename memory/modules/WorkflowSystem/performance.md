@@ -48,6 +48,10 @@
 - Avalonia：`BoxShadowsSampler` 按属性复用 List；祖先遍历用 `GetVisualParent()` 循环；指针路由用池化 args；`Modifiers()` 用按位测试而不是 `Enum.HasFlag`。
 - WinUI：`ViewChanged` 中间 tick 走轻路径；`ViewLayoutTracker` 复用 `DispatcherQueueHandler`；`WorkflowSlotLayoutBehavior` 的 `LayoutUpdated` 用 `ActualWidth/Height + Canvas.Left/Top` 廉价键门控；minimap 节点层用几何指纹。
 
+## 运行时状态
+
+- `RuntimeContext.RegisterOutput` 用 `_completedNodes` 去重：首次登记只追加，重定向/重试重登记才 `RemoveAll`。改回每节点扫描 `_completed` 会让 10 万节点链从约 0.9 s 退化到约 12 s（本机 16 逻辑核、Debug；`EngineCeilingTests.RegisteringOneHundredThousandDistinctOutputs_StaysLinear` 钉住）。
+
 ## 计时
 
 - `TickManager` 有弱注册路径 `RegisterBehaviourWeak` / `[Tickable(Weak = true)]`：渠道只留弱引用，死条目在下一次缓存重建时清掉。`TreeHelper` 用它；静态渠道不阻止丢弃的树被回收。回归测试：`WeakTickableTests`。
