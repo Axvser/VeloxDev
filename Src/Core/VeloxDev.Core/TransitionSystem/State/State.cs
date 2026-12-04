@@ -94,29 +94,27 @@ public class StateCore : IFrameState
 
     /// <inheritdoc />
     public virtual void SetInterpolator(ITransitionProperty propertyInfo, ISampler interpolator)
-    {
-        if (_interpolators.TryGetValue(propertyInfo, out _))
-        {
-            _interpolators[propertyInfo] = interpolator;
-        }
-        else
-        {
-            _interpolators.TryAdd(propertyInfo, interpolator);
-        }
-    }
+        => SetLastWriterWins(_interpolators, propertyInfo, interpolator);
     /// <inheritdoc />
     public virtual void SetValue(ITransitionProperty propertyInfo, object? value)
     {
         RejectPathConflict(propertyInfo);
+        SetLastWriterWins(_values, propertyInfo, value);
+    }
 
-        if (_values.TryGetValue(propertyInfo, out _))
+    // 写入必须是单次原子操作：先 TryGetValue 再 TryAdd 会让并发新增中的后写者静默落败（TryAdd 失败即丢值）。
+    // 同一引用已经装着时不写，省掉一次无意义的字典写入。
+    private static void SetLastWriterWins<TValue>(
+        ConcurrentDictionary<ITransitionProperty, TValue> target,
+        ITransitionProperty property,
+        TValue value)
+    {
+        if (target.TryGetValue(property, out var existing) && ReferenceEquals(existing, value))
         {
-            _values[propertyInfo] = value;
+            return;
         }
-        else
-        {
-            _values.TryAdd(propertyInfo, value);
-        }
+
+        target[property] = value;
     }
 
     /// <summary>
@@ -197,16 +195,7 @@ public class StateCore : IFrameState
     }
     /// <inheritdoc />
     public virtual void SetOptions(ITransitionProperty property, object? options)
-    {
-        if (_options.TryGetValue(property, out _))
-        {
-            _options[property] = options;
-        }
-        else
-        {
-            _options.TryAdd(property, options);
-        }
-    }
+        => SetLastWriterWins(_options, property, options);
     /// <inheritdoc />
     public virtual void SetOptions(PropertyInfo propertyInfo, object? options)
     {

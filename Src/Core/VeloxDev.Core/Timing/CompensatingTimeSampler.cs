@@ -114,8 +114,9 @@ public sealed class CompensatingTimeSampler : TimeSamplerCore, ICompensatingTime
     /// <inheritdoc />
     public void Reset()
     {
-        _lastTicks = Source.Ticks;
-        _epoch = Source.Epoch;
+        var (epoch, ticks) = ReadCoherentSample();
+        _lastTicks = ticks;
+        _epoch = epoch;
         _acc = 0;
         _earned = 0;
         _delivered = 0;
@@ -125,8 +126,7 @@ public sealed class CompensatingTimeSampler : TimeSamplerCore, ICompensatingTime
     /// <inheritdoc />
     public int Advance(out TimeSample sample)
     {
-        var epoch = Source.Epoch;
-        var now = Source.Ticks;
+        var (epoch, now) = ReadCoherentSample();
 
         // 总线 rebase（pause/resume/seek/SetRate）后累计基准失效：欠账按 epoch 丢弃，绝不事后补还。
         // 向后 seek 若照常结算会还出负账，向前 seek 会凭空补出一串从未发生过的步。
@@ -171,5 +171,21 @@ public sealed class CompensatingTimeSampler : TimeSamplerCore, ICompensatingTime
             ? new TimeSample(_step, TimeSpan.FromTicks(_delivered * _step.Ticks), _delivered, epoch)
             : default;
         return count;
+    }
+
+    // epoch 与 ticks 必须来自同一时刻：先读 epoch、再读 ticks、再复核 epoch，两次 epoch 相等才接受。
+    // rebase 只让 epoch 变，所以重试到稳定即可；否则夹在两次读之间的 rebase 会把旧 epoch 配上新位置，
+    // 向前跳被结算成一大段欠账，向后跳被结算成负账。
+    private (long Epoch, long Ticks) ReadCoherentSample()
+    {
+        while (true)
+        {
+            var epoch = Source.Epoch;
+            var ticks = Source.Ticks;
+            if (epoch == Source.Epoch)
+            {
+                return (epoch, ticks);
+            }
+        }
     }
 }

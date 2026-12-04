@@ -28,6 +28,7 @@ namespace VeloxDev.TransitionSystem;
 public abstract class FramePacerCore : IDisposable
 {
     private Action? _pending;
+    private int _disposed;
 
     /// <summary>
     /// Arranges for <paramref name="continuation"/> to run once, no earlier than <paramref name="interval"/> from
@@ -53,6 +54,15 @@ public abstract class FramePacerCore : IDisposable
 
         // 先挂续体再起表：反过来的话，一个立刻到期的定时器可能在续体挂上之前就 tick 了。
         Volatile.Write(ref _pending, continuation);
+
+        // 发布之后再核对一次释放状态：Dispose 的交换可能发生在上面的写之前，那样这个续体就没人放行。
+        // 两边都靠同一处 Interlocked.Exchange 取续体，非空的那一方负责调用，所以恰好一次。
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            Interlocked.Exchange(ref _pending, null)?.Invoke();
+            return;
+        }
+
         Arm(interval);
     }
 
@@ -96,6 +106,9 @@ public abstract class FramePacerCore : IDisposable
     /// </remarks>
     public virtual void Dispose()
     {
+        // 先置标志再交换：Schedule 若在交换之后才发布，它能从标志看到释放已发生并自行放行。
+        Interlocked.Exchange(ref _disposed, 1);
+
         Disarm();
 
         // 放行挂着的续体——这正是「释放一个 pacer」在语义上必须做的事。

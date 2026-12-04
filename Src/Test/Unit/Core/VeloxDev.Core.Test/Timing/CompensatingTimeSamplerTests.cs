@@ -285,4 +285,109 @@ public class CompensatingTimeSamplerTests
             source.Position - pushedTime < TimeSpan.FromMilliseconds(11),
             $"after draining, at most a sub-step may remain (position {source.Position}, pushed {pushedTime})");
     }
+
+    [TestMethod]
+    public void ARebaseBetweenTheEpochAndTicksReadsIsNotPaidAsABurst()
+    {
+        var source = new ScriptedTimeSource();
+        var sampler = new CompensatingTimeSampler(source, Step)
+        {
+            MaxStepsPerCall = int.MaxValue,
+            MaxPendingSteps = int.MaxValue,
+        };
+
+        source.Advance(TimeSpan.FromTicks(Step.Ticks * 3));
+        Assert.AreEqual(3, sampler.Advance(out _));
+
+        // 下一次 Advance 会在「读完 epoch、还没读 ticks」的窗口里发生一次向前 seek。两次读各自都对，
+        // 但配起来是「旧 epoch + 新位置」——照常结算就会补出一串从未发生过的步。
+        source.OnTicksRead = s => s.Rebase(s.Ticks + TimeSpan.FromSeconds(5).Ticks);
+
+        Assert.AreEqual(
+            0,
+            sampler.Advance(out _),
+            "a rebase landing between the two reads must be seen, not paid as a burst");
+    }
+
+    [TestMethod]
+    public void ResetDoesNotBankARebaseThatLandsBetweenItsReads()
+    {
+        var source = new ScriptedTimeSource();
+        var sampler = new CompensatingTimeSampler(source, Step);
+
+        source.Advance(TimeSpan.FromTicks(Step.Ticks * 3));
+        Assert.AreEqual(3, sampler.Advance(out _));
+
+        // Reset 的两次读之间来一次向前 seek。只按先后存下两次读，就会把「新 epoch + 旧位置」当成基准，
+        // 于是下一次 Advance 把这 5 秒全部结算成欠账。
+        source.OnEpochRead = s => s.Rebase(s.Ticks + TimeSpan.FromSeconds(5).Ticks);
+
+        sampler.Reset();
+
+        Assert.AreEqual(0, sampler.Advance(out _), "Reset must anchor after the rebase, not before it");
+    }
+}
+
+/// <summary>
+/// A hand-driven source whose reads can run a scripted action before the value is returned.
+/// </summary>
+/// <remarks>
+/// A plain field cannot expose the window between <see cref="Epoch"/> and <see cref="Ticks"/>: two reads of plain
+/// fields are indistinguishable from a coherent pair. This source lets a test make a rebase land inside that window,
+/// which is the only way the sampler's missing coherence check is observable.
+/// </remarks>
+internal sealed class ScriptedTimeSource : ITimeSource
+{
+    private long _ticks;
+    private long _epoch;
+
+    public long TicksPerSecond => TimeSpan.TicksPerSecond;
+
+    public long Ticks
+    {
+        get
+        {
+            var hook = OnTicksRead;
+            OnTicksRead = null;
+            hook?.Invoke(this);
+            return _ticks;
+        }
+    }
+
+    public TimeSpan Position => TimeConversion.TicksToTimeSpan(_ticks, TicksPerSecond);
+
+    public double Rate => 1d;
+
+    public bool IsPaused => false;
+
+    public bool IsAdvancing => true;
+
+    public long Epoch
+    {
+        get
+        {
+            var hook = OnEpochRead;
+            OnEpochRead = null;
+            hook?.Invoke(this);
+            return _epoch;
+        }
+    }
+
+    /// <summary>Runs once, inside the next <see cref="Ticks"/> read, before the value is returned.</summary>
+    public Action<ScriptedTimeSource>? OnTicksRead { get; set; }
+
+    /// <summary>Runs once, inside the next <see cref="Epoch"/> read, before the value is returned.</summary>
+    public Action<ScriptedTimeSource>? OnEpochRead { get; set; }
+
+    /// <summary>Moves the position without rebasing.</summary>
+    public void Advance(TimeSpan amount) => _ticks += amount.Ticks;
+
+    /// <summary>Moves the position and bumps the epoch together, as a seek does.</summary>
+    public void Rebase(long ticks)
+    {
+        _ticks = ticks;
+        _epoch++;
+    }
+
+    public Task WaitWhileStalledAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
