@@ -207,6 +207,14 @@ public sealed class CheckpointDurabilityTests
             read.Elapsed < MachineProfile.Budget(10_000),
             $"reading 10,000 entries took {read.Elapsed.TotalSeconds:F1} s; {MachineProfile.Current.Describe()}");
 
+        // 保存/读取都走流；先拼整份 string 或 byte[] 会让每条文档再复制两份。
+        Assert.IsTrue(
+            write.BytesPer(10_000) < 128,
+            $"writing 10,000 entries allocated {write.BytesPer(10_000):F0} B/entry (budget 128); {write.Describe(10_000)}");
+        Assert.IsTrue(
+            read.BytesPer(10_000) < 600,
+            $"reading 10,000 entries allocated {read.BytesPer(10_000):F0} B/entry (budget 600); {read.Describe(10_000)}");
+
         TestContext.WriteLine($"write: {write.Describe(10_000)}; read: {read.Describe(10_000)}");
     }
 

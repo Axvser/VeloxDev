@@ -50,9 +50,10 @@
 
 ## 运行时状态
 
-- `RuntimeContext.RegisterOutput` 用 `_completedNodes` 去重：首次登记只追加，重定向/重试重登记才 `RemoveAll`。改回每节点扫描 `_completed` 会让 10 万节点链从约 0.5 s 退化到约 12 s（本机 16 逻辑核、Debug；`EngineCeilingTests` 钉住）。
-- `MaxRetainedLogs=0` 且无 `LogWriter` 时，`AppendLog` 只推进序号；观察者或检查点 store 为空时走非 async 快路径；没有检查点 store/恢复时不构建整图键表。10 万节点链从约 0.9 s 降到约 0.5 s。
-- `RuntimeContext.CheckpointInterval` 默认 1（每节点保存）。检查点是全量快照：1500 节点上 N=1 约 2.2 s，N=100 约 25 ms（内存 store，本机；文件 store 另有每写一次 fsync）。扇出组边界与 Completed 结束仍强制保存。
+- `RuntimeContext.RegisterOutput` 用 `_outputs` 的成员关系判首次登记：首次只追加 `_completed`，重定向/重试重登记才 `RemoveAll`。改回每节点扫描 `_completed` 会让 10 万节点链从约 0.5 s 退化到约 12 s（本机 16 逻辑核、Debug；`EngineCeilingTests` 钉住）。10 万次注册约 25 ms / 16.7 MB。
+- `MaxRetainedLogs=0` 且无 `LogWriter` 时，`AppendLog` 只推进序号；观察者或检查点 store 为空时走非 async 快路径；没有检查点 store/恢复时不构建整图键表。10 万节点链约 0.5 s，2000 节点每节点约 756 B（探针图，含记录）。
+- `RuntimeContext.CheckpointInterval` 默认 1（每节点保存）。`Snapshot` 用 `CheckpointKeys` 做 O(1) 键查找，并缓存 shape/types；没有索引时每份快照按节点线性扫描，1500 节点 N=1 从约 2.2 s 降到约 98 ms（内存 store，本机）。N=100 约 3 ms；文件 store 另有每写一次 fsync。
+- `FileCheckpointStore` 的保存/读取都走流：10k 条目写约 37 B/entry（此前先拼 string + byte[] 约 608 B/entry），读约 415 B/entry（此前先读整份 string 约 876 B/entry）。
 
 ## 计时
 
