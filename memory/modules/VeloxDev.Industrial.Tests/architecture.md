@@ -6,7 +6,7 @@
 
 ## 一、是什么
 
-串行压力套件，回答四件事：引擎在 1 万节点 / 256 分支 / 32 并发下是否仍完成；每节点分配与 Gen2 是否在预算内；失败注入后是否按重试/补偿/取消语义收尾；checkpoint 在并发、截断与崩溃窗口下是否仍是完整文档。
+串行压力套件，回答四件事：引擎在 10 万节点 / 4096 分支 / 128 并发下是否仍完成；每节点分配、Gen2 与去重结构是否在预算内；失败注入后是否按重试/补偿/取消语义收尾；checkpoint 在并发、截断、版本升级与崩溃窗口下是否仍是完整文档。
 
 它不替代 `Unit/` 的契约断言、`Headless/` 的适配器回归、`Benchmarks/` 的离线测量。压力数字只用于与本机预算比较，不是跨机器绝对基准。
 
@@ -34,8 +34,12 @@
 | 要改 | 打开 |
 |---|---|
 | 引擎规模 / 延迟 / 分配 | `Engine/EngineScaleTests.cs` |
+| 10 万节点 / 4096 分支 / 128 并发；`RegisterOutput` 线性度 | `Engine/EngineCeilingTests.cs` |
 | 重试、补偿、取消风暴、失败汇 | `Engine/EngineFaultTests.cs` |
+| 固定种子的随机故障 + 512 分支取消 | `Engine/EngineChaosTests.cs` |
 | checkpoint 原子性、损坏、并发 | `Persistence/CheckpointDurabilityTests.cs` |
+| checkpoint 版本拒绝 / 旧文档归一化 | `Persistence/CheckpointVersionTests.cs` |
+| 保存失败后的至少一次重驱 | `Persistence/CheckpointRecoveryTests.cs` |
 | 截断文档不得静默变小 | `Persistence/SerializerCorruptionTests.cs` |
 | 长稳与保留量 | `Soak/SoakTests.cs` |
 | 预算 / 校准 / 测量 | `Support/MachineProfile.cs`、`Support/Measurement.cs` |
