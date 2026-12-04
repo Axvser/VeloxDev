@@ -54,8 +54,8 @@ public static partial class VeloxJsonSerializer
         if (output is null) throw new ArgumentNullException(nameof(output));
         if (value is null) throw new ArgumentNullException(nameof(value));
 
-        var previous = _excludedTypes;
-        _excludedTypes = excludedTypes is { Count: > 0 } ? [.. excludedTypes] : null;
+        var previous = _excludedTypes.Value;
+        _excludedTypes.Value = excludedTypes is { Count: > 0 } ? [.. excludedTypes] : null;
 
         try
         {
@@ -65,7 +65,7 @@ public static partial class VeloxJsonSerializer
         }
         finally
         {
-            _excludedTypes = previous;
+            _excludedTypes.Value = previous;
         }
     }
 

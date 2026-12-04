@@ -1,6 +1,7 @@
 ﻿using System;
 using System.IO;
 using System.Text;
+using System.Threading;
 
 namespace VeloxDev.Serialization;
 
@@ -32,17 +33,18 @@ public static partial class VeloxJsonSerializer
     /// </para>
     /// <para>
     /// Ambient rather than a parameter because the writers are generated: a per-call parameter would have to be
-    /// threaded through every one of them. One thread writes one document, and the scope clears on the way out.
+    /// threaded through every one of them. It is an <see cref="AsyncLocal{T}"/> rather than a thread-static field
+    /// because an await can resume on another thread, and the document's exclusions must follow it; the scope
+    /// clears on the way out.
     /// </para>
     /// </remarks>
-    [ThreadStatic]
-    private static System.Collections.Generic.HashSet<Type>? _excludedTypes;
+    private static readonly AsyncLocal<System.Collections.Generic.HashSet<Type>?> _excludedTypes = new();
 
     /// <summary>Whether a member declared as <paramref name="declaredType"/> is left out of the current document.</summary>
     /// <param name="declaredType">The member's declared type.</param>
     /// <returns><see langword="true"/> when the current write excludes it.</returns>
     public static bool IsExcluded(Type declaredType)
-        => _excludedTypes is not null && _excludedTypes.Contains(declaredType);
+        => _excludedTypes.Value is not null && _excludedTypes.Value.Contains(declaredType);
 
     /// <summary>
     /// Writes a value as a document.
@@ -79,8 +81,8 @@ public static partial class VeloxJsonSerializer
         if (output is null) throw new ArgumentNullException(nameof(output));
         if (value is null) throw new ArgumentNullException(nameof(value));
 
-        var previous = _excludedTypes;
-        _excludedTypes = excludedTypes is { Count: > 0 } ? [.. excludedTypes] : null;
+        var previous = _excludedTypes.Value;
+        _excludedTypes.Value = excludedTypes is { Count: > 0 } ? [.. excludedTypes] : null;
 
         try
         {
@@ -92,7 +94,7 @@ public static partial class VeloxJsonSerializer
         }
         finally
         {
-            _excludedTypes = previous;
+            _excludedTypes.Value = previous;
         }
     }
 

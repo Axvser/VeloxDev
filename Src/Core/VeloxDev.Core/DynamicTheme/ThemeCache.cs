@@ -89,9 +89,10 @@ namespace VeloxDev.DynamicTheme
                 {
                     foreach (var kvp in entries)
                     {
+                        // 内层字典要复制：它是进程级缓存里的那一份，直接交出去，调用方一改就改到了所有消费者。
                         accumulator[kvp.Key] = new Dictionary<PropertyInfo, Dictionary<Type, object?>>
                         {
-                            { kvp.Value.Property, kvp.Value.Values }
+                            { kvp.Value.Property, new Dictionary<Type, object?>(kvp.Value.Values) }
                         };
                     }
                 }

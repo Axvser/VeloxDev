@@ -29,9 +29,19 @@ public static class ObservableCollectionTracker
             return;
 
         var entry = _table.GetOrCreateValue(collection!);
-        if (entry.TryAdd(handler))
+
+        // 绝大多数 getter 已经订阅过：先读记录走快路径，不必碰事件。
+        if (entry.Contains(handler))
+            return;
+
+        // 先挂事件、后写记录 —— 记录只在订阅确实成立之后才出现。反过来的话，一次在 add 中间发生的
+        // 摘订阅会删掉记录、却删不到尚未挂上的那次订阅，下一次 getter 就会再挂一遍，事件上留下两份。
+        ((INotifyCollectionChanged)collection).CollectionChanged += handler;
+
+        // 并发 getter 可能在我们挂完之后先写了记录：输的那次撤销自己这一份，净效果仍是一份。
+        if (!entry.TryAdd(handler))
         {
-            ((INotifyCollectionChanged)collection).CollectionChanged += handler;
+            ((INotifyCollectionChanged)collection).CollectionChanged -= handler;
         }
     }
 
@@ -79,6 +89,14 @@ public static class ObservableCollectionTracker
             lock (_handlers)
             {
                 return _handlers.Add(handler);
+            }
+        }
+
+        public bool Contains(Delegate handler)
+        {
+            lock (_handlers)
+            {
+                return _handlers.Contains(handler);
             }
         }
 

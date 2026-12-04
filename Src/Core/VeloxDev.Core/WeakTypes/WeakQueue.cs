@@ -119,16 +119,25 @@ namespace VeloxDev.WeakTypes
         /// <summary>Enumerates the live items from front to back.</summary>
         public IEnumerator<T> GetEnumerator()
         {
+            // 锁内只把活着的项抓成快照；yield 放在锁外 —— 读者停在迭代中途时，写入方不能因此被挡住。
+            List<T> items;
             lock (_lock)
             {
                 Prune();
+
+                items = new List<T>(_references.Count);
                 foreach (var reference in _references)
                 {
                     if (reference.TryGetTarget(out var item))
                     {
-                        yield return item;
+                        items.Add(item);
                     }
                 }
+            }
+
+            foreach (var item in items)
+            {
+                yield return item;
             }
         }
 

@@ -99,6 +99,23 @@ public class WeakQueueTests
     }
 
     [TestMethod]
+    public void Enumerator_DoesNotHoldTheLockAcrossYield()
+    {
+        var queue = new WeakQueue<string>();
+        queue.Enqueue("a");
+        queue.Enqueue("b");
+
+        using var enumerator = queue.GetEnumerator();
+        Assert.IsTrue(enumerator.MoveNext());
+        Assert.AreEqual("a", enumerator.Current);
+
+        // 迭代停在这里：一次 Enqueue 必须能拿到锁，否则一个读者就把整个生产者卡住了。
+        var enqueue = Task.Run(() => queue.Enqueue("x"));
+        Assert.IsTrue(enqueue.Wait(TimeSpan.FromSeconds(2)),
+            "a writer must not be blocked while the caller holds a live enumerator");
+    }
+
+    [TestMethod]
     public void TrimExcess_DoesNotThrow()
     {
         var queue = new WeakQueue<string>();
