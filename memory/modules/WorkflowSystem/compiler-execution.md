@@ -153,6 +153,7 @@ Node 侧接口按方向分：
 - **落盘是原子替换**：`FileCheckpointStore.SaveAsync` 写同目录临时文件、`Flush(true)`、再 `File.Replace`/`Move`；崩溃或并发读只看到上一次完整保存的文档或本次完整保存的文档。`LoadAsync` 在文件缺失/空时返回 `null`，非空但解析失败抛 `InvalidDataException`（损坏不是「没保存过」）。
 - **一条路径只服务一个 run**：`ExecutionCheckpoint.RunId` / `RuntimeContext.RunId` 由引擎赋值（新 run 生成，恢复沿用检查点，显式不一致在动会话前抛）。`FileCheckpointStore` 可带 expected run id，保存/加载时拒绝别的 run；首次保存把 id 原子写进 `<path>.run` sidecar。跨进程用 `<path>.lock`（`FileShare.None`，默认 5 s 可配置超时）串行化同路径的读写；同路径不同 run 的保存/加载被拒绝，同一 run 的并发由锁串行。expected-id store 接受无 `RunId` 的旧检查点并归一化。
 - **节点的效果键**：`IIdempotentTaskContext.CurrentIdempotencyKey`（可选接口，`IRuntimeContext` 未扩）在每次驱动前设为 `RunId:Order`；重试、重定向、恢复/重 Key 都稳定，分支门面各自持有。引擎仍是至少一次；节点按这个 key 去重副作用才能得到“效果恰好一次”。
+- **运行/节点超时**：`IRuntimeTimeoutCapabilities`（`RunTimeout` / `NodeTimeoutPolicy`）由 `RuntimeContext`/`BranchRuntimeContext` 实现。运行超时以 `RunOutcome.TimedOut` 收尾（不是 `Cancelled`），仍走错误汇、补偿与 checkpoint；节点超时抛 `TimeoutException` 进入既有重试/失败路径。不配合取消的任务不会被强杀：引擎到点停止等待并观察放弃的任务，它可能继续到自然结束。
 - **保存失败不停止运行；恢复是至少一次**：`SaveCheckpointAsync` 失败只写一行日志，运行继续；恢复会重驱最后成功保存之后的节点，包括那次保存失败的节点。节点副作用必须幂等，不能把「已执行」当成「已落盘」。
 - **检查点节流**：`RuntimeContext.CheckpointInterval`（默认 1）每 N 个完成节点保存一次。扇出组边界与 `Completed` 结束强制保存；取消/失败不强制——它们可能停在半组，强制会把半组产物写成恢复点。恢复从最后一次周期保存开始，重驱窗口 ≤ N + 停止点后的尾部。
 - **快照的节点键是索引的**：`Snapshot` 用 `CheckpointKeys`（引用比较）O(1) 取键，`Shape`/`Types` 一次运行算一次并共享；没有索引时每份快照按节点线性扫描，大图会退化成 O(n²)。
