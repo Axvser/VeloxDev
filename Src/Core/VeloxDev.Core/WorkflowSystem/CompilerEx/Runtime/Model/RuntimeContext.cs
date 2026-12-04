@@ -13,7 +13,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <see cref="INodeHelper.ReceiveAsync"/> and writes <see cref="Data"/> per node.
 /// <see cref="IRuntimeAware"/> is only an optional extra notification of that same object.
 /// </summary>
-public sealed partial class RuntimeContext : IRuntimeContext
+public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskContext
 {
     /// <summary>Runtime execution session — always false (only the compile phase is true).</summary>
     public bool IsCompilePhase => false;
@@ -238,6 +238,16 @@ public sealed partial class RuntimeContext : IRuntimeContext
     /// a new id, or adopt the checkpoint's id when resuming; a non-empty id must match the checkpoint being resumed.
     /// </summary>
     public string? RunId { get; set; }
+
+    /// <summary>
+    /// The stable key of the node most recently driven — <c>RunId:Order</c> — or <c>null</c> before the first drive.
+    /// </summary>
+    /// <remarks>
+    /// The engine remains at-least-once: a retry or a resumed run can drive the same logical node again. A node
+    /// that deduplicates its side effects by this key gets exactly-once effects across those drives; one that does
+    /// not still runs at least once.
+    /// </remarks>
+    public string? CurrentIdempotencyKey { get; internal set; }
 
     /// <summary>
     /// Where the run's place is written down after each node succeeds; <c>null</c> (the default) keeps no place.
