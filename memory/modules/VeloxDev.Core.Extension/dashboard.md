@@ -88,3 +88,8 @@
 
 - 本目录所有文件在模块内部都有调用者，并有测试覆盖。
 - 但**整个目录在仓库里没有 UI 消费者**（见第一节）：demo 的 MCP 状态面板绑的是 `McpScope.Status`。
+
+## 七、投递失败与跨线程
+
+- **闩锁必须在 Post 失败时复位**：Dashboard 与 SubAgentTree 的 `_rebuildQueued` 在 Post 抛异常时复位并写 `Debug`；否则面板/树此后不再刷新（`DispatchFailureTests.AFailedDashboardRebuildPost_DoesNotLatchTheQueuedFlag`、`SubAgentTreeDispatchFailureTests.AFailedTreeRebuildPost_DoesNotLatchTheQueuedFlag`）。
+- **UI 集合的清理回 UI 上下文**：`McpServerMemberViewModel.UnloadAsync` 的 `Tools.Clear()`/`LoadedToolCount` 经 `McpScope.RunOnUIAsync`（`DispatchFailureTests.UnloadingAServer_ClearsItsToolRowsOnTheUiContext`）。

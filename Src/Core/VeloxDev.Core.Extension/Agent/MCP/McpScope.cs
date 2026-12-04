@@ -224,21 +224,34 @@ public class McpScope : IAsyncDisposable
 
         if (!changed) return false;
 
-        // Mirror into the status row so a bound checkbox follows, and advance the version so the prompt
-        // provider re-renders its cached tool set on the next invocation.
+        // 版本先推进：即使下面那次投递失败，禁用集也已经变了，按版本缓存提示词的 provider
+        // 必须看到这次变化，否则会继续把已关闭的工具交给模型。
+        Interlocked.Increment(ref _version);
+
+        // Mirror into the status row so a bound checkbox follows.
         //
         // Posted, not awaited: the mirror is a pure UI concern with no ordering contract, and blocking a
         // background caller on the UI thread is the deadlock this file warns about elsewhere.
         // UpdateStatus short-circuits when there is no UI context (or we are already on it), so unit tests
-        // still observe the mirror synchronously.
-        UpdateStatus(() =>
+        // still observe the mirror synchronously. A dispatcher that is already shut down must not turn a
+        // completed switch into an exception; the failure goes to the existing error channel instead.
+        try
         {
-            var row = Status.Servers.FirstOrDefault(
-                s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
-            if (row is not null) row.IsEnabled = enabled;
-        });
+            UpdateStatus(() =>
+            {
+                var row = Status.Servers.FirstOrDefault(
+                    s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (row is not null) row.IsEnabled = enabled;
+            });
+        }
+        catch (Exception ex)
+        {
+            var config = RegisteredServers.FirstOrDefault(
+                c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase))
+                ?? new McpServerConfiguration { Name = name };
+            ServerError?.Invoke(config, ex);
+        }
 
-        Interlocked.Increment(ref _version);
         return true;
     }
 
@@ -654,16 +667,9 @@ public class McpScope : IAsyncDisposable
         ui.Post(_ => update(), null);
     }
 
-    /// <summary>
-    /// Marshals a status update to the UI thread and <b>awaits it</b>, so a caller that has just
-    /// completed a load step observes the status it caused. <see cref="UpdateStatus"/> posts
-    /// asynchronously, which leaves an ordering gap for anything awaited afterwards.
-    /// <para>
-    /// Awaiting (rather than <c>Send</c>-ing) is deliberate: the caller here is off the UI thread and the
-    /// UI thread may itself be awaiting this operation, so a blocking send would deadlock.
-    /// </para>
-    /// </summary>
-    private Task RunOnUIAsync(Action update)
+    // 把界面更新投递到 UI 线程并等待它完成，调用方紧接着就能观察到状态。
+    // 用 Post+等待而不是阻塞的 Send：调用方在别的线程，UI 线程可能正在等这个操作，Send 会死锁。
+    internal Task RunOnUIAsync(Action update)
     {
         var ui = UIContext;
         if (ui is null || ReferenceEquals(ui, SynchronizationContext.Current))
@@ -929,10 +935,24 @@ public class McpScope : IAsyncDisposable
             var host = new HostedMcpServer(config.Name, config, BindConnector(mcpRoot), ReportFor(config.Name));
             var tools = await host.StartAsync(ct).ConfigureAwait(false);
 
+            var inserted = false;
             lock (_loadedToolsLock)
             {
-                _hosts[config.Name] = host;
-                _loadedToolSets[config.Name] = tools;
+                // 同名并发加载：先到的一个已经占住名字时，这个 host 没有主人。若照旧覆盖，
+                // 败者的 client（stdio 下还有子进程）就再没有引用可以释放。
+                if (!_hosts.ContainsKey(config.Name))
+                {
+                    _hosts[config.Name] = host;
+                    _loadedToolSets[config.Name] = tools;
+                    inserted = true;
+                }
+            }
+
+            if (!inserted)
+            {
+                await host.DisposeAsync().ConfigureAwait(false);
+                var winner = FindHost(config.Name);
+                return winner is null ? [] : [.. winner.OfferedTools];
             }
 
             await PublishConnectedAsync(status, tools.Count).ConfigureAwait(false);

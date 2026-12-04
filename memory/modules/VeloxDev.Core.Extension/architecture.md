@@ -372,3 +372,10 @@ MAUI 是 `AttachSession`，Jalium 是 `SubscribeTree`，WinForms 是 `LoadDemo`�
 **`VeloxJsonRegistry` / `ReadValue` 那半边在源码里、两种配置都生效；但工厂是生成代码**，而 Release 走的是 NuGet 包（`VeloxDev.Core.csproj` 的 `<Version>` 与
 `VeloxDev.Core.Extension.Test.csproj` 的生成器 `PackageReference` 必须同版）—— 不升包，Release 下带连接的树仍然读不回来。
 哪几处要一起升见 [`VeloxDev.Core.Generator/extension.md`](../VeloxDev.Core.Generator/extension.md) §四。
+
+## 投递失败与并发
+
+- **MCP 同名加载只有一个 host**：`LoadAsync` 在 `_loadedToolsLock` 内先查后插，败者 `DisposeAsync` 后返回赢家的工具；否则被覆盖的 stdio 子进程/连接永久泄漏（`McpScopeConcurrencyTests.TwoConcurrentLoadsOfOneName_ReleaseTheLosingConnectionOnce`）。`SetServerEnabled` 在任何 UI 投递之前推进 `_version`，投递失败只走 `ServerError`，不影响版本（`DisablingAServerOnAShutdownDispatcher_AdvancesVersionAndDropsTheTool`）。
+- **管线不丢批、阶段表是快照**：`TextPipeline` 在 dispatch 成功后才清 `_pending`（`PipelineConcurrencyTests.AFailedTextDispatch_KeepsTheBatchForTheNextBoundary`）；`AgentPipeline._stages` 是 volatile 数组，`Stages` 返回不可变快照（`AnEnumeratorOverStages_SurvivesAnAppendedStage`）。
+- **WorkflowStateTracker 的基线读改写过 `_sync`**，`Version` 用 `Volatile.Read`（`ConcurrentChangeReads_SerialiseSoExactlyOneReturnsFull`）。
+- **SkillScope 的 `RunOnUI` 返回 bool**：`Send` 失败不提交 `_discovered`/`_owners`/版本（`RefreshingOnAShutdownDispatcher_DoesNotThrowOrCommit`）。

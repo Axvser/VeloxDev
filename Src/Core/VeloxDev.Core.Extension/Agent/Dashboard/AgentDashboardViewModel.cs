@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using VeloxDev.AI.MCP;
@@ -155,12 +156,21 @@ public sealed partial class AgentDashboardViewModel : IDisposable
     {
         if (_disposed || _rebuildQueued) return;
         _rebuildQueued = true;
-        Post(() =>
+        try
         {
+            Post(() =>
+            {
+                _rebuildQueued = false;
+                if (_disposed) return;
+                Rebuild();
+            });
+        }
+        catch (Exception ex)
+        {
+            // 投递失败（调度器已关闭）时标记必须复位，否则之后每一次变更都会以为已有一轮排队而被丢掉。
             _rebuildQueued = false;
-            if (_disposed) return;
-            Rebuild();
-        });
+            Debug.WriteLine($"[AgentDashboard] rebuild dispatch failed: {ex.Message}");
+        }
     }
 
     // ── Rebuild ─────────────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using VeloxDev.MVVM;
@@ -506,7 +507,16 @@ public sealed partial class SubAgentTreeViewModel : IDisposable
             }
         }
 
-        _ui.Post(_ => Drain(), null);
+        try
+        {
+            _ui.Post(_ => Drain(), null);
+        }
+        catch (Exception ex)
+        {
+            // 投递失败（调度器已关闭）时标记必须复位，否则之后每一次变更都会被这面假旗挡掉。
+            lock (_rebuildGate) _rebuildQueued = false;
+            Debug.WriteLine($"[SubAgentTree] rebuild dispatch failed: {ex.Message}");
+        }
     }
 
     private void Drain()

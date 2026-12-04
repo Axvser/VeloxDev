@@ -1,6 +1,7 @@
 using System;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.AI.MCP;
 using VeloxDev.MVVM;
@@ -168,8 +169,13 @@ public sealed partial class McpServerMemberViewModel : AgentMemberViewModel
     public async Task UnloadAsync()
     {
         await _scope.UnloadServerAsync(Name).ConfigureAwait(false);
-        Tools.Clear();
-        LoadedToolCount = 0;
+
+        // Tools 绑定在宿主 UI 线程；await 的续体在线程池上，直接清空就是跨线程写集合。
+        await _scope.RunOnUIAsync(() =>
+        {
+            Tools.Clear();
+            LoadedToolCount = 0;
+        }).ConfigureAwait(false);
     }
 
     /// <summary>Connects the server again using the configuration the host registered under this name.</summary>

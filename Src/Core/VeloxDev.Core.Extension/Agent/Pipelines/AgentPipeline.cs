@@ -45,16 +45,19 @@ public sealed class DelegateAgentPipelineStage(
 /// </summary>
 public sealed class AgentPipeline
 {
-    private readonly List<IAgentPipelineStage> _stages = [];
+    // 整表替换，而不是就地追加：读方（包括正在枚举 Stages 的调用方）拿到的是某一版快照，
+    // 追加阶段不会让它的枚举器失效。
+    private readonly object _stagesLock = new();
+    private volatile IAgentPipelineStage[] _stages = [];
 
-    /// <summary>The stages, in order.</summary>
+    /// <summary>The stages, in order, as an immutable snapshot.</summary>
     public IReadOnlyList<IAgentPipelineStage> Stages => _stages;
 
     /// <summary>Appends a stage. Returns this, so stages read as a chain.</summary>
     public AgentPipeline Use(IAgentPipelineStage stage)
     {
         if (stage is null) throw new ArgumentNullException(nameof(stage));
-        _stages.Add(stage);
+        lock (_stagesLock) _stages = [.. _stages, stage];
         return this;
     }
 
@@ -88,9 +91,10 @@ public sealed class AgentPipeline
     // not advance the outer chain past where it was.
     private async ValueTask InvokeAsync(int index, AgentEvent agentEvent, CancellationToken cancellationToken)
     {
-        if (index >= _stages.Count) return;
+        var stages = _stages;
+        if (index >= stages.Length) return;
 
-        var stage = _stages[index];
+        var stage = stages[index];
         try
         {
             // A failure further down is caught at its own level, so anything caught here belongs to this
