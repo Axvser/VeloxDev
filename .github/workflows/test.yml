@@ -47,10 +47,14 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo ln -sf "$(command -v python3)" /usr/local/bin/python
 
-      - name: Build every Core target framework
+      # net461 needs the reference-assembly devpack and is built by the release workflow; CI builds the
+      # two shipping assets the tests actually load. net5.0/netcoreapp3.0 are EOL compile-only targets.
+      - name: Build Core shipping target frameworks
         run: |
-          dotnet build Src/Core/VeloxDev.Core/VeloxDev.Core.csproj -c Debug --nologo
-          dotnet build Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj -c Debug --nologo
+          dotnet build Src/Core/VeloxDev.Core/VeloxDev.Core.csproj -c Debug -f netstandard2.0 --nologo
+          dotnet build Src/Core/VeloxDev.Core/VeloxDev.Core.csproj -c Debug -f net8.0 --nologo
+          dotnet build Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj -c Debug -f netstandard2.0 --nologo
+          dotnet build Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj -c Debug -f net8.0 --nologo
 
       - name: Core tests
         run: dotnet test Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj -c Debug --nologo
