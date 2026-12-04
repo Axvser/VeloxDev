@@ -104,25 +104,9 @@ VELOXDEV_LIVE=1 dotnet test … --filter "FullyQualifiedName~LiveTests"
 
 前两处是「等一个后台线程把它做完」；子代理那两处是**「等一个孩子跑到某一步」**，形态更接近并发测试 —— 有 key 时门控用例真调模型，与它们并行的子代理测试各自在轮询自己的 `Thread.Sleep(5)`，整轮因此变慢。这直接决定了 §五。
 
-### ⚠ 无 key 的机器上，**全量**跑会红 —— 但原因不在本模块
+### 无 key 的机器
 
-已实测：不带 `API_KEY_DEEPSEEK` 跑全量，跑约 10 s 后测试运行被**中止**并伴随 `测试主机进程崩溃`：
-
-```
-活动的测试运行已中止。原因: 测试主机进程崩溃 : Unhandled exception.
-System.InvalidOperationException: Environment variable 'API_KEY_DEEPSEEK' is not configured.
-   at Demo.ViewModels.Workflow.Helper.AgentHelper.ProvideAgent(...) AgentHelper.cs:line 293
-   at Demo.ViewModels.Workflow.Helper.AgentHelper.Install(...)      AgentHelper.cs:line 149
-   at System.Threading.Tasks.Task.<>c.<ThrowAsync>b__124_1(Object state)
-```
-
-**直接原因是 `Examples/` 的既有缺陷，不是子代理代码**：`AgentHelper.Install` 是 `public async override void`，里面 `Agent = await ProvideAgent(tree, this)` 在缺 key 时于 `ProvideAgent` 抛，异常从 `async void` 逃逸到线程池 → **宿主进程崩溃**。触发它的测试是 `Examples/AgentTranscriptTests`（那里把一个 `TreeViewModel` 的 `Helper` 转成 `AgentHelper`，构造即 `Install`）。
-
-**中止点的计数是竞态的，别把某一次的读数当基准**：崩在哪一刻决定了有多少条测试还没来得及报结果，其中标成「失败」的多是**正在跑的**子代理测试被连坐成的 `TimeoutException`，不一定是完整的断言失败。demo 的宿主接线为了挂子代理，把「解析模型」挪到了骨架渲染之前（`AgentHelper` 里构造/解析的那一段），于是缺 key 这件事会**更早**抛；这是同一个缺陷更早触发，不是新增的缺陷。
-
-**它为什么平时不红**：抛出时机是竞态的 —— 异常从 `async void` 逃逸后由线程池接住，只有它恰好落在测试宿主收集结果的窗口内才会崩掉整轮。子代理那一批（各自在 `Thread.Sleep(5)` 轮询）把整轮拉长后，它稳定地落进来。**是「时长」还是「线程池压力」在起决定作用，没有单独隔离**；能确定的是：`FullyQualifiedName!~Agent.SubAgents` 跑其余全部不崩，只留下子代理那批仍崩。
-
-**结论**：本模块自己的门控约定成立 —— `SubAgentLiveTests` 缺 key 时 `Assert.Inconclusive`，MSTest 4.0.2 下报成**已跳过**；`--filter FullyQualifiedName~Agent.SubAgents` 无 key 时离线部分全绿。红的是全量轮次，根因在 `Examples/` 的 `async void`，修它要动 demo。
+`AgentHelper.Install` 在 `API_KEY_DEEPSEEK` 缺失时直接返回，`Agent`/`Session` 保持 `null`；构造 `TreeViewModel` + `AgentHelper` 的测试不再崩测试宿主。`SubAgentLiveTests` 等真模型用例仍由 `VELOXDEV_LIVE` 门控，缺 key 时 `Assert.Inconclusive`（MSTest 4.0.2 下报成**已跳过**）。
 **子代理那批测试集中在 `Agent/SubAgents/*.cs`**（含门控用例）。
 
 ---

@@ -80,7 +80,7 @@
 | `AIFunction` / `ProvideTools()` 的注册路径 | **有一部分 `[TestClass]`** 直接调 `scope.ProvideTools()`（`AgentDashboardViewModelTests.cs`、`AgentPermissionPolicyTests.cs`、`BudgetResetTests.cs`、`CapabilityEnvelopeTests.cs`、`ToolApprovalTests.cs`、`ToolThreadAffinityTests.cs`、`WorkflowLifecycleFidelityTests.cs`、`ToolSwitchTests.cs`；另有两个替身/助手文件 `SubAgentDoubles.cs`、`WorkflowToolInvoker.cs` 也调它）；把「经工具路径」放宽到 `ProvideTools` / `ProvideToolkit` / `CreateTools` / `RunOnce` / `InvokeAsync` 还会命中更多文件，其中绝大多数是 `[TestClass]`（另几个是共享替身/助手文件 `RecordingChatClient.cs`、`SubAgentDoubles.cs`、`WorkflowToolInvoker.cs`）。一起会红 —— 这是**刻意的**，那几处正是「按公共路径调用」的守卫 |
 | 工具线程归属 / 亲和性 | `Agent/Workflow/Functions/ToolThreadAffinityTests.cs`（`SingleThreadContext` 是唯一范本） |
 | 子代理的能力面（`Agent/SubAgents/`、`ToolCallLedger`、`WorkflowAgentScope.WithSubAgents`） | `Agent/SubAgents/` 的那组 `[TestClass]`，按职责分：窄化与两份名单 → `SubAgentNarrowingTests.cs`、一口锅与夹紧算术 → `SubAgentBudgetTests.cs`、能力授予（技能/MCP/自定义工具三轴）→ `SubAgentCapabilityGrantTests.cs`、名册隔离 / 深度 / 任意深度 → `SubAgentHierarchyTests.cs`、派发 / 等待 / 取消 / 超时 → `SubAgentDispatchTests.cs`、工具的 JSON schema 与可选参数 → `SubAgentToolSchemaTests.cs`、度量（token/时长）→ `SubAgentMetricsTests.cs`、树面板 → `SubAgentTreeViewModelTests.cs`、实时门控 → `SubAgentLiveTests.cs`。改之前先读 `memory/modules/VeloxDev.Core.Extension/sub-agents.md`，那里面写着哪几处是**故意**的（`ResetChain` 只向上、拒绝文案分叉、`[]` ≠ `null`） |
-| `Examples/Workflow/Common/Lib/` 里 `AgentHelper.Install` 的构造期行为 | **先把无 key 的机器想清楚**。`Install` 是 `async void`，里面 `Agent = await ProvideAgent` 在缺 `API_KEY_DEEPSEEK` 时于 `ProvideAgent` 抛，异常逃逸到线程池 → **测试宿主进程崩溃**。**凡是构造 `TreeViewModel` + `AgentHelper` 的测试都踩在这颗雷上**（`Examples/AgentTranscriptTests.cs`）。判据与复现见 `memory/modules/VeloxDev.Core.Extension.Test/architecture.md` §四 |
+| `Examples/Workflow/Common/Lib/` 里 `AgentHelper.Install` 的构造期行为 | `Install` 在缺 `API_KEY_DEEPSEEK` 时直接返回，`Agent`/`Session` 为 `null`；构造 `TreeViewModel` + `AgentHelper` 的测试不需要 key（`Examples/AgentTranscriptTests.cs`）。真模型用例仍由 `VELOXDEV_LIVE` 门控。 |
 | 给某条测试引入进程级静态写入或真实时钟 | 自己加 `[DoNotParallelize]`，并照姊妹模块的风格在类注释里写明理由 —— 本项目**仅有 `Agent/AgentTelemetryExtensionsTests.cs` 这一处先例** |
 
 ---
@@ -88,5 +88,5 @@
 ## 五、给这个模块写记忆 / 复核时的注意
 
 - 依据只能是 `.cs` / `.csproj` 里的**路径 + 能唯一定位的符号或原文引文**（行号可选、不是依据）。`TestResults/*.trx` 是 gitignored 本地产物，**不能当依据**。
-- 离线部分的稳定来自两条代码事实：没有真实时钟、只有极少数 `[DoNotParallelize]`（`Agent/AgentTelemetryExtensionsTests.cs` 是唯一先例）。**「无 key 的机器上红」不是偶发，是必现**（根因在 `Examples/` 的 `async void`，见 §四）—— 短轮次赶不上那个竞态，轮次拉长后就会露出来。
+- 离线部分的稳定来自两条代码事实：没有真实时钟、只有极少数 `[DoNotParallelize]`（`Agent/AgentTelemetryExtensionsTests.cs` 是唯一先例）。无 key 的机器上全量可跑：`AgentHelper.Install` 在缺 key 时跳过 agent 初始化。
 - 有 `API_KEY_DEEPSEEK` 时整轮明显变慢，主要是门控用例在真调模型。

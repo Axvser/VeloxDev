@@ -375,4 +375,4 @@ WorkflowView.axaml(253,22): Avalonia error AVLN2000: Unable to resolve property 
 
 **同样没被证明的还有第 5 条的「泛化」**：它证明的是**一个**读重任务上模型自发派了，不证明它在这类任务上稳定如此。判据是三句话、语料是合成的一个形状，换一个模型或换一种「重」都会重新变成未知。这条测试的价值在于它是**唯一**能证伪那段措辞的东西，不在于它给出了措辞正确的一般证明。
 
-**门控跳过这件事本身有一个坑，已实测**：`SubAgentLiveTests` 单跑或只跑 `Agent.SubAgents` 时，缺 key = 全绿；但**缺 key 跑全量**时整轮会中止 —— 那**不是**这几条测试的错，是 `Examples/` 的 `AgentHelper.Install` 是 `async void`、缺 key 时抛出的异常崩掉测试宿主。复现与隔离实验写在 `memory/modules/VeloxDev.Core.Extension.Test/architecture.md` §四。
+**门控与无 key**：`SubAgentLiveTests` 缺 key 时 `Assert.Inconclusive`；`AgentHelper.Install` 在缺 key 时直接跳过 agent 初始化，全量测试不再中止。
