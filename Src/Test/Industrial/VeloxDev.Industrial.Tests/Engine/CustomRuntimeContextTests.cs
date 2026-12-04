@@ -148,7 +148,7 @@ public sealed class CustomRuntimeContextTests
     }
 
     /// <summary>Only the required runtime contract; no optional interfaces.</summary>
-    private class PlainContext : IRuntimeContext
+    internal class PlainContext : IRuntimeContext
     {
         public readonly RuntimeContext Inner = new();
 
@@ -186,8 +186,9 @@ public sealed class CustomRuntimeContextTests
             IEnumerable<INodeComponent> inputNodes) => Inner.CollectGroupedInputs(inputNodes);
     }
 
-    private sealed class CapableContext : PlainContext,
-        IRuntimeCapabilities, IRuntimeExecutionState, INextSequence, IIdempotentTaskContext, IIdempotencyKeySink
+    internal sealed class CapableContext : PlainContext,
+        IRuntimeCapabilities, IRuntimeExecutionState, INextSequence, IIdempotentTaskContext, IIdempotencyKeySink,
+        IRuntimeTimeoutCapabilities
     {
         public int NextCalls { get; private set; }
 
@@ -258,5 +259,9 @@ public sealed class CustomRuntimeContextTests
             NextCalls++;
             return Inner.Next();
         }
+
+        public TimeSpan? RunTimeout => ((IRuntimeTimeoutCapabilities)Inner).RunTimeout;
+        public TimeSpan? NodeTimeout => ((IRuntimeTimeoutCapabilities)Inner).NodeTimeout;
+        public INodeTimeoutPolicy? NodeTimeoutPolicy => ((IRuntimeTimeoutCapabilities)Inner).NodeTimeoutPolicy;
     }
 }

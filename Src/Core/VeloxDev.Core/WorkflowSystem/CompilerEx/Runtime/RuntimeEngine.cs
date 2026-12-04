@@ -61,6 +61,18 @@ public sealed class RuntimeEngine
         const int MaxRedirects = 50;
         var capabilities = context as IRuntimeCapabilities;
         var state = context as IRuntimeExecutionState;
+        var timeoutCapabilities = context as IRuntimeTimeoutCapabilities;
+        using var timeoutCts = new CancellationTokenSource();
+        if (timeoutCapabilities?.RunTimeout is { } runTimeout)
+        {
+            if (runTimeout < TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(timeoutCapabilities), runTimeout, "RunTimeout cannot be negative.");
+            timeoutCts.CancelAfter(runTimeout);
+        }
+
+        using var runCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+        var runToken = runCts.Token;
+        var timedOut = false;
         var startedAt = Stopwatch.GetTimestamp();
 
         // 编译身份是图的属性，不是节点的属性。整趟运行只取这一份，随调用链往下传；具体类会话也存一份，
@@ -127,12 +139,12 @@ public sealed class RuntimeEngine
                 // 加一等于把它们降级成陈旧产物 —— 汇合点立刻读不到它们。此后的重定向照旧一轮加一。
                 context.Attempt = resumeFrom is null ? redirects + 1 : resumeFrom.Attempt + redirects;   // graph re-run count (increments per redirect)
                 if (redirects == 0)
-                    await ObserveAsync(capabilities, state, context, ExecutionObservationKind.RunStarted, null, null, TimeSpan.Zero, ct);
+                    await ObserveAsync(capabilities, state, context, ExecutionObservationKind.RunStarted, null, null, TimeSpan.Zero, runToken);
                 context.PendingRedirectTarget = null;
                 if (redirects > 0) context.Data = passSeed;
                 context.ActiveRedirectTarget = redirectTarget;   // null on the first pass; output collection uses it to tell contract-preserved prefix from stale branches
                 // 已经做完的节点只在恢复的那一轮跳过；重定向要的就是重新驱动，从那一轮起交回按 Order 的旧规则。
-                var terminated = await RunGraphAsync(graph, context, bindings, ct, redirectTarget, redirects == 0 ? done : null);
+                var terminated = await RunGraphAsync(graph, context, bindings, runToken, redirectTarget, redirects == 0 ? done : null);
                 if (!terminated && context.PendingRedirectTarget is { } next)
                 {
                     redirects++;
@@ -143,7 +155,7 @@ public sealed class RuntimeEngine
                         context.EndedWithError = true;
                         context.Status = "Stopped";
                         await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Run, null,
-                            $"Redirected more than {MaxRedirects} times. Aborting.", null, ct);
+                            $"Redirected more than {MaxRedirects} times. Aborting.", null, runToken);
                         throw new InvalidOperationException($"Redirected more than {MaxRedirects} times. Aborting.");
                     }
                     context.Log($"Redirecting to compile state #{next} (skipping prior nodes, re-executing).");
@@ -157,13 +169,24 @@ public sealed class RuntimeEngine
         catch (OperationCanceledException ex)
         {
             context.Status = "Stopped";
-            // 只报给 sink，不写日志：宿主自己停的运行不是失败，加一行 [Error] 会让以后读 Logs 的人以为出过错。
-            await NotifyErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Run, null, "The run was cancelled.", ex, CancellationToken.None);
+            timedOut = timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested;
+            if (timedOut)
+            {
+                var limit = timeoutCapabilities!.RunTimeout!.Value;
+                await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Run, null,
+                    $"The run exceeded its timeout of {limit}.",
+                    new TimeoutException($"The run exceeded its timeout of {limit}."), CancellationToken.None);
+            }
+            else
+            {
+                // 只报给 sink，不写日志：宿主自己停的运行不是失败，加一行 [Error] 会让以后读 Logs 的人以为出过错。
+                await NotifyErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Run, null, "The run was cancelled.", ex, CancellationToken.None);
+            }
         }
         finally
         {
             context.IsRunning = false;
-            var outcome = OutcomeOf(context);
+            var outcome = timedOut ? RunOutcome.TimedOut : OutcomeOf(context);
             if (capabilities is not null) capabilities.Outcome = outcome;
             // 只在一轮完整结束时补最后一份。取消/失败可能停在扇出中间，此时保存会把半组产物写成恢复点；
             // 线性节点由周期保存覆盖，恢复重驱未保存的尾部即可（至少一次）。
@@ -564,6 +587,7 @@ public sealed class RuntimeEngine
         if (node is null || context is null) return;
         var capabilities = context as IRuntimeCapabilities;
         var state = context as IRuntimeExecutionState;
+        var timeoutCapabilities = context as IRuntimeTimeoutCapabilities;
 
         // 暂停点：每个节点驱动前问一次，节点体内绝不打断（与工具层「半个变更不允许中途丢弃」同一条规矩）。
         // 只在门真的关上时才写 Status —— 开着的门不该让会话每过一个节点闪一次 "Paused"。
@@ -630,7 +654,11 @@ public sealed class RuntimeEngine
                 if (info?.InputNodes is { Count: > 1 } inputs)
                     context.Data = new GroupData(context.CollectGroupedInputs(inputs));
 
-                var result = await node.GetHelper().ReceiveAsync(context, ct);
+                var nodeTimeout = timeoutCapabilities?.NodeTimeoutPolicy?.TimeoutFor(node, context)
+                                  ?? timeoutCapabilities?.NodeTimeout;
+                var result = nodeTimeout is { } bound
+                    ? await ReceiveWithTimeoutAsync(node, context, bound, ct)
+                    : await node.GetHelper().ReceiveAsync(context, ct);
 
                 // 报了错 ⇒ 这次驱动视为返回 null（日志已经忠实记下）；只是警告 ⇒ 值照常传下去，提醒不该吃掉结果。
                 if (ReportedLevel(context, state) == ExecutionReportLevel.Error) result = null;
@@ -670,6 +698,33 @@ public sealed class RuntimeEngine
                 throw;
             }
         }
+    }
+
+    // 节点级超时：把 ReceiveAsync 与定时器赛跑。节点不配合取消时也不在这里等它 —— 任务被放弃并观察其异常。
+    private static async Task<object?> ReceiveWithTimeoutAsync(
+        INodeComponent node, IRuntimeContext context, TimeSpan timeout, CancellationToken ct)
+    {
+        if (timeout < TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(timeout), timeout, "A node timeout cannot be negative.");
+
+        using var nodeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var receive = node.GetHelper().ReceiveAsync(context, nodeCts.Token);
+        var delay = Task.Delay(timeout, ct);
+        var completed = await Task.WhenAny(receive, delay).ConfigureAwait(false);
+
+        if (ReferenceEquals(completed, receive))
+            return await receive.ConfigureAwait(false);
+
+        if (ct.IsCancellationRequested)
+            throw new OperationCanceledException(ct);
+
+        nodeCts.Cancel();
+        _ = receive.ContinueWith(
+            static task => _ = task.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        throw new TimeoutException($"Node '{node.GetType().Name}' exceeded its timeout of {timeout}.");
     }
 
     // 问一次重试策略：失败的那次还能不能再来一次。返回等待时长 = 再来，null = 交回引擎原有路径。
@@ -734,7 +789,7 @@ public sealed class RuntimeEngine
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings, RunOutcome outcome)
     {
         if (capabilities?.Compensation is not { } compensation) return;
-        if (outcome is not (RunOutcome.Failed or RunOutcome.Cancelled)) return;
+        if (outcome is not (RunOutcome.Failed or RunOutcome.Cancelled or RunOutcome.TimedOut)) return;
         if (state is null) return;
 
         var completed = state.CompletedThisRun;

@@ -13,7 +13,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <see cref="INodeHelper.ReceiveAsync"/> and writes <see cref="Data"/> per node.
 /// <see cref="IRuntimeAware"/> is only an optional extra notification of that same object.
 /// </summary>
-public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskContext, IIdempotencyKeySink,
+public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskContext, IRuntimeTimeoutCapabilities, IIdempotencyKeySink,
     IRuntimeCapabilities, IRuntimeExecutionState, INextSequence
 {
     /// <summary>Runtime execution session — always false (only the compile phase is true).</summary>
@@ -249,6 +249,38 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
     /// not still runs at least once.
     /// </remarks>
     public string? CurrentIdempotencyKey { get; internal set; }
+
+    private TimeSpan? _runTimeout;
+    private TimeSpan? _nodeTimeout;
+
+    /// <summary>A bound for the whole run, or <see langword="null"/> (the default) for no bound.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> is negative.</exception>
+    public TimeSpan? RunTimeout
+    {
+        get => _runTimeout;
+        set
+        {
+            if (value is { } timeout && timeout < TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(value), value, "RunTimeout cannot be negative.");
+            _runTimeout = value;
+        }
+    }
+
+    /// <summary>A fallback bound for every node drive, or <see langword="null"/> (the default).</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> is negative.</exception>
+    public TimeSpan? NodeTimeout
+    {
+        get => _nodeTimeout;
+        set
+        {
+            if (value is { } timeout && timeout < TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(value), value, "NodeTimeout cannot be negative.");
+            _nodeTimeout = value;
+        }
+    }
+
+    /// <summary>A per-node bound that takes precedence over <see cref="NodeTimeout"/>, or <see langword="null"/>.</summary>
+    public INodeTimeoutPolicy? NodeTimeoutPolicy { get; set; }
 
     /// <summary>
     /// Where the run's place is written down after each node succeeds; <c>null</c> (the default) keeps no place.
