@@ -72,6 +72,25 @@ public sealed class RuntimeEngine
             nodes = ExecutionCheckpoint.NodesOf(graph);
         if (resumeFrom is not null) RequireSameShape(nodes!, resumeFrom);
 
+        if (session is not null)
+        {
+            // The id is what lets a store refuse another run's checkpoint; a new run gets one, a resume adopts
+            // the checkpoint's, and an explicit mismatch is refused before the session is touched.
+            var resumedId = resumeFrom?.RunId;
+            if (string.IsNullOrEmpty(session.RunId))
+            {
+                session.RunId = string.IsNullOrEmpty(resumedId)
+                    ? Guid.NewGuid().ToString("N")
+                    : resumedId;
+            }
+            else if (!string.IsNullOrEmpty(resumedId) &&
+                     !string.Equals(session.RunId, resumedId, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"The checkpoint belongs to run '{resumedId}', not run '{session.RunId}'.");
+            }
+        }
+
         context.IsRunning = true;
         context.Status = "Running";
         // Each RunAsync clears the output registry once; redirect re-runs do not clear it, stale

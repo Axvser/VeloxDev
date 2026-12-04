@@ -36,6 +36,9 @@ public sealed class ExecutionCheckpoint
     /// </summary>
     public int FormatVersion { get; set; } = CurrentFormatVersion;
 
+    /// <summary>The run this checkpoint belongs to, so two runs cannot overwrite each other's place.</summary>
+    public string? RunId { get; set; }
+
     /// <summary>The pass the run was on when this was taken — <see cref="IRuntimeContext.Attempt"/>.</summary>
     public int Attempt { get; set; }
 
@@ -146,6 +149,8 @@ public sealed class ExecutionCheckpoint
 
         return new ExecutionCheckpoint
         {
+            FormatVersion = checkpoint.FormatVersion,
+            RunId = checkpoint.RunId,
             Attempt = checkpoint.Attempt,
             ActiveRedirectTarget = checkpoint.ActiveRedirectTarget,
             Data = Rekey(checkpoint.Data, map),

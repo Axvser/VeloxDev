@@ -234,6 +234,12 @@ public sealed partial class RuntimeContext : IRuntimeContext
     public IExecutionCompensation? Compensation { get; set; }
 
     /// <summary>
+    /// The run this session belongs to. <c>null</c> (the default) lets <see cref="RuntimeEngine.RunAsync"/> assign
+    /// a new id, or adopt the checkpoint's id when resuming; a non-empty id must match the checkpoint being resumed.
+    /// </summary>
+    public string? RunId { get; set; }
+
+    /// <summary>
     /// Where the run's place is written down after each node succeeds; <c>null</c> (the default) keeps no place.
     /// Pair it with <see cref="RuntimeEngine.RunAsync"/>'s <c>resumeFrom</c> to carry a run across a stop.
     /// </summary>
@@ -341,6 +347,7 @@ public sealed partial class RuntimeContext : IRuntimeContext
 
             return new ExecutionCheckpoint
             {
+                RunId = RunId,
                 Attempt = Attempt,
                 ActiveRedirectTarget = ActiveRedirectTarget,
                 Data = Normalize(Data, keys),
