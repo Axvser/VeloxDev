@@ -8,12 +8,14 @@ on:
   pull_request:
     paths:
       - 'Src/**'
+      - 'DevTools/**'
       - 'VeloxDev.slnx'
       - '.github/workflows/test.yml'
   push:
     branches: [master]
     paths:
       - 'Src/**'
+      - 'DevTools/**'
       - 'VeloxDev.slnx'
       - '.github/workflows/test.yml'
   workflow_dispatch:
@@ -109,17 +111,67 @@ jobs:
         shell: pwsh
         run: ./Src/Test/Headless/run-headless-tests.ps1
 
-  soak:
-    name: Nightly soak
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: windows-latest
-    timeout-minutes: 90
-    env:
-      VELOXDEV_SOAK_SECONDS: '1800'
+  coverage:
+    name: Core coverage gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
-      - name: Soak
-        run: dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory=Soak"
+      # Core.Extension's DemoScriptTests starts `python`; Ubuntu ships `python3` only.
+      - name: Provide the python entry point
+        run: sudo ln -sf "$(command -v python3)" /usr/local/bin/python
+      - name: Core line coverage
+        shell: pwsh
+        run: ./DevTools/core_coverage.ps1
+
+  soak:
+    name: Nightly soak
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Soak with resource samples
+        shell: pwsh
+        run: ./DevTools/soak_trend.ps1 -DurationSeconds 1800 -OutputDirectory "$env:RUNNER_TEMP/soak"
+      - name: Upload soak trend
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soak-trend
+          path: ${{ runner.temp }}/soak
+          overwrite: true
+
+  benchmark-smoke:
+    name: Serialization benchmark smoke
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build optimized benchmark
+        run: dotnet build Src/Test/Benchmarks/VeloxDev.Serialization.Benchmarks/VeloxDev.Serialization.Benchmarks.csproj -c Debug -p:Optimize=true -t:Rebuild --nologo
+      - name: Run scale-100 smoke
+        shell: pwsh
+        env:
+          TEMP: ${{ runner.temp }}/bench
+          TMP: ${{ runner.temp }}/bench
+        run: |
+          New-Item -ItemType Directory -Force "$env:TEMP" | Out-Null
+          dotnet Src/Test/Benchmarks/VeloxDev.Serialization.Benchmarks/bin/Debug/net10.0/VeloxDev.Serialization.Benchmarks.dll --scale 100 --filter "*SerializationBenchmarks*"
+      - name: Upload benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-smoke
+          path: ${{ runner.temp }}/bench
+          overwrite: true
