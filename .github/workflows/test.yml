@@ -62,9 +62,20 @@ jobs:
       - name: Core.Extension tests
         run: dotnet test Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/VeloxDev.Core.Extension.Test.csproj -c Debug --nologo
 
-      # MTP project; kept out of VeloxDev.slnx so root `dotnet test` stays on VSTest.
+      # MTP projects; kept out of VeloxDev.slnx so root `dotnet test` stays on VSTest.
       - name: NetStandard Core behavior tests
         run: dotnet run --project Src/Test/Compatibility/VeloxDev.Core.NetStandard.Tests/VeloxDev.Core.NetStandard.Tests.csproj -c Debug
+
+      - name: Net5 Core behavior tests
+        run: dotnet run --project Src/Test/Compatibility/VeloxDev.Core.Net5.Tests/VeloxDev.Core.Net5.Tests.csproj -c Debug
+
+      - name: NetCoreApp3.0 Core behavior tests
+        run: dotnet run --project Src/Test/Compatibility/VeloxDev.Core.NetCoreApp30.Tests/VeloxDev.Core.NetCoreApp30.Tests.csproj -c Debug
+
+      # .NET Framework runner: Windows-only, and it must load the net461 asset.
+      - name: Core net461 smoke
+        if: runner.os == 'Windows'
+        run: dotnet run --project Src/Test/Compatibility/VeloxDev.Core.Net461.Smoke/VeloxDev.Core.Net461.Smoke.csproj -c Debug
 
       # The industrial project runs on Microsoft.Testing.Platform; on .NET 10 SDK `dotnet test` requires a
       # solution-wide opt-in, so the project is executed directly. The soak is excluded; the nightly job owns it.
