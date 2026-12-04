@@ -41,6 +41,9 @@
 | checkpoint 版本拒绝 / 旧文档归一化 | `Persistence/CheckpointVersionTests.cs` |
 | 保存失败后的至少一次重驱 | `Persistence/CheckpointRecoveryTests.cs` |
 | checkpoint 节流、最终保存、重驱窗口 | `Persistence/CheckpointIntervalTests.cs` |
+| checkpoint 的 run 归属、sidecar、跨进程锁 | `Persistence/CheckpointRunIdentityTests.cs` |
+| 真实 kill 后的进程级恢复 | `Persistence/CheckpointCrashRecoveryTests.cs` + `VeloxDev.Industrial.CrashHost` |
+| 旧/当前/更高版本 checkpoint 文档矩阵与 Rekey | `Persistence/CheckpointSchemaMatrixTests.cs` |
 | 截断文档不得静默变小 | `Persistence/SerializerCorruptionTests.cs` |
 | 长稳与保留量 | `Soak/SoakTests.cs` |
 | 预算 / 校准 / 测量 | `Support/MachineProfile.cs`、`Support/Measurement.cs` |

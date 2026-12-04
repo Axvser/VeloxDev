@@ -48,7 +48,7 @@
 | 「反正是单项目，`Thread.Sleep` 更真实」 | 真实时钟断言 + 方法级并行 = 偶发失败 | 见 §二 |
 | 自己 `new` 一个平台件（`DispatcherTimer` 之类） | 平台件在测试项目里根本引不进来（没有适配器引用） | 手写替身；跨项目的范本是姊妹模块的 `SingleThreadContext` |
 | 为了测一个 `internal` 而放宽访问性 | 不必要 | `InternalsVisibleTo` 已经有了（`Src/Core/VeloxDev.Core/Properties/AssemblyInfo.cs` 的 `[assembly: InternalsVisibleTo("VeloxDev.Core.Test")]`），直接测 |
-| 用 `[DataRow]` 去覆盖 netstandard2.0 / net461 分支 | 覆盖不到：只有 net8.0 资产被加载（见 `architecture.md` §二） | 要么给 csproj 加 TFM，要么承认这条分支不可测 |
+| 用 `[DataRow]` 去覆盖 netstandard2.0 / net461 分支 | 覆盖不到：Core.Test 只加载 net8.0 资产（`architecture.md` §二） | netstandard2.0 用 `VeloxDev.Core.NetStandard.Tests`；net461 仍需给 csproj 加 TFM 或承认不可测 |
 | 断言「两个匹配的接口按反射顺序取第一个」 | 反射顺序无保证；`TransitionSystem/InterpolatorCoreTests.cs` 的 `TryGetInterpolator_WithTwoMatchingInterfaces_IsDeterministic` 用注释写明了这点 | 断言**同一次选择可复现**（`AreSame(first, second)`）加**显式规则**（名字序），不要断言「等于某个具体实现」之外的东西 |
 
 断言在「CPU 被别的类占满」时必须仍成立；不成立就换 §二的 rig，或加 `[DoNotParallelize]` 并在类注释里写明为什么（`TimerCoreRegistryTests`、`ReusableTimerWaitTests`、`TimelineControlTests` 都写了；`MVVM/CommandArityTests` 没写）。
@@ -65,7 +65,7 @@
 | 平台定时器的 tick 时序（`DispatcherTimer`、WinForms `Timer`） | 同上 |
 | 平台采样器的覆盖面（`RotationDirection` 只被适配器消费） | `Src/Test/AutoTest/` |
 | 真实 UI 线程的 `SynchronizationContext` 语义 | 手写替身能验「逻辑对不对」，验不了「平台是不是这样」 |
-| 跨 TFM 行为（netstandard2.0 / net461 / netcoreapp3.0 / net5.0） | 给测试 csproj 加 TFM |
+| 跨 TFM 行为（netstandard2.0 / net461 / netcoreapp3.0 / net5.0） | netstandard2.0 用 `VeloxDev.Core.NetStandard.Tests` 的 `SetTargetFramework`；其余给测试 csproj 加 TFM |
 | AOT / 裁剪下的可达性 | 仓库外的探针工作流，与测试项目互不管辖（`architecture.md` §一） |
 
 **判据**：一条测试如果需要一个「真实的 X」，而 X 住在 `Src/Adapters/` 或某个平台程序集里 —— 它不属于本模块。
