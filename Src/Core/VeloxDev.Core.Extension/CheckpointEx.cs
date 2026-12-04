@@ -1,6 +1,5 @@
 ﻿using System;
 using System.IO;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.Serialization;
@@ -105,9 +104,9 @@ public static class CheckpointEx
 /// </para>
 /// <para>
 /// A save writes a temporary file, flushes it to disk and replaces the target. A crash or a concurrent reader
-/// therefore observes the previous complete document or the new one, never a half-written file. Two store
-/// instances over the same path (the shape of two processes) are not gated against each other; the last complete
-/// save wins whole.
+/// therefore observes the previous complete document or the new one, never a half-written file. The document is
+/// streamed in both directions, so no whole-document string or byte array is allocated. Two store instances over
+/// the same path (the shape of two processes) are not gated against each other; the last complete save wins whole.
 /// </para>
 /// </remarks>
 public sealed class FileCheckpointStore : IExecutionCheckpointStore
@@ -129,13 +128,10 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
     /// <inheritdoc />
     public async Task SaveAsync(ExecutionCheckpoint checkpoint, CancellationToken cancellationToken)
     {
-        // 序列化放在门外：门下只留 I/O，别的分支不必等它的 CPU。
-        var json = checkpoint.SerializeCheckpoint();
-
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await WriteAtomicallyAsync(json, cancellationToken).ConfigureAwait(false);
+            WriteAtomically(checkpoint);
         }
         finally
         {
@@ -153,13 +149,14 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var json = await ReadAllTextWhenPresentAsync(cancellationToken).ConfigureAwait(false);
-            if (json is null) return null;
-            if (string.IsNullOrWhiteSpace(json)) return null;
+            using var stream = await OpenWhenPresentAsync(cancellationToken).ConfigureAwait(false);
+            if (stream is null || stream.Length == 0) return null;
+            if (IsWhitespaceOnly(stream)) return null;
+            stream.Position = 0;
 
             try
             {
-                var checkpoint = VeloxJsonSerializer.Deserialize<ExecutionCheckpoint>(json)
+                var checkpoint = VeloxJsonSerializer.Deserialize<ExecutionCheckpoint>(stream)
                     ?? throw new InvalidDataException($"The checkpoint file '{Path}' contains JSON null.");
 
                 CheckpointEx.EnsureSupported(checkpoint, $"The checkpoint file '{Path}'");
@@ -195,7 +192,8 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
     }
 
     // 先写同目录临时文件并刷盘，再替换目标：崩溃或并发读只会看到旧版或新版，不会看到半份 JSON。
-    private async Task WriteAtomicallyAsync(string json, CancellationToken cancellationToken)
+    // 直接写流，不先拼整份 string 与 byte[]：检查点越大，这两份临时副本越接近文档本身。
+    private void WriteAtomically(ExecutionCheckpoint checkpoint)
     {
         var directory = System.IO.Path.GetDirectoryName(Path);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
@@ -203,22 +201,13 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
         var temp = Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(json);
-#if NET8_0_OR_GREATER
-            await using (var stream = new FileStream(
-                             temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true))
+            using (var stream = new FileStream(
+                       temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 8192, useAsync: false))
             {
-                await stream.WriteAsync(bytes, 0, bytes.Length, cancellationToken).ConfigureAwait(false);
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                VeloxJsonSerializer.WriteTo(stream, checkpoint, indented: true);
                 stream.Flush(flushToDisk: true);
             }
-#else
-            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                stream.Write(bytes, 0, bytes.Length);
-                stream.Flush(flushToDisk: true);
-            }
-#endif
+
             Publish(temp);
         }
         finally
@@ -228,7 +217,7 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
     }
 
     // 替换的瞬间目录项可能短暂不可见；对「文件曾经存在」的调用方重试几次，把平台窗口挡在存储内部。
-    private async Task<string?> ReadAllTextWhenPresentAsync(CancellationToken cancellationToken)
+    private async Task<FileStream?> OpenWhenPresentAsync(CancellationToken cancellationToken)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -245,7 +234,9 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
                     return null;
                 }
 
-                return await ReadAllTextSharedAsync(cancellationToken).ConfigureAwait(false);
+                // 读者带 FileShare.Delete，Windows 上的替换才不会与正在读的句柄互相阻塞。
+                return new FileStream(
+                    Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 8192, useAsync: false);
             }
             catch (FileNotFoundException) when (attempt < 4)
             {
@@ -263,20 +254,18 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
         }
     }
 
-    // 读者带 FileShare.Delete，Windows 上的替换才不会与正在读的句柄互相阻塞。
-    private async Task<string> ReadAllTextSharedAsync(CancellationToken cancellationToken)
+    private static bool IsWhitespaceOnly(FileStream stream)
     {
-#if NET8_0_OR_GREATER
-        await using var stream = new FileStream(
-            Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true);
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
-#else
-        using var stream = new FileStream(
-            Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        return reader.ReadToEnd();
-#endif
+        var buffer = new byte[256];
+        var read = stream.Read(buffer, 0, (int)Math.Min(buffer.Length, stream.Length));
+        var start = read >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+        for (var index = start; index < read; index++)
+        {
+            if (buffer[index] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n') continue;
+            return false;
+        }
+
+        return read == stream.Length;
     }
 
     private void Publish(string temp)

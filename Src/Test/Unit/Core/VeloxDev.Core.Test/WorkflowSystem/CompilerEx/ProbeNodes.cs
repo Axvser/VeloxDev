@@ -89,10 +89,10 @@ internal sealed class TestSlot : ISlotComponent
 /// </summary>
 internal sealed class ProbeHelper : NodeHelper<ProbeNodeBase>
 {
-    public override async Task<object?> ReceiveAsync(ITaskContext context, CancellationToken ct)
+    public override Task<object?> ReceiveAsync(ITaskContext context, CancellationToken ct)
     {
         var owner = Component;
-        if (owner is null) return null;
+        if (owner is null) return Task.FromResult<object?>(null);
 
         // 记录发生在任何 await 之前：载荷是「驱动那一刻」的值，这也是并行下断言分支各自载荷的依据。
         var call = new ProbeCall(
@@ -103,11 +103,10 @@ internal sealed class ProbeHelper : NodeHelper<ProbeNodeBase>
         owner.Calls.Add(call);
 
         // AsyncHandler 用于需要「真的挂起」的测试(证明扇出分支重叠);没有它就是原来的同步 Handler。
-        if (owner.AsyncHandler is { } asyncHandler) return await asyncHandler(context, ct);
+        if (owner.AsyncHandler is { } asyncHandler) return asyncHandler(context, ct);
 
         // 节点的业务逻辑;抛出异常由引擎按重定向语义接管(DriveAsync 先记 Error 再抛)。
-        object? result = owner.Handler?.Invoke(context, ct);
-        return result;
+        return Task.FromResult(owner.Handler?.Invoke(context, ct));
     }
 
     public override Task<bool> AccessAsync(IAccessContext context, CancellationToken ct)
@@ -127,7 +126,7 @@ internal abstract class ProbeNodeBase : INodeComponent
     private readonly ProbeHelper _helper;
 
     /// <summary>Drive records (runtime ReceiveAsync only; compile-time AccessAsync is not recorded).</summary>
-    public List<ProbeCall> Calls { get; } = [];
+    public List<ProbeCall> Calls { get; } = new(1);
 
     /// <summary>Node business logic: input context → return value (written to context.Data for downstream).</summary>
     public Func<ITaskContext, CancellationToken, object?>? Handler { get; set; }
@@ -212,7 +211,7 @@ internal class ProbeNode : ProbeNodeBase, ICompileTimeAware, IRuntimeAware
     public ProbeNode(string? name = null) : base(name) { }
 
     /// <summary>Sessions injected by the runtime engine (IRuntimeAware.AttachRuntimeContext).</summary>
-    public List<IRuntimeContext> AttachedContexts { get; } = [];
+    public List<IRuntimeContext> AttachedContexts { get; } = new(1);
 
     // 注入时先跑它、再记录上下文。测试可以在这里抛异常，钉住「宿主契约出错时引擎怎么办」。
     public Action<IRuntimeContext>? AttachGate { get; set; }

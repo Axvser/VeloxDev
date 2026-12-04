@@ -153,6 +153,7 @@ Node 侧接口按方向分：
 - **落盘是原子替换**：`FileCheckpointStore.SaveAsync` 写同目录临时文件、`Flush(true)`、再 `File.Replace`/`Move`；崩溃或并发读只看到上一次完整保存的文档或本次完整保存的文档。`LoadAsync` 在文件缺失/空时返回 `null`，非空但解析失败抛 `InvalidDataException`（损坏不是「没保存过」）。实例级 `SemaphoreSlim` 只串行同一个 store；两个 store/进程共用一条路径时，最后一次完整保存胜出。
 - **保存失败不停止运行；恢复是至少一次**：`SaveCheckpointAsync` 失败只写一行日志，运行继续；恢复会重驱最后成功保存之后的节点，包括那次保存失败的节点。节点副作用必须幂等，不能把「已执行」当成「已落盘」。
 - **检查点节流**：`RuntimeContext.CheckpointInterval`（默认 1）每 N 个完成节点保存一次。扇出组边界与 `Completed` 结束强制保存；取消/失败不强制——它们可能停在半组，强制会把半组产物写成恢复点。恢复从最后一次周期保存开始，重驱窗口 ≤ N + 停止点后的尾部。
+- **快照的节点键是索引的**：`Snapshot` 用 `CheckpointKeys`（引用比较）O(1) 取键，`Shape`/`Types` 一次运行算一次并共享；没有索引时每份快照按节点线性扫描，大图会退化成 O(n²)。
 - 配置点是 `RuntimeContext.CheckpointStore`（具体类成员，同其它能力）；恢复入口是 `RuntimeEngine.RunAsync(graph, context, ct, resumeFrom)` 的**第四个参数**（可选，老调用点不受影响）。
 - **保存**在 `DriveAsync` 里每次「成功驱动」之后（`Snapshot()`），**但扇出分支内部不保存**：`context is BranchRuntimeContext` 时跳过，整组结束由 `RunParallelAsync` 在组边界保存一次（`context.PendingRedirectTarget` 非空时不写）。所以**半途被取消的扇出没有恢复点**，恢复会重驱整组；失败的那次同样不写 —— 恢复会重新驱动那个节点。
 - **跳过按节点、不按 Order**：`RunGraphAsync` 多带一个「已完成节点集合」。用 Order 阈值在扇出里是错的 —— 几个分支的 Order 交错，一个阈值会连带跳过没跑过的兄弟（这与重定向的按 Order 跳过不同：那是「契约保留前缀」，一刀切本来就是它的语义）。该集合只作用于恢复的那一轮，一旦发生重定向就交回按 Order 的旧规则。

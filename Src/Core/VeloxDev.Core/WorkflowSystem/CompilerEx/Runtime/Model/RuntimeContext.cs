@@ -180,6 +180,9 @@ public sealed partial class RuntimeContext : IRuntimeContext
     /// </remarks>
     public int? MaxRetainedLogs { get; set; }
 
+    // 引擎用它决定要不要为每个节点构造日志参数；与 AppendLog 的快速路径同一条判据。
+    internal bool LogsEnabled => LogWriter is not null || MaxRetainedLogs is not 0;
+
     // ── 可选能力 ─────────────────────────────────────────────────────────────
     // 默认全关，且刻意不放进 IRuntimeContext：给那个契约加成员会破坏每个外部实现（与上面几条策略同理）。
     // 引擎靠转型到具体类取它们 —— 宿主自带 IRuntimeContext 实现时一个也拿不到，与 MaxParallelBranches 同样的取舍。
@@ -272,11 +275,6 @@ public sealed partial class RuntimeContext : IRuntimeContext
     // 只有 ResetOutputs 清它，绝不按趟清 —— 于是重定向跳过的前缀（第一趟驱动过、之后再不驱动）也仍在这一轮该负责的范围内。
     private readonly List<(INodeComponent Node, object? Output)> _completed = [];
 
-    // 与 _completed 同步：首次登记不必扫描列表；只有重定向/重试把同一节点再登记时才走一次删除。
-    // 用引用比较与 _outputs 保持一致，避免节点重写 Equals 后两个结构给出不同答案。
-    private readonly HashSet<INodeComponent> _completedNodes =
-        new(WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
-
     // 本轮的成功列表（含产物），补偿器按它逆序回调。
     internal IReadOnlyList<(INodeComponent Node, object? Output)> CompletedThisRun
     {
@@ -294,22 +292,47 @@ public sealed partial class RuntimeContext : IRuntimeContext
     // 检查点用：这次运行那张图的「节点 → 键」有序表，RunAsync 开头算一次。形状与键都从它来。
     internal IReadOnlyList<(INodeComponent Node, string Key)>? CheckpointNodes { get; set; }
 
+    // Snapshot 每次保存都要按节点取键；没有索引时 TryKeyOf 线性扫描，整份快照退化成 O(n²)。
+    // shape/types 在一次运行里不变，缓存后每份快照共享同一组只读列表。
+    internal IReadOnlyDictionary<INodeComponent, string>? CheckpointKeys { get; private set; }
+    internal List<string>? CheckpointShape { get; private set; }
+    internal List<string>? CheckpointTypes { get; private set; }
+
+    internal void BuildCheckpointIndex(IReadOnlyList<(INodeComponent Node, string Key)> nodes)
+    {
+        var keys = new Dictionary<INodeComponent, string>(
+            nodes.Count, WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
+        var shape = new List<string>(nodes.Count);
+        var types = new List<string>(nodes.Count);
+        foreach (var entry in nodes)
+        {
+            keys[entry.Node] = entry.Key;
+            shape.Add(entry.Key);
+            types.Add(entry.Node.GetType().Name);
+        }
+
+        CheckpointKeys = keys;
+        CheckpointShape = shape;
+        CheckpointTypes = types;
+    }
+
     // 把当前状态打成一份检查点：本 pass 的产物 + 重定向保留的前缀，外加运行自身的状态（Attempt / 跳过的目标 / 载荷）。
     internal ExecutionCheckpoint Snapshot()
     {
         // 逐节点保存检查点，扇出里两条分支会同时走到这里；枚举必须与 RegisterOutput 互斥。
         lock (_stateGate)
         {
-            var nodes = CheckpointNodes;
-            var outputs = new Dictionary<string, object?>();
-            if (nodes is not null)
+            var keys = CheckpointKeys;
+            // 按当前产物数分配，不按整图大小：10 万节点的前几份快照只该有几十个条目。
+            var outputs = new Dictionary<string, object?>(_outputs.Count);
+            if (keys is not null)
             {
                 // 显式取 Key/Value：KeyValuePair 的 Deconstruct 在 netstandard2.0 / net461 上不存在。
                 foreach (var pair in _outputs)
                 {
                     if (!IsCurrentPassOrPreserved(pair.Key, pair.Value)) continue;
-                    if (!TryKeyOf(nodes, pair.Key, out var key)) continue;
-                    outputs[key] = Normalize(pair.Value.Value, nodes);
+                    if (!keys.TryGetValue(pair.Key, out var key)) continue;
+                    outputs[key] = Normalize(pair.Value.Value, keys);
                 }
             }
 
@@ -317,37 +340,25 @@ public sealed partial class RuntimeContext : IRuntimeContext
             {
                 Attempt = Attempt,
                 ActiveRedirectTarget = ActiveRedirectTarget,
-                Data = Normalize(Data, nodes),
+                Data = Normalize(Data, keys),
                 Outputs = outputs,
-                Shape = nodes is null ? [] : [.. nodes.Select(entry => entry.Key)],
-                Types = nodes is null ? [] : [.. nodes.Select(entry => entry.Node.GetType().Name)],
+                // shape/types 在一次运行里不变；快照共享它们，调用方按只读使用。
+                Shape = CheckpointShape ?? [],
+                Types = CheckpointTypes ?? [],
             };
         }
     }
 
-    private static bool TryKeyOf(
-        IReadOnlyList<(INodeComponent Node, string Key)> nodes, INodeComponent node, out string key)
-    {
-        for (int i = 0; i < nodes.Count; i++)
-        {
-            if (!ReferenceEquals(nodes[i].Node, node)) continue;
-            key = nodes[i].Key;
-            return true;
-        }
-        key = string.Empty;
-        return false;
-    }
-
     // 汇合载荷是按「节点引用」键的字典 ⇒ 写进检查点前必须换成节点键：引用写不进文件，而序列化会顺着它把
     // 整棵树拖进去（与 CompiledGraphEx 排除 Parent 同一个坑）。运行中的对象不动，只换快照里这一份。
-    private static object? Normalize(object? value, IReadOnlyList<(INodeComponent Node, string Key)>? nodes)
+    private static object? Normalize(object? value, IReadOnlyDictionary<INodeComponent, string>? keys)
     {
-        if (value is not IGroupData group || nodes is null) return value;
+        if (value is not IGroupData group || keys is null) return value;
         var map = new Dictionary<string, object?>();
         foreach (var entry in group)
         {
-            if (TryKeyOf(nodes, entry.Key, out var key))
-                map[key] = Normalize(entry.Value, nodes);
+            if (keys.TryGetValue(entry.Key, out var key))
+                map[key] = Normalize(entry.Value, keys);
         }
         return map;
     }
@@ -491,12 +502,15 @@ public sealed partial class RuntimeContext : IRuntimeContext
 
         lock (_stateGate)
         {
+            // _outputs 的成员关系就是「这次运行已经登记过」：恢复铺设的前缀也在里面，重驱它会多一次扫描，
+            // 但那只发生在恢复/重定向/重试，不是每节点路径。首次登记仍然 O(1)。
+            var alreadyCompleted = _outputs.ContainsKey(node);
             _outputs[node] = (Attempt, value);
 
             // 登记即「这个节点本轮驱动过」，补偿走的就是这个信号；失败的驱动同样在这里登记 null。
             // 放在这里而不是引擎的调用点上，是因为这个方法本身就是驱动完毕的信号。重跑把它移到末尾：一轮结束时
             // 立着的效果，是这个节点最近一次驱动留下的那个。
-            if (_completedNodes.Add(node))
+            if (!alreadyCompleted)
             {
                 _completed.Add((node, value));
             }
@@ -518,7 +532,6 @@ public sealed partial class RuntimeContext : IRuntimeContext
         {
             _outputs.Clear();
             _completed.Clear();
-            _completedNodes.Clear();
             LastCheckpointCount = 0;
         }
     }

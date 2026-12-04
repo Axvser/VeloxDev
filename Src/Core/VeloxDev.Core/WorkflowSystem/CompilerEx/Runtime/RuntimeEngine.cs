@@ -81,7 +81,12 @@ public sealed class RuntimeEngine
         context.TargetReached = false;
 
         // 恢复放在清空之后：ResetOutputs 会把产物表清掉，检查点要在这之后再铺回去。
-        if (session is not null) session.CheckpointNodes = nodes;
+        if (session is not null)
+        {
+            session.CheckpointNodes = nodes;
+            if (nodes is not null) session.BuildCheckpointIndex(nodes);
+        }
+
         var done = resumeFrom is null ? null : Restore(context, nodes!, resumeFrom);
 
         // 重定向重跑从这一轮最初进图时的载荷起步：目标若是图的首节点，它没有可跳过的前缀，唯一的输入
@@ -554,7 +559,8 @@ public sealed class RuntimeEngine
         bindings.TryGetValue(node, out var info);
         if (info is not null)
             context.CurrentOrder = info.Order;
-        context.Log(node.GetType().Name);
+        if (session is null || session.LogsEnabled)
+            context.Log(node.GetType().Name);
 
         // 记下这次驱动的是哪个节点：节点经 context.ErrorAsync/WarnAsync 报错时要带进结构化记录。
         // 扇出里必须写在门面上 —— 写在会话上会被交错的分支互相覆盖。
