@@ -1,4 +1,5 @@
-﻿using System.Reflection;
+﻿using System.Collections.Concurrent;
+using System.Reflection;
 using VeloxDev.DynamicTheme;
 using VeloxDev.TransitionSystem;
 using VeloxDev.TransitionSystem.Abstractions;
@@ -101,7 +102,7 @@ public class ThemeTransitionTests
     }
 
     /// <summary>The platform seam, answered the way an adapter answers it — minus the platform.</summary>
-    private sealed class TestInterpolator : InterpolatorCore
+    private class TestInterpolator : InterpolatorCore
     {
         /// <summary>False stands in for a platform that never opted in, or cannot carry the effect it was handed.</summary>
         public bool HasSeam { get; set; } = true;
@@ -110,6 +111,51 @@ public class ThemeTransitionTests
             => HasSeam && effect is ITransitionEffect<NonPriority>
                 ? (TransitionSchedulerCore)TransitionSchedulerCore<ImmediateInspector, TestInterpreter, NonPriority>.FindOrCreate(target)
                 : null;
+    }
+
+    /// <summary>Parks the first scheduler resolution so a second switch can start inside that window.</summary>
+    private sealed class GatedInterpolator(ConcurrentQueue<string> executions) : TestInterpolator
+    {
+        private readonly ManualResetEventSlim _release = new(false);
+        private int _calls;
+
+        /// <summary>Set when the first resolution has entered; the test waits on it before starting the second switch.</summary>
+        public ManualResetEventSlim Entered { get; } = new(false);
+
+        /// <summary>Lets the parked resolution return.</summary>
+        public void Release() => _release.Set();
+
+        public override TransitionSchedulerCore? CreateScheduler(object target, ITransitionEffectCore effect)
+        {
+            var call = Interlocked.Increment(ref _calls);
+
+            // 只拦第一场：第二场要能顺利走完，才看得出第一场有没有被执行。
+            if (call == 1)
+            {
+                Entered.Set();
+                _release.Wait(TimeSpan.FromSeconds(5));
+            }
+
+            return new RecordingScheduler($"switch{call}", executions);
+        }
+    }
+
+    /// <summary>Runs no frames; it only records that its switch got as far as executing.</summary>
+    private sealed class RecordingScheduler(string label, ConcurrentQueue<string> executions) : TransitionSchedulerCore
+    {
+        public override Task Execute(
+            InterpolatorCore producer,
+            IFrameState state,
+            ITransitionEffectCore effect,
+            CancellationTokenSource? externCts = default)
+        {
+            executions.Enqueue(label);
+            return Task.CompletedTask;
+        }
+
+        public override void Exit()
+        {
+        }
     }
 
     private Subject RegisterSubject()
@@ -254,6 +300,50 @@ public class ThemeTransitionTests
         Assert.AreEqual(nameof(Light), subject.ChangedTo);
 
         await Task.CompletedTask;
+    }
+
+    [TestMethod]
+    public async Task ASecondSwitch_SupersedesOneStillResolvingItsScheduler()
+    {
+        var executions = new ConcurrentQueue<string>();
+        var interpolator = new GatedInterpolator(executions);
+        ThemeManager.SetPlatformInterpolator(interpolator);
+        RegisterSubject();
+
+        Task? first = null;
+        try
+        {
+            first = Task.Run(() => ThemeManager.Transition<Light>(Effect(TimeSpan.FromSeconds(30))));
+            Assert.IsTrue(
+                interpolator.Entered.Wait(TimeSpan.FromSeconds(5)),
+                "the first switch never reached the scheduler seam");
+
+            // 第一场还停在 CreateScheduler 里，尚未发布 _activeSwitch：第二场启动必须让它作废。
+            ThemeManager.Transition<Light>(Effect(TimeSpan.FromSeconds(30)));
+
+            interpolator.Release();
+            await first.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.IsFalse(executions.Contains("switch1"),
+                "a switch superseded before it publishes must abort without executing its runs");
+            Assert.IsTrue(executions.Contains("switch2"),
+                "the superseding switch must still execute");
+            Assert.IsTrue(
+                await WaitUntilAsync(() => ThemeManager.Current == typeof(Light)),
+                "the surviving switch must land");
+        }
+        finally
+        {
+            // 断言失败也不能把第一场永久卡在 CreateScheduler 里。
+            interpolator.Release();
+            if (first is not null)
+            {
+                try { await first.WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (Exception) { }
+            }
+
+            ThemeManager.SetPlatformInterpolator(new TestInterpolator());
+        }
     }
 
     [TestMethod]

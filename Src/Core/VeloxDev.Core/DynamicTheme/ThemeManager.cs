@@ -37,6 +37,16 @@ namespace VeloxDev.DynamicTheme
         /// </remarks>
         private static List<SwitchTarget>? _activeSwitch;
 
+        /// <summary>Serialises switch generation against publication and cancellation of the switch in flight.</summary>
+        private static readonly object _switchGate = new();
+
+        /// <summary>
+        /// The generation of the newest switch. A switch records it when it starts and only publishes or executes
+        /// while it is still the newest — a switch that starts while an older one is still resolving its schedulers
+        /// invalidates it before it can publish, rather than letting both animate.
+        /// </summary>
+        private static int _switchGeneration;
+
         /// <summary>
         /// The current theme in use and Default is <see cref="Dark"/>
         /// </summary>
@@ -117,7 +127,7 @@ namespace VeloxDev.DynamicTheme
                 Debug.WriteLine("[ThemeManager] Invalid theme type, jumping to current theme.");
                 return;
             }
-            CancelActiveSwitch();
+            var generation = BeginSwitch();
             activeThemes.RemoveAll(x => !x.TryGetTarget(out _));
             var actives = activeThemes.Select(x => x.TryGetTarget(out var obj) ? obj : null).Where(x => x != null).ToArray();
             foreach (var themeObject in actives)
@@ -128,7 +138,7 @@ namespace VeloxDev.DynamicTheme
             bool landed;
             try
             {
-                landed = await RunSwitch(actives, themeType, effect);
+                landed = await RunSwitch(actives, themeType, effect, generation);
             }
             catch (Exception ex)
             {
@@ -169,7 +179,7 @@ namespace VeloxDev.DynamicTheme
                 Debug.WriteLine("[ThemeManager] Invalid theme type, jumping to current theme.");
                 return;
             }
-            CancelActiveSwitch();
+            BeginSwitch();
             activeThemes.RemoveAll(x => !x.TryGetTarget(out _));
             var actives = activeThemes.Select(x => x.TryGetTarget(out var obj) ? obj : null).Where(x => x != null).ToArray();
             foreach (var themeObject in actives)
@@ -199,7 +209,7 @@ namespace VeloxDev.DynamicTheme
         /// Runs one switch. Returns true when it reached its far end, false when it was cancelled or superseded —
         /// in which case the caller must not advance <see cref="Current"/> nor announce a change that did not land.
         /// </summary>
-        private static async Task<bool> RunSwitch(IThemeObject?[] actives, Type themeType, ITransitionEffectCore effect)
+        private static async Task<bool> RunSwitch(IThemeObject?[] actives, Type themeType, ITransitionEffectCore effect, int generation)
         {
             var groups = PrepareSamplers(actives, themeType);
             var interpolator = _interpolator;
@@ -233,6 +243,13 @@ namespace VeloxDev.DynamicTheme
                 planned.Add((scheduler, group));
             }
 
+            // 解析平台的 scheduler 可能很慢，这期间新一代切换可能已经开始。到这里先问一次：已经作废就
+            // 一个 run 都不建、一个起始值都不写，直接退出。
+            if (Volatile.Read(ref _switchGeneration) != generation)
+            {
+                return false;
+            }
+
             // 整场共用一条时间轴：所有目标锚在同一个 transport 上，于是对任一目标 Pause / Resume / SetRate
             // 都会同时移动全部目标。Seek 只重锚该目标的 run，Exit 只取消该目标的 run —— 这两条不是整场操作。
             // 这就是「不新增控制面、直接用既有 Transition.*」能够成立的原因。
@@ -255,7 +272,16 @@ namespace VeloxDev.DynamicTheme
                     runs.Add(new SwitchTarget(scheduler, run, BuildState(group)));
                 }
 
-                Interlocked.Exchange(ref _activeSwitch, runs);
+                // 发布与世代检查在同一把锁里完成：新一代若刚刚启动，这一场就不发布、不执行。
+                if (!TryPublishSwitch(generation, runs))
+                {
+                    foreach (var item in runs)
+                    {
+                        item.Run.Dispose();
+                    }
+
+                    return false;
+                }
 
                 var tasks = new List<Task>(runs.Count);
                 foreach (var item in runs)
@@ -280,7 +306,14 @@ namespace VeloxDev.DynamicTheme
                 {
                     item.Scheduler.Untrack(item.Run);
                 }
-                Interlocked.CompareExchange(ref _activeSwitch, null, runs);
+
+                lock (_switchGate)
+                {
+                    if (ReferenceEquals(_activeSwitch, runs))
+                    {
+                        _activeSwitch = null;
+                    }
+                }
             }
 
             // 先问再释放：这一场是这些 run 的唯一主人，而释放之后令牌源除了 IsCancellationRequested 之外
@@ -319,11 +352,45 @@ namespace VeloxDev.DynamicTheme
         }
 
         /// <summary>
-        /// Cancels the switch in flight, if any, and forgets it.
+        /// Starts a new switch generation and cancels the switch in flight, if any.
         /// </summary>
-        private static void CancelActiveSwitch()
+        /// <returns>The generation this switch is allowed to publish and execute under.</returns>
+        /// <remarks>
+        /// Bumping the generation and taking the previous runs happen under one lock, so a switch that is still
+        /// resolving its schedulers is invalidated before it can publish — cancelling only the already-published
+        /// runs would miss exactly that window.
+        /// </remarks>
+        private static int BeginSwitch()
         {
-            var runs = Interlocked.Exchange(ref _activeSwitch, null);
+            int generation;
+            List<SwitchTarget>? runs;
+
+            lock (_switchGate)
+            {
+                generation = ++_switchGeneration;
+                runs = _activeSwitch;
+                _activeSwitch = null;
+            }
+
+            CancelRuns(runs);
+            return generation;
+        }
+
+        /// <summary>Publishes this switch's runs unless a newer generation has already started.</summary>
+        private static bool TryPublishSwitch(int generation, List<SwitchTarget> runs)
+        {
+            lock (_switchGate)
+            {
+                if (_switchGeneration != generation) return false;
+
+                _activeSwitch = runs;
+                return true;
+            }
+        }
+
+        /// <summary>Cancels and forgets the runs of the switch that just lost its generation.</summary>
+        private static void CancelRuns(List<SwitchTarget>? runs)
+        {
             if (runs is null) return;
 
             foreach (var item in runs)

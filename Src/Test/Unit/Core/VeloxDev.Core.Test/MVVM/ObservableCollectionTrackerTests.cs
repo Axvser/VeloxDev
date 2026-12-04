@@ -128,8 +128,72 @@ public class ObservableCollectionTrackerTests
             "concurrent getters must not each end up adding their own subscription");
     }
 
+    [TestMethod]
+    public async Task UnsubscribeThatRacesASlowSubscribe_DoesNotLeaveTheHandlerAttachedTwice()
+    {
+        var collection = new BlockingCollection();
+        var target = new TrackerProbe();
+
+        var subscribing = Task.Run(() => ObservableCollectionTracker.EnsureSubscribed(collection, target.OnChanged));
+        Assert.IsTrue(collection.AddEntered.Wait(TimeSpan.FromSeconds(5)), "the subscribe never reached the event add");
+
+        // 这次摘订阅发生在 add 还卡着的时候：它必须与那次 add 排成同一条因果链，
+        // 而不是「记录先被删掉、事件却仍然挂着」。摘订阅本身不会卡（它不碰那次未完成的 add）。
+        var unsubscribing = Task.Run(() => ObservableCollectionTracker.Unsubscribe(collection, target.OnChanged));
+        await unsubscribing.WaitAsync(TimeSpan.FromSeconds(5));
+
+        collection.ReleaseAdd();
+        await subscribing.WaitAsync(TimeSpan.FromSeconds(5));
+
+        ObservableCollectionTracker.EnsureSubscribed(collection, target.OnChanged);
+
+        Assert.AreEqual(1, collection.HandlerCount,
+            "the handler must be attached exactly once — the earlier race left the record cleared but the event attached");
+    }
+
     private static void Noop(object? sender, NotifyCollectionChangedEventArgs e)
     {
+    }
+
+    /// <summary>A collection whose first event add parks, so a subscribe can be held mid-attachment.</summary>
+    private sealed class BlockingCollection : INotifyCollectionChanged
+    {
+        private readonly List<NotifyCollectionChangedEventHandler> _handlers = [];
+        private readonly object _gate = new();
+        private readonly ManualResetEventSlim _addEntered = new(false);
+        private readonly ManualResetEventSlim _releaseAdd = new(false);
+        private int _blockAdd = 1;
+
+        /// <summary>Set once the first add has entered; the test waits on it before racing the unsubscribe.</summary>
+        public ManualResetEventSlim AddEntered => _addEntered;
+
+        /// <summary>Lets the parked add finish.</summary>
+        public void ReleaseAdd() => _releaseAdd.Set();
+
+        /// <summary>How many handler instances are attached right now.</summary>
+        public int HandlerCount
+        {
+            get { lock (_gate) return _handlers.Count; }
+        }
+
+        public event NotifyCollectionChangedEventHandler? CollectionChanged
+        {
+            add
+            {
+                // 只拦第一次 add：被测的那次订阅，之后让所有 add 立即完成。
+                if (Interlocked.Exchange(ref _blockAdd, 0) == 1)
+                {
+                    _addEntered.Set();
+                    _releaseAdd.Wait(TimeSpan.FromSeconds(5));
+                }
+
+                lock (_gate) _handlers.Add(value!);
+            }
+            remove
+            {
+                lock (_gate) _handlers.Remove(value!);
+            }
+        }
     }
 
     private sealed class TrackerProbe

@@ -99,6 +99,23 @@ public class WeakStackTests
     }
 
     [TestMethod]
+    public void Enumerator_DoesNotHoldTheLockAcrossYield()
+    {
+        var stack = new WeakStack<string>();
+        stack.Push("a");
+        stack.Push("b");
+
+        using var enumerator = stack.GetEnumerator();
+        Assert.IsTrue(enumerator.MoveNext());
+        Assert.AreEqual("b", enumerator.Current);
+
+        // 迭代停在这里：一次 Push 必须能拿到锁，否则一个读者就把整个生产者卡住了。
+        var push = Task.Run(() => stack.Push("x"));
+        Assert.IsTrue(push.Wait(TimeSpan.FromSeconds(2)),
+            "a writer must not be blocked while the caller holds a live enumerator");
+    }
+
+    [TestMethod]
     public void TrimExcess_DoesNotThrow()
     {
         var stack = new WeakStack<string>();

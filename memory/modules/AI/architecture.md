@@ -352,7 +352,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 `AIContextTreeRegistry.PathFor` 不能持 `_lock` 调 `BuildTypeIndex()`：后者读 `fragment.TypeNames`，那是**另一个程序集**的静态类，首次读取会把那个程序集的**模块初始化器**拉起来，而生成出来的初始化器（`{程序集名}_AIContextRegistration.Register()`）里调的 `RegisterFragment` / `RegisterAccessor` **要的就是同一把 `_lock`**。两个线程各碰一半就是 ABBA 死锁；单线程下 Monitor 可重入，不会发生。
 
-**规则**：注册表可以持 `_lock` 做**快照**，但凡是会碰到分片自身静态状态的动作，都要在**锁外**做。同一文件里的 `List` 就是这个写法（`Fragments` 锁内取快照，`fragment.ChildrenOf` 在锁外）；`PathFor` 是「锁内快照 + 锁外建索引 + 按 `_fragmentVersion` 校验后发布」。
+**规则**：注册表可以持 `_lock` 做**快照**，但凡是会碰到分片自身静态状态的动作，都要在**锁外**做。同一文件里的 `List` 就是这个写法（`Fragments` 锁内取快照，`fragment.ChildrenOf` 在锁外）；`PathFor` 是「锁内快照 + 锁外建索引 + 按 `_fragmentVersion` 校验后发布」。版本在构建期间变了时，这份索引对**快照里的**分片仍是完整的：先查它，命中就直接返回，未命中才重试；否则一个每次被读都重新注册的分片会让固定次数的重试永远空手而归（`AIContextTreePathForTests.PathFor_AnswersEvenWhenReadingTheFragmentKeepsRegistering`）。
 
 **症状**：宿主**挂起**，只在并发下出现。实测复现、挂起转储与定位手法记在 [`VeloxDev.Core.Extension.Test/architecture.md`](../VeloxDev.Core.Extension.Test/architecture.md) §五。
 

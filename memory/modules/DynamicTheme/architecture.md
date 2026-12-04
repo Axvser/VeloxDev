@@ -161,3 +161,4 @@ RunSwitch (:201)
 7. **`activeThemes` 的清理只发生在入口处**（`Transition`、`Jump`、`Unregister`）。一个目标被 GC 之后，它的弱引用会一直躺在 `activeThemes` 里，直到下一次切换来临。`RunSwitch` 内部不过滤 null（`actives` 在入口就过滤好了）—— 所以 `PrepareSamplers` 里的 `target == null` 分支在正常路径上到不了。
 8. **`Validate` 失败时**只 `Debug.WriteLine` 并打一句 "jumping to current theme"，**什么都不做** —— 既不是 Jump、也不抛异常。传一个 `int` 当主题类型就是静默无操作。
 9. **`Transition` 的 `landed == false` 也不发 `ExecuteThemeChanged`，但 `ExecuteThemeChanging` 已经发过了**。所以成对回调在取消场景下**只有前半**。写 `OnThemeChanging/OnThemeChanged` 时要按「可能只有 changing」处理。
+10. **切换有世代，发布与作废同锁**：`ThemeManager.BeginSwitch` 在 `_switchGate` 内 `++_switchGeneration` 并取走 `_activeSwitch`；`RunSwitch` 在调度器解析后与 `TryPublishSwitch` 处各查一次世代，新一代启动会让旧一代在发布前退出（`ThemeTransitionTests.ASecondSwitch_SupersedesOneStillResolvingItsScheduler`）。`ThemeCache.CollectStaticForType` 复制最内层 `Values` 字典，调用方改不到进程级缓存（`ThemeCacheIsolationTests.GetStaticForType_ReturnsADetachedCopyOfTheSharedValues`）。

@@ -192,7 +192,8 @@ public static class AIContextTreeRegistry
         // 拿 _lock —— 于是「持锁等模块初始化器、初始化器所在线程等锁」是一个 ABBA 死锁：单线程下不会出现
         // （Monitor 可重入），两个线程各碰一半就会。这里改成锁内取快照、锁外构建，与 List 的写法一致。
         // 快照之后可能有分片注册（那时 _fragmentVersion 变了、这份索引少一个分片），所以按版本校验后重来；
-        // 分片只在模块初始化期注册，循环次数自然很小。
+        // 但只要这份索引对**快照里的**分片是全的、能回答这次查询，就直接回答 —— 一个每次被读都重新注册的
+        // 分片会让版本永远在变，固定次数的重试若每次都丢掉已建好的索引，就会空手而归。
         for (var attempt = 0; attempt < 4; attempt++)
         {
             var published = Volatile.Read(ref _pathByTypeName);
@@ -211,9 +212,15 @@ public static class AIContextTreeRegistry
 
             lock (_lock)
             {
-                if (_fragmentVersion != version) continue;
-                _pathByTypeName ??= built;
+                if (_fragmentVersion == version)
+                {
+                    _pathByTypeName ??= built;
+                    return built.TryGetValue(typeFullName, out var known) ? known : null;
+                }
             }
+
+            // 构建期间注册表变了：这份索引只是可能缺刚注册的那一个分片，对快照里的分片仍然有效。
+            if (built.TryGetValue(typeFullName, out var found)) return found;
         }
 
         return null;

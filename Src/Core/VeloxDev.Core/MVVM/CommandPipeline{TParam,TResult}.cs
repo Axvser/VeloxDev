@@ -87,6 +87,10 @@ public abstract class CommandPipeline<TParam, TResult> :
     internal Action? PendingActivationBarrier;
     // CanExecuteCore 在锁外读它，LockCoreAsync/UnlockAsync 在锁内写：volatile 是这两条路径的配对。
     private volatile bool _isForceLocked = false;
+    // 强制锁由两部分组成：用户显式 Lock 与 Interrupt/Clear 临时借用的次数。分开计数，
+    // 取消回调里用户的 Lock 才不会被借锁方在收尾时替他解开；并发的 Interrupt 也不会把锁泄漏成永久锁定。
+    private bool _userLocked;
+    private int _borrowCount;
 
     private bool _isCtsNeeded;
     private static readonly CancellationToken _defct = new();
@@ -834,20 +838,19 @@ public abstract class CommandPipeline<TParam, TResult> :
     /// <inheritdoc />
     public async Task LockAsync()
     {
-        await LockCoreAsync().ConfigureAwait(false);
+        await LockCoreAsync(user: true).ConfigureAwait(false);
         Notify();
     }
 
-    // 返回「此前是否已经锁着」。Interrupt/Clear 要用它把自己借走的锁还回去：
-    // 调用方原本就锁着的话，它们必须继续保持锁定，否则排队项会被意外放行。
-    private async Task<bool> LockCoreAsync()
+    // user: true = 宿主显式 Lock；false = Interrupt/Clear 的临时借用。两者分开计数。
+    private async Task LockCoreAsync(bool user)
     {
         await WaitStateLockAsync().ConfigureAwait(false);
         try
         {
-            var alreadyLocked = _isForceLocked;
-            _isForceLocked = true;
-            return alreadyLocked;
+            if (user) _userLocked = true;
+            else _borrowCount++;
+            RecomputeForceLocked();
         }
         finally
         {
@@ -855,13 +858,35 @@ public abstract class CommandPipeline<TParam, TResult> :
         }
     }
 
+    private void RecomputeForceLocked()
+        => _isForceLocked = _userLocked || _borrowCount > 0;
+
     /// <inheritdoc />
     public async Task UnlockAsync()
     {
         await WaitStateLockAsync().ConfigureAwait(false);
         try
         {
-            _isForceLocked = false;
+            _userLocked = false;
+            RecomputeForceLocked();
+        }
+        finally
+        {
+            _stateLock.Release();
+        }
+
+        Notify();
+        await TryStartPendingAsync().ConfigureAwait(false);
+    }
+
+    // 只归还 Interrupt/Clear 自己借的那一份；用户的锁与其它借锁方不受影响。
+    private async Task RestoreBorrowedLockAsync()
+    {
+        await WaitStateLockAsync().ConfigureAwait(false);
+        try
+        {
+            if (_borrowCount > 0) _borrowCount--;
+            RecomputeForceLocked();
         }
         finally
         {
@@ -877,7 +902,7 @@ public abstract class CommandPipeline<TParam, TResult> :
     {
         List<CommandEventArgs<TParam, TResult>> activeToCancel = [];
 
-        var wasLocked = await LockCoreAsync().ConfigureAwait(false);
+        await LockCoreAsync(user: false).ConfigureAwait(false);
 
         await WaitStateLockAsync().ConfigureAwait(false);
         try
@@ -907,17 +932,14 @@ public abstract class CommandPipeline<TParam, TResult> :
             catch (AggregateException)
             {
                 // 命令体在 token 上注册的取消回调抛了异常。这里必须吞掉：让它逃逸会跳过下面的
-                // UnlockAsync，命令就永久锁死，此后每个排队项都再也跑不起来。
+                // 还锁，命令就永久锁死，此后每个排队项都再也跑不起来。
             }
 
             // 不给 sink 收尾：这一项的命令体还会自己走完 ExecuteCoreAsync 的 finally。
             RaiseCanceled(it);
         }
 
-        if (!wasLocked)
-        {
-            await UnlockAsync().ConfigureAwait(false);
-        }
+        await RestoreBorrowedLockAsync().ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -926,7 +948,7 @@ public abstract class CommandPipeline<TParam, TResult> :
         List<CommandEventArgs<TParam, TResult>> activeToCancel = [];
         List<CommandEventArgs<TParam, TResult>> pendingToCancel = [];
 
-        var wasLocked = await LockCoreAsync().ConfigureAwait(false);
+        await LockCoreAsync(user: false).ConfigureAwait(false);
 
         await WaitStateLockAsync().ConfigureAwait(false);
         try
@@ -988,10 +1010,7 @@ public abstract class CommandPipeline<TParam, TResult> :
             RaiseCanceled(it);
         }
 
-        if (!wasLocked)
-        {
-            await UnlockAsync().ConfigureAwait(false);
-        }
+        await RestoreBorrowedLockAsync().ConfigureAwait(false);
     }
 
     /// <inheritdoc />

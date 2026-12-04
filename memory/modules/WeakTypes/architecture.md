@@ -128,3 +128,5 @@ GetNextCleanupThreshold: (count == 0 ? 4 : count * 2) * 0.9 取整   // GetNextC
 | 每帧调用路径的开销 | `WeakDelegate.GetInvocationList`（无锁快路径）、`WeakDelegate.Invoke`（会分配的 `Invoke`） |
 | 缓存/队列/栈的清扫时机与频率 | `WeakCache.AddOrUpdate` / `GetNextCleanupThreshold`（阈值触发）、`WeakQueue.Prune`（访问即清扫） |
 | 过渡动画的事件 | `Src/Core/VeloxDev.Core/TransitionSystem/Effects/TransitionEffect.cs` 的一组 `WeakDelegate` 字段、`Awaked`…`Error` 访问器、`InvokeAwake`…`InvokeError`、`Clone()` |
+
+**枚举器在锁内只抓快照**：`WeakQueue/WeakStack.GetEnumerator` 的 `Prune` 与活项收集在 `_lock` 内完成，`yield` 在锁外；读者停在迭代中途不会挡住写入方（`WeakQueueTests.Enumerator_DoesNotHoldTheLockAcrossYield`、`WeakStackTests.Enumerator_DoesNotHoldTheLockAcrossYield`）。

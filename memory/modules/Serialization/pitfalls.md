@@ -242,3 +242,7 @@
 
 判据：`ExecutionCheckpointSerializationTests.ACheckpointWithNoRedirectOrData_RoundTrips`，以及 CLI 的
 `AnIsolatedRunWritesTheCheckpointFile_AndInProcessCanContinueFromIt`（隔离 worker 写、进程内读回继续）。
+
+**排除表是 `AsyncLocal`，不是 `[ThreadStatic]`**：`VeloxJsonSerializer._excludedTypes` 必须跟随 await 跨线程；
+生成的 writer 每个成员都经 `IsExcluded` 读它。判别测试
+`AsyncExclusionScopeTests.AnAwaitThatResumesOnAnotherThread_StillSeesTheExclusions`。

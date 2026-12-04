@@ -313,6 +313,10 @@ OnExecutionCompletedAsync(item)
 
 **交接窗口的确定性测试**：`PendingActivationBarrier`（internal）在 `TryStartPendingAsync` 的 `Dequeue` 与 `_active.Add` 之间回调，`OnPendingActivation` 带 `[Conditional("DEBUG")]`，Release 不进入生产路径。`CommandBusyStateTests.IsBusy_StaysTrueAcrossTheQueuedToActiveHandoff` 用它把窗口钉死。
 
+**`ObservableCollectionTracker` 先挂事件、后写记录**：`EnsureSubscribed` 只有在订阅确实挂上后才 TryAdd 记录，输掉 TryAdd 的那次撤销自己的订阅；`Contains` 是快路径。反序会在 `add` 与记录之间被 `Unsubscribe` 插进来，留下两份订阅（`ObservableCollectionTrackerTests.UnsubscribeThatRacesASlowSubscribe_DoesNotLeaveTheHandlerAttachedTwice`）。
+
+**`CommandPipeline` 的强制锁拆成「用户锁 + 借用计数」**：`_userLocked` 与 `_borrowCount` 分开，`_isForceLocked = _userLocked || _borrowCount > 0`；Interrupt/Clear 只还自己的借用，取消回调里用户的 `Lock()` 不会被收尾抹掉，并发 Interrupt 也不会把锁泄漏成永久锁定（`VeloxCommandControlTests.Clear_DoesNotEraseALockTakenInsideTheCancellationCallback` 与 `Interrupt_...`）。
+
 **`_isForceLocked` 是 `volatile`**：`CanExecuteCore` 在锁外读它，`LockCoreAsync` / `UnlockAsync` 在 `_stateLock` 内写，volatile 是这两条路径唯一的配对。忙碌读模型的两个 `Count` 仍是单个 `int` 字段的无锁读 —— 不撕裂，只过期。
 
 **事件投递的两处防线**：显式强类型事件访问器经 `AddTypedHandler` / `RemoveTypedHandler` 的 `Interlocked.CompareExchange` 增删（`+=` 在显式访问器里不是编译器的 CAS 版本）；`SynchronizationContext.Post` 自身的异常在 `PostEvent` / `PostEventTyped` / `RaiseCanExecuteChanged` 里被 `ReportHandlerException` 吞掉 —— 处理器异常与调度异常同一种后果，不能让 `Started` 的投递在 try 之前穿出去占住槽位。

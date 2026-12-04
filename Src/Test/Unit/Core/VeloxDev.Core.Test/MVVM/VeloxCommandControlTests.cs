@@ -196,6 +196,59 @@ public class VeloxCommandControlTests
     }
 
     [TestMethod]
+    public async Task Clear_DoesNotEraseALockTakenInsideTheCancellationCallback()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        VeloxCommand command = null!;
+        command = new VeloxCommand(
+            async (_, ct) =>
+            {
+                // 取消回调在 Clear 借锁、又还锁的窗口里跑：它取到的锁是调用方的，Clear 不能替它还回去。
+                ct.Register(() => command.Lock());
+                started.TrySetResult();
+                await gate.Task.WaitAsync(ct).ConfigureAwait(false);
+            },
+            semaphore: 1);
+
+        _ = command.ExecuteAsync(null);
+        await started.Task.WaitAsync(CommandTestKit.Timeout);
+
+        await command.ClearAsync();
+
+        Assert.IsFalse(command.CanExecute(null),
+            "a lock taken by the cancellation callback must survive Clear's compensating unlock");
+
+        gate.TrySetResult();
+    }
+
+    [TestMethod]
+    public async Task Interrupt_DoesNotEraseALockTakenInsideTheCancellationCallback()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        VeloxCommand command = null!;
+        command = new VeloxCommand(
+            async (_, ct) =>
+            {
+                ct.Register(() => command.Lock());
+                started.TrySetResult();
+                await gate.Task.WaitAsync(ct).ConfigureAwait(false);
+            },
+            semaphore: 1);
+
+        _ = command.ExecuteAsync(null);
+        await started.Task.WaitAsync(CommandTestKit.Timeout);
+
+        await command.InterruptAsync();
+
+        Assert.IsFalse(command.CanExecute(null),
+            "a lock taken by the cancellation callback must survive Interrupt's compensating unlock");
+
+        gate.TrySetResult();
+    }
+
+    [TestMethod]
     public async Task Continue_AfterClear_StartsNothing()
     {
         var gate = new CommandGate();
