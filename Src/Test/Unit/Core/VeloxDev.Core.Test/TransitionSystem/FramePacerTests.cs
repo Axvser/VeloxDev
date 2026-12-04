@@ -67,6 +67,22 @@ public class FramePacerTests
         }
     }
 
+    /// <summary>Arms a wait that blocks until the test releases it, so a dispose can race the arm.</summary>
+    private sealed class GatedFramePacer : FramePacerCore
+    {
+        public ManualResetEventSlim ArmEntered { get; } = new(false);
+
+        public ManualResetEventSlim ReleaseArm { get; } = new(false);
+
+        protected override void Arm(TimeSpan interval)
+        {
+            ArmEntered.Set();
+            ReleaseArm.Wait();
+        }
+
+        protected override void Disarm() { }
+    }
+
     /// <summary>An interpreter that hands out a hand-driven pacer and counts how often it is asked for one.</summary>
     private sealed class PacerInterpreter : TransitionInterpreterCore<TransitionEffectCore>
     {
@@ -382,6 +398,40 @@ public class FramePacerTests
         pacer.Dispose();
 
         Assert.AreEqual(1, ran, "disposing a pacer must not strand the loop waiting on it");
+    }
+
+    [TestMethod]
+    public void AContinuationPublishedAfterDisposeIsStillReleased()
+    {
+        var pacer = new GatedFramePacer();
+        var first = 0;
+        var second = 0;
+
+        var loop = new Thread(() =>
+        {
+            // 第一帧的等待在 Arm 里停住，Dispose 从外面收掉它。
+            pacer.Schedule(() => first++, TimeSpan.FromMilliseconds(16), CancellationToken.None);
+
+            // 循环醒来后还会再安排一帧。这一次落在 Dispose 之后——正是「发布晚于交换」的窗口。
+            pacer.Schedule(() => second++, TimeSpan.FromMilliseconds(16), CancellationToken.None);
+        })
+        {
+            IsBackground = true,
+        };
+
+        loop.Start();
+        Assert.IsTrue(pacer.ArmEntered.Wait(TimeSpan.FromSeconds(10)), "the first schedule must reach Arm");
+
+        pacer.Dispose();
+        pacer.ReleaseArm.Set();
+
+        Assert.IsTrue(loop.Join(TimeSpan.FromSeconds(10)), "the scheduling thread must finish");
+
+        Assert.AreEqual(1, first, "the pending continuation is released by Dispose");
+        Assert.AreEqual(
+            1,
+            second,
+            "a continuation published after Dispose must still be released, or the loop is stranded");
     }
 
     [TestMethod]

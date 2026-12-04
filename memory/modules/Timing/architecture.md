@@ -198,3 +198,4 @@
 4. **`UncompensatedTimeSampler.Sample()` 在同一次 tick 内重复调用（或暂停中、rate 为 0 时）返回 `default`**（`UncompensatedTimeSampler.Sample` 的 `elapsed <= 0` 分支，注释把三种情形都列了），调用方应据此跳过这一帧。注意它返回的是 `TotalTime` **也一并归零**的 `default`，所以不能拿 `default` 的 `Total` 当「总时长」——它给的是「本次无进展」。正常返回时 `Total = now − _originTicks`（`Sample` 返回的 `TimeSample`），且 `Step` 恒为 `0`（`TimeSample.cs` 的 `Step` 文档：「零表示不补偿的采样器」）。
 5. **`TimerCore` 的键是私有的、从不交出**（`TimerCore` 的 remarks `The keys are private and never handed out`）：子类或调用方整体替换字典会丢掉默认项，让所有查找变成不可解析。
 6. **`CreateTimeSource<TContract>` 的泛型参数写错**（写实现类型而不是契约）会在**运行时**抛 `InvalidOperationException`，编译期完全正常（`TimerCore.CreateTimeSource<TContract>`）。异常消息里刻意复述了这条。
+7. **`CompensatingTimeSampler` 的 `Epoch` 与 `Ticks` 必须一起读**：`ReadCoherentSample` 读 Epoch→Ticks→复核 Epoch，变了重试；分两次读会把夹在中间的 rebase 当作一次真实间隔，向前 seek 变 burst、向后 seek 变负账（`CompensatingTimeSamplerTests.ARebaseBetweenTheEpochAndTicksReadsIsNotPaidAsABurst`、`ResetDoesNotBankARebaseThatLandsBetweenItsReads`）。
