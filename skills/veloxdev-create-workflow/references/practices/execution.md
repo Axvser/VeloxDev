@@ -38,7 +38,7 @@ The run controls are optional host capabilities. `RuntimeContext` implements `IR
 
 ## Dependency injection
 
-`VeloxDev.Extensions.DependencyInjection` registers graph, run and compile scopes once. The generated default helper is a container-aware helper; an explicit `<THelper>` or `SetHelper` still wins.
+`VeloxDev.Extensions.DependencyInjection` registers graph, run and compile scopes once. Run and compile scopes are children of the tree's graph scope, so graph-scoped services are shared. The generated default helper is a container-aware helper; an explicit `<THelper>` or `SetHelper` still wins.
 
 ```csharp
 builder.Services.AddVeloxDev(workflow =>
@@ -48,11 +48,15 @@ builder.Services.AddVeloxDev(workflow =>
 });
 app.Services.UseVeloxDev();
 
-using var run = WorkflowApp.CreateRun();
+using var run = WorkflowApp.CreateRun(tree);
 await new RuntimeEngine().RunAsync(graph, run.Context, ct);
 ```
 
 Without a container the helper falls back to the standard implementation; no registration is required.
+
+⚙ **Binding and helpers are separate seams.** Every generated component exposes a read-only `IGraphBinding Binding`; a `IBindingLocator` registered in Graph or Application services can supply a custom binding, while the default `GraphBinding` tracks the latest parent. Binding timing hooks are `OnBindingCreated` and `OnGraphBindingChanged`; they observe transitions and never replace the binding. `IHelperLocator` is the equivalent seam for choosing a component helper.
+
+⚠ **A graph-owned scoped service is shared into Run/Compile children; an Application singleton is shared process-wide.** Use `WorkflowApp.CreateRun(tree)` (not the parameterless overload) when the run needs graph-scoped services.
 
 | Capability | Member | Effect |
 |---|---|---|
