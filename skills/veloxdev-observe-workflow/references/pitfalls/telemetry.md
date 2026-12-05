@@ -38,7 +38,7 @@
 
 **Cause.** The rule uses the raw OTel metric name instead of the Prometheus-sanitized name, or the `run_outcome`/`failure_phase` label spelling, or the alert is routed to an empty receiver.
 
-**Fix.** Use the exporter names in `deploy/observability/prometheus/rules/veloxdev.rules.yml` (`veloxdev_runs_completed_total`, `run_outcome`, etc.), run `promtool test rules`, and wire the receiver in `alertmanager.yml`.
+**Fix.** Use the exporter names in `Src/Test/Harness/observability/prometheus/rules/veloxdev.rules.yml` (`veloxdev_runs_completed_total`, `run_outcome`, etc.), run `promtool test rules`, and wire the receiver in `alertmanager.yml`.
 
 ## Error text is missing
 

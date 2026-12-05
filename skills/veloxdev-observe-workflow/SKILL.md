@@ -58,4 +58,4 @@ await new RuntimeEngine().RunAsync(graph, context, ct);
 
 ⚙ `Src/Extensions/VeloxDev.Extensions.Telemetry/` — `VeloxTelemetry.Attach`, `TelemetryOptions`, `TelemetryObserver`, `TelemetryErrorSink`, `TelemetryCheckpointStore`, `TelemetryHealthSnapshot`, `TelemetryNames`.
 
-⚙ `deploy/observability/` — Collector, Prometheus, Alertmanager, Tempo, Grafana and Compose. Start with `docker compose -f deploy/observability/docker-compose.observability.yml up -d`; see [alerts.md](references/practices/alerts.md).
+⚙ `Src/Test/Harness/observability/` — Collector, Prometheus, Alertmanager, Tempo, Grafana and Compose. Start with `docker compose -f Src/Test/Harness/observability/docker-compose.observability.yml up -d`; see [alerts.md](references/practices/alerts.md).
