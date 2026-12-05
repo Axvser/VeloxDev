@@ -1,6 +1,6 @@
 ﻿# VeloxDev.Cli
 
-A headless host for a VeloxDev workflow archive, and a stdio MCP server over the library's own tool surface.
+A terminal and CI host for a VeloxDev workflow archive, and a stdio MCP server over the library's own tool surface.
 
 Give it a workflow document and the assemblies its component types live in, and an MCP client can inspect the
 graph, change it through the same component commands the editor uses, compile it, run it, and read the run's
@@ -103,7 +103,7 @@ The archive is exactly what the library's serializer produced. Dependencies are 
   writes `$type` only when the runtime type differs from the declared one, so `treeViewModel.Serialize()` leaves
   no root marker; without this field the CLI reads the graph into `TreeDefaultViewModel`. `--root-type` overrides
   the manifest. A derived tree's constructor still runs — a tree that expects a host service (an agent, a UI) is
-  not automatically headless-ready.
+  not automatically ready for a terminal host.
 - Assembly paths are resolved relative to the manifest and may not escape its directory.
 - `--assembly` adds a dependency without editing the manifest; it resolves against the working directory.
 - Dependency assemblies are copied to `tasks/<taskId>_<timestamp>/` beside the executable (falling back to
@@ -270,5 +270,5 @@ the worker can agree on.
   reported as warnings, not isolated. There is no per-plugin `AssemblyLoadContext` and no signature check.
 - **A derived tree brings its constructor.** If the root type builds services in its constructor — the demo
   `TreeViewModel` installs an `AgentHelper` — those services and their assemblies must be in the archive's
-  dependency closure, and they must be able to run headless. A plain `TreeDefaultViewModel` archive does not
+  dependency closure, and they must be able to run without a UI. A plain `TreeDefaultViewModel` archive does not
   have this constraint.

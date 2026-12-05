@@ -40,11 +40,11 @@
 </tr>
 </table>
 
-## Headless CLI
+## CLI and MCP
 
 <img src="Assets/promo/08-cli.gif" width="100%" alt="A stdio MCP session loads an archive and its assemblies into an isolated worker, then a one-shot run writes its output tree">
 
-<sub><code>skills/veloxdev-use-workflow-cli</code> · load, inspect, edit, compile and run without a window.</sub>
+<sub><code>skills/veloxdev-use-workflow-cli</code> · load, inspect, edit, compile and run from a terminal or CI.</sub>
 
 Every film is 1280 × 720 at 15 fps. Each skill film is one of the
 [`skills/`](skills/) `SKILL.md` files, and each film is also a VeloxDev workflow
@@ -58,7 +58,7 @@ dotnet add package VeloxDev.Core              # the graph model + engine, no UI
 dotnet add package VeloxDev.WPF               # one adapter (brings Core)
 dotnet add package VeloxDev.Extensions.Agent    # optional — the AI surface
 dotnet add package VeloxDev.Extensions.Execution # optional — checkpoints and idempotency ledger
-dotnet tool install --global VeloxDev.Cli     # optional — headless host and MCP server
+dotnet tool install --global VeloxDev.Cli     # optional — terminal host and MCP server
 ```
 
 | Platform | Package               | Targets                                                                                |

@@ -35,7 +35,7 @@ Scribalix-drawn running surface, not a label diagram.
 
 | Film | Claude skill | What it shows | Package |
 | --- | --- | --- | --- |
-| `00-overview.gif` | — | A real editor screenshot, the seven-GUI carousel, the interactive/headless pipeline, the four layers (Core, Extension, Adapters, Templates), the eight skills. | `VeloxDev.Core` |
+| `00-overview.gif` | — | A real editor screenshot, the seven-GUI carousel, the interactive and terminal pipeline, the four layers (Core, Extension, Adapters, Templates), the eight skills. | `VeloxDev.Core` |
 | `01-workflow.gif` | `veloxdev-create-workflow` | `[WorkflowBuilder.Node<BiasNodeHelper>]` and `[VeloxProperty]` slots → the node card, `OneSource` / `MultipleTargets`, the editor commands → `CompileRole.Root` and `RuntimeEngine` → chain, branch, parallel, terminal. | `VeloxDev.Core` |
 | `02-viewmodels.gif` | `veloxdev-write-viewmodels` | `[VeloxProperty]` → the generated property and `(oldValue, newValue)` callback; `[VeloxCommand] Task<int> AddAsync` → the typed `AddCommand` with a result channel. | `VeloxDev.Core` |
 | `03-animation.gif` | `veloxdev-create-animation` | `Transition<T>.Create().Property(...).Effect(...)` → a card moves and fades on `Eases.Cubic.Out`, with the curve beside it. | `VeloxDev.<GUI>` |
@@ -43,7 +43,7 @@ Scribalix-drawn running surface, not a label diagram.
 | `05-tick.gif` | `veloxdev-tick-loop` | `[Tickable("physics", TargetFPS = 60)]` and the five `partial void` hooks → a square moving on the fixed step. | `VeloxDev.Core` |
 | `06-aspects.gif` | `veloxdev-add-aspects` | `[AspectOriented]` + `service.Aop().SetProxy(...)` → caller → proxy → target, with before, coverage and after. | `VeloxDev.Core` |
 | `07-ai.gif` | `veloxdev-drive-workflow-with-ai` | `tree.AsAgentScope()` → prompt → tool → policy → graph, with MCP, skills, sub-agents and the permission modes. | `VeloxDev.Extensions.Agent` |
-| `08-cli.gif` | `veloxdev-use-workflow-cli` | `veloxdev mcp` / `veloxdev run` → the archive and its assemblies, an isolated worker, and the whole headless surface. | `VeloxDev.Cli` |
+| `08-cli.gif` | `veloxdev-use-workflow-cli` | `veloxdev mcp` / `veloxdev run` → the archive and its assemblies, an isolated worker, and the whole terminal surface. | `VeloxDev.Cli` |
 
 ## Beats
 
