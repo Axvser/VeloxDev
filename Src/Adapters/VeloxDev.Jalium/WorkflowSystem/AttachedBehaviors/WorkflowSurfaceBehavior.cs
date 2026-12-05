@@ -954,6 +954,23 @@ public static class WorkflowSurfaceBehavior
         state.Canvas.InvalidateMeasure();
     }
 
+
+    private static void PushCanvasTransform(SurfaceState state)
+    {
+        if (state.Canvas is null || state.CanvasTransform is null)
+        {
+            return;
+        }
+
+        foreach (var child in state.Canvas.Children)
+        {
+            if (child is FrameworkElement view && !ReferenceEquals(view.RenderTransform, state.CanvasTransform))
+            {
+                view.RenderTransform = state.CanvasTransform;
+            }
+        }
+    }
+
     private static void ApplyLayout(SurfaceState state)
     {
         if (state.Canvas is null || state.Tree is null)
@@ -969,6 +986,7 @@ public static class WorkflowSurfaceBehavior
             // 挂在宿主而不是画布上，是槽锚点能用其余六家那个契约的前提：位移在被测量子树之内，测量时就该减掉它。
             state.CanvasTransform = transform = new TranslateTransform(offset.Horizontal, offset.Vertical);
             SetCanvasTransform(state.Host, transform);
+            PushCanvasTransform(state);
             return;
         }
 
@@ -980,6 +998,9 @@ public static class WorkflowSurfaceBehavior
         // 复用同一个 TranslateTransform：绑到它上面的每个模板都跟着变，不再每步换一个新对象。
         transform.X = offset.Horizontal;
         transform.Y = offset.Vertical;
+        // 共享对象变 X/Y 不会触发附着属性的 PropertyChanged；已存在的池化子视图若在
+        // 变换创建前绑定过，RenderTransform 仍是 null，必须在这里补推。
+        PushCanvasTransform(state);
         state.Host.InvalidateVisual();
     }
 
