@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <!--
     WPF 适配器的无头测试：只在测试线程上建可视树、排版、泵 dispatcher，不显示窗口。

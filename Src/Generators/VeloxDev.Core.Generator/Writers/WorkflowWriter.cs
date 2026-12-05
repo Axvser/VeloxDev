@@ -1,4 +1,4 @@
-using Microsoft.CodeAnalysis;
+﻿using Microsoft.CodeAnalysis;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -1363,7 +1363,7 @@ namespace VeloxDev.Generators.Writers
 
         /// <summary>
         /// Generates the read-only RuntimeId member. The property has a protected setter so the
-        /// interface exposes only a getter, and Core.Extension's writable-properties-only serializer
+        /// interface exposes only a getter, and VeloxDev.Extensions.Agent's writable-properties-only serializer
         /// (which keys off the public setter) treats it as a computed property and excludes it.
         /// </summary>
         private string GenerateIdentifiableMember()

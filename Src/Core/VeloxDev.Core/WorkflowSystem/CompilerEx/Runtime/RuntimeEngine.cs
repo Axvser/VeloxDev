@@ -552,6 +552,7 @@ public sealed class RuntimeEngine
         int index, CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done, SemaphoreSlim? gate)
     {
         if (gate is not null) await gate.WaitAsync(ct);
+        var started = Stopwatch.GetTimestamp();
         try
         {
             await ObserveAsync(
@@ -562,6 +563,11 @@ public sealed class RuntimeEngine
         }
         finally
         {
+            await ObserveAsync(
+                branchContext as IRuntimeCapabilities,
+                branchContext as IRuntimeExecutionState,
+                branchContext, ExecutionObservationKind.BranchEnded, null, $"branch {index}",
+                ElapsedSince(started), CancellationToken.None);
             gate?.Release();
         }
     }

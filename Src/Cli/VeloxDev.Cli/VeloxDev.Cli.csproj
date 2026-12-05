@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
 		<OutputType>Exe</OutputType>
@@ -45,7 +45,7 @@
 	  -p:VeloxDevLocalCore=true until the next Core release carries the APIs this project was built against.
 	-->
 	<ItemGroup>
-		<ProjectReference Include="..\..\Core\VeloxDev.Core.Extension\VeloxDev.Core.Extension.csproj" />
+		<ProjectReference Include="..\..\Extensions\VeloxDev.Extensions.Agent\VeloxDev.Extensions.Agent.csproj" />
 	</ItemGroup>
 
 </Project>

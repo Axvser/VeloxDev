@@ -1,4 +1,4 @@
-# VeloxDev.Cli
+﻿# VeloxDev.Cli
 
 A headless host for a VeloxDev workflow archive, and a stdio MCP server over the library's own tool surface.
 
@@ -27,9 +27,9 @@ veloxdev --help
 ```
 
 Omit `--version` for the newest stable, or pin with `--version <x.y.z>`. The CLI bundles
-`VeloxDev.Core` and `VeloxDev.Core.Extension`. A component built against a newer Core than the CLI
+`VeloxDev.Core` and `VeloxDev.Extensions.Agent`. A component built against a newer Core than the CLI
 bundles is fine; an older one is supported down to `10.0.1`, the first release with the completed
-AOT-friendly serializer. `VeloxDev.Core.Extension` is not a unified model layer — any version difference
+AOT-friendly serializer. `VeloxDev.Extensions.Agent` is not a unified model layer — any version difference
 is a risk. `ArchiveInfo.compatibility` reports the drift.
 
 `dotnet tool install` creates the cross-platform `veloxdev` shim (Windows: `veloxdev.exe`) and places
@@ -47,7 +47,7 @@ dotnet pack -c Release -p:VeloxDevLocalCore=true Src/Cli/VeloxDev.Cli
 
 ## Why a CLI and not another adapter
 
-The graph model, the commands, the compiler and the runtime live in `VeloxDev.Core`. `VeloxDev.Core.Extension`
+The graph model, the commands, the compiler and the runtime live in `VeloxDev.Core`. `VeloxDev.Extensions.Agent`
 already exposes them as `AIFunction`s with descriptions, argument schemas and a permission gate. The CLI does not
 reimplement any of that: it loads the archive, lets the extension build its toolkit, and publishes those same
 tools over MCP. A fix to a tool is a fix in both the embedded Agent and this server.
@@ -116,7 +116,7 @@ The archive is exactly what the library's serializer produced. Dependencies are 
   `ArchiveInfo.runLogDirectory` / `runCsv` describe the destination. `--no-run-csv` disables the export.
 - Loading an assembly is **code execution**: its module initializers run and register the component types and
   serializer readers. Load only files you trust.
-- A loaded plugin whose `VeloxDev.Core` / `VeloxDev.Core.Extension` reference differs is reported as
+- A loaded plugin whose `VeloxDev.Core` / `VeloxDev.Extensions.Agent` reference differs is reported as
   `ArchiveInfo.compatibility` (`exact`, `unified`, or `incompatible`) and in `pluginWarnings`.
   `--strict-plugin-versions` refuses a major-version mismatch; the default is to load it and warn.
 - `--single-archive` serves one document for the life of the process and refuses `LoadArchive`. Runtime IDs
@@ -177,7 +177,7 @@ are never overwritten behind the client's back.
 `--in-process-execution` keeps the toolkit's handle-based tools (background runs, pause/resume, run status) at
 the cost of that isolation: node code then runs in the server process.
 
-Loaded plugins whose direct `VeloxDev.Core` / `VeloxDev.Core.Extension` reference has a different version are
+Loaded plugins whose direct `VeloxDev.Core` / `VeloxDev.Extensions.Agent` reference has a different version are
 reported in `ArchiveInfo.pluginWarnings` — the default load context unifies by simple name, so the plugin will run
 against the host's version regardless.
 

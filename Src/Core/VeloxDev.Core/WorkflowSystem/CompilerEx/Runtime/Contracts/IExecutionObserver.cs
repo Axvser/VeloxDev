@@ -14,6 +14,9 @@ public enum ExecutionObservationKind
     /// <summary>A fan-out branch began. <see cref="ExecutionObservation.Node"/> is <c>null</c>.</summary>
     BranchStarted,
 
+    /// <summary>A fan-out branch ended (normally, by failure, or by cancellation). <see cref="ExecutionObservation.Node"/> is <c>null</c>.</summary>
+    BranchEnded,
+
     /// <summary>A node is about to be driven.</summary>
     NodeStarted,
 

@@ -2,7 +2,7 @@
 
 > 代码：`Src/Core/VeloxDev.Core/AI/`。**目录名 `AI`，命名空间是 `VeloxDev.AI`** —— 两者不同名，`grep VeloxDev.AI` 会连带命中消费方。
 > **这个模块一行反射都没有**。所有助手都读编译期目录 `AIContextTree`（见 §七），动作经每类型生成的 `IAIContextAccessor` 落地：`AgentContextReader` / `AgentTypeResolver` / `AgentCommandDiscoverer` / `AgentMethodInvoker` / `AgentPropertyAccessor`。标注特性**在 Core 里没有读取点**，只有生成器读它们。§一~§六 讲可观察行为，涉及「怎么做的」以 §七 为准。
-> 消费方：`Src/Core/VeloxDev.Core.Extension/Agent/`（命名空间同样以 `VeloxDev.AI` 起头：`VeloxDev.AI.Pipelines`、`VeloxDev.AI.Workflow`、`VeloxDev.AI.MCP`、`VeloxDev.AI.Skills`、`VeloxDev.AI.SubAgents` 等）。`Agent/` 是项目里的大部分（其余是根目录的 `AgentEx.cs`、`CheckpointEx.cs`、`CompiledGraphEx.cs` 与 `Compat/IsExternalInit.cs`、`Compat/NotNullWhenAttribute.cs`，与本模块无关）。**依赖方向单向：Extension → Core**。Core/AI 不引用 Extension 的任何东西，也不引用 `VeloxDev.WorkflowSystem` 的类型 —— 唯一一处提及是 `SlotSelectorsAttribute.cs` 的 XML 注释 `cref`（同程序集，所以能解析，但不是编译期依赖）。
+> 消费方：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/`（命名空间同样以 `VeloxDev.AI` 起头：`VeloxDev.AI.Pipelines`、`VeloxDev.AI.Workflow`、`VeloxDev.AI.MCP`、`VeloxDev.AI.Skills`、`VeloxDev.AI.SubAgents` 等）。`Agent/` 是项目里的大部分（其余是根目录的 `AgentEx.cs`、`CheckpointEx.cs`、`CompiledGraphEx.cs` 与 `Compat/IsExternalInit.cs`、`Compat/NotNullWhenAttribute.cs`，与本模块无关）。**依赖方向单向：Extension → Core**。Core/AI 不引用 Extension 的任何东西，也不引用 `VeloxDev.WorkflowSystem` 的类型 —— 唯一一处提及是 `SlotSelectorsAttribute.cs` 的 XML 注释 `cref`（同程序集，所以能解析，但不是编译期依赖）。
 > 平台差异：**本模块没有平台轴**。整个 `AI/` 只用两个 BCL using —— `System.Reflection`（`AgentContextReader.cs` 的 `using System.Reflection;`，取 `MemberInfo` 的声明类型与名字，不是对元数据做遍历）与 `System.Globalization`（`AIContextConvert.cs` 的 `using System.Globalization;`）；没有任何 GUI 依赖。所以本模块没有 `adapters/`。
 
 ---
@@ -17,13 +17,13 @@
 
 | 你以为在这里 | 实际在哪 |
 |---|---|
-| 工具怎么变成 `AITool`、工具名/描述/JSON 参数长什么样 | `Src/Core/VeloxDev.Core.Extension/Agent/AgentObjectToolkit.cs`（`CreateTools`）、`Src/Core/VeloxDev.Core.Extension/Agent/Workflow/Functions/WorkflowAgentToolkit.cs` |
-| 调用上限、拒绝、埋点、事件流水线 | `Src/Core/VeloxDev.Core.Extension/Agent/Pipelines/`（`AgentPipeline`/`ToolPipeline`）。Core 的 `AgentToolCallEventArgs` 是**事后**通知，且不含结果成败字段 |
+| 工具怎么变成 `AITool`、工具名/描述/JSON 参数长什么样 | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs`（`CreateTools`）、`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/WorkflowAgentToolkit.cs` |
+| 调用上限、拒绝、埋点、事件流水线 | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Pipelines/`（`AgentPipeline`/`ToolPipeline`）。Core 的 `AgentToolCallEventArgs` 是**事后**通知，且不含结果成败字段 |
 | 弹窗、用户点「同意/拒绝」的 UI | 各 demo，例如 `Examples/Workflow/WPF/Demo/Views/Workflow/WorkflowView.xaml.cs`（`ShowConfirmationDialogAsync`）。Core 只给 `AgentConfirmationEventArgs`/`AgentSelectionEventArgs` 两个 DTO |
-| 「等用户点完」的异步握手 | **不在 Core**。`EventHandler` 是同步的；`IAgentConfirmationNotifier` / `IAgentSelectionNotifier` 未实现，并已标 `[Obsolete]`；实际做这件事的是消费方的 `Func<..., Task>` 形状（`Src/Core/VeloxDev.Core.Extension/Agent/Workflow/WorkflowAgentScope.cs` 的 `WithSelectionHandler` / `WithConfirmationHandler`） |
-| 线程编组 | **不在 Core**。目录读写与访问器调用都在**调用方线程**上跑；`AgentObjectToolkit` 明说它刻意不注册编组（`Src/Core/VeloxDev.Core.Extension/Agent/AgentObjectToolkit.cs` 的 `Tools` 注释「It registers no thread marshalling on purpose」） |
+| 「等用户点完」的异步握手 | **不在 Core**。`EventHandler` 是同步的；`IAgentConfirmationNotifier` / `IAgentSelectionNotifier` 未实现，并已标 `[Obsolete]`；实际做这件事的是消费方的 `Func<..., Task>` 形状（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/WorkflowAgentScope.cs` 的 `WithSelectionHandler` / `WithConfirmationHandler`） |
+| 线程编组 | **不在 Core**。目录读写与访问器调用都在**调用方线程**上跑；`AgentObjectToolkit` 明说它刻意不注册编组（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs` 的 `Tools` 注释「It registers no thread marshalling on purpose」） |
 | 语言包 / 翻译 | 只有 `AgentLanguages` 枚举与码表，**没有一条文案**。文案由作者写在 `[AgentContext]` 或 `*.agentcontext.xml` 上（§七·十四） |
-| 类型 schema（属性列表、枚举值、默认实例） | `Src/Core/VeloxDev.Core.Extension/Agent/Workflow/Functions/TypeIntrospector.cs`（`GetTypeSchema`）；Core 的 `AgentTypeResolver` 只做「字符串 → `Type`」 |
+| 类型 schema（属性列表、枚举值、默认实例） | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/TypeIntrospector.cs`（`GetTypeSchema`）；Core 的 `AgentTypeResolver` 只做「字符串 → `Type`」 |
 
 ### 本模块**不是**唯一的实现路径
 
@@ -31,7 +31,7 @@
 
 | 问题 | Core 通用路径 | Workflow 路径（各写各的） |
 |---|---|---|
-| 命令怎么被列出/执行 | `AgentCommandDiscoverer`，调用者 `Src/Core/VeloxDev.Core.Extension/Agent/AgentObjectToolkit.cs` 的 `ListCommands` / `ExecuteCommand` | `Src/Core/VeloxDev.Core.Extension/Agent/Workflow/Functions/CommandInvoker.cs` 的 `DiscoverCommands` / `Invoke`，调用者 `.../Workflow/Functions/WorkflowAgentToolkit.cs` 的 `ListComponentCommands` / `ExecuteCommandOnNode` / `ExecuteCommandById` |
+| 命令怎么被列出/执行 | `AgentCommandDiscoverer`，调用者 `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs` 的 `ListCommands` / `ExecuteCommand` | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/CommandInvoker.cs` 的 `DiscoverCommands` / `Invoke`，调用者 `.../Workflow/Functions/WorkflowAgentToolkit.cs` 的 `ListComponentCommands` / `ExecuteCommandOnNode` / `ExecuteCommandById` |
 | 属性怎么被批量写 | `AgentPropertyAccessor.SetProperties` | `.../Functions/ComponentPatcher.cs`（`ApplyPatch`，调用者 `.../WorkflowAgentToolkit.cs` 的 `PatchNodeProperties` / `PatchComponentById`），连标量对拷都另写了一版（`ComponentPatcher.CopyScalarProperties`） |
 
 两条路**可观察行为**不同：改 Core 的规则 ≠ 改工具的行为。**`CommandInvoker` 也读目录**（`CommandInvoker.DiscoverCommands` 的 `MembersAcross`），但它仍是一份独立实现：自带一个**同名的 `CommandDescriptor`**（`CommandInvoker.cs` 的 `CommandDescriptor`，与 `AgentCommandDiscoverer.CommandDescriptor` 同名不同命名空间，字段是 `Type? ParameterType` 与 `Descriptions` 的 `KeyValuePair<AgentLanguages,string>`）；**不做语言过滤** —— 把节点上每种语言的说明全部倒出来（`DiscoverCommands` 里的 `Descriptions`）；参数用 `AgentJsonValue.Convert` 反序列化（`CommandInvoker.Invoke`）而不是 `AgentMethodInvoker` 的 `AIContextConvert` 转换表。**枚举参数两条路现在都能通**（见 §五·2）。
@@ -42,7 +42,7 @@
 
 | 特性 | 声明位置 | Core 里谁读它 | 消费方谁读它 |
 |---|---|---|---|
-| `AgentContextAttribute` | `AgentContextAttribute.cs` 的 `AgentContextAttribute` | **只有生成器**（`Src/Generators/VeloxDev.Core.Generator/Base/AIContextModel.cs` 的 `ReadTexts`）。运行期没有读取点：说明在编译期就被渲染成 `AgentText` 存进目录，Core 的 `AgentTextSelection.Select`（`AgentText.cs`）是**语言与回退规则的唯一所在**，`AgentContextReader` 只是按 `DeclaringType`+`Name` 查节点后转调它 | `Src/Core/VeloxDev.Core.Extension/Agent/Workflow/AgentContextCollector.cs` 的 `GetAgentContext`（转调 Core）、`.../Workflow/Functions/TypeIntrospector.cs` 的 `GetTypeSchema` |
+| `AgentContextAttribute` | `AgentContextAttribute.cs` 的 `AgentContextAttribute` | **只有生成器**（`Src/Generators/VeloxDev.Core.Generator/Base/AIContextModel.cs` 的 `ReadTexts`）。运行期没有读取点：说明在编译期就被渲染成 `AgentText` 存进目录，Core 的 `AgentTextSelection.Select`（`AgentText.cs`）是**语言与回退规则的唯一所在**，`AgentContextReader` 只是按 `DeclaringType`+`Name` 查节点后转调它 | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/AgentContextCollector.cs` 的 `GetAgentContext`（转调 Core）、`.../Workflow/Functions/TypeIntrospector.cs` 的 `GetTypeSchema` |
 | `AgentCommandParameterAttribute` | `AgentCommandParameterAttribute.cs` 的 `AgentCommandParameterAttribute` | **只有生成器**（`AIContextModelBuilder.ReadCommandParameterType`）。存进目录的方式是节点上一条 `AIContextRefKind.CommandParameterType` 引用 | 运行期只有 `.../Agent/Workflow/Functions/CommandInvoker.cs` 的 `DiscoverCommands` / `Invoke` 经访问器的 `ParameterType(commandName)` 取它（`typeof` 字面量），用于反序列化参数 |
 | `SlotSelectorsAttribute` | `SlotSelectorsAttribute.cs` 的 `SlotSelectorsAttribute` | **没有。Core 一处都不读它**（生成器读，存成 `SlotSelectorType` 引用 + `HasSlotSelectors` 标志） | `.../Agent/Workflow/Functions/WorkflowAgentToolkit.cs` 的 `ListSlotProperties`（展示白名单）、`SetEnumSlotCollection` 的 `IsEnumTypeAllowed` 校验；`.../Functions/ComponentPatcher.cs` 的 `ApplyPatch`（拒绝直接 patch） |
 
@@ -126,8 +126,8 @@ SetProperty(obj, "Name", v)     → 节点（CanWrite 标志）→ 访问器 Set
 | 说明文字怎么取（语言、回退、多值） | `AgentTextSelection.Select`（`AgentText.cs`）一处；节点侧的入口是 `AIContextMembers.DescriptionsFor`，`MemberInfo`/`Type` 侧的入口是 `AgentContextReader`，都只是转调，见 §二表 |
 | 语言枚举与码表 | `AgentLanguages.cs` 的 `AgentLanguages`（枚举）、`LanguageCodeMap`（码表）、`AllLanguages`（派生列表）、`ToLanguageCode`/`GetDisplayName`（两处 switch） |
 | 确认 / 选择 / 工具调用的事件负载 | `AgentConfirmationEventArgs.cs`、`AgentSelectionEventArgs.cs`、`AgentToolCallEventArgs.cs` |
-| `SlotSelectors` 的行为 | **不在本模块** —— `Src/Core/VeloxDev.Core.Extension/Agent/Workflow/Functions/WorkflowAgentToolkit.cs` 的 `ListSlotProperties` / `SetEnumSlotCollection`、`.../Functions/ComponentPatcher.cs` 的 `ApplyPatch` |
-| 工具面的整体装配（谁把描述符变成工具） | `Src/Core/VeloxDev.Core.Extension/Agent/AgentObjectToolkit.cs`（通用对象）、`.../Agent/Workflow/WorkflowAgentScope.cs`（工作流） |
+| `SlotSelectors` 的行为 | **不在本模块** —— `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/WorkflowAgentToolkit.cs` 的 `ListSlotProperties` / `SetEnumSlotCollection`、`.../Functions/ComponentPatcher.cs` 的 `ApplyPatch` |
+| 工具面的整体装配（谁把描述符变成工具） | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs`（通用对象）、`.../Agent/Workflow/WorkflowAgentScope.cs`（工作流） |
 
 ---
 
@@ -195,7 +195,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 - `Src/Test/Unit/Core/VeloxDev.Core.Test/AI/AIContextTreeTests.cs` —— 注册、目录列举、条目查找、访问器读写与执行。含**反向对照**：一个没被标注的类型必须查不到路径也没有访问器 —— 目录一旦放宽收录规则，那条会先红。
 - `Src/Test/Unit/Core/VeloxDev.Core.Test/AI/AIContextTreeGeneratorTests.cs` —— 走 `GeneratorProbe` 驱动生成器，断言提升名、命令名、重载诊断、以及没有 Agent 面时**不产出**。
-- `Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/Agent/Workflow/AgentContextTreeParityTests.cs` —— 运行时遍历 `Framework/` 下每个类型条目 × 各语言，目录渲染与反射渲染逐字对比。它是「换数据源不换输出」的唯一保证。**它只验 Framework 根，oracle（`ReflectionContextOracle`）自身也曾有错 —— parity 绿 ≠ 这一档被验过。**
+- `Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Workflow/AgentContextTreeParityTests.cs` —— 运行时遍历 `Framework/` 下每个类型条目 × 各语言，目录渲染与反射渲染逐字对比。它是「换数据源不换输出」的唯一保证。**它只验 Framework 根，oracle（`ReflectionContextOracle`）自身也曾有错 —— parity 绿 ≠ 这一档被验过。**
 
 ### 验证裁剪
 
@@ -227,9 +227,9 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 ### AOT / 裁剪状态
 
-`VeloxDev.Core` 与 `VeloxDev.Core.Extension` 的 IL2xxx/IL3050 都是 0。工具面与存档路径用 `VeloxDev.Serialization`（生成式 JSON 读写 + 不反射的 JSON 树），不用 Newtonsoft；形状、闭世界、逐字节兼容与读入侧**实测确认消不掉的两处**记在 [`VeloxDev.Core.Extension/architecture.md`](../VeloxDev.Core.Extension/architecture.md) §八。`SlotEnumerator.ResolveTypeByName` 是目录查询；`CompileKeyNormalizer` 的路由键、`TransitionProperty.FindIndexer`、`Interpolator` 三处**换法实测过会红**，按需声明，理由在各自注释里。
+`VeloxDev.Core` 与 `VeloxDev.Extensions.Agent` 的 IL2xxx/IL3050 都是 0。工具面与存档路径用 `VeloxDev.Serialization`（生成式 JSON 读写 + 不反射的 JSON 树），不用 Newtonsoft；形状、闭世界、逐字节兼容与读入侧**实测确认消不掉的两处**记在 [`VeloxDev.Extensions.Agent/architecture.md`](../VeloxDev.Extensions.Agent/architecture.md) §八。`SlotEnumerator.ResolveTypeByName` 是目录查询；`CompileKeyNormalizer` 的路由键、`TransitionProperty.FindIndexer`、`Interpolator` 三处**换法实测过会红**，按需声明，理由在各自注释里。
 
-两个 csproj 的 net8.0 档开 `IsAotCompatible=true`（`VeloxDev.Core.csproj` / `VeloxDev.Core.Extension.csproj` 里 `Condition="'$(TargetFramework)' == 'net8.0'"` 的 `IsAotCompatible`），分析器在这一档常开。`Examples/Workflow/Avalonia Trimmed/Directory.Build.props` 里没有 `TrimmerRootAssembly`；端到端裁剪发布没验过 —— 桌面那条路被 `NETSDK1124` 挡着（`-p:PublishTrimmed=true` 是全局属性，会泄漏给多目标的 Core/Extension），配了裁剪的是 Browser/Android 两条（此判断未再复核）。
+两个 csproj 的 net8.0 档开 `IsAotCompatible=true`（`VeloxDev.Core.csproj` / `VeloxDev.Extensions.Agent.csproj` 里 `Condition="'$(TargetFramework)' == 'net8.0'"` 的 `IsAotCompatible`），分析器在这一档常开。`Examples/Workflow/Avalonia Trimmed/Directory.Build.props` 里没有 `TrimmerRootAssembly`；端到端裁剪发布没验过 —— 桌面那条路被 `NETSDK1124` 挡着（`-p:PublishTrimmed=true` 是全局属性，会泄漏给多目标的 Core/Extension），配了裁剪的是 Browser/Android 两条（此判断未再复核）。
 
 ### 踩过的坑（测试锁定）
 
@@ -332,7 +332,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 第二趟（「可达的成员类型」）收录 `Enum | Struct | Class`。只走一遍、只认直接声明或泛型实参，所以是一跳、有界；`ListCreatableTypes` 只看 `Components/Nodes|Slots`，`Data` 条目不会被当成可创建类型报给模型。
 
-`VeloxDev.Core.Extension` 自己会因此多出 `VELOX_AI_TREE001`（`AgentPipeline.Use`、`WorkflowAgentScope.WithSkills`）—— 被成员类型捎带进来的宿主 API 也在目录里。于是 `DetectNotices` 收一个 `declared` 集合（第一趟填的），只对**作者自己声明进目录**的类型报；枚举/结构体那一趟本就产生不了诊断。
+`VeloxDev.Extensions.Agent` 自己会因此多出 `VELOX_AI_TREE001`（`AgentPipeline.Use`、`WorkflowAgentScope.WithSkills`）—— 被成员类型捎带进来的宿主 API 也在目录里。于是 `DetectNotices` 收一个 `declared` 集合（第一趟填的），只对**作者自己声明进目录**的类型报；枚举/结构体那一趟本就产生不了诊断。
 
 > 过滤里有个真空引用：`if (type.Symbol is not null && !declared.Contains(type.Symbol)) continue;` —— `Symbol` 为 null 时不 continue，下一句就用它取 `Locations`，CS8602 报出。
 
@@ -354,7 +354,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 **规则**：注册表可以持 `_lock` 做**快照**，但凡是会碰到分片自身静态状态的动作，都要在**锁外**做。同一文件里的 `List` 就是这个写法（`Fragments` 锁内取快照，`fragment.ChildrenOf` 在锁外）；`PathFor` 是「锁内快照 + 锁外建索引 + 按 `_fragmentVersion` 校验后发布」。版本在构建期间变了时，这份索引对**快照里的**分片仍是完整的：先查它，命中就直接返回，未命中才重试；否则一个每次被读都重新注册的分片会让固定次数的重试永远空手而归（`AIContextTreePathForTests.PathFor_AnswersEvenWhenReadingTheFragmentKeepsRegistering`）。
 
-**症状**：宿主**挂起**，只在并发下出现。实测复现、挂起转储与定位手法记在 [`VeloxDev.Core.Extension.Test/architecture.md`](../VeloxDev.Core.Extension.Test/architecture.md) §五。
+**症状**：宿主**挂起**，只在并发下出现。实测复现、挂起转储与定位手法记在 [`VeloxDev.Extensions.Test/architecture.md`](../VeloxDev.Extensions.Test/architecture.md) §五。
 
 **守卫**：`Src/Test/Unit/Core/VeloxDev.Core.Test/AI/AIContextTreeLockingTests.cs`（`[DoNotParallelize]`）。
 它**不**去赛两个 `PathFor` —— 那个窗口在索引建好之后就永久关闭，赛出来的用例无论锁持没持都会绿，是空验证。
@@ -413,7 +413,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 ## 八、Agent 节点选中：动态提示词，不是新工具
 
-`VeloxDev.Core.Extension` 的 `Agent/Workflow/WorkflowAgentSelectionExtensions.cs` 把宿主选中的节点作为**每轮动态提示词**的一部分交给模型：
+`VeloxDev.Extensions.Agent` 的 `Agent/Workflow/WorkflowAgentSelectionExtensions.cs` 把宿主选中的节点作为**每轮动态提示词**的一部分交给模型：
 
 - `node.SelectForAgent()` / `IReadOnlyCollection<INodeComponent>.SelectForAgent()` **并入**该树的选中集（并集，重复不计）；`tree.ClearAgentSelection()` / `tree.GetAgentSelection()` 清空与读取。
 - `node.DeselectForAgent()` / `IReadOnlyCollection<INodeComponent>.DeselectForAgent()` 只释放指定的节点，保留其余节点与顺序；未选中/未挂载的节点忽略，未命中任何快照时不推进 revision。
@@ -424,7 +424,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 - `WorkflowAgentScope.ContextKey` 把选中集 revision 与 `Version`、`UsageBand` 分开打包（24/24/3 位）；selection 改 → 上下文重渲染，但 `Version` 不变 → `BuildDynamicTools` 不重建工具。**这是「不加工具」的机制保证**。
 - `RenderEnvelope` 在闸门之前调 `AppendAgentSelection`；标题 `## Current Node Selection` / `## 当前选中的节点`，最多列 64 个身份，计数仍是全量。
 - 渲染仍然只读快照，不回头读 `tree.Nodes`（避免在 agent 线程遍历 UI 集合）；删除、重父、从 `Nodes` 移除、集合清空/替换由上面的订阅在 UI 线程上驱动。
-- 守卫：`Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/Agent/Workflow/WorkflowAgentSelectionTests.cs`。
+- 守卫：`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Workflow/WorkflowAgentSelectionTests.cs`。
 
 ### 八点五、Demo 接线：Ctrl+click 与卡片光环
 

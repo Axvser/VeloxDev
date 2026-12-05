@@ -1,11 +1,11 @@
 #!/usr/bin/env pwsh
-# Line-coverage floors for Core and Core.Extension, measured from the two unit suites.
+# Line-coverage floors for Core and Extensions, measured from the two unit suites.
 # Floors are ratchets: raise them when the measured value rises; never lower without a
 # written reason in the PR.
 #
 # Measured 2026-12-05 (Linux, Debug, XPlat collector):
-#   VeloxDev.Core merged from Core.Test + Core.Extension.Test: 52.0%
-#   VeloxDev.Core.Extension:                                    41.4%
+#   VeloxDev.Core merged from Core.Test + Extensions.Test: 52.0%
+#   VeloxDev.Extensions:                                    41.4%
 # Floors sit one point below the measured values; raise them with the next coverage gain.
 param(
     [double]$CoreFloor = 51.0,
@@ -58,7 +58,7 @@ $coreHits = @{}
 $extensionHits = @{}
 
 $coreProject = Join-Path $root 'Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj'
-$extensionProject = Join-Path $root 'Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/VeloxDev.Core.Extension.Test.csproj'
+$extensionProject = Join-Path $root 'Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj'
 $coreResults = Join-Path $out 'core'
 $extensionResults = Join-Path $out 'extension'
 
@@ -70,12 +70,12 @@ else {
     $coreHits = Get-LineHits $coreFile 'VeloxDev.Core'
 }
 
-Write-Host '==> Core.Extension tests'
+Write-Host '==> Extensions tests'
 dotnet test $extensionProject -c Debug --nologo "--collect:XPlat Code Coverage" --results-directory $extensionResults
-if ($LASTEXITCODE -ne 0) { $failed += 'Core.Extension tests failed' }
+if ($LASTEXITCODE -ne 0) { $failed += 'Extensions tests failed' }
 else {
     $extensionFile = Find-Coverage $extensionResults
-    $extensionHits = Get-LineHits $extensionFile 'VeloxDev.Core.Extension'
+    $extensionHits = Merge-Hits (Get-LineHits $extensionFile 'VeloxDev.Extensions.Agent') (Get-LineHits $extensionFile 'VeloxDev.Extensions.Execution')
     $coreHits = Merge-Hits $coreHits (Get-LineHits $extensionFile 'VeloxDev.Core')
 }
 
@@ -96,12 +96,12 @@ $extension = Measure-Hits $extensionHits
 
 @(
     [pscustomobject]@{ Assembly = 'VeloxDev.Core'; Covered = $core.Covered; Lines = $core.Lines; Percent = $core.Percent; Floor = $CoreFloor }
-    [pscustomobject]@{ Assembly = 'VeloxDev.Core.Extension'; Covered = $extension.Covered; Lines = $extension.Lines; Percent = $extension.Percent; Floor = $ExtensionFloor }
+    [pscustomobject]@{ Assembly = 'VeloxDev.Extensions.*'; Covered = $extension.Covered; Lines = $extension.Lines; Percent = $extension.Percent; Floor = $ExtensionFloor }
 ) | Format-Table -AutoSize | Out-String -Width 120 | Write-Host
 
 if (-not $NoGate) {
     if ($core.Percent -lt $CoreFloor) { $failed += "Core: $($core.Percent)% < floor $CoreFloor%" }
-    if ($extension.Percent -lt $ExtensionFloor) { $failed += "Core.Extension: $($extension.Percent)% < floor $ExtensionFloor%" }
+    if ($extension.Percent -lt $ExtensionFloor) { $failed += "Extensions: $($extension.Percent)% < floor $ExtensionFloor%" }
 }
 
 if ($failed.Count -gt 0) {

@@ -1,0 +1,21 @@
+rule_files:
+  - veloxdev.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'veloxdev_runs_completed_total{run_outcome="Failed"}'
+        values: '0+1x20'
+      - series: 'veloxdev_runs_completed_total{run_outcome="Completed"}'
+        values: '0+9x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: VeloxDevRunFailureRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: "VeloxDev run failure rate is above 5%"
+              description: "Non-cancelled failures exceed 5% for 10 minutes."

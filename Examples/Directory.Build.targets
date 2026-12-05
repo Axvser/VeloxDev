@@ -1,4 +1,4 @@
-<Project>
+﻿<Project>
 
   <!--
     Mirrors the generator package's convention for Debug (and VeloxDevLocalCore) builds, which use a

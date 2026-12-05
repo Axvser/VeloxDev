@@ -4,7 +4,7 @@
              xmlns:behaviors="clr-namespace:VeloxDev.WorkflowSystem.AttachedBehaviors;assembly=VeloxDev.MAUI"
              xmlns:vm="clr-namespace:Demo.ViewModels;assembly=Lib"
              xmlns:cex="clr-namespace:VeloxDev.Core.WorkflowSystem.CompilerEx;assembly=VeloxDev.Core"
-             xmlns:sub="clr-namespace:VeloxDev.AI.SubAgents;assembly=VeloxDev.Core.Extension"
+             xmlns:sub="clr-namespace:VeloxDev.AI.SubAgents;assembly=VeloxDev.Extensions.Agent"
              xmlns:workflow="clr-namespace:VeloxDev.WorkflowSystem;assembly=VeloxDev.Core"
              x:Class="Demo.Controls.WorkflowView"
              x:Name="Root"

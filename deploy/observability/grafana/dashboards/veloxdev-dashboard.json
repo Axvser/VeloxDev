@@ -1,0 +1,50 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Runs by outcome",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "sum by (run_outcome) (rate(veloxdev_runs_completed_total[5m]))", "legendFormat": "{{run_outcome}}"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "Run p95 duration",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "histogram_quantile(0.95, sum by (le) (rate(veloxdev_runs_duration_seconds_bucket[5m])))", "legendFormat": "p95"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "Node failures by phase",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "sum by (failure_phase) (rate(veloxdev_nodes_failed_total[5m]))", "legendFormat": "{{failure_phase}}"}]
+    },
+    {
+      "type": "stat",
+      "title": "Active runs",
+      "gridPos": {"h": 8, "w": 6, "x": 12, "y": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "sum(veloxdev_runs_active)"}]
+    },
+    {
+      "type": "stat",
+      "title": "Checkpoint age (s)",
+      "gridPos": {"h": 8, "w": 6, "x": 18, "y": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "time() - max(veloxdev_checkpoint_last_success_timestamp_seconds)"}]
+    }
+  ],
+  "schemaVersion": 39,
+  "style": "dark",
+  "tags": ["veloxdev", "workflow"],
+  "templating": {"list": []},
+  "time": {"from": "now-6h", "to": "now"},
+  "title": "VeloxDev Workflow",
+  "uid": "veloxdev-workflow",
+  "version": 1
+}

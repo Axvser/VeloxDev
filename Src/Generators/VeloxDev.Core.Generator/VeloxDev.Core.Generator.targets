@@ -1,4 +1,4 @@
-<Project>
+﻿<Project>
   <!--
     Agent context resources are compile-time inputs to the AIContextTree generator, not runtime embedded
     resources. A file named *.agentcontext.xml is picked up by convention so the author does not have to add

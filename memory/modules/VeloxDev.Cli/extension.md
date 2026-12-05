@@ -6,7 +6,7 @@
 
 **不要**在 CLI 里写新的工具实现。图工具的唯一来源是 `WorkflowAgentToolkit`：
 
-1. 在 `Src/Core/VeloxDev.Core.Extension/Agent/Workflow/Functions/WorkflowAgentToolkit.cs` 加方法并配
+1. 在 `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/WorkflowAgentToolkit.cs` 加方法并配
    `[Description]`；
 2. 在 `CreateAllTools` 里用 `T(...)` 注册，选对类别（`Query` / `Mutation` / `Execution` / …）；
 3. 如果它属于只读语义，把名字并入 `BuildQueryToolNames` 的集合（决定读预算；标脏已无条件，与这条无关）；

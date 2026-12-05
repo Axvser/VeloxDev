@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
 		<!-- 一个属性，不要拆两行：MSBuild 后写覆盖前写，拆开会静默丢掉前一个 ID。 -->

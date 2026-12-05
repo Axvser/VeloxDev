@@ -22,7 +22,7 @@
 | 撤销栈的存储 | 栈在 `StandardEx/WorkflowTreeEx.cs` 的 `TreeCache`（见 §3.1）；Core 只定义一对 Redo/Undo 委托 `ActionPair.cs` 的 `ActionPair` |
 | 节点「算什么」 | 用户实现 `INodeHelper.ReceiveAsync`（`Interfaces/WorkflowSystem/Components/INodeComponent.cs` 的 `ReceiveAsync`）。默认实现返回 `null`，**什么都不往下传**（`Templates/Helpers/NodeHelper.cs` 的 `ReceiveAsync`） |
 
-**AI 工具面不在本模块内**：`Src/Core/VeloxDev.Core.Extension/Agent/Workflow/`（命名空间 `VeloxDev.AI.Workflow`）是本模块的**消费方**，不是组成部分；它引用 `VeloxDev.Core`（`Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj` 的 ProjectReference/PackageReference 对）。改 Core 的契约会连带打断它。
+**AI 工具面不在本模块内**：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/`（命名空间 `VeloxDev.AI.Workflow`）是本模块的**消费方**，不是组成部分；它引用 `VeloxDev.Core`（`Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj` 的 ProjectReference/PackageReference 对）。改 Core 的契约会连带打断它。
 
 ---
 
@@ -73,7 +73,7 @@
 | `SetAnchorCommand` | **世界**帧，原样存 | `StandardEx/WorkflowNodeEx.cs` 的 `StandardSetAnchor` |
 | `MoveCommand` | **视图**增量，内部乘 `Scale` | `StandardEx/WorkflowNodeEx.cs` 的 `StandardMove`（`Anchor.Expand`） |
 
-⇒ 把节点的位置**报出去**（Agent 工具面、宿主、外层 API）要乘 `Scale` 回到世界帧（`WorkflowNodeEx.GetWorldAnchor` / `GetWorldSize`，即 `Anchor/Size.Expand`；`Collapse` 是它的逆）；渲染与空间索引则**留在折叠帧**，两者不要互相"修正"。`WorkflowSurfaceMath` 的 `ToCanvasLocal*` 是 `scroll − ActualOffset` 的画布局部帧（不是存储的世界值），`WorldAtViewportCenter` 才返回世界帧。非 1 缩放的读/写往返由 `VeloxDev.Core.Extension.Test` 的 `NodeGeometryToolTests` 的 `MoveNode_LandsWhereADragWould_AtANonUnitScale` / `QueryTools_ReportTheWorldPosition_ThePlacementToolsTake` / `SetNodePosition_ReadsBackThroughGetNodeDetail_AtANonUnitScale` 这几条钉住 —— `AnchorSizeCollapseTests` 钉 `Collapse`/`Expand` 这两个纯变换与节点扩展，不覆盖命令与序列化。
+⇒ 把节点的位置**报出去**（Agent 工具面、宿主、外层 API）要乘 `Scale` 回到世界帧（`WorkflowNodeEx.GetWorldAnchor` / `GetWorldSize`，即 `Anchor/Size.Expand`；`Collapse` 是它的逆）；渲染与空间索引则**留在折叠帧**，两者不要互相"修正"。`WorkflowSurfaceMath` 的 `ToCanvasLocal*` 是 `scroll − ActualOffset` 的画布局部帧（不是存储的世界值），`WorldAtViewportCenter` 才返回世界帧。非 1 缩放的读/写往返由 `VeloxDev.Extensions.Test` 的 `NodeGeometryToolTests` 的 `MoveNode_LandsWhereADragWould_AtANonUnitScale` / `QueryTools_ReportTheWorldPosition_ThePlacementToolsTake` / `SetNodePosition_ReadsBackThroughGetNodeDetail_AtANonUnitScale` 这几条钉住 —— `AnchorSizeCollapseTests` 钉 `Collapse`/`Expand` 这两个纯变换与节点扩展，不覆盖命令与序列化。
 
 ---
 
@@ -306,7 +306,7 @@ WorkflowLayoutProblemBuilder.Build(tree, options)      ← 唯一读模型的一
 
 违反下面任何一条，通常**不报错**，只是静默行为错。
 
-1. **一次变更只能入栈一次。** 每个改模型的动作必须恰好经过一个 `Submit`。`SetSelector` 内部自己提交了一个 undo pair（`SelectorEx/SlotEnumerator.cs` 的 `SetSelector` 里那次 `tree.GetHelper().Submit(...)`），再包一层 `Submit` 就是两层栈项、Ctrl+Z 语义崩坏。AI 工具面的 `SetEnumSlotCollection` 注释直接写明了这一点（`Src/Core/VeloxDev.Core.Extension/Agent/Workflow/Functions/WorkflowAgentToolkit.cs`）。
+1. **一次变更只能入栈一次。** 每个改模型的动作必须恰好经过一个 `Submit`。`SetSelector` 内部自己提交了一个 undo pair（`SelectorEx/SlotEnumerator.cs` 的 `SetSelector` 里那次 `tree.GetHelper().Submit(...)`），再包一层 `Submit` 就是两层栈项、Ctrl+Z 语义崩坏。AI 工具面的 `SetEnumSlotCollection` 注释直接写明了这一点（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/WorkflowAgentToolkit.cs`）。
 2. **`Move` / `SetAnchor` / `SetSize` 按设计不可撤销**（`StandardEx/WorkflowNodeEx.cs` 的 `StandardSetAnchor` / `StandardSetSize` / `StandardMove`）。几何变更是高频操作，逐帧入栈会挤爆撤销栈，所以**何时把它们做成可撤销由用户自己决定** —— 需要就自己提供一个 `IActionPair` 走 `tree.GetHelper().Submit(...)`，或订 `INodeEvents` 的 `Moving/Moved` 自己记账。后果：宿主把 Ctrl+Z 接到 `UndoCommand` 之后，拖完节点按 Ctrl+Z 撤的是**更早的一次结构改动**（建/删节点、连线、SetSelector…），不是那次拖动。同理 `WorkflowAgentToolkit` 的 `MoveNode`/`SetNodePosition` 文档里点明下层 `SetAnchorCommand` 没有 undo 项。
 3. **`Anchor` / `Size` 的 getter 是折叠值**（见 §二）。一切修改走 setter，setter 存世界原值。
    ⚠ **对外的读数也必须是世界值**：`ListNodes` / `GetNodeDetail` 等把节点几何报给宿主/模型的地方都要乘回 `Layout.Scale`（见 [`AI/architecture.md`](../AI/architecture.md) §七·七）；渲染需要折叠值，读数不需要。
@@ -332,14 +332,14 @@ Interfaces/WorkflowSystem/    纯契约，零实现
         ↑
 WorkflowSystem/                实现（Templates 默认实现、StandardEx 扩展方法、CompilerEx、GUI、Layout）
         ↑
-VeloxDev.Core.Extension/Agent/ 消费方（AI 工具面），命名空间 VeloxDev.AI.Workflow
+VeloxDev.Extensions.Agent/Agent/ 消费方（AI 工具面），命名空间 VeloxDev.AI.Workflow
         ↑
 Src/Adapters/VeloxDev.*/       七家 GUI 适配器
 ```
 
 - **Core 不引用任何 UI 程序集**（见 §一 csproj）。方向是单向的：适配器 → Core。
 - **适配器之间不互相引用**，也没有共享适配器基类 —— 七家各写各的 `WorkflowSystem/AttachedBehaviors/`（文件清单见 `Src/Adapters/VeloxDev.*/WorkflowSystem/AttachedBehaviors/`）。
-- **`VeloxDev.Core.Extension` 在 Release 走 NuGet 包、Debug 走 ProjectReference**（`VeloxDev.Core.Extension.csproj` 的 ItemGroup），`VeloxDev.Core` 自己同理。生成器（`Src/Generators/VeloxDev.Core.Generator/`）是 analyzer，**不随 ProjectReference 传递**，所以每个用生成器特性的项目都要各自重复那一对引用。
+- **`VeloxDev.Extensions.Agent` 在 Release 走 NuGet 包、Debug 走 ProjectReference**（`VeloxDev.Extensions.Agent.csproj` 的 ItemGroup），`VeloxDev.Core` 自己同理。生成器（`Src/Generators/VeloxDev.Core.Generator/`）是 analyzer，**不随 ProjectReference 传递**，所以每个用生成器特性的项目都要各自重复那一对引用。
 - **`StandardEx/` 是扩展方法而非接口成员**：`StandardXxx(this I<Kind>Component, ...)`。这意味着「默认行为」和「契约」是分开的 —— 接口干净，行为可以整体换掉。Helper 的虚方法（如 `NodeHelper<T>.ReceiveAsync`）再转调 `Component.StandardXxx`。改行为时先分清你要改的是**接口**（影响所有实现）、**StandardEx**（影响所有用 Standard 的实现）还是**Helper 虚方法**（影响继承该 Helper 的实现）。
 
 ---

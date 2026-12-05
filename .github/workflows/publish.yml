@@ -114,7 +114,9 @@ jobs:
           $projects = @(
             @{ Id = "VeloxDev.Core.Generator"; Kind = "generator"; Path = "Src/Generators/VeloxDev.Core.Generator/VeloxDev.Core.Generator.csproj" },
             @{ Id = "VeloxDev.Core"; Kind = "core"; Path = "Src/Core/VeloxDev.Core/VeloxDev.Core.csproj" },
-            @{ Id = "VeloxDev.Core.Extension"; Kind = "dependent"; Path = "Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj" },
+            @{ Id = "VeloxDev.Extensions.Execution"; Kind = "dependent"; Path = "Src/Extensions/VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj" },
+            @{ Id = "VeloxDev.Extensions.Agent"; Kind = "dependent"; Path = "Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj" },
+            @{ Id = "VeloxDev.Extensions.Telemetry"; Kind = "dependent"; Path = "Src/Extensions/VeloxDev.Extensions.Telemetry/VeloxDev.Extensions.Telemetry.csproj" },
             @{ Id = "VeloxDev.WPF"; Kind = "dependent"; Path = "Src/Adapters/VeloxDev.WPF/VeloxDev.WPF.csproj" },
             @{ Id = "VeloxDev.Avalonia"; Kind = "dependent"; Path = "Src/Adapters/VeloxDev.Avalonia/VeloxDev.Avalonia.csproj" },
             @{ Id = "VeloxDev.WinUI"; Kind = "dependent"; Path = "Src/Adapters/VeloxDev.WinUI/VeloxDev.WinUI.csproj" },
@@ -473,7 +475,7 @@ jobs:
           user: Axvser
 
       - name: Pack and push the CLI
-        # The CLI is a self-contained tool package: it bundles Core and Core.Extension, so no other
+        # The CLI is a self-contained tool package: it bundles Core, Execution and Agent, so no other
         # package in this run depends on it. Pushing it before the remaining packs lets NuGet ingest
         # it while the adapters and templates are packed and pushed.
         if: needs.version.outputs.cli_missing == 'true'
@@ -536,7 +538,9 @@ jobs:
           # Each package packs at the <Version> written in its own csproj; only the packages the
           # version stage found missing are packed.
           $paths = @{
-            "VeloxDev.Core.Extension"  = "Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj"
+            "VeloxDev.Extensions.Execution" = "Src/Extensions/VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj"
+            "VeloxDev.Extensions.Agent" = "Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj"
+            "VeloxDev.Extensions.Telemetry" = "Src/Extensions/VeloxDev.Extensions.Telemetry/VeloxDev.Extensions.Telemetry.csproj"
             "VeloxDev.WPF"             = "Src/Adapters/VeloxDev.WPF/VeloxDev.WPF.csproj"
             "VeloxDev.Avalonia"        = "Src/Adapters/VeloxDev.Avalonia/VeloxDev.Avalonia.csproj"
             "VeloxDev.WinUI"           = "Src/Adapters/VeloxDev.WinUI/VeloxDev.WinUI.csproj"
@@ -584,7 +588,7 @@ jobs:
             Write-Host "packing $($entry.id) $($entry.version)"
             $packed = $false
             for ($attempt = 1; $attempt -le 3; $attempt++) {
-              dotnet pack $project -c Release -o artifacts -p:GeneratePackageOnBuild=false
+              dotnet pack $project -c Release -o artifacts -p:GeneratePackageOnBuild=false -p:RestoreAdditionalProjectSources="$(Resolve-Path artifacts)"
               if ($LASTEXITCODE -eq 0) { $packed = $true; break }
               if ($attempt -lt 3) {
                 Write-Host "pack failed: $($entry.id) (attempt $attempt/3); retrying"

@@ -3,7 +3,7 @@
 > 代码：`Src/Test/Unit/Core/VeloxDev.Core.Test/`（不含 `bin/`、`obj/`、`TestResults/`）。
 > `WorkflowSystem/Layout` 下有独立的布局测试与 `LayoutTestKit`；布局的规范与坑见 [WorkflowSystem/layout.md](../WorkflowSystem/layout.md)。
 > 被测：`Src/Core/VeloxDev.Core/`（`Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的 `TargetFrameworks` 是五目标 `netstandard2.0;netframework4.6.1;net5.0;netcoreapp3.0;net8.0`）
-> 姊妹模块：`memory/modules/VeloxDev.Core.Extension.Test/`（那个引 `Lib`、测 AI 工具面）。两者的共享面只有「同样一行并行设置」。
+> 姊妹模块：`memory/modules/VeloxDev.Extensions.Test/`（那个引 `Lib`、测 AI 工具面）。两者的共享面只有「同样一行并行设置」。
 
 ---
 
@@ -64,7 +64,7 @@ Core 是五目标项目；**测试项目是单目标 `net10.0`**（`VeloxDev.Cor
 | `StubCommand` / `StubSlot` / `StubNode` / `StubTree` | `WorkflowSystem/Support/WorkflowTestKit.cs` 的同名类 | 工作流四组件的空实现（集中在 `WorkflowTestKit`，不在三个测试文件里各抄一份） |
 | `TestCommand` / `TestSlot` / `ProbeNode` | `WorkflowSystem/CompilerEx/ProbeNodes.cs` 的同名类 | 编译 / 运行测试的图件：不需要树、不需要撤销栈 |
 
-`InternalsVisibleTo` 有两处，**形式不同**：Core 用特性（`Src/Core/VeloxDev.Core/Properties/AssemblyInfo.cs` 的 `[assembly: InternalsVisibleTo("VeloxDev.Core.Test")]`），Core.Extension 用 csproj 项（`Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj` 的 `InternalsVisibleTo` 项）。所以本模块可以直接测 `internal` 类型（`TransitionRun` 就是 internal）。
+`InternalsVisibleTo` 有两处，**形式不同**：Core 用特性（`Src/Core/VeloxDev.Core/Properties/AssemblyInfo.cs` 的 `[assembly: InternalsVisibleTo("VeloxDev.Core.Test")]`），Core.Extension 用 csproj 项（`Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj` 的 `InternalsVisibleTo` 项）。所以本模块可以直接测 `internal` 类型（`TransitionRun` 就是 internal）。
 
 ---
 

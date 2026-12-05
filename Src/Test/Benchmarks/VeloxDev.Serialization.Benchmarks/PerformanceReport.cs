@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using BenchmarkDotNet.Reports;
@@ -559,7 +559,7 @@ internal static class PerformanceReport
         </PropertyGroup>
         ```
 
-        工作流领域的两个封装在 `VeloxDev.Core.Extension`：
+        工作流领域的两个封装在 `VeloxDev.Extensions.Agent`：
 
         ```csharp
         string text = checkpoint.SerializeCheckpoint();

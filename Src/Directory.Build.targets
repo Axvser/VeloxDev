@@ -1,4 +1,4 @@
-<Project>
+﻿<Project>
 
   <!--
     Agent context resources are compile-time inputs to the AIContextTree generator. The generator package

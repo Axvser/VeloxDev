@@ -1,4 +1,4 @@
-# VeloxDev promo films
+﻿# VeloxDev promo films
 
 One fourteen-second overview, one fourteen-second core film and seven
 nine-second skill films, in one visual system: warm technical paper, ink type,
@@ -42,7 +42,7 @@ Scribalix-drawn running surface, not a label diagram.
 | `04-themes.gif` | `veloxdev-switch-themes` | `[ThemeConfig<BrushConverter, Light, Dark>]` and `InitializeTheme()` → Light, Dark and a runtime override. | `VeloxDev.<GUI>` |
 | `05-tick.gif` | `veloxdev-tick-loop` | `[Tickable("physics", TargetFPS = 60)]` and the five `partial void` hooks → a square moving on the fixed step. | `VeloxDev.Core` |
 | `06-aspects.gif` | `veloxdev-add-aspects` | `[AspectOriented]` + `service.Aop().SetProxy(...)` → caller → proxy → target, with before, coverage and after. | `VeloxDev.Core` |
-| `07-ai.gif` | `veloxdev-drive-workflow-with-ai` | `tree.AsAgentScope()` → prompt → tool → policy → graph, with MCP, skills, sub-agents and the permission modes. | `VeloxDev.Core.Extension` |
+| `07-ai.gif` | `veloxdev-drive-workflow-with-ai` | `tree.AsAgentScope()` → prompt → tool → policy → graph, with MCP, skills, sub-agents and the permission modes. | `VeloxDev.Extensions.Agent` |
 | `08-cli.gif` | `veloxdev-use-workflow-cli` | `veloxdev mcp` / `veloxdev run` → the archive and its assemblies, an isolated worker, and the whole headless surface. | `VeloxDev.Cli` |
 
 ## Beats

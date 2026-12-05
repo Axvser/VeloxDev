@@ -1,0 +1,60 @@
+groups:
+  - name: veloxdev
+    rules:
+      - alert: VeloxDevRunFailureRateHigh
+        expr: |
+          sum(rate(veloxdev_runs_completed_total{run_outcome=~"Failed|TimedOut"}[5m]))
+          /
+          clamp_min(sum(rate(veloxdev_runs_completed_total[5m])), 1e-9)
+          > 0.05
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "VeloxDev run failure rate is above 5%"
+          description: "Non-cancelled failures exceed 5% for 10 minutes."
+
+      - alert: VeloxDevRunDurationP95High
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(veloxdev_runs_duration_seconds_bucket[5m]))
+          ) > 300
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "VeloxDev p95 run duration is above 5 minutes"
+          description: "Check slow nodes, retries and checkpoint latency."
+
+      - alert: VeloxDevCheckpointStale
+        expr: |
+          time() - max(veloxdev_checkpoint_last_success_timestamp_seconds) > 300
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "VeloxDev checkpoint has not succeeded for 5 minutes"
+          description: "A run may be stuck or the checkpoint store is failing."
+
+      - alert: VeloxDevRetryRateHigh
+        expr: |
+          sum(rate(veloxdev_nodes_retried_total[5m]))
+          /
+          clamp_min(sum(rate(veloxdev_nodes_started_total[5m])), 1e-9)
+          > 0.10
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "VeloxDev node retry rate is above 10%"
+          description: "A dependency or retry policy may be misbehaving."
+
+      - alert: VeloxDevTelemetryDropping
+        expr: rate(veloxdev_telemetry_dropped_total[5m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "VeloxDev telemetry is dropping observations"
+          description: "The telemetry bridge or exporter queue is saturated."

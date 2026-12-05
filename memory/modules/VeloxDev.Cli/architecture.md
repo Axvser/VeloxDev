@@ -1,11 +1,11 @@
 # VeloxDev.Cli — 架构
 
 > 代码：`Src/Cli/VeloxDev.Cli/`。一个无头宿主，同时是一个 stdio MCP 服务。
-> 它不重写图模型、命令、编译器或运行时 —— 它把 `VeloxDev.Core.Extension` 已经治理过的那套工具原样发出去。
+> 它不重写图模型、命令、编译器或运行时 —— 它把 `VeloxDev.Extensions.Agent` 已经治理过的那套工具原样发出去。
 
 ---
 
-**构建**：项目总是 `ProjectReference` 工作区的 `VeloxDev.Core.Extension`；打包时这条引用会变成对
+**构建**：项目总是 `ProjectReference` 工作区的 `VeloxDev.Extensions.Agent`；打包时这条引用会变成对
 Core.Extension 当前 `<Version>` 的包依赖。Debug 直接构建；Release 下如果 Extension 的 Release 档引用的
 Core / Generator 版本还不在 NuGet 上，就要 `-p:VeloxDevLocalCore=true`，否则还原失败、CLI 编译失败。
 `Src/Directory.Build.targets` 在该属性下同时把 Core 和 Generator 换成工作区工程
@@ -92,7 +92,7 @@ graph.json + lib/*.dll
     隔离 worker 跑完写 post-run 树，结果带 `stateFile`，由 `LoadArchive` 显式采纳 —— **不自动合并**，
     避免覆盖运行期间的编辑。
 12. **插件版本不匹配要说出来。** 默认 ALC 按简单名统一，`PluginLoader` 加载后检查直接引用的
-    `VeloxDev.Core` / `VeloxDev.Core.Extension` 版本，写进 `Warnings`，并由 `ArchiveInfo.compatibility`
+    `VeloxDev.Core` / `VeloxDev.Extensions.Agent` 版本，写进 `Warnings`，并由 `ArchiveInfo.compatibility`
     给出 `exact | unified | incompatible`（major 不同才是 incompatible）。默认只警告；
     `--strict-plugin-versions` 让 major 不匹配在 `Load` 时直接抛错。检查只发生在显式 `Load` 的程序集上：
     由 `AssemblyDependencyResolver` / 目录探测自动解析的传递依赖走 `LoadResolved`，不经过

@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -23,7 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\Core\VeloxDev.Core\VeloxDev.Core.csproj" />
-    <ProjectReference Include="..\..\..\Core\VeloxDev.Core.Extension\VeloxDev.Core.Extension.csproj" />
+    <ProjectReference Include="..\..\..\Extensions\VeloxDev.Extensions.Execution\VeloxDev.Extensions.Execution.csproj" />
     <!-- The crash test starts this helper as a child process; the reference puts its DLL beside the tests. -->
     <ProjectReference Include="..\VeloxDev.Industrial.CrashHost\VeloxDev.Industrial.CrashHost.csproj" />
   </ItemGroup>

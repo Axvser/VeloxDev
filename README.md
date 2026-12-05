@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
 
 <img src="Assets/veloxdev-logo.png" width="96" height="96" alt="VeloxDev logo">
 
@@ -56,7 +56,8 @@ archive that `veloxdev run` executes end to end. Beats and verification:
 ```powershell
 dotnet add package VeloxDev.Core              # the graph model + engine, no UI
 dotnet add package VeloxDev.WPF               # one adapter (brings Core)
-dotnet add package VeloxDev.Core.Extension    # optional — the AI surface
+dotnet add package VeloxDev.Extensions.Agent    # optional — the AI surface
+dotnet add package VeloxDev.Extensions.Execution # optional — checkpoints and idempotency ledger
 dotnet tool install --global VeloxDev.Cli     # optional — headless host and MCP server
 ```
 
@@ -143,7 +144,8 @@ await new RuntimeEngine().RunAsync(graph, session, CancellationToken.None);
 | Path                                                                    | What it holds                                                            |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | [`Src/Core/VeloxDev.Core`](Src/Core/VeloxDev.Core)                     | The model, canvas mechanics, compiler, runtime and the supporting layers |
-| [`Src/Core/VeloxDev.Core.Extension`](Src/Core/VeloxDev.Core.Extension) | The Agent, MCP, skills and sub-agents — additive to Core                |
+| [`Src/Extensions/VeloxDev.Extensions.Agent`](Src/Extensions/VeloxDev.Extensions.Agent) | The Agent, MCP, skills and sub-agents — additive to Core                |
+| [`Src/Extensions/VeloxDev.Extensions.Execution`](Src/Extensions/VeloxDev.Extensions.Execution) | File checkpoints, idempotency ledger and compiled-graph documents — no AI |
 | [`Src/Adapters/`](Src/Adapters/)                                       | The seven platform adapters                                              |
 | [`Src/Templates/`](Src/Templates/)                                     | The seven `dotnet new` item-template packs                             |
 | [`Src/Generators/`](Src/Generators/)                                   | The Roslyn generator                                                     |

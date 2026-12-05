@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
 		<!-- MAUI 不能在控制台宿主里跑：这家要一台自己的 Windows 应用，把同一份
