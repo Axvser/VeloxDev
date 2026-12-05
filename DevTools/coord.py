@@ -13,6 +13,7 @@ Commands:
     migrate                             import legacy directory leases
     doctor                              reconcile the database with the disk
     copy add/list/show/set-state/scan/adopt/gc
+    temp add/list/check/clean/remove
                                         differential-copy registry
 """
 
@@ -87,6 +88,13 @@ CREATE TABLE IF NOT EXISTS copy_events (
     detail TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS copy_events_slug ON copy_events(slug, id);
+
+CREATE TABLE IF NOT EXISTS temp_dirs (
+    path       TEXT PRIMARY KEY,
+    note       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -1098,6 +1106,129 @@ def command_copy_gc(args: argparse.Namespace) -> int:
     return 0 if failed == 0 else 1
 
 
+
+def temp_path(repo_root: Path, raw: str) -> Path:
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = repo_root / path
+    resolved = path.resolve()
+    root = repo_root.resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError as error:
+        raise CoordError(f"temp directory must be inside the repository: {resolved}") from error
+    if resolved == root or resolved == (root / '.git'):
+        raise CoordError(f"refusing to register the repository root or .git: {resolved}")
+    return resolved
+
+
+def temp_ignored(repo_root: Path, path: Path) -> bool:
+    relative = path.resolve().relative_to(repo_root.resolve()).as_posix()
+    result = run_git(repo_root, "check-ignore", "-q", relative)
+    return result.returncode == 0
+
+
+def temp_rows(connection: sqlite3.Connection) -> list[sqlite3.Row]:
+    return connection.execute("SELECT * FROM temp_dirs ORDER BY path").fetchall()
+
+
+def temp_view(repo_root: Path, row: sqlite3.Row) -> dict:
+    path = (repo_root / row["path"]).resolve()
+    return {
+        "path": row["path"],
+        "absolute": str(path),
+        "note": row["note"],
+        "exists": path.exists(),
+        "ignored": temp_ignored(repo_root, path),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def command_temp_add(args: argparse.Namespace) -> int:
+    connection = connection_from(args)
+    repo_root = repo_root_for_copies(Path.cwd())
+    path = temp_path(repo_root, args.path)
+    if path == repo_root or path == repo_root / ".git":
+        raise CoordError("refusing to register the repository root or .git")
+    if not temp_ignored(repo_root, path):
+        raise CoordError(f"{path} is not ignored by git; add it to .gitignore first")
+    path.mkdir(parents=True, exist_ok=True)
+    now = iso(utcnow())
+    connection.execute(
+        """INSERT INTO temp_dirs(path, note, created_at, updated_at) VALUES(?,?,?,?)
+           ON CONFLICT(path) DO UPDATE SET note=excluded.note, updated_at=excluded.updated_at""",
+        (path.relative_to(repo_root).as_posix(), args.note, now, now),
+    )
+    row = connection.execute("SELECT * FROM temp_dirs WHERE path=?", (path.relative_to(repo_root).as_posix(),)).fetchone()
+    emit({"ok": True, "temp": temp_view(repo_root, row)}, args.json)
+    return 0
+
+
+def command_temp_list(args: argparse.Namespace) -> int:
+    connection = connection_from(args)
+    repo_root = repo_root_for_copies(Path.cwd())
+    rows = [temp_view(repo_root, row) for row in temp_rows(connection)]
+    if args.json:
+        emit({"ok": True, "temps": rows}, True)
+        return 0
+    if not rows:
+        print("no temp directories registered")
+        return 0
+    for item in rows:
+        flags = ("exists" if item["exists"] else "missing") + (", ignored" if item["ignored"] else ", NOT ignored")
+        print(f"{item['path']:<40} {flags}")
+        if item["note"]:
+            print(f"  {item['note']}")
+    return 0
+
+
+def command_temp_check(args: argparse.Namespace) -> int:
+    connection = connection_from(args)
+    repo_root = repo_root_for_copies(Path.cwd())
+    rows = [temp_view(repo_root, row) for row in temp_rows(connection)]
+    if args.path:
+        wanted = temp_path(repo_root, args.path).relative_to(repo_root).as_posix()
+        rows = [row for row in rows if row["path"] == wanted]
+    bad = [row for row in rows if not row["ignored"]]
+    if args.json:
+        emit({"ok": not bad, "temps": rows, "not_ignored": [row["path"] for row in bad]}, True)
+    else:
+        for row in rows:
+            print(f"{row['path']}: {'ignored' if row['ignored'] else 'NOT IGNORED'}")
+    return 0 if not bad else 1
+
+
+def command_temp_clean(args: argparse.Namespace) -> int:
+    connection = connection_from(args)
+    repo_root = repo_root_for_copies(Path.cwd())
+    rows = temp_rows(connection)
+    if not args.all:
+        if not args.path:
+            raise CoordError("pass --path <dir> or --all")
+        wanted = temp_path(repo_root, args.path).relative_to(repo_root).as_posix()
+        rows = [row for row in rows if row["path"] == wanted]
+    removed = []
+    for row in rows:
+        path = (repo_root / row["path"]).resolve()
+        if path.exists():
+            remove_tree(path)
+            removed.append(row["path"])
+    emit({"ok": True, "removed": removed}, args.json)
+    if not args.json:
+        print(f"removed {len(removed)} temp directories")
+    return 0
+
+
+def command_temp_remove(args: argparse.Namespace) -> int:
+    connection = connection_from(args)
+    repo_root = repo_root_for_copies(Path.cwd())
+    path = temp_path(repo_root, args.path).relative_to(repo_root).as_posix()
+    connection.execute("DELETE FROM temp_dirs WHERE path=?", (path,))
+    emit({"ok": True, "removed": path}, args.json)
+    return 0
+
+
 def add_common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--db", default=None, help=f"database path (default: ${DB_ENV})")
     parser.add_argument("--json", action="store_true")
@@ -1203,6 +1334,36 @@ def build_parser() -> argparse.ArgumentParser:
     gc_parser.add_argument("--force", action="store_true")
     gc_parser.add_argument("--size", action="store_true")
     gc_parser.set_defaults(handler=command_copy_gc)
+
+
+    temp_parser = sub.add_parser("temp", help="local temp directory registry")
+    temp_sub = temp_parser.add_subparsers(dest="temp_command", required=True)
+
+    temp_add = temp_sub.add_parser("add", help="register a temp directory and create it")
+    add_common(temp_add)
+    temp_add.add_argument("--path", required=True)
+    temp_add.add_argument("--note", default="")
+    temp_add.set_defaults(handler=command_temp_add)
+
+    temp_list = temp_sub.add_parser("list", help="list registered temp directories")
+    add_common(temp_list)
+    temp_list.set_defaults(handler=command_temp_list)
+
+    temp_check = temp_sub.add_parser("check", help="check registered directories are gitignored")
+    add_common(temp_check)
+    temp_check.add_argument("--path", default=None)
+    temp_check.set_defaults(handler=command_temp_check)
+
+    temp_clean = temp_sub.add_parser("clean", help="delete registered temp directories")
+    add_common(temp_clean)
+    temp_clean.add_argument("--path", default=None)
+    temp_clean.add_argument("--all", action="store_true")
+    temp_clean.set_defaults(handler=command_temp_clean)
+
+    temp_remove = temp_sub.add_parser("remove", help="unregister a temp directory without deleting it")
+    add_common(temp_remove)
+    temp_remove.add_argument("--path", required=True)
+    temp_remove.set_defaults(handler=command_temp_remove)
 
     return parser
 
