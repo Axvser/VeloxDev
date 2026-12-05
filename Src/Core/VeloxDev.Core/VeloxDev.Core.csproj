@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
 		<NoWarn>1573;1591;NU5104</NoWarn>
@@ -40,9 +40,9 @@
 		<CompilerVisibleProperty Include="VeloxAgentContextTree" />
 	</ItemGroup>
 
-	<!-- Agent 说明的 XML 资源放在仓库根 Assets 下；本工程显式收，不依赖项目目录下的约定 glob。 -->
+	<!-- Agent 说明的 XML 资源随 Core 工程放在项目 Assets 下；显式声明便于单测和打包检查。 -->
 	<ItemGroup>
-		<AdditionalFiles Include="..\..\..\Assets\VeloxDev.Core.agentcontext.xml" />
+		<AdditionalFiles Include="Assets\VeloxDev.Core.agentcontext.xml" />
 	</ItemGroup>
 
 	<!-- Debug 用本地生成器源码，Release 用包。analyzer 不随 ProjectReference 传递，

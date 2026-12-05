@@ -366,7 +366,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 ### 七·十三、提升条目属于**字段**，不属于生成出来的属性
 
-`AgentContextReader.EntryFor(MemberInfo)` 不能只按成员自己的名字查一次：`[VeloxProperty]` 字段在目录里存的是**提升后的**名字（`payload` → `Payload`），**拿着 `FieldInfo` 按 `payload` 查是 null** —— `GetAgentContext(field, lang)` 对每个 `[VeloxProperty]` 字段都返回空。Framework 分片里这些字段的说明现在来自 `Assets/VeloxDev.Core.agentcontext.xml`；parity 只比较两种渲染，不验证这条字段查找路径。
+`AgentContextReader.EntryFor(MemberInfo)` 不能只按成员自己的名字查一次：`[VeloxProperty]` 字段在目录里存的是**提升后的**名字（`payload` → `Payload`），**拿着 `FieldInfo` 按 `payload` 查是 null** —— `GetAgentContext(field, lang)` 对每个 `[VeloxProperty]` 字段都返回空。Framework 分片里这些字段的说明现在来自 `Src/Core/VeloxDev.Core/Assets/VeloxDev.Core.agentcontext.xml`；parity 只比较两种渲染，不验证这条字段查找路径。
 
 **修法是两半，缺一不可**：
 
@@ -407,7 +407,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 - 类型/成员只靠资源描述也能进目录；私有字段只有资源点名时按描述-only 收录（同 `[AgentContext]`，读写都 false）。
 - 语法错误 `VELOX_AI_TREE002`（Error），未知元素/属性 `VELOX_AI_TREE006`（Warning）。
 
-资源是**每个程序集各自**的：生成器只遍历当前编译，别家的类型解析不到。`VeloxDev.Core.Generator.targets`、`Src/Directory.Build.targets`、`Examples/Directory.Build.targets` 按 `**/*.agentcontext.xml` 收成 `AdditionalFiles`；同一路径被加两次时 `AIContextXml.Parse` 去重。框架自己的说明在 `Assets/VeloxDev.Core.agentcontext.xml`，由 `VeloxDev.Core.csproj` 显式收 —— `Assets` 在项目目录外，约定 glob 覆盖不到。
+资源是**每个程序集各自**的：生成器只遍历当前编译，别家的类型解析不到。`VeloxDev.Core.Generator.targets`、`Src/Directory.Build.targets`、`Examples/Directory.Build.targets` 按 `**/*.agentcontext.xml` 收成 `AdditionalFiles`；同一路径被加两次时 `AIContextXml.Parse` 去重。框架自己的说明在 `Src/Core/VeloxDev.Core/Assets/VeloxDev.Core.agentcontext.xml`，由 `VeloxDev.Core.csproj` 显式收 —— 资源已在项目目录内，约定 glob 也能覆盖。
 
 该文件的英文条目都不写 `language`（默认 English）：框架说明只有英文，中文请求由 `AgentTextSelection.Select` 整体回退到英文。资源不重写继承关系已经表达过的说明 —— 类的继承成员由 `AIContextDirectory.MembersAcross` 沿基类链合并，接口的基契约由每个渲染块里的 `Base Interfaces` 列出；四个 `*DefaultViewModel` 在资源里没有条目，`TaskContext` 只留类型说明、不重写 `Data`/`Sender`/`Receiver`。
 
