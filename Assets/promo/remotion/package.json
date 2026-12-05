@@ -1,0 +1,24 @@
+{
+  "name": "veloxdev-promo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Remotion promo for the VeloxDev README",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts VeloxDevPromo ../veloxdev-promo.mp4 --codec=h264 --crf=20",
+    "still": "remotion still src/index.ts VeloxDevPromo ../veloxdev-promo-poster.png --frame=120",
+    "gif": "ffmpeg -y -i ../veloxdev-promo.mp4 -vf \"fps=15,scale=960:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3\" -loop 0 ../veloxdev-promo.gif"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.548",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "remotion": "4.0.548"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2",
+    "@types/node": "22.10.2",
+    "typescript": "5.9.3"
+  }
+}
