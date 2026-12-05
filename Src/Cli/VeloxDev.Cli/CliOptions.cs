@@ -11,6 +11,7 @@ internal sealed class CliOptions
           veloxdev mcp --http --archive <graph.json> [options]
           veloxdev run --archive <graph.json> --start <nodeIndex> [options]
           veloxdev init --archive <graph.json> [--manifest <path>] [--root-type <name>] [--force]
+          veloxdev --version
 
         Common options:
           --archive <path>       Workflow document produced by the library's serializer. Required.
@@ -59,6 +60,7 @@ internal sealed class CliOptions
                                  5000). Tests and tightly controlled hosts can lower it.
           --force                init only: replace an existing archive/manifest.
           --help, -h             Show this text.
+          --version, -v          Print the CLI informational version and exit.
 
         run options:
           --start <index>        Index of the compile entry node, as listed by ListNodes. Required.
@@ -111,6 +113,7 @@ internal sealed class CliOptions
     public int MaxConcurrentRuns { get; private set; } = 2;
     public int WorkerKillGraceMs { get; private set; } = 5_000;
     public bool ShowHelp { get; private set; }
+    public bool ShowVersion { get; private set; }
 
     private CliOptions() { }
 
@@ -145,9 +148,12 @@ internal sealed class CliOptions
         if (args[0] is "--help" or "-h" or "help")
             return new CliOptions { ShowHelp = true };
 
+        if (args[0] is "--version" or "-v" or "version")
+            return new CliOptions { ShowVersion = true };
+
         var mode = args[0];
         if (mode is not ("mcp" or "run" or "init"))
-            throw new CliUsageException($"Unknown command '{mode}'. Expected 'mcp' or 'run'.");
+            throw new CliUsageException($"Unknown command '{mode}'. Expected 'mcp', 'run' or 'init'.");
 
         var options = new CliOptions
         {
@@ -267,6 +273,9 @@ internal sealed class CliOptions
                 case "--help":
                 case "-h":
                     return new CliOptions { ShowHelp = true };
+                case "--version":
+                case "-v":
+                    return new CliOptions { ShowVersion = true };
                 default:
                     throw new CliUsageException($"Unknown option '{name}'.");
             }
