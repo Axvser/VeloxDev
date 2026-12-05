@@ -29,7 +29,7 @@ groups:
 
       - alert: VeloxDevCheckpointStale
         expr: |
-          time() - max(veloxdev_checkpoint_last_success_timestamp_seconds) > 300
+          max(veloxdev_checkpoint_last_success_timestamp_seconds) > 300
         for: 5m
         labels:
           severity: page

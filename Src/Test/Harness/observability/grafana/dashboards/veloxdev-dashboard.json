@@ -36,7 +36,7 @@
       "title": "Checkpoint age (s)",
       "gridPos": {"h": 8, "w": 6, "x": 18, "y": 8},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
-      "targets": [{"expr": "time() - max(veloxdev_checkpoint_last_success_timestamp_seconds)"}]
+      "targets": [{"expr": "max(veloxdev_checkpoint_last_success_timestamp_seconds)"}]
     }
   ],
   "schemaVersion": 39,
