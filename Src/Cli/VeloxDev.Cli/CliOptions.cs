@@ -36,6 +36,10 @@ internal sealed class CliOptions
                                  TreeDefaultViewModel (e.g. Demo.ViewModels.TreeViewModel). The manifest may
                                  carry the same value as "rootType".
           --allow-execution      Expose the tools that run node business code (mcp mode only).
+          --deny-tool <name>     Remove a tool from the MCP surface. Repeatable; takes precedence over --allow-tool.
+          --allow-tool <name>    Expose only these tools. Repeatable; when present, every other tool is removed.
+          --read-only            Expose only read-only tools: mutation, layout, execution, redirect and the archive
+                                 write/load/apply tools are removed. GetCapabilities reflects the effective surface.
           --http                 Serve MCP over Streamable HTTP/SSE instead of stdio.
           --http-host <host>     Interface to bind (default 127.0.0.1). Binding a non-loopback address exposes the
                                  unauthenticated /health and /ready endpoints; put TLS and a proxy in front.
@@ -118,6 +122,9 @@ internal sealed class CliOptions
     public bool NoAssemblyCopy { get; private set; }
     public bool NoRunCsv { get; private set; }
     public bool AllowExecution { get; private set; }
+    public bool ReadOnly { get; private set; }
+    public List<string> AllowedTools { get; } = [];
+    public List<string> DeniedTools { get; } = [];
     public bool InProcessExecution { get; private set; }
     public bool Http { get; private set; }
     public string HttpHost { get; private set; } = "127.0.0.1";
@@ -248,6 +255,15 @@ internal sealed class CliOptions
                 case "--allow-execution":
                     options.AllowExecution = true;
                     break;
+                case "--read-only":
+                    options.ReadOnly = true;
+                    break;
+                case "--allow-tool":
+                    AddToolName(options.AllowedTools, Value(), name);
+                    break;
+                case "--deny-tool":
+                    AddToolName(options.DeniedTools, Value(), name);
+                    break;
                 case "--http":
                     options.Http = true;
                     break;
@@ -370,6 +386,9 @@ internal sealed class CliOptions
         if (mode == "run" && options.Http)
             throw new CliUsageException("--http is only valid for 'mcp'.");
 
+        if (mode != "mcp" && (options.ReadOnly || options.AllowedTools.Count > 0 || options.DeniedTools.Count > 0))
+            throw new CliUsageException("--allow-tool, --deny-tool and --read-only are only valid for 'mcp'.");
+
         ValidateHttpOptions(options);
 
         if (!string.IsNullOrWhiteSpace(options.HttpTokenFile))
@@ -418,6 +437,13 @@ internal sealed class CliOptions
 
         if (options.HttpCertPassword is not null && options.HttpCert is null)
             throw new CliUsageException("--http-cert-password requires --http-cert.");
+    }
+
+    private static void AddToolName(List<string> target, string value, string option)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            throw new CliUsageException($"Option '{option}' requires a non-empty tool name.");
+        target.Add(value.Trim());
     }
 
     private static string? FirstNonEmptyLine(string path)

@@ -52,6 +52,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
 
     private readonly TextWriterLogWriter? _ownedLogWriter;
     private readonly Dictionary<string, AIFunction> _tools;
+    private readonly HashSet<string> _readOnlyPolicyNames;
 
     private WorkflowSession(
         string archivePath,
@@ -86,6 +87,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
         _ownedLogWriter = ownedLogWriter;
         _tools = BuildExposedFunctions().ToDictionary(
             t => t.Function.Name, t => t.Function, StringComparer.OrdinalIgnoreCase);
+        _readOnlyPolicyNames = BuildReadOnlyPolicyNames();
     }
 
     public string ArchivePath { get; private set; }
@@ -295,7 +297,12 @@ internal sealed class WorkflowSession : IAsyncDisposable
         var tools = new List<McpServerTool>();
         foreach (var (function, mutating, executable) in BuildExposedFunctions())
         {
-            tools.Add(McpServerTool.Create(new SessionBoundAIFunction(host, function), new McpServerToolCreateOptions
+            // The read-only profile uses the toolkit's categories, not a name list. Layout is excluded whole:
+            // the category mixes preview (read) with apply (edit) and the CLI cannot see the per-tool category.
+            var policyReadOnly = _readOnlyPolicyNames.Contains(function.Name);
+            if (!host.Policy.IsAllowed(function.Name, policyReadOnly)) continue;
+
+            tools.Add(McpServerTool.Create(new SessionBoundAIFunction(host, function, policyReadOnly), new McpServerToolCreateOptions
             {
                 ReadOnly = !mutating && !executable,
                 Destructive = mutating || executable,
@@ -446,27 +453,33 @@ internal sealed class WorkflowSession : IAsyncDisposable
     {
         var tools = new List<string>(CreateMcpTools(host).Select(tool => tool.ProtocolTool.Name));
 
-        // 归档级工具与隔离执行工具由 McpHost 直接注册，不在 CreateMcpTools 的会话工具面里；这里补上，
-        // 否则 GetCapabilities 报出的工具清单比客户端实际看到的少。
-        tools.AddRange(
-        [
-            "ArchiveInfo", "LoadArchive", "SaveArchive", "LoadAssemblies",
-            "GetCapabilities", "GetAuditLog", "ApplyBatch",
-        ]);
+        // 归档级工具与隔离执行工具由 McpHost 直接注册，不在 CreateMcpTools 的会话工具面里。用同一份策略和
+        // 同一份反射目录补上，避免手写清单与 Registration 分叉；执行/句柄整组按非只读处理。
+        foreach (var (name, readOnly) in ToolRegistrar.Describe(typeof(ArchiveTools)))
+        {
+            if (host.Policy.IsAllowed(name, readOnly)) tools.Add(name);
+        }
+
         if (ExecutionEnabled)
         {
             // RedirectTools 在两种执行模式下都由 McpHost 直接注册；漏掉它们会让 GetCapabilities 比客户端实际看到的少两个。
-            tools.AddRange(["SetRedirectOnError", "ClearRedirectOnError"]);
+            foreach (var (name, _) in ToolRegistrar.Describe(typeof(RedirectTools), _ => false))
+            {
+                if (host.Policy.IsAllowed(name, false)) tools.Add(name);
+            }
         }
+
         if (ExecutionEnabled && !InProcessExecution)
         {
-            tools.AddRange(
-            [
-                "RunCompiledWorkflow", "GetNodeResult", "StartWorkflow", "GetWorkflowJob",
-                "ListWorkflowJobs", "CancelWorkflowJob", "ClearFinishedJobs",
-                "StartCompiledWorkflow", "ContinueCompiledWorkflow", "GetCompiledRunStatus",
-                "PauseCompiledRun", "ResumeCompiledRun", "StopCompiledRun", "ListCompiledRuns",
-            ]);
+            foreach (var (name, _) in ToolRegistrar.Describe(typeof(ExecutionTools), _ => false))
+            {
+                if (host.Policy.IsAllowed(name, false)) tools.Add(name);
+            }
+
+            foreach (var (name, _) in ToolRegistrar.Describe(typeof(WorkerHandleTools), _ => false))
+            {
+                if (host.Policy.IsAllowed(name, false)) tools.Add(name);
+            }
         }
 
         var orderedTools = tools
@@ -499,6 +512,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
                 mismatchCount = Plugins.Compatibility.Mismatches.Count,
             },
             toolCount = orderedTools.Length,
+            toolPolicy = host.Policy.Describe(),
             tools = orderedTools,
         });
     }
@@ -618,6 +632,25 @@ internal sealed class WorkflowSession : IAsyncDisposable
 
     private HashSet<string> NamesOf(WorkflowToolCategory category)
         => [.. Toolkit.CreateTools(category).Select(t => t.Name)];
+
+    // 只读策略用类别推导：Query / Graph / Analytics / State 只读；Mutation 与 Execution 除外。
+    // Layout 混合预览与应用，整类不纳入只读，宁可少给工具也不放行编辑。
+    private HashSet<string> BuildReadOnlyPolicyNames()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var category in new[]
+                 {
+                     WorkflowToolCategory.Query, WorkflowToolCategory.Graph,
+                     WorkflowToolCategory.Analytics, WorkflowToolCategory.State,
+                 })
+        {
+            names.UnionWith(NamesOf(category));
+        }
+
+        names.ExceptWith(NamesOf(WorkflowToolCategory.Mutation));
+        names.ExceptWith(NamesOf(WorkflowToolCategory.Execution));
+        return names;
+    }
 
     public async ValueTask DisposeAsync()
     {

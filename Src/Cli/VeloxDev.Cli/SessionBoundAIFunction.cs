@@ -11,14 +11,17 @@ internal sealed class SessionBoundAIFunction : DelegatingAIFunction
 {
     private readonly WorkflowSessionHost _host;
     private readonly string _name;
+    private readonly bool _readOnly;
 
-    public SessionBoundAIFunction(WorkflowSessionHost host, AIFunction template) : base(template)
+    public SessionBoundAIFunction(WorkflowSessionHost host, AIFunction template, bool readOnly)
+        : base(template)
     {
         _host = host;
         _name = template.Name;
+        _readOnly = readOnly;
     }
 
     protected override ValueTask<object?> InvokeCoreAsync(
         AIFunctionArguments arguments, CancellationToken cancellationToken)
-        => _host.InvokeToolAsync(_name, arguments, cancellationToken);
+        => _host.InvokeToolAsync(_name, arguments, _readOnly, cancellationToken);
 }
