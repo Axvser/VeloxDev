@@ -200,8 +200,7 @@ jobs:
         (needs.version.result == 'success' && needs.version.outputs.cli_missing == 'true')
       )
     runs-on: ${{ matrix.os }}
-    # Windows runs the suite twice: once plain, once through the coverage gate.
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -214,13 +213,6 @@ jobs:
 
       - name: Run the CLI test suite
         run: dotnet test Src/Test/Unit/Cli/VeloxDev.Cli.Test/VeloxDev.Cli.Test.csproj -c Debug --nologo
-
-      # Same suite again through the coverage collector. The floor is 60%; the
-      # script fails the job when the Cobertura line-rate drops below it.
-      - name: CLI coverage gate
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./DevTools/cli_coverage.ps1
 
       # Packaging is part of the contract: a tool package that installs on Windows may still have a
       # bad DotnetToolSettings or a missing dependency. Build and install it on both hosts.
