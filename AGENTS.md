@@ -22,7 +22,6 @@
 | 子仓库 | 路径 | 上游 | 内容 |
 |---|---|---|---|
 | Easel | [`SubRepos/Easel/`](SubRepos/Easel/) | <https://github.com/Axvser/Easel> | Easel XAML 运行时 |
-| Wiki | [`SubRepos/Wiki/`](SubRepos/Wiki/) | <https://github.com/Axvser/VeloxDev.Docs> | 文档站 |
 | AvalonMarkdown | [`SubRepos/AvalonMarkdown/`](SubRepos/AvalonMarkdown/) | <https://github.com/Axvser/AvalonMarkdown> | Avalonia 的 Markdown 预览控件 |
 
 子仓库的模块记忆在 `SubRepos/<名>/memory/modules/`；父仓只保留这张索引与集成指针，不复制细节。

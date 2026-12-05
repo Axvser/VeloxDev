@@ -6,7 +6,6 @@
 
 **A node-editor and workflow-engine framework for .NET.**
 
-[![Documentation](https://img.shields.io/badge/docs-online-4f8ff7?logo=readthedocs&logoColor=white)](https://axvser.github.io/VeloxDev.Docs/)
 [![NuGet](https://img.shields.io/nuget/v/VeloxDev.Core?logo=nuget&label=NuGet)](https://www.nuget.org/packages/VeloxDev.Core)
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-skills-d97757)](skills/)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE.txt)
