@@ -146,26 +146,26 @@ public static class WorkflowBindingResolver
     public static IGraphBindingControl? Resolve(IWorkflowComponent component)
     {
         if (HostOf(component)?.Services is { } graph &&
-            TryGet(graph, out IBindingLocator? graphLocator))
+            TryGet(graph, out IBindingLocator graphLocator))
             return graphLocator.Locate(component);
 
         if (WorkflowServices.Root is { } root &&
-            TryGet(root, out IBindingLocator? applicationLocator))
+            TryGet(root, out IBindingLocator applicationLocator))
             return applicationLocator.Locate(component);
 
         return null;
     }
 
-    private static bool TryGet<T>(IWorkflowServiceProvider provider, out T? service)
+    private static bool TryGet<T>(IWorkflowServiceProvider provider, out T service)
         where T : class
     {
         try
         {
-            return provider.TryGet<T>(out service!);
+            return provider.TryGet(out service);
         }
         catch (InvalidOperationException)
         {
-            service = null;
+            service = null!;
             return false;
         }
     }
