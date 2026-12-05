@@ -211,7 +211,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
                     : ["https://api.nuget.org/v3/index.json"];
                 var restored = NuGetDependencyRestorer.Restore(
                     archive.Packages, plugins.EnsureTaskDirectory(), sources,
-                    TimeSpan.FromMinutes(2), CancellationToken.None);
+                    TimeSpan.FromMinutes(2), options.VerifyPackageSignatures, CancellationToken.None);
                 foreach (var assembly in restored)
                     plugins.Load(assembly);
             }

@@ -26,6 +26,7 @@ internal static class NuGetDependencyRestorer
         string cacheRoot,
         IReadOnlyList<string> sources,
         TimeSpan timeout,
+        bool verifySignatures,
         CancellationToken ct)
     {
         if (packages.Count == 0) return [];
@@ -82,7 +83,7 @@ internal static class NuGetDependencyRestorer
         if (!File.Exists(assetsPath))
             throw new InvalidOperationException($"dotnet restore produced no assets file: {assetsPath}");
 
-        var assembled = ParseAndCopy(assetsPath, packageRoot, output, missing);
+        var assembled = ParseAndCopy(assetsPath, packageRoot, output, missing, verifySignatures);
         if (assembled.Count == 0)
             throw new InvalidOperationException(
                 $"dotnet restore completed but no loadable assemblies were found for {Describe(missing)}. " +
@@ -126,7 +127,8 @@ internal static class NuGetDependencyRestorer
         string assetsPath,
         string packageRoot,
         string output,
-        IReadOnlyList<ArchivePackage> requested)
+        IReadOnlyList<ArchivePackage> requested,
+        bool verifySignatures = false)
     {
         Directory.CreateDirectory(output);
         using var document = JsonDocument.Parse(File.ReadAllText(assetsPath));
@@ -164,6 +166,8 @@ internal static class NuGetDependencyRestorer
             var requestedEntry = requested.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
             if (requestedEntry?.Sha256 is { } expected)
                 VerifyPackageHash(packageDir, expected, id);
+            if (requestedEntry is not null && (verifySignatures || requestedEntry.RequireSignature))
+                VerifyPackageSignature(packageDir, id);
 
             foreach (var assetGroupName in new[] { "compile", "runtime" })
             {
@@ -187,6 +191,44 @@ internal static class NuGetDependencyRestorer
         // A package may be requested only for its build assets; make the failure explicit at the caller.
         _ = requestedIds;
         return copied.Values.OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static void VerifyPackageSignature(string packageDir, string id)
+    {
+        var nupkg = Directory.EnumerateFiles(packageDir, "*.nupkg", SearchOption.TopDirectoryOnly).FirstOrDefault()
+            ?? throw new InvalidDataException($"Package '{id}' was restored without a .nupkg; cannot verify its signature.");
+
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+        {
+            WorkingDirectory = packageDir,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.ArgumentList.Add("nuget");
+        start.ArgumentList.Add("verify");
+        start.ArgumentList.Add("--all");
+        start.ArgumentList.Add(nupkg);
+
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException("dotnet nuget verify could not be started.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(60_000))
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            throw new InvalidDataException($"Signature verification timed out for package '{id}'.");
+        }
+        var signatureError = stderr.GetAwaiter().GetResult().Trim();
+        var signatureOutput = stdout.GetAwaiter().GetResult().Trim();
+        if (process.ExitCode != 0)
+        {
+            var detail = string.Join(Environment.NewLine, new[] { signatureError, signatureOutput }
+                .Where(text => text.Length > 0));
+            throw new InvalidDataException(
+                $"Package '{id}' failed NuGet signature verification. " + Tail(detail, 2_000));
+        }
     }
 
     private static void VerifyPackageHash(string packageDir, string expected, string id)

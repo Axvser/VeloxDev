@@ -14,7 +14,8 @@ internal sealed record ArchivePackage(
     string Id,
     string Version,
     string? TargetFramework = null,
-    string? Sha256 = null);
+    string? Sha256 = null,
+    bool RequireSignature = false);
 
 /// <summary>
 /// A workflow document plus the dependency list that has to be loaded before it can be read.
@@ -180,7 +181,15 @@ internal sealed class WorkflowArchive
                     if (sha256 is not null && (sha256.Length != 64 || !sha256.All(Uri.IsHexDigit)))
                         throw new InvalidDataException($"Package '{id}' has an invalid sha256 (expected 64 hex characters): {manifestPath}");
 
-                    packages.Add(new ArchivePackage(id, version, targetFramework, sha256));
+                    var requireSignature = false;
+                    if (item.TryGetProperty("requireSignature", out var signatureFlag))
+                    {
+                        if (signatureFlag.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                            throw new InvalidDataException($"Package '{id}' has a non-boolean requireSignature: {manifestPath}");
+                        requireSignature = signatureFlag.GetBoolean();
+                    }
+
+                    packages.Add(new ArchivePackage(id, version, targetFramework, sha256, requireSignature));
                 }
             }
 

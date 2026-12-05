@@ -19,6 +19,9 @@ internal sealed class CliOptions
           --restore              Explicitly restore the manifest's `packages` from NuGet before loading.
                                  Never implicit; package code is not executed until loaded.
           --restore-source <url> NuGet source for --restore. Repeatable; defaults to nuget.org.
+          --verify-package-signatures
+                                 Verify every restored .nupkg with `dotnet nuget verify --all` before loading.
+                                 The manifest can also set requireSignature on one package.
           --strict-plugin-versions
                                  Refuse to load a plugin whose VeloxDev.Core / Extensions.Agent / Extensions.Execution reference has a
                                  different major version than the host. Default is to load it and warn.
@@ -70,7 +73,7 @@ internal sealed class CliOptions
           {
             "assemblies": [ "lib/MyNodes.dll" ],
             "packages": [
-              { "id": "MyCompany.Nodes", "version": "1.2.3", "sha256": "..." }
+              { "id": "MyCompany.Nodes", "version": "1.2.3", "sha256": "...", "requireSignature": true }
             ],
             "allowExecution": false
           }
@@ -85,6 +88,7 @@ internal sealed class CliOptions
     public List<string> Assemblies { get; } = [];
     public List<string> RestoreSources { get; } = [];
     public bool Restore { get; private set; }
+    public bool VerifyPackageSignatures { get; private set; }
     public bool StrictPluginVersions { get; private set; }
     public bool SingleArchive { get; private set; }
     public bool NoAssemblyCopy { get; private set; }
@@ -184,6 +188,9 @@ internal sealed class CliOptions
                 case "--restore-source":
                     options.RestoreSources.Add(Value());
                     break;
+                case "--verify-package-signatures":
+                    options.VerifyPackageSignatures = true;
+                    break;
                 case "--strict-plugin-versions":
                     options.StrictPluginVersions = true;
                     break;
@@ -282,6 +289,12 @@ internal sealed class CliOptions
 
         if (mode == "init" && options.Restore)
             throw new CliUsageException("--restore is only valid for 'mcp' or 'run'.");
+
+        if (options.VerifyPackageSignatures && !options.Restore)
+            throw new CliUsageException("--verify-package-signatures requires --restore.");
+
+        if (mode == "init" && options.VerifyPackageSignatures)
+            throw new CliUsageException("--verify-package-signatures is only valid for 'mcp' or 'run'.");
 
         if (mode == "run" && options.Http)
             throw new CliUsageException("--http is only valid for 'mcp'.");

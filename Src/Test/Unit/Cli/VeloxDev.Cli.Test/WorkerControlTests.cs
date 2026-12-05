@@ -74,4 +74,27 @@ public sealed class WorkerControlTests
         }
         Assert.Fail("The isolated run never reached the paused state.");
     }
+
+    [TestMethod]
+    public async Task RetiringBeforeArchiveSwapStopsTheWorkerAndTombstonesHandles()
+    {
+        using var fixture = new TestArchive();
+        var first = fixture.WriteTree(TestArchive.TreeWithOneNode(out _));
+        var second = fixture.WriteTree(TestArchive.TreeWithOneNode(out _));
+        var options = CliOptions.Parse(["mcp", "--archive", first, "--allow-execution"]);
+
+        await using var host = WorkflowSessionHost.Create(options);
+        await using var worker = new WorkerControlClient(options);
+        var started = JsonDocument.Parse(await worker.StartAsync(host, 0, seed: null, resume: false, CancellationToken.None));
+        var handle = started.RootElement.GetProperty("handle").GetString()!;
+
+        var loaded = JsonDocument.Parse(await new ArchiveTools(host, worker).LoadArchive(second));
+        CollectionAssert.Contains(
+            loaded.RootElement.GetProperty("retiredHandles").EnumerateArray().Select(item => item.GetString()).ToList(),
+            handle);
+
+        var status = JsonDocument.Parse(await worker.StatusAsync(handle, 0, CancellationToken.None));
+        Assert.AreEqual("Retired", status.RootElement.GetProperty("runStatus").GetString());
+        Assert.IsFalse(status.RootElement.GetProperty("isRunning").GetBoolean());
+    }
 }

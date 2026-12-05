@@ -52,7 +52,7 @@ internal static class McpHost
             })
             .WithStdioServerTransport()
             .WithTools(tools)
-            .WithTools(new ArchiveTools(host))
+            .WithTools(new ArchiveTools(host, worker))
             .WithResources(new SessionResources(host))
             .WithPrompts(new SessionPrompts(host));
 
@@ -91,7 +91,7 @@ internal static class McpHost
             })
             .WithHttpTransport()
             .WithTools(session.CreateMcpTools(host))
-            .WithTools(new ArchiveTools(host))
+            .WithTools(new ArchiveTools(host, worker))
             .WithResources(new SessionResources(host))
             .WithPrompts(new SessionPrompts(host));
 

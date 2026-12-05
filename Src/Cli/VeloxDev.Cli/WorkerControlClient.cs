@@ -13,6 +13,7 @@ internal sealed class WorkerControlClient : IAsyncDisposable
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly string snapshotPath;
     private readonly string token = Guid.NewGuid().ToString("N");
+    private readonly HashSet<string> retiredHandles = new(StringComparer.OrdinalIgnoreCase);
     private Process? process;
     private TcpClient? client;
     private NetworkStream? stream;
@@ -46,33 +47,154 @@ internal sealed class WorkerControlClient : IAsyncDisposable
     public Task<string> ResumeAsync(string handle, CancellationToken ct) => SendAsync("resume", new() { ["handle"] = handle }, ct);
     public Task<string> StopAsync(string handle, CancellationToken ct) => SendAsync("stop", new() { ["handle"] = handle }, ct);
     public Task<string> StatusAsync(string handle, int maxDataChars, CancellationToken ct)
-        => SendAsync("status", new() { ["handle"] = handle, ["maxDataChars"] = maxDataChars }, ct);
-    public Task<string> ListAsync(CancellationToken ct) => SendAsync("list", new(), ct);
+    {
+        if (retiredHandles.Contains(handle))
+        {
+            return Task.FromResult(JsonSerializer.Serialize(new
+            {
+                status = "ok",
+                handle,
+                isRunning = false,
+                runStatus = "Retired",
+                outcome = "Retired",
+                isPaused = false,
+                attempts = 0,
+                failures = Array.Empty<object>(),
+                logs = Array.Empty<string>(),
+                retired = true,
+            }));
+        }
+
+        return SendAsync("status", new() { ["handle"] = handle, ["maxDataChars"] = maxDataChars }, ct);
+    }
+
+    public async Task<string> ListAsync(CancellationToken ct)
+    {
+        if (retiredHandles.Count > 0 && stream is null && process is null)
+        {
+            var runs = retiredHandles.OrderBy(handle => handle, StringComparer.Ordinal)
+                .Select(handle => new { handle, isRunning = false, outcome = "Retired", failureCount = 0 })
+                .ToArray();
+            return JsonSerializer.Serialize(new
+            {
+                status = "ok",
+                count = runs.Length,
+                runs,
+                retired = true,
+            });
+        }
+
+        var active = await SendAsync("list", new(), ct).ConfigureAwait(false);
+        if (retiredHandles.Count == 0) return active;
+
+        // Keep tombstones visible even after a replacement worker starts. They are not live handles and cannot
+        // be paused or resumed; the status tool answers Retired without touching the worker.
+        try
+        {
+            using var document = JsonDocument.Parse(active);
+            var runs = document.RootElement.TryGetProperty("runs", out var live)
+                ? live.EnumerateArray().Select(item => item.Clone()).ToList()
+                : [];
+            foreach (var handle in retiredHandles.OrderBy(handle => handle, StringComparer.Ordinal))
+            {
+                runs.Add(JsonSerializer.SerializeToElement(new
+                {
+                    handle,
+                    isRunning = false,
+                    outcome = "Retired",
+                    failureCount = 0,
+                }));
+            }
+            return JsonSerializer.Serialize(new { status = "ok", count = runs.Count, runs });
+        }
+        catch (JsonException)
+        {
+            return active;
+        }
+    }
+
+    /// <summary>
+    /// Stops the worker and turns every live handle into a parent-side tombstone. Called before LoadArchive
+    /// replaces the session: an old worker must not outlive the graph it was started from.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> RetireAllAsync(CancellationToken ct)
+    {
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (stream is null && process is null) return [];
+
+            var handles = new List<string>();
+            if (stream is not null)
+            {
+                var listed = await SendLockedAsync("list", new(), ct).ConfigureAwait(false);
+                try
+                {
+                    using var document = JsonDocument.Parse(listed);
+                    if (document.RootElement.TryGetProperty("runs", out var runs))
+                    {
+                        foreach (var run in runs.EnumerateArray())
+                        {
+                            if (run.TryGetProperty("handle", out var handle) &&
+                                handle.GetString() is { Length: > 0 } text)
+                                handles.Add(text);
+                        }
+                    }
+                }
+                catch (JsonException)
+                {
+                    // A malformed list still means the worker must go; retire no names rather than keep it alive.
+                }
+
+                await WorkerProtocol.WriteAsync(stream, new WorkerFrame { Op = "shutdown" }, ct)
+                    .ConfigureAwait(false);
+            }
+
+            DisposeConnection();
+            if (process is { HasExited: false })
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+            }
+            process?.Dispose();
+            process = null;
+            foreach (var handle in handles) retiredHandles.Add(handle);
+            return handles;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
 
     private async Task<string> SendAsync(string op, Dictionary<string, object?> args, CancellationToken ct)
     {
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (disposed) throw new ObjectDisposedException(nameof(WorkerControlClient));
-            await EnsureConnectedAsync(ct).ConfigureAwait(false);
-            var id = ++requestId;
-            await WorkerProtocol.WriteAsync(stream!, new WorkerFrame
-            {
-                Id = id,
-                Op = op,
-                Result = JsonSerializer.Serialize(args),
-            }, ct).ConfigureAwait(false);
-            var response = await WorkerProtocol.ReadAsync(stream!, ct).ConfigureAwait(false)
-                ?? throw new IOException("The worker closed the control stream.");
-            if (response.Ok != true)
-                throw new InvalidOperationException(response.Error ?? "The worker rejected the request.");
-            return response.Result ?? "{}";
+            return await SendLockedAsync(op, args, ct).ConfigureAwait(false);
         }
         finally
         {
             gate.Release();
         }
+    }
+
+    private async Task<string> SendLockedAsync(string op, Dictionary<string, object?> args, CancellationToken ct)
+    {
+        if (disposed) throw new ObjectDisposedException(nameof(WorkerControlClient));
+        await EnsureConnectedAsync(ct).ConfigureAwait(false);
+        var id = ++requestId;
+        await WorkerProtocol.WriteAsync(stream!, new WorkerFrame
+        {
+            Id = id,
+            Op = op,
+            Result = JsonSerializer.Serialize(args),
+        }, ct).ConfigureAwait(false);
+        var response = await WorkerProtocol.ReadAsync(stream!, ct).ConfigureAwait(false)
+            ?? throw new IOException("The worker closed the control stream.");
+        if (response.Ok != true)
+            throw new InvalidOperationException(response.Error ?? "The worker rejected the request.");
+        return response.Result ?? "{}";
     }
 
     private void EnsureAlive()

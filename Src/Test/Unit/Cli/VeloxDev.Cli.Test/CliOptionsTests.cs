@@ -113,11 +113,20 @@ public class CliOptionsTests
     public void ParsesRestoreAndSources()
     {
         var options = CliOptions.Parse([
-            "mcp", "--archive", "a.json", "--restore", "--restore-source", "https://feed.example/v3/index.json",
+            "mcp", "--archive", "a.json", "--restore", "--verify-package-signatures",
+            "--restore-source", "https://feed.example/v3/index.json",
         ]);
 
         Assert.IsTrue(options.Restore);
+        Assert.IsTrue(options.VerifyPackageSignatures);
         CollectionAssert.AreEqual(new[] { "https://feed.example/v3/index.json" }, options.RestoreSources);
+    }
+
+    [TestMethod]
+    public void SignatureVerificationRequiresRestore()
+    {
+        Assert.ThrowsExactly<CliUsageException>(() =>
+            CliOptions.Parse(["mcp", "--archive", "a.json", "--verify-package-signatures"]));
     }
 
     [TestMethod]
