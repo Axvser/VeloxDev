@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
@@ -292,7 +292,7 @@ internal sealed class ArchiveTools(WorkflowSessionHost host)
                 loaded,
                 warnings = lease.Session.Plugins.Warnings,
                 // The answer a caller usually wants right after loading a DLL: did it reference a different
-                // Core/Core.Extension than this host? ArchiveInfo repeats it session-wide.
+                // Core / Extensions.Agent than this host? ArchiveInfo repeats it session-wide.
                 compatibility = new
                 {
                     status = compatibility.Status,

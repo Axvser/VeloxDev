@@ -1,4 +1,4 @@
-# Test
+﻿# Test
 
 本目录放的是**测试与验证**，不是产品代码：不打包、不进任何 `PackageReference`。
 
@@ -66,16 +66,16 @@
 仍由 [`AUTO TEST`](AutoTest/AGENTS.md) 覆盖真实窗口那一条路；下一节就是它的一键入口。
 细节与可行性见 [`Headless/README.md`](Headless/README.md)。
 
-**还有一类「不在默认测试里跑」的验证：真模型测试。** 它们在 `VeloxDev.Core.Extension.Test` 里，由
+**还有一类「不在默认测试里跑」的验证：真模型测试。** 它们在 `VeloxDev.Extensions.Test` 里，由
 `VELOXDEV_LIVE` 开关控制（`Agent/LiveModelGate.cs`）—— **不设就是 `Inconclusive`**，默认套件因此确定、免费、
 2 秒；设了（任何非空、非 `0` 的值）才连上真模型，凭据仍取环境里的 `API_KEY_DEEPSEEK`。
 
 ```bash
 # 默认：真模型用例全部跳过
-dotnet test Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/VeloxDev.Core.Extension.Test.csproj -c Debug
+dotnet test Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj -c Debug
 
 # 只跑真模型那批（花模型调用；也要 key 在环境里）
-VELOXDEV_LIVE=1 dotnet test Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/VeloxDev.Core.Extension.Test.csproj -c Debug \
+VELOXDEV_LIVE=1 dotnet test Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj -c Debug \
   --filter "FullyQualifiedName~LiveTests"
 ```
 

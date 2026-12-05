@@ -1,4 +1,4 @@
-<Project>
+﻿<Project>
 
   <!--
     VSTest writes its results under <project>/TestResults by default and creates the directory even when no

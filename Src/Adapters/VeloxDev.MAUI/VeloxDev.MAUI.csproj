@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
         <!-- The Windows TFM must be >= 10.0.19041.0: MAUI 10.0.x ships Windows assets only

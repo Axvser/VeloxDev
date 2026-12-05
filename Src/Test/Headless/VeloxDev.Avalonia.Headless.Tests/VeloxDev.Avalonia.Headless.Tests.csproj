@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <!--
     Avalonia 适配器的无头测试：Avalonia.Headless 提供真实输入与渲染树，但不需要窗口系统。

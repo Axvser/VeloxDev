@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -11,7 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\Core\VeloxDev.Core\VeloxDev.Core.csproj" />
-    <ProjectReference Include="..\..\..\Core\VeloxDev.Core.Extension\VeloxDev.Core.Extension.csproj" />
+    <ProjectReference Include="..\..\..\Extensions\VeloxDev.Extensions.Execution\VeloxDev.Extensions.Execution.csproj" />
   </ItemGroup>
 
   <ItemGroup>

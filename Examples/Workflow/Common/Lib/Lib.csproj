@@ -14,7 +14,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<ProjectReference Include="..\..\..\..\Src\Core\VeloxDev.Core.Extension\VeloxDev.Core.Extension.csproj" />
+		<ProjectReference Include="..\..\..\..\Src\Extensions\VeloxDev.Extensions.Agent\VeloxDev.Extensions.Agent.csproj" />
 		<ProjectReference Include="..\..\..\..\Src\Core\VeloxDev.Core\VeloxDev.Core.csproj" />
 	</ItemGroup>
 

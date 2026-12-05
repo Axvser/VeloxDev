@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <!--
     Razor/Blazor 适配器的无头测试：bUnit 渲染组件，JS 互操作走 mock。

@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
 		<TargetFramework>net10.0</TargetFramework>
@@ -26,7 +26,7 @@
 		<ProjectReference Include="..\VeloxDev.Cli.Test.Plugin\VeloxDev.Cli.Test.Plugin.csproj" />
 		<!-- A dependency assembly loaded only by path in the plugin-loader tests, so it starts unloaded. -->
 		<ProjectReference Include="..\VeloxDev.Cli.Test.Copy\VeloxDev.Cli.Test.Copy.csproj" />
-		<ProjectReference Include="..\..\..\..\Core\VeloxDev.Core.Extension\VeloxDev.Core.Extension.csproj" />
+		<ProjectReference Include="..\..\..\..\Extensions\VeloxDev.Extensions.Agent\VeloxDev.Extensions.Agent.csproj" />
 		<ProjectReference Include="..\..\..\..\Core\VeloxDev.Core\VeloxDev.Core.csproj" />
 		<!-- A real component library, used to prove that a dependent assembly can be loaded by the CLI. -->
 		<ProjectReference Include="..\..\..\..\..\Examples\Workflow\Common\Lib\Lib.csproj" />

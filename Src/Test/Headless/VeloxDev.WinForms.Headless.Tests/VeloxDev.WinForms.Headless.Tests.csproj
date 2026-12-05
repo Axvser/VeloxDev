@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <!--
     WinForms 适配器的无头测试：STA 线程上建控件、CreateControl() 但不 Show()，用代码触发平移与刷新。

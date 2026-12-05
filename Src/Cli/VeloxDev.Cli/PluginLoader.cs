@@ -328,14 +328,16 @@ internal sealed class PluginLoader
     private void CheckVersionsUnsafe(Assembly assembly, string path)
     {
         var core = typeof(VeloxDev.WorkflowSystem.ITreeComponent).Assembly.GetName();
-        var extension = typeof(VeloxDev.AI.Workflow.WorkflowAgentScope).Assembly.GetName();
+        var execution = typeof(VeloxDev.Serialization.FileCheckpointStore).Assembly.GetName();
+        var agent = typeof(VeloxDev.AI.Workflow.WorkflowAgentScope).Assembly.GetName();
 
         foreach (var reference in assembly.GetReferencedAssemblies())
         {
             var host = reference.Name switch
             {
                 "VeloxDev.Core" => core,
-                "VeloxDev.Core.Extension" => extension,
+                "VeloxDev.Extensions.Execution" => execution,
+                "VeloxDev.Extensions.Agent" => agent,
                 _ => null,
             };
 

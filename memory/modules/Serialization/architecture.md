@@ -15,7 +15,7 @@
 | **引擎** | `Src/Core/VeloxDev.Core/Serialization/` | 手写、**零反射**的 JSON 读写。`VeloxJsonSerializer` 是门面，`VeloxJsonReader` / `VeloxJsonWriter` 是游标 |
 | **代码生成** | `Src/Generators/VeloxDev.Core.Generator/` | 为每个类型编出直写的 reader/writer，产物是**消费者项目里的 C# 文本** |
 | **通用序列化面** | `Src/Core/VeloxDev.Core/Serialization/ViewModelSerializer.cs` | VM 的 `Serialize` / `TryDeserialize` / `Deserialize` / 流 / 字节。**没有引擎逻辑** |
-| **领域封装** | `Src/Core/VeloxDev.Core.Extension/` | `CheckpointEx`（检查点 + 文件存储）、`CompiledGraphEx`（编译图快照）。它们留在 Extension 是因为它们是**工作流领域**对通用面的预设（与「Core 有没有序列化器」无关） |
+| **领域封装** | `Src/Extensions/VeloxDev.Extensions.Agent/` | `CheckpointEx`（检查点 + 文件存储）、`CompiledGraphEx`（编译图快照）。它们留在 Extension 是因为它们是**工作流领域**对通用面的预设（与「Core 有没有序列化器」无关） |
 
 引擎**不在生成器里**——生成器只产出调用它的代码。要改行为先判断改的是哪一层；改错层的后果是 Debug 通过、Release 不变（见 §五）。
 
@@ -127,7 +127,7 @@
 
 ## 三、逐字节契约（以及两道闸强度不同）
 
-冻结文档在 `Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/Serialization/Golden/*.json`。**任何改动都不得让它们差一个字节。**
+冻结文档在 `Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Serialization/Golden/*.json`。**任何改动都不得让它们差一个字节。**
 
 两道闸，**强度不一样**，这是最容易误判的地方：
 
@@ -326,9 +326,9 @@
 
 `Src/Core/VeloxDev.Core/Serialization/` 的覆盖率报告里只有 `Annotations/ArchiveOptions.cs` 不在（它只有枚举定义，没有可测语句）。
 
-**两个测试程序集各出一份读数**（`VeloxDev.Core.Test` 与 `VeloxDev.Core.Extension.Test`），而覆盖率是**按项目**出报告的，所以必须合并：两个项目各跑一次 `dotnet test --collect:"XPlat Code Coverage"`，再 `dotnet-coverage merge -f cobertura -o 合并.xml <所有 coverage.cobertura.xml>`。
+**两个测试程序集各出一份读数**（`VeloxDev.Core.Test` 与 `VeloxDev.Extensions.Test`），而覆盖率是**按项目**出报告的，所以必须合并：两个项目各跑一次 `dotnet test --collect:"XPlat Code Coverage"`，再 `dotnet-coverage merge -f cobertura -o 合并.xml <所有 coverage.cobertura.xml>`。
 
 - **不要手工按「每个文件取较大的 covered」合并** —— 会低估。同一条 `&&` 的两条臂可能各落在不同的一份报告里，取最大值等于丢掉一半；`&&` / `||` 的臂被拆分记录，正是最容易被这一步抹掉的东西。
 - **`dotnet vstest <两个 dll> --Collect:"XPlat Code Coverage"` 找不到收集器**（coverlet 的收集器不在输出目录里），别走那条路。
-- **edge-case 测试大多写在 `VeloxDev.Core.Test/Serialization/`**：`VeloxJsonText`、`VeloxJsonWriter` 的内部构造器与 `FlushBuffer`、`SerializationOptions.ExcludedPropertyTypes` 都是 `internal`，而 `InternalsVisibleTo` 只给了 `VeloxDev.Core.Test`（`Properties/AssemblyInfo.cs`）。`VeloxDev.Core.Extension.Test` 看不到它们，所以那边只放需要生成类型的往返测试。
+- **edge-case 测试大多写在 `VeloxDev.Core.Test/Serialization/`**：`VeloxJsonText`、`VeloxJsonWriter` 的内部构造器与 `FlushBuffer`、`SerializationOptions.ExcludedPropertyTypes` 都是 `internal`，而 `InternalsVisibleTo` 只给了 `VeloxDev.Core.Test`（`Properties/AssemblyInfo.cs`）。`VeloxDev.Extensions.Test` 看不到它们，所以那边只放需要生成类型的往返测试。
 - 有一处臂是靠**另一条路**覆盖的，别再为它编测试：`WriteValueAsync` 的 `if (value is IEnumerable sequence && value is not string)`，其中「`value` 是字符串」这一臂**永远走不到**（字符串在 `TryWriteScalarAsync` 就被接走），但 coverlet 把「左操作数为假」记成短路后的右臂，所以补一条 `MissingWriter` 的用例就够。

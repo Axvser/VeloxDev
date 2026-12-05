@@ -18,8 +18,12 @@
     <Project Path="Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj" />
   </Folder>
   <Folder Name="/Core/">
-    <Project Path="Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj" />
     <Project Path="Src/Core/VeloxDev.Core/VeloxDev.Core.csproj" />
+  </Folder>
+  <Folder Name="/Extensions/">
+    <Project Path="Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj" />
+    <Project Path="Src/Extensions/VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj" />
+    <Project Path="Src/Extensions/VeloxDev.Extensions.Telemetry/VeloxDev.Extensions.Telemetry.csproj" />
   </Folder>
   <Folder Name="/Examples/" />
   <Folder Name="/Examples/AOP/" />
@@ -178,8 +182,11 @@
   <Folder Name="/Test/" />
   <Folder Name="/Test/Unit/" />
   <Folder Name="/Test/Unit/Core/">
-    <Project Path="Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/VeloxDev.Core.Extension.Test.csproj" />
     <Project Path="Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj" />
+  </Folder>
+  <Folder Name="/Test/Unit/Extensions/">
+    <Project Path="Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj" />
+    <Project Path="Src/Test/Unit/Extensions/VeloxDev.Extensions.Telemetry.Test/VeloxDev.Extensions.Telemetry.Test.csproj" />
   </Folder>
   <Folder Name="/Test/Unit/Cli/">
     <Project Path="Src/Test/Unit/Cli/VeloxDev.Cli.Test.Copy/VeloxDev.Cli.Test.Copy.csproj" />

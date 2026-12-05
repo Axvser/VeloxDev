@@ -82,8 +82,8 @@
 | # | 文件 |
 |---|---|
 | 1 | `Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` |
-| 2 | `Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj` |
-| 3 | `Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/VeloxDev.Core.Extension.Test.csproj` |
+| 2 | `Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj` |
+| 3 | `Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj` |
 | 4 | `Examples/Workflow/Directory.Build.props` |
 | 5 | `Examples/Theme/Directory.Build.props` |
 | 6 | `Examples/AOP/WPF/Demo/Demo.csproj` |
@@ -95,7 +95,7 @@
 
 （`Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj` 不在这张表里：它**不分 Debug/Release**，无条件走 `ProjectReference`，只钉一个 `Microsoft.CodeAnalysis.CSharp` 包，没有生成器 `PackageReference` —— 见 [architecture.md](architecture.md) §五。）
 
-**为什么每处都要重复写**：Debug 走 `ProjectReference`、Release 走包，而**分析器不随 `ProjectReference` 传递**（`Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的注释原文：「Debug 用本地生成器源码，Release 用包。analyzer 不随 ProjectReference 传递，所以用到生成器特性的项目都要各自重复这一对。」）。`Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj` 又重复了一遍同样的理由。
+**为什么每处都要重复写**：Debug 走 `ProjectReference`、Release 走包，而**分析器不随 `ProjectReference` 传递**（`Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的注释原文：「Debug 用本地生成器源码，Release 用包。analyzer 不随 ProjectReference 传递，所以用到生成器特性的项目都要各自重复这一对。」）。`Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj` 又重复了一遍同样的理由。
 
 **两条引用必须互斥**（`Examples/Workflow/Directory.Build.props` 的注释）：「两者必须互斥，否则生成器执行两次、报重复成员」。改这一对时不要图省事让它们同时生效。
 
@@ -115,7 +115,7 @@ rm -rf ~/.nuget/packages/veloxdev.core.generator/<版本>
 
 **症状辨识**：报错全落在 `obj/<Config>/<tfm>/VeloxDev.Core.Generator/**/*.g.cs`（典型 `CS0535`：生成的 `…JsonWriterN` / `…JsonReaderN` 不实现 `IVeloxJsonWriter.WriteAsync` / `IVeloxJsonReader.ReadAsync`）—— **看着像生成器的锅，实际是本机装着旧生成器**。判据：`…/<版本>/analyzers/dotnet/cs/VeloxDev.Core.Generator.dll` 的哈希对不上 nuget.org 同版本（`https://api.nuget.org/v3-flatcontainer/veloxdev.core.generator/<版本>/veloxdev.core.generator.<版本>.nupkg` 下下来解压比）；同目录 `.nupkg.metadata` 的 `source` 若写着 `…\bin\Debug` 这类**本地目录**，就是留下错位件的那一次。**与 `NuGet.Config` 无关 —— 别去动它。**
 
-> **复核口径**：全仓 grep `VeloxDev.Core.Generator` 的引用点就是上表那些 `PackageReference` 加对应的 `ProjectReference`（`VeloxDev.Core.csproj`、`VeloxDev.Core.Extension.csproj`、`VeloxDev.Core.Extension.Test.csproj`、`VeloxDev.Core.Test.csproj`、`Examples/Workflow/Directory.Build.props`、`Examples/Theme/Directory.Build.props`、四个 demo 各自的 `ProjectReference`、`Examples/MVVM/Common/Lib/Lib.csproj`、`Examples/Tickable/WPF/Demo/Demo.csproj`）。`Src/Adapters/*` 只在 `bin/` 的 `.pdb` 里偶然命中该字符串，源码与 csproj 一律不引用（见 [architecture.md](architecture.md) §一）。
+> **复核口径**：全仓 grep `VeloxDev.Core.Generator` 的引用点就是上表那些 `PackageReference` 加对应的 `ProjectReference`（`VeloxDev.Core.csproj`、`VeloxDev.Extensions.Agent.csproj`、`VeloxDev.Extensions.Test.csproj`、`VeloxDev.Core.Test.csproj`、`Examples/Workflow/Directory.Build.props`、`Examples/Theme/Directory.Build.props`、四个 demo 各自的 `ProjectReference`、`Examples/MVVM/Common/Lib/Lib.csproj`、`Examples/Tickable/WPF/Demo/Demo.csproj`）。`Src/Adapters/*` 只在 `bin/` 的 `.pdb` 里偶然命中该字符串，源码与 csproj 一律不引用（见 [architecture.md](architecture.md) §一）。
 
 ---
 
@@ -143,8 +143,8 @@ rm -rf ~/.nuget/packages/veloxdev.core.generator/<版本>
 | 事实 | 依据 |
 |---|---|
 | `VeloxDev.Core` 把 `net8.0` 那一档声明为 AOT 兼容 | `Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的 `IsAotCompatible`（其上方注释：net8.0 那一档是裁剪/AOT 契约的载体） |
-| `VeloxDev.Core.Extension` 同上 | `Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj` 的 `IsAotCompatible` |
-| 裁剪 demo 不显式 root `VeloxDev.Core.Extension` —— 反射面已改走编译期的 Agent 上下文树与归档序列化器，没有 trim 警告 | `Examples/Workflow/Avalonia Trimmed/Directory.Build.props` 的注释 |
+| `VeloxDev.Extensions.Agent` 同上 | `Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj` 的 `IsAotCompatible` |
+| 裁剪 demo 不显式 root `VeloxDev.Extensions.Agent` —— 反射面已改走编译期的 Agent 上下文树与归档序列化器，没有 trim 警告 | `Examples/Workflow/Avalonia Trimmed/Directory.Build.props` 的注释 |
 
 **为什么改生成器必须跑它**：生成器改的是「哪些类型/成员存在」，而裁剪删的是「没人引用的类型/成员」—— 两条轴正好作用在同一个集合上（`architecture.md` §六·7 已确认生成器**不产出任何裁剪提示**，所以没有任何自动保护）。**本地 Debug 构建看不出任何问题。**
 

@@ -87,7 +87,7 @@
 
 ### 4.1 `decimal` 重载能声明、能编译、动画静默不动
 
-`Transition<T>.Property(Expression<Func<T, decimal>>, decimal, ...)` 存在（`Transition.cs` 的 `decimal` 重载），但**全仓库没有任何地方为 `decimal` 注册采样器**：Core 的注册表里没有（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的静态构造），本家的注册表里只有 `Padding`（`Interpolator.cs` 静态构造）。全仓库 `typeof(decimal)` 的命中全部在 AI 工具面（`Src/Core/VeloxDev.Core.Extension/Agent/...`），与动画无关。
+`Transition<T>.Property(Expression<Func<T, decimal>>, decimal, ...)` 存在（`Transition.cs` 的 `decimal` 重载），但**全仓库没有任何地方为 `decimal` 注册采样器**：Core 的注册表里没有（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的静态构造），本家的注册表里只有 `Padding`（`Interpolator.cs` 静态构造）。全仓库 `typeof(decimal)` 的命中全部在 AI 工具面（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/...`），与动画无关。
 
 运行后果**不是抛异常**：`InterpolatorCore.Prepare` 走到最后一步找不到采样器，只发一次 `Warn(WarnStage.Unsampled, …)` 然后 `continue`（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的 `Prepare` 里 `sampler == null` 分支）。于是一段「只动 `decimal` 属性」的动画会不报错、不画、直接跑完。**要动画 `decimal` 必须自己写采样器并注册。**
 

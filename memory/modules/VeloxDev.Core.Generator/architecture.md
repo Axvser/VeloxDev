@@ -221,8 +221,8 @@ AOP 还有第三处：接口与代理实现的**类型名**里也拼命名空间
 | 项目 | ProjectReference（Debug） | PackageReference（Release） |
 |---|---|---|
 | `Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` | `ProjectReference` | `PackageReference` |
-| `Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj` | `ProjectReference` | `PackageReference` |
-| `Src/Test/Unit/Core/VeloxDev.Core.Extension.Test/VeloxDev.Core.Extension.Test.csproj` | `ProjectReference` | `PackageReference` |
+| `Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj` | `ProjectReference` | `PackageReference` |
+| `Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj` | `ProjectReference` | `PackageReference` |
 | `Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj`（**不分 Debug/Release**，见下） | `ProjectReference` | 无（只钉 `Microsoft.CodeAnalysis.CSharp`） |
 | `Examples/Workflow/Directory.Build.props`（整棵树一次） | `ProjectReference` | `PackageReference` |
 | `Examples/Theme/Directory.Build.props`（整棵树一次） | `ProjectReference` | `PackageReference` |
@@ -283,8 +283,8 @@ AOP 还有第三处：接口与代理实现的**类型名**里也拼命名空间
 | 事实 | 依据 |
 |---|---|
 | `VeloxDev.Core` 把 `net8.0` 这一档声明为 AOT 兼容 | `Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的 `<IsAotCompatible Condition="'$(TargetFramework)' == 'net8.0'">true</IsAotCompatible>`；其上方的注释写明「net8.0 那一档是裁剪/AOT 契约的载体」 |
-| `VeloxDev.Core.Extension` 同样只在 `net8.0` 上声明 AOT 兼容 | `Src/Core/VeloxDev.Core.Extension/VeloxDev.Core.Extension.csproj` 的 `TargetFrameworks`（两目标 `netstandard2.0;net8.0`）与 `IsAotCompatible` |
+| `VeloxDev.Extensions.Agent` 同样只在 `net8.0` 上声明 AOT 兼容 | `Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj` 的 `TargetFrameworks`（两目标 `netstandard2.0;net8.0`）与 `IsAotCompatible` |
 | `VeloxDev.Core` 声明**这组** TFM | `Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的 `TargetFrameworks`（`netstandard2.0;netframework4.6.1;net5.0;netcoreapp3.0;net8.0`） |
-| 裁剪 demo 不显式 root `VeloxDev.Core.Extension` | `Examples/Workflow/Avalonia Trimmed/Directory.Build.props` 的注释：反射面已改走编译期的 Agent 上下文树与归档序列化器，没有 trim 警告，再 root 只会保留没人读的元数据 |
+| 裁剪 demo 不显式 root `VeloxDev.Extensions.Agent` | `Examples/Workflow/Avalonia Trimmed/Directory.Build.props` 的注释：反射面已改走编译期的 Agent 上下文树与归档序列化器，没有 trim 警告，再 root 只会保留没人读的元数据 |
 
 **`net8.0` 那档带裁剪元数据**：`Src/Core/VeloxDev.Core/obj/Debug/net8.0/VeloxDev.Core.AssemblyInfo.cs` 里有 `[assembly: AssemblyMetadata("IsTrimmable", "True")]`（产物侧证据）。

@@ -141,7 +141,7 @@
 - 异步那份**整个漏了 `byte[]`**（同步有，异步没有）。症状与写侧那个洞对称：写入是 base64、读回来走数组形状。
 - 异步那份 `DateTime.Parse` **没有 `RoundtripKind`**（同步有）。症状是集合里的 UTC 时刻读回成当地时刻并平移。
 
-两处与同步逐条一致；守卫是 `ElementScalarRoundTripTests`（`VeloxDev.Core.Extension.Test/Serialization/`）—— 一个成员即「某种标量的一整个集合」的模型，**两条链各过一遍**。**加新标量时它也会红**；写侧漂移是文档不同，读侧漂移是值不同。
+两处与同步逐条一致；守卫是 `ElementScalarRoundTripTests`（`VeloxDev.Extensions.Test/Serialization/`）—— 一个成员即「某种标量的一整个集合」的模型，**两条链各过一遍**。**加新标量时它也会红**；写侧漂移是文档不同，读侧漂移是值不同。
 
 ---
 

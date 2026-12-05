@@ -26,13 +26,13 @@
 |---|---|---|
 | 最底层 | `VeloxDev.Core.Generator` | 提升时必须不低于全局所有包；发布工作流在打包 Core 前等待它在 NuGet 可下载 |
 | 底层 | `VeloxDev.Core` | 提升 x1 / x2 时，`Core.Extension` 的 x1 / x2 不得低于它的新 x1 / x2；7 个适配器与 CLI 只跟随 x1 |
-| 下游 | `VeloxDev.Core.Extension` | x1 / x2 不得低于 Core；自己的功能增量可以更高 |
+| 下游 | `VeloxDev.Extensions.Agent` | x1 / x2 不得低于 Core；自己的功能增量可以更高 |
 | 下游 | 7 个适配器 | 可独立提升；`x1` 跟 Core，`x2` 只看自身功能，`x3` **只看适配层自己的**非破坏性变更（Core / Extension 依赖版本变化不算）。**为适配更高 Core 而发版时 `x1` / `x2` 对齐 Core**（见第 7 条） |
 | 下游 | `VeloxDev.Cli` | 可独立提升；`x1` 跟 Core，`x2` 只看自身功能，`x3` 包括自身优化/修复与依赖版本变更。**为适配更高 Core 而发版时 `x1` / `x2` 对齐 Core**（见第 8 条） |
 | 独立 | 7 个 `.Templates` | 不主动更新，开发者明文要求时才提 |
 
 1. **生成器提升**：`VeloxDev.Core.Generator` 的新版本必须不低于全局所有包（包括 Core）；Core 必须在同一轮提升。发布顺序固定为生成器先于 Core：工作流会推送生成器并轮询 flatcontainer，确认新版本可下载后才打包 Core。Core 提到 x1 时 7 个适配器与 CLI 跟随 x1；Core 提到 x1 或 x2 时 `Core.Extension` 按第 2 条对齐 x1 / x2。生成器不提升时，可以落后于 Core。
-2. **Core 提升 x1 或 x2**：Core 的新版本必须高于它自己当前已发布的版本；`VeloxDev.Core.Extension` 的 x1 / x2 不得低于 Core 的新 x1 / x2（它自己的功能增量可以更高），并在同一轮发布。7 个适配器按第 7 条、CLI 按第 8 条只跟随 x1。
+2. **Core 提升 x1 或 x2**：Core 的新版本必须高于它自己当前已发布的版本；`VeloxDev.Extensions.Agent` 的 x1 / x2 不得低于 Core 的新 x1 / x2（它自己的功能增量可以更高），并在同一轮发布。7 个适配器按第 7 条、CLI 按第 8 条只跟随 x1。
 3. **Core 只提 x3**：不强制下游跟随；下游要跟也可以，按自身改动性质提版本。
 4. **下游独立提升**：Core 不动时，下游可以按自身改动性质独立提版本、独立发布。
 5. **模板**：不参与上述联动。版本不变就不提、不发；只有开发者明文要求时才提版本、才发布。

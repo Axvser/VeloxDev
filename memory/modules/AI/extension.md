@@ -1,7 +1,7 @@
 # AI — 扩展
 
 > 代码：`Src/Core/VeloxDev.Core/AI/`（命名空间 `VeloxDev.AI`）。
-> 消费方：`Src/Core/VeloxDev.Core.Extension/Agent/`（同一个命名空间树下）。**单向依赖：Extension → Core。**
+> 消费方：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/`（同一个命名空间树下）。**单向依赖：Extension → Core。**
 > 平台差异：**本模块没有平台轴**（无 GUI 依赖），所以没有 `adapters/`。
 >
 > 推论的机制依据在 `architecture.md`。
@@ -16,11 +16,11 @@
 | 把说明从代码里搬进资源文件 | `*.agentcontext.xml` | 生成器读 `AdditionalFiles`（`Base/AIContextXml.cs`），`AIContextSupplement` 按符号解析后由 `ReadTexts` 接到特性文字后面；格式与匹配规则见 `architecture.md` §七·十四 |
 | 声明一个命令要吃什么参数 | `[AgentCommandParameter]` | 声明 `AgentCommandParameterAttribute.cs` 的 `AgentCommandParameterAttribute`；**只有生成器读**（`AIContextModelBuilder.ReadCommandParameterType`），存成节点上一条 `CommandParameterType` 引用 |
 | 限定 `SlotEnumerator<TSlot>` 允许哪些 selector 类型 | `[SlotSelectors]` | 声明 `SlotSelectorsAttribute.cs` 的 `SlotSelectorsAttribute`；**Core 零读取**（生成器读，存成 `SlotSelectorType` 引用），判断全在消费方 |
-| 控制 Agent 能写哪些属性 | `rejected` 集合 | `AgentPropertyAccessor.SetProperties`；由消费方构造时传（`Src/Core/VeloxDev.Core.Extension/Agent/AgentObjectToolkit.cs` 的 `AgentObjectToolkit` 构造） |
+| 控制 Agent 能写哪些属性 | `rejected` 集合 | `AgentPropertyAccessor.SetProperties`；由消费方构造时传（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs` 的 `AgentObjectToolkit` 构造） |
 | 加一个语言 | `AgentLanguages` 枚举 + 码表 + 两处 switch | `AgentLanguages.cs` 的 `AgentLanguages`、`LanguageCodeMap`、`ToLanguageCode`、`GetDisplayName`；另有消费方第二张码表（见 §四·1） |
-| 把一个新的对象整体暴露成工具面 | `AsAgentToolkit()` / `AsAgentTools()` | `Src/Core/VeloxDev.Core.Extension/Agent/AgentObjectToolkit.cs` 的 `AsAgentToolkit` / `AsAgentTools` |
-| 给确认/选择接自己的交互 | `Func<..., Task>` handler | `Src/Core/VeloxDev.Core.Extension/Agent/Workflow/WorkflowAgentScope.cs` 的 `WithConfirmationHandler` / `WithSelectionHandler` |
-| 让用户选中的节点进入 Agent 上下文（不新增工具） | `SelectForAgent` / `DeselectForAgent` / `ClearAgentSelection` / `GetAgentSelection` | `Src/Core/VeloxDev.Core.Extension/Agent/Workflow/WorkflowAgentSelectionExtensions.cs`；动态段在 `WorkflowAgentScope.cs` 的 `RenderEnvelope` → `AppendAgentSelection` |
+| 把一个新的对象整体暴露成工具面 | `AsAgentToolkit()` / `AsAgentTools()` | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs` 的 `AsAgentToolkit` / `AsAgentTools` |
+| 给确认/选择接自己的交互 | `Func<..., Task>` handler | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/WorkflowAgentScope.cs` 的 `WithConfirmationHandler` / `WithSelectionHandler` |
+| 让用户选中的节点进入 Agent 上下文（不新增工具） | `SelectForAgent` / `DeselectForAgent` / `ClearAgentSelection` / `GetAgentSelection` | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/WorkflowAgentSelectionExtensions.cs`；动态段在 `WorkflowAgentScope.cs` 的 `RenderEnvelope` → `AppendAgentSelection` |
 | 加一种新的「特性 + 反射读取」能力 | 特性类 + **一个读取助手** | 见 §二·6 —— 说明文字的语言选取规则收敛在 `AgentTextSelection.Select`，新助手照 `AgentContextReader`/`AIContextMembers.DescriptionsFor` 转调它，不复制过滤条件 |
 
 ---
@@ -95,7 +95,7 @@
 
 | 行为 | Core 那条 | Workflow 那条 |
 |---|---|---|
-| 列出/执行命令 | `AgentCommandDiscoverer.DiscoverCommands` / `Execute`（读目录） | `Src/Core/VeloxDev.Core.Extension/Agent/Workflow/Functions/CommandInvoker.cs`（**也读目录**了，但仍是一份独立实现：自带 `CommandDescriptor`、参数走生成的 `VeloxJsonSerializer` 反序列化、不按语言过滤） |
+| 列出/执行命令 | `AgentCommandDiscoverer.DiscoverCommands` / `Execute`（读目录） | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/CommandInvoker.cs`（**也读目录**了，但仍是一份独立实现：自带 `CommandDescriptor`、参数走生成的 `VeloxJsonSerializer` 反序列化、不按语言过滤） |
 | 批量写属性 | `AgentPropertyAccessor.SetProperties` | `.../Workflow/Functions/ComponentPatcher.cs`（`ApplyPatch`） |
 | 标量对拷 | `AgentPropertyAccessor.CopyScalarProperties`（**零生产调用者**；转调访问器，搬全部可写成员） | `.../Workflow/Functions/ComponentPatcher.cs` 的 `CopyScalarProperties`（自带标量白名单，实际跑的是这份） |
 
@@ -206,9 +206,9 @@
 | 2 | `AgentLanguagesExtensions.ToLanguageCode` 的 switch | 该语言调 `ToLanguageCode()` **抛** `ArgumentOutOfRangeException` |
 | 3 | `AgentLanguagesExtensions.GetDisplayName` 的 switch | 同上，提示词渲染时抛 |
 | 4 | `LanguageCodeMap` | `TryParseLanguageCode` 永远认不出该语言，**静默返回 false** |
-| 5 | 嵌入式资源的语言码 `Src/Core/VeloxDev.Core.Extension/Agent/AgentEmbeddedResources.cs` 的 `ToLanguageCode` | 恒返回 `"en"`；内置提示词只有英文一份，新增语言不改变嵌入资源 |
+| 5 | 嵌入式资源的语言码 `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentEmbeddedResources.cs` 的 `ToLanguageCode` | 恒返回 `"en"`；内置提示词只有英文一份，新增语言不改变嵌入资源 |
 | 6 | 每个作者的 `[AgentContext]` | 该语言下这个成员的说明**退回英文**（只有在连英文都没写时才是空数组） |
-| 7 | 嵌入式资源目录（`Src/Core/VeloxDev.Core.Extension/Resources/Workflow/en/`） | 只有英文一份；新增语言不产生该语言的技能/参考文件，`Read*` 方法上的 `language` 参数不改变读取的目录。目录约定见 `.../Agent/AgentEmbeddedResources.cs` 的类注释，读法见 `.../Agent/Skills/EmbeddedSkillSource.cs` 的 `SkillDescriptor.Path` |
+| 7 | 嵌入式资源目录（`Src/Extensions/VeloxDev.Extensions.Agent/Resources/Workflow/en/`） | 只有英文一份；新增语言不产生该语言的技能/参考文件，`Read*` 方法上的 `language` 参数不改变读取的目录。目录约定见 `.../Agent/AgentEmbeddedResources.cs` 的类注释，读法见 `.../Agent/Skills/EmbeddedSkillSource.cs` 的 `SkillDescriptor.Path` |
 
 **两张同名不同义的 `ToLanguageCode` 都在 `VeloxDev.AI` 命名空间里**：`AgentLanguagesExtensions.ToLanguageCode`（扩展方法，BCP-47 风格）与 `AgentEmbeddedResources.ToLanguageCode`（普通静态，恒 `en`）。前者是扩展方法，`lang.ToLanguageCode()` 永远解析到前者 —— **没有编译期歧义，也没有任何提示**告诉你这里有两套码。
 
