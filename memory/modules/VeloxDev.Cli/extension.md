@@ -43,8 +43,10 @@ public string Something([Description("...")] string arg) => ...;
 ## 四、加一个 CLI 选项
 
 1. `CliOptions` 的属性 + `switch` 分支 + `Usage` 文本；
-2. 谁消费它（`WorkflowSession.Create` / `McpHost` / `RunOnceAsync`）；
-3. `CliOptionsTests` 加一条解析与一条拒绝用例。
+2. 谁消费它：会话（`WorkflowSession` / `WorkflowSessionHost`）、工具面（`ToolPolicy` / `ToolRegistrar`）、
+   传输（`McpHost`）、预检（`DoctorCommand`）或一次性执行（`RunOnceAsync`）；
+3. `CliOptionsTests` 加一条解析与一条拒绝用例；改变运行行为的再加一条行为探针（stdio 集成或单测）；
+4. 默认值必须向后兼容。更严格的行为放进显式开关（参照 `--strict-security`），不要翻转现有默认值。
 
 ## 五、执行隔离与重定向
 
@@ -85,6 +87,8 @@ MCP 客户端会看到重复工具；`WorkflowSession` 的 `InProcessExecution` 
 - 超时用 `timeoutMs + session.WorkerKillGraceMs`（默认 5000，`--worker-kill-grace-ms` 可调）的父级上限兜底，
   到点 `Kill(entireProcessTree: true)`；MCP 的取消 token 同样 kill。**杀掉不是错误**：返回
   `status:ok, runStatus:Stopped, outcome:Cancelled`（带 `cancelled`/`timedOut`），与引擎自己的取消结果同形。
+- 堆上限由 `WorkerEnvironment.Apply` 写 `DOTNET_GCHeapHardLimit`（十六进制字节）；`WorkerRunner` 与
+  `WorkerControlClient` 两个起进程的地方都要调用，漏一处就有一条 worker 路径不受限。
 - `--max-concurrent-runs` 由宿主的 `SemaphoreSlim` 实现；阻塞工具在起 worker 前等槽，`finally` 释放。
   后台任务由 `WorkerJobRegistry` 管：**Start 时拿 lease**（快照语义），任务里等槽，结束后释放槽/lease。
   不要把信号量放到静态字段，否则测试/多宿主会互相压制。
@@ -112,12 +116,12 @@ MCP 客户端会看到重复工具；`WorkflowSession` 的 `InProcessExecution` 
 - **resources / prompts**：`SessionResources`（`[McpServerResourceType]` + `[McpServerResource(UriTemplate=..., Name=..., MimeType=...)]`）
   与 `SessionPrompts`（`[McpServerPromptType]` + `[McpServerPrompt(Name=...)]`）由 `McpHost` 用
   `.WithResources(instance)` / `.WithPrompts(instance)` 注册。方法体必须 `host.Acquire()` 取当前会话，**不能**
-  捕获 `WorkflowSession` 字段，否则换档后读到旧归档。prompt 返回 `string` 即可，SDK 会包成 prompt message。
-- **工作区**：`WorkspaceRule.Normalize` 要求目录已存在并去掉尾分隔符；`Ensure` 用平台相关大小写比较。
-  在创建目录/日志 writer **之前**校验，否则会先在沙箱外留下文件再抛。`WorkflowSession` 的启动/换档/保存/
-  加载程序集/检查点/日志/`--output-tree` 都有检查。worker 子进程不传 `--workspace`，它的 `%TEMP%` 快照与
-  state 文件不能被误判。**不解析符号链接**：`Path.GetFullPath` 只做字符串规范化，workspace 内一个指向外部的
-  symlink/junction 仍能通过前缀比较。若沙箱要承担对抗性输入的安全职责，需要逐段 `ResolveLinkTarget` —— 当前没有。
+  捕获 `WorkflowSession` 字段；换档后读到旧归档。prompt 返回 `string` 即可，SDK 会包成 prompt message。
+- **工作区**：`WorkspaceRule.Normalize` 要求目录已存在并去掉尾分隔符；`Ensure` 把工作区与目标路径逐分量解析
+  symlink/junction（`ResolveLinkTarget(returnFinalTarget:true)`），再用平台相关大小写比较 `工作区 + 分隔符` 前缀；
+  尚不存在的分量按字符串拼接。在创建目录/日志 writer **之前**校验，避免先在沙箱外留下文件再抛。
+  `WorkflowSession` 的启动/换档/保存/加载程序集/检查点/日志/审计文件/`--output-tree` 都有检查。worker 子进程
+  不传 `--workspace`，它的 `%TEMP%` 快照与 state 文件不能被误判。
 - **打包**：`PackAsTool` + `ToolCommandName=veloxdev`；`dotnet pack -c Release -p:VeloxDevLocalCore=true` 会把
   ProjectReference 的 Core/Extension/MCP 依赖一起放进 `tools/net8.0/any/`。不要把它改成
   PackageReference，否则 Release 会拉 NuGet 上尚未包含新 API 的 Core。包图标由 csproj 的
@@ -148,3 +152,13 @@ MCP 客户端会看到重复工具；`WorkflowSession` 的 `InProcessExecution` 
   MCP 面里，一个进程只服务一个归档。
 - **`run` 与 `mcp` 共用 `RunCompiledWorkflow`。** 新增执行入口时不要绕过工具包——否则预算、权限、
   `AgentToolCallCompleted` 事件与重定向语义会在两条路径上分叉。
+- **`--read-only` 不能区分 Layout 里的预览与套用。** 工具包把 `ArrangeLayout` 与 `GetLayoutInfo` /
+  `PreviewLayout` 同放 `Layout` 类别，而 `TrackedAIFunction` 的 `AgentActionCategory` 是 Extension internal；
+  CLI 只能整类排除。要放行预览，需要 Extension 暴露类别或拆分类别。
+- **`/health` 与 `/ready` 不鉴权是刻意的。** 它们只回答存活/就绪；绑定非 loopback 时由 TLS/代理保护，
+  `--strict-security` 拒绝这种组合。不要把 token 校验套到这两个探针上；容器编排需要它们探活。
+- **保存锁只能由持锁者删除。** 超时等待者若在 finally 里删 `<archive>.lock`，会删掉另一个进程正持有的锁；
+  `ArchiveTools.SaveArchive` 的 finally 以 `archiveLock is not null` 为条件。
+- **`RecordedMcpServerTool` 只包不自记的工具。** 原生工具经 `InvokeToolAsync`、归档工具在方法体里已记录；
+  再包一层会双计。新增不自记的工具类时才需要 `Record()`。
+- **`CliLog` 不接收 token。** 命令行 token 的警告只描述来源；`HttpTokenSource` 是唯一允许上报的字段。
