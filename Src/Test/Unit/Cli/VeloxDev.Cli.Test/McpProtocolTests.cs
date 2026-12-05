@@ -562,6 +562,33 @@ public class McpProtocolTests
         Assert.IsFalse(File.Exists(outside));
     }
 
+    [TestMethod]
+    public async Task AResultOverTheCliCapIsTruncatedWithAnEnvelope()
+    {
+        using var fixture = new TestArchive();
+        var archive = fixture.WriteTree(TestArchive.TreeWithOneNode(out _));
+
+        var (cli, cliDirectory) = CliLocation();
+        var transport = new StdioClientTransport(new StdioClientTransportOptions
+        {
+            Command = "dotnet",
+            Arguments = [cli, "mcp", "--archive", archive, "--max-result-chars", "20"],
+            Name = "veloxdev-cap-test",
+            WorkingDirectory = cliDirectory,
+            StandardErrorLines = _ => { },
+        });
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        await using var client = await McpClient.CreateAsync(transport, cancellationToken: timeout.Token);
+
+        var result = await client.CallToolAsync("ListNodes", new Dictionary<string, object?>());
+        var text = string.Join("", result.Content.OfType<TextContentBlock>().Select(c => c.Text));
+
+        StringAssert.Contains(text, "\"status\":\"truncated\"", text);
+        StringAssert.Contains(text, "\"limit\":20", text);
+        Assert.IsTrue(text.Contains("--max-result-chars", StringComparison.Ordinal), text);
+    }
+
     private static async Task<string> WaitForJobStateAsync(McpClient client, string id, string expected)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);

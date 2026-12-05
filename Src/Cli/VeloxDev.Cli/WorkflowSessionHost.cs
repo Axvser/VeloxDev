@@ -74,6 +74,12 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
     /// <summary>Whether <c>GetMetrics</c> is on the surface. HTTP implies metrics; stdio needs <c>--metrics</c>.</summary>
     public bool MetricsEnabled => _options.MetricsEnabled;
 
+    /// <summary>The CLI-level result cap, or 0 for none.</summary>
+    public int MaxResultChars => _options.MaxResultChars;
+
+    /// <summary>How long <c>SaveArchive</c> waits for the cross-process lock.</summary>
+    public int SaveLockTimeoutMs => _options.SaveLockTimeoutMs;
+
     /// <summary>Limits concurrent isolated workers, or <c>null</c> when the host asked for no limit.</summary>
     public SemaphoreSlim? RunSlots => _runSlots;
 

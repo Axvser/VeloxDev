@@ -256,9 +256,34 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
         if (Reject(nameof(SaveArchive), readOnly: false) is { } denied) return denied;
         var started = Stopwatch.GetTimestamp();
         var auditArguments = JsonSerializer.Serialize(new { path, dryRun, backup, compact });
+
+        using var lease = host.Acquire();
+        FileStream? archiveLock = null;
+        string? lockPath = null;
         try
         {
-            using var lease = host.Acquire();
+            if (!dryRun)
+            {
+                var target = string.IsNullOrWhiteSpace(path)
+                    ? lease.Session.ArchivePath
+                    : Path.GetFullPath(path);
+                WorkspaceRule.Ensure(lease.Session.Workspace, target, "Archive");
+
+                lockPath = target + ".lock";
+                var lockDirectory = Path.GetDirectoryName(lockPath);
+                if (!string.IsNullOrEmpty(lockDirectory)) Directory.CreateDirectory(lockDirectory);
+
+                archiveLock = AcquireArchiveLock(lockPath, host.SaveLockTimeoutMs);
+                if (archiveLock is null)
+                {
+                    host.RecordToolCall("SaveArchive", auditArguments, ok: false, resultChars: 0,
+                        Stopwatch.GetElapsedTime(started), "archive lock timeout");
+                    return Error(
+                        $"The archive is locked by another process: {lockPath}. Waited {host.SaveLockTimeoutMs} ms. " +
+                        "Close the other veloxdev instance or raise --save-lock-timeout-ms.");
+                }
+            }
+
             var result = lease.Session.SaveArchive(path, dryRun, backup, compact);
             host.RecordToolCall("SaveArchive", auditArguments, ok: true, result.Bytes,
                 Stopwatch.GetElapsedTime(started));
@@ -283,6 +308,37 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
             host.RecordToolCall("SaveArchive", auditArguments, ok: false, resultChars: 0,
                 Stopwatch.GetElapsedTime(started), ex.Message);
             return Error($"The archive could not be written: {ex.Message}");
+        }
+        finally
+        {
+            // Only the owner deletes the lock file; a timed-out waiter must not remove the holder's lock.
+            if (archiveLock is not null)
+            {
+                archiveLock.Dispose();
+                if (lockPath is not null)
+                {
+                    try { File.Delete(lockPath); }
+                    catch { /* a waiter already reopened it; the next save will take its own turn */ }
+                }
+            }
+        }
+    }
+
+    // 跨进程互斥：FileShare.None 是操作系统级句柄租赁，进程崩溃时由内核释放，不会留下永久锁。
+    private static FileStream? AcquireArchiveLock(string path, int timeoutMs)
+    {
+        var deadline = Environment.TickCount64 + Math.Max(0, timeoutMs);
+        while (true)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException)
+            {
+                if (Environment.TickCount64 >= deadline) return null;
+                Thread.Sleep(100);
+            }
         }
     }
 

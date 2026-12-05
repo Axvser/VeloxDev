@@ -221,6 +221,8 @@ internal sealed class WorkerControlClient : IAsyncDisposable
             CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(assembly) ?? AppContext.BaseDirectory,
         };
+
+        WorkerEnvironment.Apply(start, options.WorkerMaxMemoryMb);
         start.ArgumentList.Add(assembly);
         start.ArgumentList.Add("worker");
         start.ArgumentList.Add("--archive");
