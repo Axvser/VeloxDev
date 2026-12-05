@@ -3,7 +3,7 @@
 ## Start the stack
 
 ```bash
-docker compose -f deploy/observability/docker-compose.observability.yml up -d
+docker compose -f Src/Test/Harness/observability/docker-compose.observability.yml up -d
 ```
 
 | Endpoint | Address |
@@ -29,7 +29,7 @@ A run through any host should produce `veloxdev_runs_started_total` and a `velox
 
 ## Rules
 
-`deploy/observability/prometheus/rules/veloxdev.rules.yml` ships five symptom rules:
+`Src/Test/Harness/observability/prometheus/rules/veloxdev.rules.yml` ships five symptom rules:
 
 | Alert | Signal |
 |---|---|
@@ -44,8 +44,8 @@ The rules use the OTel Prometheus exporter names (`veloxdev_runs_completed_total
 Run the rule gate before changing them:
 
 ```bash
-promtool check config deploy/observability/prometheus/prometheus.yml
-promtool test rules deploy/observability/prometheus/rules/veloxdev.rules.test.yml
+promtool check config Src/Test/Harness/observability/prometheus/prometheus.yml
+promtool test rules Src/Test/Harness/observability/prometheus/rules/veloxdev.rules.test.yml
 ```
 
 ## Alert routing
