@@ -4,11 +4,13 @@
 internal sealed class CliOptions
 {
     public const string Usage = """
-        VeloxDev.Cli — a headless workflow runner and a stdio MCP server.
+        VeloxDev.Cli — a terminal workflow runner with stdio and HTTP MCP servers.
 
         Usage:
           veloxdev mcp --archive <graph.json> [options]
+          veloxdev mcp --http --archive <graph.json> [options]
           veloxdev run --archive <graph.json> --start <nodeIndex> [options]
+          veloxdev init --archive <graph.json> [--manifest <path>] [--root-type <name>] [--force]
 
         Common options:
           --archive <path>       Workflow document produced by the library's serializer. Required.
@@ -27,15 +29,18 @@ internal sealed class CliOptions
                                  TreeDefaultViewModel (e.g. Demo.ViewModels.TreeViewModel). The manifest may
                                  carry the same value as "rootType".
           --allow-execution      Expose the tools that run node business code (mcp mode only).
-          --in-process-execution Run node code inside the MCP server instead of a child process. Faster and
-                                 enables the handle/pause/status tools, but a hanging or crashing node takes
-                                 the server down with it.
+          --http                 Serve MCP over Streamable HTTP/SSE instead of stdio. Binds 127.0.0.1 only.
+          --http-port <n>        HTTP port (default 5175).
+          --http-token <token>   Bearer token for HTTP; defaults to VELOXDEV_MCP_TOKEN. Required for --http.
+          --in-process-execution DEBUG/CONTROLLED HOST ONLY. Run node code inside the MCP server instead of a
+                                 child process. Enables handle/pause/status tools, but a hanging or crashing
+                                 node takes the server down with it. Never use for untrusted nodes.
           --redirect-on-error <index>
                                  Host-level fallback for a node that reports an error but does not implement
                                  IRedirectable: re-run from this upstream node. 0-based ListNodes index.
           --checkpoint-file <path>
-                                 Keep run checkpoints in this file instead of memory, so a continuation survives
-                                 the process. In-process execution only.
+                                 Keep run checkpoints in this file instead of memory. Passed to isolated workers
+                                 as well as used by in-process execution; a continuation survives the process.
           --log-file <path>      Append every run's log lines to this file. The run result then names it as
                                  logFile instead of relying on the in-memory tail.
           --workspace <dir>      Restrict every file path this process reads or writes (archive, manifest,
@@ -46,6 +51,7 @@ internal sealed class CliOptions
           --worker-kill-grace-ms <n>
                                  Extra time after a run's timeout before the server kills the worker (default
                                  5000). Tests and tightly controlled hosts can lower it.
+          --force                init only: replace an existing archive/manifest.
           --help, -h             Show this text.
 
         run options:
@@ -77,6 +83,10 @@ internal sealed class CliOptions
     public bool NoRunCsv { get; private set; }
     public bool AllowExecution { get; private set; }
     public bool InProcessExecution { get; private set; }
+    public bool Http { get; private set; }
+    public int HttpPort { get; private set; } = 5175;
+    public string? HttpToken { get; private set; }
+    public bool Force { get; private set; }
     public bool NodeResult { get; private set; }
     public string? OutputTree { get; private set; }
     public int? StartNode { get; private set; }
@@ -100,7 +110,7 @@ internal sealed class CliOptions
             return new CliOptions { ShowHelp = true };
 
         var mode = args[0];
-        if (mode is not ("mcp" or "run"))
+        if (mode is not ("mcp" or "run" or "init"))
             throw new CliUsageException($"Unknown command '{mode}'. Expected 'mcp' or 'run'.");
 
         var options = new CliOptions
@@ -155,6 +165,20 @@ internal sealed class CliOptions
                 case "--allow-execution":
                     options.AllowExecution = true;
                     break;
+                case "--http":
+                    options.Http = true;
+                    break;
+                case "--http-port":
+                    options.HttpPort = ParseInt(Value(), name);
+                    if (options.HttpPort is < 1 or > 65535)
+                        throw new CliUsageException("--http-port must be between 1 and 65535.");
+                    break;
+                case "--http-token":
+                    options.HttpToken = Value();
+                    break;
+                case "--force":
+                    options.Force = true;
+                    break;
                 case "--in-process-execution":
                     options.InProcessExecution = true;
                     break;
@@ -208,6 +232,24 @@ internal sealed class CliOptions
 
         if (mode == "run" && options.StartNode is null)
             throw new CliUsageException("--start is required for 'run'.");
+
+        if (mode != "run" && options.StartNode is not null)
+            throw new CliUsageException("--start is only valid for 'run'.");
+
+        if (mode != "init" && options.Force)
+            throw new CliUsageException("--force is only valid for 'init'.");
+
+        if (mode == "init" && options.Http)
+            throw new CliUsageException("--http is only valid for 'mcp'.");
+
+        if (mode == "run" && options.Http)
+            throw new CliUsageException("--http is only valid for 'mcp'.");
+
+        if (string.IsNullOrWhiteSpace(options.HttpToken))
+            options.HttpToken = Environment.GetEnvironmentVariable("VELOXDEV_MCP_TOKEN");
+
+        if (options.Http && string.IsNullOrWhiteSpace(options.HttpToken))
+            throw new CliUsageException("--http requires --http-token or VELOXDEV_MCP_TOKEN.");
 
         return options;
     }

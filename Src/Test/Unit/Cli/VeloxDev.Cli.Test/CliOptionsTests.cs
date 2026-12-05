@@ -78,6 +78,38 @@ public class CliOptionsTests
     }
 
     [TestMethod]
+    public void ParsesInitAndHttpOptions()
+    {
+        var init = CliOptions.Parse(["init", "--archive", "a.json", "--force"]);
+        Assert.AreEqual("init", init.Mode);
+        Assert.IsTrue(init.Force);
+
+        var http = CliOptions.Parse([
+            "mcp", "--archive", "a.json", "--http", "--http-port", "5199", "--http-token", "secret",
+        ]);
+        Assert.IsTrue(http.Http);
+        Assert.AreEqual(5199, http.HttpPort);
+        Assert.AreEqual("secret", http.HttpToken);
+    }
+
+    [TestMethod]
+    public void HttpRequiresAToken()
+    {
+        var previous = Environment.GetEnvironmentVariable("VELOXDEV_MCP_TOKEN");
+        try
+        {
+            Environment.SetEnvironmentVariable("VELOXDEV_MCP_TOKEN", null);
+            Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(["mcp", "--archive", "a.json", "--http"]));
+            Environment.SetEnvironmentVariable("VELOXDEV_MCP_TOKEN", "from-env");
+            Assert.AreEqual("from-env", CliOptions.Parse(["mcp", "--archive", "a.json", "--http"]).HttpToken);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("VELOXDEV_MCP_TOKEN", previous);
+        }
+    }
+
+    [TestMethod]
     public void ParsesTheRootType()
     {
         var options = CliOptions.Parse(["mcp", "--archive", "a.json", "--root-type", "Demo.ViewModels.TreeViewModel"]);

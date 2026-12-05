@@ -19,6 +19,12 @@ try
         return 0;
     }
 
+    if (options.InProcessExecution)
+        Console.Error.WriteLine("veloxdev: warning: --in-process-execution is a debug/controlled-host mode; a crashing node takes the server down. Use the isolated worker default for untrusted nodes.");
+
+    if (options.Mode == "init")
+        return InitCommand.Run(options);
+
     if (options.Mode == "run")
         return await RunOnceAsync(options);
 
@@ -41,7 +47,7 @@ catch (Exception ex)
 }
 
 /// <summary>
-/// One-shot headless execution. The MCP server is the long-lived entry; this exists so a human or CI can run
+/// One-shot terminal/CI execution. The MCP server is the long-lived entry; this exists so a human or CI can run
 /// the same archive without a client, and so the execution path can be tested without a protocol.
 /// </summary>
 static async Task<int> RunOnceAsync(CliOptions options)
