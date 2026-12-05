@@ -28,6 +28,59 @@ public class WorkflowArchiveTests
     }
 
     [TestMethod]
+    public void ReadsPinnedPackageEntries()
+    {
+        using var fixture = new TestArchive();
+        var path = fixture.WriteRaw("{}");
+        fixture.WriteManifest("""
+            {
+              "packages": [
+                { "id": "MyCompany.Nodes", "version": "1.2.3", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
+                { "id": "MyCompany.Helpers", "version": "2.0.0-beta.1", "targetFramework": "net8.0" }
+              ]
+            }
+            """);
+
+        var archive = WorkflowArchive.Load(path);
+
+        Assert.AreEqual(2, archive.Packages.Count);
+        Assert.AreEqual("MyCompany.Nodes", archive.Packages[0].Id);
+        Assert.AreEqual("1.2.3", archive.Packages[0].Version);
+        Assert.AreEqual("net8.0", archive.Packages[1].TargetFramework);
+    }
+
+    [TestMethod]
+    public void RejectsUnpinnedPackageVersions()
+    {
+        using var fixture = new TestArchive();
+        var path = fixture.WriteRaw("{}");
+        fixture.WriteManifest("""
+            { "packages": [ { "id": "MyCompany.Nodes", "version": "1.*" } ] }
+            """);
+
+        Assert.ThrowsExactly<InvalidDataException>(() => WorkflowArchive.Load(path));
+    }
+
+    [TestMethod]
+    public void RejectsDuplicatePackagesAndBadHashes()
+    {
+        using var fixture = new TestArchive();
+        var path = fixture.WriteRaw("{}");
+        fixture.WriteManifest("""
+            { "packages": [
+                { "id": "MyCompany.Nodes", "version": "1.0.0" },
+                { "id": "mycompany.nodes", "version": "1.0.1" }
+            ] }
+            """);
+        Assert.ThrowsExactly<InvalidDataException>(() => WorkflowArchive.Load(path));
+
+        fixture.WriteManifest("""
+            { "packages": [ { "id": "MyCompany.Nodes", "version": "1.0.0", "sha256": "not-a-hash" } ] }
+            """);
+        Assert.ThrowsExactly<InvalidDataException>(() => WorkflowArchive.Load(path));
+    }
+
+    [TestMethod]
     public void AManifestMayNotEscapeTheArchiveDirectory()
     {
         using var fixture = new TestArchive();

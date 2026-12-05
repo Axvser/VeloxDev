@@ -16,6 +16,9 @@ internal sealed class CliOptions
           --archive <path>       Workflow document produced by the library's serializer. Required.
           --manifest <path>      Archive manifest. Defaults to <archive>.manifest.json when that file exists.
           --assembly <path>      A dependency assembly to load before the document is read. Repeatable.
+          --restore              Explicitly restore the manifest's `packages` from NuGet before loading.
+                                 Never implicit; package code is not executed until loaded.
+          --restore-source <url> NuGet source for --restore. Repeatable; defaults to nuget.org.
           --strict-plugin-versions
                                  Refuse to load a plugin whose VeloxDev.Core / Extensions.Agent / Extensions.Execution reference has a
                                  different major version than the host. Default is to load it and warn.
@@ -66,6 +69,9 @@ internal sealed class CliOptions
         The archive manifest is a small JSON file:
           {
             "assemblies": [ "lib/MyNodes.dll" ],
+            "packages": [
+              { "id": "MyCompany.Nodes", "version": "1.2.3", "sha256": "..." }
+            ],
             "allowExecution": false
           }
         Assembly paths are resolved relative to the manifest and may not escape its directory.
@@ -77,6 +83,8 @@ internal sealed class CliOptions
     public string? Manifest { get; private set; }
     public string? RootType { get; private set; }
     public List<string> Assemblies { get; } = [];
+    public List<string> RestoreSources { get; } = [];
+    public bool Restore { get; private set; }
     public bool StrictPluginVersions { get; private set; }
     public bool SingleArchive { get; private set; }
     public bool NoAssemblyCopy { get; private set; }
@@ -169,6 +177,12 @@ internal sealed class CliOptions
                     break;
                 case "--assembly":
                     options.Assemblies.Add(Value());
+                    break;
+                case "--restore":
+                    options.Restore = true;
+                    break;
+                case "--restore-source":
+                    options.RestoreSources.Add(Value());
                     break;
                 case "--strict-plugin-versions":
                     options.StrictPluginVersions = true;
@@ -265,6 +279,9 @@ internal sealed class CliOptions
 
         if (mode == "init" && options.Http)
             throw new CliUsageException("--http is only valid for 'mcp'.");
+
+        if (mode == "init" && options.Restore)
+            throw new CliUsageException("--restore is only valid for 'mcp' or 'run'.");
 
         if (mode == "run" && options.Http)
             throw new CliUsageException("--http is only valid for 'mcp'.");

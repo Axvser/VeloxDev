@@ -9,6 +9,13 @@ internal sealed record ArchiveRequest(
     IReadOnlyList<string>? Assemblies = null,
     string? RootType = null);
 
+/// <summary>One pinned NuGet package the archive needs when its local assemblies are absent.</summary>
+internal sealed record ArchivePackage(
+    string Id,
+    string Version,
+    string? TargetFramework = null,
+    string? Sha256 = null);
+
 /// <summary>
 /// A workflow document plus the dependency list that has to be loaded before it can be read.
 /// <para>
@@ -26,6 +33,7 @@ internal sealed class WorkflowArchive
         string json,
         string? manifestPath,
         IReadOnlyList<string> assemblies,
+        IReadOnlyList<ArchivePackage> packages,
         bool manifestAllowsExecution,
         string? manifestRootType)
     {
@@ -33,6 +41,7 @@ internal sealed class WorkflowArchive
         Json = json;
         ManifestPath = manifestPath;
         Assemblies = assemblies;
+        Packages = packages;
         ManifestAllowsExecution = manifestAllowsExecution;
         ManifestRootType = manifestRootType;
     }
@@ -48,6 +57,9 @@ internal sealed class WorkflowArchive
 
     /// <summary>Dependency assembly paths, absolute and already checked to stay inside the manifest's directory.</summary>
     public IReadOnlyList<string> Assemblies { get; }
+
+    /// <summary>Pinned packages to restore only when the caller explicitly passes <c>--restore</c>.</summary>
+    public IReadOnlyList<ArchivePackage> Packages { get; }
 
     /// <summary>Whether the manifest itself asks for node execution to be exposed.</summary>
     public bool ManifestAllowsExecution { get; }
@@ -78,10 +90,10 @@ internal sealed class WorkflowArchive
 
         var manifest = ResolveManifest(fullArchive, manifestPath);
         if (manifest is null)
-            return new WorkflowArchive(fullArchive, json, null, [], false, null);
+            return new WorkflowArchive(fullArchive, json, null, [], [], false, null);
 
-        var (assemblies, allow, rootType) = ReadManifest(manifest);
-        return new WorkflowArchive(fullArchive, json, manifest, assemblies, allow, rootType);
+        var (assemblies, packages, allow, rootType) = ReadManifest(manifest);
+        return new WorkflowArchive(fullArchive, json, manifest, assemblies, packages, allow, rootType);
     }
 
     private static string? ResolveManifest(string archivePath, string? explicitPath)
@@ -98,7 +110,7 @@ internal sealed class WorkflowArchive
         return File.Exists(sidecar) ? sidecar : null;
     }
 
-    private static (IReadOnlyList<string> Assemblies, bool AllowExecution, string? RootType) ReadManifest(string manifestPath)
+    private static (IReadOnlyList<string> Assemblies, IReadOnlyList<ArchivePackage> Packages, bool AllowExecution, string? RootType) ReadManifest(string manifestPath)
     {
         var options = new JsonDocumentOptions
         {
@@ -144,6 +156,34 @@ internal sealed class WorkflowArchive
                 }
             }
 
+            var packages = new List<ArchivePackage>();
+            if (root.TryGetProperty("packages", out var packageList))
+            {
+                if (packageList.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException($"'packages' must be an array: {manifestPath}");
+
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in packageList.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object)
+                        throw new InvalidDataException($"Every 'packages' entry must be an object: {manifestPath}");
+
+                    var id = RequiredString(item, "id", manifestPath);
+                    var version = RequiredString(item, "version", manifestPath);
+                    if (version.IndexOfAny(['*', '[', ']', ',']) >= 0)
+                        throw new InvalidDataException($"Package '{id}' must use one exact version, got '{version}': {manifestPath}");
+                    if (!seen.Add(id))
+                        throw new InvalidDataException($"Package '{id}' is listed more than once: {manifestPath}");
+
+                    string? targetFramework = OptionalString(item, "targetFramework", manifestPath);
+                    string? sha256 = OptionalString(item, "sha256", manifestPath);
+                    if (sha256 is not null && (sha256.Length != 64 || !sha256.All(Uri.IsHexDigit)))
+                        throw new InvalidDataException($"Package '{id}' has an invalid sha256 (expected 64 hex characters): {manifestPath}");
+
+                    packages.Add(new ArchivePackage(id, version, targetFramework, sha256));
+                }
+            }
+
             var allow = root.TryGetProperty("allowExecution", out var flag)
                 && flag.ValueKind is JsonValueKind.True;
 
@@ -158,8 +198,24 @@ internal sealed class WorkflowArchive
                     throw new InvalidDataException($"'rootType' is empty: {manifestPath}");
             }
 
-            return (assemblies, allow, rootType);
+            return (assemblies, packages, allow, rootType);
         }
+    }
+
+    private static string RequiredString(JsonElement item, string name, string manifestPath)
+    {
+        if (!item.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String
+            || string.IsNullOrWhiteSpace(value.GetString()))
+            throw new InvalidDataException($"'packages[].{name}' is required: {manifestPath}");
+        return value.GetString()!;
+    }
+
+    private static string? OptionalString(JsonElement item, string name, string manifestPath)
+    {
+        if (!item.TryGetProperty(name, out var value)) return null;
+        if (value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(value.GetString()))
+            throw new InvalidDataException($"'packages[].{name}' must be a non-empty string: {manifestPath}");
+        return value.GetString();
     }
 
     /// <summary>

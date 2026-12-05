@@ -110,6 +110,24 @@ public class CliOptionsTests
     }
 
     [TestMethod]
+    public void ParsesRestoreAndSources()
+    {
+        var options = CliOptions.Parse([
+            "mcp", "--archive", "a.json", "--restore", "--restore-source", "https://feed.example/v3/index.json",
+        ]);
+
+        Assert.IsTrue(options.Restore);
+        CollectionAssert.AreEqual(new[] { "https://feed.example/v3/index.json" }, options.RestoreSources);
+    }
+
+    [TestMethod]
+    public void InitCannotRestorePackages()
+    {
+        Assert.ThrowsExactly<CliUsageException>(() =>
+            CliOptions.Parse(["init", "--archive", "a.json", "--restore"]));
+    }
+
+    [TestMethod]
     public void ParsesTheRootType()
     {
         var options = CliOptions.Parse(["mcp", "--archive", "a.json", "--root-type", "Demo.ViewModels.TreeViewModel"]);
