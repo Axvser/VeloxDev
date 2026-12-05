@@ -1,6 +1,6 @@
 # Framework-native providers
 
-Three capabilities are the Agent Framework's own, attached through the scope rather than reimplemented.
+The capabilities below are the Agent Framework's own, attached through the scope rather than reimplemented.
 
 | Method | What it adds |
 |---|---|

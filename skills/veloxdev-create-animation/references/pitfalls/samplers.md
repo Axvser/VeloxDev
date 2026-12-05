@@ -10,7 +10,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** register the sampler before executing the declaration. Register the type the property is *declared* as, not only its concrete runtime type.
 
-## A sampler registered for a base type is never reached
+## A sampler registered for a concrete subtype leaves a base-declared property unserved
 
 **Symptom:** `Execute` throws `TransitionPathUnsampleableException` for a property declared as `Effect` (or another abstract base), even though a sampler exists for a concrete subclass.
 

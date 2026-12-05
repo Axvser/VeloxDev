@@ -50,14 +50,6 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** use a sampled type or register a sampler for it — see [converters-and-platforms.md](../practices/converters-and-platforms.md).
 
-## The switch throws on a WPF dependency property
-
-**Symptom:** an `InvalidOperationException` about the wrong thread, or a cross-thread access.
-
-**Cause:** the switch was started off the UI thread. `OnThemeChanging` and the write of each property's **starting value** happen synchronously on the calling thread.
-
-**Fix:** start the switch from the UI thread. The sampling loop itself is not pinned to a synchronization context, but the start write is.
-
 ## An overlapping switch leaves old values visible
 
 **Symptom:** after starting a second switch quickly, a property shows an intermediate value.

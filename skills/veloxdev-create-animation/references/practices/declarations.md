@@ -35,7 +35,7 @@ Property(t => t.Items[i].Width, 120d)
 
 ⚙ **Every frame is the default.** Reach for `PathIndex.Frozen` when the end value must land where it was read from.
 
-⚙ **The deciding question is where the end value must land.** Each segment prepares its own endpoints: the end value is read once, when that segment starts. With the live form, an index that drifts mid-flight writes an end value computed against the *old* slot into the *new* one. When the end value must land where it was read from, freeze.
+⚙ **The deciding question is where the end value must land.** Each segment prepares its own endpoints: the start value is read when that segment starts, the index re-resolves every frame in the live form, and `Frozen` binds it once per segment. The end value itself is the one written in the declaration. With the live form, an index that drifts mid-flight writes an end value computed against the *old* slot into the *new* one. When the end value must land where it was read from, freeze.
 
 ⚙ **The index is readable from the target.** `t.Selected` works because `t` is the object being animated. An index that lives somewhere else is reachable from the target — which is why the target is sometimes a small model.
 
@@ -59,4 +59,4 @@ Property(t => t.Items[i].Width, 120d)
 
 ⚙ **Mutual by default.** `Execute(target)` supersedes the target's running mutual animation. `Execute(target, CanMutualTask: false)` runs alongside instead; concurrent runs are tracked separately and are not cancelled by a later mutual `Execute`.
 
-⚙ `Execute(target, timeline)` anchors several animations to one `ITimeSourceControl` when they must share one transport (pause / rate / seek act on it as a unit). The parameter is positional and named `timeline`. The default implementation is `TimeSourceCore` (`VeloxDev.Timing`), and `TimerCore.CreateTimeSource<ITimeSourceControl>()` resolves it. A tick channel's own source comes from `TickManager.Bus(channel)` (null until that channel exists), which is how an animation shares the frame loop's clock.
+⚙ `Execute(target, timeline)` anchors several animations to one `ITimeSourceControl` when they must share one transport. `Pause` / `Resume` / `SetRate` move that shared transport; `Seek` re-anchors only the runs on the given target. The parameter is positional and named `timeline`. The default implementation is `TimeSourceCore` (`VeloxDev.Timing`), and `TimerCore.CreateTimeSource<ITimeSourceControl>()` resolves it. A tick channel's own source comes from `TickManager.Bus(channel)` (null until that channel exists), which is how an animation shares the frame loop's clock.

@@ -28,7 +28,9 @@ The run semantics being observed — checkpoints, retries, timeouts and fan-out 
 
 ```csharp
 using VeloxDev.Extensions.Telemetry;
+using VeloxDev.Core.WorkflowSystem.CompilerEx;
 
+// context, graph and ct come from your host.
 using var telemetry = VeloxTelemetry.Attach(context, o =>
 {
     o.ServiceName = "workflow-worker";

@@ -29,7 +29,7 @@ public class TickerHelper : NodeHelper<TickerNode>
 
 `workSemaphore` is the concurrency capacity of the node's receive command; `1` matches the demo nodes.
 
-⚙ **Every generic parameter is the Helper type, constrained `where T : I<Kind>Helper, new()`.** There is no non-generic form of any of the four attributes.
+⚙ **Every generic parameter is the Helper type, constrained `where T : I<Kind>Helper, new()`.** The generic form names your Helper; the non-generic form exists and uses the container-aware default helper.
 
 ⚙ **The class is `partial`, carries the attribute, and calls `InitializeWorkflow()` from its own constructor.** The generator emits no constructor.
 
@@ -125,9 +125,9 @@ tree.GetHelper().SendConnection(senderSlot);
 tree.GetHelper().ReceiveConnection(receiverSlot);
 ```
 
-Two phases, and the whole connection is submitted as one undoable action.
+The drag is two phases: the sender is checked when the drag starts, the receiver when the pointer is released. The new link is one undoable action; a `One*` channel's cleanup of the replaced links is a separate one.
 
-⚙ **All validation is on the receiver.** `SendConnection` checks that the slot may send and cleans up its own capacity. `ReceiveConnection` runs, in order: can this slot receive → `ITreeEvents.Connecting` (the per-drag host veto) → reject same-node → `tree.GetHelper().ValidateConnection(sender, receiver)` → clean up same-direction duplicates → clean up receiver capacity → create the link.
+⚙ **Validation is split.** `SendConnection` checks that the slot may send and cleans up its own capacity. `ReceiveConnection` runs, in order: can this slot receive → `ITreeEvents.Connecting` (the per-drag host veto) → reject same-node → `tree.GetHelper().ValidateConnection(sender, receiver)` → clean up same-direction duplicates → clean up receiver capacity → create the link.
 
 ⚙ **`TreeHelper.ValidateConnection` is virtual and returns `true`.** It is the single user-supplied connection predicate — override it for connection rules. `tree.StandardCheckConnection(sender, receiver)` is the pure form of the whole rule set (direction, same-node, then this predicate); use it to ask "would this connect?" before a drag starts.
 
@@ -154,16 +154,7 @@ if (!check.IsValid) Console.WriteLine(check.Reason);   // RejectedByRule / SameN
 
 ⚙ **`StandardCheckConnection` covers direction, same-node and `ValidateConnection`.** The release-time `Connecting` veto is asked again when the pointer is released.
 
-`WorkflowInput.For(tree)` owns the drag state:
-
-| Member | Meaning |
-|---|---|
-| `ConnectionSender` | the port the drag started from, or `null` when no drag is in progress |
-| `PreviewReceiver` | the candidate port under the pointer, or `null` |
-| `PreviewState` | `None` / `Started` / `ValidTarget` / `InvalidTarget` |
-| `PreviewCheck` | the check for the candidate; `null` when there is no candidate. An **invalid** candidate still carries its check, so a view can explain the red band |
-| `PreviewChanged` | snapshot event (`Sender`, `Receiver`, `State`, `Check`) whenever any of the above changes, including the end of the drag |
-| `PreviewValidating` | once per **new candidate the framework already accepts**, before it is marked valid |
+`WorkflowInput.For(tree)` owns the drag state; [input.md](input.md#workflowinputs-state) lists its members. The two a view paints are `PreviewState` and `PreviewCheck`: an **invalid** candidate still carries a check, so the red band has a reason.
 
 ⚙ **The preview tightens.** `PreviewValidating` runs for a candidate the framework already accepts, and a subscriber's `e.Reject(message)` replaces that candidate's check with `RejectedByHost` **for this preview only**. The release-time decision is unchanged.
 
@@ -219,7 +210,7 @@ public partial SlotEnumerator<SlotDefaultViewModel> InputSlots { get; set; }
 
 ⚙ **One undo entry per `SetSelector`; changing the value inside a selector type is live state, not a timeline point.**
 
-⚙ **`[SlotSelectors]` properties are patched with `SetEnumSlotCollection`.** The Agent's `PatchNodeProperties` refuses them and points at its dedicated tool. Slot-anchor notifications for these are posted one frame late so container generation has finished first.
+⚙ **`[SlotSelectors]` properties are patched with `SetEnumSlotCollection`.** The Agent's `PatchNodeProperties` refuses them and points at its dedicated tool. The selector change posts the node's property notification to the synchronization context so container generation has finished first.
 
 ⚙ **A non-enum `[SlotSelectors]` type is `[Archivable]`.** The Agent rebuilds the provider *from JSON*, and the archive format is a closed world: a type the generator compiled no reader for cannot be read back, so `SetEnumSlotCollection` fails with "no archive reader". A provider is neither a component nor a `[VeloxProperty]` holder, so it says so itself:
 
@@ -269,7 +260,7 @@ public TreeHelper(double cellSize) { useVirtualization = true; … }  // ON, and
 | `Submit` / `Undo` / `Redo` / `ClearHistory` | thin forwards to the `StandardEx` layer |
 | `LayoutSolver` | the tree's auto-layout solution (see [layout.md](layout.md)) |
 
-⚙ The deferred loop runs at **10 fps** (`[Tickable(channel: nameof(TreeHelper), fps: 10)]`) and only when dirty. `SetAnchor`/`SetSize`/`Move`, the scale tracker and node/link collection changes call `MarkDirty` for you.
+⚙ The deferred loop runs at **10 fps** (`[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]`) and only when dirty. `SetAnchor`/`SetSize`/`Move`, the scale tracker and node/link collection changes call `MarkDirty` for you.
 
 ⚙ `BroadcastVisibleItemLayout()` re-raises `Anchor` and `Size` on every visible node. The getters are computed, so views re-read them after a re-virtualization.
 
@@ -291,7 +282,7 @@ tree.GetHelper().ClearHistory();
 
 `Submit` runs `Redo` **immediately** and pushes the pair onto the undo stack.
 
-⚙ **Each tree has its own history**, kept in a static `ConditionalWeakTable` keyed by the tree object. It is runtime state: **never serialized**, so a tree restored from JSON starts with an empty timeline, and `SetHelper` does not transfer it.
+⚙ **Each tree has its own history**, kept in a static `ConditionalWeakTable` keyed by the tree object. It is runtime state: **never serialized**, so a tree restored from JSON starts with an empty timeline.
 
 ⚙ **Exceptions inside a pair body go to `Debug.WriteLine`.** They do not escape `Submit`.
 
@@ -307,7 +298,7 @@ await tree.GetHelper().CloseAsync();                       // flush in-flight wo
 var json = tree.Serialize();
 await writer.WriteAsync(json);
 
-var restored = json.Deserialize<TreeViewModel>();          // or TryDeserialize, which never throws
+var restored = json.Deserialize<MyTreeViewModel>();        // your own Tree ViewModel; TryDeserialize never throws
 restored.Layout.UpdateCommand.Execute(null);               // recompute ActualSize / ActualOffset
 // Hand the restored tree to the surface; notification-driven adapters re-bind.
 // On WinForms, also call WorkflowSurfaceBehavior.Refresh(view) after a wholesale change.
@@ -319,7 +310,7 @@ restored.Layout.UpdateCommand.Execute(null);               // recompute ActualSi
 
 ⚙ **`[JsonIgnore]` counts too**, with its `System.Text.Json` meaning: `Always` (the default) drops the member, `Never` opts it back in, and `WhenWritingNull` / `WhenWritingDefault` write it only when it holds something.
 
-⚙ **Only writable members are written.** A `{ get; private set; }` property is runtime state the document never sees. A writable property of a delegate type is written but cannot be read back — keep hooks out of writable properties.
+⚙ **Only writable members are written.** A `{ get; private set; }` property is runtime state the document never sees.
 
 ⚙ **The JSON stores world coordinates**, not collapsed ones: `Anchor`/`Size` expand to world when written and collapse again when read.
 

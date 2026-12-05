@@ -6,7 +6,7 @@ A **channel** is the loop itself, named by a string. The attribute's `channel` d
 
 ⚙ **`fps` is a channel-wide target, not a per-behaviour rate.** Classes sharing a channel that declare different values overwrite each other in registration order.
 
-⚙ Several classes may share one channel, and the channel is paused, re-timed, restarted or stopped as a unit. A class that wants a loop of its own gets a channel of its own — `[Tickable(channel: nameof(TreeHelper))]` is the idiom.
+⚙ Several classes may share one channel, and the channel is paused, re-timed, restarted or stopped as a unit. A class that wants a loop of its own gets a channel of its own — name the channel after the class, e.g. `[Tickable(channel: "my-channel")]`.
 
 ⚙ **A channel's clock is the one to share when several things must move together.** `TickManager.Bus(channel)` returns the channel's `VeloxDev.Timing.ITimeSourceControl`, or `null` if the channel was never created. Pass it to a transition snapshot's `Execute(target, timeline)` overload and the animation runs on the loop's clock, so one `Pause` stops the frames and the animation together. The bus exposes `IsAdvancing`, `IsPaused`, `Rate`, `Position`, `Ticks`, `Epoch`, `Pause()`, `Resume()`, `SetRate(double)`, `Seek(TimeSpan)` and `Wake()` (`Seek` rebases and bumps `Epoch`; `Wake` nudges a parked consumer once).
 
@@ -19,7 +19,7 @@ A **channel** is the loop itself, named by a string. The attribute's `channel` d
 | Group | Members |
 |---|---|
 | Run | `Start`, `StopAsync`, `RestartAsync`, `Pause`, `Resume`, `TogglePause` |
-| Membership | `RegisterBehaviour`, `UnregisterBehaviour` |
+| Membership | `RegisterBehaviour`, `RegisterBehaviourWeak`, `UnregisterBehaviour` |
 | Rate and clock | `SetTargetFPS`, `SetFixedUpdateInterval`, `SetTimeScale`, `SetUseAsyncLoop`, `ClearUseAsyncLoopOverride`, `UseAsyncLoop` (global property) |
 | Queries | `IsRunning`, `IsPaused`, `CurrentFPS`, `TargetFPS`, `TotalTime`, `TotalTimeMs`, `TotalFrames`, `ActiveBehaviorCount`, `TimeScale`, `SystemStatus`, `IsUpdateThreadAlive`, `IsFixedUpdateThreadAlive`, `ChannelNames`, `Bus` |
 | Marshalling and events | `ExecuteOnMainThread`, `OnChannelStarted` / `OnChannelPaused` / `OnChannelResumed` / `OnChannelStopped`, `OnBehaviorError` |
@@ -36,7 +36,7 @@ The four events are static and process-wide, carry `TickChannelEventArgs` with a
 
 ⚙ **`Start` is idempotent.** `CurrentFPS` is measured off the wall clock and republished about once per second, so a short run can read `0`. A paused channel parks its pumps, but both liveness queries still return `true`.
 
-⚙ **`StopAsync` clears the four queues but not the applied registrations.** It resets statistics and drains the add, remove, config and main-thread queues, but leaves the applied behaviours alone: a behaviour whose registration was already drained ticks again after the next `Start`, without re-running `Awake` / `Start`. Only a registration or unregistration still queued at the stop is discarded. Re-registering the instance — the generated `CloseTickable()` / `InitializeTickable()` pair, or `RegisterBehaviour` directly — re-runs `Awake` / `Start` on a fresh wrapper; `RestartAsync` and stop/start do not. `StopAsync` waits for the pumps for at most 1000 ms and then clears the queues and statistics regardless, so `OnChannelStopped` means it stopped waiting — not that every hook has returned.
+⚙ **`StopAsync` clears the five queues but not the applied registrations.** It resets statistics and drains the add, weak-add, remove, config and main-thread queues, but leaves the applied behaviours alone: a behaviour whose registration was already drained ticks again after the next `Start`, without re-running `Awake` / `Start`. Only a registration or unregistration still queued at the stop is discarded. Re-registering the instance — the generated `CloseTickable()` / `InitializeTickable()` pair, or `RegisterBehaviour` directly — re-runs `Awake` / `Start` on a fresh wrapper; `RestartAsync` and stop/start do not. `StopAsync` waits for the pumps for at most 1000 ms and then clears the queues and statistics regardless, so `OnChannelStopped` means it stopped waiting — not that every hook has returned.
 
 ## What a hook can do
 

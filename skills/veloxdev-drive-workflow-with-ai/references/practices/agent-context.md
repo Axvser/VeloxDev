@@ -107,8 +107,7 @@ Migration is additive, so it can be done in that order without a window where th
 Removing an attribute is safe once the resource names the type or one of its members — that is what keeps the
 type in the tree.
 
-`Src/Core/VeloxDev.Core/Assets/VeloxDev.Core.agentcontext.xml` is the framework's own resource, migrated from the old attributes; it
-is a worked example of every rule above at scale.
+`Src/Core/VeloxDev.Core/Assets/VeloxDev.Core.agentcontext.xml` is the framework's own resource; it is a worked example of every rule above at scale.
 
 ## Verify
 

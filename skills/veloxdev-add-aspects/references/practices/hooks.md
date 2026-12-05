@@ -1,5 +1,7 @@
 # The three hooks
 
+The `TeamViewModel` / `MemberViewModel` types in these examples come from the demo; substitute your own.
+
 ```csharp
 using VeloxDev.AspectOriented;
 
@@ -70,4 +72,4 @@ p.SetProxy(ProxyMembers.Method, nameof(TeamViewModel.AOP_OnMemberAdded),
 
 ⚙ **`parameters` is a snapshot.** The generated proxy calls the target with its own original values/locals, so `parameters?[0] = …` changes nothing for the member; only later stages in the same call see the new value. To change behaviour, use `coverage`.
 
-⚙ **A `coverage` hook that returns `null` for a value-type member fails** with `NullReferenceException` at the generated unbox cast; returning the wrong type fails with `InvalidCastException`.
+⚙ **A `coverage` hook that returns `null` for a value-type member fails** at the generated unbox cast; returning the wrong type fails too. [pitfalls/aop.md](../pitfalls/aop.md) records the symptoms.

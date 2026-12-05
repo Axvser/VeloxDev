@@ -1,6 +1,6 @@
 # Input — one route, one handle, one argument per action
 
-Adapters translate their platform's pointer and keys into Core's standard arguments; `WorkflowInput` decides who hears them. It owns one piece of state — which component the pointer is on — and performs no action of its own. Selecting, dragging, deleting and opening a menu belong to the adapter's gesture logic or to the host.
+Adapters translate their platform's pointer and keys into Core's standard arguments; `WorkflowInput` decides who hears them. It owns the pointer target and the connection-preview state, and performs no action of its own. Selecting, dragging, deleting and opening a menu belong to the adapter's gesture logic or to the host.
 
 ## The interfaces
 
@@ -81,7 +81,7 @@ Every `PointerEventArgs` carries:
 | `IsSuspended` | while set, pointer movement stops updating `PointerTarget` — the route still delivers events |
 | `HitRadius` | the reach passed to link hit-testing; `LinkHitTestEx.DefaultHitRadius` (6) by default |
 
-⚙ **`IsSuspended` serves popups.** Set it while a popup is open; events still route, and only the hover bookkeeping pauses, so moving onto the popup does not clear the link the popup is about.
+⚙ **`IsSuspended` serves popups.** Set it while a popup is open; events still route and the hover bookkeeping pauses, so moving onto the popup does not clear the link the popup is about. If a platform still routes pointer events into the surface while suspended, the synthetic enter/leave notifications can still fire.
 
 ⚙ **The preview tightens the framework's verdict.** `PreviewValidating` fires once per candidate — call `StandardRefreshConnectionPreview` after an async check to ask again. The release-time `ITreeEvents.Connecting` and `ValidateConnection` remain the verdict.
 

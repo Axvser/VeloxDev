@@ -25,8 +25,7 @@ reached value at `Easel.BindingPriority.LocalValue` when they complete or are st
 entry instead releases the animation layer when it ends, so the trigger/style value shows through; the first style
 application is suppressed. See [the Easel reference](../../../../SubRepos/Easel/skills/easel-build-winforms-xaml-ui/references/animation.md#element-transitions).
 
-VeloxDev.Core's `Transition<T>` builder does **not** target Easel dependency properties, and `VeloxDev.WinForms`
-carries no Easel animator or bootstrap. Use `VisualTransition` and the trigger actions above instead.
+The adapter's `Transition<T>` builder does **not** join Easel's animation layer, trigger system or binding precedence; it writes CLR wrappers at local-value precedence. Use `VisualTransition` and the trigger actions above for XAML-driven animation.
 
 ## Workflow-view specifics
 

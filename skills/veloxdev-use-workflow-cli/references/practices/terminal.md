@@ -23,6 +23,8 @@ A plain class library is enough. No adapter package, no XAML, no view files.
 </Project>
 ```
 
+The `partial`-property form used below needs C# 13: build with a .NET 9+ SDK (the library can still target `net8.0`). With an older SDK, use the field form (`[VeloxProperty] private string _name;`) instead.
+
 `MyNodes/Nodes.cs`
 
 ```csharp
@@ -62,12 +64,7 @@ public sealed class SinkHelper : NodeHelper<SinkNode>
 }
 ```
 
-⚙ **A NuGet reference to `VeloxDev.Core` brings the generator analyzer; a `ProjectReference` does not.** The
-SDK passes the analyzer to csc for a NuGet reference, so the sample above needs nothing else. A project that
-references Core by project needs the generator as an analyzer reference:
-`<ProjectReference Include="…/VeloxDev.Core.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />`.
-Add the generator's package directly only when you want its build-time Roslyn check (`VELOXCFG0001`) — that
-target's build assets are not carried by Core's dependency.
+⚙ **The generator is a separate analyzer package; neither a NuGet reference nor a `ProjectReference` to Core carries it.** Reference `VeloxDev.Core.Generator` in the component-library project — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`. The sample above needs nothing else at runtime.
 
 ⚙ **The generator emits four pieces, and all four matter.** The node's ViewModel half, its MVVM partial,
 the VeloxJson reader/writer registration (without it the archive cannot be read), and the AIContextTree
@@ -226,8 +223,8 @@ The acceptance gate replaces the GUI's drag-and-drop check:
 - `"outcome": "Completed"`, `"endedWithError": false`;
 - `data` is the value the last node produced (here, `sink: hello from source`).
 
-`post-run.json` is the worker's post-run tree. Inside an MCP session the same run returns `logs` and a
-`stateFile` as well.
+`post-run.json` is the worker's post-run tree. `run --output-tree` also returns `stateFile`; inside an MCP
+session the result carries `logs` and `stateFile` without an explicit path.
 
 ⚙ **`$type` values are `Namespace.Type, AssemblyName`.** Renaming the component assembly makes every archive
 written before the rename unreadable; keep it stable.

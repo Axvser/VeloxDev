@@ -28,7 +28,7 @@ Geometry the adapter reads and writes:
 
 | Type | Role |
 | --- | --- |
-| `IWorkflowSurface` | Inheritance composition of `IWorkflowSurfaceScroller`, `IWorkflowSurfaceNavigator`, `ISurfaceMetricsSource` and `ISurfaceViewportRestoreHost`. Build it with `WorkflowSurfaceComposition` from `Interfaces/WorkflowSystem/Surface/Composition/` and register it at `WorkflowInput.Surface`; role interfaces stay public for third-party adapters. |
+| `IWorkflowSurface` | Inheritance composition of `IWorkflowSurfaceScroller`, `IWorkflowSurfaceNavigator`, `ISurfaceMetricsSource` and `ISurfaceViewportRestoreHost`. Build it with `WorkflowSurfaceComposition` from `Interfaces/WorkflowSystem/Surface/Composition/` and register it at `WorkflowInput.Scroller` (`Surface` is its read-only projection); point `WorkflowInput.Navigator` at the same object. Role interfaces stay public for third-party adapters. |
 | `ISurfaceMetricsSource` | `ReadMetrics()` returns the current `SurfaceMetrics`. Allocation-free and current, not a cached first frame. |
 | `SurfaceMetrics` | Snapshot of scroll offsets, content offsets (`CanvasLayout.ActualOffset`), viewport size, ruler band, scrollbar thicknesses and the derived `SurfaceAvailableArea`. Create with `SurfaceMetrics.Create(...)`. |
 | `SurfaceMetricsPush` | `PushGrid(metrics, decorator, tree)`, `PushMinimap(metrics, minimap, tree)`, `PushViewport(metrics, tree)`. The first two also push the offset pair; `PushViewport` converts to canvas-local, writes `ITreeHelper.Viewport` and persists `Layout.ViewportOffset`. |
@@ -50,12 +50,13 @@ Geometry the adapter reads and writes:
 
 | Type | Role |
 | --- | --- |
-| `SlotLayoutPipelineCore` | Owns which parts to measure, declaration order, duplicate suppression, write-back tolerance and the shared re-measure schedule. Constructor `(INodeComponent node, object view, ISlotPartLocator locator, ISlotMeasurementHost host, SlotLayoutConfiguration configuration)`. |
+| `SlotLayoutPipelineCore` | Owns which parts to measure, declaration order, duplicate suppression, write-back tolerance and the shared re-measure schedule. Constructor `(INodeComponent node, object view, ISlotPartResolver locator, ISlotMeasurementHost host, SlotLayoutConfiguration configuration)`. |
 | `SlotLayoutPipelineCore` members | `RequestMeasure(SlotLayoutTrigger)`, `Measure()`, `CancelPending()`, `Stop()`, `WatchedPropertyNames`, `Node`, `Configuration`. |
 | `SlotLayoutTrigger` | `Layout` (stamp-filtered, flushed inside the layout pass), `Model`, `Configuration`, `Viewport`, `Attachment` (unconditional, deferred). |
 | `SlotLayoutConfiguration` | Parses `SlotNames`, `EnumeratorNames` (comma-separated, de-duplicated, order preserved) and `CoordinateHostName` / `CoordinateHostType`. |
+| `ISlotPartResolver` | The locator the pipeline takes: `ISlotPartLocator` + `ISlotPartIdentityLocator` + `ISlotPartGenerationLocator`. `ComputeSlotIdentity` and `GetChildrenGeneration` are called on every measure; there is no count-only fallback. |
 | `ISlotPartLocator` | `CoordinateSpace`, `FindNamedSlot(name)`, `FindEnumeratedSlots(name)`, `ResolveCoordinateHost(name, type)`, `CountSlots(slotNames, enumeratorNames)`. |
-| `ISlotPartIdentityLocator` | Optional extension of the locator: `ComputeSlotIdentity(slotNames, enumeratorNames, out slotCount)` returns the realized-container identity and count in one pass. Without it the stamp falls back to `CountSlots`. |
+| `ISlotPartVisibility` | Optional extension for an adapter that realizes parts asynchronously: `IsVisible` lets the pipeline skip a part that is not shown yet. |
 | `ISlotPart` | `Slot`, `IsMeasured`, `MeasureCenter(relativeTo)`. A live handle, valid only until the next layout pass. |
 | `ISlotMeasurementHost` | `ReadNodeSize()`, `ReadAnchor(slot)`, `WriteAnchor(slot, anchor)`, `InvalidateMeasure()`, `Post(Action flush)` returning whether the platform accepted the work. |
 | `SlotCoordinateSpace` | `NodeLocal`, `CanvasLocal`, `ScrollSpace` — selects the `WorkflowSurfaceMath.SlotAnchorFrom*` conversion. |
@@ -112,7 +113,7 @@ The pipeline is not thread-safe. Tree notifications can arrive from the tick thr
 | `ViewHostCore<…>` / `IViewHost<…>` | Groups the layers: `Factory`, `Container`, `Arranger`, `Scheduler`, `Diagnostics`, `PoolPolicy`, `LayerPolicy`, `LinkLayer`, `MeasureHost`. |
 | `IViewFactory<TItem, TView>` | `WantsItem`, `CreateView`. Returning `null` means "no view here" and is remembered per runtime type. |
 | `IViewContainer`, `IViewArranger`, `IViewScheduler` | Visual-tree membership/binding, geometry, and the hop to the host thread. |
-| `IViewPoolPolicy` | `BatchSize`, `FrameBudgetMilliseconds`, `MaxRecycledViewsPerType` (a non-positive maximum is unlimited). |
+| `IViewPoolPolicy` | `BatchSize`, `FrameBudgetMilliseconds`, `MaxRecycledViewsPerType`, `MaxActiveViews` (a non-positive maximum is unlimited). |
 | `IViewLayerPolicy` | `GetZOrder(item)`. |
 | `IViewLinkLayer<THost, TItem>` | `IsActive`, `Handles(item)`, `Render(host, items)` — a single-pass link overlay instead of one view per link. |
 | `IViewMeasureHost`, `IViewDiagnostics` | Optional post-arrange measure hook and failure sink. |

@@ -1,6 +1,6 @@
 ﻿# Scaffolding your views with the item templates
 
-Each adapter ships a `dotnet new` item-template pack that generates the seven view roles with the behaviours already wired, in your namespace and with your colours. This is the normal way to get a working canvas on screen — write the ViewModels yourself (see [model.md](model.md)) and let the templates produce the view layer.
+Each adapter ships a `dotnet new` item-template pack that generates the seven view roles with the behaviours already wired, in your namespace and with your colours. This is the normal way to get a working canvas on screen — write the ViewModels yourself (see [model.md](model.md)) and let the templates produce the view layer. The generated file shape follows the platform: most packs emit markup plus a thin code-behind, while Jalium emits one C# view class per item ([its gui page](gui/jalium.md)).
 
 ⚙ **Generate all seven roles.** The decorator supplies the floating top/left ruler bands; the minimap supplies the thumbnail and navigation. A tree + node + link suite has neither. The **Generating a suite** block below is the default — run every command in it, then add your content to the generated node view.
 
@@ -109,7 +109,7 @@ The generated files are defaults, not fixtures. The node view's `InputSlot` / `O
 
 ⚙ **The wiring is yours.** Add the `VeloxDev.<GUI>` package, set the tree's `DataContext` (or `Tree` parameter) to your `ITreeComponent`, and make sure your node view's `DataContext` is your node ViewModel.
 
-⚙ **The link menu is declared and empty.** The tree item declares the menu and wires the right-press to it — `LinkMenuKey` plus an **empty** resource on the markup platforms (WPF/Avalonia/WinUI/MAUI/Jalium/WinForms), a `<LinkMenu>` fragment on Razor — and every entry is yours. Add the entries there rather than writing right-press code; each entry is bound to the pressed link, so `Command="{Binding DeleteCommand}"` (or the GUI's equivalent) is the whole entry. WinForms entries are `VisualMenuItem CommandPath="DeleteCommand"`; `SetLinkMenuBuilder` is only for dynamic/code-only menus. See [view-layer.md](view-layer.md#the-link-context-menu).
+⚙ **The link menu is declared and empty.** The tree item declares the menu and wires the right-press to it — `LinkMenuKey` plus an **empty** resource on the markup platforms (WPF/Avalonia/WinUI/MAUI), in the C# tree on Jalium, and in the WinForms tree resource; a `<LinkMenu>` fragment on Razor — and every entry is yours. Add the entries there rather than writing right-press code; each entry is bound to the pressed link, so `Command="{Binding DeleteCommand}"` (or the GUI's equivalent) is the whole entry. WinForms entries are `VisualMenuItem CommandPath="DeleteCommand"`; `SetLinkMenuBuilder` is only for dynamic/code-only menus. See [view-layer.md](view-layer.md#the-link-context-menu).
 
 ⚙ **The debug HUD is not part of the packs.** The demos carry an `InfoOverlay` read-only diagnostics panel; it is a debugging aid supplied by the host.
 

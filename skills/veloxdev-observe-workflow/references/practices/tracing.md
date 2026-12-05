@@ -30,22 +30,22 @@ Retries add a `retry` event with `node.type`, `node.attempt` and the detail stri
 | `veloxdev.runs.completed` | counter | `run.outcome` |
 | `veloxdev.runs.duration` | histogram | `run.outcome` |
 | `veloxdev.runs.active` | up/down counter | — |
-| `veloxdev.nodes.started` / `completed` / `failed` / `retried` | counters | `node.type`; failures add `failure.phase` |
+| `veloxdev.nodes.started` / `completed` / `failed` / `retried` | counters | `node.type` |
 | `veloxdev.node.duration` | histogram | `node.type` |
 | `veloxdev.node.active` | up/down counter | — |
-| `veloxdev.branches.started` | counter | — |
-| `veloxdev.branch.duration` | histogram | — |
+| `veloxdev.branches.started` | counter | `branch` (fan-out runs only) |
+| `veloxdev.branch.duration` | histogram | `branch` (fan-out runs only) |
 | `veloxdev.checkpoint.save.duration` | histogram | `checkpoint.result` |
 | `veloxdev.checkpoint.failures` | counter | `error.type` |
-| `veloxdev.checkpoint.last_success_timestamp` | observable gauge | — |
-| `veloxdev.telemetry.dropped` | counter | `signal` |
-| `veloxdev.telemetry.export_failures` | counter | `signal` |
+| `veloxdev.checkpoint.last_success_timestamp` | observable gauge | — (the value is **seconds since the last success**, not an epoch timestamp) |
+| `veloxdev.telemetry.dropped` | counter | — |
+| `veloxdev.telemetry.export_failures` | counter | — |
 
 Prometheus sanitizes names: `veloxdev.runs.completed` becomes `veloxdev_runs_completed_total`; label dots become underscores (`run.outcome` → `run_outcome`).
 
 ## Cardinality
 
-Use `run.outcome`, `node.type`, `failure.phase`, `error.type` and `checkpoint.result` as labels. Never add `run.id`, node ids, branch keys, messages or user payloads to a metric. `veloxdev.run.id` is a trace attribute only and is subject to sampling.
+Use `run.outcome`, `node.type`, `error.type` and `checkpoint.result` as metric labels. `failure.phase` is a span-event attribute, not a metric label. Never add `run.id`, node ids, branch keys, messages or user payloads to a metric. `veloxdev.run.id` is a trace attribute only and is subject to sampling.
 
 ## Sampling
 

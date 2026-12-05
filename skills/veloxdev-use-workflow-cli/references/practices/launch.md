@@ -54,7 +54,7 @@ only when you need a reproducible build. The package is a **tool**, not a librar
 |---|---|---|
 | `VeloxDev.Core` | `wanted >= loaded` | Fine. |
 | `VeloxDev.Core` | `wanted < loaded` and `wanted >= 10.0.1` | Fine. |
-| `VeloxDev.Core` | `wanted < loaded` and `wanted < 10.0.1` | Risk: the component predates the AOT-friendly serializer. Rebuild it against `10.0.1`+ and tell the user. |
+| `VeloxDev.Core` | `wanted < loaded` and `wanted < 10.0.1` | Risk: the component is below the supported floor. Rebuild it against `10.0.1`+ and tell the user. |
 | `VeloxDev.Extensions.Agent` | `wanted == loaded` | Fine. |
 | `VeloxDev.Extensions.Agent` | any difference | Report the risk to the user before running. The Agent package is not a unified model layer and changes often. |
 | `VeloxDev.Extensions.Execution` | `wanted == loaded` | Fine. |
@@ -71,7 +71,7 @@ those is the real answer.
 ⚙ `--strict-plugin-versions` refuses a major mismatch at load, for `VeloxDev.Core`,
 `VeloxDev.Extensions.Agent` and `VeloxDev.Extensions.Execution` alike. It is an opt-in policy, not the
 compatibility rule: minor/patch drift still loads with a warning, the `10.0.1` Core floor is not applied, and an
-extension minor/patch difference is not called out.
+extension minor/patch difference is still warned about but not refused.
 
 ⚙ **Coverage limit.** Only assemblies passed to `--assembly`, listed in the manifest, or loaded through
 `LoadAssemblies` are checked; a transitive dependency the resolver finds on its own is not.
@@ -115,7 +115,7 @@ The document is the library's serializer output. Dependencies and options live i
 - `rootType` — needed when the document was serialized through a concrete tree type (`treeViewModel.Serialize()` writes no root `$type`). Without it the CLI reads the graph into `TreeDefaultViewModel`.
 - `allowExecution` — the manifest may opt into execution. `--allow-execution` does the same from the command line. Without either, execution tools are absent.
 
-⚙ A missing dependency fails before deserialization with the type name. Add it to the manifest or `--assembly`; do not expect a directory scan.
+⚙ A missing dependency fails during deserialization with the type name. Add it to the manifest or `--assembly`; do not expect a directory scan.
 
 ## Launch flags
 
@@ -132,7 +132,7 @@ The document is the library's serializer output. Dependencies and options live i
 | `--allow-execution` | Adds blocking and background execution tools. |
 | `--in-process-execution` | With execution enabled, runs node code in the server. Adds the toolkit's pause/resume/handle tools; refuses `LoadArchive`; a crash takes the server down. |
 | `--redirect-on-error <n>` | Session-level fallback node for failures without `IRedirectable`. |
-| `--checkpoint-file <path>` | `FileCheckpointStore`; survives a restart. In-process execution only. |
+| `--checkpoint-file <path>` | `FileCheckpointStore`; survives a restart. An isolated worker writes the same file but exposes no continuation handle, so `ContinueCompiledWorkflow` remains in-process only. |
 | `--log-file <path>` | Full run log on disk; run results name it as `logFile`. |
 | `--workspace <dir>` | Require every read/write path to be under this existing directory. |
 | `--max-concurrent-runs <n>` | Worker limit (default 2; `0` = unlimited). Queued calls wait. |
@@ -152,7 +152,7 @@ veloxdev run --archive graph.json --start 0 --log-file run.log --output-tree pos
 - `--start` is the 0-based node index from `ListNodes` (or a serialized archive's node order).
 - `--node-result` uses the terminal role and computes that node from its ancestor cone.
 - `--output-tree` writes the post-run tree and puts `stateFile` in the JSON result.
-- Exit code: `0` when the result's `status` is `ok`, `1` when the run or worker failed, `2` for a usage error.
+- Exit code: `0` when the result's `status` is `ok` — including a run whose `outcome` is `Failed`, so inspect `outcome` / `endedWithError` separately; `1` when the tool call itself failed (`status: error`, including a timeout) or the requested output was not written; `2` for a usage error.
 
 ⚙ The worker never writes to the parent's stdout; a node that writes to stdout makes the result non-JSON and the call reports a worker failure. Use `IRuntimeContext.Log` or stderr.
 

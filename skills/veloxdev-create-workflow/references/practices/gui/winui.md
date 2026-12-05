@@ -69,4 +69,4 @@ The point is to keep the geometry non-negative and inside the element's own box,
 
 ⚙ **`slotBorderColor` (`-bc`) drives the glyph outline.** The slot's `Ellipse.Stroke` uses the border-colour symbol; `-sc` sets the glyph fill.
 
-⚙ **The template does not emit `x:Name="Root"`.** The demo's tree has one and MAUI's template requires it; the packs are not symmetric.
+⚙ **The template does not emit `x:Name="Root"`.** The full demo's tree has one and MAUI's template requires it; the packs are not symmetric.

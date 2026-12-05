@@ -30,7 +30,7 @@ public partial class MainWindow            // theme
 
 ⚙ **At least two themes, and at most six.** The attribute family declares arities up to seven themes; the generator discovers the two-to-six range. A class whose only rows are seven-theme rows generates nothing, silently — keep the rows at six or fewer themes.
 
-⚙ **The converter is instantiated by the generator** (`Activator.CreateInstance`), so it needs a **public parameterless constructor**. It does not have to come from the adapter: the attribute constrains it to `class, IThemeValueConverter`, so an adapter converter or your own public one both work.
+⚙ **The generated code instantiates the converter at run time** (`Activator.CreateInstance`), so it needs a **public parameterless constructor**. It does not have to come from the adapter: the attribute constrains it to `class, IThemeValueConverter`, so an adapter converter or your own public one both work.
 
 ⚙ **The property is matched by name at build time.** A name that does not resolve is dropped without a diagnostic. It is a **public, read/write instance property**: the generated registration uses `typeof(YourClass).GetProperty(nameof(P))`, and the write is `PropertyInfo.SetValue`. A get-only property is never updated; a non-public one leaves a `null` `PropertyInfo` and `InitializeTheme()` throws on it.
 

@@ -49,6 +49,7 @@ Transition<View>.Create()
 
 ```csharp
 // The view's two phase scalars: how far the light has travelled, and how lit it is.
+// The demo's `PolylineCurveView` is the flow owner these constants live on; copy the shape into your own view.
 private const double BandFormed = 0.30;
 private const double BandLeaving = 0.78;
 

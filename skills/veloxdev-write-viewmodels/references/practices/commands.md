@@ -52,7 +52,7 @@ int sum = await vm.AddCommand.ExecuteAsync(2, 3, CancellationToken.None);
 
 ⚙ **`semaphore` is the command's concurrency capacity** (default 1, serialised). Generated commands clamp it with `Math.Max(1, semaphore)`; the `VeloxCommand` constructor and `ChangeSemaphore` throw `ArgumentOutOfRangeException` for a value below 1.
 
-⚙ **Parameter type visibility.** A generated untyped property is always `public`; when the property is typed, its parameter type is named in that public signature, so an `internal` parameter type fails with `CS0053`. An interface or base that forces the property back to plain `IVeloxCommand` removes that failure.
+⚙ **Parameter type visibility.** A generated untyped property is always `public`; when the property is typed, its parameter type is named in that public signature, so an `internal` parameter type cannot be used. An interface or base that forces the property back to plain `IVeloxCommand` removes that failure; [pitfalls/mvvm.md](../pitfalls/mvvm.md) records the diagnostic.
 
 ⚙ **A declared command property fixes the property's static type.** If an interface or base declares `IVeloxCommand MoveCommand`, the generated property is emitted as `IVeloxCommand` (the buffer and pipeline stay typed). A declaration of the exact matching `IVeloxCommand<TParam, TResult>` is kept. A declaration that cannot accept the generated command is rejected with `VELOX_MVVM_CMD001`.
 
@@ -68,6 +68,8 @@ void Execute(TParam parameter, out TResult result);                             
 ⚙ The one-argument `ExecuteAsync(TParam)` returns as soon as the call is accepted. The two-argument overload exists so it *overloads* that member rather than hiding it.
 
 ⚙ **A body returning `Task<T>` or `ValueTask<T>` fills the result channel.** When the command is typed, the value comes back unboxed. A command with **no** leading parameter stays untyped (`IVeloxCommand`) even when its body returns a value, so there the value is available only through the boxed interfaces.
+
+`NotePayload` is the demo's parameter type; substitute your own.
 
 ```csharp
 [VeloxCommand] private Task<int> MeasureAsync(NotePayload note, CancellationToken ct) { … } // → IVeloxCommand<NotePayload, int>

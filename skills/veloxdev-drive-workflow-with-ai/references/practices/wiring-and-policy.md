@@ -37,7 +37,7 @@ The policy is read per call, so the next call obeys a mid-session change.
 
 | Gate | Default | Effect |
 |---|---|---|
-| `WithAllowNodeExecution(bool)` | off | The eight execution tools that start or drive node code re-check this at call time and return `disabled by host policy` when it is off. The handle operations are not gated. |
+| `WithAllowNodeExecution(bool)` | off | The tools that start or drive node code re-check this at call time and return `disabled by host policy` when it is off. The handle operations are not gated. |
 | `WithAllowedGenericCommands(params string[])` | empty | Narrows `ExecuteCommandOnNode` / `ExecuteCommandById` to the listed command names. |
 | `WithSelectionHandler` / `WithConfirmationHandler` | null | Registers the interaction tools. A confirmation handler also backs every `Ask` decision and enables the plan-mode pair. |
 | `WithPermissionMode(AgentPermissionMode)` | `Auto` | The mode matrix below. |
@@ -47,6 +47,8 @@ The policy is read per call, so the next call obeys a mid-session change.
 | `WithModePrompt(mode, text)` | none | Appends host rules after the shipped Shared and mode text. |
 | `WithAutoMarkDirty(bool)` | — | Retained for source compatibility; the parameter is ignored. Dirty marking is unconditional. |
 | `WithMaxToolCalls` / `WithMaxReadToolCalls` / `WithMaxWriteToolCalls` | unlimited | Pre-flight caps; exceeding one returns an error object rather than throwing. **Not enforced in `Bypass` and not counted either** — that mode asks nothing, and a count the model could only pass by asking would be a dialog it cannot reach. With no spend recorded, delegation is bounded by the granted number each level hands down (and `SpawnBudget` at the root), not by a shared pot. |
+| `WithMaxTokens(int)` | unlimited | Cap on provider-reported tokens; tool calls are refused at the cap, and it is still enforced in `Bypass`. |
+| `WithMaxToolResultChars(int)` | 64 KiB | Cap on one tool result's text; a longer result becomes a truncation envelope; `0` disables. |
 | `WithMaxTokens(int)` | unlimited | Cap on provider-reported tokens. `TokenUsageStage` adds `AgentTurnCompleted.Usage` and `AgentUsageReported`; once `TotalTokens` reaches the cap, tool calls are refused (the model can still answer). `ResetTokenUsage()` clears the ledger. **Still enforced in `Bypass`**: it caps spend, not call count. |
 | `WithMaxToolResultChars(int)` | 64 KiB | Cap on one tool result's text. A longer result is replaced by a truncation envelope; `0` disables. Per-tool `max*` parameters give a better answer than this last line of defence. |
 
@@ -76,7 +78,7 @@ The policy is read per call, so the next call obeys a mid-session change.
 
 ⚙ **The budget split follows the tool's classification, not only its flag.** Query tools count against `MaxReadToolCalls`; everything else counts against `MaxWriteToolCalls`. `GetCompiledRunStatus` is classified `Execute` and counts as a write even though it starts no code.
 
-⚙ **Skills and sub-agent tools are query tools for the budget** (their names are read from `SkillAgentToolkit.ToolNames` / `SubAgentAgentToolkit.ToolNames`), and `Execute` for the permission mode. The budget and the permission gate read different things. MCP joins through `McpAgentToolkit.ReadToolNames` — the six reading tools (`List`/`Describe`, resources, prompts) count as queries; `Load`/`Unload`/`Add`/`SetArguments` count as writes.
+⚙ **Skills and sub-agent tools are query tools for the budget** (their names are read from `SkillAgentToolkit.ToolNames` / `SubAgentAgentToolkit.ToolNames`), and `Execute` for the permission mode. The budget and the permission gate read different things. MCP joins through `McpAgentToolkit.ReadToolNames` — the reading tools (`List`/`Describe`, resources, prompts) count as queries; `Load`/`Unload`/`Add`/`SetArguments` count as writes.
 
 ⚙ **Dirty marking is unconditional.** The toolkit marks the tree dirty after every successful call and after a failure (a failed edit may have changed the graph halfway); queries included. The frame driver coalesces the marks, so there is no performance reason to skip one. `TreeHelper.DirtyRequestCount` against `PassRunCount` / `PassEmptyCount` separates raw marks from real virtualization passes; `ResetVirtualizationMetrics()` clears them.
 
@@ -86,11 +88,6 @@ The policy is read per call, so the next call obeys a mid-session change.
 
 ## Custom tools
 
-```csharp
-scope.WithTools("<prompt text describing these tools>", myTools);
-scope.WithQueryTools("<prompt text>", myReadOnlyTools);   // classified as read-only for the budgets
-```
-
-⚙ Tools added this way are always included regardless of category, and get the tracking wrapper — budget accounting, UI-thread marshalling, `ToolCalled`, auto-dirty. Only `AIFunction` instances are wrapped; anything else is added to the tool list untouched.
+`WithTools` / `WithQueryTools` and the tracking wrapper they get are documented in [tools.md](tools.md#adding-your-own-tools).
 
 When mutations fail or a tool appears twice, read [references/pitfalls/wiring.md](../pitfalls/wiring.md).

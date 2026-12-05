@@ -11,7 +11,7 @@ var context = new RuntimeContext();
 using var telemetry = VeloxTelemetry.Attach(context, o =>
 {
     o.ServiceName = "workflow-worker";
-    o.ServiceVersion = "14.0.0";
+    o.ServiceVersion = "1.2.3";
     o.Environment = "prod";
     o.OtlpEndpoint = new Uri("http://otel-collector:4318");
     o.TraceSampleRatio = 0.1;
