@@ -1409,6 +1409,21 @@ public static class WorkflowSurfaceBehavior
             viewer.UpdateLayout();
             newHorizontal = Math.Min(newHorizontal, viewer.ScrollableWidth);
             newVertical = Math.Min(newVertical, viewer.ScrollableHeight);
+
+            // 平移越界延展改变了 ActualOffset；节点已按新变换布局，槽锚点必须重测，
+            // 否则之后建立的连线会偏一个延展量，甚至在可见集里也不画。
+            if (state.Canvas is not null)
+            {
+                foreach (var child in state.Canvas.Children)
+                {
+                    if (child is FrameworkElement view && view.DataContext is INodeComponent)
+                    {
+                        WorkflowSlotLayoutBehavior.SyncNow(view);
+                    }
+                }
+            }
+
+            SyncVirtualLink(state);
         }
 
         var appliedHorizontal = WorkflowSurfaceMath.ClampValue(newHorizontal, 0d, viewer.ScrollableWidth);
@@ -1627,6 +1642,23 @@ public static class WorkflowSurfaceBehavior
             state.Canvas?.UpdateLayout();
             state.ScrollViewer?.UpdateLayout();
             state.Host.UpdateLayout();
+
+            // 负向延展改变了 ActualOffset（共享 CanvasTransform）。节点视图已按新变换布局，
+            // 但槽锚点仍是在旧变换下量的；扩展后立刻重测，否则连线会永久偏一个延展量。
+            if (state.Canvas is null)
+            {
+                return;
+            }
+
+            foreach (var child in state.Canvas.Children)
+            {
+                if (child is FrameworkElement view && view.DataContext is INodeComponent)
+                {
+                    WorkflowSlotLayoutBehavior.SyncNow(view);
+                }
+            }
+
+            SyncVirtualLink(state);
         }
     }
 
