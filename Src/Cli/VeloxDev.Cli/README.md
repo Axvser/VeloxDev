@@ -147,6 +147,29 @@ The archive is exactly what the library's serializer produced. Dependencies are 
 If a document names a component type whose assembly was not loaded, the process fails before deserialization
 with the type name and the remedy (`--assembly` or a manifest entry).
 
+### Restoring declared packages (explicit opt-in)
+
+A manifest may list pinned NuGet packages for cases where the local DLLs are absent:
+
+```json
+{
+  "packages": [
+    { "id": "MyCompany.Nodes", "version": "1.2.3", "sha256": "..." },
+    { "id": "MyCompany.Helpers", "version": "2.0.0-beta.1", "targetFramework": "net8.0" }
+  ]
+}
+```
+
+- **Nothing is fetched implicitly.** Pass `--restore` to allow a restore; `--restore-source` may be repeated
+  (default `https://api.nuget.org/v3/index.json`).
+- Versions must be exact; ranges, wildcards and duplicate package ids are rejected.
+- `sha256` is optional; when present it is checked against the restored `.nupkg` before any assembly is loaded.
+- Restored assemblies are copied into the task directory and loaded through the same `PluginLoader` path as
+  `--assembly`; the host's `VeloxDev.*` packages are never replaced.
+- `targetFramework` is advisory; the restore project targets the CLI's `net8.0` and NuGet selects compatible assets.
+- A restore failure is fatal and explicit (package ids, source, stderr tail); offline/cache misses never fall back
+  to a silent partial plugin. Loading a package is still code execution: only restore from trusted manifests.
+
 ## Tools exposed
 
 - **Inspection** — `GetWorkflowSummary`, `ListNodes`, `GetNodeDetail`, `GetFullTopology`, `GetTypeSchema`,

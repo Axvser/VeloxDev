@@ -202,6 +202,26 @@ internal sealed class WorkflowSession : IAsyncDisposable
 
         var archive = WorkflowArchive.Load(request.Path, request.Manifest);
 
+        if (archive.Packages.Count > 0)
+        {
+            if (options.Restore)
+            {
+                var sources = options.RestoreSources.Count > 0
+                    ? options.RestoreSources
+                    : ["https://api.nuget.org/v3/index.json"];
+                var restored = NuGetDependencyRestorer.Restore(
+                    archive.Packages, plugins.EnsureTaskDirectory(), sources,
+                    TimeSpan.FromMinutes(2), CancellationToken.None);
+                foreach (var assembly in restored)
+                    plugins.Load(assembly);
+            }
+            else
+            {
+                Console.Error.WriteLine(
+                    "veloxdev: the manifest declares NuGet packages; pass --restore to fetch them explicitly.");
+            }
+        }
+
         foreach (var assembly in archive.Assemblies)
         {
             WorkspaceRule.Ensure(workspace, assembly, "Dependency assembly");
