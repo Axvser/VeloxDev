@@ -37,6 +37,7 @@
 |---|---|---|
 | 代码注释风格 | [memory/specifications/code-comment-specifications.md](memory/specifications/code-comment-specifications.md) | 新增、修改或评审 `Src/` 下任何 `.cs` 成员 / 函数体 / `.xaml` `.axaml` `.razor` 标记注释之前 |
 | 提交信息 | [memory/specifications/commit-message-specifications.md](memory/specifications/commit-message-specifications.md) | **每次 `git commit` 之前** —— 首行是 `[类型][模块] 英文标题`，body 是 `[what]`/`[why]`/`[how]` 三段中文；不合规就是不合规，不要凭习惯写 |
+| Skills 维护 | [memory/specifications/skill-maintenance-specifications.md](memory/specifications/skill-maintenance-specifications.md) | 修改 `skills/` 下任何文件之前；新增 / 删除 / 改名一个技能之前；**每次 `git push` 之前** —— `skills/**` 改动单独成一笔 `[doc][skills]`；同批有版本提交时它紧邻版本之前，否则它是待推送范围的最后一笔，`verify_pushes.py` 的 skill gate 必须通过 |
 | 模块记忆维护 | [memory/specifications/memory-maintenance-specifications.md](memory/specifications/memory-maintenance-specifications.md) | **每次任务收尾时** —— 把这一轮学到的东西落进对应模块；以及开始任务、需要先理解某个模块之前；**每次 `git push` 之前** —— 运行 `python DevTools/verify_pushes.py`（父仓库与 `SubRepos/` 下各子仓库），记忆部分报错或待复核项不合规时改完并 amend / autosquash 进原修改提交，重跑通过再推送 |
 | 记忆写作密度 | [memory/specifications/memory-density-specifications.md](memory/specifications/memory-density-specifications.md) | **写或改 `memory/` 下任何文字之前** —— 赘叙类型（因果解释 / 历史叙述 / 副本 / 同义反复 / 说教铺垫 / 修辞强化 / 计数播报 / 跨文件重复 / 过期断言 / 未来推测 / 维护建议）；如无必要，宁缺毋滥 |
 | .NET Item Template | [memory/specifications/item-template-specifications.md](memory/specifications/item-template-specifications.md) | 改动 `Src/Templates/` 下任何文件之前；判断「这处改动该落在模板还是 demo」之前；新增 / 改名 / 删除一个模板项之前 |

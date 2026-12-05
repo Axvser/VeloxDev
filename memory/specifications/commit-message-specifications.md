@@ -50,6 +50,8 @@
 
 **版本号提交另有约束**：首行固定 `[version][repo]`，必须独立成一笔、只动 csproj，并且是待推送范围里的最后一笔；body 的 `[what]` 下列出「包名 / 原版本 / 提升后的版本 / 修改简述」四列表。详见 [version-management-specifications.md](version-management-specifications.md) §六。
 
+**Skills 提交另有约束**：`skills/**` 的改动单独成一笔 `[doc][skills]`，只动 `skills/**`；同批有 `[version]` 时它必须紧邻版本提交之前，没有版本提交时它是待推送范围的最后一笔。详见 [skill-maintenance-specifications.md](skill-maintenance-specifications.md)。
+
 **统计词表时要把两套写法都数进去。** 方括号式的历史只有 48 笔，其余绝大多数走的是 `type(scope):` —— 只看方括号形式会得出偏的结论。例：性能类在 `type(scope):` 形式里有 10 笔（`perf(transition)` 等），而 `[ optimize ]` / `[ Optimization ]` 只有 2 笔；本表因此以 `perf` 为准，而不是以笔数少的 `optimize` 为准。
 
 ---
