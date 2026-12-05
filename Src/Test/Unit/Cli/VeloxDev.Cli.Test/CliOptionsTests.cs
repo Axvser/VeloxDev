@@ -145,6 +145,8 @@ public class CliOptionsTests
 
             Assert.AreEqual("from-file", options.HttpToken);
             Assert.AreEqual(HttpTokenSource.File, options.HttpTokenSource);
+            Assert.IsTrue(options.HttpTokenArgumentSupplied,
+                "the argument is still visible in the process list even when the file wins");
         }
         finally
         {

@@ -192,7 +192,7 @@ internal static class McpHost
         if (options.HttpRateLimit > 0)
             mcpEndpoint.RequireRateLimiting("mcp");
 
-        if (options.HttpTokenSource == HttpTokenSource.Argument)
+        if (options.HttpTokenArgumentSupplied)
             CliLog.Warn(
                 "http.token-on-command-line",
                 "--http-token is visible in the process list; prefer --http-token-file or VELOXDEV_MCP_TOKEN.");
