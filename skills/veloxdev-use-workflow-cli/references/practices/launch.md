@@ -117,11 +117,22 @@ The document is the library's serializer output. Dependencies and options live i
 
 ⚙ A missing dependency fails during deserialization with the type name. Add it to the manifest or `--assembly`; do not expect a directory scan.
 
+## `init`
+
+```powershell
+veloxdev init --archive graph.json [--manifest graph.json.manifest.json] [--root-type MyTree] [--force]
+```
+
+Creates an empty default archive and sidecar manifest. `--force` replaces an existing archive.
+
 ## Launch flags
 
 | Flag | Effect |
 |---|---|
-| `--archive <path>` | Required. The startup document. |
+| `--archive <path>` | Required for `mcp`/`run`; `init` creates this path. |
+| `--http` | Use HTTP/SSE instead of stdio. Binds localhost by default. |
+| `--http-port <n>` | HTTP port (default `8787`). |
+| `--http-token <token>` | Bearer token required by HTTP; falls back to `VELOXDEV_MCP_TOKEN`. Missing/wrong token returns `401`. |
 | `--manifest <path>` | Sidecar path. Defaults to `<archive>.manifest.json` if present. |
 | `--assembly <path>` | Extra dependency; repeatable. `--assemblies a.dll;b.dll` is equivalent. |
 | `--strict-plugin-versions` | Refuse a plugin whose `VeloxDev.Core`, `VeloxDev.Extensions.Agent` or `VeloxDev.Extensions.Execution` reference has a different major version. Default: load it and warn. |
@@ -130,9 +141,9 @@ The document is the library's serializer output. Dependencies and options live i
 | `--no-run-csv` | Do not write execution results to `tasks/<taskId>_<timestamp>/runs/<timestamp>_<tool>.csv`. The CSV export is on by default. |
 | `--root-type <name>` | Concrete tree type; overrides the manifest. |
 | `--allow-execution` | Adds blocking and background execution tools. |
-| `--in-process-execution` | With execution enabled, runs node code in the server. Adds the toolkit's pause/resume/handle tools; refuses `LoadArchive`; a crash takes the server down. |
+| `--in-process-execution` | Debug/controlled-host mode: runs node code in the server; pause/resume/handle tools work in isolated mode too; refuses `LoadArchive`; a crash takes the server down. Not production isolation. |
 | `--redirect-on-error <n>` | Session-level fallback node for failures without `IRedirectable`. |
-| `--checkpoint-file <path>` | `FileCheckpointStore`; survives a restart. An isolated worker writes the same file but exposes no continuation handle, so `ContinueCompiledWorkflow` remains in-process only. |
+| `--checkpoint-file <path>` | `FileCheckpointStore`; survives a restart. Isolated workers write the same file, and `ContinueCompiledWorkflow` is proxied to that worker. |
 | `--log-file <path>` | Full run log on disk; run results name it as `logFile`. |
 | `--workspace <dir>` | Require every read/write path to be under this existing directory. |
 | `--max-concurrent-runs <n>` | Worker limit (default 2; `0` = unlimited). Queued calls wait. |
