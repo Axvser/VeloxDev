@@ -1,6 +1,6 @@
 ﻿# VeloxDev.Cli
 
-A terminal and CI host for a VeloxDev workflow archive, with stdio and HTTP MCP servers over the library's own tool surface.
+A terminal and CI host for a VeloxDev workflow archive, with stdio and HTTP/SSE MCP transports over the library's own tool surface.
 
 Give it a workflow document and the assemblies its component types live in, and an MCP client can inspect the
 graph, change it through the same component commands the editor uses, compile it, run it, and read the run's
@@ -27,10 +27,11 @@ veloxdev --help
 ```
 
 Omit `--version` for the newest stable, or pin with `--version <x.y.z>`. The CLI bundles
-`VeloxDev.Core`, `VeloxDev.Extensions.Execution` and `VeloxDev.Extensions.Agent`. A component built against a newer Core than the CLI
-bundles is fine; an older one is supported down to `10.0.1`, the first release with the completed
-AOT-friendly serializer. `VeloxDev.Extensions.Agent` is not a unified model layer — any version difference
-is a risk. `ArchiveInfo.compatibility` reports the drift.
+`VeloxDev.Core`, `VeloxDev.Extensions.Execution` and `VeloxDev.Extensions.Agent`. A component built
+against a newer Core than the CLI bundles is fine; an older one is supported down to `10.0.1`, the first
+release with the completed AOT-friendly serializer. `VeloxDev.Extensions.Agent` and
+`VeloxDev.Extensions.Execution` are not unified model layers — any version difference is a risk.
+`ArchiveInfo.compatibility` reports the drift.
 
 `dotnet tool install` creates the cross-platform `veloxdev` shim (Windows: `veloxdev.exe`) and places
 the actual `veloxdev.dll` in the tool store. The shim is the supported entry; direct
@@ -54,31 +55,35 @@ tools over MCP. A fix to a tool is a fix in both the embedded Agent and this ser
 
 ## Commands
 
-### `mcp`
-
-```text
-veloxdev mcp --archive <graph.json> [--manifest <path>] [--assembly <path>]...
-             [--http [--http-port <n>] [--http-token <token>]]
-             [--allow-execution] [--in-process-execution] [--strict-plugin-versions]
-             [--single-archive] [--no-assembly-copy] [--no-run-csv]
-             [--redirect-on-error <nodeIndex>] [--checkpoint-file <path>] [--log-file <path>]
-             [--max-concurrent-runs <n>] [--worker-kill-grace-ms <n>] [--workspace <dir>]
-```
-
-Starts the stdio MCP server. Standard output is the JSON-RPC stream; all logging goes to standard error.
-
-`--http` switches to the Streamable HTTP transport on `127.0.0.1:<http-port>` (default `5175`) and requires
-`--http-token` or `VELOXDEV_MCP_TOKEN`; requests without `Authorization: Bearer <token>` receive 401. HTTP and
-stdio serve the same tools, resources and prompts.
-
 ### `init`
 
 ```text
 veloxdev init --archive <graph.json> [--manifest <path>] [--root-type <name>] [--force]
 ```
 
-Creates an empty `TreeDefaultViewModel` archive and its manifest (`assemblies: []`, `allowExecution: false`,
-optional `rootType`). It refuses to overwrite an existing file unless `--force` is passed.
+Creates an empty `TreeDefaultViewModel` archive and, unless `--manifest` is supplied, the sidecar
+`<archive>.manifest.json`. `--force` replaces an existing archive. This is the bootstrap path for a new
+project; `mcp` and `run` only load existing documents.
+
+### `mcp`
+
+```text
+veloxdev mcp --archive <graph.json> [--manifest <path>] [--assembly <path>]...
+             [--http] [--http-port <n>] [--http-token <token>]
+             [--allow-execution] [--in-process-execution] [--strict-plugin-versions]
+             [--single-archive] [--no-assembly-copy] [--no-run-csv]
+             [--redirect-on-error <nodeIndex>] [--checkpoint-file <path>] [--log-file <path>]
+             [--max-concurrent-runs <n>] [--worker-kill-grace-ms <n>] [--workspace <dir>]
+```
+
+Starts the MCP server. **stdio is the default**: standard output is the JSON-RPC stream; all logging goes to
+standard error.
+
+`--http` switches to HTTP/SSE. It binds `127.0.0.1` by default (use `--http-port`, default `8787`) and requires
+`Authorization: Bearer <token>` on every request. The token is `--http-token` or `VELOXDEV_MCP_TOKEN`; missing or
+wrong credentials return `401`. The startup line prints the exact URL. Do not expose it beyond localhost without
+a TLS/reverse-proxy layer.
+
 The startup archive can be replaced at runtime with `LoadArchive` (isolated execution only); the tool list stays
 valid and every tool resolves the new session.
 
@@ -130,8 +135,7 @@ The archive is exactly what the library's serializer produced. Dependencies are 
   `ArchiveInfo.runLogDirectory` / `runCsv` describe the destination. `--no-run-csv` disables the export.
 - Loading an assembly is **code execution**: its module initializers run and register the component types and
   serializer readers. Load only files you trust.
-- A loaded plugin whose `VeloxDev.Core` / `VeloxDev.Extensions.Execution` / `VeloxDev.Extensions.Agent`
-  reference differs is reported as
+- A loaded plugin whose `VeloxDev.Core` / `VeloxDev.Extensions.Agent` reference differs is reported as
   `ArchiveInfo.compatibility` (`exact`, `unified`, or `incompatible`) and in `pluginWarnings`.
   `--strict-plugin-versions` refuses a major-version mismatch; the default is to load it and warn.
 - `--single-archive` serves one document for the life of the process and refuses `LoadArchive`. Runtime IDs
@@ -189,11 +193,10 @@ After a successful run the worker writes its post-run tree and the result names 
 merged into the server's tree automatically: `LoadArchive(stateFile)` adopts it explicitly, so concurrent edits
 are never overwritten behind the client's back.
 
-`--in-process-execution` is a debug/controlled-host mode: it keeps the toolkit's handle-based tools
-(background runs, pause/resume, run status) at the cost of crash isolation. Never use it for untrusted node code.
+`--in-process-execution` keeps the toolkit's handle-based tools (background runs, pause/resume, run status) at
+the cost of that isolation: node code then runs in the server process.
 
-Loaded plugins whose direct `VeloxDev.Core` / `VeloxDev.Extensions.Execution` / `VeloxDev.Extensions.Agent`
-reference has a different version are
+Loaded plugins whose direct `VeloxDev.Core` / `VeloxDev.Extensions.Agent` / `VeloxDev.Extensions.Execution` reference has a different version are
 reported in `ArchiveInfo.pluginWarnings` — the default load context unifies by simple name, so the plugin will run
 against the host's version regardless.
 
@@ -217,6 +220,16 @@ Claude Code (`.mcp.json`) or any client that uses the `mcpServers` shape:
   }
 }
 ```
+
+For an HTTP/SSE client, point it at the printed URL and send the bearer token:
+
+```text
+veloxdev mcp --archive graph.json --assembly lib/MyNodes.dll --allow-execution --http --http-port 8787
+Authorization: Bearer <token>
+```
+
+The token comes from `--http-token` or `VELOXDEV_MCP_TOKEN`. The server binds `127.0.0.1` by default; a missing or
+wrong token is rejected with `401` before any MCP request runs.
 
 For development, `dotnet run --project Src/Cli/VeloxDev.Cli -- mcp --archive ...` works the same way.
 
@@ -259,15 +272,15 @@ the worker can agree on.
 - **Archive switching is isolated-only.** `LoadArchive` swaps the session when node code runs in a worker. Under
   `--in-process-execution` it is refused, because the toolkit's run handles belong to the old session; restart
   the server instead.
-- **In-process execution is the unsafe mode.** The default runs node code in a child worker; with
-  `--in-process-execution`, a node that hangs, calls `Environment.Exit`, or crashes a native library takes the
-  server down with it.
+- **In-process execution is a debug/controlled-host mode, not production isolation.** The default runs node code
+  in a child worker; with `--in-process-execution`, a node that hangs, calls `Environment.Exit`, or crashes a
+  native library takes the server down with it.
 - **No GUI semantics.** `LocateNode` / `LocateSlot` / `LocateLink`, `MarkDirty`, selection and confirmation
   tools are not exposed; they need a surface and a human.
-- **Checkpoints are in memory unless told otherwise.** `--checkpoint-file` writes them through a file for
-  both in-process and isolated worker execution; the worker receives the same path.
-  `FileCheckpointStore`, so `ContinueCompiledWorkflow` (in-process mode) can resume after a restart. The isolated
-  surface does not expose a continuation handle; its workers write the file for a host or a later in-process run.
+- **Checkpoints are in memory unless told otherwise.** `--checkpoint-file` writes them through
+  `FileCheckpointStore`, so an isolated worker also persists its place for a host or a later in-process run.
+  `ContinueCompiledWorkflow` still needs `--in-process-execution`, because only that mode exposes a continuation
+  handle.
 - **The isolated surface has no pause/resume.** `StartWorkflow` / `GetWorkflowJob` / `CancelWorkflowJob` give
   background start, status and stop, but pausing between nodes exists only in `--in-process-execution` mode.
 - **Run state is not merged automatically.** The worker's post-run tree is written and returned as `stateFile`;
@@ -277,9 +290,7 @@ the worker can agree on.
 - **Node code must not write to stdout.** In a worker, stray output makes the result non-JSON and the call is
   reported as a worker failure; in-process, it corrupts the MCP protocol stream. Log through `IRuntimeContext.Log`
   (or stderr), never `Console.WriteLine`.
-- **HTTP is single-tenant bearer auth.** `--http` binds loopback only and checks one shared token; there are no
-  multi-tenant sessions, per-tool approval or TLS termination inside the server. Put a TLS reverse proxy in front
-  when crossing a machine boundary.
+- **Transport is local by default.** stdio is the default; `--http` binds localhost and requires a bearer token. There is no multi-tenant session isolation or per-tool approval inside the server; the MCP client's own approval UI is the gate.
 - **The workspace sandbox is opt-in.** Without `--workspace`, `SaveArchive`, `LoadAssemblies`, checkpoints and
   logs accept any path the process can reach. Set it when the server serves one project.
 - **The tool package is local.** `dotnet pack` builds `VeloxDev.Cli`; it reaches NuGet only through the release
