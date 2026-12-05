@@ -10,6 +10,7 @@
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <IsAotCompatible Condition="'$(TargetFramework)' == 'net8.0'">false</IsAotCompatible>
     <Title>VeloxDev.Extensions.Telemetry</Title>
+    <Version>14.0.0</Version>
     <Authors>Axvser</Authors>
     <Description>OpenTelemetry export, tracing and health snapshots for VeloxDev compiled workflow runs.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
