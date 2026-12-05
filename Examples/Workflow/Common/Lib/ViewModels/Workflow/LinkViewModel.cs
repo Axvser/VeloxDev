@@ -3,7 +3,7 @@ using VeloxDev.WorkflowSystem;
 
 namespace Demo.ViewModels;
 
-[WorkflowBuilder.Link<LinkHelper>]
+[WorkflowBuilder.Link]
 public partial class LinkViewModel
 {
     public LinkViewModel() => InitializeWorkflow();

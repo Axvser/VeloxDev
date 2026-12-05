@@ -84,8 +84,8 @@ public class EntrySemanticsTests
 
         foreach (var n in new[] { a, b, c })
         {
-            Assert.HasCount(1, n.AttachedContexts, $"{n.Name} must receive the runtime session once");
-            Assert.IsTrue(ReferenceEquals(n.AttachedContexts[0], session),
+            Assert.HasCount(1, n.ReceivedContexts, $"{n.Name} must receive the runtime session once");
+            Assert.IsTrue(ReferenceEquals(n.ReceivedContexts[0], session),
                 $"{n.Name} must see the SAME session object the whole run shares");
         }
     }

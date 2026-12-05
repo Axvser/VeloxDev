@@ -15,7 +15,7 @@ internal sealed class CliOptions
           --manifest <path>      Archive manifest. Defaults to <archive>.manifest.json when that file exists.
           --assembly <path>      A dependency assembly to load before the document is read. Repeatable.
           --strict-plugin-versions
-                                 Refuse to load a plugin whose VeloxDev.Core / Extensions.Agent reference has a
+                                 Refuse to load a plugin whose VeloxDev.Core / Extensions.Agent / Extensions.Execution reference has a
                                  different major version than the host. Default is to load it and warn.
           --single-archive       Serve exactly one document for the life of the process: LoadArchive is
                                  refused, so runtime IDs remain stable. Start a new process per archive.

@@ -4,9 +4,35 @@ using VeloxDev.MVVM;
 namespace VeloxDev.WorkflowSystem;
 
 /// <summary>The default implementation of <see cref="ISlotComponent"/>.</summary>
-public sealed partial class SlotDefaultViewModel : ISlotComponent, IRuntimeIdentifiable
+public sealed partial class SlotDefaultViewModel : ISlotComponent, IRuntimeIdentifiable, IWorkflowBindingHost
 {
-    private ISlotHelper helper = new SlotHelper();
+    private ISlotHelper helper = new ContainerSlotHelper();
+
+    /// <inheritdoc />
+    private IGraphBinding? binding;
+    private readonly GraphBinding fallbackBinding = new();
+
+    /// <inheritdoc />
+    public event EventHandler<GraphBindingResolvedEventArgs>? BindingResolved;
+
+    /// <summary>The graph-host binding supplied by the graph/application locator.</summary>
+    public IGraphBinding Binding
+    {
+        get
+        {
+            if (binding is not null) return binding;
+
+            if (WorkflowBindingResolver.Resolve(this) is IGraphBinding located)
+            {
+                binding = located;
+                BindingResolved?.Invoke(this, new GraphBindingResolvedEventArgs(binding));
+                return binding;
+            }
+
+            BindingResolved?.Invoke(this, new GraphBindingResolvedEventArgs(fallbackBinding));
+            return fallbackBinding;
+        }
+    }
 
     /// <summary>The helper that carries this component's behaviour.</summary>
     public ISlotHelper Helper
@@ -72,6 +98,9 @@ public sealed partial class SlotDefaultViewModel : ISlotComponent, IRuntimeIdent
     {
         Helper.Install(this);
     }
+
+    partial void OnParentChanged(INodeComponent? oldValue, INodeComponent? newValue)
+        => (Binding as IGraphBindingControl)?.SetGraphHost(newValue?.Parent as IGraphServiceHost);
     /// <inheritdoc />
     public void SetHelper(ISlotHelper helper)
     {

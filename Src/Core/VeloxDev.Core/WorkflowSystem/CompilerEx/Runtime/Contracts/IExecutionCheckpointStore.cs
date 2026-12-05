@@ -11,7 +11,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <para>
 /// <b>One store, one run.</b> The engine writes the run's <i>current</i> state — not a history — so a store holds a
 /// single latest <see cref="ExecutionCheckpoint"/>; a host that keeps several runs' places keeps several stores (or
-/// keys its own implementation by <see cref="IRuntimeContext.Uid"/>).
+/// keys its own implementation by <see cref="IRunIdentity.Uid"/>).
 /// </para>
 /// <para>
 /// <b>Written after each node succeeds, from inside the drive.</b> A fan-out's branches are interleaved, so two

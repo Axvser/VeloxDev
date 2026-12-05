@@ -78,6 +78,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
         // 视口恢复的宿主与后置动作只建一次；没有待恢复位置时连它们都不建。
         public ISurfaceViewportRestoreHost? RestoreHost { get; set; }
+        public SurfaceViewportRestoreHostProxy RestoreProxy { get; } = new();
+        public WorkflowSurfaceComposition? Surface { get; set; }
         public Action? RestoreAfter { get; set; }
 
         // 画布变换只保留一个，改 X/Y 而不是每步 new；同时记下已写入的偏移，没变就不重驱动绑定。
@@ -286,8 +288,13 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         // 换算、夹取、越界撑大与居中都在 Core，本类只把 ScrollViewer 的读数与写入包成宿主。
         var scroller = new SurfaceScrollerCore(new WpfSurfaceScrollHost(state));
         state.Scroller = scroller;
-        input.Scroller = scroller;
-        input.Navigator = scroller;
+        state.Surface = new WorkflowSurfaceComposition(
+            scroller,
+            scroller,
+            new DelegateSurfaceMetricsSource(() => ReadMetrics(tree, state)),
+            state.RestoreProxy);
+        input.Scroller = state.Surface;
+        input.Navigator = state.Surface;
 
         state.MenuPressed = (_, e) => ShowLinkMenu(host, state, e);
         state.MenuLinkRemoved = (_, link) =>
@@ -329,7 +336,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         // 只在还挂着自己那一个时才摘：同一棵树上两个表面时，摘别人的会把对方的滚动口一起清掉。
-        if (state.Input is { } released && ReferenceEquals(released.Scroller, state.Scroller))
+        if (state.Input is { } released && ReferenceEquals(released.Scroller, state.Surface))
         {
             released.Scroller = null;
             released.Navigator = null;
@@ -402,6 +409,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         state.RestoreHost ??= new WpfViewportRestoreHost(host, state);
+        state.RestoreProxy.Target = state.RestoreHost;
         state.RestoreAfter ??= () => UpdateVisibleRegion(host, state);
         state.Restore.Schedule(state.RestoreHost, state.RestoreAfter);
     }

@@ -1,12 +1,38 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using VeloxDev.MVVM;
 
 namespace VeloxDev.WorkflowSystem;
 
 /// <summary>The default implementation of <see cref="INodeComponent"/>.</summary>
-public sealed partial class NodeDefaultViewModel : INodeComponent, IRuntimeIdentifiable
+public sealed partial class NodeDefaultViewModel : INodeComponent, IRuntimeIdentifiable, IWorkflowBindingHost
 {
-    private INodeHelper helper = new NodeHelper();
+    private INodeHelper helper = new ContainerNodeHelper();
+
+    /// <inheritdoc />
+    private IGraphBinding? binding;
+    private readonly GraphBinding fallbackBinding = new();
+
+    /// <inheritdoc />
+    public event EventHandler<GraphBindingResolvedEventArgs>? BindingResolved;
+
+    /// <summary>The graph-host binding supplied by the graph/application locator.</summary>
+    public IGraphBinding Binding
+    {
+        get
+        {
+            if (binding is not null) return binding;
+
+            if (WorkflowBindingResolver.Resolve(this) is IGraphBinding located)
+            {
+                binding = located;
+                BindingResolved?.Invoke(this, new GraphBindingResolvedEventArgs(binding));
+                return binding;
+            }
+
+            BindingResolved?.Invoke(this, new GraphBindingResolvedEventArgs(fallbackBinding));
+            return fallbackBinding;
+        }
+    }
 
     /// <summary>The helper that carries this component's behaviour.</summary>
     public INodeHelper Helper
@@ -74,7 +100,11 @@ public sealed partial class NodeDefaultViewModel : INodeComponent, IRuntimeIdent
     partial void OnSizeChanged(Size oldValue, Size newValue);
 
     partial void OnParentChanged(ITreeComponent? oldValue, ITreeComponent? newValue)
-        => _scaleTracker.Attach(newValue, OnScaleDirty);
+    {
+        _scaleTracker.Attach(newValue, OnScaleDirty);
+        if (Binding is IGraphBindingControl control)
+            control.SetGraphHost(newValue as IGraphServiceHost);
+    }
 
     private void OnScaleDirty()
     {

@@ -25,7 +25,7 @@ public sealed class SlotLayoutPipelineCore
     // 0.01 是各适配器沿用至今的「同一锚点」阈值：亚像素抖动不算变化，避免 setter → 通知 → 重测的回环。
     private const double AnchorTolerance = 0.01d;
 
-    private readonly ISlotPartLocator _locator;
+    private readonly ISlotPartResolver _locator;
     private readonly ISlotMeasurementHost _host;
     private readonly object _view;
     private readonly Action _work;
@@ -54,7 +54,7 @@ public sealed class SlotLayoutPipelineCore
     public SlotLayoutPipelineCore(
         INodeComponent node,
         object view,
-        ISlotPartLocator locator,
+        ISlotPartResolver locator,
         ISlotMeasurementHost host,
         SlotLayoutConfiguration configuration)
     {
@@ -114,30 +114,22 @@ public sealed class SlotLayoutPipelineCore
 
             // 廉价元组：平台子元素代次 + 模型槽位签名。两者都没变时，已实现控件的身份必然不变，
             // 不必再遍历一遍控件。几何变化不影响控制身份，所以不放进元组 —— 它由指纹负责。
-            var hasGeneration = _locator is ISlotPartGenerationLocator;
-            var generation = hasGeneration
-                ? ((ISlotPartGenerationLocator)_locator).GetChildrenGeneration()
-                : 0;
+            var generation = _locator.GetChildrenGeneration();
+            var hasGeneration = generation.HasValue;
             if (hasGeneration
                 && _hasCachedIdentity
                 && _lastPassComplete
-                && _cachedGeneration == generation
+                && _cachedGeneration == generation!.Value
                 && _cachedSlotSignature == modelSlotSignature)
             {
                 controlIdentity = _cachedControlIdentity;
                 expected = _cachedExpected;
             }
-            else if (_locator is ISlotPartIdentityLocator identityLocator)
-            {
-                controlIdentity = identityLocator.ComputeSlotIdentity(
-                    Configuration.SlotNames, Configuration.EnumeratorNames, out expected);
-                CacheIdentity(hasGeneration, generation, modelSlotSignature, controlIdentity, expected);
-            }
             else
             {
-                expected = _locator.CountSlots(Configuration.SlotNames, Configuration.EnumeratorNames);
-                // 只数数量看不到「数量相同、容器重建」，不能再拿它给控制身份做缓存。
-                _hasCachedIdentity = false;
+                controlIdentity = _locator.ComputeSlotIdentity(
+                    Configuration.SlotNames, Configuration.EnumeratorNames, out expected);
+                CacheIdentity(hasGeneration, generation ?? 0, modelSlotSignature, controlIdentity, expected);
             }
 
             var slotSignature = unchecked(modelSlotSignature * 397 ^ controlIdentity);

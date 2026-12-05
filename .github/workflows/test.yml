@@ -65,6 +65,8 @@ jobs:
           dotnet build Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj -c Debug -f net8.0 --nologo
           dotnet build Src/Extensions/VeloxDev.Extensions.Telemetry/VeloxDev.Extensions.Telemetry.csproj -c Debug -f netstandard2.0 --nologo
           dotnet build Src/Extensions/VeloxDev.Extensions.Telemetry/VeloxDev.Extensions.Telemetry.csproj -c Debug -f net8.0 --nologo
+          dotnet build Src/Extensions/VeloxDev.Extensions.DependencyInjection/VeloxDev.Extensions.DependencyInjection.csproj -c Debug -f netstandard2.0 --nologo
+          dotnet build Src/Extensions/VeloxDev.Extensions.DependencyInjection/VeloxDev.Extensions.DependencyInjection.csproj -c Debug -f net8.0 --nologo
 
       - name: Core tests
         timeout-minutes: 20
@@ -82,6 +84,9 @@ jobs:
 
       - name: Telemetry tests
         run: dotnet run --project Src/Test/Unit/Extensions/VeloxDev.Extensions.Telemetry.Test/VeloxDev.Extensions.Telemetry.Test.csproj -c Debug
+
+      - name: Dependency injection tests
+        run: dotnet run --project Src/Test/Unit/Extensions/VeloxDev.Extensions.DependencyInjection.Test/VeloxDev.Extensions.DependencyInjection.Test.csproj -c Debug
 
       # MTP projects; kept out of VeloxDev.slnx so root `dotnet test` stays on VSTest.
       - name: NetStandard Core behavior tests

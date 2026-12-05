@@ -23,7 +23,7 @@ public enum ExecutionObservationKind
     /// <summary>A node returned without throwing.</summary>
     NodeSucceeded,
 
-    /// <summary>A node threw, or requested a redirect through <see cref="IRuntimeContext.Error"/>.</summary>
+    /// <summary>A node threw, or requested a redirect through <see cref="IRunLog.Error"/>.</summary>
     NodeFailed,
 
     /// <summary>A node is being driven again after a failure; the retry number is in the observation's detail.</summary>
@@ -41,7 +41,7 @@ public enum ExecutionObservationKind
 /// <param name="Node">The node this is about, or <c>null</c> for a run- or branch-level observation.</param>
 /// <param name="Detail">Free-form context: a failure message, a retry counter, a branch key.</param>
 /// <param name="Attempt">
-/// The run's attempt number — the same value <see cref="IRuntimeContext.Attempt"/> carries, i.e. which pass over
+/// The run's attempt number — the same value <see cref="ITaskContext.Attempt"/> carries, i.e. which pass over
 /// the graph this is. A retry is <b>not</b> a new attempt and does not move it.
 /// </param>
 /// <param name="Elapsed">How long the step took, where that is meaningful.</param>

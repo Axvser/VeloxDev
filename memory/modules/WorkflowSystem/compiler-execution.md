@@ -51,7 +51,7 @@ Node 侧接口按方向分：
 | 方向 | 接口 | 不实现的后果 |
 |---|---|---|
 | Node → 编译器（提供上下文/决策） | `ICompileTimeRouter`、`IRedirectable` | 该节点不是路由器 / 没有回退策略，功能由别的机制补 |
-| 编译器 → Node（通知） | `ICompileTimeAware`（`AssignCompileIdentity` 调 `AttachCompileTimeContext`，发一份 `CompileContext` 快照）、`IRuntimeAware`（`DriveAsync` 推会话） | **没有后果**：引擎从不回读通知副本；`IRuntimeContext` 本来就是 `ReceiveAsync` 的参数。通知自己抛异常也只跳过通知 —— 编译期直接忽略，运行时写一行 `[RuntimeAware]` 日志后照常驱动 |
+| 编译器 → Node（通知） | `ICompileTimeAware`（`AssignCompileIdentity` 调 `AttachCompileTimeContext`，发一份 `CompileContext` 快照） | **没有后果**：引擎从不回读通知副本；`IRuntimeContext` 本来就是 `ReceiveAsync` 的参数。通知自己抛异常也只跳过通知。运行期不再有额外 attach：节点直接使用 `ReceiveAsync` 收到的组合上下文 |
 
 `ICompileTimeAware` 的副本可被节点随意改，不影响运行（判别测试 `CompileIdentityOwnershipTests.EngineReadsTheGraphBinding_NotTheNodesNotificationCopy`）；`PlainNode`（什么都不实现）仍有汇合 `GroupData`、可被重定向重跑、错误记录带正确 Order（同文件其余用例）。
 
@@ -84,7 +84,7 @@ Node 侧接口按方向分：
 
 ## 七、测试在哪、什么没测
 
-- 引擎子集在 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/`：**全部用手写探针**（`ProbeNodeBase` 只有拓扑与调用记录；`ProbeNode` 加 `ICompileTimeAware` / `IRuntimeAware`；`PlainNode` 两者都不实现；`RedirectableNode : ProbeNode` 实现 `IRedirectable`），**从不针对真实的 `NodeDefaultViewModel`/`TreeDefaultViewModel`**。`CompileIdentityOwnershipTests` 用 `PlainNode` 钉住「不实现通知接口时汇合/重定向/状态码仍正确」。
+- 引擎子集在 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/`：**全部用手写探针**（`ProbeNodeBase` 只有拓扑与调用记录；`ProbeNode` 加 `ICompileTimeAware`；`PlainNode` 不实现通知；`RedirectableNode : ProbeNode` 实现 `IRedirectable`），**从不针对真实的 `NodeDefaultViewModel`/`TreeDefaultViewModel`**。`CompileIdentityOwnershipTests` 用 `PlainNode` 钉住「不实现通知接口时汇合/重定向/状态码仍正确」。
 - 并发契约由 `ParallelExecutionTests` 钉住（其中 `FanOut_CompilesToAParallelSegment` 是前置确认）：时间窗相交、上限为 1 时串行、分支只看得到扇出源载荷、**日志按真实时序**（因果交错：A 先记一行、等 B 记完再记第二行 → 断言 `A1 < B1 < A2`，成块合并必然读成 `A1, A2, B1`）、重定向取分支序最先。其中有的在串行引擎下必然失败（时间窗不相交 / `s0.Calls == 2`）。
 - 日志 sink 与上限另由 `CompilerLogWriterTests`（`Core.Test`）钉住：writer 与 `Logs` 逐行同序、上限只裁内存（`0` = 只落 writer）、**writer 抛异常不改变运行**（吞掉并报 `LogWriteFailed`）、分支的 `Warn` 不置会话的 `RedirectRequested`；Agent 路径那条在 `Core.Extension.Test` 的 `WorkflowLifecycleFidelityTests.WithLogWriter_RoutesACompiledRunsLinesToTheHostsSink`。
 - **没测**：`ControllerViewModel` 整个（`Examples/` 没有测试工程）；Agent 侧 `CompileWorkflow`/`GetCompileStatus`/`GetExecutionLog` 这几个工具；`ChainIndex`/`Offset`/`Segment.Id`/`Depth` 的值。（重定向上限 50 次那条路由 `RuntimeRedirectTests.RedirectLoopsExceedingLimit_AbortWithException` 钉住。）
@@ -125,7 +125,7 @@ Node 侧接口按方向分：
 | `IExecutionErrorSink` | 结构化错误 | 引擎每次记错误处 + 节点自己调 `ErrorAsync`/`WarnAsync` 时 | `ExecutionError` 记录（取消也送一条，带 `ExecutionReportLevel`，见 §六） |
 | `IExecutionCompensation` | 补偿 | `RunAsync` 的 finally，逆序 | 失败/取消收尾时的逐节点回调 |
 
-**解析点只有一个**：`RuntimeEngine.Session(IRuntimeContext)`。扇出里节点拿到的是 `BranchRuntimeContext` 门面，能力必须透过它的 `Session` 去取 —— 直接 `context as RuntimeContext` 会在扇出里静默失效。它**递归**拆门面：嵌套扇出的内层拿到的是套着外层门面的门面，只拆一层会让内层的门/观察者/重试/检查点在最宽的地方静默失效（`ExecutionGateTests.AClosedGate_AlsoHoldsANestedFanOut` 钉住）。判别测试：把解析改回裸转型，`AClosedGate_AlsoHoldsTheBranchesOfAFanOut` 失败（「门关着，两条分支都跑了」）。
+**解析点只有一个**：`RuntimeEngine` 从 context 读取 `IRuntimeServices` 与 `IRuntimeState`；扇出里节点拿到的是 `BranchRuntimeContext` 门面，它把这两个接口递归转发到宿主会话。嵌套扇出的内层门面继续转发，门/观察者/重试/检查点因此不会在最宽的地方静默失效（`ExecutionGateTests.AClosedGate_AlsoHoldsANestedFanOut` 钉住）。
 
 其余几条容易记错的：
 
@@ -135,7 +135,7 @@ Node 侧接口按方向分：
 - **取消只进 sink，不进日志**：宿主自己停的运行不是失败，写一行 `[Error]` 会让以后读 `Logs` 的人以为出过错。`RunOutcome` 才是把 `"Stopped"` 拆成 Failed / Cancelled 的那个成员（`RunOutcome.Unknown` = 取消之外没跑完，例如异常穿出 `RunAsync`）。
 - **观察者与 sink 抛异常都不改运行**（各留一行日志）；补偿器抛异常不掩盖原始失败、也不中断其余节点；重试策略抛异常当作「不再试」。
 
-**决定走向的宿主契约，失败都与节点体同一套纪律（记 Error → 重定向或结束）**：`ResolveRouteKey` 与 `ResolveRedirectAsync`。少了它，宿主实现一抛异常就穿出 `RunAsync`、`Status` 停在 `"Running"`（会话谎称还在跑），或被空 catch 吞掉、节点被**无声跳过**。`EngineHostContractFailureTests` 的前两个用例分别钉住；重定向上限那条路补 `Status = "Stopped"`，由 `RuntimeRedirectTests.RedirectLoopsExceedingLimit_AbortWithException` 覆盖。`IRuntimeAware.AttachRuntimeContext` **不在这条纪律里**：它只是通知，抛异常写一行日志后节点体照常执行（`EngineHostContractFailureTests.AnAttachThatThrows_OnlySkipsTheNotification_TheRunContinues`）。
+**决定走向的宿主契约，失败都与节点体同一套纪律（记 Error → 重定向或结束）**：`ResolveRouteKey` 与 `ResolveRedirectAsync`。少了它，宿主实现一抛异常就穿出 `RunAsync`、`Status` 停在 `"Running"`（会话谎称还在跑），或被空 catch 吞掉、节点被**无声跳过**。`EngineHostContractFailureTests` 的前两个用例分别钉住；重定向上限那条路补 `Status = "Stopped"`，由 `RuntimeRedirectTests.RedirectLoopsExceedingLimit_AbortWithException` 覆盖。
 
 **注释风格**：`CompilerEx` 的 `internal`/`private` 成员上仍是英语 `///`（`RuntimeEngine` 里那几个老私有方法、`BranchRuntimeContext` 整份），新写的行按手册 §二 用中文 `//`，文件里两种并存。
 
@@ -153,7 +153,7 @@ Node 侧接口按方向分：
 - **落盘是原子替换**：`FileCheckpointStore.SaveAsync` 写同目录临时文件、`Flush(true)`、再 `File.Replace`/`Move`；崩溃或并发读只看到上一次完整保存的文档或本次完整保存的文档。`LoadAsync` 在文件缺失/空时返回 `null`，非空但解析失败抛 `InvalidDataException`（损坏不是「没保存过」）。
 - **一条路径只服务一个 run**：`ExecutionCheckpoint.RunId` / `RuntimeContext.RunId` 由引擎赋值（新 run 生成，恢复沿用检查点，显式不一致在动会话前抛）。`FileCheckpointStore` 可带 expected run id，保存/加载时拒绝别的 run；首次保存把 id 原子写进 `<path>.run` sidecar。跨进程用 `<path>.lock`（`FileShare.None`，默认 5 s 可配置超时）串行化同路径的读写；同路径不同 run 的保存/加载被拒绝，同一 run 的并发由锁串行。expected-id store 接受无 `RunId` 的旧检查点并归一化。
 - **节点的效果键**：`IIdempotentTaskContext.CurrentIdempotencyKey`（可选接口，`IRuntimeContext` 未扩）在每次驱动前设为 `RunId:Order`；重试、重定向、恢复/重 Key 都稳定，分支门面各自持有。引擎仍是至少一次；节点按这个 key 去重副作用才能得到“效果恰好一次”。
-- **运行/节点超时**：`IRuntimeTimeoutCapabilities`（`RunTimeout` / `NodeTimeoutPolicy`）由 `RuntimeContext`/`BranchRuntimeContext` 实现。运行超时以 `RunOutcome.TimedOut` 收尾（不是 `Cancelled`），仍走错误汇、补偿与 checkpoint；节点超时抛 `TimeoutException` 进入既有重试/失败路径。不配合取消的任务不会被强杀：引擎到点停止等待并观察放弃的任务，它可能继续到自然结束。
+- **运行/节点超时**：`IRuntimeServices` 的 `RunTimeout` / `NodeTimeout` / `NodeTimeoutPolicy` 由 `RuntimeContext`/`BranchRuntimeContext` 实现并转发。运行超时以 `RunOutcome.TimedOut` 收尾（不是 `Cancelled`），仍走错误汇、补偿与 checkpoint；节点超时抛 `TimeoutException` 进入既有重试/失败路径。不配合取消的任务不会被强杀：引擎到点停止等待并观察放弃的任务，它可能继续到自然结束。
 - **可观测聚合**：`ExecutionMetrics` 实现 `IExecutionObserver`，聚合 run/node/branch、成功/失败/重试、活跃节点、耗时与最后 outcome；`Snapshot()` 并发安全。observer 事件只覆盖节点失败，router/redirect 失败明细需要接 `IExecutionErrorSink`。
 - **效果账本**：`IdempotencyLedger` 提供线程安全 `IsCompleted` / `TryBegin` / `MarkCompleted` / `Abandon`，可选文件持久化（原子写、损坏抛 `InvalidDataException`）。只对使用它的节点成立效果级 exactly-once；引擎仍是至少一次，文件账本假设单写者、无跨进程锁。
 - **保存失败不停止运行；恢复是至少一次**：`SaveCheckpointAsync` 失败只写一行日志，运行继续；恢复会重驱最后成功保存之后的节点，包括那次保存失败的节点。节点副作用必须幂等，不能把「已执行」当成「已落盘」。

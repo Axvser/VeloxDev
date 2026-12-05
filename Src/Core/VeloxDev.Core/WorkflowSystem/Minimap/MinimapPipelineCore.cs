@@ -12,7 +12,7 @@ namespace VeloxDev.WorkflowSystem;
 /// <typeparam name="TRenderer">The platform renderer implementation.</typeparam>
 /// <typeparam name="TViewport">The platform viewport implementation.</typeparam>
 /// <typeparam name="TInput">The platform input implementation.</typeparam>
-public abstract class MinimapHostCore<TSurface, TRenderer, TViewport, TInput>
+public abstract class MinimapHostCore<TSurface, TRenderer, TViewport, TInput> : IWorkflowMinimap<TSurface>
     where TRenderer : class, IMinimapRenderer<TSurface>
     where TViewport : class, IMinimapViewportHost
     where TInput : class, IMinimapInputHost
@@ -37,6 +37,10 @@ public abstract class MinimapHostCore<TSurface, TRenderer, TViewport, TInput>
 
     /// <inheritdoc cref="IMinimapInputHost"/>
     public TInput Input { get; }
+
+    IMinimapRenderer<TSurface> IWorkflowMinimap<TSurface>.Renderer => Renderer;
+    IMinimapViewportHost IWorkflowMinimap<TSurface>.Viewport => Viewport;
+    IMinimapInputHost IWorkflowMinimap<TSurface>.Input => Input;
 }
 
 /// <summary>

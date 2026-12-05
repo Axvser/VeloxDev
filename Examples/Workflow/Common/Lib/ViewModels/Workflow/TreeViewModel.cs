@@ -1,4 +1,5 @@
-﻿using Demo.ViewModels.Workflow.Helper;
+﻿using Demo;
+using Demo.ViewModels.Workflow.Helper;
 using VeloxDev.AI.Pipelines;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -13,11 +14,12 @@ using VeloxDev.WorkflowSystem;
 
 namespace Demo.ViewModels;
 
-[WorkflowBuilder.Tree<AgentHelper>]
+[WorkflowBuilder.Tree]
 public partial class TreeViewModel
 {
     public TreeViewModel()
     {
+        DemoWorkflowServices.EnsureAttached();
         // 按属性取集合而不是把字段交出去：反序列化可能替换 ExecutionLog 实例。
         Runs = new WorkflowRunCatalog(() => ExecutionLog) { Tree = this };
         Runs.Changed += OnRunsChanged;

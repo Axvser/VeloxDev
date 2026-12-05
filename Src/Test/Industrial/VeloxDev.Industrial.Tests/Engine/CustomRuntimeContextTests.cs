@@ -45,7 +45,7 @@ public sealed class CustomRuntimeContextTests
 
         await new RuntimeEngine().RunAsync(ProbeGraph.Compile(node), context, CancellationToken.None);
 
-        Assert.AreEqual(2, attempts, "the retry policy was read through IRuntimeCapabilities");
+        Assert.AreEqual(2, attempts, "the retry policy was read through IRuntimeServices");
         Assert.AreEqual(RunOutcome.Completed, context.Outcome);
         Assert.IsFalse(string.IsNullOrEmpty(context.RunId), "the engine assigned a run id through the interface");
         Assert.IsNotNull(capturedKey, "the node saw the idempotency key through IIdempotentTaskContext");
@@ -53,7 +53,7 @@ public sealed class CustomRuntimeContextTests
         Assert.IsTrue(observations.Count > 0, "the observer was notified");
         Assert.IsEmpty(errors, "a retried attempt is not a final failure");
         var checkpoint = await store.LoadAsync(CancellationToken.None);
-        Assert.IsNotNull(checkpoint, "the checkpoint store was read through IRuntimeCapabilities");
+        Assert.IsNotNull(checkpoint, "the checkpoint store was read through IRuntimeServices");
         Assert.AreEqual(context.RunId, checkpoint.RunId);
     }
 
@@ -153,6 +153,7 @@ public sealed class CustomRuntimeContextTests
         public readonly RuntimeContext Inner = new();
 
         public Guid Uid { get => Inner.Uid; set => Inner.Uid = value; }
+        public string? RunId { get => Inner.RunId; set => Inner.RunId = value; }
         public int Sequence { get => Inner.Sequence; set => Inner.Sequence = value; }
         public ObservableCollection<string> Logs { get => Inner.Logs; set => Inner.Logs = value; }
         public CompileSegment? CurrentEntry { get => Inner.CurrentEntry; set => Inner.CurrentEntry = value; }
@@ -160,6 +161,7 @@ public sealed class CustomRuntimeContextTests
         public object? BranchKey { get => Inner.BranchKey; set => Inner.BranchKey = value; }
         public int Attempt { get => Inner.Attempt; set => Inner.Attempt = value; }
         public bool IsRunning { get => Inner.IsRunning; set => Inner.IsRunning = value; }
+        public RunOutcome Outcome { get => Inner.Outcome; set => Inner.Outcome = value; }
         public string Status { get => Inner.Status; set => Inner.Status = value; }
         public int CurrentOrder { get => Inner.CurrentOrder; set => Inner.CurrentOrder = value; }
         public INodeComponent? Target { get => Inner.Target; set => Inner.Target = value; }
@@ -186,82 +188,77 @@ public sealed class CustomRuntimeContextTests
             IEnumerable<INodeComponent> inputNodes) => Inner.CollectGroupedInputs(inputNodes);
     }
 
-    internal sealed class CapableContext : PlainContext,
-        IRuntimeCapabilities, IRuntimeExecutionState, INextSequence, IIdempotentTaskContext, IIdempotencyKeySink,
-        IRuntimeTimeoutCapabilities
+    internal sealed class CapableContext : PlainContext, IRuntimeServices, IRuntimeState, IIdempotentTaskContext
     {
         public int NextCalls { get; private set; }
 
-        public IExecutionGate? ExecutionGate { get => Inner.ExecutionGate; }
-        public IExecutionObserver? Observer { get => Inner.Observer; }
-        public INodeRetryPolicy? RetryPolicy { get => Inner.RetryPolicy; }
-        public IExecutionErrorSink? ErrorSink { get => Inner.ErrorSink; }
-        public IExecutionCompensation? Compensation { get => Inner.Compensation; }
-        public IExecutionCheckpointStore? CheckpointStore { get => Inner.CheckpointStore; }
-        public int? MaxParallelBranches { get => Inner.MaxParallelBranches; }
-        public Func<IRuntimeContext, INodeComponent, INodeComponent?>? HostRedirect { get => Inner.HostRedirect; }
-        public bool LogsEnabled => ((IRuntimeCapabilities)Inner).LogsEnabled;
-        public string? RunId { get => Inner.RunId; set => Inner.RunId = value; }
-        public RunOutcome Outcome { get => Inner.Outcome; set => Inner.Outcome = value; }
+        public IExecutionGate? ExecutionGate => ((IRuntimeServices)Inner).ExecutionGate;
+        public IExecutionObserver? Observer => ((IRuntimeServices)Inner).Observer;
+        public INodeRetryPolicy? RetryPolicy => ((IRuntimeServices)Inner).RetryPolicy;
+        public IExecutionErrorSink? ErrorSink => ((IRuntimeServices)Inner).ErrorSink;
+        public IExecutionCompensation? Compensation => ((IRuntimeServices)Inner).Compensation;
+        public IExecutionCheckpointStore? CheckpointStore => ((IRuntimeServices)Inner).CheckpointStore;
+        public int? MaxParallelBranches => ((IRuntimeServices)Inner).MaxParallelBranches;
+        public Func<IRuntimeContext, INodeComponent, INodeComponent?>? HostRedirect => ((IRuntimeServices)Inner).HostRedirect;
+        public bool LogsEnabled => ((IRuntimeServices)Inner).LogsEnabled;
+        public TimeSpan? RunTimeout => ((IRuntimeServices)Inner).RunTimeout;
+        public TimeSpan? NodeTimeout => ((IRuntimeServices)Inner).NodeTimeout;
+        public INodeTimeoutPolicy? NodeTimeoutPolicy => ((IRuntimeServices)Inner).NodeTimeoutPolicy;
 
         public string? CurrentIdempotencyKey
         {
             get => ((IIdempotentTaskContext)Inner).CurrentIdempotencyKey;
-            set => ((IIdempotencyKeySink)Inner).CurrentIdempotencyKey = value;
+            set => ((IRuntimeState)Inner).CurrentIdempotencyKey = value;
         }
 
         public IReadOnlyDictionary<INodeComponent, NodeCompileInfo>? CompileBindings
         {
-            get => ((IRuntimeExecutionState)Inner).CompileBindings;
-            set => ((IRuntimeExecutionState)Inner).CompileBindings = value;
+            get => ((IRuntimeState)Inner).CompileBindings;
+            set => ((IRuntimeState)Inner).CompileBindings = value;
         }
 
         public INodeComponent? CurrentNode
         {
-            get => ((IRuntimeExecutionState)Inner).CurrentNode;
-            set => ((IRuntimeExecutionState)Inner).CurrentNode = value;
+            get => ((IRuntimeState)Inner).CurrentNode;
+            set => ((IRuntimeState)Inner).CurrentNode = value;
         }
 
         public ExecutionReportLevel? ReportedLevel
         {
-            get => ((IRuntimeExecutionState)Inner).ReportedLevel;
-            set => ((IRuntimeExecutionState)Inner).ReportedLevel = value;
+            get => ((IRuntimeState)Inner).ReportedLevel;
+            set => ((IRuntimeState)Inner).ReportedLevel = value;
         }
 
         public IReadOnlyList<(INodeComponent Node, object? Output)> CompletedThisRun
-            => ((IRuntimeExecutionState)Inner).CompletedThisRun;
-        public int CompletedCount => ((IRuntimeExecutionState)Inner).CompletedCount;
-        public int CompletedVersion => ((IRuntimeExecutionState)Inner).CompletedVersion;
+            => ((IRuntimeState)Inner).CompletedThisRun;
+        public int CompletedCount => ((IRuntimeState)Inner).CompletedCount;
+        public int CompletedVersion => ((IRuntimeState)Inner).CompletedVersion;
         public int LastCheckpointVersion
         {
-            get => ((IRuntimeExecutionState)Inner).LastCheckpointVersion;
-            set => ((IRuntimeExecutionState)Inner).LastCheckpointVersion = value;
+            get => ((IRuntimeState)Inner).LastCheckpointVersion;
+            set => ((IRuntimeState)Inner).LastCheckpointVersion = value;
         }
 
-        public int CheckpointInterval => ((IRuntimeExecutionState)Inner).CheckpointInterval;
+        public int CheckpointInterval => ((IRuntimeState)Inner).CheckpointInterval;
         public IReadOnlyList<(INodeComponent Node, string Key)>? CheckpointNodes
         {
-            get => ((IRuntimeExecutionState)Inner).CheckpointNodes;
-            set => ((IRuntimeExecutionState)Inner).CheckpointNodes = value;
+            get => ((IRuntimeState)Inner).CheckpointNodes;
+            set => ((IRuntimeState)Inner).CheckpointNodes = value;
         }
 
         public void BuildCheckpointIndex(IReadOnlyList<(INodeComponent Node, string Key)> nodes)
-            => ((IRuntimeExecutionState)Inner).BuildCheckpointIndex(nodes);
+            => ((IRuntimeState)Inner).BuildCheckpointIndex(nodes);
 
-        public ExecutionCheckpoint Snapshot() => ((IRuntimeExecutionState)Inner).Snapshot();
+        public ExecutionCheckpoint Snapshot() => ((IRuntimeState)Inner).Snapshot();
         public bool TryGetRegisteredOutput(INodeComponent node, out object? value)
-            => ((IRuntimeExecutionState)Inner).TryGetRegisteredOutput(node, out value);
+            => ((IRuntimeState)Inner).TryGetRegisteredOutput(node, out value);
         public Task ReportNodeAsync(INodeComponent? node, ExecutionReportLevel level, string message)
-            => ((IRuntimeExecutionState)Inner).ReportNodeAsync(node, level, message);
+            => ((IRuntimeState)Inner).ReportNodeAsync(node, level, message);
 
-        public int Next()
+        public int NextSequence()
         {
             NextCalls++;
-            return Inner.Next();
+            return ((IRuntimeState)Inner).NextSequence();
         }
-
-        public TimeSpan? RunTimeout => ((IRuntimeTimeoutCapabilities)Inner).RunTimeout;
-        public TimeSpan? NodeTimeout => ((IRuntimeTimeoutCapabilities)Inner).NodeTimeout;
-        public INodeTimeoutPolicy? NodeTimeoutPolicy => ((IRuntimeTimeoutCapabilities)Inner).NodeTimeoutPolicy;
     }
 }

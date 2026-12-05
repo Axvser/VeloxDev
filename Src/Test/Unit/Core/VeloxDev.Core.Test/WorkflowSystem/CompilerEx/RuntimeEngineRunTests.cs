@@ -37,8 +37,8 @@ public class RuntimeEngineRunTests
             "compiled driving passes an IRuntimeContext (IsCompilePhase == false)");
         Assert.AreEqual("C", session.Data, "session Data ends as the last node's output");
 
-        // IRuntimeAware 注入的是同一个运行会话。
-        Assert.IsTrue(a.AttachedContexts.Count == 1 && ReferenceEquals(a.AttachedContexts[0], session));
+        // ReceiveAsync hands the same run session to every node.
+        Assert.IsTrue(a.ReceivedContexts.Count == 1 && ReferenceEquals(a.ReceivedContexts[0], session));
     }
 
     [TestMethod]

@@ -9,7 +9,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 
 /// <summary>
 /// Compile identity belongs to the compiled graph, not to the node. <see cref="PlainNode"/> implements neither
-/// <see cref="ICompileTimeAware"/> nor <see cref="IRuntimeAware"/>; these tests pin that it still takes part in join
+/// <see cref="ICompileTimeAware"/>; these tests pin that it still takes part in join
 /// aggregation, redirect re-runs, status codes and error records, and that the notification copy a node may hold is
 /// never read back by the engine.
 /// </summary>

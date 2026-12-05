@@ -215,7 +215,7 @@ public partial class WorkflowSlotLayoutBehavior : ComponentBase, IAsyncDisposabl
 
     // 把 JS 已算好的画布局部中心伪装成一枚举器的一项；Core 按声明顺序逐项写回，
     // 因此 0.01 阈值、NaN 首写与层号保留都由流水线负责，本层不再复制一遍。
-    private sealed class MeasuredSlotLocator : ISlotPartLocator
+    private sealed class MeasuredSlotLocator : ISlotPartResolver
     {
         public const string EnumeratorName = "__veloxdev_razor_measured_slots__";
 
@@ -237,6 +237,17 @@ public partial class WorkflowSlotLayoutBehavior : ComponentBase, IAsyncDisposabl
 
         public int CountSlots(IReadOnlyList<string> slotNames, IReadOnlyList<string> enumeratorNames)
             => _parts.Count;
+
+        public int ComputeSlotIdentity(
+            IReadOnlyList<string> slotNames,
+            IReadOnlyList<string> enumeratorNames,
+            out int slotCount)
+        {
+            slotCount = CountSlots(slotNames, enumeratorNames);
+            return 0;
+        }
+
+        public int? GetChildrenGeneration() => null;
     }
 
     private sealed class CachedSlotPart : ISlotPart, ISlotPartVisibility

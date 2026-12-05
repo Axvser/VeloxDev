@@ -4,13 +4,13 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// Where a compiled run's log lines go.
 /// <para>
 /// Set on the session (<see cref="RuntimeContext.LogWriter"/>) to divert the run's diagnostics — the engine's own
-/// lines and every node's <see cref="IRuntimeContext.Log"/>/<see cref="IRuntimeContext.Warn"/>/
-/// <see cref="IRuntimeContext.Error"/> — somewhere other than the in-memory <see cref="IRuntimeContext.Logs"/>,
+/// lines and every node's <see cref="IRunLog.Log"/>/<see cref="IRunLog.Warn"/>/
+/// <see cref="IRunLog.Error"/> — somewhere other than the in-memory <see cref="IRunLog.Logs"/>,
 /// typically a file that is appended to for the life of the process.
 /// </para>
 /// <para>
 /// <b>Lines arrive in the order they happened</b>, and a fan-out's branches interleave, so a writer that cares
-/// about grouping must do that itself. <see cref="IRuntimeContext.Logs"/> receives the same lines in the same
+/// about grouping must do that itself. <see cref="IRunLog.Logs"/> receives the same lines in the same
 /// order, which makes the two views comparable line for line.
 /// </para>
 /// <para>
@@ -20,8 +20,8 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// drain it on a background thread if that matters.
 /// </para>
 /// <para>
-/// A writer is not a filter and cannot change semantics: <see cref="IRuntimeContext.Error"/> and
-/// <see cref="IRuntimeContext.Warn"/> still mark the run for a redirect, whatever the writer does with the text.
+/// A writer is not a filter and cannot change semantics: <see cref="IRunLog.Error"/> and
+/// <see cref="IRunLog.Warn"/> still mark the run for a redirect, whatever the writer does with the text.
 /// </para>
 /// </summary>
 /// <seealso cref="DelegateLogWriter"/>
@@ -29,7 +29,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 public interface ILogWriter
 {
     /// <summary>Receives one already-formatted log line, prefix included.</summary>
-    /// <param name="line">The line exactly as it appears in <see cref="IRuntimeContext.Logs"/>.</param>
+    /// <param name="line">The line exactly as it appears in <see cref="IRunLog.Logs"/>.</param>
     void Write(string line);
 }
 
@@ -40,7 +40,7 @@ public interface ILogWriter
 /// <seealso cref="RuntimeContext.LogWriteFailed"/>
 public sealed class LogWriteFailedEventArgs(string line, Exception error) : EventArgs
 {
-    /// <summary>The line that could not be written. It is in <see cref="IRuntimeContext.Logs"/> regardless.</summary>
+    /// <summary>The line that could not be written. It is in <see cref="IRunLog.Logs"/> regardless.</summary>
     public string Line { get; } = line;
 
     /// <summary>What the writer threw.</summary>

@@ -520,7 +520,7 @@ public class SlotLayoutPipelineCoreTests
             => relativeTo is null ? NodeCenter : HostCenter;
     }
 
-    private sealed class FakeLocator : ISlotPartLocator
+    private sealed class FakeLocator : ISlotPartResolver
     {
         public SlotCoordinateSpace CoordinateSpace { get; set; } = SlotCoordinateSpace.NodeLocal;
         public object? CoordinateHost { get; set; }
@@ -567,6 +567,17 @@ public class SlotLayoutPipelineCoreTests
 
             return count;
         }
+
+        public int ComputeSlotIdentity(
+            IReadOnlyList<string> slotNames,
+            IReadOnlyList<string> enumeratorNames,
+            out int slotCount)
+        {
+            slotCount = CountSlots(slotNames, enumeratorNames);
+            return 0;
+        }
+
+        public int? GetChildrenGeneration() => null;
     }
 
     // 不实现可选可见性接口的旧式部件：管线按可见处理。
@@ -579,7 +590,7 @@ public class SlotLayoutPipelineCoreTests
         public SlotCenter? MeasureCenter(object? relativeTo) => NodeCenter;
     }
 
-    private sealed class IdentityLocator : ISlotPartLocator, ISlotPartIdentityLocator
+    private sealed class IdentityLocator : ISlotPartResolver
     {
         public Dictionary<string, ISlotPart> Named { get; } = new(StringComparer.Ordinal);
         public int Identity { get; set; }
@@ -612,9 +623,11 @@ public class SlotLayoutPipelineCoreTests
             slotCount = Named.Count;
             return Identity;
         }
+
+        public int? GetChildrenGeneration() => null;
     }
 
-    private sealed class GenerationalIdentityLocator : ISlotPartLocator, ISlotPartIdentityLocator, ISlotPartGenerationLocator
+    private sealed class GenerationalIdentityLocator : ISlotPartResolver
     {
         public Dictionary<string, ISlotPart> Named { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, List<ISlotPart>> Enumerated { get; } = new(StringComparer.Ordinal);
@@ -654,7 +667,7 @@ public class SlotLayoutPipelineCoreTests
             return Identity;
         }
 
-        public int GetChildrenGeneration() => Generation;
+        public int? GetChildrenGeneration() => Generation;
     }
 
     private sealed class FakeHost : ISlotMeasurementHost

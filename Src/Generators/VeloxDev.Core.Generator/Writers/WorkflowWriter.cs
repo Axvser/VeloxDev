@@ -1,4 +1,4 @@
-﻿using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -89,6 +89,7 @@ namespace VeloxDev.Generators.Writers
             }
 
             var interfaces = new List<string> { GetWorkflowInterfaceName(model.WorkflowType) };
+            interfaces.Add($"{NAMESPACE_VELOX_WORKFLOW}.IWorkflowBindingHost");
             if (!HasIdentifiableInfrastructure(model.TargetClassSymbol))
             {
                 interfaces.Add($"{NAMESPACE_VELOX_IWORKFLOW}.IRuntimeIdentifiable");
@@ -309,9 +310,23 @@ namespace VeloxDev.Generators.Writers
 
         private ITypeSymbol? GetDefaultHelperType(string workflowType)
         {
+            var containerHelper = workflowType switch
+            {
+                "Tree" => "VeloxDev.WorkflowSystem.ContainerTreeHelper",
+                "Node" => "VeloxDev.WorkflowSystem.ContainerNodeHelper",
+                "Slot" => "VeloxDev.WorkflowSystem.ContainerSlotHelper",
+                "Link" => "VeloxDev.WorkflowSystem.ContainerLinkHelper",
+                _ => null,
+            };
+            if (containerHelper is not null &&
+                GetTypeSymbolFromReferencedAssemblies(containerHelper) is { } containerType)
+            {
+                return containerType;
+            }
+
             var defaultHelperName = $"WorkflowHelper.ViewModel.{workflowType}";
             return GetTypeSymbolFromReferencedAssemblies(defaultHelperName) ??
-                   GetTypeSymbolFromReferencedAssemblies($"VeloxDev.WorkflowSystem.{defaultHelperName}");
+                   GetTypeSymbolFromReferencedAssemblies($"VeloxDev.WorkflowSystem.{workflowType}Helper");
         }
 
         private INamedTypeSymbol? GetConcreteDefaultVirtualLinkType()
@@ -467,6 +482,40 @@ namespace VeloxDev.Generators.Writers
 
             return $$"""
                 private {{helperInterface}} workflowHelper = new {{helperType}}();
+                private {{NAMESPACE_VELOX_WORKFLOW}}.IGraphBinding? __workflowBinding;
+                private readonly {{NAMESPACE_VELOX_WORKFLOW}}.GraphBinding __fallbackBinding = new();
+                private bool __bindingCreated;
+                public event global::System.EventHandler<global::VeloxDev.WorkflowSystem.GraphBindingResolvedEventArgs>? BindingResolved;
+                public {{NAMESPACE_VELOX_WORKFLOW}}.IGraphBinding Binding
+                {
+                    get
+                    {
+                        if (__workflowBinding is not null) return __workflowBinding;
+
+                        var located = {{NAMESPACE_VELOX_WORKFLOW}}.WorkflowBindingResolver.Resolve(this) as {{NAMESPACE_VELOX_WORKFLOW}}.IGraphBinding;
+                        var result = located ?? __fallbackBinding;
+                        if (!__bindingCreated)
+                        {
+                            __bindingCreated = true;
+                            OnBindingCreated(result);
+                        }
+
+                        if (located is not null)
+                        {
+                            __workflowBinding = located;
+                            BindingResolved?.Invoke(this, new global::VeloxDev.WorkflowSystem.GraphBindingResolvedEventArgs(located));
+                            return located;
+                        }
+
+                        BindingResolved?.Invoke(this, new global::VeloxDev.WorkflowSystem.GraphBindingResolvedEventArgs(__fallbackBinding));
+                        return __fallbackBinding;
+                    }
+                }
+                partial void OnBindingCreated({{NAMESPACE_VELOX_WORKFLOW}}.IGraphBinding binding);
+                partial void OnGraphBindingChanged(
+                    {{NAMESPACE_VELOX_WORKFLOW}}.IGraphBinding binding,
+                    {{NAMESPACE_VELOX_IWORKFLOW}}.IGraphServiceHost? host,
+                    int generation);
                 public virtual {{helperInterface}} Helper
                 {
                     get => workflowHelper;
@@ -523,6 +572,19 @@ namespace VeloxDev.Generators.Writers
                     {
                         __veloxWorkflowCoreInitialized = true;
                         InitializeWorkflowCore();
+                    }
+                    if (this is {{NAMESPACE_VELOX_IWORKFLOW}}.IGraphServiceHost graphHost)
+                    {
+                        var host = graphHost as {{NAMESPACE_VELOX_IWORKFLOW}}.IGraphServiceHost;
+                        if (Binding is {{NAMESPACE_VELOX_WORKFLOW}}.IGraphBindingControl control)
+                            control.SetGraphHost(host);
+                        OnGraphBindingChanged(Binding, host, Binding.Generation);
+                        if (this is {{NAMESPACE_VELOX_IWORKFLOW}}.ITreeComponent tree &&
+                            tree.VirtualLink is {{NAMESPACE_VELOX_WORKFLOW}}.IWorkflowBindingHost linkBinding)
+                        {
+                            if (linkBinding.Binding is {{NAMESPACE_VELOX_WORKFLOW}}.IGraphBindingControl linkControl)
+                                linkControl.SetGraphHost(host);
+                        }
                     }
                 }
                 public virtual void SetHelper({{helperInterface}} helper)
@@ -866,6 +928,10 @@ namespace VeloxDev.Generators.Writers
                            OnParentChanging(old,value);
                            parent = value;
                            _scaleTracker.Attach(value, OnScaleDirty);
+                           var host = value as {{NAMESPACE_VELOX_IWORKFLOW}}.IGraphServiceHost;
+                           if (Binding is {{NAMESPACE_VELOX_WORKFLOW}}.IGraphBindingControl control)
+                               control.SetGraphHost(host);
+                           OnGraphBindingChanged(Binding, host, Binding.Generation);
                            OnParentChanged(old,value);
                            OnPropertyChanged(nameof(Parent));
                         }
@@ -1132,6 +1198,10 @@ namespace VeloxDev.Generators.Writers
                OnPropertyChanging(nameof(Parent));
                OnParentChanging(old,value);
                parent = value;
+               var host = value?.Parent as {{NAMESPACE_VELOX_IWORKFLOW}}.IGraphServiceHost;
+               if (Binding is {{NAMESPACE_VELOX_WORKFLOW}}.IGraphBindingControl control)
+                   control.SetGraphHost(host);
+               OnGraphBindingChanged(Binding, host, Binding.Generation);
                OnParentChanged(old,value);
                OnPropertyChanged(nameof(Parent));
             }
@@ -1266,6 +1336,14 @@ namespace VeloxDev.Generators.Writers
 
         {{GenerateWorkflowLifecycleBody(model, string.Empty)}}
 
+        private void UpdateBinding()
+        {
+            var host = (sender?.Parent?.Parent ?? receiver?.Parent?.Parent) as {{NAMESPACE_VELOX_IWORKFLOW}}.IGraphServiceHost;
+            if (Binding is {{NAMESPACE_VELOX_WORKFLOW}}.IGraphBindingControl control)
+                control.SetGraphHost(host);
+            OnGraphBindingChanged(Binding, host, Binding.Generation);
+        }
+
         public {{NAMESPACE_VELOX_IWORKFLOW}}.ISlotComponent Sender
         {
             get => sender;
@@ -1276,6 +1354,7 @@ namespace VeloxDev.Generators.Writers
                OnPropertyChanging(nameof(Sender));
                OnSenderChanging(old,value);
                sender = value;
+               UpdateBinding();
                OnSenderChanged(old,value);
                OnPropertyChanged(nameof(Sender));
             }
@@ -1292,6 +1371,7 @@ namespace VeloxDev.Generators.Writers
                OnPropertyChanging(nameof(Receiver));
                OnReceiverChanging(old,value);
                receiver = value;
+               UpdateBinding();
                OnReceiverChanged(old,value);
                OnPropertyChanged(nameof(Receiver));
             }

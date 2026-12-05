@@ -1,0 +1,53 @@
+using Demo.ViewModels;
+using Demo.ViewModels.Workflow.Helper;
+using Microsoft.Extensions.DependencyInjection;
+using VeloxDev.Extensions.DependencyInjection;
+using VeloxDev.WorkflowSystem;
+
+namespace Demo;
+
+/// <summary>Full-demo helper selection; all component helpers come from the graph locator.</summary>
+public sealed class DemoHelperLocator : IHelperLocator
+{
+    public ITreeHelper? LocateTree(ITreeComponent tree)
+        => tree is TreeViewModel ? new AgentHelper() : null;
+
+    public INodeHelper? LocateNode(INodeComponent node) => node switch
+    {
+        ControllerViewModel => new NodeHelper(),
+        TimerNodeViewModel => new TimerHelper(),
+        PythonScriptNodeViewModel => new PythonHelper(),
+        EnumSelectorNodeViewModel => new EnumSelectorHelper(),
+        _ => null,
+    };
+
+    public ISlotHelper? LocateSlot(ISlotComponent slot)
+        => slot is SlotViewModel ? new SlotHelper() : null;
+
+    public ILinkHelper? LocateLink(ILinkComponent link)
+        => link is LinkViewModel ? new LinkHelper() : null;
+}
+
+/// <summary>One process-wide container for the full workflow demos.</summary>
+public static class DemoWorkflowServices
+{
+    private static readonly object Gate = new();
+    private static ServiceProvider? provider;
+
+    public static void EnsureAttached()
+    {
+        if (WorkflowServices.Root is not null) return;
+
+        lock (Gate)
+        {
+            if (WorkflowServices.Root is not null) return;
+
+            var services = new ServiceCollection();
+            services.AddVeloxDev(workflow =>
+                workflow.ApplicationServices.AddSingleton<IHelperLocator>(new DemoHelperLocator()));
+
+            provider = services.BuildServiceProvider();
+            provider.UseVeloxDev();
+        }
+    }
+}

@@ -117,6 +117,7 @@ jobs:
             @{ Id = "VeloxDev.Extensions.Execution"; Kind = "dependent"; Path = "Src/Extensions/VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj" },
             @{ Id = "VeloxDev.Extensions.Agent"; Kind = "dependent"; Path = "Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj" },
             @{ Id = "VeloxDev.Extensions.Telemetry"; Kind = "dependent"; Path = "Src/Extensions/VeloxDev.Extensions.Telemetry/VeloxDev.Extensions.Telemetry.csproj" },
+            @{ Id = "VeloxDev.Extensions.DependencyInjection"; Kind = "dependent"; Path = "Src/Extensions/VeloxDev.Extensions.DependencyInjection/VeloxDev.Extensions.DependencyInjection.csproj" },
             @{ Id = "VeloxDev.WPF"; Kind = "dependent"; Path = "Src/Adapters/VeloxDev.WPF/VeloxDev.WPF.csproj" },
             @{ Id = "VeloxDev.Avalonia"; Kind = "dependent"; Path = "Src/Adapters/VeloxDev.Avalonia/VeloxDev.Avalonia.csproj" },
             @{ Id = "VeloxDev.WinUI"; Kind = "dependent"; Path = "Src/Adapters/VeloxDev.WinUI/VeloxDev.WinUI.csproj" },
@@ -541,6 +542,7 @@ jobs:
             "VeloxDev.Extensions.Execution" = "Src/Extensions/VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj"
             "VeloxDev.Extensions.Agent" = "Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj"
             "VeloxDev.Extensions.Telemetry" = "Src/Extensions/VeloxDev.Extensions.Telemetry/VeloxDev.Extensions.Telemetry.csproj"
+            "VeloxDev.Extensions.DependencyInjection" = "Src/Extensions/VeloxDev.Extensions.DependencyInjection/VeloxDev.Extensions.DependencyInjection.csproj"
             "VeloxDev.WPF"             = "Src/Adapters/VeloxDev.WPF/VeloxDev.WPF.csproj"
             "VeloxDev.Avalonia"        = "Src/Adapters/VeloxDev.Avalonia/VeloxDev.Avalonia.csproj"
             "VeloxDev.WinUI"           = "Src/Adapters/VeloxDev.WinUI/VeloxDev.WinUI.csproj"

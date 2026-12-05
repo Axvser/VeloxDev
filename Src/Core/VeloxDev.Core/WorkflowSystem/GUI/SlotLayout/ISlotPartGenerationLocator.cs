@@ -23,5 +23,5 @@ public interface ISlotPartGenerationLocator
     /// A value that must change when a realized control is created, destroyed or replaced. It must not depend on the
     /// model slot instances, and reading it must not walk the visual tree.
     /// </returns>
-    int GetChildrenGeneration();
+    int? GetChildrenGeneration();
 }

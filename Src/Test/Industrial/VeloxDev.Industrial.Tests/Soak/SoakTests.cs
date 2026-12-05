@@ -181,7 +181,7 @@ public sealed class SoakTests
         foreach (var node in nodes)
         {
             node.Calls.Clear();
-            node.AttachedContexts.Clear();
+            node.ReceivedContexts.Clear();
         }
     }
 

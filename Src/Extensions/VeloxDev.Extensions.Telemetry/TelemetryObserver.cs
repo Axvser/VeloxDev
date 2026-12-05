@@ -101,7 +101,7 @@ public sealed class TelemetryObserver : IExecutionObserver, IDisposable
 
     private void OnRunEnded(ExecutionObservation observation)
     {
-        var outcome = (_context as IRuntimeCapabilities)?.Outcome ?? RunOutcome.Unknown;
+        var outcome = _context.Outcome;
         var elapsed = observation.Elapsed > TimeSpan.Zero
             ? observation.Elapsed
             : ElapsedSince(_runStarted);

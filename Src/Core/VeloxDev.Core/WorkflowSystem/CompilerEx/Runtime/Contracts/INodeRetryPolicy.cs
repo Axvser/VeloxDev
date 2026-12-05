@@ -22,12 +22,12 @@ public readonly record struct NodeFailure(
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Only thrown exceptions are retried.</b> A node that calls <see cref="IRuntimeContext.Error"/> or
-/// <see cref="IRuntimeContext.Warn"/> is making a deliberate redirect request — that is control flow the node asked
+/// <b>Only thrown exceptions are retried.</b> A node that calls <see cref="IRunLog.Error"/> or
+/// <see cref="IRunLog.Warn"/> is making a deliberate redirect request — that is control flow the node asked
 /// for, not a failure to try again.
 /// </para>
 /// <para>
-/// <b>A retry is not an attempt.</b> <see cref="IRuntimeContext.Attempt"/> counts passes over the graph (it is also
+/// <b>A retry is not an attempt.</b> <see cref="ITaskContext.Attempt"/> counts passes over the graph (it is also
 /// the output registry's stamp, so the join aggregation depends on it); retry numbering is the policy's own and
 /// reaches the log as <c>[Retry n/m]</c>.
 /// </para>

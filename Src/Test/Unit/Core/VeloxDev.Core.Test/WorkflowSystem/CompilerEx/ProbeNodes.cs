@@ -9,7 +9,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 // ─────────────────────────────────────────────────────────────────────────────
 // 探针基建:CompilerEx(编译器 → 运行时引擎)契约测试用。节点不挂树、不走 undo/Link,
 // 只实现 Compiler/Engine 真正消费的东西 —— 槽连接拓扑 + Helper 的
-// AccessAsync/ReceiveAsync。可选的通知接口(ICompileTimeAware / IRuntimeAware)只挂在
+// AccessAsync/ReceiveAsync。可选的通知接口(ICompileTimeAware)只挂在
 // ProbeNode 上;PlainNode 什么都不实现,用来钉住「引擎不依赖节点提供编译状态」。
 // 每个节点记录自己每次被驱动的调用(ProbeCall),供断言"驱动顺序/每 pass 数据/重定向跳段"。
 // ─────────────────────────────────────────────────────────────────────────────
@@ -101,6 +101,7 @@ internal sealed class ProbeHelper : NodeHelper<ProbeNodeBase>
             Data: context.Data,
             Compiled: context is IRuntimeContext);
         owner.Calls.Add(call);
+        owner.ReceivedContexts.Add(context);
 
         // AsyncHandler 用于需要「真的挂起」的测试(证明扇出分支重叠);没有它就是原来的同步 Handler。
         if (owner.AsyncHandler is { } asyncHandler) return asyncHandler(context, ct);
@@ -124,6 +125,9 @@ internal sealed class ProbeHelper : NodeHelper<ProbeNodeBase>
 internal abstract class ProbeNodeBase : INodeComponent
 {
     private readonly ProbeHelper _helper;
+
+    /// <summary>Task contexts received through ReceiveAsync, in drive order.</summary>
+    public List<ITaskContext> ReceivedContexts { get; } = new(1);
 
     /// <summary>Drive records (runtime ReceiveAsync only; compile-time AccessAsync is not recorded).</summary>
     public List<ProbeCall> Calls { get; } = new(1);
@@ -202,25 +206,12 @@ internal abstract class ProbeNodeBase : INodeComponent
 }
 
 /// <summary>
-/// Probe node that opts into the optional notifications: compile identity (ICompileTimeAware) and session injection
-/// (IRuntimeAware). Handler defaults to null (ReceiveAsync returns null); tests inject per-node behavior through
-/// Handler/AccessGate.
+/// Probe node that opts into the optional compile-identity notification. Handler defaults to null (ReceiveAsync
+/// returns null); tests inject per-node behavior through Handler/AccessGate.
 /// </summary>
-internal class ProbeNode : ProbeNodeBase, ICompileTimeAware, IRuntimeAware
+internal class ProbeNode : ProbeNodeBase, ICompileTimeAware
 {
     public ProbeNode(string? name = null) : base(name) { }
-
-    /// <summary>Sessions injected by the runtime engine (IRuntimeAware.AttachRuntimeContext).</summary>
-    public List<IRuntimeContext> AttachedContexts { get; } = new(1);
-
-    // 注入时先跑它、再记录上下文。测试可以在这里抛异常，钉住「宿主契约出错时引擎怎么办」。
-    public Action<IRuntimeContext>? AttachGate { get; set; }
-
-    public void AttachRuntimeContext(IRuntimeContext context)
-    {
-        AttachGate?.Invoke(context);
-        AttachedContexts.Add(context);
-    }
 
     // ── ICompileTimeAware ──
 

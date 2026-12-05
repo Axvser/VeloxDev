@@ -327,6 +327,7 @@ public sealed class WorkflowDemoSession : IDisposable
                 : null;
 
         var graph = Controller.Compiler.Graphs.FirstOrDefault();
+        Controller.AttachRuntimeContext(context);
         Tree.Runs.AttachSession(
             context,
             source,

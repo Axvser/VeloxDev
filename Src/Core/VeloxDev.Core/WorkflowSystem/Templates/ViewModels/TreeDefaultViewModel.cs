@@ -1,12 +1,45 @@
+using System;
 using System.Collections.ObjectModel;
+using System.Threading;
 using VeloxDev.MVVM;
 
 namespace VeloxDev.WorkflowSystem;
 
 /// <summary>The default implementation of <see cref="ITreeComponent"/>.</summary>
-public sealed partial class TreeDefaultViewModel : ITreeComponent, IRuntimeIdentifiable
+public sealed partial class TreeDefaultViewModel : ITreeComponent, IRuntimeIdentifiable, IGraphServiceHost, IWorkflowBindingHost, IDisposable
+#if NET8_0_OR_GREATER
+    , IAsyncDisposable
+#endif
 {
-    private ITreeHelper helper = new TreeHelper();
+    private ITreeHelper helper = new ContainerTreeHelper();
+    private IWorkflowServiceScope? graphScope;
+    private int closeState;
+
+    /// <inheritdoc />
+    private IGraphBinding? binding;
+    private readonly GraphBinding fallbackBinding = new();
+
+    /// <inheritdoc />
+    public event EventHandler<GraphBindingResolvedEventArgs>? BindingResolved;
+
+    /// <summary>The graph-host binding supplied by the graph/application locator.</summary>
+    public IGraphBinding Binding
+    {
+        get
+        {
+            if (binding is not null) return binding;
+
+            if (WorkflowBindingResolver.Resolve(this) is IGraphBinding located)
+            {
+                binding = located;
+                BindingResolved?.Invoke(this, new GraphBindingResolvedEventArgs(binding));
+                return binding;
+            }
+
+            BindingResolved?.Invoke(this, new GraphBindingResolvedEventArgs(fallbackBinding));
+            return fallbackBinding;
+        }
+    }
 
     /// <summary>The helper that carries this component's behaviour.</summary>
     public ITreeHelper Helper
@@ -24,8 +57,26 @@ public sealed partial class TreeDefaultViewModel : ITreeComponent, IRuntimeIdent
     /// <inheritdoc />
     public string RuntimeId { get; } = Guid.NewGuid().ToString("N");
 
+    /// <summary>The graph-scoped provider, created lazily from the attached workflow root.</summary>
+    IWorkflowServiceProvider? IGraphServiceHost.Services
+    {
+        get
+        {
+            if (Volatile.Read(ref closeState) != 0) return null;
+            if (graphScope is null && WorkflowServices.Root is not null)
+                graphScope = WorkflowServices.CreateScope(WorkflowScopeKind.Graph);
+            return graphScope is not null ? graphScope : WorkflowServices.Root;
+        }
+    }
+
     /// <summary>Creates the component and installs its default helper.</summary>
-    public TreeDefaultViewModel() { InitializeWorkflow(); }
+    public TreeDefaultViewModel()
+    {
+        InitializeWorkflow();
+        (Binding as IGraphBindingControl)?.SetGraphHost(this);
+        if (virtualLink is IWorkflowBindingHost linkBinding)
+            (linkBinding.Binding as IGraphBindingControl)?.SetGraphHost(this);
+    }
 
     [VeloxProperty] private CanvasLayout layout = new();
     [VeloxProperty] private ILinkComponent virtualLink = new LinkDefaultViewModel() { Sender = new SlotDefaultViewModel(), Receiver = new SlotDefaultViewModel() };
@@ -89,8 +140,36 @@ public sealed partial class TreeDefaultViewModel : ITreeComponent, IRuntimeIdent
     [VeloxCommand]
     private async Task Close(object? parameter, CancellationToken ct)
     {
-        await Helper.CloseAsync();
+        if (Interlocked.Exchange(ref closeState, 1) != 0) return;
+        try
+        {
+            await Helper.CloseAsync();
+        }
+        finally
+        {
+            graphScope?.Dispose();
+            graphScope = null;
+            (Binding as IGraphBindingControl)?.Detach();
+            if (virtualLink is IWorkflowBindingHost linkBinding)
+                (linkBinding.Binding as IGraphBindingControl)?.Detach();
+        }
     }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        Close(null, CancellationToken.None).GetAwaiter().GetResult();
+        GC.SuppressFinalize(this);
+    }
+
+#if NET8_0_OR_GREATER
+    /// <inheritdoc />
+    public async ValueTask DisposeAsync()
+    {
+        await Close(null, CancellationToken.None).ConfigureAwait(false);
+        GC.SuppressFinalize(this);
+    }
+#endif
 
     /// <inheritdoc />
     public ITreeHelper GetHelper() => Helper;

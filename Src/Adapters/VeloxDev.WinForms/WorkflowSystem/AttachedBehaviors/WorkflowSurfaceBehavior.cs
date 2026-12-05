@@ -2042,17 +2042,22 @@ public sealed class WorkflowSurfaceBehavior
     {
         var scroller = new SurfaceScroller(state);
         state.Scroller = scroller;
+        state.SurfaceComposition = new Wf.WorkflowSurfaceComposition(
+            scroller,
+            scroller,
+            new WinFormsSurfaceMetricsSource(state),
+            new WinFormsViewportRestoreHost(state));
         var input = Wf.WorkflowInput.For(tree);
-        input.Scroller = scroller;
-        input.Navigator = scroller;
+        input.Scroller = state.SurfaceComposition;
+        input.Navigator = state.SurfaceComposition;
     }
 
     private static void ClearScroller(SurfaceState state, Wf.ITreeComponent tree)
     {
-        if (state.Scroller is { } scroller)
+        if (state.SurfaceComposition is { } surface)
         {
             var input = Wf.WorkflowInput.For(tree);
-            if (ReferenceEquals(input.Scroller, scroller))
+            if (ReferenceEquals(input.Scroller, surface))
             {
                 input.Scroller = null;
                 input.Navigator = null;
@@ -2060,6 +2065,64 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         state.Scroller = null;
+        state.SurfaceComposition = null;
+    }
+
+    private sealed class WinFormsSurfaceMetricsSource(SurfaceState state) : Wf.ISurfaceMetricsSource
+    {
+        public Wf.SurfaceMetrics ReadMetrics()
+        {
+            var viewport = SurfaceViewport(state);
+            var zoom = state.Zoom <= 0d ? 1d : state.Zoom;
+            var minimap = state.Minimap as IWorkflowMinimapOverlay;
+            double overlayWidth = viewport.Width;
+            double overlayHeight = viewport.Height;
+            if (state.Minimap is { } minimapVisual)
+            {
+                if (minimapVisual.Bounds.Width > 0.5f) overlayWidth = minimapVisual.Bounds.Width;
+                if (minimapVisual.Bounds.Height > 0.5f) overlayHeight = minimapVisual.Bounds.Height;
+            }
+
+            var (verticalBar, horizontalBar) = MeasureScrollBars(state);
+            var band = state.GridDecorator is IWorkflowGridDecorator decorator ? decorator.RulerBand : 0d;
+            return Wf.SurfaceMetrics.Create(
+                -(state.Pan.X + state.Content.X) / zoom,
+                -(state.Pan.Y + state.Content.Y) / zoom,
+                0d,
+                0d,
+                viewport.Width / zoom,
+                viewport.Height / zoom,
+                overlayWidth,
+                overlayHeight,
+                band,
+                verticalBar,
+                horizontalBar,
+                minimap?.MinimapMargin ?? 0d);
+        }
+    }
+
+    private sealed class WinFormsViewportRestoreHost(SurfaceState state) : Wf.ISurfaceViewportRestoreHost
+    {
+        public bool IsRestoreEnabled => state.Attached && state.Canvas is not null;
+
+        public double HorizontalMaximum
+            => Math.Max(0d, ((state.Canvas?.Width ?? 0d) - SurfaceViewport(state).Width) / Zoom);
+
+        public double VerticalMaximum
+            => Math.Max(0d, ((state.Canvas?.Height ?? 0d) - SurfaceViewport(state).Height) / Zoom);
+
+        public void ApplyOffset(double horizontalOffset, double verticalOffset)
+        {
+            var zoom = Zoom;
+            state.Pan = new DrawingPointF(
+                (float)(-horizontalOffset * zoom - state.Content.X),
+                (float)(-verticalOffset * zoom - state.Content.Y));
+            state.Host.Invalidate();
+        }
+
+        public void DeferRestore(Action restore) => state.Host.BeginInvoke(restore);
+
+        private double Zoom => state.Zoom <= 0d ? 1d : state.Zoom;
     }
 
     private sealed class SurfaceScroller(SurfaceState state) : Wf.IWorkflowSurfaceScroller, Wf.IWorkflowSurfaceNavigator
@@ -2326,6 +2389,7 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         public Wf.IWorkflowSurfaceScroller? Scroller { get; set; }
+        public Wf.WorkflowSurfaceComposition? SurfaceComposition { get; set; }
 
         public EventHandler<Wf.PointerPressedEventArgs>? MenuPressed { get; set; }
 
