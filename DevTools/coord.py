@@ -1124,8 +1124,12 @@ def temp_path(repo_root: Path, raw: str) -> Path:
 
 def temp_ignored(repo_root: Path, path: Path) -> bool:
     relative = path.resolve().relative_to(repo_root.resolve()).as_posix()
-    result = run_git(repo_root, "check-ignore", "-q", relative)
-    return result.returncode == 0
+    # Directory patterns in .gitignore end with "/"; check both forms so a
+    # registered-but-cleaned directory still reports as ignored.
+    for candidate in (relative + "/", relative):
+        if run_git(repo_root, "check-ignore", "-q", candidate).returncode == 0:
+            return True
+    return False
 
 
 def temp_rows(connection: sqlite3.Connection) -> list[sqlite3.Row]:
