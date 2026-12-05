@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Easel;
 using Easel.Visuals;
@@ -313,7 +313,7 @@ public sealed class WorkflowSlotLayoutBehavior
 
     // ── 平台层：可视树遍历与坐标转换 ────────────────────────────────────────
 
-    private sealed class SlotPartLocator(VisualElement owner) : ISlotPartLocator, ISlotPartIdentityLocator
+    private sealed class SlotPartLocator(VisualElement owner) : ISlotPartResolver
     {
         // PointFromSurface 到画布会逆掉相机矩阵，所以量到的中心已是画布局部坐标。
         public SlotCoordinateSpace CoordinateSpace => SlotCoordinateSpace.CanvasLocal;
@@ -403,6 +403,8 @@ public sealed class WorkflowSlotLayoutBehavior
 
         // 与 CountSlots 同一趟遍历，额外哈希已实现的元素身份：同一模型槽位换一批容器时数量不变，
         // 只有它能发现容器重建。无分配。
+        public int? GetChildrenGeneration() => null;
+
         public int ComputeSlotIdentity(
             IReadOnlyList<string> slotNames,
             IReadOnlyList<string> enumeratorNames,

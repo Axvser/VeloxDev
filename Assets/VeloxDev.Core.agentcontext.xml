@@ -229,9 +229,9 @@
   </Type>
   <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.IRuntimeContext">
     <Text>Compiler runtime session context: UID/logs/shared variables/execution position, passed to nodes as the task context during compiled runs</Text>
-    <Member name="ActiveRedirectTarget">
-      <Text>Active redirect target Order set by the engine at the start of each pass (null on the first pass); the output collector uses it to distinguish contract-preserved prefix from stale branches</Text>
-    </Member>
+  </Type>
+  <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.IDataflowContext">
+    <Text>The chained payload and the output registry used by join points</Text>
     <Member name="RegisterOutput">
       <Text>Register a node's output for this run stamped with the current attempt: the engine writes it after driving each node, and multi-input joins aggregate per input group</Text>
     </Member>
@@ -240,6 +240,12 @@
     </Member>
     <Member name="CollectGroupedInputs">
       <Text>Collect outputs for a group of input nodes as IGroupData: only this pass's outputs plus the contract-preserved prefix before the redirect target; unregistered sources are absent</Text>
+    </Member>
+  </Type>
+  <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.IRedirectState">
+    <Text>The redirect and terminal-state flags owned by the current drive</Text>
+    <Member name="ActiveRedirectTarget">
+      <Text>Active redirect target Order set by the engine at the start of each pass (null on the first pass); the output collector uses it to distinguish contract-preserved prefix from stale branches</Text>
     </Member>
   </Type>
   <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.IGroupData">

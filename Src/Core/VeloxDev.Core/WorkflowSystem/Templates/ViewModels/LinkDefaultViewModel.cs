@@ -1,12 +1,39 @@
+using System;
 using VeloxDev.MVVM;
 
 namespace VeloxDev.WorkflowSystem;
 
 /// <summary>The default implementation of <see cref="ILinkComponent"/>.</summary>
-public sealed partial class LinkDefaultViewModel : IConnectionPreviewLink, IRuntimeIdentifiable
+public sealed partial class LinkDefaultViewModel : IConnectionPreviewLink, IRuntimeIdentifiable, IWorkflowBindingHost
 {
-    private ILinkHelper helper = new LinkHelper();
+    private ILinkHelper helper = new ContainerLinkHelper();
     private ConnectionPreviewState preview = ConnectionPreviewState.None;
+
+    /// <inheritdoc />
+    private IGraphBinding? binding;
+    private readonly GraphBinding fallbackBinding = new();
+
+    /// <inheritdoc />
+    public event EventHandler<GraphBindingResolvedEventArgs>? BindingResolved;
+
+    /// <summary>The graph-host binding supplied by the graph/application locator.</summary>
+    public IGraphBinding Binding
+    {
+        get
+        {
+            if (binding is not null) return binding;
+
+            if (WorkflowBindingResolver.Resolve(this) is IGraphBinding located)
+            {
+                binding = located;
+                BindingResolved?.Invoke(this, new GraphBindingResolvedEventArgs(binding));
+                return binding;
+            }
+
+            BindingResolved?.Invoke(this, new GraphBindingResolvedEventArgs(fallbackBinding));
+            return fallbackBinding;
+        }
+    }
 
     /// <summary>The helper that carries this component's behaviour.</summary>
     public ILinkHelper Helper
@@ -66,5 +93,39 @@ public sealed partial class LinkDefaultViewModel : IConnectionPreviewLink, IRunt
         Helper.Uninstall(this);
         Helper = helper;
         helper.Install(this);
+    }
+
+    partial void OnSenderChanged(ISlotComponent oldValue, ISlotComponent newValue)
+    {
+        DetachEndpoint(oldValue);
+        AttachEndpoint(newValue);
+        UpdateBinding();
+    }
+
+    partial void OnReceiverChanged(ISlotComponent oldValue, ISlotComponent newValue)
+    {
+        DetachEndpoint(oldValue);
+        AttachEndpoint(newValue);
+        UpdateBinding();
+    }
+
+    private void AttachEndpoint(ISlotComponent? slot)
+    {
+        if (slot is IWorkflowBindingHost host) host.Binding.Changed += OnEndpointBindingChanged;
+    }
+
+    private void DetachEndpoint(ISlotComponent? slot)
+    {
+        if (slot is IWorkflowBindingHost host) host.Binding.Changed -= OnEndpointBindingChanged;
+    }
+
+    private void OnEndpointBindingChanged(object? sender, GraphBindingChangedEventArgs e) => UpdateBinding();
+
+    private void UpdateBinding()
+    {
+        var host = sender?.Parent?.Parent as IGraphServiceHost
+                   ?? receiver?.Parent?.Parent as IGraphServiceHost;
+        if (host is not null || Binding.Host is null)
+            (Binding as IGraphBindingControl)?.SetGraphHost(host);
     }
 }

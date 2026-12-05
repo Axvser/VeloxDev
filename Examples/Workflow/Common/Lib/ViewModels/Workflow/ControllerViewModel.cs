@@ -4,9 +4,9 @@ using VeloxDev.WorkflowSystem;
 
 namespace Demo.ViewModels;
 
-[WorkflowBuilder.Node<NodeHelper>]
+[WorkflowBuilder.Node]
 [DefaultSize(230, 170)]
-public partial class ControllerViewModel : ICompileTimeAware, IRuntimeAware
+public partial class ControllerViewModel : ICompileTimeAware
 {
     // 命令体在管线的线程池线程上继续执行（CommandPipeline 在锁后 ConfigureAwait(false)），而这里的
     // HasCompiledGraphs / RuntimeContext / IsActive 都被 WinUI 绑定。WinUI 不像 WPF 那样替后台
@@ -37,6 +37,13 @@ public partial class ControllerViewModel : ICompileTimeAware, IRuntimeAware
 
     /// <summary>Current runtime execution session (created on Run; the UI can bind to its progress).</summary>
     public IRuntimeContext? RuntimeContext { get; private set; }
+
+    /// <summary>Binds the session a host-started run drives to the bound UI.</summary>
+    internal void AttachRuntimeContext(IRuntimeContext context)
+    {
+        RuntimeContext = context;
+        OnHost(() => OnPropertyChanged(nameof(RuntimeContext)));
+    }
 
     private Action<RuntimeContext>? _configureSession;
 
@@ -111,14 +118,11 @@ public partial class ControllerViewModel : ICompileTimeAware, IRuntimeAware
         // 而 Agent 侧的 RunCompiledWorkflow 是传的（WorkflowAgentToolkit 的 `Data = seed`）。现在两边一致：
         // 原样传入，空串就是空负载（与给 Agent 传 seed: "" 等价），不做 null 转换。
         var context = new RuntimeContext { IsRunning = true, Data = SeedPayload };
-        _configureSession?.Invoke(context);
 
         // 会话先挂上去，下面「没有检查点」的那行才有人看得到。
-        OnHost(() =>
-        {
-            RuntimeContext = context;
-            OnPropertyChanged(nameof(RuntimeContext));
-        });
+        RuntimeContext = context;
+        OnHost(() => OnPropertyChanged(nameof(RuntimeContext)));
+        _configureSession?.Invoke(context);
 
         ExecutionCheckpoint? place = null;
         if (resume)
@@ -240,14 +244,6 @@ public partial class ControllerViewModel : ICompileTimeAware, IRuntimeAware
 
     /// <summary>Whether the node is in the compile-time absolute stop state.</summary>
     public bool IsCompileStopped => CompileContext is { Order: -1 };
-
-    /// <summary>Runtime injection: hands the current execution session to this node before the engine drives it.</summary>
-    /// <inheritdoc/>
-    public void AttachRuntimeContext(IRuntimeContext context)
-    {
-        RuntimeContext = context;
-        OnPropertyChanged(nameof(RuntimeContext));
-    }
 
     [VeloxProperty] public partial SlotViewModel OutputSlot { get; set; }
 

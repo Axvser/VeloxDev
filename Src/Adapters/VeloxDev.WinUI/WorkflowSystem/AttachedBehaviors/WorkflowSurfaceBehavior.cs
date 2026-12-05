@@ -86,6 +86,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         public double LastTranslateY { get; set; }
         public bool HasTranslation { get; set; }
         public WinUiViewportRestoreHost? RestoreHost { get; set; }
+        public SurfaceViewportRestoreHostProxy RestoreProxy { get; } = new();
+        public WorkflowSurfaceComposition? Surface { get; set; }
         public Action? AfterRestore { get; set; }
 
         // 五个命名部件的解析缓存：名字都没变时不重复 FindName（滚动落地那一帧的 Refresh 走这条）。
@@ -290,8 +292,13 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         // 换算、夹取、越界撑大与居中都在 Core，本类只把 ScrollViewer 的读数与写入包成宿主。
         var scroller = new SurfaceScrollerCore(new WinUiSurfaceScrollHost(state));
         state.Scroller = scroller;
-        input.Scroller = scroller;
-        input.Navigator = scroller;
+        state.Surface = new WorkflowSurfaceComposition(
+            scroller,
+            scroller,
+            new DelegateSurfaceMetricsSource(() => ReadMetrics(bound, state)),
+            state.RestoreProxy);
+        input.Scroller = state.Surface;
+        input.Navigator = state.Surface;
 
         state.MenuPressed = (_, e) => ShowLinkMenu(host, state, e);
         state.MenuLinkRemoved = (_, link) =>
@@ -334,7 +341,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         // 只在还挂着自己那一个时才摘：同一棵树上两个表面时，摘别人的会把对方的滚动口一起清掉。
-        if (state.Input is { } released && ReferenceEquals(released.Scroller, state.Scroller))
+        if (state.Input is { } released && ReferenceEquals(released.Scroller, state.Surface))
         {
             released.Scroller = null;
             released.Navigator = null;
@@ -417,6 +424,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         state.RestoreHost ??= new WinUiViewportRestoreHost(host, state);
+        state.RestoreProxy.Target = state.RestoreHost;
         state.AfterRestore ??= () => ApplyVisibleRegion(host, state);
         restore.Schedule(state.RestoreHost, state.AfterRestore);
     }

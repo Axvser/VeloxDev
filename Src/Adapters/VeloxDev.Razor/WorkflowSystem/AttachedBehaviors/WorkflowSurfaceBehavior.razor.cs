@@ -146,6 +146,7 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
 
     // 挂在输入路由上的画布滚动口。本类拥有它、宿主拿它去滚；滚动容器是库渲染的 DOM，所以滚动走 JS。
     private SurfaceScroller? _surfaceScroller;
+    private WorkflowSurfaceComposition? _surface;
 
     // 连线右键菜单：条目由宿主以 LinkMenu 传入，接线全在这里 —— 订输入面、弹出、挂起指针跟踪。
     private WorkflowInput? _input;
@@ -609,8 +610,25 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
 
         // 画布滚动归适配器（见 RequestWheelScroll）：订阅方被拦下之后从这里滚，不必知道这家的滚动容器是 DOM。
         _surfaceScroller ??= new SurfaceScroller(this);
-        input.Scroller = _surfaceScroller;
-        input.Navigator = _surfaceScroller;
+        _surface ??= new WorkflowSurfaceComposition(
+            _surfaceScroller,
+            _surfaceScroller,
+            new DelegateSurfaceMetricsSource(() => SurfaceMetrics.Create(
+                _scrollLeft,
+                _scrollTop,
+                EffectiveContentX,
+                EffectiveContentY,
+                _viewportW,
+                _viewportH,
+                Math.Max(1, _viewportW),
+                Math.Max(1, _viewportH),
+                RulerThickness,
+                0d,
+                0d,
+                0d)),
+            new RazorViewportRestoreHost(this));
+        input.Scroller = _surface;
+        input.Navigator = _surface;
 
         var bound = input.Tree;
         _menuPressed = (_, e) => ShowLinkMenu(e);
@@ -633,7 +651,7 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         if (_menuLinkRemoved is not null) helper.LinkRemoved -= _menuLinkRemoved;
 
         // 只在还挂着自己那一个时才摘：同一棵树上两个表面时，摘别人的会把对方的滚动口一起清掉。
-        if (ReferenceEquals(input.Scroller, _surfaceScroller))
+        if (ReferenceEquals(input.Scroller, _surface))
         {
             input.Scroller = null;
             input.Navigator = null;
@@ -1363,6 +1381,32 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
 
     // 画布滚动的中立请求。收的是**滚轮增量**（正 = 远离用户），换算成本家（DOM）的步长 ——
     // 浏览器把滚轮增量报成像素（line/page 模式已由 JS 归一），所以一格就是一格像素，与原生一致。
+    private sealed class RazorViewportRestoreHost(WorkflowSurfaceBehavior owner) : ISurfaceViewportRestoreHost
+    {
+        public bool IsRestoreEnabled => owner._module is not null && !string.IsNullOrWhiteSpace(owner.ScrollViewerId);
+
+        public double HorizontalMaximum => Math.Max(0d, owner._canvasW - owner._viewportW - owner._offsetX);
+
+        public double VerticalMaximum => Math.Max(0d, owner._canvasH - owner._viewportH - owner._offsetY);
+
+        public void ApplyOffset(double horizontalOffset, double verticalOffset)
+        {
+            owner._scrollLeft = horizontalOffset;
+            owner._scrollTop = verticalOffset;
+            if (owner._module is { } module && !string.IsNullOrWhiteSpace(owner.ScrollViewerId))
+            {
+                _ = module.InvokeVoidAsync("scrollToPosition", owner.ScrollViewerId, horizontalOffset, verticalOffset);
+            }
+        }
+
+        public void DeferRestore(Action restore)
+            => _ = owner.InvokeAsync(() =>
+            {
+                restore();
+                owner.StateHasChanged();
+            });
+    }
+
     private sealed class SurfaceScroller : IWorkflowSurfaceScroller, IWorkflowSurfaceNavigator
     {
         private readonly WorkflowSurfaceBehavior owner;

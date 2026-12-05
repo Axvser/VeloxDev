@@ -597,7 +597,7 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
 
     // ── 平台层：可视树遍历与坐标转换 ────────────────────────────────────────
 
-    private sealed class WinUiSlotPartLocator(UserControl owner, LayoutState state) : ISlotPartLocator, ISlotPartIdentityLocator, ISlotPartGenerationLocator
+    private sealed class WinUiSlotPartLocator(UserControl owner, LayoutState state) : ISlotPartResolver
     {
         // TransformToVisual 到画布已经反转了画布平移，中心就是世界/画布局部坐标，不能再减 ActualOffset。
         public SlotCoordinateSpace CoordinateSpace => SlotCoordinateSpace.CanvasLocal;
@@ -684,7 +684,7 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
         }
 
         // 廉价信号：集合/ItemsSource 变化时自增。没有变化时 Core 跳过上面那趟 FindName + ContainerFromIndex 遍历。
-        public int GetChildrenGeneration() => state.ChildrenGeneration;
+        public int? GetChildrenGeneration() => state.ChildrenGeneration;
 
         // 与 CountSlots 同一趟遍历，额外哈希已实现的元素身份：同一模型槽位换一批容器时数量不变，
         // 只有它能发现容器重建。无分配。

@@ -242,6 +242,9 @@ public sealed class WorkflowInput
     /// </remarks>
     public IWorkflowSurfaceScroller? Scroller { get; set; }
 
+    /// <summary>The surface aggregate when the registered scroller is a <see cref="IWorkflowSurface"/>.</summary>
+    public IWorkflowSurface? Surface => Scroller as IWorkflowSurface;
+
     /// <summary>
     /// How a host centers this surface on a canvas-local point, or <see langword="null"/> until an adapter registers one.
     /// </summary>

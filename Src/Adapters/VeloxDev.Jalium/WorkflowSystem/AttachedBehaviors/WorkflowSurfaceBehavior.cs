@@ -79,6 +79,8 @@ public static class WorkflowSurfaceBehavior
 
         // 挂在输入路由上的画布滚动口。本类拥有它、宿主拿它去滚；换树时连同 Input 一起换新。
         public IWorkflowSurfaceScroller? Scroller;
+        public SurfaceViewportRestoreHostProxy RestoreProxy { get; } = new();
+        public WorkflowSurfaceComposition? Surface;
 
         // 刚刚那一次按下建出来的句柄；订阅者否决了它，平移与组件就都不动手。
         public WorkflowEventHandle? PressHandle;
@@ -1110,7 +1112,9 @@ public static class WorkflowSurfaceBehavior
     // 控件也还没解析出来时就保留待恢复标记 —— 下一次 Refresh 会再排一次，这就是重试。
     private static void QueueViewportRestore(FrameworkElement host, SurfaceState state)
     {
-        state.Restore?.Schedule(new JaliumViewportRestoreHost(host, state), () =>
+        var restoreHost = new JaliumViewportRestoreHost(host, state);
+        state.RestoreProxy.Target = restoreHost;
+        state.Restore?.Schedule(restoreHost, () =>
         {
             UpdateViewport(state);
             UpdateOverlays(state);
@@ -1133,8 +1137,13 @@ public static class WorkflowSurfaceBehavior
         // 换算、夹取、越界撑大与居中都在 SurfaceScrollerCore，本类只把 ScrollViewer 的读数与写入包成宿主。
         var scroller = new SurfaceScrollerCore(new JaliumSurfaceScrollHost(state));
         state.Scroller = scroller;
-        input.Scroller = scroller;
-        input.Navigator = scroller;
+        state.Surface = new WorkflowSurfaceComposition(
+            scroller,
+            scroller,
+            new DelegateSurfaceMetricsSource(() => ReadMetrics(state)),
+            state.RestoreProxy);
+        input.Scroller = state.Surface;
+        input.Navigator = state.Surface;
 
         if (tree.GetHelper() is Wf.IInputEvents events)
         {
@@ -1149,7 +1158,7 @@ public static class WorkflowSurfaceBehavior
     private static void DetachInteraction(SurfaceState state)
     {
         // 只在还挂着自己那一个时才摘：同一棵树上两个表面时，摘别人的会把对方的滚动口一起清掉。
-        if (state.Input is { } released && ReferenceEquals(released.Scroller, state.Scroller))
+        if (state.Input is { } released && ReferenceEquals(released.Scroller, state.Surface))
         {
             released.Scroller = null;
             released.Navigator = null;

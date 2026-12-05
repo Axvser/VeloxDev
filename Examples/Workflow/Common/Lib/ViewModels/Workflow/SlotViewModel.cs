@@ -2,7 +2,7 @@ using VeloxDev.WorkflowSystem;
 
 namespace Demo.ViewModels;
 
-[WorkflowBuilder.Slot<SlotHelper>]
+[WorkflowBuilder.Slot]
 public partial class SlotViewModel
 {
     public SlotViewModel() => InitializeWorkflow();

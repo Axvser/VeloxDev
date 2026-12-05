@@ -8,8 +8,10 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// Global order is monotonically continuous: a downstream branch's Graph start carries an offset (not reset to
 /// zero); -1 means the absolute stop state (unselected branch / termination).
 /// </summary>
-public sealed partial class CompileContext : ICompileContext
+public sealed partial class CompileContext : ICompileContext, ICompileServiceHost
 {
+    /// <summary>The compile-scoped provider attached by the DI package; <c>null</c> when no container is used.</summary>
+    public IWorkflowServiceProvider? Services { get; set; }
     /// <summary>Compile-time identity, always true (static-check phase).</summary>
     public bool IsCompilePhase => true;
 

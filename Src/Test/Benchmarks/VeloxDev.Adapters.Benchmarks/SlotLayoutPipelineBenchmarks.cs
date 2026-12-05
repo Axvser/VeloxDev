@@ -80,7 +80,7 @@ public class SlotLayoutPipelineBenchmarks
             => new(index * 4d, index * 3d);
     }
 
-    private sealed class FixedLocator : ISlotPartLocator
+    private sealed class FixedLocator : ISlotPartResolver
     {
         public SlotCoordinateSpace CoordinateSpace => SlotCoordinateSpace.NodeLocal;
 
@@ -93,6 +93,17 @@ public class SlotLayoutPipelineBenchmarks
         public IReadOnlyList<ISlotPart> FindEnumeratedSlots(string name) => Enumerated;
 
         public object? ResolveCoordinateHost(string? hostName, Type? hostType) => null;
+
+        public int ComputeSlotIdentity(
+            IReadOnlyList<string> slotNames,
+            IReadOnlyList<string> enumeratorNames,
+            out int slotCount)
+        {
+            slotCount = CountSlots(slotNames, enumeratorNames);
+            return 0;
+        }
+
+        public int? GetChildrenGeneration() => null;
 
         public int CountSlots(IReadOnlyList<string> slotNames, IReadOnlyList<string> enumeratorNames)
             => Named.Count + Enumerated.Count;

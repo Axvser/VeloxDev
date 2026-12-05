@@ -1,7 +1,9 @@
+using VeloxDev.WorkflowSystem;
+
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
 /// <summary>
-/// How a compiled run ended — the precise reading of <see cref="IRuntimeContext.Status"/>, which has to share the
+/// How a compiled run ended — the precise reading of <see cref="ITaskContext.Status"/>, which has to share the
 /// one word <c>"Stopped"</c> between a failure and a cancellation.
 /// </summary>
 /// <remarks>
@@ -35,6 +37,6 @@ public enum RunOutcome
     /// <summary>A failure ended the flow early.</summary>
     Failed,
 
-    /// <summary>The run's own <see cref="IRuntimeTimeoutCapabilities.RunTimeout"/> ended it.</summary>
+    /// <summary>The run's own <see cref="IRuntimeServices.RunTimeout"/> ended it.</summary>
     TimedOut,
 }

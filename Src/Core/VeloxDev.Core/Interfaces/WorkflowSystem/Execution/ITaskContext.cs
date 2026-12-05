@@ -1,14 +1,21 @@
-
 namespace VeloxDev.WorkflowSystem;
 
 /// <summary>
-/// The dataflow task context: the only payload shape a node receives via
-/// <see cref="INodeComponent.ReceiveCommand"/>. Access members (Data/Sender/Receiver/IsCompilePhase) all
-/// inherit from <see cref="IAccessContext"/> — broadcast along a concrete link carries
-/// <see cref="IAccessContext.Sender"/>/<see cref="IAccessContext.Receiver"/>; the compiler driving in order or a
-/// manual Run carries only <see cref="IContext.Data"/>.
+/// The runtime base context: the minimal state every node receives while a compiled run drives it.
+/// Compile-time identities use <see cref="VeloxDev.Core.WorkflowSystem.CompilerEx.ICompileContext"/> instead;
+/// the two only share <see cref="IAccessContext"/>.
 /// </summary>
 public interface ITaskContext : IAccessContext
 {
-    // Data / Sender / Receiver / IsCompilePhase are all inherited from IAccessContext.
+    /// <summary>Writable chained payload; the engine writes each node's return value back for the next node.</summary>
+    new object? Data { get; set; }
+
+    /// <summary>The current pass over the graph; a retry does not change it.</summary>
+    int Attempt { get; set; }
+
+    /// <summary>The compile-time fixed order of the node being driven, or -1 when there is none.</summary>
+    int CurrentOrder { get; set; }
+
+    /// <summary>Run status string (Idle/Running/Completed/Stopped).</summary>
+    string Status { get; set; }
 }

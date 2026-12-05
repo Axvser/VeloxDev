@@ -22,6 +22,7 @@
   </Folder>
   <Folder Name="/Extensions/">
     <Project Path="Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj" />
+    <Project Path="Src/Extensions/VeloxDev.Extensions.DependencyInjection/VeloxDev.Extensions.DependencyInjection.csproj" />
     <Project Path="Src/Extensions/VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj" />
     <Project Path="Src/Extensions/VeloxDev.Extensions.Telemetry/VeloxDev.Extensions.Telemetry.csproj" />
   </Folder>
@@ -186,6 +187,7 @@
   </Folder>
   <Folder Name="/Test/Unit/Extensions/">
     <Project Path="Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj" />
+    <Project Path="Src/Test/Unit/Extensions/VeloxDev.Extensions.DependencyInjection.Test/VeloxDev.Extensions.DependencyInjection.Test.csproj" />
     <Project Path="Src/Test/Unit/Extensions/VeloxDev.Extensions.Telemetry.Test/VeloxDev.Extensions.Telemetry.Test.csproj" />
   </Folder>
   <Folder Name="/Test/Unit/Cli/">

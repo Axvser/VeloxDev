@@ -139,7 +139,7 @@ public sealed class SlotLayoutHeadlessTests
         public SlotCenter? MeasureCenter(object? relativeTo) => NodeCenter;
     }
 
-    private sealed class PipelineFakeLocator : ISlotPartLocator
+    private sealed class PipelineFakeLocator : ISlotPartResolver
     {
         public Dictionary<string, ISlotPart> Named { get; } = new(StringComparer.Ordinal);
 
@@ -153,6 +153,17 @@ public sealed class SlotLayoutHeadlessTests
 
         public int CountSlots(IReadOnlyList<string> slotNames, IReadOnlyList<string> enumeratorNames)
             => slotNames.Count(Named.ContainsKey);
+
+        public int ComputeSlotIdentity(
+            IReadOnlyList<string> slotNames,
+            IReadOnlyList<string> enumeratorNames,
+            out int slotCount)
+        {
+            slotCount = CountSlots(slotNames, enumeratorNames);
+            return 0;
+        }
+
+        public int? GetChildrenGeneration() => null;
     }
 
     private sealed class PipelineFakeHost : ISlotMeasurementHost

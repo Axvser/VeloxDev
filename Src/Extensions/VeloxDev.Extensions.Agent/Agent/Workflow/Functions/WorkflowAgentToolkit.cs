@@ -2374,7 +2374,7 @@ public sealed class WorkflowAgentToolkit
     /// Compiles the sub-graph reachable from a start node (typically a controller) and runs it
     /// through the runtime engine (<see cref="RuntimeEngine"/>), exactly like the demo's Run
     /// button. The engine drives the CHAIN: it injects an <see cref="IRuntimeContext"/> session into
-    /// every <see cref="IRuntimeAware"/> node, selects branches via <see cref="ICompileTimeRouter"/>,
+    /// every <see cref="ICompileTimeAware"/> node, selects branches via <see cref="ICompileTimeRouter"/>,
     /// and handles redirects — the node's own ReceiveAsync executes in "compiled-step" mode and does
     /// NOT auto-broadcast (the engine owns downstream dispatch). This is the chain-level entry,
     /// distinct from <see cref="ExecuteNode"/> (node-level EXEC via ReceiveCommand).

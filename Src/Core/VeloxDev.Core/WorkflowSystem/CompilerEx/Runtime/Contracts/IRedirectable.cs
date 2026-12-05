@@ -5,7 +5,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <summary>
 /// A redirectable node: while executing, decides whether to fall back to an upstream node and re-execute from it,
 /// based on <see cref="IRuntimeContext"/>. <see cref="RuntimeEngine"/> calls its
-/// <see cref="ResolveRedirectAsync"/> when a drive reports an <see cref="IRuntimeContext.Error"/> or throws — it is
+/// <see cref="ResolveRedirectAsync"/> when a drive reports an <see cref="IRunLog.Error"/> or throws — it is
 /// the one configured answer to a failure, and without it that failure ends the flow.
 /// <para>
 /// A returned node must be an ancestor of the requesting node (see

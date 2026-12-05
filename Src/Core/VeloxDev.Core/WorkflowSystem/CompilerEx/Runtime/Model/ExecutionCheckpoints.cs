@@ -39,10 +39,10 @@ public sealed class ExecutionCheckpoint
     /// <summary>The run this checkpoint belongs to, so two runs cannot overwrite each other's place.</summary>
     public string? RunId { get; set; }
 
-    /// <summary>The pass the run was on when this was taken — <see cref="IRuntimeContext.Attempt"/>.</summary>
+    /// <summary>The pass the run was on when this was taken — <see cref="ITaskContext.Attempt"/>.</summary>
     public int Attempt { get; set; }
 
-    /// <summary>The redirect target that pass was working with, if any — <see cref="IRuntimeContext.ActiveRedirectTarget"/>.</summary>
+    /// <summary>The redirect target that pass was working with, if any — <see cref="IRedirectState.ActiveRedirectTarget"/>.</summary>
     public int? ActiveRedirectTarget { get; set; }
 
     /// <summary>

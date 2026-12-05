@@ -57,7 +57,7 @@ public class SlotFingerprintBenchmarks
     }
 
     // 有代表性的 locator：具名槽查表、枚举槽逐项确认容器已在（与适配器的 CountSlots 同形，但不碰平台树）。
-    private sealed class FixedLocator : ISlotPartLocator
+    private sealed class FixedLocator : ISlotPartResolver
     {
         private readonly Dictionary<string, ISlotPart> named = [];
         private readonly List<ISlotPart> enumerated = [];
@@ -90,6 +90,17 @@ public class SlotFingerprintBenchmarks
         public IReadOnlyList<ISlotPart> FindEnumeratedSlots(string name) => enumerated;
 
         public object? ResolveCoordinateHost(string? hostName, Type? hostType) => null;
+
+        public int ComputeSlotIdentity(
+            IReadOnlyList<string> slotNames,
+            IReadOnlyList<string> enumeratorNames,
+            out int slotCount)
+        {
+            slotCount = CountSlots(slotNames, enumeratorNames);
+            return 0;
+        }
+
+        public int? GetChildrenGeneration() => null;
 
         public int CountSlots(IReadOnlyList<string> slotNames, IReadOnlyList<string> enumeratorNames)
         {

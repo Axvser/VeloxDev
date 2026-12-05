@@ -10,7 +10,7 @@ namespace Demo.ViewModels;
 /// downstream target through a single route key ("tick") — the compiler turns that fan-out into a
 /// ParallelSegment so two Python workers run against the same tick and their outputs join downstream.
 /// </summary>
-[WorkflowBuilder.Node<TimerHelper>(workSemaphore: 1)]
+[WorkflowBuilder.Node(workSemaphore: 1)]
 [DefaultSize(200, 140)]
 public partial class TimerNodeViewModel : ICompileTimeRouter, ICompileTimeAware
 {

@@ -146,7 +146,7 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 
 **扇出是并发的**：`RunParallelAsync` 用 `Task.WhenAll` 让分支交错执行（不是线程并行，也不离开宿主的 `SynchronizationContext`），每分支一个 `BranchRuntimeContext` 门面。**并发的取舍、确定性政策、以及「为什么不能用 `AsyncLocal`」——见 [compiler-execution.md](compiler-execution.md)。**
 
-**执行引擎只依赖接口**：`RuntimeEngine` 从 `context` 解析 `IRuntimeCapabilities` / `IRuntimeExecutionState` / `INextSequence` / `IIdempotentTaskContext`（写侧 `IIdempotencyKeySink`）；`RuntimeContext` 与 `BranchRuntimeContext` 实现并转发。引擎不对 `RuntimeContext` 做能力/状态的具体类分支；唯一保留的具体类是引擎自建的 `BranchRuntimeContext` 门面（`IBranchExecutionScope` 标记扇出）。宿主自定义 `IRuntimeContext` 实现这些接口即可获得 gate/observer/retry/sink/compensation/checkpoint/并发上限/Outcome/幂等键；只实现 `IRuntimeContext` 仍能跑线性链。
+**执行引擎只依赖接口**：`RuntimeEngine` 从 context 读取 `IRuntimeServices`（gate / observer / retry / error sink / compensation / checkpoint / fan-out / host redirect / logs / timeouts）与 `IRuntimeState`（绑定表、当前节点、完成列表、checkpoint 快照、序列与幂等键写侧）。节点面是 `IRuntimeContext` 的组合面：`ITaskContext`（`Data`/`Attempt`/`CurrentOrder`/`Status`）+ `IRunIdentity` + `IRunProgress` + `IRunLog` + `IDataflowContext` + `ISharedVariables` + `IRedirectState`。`RuntimeContext` 与 `BranchRuntimeContext` 实现并转发；自定义 context 只需实现节点实际读取的组合面。宿主服务通过 `IGraphServiceHost` / `IRunServiceHost` / `ICompileServiceHost` 接入，容器感知 Helper 再把这些作用域桥给组件。
 
 编译期的三个身份：`Order`（全局执行序，**`-1` = 绝对停止**）、`ChainIndex`（链内下标）、`Offset`（子图入口偏移）。定义在 `CompilerEx/Compile/Contracts/ICompileContext.cs`。
 
@@ -429,3 +429,11 @@ provider 一律 `isFresh = true`。
 
 1. **Terminal 角色的锥必须是 series-parallel。** 若独立生产者「没有在目标之前汇入同一个 join」，`CompileConeAsync` 直接抛 `InvalidOperationException`（`CompilerEx/Compile/CompilerViewModel.Reverse.cs` 的 `CompileConeAsync` 里那处 `throw`）。
 2. **同一个 router 的同一个 route key 若有多条路径到达同一节点，编译报错**（AI 工具面 `CompileNodeResult` 的文档写明了这条；Core 侧对应 `CompilerViewModel.cs` 的 `RestrictRouteToCone` 与它里面那处 `throw new InvalidOperationException`）。Router 分支的存在性由 `helper.AccessAsync(CompileContext{Sender, Receiver}, ct)` 过门（`CompilerViewModel.Reverse.cs` 的 `BuildAncestorConeAsync` 里那次 `AccessAsync`）：**被拒的边不算祖先依赖**。
+
+## 八、Surface 聚合
+
+`IWorkflowSurface` 是 `IWorkflowSurfaceScroller` / `IWorkflowSurfaceNavigator` / `ISurfaceMetricsSource` / `ISurfaceViewportRestoreHost` 的继承组合；组合接口与 `WorkflowSurfaceComposition` 集中在 `Interfaces/WorkflowSystem/Surface/Composition/`。七家适配器构造该包装并注册到 `WorkflowInput.Surface`；角色接口仍 public，第三方适配器可自行实现。
+
+## 九、Binding lifecycle
+
+每个生成组件实现 `IWorkflowBindingHost`，持有自己的 `WorkflowBindingState`（`WorkflowSystem/Hosting/WorkflowBindingState.cs`）。`Parent` / `Sender` / `Receiver` 变化时递增 generation；只接受最新宿主的绑定，旧 generation 的结果被丢弃。容器 Helper 订阅该状态并在宿主出现/变化时重新解析 locator、behavior、Application fallback；Tree 的 VirtualLink 在自身 graph host 可用后绑定。显式 `<THelper>` / `SetHelper` 不进入该状态机。

@@ -41,9 +41,6 @@ for `MeterListener`/`ActivityListener` and for a later provider.
 Counters/histograms: `veloxdev.runs.*`, `veloxdev.nodes.*`, `veloxdev.node.duration`, `veloxdev.branches.started`,
 `veloxdev.branch.duration`, `veloxdev.checkpoint.*`, `veloxdev.telemetry.dropped`.
 
-The in-process Prometheus listener is optional and currently uses the OpenTelemetry Prometheus HttpListener beta
-package; production hosts that need only Prometheus can omit it and let the Collector expose `/metrics` instead.
-
 `run.outcome`, `node.type`, `failure.phase`, `error.type` and `checkpoint.result` are the only labels. Run ids and
 branch keys never enter metric labels.
 

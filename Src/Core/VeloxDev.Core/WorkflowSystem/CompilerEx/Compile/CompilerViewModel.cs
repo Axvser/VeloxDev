@@ -24,6 +24,8 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </summary>
 public sealed partial class CompilerViewModel
 {
+    private IWorkflowServiceProvider? compileServices;
+
     [VeloxProperty] private ObservableCollection<CompiledGraph> _graphs = [];
 
     /// <summary>
@@ -43,18 +45,28 @@ public sealed partial class CompilerViewModel
             throw new ArgumentException(
                 $"CompileAsync requires an INodeComponent as the {role} node; received {component?.GetType().Name}.");
 
-        CompiledGraph graph = role switch
+        using var compileScope = WorkflowServices.CreateScope(WorkflowScopeKind.Compile);
+        var previousServices = compileServices;
+        compileServices = compileScope is not null ? compileScope : WorkflowServices.Root;
+        try
         {
-            CompileRole.Root => await CompileGraphAsync(node, new CompileState(), ct).ConfigureAwait(false),
-            CompileRole.Terminal => await CompileConeAsync(
-                node, await BuildAncestorConeAsync(node, ct).ConfigureAwait(false), ct).ConfigureAwait(false),
-            _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
-        };
+            CompiledGraph graph = role switch
+            {
+                CompileRole.Root => await CompileGraphAsync(node, new CompileState(), ct).ConfigureAwait(false),
+                CompileRole.Terminal => await CompileConeAsync(
+                    node, await BuildAncestorConeAsync(node, ct).ConfigureAwait(false), ct).ConfigureAwait(false),
+                _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
+            };
 
-        var graphs = new List<CompiledGraph> { graph };
-        _graphs.Clear();
-        foreach (var g in graphs) _graphs.Add(g);
-        return graphs;
+            var graphs = new List<CompiledGraph> { graph };
+            _graphs.Clear();
+            foreach (var g in graphs) _graphs.Add(g);
+            return graphs;
+        }
+        finally
+        {
+            compileServices = previousServices;
+        }
     }
 
     private async Task<CompiledGraph> CompileGraphAsync(
@@ -81,8 +93,8 @@ public sealed partial class CompilerViewModel
 
             if (node is ICompileTimeRouter router)
             {
-                FlushChain(entries, chain, state, offset);
-                AssignCompileIdentity(node, state.Counter, 0, offset, state);
+                FlushChain(entries, chain, state, offset, compileServices);
+                AssignCompileIdentity(node, state.Counter, 0, offset, state, compileServices);
                 state.Counter++;
 
                 var routeTable = await router.GetRouteTable();
@@ -211,7 +223,7 @@ public sealed partial class CompilerViewModel
             var next = validTargets.Count == 1 ? validTargets[0] : null;
             if (next is null || ReferenceEquals(next, node))
             {
-                FlushChain(entries, chain, state, offset);
+                FlushChain(entries, chain, state, offset, compileServices);
 
                 // Plain-node fan-out: a non-router node with several valid downstream targets broadcasts its
                 // result to all of them as a ParallelSegment, then continues from their common join point
@@ -246,7 +258,7 @@ public sealed partial class CompilerViewModel
             node = next;
         }
 
-        FlushChain(entries, chain, state, offset);
+        FlushChain(entries, chain, state, offset, compileServices);
         return new CompiledGraph
         {
             Entries = new ObservableCollection<CompileSegment>(entries),
@@ -256,18 +268,18 @@ public sealed partial class CompilerViewModel
 
     /// <summary>Flushes the current linear chain into an ChainSegment and assigns each node in the chain a compile identity.</summary>
     private static void FlushChain(List<CompileSegment> entries, List<INodeComponent> chain,
-        CompileState state, int offset)
+        CompileState state, int offset, IWorkflowServiceProvider? services)
     {
         if (chain.Count == 0) return;
         for (int i = 0; i < chain.Count; i++)
-            AssignCompileIdentity(chain[i], state.Counter + i, i, offset, state);
+            AssignCompileIdentity(chain[i], state.Counter + i, i, offset, state, services);
         state.Counter += chain.Count;
         entries.Add(new ChainSegment { Nodes = new ObservableCollection<INodeComponent>(chain) });
         chain.Clear();
     }
 
     private static void AssignCompileIdentity(INodeComponent node, int order, int chainIndex, int offset,
-        CompileState state)
+        CompileState state, IWorkflowServiceProvider? services = null)
     {
         var info = new NodeCompileInfo(
             order,
@@ -290,6 +302,7 @@ public sealed partial class CompilerViewModel
                     ChainIndex = info.ChainIndex,
                     Offset = info.Offset,
                     InputNodes = info.InputNodes,
+                    Services = services,
                 });
             }
             catch (Exception)
@@ -459,6 +472,7 @@ public sealed partial class CompilerViewModel
                     Offset = 0,
                     Sender = sender,
                     Receiver = receiver,
+                    Services = compileServices,
                 };
                 if (!await helper.AccessAsync(compileCtx, ct).ConfigureAwait(false))
                     continue;

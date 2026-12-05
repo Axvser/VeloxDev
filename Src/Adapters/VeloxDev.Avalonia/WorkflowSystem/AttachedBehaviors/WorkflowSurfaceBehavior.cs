@@ -71,6 +71,8 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
 
         // 视口恢复的宿主与回调只建一次，不必每次刷新各分配一个对象与闭包。
         public AvaloniaViewportRestoreHost? RestoreHost { get; set; }
+        public SurfaceViewportRestoreHostProxy RestoreProxy { get; } = new();
+        public WorkflowSurfaceComposition? Surface { get; set; }
         public Action? RestoreAction { get; set; }
 
         // 悬停时取焦点的那个连线控件（引用比较，避免每次指针移动都重复 Focus）。
@@ -284,8 +286,13 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         // 换算、夹取、越界撑大与居中都在 Core，本类只把 ScrollViewer 的读数与写入包成宿主。
         var scroller = new SurfaceScrollerCore(new AvaloniaSurfaceScrollHost(state));
         state.Scroller = scroller;
-        input.Scroller = scroller;
-        input.Navigator = scroller;
+        state.Surface = new WorkflowSurfaceComposition(
+            scroller,
+            scroller,
+            new DelegateSurfaceMetricsSource(() => ReadMetrics(bound, state)),
+            state.RestoreProxy);
+        input.Scroller = state.Surface;
+        input.Navigator = state.Surface;
 
         state.MenuPressed = (_, e) => ShowLinkMenu(host, state, e);
         state.MenuLinkRemoved = (_, link) =>
@@ -327,7 +334,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         }
 
         // 只在还挂着自己那一个时才摘：同一棵树上两个表面时，摘别人的会把对方的滚动口一起清掉。
-        if (state.Input is { } released && ReferenceEquals(released.Scroller, state.Scroller))
+        if (state.Input is { } released && ReferenceEquals(released.Scroller, state.Surface))
         {
             released.Scroller = null;
             released.Navigator = null;
@@ -541,6 +548,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             return;
 
         state.RestoreHost ??= new AvaloniaViewportRestoreHost(host, state);
+        state.RestoreProxy.Target = state.RestoreHost;
         state.RestoreAction ??= () => UpdateVisibleRegion(host, state);
         restore.Schedule(state.RestoreHost, state.RestoreAction);
     }

@@ -7,7 +7,7 @@ using VeloxDev.WorkflowSystem;
 
 namespace Demo.ViewModels;
 
-[WorkflowBuilder.Node<EnumSelectorHelper>(workSemaphore: 1)]
+[WorkflowBuilder.Node(workSemaphore: 1)]
 [DefaultSize(280, 380)]
 public partial class EnumSelectorNodeViewModel : ICompileTimeRouter, ICompileTimeAware
 {

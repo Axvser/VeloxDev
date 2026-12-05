@@ -37,6 +37,8 @@ public sealed class WorkflowSurfaceBehavior
         // 挂在输入路由上的画布滚动口。本类拥有它、宿主拿它去滚；换树时连同 Input 一起换新（与 WinUI 同形）。
         // 换算、夹取、越界撑大与居中都在 Core 的 SurfaceScrollerCore，本类只把 ScrollView 的读数与写入包成宿主。
         public SurfaceScrollerCore? Scroller { get; set; }
+        public SurfaceViewportRestoreHostProxy RestoreProxy { get; } = new();
+        public WorkflowSurfaceComposition? Surface { get; set; }
         public INotifyPropertyChanged? LayoutNotifier { get; set; }
         public PropertyChangedEventHandler? LayoutChangedHandler { get; set; }
         /// <summary>Anchor scroll offset of the current pan gesture — the scroll position the
@@ -290,8 +292,25 @@ public sealed class WorkflowSurfaceBehavior
         // 画布滚动归适配器（见 OnSurfaceWheel）：订阅方被拦下之后从这里滚，不必知道这家用的是 ScrollView。
         var scroller = new SurfaceScrollerCore(new MauiSurfaceScrollHost(state));
         state.Scroller = scroller;
-        input.Scroller = scroller;
-        input.Navigator = scroller;
+        state.Surface = new WorkflowSurfaceComposition(
+            scroller,
+            scroller,
+            new DelegateSurfaceMetricsSource(() =>
+            {
+                var viewer = state.ScrollViewer;
+                if (viewer is null) return default;
+                var (x, y) = ActualScroll(state);
+                return ReadMetrics(
+                    state,
+                    input.Tree,
+                    x,
+                    y,
+                    SafeDimension(viewer.Width, 1d),
+                    SafeDimension(viewer.Height, 1d));
+            }),
+            state.RestoreProxy);
+        input.Scroller = state.Surface;
+        input.Navigator = state.Surface;
 
         var bound = input.Tree;
         state.MenuPressed = (_, e) => ShowLinkMenu(host, state, e);
@@ -323,7 +342,7 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         // 只在还挂着自己那一个时才摘：同一棵树上两个表面时，摘别人的会把对方的滚动口一起清掉。
-        if (state.Input is { } released && ReferenceEquals(released.Scroller, state.Scroller))
+        if (state.Input is { } released && ReferenceEquals(released.Scroller, state.Surface))
         {
             released.Scroller = null;
             released.Navigator = null;
@@ -622,9 +641,13 @@ public sealed class WorkflowSurfaceBehavior
     // 布局稳定后再滚：DataContext 变化这一刻控件往往还没排版，Extent 还是 0，直接滚会被夹没。
     // 控件也还没解析出来时就保留待恢复标记 —— 下一次 Refresh 会再排一次。
     private static void ScheduleViewportRestore(ContentView control, SurfaceState state)
-        => state.Restore?.Schedule(
-            new MauiViewportRestoreHost(control, state),
+    {
+        var restoreHost = new MauiViewportRestoreHost(control, state);
+        state.RestoreProxy.Target = restoreHost;
+        state.Restore?.Schedule(
+            restoreHost,
             () => UpdateVisibleRegion(control, state));
+    }
 
     /// <summary>Restores the surface to a saved canvas-local viewport position after the next layout pass.</summary>
     /// <param name="host">The surface root the behavior is attached to.</param>

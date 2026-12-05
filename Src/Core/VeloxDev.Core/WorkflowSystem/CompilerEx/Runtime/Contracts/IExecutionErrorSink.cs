@@ -8,7 +8,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <summary>Where in a run a failure came from.</summary>
 public enum ExecutionFailurePhase
 {
-    /// <summary>A node threw, or asked to redirect through <see cref="IRuntimeContext.Error"/>.</summary>
+    /// <summary>A node threw, or asked to redirect through <see cref="IRunLog.Error"/>.</summary>
     Node = 0,
 
     /// <summary>A router threw while resolving its route key at run time.</summary>
@@ -24,10 +24,10 @@ public enum ExecutionFailurePhase
 /// <summary>How serious a record is, so a host can show a warning differently from a failure.</summary>
 public enum ExecutionReportLevel
 {
-    /// <summary>The node called <see cref="IRuntimeContext.WarnAsync"/>: worth knowing, nothing went wrong.</summary>
+    /// <summary>The node called <see cref="IRunLog.WarnAsync"/>: worth knowing, nothing went wrong.</summary>
     Warning = 0,
 
-    /// <summary>The node called <see cref="IRuntimeContext.ErrorAsync"/>, threw, or the engine itself gave up.</summary>
+    /// <summary>The node called <see cref="IRunLog.ErrorAsync"/>, threw, or the engine itself gave up.</summary>
     Error,
 }
 
@@ -39,7 +39,7 @@ public enum ExecutionReportLevel
 /// <param name="Node">The node involved, or <c>null</c> for a run-level failure.</param>
 /// <param name="Message">The message the engine recorded.</param>
 /// <param name="Error">The exception, when there was one.</param>
-/// <param name="Attempt">The run's attempt number, as in <see cref="IRuntimeContext.Attempt"/>.</param>
+/// <param name="Attempt">The run's attempt number, as in <see cref="ITaskContext.Attempt"/>.</param>
 /// <param name="Order">The node's compile order, or <c>-1</c> when it has none.</param>
 /// <param name="Level">
 /// <see cref="ExecutionReportLevel.Error"/> unless a node reported a warning. Everything the engine records on its
@@ -65,9 +65,9 @@ public readonly record struct ExecutionError(
 /// </para>
 /// <para>
 /// <b>Two ways in.</b> The engine reports what it sees itself — a node that threw, a host contract that gave up,
-/// the redirect cap, a cancellation. A node reports through <see cref="IRuntimeContext.ErrorAsync"/> /
-/// <see cref="IRuntimeContext.WarnAsync"/>, which await the sink so the record is ordered with the run; a node
-/// calling the synchronous <see cref="IRuntimeContext.Error"/>/<see cref="IRuntimeContext.Warn"/> is writing to
+/// the redirect cap, a cancellation. A node reports through <see cref="IRunLog.ErrorAsync"/> /
+/// <see cref="IRunLog.WarnAsync"/>, which await the sink so the record is ordered with the run; a node
+/// calling the synchronous <see cref="IRunLog.Error"/>/<see cref="IRunLog.Warn"/> is writing to
 /// the log only, by design — those methods have to stay non-blocking.
 /// </para>
 /// <para>
