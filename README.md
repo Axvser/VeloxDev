@@ -10,11 +10,9 @@
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-skills-d97757)](skills/)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE.txt)
 
-<a href="Assets/promo/veloxdev-promo.mp4">
-  <img src="Assets/promo/veloxdev-promo.gif" width="100%" alt="VeloxDev: build a workflow graph, compile it, and run it through the CLI">
-</a>
+<img src="Assets/veloxdev-promo.gif" width="100%" alt="VeloxDev: build a workflow graph, compile it, and run it through the CLI">
 
-<sub>**VeloxDev in 18 seconds** · build the graph, compile it, run it from the terminal. [MP4](Assets/promo/veloxdev-promo.mp4)</sub>
+<sub>**VeloxDev in 18 seconds** · build the graph, compile it, run it from the terminal.</sub>
 
 </div>
 
