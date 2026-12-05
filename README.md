@@ -11,45 +11,34 @@
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-skills-d97757)](skills/)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE.txt)
 
-<img src="Assets/promo/00-overview.gif" width="100%" alt="VeloxDev overview: a real node editor, seven GUIs, the pipeline, the four layers and the Claude skills">
+<a href="Assets/promo/veloxdev-promo.mp4">
+  <img src="Assets/promo/veloxdev-promo.gif" width="100%" alt="VeloxDev: build a workflow graph, compile it, and run it through the CLI">
+</a>
 
-<sub>**Overview** · six beats: the real editor, seven GUIs, the pipeline, the four layers, the skills, the close.</sub>
+<sub>**VeloxDev in 18 seconds** · build the graph, compile it, run it from the terminal. [MP4](Assets/promo/veloxdev-promo.mp4) · [source](Assets/promo/remotion/)</sub>
 
 </div>
 
-## Workflow — the core film
+## Workflow — the core idea
 
-<img src="Assets/promo/01-workflow.gif" width="100%" alt="Workflow: a partial node class becomes a node card, slot channels limit the wiring, edits are commands, and the compiler turns the tree into chain, branch and parallel segments">
+A partial node class becomes a node card; slot channels limit the wiring; edits are commands; the compiler turns the tree into chain, branch and parallel segments. The same graph runs in the editor, in CI, and through the CLI/MCP server.
 
-<sub><code>skills/veloxdev-create-workflow</code> · a tree of nodes, slots and links — edited or executed.</sub>
+## Skills
 
-## One skill per film
+Each capability ships as a Claude Code skill:
 
-<table>
-<tr>
-<td align="center" width="50%"><b>ViewModels</b><br><img src="Assets/promo/02-viewmodels.gif" width="100%" alt="A VeloxProperty field becomes an observable property with an (old, new) callback, and an async method becomes a typed command"><br><sub><code>skills/veloxdev-write-viewmodels</code> · write the node, not the plumbing.</sub></td>
-<td align="center" width="50%"><b>Animation</b><br><img src="Assets/promo/03-animation.gif" width="100%" alt="A transition chain on opacity with cubic easing, then the easing curve families"><br><sub><code>skills/veloxdev-create-animation</code> · motion is a transition: declare it, reuse it, chain it.</sub></td>
-</tr>
-<tr>
-<td align="center" width="50%"><b>Themes</b><br><img src="Assets/promo/04-themes.gif" width="100%" alt="Declared Light and Dark palettes, then jump, animated transition and a runtime override"><br><sub><code>skills/veloxdev-switch-themes</code> · one palette, any surface — and the change can animate.</sub></td>
-<td align="center" width="50%"><b>Tick loop</b><br><img src="Assets/promo/05-tick.gif" width="100%" alt="A tickable channel with five lifecycle hooks on one timeline"><br><sub><code>skills/veloxdev-tick-loop</code> · a Unity-style frame loop for any class.</sub></td>
-</tr>
-<tr>
-<td align="center" width="50%"><b>Aspects</b><br><img src="Assets/promo/06-aspects.gif" width="100%" alt="Caller, proxy and target, with before, coverage and after hooks"><br><sub><code>skills/veloxdev-add-aspects</code> · cross-cutting behaviour without editing the member body.</sub></td>
-<td align="center" width="50%"><b>AI control</b><br><img src="Assets/promo/07-ai.gif" width="100%" alt="Prompt, tool, policy and graph, with MCP, skills, sub-agents and permission modes"><br><sub><code>skills/veloxdev-drive-workflow-with-ai</code> · the Agent edits the same graph through the same commands.</sub></td>
-</tr>
-</table>
+- [`veloxdev-create-workflow`](skills/veloxdev-create-workflow/) — trees, slots, links, compile and run.
+- [`veloxdev-write-viewmodels`](skills/veloxdev-write-viewmodels/) — write the node, not the plumbing.
+- [`veloxdev-create-animation`](skills/veloxdev-create-animation/) — motion as transitions.
+- [`veloxdev-switch-themes`](skills/veloxdev-switch-themes/) — one palette, any surface.
+- [`veloxdev-tick-loop`](skills/veloxdev-tick-loop/) — a frame loop for any class.
+- [`veloxdev-add-aspects`](skills/veloxdev-add-aspects/) — cross-cutting behaviour without editing the member body.
+- [`veloxdev-drive-workflow-with-ai`](skills/veloxdev-drive-workflow-with-ai/) — the Agent edits the same graph through the same commands.
+- [`veloxdev-use-workflow-cli`](skills/veloxdev-use-workflow-cli/) — load, inspect, edit, compile and run from a terminal or CI.
 
 ## CLI and MCP
 
-<img src="Assets/promo/08-cli.gif" width="100%" alt="A stdio MCP session loads an archive and its assemblies into an isolated worker, then a one-shot run writes its output tree">
-
-<sub><code>skills/veloxdev-use-workflow-cli</code> · load, inspect, edit, compile and run from a terminal or CI.</sub>
-
-Every film is 1280 × 720 at 15 fps. Each skill film is one of the
-[`skills/`](skills/) `SKILL.md` files, and each film is also a VeloxDev workflow
-archive that `veloxdev run` executes end to end. Beats and verification:
-[Assets/promo/README.md](Assets/promo/README.md).
+`veloxdev` loads a workflow archive with its component assemblies, exposes the native tools over stdio MCP, compiles and runs the graph in an isolated worker, and manages redirects, checkpoints and logs. See [`skills/veloxdev-use-workflow-cli`](skills/veloxdev-use-workflow-cli/).
 
 ## Packages
 
