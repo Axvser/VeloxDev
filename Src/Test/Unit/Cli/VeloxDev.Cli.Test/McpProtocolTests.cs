@@ -44,8 +44,10 @@ public class McpProtocolTests
         Assert.IsTrue(tools.Any(t => t.Name == "RunCompiledWorkflow"), "execution was explicitly allowed");
         Assert.IsTrue(tools.Any(t => t.Name == "GetNodeResult"), "the terminal role is exposed too");
         Assert.IsTrue(tools.Any(t => t.Name == "SetRedirectOnError"), "the host redirect setting is agent-visible");
-        Assert.IsFalse(tools.Any(t => t.Name == "PauseCompiledRun"),
-            "the default surface is isolated; handle-based runs are not in the server process");
+        Assert.IsTrue(tools.Any(t => t.Name == "PauseCompiledRun"),
+            "the isolated surface proxies handle controls to the worker process");
+        Assert.IsTrue(tools.Any(t => t.Name == "ListCompiledRuns"),
+            "the isolated surface lists worker-owned handles");
 
         // GetCapabilities must describe the same surface the client just listed — including the redirect tools,
         // which McpHost registers directly and which a hand-maintained list can forget.

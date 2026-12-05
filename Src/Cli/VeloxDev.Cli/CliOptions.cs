@@ -33,8 +33,8 @@ internal sealed class CliOptions
           --http-port <n>        HTTP port (default 8787).
           --http-token <token>   Bearer token for HTTP; defaults to VELOXDEV_MCP_TOKEN. Required for --http.
           --in-process-execution DEBUG/CONTROLLED HOST ONLY. Run node code inside the MCP server instead of a
-                                 child process. Enables handle/pause/status tools, but a hanging or crashing
-                                 node takes the server down with it. Never use for untrusted nodes.
+                                 child process. The handle/pause/status tools are available in isolated mode
+                                 too; this flag only removes crash isolation. Never use for untrusted nodes.
           --redirect-on-error <index>
                                  Host-level fallback for a node that reports an error but does not implement
                                  IRedirectable: re-run from this upstream node. 0-based ListNodes index.
@@ -101,6 +101,30 @@ internal sealed class CliOptions
     public bool ShowHelp { get; private set; }
 
     private CliOptions() { }
+
+    /// <summary>Builds the options a worker process uses to load its snapshot; worker mode is internal.</summary>
+    internal static CliOptions CreateWorker(
+        string archive,
+        IReadOnlyList<string> assemblies,
+        string? rootType,
+        string? checkpointFile,
+        string? logFile,
+        string? workspace)
+    {
+        var options = new CliOptions
+        {
+            Mode = "worker",
+            Archive = archive,
+            RootType = rootType,
+            CheckpointFile = checkpointFile,
+            LogFile = logFile,
+            Workspace = workspace,
+            AllowExecution = true,
+            InProcessExecution = true,
+        };
+        options.Assemblies.AddRange(assemblies);
+        return options;
+    }
 
     public static CliOptions Parse(string[] args)
     {

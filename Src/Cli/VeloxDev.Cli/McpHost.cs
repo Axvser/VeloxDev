@@ -27,6 +27,9 @@ internal static class McpHost
 
         await using var host = WorkflowSessionHost.Create(options);
         await using var jobs = new WorkerJobRegistry();
+        await using var worker = host.Current.ExecutionEnabled && !host.Current.InProcessExecution
+            ? new WorkerControlClient(options)
+            : null;
         var session = host.Current;
 
         var builder = Host.CreateApplicationBuilder();
@@ -57,6 +60,8 @@ internal static class McpHost
             mcp.WithTools(new RedirectTools(host));
         if (session.ExecutionEnabled && !session.InProcessExecution)
             mcp.WithTools(new ExecutionTools(host, jobs));
+        if (worker is not null)
+            mcp.WithTools(new WorkerHandleTools(worker, host));
 
         await builder.Build().RunAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -65,6 +70,9 @@ internal static class McpHost
     {
         await using var host = WorkflowSessionHost.Create(options);
         await using var jobs = new WorkerJobRegistry();
+        await using var worker = host.Current.ExecutionEnabled && !host.Current.InProcessExecution
+            ? new WorkerControlClient(options)
+            : null;
         var session = host.Current;
 
         var builder = WebApplication.CreateBuilder();
@@ -91,6 +99,8 @@ internal static class McpHost
             mcp.WithTools(new RedirectTools(host));
         if (session.ExecutionEnabled && !session.InProcessExecution)
             mcp.WithTools(new ExecutionTools(host, jobs));
+        if (worker is not null)
+            mcp.WithTools(new WorkerHandleTools(worker, host));
 
         var app = builder.Build();
         var expected = Encoding.UTF8.GetBytes("Bearer " + options.HttpToken);
