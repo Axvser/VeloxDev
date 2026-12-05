@@ -203,7 +203,7 @@ internal static class McpHost
 
     // A raw IPv6 literal needs brackets in a URL; a plain host name or IPv4 address does not.
     private static string FormatHost(string host)
-        => host.Contains(':') && !host.StartsWith("[", StringComparison.Ordinal)
+        => host.Contains(':') && !host.StartsWith('[')
             ? $"[{host}]"
             : host;
 
