@@ -21,16 +21,16 @@
 		<PackageReference Include="Microsoft.Agents.AI" Version="1.22.0" />
 		<PackageReference Include="Microsoft.Extensions.AI" Version="10.10.0" />
 		<PackageReference Include="ModelContextProtocol" Version="2.2.0" />
-		<ProjectReference Include="../../Core/VeloxDev.Core/VeloxDev.Core.csproj" Condition="'$(Configuration)' == 'Debug'" />
-		<ProjectReference Include="../VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj" Condition="'$(Configuration)' == 'Debug'" />
-		<PackageReference Include="VeloxDev.Core" Version="14.0.0" Condition="'$(Configuration)' != 'Debug'" />
-		<PackageReference Include="VeloxDev.Extensions.Execution" Version="14.0.0" Condition="'$(Configuration)' != 'Debug'" />
+		<ProjectReference Include="../../Core/VeloxDev.Core/VeloxDev.Core.csproj" Condition="'$(Configuration)' == 'Debug' Or '$(VeloxDevLocalCore)' == 'true'" />
+		<ProjectReference Include="../VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj" Condition="'$(Configuration)' == 'Debug' Or '$(VeloxDevLocalCore)' == 'true'" />
+		<PackageReference Include="VeloxDev.Core" Version="14.0.0" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
+		<PackageReference Include="VeloxDev.Extensions.Execution" Version="14.0.0" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
 	</ItemGroup>
 
 	<!-- 本项目自己也用生成器特性，而 analyzer 不随 ProjectReference 传递。 -->
 	<ItemGroup>
-		<ProjectReference Include="../../Generators/VeloxDev.Core.Generator/VeloxDev.Core.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Condition="'$(Configuration)' == 'Debug'" />
-		<PackageReference Include="VeloxDev.Core.Generator" Version="14.0.0" Condition="'$(Configuration)' != 'Debug'" />
+		<ProjectReference Include="../../Generators/VeloxDev.Core.Generator/VeloxDev.Core.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Condition="'$(Configuration)' == 'Debug' Or '$(VeloxDevLocalCore)' == 'true'" />
+		<PackageReference Include="VeloxDev.Core.Generator" Version="14.0.0" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
 	</ItemGroup>
 
 	<ItemGroup>
