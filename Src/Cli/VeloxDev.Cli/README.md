@@ -102,8 +102,9 @@ other path, including the MCP endpoint and `GET /metrics`, requires `Authorizati
 - `/metrics` returns Prometheus text. Metrics are enabled automatically in HTTP mode (and by `--metrics` in
   stdio), so this endpoint needs no extra flag.
 - The token is read with precedence `--http-token-file` > `VELOXDEV_MCP_TOKEN` > `--http-token`; a file contributes
-  its first non-empty line. When the effective source is `--http-token`, startup writes one stderr warning because
-  the value is visible in the process list. The token is never logged.
+  its first non-empty line. When `--http-token` is supplied on the command line — even if a file or env var wins
+  precedence — startup writes one stderr warning because the value is visible in the process list. The token is
+  never logged.
 - `--http-max-body-bytes` caps a request body (default 4 MiB). `--http-rate-limit` limits MCP requests per minute
   per remote IP (default `0` = off); `/health` and `/ready` are exempt. Over-limit MCP calls return `429`.
 - `--http-cert`/`--http-cert-password` serve HTTPS from a PKCS#12 file; `--http-cert-pem` + `--http-key-pem` do the
@@ -167,7 +168,6 @@ per check.
 
 `veloxdev --version`, `veloxdev -v` and `veloxdev version` print the CLI's informational version (including the
 SourceLink commit suffix) to standard output and exit `0`. No archive is required.
-
 
 ## The archive and its manifest
 

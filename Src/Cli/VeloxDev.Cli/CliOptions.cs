@@ -155,6 +155,9 @@ internal sealed class CliOptions
     public string? HttpToken { get; private set; }
     public string? HttpTokenFile { get; private set; }
     public HttpTokenSource HttpTokenSource { get; private set; } = HttpTokenSource.None;
+
+    /// <summary>Whether <c>--http-token</c> appeared on the command line, even if a file or env var won precedence.</summary>
+    public bool HttpTokenArgumentSupplied { get; private set; }
     public int HttpMaxBodyBytes { get; private set; } = 4 * 1024 * 1024;
     public int HttpRateLimit { get; private set; }
     public string? HttpCert { get; private set; }
@@ -326,6 +329,7 @@ internal sealed class CliOptions
                     break;
                 case "--http-token":
                     options.HttpToken = Value();
+                    options.HttpTokenArgumentSupplied = true;
                     break;
                 case "--http-token-file":
                     options.HttpTokenFile = Value();
