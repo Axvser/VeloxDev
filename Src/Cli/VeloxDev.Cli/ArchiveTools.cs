@@ -1,6 +1,7 @@
 ﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using ModelContextProtocol.Server;
 using VeloxDev.Serialization;
@@ -12,7 +13,7 @@ namespace VeloxDev.Cli;
 /// pulling in an assembly the archive did not declare, and switching documents without restarting.
 /// </summary>
 [McpServerToolType]
-internal sealed class ArchiveTools(WorkflowSessionHost host)
+internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient? worker = null)
 {
     [McpServerTool(Name = "ArchiveInfo", ReadOnly = true)]
     [Description("Reports the archive this process loaded: path, root type, node/link counts, execution mode, redirect target, checkpoint and log files, the dependency assemblies already loaded, the task/assembly-staging and run-log directories, and the Core version. Call this first when you are unsure which graph you are operating.")]
@@ -23,7 +24,7 @@ internal sealed class ArchiveTools(WorkflowSessionHost host)
     }
 
     [McpServerTool(Name = "LoadArchive", Destructive = true, OpenWorld = true)]
-    [Description("Replaces the loaded workflow with another archive without restarting the server. Unsaved edits to the current graph are discarded. Assemblies listed in the new archive's manifest (and any supplied here) are loaded first; loading runs their code. Refused in --in-process-execution mode because run handles belong to the old session. The tool list stays valid; every tool resolves the new session.")]
+    [Description("Replaces the loaded workflow with another archive without restarting the server. Unsaved edits to the current graph are discarded. Active isolated run handles from the old archive are stopped and returned as retiredHandles; a replacement worker starts on the next StartCompiledWorkflow. Refused in --in-process-execution mode because run handles belong to the old session. The tool list stays valid; every tool resolves the new session.")]
     public async Task<string> LoadArchive(
         [Description("Path to the workflow document.")] string path,
         [Description("Optional manifest path; defaults to <archive>.manifest.json when present.")] string? manifest = null,
@@ -39,13 +40,19 @@ internal sealed class ArchiveTools(WorkflowSessionHost host)
         var auditArguments = JsonSerializer.Serialize(new { path, manifest, assemblies, rootType, redirectOnError });
         try
         {
+            // Retire before building the next session. A failure here leaves the current archive and its worker
+            // untouched; the caller can retry after resolving the worker's error.
+            var retired = worker is null
+                ? (IReadOnlyList<string>)[]
+                : await worker.RetireAllAsync(cancellationToken).ConfigureAwait(false);
+
             await host.ReloadAsync(
                 new ArchiveRequest(path, manifest, assemblies ?? [], rootType),
                 redirectOnError,
                 cancellationToken).ConfigureAwait(false);
 
             using var lease = host.Acquire();
-            var described = lease.Session.Describe();
+            var described = AddRetired(lease.Session.Describe(), retired);
             host.RecordToolCall("LoadArchive", auditArguments, ok: true, described.Length,
                 Stopwatch.GetElapsedTime(started));
             return described;
@@ -352,6 +359,28 @@ internal sealed class ArchiveTools(WorkflowSessionHost host)
         {
             return false;
         }
+    }
+
+    private static string AddRetired(string described, IReadOnlyList<string> retired)
+    {
+        if (retired.Count == 0) return described;
+
+        try
+        {
+            if (JsonNode.Parse(described) is JsonObject result)
+            {
+                result["retiredHandles"] = new JsonArray(retired
+                    .Select(handle => (JsonNode?)JsonValue.Create(handle))
+                    .ToArray());
+                return result.ToJsonString();
+            }
+        }
+        catch (JsonException)
+        {
+            // The session description is normally JSON; a non-JSON answer is still a successful reload.
+        }
+
+        return described;
     }
 
     private static string Error(string message)

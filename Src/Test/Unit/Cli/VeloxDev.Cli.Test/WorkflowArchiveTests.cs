@@ -35,7 +35,7 @@ public class WorkflowArchiveTests
         fixture.WriteManifest("""
             {
               "packages": [
-                { "id": "MyCompany.Nodes", "version": "1.2.3", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
+                { "id": "MyCompany.Nodes", "version": "1.2.3", "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "requireSignature": true },
                 { "id": "MyCompany.Helpers", "version": "2.0.0-beta.1", "targetFramework": "net8.0" }
               ]
             }
@@ -46,6 +46,7 @@ public class WorkflowArchiveTests
         Assert.AreEqual(2, archive.Packages.Count);
         Assert.AreEqual("MyCompany.Nodes", archive.Packages[0].Id);
         Assert.AreEqual("1.2.3", archive.Packages[0].Version);
+        Assert.IsTrue(archive.Packages[0].RequireSignature);
         Assert.AreEqual("net8.0", archive.Packages[1].TargetFramework);
     }
 
