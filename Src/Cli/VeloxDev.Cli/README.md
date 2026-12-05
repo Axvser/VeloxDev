@@ -24,6 +24,7 @@ Install from NuGet:
 ```powershell
 dotnet tool install --global VeloxDev.Cli
 veloxdev --help
+veloxdev --version
 ```
 
 Omit `--version` for the newest stable, or pin with `--version <x.y.z>`. The CLI bundles
@@ -69,23 +70,65 @@ project; `mcp` and `run` only load existing documents.
 
 ```text
 veloxdev mcp --archive <graph.json> [--manifest <path>] [--assembly <path>]...
-             [--http] [--http-port <n>] [--http-token <token>]
+             [--http] [--http-host <host>] [--http-port <n>] [--http-token <token>]
+             [--http-token-file <path>] [--http-max-body-bytes <n>] [--http-rate-limit <n>]
+             [--http-cert <pfx> [--http-cert-password <pwd>] | --http-cert-pem <pem> --http-key-pem <key>]
              [--allow-execution] [--in-process-execution] [--strict-plugin-versions]
              [--single-archive] [--no-assembly-copy] [--no-run-csv]
              [--redirect-on-error <nodeIndex>] [--checkpoint-file <path>] [--log-file <path>]
+             [--log-level <trace|debug|info|warn|error>] [--log-format <text|json>]
+             [--metrics] [--audit-file <path>]
+             [--allow-tool <name>]... [--deny-tool <name>]... [--read-only]
+             [--max-result-chars <n>] [--worker-max-memory-mb <n>] [--save-lock-timeout-ms <n>]
              [--max-concurrent-runs <n>] [--worker-kill-grace-ms <n>] [--workspace <dir>]
+             [--restore] [--restore-source <url>] [--verify-package-signatures] [--strict-security]
 ```
 
 Starts the MCP server. **stdio is the default**: standard output is the JSON-RPC stream; all logging goes to
-standard error.
-
-`--http` switches to HTTP/SSE. It binds `127.0.0.1` by default (use `--http-port`, default `8787`) and requires
-`Authorization: Bearer <token>` on every request. The token is `--http-token` or `VELOXDEV_MCP_TOKEN`; missing or
-wrong credentials return `401`. The startup line prints the exact URL. Do not expose it beyond localhost without
-a TLS/reverse-proxy layer.
+standard error. `--log-level` defaults to `warn` so a stdio client sees no diagnostics unless asked;
+`--log-format json` writes one object per line with `ts`, `level`, `event` and structured fields.
 
 The startup archive can be replaced at runtime with `LoadArchive` (isolated execution only); the tool list stays
 valid and every tool resolves the new session.
+
+#### HTTP transport and endpoints
+
+`--http` switches to Streamable HTTP. It binds `--http-host` (default `127.0.0.1`) and `--http-port` (default
+`8787`). `GET /health` and `GET /ready` are unauthenticated so a container/orchestrator can probe them; every
+other path, including the MCP endpoint and `GET /metrics`, requires `Authorization: Bearer <token>`.
+
+- `/health` returns `200 {"status":"ok"}`.
+- `/ready` returns `200` while serving and `503` once shutdown begins.
+- `/metrics` returns Prometheus text. Metrics are enabled automatically in HTTP mode (and by `--metrics` in
+  stdio), so this endpoint needs no extra flag.
+- The token is read with precedence `--http-token-file` > `VELOXDEV_MCP_TOKEN` > `--http-token`; a file contributes
+  its first non-empty line. When the effective source is `--http-token`, startup writes one stderr warning because
+  the value is visible in the process list. The token is never logged.
+- `--http-max-body-bytes` caps a request body (default 4 MiB). `--http-rate-limit` limits MCP requests per minute
+  per remote IP (default `0` = off); `/health` and `/ready` are exempt. Over-limit MCP calls return `429`.
+- `--http-cert`/`--http-cert-password` serve HTTPS from a PKCS#12 file; `--http-cert-pem` + `--http-key-pem` do the
+  same from PEM. HTTP remains the default. Binding a non-loopback address without TLS exposes the unauthenticated
+  probes and the bearer token to the network — put TLS and a proxy in front.
+
+#### Tool policy
+
+`--deny-tool <name>` removes a tool; `--allow-tool <name>` is an allowlist (when any is given, every other tool is
+removed). Both are repeatable and deny wins. `--read-only` keeps only read-only tools: the toolkit's Query, Graph,
+Analytics and State categories plus the read-only archive tools. Mutation, layout, execution, redirect and the
+archive write/load/apply tools are removed. The policy is applied when the tool list is built and re-checked when a
+call arrives, and `GetCapabilities.toolPolicy` reports the effective profile.
+
+#### Observability and reliability
+
+- `--metrics` exposes `GetMetrics`: per-tool count, total duration and failures, plus active/started/completed runs.
+  HTTP enables metrics automatically. `GET /metrics` renders the same counters in Prometheus format.
+- `--audit-file <path>` appends every tool audit entry as one JSONL line and flushes after each call. It goes
+  through the workspace rule; `GetAuditLog` keeps reading the in-memory ring.
+- `--max-result-chars <n>` truncates any tool result longer than `n` characters with an explicit `status:
+  truncated` envelope (`0` = no CLI cap; the library's own native cap still applies).
+- `--worker-max-memory-mb <n>` sets `DOTNET_GCHeapHardLimit` (hex bytes) on isolated worker processes.
+- `--save-lock-timeout-ms <n>` is how long `SaveArchive` waits for `<archive>.lock` (default 10000). The lock is a
+  `FileShare.None` handle, so a crashed process releases it automatically; the timeout failure names the lock file.
 
 ### `run`
 
@@ -104,6 +147,27 @@ run may have succeeded, but the artifact the caller asked for does not exist. `-
 the toolkit's own timeout and reports `status: error` (exit 1); the isolated MCP surface additionally kills a worker
 that ignores cancellation and reports `outcome: Cancelled` with `timedOut`. This is also the process the MCP server
 uses as its worker.
+
+### `doctor`
+
+```text
+veloxdev doctor [--archive <graph.json>] [--manifest <path>] [--assembly <path>]...
+                [--workspace <dir>] [--allow-execution] [--in-process-execution]
+                [--http] [--http-token-file <path>] [--json]
+```
+
+A read-only preflight. It checks the runtime, archive and manifest existence/parse, every named assembly file,
+plugin version drift, workspace containment, HTTP token presence and the execution mode. Plugin drift is read from
+assembly metadata (`PEReader`/`MetadataReader`) — **no plugin code is loaded**. `--archive` is optional; without it
+the archive-dependent checks are reported as a warning. Exit code is `0` when there are no errors and `1` otherwise;
+warnings alone still exit `0`. `--json` prints one report object; the default is one `[status] name: message` line
+per check.
+
+### `version`
+
+`veloxdev --version`, `veloxdev -v` and `veloxdev version` print the CLI's informational version (including the
+SourceLink commit suffix) to standard output and exit `0`. No archive is required.
+
 
 ## The archive and its manifest
 
@@ -166,6 +230,10 @@ A manifest may list pinned NuGet packages for cases where the local DLLs are abs
 - `sha256` is optional; when present it is checked against the restored `.nupkg` before any assembly is loaded.
 - `requireSignature: true` runs `dotnet nuget verify --all` on that package; `--verify-package-signatures` does the
   same for every restored package. A failed or missing signature is fatal and no assembly is copied.
+- Signature verification is **opt-in** and stays opt-in: `--verify-package-signatures` or per-package
+  `requireSignature`. `--strict-security` is the stricter profile — with `--restore` it verifies every package,
+  refuses `--http-token` on the command line, and requires HTTPS when the HTTP host is not loopback. It never
+  changes a default.
 - Restored assemblies are copied into the task directory and loaded through the same `PluginLoader` path as
   `--assembly`; the host's `VeloxDev.*` packages are never replaced.
 - `targetFramework` is advisory; the restore project targets the CLI's `net8.0` and NuGet selects compatible assets.
@@ -187,12 +255,16 @@ A manifest may list pinned NuGet packages for cases where the local DLLs are abs
   `--in-process-execution`, the toolkit additionally exposes node-level `ExecuteNode` / `BroadcastNode`;
   handle/pause/status are already available in the default isolated mode.
 - **Session** — `ArchiveInfo`, `LoadArchive`, `SaveArchive`, `LoadAssemblies`, `GetCapabilities`,
-  `GetAuditLog`, `ApplyBatch`, `SetRedirectOnError`, `ClearRedirectOnError`.
+  `GetAuditLog`, `ApplyBatch`, `SetRedirectOnError`, `ClearRedirectOnError`, plus `GetMetrics` when metrics
+  are enabled.
 - **Context** — resources `veloxdev://archive/info` and `veloxdev://archive/manifest`, plus the
   `workflow-operator` prompt carrying the same operating rules as the server instructions.
 
 `--workspace <dir>` is an optional path sandbox: every startup path, `LoadArchive`, `SaveArchive`,
-`LoadAssemblies`, checkpoint, log and `--output-tree` must stay below it. Without it, paths are unrestricted.
+`LoadAssemblies`, checkpoint, log, audit file and `--output-tree` must stay below it. Existing symbolic links and
+junctions are resolved before the prefix comparison, so a link inside the workspace cannot point a read or write
+outside it. Without `--workspace`, paths are unrestricted. `--allow-tool` / `--deny-tool` / `--read-only` narrow
+the advertised and invocable tool surface, as described under `mcp`.
 
 Editing tools change the in-memory graph. Call `SaveArchive` when the change should outlive the process; it
 writes compact JSON by default, copies the previous document to `<path>.bak` before replacing it, and accepts
@@ -261,8 +333,10 @@ veloxdev mcp --archive graph.json --assembly lib/MyNodes.dll --allow-execution -
 Authorization: Bearer <token>
 ```
 
-The token comes from `--http-token` or `VELOXDEV_MCP_TOKEN`. The server binds `127.0.0.1` by default; a missing or
-wrong token is rejected with `401` before any MCP request runs.
+The token comes from `--http-token-file`, `VELOXDEV_MCP_TOKEN` or `--http-token` (in that precedence order). The
+server binds `127.0.0.1` by default; a missing or wrong token is rejected with `401` before any MCP request runs.
+The unauthenticated `/health` and `/ready` probes are the only exceptions; `/metrics` needs the token too. Use
+`--http-cert`/`--http-cert-pem` for TLS, or keep the bind on loopback and terminate TLS at a reverse proxy.
 
 For development, `dotnet run --project Src/Cli/VeloxDev.Cli -- mcp --archive ...` works the same way.
 
@@ -316,19 +390,27 @@ the worker can agree on.
   It is not a remote execution API; do not expose it through a proxy.
 - **Run state is not merged automatically.** The worker's post-run tree is written and returned as `stateFile`;
   adopting it is an explicit `LoadArchive`, so edits made while the run was in flight are not silently discarded.
-- **Results are capped at 64 KiB.** A long `ListNodes`, `SerializeWorkflow` or run payload can be replaced by a
-  truncation envelope. `--log-file` keeps the full run log on disk.
+- **Results are capped.** The library caps native tool results at 64 KiB; `--max-result-chars` adds an optional
+  CLI-level cap over every tool with a `status: truncated` envelope. `--log-file` keeps the full run log on disk.
 - **Node code must not write to stdout.** In a worker, stray output makes the result non-JSON and the call is
   reported as a worker failure; in-process, it corrupts the MCP protocol stream. Log through `IRuntimeContext.Log`
   (or stderr), never `Console.WriteLine`.
-- **Transport is local by default.** stdio is the default; `--http` binds localhost and requires a bearer token. There is no multi-tenant session isolation or per-tool approval inside the server; the MCP client's own approval UI is the gate.
-- **The workspace sandbox is opt-in.** Without `--workspace`, `SaveArchive`, `LoadAssemblies`, checkpoints and
-  logs accept any path the process can reach. Set it when the server serves one project.
+- **Transport is local by default.** stdio is the default; `--http` binds `127.0.0.1` unless `--http-host` says
+  otherwise and requires a bearer token. `/health` and `/ready` are deliberately unauthenticated; keep the bind on
+  loopback unless a TLS-terminating proxy is in front. There is no multi-tenant session isolation or per-tool
+  approval inside the server; the MCP client's own approval UI is the gate, and `--allow-tool` / `--deny-tool` /
+  `--read-only` are the server-side narrowing controls.
+- **The workspace sandbox is opt-in.** Without `--workspace`, `SaveArchive`, `LoadAssemblies`, checkpoints, logs
+  and the audit file accept any path the process can reach. Set it when the server serves one project. Existing
+  links are resolved; a link whose target is outside the workspace is refused.
+- **Copies of the process coordinate saves.** `SaveArchive` takes `<archive>.lock` with `FileShare.None`; a second
+  process waits up to `--save-lock-timeout-ms` and then fails instead of interleaving writes.
 - **The tool package is local.** `dotnet pack` builds `VeloxDev.Cli`; it reaches NuGet only through the release
   step. Until then, install it from the package folder.
 - **Plugins are never unloaded.** The default load context unifies by simple name; version mismatches are
-  reported as warnings, not isolated. There is no per-plugin `AssemblyLoadContext`; package signatures are verified only with the explicit
-  `--verify-package-signatures` or `requireSignature` opt-in.
+  reported as warnings, not isolated. There is no per-plugin `AssemblyLoadContext`; package signatures stay
+  opt-in through `--verify-package-signatures`, per-package `requireSignature`, or the `--strict-security` profile.
+  `doctor` reports drift from metadata only and never loads a plugin.
 - **A derived tree brings its constructor.** If the root type builds services in its constructor — the demo
   `TreeViewModel` installs an `AgentHelper` — those services and their assemblies must be in the archive's
   dependency closure, and they must be able to run without a UI. A plain `TreeDefaultViewModel` archive does not
