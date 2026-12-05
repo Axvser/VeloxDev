@@ -74,7 +74,7 @@ jobs:
 
       - name: Upload core test results
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: core-test-results-${{ matrix.os }}
           path: ${{ runner.temp }}/test-results
@@ -162,7 +162,7 @@ jobs:
         run: ./DevTools/soak_trend.ps1 -DurationSeconds 1800 -OutputDirectory "$env:RUNNER_TEMP/soak"
       - name: Upload soak trend
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: soak-trend
           path: ${{ runner.temp }}/soak
@@ -190,7 +190,7 @@ jobs:
           dotnet Src/Test/Benchmarks/VeloxDev.Serialization.Benchmarks/bin/Debug/net10.0/VeloxDev.Serialization.Benchmarks.dll --scale 100 --filter "*SerializationBenchmarks*"
       - name: Upload benchmark report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-smoke
           path: ${{ runner.temp }}/bench
