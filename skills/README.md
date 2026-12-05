@@ -1,6 +1,6 @@
 # Skills
 
-Skills this repository ships. The eight developer skills are for developers using the
+Skills this repository ships. The nine developer skills are for developers using the
 library; `veloxdev-use-workflow-cli/` is an operator skill for the shipped headless CLI/MCP server.
 
 ## What these skills are for
@@ -47,7 +47,7 @@ A skill has one `SKILL.md` and, when it needs depth, a `references/` directory w
 
 ⚙ **No line-number citations.** A skill is self-contained outside this repository: it names types, members, files and commands, and it carries the guiding code. Line numbers rot when the source moves.
 
-The eight developer skills are written as a set, and a few link into a sibling: `veloxdev-write-viewmodels` links to `veloxdev-create-workflow`, `veloxdev-create-workflow` links to `veloxdev-create-animation` and `veloxdev-drive-workflow-with-ai`, and `veloxdev-create-adapter` links to `veloxdev-create-workflow`, `veloxdev-create-animation` and `veloxdev-switch-themes`. A skill still works alone; only those cross-links go dead.
+The nine developer skills are written as a set, and a few link into a sibling: `veloxdev-write-viewmodels` links to `veloxdev-create-workflow`, `veloxdev-create-workflow` links to `veloxdev-create-animation` and `veloxdev-drive-workflow-with-ai`, `veloxdev-observe-workflow` links to `veloxdev-create-workflow`, and `veloxdev-create-adapter` links to `veloxdev-create-workflow`, `veloxdev-create-animation` and `veloxdev-switch-themes`. A skill still works alone; only those cross-links go dead.
 
 `veloxdev-use-workflow-cli` is a standalone operator skill: it covers obtaining, launching and operating the CLI, and drives the workflow through the tool surface. It does not require the developer skills; its cross-links to `veloxdev-drive-workflow-with-ai` and `veloxdev-create-workflow` are for the underlying tool semantics and API, and the CLI reference in the repository covers the same ground.
 
@@ -67,7 +67,12 @@ A skill may ship a `references/` directory beside its `SKILL.md`. Those files ar
 | `veloxdev-add-aspects` | Wrapping behaviour around an existing member without editing it — `[AspectOriented]`, `Aop()`, and the before / instead-of / after hooks |
 | `veloxdev-write-viewmodels` | Writing ViewModels with the source generators — `[VeloxProperty]`, `[VeloxCommand]`, collection hooks, and interop with CommunityToolkit / Prism / ReactiveUI / Caliburn |
 | `veloxdev-tick-loop` | Putting a frame loop on any class — `[Tickable]`, `InitializeTickable()`, the `Awake` / `Start` / `Update` / `LateUpdate` / `FixedUpdate` hooks, channels, and `TickManager` |
+| `veloxdev-observe-workflow` | Monitoring compiled workflow runs with `VeloxDev.Extensions.Telemetry` — OTLP metrics and traces, observer/error-sink/checkpoint composition, health snapshots, and the Collector/Prometheus/Alertmanager/Grafana reference stack |
 | `veloxdev-use-workflow-cli` | Operating a running workflow through the headless CLI and its stdio MCP server — obtaining/installing the tool, client configuration, archive and dependency manifest, inspection/editing/compile/run tools, isolated workers and background jobs, redirects, checkpoints, logs and saving |
+
+## Dependency injection
+
+`VeloxDev.Extensions.DependencyInjection` is the Microsoft DI integration for graph, run and compile scopes. Register once with `AddVeloxDev`, attach the built provider with `UseVeloxDev`, and create runs with `WorkflowApp.CreateRun()` so the run scope is disposed with the context. The generated default helpers are container-aware; an explicit `<THelper>` or `SetHelper` still wins, and no registration falls back to the standard helpers. The registration and precedence rules live in [`veloxdev-create-workflow`](veloxdev-create-workflow/references/practices/execution.md#dependency-injection).
 
 ## Skills with references
 
@@ -81,6 +86,7 @@ A skill may ship a `references/` directory beside its `SKILL.md`. Those files ar
 | `veloxdev-add-aspects` | marking/proxies, hooks | aspects |
 | `veloxdev-tick-loop` | lifecycle, channels/manager | tick |
 | `veloxdev-write-viewmodels` | properties, commands, interop/diagnostics | MVVM |
+| `veloxdev-observe-workflow` | export/health, tracing, alerts | telemetry |
 | `veloxdev-use-workflow-cli` | launch, tools, headless | runtime |
 
 ## Keeping them accurate

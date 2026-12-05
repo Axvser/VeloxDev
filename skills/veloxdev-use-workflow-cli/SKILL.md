@@ -1,4 +1,4 @@
----
+﻿---
 name: veloxdev-use-workflow-cli
 description: Obtain, launch and operate VeloxDev.Cli — the headless workflow host and stdio MCP server — load a workflow archive with its component assemblies, inspect and edit the graph through the native tools, compile and run it in an isolated worker, manage background jobs, redirects, checkpoints and logs, and save the result. Use when an MCP client should drive a VeloxDev workflow, when installing or configuring VeloxDev.Cli in a client, or when running a graph from a terminal or CI.
 ---
@@ -51,8 +51,7 @@ Compatibility is decided at the view-model layer, not by matching majors.
 2. Judge each entry in `ArchiveInfo.compatibility.mismatches[]` (`wanted` = component, `loaded` = CLI):
    - `VeloxDev.Core` — `wanted >= loaded` is fine. `wanted < loaded` is fine only down to `10.0.1`, the
      first release with the completed AOT-friendly serializer. Below that, stop and tell the user.
-   - `VeloxDev.Core.Extension` — **any** difference is a risk to report to the user; Extension is not a
-     unified model layer and changes often.
+   - `VeloxDev.Extensions.Agent` and `VeloxDev.Extensions.Execution` — **any** difference is a risk to report to the user; the extension packages are not a unified model layer and change often.
 3. `incompatible` only labels a major difference. Confirm compatibility by loading and exercising the
    graph: `ListCreatableTypes`, `ValidateWorkflow`, then a run.
 
@@ -93,7 +92,7 @@ Translate that command and args into the client's own MCP configuration syntax.
 | `--archive <path>` | Required. The document loaded at startup. |
 | `--manifest <path>` | Sidecar path; defaults to `<archive>.manifest.json` when it exists. |
 | `--assembly <path>` | Extra dependency; repeatable. Also `--assemblies a.dll;b.dll`. |
-| `--strict-plugin-versions` | Refuse a plugin whose `VeloxDev.Core` / `VeloxDev.Core.Extension` reference has a different major version; the default loads it and warns. |
+| `--strict-plugin-versions` | Refuse a plugin whose `VeloxDev.Core`, `VeloxDev.Extensions.Agent` or `VeloxDev.Extensions.Execution` reference has a different major version; the default loads it and warns. |
 | `--single-archive` | Serve one document for the process lifetime; `LoadArchive` is refused, so runtime IDs stay stable. |
 | `--no-assembly-copy` | Load dependency DLLs from their source directory instead of the per-process copy. |
 | `--no-run-csv` | Do not write execution results to the run CSV; the export is on by default. |
@@ -101,7 +100,7 @@ Translate that command and args into the client's own MCP configuration syntax.
 | `--allow-execution` | Puts `RunCompiledWorkflow` / `GetNodeResult` and the job tools on the surface. |
 | `--in-process-execution` | Runs node code in the server; enables pause/resume and run handles; refuses `LoadArchive`; unsafe for untrusted graphs. |
 | `--redirect-on-error <index>` | Session-level host fallback for a node without `IRedirectable`. |
-| `--checkpoint-file <path>` | File-backed checkpoints instead of memory. |
+| `--checkpoint-file <path>` | File-backed checkpoints instead of memory; in-process execution only. |
 | `--log-file <path>` | Full run log on disk; the result names it as `logFile`. |
 | `--workspace <dir>` | Sandbox every read/write path to this existing directory. |
 | `--max-concurrent-runs <n>` | Worker concurrency (default 2; `0` = unlimited). |
@@ -164,7 +163,7 @@ an empty directory, the path is in [references/practices/headless.md](references
 
 ⚙ **Results are capped at 64 KiB.** A long `ListNodes`, `SerializeWorkflow` or run payload can become a truncation envelope. `--log-file` keeps full run logs on disk.
 
-⚙ **Plugins are not unloaded.** The default load context unifies by simple name. `ArchiveInfo.pluginWarnings` names direct `VeloxDev.Core` / `VeloxDev.Core.Extension` version mismatches, and `compatibility.status` says whether they are `unified` (minor/patch) or `incompatible` (major); the plugin still runs against the host's version.
+⚙ **Plugins are not unloaded.** The default load context unifies by simple name. `ArchiveInfo.pluginWarnings` names direct `VeloxDev.Core` / `VeloxDev.Extensions.Agent` / `VeloxDev.Extensions.Execution` version mismatches, and `compatibility.status` says whether they are `unified` (minor/patch) or `incompatible` (major); the plugin still runs against the host's version.
 
 ⚙ **The CLI is stdio-only.** One client, no HTTP/SSE, no authentication, no multi-tenant sessions. Approval is the MCP client's own tool-approval UI; the server has no permission mode of its own.
 

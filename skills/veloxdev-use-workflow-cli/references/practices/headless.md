@@ -1,4 +1,4 @@
-# Headless authoring — from no archive to a running workflow
+﻿# Headless authoring — from no archive to a running workflow
 
 The CLI operates an archive; it never creates one. This is the path that starts with an empty directory:
 build a component DLL, write one small archive with that DLL, then do everything else through the tools.
@@ -140,7 +140,8 @@ add `rootType` to the manifest or serialize through the base/interface so the ma
 ```
 
 Copy the built DLL to `run/lib/MyNodes.dll`. Assembly paths resolve relative to the manifest and **may not
-escape its directory**. The CLI already carries `VeloxDev.Core` and `VeloxDev.Core.Extension`; put any
+escape its directory**. The CLI already carries `VeloxDev.Core`, `VeloxDev.Extensions.Execution` and
+`VeloxDev.Extensions.Agent`; put any
 other dependency the component needs beside the DLL.
 
 ## 4. Drive the CLI

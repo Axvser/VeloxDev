@@ -1,4 +1,4 @@
-# The model side — Tree, Node, Slot, Link
+﻿# The model side — Tree, Node, Slot, Link
 
 Everything here is in `VeloxDev.Core`, namespace `VeloxDev.WorkflowSystem` (plus `VeloxDev.WorkflowSystem.StandardEx` for the standard operations — `StandardSendConnection`, `StandardCheckConnection`, the undo helpers — and `VeloxDev.Core.WorkflowSystem.CompilerEx` for the engine contracts). No UI framework is involved.
 
@@ -329,7 +329,7 @@ restored.Layout.UpdateCommand.Execute(null);               // recompute ActualSi
 
 ### Compiled plans
 
-`VeloxDev.Core.Extension` adds `CompiledGraphEx`:
+`VeloxDev.Extensions.Execution` adds `CompiledGraphEx`:
 
 ```csharp
 using VeloxDev.Serialization;

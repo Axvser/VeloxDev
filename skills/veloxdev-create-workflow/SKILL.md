@@ -1,6 +1,6 @@
----
+﻿---
 name: veloxdev-create-workflow
-description: Build a workflow editor in your own project with VeloxDev — reference the right package, author Tree/Node/Slot/Link ViewModels with [WorkflowBuilder], make nodes compute, compile and run a graph forwards or backwards, arrange a graph automatically, scaffold and customize the canvas views with the dotnet new template packs, and extend the library at its intended seams (custom link type, connection rules, variable port sets, a workflow view adapter for another GUI; a custom sampler is covered by veloxdev-create-animation) without patching generated code. Use when building or modifying a workflow editor, graph, node canvas, or its views.
+description: Build a workflow editor in your own project with VeloxDev — reference the right package, author Tree/Node/Slot/Link ViewModels with [WorkflowBuilder], make nodes compute, compile and run a graph forwards or backwards with checkpoints, idempotent effects and run/node timeouts, arrange a graph automatically, scaffold and customize the canvas views with the dotnet new template packs, and extend the library at its intended seams (custom link type, connection rules, variable port sets, a workflow view adapter for another GUI; a custom sampler is covered by veloxdev-create-animation) without patching generated code. Use when building or modifying a workflow editor, graph, node canvas, or its views.
 ---
 
 ## Responsibility
@@ -28,8 +28,10 @@ Everything else about this repository (how the adapters are built, how the demos
 | Model, canvas math, execution engine, auto-layout | `VeloxDev.Core` |
 | The canvas on screen | one adapter: `VeloxDev.WPF` · `VeloxDev.Avalonia` · `VeloxDev.WinUI` · `VeloxDev.MAUI` · `VeloxDev.WinForms` · `VeloxDev.Razor` · `VeloxDev.Jalium` |
 | `Serialize()` / `Deserialize()` | `VeloxDev.Core` itself — the entry points are extension methods in `VeloxDev.Serialization` (backed by `VeloxJsonSerializer`); no extra package |
-| Driving the graph from an LLM | `VeloxDev.Core.Extension` |
-| Saving a compiled plan | `VeloxDev.Core.Extension` (`CompiledGraphEx`) |
+| Driving the graph from an LLM | `VeloxDev.Extensions.Agent` |
+| Checkpoints, idempotent effects, run/node timeouts | `VeloxDev.Extensions.Execution` (`FileCheckpointStore`, `IdempotencyLedger`) |
+| Saving a compiled plan | `VeloxDev.Extensions.Execution` (`CompiledGraphEx`) |
+| Metrics, traces and alerts for runs | `VeloxDev.Extensions.Telemetry` (opt-in; [veloxdev-observe-workflow](../veloxdev-observe-workflow/SKILL.md) skill) |
 
 An adapter package brings `VeloxDev.Core` in transitively. Versions are deliberately not stated for installation: take the latest published. Rendering the canvas needs an adapter; using only the model and the engine needs neither.
 
@@ -50,6 +52,8 @@ An adapter package brings `VeloxDev.Core` in transitively. Versions are delibera
 | Write a node, slot, link or tree ViewModel | [references/practices/model.md](references/practices/model.md) |
 | Make a node actually compute something | [references/practices/execution.md](references/practices/execution.md) |
 | Run a chain, or ask "what would this node output?" | [references/practices/execution.md](references/practices/execution.md) |
+| Save a checkpoint, retry safely, or bound a run/node | [references/practices/execution.md](references/practices/execution.md#run-controls) |
+| Export metrics/traces or wire alerts | the [veloxdev-observe-workflow](../veloxdev-observe-workflow/SKILL.md) skill |
 | Save and restore a graph, or save a compiled plan | [references/practices/model.md](references/practices/model.md#serialization) |
 | Arrange nodes automatically | [references/practices/layout.md](references/practices/layout.md) |
 | Scaffold the whole canvas view layer (all seven roles) with `dotnet new` | [references/practices/templates.md](references/practices/templates.md) |
@@ -148,6 +152,9 @@ Read the symptom first, then the pitfall file. Each file records a failure the r
 | A node produces nothing during a compiled run | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
 | A fan-out branch sees stale data, or branches unexpectedly share state | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
 | A reroute or reverse query never reaches its target | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
+| A retry repeats an external effect | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
+| A timed-out node keeps running | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
+| Two workers overwrite a checkpoint | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
 | The canvas does not pan, or a link swallows every gesture | [references/pitfalls/view-and-input.md](references/pitfalls/view-and-input.md) |
 | The wheel scrolls the wrong thing, or a key chord does not reach the tree | [references/pitfalls/view-and-input.md](references/pitfalls/view-and-input.md) |
 | A generated view does not build, or its siblings cannot be found | [references/pitfalls/templates.md](references/pitfalls/templates.md) |

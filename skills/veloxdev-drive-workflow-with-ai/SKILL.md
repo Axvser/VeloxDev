@@ -1,4 +1,4 @@
----
+﻿---
 name: veloxdev-drive-workflow-with-ai
 description: Give an LLM control of a VeloxDev workflow graph — wire a WorkflowAgentScope onto a tree, hand the tools to an IChatClient through one context provider, set the host's policy gates and call budgets, document components for the model with [AgentContext] or a *.agentcontext.xml resource, load switchable skills (embedded documents or Agent-Skills folders on disk), connect external MCP servers, and dispatch background sub-agents — including using the MCP or skill subsystem on its own, without the workflow layer. Use when connecting an LLM or agent to a workflow graph, or when adding MCP servers, agent skills or sub-agents.
 ---
@@ -7,7 +7,7 @@ description: Give an LLM control of a VeloxDev workflow graph — wire a Workflo
 
 Turn a workflow `Tree` into a **tool surface** an LLM can operate: list and inspect nodes, create and delete them, connect slots, patch properties, run a compiled chain or reverse-compute one node's result — through the *same* undoable commands the GUI uses.
 
-Package: **`VeloxDev.Core.Extension`**. It also carries the compiled-graph and checkpoint helpers.
+Package: **`VeloxDev.Extensions.Agent`**. It depends on `VeloxDev.Extensions.Execution` (checkpoint / `FileCheckpointStore`, `IdempotencyLedger`, compiled-graph serialization) and `VeloxDev.Core`.
 
 ## The wiring
 
@@ -125,4 +125,4 @@ Read the symptom first, then the pitfall file.
 
 ⚙ `Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs` is a complete working host — scope setup, an MCP panel, a sub-agent panel (`SubAgentScope.ForClient(chatClient).WithSubAgentDepth(3)`), per-conversation tool assembly and the permission-mode wiring.
 
-⚙ The prompts that ship to the model are the English documents under `Src/Core/VeloxDev.Core.Extension/Resources/Workflow/en/` — the `Skills/`, `References/` and `Safety/` folders, injected by `ProvideProgressiveContextPrompt`. Read them to know what the model has already been told before you add to it.
+⚙ The prompts that ship to the model are the English documents under `Src/Extensions/VeloxDev.Extensions.Agent/Resources/Workflow/en/` — the `Skills/`, `References/` and `Safety/` folders, injected by `ProvideProgressiveContextPrompt`. Read them to know what the model has already been told before you add to it.
