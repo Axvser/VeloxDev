@@ -14,7 +14,7 @@
   <img src="Assets/promo/veloxdev-promo.gif" width="100%" alt="VeloxDev: build a workflow graph, compile it, and run it through the CLI">
 </a>
 
-<sub>**VeloxDev in 18 seconds** · build the graph, compile it, run it from the terminal. [MP4](Assets/promo/veloxdev-promo.mp4) · [source](Assets/promo/remotion/)</sub>
+<sub>**VeloxDev in 18 seconds** · build the graph, compile it, run it from the terminal. [MP4](Assets/promo/veloxdev-promo.mp4)</sub>
 
 </div>
 
