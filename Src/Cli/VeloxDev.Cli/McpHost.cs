@@ -38,7 +38,7 @@ internal static class McpHost
         // Hosting's default console logger writes to stdout, which would corrupt the JSON-RPC stream. Every
         // log line, including the SDK's own, goes to stderr instead.
         builder.Logging.ClearProviders();
-        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+        builder.Logging.SetMinimumLevel(ToMicrosoftLevel(options.LogLevel));
         builder.Logging.AddConsole(console =>
             console.LogToStandardErrorThreshold = LogLevel.Trace);
 
@@ -72,14 +72,21 @@ internal static class McpHost
         mcp.WithTools(ToolRegistrar.Create(new ArchiveTools(host, worker), policy));
 
         if (session.ExecutionEnabled)
-            mcp.WithTools(ToolRegistrar.Create(new RedirectTools(host), policy, _ => false));
+            mcp.WithTools(Record(ToolRegistrar.Create(new RedirectTools(host), policy, _ => false), host));
         if (session.ExecutionEnabled && !session.InProcessExecution)
-            mcp.WithTools(ToolRegistrar.Create(new ExecutionTools(host, jobs), policy, _ => false));
+            mcp.WithTools(Record(ToolRegistrar.Create(new ExecutionTools(host, jobs), policy, _ => false), host));
         if (worker is not null)
-            mcp.WithTools(ToolRegistrar.Create(new WorkerHandleTools(worker, host), policy, _ => false));
+            mcp.WithTools(Record(ToolRegistrar.Create(new WorkerHandleTools(worker, host), policy, _ => false), host));
+        if (host.MetricsEnabled)
+            mcp.WithTools(Record(ToolRegistrar.Create(new MetricsTools(host), policy), host));
 
         return mcp;
     }
+
+    // These surfaces record themselves neither in the native wrapper nor in ArchiveTools, so measure them here.
+    private static IReadOnlyList<McpServerTool> Record(
+        IReadOnlyList<McpServerTool> tools, WorkflowSessionHost host)
+        => [.. tools.Select(tool => new RecordedMcpServerTool(tool, host))];
 
     private static async Task RunHttpAsync(CliOptions options, CancellationToken cancellationToken)
     {
@@ -102,7 +109,7 @@ internal static class McpHost
                 kestrel.ConfigureHttpsDefaults(https => https.ServerCertificate = certificate);
         });
         builder.Logging.ClearProviders();
-        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+        builder.Logging.SetMinimumLevel(ToMicrosoftLevel(options.LogLevel));
         builder.Logging.AddConsole(console =>
             console.LogToStandardErrorThreshold = LogLevel.Trace);
 
@@ -179,8 +186,9 @@ internal static class McpHost
             mcpEndpoint.RequireRateLimiting("mcp");
 
         if (options.HttpTokenSource == HttpTokenSource.Argument)
-            Console.Error.WriteLine(
-                "veloxdev: warning: --http-token is visible in the process list; prefer --http-token-file or VELOXDEV_MCP_TOKEN.");
+            CliLog.Warn(
+                "http.token-on-command-line",
+                "--http-token is visible in the process list; prefer --http-token-file or VELOXDEV_MCP_TOKEN.");
 
         Console.Error.WriteLine($"VeloxDev.Cli HTTP MCP: {scheme}://{FormatHost(options.HttpHost)}:{options.HttpPort}/");
         await app.RunAsync(cancellationToken).ConfigureAwait(false);
@@ -191,4 +199,14 @@ internal static class McpHost
         => host.Contains(':') && !host.StartsWith("[", StringComparison.Ordinal)
             ? $"[{host}]"
             : host;
+
+    private static LogLevel ToMicrosoftLevel(CliLogLevel level) => level switch
+    {
+        CliLogLevel.Trace => LogLevel.Trace,
+        CliLogLevel.Debug => LogLevel.Debug,
+        CliLogLevel.Info => LogLevel.Information,
+        CliLogLevel.Warn => LogLevel.Warning,
+        CliLogLevel.Error => LogLevel.Error,
+        _ => LogLevel.Warning,
+    };
 }

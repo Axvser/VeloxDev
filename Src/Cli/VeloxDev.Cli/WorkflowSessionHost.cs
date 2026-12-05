@@ -31,30 +31,36 @@ internal sealed record ToolAuditEntry(
 internal sealed class WorkflowSessionHost : IAsyncDisposable
 {
     private const int AuditCapacity = 500;
+    private static readonly System.Text.UTF8Encoding AuditEncoding = new(encoderShouldEmitUTF8Identifier: false);
     private readonly object _gate = new();
+    private readonly object _auditFileGate = new();
     private readonly SemaphoreSlim _reloadGate = new(1, 1);
     private readonly CliOptions _options;
     private readonly PluginLoader _plugins;
     private readonly TextWriterLogWriter? _logWriter;
     private readonly string? _logFile;
+    private readonly string? _auditFile;
     private readonly SemaphoreSlim? _runSlots;
     private readonly List<ToolAuditEntry> _audit = [];
     private WorkflowSession _current;
     private WorkflowSession? _retired;
     private int _leases;
     private bool _disposed;
+    private int _auditWriteWarned;
 
     private WorkflowSessionHost(
         CliOptions options,
         PluginLoader plugins,
         TextWriterLogWriter? logWriter,
         string? logFile,
+        string? auditFile,
         WorkflowSession current)
     {
         _options = options;
         _plugins = plugins;
         _logWriter = logWriter;
         _logFile = logFile;
+        _auditFile = auditFile;
         _current = current;
         Policy = ToolPolicy.FromOptions(options);
         _runSlots = options.MaxConcurrentRuns > 0
@@ -64,6 +70,9 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
 
     /// <summary>The allow/deny/read-only policy every registration and invocation is checked against.</summary>
     public ToolPolicy Policy { get; }
+
+    /// <summary>Whether <c>GetMetrics</c> is on the surface. HTTP implies metrics; stdio needs <c>--metrics</c>.</summary>
+    public bool MetricsEnabled => _options.MetricsEnabled;
 
     /// <summary>Limits concurrent isolated workers, or <c>null</c> when the host asked for no limit.</summary>
     public SemaphoreSlim? RunSlots => _runSlots;
@@ -79,6 +88,7 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
         plugins.CopyAssemblies = !options.NoAssemblyCopy;
         var workspace = WorkspaceRule.Normalize(options.Workspace);
         var logFile = ResolveLogFile(options.LogFile, workspace);
+        var auditFile = ResolveAuditFile(options.AuditFile, workspace);
 
         // Only an in-process run writes through this writer. In isolated mode the worker opens the same file
         // itself; two writers with FileShare.Read would collide.
@@ -95,7 +105,7 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
                 inProcessExecution: forceExecution ? true : null,
                 ownsLogWriter: false);
 
-            return new WorkflowSessionHost(options, plugins, logWriter, logFile, session);
+            return new WorkflowSessionHost(options, plugins, logWriter, logFile, auditFile, session);
         }
         catch
         {
@@ -184,21 +194,57 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
         TimeSpan duration,
         string? error = null)
     {
+        ToolAuditEntry entry;
         lock (_gate)
         {
-            _audit.Add(new ToolAuditEntry(
+            entry = new ToolAuditEntry(
                 tool,
                 DateTimeOffset.UtcNow,
                 Math.Round(duration.TotalMilliseconds, 3),
                 ok,
                 resultChars,
                 arguments,
-                error));
+                error);
+
+            _audit.Add(entry);
             if (_audit.Count > AuditCapacity)
                 _audit.RemoveRange(0, _audit.Count - AuditCapacity);
+
+            if (MetricsEnabled)
+                Metrics.ToolCalled(tool, duration.TotalMilliseconds, ok);
         }
 
-        Metrics.ToolCalled(tool, duration.TotalMilliseconds, ok);
+        // The append is flushed per call, so it stays outside the ring's lock: a slow disk must not serialize
+        // every other tool call behind one write.
+        AppendAuditFile(entry);
+    }
+
+    private void AppendAuditFile(ToolAuditEntry entry)
+    {
+        if (_auditFile is null) return;
+
+        var line = JsonSerializer.Serialize(new
+        {
+            tool = entry.Tool,
+            at = entry.At,
+            durationMs = entry.DurationMs,
+            ok = entry.Ok,
+            resultChars = entry.ResultChars,
+            arguments = entry.Arguments,
+            error = entry.Error,
+        });
+
+        try
+        {
+            lock (_auditFileGate)
+                File.AppendAllText(_auditFile, line + Environment.NewLine, AuditEncoding);
+        }
+        catch (Exception ex)
+        {
+            // A broken audit sink must not turn a successful tool call into a failure; say it once and keep going.
+            if (Interlocked.Exchange(ref _auditWriteWarned, 1) == 1) return;
+            CliLog.Warn("audit.write-failed", ex.Message, ("path", _auditFile));
+        }
     }
 
     /// <summary>The most recent tool calls, newest last, as an MCP-shaped JSON envelope.</summary>
@@ -327,6 +373,17 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
 
         var full = Path.GetFullPath(path);
         WorkspaceRule.Ensure(workspace, full, "Log file");
+        var directory = Path.GetDirectoryName(full);
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        return full;
+    }
+
+    private static string? ResolveAuditFile(string? path, string? workspace)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+
+        var full = Path.GetFullPath(path);
+        WorkspaceRule.Ensure(workspace, full, "Audit file");
         var directory = Path.GetDirectoryName(full);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
         return full;

@@ -279,6 +279,36 @@ public class CliOptionsTests
     }
 
     [TestMethod]
+    public void ParsesTheObservabilityOptions()
+    {
+        var options = CliOptions.Parse([
+            "mcp", "--archive", "a.json", "--log-level", "debug", "--log-format", "json",
+            "--metrics", "--audit-file", "audit.jsonl",
+        ]);
+
+        Assert.AreEqual(CliLogLevel.Debug, options.LogLevel);
+        Assert.IsTrue(options.LogJson);
+        Assert.IsTrue(options.Metrics);
+        Assert.IsTrue(options.MetricsEnabled);
+        Assert.AreEqual("audit.jsonl", options.AuditFile);
+
+        Assert.AreEqual(CliLogLevel.Warn, CliOptions.Parse(["mcp", "--archive", "a.json"]).LogLevel);
+    }
+
+    [TestMethod]
+    public void ObservabilityOptionsAreValidated()
+    {
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["mcp", "--archive", "a.json", "--log-level", "verbose"]));
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["mcp", "--archive", "a.json", "--log-format", "xml"]));
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["run", "--archive", "a.json", "--start", "0", "--metrics"]));
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["init", "--archive", "a.json", "--audit-file", "audit.jsonl"]));
+    }
+
+    [TestMethod]
     public void ParsesTheVersionCommandWithoutAnArchive()
     {
         foreach (var args in new[] { new[] { "--version" }, ["-v"], ["version"], ["mcp", "--version"] })

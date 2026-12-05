@@ -15,6 +15,7 @@ try
         return await WorkerControlServer.RunAsync(args);
 
     var options = CliOptions.Parse(args);
+    CliLog.Configure(options.LogLevel, options.LogJson);
 
     if (options.ShowVersion)
     {
@@ -29,7 +30,7 @@ try
     }
 
     if (options.InProcessExecution)
-        Console.Error.WriteLine("veloxdev: warning: --in-process-execution is a debug/controlled-host mode; a crashing node takes the server down. Use the isolated worker default for untrusted nodes.");
+        CliLog.Warn("execution.in-process", "--in-process-execution is a debug/controlled-host mode; a crashing node takes the server down. Use the isolated worker default for untrusted nodes.");
 
     if (options.Mode == "init")
         return InitCommand.Run(options);
@@ -49,9 +50,7 @@ catch (CliUsageException ex)
 }
 catch (Exception ex)
 {
-    Console.Error.WriteLine("veloxdev: " + ex.Message);
-    if (ex.InnerException is not null)
-        Console.Error.WriteLine("  cause: " + ex.InnerException.Message);
+    CliLog.Error("cli.failed", ex.Message, ("cause", ex.InnerException?.Message));
     return 1;
 }
 
@@ -96,7 +95,7 @@ static async Task<int> RunOnceAsync(CliOptions options)
             // The run itself may have succeeded, but the caller asked for an artifact it did not get. Exit non-zero
             // and say so in the result: a CI job cannot be expected to parse stderr to notice a missing state file.
             outputWritten = false;
-            Console.Error.WriteLine("veloxdev: the post-run tree could not be written: " + ex.Message);
+            CliLog.Error("output-tree.write-failed", "the post-run tree could not be written: " + ex.Message);
             text = WithStateFileError(text, ex.Message);
         }
     }
