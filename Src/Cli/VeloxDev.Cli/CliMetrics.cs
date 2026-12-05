@@ -69,7 +69,7 @@ internal sealed class CliMetrics
         foreach (var pair in _tools.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
             var label = Escape(pair.Key);
-            builder.AppendLine($"veloxdev_tool_calls_total{{tool=\"{label}\"}} {Interlocked.Read(ref pair.Value.Count)}");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"veloxdev_tool_calls_total{{tool=\"{label}\"}} {Interlocked.Read(ref pair.Value.Count)}");
         }
 
         builder.AppendLine("# HELP veloxdev_tool_failures_total Failed tool calls, by name.");
@@ -77,7 +77,7 @@ internal sealed class CliMetrics
         foreach (var pair in _tools.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
             var label = Escape(pair.Key);
-            builder.AppendLine($"veloxdev_tool_failures_total{{tool=\"{label}\"}} {Interlocked.Read(ref pair.Value.Failures)}");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"veloxdev_tool_failures_total{{tool=\"{label}\"}} {Interlocked.Read(ref pair.Value.Failures)}");
         }
 
         builder.AppendLine("# HELP veloxdev_tool_duration_seconds_total Cumulative tool duration, by name.");
@@ -86,20 +86,20 @@ internal sealed class CliMetrics
         {
             var label = Escape(pair.Key);
             var seconds = (Interlocked.Read(ref pair.Value.Ticks) / 10_000.0 / 1000.0).ToString("0.######", CultureInfo.InvariantCulture);
-            builder.AppendLine($"veloxdev_tool_duration_seconds_total{{tool=\"{label}\"}} {seconds}");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"veloxdev_tool_duration_seconds_total{{tool=\"{label}\"}} {seconds}");
         }
 
         builder.AppendLine("# HELP veloxdev_runs_active Execution runs in flight.");
         builder.AppendLine("# TYPE veloxdev_runs_active gauge");
-        builder.AppendLine($"veloxdev_runs_active {Math.Max(0, Volatile.Read(ref _activeRuns))}");
+        builder.AppendLine(CultureInfo.InvariantCulture, $"veloxdev_runs_active {Math.Max(0, Volatile.Read(ref _activeRuns))}");
 
         builder.AppendLine("# HELP veloxdev_runs_started_total Execution runs started.");
         builder.AppendLine("# TYPE veloxdev_runs_started_total counter");
-        builder.AppendLine($"veloxdev_runs_started_total {Interlocked.Read(ref _runsStarted)}");
+        builder.AppendLine(CultureInfo.InvariantCulture, $"veloxdev_runs_started_total {Interlocked.Read(ref _runsStarted)}");
 
         builder.AppendLine("# HELP veloxdev_runs_completed_total Execution runs finished.");
         builder.AppendLine("# TYPE veloxdev_runs_completed_total counter");
-        builder.AppendLine($"veloxdev_runs_completed_total {Interlocked.Read(ref _runsCompleted)}");
+        builder.AppendLine(CultureInfo.InvariantCulture, $"veloxdev_runs_completed_total {Interlocked.Read(ref _runsCompleted)}");
 
         return builder.ToString();
     }
