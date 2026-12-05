@@ -85,6 +85,12 @@ internal sealed class CliOptions
           --worker-kill-grace-ms <n>
                                  Extra time after a run's timeout before the server kills the worker (default
                                  5000). Tests and tightly controlled hosts can lower it.
+          --worker-max-memory-mb <n>
+                                 Set DOTNET_GCHeapHardLimit on worker processes (hex bytes). Omit for the runtime default.
+          --max-result-chars <n> Truncate any tool result longer than n characters with a clear envelope
+                                 (0 = no CLI cap; the library's own native cap still applies).
+          --save-lock-timeout-ms <n>
+                                 How long SaveArchive waits for <archive>.lock before failing (default 10000).
           --force                init only: replace an existing archive/manifest.
           --help, -h             Show this text.
           --version, -v          Print the CLI informational version and exit.
@@ -165,6 +171,9 @@ internal sealed class CliOptions
     public string? Workspace { get; private set; }
     public int MaxConcurrentRuns { get; private set; } = 2;
     public int WorkerKillGraceMs { get; private set; } = 5_000;
+    public int? WorkerMaxMemoryMb { get; private set; }
+    public int MaxResultChars { get; private set; }
+    public int SaveLockTimeoutMs { get; private set; } = 10_000;
     public bool ShowHelp { get; private set; }
     public bool ShowVersion { get; private set; }
 
@@ -373,6 +382,21 @@ internal sealed class CliOptions
                     options.WorkerKillGraceMs = ParseInt(Value(), name);
                     if (options.WorkerKillGraceMs < 0)
                         throw new CliUsageException("--worker-kill-grace-ms cannot be negative.");
+                    break;
+                case "--worker-max-memory-mb":
+                    options.WorkerMaxMemoryMb = ParseInt(Value(), name);
+                    if (options.WorkerMaxMemoryMb < 1)
+                        throw new CliUsageException("--worker-max-memory-mb must be at least 1.");
+                    break;
+                case "--max-result-chars":
+                    options.MaxResultChars = ParseInt(Value(), name);
+                    if (options.MaxResultChars < 0)
+                        throw new CliUsageException("--max-result-chars cannot be negative (0 = no cap).");
+                    break;
+                case "--save-lock-timeout-ms":
+                    options.SaveLockTimeoutMs = ParseInt(Value(), name);
+                    if (options.SaveLockTimeoutMs < 0)
+                        throw new CliUsageException("--save-lock-timeout-ms cannot be negative.");
                     break;
                 case "--help":
                 case "-h":

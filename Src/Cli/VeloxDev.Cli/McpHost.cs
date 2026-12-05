@@ -68,17 +68,17 @@ internal static class McpHost
         WorkerJobRegistry jobs, WorkerControlClient? worker)
     {
         var policy = host.Policy;
-        mcp.WithTools(session.CreateMcpTools(host));
-        mcp.WithTools(ToolRegistrar.Create(new ArchiveTools(host, worker), policy));
+        mcp.WithTools(Cap(session.CreateMcpTools(host), host));
+        mcp.WithTools(Cap(ToolRegistrar.Create(new ArchiveTools(host, worker), policy), host));
 
         if (session.ExecutionEnabled)
-            mcp.WithTools(Record(ToolRegistrar.Create(new RedirectTools(host), policy, _ => false), host));
+            mcp.WithTools(Record(Cap(ToolRegistrar.Create(new RedirectTools(host), policy, _ => false), host), host));
         if (session.ExecutionEnabled && !session.InProcessExecution)
-            mcp.WithTools(Record(ToolRegistrar.Create(new ExecutionTools(host, jobs), policy, _ => false), host));
+            mcp.WithTools(Record(Cap(ToolRegistrar.Create(new ExecutionTools(host, jobs), policy, _ => false), host), host));
         if (worker is not null)
-            mcp.WithTools(Record(ToolRegistrar.Create(new WorkerHandleTools(worker, host), policy, _ => false), host));
+            mcp.WithTools(Record(Cap(ToolRegistrar.Create(new WorkerHandleTools(worker, host), policy, _ => false), host), host));
         if (host.MetricsEnabled)
-            mcp.WithTools(Record(ToolRegistrar.Create(new MetricsTools(host), policy), host));
+            mcp.WithTools(Record(Cap(ToolRegistrar.Create(new MetricsTools(host), policy), host), host));
 
         return mcp;
     }
@@ -87,6 +87,13 @@ internal static class McpHost
     private static IReadOnlyList<McpServerTool> Record(
         IReadOnlyList<McpServerTool> tools, WorkflowSessionHost host)
         => [.. tools.Select(tool => new RecordedMcpServerTool(tool, host))];
+
+    // The outermost CLI guarantee: no tool result reaches the client larger than --max-result-chars.
+    private static IReadOnlyList<McpServerTool> Cap(
+        IReadOnlyList<McpServerTool> tools, WorkflowSessionHost host)
+        => host.MaxResultChars <= 0
+            ? tools
+            : [.. tools.Select(tool => new CappedMcpServerTool(tool, host.MaxResultChars))];
 
     private static async Task RunHttpAsync(CliOptions options, CancellationToken cancellationToken)
     {

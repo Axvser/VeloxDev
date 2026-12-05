@@ -70,6 +70,8 @@ internal sealed class WorkerRunner(WorkflowSession session)
             WorkingDirectory = Path.GetDirectoryName(cli) ?? AppContext.BaseDirectory,
         };
 
+        WorkerEnvironment.Apply(startInfo, session.WorkerMaxMemoryMb);
+
         startInfo.ArgumentList.Add(cli);
         startInfo.ArgumentList.Add("run");
         startInfo.ArgumentList.Add("--archive");

@@ -68,6 +68,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
         string? workspace,
         bool singleArchive,
         bool runCsv,
+        int? workerMaxMemoryMb,
         TextWriterLogWriter? ownedLogWriter)
     {
         ArchivePath = archivePath;
@@ -84,6 +85,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
         Workspace = workspace;
         SingleArchive = singleArchive;
         RunCsvEnabled = runCsv;
+        WorkerMaxMemoryMb = workerMaxMemoryMb;
         _ownedLogWriter = ownedLogWriter;
         _tools = BuildExposedFunctions().ToDictionary(
             t => t.Function.Name, t => t.Function, StringComparer.OrdinalIgnoreCase);
@@ -131,6 +133,9 @@ internal sealed class WorkflowSession : IAsyncDisposable
 
     /// <summary>Whether every execution result also gets a CSV log under the task directory.</summary>
     public bool RunCsvEnabled { get; }
+
+    /// <summary>The worker heap limit in MiB, or <c>null</c> for the runtime default.</summary>
+    public int? WorkerMaxMemoryMb { get; }
 
     /// <summary>The per-process task directory, or <c>null</c> before a dependency or run log created it.</summary>
     public string? TaskDirectory => Plugins.TaskDirectory;
@@ -282,7 +287,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
         return new WorkflowSession(
             archive.Path, archive.ManifestPath, checkpointFile, logFile ?? logWriter?.Path, scope, plugins, redirect,
             execution, inProcess, options.WorkerKillGraceMs, workspace, options.SingleArchive,
-            !options.NoRunCsv, ownsLogWriter ? logWriter : null);
+            !options.NoRunCsv, options.WorkerMaxMemoryMb, ownsLogWriter ? logWriter : null);
     }
 
     /// <summary>
