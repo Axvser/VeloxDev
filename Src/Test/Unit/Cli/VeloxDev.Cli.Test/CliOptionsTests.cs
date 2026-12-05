@@ -309,6 +309,17 @@ public class CliOptionsTests
     }
 
     [TestMethod]
+    public void DoctorDoesNotRequireAnArchive()
+    {
+        var options = CliOptions.Parse(["doctor", "--json", "--workspace", "C:\\work"]);
+        Assert.AreEqual("doctor", options.Mode);
+        Assert.IsTrue(options.Json);
+        Assert.IsNull(options.Archive);
+
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(["mcp", "--archive", "a.json", "--json"]));
+    }
+
+    [TestMethod]
     public void ParsesTheVersionCommandWithoutAnArchive()
     {
         foreach (var args in new[] { new[] { "--version" }, ["-v"], ["version"], ["mcp", "--version"] })

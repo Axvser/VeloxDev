@@ -11,6 +11,7 @@ internal sealed class CliOptions
           veloxdev mcp --http --archive <graph.json> [options]
           veloxdev run --archive <graph.json> --start <nodeIndex> [options]
           veloxdev init --archive <graph.json> [--manifest <path>] [--root-type <name>] [--force]
+          veloxdev doctor [--archive <graph.json>] [--manifest <path>] [--assembly <path>] [--json]
           veloxdev --version
 
         Common options:
@@ -79,6 +80,7 @@ internal sealed class CliOptions
                                  still reads the in-memory ring.
           --workspace <dir>      Restrict every file path this process reads or writes (archive, manifest,
                                  assemblies, checkpoint, log, SaveArchive) to this existing directory.
+          --json                 doctor only: print the report as one JSON object.
           --max-concurrent-runs <n>
                                  How many isolated worker processes may run at once (default 2; 0 = unlimited).
                                  Excess calls wait for a slot.
@@ -103,6 +105,10 @@ internal sealed class CliOptions
                                  MCP client can adopt it with LoadArchive after an isolated run.
           --seed <text>          Optional seed payload written to the session's Data.
           --timeout-ms <n>       Optional timeout. Omit to wait for the run to end.
+
+        doctor checks the runtime, archive/manifest parse, assembly files, plugin version drift (assembly metadata
+        only, no code is loaded), workspace containment, HTTP token presence and execution mode. It exits 0 when
+        there are no errors and 1 otherwise; warnings alone still exit 0.
 
         The archive manifest is a small JSON file:
           {
@@ -176,6 +182,7 @@ internal sealed class CliOptions
     public int SaveLockTimeoutMs { get; private set; } = 10_000;
     public bool ShowHelp { get; private set; }
     public bool ShowVersion { get; private set; }
+    public bool Json { get; private set; }
 
     private CliOptions() { }
 
@@ -214,8 +221,8 @@ internal sealed class CliOptions
             return new CliOptions { ShowVersion = true };
 
         var mode = args[0];
-        if (mode is not ("mcp" or "run" or "init"))
-            throw new CliUsageException($"Unknown command '{mode}'. Expected 'mcp', 'run' or 'init'.");
+        if (mode is not ("mcp" or "run" or "init" or "doctor"))
+            throw new CliUsageException($"Unknown command '{mode}'. Expected 'mcp', 'run', 'init' or 'doctor'.");
 
         var options = new CliOptions
         {
@@ -331,6 +338,9 @@ internal sealed class CliOptions
                 case "--force":
                     options.Force = true;
                     break;
+                case "--json":
+                    options.Json = true;
+                    break;
                 case "--in-process-execution":
                     options.InProcessExecution = true;
                     break;
@@ -409,8 +419,11 @@ internal sealed class CliOptions
             }
         }
 
-        if (string.IsNullOrWhiteSpace(options.Archive))
+        if (mode != "doctor" && string.IsNullOrWhiteSpace(options.Archive))
             throw new CliUsageException("--archive is required.");
+
+        if (options.Json && mode != "doctor")
+            throw new CliUsageException("--json is only valid for 'doctor'.");
 
         if (mode == "run" && options.StartNode is null)
             throw new CliUsageException("--start is required for 'run'.");
@@ -463,7 +476,7 @@ internal sealed class CliOptions
             options.HttpTokenSource = HttpTokenSource.Argument;
         }
 
-        if (options.Http && string.IsNullOrWhiteSpace(options.HttpToken))
+        if (options.Http && string.IsNullOrWhiteSpace(options.HttpToken) && options.Mode != "doctor")
             throw new CliUsageException(
                 "--http requires a bearer token: pass --http-token-file or --http-token, or set VELOXDEV_MCP_TOKEN.");
 

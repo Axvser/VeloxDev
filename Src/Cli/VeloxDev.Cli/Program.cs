@@ -35,6 +35,9 @@ try
     if (options.Mode == "init")
         return InitCommand.Run(options);
 
+    if (options.Mode == "doctor")
+        return DoctorCommand.Run(options);
+
     if (options.Mode == "run")
         return await RunOnceAsync(options);
 
