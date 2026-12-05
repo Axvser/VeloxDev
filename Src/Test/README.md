@@ -5,6 +5,7 @@
 | 子目录 | 放什么 | 怎么跑 |
 | --- | --- | --- |
 | `Unit/` | 产品自身的 MSTest 套件（`Core/`、`Cli/`）；CLI 的 `Test.Copy` / `Test.Plugin` 两个夹具工程也在里面 | `dotnet test <csproj>` |
+| `Harness/observability/` | 可观测性集成测试夹具：OTLP Collector、Prometheus、Alertmanager、Tempo、Grafana 与 Compose；`docker compose -f Src/Test/Harness/observability/docker-compose.observability.yml up -d` |
 | `Headless/` | 适配器的无头回归（WPF/Avalonia/WinForms/Razor/Jalium）与共享夹具 `VeloxDev.AdapterTestKit`：不显示窗口，普通 CI runner 可跑 | `Headless/run-headless-tests.ps1` |
 | `Industrial/` | 串行压力套件：执行引擎规模/延迟/GC、故障注入、checkpoint 耐久性、长稳；预算按机器校准 | `dotnet run --project Industrial/... -c Debug -- --filter "TestCategory!=Soak"` |
 | `Benchmarks/` | BenchmarkDotNet 基准与有头视图管线基准（含 WinUI/MAUI/Razor 独立宿主） | 见下文各节 |
