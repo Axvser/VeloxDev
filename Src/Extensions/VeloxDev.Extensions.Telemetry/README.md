@@ -14,6 +14,29 @@ This is **workflow runtime telemetry**, not Agent Framework instrumentation. The
   previous objects on dispose.
 - Nothing is exported synchronously on the engine path: the SDK batches traces and metrics.
 
+## DI wiring
+
+The package carries its own DI adapter; no separate telemetry-DI package is needed.
+
+```csharp
+var services = new ServiceCollection();
+services.AddVeloxTelemetry(o =>
+{
+    o.ServiceName = "workflow-worker";
+    o.Environment = "prod";
+    o.OtlpEndpoint = new Uri("http://otel-collector:4318");
+});
+services.AddVeloxDev();
+provider.UseVeloxDev();
+
+using var run = WorkflowApp.CreateRun(tree);
+// run.Context.Observer / ErrorSink / CheckpointStore are already composed.
+```
+
+`AddVeloxTelemetry` registers a scoped configurator; the run scope owns the attachment and disposes it.
+`WorkflowApp.CreateRun(tree)` creates the run as a child of the tree's graph scope, so graph-level resource
+attributes can flow into the run without a second attachment path.
+
 ## Minimal wiring
 
 ```csharp

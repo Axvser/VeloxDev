@@ -74,6 +74,12 @@ public static class WorkflowApp
             if (options.HostRedirect is { } redirect) context.HostRedirect = redirect;
         }
 
+        if (scope.TryGet<System.Collections.Generic.IEnumerable<IRuntimeContextConfigurator>>(out var configurators))
+        {
+            foreach (var configurator in configurators)
+                configurator.Configure(context);
+        }
+
         return context;
     }
 
