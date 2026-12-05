@@ -6,6 +6,7 @@ using Jalium.UI.Controls;
 using Jalium.UI.Data;
 using Jalium.UI.Media;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.AttachedBehaviors;
 
 namespace VeloxDev.WorkflowSystem.ViewHosting;
 
@@ -25,6 +26,31 @@ public sealed class ViewContainer : IViewContainer<Panel, FrameworkElement, IWor
         if (_attached.Add(view))
         {
             host.Children.Add(view);
+
+            // 新物化的视图可能错过 ApplyLayout 的那次推送；Attach 时立刻接上当前画布变换，
+            // 否则它在 ActualOffset 非零时要等下一次布局/滚动才画到正确位置。
+            ApplyCanvasTransform(host, view);
+        }
+    }
+
+
+    private static void ApplyCanvasTransform(Panel host, FrameworkElement view)
+    {
+        if (host is FrameworkElement hostElement
+            && WorkflowSurfaceBehavior.GetCanvasTransform(hostElement) is Transform hostTransform)
+        {
+            view.RenderTransform = hostTransform;
+            return;
+        }
+
+        for (var current = VisualTreeHelper.GetParent(host); current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is FrameworkElement ancestor
+                && WorkflowSurfaceBehavior.GetCanvasTransform(ancestor) is Transform transform)
+            {
+                view.RenderTransform = transform;
+                return;
+            }
         }
     }
 
