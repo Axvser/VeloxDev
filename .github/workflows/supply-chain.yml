@@ -1,0 +1,71 @@
+name: supply-chain
+
+# PR-only gates for dependency changes. Kept separate from test.yml so a PR that
+# touches NuGet.config or global.json is vetted even when no Src/ path changes.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veloxdev-supply-chain-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    name: Dependency review
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # dependency-review-action publishes version tags without a moving major
+      # tag, so the release is pinned instead of a guessed major.
+      - uses: actions/dependency-review-action@v5.0.1
+        with:
+          fail-on-severity: high
+
+  cli-vulnerabilities:
+    name: CLI vulnerable packages
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      # The CLI has no solution-level restore of its own; its project graph is
+      # what ships in the tool package, so that is the graph checked here.
+      - name: Fail on high or critical vulnerabilities
+        shell: pwsh
+        run: |
+          $reportPath = Join-Path $env:RUNNER_TEMP 'cli-vulnerabilities.json'
+          dotnet list Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj package `
+            --vulnerable --include-transitive --format json > $reportPath
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content $reportPath -ErrorAction SilentlyContinue | Write-Host
+            throw "dotnet list package --vulnerable failed (exit $LASTEXITCODE)"
+          }
+
+          $report = Get-Content $reportPath -Raw | ConvertFrom-Json
+          $found = @()
+          foreach ($project in $report.projects) {
+            foreach ($framework in $project.frameworks) {
+              $packages = @($framework.topLevelPackages) + @($framework.transitivePackages)
+              foreach ($package in $packages) {
+                foreach ($vulnerability in @($package.vulnerabilities)) {
+                  if ($vulnerability.severity -match '^(High|Critical)$') {
+                    $found += "$($package.id) $($package.resolvedVersion) [$($vulnerability.severity)] $($vulnerability.advisoryurl)"
+                  }
+                }
+              }
+            }
+          }
+
+          if ($found.Count -gt 0) {
+            foreach ($item in $found) { Write-Host "::error::$item" }
+            throw "$($found.Count) high or critical vulnerable package(s) in the CLI dependency graph"
+          }
+          Write-Host 'No high or critical vulnerabilities in the CLI dependency graph'
