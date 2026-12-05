@@ -351,6 +351,12 @@ public class CliOptionsTests
                 "mcp", "--archive", "a.json", "--http", "--http-token", "secret", "--strict-security",
             ]));
 
+            // Even when the file wins precedence, a token on argv is still exposed in the process list.
+            Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse([
+                "mcp", "--archive", "a.json", "--http", "--http-token-file", tokenFile,
+                "--http-token", "secret", "--strict-security",
+            ]));
+
             Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse([
                 "mcp", "--archive", "a.json", "--http", "--http-token-file", tokenFile,
                 "--http-host", "0.0.0.0", "--strict-security",

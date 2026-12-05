@@ -498,7 +498,7 @@ internal sealed class CliOptions
 
         if (options.StrictSecurity)
         {
-            if (options.Http && options.HttpTokenSource == HttpTokenSource.Argument)
+            if (options.Http && options.HttpTokenArgumentSupplied)
                 throw new CliUsageException(
                     "--strict-security refuses --http-token on the command line; use --http-token-file or VELOXDEV_MCP_TOKEN.");
 
