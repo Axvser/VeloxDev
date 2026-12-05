@@ -64,6 +64,9 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
     /// <summary>Limits concurrent isolated workers, or <c>null</c> when the host asked for no limit.</summary>
     public SemaphoreSlim? RunSlots => _runSlots;
 
+    /// <summary>Per-process tool and run counters exposed by <c>GetMetrics</c> and <c>GET /metrics</c>.</summary>
+    public CliMetrics Metrics { get; } = new();
+
     /// <summary>Creates the host and loads the startup archive.</summary>
     public static WorkflowSessionHost Create(CliOptions options, bool forceExecution = false)
     {
@@ -179,6 +182,8 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
             if (_audit.Count > AuditCapacity)
                 _audit.RemoveRange(0, _audit.Count - AuditCapacity);
         }
+
+        Metrics.ToolCalled(tool, duration.TotalMilliseconds, ok);
     }
 
     /// <summary>The most recent tool calls, newest last, as an MCP-shaped JSON envelope.</summary>

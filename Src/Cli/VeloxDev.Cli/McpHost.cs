@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -75,12 +76,38 @@ internal static class McpHost
             : null;
         var session = host.Current;
 
+        var certificate = HttpHosting.LoadCertificate(options);
+        var scheme = certificate is null ? "http" : "https";
+
         var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseUrls($"http://127.0.0.1:{options.HttpPort}");
+        builder.WebHost.UseUrls($"{scheme}://{FormatHost(options.HttpHost)}:{options.HttpPort}");
+        builder.WebHost.ConfigureKestrel(kestrel =>
+        {
+            kestrel.Limits.MaxRequestBodySize = options.HttpMaxBodyBytes;
+            if (certificate is not null)
+                kestrel.ConfigureHttpsDefaults(https => https.ServerCertificate = certificate);
+        });
         builder.Logging.ClearProviders();
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
         builder.Logging.AddConsole(console =>
             console.LogToStandardErrorThreshold = LogLevel.Trace);
+
+        if (options.HttpRateLimit > 0)
+        {
+            builder.Services.AddRateLimiter(rateLimiter =>
+            {
+                rateLimiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+                rateLimiter.AddPolicy("mcp", context => RateLimitPartition.GetFixedWindowLimiter(
+                    HttpHosting.RemoteIp(context),
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = options.HttpRateLimit,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                        AutoReplenishment = true,
+                    }));
+            });
+        }
 
         var version = typeof(McpHost).Assembly.GetName().Version?.ToString() ?? "0.0.0";
         var mcp = builder.Services
@@ -103,9 +130,23 @@ internal static class McpHost
             mcp.WithTools(new WorkerHandleTools(worker, host));
 
         var app = builder.Build();
+        var readiness = new ReadinessState();
+        app.Lifetime.ApplicationStopping.Register(() => readiness.Ready = false);
+
+        if (options.HttpRateLimit > 0)
+            app.UseRateLimiter();
+
         var expected = Encoding.UTF8.GetBytes("Bearer " + options.HttpToken);
         app.Use(async (context, next) =>
         {
+            // Liveness and readiness stay open so a container/orchestrator can probe a bound non-loopback host.
+            // They expose no archive data; everything else, including /metrics, needs the token.
+            if (HttpHosting.IsPublicPath(context.Request.Path))
+            {
+                await next();
+                return;
+            }
+
             var actual = Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString());
             if (actual.Length != expected.Length ||
                 !CryptographicOperations.FixedTimeEquals(actual, expected))
@@ -118,9 +159,29 @@ internal static class McpHost
 
             await next();
         });
-        app.MapMcp();
 
-        Console.Error.WriteLine($"VeloxDev.Cli HTTP MCP: http://127.0.0.1:{options.HttpPort}/");
+        app.MapGet("/health", () => Results.Json(new { status = "ok" }));
+        app.MapGet("/ready", () => readiness.Ready
+            ? Results.Json(new { status = "ready" })
+            : Results.Json(new { status = "shutting-down" }, statusCode: StatusCodes.Status503ServiceUnavailable));
+        app.MapGet("/metrics", () => Results.Text(
+            host.Metrics.RenderPrometheus(), "text/plain; version=0.0.4; charset=utf-8"));
+
+        var mcpEndpoint = app.MapMcp();
+        if (options.HttpRateLimit > 0)
+            mcpEndpoint.RequireRateLimiting("mcp");
+
+        if (options.HttpTokenSource == HttpTokenSource.Argument)
+            Console.Error.WriteLine(
+                "veloxdev: warning: --http-token is visible in the process list; prefer --http-token-file or VELOXDEV_MCP_TOKEN.");
+
+        Console.Error.WriteLine($"VeloxDev.Cli HTTP MCP: {scheme}://{FormatHost(options.HttpHost)}:{options.HttpPort}/");
         await app.RunAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    // A raw IPv6 literal needs brackets in a URL; a plain host name or IPv4 address does not.
+    private static string FormatHost(string host)
+        => host.Contains(':') && !host.StartsWith("[", StringComparison.Ordinal)
+            ? $"[{host}]"
+            : host;
 }
