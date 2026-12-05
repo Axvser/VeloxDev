@@ -320,6 +320,53 @@ public class CliOptionsTests
     }
 
     [TestMethod]
+    public void StrictSecurityIsOptInAndImpliesVerification()
+    {
+        var defaults = CliOptions.Parse(["mcp", "--archive", "a.json", "--restore"]);
+        Assert.IsFalse(defaults.StrictSecurity);
+        Assert.IsFalse(defaults.VerifyPackageSignatures);
+
+        var strict = CliOptions.Parse(["mcp", "--archive", "a.json", "--restore", "--strict-security"]);
+        Assert.IsTrue(strict.StrictSecurity);
+        Assert.IsTrue(strict.VerifyPackageSignatures, "strict security verifies restored packages");
+
+        var noRestore = CliOptions.Parse(["mcp", "--archive", "a.json", "--strict-security"]);
+        Assert.IsTrue(noRestore.StrictSecurity);
+        Assert.IsFalse(noRestore.VerifyPackageSignatures, "nothing is fetched without --restore");
+    }
+
+    [TestMethod]
+    public void StrictSecurityRefusesACommandLineTokenAndPlaintextRemoteBinding()
+    {
+        var previous = Environment.GetEnvironmentVariable("VELOXDEV_MCP_TOKEN");
+        var tokenFile = Path.GetTempFileName();
+        try
+        {
+            Environment.SetEnvironmentVariable("VELOXDEV_MCP_TOKEN", null);
+            File.WriteAllText(tokenFile, "from-file");
+
+            Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse([
+                "mcp", "--archive", "a.json", "--http", "--http-token", "secret", "--strict-security",
+            ]));
+
+            Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse([
+                "mcp", "--archive", "a.json", "--http", "--http-token-file", tokenFile,
+                "--http-host", "0.0.0.0", "--strict-security",
+            ]));
+
+            var loopback = CliOptions.Parse([
+                "mcp", "--archive", "a.json", "--http", "--http-token-file", tokenFile, "--strict-security",
+            ]);
+            Assert.AreEqual(HttpTokenSource.File, loopback.HttpTokenSource);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("VELOXDEV_MCP_TOKEN", previous);
+            File.Delete(tokenFile);
+        }
+    }
+
+    [TestMethod]
     public void ParsesTheVersionCommandWithoutAnArchive()
     {
         foreach (var args in new[] { new[] { "--version" }, ["-v"], ["version"], ["mcp", "--version"] })
