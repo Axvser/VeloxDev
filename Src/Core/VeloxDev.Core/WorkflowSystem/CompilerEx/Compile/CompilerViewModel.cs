@@ -45,7 +45,8 @@ public sealed partial class CompilerViewModel
             throw new ArgumentException(
                 $"CompileAsync requires an INodeComponent as the {role} node; received {component?.GetType().Name}.");
 
-        using var compileScope = WorkflowServices.CreateScope(WorkflowScopeKind.Compile);
+        var graphScope = (node.Parent as IGraphServiceHost)?.Services as IWorkflowServiceScope;
+        using var compileScope = WorkflowServices.CreateScope(WorkflowScopeKind.Compile, graphScope);
         var previousServices = compileServices;
         compileServices = compileScope is not null ? compileScope : WorkflowServices.Root;
         try

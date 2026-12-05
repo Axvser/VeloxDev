@@ -22,6 +22,18 @@ internal sealed class WorkflowServiceKindMap
         }
     }
 
+    internal bool IsGraphOwned(Type serviceType)
+    {
+        HashSet<WorkflowScopeKind>? registered;
+        lock (kinds)
+        {
+            if (!kinds.TryGetValue(serviceType, out registered)) return false;
+            return registered.Contains(WorkflowScopeKind.Graph)
+                && !registered.Contains(WorkflowScopeKind.Runtime)
+                && !registered.Contains(WorkflowScopeKind.Compile);
+        }
+    }
+
     internal bool Allows(WorkflowScopeKind scope, Type serviceType)
     {
         HashSet<WorkflowScopeKind>? registered;

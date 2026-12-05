@@ -98,6 +98,24 @@ public sealed class WorkflowDependencyInjectionTests
     }
 
     [TestMethod]
+    public void RunScope_IsAChildOfTheTreesGraphScope()
+    {
+        using var provider = BuildConfigured(configuration =>
+        {
+            configuration.GraphServices.AddScoped<GraphScopedProbe>(_ => new GraphScopedProbe());
+        });
+        provider.UseVeloxDev();
+
+        using var tree = new TreeDefaultViewModel();
+        var graphScope = ((IGraphServiceHost)tree).Services!;
+        Assert.IsTrue(graphScope.TryGet<GraphScopedProbe>(out var graphProbe));
+
+        using var run = WorkflowApp.CreateRun(tree);
+        Assert.IsTrue(run.Context.Services!.TryGet<GraphScopedProbe>(out var runProbe));
+        Assert.AreSame(graphProbe, runProbe);
+    }
+
+    [TestMethod]
     public void CompileScope_IsVisibleToCompileTimeAwareNodes()
     {
         using var provider = Build(_ => { });
@@ -200,6 +218,10 @@ public sealed class WorkflowDependencyInjectionTests
         var services = new ServiceCollection();
         services.AddVeloxDev(configure);
         return services.BuildServiceProvider();
+    }
+
+    private sealed class GraphScopedProbe
+    {
     }
 
     private sealed class RecordingBehaviour(string marker) : INodeReceiveBehavior

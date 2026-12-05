@@ -37,7 +37,7 @@ internal sealed class MicrosoftWorkflowServiceRoot : IWorkflowServiceRoot
     {
         var factory = root.GetService(typeof(IServiceScopeFactory)) as IServiceScopeFactory;
         var scope = factory?.CreateScope();
-        return new MicrosoftWorkflowServiceScope(kind, scope, scope is null ? root : null, kinds);
+        return new MicrosoftWorkflowServiceScope(kind, scope, scope is null ? root : null, kinds, null);
     }
 
     private void EnsureAllowed(WorkflowScopeKind kind, Type serviceType)
@@ -53,15 +53,18 @@ internal sealed class MicrosoftWorkflowServiceScope : IWorkflowServiceScope
     private readonly IServiceScope? scope;
     private readonly IServiceProvider provider;
     private readonly WorkflowServiceKindMap? kinds;
+    private readonly IWorkflowServiceProvider? parent;
     private bool disposed;
 
     internal MicrosoftWorkflowServiceScope(
-        WorkflowScopeKind kind, IServiceScope? scope, IServiceProvider? provider, WorkflowServiceKindMap? kinds = null)
+        WorkflowScopeKind kind, IServiceScope? scope, IServiceProvider? provider,
+        WorkflowServiceKindMap? kinds = null, IWorkflowServiceProvider? parent = null)
     {
         Kind = kind;
         this.scope = scope;
         this.provider = provider ?? scope!.ServiceProvider;
         this.kinds = kinds;
+        this.parent = parent;
     }
 
     internal WorkflowScopeKind Kind { get; }
@@ -70,7 +73,17 @@ internal sealed class MicrosoftWorkflowServiceScope : IWorkflowServiceScope
     {
         if (disposed) return null;
         EnsureAllowed(serviceType);
+        if (parent is not null && kinds?.IsGraphOwned(serviceType) == true)
+            return parent.GetService(serviceType);
         return provider.GetService(serviceType);
+    }
+
+    public IWorkflowServiceScope CreateScope(WorkflowScopeKind kind)
+    {
+        var factory = provider.GetService(typeof(IServiceScopeFactory)) as IServiceScopeFactory;
+        var child = factory?.CreateScope();
+        var childProvider = child is null ? provider : null;
+        return new MicrosoftWorkflowServiceScope(kind, child, childProvider, kinds, this);
     }
 
     public bool TryGet<T>(out T service) where T : class
