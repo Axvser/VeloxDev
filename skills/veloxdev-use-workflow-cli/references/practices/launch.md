@@ -1,4 +1,4 @@
-﻿# Launching the CLI
+# Launching the CLI
 
 ## Obtain and select a version
 
@@ -155,3 +155,4 @@ veloxdev run --archive graph.json --start 0 --log-file run.log --output-tree pos
 - Exit code: `0` when the result's `status` is `ok`, `1` when the run or worker failed, `2` for a usage error.
 
 ⚙ The worker never writes to the parent's stdout; a node that writes to stdout makes the result non-JSON and the call reports a worker failure. Use `IRuntimeContext.Log` or stderr.
+

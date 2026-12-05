@@ -1,10 +1,10 @@
-﻿# Runtime failures
+# Runtime failures
 
 Symptom → the rule it violates → the fix.
 
 | Symptom | Rule | Fix |
 |---|---|---|
-| `The workflow archive was not found: ...` | The CLI loads an existing document at startup; it never creates one. | Bootstrap the first archive with the library ([headless.md](../practices/headless.md)), then start the CLI against it. |
+| `The workflow archive was not found: ...` | The CLI loads an existing document at startup; it never creates one. | Bootstrap the first archive with the library ([terminal.md](../practices/terminal.md)), then start the CLI against it. |
 | `... has no registered JSON reader for the type name 'X, Assembly' this document carries` | Dependencies are loaded before the document; resolution goes through the library registry, not `Type.GetType`. | Put the assembly in the manifest `assemblies` or pass `--assembly` before the document. Do not expect a directory scan. |
 | `RootType` in `ArchiveInfo` is `TreeDefaultViewModel` although the source was a derived tree | Serializing through a concrete tree type writes no root `$type`; the reader falls back to the base type. | Set `rootType` in the manifest or `--root-type` to the concrete type. |
 | `The worker exited with code N` | A node's business code killed the worker process. The server is still alive. | Read the result's `stderr`; reproduce with `veloxdev run`; fix the node. This is the isolation working, not a transport failure. |
@@ -22,3 +22,4 @@ Symptom → the rule it violates → the fix.
 | `dotnet build -c Release` fails with `HostRedirect`/API missing | The Release path uses the published Core package, which lags the working tree. | Build/pack with `-p:VeloxDevLocalCore=true` until the next Core release. |
 | A queued `StartWorkflow` job sits in `Queued` | `--max-concurrent-runs` is full (default 2) or a blocking run holds the slot. | Wait, cancel another job, or launch with a larger limit. `0` means unlimited. |
 | `LoadArchive` succeeds but a type from the old archive is still creatable | The shared `PluginLoader` accumulates assemblies; the type registry is process-wide. | Expected. The current tree decides what is actually present; `ListNodes` is the live view. |
+

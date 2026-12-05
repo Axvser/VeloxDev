@@ -1,7 +1,7 @@
 # Skills
 
 Skills this repository ships. The nine developer skills are for developers using the
-library; `veloxdev-use-workflow-cli/` is an operator skill for the shipped headless CLI/MCP server.
+library; `veloxdev-use-workflow-cli/` is an operator skill for the shipped terminal CLI/MCP server.
 
 ## What these skills are for
 
@@ -68,7 +68,7 @@ A skill may ship a `references/` directory beside its `SKILL.md`. Those files ar
 | `veloxdev-write-viewmodels` | Writing ViewModels with the source generators — `[VeloxProperty]`, `[VeloxCommand]`, collection hooks, and interop with CommunityToolkit / Prism / ReactiveUI / Caliburn |
 | `veloxdev-tick-loop` | Putting a frame loop on any class — `[Tickable]`, `InitializeTickable()`, the `Awake` / `Start` / `Update` / `LateUpdate` / `FixedUpdate` hooks, channels, and `TickManager` |
 | `veloxdev-observe-workflow` | Monitoring compiled workflow runs with `VeloxDev.Extensions.Telemetry` — OTLP metrics and traces, observer/error-sink/checkpoint composition, health snapshots, and the Collector/Prometheus/Alertmanager/Grafana reference stack |
-| `veloxdev-use-workflow-cli` | Operating a running workflow through the headless CLI and its stdio MCP server — obtaining/installing the tool, client configuration, archive and dependency manifest, inspection/editing/compile/run tools, isolated workers and background jobs, redirects, checkpoints, logs and saving |
+| `veloxdev-use-workflow-cli` | Operating a running workflow through the terminal CLI and its stdio MCP server — obtaining/installing the tool, client configuration, archive and dependency manifest, inspection/editing/compile/run tools, isolated workers and background jobs, redirects, checkpoints, logs and saving |
 
 ## Dependency injection
 
@@ -87,7 +87,7 @@ A skill may ship a `references/` directory beside its `SKILL.md`. Those files ar
 | `veloxdev-tick-loop` | lifecycle, channels/manager | tick |
 | `veloxdev-write-viewmodels` | properties, commands, interop/diagnostics | MVVM |
 | `veloxdev-observe-workflow` | export/health, tracing, alerts | telemetry |
-| `veloxdev-use-workflow-cli` | launch, tools, headless | runtime |
+| `veloxdev-use-workflow-cli` | launch, tools, terminal | runtime |
 
 ## Keeping them accurate
 
