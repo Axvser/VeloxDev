@@ -182,4 +182,15 @@ public class CliOptionsTests
     [TestMethod]
     public void NoArgumentsShowsHelp()
         => Assert.IsTrue(CliOptions.Parse([]).ShowHelp);
+
+    [TestMethod]
+    public void ParsesTheVersionCommandWithoutAnArchive()
+    {
+        foreach (var args in new[] { new[] { "--version" }, ["-v"], ["version"], ["mcp", "--version"] })
+        {
+            var options = CliOptions.Parse(args);
+            Assert.IsTrue(options.ShowVersion, string.Join(" ", args));
+            Assert.IsFalse(options.ShowHelp);
+        }
+    }
 }

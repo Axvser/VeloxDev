@@ -16,6 +16,12 @@ try
 
     var options = CliOptions.Parse(args);
 
+    if (options.ShowVersion)
+    {
+        Console.Out.WriteLine(InformationVersion());
+        return 0;
+    }
+
     if (options.ShowHelp)
     {
         Console.Out.WriteLine(CliOptions.Usage);
@@ -150,4 +156,14 @@ static bool IsOk(string text)
     {
         return false;
     }
+}
+
+/// <summary>The version a package/release reports, including the SourceLink commit suffix when present.</summary>
+static string InformationVersion()
+{
+    var assembly = typeof(CliOptions).Assembly;
+    return assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+        is [System.Reflection.AssemblyInformationalVersionAttribute { InformationalVersion: { Length: > 0 } informational }, ..]
+        ? informational
+        : assembly.GetName().Version?.ToString() ?? "0.0.0";
 }
