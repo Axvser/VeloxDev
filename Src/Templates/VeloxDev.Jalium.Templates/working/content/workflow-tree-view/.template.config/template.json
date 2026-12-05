@@ -8,7 +8,7 @@
   ],
   "identity": "VeloxDev.Jalium.WorkflowTreeView",
   "name": "VeloxDev Jalium Workflow Tree View",
-  "description": "A workflow surface control on Jalium.UI composing the WorkflowTreeView adapter control.",
+  "description": "A code-first workflow surface on Jalium.UI: the scrollable canvas, the grid decorator and minimap hosts, and the pool wiring, without any markup file.",
   "shortName": "jalium-v-tree",
   "sourceName": "TemplateClass",
   "defaultName": "TreeView",
@@ -56,10 +56,7 @@
   },
   "primaryOutputs": [
     {
-      "path": "TemplateClass.jalxaml"
-    },
-    {
-      "path": "TemplateClass.jalxaml.cs"
+      "path": "TemplateClass.cs"
     }
   ]
 }

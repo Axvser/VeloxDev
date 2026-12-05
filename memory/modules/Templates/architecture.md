@@ -109,7 +109,7 @@
 | MAUI | `local:NodeView` / `TemplateSelector` / `GridDecorator` / `LinkView` | `workflow-tree-view/TemplateClass.xaml` 的 `NodeTemplate` / `TemplateSelector` / `GridDecorator` / `LinkView` |
 | Razor | 组件标签 `<GridDecorator>` / `<LinkView>` / `<MinimapOverlay>` / `<TemplateSelector>` / `<NodeView>` | `workflow-tree-view/TemplateClass.razor` 的 `GridDecorator` / `Minimap` / `TemplateSelector` / `LinkView` / `NodeView` 组件标签 |
 | WinForms | `local:GridDecorator` / `CustomTemplateSelector` / `MinimapOverlay`；`NodeView` / `SlotView` / `LinkView` 包在 tree 资源的 `DataTemplate` 里，由 `ViewPool` 物化；tree 的 code-behind 只有 `InitializeComponent()` | `workflow-tree-view/TemplateClass.xaml` 的视觉部件与 `ViewPool` 绑定；`workflow-template-selector/TemplateClass.cs` 的工厂 |
-| Jalium | 标记里按 `defaultName` 引用兄弟：`workflowViews:NodeView` / `LinkView` / `TemplateSelector` / `GridDecorator` / `MinimapOverlay`，`xmlns:workflowViews` 指向本命名空间 | `workflow-tree-view/TemplateClass.jalxaml` |
+| Jalium | 代码里按 `defaultName` 引用兄弟：`new NodeView()` / `new LinkView()` / `new TemplateSelector()` / `new GridDecorator()` / `new MinimapOverlay()`，同一个命名空间；选择器同时交给 `ViewPool` 与 `Resources[WorkflowSurfaceBehavior.TemplateSelectorKey]` | `workflow-tree-view/TemplateClass.cs` |
 
 ⇒ 用户给某一条传了非默认 `-n`，必须回 tree-view 手写照改；没有工具、测试或编译器提示漏改。
 
@@ -124,7 +124,7 @@
   `IWorkflowMinimapScrollSource` 声明在适配器（`Src/Adapters/VeloxDev.WinForms/WorkflowSystem/Platform/IWorkflowMinimapScrollSource.cs`），
   由 `WorkflowSurfaceBehavior` 与 `WorkflowMinimapOverlay` 类声明引用，**模板侧零命中**。
 - 对照：**WinForms 的可见集也在标记里绑**（tree 的 `PART_Canvas` 设 `behaviors:ViewPool.ItemsSource="{Binding Helper.VisibleItems}"`；适配器的 `EnsurePool` 只在未绑时补），与 WPF/WinUI/Avalonia/Razor 同形。MAUI 由适配器的 `ViewLinkLayer`（`IsActive=true`、`Handles` 判连线）在入队前挡在主池外，交给共享 overlay 画（见 `adapters/maui.md` §2.2 与 `WorkflowSystem/adapters/maui.md` §二·1）；
-  Jalium 也在标记里绑 `behaviors:ViewPool.ItemsSource`（`workflow-tree-view/TemplateClass.jalxaml`）—— 绑的是可见集，**不要**改成全量 `Nodes`。
+  Jalium 在 tree 的 `DataContextChanged` 里 `ViewPool.SetItemsSource(canvas, tree.GetHelper().VisibleItems)`（`workflow-tree-view/TemplateClass.cs`）—— 给的是可见集，**不要**改成全量 `Nodes`。
   Razor 的 `Items="Tree.GetHelper().VisibleItems"` 在 `workflow-tree-view/TemplateClass.razor` 的 `TemplateSelector` 上。
   ⚠ **`workflow-tree-view` 条目带「连线的右键菜单」**：**条目**声明在模板里（WPF/Avalonia/WinUI/MAUI/Jalium
   是资源里的 `ContextMenu`，Razor 是 `.razor` 里的按钮，WinForms 是 tree 根上的 `LinkMenuKey="LinkContextMenu"` + 资源里的 `VisualContextMenu`（模板保持为空，Demo 加条目）），
@@ -151,7 +151,7 @@
   （`Demo/Controls/Workflow/LinkView.xaml(.cs)`，节点与连线共用一个池、选择器给 `LinkTemplate`），
   而 `workflow-link-view` / `workflow-tree-view` 两个模板用 overlay 形态。
 - **Jalium 的 tree-view 在标记里引用五个兄弟条目**：`NodeView` / `LinkView` / `TemplateSelector` /
-  `GridDecorator` / `MinimapOverlay`（`workflow-tree-view/TemplateClass.jalxaml` 的资源与正文）；
+  `GridDecorator` / `MinimapOverlay`（`workflow-tree-view/TemplateClass.cs` 的构造与资源）；
   ⇒ 少生成这五条中的任一条就编译不过。见 `adapters/jalium.md`。
 
 ---
@@ -182,7 +182,7 @@
 
 | 族 | 平台 | 依据 |
 |---|---|---|
-| **立即模式**：继承一个能覆写绘制入口的元素，XAML 只是空壳 | WPF、Avalonia、Jalium、WinForms | WPF `workflow-link-view/TemplateClass.xaml` 全文是一个空 `<UserControl>`，几何全在 `.xaml.cs` 的 `OnRender`；Avalonia 同理（`TemplateClass.axaml` 是空 `<Control>`，`Render` 在 code-behind）；Jalium 的模板也是空 `<UserControl>`，几何在 `.jalxaml.cs` 里算、自盒化（`WorkflowLinkBounds.Apply`）并 `PublishCurve`；WinForms 的 link-view 是视觉 `UserControl` + `.xaml.cs`，`OnRender` 画 cubic 并 `PublishCurve`，`LinkTemplate` 为每条 link 建一个 |
+| **立即模式**：继承一个能覆写绘制入口的元素，XAML 只是空壳 | WPF、Avalonia、Jalium、WinForms | WPF `workflow-link-view/TemplateClass.xaml` 全文是一个空 `<UserControl>`，几何全在 `.xaml.cs` 的 `OnRender`；Avalonia 同理（`TemplateClass.axaml` 是空 `<Control>`，`Render` 在 code-behind）；Jalium 的模板是一个纯代码 `UserControl`，几何在 `.cs` 里算、自盒化（`WorkflowLinkBounds.Apply`）并 `PublishCurve`；WinForms 的 link-view 是视觉 `UserControl` + `.xaml.cs`，`OnRender` 画 cubic 并 `PublishCurve`，`LinkTemplate` 为每条 link 建一个 |
 | **保留式几何在代码里构造**：XAML 是空壳，`Path` + `PathGeometry` 在构造函数里 new 出来 | WinUI | `workflow-link-view/TemplateClass.xaml` 几乎为空（`Clip="{x:Null}"` 是全部内容）；`TemplateClass.xaml.cs` 的 `_path` / `_pathGeometry` / `_pathFigure` 是 `Path` / `PathGeometry` / `PathFigure` 字段，构造函数里 new 并 `Children.Add`。原因是这一家**没有公共 `OnRender`**，理由见 `memory/modules/WorkflowSystem/adapters/winui.md` §二·L2，此处不抄 |
 | **标记语言里的元素 + 代码给几何字符串** | Razor | `workflow-link-view/TemplateClass.razor` 的 `<path d=…>`（虚线的 `stroke-dasharray="@dash"`，`dash` 在 code-behind 里按 `IsVirtual` 取 `"6 4"`）；`data-veloxdev-link-curve="1"` 是给适配器缩放 JS 认的标记，不是样式 —— 见 `adapters/razor.md` §2 |
 | **复用适配器的视口级图层** | MAUI | `Src/Templates/VeloxDev.MAUI.Templates/working/content/workflow-link-view/TemplateClass.xaml` 直接放 `behaviors:WorkflowLinkOverlay`；文件头的注释写明取舍：**每条线一个 `GraphicsView` 会在深缩放下超出 Win2D 纹理上限并静默消失**，一个表面只放**一个** link 层 |
@@ -221,7 +221,7 @@ WinUI 的 tree-view **故意不绑**并在注释里写明理由（`workflow-tree
 `node-view` 收掉的只有机制（绑定/定位/折叠/反射读名字），**卡片长什么样是用户的设计** —— Full demo 的卡片视觉仍留在模板/宿主。
 
 **Jalium 是标记驱动（与 WPF 同形）。** 适配器不提供可继承基类，角色落成附着行为
-（见 [WorkflowSystem/adapters/jalium.md](../../WorkflowSystem/adapters/jalium.md) §一），模板是四个 `.jalxaml` 条目
+（见 [WorkflowSystem/adapters/jalium.md](../../WorkflowSystem/adapters/jalium.md) §一），模板是四个 `.cs` 视图类
 （tree / node / slot / link）+ 三个纯 `.cs`（grid-decorator / minimap-overlay / template-selector）。
 校验：`Src/Test/Harness/verify-workflow-item-templates-all.ps1 -Platform Jalium -Strict`。见 `extension.md` §4.1。
 
@@ -286,7 +286,7 @@ Avalonia / WinUI / MAUI / Razor / WinForms 同位置同内容（`git grep` 多�
 | 有门 | 写法 | 依据 |
 |---|---|---|
 | WPF | `link.IsRenderReady()` | `workflow-link-view/TemplateClass.xaml.cs` 的 `OnRender` |
-| Jalium | `!link.IsRenderReady()` | `Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-link-view/TemplateClass.jalxaml.cs`（`Refresh`） |
+| Jalium | `!link.IsRenderReady()` | `Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-link-view/TemplateClass.cs`（`Refresh`） |
 | Razor | `WorkflowSlotUpdateGate.IsLinkRenderReady(link)` | `workflow-link-view/TemplateClass.razor.cs` 的 `BuildCurve` |
 | WinForms | `!CanRender` 或 `!link.IsRenderReady()` | `workflow-link-view/TemplateClass.xaml.cs` 的 `OnRender`（不满足时 `PublishCurve(null)`）；`CanRender` 由 `LinkTemplate` 绑到 `IsVisible` |
 
@@ -298,7 +298,7 @@ Avalonia / WinUI / MAUI / Razor / WinForms 同位置同内容（`git grep` 多�
 
 ⇒ `WorkflowSystem/extension.md` 那条"连线视图首行过渲染就绪门"的契约，**模板侧四家落地**。
 另有两条 `double.IsNaN` 守卫：Razor（`workflow-link-view/TemplateClass.razor.cs` 的 `BuildCurve`）与 Jalium 的模板
-（`workflow-link-view/TemplateClass.jalxaml.cs` 的 `Refresh`，不加会抛 `ArgumentException` 退出）。
+（`workflow-link-view/TemplateClass.cs` 的 `Refresh`，不加会抛 `ArgumentException` 退出）。
 
 ### 7.6 WinForms 少生成一条兄弟条目 ⇒ 编译不过（且没有任何地方写明）
 

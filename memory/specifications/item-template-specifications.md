@@ -28,7 +28,7 @@
 ## 三、自定义模板选择器：家家都要支持，且优先级最高
 
 - 七家都必须支持**用户自己的模板选择器** —— 是 VeloxDev 自己的那套 API（`ViewPool.TemplateSelector` / `ViewSourcePipeline` 的构造参数），不是平台自带的 `DataTemplates` / `DataTemplateSelector` 机制。平台自带的那套继续兜底。
-- 模板的 tree-view 里要把它**接上**：XAML 平台写 `behaviors:ViewPool.TemplateSelector="{StaticResource …}"`；WinForms 在 tree 的资源里声明 `<local:CustomTemplateSelector x:Key="WorkflowTemplateSelector" … />`，`PART_Canvas` 挂 `behaviors:ViewPool.TemplateSelector="{StaticResource WorkflowTemplateSelector}"`（表面行为的 `VisualTemplateSelectorKey` 默认解析这个键）；Razor 写组件 `<TemplateSelector … />`。
+- 模板的 tree-view 里要把它**接上**：XAML 平台写 `behaviors:ViewPool.TemplateSelector="{StaticResource …}"`；WinForms 在 tree 的资源里声明 `<local:CustomTemplateSelector x:Key="WorkflowTemplateSelector" … />`，`PART_Canvas` 挂 `behaviors:ViewPool.TemplateSelector="{StaticResource WorkflowTemplateSelector}"`（表面行为的 `VisualTemplateSelectorKey` 默认解析这个键）；Razor 写组件 `<TemplateSelector … />`；Jalium 在 tree 的代码里 `ViewPool.SetTemplateSelector(...)`，并把同一个实例放进 `Resources[WorkflowSurfaceBehavior.TemplateSelectorKey]`（表面行为在 `Loaded` 时按这个固定键再取一次）。
 - **选择器的优先级最高**：解析一个 VM 的视图时先问它，它匹配就用它；平台自带的模板查找只在它之后兜底。
 
 理由两条：它是七家**公共 API 面**的一部分（用户换一家平台不该换一套写法），而客制化时用户最先要动的正是「哪个 VM 用哪个视图」。
@@ -80,11 +80,11 @@
 
 ## 六、七个角色的统一标准
 
-> 用户口述（2026-11-24）。七家按同一张表交付；缺一项或写法走样都算不符。
+> 用户口述（2026-11-24）。七家的**角色能力**按同一张表交付；缺一项算不符。实现形态随平台（标记 + code-behind、单文件 C#、组件），不要求跨平台同形；硬限制造成的形态差异记在 §6.1。
 
 | 角色 | 标准 |
 |---|---|
-| TreeView | code-behind 极简到只有一个 `InitializeComponent()` 调用，不许有别的；UI 由 XAML 完成，交互全部由附加属性负责添加 |
+| TreeView | code-behind 极简到只有一个 `InitializeComponent()` 调用，不许有别的；UI 由 XAML 完成，交互全部由附加属性负责添加（Jalium 的代码化形态见 §6.1） |
 | TemplateSelector | 不预留属性，直接在函数里写返回；只做 Node / Link / Slot，Tree 不做 |
 | SlotView | 同 TreeView |
 | NodeView | 在 TreeView 的要求之上，预设左（单 slot）右（动态多 slot）槽位的渲染绑定 |
@@ -98,7 +98,7 @@
 
 | 平台 | 角色 | 偏离 | 硬限制 |
 |---|---|---|---|
-| Jalium | TreeView | code-behind 里有 `CanvasTransform` 镜像 DP 与 CLR 属性 | 绑定路径不解析 `(附加属性)` 括号语法，树只能把画布变换重新暴露成普通属性；交互仍全部由附着行为负责 |
+| Jalium | TreeView / NodeView / SlotView / LinkView | 四个视图条目产出单个 `.cs` 类，没有标记文件；构造函数建树、`RegisterName` 登记 `PART_*`、用 `SetVisualTree` 构造 `DataTemplate` | 绑定引擎不解析 `(附加属性)` 括号路径与自定义 `clr-namespace` 的 `RelativeSource`；代码化消除了这些绑定补丁 |
 | MAUI | LinkView | 没有 per-link 端点属性，改用 overlay 级属性 | 每线一个 `GraphicsView` 在深缩放会超出 Win2D 纹理上限并静默消失，只能一个视口级 overlay 画完所有线 |
 | MAUI | NodeView | code-behind 有按宽度缩放的 `OnSizeAllocated` | 没有 `Viewbox`；渲染变换不参与布局，会破坏槽锚点测量，只能走布局尺寸 |
 | Razor | 全部 | 没有 `InitializeComponent`；组件参数与 `.razor.cs` 是声明路径 | Blazor 组件模型没有「标记 + 代码后置」的对应物 |
