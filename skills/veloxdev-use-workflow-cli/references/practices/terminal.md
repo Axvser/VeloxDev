@@ -1,7 +1,6 @@
 # Terminal authoring — from no archive to a running workflow
 
-The CLI operates an archive; it never creates one. This is the path that starts with an empty directory:
-build a component DLL, write one small archive with that DLL, then do everything else through the tools.
+`veloxdev init --archive <path>` creates an empty default archive and manifest. With a component DLL, build the first graph as below; everything after that goes through the tools.
 
 ## 1. The component library
 

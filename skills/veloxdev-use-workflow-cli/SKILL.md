@@ -11,7 +11,7 @@ The full host, custom-tool and component-library API belongs to [`veloxdev-drive
 
 ## What it is
 
-⚙ **One process, one loaded archive, one session.** `veloxdev mcp` loads a workflow document at startup. In isolated execution mode `LoadArchive` can replace it without restarting; under `--in-process-execution` or `--single-archive` it refuses. Unsaved edits are discarded on a switch.
+⚙ **One process, one loaded archive, one session.** `veloxdev mcp` loads a workflow document at startup. In isolated execution mode `LoadArchive` can replace it without restarting; active worker handles are stopped and returned as `retiredHandles`. Under `--in-process-execution` or `--single-archive` it refuses. Unsaved edits are discarded on a switch.
 
 ⚙ **The inspection and editing tools are the library's own commands.** `ListNodes`, `CreateNode`, `ConnectByProperty`, `CompileWorkflow` and the rest are the same `AIFunction`s an embedded Agent uses; editing through them keeps the undo stack and the component-command path intact. The CLI adds archive-level and redirect tools, and in isolated mode runs execution through a child `veloxdev run` under the library's execution names.
 
@@ -46,8 +46,8 @@ The exact tool semantics are in [references/practices/tools.md](references/pract
 
 ## Terminal authoring loop
 
-An archive must exist before the CLI starts; it loads one, it does not create one. When the starting point is
-an empty directory, the path is in [references/practices/terminal.md](references/practices/terminal.md). The shape:
+`veloxdev init --archive <path>` creates the empty default archive and its manifest. For a component library,
+the terminal path in [references/practices/terminal.md](references/practices/terminal.md) shows the whole flow:
 
 1. **Build a component library.** A plain `net8.0` class library referencing `VeloxDev.Core` and, explicitly, `VeloxDev.Core.Generator` (package or analyzer `ProjectReference`);
    `partial` node VMs with `[WorkflowBuilder.Node<THelper>]` and slot properties, `InitializeWorkflow()` from
@@ -72,7 +72,7 @@ an empty directory, the path is in [references/practices/terminal.md](references
 
 ⚙ **A redirect target is validated per failure.** It must be an upstream node of the failing one in the compiled graph. A node's invalid target is ignored; a host target that cannot be a fallback ends the run. A node implementing `IRedirectable` is never overridden, including when it declines. Redirects are capped at 50.
 
-⚙ **`LoadArchive` is isolated-only.** Under `--in-process-execution` the run handles belong to the old session, so the call is refused; restart instead. In isolated mode the tool list stays valid and every tool resolves the new session.
+⚙ **`LoadArchive` is isolated-only.** Under `--in-process-execution` the run handles belong to the old session, so the call is refused; restart instead. In isolated mode active handles are retired first, the tool list stays valid, and every tool resolves the new session.
 
 ⚙ **Node code must not write to stdout.** In a worker it corrupts the JSON result; in-process it corrupts the MCP protocol stream. Use `IRuntimeContext.Log` or stderr.
 
@@ -80,7 +80,7 @@ an empty directory, the path is in [references/practices/terminal.md](references
 
 ⚙ **Plugins are not unloaded.** The default load context unifies by simple name. `ArchiveInfo.pluginWarnings` names direct `VeloxDev.Core` / `VeloxDev.Extensions.Agent` / `VeloxDev.Extensions.Execution` version mismatches, and `compatibility.status` says whether they are `unified` (minor/patch) or `incompatible` (major); the plugin still runs against the host's version.
 
-⚙ **The CLI is stdio-only.** One client, no HTTP/SSE, no authentication, no multi-tenant sessions. Approval is the MCP client's own tool-approval UI; the server has no permission mode of its own.
+⚙ **stdio is the default; HTTP/SSE is opt-in.** `--http` binds localhost and requires a Bearer token (`--http-token` or `VELOXDEV_MCP_TOKEN`); a missing/wrong token is `401`. There is no multi-tenant session isolation. Approval is the MCP client's own tool-approval UI; the server has no permission mode of its own.
 
 ## Troubleshooting
 
