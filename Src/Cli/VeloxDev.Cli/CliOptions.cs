@@ -24,6 +24,9 @@ internal sealed class CliOptions
           --verify-package-signatures
                                  Verify every restored .nupkg with `dotnet nuget verify --all` before loading.
                                  The manifest can also set requireSignature on one package.
+          --strict-security      Opt-in stricter profile: verify every restored package's signature (with --restore),
+                                 refuse --http-token on the command line, and require HTTPS when the HTTP host is
+                                 not loopback. Defaults stay unchanged.
           --strict-plugin-versions
                                  Refuse to load a plugin whose VeloxDev.Core / Extensions.Agent / Extensions.Execution reference has a
                                  different major version than the host. Default is to load it and warn.
@@ -136,6 +139,7 @@ internal sealed class CliOptions
     public List<string> RestoreSources { get; } = [];
     public bool Restore { get; private set; }
     public bool VerifyPackageSignatures { get; private set; }
+    public bool StrictSecurity { get; private set; }
     public bool StrictPluginVersions { get; private set; }
     public bool SingleArchive { get; private set; }
     public bool NoAssemblyCopy { get; private set; }
@@ -265,6 +269,9 @@ internal sealed class CliOptions
                     break;
                 case "--verify-package-signatures":
                     options.VerifyPackageSignatures = true;
+                    break;
+                case "--strict-security":
+                    options.StrictSecurity = true;
                     break;
                 case "--strict-plugin-versions":
                     options.StrictPluginVersions = true;
@@ -480,8 +487,28 @@ internal sealed class CliOptions
             throw new CliUsageException(
                 "--http requires a bearer token: pass --http-token-file or --http-token, or set VELOXDEV_MCP_TOKEN.");
 
+        // Only an explicit --restore has anything to verify, so the implied flag cannot trip the
+        // "--verify-package-signatures requires --restore" rule above.
+        if (options.StrictSecurity && options.Restore)
+            options.VerifyPackageSignatures = true;
+
+        if (options.StrictSecurity)
+        {
+            if (options.Http && options.HttpTokenSource == HttpTokenSource.Argument)
+                throw new CliUsageException(
+                    "--strict-security refuses --http-token on the command line; use --http-token-file or VELOXDEV_MCP_TOKEN.");
+
+            if (options.Http && !options.HttpUsesHttps && !IsLoopbackHost(options.HttpHost))
+                throw new CliUsageException(
+                    "--strict-security requires HTTPS (--http-cert or --http-cert-pem/--http-key-pem) when binding a non-loopback host.");
+        }
+
         return options;
     }
+
+    private static bool IsLoopbackHost(string host)
+        => host is "127.0.0.1" or "::1" or "[::1]"
+           || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase);
 
     private static void ValidateHttpOptions(CliOptions options)
     {
