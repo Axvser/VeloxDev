@@ -35,7 +35,7 @@ Each capability ships as a Claude Code skill:
 
 ## CLI and MCP
 
-`veloxdev` loads a workflow archive with its component assemblies, exposes the native tools over stdio MCP, compiles and runs the graph in an isolated worker, and manages redirects, checkpoints and logs. See [`skills/veloxdev-use-workflow-cli`](skills/veloxdev-use-workflow-cli/).
+`veloxdev` loads a workflow archive with its component assemblies, exposes the native tools over stdio or authenticated HTTP MCP, compiles and runs the graph in an isolated worker, and manages redirects, checkpoints and logs. `veloxdev init` creates the first empty archive. See [`skills/veloxdev-use-workflow-cli`](skills/veloxdev-use-workflow-cli/).
 
 ## Security and operations
 
