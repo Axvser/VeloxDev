@@ -155,7 +155,7 @@ Minimum end-to-end proof:
 
 ⚙ **Test at 40%, not 100%.** Vanished links, detached ports and drifting cameras are invisible at 100%.
 
-⚙ **Run the headless surface contract.** Five adapters (WPF, Avalonia, WinForms, Razor, Jalium) have no-window suites; they assert named-part resolution, viewport writes, restore, `VisibleItems`, `ViewPool`, and detach behavior over one shared `TestGraph`:
+⚙ **Run the headless surface contract.** Five adapters (WPF, Avalonia, WinForms, Razor, Jalium) have no-window suites; they assert named-part resolution, viewport writes, restore, `VisibleItems`, `ViewPool`, and detach behavior over one shared `TestGraph`. Each also carries an `AdapterLoadBudgetTests` path with a 400-node graph, an allocation budget and a machine-calibrated time budget; give a new adapter the same two checks.
 
 ```powershell
 ./Src/Test/Headless/run-headless-tests.ps1

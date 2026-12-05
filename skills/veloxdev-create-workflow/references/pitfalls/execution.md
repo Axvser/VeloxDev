@@ -22,7 +22,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** one branch's `Error` or redirect request changes another branch's outcome.
 
-**Cause:** the code reached the shared `RuntimeContext` instead of the branch facade, or it cached the context across an await in a way that crossed branches.
+**Cause:** the code reached the shared session instead of the branch facade, or it cached the context across an await in a way that crossed branches.
 
 **Fix:** use the `IRuntimeContext` handed to `ReceiveAsync` / `AccessAsync` for that drive. The branch facade forwards identity/logs/blackboard and keeps redirect state private.
 
@@ -32,7 +32,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** fan-out is concurrent. `RuntimeEngine.RunParallelAsync` starts branches with `Task.WhenAll`; they interleave at await points. It is not thread-parallel (no `Task.Run`), but it is not sequential either.
 
-**Fix:** do not depend on cross-branch ordering. For a join, wait for the group; for determinism, rely on the documented policies — logs in real time, redirect winner by branch order, final `Data` from the last branch. `RuntimeContext.MaxParallelBranches` caps a group.
+**Fix:** do not depend on cross-branch ordering. For a join, wait for the group; for determinism, rely on the documented policies — logs in real time, redirect winner by branch order, final `Data` from the last branch. `IRuntimeServices.MaxParallelBranches` caps a group.
 
 ## A fan-out saturates the UI thread
 
@@ -81,6 +81,30 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 **Cause:** the plan is a snapshot. `CompileAsync` produced it once; the engine drives the plan.
 
 **Fix:** recompile after structural edits. For a live editor, recompile at the same point the GUI would.
+
+## A retry repeats an external effect
+
+**Symptom:** a retried or resumed node charges a card, appends a row or sends a message twice.
+
+**Cause:** the engine is at-least-once; a retry, redirect or resume drives the same logical node again.
+
+**Fix:** read `IIdempotentTaskContext.CurrentIdempotencyKey` and pass it through an `IdempotencyLedger` (`TryBegin` / `MarkCompleted` / `Abandon`). The key is stable across retries and resume; only effects that use it get effect-level exactly-once.
+
+## A timed-out node keeps running
+
+**Symptom:** the run reports `TimedOut`, but the node's side effect lands after the run has moved on.
+
+**Cause:** a node that ignores the cancellation token is not force-killed; the engine stops waiting and observes the abandoned task.
+
+**Fix:** honor the token in `ReceiveAsync`; use `NodeTimeoutPolicy` for the nodes whose work can hang; make effects idempotent so a late completion is harmless.
+
+## Two workers overwrite each other's checkpoint
+
+**Symptom:** a resumed run starts at the wrong place or a save throws after another process wrote the file.
+
+**Cause:** two stores without a shared run identity or lock.
+
+**Fix:** construct `FileCheckpointStore` with the same `runId` on every worker and let its `.lock` serialize access; a checkpoint from another run is refused, and the sidecar records the owner.
 
 ## A terminal compile throws `InvalidOperationException`
 

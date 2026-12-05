@@ -1,0 +1,49 @@
+# Telemetry pitfalls
+
+## The Collector receives nothing
+
+**Symptom.** The host attaches telemetry, runs a graph, and `http://localhost:8889/metrics` has no `veloxdev_*` series; Tempo has no `veloxdev.run`.
+
+**Cause.** The provider does not know the package's source/meter, export was disabled, or the endpoint is wrong. `VeloxTelemetry.Attach` builds providers with `TelemetryNames.ActivitySource`/`TelemetryNames.Meter`; a host that builds its own providers must add both names.
+
+**Fix.** Use `Attach` for the session, or register `VeloxDev.WorkflowSystem` on both providers. Check `ExportEnabled`, `OtlpEndpoint` (base URL, not `/v1/traces`), and the Collector health endpoint.
+
+## Every span appears twice
+
+**Symptom.** Grafana/Tempo shows duplicate `veloxdev.run` or node spans for one drive.
+
+**Cause.** The host attached telemetry more than once, or also instrumented the same session with an observer that creates custom spans.
+
+**Fix.** One `TelemetryAttachment` per `RuntimeContext`; dispose it before attaching another. Keep custom observers for data, not for a second copy of the same span.
+
+## Export slows the run or grows memory
+
+**Symptom.** Node latency rises with export enabled, or the process grows while the Collector is down.
+
+**Cause.** A synchronous exporter or a queue that is too large for the host, or export failures not being observed.
+
+**Fix.** Leave transport to the SDK's batched processors; keep `ExportTimeout` finite; watch `veloxdev.telemetry.export_failures` and `veloxdev.telemetry.dropped`; lower `MaxQueueSize` when memory matters. Do not await network work in `IExecutionObserver`.
+
+## Checkpoint health stays empty
+
+**Symptom.** `TelemetryHealth.LastCheckpointSuccessUtc` is null and there is no `veloxdev.checkpoint.save.duration` series.
+
+**Cause.** `Attach` only wraps a checkpoint store that is already set on the context. A store assigned after `Attach` bypasses `TelemetryCheckpointStore`.
+
+**Fix.** Assign `context.CheckpointStore` before `VeloxTelemetry.Attach`. If the store is replaced later, dispose and reattach, or wrap the replacement with `TelemetryCheckpointStore` explicitly.
+
+## An alert never fires although failures are visible
+
+**Symptom.** The dashboard shows failed runs, but Alertmanager stays quiet.
+
+**Cause.** The rule uses the raw OTel metric name instead of the Prometheus-sanitized name, or the `run_outcome`/`failure_phase` label spelling, or the alert is routed to an empty receiver.
+
+**Fix.** Use the exporter names in `deploy/observability/prometheus/rules/veloxdev.rules.yml` (`veloxdev_runs_completed_total`, `run_outcome`, etc.), run `promtool test rules`, and wire the receiver in `alertmanager.yml`.
+
+## Error text is missing
+
+**Symptom.** A failed span has `error.type` but no message.
+
+**Cause.** `RecordErrorMessages` defaults to `false` to keep prompts and payloads out of traces.
+
+**Fix.** Enable it only where the message is safe to store; otherwise correlate the trace id with the run's logs.

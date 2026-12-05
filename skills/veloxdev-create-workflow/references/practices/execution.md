@@ -34,19 +34,106 @@ Task RunAsync(CompiledGraph graph, IRuntimeContext context, CancellationToken ct
 
 ## Run controls
 
-The run controls are capabilities configured on the `RuntimeContext`; every one is optional, and with none configured the run is a plain sequential drive.
+The run controls are optional host capabilities. `RuntimeContext` implements `IRuntimeServices` and `IRuntimeState`; the engine reads those two interfaces from the `IRuntimeContext` it is given. A custom context that implements them gets the same behaviour; one that implements only the node-facing composition interfaces still runs the linear contract and has no optional behaviour.
+
+## Dependency injection
+
+`VeloxDev.Extensions.DependencyInjection` registers graph, run and compile scopes once. The generated default helper is a container-aware helper; an explicit `<THelper>` or `SetHelper` still wins.
+
+```csharp
+builder.Services.AddVeloxDev(workflow =>
+{
+    workflow.GraphServices.AddSingleton<INodeReceiveBehavior, MyNodeReceiveBehavior>();
+    workflow.RuntimeServices.AddSingleton<IExecutionCheckpointStore, FileCheckpointStore>();
+});
+app.Services.UseVeloxDev();
+
+using var run = WorkflowApp.CreateRun();
+await new RuntimeEngine().RunAsync(graph, run.Context, ct);
+```
+
+Without a container the helper falls back to the standard implementation; no registration is required.
 
 | Capability | Member | Effect |
 |---|---|---|
 | Resume point | `CheckpointStore` (`IExecutionCheckpointStore`) | Saves the run's current place after each successful node; the host loads it and passes it as `resumeFrom`. |
+| Checkpoint cadence | `CheckpointInterval` | Saves every N completed nodes; the final successful save is always written. |
 | Retry | `RetryPolicy` (`INodeRetryPolicy`) | Retries thrown exceptions; an `Error`/`Warn` a node asked for is not an exception. |
 | Pause | `ExecutionGate` (`IExecutionGate`) | Awaited before each node, so a host can pause between nodes and resume. |
 | Observation | `Observer` (`IExecutionObserver`) | A structural observation stream at run / node / branch boundaries. |
 | Structured errors | `ErrorSink` (`IExecutionErrorSink`) | Every failure as an `ExecutionError` record. |
 | Compensation | `Compensation` (`IExecutionCompensation`) | Per-node callbacks in reverse order on failure or cancellation. |
 | Fan-out cap | `MaxParallelBranches` (`int?`) | Caps a fan-out group; `null` means uncapped. |
+| Run identity | `RunId` | Names the run; idempotency keys and checkpoint ownership use it. The engine assigns one when absent. |
+| Timeouts | `RunTimeout`, `NodeTimeout`, `NodeTimeoutPolicy` | Bounds the whole run and each drive; see [Timeouts](#timeouts). |
+| Outcome | `Outcome` (`RunOutcome`) | `Completed`, `Failed`, `Cancelled`, `TimedOut` or `Unknown`. |
 
-⚙ **The engine resolves these through the concrete `RuntimeContext`.** They are deliberately not members of `IRuntimeContext`: adding them would break every external implementation. A host that supplies its own `IRuntimeContext` gets none of them; a branch reads them from the session it wraps.
+⚙ **Capabilities compose through interfaces, not through a concrete cast.** Implement `IRuntimeServices` alongside your context to opt into the optional hooks; the engine reads it from the context, and the branch facade forwards it to the host session.
+
+### Timeouts
+
+```csharp
+var session = new RuntimeContext
+{
+    RunTimeout = TimeSpan.FromMinutes(5),
+    NodeTimeout = TimeSpan.FromSeconds(30),
+    NodeTimeoutPolicy = new MyNodeTimeoutPolicy(), // optional; wins over NodeTimeout
+};
+
+await new RuntimeEngine().RunAsync(graph, session, ct);
+```
+
+⚙ **A run timeout ends the run as `RunOutcome.TimedOut`.** It is distinct from a host cancellation (`Cancelled`); the error sink, compensation and checkpoint still run.
+
+⚙ **A node timeout enters the ordinary failure path.** The engine races `ReceiveAsync` against the bound and throws `TimeoutException`, so `RetryPolicy` and `IRedirectable` see it like any other node failure. A node that ignores cancellation is not force-killed: the engine stops waiting and observes the abandoned task.
+
+⚙ **`NodeTimeoutPolicy` is per-node and takes precedence over `NodeTimeout`.** Both are optional; with neither, the drive is unbounded.
+
+### Idempotent effects
+
+The engine is **at-least-once**: a retry, redirect or resumed run can drive the same logical node again. A node that performs an external effect reads the stable key and makes the effect idempotent:
+
+```csharp
+var ledger = new IdempotencyLedger("effects.log");
+if (context is IIdempotentTaskContext idem && idem.CurrentIdempotencyKey is { } key)
+{
+    if (!ledger.TryBegin(key)) return null; // already completed or in flight
+    try
+    {
+        await ApplyEffectAsync();
+        ledger.MarkCompleted(key);
+    }
+    catch
+    {
+        ledger.Abandon(key); // release the claim so a retry can try again
+        throw;
+    }
+}
+```
+
+`IdempotencyLedger` lives in `VeloxDev.Extensions.Execution` and can persist completed keys to one file. The key is `RunId:Order`, stable across retries, redirects, resume and rekey; it changes with the run or the compiled node.
+
+⚙ **Effect-level exactly-once is opt-in.** Only effects that use the ledger get it; the engine itself does not become exactly-once. A crash after the effect but before `MarkCompleted` leaves the effect retryable — put the ledger write in the same transaction as the effect when that window matters.
+
+### Checkpoint identity and locking
+
+```csharp
+using VeloxDev.Serialization;
+
+var store = new FileCheckpointStore(
+    path: "run.checkpoint.json",
+    offloadWrites: true,              // move blocking I/O off a UI thread
+    runId: session.RunId,
+    lockTimeout: TimeSpan.FromSeconds(5));
+```
+
+⚙ **`runId` binds the file to a run.** A checkpoint whose `ExecutionCheckpoint.RunId` differs is refused; a legacy checkpoint with no id is accepted and stamped with the expected id. The store writes a `.run` sidecar and a `.lock` file so separate processes do not interleave saves.
+
+⚙ **`offloadWrites` is a thread choice, not a durability choice.** Both modes write a temp file, flush it, and replace the target atomically; only the blocking call moves to the thread pool.
+
+### Observe runs
+
+`VeloxDev.Extensions.Telemetry` turns the same `IExecutionObserver` / `IExecutionErrorSink` seam into OTel metrics, spans and health snapshots. Wire it when the host needs dashboards or alerts; the [veloxdev-observe-workflow](../../../veloxdev-observe-workflow/SKILL.md) skill covers the package, Collector and alarm rules.
 
 ## Compilation
 
@@ -90,7 +177,7 @@ The compiler emits a `ChainSegment` at every end of a linear run: a leaf, a rout
 
 A branch therefore sees its own payload and its own redirect/report state, while the tree identity, the log stream, the blackboard and the output table stay single. A branch never sees a sibling's `Data`.
 
-⚙ **`MaxParallelBranches` limits a group.** The cap is read from the concrete `RuntimeContext` (`(context as RuntimeContext)?.MaxParallelBranches`); `null` is uncapped. A semaphore enforces it per group.
+⚙ **`MaxParallelBranches` limits a group.** The cap is read from `IRuntimeServices.MaxParallelBranches`; a branch facade forwards it to the host session. `null` is uncapped. A semaphore enforces it per group.
 
 ⚙ **Determinism follows branch order.** Logs are written in real time. When several branches request a redirect in the same group, the earliest branch in compile order wins; the others log a line and are ignored. After the group, `context.Data` is the last branch's `Data`, which is the value a sequential loop would have left.
 
@@ -152,7 +239,7 @@ IContext                    Data (the payload; always null at compile time)
 
 The single discriminator a node uses inside `ReceiveAsync` is `ctx is IRuntimeContext`.
 
-⚙ **A run injects a runtime context into every node.** In a chain, nodes receive the host's `RuntimeContext`; inside a fan-out they receive a `BranchRuntimeContext` facade over it. The facade forwards the shared blackboard (`Set`/`TryGet`), logs and outputs, and keeps `Data`, redirect state and report level private to the branch.
+⚙ **A run injects a runtime context into every node.** In a chain, nodes receive the host's `IRuntimeContext` (usually a `RuntimeContext`); inside a fan-out they receive a `BranchRuntimeContext` facade over it. The facade forwards the shared blackboard (`Set`/`TryGet`), logs and outputs, and keeps `Data`, redirect state and report level private to the branch.
 
 ⚙ `IsCompilePhase` is `true` on an `ICompileContext` and the compile phase always sees `Data == null`. Use `IsCompilePhase` as the discriminator.
 
@@ -233,7 +320,7 @@ public interface IRedirectable
 | Interface | Fires | What you do with it |
 |---|---|---|
 | `ICompileTimeAware` | once per reached node, when compilation finishes | keep the `ICompileContext`; show `Order` in the UI; `context is { Order: -1 }` means stopped |
-| `IRuntimeAware` | before **every** drive of that node | keep the session for logging and shared variables |
+| `IRuntimeContext` | already the `ReceiveAsync` argument | read logs, shared variables, outputs and redirect state; no extra attach hook exists |
 | `IRedirectable` | when a redirect is requested | return an upstream node, or `null` to decline |
 
 ⚙ `AttachCompileTimeContext` is called for reached nodes. A node without a compile context is outside the plan.

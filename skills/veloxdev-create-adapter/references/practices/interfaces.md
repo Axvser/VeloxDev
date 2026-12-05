@@ -28,6 +28,7 @@ Geometry the adapter reads and writes:
 
 | Type | Role |
 | --- | --- |
+| `IWorkflowSurface` | Inheritance composition of `IWorkflowSurfaceScroller`, `IWorkflowSurfaceNavigator`, `ISurfaceMetricsSource` and `ISurfaceViewportRestoreHost`. Build it with `WorkflowSurfaceComposition` from `Interfaces/WorkflowSystem/Surface/Composition/` and register it at `WorkflowInput.Surface`; role interfaces stay public for third-party adapters. |
 | `ISurfaceMetricsSource` | `ReadMetrics()` returns the current `SurfaceMetrics`. Allocation-free and current, not a cached first frame. |
 | `SurfaceMetrics` | Snapshot of scroll offsets, content offsets (`CanvasLayout.ActualOffset`), viewport size, ruler band, scrollbar thicknesses and the derived `SurfaceAvailableArea`. Create with `SurfaceMetrics.Create(...)`. |
 | `SurfaceMetricsPush` | `PushGrid(metrics, decorator, tree)`, `PushMinimap(metrics, minimap, tree)`, `PushViewport(metrics, tree)`. The first two also push the offset pair; `PushViewport` converts to canvas-local, writes `ITreeHelper.Viewport` and persists `Layout.ViewportOffset`. |
@@ -152,3 +153,5 @@ Namespace `VeloxDev.DynamicTheme`.
 ## Tick
 
 `VeloxDev.TimeLine` provides `[Tickable]`, `InitializeTickable()`, the `Awake` / `Start` / `Update` / `LateUpdate` / `FixedUpdate` hooks, channels and `TickManager`. It is the general per-frame loop for a view concern, **not** the transition frame clock: animations are paced by the interpreter's `FramePacerCore`, and a custom adapter should not drive both from one timer by accident.
+
+| `IHelperLocator` | Optional graph/application service: `LocateTree/Node/Slot/Link` returns a concrete helper or null. A non-null, non-`Container*Helper` result replaces the component helper; null falls through to behavior contracts and the standard helper. Explicit `<THelper>` / `SetHelper` bypasses it. |

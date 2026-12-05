@@ -1,4 +1,4 @@
-# Launching the CLI
+﻿# Launching the CLI
 
 ## Obtain and select a version
 
@@ -16,10 +16,10 @@ needs the SDK. If `dotnet` is missing or older than 8, install the .NET 8+ SDK/r
 
 ### Choose the CLI version
 
-The CLI compares the **assembly version** each component assembly references for `VeloxDev.Core` /
-`VeloxDev.Core.Extension` against its own bundled copy. The component↔host coupling lives in the view-model
-layer, and the generated, reflection-free serializer has kept that layer compatible across Core versions
-since `10.0.1` — a matching major is not the test.
+The CLI compares the **assembly version** each component assembly references for `VeloxDev.Core`,
+`VeloxDev.Extensions.Agent` and `VeloxDev.Extensions.Execution` against its own bundled copy. The component↔host
+coupling lives in the view-model layer, and the generated, reflection-free serializer has kept that layer
+compatible across Core versions since `10.0.1` — a matching major is not the test.
 
 **1. Read what the components reference.**
 
@@ -55,8 +55,10 @@ only when you need a reproducible build. The package is a **tool**, not a librar
 | `VeloxDev.Core` | `wanted >= loaded` | Fine. |
 | `VeloxDev.Core` | `wanted < loaded` and `wanted >= 10.0.1` | Fine. |
 | `VeloxDev.Core` | `wanted < loaded` and `wanted < 10.0.1` | Risk: the component predates the AOT-friendly serializer. Rebuild it against `10.0.1`+ and tell the user. |
-| `VeloxDev.Core.Extension` | `wanted == loaded` | Fine. |
-| `VeloxDev.Core.Extension` | any difference | Report the risk to the user before running. Extension is not a unified model layer and changes often. |
+| `VeloxDev.Extensions.Agent` | `wanted == loaded` | Fine. |
+| `VeloxDev.Extensions.Agent` | any difference | Report the risk to the user before running. The Agent package is not a unified model layer and changes often. |
+| `VeloxDev.Extensions.Execution` | `wanted == loaded` | Fine. |
+| `VeloxDev.Extensions.Execution` | any difference | Report the risk to the user before running. Checkpoint, idempotency-ledger and compiled-graph contracts are versioned with this package. |
 
 ⚙ `exact` / `unified` / `incompatible` are reporting labels (no drift / minor-patch drift / major drift).
 `incompatible` is **not** a hard stop and does not decide the table above.
@@ -66,16 +68,16 @@ only when you need a reproducible build. The package is a **tool**, not a librar
 Load the archive, call `ListCreatableTypes`, run `ValidateWorkflow`, then a small run. A pairing that passes
 those is the real answer.
 
-⚙ `--strict-plugin-versions` refuses a major mismatch at load, for `VeloxDev.Core` and
-`VeloxDev.Core.Extension` alike. It is an opt-in policy, not the compatibility rule: minor/patch drift still
-loads with a warning, the `10.0.1` Core floor is not applied, and an Extension minor/patch difference is not
-called out.
+⚙ `--strict-plugin-versions` refuses a major mismatch at load, for `VeloxDev.Core`,
+`VeloxDev.Extensions.Agent` and `VeloxDev.Extensions.Execution` alike. It is an opt-in policy, not the
+compatibility rule: minor/patch drift still loads with a warning, the `10.0.1` Core floor is not applied, and an
+extension minor/patch difference is not called out.
 
 ⚙ **Coverage limit.** Only assemblies passed to `--assembly`, listed in the manifest, or loaded through
 `LoadAssemblies` are checked; a transitive dependency the resolver finds on its own is not.
 
-⚙ The package bundles `VeloxDev.Core`, `VeloxDev.Core.Extension` and the MCP SDK in
-`tools/net8.0/any/`; a consumer does not need those references.
+⚙ The package bundles `VeloxDev.Core`, `VeloxDev.Extensions.Execution`, `VeloxDev.Extensions.Agent` and the
+MCP SDK in `tools/net8.0/any/`; a consumer does not need those references.
 
 ## Configure an MCP client
 
@@ -122,7 +124,7 @@ The document is the library's serializer output. Dependencies and options live i
 | `--archive <path>` | Required. The startup document. |
 | `--manifest <path>` | Sidecar path. Defaults to `<archive>.manifest.json` if present. |
 | `--assembly <path>` | Extra dependency; repeatable. `--assemblies a.dll;b.dll` is equivalent. |
-| `--strict-plugin-versions` | Refuse a plugin whose VeloxDev.Core / Core.Extension reference has a different major version. Default: load it and warn. |
+| `--strict-plugin-versions` | Refuse a plugin whose `VeloxDev.Core`, `VeloxDev.Extensions.Agent` or `VeloxDev.Extensions.Execution` reference has a different major version. Default: load it and warn. |
 | `--single-archive` | Serve one document for the process lifetime; `LoadArchive` is refused, so runtime IDs stay valid. Start a new process per archive. |
 | `--no-assembly-copy` | Load dependency DLLs directly from their source directory. The default copies them to `tasks/<taskId>_<timestamp>/` first so the project's build output stays unlocked. |
 | `--no-run-csv` | Do not write execution results to `tasks/<taskId>_<timestamp>/runs/<timestamp>_<tool>.csv`. The CSV export is on by default. |
@@ -130,7 +132,7 @@ The document is the library's serializer output. Dependencies and options live i
 | `--allow-execution` | Adds blocking and background execution tools. |
 | `--in-process-execution` | With execution enabled, runs node code in the server. Adds the toolkit's pause/resume/handle tools; refuses `LoadArchive`; a crash takes the server down. |
 | `--redirect-on-error <n>` | Session-level fallback node for failures without `IRedirectable`. |
-| `--checkpoint-file <path>` | `FileCheckpointStore`; survives a restart. |
+| `--checkpoint-file <path>` | `FileCheckpointStore`; survives a restart. In-process execution only. |
 | `--log-file <path>` | Full run log on disk; run results name it as `logFile`. |
 | `--workspace <dir>` | Require every read/write path to be under this existing directory. |
 | `--max-concurrent-runs <n>` | Worker limit (default 2; `0` = unlimited). Queued calls wait. |
