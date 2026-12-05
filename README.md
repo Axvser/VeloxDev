@@ -37,6 +37,22 @@ Each capability ships as a Claude Code skill:
 
 `veloxdev` loads a workflow archive with its component assemblies, exposes the native tools over stdio MCP, compiles and runs the graph in an isolated worker, and manages redirects, checkpoints and logs. See [`skills/veloxdev-use-workflow-cli`](skills/veloxdev-use-workflow-cli/).
 
+## Security and operations
+
+Hardening options for the CLI and its HTTP MCP transport:
+
+- **HTTP transport** — `--http-host`, `--http-token-file`, `--http-rate-limit`, `--http-max-body-bytes`; TLS with `--http-cert` / `--http-cert-password`, or the PEM pair `--http-cert-pem` / `--http-key-pem`.
+- **Access control** — `--read-only`, `--allow-tool`, `--deny-tool`.
+- **Observability** — `--log-level`, `--log-format`, `--audit-file`, `--metrics`; the `/health`, `/ready` and `/metrics` endpoints.
+- **Limits** — `--max-result-chars`, `--worker-max-memory-mb`, `--save-lock-timeout-ms`.
+- **Packages** — `--strict-security` enables the stricter profile, including mandatory package signature verification.
+
+See [SECURITY.md](SECURITY.md) for reporting and supported versions.
+
+## Version and support
+
+`veloxdev --version` prints the CLI version; `veloxdev doctor` checks the host environment. Release notes are in [CHANGELOG.md](CHANGELOG.md). Support routes are in [SUPPORT.md](SUPPORT.md), contribution rules in [CONTRIBUTING.md](CONTRIBUTING.md), and the archive manifest schema in [manifest.schema.json](Src/Cli/VeloxDev.Cli/manifest.schema.json).
+
 ## Packages
 
 ```powershell
@@ -136,7 +152,6 @@ await new RuntimeEngine().RunAsync(graph, session, CancellationToken.None);
 | [`Src/Templates/`](Src/Templates/)                                     | The seven `dotnet new` item-template packs                             |
 | [`Src/Generators/`](Src/Generators/)                                   | The Roslyn generator                                                     |
 | [`Examples/`](Examples/)                                               | A demo per feature per GUI, including trimmed-publish demos              |
-| [`Docs/`](Docs/)                                                       | The source of the documentation site                                     |
 
 </details>
 
