@@ -1,8 +1,10 @@
 using Demo.ViewModels.Workflow;
 using Demo.ViewModels.Workflow.Enums;
 using Jalium.UI.Controls;
+using Jalium.UI.Media;
 using VeloxDev.WorkflowSystem;
 using Size = VeloxDev.WorkflowSystem.Size;
+using TreeView = Demo.Views.Workflow.TreeView;
 
 namespace Demo.Views;
 
@@ -10,15 +12,18 @@ namespace Demo.Views;
 /// The demo's composition: the workflow tree view, and the sample model behind it.
 /// </summary>
 /// <remarks>
-/// Nothing here wires the surface up — the tree view's markup names its own parts and
-/// <c>WorkflowSurfaceBehavior</c> drives them, so this file only builds the sample data and hands the tree
-/// over as the data context (the same shape the WPF demo uses).
+/// Nothing here wires the surface up — the tree view builds and registers its own parts and
+/// <c>WorkflowSurfaceBehavior</c> drives them, so this file only creates the view, builds the sample data and
+/// hands the tree over as the data context (the same shape the WPF demo uses).
 /// </remarks>
-public partial class MainView : UserControl
+public class MainView : UserControl
 {
     public MainView()
     {
-        InitializeComponent();
+        Content = new TreeView
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x1E, 0x1E, 0x1E)),
+        };
 
         var tree = new TreeViewModel();
         LoadTree(tree);

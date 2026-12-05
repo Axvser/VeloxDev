@@ -1,6 +1,6 @@
 # VeloxDev.Jalium — 扩展
 
-> 适配器本身仍可用 `.jalxaml`；**item template 代码优先**（每个视图条目一个 `.cs` 类）。角色机制与平台差异的落点以
+> 仓库内已无 `.jalxaml`：模板与 demo 全部 C# 构造；适配器仍保留平台标记能力。角色机制与平台差异的落点以
 > [WorkflowSystem/adapters/jalium.md](../../WorkflowSystem/adapters/jalium.md) §一 与 §〇 为准。
 
 > 读法：七角色契约、附着属性名、注册位置在 `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3 —— **Jalium 侧这七个角色由适配器的附着行为 + 静态助手提供（网格装饰器归模板），模板是单文件 C# 视图类**（见下 §一）。
@@ -85,7 +85,7 @@
 
 ### C. 让宿主接上适配器
 
-Jalium 适配器对外提供：过渡轴的 `Transition<T>`、整套工作流附着行为（表面/槽布局/节点拖拽/连接手势/模型事件/自盒化助手 + 视图池两件套 + 小地图）。宿主窗口仍可用标记，但 tree 自身是代码构造的（Trimmed demo 的 `Views/MainView.jalxaml.cs` 只做两件事：`LoadTree` 造三个示例节点并配槽位选择器，然后把树交给 `DataContext`）：
+Jalium 适配器对外提供：过渡轴的 `Transition<T>`、整套工作流附着行为（表面/槽布局/节点拖拽/连接手势/模型事件/自盒化助手 + 视图池两件套 + 小地图）。宿主窗口与 tree 都由代码构造（Trimmed demo 的 `Views/MainView.cs` 只做两件事：`LoadTree` 造三个示例节点并配槽位选择器，然后把树交给 `DataContext`）；demo 内没有 `.jalxaml`：
 
 1. **表面**：把 tree-view 条目的 `UserControl` 放进窗口。**`CanvasName` / `TemplateSelector` 缺一，池里就什么也不出**（`ViewPool` 两个 DP 要都非空）。
 2. **池化自动完成**：tree 代码里 `ViewPool.SetItemsSource(canvas, tree.GetHelper().VisibleItems)`、`ViewPool.SetTemplateSelector(canvas, selector)`，并把 selector 放进 `Resources[WorkflowSurfaceBehavior.TemplateSelectorKey]`；树由 `DataContext` 进来（表面行为 `BindTree` 里 `host.DataContext as ITreeComponent`）。**没有 `AttachScrollViewer` / `SetTree` 这些宿主调用了。**
