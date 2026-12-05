@@ -7,9 +7,16 @@ description: Export VeloxDev workflow runs as OpenTelemetry metrics and traces, 
 
 Make a compiled workflow observable from the outside: one run trace, node and branch spans, run/node/checkpoint metrics, low-cardinality failure records and a health snapshot — without putting exporter I/O on the engine path.
 
-Package: **`VeloxDev.Extensions.Telemetry`** (namespace `VeloxDev.Extensions.Telemetry`). It depends on `VeloxDev.Core` only. It is workflow runtime telemetry, not the Agent Framework instrumentation in `VeloxDev.Extensions.Agent` (`UseAgentTelemetry`).
+Package: **`VeloxDev.Extensions.Telemetry`** (namespace `VeloxDev.Extensions.Telemetry`). It depends on `VeloxDev.Core`; its optional DI adapter uses `Microsoft.Extensions.DependencyInjection.Abstractions`. It is workflow runtime telemetry, not the Agent Framework instrumentation in `VeloxDev.Extensions.Agent` (`UseAgentTelemetry`).
 
-⚙ **Attach to the concrete session.** `VeloxTelemetry.Attach` takes a `RuntimeContext`, not the `IRuntimeContext` composition surface. It composes the existing observer, error sink and checkpoint store instead of replacing them; `Dispose` restores them. A host using `VeloxDev.Extensions.DependencyInjection` can register telemetry in `RuntimeServices` and create the context with `WorkflowApp.CreateRun()`; the attachment remains explicit for hosts without a container.
+⚙ **Register once with the host container.** `services.AddVeloxTelemetry(...)` registers a scoped `IRuntimeContextConfigurator`; `WorkflowApp.CreateRun(tree)` attaches the bridge and the run scope disposes it. The package owns this adapter itself — no separate telemetry-DI package is needed. `VeloxTelemetry.Attach` remains the manual path for hosts without a container.
+
+```csharp
+services.AddVeloxTelemetry(o => o.OtlpEndpoint = new Uri("http://otel-collector:4318"));
+services.AddVeloxDev();
+provider.UseVeloxDev();
+using var run = WorkflowApp.CreateRun(tree);
+```
 
 ⚙ **Export is batched.** `OnObservedAsync` records metrics and span events and returns; OTLP export runs on the OpenTelemetry SDK's readers and processors. A slow or unreachable Collector does not block a node.
 
