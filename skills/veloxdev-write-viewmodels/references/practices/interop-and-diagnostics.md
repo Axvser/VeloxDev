@@ -1,4 +1,4 @@
-# Interop, diagnostics and the command lifecycle
+# Interop and diagnostics
 
 ## Interoperating with another MVVM framework
 
@@ -20,12 +20,12 @@
 | `VELOX_MVVM_PROP003` | Warning | A `[VeloxProperty]` property is not `partial`, so its accessors cannot be completed; also reported for an indexer. |
 | `VELOX_LANGVERSION001` | Warning | The project's `LangVersion` is below C# 12, which the generated code needs. |
 
-⚙ The command diagnostic is `VELOX_MVVM_CMD001`; a `#pragma warning disable VELOXCMD001` does not suppress it.
+⚙ The command diagnostic is `VELOX_MVVM_CMD001`.
 
 ## Generator output and shared state
 
-⚙ **The MVVM, command and tick generators include the namespace segment in the generated file name**, so two classes with the same name in different namespaces do not collide. The workflow generator names its file `{ClassName}.g.cs` without a namespace; two workflow classes sharing a name collide.
+⚙ **The MVVM, command and tick generators include the namespace segment in the generated file name**, so two classes with the same name in different namespaces do not collide. The workflow generator names its file `{ClassName}.g.cs` without a namespace; [pitfalls/mvvm.md](../pitfalls/mvvm.md) records the collision and its fix.
 
-⚙ **The generator adds code to the partial class; it never modifies your source.** Read the generated file when a member looks wrong: `obj/<Configuration>/<tfm>/generated/VeloxDev.Core.Generator/`.
+⚙ **The generator adds code to the partial class; it never modifies your source.** Generated files are not written by default: set `<EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>` (or pass `-p:EmitCompilerGeneratedFiles=true`), then read `obj/<Configuration>/<tfm>/generated/VeloxDev.Core.Generator/`.
 
 When a property, command or collection hook does not appear or does not behave, read [references/pitfalls/mvvm.md](../pitfalls/mvvm.md).

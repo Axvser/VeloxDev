@@ -20,7 +20,7 @@ Derive from `TransitionHostBase<TPriorityCore>` and answer **three** members. Ev
 
 `IsCurrentFor(object target, ThreadRef thread)` is a `protected virtual` fourth member, not abstract: override it when the target can answer more precisely than the opaque handle — WinForms does (`!control.InvokeRequired`), and the same answer is then handed to `PostCore`.
 
-⚙ **Override `InternalPriority` when your priority type is not `NonPriority`.** It is the priority the blocking `Run<T>` read posts at, and `default(DispatcherPriority)` is `Inactive` — the read would park behind every normal message. WPF, Avalonia and Jalium return `Send`; WinUI returns `Normal`; MAUI, WinForms and Razor leave the default.
+⚙ **Override `InternalPriority` when your priority type is not `NonPriority`.** It is the priority the blocking `Run<T>` read posts at. WPF's `default(DispatcherPriority)` is `Inactive`, so the read would park behind every normal message; Avalonia's default is `Default`. WPF, Avalonia and Jalium return `Send`; WinUI returns `Normal`; MAUI, WinForms and Razor leave the default.
 
 **Route by the target, not by a captured global.** If the target is a UI object it already knows its thread, so a background-thread start marshals straight there with no capture and no wrong-thread hop:
 
@@ -81,11 +81,7 @@ One `ISampler` per platform type, registered as a **stateless singleton**. Three
 
 ⚙ `InterpolatorCore.Prepare<TPriorityCore>(object target, IFrameState state, ITransitionEffectCore effect, ITransitionHost<TPriorityCore> host)` is the settlement point: it reads each declared path on the owning thread, binds `PathIndex.Frozen` arguments once, resolves the sampler (custom → registry → `ISampleable`) and stores both normalized endpoints. Override it only to change that chain — and call the base if you do.
 
-⚙ `NormalizeStart` / `NormalizeEnd` run **once per segment**; `InsertFrame` runs **once per frame**. Put anything expensive in the normalizers.
-
-⚙ **`start` and `end` are shared with the snapshot.** Every scratch in every adapter is a copy of the start, recomputed from the pristine endpoints each frame.
-
-⚙ **When the product feeds a nested path, `t == 0` and `t == 1` hand back the caller's own instance, not the scratch.** A path such as `((TranslateTransform)x.RenderTransform).X` depends on the runtime type the endpoint was declared with; the interpolated scratch would replace it. The transform samplers early-return `start` / `end` at exactly those times.
+⚙ `NormalizeStart` / `NormalizeEnd` run once per segment and `InsertFrame` once per frame; the shared-endpoint and nested-path rules are stated in [control-and-samplers.md](control-and-samplers.md).
 
 ⚙ **The scratch (`ref object? working`) is per segment**, like the endpoints it was built from. Derive its type from the endpoint and re-derive it if the type changes:
 
@@ -108,7 +104,7 @@ if (working is not Transform wt || wt.GetType() != startT.GetType()) { /* build 
 
 ⚙ **Width and height share one zero-floored progress**, so an overshoot cannot skew the shape. Position stays unbounded.
 
-⚙ Core's `IntSampler` rounds to the nearest integer; `LongSampler` truncates (a `decimal` intermediate cast to `long`). Pixel types truncate as well (`(int)(delta * progress)`) and clamp sizes at zero (`Math.Max(0, …)`); pixel positions stay unbounded.
+⚙ Core's `IntSampler` rounds to the nearest integer; `LongSampler` truncates (a `decimal` intermediate cast to `long`). Core's `Point`, `Size` and `Rectangle` samplers round with `Math.Round`; WinForms' `Padding` sampler truncates. Sizes clamp at zero; positions stay unbounded.
 
 ⚙ Some framework types validate in their constructor and *throw* rather than truncate — `GridLength` is one — so clamp before you build the value.
 

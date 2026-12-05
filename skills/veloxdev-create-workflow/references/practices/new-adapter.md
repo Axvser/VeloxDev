@@ -8,12 +8,7 @@ The seven shipped adapters are your reference implementations. Read the one whos
 
 ## Is a full adapter what you need?
 
-| Situation | Do this instead |
-|---|---|
-| The GUI is not one of the seven but is XAML-like | A full adapter. Its surface layer is a fixed set of classes — see *Writing the adapter* below for the build order. |
-| You only need the model and the engine, no adapter | Reference `VeloxDev.Core` alone — no adapter is involved at all. |
-| You want the canvas inside an existing control of your own | Still a full adapter. The surface is not separable from the coordinate host. |
-| You could switch to a GUI that already has an adapter | Do that. An adapter is a real cost and the seven cover most .NET GUIs. |
+The decision table is in [the adapter skill's build page](../../../veloxdev-create-adapter/references/practices/build-and-package.md#when-an-adapter-is-the-right-answer).
 
 ## The seven decisions
 
@@ -97,17 +92,11 @@ Take whatever the framework actually provides, and expect it to be different fro
 
 ⚙ **Clamp `Scale` to `[0.1, 10]`** in the gesture, as every shipped adapter does.
 
-⚙ Then follow the commit chain in [canvas-math.md](canvas-math.md#zoom--the-commit-chain) exactly: pivot, scale, cover, relayout, `PivotCenterScroll`, clamp. Three of the seven adapters have compressed or reordered variants; if your host is a plain scroll viewer, use the canonical order and **clamp the final scroll to the reachable range** — growth is what makes a camera drift near an edge.
+⚙ Then follow the commit chain in [canvas-math.md](canvas-math.md#zoom--the-commit-chain) exactly: pivot, scale, cover, relayout, `PivotCenterScroll`, clamp. WinForms is the exception: it scales with a camera matrix and pins `Layout.Scale` to `1,1`. If your host is a plain scroll viewer, use the canonical order and **clamp the final scroll to the reachable range** — growth is what makes a camera drift near an edge.
 
 ### 6. Priority
 
-Use the framework's dispatcher-priority type when it has one, and `NonPriority` when it does not.
-
-| | `TPriorityCore` |
-|---|---|
-| WPF, Avalonia, Jalium | `DispatcherPriority` |
-| WinUI | `DispatcherQueuePriority` |
-| MAUI, WinForms, Blazor | `NonPriority` |
+Use the framework's dispatcher-priority type when it has one, and `NonPriority` when it does not; the transition adapter page lists each platform's choice ([adapter.md](../../../veloxdev-create-animation/references/practices/adapter.md)).
 
 ⚙ The priority type appears in **two** places and they must agree: the seventh type argument of `Transition<T>`, and the type `CreateScheduler` tests the effect against. Getting the second wrong makes a theme switch fall back to instant switching, silently.
 
@@ -143,9 +132,9 @@ Build the demo before building the template pack — the demo is where the behav
 
 ⚙ **Copy the shape of `Examples/Workflow/<GUI> Trimmed/Demo`**: a window hosting the surface, the seven view roles, a node the user can drag, a connection the user can make, and a payload the automation can read. It is the minimum that proves the adapter works.
 
-⚙ What must actually work, end to end: drag a node; drag a slot onto another slot and get a link; pan and zoom with the point under the pointer staying put; the ruler and minimap track; and a graph round trip through `Serialize()` / `Deserialize()` that restores positions correctly.
+⚙ The minimum end-to-end proof is in [the adapter build page](../../../veloxdev-create-adapter/references/practices/build-and-package.md#validation).
 
-⚙ **Test at a deep zoom, not at 100%.** Every adapter bug in this repository's history — vanished links, detached links, drifting cameras — is invisible at 100% and obvious at 40%.
+⚙ **Test at a deep zoom, not at 100%.** The view-layer checklist is [view-layer.md](view-layer.md#checking-your-views).
 
 ## Optionally, wrap the views as a template pack
 

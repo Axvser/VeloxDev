@@ -1,6 +1,6 @@
 # Sub-agents
 
-`WithSubAgents(scope)` attaches the third subsystem (after skills and MCP). The model gains five tools — `SpawnSubAgent`, `WaitSubAgents`, `GetSubAgentResult`, `ListSubAgents`, `CancelSubAgent` — and uses them to dispatch background children, then collect their reports.
+`WithSubAgents(scope)` attaches the third subsystem (after skills and MCP). The model gains `SpawnSubAgent`, `WaitSubAgents`, `GetSubAgentResult`, `ListSubAgents` and `CancelSubAgent`, and uses them to dispatch background children, then collect their reports.
 
 ```csharp
 var subAgents = SubAgentScope.ForClient(chatClient)   // the host owns the chat client
@@ -8,7 +8,7 @@ var subAgents = SubAgentScope.ForClient(chatClient)   // the host owns the chat 
 scope.WithSubAgents(subAgents);
 ```
 
-⚙ **A spawn can pick a model when the host registers more than one.** Use `SubAgentScope.ForClientFactory(model => model switch { "cheap" => cheapClient, null => defaultClient, _ => throw new ArgumentException(...) })`; `SpawnSubAgent` takes an optional `model` name and hands it to the factory unchanged. The library never validates model names — the factory's exception becomes the child's `Failed` row. The two-parameter constructor `SubAgentScope(Func<WorkflowAgentScope, string?, AIAgent>)` is the escape hatch when the agent itself is built per model.
+⚙ **A spawn can pick a model when the host registers more than one.** Use `SubAgentScope.ForClientFactory(model => model switch { "cheap" => cheapClient, null => defaultClient, _ => throw new ArgumentException(...) })`; `SpawnSubAgent` takes an optional `model` name and hands it to the factory unchanged. The library never validates model names — the factory's exception becomes the child's `Failed` row. The constructor whose factory receives `(scope, model)` is the escape hatch when the agent itself is built per model.
 
 ⚙ **The pair is dispatch-and-poll.** `SpawnSubAgent` returns at once, and the child runs on a background task while the host's UI thread stays free. The model collects the report with `WaitSubAgents` / `GetSubAgentResult`; the latter caps the report at 64 KiB by default (`maxChars`, 0 = no cap).
 

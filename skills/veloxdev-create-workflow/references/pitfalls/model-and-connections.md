@@ -10,11 +10,11 @@ These are failures the repository has actually hit. Each entry names the symptom
 
 **Fix:** confirm both slots have a parent node in a tree; check `sender.Channel` / `receiver.Channel`; subscribe `ITreeEvents.Connecting` and log `Handle.PreventDefault`; check `tree.StandardCheckConnection(sender, receiver).Reason`.
 
-## A same-direction connection silently replaces the previous link
+## An existing link disappears when a second one is drawn
 
 **Symptom:** one link disappears and a new one appears; no error.
 
-**Cause:** the channel is `One*`, and cleanup removes the conflicting link before creating the new one. This is the channel's contract, not a failure.
+**Cause:** the channel is `One*`, so cleanup removes the conflicting link before creating the new one. That is the channel contract, not corruption, but it is surprising when the slot was expected to be `Multiple*`.
 
 **Fix:** choose `Multiple*` when several connections must coexist. If the replacement was unexpected, check the channel default of the slot class the node declares.
 

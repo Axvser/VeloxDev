@@ -6,7 +6,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** the run completes, but a node's output is `null` or the downstream node never runs.
 
-**Cause:** one of four things — `GetHelper()` returned `null`, `ReceiveAsync` was not overridden (the base returns `null`), `AccessAsync` returned `false` and pruned the edge, or the node was compiled out because its slot topology did not reach it. The engine drives nodes itself; a node's own `BroadcastAsync` does nothing during a compiled run.
+**Cause:** one of four things — a custom or corrupted `INodeComponent` whose `GetHelper()` returns `null`, `ReceiveAsync` was not overridden (the base returns `null`), `AccessAsync` returned `false` and pruned the edge, or the node was compiled out because its slot topology did not reach it. The engine drives nodes itself; a node's own `BroadcastAsync` does nothing during a compiled run.
 
 **Fix:** check `node.GetHelper()`; return the value from `ReceiveAsync`; make `AccessAsync` answer `true` for a live edge; inspect the plan `CompileAsync` returned for the node.
 

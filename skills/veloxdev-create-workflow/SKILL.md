@@ -15,9 +15,9 @@ Everything else about this repository (how the adapters are built, how the demos
 
 ## Default: the whole item-template suite, elastic nodes
 
-⚙ **Start every canvas from the adapter's item-template pack and generate all seven roles: tree, node, slot, link, selector, decorator and minimap.** The decorator draws the floating top/left ruler bands; the minimap is the canvas's thumbnail and navigation. The commands are in [references/practices/templates.md](references/practices/templates.md); all seven files go into one namespace.
+⚙ **Start every canvas from the adapter's item-template pack and generate all seven roles: tree, node, slot, link, selector, decorator and minimap.** The decorator draws the floating top/left ruler bands; the minimap is the canvas's thumbnail and navigation. The commands are in [references/practices/templates.md](references/practices/templates.md); all seven items go into one namespace. The file shape is the pack's business — most packs emit markup plus a thin code-behind, while Jalium emits one C# view class per item.
 
-⚙ **The generated node view is elastic.** It is a `<Viewbox Stretch="Uniform">` over a grid pinned to the node's design size (260 × 180) on the XAML platforms, WinForms and Jalium; MAUI resizes its content in code and Razor applies a CSS transform. On the markup adapters the outer view is sized to the node's collapsed `Size` and the inner design scales by `1/Scale`; WinForms scales the whole graph with a camera matrix instead. Put added content on the design-size grid and let the container handle zoom. Each [gui reference](references/practices/gui/) carries the exact code for its framework.
+⚙ **The generated node view is elastic.** It is a `<Viewbox Stretch="Uniform">` over a grid pinned to the node's design size (260 × 180) on the XAML platforms, WinForms and Jalium; MAUI resizes its content in code and Razor applies a CSS transform. On the markup adapters and Jalium the outer view is sized to the node's collapsed `Size` and the inner design scales by `1/Scale`; WinForms scales the whole graph with a camera matrix instead. Put added content on the design-size grid and let the container handle zoom. Each [gui reference](references/practices/gui/) carries the exact code for its framework.
 
 ⚙ **`InputSlot` and `OutputSlots` are the item template's two default implementations, not a contract.** Remove them, rename them, or add your own slot properties; every slot the model exposes still has to be measured through a named control — see [Ports: the model ↔ view correspondence](references/practices/view-layer.md#ports-the-model--view-correspondence).
 
@@ -31,6 +31,7 @@ Everything else about this repository (how the adapters are built, how the demos
 | Driving the graph from an LLM | `VeloxDev.Extensions.Agent` |
 | Checkpoints, idempotent effects, run/node timeouts | `VeloxDev.Extensions.Execution` (`FileCheckpointStore`, `IdempotencyLedger`) |
 | Saving a compiled plan | `VeloxDev.Extensions.Execution` (`CompiledGraphEx`) |
+| Graph / run / compile scopes from Microsoft DI | `VeloxDev.Extensions.DependencyInjection` (`AddVeloxDev`, `UseVeloxDev`, `WorkflowApp.CreateRun`) |
 | Metrics, traces and alerts for runs | `VeloxDev.Extensions.Telemetry` (opt-in; [veloxdev-observe-workflow](../veloxdev-observe-workflow/SKILL.md) skill) |
 
 An adapter package brings `VeloxDev.Core` in transitively. Versions are deliberately not stated for installation: take the latest published. Rendering the canvas needs an adapter; using only the model and the engine needs neither.
@@ -39,7 +40,7 @@ An adapter package brings `VeloxDev.Core` in transitively. Versions are delibera
 
 - A **Tree** owns `Nodes`, `Links`, `LinksMap` and a `CanvasLayout`. Nodes own **Slots**; a slot is a sender or a receiver; two slots wired together are a **Link**.
 - Every component is a `partial` class split in two: a **ViewModel** holding identity, state and geometry, and a **Helper** holding behaviour. `[WorkflowBuilder.Node<MyNodeHelper>]` generates the ViewModel half; you write the helper.
-- **A slot channel says how many connections it accepts** — `OneTarget` / `OneSource` / `MultipleBoth` / … Validation happens on the **receiver** side only.
+- **A slot channel says how many connections it accepts** — `OneTarget` / `OneSource` / `MultipleBoth` / … The sender is checked when the drag starts; receiver capacity and `ValidateConnection` are checked when the pointer is released, and `StandardCheckConnection` checks both ends.
 - **A connection drag has a live preview.** `WorkflowInput.For(tree)` carries `ConnectionSender`, `PreviewReceiver`, `PreviewState` and `PreviewCheck`; the adapters feed the candidate slot on every pointer move, and the tree's `VirtualLink` (as `IConnectionPreviewLink`) publishes the stage a link view paints. `StandardCheckConnection(sender, receiver)` is the pure rule set behind it.
 - **Every structural mutation is an undoable command** — create, connect, disconnect, delete and `SetSelector` build a `ActionPair` and go through `Submit`. That is how the undo stack and the GUI stay in step, and how an AI agent sees the same changes a mouse does.
 - **Anchor and Size getters return `Scale`-collapsed coordinates.** The fields store world coordinates; the getters return `world ÷ Scale`. This single fact explains most of the geometry traps in [references/pitfalls/geometry-and-viewport.md](references/pitfalls/geometry-and-viewport.md).
@@ -125,9 +126,9 @@ The behaviour that matters is visual and interactive, so check it in a running a
 
 ⚙ Drag a node, drag a slot onto another slot, pan and zoom until the pointer stays under what you grabbed, then save and reload the graph. Those cover most of the model, the canvas and the serialization at once. During the slot drag, the candidate under the pointer shows the preview state and the rubber band carries its `ValidTarget` / `InvalidTarget` stage; a candidate your `PreviewValidating` rejects turns red without cancelling the drag.
 
-⚙ **Test at a deep zoom, not at 100%.** Links that vanish, links that detach from their port and a camera that drifts are obvious at 40%.
+⚙ **Test at a deep zoom, not at 100%.** The checklist is in [Checking your views](references/practices/view-layer.md#checking-your-views).
 
-⚙ **Check the port correspondence before calling a view done.** Every slot the node model can connect is measured through a named control on that node's view. The item template fills the standard pair; a node type with more slots establishes the same correspondence for each. An unmeasured slot is silent at 100% and appears as a link attached to the wrong place.
+⚙ **Check the port correspondence before calling a view done.** Every slot the node model can connect is measured through a named control on that node's view. The item template fills the standard pair; a node type with more slots establishes the same correspondence for each. An unmeasured slot usually draws nothing (the render-ready gate rejects `NaN`); only a view that skips the gate draws a link at the wrong place.
 
 ⚙ When something does not work, check in this order: `partial` on the class → `InitializeWorkflow()` called → the slot's channel permits the connection → the slot has been measured (is the anchor still `NaN`?) → the view is bound to the right property.
 

@@ -14,7 +14,7 @@ An adapter is the **platform-mechanism layer**. Write one when the GUI is not co
 | **Item template** | Passive visuals: draw the model, publish the curve, declare the named parts. No interaction styling. |
 | **Demo** | Effects and policy: hover, selection, glow, link menu entries, HUD. |
 
-⚙ **An adapter ships attached behaviors, attachments and platform services — not workflow view controls.** There is no adapter-provided `Surface`, `NodeView`, `SlotView`, `LinkLayer`, `GridDecorator` or `Minimap` to inherit. Templates and demos compose the platform's basic elements (`Grid`, `Border`, `ScrollViewer`, `Canvas`, `UserControl`, …) plus the adapter's attached properties. The reference shape is WPF's `AttachedBehaviors/` + `ViewHosting/`.
+⚙ **An adapter ships attached behaviors, attachments and platform services — not workflow view controls.** There is no adapter-provided `Surface`, `NodeView`, `SlotView`, `LinkLayer` or `GridDecorator` to inherit. The one exception is the minimap: the adapter provides `WorkflowMinimapOverlay` as a drawing base class (mapping and drag live in `MinimapPipelineCore`; the template overrides only the drawing hook and colours). Templates and demos compose the platform's basic elements (`Grid`, `Border`, `ScrollViewer`, `Canvas`, `UserControl`, …) plus the adapter's attached properties. The reference shape is WPF's `AttachedBehaviors/` + `ViewHosting/`.
 
 ⚙ **The seven official adapters are reference implementations.** Read the one whose host most resembles yours before writing code. For each pipeline, implement the narrow platform interfaces below; the arithmetic and state machines stay in Core.
 
@@ -25,14 +25,14 @@ A new adapter does not re-derive the arithmetic. For each pipeline, implement th
 | Pipeline | Core entry point | Adapter supplies |
 | --- | --- | --- |
 | Input → route → default action | `WorkflowInput.For(tree).Route(args)` | event translation, target resolution, the default action (pan, scroll, focus) |
-| Measure → slot anchor → layout | `SlotLayoutPipelineCore` | `ISlotPartLocator` + `ISlotMeasurementHost` |
+| Measure → slot anchor → layout | `SlotLayoutPipelineCore` | `ISlotPartResolver` + `ISlotMeasurementHost` |
 | Surface metrics → scroll → viewport restore | `SurfaceMetrics.Create`, `SurfaceMetricsPush`, `SurfaceScrollerCore`, `SurfaceViewportRestoreCore` | `ISurfaceMetricsSource`, `ISurfaceScrollHost`, `ISurfaceViewportRestoreHost` |
 | Link publish → hit test | `LinkCurve`, `LinkHitTestEx` | the view calls `link.PublishCurve(curve, visual)` when it draws |
 | Minimap mapping → draw → drag | `MinimapPipelineCore<…>` | `IMinimapRenderer`, `IMinimapViewportHost`, `IMinimapInputHost` |
 | Transition prepare → run → held | `InterpolatorCore.Prepare`, `TransitionSchedulerCore<…>.Execute` | `UIThreadInspector`, interpreter, frame pacer, samplers, `CreateScheduler` |
 | Theme switch | `ThemeManager` | `ThemeManager.SetPlatformInterpolator(...)`, `IThemeValueConverter`s, `CreateScheduler` |
 
-Full member lists are in [references/practices/interfaces.md](references/practices/interfaces.md); the sequence and invariants are in [references/practices/pipelines.md](references/practices/pipelines.md).
+The contract types are in [references/practices/interfaces.md](references/practices/interfaces.md); the sequence and invariants are in [references/practices/pipelines.md](references/practices/pipelines.md).
 
 ## Read next
 
@@ -43,7 +43,7 @@ Full member lists are in [references/practices/interfaces.md](references/practic
 | Lay out the packages, reference Core, register the adapter and validate it | [references/practices/build-and-package.md](references/practices/build-and-package.md) |
 | Diagnose a silently misaligned surface | [references/pitfalls/adapter.md](references/pitfalls/adapter.md) |
 | Answer the seven host decisions and follow the platform-specific build order | [../veloxdev-create-workflow/references/practices/new-adapter.md](../veloxdev-create-workflow/references/practices/new-adapter.md) |
-| Write or customize the seven view roles | [../veloxdev-create-workflow/references/practices/view-layer.md](../veloxdev-create-workflow/references/practices/view-layer.md), then `practices/gui/<your-gui>.md` |
+| Write or customize the seven view roles | [../veloxdev-create-workflow/references/practices/view-layer.md](../veloxdev-create-workflow/references/practices/view-layer.md), then [../veloxdev-create-workflow/references/practices/gui/](../veloxdev-create-workflow/references/practices/gui/) |
 | Route pointer and key input | [../veloxdev-create-workflow/references/practices/input.md](../veloxdev-create-workflow/references/practices/input.md) |
 | Get zoom, pan and overscroll right | [../veloxdev-create-workflow/references/practices/canvas-math.md](../veloxdev-create-workflow/references/practices/canvas-math.md) |
 | Generate or customize the item-template pack | [../veloxdev-create-workflow/references/practices/templates.md](../veloxdev-create-workflow/references/practices/templates.md) |
@@ -75,24 +75,11 @@ Full member lists are in [references/practices/interfaces.md](references/practic
 
 ## Build order
 
-1. `UIThreadInspector` — the only class that needs real platform knowledge; then samplers, `Interpolator` and `CreateScheduler`.
-2. Surface metrics, scroll host and viewport restore.
-3. Surface behavior: named-part resolution, panning, wheel, input routing, `Scroller`/`Navigator`.
-4. Slot layout: `ISlotPartLocator` over the visual tree plus `ISlotMeasurementHost` over the UI thread.
-5. Node drag and slot connection behaviors.
-6. Link views: draw, `IsRenderReady()`, `PublishCurve`.
-7. Grid decorator and minimap: Core interfaces, then `MinimapPipelineCore` layers.
-8. Theme value converters (and the startup `SetPlatformInterpolator`).
-9. Wire the surface and the view pool in the tree view; generate or hand-write the seven roles.
-10. Validate against `Examples/Workflow/<GUI> Trimmed/Demo` and the headless/acceptance harness.
-
-[references/practices/build-and-package.md](references/practices/build-and-package.md) carries the package layout, TFM choices, Debug/Release references and the validation commands.
+Start with `UIThreadInspector`, samplers, `Interpolator` and `CreateScheduler`, then the surface metrics and scroll host, the surface behavior, slot layout, node drag and connection, link views, grid decorator and minimap, theme converters, and finally the tree/view-pool wiring. The ordered list, the package layout, the TFM choices, Debug/Release references and the validation commands are in [references/practices/build-and-package.md](references/practices/build-and-package.md#build-order-for-the-adapter-itself).
 
 ## Checking your work
 
-⚙ Build a runnable demo before packaging any templates. The minimum proof: host the surface, realize all seven roles, drag a node, connect two slots, pan and zoom with the point under the pointer staying put, and round-trip a graph through `Serialize()` / `Deserialize()`.
-
-⚙ **Test at deep zoom, not at 100%.** Vanished links, detached ports and drifting cameras are invisible at 100% and obvious at 40%.
+⚙ Build a runnable demo before packaging any templates. The minimum end-to-end proof and the deep-zoom check are in [build-and-package.md](references/practices/build-and-package.md#validation).
 
 ⚙ The headless suites pin the surface contract (named parts, viewport writes, restore, `VisibleItems`, `ViewPool`), and the acceptance suite drives the real demos. Run them with `Src/Test/Headless/run-headless-tests.ps1` and `Src/Test/AutoTest/run-autotest.ps1`; see [references/practices/build-and-package.md](references/practices/build-and-package.md#validation).
 

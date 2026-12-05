@@ -1,6 +1,6 @@
 # Adapter pitfalls
 
-Symptom → cause → fix. Every entry is a failure this repository has hit while moving the seven adapters onto the shared pipelines, or a rule the shared code exists to enforce.
+Symptom → cause → fix. Every entry is a failure observed against the shared pipelines, or a rule the shared code exists to enforce.
 
 ## Every link is offset by a constant; ports sit away from their visuals
 
@@ -21,7 +21,7 @@ Symptom → cause → fix. Every entry is a failure this repository has hit whil
 ```csharp
 public override TransitionSchedulerCore? CreateScheduler(object target, ITransitionEffectCore effect)
     => effect is ITransitionEffect<DispatcherPriority>
-        ? TransitionSchedulerCore<UIThreadInspector, TransitionInterpreter, DispatcherPriority>.FindOrCreate(target)
+        ? (TransitionSchedulerCore)TransitionSchedulerCore<UIThreadInspector, TransitionInterpreter, DispatcherPriority>.FindOrCreate(target)
         : null;
 ```
 
@@ -109,11 +109,11 @@ Use `FindOrCreate` — only that path files the scheduler under the target, whic
 
 ## The adapter grew a workflow view class
 
-**Symptom.** Templates must inherit from an adapter type, or a second platform's template cannot be reused; the adapter package carries `Surface`, `NodeView`, `SlotView`, `LinkLayer`, `GridDecorator` or `Minimap`.
+**Symptom.** Templates must inherit from an adapter type, or a second platform's template cannot be reused; the adapter package carries `Surface`, `NodeView`, `SlotView`, `LinkLayer` or `GridDecorator`.
 
 **Cause.** The adapter crossed the layer boundary and shipped workflow controls instead of platform mechanisms.
 
-**Fix.** Delete the view classes. Keep attached behaviors, attachments and platform services; let templates compose the platform's primitives (`Grid`, `Border`, `ScrollViewer`, `Canvas`, `UserControl`) with the attached properties. The adapter may own a surface that must be one object (a single link overlay) but must not expose a subclassable workflow view hierarchy, and must not draw interaction feedback by default.
+**Fix.** Delete the view classes. Keep attached behaviors, attachments and platform services; let templates compose the platform's primitives (`Grid`, `Border`, `ScrollViewer`, `Canvas`, `UserControl`) with the attached properties. The one exception is the minimap: `WorkflowMinimapOverlay` is a drawing base class (the template overrides only `DrawMinimap` and the colours). The adapter may own a surface that must be one object (a single link overlay) but must not expose a subclassable workflow view hierarchy, and must not draw interaction feedback by default.
 
 ## Native-island hosts materialize one heavy handle per link
 

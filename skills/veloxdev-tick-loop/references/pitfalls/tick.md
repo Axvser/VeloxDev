@@ -22,9 +22,9 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** `CS0103`, or a `CS1061` on a generated member.
 
-**Cause:** the analyzer is missing. A `ProjectReference` does not carry analyzers.
+**Cause:** the analyzer is missing, or the class is not declared `partial` (the generator skips it silently, with no diagnostic). A `ProjectReference` does not carry analyzers.
 
-**Fix:** reference `VeloxDev.Core.Generator` as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
+**Fix:** add `partial` to the class, and reference `VeloxDev.Core.Generator` as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
 
 ## `Awake` runs before the constructor finishes
 

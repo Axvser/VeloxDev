@@ -30,7 +30,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** a property written for one item lands on another after `Selected` changes during the animation.
 
-**Cause:** the path used the live index form; each frame re-resolves the index, but the end value was computed when the segment started.
+**Cause:** the path used the live index form; the start value was read from the old slot and every frame writes towards the new one. `Frozen` binds the index once per segment instead.
 
 **Fix:** wrap the index in `PathIndex.Frozen(t.Selected)` when the end value must land where it was read. Leave it live when following the target is the intent.
 
@@ -40,7 +40,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** `Execute` returns as soon as the pipeline accepts the run; the pipeline is `async void`.
 
-**Fix:** read the target after the run finishes, or sequence on the completion signal (`AwaitThen` in a chain, or the effect's `Completed` event). A blocking wait is not part of the contract.
+**Fix:** read the target after the run finishes, or sequence on the completion signal (`AwaitThen` in a chain, or the effect's `Completed` event). Subscribe to `Completed` **before** `Execute`: the pipeline clones the effect for each segment, so a handler added afterwards is not in the clone. A blocking wait is not part of the contract.
 
 ## Starting a second animation makes the first look like a no-op
 

@@ -6,9 +6,9 @@
 scope.WithSkills("skills");    // relative paths resolve against AppContext.BaseDirectory
 ```
 
-That is the whole wiring: the skill context provider contributes the corpus *and* the four tools.
+That is the whole wiring: the skill context provider contributes the corpus *and* the skill tools.
 
-## The four tools
+## The skill tools
 
 | Tool | Effect |
 |---|---|

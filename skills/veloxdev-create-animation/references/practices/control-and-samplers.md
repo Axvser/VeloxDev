@@ -21,7 +21,7 @@ var rate = Transition.Rate(target);
 
 ⚙ `IncludeMutual` / `IncludeNoMutual` select which animations the call reaches: mutual ones (started with the default `Execute`) and concurrent ones (started with `CanMutualTask: false`). Pass both unless you have a reason not to. The defaults are `IncludeMutual: true`, `IncludeNoMutual: false`, so a bare `Transition.Pause(target)` leaves concurrent runs alone.
 
-⚙ The schedulers under a target are also readable directly (`using VeloxDev.TransitionSystem.Abstractions;`): `TransitionSchedulerCore.TryGetMutualScheduler(target, out var mutual)` and `TryGetNoMutualScheduler(target, out var schedulers)` exist, and `RemoveNoMutualScheduler(target)` stops and removes the concurrent ones. Read the returned array's **length** to count live concurrent runs — the table entry itself outlives them. There is no `RemoveMutualScheduler`: the mutual scheduler is cached for the target's lifetime.
+⚙ The schedulers under a target are also readable directly (`using VeloxDev.TransitionSystem.Abstractions;`): `TransitionSchedulerCore.TryGetMutualScheduler(target, out var mutual)` and `TryGetNoMutualScheduler(target, out var schedulers)` exist, and `RemoveNoMutualScheduler(target)` stops and removes the concurrent ones. The array length is the current live concurrent-run count; the `ConditionalWeakTable` entry remains but is emptied as runs finish. There is no `RemoveMutualScheduler`: the mutual scheduler is cached for the target's lifetime.
 
 ⚙ Pause keeps the position frozen and costs no timer wake-ups; rate changes take effect without a jump; time only moves forwards; a negative rate is rejected.
 

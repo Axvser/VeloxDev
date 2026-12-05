@@ -41,10 +41,13 @@ The run controls are optional host capabilities. `RuntimeContext` implements `IR
 `VeloxDev.Extensions.DependencyInjection` registers graph, run and compile scopes once. Run and compile scopes are children of the tree's graph scope, so graph-scoped services are shared. The generated default helper is a container-aware helper; an explicit `<THelper>` or `SetHelper` still wins.
 
 ```csharp
+using VeloxDev.Serialization;
+
 builder.Services.AddVeloxDev(workflow =>
 {
     workflow.GraphServices.AddSingleton<INodeReceiveBehavior, MyNodeReceiveBehavior>();
-    workflow.RuntimeServices.AddSingleton<IExecutionCheckpointStore, FileCheckpointStore>();
+    workflow.RuntimeServices.AddSingleton<IExecutionCheckpointStore>(
+        _ => new FileCheckpointStore("run.checkpoint.json"));
 });
 app.Services.UseVeloxDev();
 
@@ -52,7 +55,7 @@ using var run = WorkflowApp.CreateRun(tree);
 await new RuntimeEngine().RunAsync(graph, run.Context, ct);
 ```
 
-Without a container the helper falls back to the standard implementation; no registration is required.
+`FileCheckpointStore` has no parameterless constructor; the factory supplies its path. Without a container the helper falls back to the standard implementation; no registration is required.
 
 ⚙ **Binding and helpers are separate seams.** Every generated component exposes a read-only `IGraphBinding Binding`; a `IBindingLocator` registered in Graph or Application services can supply a custom binding, while the default `GraphBinding` tracks the latest parent. Binding timing hooks are `OnBindingCreated` and `OnGraphBindingChanged`; they observe transitions and never replace the binding. `IHelperLocator` is the equivalent seam for choosing a component helper.
 
@@ -87,7 +90,7 @@ var session = new RuntimeContext
 await new RuntimeEngine().RunAsync(graph, session, ct);
 ```
 
-⚙ **A run timeout ends the run as `RunOutcome.TimedOut`.** It is distinct from a host cancellation (`Cancelled`); the error sink, compensation and checkpoint still run.
+⚙ **A run timeout ends the run as `RunOutcome.TimedOut`.** It is distinct from a host cancellation (`Cancelled`); the error sink and compensation still run, and per-node checkpoints still write, but the final completion checkpoint is not taken.
 
 ⚙ **A node timeout enters the ordinary failure path.** The engine races `ReceiveAsync` against the bound and throws `TimeoutException`, so `RetryPolicy` and `IRedirectable` see it like any other node failure. A node that ignores cancellation is not force-killed: the engine stops waiting and observes the abandoned task.
 
@@ -164,7 +167,7 @@ Compilation can throw `InvalidOperationException` when a `Terminal` cone cannot 
 
 The compiler emits a `ChainSegment` at every end of a linear run: a leaf, a router boundary, a fan-out boundary or a join boundary.
 
-`ParallelSegment` appears when a route key has more than one target, when a **non-router** node has more than one valid target, or when a cone has several entry-frontier nodes.
+`ParallelSegment` represents a fan-out: several sub-graphs driven concurrently.
 
 ## Fan-out
 
@@ -174,10 +177,9 @@ The compiler emits a `ChainSegment` at every end of a linear run: a leaf, a rout
 
 | Branch-private | Forwarded to the shared session |
 |---|---|
-| `Data` | `Uid`, `Sequence`, `Status`, `IsRunning`, `Attempt` |
-| `RedirectRequested` | `CurrentEntry` / `NodeIndex` / `BranchKey` / `CurrentOrder` |
-| `PendingRedirectTarget` | `Target` / `TargetReached` / `EndedWithError` / `ActiveRedirectTarget` |
-| `ReportedLevel` | `Set` / `TryGet` (the blackboard), `Logs`, `RegisterOutput` / `ResetOutputs` / `CollectGroupedInputs` |
+| `Data`, `RedirectRequested`, `PendingRedirectTarget`, `ReportedLevel` | `Uid`, `Sequence`, `Attempt`, `IsRunning` |
+| `Status`, `CurrentEntry` / `NodeIndex` / `BranchKey` / `CurrentOrder` | `Target`, `ActiveRedirectTarget` |
+| `TargetReached`, `EndedWithError` | `Set` / `TryGet` (the blackboard), `Logs`, `RegisterOutput` / `ResetOutputs` / `CollectGroupedInputs` |
 
 A branch therefore sees its own payload and its own redirect/report state, while the tree identity, the log stream, the blackboard and the output table stay single. A branch never sees a sibling's `Data`.
 
@@ -315,7 +317,7 @@ public interface IRedirectable
 
 ⚙ **The redirect route is shipped and exercised.** `PythonScriptNodeViewModel` implements `IRedirectable` (`ResolveRedirectAsync` finds the named node with `SearchReverseNodes`), and `PythonHelper` drives it: a script's `redirect` field becomes the node's `RedirectTo`, and an `error` in the same output is what makes the engine ask for that target.
 
-⚙ **An accepted redirect ends the pass at the requesting node.** The engine stops walking the current chain, does not drive the remaining entries, and then re-runs the whole graph from the target's compile order with `Order < target` skipped; `Attempt` increments per pass. Continuing the pass first would perform the downstream side effects of a route that is about to be re-run — and with a dynamic router it can drive the fallback branch as well. **50 redirects** is the cap, after which it throws. When the target is a router's own node, only the branch is re-routed and the router is not driven again.
+⚙ **An accepted redirect ends the pass at the requesting node.** The engine stops walking the current chain, does not drive the remaining entries, and then re-runs the whole graph from the target's compile order with `Order < target` skipped; `Attempt` increments per pass. Continuing the pass first would perform the downstream side effects of a route that is about to be re-run — and with a dynamic router it can drive the fallback branch as well. **50 redirects** is the cap, after which it throws.
 
 ⚙ **The compiled graph is always acyclic** — a redirect is purely a runtime contract.
 

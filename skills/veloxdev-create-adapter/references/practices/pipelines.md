@@ -64,7 +64,7 @@ platform notification (layout / model / configuration / viewport / attachment)
 
 ⚙ **The layout pass is the cheap path.** `SlotLayoutTrigger.Layout` compares `WorkflowLayoutStamp`; unchanged geometry, size, slot references and realized-container identity skip the tree walk. A pass that did not find every slot does not certify the stamp. Every other trigger is unconditional and deferred. Call `RequestMeasure(SlotLayoutTrigger.Viewport)` when a zoom/scroll transform changed without a model change.
 
-⚙ **Parts are live handles.** Resolve them on every `Measure`; a template rebuild invalidates the old part. The stamp folds the realized-container identity and the `Node.Slots` reference hash, so a same-count rebuild or slot swap re-measures; an adapter without `ISlotPartIdentityLocator` falls back to the count.
+⚙ **Parts are live handles.** Resolve them on every `Measure`; a template rebuild invalidates the old part. The stamp folds the realized-container identity and the `Node.Slots` reference hash, so a same-count rebuild or slot swap re-measures. The pipeline requires `ISlotPartResolver`: `ComputeSlotIdentity` and `GetChildrenGeneration` are called unconditionally.
 
 ⚙ **The batch is per tree.** `SlotLayoutPipelineCore` creates or reuses `WorkflowLayoutBatch.For(tree, host.Post)` and drops the queue when the node changes trees. `Stop()` on detach makes queued work a no-op; `CancelPending()` is the temporary-unload variant.
 
@@ -207,7 +207,7 @@ pointer on minimap
 | Pipeline | Implements | Inherits |
 | --- | --- | --- |
 | Input | translation, target resolution, default action, focus | route, bubbling, hover diff, handles, preview state |
-| Slot layout | `ISlotPartLocator`, `ISlotMeasurementHost` | measurement order, tolerance, triggers, batching, stamp |
+| Slot layout | `ISlotPartResolver`, `ISlotMeasurementHost` | measurement order, tolerance, triggers, batching, stamp |
 | Surface | `ISurfaceMetricsSource`, `ISurfaceScrollHost`, `ISurfaceViewportRestoreHost` | metrics snapshot, scroll/clamp/grow, `SurfacePartRegistry` + bindings, restore state machine |
 | Links | view drawing + `PublishCurve` | curve sampling, hit test, node coverage, render-ready gate |
 | Minimap | `IMinimapRenderer`, `IMinimapViewportHost`, `IMinimapInputHost` | subscription, debounce, mapping, placement, drag math |

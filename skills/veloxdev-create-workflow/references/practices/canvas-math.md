@@ -34,9 +34,9 @@ collapsed = world / Scale          (per axis)
 
 ### The canvas lays itself out
 
-⚙ **`ActualSize`, `ActualOffset`, `PositiveOffset` and `NegativeOffset` are computed.** `CanvasLayout` derives all four from `OriginSize`, the two offsets and `Scale`. `ActualOffset ≡ NegativeOffset` (the canvas translation), and `ActualSize` grows only when `Scale < 1`, to hold the enlarged collapsed content.
+⚙ **`ActualSize` and `ActualOffset` are computed; `PositiveOffset` / `NegativeOffset` are written by Core's out-of-bounds clamps.** `CanvasLayout` derives the first two from `OriginSize`, the two offsets and `Scale`. `ActualOffset ≡ NegativeOffset` (the canvas translation), and `ActualSize` grows only when `Scale < 1`, to hold the enlarged collapsed content.
 
-⚙ `ActualOffset` is what you want if you draw on the canvas yourself: `screen = world + ActualOffset`, and `collapsed = scroll − ActualOffset`. It moves with panning and with negative-world content.
+⚙ `ActualOffset` is what you want if you draw on the canvas yourself: `screen = collapsed + ActualOffset`, and `collapsed = scroll − ActualOffset`. `collapsed = world / Scale`. It moves with panning and with negative-world content.
 
 ⚙ `OriginSize` defaults to `1920 × 1080` and is only a canvas *baseline*, not a world boundary; content may extend well past it. On a host resize, replace the layout with the copy `layout.AdaptTo(...)` returns.
 
@@ -60,7 +60,7 @@ If you build your own, `WorkflowSurfaceMath` has the whole mapping: `MinimapFit`
 
 ## The full model
 
-The rest of this file is for writing an adapter, or for drawing your own content on the canvas. It is the same math the shipped adapters call; they do not re-derive any of it.
+The rest of this file is for writing an adapter, or for drawing your own content on the canvas. It is the same math the shipped adapters call. Razor keeps one mirrored `PortOutward` in its adapter JS for same-frame wheel zoom; change the shape in both.
 
 ### Who supplies each number
 
@@ -112,7 +112,7 @@ private void Update()
 
 ### Zoom — the commit chain
 
-Every shipped adapter follows these five steps in this order. The order is what keeps the camera still.
+The six adapters that zoom by writing `Layout.Scale` follow these five steps in this order; WinForms scales with a camera matrix and pins `Layout.Scale` to `1,1`. The order is what keeps the camera still.
 
 ```csharp
 // 1. which world point is under the viewport centre right now?
@@ -166,7 +166,7 @@ Scroll below `0` grows `NegativeOffset`; above `max` it grows `PositiveOffset`. 
 
 All three return a **collapsed** value. WPF, Avalonia and Jalium declare the first, WinUI, MAUI and WinForms the second; the shared pipeline falls back to the third when a coordinate host is absent. **Razor has no call site to choose** — its JS measures the port and feeds canvas-local centres to the same pipeline. Every adapter measures a control and writes `slot.Anchor`.
 
-⚙ **WinForms' own comment states the failure mode:** using `SlotAnchorFromVisualCenter` there subtracts `ActualOffset` a second time and shifts every link by `−ActualOffset`.
+⚙ **The failure mode:** using `SlotAnchorFromVisualCenter` in WinForms subtracts `ActualOffset` a second time and shifts every link by `−ActualOffset`.
 
 ⚙ Grouped slot sets re-notify one frame late on purpose — after the binding engine has generated the containers. That ordering lets adapters measure containers that exist.
 
@@ -192,7 +192,7 @@ var curve = LinkCurve.BuildLinkCubic(link, s.X, s.Y, e.X, e.Y, pullMinimum);
 
 ⚙ **Keep every coordinate bounded and local.** A host with a size or coordinate limit needs one of: a viewport-sized overlay outside the growing canvas (MAUI), an offset frame that bakes the pan into the geometry (WinUI), or self-bounding geometry (Jalium).
 
-⚙ Views are realized in background-priority batches, so a link can appear before its endpoints are measured. The bindings re-run the render once the measurement lands; no events or timestamps are involved.
+⚙ A link can appear before its endpoints are measured; the render-ready gate re-runs the render once the measurement lands; no events or timestamps are involved.
 
 ### Virtualization internals
 
@@ -239,8 +239,8 @@ Plus `WorkflowBounds` — a struct with `FromNode`, `FromNodes`, `Union`, `IsEmp
 
 ⚙ None of this is thread-safe, and the tree is UI-bound — zoom, pan and virtualization all run on the UI thread.
 
-⚙ **`ViewportOffset` and `ActualOffset` are different numbers.** `ViewportOffset` is the world position of the visible region (used to restore scroll); `ActualOffset` is the canvas translation. WinForms falls back to `ViewportOffset` when it cannot read a pan translate because it has no scroll host — that is the only place the two are conflated, and it is deliberate.
+⚙ **`ViewportOffset` and `ActualOffset` are different numbers.** `ViewportOffset` is the canvas-local position of the visible region (used to restore scroll); `ActualOffset` is the canvas translation. WinForms falls back to `ViewportOffset` when it cannot read a pan translate because it has no scroll host — that is the only place the two are conflated, and it is deliberate.
 
-⚙ **Both ends of the round trip belong to the surface.** The adapter persists `ViewportOffset` on every measured scroll and puts the host back on it when a tree arrives, so a load path scrolls nothing. The conversions are `ViewportOffsetFromScroll` (world) and `ViewportRestoreScroll` (scroll) — the pair exists to make the direction impossible to get wrong at a call site.
+⚙ **Both ends of the round trip belong to the surface.** The adapter persists `ViewportOffset` on every measured scroll and puts the host back on it when a tree arrives, so a load path scrolls nothing. The conversions are `ViewportOffsetFromScroll` (canvas-local) and `ViewportRestoreScroll` (scroll) — the pair exists to make the direction impossible to get wrong at a call site.
 
 When links are invisible or the camera drifts, read [references/pitfalls/geometry-and-viewport.md](../pitfalls/geometry-and-viewport.md).

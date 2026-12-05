@@ -7,9 +7,9 @@ description: Write ViewModels with VeloxDev's source generators — observable p
 
 Write a class that the compile-time generators turn into a full ViewModel — properties that notify, commands with cancellation, a result channel and a semaphore, collection hooks — without hand-writing `INotifyPropertyChanged` plumbing or a `RelayCommand`.
 
-Package: **`VeloxDev.Core`** (runtime, namespace `VeloxDev.MVVM`) plus the analyzer-only package **`VeloxDev.Core.Generator`**. A NuGet reference to `VeloxDev.Core` brings the generator in as a dependency, so installing Core is enough. When you consume Core by `ProjectReference` instead, add the generator explicitly as an analyzer (`OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`) — analyzers do not flow across project references. No GUI adapter is needed.
+Package: **`VeloxDev.Core`** (runtime, namespace `VeloxDev.MVVM`) plus the analyzer-only package **`VeloxDev.Core.Generator`**. The generator does not flow to consumers through NuGet or `ProjectReference`: reference it in the project that declares the generated members — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`. No GUI adapter is needed.
 
-⚙ **The class is `partial`.** Every generator matches on the `partial` modifier. A non-partial class produces no file, no warning and no error. A `partial record` or `partial struct` is not a target at all: the MVVM/command pipeline requires a `ClassDeclarationSyntax`, and the theme generator has its own `ClassDeclarationSyntax`-only predicate.
+⚙ **The class is `partial`.** The MVVM, command, tick and workflow generators match on the `partial` modifier; the theme generator has its own predicate. A non-partial class produces no file, no warning and no error. A `partial record` or `partial struct` is not a target at all: the MVVM/command pipeline requires a `ClassDeclarationSyntax`, and the theme generator has its own `ClassDeclarationSyntax`-only predicate.
 
 ⚙ **A non-partial `[VeloxProperty]` property cannot be completed.** Mark the property `partial` or drop the attribute; this reports `VELOX_MVVM_PROP003`.
 
@@ -42,8 +42,8 @@ The workflow idiom is **fields for plain state, `partial` properties for anythin
 | You are about to… | Read |
 |---|---|
 | Understand the generated property, naming, setter order and collection hooks | [references/practices/properties.md](references/practices/properties.md) |
-| Write a typed, async, cancellable or validating command | [references/practices/commands.md](references/practices/commands.md) |
-| Read the result channel, lifecycle, diagnostics or framework interop | [references/practices/interop-and-diagnostics.md](references/practices/interop-and-diagnostics.md) |
+| Write a typed, async, cancellable or validating command, and read its result channel or lifecycle | [references/practices/commands.md](references/practices/commands.md) |
+| Read diagnostics or framework interop | [references/practices/interop-and-diagnostics.md](references/practices/interop-and-diagnostics.md) |
 | Document a property or command for the Agent — with `[AgentContext]` or a `*.agentcontext.xml` resource | [the Agent skill's agent-context practice](../veloxdev-drive-workflow-with-ai/references/practices/agent-context.md) |
 
 ## Pitfalls

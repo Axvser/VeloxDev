@@ -27,8 +27,8 @@ Each adapter ships its own converters; there is no shared set. Naming a converte
 
 ## Platform notes
 
-⚙ **Jalium has the transition half of the adapter but no `ThemeValueConverters.cs`.** A Jalium project writes its own converter, or uses a value type Core already samples.
+⚙ **On Jalium, choose the converter's return type from a type Core already samples** (`double`, `Color`, …), so the switch interpolates instead of jumping; the converter itself is still yours.
 
 ⚙ **Converters that reach application resources need them to exist** by the time `InitializeTheme()` runs. WPF's converter falls back to `Application.Current.Resources` / `TryFindResource`; Avalonia's to `Application.Current.TryFindResource`. Both are populated at start-up, before the window exists. That is a separate requirement from the `InitializeComponent()` ordering.
 
-⚙ **Non-solid brushes are the expensive case** in an animated switch: WPF's cross-fade path reuses its bitmap but allocates a fresh `ImageBrush` shell per frame. A solid-brush switch reuses one scratch brush with no per-frame allocation; prefer a solid brush for a value that changes often.
+⚙ **Non-solid brushes are the expensive case** in an animated switch: WPF's cross-fade path reuses its bitmap, drawing visuals and brush, but redraws a 100×100 bitmap every frame. A solid-brush switch reuses one scratch brush with no per-frame allocation; prefer a solid brush for a value that changes often.

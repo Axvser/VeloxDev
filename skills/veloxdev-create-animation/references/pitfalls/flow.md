@@ -40,15 +40,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** two writers — the flow cycle and a link-move handler — both write the band's position.
 
-**Fix:** the cycle owns the phase; the move handler re-aims the gradient and re-colours the shoulders without writing the phase.
-
-## A selected link and the moving band fight
-
-**Symptom:** a selected link shows a moving band instead of a flat highlight.
-
-**Cause:** the flow runs on every settled link, including the selected one.
-
-**Fix:** keep a flat pen for the virtual link and for the selected link; run the band only on settled, unselected links.
+**Fix:** the cycle owns the phase; the move handler re-derives the curve and re-colours the shoulders without writing the phase.
 
 ## The loop seam is visible
 

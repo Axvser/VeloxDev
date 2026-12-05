@@ -22,7 +22,7 @@ var current = ThemeManager.Current;                      // a Type; defaults to 
 
 ⚙ **`SetPlatformInterpolator` is mandatory for animated switching.** It is what lets the switch run on the adapter's `TransitionSchedulerCore` — the same one a `Transition<T>` run uses. Without it the switch is not animated: every value is written at once, the same as `Jump`.
 
-⚙ **A property whose type has no sampler** keeps its old value for the whole switch and jumps at the end, while its neighbours animate normally.
+⚙ **A property whose type has no sampler** keeps its old value for the whole switch and jumps at the end; the sampler rules are in [converters-and-platforms.md](converters-and-platforms.md).
 
 ⚙ **`StartModel` picks where an animated switch starts from:** `Cache` (the cached value for the current theme — the instance override first, then the declared value) or `Reflect` (read the live property). Both settings are global.
 

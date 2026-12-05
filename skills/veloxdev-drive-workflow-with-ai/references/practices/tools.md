@@ -4,7 +4,7 @@ The **built-in tools** are every member of the unconditional `WorkflowToolCatego
 
 `ResetToolCallLimit` is registered in every configuration, whatever the categories — it is the only way out of a spent budget. It asks the user through the confirmation handler and reopens the tree's budget on agreement.
 
-**R** = read-only: never dirties the tree, counts against `MaxReadToolCalls`. **M** = mutating: counts against `MaxWriteToolCalls`. **†** = mutating and **not undoable**.
+**R** = read-only with respect to graph state; counts against `MaxReadToolCalls`. The call still marks the tree dirty like every other call. **M** = mutating: counts against `MaxWriteToolCalls`. **†** = mutating and **not undoable**.
 
 ## Query — always registered, all read-only
 
@@ -81,9 +81,9 @@ A category of its own with exactly one member — its flag is neither `Query` no
 
 ⚙ **`PatchNodeProperties` refuses `[SlotSelectors]` properties** with an explicit pointer at `SetEnumSlotCollection`.
 
-## Execution — eight gated by `WithAllowNodeExecution(true)`, four handle operations not gated
+## Execution — gated by `WithAllowNodeExecution(true)`
 
-The eight that start or drive node code re-check the policy at call time and return `disabled by host policy` when it is off. The four handle operations act on a handle an earlier `StartCompiledWorkflow` / `ContinueCompiledWorkflow` produced and do **not** consult the gate.
+The tools that start or drive node code re-check the policy at call time and return `disabled by host policy` when it is off. The handle operations act on a handle an earlier `StartCompiledWorkflow` / `ContinueCompiledWorkflow` produced and do **not** consult the gate.
 
 | Tool | Effect |
 |---|---|

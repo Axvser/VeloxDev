@@ -95,7 +95,7 @@ protected override void OnRender(DrawingContext dc)
 
 ## Item templates — `VeloxDev.WPF.Templates`
 
-**Generates** a markup + code-behind pair for node, slot, link and tree, and a single `.cs` for selector, decorator and minimap — eleven files.
+**Generates** a markup + code-behind pair for node, slot, link and tree, and a single `.cs` for selector, decorator and minimap.
 
 ⚙ **Siblings resolve by default class name through a markup namespace alias.** Generate all seven items into **one** namespace: the tree maps `xmlns:workflowViews="clr-namespace:<your -ns>"` and refers to `workflowViews:NodeView`, `workflowViews:LinkView`, `workflowViews:GridDecorator`, `workflowViews:TemplateSelector`, `workflowViews:MinimapOverlay`.
 

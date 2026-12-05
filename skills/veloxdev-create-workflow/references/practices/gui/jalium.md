@@ -1,33 +1,48 @@
 # Jalium
 
-`VeloxDev.Jalium` · single target `net10.0` on `Jalium.UI.Controls` **26.10.8** · **platform-neutral** (Windows, Linux and Android)
+`VeloxDev.Jalium` · single target `net10.0` on `Jalium.UI.Controls` **26.11.0** · **platform-neutral** (Windows, Linux and Android)
 
-⚙ **The floor is `Jalium.UI.Controls` `26.10.8`, the lowest platform-neutral package.** The in-repo Jalium demos target `net10.0-windows` and add `Jalium.UI.Desktop` `26.10.9` (the Windows desktop entry package — app host, windowing and `Jalium.UI.Build` trim props); that is a demo dependency, not a requirement of the adapter. A desktop host may take `Jalium.UI.Desktop`; a cross-platform host takes `Jalium.UI.Controls`.
+⚙ **The package floor is `Jalium.UI.Controls` `26.10.8`, the lowest platform-neutral package.** The adapter references `26.11.0`; the in-repo Jalium demos target `net10.0-windows` and add `Jalium.UI.Desktop` `26.11.0` (the Windows desktop entry package — app host, windowing and `Jalium.UI.Build` trim props). That is a demo dependency, not a requirement of the adapter. A desktop host may take `Jalium.UI.Desktop`; a cross-platform host takes `Jalium.UI.Controls`.
 
-⚙ **Reference implementation:** `Examples/Workflow/Jalium Trimmed/Demo/Views/Workflow/` — a `.jalxaml` + `.jalxaml.cs` pair for each of tree, node, slot and link, plus a single `.cs` for `GridDecorator`, `MinimapOverlay` and `TemplateSelector`. `InfoOverlay.*` beside them is the demo's debug HUD, not part of any pack.
+⚙ **Reference implementation:** `Examples/Workflow/Jalium Trimmed/Demo/Views/Workflow/` — a single `.cs` for each of tree, node, slot, link, `GridDecorator`, `MinimapOverlay` and `TemplateSelector`. `InfoOverlay.cs` beside them is the demo's debug HUD, not part of any pack; the demo has no `.jalxaml` at all.
 
 ⚙ **"Trimmed" means *minimal demo*, not a publish setting:** [the rule in SKILL.md](../../../SKILL.md#checking-your-work).
 
+## This pack is code-first
+
+Jalium's binding engine does not resolve prefixed attached-property paths (`(behaviors:X.Y)`) and does not resolve `RelativeSource AncestorType` against a custom `clr-namespace` type. Rather than encode those limits into markup, this pack builds every view in C#: the generated file is the view class, with no `.jalxaml` sibling.
+
+⚙ **The view class is the markup.** A view's constructor builds its element tree, sets the attached behaviors, and registers the named parts the behaviors resolve. Customize the constructor; there is no `InitializeComponent()` to edit and no XAML parse step to fail silently.
+
+⚙ **Register every named part.** Assigning `Name` alone does not enter the namescope; `WorkflowSurfaceBehavior`, `WorkflowSlotLayoutBehavior` and the minimap resolve parts through `FindName`, so each `PART_*` must be registered:
+
+```csharp
+var scope = new NameScope();
+NameScope.SetNameScope(this, scope);
+RegisterName("PART_ScrollViewer", scrollViewer);
+RegisterName("PART_Canvas", canvas);
+```
+
 ## Writing the surface
 
-This platform is **markup-driven with attached behaviors**, like WPF. There is no `WorkflowTreeView` control to derive from: enable `WorkflowSurfaceBehavior` on the tree template's root and name the parts it drives.
+There is no `WorkflowTreeView` control to derive from. The tree view builds the surface and enables `WorkflowSurfaceBehavior` on itself; the behavior resolves the parts by name.
 
-```xml
-<UserControl xmlns:local="clr-namespace:MyApp.Views"
-             xmlns:workflowViews="clr-namespace:MyApp.Views"
-             xmlns:behaviors="clr-namespace:VeloxDev.WorkflowSystem.AttachedBehaviors;assembly=VeloxDev.Jalium"
-             behaviors:WorkflowSurfaceBehavior.IsEnabled="True"
-             behaviors:WorkflowSurfaceBehavior.ZoomEnabled="True"
-             behaviors:WorkflowSurfaceBehavior.ScrollViewerName="PART_ScrollViewer"
-             behaviors:WorkflowSurfaceBehavior.CanvasName="PART_Canvas"
-             behaviors:WorkflowSurfaceBehavior.GridDecoratorName="PART_GridDecorator"
-             behaviors:WorkflowSurfaceBehavior.PointerPressSourceName="PART_SurfaceBorder"
-             behaviors:WorkflowSurfaceBehavior.MinimapOverlayName="PART_MinimapOverlay"
-             behaviors:WorkflowSurfaceBehavior.LinkMenuKey="LinkContextMenu">
+```csharp
+var surface = new GridDecorator();
+surface.Children.Add(new ScrollViewer { /* ... */ Content = canvas });
+// ...
+WorkflowSurfaceBehavior.SetIsEnabled(this, true);
+WorkflowSurfaceBehavior.SetZoomEnabled(this, true);
+WorkflowSurfaceBehavior.SetScrollViewerName(this, "PART_ScrollViewer");
+WorkflowSurfaceBehavior.SetCanvasName(this, "PART_Canvas");
+WorkflowSurfaceBehavior.SetGridDecoratorName(this, "PART_GridDecorator");
+WorkflowSurfaceBehavior.SetPointerPressSourceName(this, "PART_SurfaceBorder");
+WorkflowSurfaceBehavior.SetMinimapOverlayName(this, "PART_MinimapOverlay");
+WorkflowSurfaceBehavior.SetLinkMenuKey(this, "LinkContextMenu");
 ```
 
 | Attached property | Meaning |
-|---|---|
+| --- | --- |
 | `IsEnabled` | master switch; nothing else is read until it is `True` |
 | `ScrollViewerName` | the viewer whose offsets are the viewport |
 | `CanvasName` | the `Panel` the view pool fills — this is where the pool's `ItemsSource` / `TemplateSelector` attach |
@@ -36,88 +51,98 @@ This platform is **markup-driven with attached behaviors**, like WPF. There is n
 | `MinimapOverlayName` | the element answering `IWorkflowMinimapOverlay` |
 | `ZoomEnabled` | hooks the Ctrl+wheel gesture on the named scroll viewer |
 | `LinkMenuKey` | resource key of the link context menu |
-| `CanvasTransform` | set **by** the behavior — the world transform the templates bind |
+| `CanvasTransform` | set **by** the behavior — the world transform the pooled views follow |
 
-The tree is the host's `DataContext`, and `WorkflowSurfaceBehavior` itself is a `static class` — nothing derives from it. The pool looks its selector up under the fixed resource key `WorkflowTemplateSelector`.
+The tree is the host's `DataContext`, and `WorkflowSurfaceBehavior` itself is a `static class` — nothing derives from it.
+
+⚙ **The pool gets its source and selector in code.** Bind `VisibleItems` and hand over a `DataTemplateSelector`; the behavior additionally looks the selector up under the fixed resource key `WorkflowTemplateSelector`, so put it there too:
+
+```csharp
+var nodeTemplate = new DataTemplate();
+nodeTemplate.SetVisualTree(() => new NodeView());
+var linkTemplate = new DataTemplate();
+linkTemplate.SetVisualTree(() => new LinkView());
+var selector = new TemplateSelector { NodeTemplate = nodeTemplate, LinkTemplate = linkTemplate };
+
+ViewPool.SetTemplateSelector(canvas, selector);
+Resources[WorkflowSurfaceBehavior.TemplateSelectorKey] = selector;
+ViewPool.SetItemsSource(canvas, tree.GetHelper().VisibleItems);
+```
 
 ## The canvas transform
 
-`WorkflowSurfaceBehavior.CanvasTransform` publishes the world-to-view `TranslateTransform` **on the host**, and the node and link templates bind their `RenderTransform` to it — the same carrier WPF gets from `WorkflowCanvasTransformBehavior.Transform`. Jalium's binding engine does not resolve prefixed attached properties, so `(behaviors:WorkflowSurfaceBehavior.CanvasTransform)` finds nothing. The tree view's own class therefore re-exposes the *same* `DependencyProperty` under a plain name:
+`WorkflowSurfaceBehavior.CanvasTransform` publishes the world-to-view `TranslateTransform` **on the host**. The tree re-exposes the same `DependencyProperty` under a plain CLR name so its views can read it without a binding:
 
 ```csharp
 public static readonly DependencyProperty CanvasTransformProperty = WorkflowSurfaceBehavior.CanvasTransformProperty;
 public Transform? CanvasTransform => GetValue(CanvasTransformProperty) as Transform;
 ```
 
-and each template binds that CLR name at its `DataTemplate` root:
+⚙ **The surface pushes the transform; the views do not bind it.** The tree overrides `OnPropertyChanged`, and whenever `CanvasTransformProperty` changes it assigns `RenderTransform` to every child of the pool canvas. A pooled node or link view also copies the ancestor's `CanvasTransform` when its `DataContext` changes, so a view added after a pan starts at the current transform.
 
-```xml
-RenderTransform="{Binding CanvasTransform, RelativeSource={RelativeSource AncestorType=UserControl}}"
+```csharp
+foreach (var child in canvas.Children)
+{
+    if (child is FrameworkElement view) view.RenderTransform = transform;
+}
 ```
-
-⚙ **This mirror is the platform's contract.** Removing it, or moving the binding into `NodeView` where it resolves against the item's own tree, leaves every card at the world origin after a pan, with no error.
 
 ⚙ The translation sits on the host so that a slot's anchor uses the same contract as the other six adapters: the translation is inside the measured subtree, so the measurement subtracts it.
 
 ## Node cards, ports and the grid
 
-`NodeView.jalxaml` is a `<Viewbox Stretch="Uniform">` over a `Grid` pinned to the **design size** `260 × 180`, as on the other XAML adapters — put your content inside at design coordinates and write nothing for zoom. Its title-bar `Grid` carries `WorkflowNodeDragBehavior` (`IsEnabled` + `CoordinateHostName="PART_Canvas"`; the host type defaults to `Canvas`), which turns a left-drag into `MoveCommand`. Keep it on the bar so dragging a port moves the port.
+`NodeView` builds a `<Viewbox Stretch="Uniform">` over a `Grid` pinned to the **design size** `260 × 180` — put your content inside at design coordinates and write nothing for zoom. Its title-bar `Grid` carries `WorkflowNodeDragBehavior` (`IsEnabled` + `CoordinateHostName="PART_Canvas"`; the host type defaults to `Canvas`), which turns a left-drag into `MoveCommand`. Keep it on the bar so dragging a port moves the port.
 
-```xml
-<!-- NodeView.jalxaml; the template sizes this view to the node's collapsed Size. -->
-<Viewbox Stretch="Uniform" ClipToBounds="False">
-  <Grid Width="260" Height="180" ClipToBounds="False" Background="Transparent">
-    <!-- Your content, at design-size coordinates. -->
-  </Grid>
-</Viewbox>
-```
+⚙ **Ports are built and registered, then measured back into the model.** The card creates `PART_InputSlot` and an `ItemsControl` named `PART_OutputSlots`, registers both, and declares them to `WorkflowSlotLayoutBehavior` as `SlotNames` / `SlotEnumeratorNames` with `CoordinateHostName="PART_Canvas"`. The behavior finds each control, reads its slot from its `DataContext`, measures its visual centre and writes `slot.Anchor` through Core's `WorkflowSurfaceMath.SlotAnchorFromVisualCenter`.
 
-⚙ **Ports are markup, measured back into the model.** The card names its controls — `local:SlotView x:Name="PART_InputSlot"` and `ItemsControl x:Name="PART_OutputSlots"` — and declares them to `WorkflowSlotLayoutBehavior` as `SlotNames` / `SlotEnumeratorNames`, with `CoordinateHostName="PART_Canvas"`. The behavior finds each control, reads its slot from its `DataContext`, measures its visual centre and writes `slot.Anchor` through Core's `WorkflowSurfaceMath.SlotAnchorFromVisualCenter` — the same contract the other six adapters use.
+⚙ **Output ports are a code-built item template.** Set `ItemsSource` to the enumerator's `Items` and give the `ItemsControl` a `DataTemplate` built with `SetVisualTree`; each row view reads its `IConditionalSlot` and hands `Slot` to its `SlotView.DataContext`.
 
-⚙ **Nothing enumerates `node.Slots`, so a slot the card shows must be named.** Rename a `PART_` in the markup and rename it in the behavior attribute too. The enumerator branch reads containers through `ItemContainerGenerator` because the slot inside an `ItemsControl` item template is out of the host's name scope.
+⚙ **Nothing enumerates `node.Slots`, so a slot the card shows must be named.** Rename a `PART_` and register it under the new name. The enumerator branch reads containers through `ItemContainerGenerator` because the slot inside an `ItemsControl` item template is out of the host's name scope.
 
-⚙ **The whole grid renderer lives in the template.** `GridDecorator.cs` is `sealed class GridDecorator : Grid, IWorkflowGridDecorator` — the world-coordinate maths, the ruler tick layout and label formatting, and two self-drawn, hit-test-transparent layers: a bottom one filling the surface and drawing the grid, and a top one (`Panel.ZIndex = 100`) drawing the viewport-fixed ruler bands. The adapter ships no such class. Its palette, `GridSpacing` and `MajorLineEvery` are assigned in the constructor from the `Template*` symbols.
+⚙ **The whole grid renderer lives in the template.** `GridDecorator.cs` is `sealed class GridDecorator : Grid, IWorkflowGridDecorator` — the world-coordinate maths, the ruler tick layout and label formatting, and two self-drawn, hit-test-transparent layers: a bottom one filling the surface and drawing the grid, and a top one (`Panel.ZIndex = 100`) drawing the viewport-fixed ruler bands. The adapter ships no such class.
 
 ## Zoom and pan
 
 ⚙ The gesture is `PreviewMouseWheel` on the named scroll viewer, gated on `Keyboard.Modifiers == Control` (`OnZoomPreviewMouseWheel` in `WorkflowSurfaceBehavior`). **`ZoomEnabled="True"` is the whole switch — the host window writes no zoom code.** Without Ctrl the wheel scrolls normally and is forwarded to Core as pointer input.
 
-⚙ Zoom-in is `Scale *= 1 / 1.1`: `Scale` is a collapse factor, so zooming in *decreases* it. The behavior pins the world point under the viewport centre, commits the new scale and offsets, and re-virtualizes itself (`NotifyZoomCommitted`) — that call belongs to the behavior.
+⚙ Zoom-in is `Scale *= 1 / 1.1`: `Scale` is a collapse factor, so zooming in **decreases** it. The behavior pins the world point under the viewport centre, commits the new scale and offsets, and re-virtualizes itself (`NotifyZoomCommitted`) — that call belongs to the behavior.
 
-⚙ Panning begins on a left-press reaching the `PointerPressSourceName` element in the preview phase; a press that lands on a card or a port is excluded, so dragging a node moves the node, not the camera.
+⚙ Panning begins when a left-press reaches the `PointerPressSourceName` element in the preview phase; a press that lands on a card or a port is excluded, so dragging a node moves the node, not the camera.
 
-⚙ **A plain wheel is routed and then applied by the behavior.** `OnMouseMove` is not involved; the wheel handler routes `PointerWheelChanged`, and only when nobody set `PreventDefault` does the behavior call its registered `IWorkflowSurfaceScroller` (`WorkflowInput.Scroller`). Ctrl+wheel is the zoom gesture.
-
-⚙ **`OnMouseMove` feeds the connection candidate** with `StandardSetPreviewReceiver(SlotHitTestEx.HitTest(tree, world.X, world.Y))` while `VirtualLink.IsVisible`, and skips hover routing for that move.
+⚙ **A plain wheel is routed and then applied by the behavior.** The wheel handler routes `PointerWheelChanged`, and only when nobody set `PreventDefault` does the behavior call its registered `IWorkflowSurfaceScroller` (`WorkflowInput.Scroller`). Ctrl+wheel is the zoom gesture.
 
 ## Links
 
-`LinkView.jalxaml` is empty markup; the code-behind is yours. It draws a cubic Bézier from `Sender.Anchor` to `Receiver.Anchor`, reads those **straight from the model** (a bound endpoint is a frame stale on a pooled view), and **moves its own layout box onto the curve before drawing**, through `WorkflowLinkBounds.Apply` (`BoxPad = 6`).
+`LinkView` is a self-drawing `UserControl`. It draws a cubic Bézier between the two slots' anchors, reads those **straight from the model** (a bound endpoint is a frame stale on a pooled view), and **moves its own layout box onto the curve before drawing**, through `WorkflowLinkBounds.Apply` (`BoxPad = 6`).
 
 ⚙ **Keep the self-bounding behaviour.** Jalium's renderer decides whether to draw a child by its *layout box* (`Visual.ShouldRenderChild`), so a link that draws outside its box is **dropped silently**, and the symptom is links vanishing at deep zoom. The box is a render hint, not a hit target: hit testing goes through the curve the view publishes with `link.PublishCurve(...)` from `OnRender`. Change the shape in both, and skip both for a `NaN` endpoint (a placeholder slot's default anchor) or an empty curve.
 
+⚙ **Copy the anchors into the endpoint properties on the way into `Refresh`.** `StartLeft` / `StartTop` / `EndLeft` / `EndTop` remain public extension points, but nothing binds them; `Refresh` reads `Sender.Anchor` and `Receiver.Anchor` first, then builds the curve. A guard skips the property callbacks that would otherwise re-enter `Refresh`.
+
 ## The link context menu
 
-⚙ The menu is **a resource plus a key**, not an override. Declare `<ContextMenu x:Key="LinkContextMenu">` in the tree's resources and point `WorkflowSurfaceBehavior.LinkMenuKey` at it; the behavior opens it on a right-press on a link and sets the menu's `DataContext` to that link, so each entry is `Command="{Binding DeleteCommand}"` or your own. There is no `OnBuildLinkMenu` to override and no Delete item added for you — the template ships the resource empty and the demo adds one entry. Add or remove `<MenuItem>`s there.
+⚙ The menu is **a resource plus a key**, not an override. Put a `ContextMenu` under the key `LinkContextMenu` and point `WorkflowSurfaceBehavior.LinkMenuKey` at it; the behavior opens it on a right-press on a link and sets the menu's `DataContext` to that link. There is no `OnBuildLinkMenu` to override and no Delete item added for you — the template ships the resource empty and the demo adds one entry. Resolve an entry's command when the menu opens (`menu.Opened`) if you avoid bindings.
 
 ## Item templates — `VeloxDev.Jalium.Templates`
 
-**Generates** a `.jalxaml` + `.jalxaml.cs` pair for tree, node, slot and link, and a single `.cs` for selector, decorator and minimap — eleven files. Siblings resolve by default class name through one markup namespace (`xmlns:workflowViews="clr-namespace:<your -ns>"`), as on WPF, so all seven go into one namespace.
+**Generates one `.cs` view class per item.** The tree, node, slot and link classes build their own element trees; selector, decorator and minimap are plain classes. Siblings resolve by default class name through one namespace, so all seven go into one namespace.
 
 | Item | Short name | You edit |
-|---|---|---|
-| tree | `jalium-v-tree` | the surface markup: behavior attributes, the node/link `DataTemplate`s, the pool binding, the link menu |
-| node | `jalium-v-node` | the card inside the design-size `Viewbox`; keep the `PART_*` names in step with the slot-layout attributes |
+| --- | --- |---|
+| tree | `jalium-v-tree` | the surface construction: parts, behavior attributes, node/link `DataTemplate`s, the pool wiring, the link menu |
+| node | `jalium-v-node` | the card inside the design-size `Viewbox`; keep the `PART_*` registrations in step with the slot-layout attributes |
 | slot | `jalium-v-slot` | the ellipse glyph; fill/stroke use the slot colour symbols |
 | link | `jalium-v-link` | the curve, its `MinimumPull`, the stroke |
 | decorator | `jalium-v-decorator` | the whole grid: palette, spacing, major-line count, the drawing |
 | minimap | `jalium-v-minimap` | the four palette colours and the `DrawMinimap` override |
 | selector | `jalium-v-selector` | which `DataTemplate` each item kind gets |
 
+⚙ **A trimmed host preserves the reflected members.** Slot membership is read through Core interfaces, but the node view still reads the display name from the node ViewModel by reflection, and pooled views read the tree's `CanvasTransform` by reflection. A `PublishTrimmed` host must keep those public members; the demo lists them in `ILLink.Descriptors.xml`.
+
 ⚙ **`jalium-v-tree` has no `linkColor` symbol** (only `jalium-v-link` declares it), so `-lc` is rejected on the tree and the tree's `LinkView` entry takes the link item's own default. Change the link colour on `jalium-v-link`.
 
 ⚙ **Every declared slot symbol's token is live.** `slotColor` is the glyph fill and `slotBorderColor` the glyph outline; both are static template colours.
 
-⚙ Colours are substituted into attribute values and into `ParseColor("Template…")` calls (a `ColorConverter.ConvertFromString` wrapper), not into literals — which is why the mirror comparison normalises colour spelling before diffing.
+⚙ Colours are substituted into `ColorConverter.ConvertFromString("Template…")` calls, not into literals — which is why the mirror comparison normalises colour spelling before diffing.
 
 ⚙ Verification is one script for all seven platforms: `Src/Test/Harness/verify-workflow-item-templates-all.ps1 -Platform Jalium -Strict`. It packs, installs, generates all seven, compiles them together against the adapter, compares each against its `Examples/Workflow/Jalium Trimmed/` mirror (normalising the colour spelling first), and **fails any generated file that still contains a `replaces` placeholder token**.

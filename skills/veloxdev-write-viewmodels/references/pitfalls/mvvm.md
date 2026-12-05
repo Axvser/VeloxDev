@@ -84,11 +84,11 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 ## The generated setter raises `PropertyChanged` twice
 
-**Symptom:** UI work runs twice per change on CommunityToolkit or Prism.
+**Symptom:** UI work runs twice per change.
 
-**Cause:** the setter is on the `SetProperty` path (the framework raises) and `OnPropertyChanged` is also called.
+**Cause:** the generated setter's path depends on the framework. On CommunityToolkit and Prism the `SetProperty` path already raises, and the generator does **not** also call `OnPropertyChanged`; a double raise there means your own code calls it again. On ReactiveUI and Caliburn the generated setter calls both the framework's raise and `OnPropertyChanged`, so those paths raise twice by design.
 
-**Fix:** let the framework's `SetProperty` raise; the generator already omits the extra call on that path. Do not call `OnPropertyChanged` manually for the same property.
+**Fix:** on CommunityToolkit/Prism, remove your manual `OnPropertyChanged` call. On ReactiveUI/Caliburn, react in the generated `OnXChanged` partial (it runs once) instead of subscribing to `PropertyChanged`.
 
 ## A `[VeloxProperty]` member is ignored in favour of another generator
 

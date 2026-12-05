@@ -40,7 +40,7 @@ When nothing in the hierarchy already supplies the notification plumbing, the cl
 
 ⚙ The field form always emits a `public` property. The property form preserves the accessibility and accessor visibility you declared.
 
-⚙ The property form synthesises a field by lower-casing only the first character: `InputSlot` → `_inputSlot`, `URL` → `_uRL`. For a workflow slot property, generated code depends on that exact name (`InitializeWorkflowCore` references it), so a hand-written field of a different name is silently ignored. Elsewhere `MVVMWriter.ResolveBackingStorage` emits its own field when the conventional `_camelCase` field is absent: an accessible field of that name is reused; otherwise one is emitted as `private T _name = <default>;`.
+⚙ The property form synthesises a field by lower-casing only the first character: `InputSlot` → `_inputSlot`, `URL` → `_uRL`. For a workflow slot property, generated code depends on that exact name (`InitializeWorkflowCore` references it), so a hand-written field of a different name is silently ignored. Elsewhere `MVVMWriter.ResolveBackingStorage` emits its own field when the conventional `_camelCase` field is absent: an accessible field of that name is reused; if a visible field of that name cannot back the property (wrong type, `const`, `readonly` for a writable property, or `static`), the generator reports `VELOX_MVVM_PROP001` and skips it rather than emitting a second field.
 
 ⚙ `GetDefaultValue` compares keyword spellings against the rendered `System.*` names, so `bool` / `int` / `string` come out as `default(System.Boolean)` / `default(System.Int32)` / `default(System.String)`, not `false` / `0` / `string.Empty`.
 
@@ -63,7 +63,7 @@ partial void OnItemMovedInItems(IEnumerable<string> items);
 partial void OnItemsResetInItems();
 ```
 
-and, unless a base already declares a matching method, a `protected virtual void OnCollectionChanged<T>(string propertyName, NotifyCollectionChangedEventArgs e, IEnumerable<T>? oldItems, IEnumerable<T>? newItems)`.
+and, unless a base already declares a matching method, a `protected virtual void OnCollectionChanged<T>(string propertyName, NotifyCollectionChangedEventArgs e, IEnumerable<T>? oldItems, IEnumerable<T>? newItems)` (not `virtual` when the class is sealed).
 
 ⚙ **The four `OnItem…` hooks are the ergonomic path**; use `OnCollectionChanged<T>` when you need the raw event args. `Replace` calls the removed hook then the added hook; `Reset` calls `OnItemsResetInItems`.
 
@@ -71,4 +71,4 @@ and, unless a base already declares a matching method, a `protected virtual void
 
 ⚙ **The getter installs a subscription through `ObservableCollectionTracker.EnsureSubscribed`.** A collection initialised with `= []` is still observed even though the field initializer bypasses the setter. Replacing the collection unsubscribes the old instance and subscribes the new one. Deduplication is by `(Method, Target)`, and entries live in a `ConditionalWeakTable`.
 
-⚙ **A collection hook needs a settable property.** The hooks and the private `On{Name}CollectionChanged` handler are emitted only when the property has a setter, but the getter still calls `EnsureSubscribed(..., On{Name}CollectionChanged)`. A get-only collection property therefore fails to compile with `CS0103`.
+⚙ **A collection hook needs a settable property.** The hooks and the private `On{Name}CollectionChanged` handler are emitted only when the property has a setter, but the getter still calls `EnsureSubscribed(..., On{Name}CollectionChanged)`. A get-only collection property cannot carry the hooks; [pitfalls/mvvm.md](../pitfalls/mvvm.md) records the failure.

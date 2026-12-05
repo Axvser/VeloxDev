@@ -16,6 +16,8 @@ clock?.Subscribe(OnClockTick);      // reference-counted: first subscriber start
 clock?.Unsubscribe(OnClockTick);
 ```
 
+The example types below (`WorkflowFlowClock`, `IWorkflowFlowDriver`, `PolylineCurveView`) are the demo's public shapes; copy them into your project or substitute your own flow owner.
+
 ```csharp
 private sealed class FlowDriver : IWorkflowFlowDriver
 {
@@ -81,11 +83,11 @@ private sealed class FlowDriver : IWorkflowFlowDriver
 
 ⚙ **Three phases, then `Repeat(int.MaxValue)`:** leave the sender and light up, travel fully lit, arrive and go dark. Both ends are the "no light" state, so the loop seam is invisible.
 
-⚙ **The band comes up from the resting colour over the first third of its travel, travels fully lit and unchanged for the middle third, and settles back over the last third.**
+⚙ **The band comes up from the resting colour over the first 30% of its travel, stays fully lit to 78%, and settles back over the rest.**
 
 ⚙ **The line rests dim and the band is the same colour at full strength.** Dim the resting line by alpha (about three fifths) and keep the hue. Pushing the link colour towards white changes one channel of three on a 2px line and is invisible.
 
-⚙ **A virtual link (the rubber band under the pointer) and a selected link keep a flat pen.** One is not a settled connection and the other is already highlighted.
+⚙ **A virtual link (the rubber band under the pointer) keeps a flat pen.** It is not a settled connection.
 
 ## Design rules
 
@@ -95,7 +97,7 @@ private sealed class FlowDriver : IWorkflowFlowDriver
 
 ⚙ **Drive a scalar and derive the drawing from it.** An indexed write into a `GradientStops` collection changes the value, but a retained-mode framework does not repaint until told; Jalium measured gradient-stop writes, whole-collection swaps and axis moves as producing an identical frame. Use an indexed brush path only in a one-off sampler probe, not in a moving light.
 
-⚙ **The flow cycle owns the phase; a link move only re-aims the gradient and re-colours the shoulders.** Endpoint changes happen every frame of a zoom or a node drag; the phase keeps its captured endpoints. A second writer fights the animation for a frame, which reads as a band that stutters while the canvas moves.
+⚙ **The flow cycle owns the phase; a link move only re-derives the curve and re-colours the shoulders.** Endpoint changes happen every frame of a zoom or a node drag; the phase keeps its captured endpoints. A second writer fights the animation for a frame, which reads as a band that stutters while the canvas moves.
 
 ⚙ **Subscribe on attach and unsubscribe on detach.** Views are pooled; a released view handed a different link must stop sampling the previous flow. The shared clock starts on its first subscriber and stops on its last.
 

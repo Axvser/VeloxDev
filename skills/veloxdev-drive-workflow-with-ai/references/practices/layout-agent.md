@@ -4,7 +4,7 @@ The layout solution belongs to the **tree**, not to the Agent and not to a demo.
 
 The full contract (pipeline, options, planner/stage/cost, DryRun and the one-undo rule) is in [the workflow skill's layout reference](../../../veloxdev-create-workflow/references/practices/layout.md).
 
-## The three tools
+## The layout tools
 
 `GetLayoutInfo`, `PreviewLayout` and `ArrangeLayout` are catalogued in [tools.md](tools.md), with their shared parameters and result shape. What matters here is where they get the solution they run: the tree.
 

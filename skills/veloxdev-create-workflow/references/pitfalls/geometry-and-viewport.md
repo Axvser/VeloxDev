@@ -56,7 +56,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** the drag wrote a view-space delta into world-space storage, or mutated the object returned by the `Anchor` getter. At `Scale != 1` the getter returns a copy; at `Scale == 1` it returns the live object but bypasses the spatial index and the views.
 
-**Fix:** convert with `StandardMove` for a view-space delta, `StandardSetAnchor` for an anchor that is already world (`screen − ActualOffset`), and assign through the property setter.
+**Fix:** convert with `StandardMove` for a view-space delta, `StandardSetAnchor` for an anchor that is already world (`world = (screen − ActualOffset) * Scale`, or read `GetWorldAnchor()`), and assign through the property setter.
 
 ## Every link is offset by a constant
 

@@ -67,7 +67,7 @@ private void ApplyScale(double width)
 
 ## Zoom
 
-⚙ A `PinchGestureRecognizer` for touch, plus a `#if WINDOWS` platform wheel hook. **Keep the Windows `ScrollViewer`'s `ManipulationMode` as the adapter sets it** — the adapter sets it to `None` so the programmatic `ChangeView` is the sole scroll driver; the pointer-press source keeps `TranslateX | TranslateY | Scale` for the pan. Restoring `System` (or the three translation axes) on the `ScrollViewer` lets it claim the gesture and fight the pan.
+⚙ A `PinchGestureRecognizer` for touch, plus a `#if WINDOWS` platform wheel hook. ⚙ **Keep the Windows `ScrollViewer`'s `ManipulationMode` as the adapter sets it** — the adapter sets it to `None` so the programmatic `ChangeView` is the sole scroll driver. On Windows the pan runs on pointer events, not on manipulation; the non-Windows path uses a `PanGestureRecognizer`. Restoring `System` (or the translation axes) on the `ScrollViewer` lets it claim the gesture and fight the pan.
 
 ⚙ The platform element has no `DataContext`. A platform-level handler recovers the tree from the host in a closure (`host.BindingContext as ITreeComponent`).
 
@@ -75,13 +75,15 @@ private void ApplyScale(double width)
 
 ⚙ **The candidate receiver is reported from the slot-connection behaviour, not the surface.** `WorkflowSlotConnectionBehavior.UpdatePointer` calls `tree.StandardSetPreviewReceiver(SlotHitTestEx.HitTest(tree, x, y))` while the drag is active, because this adapter's input surface is an overlay: the visual under the pointer cannot answer "which slot". The stage lands on the virtual link (`IConnectionPreviewLink.Preview`) and the slot's `PreviewReceiver` bit.
 
-⚙ **The wheel scrolls through `WorkflowInput.Scroller`.** The surface registers the adapter's `SurfaceScroller` while attached; a plain wheel is routed first and applied only when no subscriber refused it. Ctrl+wheel is the platform zoom path.
+⚙ **The wheel scrolls through `WorkflowInput.Scroller`.** The surface registers a host around `SurfaceScrollerCore` while attached; a plain wheel is routed first and applied only when no subscriber refused it. Ctrl+wheel is the platform zoom path.
 
 ## Item templates — `VeloxDev.MAUI.Templates`
 
 **Generates** `.xaml` + `.xaml.cs` for node, slot, link and tree, and a `.cs` for selector, decorator and minimap.
 
-⚙ **`x:Name="Root"` is required on the link view and the tree view.** It is the binding source for the inner overlay — `{Binding WorkflowTree, Source={x:Reference Root}}`, `InteractionSource="{x:Reference Root}"`, and the same for `ScrollOffsetX/Y`, `ContentOffsetX/Y`, `RulerThickness`, `LinkLineColor`, `VirtualLineColor` and `StrokeWidth`. **`InteractionSource` is what makes links interactive**: the overlay itself is input-transparent, so it hooks the element you name there; leave it unset and links draw but cannot be hovered or deleted. Node and slot views do not need it.
+⚙ **`x:Name="Root"` is required on the link view.** It is the binding source for that view's inner overlay — `{Binding WorkflowTree, Source={x:Reference Root}}`, `InteractionSource="{x:Reference Root}"`, and the same for `ScrollOffsetX/Y`, `ContentOffsetX/Y`, `RulerThickness`, `LinkLineColor`, `VirtualLineColor` and `StrokeWidth`. **`InteractionSource` is what makes links interactive**: the overlay itself is input-transparent, so it hooks the element you name there; leave it unset and links draw but cannot be hovered or deleted. Node and slot views do not need it.
+
+⚙ **The tree view names its root for a different set of bindings.** It binds `WorkflowTree` to `Root.BindingContext`, and takes `ScrollOffsetX/Y` / `ContentOffsetX/Y` / `RulerThickness` from `PART_GridDecorator`; `StrokeWidth` is a literal and the link colours are not bound there. Do not copy the link view's self-bindings onto the tree.
 
 ⚙ **The tree declares no `LinkTemplate` and the link view is a thin forwarding shell.** The generated link view forwards its properties to the adapter's sealed `WorkflowLinkOverlay`, and the tree's template selector carries a `NodeTemplate` only — links are not pooled as views. A pack that still ships a per-link `LinkTemplate` is behind the demo; copy `Examples/Workflow/MAUI Trimmed/Demo/Controls/Workflow/TreeView.xaml` instead.
 

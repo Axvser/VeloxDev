@@ -16,7 +16,7 @@ In every skill:
 
 They are written for a developer who has added a NuGet package or cloned the repository, not for someone maintaining the repository itself.
 
-The `veloxdev-create-workflow` skill's default canvas is the **whole item-template suite** — all seven roles, including the decorator (floating rulers) and the minimap. Its generated node view is the elastic `Viewbox`/layout-only container; extend that container rather than replacing it with a fixed or clipped layout.
+The `veloxdev-create-workflow` skill's default canvas is the **whole item-template suite** — all seven roles, including the decorator (floating rulers) and the minimap. Its generated node view is the elastic `Viewbox`/layout-only container; extend that container rather than replacing it with a fixed or clipped layout. The file shape is platform-specific — most packs emit markup plus a thin code-behind, while Jalium emits one C# view class per item — so do not read the pack's file layout as a cross-platform contract.
 
 **WinForms XAML UI is documented by Easel, not by these skills.** The full WinForms XAML guide — controls,
 layout, resources/styles/templates, bindings, themes, visuals, 3D and the animation contract — lives at
@@ -47,7 +47,7 @@ A skill has one `SKILL.md` and, when it needs depth, a `references/` directory w
 
 ⚙ **No line-number citations.** A skill is self-contained outside this repository: it names types, members, files and commands, and it carries the guiding code. Line numbers rot when the source moves.
 
-The nine developer skills are written as a set, and a few link into a sibling: `veloxdev-write-viewmodels` links to `veloxdev-create-workflow`, `veloxdev-create-workflow` links to `veloxdev-create-animation` and `veloxdev-drive-workflow-with-ai`, `veloxdev-observe-workflow` links to `veloxdev-create-workflow`, and `veloxdev-create-adapter` links to `veloxdev-create-workflow`, `veloxdev-create-animation` and `veloxdev-switch-themes`. A skill still works alone; only those cross-links go dead.
+The nine developer skills are written as a set, and a few link into a sibling: `veloxdev-write-viewmodels` links to `veloxdev-create-workflow` and `veloxdev-drive-workflow-with-ai`, `veloxdev-create-workflow` links to `veloxdev-create-animation` and `veloxdev-drive-workflow-with-ai`, `veloxdev-observe-workflow` links to `veloxdev-create-workflow`, and `veloxdev-create-adapter` links to `veloxdev-create-workflow`, `veloxdev-create-animation`, `veloxdev-switch-themes` and `veloxdev-tick-loop`. A skill still works alone; only those cross-links go dead.
 
 `veloxdev-use-workflow-cli` is a standalone operator skill: it covers obtaining, launching and operating the CLI, and drives the workflow through the tool surface. It does not require the developer skills; its cross-links to `veloxdev-drive-workflow-with-ai` and `veloxdev-create-workflow` are for the underlying tool semantics and API, and the CLI reference in the repository covers the same ground.
 
@@ -68,7 +68,7 @@ A skill may ship a `references/` directory beside its `SKILL.md`. Those files ar
 | `veloxdev-write-viewmodels` | Writing ViewModels with the source generators — `[VeloxProperty]`, `[VeloxCommand]`, collection hooks, and interop with CommunityToolkit / Prism / ReactiveUI / Caliburn |
 | `veloxdev-tick-loop` | Putting a frame loop on any class — `[Tickable]`, `InitializeTickable()`, the `Awake` / `Start` / `Update` / `LateUpdate` / `FixedUpdate` hooks, channels, and `TickManager` |
 | `veloxdev-observe-workflow` | Monitoring compiled workflow runs with `VeloxDev.Extensions.Telemetry` — OTLP metrics and traces, observer/error-sink/checkpoint composition, health snapshots, and the Collector/Prometheus/Alertmanager/Grafana reference stack |
-| `veloxdev-use-workflow-cli` | Operating a running workflow through the terminal CLI and its stdio MCP server — obtaining/installing the tool, client configuration, archive and dependency manifest, inspection/editing/compile/run tools, isolated workers and background jobs, redirects, checkpoints, logs and saving |
+| `veloxdev-use-workflow-cli` | Operating a running workflow through the terminal CLI and its stdio MCP server — obtaining/installing the tool, client configuration, archive and dependency manifest, inspection/editing/compile/run tools, isolated workers and background jobs, redirects, checkpoints, logs and saving; plus terminal authoring — the minimal component library and first archive |
 
 ## Dependency injection
 

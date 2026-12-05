@@ -69,6 +69,6 @@ TickManager.Start("physics");
 
 ⚙ `Src/Generators/VeloxDev.Core.Generator/Writers/TickWriter.cs` — the emitted shape and the file name `{Class}_{NamespaceSegment}_Tick.g.cs` (namespace dots become underscores, the global namespace becomes `Global`), which is why two same-named classes in different namespaces do not collide.
 
-⚙ The one consumer inside the library is `TreeHelper<T>` (`[Tickable(channel: nameof(TreeHelper), fps: 10)]`), which runs the workflow canvas's virtualization on its own channel. It starts `nameof(TreeHelper)` if that channel is not already running, registers only when virtualization is enabled, and calls `CloseTickable()` on uninstall.
+⚙ The one consumer inside the library is `TreeHelper<T>` (`[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]`), which runs the workflow canvas's virtualization on its own channel. It starts `nameof(TreeHelper)` if that channel is not already running, registers only when virtualization is enabled, and calls `CloseTickable()` on uninstall.
 
 ⚙ Tests: `dotnet test Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj --filter "FullyQualifiedName~TimeLine"` covers the tick bus, the manager, the event args and the attribute; `TimelineControlTests` and the theme timeline test match the same filter.

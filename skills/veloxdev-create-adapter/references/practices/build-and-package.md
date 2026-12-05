@@ -127,7 +127,7 @@ protected override void OnStartup(StartupEventArgs e)
 2. `Interpolator : InterpolatorCore` — samplers for the framework's value types, `CreateScheduler`.
 3. Interpreter + frame pacer; `State`; the public `TransitionScheduler` / `Transition` / `TransitionEffect` closures.
 4. Surface behavior: named-part resolution, `ISurfaceMetricsSource`, `SurfaceScrollerCore` host, `ISurfaceViewportRestoreHost`, pan, wheel, input routing, focus.
-5. Slot layout: `ISlotPartLocator` over the visual tree and `ISlotMeasurementHost` over the UI thread.
+5. Slot layout: `ISlotPartResolver` over the visual tree and `ISlotMeasurementHost` over the UI thread.
 6. Node drag and slot connection behaviors.
 7. Link view: `IsRenderReady()`, `LinkCurve`, `PublishCurve`.
 8. Grid decorator and minimap: implement the Core interfaces, then compose `MinimapPipelineCore` from renderer/viewport/input layers.
@@ -141,7 +141,8 @@ The platform-specific decisions this order depends on — coordinate host, scale
 Build the demo before the template pack. The demo is where the behavior settles; the pack is a transcription of it.
 
 ```bash
-# the demo for the GUI (names follow the platform, not always the adapter)
+# the demo for the GUI (names follow the platform, not always the adapter;
+# Avalonia's demo is Examples/Workflow/Avalonia/Demo/Demo, with no Trimmed variant)
 dotnet build "Examples/Workflow/<GUI> Trimmed/Demo/Demo.csproj" -c Debug
 ```
 
@@ -155,7 +156,7 @@ Minimum end-to-end proof:
 
 ⚙ **Test at 40%, not 100%.** Vanished links, detached ports and drifting cameras are invisible at 100%.
 
-⚙ **Run the headless surface contract.** Five adapters (WPF, Avalonia, WinForms, Razor, Jalium) have no-window suites; they assert named-part resolution, viewport writes, restore, `VisibleItems`, `ViewPool`, and detach behavior over one shared `TestGraph`. Each also carries an `AdapterLoadBudgetTests` path with a 400-node graph, an allocation budget and a machine-calibrated time budget; give a new adapter the same two checks.
+⚙ **Run the headless surface contract.** The adapters with no-window suites (see `Src/Test/Headless/`) assert named-part resolution, viewport writes, restore, `VisibleItems`, `ViewPool`, and detach behavior over one shared `TestGraph`. Each also carries an `AdapterLoadBudgetTests` path with a 400-node graph, an allocation budget and a machine-calibrated time budget; give a new adapter the same two checks.
 
 ```powershell
 ./Src/Test/Headless/run-headless-tests.ps1

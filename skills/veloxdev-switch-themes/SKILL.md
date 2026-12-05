@@ -16,17 +16,16 @@ One adapter reference, and Core comes with it:
 | | provides |
 |---|---|
 | one GUI adapter (`VeloxDev.WPF`, `VeloxDev.Avalonia`, `VeloxDev.WinUI`, `VeloxDev.MAUI`, `VeloxDev.WinForms`, `VeloxDev.Razor`, `VeloxDev.Jalium`) | the **converters** that turn a theme's parameters into that framework's value type (Jalium ships none — see [converters-and-platforms.md](references/practices/converters-and-platforms.md)), and — transitively — `VeloxDev.Core` |
-| `VeloxDev.Core` | `ITheme`, the theme classes, `[ThemeConfig]`, `ThemeManager`, and the generator |
+| `VeloxDev.Core` | `ITheme`, the theme classes, `[ThemeConfig]`, `ThemeManager` |
+| `VeloxDev.Core.Generator` | the analyzer that emits the theme wiring; reference it in the project that declares `[ThemeConfig]` |
 
-The adapter brings `VeloxDev.Core` in transitively, so one reference is enough. Add Core explicitly when you also want its non-UI parts. When you consume the adapter by `ProjectReference` instead of NuGet, analyzers do not flow through it either: reference `VeloxDev.Core.Generator` in the project that declares `[ThemeConfig]`, with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
+The adapter brings `VeloxDev.Core` in transitively, so one adapter reference is enough for the runtime types. The generator is a separate analyzer package and does not flow to consumers through NuGet or `ProjectReference`: reference `VeloxDev.Core.Generator` in the project that declares `[ThemeConfig]` — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`. Add Core explicitly when you also want its non-UI parts.
 
 Core cannot do it alone: a theme's parameters are plain values (a hex string), and only the adapter knows how to make a `System.Windows.Media.Brush` or an `Avalonia.Media.IBrush` out of one. The adapter also supplies the `Interpolator` you register for animated switching — and, through it, the scheduler a switch runs on.
 
 ## The shortest working declaration
 
 ```csharp
-public class Light : ITheme { }
-
 [ThemeConfig<BrushConverter, Light, Dark>(nameof(Background), ["#ffffff"], ["#1e1e1e"])]
 [ThemeConfig<BrushConverter, Light, Dark>(nameof(Foreground), ["#1e1e1e"], ["#ffffff"])]
 public partial class MainWindow : Window
@@ -41,7 +40,7 @@ public partial class MainWindow : Window
 }
 ```
 
-⚙ **A theme class is an empty marker.** The values live in the attributes that name the theme, not on the theme object. `Dark` and `Light` ship with Core; a custom theme is written the same way.
+⚙ **A theme class is an empty marker.** The values live in the attributes that name the theme, not on the theme object. `Dark` and `Light` ship with Core; a custom theme is written the same way (`public class Sepia : ITheme { }`).
 
 ⚙ **The attribute goes on the class, once per property, and names the property as a string.** The type parameters are one converter followed by the themes; the constructor arguments are the property name followed by one argument array per theme, in the same order.
 

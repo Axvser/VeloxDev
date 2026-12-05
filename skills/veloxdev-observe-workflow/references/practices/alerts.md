@@ -29,17 +29,17 @@ A run through any host should produce `veloxdev_runs_started_total` and a `velox
 
 ## Rules
 
-`Src/Test/Harness/observability/prometheus/rules/veloxdev.rules.yml` ships five symptom rules:
+`Src/Test/Harness/observability/prometheus/rules/veloxdev.rules.yml` ships symptom rules:
 
 | Alert | Signal |
 |---|---|
 | `VeloxDevRunFailureRateHigh` | `Failed`/`TimedOut` over 5 minutes exceeds 5% |
 | `VeloxDevRunDurationP95High` | p95 run duration exceeds 5 minutes |
-| `VeloxDevCheckpointStale` | no successful checkpoint for 5 minutes |
+| `VeloxDevCheckpointStale` | `veloxdev_checkpoint_last_success_timestamp_seconds` (age in seconds) exceeds 300 |
 | `VeloxDevRetryRateHigh` | retry/start ratio exceeds 10% |
 | `VeloxDevTelemetryDropping` | dropped observations exceed zero |
 
-The rules use the OTel Prometheus exporter names (`veloxdev_runs_completed_total`, `veloxdev_runs_duration_seconds_bucket`, `veloxdev_checkpoint_last_success_timestamp_seconds`, `veloxdev_nodes_retried_total`, `veloxdev_telemetry_dropped_total`) and the sanitized `run_outcome` label.
+The rules use the OTel Prometheus exporter names (`veloxdev_runs_completed_total`, `veloxdev_runs_duration_seconds_bucket`, `veloxdev_checkpoint_last_success_timestamp_seconds`, `veloxdev_nodes_started_total`, `veloxdev_nodes_retried_total`, `veloxdev_telemetry_dropped_total`) and the sanitized `run_outcome` label.
 
 Run the rule gate before changing them:
 

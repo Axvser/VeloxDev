@@ -30,15 +30,15 @@
 
 **Cause.** `Attach` only wraps a checkpoint store that is already set on the context. A store assigned after `Attach` bypasses `TelemetryCheckpointStore`.
 
-**Fix.** Assign `context.CheckpointStore` before `VeloxTelemetry.Attach`. If the store is replaced later, dispose and reattach, or wrap the replacement with `TelemetryCheckpointStore` explicitly.
+**Fix.** Assign `context.CheckpointStore` before `VeloxTelemetry.Attach`. If the store is replaced later, dispose the attachment and attach again with the new store; the wrapping store's constructor is not public.
 
 ## An alert never fires although failures are visible
 
 **Symptom.** The dashboard shows failed runs, but Alertmanager stays quiet.
 
-**Cause.** The rule uses the raw OTel metric name instead of the Prometheus-sanitized name, or the `run_outcome`/`failure_phase` label spelling, or the alert is routed to an empty receiver.
+**Cause.** The rule uses the raw OTel metric name instead of the Prometheus-sanitized name, or the `run_outcome` label spelling, or the alert is routed to an empty receiver.
 
-**Fix.** Use the exporter names in `Src/Test/Harness/observability/prometheus/rules/veloxdev.rules.yml` (`veloxdev_runs_completed_total`, `run_outcome`, etc.), run `promtool test rules`, and wire the receiver in `alertmanager.yml`.
+**Fix.** Use the exporter names in `Src/Test/Harness/observability/prometheus/rules/veloxdev.rules.yml` (`veloxdev_runs_completed_total`, `run_outcome`, etc.), run `promtool test rules`, and wire the receiver in `alertmanager.yml`. The checkpoint gauge is an **age in seconds**, so its rule compares `max(...)` to 300; do not subtract it from `time()`.
 
 ## Error text is missing
 

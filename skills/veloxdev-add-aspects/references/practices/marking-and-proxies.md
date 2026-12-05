@@ -55,7 +55,7 @@ var p = data.Aop();
 
 ⚙ `Aop()` is **generated for every class that has at least one marked member**; call it. It returns the generated interface, whose type name you never need to spell. The extension lives in `VeloxDev.AspectOriented`.
 
-⚙ **The class is `partial`.** Discovery only accepts partial class declarations; on a class without it, `Aop()` is not generated and the call fails to compile.
+⚙ **The class is `partial`.** Discovery only accepts partial class declarations; on a class without it, `Aop()` is not generated and the call fails to compile; [pitfalls/aop.md](../pitfalls/aop.md) records the symptom.
 
 ⚙ **One proxy per instance, cached.** The cache is a weak table keyed by the target, and the reverse lookup is another weak table, so the proxy goes away once your code drops the instance. Caching means you call `Aop()` wherever you need it rather than storing it.
 

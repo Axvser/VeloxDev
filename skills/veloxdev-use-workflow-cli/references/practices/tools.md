@@ -13,7 +13,7 @@ always-available depend on launch flags.
 | `SaveArchive` | Write the current graph atomically. No path = overwrite the loaded archive. Compact by default; `backup=false` skips the `.bak`, `compact=false` writes indented JSON, `dryRun=true` reports without writing. |
 | `LoadAssemblies` | Load dependency assemblies at runtime; their registered types become creatable. Loading runs code. |
 | `GetCapabilities` | One call: exposed tool names, execution mode, result cap, workspace, compatibility status. Prefer it over guessing limits from individual descriptions. |
-| `GetAuditLog` | Recent tool calls (native and archive-level): tool, time, duration, success, result size, 400-char argument summary. `maxEntries` keeps the newest N. |
+| `GetAuditLog` | Recent calls to the native graph tools plus `LoadArchive` / `SaveArchive` / `LoadAssemblies` / `ApplyBatch`: tool, time, duration, success, result size, 400-char argument summary. `maxEntries` keeps the newest N. |
 | `ApplyBatch` | Apply up to 100 Mutation/Layout calls in one request: `[{"tool":"CreateNode","arguments":{...}}]`. `stopOnError=true` (the default) snapshots first and, on failure, reloads the snapshot as the live session (`stateFile`); the archive file is untouched. Refused with stopOnError under `--in-process-execution`; under `--single-archive` a failure cannot roll back (the reload is refused). |
 | `SetRedirectOnError` / `ClearRedirectOnError` | Session-wide host fallback for nodes without `IRedirectable`. Registered only when execution is enabled. |
 
@@ -31,7 +31,7 @@ layout (`GetLayoutInfo`, `PreviewLayout`), `GetNodeStatistics`.
 
 ⚙ Prefer the narrowest query. `GetFullTopology` and `SerializeWorkflow(mode: "full")` can be large; the result
 cap replaces an oversized payload with a truncation envelope. For a big graph use `ListNodes(maxNodes)`,
-`ListConnections(nodeIndex, direction, maxLinks, offset)`, and `SerializeWorkflow(mode: "summary" | "skeleton")`.
+`ListConnections(nodeIndex, direction, offset, maxLinks)`, and `SerializeWorkflow(mode: "summary" | "skeleton")`.
 `PreviewLayout` / `ArrangeLayout` accept `summaryOnly`, `changedOnly` and `maxPlacements` so the reply stays small.
 `ValidateWorkflow` also runs the domain validators registered by loaded assemblies; each record names its
 `validator` and optional `code`.
@@ -83,7 +83,8 @@ Requires `--allow-execution` or the manifest flag.
 | `ListWorkflowJobs` / `ClearFinishedJobs` | Registry inspection and cleanup. |
 
 ⚙ Each isolated run serializes the live graph when its worker starts. Edits made after that snapshot are not
-in the run; a queued job does see edits made while it waited.
+in the run. A queued job sees edits made to the same session before it starts; a `LoadArchive` swaps the
+session, and the queued job keeps the old one.
 
 ⚙ A worker crash is an error result (`The worker exited with code N`); the server survives. A cooperative
 timeout is the child's own `status: error` (exit 1), surfaced here as a worker-exit error with the child's
