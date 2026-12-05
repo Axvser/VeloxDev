@@ -219,8 +219,9 @@ internal sealed class WorkflowSession : IAsyncDisposable
             }
             else
             {
-                Console.Error.WriteLine(
-                    "veloxdev: the manifest declares NuGet packages; pass --restore to fetch them explicitly.");
+                CliLog.Warn(
+                    "restore.not-requested",
+                    "the manifest declares NuGet packages; pass --restore to fetch them explicitly.");
             }
         }
 
@@ -479,6 +480,14 @@ internal sealed class WorkflowSession : IAsyncDisposable
             foreach (var (name, _) in ToolRegistrar.Describe(typeof(WorkerHandleTools), _ => false))
             {
                 if (host.Policy.IsAllowed(name, false)) tools.Add(name);
+            }
+        }
+
+        if (host.MetricsEnabled)
+        {
+            foreach (var (name, readOnly) in ToolRegistrar.Describe(typeof(MetricsTools)))
+            {
+                if (host.Policy.IsAllowed(name, readOnly)) tools.Add(name);
             }
         }
 

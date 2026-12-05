@@ -70,6 +70,13 @@ internal sealed class CliOptions
                                  as well as used by in-process execution; a continuation survives the process.
           --log-file <path>      Append every run's log lines to this file. The run result then names it as
                                  logFile instead of relying on the in-memory tail.
+          --log-level <trace|debug|info|warn|error>
+                                 Minimum CLI log level on stderr (default warn, which keeps stdio quiet).
+          --log-format <text|json>
+                                 CLI log format on stderr (default text). JSON lines carry ts, level, event and fields.
+          --metrics              Expose GetMetrics over MCP. --http enables metrics automatically.
+          --audit-file <path>    Append every tool audit entry as JSONL and flush after each call. GetAuditLog
+                                 still reads the in-memory ring.
           --workspace <dir>      Restrict every file path this process reads or writes (archive, manifest,
                                  assemblies, checkpoint, log, SaveArchive) to this existing directory.
           --max-concurrent-runs <n>
@@ -148,6 +155,13 @@ internal sealed class CliOptions
     public int? RedirectOnError { get; private set; }
     public string? CheckpointFile { get; private set; }
     public string? LogFile { get; private set; }
+    public CliLogLevel LogLevel { get; private set; } = CliLogLevel.Warn;
+    public bool LogJson { get; private set; }
+    public bool Metrics { get; private set; }
+    public string? AuditFile { get; private set; }
+
+    /// <summary>Metrics are exposed in HTTP mode without an extra flag; stdio keeps them opt-in.</summary>
+    public bool MetricsEnabled => Metrics || Http;
     public string? Workspace { get; private set; }
     public int MaxConcurrentRuns { get; private set; } = 2;
     public int WorkerKillGraceMs { get; private set; } = 5_000;
@@ -335,6 +349,18 @@ internal sealed class CliOptions
                 case "--log-file":
                     options.LogFile = Value();
                     break;
+                case "--log-level":
+                    options.LogLevel = ParseLogLevel(Value());
+                    break;
+                case "--log-format":
+                    options.LogJson = ParseLogFormat(Value());
+                    break;
+                case "--metrics":
+                    options.Metrics = true;
+                    break;
+                case "--audit-file":
+                    options.AuditFile = Value();
+                    break;
                 case "--workspace":
                     options.Workspace = Value();
                     break;
@@ -388,6 +414,9 @@ internal sealed class CliOptions
 
         if (mode != "mcp" && (options.ReadOnly || options.AllowedTools.Count > 0 || options.DeniedTools.Count > 0))
             throw new CliUsageException("--allow-tool, --deny-tool and --read-only are only valid for 'mcp'.");
+
+        if (mode != "mcp" && (options.Metrics || options.AuditFile is not null))
+            throw new CliUsageException("--metrics and --audit-file are only valid for 'mcp'.");
 
         ValidateHttpOptions(options);
 
@@ -468,6 +497,24 @@ internal sealed class CliOptions
             System.Globalization.CultureInfo.InvariantCulture, out var value)
             ? value
             : throw new CliUsageException($"Option '{name}' expects an integer, got '{text}'.");
+
+    private static CliLogLevel ParseLogLevel(string text) => text.ToLowerInvariant() switch
+    {
+        "trace" => CliLogLevel.Trace,
+        "debug" => CliLogLevel.Debug,
+        "info" => CliLogLevel.Info,
+        "warn" or "warning" => CliLogLevel.Warn,
+        "error" => CliLogLevel.Error,
+        _ => throw new CliUsageException(
+            $"--log-level expects trace, debug, info, warn or error, got '{text}'."),
+    };
+
+    private static bool ParseLogFormat(string text) => text.ToLowerInvariant() switch
+    {
+        "text" => false,
+        "json" => true,
+        _ => throw new CliUsageException($"--log-format expects text or json, got '{text}'."),
+    };
 }
 
 /// <summary>The caller asked for something the command line cannot express.</summary>
