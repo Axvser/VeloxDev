@@ -9,7 +9,7 @@
 > 提到 demo 时相对仓库根的 `Examples/Workflow/Jalium Trimmed/`；引用别处一律写全路径。
 
 代码目录：`Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-<角色>/`
-（csproj 与 `content/` **不同在 `working/` 下**，本家是唯一的结构离群，见 `../architecture.md` §二）。
+（csproj 与 `content/` 都在 `working/` 下，七家同形）。
 
 ---
 
@@ -88,7 +88,7 @@ tree 直接引用 `NodeView` / `LinkView` / `TemplateSelector` / `GridDecorator`
 
 ### P1 · 没有空转 symbol
 
-七个 `template.json` 里每个 symbol 都带 `replaces`；颜色与数值都落在代码表达式里。
+`slotPath` 是刻意的 parity 参数，只有 `defaultValue`、没有 `replaces`；其余 symbol 都带 `replaces`。颜色与数值都落在代码表达式里。
 
 ### P2 · 标尺厚度 `36` 的单一来源在**模板的 grid-decorator**
 

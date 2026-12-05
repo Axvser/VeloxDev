@@ -130,7 +130,7 @@ RegisterInterpolator(typeof(SolidColorBrush), new BrushSampler());  // 同一个
 
 ## 四、与 WPF 的对齐
 
-**以 WPF 为基准。** 适配器包仍带完整的 `.jalxaml` 工具链，但仓库内没有任何 `.jalxaml`，item template 与 demo 都走代码优先，不要求与另外六家同形：
+**以 WPF 为基准。** 适配器只依赖 `Jalium.UI.Controls`，XAML 工具链来自消费方自己引用的 `Jalium.UI.Desktop`/`Jalium.UI.Build`；仓库内没有任何 `.jalxaml`，item template 与 demo 都走代码优先，不要求与另外六家同形：
 
 | | 适配器 | 模板与 Trimmed demo |
 |---|---|---|
@@ -151,9 +151,9 @@ RegisterInterpolator(typeof(SolidColorBrush), new BrushSampler());  // 同一个
 
 ## 五、仓库里到底被消费了什么
 
-引用 `VeloxDev.Jalium` 工程的宿主只有 `Examples/Transition/Jalium/Demo/`、`Src/Test/AutoTest/Samplers/VeloxDev.SamplerTest.csproj`（只反射）、`Examples/Workflow/Jalium Trimmed/Demo/`（标记 + 附着行为 + 池化）与 `Examples/Workflow/Jalium/Demo/`（只派生 `WorkflowMinimapOverlay`，不接池化）。过渡轴真被跑；Workflow 基类被 Trimmed demo 与模板真派生。
+引用 `VeloxDev.Jalium` 工程的宿主只有 `Examples/Transition/Jalium/Demo/`、`Src/Test/AutoTest/Samplers/VeloxDev.SamplerTest.csproj`（只反射）、`Examples/Workflow/Jalium Trimmed/Demo/`（代码优先视图 + 附着行为 + 池化）与 `Examples/Workflow/Jalium/Demo/`（只派生 `WorkflowMinimapOverlay`，不接池化）。过渡轴真被跑；Workflow 基类被 Trimmed demo 与模板真派生。
 
-**零消费者**：选择器的 `SlotTemplate` / `TreeTemplate`（模板 `workflow-template-selector/TemplateClass.cs`）—— 所有宿主只给节点与连线两项赋值（`workflow-tree-view/TemplateClass.cs` 只设 `NodeTemplate` 与 `LinkTemplate`），插槽与树 item 从不进池；若进了而模板未设，`SelectTemplate` 会抛 `InvalidOperationException`。
+**零消费者**：选择器的 `SlotTemplate`（模板 `workflow-template-selector/TemplateClass.cs`）—— 所有宿主只给节点与连线两项赋值（`workflow-tree-view/TemplateClass.cs` 只设 `NodeTemplate` 与 `LinkTemplate`），插槽与树 item 从不进池；若进了而模板未设，`SelectTemplate` 会抛 `InvalidOperationException`。
 
 ⇒ 改任何一处之前先确认那条路上真的有调用者。
 
@@ -172,8 +172,8 @@ RegisterInterpolator(typeof(SolidColorBrush), new BrushSampler());  // 同一个
 | 事实 | 元素 | 后果 |
 |---|---|---|
 | `<TargetFramework>net10.0</TargetFramework>`（**单 TFM、不带平台后缀**） | `TargetFramework` | 七家里**只有这家**是单 TFM 且不带 `-windows`（Razor 是多 TFM `net6.0;net8.0`，仍不带 `-windows`）。csproj 顶部注释把理由写明了：适配器只用跨平台核心，**不用 `net10.0-windows` 的 `Jalium.UI.Desktop` 入口包**，所以能同时服务 Windows / Linux / Android |
-| 唯一的 Jalium 引用是 `Jalium.UI.Controls 26.10.8` | `PackageReference Include="Jalium.UI.Controls"` | csproj 的注释：这是**能提供 `Canvas`/`ScrollViewer`/`Border`/`Control` + `DrawingContext`/`Geometry`/`FormattedText` 的最低平台中立包**，也是**同代码最低可编版本**（26.10.7 缺 `MainDispatcher`，26.10.0–26.10.6 缺 `DispatcherPriority`）。Jalium 的 demo 用 26.10.9（消费端可自行拉高；26.10.8 多次测量 9.2–12.5s/10s，26.10.9 约 8.4–9.3s；26.11.0 的 `ScrollViewer` classic gutter 会在 `ArrangeOverride` 内 `InvalidateMeasure`，空闲每帧跑 layout，约 11.1s）。**别名包 `Jalium.UI.Desktop` 由消费 demo 自己引** ⇒ 两个包仍是两个版本位，可以不同步 |
-| Debug → `ProjectReference`／非 Debug → `PackageReference VeloxDev.Core 11.0.0` | 两个引用项 | 与另外六家同形的双轨；两条同时生效会报重复成员 |
+| 唯一的 Jalium 引用是 `Jalium.UI.Controls 26.11.0` | `PackageReference Include="Jalium.UI.Controls"` | 平台中立核心（`Canvas`/`ScrollViewer`/`Border`/`Control` + `DrawingContext`/`Geometry`/`FormattedText`）。`Jalium.UI.Desktop 26.11.0` 由消费 demo 自己引，带窗口宿主与 XAML 工具链；适配器包本身不带 `Jalium.UI.Build` |
+| Debug → `ProjectReference`／非 Debug → `PackageReference VeloxDev.Core 14.0.0` | 两个引用项 | 与另外六家同形的双轨；两条同时生效会报重复成员 |
 | `NoWarn` 写成**一条** `1573;1591` | `NoWarn` | 与 WPF 现状同形。**注意**：`8605` / `8604`（DP 的 CLR 包装拆箱）在这个集合里没有触发点 —— 模板里值类型 DP 走泛型 `Read<T>`，不注册任何 DP 的 CLR 包装 |
 
 ---
@@ -184,7 +184,7 @@ RegisterInterpolator(typeof(SolidColorBrush), new BrushSampler());  // 同一个
 2. **重设 `ItemsSource` 或 `TemplateSelector` 是「全拆重建」而不是增量对齐。** 两个 DP 共用同一个 `OnChanged`（`ViewPool.OnChanged`），`Rebuild` 第一行是 `Cleanup`（`Dispose` 旧系统）⇒ 只要改其中一个，所有池内视图都会隐藏并清 `DataContext`，再按新配置重新物化。
 3. **`ViewPool` 只要 `ItemsSource` 非空就建系统，`TemplateSelector` 可以为空**（`ViewPool.Rebuild`）；为空时 `ViewFactory` 直接走资源回退。表面先写选择器、后写 `ItemsSource`（`BindTree`），所以第一次变化只做一次 `Cleanup` 空转，第二次才真正建系统。
 4. **Core 池的回收桶按 `item.GetType()` 键，active/pending 按引用身份**（`ViewPoolCore` 的 `ViewReferenceComparer`）⇒ 同一集合里放两个引用相同的 item 只会得到一个视图。**`ViewContainer.Deactivate` 把 `Visibility` 置 `Collapsed`、`DataContext` 置 `null` 后入池**，复用时 `Activate` 重新赋。
-5. **槽是按标记里的名字认领的**：`WorkflowSlotLayoutBehavior` 只认 `SlotNames` / `SlotEnumeratorNames` 列出的控件名（`FindName`），槽自己从控件的 `DataContext` 取。⇒ **标记里改掉 `x:Name` 而不改那两个字符串，端口就不会被量测**（`slot.Anchor` 保持旧值，命中与连线端点一起错位），且**不报错**。
+5. **槽是按登记的名字认领的**：`WorkflowSlotLayoutBehavior` 只认 `SlotNames` / `SlotEnumeratorNames` 列出的控件名（`FindName`），槽自己从控件的 `DataContext` 取。⇒ **代码里改掉 `RegisterName` 的名字而不改那两个字符串，端口就不会被量测**（`slot.Anchor` 保持旧值，命中与连线端点一起错位），且**不报错**。
 6. **删视图时同时置 `Collapsed` 与 `DataContext = null`**（`ViewHosting/ViewContainer.cs` 的 `Deactivate`）⇒ 视图里读 `DataContext` 的代码（含连线视图的守卫）在池化回收后会看到 `null`。
 7. **csproj 的两条独有设定**：单目标 `net10.0` 无平台后缀 ⇒ 只能引用 `Jalium.UI.Controls` 这个平台中性包；`NoWarn` 为 `1573;1591`。
 
@@ -210,13 +210,13 @@ RegisterInterpolator(typeof(SolidColorBrush), new BrushSampler());  // 同一个
 | 让某个 Jalium 类型可动画 | `TransitionSystem/Samplers/` + `TransitionSystem/Interpolator.cs` 静态构造的登记表 |
 | 流式 `.Property(...)` 支持哪些类型 | `TransitionSystem/Transition.cs`（重载表） |
 | 包结构、TFM、双轨引用 | `VeloxDev.Jalium.csproj` |
-| **宿主怎么接上适配器** | 纯标记：表面在 `UserControl` 根写 `behaviors:WorkflowSurfaceBehavior.*`（具名部件 + `ZoomEnabled` + `LinkMenuKey`）、`ViewPool.ItemsSource/TemplateSelector` 给 `PART_Canvas`、小地图 `ScrollViewerName="PART_ScrollViewer"`。缩放与视口由表面自己管；宿主不需要 `AttachScrollViewer` / `SetTree` / `NotifyZoomCommitted` 这些调用 |
+| **宿主怎么接上适配器** | 全部代码：tree 构造函数设 `WorkflowSurfaceBehavior.*`（具名部件 + `ZoomEnabled` + `LinkMenuKey`），`ViewPool.SetItemsSource/TemplateSelector` 给画布，小地图构造时设 `ScrollViewerName`。缩放与视口由表面自己管；宿主不需要 `AttachScrollViewer` / `SetTree` / `NotifyZoomCommitted` 这些调用 |
 
 ---
 
 ## 九、这份文件没写的东西
 
-- 七个角色各自的职责、`PART_*` 约定、契约本身 —— `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3；**Jalium 侧的角色机制都在适配器附着行为里（`WorkflowSystem/AttachedBehaviors/`），模板是标记 + 薄派生**。
+- 七个角色各自的职责、`PART_*` 约定、契约本身 —— `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3；**Jalium 侧的角色机制都在适配器附着行为里（`WorkflowSystem/AttachedBehaviors/`），模板是单文件 C# 视图类**。
 - 这一家的平台硬限制与刻意背离（`Visual.ShouldRenderChild` 按 `RenderSize` 盒裁剪 ⇒ `WorkflowLinkBounds` 自盒化；`IsVirtualLink` 跳过拖拽预览；`CanvasTransform` 通道与括号路径限制；`ZoomPin` 的来龙去脉）—— `memory/modules/WorkflowSystem/adapters/jalium.md`。
 - 过渡轴侧采样器逐一分析、`TransformSampler` 的端点短路与草稿实例类型守卫、`BrushSampler` 为什么只能混一个代表色 —— `memory/modules/TransitionSystem/adapters/jalium.md`。
 - 模板侧：各条目产出什么形状、标尺 36 的单一来源在**模板**的 `workflow-grid-decorator` —— `memory/modules/Templates/adapters/jalium.md`。

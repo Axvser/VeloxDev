@@ -157,6 +157,10 @@ public static class WorkflowSurfaceBehavior
         // 只在 Helper 没实现 ITreePointerTarget 的回退路径里用；键事件已走 KeyEventPool。
         public Anchor PointerAnchor { get; } = new();
 
+        // 最后一次指针的世界坐标。滚动/缩放不产生 move，但在途 VirtualLink 需要用它重喂端点。
+        public Point LastPointerWorld;
+        public bool HasPointerWorld;
+
         // 一次缩放提交里先测量节点、后重画连线；两趟合并成一趟时收集到的连线视图，到这里复用。
         public List<FrameworkElement> ZoomLinks { get; } = [];
 
@@ -293,6 +297,48 @@ public static class WorkflowSurfaceBehavior
         UpdateViewport(state);
         UpdateOverlays(state);
         QueueViewportRestore(host, state);
+        SyncVirtualLink(state);
+    }
+
+    // 滚动/缩放不产生 pointer move，但 VirtualLink 的端点必须跟着视口重算：
+    // Sender 端取发起槽当前实测的 Anchor，Receiver 端用最后一次指针世界坐标重喂。
+    private static void SyncVirtualLink(SurfaceState state)
+    {
+        if (state.Tree is not { } tree || !state.HasPointerWorld || !tree.VirtualLink.IsVisible)
+        {
+            return;
+        }
+
+        var input = WorkflowInput.For(tree);
+        if (input.ConnectionSender is not { } senderSlot)
+        {
+            if (tree.ResetVirtualLinkCommand.CanExecute(null))
+            {
+                tree.ResetVirtualLinkCommand.Execute(null);
+            }
+
+            return;
+        }
+
+        if (tree.VirtualLink.Sender is { } sender)
+        {
+            sender.Anchor = senderSlot.Anchor;
+        }
+
+        var world = state.LastPointerWorld;
+        if (tree.GetHelper() is ITreePointerTarget pointerTarget)
+        {
+            pointerTarget.SetPointerPosition(world.X, world.Y);
+        }
+        else
+        {
+            state.PointerAnchor.Horizontal = world.X;
+            state.PointerAnchor.Vertical = world.Y;
+            state.PointerAnchor.Layer = 0;
+            tree.SetPointerCommand.Execute(state.PointerAnchor);
+        }
+
+        tree.StandardSetPreviewReceiver(SlotHitTestEx.HitTest(tree, world.X, world.Y));
     }
 
     /// <summary>Centers the view on a world point, growing the canvas if the target scroll runs past an edge.</summary>
@@ -396,6 +442,7 @@ public static class WorkflowSurfaceBehavior
             host.Dispatcher.BeginInvoke(DispatcherPriority.Render, state.ZoomLinksAction);
         }
 
+        SyncVirtualLink(state);
         host.InvalidateVisual();
     }
 
@@ -692,10 +739,14 @@ public static class WorkflowSurfaceBehavior
 
         // Ctrl+滚轮也先过路由：订阅者在树自己的 InputRelay 上置 PreventDefault 就是「这一次别缩放」。
         // 不读它，这条唯一不进路由的手势就没人能否决。非 Ctrl 的滚轮走 OnMouseWheel 那条，两支笔互不重叠。
-        var zoomHandle = RoutePointer(state, host, e.GetPosition(host), WorldPoint(state, e), e.OriginalSource as DependencyObject,
+        var zoomWorld = WorldPoint(state, e);
+        state.LastPointerWorld = zoomWorld;
+        state.HasPointerWorld = true;
+        var zoomHandle = RoutePointer(state, host, e.GetPosition(host), zoomWorld, e.OriginalSource as DependencyObject,
             PointerRouteKind.Wheel, e.KeyboardModifiers, wheelDelta: e.Delta / 120d);
         if (zoomHandle.PreventDefault)
         {
+            e.Handled = true;
             return;
         }
 
@@ -1249,6 +1300,7 @@ public static class WorkflowSurfaceBehavior
         }
 
         state.IsPanning = true;
+        state.ZoomPin = null;
         state.PanStart = e.GetPosition(host);
         state.PanStartHorizontal = state.ScrollViewer.HorizontalOffset;
         state.PanStartVertical = state.ScrollViewer.VerticalOffset;
@@ -1277,12 +1329,16 @@ public static class WorkflowSurfaceBehavior
         // 拉线时指针下挂着橡皮筋：把指针的世界坐标喂给树，虚拟连线那一端就跟着走，
         // 池化出来的连线视图按绑定重画 —— 预览是这么来的，表面不自己画一笔。
         var world = WorldPoint(state, e);
+        state.LastPointerWorld = world;
+        state.HasPointerWorld = true;
 
         // 橡皮筋只在拖拽期间可见：StandardSendConnection 把两端锚点设到发起槽位、置 IsVisible 之后，
         // 移动才需要把另一端喂给 StandardSetPointer；StandardResetVirtualLink 置回 false 并清空锚点。
         // 隐藏时那条命令对模型没有任何可观察的效果，整条命令（及其通知）这一笔移动可以省掉。
         // 复用的 PointerAnchor 只在这条命令内有效：它把坐标拷进 Receiver.Anchor，不留引用。
-        if (tree.VirtualLink is { IsVisible: true, Sender: not null, Receiver: not null })
+        var input = WorkflowInput.For(tree);
+        if (tree.VirtualLink is { IsVisible: true, Sender: not null, Receiver: not null }
+            && input.ConnectionSender is not null)
         {
             if (tree.GetHelper() is ITreePointerTarget pointerTarget)
             {
@@ -1294,6 +1350,17 @@ public static class WorkflowSurfaceBehavior
                 state.PointerAnchor.Vertical = world.Y;
                 state.PointerAnchor.Layer = 0;
                 tree.SetPointerCommand.Execute(state.PointerAnchor);
+            }
+        }
+
+        // 没有在途 sender、或左键已经松开（up 落在窗口外）的可见 VirtualLink 是残留：
+        // 收掉，不要让它在无按键时继续跟指针。
+        if (tree.VirtualLink.IsVisible
+            && (input.ConnectionSender is null || e.LeftButton != MouseButtonState.Pressed))
+        {
+            if (tree.ResetVirtualLinkCommand.CanExecute(null))
+            {
+                tree.ResetVirtualLinkCommand.Execute(null);
             }
         }
 
@@ -1388,7 +1455,24 @@ public static class WorkflowSurfaceBehavior
             && tree.VirtualLink.IsVisible
             && (e.OriginalSource is not DependencyObject source || !IsSlotVisual(source)))
         {
-            tree.ResetVirtualLinkCommand.Execute(null);
+            // 落手不在端口视觉上时，用与预览同一套几何命中找接收端；这样落在端口旁的标签上也能连成。
+            var world = WorldPoint(state, e);
+            state.LastPointerWorld = world;
+            state.HasPointerWorld = true;
+            var receiver = WorkflowInput.For(tree).ConnectionSender is not null
+                ? SlotHitTestEx.HitTest(tree, world.X, world.Y)
+                : null;
+
+            if (receiver is not null && tree.ReceiveConnectionCommand.CanExecute(receiver))
+            {
+                tree.ReceiveConnectionCommand.Execute(receiver);
+            }
+            else if (tree.ResetVirtualLinkCommand.CanExecute(null))
+            {
+                tree.ResetVirtualLinkCommand.Execute(null);
+            }
+
+            e.Handled = true;
         }
     }
 
@@ -1397,6 +1481,11 @@ public static class WorkflowSurfaceBehavior
         if (sender is FrameworkElement host && States.TryGetValue(host, out var state))
         {
             state.IsPanning = false;
+            if (state.Tree is { } tree && tree.VirtualLink.IsVisible
+                && tree.ResetVirtualLinkCommand.CanExecute(null))
+            {
+                tree.ResetVirtualLinkCommand.Execute(null);
+            }
         }
     }
 
@@ -1404,8 +1493,16 @@ public static class WorkflowSurfaceBehavior
     {
         if (sender is FrameworkElement host && States.TryGetValue(host, out var state) && state.Tree is { } tree)
         {
+            // 指针离开表面时，连接手势不可能在这里完成；不收起橡皮筋就会留下悬空虚线。
+            if (tree.VirtualLink.IsVisible && tree.ResetVirtualLinkCommand.CanExecute(null))
+            {
+                tree.ResetVirtualLinkCommand.Execute(null);
+            }
+
+            var exit = state.HasPointerWorld ? state.LastPointerWorld : new Point(0d, 0d);
+            state.HasPointerWorld = false;
             WorkflowInput.For(tree).Route(PointerEventPool.RentExited(
-                0d, 0d, 0, Wf.InputModifiers.None, host, null));
+                exit.X, exit.Y, 0, Wf.InputModifiers.None, host, null));
         }
     }
 
@@ -1440,7 +1537,12 @@ public static class WorkflowSurfaceBehavior
             return;
         }
 
-        var handle = RoutePointer(state, host, e.GetPosition(host), WorldPoint(state, e), e.OriginalSource as DependencyObject,
+        // 用户主动滚动优先于缩放提交的陈旧回声：先解除 pin，这一笔按真实位置写回。
+        state.ZoomPin = null;
+        var wheelWorld = WorldPoint(state, e);
+        state.LastPointerWorld = wheelWorld;
+        state.HasPointerWorld = true;
+        var handle = RoutePointer(state, host, e.GetPosition(host), wheelWorld, e.OriginalSource as DependencyObject,
             PointerRouteKind.Wheel, e.KeyboardModifiers, wheelDelta: e.Delta / 120d);
 
         // 到这里为止平台一次都没滚过 —— 拦下来，再按裁决决定这一笔的归属。

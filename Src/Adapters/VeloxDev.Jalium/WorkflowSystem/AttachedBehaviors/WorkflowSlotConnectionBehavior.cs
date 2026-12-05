@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Input;
@@ -38,14 +37,6 @@ public sealed class WorkflowSlotConnectionBehavior : DependencyObject
         typeof(bool),
         typeof(WorkflowSlotConnectionBehavior),
         new PropertyMetadata(false, OnIsEnabledChanged));
-
-    // 这一次手势是从哪个口发起的。按控件存，松手时用它判断「松回自己身上」。
-    private sealed class ConnectionState
-    {
-        public ISlotComponent? Sender;
-    }
-
-    private static readonly ConditionalWeakTable<Control, ConnectionState> States = new();
 
     /// <summary>Reads the <c>IsEnabled</c> attached property from <paramref name="element"/>.</summary>
     public static bool GetIsEnabled(DependencyObject element) => element.GetValue(IsEnabledProperty) is true;
@@ -96,12 +87,16 @@ public sealed class WorkflowSlotConnectionBehavior : DependencyObject
             return;
         }
 
+        if (WorkflowSurfaceBehavior.TreeOf(control) is not { } tree)
+        {
+            return;
+        }
+
         // 上一次没收干净（松手落在窗口外、或落在一个吃掉事件的地方）时，树那边还挂着一根橡皮筋，
         // 它会拒绝起新的连接 —— 表现为「端口概率性点不动」。先把旧的收掉。
-        CancelLeftover(control);
+        CancelLeftover(tree);
 
         slot.SendConnectionCommand.Execute(null);
-        StateOf(control).Sender = slot;
         e.Handled = true;
     }
 
@@ -112,12 +107,19 @@ public sealed class WorkflowSlotConnectionBehavior : DependencyObject
             return;
         }
 
-        var state = StateOf(control);
+        if (WorkflowSurfaceBehavior.TreeOf(control) is not { } tree)
+        {
+            return;
+        }
+
+        // 本次手势的发起端以树级状态为准。按控件缓存会在「成功连到别处」或「松开在空白」后漏清，
+        // 使该端口下一次作为接收端时被误判为「松回自己身上」并静默取消。
+        var connectionSender = WorkflowInput.For(tree).ConnectionSender;
 
         // 松回发起口自己身上：这一拖没有落到别的口上，收货人就是它自己 —— 不算连成，收回虚拟连线。
-        if (ReferenceEquals(state.Sender, slot))
+        if (ReferenceEquals(connectionSender, slot))
         {
-            Cancel(control);
+            Cancel(tree);
             e.Handled = true;
             return;
         }
@@ -125,26 +127,24 @@ public sealed class WorkflowSlotConnectionBehavior : DependencyObject
         if (slot.ReceiveConnectionCommand.CanExecute(null))
         {
             slot.ReceiveConnectionCommand.Execute(null);
-            state.Sender = null;
             e.Handled = true;
             return;
         }
 
         // 落在一个接不了的口上：同样收回。
-        Cancel(control);
+        Cancel(tree);
         e.Handled = true;
     }
 
     // 把树上还挂着的虚拟连线收掉。树要从宿主拿 —— 槽自己的 DataContext 是槽，不是树。
-    private static void Cancel(Control control)
+    private static void Cancel(ITreeComponent tree)
     {
-        StateOf(control).Sender = null;
-        CancelLeftover(control);
+        CancelLeftover(tree);
     }
 
-    private static void CancelLeftover(Control control)
+    private static void CancelLeftover(ITreeComponent tree)
     {
-        if (WorkflowSurfaceBehavior.TreeOf(control) is not { } tree || !tree.VirtualLink.IsVisible)
+        if (!tree.VirtualLink.IsVisible)
         {
             return;
         }
@@ -153,16 +153,5 @@ public sealed class WorkflowSlotConnectionBehavior : DependencyObject
         {
             tree.ResetVirtualLinkCommand.Execute(null);
         }
-    }
-
-    private static ConnectionState StateOf(Control control)
-    {
-        if (!States.TryGetValue(control, out var state))
-        {
-            state = new ConnectionState();
-            States.Add(control, state);
-        }
-
-        return state;
     }
 }

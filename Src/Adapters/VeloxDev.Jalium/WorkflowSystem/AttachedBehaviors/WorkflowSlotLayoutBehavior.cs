@@ -656,7 +656,17 @@ public sealed class WorkflowSlotLayoutBehavior : DependencyObject
 
             try
             {
-                dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(flush));
+                dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
+                {
+                    // 池化视图复用时，测量请求排在布局帧之前：TransformToVisual 会读到上一张卡
+                    // 的 VisualBounds。量之前先强制一次布局，把当前 Canvas.Left/Top 落成实际位置。
+                    if (Owner is { IsLoaded: true } owner)
+                    {
+                        try { owner.UpdateLayout(); } catch { }
+                    }
+
+                    flush();
+                }));
                 return true;
             }
             catch (InvalidOperationException)

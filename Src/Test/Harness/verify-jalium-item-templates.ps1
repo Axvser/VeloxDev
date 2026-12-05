@@ -6,7 +6,7 @@ Compatibility wrapper for the Jalium workflow item-template check.
 The check was generalised to all seven platforms in verify-workflow-item-templates-all.ps1; this file now forwards
 to it for the Jalium platform, so existing invocations keep working and keep reporting the same thing.
 
-It still proves: the seven jalium-v-* short names resolve; the seven generated files compile together against the
+It still proves: the seven jalium-v-* short names resolve; the seven generated view classes compile together against the
 adapter; and template text still equals the mirror under Examples/Workflow/Jalium Trimmed/, after the mechanical
 edits the mirror is allowed to carry (the demo-rooted namespace, the colour spelling, and formatting).
 

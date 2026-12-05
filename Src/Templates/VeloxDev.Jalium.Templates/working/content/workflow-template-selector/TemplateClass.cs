@@ -9,12 +9,12 @@ namespace TemplateNamespace;
 /// Points each kind of workflow item at the <c>DataTemplate</c> that renders it.
 /// </summary>
 /// <remarks>
-/// Assign the three properties in the tree view's resources and hand the instance to
-/// <c>behaviors:ViewPool.TemplateSelector</c>:
+/// Construct it in the tree view, hand it to <c>ViewPool.SetTemplateSelector</c>, and put the same
+/// instance under the surface's fixed resource key:
 /// <code>
-/// &lt;local:TemplateClass x:Key="WorkflowTemplateSelector"
-///                        NodeTemplate="{StaticResource NodeTemplate}"
-///                        LinkTemplate="{StaticResource LinkTemplate}" /&gt;
+/// var selector = new TemplateClass { NodeTemplate = nodeTemplate, LinkTemplate = linkTemplate };
+/// ViewPool.SetTemplateSelector(canvas, selector);
+/// Resources[WorkflowSurfaceBehavior.TemplateSelectorKey] = selector;
 /// </code>
 /// This selector is asked before the framework's own lookup, so naming a template here is enough to win.
 /// </remarks>

@@ -1,12 +1,8 @@
-<!-- Keeps VirtualizingStackPanel's public parameterless constructor for the compiled ItemsPanelTemplate. -->
+<!-- Keeps the demo's reflected members alive under TrimMode=full. Slot membership is read through Core
+     interfaces; the node display name and the tree's CanvasTransform mirror are still reflected. -->
 <linker>
-  <assembly fullname="Jalium.UI.Managed">
-    <type fullname="Jalium.UI.Controls.VirtualizingStackPanel" preserve="public" />
-  </assembly>
-  <!-- The node view reads the display name from the node ViewModel by reflection, and pooled views
-       read the tree's CanvasTransform CLR mirror; keep the public members when the demo is trimmed. -->
   <assembly fullname="Demo">
-    <type fullname="Demo.ViewModels.Workflow.NodeViewModel" preserve="public" />
-    <type fullname="Demo.Views.Workflow.TreeView" preserve="public" />
+    <type fullname="Demo.ViewModels.Workflow.NodeViewModel" preserve="all" />
+    <type fullname="Demo.Views.Workflow.TreeView" preserve="all" />
   </assembly>
 </linker>

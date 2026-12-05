@@ -107,6 +107,7 @@ $configs = [ordered]@{
         ProbeNs         = 'Probe.Views'
         ProbeKind       = 'Jalium'
         # Every Jalium item is code-first: the tree, node, slot and link views are single .cs files.
+        CodeOnly        = $true
         RazorAllMarkup  = $false
         MirrorBase      = @{}
         Aliases         = [ordered]@{}
@@ -269,6 +270,7 @@ function Uninstall-TemplatePack([string] $packId) {
 }
 
 function Get-ItemFiles($config, [string] $key) {
+    if ($config.Contains('CodeOnly') -and $config.CodeOnly) { return @('.cs') }
     if ($config.RazorAllMarkup -or $itemDefs[$key].Kind -eq 'markup') {
         if (-not $config.MarkupExt) { return @('.cs') }
         $codeBehind = if ($config.Contains('CodeBehindExt')) { $config.CodeBehindExt } else { $config.MarkupExt + '.cs' }
@@ -349,6 +351,7 @@ function New-ProbeProject($config, [string] $probeDir) {
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Jalium.UI.Desktop" Version="26.11.0" />

@@ -1,4 +1,4 @@
-﻿// VeloxDev customization: Points each kind of workflow item at the DataTemplate that renders it. The tree view's
+// VeloxDev customization: Points each kind of workflow item at the DataTemplate that renders it. The tree view's
 // resources construct this and hand it to behaviors:ViewPool.TemplateSelector; rename the template keys there if
 // you rename them here.
 using System;
@@ -21,8 +21,6 @@ public sealed class TemplateSelector : DataTemplateSelector
 
     /// <summary>The template used for <see cref="ILinkComponent"/> items.</summary>
     public DataTemplate? LinkTemplate { get; set; }
-
-    /// <summary>The template used for <see cref="ITreeComponent"/> items.</summary>
 
     /// <inheritdoc />
     public override DataTemplate SelectTemplate(object? item, DependencyObject container)
