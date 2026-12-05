@@ -2,11 +2,12 @@
 """
 verify_pushes.py
 
-Run both push gates for the parent repository and every submodule declared in
+Run all push gates for the parent repository and every submodule declared in
 .gitmodules:
 
   - verify_version_commits.py  (version-commit rules)
   - verify_memory_commits.py   (memory edits under memory/modules/)
+  - verify_skills.py           (skills commit shape and tree; parent repository only)
 
 Each repository is checked on its current branch against its own upstream.
 Submodules without memory/modules/ simply report "no unpushed commits modify
@@ -16,6 +17,7 @@ Usage:
     python DevTools/verify_pushes.py
     python DevTools/verify_pushes.py --fix
     python DevTools/verify_pushes.py --skip-memory
+    python DevTools/verify_pushes.py --skip-skills
 
 --fix is forwarded to the version gate; it can move a misplaced [version]
 commit in each repository. When a submodule is rewritten, update the parent
@@ -121,6 +123,7 @@ def main() -> int:
     parser.add_argument("--fix", action="store_true", help="move a misplaced [version] commit")
     parser.add_argument("--skip-version", action="store_true", help="skip the version gate")
     parser.add_argument("--skip-memory", action="store_true", help="skip the memory gate")
+    parser.add_argument("--skip-skills", action="store_true", help="skip the parent skills gate")
     args = parser.parse_args()
 
     root = discover_root()
@@ -146,6 +149,8 @@ def main() -> int:
             exit_code = max(exit_code, run_gate(repo, "verify_version_commits.py", branch, args.fix))
         if not args.skip_memory:
             exit_code = max(exit_code, run_gate(repo, "verify_memory_commits.py", branch, False))
+        if repo == root and not args.skip_skills:
+            exit_code = max(exit_code, run_gate(repo, "verify_skills.py", branch, False))
 
         after = head(repo)
         if before and after and before != after:
