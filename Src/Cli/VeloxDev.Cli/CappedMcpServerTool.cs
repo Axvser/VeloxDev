@@ -16,8 +16,13 @@ internal sealed class CappedMcpServerTool(McpServerTool inner, int maxChars) : D
         var result = await base.InvokeAsync(request, cancellationToken).ConfigureAwait(false);
         if (maxChars <= 0) return result;
 
+        // An error message is the payload the caller needs; replacing it with a truncation envelope would hide
+        // the cause. Errors are small and bounded by the tool itself, so they bypass the CLI cap.
+        if (result.IsError == true) return result;
+
         var text = string.Join("", result.Content.OfType<TextContentBlock>().Select(block => block.Text));
         if (text.Length <= maxChars) return result;
+        if (IsErrorEnvelope(text)) return result;
 
         var envelope = JsonSerializer.Serialize(new
         {
@@ -34,5 +39,24 @@ internal sealed class CappedMcpServerTool(McpServerTool inner, int maxChars) : D
             Content = new List<ContentBlock> { new TextContentBlock { Text = envelope } },
             IsError = result.IsError,
         };
+    }
+
+    // Archive and execution tools report failures as {"status":"error"} without setting IsError. Keep those
+    // readable even when a small --max-result-chars would otherwise replace the whole object.
+    private static bool IsErrorEnvelope(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            return document.RootElement.ValueKind == JsonValueKind.Object &&
+                   document.RootElement.TryGetProperty("status", out var status) &&
+                   string.Equals(status.GetString(), "error", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 }
