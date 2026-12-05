@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using Jalium.UI;
 using Jalium.UI.Controls;
+using Jalium.UI.Media;
 using VeloxDev.WorkflowSystem;
 
 namespace Demo.Views.Workflow;
@@ -14,15 +15,15 @@ namespace Demo.Views.Workflow;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The panel itself is markup; this file is the data side only. It repaints from the Core model
-/// (Layout / helper VisibleItems / Nodes / Links) plus the scroll/viewport numbers fed in as
+/// The panel is built in the constructor; this file is both its markup and its data side. It repaints from the
+/// Core model (Layout / helper VisibleItems / Nodes / Links) plus the scroll/viewport numbers fed in as
 /// <see cref="ScrollOffsetXProperty"/> and friends — the same feed the minimap overlay consumes.
 /// </para>
 /// <para>
 /// The small 复制 button copies the current multi-line info to the clipboard for debugging.
 /// </para>
 /// </remarks>
-public sealed partial class InfoOverlay : Border
+public sealed class InfoOverlay : Border
 {
     /// <summary>The tree this HUD reports on.</summary>
     public static readonly DependencyProperty WorkflowTreeProperty = DependencyProperty.Register(
@@ -73,22 +74,66 @@ public sealed partial class InfoOverlay : Border
     /// <summary>The measured viewport height.</summary>
     public double ViewportHeight { get => (double)(GetValue(ViewportHeightProperty) ?? 0.0); set => SetValue(ViewportHeightProperty, value); }
 
+    private readonly TextBlock[] _lines;
+    private readonly Button _copyButton;
     private ITreeComponent? _tree;
     private string _copyText = "";
 
     public InfoOverlay()
     {
-        InitializeComponent();
+        Background = CreateBrush("#E612151B");
+        BorderBrush = CreateBrush("#CC8EA3B8");
+        BorderThickness = new Thickness(1d);
+        CornerRadius = new CornerRadius(6d);
 
-        // 唯一的接线：按钮是互动的，其余都是数据。放在构造里，与「代码后置只剩初始构造」不冲突。
-        PART_Copy.Click += (_, _) =>
+        var stack = new StackPanel
+        {
+            Spacing = 2d,
+            Margin = new Thickness(12d, 10d, 56d, 10d),
+            IsHitTestVisible = false,
+        };
+
+        _lines = new TextBlock[6];
+        for (var i = 0; i < _lines.Length; i++)
+        {
+            var line = new TextBlock
+            {
+                Foreground = CreateBrush("#DDE4EA"),
+                FontSize = 12d,
+            };
+            _lines[i] = line;
+            stack.Children.Add(line);
+        }
+
+        _copyButton = new Button
+        {
+            Content = "复制",
+            FontSize = 11d,
+            Background = CreateBrush("#1E3A5F"),
+            Foreground = CreateBrush("#7EC8FF"),
+            BorderBrush = CreateBrush("#7EC8FF"),
+            BorderThickness = new Thickness(1d),
+            Padding = new Thickness(8d, 2d, 8d, 2d),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0d, 0d, 8d, 8d),
+        };
+        _copyButton.Click += (_, _) =>
         {
             Clipboard.SetText(_copyText);
-            PART_Copy.Content = "已复制";
+            _copyButton.Content = "已复制";
         };
+
+        var panel = new Grid();
+        panel.Children.Add(stack);
+        panel.Children.Add(_copyButton);
+        Child = panel;
     }
 
-    private TextBlock[] Lines => [PART_Line1, PART_Line2, PART_Line3, PART_Line4, PART_Line5, PART_Line6];
+    private static SolidColorBrush CreateBrush(string hex)
+        => ColorConverter.ConvertFromString(hex) is Color color
+            ? new SolidColorBrush(color)
+            : new SolidColorBrush(Colors.Transparent);
 
     private static void OnVisualChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
@@ -151,7 +196,7 @@ public sealed partial class InfoOverlay : Border
     public void Refresh()
     {
         string[] lines = BuildLines();
-        var targets = Lines;
+        var targets = _lines;
 
         for (int i = 0; i < targets.Length; i++)
         {
@@ -159,7 +204,7 @@ public sealed partial class InfoOverlay : Border
         }
 
         _copyText = string.Join(Environment.NewLine, lines);
-        PART_Copy.Content = "复制";
+        _copyButton.Content = "复制";
     }
 
     private string[] BuildLines()

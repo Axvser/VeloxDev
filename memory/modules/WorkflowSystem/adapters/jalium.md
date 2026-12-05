@@ -7,7 +7,9 @@
 > 代码在 `Src/Adapters/VeloxDev.Jalium/WorkflowSystem/AttachedBehaviors/`（视图池的各层在 `ViewHosting/`）与
 > `Src/Templates/VeloxDev.Jalium.Templates/working/content/`（条目都是代码优先的 `.cs` 视图类）。
 
-## 〇、平台 `.jalxaml` 能力实测（2026-10-05；模板已不依赖标记）
+## 〇、平台 `.jalxaml` 能力实测（2026-10-05；仓库内已不使用标记）
+
+适配器仍支持标记；本仓库的模板与 demo 已全部改为 C#，以下仅记录平台侧能力。
 
 下面每条都是在
 `Examples/Workflow/Jalium Trimmed/Demo` 里挂一个真实窗口树、`UpdateLayout()` 之后逐条断言跑出来的

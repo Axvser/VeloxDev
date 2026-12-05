@@ -1,6 +1,6 @@
 # VeloxDev.Jalium — 架构
 
-> 适配器本身仍可用 `.jalxaml`；**item template 是代码优先的**（每个视图条目一个 `.cs` 类）。角色机制与平台差异的落点以
+> 仓库内已无 `.jalxaml` 源：模板、demo 的宿主窗口与 HUD 全部由 C# 构造；适配器仍保留平台标记能力。角色机制与平台差异的落点以
 > [WorkflowSystem/adapters/jalium.md](../../WorkflowSystem/adapters/jalium.md) §一 与 §〇 为准。
 
 > 代码：`Src/Adapters/VeloxDev.Jalium/`（`WorkflowSystem/AttachedBehaviors/` 是附着行为，视图池的层在 `ViewHosting/`；
@@ -130,7 +130,7 @@ RegisterInterpolator(typeof(SolidColorBrush), new BrushSampler());  // 同一个
 
 ## 四、与 WPF 的对齐
 
-**以 WPF 为基准。** 适配器保留完整的 `.jalxaml` 工具链，但 item template 走代码优先，不要求与另外六家同形：
+**以 WPF 为基准。** 适配器包仍带完整的 `.jalxaml` 工具链，但仓库内没有任何 `.jalxaml`，item template 与 demo 都走代码优先，不要求与另外六家同形：
 
 | | 适配器 | 模板与 Trimmed demo |
 |---|---|---|
