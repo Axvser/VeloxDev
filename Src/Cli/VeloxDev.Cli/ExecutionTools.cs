@@ -22,6 +22,8 @@ internal sealed class ExecutionTools(WorkflowSessionHost host, WorkerJobRegistry
     {
         var slots = host.RunSlots;
         if (slots is not null) await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var counted = host.MetricsEnabled;
+        if (counted) host.Metrics.RunStarted();
         try
         {
             // Held for the whole worker call: a reload retires this session instead of disposing it mid-run.
@@ -33,6 +35,7 @@ internal sealed class ExecutionTools(WorkflowSessionHost host, WorkerJobRegistry
         }
         finally
         {
+            if (counted) host.Metrics.RunCompleted();
             slots?.Release();
         }
     }
@@ -47,6 +50,8 @@ internal sealed class ExecutionTools(WorkflowSessionHost host, WorkerJobRegistry
     {
         var slots = host.RunSlots;
         if (slots is not null) await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var counted = host.MetricsEnabled;
+        if (counted) host.Metrics.RunStarted();
         try
         {
             using var lease = host.Acquire();
@@ -57,6 +62,7 @@ internal sealed class ExecutionTools(WorkflowSessionHost host, WorkerJobRegistry
         }
         finally
         {
+            if (counted) host.Metrics.RunCompleted();
             slots?.Release();
         }
     }

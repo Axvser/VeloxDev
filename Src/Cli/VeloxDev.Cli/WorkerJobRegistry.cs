@@ -172,6 +172,8 @@ internal sealed class WorkerJobRegistry : IAsyncDisposable
             return;
         }
 
+        var counted = host.MetricsEnabled;
+        if (counted) host.Metrics.RunStarted();
         try
         {
             job.MarkRunning();
@@ -197,6 +199,7 @@ internal sealed class WorkerJobRegistry : IAsyncDisposable
         }
         finally
         {
+            if (counted) host.Metrics.RunCompleted();
             slots?.Release();
             job.Lease.Dispose();
         }

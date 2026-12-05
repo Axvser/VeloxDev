@@ -174,6 +174,10 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
 
         var started = Stopwatch.GetTimestamp();
         using var lease = Acquire();
+        // In-process execution reaches this method; isolated execution tools are counted where they start the
+        // worker, so the two paths never both count one run.
+        var counted = lease.Session.IsExecutionResultTool(name) && MetricsEnabled;
+        if (counted) Metrics.RunStarted();
         try
         {
             var result = await lease.Session.InvokeToolAsync(name, arguments, cancellationToken).ConfigureAwait(false);
@@ -188,6 +192,10 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
             RecordToolCall(name, DescribeArguments(arguments), ok: false, resultChars: 0,
                 Stopwatch.GetElapsedTime(started), ex.Message);
             throw;
+        }
+        finally
+        {
+            if (counted) Metrics.RunCompleted();
         }
     }
 

@@ -67,6 +67,28 @@ public class ObservabilityTests
     }
 
     [TestMethod]
+    public async Task InProcessExecutionUpdatesTheRunCounters()
+    {
+        using var fixture = new TestArchive();
+        var path = fixture.WriteTree(TestArchive.TreeWithOneNode(out _));
+
+        await using var host = WorkflowSessionHost.Create(
+            Options(path, "--metrics", "--allow-execution", "--in-process-execution"));
+
+        await host.InvokeToolAsync(
+            "RunCompiledWorkflow",
+            new AIFunctionArguments { ["startNodeIndex"] = 0 },
+            readOnly: false,
+            CancellationToken.None);
+
+        using var document = JsonDocument.Parse(new MetricsTools(host).GetMetrics());
+        var runs = document.RootElement.GetProperty("runs");
+        Assert.AreEqual(1, runs.GetProperty("started").GetInt32());
+        Assert.AreEqual(1, runs.GetProperty("completed").GetInt32());
+        Assert.AreEqual(0, runs.GetProperty("active").GetInt32());
+    }
+
+    [TestMethod]
     public async Task AuditFileReceivesOneJsonLinePerToolCall()
     {
         using var fixture = new TestArchive();
