@@ -155,11 +155,12 @@ with the type name and the remedy (`--assembly` or a manifest entry).
 - **Editing** — `CreateNode`, `DeleteNode`, `CreateSlotOnNode`, `ConnectSlots` / `ConnectByProperty`,
   `DisconnectSlots`, `PatchNodeProperties`, `SetEnumSlotCollection`, slot collection edits, `Undo` / `Redo`.
 - **Execution** (only with `--allow-execution` or the manifest flag) — by default the blocking
-  `RunCompiledWorkflow` / `GetNodeResult` plus background `StartWorkflow`, `GetWorkflowJob`,
-  `CancelWorkflowJob`, `ListWorkflowJobs`, `ClearFinishedJobs`, each in a child process. With
-  `--in-process-execution`, the toolkit's full execution surface is exposed instead: `StartCompiledWorkflow`,
-  `ContinueCompiledWorkflow`, `GetCompiledRunStatus`, `PauseCompiledRun`, `ResumeCompiledRun`,
-  `StopCompiledRun`, `ListCompiledRuns`, and node-level `ExecuteNode` / `BroadcastNode`.
+  `RunCompiledWorkflow` / `GetNodeResult`, background `StartWorkflow`, `GetWorkflowJob`,
+  `CancelWorkflowJob`, `ListWorkflowJobs`, `ClearFinishedJobs`, and the handle surface
+  `StartCompiledWorkflow`, `ContinueCompiledWorkflow`, `GetCompiledRunStatus`, `PauseCompiledRun`,
+  `ResumeCompiledRun`, `StopCompiledRun`, `ListCompiledRuns` — all in a child process. With
+  `--in-process-execution`, the toolkit additionally exposes node-level `ExecuteNode` / `BroadcastNode`;
+  handle/pause/status are already available in the default isolated mode.
 - **Session** — `ArchiveInfo`, `LoadArchive`, `SaveArchive`, `LoadAssemblies`, `GetCapabilities`,
   `GetAuditLog`, `ApplyBatch`, `SetRedirectOnError`, `ClearRedirectOnError`.
 - **Context** — resources `veloxdev://archive/info` and `veloxdev://archive/manifest`, plus the
@@ -193,8 +194,13 @@ After a successful run the worker writes its post-run tree and the result names 
 merged into the server's tree automatically: `LoadArchive(stateFile)` adopts it explicitly, so concurrent edits
 are never overwritten behind the client's back.
 
-`--in-process-execution` keeps the toolkit's handle-based tools (background runs, pause/resume, run status) at
-the cost of that isolation: node code then runs in the server process.
+The handle-based tools are proxied to a long-lived worker over a loopback TCP control channel. `StartCompiledWorkflow`
+and `ContinueCompiledWorkflow` return a handle; `PauseCompiledRun`, `ResumeCompiledRun`, `StopCompiledRun`,
+`GetCompiledRunStatus` and `ListCompiledRuns` act on that worker. A crash or hang kills only the worker. The channel
+binds `127.0.0.1:0`, uses a per-worker token, and carries bounded NDJSON frames; it is never exposed remotely.
+
+`--in-process-execution` is a debug/controlled-host mode. It runs node code in the server and additionally exposes
+node-level `ExecuteNode` / `BroadcastNode`; it does not add pause/resume, which now work in isolated mode.
 
 Loaded plugins whose direct `VeloxDev.Core` / `VeloxDev.Extensions.Agent` / `VeloxDev.Extensions.Execution` reference has a different version are
 reported in `ArchiveInfo.pluginWarnings` — the default load context unifies by simple name, so the plugin will run
@@ -259,8 +265,7 @@ What an MCP client can do:
 - set or clear a host-level fallback with `SetRedirectOnError` / `ClearRedirectOnError`;
 - re-run from an upstream node by calling `RunCompiledWorkflow` with that node's index (a fresh run, not a
   redirect — the preserved-prefix semantics do not apply);
-- resume from a checkpoint with `ContinueCompiledWorkflow` in `--in-process-execution` mode after fixing the
-  graph;
+- resume from a checkpoint with `ContinueCompiledWorkflow` in the isolated worker after fixing the graph;
 - edit the graph and run again.
 
 It cannot override a node's own redirect contract, and it cannot pass a different target on each call. Both are
@@ -274,15 +279,14 @@ the worker can agree on.
   the server instead.
 - **In-process execution is a debug/controlled-host mode, not production isolation.** The default runs node code
   in a child worker; with `--in-process-execution`, a node that hangs, calls `Environment.Exit`, or crashes a
-  native library takes the server down with it.
+  native library takes the server down with it. Handle/pause/status do not require this flag.
 - **No GUI semantics.** `LocateNode` / `LocateSlot` / `LocateLink`, `MarkDirty`, selection and confirmation
   tools are not exposed; they need a surface and a human.
 - **Checkpoints are in memory unless told otherwise.** `--checkpoint-file` writes them through
-  `FileCheckpointStore`, so an isolated worker also persists its place for a host or a later in-process run.
-  `ContinueCompiledWorkflow` still needs `--in-process-execution`, because only that mode exposes a continuation
-  handle.
-- **The isolated surface has no pause/resume.** `StartWorkflow` / `GetWorkflowJob` / `CancelWorkflowJob` give
-  background start, status and stop, but pausing between nodes exists only in `--in-process-execution` mode.
+  `FileCheckpointStore`; the isolated worker passes the same path, so `ContinueCompiledWorkflow` can carry on
+  after a stopped run.
+- **The worker control channel is local-only.** It binds `127.0.0.1` with an ephemeral port and a one-time token.
+  It is not a remote execution API; do not expose it through a proxy.
 - **Run state is not merged automatically.** The worker's post-run tree is written and returned as `stateFile`;
   adopting it is an explicit `LoadArchive`, so edits made while the run was in flight are not silently discarded.
 - **Results are capped at 64 KiB.** A long `ListNodes`, `SerializeWorkflow` or run payload can be replaced by a

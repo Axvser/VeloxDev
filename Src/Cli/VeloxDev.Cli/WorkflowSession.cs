@@ -444,6 +444,8 @@ internal sealed class WorkflowSession : IAsyncDisposable
             [
                 "RunCompiledWorkflow", "GetNodeResult", "StartWorkflow", "GetWorkflowJob",
                 "ListWorkflowJobs", "CancelWorkflowJob", "ClearFinishedJobs",
+                "StartCompiledWorkflow", "ContinueCompiledWorkflow", "GetCompiledRunStatus",
+                "PauseCompiledRun", "ResumeCompiledRun", "StopCompiledRun", "ListCompiledRuns",
             ]);
         }
 
@@ -533,7 +535,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
             ? "Node execution is disabled for this process. Inspect and edit the graph; run it with a process started with --allow-execution."
             : InProcessExecution
                 ? "Node execution is enabled in-process: RunCompiledWorkflow, StartCompiledWorkflow, pause/resume/status and the node-level execution tools are available."
-                : "Node execution is enabled in an isolated worker: RunCompiledWorkflow and GetNodeResult run in a child process. Use SetRedirectOnError to install a host-level fallback for nodes that do not implement IRedirectable.";
+                : "Node execution is enabled in an isolated worker: RunCompiledWorkflow and GetNodeResult run in a child process; StartCompiledWorkflow / PauseCompiledRun / ResumeCompiledRun / StopCompiledRun / GetCompiledRunStatus / ListCompiledRuns are proxied to that worker. Use SetRedirectOnError to install a host-level fallback for nodes that do not implement IRedirectable.";
 
         return $"""
             You are operating the VeloxDev workflow currently loaded in this server.

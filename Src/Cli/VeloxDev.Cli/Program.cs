@@ -11,6 +11,9 @@ Console.OutputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Ident
 
 try
 {
+    if (args.Length > 0 && string.Equals(args[0], "worker", StringComparison.Ordinal))
+        return await WorkerControlServer.RunAsync(args);
+
     var options = CliOptions.Parse(args);
 
     if (options.ShowHelp)
