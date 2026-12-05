@@ -1,4 +1,4 @@
-﻿namespace VeloxDev.Cli;
+namespace VeloxDev.Cli;
 
 /// <summary>What the process was asked to do, and with which archive.</summary>
 internal sealed class CliOptions
@@ -30,7 +30,7 @@ internal sealed class CliOptions
                                  carry the same value as "rootType".
           --allow-execution      Expose the tools that run node business code (mcp mode only).
           --http                 Serve MCP over Streamable HTTP/SSE instead of stdio. Binds 127.0.0.1 only.
-          --http-port <n>        HTTP port (default 5175).
+          --http-port <n>        HTTP port (default 8787).
           --http-token <token>   Bearer token for HTTP; defaults to VELOXDEV_MCP_TOKEN. Required for --http.
           --in-process-execution DEBUG/CONTROLLED HOST ONLY. Run node code inside the MCP server instead of a
                                  child process. Enables handle/pause/status tools, but a hanging or crashing
@@ -84,7 +84,7 @@ internal sealed class CliOptions
     public bool AllowExecution { get; private set; }
     public bool InProcessExecution { get; private set; }
     public bool Http { get; private set; }
-    public int HttpPort { get; private set; } = 5175;
+    public int HttpPort { get; private set; } = 8787;
     public string? HttpToken { get; private set; }
     public bool Force { get; private set; }
     public bool NodeResult { get; private set; }
