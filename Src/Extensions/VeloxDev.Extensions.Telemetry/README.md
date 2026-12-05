@@ -51,11 +51,11 @@ current `Activity` as parent. `veloxdev.run.id` is a trace attribute only.
 
 ## Deployment
 
-The `deploy/observability/` directory (repository root) contains a reference Collector/Prometheus/Alertmanager/
+The `Src/Test/Harness/observability/` directory (repository root) contains a reference Collector/Prometheus/Alertmanager/
 Grafana/Tempo stack and alert rules. Start it with:
 
 ```bash
-docker compose -f deploy/observability/docker-compose.observability.yml up -d
+docker compose -f Src/Test/Harness/observability/docker-compose.observability.yml up -d
 ```
 
 The library does not evaluate alerts; Prometheus/Alertmanager own that lifecycle.

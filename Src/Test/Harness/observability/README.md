@@ -1,13 +1,13 @@
-# VeloxDev observability reference stack
+# VeloxDev observability test harness
 
-This directory is a runnable reference for the signals emitted by
+This directory is a runnable integration-test harness for the signals emitted by
 `VeloxDev.Extensions.Telemetry`. The library exports OTLP; the Collector fans out to Prometheus,
 Tempo and (optionally) any vendor exporter.
 
 ## Start
 
 ```bash
-docker compose -f deploy/observability/docker-compose.observability.yml up -d
+docker compose -f Src/Test/Harness/observability/docker-compose.observability.yml up -d
 ```
 
 - OTLP/HTTP: `http://localhost:4318`
