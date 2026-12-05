@@ -93,6 +93,7 @@
   </Folder>
   <Folder Name="/Examples/Workflow/">
     <Project Path="Examples/Workflow/Common/Lib/Lib.csproj" />
+    <Project Path="Examples/Workflow/ChaosObservatory/ChaosObservatory.csproj" />
   </Folder>
   <Folder Name="/Examples/Workflow/Avalonia Trimmed/">
     <File Path="Examples/Workflow/Avalonia Trimmed/Demo/Directory.Packages.props" />

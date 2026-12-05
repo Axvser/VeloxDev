@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <NoWarn>$(NoWarn);CS0067</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\Src\Core\VeloxDev.Core\VeloxDev.Core.csproj" />
+    <ProjectReference Include="..\..\..\Src\Extensions\VeloxDev.Extensions.Execution\VeloxDev.Extensions.Execution.csproj" />
+    <ProjectReference Include="..\..\..\Src\Extensions\VeloxDev.Extensions.DependencyInjection\VeloxDev.Extensions.DependencyInjection.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\..\Src\Test\Unit\Core\VeloxDev.Core.Test\WorkflowSystem\CompilerEx\ProbeNodes.cs" Link="ProbeNodes.cs" />
+  </ItemGroup>
+
+</Project>
+

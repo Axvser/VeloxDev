@@ -464,3 +464,6 @@ $RECYCLE.BIN/
 
 # Local agent scratch logs and probes
 .scratch/
+
+# Redirected stderr from local probes
+*.log.err
