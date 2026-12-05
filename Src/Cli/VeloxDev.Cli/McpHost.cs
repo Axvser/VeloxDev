@@ -42,7 +42,6 @@ internal static class McpHost
         builder.Logging.AddConsole(console =>
             console.LogToStandardErrorThreshold = LogLevel.Trace);
 
-        var tools = session.CreateMcpTools(host);
         var version = typeof(McpHost).Assembly.GetName().Version?.ToString() ?? "0.0.0";
 
         var mcp = builder.Services
@@ -51,20 +50,35 @@ internal static class McpHost
                 server.ServerInfo = new Implementation { Name = "VeloxDev.Cli", Version = version };
                 server.ServerInstructions = session.BuildInstructions();
             })
-            .WithStdioServerTransport()
-            .WithTools(tools)
-            .WithTools(new ArchiveTools(host, worker))
+            .WithStdioServerTransport();
+
+        RegisterTools(mcp, host, session, jobs, worker)
             .WithResources(new SessionResources(host))
             .WithPrompts(new SessionPrompts(host));
 
-        if (session.ExecutionEnabled)
-            mcp.WithTools(new RedirectTools(host));
-        if (session.ExecutionEnabled && !session.InProcessExecution)
-            mcp.WithTools(new ExecutionTools(host, jobs));
-        if (worker is not null)
-            mcp.WithTools(new WorkerHandleTools(worker, host));
-
         await builder.Build().RunAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Registers the session tools and the hand-written tool classes through one policy, so the advertised list and
+    /// the invocation gate cannot disagree. Execution/worker surfaces are categorically non-read-only.
+    /// </summary>
+    private static IMcpServerBuilder RegisterTools(
+        IMcpServerBuilder mcp, WorkflowSessionHost host, WorkflowSession session,
+        WorkerJobRegistry jobs, WorkerControlClient? worker)
+    {
+        var policy = host.Policy;
+        mcp.WithTools(session.CreateMcpTools(host));
+        mcp.WithTools(ToolRegistrar.Create(new ArchiveTools(host, worker), policy));
+
+        if (session.ExecutionEnabled)
+            mcp.WithTools(ToolRegistrar.Create(new RedirectTools(host), policy, _ => false));
+        if (session.ExecutionEnabled && !session.InProcessExecution)
+            mcp.WithTools(ToolRegistrar.Create(new ExecutionTools(host, jobs), policy, _ => false));
+        if (worker is not null)
+            mcp.WithTools(ToolRegistrar.Create(new WorkerHandleTools(worker, host), policy, _ => false));
+
+        return mcp;
     }
 
     private static async Task RunHttpAsync(CliOptions options, CancellationToken cancellationToken)
@@ -116,18 +130,11 @@ internal static class McpHost
                 server.ServerInfo = new Implementation { Name = "VeloxDev.Cli", Version = version };
                 server.ServerInstructions = session.BuildInstructions();
             })
-            .WithHttpTransport()
-            .WithTools(session.CreateMcpTools(host))
-            .WithTools(new ArchiveTools(host, worker))
+            .WithHttpTransport();
+
+        RegisterTools(mcp, host, session, jobs, worker)
             .WithResources(new SessionResources(host))
             .WithPrompts(new SessionPrompts(host));
-
-        if (session.ExecutionEnabled)
-            mcp.WithTools(new RedirectTools(host));
-        if (session.ExecutionEnabled && !session.InProcessExecution)
-            mcp.WithTools(new ExecutionTools(host, jobs));
-        if (worker is not null)
-            mcp.WithTools(new WorkerHandleTools(worker, host));
 
         var app = builder.Build();
         var readiness = new ReadinessState();

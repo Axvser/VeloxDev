@@ -56,10 +56,14 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
         _logWriter = logWriter;
         _logFile = logFile;
         _current = current;
+        Policy = ToolPolicy.FromOptions(options);
         _runSlots = options.MaxConcurrentRuns > 0
             ? new SemaphoreSlim(options.MaxConcurrentRuns, options.MaxConcurrentRuns)
             : null;
     }
+
+    /// <summary>The allow/deny/read-only policy every registration and invocation is checked against.</summary>
+    public ToolPolicy Policy { get; }
 
     /// <summary>Limits concurrent isolated workers, or <c>null</c> when the host asked for no limit.</summary>
     public SemaphoreSlim? RunSlots => _runSlots;
@@ -138,9 +142,20 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
     }
 
     /// <summary>Invokes a native tool on the current session and records the call in the audit ring.</summary>
-    public async ValueTask<object?> InvokeToolAsync(
+    public ValueTask<object?> InvokeToolAsync(
         string name, AIFunctionArguments arguments, CancellationToken cancellationToken)
+        => InvokeToolAsync(name, arguments, readOnly: false, cancellationToken);
+
+    /// <summary>
+    /// Invokes a native tool after re-checking the policy. Registration already filtered the list; this second
+    /// check is what stops an invocation that a cached client schema sends to a tool the operator removed.
+    /// </summary>
+    public async ValueTask<object?> InvokeToolAsync(
+        string name, AIFunctionArguments arguments, bool readOnly, CancellationToken cancellationToken)
     {
+        if (!Policy.IsAllowed(name, readOnly))
+            throw new InvalidOperationException($"Tool '{name}' is denied by the tool policy.");
+
         var started = Stopwatch.GetTimestamp();
         using var lease = Acquire();
         try

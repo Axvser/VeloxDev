@@ -19,6 +19,7 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
     [Description("Reports the archive this process loaded: path, root type, node/link counts, execution mode, redirect target, checkpoint and log files, the dependency assemblies already loaded, the task/assembly-staging and run-log directories, and the Core version. Call this first when you are unsure which graph you are operating.")]
     public string ArchiveInfo()
     {
+        if (Reject(nameof(ArchiveInfo), readOnly: true) is { } denied) return denied;
         using var lease = host.Acquire();
         return lease.Session.Describe();
     }
@@ -33,6 +34,7 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
         [Description("Optional redirect target (0-based node index) to install for subsequent runs; omit for none.")] int? redirectOnError = null,
         CancellationToken cancellationToken = default)
     {
+        if (Reject(nameof(LoadArchive), readOnly: false) is { } denied) return denied;
         if (string.IsNullOrWhiteSpace(path))
             return Error("An archive path is required.");
 
@@ -69,6 +71,7 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
     [Description("Reports what this server can do in one call: the exposed tool names, execution mode, the 64 KiB-class result cap, the workspace, assembly-staging and run-log directories, and whether the loaded dependency assemblies match the host version. Use it instead of inferring limits from individual tool descriptions.")]
     public string GetCapabilities()
     {
+        if (Reject(nameof(GetCapabilities), readOnly: true) is { } denied) return denied;
         using var lease = host.Acquire();
         return lease.Session.DescribeCapabilities(host);
     }
@@ -77,7 +80,10 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
     [Description("Returns the recent tool-call audit ring, newest last: tool name, UTC time, duration, success, result size and a 400-character argument summary. Archive-level tools and native graph tools are both recorded. maxEntries keeps the most recent N; 0 returns all retained entries.")]
     public string GetAuditLog(
         [Description("Maximum entries to return, keeping the most recent. 0 = all retained.")] int maxEntries = 0)
-        => host.GetAuditLog(maxEntries);
+    {
+        if (Reject(nameof(GetAuditLog), readOnly: true) is { } denied) return denied;
+        return host.GetAuditLog(maxEntries);
+    }
 
     [McpServerTool(Name = "ApplyBatch", Destructive = true)]
     [Description("Applies a JSON array of native graph-edit calls in one tool call: [{\"tool\":\"CreateNode\",\"arguments\":{...}}, ...]. Only Mutation and Layout tools are accepted. With stopOnError=true the server snapshots the graph first and, on the first failing operation, reloads that snapshot as the live session; the file is returned as stateFile and the previous archive is untouched. Refused with stopOnError under --in-process-execution. At most 100 operations.")]
@@ -86,6 +92,7 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
         [Description("Stop at the first failure and reload the pre-batch snapshot. Default true.")] bool stopOnError = true,
         CancellationToken cancellationToken = default)
     {
+        if (Reject(nameof(ApplyBatch), readOnly: false) is { } denied) return denied;
         if (string.IsNullOrWhiteSpace(operationsJson))
             return Error("A JSON array of operations is required.");
 
@@ -246,6 +253,7 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
         [Description("Keep the previous file as <path>.bak before replacing it. Default true.")] bool backup = true,
         [Description("Write compact JSON (no indentation). Default true; pass false for a readable document.")] bool compact = true)
     {
+        if (Reject(nameof(SaveArchive), readOnly: false) is { } denied) return denied;
         var started = Stopwatch.GetTimestamp();
         var auditArguments = JsonSerializer.Serialize(new { path, dryRun, backup, compact });
         try
@@ -283,6 +291,7 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
     public string LoadAssemblies(
         [Description("Absolute or working-directory-relative paths of .NET assemblies to load.")] string[] paths)
     {
+        if (Reject(nameof(LoadAssemblies), readOnly: false) is { } denied) return denied;
         if (paths is null || paths.Length == 0)
             return Error("At least one assembly path is required.");
 
@@ -382,6 +391,12 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
 
         return described;
     }
+
+    // 注册阶段已经过滤过工具面；这里是第二道闸，防止客户端缓存的旧 schema 绕过 --allow-tool/--deny-tool/--read-only。
+    private string? Reject(string name, bool readOnly)
+        => host.Policy.IsAllowed(name, readOnly)
+            ? null
+            : Error($"Tool '{name}' is denied by the tool policy.");
 
     private static string Error(string message)
         => JsonSerializer.Serialize(new { status = "error", message });

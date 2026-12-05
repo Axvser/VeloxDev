@@ -254,6 +254,31 @@ public class CliOptionsTests
         => Assert.IsTrue(CliOptions.Parse([]).ShowHelp);
 
     [TestMethod]
+    public void ParsesTheToolPolicyOptions()
+    {
+        var options = CliOptions.Parse([
+            "mcp", "--archive", "a.json", "--read-only",
+            "--allow-tool", "ListNodes", "--allow-tool=ArchiveInfo",
+            "--deny-tool", "CreateNode",
+        ]);
+
+        Assert.IsTrue(options.ReadOnly);
+        CollectionAssert.AreEqual(new[] { "ListNodes", "ArchiveInfo" }, options.AllowedTools);
+        CollectionAssert.AreEqual(new[] { "CreateNode" }, options.DeniedTools);
+    }
+
+    [TestMethod]
+    public void ToolPolicyIsOnlyValidForTheMcpCommand()
+    {
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["run", "--archive", "a.json", "--start", "0", "--read-only"]));
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["init", "--archive", "a.json", "--deny-tool", "ListNodes"]));
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["mcp", "--archive", "a.json", "--allow-tool", " "]));
+    }
+
+    [TestMethod]
     public void ParsesTheVersionCommandWithoutAnArchive()
     {
         foreach (var args in new[] { new[] { "--version" }, ["-v"], ["version"], ["mcp", "--version"] })
