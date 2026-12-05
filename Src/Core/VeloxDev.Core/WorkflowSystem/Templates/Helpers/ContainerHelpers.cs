@@ -151,7 +151,7 @@ public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper
 
     private bool TryLocateFrom(IWorkflowServiceProvider? provider, ITreeComponent? tree)
     {
-        if (provider is null || tree is null || !WorkflowBindingLookup.TryGet(provider, out IHelperLocator? locator)) return false;
+        if (provider is null || tree is null || !WorkflowBindingLookup.TryGet(provider, out IHelperLocator locator)) return false;
         var located = locator!.LocateTree(tree);
         if (located is null || ReferenceEquals(located, this) || located is IWorkflowContainerHelper) return false;
         tree.SetHelper(located);
@@ -265,7 +265,7 @@ public class ContainerNodeHelper<T> : NodeHelper<T>, IWorkflowContainerHelper
 
     private bool TryLocateFrom(IWorkflowServiceProvider? provider, INodeComponent? node)
     {
-        if (provider is null || node is null || !WorkflowBindingLookup.TryGet(provider, out IHelperLocator? locator)) return false;
+        if (provider is null || node is null || !WorkflowBindingLookup.TryGet(provider, out IHelperLocator locator)) return false;
         var located = locator!.LocateNode(node);
         if (located is null || ReferenceEquals(located, this) || located is IWorkflowContainerHelper) return false;
         node.SetHelper(located);
@@ -399,7 +399,7 @@ public class ContainerSlotHelper<T> : SlotHelper<T>, IWorkflowContainerHelper
 
     private bool TryLocateFrom(IWorkflowServiceProvider? provider, ISlotComponent? slot)
     {
-        if (provider is null || slot is null || !WorkflowBindingLookup.TryGet(provider, out IHelperLocator? locator)) return false;
+        if (provider is null || slot is null || !WorkflowBindingLookup.TryGet(provider, out IHelperLocator locator)) return false;
         var located = locator!.LocateSlot(slot);
         if (located is null || ReferenceEquals(located, this) || located is IWorkflowContainerHelper) return false;
         slot.SetHelper(located);
@@ -533,7 +533,7 @@ public class ContainerLinkHelper<T> : LinkHelper<T>, IWorkflowContainerHelper
 
     private bool TryLocateFrom(IWorkflowServiceProvider? provider, ILinkComponent? link)
     {
-        if (provider is null || link is null || !WorkflowBindingLookup.TryGet(provider, out IHelperLocator? locator)) return false;
+        if (provider is null || link is null || !WorkflowBindingLookup.TryGet(provider, out IHelperLocator locator)) return false;
         var located = locator!.LocateLink(link);
         if (located is null || ReferenceEquals(located, this) || located is IWorkflowContainerHelper) return false;
         link.SetHelper(located);
@@ -546,7 +546,7 @@ public class ContainerLinkHelper<T> : LinkHelper<T>, IWorkflowContainerHelper
 
 internal static class WorkflowBindingLookup
 {
-    public static bool TryGet<TService>(IWorkflowServiceProvider provider, out TService? value) where TService : class
+    public static bool TryGet<TService>(IWorkflowServiceProvider provider, out TService value) where TService : class
     {
         try
         {
@@ -554,14 +554,14 @@ internal static class WorkflowBindingLookup
         }
         catch (InvalidOperationException)
         {
-            value = null;
+            value = null!;
             return false;
         }
     }
 
     public static TService? Resolve<TService>(IGraphServiceHost? host) where TService : class
     {
-        if (host?.Services is { } services && TryGet(services, out TService? found)) return found;
-        return WorkflowServices.Root is { } root && TryGet(root, out TService? fallback) ? fallback : null;
+        if (host?.Services is { } services && TryGet(services, out TService found)) return found;
+        return WorkflowServices.Root is { } root && TryGet(root, out TService fallback) ? fallback : null;
     }
 }
