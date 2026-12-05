@@ -31,6 +31,9 @@ namespace TemplateNamespace;
 /// </remarks>
 public sealed class TemplateClass : Grid, IWorkflowGridDecorator
 {
+    /// <summary>Raised after one of the four scroll/content offsets changes, so a host HUD can mirror it.</summary>
+    public event EventHandler? OffsetsChanged;
+
     /// <summary>Default ruler band thickness, in pixels; the value <see cref="RulerThickness"/> defaults to.</summary>
     public const double DefaultRulerThickness = 36;
 
@@ -277,6 +280,12 @@ public sealed class TemplateClass : Grid, IWorkflowGridDecorator
         {
             decorator._gridLayer.InvalidateVisual();
             decorator._rulerLayer.InvalidateVisual();
+
+            if (e.Property == ScrollOffsetXProperty || e.Property == ScrollOffsetYProperty
+                || e.Property == ContentOffsetXProperty || e.Property == ContentOffsetYProperty)
+            {
+                decorator.OffsetsChanged?.Invoke(decorator, EventArgs.Empty);
+            }
         }
     }
 

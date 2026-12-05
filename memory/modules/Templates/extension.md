@@ -36,7 +36,7 @@ item template 的 `replaces` token，逐个在生成文件里搜，残留即“�
 ⚠ **占位符守卫能抓到 pack 的真缺陷**：**`workflow-link-view`** 模板引用了 `TemplateLinkColor`，
 而该条 `template.json` 必须声明这个 symbol —— `workflow-link-view/.template.config/template.json` 的 `linkColor`
 声明了 `"replaces": "TemplateLinkColor"`（默认值 `#DDFFFFFF`），源码侧因此**保持占位符 token、不写死颜色**
-（`workflow-link-view/TemplateClass.jalxaml.cs` 的 `LineColorProperty` 把它交给 `ParseColor`）。
+（`workflow-link-view/TemplateClass.cs` 的 `LineColorProperty` 把它交给 `ParseColor`）。
 
 ⚠ 镜像里只有 tree-view 逐字不同 —— 那是 `Examples` 侧的 HUD，属五类机械改动之一，脚本把它标成 expected 而不计入失败。⇒ **可以开 `-Strict` 了。**
 
@@ -142,7 +142,7 @@ demo 侧位置（每个平台一个目录，**七个角色 + 一个 `InfoOverlay
 - Jalium（`Src/Adapters/VeloxDev.Jalium/WorkflowSystem/AttachedBehaviors/`）**不走这条**：
 角色落成附着行为（`WorkflowSurfaceBehavior` / `WorkflowSlotLayoutBehavior` / `WorkflowNodeDragBehavior` /
 `WorkflowSlotConnectionBehavior` / `WorkflowEvents` / `WorkflowLinkBounds`）+ 小地图 `WorkflowMinimapOverlay` +
-池 `ViewPool` + `ViewHosting/`（Core 驱动的 `ViewSourcePipeline`）；网格装饰器归**模板**。模板侧是四个 `.jalxaml` 条目 + 三个 `.cs`。
+池 `ViewPool` + `ViewHosting/`（Core 驱动的 `ViewSourcePipeline`）；网格装饰器归**模板**。模板侧是七个 `.cs` 条目。
 见 `../WorkflowSystem/adapters/jalium.md` §一。
 
 判据是**「这段代码是不是用户该改的扩展点」**：平台硬限制与机械装配进包，策略（调色板、卡片长什么样、用哪个图形）留在模板里。
@@ -182,8 +182,8 @@ Razor 的 `slotBackground` 就是这一类的正面样本：它的 `description`
 | 常量 | 被复制到 |
 |---|---|
 | 标尺厚度（28 或 36） | 模板侧唯一副本是 **Razor**：`workflow-tree-view/TemplateClass.razor` 的 `RulerThickness="28"`。**WinForms 与 Jalium 都是单一来源**：WinForms 在**模板** `workflow-grid-decorator/TemplateClass.cs` 的 `RulerThickness`（默认 28，`RulerBand => RulerThickness`，标尺由该视觉元素的视口固定层自己画）；Jalium 同样在 `workflow-grid-decorator/TemplateClass.cs`，模板其余文件零副本 |
-| 节点设计尺寸 `260×180` | WPF / WinUI `workflow-node-view/TemplateClass.xaml` 的 `Grid Width="260" Height="180"`、MAUI `workflow-node-view/TemplateClass.xaml.cs` 的 `DesignWidth`、Razor `workflow-node-view/TemplateClass.razor.cs` 的 `DesignWidth`、Jalium `workflow-node-view/TemplateClass.jalxaml` 的 `Grid Width="260"/Height="180"` |
-| 连线控制点最小拉出量 `40`（配 `0.5·\|dx\|`） | 模板各自一份命名常量：Avalonia `workflow-link-view/TemplateClass.axaml.cs` 的 `PullMinimum`、WPF `workflow-link-view/TemplateClass.xaml.cs` 的 `MinimumPull`、WinUI `workflow-link-view/TemplateClass.xaml.cs` 的 `BuildCurve` 里字面量 `40`、Razor `workflow-link-view/TemplateClass.razor.cs` 的 `PullMinimum`；**Razor 再加适配器 JS 的 `LINK_PULL_MIN`**（`Src/Adapters/VeloxDev.Razor/wwwroot/veloxdev.workflow.js`）；WinForms 在视觉 `workflow-link-view/TemplateClass.xaml.cs` 的 `MinimumPull = 40`；MAUI 在 `WorkflowLinkOverlay.cs` 的 `PullMinimum`，Jalium 在模板 `workflow-link-view/TemplateClass.jalxaml.cs` 的 `MinimumPull = 40`。镜像 demo 各存对应的那一份。**Razor 那两份最危险**：JS 在缩放塌缩那一帧独立重算同一条曲线，两边公式一岔就闪回旧形状 |
+| 节点设计尺寸 `260×180` | WPF / WinUI `workflow-node-view/TemplateClass.xaml` 的 `Grid Width="260" Height="180"`、MAUI `workflow-node-view/TemplateClass.xaml.cs` 的 `DesignWidth`、Razor `workflow-node-view/TemplateClass.razor.cs` 的 `DesignWidth`、Jalium `workflow-node-view/TemplateClass.cs` 的 `Width = 260`/`Height = 180` |
+| 连线控制点最小拉出量 `40`（配 `0.5·\|dx\|`） | 模板各自一份命名常量：Avalonia `workflow-link-view/TemplateClass.axaml.cs` 的 `PullMinimum`、WPF `workflow-link-view/TemplateClass.xaml.cs` 的 `MinimumPull`、WinUI `workflow-link-view/TemplateClass.xaml.cs` 的 `BuildCurve` 里字面量 `40`、Razor `workflow-link-view/TemplateClass.razor.cs` 的 `PullMinimum`；**Razor 再加适配器 JS 的 `LINK_PULL_MIN`**（`Src/Adapters/VeloxDev.Razor/wwwroot/veloxdev.workflow.js`）；WinForms 在视觉 `workflow-link-view/TemplateClass.xaml.cs` 的 `MinimumPull = 40`；MAUI 在 `WorkflowLinkOverlay.cs` 的 `PullMinimum`，Jalium 在模板 `workflow-link-view/TemplateClass.cs` 的 `MinimumPull = 40`。镜像 demo 各存对应的那一份。**Razor 那两份最危险**：JS 在缩放塌缩那一帧独立重算同一条曲线，两边公式一岔就闪回旧形状 |
 
 
 ---

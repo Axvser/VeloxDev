@@ -5,9 +5,9 @@
 > **读法**：契约与注册位置在 `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3，本文不重复；
 > 人面向的「这家怎么用」在 `skills/veloxdev-create-workflow/references/gui/jalium.md`。
 > 代码在 `Src/Adapters/VeloxDev.Jalium/WorkflowSystem/AttachedBehaviors/`（视图池的各层在 `ViewHosting/`）与
-> `Src/Templates/VeloxDev.Jalium.Templates/working/content/`（其中一部分条目是 `.jalxaml`）。
+> `Src/Templates/VeloxDev.Jalium.Templates/working/content/`（条目都是代码优先的 `.cs` 视图类）。
 
-## 〇、`.jalxaml` 运行时能力实测（2026-10-05）
+## 〇、平台 `.jalxaml` 能力实测（2026-10-05；模板已不依赖标记）
 
 下面每条都是在
 `Examples/Workflow/Jalium Trimmed/Demo` 里挂一个真实窗口树、`UpdateLayout()` 之后逐条断言跑出来的
@@ -75,20 +75,19 @@
 
 `Jalium.UI.Media.Visual.ShouldRenderChild(DrawingContext, UIElement, Point)` 是 `Private, Static, HideBySig`（反射可证）。它解析到的判定链是：拿子元素的 `RenderSize` 做盒（**只有 `Effect` 的 `EffectPadding` 会扩大它**，`IClipBoundsDrawingContext.CurrentClipBounds` 那条只在有裁剪上下文时生效），再算 `MapChildBoundsToCurrentDrawingSpace` → `Rect.IntersectsWith`。⇒ **内容画到自己盒子外面的部分会被整块丢掉，且不报错。**
 
-**由此产生的做法：一个自绘元素想画到哪里，就必须先把自己的盒挪/撑到那里。** 这条逻辑归两个落点，都在**标记侧**调用：
+**由此产生的做法：一个自绘元素想画到哪里，就必须先把自己的盒挪/撑到那里。** 这条逻辑归两个落点，都在**模板侧**调用：
 
-- **连线视图**：适配器的静态助手 `WorkflowLinkBounds.Apply(view, points, out originX, out originY)`（`WorkflowLinkBounds.cs` 的 `Apply`）在每次端点折叠/移动后，把元素自身 `Canvas.SetLeft/Top` 与 `Width/Height` 设成**这条线自己的 canvas-local 包围盒**（`BoxPad = 6` 外扩）；调用方是**模板产物** `workflow-link-view/TemplateClass.jalxaml.cs` 的 `Refresh()`（四个控制点一起进盒），随后 `BuildCurve()` 把每个点减去助手交回的原点 —— **定位与烘焙相消**，视觉输出与画在 (0,0) 等价。助手的 `<remarks>` 把根因写死了：*"the renderer culls a child entirely when its layout box misses the viewport clip and never looks at the drawn content…"*。
+- **连线视图**：适配器的静态助手 `WorkflowLinkBounds.Apply(view, points, out originX, out originY)`（`WorkflowLinkBounds.cs` 的 `Apply`）在每次端点折叠/移动后，把元素自身 `Canvas.SetLeft/Top` 与 `Width/Height` 设成**这条线自己的 canvas-local 包围盒**（`BoxPad = 6` 外扩）；调用方是**模板产物** `workflow-link-view/TemplateClass.cs` 的 `Refresh()`（四个控制点一起进盒），随后 `BuildCurve()` 把每个点减去助手交回的原点 —— **定位与烘焙相消**，视觉输出与画在 (0,0) 等价。助手的 `<remarks>` 把根因写死了：*"the renderer culls a child entirely when its layout box misses the viewport clip and never looks at the drawn content…"*。
   ⇒ **这是「深缩放连线消失」谱系在 Jalium 的一环**，与共享 Core 的负侧 cover 无关。改连线视图时若把 `WorkflowLinkBounds.Apply` 这一步删掉或让它滞后一帧，盒子就是陈旧的，**线会在深缩放下静默消失**。
-- **节点视图**：节点定位全在 item template 标记里 —— `workflow-node-view` 产出的 `UserControl` 由 tree-view 模板的 `NodeTemplate` 用 `Canvas.Left="{Binding Anchor.Horizontal}"` / `Canvas.Top="{Binding Anchor.Vertical}"` / `Width="{Binding Size.Width}"` / `Height="{Binding Size.Height}"` / `Panel.ZIndex="{Binding Anchor.Layer}"` 摆位（`workflow-tree-view/TemplateClass.jalxaml` 的 `NodeTemplate`）。**没有对应的适配器类型**（没有 `WorkflowNodeView`），也不存在 `ApplyPosition()`。
+- **节点视图**：节点定位由模板自己的 `NodeView` 写 —— `DataContextChanged` 与模型的 `PropertyChanged` 里直接设 `Width` / `Height` / `Canvas.SetLeft/Top` / `Panel.SetZIndex`（`workflow-node-view/TemplateClass.cs` 的 `ApplyGeometry`）。没有绑定，也**没有对应的适配器类型**（没有 `WorkflowNodeView`），不存在 `ApplyPosition()`。
 
-**当前形状**：「自绘但宿主 box-cull」成立，且有 IL 级证据（本节）。「梯度交接测量」不在本家 —— 指的不是这里，是 TransitionSystem 的 `Samplers/BrushSampler.cs` 梯度采样实现，见 `memory/modules/TransitionSystem/adapters/jalium.md` §2.3。「连线视图自盒化（盒 == 每线 bbox，定位+烘焙相消）」归 `WorkflowLinkBounds.Apply`（`WorkflowLinkBounds.cs` 的 `Apply`）＋ 模板的 `BuildCurve()`（`workflow-link-view/TemplateClass.jalxaml.cs`）。本家**没有** `IsVirtual` / `IsDragPreview` / `PortCenter`（全适配器与模板一处都没有）—— 只跳过树的拖拽预览，判据是 `IsVirtualLink(link) => link.Sender.Parent is null && link.Receiver.Parent is null`（`workflow-link-view/TemplateClass.jalxaml.cs` 的 `IsVirtualLink`）：两端都还没落到卡片上的占位槽（`slot.Parent` 为 `null`），脱了插槽的真实连线照样渲染。连线端点直接取绑定送来的 `Sender/Receiver.Anchor`，`slot.Anchor` 是量测结果（§2.3）—— 不从模型几何反查端口中心。
+**当前形状**：「自绘但宿主 box-cull」成立，且有 IL 级证据（本节）。「梯度交接测量」不在本家 —— 指的不是这里，是 TransitionSystem 的 `Samplers/BrushSampler.cs` 梯度采样实现，见 `memory/modules/TransitionSystem/adapters/jalium.md` §2.3。「连线视图自盒化（盒 == 每线 bbox，定位+烘焙相消）」归 `WorkflowLinkBounds.Apply`（`WorkflowLinkBounds.cs` 的 `Apply`）＋ 模板的 `BuildCurve()`（`workflow-link-view/TemplateClass.cs`）。本家**没有** `IsVirtual` / `IsDragPreview` / `PortCenter`（全适配器与模板一处都没有）—— 只跳过树的拖拽预览，判据是 `IsVirtualLink(link) => link.Sender.Parent is null && link.Receiver.Parent is null`（`workflow-link-view/TemplateClass.cs` 的 `IsVirtualLink`）：两端都还没落到卡片上的占位槽（`slot.Parent` 为 `null`），脱了插槽的真实连线照样渲染。连线端点在 `Refresh` 里从 `Sender.Anchor` / `Receiver.Anchor` 同步，`slot.Anchor` 是量测结果（§2.3）—— 不从模型几何反查端口中心。
 
-### 2.2 有标记，也有名字作用域
+### 2.2 标记与代码都走名字作用域
 
 `.jalxaml` 工具链完整
 （`Jalium.UI.Build` 的 `EnableDefaultJalxamlItems` + `**\*.jalxaml` + `JalxamlCodeBehindTask`），
-`FrameworkElement.FindName` 在模板的 name scope 里按 `x:Name` 正常工作（实测）。表面与节点视图因此
-与 WPF 同形地按名字取部件。
+`FrameworkElement.FindName` 在 template 的 name scope 里按 `x:Name` 正常工作（实测）。**item template 现在是代码优先**：`Name` 赋值本身不进 namescope，视图类必须 `NameScope.SetNameScope` + `RegisterName` 后，表面与槽布局行为才能按名字取到部件。
 
 ⚠ **两条仍要记住的边界**（实测，见 §〇）：
 - `DataTemplate` **内部**的 `x:Name` 对根 `FindName` **不可见**（与 WPF 同）。枚举器里的槽只能先拿
@@ -103,7 +102,7 @@
 `DataContext` 取槽视图模型，量出**中心**，写回 `slot.Anchor`。⇒ `slot.Anchor` **是**测量结果，
 是端口命中与连线端点的唯一来源。
 
-⚠ **坐标系**：世界位移发布在**宿主的附着属性**上、由节点/连线模板绑进各自的 `RenderTransform`
+⚠ **坐标系**：世界位移发布在**宿主的附着属性**上、由表面**推给**池化视图的 `RenderTransform`
 （见 §2.4），所以位移在坐标宿主**之内** —— 这里与其余六家同一条契约：`SlotAnchorFromVisualCenter`
 （减去 `ActualOffset`）。中心用 `TransformToVisual(coordinateHost).Transform(localCenter)` 量：
 `TransformToAncestor` 只给原点，半个尺寸在 Viewbox 缩放下不成立。
@@ -111,21 +110,19 @@
 ⚠ **缩放提交时的时序**：`NotifyZoomCommitted` 在调用方 `UpdateLayout()` 之后同步 `SyncNow` 重测所有节点，
 再在 Render 优先级给连线视图补一次重绘。把测量排队到 Render 批次会让节点先动、连线晚一拍 —— 缩放中端点抖动。
 
-### 2.4 画布变换：附着属性发出去，模板绑**普通属性**
+### 2.4 画布变换：附着属性发出去，模板**推给子视图**
 
-与 WPF 同一条路：世界位移作为**附着属性** `WorkflowSurfaceBehavior.CanvasTransform` 发布在**宿主**上，
-节点/连线模板把它绑进各自的 `RenderTransform`。
+世界位移作为**附着属性** `WorkflowSurfaceBehavior.CanvasTransform` 发布在**宿主**上。
+本家的绑定**读不到括号路径**（见 §〇，`(Canvas.Left)` 也不行），所以模板不再绑定，改为代码分发。
 
-**唯一的不同是「怎么读」**：WPF 的模板直接 `Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)`
-读附着属性，而本家的绑定**读不到括号路径**（见 §〇，`(Canvas.Left)` 也不行）。所以**树视图模板的 `UserControl` 类**（`workflow-tree-view/TemplateClass.jalxaml.cs` 的 `CanvasTransformProperty` / `CanvasTransform`）把那个
-附着属性**用一个 CLR 属性再暴露一次**：
+**树视图**（`workflow-tree-view/TemplateClass.cs`）把那个附着属性**用一个 CLR 属性再暴露一次**：
 
 ```csharp
 public static readonly DependencyProperty CanvasTransformProperty = WorkflowSurfaceBehavior.CanvasTransformProperty;
 public Transform? CanvasTransform => GetValue(CanvasTransformProperty) as Transform;
 ```
 
-模板于是绑 `CanvasTransform`（按属性名解析，CLR 属性照样带变更通知）。
+它的 `OnPropertyChanged` 在 `CanvasTransformProperty` 变化时遍历 `Canvas.Children`，把同一个 `Transform` 赋给每个池化视图的 `RenderTransform`。node / link 视图在 `DataContextChanged` / `Loaded` 时沿视觉树找到祖先 `UserControl` 并读取同名 CLR 属性，给「变换变化之后才物化」的视图补一次初值。**同一个 DP 对象、同一个值、同一种通知；不走绑定。**
 
 ⚠ **位移不能写在画布自己身上** —— 那种写法会让位移落在坐标宿主**之上**，
 逼着槽锚点用一个别家都不用的 `SlotAnchorFromCanvasLocal`。
@@ -247,7 +244,7 @@ Ctrl+滚轮缩放仍挂 `ScrollViewer.PreviewMouseWheel`（`HookZoom`，只在 `
 
 - `WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay`（`WorkflowMinimapOverlay.cs` 的类声明），`RulerBand => 0`（同类的 `RulerBand`）—— 它不是标尺，所以虚拟化 inset 为 0。
 - `WorkflowMinimapOverlay.cs` 的 `OnMiniMouseDown` 先置 `_dragging` 再调 `PanToMini(...)` ⇒ **单击即居中**（不是"拖才动"）。这是小地图的既定语义，与 WPF 那份同款，**不是背离**。
-- `WorkflowMinimapOverlay.ScrollViewer` 仍是普通属性，但**适配器里有赋值者**了：`ScrollViewerName` DP + `ResolveScrollViewer()`（`FindName(name) is ScrollViewer viewer`，`Loaded` 时再兜一次）⇒ 模板只要写 `ScrollViewerName="PART_ScrollViewer"`（`workflow-tree-view/TemplateClass.jalxaml` 的 `MinimapOverlay` 元素）就接上了，宿主**不必**自己赋。（非 Trimmed demo `Examples/Workflow/Jalium/` 仍走 `Minimap(viewer)` 构造器那条路，那是它自己的选择。）
+- `WorkflowMinimapOverlay.ScrollViewer` 仍是普通属性，但**适配器里有赋值者**了：`ScrollViewerName` DP + `ResolveScrollViewer()`（`FindName(name) is ScrollViewer viewer`，`Loaded` 时再兜一次）⇒ 模板只要写 `ScrollViewerName="PART_ScrollViewer"`（`workflow-tree-view/TemplateClass.cs` 的 `MinimapOverlay` 元素）就接上了，宿主**不必**自己赋。（非 Trimmed demo `Examples/Workflow/Jalium/` 仍走 `Minimap(viewer)` 构造器那条路，那是它自己的选择。）
 - **小地图的内容（节点缩略框 + 包围盒）由 Core 的 `MinimapPipelineCore` 缓存**（`Src/Core/VeloxDev.Core/WorkflowSystem/Minimap/MinimapPipelineCore.cs` 的 `DrawContext` / `ContentBounds` / `ViewportBounds`、`IsDirty` / `Refresh` / `Invalidate`）：`Refresh` 只在 dirty 时重跑 `BuildDrawContext`（遍历 `tree.Nodes` 读 `node.Anchor`/`Size`，并订每个节点的 `Anchor`/`Size` 与每条 link 两端槽的 `Anchor`）。dirty 由树/集合变化、节点的 `Anchor`/`Size`、槽的 `Anchor`、`Metrics` 变化与显式 `Invalidate` 置位。Jalium 侧 `WorkflowMinimapOverlay.MarkDirty` 只把 `InvalidateVisual` 排到 UI 线程；`OnVisualChanged` 对每个视觉 DP 调 `pipeline.Invalidate()`，surface 经 `SurfaceMetricsPush.PushMinimap` 推来的 `ScrollOffset` / `ContentOffset` / `ViewportWidth` 也在其中。
 - 节点的 `Anchor`/`Size` 是「原值 ÷ `Layout.Scale`」的折叠值（`Src/Core/VeloxDev.Core/WorkflowSystem/Templates/ViewModels/NodeDefaultViewModel.cs` 的 `Anchor` / `Size` getter）；缩放变化由 `WorkflowNodeScaleTracker` 转成这两个属性的 `PropertyChanged`（同文件的 `_scaleTracker` / `OnScaleDirty`）；`MinimapPipelineCore` 订这两个属性并置脏重算。
 
@@ -272,12 +269,12 @@ Ctrl+滚轮缩放仍挂 `ScrollViewer.PreviewMouseWheel`（`HookZoom`，只在 `
 
 
 
-1. **重做连线视图时最容易漏掉"自盒化"。** 盒子必须**每次端点折叠/移动都同步** `Canvas.SetLeft/Top` + `Width/Height` —— 调 `WorkflowLinkBounds.Apply`（`WorkflowLinkBounds.cs` 的 `Apply`），且把几何减掉它交回的 `originX/originY` 再画（`workflow-link-view/TemplateClass.jalxaml.cs` 的 `BuildCurve()`）。漏任一半 = 深缩放静默消失或整条线画歪。依据：`WorkflowLinkBounds.cs` 的 `<remarks>` 注释与 §2.1 的 IL 判定链。
-2. **拖拽预览的跳过条件是 `IsVirtualLink(link) => link.Sender.Parent is null && link.Receiver.Parent is null`**（`workflow-link-view/TemplateClass.jalxaml.cs` 的 `IsVirtualLink`），并把 `CanRender` / `link.IsVisible` / `link.IsRenderReady()` 与 `_hasBounds` 的检查都留下（`Refresh()`、`OnRender`）。判据的要点是「两端都还没落到卡片上」，脱了插槽的真实连线照样渲染。
-3. **模板解析失败是「按类型记一次不支持」，不是抛异常。** `ViewPool` 只要 `ItemsSource` 非空就建 `ViewSourcePipeline`（`TemplateSelector` 可以为空，为空时 `ViewFactory` 直接走资源回退）。`ViewFactory.FindTemplate` 的顺序是选择器 → 沿视觉树上溯 `Resources`（按 `DataType` 比）→ `Application.Resources`；三处都落空时 `CreateView` 返回 `null`，Core 池把它记进 `unsupportedTypes` 后**静默跳过该运行时类型**（`ViewPoolCore.Materialize`）⇒ 表现是**什么都不显示，且没有异常**。诊断顺序：先确认模板产物里 `behaviors:ViewPool.TemplateSelector="{StaticResource WorkflowTemplateSelector}"` 与 `ItemsSource` 都写了（`workflow-tree-view/TemplateClass.jalxaml` 的 `PART_Canvas` 元素），再确认选择器覆盖了该 ViewModel 类型。
+1. **重做连线视图时最容易漏掉"自盒化"。** 盒子必须**每次端点折叠/移动都同步** `Canvas.SetLeft/Top` + `Width/Height` —— 调 `WorkflowLinkBounds.Apply`（`WorkflowLinkBounds.cs` 的 `Apply`），且把几何减掉它交回的 `originX/originY` 再画（`workflow-link-view/TemplateClass.cs` 的 `BuildCurve()`）。漏任一半 = 深缩放静默消失或整条线画歪。依据：`WorkflowLinkBounds.cs` 的 `<remarks>` 注释与 §2.1 的 IL 判定链。
+2. **拖拽预览的跳过条件是 `IsVirtualLink(link) => link.Sender.Parent is null && link.Receiver.Parent is null`**（`workflow-link-view/TemplateClass.cs` 的 `IsVirtualLink`），并把 `CanRender` / `link.IsVisible` / `link.IsRenderReady()` 与 `_hasBounds` 的检查都留下（`Refresh()`、`OnRender`）。判据的要点是「两端都还没落到卡片上」，脱了插槽的真实连线照样渲染。
+3. **模板解析失败是「按类型记一次不支持」，不是抛异常。** `ViewPool` 只要 `ItemsSource` 非空就建 `ViewSourcePipeline`（`TemplateSelector` 可以为空，为空时 `ViewFactory` 直接走资源回退）。`ViewFactory.FindTemplate` 的顺序是选择器 → 沿视觉树上溯 `Resources`（按 `DataType` 比）→ `Application.Resources`；三处都落空时 `CreateView` 返回 `null`，Core 池把它记进 `unsupportedTypes` 后**静默跳过该运行时类型**（`ViewPoolCore.Materialize`）⇒ 表现是**什么都不显示，且没有异常**。诊断顺序：先确认 tree 代码里执行了 `ViewPool.SetTemplateSelector`、`Resources[WorkflowSurfaceBehavior.TemplateSelectorKey] = selector` 与 `ViewPool.SetItemsSource`（`workflow-tree-view/TemplateClass.cs`），再确认选择器覆盖了该 ViewModel 类型。
 4. **视图池按具体类型分桶，批大小归 Core 的自适应策略。** Core 池的回收桶用 `item.GetType()` 作键 ⇒ 两种 ViewModel 类型即使视图相同也各建一份；active 表与 pending 集按**引用身份**比较（`ViewReferenceComparer`），同类型的不同实例不会互相顶替，同一引用重复入集也只留一个。适配器默认传 Core 的 `AdaptiveViewPoolPolicy`（起始 64 个 / 8ms，按平滑吞吐与 pending 收敛到 8 / 12 / 16ms 预算）；`Replace` 由 Core 处理（`Remove` + `Add`）。
 5. **池化回收时 `Deactivate` 对视觉树里每个 `ItemsControl` 先 `BindingOperations.ClearBinding(ItemsSource)` 再置 `ItemsSource = null`，`Activate` 先按保存的 `BindingBase` 重建、`DataContext = item`、再恢复显示**（`Src/Adapters/VeloxDev.Jalium/WorkflowSystem/ViewHosting/ViewContainer.cs` 的 `Deactivate` / `Activate` / `ReleaseItems` / `RestoreItems`；`Detach` 不摘树，只有 `Destroy` 从 `Children` 移除）。Jalium 的 `ClearValue` 和直接赋 null 都保留绑定表达式，`DataContext` 一变集合又推回来；只清 `DataContext` 时 20 个池化视图在模型存活下回收 0/20，按上述顺序回收 20/20。`JaliumSlotMeasurementHost` 只持 `WeakReference<FrameworkElement>` 与 `Dispatcher`，`WorkflowLayoutBatch` 缓存的 `Post` 委托不捕获视图。
-   ⇒ 视图里读 `DataContext` 的代码在池化回收后会看到 `null`，`DataContext is not null` 不代表已初始化。取模型都靠 `DataContextChanged`：连线模板 `workflow-link-view/TemplateClass.jalxaml.cs` 的 `OnDataContextChanged` 与 `Rebind` 里的 `DataContext as ILinkComponent`；槽/节点侧由 `WorkflowSlotLayoutBehavior` 在 `DataContextChanged` 上重接（`WorkflowSlotLayoutBehavior.cs` 的 `OnDataContextChanged`）。
+   ⇒ 视图里读 `DataContext` 的代码在池化回收后会看到 `null`，`DataContext is not null` 不代表已初始化。取模型都靠 `DataContextChanged`：连线模板 `workflow-link-view/TemplateClass.cs` 的 `OnDataContextChanged` 与 `Rebind` 里的 `DataContext as ILinkComponent`；槽/节点侧由 `WorkflowSlotLayoutBehavior` 在 `DataContextChanged` 上重接（`WorkflowSlotLayoutBehavior.cs` 的 `OnDataContextChanged`）。
 6. **哪些插槽显示由卡片刻画决定，命中与端点由适配器量测决定 —— 改名字要同步。** `WorkflowSlotLayoutBehavior` 不反射读模型：它按 `SlotNames` / `SlotEnumeratorNames` 找到模板里那些具名控件（`FindName`），从控件 `DataContext` 取槽，量测后写回 `slot.Anchor`。⚠ 但它**硬编码**了几个 watch 的属性名（`RebuildWatchedNames`：`Anchor`、`Size` + 配置进来的名字 + `InputSlot`/`OutputSlot`/`OutputSlots`）—— 改节点 view-model 上这几个属性名会让重测静默丢失对应触发。`DrawCard` / `WorkflowPortGeometry` 都不存在。
 7. **csproj 的独有设定会咬人**（详见 `memory/modules/TransitionSystem/adapters/jalium.md` §2.5）：单目标 `net10.0` 无平台后缀（`Src/Adapters/VeloxDev.Jalium/VeloxDev.Jalium.csproj` 的 `TargetFramework`）⇒ 只能引用 `Jalium.UI.Controls` 这个平台中性包；`NoWarn` 是 `1573;1591`（同文件的 `NoWarn`）—— 1591 关「公开成员缺 XML 注释」、1573 关「参数缺 `<param>` 标签」，与平台包或 DP 拆箱无关（模板与适配器里值类型 DP 包装走泛型 `Read<T>`，不产生值类型拆箱告警）。
 
@@ -288,7 +285,7 @@ Ctrl+滚轮缩放仍挂 `ScrollViewer.PreviewMouseWheel`（`HookZoom`，只在 `
 Jalium 的连线右键菜单分成四件：
 
 - **条目由宿主的标记声明。** tree-view 模板在 `UserControl.Resources` 里放一个 `<ContextMenu x:Key="LinkContextMenu">`
-  （`workflow-tree-view/TemplateClass.jalxaml` 的 `<ContextMenu x:Key="LinkContextMenu">`；demo 里就一条 `Delete`），表面用附着属性 `LinkMenuKey="LinkContextMenu"`
+  （`workflow-tree-view/TemplateClass.cs` 的 `Resources["LinkContextMenu"] = new ContextMenu()`；demo 往里加一条 `Delete`），表面用附着属性 `LinkMenuKey="LinkContextMenu"`
   按 key 取（`WorkflowSurfaceBehavior.cs` 的 `LinkMenuKeyProperty`；`OnLinkPointerPressed` 里的 `host.FindResource(menuKey)`）。
   存 key 而不是菜单对象，是因为这个附着属性挂在表面自己的根上，`{StaticResource}` 会在定义它的字典之前求值（`LinkMenuKeyProperty` 的注释）。
 - **订阅/定位/开合都在表面行为里。** `OnLinkPointerPressed` 挂在 Core 的 `Input.PointerPressed` 上，判右键 + 连线命中后：
@@ -302,8 +299,8 @@ Jalium 的连线右键菜单分成四件：
   没有 `ContextMenuDismissRequested`）。表面只认自己这份菜单指着的那条（`ReferenceEquals(state.MenuLink, link)` → `state.LinkMenu?.Close()`：
   `WorkflowSurfaceBehavior.cs` 的 `OnLinkRemoved`），收起后照常报 `Closed`、挂起随之放开；**平台仍然不记任何账**。
 
-另外：Jalium 的 `MenuItem` **不会自己关菜单** —— 条目点完要显式 `menu.Close()` 再执行命令。模板产出的 `ContextMenu` 是**空的**（`workflow-tree-view/TemplateClass.jalxaml` 的 `<ContextMenu x:Key="LinkContextMenu">`，注释写着 "Add or remove entries here"），
-demo 往里放了一条 `<MenuItem Header="Delete" Command="{Binding DeleteCommand}" />`（`Examples/Workflow/Jalium Trimmed/Demo/Views/Workflow/TreeView.jalxaml` 的 `LinkContextMenu`）；`DataContext` 被表面设成那条线，
+另外：Jalium 的 `MenuItem` **不会自己关菜单** —— 条目点完要显式 `menu.Close()` 再执行命令。模板产出的 `ContextMenu` 是**空的**（`workflow-tree-view/TemplateClass.cs` 的 `Resources["LinkContextMenu"]`），
+demo 往里放了一条 `<MenuItem Header="Delete" Command="{Binding DeleteCommand}" />`（`Examples/Workflow/Jalium Trimmed/Demo/Views/Workflow/TreeView.cs` 的 `LinkContextMenu`）；`DataContext` 被表面设成那条线，
 所以 `{Binding DeleteCommand}` 解析得到。挂起的承担方仍是 Core —— `WorkflowInput.Route(PointerEventArgs)` 之后的
 `ApplyDefault` 在 `IsSuspended` 时直接返回（`Src/Core/VeloxDev.Core/WorkflowSystem/GUI/Events/WorkflowInput.cs` 的 `ApplyDefault`）。完整 demo 的 `MouseLeave` 也只清端口悬停 + 转发，
 收菜单走它自己那套 `menu.Close(); DeleteLink(link);`（`NodeEditorSurface.cs`），与适配器无关。
@@ -323,7 +320,7 @@ VeloxDev 的 Jalium 包引用低于 26.11.1，以上慢化与回归在当前树�
 
 ### 4.z 裁剪：`ItemsPanelTemplate` 的 `VirtualizingStackPanel`
 
-- 生成视图的 `ItemsPanelTemplate.PanelType` 由 XAML 编译器反射赋值；裁剪分析报 IL2111（setter）与 IL2110（`_panelType` 字段）。生成视图类带 `[UnconditionalSuppressMessage("Trimming","IL2111")]` 与 `[UnconditionalSuppressMessage("Trimming","IL2110")]`，构造函数带 `[DynamicDependency(PublicParameterlessConstructor, typeof(VirtualizingStackPanel))]`（demo 的 `Views/Workflow/NodeView.jalxaml.cs`、模板的 `content/workflow-node-view/TemplateClass.jalxaml.cs`）。
+- 模板用 `ItemsPanelTemplate.SetVisualTree(() => new VirtualizingStackPanel())` 指定面板；裁剪分析仍报 IL2111（setter）与 IL2110（`_panelType` 字段）。生成视图类带 `[UnconditionalSuppressMessage("Trimming","IL2111")]` 与 `[UnconditionalSuppressMessage("Trimming","IL2110")]`，构造函数带 `[DynamicDependency(PublicParameterlessConstructor, typeof(VirtualizingStackPanel))]`（demo 的 `Views/Workflow/NodeView.cs`、模板的 `content/workflow-node-view/TemplateClass.cs`）。
 - `ILLink.Descriptors.xml` 以 `preserve="public"` 根住 `Jalium.UI.Managed` 的 `Jalium.UI.Controls.VirtualizingStackPanel`；demo 的 `Demo.csproj` 与模板包项目 `working/VeloxDev.Jalium.Templates.csproj` 各有一条 `<TrimmerRootDescriptor>`，模板包把 descriptor 放在 `content/workflow-node-view/` 随包发出。
 - Demo 的 Release `PublishTrimmed` 会出现 `Jalium.UI.Interop` 26.10.8（适配器引用）与 26.10.9（Demo 的 `Jalium.UI.Desktop`）同名原生文件 `NETSDK1152`；发布命令加 `-p:ErrorOnDuplicatePublishOutputFiles=false`。裁剪后的 Demo 启动、加载节点视图正常。
 

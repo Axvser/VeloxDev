@@ -1,6 +1,6 @@
 # VeloxDev.Jalium — 架构
 
-> 本适配器是标记驱动（`.jalxaml`），与 WPF 同形。角色机制与平台差异的落点以
+> 适配器本身仍可用 `.jalxaml`；**item template 是代码优先的**（每个视图条目一个 `.cs` 类）。角色机制与平台差异的落点以
 > [WorkflowSystem/adapters/jalium.md](../../WorkflowSystem/adapters/jalium.md) §一 与 §〇 为准。
 
 > 代码：`Src/Adapters/VeloxDev.Jalium/`（`WorkflowSystem/AttachedBehaviors/` 是附着行为，视图池的层在 `ViewHosting/`；
@@ -71,7 +71,7 @@ RegisterInterpolator(typeof(SolidColorBrush), new BrushSampler());  // 同一个
 ## 三、`WorkflowSystem/AttachedBehaviors/`：附着行为 + 自盒化助手 + 池 + 小地图
 
 表面是**挂在模板根上的附着行为**（不是可继承的 `Canvas` 基类），与 WPF 逐项对齐；
-节点/连线的样子由模板的 `.jalxaml` 决定。文件构成：
+节点/连线的样子由模板的 `.cs` 视图类决定。文件构成：
 
 | 文件 | 角色 | 附着属性 |
 |---|---|---|
@@ -109,42 +109,42 @@ RegisterInterpolator(typeof(SolidColorBrush), new BrushSampler());  // 同一个
 
 其余角色都只伺候这一个表面：节点/连线视图由 `ViewPool` 建出的 `ViewSourcePipeline` 池化到画布，网格装饰器**由模板提供**
 （适配器只按 `IWorkflowGridDecorator` 收），选择器是模板的 `DataTemplateSelector`。
-**改「画布怎么动」先打开 `WorkflowSurfaceBehavior.cs`；改「卡片/连线长什么样」在模板的 `.jalxaml` 里。**
+**改「画布怎么动」先打开 `WorkflowSurfaceBehavior.cs`；改「卡片/连线长什么样」在模板的 `.cs` 视图类里。**
 
-### 3.2 模板与 Trimmed demo 是「标记 + 薄 code-behind」
+### 3.2 模板与 Trimmed demo 是「单文件 C# 视图」
 
-模板产物与 Trimmed demo 同形：`workflow-{tree,node,slot,link}-view` 各是一对 `.jalxaml` + `.jalxaml.cs`，
-标记里声明部件、写绑定、挂附着行为，code-behind 只剩 `InitializeComponent`。
-`workflow-grid-decorator`、`workflow-minimap-overlay`、`workflow-template-selector`
-仍是 `.cs`。逐个角色的形状见 `memory/modules/Templates/adapters/jalium.md`。
+`workflow-{tree,node,slot,link}-view` 各产出**一个 `.cs` 视图类**：构造函数建树、`RegisterName` 登记
+`PART_*`、挂附着行为、用 `SetVisualTree` 构造 `DataTemplate`。`workflow-grid-decorator`、
+`workflow-minimap-overlay`、`workflow-template-selector` 也是 `.cs`。
+逐个角色的形状见 `memory/modules/Templates/adapters/jalium.md`。
 
 ### 3.3 小地图的 `ScrollViewer` 由模板按名字接上
 
-`WorkflowMinimapOverlay.ScrollViewer` 是普通自动属性，`NavigateToCanvasLocal` 要求 `_tree` 与 `ScrollViewer` **同时非空**。**适配器会赋值**：`ScrollViewerName` DP + `ResolveScrollViewer()`（`FindName(name) is ScrollViewer viewer`，`Loaded` 时再兜一次）⇒ 模板只要写 `ScrollViewerName="PART_ScrollViewer"`（`workflow-tree-view/TemplateClass.jalxaml`）就接上，宿主不必自己赋（Trimmed demo 宿主是标记，没有 `ScrollViewer = viewer`）。（非 Trimmed demo `Examples/Workflow/Jalium/` 走 `Minimap(viewer)` 构造器。）
+`WorkflowMinimapOverlay.ScrollViewer` 是普通自动属性，`NavigateToCanvasLocal` 要求 `_tree` 与 `ScrollViewer` **同时非空**。**适配器会赋值**：`ScrollViewerName` DP + `ResolveScrollViewer()`（`FindName(name) is ScrollViewer viewer`，`Loaded` 时再兜一次）⇒ 模板在构造 minimap 时设 `ScrollViewerName = "PART_ScrollViewer"`（`workflow-tree-view/TemplateClass.cs`）就接上，宿主不必自己赋（Trimmed demo 的树也是代码构造）。（非 Trimmed demo `Examples/Workflow/Jalium/` 走 `Minimap(viewer)` 构造器。）
 
 ### 3.4 画布变换的通道：`CanvasTransform` 附着属性
 
-视图池没有 `UpdateRenderTransforms` 这对镜像方法（`git grep -n UpdateRenderTransforms -- Src Examples` 零命中）。画布变换的通道是附着属性：表面把世界位移作为 `WorkflowSurfaceBehavior.CanvasTransform` 发布在**宿主**上（`CanvasTransformProperty` 注册，`ApplyLayout` 里 `SetCanvasTransform` 写入），tree-view 模板的 `UserControl` 把同一个 DP **用一个 CLR 属性再暴露一次**（`workflow-tree-view/TemplateClass.jalxaml.cs` 的 `CanvasTransform => GetValue(CanvasTransformProperty)`）——因为本家的绑定**读不到括号路径**（`(Canvas.Left)` 也不行，见 §〇）——节点/连线模板于是绑 `RenderTransform="{Binding CanvasTransform, RelativeSource={RelativeSource AncestorType=UserControl}}"`（`workflow-tree-view/TemplateClass.jalxaml` 的两处）。**同一个 DP 对象、同一个值、同一种通知，只是换了个名字给绑定看得见。**
+视图池没有 `UpdateRenderTransforms` 这对镜像方法（`git grep -n UpdateRenderTransforms -- Src Examples` 零命中）。画布变换的通道是附着属性：表面把世界位移作为 `WorkflowSurfaceBehavior.CanvasTransform` 发布在**宿主**上（`CanvasTransformProperty` 注册，`ApplyLayout` 里 `SetCanvasTransform` 写入）。tree-view 把同一个 DP **用一个 CLR 属性再暴露一次**（`workflow-tree-view/TemplateClass.cs` 的 `CanvasTransform => GetValue(CanvasTransformProperty)`），并在 `OnPropertyChanged` 里把 `Transform` 推给 `Canvas.Children` 上每个池化视图的 `RenderTransform`；node / link 在 `DataContextChanged` / `Loaded` 时从祖先读一次同名属性。**同一个 DP 对象、同一个值、同一种通知；不走绑定。**
 
 ---
 
 ## 四、与 WPF 的对齐
 
-**以 WPF 为基准。** Jalium 有完整的 `.jalxaml` 工具链，与另外六家同形：
+**以 WPF 为基准。** 适配器保留完整的 `.jalxaml` 工具链，但 item template 走代码优先，不要求与另外六家同形：
 
 | | 适配器 | 模板与 Trimmed demo |
 |---|---|---|
-| 表面 | `WorkflowSurfaceBehavior`（附着行为，按名字认领部件） | 标记里挂 `WorkflowSurfaceBehavior.*`、给部件起 `x:Name` |
-| 池化 | `ViewPool`（挂点）+ `ViewHosting/`（`ViewSourcePipeline` 闭合 Core 池；`ViewFactory` 三级回退） | 标记里绑 `ViewPool.ItemsSource` / `TemplateSelector` |
+| 表面 | `WorkflowSurfaceBehavior`（附着行为，按名字认领部件） | 构造函数里设 `WorkflowSurfaceBehavior.*`、`RegisterName` 登记部件 |
+| 池化 | `ViewPool`（挂点）+ `ViewHosting/`（`ViewSourcePipeline` 闭合 Core 池；`ViewFactory` 三级回退） | 代码里 `ViewPool.SetItemsSource` / `SetTemplateSelector`，选择器同时放进 `Resources["WorkflowTemplateSelector"]` |
 | 小地图 | `WorkflowMinimapOverlay`（可继承） | 薄子类设四个颜色；`ScrollViewerName` 接上（§3.3） |
-| 节点 | `WorkflowNodeDragBehavior` + `WorkflowSlotLayoutBehavior` | 卡片是 `.jalxaml` 的 `UserControl` |
+| 节点 | `WorkflowNodeDragBehavior` + `WorkflowSlotLayoutBehavior` | 卡片是 `.cs` 的 `UserControl` |
 | 连线 | `WorkflowLinkBounds`（自盒化助手） | 自己的控件 + 自己的 `OnRender` |
 | 网格 | 只按 `IWorkflowGridDecorator` 收 | **整个渲染器在模板里**（`sealed class : Grid`） |
-| 端口 | `WorkflowSlotLayoutBehavior` 量测后写回 `slot.Anchor` | 标记里声明槽控件（`PART_InputSlot` / `PART_OutputSlots`） |
+| 端口 | `WorkflowSlotLayoutBehavior` 量测后写回 `slot.Anchor` | 代码里建 `PART_InputSlot` / `PART_OutputSlots` 并 `RegisterName` |
 
-**画布变换是唯一换了一种写法的**：WPF 的模板用 `Path=(behaviors:…Transform)` 读附着属性，
-而本家的绑定**读不到括号路径**（§〇 实测：连 `(Canvas.Left)` 也不行）—— 于是 tree-view 模板的类把那
-同一个 DP **用一个 CLR 属性再暴露一次**，模板改绑那个名字（§3.4）。
+**画布变换也不是绑定**：WPF 的模板用 `Path=(behaviors:…Transform)` 读附着属性，而本家的绑定
+**读不到括号路径**（§〇 实测：连 `(Canvas.Left)` 也不行）—— 于是 tree-view 把同一个 DP 用一个 CLR
+属性再暴露一次，并在属性变化时把 `Transform` 推给池化子视图（§3.4）。
 
 ⇒ 剩下与 WPF 的差异只有**实测挡住**的那几条（括号路径、渲染器盒裁剪、没有 `LayoutUpdated`），
 清单与依据在 [`WorkflowSystem/adapters/jalium.md` §三](../WorkflowSystem/adapters/jalium.md)。
@@ -153,7 +153,7 @@ RegisterInterpolator(typeof(SolidColorBrush), new BrushSampler());  // 同一个
 
 引用 `VeloxDev.Jalium` 工程的宿主只有 `Examples/Transition/Jalium/Demo/`、`Src/Test/AutoTest/Samplers/VeloxDev.SamplerTest.csproj`（只反射）、`Examples/Workflow/Jalium Trimmed/Demo/`（标记 + 附着行为 + 池化）与 `Examples/Workflow/Jalium/Demo/`（只派生 `WorkflowMinimapOverlay`，不接池化）。过渡轴真被跑；Workflow 基类被 Trimmed demo 与模板真派生。
 
-**零消费者**：选择器的 `SlotTemplate` / `TreeTemplate`（模板 `workflow-template-selector/TemplateClass.cs`）—— 所有宿主只给节点与连线两项赋值（`workflow-tree-view/TemplateClass.jalxaml` 只写 `NodeTemplate=` 与 `LinkTemplate=`），插槽与树 item 从不进池；若进了而模板未设，`SelectTemplate` 会抛 `InvalidOperationException`。
+**零消费者**：选择器的 `SlotTemplate` / `TreeTemplate`（模板 `workflow-template-selector/TemplateClass.cs`）—— 所有宿主只给节点与连线两项赋值（`workflow-tree-view/TemplateClass.cs` 只设 `NodeTemplate` 与 `LinkTemplate`），插槽与树 item 从不进池；若进了而模板未设，`SelectTemplate` 会抛 `InvalidOperationException`。
 
 ⇒ 改任何一处之前先确认那条路上真的有调用者。
 
@@ -200,8 +200,8 @@ RegisterInterpolator(typeof(SolidColorBrush), new BrushSampler());  // 同一个
 | 槽的锚点（量测写回 `slot.Anchor`） | `WorkflowSystem/AttachedBehaviors/WorkflowSlotLayoutBehavior.cs` |
 | 模型事件转接（node / slot / tree sink） | `WorkflowSystem/AttachedBehaviors/WorkflowEvents.cs`（转发在 Core `WorkflowEventRelay`） |
 | 网格线与标尺的数学 / 刻度 / 标签 | **模板** `Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-grid-decorator/TemplateClass.cs`（`sealed class : Grid, IWorkflowGridDecorator`，整个渲染器都在里面） |
-| 卡片长什么样 | **模板** `workflow-node-view/TemplateClass.jalxaml`（`UserControl` + `WorkflowSlotLayoutBehavior` / `WorkflowNodeDragBehavior`） |
-| 连线的几何与自盒化 | 自盒化助手 `WorkflowSystem/AttachedBehaviors/WorkflowLinkBounds.cs` + **模板** `workflow-link-view/TemplateClass.jalxaml.cs`（`Refresh` 摆盒、`BuildCurve` 烘焙、`OnRender` 画） |
+| 卡片长什么样 | **模板** `workflow-node-view/TemplateClass.cs`（`UserControl` + `WorkflowSlotLayoutBehavior` / `WorkflowNodeDragBehavior`） |
+| 连线的几何与自盒化 | 自盒化助手 `WorkflowSystem/AttachedBehaviors/WorkflowLinkBounds.cs` + **模板** `workflow-link-view/TemplateClass.cs`（`Refresh` 摆盒、`BuildCurve` 烘焙、`OnRender` 画） |
 | 端口在哪、怎么命中 | 适配器 `WorkflowSlotLayoutBehavior.cs`（量测写回 `slot.Anchor`）+ Core `WorkflowSurfaceMath` |
 | 视图池、每元素视图的创建/复用/回收 | `WorkflowSystem/ViewHosting/`（`ViewSourcePipeline.cs` 闭合 Core 池，各层一文件；挂点 `ViewPool.cs`；`DataTemplate` 由模板产出） |
 | 「item 类型 → 视图」的模板分派 | **模板** `workflow-template-selector/TemplateClass.cs`（`sealed class : DataTemplateSelector`）+ `ViewPool.TemplateSelector` |

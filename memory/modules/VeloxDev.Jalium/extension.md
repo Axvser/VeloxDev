@@ -1,9 +1,9 @@
 # VeloxDev.Jalium — 扩展
 
-> 本适配器是标记驱动（`.jalxaml`），与 WPF 同形。角色机制与平台差异的落点以
+> 适配器本身仍可用 `.jalxaml`；**item template 代码优先**（每个视图条目一个 `.cs` 类）。角色机制与平台差异的落点以
 > [WorkflowSystem/adapters/jalium.md](../../WorkflowSystem/adapters/jalium.md) §一 与 §〇 为准。
 
-> 读法：七角色契约、附着属性名、注册位置在 `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3 —— **Jalium 侧这七个角色由适配器的附着行为 + 静态助手提供（网格装饰器归模板），模板是标记 + 薄 code-behind**（见下 §一）。
+> 读法：七角色契约、附着属性名、注册位置在 `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3 —— **Jalium 侧这七个角色由适配器的附着行为 + 静态助手提供（网格装饰器归模板），模板是单文件 C# 视图类**（见下 §一）。
 > 两条轴上「这家和别家不一样」的地方在 `memory/modules/{TransitionSystem,WorkflowSystem,Templates}/adapters/jalium.md`。
 > 目录与轴的对照、登记表所在、csproj 的取值、陷阱清单见 `architecture.md`。
 
@@ -17,13 +17,13 @@
 | 换线程句柄 / 优先级 / 解释器 | 改 `TransitionSchedulerCore<UIThreadInspector, TransitionInterpreter, DispatcherPriority>` 的类型实参 | `TransitionSystem/TransitionScheduler.cs` |
 | 一条过渡时长预设 | `TransitionEffects` 的三个静态属性（可 `set`，进程级） | `TransitionSystem/TransitionEffects.cs` 的 `Empty` / `Theme` / `Hover` |
 | 让 `.Property(...)` 能顺滑写某个 Jalium 类型 | 加一个 `Property(Expression<Func<T, TXxx>>, TXxx, object?)` 重载 | `TransitionSystem/Transition.cs`（**这一家的重载都在这里**） |
-| 加 / 换工作流表面 | 在 item template 的 `UserControl` 根上写 `behaviors:WorkflowSurfaceBehavior.*`（具名部件 + `ZoomEnabled` + `LinkMenuKey`）；要改手势/命中/视口/菜单数学就改表面行为 | `Src/Templates/…/workflow-tree-view/TemplateClass.jalxaml`、`WorkflowSystem/AttachedBehaviors/WorkflowSurfaceBehavior.cs` |
-| 卡片长什么样 | 改 `workflow-node-view` 的标记（`UserControl` + `Viewbox` + 设计尺寸 `Grid`），节点拖拽挂 `WorkflowNodeDragBehavior` | `Src/Templates/…/workflow-node-view/TemplateClass.jalxaml` |
-| 换连线外观（颜色 / 线宽 / 命中 / 虚线段） | 改 `workflow-link-view` 的 code-behind（`UserControl`，`LineColor` DP + `TemplateLinkColor`/`TemplateLinkThickness` 符号）；自盒化助手在适配器 | `Src/Templates/…/workflow-link-view/TemplateClass.jalxaml.cs`、`WorkflowSystem/AttachedBehaviors/WorkflowLinkBounds.cs` |
-| 换网格 / 标尺外观 | 改 `workflow-grid-decorator`（`sealed class : Grid, IWorkflowGridDecorator`，**整个渲染器都在这一个文件里**），设调色板与 `GridStep` / `MajorLineEvery` | `Src/Templates/…/workflow-grid-decorator/TemplateClass.cs` |
-| 端口位置（`slot.Anchor`）与卡片设计尺寸 | `slot.Anchor` 由 `WorkflowSlotLayoutBehavior` 量测写回；卡片设计尺寸写在该条目的标记里（`Viewbox` 内固定 260×180） | `WorkflowSystem/AttachedBehaviors/WorkflowSlotLayoutBehavior.cs`、`Src/Templates/…/workflow-node-view/TemplateClass.jalxaml` |
-| 端口图形 | 改 `workflow-slot-view` 的标记（`UserControl` + `Path`）与 code-behind 的 `SlotState` 配色；连接手势挂 `WorkflowSlotConnectionBehavior` | `Src/Templates/…/workflow-slot-view/TemplateClass.jalxaml(.cs)` |
-| 换「item 类型 → 视图」的分派 | 在 tree-view 模板的 `Resources` 里改 `DataTemplate` 与 selector（现在是 `sealed class : DataTemplateSelector`） | `Src/Templates/…/workflow-template-selector/TemplateClass.cs` |
+| 加 / 换工作流表面 | 在 tree 的构造函数里设 `WorkflowSurfaceBehavior.*`（具名部件 + `ZoomEnabled` + `LinkMenuKey`）并 `RegisterName` 注册部件；要改手势/命中/视口/菜单数学就改表面行为 | `Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-tree-view/TemplateClass.cs`、`WorkflowSystem/AttachedBehaviors/WorkflowSurfaceBehavior.cs` |
+| 卡片长什么样 | 改 `workflow-node-view` 的构造函数（`UserControl` + `Viewbox` + 设计尺寸 `Grid`），节点拖拽挂 `WorkflowNodeDragBehavior` | `Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-node-view/TemplateClass.cs` |
+| 换连线外观（颜色 / 线宽 / 命中 / 虚线段） | 改 `workflow-link-view` 的视图类（`UserControl`，`LineColor` DP + `TemplateLinkColor`/`TemplateLinkThickness` 符号）；自盒化助手在适配器 | `Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-link-view/TemplateClass.cs`、`WorkflowSystem/AttachedBehaviors/WorkflowLinkBounds.cs` |
+| 换网格 / 标尺外观 | 改 `workflow-grid-decorator`（`sealed class : Grid, IWorkflowGridDecorator`，**整个渲染器都在这一个文件里**），设调色板与 `GridStep` / `MajorLineEvery` | `Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-grid-decorator/TemplateClass.cs` |
+| 端口位置（`slot.Anchor`）与卡片设计尺寸 | `slot.Anchor` 由 `WorkflowSlotLayoutBehavior` 量测写回；卡片设计尺寸写在该条目的构造函数里（`Viewbox` 内固定 260×180） | `WorkflowSystem/AttachedBehaviors/WorkflowSlotLayoutBehavior.cs`、`Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-node-view/TemplateClass.cs` |
+| 端口图形 | 改 `workflow-slot-view` 的构造（`UserControl` + `Ellipse`）与 `SlotState` 配色；连接手势挂 `WorkflowSlotConnectionBehavior` | `Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-slot-view/TemplateClass.cs` |
+| 换「item 类型 → 视图」的分派 | 在 tree 代码里换 `DataTemplate`（`SetVisualTree`）与 selector（`sealed class : DataTemplateSelector`），同时交给 `ViewPool` 与 `Resources["WorkflowTemplateSelector"]` | `Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-template-selector/TemplateClass.cs` |
 | 换池化行为 | 改 `ViewPool` 的两个附着属性，或替换 `ViewHosting/` 里的层（批策略是 Core 的 `AdaptiveViewPoolPolicy`） | `WorkflowSystem/AttachedBehaviors/ViewPool.cs`、`WorkflowSystem/ViewHosting/` |
 | 小地图换皮 | 继承 `WorkflowMinimapOverlay`（`public class`，可继承），设四色；模板只产出一个薄派生 | `WorkflowSystem/AttachedBehaviors/WorkflowMinimapOverlay.cs` |
 | 让 DynamicTheme 在这一家真动画 | 覆写 `InterpolatorCore.CreateScheduler` —— **已实现但本仓库无人调用** | `TransitionSystem/Interpolator.cs` 的 `CreateScheduler`；理由见 `architecture.md` §一 |
@@ -33,7 +33,7 @@
 - **平台机制都在适配器附着行为里**：`WorkflowSurfaceBehavior`（手势/视口/命中/菜单）、`WorkflowSlotLayoutBehavior`（量测写回锚点）、`WorkflowNodeDragBehavior`（节点拖拽）、`WorkflowSlotConnectionBehavior`（连接手势）、`WorkflowEvents`（模型事件转接）、`WorkflowLinkBounds`（连线自盒化）。模板里不放第二份 —— 但**网格/标尺是例外**：它整块在模板的 `workflow-grid-decorator` 里（适配器只留 `IWorkflowGridDecorator` 接口）。
 - **没有程序集级入口，也没有 `Initialize()`**：全模块唯一静态构造是 `Interpolator` 的静态构造。
 - **没有 `ThemeValueConverters.cs`，也没有主题 demo**：这一条轴在这家是空的（`architecture.md` §一）。
-- **有标记语言**（`.jalxaml`），所以宿主本来就不需要自己 `NameScope.SetNameScope` + `RegisterName`：表面与槽布局行为都用 `FrameworkElement.FindName` 在模板的 name scope 里按 `x:Name` 取部件（`.jalxaml` 工具链 + `FindName` 已实测可用，见 `WorkflowSystem/adapters/jalium.md` §2.2）。
+- **模板是代码优先的**：`Name` 赋值不进 namescope，**必须** `NameScope.SetNameScope` + `RegisterName`；表面与槽布局行为都用 `FrameworkElement.FindName` 按登记名取部件（见 `WorkflowSystem/adapters/jalium.md` §2.2）。
 - **没有 `adapters/` 子目录**：模块名本身就是平台。
 - **没有「注册一个 ViewModel 类型」的地方**：适配器不 `new` Tree/Node，只消费宿主给的模型。
 
@@ -55,7 +55,7 @@
 | 8 | 把 `.Property(...)` 的某个重载「补进 Core」 | Core 的 `TransitionCore<...>` 里**一个 `Property` 都没有**，重载分别写在各家适配器里，数量不等 —— 补进 Core 等于改七家的形状 | 重载留在本家 `TransitionSystem/Transition.cs` | `Src/Core/VeloxDev.Core/TransitionSystem/Effects/Transition.cs` 全文无 `Property` 方法 |
 | 9 | 让 `AttachedBehaviors/` 里的东西直接驱动一个 `Transition<T>`（或反过来） | 两条轴在程序集内互不引用是既成事实；跨一条就再也拆不开 | 想跨轴就在宿主侧接线 | `architecture.md` §一 |
 | 10 | 按别家的条数猜这一家有几种采样器 | 条数本来就不等（各家的采样器与登记数量各不相同） | 按 `Interpolator` 静态构造现读 | 同左 |
-| 11 | 在模板/demo 里重写适配器行为已经做掉的机制（自己管缩放/视口、自己算端口锚点、自己写连线自盒化） | 机制与策略会分叉；两边都会编译通过，出问题时看不出谁是对的 | 平台机制改 `WorkflowSystem/AttachedBehaviors/` 下的行为 / 助手，策略留模板标记或 code-behind，分层判据见 `layer-ownership-specifications.md` | `architecture.md` §四；`Src/Templates/…/workflow-*`（表面/卡片/槽/连线是标记 + 薄 code-behind，网格/小地图/选择器是 `.cs`） |
+| 11 | 在模板/demo 里重写适配器行为已经做掉的机制（自己管缩放/视口、自己算端口锚点、自己写连线自盒化） | 机制与策略会分叉；两边都会编译通过，出问题时看不出谁是对的 | 平台机制改 `WorkflowSystem/AttachedBehaviors/` 下的行为 / 助手，策略留模板的 C# 视图类，分层判据见 `layer-ownership-specifications.md` | `architecture.md` §四；`Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-*`（七项都是 `.cs`） |
 
 ---
 
@@ -73,23 +73,23 @@
 
 ### B. 加 / 换一个工作流视图角色
 
-**这条路是「标记 + 薄 code-behind + 适配器附着行为」。** 平台机制都在适配器行为里（§一），模板只写形状与绑定：
+**这条路是「单文件 C# 视图 + 适配器附着行为」。** 平台机制都在适配器行为里（§一），模板只建树、登记部件、设附着属性：
 
-1. **表面**：item template 的 `UserControl` 根写 `behaviors:WorkflowSurfaceBehavior.*` 具名部件（`ScrollViewerName`/`CanvasName`/`GridDecoratorName`/`PointerPressSourceName`/`MinimapOverlayName`），配上 `ZoomEnabled` 与 `LinkMenuKey`。要改**手势/命中/视口/菜单数学**时改 `WorkflowSurfaceBehavior.cs`，不在模板里补代码。
-2. **卡片**：改 `workflow-node-view` 的 `.jalxaml`（`UserControl` + `Viewbox` + 设计尺寸 `Grid`，插槽控件的 `PART_*` 名要和 `WorkflowSlotLayoutBehavior` 的 `SlotNames` / `SlotEnumeratorNames` 对上）；标题栏挂 `WorkflowNodeDragBehavior`。**端口位置不靠卡片画** —— 由 `WorkflowSlotLayoutBehavior` 量测写回 `slot.Anchor`，命中读它。
-3. **连线**：改 `workflow-link-view` 的 `.jalxaml.cs`（`LineColor` DP、`Refresh` 里的自盒化调用、`BuildCurve` 的烘焙、`OnRender` 的笔）。自盒化助手 `WorkflowLinkBounds` 在适配器里，别在模板里造第二份。
+1. **表面**：tree 的构造函数设 `WorkflowSurfaceBehavior.*` 具名部件（`ScrollViewerName`/`CanvasName`/`GridDecoratorName`/`PointerPressSourceName`/`MinimapOverlayName`），配上 `ZoomEnabled` 与 `LinkMenuKey`，并 `RegisterName` 每个 `PART_*`。要改**手势/命中/视口/菜单数学**时改 `WorkflowSurfaceBehavior.cs`，不在模板里补代码。
+2. **卡片**：改 `workflow-node-view/TemplateClass.cs`（`UserControl` + `Viewbox` + 设计尺寸 `Grid`，`PART_*` 名要和 `WorkflowSlotLayoutBehavior` 的 `SlotNames` / `SlotEnumeratorNames` 对上，并 `RegisterName`）；标题栏挂 `WorkflowNodeDragBehavior`。**端口位置不靠卡片画** —— 由 `WorkflowSlotLayoutBehavior` 量测写回 `slot.Anchor`，命中读它。
+3. **连线**：改 `workflow-link-view/TemplateClass.cs`（`LineColor` DP、`Refresh` 从模型同步端点、自盒化调用、`BuildCurve` 的烘焙、`OnRender` 的笔）。自盒化助手 `WorkflowLinkBounds` 在适配器里，别在模板里造第二份。
 4. **网格/标尺**：改 `workflow-grid-decorator/TemplateClass.cs`（`sealed class : Grid, IWorkflowGridDecorator`），设调色板与 `GridStep` / `MajorLineEvery`。
-5. **端口图形与连接手势**：改 `workflow-slot-view` 的标记与 code-behind（`SlotState` 配色），手势挂 `WorkflowSlotConnectionBehavior`。**没有 `WorkflowPortLayout` 值了** —— 端口位置是量测出来的。
-6. **选择器**：改 `workflow-template-selector/TemplateClass.cs`（`sealed class : DataTemplateSelector`，一组 `DataTemplate?` 属性），tree-view 模板的 `Resources` 里构造它并交给 `ViewPool.TemplateSelector`（或由表面行为按资源键设）。
-7. **模板与 Trimmed demo 是镜像**（`Src/Templates/…/working/content/` 与 `Examples/Workflow/Jalium Trimmed/Demo/Views/Workflow/`），同一笔改两处；改完跑 `Src/Test/Harness/verify-workflow-item-templates-all.ps1 -Platform Jalium -Strict`（`verify-jalium-item-templates.ps1` 是它的转发器，调用照旧可用）。
+5. **端口图形与连接手势**：改 `workflow-slot-view/TemplateClass.cs`（`Ellipse` 与 `SlotState` 配色），手势挂 `WorkflowSlotConnectionBehavior`。**没有 `WorkflowPortLayout` 值了** —— 端口位置是量测出来的。
+6. **选择器**：改 `workflow-template-selector/TemplateClass.cs`（`sealed class : DataTemplateSelector`，一组 `DataTemplate?` 属性），tree 代码里构造它，同时交给 `ViewPool.TemplateSelector` 与 `Resources["WorkflowTemplateSelector"]`。
+7. **模板与 Trimmed demo 是镜像**（`Src/Templates/VeloxDev.Jalium.Templates/working/content/working/content/` 与 `Examples/Workflow/Jalium Trimmed/Demo/Views/Workflow/`），同一笔改两处；改完跑 `Src/Test/Harness/verify-workflow-item-templates-all.ps1 -Platform Jalium -Strict`（`verify-jalium-item-templates.ps1` 是它的转发器，调用照旧可用）。
 
 ### C. 让宿主接上适配器
 
-Jalium 适配器对外提供：过渡轴的 `Transition<T>`、整套工作流附着行为（表面/槽布局/节点拖拽/连接手势/模型事件/自盒化助手 + 视图池两件套 + 小地图）。宿主接线**全是标记**（Trimmed demo 的 `MainWindow.jalxaml` + `Views/MainView.jalxaml.cs` 里没有一行接线 —— 那个文件只干两件事：`LoadTree` 造三个示例节点并配槽位选择器，然后把树交给 `DataContext`）：
+Jalium 适配器对外提供：过渡轴的 `Transition<T>`、整套工作流附着行为（表面/槽布局/节点拖拽/连接手势/模型事件/自盒化助手 + 视图池两件套 + 小地图）。宿主窗口仍可用标记，但 tree 自身是代码构造的（Trimmed demo 的 `Views/MainView.jalxaml.cs` 只做两件事：`LoadTree` 造三个示例节点并配槽位选择器，然后把树交给 `DataContext`）：
 
-1. **表面**：把 tree-view 条目的 `UserControl` 放进窗口，根上写 `behaviors:WorkflowSurfaceBehavior.*`。**`CanvasName` / `TemplateSelector` 缺一，池里就什么也不出**（`ViewPool` 两个 DP 要都非空）。
-2. **池化自动完成**：`PART_Canvas` 上写 `behaviors:ViewPool.ItemsSource="{Binding Helper.VisibleItems}"` 与 `behaviors:ViewPool.TemplateSelector="{StaticResource WorkflowTemplateSelector}"`，树由 `DataContext` 进来（表面行为 `BindTree` 里 `host.DataContext as ITreeComponent`）。**没有 `AttachScrollViewer` / `SetTree` 这些宿主调用了。**
-3. **小地图**：`MinimapOverlay` 写在标记里，`ScrollViewerName="PART_ScrollViewer"` —— `ResolveScrollViewer()` 自己 `FindName` 接上（`WorkflowMinimapOverlay.ScrollViewerName` / `ResolveScrollViewer`），不必宿主赋 `ScrollViewer`。
+1. **表面**：把 tree-view 条目的 `UserControl` 放进窗口。**`CanvasName` / `TemplateSelector` 缺一，池里就什么也不出**（`ViewPool` 两个 DP 要都非空）。
+2. **池化自动完成**：tree 代码里 `ViewPool.SetItemsSource(canvas, tree.GetHelper().VisibleItems)`、`ViewPool.SetTemplateSelector(canvas, selector)`，并把 selector 放进 `Resources[WorkflowSurfaceBehavior.TemplateSelectorKey]`；树由 `DataContext` 进来（表面行为 `BindTree` 里 `host.DataContext as ITreeComponent`）。**没有 `AttachScrollViewer` / `SetTree` 这些宿主调用了。**
+3. **小地图**：tree 构造 `MinimapOverlay` 时设 `ScrollViewerName = "PART_ScrollViewer"` —— `ResolveScrollViewer()` 自己 `FindName` 接上（`WorkflowMinimapOverlay.ScrollViewerName` / `ResolveScrollViewer`），不必宿主赋 `ScrollViewer`。
 4. **缩放与视口全归表面**：`ZoomEnabled="True"` 之后 Ctrl+滚轮由 `WorkflowSurfaceBehavior.OnZoomPreviewMouseWheel` 处理，`ZoomPin`（250ms）与 `NotifyZoomCommitted` 都在表面内部。**宿主零调用者。**
 
 ### D. 给 `.Property(...)` 加一个重载

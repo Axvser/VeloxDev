@@ -63,10 +63,7 @@
   },
   "primaryOutputs": [
     {
-      "path": "TemplateClass.jalxaml"
-    },
-    {
-      "path": "TemplateClass.jalxaml.cs"
+      "path": "TemplateClass.cs"
     }
   ]
 }

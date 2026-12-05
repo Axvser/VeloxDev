@@ -106,7 +106,7 @@ $configs = [ordered]@{
         MirrorNamespaces = @('Demo.Views.Workflow')
         ProbeNs         = 'Probe.Views'
         ProbeKind       = 'Jalium'
-        MarkupExt       = '.jalxaml'
+        # Every Jalium item is code-first: the tree, node, slot and link views are single .cs files.
         RazorAllMarkup  = $false
         MirrorBase      = @{}
         Aliases         = [ordered]@{}
@@ -351,7 +351,7 @@ function New-ProbeProject($config, [string] $probeDir) {
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Jalium.UI.Desktop" Version="26.10.9" />
+    <PackageReference Include="Jalium.UI.Desktop" Version="26.11.0" />
     <ProjectReference Include="$adapter" />
   </ItemGroup>
 </Project>
