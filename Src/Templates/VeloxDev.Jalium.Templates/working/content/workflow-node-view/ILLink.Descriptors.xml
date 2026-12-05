@@ -1,6 +1,0 @@
-<!-- Keeps VirtualizingStackPanel's parameterless constructor for the compiled ItemsPanelTemplate. -->
-<linker>
-  <assembly fullname="Jalium.UI.Managed">
-    <type fullname="Jalium.UI.Controls.VirtualizingStackPanel" preserve="public" />
-  </assembly>
-</linker>

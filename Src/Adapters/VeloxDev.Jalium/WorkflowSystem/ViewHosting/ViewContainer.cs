@@ -77,7 +77,7 @@ public sealed class ViewContainer : IViewContainer<Panel, FrameworkElement, IWor
 
     private sealed class ReleasedItems
     {
-        public List<(ItemsControl Control, BindingBase? Binding, object? LocalValue)> Entries { get; } = [];
+        public List<(ItemsControl Control, BindingBase Binding)> Entries { get; } = [];
     }
 
     private static void ReleaseItems(FrameworkElement view)
@@ -93,11 +93,11 @@ public sealed class ViewContainer : IViewContainer<Panel, FrameworkElement, IWor
         foreach (var control in controls)
         {
             var binding = BindingOperations.GetBindingBase(control, ItemsControl.ItemsSourceProperty);
-            state.Entries.Add((control, binding, binding is null ? control.ItemsSource : null));
-            // Jalium 的 ClearValue / 赋 null 都留着绑定表达式，DataContext 一变又推回来；
-            // 先 ClearBinding 摘掉表达式，再清本地值，集合订阅才真正断开。
             if (binding is not null)
             {
+                // 绑定可以安全恢复：BindingBase 不持有模型。局部值不能恢复 —— 它通常就是上一个
+                // 节点的模型集合，恢复会把旧模型重新挂回池化视图，并在激活瞬间生成一批旧容器。
+                state.Entries.Add((control, binding));
                 BindingOperations.ClearBinding(control, ItemsControl.ItemsSourceProperty);
             }
 
@@ -138,16 +138,9 @@ public sealed class ViewContainer : IViewContainer<Panel, FrameworkElement, IWor
 
         s_released.Remove(view);
 
-        foreach (var (control, binding, localValue) in state.Entries)
+        foreach (var (control, binding) in state.Entries)
         {
-            if (binding is not null)
-            {
-                BindingOperations.SetBinding(control, ItemsControl.ItemsSourceProperty, binding);
-            }
-            else if (localValue is not null)
-            {
-                control.ItemsSource = (IEnumerable)localValue;
-            }
+            BindingOperations.SetBinding(control, ItemsControl.ItemsSourceProperty, binding);
         }
     }
 

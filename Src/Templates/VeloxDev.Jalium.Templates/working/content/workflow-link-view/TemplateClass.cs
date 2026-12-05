@@ -198,8 +198,8 @@ public class TemplateClass : UserControl
     {
         for (var current = VisualTreeHelper.GetParent(this); current is not null; current = VisualTreeHelper.GetParent(current))
         {
-            if (current is UserControl host
-                && host.GetType().GetProperty("CanvasTransform")?.GetValue(host) is Transform transform)
+            if (current is FrameworkElement host
+                && WorkflowSurfaceBehavior.GetCanvasTransform(host) is Transform transform)
             {
                 RenderTransform = transform;
                 return;
@@ -260,6 +260,23 @@ public class TemplateClass : UserControl
         }
     }
 
+    // 一条既有 link 被重连到别的槽时，端点引用会换；只订住旧端点的节点会导致新端点移动不再刷新。
+    private void Rewatch(ILinkComponent link)
+    {
+        if (ReferenceEquals(link.Sender, _sender) && ReferenceEquals(link.Receiver, _receiver))
+        {
+            return;
+        }
+
+        Unhook();
+        _modelChanged = (_, _) => ScheduleRefresh();
+        _sender = link.Sender;
+        _receiver = link.Receiver;
+        Watch(_sender);
+        Watch(_receiver);
+        Watch(link);
+    }
+
     private void Unhook()
     {
         if (_modelChanged is not null)
@@ -303,6 +320,7 @@ public class TemplateClass : UserControl
         var link = _link;
         if (link is not null)
         {
+            Rewatch(link);
             SyncEndpoints(link);
         }
 
@@ -313,6 +331,7 @@ public class TemplateClass : UserControl
             _pointCount = 0;
             _hasBounds = false;
             _geometryLink = null;
+            RetractPublishedCurve();
             InvalidateVisual();
             return;
         }
@@ -334,6 +353,7 @@ public class TemplateClass : UserControl
             _pointCount = 0;
             _hasBounds = false;
             _geometryLink = null;
+            RetractPublishedCurve();
             InvalidateVisual();
             return;
         }
@@ -350,6 +370,7 @@ public class TemplateClass : UserControl
         {
             _pointCount = 0;
             _geometryLink = null;
+            RetractPublishedCurve();
             InvalidateVisual();
             return;
         }
@@ -456,6 +477,13 @@ public class TemplateClass : UserControl
         }
 
         return _strokePen!;
+    }
+
+    // 同一条 link 但当前帧不画时也要收回已发布曲线；否则不可见/未就绪的旧曲线仍能命中。
+    private void RetractPublishedCurve()
+    {
+        _publishedLink?.PublishCurve(null);
+        _publishedLink = null;
     }
 
     // Extension point: change the second argument if one view no longer draws exactly one link.

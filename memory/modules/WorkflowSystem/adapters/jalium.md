@@ -87,9 +87,7 @@
 
 ### 2.2 标记与代码都走名字作用域
 
-`.jalxaml` 工具链完整
-（`Jalium.UI.Build` 的 `EnableDefaultJalxamlItems` + `**\*.jalxaml` + `JalxamlCodeBehindTask`），
-`FrameworkElement.FindName` 在 template 的 name scope 里按 `x:Name` 正常工作（实测）。**item template 现在是代码优先**：`Name` 赋值本身不进 namescope，视图类必须 `NameScope.SetNameScope` + `RegisterName` 后，表面与槽布局行为才能按名字取到部件。
+适配器包只依赖 `Jalium.UI.Controls`，`.jalxaml` 工具链（`Jalium.UI.Build` 的 `EnableDefaultJalxamlItems` + `JalxamlCodeBehindTask`）来自消费方自己引用的 `Jalium.UI.Desktop`/`Jalium.UI.Build`。`FrameworkElement.FindName` 在 template 的 name scope 里按 `x:Name` 正常工作（实测）。**item template 现在是代码优先**：`Name` 赋值本身不进 namescope，视图类必须 `NameScope.SetNameScope` + `RegisterName` 后，表面与槽布局行为才能按名字取到部件。
 
 ⚠ **两条仍要记住的边界**（实测，见 §〇）：
 - `DataTemplate` **内部**的 `x:Name` 对根 `FindName` **不可见**（与 WPF 同）。枚举器里的槽只能先拿
@@ -323,8 +321,8 @@ VeloxDev 的 Jalium 包引用低于 26.11.1，以上慢化与回归在当前树�
 ### 4.z 裁剪：`ItemsPanelTemplate` 的 `VirtualizingStackPanel`
 
 - 模板用 `ItemsPanelTemplate.SetVisualTree(() => new VirtualizingStackPanel())` 指定面板；裁剪分析仍报 IL2111（setter）与 IL2110（`_panelType` 字段）。生成视图类带 `[UnconditionalSuppressMessage("Trimming","IL2111")]` 与 `[UnconditionalSuppressMessage("Trimming","IL2110")]`，构造函数带 `[DynamicDependency(PublicParameterlessConstructor, typeof(VirtualizingStackPanel))]`（demo 的 `Views/Workflow/NodeView.cs`、模板的 `content/workflow-node-view/TemplateClass.cs`）。
-- `ILLink.Descriptors.xml` 以 `preserve="public"` 根住 `Jalium.UI.Managed` 的 `Jalium.UI.Controls.VirtualizingStackPanel`；demo 的 `Demo.csproj` 与模板包项目 `working/VeloxDev.Jalium.Templates.csproj` 各有一条 `<TrimmerRootDescriptor>`，模板包把 descriptor 放在 `content/workflow-node-view/` 随包发出。
-- Demo 的 Release `PublishTrimmed` 会出现 `Jalium.UI.Interop` 26.10.8（适配器引用）与 26.10.9（Demo 的 `Jalium.UI.Desktop`）同名原生文件 `NETSDK1152`；发布命令加 `-p:ErrorOnDuplicatePublishOutputFiles=false`。裁剪后的 Demo 启动、加载节点视图正常。
+- demo 的 `ILLink.Descriptors.xml` 用 `preserve="all"` 保留 `NodeViewModel` 与 `TreeView` 的 public 成员；`preserve="public"` 不是 ILLink 合法值。模板包不随包发 descriptor，消费者若裁剪需自行保留自己的 `Name` / `CanvasTransform`。
+- 适配器与 demo 都引 `26.11.0`，不再有跨版本同名原生文件的 `NETSDK1152`。
 
 ## 五、非 Trimmed demo 的落点
 

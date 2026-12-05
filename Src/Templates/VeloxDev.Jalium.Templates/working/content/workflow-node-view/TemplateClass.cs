@@ -191,7 +191,7 @@ public class TemplateClass : UserControl
         }
 
         var conditional = new HashSet<ISlotComponent>();
-        IReadOnlyList<IConditionalSlot>? outputs = null;
+        var outputs = new List<IConditionalSlot>();
         if (node.GetHelper() is IConditionalSlotProviders providers)
         {
             foreach (var provider in providers.Providers)
@@ -201,11 +201,11 @@ public class TemplateClass : UserControl
                     conditional.Add(item.Slot);
                 }
 
-                outputs ??= provider.Slots;
+                outputs.AddRange(provider.Slots);
             }
         }
 
-        _outputSlots.ItemsSource = outputs;
+        _outputSlots.ItemsSource = outputs.Count == 0 ? null : outputs;
 
         ISlotComponent? input = null;
         foreach (var slot in node.Slots)
@@ -240,8 +240,8 @@ public class TemplateClass : UserControl
     {
         for (var current = VisualTreeHelper.GetParent(this); current is not null; current = VisualTreeHelper.GetParent(current))
         {
-            if (current is UserControl host
-                && host.GetType().GetProperty("CanvasTransform")?.GetValue(host) is Transform transform)
+            if (current is FrameworkElement host
+                && WorkflowSurfaceBehavior.GetCanvasTransform(host) is Transform transform)
             {
                 RenderTransform = transform;
                 return;
@@ -249,6 +249,7 @@ public class TemplateClass : UserControl
         }
     }
 
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Reads the display name of the node ViewModel; a trimmed host must preserve that public property (the demo does so in ILLink.Descriptors.xml).")]
     private static object? ReadMember(object? target, string name)
         => target?.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.Instance)?.GetValue(target);
 

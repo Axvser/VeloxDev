@@ -1,7 +1,6 @@
 // VeloxDev customization: The surface is built here; its wiring lives in WorkflowSurfaceBehavior.
 // This demo adds the canvas-info HUD, the link menu entry and the host's key/wheel policy.
 using System;
-using System.Reflection;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Media;
@@ -123,8 +122,8 @@ public class TreeView : UserControl
         menu.Items.Add(delete);
         menu.Opened += (_, _) =>
         {
-            var command = menu.DataContext is { } link ? ReadMember(link, "DeleteCommand") : null;
-            typeof(MenuItem).GetProperty("Command")?.SetValue(delete, command);
+            var command = menu.DataContext is ILinkComponent link ? link.DeleteCommand : null;
+            delete.Command = command;
         };
         return menu;
     }
@@ -228,8 +227,6 @@ public class TreeView : UserControl
         }
     }
 
-    private static object? ReadMember(object target, string name)
-        => target.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.Instance)?.GetValue(target);
 
     private static Brush ParseBrush(string text)
         => ColorConverter.ConvertFromString(text) is Color color

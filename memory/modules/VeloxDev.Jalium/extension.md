@@ -102,7 +102,7 @@ Jalium 适配器对外提供：过渡轴的 `Transition<T>`、整套工作流附
 
 1. `VeloxDev.Jalium.csproj` 是**单 TFM、不带平台后缀**的 `net10.0`，csproj 顶部注释写明了理由（只用跨平台核心，不用 `Jalium.UI.Desktop`）。改成 `net10.0-windows` 会让这个包**不再能服务 Linux / Android**。
 2. csproj 里的 `ProjectReference` / `PackageReference` 是一对**互斥**的双轨（Debug `ProjectReference` / 非 Debug `PackageReference`），改一条要同时看另一条。
-3. `Jalium.UI.Controls`（适配器）与 `Jalium.UI.Desktop`（消费 demo）是**两个包、两个版本位**。适配器钉 `26.10.8`（同代码最低可编；26.10.7 没有 `MainDispatcher`，26.10.0–26.10.6 缺 `DispatcherPriority`），Jalium 的 demo 用 `26.10.9`（消费端可自行拉高）。26.11.0 的 `ScrollViewer` classic gutter 在 `ArrangeOverride` 内调用 `InvalidateMeasure`，空闲也每帧跑 layout（实测 11.0–11.2s/10s vs 26.10.9 的 8.4–9.3s），所以适配器不抬到 26.11.0。26.10.8 能编但多次测量为 9.2–12.5s/10s，所以 demo 用 26.10.9。
+3. `Jalium.UI.Controls`（适配器）与 `Jalium.UI.Desktop`（消费 demo）是**两个包**；两者都引 `26.11.0`，适配器只依赖平台中立核心，桌面宿主与 XAML 工具链由消费方自己引。
 
 ---
 
@@ -119,12 +119,12 @@ Jalium 适配器对外提供：过渡轴的 `Transition<T>`、整套工作流附
 
 > **这一家没有 `UnreachableSamplers` 条目**（`UnreachableSamplers.cs` 的条目全是 WinUI / MAUI），所以**每一个** Jalium 采样器都必须在 `JaliumEntries.All` 里被闭式解验 —— 没有「先挂个理由放着」这条退路。这条退路本身也是可证伪的：`EveryUnreachableSampler_NeedsAValueThatCannotBeBuiltHere` 会真的去构造那个端点值（`SamplerCoverageTests`）。
 
-### 4.2 加 / 换一个工作流视图角色（现在走「标记 + 薄 code-behind + 适配器附着行为」）
+### 4.2 加 / 换一个工作流视图角色（现在走「单文件 C# 视图 + 适配器附着行为」）
 
-- [ ] **平台机制**：先判断这段是不是扩展点（分层判据见 `layer-ownership-specifications.md`）。是机制 → 改 `Src/Adapters/VeloxDev.Jalium/WorkflowSystem/AttachedBehaviors/` 下对应的附着行为 / 助手；是策略（形状、配色、间距）→ 留在模板或 demo 的标记 / code-behind。
+- [ ] **平台机制**：先判断这段是不是扩展点（分层判据见 `layer-ownership-specifications.md`）。是机制 → 改 `Src/Adapters/VeloxDev.Jalium/WorkflowSystem/AttachedBehaviors/` 下对应的附着行为 / 助手；是策略（形状、配色、间距）→ 留在模板或 demo 的 C# 视图类。
 - [ ] **表面 / 卡片 / 连线 / 网格 / 选择器**：`Src/Templates/VeloxDev.Jalium.Templates/working/content/` 下对应条目（`workflow-tree-view` / `-node-view` / `-slot-view` / `-link-view` / `-grid-decorator` / `-minimap-overlay` / `-template-selector`）与镜像 `Examples/Workflow/Jalium Trimmed/Demo/Views/Workflow/`（**同形，两处一起改**）。
 - [ ] 若新表面要池化：在 `PART_Canvas` 上同时给 `ViewPool.ItemsSource` 与 `ViewPool.TemplateSelector`（**两个都要**）
-- [ ] 两套 demo 都要过：`Examples/Workflow/Jalium/Demo/`（自己写的 `NodeEditorSurface : Canvas`，不接适配器行为）与 `Examples/Workflow/Jalium Trimmed/Demo/`（标记 + 行为那条）
+- [ ] 两套 demo 都要过：`Examples/Workflow/Jalium/Demo/`（自己写的 `NodeEditorSurface : Canvas`，不接适配器行为）与 `Examples/Workflow/Jalium Trimmed/Demo/`（代码优先那条）
 - [ ] 跑 `Src/Test/Harness/verify-workflow-item-templates-all.ps1 -Platform Jalium -Strict`（旧的 `verify-jalium-item-templates.ps1` 是它的转发器）
   - 这个通用校验能抓到一类**pack 缺陷**：模板引用了自己 pack 未声明的符号 —— 例如 `jalium-v-tree` 若调用 `ColorConverter.ConvertFromString("TemplateLinkColor")` 而 tree pack 无 `linkColor` 符号，字面量会直达运行期。模板硬编码颜色，七个 tree pack 的参数集保持一致。
 - [ ] `skills/veloxdev-create-workflow/references/gui/jalium.md`

@@ -130,7 +130,7 @@
   是资源里的 `ContextMenu`，Razor 是 `.razor` 里的按钮，WinForms 是 tree 根上的 `LinkMenuKey="LinkContextMenu"` + 资源里的 `VisualContextMenu`（模板保持为空，Demo 加条目）），
   而**接线在适配层**：WPF/Avalonia/WinUI/MAUI/Jalium 五家只多一行附着属性
   `behaviors:WorkflowSurfaceBehavior.LinkMenuKey="<资源键>"`，适配器按这个键取菜单、包办订阅 / 定位 / 弹出 /
-  开合上报，**模板 code-behind 因此只剩 `InitializeComponent()`**（WPF/Avalonia/WinUI/MAUI 四家 tree-view code-behind 都只剩薄薄一层；Jalium 的 code-behind 另有那个 `CanvasTransform` 镜像属性，见 `WorkflowSystem/adapters/jalium.md` §2.4）。
+  开合上报，**模板 code-behind 因此只剩 `InitializeComponent()`**（WPF/Avalonia/WinUI/MAUI 四家 tree-view code-behind 都只剩薄薄一层；Jalium 的 tree 类另有那个 `CanvasTransform` 镜像属性，见 `WorkflowSystem/adapters/jalium.md` §2.4）。
   Razor 没有附着属性这一层：菜单是 `.razor` 里带内联 `@onclick` 的 `<LinkMenu>` 按钮（见下）。
   传键不传菜单本身：`{StaticResource}` 会在定义它的资源字典之前求值（见 [item-template-specifications.md](../../specifications/item-template-specifications.md) §五）。
   菜单落在 tree-view 而不是 link-view（连线视图不吃指针，弹出需要屏幕坐标）。
@@ -150,7 +150,7 @@
   ⚠ **MAUI 的 Trimmed demo 与模板故意分叉**：demo 是**每线一视图**
   （`Demo/Controls/Workflow/LinkView.xaml(.cs)`，节点与连线共用一个池、选择器给 `LinkTemplate`），
   而 `workflow-link-view` / `workflow-tree-view` 两个模板用 overlay 形态。
-- **Jalium 的 tree-view 在标记里引用五个兄弟条目**：`NodeView` / `LinkView` / `TemplateSelector` /
+- **Jalium 的 tree-view 在代码里引用五个兄弟条目**：`NodeView` / `LinkView` / `TemplateSelector` /
   `GridDecorator` / `MinimapOverlay`（`workflow-tree-view/TemplateClass.cs` 的构造与资源）；
   ⇒ 少生成这五条中的任一条就编译不过。见 `adapters/jalium.md`。
 
@@ -220,7 +220,7 @@ WinUI 的 tree-view **故意不绑**并在注释里写明理由（`workflow-tree
 
 `node-view` 收掉的只有机制（绑定/定位/折叠/反射读名字），**卡片长什么样是用户的设计** —— Full demo 的卡片视觉仍留在模板/宿主。
 
-**Jalium 是标记驱动（与 WPF 同形）。** 适配器不提供可继承基类，角色落成附着行为
+**Jalium 是代码优先（单文件 C# 视图类）。** 适配器不提供可继承基类，角色落成附着行为
 （见 [WorkflowSystem/adapters/jalium.md](../../WorkflowSystem/adapters/jalium.md) §一），模板是四个 `.cs` 视图类
 （tree / node / slot / link）+ 三个纯 `.cs`（grid-decorator / minimap-overlay / template-selector）。
 校验：`Src/Test/Harness/verify-workflow-item-templates-all.ps1 -Platform Jalium -Strict`。见 `extension.md` §4.1。

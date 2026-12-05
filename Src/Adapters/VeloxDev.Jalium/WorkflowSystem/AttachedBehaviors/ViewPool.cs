@@ -64,6 +64,7 @@ public static class ViewPool
     private static void Rebuild(Panel panel)
     {
         Cleanup(panel);
+        panel.Loaded -= OnPanelLoadedForRebuild;
 
         if (GetItemsSource(panel) is not { } source)
         {
@@ -80,6 +81,19 @@ public static class ViewPool
         if (sender is Panel panel)
         {
             Cleanup(panel);
+            // 卸载不是终点：同一棵树重新挂回时 DataContext/ItemsSource 的同值不会触发 DP 回调，
+            // 池必须在 Loaded 时自己重建，否则画布永久空白。
+            panel.Loaded -= OnPanelLoadedForRebuild;
+            panel.Loaded += OnPanelLoadedForRebuild;
+        }
+    }
+
+    private static void OnPanelLoadedForRebuild(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Panel panel)
+        {
+            panel.Loaded -= OnPanelLoadedForRebuild;
+            Rebuild(panel);
         }
     }
 
@@ -87,6 +101,7 @@ public static class ViewPool
     {
         // 每次重建都先摘旧处理器，否则面板会根住旧系统的整条事件链。
         panel.Unloaded -= OnPanelUnloaded;
+        panel.Loaded -= OnPanelLoadedForRebuild;
 
         if (s_systems.TryGetValue(panel, out var system))
         {

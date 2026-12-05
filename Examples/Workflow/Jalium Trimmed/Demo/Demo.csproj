@@ -1,14 +1,14 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <!--
     VeloxDev Workflow - Jalium Trimmed
 
     A node-editor demo on the Jalium.UI GUI framework using the VeloxDev.Jalium
     adapter, published with IL trimming. Debug builds consume the local adapter
-    (which ProjectReferences VeloxDev.Core); Release builds consume the NuGet
-    packages. VeloxDev.Core's buildTransitive props root it for trimming; the
-    Examples/Workflow/Directory.Build.props TrimmerRootAssembly is the in-repo
-    fallback.
+    (which ProjectReferences VeloxDev.Core); Release consumes the published Core
+    package through the adapter. Trimming relies on this project's
+    ILLink.Descriptors.xml plus Core/Jalium AOT annotations; there is no
+    TrimmerRootAssembly fallback.
 
     Publish (native Jalium shared DLLs are Debug-only on this machine):
         dotnet publish "Examples\Workflow\Jalium Trimmed\Demo" -c Release -r win-x64 -p:JaliumNativeConfiguration=Debug
@@ -36,7 +36,7 @@
     <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
 
     <SuppressTrimAnalysisWarnings>false</SuppressTrimAnalysisWarnings>
-    <NoWarn>$(NoWarn);IL2026;IL2050;IL2059;IL2067;IL2068;IL2070;IL2072;IL2073;IL2075;IL2087;IL2104;IL3000;IL3050</NoWarn>
+    <NoWarn>$(NoWarn);IL2026;IL2050;IL2059;IL2067;IL2068;IL2070;IL2072;IL2073;IL2087;IL2104;IL3000;IL3050</NoWarn>
 
     <BuildJaliumNativeProjects>false</BuildJaliumNativeProjects>
     <BuildJaliumNativeStaticProjects>false</BuildJaliumNativeStaticProjects>
@@ -50,9 +50,9 @@
   </ItemGroup>
 
   <!-- In-repo demos reference the adapter by project (consistent with the other
-       Workflow demos). The adapter itself consumes VeloxDev.Core + Jalium.UI.Desktop
-       from NuGet in Release; once VeloxDev.Jalium is published, switch this to a
-       PackageReference (and the package's buildTransitive props will root Core). -->
+       Workflow demos). Release changes the adapter's Core reference from a project
+       reference to the published package; the adapter reference itself stays a
+       project reference. -->
   <ItemGroup>
     <ProjectReference Include="..\..\..\..\Src\Adapters\VeloxDev.Jalium\VeloxDev.Jalium.csproj" />
     <!-- The Windows desktop entry package (net10.0-windows) — the app host, windowing and
