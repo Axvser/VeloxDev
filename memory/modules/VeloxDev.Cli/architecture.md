@@ -32,17 +32,22 @@ graph.json + lib/*.dll
 
 | 层 | 类型 | 职责 |
 |---|---|---|
-| 参数 | `CliOptions` | 解析 `mcp` / `run`，拒绝未知项；`--archive` 必填，`run` 还要 `--start` |
+| 参数 | `CliOptions` | 解析 `mcp` / `run` / `init` / `doctor` / `version`，拒绝未知项；`--archive` 除 doctor 外必填，`run` 还要 `--start` |
 | 归档 | `WorkflowArchive` | 读文档与 sidecar 清单；把程序集路径解析为绝对路径并锁在清单目录内 |
 | 依赖 | `PluginLoader` | 把程序集载入默认 ALC；`AssemblyDependencyResolver` + 目录探测；强制跑模块初始化器。默认先复制到每进程的 `tasks/{pid-rand}_{timestamp}/` 再加载，源 bin 不再被锁 |
 | 会话 | `WorkflowSession` | 反序列化树、建 `WorkflowAgentScope` / `WorkflowAgentToolkit`、生成工具面、保存归档 |
-| 会话宿主 | `WorkflowSessionHost` / `SessionBoundAIFunction` / `SessionLease` | 持有当前会话；工具是稳定代理，`LoadArchive` 换会话时不重注册工具；旧会话等最后一个 lease 释放再销毁 |
-| 宿主 | `McpHost` | 建 Host、把日志改去 stderr、`AddMcpServer().WithStdioServerTransport()` |
+| 会话宿主 | `WorkflowSessionHost` / `SessionBoundAIFunction` / `SessionLease` | 持有当前会话；工具是稳定代理，`LoadArchive` 换会话时不重注册工具；旧会话等最后一个 lease 释放再销毁；持有 `ToolPolicy`、`CliMetrics` 与审计文件 |
+| 宿主 | `McpHost` | 建 Host、把日志改去 stderr、注册 stdio 或 HTTP 传输；HTTP 侧配置绑定地址、请求体上限、限流、TLS 与固定端点 |
+| HTTP | `HttpHosting` / `ReadinessState` | 加载 PKCS#12/PEM 证书（PEM 在 Windows 上重导入）、判定免鉴权路径、把 `ApplicationStopping` 落到 `/ready` 的 503 |
+| 策略 | `ToolPolicy` / `ToolRegistrar` | `--allow-tool` / `--deny-tool` / `--read-only`；注册时过滤工具面，调用时 `SessionBoundAIFunction` 与 `ArchiveTools` 再校验；手写工具用反射按属性注册 |
+| 结果上限 | `CappedMcpServerTool` | 包在全部已注册工具的最外层，超长结果换成 `status:truncated` 信封；`--max-result-chars` 为 0 时不包 |
+| 观测 | `CliLog` / `CliMetrics` / `RecordedMcpServerTool` | stderr 文本或 JSONL；每工具 count/duration/failures 与 run 计数；执行/句柄/重定向这类不自记的工具由 `RecordedMcpServerTool` 统一记录 |
+| 预检 | `DoctorCommand` | 只读检查运行时、归档/清单、程序集元数据、漂移、工作区、HTTP token、执行模式；不加载插件代码 |
 | 归档工具 | `ArchiveTools` | `ArchiveInfo` / `LoadArchive` / `SaveArchive` / `LoadAssemblies` / `GetCapabilities` / `GetAuditLog` / `ApplyBatch` 这些非图命令 |
-| 执行隔离 | `WorkerRunner` / `ExecutionTools` / `WorkerJobRegistry` | 默认把节点代码放到 `veloxdev run` 子进程里跑；子进程拿的是当前内存图的临时快照，跑完写回 post-run 树（`stateFile`）。后台任务用 `StartWorkflow` 起，`GetWorkflowJob`/`CancelWorkflowJob` 管理 |
+| 执行隔离 | `WorkerRunner` / `ExecutionTools` / `WorkerJobRegistry` / `WorkerEnvironment` | 默认把节点代码放到 `veloxdev run` 子进程里跑；子进程拿的是当前内存图的临时快照，跑完写回 post-run 树（`stateFile`）。后台任务用 `StartWorkflow` 起，`GetWorkflowJob`/`CancelWorkflowJob` 管理；`WorkerEnvironment` 把堆上限写进子进程环境 |
 | 重定向 | `RedirectPolicy` / `RedirectTools` | 会话级的 `RuntimeContext.HostRedirect`，只对没有 `IRedirectable` 的失败节点生效；MCP 面是 `SetRedirectOnError` / `ClearRedirectOnError`，仅在执行开启时注册 |
 | 上下文 | `SessionResources` / `SessionPrompts` | 只读 resources（`veloxdev://archive/info`、`.../manifest`）与 `workflow-operator` prompt；都走 `host.Acquire()`，换档后读新会话 |
-| 路径沙箱 | `WorkspaceRule` | `--workspace` 可选；启动路径、`LoadArchive`、`SaveArchive`、`LoadAssemblies`、检查点、日志、`--output-tree` 都必须在其下 |
+| 路径沙箱 | `WorkspaceRule` | `--workspace` 可选；启动路径、`LoadArchive`、`SaveArchive`、`LoadAssemblies`、检查点、日志、审计文件、`--output-tree` 都必须在其下；先解析已有路径分量上的链接再做前缀比较 |
 
 `run` 与 `mcp` 走同一个 `WorkflowSession`，并且 `run` 调的是同一个 `RunCompiledWorkflow` AIFunction ——
 两条路径的执行语义不会分叉。
@@ -109,14 +114,17 @@ graph.json + lib/*.dll
     `--in-process-execution` 下拒绝这种回滚。`--single-archive` 在 `WorkflowSessionHost.ReloadAsync` 入口直接拒绝
     换档：一个进程只服务一份文档，运行时 ID 因此在整个进程生命周期内稳定；`ArchiveInfo` 的
     `runtimeIdScope` / `idStability` 区分 `process` 与 `loaded-graph`。
-13. **路径沙箱是 opt-in。** `WorkspaceRule.Normalize` 要求工作区目录存在；`Ensure` 用平台相关的大小写比较
-    和 `工作区 + 分隔符` 前缀。`WorkflowSession` 在启动、换档、保存、加载程序集、检查点/日志/输出树处都调用
-    它。worker 子进程**不**带 `--workspace`（它的快照/状态在 `%TEMP%`），所以内部路径不受限。
+13. **路径沙箱是 opt-in，并解析已有链接。** `WorkspaceRule.Normalize` 要求工作区目录存在；`Ensure` 先把工作区与
+    目标路径逐分量解析 symlink/junction（`ResolveLinkTarget(returnFinalTarget:true)`），再用平台相关的大小写比较
+    `工作区 + 分隔符` 前缀；尚不存在的分量按字符串拼接。`WorkflowSession` 在启动、换档、保存、加载程序集、
+    检查点/日志/审计文件/输出树处都调用它。worker 子进程**不**带 `--workspace`（它的快照/状态在 `%TEMP%`），
+    内部路径不受限。
 14. **只读上下文也走 MCP。** `SessionResources` 提供 archive info/manifest 两个资源，`SessionPrompts`
     提供 `workflow-operator`；两者都用 lease 取当前会话，换档后自然读新归档。
 15. **工具包是本地包。** `PackAsTool` + `ToolCommandName=veloxdev`，`dotnet pack -c Release
-    -p:VeloxDevLocalCore=true` 会生成 `VeloxDev.Cli.<version>.nupkg`；包内已带 Core/Extension/MCP 依赖。
-    发布仍走仓库的 release skill。
+    -p:VeloxDevLocalCore=true` 生成 nupkg 与 snupkg；包内已带 Core/Extension/MCP 依赖。许可证与 README 由
+    `PackageLicenseFile` 加对应 `None Include` 两条共同提供；SourceLink 读 git 远端写 repository commit，副本没有
+    远端时只警告、包仍生成。发布仍走仓库的 release skill。
 16. **依赖先复制再加载。** `PluginLoader.Load` / `OnResolving` 把解析到的 DLL 复制到 CLI 目录下的
     `tasks/{pid-rand}_{timestamp}/`（目录不可写时回退 `LocalAppData/VeloxDev/tasks` 或 `%TEMP%`），
     每个进程一个目录；`tasks/.lock` 只包住建目录这一步，冲突时用带 `-independent` 的唯一目录继续。
@@ -127,6 +135,26 @@ graph.json + lib/*.dll
     隔离执行在 `ExecutionTools`、后台任务在 `WorkerJobRegistry`、in-process 执行在
     `WorkflowSessionHost.InvokeToolAsync` 三处接入；`--no-run-csv` 关闭。编译计划没有独立日志流，仍是
     `CompileWorkflow` / `CompileNodeResult` 的 JSON。
+18. **HTTP 的鉴权边界是固定的。** `/health` 与 `/ready` 不鉴权，MCP 端点与 `/metrics` 要 bearer；token 优先级
+    `--http-token-file` > `VELOXDEV_MCP_TOKEN` > `--http-token`，生效来源为命令行时打一条警告，任何路径都不打印
+    token 值。限流只挂在 `MapMcp()`，按远端 IP 固定窗口；`MaxRequestBodySize` 在 Kestrel 上统一设置；
+    `ApplicationStopping` 把 `/ready` 置 503。TLS 只由显式证书开关打开，默认仍是 HTTP。
+19. **工具策略在注册与调用两处执行。** `ToolPolicy` 的 deny 优先于 allow，`--allow-tool` 非空时其余工具全部移除；
+    `--read-only` 用工具包类别判定（Query/Graph/Analytics/State），Mutation 与 Execution 除外，Layout 整类不纳入。
+    `ToolRegistrar` 按 `[McpServerTool]` 反射注册手写工具，`GetCapabilities.tools` 与 `toolPolicy` 用同一策略。
+20. **结果上限在 MCP 最外层。** `CappedMcpServerTool` 包住全部已注册工具；超长文本返回 `status:truncated`
+    信封（含 originalLength/limit）。`--max-result-chars` 为 0 时不包，工具包自己的 64 KiB 上限仍然独立生效。
+21. **观测与审计各自落盘。** `CliLog` 写 stderr，默认 warn、可 JSONL；`CliMetrics` 由 `RecordToolCall` 更新，
+    `GetMetrics` 与 `/metrics` 读同一份；`RecordedMcpServerTool` 只补记原生/归档之外的工具，避免重复计数。
+    `--audit-file` 在环形缓冲锁之外逐条 `File.AppendAllText`（关闭即 flush），写失败只警告一次，不影响调用结果。
+22. **保存有跨进程锁。** `ArchiveTools.SaveArchive` 在非 dryRun 时用 `FileShare.None` 持有 `<archive>.lock`，
+    按 `--save-lock-timeout-ms` 重试，超时返回明确错误；只有持锁者删除锁文件。真实写入仍是临时文件 + 备份 + 替换。
+23. **doctor 不执行用户代码。** 插件漂移由 `PEReader`/`MetadataReader` 读程序集名与引用；归档/清单复用
+    `WorkflowArchive.Load`；`--archive` 可缺省，`--http` 缺 token 记 error 而不是用法错误；无 error 退出 0。
+24. **签名校验保持 opt-in。** 默认值不变；`--verify-package-signatures` 与包级 `requireSignature` 显式开启，
+    `--strict-security` 只在有 `--restore` 时隐含全量校验，并拒绝命令行 token 与非 loopback 明文绑定。
+25. **worker 环境在父进程设置。** `WorkerEnvironment.Apply` 把 `--worker-max-memory-mb` 写成
+    `DOTNET_GCHeapHardLimit` 十六进制字节，`WorkerRunner` 与 `WorkerControlClient` 起子进程时都调用。
 
 ## 四、工具面的取舍
 
@@ -135,8 +163,11 @@ graph.json + lib/*.dll
 交互 / Plan 工具（无 handler 也不注册）。`Command` 类别（任意命令）不暴露；专用编辑工具已覆盖正常路径。
 
 `ArchiveTools` 是唯一始终注册的手写 MCP 工具组：报告状态、写回文件、动态补依赖。
-`RedirectTools` 只在执行开启时注册（没有 run 就没有可配置的 fallback）；`ExecutionTools` 只在**隔离**执行时
-注册，in-process 模式用工具包自己的 `Execution` 类别。
+`RedirectTools` 只在执行开启时注册（没有 run 就没有可配置的 fallback）；`ExecutionTools` 与
+`WorkerHandleTools` 只在**隔离**执行时注册，in-process 模式用工具包自己的 `Execution` 类别；
+`MetricsTools.GetMetrics` 只在 `MetricsEnabled`（`--metrics` 或 HTTP）时注册。以上注册点都经过 `ToolPolicy`；
+`--read-only` 会移除 Mutation/Layout/Execution、重定向与归档写/加载/批处理工具。`GetCapabilities.tools` 由
+`CreateMcpTools` 加上对上述工具类的反射清单组成，与实际注册共用同一策略。
 
 ## 五、执行与重定向
 
