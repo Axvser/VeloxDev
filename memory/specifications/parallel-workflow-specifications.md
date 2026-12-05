@@ -41,7 +41,7 @@ python3.11 DevTools/coord.py release --owner $env:VELOXDEV_SESSION_ID --scope ma
   {
     "parent": "<父仓库基线 SHA>",
     "base_commit": "<副本 base: 提交 SHA>",
-    "subrepos": { "Easel": "<SHA>", "Wiki": "<SHA>", "AvalonMarkdown": "<SHA>" },
+    "subrepos": { "Easel": "<SHA>", "AvalonMarkdown": "<SHA>" },
     "parent_root": "<主工作树绝对路径>",
     "coord_db": "<主工作树>/.veloxdev/coord.db"
   }
@@ -105,7 +105,7 @@ python3.11 DevTools/coord.py release --owner $env:VELOXDEV_SESSION_ID --scope ma
 | scope | 保护什么 | 什么时候拿 |
 | --- | --- | --- |
 | `main` | 主工作树、父仓库提交/推送、版本号、子仓库指针、复制基线 | 合并、提交、复制主树时 |
-| `repo:Easel` / `repo:Wiki` / `repo:AvalonMarkdown` | 各子仓库工作树的写入、提交、推送 | 合并该子仓库时 |
+| `repo:Easel` / `repo:AvalonMarkdown` | 各子仓库工作树的写入、提交、推送 | 合并该子仓库时 |
 | `module:<名>` | 一个模块的编辑与合并；名字取 `Src/` 或 `memory/modules/` 的目录名（`Easel`、`WinForms`、`Core`、`Templates`、`Docs`…） | 动该模块前后 |
 | `copy:<slug>` | 一个差分副本的编辑 | 开始改该副本时 |
 | `global` | `dotnet new` 安装/卸载、NuGet 发布/下架、其它机器级写操作 | 执行前 |
