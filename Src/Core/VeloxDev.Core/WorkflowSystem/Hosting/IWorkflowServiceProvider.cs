@@ -34,6 +34,8 @@ public interface IWorkflowServiceProvider
 /// <summary>A disposable child scope of a workflow service root.</summary>
 public interface IWorkflowServiceScope : IWorkflowServiceProvider, IDisposable
 {
+    /// <summary>Creates a child scope, preserving this provider as the parent for graph-owned services.</summary>
+    IWorkflowServiceScope CreateScope(WorkflowScopeKind kind);
 }
 
 /// <summary>The process-wide root a host attaches to <see cref="WorkflowServices"/>.</summary>

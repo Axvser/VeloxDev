@@ -46,11 +46,12 @@ public static class WorkflowApp
         return provider;
     }
 
-    /// <summary>Creates a runtime context whose run-scoped services are populated from the attached root.</summary>
-    public static RuntimeContext CreateRuntimeContext()
+    /// <summary>Creates a runtime context whose run-scoped services are populated from the tree's graph scope.</summary>
+    public static RuntimeContext CreateRuntimeContext(ITreeComponent? tree = null)
     {
         var context = new RuntimeContext();
-        var scope = WorkflowServices.CreateScope(WorkflowScopeKind.Runtime);
+        var graph = (tree as IGraphServiceHost)?.Services as IWorkflowServiceScope;
+        var scope = WorkflowServices.CreateScope(WorkflowScopeKind.Runtime, graph);
         if (scope is null) return context;
 
         context.Services = scope;
@@ -77,8 +78,8 @@ public static class WorkflowApp
     }
 
     /// <summary>Creates a run context and ties its scope lifetime to the returned wrapper.</summary>
-    public static WorkflowRunContext CreateRun()
-        => new(CreateRuntimeContext());
+    public static WorkflowRunContext CreateRun(ITreeComponent? tree = null)
+        => new(CreateRuntimeContext(tree));
 
     private static T? Get<T>(IWorkflowServiceProvider provider) where T : class
         => provider.TryGet<T>(out var value) ? value : null;

@@ -90,7 +90,12 @@ public static class WorkflowServices
 
     /// <summary>Creates a child scope, or returns <c>null</c> when no root is attached.</summary>
     public static IWorkflowServiceScope? CreateScope(WorkflowScopeKind kind)
+        => CreateScope(kind, null);
+
+    /// <summary>Creates a child of <paramref name="parent"/>, or a root scope when it is null.</summary>
+    public static IWorkflowServiceScope? CreateScope(WorkflowScopeKind kind, IWorkflowServiceScope? parent)
     {
+        if (parent is not null) return parent.CreateScope(kind);
         var scope = Root?.CreateScope(kind);
         if (scope is null) return null;
         WorkflowScopeDiagnostics.OnCreated(kind);
@@ -116,6 +121,13 @@ public static class WorkflowServices
         public object? GetService(Type serviceType) => inner.GetService(serviceType);
 
         public bool TryGet<T>(out T service) where T : class => inner.TryGet(out service);
+
+        public IWorkflowServiceScope CreateScope(WorkflowScopeKind kind)
+        {
+            var child = inner.CreateScope(kind);
+            WorkflowScopeDiagnostics.OnCreated(kind);
+            return new TrackedWorkflowScope(child, kind);
+        }
 
         public void Dispose()
         {
