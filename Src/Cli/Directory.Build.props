@@ -1,0 +1,9 @@
+<Project>
+
+  <!-- Analyzers are on for the CLI; warnings stay warnings so a new diagnostic cannot break a build. -->
+  <PropertyGroup>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+  </PropertyGroup>
+
+</Project>

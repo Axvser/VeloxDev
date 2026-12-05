@@ -24,12 +24,27 @@
 		<Description>VeloxDev workflow host with stdio and HTTP MCP: load an archive and its component assemblies, inspect and edit the graph through the library's own commands, compile, execute and save.</Description>
 		<PackageIcon>veloxdev-logo.png</PackageIcon>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
+		<PackageRequireLicenseAcceptance>true</PackageRequireLicenseAcceptance>
+		<RepositoryUrl>https://github.com/Axvser/VeloxDev</RepositoryUrl>
+		<RepositoryType>git</RepositoryType>
+		<PackageProjectUrl>https://www.nuget.org/packages/VeloxDev.Cli/</PackageProjectUrl>
+		<PackageTags>dotnet-tool;mcp;workflow;ai;veloxdev;cli</PackageTags>
+		<Copyright>Copyright (c) 2025 Axvser</Copyright>
+		<PublishRepositoryUrl>true</PublishRepositoryUrl>
+		<EmbedUntrackedSources>true</EmbedUntrackedSources>
+		<IncludeSymbols>true</IncludeSymbols>
+		<SymbolPackageFormat>snupkg</SymbolPackageFormat>
 	</PropertyGroup>
 
 	<ItemGroup>
 		<PackageReference Include="ModelContextProtocol" Version="2.2.0" />
 		<PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.3" />
 		<PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.2.0" />
+		<PackageReference Include="Microsoft.SourceLink.GitHub" Version="8.0.0">
+			<PrivateAssets>all</PrivateAssets>
+			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+		</PackageReference>
 	</ItemGroup>
 
 	<ItemGroup>
@@ -39,6 +54,7 @@
 	<ItemGroup>
 		<None Include="README.md" Pack="true" PackagePath="\" />
 		<None Include="..\..\..\Assets\veloxdev-logo.png" Pack="true" PackagePath="\" Visible="false" />
+		<None Include="..\..\..\LICENSE.txt" Pack="true" PackagePath="\" Visible="false" />
 	</ItemGroup>
 
 	<!--
