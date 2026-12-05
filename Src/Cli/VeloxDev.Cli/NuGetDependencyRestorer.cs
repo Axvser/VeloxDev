@@ -128,6 +128,7 @@ internal static class NuGetDependencyRestorer
         string output,
         IReadOnlyList<ArchivePackage> requested)
     {
+        Directory.CreateDirectory(output);
         using var document = JsonDocument.Parse(File.ReadAllText(assetsPath));
         var root = document.RootElement;
         var folders = root.GetProperty("packageFolders").EnumerateObject().Select(p => p.Name).ToArray();
