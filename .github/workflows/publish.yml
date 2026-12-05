@@ -200,7 +200,8 @@ jobs:
         (needs.version.result == 'success' && needs.version.outputs.cli_missing == 'true')
       )
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Windows runs the suite twice: once plain, once through the coverage gate.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -213,6 +214,13 @@ jobs:
 
       - name: Run the CLI test suite
         run: dotnet test Src/Test/Unit/Cli/VeloxDev.Cli.Test/VeloxDev.Cli.Test.csproj -c Debug --nologo
+
+      # Same suite again through the coverage collector. The floor is 60%; the
+      # script fails the job when the Cobertura line-rate drops below it.
+      - name: CLI coverage gate
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./DevTools/cli_coverage.ps1
 
       # Packaging is part of the contract: a tool package that installs on Windows may still have a
       # bad DotnetToolSettings or a missing dependency. Build and install it on both hosts.
@@ -253,7 +261,11 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          # 8.0.x supplies the runtime Microsoft.Sbom.DotNetTool (a net8.0 tool)
+          # needs; global.json still selects the 10.0 SDK for the build.
+          dotnet-version: |
+            8.0.x
+            10.0.x
 
       - name: Ensure the .NET Framework 4.6.1 targeting pack
         # Core and the WPF / WinForms adapters target netframework4.6.1; skip the install when
@@ -617,10 +629,54 @@ jobs:
             }
           }
 
+      # The manifest is generated from the nupkg itself, so it describes the
+      # artifact that is about to be published. The tool version and package
+      # metadata are fixed, and the timestamp/namespace come from the commit,
+      # which keeps the output reproducible for a given commit.
+      - name: Generate an SPDX SBOM for the packed CLI
+        if: needs.version.outputs.cli_missing == 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.cli_version }}
+          SBOM_TOOL_VERSION: '4.1.13'
+        run: |
+          $tool = Join-Path $env:RUNNER_TEMP 'sbom-tool'
+          dotnet tool install --tool-path $tool Microsoft.Sbom.DotNetTool --version $env:SBOM_TOOL_VERSION
+          if ($LASTEXITCODE -ne 0) { throw "Microsoft.Sbom.DotNetTool $env:SBOM_TOOL_VERSION install failed" }
+
+          $nupkg = Join-Path 'artifacts' "VeloxDev.Cli.${env:VERSION}.nupkg"
+          if (-not (Test-Path $nupkg)) { throw "missing $nupkg" }
+
+          $drop = Join-Path $env:RUNNER_TEMP 'cli-sbom-drop'
+          Remove-Item $drop -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $drop | Out-Null
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::ExtractToDirectory($nupkg, $drop)
+
+          $commit = [datetimeoffset]::Parse((git show -s --format=%cI HEAD))
+          $generated = $commit.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
+
+          & (Join-Path $tool 'sbom-tool.exe') generate `
+            -b $drop `
+            -bc (Join-Path $env:GITHUB_WORKSPACE 'Src') `
+            -pn 'VeloxDev.Cli' `
+            -pv $env:VERSION `
+            -ps 'Axvser' `
+            -nsb 'https://github.com/Axvser/VeloxDev' `
+            -nsu "VeloxDev.Cli-${env:VERSION}" `
+            -gt $generated
+          if ($LASTEXITCODE -ne 0) { throw 'sbom-tool generate failed' }
+
+          $manifest = Join-Path $drop '_manifest/spdx_2.2/manifest.spdx.json'
+          if (-not (Test-Path $manifest)) { throw "missing $manifest" }
+          Copy-Item $manifest (Join-Path 'artifacts' "VeloxDev.Cli.${env:VERSION}.spdx.json")
+
       - uses: actions/upload-artifact@v7
         with:
           name: VeloxDev-${{ github.run_number }}
-          path: artifacts/*.nupkg
+          path: |
+            artifacts/*.nupkg
+            artifacts/*.spdx.json
           # A re-run keeps the previous attempt's artifact; without this the upload fails on the name.
           overwrite: true
 

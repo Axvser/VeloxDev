@@ -195,3 +195,70 @@ jobs:
           name: benchmark-smoke
           path: ${{ runner.temp }}/bench
           overwrite: true
+
+  sbom:
+    name: CLI SBOM (SPDX)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          # 8.0.x is the runtime Microsoft.Sbom.DotNetTool (a net8.0 tool)
+          # needs; global.json still selects the 10.0 SDK for the pack.
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Pack the CLI
+        run: dotnet pack Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj -c Debug -o "${{ runner.temp }}/pack" --nologo
+
+      # The manifest is generated from the nupkg itself. The tool version and
+      # package metadata are fixed, and the timestamp/namespace come from the
+      # commit, so the same commit produces the same manifest.
+      - name: Generate an SPDX SBOM for the packed CLI
+        shell: pwsh
+        env:
+          SBOM_TOOL_VERSION: '4.1.13'
+        run: |
+          $tool = Join-Path $env:RUNNER_TEMP 'sbom-tool'
+          dotnet tool install --tool-path $tool Microsoft.Sbom.DotNetTool --version $env:SBOM_TOOL_VERSION
+          if ($LASTEXITCODE -ne 0) { throw "Microsoft.Sbom.DotNetTool $env:SBOM_TOOL_VERSION install failed" }
+
+          $version = [regex]::Match(
+            (Get-Content 'Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj' -Raw),
+            '<Version>([^<]+)</Version>').Groups[1].Value
+          if (-not $version) { throw 'no <Version> in VeloxDev.Cli.csproj' }
+
+          $nupkg = Join-Path $env:RUNNER_TEMP "pack/VeloxDev.Cli.$version.nupkg"
+          if (-not (Test-Path $nupkg)) { throw "missing $nupkg" }
+
+          $drop = Join-Path $env:RUNNER_TEMP 'cli-sbom-drop'
+          Remove-Item $drop -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $drop | Out-Null
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::ExtractToDirectory($nupkg, $drop)
+
+          $commit = [datetimeoffset]::Parse((git show -s --format=%cI HEAD))
+          $generated = $commit.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
+
+          & (Join-Path $tool 'sbom-tool.exe') generate `
+            -b $drop `
+            -bc (Join-Path $env:GITHUB_WORKSPACE 'Src') `
+            -pn 'VeloxDev.Cli' `
+            -pv $version `
+            -ps 'Axvser' `
+            -nsb 'https://github.com/Axvser/VeloxDev' `
+            -nsu "VeloxDev.Cli-$version" `
+            -gt $generated
+          if ($LASTEXITCODE -ne 0) { throw 'sbom-tool generate failed' }
+
+          $manifest = Join-Path $drop '_manifest/spdx_2.2/manifest.spdx.json'
+          if (-not (Test-Path $manifest)) { throw "missing $manifest" }
+          Copy-Item $manifest (Join-Path $env:RUNNER_TEMP "pack/VeloxDev.Cli.$version.spdx.json")
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VeloxDev.Cli-sbom
+          path: ${{ runner.temp }}/pack/*.spdx.json
+          overwrite: true
