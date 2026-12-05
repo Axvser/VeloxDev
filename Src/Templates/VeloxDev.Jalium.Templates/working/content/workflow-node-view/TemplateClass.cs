@@ -1,6 +1,6 @@
 // VeloxDev customization: Customize the node content; keep PART_* names synchronized with WorkflowSlotLayoutBehavior.
 using System;
-using System.Collections;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
@@ -142,8 +142,7 @@ public class TemplateClass : UserControl
         node.PropertyChanged += _modelChanged;
 
         _title.Text = ReadMember(node, "Name") as string ?? string.Empty;
-        _inputSlot.DataContext = ReadMember(node, "InputSlot") as ISlotComponent;
-        UpdateOutputSlots();
+        UpdateSlots();
         ApplyGeometry();
         ApplyCanvasTransform();
     }
@@ -171,20 +170,54 @@ public class TemplateClass : UserControl
                 _title.Text = ReadMember(_node!, "Name") as string ?? string.Empty;
                 break;
             case "InputSlot":
-                _inputSlot.DataContext = ReadMember(_node!, "InputSlot") as ISlotComponent;
-                break;
             case "OutputSlots":
-                UpdateOutputSlots();
+                UpdateSlots();
                 break;
         }
 
         ApplyCanvasTransform();
     }
 
-    private void UpdateOutputSlots()
+    // The standard node exposes one non-conditional input and any number of conditional output
+    // enumerators. Read both through Core's interfaces: reflection over the ViewModel loses its
+    // metadata under trimming, which leaves the input port unbound and the drop cannot connect.
+    private void UpdateSlots()
     {
-        var provider = ReadMember(_node, "OutputSlots");
-        _outputSlots.ItemsSource = ReadMember(provider, "Items") as IEnumerable;
+        if (_node is not { } node)
+        {
+            _inputSlot.DataContext = null;
+            _outputSlots.ItemsSource = null;
+            return;
+        }
+
+        var conditional = new HashSet<ISlotComponent>();
+        IReadOnlyList<IConditionalSlot>? outputs = null;
+        if (node.GetHelper() is IConditionalSlotProviders providers)
+        {
+            foreach (var provider in providers.Providers)
+            {
+                foreach (var item in provider.Slots)
+                {
+                    conditional.Add(item.Slot);
+                }
+
+                outputs ??= provider.Slots;
+            }
+        }
+
+        _outputSlots.ItemsSource = outputs;
+
+        ISlotComponent? input = null;
+        foreach (var slot in node.Slots)
+        {
+            if (!conditional.Contains(slot))
+            {
+                input = slot;
+                break;
+            }
+        }
+
+        _inputSlot.DataContext = input;
     }
 
     private void ApplyGeometry()
