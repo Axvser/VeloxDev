@@ -36,9 +36,25 @@ internal sealed class CliOptions
                                  TreeDefaultViewModel (e.g. Demo.ViewModels.TreeViewModel). The manifest may
                                  carry the same value as "rootType".
           --allow-execution      Expose the tools that run node business code (mcp mode only).
-          --http                 Serve MCP over Streamable HTTP/SSE instead of stdio. Binds 127.0.0.1 only.
-          --http-port <n>        HTTP port (default 8787).
-          --http-token <token>   Bearer token for HTTP; defaults to VELOXDEV_MCP_TOKEN. Required for --http.
+          --http                 Serve MCP over Streamable HTTP/SSE instead of stdio.
+          --http-host <host>     Interface to bind (default 127.0.0.1). Binding a non-loopback address exposes the
+                                 unauthenticated /health and /ready endpoints; put TLS and a proxy in front.
+          --http-port <n>        HTTP(S) port (default 8787).
+          --http-token <token>   Bearer token for HTTP. Lower precedence than --http-token-file and
+                                 VELOXDEV_MCP_TOKEN. Passing it on the command line warns on stderr: the value is
+                                 visible in the process list.
+          --http-token-file <path>
+                                 Read the bearer token from the first non-empty line. Precedence:
+                                 file > VELOXDEV_MCP_TOKEN > --http-token. Required for --http unless one is set.
+          --http-max-body-bytes <n>
+                                 Largest request body Kestrel accepts (default 4194304 = 4 MiB).
+          --http-rate-limit <n>  Requests per minute per remote IP on the MCP endpoint (default 0 = off).
+                                 /health and /ready are exempt.
+          --http-cert <pfx>      PKCS#12 certificate; when set the server uses HTTPS instead of HTTP.
+          --http-cert-password <pwd>
+                                 Password for --http-cert.
+          --http-cert-pem <pem>  PEM certificate chain for HTTPS; requires --http-key-pem.
+          --http-key-pem <key>   PEM private key that goes with --http-cert-pem.
           --in-process-execution DEBUG/CONTROLLED HOST ONLY. Run node code inside the MCP server instead of a
                                  child process. The handle/pause/status tools are available in isolated mode
                                  too; this flag only removes crash isolation. Never use for untrusted nodes.
@@ -81,6 +97,12 @@ internal sealed class CliOptions
           }
         Assembly paths are resolved relative to the manifest and may not escape its directory.
         Loading an assembly runs its code, so both the manifest and --assembly are privileged input.
+
+        HTTP endpoints (--http):
+          GET /health             200 {"status":"ok"}. Unauthenticated.
+          GET /ready              200 while serving, 503 during shutdown. Unauthenticated.
+          GET /metrics            Prometheus text. Requires the bearer token.
+          other paths             MCP Streamable HTTP. Requires the bearer token.
         """;
 
     public string Mode { get; private set; } = "mcp";
@@ -98,8 +120,18 @@ internal sealed class CliOptions
     public bool AllowExecution { get; private set; }
     public bool InProcessExecution { get; private set; }
     public bool Http { get; private set; }
+    public string HttpHost { get; private set; } = "127.0.0.1";
     public int HttpPort { get; private set; } = 8787;
     public string? HttpToken { get; private set; }
+    public string? HttpTokenFile { get; private set; }
+    public HttpTokenSource HttpTokenSource { get; private set; } = HttpTokenSource.None;
+    public int HttpMaxBodyBytes { get; private set; } = 4 * 1024 * 1024;
+    public int HttpRateLimit { get; private set; }
+    public string? HttpCert { get; private set; }
+    public string? HttpCertPassword { get; private set; }
+    public string? HttpCertPem { get; private set; }
+    public string? HttpKeyPem { get; private set; }
+    public bool HttpUsesHttps => HttpCert is not null || HttpCertPem is not null;
     public bool Force { get; private set; }
     public bool NodeResult { get; private set; }
     public string? OutputTree { get; private set; }
@@ -219,13 +251,43 @@ internal sealed class CliOptions
                 case "--http":
                     options.Http = true;
                     break;
+                case "--http-host":
+                    options.HttpHost = Value();
+                    if (string.IsNullOrWhiteSpace(options.HttpHost))
+                        throw new CliUsageException("--http-host cannot be empty.");
+                    break;
                 case "--http-port":
                     options.HttpPort = ParseInt(Value(), name);
                     if (options.HttpPort is < 1 or > 65535)
                         throw new CliUsageException("--http-port must be between 1 and 65535.");
                     break;
+                case "--http-max-body-bytes":
+                    options.HttpMaxBodyBytes = ParseInt(Value(), name);
+                    if (options.HttpMaxBodyBytes < 1)
+                        throw new CliUsageException("--http-max-body-bytes must be at least 1.");
+                    break;
+                case "--http-rate-limit":
+                    options.HttpRateLimit = ParseInt(Value(), name);
+                    if (options.HttpRateLimit < 0)
+                        throw new CliUsageException("--http-rate-limit cannot be negative (0 = off).");
+                    break;
                 case "--http-token":
                     options.HttpToken = Value();
+                    break;
+                case "--http-token-file":
+                    options.HttpTokenFile = Value();
+                    break;
+                case "--http-cert":
+                    options.HttpCert = Value();
+                    break;
+                case "--http-cert-password":
+                    options.HttpCertPassword = Value();
+                    break;
+                case "--http-cert-pem":
+                    options.HttpCertPem = Value();
+                    break;
+                case "--http-key-pem":
+                    options.HttpKeyPem = Value();
                     break;
                 case "--force":
                     options.Force = true;
@@ -308,13 +370,65 @@ internal sealed class CliOptions
         if (mode == "run" && options.Http)
             throw new CliUsageException("--http is only valid for 'mcp'.");
 
-        if (string.IsNullOrWhiteSpace(options.HttpToken))
+        ValidateHttpOptions(options);
+
+        if (!string.IsNullOrWhiteSpace(options.HttpTokenFile))
+        {
+            var full = Path.GetFullPath(options.HttpTokenFile);
+            if (!File.Exists(full))
+                throw new CliUsageException($"--http-token-file was not found: {full}");
+            options.HttpToken = FirstNonEmptyLine(full)
+                ?? throw new CliUsageException($"--http-token-file contains no non-empty line: {full}");
+            options.HttpTokenSource = HttpTokenSource.File;
+        }
+        else if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("VELOXDEV_MCP_TOKEN")))
+        {
             options.HttpToken = Environment.GetEnvironmentVariable("VELOXDEV_MCP_TOKEN");
+            options.HttpTokenSource = HttpTokenSource.Environment;
+        }
+        else if (!string.IsNullOrWhiteSpace(options.HttpToken))
+        {
+            options.HttpTokenSource = HttpTokenSource.Argument;
+        }
 
         if (options.Http && string.IsNullOrWhiteSpace(options.HttpToken))
-            throw new CliUsageException("--http requires --http-token or VELOXDEV_MCP_TOKEN.");
+            throw new CliUsageException(
+                "--http requires a bearer token: pass --http-token-file or --http-token, or set VELOXDEV_MCP_TOKEN.");
 
         return options;
+    }
+
+    private static void ValidateHttpOptions(CliOptions options)
+    {
+        var hasHttpOptions = options.HttpCert is not null || options.HttpCertPem is not null
+            || options.HttpKeyPem is not null || options.HttpCertPassword is not null
+            || options.HttpTokenFile is not null;
+        if (!options.Http && hasHttpOptions)
+            throw new CliUsageException(
+                "--http-cert, --http-cert-pem, --http-key-pem, --http-cert-password and --http-token-file require --http.");
+
+        if (options.HttpCert is not null && options.HttpCertPem is not null)
+            throw new CliUsageException("Pass either --http-cert (PKCS#12) or --http-cert-pem/--http-key-pem, not both.");
+
+        if (options.HttpCertPem is not null && options.HttpKeyPem is null)
+            throw new CliUsageException("--http-cert-pem requires --http-key-pem.");
+
+        if (options.HttpKeyPem is not null && options.HttpCertPem is null)
+            throw new CliUsageException("--http-key-pem requires --http-cert-pem.");
+
+        if (options.HttpCertPassword is not null && options.HttpCert is null)
+            throw new CliUsageException("--http-cert-password requires --http-cert.");
+    }
+
+    private static string? FirstNonEmptyLine(string path)
+    {
+        foreach (var line in File.ReadLines(path))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length > 0) return trimmed;
+        }
+
+        return null;
     }
 
     private static (string Name, string? Value) Split(string raw)
@@ -332,3 +446,12 @@ internal sealed class CliOptions
 
 /// <summary>The caller asked for something the command line cannot express.</summary>
 internal sealed class CliUsageException(string message) : Exception(message);
+
+/// <summary>Where the effective HTTP bearer token came from, for reporting without printing the value.</summary>
+internal enum HttpTokenSource
+{
+    None,
+    File,
+    Environment,
+    Argument,
+}

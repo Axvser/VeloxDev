@@ -101,12 +101,82 @@ public class CliOptionsTests
             Environment.SetEnvironmentVariable("VELOXDEV_MCP_TOKEN", null);
             Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(["mcp", "--archive", "a.json", "--http"]));
             Environment.SetEnvironmentVariable("VELOXDEV_MCP_TOKEN", "from-env");
-            Assert.AreEqual("from-env", CliOptions.Parse(["mcp", "--archive", "a.json", "--http"]).HttpToken);
+            var fromEnvironment = CliOptions.Parse(["mcp", "--archive", "a.json", "--http"]);
+            Assert.AreEqual("from-env", fromEnvironment.HttpToken);
+            Assert.AreEqual(HttpTokenSource.Environment, fromEnvironment.HttpTokenSource);
         }
         finally
         {
             Environment.SetEnvironmentVariable("VELOXDEV_MCP_TOKEN", previous);
         }
+    }
+
+    [TestMethod]
+    public void ParsesTheHttpHardeningOptions()
+    {
+        var options = CliOptions.Parse([
+            "mcp", "--archive", "a.json", "--http", "--http-host", "0.0.0.0", "--http-port", "9443",
+            "--http-max-body-bytes", "1024", "--http-rate-limit", "30",
+            "--http-cert-pem", "server.pem", "--http-key-pem", "server.key", "--http-token", "secret",
+        ]);
+
+        Assert.AreEqual("0.0.0.0", options.HttpHost);
+        Assert.AreEqual(1024, options.HttpMaxBodyBytes);
+        Assert.AreEqual(30, options.HttpRateLimit);
+        Assert.AreEqual("server.pem", options.HttpCertPem);
+        Assert.AreEqual("server.key", options.HttpKeyPem);
+        Assert.IsTrue(options.HttpUsesHttps);
+        Assert.AreEqual(HttpTokenSource.Argument, options.HttpTokenSource);
+    }
+
+    [TestMethod]
+    public void HttpTokenFileWinsOverTheEnvironment()
+    {
+        var path = Path.GetTempFileName();
+        var previous = Environment.GetEnvironmentVariable("VELOXDEV_MCP_TOKEN");
+        try
+        {
+            File.WriteAllText(path, Environment.NewLine + "  from-file  " + Environment.NewLine + "second");
+            Environment.SetEnvironmentVariable("VELOXDEV_MCP_TOKEN", "from-env");
+
+            var options = CliOptions.Parse([
+                "mcp", "--archive", "a.json", "--http", "--http-token-file", path, "--http-token", "from-arg",
+            ]);
+
+            Assert.AreEqual("from-file", options.HttpToken);
+            Assert.AreEqual(HttpTokenSource.File, options.HttpTokenSource);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("VELOXDEV_MCP_TOKEN", previous);
+            File.Delete(path);
+        }
+    }
+
+    [TestMethod]
+    public void HttpNumbersAreValidated()
+    {
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["mcp", "--archive", "a.json", "--http", "--http-max-body-bytes", "0", "--http-token", "t"]));
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["mcp", "--archive", "a.json", "--http", "--http-rate-limit", "-1", "--http-token", "t"]));
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["mcp", "--archive", "a.json", "--http", "--http-host", "", "--http-token", "t"]));
+    }
+
+    [TestMethod]
+    public void HttpCertificateOptionsMustAgree()
+    {
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["mcp", "--archive", "a.json", "--http", "--http-cert", "s.pfx", "--http-cert-pem", "s.pem", "--http-key-pem", "s.key"]));
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["mcp", "--archive", "a.json", "--http", "--http-cert-pem", "s.pem"]));
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["mcp", "--archive", "a.json", "--http", "--http-key-pem", "s.key"]));
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["mcp", "--archive", "a.json", "--http", "--http-cert-password", "pwd"]));
+        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
+            ["mcp", "--archive", "a.json", "--http-cert", "s.pfx"]));
     }
 
     [TestMethod]
