@@ -131,3 +131,4 @@ surface writes the same checkpoint file but has no continuation handle.
 - `--log-file` writes every run's lines to disk and the result names it. Without it, the returned logs are the
   in-memory view and the whole result is subject to the 64 KiB cap.
 - `ArchiveInfo.logFile` / `checkpointFile` / `workspace` tell you what the process is configured with.
+

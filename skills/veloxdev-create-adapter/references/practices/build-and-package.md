@@ -4,7 +4,7 @@
 
 | Situation | Do |
 | --- | --- |
-| Model and engine only, headless | Reference `VeloxDev.Core` alone; no adapter. |
+| Model and engine only, no adapter | Reference `VeloxDev.Core` alone; no adapter. |
 | The GUI is one of WPF, Avalonia, WinUI, MAUI, WinForms, Blazor/Razor or Jalium | Use the shipped adapter. |
 | A GUI with no official adapter, but XAML-like and with a scroll viewer + canvas | Write a full adapter. |
 | You want the canvas inside a control you already own | Still a full adapter; the surface is not separable from the coordinate host. |

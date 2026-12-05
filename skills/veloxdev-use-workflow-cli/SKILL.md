@@ -1,6 +1,6 @@
-﻿---
+---
 name: veloxdev-use-workflow-cli
-description: Obtain, launch and operate VeloxDev.Cli — the headless workflow host and stdio MCP server — load a workflow archive with its component assemblies, inspect and edit the graph through the native tools, compile and run it in an isolated worker, manage background jobs, redirects, checkpoints and logs, and save the result. Use when an MCP client should drive a VeloxDev workflow, when installing or configuring VeloxDev.Cli in a client, or when running a graph from a terminal or CI.
+description: Obtain, launch and operate VeloxDev.Cli — the terminal and CI workflow host with a stdio MCP server — load a workflow archive with its component assemblies, inspect and edit the graph through the native tools, compile and run it in an isolated worker, manage background jobs, redirects, checkpoints and logs, and save the result. Use when an MCP client should drive a VeloxDev workflow, when installing or configuring VeloxDev.Cli in a client, or when running a graph from a terminal or CI.
 ---
 
 ## Responsibility
@@ -128,10 +128,10 @@ veloxdev run --archive graph.json --start 0 --node-result        # terminal role
 
 The full tool catalogue and the exact execution/job semantics are in [references/practices/tools.md](references/practices/tools.md).
 
-## Headless authoring loop
+## Terminal authoring loop
 
 An archive must exist before the CLI starts; it loads one, it does not create one. When the starting point is
-an empty directory, the path is in [references/practices/headless.md](references/practices/headless.md). The shape:
+an empty directory, the path is in [references/practices/terminal.md](references/practices/terminal.md). The shape:
 
 1. **Build a component library.** A plain `net8.0` class library referencing `VeloxDev.Core` — a NuGet
    reference also brings the generator, while a `ProjectReference` needs it as an analyzer reference;
@@ -142,7 +142,7 @@ an empty directory, the path is in [references/practices/headless.md](references
    naming the DLL under `assemblies`, and copy the DLL into a folder under the manifest.
 3. **Edit through the tools.** `ListCreatableTypes` must list the DLL's types; then `CreateNode`,
    `ConnectByProperty`, `ValidateWorkflow`, `CompileWorkflow`, `RunCompiledWorkflow`, `SaveArchive`.
-4. **Verify headlessly.** `veloxdev run --archive ... --start 0` must exit `0` with `outcome: Completed` and
+4. **Verify from the terminal.** `veloxdev run --archive ... --start 0` must exit `0` with `outcome: Completed` and
    the expected `data`; that replaces the GUI's drag-and-drop check.
 
 ⚙ **`$type` carries the assembly name.** Keep the component assembly name stable once archives exist.
@@ -173,7 +173,7 @@ Symptom-first entries, with the rule each one violates and the fix, are in [refe
 
 | Symptom | Fix |
 |---|---|
-| `The workflow archive was not found: ...` | The CLI loads an archive; it never creates one. Bootstrap it first — [headless.md](references/practices/headless.md). |
+| `The workflow archive was not found: ...` | The CLI loads an archive; it never creates one. Bootstrap it first — [terminal.md](references/practices/terminal.md). |
 | `has no registered JSON reader for the type name ...` | Load the assembly that declares it (`--assembly` or the manifest `assemblies`) before the document. |
 | `The worker exited with code N` | A node died or crashed. Read the worker's stderr in the result; fix the node, or use `run` to reproduce. |
 | `outcome: Cancelled` | The worker ignored its timeout or a cancel killed it. Check `timeoutMs` and `--worker-kill-grace-ms`; inspect `cancelled` / `timedOut`. |
@@ -186,6 +186,7 @@ Symptom-first entries, with the rule each one violates and the fix, are in [refe
 
 - [references/practices/launch.md](references/practices/launch.md) — runtime checks, version selection, archive manifest, and every launch flag.
 - [references/practices/tools.md](references/practices/tools.md) — the complete tool catalogue, execution/job modes, redirects, checkpoints and logs.
-- [references/practices/headless.md](references/practices/headless.md) — component DLL, first archive, stdio driver, headless verification.
+- [references/practices/terminal.md](references/practices/terminal.md) — component DLL, first archive, stdio driver, terminal verification.
 - [references/pitfalls/runtime.md](references/pitfalls/runtime.md) — observed failures: unloaded types, worker crashes/hangs, state not merging, reload refusals, workspace escapes.
 - The project README: `Src/Cli/VeloxDev.Cli/README.md`.
+

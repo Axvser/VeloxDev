@@ -1,4 +1,4 @@
-﻿# Headless authoring — from no archive to a running workflow
+# Terminal authoring — from no archive to a running workflow
 
 The CLI operates an archive; it never creates one. This is the path that starts with an empty directory:
 build a component DLL, write one small archive with that DLL, then do everything else through the tools.
@@ -234,3 +234,4 @@ written before the rename unreadable; keep it stable.
 
 ⚙ **Version coupling is the component's `VeloxDev.Core` reference**, not the CLI's version number. See
 [launch.md](launch.md#choose-the-cli-version) for the allowed drift.
+
