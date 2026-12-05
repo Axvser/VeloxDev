@@ -1,4 +1,4 @@
-﻿# VeloxDev.Cli
+# VeloxDev.Cli
 
 A terminal and CI host for a VeloxDev workflow archive, with stdio and HTTP/SSE MCP transports over the library's own tool surface.
 
@@ -154,7 +154,7 @@ A manifest may list pinned NuGet packages for cases where the local DLLs are abs
 ```json
 {
   "packages": [
-    { "id": "MyCompany.Nodes", "version": "1.2.3", "sha256": "..." },
+    { "id": "MyCompany.Nodes", "version": "1.2.3", "sha256": "...", "requireSignature": true },
     { "id": "MyCompany.Helpers", "version": "2.0.0-beta.1", "targetFramework": "net8.0" }
   ]
 }
@@ -164,6 +164,8 @@ A manifest may list pinned NuGet packages for cases where the local DLLs are abs
   (default `https://api.nuget.org/v3/index.json`).
 - Versions must be exact; ranges, wildcards and duplicate package ids are rejected.
 - `sha256` is optional; when present it is checked against the restored `.nupkg` before any assembly is loaded.
+- `requireSignature: true` runs `dotnet nuget verify --all` on that package; `--verify-package-signatures` does the
+  same for every restored package. A failed or missing signature is fatal and no assembly is copied.
 - Restored assemblies are copied into the task directory and loaded through the same `PluginLoader` path as
   `--assembly`; the host's `VeloxDev.*` packages are never replaced.
 - `targetFramework` is advisory; the restore project targets the CLI's `net8.0` and NuGet selects compatible assets.
@@ -196,7 +198,9 @@ Editing tools change the in-memory graph. Call `SaveArchive` when the change sho
 writes compact JSON by default, copies the previous document to `<path>.bak` before replacing it, and accepts
 `dryRun` to report the byte count, format and node/link counts without touching the disk.
 `LoadArchive` switches documents while the server keeps running; unsaved edits to the old graph are discarded.
-It is refused under `--in-process-execution`, where run handles belong to the session being replaced.
+Active isolated run handles are stopped first and returned in `retiredHandles`; their later status reads answer
+`Retired`, and a fresh worker starts on the next run. It is refused under `--in-process-execution`, where run
+handles belong to the session being replaced.
 
 ### Execution isolation
 
@@ -297,9 +301,9 @@ the worker can agree on.
 
 ## Known limits
 
-- **Archive switching is isolated-only.** `LoadArchive` swaps the session when node code runs in a worker. Under
-  `--in-process-execution` it is refused, because the toolkit's run handles belong to the old session; restart
-  the server instead.
+- **Archive switching is isolated-only and retires runs.** `LoadArchive` stops active worker handles, marks them
+  `Retired` and reports them as `retiredHandles` before swapping the session. Under `--in-process-execution` it is
+  refused, because the toolkit's run handles belong to the old session; restart the server instead.
 - **In-process execution is a debug/controlled-host mode, not production isolation.** The default runs node code
   in a child worker; with `--in-process-execution`, a node that hangs, calls `Environment.Exit`, or crashes a
   native library takes the server down with it. Handle/pause/status do not require this flag.
@@ -323,7 +327,8 @@ the worker can agree on.
 - **The tool package is local.** `dotnet pack` builds `VeloxDev.Cli`; it reaches NuGet only through the release
   step. Until then, install it from the package folder.
 - **Plugins are never unloaded.** The default load context unifies by simple name; version mismatches are
-  reported as warnings, not isolated. There is no per-plugin `AssemblyLoadContext` and no signature check.
+  reported as warnings, not isolated. There is no per-plugin `AssemblyLoadContext`; package signatures are verified only with the explicit
+  `--verify-package-signatures` or `requireSignature` opt-in.
 - **A derived tree brings its constructor.** If the root type builds services in its constructor — the demo
   `TreeViewModel` installs an `AgentHelper` — those services and their assemblies must be in the archive's
   dependency closure, and they must be able to run without a UI. A plain `TreeDefaultViewModel` archive does not
