@@ -51,6 +51,8 @@ The policy is read per call, so the next call obeys a mid-session change.
 | `WithMaxToolResultChars(int)` | 64 KiB | Cap on one tool result's text; a longer result becomes a truncation envelope; `0` disables. |
 | `WithMaxTokens(int)` | unlimited | Cap on provider-reported tokens. `TokenUsageStage` adds `AgentTurnCompleted.Usage` and `AgentUsageReported`; once `TotalTokens` reaches the cap, tool calls are refused (the model can still answer). `ResetTokenUsage()` clears the ledger. **Still enforced in `Bypass`**: it caps spend, not call count. |
 | `WithMaxToolResultChars(int)` | 64 KiB | Cap on one tool result's text. A longer result is replaced by a truncation envelope; `0` disables. Per-tool `max*` parameters give a better answer than this last line of defence. |
+| `WithWorkflowDirectory(string?)` | `null` | Registers `SaveWorkflowToFile` / `LoadWorkflowFromFile` under an existing directory; `null` disables them. Paths are relative and resolved inside the directory. |
+| `WithWorkflowFileMaxBytes(int)` | 64 MiB | Cap on a file `LoadWorkflowFromFile` will read; `0` removes it. |
 
 ### The mode matrix
 

@@ -15,7 +15,7 @@ The full host, custom-tool and component-library API belongs to [`veloxdev-drive
 
 ⚙ **The inspection and editing tools are the library's own commands.** `ListNodes`, `CreateNode`, `ConnectByProperty`, `CompileWorkflow` and the rest are the same `AIFunction`s an embedded Agent uses; editing through them keeps the undo stack and the component-command path intact. The CLI adds archive-level and redirect tools, and in isolated mode runs execution through a child `veloxdev run` under the library's execution names.
 
-⚙ **Execution runs in a child process by default.** A node that hangs, calls `Environment.Exit`, or crashes a native library kills the worker, not the MCP server. `--in-process-execution` trades that isolation for the toolkit's pause/resume and handle-based runs. It is opt-in and unsafe for untrusted graphs.
+⚙ **Execution runs in a child process by default.** A node that hangs, calls `Environment.Exit`, or crashes a native library kills the worker, not the MCP server. Pause/resume, handle-based runs and node-level execution are proxied to that worker. `--in-process-execution` keeps the same names but runs them in the server; it is opt-in and unsafe for untrusted graphs.
 
 ⚙ **Execution is opt-in.** Without `--allow-execution` (or `"allowExecution": true` in the archive manifest), the execution tools are not on the surface at all. Editing and inspection still work.
 
@@ -25,7 +25,7 @@ Install, locate and version the CLI as described in [references/practices/launch
 
 ## The archive and its manifest
 
-The archive is the library's serialized workflow document; its sidecar manifest declares `assemblies`, `rootType` and `allowExecution`. Load every component assembly before the document is read, and treat the archive plus manifest as executable input. The format, the loader rules and the manifest example are in [launch.md#the-archive](references/practices/launch.md#the-archive).
+The archive is the library's serialized workflow document; its sidecar manifest declares `assemblies`, `rootType`, `allowExecution` and optional `allowedCommands`. Load every component assembly before the document is read, and treat the archive plus manifest as executable input. The format, the loader rules and the manifest example are in [launch.md#the-archive](references/practices/launch.md#the-archive).
 
 ## Launch
 
@@ -33,7 +33,7 @@ Point the MCP client at the stdio server. The command shape, the full flag table
 
 ## The operating loop
 
-1. **Orient** — `ArchiveInfo`, `GetCapabilities`, `GetAuditLog`, `GetWorkflowSummary`, `ListNodes`.
+1. **Orient** — `ArchiveInfo`, `GetCapabilities`, `GetHostDiagnostics`, `GetAuditLog`, `GetWorkflowSummary`, `ListNodes`.
 2. **Understand** — `GetNodeDetail` / `GetNodeDetailById`, `GetComponentContext` / `GetTypeSchema`, `ListComponentCommands`.
 3. **Edit through commands** — `CreateNode`, `ConnectByProperty`, `PatchNodeProperties`, `SetEnumSlotCollection`, `ApplyBatch`; `Undo` / `Redo`.
 4. **Validate and compile** — `ValidateWorkflow`, `CompileWorkflow` / `CompileNodeResult`, `GetCompileStatus`.
@@ -66,7 +66,7 @@ the terminal path in [references/practices/terminal.md](references/practices/ter
 
 ⚙ **Do not edit the archive file while the server runs.** The server owns the live graph; write through the tools and call `SaveArchive`. A direct file edit is invisible to the session and will be overwritten by the next save.
 
-⚙ **A tool that is absent cannot be called.** Execution tools exist only with `--allow-execution` or the manifest flag. `StartCompiledWorkflow` and pause/resume exist only under `--in-process-execution`; in isolated mode use `StartWorkflow` / `GetWorkflowJob` / `CancelWorkflowJob`.
+⚙ **A tool that is absent cannot be called.** Execution tools exist only with `--allow-execution` or the manifest flag. `StartCompiledWorkflow`, pause/resume and node-level execution exist in both execution modes; the isolated worker hosts them. Generic command tools exist only with `--allow-command` or the manifest's `allowedCommands`.
 
 ⚙ **Isolated means snapshot.** The worker runs the graph as it was when the job or call started. It does not see later edits, and its in-memory node changes do not come back. Only external side effects (files, databases) persist.
 
@@ -102,6 +102,7 @@ Symptom-first entries, with the rule each one violates and the fix, are in [refe
 - [references/practices/launch.md](references/practices/launch.md) — runtime checks, version selection, archive manifest, and every launch flag.
 - [references/practices/tools.md](references/practices/tools.md) — the complete tool catalogue, execution/job modes, redirects, checkpoints and logs.
 - [references/practices/terminal.md](references/practices/terminal.md) — component DLL, first archive, stdio driver, terminal verification.
+- [references/practices/plugins.md](references/practices/plugins.md) — `ICliPlugin`, the service scopes, composite locators and the startup-only rule.
 - [references/pitfalls/runtime.md](references/pitfalls/runtime.md) — observed failures: unloaded types, worker crashes/hangs, state not merging, reload refusals, workspace escapes.
 - The project README: `Src/Cli/VeloxDev.Cli/README.md` (source checkout only; the install and flag references above are part of this skill).
 

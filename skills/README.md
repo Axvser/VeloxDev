@@ -1,7 +1,8 @@
 # Skills
 
 Skills this repository ships. The nine developer skills are for developers using the
-library; `veloxdev-use-workflow-cli/` is an operator skill for the shipped terminal CLI/MCP server.
+library; `veloxdev-use-workflow-cli/` is an operator skill for the shipped terminal CLI/MCP server;
+`veloxdev-install-skills/` installs or refreshes the skills themselves from GitHub on any machine.
 
 ## What these skills are for
 
@@ -52,6 +53,8 @@ The nine developer skills are written as a set, and a few link into a sibling: `
 
 `veloxdev-use-workflow-cli` is a standalone operator skill: it covers obtaining, launching and operating the CLI, and drives the workflow through the tool surface. It does not require the developer skills; its cross-links to `veloxdev-drive-workflow-with-ai` and `veloxdev-create-workflow` are for the underlying tool semantics and API, and the CLI reference in the repository covers the same ground.
 
+`veloxdev-install-skills` is a standalone bootstrap skill: it fetches every skill directory from the GitHub repository dynamically, so it needs neither a repository checkout nor a reference to the other skills. It is the one skill that is useful before the rest are installed.
+
 The **directory name is the skill name** — it has to match the `name:` in the file's frontmatter.
 
 A skill may ship a `references/` directory beside its `SKILL.md`. Those files are not loaded up front; the skill points at the one that fits the task, so a large subsystem can be documented without every session paying for it.
@@ -69,7 +72,8 @@ A skill may ship a `references/` directory beside its `SKILL.md`. Those files ar
 | `veloxdev-write-viewmodels` | Writing ViewModels with the source generators — `[VeloxProperty]`, `[VeloxCommand]`, collection hooks, and interop with CommunityToolkit / Prism / ReactiveUI / Caliburn |
 | `veloxdev-tick-loop` | Putting a frame loop on any class — `[Tickable]`, `InitializeTickable()`, the `Awake` / `Start` / `Update` / `LateUpdate` / `FixedUpdate` hooks, channels, and `TickManager` |
 | `veloxdev-observe-workflow` | Monitoring compiled workflow runs with `VeloxDev.Extensions.Telemetry` — OTLP metrics and traces, observer/error-sink/checkpoint composition, health snapshots, and the Collector/Prometheus/Alertmanager/Grafana reference stack |
-| `veloxdev-use-workflow-cli` | Operating a running workflow through the terminal CLI and its stdio MCP server — obtaining/installing the tool, client configuration, archive and dependency manifest, inspection/editing/compile/run tools, isolated workers and background jobs, redirects, checkpoints, logs and saving; plus terminal authoring — the minimal component library and first archive |
+| `veloxdev-use-workflow-cli` | Operating a running workflow through the terminal CLI and its stdio MCP server — obtaining/installing the tool, client configuration, archive and dependency manifest, inspection/editing/compile/run tools, isolated workers and background jobs, redirects, checkpoints, logs and saving; plus terminal authoring — the minimal component library, the `ICliPlugin` host-service contract, and the first archive |
+| `veloxdev-install-skills` | Installing or updating every skill in this directory from the public GitHub repository without cloning it — dynamic skill discovery, manifest-based update and stale-file cleanup, dry-run/check/JSON output, and tarball fallback when the GitHub tree API is unavailable |
 
 ## Dependency injection
 
@@ -88,7 +92,8 @@ A skill may ship a `references/` directory beside its `SKILL.md`. Those files ar
 | `veloxdev-tick-loop` | lifecycle, channels/manager | tick |
 | `veloxdev-write-viewmodels` | properties, commands, interop/diagnostics | MVVM |
 | `veloxdev-observe-workflow` | export/health, tracing, alerts | telemetry |
-| `veloxdev-use-workflow-cli` | launch, tools, terminal | runtime |
+| `veloxdev-use-workflow-cli` | launch, tools, terminal, plugins | runtime |
+| `veloxdev-install-skills` | standalone — no references | — |
 
 ## Keeping them accurate
 

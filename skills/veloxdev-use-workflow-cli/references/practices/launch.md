@@ -107,13 +107,15 @@ The document is the library's serializer output. Dependencies and options live i
 {
   "assemblies": [ "lib/MyNodes.dll" ],
   "rootType": "MyCompany.ViewModels.MyTreeViewModel",
-  "allowExecution": false
+  "allowExecution": false,
+  "allowedCommands": [ "Reset" ]
 }
 ```
 
 - `assemblies` — resolved relative to the manifest and **may not escape the manifest's directory**. Loading runs module initializers; the listed assemblies register their component and serializer types.
 - `rootType` — needed when the document was serialized through a concrete tree type (`treeViewModel.Serialize()` writes no root `$type`). Without it the CLI reads the graph into `TreeDefaultViewModel`.
 - `allowExecution` — the manifest may opt into execution. `--allow-execution` does the same from the command line. Without either, execution tools are absent.
+- `allowedCommands` — component commands the generic command tools may invoke. The `Command` suffix is optional; `--allow-command` adds to this list.
 
 ⚙ A missing dependency fails during deserialization with the type name. Add it to the manifest or `--assembly`; do not expect a directory scan.
 
@@ -135,19 +137,47 @@ Creates an empty default archive and sidecar manifest. `--force` replaces an exi
 | `--http-token <token>` | Bearer token required by HTTP; falls back to `VELOXDEV_MCP_TOKEN`. Missing/wrong token returns `401`. |
 | `--manifest <path>` | Sidecar path. Defaults to `<archive>.manifest.json` if present. |
 | `--assembly <path>` | Extra dependency; repeatable. `--assemblies a.dll;b.dll` is equivalent. |
-| `--strict-plugin-versions` | Refuse a plugin whose `VeloxDev.Core`, `VeloxDev.Extensions.Agent` or `VeloxDev.Extensions.Execution` reference has a different major version. Default: load it and warn. |
+| `--strict-plugin-versions` | Refuse a plugin whose `VeloxDev.Core`, `VeloxDev.Extensions.Agent`, `VeloxDev.Extensions.Execution` or `VeloxDev.Cli.Protocol` reference has a different major version. Default: load it and warn. |
+| `--config <path>` | Load this startup config JSON on top of the discovered user/project configs. Relative to cwd; command-line arguments still win. |
+| `--no-config` | Ignore every startup config file. Isolated workers pass this themselves. |
+| `--trust-project-config` | Trust an auto-discovered project `veloxdev.json` / `.veloxdev/config.json` for code-related keys (`assemblies`, `restore`, `allowExecution`, `inProcessExecution`, plugin trust). `VELOXDEV_TRUST_PROJECT_CONFIG=1` is equivalent. |
+| `--plugin-allowlist <path>` | Trust a plugin file only when its SHA-256 is in this host-side text allowlist. One hash per line, optional label; `sha256sum` / `Get-FileHash` output works, `#` comments. Applies to explicit, transitive and native plugin files. |
+| `--plugin-signer <thumbprint>` | Trust a plugin only when its Windows Authenticode signer certificate matches; repeatable. Non-Windows is a startup error; use the allowlist there. With both flags, both checks must pass. |
 | `--single-archive` | Serve one document for the process lifetime; `LoadArchive` is refused, so runtime IDs stay valid. Start a new process per archive. |
 | `--no-assembly-copy` | Load dependency DLLs directly from their source directory. The default copies them to `tasks/<taskId>_<timestamp>/` first so the project's build output stays unlocked. |
 | `--no-run-csv` | Do not write execution results to `tasks/<taskId>_<timestamp>/runs/<timestamp>_<tool>.csv`. The CSV export is on by default. |
 | `--root-type <name>` | Concrete tree type; overrides the manifest. |
-| `--allow-execution` | Adds blocking and background execution tools. |
-| `--in-process-execution` | Debug/controlled-host mode: runs node code in the server; pause/resume/handle tools work in isolated mode too; refuses `LoadArchive`; a crash takes the server down. Not production isolation. |
+| `--allow-execution` | Adds blocking, background and handle-based execution tools, including node-level execution. |
+| `--allow-command <name>` | Adds `ExecuteCommandOnNode` / `ExecuteCommandById` for this component command. Repeatable; the `Command` suffix is optional. The manifest's `allowedCommands` is merged in. |
+| `--in-process-execution` | Debug/controlled-host mode: runs node code in the server; pause/resume/handle and node-level tools also work in isolated mode; refuses `LoadArchive`; a crash takes the server down. Not production isolation. |
 | `--redirect-on-error <n>` | Session-level fallback node for failures without `IRedirectable`. |
 | `--checkpoint-file <path>` | `FileCheckpointStore`; survives a restart. Isolated workers write the same file, and `ContinueCompiledWorkflow` is proxied to that worker. |
 | `--log-file <path>` | Full run log on disk; run results name it as `logFile`. |
-| `--workspace <dir>` | Require every read/write path to be under this existing directory. |
+| `--workspace <dir>` | Require every user read/write path to be under this existing directory. The worker's temporary snapshot is host-owned and exempt; its adoptable `stateFile` is written under `<workspace>/.veloxdev/worker`. |
 | `--max-concurrent-runs <n>` | Worker limit (default 2; `0` = unlimited). Queued calls wait. |
 | `--worker-kill-grace-ms <n>` | Grace after a run timeout before the worker is killed (default 5000). |
+
+## Startup config
+
+The CLI reads JSON before parsing arguments: the user file `~/.veloxdev/config.json`, then the nearest project
+`veloxdev.json` / `.veloxdev/config.json` from the working directory upward, then `--config`; command-line
+arguments win last. Config paths resolve from the config file's own directory, CLI paths from the working
+directory. Lists merge config-first and dedupe; scalars are overridden by the next layer.
+
+⚙ **A discovered project config is untrusted by default.** It can set archive/workspace/log/result/tool-policy keys,
+but `assemblies`, `restore`, `restoreSources`, `allowExecution`, `inProcessExecution`, `pluginAllowlist` and
+`pluginSigners` are stripped unless the operator passes `--trust-project-config` or sets
+`VELOXDEV_TRUST_PROJECT_CONFIG=1`. The ignored keys are reported on stderr, by `doctor`, and in diagnostics.
+Only the user config and an explicitly named `--config` are trusted. Isolated workers ignore config entirely.
+
+⚙ Unknown keys fail with the file and key name; `//`, `/* */`, trailing commas and `$schema` are accepted. Config
+is read once at startup.
+
+⚙ **Plugin trust is host-side, never manifest-side.** `--plugin-allowlist` hashes and `--plugin-signer`
+thumbprints come from the operator, not the archive. Every plugin assembly, transitive dependency and native library
+is checked before it is mapped; the allowlist is exact-build, so a rebuild or a new dependency needs a new entry. The
+isolated worker receives the same policy. `ArchiveInfo.pluginTrust` / `GetCapabilities.pluginTrust` report the mode;
+`veloxdev doctor` parses the allowlist without executing plugin code.
 
 ## One-shot execution
 

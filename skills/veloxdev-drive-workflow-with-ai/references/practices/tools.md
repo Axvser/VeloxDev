@@ -11,12 +11,14 @@ The **built-in tools** are every member of the unconditional `WorkflowToolCatego
 | Tool | Effect |
 |---|---|
 | `GetWorkflowSummary` | tree id, node and link counts, distinct node types. The intended first call. |
+| `GetWorkflowState(sinceVersion?, maxValueChars?, maxNodes?, nodeOffset?, skeleton?)` | versioned compact whole-graph snapshot (columnar, runtime IDs) or the delta since the version you pass. First/stale/never-issued version → full with `reason`; matching version → added/removed/modified nodes and links. `maxNodes`/`nodeOffset` page nodes and keep only links whose endpoints are on the page; `skeleton` returns `[id,type]` plus link endpoints without title/geometry/props. Values over `maxValueChars` become `{length,hash,readWith}`. Paged/skeleton replies are `resumable:false` and never establish a delta baseline; if context was compacted, omit `sinceVersion`. |
 | `GetFullTopology(maxNodes?)` | the whole graph — nodes, slots and links — in one call. `maxNodes` caps the node list and keeps only links whose endpoints are included; the reply reports `truncated` |
 | `ListNodes(maxNodes?)` | compact JSON per node: `{i, id, t, x, y, l, w, h, slots, …scalars}`. Uncapped it is a bare array; with `maxNodes` it becomes `{status, totalNodes, returnedNodes, truncated, nodes}` |
-| `GetNodeDetail(nodeIndex)` | one node with its slots and connections |
-| `GetNodeDetailById(runtimeId)` | the same, addressed by a stable id |
+| `GetNodeDetail(nodeIndex, maxValueChars?)` | one node with its slots and connections. Scalar/enum values over `maxValueChars` (default 256) become `{length,hash,readWith}`; `0` disables the cap |
+| `GetNodeDetailById(runtimeId, maxValueChars?)` | the same, addressed by a stable id |
+| `ReadComponentProperty(runtimeId, propertyName, offset?, maxChars?, expectedHash?)` | paged read of one scalar/enum value on any node/slot/link; `offset`/`maxChars` are UTF-16 characters, `nextOffset` pages, `expectedHash` refuses a cross-version chunk |
 | `FindNodes(typeName, propertyName, propertyValue, maxMatches?)` | filtered node list, cheaper than listing everything. With `maxMatches`, `matchCount` still counts every match |
-| `SerializeWorkflow(mode?, maxChars?)` | the tree's library JSON document (`full`, the default) — pass it back to `LoadWorkflow`; `skeleton` and `summary` are shorter views, capped by `maxChars` |
+| `SerializeWorkflow(mode?, maxChars?)` | the tree's library JSON document (`full`, the default) when it fits the result cap — pass a small one back to `LoadWorkflow`; `skeleton` and `summary` are shorter views, capped by `maxChars`. Over the cap, `full` returns a truncation envelope whose `suggestedTool` is `SaveWorkflowToFile` when the host configured a workflow directory |
 | `LocateNode(nodeIndex)` / `LocateSlot(nodeIndex, slotIndex)` / `LocateLink(linkId)` | scroll the host canvas so the node, the slot's parent node, or the link's midpoint is centred; read-only, zoom preserved. Fails when the host attached no surface navigator |
 | `ListCompiledRuns()` | every run handle this scope still holds, with running state and outcome |
 | `GetExecutionLog(maxEntries?)` | the tree's execution log; `maxEntries` keeps the newest N and reports `truncated` |
@@ -73,7 +75,15 @@ A category of its own with exactly one member — its flag is neither `Query` no
 | `MoveNode`† / `SetNodePosition`† / `ResizeNode`† | mirror the GUI drag: direct writes, **no undo entry** |
 | `PatchNodeProperties`† / `PatchComponentById`† | direct property writes, **not undoable by design** |
 | `LoadWorkflow(json)`† | replaces the scope's tree with the graph a `SerializeWorkflow` document restores. The host must rebind its canvas (`WithWorkflowLoader` / `TreeChanged`); the previous tree is left for the host |
+| `SaveWorkflowToFile(path, format?, backup?)` | **only when the host called `WithWorkflowDirectory`.** Writes the tree under that directory; the path is relative, file I/O is off the UI thread, a `<path>.lock` serialises writers, the write is atomic, and `<path>.bak` is kept by default. Use it for documents over the result cap |
+| `LoadWorkflowFromFile(path)`† | **only when the host called `WithWorkflowDirectory`.** Restores the tree from a relative path; same `WithWorkflowLoader` / `TreeChanged` contract as `LoadWorkflow`. A file over `WithWorkflowFileMaxBytes` (default 64 MiB) is refused without being read |
 | `ClearFinishedRuns()` | releases finished compiled-run handles; running ones are untouched |
+
+⚙ **The file tools are a sandbox, not a path argument.** `WithWorkflowDirectory(existingDir)` is what registers
+`SaveWorkflowToFile` / `LoadWorkflowFromFile`; both reject absolute paths and anything resolving outside the
+directory. Without it the tools are absent — do not ask the model to retype a large document into `LoadWorkflow(json)`.
+Reads are capped by `WithWorkflowFileMaxBytes` (default 64 MiB, `0` = no cap); a writer holds `<path>.lock` for at
+most 5 seconds and a timeout is an error naming the lock.
 
 ⚙ **A rejected connection is silent at the framework level**, so the connect tools re-verify against `LinksMap` and return `status:"rejected"` with `reasons`, a `hint` and often a `preferredAlternative`. A model that reads only the status field knows the truth.
 
@@ -94,7 +104,7 @@ The tools that start or drive node code re-check the policy at call time and ret
 | `GetNodeResult(nodeIndex, seed?, timeoutMs?)` | result-level: compile the ancestor cone as `Terminal` and return that node's output |
 | `StartCompiledWorkflow(startNodeIndex, seed?)` | the same chain-level path as `RunCompiledWorkflow`, but **returns a handle at once** while the run keeps going |
 | `ContinueCompiledWorkflow(startNodeIndex, seed?)` | starts a run that carries on from the scope's checkpoint store instead of starting over |
-| `GetCompiledRunStatus(handle, maxDataChars?)` | a run's `isRunning` / `outcome` / `isPaused` / `failures` / log tail / `logFile`; reporting a finished run retires its handle. `data` over `maxDataChars` (default 16 KiB) becomes a truncation envelope. **Not gated.** |
+| `GetCompiledRunStatus(handle, maxDataChars?, dataOffset?)` | a run's `isRunning` / `outcome` / `isPaused` / `failures` / log tail / `logFile`; `data` over `maxDataChars` (default 16 KiB) becomes `{status:"truncated", dataOffset, totalLength, hash, chunk, nextOffset}` — pass `nextOffset` back as `dataOffset` and concatenate chunks. A finished run retires only after the final data chunk is delivered; `ClearFinishedRuns` releases an abandoned one. **Not gated.** |
 | `PauseCompiledRun(handle)` / `ResumeCompiledRun(handle)` | hold a run at its next node boundary, and release it. **Not gated.** |
 | `StopCompiledRun(handle)` | ends the run at the next boundary with `outcome = Cancelled`, leaving its checkpoint behind for `ContinueCompiledWorkflow`. **Not gated.** |
 

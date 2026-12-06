@@ -68,6 +68,8 @@ var response = await agent.RunAsync(message, session);
 | `WithMaxToolCalls` / `WithMaxReadToolCalls` / `WithMaxWriteToolCalls` | unlimited | pre-flight caps; exceeding one returns an error object rather than throwing |
 | `WithMaxTokens` | unlimited | cap on provider-reported tokens; tool calls are refused at the cap, and it is still enforced in `Bypass` |
 | `WithMaxToolResultChars` | 64 KiB | cap on one tool result's text; a longer result becomes a truncation envelope; `0` disables |
+| `WithWorkflowDirectory` | none | registers `SaveWorkflowToFile` / `LoadWorkflowFromFile` under an existing directory; paths are relative and sandboxed |
+| `WithWorkflowFileMaxBytes` | 64 MiB | cap on a file `LoadWorkflowFromFile` will read; `0` removes it |
 
 The mode is the coarse layer and `WithPermissionRule` the fine one beneath it; `Deny` holds in every mode. Only MCP tools carry a source (`mcp:<server>`, `mcp:management`), so a `source:` rule reaches them and not skill or sub-agent tools. `SetPermissionMode` is the runtime switch, and the policy is read per call. The full mode matrix, rule syntax and `ToolInvocation` shape are in [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md).
 
@@ -85,7 +87,7 @@ The mode is the coarse layer and `WithPermissionRule` the fine one beneath it; `
 
 **The built-in tools** are every tool in the unconditional category groups, all documented in [references/practices/tools.md](references/practices/tools.md), plus `ResetToolCallLimit` and the handler-gated interaction and plan-mode tools.
 
-- **Query** (read-only) — `GetWorkflowSummary`, `GetFullTopology`, `ListNodes`, `GetNodeDetail`, `FindNodes`, `ResolveSlotId`, `ListSlotProperties`, `GetTypeSchema`, `GetComponentContext`, `ValidateWorkflow`, `CompileWorkflow`, `CompileNodeResult`, …
+- **Query** (read-only) — `GetWorkflowSummary`, `GetWorkflowState`, `GetFullTopology`, `ListNodes`, `GetNodeDetail`, `ReadComponentProperty`, `FindNodes`, `ResolveSlotId`, `ListSlotProperties`, `GetTypeSchema`, `GetComponentContext`, `ValidateWorkflow`, `CompileWorkflow`, `CompileNodeResult`, …
 - **Mutation** — `CreateNode`, `DeleteNode`, `ConnectSlots` / `ConnectByProperty`, `DisconnectSlots`, `SetSlotChannel`, `PatchNodeProperties`, `SetEnumSlotCollection`, `Undo` / `Redo`, …
 - **Execution** — node-level (`ExecuteNode`, `ExecuteNodes`, `BroadcastNode`, `ReverseBroadcastNode`), chain-level (`RunCompiledWorkflow`, plus the handle form `StartCompiledWorkflow` / `ContinueCompiledWorkflow` with `GetCompiledRunStatus` / `PauseCompiledRun` / `ResumeCompiledRun` / `StopCompiledRun`) and result-level (`GetNodeResult`).
 - **Layout** — `GetLayoutInfo`, `PreviewLayout` (read-only dry run) and `ArrangeLayout` (one undoable action). They run the `IWorkflowLayoutSolver` registered on the tree's helper; `nodeIndex` scopes the run to that node's reachable subgraph.
