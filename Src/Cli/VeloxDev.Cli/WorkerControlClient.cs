@@ -309,6 +309,18 @@ internal sealed class WorkerControlClient : IAsyncDisposable
         if (options.LogFile is { } log) { start.ArgumentList.Add("--log-file"); start.ArgumentList.Add(log); }
         if (options.Workspace is { } workspace) { start.ArgumentList.Add("--workspace"); start.ArgumentList.Add(workspace); }
 
+        // The long-lived worker loads the same dependencies; dropping the policy here would silently weaken it.
+        if (!string.IsNullOrWhiteSpace(options.PluginAllowlist))
+        {
+            start.ArgumentList.Add("--plugin-allowlist");
+            start.ArgumentList.Add(Path.GetFullPath(options.PluginAllowlist));
+        }
+        foreach (var signer in options.PluginSigners)
+        {
+            start.ArgumentList.Add("--plugin-signer");
+            start.ArgumentList.Add(signer);
+        }
+
         process = Process.Start(start) ?? throw new IOException("The worker process could not be started.");
         process.StandardInput.Close();
         // 排空 stderr，避免子进程在管道写满时阻塞；不能随 ct 中断。

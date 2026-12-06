@@ -30,6 +30,16 @@ internal sealed class CliOptions
           --strict-plugin-versions
                                  Refuse to load a plugin whose VeloxDev.Core / Extensions.Agent / Extensions.Execution reference has a
                                  different major version than the host. Default is to load it and warn.
+          --plugin-allowlist <path>
+                                 Trust plugin files only when their SHA-256 is in this host-side allowlist. The
+                                 archive manifest is never a trust root. One 64-hex hash per line, optionally
+                                 followed by a label; '#' comments and blank lines are ignored. Workspace-checked
+                                 with --workspace and required to exist. Applies to every plugin assembly and
+                                 native library the CLI loads, including transitive dependencies.
+          --plugin-signer <thumbprint>
+                                 Trust a plugin only when its Authenticode signer certificate matches this
+                                 thumbprint. Repeatable; Windows only. With both options set, both checks
+                                 must pass. Without either option plugin files are loaded unverified, as before.
           --single-archive       Serve exactly one document for the life of the process: LoadArchive is
                                  refused, so runtime IDs remain stable. Start a new process per archive.
           --no-assembly-copy     Load dependency DLLs from their source directory instead of a per-process
@@ -143,6 +153,12 @@ internal sealed class CliOptions
     public bool VerifyPackageSignatures { get; private set; }
     public bool StrictSecurity { get; private set; }
     public bool StrictPluginVersions { get; private set; }
+
+    /// <summary>The host-side SHA-256 allowlist for plugin files, or <c>null</c> when none was configured.</summary>
+    public string? PluginAllowlist { get; private set; }
+
+    /// <summary>Normalized Authenticode signer thumbprints every plugin must match when the list is non-empty.</summary>
+    public List<string> PluginSigners { get; } = [];
     public bool SingleArchive { get; private set; }
     public bool NoAssemblyCopy { get; private set; }
     public bool NoRunCsv { get; private set; }
@@ -209,7 +225,9 @@ internal sealed class CliOptions
         string? rootType,
         string? checkpointFile,
         string? logFile,
-        string? workspace)
+        string? workspace,
+        string? pluginAllowlist = null,
+        IReadOnlyList<string>? pluginSigners = null)
     {
         var options = new CliOptions
         {
@@ -219,11 +237,13 @@ internal sealed class CliOptions
             CheckpointFile = checkpointFile,
             LogFile = logFile,
             Workspace = workspace,
+            PluginAllowlist = pluginAllowlist,
             HostTransientArchive = true,
             AllowExecution = true,
             InProcessExecution = true,
         };
         options.Assemblies.AddRange(assemblies);
+        if (pluginSigners is not null) options.PluginSigners.AddRange(pluginSigners);
         return options;
     }
 
@@ -288,6 +308,15 @@ internal sealed class CliOptions
                     break;
                 case "--strict-plugin-versions":
                     options.StrictPluginVersions = true;
+                    break;
+                case "--plugin-allowlist":
+                    var allowlist = Value();
+                    if (string.IsNullOrWhiteSpace(allowlist))
+                        throw new CliUsageException("--plugin-allowlist requires a path.");
+                    options.PluginAllowlist = allowlist;
+                    break;
+                case "--plugin-signer":
+                    AddSigner(options.PluginSigners, Value());
                     break;
                 case "--single-archive":
                     options.SingleArchive = true;
@@ -557,6 +586,12 @@ internal sealed class CliOptions
         if (string.IsNullOrWhiteSpace(value))
             throw new CliUsageException($"Option '{option}' requires a non-empty tool name.");
         target.Add(value.Trim());
+    }
+
+    private static void AddSigner(List<string> target, string value)
+    {
+        var normalized = PluginTrustPolicy.NormalizeThumbprint(value);
+        if (!target.Contains(normalized, StringComparer.OrdinalIgnoreCase)) target.Add(normalized);
     }
 
     private static void AddCommandName(List<string> target, string value)

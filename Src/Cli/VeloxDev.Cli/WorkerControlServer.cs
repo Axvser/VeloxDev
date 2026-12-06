@@ -15,7 +15,9 @@ internal static class WorkerControlServer
     public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken = default)
     {
         string? archive = null, rootType = null, checkpoint = null, log = null, workspace = null, token = null;
+        string? pluginAllowlist = null;
         var assemblies = new List<string>();
+        var pluginSigners = new List<string>();
         var port = 0;
         for (var i = 1; i < args.Length; i++)
         {
@@ -27,6 +29,8 @@ internal static class WorkerControlServer
                 case "--checkpoint-file": checkpoint = Next(args, ref i); break;
                 case "--log-file": log = Next(args, ref i); break;
                 case "--workspace": workspace = Next(args, ref i); break;
+                case "--plugin-allowlist": pluginAllowlist = Next(args, ref i); break;
+                case "--plugin-signer": pluginSigners.Add(Next(args, ref i)); break;
                 case "--control-token": token = Next(args, ref i); break;
                 case "--control-port":
                     if (!int.TryParse(Next(args, ref i), out port) || port is < 0 or > 65535)
@@ -110,7 +114,8 @@ internal static class WorkerControlServer
                         session?.DisposeAsync().AsTask().GetAwaiter().GetResult();
                         session = null;
                         var snapshot = request.String("archive") ?? archive;
-                        var options = CliOptions.CreateWorker(snapshot, assemblies, rootType, checkpoint, log, workspace);
+                        var options = CliOptions.CreateWorker(
+                            snapshot, assemblies, rootType, checkpoint, log, workspace, pluginAllowlist, pluginSigners);
                         session = WorkflowSession.Create(options, forceExecution: true);
                         response.Result = await InvokeAsync(session,
                             request.Op == "continue" ? "ContinueCompiledWorkflow" : "StartCompiledWorkflow",
@@ -122,7 +127,8 @@ internal static class WorkerControlServer
                         nodeSession?.DisposeAsync().AsTask().GetAwaiter().GetResult();
                         nodeSession = null;
                         var snapshot = request.String("archive") ?? archive;
-                        var options = CliOptions.CreateWorker(snapshot, assemblies, rootType, checkpoint, log, workspace);
+                        var options = CliOptions.CreateWorker(
+                            snapshot, assemblies, rootType, checkpoint, log, workspace, pluginAllowlist, pluginSigners);
                         nodeSession = WorkflowSession.Create(options, forceExecution: true);
                         response.Result = JsonSerializer.Serialize(new
                         {

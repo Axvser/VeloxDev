@@ -120,6 +120,22 @@ internal sealed class WorkerRunner(WorkflowSession session)
             startInfo.ArgumentList.Add(assembly);
         }
 
+        // The child loads the same plugin files, so it must enforce the same host trust policy.
+        if (session.Plugins.TrustPolicy is { } trust)
+        {
+            if (trust.AllowlistPath is { } allowlist)
+            {
+                startInfo.ArgumentList.Add("--plugin-allowlist");
+                startInfo.ArgumentList.Add(allowlist);
+            }
+
+            foreach (var signer in trust.SignerThumbprints)
+            {
+                startInfo.ArgumentList.Add("--plugin-signer");
+                startInfo.ArgumentList.Add(signer);
+            }
+        }
+
         return startInfo;
     }
 

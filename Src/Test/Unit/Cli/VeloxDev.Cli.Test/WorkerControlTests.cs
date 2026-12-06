@@ -142,6 +142,32 @@ public sealed class WorkerControlTests
     }
 
     [TestMethod]
+    public async Task AWorkerEnforcesThePluginTrustPolicy()
+    {
+        using var fixture = new TestArchive();
+        var tree = new TreeDefaultViewModel();
+        tree.GetHelper().CreateNode(new LocatorNodeViewModel());
+        var path = fixture.WriteTree(tree);
+        var plugin = typeof(LocatorNodeViewModel).Assembly.Location;
+
+        // The parent session loads the plugin with no policy; the worker is told to apply a policy that refuses it.
+        var hostOptions = CliOptions.Parse(
+            ["mcp", "--archive", path, "--allow-execution", "--assembly", plugin]);
+        var allowlist = Path.Combine(fixture.Directory, "wrong-allowlist.txt");
+        File.WriteAllText(allowlist, new string('0', 64) + "  not-the-plugin.dll" + Environment.NewLine);
+        var workerOptions = CliOptions.Parse(
+            ["mcp", "--archive", path, "--allow-execution", "--assembly", plugin,
+                "--plugin-allowlist", allowlist]);
+
+        await using var host = WorkflowSessionHost.Create(hostOptions);
+        await using var worker = new WorkerControlClient(workerOptions);
+
+        var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => worker.StartAsync(host, 0, seed: null, resume: false, CancellationToken.None));
+        StringAssert.Contains(error.Message, "Plugin trust refused");
+    }
+
+    [TestMethod]
     public async Task RetiringBeforeArchiveSwapStopsTheWorkerAndTombstonesHandles()
     {
         using var fixture = new TestArchive();

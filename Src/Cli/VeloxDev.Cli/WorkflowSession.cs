@@ -192,11 +192,16 @@ internal sealed class WorkflowSession : IAsyncDisposable
             stateDirectory = WorkerStatePaths.ResolveDirectory(Workspace),
             stateRetention = WorkerStatePaths.RetainedStateFiles,
             allowedCommands = _allowedCommands,
+            pluginTrust = PluginTrust(),
             plugins = DescribePlugins(),
             pluginWarnings = AllPluginWarnings(),
             nodes,
         });
     }
+
+    // 诊断只报当前生效的策略形态，不回显证书内容。
+    private PluginTrustDescription PluginTrust()
+        => Plugins.TrustPolicy?.Describe() ?? PluginTrustDescription.None;
 
     private object[] DescribePlugins()
         => _pluginHost is null
@@ -284,6 +289,10 @@ internal sealed class WorkflowSession : IAsyncDisposable
         WorkspaceRule.Ensure(workspace, request.Manifest, "Manifest");
         WorkspaceRule.Ensure(workspace, options.CheckpointFile, "Checkpoint file");
         WorkspaceRule.Ensure(workspace, logFile, "Log file");
+
+        // 宿主输入，只建一次：同一进程内的换档复用同一个策略；清单永远不是信任根。
+        plugins.TrustPolicy ??= PluginTrustPolicy.Create(
+            options.PluginAllowlist, options.PluginSigners, workspace);
 
         var archive = WorkflowArchive.Load(request.Path, request.Manifest);
 
@@ -657,6 +666,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
             runCsv = RunCsvEnabled,
             serviceRoot = WorkflowServices.Root is not null,
             allowedCommands = _allowedCommands,
+            pluginTrust = PluginTrust(),
             plugins = DescribePlugins(),
             pluginWarnings = AllPluginWarnings(),
             compatibility = new
@@ -698,6 +708,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
             runCsv = RunCsvEnabled,
             serviceRoot = WorkflowServices.Root is not null,
             allowedCommands = _allowedCommands,
+            pluginTrust = PluginTrust(),
             plugins = DescribePlugins(),
             pluginWarnings = AllPluginWarnings(),
             compatibility = new
