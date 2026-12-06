@@ -8,11 +8,12 @@ always-available depend on launch flags.
 
 | Tool | Use |
 |---|---|
-| `ArchiveInfo` | Archive path, root type, node/link counts, execution mode, redirect target, checkpoint and log files, loaded assemblies, plugin warnings, structured compatibility status, assembly copy/staging directory, task and run-log directories, and the runtime-ID scope. Call it first. |
+| `ArchiveInfo` | Archive path, root type, node/link counts, execution mode, redirect target, checkpoint and log files, loaded assemblies, plugin warnings, `pluginTrust`, startup `configFiles` / `projectConfig` / `configWarnings`, structured compatibility status, assembly copy/staging directory, task and run-log directories, and the runtime-ID scope. Call it first. |
 | `LoadArchive` | Switch documents (isolated mode only; refused under `--single-archive`). Unsaved edits are discarded. Can load new assemblies first. |
 | `SaveArchive` | Write the current graph atomically. No path = overwrite the loaded archive. Compact by default; `backup=false` skips the `.bak`, `compact=false` writes indented JSON, `dryRun=true` reports without writing. |
 | `LoadAssemblies` | Load dependency assemblies at runtime; their registered types become creatable. Loading runs code. |
-| `GetCapabilities` | One call: exposed tool names, execution mode, result cap, workspace, compatibility status. Prefer it over guessing limits from individual descriptions. |
+| `GetCapabilities` | One call: exposed tool names, execution mode, result cap, workspace, `pluginTrust`, startup config trust, compatibility status. Prefer it over guessing limits from individual descriptions. |
+| `GetHostDiagnostics` | Plugins discovered from the loaded assemblies, the services each registered, whether a plugin service root is attached, the worker state directory and its retention count, the allowlisted generic commands, and every node's actual helper type. Use it when a node's behavior looks absent. |
 | `GetAuditLog` | Recent calls to the native graph tools plus `LoadArchive` / `SaveArchive` / `LoadAssemblies` / `ApplyBatch`: tool, time, duration, success, result size, 400-char argument summary. `maxEntries` keeps the newest N. |
 | `ApplyBatch` | Apply up to 100 Mutation/Layout calls in one request: `[{"tool":"CreateNode","arguments":{...}}]`. `stopOnError=true` (the default) snapshots first and, on failure, reloads the snapshot as the live session (`stateFile`); the archive file is untouched. Refused with stopOnError under `--in-process-execution`; under `--single-archive` a failure cannot roll back (the reload is refused). |
 | `SetRedirectOnError` / `ClearRedirectOnError` | Session-wide host fallback for nodes without `IRedirectable`. Registered only when execution is enabled. |
@@ -22,7 +23,7 @@ Prompt: `workflow-operator` (the server's operating rules).
 
 ## Inspection
 
-`GetWorkflowSummary`, `ListNodes`, `GetNodeDetail`, `GetNodeDetailById`, `ListConnections`, `GetLinkDetail`,
+`GetWorkflowSummary`, `GetWorkflowState`, `ListNodes`, `GetNodeDetail`, `GetNodeDetailById`, `ReadComponentProperty`, `ListConnections`, `GetLinkDetail`,
 `GetFullTopology`, `GetTypeSchema`, `GetComponentContext`, `ListComponentCommands`, `FindNodes`,
 `ResolveSlotId`, `ListSlotProperties`, `GetEnumSlotByValue`, `ListCreatableTypes`, `ValidateWorkflow`,
 `CompileWorkflow`, `CompileNodeResult`, `GetCompileStatus`, `GetExecutionLog`, `SerializeWorkflow`,
@@ -55,9 +56,10 @@ dedicated tool for those.
 `DeleteNode`, `DeleteSlot`, or slot-collection changes. Runtime IDs are stable across redraws; use them for
 multi-step work.
 
-⚙ **Generic command execution is not exposed.** `ListComponentCommands` discovers commands, but
-`ExecuteCommandOnNode` / `ExecuteCommandById` are not on the MCP surface. Use the dedicated tool for the operation;
-node-level receive/broadcast tools exist only under `--in-process-execution`.
+⚙ **Generic command execution is opt-in.** `ListComponentCommands` shows what a component exposes, but
+`ExecuteCommandOnNode` / `ExecuteCommandById` are on the surface only when `--allow-command` or the manifest's
+`allowedCommands` lists the command. They run in the server against the live tree. Prefer a dedicated tool when one
+exists; use these for commands a node library defines itself.
 
 ## Compile
 
@@ -81,6 +83,9 @@ Requires `--allow-execution` or the manifest flag.
 | `GetWorkflowJob(id)` | `Queued` / `Running` / `Completed` / `Cancelled` / `Failed` + result. |
 | `CancelWorkflowJob(id)` | Kills the worker. |
 | `ListWorkflowJobs` / `ClearFinishedJobs` | Registry inspection and cleanup. |
+| `StartCompiledWorkflow` / `ContinueCompiledWorkflow` | Handle-based run in the worker; `Continue` needs `--checkpoint-file`. |
+| `GetCompiledRunStatus` / `PauseCompiledRun` / `ResumeCompiledRun` / `StopCompiledRun` / `ListCompiledRuns` | Handle control, proxied to the worker. `GetCompiledRunStatus` takes `maxDataChars` + `dataOffset`; large `data` is returned as chunks with `nextOffset`. |
+| `ExecuteNode` / `ExecuteNodes` / `BroadcastNode` / `ReverseBroadcastNode` | Run a node command on the worker's node snapshot; returns a `stateFile` to adopt with `LoadArchive`. |
 
 ⚙ Each isolated run serializes the live graph when its worker starts. Edits made after that snapshot are not
 in the run. A queued job sees edits made to the same session before it starts; a `LoadArchive` swaps the
@@ -92,7 +97,9 @@ output. If the worker ignores the timeout, the server kills the process tree aft
 `timeoutMs + --worker-kill-grace-ms` and returns `outcome: Cancelled` with `timedOut: true`; a cancel kills
 the worker and sets `cancelled: true`.
 
-⚙ `stateFile` is the post-run tree. Nothing is merged back automatically; `LoadArchive(stateFile)` adopts it.
+⚙ `stateFile` is the post-run tree, written under `<workspace>/.veloxdev/worker` when `--workspace` is set. The
+directory keeps the newest 20 state files; older ones are pruned best-effort and unrelated files are untouched.
+Nothing is merged back automatically; `LoadArchive(stateFile)` adopts it.
 This is how you keep run-produced node state without clobbering concurrent edits.
 
 ⚙ `--max-concurrent-runs` applies to blocking and background calls. If every slot is busy, a `StartWorkflow`
@@ -100,19 +107,20 @@ job sits in `Queued` until one frees.
 
 ## Execution — `--in-process-execution`
 
-The toolkit's full execution surface, running in the server:
+The same execution vocabulary, running in the server:
 
 `RunCompiledWorkflow`, `GetNodeResult`, `StartCompiledWorkflow`, `ContinueCompiledWorkflow`,
 `GetCompiledRunStatus`, `PauseCompiledRun`, `ResumeCompiledRun`, `StopCompiledRun`, `ListCompiledRuns`,
 `ClearFinishedRuns`, `ExecuteNode`, `ExecuteNodes`, `BroadcastNode`, `ReverseBroadcastNode`.
 
-⚙ This mode is the only place with pause/resume and run handles. It is also the only mode where a node crash,
-`Environment.Exit`, or a native fault takes the MCP server down. Do not use it for an archive you do not trust.
+⚙ The difference from the default is where node code runs, not which names exist. Isolated mode proxies the same
+handle/pause/status/node-level tools to a worker; this mode runs them against the live tree. A node crash,
+`Environment.Exit`, or a native fault takes the MCP server down here. Do not use it for untrusted nodes.
 
 ⚙ `LoadArchive` is refused in this mode: the handles belong to the session being replaced. Restart instead.
 
-⚙ `--checkpoint-file` plus `ContinueCompiledWorkflow` is the restart-surviving continuation. The isolated
-surface writes the same checkpoint file but has no continuation handle.
+⚙ `--checkpoint-file` plus `ContinueCompiledWorkflow` is the restart-surviving continuation in both modes. The
+isolated worker owns the checkpoint and the continuation handle; the parent proxies the call.
 
 ## Redirects
 
