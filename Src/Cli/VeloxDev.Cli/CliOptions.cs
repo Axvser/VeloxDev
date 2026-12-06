@@ -40,6 +40,8 @@ internal sealed class CliOptions
                                  TreeDefaultViewModel (e.g. Demo.ViewModels.TreeViewModel). The manifest may
                                  carry the same value as "rootType".
           --allow-execution      Expose the tools that run node business code (mcp mode only).
+          --allow-command <name> Allowlist one component command for ExecuteCommandOnNode / ExecuteCommandById.
+                                 Repeatable; mcp mode only. The command name may omit the "Command" suffix.
           --deny-tool <name>     Remove a tool from the MCP surface. Repeatable; takes precedence over --allow-tool.
           --allow-tool <name>    Expose only these tools. Repeatable; when present, every other tool is removed.
           --read-only            Expose only read-only tools: mutation, layout, execution, redirect and the archive
@@ -182,6 +184,13 @@ internal sealed class CliOptions
     /// <summary>Metrics are exposed in HTTP mode without an extra flag; stdio keeps them opt-in.</summary>
     public bool MetricsEnabled => Metrics || Http;
     public string? Workspace { get; private set; }
+
+    /// <summary>Component commands the agent may invoke through the generic command tools.</summary>
+    public List<string> AllowedCommands { get; } = [];
+
+    // worker 的 snapshot 写在父进程的临时目录；它是宿主自己的临时文件，不按用户 --workspace 校验。
+    internal bool HostTransientArchive { get; private set; }
+
     public int MaxConcurrentRuns { get; private set; } = 2;
     public int WorkerKillGraceMs { get; private set; } = 5_000;
     public int? WorkerMaxMemoryMb { get; private set; }
@@ -210,6 +219,7 @@ internal sealed class CliOptions
             CheckpointFile = checkpointFile,
             LogFile = logFile,
             Workspace = workspace,
+            HostTransientArchive = true,
             AllowExecution = true,
             InProcessExecution = true,
         };
@@ -294,6 +304,9 @@ internal sealed class CliOptions
                     break;
                 case "--allow-execution":
                     options.AllowExecution = true;
+                    break;
+                case "--allow-command":
+                    AddCommandName(options.AllowedCommands, Value());
                     break;
                 case "--read-only":
                     options.ReadOnly = true;
@@ -463,6 +476,9 @@ internal sealed class CliOptions
         if (mode != "mcp" && (options.ReadOnly || options.AllowedTools.Count > 0 || options.DeniedTools.Count > 0))
             throw new CliUsageException("--allow-tool, --deny-tool and --read-only are only valid for 'mcp'.");
 
+        if (mode != "mcp" && options.AllowedCommands.Count > 0)
+            throw new CliUsageException("--allow-command is only valid for 'mcp'.");
+
         if (mode != "mcp" && (options.Metrics || options.AuditFile is not null))
             throw new CliUsageException("--metrics and --audit-file are only valid for 'mcp'.");
 
@@ -541,6 +557,15 @@ internal sealed class CliOptions
         if (string.IsNullOrWhiteSpace(value))
             throw new CliUsageException($"Option '{option}' requires a non-empty tool name.");
         target.Add(value.Trim());
+    }
+
+    private static void AddCommandName(List<string> target, string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            throw new CliUsageException("Option '--allow-command' requires a non-empty command name.");
+        var name = value.Trim();
+        if (!name.EndsWith("Command", StringComparison.OrdinalIgnoreCase)) name += "Command";
+        if (!target.Contains(name, StringComparer.OrdinalIgnoreCase)) target.Add(name);
     }
 
     private static string? FirstNonEmptyLine(string path)

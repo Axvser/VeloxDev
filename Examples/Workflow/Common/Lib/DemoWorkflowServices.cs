@@ -1,6 +1,7 @@
 using Demo.ViewModels;
 using Demo.ViewModels.Workflow.Helper;
 using Microsoft.Extensions.DependencyInjection;
+using VeloxDev.Cli.Protocol;
 using VeloxDev.Extensions.DependencyInjection;
 using VeloxDev.WorkflowSystem;
 
@@ -26,6 +27,27 @@ public sealed class DemoHelperLocator : IHelperLocator
 
     public ILinkHelper? LocateLink(ILinkComponent link)
         => link is LinkViewModel ? new LinkHelper() : null;
+}
+
+/// <summary>The demo locator as a CLI plugin, so a headless CLI composes it with other node libraries.</summary>
+public sealed class DemoCliPlugin : ICliPlugin
+{
+    /// <inheritdoc />
+    public string Name => "DemoWorkflow";
+
+    /// <inheritdoc />
+    public void Configure(ICliServiceRegistry services)
+        => services.Add(CliServiceScope.Application, typeof(IHelperLocator), new DemoHelperLocator());
+
+    /// <inheritdoc />
+    public void Initialize(ICliHostContext host)
+    {
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+    }
 }
 
 /// <summary>One process-wide container for the full workflow demos.</summary>

@@ -33,7 +33,7 @@ internal sealed class WorkerRunner(WorkflowSession session)
         Directory.CreateDirectory(directory);
         var runId = Guid.NewGuid().ToString("N");
         var snapshot = Path.Combine(directory, runId + ".json");
-        var state = Path.Combine(directory, runId + ".state.json");
+        var state = Path.Combine(WorkerStatePaths.Directory(session.Workspace), runId + ".state.json");
 
         try
         {

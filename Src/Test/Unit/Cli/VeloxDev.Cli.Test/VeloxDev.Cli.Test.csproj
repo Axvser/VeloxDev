@@ -22,6 +22,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\..\..\..\Cli\VeloxDev.Cli\VeloxDev.Cli.csproj" />
+		<ProjectReference Include="..\..\..\..\Cli\VeloxDev.Cli.Protocol\VeloxDev.Cli.Protocol.csproj" />
 		<!-- A real out-of-process component: its node kills the worker in the crash-isolation test. -->
 		<ProjectReference Include="..\VeloxDev.Cli.Test.Plugin\VeloxDev.Cli.Test.Plugin.csproj" />
 		<!-- A dependency assembly loaded only by path in the plugin-loader tests, so it starts unloaded. -->

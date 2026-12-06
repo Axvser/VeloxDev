@@ -28,7 +28,7 @@ veloxdev --version
 ```
 
 Omit `--version` for the newest stable, or pin with `--version <x.y.z>`. The CLI bundles
-`VeloxDev.Core`, `VeloxDev.Extensions.Execution` and `VeloxDev.Extensions.Agent`. A component built
+`VeloxDev.Core`, `VeloxDev.Extensions.Execution`, `VeloxDev.Extensions.Agent` and `VeloxDev.Cli.Protocol`. A component built
 against a newer Core than the CLI bundles is fine; an older one is supported down to `10.0.1`, the first
 release with the completed AOT-friendly serializer. `VeloxDev.Extensions.Agent` and
 `VeloxDev.Extensions.Execution` are not unified model layers — any version difference is a risk.
@@ -73,7 +73,7 @@ veloxdev mcp --archive <graph.json> [--manifest <path>] [--assembly <path>]...
              [--http] [--http-host <host>] [--http-port <n>] [--http-token <token>]
              [--http-token-file <path>] [--http-max-body-bytes <n>] [--http-rate-limit <n>]
              [--http-cert <pfx> [--http-cert-password <pwd>] | --http-cert-pem <pem> --http-key-pem <key>]
-             [--allow-execution] [--in-process-execution] [--strict-plugin-versions]
+             [--allow-execution] [--allow-command <name>]... [--in-process-execution] [--strict-plugin-versions]
              [--single-archive] [--no-assembly-copy] [--no-run-csv]
              [--redirect-on-error <nodeIndex>] [--checkpoint-file <path>] [--log-file <path>]
              [--log-level <trace|debug|info|warn|error>] [--log-format <text|json>]
@@ -199,7 +199,7 @@ The archive is exactly what the library's serializer produced. Dependencies are 
   `ArchiveInfo.runLogDirectory` / `runCsv` describe the destination. `--no-run-csv` disables the export.
 - Loading an assembly is **code execution**: its module initializers run and register the component types and
   serializer readers. Load only files you trust.
-- A loaded plugin whose `VeloxDev.Core` / `VeloxDev.Extensions.Agent` reference differs is reported as
+- A loaded plugin whose `VeloxDev.Core` / `VeloxDev.Extensions.Agent` / `VeloxDev.Cli.Protocol` reference differs is reported as
   `ArchiveInfo.compatibility` (`exact`, `unified`, or `incompatible`) and in `pluginWarnings`.
   `--strict-plugin-versions` refuses a major-version mismatch; the default is to load it and warn.
 - `--single-archive` serves one document for the life of the process and refuses `LoadArchive`. Runtime IDs
@@ -251,20 +251,27 @@ A manifest may list pinned NuGet packages for cases where the local DLLs are abs
   `RunCompiledWorkflow` / `GetNodeResult`, background `StartWorkflow`, `GetWorkflowJob`,
   `CancelWorkflowJob`, `ListWorkflowJobs`, `ClearFinishedJobs`, and the handle surface
   `StartCompiledWorkflow`, `ContinueCompiledWorkflow`, `GetCompiledRunStatus`, `PauseCompiledRun`,
-  `ResumeCompiledRun`, `StopCompiledRun`, `ListCompiledRuns` — all in a child process. With
-  `--in-process-execution`, the toolkit additionally exposes node-level `ExecuteNode` / `BroadcastNode`;
-  handle/pause/status are already available in the default isolated mode.
+  `ResumeCompiledRun`, `StopCompiledRun`, `ListCompiledRuns` — all in a child process. The isolated worker also
+  exposes node-level `ExecuteNode`, `ExecuteNodes`, `BroadcastNode` and `ReverseBroadcastNode`; they run on the
+  worker's snapshot and return a `stateFile` to adopt with `LoadArchive`. With `--in-process-execution`, the same
+  names run in the server against the live tree.
+- **Commands** — `ExecuteCommandOnNode` / `ExecuteCommandById` appear only when `--allow-command` or the
+  manifest's `allowedCommands` allowlists a component command. They run in the server against the live tree.
 - **Session** — `ArchiveInfo`, `LoadArchive`, `SaveArchive`, `LoadAssemblies`, `GetCapabilities`,
-  `GetAuditLog`, `ApplyBatch`, `SetRedirectOnError`, `ClearRedirectOnError`, plus `GetMetrics` when metrics
-  are enabled.
+  `GetHostDiagnostics`, `GetAuditLog`, `ApplyBatch`, `SetRedirectOnError`, `ClearRedirectOnError`, plus
+  `GetMetrics` when metrics are enabled.
 - **Context** — resources `veloxdev://archive/info` and `veloxdev://archive/manifest`, plus the
   `workflow-operator` prompt carrying the same operating rules as the server instructions.
 
 `--workspace <dir>` is an optional path sandbox: every startup path, `LoadArchive`, `SaveArchive`,
 `LoadAssemblies`, checkpoint, log, audit file and `--output-tree` must stay below it. Existing symbolic links and
 junctions are resolved before the prefix comparison, so a link inside the workspace cannot point a read or write
-outside it. Without `--workspace`, paths are unrestricted. `--allow-tool` / `--deny-tool` / `--read-only` narrow
-the advertised and invocable tool surface, as described under `mcp`.
+outside it. The worker's temporary snapshot is host-owned and exempt; its adoptable `stateFile` is written under
+`<workspace>/.veloxdev/worker` when a workspace is set, so `LoadArchive(stateFile)` stays inside the sandbox.
+Without `--workspace`,
+paths are unrestricted. `--allow-tool` / `--deny-tool` / `--read-only` narrow the advertised and invocable tool
+surface, as described under `mcp`. `--allow-command <name>` adds the generic command tools; the name may omit the
+`Command` suffix, and the manifest's `allowedCommands` array is merged with it.
 
 Editing tools change the in-memory graph. Call `SaveArchive` when the change should outlive the process; it
 writes compact JSON by default, copies the previous document to `<path>.bak` before replacing it, and accepts
@@ -289,7 +296,8 @@ workers run at once.
 `ClearFinishedJobs` manage the registry. A job captures the session when it starts, so a later `LoadArchive` does
 not change what a queued job will run.
 
-After a successful run the worker writes its post-run tree and the result names it as `stateFile`. State is not
+After a successful run the worker writes its post-run tree and the result names it as `stateFile`
+(under `<workspace>/.veloxdev/worker` when a workspace is set). State is not
 merged into the server's tree automatically: `LoadArchive(stateFile)` adopts it explicitly, so concurrent edits
 are never overwritten behind the client's back.
 
@@ -298,10 +306,13 @@ and `ContinueCompiledWorkflow` return a handle; `PauseCompiledRun`, `ResumeCompi
 `GetCompiledRunStatus` and `ListCompiledRuns` act on that worker. A crash or hang kills only the worker. The channel
 binds `127.0.0.1:0`, uses a per-worker token, and carries bounded NDJSON frames; it is never exposed remotely.
 
-`--in-process-execution` is a debug/controlled-host mode. It runs node code in the server and additionally exposes
-node-level `ExecuteNode` / `BroadcastNode`; it does not add pause/resume, which now work in isolated mode.
+The isolated node-level tools use a second, independent snapshot session inside the worker. They do not touch a run
+that is already in flight, and they return the post-operation tree as `stateFile` under the same host-owned state
+directory; nothing is merged back
+automatically. `--in-process-execution` is a debug/controlled-host mode; it runs the same node-level tools against
+the live tree instead of a snapshot.
 
-Loaded plugins whose direct `VeloxDev.Core` / `VeloxDev.Extensions.Agent` / `VeloxDev.Extensions.Execution` reference has a different version are
+Loaded plugins whose direct `VeloxDev.Core` / `VeloxDev.Extensions.Agent` / `VeloxDev.Extensions.Execution` / `VeloxDev.Cli.Protocol` reference has a different version are
 reported in `ArchiveInfo.pluginWarnings` — the default load context unifies by simple name, so the plugin will run
 against the host's version regardless.
 
@@ -339,6 +350,35 @@ The unauthenticated `/health` and `/ready` probes are the only exceptions; `/met
 `--http-cert`/`--http-cert-pem` for TLS, or keep the bind on loopback and terminate TLS at a reverse proxy.
 
 For development, `dotnet run --project Src/Cli/VeloxDev.Cli -- mcp --archive ...` works the same way.
+
+## Plugins
+
+A node library implements `VeloxDev.Cli.Protocol.ICliPlugin` to contribute the host services its nodes need. The
+contract assembly references no VeloxDev package and no GUI framework; reference it next to `VeloxDev.Core`:
+
+```csharp
+public sealed class MyNodesPlugin : ICliPlugin
+{
+    public string Name => "MyNodes";
+
+    public void Configure(ICliServiceRegistry services)
+        => services.Add(CliServiceScope.Application, typeof(IHelperLocator), new MyHelperLocator());
+
+    public void Initialize(ICliHostContext host) { }
+
+    public void Dispose() { }
+}
+```
+
+List the plugin assembly in the manifest or pass `--assembly`. The CLI creates one instance per session, calls
+`Configure` before building the workflow service root, attaches the root, calls `Initialize`, and only then
+deserializes the tree. A node whose builder attribute is the non-generic `[WorkflowBuilder.Node]` therefore gets the
+locator-provided helper at construction instead of silently falling back to `ContainerNodeHelper`.
+
+Every plugin's `IHelperLocator` is composed, so two node libraries do not overwrite each other. A duplicate
+registration for any other service type is an error that names both plugins. Plugins loaded later through
+`LoadAssemblies` are reported as requiring a restart; the running service root is not rebuilt. `GetHostDiagnostics`
+lists the discovered plugins, their services, and every node's actual helper type.
 
 ## Execution and redirects
 

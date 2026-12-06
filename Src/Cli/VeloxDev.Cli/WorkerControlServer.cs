@@ -1,9 +1,11 @@
 using Microsoft.Extensions.AI;
 using VeloxDev.AI.Workflow.Functions;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
+using VeloxDev.Serialization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace VeloxDev.Cli;
 
@@ -74,6 +76,7 @@ internal static class WorkerControlServer
         }
 
         WorkflowSession? session = null;
+        WorkflowSession? nodeSession = null;
         try
         {
             while (!cancellationToken.IsCancellationRequested)
@@ -112,6 +115,42 @@ internal static class WorkerControlServer
                         response.Result = await InvokeAsync(session,
                             request.Op == "continue" ? "ContinueCompiledWorkflow" : "StartCompiledWorkflow",
                             request, cancellationToken).ConfigureAwait(false);
+                    }
+                    else if (request.Op == "load")
+                    {
+                        // 节点级执行有自己的快照会话，和正在跑的 run 句柄互不影响。
+                        nodeSession?.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                        nodeSession = null;
+                        var snapshot = request.String("archive") ?? archive;
+                        var options = CliOptions.CreateWorker(snapshot, assemblies, rootType, checkpoint, log, workspace);
+                        nodeSession = WorkflowSession.Create(options, forceExecution: true);
+                        response.Result = JsonSerializer.Serialize(new
+                        {
+                            status = "ok",
+                            nodeCount = nodeSession.Scope.Tree.Nodes.Count,
+                            linkCount = nodeSession.Scope.Tree.Links.Count,
+                        });
+                    }
+                    else if (request.Op is "execute-node" or "execute-nodes" or "broadcast-node" or "reverse-broadcast-node")
+                    {
+                        if (nodeSession is null)
+                        {
+                            response.Ok = false;
+                            response.Error = "No node session is active; call 'load' first.";
+                        }
+                        else
+                        {
+                            var tool = request.Op switch
+                            {
+                                "execute-node" => "ExecuteNode",
+                                "execute-nodes" => "ExecuteNodes",
+                                "broadcast-node" => "BroadcastNode",
+                                "reverse-broadcast-node" => "ReverseBroadcastNode",
+                                _ => throw new InvalidOperationException($"Unknown node operation '{request.Op}'."),
+                            };
+                            var text = await InvokeAsync(nodeSession, tool, request, cancellationToken).ConfigureAwait(false);
+                            response.Result = WithStateFile(nodeSession, text);
+                        }
                     }
                     else if (session is null)
                     {
@@ -152,6 +191,7 @@ internal static class WorkerControlServer
         finally
         {
             if (session is not null) await session.DisposeAsync().ConfigureAwait(false);
+            if (nodeSession is not null) await nodeSession.DisposeAsync().ConfigureAwait(false);
         }
         return 0;
     }
@@ -165,10 +205,39 @@ internal static class WorkerControlServer
             ?? throw new InvalidOperationException($"Worker tool '{name}' is unavailable.");
         var arguments = new AIFunctionArguments();
         if (request.Int("startNodeIndex") is { } start) arguments["startNodeIndex"] = start;
+        if (request.Int("nodeIndex") is { } nodeIndex) arguments["nodeIndex"] = nodeIndex;
         if (request.Int("maxDataChars") is { } max) arguments["maxDataChars"] = max;
+        if (request.Int("timeoutMs") is { } timeout) arguments["timeoutMs"] = timeout;
         if (request.String("seed") is { } seed) arguments["seed"] = seed;
         if (request.String("handle") is { } handle) arguments["handle"] = handle;
+        if (request.String("nodeIndicesJson") is { } indices) arguments["nodeIndicesJson"] = indices;
+        if (request.String("parameter") is { } parameter) arguments["parameter"] = parameter;
         return (await tool.InvokeAsync(arguments, ct).ConfigureAwait(false))?.ToString() ?? "";
+    }
+
+    // 节点级操作在 worker 的快照上执行；把 post-op 树写成 stateFile，父进程不自动合并。
+    private static string WithStateFile(WorkflowSession session, string result)
+    {
+        try
+        {
+            var path = WorkerStatePaths.NewStateFile(session.Workspace);
+            File.WriteAllText(path, session.Scope.Tree.Serialize(SerializationOptions.Create().WithCompact()));
+
+            if (JsonNode.Parse(result) is JsonObject envelope)
+            {
+                envelope["stateFile"] = path;
+                envelope["stateFileNote"] =
+                    "The worker executed on its snapshot; adopt this file with LoadArchive to keep the changes.";
+                return envelope.ToJsonString();
+            }
+
+            return result;
+        }
+        catch
+        {
+            // 写状态文件失败不能把工具结果变成另一个错误；调用方仍拿到原始结果。
+            return result;
+        }
     }
 
     private static string Next(string[] args, ref int index)

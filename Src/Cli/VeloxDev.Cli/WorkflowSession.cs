@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using ModelContextProtocol.Server;
@@ -53,6 +54,9 @@ internal sealed class WorkflowSession : IAsyncDisposable
     private readonly TextWriterLogWriter? _ownedLogWriter;
     private readonly Dictionary<string, AIFunction> _tools;
     private readonly HashSet<string> _readOnlyPolicyNames;
+    private readonly CliPluginHost? _pluginHost;
+    private readonly IReadOnlyList<string> _allowedCommands;
+    private readonly List<string> _latePluginWarnings = [];
 
     private WorkflowSession(
         string archivePath,
@@ -69,7 +73,9 @@ internal sealed class WorkflowSession : IAsyncDisposable
         bool singleArchive,
         bool runCsv,
         int? workerMaxMemoryMb,
-        TextWriterLogWriter? ownedLogWriter)
+        TextWriterLogWriter? ownedLogWriter,
+        CliPluginHost? pluginHost,
+        IReadOnlyList<string> allowedCommands)
     {
         ArchivePath = archivePath;
         ManifestPath = manifestPath;
@@ -87,6 +93,8 @@ internal sealed class WorkflowSession : IAsyncDisposable
         RunCsvEnabled = runCsv;
         WorkerMaxMemoryMb = workerMaxMemoryMb;
         _ownedLogWriter = ownedLogWriter;
+        _pluginHost = pluginHost;
+        _allowedCommands = allowedCommands;
         _tools = BuildExposedFunctions().ToDictionary(
             t => t.Function.Name, t => t.Function, StringComparer.OrdinalIgnoreCase);
         _readOnlyPolicyNames = BuildReadOnlyPolicyNames();
@@ -137,6 +145,12 @@ internal sealed class WorkflowSession : IAsyncDisposable
     /// <summary>The worker heap limit in MiB, or <c>null</c> for the runtime default.</summary>
     public int? WorkerMaxMemoryMb { get; }
 
+    /// <summary>Component commands the generic command tools may invoke.</summary>
+    public IReadOnlyList<string> AllowedCommands => _allowedCommands;
+
+    /// <summary>The plugins discovered from the assemblies this session loaded.</summary>
+    internal CliPluginHost? PluginHost => _pluginHost;
+
     /// <summary>The per-process task directory, or <c>null</c> before a dependency or run log created it.</summary>
     public string? TaskDirectory => Plugins.TaskDirectory;
 
@@ -150,11 +164,67 @@ internal sealed class WorkflowSession : IAsyncDisposable
         ? "disabled"
         : InProcessExecution ? "in-process" : "isolated";
 
+    /// <summary>Host wiring behind the tool surface: plugins, their services, and each node's helper type.</summary>
+    public string DescribeHost()
+    {
+        var nodes = new List<object>();
+        for (var index = 0; index < Scope.Tree.Nodes.Count; index++)
+        {
+            var node = Scope.Tree.Nodes[index];
+            nodes.Add(new
+            {
+                index,
+                type = node.GetType().FullName,
+                helper = node.GetHelper().GetType().FullName,
+            });
+        }
+
+        return JsonSerializer.Serialize(new
+        {
+            status = "ok",
+            archive = ArchivePath,
+            rootType = Scope.Tree.GetType().FullName,
+            executionMode = ExecutionMode,
+            serviceRoot = WorkflowServices.Root is not null,
+            allowedCommands = _allowedCommands,
+            plugins = DescribePlugins(),
+            pluginWarnings = AllPluginWarnings(),
+            nodes,
+        });
+    }
+
+    private object[] DescribePlugins()
+        => _pluginHost is null
+            ? []
+            : [.. _pluginHost.Plugins.Select(plugin => new
+            {
+                name = plugin.Name,
+                type = plugin.Type,
+                assembly = plugin.Assembly,
+                initialized = plugin.Initialized,
+                services = plugin.Services.Select(service => new
+                {
+                    scope = service.Scope,
+                    lifetime = service.Lifetime,
+                    serviceType = service.ServiceType,
+                }),
+                warnings = plugin.Warnings,
+            })];
+
+    private List<string> AllPluginWarnings()
+    {
+        var warnings = new List<string>(Plugins.Warnings);
+        if (_pluginHost is not null) warnings.AddRange(_pluginHost.Warnings);
+        warnings.AddRange(_latePluginWarnings);
+        return warnings;
+    }
+
     /// <summary>Single-session convenience entry used by <c>run</c> and by tests.</summary>
     public static WorkflowSession Create(CliOptions options, bool forceExecution = false)
     {
         var workspace = WorkspaceRule.Normalize(options.Workspace);
-        WorkspaceRule.Ensure(workspace, options.Archive, "Archive");
+        if (!options.HostTransientArchive)
+            WorkspaceRule.Ensure(workspace, options.Archive, "Archive");
         WorkspaceRule.Ensure(workspace, options.Manifest, "Manifest");
         WorkspaceRule.Ensure(workspace, options.CheckpointFile, "Checkpoint file");
         WorkspaceRule.Ensure(workspace, options.LogFile, "Log file");
@@ -202,7 +272,10 @@ internal sealed class WorkflowSession : IAsyncDisposable
         bool ownsLogWriter = false)
     {
         var workspace = WorkspaceRule.Normalize(options.Workspace);
-        WorkspaceRule.Ensure(workspace, request.Path, "Archive");
+        // The worker's snapshot is written by the parent under the process temp root; it is host-owned, not a
+        // user path, so it is exempt from --workspace. Every user-supplied path below still is not.
+        if (!options.HostTransientArchive)
+            WorkspaceRule.Ensure(workspace, request.Path, "Archive");
         WorkspaceRule.Ensure(workspace, request.Manifest, "Manifest");
         WorkspaceRule.Ensure(workspace, options.CheckpointFile, "Checkpoint file");
         WorkspaceRule.Ensure(workspace, logFile, "Log file");
@@ -241,7 +314,26 @@ internal sealed class WorkflowSession : IAsyncDisposable
             plugins.Load(assembly);
         }
 
+        var execution = executionEnabled ?? (options.AllowExecution || archive.ManifestAllowsExecution);
+        var inProcess = inProcessExecution ?? options.InProcessExecution;
+        var allowedCommands = options.AllowedCommands
+            .Concat(archive.ManifestAllowedCommands)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
         var rootType = ResolveRootType(request.RootType ?? archive.ManifestRootType);
+
+        // The plugin root must exist before deserialization: a node constructor installs its
+        // ContainerNodeHelper immediately, and the locator has to be resolvable at that moment.
+        CliPluginHost? pluginHost = null;
+        try
+        {
+            pluginHost = CliPluginHost.Create(plugins.LoadedAssemblies, archive.Path, workspace, execution);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidDataException($"The CLI plugin host could not be created: {ex.Message}", ex);
+        }
 
         ITreeComponent tree;
         try
@@ -252,42 +344,57 @@ internal sealed class WorkflowSession : IAsyncDisposable
         }
         catch (Exception ex)
         {
+            pluginHost.Dispose();
             throw new InvalidDataException(
                 $"The workflow archive could not be read: {archive.Path}. If the document names a component type, " +
                 $"load the assembly that declares it with --assembly (or list it in the archive manifest). Cause: {ex.Message}",
                 ex);
         }
 
-        var execution = executionEnabled ?? (options.AllowExecution || archive.ManifestAllowsExecution);
-        var inProcess = inProcessExecution ?? options.InProcessExecution;
-        var scope = new WorkflowAgentScope(tree);
-        if (execution) scope.WithAllowNodeExecution(true);
-
-        // Loaded assemblies register their [AgentContext] types in their module initializers; this copies them
-        // into the prompt-facing customer sets. It is idempotent, so LoadAssemblies can call it again later.
-        scope.WithAutoDiscovery(AgentLanguages.English);
-
-        // Every compiled run gets the same host policy object; the agent can change its target between runs.
-        var redirect = new RedirectPolicy(() => scope.Tree);
-        scope.WithSessionConfiguration(context => context.HostRedirect = redirect.Resolve);
-        if (redirectOnError is { } redirectIndex) redirect.Set(redirectIndex);
-
-        if (logWriter is not null)
-            scope.WithLogWriter(logWriter);
-
-        string? checkpointFile = null;
-        if (!string.IsNullOrWhiteSpace(options.CheckpointFile))
+        try
         {
-            checkpointFile = System.IO.Path.GetFullPath(options.CheckpointFile);
-            var directory = System.IO.Path.GetDirectoryName(checkpointFile);
-            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            scope.WithCheckpointStore(new FileCheckpointStore(checkpointFile));
-        }
+            var scope = new WorkflowAgentScope(tree);
+            if (execution) scope.WithAllowNodeExecution(true);
+            if (allowedCommands.Length > 0) scope.WithAllowedGenericCommands(allowedCommands);
 
-        return new WorkflowSession(
-            archive.Path, archive.ManifestPath, checkpointFile, logFile ?? logWriter?.Path, scope, plugins, redirect,
-            execution, inProcess, options.WorkerKillGraceMs, workspace, options.SingleArchive,
-            !options.NoRunCsv, options.WorkerMaxMemoryMb, ownsLogWriter ? logWriter : null);
+            // Loaded assemblies register their [AgentContext] types in their module initializers; this copies them
+            // into the prompt-facing customer sets. It is idempotent, so LoadAssemblies can call it again later.
+            scope.WithAutoDiscovery(AgentLanguages.English);
+
+            // Every compiled run gets the same host policy object; the agent can change its target between runs.
+            var redirect = new RedirectPolicy(() => scope.Tree);
+            scope.WithSessionConfiguration(context =>
+            {
+                context.HostRedirect = redirect.Resolve;
+                // The attached root is the run's service view. A host configuration set later still wins because
+                // NewSession invokes this callback after its own defaults.
+                if (WorkflowServices.Root is { } root) context.Services = root;
+            });
+            if (redirectOnError is { } redirectIndex) redirect.Set(redirectIndex);
+
+            if (logWriter is not null)
+                scope.WithLogWriter(logWriter);
+
+            string? checkpointFile = null;
+            if (!string.IsNullOrWhiteSpace(options.CheckpointFile))
+            {
+                checkpointFile = System.IO.Path.GetFullPath(options.CheckpointFile);
+                var directory = System.IO.Path.GetDirectoryName(checkpointFile);
+                if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+                scope.WithCheckpointStore(new FileCheckpointStore(checkpointFile));
+            }
+
+            return new WorkflowSession(
+                archive.Path, archive.ManifestPath, checkpointFile, logFile ?? logWriter?.Path, scope, plugins, redirect,
+                execution, inProcess, options.WorkerKillGraceMs, workspace, options.SingleArchive,
+                !options.NoRunCsv, options.WorkerMaxMemoryMb, ownsLogWriter ? logWriter : null,
+                pluginHost, allowedCommands);
+        }
+        catch
+        {
+            pluginHost.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -359,9 +466,12 @@ internal sealed class WorkflowSession : IAsyncDisposable
     {
         var categories = BaseCategories;
         if (ExecutionEnabled && InProcessExecution) categories |= WorkflowToolCategory.Execution;
+        if (_allowedCommands.Count > 0) categories |= WorkflowToolCategory.Command;
 
         var mutationNames = NamesOf(WorkflowToolCategory.Mutation);
         var executionNames = NamesOf(WorkflowToolCategory.Execution);
+        // The command tools are Execute-class: they must not look read-only to the MCP metadata or --read-only.
+        if (_allowedCommands.Count > 0) executionNames.UnionWith(NamesOf(WorkflowToolCategory.Command));
 
         // Without in-process runs there is no run registry to list or clear; the tools would always answer empty.
         var excluded = new HashSet<string>(Excluded, StringComparer.OrdinalIgnoreCase);
@@ -385,12 +495,28 @@ internal sealed class WorkflowSession : IAsyncDisposable
     public IReadOnlyList<string> LoadAssemblies(IEnumerable<string> paths)
     {
         var loaded = new List<string>();
+        var assemblies = new List<Assembly>();
         foreach (var path in paths)
         {
             var full = System.IO.Path.GetFullPath(path);
             WorkspaceRule.Ensure(Workspace, full, "Dependency assembly");
-            Plugins.Load(full);
+            assemblies.Add(Plugins.Load(full));
             loaded.Add(full);
+        }
+
+        if (_pluginHost is not null)
+        {
+            _pluginHost.ReportLateAssemblies(assemblies);
+        }
+        else
+        {
+            foreach (var type in CliPluginHost.DiscoverPluginTypes(assemblies))
+            {
+                var warning =
+                    $"Plugin '{type.FullName}' was loaded after the session started; restart the process to activate it.";
+                if (!_latePluginWarnings.Contains(warning, StringComparer.Ordinal))
+                    _latePluginWarnings.Add(warning);
+            }
         }
 
         Scope.WithAutoDiscovery(AgentLanguages.English);
@@ -520,6 +646,10 @@ internal sealed class WorkflowSession : IAsyncDisposable
             taskDirectory = TaskDirectory,
             runLogDirectory = RunLogDirectory,
             runCsv = RunCsvEnabled,
+            serviceRoot = WorkflowServices.Root is not null,
+            allowedCommands = _allowedCommands,
+            plugins = DescribePlugins(),
+            pluginWarnings = AllPluginWarnings(),
             compatibility = new
             {
                 status = Plugins.Compatibility.Status,
@@ -557,7 +687,10 @@ internal sealed class WorkflowSession : IAsyncDisposable
             taskDirectory = TaskDirectory,
             runLogDirectory = RunLogDirectory,
             runCsv = RunCsvEnabled,
-            pluginWarnings = Plugins.Warnings,
+            serviceRoot = WorkflowServices.Root is not null,
+            allowedCommands = _allowedCommands,
+            plugins = DescribePlugins(),
+            pluginWarnings = AllPluginWarnings(),
             compatibility = new
             {
                 status = Plugins.Compatibility.Status,
@@ -669,6 +802,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Scope.DisposeAsync().ConfigureAwait(false);
+        _pluginHost?.Dispose();
         _ownedLogWriter?.Dispose();
     }
 }

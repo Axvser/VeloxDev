@@ -38,6 +38,7 @@ internal sealed class PluginLoader
     private readonly List<AssemblyDependencyResolver> _resolvers = [];
     private readonly List<string> _directories = [];
     private readonly List<string> _loaded = [];
+    private readonly List<Assembly> _assemblies = [];
     private readonly List<string> _warnings = [];
     private readonly List<PluginVersionMismatch> _mismatches = [];
     private readonly string? _stagingRootOverride;
@@ -81,6 +82,12 @@ internal sealed class PluginLoader
     public IReadOnlyList<string> LoadedPaths
     {
         get { lock (_gate) return [.. _loaded]; }
+    }
+
+    // 只有显式加载的程序集会被插件发现扫描；传递依赖不在这里。
+    internal IReadOnlyList<Assembly> LoadedAssemblies
+    {
+        get { lock (_gate) return [.. _assemblies]; }
     }
 
     /// <summary>
@@ -175,6 +182,8 @@ internal sealed class PluginLoader
 
             if (!_loaded.Contains(full, PathComparer))
                 _loaded.Add(full);
+            if (!_assemblies.Contains(assembly))
+                _assemblies.Add(assembly);
 
             CheckVersionsUnsafe(assembly, full);
             return assembly;
@@ -330,6 +339,7 @@ internal sealed class PluginLoader
         var core = typeof(VeloxDev.WorkflowSystem.ITreeComponent).Assembly.GetName();
         var execution = typeof(VeloxDev.Serialization.FileCheckpointStore).Assembly.GetName();
         var agent = typeof(VeloxDev.AI.Workflow.WorkflowAgentScope).Assembly.GetName();
+        var protocol = typeof(VeloxDev.Cli.Protocol.ICliPlugin).Assembly.GetName();
 
         foreach (var reference in assembly.GetReferencedAssemblies())
         {
@@ -338,6 +348,7 @@ internal sealed class PluginLoader
                 "VeloxDev.Core" => core,
                 "VeloxDev.Extensions.Execution" => execution,
                 "VeloxDev.Extensions.Agent" => agent,
+                "VeloxDev.Cli.Protocol" => protocol,
                 _ => null,
             };
 

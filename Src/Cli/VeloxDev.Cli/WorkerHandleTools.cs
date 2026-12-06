@@ -26,6 +26,42 @@ internal sealed class WorkerHandleTools(WorkerControlClient worker, WorkflowSess
         CancellationToken cancellationToken = default)
         => worker.StartAsync(host, startNodeIndex, seed, resume: true, cancellationToken);
 
+    [McpServerTool(Name = "ExecuteNode", Destructive = true, OpenWorld = true)]
+    [Description("Runs a node's ReceiveCommand inside the isolated worker's snapshot. The result carries a stateFile with the post-execution tree; adopt it with LoadArchive to keep the changes. The live graph is not modified. Requires --allow-execution.")]
+    public Task<string> ExecuteNode(
+        [Description("Node index.")] int nodeIndex,
+        [Description("Optional parameter (becomes ITaskContext.Data, nullable).")] string? parameter = null,
+        [Description("Optional timeout in milliseconds.")] int? timeoutMs = null,
+        CancellationToken cancellationToken = default)
+        => worker.ExecuteNodeAsync(host, nodeIndex, parameter, timeoutMs, cancellationToken);
+
+    [McpServerTool(Name = "ExecuteNodes", Destructive = true, OpenWorld = true)]
+    [Description("Runs ReceiveCommand on several nodes inside the isolated worker's snapshot. The result carries a stateFile with the post-execution tree; adopt it with LoadArchive to keep the changes. Requires --allow-execution.")]
+    public Task<string> ExecuteNodes(
+        [Description("JSON array of node indices, e.g. [0,1,2].")] string nodeIndicesJson,
+        [Description("Optional parameter passed to each ReceiveCommand.")] string? parameter = null,
+        [Description("Optional per-node timeout in milliseconds.")] int? timeoutMs = null,
+        CancellationToken cancellationToken = default)
+        => worker.ExecuteNodesAsync(host, nodeIndicesJson, parameter, timeoutMs, cancellationToken);
+
+    [McpServerTool(Name = "BroadcastNode", Destructive = true, OpenWorld = true)]
+    [Description("Runs a node's BroadcastCommand inside the isolated worker's snapshot. The result carries a stateFile with the post-execution tree; adopt it with LoadArchive to keep the changes. Requires --allow-execution.")]
+    public Task<string> BroadcastNode(
+        [Description("Node index.")] int nodeIndex,
+        [Description("Optional parameter.")] string? parameter = null,
+        [Description("Optional timeout in milliseconds.")] int? timeoutMs = null,
+        CancellationToken cancellationToken = default)
+        => worker.BroadcastNodeAsync(host, nodeIndex, parameter, timeoutMs, cancellationToken);
+
+    [McpServerTool(Name = "ReverseBroadcastNode", Destructive = true, OpenWorld = true)]
+    [Description("Runs a node's ReverseBroadcastCommand inside the isolated worker's snapshot. The result carries a stateFile with the post-execution tree; adopt it with LoadArchive to keep the changes. Requires --allow-execution.")]
+    public Task<string> ReverseBroadcastNode(
+        [Description("Node index.")] int nodeIndex,
+        [Description("Optional parameter.")] string? parameter = null,
+        [Description("Optional timeout in milliseconds.")] int? timeoutMs = null,
+        CancellationToken cancellationToken = default)
+        => worker.ReverseBroadcastNodeAsync(host, nodeIndex, parameter, timeoutMs, cancellationToken);
+
     [McpServerTool(Name = "GetCompiledRunStatus", ReadOnly = true)]
     [Description("Reports an isolated run: isRunning, runStatus, outcome, isPaused, attempts, data, failures, logs and logFile.")]
     public Task<string> GetCompiledRunStatus(

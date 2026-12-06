@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <Title>VeloxDev.Cli.Protocol</Title>
+    <Authors>Axvser</Authors>
+    <Description>Host-service contract for assemblies loaded into the VeloxDev CLI. A node library implements ICliPlugin to register helper locators, runtime services and compile services before the workflow tree is deserialized.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>veloxdev-logo.png</PackageIcon>
+    <PackageTags>veloxdev;cli;plugin;workflow;mcp</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\..\Assets\veloxdev-logo.png" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>

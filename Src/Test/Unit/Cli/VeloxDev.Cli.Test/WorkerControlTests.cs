@@ -27,6 +27,72 @@ public sealed class WorkerControlTests
     }
 
     [TestMethod]
+    public async Task AHandleBasedRunHonorsAWorkspaceWhoseRootDoesNotContainTheSnapshot()
+    {
+        using var fixture = new TestArchive();
+        var path = fixture.WriteTree(TestArchive.TreeWithOneNode(out _));
+        var options = CliOptions.Parse(
+            ["mcp", "--archive", path, "--allow-execution", "--workspace", fixture.Directory]);
+
+        await using var host = WorkflowSessionHost.Create(options);
+        await using var worker = new WorkerControlClient(options);
+
+        var started = await worker.StartAsync(host, 0, seed: null, resume: false, CancellationToken.None);
+        Assert.IsTrue(started.Contains("handle", StringComparison.OrdinalIgnoreCase), started);
+    }
+
+    [TestMethod]
+    public async Task IsolatedExecuteNodeRunsOnTheWorkerSnapshotAndReturnsAStateFile()
+    {
+        using var fixture = new TestArchive();
+        var tree = new TreeDefaultViewModel();
+        tree.GetHelper().CreateNode(new LocatorNodeViewModel());
+        var path = fixture.WriteTree(tree);
+        var options = CliOptions.Parse(
+            ["mcp", "--archive", path, "--allow-execution",
+                "--assembly", typeof(LocatorNodeViewModel).Assembly.Location]);
+
+        await using var host = WorkflowSessionHost.Create(options);
+        await using var worker = new WorkerControlClient(options);
+        var tools = new WorkerHandleTools(worker, host);
+
+        using var result = JsonDocument.Parse(
+            await tools.ExecuteNode(0, parameter: null, timeoutMs: 5000, CancellationToken.None));
+
+        Assert.AreEqual("ok", result.RootElement.GetProperty("status").GetString(), result.RootElement.ToString());
+        var stateFile = result.RootElement.GetProperty("stateFile").GetString();
+        Assert.IsNotNull(stateFile, result.RootElement.ToString());
+        Assert.IsTrue(File.Exists(stateFile), stateFile);
+    }
+
+    [TestMethod]
+    public async Task AWorkerStateFileStaysInsideTheWorkspaceAndCanBeAdopted()
+    {
+        using var fixture = new TestArchive();
+        var path = fixture.WriteTree(TestArchive.TreeWithOneNode(out _));
+        var options = CliOptions.Parse(
+            ["mcp", "--archive", path, "--allow-execution", "--workspace", fixture.Directory]);
+
+        await using var host = WorkflowSessionHost.Create(options);
+        await using var worker = new WorkerControlClient(options);
+        var tools = new WorkerHandleTools(worker, host);
+
+        using var result = JsonDocument.Parse(
+            await tools.ExecuteNode(0, parameter: null, timeoutMs: 5000, CancellationToken.None));
+        Assert.AreEqual("ok", result.RootElement.GetProperty("status").GetString(), result.RootElement.ToString());
+
+        var stateFile = result.RootElement.GetProperty("stateFile").GetString();
+        Assert.IsNotNull(stateFile, result.RootElement.ToString());
+        StringAssert.StartsWith(
+            Path.GetFullPath(stateFile),
+            Path.GetFullPath(fixture.Directory) + Path.DirectorySeparatorChar);
+
+        var archiveTools = new ArchiveTools(host);
+        using var reload = JsonDocument.Parse(await archiveTools.LoadArchive(stateFile));
+        Assert.AreEqual("ok", reload.RootElement.GetProperty("status").GetString(), reload.RootElement.ToString());
+    }
+
+    [TestMethod]
     public async Task IsolatedRun_CanBePausedResumedAndStopped()
     {
         using var fixture = new TestArchive();

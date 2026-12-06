@@ -36,7 +36,8 @@ internal sealed class WorkflowArchive
         IReadOnlyList<string> assemblies,
         IReadOnlyList<ArchivePackage> packages,
         bool manifestAllowsExecution,
-        string? manifestRootType)
+        string? manifestRootType,
+        IReadOnlyList<string> manifestAllowedCommands)
     {
         Path = path;
         Json = json;
@@ -45,6 +46,7 @@ internal sealed class WorkflowArchive
         Packages = packages;
         ManifestAllowsExecution = manifestAllowsExecution;
         ManifestRootType = manifestRootType;
+        ManifestAllowedCommands = manifestAllowedCommands;
     }
 
     /// <summary>The full path of the workflow document.</summary>
@@ -76,6 +78,9 @@ internal sealed class WorkflowArchive
     /// </summary>
     public string? ManifestRootType { get; }
 
+    /// <summary>Component commands the manifest allowlists for the generic command tools.</summary>
+    public IReadOnlyList<string> ManifestAllowedCommands { get; }
+
     public static WorkflowArchive Load(string archivePath, string? manifestPath = null)
     {
         if (string.IsNullOrWhiteSpace(archivePath))
@@ -91,10 +96,11 @@ internal sealed class WorkflowArchive
 
         var manifest = ResolveManifest(fullArchive, manifestPath);
         if (manifest is null)
-            return new WorkflowArchive(fullArchive, json, null, [], [], false, null);
+            return new WorkflowArchive(fullArchive, json, null, [], [], false, null, []);
 
-        var (assemblies, packages, allow, rootType) = ReadManifest(manifest);
-        return new WorkflowArchive(fullArchive, json, manifest, assemblies, packages, allow, rootType);
+        var (assemblies, packages, allow, rootType, allowedCommands) = ReadManifest(manifest);
+        return new WorkflowArchive(
+            fullArchive, json, manifest, assemblies, packages, allow, rootType, allowedCommands);
     }
 
     private static string? ResolveManifest(string archivePath, string? explicitPath)
@@ -111,7 +117,7 @@ internal sealed class WorkflowArchive
         return File.Exists(sidecar) ? sidecar : null;
     }
 
-    private static (IReadOnlyList<string> Assemblies, IReadOnlyList<ArchivePackage> Packages, bool AllowExecution, string? RootType) ReadManifest(string manifestPath)
+    private static (IReadOnlyList<string> Assemblies, IReadOnlyList<ArchivePackage> Packages, bool AllowExecution, string? RootType, IReadOnlyList<string> AllowedCommands) ReadManifest(string manifestPath)
     {
         var options = new JsonDocumentOptions
         {
@@ -207,7 +213,27 @@ internal sealed class WorkflowArchive
                     throw new InvalidDataException($"'rootType' is empty: {manifestPath}");
             }
 
-            return (assemblies, packages, allow, rootType);
+            var allowedCommands = new List<string>();
+            if (root.TryGetProperty("allowedCommands", out var commandList))
+            {
+                if (commandList.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException($"'allowedCommands' must be an array: {manifestPath}");
+
+                var seenCommands = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in commandList.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString()))
+                        throw new InvalidDataException(
+                            $"Every 'allowedCommands' entry must be a non-empty string: {manifestPath}");
+
+                    var command = item.GetString()!.Trim();
+                    if (!command.EndsWith("Command", StringComparison.OrdinalIgnoreCase))
+                        command += "Command";
+                    if (seenCommands.Add(command)) allowedCommands.Add(command);
+                }
+            }
+
+            return (assemblies, packages, allow, rootType, allowedCommands);
         }
     }
 
