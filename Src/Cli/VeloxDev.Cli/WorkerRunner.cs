@@ -74,6 +74,8 @@ internal sealed class WorkerRunner(WorkflowSession session)
 
         startInfo.ArgumentList.Add(cli);
         startInfo.ArgumentList.Add("run");
+        // 父进程已经解析过配置并把结果逐项写进命令行；子进程不得再发现自己的配置。
+        startInfo.ArgumentList.Add("--no-config");
         startInfo.ArgumentList.Add("--archive");
         startInfo.ArgumentList.Add(snapshot);
         startInfo.ArgumentList.Add("--start");

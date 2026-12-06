@@ -75,7 +75,9 @@ internal sealed class WorkflowSession : IAsyncDisposable
         int? workerMaxMemoryMb,
         TextWriterLogWriter? ownedLogWriter,
         CliPluginHost? pluginHost,
-        IReadOnlyList<string> allowedCommands)
+        IReadOnlyList<string> allowedCommands,
+        IReadOnlyList<string> configFiles,
+        ProjectConfigState projectConfig)
     {
         ArchivePath = archivePath;
         ManifestPath = manifestPath;
@@ -95,6 +97,8 @@ internal sealed class WorkflowSession : IAsyncDisposable
         _ownedLogWriter = ownedLogWriter;
         _pluginHost = pluginHost;
         _allowedCommands = allowedCommands;
+        ConfigFiles = configFiles;
+        ProjectConfig = projectConfig;
         _tools = BuildExposedFunctions().ToDictionary(
             t => t.Function.Name, t => t.Function, StringComparer.OrdinalIgnoreCase);
         _readOnlyPolicyNames = BuildReadOnlyPolicyNames();
@@ -148,6 +152,23 @@ internal sealed class WorkflowSession : IAsyncDisposable
     /// <summary>Component commands the generic command tools may invoke.</summary>
     public IReadOnlyList<string> AllowedCommands => _allowedCommands;
 
+    // 启动时实际读入的配置文件，按优先级从低到高。只报路径，供诊断定位「哪个文件生效了」。
+    public IReadOnlyList<string> ConfigFiles { get; }
+
+    // 自动发现的项目配置的信任状态，以及未信任时被忽略的危险键。
+    public ProjectConfigState ProjectConfig { get; }
+
+    // 诊断只报文件、信任状态与被拒绝的键名，不回显配置值（其中可能有 token 或路径）。
+    private object? DescribeProjectConfig()
+        => ProjectConfig.File is null
+            ? null
+            : new
+            {
+                file = ProjectConfig.File,
+                trusted = ProjectConfig.Trusted,
+                ignoredKeys = ProjectConfig.IgnoredKeys,
+            };
+
     /// <summary>The plugins discovered from the assemblies this session loaded.</summary>
     internal CliPluginHost? PluginHost => _pluginHost;
 
@@ -183,6 +204,9 @@ internal sealed class WorkflowSession : IAsyncDisposable
         {
             status = "ok",
             archive = ArchivePath,
+            configFiles = ConfigFiles,
+            projectConfig = DescribeProjectConfig(),
+            configWarnings = ProjectConfig.Warnings,
             rootType = Scope.Tree.GetType().FullName,
             executionMode = ExecutionMode,
             serviceRoot = WorkflowServices.Root is not null,
@@ -402,7 +426,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
                 archive.Path, archive.ManifestPath, checkpointFile, logFile ?? logWriter?.Path, scope, plugins, redirect,
                 execution, inProcess, options.WorkerKillGraceMs, workspace, options.SingleArchive,
                 !options.NoRunCsv, options.WorkerMaxMemoryMb, ownsLogWriter ? logWriter : null,
-                pluginHost, allowedCommands);
+                pluginHost, allowedCommands, options.ConfigFiles, options.ProjectConfig);
         }
         catch
         {
@@ -649,6 +673,9 @@ internal sealed class WorkflowSession : IAsyncDisposable
         {
             status = "ok",
             archive = ArchivePath,
+            configFiles = ConfigFiles,
+            projectConfig = DescribeProjectConfig(),
+            configWarnings = ProjectConfig.Warnings,
             rootType = Scope.Tree.GetType().FullName,
             nodeCount = Scope.Tree.Nodes.Count,
             linkCount = Scope.Tree.Links.Count,
@@ -686,6 +713,9 @@ internal sealed class WorkflowSession : IAsyncDisposable
             status = "ok",
             archive = ArchivePath,
             manifest = ManifestPath,
+            configFiles = ConfigFiles,
+            projectConfig = DescribeProjectConfig(),
+            configWarnings = ProjectConfig.Warnings,
             rootType = Scope.Tree.GetType().FullName,
             singleArchive = SingleArchive,
             runtimeIdScope = SingleArchive ? "process" : "loaded-graph",
