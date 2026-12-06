@@ -43,11 +43,14 @@ graph.json + lib/*.dll
 | 结果上限 | `CappedMcpServerTool` | 包在全部已注册工具的最外层，超长结果换成 `status:truncated` 信封；`--max-result-chars` 为 0 时不包 |
 | 观测 | `CliLog` / `CliMetrics` / `RecordedMcpServerTool` | stderr 文本或 JSONL；每工具 count/duration/failures 与 run 计数；执行/句柄/重定向这类不自记的工具由 `RecordedMcpServerTool` 统一记录 |
 | 预检 | `DoctorCommand` | 只读检查运行时、归档/清单、程序集元数据、漂移、工作区、HTTP token、执行模式；不加载插件代码 |
-| 归档工具 | `ArchiveTools` | `ArchiveInfo` / `LoadArchive` / `SaveArchive` / `LoadAssemblies` / `GetCapabilities` / `GetAuditLog` / `ApplyBatch` 这些非图命令 |
-| 执行隔离 | `WorkerRunner` / `ExecutionTools` / `WorkerJobRegistry` / `WorkerEnvironment` | 默认把节点代码放到 `veloxdev run` 子进程里跑；子进程拿的是当前内存图的临时快照，跑完写回 post-run 树（`stateFile`）。后台任务用 `StartWorkflow` 起，`GetWorkflowJob`/`CancelWorkflowJob` 管理；`WorkerEnvironment` 把堆上限写进子进程环境 |
+| 归档工具 | `ArchiveTools` | `ArchiveInfo` / `LoadArchive` / `SaveArchive` / `LoadAssemblies` / `GetCapabilities` / `GetHostDiagnostics` / `GetAuditLog` / `ApplyBatch` 这些非图命令 |
+| 插件宿主 | `CliPluginHost` / `CliServiceRegistry` / `CliCompositeHelperLocator` | 扫描显式加载的程序集里的 `ICliPlugin`，在反序列化前建 `WorkflowServices` root 并 attach；多个 locator 合成一个 `IHelperLocator`；`GetHostDiagnostics` 报告插件、服务与每个节点的 helper 类型 |
+| 执行隔离 | `WorkerRunner` / `ExecutionTools` / `WorkerHandleTools` / `WorkerJobRegistry` / `WorkerEnvironment` | 默认把节点代码放到 `veloxdev run` 子进程里跑；子进程拿的是当前内存图的临时快照，跑完写回 post-run 树（`stateFile`）。句柄式运行与节点级执行走 `WorkerControlClient` 的长驻 worker；节点级操作使用独立的快照会话，返回 `stateFile`。后台任务用 `StartWorkflow` 起，`GetWorkflowJob`/`CancelWorkflowJob` 管理；`WorkerEnvironment` 把堆上限写进子进程环境。`GetCompiledRunStatus` 的 `maxDataChars`/`dataOffset` 原样透传到 worker，隔离与 in-process 的分页结果一致 |
 | 重定向 | `RedirectPolicy` / `RedirectTools` | 会话级的 `RuntimeContext.HostRedirect`，只对没有 `IRedirectable` 的失败节点生效；MCP 面是 `SetRedirectOnError` / `ClearRedirectOnError`，仅在执行开启时注册 |
 | 上下文 | `SessionResources` / `SessionPrompts` | 只读 resources（`veloxdev://archive/info`、`.../manifest`）与 `workflow-operator` prompt；都走 `host.Acquire()`，换档后读新会话 |
-| 路径沙箱 | `WorkspaceRule` | `--workspace` 可选；启动路径、`LoadArchive`、`SaveArchive`、`LoadAssemblies`、检查点、日志、审计文件、`--output-tree` 都必须在其下；先解析已有路径分量上的链接再做前缀比较 |
+| 路径沙箱 | `WorkspaceRule` / `WorkerStatePaths` | `--workspace` 可选；启动路径、`LoadArchive`、`SaveArchive`、`LoadAssemblies`、检查点、日志、审计文件、`--output-tree` 都必须在其下；先解析已有路径分量上的链接再做前缀比较。worker 的临时快照由 `CliOptions.HostTransientArchive` 豁免 archive 检查；可采纳的 `stateFile` 由 `WorkerStatePaths` 写到 `<workspace>/.veloxdev/worker`（无工作区时落 `%TEMP%/veloxdev-worker`），因此 `LoadArchive(stateFile)` 仍在沙箱内 |
+| 插件信任 | `PluginTrustPolicy` / `AuthenticodeVerifier` | `--plugin-allowlist`（SHA-256，宿主输入）与 `--plugin-signer`（Windows Authenticode 签名者指纹）；`PluginLoader` 对显式、传递依赖与原生库逐个 `Enforce`；清单不是信任根；worker 继承同一策略；诊断与 doctor 报告 `pluginTrust` |
+| 启动配置 | `CliConfigLoader` / `CliConfig` | 用户级启动配置 → 从 cwd 向上最近的项目级启动配置 → `--config` → 命令行；配置内路径相对配置文件；项目配置默认不可信，代码相关键需 `--trust-project-config` 或 `VELOXDEV_TRUST_PROJECT_CONFIG=1`；worker 用 `--no-config` |
 
 `run` 与 `mcp` 走同一个 `WorkflowSession`，并且 `run` 调的是同一个 `RunCompiledWorkflow` AIFunction ——
 两条路径的执行语义不会分叉。
@@ -117,8 +120,9 @@ graph.json + lib/*.dll
 13. **路径沙箱是 opt-in，并解析已有链接。** `WorkspaceRule.Normalize` 要求工作区目录存在；`Ensure` 先把工作区与
     目标路径逐分量解析 symlink/junction（`ResolveLinkTarget(returnFinalTarget:true)`），再用平台相关的大小写比较
     `工作区 + 分隔符` 前缀；尚不存在的分量按字符串拼接。`WorkflowSession` 在启动、换档、保存、加载程序集、
-    检查点/日志/审计文件/输出树处都调用它。worker 子进程**不**带 `--workspace`（它的快照/状态在 `%TEMP%`），
-    内部路径不受限。
+    检查点/日志/审计文件/输出树处都调用它。`WorkerControlClient` 会把 `--workspace` 传给长驻 worker（插件与用户路径需要它），
+    但 worker 的 snapshot 是父进程写在 `%TEMP%/veloxdev-control` 的宿主文件；`CliOptions.CreateWorker` 置
+    `HostTransientArchive`，`WorkflowSession.Create` 据此跳过 archive 检查，其余用户路径仍受沙箱约束。
 14. **只读上下文也走 MCP。** `SessionResources` 提供 archive info/manifest 两个资源，`SessionPrompts`
     提供 `workflow-operator`；两者都用 lease 取当前会话，换档后自然读新归档。
 15. **工具包是本地包。** `PackAsTool` + `ToolCommandName=veloxdev`，`dotnet pack -c Release
@@ -155,16 +159,57 @@ graph.json + lib/*.dll
     `--strict-security` 只在有 `--restore` 时隐含全量校验，并拒绝命令行 token 与非 loopback 明文绑定。
 25. **worker 环境在父进程设置。** `WorkerEnvironment.Apply` 把 `--worker-max-memory-mb` 写成
     `DOTNET_GCHeapHardLimit` 十六进制字节，`WorkerRunner` 与 `WorkerControlClient` 起子进程时都调用。
+26. **插件 root 必须先于树的反序列化。** `WorkflowSession.Create` 在 `VeloxJsonSerializer.Deserialize` 之前调用
+    `CliPluginHost.Create`；节点构造函数会立刻安装 `ContainerNodeHelper`，locator 必须在那一刻可从
+    `WorkflowServices.Root` 解析。`ICliPlugin.Configure` 只注册，`Initialize` 在 attach 之后、反序列化之前；
+    `Configure`/实例化失败是启动错误，`Initialize` 失败只记 warning 并保留服务注册。每个会话一个 root；
+    `Dispose` 只在 `WorkflowServices.Root` 仍是自己时 detach。插件发现只扫描 `PluginLoader.LoadedAssemblies`
+    （manifest/`--assembly` 显式加载的），不扫传递依赖。`LoadAssemblies` 之后发现的插件只报「需要重启」。
+27. **多个 locator 必须合成。** `CliServiceRegistry` 把每个插件的 `IHelperLocator` 收进列表，
+    `CliCompositeHelperLocator` 按注册顺序取第一个非空答案；其他服务类型重复注册是错误。
+    Demo Lib 的 `DemoCliPlugin` 与第三方库因此可以共存；`TreeViewModel` 的 `DemoWorkflowServices.EnsureAttached`
+    仍是 GUI 宿主的兜底。
+28. **通用命令与节点级执行是显式能力。** `--allow-command` / manifest `allowedCommands` 为空时 `Command` 类别
+    不注册；非空时 `ExecuteCommandOnNode` / `ExecuteCommandById` 出现，并且在 MCP 元数据里算 Execute。
+    它们跑在服务器进程、对活树生效。隔离模式下 `WorkerHandleTools` 把 `ExecuteNode` / `ExecuteNodes` /
+    `BroadcastNode` / `ReverseBroadcastNode` 代理给 worker 的独立节点快照会话，结果带 `stateFile`；不与正在跑的
+    run 句柄共用会话，也不自动合并回父树。
+29. **换档必须把旧树一起关掉。** `WorkflowSession.DisposeAsync` 在 `Scope.DisposeAsync` 之后关 `Scope.Tree`
+    （优先 `IAsyncDisposable`）：卸载组件 helper，释放它们对 `WorkflowServices` root 的订阅与 tick 注册。
+    `WorkflowSessionHost._retired` 是列表而不是单槽：租约未释放时连续换档会累积多个旧会话，最后一笔租约释放
+    （或宿主 `DisposeAsync`）时逐个销毁。默认 ALC 不能卸载程序集字节；热插拔回收的是会话/树/helper/插件
+    实例/服务 root，不是 DLL 本身。
+30. **stateFile 只保留最近 20 份。** `WorkerStatePaths.RetainedStateFiles`；`NewStateFile` 写入前把
+    `<workspace>/.veloxdev/worker`（或 `%TEMP%/veloxdev-worker`）里本工具命名的 `*.state.json` /
+    `*.node-state.json` 按 `LastWriteTimeUtc` 清到 19 份，新增后正好 20；其它文件不碰，删除失败留给下一次。
+    `GetHostDiagnostics` 的 `stateDirectory` 只报路径（不建目录），`stateRetention` 报上限，
+    `pluginRootAttached` 区分插件自己的 root 与进程级 facade。
+31. **插件信任是宿主的，不是归档的。** `--plugin-allowlist` 是宿主的 SHA-256 清单，`--plugin-signer` 是
+    Windows Authenticode 签名者指纹；二者同时配置时都要通过。检查发生在 `PluginLoader` 的每一条装载路径：
+    `Load`（含已驻留程序集的路径）、`LoadResolved`（传递依赖）与 `OnResolvingUnmanaged`（原生库），且验证的是
+    实际要映射的副本。清单精确到构建，任何重建/传递依赖都要重新登记。`WinVerifyTrust` 校验签名与信任链，
+    再比对签名者证书指纹；非 Windows 配置 signer 是启动错误。manifest 只能点名程序集，不能决定信任。
+    策略与诊断见 `PluginTrustPolicy`、`AuthenticodeVerifier`、`ArchiveInfo.pluginTrust`、`doctor` 的
+    `plugin-trust` 检查。
+32. **项目配置默认不可信。** 启动配置按 用户 → 项目 → `--config` → 命令行 合并，标量以高优先级覆盖，列表
+    低优先级在前并去重；配置里的路径相对该配置文件，命令行路径相对 cwd。自动发现的项目级启动配置可以改
+    archive、workspace、日志/结果上限和工具策略，但在没有
+    `--trust-project-config`（或 `VELOXDEV_TRUST_PROJECT_CONFIG=1`）时，`assemblies`、`restore`、
+    `restoreSources`、`allowExecution`、`inProcessExecution`、`pluginAllowlist`、`pluginSigners` 会被剥掉；
+    忽略项写 stderr、`doctor` 的 `config-trust` 和诊断的 `projectConfig.ignoredKeys`。显式 `--config` 与用户级
+    配置视为已信任。worker 不接受配置：父进程传 `--no-config`，并把信任环境变量强制为 0。
 
 ## 四、工具面的取舍
 
-暴露：`Query | Mutation | Graph | Layout | Analytics | State`，执行开启时再加 `Execution`。
+暴露：`Query | Mutation | Graph | Layout | Analytics | State`，执行开启时再加 `Execution`，
+`--allow-command` / manifest `allowedCommands` 非空时再加 `Command`。
 排除（`WorkflowSession.Excluded`）：`LoadWorkflow`、`MarkDirty`、`ResetToolCallLimit`、`Locate*`、
-交互 / Plan 工具（无 handler 也不注册）。`Command` 类别（任意命令）不暴露；专用编辑工具已覆盖正常路径。
+交互 / Plan 工具（无 handler 也不注册）。
 
-`ArchiveTools` 是唯一始终注册的手写 MCP 工具组：报告状态、写回文件、动态补依赖。
+`ArchiveTools` 是唯一始终注册的手写 MCP 工具组：报告状态、写回文件、动态补依赖、报告插件/helper 诊断。
 `RedirectTools` 只在执行开启时注册（没有 run 就没有可配置的 fallback）；`ExecutionTools` 与
 `WorkerHandleTools` 只在**隔离**执行时注册，in-process 模式用工具包自己的 `Execution` 类别；
+`WorkerHandleTools` 现在同时提供句柄控制与节点级执行；
 `MetricsTools.GetMetrics` 只在 `MetricsEnabled`（`--metrics` 或 HTTP）时注册。以上注册点都经过 `ToolPolicy`；
 `--read-only` 会移除 Mutation/Layout/Execution、重定向与归档写/加载/批处理工具。`GetCapabilities.tools` 由
 `CreateMcpTools` 加上对上述工具类的反射清单组成，与实际注册共用同一策略。
@@ -178,5 +223,11 @@ graph.json + lib/*.dll
 - Agent 侧目前能做：看 `attempts` / `failures` / 日志；换一个上游节点重新 `RunCompiledWorkflow`；
   修复后用 `ContinueCompiledWorkflow` 从内存检查点续跑。**不能**在运行时指定重定向目标 —— 这是刻意的，
   见 `Src/Cli/VeloxDev.Cli/README.md` 的「Execution and redirects」。
+- 隔离节点级执行：`WorkerControlClient.LoadNodeSessionAsync` 把活树写成 snapshot，worker 的 `load` 建一个
+  独立 `nodeSession`；`ExecuteNode` 系列在它上面跑，`WithStateFile` 把 post-op 树写成 `stateFile`。
+  `start`/`continue` 的 run 句柄与这个 nodeSession 互不影响；两者都随 worker 进程退出。
+  `WorkerRunner` 的 post-run 树与 `WithStateFile` 都走 `WorkerStatePaths`：有 `--workspace` 时落在
+  `<workspace>/.veloxdev/worker`，父进程 `LoadArchive` 因此不会拒绝自己产出的状态文件。该目录只留最近
+  20 份状态文件；采纳完的旧文件由下一次创建时清掉。
 - 若将来要宿主级重定向，正确缝是 `RuntimeContext` 上再加一个可选解析器（与 pause gate / observer /
   retry / error sink / compensator 并列），在 run 启动时配置，而不是给每次工具调用加参数。
