@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Demo.ViewModels;
@@ -15,11 +16,12 @@ using VeloxDev.WorkflowSystem;
 namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 
 /// <summary>
-/// The handle registry and the payload cap that were added so a production session can hold a run and read its
+/// The handle registry and the payload paging that were added so a production session can hold a run and read its
 /// result without either leaking the handle or pasting an arbitrarily large payload into the conversation.
 /// <para>
 /// <c>ListCompiledRuns</c> is deliberately used to wait for the end: unlike <c>GetCompiledRunStatus</c> it does
-/// not retire a finished handle, so these tests observe the registry itself rather than the retirement path.
+/// not retire a finished handle (and even <c>GetCompiledRunStatus</c> now retires only once the final data chunk
+/// has been delivered), so these tests observe the registry itself rather than the retirement path.
 /// </para>
 /// </summary>
 [TestClass]
@@ -135,11 +137,9 @@ public class CompiledRunHandleCoverageTests
             => Task.FromResult<object?>(payload);
     }
 
-    [TestMethod]
-    public async Task GetCompiledRunStatus_CapsTheFinalPayload()
+    private async Task<(WorkflowAgentScope Scope, string Handle)> FinishedRunWithPayloadAsync(string payload)
     {
         var session = Session();
-        var payload = new string('x', 400);
         session.Tree.Nodes.OfType<TimerNodeViewModel>().Single().SetHelper(new FixedTimerHelper(payload));
         foreach (var node in session.Tree.Nodes.OfType<PythonScriptNodeViewModel>())
             node.SetHelper(new StubPythonHelper { CancelAtInvocation = 1 });
@@ -147,16 +147,120 @@ public class CompiledRunHandleCoverageTests
         var scope = session.Tree.AsAgentScope().WithAllowNodeExecution(true);
         var handle = Start(scope, ControllerIndex(session));
         await WaitForFinishedHandleAsync(scope, handle);
+        return (scope, handle);
+    }
+
+    private static (JObject Envelope, JObject Data) StatusPage(
+        WorkflowAgentScope scope, string handle, int maxDataChars, int dataOffset)
+    {
+        var envelope = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "GetCompiledRunStatus",
+            ("handle", handle), ("maxDataChars", maxDataChars), ("dataOffset", dataOffset)));
+        Assert.AreEqual("ok", envelope["status"]?.Value<string>(), envelope.ToString());
+        return (envelope, (JObject)envelope["data"]!);
+    }
+
+    private static void AssertHandleListed(WorkflowAgentScope scope, string handle, string because)
+    {
+        var runs = (Runs(scope)["runs"] as JArray)!;
+        Assert.IsTrue(
+            runs.Any(r => string.Equals(r["handle"]?.Value<string>(), handle, StringComparison.OrdinalIgnoreCase)),
+            because + ": " + Runs(scope));
+    }
+
+    [TestMethod]
+    public async Task GetCompiledRunStatus_PagesAndRebuildsTheFinalPayload()
+    {
+        var payload = new string('x', 400);
+        var (scope, handle) = await FinishedRunWithPayloadAsync(payload);
+
+        var (firstEnvelope, first) = StatusPage(scope, handle, maxDataChars: 64, dataOffset: 0);
+        Assert.AreEqual("truncated", first["status"]?.Value<string>(), firstEnvelope.ToString());
+        Assert.AreEqual(0, first["dataOffset"]?.Value<int>());
+        Assert.AreEqual(64, first["maxChars"]?.Value<int>());
+        Assert.AreEqual(payload.Length + 2, first["totalLength"]?.Value<int>(),
+            "the canonical JSON text includes the quotes");
+        Assert.AreEqual(64, (first["chunk"]?.Value<string>() ?? string.Empty).Length);
+        Assert.AreEqual(64, first["nextOffset"]?.Value<int>());
+        Assert.AreEqual(16, (first["hash"]?.Value<string>() ?? string.Empty).Length);
+
+        var rebuilt = new StringBuilder(first["chunk"]!.Value<string>());
+        var next = first["nextOffset"];
+        while (next?.Type != JTokenType.Null)
+        {
+            var (_, page) = StatusPage(scope, handle, maxDataChars: 64, dataOffset: next!.Value<int>());
+            Assert.AreEqual(next!.Value<int>(), page["dataOffset"]?.Value<int>());
+            rebuilt.Append(page["chunk"]?.Value<string>());
+            next = page["nextOffset"];
+        }
+
+        Assert.AreEqual(payload.Length + 2, rebuilt.Length);
+        Assert.AreEqual(payload, JToken.Parse(rebuilt.ToString()).Value<string>(),
+            "concatenating the chunks in order rebuilds the canonical payload exactly");
+    }
+
+    [TestMethod]
+    public async Task GetCompiledRunStatus_KeepsAFinishedHandleUntilItsFinalChunk()
+    {
+        var (scope, handle) = await FinishedRunWithPayloadAsync(new string('y', 300));
+
+        var (_, current) = StatusPage(scope, handle, maxDataChars: 100, dataOffset: 0);
+        Assert.IsNotNull(current["nextOffset"], "the first page is not the last");
+        AssertHandleListed(scope, handle, "a half-read payload keeps the handle");
+
+        var pages = 1;
+        while (current["nextOffset"]!.Type != JTokenType.Null)
+        {
+            var offset = current["nextOffset"]!.Value<int>();
+            (_, current) = StatusPage(scope, handle, maxDataChars: 100, dataOffset: offset);
+            pages++;
+            if (current["nextOffset"]!.Type != JTokenType.Null)
+                AssertHandleListed(scope, handle, "the handle survives every non-final page");
+        }
+
+        Assert.IsTrue(pages > 1, "this payload must need more than one page");
+        var after = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "GetCompiledRunStatus", ("handle", handle)));
+        Assert.AreEqual("error", after["status"]?.Value<string>(),
+            "after the final data chunk the handle is retired: " + after);
+    }
+
+    [TestMethod]
+    public async Task GetCompiledRunStatus_WithMaxDataCharsZero_ReturnsTheWholePayload()
+    {
+        var payload = new string('z', 400);
+        var (scope, handle) = await FinishedRunWithPayloadAsync(payload);
 
         var status = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "GetCompiledRunStatus",
-            ("handle", handle), ("maxDataChars", 64)));
+            ("handle", handle), ("maxDataChars", 0)));
         Assert.AreEqual("ok", status["status"]?.Value<string>(), status.ToString());
+        Assert.AreEqual(JTokenType.String, status["data"]?.Type,
+            "0 means no cap, so the original payload shape is preserved");
+        Assert.AreEqual(payload, status["data"]?.Value<string>());
 
-        var data = status["data"] as JObject;
-        Assert.IsNotNull(data, "an over-long payload is replaced by an object envelope: " + status);
-        Assert.AreEqual("truncated", data!["status"]?.Value<string>());
-        Assert.AreEqual(64, data["limit"]?.Value<int>());
-        Assert.IsTrue(data["originalLength"]?.Value<int>() > 64);
-        Assert.AreEqual(64, (data["preview"]?.Value<string>() ?? string.Empty).Length);
+        var after = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "GetCompiledRunStatus", ("handle", handle)));
+        Assert.AreEqual("error", after["status"]?.Value<string>(),
+            "the whole payload was delivered, so the handle retires");
+    }
+
+    [TestMethod]
+    public async Task GetCompiledRunStatus_OffsetPastTheEnd_ReturnsAnEmptyFinalChunk()
+    {
+        var (scope, handle) = await FinishedRunWithPayloadAsync(new string('q', 50));
+
+        var (_, data) = StatusPage(scope, handle, maxDataChars: 16, dataOffset: 100000);
+        Assert.AreEqual("truncated", data["status"]?.Value<string>());
+        Assert.AreEqual(string.Empty, data["chunk"]?.Value<string>());
+        Assert.AreEqual(JTokenType.Null, data["nextOffset"]!.Type);
+        Assert.AreEqual(100000, data["dataOffset"]?.Value<int>());
+    }
+
+    [TestMethod]
+    public async Task GetCompiledRunStatus_RejectsANegativeOffset()
+    {
+        var (scope, handle) = await FinishedRunWithPayloadAsync("small");
+
+        var answer = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "GetCompiledRunStatus",
+            ("handle", handle), ("dataOffset", -1)));
+        Assert.AreEqual("error", answer["status"]?.Value<string>(), answer.ToString());
+        StringAssert.Contains(answer["message"]?.Value<string>() ?? string.Empty, "dataOffset");
     }
 }

@@ -75,26 +75,9 @@ public class CompiledRunControlTests
     private static JObject Status(WorkflowAgentScope scope, string handle)
         => JObject.Parse(WorkflowToolInvoker.Invoke(scope, "GetCompiledRunStatus", ("handle", handle)));
 
-    /// <summary>
-    /// Polls until the run is no longer running. The call that sees the end also retires the handle, so an unknown
-    /// handle means the run finished and the previous answer was the last word on it — the race between the tool's
-    /// own status and the retirement is the tool's to keep, not the test's to time.
-    /// </summary>
-    /// <summary>
-    /// Polls a run until it has actually ended.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A non-ok answer is <b>not</b> an ending. <c>GetCompiledRunStatus</c> retires a handle as soon as it has
-    /// reported that run as finished — so a poll landing after that gets "unknown handle", which is the tool
-    /// being honest, not the run ending. Returning the previous snapshot there is what made this helper hand
-    /// callers a mid-run status (outcome <c>Unknown</c>, <c>isRunning: true</c>) to assert on, once in a few runs.
-    /// </para>
-    /// <para>
-    /// So the only exit below is <c>isRunning == false</c>; everything else keeps polling until the deadline,
-    /// and a deadline reached with nothing to show fails with whatever the last good answer was.
-    /// </para>
-    /// </remarks>
+    // 轮询到运行真正结束。看到结束的那次调用（在数据完整交付后）也会退休句柄，
+    // 所以「未知句柄」表示运行已经结束、上一次回答就是它最后的话；状态与退休之间的竞争归工具管，
+    // 不该由测试用时间点去赌。非 ok 的回答不是结束：返回上一次快照会把运行中的状态交出去。
     private static async Task<JObject> WaitForEndAsync(WorkflowAgentScope scope, string handle, int seconds = 30)
     {
         JObject? last = null;

@@ -263,7 +263,7 @@ StartCompiledWorkflow(startNodeIndex)        → { handle }
 PauseCompiledRun(handle)                     → held at the next node boundary
 ResumeCompiledRun(handle)                    → let go
 StopCompiledRun(handle)                      → ends as Cancelled, its place stays in the store
-GetCompiledRunStatus(handle)                 → isRunning / outcome / isPaused / failures / log tail / logFile
+GetCompiledRunStatus(handle, maxDataChars, dataOffset) → isRunning / outcome / isPaused / failures / log tail / logFile / paged final data
 ContinueCompiledWorkflow(startNodeIndex)     → a new run from the last checkpoint: the nodes it records as done are not driven again
 ```
 
@@ -279,6 +279,13 @@ hands over the fields and stops there.
 `ILogWriter` the result carries `logFile` — an absolute path — and the model opens it with whatever file tool its host
 gave it; there is nothing special for the library to do, because a path is a path. With the default in-memory log the
 run's `logs` are the record, and no file tool is needed at all.
+
+⚙ **A large final payload is paged, not dropped.** `GetCompiledRunStatus` renders `context.Data` as its
+canonical JSON text. When it does not fit `maxDataChars`, `data` becomes
+`{status:"truncated", dataOffset, maxChars, totalLength, hash, chunk, nextOffset}`; pass `nextOffset`
+back as `dataOffset` until `nextOffset` is null and concatenate the chunks to rebuild the value. A finished
+run is retired only once its final chunk has been delivered (or its data already fits whole); a run
+abandoned half-read stays registered until `ClearFinishedRuns`.
 
 ⚙ **The host's session configuration reaches Agent runs.** `WithSessionConfiguration(context => ...)` sets the retry
 policy, the observer, the error sink, the compensator, the gate and the checkpoint store on the session a run is about

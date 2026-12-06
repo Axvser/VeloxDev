@@ -9,7 +9,7 @@ Prefer read-side batching and stable handles over unnecessary re-reading:
 | ResolveSlotId × 2 + ConnectSlots | **ConnectByProperty** | 2 calls |
 | ListNodes + GetNodeDetail × N + ListConnections | **GetFullTopology** | N+1 calls |
 
-> **Large results are capped, not delivered whole.** `GetFullTopology` takes `maxNodes`, `GetExecutionLog` takes `maxEntries`, and `ListNodes`/`FindNodes` take `maxNodes`/`maxMatches`; a capped reply reports `truncated` and the total. A tool result over the host's character limit is replaced by a truncation envelope. When a reply says it was truncated, narrow the query — do not repeat the same call.
+> **Large results are capped, not delivered whole.** `GetFullTopology` takes `maxNodes`, `GetExecutionLog` takes `maxEntries`, and `ListNodes`/`FindNodes` take `maxNodes`/`maxMatches`; a capped reply reports `truncated` and the total. A tool result over the host's character limit is replaced by a truncation envelope. When a reply says it was truncated, narrow the query — do not repeat the same call. `GetCompiledRunStatus` instead pages the final run payload: pass its `nextOffset` back as `dataOffset` until `nextOffset` is null, and concatenate `chunk`.
 
 **Other efficiency tools:**
 
