@@ -16,7 +16,7 @@
 ## 容器感知 Helper
 
 - `ContainerTreeHelper` / `ContainerNodeHelper` / `ContainerSlotHelper` / `ContainerLinkHelper` 是默认 Helper；`[WorkflowBuilder.*]` 未写 `<THelper>` 时生成器钉这些类型。
-- Tree/Slot/Link 在 `Install` 时解析一次对应 behavior；Node 在第一次 `ReceiveAsync` 时解析，避免节点构造早于 `Parent` 绑定。
+- Tree/Slot/Link/Node 都在 `Install` 与每次图绑定变化（父树挂接、重挂、根挂接）时解析对应 behavior，不在首次驱动时才解析。
 - provider 来源：`IGraphServiceHost.Services`（树作用域）→ `WorkflowServices.Root`；找不到就调用标准 Helper 基类。
 - 显式 `<THelper>` 与 `SetHelper` 优先；容器 Helper 不包装它们。
 
@@ -28,7 +28,7 @@
 
 ## 已知边界
 
-- 经四类 builder 注册的服务按 Application / Graph / Runtime / Compile 分类，解析链是 `Run→Graph→App`、`Compile→Graph→App`、`Graph→App`；跨类解析抛 `InvalidOperationException`。直接注册到宿主 `IServiceCollection` 的服务仍对所有 scope 可见。
+- 经四类 builder 注册的服务按 Application / Graph / Runtime / Compile 分类，解析链是 `Run→Graph→App`、`Compile→Graph→App`、`Graph→App`；跨类解析抛 `InvalidOperationException`，容器 Helper 的查找会吞掉它并视为未注册。直接注册到宿主 `IServiceCollection` 的服务不对 scope 设限。
 - Tree 与 Run 实现幂等 `IDisposable`（netstandard2.0/net461 没有 `IAsyncDisposable`）：Tree 复用 `Close` 路径，Run 由 `CreateRun()` 拥有并释放一次。
 - `WorkflowApp.CreateRuntimeContext()` 仍是调用方持有 scope 的高级 API；安全路径是 `WorkflowApp.CreateRun()`。
 - `WorkflowScopeDiagnostics` 只统计经 `WorkflowServices.CreateScope` 创建的 scope，提供 created/disposed/live 快照；无 finalizer。
@@ -44,4 +44,4 @@
 
 ## Helper locator
 
-`IHelperLocator` 注册在 Graph scope（可回退 Application）：`LocateTree` / `LocateNode` / `LocateSlot` / `LocateLink`。优先级是显式 `SetHelper` / `<THelper>` > Graph locator > Graph 行为契约 > Application locator/行为 > 标准 Helper。Tree/Slot/Link 在 `Install` 解析，Node 在首次驱动时解析；返回 `Container*Helper` 或自身会被忽略，避免递归。Slot/Link 若在父树存在前构造，只能看到 Application locator。
+`IHelperLocator` 注册在 Graph scope（可回退 Application）：`LocateTree` / `LocateNode` / `LocateSlot` / `LocateLink`。优先级是显式 `SetHelper` / `<THelper>` > Graph locator > Graph 行为契约 > Application locator/行为 > 标准 Helper。四类组件都在 `Install` 与图绑定变化时解析；返回 `Container*Helper` 或自身会被忽略，避免递归。Slot/Link 若在父树存在前构造，只能看到 Application locator。

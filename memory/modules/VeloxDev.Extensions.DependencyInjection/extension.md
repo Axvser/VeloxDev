@@ -34,7 +34,7 @@ await new RuntimeEngine().RunAsync(graph, run.Context, ct);
 2. 在 `GraphServices` 注册；register 为 scoped 时每个 graph scope 一份，singleton 则全局共享。
 3. 不注册时容器 Helper 调用标准基类，行为与无 DI 一致。
 
-节点行为在首次 `ReceiveAsync` 时解析；如果节点在树外被驱动，provider 退回 `WorkflowServices.Root`。需要图级隔离时先 `tree.GetHelper().CreateNode(node)` 再驱动。
+节点行为在 `Install` 与图绑定变化时解析；节点在树外被驱动时只能看到 `WorkflowServices.Root` 的 Application 注册。需要图级隔离时先把节点挂到树。
 
 ## 显式优先
 
