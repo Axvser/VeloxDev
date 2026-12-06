@@ -1,8 +1,9 @@
 name: test
 
-# The industrial gate: every PR runs the core suites, the industrial stress suite, and the headless adapters.
-# Stress tests are serial by construction (`[assembly: DoNotParallelize]` in VeloxDev.Industrial.Tests) because
-# their budgets are measured on one machine. The nightly run adds the long soak.
+# The single test entry point. It runs on pull requests, on demand, on the nightly
+# schedule, and as a reusable workflow called by publish.yml after the NuGet version
+# check finds a release. Unit, CLI, headless, industrial, coverage, CodeQL,
+# supply-chain, SBOM, soak and benchmark gates all live here.
 
 on:
   pull_request:
@@ -11,19 +12,16 @@ on:
       - 'DevTools/**'
       - 'VeloxDev.slnx'
       - '.github/workflows/test.yml'
-  push:
-    branches: [master]
-    paths:
-      - 'Src/**'
-      - 'DevTools/**'
-      - 'VeloxDev.slnx'
-      - '.github/workflows/test.yml'
+  workflow_call:
   workflow_dispatch:
   schedule:
     - cron: '0 3 * * *'
 
 permissions:
   contents: read
+  pull-requests: read
+  security-events: write
+  actions: read
 
 env:
   DOTNET_NOLOGO: '1'
@@ -74,7 +72,7 @@ jobs:
 
       - name: Upload core test results
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: core-test-results-${{ matrix.os }}
           path: ${{ runner.temp }}/test-results
@@ -115,6 +113,39 @@ jobs:
           DOTNET_gcServer: '1'
         run: dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory!=Soak"
 
+  cli:
+    name: CLI (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run the CLI test suite
+        run: dotnet test Src/Test/Unit/Cli/VeloxDev.Cli.Test/VeloxDev.Cli.Test.csproj -c Debug --nologo
+
+      # Packaging is part of the contract: a tool package that installs on Windows may still have a
+      # bad DotnetToolSettings or a missing dependency. Build and install it on both hosts.
+      - name: Pack the tool
+        run: dotnet pack Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj -c Debug -o "${{ runner.temp }}/pack" --nologo
+
+      - name: Install the packed tool
+        shell: bash
+        run: |
+          VERSION=$(grep -o '<Version>[^<]*' Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj | head -1 | sed 's/<Version>//')
+          dotnet tool install --tool-path "$RUNNER_TEMP/tool" --add-source "$RUNNER_TEMP/pack" VeloxDev.Cli --version "$VERSION"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            "$RUNNER_TEMP/tool/veloxdev.exe" --help
+          else
+            "$RUNNER_TEMP/tool/veloxdev" --help
+          fi
+
   headless:
     name: Headless adapters (windows)
     runs-on: windows-latest
@@ -147,6 +178,87 @@ jobs:
         shell: pwsh
         run: ./DevTools/core_coverage.ps1
 
+  codeql:
+    name: CodeQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: csharp
+          build-mode: manual
+
+      # Debug resolves Core, the generator and Execution from the working tree.
+      # Building the CLI traces Core -> Execution -> Agent -> CLI in one pass.
+      - name: Build the cross-platform graph
+        run: dotnet build Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj -c Debug --nologo
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:csharp"
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # dependency-review-action publishes version tags without a moving major
+      # tag, so the release is pinned instead of a guessed major.
+      - uses: actions/dependency-review-action@v5.0.1
+        with:
+          fail-on-severity: high
+
+  cli-vulnerabilities:
+    name: CLI vulnerable packages
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      # The CLI has no solution-level restore of its own; its project graph is
+      # what ships in the tool package, so that is the graph checked here.
+      - name: Fail on high or critical vulnerabilities
+        shell: pwsh
+        run: |
+          $reportPath = Join-Path $env:RUNNER_TEMP 'cli-vulnerabilities.json'
+          dotnet list Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj package `
+            --vulnerable --include-transitive --format json > $reportPath
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content $reportPath -ErrorAction SilentlyContinue | Write-Host
+            throw "dotnet list package --vulnerable failed (exit $LASTEXITCODE)"
+          }
+
+          $report = Get-Content $reportPath -Raw | ConvertFrom-Json
+          $found = @()
+          foreach ($project in $report.projects) {
+            foreach ($framework in $project.frameworks) {
+              $packages = @($framework.topLevelPackages) + @($framework.transitivePackages)
+              foreach ($package in $packages) {
+                foreach ($vulnerability in @($package.vulnerabilities)) {
+                  if ($vulnerability.severity -match '^(High|Critical)$') {
+                    $found += "$($package.id) $($package.resolvedVersion) [$($vulnerability.severity)] $($vulnerability.advisoryurl)"
+                  }
+                }
+              }
+            }
+          }
+
+          if ($found.Count -gt 0) {
+            foreach ($item in $found) { Write-Host "::error::$item" }
+            throw "$($found.Count) high or critical vulnerable package(s) in the CLI dependency graph"
+          }
+          Write-Host 'No high or critical vulnerabilities in the CLI dependency graph'
+
   soak:
     name: Nightly soak
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -162,7 +274,7 @@ jobs:
         run: ./DevTools/soak_trend.ps1 -DurationSeconds 1800 -OutputDirectory "$env:RUNNER_TEMP/soak"
       - name: Upload soak trend
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: soak-trend
           path: ${{ runner.temp }}/soak
@@ -190,7 +302,7 @@ jobs:
           dotnet Src/Test/Benchmarks/VeloxDev.Serialization.Benchmarks/bin/Debug/net10.0/VeloxDev.Serialization.Benchmarks.dll --scale 100 --filter "*SerializationBenchmarks*"
       - name: Upload benchmark report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-smoke
           path: ${{ runner.temp }}/bench
