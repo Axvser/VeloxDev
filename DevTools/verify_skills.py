@@ -42,7 +42,12 @@ SKILL_SUBJECT = re.compile(r"^\[doc\]\[skills\]\s+\S")
 VERSION_PREFIX = "[version][repo]"
 OLD_PACKAGE = "VeloxDev.Core.Extension"
 OLD_PACKAGE_VERSION = re.compile(r"\b(?:12|13)\.\d+\.\d+\b")
-LINE_CITATION = re.compile(r"\.cs:\d+")
+LINE_CITATION = re.compile(
+    r"\.(?:cs|xaml|axaml|razor|md)(?::\d+|#L\d+|\s+L\d+)", re.IGNORECASE
+)
+LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+ATX_HEADING = re.compile(r"^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
+BOM = b"\xef\xbb\xbf"
 
 
 class GitError(RuntimeError):
@@ -195,14 +200,58 @@ def markdown_files() -> list[Path]:
     return sorted((root / "skills").rglob("*.md"))
 
 
+def display_path(path: Path) -> str:
+    assert REPO_ROOT is not None
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
+def prose_lines(text: str):
+    """Yield lines outside fenced code blocks, so examples are not scanned as prose."""
+    fence = False
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            fence = not fence
+            continue
+        if not fence:
+            yield line
+
+
+def slugify_heading(text: str) -> str:
+    text = text.strip().lower().replace("`", "")
+    text = "".join(ch for ch in text if ch in " -_" or ch.isalnum())
+    return text.replace(" ", "-")
+
+
+def heading_slugs(path: Path) -> set[str]:
+    text = path.read_text(encoding="utf-8-sig")
+    slugs: set[str] = set()
+    counts: dict[str, int] = {}
+    for line in prose_lines(text):
+        match = ATX_HEADING.match(line)
+        if not match:
+            continue
+        base = slugify_heading(match.group(2))
+        count = counts.get(base, 0)
+        counts[base] = count + 1
+        slugs.add(base if count == 0 else f"{base}-{count}")
+    return slugs
+
+
 def check_frontmatter(path: Path, problems: list[str]) -> None:
-    text = path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8-sig")
+    rel = display_path(path)
+    if not text.startswith("---"):
+        problems.append(f"{rel}: frontmatter must start at byte 0 with `---`")
     match = re.search(r"^name:\s*(\S+)", text, re.MULTILINE)
     if not match:
-        problems.append(f"{path.relative_to(REPO_ROOT)}: SKILL.md has no `name:`")
+        problems.append(f"{rel}: SKILL.md has no `name:`")
     elif match.group(1).strip() != path.parent.name:
         problems.append(
-            f"{path.relative_to(REPO_ROOT)}: frontmatter name "
+            f"{rel}: frontmatter name "
             f"`{match.group(1).strip()}` != directory `{path.parent.name}`"
         )
 
@@ -225,6 +274,46 @@ def check_links(path: Path, problems: list[str]) -> None:
             problems.append(f"{rel}: relative link does not resolve: {raw}")
 
 
+def check_anchors(path: Path, problems: list[str]) -> None:
+    """Validate `#fragment` targets against the headings of the linked Markdown file."""
+    text = path.read_text(encoding="utf-8-sig")
+    rel = display_path(path)
+    prose = "\n".join(prose_lines(text))
+    for match in LINK.finditer(prose):
+        raw = match.group(1).strip()
+        if not raw or raw.startswith(("http://", "https://", "mailto:", "data:")):
+            continue
+        if "#" not in raw:
+            continue
+        file_part, anchor = raw.split("#", 1)
+        anchor = unquote(anchor.strip())
+        if not anchor:
+            continue
+        if file_part:
+            target_name = unquote(file_part.split("?", 1)[0]).strip()
+            if target_name.startswith("/"):
+                target = (REPO_ROOT / target_name.lstrip("/")).resolve()
+            else:
+                target = (path.parent / target_name).resolve()
+        else:
+            target = path.resolve()
+        if not target.exists() or target.suffix.lower() != ".md":
+            continue
+        if anchor not in heading_slugs(target):
+            problems.append(
+                f"{rel}: anchor `#{anchor}` not found in {display_path(target)}"
+            )
+
+
+def readme_skill_names(text: str) -> set[str]:
+    names: set[str] = set()
+    for line in text.splitlines():
+        match = re.match(r"\|\s*`([A-Za-z0-9_.-]+)`\s*\|", line)
+        if match:
+            names.add(match.group(1))
+    return names
+
+
 def check_tree(problems: list[str]) -> None:
     root = REPO_ROOT
     assert root is not None
@@ -239,21 +328,33 @@ def check_tree(problems: list[str]) -> None:
         problems.append("skills/README.md is missing")
 
     skill_dirs = sorted(p.parent for p in skills_dir.rglob("SKILL.md"))
+    present = {directory.name for directory in skill_dirs}
+    listed = readme_skill_names(readme_text)
+    for name in sorted(listed - present):
+        problems.append(
+            f"skills/README.md lists `{name}` but skills/{name}/SKILL.md is missing"
+        )
+    for name in sorted(present - listed):
+        problems.append(f"skills/{name}: not listed in the skills/README.md skill table")
+
     for path in markdown_files():
         text = path.read_text(encoding="utf-8")
         rel = path.relative_to(root)
+        if path.read_bytes().startswith(BOM):
+            problems.append(f"{rel}: starts with a UTF-8 BOM; content must start at byte 0")
         if OLD_PACKAGE in text:
             problems.append(f"{rel}: contains removed package ID `{OLD_PACKAGE}`")
         if LINE_CITATION.search(text):
-            problems.append(f"{rel}: contains a .cs:<line> citation")
+            problems.append(
+                f"{rel}: contains a line-number citation (`.cs:12`, `#L12` or `L12`)"
+            )
         for match in OLD_PACKAGE_VERSION.finditer(text):
             problems.append(f"{rel}: contains stale package version `{match.group(0)}`")
         check_links(path, problems)
+        check_anchors(path, problems)
 
     for directory in skill_dirs:
         rel = directory.relative_to(root)
-        if directory.name not in readme_text:
-            problems.append(f"{rel}: not listed in skills/README.md")
         check_frontmatter(directory / "SKILL.md", problems)
         references = directory / "references"
         if references.is_dir():
@@ -268,6 +369,22 @@ def check_tree(problems: list[str]) -> None:
                     f"{rel}/references: unexpected entries "
                     + ", ".join(sorted(unexpected))
                 )
+            sides = {name: references / name for name in allowed}
+            for name, side in sorted(sides.items()):
+                if side.is_dir() and not any(entry.is_file() for entry in side.rglob("*")):
+                    problems.append(f"{rel}/references/{name}: directory is empty")
+            practices = sides["practices"]
+            pitfalls = sides["pitfalls"]
+            if practices.is_dir() and pitfalls.is_dir():
+                skill_text = (directory / "SKILL.md").read_text(encoding="utf-8-sig")
+                references_files = sorted(practices.rglob("*.md")) + sorted(
+                    pitfalls.rglob("*.md")
+                )
+                for ref in references_files:
+                    if ref.stem not in skill_text:
+                        problems.append(
+                            f"{rel}: SKILL.md does not mention reference `{ref.name}`"
+                        )
 
 
 def analyze(branch: str, base: str | None) -> tuple[list[Commit], list[str]]:
