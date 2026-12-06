@@ -77,13 +77,13 @@ A skill may ship a `references/` directory beside its `SKILL.md`. Those files ar
 
 ## Dependency injection
 
-`VeloxDev.Extensions.DependencyInjection` is the Microsoft DI integration for graph, run and compile scopes. Register once with `AddVeloxDev`, attach the built provider with `UseVeloxDev`, and create runs with `WorkflowApp.CreateRun(tree)` so the run scope is a child of the graph scope and disposes with the context. Telemetry registers through the package’s own `AddVeloxTelemetry`; no extra DI package is needed. The generated default helpers are container-aware; an explicit `<THelper>` or `SetHelper` still wins, and no registration falls back to the standard helpers. The registration and precedence rules live in [`veloxdev-create-workflow`](veloxdev-create-workflow/references/practices/execution.md#dependency-injection).
+`VeloxDev.Extensions.DependencyInjection` is the Microsoft DI integration for graph, run and compile scopes. Register once with `AddVeloxDev`, attach the built provider with `UseVeloxDev`, and create runs with `WorkflowApp.CreateRun(tree)` so the run scope is a child of the graph scope and disposes with the context. Telemetry registers through the package’s own `AddVeloxTelemetry`; no extra DI package is needed. The registration surface, scope gating, run-context assembly, helper/binding locators, disposal and the container-free composition path live in [`veloxdev-create-workflow`](veloxdev-create-workflow/references/practices/dependency-injection.md).
 
 ## Skills with references
 
 | Skill | Practices | Pitfalls |
 | --- | --- | --- |
-| `veloxdev-create-workflow` | model, canvas math, execution, view layer, input, templates, auto-layout, new adapter, `gui/<gui>` × 7 | model/connections, geometry/viewport, execution, view/input, templates |
+| `veloxdev-create-workflow` | model, canvas math, execution, dependency injection, view layer, input, templates, auto-layout, new adapter, `gui/<gui>` × 7 | model/connections, geometry/viewport, execution, view/input, templates |
 | `veloxdev-drive-workflow-with-ai` | wiring/policy, tools, agent context, skills, MCP, sub-agents, framework providers, Agent layout | wiring, permissions/budget, MCP, skills/sub-agents |
 | `veloxdev-create-animation` | declarations, segments/effects, control/samplers, flow, adapter, winforms XAML | declarations, segments, samplers, flow, adapter |
 | `veloxdev-create-adapter` | interfaces, pipelines, build and package | adapter |

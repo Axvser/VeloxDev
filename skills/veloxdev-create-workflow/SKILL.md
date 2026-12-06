@@ -93,6 +93,7 @@ Versions are deliberately not stated: take the latest published. An adapter and 
 | Make a node actually compute something | [references/practices/execution.md](references/practices/execution.md) |
 | Run a chain, or ask "what would this node output?" | [references/practices/execution.md](references/practices/execution.md) |
 | Save a checkpoint, retry safely, or bound a run/node | [references/practices/execution.md](references/practices/execution.md#run-controls) |
+| Register graph / run / compile services with Microsoft DI | [references/practices/dependency-injection.md](references/practices/dependency-injection.md) |
 | Export metrics/traces or wire alerts | the [veloxdev-observe-workflow](../veloxdev-observe-workflow/SKILL.md) skill |
 | Save and restore a graph, or save a compiled plan | [references/practices/model.md](references/practices/model.md#serialization) |
 | Arrange nodes automatically | [references/practices/layout.md](references/practices/layout.md) |
@@ -155,6 +156,7 @@ VeloxDev is meant to be extended, and each of these is the seam the library expe
 | Animate a value VeloxDev cannot interpolate | `ISampler` for a type, or `ISampleable` on your own type — see the animation skill |
 | Intercept a member without editing it | `[AspectOriented]` plus `Aop()` — see the aspects skill |
 | Put a periodic view concern on a timer | `[Tickable]` on your helper, the way `TreeHelper` does |
+| Supply helpers, behaviours or bindings from a container | `IHelperLocator` / behaviour contracts / `IBindingLocator` — [references/practices/dependency-injection.md](references/practices/dependency-injection.md) |
 | Run on a GUI that has no adapter | write one — [references/practices/new-adapter.md](references/practices/new-adapter.md) |
 | Let an LLM operate the graph | a `WorkflowAgentScope` on the tree |
 | Arrange a graph | `node.Arrange(...)` against the tree's `IWorkflowLayoutSolver` — [references/practices/layout.md](references/practices/layout.md) |
