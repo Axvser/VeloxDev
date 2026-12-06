@@ -3,6 +3,12 @@
 		 parent's roots must be imported explicitly or they are shadowed. -->
 	<Import Project="..\Directory.Build.props" />
 
+	<!-- CPM owns the version here; the inherited PackageReference must not carry one. -->
+	<ItemGroup>
+		<PackageReference Remove="VeloxDev.Core.Generator" Condition="'$(Configuration)' != 'Debug'" />
+		<PackageReference Include="VeloxDev.Core.Generator" Condition="'$(Configuration)' != 'Debug'" />
+	</ItemGroup>
+
 	<!--
 		This tree used to root VeloxDev.Extensions.Agent so its reflection metadata survived a trimmed
 		publish. It no longer needs to: the assembly resolves everything it used to reflect for out of the
