@@ -299,7 +299,8 @@ not change what a queued job will run.
 After a successful run the worker writes its post-run tree and the result names it as `stateFile`
 (under `<workspace>/.veloxdev/worker` when a workspace is set). State is not
 merged into the server's tree automatically: `LoadArchive(stateFile)` adopts it explicitly, so concurrent edits
-are never overwritten behind the client's back.
+are never overwritten behind the client's back. Only the newest 20 state files are kept; older ones are pruned
+best-effort, and unrelated files in that directory are never touched.
 
 The handle-based tools are proxied to a long-lived worker over a loopback TCP control channel. `StartCompiledWorkflow`
 and `ContinueCompiledWorkflow` return a handle; `PauseCompiledRun`, `ResumeCompiledRun`, `StopCompiledRun`,
@@ -378,7 +379,8 @@ locator-provided helper at construction instead of silently falling back to `Con
 Every plugin's `IHelperLocator` is composed, so two node libraries do not overwrite each other. A duplicate
 registration for any other service type is an error that names both plugins. Plugins loaded later through
 `LoadAssemblies` are reported as requiring a restart; the running service root is not rebuilt. `GetHostDiagnostics`
-lists the discovered plugins, their services, and every node's actual helper type.
+lists the discovered plugins, their services, the worker state directory and its retention count, and every node's
+actual helper type.
 
 ## Execution and redirects
 

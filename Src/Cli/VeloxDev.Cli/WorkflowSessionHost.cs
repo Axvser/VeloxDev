@@ -43,7 +43,8 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
     private readonly SemaphoreSlim? _runSlots;
     private readonly List<ToolAuditEntry> _audit = [];
     private WorkflowSession _current;
-    private WorkflowSession? _retired;
+    // 一份租约可能跨过多次换档：每个被换下的会话都要留着，最后一笔租约释放时一起销毁。
+    private readonly List<WorkflowSession> _retired = [];
     private int _leases;
     private bool _disposed;
     private int _auditWriteWarned;
@@ -139,22 +140,25 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
 
     internal void Release()
     {
-        WorkflowSession? toDispose = null;
+        WorkflowSession[] toDispose = [];
         lock (_gate)
         {
             _leases--;
-            if (_leases == 0 && _retired is { } retired)
+            if (_leases == 0 && _retired.Count > 0)
             {
-                toDispose = retired;
-                _retired = null;
+                toDispose = [.. _retired];
+                _retired.Clear();
             }
         }
 
         // Disposal closes the scope (and its toolkit). It is cheap; doing it on the releasing thread is simpler than
         // carrying a second async path through every tool call. A failure here must not turn a completed tool call
         // into an exception — the session is retired either way.
-        try { toDispose?.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
-        catch { /* best-effort retirement */ }
+        foreach (var session in toDispose)
+        {
+            try { session.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+            catch { /* best-effort retirement */ }
+        }
     }
 
     /// <summary>Invokes a native tool on the current session and records the call in the audit ring.</summary>
@@ -366,8 +370,12 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
             {
                 old = _current;
                 _current = next;
-                if (_leases > 0) _retired = old;
-                else old = null;
+                if (_leases > 0)
+                {
+                    // 还有调用钉着旧会话：先交给 Release，最后一笔租约释放时再销毁。
+                    _retired.Add(old);
+                    old = null;
+                }
             }
 
             if (old is not null)
@@ -405,19 +413,20 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        WorkflowSession? current;
-        WorkflowSession? retired;
+        WorkflowSession current;
+        WorkflowSession[] retired;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
             current = _current;
-            retired = _retired;
-            _retired = null;
+            retired = [.. _retired];
+            _retired.Clear();
         }
 
         await current.DisposeAsync().ConfigureAwait(false);
-        if (retired is not null) await retired.DisposeAsync().ConfigureAwait(false);
+        foreach (var session in retired)
+            await session.DisposeAsync().ConfigureAwait(false);
         _logWriter?.Dispose();
         _runSlots?.Dispose();
         _reloadGate.Dispose();
