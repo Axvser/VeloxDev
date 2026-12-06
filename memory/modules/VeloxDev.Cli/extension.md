@@ -10,7 +10,8 @@
    `[Description]`；
 2. 在 `CreateAllTools` 里用 `T(...)` 注册，选对类别（`Query` / `Mutation` / `Execution` / …）；
 3. 如果它属于只读语义，把名字并入 `BuildQueryToolNames` 的集合（决定读预算；标脏已无条件，与这条无关）；
-4. CLI 侧：`WorkflowSession.BaseCategories` 已覆盖六类，执行类由开关控制；只有新类别才需要改那里。
+4. CLI 侧：`WorkflowSession.BaseCategories` 已覆盖六类，执行类由开关控制，`Command` 类由
+   `--allow-command` / manifest `allowedCommands` 打开；只有新类别才需要改那里。
    如果这是 CLI 不该暴露的工具（需要 UI、需要换树、需要预算出口），把名字加进 `WorkflowSession.Excluded`。
 
 CLI 的 MCP 工具面把 toolkit 的 `TrackedAIFunction`（Extension internal）再包一层 `SessionBoundAIFunction`（CLI internal，见 §五）交给 `McpServerTool.Create(AIFunction, options)`；测试/扩展里只能以公开基类 `AIFunction` 持有它，不能引用内部类型。
@@ -50,9 +51,9 @@ public string Something([Description("...")] string arg) => ...;
 
 ## 五、执行隔离与重定向
 
-**执行面有两套，二选一。** 默认是 `ExecutionTools` + `WorkerRunner`：两个工具
-（`RunCompiledWorkflow` / `GetNodeResult`）各起一个 `veloxdev run` 子进程。
-`--in-process-execution` 才让 `WorkflowSession.CreateMcpTools(host)` 把工具包的 `Execution` 类别加回工具面
+**默认隔离面**由 `ExecutionTools`（阻塞/后台运行）与 `WorkerHandleTools`（句柄、暂停、状态、节点级执行）组成，
+后者代理到 `WorkerControlClient` 的长驻 worker。`--in-process-execution` 才让
+`WorkflowSession.CreateMcpTools(host)` 把工具包的 `Execution` 类别加回工具面
 （句柄、暂停/续跑、`ExecuteNode`）。**不要在隔离模式下也注册工具包的 Execution 类别** —— 两边同名同 schema，
 MCP 客户端会看到重复工具；`WorkflowSession` 的 `InProcessExecution` 就是这条分叉。
 
@@ -65,6 +66,8 @@ MCP 客户端会看到重复工具；`WorkflowSession` 的 `InProcessExecution` 
   旧会话等最后一个 lease 释放后销毁。in-process 模式直接拒绝。
 - 工具列表在启动时定死：执行/重定向工具是否注册、工具的 schema 都来自启动会话。换档不会改变这些全局开关；
   新归档的 `allowExecution` 不会额外打开执行。要改全局模式就重启。
+- `GetCompiledRunStatus` 的 `maxDataChars` / `dataOffset` 由 `WorkerHandleTools` → `WorkerControlClient`
+  → `WorkerControlServer` 原样传给 worker 的 Agent 工具；worker 只返回当前块和 `nextOffset`，父进程不做二次截断。
 - 插件的 `LoadArchive` 共用同一个 `PluginLoader` 和日志 writer；不要为每个会话新建（否则日志会被旧 writer
   锁住、依赖重复加载）。
 
@@ -120,12 +123,16 @@ MCP 客户端会看到重复工具；`WorkflowSession` 的 `InProcessExecution` 
 - **工作区**：`WorkspaceRule.Normalize` 要求目录已存在并去掉尾分隔符；`Ensure` 把工作区与目标路径逐分量解析
   symlink/junction（`ResolveLinkTarget(returnFinalTarget:true)`），再用平台相关大小写比较 `工作区 + 分隔符` 前缀；
   尚不存在的分量按字符串拼接。在创建目录/日志 writer **之前**校验，避免先在沙箱外留下文件再抛。
-  `WorkflowSession` 的启动/换档/保存/加载程序集/检查点/日志/审计文件/`--output-tree` 都有检查。worker 子进程
-  不传 `--workspace`，它的 `%TEMP%` 快照与 state 文件不能被误判。
+  `WorkflowSession` 的启动/换档/保存/加载程序集/检查点/日志/审计文件/`--output-tree` 都有检查。
+  `WorkerControlClient` 会把 `--workspace` 传给长驻 worker；`CliOptions.CreateWorker` 置 `HostTransientArchive`，
+  worker 的 `%TEMP%` 快照因此跳过 archive 检查。可采纳的 `stateFile` 由 `WorkerStatePaths` 写到
+  `<workspace>/.veloxdev/worker`，`LoadArchive(stateFile)` 仍受工作区约束且能通过。
 - **打包**：`PackAsTool` + `ToolCommandName=veloxdev`；`dotnet pack -c Release -p:VeloxDevLocalCore=true` 会把
   ProjectReference 的 Core/Extension/MCP 依赖一起放进 `tools/net8.0/any/`。不要把它改成
-  PackageReference，否则 Release 会拉 NuGet 上尚未包含新 API 的 Core。包图标由 csproj 的
-  `PackageIcon=veloxdev-logo.png` 与 `None Include="..\..\..\Assets\veloxdev-logo.png"` 两条共同提供，
+  PackageReference：Release 会拉 NuGet 上尚未包含新 API 的 Core。CLI 还引用
+  `VeloxDev.Cli.Protocol`（契约）与 `VeloxDev.Extensions.DependencyInjection`（root 构建）；`VeloxDevLocalCore`
+  为 false 时 DI 走 14.0.0 包，Protocol 走本地项目引用。发布顺序要把 Protocol 放在 CLI 之前。包图标由
+  csproj 的 `PackageIcon=veloxdev-logo.png` 与 `None Include="..\..\..\Assets\veloxdev-logo.png"` 两条共同提供，
   缺任一条 `dotnet pack` 都不会报错，但 nuspec 里没有图标。
 
 ## 七、坑（带依据）
@@ -162,3 +169,71 @@ MCP 客户端会看到重复工具；`WorkflowSession` 的 `InProcessExecution` 
 - **`RecordedMcpServerTool` 只包不自记的工具。** 原生工具经 `InvokeToolAsync`、归档工具在方法体里已记录；
   再包一层会双计。新增不自记的工具类时才需要 `Record()`。
 - **`CliLog` 不接收 token。** 命令行 token 的警告只描述来源；`HttpTokenSource` 是唯一允许上报的字段。
+
+## 八、节点库插件
+
+`VeloxDev.Cli.Protocol` 是独立契约包，不引用 Core 或 CLI。节点库实现 `ICliPlugin`，CLI 侧
+`CliPluginHost` 在显式加载的程序集里扫描具体实现。
+
+**官方做法：**
+
+1. 节点库引用 `VeloxDev.Cli.Protocol`（连同它本来就需要的 `VeloxDev.Core`）；
+2. 写一个公共无参构造的 `ICliPlugin` 实现；`Configure` 用 `ICliServiceRegistry.Add(scope, type, instance)` 注册
+   `IHelperLocator` 或运行/编译服务；
+3. 把该程序集放进 manifest `assemblies` 或 `--assembly`；
+4. `WorkflowSession.Create` 在反序列化前建 root、attach、`Initialize`；`WorkflowSession.DisposeAsync` 释放插件并
+   在自己仍是当前 root 时 detach。
+
+**错的捷径：**
+
+| 看起来可以 | 为什么错 |
+| --- | --- |
+| 在节点库构造函数或模块初始化器里 `WorkflowServices.Attach` | 覆盖其他插件的 root；CLI 无法管理生命周期 |
+| 把 `IHelperLocator` 用工厂注册 | CLI 需要在配置期拿到实例来做合成；只接受实例 |
+| 两个插件注册同一个非 locator 服务 | `CliServiceRegistry.Claim` 直接报错；静默覆盖会让行为随机 |
+| 让 `LoadAssemblies` 动态补服务 | root 已建好；`ReportLateAssemblies` 只报「重启」 |
+| 期望节点级 worker 操作改活树 | `WorkerControlServer` 用独立 `nodeSession`，结果只有 `stateFile` |
+
+`GetHostDiagnostics` 的 `nodes[].helper` 是判断插件是否生效的观测面：仍是 `ContainerNodeHelper` 就说明
+locator 没找到。
+
+## 九、热重载与 state 文件
+
+- **换档关旧树。** `WorkflowSession.DisposeAsync` 在 scope 之后关 `Scope.Tree`；不关树，helper 的 root 订阅与
+  tick 注册会留在进程里。`WorkflowSessionHost._retired` 是列表：租约未释放时连续换档会累积多个旧会话，
+  最后一笔租约释放时逐个销毁。默认 ALC 不卸载程序集字节；测试覆盖的是会话/树/helper/插件实例/provider/root。
+- **stateFile 保留 20 份。** `WorkerStatePaths.NewStateFile` 写入前把本目录中 `*.state.json` /
+  `*.node-state.json` 清到 19 份；其它文件不碰，删除失败留给下一次。`GetHostDiagnostics` 的 `stateDirectory`
+  只报路径、不建目录。
+- **换档与 worker。** `LoadArchive` 仍先退役 worker 再换会话；节点级执行使用独立 `nodeSession`；stateFile 在
+  `<workspace>/.veloxdev/worker` 下，`LoadArchive(stateFile)` 不会被沙箱拒绝。
+
+## 十、插件信任
+
+- **策略是宿主输入。** `--plugin-allowlist` 是 SHA-256 文本清单（`sha256sum` / `Get-FileHash` 输出可直接用，
+  `#` 注释），`--plugin-signer` 是 Windows Authenticode 签名者指纹；同时配置则 AND。都不要从 manifest 读取。
+- **检查覆盖全部装载路径。** `PluginLoader` 在 `Load`（含已驻留路径）、`LoadResolved`（传递依赖）与
+  `OnResolvingUnmanaged`（原生库）上调用 `PluginTrustPolicy.Enforce`；验证的是实际映射的副本。allowlist 精确到
+  构建，任何重建或新增传递依赖都要重新登记。
+- **签名校验是 Windows 的信任链**：`WinVerifyTrust` + 签名者证书指纹；非 Windows 配置 signer 直接启动失败，
+  应改用 allowlist。清单文件路径受 `--workspace` 约束；`doctor` 的 `plugin-trust` 检查只解析清单、不执行插件。
+- **worker 传播**：`WorkerRunner` 与 `WorkerControlClient` 把 allowlist/signers 传给子进程，`WorkerControlServer`
+  在 `CliOptions.CreateWorker` 建出的会话里复用同一策略；漏传会把隔离执行变成绕过信任。
+- **诊断**：`ArchiveInfo.pluginTrust` / `GetCapabilities.pluginTrust` / `GetHostDiagnostics.pluginTrust` 报
+  `mode`、`allowlist`、`signerCount`、`enforced`。
+
+## 十一、启动配置
+
+- **发现顺序**：用户级启动配置 → 从 cwd 向上最近的项目级启动配置（同目录的裸文件优先于 `.veloxdev`
+  子目录）→ `--config <path>` → 命令行。`--no-config` 全部关闭；worker 由父进程带 `--no-config`，且
+  `VELOXDEV_WORKER=1` 时加载器直接返回空配置。
+- **路径**：配置里的 archive/manifest/assembly/workspace/pluginAllowlist/日志/检查点等相对该配置文件目录；
+  命令行路径相对 cwd。列表低优先级在前、去重；标量高优先级覆盖；只有命令行显式出现的键才阻止配置覆盖。
+- **项目信任门**：自动发现的项目配置默认只应用非代码键。没有 `--trust-project-config` 或
+  `VELOXDEV_TRUST_PROJECT_CONFIG=1` 时，剥掉 `assemblies`、`restore`、`restoreSources`、`allowExecution`、
+  `inProcessExecution`、`pluginAllowlist`、`pluginSigners`；忽略项写 stderr、`doctor` 的 `config-trust` 和
+  `ArchiveInfo`/`GetCapabilities`/`GetHostDiagnostics` 的 `projectConfig.ignoredKeys`。显式 `--config` 与
+  用户级配置视为已信任。
+- **JSON 语法**：允许 `//`、`/* */` 注释和尾逗号，忽略 `$schema`，未知键按文件名 + 键名报错。配置只读一次，
+  改动要重启；模式不支持的键从配置忽略、从命令行仍严格拒绝。
+- **秘密**：`httpToken` / `httpCertPassword` 可以写进配置，但优先用 `httpTokenFile` 和文件权限；README 已写明。
