@@ -324,6 +324,132 @@ public class WorkflowStateToolTests
             "a delta after one edit must be much smaller than a full snapshot");
     }
 
+    [TestMethod]
+    public void PagingTheNodes_ReconstructsEveryIdAndType()
+    {
+        var tree = new TreeDefaultViewModel();
+        var nodes = new INodeComponent[3];
+        for (var i = 0; i < nodes.Length; i++)
+        {
+            nodes[i] = new NodeDefaultViewModel();
+            tree.GetHelper().CreateNode(nodes[i]);
+        }
+        var scope = new WorkflowAgentScope(tree);
+
+        var first = JObject.Parse(Invoke(scope, "GetWorkflowState", ("maxNodes", 2), ("nodeOffset", 0)));
+        Assert.AreEqual("full", first["status"]?.Value<string>());
+        Assert.AreEqual(false, first["resumable"]?.Value<bool>(), "a page is not a baseline");
+        Assert.AreEqual(JTokenType.Null, first["version"]!.Type, "a page issues no version");
+        Assert.AreEqual(3, first["totalNodes"]?.Value<int>());
+        Assert.AreEqual(2, first["returnedNodes"]?.Value<int>());
+        Assert.AreEqual(0, first["nodeOffset"]?.Value<int>());
+        Assert.AreEqual(2, first["nextNodeOffset"]?.Value<int>());
+        Assert.AreEqual(true, first["truncated"]?.Value<bool>());
+
+        var second = JObject.Parse(Invoke(scope, "GetWorkflowState",
+            ("maxNodes", 2), ("nodeOffset", first["nextNodeOffset"]!.Value<int>())));
+        Assert.AreEqual(1, second["returnedNodes"]?.Value<int>());
+        Assert.AreEqual(JTokenType.Null, second["nextNodeOffset"]!.Type);
+        Assert.AreEqual(false, second["truncated"]?.Value<bool>());
+
+        var ids = ((JArray)first["nodes"]!).Concat((JArray)second["nodes"]!)
+            .Select(row => ((JArray)row)[IdColumn]?.Value<string>())
+            .ToArray();
+        CollectionAssert.AreEqual(nodes.Select(IdOf).ToArray(), ids);
+        Assert.IsTrue(((JArray)second["nodes"]!).All(row =>
+                ((JArray)row)[TypeColumn]?.Value<string>() == "NodeDefaultViewModel"),
+            "each page keeps the type column");
+    }
+
+    [TestMethod]
+    public void PagingTheNodes_KeepsOnlyLinksWhoseEndpointsAreInThePage()
+    {
+        var (_, scope, chain) = LinkedChain(out var firstLink);
+        var secondLink = chain.CreateSecond();
+
+        var firstPage = JObject.Parse(Invoke(scope, "GetWorkflowState", ("maxNodes", 2), ("nodeOffset", 0)));
+        var firstLinks = (JArray)firstPage["links"]!;
+        Assert.HasCount(1, firstLinks, "only 0→1 has both endpoints inside the first two nodes");
+        Assert.AreEqual(IdOf(firstLink), ((JArray)firstLinks[0])[0]?.Value<string>());
+        Assert.AreEqual(2, firstPage["totalLinks"]?.Value<int>());
+        Assert.AreEqual(1, firstPage["returnedLinks"]?.Value<int>());
+        Assert.AreEqual(1, firstPage["linksOmitted"]?.Value<int>());
+        Assert.AreEqual(true, firstPage["linksTruncated"]?.Value<bool>());
+
+        var secondPage = JObject.Parse(Invoke(scope, "GetWorkflowState", ("maxNodes", 2), ("nodeOffset", 1)));
+        var secondLinks = (JArray)secondPage["links"]!;
+        Assert.HasCount(1, secondLinks, "only 1→2 has both endpoints inside the second page");
+        Assert.AreEqual(IdOf(secondLink), ((JArray)secondLinks[0])[0]?.Value<string>());
+    }
+
+    [TestMethod]
+    public void TheSkeleton_ReturnsTopologyWithoutPropertiesOrGeometry()
+    {
+        var scope = PythonScope("print('secret')", out var node);
+
+        var skeleton = JObject.Parse(Invoke(scope, "GetWorkflowState", ("skeleton", true)));
+        Assert.AreEqual("full", skeleton["status"]?.Value<string>());
+        Assert.AreEqual("skeleton", skeleton["reason"]?.Value<string>());
+        Assert.AreEqual(false, skeleton["resumable"]?.Value<bool>());
+        Assert.AreEqual(JTokenType.Null, skeleton["version"]!.Type);
+
+        var columns = ((JArray)skeleton["nodeCols"]!).Select(value => value.Value<string>()).ToArray();
+        CollectionAssert.AreEqual(new[] { "id", "type" }, columns);
+        var row = (JArray)((JArray)skeleton["nodes"]!)[0]!;
+        Assert.HasCount(2, row);
+        Assert.AreEqual(IdOf(node), row[IdColumn]?.Value<string>());
+        Assert.AreEqual("PythonScriptNodeViewModel", row[TypeColumn]?.Value<string>());
+
+        var text = skeleton.ToString();
+        Assert.IsFalse(text.Contains("secret"), "a skeleton carries no property values");
+        Assert.IsFalse(text.Contains("\"props\""), "a skeleton carries no property map");
+        Assert.IsFalse(text.Contains("\"slots\""), "a skeleton carries no slot list");
+        Assert.IsFalse(text.Contains("\"x\""), "a skeleton carries no geometry");
+
+        Assert.AreEqual(1, skeleton["totalNodes"]?.Value<int>());
+        Assert.AreEqual(1, skeleton["returnedNodes"]?.Value<int>());
+        Assert.AreEqual(0, skeleton["returnedLinks"]?.Value<int>());
+    }
+
+    [TestMethod]
+    public void APartialView_CannotAnchorADelta()
+    {
+        var (_, scope, _) = LinkedChain(out _);
+
+        var full = JObject.Parse(Invoke(scope, "GetWorkflowState"));
+        var version = full["version"]!.Value<long>();
+
+        var paged = JObject.Parse(Invoke(scope, "GetWorkflowState", ("maxNodes", 1)));
+        Assert.AreEqual(JTokenType.Null, paged["version"]!.Type, "a page issues no version");
+        Assert.AreEqual(false, paged["resumable"]?.Value<bool>());
+
+        // 分页之后的条目不完整：上一份完整基线也作废，下一次带旧版本的读必须回到全量。
+        var afterPaged = JObject.Parse(Invoke(scope, "GetWorkflowState", ("sinceVersion", version)));
+        Assert.AreEqual("full", afterPaged["status"]?.Value<string>(),
+            "a partial view invalidates the baseline it superseded");
+        Assert.AreEqual("unknown", afterPaged["reason"]?.Value<string>());
+        Assert.IsTrue(afterPaged["version"]?.Value<long>() > version,
+            "the fresh full issues its own version");
+
+        var nextVersion = afterPaged["version"]!.Value<long>();
+        var skeleton = JObject.Parse(Invoke(scope, "GetWorkflowState", ("skeleton", true)));
+        Assert.AreEqual(JTokenType.Null, skeleton["version"]!.Type, "a skeleton issues no version");
+
+        var afterSkeleton = JObject.Parse(Invoke(scope, "GetWorkflowState", ("sinceVersion", nextVersion)));
+        Assert.AreEqual("full", afterSkeleton["status"]?.Value<string>(),
+            "a skeleton reply cannot anchor a delta either");
+    }
+
+    [TestMethod]
+    public void ANegativeNodeOffset_IsRefused()
+    {
+        var scope = PythonScope("print(1)", out _);
+
+        var answer = JObject.Parse(Invoke(scope, "GetWorkflowState", ("nodeOffset", -1)));
+        Assert.AreEqual("error", answer["status"]?.Value<string>(), answer.ToString());
+        StringAssert.Contains(answer["message"]?.Value<string>() ?? string.Empty, "nodeOffset");
+    }
+
     // 两个节点连成 0→1，并提供一个按需补出 1→2 连线的工厂。
     private static (TreeDefaultViewModel Tree, WorkflowAgentScope Scope, LinkChain Links) LinkedChain(
         out ILinkComponent firstLink)
