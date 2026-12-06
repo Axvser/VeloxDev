@@ -11,6 +11,7 @@
 		<Version>14.0.0</Version>
 		<Authors>Axvser</Authors>
 		<PackageIcon>veloxdev-logo.png</PackageIcon>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
 		<!-- Don't put the Roslyn DLLs into lib -->
 		<IncludeBuildOutput>false</IncludeBuildOutput>
 		<AnalyzerLanguage>cs</AnalyzerLanguage>
@@ -34,6 +35,7 @@
 
 	<ItemGroup>
 		<None Include="..\..\..\Assets\veloxdev-logo.png" Pack="true" PackagePath="\" Visible="false" />
+		<None Include="..\..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
 	</ItemGroup>
 
 	<!-- Pack into the analyzers folder -->
