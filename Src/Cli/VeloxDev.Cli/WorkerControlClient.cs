@@ -21,6 +21,7 @@ internal sealed class WorkerControlClient : IAsyncDisposable
     private NetworkStream? stream;
     private int requestId;
     private bool disposed;
+    private bool nodeLoaded;
     private IReadOnlyList<string> assemblies = [];
 
     public WorkerControlClient(CliOptions options)
@@ -44,6 +45,69 @@ internal sealed class WorkerControlClient : IAsyncDisposable
             ["seed"] = seed,
         }, ct).ConfigureAwait(false);
     }
+
+    // 节点级执行用 worker 里的一份独立快照，不碰正在跑的 run 会话。首次调用时把当前活树写过去。
+    public async Task<string> LoadNodeSessionAsync(WorkflowSessionHost host, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            using var lease = host.Acquire();
+            assemblies = lease.Session.Plugins.LoadedPaths;
+            await File.WriteAllTextAsync(snapshotPath, lease.Session.Scope.Tree.Serialize(), ct).ConfigureAwait(false);
+            var result = await SendLockedAsync(
+                "load", new Dictionary<string, object?> { ["archive"] = snapshotPath }, ct).ConfigureAwait(false);
+            nodeLoaded = true;
+            return result;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<string> NodeOperationAsync(
+        WorkflowSessionHost host, string op, Dictionary<string, object?> args, CancellationToken ct)
+    {
+        if (!nodeLoaded) await LoadNodeSessionAsync(host, ct).ConfigureAwait(false);
+        return await SendAsync(op, args, ct).ConfigureAwait(false);
+    }
+
+    public Task<string> ExecuteNodeAsync(
+        WorkflowSessionHost host, int nodeIndex, string? parameter, int? timeoutMs, CancellationToken ct)
+        => NodeOperationAsync(host, "execute-node", new()
+        {
+            ["nodeIndex"] = nodeIndex,
+            ["parameter"] = parameter,
+            ["timeoutMs"] = timeoutMs,
+        }, ct);
+
+    public Task<string> ExecuteNodesAsync(
+        WorkflowSessionHost host, string nodeIndicesJson, string? parameter, int? timeoutMs, CancellationToken ct)
+        => NodeOperationAsync(host, "execute-nodes", new()
+        {
+            ["nodeIndicesJson"] = nodeIndicesJson,
+            ["parameter"] = parameter,
+            ["timeoutMs"] = timeoutMs,
+        }, ct);
+
+    public Task<string> BroadcastNodeAsync(
+        WorkflowSessionHost host, int nodeIndex, string? parameter, int? timeoutMs, CancellationToken ct)
+        => NodeOperationAsync(host, "broadcast-node", new()
+        {
+            ["nodeIndex"] = nodeIndex,
+            ["parameter"] = parameter,
+            ["timeoutMs"] = timeoutMs,
+        }, ct);
+
+    public Task<string> ReverseBroadcastNodeAsync(
+        WorkflowSessionHost host, int nodeIndex, string? parameter, int? timeoutMs, CancellationToken ct)
+        => NodeOperationAsync(host, "reverse-broadcast-node", new()
+        {
+            ["nodeIndex"] = nodeIndex,
+            ["parameter"] = parameter,
+            ["timeoutMs"] = timeoutMs,
+        }, ct);
 
     public Task<string> PauseAsync(string handle, CancellationToken ct) => SendAsync("pause", new() { ["handle"] = handle }, ct);
     public Task<string> ResumeAsync(string handle, CancellationToken ct) => SendAsync("resume", new() { ["handle"] = handle }, ct);
@@ -72,7 +136,8 @@ internal sealed class WorkerControlClient : IAsyncDisposable
 
     public async Task<string> ListAsync(CancellationToken ct)
     {
-        if (retiredHandles.Count > 0 && stream is null && process is null)
+        // 没有 worker 时不能为了 list 把它拉起来：那时 assemblies 还没从当前会话取到，worker 会缺插件。
+        if (stream is null && process is null)
         {
             var runs = retiredHandles.OrderBy(handle => handle, StringComparer.Ordinal)
                 .Select(handle => new { handle, isRunning = false, outcome = "Retired", failureCount = 0 })
@@ -82,7 +147,7 @@ internal sealed class WorkerControlClient : IAsyncDisposable
                 status = "ok",
                 count = runs.Length,
                 runs,
-                retired = true,
+                retired = runs.Length > 0,
             });
         }
 
@@ -153,6 +218,7 @@ internal sealed class WorkerControlClient : IAsyncDisposable
             }
 
             DisposeConnection();
+            nodeLoaded = false;
             if (process is { HasExited: false })
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
@@ -205,6 +271,7 @@ internal sealed class WorkerControlClient : IAsyncDisposable
         {
             DisposeConnection();
             process = null;
+            nodeLoaded = false;
         }
     }
 
@@ -212,6 +279,7 @@ internal sealed class WorkerControlClient : IAsyncDisposable
     {
         if (stream is not null) return;
         DisposeConnection();
+        nodeLoaded = false;
 
         var assembly = typeof(WorkerControlClient).Assembly.Location;
         var start = new ProcessStartInfo("dotnet")
@@ -288,6 +356,7 @@ internal sealed class WorkerControlClient : IAsyncDisposable
         }
         catch { /* the worker may already be gone */ }
         DisposeConnection();
+        nodeLoaded = false;
         if (process is { HasExited: false })
         {
             try { process.Kill(entireProcessTree: true); } catch { }

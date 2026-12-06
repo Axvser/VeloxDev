@@ -76,6 +76,15 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
         return lease.Session.DescribeCapabilities(host);
     }
 
+    [McpServerTool(Name = "GetHostDiagnostics", ReadOnly = true)]
+    [Description("Reports the host wiring behind the tool surface: loaded ICliPlugin implementations and the services each registered, whether a workflow service root is attached, the allowlisted generic commands, and every node's helper type. Use it when a node type exists but its behavior looks absent — for example a node that executes as a no-op because no specialized helper was located.")]
+    public string GetHostDiagnostics()
+    {
+        if (Reject(nameof(GetHostDiagnostics), readOnly: true) is { } denied) return denied;
+        using var lease = host.Acquire();
+        return lease.Session.DescribeHost();
+    }
+
     [McpServerTool(Name = "GetAuditLog", ReadOnly = true)]
     [Description("Returns the recent tool-call audit ring, newest last: tool name, UTC time, duration, success, result size and a 400-character argument summary. Archive-level tools and native graph tools are both recorded. maxEntries keeps the most recent N; 0 returns all retained entries.")]
     public string GetAuditLog(

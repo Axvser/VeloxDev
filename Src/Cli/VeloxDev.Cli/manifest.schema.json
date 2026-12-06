@@ -31,6 +31,15 @@
       "type": "string",
       "minLength": 1,
       "pattern": "\\S"
+    },
+    "allowedCommands": {
+      "description": "Component commands the archive permits through ExecuteCommandOnNode / ExecuteCommandById. The command suffix is optional. --allow-command adds to this list.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      }
     }
   },
   "$defs": {
