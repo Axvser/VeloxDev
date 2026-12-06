@@ -74,6 +74,7 @@ veloxdev mcp --archive <graph.json> [--manifest <path>] [--assembly <path>]...
              [--http-token-file <path>] [--http-max-body-bytes <n>] [--http-rate-limit <n>]
              [--http-cert <pfx> [--http-cert-password <pwd>] | --http-cert-pem <pem> --http-key-pem <key>]
              [--allow-execution] [--allow-command <name>]... [--in-process-execution] [--strict-plugin-versions]
+             [--plugin-allowlist <path>] [--plugin-signer <thumbprint>]...
              [--single-archive] [--no-assembly-copy] [--no-run-csv]
              [--redirect-on-error <nodeIndex>] [--checkpoint-file <path>] [--log-file <path>]
              [--log-level <trace|debug|info|warn|error>] [--log-format <text|json>]
@@ -153,13 +154,15 @@ uses as its worker.
 
 ```text
 veloxdev doctor [--archive <graph.json>] [--manifest <path>] [--assembly <path>]...
+                [--plugin-allowlist <path>] [--plugin-signer <thumbprint>]...
                 [--workspace <dir>] [--allow-execution] [--in-process-execution]
                 [--http] [--http-token-file <path>] [--json]
 ```
 
 A read-only preflight. It checks the runtime, archive and manifest existence/parse, every named assembly file,
-plugin version drift, workspace containment, HTTP token presence and the execution mode. Plugin drift is read from
-assembly metadata (`PEReader`/`MetadataReader`) — **no plugin code is loaded**. `--archive` is optional; without it
+plugin version drift, the plugin trust policy (an allowlist must exist and parse; `--plugin-signer` is an error
+off Windows), workspace containment, HTTP token presence and the execution mode. Plugin drift and the allowlist
+are read from files and metadata — **no plugin code is loaded**. `--archive` is optional; without it
 the archive-dependent checks are reported as a warning. Exit code is `0` when there are no errors and `1` otherwise;
 warnings alone still exit `0`. `--json` prints one report object; the default is one `[status] name: message` line
 per check.
@@ -210,6 +213,50 @@ The archive is exactly what the library's serializer produced. Dependencies are 
 
 If a document names a component type whose assembly was not loaded, the process fails before deserialization
 with the type name and the remedy (`--assembly` or a manifest entry).
+
+### Verifying plugin files (host-side trust)
+
+The manifest names dependencies; it is **not a trust root**. A manifest travels with the archive and can be
+written by whoever produced it, so it may not decide which hashes or signers the host accepts. Trust comes from
+the command line:
+
+- `--plugin-allowlist <path>` trusts a plugin file only when its SHA-256 is listed.
+- `--plugin-signer <thumbprint>` trusts a plugin file only when its Authenticode signer certificate matches.
+  Repeatable; Windows only.
+- With both configured **both must pass**. With neither, plugin files load unverified, as before.
+
+The allowlist is text: blank lines and `#` comments are ignored, and each remaining line starts with a 64-hex
+SHA-256, optionally followed by a label.
+
+```text
+# sha256sum lib/*.dll > plugin.sha256
+3f7c2a...e1b9  lib/MyNodes.dll
+```
+
+Both `sha256sum` output and the default `Get-FileHash` table parse:
+
+```powershell
+sha256sum lib/*.dll > plugin.sha256
+
+Get-FileHash -Algorithm SHA256 lib\*.dll | Out-File -Encoding utf8 plugin.sha256
+```
+
+The check covers every plugin file the CLI loads: the assemblies named by the manifest or `--assembly`,
+transitive `AssemblyDependencyResolver` dependencies, and native libraries — including an assembly whose simple
+name is already resident. A refusal names the file, its computed hash and the allowlist path. The allowlist path
+must exist and, with `--workspace`, stay inside it.
+
+`--plugin-signer` calls `WinVerifyTrust` with no UI and no revocation network check, so the embedded signature and
+its trust chain are validated; the signer certificate thumbprint (SHA-1 or SHA-256 form) must then match one of
+the values. A platform without Authenticode treats a configured signer as a startup error — use
+`--plugin-allowlist` there. Unsigned and untrusted files are refused, never warned through.
+
+Isolated execution inherits the policy: the blocking `run` worker and the long-lived handle worker receive
+`--plugin-allowlist` and every `--plugin-signer`, so a child process enforces the same checks as the server. The
+CLI's own bundled assemblies are host code, not plugin files, and need no allowlist entry.
+
+`ArchiveInfo`, `GetCapabilities`, `GetHostDiagnostics` and `doctor` report the effective policy as `pluginTrust`
+(`mode` = `none` / `hash` / `signature` / `hash+signature`, plus `allowlist`, `signerCount` and `enforced`).
 
 ### Restoring declared packages (explicit opt-in)
 
@@ -451,8 +498,9 @@ the worker can agree on.
   step. Until then, install it from the package folder.
 - **Plugins are never unloaded.** The default load context unifies by simple name; version mismatches are
   reported as warnings, not isolated. There is no per-plugin `AssemblyLoadContext`; package signatures stay
-  opt-in through `--verify-package-signatures`, per-package `requireSignature`, or the `--strict-security` profile.
-  `doctor` reports drift from metadata only and never loads a plugin.
+  opt-in through `--verify-package-signatures`, per-package `requireSignature`, or the `--strict-security`
+  profile, and plugin files are unverified unless `--plugin-allowlist` / `--plugin-signer` says otherwise.
+  `doctor` reports drift and the allowlist from metadata and file text only and never loads a plugin.
 - **A derived tree brings its constructor.** If the root type builds services in its constructor — the demo
   `TreeViewModel` installs an `AgentHelper` — those services and their assemblies must be in the archive's
   dependency closure, and they must be able to run without a UI. A plain `TreeDefaultViewModel` archive does not

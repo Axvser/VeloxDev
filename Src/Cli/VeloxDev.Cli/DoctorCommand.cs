@@ -22,6 +22,7 @@ internal static class DoctorCommand
             var archive = ReportArchive(options, report);
             ReportAssemblies(options, archive, report);
             ReportWorkspace(options, report);
+            ReportPluginTrust(options, report);
             ReportHttp(options, report);
             ReportExecution(options, archive, report);
         }
@@ -198,6 +199,7 @@ internal static class DoctorCommand
             (options.CheckpointFile, "Checkpoint file"),
             (options.LogFile, "Log file"),
             (options.AuditFile, "Audit file"),
+            (options.PluginAllowlist, "Plugin allowlist"),
         };
         paths.AddRange(options.Assemblies.Select(path => ((string?)path, "Dependency assembly")));
 
@@ -213,6 +215,61 @@ internal static class DoctorCommand
             report.Ok("workspace", $"all named paths are inside {workspace}.");
         else
             report.Error("workspace", string.Join(" ", outside));
+    }
+
+    private static void ReportPluginTrust(CliOptions options, DoctorReport report)
+    {
+        if (options.PluginAllowlist is null && options.PluginSigners.Count == 0)
+        {
+            report.Info("plugin-trust",
+                "no --plugin-allowlist or --plugin-signer; plugin files are loaded unverified.");
+            return;
+        }
+
+        if (options.PluginSigners.Count > 0 && !OperatingSystem.IsWindows())
+        {
+            report.Error("plugin-trust",
+                "--plugin-signer needs Windows Authenticode; use --plugin-allowlist on this platform.");
+            return;
+        }
+
+        if (options.PluginAllowlist is not { } allowlist)
+        {
+            report.Ok("plugin-trust",
+                $"signature-only policy with {options.PluginSigners.Count} signer thumbprint(s).");
+            return;
+        }
+
+        string full;
+        try
+        {
+            full = Path.GetFullPath(allowlist);
+        }
+        catch (Exception ex)
+        {
+            report.Error("plugin-trust", $"'{allowlist}' is not a valid path: {ex.Message}");
+            return;
+        }
+
+        if (!File.Exists(full))
+        {
+            report.Error("plugin-trust", $"the allowlist was not found: {full}");
+            return;
+        }
+
+        try
+        {
+            // Parses the file only; no plugin code is read or executed here.
+            var hashes = PluginTrustPolicy.ParseAllowlistFile(full);
+            var signers = options.PluginSigners.Count > 0
+                ? $" plus {options.PluginSigners.Count} signer thumbprint(s)"
+                : string.Empty;
+            report.Ok("plugin-trust", $"{hashes.Count} hash(es) in {full}{signers}.");
+        }
+        catch (Exception ex)
+        {
+            report.Error("plugin-trust", ex.Message);
+        }
     }
 
     private static void ReportHttp(CliOptions options, DoctorReport report)

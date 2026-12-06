@@ -78,6 +78,12 @@ internal sealed class PluginLoader
     /// <summary>Refuses a major-version mismatch instead of reporting it as a warning.</summary>
     public bool StrictVersions { get; set; }
 
+    /// <summary>
+    /// The host trust policy every loaded plugin file must pass, or <c>null</c> when verification is disabled.
+    /// It covers explicit assemblies, transitive resolution and native libraries, including files already resident.
+    /// </summary>
+    public PluginTrustPolicy? TrustPolicy { get; set; }
+
     /// <summary>The explicit assembly files loaded so far, in load order.</summary>
     public IReadOnlyList<string> LoadedPaths
     {
@@ -138,6 +144,10 @@ internal sealed class PluginLoader
             if (!File.Exists(full))
                 throw new FileNotFoundException($"The dependency assembly was not found: {full}", full);
 
+            // Verify the operator-named file even when the assembly is already resident: a resident simple name
+            // must not become a way to load an unlisted path.
+            TrustPolicy?.Enforce(full);
+
             Hook();
 
             var directory = System.IO.Path.GetDirectoryName(full);
@@ -159,6 +169,9 @@ internal sealed class PluginLoader
             else
             {
                 var loadPath = PrepareCopy(full);
+                // Verify the exact bytes that will be mapped. With copying disabled this is the source path.
+                if (!PathComparer.Equals(loadPath, full))
+                    TrustPolicy?.Enforce(loadPath);
                 try
                 {
                     assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(loadPath);
@@ -231,7 +244,12 @@ internal sealed class PluginLoader
             {
                 var path = resolver.ResolveUnmanagedDllToPath(name);
                 if (path is not null && File.Exists(path))
-                    return NativeLibrary.Load(PrepareNativeCopy(path));
+                {
+                    var copy = PrepareNativeCopy(path);
+                    // The copy is byte-identical but is what the runtime maps; verify the mapped file.
+                    TrustPolicy?.Enforce(copy);
+                    return NativeLibrary.Load(copy);
+                }
             }
         }
 
@@ -240,9 +258,13 @@ internal sealed class PluginLoader
 
     private Assembly LoadResolved(AssemblyLoadContext context, string sourcePath)
     {
+        var loadPath = PrepareCopy(sourcePath);
+        // Transitive dependencies are plugin files too: verify before the resident shortcut and before loading.
+        TrustPolicy?.Enforce(loadPath);
+
         var simpleName = AssemblyName.GetAssemblyName(sourcePath).Name;
         if (FindLoadedByNameUnsafe(simpleName) is { } resident) return resident;
-        return context.LoadFromAssemblyPath(PrepareCopy(sourcePath));
+        return context.LoadFromAssemblyPath(loadPath);
     }
 
     // 副本的目的只有一个：源 bin 里的 DLL 不被加载句柄锁住，项目可以继续构建。

@@ -375,6 +375,46 @@ public class CliOptionsTests
     }
 
     [TestMethod]
+    public void ParsesThePluginTrustOptions()
+    {
+        var first = string.Concat(Enumerable.Repeat("AB", 20));
+        var second = string.Concat(Enumerable.Repeat("CD", 20));
+        var options = CliOptions.Parse([
+            "mcp", "--archive", "a.json", "--plugin-allowlist", "allow.txt",
+            "--plugin-signer", string.Join(" ", Enumerable.Repeat("ab", 20)),
+            "--plugin-signer", string.Join(":", Enumerable.Repeat("cd", 20)),
+            "--plugin-signer", first, // duplicate after normalization is ignored
+        ]);
+
+        Assert.AreEqual("allow.txt", options.PluginAllowlist);
+        CollectionAssert.AreEqual(new[] { first, second }, options.PluginSigners);
+    }
+
+    [TestMethod]
+    public void PluginTrustOptionsAreValidated()
+    {
+        Assert.ThrowsExactly<CliUsageException>(() =>
+            CliOptions.Parse(["mcp", "--archive", "a.json", "--plugin-allowlist", " "]));
+        Assert.ThrowsExactly<CliUsageException>(() =>
+            CliOptions.Parse(["mcp", "--archive", "a.json", "--plugin-signer", "too-short"]));
+        Assert.ThrowsExactly<CliUsageException>(() =>
+            CliOptions.Parse(["mcp", "--archive", "a.json", "--plugin-signer", ""]));
+    }
+
+    [TestMethod]
+    public void CreateWorkerCarriesThePluginTrustPolicy()
+    {
+        var signer = new string('A', 40);
+        var options = CliOptions.CreateWorker(
+            "snapshot.json", ["plugin.dll"], null, null, null, null,
+            pluginAllowlist: "allow.txt", pluginSigners: [signer]);
+
+        Assert.AreEqual("worker", options.Mode);
+        Assert.AreEqual("allow.txt", options.PluginAllowlist);
+        CollectionAssert.AreEqual(new[] { signer }, options.PluginSigners);
+    }
+
+    [TestMethod]
     public void ParsesTheVersionCommandWithoutAnArchive()
     {
         foreach (var args in new[] { new[] { "--version" }, ["-v"], ["version"], ["mcp", "--version"] })

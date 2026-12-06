@@ -70,6 +70,37 @@ public class DoctorTests
             Assert.AreEqual("error", Check(document, "http-token").GetProperty("status").GetString());
     }
 
+    [TestMethod]
+    public async Task PluginTrustIsCheckedWithoutLoadingCode()
+    {
+        using var fixture = new TestArchive();
+        var archive = fixture.WriteTree(TestArchive.TreeWithOneNode(out _));
+
+        var allowlist = Path.Combine(fixture.Directory, "allow.txt");
+        File.WriteAllText(allowlist, "# one trusted hash\n" + new string('A', 64) + "  lib/One.dll\n");
+        var ok = await RunDoctorAsync("--archive", archive, "--plugin-allowlist", allowlist, "--json");
+        Assert.AreEqual(0, ok.ExitCode, ok.StandardError);
+        using (var document = JsonDocument.Parse(ok.StandardOutput))
+        {
+            var check = Check(document, "plugin-trust");
+            Assert.AreEqual("ok", check.GetProperty("status").GetString());
+            StringAssert.Contains(check.GetProperty("message").GetString()!, "1 hash");
+        }
+
+        var missing = await RunDoctorAsync(
+            "--archive", archive, "--plugin-allowlist", Path.Combine(fixture.Directory, "absent.txt"), "--json");
+        Assert.AreEqual(1, missing.ExitCode, missing.StandardError);
+        using (var document = JsonDocument.Parse(missing.StandardOutput))
+            Assert.AreEqual("error", Check(document, "plugin-trust").GetProperty("status").GetString());
+
+        var malformed = Path.Combine(fixture.Directory, "malformed.txt");
+        File.WriteAllText(malformed, "this is not a hash\n");
+        var bad = await RunDoctorAsync("--archive", archive, "--plugin-allowlist", malformed, "--json");
+        Assert.AreEqual(1, bad.ExitCode, bad.StandardError);
+        using (var document = JsonDocument.Parse(bad.StandardOutput))
+            Assert.AreEqual("error", Check(document, "plugin-trust").GetProperty("status").GetString());
+    }
+
     private static JsonElement Check(JsonDocument document, string name)
         => document.RootElement.GetProperty("checks").EnumerateArray()
             .First(check => check.GetProperty("name").GetString() == name);
