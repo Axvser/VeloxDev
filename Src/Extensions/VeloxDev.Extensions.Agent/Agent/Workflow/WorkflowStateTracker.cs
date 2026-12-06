@@ -42,6 +42,16 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
     /// <param name="compact">
     /// <see langword="true"/> for compact JSON; <see langword="false"/> for an indented document.
     /// </param>
+    /// <param name="maxNodes">
+    /// The most node rows to return from <paramref name="nodeOffset"/>; <c>0</c> means every remaining node.
+    /// </param>
+    /// <param name="nodeOffset">
+    /// The zero-based node row to start from. A negative value is refused.
+    /// </param>
+    /// <param name="skeleton">
+    /// <see langword="true"/> for a topology-only node list (<c>[id, type]</c>) and link list
+    /// (<c>[id, sender, receiver]</c>), with no geometry, slots or properties.
+    /// </param>
     /// <returns>The snapshot or delta as JSON text.</returns>
     /// <remarks>
     /// <para>
@@ -53,20 +63,46 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
     /// context was compacted, or that passes a version this tracker never handed out, receives a full snapshot
     /// with <c>status:"full"</c> and a <c>reason</c> instead of a diff against the wrong baseline.
     /// </para>
+    /// <para>
+    /// A paged or skeleton reply is deliberately not resumable: it carries <c>resumable:false</c>, no version and
+    /// does not become the baseline, because the caller has seen only part of the graph. A later delta must start
+    /// from a fresh unpaged full reply.
+    /// </para>
     /// </remarks>
-    public string GetWorkflowState(long? sinceVersion = null, int maxValueChars = 256, bool compact = true)
+    public string GetWorkflowState(
+        long? sinceVersion = null, int maxValueChars = 256, bool compact = true,
+        int maxNodes = 0, int nodeOffset = 0, bool skeleton = false)
     {
+        if (nodeOffset < 0)
+        {
+            return new VeloxJsonObject
+            {
+                ["status"] = "error",
+                ["message"] = "nodeOffset must be 0 or greater.",
+            }.ToJson(compact ? VeloxJsonFormat.Compact : VeloxJsonFormat.Indented);
+        }
+
         lock (_sync)
         {
             // 每次调用都按当前树重建，所以模型改完图直接再读即可，不必先 TakeSnapshot。
             var current = WorkflowStateProjector.Capture(_tree);
             VeloxJsonObject result;
 
-            if (sinceVersion is { } baseline && baseline == _stateVersion && _stateBaseline is not null)
+            // 分页与骨架都是局部视图：它们不签发版本，也不写入基线——模型只看到了一部分，
+            // 不能拿它算增量。旧基线也一并作废，下一次不带 sinceVersion 的完整读会重新建立基线。
+            if (skeleton || maxNodes > 0 || nodeOffset > 0)
+            {
+                _stateBaseline = null;
+                result = WorkflowStateProjector.BuildPartial(
+                    current, skeleton, maxNodes, nodeOffset, maxValueChars,
+                    skeleton ? "skeleton" : "paged");
+            }
+            else if (sinceVersion is { } baseline && baseline == _stateVersion && _stateBaseline is not null)
             {
                 _stateVersion = Interlocked.Increment(ref stateVersionSequence);
                 result = WorkflowStateProjector.BuildDiff(
                     _stateBaseline, current, baseline, _stateVersion, maxValueChars);
+                _stateBaseline = current;
             }
             else
             {
@@ -80,9 +116,9 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
 
                 _stateVersion = Interlocked.Increment(ref stateVersionSequence);
                 result = WorkflowStateProjector.BuildFull(current, _stateVersion, reason, maxValueChars);
+                _stateBaseline = current;
             }
 
-            _stateBaseline = current;
             return result.ToJson(compact ? VeloxJsonFormat.Compact : VeloxJsonFormat.Indented);
         }
     }

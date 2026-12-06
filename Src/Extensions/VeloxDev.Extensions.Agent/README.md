@@ -66,6 +66,14 @@ the same cap, and `maxValueChars: 0` turns it off.
 `TakeSnapshot` / `GetChangesSinceSnapshot` keep their original shape and counters; `GetWorkflowState`
 owns its own version and baseline, so using one pair does not disturb the other.
 
+**Paging and skeleton views are not baselines.** `maxNodes` + `nodeOffset` page the node rows (links are
+kept only when both of their endpoint slots are in the returned page, and the reply reports
+`totalNodes` / `returnedNodes` / `nextNodeOffset` / `truncated` and `linksOmitted` / `linksTruncated`).
+`skeleton: true` returns topology only — node rows are `[id, type]` and link rows are
+`[id, sender, receiver]`, with no title, geometry, slots or properties. Both forms carry
+`resumable: false` and no `version`: they do not become the baseline, and the next unpaged full reply
+starts a fresh one. A model that has seen only part of the graph is never handed a delta against it.
+
 ## Multimodal input
 
 Media is a `DataContent` (local bytes) or `UriContent` (remote URL) inside the **user** message. The library

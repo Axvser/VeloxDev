@@ -17,6 +17,9 @@ internal static class WorkflowStateProjector
 
     private static readonly string[] LinkColumns = ["id", "sender", "receiver"];
 
+    // 骨架视图只给身份与类型：它服务于「先看清拓扑」，不承担属性读取。
+    private static readonly string[] SkeletonNodeColumns = ["id", "type"];
+
     // 属性名撞上这些结构字段时加 "props." 前缀，避免在同名的 fields 里互相覆盖。
     private static readonly HashSet<string> StructuralNames = new(StringComparer.Ordinal)
     {
@@ -65,6 +68,62 @@ internal static class WorkflowStateProjector
         result["links"] = links;
 
         return result;
+    }
+
+    // 骨架或按节点分页的全量视图。两者都不是基线：不签发版本，调用方也不该拿它算增量。
+    internal static VeloxJsonObject BuildPartial(
+        CompactGraph graph, bool skeleton, int maxNodes, int nodeOffset, int maxValueChars, string reason)
+    {
+        var totalNodes = graph.Nodes.Count;
+        var start = Math.Min(nodeOffset, totalNodes);
+        var available = totalNodes - start;
+        var count = maxNodes > 0 ? Math.Min(maxNodes, available) : available;
+
+        var nodes = new VeloxJsonArray();
+        var includedSlots = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = start; i < start + count; i++)
+        {
+            var node = graph.Nodes[i];
+            foreach (var slot in node.SlotIds)
+                includedSlots.Add(slot);
+            nodes.Add(skeleton ? BuildSkeletonNodeRow(node) : BuildNodeRow(node, maxValueChars));
+        }
+
+        // 只保留两端槽位都属于本页节点的连线；端点落在页外的连线没有可解析的另一端。
+        var links = new VeloxJsonArray();
+        foreach (var link in graph.Links)
+        {
+            if (link.Sender is null || link.Receiver is null
+                || !includedSlots.Contains(link.Sender) || !includedSlots.Contains(link.Receiver))
+                continue;
+            links.Add(BuildLinkRow(link));
+        }
+
+        var end = start + count;
+        var linksOmitted = graph.Links.Count - links.Count;
+
+        return new VeloxJsonObject
+        {
+            ["status"] = "full",
+            ["full"] = true,
+            ["reason"] = reason,
+            // 局部视图不是基线：没有版本，下一次完整读重新开始。
+            ["resumable"] = false,
+            ["version"] = VeloxJsonValue.Null,
+            ["nodeCols"] = ColumnArray(skeleton ? SkeletonNodeColumns : NodeColumns),
+            ["totalNodes"] = totalNodes,
+            ["returnedNodes"] = nodes.Count,
+            ["nodeOffset"] = nodeOffset,
+            ["nextNodeOffset"] = end < totalNodes ? VeloxJsonValue.From(end) : VeloxJsonValue.Null,
+            ["truncated"] = end < totalNodes,
+            ["nodes"] = nodes,
+            ["linkCols"] = ColumnArray(LinkColumns),
+            ["totalLinks"] = graph.Links.Count,
+            ["returnedLinks"] = links.Count,
+            ["linksOmitted"] = linksOmitted,
+            ["linksTruncated"] = linksOmitted > 0,
+            ["links"] = links,
+        };
     }
 
     internal static VeloxJsonObject BuildDiff(
@@ -201,6 +260,14 @@ internal static class WorkflowStateProjector
             row.Add(props);
         }
 
+        return row;
+    }
+
+    private static VeloxJsonArray BuildSkeletonNodeRow(CompactNode node)
+    {
+        var row = new VeloxJsonArray();
+        row.Add(node.Id);
+        row.Add(node.Type);
         return row;
     }
 
