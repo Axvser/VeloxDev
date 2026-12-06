@@ -171,6 +171,7 @@ public sealed partial class TemplateClass : Easel.Visuals.Controls.UserControl
     {
         if (!CanRender || DataContext is not ILinkComponent link || !link.IsRenderReady())
         {
+            RetractPublishedCurve();
             return;
         }
 
@@ -210,6 +211,13 @@ public sealed partial class TemplateClass : Easel.Visuals.Controls.UserControl
 
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.DrawPath(_pen, _path);
+    }
+
+    private void RetractPublishedCurve()
+    {
+        _publishedLink?.PublishCurve(null);
+        _publishedLink = null;
+        _publishedCurve = null;
     }
 
     // Recompute the control points, curve and path only when an endpoint or the virtual flag changes.

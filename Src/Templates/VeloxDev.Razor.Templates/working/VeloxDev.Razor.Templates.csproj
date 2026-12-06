@@ -24,7 +24,6 @@
   <ItemGroup>
     <None Include="content\**\*" Pack="true" PackagePath="content" />
     <None Include="..\..\..\..\Assets\veloxdev-logo.png" Pack="true" PackagePath="\" Visible="false" />
-    <None Include="..\..\skills\veloxdev-workflow-item-templates\references\**\*" Pack="true" PackagePath="references" Visible="false" />
   </ItemGroup>
 
 </Project>

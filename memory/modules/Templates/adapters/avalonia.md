@@ -33,7 +33,7 @@
 1. **`x:DataType="vm:TreeViewModel"` 是故意指向用户类型的占位**（`workflow-tree-view/TemplateClass.axaml` 的 `x:DataType`，
    `xmlns:vm` 是 `using:TemplateNamespace`）。文件头的注释把后果写明了：
    `until you do, the build fails HERE on vm:TreeViewModel`。⇒ **这条目生成出来就是编译不过的**，
-   见 `../architecture.md` §7.3 —— 这是设计，不是缺陷。
+   见 `../architecture.md` §7.2 —— 这是设计，不是缺陷。
 2. **`RenderTransform` 用 `$parent[...]` 而不是 `RelativeSource`**：节点模板
    `workflow-tree-view/TemplateClass.axaml` 的 `NodeTemplate`、连线模板的 `LinkTemplate` 都写
    `{Binding $parent[local:TemplateClass].(behaviors:WorkflowCanvasTransformBehavior.Transform)}`。

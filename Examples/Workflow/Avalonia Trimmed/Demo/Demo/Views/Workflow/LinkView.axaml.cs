@@ -211,7 +211,13 @@ public partial class LinkView : Control
     {
         var link = DataContext as ILinkComponent;
         _curve = LinkCurve.BuildLinkCubic(link, StartLeft, StartTop, EndLeft, EndTop, PullMinimum);
-        link?.PublishCurve(_curve, this);
+        if (link is null || !link.IsRenderReady())
+        {
+            link?.PublishCurve(null);
+            return;
+        }
+
+        link.PublishCurve(_curve, this);
     }
 
     public override void Render(DrawingContext context)
@@ -219,6 +225,7 @@ public partial class LinkView : Control
         base.Render(context);
 
         if (!CanRender) return;
+        if (DataContext is ILinkComponent link && !link.IsRenderReady()) return;
 
         var color = IsHighlighted ? HighlightColor : LineColor;
         var thickness = IsHighlighted ? LineThickness + 1.5 : LineThickness;
