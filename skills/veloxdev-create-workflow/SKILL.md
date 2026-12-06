@@ -34,9 +34,48 @@ Everything else about this repository (how the adapters are built, how the demos
 | Graph / run / compile scopes from Microsoft DI | `VeloxDev.Extensions.DependencyInjection` (`AddVeloxDev`, `UseVeloxDev`, `WorkflowApp.CreateRun`) |
 | Metrics, traces and alerts for runs | `VeloxDev.Extensions.Telemetry` (opt-in; [veloxdev-observe-workflow](../veloxdev-observe-workflow/SKILL.md) skill) |
 
-An adapter package brings `VeloxDev.Core` in transitively. Versions are deliberately not stated for installation: take the latest published. Rendering the canvas needs an adapter; using only the model and the engine needs neither.
+An adapter package brings `VeloxDev.Core` in transitively. Rendering the canvas needs an adapter; using only the model and the engine needs neither.
+
+## Install
+
+```powershell
+dotnet add package VeloxDev.Core
+dotnet add package VeloxDev.WPF                        # one adapter; brings Core
+dotnet add package VeloxDev.Extensions.Execution       # optional: checkpoints, idempotency, compiled-plan save
+dotnet add package VeloxDev.Extensions.Agent           # optional: LLM tool surface
+dotnet add package VeloxDev.Extensions.DependencyInjection # optional: DI scopes
+dotnet add package VeloxDev.Extensions.Telemetry       # optional: OTLP telemetry
+
+dotnet new install VeloxDev.WPF.Templates              # the seven-role view suite
+```
+
+Versions are deliberately not stated: take the latest published. An adapter and its template pack are released together, so install the same version of both.
+
+| Package | Targets |
+|---|---|
+| `VeloxDev.Core` | `netstandard2.0` · `netframework4.6.1` · `net5.0` · `netcoreapp3.0` · `net8.0` |
+| `VeloxDev.WPF` | `netframework4.6.1` · `net5.0-windows` · `netcoreapp3.0` · `net8.0-windows` |
+| `VeloxDev.Avalonia` | `netstandard2.0` · `net6.0` · `net8.0` |
+| `VeloxDev.WinUI` | `net8.0-windows10.0.19041.0` · `net10.0-windows10.0.19041.0` |
+| `VeloxDev.MAUI` | `net10.0` · `net10.0-windows10.0.19041.0` |
+| `VeloxDev.WinForms` | `netframework4.6.1` · `net5.0-windows` · `netcoreapp3.0` · `net8.0-windows` |
+| `VeloxDev.Razor` | `net6.0` · `net8.0` |
+| `VeloxDev.Jalium` | `net10.0` |
+| `VeloxDev.Extensions.*` | `netstandard2.0` · `net8.0` |
+
+⚙ **The project's target must be compatible with the package's.** A plain `net8.0` project cannot consume `VeloxDev.WPF`'s `net8.0-windows` asset; target `net8.0-windows`, or use the framework version the package lists.
+
+## Code generation and language level
+
+⚙ **Build with the .NET 8 SDK or later, and a .NET 9+ SDK for the `partial`-property form.** `LangVersion` must be C# 12 or later — the generated files use collection expressions. The workflow model samples use `[VeloxProperty] public partial …`, which needs C# 13; on a .NET 8 SDK, use the field form `[VeloxProperty] private …`.
+
+⚙ **The analyzer ships as `VeloxDev.Core.Generator`, a dependency of `VeloxDev.Core`.** A NuGet reference to Core — directly or through an adapter — resolves it into the build. A `ProjectReference` to a checkout does not carry analyzers; add the generator explicitly there — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
+
+⚙ **When a generated member is missing, check in this order:** the class is `partial` → the file is in the compilation → `LangVersion` is high enough → the generator is in `ResolvedAnalyzers` (`dotnet msbuild -getItem:Analyzer`). `<EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>` writes the generated sources; a class outside the compilation, or behind a false preprocessor branch, is skipped.
 
 ## The model in sixty seconds
+
+⚙ **Namespaces:** `VeloxDev.WorkflowSystem` (model, `WorkflowBuilder`, helpers), `VeloxDev.WorkflowSystem.StandardEx` (standard operations), `VeloxDev.Core.WorkflowSystem.CompilerEx` (compiler and runtime), `VeloxDev.MVVM` (`[VeloxProperty]` / `[VeloxCommand]`), `VeloxDev.Serialization` (`Serialize()` / `Deserialize()`).
 
 - A **Tree** owns `Nodes`, `Links`, `LinksMap` and a `CanvasLayout`. Nodes own **Slots**; a slot is a sender or a receiver; two slots wired together are a **Link**.
 - Every component is a `partial` class split in two: a **ViewModel** holding identity, state and geometry, and a **Helper** holding behaviour. `[WorkflowBuilder.Node<MyNodeHelper>]` generates the ViewModel half; you write the helper.
@@ -64,7 +103,7 @@ An adapter package brings `VeloxDev.Core` in transitively. Versions are delibera
 | Take over the wheel, or scroll the surface from your own handler | [references/practices/view-layer.md](references/practices/view-layer.md#wheel-and-scrolling) |
 | Hear pointer/key input, or resolve the component under the pointer | [references/practices/input.md](references/practices/input.md), [references/practices/view-layer.md](references/practices/view-layer.md#how-the-surface-picks-a-link) |
 | Write or debug the WinForms XAML **workflow surface** (behaviors, parts, `ViewPool`, previews) | [references/practices/gui/winforms-xaml.md](references/practices/gui/winforms-xaml.md) |
-| Write WinForms XAML UI, styles, triggers, resources, themes, visuals or animations | [Easel skill](../../SubRepos/Easel/skills/easel-build-winforms-xaml-ui/SKILL.md) |
+| Write WinForms XAML UI, styles, triggers, resources, themes, visuals or animations | the companion `easel-build-winforms-xaml-ui` skill (distributed with Easel) |
 | Support a GUI that has no adapter | [references/practices/new-adapter.md](references/practices/new-adapter.md) |
 | Drive the graph from an LLM | [../veloxdev-drive-workflow-with-ai/SKILL.md](../veloxdev-drive-workflow-with-ai/SKILL.md) |
 
@@ -76,7 +115,7 @@ Open your GUI's reference alongside whichever of the above you are reading — i
 | Avalonia | [references/practices/gui/avalonia.md](references/practices/gui/avalonia.md) |
 | WinUI 3 / Windows App SDK | [references/practices/gui/winui.md](references/practices/gui/winui.md) |
 | .NET MAUI | [references/practices/gui/maui.md](references/practices/gui/maui.md) |
-| Windows Forms | [workflow surface](references/practices/gui/winforms.md) · [Easel XAML skill](../../SubRepos/Easel/skills/easel-build-winforms-xaml-ui/SKILL.md) |
+| Windows Forms | [workflow surface](references/practices/gui/winforms.md) · companion `easel-build-winforms-xaml-ui` skill |
 | Blazor / Razor | [references/practices/gui/razor.md](references/practices/gui/razor.md) |
 | Jalium | [references/practices/gui/jalium.md](references/practices/gui/jalium.md) |
 

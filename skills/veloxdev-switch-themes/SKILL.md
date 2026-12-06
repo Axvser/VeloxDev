@@ -11,7 +11,11 @@ A themeable property is declared by naming it in an attribute **on the class**, 
 
 ## Which packages
 
-One adapter reference, and Core comes with it:
+One adapter reference, and Core comes with it. All theme types — `[ThemeConfig]`, `ThemeManager`, `Light`, `Dark` — live in `VeloxDev.DynamicTheme`.
+
+```powershell
+dotnet add package VeloxDev.WPF   # or the adapter for your GUI; brings Core
+```
 
 | | provides |
 |---|---|
@@ -19,7 +23,7 @@ One adapter reference, and Core comes with it:
 | `VeloxDev.Core` | `ITheme`, the theme classes, `[ThemeConfig]`, `ThemeManager` |
 | `VeloxDev.Core.Generator` | the analyzer that emits the theme wiring; reference it in the project that declares `[ThemeConfig]` |
 
-The adapter brings `VeloxDev.Core` in transitively, so one adapter reference is enough for the runtime types. The generator is a separate analyzer package and does not flow to consumers through NuGet or `ProjectReference`: reference `VeloxDev.Core.Generator` in the project that declares `[ThemeConfig]` — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`. Add Core explicitly when you also want its non-UI parts.
+The adapter brings `VeloxDev.Core` in transitively, so one adapter reference is enough for the runtime types. The generator ships as the analyzer-only package `VeloxDev.Core.Generator` and comes with Core through NuGet; a `ProjectReference` to a checkout does not carry analyzers, so reference the generator explicitly in the project that declares `[ThemeConfig]` — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`. Add Core explicitly when you also want its non-UI parts.
 
 Core cannot do it alone: a theme's parameters are plain values (a hex string), and only the adapter knows how to make a `System.Windows.Media.Brush` or an `Avalonia.Media.IBrush` out of one. The adapter also supplies the `Interpolator` you register for animated switching — and, through it, the scheduler a switch runs on.
 
@@ -67,6 +71,8 @@ public partial class MainWindow : Window
 | The switch throws on the UI thread, or the camera is left mid-transition | [references/pitfalls/theme.md](references/pitfalls/theme.md) |
 
 ## Reference
+
+⚙ Source-checkout references: optional, and absent when only `skills/` is present.
 
 ⚙ `Examples/Theme/WPF/Demo` and `Examples/Theme/Avalonia/Demo` — the shipped theme demos and the reference shape. They declare themeable properties, switch with and without animation, implement `OnThemeChanging` / `OnThemeChanged`, edit values with `SetThemeValue` / `RestoreThemeValue`, and drive the timeline through pause, seek, rate and stop. Run either with `dotnet run -- bench` to repeat the same scenario headlessly over 1, 50, 200 and 1000 elements. `Examples/Theme/WPF Trimmed/Demo` and `Examples/Theme/Avalonia Trimmed/Demo` are the reduced one-window versions.
 

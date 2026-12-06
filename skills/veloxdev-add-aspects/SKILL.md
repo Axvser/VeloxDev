@@ -21,9 +21,13 @@ Wrap behaviour around an existing member — log it, veto it, replace it, react 
 
 `VeloxDev.Core` — no GUI adapter is involved, and the feature is identical on every GUI.
 
+```powershell
+dotnet add package VeloxDev.Core
+```
+
 ⚙ The AOP runtime is wrapped in `#if NET`. The package ships it in its `net5.0` and `net8.0` assets, so a `net5.0`-or-later project resolves a compatible asset. A `netcoreapp3.0`, `netstandard2.0` or `netframework4.6.1` target does not define `NET` and gets neither the attribute nor the runtime types.
 
-⚙ `AspectOrientedAttribute` and the hook types live in `VeloxDev.AspectOriented`; `IAspectOriented` is the marker every generated interface inherits. The generator is a separate analyzer package and does not flow to consumers through NuGet or `ProjectReference`: reference `VeloxDev.Core.Generator` in the project that declares the aspects — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
+⚙ `AspectOrientedAttribute` and the hook types live in `VeloxDev.AspectOriented`; `IAspectOriented` is the marker every generated interface inherits. The generator is a separate analyzer package. A NuGet reference to `VeloxDev.Core` brings it into the build; a `ProjectReference` does not carry analyzers. Add `VeloxDev.Core.Generator` in the project that declares the aspects when the project references a checkout or the analyzer is missing — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
 
 ⚙ The toolchain floor is Roslyn 4.0+ / VS 2022 17.0+ / .NET SDK 6+ (`VeloxDev.Core.Generator.targets`, which runs when the generator package is referenced directly); on an older Roslyn that target reports `VELOXCFG0001`. The analyzer's `LanguageVersionCheck` warns `VELOX_LANGVERSION001` when `LangVersion` maps below C# 12. Set `LangVersion` to `12` or `latest`; that option needs Roslyn 4.8 or later, so the practical floor is a .NET 8 SDK (or VS 2022 17.8+).
 
@@ -45,6 +49,8 @@ Wrap behaviour around an existing member — log it, veto it, replace it, react 
 | Replacing a member's return value does not work | [references/pitfalls/aop.md](references/pitfalls/aop.md) |
 
 ## Reference
+
+⚙ Source-checkout references: optional, and absent when only `skills/` is present.
 
 ⚙ `Examples/AOP/WPF/Demo` and `Examples/AOP/Avalonia/Demo` — two runnable demos: fields and methods marked for interception, a getter hook, a setter hook, a method that is vetoed, and handlers extended into a collection's add and remove.
 

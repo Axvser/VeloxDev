@@ -13,19 +13,30 @@ dialogs and status bar are all Easel XAML too.
 
 ## Runtime reference is external
 
-The visual XAML runtime is **Easel**, not a WinForms platform XAML. For the full runtime guide — controls,
-layout, resources/styles, bindings, themes, visuals, 3D, animation contract, diagnostics and pitfalls — read:
-
-[`SubRepos/Easel/skills/easel-build-winforms-xaml-ui/SKILL.md`](../../../../../SubRepos/Easel/skills/easel-build-winforms-xaml-ui/SKILL.md)
+The visual XAML runtime is **Easel**, not a WinForms platform XAML. The full runtime guide — controls,
+layout, resources/styles, bindings, themes, visuals, 3D, animation contract, diagnostics and pitfalls — is the
+companion `easel-build-winforms-xaml-ui` skill (distributed with Easel; in a source checkout at
+`SubRepos/Easel/skills/easel-build-winforms-xaml-ui/SKILL.md`).
 
 The workflow-specific markup (behaviors, node/slot/link parts, `ViewPool`, connection previews) is in
 [winforms-xaml.md](winforms-xaml.md). This page summarizes the workflow surface.
 
 ## Project shape
 
-The consuming project needs the Easel generator wired as an analyzer and its `.xaml` files registered as
-`AdditionalFiles`; the Easel skill's opening setup has both the NuGet (`WinForms.Easel.Generator`) and checkout
-forms. The workflow markup also needs this namespace:
+The consuming project needs Easel's XAML generator and every `.xaml` registered as an `AdditionalFiles` item.
+`VeloxDev.WinForms` brings the `WinForms.Easel` runtime; the generator is a separate analyzer package:
+
+```xml
+<ItemGroup>
+  <AdditionalFiles Include="**/*.xaml" />
+</ItemGroup>
+<ItemGroup>
+  <PackageReference Include="WinForms.Easel.Generator" Version="*" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+</ItemGroup>
+```
+
+The full Easel runtime guide is the companion `easel-build-winforms-xaml-ui` skill; this page and
+[winforms-xaml.md](winforms-xaml.md) carry what the workflow surface needs. The workflow markup also needs this namespace:
 
 ```xml
 xmlns:local="clr-namespace:MyApp.Views"

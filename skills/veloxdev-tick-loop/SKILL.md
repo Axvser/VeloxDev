@@ -9,7 +9,11 @@ Put a Unity-style lifecycle on a plain class — `Awake` / `Start` / `Update` / 
 
 Your class declares the attribute and calls one generated method; the Roslyn analyzer **`VeloxDev.Core.Generator`** writes the `ITickable` implementation and the hook forwarders, and you write the hooks as `partial void`.
 
-Package: **`VeloxDev.Core`**, namespace `VeloxDev.TimeLine`. The class is `partial`. Nothing here touches a GUI: the same API works without a UI framework on every platform. A repository `ProjectReference` does not carry analyzers, so a project using `[Tickable]` also references **`VeloxDev.Core.Generator`** — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
+Package: **`VeloxDev.Core`**, namespace `VeloxDev.TimeLine`. The class is `partial`. Nothing here touches a GUI: the same API works without a UI framework on every platform. The generator ships as `VeloxDev.Core.Generator` and comes with Core through NuGet. A `ProjectReference` to a checkout does not carry analyzers, so a project using `[Tickable]` references it explicitly in that case — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
+
+```powershell
+dotnet add package VeloxDev.Core
+```
 
 ## The declaration
 
@@ -60,6 +64,8 @@ TickManager.Start("physics");
 | A zero time scale freezes the channel and `Resume` does not help | [references/pitfalls/tick.md](references/pitfalls/tick.md) |
 
 ## Reference
+
+⚙ Source-checkout references: optional, and absent when only `skills/` is present.
 
 ⚙ `Examples/Tickable/WPF/Demo` — the working sample. The window itself is the tickable (`[Tickable(DemoChannel.Name)]` on `MainWindow`, in `MainWindow.Hooks.cs`; `DemoChannel.Name` is `TickManager.DEFAULT_CHANNEL`), registered in `Loaded`. Its hooks integrate a ball through `Update` and `FixedUpdate` so the two pumps can be compared, and the window half only polls, formats and draws. Close calls `CloseTickable()` and then a deliberately **un-awaited** `StopAsync` — the stop waits up to 1000 ms, so awaiting would only make the close look stuck.
 

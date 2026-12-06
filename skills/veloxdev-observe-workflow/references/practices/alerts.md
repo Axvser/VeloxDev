@@ -2,6 +2,9 @@
 
 ## Start the stack
 
+The Compose stack and the rule files below live in the VeloxDev source checkout; the package ships the signals,
+not the stack. Any OTLP-compatible Collector plus Prometheus can evaluate the same rules.
+
 ```bash
 docker compose -f Src/Test/Harness/observability/docker-compose.observability.yml up -d
 ```

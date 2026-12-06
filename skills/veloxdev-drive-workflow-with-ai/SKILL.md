@@ -9,6 +9,12 @@ Turn a workflow `Tree` into a **tool surface** an LLM can operate: list and insp
 
 Package: **`VeloxDev.Extensions.Agent`**. It depends on `VeloxDev.Extensions.Execution` (checkpoint / `FileCheckpointStore`, `IdempotencyLedger`, compiled-graph serialization) and `VeloxDev.Core`.
 
+```powershell
+dotnet add package VeloxDev.Extensions.Agent
+```
+
+⚙ Namespaces: `VeloxDev.AI.Workflow` (`AsAgentScope`, `WorkflowAgentScope`), `VeloxDev.AI` (`AgentLanguages`, `[AgentContext]`).
+
 ## The wiring
 
 ```csharp
@@ -127,6 +133,6 @@ Read the symptom first, then the pitfall file.
 
 ⚙ **Watch the undo stack.** Every structural tool call the agent makes appears as one entry, unless it is one of the runtime-state writes listed above. A missing entry means the agent reached a code path you added rather than the library's commands.
 
-⚙ `Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs` is a complete working host — scope setup, an MCP panel, a sub-agent panel (`SubAgentScope.ForClient(chatClient).WithSubAgentDepth(3)`), per-conversation tool assembly and the permission-mode wiring.
+⚙ In a source checkout, `Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs` is a complete working host — scope setup, an MCP panel, a sub-agent panel (`SubAgentScope.ForClient(chatClient).WithSubAgentDepth(3)`), per-conversation tool assembly and the permission-mode wiring.
 
-⚙ The prompts that ship to the model are the English documents under `Src/Extensions/VeloxDev.Extensions.Agent/Resources/Workflow/en/` — `References/` and `Safety/` are injected by `ProvideProgressiveContextPrompt`; `Skills/` is either frozen into the skeleton or contributed per turn by the skill provider. Read them to know what the model has already been told before you add to it.
+⚙ In a source checkout, the prompts that ship to the model are the English documents under `Src/Extensions/VeloxDev.Extensions.Agent/Resources/Workflow/en/` — `References/` and `Safety/` are injected by `ProvideProgressiveContextPrompt`; `Skills/` is either frozen into the skeleton or contributed per turn by the skill provider. Read them to know what the model has already been told before you add to it.
