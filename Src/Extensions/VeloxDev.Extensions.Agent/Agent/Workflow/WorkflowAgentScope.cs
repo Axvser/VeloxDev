@@ -39,6 +39,13 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     public string? WorkflowDirectory { get; private set; }
 
     /// <summary>
+    /// The cap, in bytes, on a workflow file <c>LoadWorkflowFromFile</c> will read. Defaults to 64 MiB;
+    /// <c>0</c> disables the cap. A larger file is refused without being read. Set with
+    /// <see cref="WithWorkflowFileMaxBytes"/>.
+    /// </summary>
+    public int WorkflowFileMaxBytes { get; private set; } = 64 * 1024 * 1024;
+
+    /// <summary>
     /// The session's token cap, or <c>null</c> for no cap. Once the reported spend reaches it, tool calls
     /// are refused (the model can still answer). Set with <see cref="WithMaxTokens"/>. Unlike the call-count
     /// caps, this one is still enforced in <see cref="AgentPermissionMode.Bypass"/>.
@@ -292,7 +299,8 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// <remarks>
     /// The directory is the sandbox: <c>SaveWorkflowToFile</c> and <c>LoadWorkflowFromFile</c> reject absolute
     /// paths and paths that resolve outside it. On <c>net8.0</c> existing symlinked components are resolved
-    /// before the comparison; the <c>netstandard2.0</c> target only performs the prefix check.
+    /// before the comparison; on <c>netstandard2.0</c> any reparse point on an existing component makes
+    /// resolution fail, which closes the same escape. Reads are capped by <see cref="WorkflowFileMaxBytes"/>.
     /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="directory"/> is a non-empty invalid path.</exception>
     /// <exception cref="DirectoryNotFoundException">The directory does not exist.</exception>
@@ -301,6 +309,19 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
         WorkflowDirectory = directory is null || string.IsNullOrWhiteSpace(directory)
             ? null
             : WorkflowFileSandbox.NormalizeRoot(directory);
+        BumpVersion();
+        return this;
+    }
+
+    /// <summary>
+    /// Caps the size of a workflow file <c>LoadWorkflowFromFile</c> will read. A larger file is refused
+    /// without being read; <c>0</c> removes the cap.
+    /// </summary>
+    /// <param name="maxBytes">The cap in bytes.</param>
+    /// <returns>This scope.</returns>
+    public WorkflowAgentScope WithWorkflowFileMaxBytes(int maxBytes)
+    {
+        WorkflowFileMaxBytes = Math.Max(0, maxBytes);
         BumpVersion();
         return this;
     }
