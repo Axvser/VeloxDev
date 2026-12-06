@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Security;
 using System.Text;
 using System.Text.Json;
@@ -101,14 +102,14 @@ internal static class NuGetDependencyRestorer
         builder.AppendLine("<Project Sdk=\"Microsoft.NET.Sdk\">");
         builder.AppendLine("  <PropertyGroup>");
         builder.AppendLine("    <TargetFramework>net8.0</TargetFramework>");
-        builder.AppendLine($"    <RestorePackagesPath>{Escape(packageRoot)}</RestorePackagesPath>");
+        builder.AppendLine(CultureInfo.InvariantCulture, $"    <RestorePackagesPath>{Escape(packageRoot)}</RestorePackagesPath>");
         builder.AppendLine("    <NuGetAudit>false</NuGetAudit>");
         builder.AppendLine("    <DisableImplicitNuGetFallbackFolder>true</DisableImplicitNuGetFallbackFolder>");
         if (sources.Count > 0)
         {
             builder.AppendLine("    <RestoreSources>");
             foreach (var source in sources)
-                builder.AppendLine($"      {Escape(source)}");
+                builder.AppendLine(CultureInfo.InvariantCulture, $"      {Escape(source)}");
             builder.AppendLine("    </RestoreSources>");
         }
         builder.AppendLine("  </PropertyGroup>");
@@ -116,6 +117,7 @@ internal static class NuGetDependencyRestorer
         foreach (var package in packages)
         {
             builder.AppendLine(
+                CultureInfo.InvariantCulture,
                 $"    <PackageReference Include=\"{Escape(package.Id)}\" Version=\"{Escape(package.Version)}\" />");
         }
         builder.AppendLine("  </ItemGroup>");

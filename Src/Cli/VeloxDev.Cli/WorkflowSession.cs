@@ -335,8 +335,8 @@ internal sealed class WorkflowSession : IAsyncDisposable
         "ContinueCompiledWorkflow",
     };
 
-    /// <summary>True for the execution tools whose result carries the run log.</summary>
-    internal bool IsExecutionResultTool(string name) => ExecutionResultToolNames.Contains(name);
+    // True for the execution tools whose result carries the run log.
+    internal static bool IsExecutionResultTool(string name) => ExecutionResultToolNames.Contains(name);
 
     /// <summary>Writes the result's log/failures to a CSV and adds <c>csvFile</c>; best-effort.</summary>
     internal string AttachRunCsv(string tool, string json)

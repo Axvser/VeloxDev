@@ -8,6 +8,8 @@ namespace VeloxDev.Cli;
 /// <summary>Creates the smallest valid archive and its sidecar manifest.</summary>
 internal static class InitCommand
 {
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
+
     public static int Run(CliOptions options)
     {
         var archive = Path.GetFullPath(options.Archive!);
@@ -36,7 +38,7 @@ internal static class InitCommand
             payload["rootType"] = options.RootType;
         File.WriteAllText(
             manifest,
-            JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }),
+            JsonSerializer.Serialize(payload, IndentedJsonOptions),
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
         Console.Out.WriteLine(JsonSerializer.Serialize(new

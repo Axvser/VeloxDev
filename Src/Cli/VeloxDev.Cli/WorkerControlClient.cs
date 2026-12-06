@@ -9,6 +9,8 @@ namespace VeloxDev.Cli;
 /// <summary>Parent-side loopback client. One worker process owns all live handle state.</summary>
 internal sealed class WorkerControlClient : IAsyncDisposable
 {
+    private static readonly JsonSerializerOptions WebJsonOptions = new(JsonSerializerDefaults.Web);
+
     private readonly CliOptions options;
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly string snapshotPath;
@@ -181,7 +183,7 @@ internal sealed class WorkerControlClient : IAsyncDisposable
 
     private async Task<string> SendLockedAsync(string op, Dictionary<string, object?> args, CancellationToken ct)
     {
-        if (disposed) throw new ObjectDisposedException(nameof(WorkerControlClient));
+        ObjectDisposedException.ThrowIf(disposed, this);
         await EnsureConnectedAsync(ct).ConfigureAwait(false);
         var id = ++requestId;
         await WorkerProtocol.WriteAsync(stream!, new WorkerFrame
@@ -241,11 +243,12 @@ internal sealed class WorkerControlClient : IAsyncDisposable
 
         process = Process.Start(start) ?? throw new IOException("The worker process could not be started.");
         process.StandardInput.Close();
-        _ = process.StandardError.ReadToEndAsync();
+        // 排空 stderr，避免子进程在管道写满时阻塞；不能随 ct 中断。
+        _ = process.StandardError.ReadToEndAsync(CancellationToken.None);
 
         var readyLine = await ReadLineWithTimeoutAsync(process.StandardOutput, WorkerProtocol.AuthTimeoutMs, ct).ConfigureAwait(false)
             ?? throw new IOException("The worker did not announce a control port.");
-        var ready = JsonSerializer.Deserialize<WorkerFrame>(readyLine, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        var ready = JsonSerializer.Deserialize<WorkerFrame>(readyLine, WebJsonOptions)
             ?? throw new IOException("The worker sent an invalid ready frame.");
         if (ready.Event != "ready" || ready.Port is null)
             throw new IOException("The worker did not become ready.");

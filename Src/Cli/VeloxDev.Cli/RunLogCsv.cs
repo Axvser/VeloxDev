@@ -47,8 +47,8 @@ internal static class RunLogCsv
             void Row(string record, string level = "", string phase = "",
                 string order = "", string attempt = "", string node = "", string message = "")
                 => builder.AppendLine(
-                    $"{sequence++},{Escape(record)},{Escape(level)},{Escape(phase)}," +
-                    $"{Escape(order)},{Escape(attempt)},{Escape(node)},{Escape(message)}");
+                    CultureInfo.InvariantCulture,
+                    $"{sequence++},{Escape(record)},{Escape(level)},{Escape(phase)},{Escape(order)},{Escape(attempt)},{Escape(node)},{Escape(message)}");
 
             Row(
                 "run",
