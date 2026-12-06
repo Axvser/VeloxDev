@@ -436,7 +436,11 @@ best-effort, and unrelated files in that directory are never touched.
 
 The handle-based tools are proxied to a long-lived worker over a loopback TCP control channel. `StartCompiledWorkflow`
 and `ContinueCompiledWorkflow` return a handle; `PauseCompiledRun`, `ResumeCompiledRun`, `StopCompiledRun`,
-`GetCompiledRunStatus` and `ListCompiledRuns` act on that worker. A crash or hang kills only the worker. The channel
+`GetCompiledRunStatus` and `ListCompiledRuns` act on that worker. `GetCompiledRunStatus` takes `maxDataChars`
+and `dataOffset`: a final payload over the cap comes back as
+`{status:"truncated", dataOffset, maxChars, totalLength, hash, chunk, nextOffset}`, and the caller passes
+`nextOffset` back as `dataOffset` until it is null. A finished run is retired only after its last chunk is
+delivered. A crash or hang kills only the worker. The channel
 binds `127.0.0.1:0`, uses a per-worker token, and carries bounded NDJSON frames; it is never exposed remotely.
 
 The isolated node-level tools use a second, independent snapshot session inside the worker. They do not touch a run

@@ -63,12 +63,13 @@ internal sealed class WorkerHandleTools(WorkerControlClient worker, WorkflowSess
         => worker.ReverseBroadcastNodeAsync(host, nodeIndex, parameter, timeoutMs, cancellationToken);
 
     [McpServerTool(Name = "GetCompiledRunStatus", ReadOnly = true)]
-    [Description("Reports an isolated run: isRunning, runStatus, outcome, isPaused, attempts, data, failures, logs and logFile.")]
+    [Description("Reports an isolated run: isRunning, runStatus, outcome, isPaused, attempts, data, failures, logs and logFile. A payload over maxDataChars comes back as {status:'truncated', dataOffset, maxChars, totalLength, hash, chunk, nextOffset}; pass nextOffset back as dataOffset until nextOffset is null and concatenate the chunks.")]
     public Task<string> GetCompiledRunStatus(
         [Description("The handle returned by StartCompiledWorkflow / ContinueCompiledWorkflow.")] string handle,
-        [Description("Maximum characters of the final data payload. 0 = no cap.")] int maxDataChars = 16384,
+        [Description("Maximum characters of the final data payload per reply. 0 = no cap.")] int maxDataChars = 16384,
+        [Description("UTF-16 character offset into the canonical data payload. Default 0; pass the reply's nextOffset to continue.")] int dataOffset = 0,
         CancellationToken cancellationToken = default)
-        => worker.StatusAsync(handle, maxDataChars, cancellationToken);
+        => worker.StatusAsync(handle, maxDataChars, dataOffset, cancellationToken);
 
     [McpServerTool(Name = "PauseCompiledRun", Destructive = true)]
     [Description("Holds an isolated run at its next node boundary.")]
