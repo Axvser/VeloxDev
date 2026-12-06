@@ -29,6 +29,7 @@
 		<Authors>Axvser</Authors>
 		<Description>VeloxDev.Core + MAUI</Description>
 		<PackageIcon>veloxdev-logo.png</PackageIcon>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
 		<!-- Equals the workload's $(MauiVersion), which the demos also resolve. A lower pin here
 		     makes the consuming app merge both versions' PRI fragments (PRI175/PRI277). -->
 		<MauiVersion>10.0.110</MauiVersion>
@@ -36,6 +37,7 @@
 
 	<ItemGroup>
 		<None Include="..\..\..\Assets\veloxdev-logo.png" Pack="true" PackagePath="\" Visible="false" />
+		<None Include="..\..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
 	</ItemGroup>
 
 	<ItemGroup>
