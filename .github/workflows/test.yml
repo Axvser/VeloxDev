@@ -132,14 +132,44 @@ jobs:
 
       # Packaging is part of the contract: a tool package that installs on Windows may still have a
       # bad DotnetToolSettings or a missing dependency. Build and install it on both hosts.
+      #
+      # The protocol is packed into the same feed as the tool. Today the tool bundles it in tools/,
+      # so the install does not need the package, but the feed stays valid if the reference ever
+      # becomes a NuGet dependency. GeneratePackageOnBuild=true removes Build from the pack target
+      # (NU5026), so turn it off for this invocation and let pack build the project first.
+      - name: Pack the protocol
+        run: dotnet pack Src/Cli/VeloxDev.Cli.Protocol/VeloxDev.Cli.Protocol.csproj -c Debug -p:GeneratePackageOnBuild=false -o "${{ runner.temp }}/pack" --nologo
+
       - name: Pack the tool
         run: dotnet pack Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj -c Debug -o "${{ runner.temp }}/pack" --nologo
+
+      - name: Verify the packed packages
+        shell: bash
+        run: |
+          VERSION=$(grep -o '<Version>[^<]*' Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj | head -1 | sed 's/<Version>//')
+          # windows-latest exposes `python`, ubuntu-latest `python3`.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python DevTools/verify_cli_packages.py --pack-dir "$RUNNER_TEMP/pack" --version "$VERSION"
+          else
+            python3 DevTools/verify_cli_packages.py --pack-dir "$RUNNER_TEMP/pack" --version "$VERSION"
+          fi
 
       - name: Install the packed tool
         shell: bash
         run: |
           VERSION=$(grep -o '<Version>[^<]*' Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj | head -1 | sed 's/<Version>//')
-          dotnet tool install --tool-path "$RUNNER_TEMP/tool" --add-source "$RUNNER_TEMP/pack" VeloxDev.Cli --version "$VERSION"
+          # Resolve only from the local feed: the install then proves the packed tool is
+          # self-contained instead of silently falling back to nuget.org.
+          cat > "$RUNNER_TEMP/tool-install.config" <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="pack" value="$RUNNER_TEMP/pack" />
+            </packageSources>
+          </configuration>
+          EOF
+          dotnet tool install --tool-path "$RUNNER_TEMP/tool" --configfile "$RUNNER_TEMP/tool-install.config" VeloxDev.Cli --version "$VERSION"
           if [ "$RUNNER_OS" = "Windows" ]; then
             "$RUNNER_TEMP/tool/veloxdev.exe" --help
           else
