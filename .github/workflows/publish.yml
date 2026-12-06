@@ -124,6 +124,7 @@ jobs:
             @{ Id = "VeloxDev.Razor.Templates"; Kind = "template"; Path = "Src/Templates/VeloxDev.Razor.Templates/working/VeloxDev.Razor.Templates.csproj" },
             @{ Id = "VeloxDev.WinForms.Templates"; Kind = "template"; Path = "Src/Templates/VeloxDev.WinForms.Templates/working/VeloxDev.WinForms.Templates.csproj" },
             @{ Id = "VeloxDev.Jalium.Templates"; Kind = "template"; Path = "Src/Templates/VeloxDev.Jalium.Templates/working/VeloxDev.Jalium.Templates.csproj" },
+            @{ Id = "VeloxDev.Cli.Protocol"; Kind = "dependent"; Path = "Src/Cli/VeloxDev.Cli.Protocol/VeloxDev.Cli.Protocol.csproj" },
             @{ Id = "VeloxDev.Cli"; Kind = "dependent"; Path = "Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj" }
           )
 
@@ -429,9 +430,10 @@ jobs:
           user: Axvser
 
       - name: Pack and push the CLI
-        # The CLI is a self-contained tool package: it bundles Core, Execution and Agent, so no other
-        # package in this run depends on it. Pushing it before the remaining packs lets NuGet ingest
-        # it while the adapters and templates are packed and pushed.
+        # The CLI is a self-contained tool package: it bundles Core, Execution, Agent and the
+        # CLI.Protocol contract, so no other package in this run depends on it. Pushing it before
+        # the remaining packs lets NuGet ingest it while the adapters and templates are packed and
+        # pushed. The Protocol nupkg is still published separately for node libraries that reference it.
         if: needs.version.outputs.cli_missing == 'true'
         shell: pwsh
         env:
@@ -510,10 +512,14 @@ jobs:
             "VeloxDev.Razor.Templates" = "Src/Templates/VeloxDev.Razor.Templates/working/VeloxDev.Razor.Templates.csproj"
             "VeloxDev.WinForms.Templates" = "Src/Templates/VeloxDev.WinForms.Templates/working/VeloxDev.WinForms.Templates.csproj"
             "VeloxDev.Jalium.Templates" = "Src/Templates/VeloxDev.Jalium.Templates/working/VeloxDev.Jalium.Templates.csproj"
+            "VeloxDev.Cli.Protocol"    = "Src/Cli/VeloxDev.Cli.Protocol/VeloxDev.Cli.Protocol.csproj"
             "VeloxDev.Cli"             = "Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj"
           }
 
           $missing = @("$env:MISSING" | ConvertFrom-Json)
+          # When every earlier package is already published, the CLI step that normally creates
+          # artifacts/ is skipped; the pack loop below still needs the directory for its local feed.
+          New-Item -ItemType Directory -Force artifacts | Out-Null
 
           # flatcontainer serving the nupkg does not mean restore's version discovery sees it yet.
           # Restoring the first project that will pack turns that into a real readiness gate.

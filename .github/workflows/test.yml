@@ -147,11 +147,12 @@ jobs:
         shell: bash
         run: |
           VERSION=$(grep -o '<Version>[^<]*' Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj | head -1 | sed 's/<Version>//')
+          PROTOCOL_VERSION=$(grep -o '<Version>[^<]*' Src/Cli/VeloxDev.Cli.Protocol/VeloxDev.Cli.Protocol.csproj | head -1 | sed 's/<Version>//')
           # windows-latest exposes `python`, ubuntu-latest `python3`.
           if [ "$RUNNER_OS" = "Windows" ]; then
-            python DevTools/verify_cli_packages.py --pack-dir "$RUNNER_TEMP/pack" --version "$VERSION"
+            python DevTools/verify_cli_packages.py --pack-dir "$RUNNER_TEMP/pack" --version "$VERSION" --protocol-version "$PROTOCOL_VERSION"
           else
-            python3 DevTools/verify_cli_packages.py --pack-dir "$RUNNER_TEMP/pack" --version "$VERSION"
+            python3 DevTools/verify_cli_packages.py --pack-dir "$RUNNER_TEMP/pack" --version "$VERSION" --protocol-version "$PROTOCOL_VERSION"
           fi
 
       - name: Install the packed tool

@@ -6,15 +6,16 @@ Read-only verification of the nupkgs produced by the CLI packaging steps in
 .github/workflows/test.yml.
 
 Usage:
-    python DevTools/verify_cli_packages.py --pack-dir <dir> --version <x.y.z>
+    python DevTools/verify_cli_packages.py --pack-dir <dir> --version <x.y.z> [--protocol-version <x.y.z>]
 
 Checks:
   1. VeloxDev.Cli.<version>.nupkg is a DotnetTool whose tools/ payload carries
      veloxdev.dll and a DotnetToolSettings.xml exposing the veloxdev command;
      VeloxDev.Cli.Protocol is either bundled there or declared as a dependency
      (the tool must not silently drop it in either shape);
-  2. VeloxDev.Cli.Protocol.<version>.nupkg has the expected id, version,
-     README, icon and both lib/ assets.
+  2. VeloxDev.Cli.Protocol.<protocol-version>.nupkg has the expected id, version,
+     README, icon and both lib/ assets. The Protocol package versions independently
+     of the CLI, so --protocol-version defaults to --version only when omitted.
 
 Exit codes:
     0  both packages match the contract
@@ -186,9 +187,15 @@ def main() -> int:
     parser.add_argument(
         "--version",
         required=True,
-        help="version both packages must carry (e.g. 14.1.0)",
+        help="version the CLI package must carry (e.g. 14.2.0)",
+    )
+    parser.add_argument(
+        "--protocol-version",
+        default=None,
+        help="version the Protocol package must carry; defaults to --version",
     )
     args = parser.parse_args()
+    protocol_version = args.protocol_version or args.version
 
     pack_dir = Path(args.pack_dir)
     if not pack_dir.is_dir():
@@ -201,13 +208,14 @@ def main() -> int:
     )
     failed = False
     for package_id, check in checks:
-        path = pack_dir / f"{package_id}.{args.version}.nupkg"
-        print(f"{package_id} {args.version}")
+        version = protocol_version if package_id == "VeloxDev.Cli.Protocol" else args.version
+        path = pack_dir / f"{package_id}.{version}.nupkg"
+        print(f"{package_id} {version}")
         if not path.is_file():
             print(f"  x missing {path}")
             failed = True
             continue
-        problems, detail = check(path, args.version)
+        problems, detail = check(path, version)
         for problem in problems:
             print(f"  x {problem}")
         if problems:
