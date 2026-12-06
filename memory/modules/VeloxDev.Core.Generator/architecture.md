@@ -235,6 +235,8 @@ AOP 还有第三处：接口与代理实现的**类型名**里也拼命名空间
 
 包版本以 `VeloxDev.Core.Generator.csproj` 的 `Version` 与各处 `PackageReference` 现值为准（[extension.md](extension.md) §四）。
 
+NuGet 消费侧与 ProjectReference 相反：发布包把生成器列为 `VeloxDev.Core` 的依赖，`ResolvePackageAssets` 会把它解析进 `ResolvedAnalyzers`，只引用 Core 或某个适配器包的项目也会运行生成器；nuspec 依赖上的 `exclude="Build,Analyzers"` 没有阻止这条路径（实测 `VeloxDev.Core` 14.0.0 + SDK 10.0.401）。显式引用生成器包只在 checkout 的 `ProjectReference`、或生成器确实没被解析时必要。
+
 `VeloxDev.Core.Test.csproj` 是**唯一不分 Debug/Release** 的一处（`Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj` 里 `ProjectReference` 上方的注释）：它测的对象就是生成器源码本身，测一个已发布的快照等于没测，所以无条件走 `ProjectReference`，且因为要直接驱动 `Command` 生成器断言诊断，**保留程序集引用**（`OutputItemType="Analyzer"`，`ReferenceOutputAssembly` 默认 true）。
 
 **「两者必须互斥」是被注释明确写下的硬约束**（`Examples/Workflow/Directory.Build.props` 的注释）：两条同时生效会**生成器执行两次、报重复成员**。另外同一条注释提醒路径基准是导入方项目目录，必须走 `MSBuildThisFileDirectory`。
