@@ -85,8 +85,17 @@ public partial class TemplateClass : UserControl
     protected override void OnRender(DrawingContext ctx)
     {
         base.OnRender(ctx);
-        if (!CanRender) return;
-        if (DataContext is ILinkComponent link && !link.IsRenderReady()) return;
+        if (!CanRender)
+        {
+            RetractPublishedCurve();
+            return;
+        }
+
+        if (DataContext is ILinkComponent link && !link.IsRenderReady())
+        {
+            RetractPublishedCurve();
+            return;
+        }
 
         // Publish the curve the surface hit-tests against: same control points as BuildCurve, same
         // canvas-local space. Replace this together with BuildCurve if you change the shape.
@@ -124,6 +133,12 @@ public partial class TemplateClass : UserControl
         geometry.Figures.Add(figure);
         geometry.Freeze();
         return geometry;
+    }
+
+    private void RetractPublishedCurve()
+    {
+        _publishedLink?.PublishCurve(null);
+        _publishedLink = null;
     }
 
     // Extension point: change the second argument if one view no longer draws exactly one link.

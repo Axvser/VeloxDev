@@ -195,6 +195,7 @@ public sealed partial class LinkView : Easel.Visuals.Controls.UserControl
     {
         if (!CanRender || DataContext is not ILinkComponent link || !link.IsRenderReady())
         {
+            RetractPublishedCurve();
             return;
         }
 
@@ -234,6 +235,14 @@ public sealed partial class LinkView : Easel.Visuals.Controls.UserControl
 
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.DrawPath(_pen, _path);
+    }
+
+    // 未就绪/不可见时不画，也要收回已发布的曲线，否则旧曲线仍能被命中。
+    private void RetractPublishedCurve()
+    {
+        _publishedLink?.PublishCurve(null);
+        _publishedLink = null;
+        _publishedCurve = null;
     }
 
     // Recompute the control points, curve and path only when an endpoint or the virtual flag changes.

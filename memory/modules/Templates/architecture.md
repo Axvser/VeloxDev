@@ -250,22 +250,7 @@ WinUI 的 tree-view **故意不绑**并在注释里写明理由（`workflow-tree
 
 ⚠ **人面向文档只举了子集**（Razor 的树边框/圆角）；上表是跨平台的完整枚举。
 
-### 7.2 多份 csproj 里有一条匹配不到任何文件的 Pack glob
-
-```xml
-<None Include="..\..\skills\veloxdev-workflow-item-templates\references\**\*" Pack="true" PackagePath="references" Visible="false" />
-```
-
-WPF 在 `VeloxDev.WPF.Templates/working/VeloxDev.WPF.Templates.csproj` 的那条 `None Include`，
-Avalonia / WinUI / MAUI / Razor / WinForms 同位置同内容（`git grep` 多家都命中同一条 `None`）。
-
-⇒ **这条路径本身是错的**：从 `working/` 上两级落在 `Src/Templates/`，指向
-`Src/Templates/skills/veloxdev-workflow-item-templates/references/**\*` —— 而 `Src/Templates/skills`
-**整个目录都不存在**。要够到仓库根的 `skills/` 得写**四级**（`..\..\..\..\skills\…`）。
-⇒ **它匹配 0 个文件**：仓库根 `skills/` 下没有 `veloxdev-workflow-item-templates/` 这个子目录。
-**包内不会有 `references/` 目录**，而 `dotnet pack` 对空 glob 不报错。**Jalium 没有这一行**（它的 csproj 只有 `content\**\*` 与 logo 两条 `None`）。
-
-### 7.3 Avalonia 的 tree-view 生成出来就编译不过 —— 而它自己写明了
+### 7.2 Avalonia 的 tree-view 生成出来就编译不过 —— 而它自己写明了
 
 `workflow-tree-view/TemplateClass.axaml` 文件头的注释：
 `compiled bindings need a concrete x:DataType as their starting type … until you do, the build fails HERE on vm:TreeViewModel`；
@@ -274,39 +259,37 @@ Avalonia / WinUI / MAUI / Razor / WinForms 同位置同内容（`git grep` 多�
 
 ⇒ 七家里只有这一家把「生成即失败」写进产物。这是**设计**（逼用户填对类型），不是缺陷。
 
-### 7.4 插槽状态着色：框架与模板都不做
+### 7.3 插槽状态着色：框架与模板都不做
 
 槽模板是一个 `Ellipse`（Razor 是 `<circle>`），`Fill` / `Stroke` 直接用 `slotColor` / `slotBorderColor`，不读 `State`。`ISlotComponent.State` 是普通可观察属性；要按状态改外观的
 宿主自己订 `PropertyChanged`，框架不提供配色转换器、palette，也没有 `StateChanged` 事件。
 
 ⇒ 六家 slot-view code-behind 只有 `InitializeComponent()`；Razor 只剩参数，不订 `PropertyChanged`。
 
-### 7.5 渲染就绪门：WPF / Jalium / Razor / WinForms 四家写了
+### 7.4 渲染就绪门：各家的落点
 
-| 有门 | 写法 | 依据 |
+契约是 `WorkflowSystem/extension.md` 那条「连线视图首行过渲染就绪门，不画的路径要 `PublishCurve(null)` 收回」。
+
+| 平台 | 写法 | 位置 |
 |---|---|---|
-| WPF | `link.IsRenderReady()` | `workflow-link-view/TemplateClass.xaml.cs` 的 `OnRender` |
+| WPF | `link.IsRenderReady()`；两个早退分支先 `PublishCurve(null)` | `Src/Templates/VeloxDev.WPF.Templates/working/content/workflow-link-view/TemplateClass.xaml.cs` 的 `OnRender` |
+| Avalonia | `link.IsRenderReady()`；未就绪时 `PublishCurve(null)` | `workflow-link-view/TemplateClass.axaml.cs` 的 `Render` / `RefreshGeometry` |
 | Jalium | `!link.IsRenderReady()` | `Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-link-view/TemplateClass.cs`（`Refresh`） |
 | Razor | `WorkflowSlotUpdateGate.IsLinkRenderReady(link)` | `workflow-link-view/TemplateClass.razor.cs` 的 `BuildCurve` |
-| WinForms | `!CanRender` 或 `!link.IsRenderReady()` | `workflow-link-view/TemplateClass.xaml.cs` 的 `OnRender`（不满足时 `PublishCurve(null)`）；`CanRender` 由 `LinkTemplate` 绑到 `IsVisible` |
+| WinForms | `!CanRender` 或 `!link.IsRenderReady()`；不满足时 `PublishCurve(null)` | `Src/Templates/VeloxDev.WinForms.Templates/working/content/workflow-link-view/TemplateClass.xaml.cs` 的 `OnRender`；`CanRender` 由 `LinkTemplate` 绑到 `IsVisible` |
+| WinUI | `CanRender && 四个端点非 NaN`，不满足时发布 `null` | `Src/Templates/VeloxDev.WinUI.Templates/working/content/workflow-link-view/TemplateClass.xaml.cs` 的 `UpdatePath` / `PublishCurve` |
+| MAUI | 无 per-link 视图；overlay 的 `TryGetEndpoints` 失败时跳过绘制 | 适配器 `WorkflowLinkOverlay` |
 
-| 无门 | 它们各自有的东西 |
-|---|---|
-| Avalonia | 无门、无 NaN 守卫（`workflow-link-view/TemplateClass.axaml.cs` 只有 `CanRender`） |
-| WinUI | 无门、无 NaN 守卫（`workflow-link-view/TemplateClass.xaml.cs` 只有 `CanRender`） |
-| MAUI | 无门 |
-
-⇒ `WorkflowSystem/extension.md` 那条"连线视图首行过渲染就绪门"的契约，**模板侧四家落地**。
 另有两条 `double.IsNaN` 守卫：Razor（`workflow-link-view/TemplateClass.razor.cs` 的 `BuildCurve`）与 Jalium 的模板
 （`workflow-link-view/TemplateClass.cs` 的 `Refresh`，不加会抛 `ArgumentException` 退出）。
 
-### 7.6 WinForms 少生成一条兄弟条目 ⇒ 编译不过（且没有任何地方写明）
+### 7.5 WinForms 少生成一条兄弟条目 ⇒ 编译不过（且没有任何地方写明）
 
 **WinForms 的 tree-view 没有这条耦合**：`IWorkflowMinimapScrollSource` 在适配器里
 （`Src/Adapters/VeloxDev.WinForms/WorkflowSystem/Platform/IWorkflowMinimapScrollSource.cs`），模板的
 `workflow-minimap-overlay/TemplateClass.cs` 是薄壳，tree-view 不模式匹配它
 ⇒ `winforms-v-tree` 的编译期兄弟是 `GridDecorator`、`CustomTemplateSelector`、`NodeView`、`SlotView`、`LinkView`；minimap 不在其中。
-⚠ 与 §7.3 的 Avalonia 那处不同（那条注释自己写明了 "build fails HERE"）：**WinForms 这类「少一条兄弟就 CS0246」的耦合没有任何文件写明**，只能读代码发现。
+⚠ 与 §7.2 的 Avalonia 那处不同（那条注释自己写明了 "build fails HERE"）：**WinForms 这类「少一条兄弟就 CS0246」的耦合没有任何文件写明**，只能读代码发现。
 
 ---
 
@@ -377,7 +360,7 @@ Avalonia / WinUI / MAUI / Razor / WinForms 同位置同内容（`git grep` 多�
 
 输出槽在 `DataTemplate` 里（`ItemsSource="{Binding OutputSlots.Items}"`），那个 `DataTemplate` 的 DataContext 是**包装项**（成员是 `Slot` 与 `Name`）。槽视图元素上写 `DataContext="{Binding Slot}"` / `BindingContext="{Binding Slot}"`，此后它的上下文就是槽自己 —— 槽内部统一写 `{Binding State}`。
 
-不要在同一元素上再写 `SlotState="{Binding Slot.State}"`：DataContext 已被改成槽 VM，这一行改在槽 VM 里求值，而 `ISlotComponent` 没有 `Slot` 成员 ⇒ 绑定失败、槽永远拿不到状态，且不报错。七家模板的 node-view 都不传 `SlotState`；槽视图用的是模板固定色（§7.4）。
+不要在同一元素上再写 `SlotState="{Binding Slot.State}"`：DataContext 已被改成槽 VM，这一行改在槽 VM 里求值，而 `ISlotComponent` 没有 `Slot` 成员 ⇒ 绑定失败、槽永远拿不到状态，且不报错。七家模板的 node-view 都不传 `SlotState`；槽视图用的是模板固定色（§7.3）。
 
 ---
 

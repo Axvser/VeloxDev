@@ -48,7 +48,7 @@
 | 「主题是什么」「切换什么时候发生」 | DynamicTheme 模块 |
 | 生成器 / 分析器 | **本项目不引用分析器包**，自己一行 `[VeloxProperty]` 都没有 |
 | 装饰器（网格/标尺） | 本家**不提供**实现，由模板/demo 写（`Examples/Workflow/MAUI Trimmed/Demo/Controls/Workflow/WorkflowGridDecorator.cs`）。本家只**喂**它，见 §三·3 |
-| `dotnet new` 模板包 | `Src/Templates/VeloxDev.MAUI.Templates/working/VeloxDev.MAUI.Templates.csproj` 是**纯内容包**（`IncludeBuildOutput=false`、`EnableDefaultCompileItems=false`、无任何 `ProjectReference`）⇒ 装模板**不会**带来 `VeloxDev.MAUI` 依赖，宿主必须自己引。它还把 `skills/veloxdev-workflow-item-templates/references/**` 打进包（csproj 的 `None Include="..\..\skills\veloxdev-workflow-item-templates\references\**\*"`）—— 该 glob 相对 `working/` 算下来是 `Src/Templates/skills/…`，**仓库里不存在，是死的**（与 WinUI 那条恒不匹配的同名 glob 一样） |
+| `dotnet new` 模板包 | `Src/Templates/VeloxDev.MAUI.Templates/working/VeloxDev.MAUI.Templates.csproj` 是**纯内容包**（`IncludeBuildOutput=false`、`EnableDefaultCompileItems=false`、无任何 `ProjectReference`）⇒ 装模板**不会**带来 `VeloxDev.MAUI` 依赖，宿主必须自己引。 |
 
 ---
 

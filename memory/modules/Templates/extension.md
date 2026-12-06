@@ -99,9 +99,6 @@ demo 侧位置（每个平台一个目录，**七个角色 + 一个 `InfoOverlay
    - 目录结构照七家统一的形态（csproj 与 `content/` 同在 `working/` 下），见 `architecture.md` §二。
    - csproj 整份抄 `VeloxDev.WPF.Templates/working/VeloxDev.WPF.Templates.csproj`，只改
      `PackageId` / `Title` / `Description` / `PackageTags` 四处。
-   - ⚠ **不要抄那条** `..\..\skills\veloxdev-workflow-item-templates\references\**\*` 的 `None` ——
-     这条相对路径**够不到仓库根的 `skills/`**（从 `working/` 上两级是 `Src/Templates/`，
-     而 `Src/Templates/skills` 不存在），是六份包共有的悬空 glob，见 `architecture.md` §7.2。
 2. **加进解决方案**：`VeloxDev.slnx` 的 `/Templates/` 文件夹。
 3. **建七个条目目录**：名字必须与另外六家**逐字相同**（`workflow-grid-decorator`、
    `workflow-link-view`、`workflow-minimap-overlay`、`workflow-node-view`、`workflow-slot-view`、
@@ -171,7 +168,7 @@ Razor 的 `slotBackground` 就是这一类的正面样本：它的 `description`
 
 ### 4.4 捷径：把 Avalonia tree-view 的 `x:DataType` 改掉，让它能编译
 
-`vm:TreeViewModel` 是**故意**指向用户类型的占位（`architecture.md` §7.3，
+`vm:TreeViewModel` 是**故意**指向用户类型的占位（`architecture.md` §7.2，
 `workflow-tree-view/TemplateClass.axaml` 文件头的注释把这件事写明了）。
 要改的是"让用户填对"，不是"让模板自己编过"。
 

@@ -148,7 +148,13 @@ public partial class TemplateClass : Control
     {
         var link = DataContext as ILinkComponent;
         _curve = LinkCurve.BuildLinkCubic(link, StartLeft, StartTop, EndLeft, EndTop, PullMinimum);
-        link?.PublishCurve(_curve, this);
+        if (link is null || !link.IsRenderReady())
+        {
+            link?.PublishCurve(null);
+            return;
+        }
+
+        link.PublishCurve(_curve, this);
     }
 
     public override void Render(DrawingContext context)
@@ -156,6 +162,7 @@ public partial class TemplateClass : Control
         base.Render(context);
 
         if (!CanRender) return;
+        if (DataContext is ILinkComponent link && !link.IsRenderReady()) return;
 
         var brush = new ImmutableSolidColorBrush(LineColor);
 
