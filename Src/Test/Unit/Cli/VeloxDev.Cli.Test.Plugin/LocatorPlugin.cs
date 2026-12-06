@@ -28,7 +28,21 @@ public sealed class LocatorHelper : NodeHelper<LocatorNodeViewModel>
 /// <summary>A helper locator that only knows the one node type this fixture uses.</summary>
 public sealed class LocatorPluginHelperLocator : IHelperLocator
 {
-    public ITreeHelper? LocateTree(ITreeComponent tree) => null;
+    private static int treeHelpersCreated;
+
+    /// <summary>How many virtualizing tree helpers this locator handed out (the TickManager path).</summary>
+    public static int TreeHelpersCreated => Volatile.Read(ref treeHelpersCreated);
+
+    internal static void Reset() => Volatile.Write(ref treeHelpersCreated, 0);
+
+    // 只替换默认树的 helper；Demo 树有自己的 helper，不该在这里被顶掉。
+    /// <inheritdoc />
+    public ITreeHelper? LocateTree(ITreeComponent tree)
+    {
+        if (tree is not TreeDefaultViewModel) return null;
+        Interlocked.Increment(ref treeHelpersCreated);
+        return new TreeHelper<TreeDefaultViewModel>(200);
+    }
 
     public INodeHelper? LocateNode(INodeComponent node)
         => node is LocatorNodeViewModel ? new LocatorHelper() : null;
@@ -43,9 +57,16 @@ public sealed class LocatorPlugin : ICliPlugin
 {
     private static int initialized;
     private static int disposed;
+    private static WeakReference? lastInstance;
+
+    /// <summary>Creates a plugin instance and records it weakly for the hot-reload tests.</summary>
+    public LocatorPlugin() => Volatile.Write(ref lastInstance, new WeakReference(this));
 
     public static int Initialized => Volatile.Read(ref initialized);
     public static int Disposed => Volatile.Read(ref disposed);
+
+    /// <summary>The most recently created plugin instance, held weakly so tracking never keeps it alive.</summary>
+    public static WeakReference? LastInstance => Volatile.Read(ref lastInstance);
 
     public string Name => "TestLocator";
 
@@ -64,7 +85,9 @@ public sealed class LocatorPlugin : ICliPlugin
     {
         Volatile.Write(ref initialized, 0);
         Volatile.Write(ref disposed, 0);
+        Volatile.Write(ref lastInstance, null);
         LocatorHelper.Reset();
+        LocatorPluginHelperLocator.Reset();
         LocatorNodeViewModel.ResetMarkCalls();
     }
 }

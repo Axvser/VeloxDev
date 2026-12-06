@@ -186,6 +186,11 @@ internal sealed class WorkflowSession : IAsyncDisposable
             rootType = Scope.Tree.GetType().FullName,
             executionMode = ExecutionMode,
             serviceRoot = WorkflowServices.Root is not null,
+            // 插件是否把某个 root attach 上来；serviceRoot 看的是进程级 facade，可能属于别的宿主。
+            pluginRootAttached = _pluginHost?.RootAttached ?? false,
+            // 只报路径与保留数，不建目录：诊断是只读调用，不该在磁盘上留下副作用。
+            stateDirectory = WorkerStatePaths.ResolveDirectory(Workspace),
+            stateRetention = WorkerStatePaths.RetainedStateFiles,
             allowedCommands = _allowedCommands,
             plugins = DescribePlugins(),
             pluginWarnings = AllPluginWarnings(),
@@ -392,6 +397,10 @@ internal sealed class WorkflowSession : IAsyncDisposable
         }
         catch
         {
+            // 树已经建好，后续装配失败时先关树：否则节点 helper 的 root 订阅与 tick 注册会留在进程里。
+            // 关闭失败不能盖掉真正的异常。
+            try { DisposeTreeAsync(tree).AsTask().GetAwaiter().GetResult(); }
+            catch { /* the original failure is the one to report */ }
             pluginHost.Dispose();
             throw;
         }
@@ -802,8 +811,25 @@ internal sealed class WorkflowSession : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Scope.DisposeAsync().ConfigureAwait(false);
+        // Scope 只关 Agent 侧的连接；树本身要在这里关。关树会卸载组件 helper，释放它们对进程 root 的
+        // 订阅与 tick 注册 —— 这是热重载后旧归档真正可回收的前提。
+        await DisposeTreeAsync(Scope.Tree).ConfigureAwait(false);
         _pluginHost?.Dispose();
         _ownedLogWriter?.Dispose();
+    }
+
+    // 树不保证实现 IDisposable；按能力优先走异步释放，插件树（netstandard）通常只有同步版本。
+    private static async ValueTask DisposeTreeAsync(ITreeComponent tree)
+    {
+        switch (tree)
+        {
+            case IAsyncDisposable asyncDisposable:
+                await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                break;
+            case IDisposable disposable:
+                disposable.Dispose();
+                break;
+        }
     }
 }
 

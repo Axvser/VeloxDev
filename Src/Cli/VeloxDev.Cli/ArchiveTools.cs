@@ -77,7 +77,7 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
     }
 
     [McpServerTool(Name = "GetHostDiagnostics", ReadOnly = true)]
-    [Description("Reports the host wiring behind the tool surface: loaded ICliPlugin implementations and the services each registered, whether a workflow service root is attached, the allowlisted generic commands, and every node's helper type. Use it when a node type exists but its behavior looks absent — for example a node that executes as a no-op because no specialized helper was located.")]
+    [Description("Reports the host wiring behind the tool surface: loaded ICliPlugin implementations and the services each registered, whether a plugin service root is attached, the worker state directory and how many state files it retains, the allowlisted generic commands, and every node's helper type. Use it when a node type exists but its behavior looks absent — for example a node that executes as a no-op because no specialized helper was located.")]
     public string GetHostDiagnostics()
     {
         if (Reject(nameof(GetHostDiagnostics), readOnly: true) is { } denied) return denied;
