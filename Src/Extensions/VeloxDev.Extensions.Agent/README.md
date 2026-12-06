@@ -300,6 +300,17 @@ its kind (`Execute` / `Branch` / `Parallel`), a label and the nodes it names —
 structure at once rather than a nested `ItemsControl`. The graph is frozen once compiled, so the outline is computed
 once and never has to be kept in step.
 
+## File-backed save and load
+
+`WithWorkflowDirectory(existingDir)` registers `SaveWorkflowToFile(path, format?, backup?)` and
+`LoadWorkflowFromFile(path)`. Paths are relative to that directory; absolute paths and anything resolving outside it
+are refused. The save is atomic (temporary file, then replace) and keeps `<path>.bak` by default. The load replaces the
+scope's tree through the host's `WithWorkflowLoader`, so the host must rebind on `TreeChanged`.
+
+`SerializeWorkflow(mode: "full")` returns the document when it fits `WithMaxToolResultChars`; over the cap it returns a
+truncation envelope whose `suggestedTool` is `SaveWorkflowToFile`. Use the file tools for large graphs instead of
+asking the model to retype the document into `LoadWorkflow(json)`.
+
 ## Compiled-run logs
 
 ```csharp
