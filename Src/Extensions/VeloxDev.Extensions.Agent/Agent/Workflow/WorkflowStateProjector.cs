@@ -298,7 +298,7 @@ internal static class WorkflowStateProjector
         };
     }
 
-    private static VeloxJsonObject Descriptor(in CompactValue value)
+    private static VeloxJsonObject Descriptor(in CompactValue value, bool readable = false)
     {
         var descriptor = new VeloxJsonObject
         {
@@ -309,13 +309,16 @@ internal static class WorkflowStateProjector
         // 空串与 null 的长度/哈希相同，只有这个标记能把它们分开。
         if (value.IsNull) descriptor["null"] = true;
 
+        // 只给当前值挂读取入口：增量里的 from 是旧值，可能已经不存在了。
+        if (readable) descriptor["readWith"] = WorkflowValueHash.ReadWithTool;
+
         return descriptor;
     }
 
     private static VeloxJsonValue Render(in CompactValue value, int maxValueChars)
     {
         if (value.IsNull) return VeloxJsonValue.Null;
-        if (maxValueChars > 0 && value.Length > maxValueChars) return Descriptor(value);
+        if (maxValueChars > 0 && value.Length > maxValueChars) return Descriptor(value, readable: true);
 
         return value.Kind switch
         {
@@ -426,7 +429,7 @@ internal readonly struct CompactValue
         Raw = raw;
         IsNull = isNull;
         Length = text?.Length ?? 0;
-        Hash = Fnv(text ?? string.Empty);
+        Hash = WorkflowValueHash.Of(text ?? string.Empty);
     }
 
     internal CompactValueKind Kind { get; }
@@ -486,9 +489,17 @@ internal readonly struct CompactValue
            && Length == other.Length
            && string.Equals(Hash, other.Hash, StringComparison.Ordinal)
            && string.Equals(Text, other.Text, StringComparison.Ordinal);
+}
+
+// 大值指纹的唯一定义：状态快照的 {length,hash} 与 ReadComponentProperty 的分块读必须给出同一个值，
+// 否则模型无法用快照里的 hash 判断自己拿到的正文是不是同一版本。
+internal static class WorkflowValueHash
+{
+    // 描述符里指向分块读取工具的名字；工具改名时这里跟着改。
+    internal const string ReadWithTool = "ReadComponentProperty";
 
     // FNV-1a 64：进程间稳定，大值只比指纹，不去逐字符比较整段文本。
-    private static string Fnv(string text)
+    internal static string Of(string text)
     {
         const ulong offset = 14695981039346656037UL;
         const ulong prime = 1099511628211UL;

@@ -347,7 +347,7 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
         }
     }
 
-    private static bool IsScalarType(Type type)
+    internal static bool IsScalarType(Type type)
         => type == typeof(string) || type == typeof(int) || type == typeof(double) || type == typeof(bool)
            || type == typeof(long) || type == typeof(float) || type == typeof(decimal);
 }

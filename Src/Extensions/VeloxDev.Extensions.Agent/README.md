@@ -56,8 +56,12 @@ server-owned: a missing, stale or never-issued value returns a full snapshot wit
 (`initial` / `stale` / `unknown`) instead of a diff against a baseline the server never handed out.
 When the client's context was compacted, it must omit `sinceVersion`; a version number proves what the
 server issued, not what the client still holds.
-Property values longer than `maxValueChars` (default 256) become `{length, hash}`, so a 12 KB script
-costs a few bytes in the snapshot until the model reads it explicitly.
+Property values longer than `maxValueChars` (default 256) become `{length, hash, readWith}`, so a 12 KB
+script costs a few bytes in the snapshot until the model reads it explicitly. `ReadComponentProperty`
+fetches one such value in `maxChars` chunks by runtime ID and property name; pass `nextOffset` back as
+`offset` and keep the first reply's `hash` as `expectedHash` so an edit between chunks answers
+`status:"stale"` instead of silently mixing two versions. `GetNodeDetail` / `GetNodeDetailById` follow
+the same cap, and `maxValueChars: 0` turns it off.
 
 `TakeSnapshot` / `GetChangesSinceSnapshot` keep their original shape and counters; `GetWorkflowState`
 owns its own version and baseline, so using one pair does not disturb the other.
