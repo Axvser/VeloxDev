@@ -112,7 +112,7 @@ internal sealed class WorkerControlClient : IAsyncDisposable
     public Task<string> PauseAsync(string handle, CancellationToken ct) => SendAsync("pause", new() { ["handle"] = handle }, ct);
     public Task<string> ResumeAsync(string handle, CancellationToken ct) => SendAsync("resume", new() { ["handle"] = handle }, ct);
     public Task<string> StopAsync(string handle, CancellationToken ct) => SendAsync("stop", new() { ["handle"] = handle }, ct);
-    public Task<string> StatusAsync(string handle, int maxDataChars, CancellationToken ct)
+    public Task<string> StatusAsync(string handle, int maxDataChars, int dataOffset, CancellationToken ct)
     {
         if (retiredHandles.Contains(handle))
         {
@@ -131,7 +131,12 @@ internal sealed class WorkerControlClient : IAsyncDisposable
             }));
         }
 
-        return SendAsync("status", new() { ["handle"] = handle, ["maxDataChars"] = maxDataChars }, ct);
+        return SendAsync("status", new()
+        {
+            ["handle"] = handle,
+            ["maxDataChars"] = maxDataChars,
+            ["dataOffset"] = dataOffset,
+        }, ct);
     }
 
     public async Task<string> ListAsync(CancellationToken ct)

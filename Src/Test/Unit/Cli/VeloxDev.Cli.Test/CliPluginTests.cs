@@ -121,7 +121,7 @@ public sealed class CliPluginTests
         while (DateTime.UtcNow < deadline)
         {
             using var status = JsonDocument.Parse(
-                await worker.StatusAsync(handle, 4096, CancellationToken.None));
+                await worker.StatusAsync(handle, 4096, dataOffset: 0, CancellationToken.None));
             if (status.RootElement.TryGetProperty("isRunning", out var running) && !running.GetBoolean())
             {
                 Assert.AreEqual("Completed", status.RootElement.GetProperty("outcome").GetString(),

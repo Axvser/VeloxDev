@@ -213,6 +213,7 @@ internal static class WorkerControlServer
         if (request.Int("startNodeIndex") is { } start) arguments["startNodeIndex"] = start;
         if (request.Int("nodeIndex") is { } nodeIndex) arguments["nodeIndex"] = nodeIndex;
         if (request.Int("maxDataChars") is { } max) arguments["maxDataChars"] = max;
+        if (request.Int("dataOffset") is { } offset) arguments["dataOffset"] = offset;
         if (request.Int("timeoutMs") is { } timeout) arguments["timeoutMs"] = timeout;
         if (request.String("seed") is { } seed) arguments["seed"] = seed;
         if (request.String("handle") is { } handle) arguments["handle"] = handle;

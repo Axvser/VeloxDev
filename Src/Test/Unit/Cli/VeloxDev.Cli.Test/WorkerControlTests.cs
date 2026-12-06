@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using VeloxDev.Cli.Test.Plugin;
@@ -129,7 +131,7 @@ public sealed class WorkerControlTests
         var deadline = DateTime.UtcNow.AddSeconds(10);
         while (DateTime.UtcNow < deadline)
         {
-            var status = JsonDocument.Parse(await worker.StatusAsync(handle, 0, CancellationToken.None));
+            var status = JsonDocument.Parse(await worker.StatusAsync(handle, 0, dataOffset: 0, CancellationToken.None));
             if (status.RootElement.TryGetProperty("isPaused", out var isPaused) && isPaused.GetBoolean())
             {
                 var resumed = JsonDocument.Parse(await worker.ResumeAsync(handle, CancellationToken.None));
@@ -185,8 +187,99 @@ public sealed class WorkerControlTests
             loaded.RootElement.GetProperty("retiredHandles").EnumerateArray().Select(item => item.GetString()).ToList(),
             handle);
 
-        var status = JsonDocument.Parse(await worker.StatusAsync(handle, 0, CancellationToken.None));
+        var status = JsonDocument.Parse(await worker.StatusAsync(handle, 0, dataOffset: 0, CancellationToken.None));
         Assert.AreEqual("Retired", status.RootElement.GetProperty("runStatus").GetString());
         Assert.IsFalse(status.RootElement.GetProperty("isRunning").GetBoolean());
+    }
+
+    [TestMethod]
+    public void TheIsolatedStatusTool_AdvertisesDataPaging()
+    {
+        var method = typeof(WorkerHandleTools).GetMethod(nameof(WorkerHandleTools.GetCompiledRunStatus))!;
+        var parameters = method.GetParameters();
+
+        CollectionAssert.AreEqual(
+            new[] { "handle", "maxDataChars", "dataOffset", "cancellationToken" },
+            parameters.Select(parameter => parameter.Name).ToArray(),
+            "the MCP schema is built from these parameters");
+        Assert.AreEqual(16384, parameters.Single(p => p.Name == "maxDataChars").DefaultValue);
+        Assert.AreEqual(0, parameters.Single(p => p.Name == "dataOffset").DefaultValue);
+
+        var description = method.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+        StringAssert.Contains(description, "nextOffset",
+            "the tool must tell the model how to continue a paged read");
+        StringAssert.Contains(
+            parameters.Single(p => p.Name == "dataOffset")
+                .GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description,
+            "nextOffset");
+    }
+
+    [TestMethod]
+    public async Task AnIsolatedRunPagesItsPayloadAndRetiresAfterTheFinalChunk()
+    {
+        using var fixture = new TestArchive();
+        var tree = new TreeDefaultViewModel();
+        tree.GetHelper().CreateNode(new SlowNodeViewModel { DelayMilliseconds = 1 });
+        var path = fixture.WriteTree(tree);
+        var options = CliOptions.Parse(["mcp", "--archive", path, "--allow-execution",
+            "--assembly", typeof(SlowNodeViewModel).Assembly.Location]);
+
+        await using var host = WorkflowSessionHost.Create(options);
+        await using var worker = new WorkerControlClient(options);
+
+        var payload = new string('p', 300);
+        using var started = JsonDocument.Parse(
+            await worker.StartAsync(host, 0, seed: payload, resume: false, CancellationToken.None));
+        var handle = started.RootElement.GetProperty("handle").GetString()!;
+
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < deadline)
+        {
+            using var listed = JsonDocument.Parse(await worker.ListAsync(CancellationToken.None));
+            var row = listed.RootElement.GetProperty("runs").EnumerateArray().FirstOrDefault(item =>
+                item.TryGetProperty("handle", out var candidate)
+                && string.Equals(candidate.GetString(), handle, StringComparison.OrdinalIgnoreCase));
+            if (row.ValueKind != JsonValueKind.Undefined && !row.GetProperty("isRunning").GetBoolean()) break;
+            await Task.Delay(25);
+        }
+
+        var rebuilt = new StringBuilder();
+        int? nextOffset = 0;
+        var pages = 0;
+        while (nextOffset is int offset)
+        {
+            using var status = JsonDocument.Parse(
+                await worker.StatusAsync(handle, maxDataChars: 32, dataOffset: offset, CancellationToken.None));
+            Assert.AreEqual("ok", status.RootElement.GetProperty("status").GetString(),
+                status.RootElement.ToString());
+
+            var data = status.RootElement.GetProperty("data");
+            Assert.AreEqual("truncated", data.GetProperty("status").GetString(), status.RootElement.ToString());
+            Assert.AreEqual(offset, data.GetProperty("dataOffset").GetInt32());
+            Assert.AreEqual(16, data.GetProperty("hash").GetString()!.Length);
+            rebuilt.Append(data.GetProperty("chunk").GetString());
+
+            var next = data.GetProperty("nextOffset");
+            nextOffset = next.ValueKind == JsonValueKind.Null ? null : next.GetInt32();
+            pages++;
+
+            if (nextOffset is not null)
+            {
+                using var listed = JsonDocument.Parse(await worker.ListAsync(CancellationToken.None));
+                Assert.IsTrue(listed.RootElement.GetProperty("runs").EnumerateArray().Any(item =>
+                        string.Equals(item.GetProperty("handle").GetString(), handle, StringComparison.OrdinalIgnoreCase)),
+                    "a half-read payload keeps the worker-side handle listed");
+            }
+        }
+
+        Assert.IsTrue(pages > 1, "the payload must need more than one page");
+        Assert.AreEqual(payload, JsonDocument.Parse(rebuilt.ToString()).RootElement.GetString(),
+            "concatenating the chunks in order rebuilds the canonical payload");
+
+        using var after = JsonDocument.Parse(
+            await worker.StatusAsync(handle, maxDataChars: 32, dataOffset: 0, CancellationToken.None));
+        Assert.AreEqual("error", after.RootElement.GetProperty("status").GetString(),
+            "the final chunk retired the worker-side handle: " + after.RootElement);
+        StringAssert.Contains(after.RootElement.GetProperty("message").GetString()!, "Unknown run handle");
     }
 }
