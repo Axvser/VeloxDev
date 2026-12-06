@@ -34,6 +34,8 @@ internal static class WorkflowFileSandbox
         var full = Path.GetFullPath(Path.Combine(root, relativePath));
 #if NET8_0_OR_GREATER
         full = ResolveRealPath(full);
+#else
+        RejectReparsePoints(full);
 #endif
 
         var basePath = Path.GetFullPath(root).TrimEnd(
@@ -48,6 +50,35 @@ internal static class WorkflowFileSandbox
 
         return full;
     }
+
+#if !NET8_0_OR_GREATER
+    // netstandard2.0 拿不到 ResolveLinkTarget，只能逐段拒绝重解析点。目录里的 junction 指向别处时，
+    // 拼接出的路径仍然落在配置目录的前缀内，只做前缀检查挡不住它。
+    private static void RejectReparsePoints(string full)
+    {
+        var root = Path.GetPathRoot(full);
+        if (string.IsNullOrEmpty(root)) return;
+
+        var parts = full.Substring(root.Length).Split(
+            new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+            StringSplitOptions.RemoveEmptyEntries);
+
+        var current = root;
+        foreach (var part in parts)
+        {
+            var candidate = Path.Combine(current, part);
+            if (!File.Exists(candidate) && !Directory.Exists(candidate))
+                return;
+
+            // 不可读时让异常上抛（由调用方转成拒绝），失败必须偏向拒绝而不是放行。
+            if ((File.GetAttributes(candidate) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException(
+                    $"'{candidate}' is a symbolic link or junction, which the configured workflow directory does not allow.");
+
+            current = candidate;
+        }
+    }
+#endif
 
 #if NET8_0_OR_GREATER
     // 逐段解析已有分量的链接：只解析末段会漏掉中间目录是 junction 的情况。

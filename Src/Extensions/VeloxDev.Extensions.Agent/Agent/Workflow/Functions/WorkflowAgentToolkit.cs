@@ -3329,8 +3329,8 @@ public sealed class WorkflowAgentToolkit
         }
     }
 
-    [Description("Writes the current workflow to a file under the host-configured workflow directory. The host must call WithWorkflowDirectory, otherwise this tool is absent. The path is relative, the write is atomic, and an existing file is kept as <path>.bak by default. Use this for documents larger than the result cap.")]
-    private string SaveWorkflowToFile(
+    [Description("Writes the current workflow to a file under the host-configured workflow directory. The host must call WithWorkflowDirectory, otherwise this tool is absent. The path is relative, the write is atomic, a per-file .lock stops two processes writing the same file at once, and an existing file is kept as <path>.bak by default. Use this for documents larger than the result cap.")]
+    private async Task<string> SaveWorkflowToFile(
         [Description("Relative path under the workflow directory, e.g. 'graph.json'.")] string path,
         [Description("compact | indented. Default compact.")] string format = "compact",
         [Description("Keep the previous file as <path>.bak before replacing it. Default true.")] bool backup = true)
@@ -3341,61 +3341,43 @@ public sealed class WorkflowAgentToolkit
         if (!compact && !string.Equals(format, "indented", StringComparison.OrdinalIgnoreCase))
             return Error("format must be 'compact' or 'indented'.");
 
+        // 树是 UI 线程的：序列化与计数都先在这里做完，Task.Run 里只碰文件。
         var document = compact
             ? Tree.Serialize(SerializationOptions.Create().WithCompact())
             : Tree.Serialize();
+        var nodeCount = Tree.Nodes.Count;
+        var linkCount = Tree.Links.Count;
 
-        var temp = full + ".tmp";
-        try
+        var written = await Task.Run(() => WriteWorkflowDocument(full, document, backup));
+        if (written.Error is not null) return Error(written.Error);
+
+        return new VeloxJsonObject
         {
-            var directory = Path.GetDirectoryName(full);
-            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-
-            var backupPath = full + ".bak";
-            if (backup && File.Exists(full)) File.Copy(full, backupPath, overwrite: true);
-
-            File.WriteAllText(temp, document);
-            if (File.Exists(full)) File.Replace(temp, full, null);
-            else File.Move(temp, full);
-
-            return new VeloxJsonObject
-            {
-                ["status"] = "ok",
-                ["path"] = full,
-                ["bytes"] = Encoding.UTF8.GetByteCount(document),
-                ["format"] = compact ? "compact" : "indented",
-                ["nodeCount"] = Tree.Nodes.Count,
-                ["linkCount"] = Tree.Links.Count,
-                ["backupPath"] = backup && File.Exists(backupPath) ? backupPath : null,
-            }.ToJson();
-        }
-        catch (Exception ex)
-        {
-            try { if (File.Exists(temp)) File.Delete(temp); } catch { /* best-effort cleanup */ }
-            return Error($"The workflow could not be written: {ex.Message}");
-        }
+            ["status"] = "ok",
+            ["path"] = full,
+            ["bytes"] = written.Bytes,
+            ["format"] = compact ? "compact" : "indented",
+            ["nodeCount"] = nodeCount,
+            ["linkCount"] = linkCount,
+            ["backupPath"] = written.BackupPath,
+        }.ToJson();
     }
 
-    [Description("Restores the workflow from a file under the host-configured workflow directory. Replaces the current tree; the host must rebind on TreeChanged. Uses the host's registered workflow loader, or TreeDefaultViewModel when none was registered.")]
-    private string LoadWorkflowFromFile(
+    [Description("Restores the workflow from a file under the host-configured workflow directory. Replaces the current tree; the host must rebind on TreeChanged. Uses the host's registered workflow loader, or TreeDefaultViewModel when none was registered. A file larger than the scope's WorkflowFileMaxBytes is refused without being read.")]
+    private async Task<string> LoadWorkflowFromFile(
         [Description("Relative path under the workflow directory.")] string path)
     {
         if (!TryResolveWorkflowPath(path, out var full, out var pathError)) return pathError;
-        if (!File.Exists(full)) return Error($"The workflow file was not found: {full}");
 
-        string json;
+        // 读文件放到线程池；大小上限在真正读之前查，超限的文件一个字节都不读。
+        var maxBytes = _scope.WorkflowFileMaxBytes;
+        var read = await Task.Run(() => ReadWorkflowDocument(full, maxBytes));
+        if (read.Error is not null) return Error(read.Error);
+
+        // 不能改成 ConfigureAwait(false)：换树是 UI 线程的事，续体必须回到调用线程。
         try
         {
-            json = File.ReadAllText(full);
-        }
-        catch (Exception ex)
-        {
-            return Error($"The workflow file could not be read: {ex.Message}");
-        }
-
-        try
-        {
-            var restored = _scope.LoadWorkflow(json);
+            var restored = _scope.LoadWorkflow(read.Json!);
             return new VeloxJsonObject
             {
                 ["status"] = "ok",
@@ -3409,6 +3391,91 @@ public sealed class WorkflowAgentToolkit
         catch (Exception ex)
         {
             return Error($"Failed to load the workflow: {ex.Message}");
+        }
+    }
+
+    // 同一条路径上的并发写者用一个 .lock 文件互斥：先到者以 FileShare.None 打开它，后来者最多等 5 秒。
+    // 只有真正打开它的那一方在 finally 里删除——后来者删掉别人的锁会让互斥形同虚设。
+    private static readonly TimeSpan WorkflowFileLockWait = TimeSpan.FromSeconds(5);
+
+    private static (string? Error, long Bytes, string? BackupPath) WriteWorkflowDocument(
+        string full, string document, bool backup)
+    {
+        var temp = full + ".tmp";
+        var backupPath = full + ".bak";
+        var lockPath = full + ".lock";
+        FileStream? lockStream = null;
+        try
+        {
+            var directory = Path.GetDirectoryName(full);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+            var wait = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                try
+                {
+                    lockStream = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                    break;
+                }
+                catch (IOException) when (wait.Elapsed < WorkflowFileLockWait)
+                {
+                    Thread.Sleep(100);
+                }
+                catch (IOException)
+                {
+                    return (
+                        "The workflow file is being written by another process. If no writer is active, "
+                        + $"delete the stale lock file and retry: {lockPath}",
+                        0,
+                        null);
+                }
+            }
+
+            if (backup && File.Exists(full)) File.Copy(full, backupPath, overwrite: true);
+
+            File.WriteAllText(temp, document);
+            if (File.Exists(full)) File.Replace(temp, full, null);
+            else File.Move(temp, full);
+
+            return (null, Encoding.UTF8.GetByteCount(document),
+                backup && File.Exists(backupPath) ? backupPath : null);
+        }
+        catch (Exception ex)
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { /* best-effort cleanup */ }
+            return ($"The workflow could not be written: {ex.Message}", 0, null);
+        }
+        finally
+        {
+            lockStream?.Dispose();
+            if (lockStream is not null)
+            {
+                try { File.Delete(lockPath); } catch { /* best-effort cleanup */ }
+            }
+        }
+    }
+
+    private static (string? Json, string? Error) ReadWorkflowDocument(string full, int maxBytes)
+    {
+        try
+        {
+            if (!File.Exists(full)) return (null, $"The workflow file was not found: {full}");
+
+            if (maxBytes > 0)
+            {
+                var length = new FileInfo(full).Length;
+                if (length > maxBytes)
+                    return (null,
+                        $"The workflow file is {length} bytes, over the {maxBytes}-byte limit "
+                        + "(WorkflowFileMaxBytes). Raise it with WithWorkflowFileMaxBytes or use a smaller file.");
+            }
+
+            return (File.ReadAllText(full), null);
+        }
+        catch (Exception ex)
+        {
+            return (null, $"The workflow file could not be read: {ex.Message}");
         }
     }
 
