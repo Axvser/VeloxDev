@@ -5,16 +5,26 @@
 that view layer to the workflow model.
 
 **For the runtime itself — controls, layout, styles, resources, bindings, themes, visuals, 3D, animation
-contract, diagnostics and pitfalls — read the Easel skill:
-[`SubRepos/Easel/skills/easel-build-winforms-xaml-ui/SKILL.md`](../../../../../SubRepos/Easel/skills/easel-build-winforms-xaml-ui/SKILL.md).**
+contract, diagnostics and pitfalls — read the companion `easel-build-winforms-xaml-ui` skill (distributed with
+Easel; in a source checkout at `SubRepos/Easel/skills/easel-build-winforms-xaml-ui/SKILL.md`).**
 This page only covers the workflow-specific parts: the surface behavior, node/slot/link templates, `ViewPool`,
 connection previews and the template pack.
 
 ## Required project shape
 
-The consuming project needs the Easel generator wired as an analyzer and its `.xaml` files registered as
-`AdditionalFiles`; the Easel skill's opening setup has both the NuGet (`WinForms.Easel.Generator`) and checkout
-forms. The workflow markup also needs this namespace:
+The consuming project needs Easel's XAML generator and every `.xaml` registered as an `AdditionalFiles` item.
+`VeloxDev.WinForms` brings the `WinForms.Easel` runtime; the generator is a separate analyzer package:
+
+```xml
+<ItemGroup>
+  <AdditionalFiles Include="**/*.xaml" />
+</ItemGroup>
+<ItemGroup>
+  <PackageReference Include="WinForms.Easel.Generator" Version="*" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+</ItemGroup>
+```
+
+The workflow markup also needs this namespace:
 
 ```xml
 xmlns:local="clr-namespace:MyApp.Views"

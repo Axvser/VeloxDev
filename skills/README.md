@@ -14,16 +14,17 @@ In every skill:
 - **the API is used as it is meant to be used** — the rules that decide whether the code works at all, rather than an inventory of what exists;
 - **customization happens at the intended seam** — where each extension point is, and the shortcut to avoid.
 
-They are written for a developer who has added a NuGet package or cloned the repository, not for someone maintaining the repository itself.
+They are written for a developer consuming the published packages, not for someone maintaining the repository itself. The directory is self-contained: each skill states the packages it needs and how to add them, and no skill's normal path requires the repository sources. References to `Src/`, `Examples/` and `Src/Test/` are source-checkout reading and are absent when only `skills/` is present.
 
 The `veloxdev-create-workflow` skill's default canvas is the **whole item-template suite** — all seven roles, including the decorator (floating rulers) and the minimap. Its generated node view is the elastic `Viewbox`/layout-only container; extend that container rather than replacing it with a fixed or clipped layout. The file shape is platform-specific — most packs emit markup plus a thin code-behind, while Jalium emits one C# view class per item — so do not read the pack's file layout as a cross-platform contract.
 
-**WinForms XAML UI is documented by Easel, not by these skills.** The full WinForms XAML guide — controls,
-layout, resources/styles/templates, bindings, themes, visuals, 3D and the animation contract — lives at
-[`SubRepos/Easel/skills/easel-build-winforms-xaml-ui/SKILL.md`](../SubRepos/Easel/skills/easel-build-winforms-xaml-ui/SKILL.md).
-The VeloxDev workflow/animation WinForms pages keep only the workflow-specific surface (attached behaviors,
-node/slot/link templates, `ViewPool`, connection previews, Easel's own animation contract) and point there for
-everything generic.
+**WinForms XAML UI is documented by Easel, a companion skill.** The full Easel runtime guide — controls,
+layout, resources/styles/templates, bindings, themes, visuals, 3D and the animation contract — ships with Easel
+as the `easel-build-winforms-xaml-ui` skill (a companion, distributed with Easel; in a source checkout:
+`SubRepos/Easel/skills/easel-build-winforms-xaml-ui/SKILL.md`).
+The VeloxDev workflow/animation WinForms pages keep the workflow-specific surface (attached behaviors,
+node/slot/link templates, `ViewPool`, connection previews, Easel's own animation contract) and carry the project
+setup the workflow surface needs, so the workflow path does not require the companion skill to compile.
 
 ## How a skill is organised
 
@@ -59,7 +60,7 @@ A skill may ship a `references/` directory beside its `SKILL.md`. Those files ar
 
 | Skill | When it fires |
 | --- | --- |
-| `veloxdev-create-workflow` | Building a workflow editor — authoring Tree / Node / Slot / Link ViewModels, compiling and running a graph, arranging a graph, scaffolding all seven item-template views (floating rulers and minimap included), putting the canvas on screen on any of the seven supported GUIs, or customizing the item templates. Building an adapter for a GUI that has none is `veloxdev-create-adapter`. WinForms XAML UI itself is covered by [Easel's skill](../SubRepos/Easel/skills/easel-build-winforms-xaml-ui/SKILL.md). |
+| `veloxdev-create-workflow` | Building a workflow editor — authoring Tree / Node / Slot / Link ViewModels, compiling and running a graph, arranging a graph, scaffolding all seven item-template views (floating rulers and minimap included), putting the canvas on screen on any of the seven supported GUIs, or customizing the item templates. Building an adapter for a GUI that has none is `veloxdev-create-adapter`. WinForms XAML UI itself is covered by the companion `easel-build-winforms-xaml-ui` skill (distributed with Easel; in a source checkout at `SubRepos/Easel/skills/easel-build-winforms-xaml-ui/SKILL.md`). |
 | `veloxdev-drive-workflow-with-ai` | Letting an LLM inspect, build and run a workflow graph — the Workflow Agent tool surface, host policy gates and call budgets, `[AgentContext]` / `*.agentcontext.xml` documentation, switchable skills, MCP servers, and background sub-agents |
 | `veloxdev-create-animation` | Writing VeloxDev interpolation animations — which adapter package to reference, the canonical declaration layout, static-reuse versus create-and-discard, the index forms, flow animations, and the transition half of an adapter for a GUI with no official one (the umbrella is `veloxdev-create-adapter`) |
 | `veloxdev-create-adapter` | Designing or building a GUI adapter from `VeloxDev.Core` — surface metrics, scroll and viewport restore, slot layout, input routing, link hit testing, minimap and grid, the transition scheduler and theme switch, package and TFM layout, and the pitfalls that produce silent misalignment. Use when porting the workflow surface to a GUI the seven official adapters do not cover |

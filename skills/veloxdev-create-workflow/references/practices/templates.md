@@ -105,7 +105,7 @@ The generated files are defaults, not fixtures. The node view's `InputSlot` / `O
 
 ⚙ **The host shell is yours.** These are *item* templates — start from a normal GUI project and add the package. `App`, `Program`, `MainWindow` / `MainPage` / `MainForm`, `MauiProgram` and the app manifest are supplied by your GUI project.
 
-⚙ **The ViewModels are yours.** The tree, node, slot and link ViewModels, your node types and their helpers — see [model.md](model.md). The minimal working set to copy is the Trimmed demo's `ViewModels/Workflow/` folder in a source checkout, or on GitHub if you installed from NuGet.
+⚙ **The ViewModels are yours.** Write the tree, node, slot and link ViewModels, your node types and their helpers from [model.md](model.md). In a source checkout — or on GitHub if you installed from NuGet — the Trimmed demo's `ViewModels/Workflow/` folder is a working set to compare against.
 
 ⚙ **The wiring is yours.** Add the `VeloxDev.<GUI>` package, set the tree's `DataContext` (or `Tree` parameter) to your `ITreeComponent`, and make sure your node view's `DataContext` is your node ViewModel.
 

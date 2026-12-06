@@ -103,5 +103,5 @@ Symptom-first entries, with the rule each one violates and the fix, are in [refe
 - [references/practices/tools.md](references/practices/tools.md) — the complete tool catalogue, execution/job modes, redirects, checkpoints and logs.
 - [references/practices/terminal.md](references/practices/terminal.md) — component DLL, first archive, stdio driver, terminal verification.
 - [references/pitfalls/runtime.md](references/pitfalls/runtime.md) — observed failures: unloaded types, worker crashes/hangs, state not merging, reload refusals, workspace escapes.
-- The project README: `Src/Cli/VeloxDev.Cli/README.md`.
+- The project README: `Src/Cli/VeloxDev.Cli/README.md` (source checkout only; the install and flag references above are part of this skill).
 

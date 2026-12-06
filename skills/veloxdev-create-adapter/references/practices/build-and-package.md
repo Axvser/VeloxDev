@@ -10,11 +10,15 @@
 | You want the canvas inside a control you already own | Still a full adapter; the surface is not separable from the coordinate host. |
 | You will build this GUI more than once | Add an item-template pack after the demo works. |
 
-An adapter is a real cost. The seven official adapters cover most .NET GUIs; derive a new one only when they do not.
+An adapter is a real cost. The seven official adapters cover most .NET GUIs; derive a new one only when they do not. Build with the .NET 8 SDK or later; `LangVersion` must be C# 12 or later.
 
 ## Package layout
 
 Two independent packages, two projects:
+
+```powershell
+dotnet add package VeloxDev.Core
+```
 
 ```text
 Src/Adapters/VeloxDev.<GUI>/                 adapter
@@ -39,11 +43,11 @@ Src/Templates/VeloxDev.<GUI>.Templates/
 ```xml
 <ProjectReference Include="../../Core/VeloxDev.Core/VeloxDev.Core.csproj"
                   Condition="'$(Configuration)' == 'Debug'" />
-<PackageReference Include="VeloxDev.Core" Version="<version>"
+<PackageReference Include="VeloxDev.Core" Version="*"
                   Condition="'$(Configuration)' != 'Debug'" />
 ```
 
-The generator analyzer cannot flow transitively; a project that uses `[VeloxProperty]` / `[VeloxCommand]` / `[WorkflowBuilder.*]` needs its own Debug project reference and Release package reference pair, exactly as Core does.
+The analyzer does not flow through a `ProjectReference`; a project that uses `[VeloxProperty]` / `[VeloxCommand]` / `[WorkflowBuilder.*]` needs its own analyzer reference. The shipped adapters use a Debug project reference and a Release package reference pair, exactly as Core does. Through NuGet, the generator arrives as a dependency of Core.
 
 ⚙ **`VeloxDevLocalCore=true` swaps package references for the working tree.** It is a build-only release aid defined in `Src/Directory.Build.targets`; it applies to projects that actually consume `VeloxDev.Core` or `VeloxDev.Core.Generator`. Do not depend on it for a normal local build.
 
@@ -138,7 +142,7 @@ The platform-specific decisions this order depends on — coordinate host, scale
 
 ## Validation
 
-Build the demo before the template pack. The demo is where the behavior settles; the pack is a transcription of it.
+Build the demo before the template pack. The demo is where the behavior settles; the pack is a transcription of it. The demo paths and the test scripts below are in the VeloxDev source checkout; in your own repository, keep the same checks against your own demo and test projects.
 
 ```bash
 # the demo for the GUI (names follow the platform, not always the adapter;
@@ -177,7 +181,7 @@ Adding a platform to the acceptance suite is one class in `Suites/PlatformSuites
 
 ## Package checklist
 
-- [ ] Adapter and template package versions tracked independently from Core (see the version-management specification).
+- [ ] Adapter and template package versions tracked independently from Core.
 - [ ] Debug uses `ProjectReference`; Release uses `PackageReference` for Core and the generator.
 - [ ] The generator analyzer reference is repeated in every project that uses its attributes.
 - [ ] `ThemeManager.SetPlatformInterpolator` is called once at startup.

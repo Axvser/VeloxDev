@@ -4,7 +4,7 @@
 
 ## 1. The component library
 
-A plain class library is enough. No adapter package, no XAML, no view files.
+A plain class library is enough. No adapter package, no XAML, no view files. `VeloxDev.Core` brings the generator through NuGet; add `VeloxDev.Core.Generator` explicitly only when the project references a checkout.
 
 `MyNodes/MyNodes.csproj`
 

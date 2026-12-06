@@ -191,7 +191,7 @@ Use the framework's dispatcher-priority type when it has one, and `NonPriority` 
 
 ⚙ Copy the shape of `Examples/Transition/<GUI>/Demo`: a window listing one case per sampler, a case that starts a real transition on a real control, and a payload the automation can read.
 
-⚙ If the project also runs the acceptance suite, an adapter is registered in two places — `Drivers/DemoCatalog.cs` (one line) and `Suites/PlatformSuites.cs` (one class that opens and closes the demo). `Src/Test/AutoTest/AGENTS.md` is the operating guide.
+⚙ If the project also runs the acceptance suite, an adapter is registered in two places — `Drivers/DemoCatalog.cs` (one line) and `Suites/PlatformSuites.cs` (one class that opens and closes the demo). In a VeloxDev source checkout, `Src/Test/AutoTest/AGENTS.md` is the operating guide.
 
 ⚙ The acceptance suite verifies **every published sampler** (`Src/Test/AutoTest/Samplers/`): most against a closed form; the framework-object samplers that cannot be constructed in a process without the XAML/MAUI runtime are exercised in a real running app by the AT suite. A coverage test fails if a published sampler has no entry in either list. Adding a sampler means adding its row there.
 

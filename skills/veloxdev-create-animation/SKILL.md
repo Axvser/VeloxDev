@@ -21,12 +21,15 @@ Identify the project's GUI, then reference **one** package. Versions are deliber
 | Blazor / Razor | `VeloxDev.Razor` |
 | Jalium | `VeloxDev.Jalium` |
 
+```powershell
+dotnet add package VeloxDev.WPF   # or the adapter for your GUI; brings Core
+```
+
 The adapter package brings `VeloxDev.Core` in transitively, so that one reference is enough. Add `VeloxDev.Core` explicitly when you also want its non-UI parts.
 
 If the project's GUI is not in that table, read [references/practices/adapter.md](references/practices/adapter.md) before writing animation code.
 
-⚙ **WinForms' visual XAML uses Easel's own animation engine, not HWND controls.** The trigger-action, keyframe, composition and interpolation guide is in
-[Easel's animation reference](../../SubRepos/Easel/skills/easel-build-winforms-xaml-ui/references/animation.md). Easel needs no adapter installation or backend registration. The adapter's `Transition<T>` does not join Easel's animation layer, triggers or binding precedence; XAML-driven animation uses `VisualTransition` and trigger actions. `Transition<VisualElement>` writes the CLR wrapper at local-value precedence, which is not a replacement for trigger animation. See [references/practices/winforms-xaml.md](references/practices/winforms-xaml.md) for the WinForms-XAML specifics. The rest of this page applies to plain WinForms code and the other six adapters.
+⚙ **WinForms' visual XAML uses Easel's own animation engine, not HWND controls.** The trigger-action, keyframe, composition and interpolation guide is in the companion `easel-build-winforms-xaml-ui` skill's animation reference (distributed with Easel; in a source checkout at `SubRepos/Easel/skills/easel-build-winforms-xaml-ui/references/animation.md`). Easel needs no adapter installation or backend registration. The adapter's `Transition<T>` does not join Easel's animation layer, triggers or binding precedence; XAML-driven animation uses `VisualTransition` and trigger actions. `Transition<VisualElement>` writes the CLR wrapper at local-value precedence, which is not a replacement for trigger animation. See [references/practices/winforms-xaml.md](references/practices/winforms-xaml.md) for the WinForms-XAML specifics. The rest of this page applies to plain WinForms code and the other six adapters.
 
 `using VeloxDev.TransitionSystem;` covers the everyday API — `Transition<T>`, `TransitionEffect`, `Eases`, `TransitionEffects`, `PathIndex`, the event args and the path exceptions. The support types live one namespace down: `using VeloxDev.TransitionSystem.Abstractions;` is needed when you name `TransitionProperty` (`ReadableMembers` / `Members`), `InterpolatorCore`, or a scheduler / interpreter / host base. Every adapter exposes the same `VeloxDev.TransitionSystem` surface. Six of the seven also declare the generic `Property<TValue>` overload; **Razor offers typed overloads only** (`int`, `string?`, `double`, `float`, `decimal`, the `System.Drawing` structs and the `System.Numerics` types), so generic `Property` code does not compile there unchanged.
 
@@ -86,7 +89,7 @@ Transition<Border>.Create()
 | Pause, resume, seek, set a rate, stop | [references/practices/control-and-samplers.md](references/practices/control-and-samplers.md#controlling-a-running-animation) |
 | Interpolate a custom type | [references/practices/control-and-samplers.md](references/practices/control-and-samplers.md#custom-samplers) |
 | Animate a link's travelling highlight / a flow | [references/practices/flow.md](references/practices/flow.md) |
-| Animate a WinForms visual XAML element (Easel `VisualTransition`, trigger actions or element `Transitions`) | [references/practices/winforms-xaml.md](references/practices/winforms-xaml.md) · [Easel contract](../../SubRepos/Easel/skills/easel-build-winforms-xaml-ui/references/animation.md) |
+| Animate a WinForms visual XAML element (Easel `VisualTransition`, trigger actions or element `Transitions`) | [references/practices/winforms-xaml.md](references/practices/winforms-xaml.md) · companion `easel-build-winforms-xaml-ui` skill |
 | Build an adapter for another GUI | [references/practices/adapter.md](references/practices/adapter.md) |
 
 ## Pitfalls
@@ -103,6 +106,8 @@ Read the symptom first, then the pitfall file. Each entry is a failure the repos
 | An adapter drops frames, hangs, or animates at two frames | [references/pitfalls/adapter.md](references/pitfalls/adapter.md) |
 
 ## Reference
+
+⚙ Source-checkout references: optional, and absent when only `skills/` is present.
 
 ⚙ `Examples/Transition/<GUI>/Demo` — one runnable demo per supported GUI, all exercising the same API. (Blazor's is nested one level deeper: `Examples/Transition/Blazor/Demo/Demo`.) `SamplerSubject.cs` is the object the animations write into; `SamplerProbe.cs` is one row per sampler and the two indexed paths. Both are `internal` to the demo project — read them for the shape, do not reference them. Blazor has no `SamplerSubject.cs`; it animates a plain `INotifyPropertyChanged` model (`Demo/Demo/Models/BoxModel.cs`).
 

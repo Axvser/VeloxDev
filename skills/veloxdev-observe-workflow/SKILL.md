@@ -9,6 +9,10 @@ Make a compiled workflow observable from the outside: one run trace, node and br
 
 Package: **`VeloxDev.Extensions.Telemetry`** (namespace `VeloxDev.Extensions.Telemetry`). It depends on `VeloxDev.Core`; its optional DI adapter uses `Microsoft.Extensions.DependencyInjection.Abstractions`. It is workflow runtime telemetry, not the Agent Framework instrumentation in `VeloxDev.Extensions.Agent` (`UseAgentTelemetry`).
 
+```powershell
+dotnet add package VeloxDev.Extensions.Telemetry
+```
+
 ⚙ **Register once with the host container.** `services.AddVeloxTelemetry(...)` registers a scoped `IRuntimeContextConfigurator`; `WorkflowApp.CreateRun(tree)` attaches the bridge and the run scope disposes it. The package owns this adapter itself — no separate telemetry-DI package is needed. `VeloxTelemetry.Attach` remains the manual path for hosts without a container.
 
 ```csharp
@@ -64,6 +68,8 @@ await new RuntimeEngine().RunAsync(graph, context, ct);
 | An alert never fires although the failure is visible | [references/pitfalls/telemetry.md](references/pitfalls/telemetry.md) |
 
 ## Reference
+
+⚙ Source-checkout references: optional, and absent when only `skills/` is present.
 
 ⚙ `Src/Extensions/VeloxDev.Extensions.Telemetry/` — `VeloxTelemetry.Attach`, `TelemetryOptions`, `TelemetryObserver`, `TelemetryErrorSink`, `TelemetryCheckpointStore`, `TelemetryHealthSnapshot`, `TelemetryNames`.
 

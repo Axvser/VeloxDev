@@ -7,7 +7,13 @@ description: Write ViewModels with VeloxDev's source generators — observable p
 
 Write a class that the compile-time generators turn into a full ViewModel — properties that notify, commands with cancellation, a result channel and a semaphore, collection hooks — without hand-writing `INotifyPropertyChanged` plumbing or a `RelayCommand`.
 
-Package: **`VeloxDev.Core`** (runtime, namespace `VeloxDev.MVVM`) plus the analyzer-only package **`VeloxDev.Core.Generator`**. The generator does not flow to consumers through NuGet or `ProjectReference`: reference it in the project that declares the generated members — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`. No GUI adapter is needed.
+Package: **`VeloxDev.Core`** (runtime, namespace `VeloxDev.MVVM`). The source generator ships as the analyzer-only package **`VeloxDev.Core.Generator`** and comes with Core through NuGet. A `ProjectReference` to a checkout does not carry analyzers, so reference the generator explicitly in the project that declares generated members — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`. No GUI adapter is needed.
+
+```powershell
+dotnet add package VeloxDev.Core
+```
+
+⚙ **Verify generation with one member.** `[VeloxProperty] private string _name = "";` plus a read of `Name` compiles only when the generator ran. `dotnet msbuild -getItem:Analyzer` lists the analyzer; `<EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>` writes the generated sources for inspection.
 
 ⚙ **The class is `partial`.** The MVVM, command, tick and workflow generators match on the `partial` modifier; the theme generator has its own predicate. A non-partial class produces no file, no warning and no error. A `partial record` or `partial struct` is not a target at all: the MVVM/command pipeline requires a `ClassDeclarationSyntax`, and the theme generator has its own `ClassDeclarationSyntax`-only predicate.
 
@@ -57,6 +63,8 @@ The workflow idiom is **fields for plain state, `partial` properties for anythin
 | The generated file collides with another class | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
 
 ## Reference
+
+⚙ Source-checkout references: optional, and absent when only `skills/` is present.
 
 ⚙ `Examples/MVVM/Common/Lib/CommandGalleryViewModel.cs` — one method per accepted `[VeloxCommand]` signature: typed, single-parameter (including a tuple), generic-method and `ValueTask` forms. `Examples/MVVM/WPF/Demo/MainWindowViewModel.cs` and `Examples/MVVM/Avalonia/Demo/ViewModels/MainWindowViewModel.cs` add properties, collection hooks, validators and the lock / interrupt / clear lifecycle.
 

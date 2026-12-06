@@ -3,8 +3,8 @@
 Easel's XAML surface animates itself: the engine ships inside Easel (`Easel.Animation`), and markup trigger actions,
 `KeyFrameAnimation`, `TriggerActionGroup`, `VisualTransition` and element `Transitions` need no adapter package or
 backend registration. The full guide — timing, markup actions, element transitions, animatable types and
-composition timing — is Easel's:
-[`SubRepos/Easel/skills/easel-build-winforms-xaml-ui/references/animation.md`](../../../../SubRepos/Easel/skills/easel-build-winforms-xaml-ui/references/animation.md).
+composition timing — is in the companion `easel-build-winforms-xaml-ui` skill's animation reference (distributed
+with Easel; in a source checkout at `SubRepos/Easel/skills/easel-build-winforms-xaml-ui/references/animation.md`).
 
 ## Use Easel's API
 
@@ -23,7 +23,8 @@ Easel.Visuals.VisualTransition.Animate(
 `VisualTransition.Animate` and the trigger actions write frames at `Easel.BindingPriority.Animation` and hold the
 reached value at `Easel.BindingPriority.LocalValue` when they complete or are stopped. An element-level `Transitions`
 entry instead releases the animation layer when it ends, so the trigger/style value shows through; the first style
-application is suppressed. See [the Easel reference](../../../../SubRepos/Easel/skills/easel-build-winforms-xaml-ui/references/animation.md#element-transitions).
+application is suppressed. See the companion `easel-build-winforms-xaml-ui` skill's animation reference, section
+"element transitions".
 
 The adapter's `Transition<T>` builder does **not** join Easel's animation layer, trigger system or binding precedence; it writes CLR wrappers at local-value precedence. Use `VisualTransition` and the trigger actions above for XAML-driven animation.
 
