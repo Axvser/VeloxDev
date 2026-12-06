@@ -13,7 +13,8 @@ Prefer read-side batching and stable handles over unnecessary re-reading:
 
 **Other efficiency tools:**
 
-- **GetWorkflowState** — versioned compact snapshot; pass the last `version` back to receive only the delta (added/removed/modified nodes and links). Large property values come back as `{length, hash}`, so it is the cheapest whole-graph refresh. If your context was compacted and you no longer hold the earlier snapshot, omit `sinceVersion`; a version alone cannot prove you still have the baseline.
+- **GetWorkflowState** — versioned compact snapshot; pass the last `version` back to receive only the delta (added/removed/modified nodes and links). Large property values come back as `{length, hash, readWith}`, so it is the cheapest whole-graph refresh. Read one back with **ReadComponentProperty** instead of re-reading the whole graph. If your context was compacted and you no longer hold the earlier snapshot, omit `sinceVersion`; a version alone cannot prove you still have the baseline.
+- **ReadComponentProperty** — pages one large scalar/enum value (by runtime ID + property name) in `maxChars` chunks. Pass `nextOffset` back as `offset`; `nextOffset` is null on the last chunk. Keep the first reply's `hash` and pass it as `expectedHash` on later chunks so a mid-read edit answers `status:'stale'` instead of mixing two versions. `GetNodeDetail`/`GetNodeDetailById` also report large values as `{length, hash, readWith}`.
 - **TakeSnapshot** / **GetChangesSinceSnapshot** — diff only, avoids re-reading everything.
 - **FindNodes** — filter by type name or property value, avoids manual filtering of ListNodes.
 - **SearchForward / SearchReverse / SearchAllRelative** — graph traversal without walking connections manually.

@@ -105,6 +105,7 @@ public sealed class WorkflowAgentToolkit
             T(ListNodes, nameof(ListNodes), AgentActionCategory.Read),
             T(GetNodeDetail, nameof(GetNodeDetail), AgentActionCategory.Read),
             T(GetNodeDetailById, nameof(GetNodeDetailById), AgentActionCategory.Read),
+            T(ReadComponentProperty, nameof(ReadComponentProperty), AgentActionCategory.Read),
             T(ListConnections, nameof(ListConnections), AgentActionCategory.Read),
             T(GetTypeSchema, nameof(GetTypeSchema), AgentActionCategory.Read),
             T(GetWorkflowSummary, nameof(GetWorkflowSummary), AgentActionCategory.Read),
@@ -447,7 +448,8 @@ public sealed class WorkflowAgentToolkit
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "ListNodes", "GetNodeDetail", "GetNodeDetailById", "ListConnections", "GetTypeSchema",
+            "ListNodes", "GetNodeDetail", "GetNodeDetailById", "ReadComponentProperty",
+            "ListConnections", "GetTypeSchema",
             "GetWorkflowSummary", "GetComponentContext",
             "ListComponentCommands", "GetChangesSinceSnapshot", "TakeSnapshot",
             "GetFullTopology", "FindNodes", "ResolveSlotId", "ListSlotProperties",
@@ -675,27 +677,29 @@ public sealed class WorkflowAgentToolkit
         }.ToJson();
     }
 
-    [Description("Gets full detail of a node by index: properties, slots with connections. x/y/w/h are WORLD coordinates — the same frame CreateNode and SetNodePosition take, unaffected by the canvas zoom. Use ListComponentCommands for commands.")]
+    [Description("Gets full detail of a node by index: properties, slots with connections. x/y/w/h are WORLD coordinates — the same frame CreateNode and SetNodePosition take, unaffected by the canvas zoom. Scalar/enum values longer than maxValueChars appear as {length,hash,readWith} instead of their text; read one back with ReadComponentProperty using this node's id and the property name. Use ListComponentCommands for commands.")]
     private string GetNodeDetail(
-        [Description("Zero-based index of the node.")] int nodeIndex)
+        [Description("Zero-based index of the node.")] int nodeIndex,
+        [Description("Longest scalar/enum value to inline. Longer values become {length,hash,readWith}. 0 = no cap.")] int maxValueChars = 256)
     {
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
-        return BuildNodeDetailJson(node, nodeIndex);
+        return BuildNodeDetailJson(node, nodeIndex, maxValueChars);
     }
 
-    [Description("Gets full detail of a node by runtime ID. Stable across add/remove.")]
+    [Description("Gets full detail of a node by runtime ID. Stable across add/remove. Scalar/enum values longer than maxValueChars appear as {length,hash,readWith}; read one back with ReadComponentProperty using this id and the property name.")]
     private string GetNodeDetailById(
-        [Description("Runtime ID of the node.")] string runtimeId)
+        [Description("Runtime ID of the node.")] string runtimeId,
+        [Description("Longest scalar/enum value to inline. Longer values become {length,hash,readWith}. 0 = no cap.")] int maxValueChars = 256)
     {
         var (node, index) = FindNodeById(runtimeId);
         if (node == null)
             return Error(
                 $"Node '{runtimeId}' not found. Runtime IDs belong to the currently loaded tree; after " +
                 "LoadArchive or a tree replacement, call ListNodes or FindNodes to get the current ID.");
-        return BuildNodeDetailJson(node, index);
+        return BuildNodeDetailJson(node, index, maxValueChars);
     }
 
-    private string BuildNodeDetailJson(INodeComponent node, int nodeIndex)
+    private string BuildNodeDetailJson(INodeComponent node, int nodeIndex, int maxValueChars)
     {
         var world = node.GetWorldAnchor();
         var size = node.GetWorldSize();
@@ -712,7 +716,7 @@ public sealed class WorkflowAgentToolkit
             ["h"] = size.Height,
         };
 
-        AppendScalarProperties(obj, node);
+        AppendScalarProperties(obj, node, maxValueChars);
 
         // Build slot→property name mapping for richer context
         var slotPropertyMap = BuildSlotPropertyMap(node);
@@ -753,13 +757,141 @@ public sealed class WorkflowAgentToolkit
                 slotObj["src"] = sources;
             }
 
-            AppendScalarProperties(slotObj, slot);
+            AppendScalarProperties(slotObj, slot, maxValueChars);
             slotsArr.Add(slotObj);
         }
         obj["slots"] = slotsArr;
 
         return obj.ToJson();
     }
+
+    [Description("Reads one scalar or enum property of any component (node, slot or link) by runtime ID, in chunks. Use this when GetNodeDetail or GetWorkflowState reports a value as {length,hash,readWith} — that descriptor means the text was too large to inline. offset and maxChars count UTF-16 characters. Pass the returned nextOffset back as offset to get the next chunk; nextOffset is null on the last chunk. totalLength and hash describe the whole value, so concatenating chunks in order rebuilds it exactly. To keep chunks from two versions apart, pass the hash from the first reply as expectedHash: if the value changed, the reply is status:'stale' with the new totalLength/hash and no chunk — restart at offset 0.")]
+    private string ReadComponentProperty(
+        [Description("Runtime ID of the component (node, slot or link).")] string runtimeId,
+        [Description("Property name as reported by GetNodeDetail, GetWorkflowState or ListNodes.")] string propertyName,
+        [Description("UTF-16 character offset into the value. Default 0.")] int offset = 0,
+        [Description("Maximum characters in this chunk. Default 8192; must be positive and at most 65536.")] int maxChars = 8192,
+        [Description("Optional hash of the whole value from an earlier reply. When supplied and the value differs, the reply is status:'stale'.")] string? expectedHash = null)
+    {
+        const int hardMaxChars = 65536;
+
+        if (offset < 0)
+            return PropertyReadError(runtimeId, propertyName, "offset must be 0 or greater.");
+        if (maxChars <= 0)
+            return PropertyReadError(runtimeId, propertyName, "maxChars must be greater than 0.");
+        if (maxChars > hardMaxChars)
+            return PropertyReadError(
+                runtimeId, propertyName, $"maxChars must be at most {hardMaxChars}; {maxChars} is too large.");
+
+        var component = FindComponentById(runtimeId);
+        if (component is null)
+            return PropertyReadError(
+                runtimeId, propertyName,
+                $"Component '{runtimeId}' was not found. Runtime IDs belong to the currently loaded tree; " +
+                "after LoadArchive or a tree replacement, call ListNodes or FindNodes to get the current ID.");
+
+        object? raw = null;
+        var found = false;
+        foreach (var property in WorkflowStateTracker.ScalarProperties(component))
+        {
+            if (!string.Equals(property.Key, propertyName, StringComparison.Ordinal)) continue;
+            raw = property.Value;
+            found = true;
+            break;
+        }
+
+        if (!found)
+        {
+            // 同一份 AIContext 数据能区分三种失败：没这个成员、有但不是标量、有但读不出来。
+            var declared = FindProperty(component, propertyName);
+            if (declared is null)
+                return PropertyReadError(
+                    runtimeId, propertyName,
+                    $"Property '{propertyName}' was not found on {AgentTypeNames.SimpleOf(component)}. " +
+                    "Check the spelling against GetNodeDetail or GetWorkflowState.");
+            if (!declared.Value.CanRead)
+                return PropertyReadError(
+                    runtimeId, propertyName, $"Property '{propertyName}' is not readable.");
+            if (declared.Value.Type is not { } declaredType
+                || (!WorkflowStateTracker.IsScalarType(declaredType) && !declaredType.IsEnum))
+                return PropertyReadError(
+                    runtimeId, propertyName,
+                    $"Property '{propertyName}' is not a scalar or enum ({declared.Value.Type?.Name ?? "unknown"}); " +
+                    "ReadComponentProperty reads only scalar and enum values.");
+            return PropertyReadError(
+                runtimeId, propertyName,
+                $"Property '{propertyName}' is declared as a scalar but could not be read from " +
+                $"{AgentTypeNames.SimpleOf(component)}.");
+        }
+
+        // 状态快照与这里必须同源：CompactValue 的规范化文本同时给出长度与 FNV 指纹。
+        var compact = CompactValue.Of(raw);
+        var text = compact.Text ?? string.Empty;
+        var totalLength = text.Length;
+        var hash = compact.Hash;
+
+        if (expectedHash is not null && !string.Equals(expectedHash, hash, StringComparison.OrdinalIgnoreCase))
+        {
+            var stale = new VeloxJsonObject
+            {
+                ["status"] = "stale",
+                ["id"] = runtimeId,
+                ["property"] = propertyName,
+                ["offset"] = offset,
+                ["maxChars"] = maxChars,
+                ["totalLength"] = totalLength,
+                ["hash"] = hash,
+                ["expectedHash"] = expectedHash,
+                ["nextOffset"] = VeloxJsonValue.Null,
+                ["message"] = $"The value changed since expectedHash was captured (now {totalLength} characters, hash {hash}). " +
+                              "No chunk was returned; restart at offset 0.",
+            };
+            if (raw is null) stale["null"] = true;
+            return stale.ToJson();
+        }
+
+        string chunk;
+        int? nextOffset;
+        if (offset >= totalLength)
+        {
+            // 越过末尾是合法的：返回空块，不再指向下一块。
+            chunk = string.Empty;
+            nextOffset = null;
+        }
+        else
+        {
+            // 只有字符串按 maxChars 切；数字/布尔/枚举的文本一次性给完。
+            var take = raw is string ? Math.Min(maxChars, totalLength - offset) : totalLength - offset;
+            chunk = text.Substring(offset, take);
+            var end = offset + take;
+            nextOffset = end < totalLength ? end : null;
+        }
+
+        var result = new VeloxJsonObject
+        {
+            ["status"] = "ok",
+            ["id"] = runtimeId,
+            ["property"] = propertyName,
+            ["offset"] = offset,
+            ["maxChars"] = maxChars,
+            ["totalLength"] = totalLength,
+            ["chunk"] = chunk,
+            ["nextOffset"] = nextOffset.HasValue ? VeloxJsonValue.From(nextOffset.Value) : VeloxJsonValue.Null,
+            ["hash"] = hash,
+        };
+        if (raw is null) result["null"] = true;
+        return result.ToJson();
+    }
+
+    // 分块读的错误形状带上 id / property，模型不必从 message 里再解析它们。
+    private static string PropertyReadError(string runtimeId, string propertyName, string message)
+        => new VeloxJsonObject
+        {
+            ["status"] = "error",
+            ["id"] = runtimeId,
+            ["property"] = propertyName,
+            ["message"] = message,
+        }.ToJson();
 
     [Description("Lists visible connections, compact (id / sid / rid). Without arguments it keeps the original bare array. Pass nodeIndex to keep only links touching that node and direction to choose out / in / any; maxLinks + offset page the result. A filtered or paged reply is an envelope with total / returned / truncated / nextOffset.")]
     private string ListConnections(
@@ -1281,10 +1413,10 @@ public sealed class WorkflowAgentToolkit
         return _tracker.GetChangesSinceLastSnapshot();
     }
 
-    [Description("Returns a compact, versioned snapshot of the whole graph, or only what changed since the version you pass. First call (or any stale/missing sinceVersion) returns a full snapshot: nodeCols + nodes rows and linkCols + links rows, keyed by RuntimeId. Pass the returned version as sinceVersion to get only addedNodes/removedNodes/modifiedNodes and addedLinks/removedLinks. Property values longer than maxValueChars appear as {length,hash} instead of their text, so a large script is never dumped. Prefer this over ListNodes + ListConnections when you need a state refresh. If your context was compacted and you no longer hold the previous snapshot, omit sinceVersion — a version alone cannot prove you still have the baseline.")]
+    [Description("Returns a compact, versioned snapshot of the whole graph, or only what changed since the version you pass. First call (or any stale/missing sinceVersion) returns a full snapshot: nodeCols + nodes rows and linkCols + links rows, keyed by RuntimeId. Pass the returned version as sinceVersion to get only addedNodes/removedNodes/modifiedNodes and addedLinks/removedLinks. Property values longer than maxValueChars appear as {length,hash,readWith} instead of their text, so a large script is never dumped; read one back with ReadComponentProperty using its node id and property name. Prefer this over ListNodes + ListConnections when you need a state refresh. If your context was compacted and you no longer hold the previous snapshot, omit sinceVersion — a version alone cannot prove you still have the baseline.")]
     private string GetWorkflowState(
         [Description("The version a previous GetWorkflowState reply returned. Omit (or pass a stale value) for a full snapshot.")] long? sinceVersion = null,
-        [Description("Longest property value to inline. Longer values become {length,hash}. 0 = no cap.")] int maxValueChars = 256,
+        [Description("Longest property value to inline. Longer values become {length,hash,readWith}. 0 = no cap.")] int maxValueChars = 256,
         [Description("true = compact JSON (default); false = indented JSON.")] bool compact = true)
     {
         return _tracker.GetWorkflowState(sinceVersion, maxValueChars, compact);
@@ -3883,7 +4015,7 @@ public sealed class WorkflowAgentToolkit
     /// Multiplying back by the live scale answers in the frame the caller is already working in.
     /// </para>
     /// </remarks>
-    private static void AppendScalarProperties(VeloxJsonObject obj, object target)
+    private static void AppendScalarProperties(VeloxJsonObject obj, object target, int maxValueChars = 0)
     {
         foreach (var prop in PropertiesOf(target))
         {
@@ -3896,7 +4028,8 @@ public sealed class WorkflowAgentToolkit
                 pt == typeof(long) || pt == typeof(float) || pt == typeof(decimal))
             {
                 var val = prop.Get(target);
-                obj[prop.Name] = val != null ? VeloxJsonValue.From(val) : VeloxJsonValue.Null;
+                obj[prop.Name] = CappedScalar(
+                    val, val != null ? VeloxJsonValue.From(val) : VeloxJsonValue.Null, maxValueChars);
             }
             else if (pt == typeof(Type))
             {
@@ -3904,9 +4037,29 @@ public sealed class WorkflowAgentToolkit
             }
             else if (pt.IsEnum)
             {
-                obj[prop.Name] = prop.Get(target)?.ToString();
+                var val = prop.Get(target);
+                // 枚举的旧行为是 null 就不出现这个成员，这里保持不变。
+                obj[prop.Name] = val is null
+                    ? null
+                    : CappedScalar(val, VeloxJsonValue.From(val.ToString()), maxValueChars);
             }
         }
+    }
+
+    // 超过上限的标量只留指纹与原长度，正文由 ReadComponentProperty 按 id + 属性名分块取回。
+    private static VeloxJsonValue CappedScalar(object? raw, VeloxJsonValue inline, int maxValueChars)
+    {
+        if (maxValueChars <= 0 || raw is null) return inline;
+
+        var compact = CompactValue.Of(raw);
+        if (compact.Length <= maxValueChars) return inline;
+
+        return new VeloxJsonObject
+        {
+            ["length"] = compact.Length,
+            ["hash"] = compact.Hash,
+            ["readWith"] = WorkflowValueHash.ReadWithTool,
+        };
     }
 
     /// <summary>
