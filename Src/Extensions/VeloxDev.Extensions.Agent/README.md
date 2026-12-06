@@ -304,8 +304,10 @@ once and never has to be kept in step.
 
 `WithWorkflowDirectory(existingDir)` registers `SaveWorkflowToFile(path, format?, backup?)` and
 `LoadWorkflowFromFile(path)`. Paths are relative to that directory; absolute paths and anything resolving outside it
-are refused. The save is atomic (temporary file, then replace) and keeps `<path>.bak` by default. The load replaces the
-scope's tree through the host's `WithWorkflowLoader`, so the host must rebind on `TreeChanged`.
+are refused. Tree access stays on the calling thread and file I/O runs on the thread pool, so a large document does not
+block the UI. The save holds `<path>.lock` (5-second wait), is atomic (temporary file, then replace) and keeps
+`<path>.bak` by default. The load is capped by `WithWorkflowFileMaxBytes` (default 64 MiB, `0` = no cap) and replaces
+the scope's tree through the host's `WithWorkflowLoader`, so the host must rebind on `TreeChanged`.
 
 `SerializeWorkflow(mode: "full")` returns the document when it fits `WithMaxToolResultChars`; over the cap it returns a
 truncation envelope whose `suggestedTool` is `SaveWorkflowToFile`. Use the file tools for large graphs instead of

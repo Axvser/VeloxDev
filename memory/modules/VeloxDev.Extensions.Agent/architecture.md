@@ -117,7 +117,7 @@ WorkflowAgentScope                      Agent/Workflow/WorkflowAgentScope.cs
 | `StartCompiledWorkflow` | 与 `RunCompiledWorkflow` 同一条编译+引擎路径，但**立刻**返回一个句柄 |
 | `PauseCompiledRun` / `ResumeCompiledRun` | 门：停在下一个节点边界 / 放行 |
 | `StopCompiledRun` | 取消（`outcome = Cancelled`），留下的位置仍在 store 里 |
-| `GetCompiledRunStatus` | `isRunning` / `outcome` / `isPaused` / `failures` / 日志尾 / `logFile`；**看到结束时它会把这个句柄退休**，之后再问就是未知句柄。`data` 超过 `maxDataChars`（默认 16 KiB）时换成截断信封 |
+| `GetCompiledRunStatus` | `isRunning` / `outcome` / `isPaused` / `failures` / 日志尾 / `logFile`；`data` 超过 `maxDataChars`（默认 16 KiB）时换成 `{status:"truncated", dataOffset, totalLength, hash, chunk, nextOffset}`，把 `nextOffset` 当 `dataOffset` 继续读。结束且数据完整交付后才退休；读了一半的句柄留给 `ClearFinishedRuns` |
 | `ContinueCompiledWorkflow` | 从 store 里最后一次检查点起新一轮（已完成的节点不再驱动） |
 | `ListCompiledRuns` / `ClearFinishedRuns` | 找回句柄 / 释放已结束的句柄（运行中的不动）。句柄不再只能靠 `GetCompiledRunStatus` 退休 |
 
@@ -139,7 +139,9 @@ WorkflowAgentScope                      Agent/Workflow/WorkflowAgentScope.cs
 
 **一树一道读写门**：`WorkflowAgentScope.TreeGate` 是 `ConditionalWeakTable<ITreeComponent, ToolGate>` 里的每树一个 `ToolGate`（FIFO 异步读写门）。`TrackedAIFunction` 按类别取模式：`Read` / `Interact` 取 `ToolAccess.Shared`，`Edit` / `Execute` 取 `ToolAccess.Exclusive`；同一批读者可并发，写者与所有调用互斥。FIFO 保证连续读不饿死写者，取消的等待者不占槽。唯一豁免是 `SubAgentAgentToolkit` 的 `WaitSubAgents`（`TrackedAIFunction` 的 `gated: false`）：它要等孩子跑完，而孩子继续跑就要取同一把门。父 scope 与子 scope 共享同一把门；它防的是读写交错，不是 lost update（没有版本检查）。宿主若只给了旧的 `ToolPipeline.MutationGate`（`SemaphoreSlim`），退化为全互斥。
 
-**图的保存/恢复在工具面上**：`SerializeWorkflow` 默认 `mode=full` 返回 `Tree.Serialize()`；`skeleton` 只给节点位置/类型/槽数与链接，`summary` 只给计数/类型分布/槽位统计，两者都走 `CapText(maxChars)` 的截断信封。`LoadWorkflow` 走 `WorkflowAgentScope.WithWorkflowLoader`（默认 `TreeDefaultViewModel` 反序列化）**换掉 scope 的 `Tree`**，并触发 `TreeChanged` —— 宿主必须把画布重新绑到新树，否则界面还连着旧树。
+**图的保存/恢复在工具面上**：`SerializeWorkflow(full)` 在 `MaxToolResultChars` 内返回 `Tree.Serialize()`；超过上限时返回截断信封，`suggestedTool` 指向 `SaveWorkflowToFile`（宿主配了 `WithWorkflowDirectory` 时）。`skeleton` / `summary` 走 `CapText(maxChars)`。`SaveWorkflowToFile` / `LoadWorkflowFromFile` 只在 `WithWorkflowDirectory` 非空时注册；路径相对，`WorkflowFileSandbox` 锁在目录内（net8 解析链接，netstandard2.0 拒绝重解析点）。两个工具是 `async Task<string>`：树访问留在调用线程，文件读写走 `Task.Run`；保存用 `<path>.lock`（`FileShare.None`，5 秒）互斥、temp + replace、默认留 `.bak`；读取受 `WorkflowFileMaxBytes`（默认 64 MiB）约束。`LoadWorkflow` / `LoadWorkflowFromFile` 走 `WorkflowAgentScope.WithWorkflowLoader`（默认 `TreeDefaultViewModel` 反序列化）**换掉 scope 的 `Tree`**，并触发 `TreeChanged` —— 宿主必须把画布重新绑到新树；不订阅事件就还在画旧树。
+
+**低成本读图在工具面上**：`GetWorkflowState(sinceVersion?, maxValueChars?, compact?, maxNodes?, nodeOffset?, skeleton?)` 返回列式 compact 全量快照（`nodeCols`/`nodes`、`linkCols`/`links`，身份一律 RuntimeId）或只含新增/删除/修改节点与连线的 delta。版本是进程内全局单调，`sinceVersion` 只有等于本 tracker 上一次发出的版本才给 diff；其余（null/过期/别的 tracker）返回 `full:true` 与 `reason`。`maxNodes`/`nodeOffset` 分页节点并只保留两端都在本页的连线（`linksOmitted`）；`skeleton` 只给 `[id,type]` 与连线端点，不带标题/几何/slot/props。分页与骨架是局部视图：不签发版本、清掉旧基线，`resumable:false`，下一次不带 `sinceVersion` 的完整读重新建立基线。属性值超过 `maxValueChars` 只给 `{length,hash,readWith}`；正文由 `ReadComponentProperty(runtimeId, propertyName, offset, maxChars, expectedHash?)` 按 UTF-16 字符分块取回，`expectedHash` 与快照/详情里的 FNV-1a-64 指纹同源，值变了返回 `stale`。`GetNodeDetail`/`GetNodeDetailById` 的 `maxValueChars` 默认 256，0 才不截断。delta 的 `from` 只给指纹，不塞旧全文。客户端上下文被压缩后必须省略 `sinceVersion`，版本号不能证明它还持有基线。旧 `TakeSnapshot`/`GetChangesSinceSnapshot` 保留自己的形状与计数器。
 
 **token 预算**：`WithMaxTokens` + `WorkflowAgentScope.TokenUsageStage`（pipeline 阶段）把 `AgentTurnCompleted.Usage` 与 `AgentUsageReported` 都累加进 `Input/Output/TotalTokens`；`ResetTokenUsage` 清账。流式路径的用量是独立事件，不累加它就等于流式回合不花钱。
 
@@ -210,9 +212,12 @@ MAUI 是 `AttachSession`，Jalium 是 `SubscribeTree`，WinForms 是 `LoadDemo`�
 |---|---|
 | 工具清单 / 分类 / 某个工具的 JSON 形状 | `Agent/Workflow/Functions/WorkflowAgentToolkit.cs` |
 | 哪些工具算「只读」、脏标记怎么落 | `WorkflowAgentToolkit.BuildQueryToolNames` + `AccountAsync` / `AccountingStage`（`IsQueryTool` 只管预算分档；标脏见 §三 第 7 步） |
-| 结果规模（分页、截断信封、全局字符上限） | `WorkflowAgentToolkit` 各工具的 `max*` 参数 + `CappedJson`；全局那道在 `TrackedAIFunction.CapResult` / `ToolPipeline.MaxResultChars`（scope：`WithMaxToolResultChars`） |
+| 结果规模（分页、截断信封、全局字符上限、文件通道） | `WorkflowAgentToolkit` 各工具的 `max*` 参数 + `CappedJson`；全局那道在 `TrackedAIFunction.CapResult` / `ToolPipeline.MaxResultChars`（scope：`WithMaxToolResultChars`）；大文档走 `SaveWorkflowToFile` / `LoadWorkflowFromFile` + `WorkflowFileSandbox` |
+| 低成本读图 / 差分状态 | `GetWorkflowState`（`WorkflowStateTracker.GetWorkflowState` + `Agent/Workflow/WorkflowStateProjector.cs`） |
+| 运行结果分页 | `GetCompiledRunStatus(handle, maxDataChars, dataOffset)`；`data` 截断信封里的 `chunk` 是 canonical JSON 文本 |
+| 大值分页读 | `ReadComponentProperty` + `WorkflowValueHash`（同一 FNV-1a-64 指纹；`GetNodeDetail` 的 `maxValueChars` 默认 256） |
 | 并发（多 scope 同树） | `WorkflowAgentScope.TreeGate`（`ToolGate`）+ `TrackedAIFunction` 的取门分支（共享/独占） |
-| 图的保存/恢复 | `SerializeWorkflow` / `LoadWorkflow`、`WorkflowAgentScope.WithWorkflowLoader` / `TreeChanged` |
+| 图的保存/恢复 | `SerializeWorkflow` / `LoadWorkflow`、`SaveWorkflowToFile` / `LoadWorkflowFromFile`（`WithWorkflowDirectory` + `WorkflowFileSandbox` + `WithWorkflowFileMaxBytes`）、`WorkflowAgentScope.WithWorkflowLoader` / `TreeChanged` |
 | token 账 | `WorkflowAgentScope.WithMaxTokens` / `TokenUsageStage` / `ResetTokenUsage`；事件在 `Agent/Pipelines/AgentEvent.cs` |
 | 工具预算（三档、拒绝文案、重置流程） | `WorkflowAgentToolkit.CheckInvocation`、`AccountAsync`、`ResetToolCallLimit`、`BudgetRefusal` 的根/子分叉、`Agent/Workflow/Functions/ToolCallLedger.cs`（树共享的那口锅）。**上限本身**由 `WithMax{Tool,Read,Write}ToolCalls` 设，三个都 `BumpVersion()` —— 门（`CheckInvocation`）读的是实时属性，包络读的是缓存文本，不 bump 就会让模型读到一个不被执行的上限。**`Bypass` 是门的例外**：三道次数上限跳过、账也不记（`AccountAsync`），包络（`AppendBudgets`）相应改说「Bypass 模式下不生效」——文案与门必须同源，否则模型会围着一堵不存在的墙规划 |
 | 子代理（派发 / 窄化 / 任意深度为什么终止） | `Agent/SubAgents/`（见 `sub-agents.md`） |
