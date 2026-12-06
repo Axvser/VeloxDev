@@ -78,7 +78,7 @@ Query it with `GetCompileStatus` (returns `{i, id, t, order, chainIndex, offset,
 `RunCompiledWorkflow` and `GetNodeResult` wait for the run to end. When the run may be long, may need holding, or you have other work to do meanwhile, use the handle form instead:
 
 1. **Start** — `StartCompiledWorkflow(nodeIndex, seed?)` returns a handle at once; the run keeps going on the host's thread.
-2. **Poll** — `GetCompiledRunStatus(handle)` reports `isRunning`, `runStatus`, `outcome` (`Completed` / `Cancelled` / `Failed` — the precise reading, since `runStatus` shares `Stopped` between failure and cancellation), `isPaused`, attempts, failures, final data and the log tail. `ListCompiledRuns` finds a handle you lost.
+2. **Poll** — `GetCompiledRunStatus(handle)` reports `isRunning`, `runStatus`, `outcome` (`Completed` / `Cancelled` / `Failed` — the precise reading, since `runStatus` shares `Stopped` between failure and cancellation), `isPaused`, attempts, failures, final data and the log tail. A final `data` over `maxDataChars` is paged as `{status:'truncated', dataOffset, maxChars, totalLength, hash, chunk, nextOffset}`: pass `nextOffset` back as `dataOffset` until it is null, then concatenate `chunk`. A finished run is retired only after its last chunk is delivered. `ListCompiledRuns` finds a handle you lost.
 3. **Hold or end** — `PauseCompiledRun` / `ResumeCompiledRun` / `StopCompiledRun`.
 4. **Continue after a checkpoint** — `ContinueCompiledWorkflow(...)` carries on from the saved checkpoint: nodes it records as done are not driven again.
 5. **Retire** — `ClearFinishedRuns` releases finished handles; running ones are left alone.

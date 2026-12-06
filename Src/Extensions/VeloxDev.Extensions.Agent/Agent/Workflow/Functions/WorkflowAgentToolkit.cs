@@ -2653,11 +2653,15 @@ public sealed class WorkflowAgentToolkit
         return Ok($"Cleared {removed} finished compiled run(s).");
     }
 
-    [Description("Reports on a run started by StartCompiledWorkflow / ContinueCompiledWorkflow: isRunning, runStatus, outcome (Completed / Cancelled / Failed — the precise reading, since runStatus shares 'Stopped' between a failure and a cancellation), isPaused, attempts, endedWithError, the final data, failures (the failures the run recorded, as records: phase / level / message / attempt / order), the last lines of the log, and logFile (an absolute path when the host sent the lines to a file — open it with your own file tool for the whole log). Also the way to learn a run has finished: a completed run's outcome stops being 'Unknown'. A payload over maxDataChars is replaced by a truncation envelope. A finished run is retired once it has been reported, so a later call with the same handle returns an unknown-handle error.")]
+    [Description("Reports on a run started by StartCompiledWorkflow / ContinueCompiledWorkflow: isRunning, runStatus, outcome (Completed / Cancelled / Failed — the precise reading, since runStatus shares 'Stopped' between a failure and a cancellation), isPaused, attempts, endedWithError, the final data, failures (the failures the run recorded, as records: phase / level / message / attempt / order), the last lines of the log, and logFile (an absolute path when the host sent the lines to a file — open it with your own file tool for the whole log). Also the way to learn a run has finished: a completed run's outcome stops being 'Unknown'. A payload over maxDataChars is split: data becomes {status:'truncated', dataOffset, maxChars, totalLength, hash, chunk, nextOffset} and you pass nextOffset back as dataOffset until nextOffset is null; concatenate the chunks in order to rebuild the canonical JSON, and compare hash if you suspect it changed. A finished run is retired only after its final data chunk has been delivered (or its data already fits); a run abandoned half-read stays listed until ClearFinishedRuns.")]
     private string GetCompiledRunStatus(
         [Description("The handle returned when the run was started.")] string handle,
-        [Description("Maximum characters of the final data payload. 0 = no cap.")] int maxDataChars = 16384)
+        [Description("Maximum characters of the final data payload per reply. 0 = no cap.")] int maxDataChars = 16384,
+        [Description("UTF-16 character offset into the canonical data payload. Default 0; pass the reply's nextOffset to continue.")] int dataOffset = 0)
     {
+        if (dataOffset < 0) return Error("dataOffset must be 0 or greater.");
+        if (maxDataChars < 0) return Error("maxDataChars must be 0 or greater (0 = no cap).");
+
         if (!TryGetRun(handle, out var run, out var error)) return error;
 
         var context = run.Context!;
@@ -2666,6 +2670,7 @@ public sealed class WorkflowAgentToolkit
         // —— 「还在跑」的回答配上一具已经被退休的句柄，再问就成了未知句柄。
         // 读任务而不是 context.IsRunning：后者是引擎在后台线程里才置起来的，抢在同一瞬会读到「没在跑」。
         var finished = run.Task.IsCompleted;
+        var (data, dataComplete) = PagedRunData(context.Data, maxDataChars, dataOffset);
         var status = new VeloxJsonObject
         {
             ["status"] = "ok",
@@ -2676,7 +2681,7 @@ public sealed class WorkflowAgentToolkit
             ["isPaused"] = run.Gate.IsPaused,
             ["attempts"] = context.Attempt,
             ["endedWithError"] = context.EndedWithError,
-            ["data"] = CappedJson(context.Data, maxDataChars),
+            ["data"] = data,
             ["failureCount"] = run.FailureCount,
             ["failures"] = VeloxJsonValue.From(run.SnapshotFailures().Select(FailureJson)),
             ["logCount"] = context.Logs.Count,
@@ -2686,9 +2691,9 @@ public sealed class WorkflowAgentToolkit
         if (run.Escaped is { } escaped)
             status["escaped"] = escaped.Message;
 
-        // A finished run is dropped once it has been reported: the handle has told its story, and the task and the
-        // cancellation source go with it. Asking again afterwards is an unknown handle, which is the honest answer.
-        if (finished)
+        // 只有「结束且数据已完整交付」才退休：大载荷可能还差几块，先退休会让后面的块永远读不到。
+        // 模型读了一半就放弃时，ClearFinishedRuns 仍然可以释放句柄。
+        if (finished && dataComplete)
         {
             lock (_runsGate) _runs.Remove(run.Handle);
             run.Cts.Dispose();
@@ -3981,24 +3986,48 @@ public sealed class WorkflowAgentToolkit
         }.ToJson();
     }
 
-    // 把一段载荷按渲染后的长度封顶。模型要的是「太大、换个问法」，而不是被整段替换成一句
-    // 全局截断提示——后者连载荷里有什么都说不出来。
-    private static VeloxJsonValue CappedJson(object? data, int maxChars)
+    // 载荷分块与 ReadComponentProperty 同一套偏移语义：UTF-16 字符、nextOffset 为 null 表示最后一块。
+    // 未分页且不超限时保留原载荷的形状，模型不必为一个完整的小值额外解包。
+    private static (VeloxJsonValue Data, bool Complete) PagedRunData(
+        object? data, int maxDataChars, int dataOffset)
     {
         var value = DataJson(data);
-        if (maxChars <= 0) return value;
+        var canonical = value.ToJson();
 
-        var json = value.ToJson();
-        if (json.Length <= maxChars) return value;
+        if (dataOffset == 0 && (maxDataChars <= 0 || canonical.Length <= maxDataChars))
+            return (value, true);
 
-        return new VeloxJsonObject
+        var totalLength = canonical.Length;
+        string chunk;
+        int? nextOffset;
+        if (dataOffset >= totalLength)
+        {
+            // 越过末尾是合法的：空块且没有下一块，调用方据此确认自己已经读完了。
+            chunk = string.Empty;
+            nextOffset = null;
+        }
+        else
+        {
+            var take = maxDataChars <= 0
+                ? totalLength - dataOffset
+                : Math.Min(maxDataChars, totalLength - dataOffset);
+            chunk = canonical.Substring(dataOffset, take);
+            var end = dataOffset + take;
+            nextOffset = end < totalLength ? end : null;
+        }
+
+        var paged = new VeloxJsonObject
         {
             ["status"] = "truncated",
-            ["message"] = $"The payload was {json.Length} characters, over the {maxChars}-character limit. Read the run's output in smaller pieces or narrow what it produces.",
-            ["originalLength"] = json.Length,
-            ["limit"] = maxChars,
-            ["preview"] = json.Substring(0, maxChars),
+            ["dataOffset"] = dataOffset,
+            ["maxChars"] = maxDataChars,
+            ["totalLength"] = totalLength,
+            // 与 ReadComponentProperty 共用的 FNV-1a 指纹，用来确认各块拼自同一份载荷。
+            ["hash"] = WorkflowValueHash.Of(canonical),
+            ["chunk"] = chunk,
+            ["nextOffset"] = nextOffset.HasValue ? VeloxJsonValue.From(nextOffset.Value) : VeloxJsonValue.Null,
         };
+        return (paged, nextOffset is null);
     }
 
     /// <summary>A node's position in the <b>world</b> frame — the one the placement tools take.</summary>
