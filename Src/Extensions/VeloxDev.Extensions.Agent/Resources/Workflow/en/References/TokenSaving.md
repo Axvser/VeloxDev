@@ -13,6 +13,7 @@ Prefer read-side batching and stable handles over unnecessary re-reading:
 
 **Other efficiency tools:**
 
+- **GetWorkflowState** — versioned compact snapshot; pass the last `version` back to receive only the delta (added/removed/modified nodes and links). Large property values come back as `{length, hash}`, so it is the cheapest whole-graph refresh. If your context was compacted and you no longer hold the earlier snapshot, omit `sinceVersion`; a version alone cannot prove you still have the baseline.
 - **TakeSnapshot** / **GetChangesSinceSnapshot** — diff only, avoids re-reading everything.
 - **FindNodes** — filter by type name or property value, avoids manual filtering of ListNodes.
 - **SearchForward / SearchReverse / SearchAllRelative** — graph traversal without walking connections manually.
@@ -30,6 +31,7 @@ Prefer read-side batching and stable handles over unnecessary re-reading:
 | Need… | Use… |
 |---|---|
 | Quick orient (counts + distinct types) | **GetWorkflowSummary** |
+| Whole graph state, then deltas | **GetWorkflowState** |
 | Compact node list | **ListNodes** |
 | Full graph (nodes + slots + connections, one call) | **GetFullTopology** |
 | One node's full detail | **GetNodeDetail** / **GetNodeDetailById** |

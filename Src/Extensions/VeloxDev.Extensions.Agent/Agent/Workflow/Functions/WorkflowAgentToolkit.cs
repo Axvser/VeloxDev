@@ -118,6 +118,7 @@ public sealed class WorkflowAgentToolkit
             T(ListCreatableTypes, nameof(ListCreatableTypes), AgentActionCategory.Read),
             T(ValidateWorkflow, nameof(ValidateWorkflow), AgentActionCategory.Read),
             T(GetFullTopology, nameof(GetFullTopology), AgentActionCategory.Read),
+            T(GetWorkflowState, nameof(GetWorkflowState), AgentActionCategory.Read),
             T(CompileWorkflow, nameof(CompileWorkflow), AgentActionCategory.Read),
             T(CompileNodeResult, nameof(CompileNodeResult), AgentActionCategory.Read),
             T(GetCompileStatus, nameof(GetCompileStatus), AgentActionCategory.Read),
@@ -450,6 +451,7 @@ public sealed class WorkflowAgentToolkit
             "GetWorkflowSummary", "GetComponentContext",
             "ListComponentCommands", "GetChangesSinceSnapshot", "TakeSnapshot",
             "GetFullTopology", "FindNodes", "ResolveSlotId", "ListSlotProperties",
+            "GetWorkflowState",
             "GetEnumSlotByValue", "GetLinkDetail", "GetNodeStatistics", "ListCreatableTypes",
             "ValidateWorkflow", "SearchForward", "SearchReverse", "SearchAllRelative",
             "IsConnected", "FindPath", "RequestSelection", "RequestConfirmation", "ResetToolCallLimit",
@@ -1277,6 +1279,15 @@ public sealed class WorkflowAgentToolkit
     private string GetChangesSinceSnapshot()
     {
         return _tracker.GetChangesSinceLastSnapshot();
+    }
+
+    [Description("Returns a compact, versioned snapshot of the whole graph, or only what changed since the version you pass. First call (or any stale/missing sinceVersion) returns a full snapshot: nodeCols + nodes rows and linkCols + links rows, keyed by RuntimeId. Pass the returned version as sinceVersion to get only addedNodes/removedNodes/modifiedNodes and addedLinks/removedLinks. Property values longer than maxValueChars appear as {length,hash} instead of their text, so a large script is never dumped. Prefer this over ListNodes + ListConnections when you need a state refresh. If your context was compacted and you no longer hold the previous snapshot, omit sinceVersion — a version alone cannot prove you still have the baseline.")]
+    private string GetWorkflowState(
+        [Description("The version a previous GetWorkflowState reply returned. Omit (or pass a stale value) for a full snapshot.")] long? sinceVersion = null,
+        [Description("Longest property value to inline. Longer values become {length,hash}. 0 = no cap.")] int maxValueChars = 256,
+        [Description("true = compact JSON (default); false = indented JSON.")] bool compact = true)
+    {
+        return _tracker.GetWorkflowState(sinceVersion, maxValueChars, compact);
     }
 
     [Description("Marks the workflow tree as dirty so the view refreshes consistently. When the host has not enabled automatic dirty marking, call it exactly once at the end of a mutation task; when it has, the framework already does it.")]

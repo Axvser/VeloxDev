@@ -12,7 +12,7 @@ namespace VeloxDev.AI.Workflow.Functions;
 [Flags]
 public enum WorkflowToolCategory
 {
-    /// <summary>Read-only inspection: ListNodes, GetNodeDetail, GetTypeSchema, GetFullTopology, ...</summary>
+    /// <summary>Read-only inspection: ListNodes, GetNodeDetail, GetTypeSchema, GetFullTopology, GetWorkflowState, ...</summary>
     Query = 1 << 0,
 
     /// <summary>Structural graph edits: move/resize/create/delete/connect/patch, slot collections, undo/redo.</summary>

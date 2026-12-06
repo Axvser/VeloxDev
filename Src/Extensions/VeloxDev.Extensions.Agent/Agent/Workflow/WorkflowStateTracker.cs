@@ -17,11 +17,75 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
     private readonly object _sync = new();
     private VeloxJsonObject? _lastSnapshot;
     private long _version;
+    private CompactGraph? _stateBaseline;
+    private long _stateVersion;
+
+    // 进程内全局单调：两个 tracker 各自从 1 开始时，A 的版本会被 B 误认成自己的基线。
+    private static long stateVersionSequence;
 
     /// <summary>
     /// Current snapshot version number (monotonically increasing).
     /// </summary>
     public long Version => Volatile.Read(ref _version);
+
+    /// <summary>
+    /// Returns a versioned compact snapshot of the workflow, or the delta since the version the caller holds.
+    /// </summary>
+    /// <param name="sinceVersion">
+    /// The <c>version</c> a previous call returned. Passing the tracker's last issued version yields a delta;
+    /// any other value (including <see langword="null"/>) yields a full snapshot.
+    /// </param>
+    /// <param name="maxValueChars">
+    /// The longest scalar value to inline. Longer values become a <c>{length, hash}</c> descriptor. <c>0</c>
+    /// means no cap.
+    /// </param>
+    /// <param name="compact">
+    /// <see langword="true"/> for compact JSON; <see langword="false"/> for an indented document.
+    /// </param>
+    /// <returns>The snapshot or delta as JSON text.</returns>
+    /// <remarks>
+    /// <para>
+    /// The version and the baseline belong to this method alone, so the legacy <see cref="TakeSnapshot"/> /
+    /// <see cref="GetChangesSinceLastSnapshot"/> pair keeps its own counters and semantics.
+    /// </para>
+    /// <para>
+    /// A diff is only ever computed against a version this tracker issued and still remembers. A caller whose
+    /// context was compacted, or that passes a version this tracker never handed out, receives a full snapshot
+    /// with <c>status:"full"</c> and a <c>reason</c> instead of a diff against the wrong baseline.
+    /// </para>
+    /// </remarks>
+    public string GetWorkflowState(long? sinceVersion = null, int maxValueChars = 256, bool compact = true)
+    {
+        lock (_sync)
+        {
+            // 每次调用都按当前树重建，所以模型改完图直接再读即可，不必先 TakeSnapshot。
+            var current = WorkflowStateProjector.Capture(_tree);
+            VeloxJsonObject result;
+
+            if (sinceVersion is { } baseline && baseline == _stateVersion && _stateBaseline is not null)
+            {
+                _stateVersion = Interlocked.Increment(ref stateVersionSequence);
+                result = WorkflowStateProjector.BuildDiff(
+                    _stateBaseline, current, baseline, _stateVersion, maxValueChars);
+            }
+            else
+            {
+                string reason;
+                if (sinceVersion is null)
+                    reason = "initial";
+                else if (_stateBaseline is null || sinceVersion.Value > _stateVersion)
+                    reason = "unknown";
+                else
+                    reason = "stale";
+
+                _stateVersion = Interlocked.Increment(ref stateVersionSequence);
+                result = WorkflowStateProjector.BuildFull(current, _stateVersion, reason, maxValueChars);
+            }
+
+            _stateBaseline = current;
+            return result.ToJson(compact ? VeloxJsonFormat.Compact : VeloxJsonFormat.Indented);
+        }
+    }
 
     /// <summary>
     /// Takes a snapshot of the current tree state and stores it internally.
@@ -229,7 +293,7 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
         return diff;
     }
 
-    private static string GetRuntimeId(object component)
+    internal static string GetRuntimeId(object component)
     {
         // Convention: every workflow component's Helper provides a stable RuntimeId (the source
         // generator implements IRuntimeIdentifiable on all workflow components). Falling back to
@@ -250,28 +314,40 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
     /// </remarks>
     private static void AppendScalarProps(VeloxJsonObject obj, object target)
     {
+        foreach (var property in ScalarProperties(target))
+            obj[property.Key] = property.Value is Enum enumeration
+                ? enumeration.ToString()
+                : property.Value is null ? VeloxJsonValue.Null : VeloxJsonValue.From(property.Value);
+    }
+
+    // 紧凑投影与旧快照共用同一份属性抽取，保证两条读路径看到的成员集合一致。
+    internal static IEnumerable<KeyValuePair<string, object?>> ScalarProperties(object target)
+    {
         var accessor = AIContextTreeRegistry.FindAccessor(target);
-        if (accessor is null) return;
+        if (accessor is null) yield break;
 
         foreach (var member in AIContextDirectory.Shared.MembersAcross(accessor.TypeName, "Properties"))
         {
             if (!member.Has(AIContextFlags.CanRead)) continue;
             if (accessor.MemberType(member.Name) is not { } memberType) continue;
+            if (!IsScalarType(memberType) && !memberType.IsEnum) continue;
 
-            if (memberType == typeof(string) || memberType == typeof(int) || memberType == typeof(double) ||
-                memberType == typeof(bool) || memberType == typeof(long) || memberType == typeof(float) ||
-                memberType == typeof(decimal))
+            object? value;
+            try
             {
-                if (accessor.TryGet(target, member.Name, out var val))
-                    obj[member.Name] = val != null ? VeloxJsonValue.From(val) : VeloxJsonValue.Null;
+                value = accessor.TryGet(target, member.Name, out var read) ? read : null;
             }
-            else if (memberType.IsEnum)
+            catch
             {
-                // Enum-typed properties (e.g. selector/routing state) are captured as their
-                // name string so diff output stays human-readable and detects changes.
-                if (accessor.TryGet(target, member.Name, out var val))
-                    obj[member.Name] = val != null ? VeloxJsonValue.From(val.ToString()) : VeloxJsonValue.Null;
+                // 读取会抛的成员按「读不到」处理：一个属性不该让整张快照失败。
+                continue;
             }
+
+            yield return new KeyValuePair<string, object?>(member.Name, value);
         }
     }
+
+    private static bool IsScalarType(Type type)
+        => type == typeof(string) || type == typeof(int) || type == typeof(double) || type == typeof(bool)
+           || type == typeof(long) || type == typeof(float) || type == typeof(decimal);
 }

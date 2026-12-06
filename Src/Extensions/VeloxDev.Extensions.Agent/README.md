@@ -6,7 +6,7 @@
 
 | Module | Description |
 |---|---|
-| **Workflow Agent** | `WorkflowAgentScope` + `WorkflowAgentToolkit`: 60+ function-calling tools that let an Agent add/remove nodes & links, patch properties, execute nodes, compile routing, inspect/preview/apply the tree's layout solution, and lay out the canvas |
+| **Workflow Agent** | `WorkflowAgentScope` + `WorkflowAgentToolkit`: 60+ function-calling tools that let an Agent add/remove nodes & links, patch properties, execute nodes, compile routing, inspect/preview/apply the tree's layout solution, lay out the canvas, and read a versioned compact graph state (`GetWorkflowState`) |
 | **Compiler support** (via `VeloxDev.Extensions.Execution`) | `CompileWorkflow` / `GetCompileStatus` / `RunCompiledWorkflow` (chain-level execution) / `GetExecutionLog`; **holding and carrying on** a run (`StartCompiledWorkflow`, `PauseCompiledRun`, `ResumeCompiledRun`, `StopCompiledRun`, `GetCompiledRunStatus`, `ContinueCompiledWorkflow`) together with the checkpointing behind them (`CheckpointEx`, `FileCheckpointStore`) |
 | **MCP** | `McpScope` (stdio local + remote Streamable HTTP), `McpAgentToolkit` (Agent-managed servers), global bindable status VM (`McpStatusViewModel`) — **usable on its own** via `McpScope.CreateContextProvider()` |
 | **Skills** | `SkillScope` + `ISkillSource` (embedded documents, or Agent-Skills folders on disk), per-skill enable/disable, bindable `SkillsViewModel` — **usable on its own** via `SkillScope.CreateContextProvider()` |
@@ -45,6 +45,22 @@ reaches the model twice. The provider is the single source of tools.
 await.** Register it while on the UI thread. The prompt, by contrast, is rendered on the agent's own
 thread: bind `Mcp.Status.Servers` / `Skills.Status.Skills` from your UI, and read their `Snapshot`
 counterparts from anywhere else.
+
+## Reading graph state cheaply
+
+`GetWorkflowState` is the state surface to prefer when the model needs the whole graph. The first call
+returns a compact, columnar snapshot keyed by runtime ID (`nodeCols` + `nodes`, `linkCols` + `links`).
+Pass the returned `version` back as `sinceVersion` and the next call returns only
+`addedNodes` / `removedNodes` / `modifiedNodes` and `addedLinks` / `removedLinks`. The version is
+server-owned: a missing, stale or never-issued value returns a full snapshot with `reason`
+(`initial` / `stale` / `unknown`) instead of a diff against a baseline the server never handed out.
+When the client's context was compacted, it must omit `sinceVersion`; a version number proves what the
+server issued, not what the client still holds.
+Property values longer than `maxValueChars` (default 256) become `{length, hash}`, so a 12 KB script
+costs a few bytes in the snapshot until the model reads it explicitly.
+
+`TakeSnapshot` / `GetChangesSinceSnapshot` keep their original shape and counters; `GetWorkflowState`
+owns its own version and baseline, so using one pair does not disturb the other.
 
 ## Multimodal input
 
