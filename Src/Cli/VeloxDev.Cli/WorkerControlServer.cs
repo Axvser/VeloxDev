@@ -26,7 +26,13 @@ internal static class WorkerControlServer
                 case "--log-file": log = Next(args, ref i); break;
                 case "--workspace": workspace = Next(args, ref i); break;
                 case "--control-token": token = Next(args, ref i); break;
-                case "--control-port": int.TryParse(Next(args, ref i), out port); break;
+                case "--control-port":
+                    if (!int.TryParse(Next(args, ref i), out port) || port is < 0 or > 65535)
+                    {
+                        Console.Error.WriteLine("worker: --control-port requires a TCP port number");
+                        return 2;
+                    }
+                    break;
                 }
         }
         if (archive is null || token is null)

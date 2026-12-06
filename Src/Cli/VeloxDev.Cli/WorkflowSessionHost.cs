@@ -131,7 +131,7 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
     {
         lock (_gate)
         {
-            if (_disposed) throw new ObjectDisposedException(nameof(WorkflowSessionHost));
+            ObjectDisposedException.ThrowIf(_disposed, this);
             _leases++;
             return new SessionLease(this, _current);
         }
@@ -176,12 +176,12 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
         using var lease = Acquire();
         // In-process execution reaches this method; isolated execution tools are counted where they start the
         // worker, so the two paths never both count one run.
-        var counted = lease.Session.IsExecutionResultTool(name) && MetricsEnabled;
+        var counted = WorkflowSession.IsExecutionResultTool(name) && MetricsEnabled;
         if (counted) Metrics.RunStarted();
         try
         {
             var result = await lease.Session.InvokeToolAsync(name, arguments, cancellationToken).ConfigureAwait(false);
-            if (lease.Session.IsExecutionResultTool(name))
+            if (WorkflowSession.IsExecutionResultTool(name))
                 result = AttachRunCsv(lease.Session, name, result);
             RecordToolCall(name, DescribeArguments(arguments), ok: true, ResultChars(result),
                 Stopwatch.GetElapsedTime(started), error: null);
@@ -340,7 +340,7 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
             bool inProcess;
             lock (_gate)
             {
-                if (_disposed) throw new ObjectDisposedException(nameof(WorkflowSessionHost));
+                ObjectDisposedException.ThrowIf(_disposed, this);
                 inProcess = _current.InProcessExecution;
             }
 

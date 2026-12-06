@@ -131,8 +131,9 @@ internal sealed class WorkerRunner(WorkflowSession session)
             return Error("The worker process could not be started.");
 
         process.StandardInput.Close();
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
+        // 取消/超时分支仍要读回已产生的 stderr，因此这两次读取不随 ct 中断。
+        var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
 
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (timeoutMs is { } timeout)
