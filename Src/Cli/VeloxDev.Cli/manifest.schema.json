@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VeloxDev workflow archive manifest",
+  "description": "Sidecar manifest (<archive>.manifest.json) that declares the dependencies needed to read a workflow archive. The archive document itself is produced by the library serializer and is not described here.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "assemblies": {
+      "description": "Dependency assemblies loaded before the document is deserialized. Each path is resolved relative to the manifest and must stay inside the manifest's directory.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      }
+    },
+    "packages": {
+      "description": "Pinned NuGet packages restored only when --restore is passed. Package ids must be unique and versions must be exact.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/package"
+      }
+    },
+    "allowExecution": {
+      "description": "When true, the manifest asks the host to expose the tools that run node business code. The command-line --allow-execution has the same effect.",
+      "type": "boolean",
+      "default": false
+    },
+    "rootType": {
+      "description": "Concrete tree type the document was serialized from when it is not TreeDefaultViewModel. --root-type overrides it.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    }
+  },
+  "$defs": {
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version"
+      ],
+      "properties": {
+        "id": {
+          "description": "NuGet package id.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$"
+        },
+        "version": {
+          "description": "Exact NuGet version. Ranges, wildcards and comma-separated version lists are rejected.",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9]+(?:\\.[0-9]+){1,3}(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+        },
+        "sha256": {
+          "description": "Optional SHA-256 of the restored .nupkg, checked before any assembly is loaded.",
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f]{64}$"
+        },
+        "requireSignature": {
+          "description": "When true, the package must pass 'dotnet nuget verify --all' before its assemblies are loaded.",
+          "type": "boolean",
+          "default": false
+        },
+        "targetFramework": {
+          "description": "Optional target framework hint for restore; NuGet selects compatible assets.",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        }
+      }
+    }
+  }
+}
