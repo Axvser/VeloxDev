@@ -19,7 +19,12 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\..\Extensions\VeloxDev.Extensions.DependencyInjection\VeloxDev.Extensions.DependencyInjection.csproj" />
     <ProjectReference Include="..\..\..\..\Core\VeloxDev.Core\VeloxDev.Core.csproj" />
-    <ProjectReference Include="..\..\..\..\Generators\VeloxDev.Core.Generator\VeloxDev.Core.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\..\..\Generators\VeloxDev.Core.Generator\VeloxDev.Core.Generator.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      Condition="'$(Configuration)' == 'Debug'" />
+    <PackageReference Include="VeloxDev.Core.Generator" Version="14.0.0"
+                      Condition="'$(Configuration)' != 'Debug'" />
   </ItemGroup>
 
   <ItemGroup>
