@@ -12,7 +12,7 @@ The decision table is in [the adapter skill's build page](../../../veloxdev-crea
 
 ## The seven decisions
 
-Answer these before writing code. Each one has a right answer determined by the host, and each one, answered wrongly, produces a silent misalignment rather than a crash.
+Answer these before writing code. Each one has a right answer determined by the host.
 
 | Decision | Question | What it controls |
 |---|---|---|
@@ -32,7 +32,7 @@ If it does not — a surface that places its own children, or a framework with n
 
 ⚙ Whichever you choose, `Viewport` is written **only by the adapter**, and always in canvas-local coordinates.
 
-⚙ **Two more members are the adapter's, and they come in a pair:** persist `Layout.ViewportOffset` whenever the scroll is measured (`WorkflowSurfaceMath.ViewportOffsetFromScroll`, canvas-local coordinates), and restore the host to it when a tree arrives (`HasViewportRestore` → `ViewportRestoreScroll` → clamp). Without the restore a saved graph opens at the origin; without the persist the file records nothing. Capture the offset **before** your own first refresh: the refresh writes `ViewportOffset` from the control's current position and would erase it. One restore per tree, keyed on the tree reference. Centering a graph with no saved position is the host's call.
+⚙ **Two more members are the adapter's, and they come in a pair:** persist `Layout.ViewportOffset` whenever the scroll is measured (`WorkflowSurfaceMath.ViewportOffsetFromScroll`, canvas-local coordinates), and restore the host to it when a tree arrives (`HasViewportRestore` → `ViewportRestoreScroll` → clamp). Capture the offset **before** your own first refresh: the refresh writes `ViewportOffset` from the control's current position. One restore per tree, keyed on the tree reference. Centering a graph with no saved position is the host's call.
 
 ### 2. Scale container
 
@@ -40,14 +40,14 @@ If it does not — a surface that places its own children, or a framework with n
 
 If it does not, you have two workable substitutes:
 
-- **measure and resize in code** (MAUI) — scale the row heights and font sizes rather than transforming. Use this when the framework's layout must produce the coordinates the slot behaviour reads; a render transform would break them.
+- **measure and resize in code** (MAUI) — scale the row heights and font sizes rather than transforming. Use this when the framework's layout must produce the coordinates the slot behaviour reads.
 - **a CSS transform** (Blazor) — correct because `getBoundingClientRect()` includes the transform, so measurement still agrees.
 
-⚙ Whichever you pick, the invariant is the same: **the inner content is laid out once at design coordinates and never re-laid-out.** Re-laying it out per zoom reintroduces exactly the measurement drift the three-layer structure exists to prevent.
+⚙ Whichever you pick, the invariant is the same: **the inner content is laid out once at design coordinates and never re-laid-out per zoom.**
 
 ### 3. Slot anchor function
 
-The single highest-risk choice in the whole adapter. Ask: **what frame is the measured centre in?**
+Ask: **what frame is the measured centre in?**
 
 | Your measurement gives you… | Use | Adapters |
 |---|---|---|
@@ -56,7 +56,7 @@ The single highest-risk choice in the whole adapter. Ask: **what frame is the me
 | no coordinate host at all, and nothing you can measure | compute the centre with `SlotAnchorFromNode` (`node.Anchor` + design-local) | the fallback every shipped adapter uses when its coordinate host is absent |
 | a value from outside the process, already canvas-local (e.g. JavaScript) | feed it to the layout pipeline as `CanvasLocal` | Blazor (Razor) |
 
-⚙ **Getting this wrong offsets every link in the graph by a constant** — by `−ActualOffset` in the visual-centre/identity mix-up. There is no exception, no log and no visual clue other than the offset.
+⚙ **Choose the function that matches the frame the measurement arrived in.** The repair for a mismatch is in [geometry-and-viewport](../pitfalls/geometry-and-viewport.md).
 
 ⚙ Write the decision down in a comment at the call site, the way the shipped adapters do.
 
@@ -70,7 +70,7 @@ Ask whether your renderer has a hard coordinate or size limit.
   - an **offset frame**: bake the pan into the geometry and position the element at `−ActualOffset` so the geometry always lands in `[0, ActualSize]` (WinUI),
   - or **self-bounding**: keep each element on its own curve bounding box and bake back in `OnRender` (Jalium — the renderer culls by layout box).
 
-⚙ **The rule behind all three**: never hand a renderer an unbounded absolute coordinate or a whole-world canvas size. This is the single most likely way to end up with links that vanish at deep zoom and work fine at 100%.
+⚙ **The rule behind all three: never hand a renderer an unbounded absolute coordinate or a whole-world canvas size.** Pick the form that keeps the drawing bounded; the deep-zoom symptom is in [geometry-and-viewport](../pitfalls/geometry-and-viewport.md).
 
 ⚙ Draw the same cubic Bézier as everyone else, and start the render with `link.IsRenderReady()` (or an equivalent `IsVisible` + finite-anchor check).
 
@@ -82,29 +82,31 @@ Take whatever the framework actually provides, and expect it to be different fro
 |---|---|
 | WPF | `ScrollViewer.PreviewMouseWheel`, gated on `Ctrl` |
 | Avalonia | `AddHandler(PointerWheelChangedEvent, …, RoutingStrategies.Tunnel)` |
-| WinUI | `Canvas.AddHandler(PointerWheelChangedEvent, h, handledEventsToo: true)` |
+| WinUI | `ScrollContentPresenter.AddHandler(PointerWheelChangedEvent, h, handledEventsToo: true)`, falling back to `Canvas` until the presenter is in the template |
 | MAUI | `PinchGestureRecognizer` + a platform wheel hook |
 | WinForms | `MouseWheel` **plus** `Application.AddMessageFilter` on `WM_MOUSEWHEEL` |
 | Blazor | a non-passive JS `wheel` listener |
 | Jalium | `ScrollViewer.PreviewMouseWheel` with a Ctrl gate, like WPF |
 
+⚙ **Hook WinUI's wheel on the `ScrollContentPresenter`, not the canvas.** The canvas is translated by `ActualOffset`, so the blank area left/top of it (negative world) hits the presenter instead; a canvas-only hook drops wheel input there. Find the presenter in the scroll viewer's visual tree, fall back to the canvas only until the template applies, and give the presenter a transparent background so it is hit-testable.
+
 ⚙ **Wheel-up is zoom-in, and zoom-in divides `Scale` by 1.1.** `Scale` is a collapse factor; writing `delta > 0 ? 1.1 : 1/1.1` inverts the gesture.
 
 ⚙ **Clamp `Scale` to `[0.1, 10]`** in the gesture, as every shipped adapter does.
 
-⚙ Then follow the commit chain in [canvas-math.md](canvas-math.md#zoom--the-commit-chain) exactly: pivot, scale, cover, relayout, `PivotCenterScroll`, clamp. WinForms is the exception: it scales with a camera matrix and pins `Layout.Scale` to `1,1`. If your host is a plain scroll viewer, use the canonical order and **clamp the final scroll to the reachable range** — growth is what makes a camera drift near an edge.
+⚙ Then follow the commit chain in [canvas-math.md](canvas-math.md#zoom--the-commit-chain) exactly: pivot, scale, cover, relayout, `PivotCenterScroll`, clamp. WinForms is the exception: it scales with a camera matrix and pins `Layout.Scale` to `1,1`. If your host is a plain scroll viewer, use the canonical order and **clamp the final scroll to the reachable range**; the drift symptom is in [geometry-and-viewport](../pitfalls/geometry-and-viewport.md).
 
 ### 6. Priority
 
 Use the framework's dispatcher-priority type when it has one, and `NonPriority` when it does not; the transition adapter page lists each platform's choice ([adapter.md](../../../veloxdev-create-animation/references/practices/adapter.md)).
 
-⚙ The priority type appears in **two** places and they must agree: the seventh type argument of `Transition<T>`, and the type `CreateScheduler` tests the effect against. Getting the second wrong makes a theme switch fall back to instant switching, silently.
+⚙ The priority type appears in **two** places and they must agree: the seventh type argument of `Transition<T>`, and the type `CreateScheduler` tests the effect against.
 
 ### 7. Change model
 
 Push is better. If the framework has bindings, bind the node's position and size to the collapsed `Anchor`/`Size` and let the binding re-evaluate; the only thing you must remember is re-raising those two properties after a re-virtualization — which Core's `BroadcastVisibleItemLayout()` already does for you.
 
-Pull is survivable but costly: the caller must refresh after every mutation, and you need a synchronous escape hatch when a value must be correct in the same frame. WinForms chose a notification-driven visual tree instead: the generic visual `ViewPool` subscribes `VisibleItems`, each template binds model geometry, and `Refresh(surfaceRoot)` only re-pushes viewport offsets and relayout after a wholesale change. A new adapter should prefer bindings or subscriptions over a per-pass pull.
+Pull requires the caller to refresh after every mutation, and a synchronous escape hatch when a value must be correct in the same frame. WinForms chose a notification-driven visual tree instead: the generic visual `ViewPool` subscribes `VisibleItems`, each template binds model geometry, and `Refresh(surfaceRoot)` only re-pushes viewport offsets and relayout after a wholesale change. Prefer bindings or subscriptions over a per-pass pull.
 
 ## Writing the adapter
 
@@ -144,4 +146,4 @@ If you are going to build this GUI more than once, wrap the seven views as a `do
 
 ⚙ **Wire every option, or declare it as accepted for cross-GUI parity.** An option that is declared and documented is a contract; an option that disappears silently is a missing colour. The shipped packs use that pattern, and the generated file says which value is inert.
 
-⚙ If you are only building this GUI once, skip the pack entirely and hand-write the seven views from the demo. A pack pays for itself on the second project.
+⚙ If you are only building this GUI once, skip the pack entirely and hand-write the seven views from the demo.

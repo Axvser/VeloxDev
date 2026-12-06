@@ -15,6 +15,8 @@ Package: **`VeloxDev.Core`**, namespace `VeloxDev.TimeLine`. The class is `parti
 dotnet add package VeloxDev.Core
 ```
 
+⚙ **Set `LangVersion` to C# 12 or later.** The generator package's language guard reports `VELOX_LANGVERSION001` below C# 12. Use the .NET 8+ SDK (Roslyn 4.8) or set `<LangVersion>12</LangVersion>` / `latest`; a `netstandard2.0` project defaults to C# 7.3 and must raise it explicitly.
+
 ## The declaration
 
 ```csharp
@@ -67,7 +69,7 @@ TickManager.Start("physics");
 
 ⚙ Source-checkout references: optional, and absent when only `skills/` is present.
 
-⚙ `Examples/Tickable/WPF/Demo` — the working sample. The window itself is the tickable (`[Tickable(DemoChannel.Name)]` on `MainWindow`, in `MainWindow.Hooks.cs`; `DemoChannel.Name` is `TickManager.DEFAULT_CHANNEL`), registered in `Loaded`. Its hooks integrate a ball through `Update` and `FixedUpdate` so the two pumps can be compared, and the window half only polls, formats and draws. Close calls `CloseTickable()` and then a deliberately **un-awaited** `StopAsync` — the stop waits up to 1000 ms, so awaiting would only make the close look stuck.
+⚙ `Examples/Tickable/WPF/Demo` — the working sample. The window itself is the tickable (`[Tickable(DemoChannel.Name)]` on `MainWindow`, in `MainWindow.Hooks.cs`; `DemoChannel.Name` is `TickManager.DEFAULT_CHANNEL`), registered in `Loaded`. Its hooks integrate a ball through `Update` and `FixedUpdate` so the two pumps can be compared, and the window half only polls, formats and draws. Close calls `CloseTickable()` and then a deliberately **un-awaited** `StopAsync` — the default thread mode joins the update and fixed-update pumps serially at 1000 ms each (up to about 2 s), while the async mode races one 1000 ms `Task.Delay` — so awaiting would only make the close look stuck.
 
 ⚙ `Src/Core/VeloxDev.Core/TimeLine/` — `TickableAttribute`, `TickManager`, `FrameEventArgs` and its `TimeLineEventArgs` base; `TickChannelEventArgs` and `TickBehaviorErrorEventArgs` are declared in the same file as `TickManager`.
 
@@ -76,5 +78,3 @@ TickManager.Start("physics");
 ⚙ `Src/Generators/VeloxDev.Core.Generator/Writers/TickWriter.cs` — the emitted shape and the file name `{Class}_{NamespaceSegment}_Tick.g.cs` (namespace dots become underscores, the global namespace becomes `Global`), which is why two same-named classes in different namespaces do not collide.
 
 ⚙ The one consumer inside the library is `TreeHelper<T>` (`[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]`), which runs the workflow canvas's virtualization on its own channel. It starts `nameof(TreeHelper)` if that channel is not already running, registers only when virtualization is enabled, and calls `CloseTickable()` on uninstall.
-
-⚙ Tests: `dotnet test Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj --filter "FullyQualifiedName~TimeLine"` covers the tick bus, the manager, the event args and the attribute; `TimelineControlTests` and the theme timeline test match the same filter.

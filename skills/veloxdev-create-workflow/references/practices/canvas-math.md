@@ -20,7 +20,7 @@ Everything in Core's `WorkflowSystem/GUI/`, reachable through `tree.Layout` and 
 collapsed = world / Scale          (per axis)
 ```
 
-⚙ **Read through the getter, write through the setter.** `node.Anchor` gives you the collapsed value; assigning `node.Anchor = new Anchor(x, y, layer)` stores a world value. At any zoom other than 1 the getter returns a copy; at exactly 1 it returns the live object, and a write through that object bypasses the spatial index and the views.
+⚙ **Read through the getter, write through the setter.** `node.Anchor` gives you the collapsed value; assigning `node.Anchor = new Anchor(x, y, layer)` stores a world value. At any zoom other than 1 the getter returns a copy; at exactly 1 it returns the live object, so write through the property setter rather than mutating that object.
 
 ⚙ **Anything you position yourself is in collapsed space**, because that is the frame the canvas lays out in. Place a custom element at the node's `Anchor` (collapsed) plus your offset in design pixels.
 
@@ -50,7 +50,7 @@ A link is drawn between two **slot anchors**, not node centres.
 
 ### Virtualization
 
-⚙ **The visible set is driven by `tree.GetHelper().Viewport`, in collapsed coordinates.** An adapter with a scroll viewer writes it for you. If you host the canvas yourself, write it — and set the virtualize inset for the ruler band first, or nodes under the ruler get culled while still visible.
+⚙ **The visible set is driven by `tree.GetHelper().Viewport`, in collapsed coordinates.** An adapter with a scroll viewer writes it for you. If you host the canvas yourself, set the virtualize inset for the ruler band first, then write the viewport; the inset keeps the nodes under the ruler realized.
 
 ⚙ Writing `Viewport` virtualizes synchronously; the 10 fps dirty loop is the deferred second path. `MarkDirty()` is called for you when geometry changes.
 
@@ -132,11 +132,11 @@ var (sx, sy) = WorkflowSurfaceMath.PivotCenterScroll(px, py, layout, vpW, vpH);
 sx = WorkflowSurfaceMath.ClampScrollOffset(sx, WorkflowSurfaceMath.ScrollMax(layout.ActualSize.Width, vpW), layout, true);
 ```
 
-⚙ **`WorldAtViewportCenter` and `PivotCenterScroll` are exact inverses.** The camera drifts when one of them reads a stale input — usually a viewport size or an `ActualOffset` read before the scale commit.
+⚙ **`WorldAtViewportCenter` and `PivotCenterScroll` are exact inverses.** Read the viewport size and `ActualOffset` after the scale commit, so both calls use the same layout state.
 
 ⚙ **`EnsureNegativeCover` runs after the scale write and before any read of `ActualOffset`/`ActualSize`.** It scans node anchors for negative collapsed coordinates and grows `NegativeOffset` monotonically so they stay reachable; the `0.01` dead-band is change detection, and it returns `true` only when it actually grew.
 
-⚙ **Clamp the final scroll to the reachable range.** Growth near an edge makes the camera drift inward on every zoom step; the Blazor adapter clamps for that reason.
+⚙ **Clamp the final scroll to the reachable range.** Edge growth changes the extent; clamping keeps the commit chain's result inside it. The Blazor adapter clamps at this point.
 
 ### Panning and over-scroll
 
@@ -156,7 +156,7 @@ Scroll below `0` grows `NegativeOffset`; above `max` it grows `PositiveOffset`. 
 
 ### Slot anchors — the three-way contract
 
-`slot.Anchor` is written by the GUI from a measured visual centre, and **which function you call is decided by what coordinate the measurement arrived in.** Choosing wrong offsets every link in the graph by a constant.
+`slot.Anchor` is written by the GUI from a measured visual centre, and **which function you call is decided by what coordinate the measurement arrived in.** The table below is the mapping.
 
 | Function | Formula | Use when the measured centre is in… |
 |---|---|---|
@@ -166,7 +166,7 @@ Scroll below `0` grows `NegativeOffset`; above `max` it grows `PositiveOffset`. 
 
 All three return a **collapsed** value. WPF, Avalonia and Jalium declare the first, WinUI, MAUI and WinForms the second; the shared pipeline falls back to the third when a coordinate host is absent. **Razor has no call site to choose** — its JS measures the port and feeds canvas-local centres to the same pipeline. Every adapter measures a control and writes `slot.Anchor`.
 
-⚙ **The failure mode:** using `SlotAnchorFromVisualCenter` in WinForms subtracts `ActualOffset` a second time and shifts every link by `−ActualOffset`.
+⚙ The ScrollSpace hosts (WPF, Avalonia, Jalium) use `SlotAnchorFromVisualCenter`; the CanvasLocal hosts (WinUI, MAUI, WinForms) use `SlotAnchorFromCanvasLocal`. See [the geometry pitfalls](../pitfalls/geometry-and-viewport.md) for the symptom of a mismatched call.
 
 ⚙ Grouped slot sets re-notify one frame late on purpose — after the binding engine has generated the containers. That ordering lets adapters measure containers that exist.
 

@@ -35,7 +35,7 @@ Property(t => t.Items[i].Width, 120d)
 
 ⚙ **Every frame is the default.** Reach for `PathIndex.Frozen` when the end value must land where it was read from.
 
-⚙ **The deciding question is where the end value must land.** Each segment prepares its own endpoints: the start value is read when that segment starts, the index re-resolves every frame in the live form, and `Frozen` binds it once per segment. The end value itself is the one written in the declaration. With the live form, an index that drifts mid-flight writes an end value computed against the *old* slot into the *new* one. When the end value must land where it was read from, freeze.
+⚙ **The deciding question is where the end value must land.** Each segment prepares its own endpoints: the start value is read when that segment starts, the index re-resolves every frame in the live form, and `Frozen` binds it once per segment. The end value itself is the one written in the declaration. When the end value must land where it was read from, freeze. See [pitfalls/declarations.md](../pitfalls/declarations.md#an-index-follows-a-slot-that-changed-mid-flight).
 
 ⚙ **The index is readable from the target.** `t.Selected` works because `t` is the object being animated. An index that lives somewhere else is reachable from the target — which is why the target is sometimes a small model.
 
@@ -45,17 +45,17 @@ Property(t => t.Items[i].Width, 120d)
 
 ⚙ `Frozen` may be written anywhere in the chain, and it stays inside the `.Property(...)` argument — the parser recognises it and never executes it.
 
-### Index caveats
+### Index rules
 
-⚙ **Out of range is silent at frame time.** The compiled accessor maps `IndexOutOfRangeException` / `ArgumentOutOfRangeException` / `KeyNotFoundException` to a miss: a write that does not resolve does nothing, and a read that does not resolve skips the property. Nothing throws. A miss seen while `Prepare` reads the start value is reported once through the effect's `Warn` as `WarnStage.Unreadable`; per-frame misses are not reported. When an animation appears to do nothing, check the index first.
+⚙ **Validate the index before the run, and end on a writable reference member.** A miss is silent at frame time; `Prepare` reports an unreadable start once through `Warn` as `WarnStage.Unreadable`. A get-only indexer is valid as a step on the way to a writable member, not as the last member. A path whose leaf is declared on a value type writes into a copy.
 
-⚙ A get-only indexer as the **last** segment cannot be written to, exactly like a read-only property. The same indexer used as a **step** on the way to a writable member is fine.
+⚙ A value type *earlier* on the path is harmless: a reference reached through it still points at the same object.
 
-⚙ An index **whose leaf is declared on a value type** cannot be written — `List<SomeStruct>[0].Width` reads a copy of the struct, so the assignment lands in a temporary. A value type that appears *earlier* on the path is harmless: a reference reached through it still points at the real object. The rule is about the last member.
+When an indexed write appears to do nothing, read [pitfalls/declarations.md](../pitfalls/declarations.md#an-index-write-does-nothing).
 
 ## Execution
 
-⚙ `Execute(target)` is the only step with a side effect, and it returns immediately (the pipeline is `async void`). To know a run finished, read the target's real value, or sequence on it with `AwaitThen`.
+⚙ `Execute(target)` is the only step with a side effect, and it returns immediately (the pipeline is `async void`). To know a run finished, read the target's value, or sequence on it with `AwaitThen`.
 
 ⚙ **Mutual by default.** `Execute(target)` supersedes the target's running mutual animation. `Execute(target, CanMutualTask: false)` runs alongside instead; concurrent runs are tracked separately and are not cancelled by a later mutual `Execute`.
 

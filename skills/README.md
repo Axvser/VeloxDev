@@ -15,7 +15,7 @@ In every skill:
 - **the API is used as it is meant to be used** — the rules that decide whether the code works at all, rather than an inventory of what exists;
 - **customization happens at the intended seam** — where each extension point is, and the shortcut to avoid.
 
-They are written for a developer consuming the published packages, not for someone maintaining the repository itself. The directory is self-contained: each skill states the packages it needs and how to add them, and no skill's normal path requires the repository sources. References to `Src/`, `Examples/` and `Src/Test/` are source-checkout reading and are absent when only `skills/` is present.
+They are written for a developer consuming the published packages, not for someone maintaining the repository itself. The directory is self-contained: each skill states the packages it needs and how to add them in its `SKILL.md` or first reference, and no skill's normal path requires the repository sources. References to `Src/`, `Examples/` and `Src/Test/` point at source files that do not exist in a skills-only install; they are optional reading.
 
 The `veloxdev-create-workflow` skill's default canvas is the **whole item-template suite** — all seven roles, including the decorator (floating rulers) and the minimap. Its generated node view is the elastic `Viewbox`/layout-only container; extend that container rather than replacing it with a fixed or clipped layout. The file shape is platform-specific — most packs emit markup plus a thin code-behind, while Jalium emits one C# view class per item — so do not read the pack's file layout as a cross-platform contract.
 
@@ -26,6 +26,11 @@ as the `easel-build-winforms-xaml-ui` skill (a companion, distributed with Easel
 The VeloxDev workflow/animation WinForms pages keep the workflow-specific surface (attached behaviors,
 node/slot/link templates, `ViewPool`, connection previews, Easel's own animation contract) and carry the project
 setup the workflow surface needs, so the workflow path does not require the companion skill to compile.
+
+Fetch the companion skill with the install script against Easel's own skills tree:
+`python3.11 fetch_skills.py --repo Axvser/Easel --subdir skills --dest ~/.veloxdev/easel-skills`.
+The manifest is per destination, so a separate `--dest` keeps the Easel install and the VeloxDev install
+managed independently.
 
 ## How a skill is organised
 
@@ -49,7 +54,7 @@ A skill has one `SKILL.md` and, when it needs depth, a `references/` directory w
 
 ⚙ **No line-number citations.** A skill is self-contained outside this repository: it names types, members, files and commands, and it carries the guiding code. Line numbers rot when the source moves.
 
-The nine developer skills are written as a set, and a few link into a sibling: `veloxdev-write-viewmodels` links to `veloxdev-create-workflow` and `veloxdev-drive-workflow-with-ai`, `veloxdev-create-workflow` links to `veloxdev-create-animation` and `veloxdev-drive-workflow-with-ai`, `veloxdev-observe-workflow` links to `veloxdev-create-workflow`, and `veloxdev-create-adapter` links to `veloxdev-create-workflow`, `veloxdev-create-animation`, `veloxdev-switch-themes` and `veloxdev-tick-loop`. A skill still works alone; only those cross-links go dead.
+The nine developer skills are written as a set, and a few link into a sibling: `veloxdev-write-viewmodels` links to `veloxdev-create-workflow` and `veloxdev-drive-workflow-with-ai`; `veloxdev-create-workflow` links to `veloxdev-observe-workflow` and `veloxdev-drive-workflow-with-ai`; `veloxdev-observe-workflow` links to `veloxdev-create-workflow`; and `veloxdev-create-adapter` links to `veloxdev-create-workflow`, `veloxdev-create-animation`, `veloxdev-switch-themes` and `veloxdev-tick-loop`. A skill still works alone; only those cross-links go dead.
 
 `veloxdev-use-workflow-cli` is a standalone operator skill: it covers obtaining, launching and operating the CLI, and drives the workflow through the tool surface. It does not require the developer skills; its cross-links to `veloxdev-drive-workflow-with-ai` and `veloxdev-create-workflow` are for the underlying tool semantics and API, and the CLI reference in the repository covers the same ground.
 
@@ -79,12 +84,14 @@ A skill may ship a `references/` directory beside its `SKILL.md`. Those files ar
 
 `VeloxDev.Extensions.DependencyInjection` is the Microsoft DI integration for graph, run and compile scopes. Register once with `AddVeloxDev`, attach the built provider with `UseVeloxDev`, and create runs with `WorkflowApp.CreateRun(tree)` so the run scope is a child of the graph scope and disposes with the context. Telemetry registers through the package’s own `AddVeloxTelemetry`; no extra DI package is needed. The registration surface, scope gating, run-context assembly, helper/binding locators, disposal and the container-free composition path live in [`veloxdev-create-workflow`](veloxdev-create-workflow/references/practices/dependency-injection.md).
 
+`VeloxDev.Extensions.Execution` is covered by [`veloxdev-create-workflow`](veloxdev-create-workflow/references/practices/execution.md) for checkpoints and idempotent effects, and by [`model.md`](veloxdev-create-workflow/references/practices/model.md#serialization) for saving a compiled plan. `VeloxDev.Cli.Protocol` is covered by [`veloxdev-use-workflow-cli`](veloxdev-use-workflow-cli/references/practices/plugins.md) — the `ICliPlugin` host-service contract for terminal plugins.
+
 ## Skills with references
 
 | Skill | Practices | Pitfalls |
 | --- | --- | --- |
-| `veloxdev-create-workflow` | model, canvas math, execution, dependency injection, view layer, input, templates, auto-layout, new adapter, `gui/<gui>` × 7 | model/connections, geometry/viewport, execution, view/input, templates |
-| `veloxdev-drive-workflow-with-ai` | wiring/policy, tools, agent context, skills, MCP, sub-agents, framework providers, Agent layout | wiring, permissions/budget, MCP, skills/sub-agents |
+| `veloxdev-create-workflow` | model, canvas math, execution, dependency injection, view layer, input, templates, auto-layout, new adapter, `gui/<gui>` × 8 (seven platforms plus `winforms-xaml`) | model/connections, geometry/viewport, execution, view/input, templates |
+| `veloxdev-drive-workflow-with-ai` | wiring/policy, tools, agent context, skills, MCP, sub-agents, framework providers, Agent layout, media, dashboard/streaming, pipelines/toolkit | wiring, permissions/budget, MCP, skills/sub-agents |
 | `veloxdev-create-animation` | declarations, segments/effects, control/samplers, flow, adapter, winforms XAML | declarations, segments, samplers, flow, adapter |
 | `veloxdev-create-adapter` | interfaces, pipelines, build and package | adapter |
 | `veloxdev-switch-themes` | declaring, switching, converters/platforms | theme |

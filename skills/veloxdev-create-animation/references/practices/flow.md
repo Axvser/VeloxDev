@@ -16,9 +16,29 @@ clock?.Subscribe(OnClockTick);      // reference-counted: first subscriber start
 clock?.Unsubscribe(OnClockTick);
 ```
 
-The example types below (`WorkflowFlowClock`, `IWorkflowFlowDriver`, `PolylineCurveView`) are the demo's public shapes; copy them into your project or substitute your own flow owner.
+`WorkflowFlowClock` and `IWorkflowFlowDriver` are **demo-only types**: they live in `Examples/Workflow/Common/Lib/ViewModels/Workflow/WorkflowFlowClock.cs` and no published package contains them. Reimplement them in your project in this shape, or substitute your own flow owner.
+
+Minimal clock shape:
+
+- `double BandHead` / `double BandIntensity` — the two scalars the transition writes.
+- `EventHandler<TransitionEventArgs> LateUpdateHandler` — one cached delegate handed to every phase effect.
+- `static void RegisterDriver(Func<WorkflowFlowClock, IWorkflowFlowDriver>)` — the platform installs its `Transition<WorkflowFlowClock>` factory once.
+- `static WorkflowFlowClock? ForLink(ILinkComponent)` — resolve the link's tree through its slot and node parents; cache one clock per tree.
+- `Subscribe(Action)` / `Unsubscribe(Action)` — reference-counted; the first subscriber starts the driver, the last stops it.
 
 ```csharp
+public interface IWorkflowFlowDriver
+{
+    void Start();
+    void Stop();
+}
+```
+
+```csharp
+// Where each phase ends inside the band's travel.
+private const double BandFormed = 0.30;
+private const double BandLeaving = 0.78;
+
 private sealed class FlowDriver : IWorkflowFlowDriver
 {
     private readonly WorkflowFlowClock _clock;
@@ -95,11 +115,13 @@ private sealed class FlowDriver : IWorkflowFlowDriver
 
 ⚙ **Give the scalar a change notification that triggers a repaint.** A dependency/styled/bindable property with `AffectsRender`, or a `LateUpdate` that calls `InvalidateVisual` / `StateHasChanged`, is the platform's mechanism.
 
-⚙ **Drive a scalar and derive the drawing from it.** An indexed write into a `GradientStops` collection changes the value, but a retained-mode framework does not repaint until told; Jalium measured gradient-stop writes, whole-collection swaps and axis moves as producing an identical frame. Use an indexed brush path only in a one-off sampler probe, not in a moving light.
+⚙ **Drive a scalar and derive the drawing from it.** Use an indexed brush path only in a one-off sampler probe, never as the moving light.
 
-⚙ **The flow cycle owns the phase; a link move only re-derives the curve and re-colours the shoulders.** Endpoint changes happen every frame of a zoom or a node drag; the phase keeps its captured endpoints. A second writer fights the animation for a frame, which reads as a band that stutters while the canvas moves.
+⚙ **The flow cycle owns the phase; a link move only re-derives the curve and re-colours the shoulders.** Endpoint changes happen every frame of a zoom or a node drag; the phase keeps its captured endpoints.
 
-⚙ **Subscribe on attach and unsubscribe on detach.** Views are pooled; a released view handed a different link must stop sampling the previous flow. The shared clock starts on its first subscriber and stops on its last.
+⚙ **Subscribe on attach and unsubscribe on detach.** A view rebound to another link unsubscribes from the old clock and subscribes to the new one. The shared clock starts on its first subscriber and stops on its last.
+
+When a graph drops frames, a band does not move, or a recycled link shows the old flow, read [pitfalls/flow.md](../pitfalls/flow.md).
 
 ⚙ **The flow is decoration.** The Trimmed demo suites and the MAUI demo leave it out; the full WPF, Avalonia, WinUI, WinForms, Jalium and Blazor demos include it. A minimal editor can omit it entirely.
 

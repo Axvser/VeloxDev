@@ -23,25 +23,18 @@ dotnet add package VeloxDev.Core
 
 ⚙ **Language level.** Generated code needs C# 12 (collection expressions); a lower `LangVersion` reports `VELOX_LANGVERSION001`. The `partial`-property form needs C# 13 on top of that.
 
-## The two property forms
+## Which member to write
 
-```csharp
-[VeloxProperty] private string _name = string.Empty;          // field form: generates the property
-```
-
-```csharp
-[VeloxProperty] public partial SlotDefaultViewModel InputSlot { get; set; }   // property form: generates the backing field
-```
+| You want | Write | Read |
+|---|---|---|
+| Plain state | `[VeloxProperty] private T _name` — the field form generates the property | [properties.md — the two forms](references/practices/properties.md#the-two-forms) |
+| A property with a lifecycle | `[VeloxProperty] public partial T Name { get; set; }` — the property form generates the backing field | [properties.md — the two forms](references/practices/properties.md#the-two-forms) |
+| A command | `[VeloxCommand]` on the method | [commands.md — accepted signatures](references/practices/commands.md#accepted-signatures) |
+| A typed or result-returning command | `[VeloxCommand] private Task<TResult> M(TParam p)` | [commands.md — typed commands and the result channel](references/practices/commands.md#typed-commands-and-the-result-channel) |
 
 The workflow idiom is **fields for plain state, `partial` properties for anything with a lifecycle** — see [the workflow model reference](../veloxdev-create-workflow/references/practices/model.md).
 
-## The command forms
-
-```csharp
-[VeloxCommand] private void Save() { … }                                    // → SaveCommand (IVeloxCommand)
-[VeloxCommand("Reset")] private Task ResetAsync(CancellationToken ct) { … } // → ResetCommand
-[VeloxCommand] private Task<int> AddAsync(int left, int right) { … }        // → IVeloxCommand<int, int, int>
-```
+A complete ViewModel puts all three in one `partial class`; [properties.md](references/practices/properties.md#a-complete-viewmodel) has a compilable minimal one.
 
 ## Where to read next
 
@@ -57,10 +50,14 @@ The workflow idiom is **fields for plain state, `partial` properties for anythin
 | Symptom | Read |
 |---|---|
 | `[VeloxProperty]` / `[VeloxCommand]` does nothing | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
-| A property never notifies, or a callback fires at the wrong time | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
-| A command cannot be bound, or a validator never runs | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
-| A collection hook is missing or a get-only collection fails to compile | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
-| The generated file collides with another class | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
+| A property never notifies | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
+| A `[VeloxProperty]` declaration is skipped with `VELOX_MVVM_PROP001` / `PROP002` / `PROP003` | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
+| A command cannot be bound | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
+| The validator does not compile, or throws on a null parameter | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
+| A collection hook is missing, or a get-only collection fails to compile | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
+| The generated setter raises `PropertyChanged` twice | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
+| Two commands collapse to one name, or a generated file collides with another class | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
+| A low `LangVersion` reports `VELOX_LANGVERSION001` | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
 
 ## Reference
 

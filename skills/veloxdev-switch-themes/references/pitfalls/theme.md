@@ -10,6 +10,14 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** check the spelling against the property name; make the property public with a setter; mark the class `partial`; call `InitializeTheme()` after `InitializeComponent()`. A non-public property leaves a `null` `PropertyInfo` and `InitializeTheme()` throws on it; a get-only property is silently never updated.
 
+## `Current` changes but a themed property does not
+
+**Symptom:** after `InitializeTheme`, `Jump` or a switch, `ThemeManager.Current` reports the new theme, but the themed property still holds its old value; no exception reaches the caller.
+
+**Cause:** the call ran off the UI thread. `InitializeTheme`, `Jump` and the start/instant writes of an animated switch call `PropertyInfo.SetValue` on the calling thread; the framework rejects a cross-thread write, the generated `InitializeTheme` (`try { … } catch { }`) and `ThemeManager` (`Debug.WriteLine`) swallow it, and `Jump` still advances `Current`.
+
+**Fix:** call `InitializeTheme`, `Jump` and `Transition` from the UI thread — dispatch them through the framework's dispatcher or a UI `SynchronizationContext`.
+
 ## The switch happens but does not animate
 
 **Symptom:** every value changes at once, with no interpolation.

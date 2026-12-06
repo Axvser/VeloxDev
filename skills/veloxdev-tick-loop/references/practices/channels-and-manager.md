@@ -28,20 +28,20 @@ The four events are static and process-wide, carry `TickChannelEventArgs` with a
 
 ## Timing
 
-⚙ **`SetTimeScale` is the channel's playback rate, and it is verbatim:** it moves `DeltaTime` and `TotalTime` together, a negative value throws `ArgumentOutOfRangeException`, and `0` freezes the clock — no frames arrive at all rather than frames carrying a zero delta. `IsPaused` stays `false`, `SystemStatus` still says `"Running"`, and `Resume()` does not lift it; only a non-zero rate does. `StopAsync` does not clear a `0` rate either.
+⚙ **`SetTimeScale` is the channel's playback rate, applied verbatim.** It moves `DeltaTime` and `TotalTime` together, a negative value throws `ArgumentOutOfRangeException`, and `0` parks the clock. A `0` rate is not a pause: set a non-zero rate to start the channel again.
 
 ⚙ **`SetTargetFPS` and `SetFixedUpdateInterval` accept `1..1000`** and silently ignore anything outside it.
 
 ⚙ **`SetUseAsyncLoop` and `ClearUseAsyncLoopOverride` throw `InvalidOperationException` while the channel is running** and take effect at the next `Start`.
 
-⚙ **`Start` is idempotent.** `CurrentFPS` is measured off the wall clock and republished about once per second, so a short run can read `0`. A paused channel parks its pumps, but both liveness queries still return `true`.
+⚙ **`Start` is idempotent.** `CurrentFPS` is measured off the wall clock and republished about once per second. A paused channel parks its pumps, but both liveness queries still return `true`.
 
-⚙ **`StopAsync` clears the five queues but not the applied registrations.** It resets statistics and drains the add, weak-add, remove, config and main-thread queues, but leaves the applied behaviours alone: a behaviour whose registration was already drained ticks again after the next `Start`, without re-running `Awake` / `Start`. Only a registration or unregistration still queued at the stop is discarded. Re-registering the instance — the generated `CloseTickable()` / `InitializeTickable()` pair, or `RegisterBehaviour` directly — re-runs `Awake` / `Start` on a fresh wrapper; `RestartAsync` and stop/start do not. `StopAsync` waits for the pumps for at most 1000 ms and then clears the queues and statistics regardless, so `OnChannelStopped` means it stopped waiting — not that every hook has returned.
+⚙ **`StopAsync` clears the five queues but not the applied registrations.** It resets statistics and drains the add, weak-add, remove, config and main-thread queues, but leaves the applied behaviours alone: a behaviour whose registration was already drained ticks again after the next `Start`. Only a registration or unregistration still queued at the stop is discarded. In the default thread mode it joins the update and fixed-update pumps serially at 1000 ms each — up to about 2 s; the async mode races `Task.WhenAll` against a single `Task.Delay(1000)`. It then clears the queues and statistics regardless, so `OnChannelStopped` means it stopped waiting — not that every hook has returned.
 
 ## What a hook can do
 
-⚙ **Anything a hook throws is swallowed.** The exception is written to `Debug.WriteLine` and raised through the static `OnBehaviorError` event, which names the channel, the stage and the exception. With no `OnBehaviorError` subscriber, a Release build logs nothing; a loop that stops drawing is the failure mode to suspect first.
+⚙ **A hook's exception does not stop the loop.** Subscribe to `OnBehaviorError` to observe it; the event carries the channel, the stage and the exception.
 
-⚙ **A hook runs on a channel pump — a thread or an async task, depending on `UseAsyncLoop` — so it does not touch the UI.** `Update` / `LateUpdate` run on one pump and `FixedUpdate` on another, concurrently; any field both touch needs its own synchronisation. A `Dispatcher.Invoke` from a hook is exactly the case the swallow hides: the loop keeps running, the window stops updating, and — with no `OnBehaviorError` subscriber — nothing is logged. Publish a value from the hook and let the view poll it — that is what the demo does.
+⚙ **A hook runs on a channel pump — a thread or an async task, depending on `UseAsyncLoop` — not on the UI thread.** `Update` / `LateUpdate` run on one pump and `FixedUpdate` on another, so synchronise any field both pumps touch. Publish a value from the hook and let the view poll it for display.
 
 ⚙ **Performance:** registration is queued, and the add/remove drain rebuilds a sorted dispatch snapshot. The snapshot enumerates a `ConcurrentDictionary`, whose order is unspecified, so the insertion sort is `O(N²)` average and worst case; the rebuild runs on a membership change or at most once per second, not per frame.

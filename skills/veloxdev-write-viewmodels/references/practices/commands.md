@@ -34,7 +34,7 @@ int sum = await vm.AddCommand.ExecuteAsync(2, 3, CancellationToken.None);
 
 **Rejected shapes** report `VELOX_MVVM_CMD001` on the method's own line and are skipped; the rest of the class still generates:
 
-- `void M(CancellationToken ct)` — a synchronous body cannot observe the token.
+- A `void` body with a trailing `CancellationToken` — any leading-parameter count from 0 to 15; a synchronous body cannot observe the token.
 - A generic method whose type parameters do not appear in its parameter types.
 - More than 15 leading parameters.
 - A return type outside the accepted set.
@@ -54,7 +54,7 @@ int sum = await vm.AddCommand.ExecuteAsync(2, 3, CancellationToken.None);
 
 ⚙ **Parameter type visibility.** A generated untyped property is always `public`; when the property is typed, its parameter type is named in that public signature, so an `internal` parameter type cannot be used. An interface or base that forces the property back to plain `IVeloxCommand` removes that failure; [pitfalls/mvvm.md](../pitfalls/mvvm.md) records the diagnostic.
 
-⚙ **A declared command property fixes the property's static type.** If an interface or base declares `IVeloxCommand MoveCommand`, the generated property is emitted as `IVeloxCommand` (the buffer and pipeline stay typed). A declaration of the exact matching `IVeloxCommand<TParam, TResult>` is kept. A declaration that cannot accept the generated command is rejected with `VELOX_MVVM_CMD001`.
+⚙ **A declared command property fixes the property's static type.** If an interface or base declares `IVeloxCommand MoveCommand`, the generated property is emitted as `IVeloxCommand` (the buffer and pipeline stay typed). A declaration of the exact matching `IVeloxCommand<TParam, TResult>` is kept. When the generated command is **typed** (a typed property, or a typed generic accessor) and cannot be assigned to the declared type, the generator reports `VELOX_MVVM_CMD001`. An **untyped** generated command that cannot satisfy a typed declaration gets no diagnostic from the generator; it surfaces as `CS0738` on the generated property.
 
 ## Typed commands and the result channel
 

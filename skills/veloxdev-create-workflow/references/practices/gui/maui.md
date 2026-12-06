@@ -1,10 +1,6 @@
 # .NET MAUI
 
-`VeloxDev.MAUI` · targets `net10.0;net10.0-windows10.0.19041.0`
-
 ⚙ **Reference implementation:** `Examples/Workflow/MAUI Trimmed/Demo/Controls/Workflow/` — note `Controls/`, not `Views/`. `TreeView.xaml` is where `x:Name="Root"` and the node-only pooling live.
-
-⚙ **"Trimmed" means *minimal demo*, not a publish setting:** [the rule in SKILL.md](../../../SKILL.md#checking-your-work).
 
 ## Writing the surface
 
@@ -26,7 +22,7 @@ WorkflowSurfaceBehavior.Refresh(host);                 // after a mutation
 
 ⚙ **MAUI has no `Viewbox`, and the adapter deliberately does not use a render transform.** It scales by resizing every layout metric in code — the header row height, the title and label fonts, the slot glyphs, and the slot stack's margins and spacing — because a render transform would break the coordinates the slot-layout behaviour reads.
 
-⚙ **Scale positions as well as sizes.** The generated view multiplies every design metric by `k = collapsedWidth / 260`; leaving a spacing or margin at its design value pushes the ports outside the collapsed card, and the links then anchor to those out-of-card points.
+⚙ **Scale positions as well as sizes.** The generated view multiplies every design metric by `k = collapsedWidth / 260`; a spacing or margin left at its design value pushes the ports outside the collapsed card — see [ports outside the collapsed card](../../pitfalls/templates.md#maui-ports-land-outside-the-collapsed-card).
 
 ⚙ **Content you add scales through the same code path.** Extend the node view's `OnSizeAllocated` / `ApplyScale` with your own metrics, following the same factor.
 
@@ -55,19 +51,19 @@ private void ApplyScale(double width)
 
 ⚙ **Every link is drawn by a single `WorkflowLinkOverlay : GraphicsView` sized to the viewport, living outside the world canvas** as a sibling of the `ScrollViewer`. Endpoints are converted with the same identity the grid uses (`px = Ruler + collapsedAnchor + ContentOffset − ScrollOffset`) and out-of-bounds links are culled by bounding box.
 
-⚙ **A `GraphicsView` the size of the canvas exceeds Win2D's texture limit (≈16k device pixels)** and the entire layer disappears silently at deep zoom. Keep the overlay viewport-sized; per-link `GraphicsView`s and canvas-sized overlays both hit the limit.
+⚙ **A `GraphicsView` the size of the canvas exceeds Win2D's texture limit (≈16k device pixels)**, and the entire layer disappears silently. Keep the overlay viewport-sized; per-link `GraphicsView`s and canvas-sized overlays both hit the limit — see [links vanish at deep zoom](../../pitfalls/geometry-and-viewport.md#links-vanish-at-deep-zoom).
 
-⚙ Slot anchors are measured **canvas-local**, by summing the parent chain with `AbsoluteLayout.GetLayoutBounds` (which excludes `Translation`), and written through `SlotAnchorFromCanvasLocal`. The visual-centre form subtracts `ActualOffset` twice and offsets every link.
+⚙ Slot anchors are measured **canvas-local**, by summing the parent chain with `AbsoluteLayout.GetLayoutBounds` (which excludes `Translation`), and written through `SlotAnchorFromCanvasLocal`. The visual-centre form offsets every link — see [every link is offset by a constant](../../pitfalls/geometry-and-viewport.md#every-link-is-offset-by-a-constant).
 
-⚙ **The travelling highlight is a property of the overlay, not of a view: `LinkFlowEnabled`**, off by default. Turning it on makes every settled link carry a band that shows which way its data flows (the rule the full demos follow — see [view-layer.md](../view-layer.md#which-way-the-data-goes)). It is the overlay's own animation, started on `Loaded` and exited on `Unloaded`, so the bands on every link advance together.
+⚙ **The travelling highlight is a property of the overlay, not of a view: `LinkFlowEnabled`**, off by default. Turning it on makes every settled link carry a band that shows which way its data flows (the rule the full demos follow — see [view-layer.md](../view-layer.md#which-way-the-data-goes)). It is the overlay's own animation, started on `Loaded` and exited on `Unloaded`, so the bands on every link advance together. **The generated `LinkView` does not forward or expose a `LinkFlowEnabled` bindable, and the tree template does not set it.** Set it on the inner `WorkflowLinkOverlay` in the generated link view's XAML, or add a bindable to the relay and bind it through. The Full demo writes `LinkFlowEnabled="True"` on that inner overlay; the Trimmed demo leaves it off — it is demo-only appearance.
 
-⚙ **This overlay strokes the band as a run of short pieces.** `ICanvas` in the MAUI version this ships against has `SetFillPaint` and no stroke equivalent, so a gradient stroke is unavailable; the piecewise band also follows a link's curve, which a straight-axis gradient stroke cannot.
+⚙ **This overlay strokes the band as a run of short pieces.** `ICanvas` has `StrokeColor`, `StrokeSize` and `DrawPath`, but no stroke-gradient equivalent; `SetFillPaint` is its only gradient path. A gradient stroke is therefore unavailable, and the piecewise band also follows a link's curve, which a straight-axis gradient stroke cannot.
 
 ⚙ **Read `ScrollX` / `ScrollY`, the measured values** — an animated or clamped scroll makes the requested value a lie until the next frame. Guard `ScrollViewer.Width` / `Height` for `NaN` before using them as a viewport size.
 
 ## Zoom
 
-⚙ A `PinchGestureRecognizer` for touch, plus a `#if WINDOWS` platform wheel hook. ⚙ **Keep the Windows `ScrollViewer`'s `ManipulationMode` as the adapter sets it** — the adapter sets it to `None` so the programmatic `ChangeView` is the sole scroll driver. On Windows the pan runs on pointer events, not on manipulation; the non-Windows path uses a `PanGestureRecognizer`. Restoring `System` (or the translation axes) on the `ScrollViewer` lets it claim the gesture and fight the pan.
+⚙ A `PinchGestureRecognizer` for touch, plus a `#if WINDOWS` platform wheel hook. ⚙ **Keep the Windows `ScrollViewer`'s `ManipulationMode` as the adapter sets it** — the adapter sets it to `None` so the programmatic `ChangeView` is the sole scroll driver. On Windows the pan runs on pointer events, not on manipulation; the non-Windows path uses a `PanGestureRecognizer`. Restoring `System` (or the translation axes) on the `ScrollViewer` lets it claim the gesture and fight the pan — see [pan and zoom fight each other](../../pitfalls/view-and-input.md#pan-and-zoom-fight-each-other-on-maui).
 
 ⚙ The platform element has no `DataContext`. A platform-level handler recovers the tree from the host in a closure (`host.BindingContext as ITreeComponent`).
 
@@ -85,8 +81,8 @@ private void ApplyScale(double width)
 
 ⚙ **The tree view names its root for a different set of bindings.** It binds `WorkflowTree` to `Root.BindingContext`, and takes `ScrollOffsetX/Y` / `ContentOffsetX/Y` / `RulerThickness` from `PART_GridDecorator`; `StrokeWidth` is a literal and the link colours are not bound there. Do not copy the link view's self-bindings onto the tree.
 
-⚙ **The tree declares no `LinkTemplate` and the link view is a thin forwarding shell.** The generated link view forwards its properties to the adapter's sealed `WorkflowLinkOverlay`, and the tree's template selector carries a `NodeTemplate` only — links are not pooled as views. A pack that still ships a per-link `LinkTemplate` is behind the demo; copy `Examples/Workflow/MAUI Trimmed/Demo/Controls/Workflow/TreeView.xaml` instead.
+⚙ **The tree declares no `LinkTemplate` and the link view is a thin forwarding shell.** The generated link view forwards its properties to the adapter's sealed `WorkflowLinkOverlay`, and the tree's template selector carries a `NodeTemplate` only — links are not pooled as views.
 
-⚙ **`slotPath` (`-sp`) is accepted and discarded on every pack.** Each generated slot view is an `Ellipse` whose fill and stroke use the slot colour symbols; change the generated view when you need a different glyph. `StrokeShape="RoundRectangle TemplateNodeCornerRadius"` substitutes a `Shape`, not a numeric `CornerRadius`.
+⚙ **`slotPath` (`-sp`) is accepted and discarded on this pack.** Its generated slot view is an `Ellipse` whose fill and stroke use the slot colour symbols; change the generated view when you need a different glyph. `StrokeShape="RoundRectangle TemplateNodeCornerRadius"` substitutes a `Shape`, not a numeric `CornerRadius`.
 
 ⚙ **The link context menu is a `MenuFlyout` resource plus `LinkMenuKey`,** declared on the tree and pointed at by `behaviors:WorkflowSurfaceBehavior.LinkMenuKey="LinkContextMenu"`. On Windows the adapter turns it into a native flyout; on the other platforms it materializes its own overlay layer over the surface (positioned by `Margin`). Each `MenuFlyoutItem` is bound to the pressed link, so `Command="{Binding DeleteCommand}"` is a complete entry.

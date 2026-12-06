@@ -20,8 +20,6 @@
 | `VELOX_MVVM_PROP003` | Warning | A `[VeloxProperty]` property is not `partial`, so its accessors cannot be completed; also reported for an indexer. |
 | `VELOX_LANGVERSION001` | Warning | The project's `LangVersion` is below C# 12, which the generated code needs. |
 
-⚙ The command diagnostic is `VELOX_MVVM_CMD001`.
-
 ## Generator output and shared state
 
 ⚙ **The MVVM, command and tick generators include the namespace segment in the generated file name**, so two classes with the same name in different namespaces do not collide. The workflow generator names its file `{ClassName}.g.cs` without a namespace; [pitfalls/mvvm.md](../pitfalls/mvvm.md) records the collision and its fix.

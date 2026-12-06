@@ -13,6 +13,8 @@ docker compose -f Src/Test/Harness/observability/docker-compose.observability.ym
 |---|---|
 | OTLP/HTTP | `http://localhost:4318` |
 | OTLP/gRPC | `http://localhost:4317` |
+| Collector metrics | `http://localhost:8889/metrics` |
+| Collector health | `http://localhost:13133` |
 | Prometheus | `http://localhost:9090` |
 | Alertmanager | `http://localhost:9093` |
 | Grafana | `http://localhost:3000` |
@@ -24,11 +26,12 @@ Point `TelemetryOptions.OtlpEndpoint` at the Collector. The reference dashboard 
 
 ```bash
 curl -s http://localhost:8889/metrics | grep veloxdev
+curl -s http://localhost:13133/
 curl -s http://localhost:9090/-/ready
 curl -s http://localhost:3200/ready
 ```
 
-A run through any host should produce `veloxdev_runs_started_total` and a `veloxdev.run` trace in Tempo.
+Set `TraceSampleRatio = 1` for this check: the default `0.1` head-samples at the root, so a single verification run has a 90% chance of producing no trace. A run through any host should then produce `veloxdev_runs_started_total` and a `veloxdev.run` trace in Tempo.
 
 ## Rules
 

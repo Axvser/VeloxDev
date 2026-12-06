@@ -85,7 +85,7 @@ directory. Without it the tools are absent — do not ask the model to retype a 
 Reads are capped by `WithWorkflowFileMaxBytes` (default 64 MiB, `0` = no cap); a writer holds `<path>.lock` for at
 most 5 seconds and a timeout is an error naming the lock.
 
-⚙ **A rejected connection is silent at the framework level**, so the connect tools re-verify against `LinksMap` and return `status:"rejected"` with `reasons`, a `hint` and often a `preferredAlternative`. A model that reads only the status field knows the truth.
+⚙ **A rejected connection is silent at the framework level**, so the connect tools re-verify against `LinksMap` and return `status:"rejected"` with `reasons` and a `hint`. The index-based `ConnectSlots` also adds a `preferredAlternative` naming the `ConnectByProperty` call; `ConnectByProperty` and `ConnectSlotsById` do not. A model that reads only the status field knows the truth.
 
 ⚙ **A same-direction link replaces the previous one** when the channel is `One*`. That is the channel's contract and comes back as success.
 
@@ -114,7 +114,7 @@ The tools that start or drive node code re-check the policy at call time and ret
 
 ⚙ **`RunCompiledWorkflow` waits for the whole run to end**, which is why the handle form exists: use `StartCompiledWorkflow` when the run may be long or need holding, poll `GetCompiledRunStatus` for its outcome, and drive it with the pause / resume / stop tools. `GetCompiledRunStatus` starts no code and only resolves a handle the start tools produced, but it is classified `Execute` and counts against `MaxWriteToolCalls`. `WithCheckpointStore` and `WithLogWriter` are the host's hooks behind `ContinueCompiledWorkflow` and `logFile`.
 
-⚙ **Execution is at-least-once.** Retries, redirects and resumptions can drive the same logical node again. A node that must apply an external effect once reads `IIdempotentTaskContext.CurrentIdempotencyKey` and records it in `VeloxDev.Extensions.Execution`'s `IdempotencyLedger` (`TryBegin` → effect → `MarkCompleted`, `Abandon` on failure). Run-level and node-level deadlines come from `IRuntimeServices` (`RunTimeout` / `NodeTimeout` / `NodeTimeoutPolicy`); a run that hits its deadline ends `TimedOut`, not `Cancelled`. Checkpoint files carry the `RunId` and have a `.run` sidecar; `FileCheckpointStore` owns the cross-process `.lock`. Hosts using `VeloxDev.Extensions.DependencyInjection` register checkpoint/observer/timeout once; `WorkflowApp.CreateRun()` binds them to the run context.
+⚙ **Execution is at-least-once.** Retries, redirects and resumptions can drive the same logical node again. A node that must apply an external effect once reads `IIdempotentTaskContext.CurrentIdempotencyKey` and records it in `IdempotencyLedger` — namespace `VeloxDev.Core.WorkflowSystem.CompilerEx`, shipped by `VeloxDev.Extensions.Execution` — with `TryBegin` → effect → `MarkCompleted`, `Abandon` on failure. Run-level and node-level deadlines come from `IRuntimeServices` (`RunTimeout` / `NodeTimeout` / `NodeTimeoutPolicy`); a run that hits its deadline ends `TimedOut`, not `Cancelled`. Checkpoint files carry the `RunId` and have a `.run` sidecar; `FileCheckpointStore` owns the cross-process `.lock`. Hosts using `VeloxDev.Extensions.DependencyInjection` register checkpoint/observer/timeout once; `WorkflowApp.CreateRun()` binds them to the run context.
 
 ## Command — gated by `WithAllowedGenericCommands(...)`
 

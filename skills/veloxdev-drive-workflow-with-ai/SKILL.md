@@ -1,4 +1,4 @@
-﻿---
+---
 name: veloxdev-drive-workflow-with-ai
 description: Give an LLM control of a VeloxDev workflow graph — wire a WorkflowAgentScope onto a tree, hand the tools to an IChatClient through its context providers, set the host's policy gates and call budgets, document components for the model with [AgentContext] or a *.agentcontext.xml resource, load switchable skills (embedded documents or Agent-Skills folders on disk), connect external MCP servers, and dispatch background sub-agents — including using the MCP or skill subsystem on its own, without the workflow layer. Use when connecting an LLM or agent to a workflow graph, or when adding MCP servers, agent skills or sub-agents.
 ---
@@ -36,6 +36,10 @@ var agent = chatClient.AsAIAgent(new ChatClientAgentOptions
 var response = await agent.RunAsync(message, session);
 ```
 
+⚙ **The scope owns its subsystems, not the tree.** `WorkflowAgentScope` is `IAsyncDisposable`: `await using var scope = tree.AsAgentScope()...` cancels and awaits running sub-agents, then tears down every MCP connection (a locally launched server process ends). Disposal is safe to call more than once; it never disposes the workflow tree or its canvas, which the host closes after the scope. `SubAgentScope` and `McpScope` are `IAsyncDisposable` on their own and follow the same rule for what they own.
+
+⚙ **MAF types come from two packages, both transitive through `VeloxDev.Extensions.Agent`.** `IChatClient`, `ChatOptions` and the content types are in `Microsoft.Extensions.AI` (`using Microsoft.Extensions.AI;`); `ChatClientAgentOptions`, `AIAgent` and the `chatClient.AsAIAgent(...)` extension are in `Microsoft.Agents.AI` (`using Microsoft.Agents.AI;`).
+
 ⚙ **`WithSynchronizationContext` is part of the contract.** Workflow components are UI-bound and every tool call is marshalled through it. Call it while on the UI thread; without it, tool calls touch the graph from a thread pool thread. The whole call stays on that context — including work after an `await` — and a custom `AIFunction` gets the same wrapper, while any other `AITool` passes through untouched. See [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md).
 
 ⚙ **The prompt is built on the agent invocation thread, not on that context.** Anything read there must be thread-safe; the snapshot rules are in [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md).
@@ -54,34 +58,7 @@ var response = await agent.RunAsync(message, session);
 
 ## Policy — off by default
 
-| Gate | Default | Effect |
-|---|---|---|
-| `WithAllowNodeExecution(bool)` | **off** | The tools that start or drive node code (`ExecuteNode`, `ExecuteNodes`, `BroadcastNode`, `ReverseBroadcastNode`, `RunCompiledWorkflow`, `GetNodeResult`, `StartCompiledWorkflow`, `ContinueCompiledWorkflow`) are registered either way and re-check this gate at call time, returning `disabled by host policy` until it is on. The handle operations (`GetCompiledRunStatus`, `PauseCompiledRun`, `ResumeCompiledRun`, `StopCompiledRun`) are **not** gated. |
-| `WithAllowedGenericCommands(params string[])` | **empty** | Allowlists `ExecuteCommandOnNode` / `ExecuteCommandById` to the listed command names; both are registered either way and refuse a command that is not allowlisted. |
-| `WithSelectionHandler` / `WithConfirmationHandler` | **null** | registers `RequestSelection` / `RequestConfirmation`; a confirmation handler also backs every `Ask` decision and enables `EnterPlanMode` / `ExitPlanMode` |
-| `WithPermissionMode(AgentPermissionMode)` | `Auto` | `Plan` read-only · `Manual` every non-read asks · `AutoEdit` edits run; execution and curation ask · `Auto` only curation asks · `Bypass` nothing asks |
-| `WithPermissionRule(decision, patterns…)` | none | the fine layer beneath the mode; `Deny` holds in every mode, `Bypass` included |
-| `WithoutPermissionRules()` | — | removes every rule; the mode is untouched |
-| `WithPermissionJudge(Func<ToolInvocation, PermissionDecision>)` | none | decides what `Auto` would otherwise settle; a judge that throws denies |
-| `WithModePrompt(mode, text)` | none | appends host rules after the shipped Shared and mode text |
-| `WithAutoMarkDirty(bool)` | — | retained for source compatibility; the parameter is ignored (dirty marking is unconditional) |
-| `WithMaxToolCalls` / `WithMaxReadToolCalls` / `WithMaxWriteToolCalls` | unlimited | pre-flight caps; exceeding one returns an error object rather than throwing |
-| `WithMaxTokens` | unlimited | cap on provider-reported tokens; tool calls are refused at the cap, and it is still enforced in `Bypass` |
-| `WithMaxToolResultChars` | 64 KiB | cap on one tool result's text; a longer result becomes a truncation envelope; `0` disables |
-| `WithWorkflowDirectory` | none | registers `SaveWorkflowToFile` / `LoadWorkflowFromFile` under an existing directory; paths are relative and sandboxed |
-| `WithWorkflowFileMaxBytes` | 64 MiB | cap on a file `LoadWorkflowFromFile` will read; `0` removes it |
-
-The mode is the coarse layer and `WithPermissionRule` the fine one beneath it; `Deny` holds in every mode. Only MCP tools carry a source (`mcp:<server>`, `mcp:management`), so a `source:` rule reaches them and not skill or sub-agent tools. `SetPermissionMode` is the runtime switch, and the policy is read per call. The full mode matrix, rule syntax and `ToolInvocation` shape are in [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md).
-
-⚙ **The handle operations sit outside the execution gate.** They act on a handle an earlier `StartCompiledWorkflow` / `ContinueCompiledWorkflow` produced.
-
-⚙ **The mode is enforced inside the call wrapper**, on the two hooks every slice shares, so it reaches MCP tools and the tools the skill subsystem contributes as well.
-
-⚙ **A confirmation is how an `Ask` is answered.** With no handler registered, an unanswerable prompt denies.
-
-⚙ **A spent budget is not a dead end.** The model always has `ResetToolCallLimit`, which puts the question to the user through the confirmation handler and reopens the tree's budget only on agreement; every refusal that names a limit points at it.
-
-⚙ **`ClearHistory` drops the undo trail without touching the canvas.** The canvas is the state, the history is not.
+The gate table, the mode matrix, rule syntax and `ToolInvocation` shape are in [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md). Two consequences decide the host's wiring: the policy is read per call, so a mid-session change applies to the next call, and node execution is off until `WithAllowNodeExecution(true)`.
 
 ## What the model gets
 
@@ -112,6 +89,9 @@ The mode is the coarse layer and `WithPermissionRule` the fine one beneath it; `
 | Dispatch background sub-agents | [references/practices/subagents.md](references/practices/subagents.md) |
 | Attach the framework-native todo / agent-mode / compaction providers | [references/practices/providers.md](references/practices/providers.md) |
 | Expose a custom auto-layout solution to the Agent | [references/practices/layout-agent.md](references/practices/layout-agent.md) |
+| Send text with images, audio, video or documents in a user turn | [references/practices/media.md](references/practices/media.md) |
+| Build the scope dashboard or stream an answer into a transcript | [references/practices/dashboard-and-streaming.md](references/practices/dashboard-and-streaming.md) |
+| Add a pipeline stage, wrap a plain object as tools, or turn on telemetry | [references/practices/pipelines-and-toolkit.md](references/practices/pipelines-and-toolkit.md) |
 
 ## Pitfalls
 

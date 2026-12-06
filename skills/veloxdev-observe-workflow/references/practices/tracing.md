@@ -13,6 +13,8 @@
 
 A host that configures its own `TracerProvider`/`MeterProvider` must add this source and meter by name. With `VeloxTelemetry.Attach`, the package builds providers for you.
 
+⚙ **Composing with a host that already owns providers.** Set `ExportEnabled = false` so the package creates no exporters, and register `VeloxDev.WorkflowSystem` on the host providers with `AddSource` / `AddMeter`. Alternatively, keep `Attach` as the only exporting provider for these signals and do not build a second one in the host.
+
 ## Span hierarchy
 
 - `veloxdev.run` is one `RunAsync`; it adopts the host's current `Activity` as parent when one exists.

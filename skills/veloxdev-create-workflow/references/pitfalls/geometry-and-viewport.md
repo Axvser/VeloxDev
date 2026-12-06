@@ -62,7 +62,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** all links are shifted by the same amount, at every zoom.
 
-**Cause:** the adapter used the wrong `SlotAnchor*` function. `SlotAnchorFromVisualCenter` subtracts `ActualOffset`; on a host that already applies the pan (WinUI/MAUI/WinForms), that subtracts it twice and shifts by `−ActualOffset`.
+**Cause:** the adapter used the wrong `SlotAnchor*` function. `SlotAnchorFromVisualCenter` subtracts `ActualOffset`; on a host that already applies the pan (WinUI / MAUI / Razor / WinForms), that subtracts it twice and shifts by `−ActualOffset`.
 
 **Fix:** pick the form by the frame the measurement arrives in — see [canvas-math.md](../practices/canvas-math.md#slot-anchors--the-three-way-contract). Write the choice in a comment at the call site.
 

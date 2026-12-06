@@ -39,11 +39,3 @@
 **Cause.** The rule uses the raw OTel metric name instead of the Prometheus-sanitized name, or the `run_outcome` label spelling, or the alert is routed to an empty receiver.
 
 **Fix.** Use the exporter names in `Src/Test/Harness/observability/prometheus/rules/veloxdev.rules.yml` (`veloxdev_runs_completed_total`, `run_outcome`, etc.), run `promtool test rules`, and wire the receiver in `alertmanager.yml`. The checkpoint gauge is an **age in seconds**, so its rule compares `max(...)` to 300; do not subtract it from `time()`.
-
-## Error text is missing
-
-**Symptom.** A failed span has `error.type` but no message.
-
-**Cause.** `RecordErrorMessages` defaults to `false` to keep prompts and payloads out of traces.
-
-**Fix.** Enable it only where the message is safe to store; otherwise correlate the trace id with the run's logs.

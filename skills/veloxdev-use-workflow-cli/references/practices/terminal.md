@@ -63,7 +63,7 @@ public sealed class SinkHelper : NodeHelper<SinkNode>
 }
 ```
 
-⚙ **The generator is a separate analyzer package; neither a NuGet reference nor a `ProjectReference` to Core carries it.** Reference `VeloxDev.Core.Generator` in the component-library project — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`. The sample above needs nothing else at runtime.
+⚙ **The generator is a separate analyzer package.** A NuGet reference to `VeloxDev.Core` brings `VeloxDev.Core.Generator` transitively, which is why the sample's `PackageReference` is enough. A `ProjectReference` to Core does not flow analyzers, so a checkout-based project must also reference the generator — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
 
 ⚙ **The generator emits four pieces, and all four matter.** The node's ViewModel half, its MVVM partial,
 the VeloxJson reader/writer registration (without it the archive cannot be read), and the AIContextTree
@@ -121,8 +121,9 @@ File.WriteAllText(path, tree.Serialize());
 dotnet run --project Bootstrap -- run/graph.json
 ```
 
-⚙ Serialize through the concrete tree type. A derived tree written this way carries no root `$type`; either
-add `rootType` to the manifest or serialize through the base/interface so the marker is written.
+⚙ Serialize through the base type or interface, or set `rootType` in the manifest (or `--root-type`).
+`VeloxJsonWriter` writes a root `$type` only when the declared type differs from the runtime type, so a derived
+tree serialized through its concrete type carries no marker and the CLI reads it back as `TreeDefaultViewModel`.
 
 ## 3. The manifest
 

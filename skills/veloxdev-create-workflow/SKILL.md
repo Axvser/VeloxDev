@@ -1,4 +1,4 @@
-﻿---
+---
 name: veloxdev-create-workflow
 description: Build a workflow editor in your own project with VeloxDev — reference the right package, author Tree/Node/Slot/Link ViewModels with [WorkflowBuilder], make nodes compute, compile and run a graph forwards or backwards with checkpoints, idempotent effects and run/node timeouts, arrange a graph automatically, scaffold and customize the canvas views with the dotnet new template packs, and extend the library at its intended seams (custom link type, connection rules, variable port sets, a workflow view adapter for another GUI; a custom sampler is covered by veloxdev-create-animation) without patching generated code. Use when building or modifying a workflow editor, graph, node canvas, or its views.
 ---
@@ -25,11 +25,11 @@ Everything else about this repository (how the adapters are built, how the demos
 
 | Need | Package |
 | --- | --- |
-| Model, canvas math, execution engine, auto-layout | `VeloxDev.Core` |
+| Model, canvas math, execution engine, run/node timeouts (`RunTimeout`, `NodeTimeout`, `NodeTimeoutPolicy` on `RuntimeContext`), auto-layout | `VeloxDev.Core` |
 | The canvas on screen | one adapter: `VeloxDev.WPF` · `VeloxDev.Avalonia` · `VeloxDev.WinUI` · `VeloxDev.MAUI` · `VeloxDev.WinForms` · `VeloxDev.Razor` · `VeloxDev.Jalium` |
 | `Serialize()` / `Deserialize()` | `VeloxDev.Core` itself — the entry points are extension methods in `VeloxDev.Serialization` (backed by `VeloxJsonSerializer`); no extra package |
 | Driving the graph from an LLM | `VeloxDev.Extensions.Agent` |
-| Checkpoints, idempotent effects, run/node timeouts | `VeloxDev.Extensions.Execution` (`FileCheckpointStore`, `IdempotencyLedger`) |
+| Checkpoints, idempotent effects | `VeloxDev.Extensions.Execution` (`FileCheckpointStore`, `IdempotencyLedger`) |
 | Saving a compiled plan | `VeloxDev.Extensions.Execution` (`CompiledGraphEx`) |
 | Graph / run / compile scopes from Microsoft DI | `VeloxDev.Extensions.DependencyInjection` (`AddVeloxDev`, `UseVeloxDev`, `WorkflowApp.CreateRun`) |
 | Metrics, traces and alerts for runs | `VeloxDev.Extensions.Telemetry` (opt-in; [veloxdev-observe-workflow](../veloxdev-observe-workflow/SKILL.md) skill) |
@@ -79,7 +79,7 @@ Versions are deliberately not stated: take the latest published. An adapter and 
 
 - A **Tree** owns `Nodes`, `Links`, `LinksMap` and a `CanvasLayout`. Nodes own **Slots**; a slot is a sender or a receiver; two slots wired together are a **Link**.
 - Every component is a `partial` class split in two: a **ViewModel** holding identity, state and geometry, and a **Helper** holding behaviour. `[WorkflowBuilder.Node<MyNodeHelper>]` generates the ViewModel half; you write the helper.
-- **A slot channel says how many connections it accepts** — `OneTarget` / `OneSource` / `MultipleBoth` / … The sender is checked when the drag starts; receiver capacity and `ValidateConnection` are checked when the pointer is released, and `StandardCheckConnection` checks both ends.
+- **A slot channel says how many connections it accepts** — `OneTarget` / `OneSource` / `MultipleBoth` / … The sender is checked when the drag starts; receiver capability and `ValidateConnection` are checked when the pointer is released, and `StandardCheckConnection` checks both ends.
 - **A connection drag has a live preview.** `WorkflowInput.For(tree)` carries `ConnectionSender`, `PreviewReceiver`, `PreviewState` and `PreviewCheck`; the adapters feed the candidate slot on every pointer move, and the tree's `VirtualLink` (as `IConnectionPreviewLink`) publishes the stage a link view paints. `StandardCheckConnection(sender, receiver)` is the pure rule set behind it.
 - **Every structural mutation is an undoable command** — create, connect, disconnect, delete and `SetSelector` build a `ActionPair` and go through `Submit`. That is how the undo stack and the GUI stay in step, and how an AI agent sees the same changes a mouse does.
 - **Anchor and Size getters return `Scale`-collapsed coordinates.** The fields store world coordinates; the getters return `world ÷ Scale`. This single fact explains most of the geometry traps in [references/pitfalls/geometry-and-viewport.md](references/pitfalls/geometry-and-viewport.md).

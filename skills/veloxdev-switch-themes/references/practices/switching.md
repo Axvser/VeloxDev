@@ -3,6 +3,10 @@
 ## The three switches
 
 ```csharp
+using System;
+using VeloxDev.DynamicTheme;
+using VeloxDev.TransitionSystem;
+
 ThemeManager.SetCurrent<Light>();                        // set Current only: no values, no hooks
 ThemeManager.Jump<Light>();                              // switch now, synchronously, without animating
 ThemeManager.Transition<Light>(TransitionEffects.Theme);  // start an animated switch
@@ -18,6 +22,10 @@ var current = ThemeManager.Current;                      // a Type; defaults to 
 
 ⚙ **An overlapping switch cancels the one before it, cleanly.** The superseded switch stops at its next await and does not advance `Current` or fire `OnThemeChanged`. It leaves behind whatever intermediate value the properties reached; the new switch writes its configured start values back onto the targets first.
 
+## Call from the UI thread
+
+⚙ `InitializeTheme`, `Jump`, and the start/instant writes an animated switch performs before the timeline runs call `PropertyInfo.SetValue` on the calling thread. Call them from the UI thread. From a background thread the framework rejects the write, the generated `InitializeTheme` and `ThemeManager` swallow the exception, and `Jump` still advances `Current` — the property keeps its old value while `Current` reports the new theme, with no error. [pitfalls/theme.md](../pitfalls/theme.md) records the symptom.
+
 ## Animated switching
 
 ⚙ **`SetPlatformInterpolator` is mandatory for animated switching.** It is what lets the switch run on the adapter's `TransitionSchedulerCore` — the same one a `Transition<T>` run uses. Without it the switch is not animated: every value is written at once, the same as `Jump`.
@@ -32,7 +40,7 @@ var current = ThemeManager.Current;                      // a Type; defaults to 
 
 ⚙ **The effect's other settings are honoured**, not just `Duration` and `Ease`: `FPS` caps the sample rate, `IsAutoReverse` adds a reverse pass, and `LoopTime` adds that many extra iterations (0 is one iteration). A switch with `LoopTime = 1` and `IsAutoReverse = true` settles back on the **start** value — that is the flags working.
 
-⚙ **The effect is read by every target, every frame, for the whole switch.** Pass a `TransitionEffects` instance or a fresh `TransitionEffect`, and do not mutate or subscribe to one while a switch that uses it is in flight.
+⚙ **The effect is read by every target, every frame, for the whole switch.** Pass `TransitionEffects.Theme` or a fresh `TransitionEffect`, and keep it immutable while a switch that uses it is in flight.
 
 ## Controlling a switch in flight
 
@@ -54,7 +62,7 @@ Transition.Exit(mainWindow);                         // cancel this target's run
 
 ⚙ These statics are declared on `TransitionCore` (`VeloxDev.TransitionSystem.Abstractions`); the adapter's non-generic `Transition` inherits them.
 
-⚙ `Exit(target)` is **not a switch-wide stop.** It cancels only the runs registered under that target. `ThemeManager` sees one cancelled run among the switch's runs, concludes the switch did not land, and skips `Current`, `OnThemeChanged` and the end-value write for properties no sampler claimed — so the old theme stays current while the targets that did finish show the new values. Treat it as an abort that leaves a mixed state; the next animated switch writes its configured start values back onto the targets.
+⚙ `Exit(target)` is **not a switch-wide stop.** It cancels only the runs registered under that target; [pitfalls/theme.md](../pitfalls/theme.md) records the mixed state it leaves.
 
 ⚙ A pause costs **no timer wake-ups** — the sampling loop parks on a signal — and the paused interval is excluded from the animation. Seeking past the end of a pass finishes it at the endpoint.
 

@@ -1,6 +1,6 @@
 # Adapter pitfalls
 
-Symptom → cause → fix. Every entry is a failure observed against the shared pipelines, or a rule the shared code exists to enforce.
+Symptom → cause → fix. Every entry is a failure observed against the shared pipelines. This file keeps the workflow-side failures; the transition-side ones — instant theme switch, one property snapping, a two-frame stop, a cross-thread dispatch — are in [the animation skill's adapter pitfalls](../../../veloxdev-create-animation/references/pitfalls/adapter.md).
 
 ## Every link is offset by a constant; ports sit away from their visuals
 
@@ -9,47 +9,6 @@ Symptom → cause → fix. Every entry is a failure observed against the shared 
 **Cause.** The adapter declared the wrong `SlotCoordinateSpace`, or used `WorkflowSurfaceMath.SlotAnchorFromNode` where a measured centre was available. A scroll-space centre (`TranslatePoint` into a canvas that still includes `ActualOffset`) fed to `SlotAnchorFromCanvasLocal` keeps the offset; a canvas-local centre fed to `SlotAnchorFromVisualCenter` subtracts it twice.
 
 **Fix.** Match the conversion to what `ISlotPart.MeasureCenter` actually returns: `ScrollSpace` → `SlotAnchorFromVisualCenter`, `CanvasLocal` → `SlotAnchorFromCanvasLocal`, node-local → `SlotAnchorFromNode`. Write the decision in a comment at the call site, as the shipped adapters do. See [pipelines.md §2](../practices/pipelines.md#2-measure--slot-anchor--layout).
-
-## The theme switch is instant although `Transition` was requested
-
-**Symptom.** `ThemeManager.Transition<Light>(effect)` completes, `Current` changes, nothing animates, and nothing is logged.
-
-**Cause.** One of two seams is missing. Either startup never called `ThemeManager.SetPlatformInterpolator(new Interpolator())`, or the adapter's `CreateScheduler` tests for a different priority type than the scheduler it constructs. The priority type appears in both places and they must agree.
-
-**Fix.** Call `SetPlatformInterpolator` once before any element registers. Implement:
-
-```csharp
-public override TransitionSchedulerCore? CreateScheduler(object target, ITransitionEffectCore effect)
-    => effect is ITransitionEffect<DispatcherPriority>
-        ? (TransitionSchedulerCore)TransitionSchedulerCore<UIThreadInspector, TransitionInterpreter, DispatcherPriority>.FindOrCreate(target)
-        : null;
-```
-
-Use `FindOrCreate` — only that path files the scheduler under the target, which is what later `Pause` / `Seek` / `Exit(target)` read.
-
-## A theme property jumps instead of animating (one property only)
-
-**Symptom.** The rest of the switch animates; one property snaps to its end value after the run.
-
-**Cause.** No sampler is registered for the property's declared type. `InterpolatorCore.Prepare` reports `Unsampled` and skips it; `ThemeManager` writes the held value at the end.
-
-**Fix.** Register the type users will *declare*, not a concrete subclass: the lookup walks exact type → base classes → interfaces, never down. WPF registers `typeof(Effect)` because `UIElement.Effect` is declared as `Effect`; registering `DropShadowEffect` would leave the declared property unreachable. A more general registration must handle the whole family.
-
-## An animation runs at two frames, or never stops
-
-**Symptom.** A transition writes two frames and freezes, or the pacer keeps firing after the run ended.
-
-**Cause.** Host timer semantics differ. MAUI's `IDispatcherTimer` fires once when non-repeating; WinUI's `DispatcherQueueTimer` re-arms correctly with `IsRepeating=false`. A pacer that never fires parks the loop; one that fires twice double-samples.
-
-**Fix.** Create the timer with the repetition your host actually needs, re-arm once per `Arm`, stop it in `Disarm`, and release it in `Dispose`. The interpreter calls `CreateFramePacer` once per run, synchronously on the thread that started the loop, so that is the moment to capture the dispatcher.
-
-## Every frame becomes a dispatch, or work runs on the wrong thread
-
-**Symptom.** Animations are correct but expensive; UI callbacks run on a pool thread; a host queue that is gone leaves a hung await.
-
-**Cause.** `CreateFramePacer` disagreed with `affinity.ThreadFor(target)` (the write path), or `PostCore` returned `true` after the platform refused the work. A pacer that disagrees with the write path makes each `SamplerSet.Apply` marshal.
-
-**Fix.** Derive the pacer from `affinity.ThreadFor(target)`; return null when the host has no trustworthy wait. `PostCore` must report acceptance honestly — `false` when the queue is gone (`HasShutdownStarted`, a refused `TryEnqueue`, a detached handle). `PostAsync` only waits when the queue said yes. Route by the target, not a captured global.
 
 ## The wheel scrolls the page, scrolls twice, or never reaches the canvas
 
@@ -98,6 +57,14 @@ Use `FindOrCreate` — only that path files the scheduler under the target, whic
 **Cause.** Node/link notifications can arrive from the tick thread through `TreeHelper.BroadcastVisibleItemLayout`; the minimap pipeline is not thread-safe. Or the overlay never resubscribed after leaving and re-entering the visual tree.
 
 **Fix.** Marshal `Invalidate` and the render call to the host thread (`Dispatcher.CheckAccess` / `BeginInvoke`). Set `pipeline.Tree = null` on unload and re-assign it on load so subscriptions are rebuilt; clear the scroll container reference at the same time.
+
+## A renamed named part silently stops working
+
+**Symptom.** One surface role stops updating after a markup edit; no exception and no log.
+
+**Cause.** A `PART_` name in the markup no longer matches the name the attached property reads, so that behavior resolves no part.
+
+**Fix.** Keep each `PART_` name and its attached property in the same edit. The names are the contract between the template and the adapter.
 
 ## A pooled view answers for the link it used to show
 

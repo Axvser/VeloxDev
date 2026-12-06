@@ -6,15 +6,15 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** `data.Aop()` does not compile.
 
-**Cause:** the class is not `partial`, or the generator/analyzer is missing.
+**Cause:** the class is not `partial class`; it is a `partial record` / `partial struct` (not a target); the attribute is written qualified or aliased rather than as the bare `[AspectOriented]`; or the generator/analyzer is missing.
 
-**Fix:** mark the class `partial`; reference `VeloxDev.Core.Generator` as an analyzer when consuming Core by `ProjectReference` (a NuGet reference to `VeloxDev.Core` brings it in).
+**Fix:** make it a `partial class`; write `[AspectOriented]` unqualified; reference `VeloxDev.Core.Generator` as an analyzer when consuming Core by `ProjectReference` (a NuGet reference to `VeloxDev.Core` brings it in).
 
 ## The aspect is installed but nothing fires
 
 **Symptom:** a hook is set, but the member runs as usual.
 
-**Cause:** the call bypasses the proxy. `data.Name = …` and any call the class makes on itself go straight to the real member.
+**Cause:** the call bypasses the proxy. `data.Name = …` and any call the class makes on itself go straight to the real member — [marking-and-proxies.md](../practices/marking-and-proxies.md#calling-through-the-proxy) covers the routing.
 
 **Fix:** call through `data.Aop().Name`. For an internal call, route it through the proxy (the `AOP_…` marker-method pattern).
 
@@ -30,7 +30,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** `SetProxy` throws for a member that looks marked.
 
-**Cause:** the member was skipped during generation — a non-public method/property, a field without the MVVM attribute, or a name that matches nothing. The generated `SetHooks` switch has no slot for it.
+**Cause:** the member was skipped during generation — a non-public method/property, a field without the MVVM attribute, an `init`-only property (it gets no setter slot), or a name that matches nothing. The generated `SetHooks` switch has no slot for it.
 
 **Fix:** make the member public and mark it as the generator expects; check the name is the plain member name. A name that matches no member throws the same exception.
 
@@ -38,7 +38,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** errors point into generated code after a member is marked.
 
-**Cause:** an unsupported member shape — a generic method, `ref` / `out` parameters, an expression-bodied property (`CS0548`), or a public static method (`CS0176`).
+**Cause:** an unsupported member shape — a generic method, `ref` / `out` parameters, an expression-bodied property (`CS0548`), a write-only property with no getter (`CS0154`), or a public static method (`CS0176`).
 
 **Fix:** remove the attribute from the unsupported member or change its shape. The generator's error names the collision but points into generated code; check the member you just marked.
 

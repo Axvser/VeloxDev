@@ -30,17 +30,25 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** the wheel scrolls a child control, the page, or nothing.
 
-**Cause:** the adapter's wheel hook did not receive the event (a child consumed it), or a subscriber set `PreventDefault` and did not call `Scroller.ScrollBy`, or the delta sign was inverted.
+**Cause:** the adapter's wheel hook did not receive the event, or a subscriber set `PreventDefault` and did not call `Scroller.ScrollBy`, or the delta sign was inverted. An inner `ScrollViewer` consuming the wheel while it still has room in that direction is by design; the adapter problem is when the wheel is swallowed after that viewer reaches its edge.
 
-**Fix:** take the wheel at the adapter's hook; when you refuse the default, scroll through `WorkflowInput.Scroller`; remember `DeltaY` positive is away from the user while `ScrollBy`'s X positive is towards the content on the right.
+**Fix:** take the wheel at the adapter's hook; when you refuse the default, scroll through `WorkflowInput.Scroller`; remember `DeltaY` positive is away from the user while `ScrollBy`'s X positive is towards the content on the right. A child that consumes only until its edge is not the bug.
 
 ## Ctrl+wheel does not zoom
 
 **Symptom:** the wheel scrolls instead of zooming.
 
-**Cause:** the zoom handler is attached in the wrong routing phase (WinUI has no preview phase; attach on the Canvas with `handledEventsToo: true`), or a `PreventDefault` on `PointerWheelChanged` suppressed both the scroll and the zoom.
+**Cause:** the zoom handler is attached in the wrong routing phase (WinUI has no preview phase; hook the `ScrollContentPresenter` when it exists, otherwise the Canvas, with `handledEventsToo: true`), or a `PreventDefault` on `PointerWheelChanged` suppressed both the scroll and the zoom. A Canvas-only hook loses the wheel over the presenter's blank/negative-offset area.
 
-**Fix:** follow the platform's hook in [new-adapter.md](../practices/new-adapter.md#5-zoom-hook). The zoom is routed first; a refusal of the wheel refuses both.
+**Fix:** follow the platform's hook in [new-adapter.md](../practices/new-adapter.md#5-zoom-hook). Hook the `ScrollContentPresenter` first on WinUI and re-evaluate after the template settles. The zoom is routed first; a refusal of the wheel refuses both.
+
+## Pan and zoom fight each other on MAUI
+
+**Symptom:** a pan or pinch is claimed by the platform scroll viewer and by the camera, so the canvas stutters or jumps.
+
+**Cause:** the Windows `ScrollViewer`'s `ManipulationMode` was restored to `System` (or to the translation axes); the platform gesture then competes with the adapter's pointer-driven pan.
+
+**Fix:** leave `ManipulationMode` as the adapter sets it (`None`), so the programmatic `ChangeView` is the sole scroll driver. See [gui/maui.md](../practices/gui/maui.md#zoom).
 
 ## A key chord does not reach the tree
 

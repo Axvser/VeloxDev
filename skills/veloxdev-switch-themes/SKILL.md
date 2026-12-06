@@ -19,17 +19,21 @@ dotnet add package VeloxDev.WPF   # or the adapter for your GUI; brings Core
 
 | | provides |
 |---|---|
-| one GUI adapter (`VeloxDev.WPF`, `VeloxDev.Avalonia`, `VeloxDev.WinUI`, `VeloxDev.MAUI`, `VeloxDev.WinForms`, `VeloxDev.Razor`, `VeloxDev.Jalium`) | the **converters** that turn a theme's parameters into that framework's value type (Jalium ships none — see [converters-and-platforms.md](references/practices/converters-and-platforms.md)), and — transitively — `VeloxDev.Core` |
+| one GUI adapter (`VeloxDev.WPF`, `VeloxDev.Avalonia`, `VeloxDev.WinUI`, `VeloxDev.MAUI`, `VeloxDev.WinForms`, `VeloxDev.Razor`, `VeloxDev.Jalium`) | the **converters** that turn a theme's parameters into that framework's value type, and — transitively — `VeloxDev.Core` |
 | `VeloxDev.Core` | `ITheme`, the theme classes, `[ThemeConfig]`, `ThemeManager` |
-| `VeloxDev.Core.Generator` | the analyzer that emits the theme wiring; reference it in the project that declares `[ThemeConfig]` |
+| `VeloxDev.Core.Generator` | the analyzer that emits the theme wiring; a NuGet reference to Core brings it in, a `ProjectReference` does not |
 
-The adapter brings `VeloxDev.Core` in transitively, so one adapter reference is enough for the runtime types. The generator ships as the analyzer-only package `VeloxDev.Core.Generator` and comes with Core through NuGet; a `ProjectReference` to a checkout does not carry analyzers, so reference the generator explicitly in the project that declares `[ThemeConfig]` — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`. Add Core explicitly when you also want its non-UI parts.
+The adapter brings `VeloxDev.Core` in transitively, so one adapter reference is enough for the runtime types. The generator ships as the analyzer-only package `VeloxDev.Core.Generator`: a NuGet reference to Core brings it into the build, while a `ProjectReference` to a checkout does not carry analyzers — add the generator explicitly in the project that declares `[ThemeConfig]` (as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`). Add Core explicitly when you also want its non-UI parts.
 
 Core cannot do it alone: a theme's parameters are plain values (a hex string), and only the adapter knows how to make a `System.Windows.Media.Brush` or an `Avalonia.Media.IBrush` out of one. The adapter also supplies the `Interpolator` you register for animated switching — and, through it, the scheduler a switch runs on.
 
 ## The shortest working declaration
 
 ```csharp
+using System.Windows;              // Window
+using VeloxDev.DynamicTheme;       // ThemeConfig, Light, Dark, ThemeManager, StartModel
+using VeloxDev.TransitionSystem;   // Interpolator
+
 [ThemeConfig<BrushConverter, Light, Dark>(nameof(Background), ["#ffffff"], ["#1e1e1e"])]
 [ThemeConfig<BrushConverter, Light, Dark>(nameof(Foreground), ["#1e1e1e"], ["#ffffff"])]
 public partial class MainWindow : Window
@@ -44,11 +48,11 @@ public partial class MainWindow : Window
 }
 ```
 
-⚙ **A theme class is an empty marker.** The values live in the attributes that name the theme, not on the theme object. `Dark` and `Light` ship with Core; a custom theme is written the same way (`public class Sepia : ITheme { }`).
+⚙ **A theme class is an empty marker** — `Dark` and `Light` ship with Core; a custom theme is written the same way (`public class Sepia : ITheme { }`). See [declaring.md](references/practices/declaring.md#a-theme-is-a-marker).
 
 ⚙ **The attribute goes on the class, once per property, and names the property as a string.** The type parameters are one converter followed by the themes; the constructor arguments are the property name followed by one argument array per theme, in the same order.
 
-⚙ **The class is `partial` and `InitializeTheme()` is called after `InitializeComponent()`.**
+⚙ **The class is `partial`, and `InitializeTheme()` runs once the view's tree exists** — after `InitializeComponent()` on frameworks that have one; [declaring.md](references/practices/declaring.md#turning-it-on) covers Razor and the other platforms.
 
 ## Where to read next
 
@@ -68,14 +72,14 @@ public partial class MainWindow : Window
 | The switch happens but does not animate | [references/pitfalls/theme.md](references/pitfalls/theme.md) |
 | A switch leaves a mixed state, or a property jumps at the end | [references/pitfalls/theme.md](references/pitfalls/theme.md) |
 | A runtime value edit looks like a no-op | [references/pitfalls/theme.md](references/pitfalls/theme.md) |
-| The switch throws on the UI thread, or the camera is left mid-transition | [references/pitfalls/theme.md](references/pitfalls/theme.md) |
+| `Current` changes but a themed property does not (called off the UI thread) | [references/pitfalls/theme.md](references/pitfalls/theme.md) |
 
 ## Reference
 
 ⚙ Source-checkout references: optional, and absent when only `skills/` is present.
 
-⚙ `Examples/Theme/WPF/Demo` and `Examples/Theme/Avalonia/Demo` — the shipped theme demos and the reference shape. They declare themeable properties, switch with and without animation, implement `OnThemeChanging` / `OnThemeChanged`, edit values with `SetThemeValue` / `RestoreThemeValue`, and drive the timeline through pause, seek, rate and stop. Run either with `dotnet run -- bench` to repeat the same scenario headlessly over 1, 50, 200 and 1000 elements. `Examples/Theme/WPF Trimmed/Demo` and `Examples/Theme/Avalonia Trimmed/Demo` are the reduced one-window versions.
+⚙ `Examples/Theme/WPF/Demo` and `Examples/Theme/Avalonia/Demo` — the shipped theme demos and the reference shape. They declare themeable properties, switch with and without animation, implement `OnThemeChanging` / `OnThemeChanged`, edit values with `SetThemeValue` / `RestoreThemeValue`, and drive the timeline through pause, seek, rate and stop. Run either with `dotnet run -- bench` to repeat the same scenario unattended over 1, 50, 200 and 1000 elements. `Examples/Theme/WPF Trimmed/Demo` and `Examples/Theme/Avalonia Trimmed/Demo` are the reduced one-window versions.
 
 ⚙ `Src/Core/VeloxDev.Core/Interfaces/DynamicTheme/` — `ITheme`, `IThemeObject`, `IThemeValueConverter`. The implementations are next door in `Src/Core/VeloxDev.Core/DynamicTheme/` — `Dark`, `Light`, `ThemeCache`, `[ThemeConfig]` (`ThemeConfigAttribute.cs`) and `ThemeManager`.
 
-⚙ `Src/Adapters/VeloxDev.<GUI>/DynamicTheme/ThemeValueConverters.cs` — the converters a GUI supplies (all adapters except Jalium).
+⚙ `Src/Adapters/VeloxDev.<GUI>/DynamicTheme/ThemeValueConverters.cs` — the converters each adapter supplies.

@@ -30,7 +30,7 @@ public partial class MainWindow            // theme
 
 ⚙ **At least two themes, and at most six.** The attribute family declares arities up to seven themes; the generator discovers the two-to-six range. A class whose only rows are seven-theme rows generates nothing, silently — keep the rows at six or fewer themes.
 
-⚙ **The generated code instantiates the converter at run time** (`Activator.CreateInstance`), so it needs a **public parameterless constructor**. It does not have to come from the adapter: the attribute constrains it to `class, IThemeValueConverter`, so an adapter converter or your own public one both work.
+⚙ **The converter needs a public parameterless constructor.** It does not have to come from the adapter: the attribute constrains it to `class, IThemeValueConverter`, so an adapter converter or your own public one both work. [converters-and-platforms.md](converters-and-platforms.md#the-converter-sets) covers how the generator instantiates it.
 
 ⚙ **The property is matched by name at build time.** A name that does not resolve is dropped without a diagnostic. It is a **public, read/write instance property**: the generated registration uses `typeof(YourClass).GetProperty(nameof(P))`, and the write is `PropertyInfo.SetValue`. A get-only property is never updated; a non-public one leaves a `null` `PropertyInfo` and `InitializeTheme()` throws on it.
 
@@ -41,7 +41,7 @@ public partial class MainWindow            // theme
 ```csharp
 private void LoadTheme()
 {
-    InitializeTheme();   // required, and after InitializeComponent()
+    InitializeTheme();   // required, and after the view's tree exists
 
     // Required for an animated switch; without it a switch still happens, immediately.
     ThemeManager.SetPlatformInterpolator(new Interpolator());
@@ -53,10 +53,12 @@ private void LoadTheme()
 
 ⚙ **`InitializeTheme()` is generated and is called once.** It registers the object, applies the current theme's values to its properties, and registers the declared values for its type. `Register` is not called by hand; `Unregister` is the explicit way to stop tracking an instance before it is collected.
 
-⚙ **It comes after `InitializeComponent()`.** It writes the current theme's values onto the properties; if the tree does not exist yet, the XAML build that follows applies its own default values and overwrites that write.
+⚙ **It comes after the view's tree exists.** On WPF, WinUI and MAUI, that is after the framework's `InitializeComponent()` where the type has one; Razor has no `InitializeComponent()` — call it from `OnInitialized` / `OnInitializedAsync`, or after the component's themed values are otherwise in place. It writes the current theme's values onto the properties; if the tree does not exist yet, the later build applies its own default values and overwrites that write.
 
 ⚙ **The class is `partial`.** A non-partial class gets no generated code — and no error.
 
 ## Which converter
 
 See [converters-and-platforms.md](converters-and-platforms.md) for the converters each adapter ships and for writing your own `IThemeValueConverter`.
+
+⚙ **WPF's adapter `BrushConverter` shares its name with `System.Windows.Media.BrushConverter`.** With both `VeloxDev.DynamicTheme` and `System.Windows.Media` imported, a bare `BrushConverter` in `[ThemeConfig<…>]` is ambiguous. Qualify it as `VeloxDev.DynamicTheme.BrushConverter` or alias it: `using BrushConverter = VeloxDev.DynamicTheme.BrushConverter;`.

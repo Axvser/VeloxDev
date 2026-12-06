@@ -18,6 +18,14 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** write `[VeloxProperty] public partial T X { get; set; }`; the generator adds the accessors. A non-partial property reports `VELOX_MVVM_PROP003`.
 
+## A `[VeloxProperty]` field is silently skipped because the property name already exists
+
+**Symptom:** the field's property is not generated — no member, no warning, no error.
+
+**Cause:** the property name derived from the field already exists on the class itself or on a base class. The generator drops that field before any diagnostic is produced.
+
+**Fix:** make the existing member the attributed partial property instead — `[VeloxProperty] public partial T Name { get; set; }` — or rename the field so it derives a different property name.
+
 ## A property is skipped with `VELOX_MVVM_PROP001`
 
 **Symptom:** the generated property is missing or the build reports a conflict.
