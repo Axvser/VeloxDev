@@ -22,6 +22,8 @@
 | 宿主提供只读工具 | `WithQueryTools(promptContext, tools…)` | `WorkflowAgentScope.WithQueryTools` | 是（计入读预算） |
 | 宿主提供任意工具 | `WithTools(promptContext, tools…)` | `WorkflowAgentScope.WithTools` | 是（计入写预算） |
 | 宿主接对话记录 | `WithTranscript(AgentTranscript)` | `WorkflowAgentScope.WithTranscript` | **只能设一次**，重复抛 `InvalidOperationException` |
+| 让模型读写工作流文件 | `WithWorkflowDirectory(dir)` + `SaveWorkflowToFile` / `LoadWorkflowFromFile` | `WorkflowAgentScope`、`WorkflowAgentToolkit`、`Agent/Workflow/WorkflowFileSandbox.cs` | 是（未配置目录时两个工具不注册；相对路径锁在目录内；读取受 `WithWorkflowFileMaxBytes` 限制） |
+| 调整工作流文件读取上限 | `WithWorkflowFileMaxBytes(int)` | `WorkflowAgentScope.WithWorkflowFileMaxBytes` | 默认 64 MiB；`0` = 无上限 |
 | 出 OpenTelemetry 埋点 | `UseAgentTelemetry(AIAgentBuilder, 源名?, 敏感数据?)` / `WithAgentTelemetry(AIAgent, …)` | `AgentTelemetryExtensions.cs` | 库自己**不产出任何埋点**，只是把框架的接线收成一次调用；宿主仍须自己 `AddSource(源名)` 与持有导出器。默认 `EnableSensitiveData = false` |
 | 写工具要人工批准 | 由权限模式决定：`Manual` 把每个非读动作都问人，`Auto` / `AutoEdit` 只问它们各自仍管的那几类 | `ToolPipeline.Confirm` → `WorkflowAgentToolkit.ConfirmMutationAsync` → `AgentPermissionPolicy.Evaluate` | **没有 handler 也拒绝**（fail-closed）。以**工具名**为键，`AllowAlways` 对该工具整会话生效 |
 
@@ -47,6 +49,10 @@
 | 想做的事 | 官方做法 | 捷径（能编译，但是错的） |
 |---|---|---|
 | 让模型用上某套工具 | 挂 provider：`scope.CreateContextProviders()` → `AIAgent` 的 `AIContextProviders` | 把工具塞进 `ChatOptions.Tools`。框架把两者**并集且不按名去重** ⇒ 模型收到两遍（`WorkflowAgentContextProvider` 的类注释） |
+| 让模型保存/加载大图 | `scope.WithWorkflowDirectory(dir)`，模型用相对路径调 `SaveWorkflowToFile` / `LoadWorkflowFromFile`；宿主在 `TreeChanged` 上重绑 | 继续让模型走 `SerializeWorkflow(full)` / `LoadWorkflow(json)`：64 KiB 上限会把整份文档换成信封，加载还要模型逐字复述 |
+| 让模型低成本地反复读图 | `GetWorkflowState(sinceVersion)`：首次 compact 全量，之后带版本取 delta；大图用 `maxNodes`/`nodeOffset` 分页，先看 `skeleton`；大值只给 `{length,hash,readWith}` | 每轮 `ListNodes`/`GetFullTopology` 全量重读；只传版本号、上下文已压缩时仍按 delta 处理；拿分页视图去算 delta |
+| 读回运行结果的大 `data` | `GetCompiledRunStatus(handle, maxDataChars, dataOffset)` 按 canonical JSON 文本分块；结束且读完才退休 | 只调一次 `GetCompiledRunStatus` 然后放弃大结果，句柄留在 `ListCompiledRuns` 里 |
+| 读回一个巨大的单值 | `ReadComponentProperty` 按 `runtimeId` + 属性名分块；带 `expectedHash` 防跨版本拼块 | 让模型从 `GetNodeDetail` 里一次拿走整段脚本（默认 256 字符后已截断） |
 | 给模型加指令 | `ChatOptions.Instructions = scope.ProvideProgressiveContextPrompt()`（宿主样例 `AgentHelper.cs` 就是这么做的）。**每轮变化的那部分由 `BuildDynamicInstructions()` 渲染成能力包络**，provider 自动追加在骨架之后 | 把会变的东西也写进 `ChatOptions.Instructions`：那是构造期冻住的一份，之后 `BumpVersion()` 的各调用点都到不了它 |
 | 给 Agent 加待办清单 / 运行模式 | `WithTodoTracking()` / `WithAgentModes(options)` —— **挂框架自带的** | 自己写一套 todo 工具：MAF 已经给了 `todos_*` 与配套的提示文本 |
 | 给 Agent 加上下文压缩 | `WithContextCompaction(窗口, 输出上限)`，两个数必须是**宿主模型的真实值** | ① 猜一个窗口大小 —— 策略拿 `窗口 - 输出上限` 当输入预算，猜错就在错误的时刻压缩；② 让签名收 `CompactionStrategy` —— 那会把宿主拖进 `[Experimental]` 命名空间 |
@@ -104,7 +110,9 @@
 
 `Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs` 是完整的一份官方接线，顺序不能换：
 
-1. 建 scope：`tree.AsAgentScope().With…(…)`，**先**把语言、预算、闸门、子系统都配好。
+1. 建 scope：`tree.AsAgentScope().With…(…)`，**先**把语言、预算、闸门、子系统都配好。需要文件通道时再
+   `WithWorkflowDirectory(existingDir)`；目录即沙箱，模型只给相对路径，`TreeChanged` 上仍要重绑画布；读取上限用
+   `WithWorkflowFileMaxBytes`（默认 64 MiB）。
 2. `scope.WithTranscript(transcript)` —— **必须在 agent 存在之前**，因为 scope 是从它组合出 stage 链的（`scope.WithTranscript(helper.Transcript)`）。
 3. 解析模型（`OpenAIClient` → `AsIChatClient`），随即 `scope.WithSubAgents(SubAgentScope.ForClient(client))`（`SubAgentScope.ForClient(chatClient).WithSubAgentDepth(3)` 与 `scope.WithSubAgents(...)`）。
 4. `scope.ProvideProgressiveContextPrompt()` 取静态骨架文本，塞进 `ChatOptions.Instructions`。
