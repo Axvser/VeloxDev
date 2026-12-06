@@ -19,6 +19,7 @@ internal static class DoctorCommand
         try
         {
             ReportRuntime(report);
+            ReportConfig(options, report);
             var archive = ReportArchive(options, report);
             ReportAssemblies(options, archive, report);
             ReportWorkspace(options, report);
@@ -45,6 +46,33 @@ internal static class DoctorCommand
         report.Ok("runtime",
             $"veloxdev {version}; {RuntimeInformation.FrameworkDescription} (CLR {Environment.Version}); " +
             $"{RuntimeInformation.OSDescription} {RuntimeInformation.ProcessArchitecture}.");
+    }
+
+    // 只报「哪些文件已加载」；配置文件的内容（可能含 token / 证书密码）不回显。
+    private static void ReportConfig(CliOptions options, DoctorReport report)
+    {
+        if (options.ConfigFiles.Count == 0)
+        {
+            report.Info("config", "no startup config file was loaded.");
+            return;
+        }
+
+        report.Ok("config",
+            $"{options.ConfigFiles.Count} file(s), lowest precedence first: {string.Join(", ", options.ConfigFiles)}.");
+
+        if (options.ProjectConfig.WasIgnored)
+        {
+            report.Warn("config-trust",
+                $"ignored {string.Join(", ", options.ProjectConfig.IgnoredKeys)} from the untrusted project config " +
+                $"{options.ProjectConfig.File}; pass --trust-project-config or set " +
+                "VELOXDEV_TRUST_PROJECT_CONFIG=1 to allow them.");
+        }
+        else if (options.ProjectConfig.File is not null)
+        {
+            report.Info("config-trust", options.ProjectConfig.Trusted
+                ? $"project config {options.ProjectConfig.File} is trusted."
+                : $"project config {options.ProjectConfig.File} is untrusted but contained no dangerous keys.");
+        }
     }
 
     private static WorkflowArchive? ReportArchive(CliOptions options, DoctorReport report)

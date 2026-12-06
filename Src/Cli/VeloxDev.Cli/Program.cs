@@ -14,8 +14,18 @@ try
     if (args.Length > 0 && string.Equals(args[0], "worker", StringComparison.Ordinal))
         return await WorkerControlServer.RunAsync(args);
 
-    var options = CliOptions.Parse(args);
+    // 只有真正的命令才读取启动配置：--help / --version / 未知命令不应被坏配置挡住。
+    var config = !IsHelpOrVersion(args) && IsKnownCommand(args) ? CliConfigLoader.Load(args) : null;
+    var options = CliOptions.Parse(args, config);
     CliLog.Configure(options.LogLevel, options.LogJson);
+
+    if (options.ConfigFiles.Count > 0)
+        CliLog.Debug("config.loaded", "startup config loaded",
+            ("files", string.Join("; ", options.ConfigFiles)));
+
+    // 未信任的项目配置被丢掉危险键时必须让操作者看见，而不是静默降级。
+    foreach (var warning in options.ProjectConfig.Warnings)
+        CliLog.Warn("config.untrusted-project", warning, ("file", options.ProjectConfig.File));
 
     if (options.ShowVersion)
     {
@@ -159,6 +169,16 @@ static bool IsOk(string text)
         return false;
     }
 }
+
+// 配置发现只对真正的命令运行；帮助、版本和未知命令保持原有的快速失败行为。
+static bool IsKnownCommand(string[] args)
+    => args.Length > 0 && args[0] is "mcp" or "run" or "init" or "doctor";
+
+// 帮助/版本请求出现在任意位置都不读配置：坏配置不能挡住 `veloxdev mcp --help`。
+static bool IsHelpOrVersion(string[] args)
+    => args.Length == 0
+       || args[0] is "--help" or "-h" or "help" or "--version" or "-v" or "version"
+       || args.Any(argument => argument is "--help" or "-h" or "--version" or "-v");
 
 /// <summary>The version a package/release reports, including the SourceLink commit suffix when present.</summary>
 static string InformationVersion()

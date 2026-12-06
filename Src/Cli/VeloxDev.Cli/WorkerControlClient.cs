@@ -295,6 +295,8 @@ internal sealed class WorkerControlClient : IAsyncDisposable
         WorkerEnvironment.Apply(start, options.WorkerMaxMemoryMb);
         start.ArgumentList.Add(assembly);
         start.ArgumentList.Add("worker");
+        // 控制 worker 的选项全部由父进程显式传入，不读取任何启动配置。
+        start.ArgumentList.Add("--no-config");
         start.ArgumentList.Add("--archive");
         start.ArgumentList.Add(snapshotPath);
         start.ArgumentList.Add("--control-token");

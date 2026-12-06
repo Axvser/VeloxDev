@@ -172,6 +172,91 @@ per check.
 `veloxdev --version`, `veloxdev -v` and `veloxdev version` print the CLI's informational version (including the
 SourceLink commit suffix) to standard output and exit `0`. No archive is required.
 
+## Startup configuration
+
+The CLI can read a startup JSON file before it parses the command line. It fills options the command line did
+not set; **command-line arguments always win**.
+
+Discovery order (later sources override earlier scalar values, and lists are merged in this order):
+
+1. User config: `%USERPROFILE%\.veloxdev\config.json` on Windows, `$HOME/.veloxdev/config.json` elsewhere.
+2. Project config: the nearest `veloxdev.json` or `.veloxdev/config.json` walking upward from the working
+   directory. When both exist in the same directory, `veloxdev.json` wins; the search stops at the first
+   directory that contains either.
+3. `--config <path>`: an explicit file, relative to the working directory. It is merged on top of the two
+   discovered files, not used to replace them.
+4. Command-line arguments.
+
+Config files may contain `//` and `/* */` comments and trailing commas. A `$schema` key is accepted and
+ignored. Every other unknown key is refused with its name and file, so a typo never silently does nothing.
+Every value is type-checked. **Path values in a config file resolve relative to that config file's directory**;
+path arguments on the command line keep resolving relative to the working directory.
+
+Configuration is read once at startup. Editing a file while a server is running has no effect until the
+process restarts.
+
+`--no-config` disables all of it. An explicit `--config` cannot be combined with `--no-config`. Isolated
+workers are always spawned with `--no-config` (and `VELOXDEV_WORKER`), so a project config can never change
+the options the parent already resolved. The trust switch and its environment variable are not propagated to
+workers either.
+
+### Trusting an auto-discovered project config
+
+The user config and an explicit `--config` are trusted: the operator named them. A project config found by
+walking upward is **untrusted by default**, because the CLI may be started inside a directory the operator did
+not intend to trust. From an untrusted project config the CLI still reads safe keys (`archive`, `manifest`,
+`workspace`, paths, logging/result limits, tool policy and so on) but ignores the dangerous keys:
+
+```text
+assemblies  restore  restoreSources  allowExecution  inProcessExecution  pluginAllowlist  pluginSigners
+```
+
+To use those keys from the project config, pass `--trust-project-config` or set
+`VELOXDEV_TRUST_PROJECT_CONFIG=1`. Ignored keys are never dropped silently: startup writes one stderr warning
+naming the keys and the file, `doctor` reports a `config-trust` warning, and `ArchiveInfo`,
+`GetCapabilities` and `GetHostDiagnostics` expose `projectConfig` (`file`, `trusted`, `ignoredKeys`) plus
+`configWarnings`. The example below is trusted when it is loaded through `--config` or when project trust is
+enabled; lists such as `assemblies` and flags such as `allowExecution` would otherwise be ignored.
+
+```json
+{
+  // Paths below resolve from this file's directory, not the shell's cwd.
+  "archive": "graph.json",
+  "manifest": "graph.manifest.json",
+  "assemblies": [ "lib/MyNodes.dll" ],
+  "workspace": ".",
+  "allowExecution": true,
+  "logLevel": "info",
+  "maxConcurrentRuns": 4,
+  "allowedCommands": [ "Mark", "Reset" ],
+  "pluginAllowlist": "plugin.sha256",
+  "http": true,
+  "httpHost": "127.0.0.1",
+  "httpPort": 8787,
+  "httpTokenFile": "secrets/http-token.txt"
+}
+```
+
+Keys map one-to-one to the options above: `archive`, `manifest`, `rootType`, `assemblies`, `workspace`,
+`restore`, `restoreSources`, `verifyPackageSignatures`, `strictSecurity`, `strictPluginVersions`,
+`pluginAllowlist`, `pluginSigners`, `singleArchive`, `noAssemblyCopy`, `noRunCsv`, `allowExecution`,
+`inProcessExecution`, `allowedCommands`, `allowedTools`, `deniedTools`, `readOnly`, `http`, `httpHost`,
+`httpPort`, `httpToken`, `httpTokenFile`, `httpMaxBodyBytes`, `httpRateLimit`, `httpCert`,
+`httpCertPassword`, `httpCertPem`, `httpKeyPem`, `metrics`, `auditFile`, `maxResultChars`,
+`maxConcurrentRuns`, `workerKillGraceMs`, `workerMaxMemoryMb`, `saveLockTimeoutMs`, `redirectOnError`,
+`checkpointFile`, `logFile`, `logLevel` and `logFormat`. CamelCase, PascalCase and kebab-case spellings are accepted. Keys a
+command does not support (for example `readOnly` under `run`) are ignored when they come from a config file;
+the same option on the command line is still rejected as before.
+
+Lists (`assemblies`, `restoreSources`, `pluginSigners`, `allowedCommands`, `allowedTools`, `deniedTools`)
+concatenate across config sources and the command line, then deduplicate with config values first. Scalar and
+boolean values from the command line cannot be overridden by a config file.
+
+A config file can contain a bearer token (`httpToken`) or a certificate password (`httpCertPassword`). Prefer
+`httpTokenFile` and restrict the file's permissions; a committed project config is readable by anyone who can
+read the repository. `doctor` and the MCP diagnostics report only which config files were loaded — never
+their contents.
+
 ## The archive and its manifest
 
 The archive is exactly what the library's serializer produced. Dependencies are declared in a sidecar,

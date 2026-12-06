@@ -15,6 +15,13 @@ internal sealed class CliOptions
           veloxdev --version
 
         Common options:
+          --config <path>        Load this startup config JSON on top of the discovered user/project configs.
+                                 The path is relative to the working directory. Command-line arguments still win.
+          --no-config            Ignore every startup config file. Isolated workers pass this themselves.
+          --trust-project-config Trust the auto-discovered project config's dangerous keys (assemblies, restore,
+                                 allowExecution, inProcessExecution, pluginAllowlist, pluginSigners).
+                                 VELOXDEV_TRUST_PROJECT_CONFIG=1 does the same. User config and --config are
+                                 always trusted.
           --archive <path>       Workflow document produced by the library's serializer. Required.
           --manifest <path>      Archive manifest. Defaults to <archive>.manifest.json when that file exists.
           --assembly <path>      A dependency assembly to load before the document is read. Repeatable.
@@ -125,6 +132,17 @@ internal sealed class CliOptions
         only, no code is loaded), workspace containment, HTTP token presence and execution mode. It exits 0 when
         there are no errors and 1 otherwise; warnings alone still exit 0.
 
+        Startup config:
+          Search order is user config (~/.veloxdev/config.json), then the nearest project config found from the
+          working directory upward (veloxdev.json before .veloxdev/config.json in the same directory), then
+          --config. Later sources win; command-line arguments beat all of them. Config path values resolve from
+          the config file's own directory, while CLI path arguments resolve from the working directory. Config
+          files may contain // and /* */ comments and trailing commas; unknown keys are refused by name.
+          The user config and --config are trusted. The auto-discovered project config is untrusted unless
+          --trust-project-config or VELOXDEV_TRUST_PROJECT_CONFIG=1 is set: its assemblies, restore, restoreSources,
+          allowExecution, inProcessExecution, pluginAllowlist and pluginSigners keys are ignored otherwise, and
+          the ignored keys are reported on stderr and in doctor / ArchiveInfo diagnostics.
+
         The archive manifest is a small JSON file:
           {
             "assemblies": [ "lib/MyNodes.dll" ],
@@ -216,6 +234,15 @@ internal sealed class CliOptions
     public bool ShowVersion { get; private set; }
     public bool Json { get; private set; }
 
+    // 实际读入的启动配置文件，按优先级从低到高。诊断只报路径；worker 始终为空。
+    public IReadOnlyList<string> ConfigFiles { get; private set; } = [];
+
+    // 自动发现的项目配置是否被信任，以及因未信任而被忽略的危险键。
+    public ProjectConfigState ProjectConfig { get; private set; } = ProjectConfigState.None;
+
+    // 区分配置文件里的 token 与命令行的 --http-token，用于来源诊断和 strict-security。
+    internal bool HttpTokenFromConfig { get; private set; }
+
     private CliOptions() { }
 
     /// <summary>Builds the options a worker process uses to load its snapshot; worker mode is internal.</summary>
@@ -247,7 +274,10 @@ internal sealed class CliOptions
         return options;
     }
 
-    public static CliOptions Parse(string[] args)
+    // 不传 config 时不发现任何配置文件：测试与嵌入式调用保持原有语义。
+    public static CliOptions Parse(string[] args) => Parse(args, null);
+
+    public static CliOptions Parse(string[] args, CliConfig? config)
     {
         if (args.Length == 0) return new CliOptions { ShowHelp = true };
 
@@ -268,10 +298,14 @@ internal sealed class CliOptions
             Manifest = null,
         };
 
+        // 记录命令行显式给出的选项；配置只填充这里没有出现的键。
+        var explicitOptions = new HashSet<string>(StringComparer.Ordinal);
+
         for (var i = 1; i < args.Length; i++)
         {
             var raw = args[i];
             var (name, inline) = Split(raw);
+            if (ConfigKeyFor(name) is { } trackedKey) explicitOptions.Add(trackedKey);
 
             string Value()
             {
@@ -282,6 +316,16 @@ internal sealed class CliOptions
 
             switch (name)
             {
+                case "--config":
+                    // 文件由 Program 在解析前读入；这里只消费值，避免它被当成未知选项。
+                    _ = Value();
+                    break;
+                case "--no-config":
+                    // 同样在 Program 的发现阶段处理；保留为可解析选项，worker 才能安全携带。
+                    break;
+                case "--trust-project-config":
+                    // 信任决策在 CliConfigLoader 里完成；这里只消费开关，避免被当成未知选项。
+                    break;
                 case "--archive":
                     options.Archive = Value();
                     break;
@@ -472,6 +516,14 @@ internal sealed class CliOptions
             }
         }
 
+        // --no-config 在 Program 里已经让发现结果为空；这里再挡一次，直接调用 Parse 的宿主也安全。
+        if (config is not null && Array.IndexOf(args, "--no-config") < 0)
+        {
+            ApplyConfig(options, config, explicitOptions);
+            options.ConfigFiles = [.. config.Files];
+            options.ProjectConfig = config.ProjectConfig;
+        }
+
         if (mode != "doctor" && string.IsNullOrWhiteSpace(options.Archive))
             throw new CliUsageException("--archive is required.");
 
@@ -529,7 +581,7 @@ internal sealed class CliOptions
         }
         else if (!string.IsNullOrWhiteSpace(options.HttpToken))
         {
-            options.HttpTokenSource = HttpTokenSource.Argument;
+            options.HttpTokenSource = options.HttpTokenFromConfig ? HttpTokenSource.Config : HttpTokenSource.Argument;
         }
 
         if (options.Http && string.IsNullOrWhiteSpace(options.HttpToken) && options.Mode != "doctor")
@@ -553,6 +605,242 @@ internal sealed class CliOptions
         }
 
         return options;
+    }
+
+    // 配置文件中的值只能填充命令行没有显式给出的选项。列表类选项按「配置在前、命令行在后」合并并去重。
+    private static void ApplyConfig(CliOptions options, CliConfig config, HashSet<string> explicitOptions)
+    {
+        // 配置文件跨命令共用：当前命令不支持的键直接忽略；命令行参数仍按原有规则严格校验。
+        var mcp = options.Mode == "mcp";
+        var mcpOrDoctor = options.Mode is "mcp" or "doctor";
+        var notInit = options.Mode is "mcp" or "run";
+
+        if (!explicitOptions.Contains("archive") && config.Archive is not null)
+            options.Archive = config.Archive;
+        if (!explicitOptions.Contains("manifest") && config.Manifest is not null)
+            options.Manifest = config.Manifest;
+        if (!explicitOptions.Contains("rootType") && config.RootType is not null)
+            options.RootType = config.RootType;
+        if (!explicitOptions.Contains("workspace") && config.Workspace is not null)
+            options.Workspace = config.Workspace;
+        if (!explicitOptions.Contains("checkpointFile") && config.CheckpointFile is not null)
+            options.CheckpointFile = config.CheckpointFile;
+        if (!explicitOptions.Contains("logFile") && config.LogFile is not null)
+            options.LogFile = config.LogFile;
+        if (!explicitOptions.Contains("logLevel") && config.LogLevel is { } logLevel)
+            options.LogLevel = logLevel;
+        if (!explicitOptions.Contains("logFormat") && config.LogJson is { } logJson)
+            options.LogJson = logJson;
+        if (!explicitOptions.Contains("maxResultChars") && config.MaxResultChars is { } maxResultChars)
+            options.MaxResultChars = maxResultChars;
+        if (!explicitOptions.Contains("maxConcurrentRuns") && config.MaxConcurrentRuns is { } maxConcurrentRuns)
+            options.MaxConcurrentRuns = maxConcurrentRuns;
+        if (!explicitOptions.Contains("workerKillGraceMs") && config.WorkerKillGraceMs is { } workerKillGraceMs)
+            options.WorkerKillGraceMs = workerKillGraceMs;
+        if (!explicitOptions.Contains("workerMaxMemoryMb") && config.WorkerMaxMemoryMb is { } workerMaxMemoryMb)
+            options.WorkerMaxMemoryMb = workerMaxMemoryMb;
+        if (!explicitOptions.Contains("saveLockTimeoutMs") && config.SaveLockTimeoutMs is { } saveLockTimeoutMs)
+            options.SaveLockTimeoutMs = saveLockTimeoutMs;
+
+        if (!explicitOptions.Contains("strictSecurity") && config.StrictSecurity is { } strictSecurity)
+            options.StrictSecurity = strictSecurity;
+        if (!explicitOptions.Contains("strictPluginVersions") && config.StrictPluginVersions is { } strictPluginVersions)
+            options.StrictPluginVersions = strictPluginVersions;
+        if (!explicitOptions.Contains("singleArchive") && config.SingleArchive is { } singleArchive)
+            options.SingleArchive = singleArchive;
+        if (!explicitOptions.Contains("noAssemblyCopy") && config.NoAssemblyCopy is { } noAssemblyCopy)
+            options.NoAssemblyCopy = noAssemblyCopy;
+        if (!explicitOptions.Contains("noRunCsv") && config.NoRunCsv is { } noRunCsv)
+            options.NoRunCsv = noRunCsv;
+        if (!explicitOptions.Contains("allowExecution") && config.AllowExecution is { } allowExecution)
+            options.AllowExecution = allowExecution;
+        if (!explicitOptions.Contains("inProcessExecution") && config.InProcessExecution is { } inProcessExecution)
+            options.InProcessExecution = inProcessExecution;
+
+        if (!explicitOptions.Contains("pluginAllowlist") && config.PluginAllowlist is not null)
+            options.PluginAllowlist = config.PluginAllowlist;
+        MergeSigners(options.PluginSigners, config.PluginSigners);
+        MergeAssemblies(options.Assemblies, config.Assemblies);
+
+        if (notInit)
+        {
+            if (!explicitOptions.Contains("restore") && config.Restore is { } restore)
+                options.Restore = restore;
+            if (!explicitOptions.Contains("verifyPackageSignatures") && config.VerifyPackageSignatures is { } verify)
+                options.VerifyPackageSignatures = verify;
+            if (!explicitOptions.Contains("redirectOnError") && config.RedirectOnError is { } redirect)
+                options.RedirectOnError = redirect;
+            MergeStrings(options.RestoreSources, config.RestoreSources);
+        }
+
+        if (mcp)
+        {
+            if (!explicitOptions.Contains("readOnly") && config.ReadOnly is { } readOnly)
+                options.ReadOnly = readOnly;
+            if (!explicitOptions.Contains("metrics") && config.Metrics is { } metrics)
+                options.Metrics = metrics;
+            if (!explicitOptions.Contains("auditFile") && config.AuditFile is not null)
+                options.AuditFile = config.AuditFile;
+            MergeCommands(options.AllowedCommands, config.AllowedCommands);
+            MergeToolNames(options.AllowedTools, config.AllowedTools);
+            MergeToolNames(options.DeniedTools, config.DeniedTools);
+        }
+
+        if (mcpOrDoctor)
+        {
+            if (!explicitOptions.Contains("http") && config.Http is { } http)
+                options.Http = http;
+            if (!explicitOptions.Contains("httpHost") && config.HttpHost is not null)
+                options.HttpHost = config.HttpHost;
+            if (!explicitOptions.Contains("httpPort") && config.HttpPort is { } httpPort)
+                options.HttpPort = httpPort;
+            if (!explicitOptions.Contains("httpMaxBodyBytes") && config.HttpMaxBodyBytes is { } maxBody)
+                options.HttpMaxBodyBytes = maxBody;
+            if (!explicitOptions.Contains("httpRateLimit") && config.HttpRateLimit is { } rateLimit)
+                options.HttpRateLimit = rateLimit;
+            if (!explicitOptions.Contains("httpTokenFile") && config.HttpTokenFile is not null)
+                options.HttpTokenFile = config.HttpTokenFile;
+            if (!explicitOptions.Contains("httpToken") && config.HttpToken is not null)
+            {
+                options.HttpToken = config.HttpToken;
+                options.HttpTokenFromConfig = true;
+            }
+
+            if (!explicitOptions.Contains("httpCert") && config.HttpCert is not null)
+                options.HttpCert = config.HttpCert;
+            if (!explicitOptions.Contains("httpCertPassword") && config.HttpCertPassword is not null)
+                options.HttpCertPassword = config.HttpCertPassword;
+            if (!explicitOptions.Contains("httpCertPem") && config.HttpCertPem is not null)
+                options.HttpCertPem = config.HttpCertPem;
+            if (!explicitOptions.Contains("httpKeyPem") && config.HttpKeyPem is not null)
+                options.HttpKeyPem = config.HttpKeyPem;
+        }
+    }
+
+    private static string? ConfigKeyFor(string option) => option switch
+    {
+        "--archive" => "archive",
+        "--manifest" => "manifest",
+        "--root-type" => "rootType",
+        "--restore" => "restore",
+        "--verify-package-signatures" => "verifyPackageSignatures",
+        "--strict-security" => "strictSecurity",
+        "--strict-plugin-versions" => "strictPluginVersions",
+        "--plugin-allowlist" => "pluginAllowlist",
+        "--single-archive" => "singleArchive",
+        "--no-assembly-copy" => "noAssemblyCopy",
+        "--no-run-csv" => "noRunCsv",
+        "--allow-execution" => "allowExecution",
+        "--read-only" => "readOnly",
+        "--http" => "http",
+        "--http-host" => "httpHost",
+        "--http-port" => "httpPort",
+        "--http-max-body-bytes" => "httpMaxBodyBytes",
+        "--http-rate-limit" => "httpRateLimit",
+        "--http-token" => "httpToken",
+        "--http-token-file" => "httpTokenFile",
+        "--http-cert" => "httpCert",
+        "--http-cert-password" => "httpCertPassword",
+        "--http-cert-pem" => "httpCertPem",
+        "--http-key-pem" => "httpKeyPem",
+        "--metrics" => "metrics",
+        "--audit-file" => "auditFile",
+        "--workspace" => "workspace",
+        "--max-concurrent-runs" => "maxConcurrentRuns",
+        "--worker-kill-grace-ms" => "workerKillGraceMs",
+        "--worker-max-memory-mb" => "workerMaxMemoryMb",
+        "--max-result-chars" => "maxResultChars",
+        "--save-lock-timeout-ms" => "saveLockTimeoutMs",
+        "--redirect-on-error" => "redirectOnError",
+        "--in-process-execution" => "inProcessExecution",
+        "--checkpoint-file" => "checkpointFile",
+        "--log-file" => "logFile",
+        "--log-level" => "logLevel",
+        "--log-format" => "logFormat",
+        _ => null,
+    };
+
+    private static void MergeAssemblies(List<string> target, IEnumerable<string> config)
+    {
+        var merged = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in config.Concat(target))
+        {
+            if (string.IsNullOrWhiteSpace(item)) continue;
+
+            // 配置里的路径是绝对路径，命令行的是相对路径；按完整路径比较才能去重。
+            var key = item;
+            try { key = Path.GetFullPath(item); }
+            catch { /* 非法路径留给后续的工作区/加载校验报告 */ }
+            if (seen.Add(key)) merged.Add(item);
+        }
+
+        target.Clear();
+        target.AddRange(merged);
+    }
+
+    private static void MergeCommands(List<string> target, IEnumerable<string> config)
+    {
+        var merged = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in config.Concat(target))
+        {
+            if (string.IsNullOrWhiteSpace(item)) continue;
+            var name = NormalizeCommandName(item);
+            if (seen.Add(name)) merged.Add(name);
+        }
+
+        target.Clear();
+        target.AddRange(merged);
+    }
+
+    private static void MergeToolNames(List<string> target, IEnumerable<string> config)
+    {
+        var merged = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in config.Concat(target))
+        {
+            if (string.IsNullOrWhiteSpace(item)) continue;
+            var name = item.Trim();
+            if (seen.Add(name)) merged.Add(name);
+        }
+
+        target.Clear();
+        target.AddRange(merged);
+    }
+
+    private static void MergeSigners(List<string> target, IEnumerable<string> config)
+    {
+        var merged = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in config.Concat(target))
+        {
+            if (string.IsNullOrWhiteSpace(item)) continue;
+            var normalized = PluginTrustPolicy.NormalizeThumbprint(item);
+            if (seen.Add(normalized)) merged.Add(normalized);
+        }
+
+        target.Clear();
+        target.AddRange(merged);
+    }
+
+    private static void MergeStrings(List<string> target, IEnumerable<string> config)
+    {
+        var merged = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in config.Concat(target))
+        {
+            if (!string.IsNullOrWhiteSpace(item) && seen.Add(item)) merged.Add(item);
+        }
+
+        target.Clear();
+        target.AddRange(merged);
+    }
+
+    private static string NormalizeCommandName(string value)
+    {
+        var name = value.Trim();
+        return name.EndsWith("Command", StringComparison.OrdinalIgnoreCase) ? name : name + "Command";
     }
 
     private static bool IsLoopbackHost(string host)
@@ -598,8 +886,7 @@ internal sealed class CliOptions
     {
         if (string.IsNullOrWhiteSpace(value))
             throw new CliUsageException("Option '--allow-command' requires a non-empty command name.");
-        var name = value.Trim();
-        if (!name.EndsWith("Command", StringComparison.OrdinalIgnoreCase)) name += "Command";
+        var name = NormalizeCommandName(value);
         if (!target.Contains(name, StringComparer.OrdinalIgnoreCase)) target.Add(name);
     }
 
@@ -655,4 +942,5 @@ internal enum HttpTokenSource
     File,
     Environment,
     Argument,
+    Config,
 }
