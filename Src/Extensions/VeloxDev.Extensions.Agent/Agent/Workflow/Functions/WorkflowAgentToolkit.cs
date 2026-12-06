@@ -6,7 +6,9 @@ using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.AI.MCP;
@@ -160,6 +162,15 @@ public sealed class WorkflowAgentToolkit
             T(ClearHistory, nameof(ClearHistory), AgentActionCategory.Edit),
             T(LoadWorkflow, nameof(LoadWorkflow), AgentActionCategory.Edit),
             T(ClearFinishedRuns, nameof(ClearFinishedRuns), AgentActionCategory.Edit));
+
+        // File-backed save/load exist only when the host names a directory. They take a relative path, so the
+        // model cannot choose an arbitrary location; a scope without the directory keeps the old surface.
+        if (_scope.WorkflowDirectory is not null
+            && (categories & WorkflowToolCategory.Mutation) == WorkflowToolCategory.Mutation)
+        {
+            tools.Add(T(SaveWorkflowToFile, nameof(SaveWorkflowToFile), AgentActionCategory.Edit));
+            tools.Add(T(LoadWorkflowFromFile, nameof(LoadWorkflowFromFile), AgentActionCategory.Edit));
+        }
 
         // ── Node execution (gated by WithAllowNodeExecution) ──
         Add(WorkflowToolCategory.Execution,
@@ -3187,7 +3198,7 @@ public sealed class WorkflowAgentToolkit
         }.ToJson();
     }
 
-    [Description("Serializes the current workflow tree. mode=full returns the library document unchanged; skeleton returns node positions/types and links without custom properties; summary returns counts and the type distribution. maxChars caps skeleton/summary and replaces an over-long reply with a truncation envelope; it is ignored for full.")]
+    [Description("Serializes the current workflow tree. mode=full returns the library document unchanged when it fits the scope's result cap; over the cap it returns a truncation envelope and points at SaveWorkflowToFile. skeleton returns node positions/types and links without custom properties; summary returns counts and the type distribution. maxChars caps skeleton/summary; it is ignored for full.")]
     private string SerializeWorkflow(
         [Description("full | skeleton | summary. Default full.")] string mode = "full",
         [Description("Maximum characters for skeleton/summary; 0 = no cap. Ignored for full.")] int maxChars = 0)
@@ -3196,7 +3207,22 @@ public sealed class WorkflowAgentToolkit
         switch (normalized)
         {
             case "full":
-                return Tree.Serialize();
+            {
+                var document = Tree.Serialize();
+                var cap = _scope.MaxToolResultChars;
+                if (cap <= 0 || document.Length <= cap) return document;
+
+                return new VeloxJsonObject
+                {
+                    ["status"] = "truncated",
+                    ["message"] = $"The workflow document was {document.Length} characters, over the {cap}-character result limit. " +
+                                  "Write it with the host's file save tool (SaveWorkflowToFile when a workflow directory is configured), " +
+                                  "or use skeleton/summary for inspection.",
+                    ["originalLength"] = document.Length,
+                    ["limit"] = cap,
+                    ["suggestedTool"] = _scope.WorkflowDirectory is not null ? "SaveWorkflowToFile" : null,
+                }.ToJson();
+            }
 
             case "skeleton":
             {
@@ -3300,6 +3326,112 @@ public sealed class WorkflowAgentToolkit
         catch (Exception ex)
         {
             return Error($"Failed to load the workflow: {ex.Message}");
+        }
+    }
+
+    [Description("Writes the current workflow to a file under the host-configured workflow directory. The host must call WithWorkflowDirectory, otherwise this tool is absent. The path is relative, the write is atomic, and an existing file is kept as <path>.bak by default. Use this for documents larger than the result cap.")]
+    private string SaveWorkflowToFile(
+        [Description("Relative path under the workflow directory, e.g. 'graph.json'.")] string path,
+        [Description("compact | indented. Default compact.")] string format = "compact",
+        [Description("Keep the previous file as <path>.bak before replacing it. Default true.")] bool backup = true)
+    {
+        if (!TryResolveWorkflowPath(path, out var full, out var pathError)) return pathError;
+
+        var compact = string.Equals(format, "compact", StringComparison.OrdinalIgnoreCase);
+        if (!compact && !string.Equals(format, "indented", StringComparison.OrdinalIgnoreCase))
+            return Error("format must be 'compact' or 'indented'.");
+
+        var document = compact
+            ? Tree.Serialize(SerializationOptions.Create().WithCompact())
+            : Tree.Serialize();
+
+        var temp = full + ".tmp";
+        try
+        {
+            var directory = Path.GetDirectoryName(full);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+            var backupPath = full + ".bak";
+            if (backup && File.Exists(full)) File.Copy(full, backupPath, overwrite: true);
+
+            File.WriteAllText(temp, document);
+            if (File.Exists(full)) File.Replace(temp, full, null);
+            else File.Move(temp, full);
+
+            return new VeloxJsonObject
+            {
+                ["status"] = "ok",
+                ["path"] = full,
+                ["bytes"] = Encoding.UTF8.GetByteCount(document),
+                ["format"] = compact ? "compact" : "indented",
+                ["nodeCount"] = Tree.Nodes.Count,
+                ["linkCount"] = Tree.Links.Count,
+                ["backupPath"] = backup && File.Exists(backupPath) ? backupPath : null,
+            }.ToJson();
+        }
+        catch (Exception ex)
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { /* best-effort cleanup */ }
+            return Error($"The workflow could not be written: {ex.Message}");
+        }
+    }
+
+    [Description("Restores the workflow from a file under the host-configured workflow directory. Replaces the current tree; the host must rebind on TreeChanged. Uses the host's registered workflow loader, or TreeDefaultViewModel when none was registered.")]
+    private string LoadWorkflowFromFile(
+        [Description("Relative path under the workflow directory.")] string path)
+    {
+        if (!TryResolveWorkflowPath(path, out var full, out var pathError)) return pathError;
+        if (!File.Exists(full)) return Error($"The workflow file was not found: {full}");
+
+        string json;
+        try
+        {
+            json = File.ReadAllText(full);
+        }
+        catch (Exception ex)
+        {
+            return Error($"The workflow file could not be read: {ex.Message}");
+        }
+
+        try
+        {
+            var restored = _scope.LoadWorkflow(json);
+            return new VeloxJsonObject
+            {
+                ["status"] = "ok",
+                ["path"] = full,
+                ["nodeCount"] = restored.Nodes.Count,
+                ["linkCount"] = restored.Links.Count,
+                ["requiresHostRebind"] = true,
+                ["message"] = "The graph was restored. The host must bind its surface to the new tree.",
+            }.ToJson();
+        }
+        catch (Exception ex)
+        {
+            return Error($"Failed to load the workflow: {ex.Message}");
+        }
+    }
+
+    private bool TryResolveWorkflowPath(string path, out string full, out string error)
+    {
+        full = "";
+        if (_scope.WorkflowDirectory is not { } root)
+        {
+            error = Error(
+                "No workflow directory is configured on the scope. The host must call WithWorkflowDirectory.");
+            return false;
+        }
+
+        try
+        {
+            full = WorkflowFileSandbox.Resolve(root, path);
+            error = "";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = Error(ex.Message);
+            return false;
         }
     }
 

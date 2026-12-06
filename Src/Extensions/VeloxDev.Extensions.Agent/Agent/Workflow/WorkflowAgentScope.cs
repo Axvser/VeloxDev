@@ -33,6 +33,12 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     public int MaxToolResultChars { get; private set; } = 64 * 1024;
 
     /// <summary>
+    /// The directory the file-backed workflow tools operate under, or <see langword="null"/> when those tools
+    /// are not registered. Set with <see cref="WithWorkflowDirectory"/>.
+    /// </summary>
+    public string? WorkflowDirectory { get; private set; }
+
+    /// <summary>
     /// The session's token cap, or <c>null</c> for no cap. Once the reported spend reaches it, tool calls
     /// are refused (the model can still answer). Set with <see cref="WithMaxTokens"/>. Unlike the call-count
     /// caps, this one is still enforced in <see cref="AgentPermissionMode.Bypass"/>.
@@ -274,6 +280,28 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     public WorkflowAgentScope WithWorkflowLoader(Func<string, ITreeComponent> loader)
     {
         _workflowLoader = loader ?? throw new ArgumentNullException(nameof(loader));
+        return this;
+    }
+
+    /// <summary>
+    /// Enables the file-backed workflow tools under <paramref name="directory"/>, or disables them when it is
+    /// <see langword="null"/> or empty.
+    /// </summary>
+    /// <param name="directory">An existing directory. Tool paths are relative to it.</param>
+    /// <returns>This scope.</returns>
+    /// <remarks>
+    /// The directory is the sandbox: <c>SaveWorkflowToFile</c> and <c>LoadWorkflowFromFile</c> reject absolute
+    /// paths and paths that resolve outside it. On <c>net8.0</c> existing symlinked components are resolved
+    /// before the comparison; the <c>netstandard2.0</c> target only performs the prefix check.
+    /// </remarks>
+    /// <exception cref="ArgumentException"><paramref name="directory"/> is a non-empty invalid path.</exception>
+    /// <exception cref="DirectoryNotFoundException">The directory does not exist.</exception>
+    public WorkflowAgentScope WithWorkflowDirectory(string? directory)
+    {
+        WorkflowDirectory = directory is null || string.IsNullOrWhiteSpace(directory)
+            ? null
+            : WorkflowFileSandbox.NormalizeRoot(directory);
+        BumpVersion();
         return this;
     }
 
