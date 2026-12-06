@@ -38,28 +38,9 @@ The run controls are optional host capabilities. `RuntimeContext` implements `IR
 
 ## Dependency injection
 
-`VeloxDev.Extensions.DependencyInjection` registers graph, run and compile scopes once. Run and compile scopes are children of the tree's graph scope, so graph-scoped services are shared. The generated default helper is a container-aware helper; an explicit `<THelper>` or `SetHelper` still wins.
+`VeloxDev.Extensions.DependencyInjection` supplies graph, run and compile scopes on Microsoft DI; a container is optional, and every component falls back to its standard behaviour when none is attached. Registration, scope gating, run-context assembly, helper/binding locators and disposal are covered in [dependency-injection.md](dependency-injection.md).
 
-```csharp
-using VeloxDev.Serialization;
-
-builder.Services.AddVeloxDev(workflow =>
-{
-    workflow.GraphServices.AddSingleton<INodeReceiveBehavior, MyNodeReceiveBehavior>();
-    workflow.RuntimeServices.AddSingleton<IExecutionCheckpointStore>(
-        _ => new FileCheckpointStore("run.checkpoint.json"));
-});
-app.Services.UseVeloxDev();
-
-using var run = WorkflowApp.CreateRun(tree);
-await new RuntimeEngine().RunAsync(graph, run.Context, ct);
-```
-
-`FileCheckpointStore` has no parameterless constructor; the factory supplies its path. Without a container the helper falls back to the standard implementation; no registration is required.
-
-⚙ **Binding and helpers are separate seams.** Every generated component exposes a read-only `IGraphBinding Binding`; a `IBindingLocator` registered in Graph or Application services can supply a custom binding, while the default `GraphBinding` tracks the latest parent. Binding timing hooks are `OnBindingCreated` and `OnGraphBindingChanged`; they observe transitions and never replace the binding. `IHelperLocator` is the equivalent seam for choosing a component helper.
-
-⚠ **A graph-owned scoped service is shared into Run/Compile children; an Application singleton is shared process-wide.** Use `WorkflowApp.CreateRun(tree)` (not the parameterless overload) when the run needs graph-scoped services.
+⚙ **Use `WorkflowApp.CreateRun(tree)`, not the parameterless overload, when the run needs graph-scoped services.** Without the tree the run scope is a child of the process root and shares no graph state.
 
 | Capability | Member | Effect |
 |---|---|---|
