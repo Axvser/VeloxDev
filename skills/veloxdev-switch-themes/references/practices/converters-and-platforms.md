@@ -13,7 +13,34 @@ Each adapter ships its own converters; there is no shared set. Naming a converte
 
 ⚙ **WinForms has no `BrushConverter`.** Its `ObjectConverter` builds a `SolidBrush` from a hex string when the target type is a `Brush`.
 
-⚙ **`IThemeValueConverter` is the seam for a value type your theme needs.** It receives the target type, the property name and the attribute arguments, and returns the value. The generator instantiates it with `Activator.CreateInstance`, so it needs a public parameterless constructor.
+⚙ **`IThemeValueConverter` is the seam for a value type your theme needs.** It receives the target type, the property name and the attribute arguments, and returns the value. The generator instantiates it with `Activator.CreateInstance`, so it needs a public parameterless constructor. [Writing a converter](#writing-a-converter) gives the exact signature and a minimal implementation.
+
+## Writing a converter
+
+```csharp
+public interface IThemeValueConverter
+{
+    object? Convert(Type targetType, string propertyName, object?[] parameters);
+}
+```
+
+Return a value of `targetType`, or `null` when the arguments do not convert. A five-line Jalium converter from a `"#aarrggbb"` string to the `Color` the Jalium adapter samples:
+
+```csharp
+using System;
+using VeloxDev.DynamicTheme;
+
+public sealed class HexColorConverter : IThemeValueConverter
+{
+    public object? Convert(Type targetType, string propertyName, object?[] parameters)
+        => parameters is [string hex]
+           && uint.TryParse(hex.TrimStart('#'), System.Globalization.NumberStyles.HexNumber, null, out var argb)
+            ? Jalium.UI.Media.Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb)
+            : null;
+}
+```
+
+The converter is generic over nothing: `[ThemeConfig<HexColorConverter, Light, Dark>(…)]` names it in the first type-argument position.
 
 ## The platform seam
 
@@ -27,7 +54,7 @@ Each adapter ships its own converters; there is no shared set. Naming a converte
 
 ## Platform notes
 
-⚙ **On Jalium, choose the converter's return type from a type Core already samples** (`double`, `Color`, …), so the switch interpolates instead of jumping; the converter itself is still yours.
+⚙ **On Jalium, choose a return type the platform's interpolator registers a sampler for** — `double` comes from Core, `Color` and `Brush` are registered by the Jalium adapter's `Interpolator` — so the switch interpolates instead of jumping; the converter itself is still yours.
 
 ⚙ **Converters that reach application resources need them to exist** by the time `InitializeTheme()` runs. WPF's converter falls back to `Application.Current.Resources` / `TryFindResource`; Avalonia's to `Application.Current.TryFindResource`. Both are populated at start-up, before the window exists. That is a separate requirement from the `InitializeComponent()` ordering.
 

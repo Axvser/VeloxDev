@@ -9,7 +9,7 @@ Produce animation code that is **readable as prose** and **correct on first run*
 
 ## Package selection
 
-Identify the project's GUI, then reference **one** package. Versions are deliberately not stated: take the latest published.
+Identify the project's GUI, then reference **one** package. Take the latest published version.
 
 | GUI | Package |
 | --- | --- |
@@ -37,6 +37,8 @@ Typed `Property` overloads are per adapter otherwise. Jalium's are generic `TVal
 
 ## The canonical layout
 
+The declaration below is WPF's shape; Avalonia, WinUI and Jalium compile the same statement because their elements also expose `Opacity` and a mutable `RenderTransform`.
+
 ```csharp
 private static readonly Transition<Rectangle> Shift =
     Transition<Rectangle>.Create()
@@ -50,6 +52,8 @@ private static readonly Transition<Rectangle> Shift =
 ```
 
 ⚙ `Transition<T>` — `T` is **the object the animation writes into**, and it is a reference type (`where T : class`). It is not necessarily the control: when the index or the value has to be read from somewhere, a small model object holding both the control's data and that somewhere is the normal shape.
+
+⚙ **`RenderTransform` and layout members are the platform's.** MAUI has no transform object: animate `TranslationX` / `TranslationY`, `WidthRequest` / `HeightRequest`, and `Scale` / `Rotation`. Razor/Blazor animates a plain model and maps the scalars to CSS; WinForms animates CLR wrappers, and its XAML surface uses Easel (above). The builder shape is the same; the path members are the ones the platform exposes.
 
 ⚙ `Transition<T>.Create()` sits on its own line, indented one level from the field.
 

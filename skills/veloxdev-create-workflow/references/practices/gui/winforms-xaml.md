@@ -73,9 +73,12 @@ tree. Parts, input and the viewport are resolved inside that subtree. Camera cal
 root (`GetZoom(treeView)`, `SetPan(treeView, …)`, `SurfaceToWorld(treeView, …)`, `GetWorldViewport`,
 `SetWorldViewport`, `ZoomAt`, `ProcessWheel`, `Refresh`); they take the visual root.
 
-⚙ **Writing an attached behavior property installs it.** The `IsEnabled` and configuration setters call `Ensure`
-on the target `VisualElement`; the surface keeps one first-attach/repair scan for elements written before they
-enter the tree or recreated by a pool. Markup order therefore does not decide whether a behavior runs.
+⚙ **Writing an attached behavior property installs it.** The `WorkflowSurfaceBehavior` configuration setters go
+through `SetRequired`, a dependency-property write; the property-changed callbacks attach or update the surface
+controller, and `EnsureAttachedBehaviors` then installs the child behaviors (`WorkflowSlotLayoutBehavior`,
+`WorkflowNodeDragBehavior`, `WorkflowSlotConnectionBehavior`, `WorkflowEvents`) by walking the subtree. The child
+behaviors expose `Ensure` directly. The scan covers elements written before they enter the tree or recreated by a
+pool, so markup order does not decide whether a behavior runs.
 
 `WorkflowSurfaceBehavior` owns the camera (one matrix on `PART_Canvas`), routes input into Core's
 `WorkflowInput`, materializes items through `ViewPool`, and resolves the template selector. `PART_*` are
@@ -169,6 +172,8 @@ parts. A node that needs extra slots names them and registers them with the same
   directly.
 - The slot view's code-behind is only `InitializeComponent()`. Its glyph fill and outline are the template's
   slot colour symbols.
+- The node template also takes `surfaceBackground` (`-sb`, `TemplateSurfaceBackground`): the backdrop behind
+  the semi-transparent card.
 
 The link view is one visual per link. The template binds `StartLeft` / `StartTop` / `EndLeft` / `EndTop` to
 `Sender.Anchor.*` / `Receiver.Anchor.*` and `CanRender` to `IsVisible`; the surface writes `LineColor` /
@@ -178,6 +183,13 @@ The link view is one visual per link. The template binds `StartLeft` / `StartTop
 are world-space; the camera transforms only while painting. The hit radius is 6 world units, so the camera makes
 its on-screen reach scale with zoom;
 the link view sets `IsHitTestVisible = false` so it does not swallow canvas gestures.
+
+⚙ **The tree's inline `LinkTemplate` hardcodes `LineColor="#DDFFFFFF"`** — in both the template and the
+Trimmed demo. The `linkColor` symbol reaches the generated `LinkView`, but not the tree's inline template, so
+`-lc` only changes the generated view's default — change both, or reference `LinkView`'s own default. The Full
+demo omits the inline value and lets `WorkflowSurfaceBehavior.VisualLinkColor` (there `#CC6E8BFF`),
+`VisualLinkThickness`, `VisualLinkHoverColor` and `VisualLinkGlow` write every pooled `LinkView` at the adapter
+layer.
 
 ## Connection preview
 

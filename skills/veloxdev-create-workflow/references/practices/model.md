@@ -1,4 +1,4 @@
-﻿# The model side — Tree, Node, Slot, Link
+# The model side — Tree, Node, Slot, Link
 
 Everything here is in `VeloxDev.Core`, namespace `VeloxDev.WorkflowSystem` (plus `VeloxDev.WorkflowSystem.StandardEx` for the standard operations — `StandardSendConnection`, `StandardCheckConnection`, the undo helpers — and `VeloxDev.Core.WorkflowSystem.CompilerEx` for the engine contracts). No UI framework is involved.
 
@@ -36,6 +36,78 @@ public class TickerHelper : NodeHelper<TickerNode>
 Optional attribute arguments: `Tree(…, virtualLinkType, virtualSlotType)` overrides the transient drag link and its slots — both default to Core's `LinkDefaultViewModel` / `SlotDefaultViewModel`. `Link(slotType)` overrides the type of the `Sender`/`Receiver` the link creates.
 
 Geometry defaults for a node come from `[DefaultAnchor(h, v, layer)]` / `[DefaultSize(w, h)]` on the class.
+
+## A first working graph
+
+Two nodes, one connection, one compile, one run. The node's `[VeloxProperty]` slot properties are created by the generator, so mounting the node is what puts its slots in the tree.
+
+```csharp
+using VeloxDev.Core.WorkflowSystem.CompilerEx;
+using VeloxDev.WorkflowSystem;
+
+[WorkflowBuilder.Node<MyNodeHelper>]
+public partial class MyNode
+{
+    public MyNode() => InitializeWorkflow();
+
+    [VeloxProperty] public partial SlotDefaultViewModel InputSlot { get; set; }
+    [VeloxProperty] public partial SlotDefaultViewModel OutputSlot { get; set; }
+}
+
+public class MyNodeHelper : NodeHelper<MyNode>
+{
+    public override Task<object?> ReceiveAsync(ITaskContext context, CancellationToken ct)
+        => Task.FromResult(context.Data);
+}
+
+// 1. Tree and nodes. CreateNode mounts each node; the tree owns it from then on.
+var tree = new MyTree();
+var source = new MyNode { Anchor = new Anchor(60, 60, 0) };
+var sink = new MyNode { Anchor = new Anchor(420, 60, 0) };
+tree.GetHelper().CreateNode(source);
+tree.GetHelper().CreateNode(sink);
+
+// 2. Channels. OneTarget / OneSource is the pair the demo graphs use.
+source.OutputSlot.SetChannelCommand.Execute(SlotChannel.OneTarget);
+sink.InputSlot.SetChannelCommand.Execute(SlotChannel.OneSource);
+
+// 3. Connect: send from the sender, receive at the receiver.
+tree.GetHelper().SendConnection(source.OutputSlot);
+tree.GetHelper().ReceiveConnection(sink.InputSlot);
+
+// 4. Compile from the node the run starts at, then drive the plan.
+var graph = (await new CompilerViewModel().CompileAsync(source, CompileRole.Root))[0];
+var session = new RuntimeContext { Data = "seed" };
+await new RuntimeEngine().RunAsync(graph, session, CancellationToken.None);
+```
+
+⚙ **Mount every node before connecting it.** `CreateNode` sets the node's `Parent`, and a slot whose node is not in a tree cannot send or receive.
+
+⚙ **Compile from the node the run starts at.** `CompileRole.Root` compiles the reachable sub-graph; `RunAsync` drives it and writes the last node's output to `session.Data`.
+
+The tree, slot and link declarations are equally small — the non-generic attributes use the container-aware default helper:
+
+```csharp
+[WorkflowBuilder.Tree]
+public partial class MyTree
+{
+    public MyTree() => InitializeWorkflow();
+}
+
+[WorkflowBuilder.Slot]
+public partial class MySlot
+{
+    public MySlot() => InitializeWorkflow();
+}
+
+[WorkflowBuilder.Link]
+public partial class MyLink
+{
+    public MyLink() => InitializeWorkflow();
+}
+```
+
+A `[WorkflowBuilder.Tree]` ViewModel that needs graph-scoped dependency-injection services also implements `IGraphServiceHost` — see [scope lifetimes](dependency-injection.md#scope-lifetimes).
 
 ## What the generator emits
 

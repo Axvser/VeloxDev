@@ -46,6 +46,18 @@ Geometry the adapter reads and writes:
 | `SurfacePartRegistry` / `SurfacePartBinding<T>` | Five `WorkflowSurfacePart` roles (`ScrollViewer`, `Canvas`, `GridDecorator`, `MinimapOverlay`, `PointerPressSource`). `Set` compares by reference and reports `(old, new)` once; `Clear` releases each role once. A binding attaches one role, detaches the old before attaching the new, and releases the current part on `Dispose`. |
 | `WorkflowSurfaceMath` | The single arithmetic copy: `ToCanvasLocal`, `ToCanvasLocalAnchor`, `ToScroll`, `HasViewportRestore`, `ViewportRestoreScroll`, `ViewportOffsetFromScroll`, `ClampScrollOffset`, `ScrollMax`, `ClampValue`, the `Grid*` helpers, the three `SlotAnchorFrom*` forms, the minimap helpers, `CenterScroll`, `PivotCenterScroll`, `ScaleCollapse`, `ScaleVisualBounds`, `EnsureNegativeCover`. `DefaultPanExtendRatio` is 0.15. |
 
+Build the composition once per attached tree. One `SurfaceScrollerCore` fills both the scroll and the navigate role:
+
+```csharp
+var scroller = new SurfaceScrollerCore(new MySurfaceScrollHost(state));
+var surface = new WorkflowSurfaceComposition(
+    scroller, scroller,
+    new DelegateSurfaceMetricsSource(() => ReadMetrics(tree, state)),
+    restoreHost);                 // ISurfaceViewportRestoreHost
+input.Scroller = surface;
+input.Navigator = surface;
+```
+
 ## Slot layout
 
 | Type | Role |
@@ -54,7 +66,7 @@ Geometry the adapter reads and writes:
 | `SlotLayoutPipelineCore` members | `RequestMeasure(SlotLayoutTrigger)`, `Measure()`, `CancelPending()`, `Stop()`, `WatchedPropertyNames`, `Node`, `Configuration`. |
 | `SlotLayoutTrigger` | `Layout` (stamp-filtered, flushed inside the layout pass), `Model`, `Configuration`, `Viewport`, `Attachment` (unconditional, deferred). |
 | `SlotLayoutConfiguration` | Parses `SlotNames`, `EnumeratorNames` (comma-separated, de-duplicated, order preserved) and `CoordinateHostName` / `CoordinateHostType`. |
-| `ISlotPartResolver` | The locator the pipeline takes: `ISlotPartLocator` + `ISlotPartIdentityLocator` + `ISlotPartGenerationLocator`. `ComputeSlotIdentity` and `GetChildrenGeneration` are called on every measure; there is no count-only fallback. |
+| `ISlotPartResolver` | The locator the pipeline takes: `ISlotPartLocator` + `ISlotPartIdentityLocator` + `ISlotPartGenerationLocator`. Only a `SlotLayoutTrigger.Layout` measure reads the identity members: `GetChildrenGeneration` on every pass, `ComputeSlotIdentity` only when the generation or the model slot signature changed, or the previous pass was incomplete. A resolver whose `GetChildrenGeneration()` returns `null` re-hashes identity on every layout pass. |
 | `ISlotPartLocator` | `CoordinateSpace`, `FindNamedSlot(name)`, `FindEnumeratedSlots(name)`, `ResolveCoordinateHost(name, type)`, `CountSlots(slotNames, enumeratorNames)`. |
 | `ISlotPartVisibility` | Optional extension for an adapter that realizes parts asynchronously: `IsVisible` lets the pipeline skip a part that is not shown yet. |
 | `ISlotPart` | `Slot`, `IsMeasured`, `MeasureCenter(relativeTo)`. A live handle, valid only until the next layout pass. |
@@ -136,6 +148,8 @@ Namespace `VeloxDev.TransitionSystem` (users' types) and `VeloxDev.TransitionSys
 | `IFrameState` | Values, samplers and options keyed by `ITransitionProperty`; `SetValue` / `SetInterpolator` / `SetOptions` in expression, property and `PropertyInfo` forms. |
 | `SamplerSet<TPriorityCore>` | Normalized endpoints plus `Apply(target, t, priority)`; marshals writes through the host. |
 | `VeloxDev.Threading` | `NonPriority`, `ThreadRef`, `IThreadDispatcher<TPriorityCore>`. |
+
+The adapter's own closure of these bases — `State`, `TransitionEffect`, `TransitionInterpreter`, `TransitionScheduler` and `Transition<T>` with its generic arguments — is in [the animation skill's adapter reference, §3](../../../veloxdev-create-animation/references/practices/adapter.md#3-the-public-type-closure).
 
 ## Theme
 

@@ -29,7 +29,7 @@ A new adapter does not re-derive the arithmetic. For each pipeline, implement th
 | Surface metrics → scroll → viewport restore | `SurfaceMetrics.Create`, `SurfaceMetricsPush`, `SurfaceScrollerCore`, `SurfaceViewportRestoreCore` | `ISurfaceMetricsSource`, `ISurfaceScrollHost`, `ISurfaceViewportRestoreHost` |
 | Link publish → hit test | `LinkCurve`, `LinkHitTestEx` | the view calls `link.PublishCurve(curve, visual)` when it draws |
 | Minimap mapping → draw → drag | `MinimapPipelineCore<…>` | `IMinimapRenderer`, `IMinimapViewportHost`, `IMinimapInputHost` |
-| Transition prepare → run → held | `InterpolatorCore.Prepare`, `TransitionSchedulerCore<…>.Execute` | `UIThreadInspector`, interpreter, frame pacer, samplers, `CreateScheduler` |
+| Transition prepare → run → held (the theme-switch path) | `InterpolatorCore.Prepare`, `TransitionSchedulerCore<…>.Execute` | `UIThreadInspector`, interpreter, frame pacer, samplers, `CreateScheduler` |
 | Theme switch | `ThemeManager` | `ThemeManager.SetPlatformInterpolator(...)`, `IThemeValueConverter`s, `CreateScheduler` |
 
 The contract types are in [references/practices/interfaces.md](references/practices/interfaces.md); the sequence and invariants are in [references/practices/pipelines.md](references/practices/pipelines.md).
@@ -47,7 +47,7 @@ The contract types are in [references/practices/interfaces.md](references/practi
 | Route pointer and key input | [../veloxdev-create-workflow/references/practices/input.md](../veloxdev-create-workflow/references/practices/input.md) |
 | Get zoom, pan and overscroll right | [../veloxdev-create-workflow/references/practices/canvas-math.md](../veloxdev-create-workflow/references/practices/canvas-math.md) |
 | Generate or customize the item-template pack | [../veloxdev-create-workflow/references/practices/templates.md](../veloxdev-create-workflow/references/practices/templates.md) |
-| Build the transition half (samplers, priority, frame pacing) | [../veloxdev-create-animation/references/practices/adapter.md](../veloxdev-create-animation/references/practices/adapter.md) |
+| Build the transition half — the public type closure (`Transition<T>`, `State`, `TransitionEffect`, `TransitionScheduler`, `TransitionInterpreter`), samplers, priority, frame pacing | [../veloxdev-create-animation/references/practices/adapter.md](../veloxdev-create-animation/references/practices/adapter.md) |
 | Ship theme value converters and the platform scheduler seam | [../veloxdev-switch-themes/references/practices/converters-and-platforms.md](../veloxdev-switch-themes/references/practices/converters-and-platforms.md) |
 | Put a periodic concern on a frame loop | [../veloxdev-tick-loop/SKILL.md](../veloxdev-tick-loop/SKILL.md) |
 
@@ -88,7 +88,7 @@ Start with `UIThreadInspector`, samplers, `Interpolator` and `CreateScheduler`, 
 | Symptom | Read |
 | --- | --- |
 | Every link is offset by a constant, or ports sit away from their visuals | [references/pitfalls/adapter.md](references/pitfalls/adapter.md) — coordinate space |
-| The theme switch is instant, or a scheduler animates at two frames and hangs | [references/pitfalls/adapter.md](references/pitfalls/adapter.md) — priority, pacer, thread affinity |
+| The theme switch is instant, one property snaps, or a scheduler animates at two frames and hangs | [../veloxdev-create-animation/references/pitfalls/adapter.md](../veloxdev-create-animation/references/pitfalls/adapter.md) — priority, sampler, pacer, thread affinity |
 | The wheel scrolls the page instead of the canvas, or scrolls twice | [references/pitfalls/adapter.md](references/pitfalls/adapter.md) — wheel ownership |
 | A saved graph opens at the origin, or the camera drifts near an edge | [references/pitfalls/adapter.md](references/pitfalls/adapter.md) — viewport persist/restore |
 | Links vanish or detach at deep zoom | [references/pitfalls/adapter.md](references/pitfalls/adapter.md) — renderer bounds |

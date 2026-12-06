@@ -1,12 +1,19 @@
 # Jalium
 
-`VeloxDev.Jalium` · single target `net10.0` on `Jalium.UI.Controls` **26.11.0** · **platform-neutral** (Windows, Linux and Android)
-
-⚙ **The package floor is `Jalium.UI.Controls` `26.10.8`, the lowest platform-neutral package.** The adapter references `26.11.0`; the in-repo Jalium demos target `net10.0-windows` and add `Jalium.UI.Desktop` `26.11.0` (the Windows desktop entry package — app host, windowing and `Jalium.UI.Build` trim props). That is a demo dependency, not a requirement of the adapter. A desktop host may take `Jalium.UI.Desktop`; a cross-platform host takes `Jalium.UI.Controls`.
-
 ⚙ **Reference implementation:** `Examples/Workflow/Jalium Trimmed/Demo/Views/Workflow/` — a single `.cs` for each of tree, node, slot, link, `GridDecorator`, `MinimapOverlay` and `TemplateSelector`. `InfoOverlay.cs` beside them is the demo's debug HUD, not part of any pack; the demo has no `.jalxaml` at all.
 
-⚙ **"Trimmed" means *minimal demo*, not a publish setting:** [the rule in SKILL.md](../../../SKILL.md#checking-your-work).
+## Host bootstrap
+
+⚙ **The pack supplies view classes, not an app.** A Jalium host builds an `AppBuilder` and sets the window:
+
+```csharp
+var builder = AppBuilder.CreateBuilder(new AppBuilderSettings { Args = args, DisableDefaults = true });
+builder.ConfigureApplication(app => app.MainWindow = new MainWindow());
+using var host = builder.Build();
+return host.Run();
+```
+
+`MainWindow : Window` sets `Content` to the tree view (`new MainView()` in the demo). The in-repo demo adds `Jalium.UI.Desktop` for the Windows app host, windowing and `Jalium.UI.Build` trim props; a cross-platform host takes `Jalium.UI.Controls` instead.
 
 ## This pack is code-first
 
@@ -87,7 +94,7 @@ foreach (var child in canvas.Children)
 }
 ```
 
-⚙ The translation sits on the host so that a slot's anchor uses the same contract as the other six adapters: the translation is inside the measured subtree, so the measurement subtracts it.
+⚙ The translation sits on the host so that a slot's anchor uses the same **`ScrollSpace`** contract as WPF and Avalonia: the translation is inside the measured subtree, so the measurement subtracts it. WinUI, MAUI, Razor and WinForms measure **canvas-local** instead.
 
 ## Node cards, ports and the grid
 
@@ -115,7 +122,7 @@ foreach (var child in canvas.Children)
 
 `LinkView` is a self-drawing `UserControl`. It draws a cubic Bézier between the two slots' anchors, reads those **straight from the model** (a bound endpoint is a frame stale on a pooled view), and **moves its own layout box onto the curve before drawing**, through `WorkflowLinkBounds.Apply` (`BoxPad = 6`).
 
-⚙ **Keep the self-bounding behaviour.** Jalium's renderer decides whether to draw a child by its *layout box* (`Visual.ShouldRenderChild`), so a link that draws outside its box is **dropped silently**, and the symptom is links vanishing at deep zoom. The box is a render hint, not a hit target: hit testing goes through the curve the view publishes with `link.PublishCurve(...)` from `OnRender`. Change the shape in both, and skip both for a `NaN` endpoint (a placeholder slot's default anchor) or an empty curve.
+⚙ **Keep the self-bounding behaviour.** Jalium's renderer decides whether to draw a child by its *layout box* (`Visual.ShouldRenderChild`), so a link that draws outside its box is dropped — see [links vanish at deep zoom](../../pitfalls/geometry-and-viewport.md#links-vanish-at-deep-zoom). The box is a render hint, not a hit target: hit testing goes through the curve the view publishes with `link.PublishCurve(...)` from `OnRender`. Change the shape in both, and skip both for a `NaN` endpoint (a placeholder slot's default anchor) or an empty curve.
 
 ⚙ **Copy the anchors into the endpoint properties on the way into `Refresh`.** `StartLeft` / `StartTop` / `EndLeft` / `EndTop` remain public extension points, but nothing binds them; `Refresh` reads `Sender.Anchor` and `Receiver.Anchor` first, then builds the curve. A guard skips the property callbacks that would otherwise re-enter `Refresh`.
 
@@ -141,7 +148,7 @@ foreach (var child in canvas.Children)
 
 ⚙ **`jalium-v-tree` has no `linkColor` symbol** (only `jalium-v-link` declares it), so `-lc` is rejected on the tree and the tree's `LinkView` entry takes the link item's own default. Change the link colour on `jalium-v-link`.
 
-⚙ **Every declared slot symbol's token is live.** `slotColor` is the glyph fill and `slotBorderColor` the glyph outline; both are static template colours.
+⚙ **`slotColor`, `slotBorderColor` and `slotBackground` are live; `slotPath` is not.** `slotColor` is the glyph fill, `slotBorderColor` the glyph outline and `slotBackground` the control's backdrop. `slotPath` is declared for CLI parity only — the template does not consume it. The colours are static template colours.
 
 ⚙ Colours are substituted into `ColorConverter.ConvertFromString("Template…")` calls, not into literals — which is why the mirror comparison normalises colour spelling before diffing.
 

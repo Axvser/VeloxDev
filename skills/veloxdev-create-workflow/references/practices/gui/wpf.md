@@ -1,10 +1,6 @@
 # WPF
 
-`VeloxDev.WPF` · targets `netframework4.6.1;net5.0-windows;netcoreapp3.0;net8.0-windows`
-
 ⚙ **Reference implementation:** `Examples/Workflow/WPF Trimmed/Demo/Views/Workflow/` — `TreeView.xaml` (the surface and both templates), `NodeView.xaml`, `SlotView.xaml`, `LinkView.xaml`, `CustomTemplateSelector.cs`, `WorkflowGridDecorator.cs`, `MinimapOverlay.cs`. ViewModels beside it at `Demo/ViewModels/Workflow/`. The demo names its selector and decorator `CustomTemplateSelector` / `WorkflowGridDecorator`; the templates use `TemplateSelector` / `GridDecorator`.
-
-⚙ **"Trimmed" means *minimal demo*, not a publish setting:** [the rule in SKILL.md](../../../SKILL.md#checking-your-work).
 
 ## Writing the surface
 
@@ -41,7 +37,7 @@ The tree's two `DataTemplate`s are where node positioning is declared:
 
 ⚙ **`Width`/`Height`/`Canvas.Left`/`Canvas.Top` bind to `Size` and `Anchor` — the collapsed values**, so the template never applies zoom itself.
 
-⚙ **The `RenderTransform` binding sits on the `DataTemplate` root.** An ancestor lookup from inside `NodeView` resolves against the item's own tree and finds nothing; the canvas then pans in the model and stays still on screen.
+⚙ **The `RenderTransform` binding sits on the `DataTemplate` root.** An ancestor lookup from inside `NodeView` resolves against the item's own tree and finds nothing — see [the canvas-pans-in-the-model pitfall](../../pitfalls/geometry-and-viewport.md#the-canvas-pans-in-the-model-but-not-on-screen).
 
 `WorkflowNodeDragBehavior` exposes `CoordinateHostName` / `CoordinateHostType` (the coordinate host, default type `Canvas`); `WorkflowSlotLayoutBehavior` exposes `SlotNames` / `SlotEnumeratorNames` (the name-based port correspondence) and the same coordinate-host pair. See [view-layer.md](../view-layer.md#ports-the-model--view-correspondence).
 
@@ -58,7 +54,7 @@ The tree's two `DataTemplate`s are where node positioning is declared:
 </Viewbox>
 ```
 
-⚙ **Keep the inner Grid at design size.** A `Viewbox` child whose `Width`/`Height` follow the collapsed `Size` squeezes the design a second time and clips its text when the canvas zooms out.
+⚙ **Keep the inner Grid at design size.** A `Viewbox` child whose `Width`/`Height` follow the collapsed `Size` squeezes the design a second time — see [the squeezed-node pitfall](../../pitfalls/templates.md#node-content-is-squeezed-and-clips-its-text-when-zoomed-out).
 
 ⚙ **The `Viewbox` is the zoom mechanism.** Lay out at design size and let the container apply the factor.
 

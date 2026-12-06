@@ -9,6 +9,10 @@ Put the latest VeloxDev skills on a machine without a repository checkout. The
 script talks to the GitHub API, downloads every skill directory, and records what
 it manages so the next run can update, add or remove skills safely.
 
+## Prerequisites
+
+Python 3.7+ (standard library only). On Windows use `py -3` or `python`; on macOS and Linux use `python3`.
+
 ## Bootstrap without any skill installed
 
 If this skill is not on disk yet, download only the script — no clone, no checkout:
@@ -40,14 +44,27 @@ py -3 scripts\fetch_skills.py --dest C:\path\to\agent\skills
 
 The default destination is `~/.veloxdev/skills`. Point `--dest` at the skills
 root your agent already reads; the script creates it when missing. No `git clone`
-and no repository checkout are required. Python 3 standard library only.
+and no repository checkout are required. Python 3.7+ standard library only.
+
+## Fetching a companion skills tree
+
+The same script fetches another repository's skills directory — for example the
+Easel companion skill. Keep a separate `--dest`: the manifest records one
+repository and subdirectory per destination, so a second repository written to
+the same destination replaces the manifest instead of merging the two sets.
+
+```bash
+python3.11 fetch_skills.py --repo Axvser/Easel --subdir skills --dest ~/.veloxdev/easel-skills
+```
 
 ## What it does
 
-⚙ **Discovery is dynamic.** One GitHub tree API request lists the skills
-subdirectory. Every directory that contains a `SKILL.md` is a skill, including
-its entire subtree. A skill added or removed in the repository later is picked up
-without editing this script.
+⚙ **Discovery is dynamic.** One GitHub tree API request lists the `--subdir`
+tree. A skill is a directory directly under `--subdir` that contains `SKILL.md`;
+its entire subtree is downloaded. The selector accepts a relative path with
+exactly one `/` ending in `/SKILL.md`, so a nested directory with its own
+`SKILL.md` is not a separate skill. A skill added or removed upstream is picked
+up without editing this script.
 
 ⚙ **Downloads do not clone.** Files come from `raw.githubusercontent.com`. A
 private repository uses the authenticated contents API instead. If the tree API
@@ -72,8 +89,8 @@ rewritten.
 | `--ref REF` | Branch, tag or commit. Defaults to the repository's default branch. |
 | `--subdir NAME` | Repository subdirectory (default `skills`). |
 | `--dry-run` | Fetch and compare, write nothing. |
-| `--check` | Fetch and compare, write nothing; exit `1` when changes are pending. |
-| `--json` | Print one JSON object instead of the human summary. |
+| `--check` | Fetch and compare, write nothing; exit `1` when the manifest or managed files differ from upstream. |
+| `--json` | Print one JSON object instead of the human summary (schema below). |
 | `--clean` / `--no-clean` | Remove stale managed files (default), or keep them. |
 | `--timeout SECONDS` | Per-request timeout (default `30`). |
 
@@ -87,13 +104,26 @@ command line.
 on a later run; the running interpreter has already loaded the old copy, so the
 current run completes normally.
 
-⚙ **`--check` is the drift test.** Exit `0` means the destination matches the
-repository and the manifest; exit `1` means changes are pending. Network, HTTP,
-parse and validation failures exit `2` with the reason.
+⚙ **`--check` is manifest-level, not a file-only drift test.** It compares the
+destination and the manifest against the fetched tree: the upstream tree/commit
+sha recorded in `.veloxdev-skills.json` changes on any upstream commit, so a
+commit that leaves every file byte-identical still exits `1`. Exit `0` means the
+destination and manifest match the fetched tree; exit `1` means changes are
+pending.
+
+⚙ **Any fetch failure exits `2`.** Errors are classified as `usage`, `auth`,
+`io`, `tree`, `network`, `http`, `parse` or `validation`; the reason is printed
+to stderr (or returned in the JSON error object).
+
+⚙ **`--json` prints one object.** Success carries at least `ok` (`true`),
+`skills`, `counts` (`skills`, `files`, `written`, `unchanged`, `removed`,
+`stale`), `up_to_date`, `warnings` and `manifest` (`path`, `changed`). Failure is
+`{ "ok": false, "kind": "...", "error": "..." }`.
 
 ⚙ **Do not edit `.veloxdev-skills.json` by hand.** It is the only record of which
-files the script may remove. Deleting it makes the next run treat existing files
-as unmanaged, so stale files are kept rather than removed.
+files the script may remove. If it is corrupt or unreadable, the script exits `2`
+and names the file: delete it and rerun. Existing files then count as unmanaged
+and are kept, and the new manifest records only what the run downloads.
 
 ⚙ **A private repository needs `GITHUB_TOKEN`.** Without it the tree and tarball
 requests return `404`, and the error names the missing token.

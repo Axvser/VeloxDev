@@ -64,7 +64,7 @@ platform notification (layout / model / configuration / viewport / attachment)
 
 ⚙ **The layout pass is the cheap path.** `SlotLayoutTrigger.Layout` compares `WorkflowLayoutStamp`; unchanged geometry, size, slot references and realized-container identity skip the tree walk. A pass that did not find every slot does not certify the stamp. Every other trigger is unconditional and deferred. Call `RequestMeasure(SlotLayoutTrigger.Viewport)` when a zoom/scroll transform changed without a model change.
 
-⚙ **Parts are live handles.** Resolve them on every `Measure`; a template rebuild invalidates the old part. The stamp folds the realized-container identity and the `Node.Slots` reference hash, so a same-count rebuild or slot swap re-measures. The pipeline requires `ISlotPartResolver`: `ComputeSlotIdentity` and `GetChildrenGeneration` are called unconditionally.
+⚙ **Parts are live handles.** Resolve them on every `Measure`; a template rebuild invalidates the old part. The stamp folds the realized-container identity and the `Node.Slots` reference hash, so a same-count rebuild or slot swap re-measures. The pipeline requires `ISlotPartResolver`. Only a `Layout` trigger reads its identity members: `GetChildrenGeneration` on every pass, `ComputeSlotIdentity` only when the generation or the model slot signature changed, or the previous pass was incomplete. A resolver whose `GetChildrenGeneration()` returns `null` re-hashes identity on every layout pass.
 
 ⚙ **The batch is per tree.** `SlotLayoutPipelineCore` creates or reuses `WorkflowLayoutBatch.For(tree, host.Post)` and drops the queue when the node changes trees. `Stop()` on detach makes queued work a no-op; `CancelPending()` is the temporary-unload variant.
 
@@ -120,7 +120,7 @@ surface pointer move
 
 ⚙ **Use `LinkCurve.LinkCurvePoints` for the shape.** It derives each control point from the port's own node edge, so a port on a top/bottom edge and a link whose ends are reversed draw correctly. The demo's `BuildCurve` and the published curve come from the same points.
 
-## 5. Transition prepare → start → track → execute → held
+## 5. Theme switch — transition prepare → start → track → execute → held
 
 ```text
 ThemeManager.Transition<T>(effect)
@@ -141,11 +141,13 @@ ThemeManager.Transition<T>(effect)
   → write held end values for properties with no sampler
 ```
 
+⚙ **This sequence is the theme-switch path.** An ordinary `Transition<T>.Execute` writes no held values: `Prepare` skips a value-type path with no sampler (`WarnStage.Unsampled`) and the property keeps its value. `ApplyHeldValues` exists only in `ThemeManager`, at the end of an animated switch; the instant switch (`Jump`, or no platform interpolator) writes every end value through `ApplyImmediately`.
+
 ⚙ **`Prepare` is the settlement point.** Override it only to change the sampler-resolution chain, and call the base. `NormalizeStart` / `NormalizeEnd` run once per segment; `InsertFrame` once per frame. Never mutate the start/end arguments — they are shared with the snapshot.
 
 ⚙ **The scheduler is filed by `FindOrCreate`.** A directly constructed scheduler animates but cannot be paused, seeked or exited by target. `CreateScheduler` returning `null` is the honest answer for "this effect does not belong here"; Core then switches without animating.
 
-⚙ **A missing sampler is a held value, not a failure.** The property keeps its old value through the switch and receives the end value at the end. A theme switch with no platform interpolator takes the same path for every property.
+⚙ **In a theme switch, a missing sampler is a held value.** The property keeps its old value through the switch and receives the end value at the end; a switch with no platform interpolator takes the same path for every property. An ordinary `Transition<T>` instead skips the path at `Prepare` and leaves the value unchanged.
 
 ⚙ **The interpreter owns the frame clock.** `CreateFramePacer` should derive its wait from `affinity.ThreadFor(target)` so the loop and the writes stay on the same thread. A null pacer is supported and falls back to the thread-pool timer; every write then marshals itself.
 

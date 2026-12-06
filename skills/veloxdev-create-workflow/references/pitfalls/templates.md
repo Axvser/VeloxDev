@@ -8,7 +8,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** the seven items were generated into different namespaces, a sibling was renamed, or a pack does not emit a required sibling. The tree resolves its selector, decorator, minimap and node/link templates by the default class names through a namespace alias or bare type name.
 
-**Fix:** generate all seven into one namespace with their default names (`NodeView`, `SlotView`, `LinkView`, `TemplateSelector`, `GridDecorator`, `MinimapOverlay`). If you rename one, update the tree's reference in the same edit.
+**Fix:** generate all seven into one namespace with their default names (`NodeView`, `SlotView`, `LinkView`, `TemplateSelector` — `CustomTemplateSelector` on WinForms — `GridDecorator`, `MinimapOverlay`). If you rename one, update the tree's reference in the same edit.
 
 ## The Avalonia tree view does not compile as generated
 
@@ -18,11 +18,19 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** point `xmlns:vm` at your ViewModels namespace and rename the type. See [gui/avalonia.md](../practices/gui/avalonia.md#compiled-bindings).
 
+## An Avalonia binding resolves no ancestor type and the canvas stays blank
+
+**Symptom:** the build succeeds, but the canvas shows no nodes and no error.
+
+**Cause:** a binding path names an ancestor type through a same-file `using:` prefix (`{Binding $parent[views:MyView].(...)}`), or an attached-property segment is not assembly-qualified. The view manager catches the exception while building the template and only logs it.
+
+**Fix:** write the type prefix as `clr-namespace:MyApp.Views;assembly=MyApp`, and the same for an attached-property segment (`(clr-namespace:VeloxDev.WorkflowSystem.AttachedBehaviors;assembly=VeloxDev.Avalonia)WorkflowCanvasTransformBehavior.Transform`). See [gui/avalonia.md](../practices/gui/avalonia.md#writing-the-surface).
+
 ## A colour parameter does nothing
 
 **Symptom:** a colour or shape option you passed changed no generated file.
 
-**Cause:** the framework has no consumer for that value. The pack still declares the symbol for cross-GUI CLI parity and documents the inert value in its own `template.json`.
+**Cause:** the framework has no consumer for that value, or another template layer hardcodes the colour. The pack still declares the symbol for cross-GUI CLI parity and documents the inert value in its own `template.json`. A tree's inline `LinkTemplate` can hardcode `LineColor` while `-lc` reaches only the generated `LinkView` — see [gui/winforms-xaml.md](../practices/gui/winforms-xaml.md#node-slot-and-link) and [gui/wpf.md](../practices/gui/wpf.md#item-templates--veloxdevwpftemplates).
 
 **Fix:** edit the generated file directly when you need the visual. Check the per-GUI reference for which symbols are inert on that pack.
 
@@ -41,6 +49,14 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 **Cause:** the inner design grid was bound to the collapsed `Size` while the outer `Viewbox` already scales it. The design is squeezed a second time.
 
 **Fix:** pin the inner grid to the design size (`260 × 180`) and let the outer container scale it. A `Viewbox` child follows its own `Width`/`Height`; the template sizes the outer view.
+
+## MAUI ports land outside the collapsed card
+
+**Symptom:** the ports and links sit outside the card after it scales down.
+
+**Cause:** the node view scales sizes but left a spacing or margin at its design value; the ports keep their design offsets while the card shrinks.
+
+**Fix:** multiply every design metric by `k = collapsedWidth / 260`, positions included. See [gui/maui.md](../practices/gui/maui.md#adding-your-own-content-to-a-node).
 
 ## Half of a port is hidden under the card
 

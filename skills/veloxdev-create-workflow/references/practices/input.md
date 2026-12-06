@@ -28,7 +28,7 @@ input.Route(args);                     // the adapter calls this once per action
 
 ⚙ **Hover is diffed for you.** When the target changes, the route raises `PointerExited` on the one left and `PointerEntered` on the one arrived at — each as its own action with its own handle — before the event itself. A component subscribes its own helper alone and hears its whole hover.
 
-⚙ **The route's only default action is remembering the pointer target.** `PointerTarget` is updated after the route unless `IsSuspended`; nothing is deleted, highlighted or opened. **Keys bubble without a default action** — `Route(KeyEventArgs)` only bubbles. A host that deletes on `Delete` subscribes `KeyDown` and runs `link.DeleteCommand` itself.
+⚙ **The route's only default action is remembering the pointer target.** `PointerTarget` is updated after the route unless `IsSuspended`, or a handler sets `PreventDefault` or `StopPropagation` (either decision suppresses the route's default reaction); nothing is deleted, highlighted or opened. **Keys bubble without a default action** — `Route(KeyEventArgs)` only bubbles. A host that deletes on `Delete` subscribes `KeyDown` and runs `link.DeleteCommand` itself.
 
 ## The handle
 

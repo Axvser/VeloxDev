@@ -1,6 +1,6 @@
 # Dependency injection
 
-`VeloxDev.Extensions.DependencyInjection` places the workflow's four service scopes on Microsoft DI. Core owns only the provider interfaces and the process-wide `WorkflowServices` bridge; the extension package supplies the container implementation, the registration facade and the run-context assembly. A container is optional: every component falls back to its standard behaviour when none is attached.
+`VeloxDev.Extensions.DependencyInjection` places the workflow's four service scopes on Microsoft DI. Core owns the provider interfaces and the process-wide `WorkflowServices` bridge; the extension package supplies the container implementation, the registration facade and the run-context assembly. A container is optional: every component falls back to its standard behaviour when none is attached.
 
 ## Packages and entry points
 
@@ -18,14 +18,16 @@
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
+using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.Extensions.DependencyInjection;
 using VeloxDev.Serialization;
+using VeloxDev.WorkflowSystem;
 
 builder.Services.AddVeloxDev(workflow =>
 {
-    workflow.ApplicationServices.AddSingleton<IClock, SystemClock>();
+    workflow.ApplicationServices.AddSingleton<MyClock, MySystemClock>();
 
-    workflow.GraphServices.AddScoped<UserSession>();
+    workflow.GraphServices.AddScoped<MyUserSession>();
     workflow.GraphServices.AddSingleton<INodeReceiveBehavior, MyNodeReceiveBehavior>();
     workflow.GraphServices.AddSingleton<IHelperLocator, MyHelperLocator>();
     workflow.GraphServices.AddSingleton<IBindingLocator, MyBindingLocator>();
@@ -39,7 +41,7 @@ builder.Services.AddVeloxDev(workflow =>
         NodeTimeout = TimeSpan.FromSeconds(30),
     });
 
-    workflow.CompileTimeServices.AddTransient<IRouteTableCache, RouteTableCache>();
+    workflow.CompileTimeServices.AddTransient<MyCompilePolicy>();
 });
 
 var app = builder.Build();
@@ -56,7 +58,7 @@ app.Services.UseVeloxDev();          // attach the built provider
 | `WorkflowApp.Attach(provider)` | not applied | External provider; every registered type becomes visible from every scope |
 | `WorkflowApp.Build()` | applied to the process-wide defaults | Builds `WorkflowApp.ApplicationServices` / `RuntimeServices` / `CompileTimeServices` / `GraphServices` and attaches the result |
 | `WorkflowServices.Attach(root)` | whatever the root carries | Replaces the static root without disposing the previous one |
-| `WorkflowServices.Detach()` | — | Returns the root; the caller owns its disposal |
+| `WorkflowServices.Detach()` | — | Returns the root and clears the static reference; the root object is not `IDisposable` |
 
 ## Scope kinds and resolution
 
@@ -93,8 +95,29 @@ Resolution is gated by the kind's chain:
 | Kind | Created by | Disposed by |
 |---|---|---|
 | Graph | `TreeDefaultViewModel` on the first `IGraphServiceHost.Services` access while a root is attached | the tree's `Close` / `Dispose` / `DisposeAsync` |
-| Runtime | `WorkflowApp.CreateRun(tree)` (child of the graph scope, or of the root when `tree` is null) | `WorkflowRunContext.Dispose` / `DisposeAsync`, exactly once |
+| Runtime | `WorkflowApp.CreateRun(tree)` (child of the graph scope when `tree` implements `IGraphServiceHost` and its `Services` is a scope; otherwise of the root) | `WorkflowRunContext.Dispose` / `DisposeAsync`, exactly once |
 | Compile | `CompilerViewModel.CompileAsync`, from the start node's graph scope (or the root when the node has none) | the `finally` of that same call |
+
+⚙ **The graph parent comes from `IGraphServiceHost`, not from `ITreeComponent`.** `CreateRuntimeContext` reads `(tree as IGraphServiceHost)?.Services`; a tree without that interface, or whose `Services` returns `null`, silently places the run scope under the process root. `TreeDefaultViewModel` implements it; use that class directly, or implement `IGraphServiceHost.Services` on your own `[WorkflowBuilder.Tree]` ViewModel — the generated tree does not:
+
+```csharp
+[WorkflowBuilder.Tree]
+public partial class MyTree : IGraphServiceHost
+{
+    private IWorkflowServiceScope? graphScope;
+    public MyTree() => InitializeWorkflow();
+
+    IWorkflowServiceProvider? IGraphServiceHost.Services
+        => graphScope ??= WorkflowServices.CreateScope(WorkflowScopeKind.Graph);
+
+    protected override async Task Close(object? parameter, CancellationToken ct)
+    {
+        await base.Close(parameter, ct);
+        graphScope?.Dispose();
+        graphScope = null;
+    }
+}
+```
 
 ⚙ **The graph scope is lazy and cached.** A tree built before the root is attached has no scope yet; the next access after attach creates it. After `Close`, `IGraphServiceHost.Services` returns `null` and the scope is disposed.
 
@@ -155,20 +178,26 @@ A node reads it through `(context as ICompileServiceHost)?.Services`. The scope 
 For tests, tools and hosts without an `IServiceCollection` lifecycle:
 
 ```csharp
+using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.Extensions.DependencyInjection;
 using VeloxDev.WorkflowSystem;
 
 WorkflowApp.GraphServices.AddSingleton<INodeReceiveBehavior>(new MyNodeReceiveBehavior());
-WorkflowApp.Build();                       // builds and attaches the process-wide default provider
+var provider = WorkflowApp.Build();       // builds and attaches the process-wide default provider
 
-using var run = WorkflowApp.CreateRun(tree);
-await new RuntimeEngine().RunAsync(graph, run.Context, ct);
-
-if (WorkflowServices.Detach() is IDisposable root)
-    root.Dispose();
+try
+{
+    using var run = WorkflowApp.CreateRun(tree);
+    await new RuntimeEngine().RunAsync(graph, run.Context, ct);
+}
+finally
+{
+    WorkflowServices.Detach();              // clears the static root
+    (provider as IDisposable)?.Dispose();   // releases the provider Build created
+}
 ```
 
-⚙ **The static root is process-wide; the last `Attach` wins.** Replacing it does not dispose the previous root, so long-lived hosts that rebuild a provider must dispose it themselves.
+⚙ **The static root is process-wide; the last `Attach` wins, and replacing it does not dispose the previous root.** `Detach()` only clears the static reference: `IWorkflowServiceRoot` is not `IDisposable`, so `Detach() is IDisposable` is always false. Keep the provider that `Build()` or the host `IServiceProvider` returned and dispose that.
 
 ## Choosing a scope
 
@@ -183,7 +212,7 @@ if (WorkflowServices.Detach() is IDisposable root)
 ## Checks
 
 - A service requested outside its chain throws when called directly and looks absent through a helper lookup.
-- A run created without `tree` resolves from the root, so graph-scoped state is not shared with it.
+- A run created without `tree`, or with a `tree` that does not implement `IGraphServiceHost`, resolves from the root, so graph-scoped state is not shared with it.
 - `WorkflowScopeDiagnostics.Snapshot.Live` is zero after the tree and every `WorkflowRunContext` are disposed.
 - `WorkflowApp.Attach` disables kind gating; use `AddVeloxDev` + `UseVeloxDev` when scope separation matters.
 - An explicit `SetHelper`, `[WorkflowBuilder.*<THelper>]` or context member overrides whatever the container supplied.

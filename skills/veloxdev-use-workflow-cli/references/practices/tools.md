@@ -83,7 +83,7 @@ Requires `--allow-execution` or the manifest flag.
 | `GetWorkflowJob(id)` | `Queued` / `Running` / `Completed` / `Cancelled` / `Failed` + result. |
 | `CancelWorkflowJob(id)` | Kills the worker. |
 | `ListWorkflowJobs` / `ClearFinishedJobs` | Registry inspection and cleanup. |
-| `StartCompiledWorkflow` / `ContinueCompiledWorkflow` | Handle-based run in the worker; `Continue` needs `--checkpoint-file`. |
+| `StartCompiledWorkflow` / `ContinueCompiledWorkflow` | Handle-based run in the worker; `Continue` carries on from the checkpoint store. `--checkpoint-file` is what makes that checkpoint survive a worker restart or a new process; without it the worker's in-memory store still serves a continuation. |
 | `GetCompiledRunStatus` / `PauseCompiledRun` / `ResumeCompiledRun` / `StopCompiledRun` / `ListCompiledRuns` | Handle control, proxied to the worker. `GetCompiledRunStatus` takes `maxDataChars` + `dataOffset`; large `data` is returned as chunks with `nextOffset`. |
 | `ExecuteNode` / `ExecuteNodes` / `BroadcastNode` / `ReverseBroadcastNode` | Run a node command on the worker's node snapshot; returns a `stateFile` to adopt with `LoadArchive`. |
 
@@ -107,17 +107,20 @@ job sits in `Queued` until one frees.
 
 ## Execution — `--in-process-execution`
 
-The same execution vocabulary, running in the server:
+The library's native execution set, running in the server:
 
 `RunCompiledWorkflow`, `GetNodeResult`, `StartCompiledWorkflow`, `ContinueCompiledWorkflow`,
 `GetCompiledRunStatus`, `PauseCompiledRun`, `ResumeCompiledRun`, `StopCompiledRun`, `ListCompiledRuns`,
 `ClearFinishedRuns`, `ExecuteNode`, `ExecuteNodes`, `BroadcastNode`, `ReverseBroadcastNode`.
 
-⚙ The difference from the default is where node code runs, not which names exist. Isolated mode proxies the same
-handle/pause/status/node-level tools to a worker; this mode runs them against the live tree. A node crash,
-`Environment.Exit`, or a native fault takes the MCP server down here. Do not use it for untrusted nodes.
+⚙ **In-process keeps the handle and node tool names, not the job tools.** `StartWorkflow`, `GetWorkflowJob`,
+`CancelWorkflowJob`, `ListWorkflowJobs` and `ClearFinishedJobs` exist only in isolated mode, where each runs a
+background worker process; in-process runs block or use the handle tools instead. The other difference is where
+node code runs: isolated mode proxies the same handle/pause/status/node-level tools to a worker, while this mode
+runs them against the live tree. A node crash, `Environment.Exit`, or a native fault takes the MCP server down
+here. Do not use it for untrusted nodes.
 
-⚙ `LoadArchive` is refused in this mode: the handles belong to the session being replaced. Restart instead.
+⚙ `LoadArchive` is refused in this mode; the pitfall entry is in [runtime.md](../pitfalls/runtime.md).
 
 ⚙ `--checkpoint-file` plus `ContinueCompiledWorkflow` is the restart-surviving continuation in both modes. The
 isolated worker owns the checkpoint and the continuation handle; the parent proxies the call.
@@ -138,6 +141,9 @@ isolated worker owns the checkpoint and the continuation handle; the parent prox
 - Editing changes memory. `SaveArchive` is the only way to persist; a direct JSON edit is invisible to the
   session and will be overwritten.
 - `--log-file` writes every run's lines to disk and the result names it. Without it, the returned logs are the
-  in-memory view and the whole result is subject to the 64 KiB cap.
+  in-memory view.
+- The library's native graph tools cap a single result at 64 KiB. The CLI's `--max-result-chars` is off by default
+  (`0`); when set, it truncates any tool result — archive, execution and worker tools included — with a
+  `status: "truncated"` envelope.
 - `ArchiveInfo.logFile` / `checkpointFile` / `workspace` tell you what the process is configured with.
 

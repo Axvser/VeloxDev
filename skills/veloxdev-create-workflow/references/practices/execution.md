@@ -4,6 +4,8 @@
 
 ## The two calls
 
+The `controller` and `someNode` below belong to a graph built as in [A first working graph](model.md#a-first-working-graph).
+
 ```csharp
 var compiler = new CompilerViewModel();
 
@@ -40,7 +42,7 @@ The run controls are optional host capabilities. `RuntimeContext` implements `IR
 
 `VeloxDev.Extensions.DependencyInjection` supplies graph, run and compile scopes on Microsoft DI; a container is optional, and every component falls back to its standard behaviour when none is attached. Registration, scope gating, run-context assembly, helper/binding locators and disposal are covered in [dependency-injection.md](dependency-injection.md).
 
-⚙ **Use `WorkflowApp.CreateRun(tree)`, not the parameterless overload, when the run needs graph-scoped services.** Without the tree the run scope is a child of the process root and shares no graph state.
+⚙ **Use `WorkflowApp.CreateRun(tree)`, not the parameterless overload, when the run needs graph-scoped services.** The tree must implement `IGraphServiceHost` and its `Services` must be a scope; otherwise the run scope is a child of the process root and shares no graph state. A custom `[WorkflowBuilder.Tree]` ViewModel implements `IGraphServiceHost.Services` itself — the shape is under [scope lifetimes](dependency-injection.md#scope-lifetimes).
 
 | Capability | Member | Effect |
 |---|---|---|

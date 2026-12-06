@@ -34,14 +34,6 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** build the agent with `CreateContextProviders()`; the provider's envelope repairs what drifted since the skeleton. If you build the agent by hand, rebuild the instructions after a configuration change.
 
-## The prompt contains every skill twice
-
-**Symptom:** the corpus is duplicated in the model's instructions.
-
-**Cause:** skills were attached after the skeleton string was built, or the host also injected the corpus itself.
-
-**Fix:** attach skills before `ProvideProgressiveContextPrompt()`, and let the provider own the corpus. Do not inject the same documents in both places.
-
 ## Two providers built from one scope are rejected
 
 **Symptom:** agent construction throws because two providers share a session-state key.
@@ -65,3 +57,5 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 **Cause:** node indices shift; a selector change rebuilds a slot enumerator's slots.
 
 **Fix:** prefer `GetFullTopology`, `ResolveSlotId`, `ConnectByProperty` and the `…ById` tools. Resolve an index immediately before use; do not store one across mutations.
+
+Skill-specific failures — a skill not discovered, a duplicated corpus, a tool refused in `Plan` — are in [skills-and-subagents.md](skills-and-subagents.md).

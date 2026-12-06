@@ -1,8 +1,8 @@
-﻿# Scaffolding your views with the item templates
+# Scaffolding your views with the item templates
 
 Each adapter ships a `dotnet new` item-template pack that generates the seven view roles with the behaviours already wired, in your namespace and with your colours. This is the normal way to get a working canvas on screen — write the ViewModels yourself (see [model.md](model.md)) and let the templates produce the view layer. The generated file shape follows the platform: most packs emit markup plus a thin code-behind, while Jalium emits one C# view class per item ([its gui page](gui/jalium.md)).
 
-⚙ **Generate all seven roles.** The decorator supplies the floating top/left ruler bands; the minimap supplies the thumbnail and navigation. A tree + node + link suite has neither. The **Generating a suite** block below is the default — run every command in it, then add your content to the generated node view.
+⚙ **Generate the whole seven-role suite** — [the SKILL's default section](../../SKILL.md#default-the-whole-item-template-suite-elastic-nodes) gives the reason and the elastic node container; run every command in **Generating a suite** below, then add your content to the generated node view.
 
 ⚙ **Install the pack that matches your adapter package.** A pack is built against the adapter it ships with; install the latest published version of both.
 

@@ -11,9 +11,9 @@ Wrap behaviour around an existing member — log it, veto it, replace it, react 
 
 ⚙ **Compile-time.** The generators emit ordinary C# into your own assembly, so an intercepted call costs no reflection lookup and a trimmed or NativeAOT-published app can use it.
 
-⚙ **Only the members you mark exist on the proxy.**
+⚙ **The proxy exposes public properties and methods, plus fields that carry both an MVVM attribute and `[AspectOriented]`.** A privately marked property or method, or a field with only `[AspectOriented]`, produces no proxy member.
 
-⚙ **Only calls made through the proxy are intercepted.** The aspect is on the proxy, not on the class; route calls through `Aop()`.
+⚙ **Calls must go through `Aop()` to be intercepted.** The mechanics, including the `AOP_…` marker-method pattern for internal calls, are in [marking-and-proxies.md](references/practices/marking-and-proxies.md#calling-through-the-proxy).
 
 ⚙ Constructors and events cannot carry the attribute (`AttributeUsage` is `Method | Property | Field`). A public static method is collected but cannot be called through the generated proxy. A field is a way to mark the property the MVVM generator creates from it — the property is what gets intercepted.
 
@@ -29,7 +29,7 @@ dotnet add package VeloxDev.Core
 
 ⚙ `AspectOrientedAttribute` and the hook types live in `VeloxDev.AspectOriented`; `IAspectOriented` is the marker every generated interface inherits. The generator is a separate analyzer package. A NuGet reference to `VeloxDev.Core` brings it into the build; a `ProjectReference` does not carry analyzers. Add `VeloxDev.Core.Generator` in the project that declares the aspects when the project references a checkout or the analyzer is missing — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
 
-⚙ The toolchain floor is Roslyn 4.0+ / VS 2022 17.0+ / .NET SDK 6+ (`VeloxDev.Core.Generator.targets`, which runs when the generator package is referenced directly); on an older Roslyn that target reports `VELOXCFG0001`. The analyzer's `LanguageVersionCheck` warns `VELOX_LANGVERSION001` when `LangVersion` maps below C# 12. Set `LangVersion` to `12` or `latest`; that option needs Roslyn 4.8 or later, so the practical floor is a .NET 8 SDK (or VS 2022 17.8+).
+⚙ The toolchain floor is Roslyn 4.0+ / VS 2022 17.0+ / .NET SDK 6+ (`VeloxDev.Core.Generator.targets`, which runs when the generator package is referenced directly). That target reports `VELOXCFG0001` only when the host injects `RoslynVersion` and its major version is below 4; when the SDK injects no `RoslynVersion` (some .NET Framework TFMs on a modern host), the check is skipped. The analyzer's `LanguageVersionCheck` warns `VELOX_LANGVERSION001` when `LangVersion` maps below C# 12. Set `LangVersion` to `12` or `latest`; that option needs Roslyn 4.8 or later, so the practical floor is a .NET 8 SDK (or VS 2022 17.8+).
 
 ## Where to read next
 

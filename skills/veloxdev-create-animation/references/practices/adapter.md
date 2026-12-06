@@ -2,13 +2,13 @@
 
 > The umbrella map of Core's adapter interfaces and shared pipelines is [veloxdev-create-adapter](../../../veloxdev-create-adapter/SKILL.md); this page carries the transition half in full.
 
-A GUI gets support by implementing a handful of small classes against Core's interfaces. Nothing in Core knows about any UI framework — that is why an unsupported GUI is a contained job rather than a fork.
+A GUI gets support by implementing a handful of small classes against Core's interfaces. Nothing in Core knows about any UI framework.
 
 Put them in a namespace of your choosing and mirror the seven official adapters (`Src/Adapters/VeloxDev.<GUI>/TransitionSystem/`), which are the reference implementations.
 
 An adapter needs three namespaces: `VeloxDev.TransitionSystem` for the types users name, `VeloxDev.TransitionSystem.Abstractions` for the bases it derives from (`InterpolatorCore`, `StateCore`, `TransitionInterpreterCore`, `TransitionHostBase`), and `VeloxDev.Threading` for `NonPriority` and `ThreadRef`.
 
-## 1. `UIThreadInspector` — the only class that needs real platform knowledge
+## 1. `UIThreadInspector` — the platform thread seam
 
 Derive from `TransitionHostBase<TPriorityCore>` and answer **three** members. Everything else — inline-versus-queue, the await-only-when-accepted rule and the blocking read — lives in the base and in `VeloxDev.Threading` / `VeloxDev.Lifetime`.
 
@@ -41,9 +41,9 @@ public override ThreadRef ThreadFor(object target)
 
 WinUI does the same on `DependencyObject.DispatcherQueue`, falling back to a lazily captured global. Jalium chains four levels — the target, `Application.Current`, the calling thread, then `Dispatcher.MainDispatcher` — so even a plain object falls back to the app's main dispatcher. WinForms cannot name a `Control`'s thread, so it overrides `IsCurrentFor` to ask the Control instead (`!control.InvokeRequired`).
 
-**`PostCore` reports acceptance honestly.** It returns `false` when the action could not be queued at all, and that flag is the only thing standing between a dropped frame and a hung pipeline — `PostAsync` only waits on a completion source once the queue reported the work was accepted. Check what your host says when the queue is gone (`HasShutdownStarted`, a refused `TryEnqueue`, a detached handle) and return `false`.
+**`PostCore` reports acceptance.** It returns `false` when the action could not be queued at all; `PostAsync` waits on a completion source only after the queue reported acceptance. Check what your host says when the queue is gone (`HasShutdownStarted`, a refused `TryEnqueue`, a detached handle) and return `false`.
 
-**Razor is the documented exception.** `SynchronizationContext.Post` reports nothing — it returns `void` and neither throws nor signals when the circuit's queue is gone — so Razor's `PostCore` returns `true` unconditionally once it has a context. The one half it can report is a `ThreadRef` with no `SynchronizationContext`, which returns `false`. This is a platform limitation. Its mitigations are the stale-frame guards in `SamplerSet.Apply`, which drop a late frame, and the run's cancellation token / the host's `Dispose` as the only reliable "still running" signal.
+**Razor is the documented exception.** `SynchronizationContext.Post` returns `void`: it cannot say whether the circuit's queue is alive, and it throws only when the post itself fails. Razor's `PostCore` therefore returns `false` when `Post` throws (an `OutOfMemoryException` is rethrown) or the `ThreadRef` carries no `SynchronizationContext`, and `true` when `Post` returns. A queue that silently drops the work still returns `true`. Its mitigations are the stale-frame guards in `SamplerSet.Apply`, which drop a late frame, and the run's cancellation token / the host's `Dispose` as the only reliable "still running" signal.
 
 ⚙ `IThreadDispatcher.Run<T>` reports the same failure the same way — `default` when the work could not be queued.
 
@@ -61,7 +61,7 @@ WinUI does the same on `DependencyObject.DispatcherQueue`, falling back to a laz
 
 **`IsCurrentThread` is the one predicate the base cannot supply** — it holds an opaque handle and cannot compare it to the calling thread. Default it from the target, which is correct for any GUI: a view is created on the UI thread, so the thread a target is on and the application's UI thread are the same one. MAUI inverts its own flag (`!dispatcher.IsDispatchRequired`), so an unknown state is treated as *not* the UI thread and the work is dispatched; WinForms and Razor compare the captured `SynchronizationContext` by reference.
 
-**Exception behaviour is uniform, and Core owns it.** A throw from a callback, a sampler or a host ends the run and is reported through the effect's `Error` event; nothing propagates to the animation's caller. `SamplerSet` reports and stops the run on the write path; a second `catch` there hides which layer saw the failure.
+**Run-time exception behaviour is uniform, and Core owns it.** A throw from a callback, a sampler or a host during the run ends the animation and is reported through the effect's `Error` event; nothing propagates to the animation's caller. `SamplerSet` reports and stops the run on the write path; a second `catch` there hides which layer saw the failure. Pre-run validation is the exception: `Execute` calls `CoreValidate` synchronously on the calling thread, so a reference-typed path with no sampler throws `TransitionPathUnsampleableException` to the caller before any frames are scheduled.
 
 ⚙ **Re-check cancellation after marshaling.** Core does this in `SamplerSet`; a custom frame path does the same. The write lands on the UI thread whenever the message is pumped, and the animation may have been cancelled in between; checking only before queueing lets a stale frame overwrite a reset.
 
@@ -69,19 +69,19 @@ WinUI does the same on `DependencyObject.DispatcherQueue`, falling back to a laz
 
 ### The frame pacer
 
-`TransitionInterpreterCore.CreateFramePacer` returns a `FramePacerCore` the loop waits through, or null to fall back to the thread-pool timer. The invariant is that the pacer runs on **the same thread the write path resolves**: derive it from `affinity.ThreadFor(target)`. A pacer that disagrees with the write path turns every frame into a dispatch, which is the one thing the sampling path avoids. WinForms shows both halves: `CreateFramePacer` returns its pacer only when `affinity.IsCurrent(target)` and null otherwise; the pacer itself is a thread-pool timer whose tick posts the frame with `Control.BeginInvoke`, so the writes stay direct and on the control's thread. The null path is the documented fallback, where each write marshals itself.
+`TransitionInterpreterCore.CreateFramePacer` returns a `FramePacerCore` the loop waits through, or null to fall back to the thread-pool timer. The invariant is that the pacer runs on **the same thread the write path resolves**: derive it from `affinity.ThreadFor(target)`. A pacer that disagrees with the write path turns every frame into a dispatch, which the sampling path avoids. WinForms shows both halves: `CreateFramePacer` returns its pacer only when `affinity.IsCurrent(target)` and null otherwise; the pacer itself is a thread-pool timer whose tick posts the frame with `Control.BeginInvoke`, so the writes stay direct and on the control's thread. The null path is the documented fallback, where each write marshals itself.
 
 ⚙ **The timer re-arms on every `Arm`.** `Arm` is called once per frame and `Disarm` stops the timer on every tick, so exactly one tick per arm is drawn — provided a later `Start()` fires again. MAUI's `IDispatcherTimer` fires **once** when non-repeating, which silently caps every animation at two frames; MAUI creates it with `IsRepeating = true`. WinUI's `DispatcherQueueTimer` re-arms correctly with `IsRepeating = false`. Which value is right is a per-host check, not a rule you can copy across.
 
 ⚙ **Release the timer in `Dispose`.** `FramePacerCore.Dispose` stops the wait and releases the pending continuation; a host timer with its own teardown (WPF's, Avalonia's, Jalium's, WinUI's, MAUI's, WinForms') is released by an override calling `base.Dispose()` and then detaching its tick and disposing.
 
-## 2. Samplers — where an adapter's real value is
+## 2. Samplers
 
-One `ISampler` per platform type, registered as a **stateless singleton**. Three members, and the division of labour between them is the first thing to get right:
+One `ISampler` per platform type, registered as a **stateless singleton**. Three members, each called at a different cadence:
 
 ⚙ `InterpolatorCore.Prepare<TPriorityCore>(object target, IFrameState state, ITransitionEffectCore effect, ITransitionHost<TPriorityCore> host)` is the settlement point: it reads each declared path on the owning thread, binds `PathIndex.Frozen` arguments once, resolves the sampler (custom → registry → `ISampleable`) and stores both normalized endpoints. Override it only to change that chain — and call the base if you do.
 
-⚙ `NormalizeStart` / `NormalizeEnd` run once per segment and `InsertFrame` once per frame; the shared-endpoint and nested-path rules are stated in [control-and-samplers.md](control-and-samplers.md).
+⚙ The per-segment / per-frame cadence, the shared-endpoint rule and the nested-path rule are in [control-and-samplers.md](control-and-samplers.md).
 
 ⚙ **The scratch (`ref object? working`) is per segment**, like the endpoints it was built from. Derive its type from the endpoint and re-derive it if the type changes:
 
@@ -108,7 +108,7 @@ if (working is not Transform wt || wt.GetType() != startT.GetType()) { /* build 
 
 ⚙ Some framework types validate in their constructor and *throw* rather than truncate — `GridLength` is one — so clamp before you build the value.
 
-⚙ **Corner radii clamp each corner independently.** They are not a proportion — one corner reaching zero has nothing to do with the others. WinUI does this; it is the one to copy.
+⚙ **Corner radii clamp each corner independently.** They are not a proportion — one corner reaching zero has nothing to do with the others. WinUI does this.
 
 ### Values that are discrete
 
@@ -120,15 +120,52 @@ The endpoints are factories, and what you do in between depends on whether the t
 
 ⚙ **Same concrete type and same shape** (equal gradient stop counts, for instance) → interpolate field by field into the scratch. Gradient stop **offsets share one bounded progress** so the stops keep their spacing instead of crossing.
 
-⚙ **Different concrete types** → choose deliberately. A real cross-fade renders each endpoint to a bitmap and blends by opacity; the blend factor is clamped, because a cross-fade cannot express an overshoot. The cheap path picks one representative colour and puts it in a scratch solid.
+⚙ **Different concrete types** → choose a strategy. A real cross-fade renders each endpoint to a bitmap and blends by opacity; the blend factor is clamped, because a cross-fade cannot express an overshoot. The cheap path picks one representative colour and puts it in a scratch solid.
 
-⚙ **Pick the representative stop deliberately.** WinUI and Jalium take the **last** stop; Avalonia and MAUI take the **first**.
+⚙ **Pick the representative stop per host.** WinUI and Jalium take the **last** stop; Avalonia and MAUI take the **first**.
 
 ⚙ **Know your host's dead ends before you choose.** Jalium has no compositing brush, and its source documents the two routes that do not work: `RenderTargetBitmap`'s drawing context accepts only solid colours (gradients draw nothing, and `PushOpacity`/`DrawImage` are stubs, leaving the bitmap empty), and `DrawingBrush` renders nothing at all — measured at 0 of 9800 pixels. Either route makes overshoot frames *absent*, and an invisible frame cannot be told apart from an animation that never ran.
 
 ⚙ **Transforms**: keep the last transform of each type inside a group, take the union of types across both endpoints, pair by type, interpolate, recombine; on a type mismatch fall back to element-wise matrix lerp. Directional angles need their own helper (wrap the delta into ±360). **Gate the clone fast path on the exact known types** — Avalonia, Jalium and WinUI do (`IsKnownTransform`), because their `CloneTransform` has no case for a custom subclass. WPF instead falls back to `Freezable.Clone()`, and its `MutateInPlace` has no case for the subclass, so the scratch is written back unmutated; exclude unknown subclasses in your own adapter. **Wrap a single transform in a `TransformGroup` only when there really are several** — a group changes the runtime type and breaks nested paths.
 
-## 3. Registration
+## 3. The public type closure
+
+Each adapter closes Core's generic base with its own state, effect, interpreter, host and priority type. WPF's closure is the reference; the other six have the same shape with their platform types.
+
+```csharp
+// Src/Adapters/VeloxDev.WPF/TransitionSystem/
+public class State : StateCore { }
+
+public class TransitionEffect : TransitionEffectCore<DispatcherPriority>
+{
+    public override DispatcherPriority Priority { get; set; } = DispatcherPriority.Render;
+}
+
+public class TransitionInterpreter()
+    : TransitionInterpreterCore<TransitionEffect, DispatcherPriority>
+{
+    protected override FramePacerCore? CreateFramePacer(object target, IThreadAffinity affinity)
+        => affinity.ThreadFor(target).TryGet<Dispatcher>(out var dispatcher)
+            ? new DispatcherFramePacer(dispatcher)
+            : null;
+}
+
+public class TransitionScheduler
+    : TransitionSchedulerCore<UIThreadInspector, TransitionInterpreter, DispatcherPriority> { }
+
+public class Transition<T>
+    : TransitionCore<T, State, TransitionEffect, Interpolator,
+        UIThreadInspector, TransitionInterpreter, DispatcherPriority>
+    where T : class
+{
+    public static Transition<T> Create() => TransitionCore.Create<Transition<T>>();
+    // typed Property(...) overloads declared by this adapter
+}
+```
+
+⚙ The same priority type is the seventh argument here and the type `CreateScheduler` tests the effect against.
+
+## 4. Registration
 
 Core pre-registers everything framework-free (the primitives, `System.Drawing` structs, `System.Numerics` types), so register only what your framework owns:
 
@@ -141,7 +178,7 @@ public class Interpolator : InterpolatorCore
         // …whatever this framework owns
     }
 
-    // The platform's priority type — see [Priority](#4-priority).
+    // The platform's priority type — see [Priority](#5-priority).
     public override TransitionSchedulerCore? CreateScheduler(object target, ITransitionEffectCore effect)
         => effect is ITransitionEffect<MyPriority>
             ? (TransitionSchedulerCore)TransitionSchedulerCore<UIThreadInspector, TransitionInterpreter, MyPriority>.FindOrCreate(target)
@@ -149,7 +186,7 @@ public class Interpolator : InterpolatorCore
 }
 ```
 
-⚙ **`CreateScheduler` is what lets a theme switch animate on your platform.** A theme switch runs on the transition system rather than on a timer of its own, and this is the one thing Core cannot answer for it: which inspector, interpreter and priority make up a scheduler, for a target Core only knows as an `object`. Leave it out and the switch still happens — **instantly**, with nothing logged. The host must also call `ThemeManager.SetPlatformInterpolator(new Interpolator())` once at startup (the WPF demo does it in `Examples/Theme/WPF/Demo/App.xaml.cs`). Without that call Core never reaches `CreateScheduler`.
+⚙ **`CreateScheduler` is what lets a theme switch animate on your platform.** A theme switch runs on the transition system rather than on a timer of its own, and this is the seam Core cannot answer for it: which inspector, interpreter and priority make up a scheduler, for a target Core only knows as an `object`. Leave it out and the switch still happens — **instantly**, with nothing logged. The host must also call `ThemeManager.SetPlatformInterpolator(new Interpolator())` once at startup (the WPF demo does it in `Examples/Theme/WPF/Demo/App.xaml.cs`). Without that call Core never reaches `CreateScheduler`.
 
 ⚙ **Go through `FindOrCreate`.** Only that call files the scheduler under the target, and that registration is what a later `Transition.Pause` / `Seek` / `Exit(target)` reads. A scheduler constructed directly animates correctly and can never be controlled.
 
@@ -165,7 +202,7 @@ public class Interpolator : InterpolatorCore
 
 ⚙ **A more general registration must handle the whole family.** Registering `Brush` means your sampler will be handed gradients, not only solids; `Size` does not cover `SizeF` (it has its own registration), but a custom subclass of a registered type will reach you. Handle the subclasses. For a family member you genuinely cannot interpolate, hand back one of the endpoints you were given.
 
-## 4. Priority
+## 5. Priority
 
 Use the framework's dispatcher-priority type when it has one, and `NonPriority` when it does not.
 
@@ -177,15 +214,9 @@ Use the framework's dispatcher-priority type when it has one, and `NonPriority` 
 
 ⚙ The priority type is used in **two** places, and the table above covers both: the `TPriorityCore` argument of the core base `TransitionCore<T, TStateCore, TEffectCore, TInterpolatorCore, THost, TTransitionInterpreterCore, TPriorityCore>` (the seventh in that base's list, which each adapter closes over in `Transition<T>`), and the type `CreateScheduler` tests the effect against.
 
-⚙ `NonPriority` costs nothing per frame: the sampling loop stays on the priority-free path. Carrying the priority as a type parameter rather than an `object?` is itself the point — it stops a `DispatcherPriority` being boxed on every frame of every animation.
+⚙ `NonPriority` costs nothing per frame: the sampling loop stays on the priority-free path. Carrying the priority as a type parameter rather than an `object?` avoids boxing a `DispatcherPriority` on every frame.
 
 ⚙ Pick a sensible default for `TransitionEffect.Priority`. The adapters that have one default to `DispatcherPriority.Render`; WinUI queues animation frames at high priority so they are processed before rendering.
-
-## 5. Traps
-
-⚙ **Constructor argument order is not universal.** MAUI's `CornerRadius` takes `(topLeft, topRight, bottomLeft, bottomRight)`, matching its property order; WinUI's takes `(topLeft, topRight, bottomRight, bottomLeft)`. Copy one into the other and the bottom two corners are swapped — wrong from the very first frame.
-
-⚙ **A shared scratch pins the start's axis.** Where a value carries an axis or a mode that the scratch keeps from the start, two different endpoints settle on *neither* — the start's axis at the end's angle. The axis belongs in the guard, not only the angle.
 
 ## Verifying an adapter
 

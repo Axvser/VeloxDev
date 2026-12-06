@@ -41,6 +41,20 @@ Interpolator.RegisterInterpolator(typeof(MyColor), new MyColorSampler());
 
 ⚙ `ISampler` is three members — `NormalizeStart`, `NormalizeEnd`, `InsertFrame` — and implementations are **stateless**: the registered instance is shared process-wide, and the start/end values handed to `InsertFrame` are shared with the snapshot and must not be mutated.
 
+```csharp
+// Shape only — Vector2 already ships a sampler in Core.
+public sealed class MyVectorSampler : ISampler
+{
+    public object? NormalizeStart(object? start, object? end, object? options) => start;
+    public object? NormalizeEnd(object? start, object? end, object? options) => end;
+
+    public void InsertFrame(object target, ITransitionProperty property, ref object? working,
+                            object? start, object? end, object? options, double t)
+        => property.WriteTyped(ref working, target,
+               Vector2.Lerp((Vector2)start!, (Vector2)end!, (float)t));
+}
+```
+
 ⚙ `.Interpolator(...)` is an **extension method**, so its generic arguments are inferred from the lambda. Write the lambda's parameter type explicitly (`(MyNode n) => …`); `.Property(...)` does not need this because it is an instance method on `Transition<T>`.
 
 ⚙ `NormalizeStart` / `NormalizeEnd` run **once per segment**; `InsertFrame` runs **once per frame**. Put anything expensive in the normalizers.
@@ -49,7 +63,7 @@ Interpolator.RegisterInterpolator(typeof(MyColor), new MyColorSampler());
 
 ⚙ **A struct with no registered sampler is animated as a whole by implementing `ISampleable`.** `GetAnimatableMembers()` returns the members to interpolate, in the order `CreateFrameValue(memberValues)` expects them. Declare them with `TransitionProperty.ReadableMembers<T>(…)` and return that; `CreateFrameValue` constructs through the struct's own constructor. Use `ReadableMembers`, not `Members<T>`: `Members<T>` keeps only readable **and writable** members, so on a readonly struct it returns an empty list and the value is skipped.
 
-⚙ **A registration covers the type you declare.** The lookup walks exact type, then base classes nearest-first, then interfaces. Register the type users will declare; a registration for a concrete subclass leaves a property declared as the base unserved. A more general registration must handle the whole family — a `Brush` sampler receives gradients too.
+⚙ **A registration covers the type you declare.** The lookup walks exact type, base classes, then interfaces, and only upward; register the general type. The worked example is in [adapter.md §4](adapter.md#4-registration).
 
 ⚙ **Register a custom sampler before the switch or animation that needs it.** `InterpolatorCore` exposes its registry through `TryGetInterpolator` / `RegisterInterpolator` / `UnregisterInterpolator`; there is no public registry property.
 

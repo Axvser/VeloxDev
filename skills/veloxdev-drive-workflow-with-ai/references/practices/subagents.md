@@ -34,4 +34,6 @@ scope.WithSubAgents(subAgents);
 
 `SubAgentScope.Children` is the bindable roster of `SubAgentStatusViewModel` rows (depth, state, result); `SubAgentScope.Snapshot` is the immutable copy republished on the roster's thread. Read `Children` from the UI and `Snapshot` from the agent invocation thread or any other thread.
 
+⚙ **`SubAgentScope` is `IAsyncDisposable`.** `await using` cancels every running child and awaits it, which makes disposal a boundary rather than a race with a host that is tearing its dispatcher down. A parent `WorkflowAgentScope.DisposeAsync` disposes attached sub-agents before MCP; neither disposes the workflow tree, which the host closes after the scope.
+
 When a sub-agent cannot reach a capability, read [references/pitfalls/skills-and-subagents.md](../pitfalls/skills-and-subagents.md).

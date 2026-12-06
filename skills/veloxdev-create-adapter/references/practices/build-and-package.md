@@ -98,9 +98,9 @@ The node view turns on slot measurement and drag:
 
 and names the same coordinate host on `WorkflowNodeDragBehavior`. A slot view turns on `WorkflowSlotConnectionBehavior`; a component view optionally binds `WorkflowEvents.Node` / `.Slot` / `.Tree` to an event sink.
 
-⚙ **The names are the contract.** A missing `PART_` name disables that part silently. If you rename one, update the attached property in the same edit.
+⚙ **The names are the contract.** Every `PART_` name the surface, slot and node behaviors read must exist in the markup; a rename updates the attached property in the same edit.
 
-⚙ **The surface must be focusable.** On WPF/`UserControl`, `Focusable` defaults to `false`; the adapter sets it. Without a focusable host (or a focusable per-link view) the Delete key has no route.
+⚙ **The surface must be focusable.** On WPF/`UserControl`, set `Focusable` to `true`; keyboard input routes to the focused element, so make the host — or the hovered link view — focusable.
 
 ⚙ **`ViewPool.ItemsSource` is `ITreeHelper.VisibleItems`.** The pool materializes one view per visible item through the template selector; a single-overlay link platform returns `true` from `IViewLinkLayer.Handles` and draws links itself instead of materializing one view per link.
 
@@ -138,7 +138,7 @@ protected override void OnStartup(StartupEventArgs e)
 9. Theme converters.
 10. The tree view wiring and, optionally, the item-template pack.
 
-The platform-specific decisions this order depends on — coordinate host, scale container, slot-anchor function, link strategy, zoom hook, priority type and change model — are spelled out in [new-adapter.md](../../../veloxdev-create-workflow/references/practices/new-adapter.md#the-seven-decisions). The sampler, priority and pacer contracts in full are in [the animation adapter reference](../../../veloxdev-create-animation/references/practices/adapter.md).
+The platform-specific decisions this order depends on — coordinate host, scale container, slot-anchor function, link strategy, zoom hook, priority type and change model — are spelled out in [new-adapter.md](../../../veloxdev-create-workflow/references/practices/new-adapter.md#the-seven-decisions). The public type closure, sampler, priority and pacer contracts are in [the animation adapter reference](../../../veloxdev-create-animation/references/practices/adapter.md#3-the-public-type-closure).
 
 ## Validation
 
@@ -146,7 +146,7 @@ Build the demo before the template pack. The demo is where the behavior settles;
 
 ```bash
 # the demo for the GUI (names follow the platform, not always the adapter;
-# Avalonia's demo is Examples/Workflow/Avalonia/Demo/Demo, with no Trimmed variant)
+# Avalonia's Trimmed demo is one level deeper: Examples/Workflow/Avalonia Trimmed/Demo/Demo/Demo.csproj)
 dotnet build "Examples/Workflow/<GUI> Trimmed/Demo/Demo.csproj" -c Debug
 ```
 

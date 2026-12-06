@@ -47,12 +47,14 @@ The policy is read per call, so the next call obeys a mid-session change.
 | `WithModePrompt(mode, text)` | none | Appends host rules after the shipped Shared and mode text. |
 | `WithAutoMarkDirty(bool)` | — | Retained for source compatibility; the parameter is ignored. Dirty marking is unconditional. |
 | `WithMaxToolCalls` / `WithMaxReadToolCalls` / `WithMaxWriteToolCalls` | unlimited | Pre-flight caps; exceeding one returns an error object rather than throwing. **Not enforced in `Bypass` and not counted either** — that mode asks nothing, and a count the model could only pass by asking would be a dialog it cannot reach. With no spend recorded, delegation is bounded by the granted number each level hands down (and `SpawnBudget` at the root), not by a shared pot. |
-| `WithMaxTokens(int)` | unlimited | Cap on provider-reported tokens; tool calls are refused at the cap, and it is still enforced in `Bypass`. |
-| `WithMaxToolResultChars(int)` | 64 KiB | Cap on one tool result's text; a longer result becomes a truncation envelope; `0` disables. |
 | `WithMaxTokens(int)` | unlimited | Cap on provider-reported tokens. `TokenUsageStage` adds `AgentTurnCompleted.Usage` and `AgentUsageReported`; once `TotalTokens` reaches the cap, tool calls are refused (the model can still answer). `ResetTokenUsage()` clears the ledger. **Still enforced in `Bypass`**: it caps spend, not call count. |
 | `WithMaxToolResultChars(int)` | 64 KiB | Cap on one tool result's text. A longer result is replaced by a truncation envelope; `0` disables. Per-tool `max*` parameters give a better answer than this last line of defence. |
 | `WithWorkflowDirectory(string?)` | `null` | Registers `SaveWorkflowToFile` / `LoadWorkflowFromFile` under an existing directory; `null` disables them. Paths are relative and resolved inside the directory. |
 | `WithWorkflowFileMaxBytes(int)` | 64 MiB | Cap on a file `LoadWorkflowFromFile` will read; `0` removes it. |
+
+⚙ **The interaction handlers are async delegates.** `WithSelectionHandler(Func<AgentSelectionEventArgs, Task>)` receives `Prompt`, `Options`, `AllowMultiSelect` and `FreeTextPrompt`; the handler sets `SelectedOption` (single-select), `SelectedOptions` (multi-select) and/or `FreeTextResponse`. `WithConfirmationHandler(Func<AgentConfirmationEventArgs, Task>)` receives `OperationKey` and `Description`; the handler sets `Result` to `Deny` (the default), `AllowOnce` or `AllowAlways`, and `AllowAlways` is remembered for the session under that key. Passing `null` unregisters the tool.
+
+⚙ **`WithToolEnabled(string toolName, bool enabled = true)` trims the offered set one tool at a time**, built-in or custom. `SetToolEnabled(name, enabled)` is the runtime form and returns whether the switch moved; `IsToolEnabled(name)` reads it. A switch advances the scope version, so the provider re-renders on the next turn without rebuilding the agent.
 
 ### The mode matrix
 

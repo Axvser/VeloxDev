@@ -1,8 +1,8 @@
-﻿# Your views
+# Your views
 
 The canvas you put on screen is assembled from seven view roles, and the item templates generate all seven for you — see [templates.md](templates.md). This file is what you need to **customize and debug** them: how they are composed, which attached properties and interfaces carry the contract, and where each extension point is.
 
-⚙ **Default: generate all seven roles from the item templates.** The decorator is the floating ruler; the minimap is the thumbnail. The generated node view is the elastic container (`Viewbox` on the XAML platforms, WinForms and Jalium, layout-only scaling on MAUI, the CSS transform on Razor); on WinForms a camera matrix scales the whole graph. Keep that container when you add content. Each `gui/<gui>.md` has the code.
+⚙ **Start from the whole seven-role item-template suite, and keep its elastic node container when you add content** — [the SKILL's default section](../../SKILL.md#default-the-whole-item-template-suite-elastic-nodes) states the default; each `gui/<gui>.md` has the framework's code.
 
 Open your GUI's reference alongside this one — it carries that framework's attached properties, parameters and template defaults.
 

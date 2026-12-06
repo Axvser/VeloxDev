@@ -34,6 +34,14 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** copy the constructor call from the platform you are writing for; do not port the argument order.
 
+## A shared scratch keeps the start's axis
+
+**Symptom:** a direction or axis animates towards the end's angle but stays on the start's axis.
+
+**Cause:** the scratch object was built from the start, and the guard compared only the angle, not the axis or mode.
+
+**Fix:** include the axis/mode in the guard that decides whether to rebuild the scratch, not only the angle.
+
 ## A theme switch snaps instead of animating
 
 **Symptom:** `ThemeManager.Transition` completes instantly, with no error.
@@ -41,6 +49,14 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 **Cause:** `CreateScheduler` is missing, returns null for the platform's effect, or the host never called `ThemeManager.SetPlatformInterpolator(new Interpolator())` at startup.
 
 **Fix:** implement `CreateScheduler` with `FindOrCreate`, test the effect against the platform's `ITransitionEffect<TPriority>`, and call `SetPlatformInterpolator` before any theme object registers.
+
+## One theme property snaps while the rest animate
+
+**Symptom:** the switch animates every property except one, which lands on its end value at the end.
+
+**Cause:** no sampler is registered for that property's declared type. `InterpolatorCore.Prepare` reports `Unsampled` and skips it; `ThemeManager` then writes the held end value.
+
+**Fix:** register the type the user *declares*, not only a concrete subclass — the lookup walks exact type, base classes, then interfaces, never down. WPF registers `typeof(Effect)` because `UIElement.Effect` is declared as `Effect`.
 
 ## A pause/seek/exit cannot find a running animation
 

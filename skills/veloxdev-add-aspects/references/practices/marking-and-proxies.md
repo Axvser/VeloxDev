@@ -30,7 +30,7 @@ Three kinds of member can be marked.
 
 ⚙ The proxy exposes the **generated property** (`Name`), not the field. A field marked `[AspectOriented]` without an MVVM attribute produces no proxy member.
 
-**A property** — mark it, and it is **public**, with a public accessor for whichever direction you intercept. A write-only property (a setter with no getter) makes the generated proxy read the target and fail with `CS0154`; an `init`-only property gets no setter slot, so `ProxyMembers.Setter` on it throws `ArgumentOutOfRangeException`.
+**A property** — mark it, and make it **public**, with a public accessor for whichever direction you intercept. Install a getter hook on a readable property and a setter hook on a writable one; [pitfalls/aop.md](../pitfalls/aop.md) records the failures for write-only and `init`-only members.
 
 **A method** — mark it, and it is **public**:
 

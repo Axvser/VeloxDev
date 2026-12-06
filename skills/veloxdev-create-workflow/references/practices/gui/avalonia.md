@@ -1,10 +1,6 @@
 # Avalonia
 
-`VeloxDev.Avalonia` · targets `netstandard2.0;net6.0;net8.0` · built against Avalonia 11.1, runs on 12.x
-
 ⚙ **Reference implementation:** `Examples/Workflow/Avalonia Trimmed/Demo/` — the project sits at `Demo/Demo/`, so the views are at `Demo/Demo/Views/Workflow/` and the ViewModels at `Demo/Demo/ViewModels/Workflow/`. `TreeView.axaml` is the surface and carries the compiled-binding `x:DataType` the template ships as a placeholder.
-
-⚙ **"Trimmed" means *minimal demo*, not a publish setting:** [the rule in SKILL.md](../../../SKILL.md#checking-your-work).
 
 ## Writing the surface
 
@@ -16,18 +12,18 @@ xmlns:behaviors="clr-namespace:VeloxDev.WorkflowSystem.AttachedBehaviors;assembl
 
 The canvas is a `ScrollViewer` + `Canvas`, and node and link views bind their `RenderTransform` to `WorkflowCanvasTransformBehavior.Transform`.
 
-⚙ **Keep that binding on the `DataTemplate` root.** With compiled bindings on, an ancestor type is resolved at compile time; without them the lookup is deferred and the resulting exception is swallowed by the view manager. Either way the symptom is a canvas with no nodes and no error.
+⚙ **Keep that binding on the `DataTemplate` root.** An ancestor lookup from inside the item resolves against the item's own visual tree and finds nothing; see [the canvas-pans-in-the-model pitfall](../../pitfalls/geometry-and-viewport.md#the-canvas-pans-in-the-model-but-not-on-screen).
 
-⚙ **Use an assembly-qualified namespace when the ancestor type sits inside a binding path.** `xmlns:views="using:MyApp.Views"` resolves elements in the same file, but `{Binding $parent[views:MyView].(...)}` can still throw `Unable to resolve type views:MyView ...` while the template is being built. Write `clr-namespace:MyApp.Views;assembly=MyApp` for that prefix — and the same for an attached-property segment: `(clr-namespace:VeloxDev.WorkflowSystem.AttachedBehaviors;assembly=VeloxDev.Avalonia)WorkflowCanvasTransformBehavior.Transform`. The view manager catches the build exception and only logs it; the symptom is again a blank canvas.
+⚙ **Use an assembly-qualified namespace when the ancestor type sits inside a binding path.** `xmlns:views="using:MyApp.Views"` resolves elements in the same file, but `{Binding $parent[views:MyView].(...)}` can still throw `Unable to resolve type views:MyView ...` while the template is being built. Write `clr-namespace:MyApp.Views;assembly=MyApp` for that prefix — and the same for an attached-property segment: `(clr-namespace:VeloxDev.WorkflowSystem.AttachedBehaviors;assembly=VeloxDev.Avalonia)WorkflowCanvasTransformBehavior.Transform`. A build exception here leaves the canvas blank; see [the blank-canvas pitfall](../../pitfalls/templates.md#an-avalonia-binding-resolves-no-ancestor-type-and-the-canvas-stays-blank).
 
 ## Surface chrome — the grid and the floating rulers
 
-⚙ **Use the template's whole `WorkflowGridDecorator`, not just its grid lines.** The generated surface wraps the scroll viewer in that panel and translates the canvas by the ruler band:
+⚙ **Use the template's whole `GridDecorator`, not just its grid lines.** The generated surface wraps the scroll viewer in that panel and translates the canvas by the ruler band. The template's default class name is `GridDecorator`; the demo names its own `WorkflowGridDecorator` — both implement `IWorkflowGridDecorator`:
 
 ```xml
-<local:WorkflowGridDecorator x:Name="PART_GridDecorator">
+<local:GridDecorator x:Name="PART_GridDecorator">
   <ScrollViewer x:Name="PART_ScrollViewer">...</ScrollViewer>
-</local:WorkflowGridDecorator>
+</local:GridDecorator>
 
 <Canvas x:Name="PART_Canvas" ...>
   <Canvas.RenderTransform>
@@ -53,7 +49,7 @@ The decorator has two hit-test-transparent layers: the grid at the bottom and th
 </Viewbox>
 ```
 
-⚙ **Pin the inner grid to the design size.** The `DataTemplate` already sizes the outer view to the node's **collapsed** `Size`; a `Viewbox` child that also binds `Width="{Binding Size.Width}"` squeezes the design a second time and clips its text when the canvas zooms out.
+⚙ **Pin the inner grid to the design size.** The `DataTemplate` sizes the outer view to the node's **collapsed** `Size`; a `Viewbox` child that also binds `Width`/`Height` to `Size` squeezes the design a second time — see [the squeezed-node pitfall](../../pitfalls/templates.md#node-content-is-squeezed-and-clips-its-text-when-zoomed-out).
 
 ⚙ **Slots live inside that fixed grid**, with `ZIndex="6"` so the half that overlaps the card is not covered by the card surface. The slot-layout behaviour measures them with `TranslatePoint`, so the `Viewbox` scale is accounted for. Which controls it measures is the name correspondence described in [view-layer.md](../view-layer.md#ports-the-model--view-correspondence); the item template registers its standard input/output pair.
 
@@ -65,7 +61,7 @@ The decorator has two hit-test-transparent layers: the grid at the bottom and th
 
 ⚙ **A `DataTemplate` needs a concrete `x:DataType`, not an interface.** The canvas binds `Helper.VisibleItems`, and `ITreeComponent` exposes only `GetHelper()` with no `Helper` property, so an interface `DataType` fails with `AVLN2000`. Point it at your tree ViewModel type.
 
-⚙ The **node** view in the template ships `x:CompileBindings="False"` with an inline note — replace it with your concrete `x:DataType` once your ViewModel exists. The **tree** view ships a placeholder `x:DataType="vm:TreeViewModel"` with `xmlns:vm="using:MyApp.Views"`, which **fails to compile until you repoint it** at your ViewModels namespace. That failure is deliberate: a clear error beats a canvas that silently renders nothing. See [templates.md](../templates.md#checking-the-generated-suite).
+⚙ The **node** view in the template ships `x:CompileBindings="False"` with an inline note — replace it with your concrete `x:DataType` once your ViewModel exists. The **tree** view ships a placeholder `x:DataType="vm:TreeViewModel"` with `xmlns:vm="using:MyApp.Views"`; repoint it at your ViewModels namespace. The failure is intentional — see [the generated-tree pitfall](../../pitfalls/templates.md#the-avalonia-tree-view-does-not-compile-as-generated).
 
 ## Zoom and pan
 
@@ -73,7 +69,7 @@ The decorator has two hit-test-transparent layers: the grid at the bottom and th
 
 ⚙ Wheel-up is `Scale *= 1 / 1.1` — `Scale` is a collapse factor.
 
-⚙ **A plain wheel is routed and then applied by the surface**, not by the platform's scroll container: `OnPointerWheel` feeds `WorkflowInput.PointerWheelChanged`, and unless a subscriber sets `PreventDefault` the surface calls its registered `IWorkflowSurfaceScroller` (`WorkflowInput.Scroller`). Ctrl+wheel is the zoom gesture.
+⚙ **A plain wheel is routed and then applied by the surface**, not by the platform's scroll container: `OnPointerWheel` feeds `WorkflowInput.PointerWheelChanged`, and unless a subscriber sets `PreventDefault` the surface calls its registered `IWorkflowSurfaceScroller` (`WorkflowInput.Scroller`). When the pointer is over an inner `ScrollViewer` that still has room in that direction, the inner viewer's own scroll consumes the gesture and the surface stays out of it; only at its edge does the surface route and apply the wheel. Ctrl+wheel is the zoom gesture.
 
 ⚙ **During a connection drag, `OnPointerMoved` feeds the candidate receiver** with `StandardSetPreviewReceiver(SlotHitTestEx.HitTest(viewModel, x, y))` while `VirtualLink.IsVisible`, and does not route the move as hover.
 
@@ -81,13 +77,13 @@ The decorator has two hit-test-transparent layers: the grid at the bottom and th
 
 ## Links
 
-Retained views overriding `Render(DrawingContext)`, with the render-ready gate as the first line.
+Retained views override `Render(DrawingContext)`. **The template convention is to make the render-ready gate the first line** (`if (DataContext is ILinkComponent link && !link.IsRenderReady()) return;`); keep it when you customize the view. The shipped link views also expose `CanRender`, the template's visibility binding, but the gate is what rejects an unmeasured endpoint.
 
 ⚙ Slot anchors are measured in **scroll space** and converted with `SlotAnchorFromVisualCenter`, the same frame contract as WPF.
 
 ## Focus
 
-⚙ Avalonia's focus API is not WPF's: `IFocusManager.ClearFocus()` exists, but there is no `IsKeyboardFocused` — use `IsFocused` or `IsKeyboardFocusWithin`. A control that takes focus can make the surrounding `ScrollViewer` jump, so turn off `BringIntoViewOnFocusChange` around programmatic focus. The adapter compiles against 11.1.0 and the Workflow demos reference 12.0.x, so keep focus code valid on both.
+⚙ Avalonia's focus API is not WPF's: `IFocusManager.ClearFocus()` exists, but there is no `IsKeyboardFocused` — use `IsFocused` or `IsKeyboardFocusWithin`. A control that takes focus can make the surrounding `ScrollViewer` jump. The Trimmed demo suppresses this on the link view by eating the request at its source — `AddHandler(RequestBringIntoViewEvent, (_, e) => e.Handled = true);` — which leaves a focused text box inside a node card free to scroll itself into view. Turning off `ScrollViewer.BringIntoViewOnFocusChange` is the property-level equivalent. The adapter compiles against 11.1.0 and the Workflow demos reference 12.0.x, so keep focus code valid on both.
 
 ## Item templates — `VeloxDev.Avalonia.Templates`
 

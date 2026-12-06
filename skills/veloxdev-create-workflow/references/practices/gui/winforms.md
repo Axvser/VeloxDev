@@ -1,6 +1,4 @@
-﻿# Windows Forms — workflow surface
-
-`VeloxDev.WinForms` · targets `netframework4.6.1;net5.0-windows;netcoreapp3.0;net8.0-windows`
+# Windows Forms — workflow surface
 
 ⚙ **Reference implementation:** `Examples/Workflow/WinForms Trimmed/Demo/Views/Workflow/` — the tree, node, slot
 and link views are markup; the tree is a whole visual tree hosted in a `VisualHost`, and one camera matrix
@@ -8,8 +6,6 @@ scales the graph. `GridDecorator`, `MinimapOverlay` and `CustomTemplateSelector`
 `Examples/Workflow/WinForms/Demo/` keeps the same surface subtree inside a visual workbench shell: one
 `VisualHost`, the surface view sets its own `DataContext` to the tree, and the title strip, sidebar, inspector,
 dialogs and status bar are all Easel XAML too.
-
-⚙ **"Trimmed" means *minimal demo*, not a publish setting:** [the rule in SKILL.md](../../../SKILL.md#checking-your-work).
 
 ## Runtime reference is external
 
@@ -60,18 +56,9 @@ The attached properties, the `VisualHost` creation, the `DataContext` rule, the 
 
 ## Links — one LinkView per link
 
-⚙ `LinkTemplate` builds one `LinkView` per link. The view sets `UnboundedHitTest = true` so Easel's `Bounds`-based damage cull does not drop it in the negative-world quadrants (the box is canvas-sized and starts at 0,0); hit-testing stays off. The template binds `StartLeft` / `StartTop` / `EndLeft` /
-`EndTop` to `Sender.Anchor.*` / `Receiver.Anchor.*` and `CanRender` to `IsVisible`; the surface writes
-`LineColor` / `LineThickness` / `IsVirtual` and, on the view bound to `WorkflowInput.HoveredLink`,
-`HighlightColor` / `HighlightThickness` / `IsHighlighted` when that view declares them; the view draws the cubic and calls `PublishCurve`
-in `OnRender`. The Trimmed demo's `LinkView` (`Examples/Workflow/WinForms Trimmed/Demo/Views/Workflow/LinkView.xaml.cs`)
-declares those hover properties and paints them; the generated template ships the passive view only.
+⚙ `LinkTemplate` builds one `LinkView` per link; the view sets `UnboundedHitTest = true` so Easel's `Bounds`-based damage cull does not drop it in the negative-world quadrants (the box is canvas-sized and starts at 0,0), while hit-testing stays off. The Trimmed demo's `LinkView` also declares and paints the hover properties; the generated template ships the passive view only. The link markup contract — endpoint bindings, `LineColor` / `LineThickness`, `PublishCurve`, world-space curves and the 6-unit hit radius — is in [winforms-xaml.md](winforms-xaml.md#node-slot-and-link).
 
-⚙ **Curves are world-space.** `Start/End` are world coordinates and the published curve is the same object Core
-hit-tests; the camera transform is applied only while painting. Do not publish screen coordinates.
-
-⚙ **The hit radius is 6 world units; the camera makes its on-screen reach scale with zoom.** It is the painted stroke, not the view's box; a
-link view sets `IsHitTestVisible = false` so it never swallows canvas gestures.
+⚙ **`-lc` changes the generated `LinkView`, not the tree's inline `LinkTemplate`.** The tree hardcodes `LineColor="#DDFFFFFF"`; see [winforms-xaml.md](winforms-xaml.md#node-slot-and-link). The Full demo writes the colours at the adapter layer instead, through `WorkflowSurfaceBehavior.VisualLinkColor` / `VisualLinkThickness` / `VisualLinkHoverColor` / `VisualLinkGlow`.
 
 ## Input
 
@@ -79,14 +66,15 @@ All workflow input goes through Core's route, `WorkflowInput.For(tree)`; subscri
 
 ## Adding your own content to a node
 
-Put content inside the node card's visual tree and let the camera matrix scale it; the template's `Viewbox` only fits its fixed design grid into the card box. See [winforms-xaml.md](winforms-xaml.md#node-content-zoom-and-dpi).
+Put content inside the node card's visual tree and let the camera matrix scale it; the template's `Viewbox` only fits the design size into the card frame. See [winforms-xaml.md](winforms-xaml.md#node-content-zoom-and-dpi).
 
 ## Zoom and pan
 
 ⚙ **The visual path zooms one matrix.** Wheel-up is `zoom *= 1.1`, zoom-out is `/ 1.1`, clamped to `0.1..10`;
 the world point under the pointer stays fixed. At 68% the entire graph — cards, text, glyphs and links — is
 68%. The camera matrix is the only zoom transform; there is no per-card `Collapse`. (The node template's
-`Viewbox` fits a fixed design grid into the card box; it does not scale with zoom.)
+`Viewbox` only fits the design size into the card frame; the camera matrix applies the zoom uniformly to the
+whole scene.)
 
 ⚙ **The visual path runs per-monitor DPI.** `VisualHost` lays the tree out in logical DIPs and paints at
 `DeviceDpi/96`; the surface converts physical client sizes and decoration offsets through `DpiScale`, so a

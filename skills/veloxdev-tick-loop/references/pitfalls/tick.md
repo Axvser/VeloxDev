@@ -22,9 +22,9 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** `CS0103`, or a `CS1061` on a generated member.
 
-**Cause:** the analyzer is missing, or the class is not declared `partial` (the generator skips it silently, with no diagnostic). A `ProjectReference` does not carry analyzers.
+**Cause:** the analyzer is missing, or the class is not declared `partial` (the generator skips it silently, with no diagnostic). A `ProjectReference` does not carry analyzers. Without the generator the class never declares `ITickable`; every implemented hook then reports `CS0759` and the missing generated members report `CS0103` / `CS1061` — not `CS0535`.
 
-**Fix:** add `partial` to the class, and reference `VeloxDev.Core.Generator` as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`.
+**Fix:** add `partial` to the class, and reference `VeloxDev.Core.Generator` as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`. To inspect the emitted source, build with `-p:EmitCompilerGeneratedFiles=true`; it lands under `obj/<Configuration>/<tfm>/generated/VeloxDev.Core.Generator/VeloxDev.Generators.Tickable/`.
 
 ## `Awake` runs before the constructor finishes
 
@@ -40,7 +40,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** one drain applies additions before removals, so the new registration is removed in the same drain.
 
-**Fix:** separate the two calls by at least one pump drain — the demo uses two button clicks.
+**Fix:** separate the two calls by at least one pump drain, for example two user actions.
 
 ## The loop keeps running but the window stops updating
 
@@ -78,7 +78,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** the host believes every hook has returned; a late callback touches disposed state.
 
-**Cause:** `StopAsync` waits for the pumps for at most 1000 ms, then clears queues and statistics regardless.
+**Cause:** in the default thread mode `StopAsync` joins the update and fixed-update pumps serially at 1000 ms each — up to about 2 s; the async mode races `Task.WhenAll` against a single `Task.Delay(1000)`. It then clears queues and statistics regardless.
 
 **Fix:** treat `OnChannelStopped` as "the stop stopped waiting". Make hooks observe cancellation and avoid touching disposed state after a stop.
 

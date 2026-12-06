@@ -34,7 +34,7 @@ await new RuntimeEngine().RunAsync(graph, context, ct);
 | `ExportEnabled` | `true` | `false` keeps instruments for `MeterListener`/`ActivityListener` and skips transport. |
 | `TraceSampleRatio` | `0.1` | Head sampling ratio; a tail-sampling Collector keeps errors and slow traces. |
 | `MetricInterval` | 60 s | Periodic metric reader interval. |
-| `RecordErrorMessages` | `false` | Include exception messages in span events; leave off where messages may contain PII. |
+| `RecordErrorMessages` | `false` | Include exception messages in span events. A span with `error.type` but no message is this default, not a failure. Leave off where messages may contain PII. |
 | `MaxQueueSize` | 2048 when zero | Batched trace queue capacity. |
 | `ExportTimeout` | 10 s | Per-export timeout; failures are counted, not thrown into the run. |
 

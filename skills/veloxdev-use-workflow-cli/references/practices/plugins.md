@@ -4,6 +4,23 @@ A component library whose nodes rely on host-provided helpers or services implem
 `VeloxDev.Cli.Protocol`. The CLI discovers it in the assemblies named by the manifest or `--assembly`, creates one
 instance per session through a public parameterless constructor, and drives the lifecycle below.
 
+```powershell
+dotnet add package VeloxDev.Cli.Protocol
+```
+
+```csharp
+using VeloxDev.Cli.Protocol;
+```
+
+The package targets `netstandard2.0` and `net8.0`, so it fits a `net8.0` node library, and the contract references
+no VeloxDev package or GUI framework. It is versioned with the CLI; a plugin built against another Protocol version
+is reported in `ArchiveInfo.compatibility.mismatches[]` like the Core references.
+
+⚙ **`IHelperLocator` is in `VeloxDev.WorkflowSystem` (`VeloxDev.Core`), not in the Protocol package.** It has four
+methods — `ITreeHelper? LocateTree(ITreeComponent)`, `INodeHelper? LocateNode(INodeComponent)`,
+`ISlotHelper? LocateSlot(ISlotComponent)`, `ILinkHelper? LocateLink(ILinkComponent)` — and returning `null` falls
+back to the default helper. Reference `VeloxDev.Core` beside the Protocol package to implement one.
+
 ## The contract
 
 ```csharp

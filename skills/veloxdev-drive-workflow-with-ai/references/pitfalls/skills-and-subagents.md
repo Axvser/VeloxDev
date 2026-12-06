@@ -76,8 +76,4 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 ## Two skill providers reject agent construction
 
-**Symptom:** agent construction throws because two providers share a session-state key.
-
-**Cause:** one scope produced two providers.
-
-**Fix:** build one provider per scope and share the scope.
+The cause is the general one: one scope produced two providers sharing a session-state key. See [wiring.md](wiring.md#two-providers-built-from-one-scope-are-rejected).
