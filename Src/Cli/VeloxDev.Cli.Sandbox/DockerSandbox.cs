@@ -70,7 +70,7 @@ public sealed class DockerSandbox : IWorkerSandbox
         arguments.Add(image);
         arguments.AddRange(request.ContainerArguments);
 
-        var process = WorkerProcessStarter.Start(request, arguments);
+        var process = WorkerProcessStarter.Start(request with { ExecutablePath = "docker" }, arguments);
         return Task.FromResult<IWorkerSandboxProcess>(new WorkerSandboxProcess(
             process,
             Kind,
