@@ -1,20 +1,4 @@
-﻿<div align="center">
-
-<img src="Assets/veloxdev-logo.png" width="96" height="96" alt="VeloxDev logo">
-
-# VeloxDev
-
-**Backend-first node & dataflow workflow engine for .NET.**
-
-[![NuGet](https://img.shields.io/nuget/v/VeloxDev.Core?logo=nuget&label=NuGet)](https://www.nuget.org/packages/VeloxDev.Core)
-[![Claude Code](https://img.shields.io/badge/Claude%20Code-skills-d97757)](skills/)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE.txt)
-
-<img src="Assets/veloxdev-promo.gif" width="100%" alt="VeloxDev tour: graph, view model, four layers, telemetry, agent, CLI, adapters">
-
-<sub>**The VeloxDev tour**</sub>
-
-</div>
+<div align="center">
 
 ## Skills
 
@@ -24,53 +8,55 @@ Install or update every skill in one line:
 irm https://raw.githubusercontent.com/Axvser/VeloxDev/master/skills/veloxdev-install-skills/scripts/fetch_skills.py -OutFile fetch_skills.py; py -3 fetch_skills.py --dest $HOME\.claude\skills
 ```
 
-The manifest makes later runs incremental: rerun the same line to add new skills, update changed ones and remove ones that left the repository.
+The manifest records which files it manages, so rerunning the same line writes new and changed files and removes the files of skills that left the repository.
 
 ## CLI (MCP)
 
 ```powershell
-dotnet tool install --global VeloxDev.Cli || dotnet tool update --global VeloxDev.Cli
+dotnet tool install --global VeloxDev.Cli; if ($LASTEXITCODE -ne 0) { dotnet tool update --global VeloxDev.Cli }
 ```
 
-`veloxdev init --archive workflow.vxwf` creates the archive, `veloxdev mcp --archive workflow.vxwf` exposes the same graph over MCP, and `veloxdev doctor` checks the host.
+`veloxdev mcp --workspace C:/work` starts the one MCP server. It is loaded once, exposes one static tool list, and routes every task-scoped call by `taskId` to an isolated worker. Tasks live under `C:/work/tasks/<uuid>/`; `ListTasks` and `CreateTask` manage them.
 
-Claude Code reads the server from `mcpServers`. The `command` / `args` form below is **stdio**: the client starts `veloxdev` as a child process. Put this in `.mcp.json` at the project root (drop `--assembly` when the archive and manifest already carry the components):
+Claude Code reads the server from `mcpServers`. The `command` / `args` form below is **stdio**; put it in `.mcp.json` at the project root:
 
 ```json
 {
   "mcpServers": {
     "veloxdev": {
       "command": "veloxdev",
-      "args": [
-        "mcp",
-        "--archive", "C:/work/workflow.vxwf",
-        "--assembly", "C:/work/lib/MyNodes.dll",
-        "--workspace", "C:/work",
-        "--allow-execution"
-      ]
+      "args": ["mcp", "--workspace", "C:/work", "--allow-execution"]
     }
   }
 }
 ```
 
-`--archive` is required for `mcp` and `run`; `doctor` can run without it. The other flags are optional.
+The task flow is:
 
-| Argument                                             | Required                            | Meaning                                                                                                                                                                     |
-| ---------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--archive <path>`                                 | **Yes** for `mcp` / `run` | The workflow document produced by the library's serializer. `mcp` and `run` only load an existing archive; `veloxdev init --archive <path>` creates one.              |
-| `--manifest <path>`                                | No                                  | Archive manifest; defaults to `<archive>.manifest.json` when that file exists. It carries assemblies, packages, allowed commands and permissions.                         |
-| `--assembly <path>`                                | No, repeatable                      | A dependency assembly loaded before the archive is read. Use it when the archive references component types not already in the manifest. Loading an assembly runs its code. |
-| `--workspace <dir>`                                | No                                  | Require every user file path (archive, manifest, assemblies, checkpoint, log, save) to stay inside this existing directory.                                                 |
-| `--allow-execution`                                | No                                  | Expose the tools that run node business code. Without it (or `allowExecution` in the manifest), execution tools are absent.                                               |
-| `--read-only` / `--allow-tool` / `--deny-tool` | No                                  | Static MCP tool-surface policy; `--deny-tool` wins over `--allow-tool`.                                                                                                 |
-| `--http` / `--http-token-file <path>`            | No                                  | Serve Streamable HTTP/SSE instead of stdio. `--http` requires a bearer token.                                                                                             |
+1. `ListTasks` or `CreateTask`; the returned id is the task's identity.
+2. Every graph tool takes `taskId`; there is no per-task tool list.
+3. `SaveArchive(taskId)` writes the in-memory graph to `source/workflow.vxwf`.
+4. `CloseTask(taskId, save)` evicts the worker; a crash loses unsaved edits.
+
+| Argument                                                                                          | Required       | Meaning                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--config <path>`                                                                                | No             | Optional host config JSON. Command-line options win; paths inside the file resolve from its directory. Host keys only: no archive/assembly keys, no inline token. |
+| `--workspace <dir>`                                                                             | **Yes**  | The only path root. Tasks live under `<dir>/tasks/`; imports stay inside it unless `--import-root` adds a read-only source root.              |
+| `--sandbox <mode>`                                                                              | No             | `auto`, `native`, `windows`, `docker` or `best-effort`. Native uses Job Objects on Windows, cgroups/rlimits on Linux, rlimits on macOS. |
+| `--task-memory-mb`, `--task-cpu-percent`, `--task-max-processes`, `--task-max-open-files` | No             | Hard per-worker limits.                                                                                                                           |
+| `--max-task-workers`, `--task-idle-minutes`, `--task-call-timeout-ms`                       | No             | Worker pool and watchdog settings.                                                                                                                |
+| `--allow-execution`                                                                             | No             | Expose the tools that run node business code. A task manifest cannot grant this.                                                                  |
+| `--allow-command <name>`                                                                        | No, repeatable | Expose the generic component-command tools.                                                                                                       |
+| `--read-only` / `--allow-tool` / `--deny-tool`                                              | No             | Static MCP tool-surface policy; `--deny-tool` wins.                                                                                             |
+| `--plugin-allowlist <path>` / `--plugin-signer <thumbprint>`                                  | No             | Host-side trust. Both are checked before a task import copies an assembly.                                                                        |
+| `--http` / `--http-token-file <path>`                                                         | No             | Serve the Streamable HTTP transport instead of stdio. `--http` requires a bearer token.                                                         |
 
 ### HTTP transport
 
 Run the server in its own process (it is not spawned by the client):
 
 ```powershell
-veloxdev mcp --http --archive C:/work/workflow.vxwf --http-token-file C:/work/veloxdev-token.txt --workspace C:/work --allow-execution
+veloxdev mcp --workspace C:/work --http --http-token-file C:/work/veloxdev-token.txt --allow-execution
 ```
 
 It binds `127.0.0.1:8787` by default. The MCP endpoint is `/`; `/health` and `/ready` are unauthenticated, while the MCP endpoint and `/metrics` require `Authorization: Bearer <token>`.
@@ -91,7 +77,20 @@ Claude Code `.mcp.json` for the HTTP transport:
 }
 ```
 
-Set `VELOXDEV_MCP_TOKEN` in the client environment to the first line of the token file, so both sides present the same token. For HTTPS or a non-loopback bind, add `--http-cert` (PKCS#12) or `--http-cert-pem` + `--http-key-pem`, and use the `https://` URL.
+Set `VELOXDEV_MCP_TOKEN` in the client environment to the first non-empty line of the token file, so both sides present the same token. To serve HTTPS, add `--http-cert` (PKCS#12) or `--http-cert-pem` + `--http-key-pem` and use the `https://` URL. A non-loopback bind works without TLS, but it exposes the unauthenticated probes and the bearer token; `--strict-security` requires HTTPS outside loopback.
+
+### Task CLI
+
+The same workspace can be managed without an MCP client:
+
+```powershell
+veloxdev task create --workspace C:/work --description "bias experiment" --source-archive C:/work/project/workflow.vxwf
+veloxdev task list --workspace C:/work
+veloxdev task import --workspace C:/work --id <task-id> --source-archive C:/work/project/workflow.vxwf --assembly C:/work/project/lib/MyNodes.dll
+veloxdev task delete --workspace C:/work --id <task-id> --permanent
+```
+
+`task create` copies the archive, its sidecar manifest and every named assembly into `source/`; the worker loads a disposable copy under `runtime/`, so the original DLLs are never locked. The imported manifest carries `rootType` and package declarations, but not execution or command grants.
 
 ## Quick start
 

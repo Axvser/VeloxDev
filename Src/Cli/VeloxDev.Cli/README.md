@@ -37,6 +37,37 @@ The CLI is a framework-dependent .NET tool targeting `net8.0`; it rolls forward 
 `--workspace` is the only path root. Tasks live under `<workspace>/tasks/<uuid>/`; imports may also read from
 `--import-root` directories, but only to copy files in.
 
+## Host config
+
+For a server deployment, keep host-level settings in one JSON file:
+
+```json
+{
+  "workspace": "/srv/veloxdev",
+  "sandbox": "docker",
+  "dockerImage": "veloxdev-taskworker:local",
+  "http": true,
+  "httpHost": "127.0.0.1",
+  "httpPort": 8787,
+  "httpTokenFile": "secrets/mcp-token",
+  "httpRateLimit": 120,
+  "maxTaskWorkers": 4,
+  "taskMemoryMb": 1024,
+  "logLevel": "info"
+}
+```
+
+```bash
+veloxdev mcp --config /etc/veloxdev/host.json
+```
+
+- Command-line options override scalar config values.
+- List values (`importRoots`, `allowedCommands`, `allowedTools`, `deniedTools`, `pluginSigners`) merge config first, then command line.
+- Relative paths in the file resolve from the config file's directory.
+- Unknown keys and wrong JSON types are refused by name.
+- The file has host keys only: no `archive`, `manifest`, `assemblies`, restore or inline bearer token. Use `httpTokenFile`.
+- `--config` is accepted by `mcp` only; `task` / `run` / `doctor` keep their CLI arguments.
+
 ## Tasks
 
 ```text

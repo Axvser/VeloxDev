@@ -31,9 +31,8 @@ VeloxDev.Core ──► 不引用本包
    `Initialize` 失败记 warning 并保留服务注册。
 2. **顺序不可换。** `Configure` → 建 root → attach → `Initialize` → 反序列化。节点构造函数会在安装
    `ContainerNodeHelper` 时解析 locator，晚于反序列化的注册等于没注册。
-3. **locator 合成，其他服务唯一。** `IHelperLocator` 的多次注册由 CLI 合成；其他服务类型重复即报错。
-4. **只发现显式加载的程序集。** CLI 扫描 `PluginLoader.LoadedAssemblies`；启动后 `LoadAssemblies` 发现的新插件
-   只提示重启。
+3. **locator 合成，非 locator 服务只允许一个注册。** `IHelperLocator` 的多次注册由 CLI 合成；其他服务类型重复即报错。
+4. **只发现任务导入的程序集。** worker 扫描 `PluginLoader.LoadedAssemblies`；程序集由任务导入时复制到 `source/lib/`，worker 只加载 runtime 快照。
 5. **`ICliHostContext` 不暴露安全策略。** 工具白名单、workspace、执行开关仍由 CLI 决定；插件只拿
    `ArchivePath` / `Workspace` / `ExecutionEnabled` / `GetService` / `Log`。
 
