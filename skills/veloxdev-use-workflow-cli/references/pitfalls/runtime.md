@@ -1,28 +1,73 @@
-# Runtime failures
+# Pitfalls — runtime
 
-Symptom → the rule it violates → the fix.
+## A task call says it is busy
 
-| Symptom | Rule | Fix |
-|---|---|---|
-| `The workflow archive was not found: ...` | The CLI loads an existing document at startup; `veloxdev init --archive <path>` creates an empty one. | Bootstrap it ([terminal.md](../practices/terminal.md)), then start the CLI against it. |
-| `... has no registered JSON reader for the type name 'X, Assembly' this document carries` | Dependencies are loaded before the document; resolution goes through the library registry, not `Type.GetType`. | Put the assembly in the manifest `assemblies` or pass `--assembly` before the document. Do not expect a directory scan. |
-| `RootType` in `ArchiveInfo` is `TreeDefaultViewModel` although the source was a derived tree | Serializing through a concrete tree type writes no root `$type`; the reader falls back to the base type. | Set `rootType` in the manifest or `--root-type` to the concrete type. |
-| `The worker exited with code N` | A node's business code killed the worker process. The server is still alive. | Read the result's `stderr`; reproduce with `veloxdev run`; fix the node. This is the isolation working, not a transport failure. |
-| `outcome: Cancelled`, `timedOut: true` | The worker ignored the run's `timeoutMs`; the parent waited `--worker-kill-grace-ms` then killed the tree. | Raise `timeoutMs` or check for a blocking node that ignores cancellation. A sync node cannot be interrupted; the kill is the backstop. |
-| `outcome: Cancelled`, `cancelled: true` | The client's tool-call token was cancelled. | Expected. The worker is killed; the server keeps serving. Re-run when ready. |
-| Graph looks unchanged after a successful run | Isolated runs use a snapshot; node VM state is not merged back into the server's tree. | Read the run's `data`/logs, or `LoadArchive(stateFile)` to adopt the post-run tree deliberately. |
-| `LoadArchive is unavailable with --in-process-execution` | Run handles belong to the session being replaced; a swap has no safe migration. | Restart the server in isolated mode (default) to switch archives. |
-| `... is outside the workspace` | `--workspace` confines every file path this process reads or writes. | Move the file under the workspace, or launch without the sandbox. |
-| `RunCompiledWorkflow` is absent from `tools/list` (or a native call returns `Tool 'X' is not available in the current session`) | Execution is opt-in and the surface is fixed at startup. | Relaunch with `--allow-execution` or set `allowExecution` in the manifest. Handle-based, pause/resume and node-level tools are available in both execution modes. |
-| A node runs, but its expected behavior never happens and `data` is `null` | A non-generic `[WorkflowBuilder.Node]` starts with `ContainerNodeHelper`; the specialized helper is supplied by an `IHelperLocator`, which the CLI only has if a plugin registered one. | Implement `ICliPlugin` in the node library and register the locator, or use `[WorkflowBuilder.Node<THelper>]`. `GetHostDiagnostics` reports the node's actual helper type; `ContainerNodeHelper` there means the locator was never found. |
-| `ExecuteCommandOnNode` / `ExecuteCommandById` are absent | Generic command tools are opt-in. | Launch with `--allow-command <name>` or list the command in the manifest's `allowedCommands`. The suffix is optional. |
-| A node's result is a non-JSON tool failure in a worker, or the MCP stream is corrupted in-process | Node code wrote to stdout: it corrupts the worker's JSON result, and in-process it corrupts the MCP protocol stream. | Log through `IRuntimeContext.Log` or stderr. Never `Console.WriteLine` in a node. |
-| `pluginWarnings` names a `VeloxDev.Core` / `VeloxDev.Extensions.Agent` / `VeloxDev.Extensions.Execution` / `VeloxDev.Cli.Protocol` version mismatch, or `compatibility.status` is `unified` / `incompatible` | The default load context unifies by simple name; the plugin already runs against the host's copy, not the one it was built with. `exact` / `unified` / `incompatible` label drift, not compatibility. | Compare `wanted` (plugin) with `loaded` (host) in `compatibility.mismatches[]`; the per-reference decision table is in [launch.md](../practices/launch.md#choose-the-cli-version). |
-| `SetRedirectOnError` rejects an index that was valid before an edit | The index is validated against the live tree at set time; structural edits move indices. | Refresh `ListNodes`; set the target again. The engine re-validates upstreamness per failure. |
-| A redirect was set, but the run still ended on error | The failing node implements `IRedirectable` and owns the decision; the host fallback is not consulted. | Fix the node's resolver. Do not expect the host fallback to override it. |
-| A redirect target that exists still ended the run | A host target that is not an upstream node of the failing node is a host bug; the engine ends the run instead of carrying on. | Choose an upstream node. A node's invalid target is ignored; a host target is not. |
-| `dotnet build -c Release` fails with `HostRedirect`/API missing | The Release path resolves the published Core package; the working tree uses an API that package may not have. | Build or pack with `-p:VeloxDevLocalCore=true` to resolve Core from the checkout. |
-| `veloxdev run` exits 0 although the run failed | The exit code keys on `status`, and a node that reports an error without throwing leaves `status: ok` with `outcome: Failed`. | Inspect `outcome` / `endedWithError`; only a thrown error, timeout or unwritten output exits 1. |
-| A queued `StartWorkflow` job sits in `Queued` | `--max-concurrent-runs` is full (default 2) or a blocking run holds the slot. | Wait, cancel another job, or launch with a larger limit. `0` means unlimited. |
-| `LoadArchive` succeeds but a type from the old archive is still creatable | The shared `PluginLoader` accumulates assemblies; the type registry is process-wide. | Expected. The current tree decides what is actually present; `ListNodes` is the live view. |
+**Symptom:** `Task '<id>' is open by another writer.`
 
+**Cause:** Another worker holds `<task>/.lock`.
+
+**Fix:** Use the same task from one writer at a time. Call `CloseTask(taskId, save)` from the owner, or delete the
+stale task after confirming its worker is gone.
+
+## A task is faulted
+
+**Symptom:** calls fail with a retry time after repeated worker failures.
+
+**Cause:** The worker crashed or exceeded the call timeout enough times to trip the circuit breaker.
+
+**Fix:** Inspect `DescribeTask(taskId)` for the last error, then `ResetTask(taskId)`. The on-disk `source/` is
+unchanged; unsaved edits are gone.
+
+## The worker did not start
+
+**Symptom:** `CreateTask` works, but the first task-scoped call fails.
+
+**Cause:** The task's archive/manifest/assembly copy is invalid, the runtime returned by the worker has a different
+surface hash, or the task lock is held elsewhere.
+
+**Fix:** Run `WorkspaceInfo` and `DescribeTask`. Check `tasks/<id>/source/` and the worker log under `runs/`.
+Rebuild the CLI and worker from the same commit.
+
+## An imported type is missing
+
+**Symptom:** `CreateNode` cannot find a type, or deserialization fails.
+
+**Cause:** The assembly was not imported, was not listed by the source manifest, or was rejected by trust.
+
+**Fix:** Use `ImportTaskResources` with the assembly, close and reopen the task. Verify `--plugin-allowlist` /
+`--plugin-signer` accepts the file. The manifest must be beside the archive or supplied explicitly.
+
+## Change to `source/lib` is not visible
+
+**Symptom:** the worker still uses the old assembly.
+
+**Cause:** The worker loads `runtime/<openId>/`, a snapshot taken when the task opened.
+
+**Fix:** Close the task, replace/import the resource, then call a task tool again. Never overwrite a loaded DLL in
+place on Windows.
+
+## Unsaved edits disappeared
+
+**Symptom:** after a crash or `CloseTask(save=false)`, the graph is the last saved revision.
+
+**Cause:** Editing is in the worker's memory; only `SaveArchive` writes `source/workflow.vxwf`.
+
+**Fix:** Call `SaveArchive(taskId)` before closing. Idle eviction saves by default; a crash cannot.
+
+## The MCP client sees an old tool list
+
+**Symptom:** a tool added or removed on the host is missing or still advertised.
+
+**Cause:** MCP clients cache `tools/list`; the task surface is static by design.
+
+**Fix:** Restart the MCP connection. Do not expect per-task tool lists; the task surface changes only with host
+flags, and a worker with a different hash is rejected.
+
+## A node call hangs or kills the worker
+
+**Symptom:** the call times out or the task becomes faulted; other tasks keep working.
+
+**Cause:** node code in the worker looped, exited, or crashed.
+
+**Fix:** The router kills the worker tree and marks the task. Use `ResetTask`; inspect the worker log. Node code
+must not call `Environment.Exit` or write to stdout.

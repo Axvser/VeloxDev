@@ -1,97 +1,97 @@
 ---
 name: veloxdev-use-workflow-cli
-description: Obtain, launch and operate VeloxDev.Cli — the terminal and CI workflow host with a stdio MCP server — load a workflow archive with its component assemblies, inspect and edit the graph through the native tools, compile and run it in an isolated worker, manage background jobs, redirects, checkpoints and logs, and save the result; also author the minimal component library and first archive the CLI needs. Use when an MCP client should drive a VeloxDev workflow, when installing or configuring VeloxDev.Cli in a client, when running a graph from a terminal or CI, or when starting a workflow from an empty project.
+description: Operate a VeloxDev task workspace through the single MCP server exposed by VeloxDev.Cli. The server loads once, exposes one static tool list, and routes every task-scoped call by taskId to an isolated worker process. Use when an MCP client should create, inspect, edit, compile, run, save or close workflow tasks; when installing or configuring VeloxDev.Cli; or when managing the same workspace from a terminal.
 ---
 
 ## Responsibility
 
-Drive a **running workflow** through `VeloxDev.Cli`'s tools: read the graph, change it, compile it, run it, and save it — without a GUI, and without editing the JSON document by hand.
+Drive workflow **tasks** inside one workspace without a GUI and without editing archive JSON by hand.
 
-The full host, custom-tool and component-library API belongs to [`veloxdev-drive-workflow-with-ai`](../veloxdev-drive-workflow-with-ai/SKILL.md) and [`veloxdev-create-workflow`](../veloxdev-create-workflow/SKILL.md). This skill covers the shipped CLI, its MCP surface, and the minimal terminal authoring loop that produces an archive for it.
+The host is one MCP server. It does not load a task's archive or component assemblies itself; every task-scoped
+call is routed to that task's worker process. A task is a directory under `<workspace>/tasks/<uuid>/` with its own
+`.task.json`, `source/` copy and disposable `runtime/` snapshot.
 
 ## What it is
 
-⚙ **One process, one loaded archive, one session.** `veloxdev mcp` loads a workflow document at startup. In isolated execution mode `LoadArchive` can replace it without restarting; active worker handles are stopped and returned as `retiredHandles`. Under `--in-process-execution` or `--single-archive` it refuses. Unsaved edits are discarded on a switch.
+⚙ **One MCP, one static tool list.** The server is loaded once. Tool names and parameter schemas are a function of
+host flags, never of task content. Every task-scoped tool requires `taskId`; management tools do not.
 
-⚙ **The inspection and editing tools are the library's own commands.** `ListNodes`, `CreateNode`, `ConnectByProperty`, `CompileWorkflow` and the rest are the same `AIFunction`s an embedded Agent uses; editing through them keeps the undo stack and the component-command path intact. The CLI adds archive-level and redirect tools, and in isolated mode runs execution through a child `veloxdev run` under the library's execution names.
+⚙ **A task owns one archive.** `CreateTask` optionally imports an archive, its sidecar manifest and assemblies.
+The worker loads a copy from `source/`; the canonical archive is saved back with `SaveArchive(taskId)`.
+`LoadArchive`, `LoadAssemblies`, `LoadWorkflow` and the file-based save/load tools are not on the surface.
 
-⚙ **Execution runs in a child process by default.** A node that hangs, calls `Environment.Exit`, or crashes a native library kills the worker, not the MCP server. Pause/resume, handle-based runs and node-level execution are proxied to that worker. `--in-process-execution` keeps the handle and node tool names but runs them in the server; it is opt-in and unsafe for untrusted graphs, and the CLI's background-job tools (`StartWorkflow`, `GetWorkflowJob`, `CancelWorkflowJob`, `ListWorkflowJobs`, `ClearFinishedJobs`) exist only in isolated mode.
+⚙ **Isolation is process-level.** One worker per open task. Windows uses a Job Object, Linux cgroup v2/rlimits,
+macOS rlimits, and Docker an optional one-container-per-task backend. A crash or hang kills only that worker.
 
-⚙ **Execution is opt-in.** Without `--allow-execution` (or `"allowExecution": true` in the archive manifest), the execution tools are not on the surface at all. Editing and inspection still work.
+⚙ **Execution is a host grant.** `--allow-execution` exposes node execution; `--allow-command` exposes the generic
+component-command tools. A task manifest cannot add either. It can only supply resources and `rootType`.
 
 ## Obtain
 
-Install, locate and version the CLI as described in [references/practices/launch.md#obtain-and-select-a-version](references/practices/launch.md#obtain-and-select-a-version), including how to judge component drift against `ArchiveInfo.compatibility`. The package is a **tool**, not a library: do not add it with `PackageReference`.
+```powershell
+dotnet tool install --global VeloxDev.Cli
+veloxdev --version
+```
 
-Before pointing a client at a server, run `veloxdev doctor --archive graph.json --manifest graph.json.manifest.json` as the preflight: it checks the runtime, the archive and manifest parse, assembly files, plugin drift from metadata only, workspace containment and the execution mode. See [launch.md#preflight-doctor](references/practices/launch.md#preflight-doctor).
+The CLI is a framework-dependent `net8.0` tool. `veloxdev mcp --help` lists the task-mode flags.
 
-## The archive and its manifest
+## Configure
 
-The archive is the library's serialized workflow document; its sidecar manifest declares `assemblies`, optional `packages` (restored only with `--restore`), `rootType`, `allowExecution` and optional `allowedCommands`. Load every component assembly before the document is read, and treat the archive plus manifest as executable input. The format, the loader rules and the manifest example are in [launch.md#the-archive](references/practices/launch.md#the-archive).
+```json
+{
+  "mcpServers": {
+    "veloxdev": {
+      "command": "veloxdev",
+      "args": ["mcp", "--workspace", "C:/work", "--allow-execution"]
+    }
+  }
+}
+```
 
-## Launch
+`--workspace` is required and is the only path root. Add `--import-root <dir>` when task creation must copy from
+a second read-only source tree. `--http` switches to Streamable HTTP and requires a bearer token.
 
-Point the MCP client at the stdio server. The command shape, the full flag table and the one-shot `run` forms are in [launch.md](references/practices/launch.md) (`#launch-flags`, `#one-shot-execution`).
+## Operating loop
 
-## The operating loop
+1. **Orient** — `WorkspaceInfo`, `ListTasks`.
+2. **Create or select** — `CreateTask(description, sourceArchive?, assemblies?)` returns an id; `DescribeTask`
+   shows persistent metadata and live worker state.
+3. **Act** — call the native tools with that `taskId`: `ListNodes`, `GetNodeDetail`, `CreateNode`,
+   `ConnectByProperty`, `PatchNodeProperties`, `ValidateWorkflow`, `CompileWorkflow`, `RunCompiledWorkflow`.
+4. **Save** — `SaveArchive(taskId)` writes `source/workflow.vxwf` atomically and updates revision/hash.
+5. **Close** — `CloseTask(taskId, save=true)` saves and evicts; `save=false` discards in-memory edits.
+6. **Recover** — `ResetTask(taskId)` clears a faulted backoff; `DeleteTask` moves the task to `tasks/.trash`.
 
-1. **Orient** — `ArchiveInfo`, `GetCapabilities`, `GetHostDiagnostics`, `GetAuditLog`, `GetWorkflowSummary`, `ListNodes`.
-2. **Understand** — `GetNodeDetail` / `GetNodeDetailById`, `GetComponentContext` / `GetTypeSchema`, `ListComponentCommands`.
-3. **Edit through commands** — `CreateNode`, `ConnectByProperty`, `PatchNodeProperties`, `SetEnumSlotCollection`, `ApplyBatch`; `Undo` / `Redo`.
-4. **Validate and compile** — `ValidateWorkflow`, `CompileWorkflow` / `CompileNodeResult`, `GetCompileStatus`.
-5. **Save** — `SaveArchive` writes atomically, compact by default, and keeps `<path>.bak`.
-6. **Run** — `RunCompiledWorkflow` / `GetNodeResult`; long runs use `StartWorkflow` → `GetWorkflowJob` → `CancelWorkflowJob`.
-7. **Recover** — `SetRedirectOnError` / `ClearRedirectOnError` installs a session-wide fallback for nodes without `IRedirectable`.
-8. **Adopt post-run state** — the result's `stateFile` plus `LoadArchive`.
-
-The exact tool semantics are in [references/practices/tools.md](references/practices/tools.md).
-
-## Terminal authoring loop
-
-`veloxdev init --archive <path>` creates the empty default archive and its manifest. For a component library,
-the terminal path in [references/practices/terminal.md](references/practices/terminal.md) shows the whole flow:
-
-1. **Build a component library.** A plain `net8.0` class library referencing `VeloxDev.Core` (its NuGet package brings `VeloxDev.Core.Generator`; a checkout-based `ProjectReference` needs the generator referenced explicitly);
-   `partial` node VMs with `[WorkflowBuilder.Node<THelper>]` and slot properties, `InitializeWorkflow()` from
-   the constructor, helpers overriding `ReceiveAsync`. No adapter and no views.
-2. **Bootstrap the first archive.** A console app builds a `TreeDefaultViewModel`, adds one node with
-   `tree.GetHelper().CreateNode(...)`, and writes `tree.Serialize()`. Put `<archive>.manifest.json` beside it
-   naming the DLL under `assemblies`, and copy the DLL into a folder under the manifest.
-3. **Edit through the tools.** `ListCreatableTypes` must list the DLL's types; then `CreateNode`,
-   `ConnectByProperty`, `ValidateWorkflow`, `CompileWorkflow`, `RunCompiledWorkflow`, `SaveArchive`.
-4. **Verify from the terminal.** `veloxdev run --archive ... --start 0` must exit `0` with `outcome: Completed` and
-   the expected `data`; that replaces the GUI's drag-and-drop check.
-
-⚙ **`$type` carries the assembly name.** Keep the component assembly name stable once archives exist.
+Terminal equivalents are in [references/practices/terminal.md](references/practices/terminal.md).
 
 ## Rules that decide success
 
-⚙ **Do not edit the archive file while the server runs.** The server owns the live graph; write through the tools and call `SaveArchive`. A direct file edit is invisible to the session and will be overwritten by the next save.
+⚙ **Never invent a task id.** Take it from `CreateTask` or `ListTasks`; an unknown id is rejected before a worker
+starts.
 
-⚙ **A tool that is absent cannot be called.** Execution tools exist only with `--allow-execution` or the manifest flag. `StartCompiledWorkflow`, pause/resume and node-level execution exist in both execution modes; isolated mode proxies them to the worker and in-process runs them in the server. Generic command tools exist only with `--allow-command` or the manifest's `allowedCommands`.
+⚙ **The surface does not change per task.** Do not look for per-task tool names or per-task parameters. Task
+details come from data tools (`ArchiveInfo(taskId)`, `GetCapabilities(taskId)`, `ListCreatableTypes(taskId)`) and
+from task metadata.
 
-⚙ **Isolated means snapshot.** The worker runs the graph as it was when the job or call started. It does not see later edits, and its in-memory node changes do not come back. Only external side effects (files, databases) persist.
+⚙ **Save before close.** Editing changes the worker's memory only. A crash, eviction or `CloseTask(save=false)`
+loses unsaved edits.
 
-⚙ **A redirect target is validated per failure.** It must be an upstream node of the failing one in the compiled graph. A node's invalid target is ignored; a host target that cannot be a fallback ends the run. A node implementing `IRedirectable` is never overridden, including when it declines. Redirects are capped at 50.
+⚙ **The source directory is never loaded.** Imports are copied, hashed and verified; workers load
+`runtime/<openId>/`. Editing `source/lib` while a task is open is not visible until the task is reopened.
 
-⚙ **Node code must not write to stdout; the corruption it causes and the fix are in [references/pitfalls/runtime.md](references/pitfalls/runtime.md).**
+⚙ **One writer per task.** Opening a task takes `.lock`; a second writer gets busy. Close or delete through the
+tools instead of editing its files.
 
-⚙ **The library's native graph tools cap a result at 64 KiB by default.** The CLI's `--max-result-chars` is a separate cap, off by default (`0`); when set, it truncates any tool result — archive, execution and worker tools included. `--log-file` keeps full run logs on disk.
+⚙ **Windows/Docker paths are host paths.** `--workspace` and task resources use the host path form. Docker maps
+the task directory to `/workspace/tasks/<id>` internally; do not pass container paths to the MCP tools.
 
-⚙ **Plugins are not unloaded.** The default load context unifies by simple name. `ArchiveInfo.pluginWarnings` names direct `VeloxDev.Core` / `VeloxDev.Extensions.Agent` / `VeloxDev.Extensions.Execution` / `VeloxDev.Cli.Protocol` version mismatches, and `compatibility.status` says whether they are `unified` (minor/patch) or `incompatible` (major); the plugin still runs against the host's version. The per-reference decision table is in [launch.md#choose-the-cli-version](references/practices/launch.md#choose-the-cli-version).
-
-⚙ **stdio is the default; HTTP/SSE is opt-in.** `--http` binds loopback and requires a Bearer token, in the order `--http-token-file` > `VELOXDEV_MCP_TOKEN` > `--http-token`; `--http` with none of them is a startup usage error, and a request without the matching header is `401`. There is no multi-tenant session isolation. Approval is the MCP client's own tool-approval UI; the server has no permission mode of its own. The flags are in [launch.md#http](references/practices/launch.md#http).
-
-## Troubleshooting
-
-Symptom-first entries, with the rule each one violates and the fix, are in [references/pitfalls/runtime.md](references/pitfalls/runtime.md).
+⚙ **Node code must not write to stdout.** The worker uses stdout only to announce its control port; write through
+`IRuntimeContext.Log` or stderr. See [references/pitfalls/runtime.md](references/pitfalls/runtime.md).
 
 ## References
 
-- [references/practices/launch.md](references/practices/launch.md) — runtime checks, version selection, archive manifest, and every launch flag.
-- [references/practices/tools.md](references/practices/tools.md) — the complete tool catalogue, execution/job modes, redirects, checkpoints and logs.
-- [references/practices/terminal.md](references/practices/terminal.md) — component DLL, first archive, stdio driver, terminal verification.
-- [references/practices/plugins.md](references/practices/plugins.md) — `ICliPlugin`, the service scopes, composite locators and the startup-only rule.
-- [references/pitfalls/runtime.md](references/pitfalls/runtime.md) — observed failures: unloaded types, worker crashes/hangs, state not merging, reload refusals, workspace escapes.
-- The project README: `Src/Cli/VeloxDev.Cli/README.md` (source checkout only; the install and flag references above are part of this skill).
-
+- [references/practices/launch.md](references/practices/launch.md) — install, MCP/HTTP configuration, sandbox and limit flags.
+- [references/practices/tools.md](references/practices/tools.md) — management tools, task-scoped tools, excluded tools and policy.
+- [references/practices/terminal.md](references/practices/terminal.md) — task CLI, importing a component library and the first archive.
+- [references/practices/plugins.md](references/practices/plugins.md) — `ICliPlugin` services inside a task worker, and import-time trust.
+- [references/pitfalls/runtime.md](references/pitfalls/runtime.md) — observed failures and their fixes.
