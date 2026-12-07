@@ -4,154 +4,174 @@
 
 # VeloxDev
 
-**A node-editor and workflow-engine framework for .NET.**
+**Backend-first node & dataflow workflow engine for .NET.**
 
 [![NuGet](https://img.shields.io/nuget/v/VeloxDev.Core?logo=nuget&label=NuGet)](https://www.nuget.org/packages/VeloxDev.Core)
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-skills-d97757)](skills/)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE.txt)
 
-<img src="Assets/veloxdev-promo.gif" width="100%" alt="VeloxDev: build a workflow graph, compile it, and run it through the CLI">
+<img src="Assets/veloxdev-promo.gif" width="100%" alt="VeloxDev tour: graph, view model, four layers, telemetry, agent, CLI, adapters">
 
-<sub>**VeloxDev in 18 seconds** · build the graph, compile it, run it from the terminal.</sub>
+<sub>**The VeloxDev tour**</sub>
 
 </div>
 
-## Workflow — the core idea
-
-A partial node class becomes a node card; slot channels limit the wiring; edits are commands; the compiler turns the tree into chain, branch and parallel segments. The same graph runs in the editor, in CI, and through the CLI/MCP server.
-
 ## Skills
 
-Each capability ships as a Claude Code skill:
-
-- [`veloxdev-create-workflow`](skills/veloxdev-create-workflow/) — trees, slots, links, compile and run.
-- [`veloxdev-write-viewmodels`](skills/veloxdev-write-viewmodels/) — write the node, not the plumbing.
-- [`veloxdev-create-animation`](skills/veloxdev-create-animation/) — motion as transitions.
-- [`veloxdev-switch-themes`](skills/veloxdev-switch-themes/) — one palette, any surface.
-- [`veloxdev-tick-loop`](skills/veloxdev-tick-loop/) — a frame loop for any class.
-- [`veloxdev-add-aspects`](skills/veloxdev-add-aspects/) — cross-cutting behaviour without editing the member body.
-- [`veloxdev-drive-workflow-with-ai`](skills/veloxdev-drive-workflow-with-ai/) — the Agent edits the same graph through the same commands.
-- [`veloxdev-use-workflow-cli`](skills/veloxdev-use-workflow-cli/) — load, inspect, edit, compile and run from a terminal or CI.
-
-## CLI and MCP
-
-`veloxdev` loads a workflow archive with its component assemblies, exposes the native tools over stdio or authenticated HTTP MCP, compiles and runs the graph in an isolated worker, and manages redirects, checkpoints and logs. `veloxdev init` creates the first empty archive. See [`skills/veloxdev-use-workflow-cli`](skills/veloxdev-use-workflow-cli/).
-
-## Security and operations
-
-Hardening options for the CLI and its HTTP MCP transport:
-
-- **HTTP transport** — `--http-host`, `--http-token-file`, `--http-rate-limit`, `--http-max-body-bytes`; TLS with `--http-cert` / `--http-cert-password`, or the PEM pair `--http-cert-pem` / `--http-key-pem`.
-- **Access control** — `--read-only`, `--allow-tool`, `--deny-tool`.
-- **Observability** — `--log-level`, `--log-format`, `--audit-file`, `--metrics`; the `/health`, `/ready` and `/metrics` endpoints.
-- **Limits** — `--max-result-chars`, `--worker-max-memory-mb`, `--save-lock-timeout-ms`.
-- **Packages** — `--strict-security` enables the stricter profile, including mandatory package signature verification.
-
-## Version and diagnostics
-
-`veloxdev --version` prints the CLI version; `veloxdev doctor` checks the host environment. The archive manifest schema is in [manifest.schema.json](Src/Cli/VeloxDev.Cli/manifest.schema.json).
-
-## Packages
+Install or update every skill in one line:
 
 ```powershell
-dotnet add package VeloxDev.Core              # the graph model + engine, no UI
-dotnet add package VeloxDev.WPF               # one adapter (brings Core)
-dotnet add package VeloxDev.Extensions.Agent    # optional — the AI surface
-dotnet add package VeloxDev.Extensions.Execution # optional — checkpoints and idempotency ledger
-dotnet tool install --global VeloxDev.Cli     # optional — terminal host and MCP server
+irm https://raw.githubusercontent.com/Axvser/VeloxDev/master/skills/veloxdev-install-skills/scripts/fetch_skills.py -OutFile fetch_skills.py; py -3 fetch_skills.py --dest $HOME\.claude\skills
 ```
 
-| Platform | Package               | Targets                                                                                |
-| -------- | --------------------- | -------------------------------------------------------------------------------------- |
-| WPF      | `VeloxDev.WPF`      | `netframework4.6.1` · `net5.0-windows` · `netcoreapp3.0` · `net8.0-windows` |
-| Avalonia | `VeloxDev.Avalonia` | `netstandard2.0` · `net6.0` · `net8.0`                                         |
-| WinUI    | `VeloxDev.WinUI`    | `net8.0-windows10.0.19041.0` · `net10.0-windows10.0.19041.0`                      |
-| MAUI     | `VeloxDev.MAUI`     | `net10.0` · `net10.0-windows10.0.19041.0`                                         |
-| WinForms | `VeloxDev.WinForms` | `netframework4.6.1` · `net5.0-windows` · `netcoreapp3.0` · `net8.0-windows` |
-| Razor    | `VeloxDev.Razor`    | `net6.0` · `net8.0`                                                               |
-| Jalium   | `VeloxDev.Jalium`   | `net10.0`                                                                            |
+The manifest makes later runs incremental: rerun the same line to add new skills, update changed ones and remove ones that left the repository.
 
-`VeloxDev.Core` targets `netstandard2.0` through `net8.0` and declares `IsAotCompatible` on `net8.0`; trimming and AOT remain per-platform realities.
-
-### Generate the view suite
+## CLI (MCP)
 
 ```powershell
-dotnet new install VeloxDev.WPF.Templates
-dotnet new wpf-v-node -n NodeView -ns MyApp.Views
+dotnet tool install --global VeloxDev.Cli || dotnet tool update --global VeloxDev.Cli
 ```
 
-<details>
-<summary>All seven roles, and the prefix for each adapter</summary>
+`veloxdev init --archive workflow.vxwf` creates the archive, `veloxdev mcp --archive workflow.vxwf` exposes the same graph over MCP, and `veloxdev doctor` checks the host.
+
+Claude Code reads the server from `mcpServers`. The `command` / `args` form below is **stdio**: the client starts `veloxdev` as a child process. Put this in `.mcp.json` at the project root (drop `--assembly` when the archive and manifest already carry the components):
+
+```json
+{
+  "mcpServers": {
+    "veloxdev": {
+      "command": "veloxdev",
+      "args": [
+        "mcp",
+        "--archive", "C:/work/workflow.vxwf",
+        "--assembly", "C:/work/lib/MyNodes.dll",
+        "--workspace", "C:/work",
+        "--allow-execution"
+      ]
+    }
+  }
+}
+```
+
+`--archive` is required for `mcp` and `run`; `doctor` can run without it. The other flags are optional.
+
+| Argument                                             | Required                            | Meaning                                                                                                                                                                     |
+| ---------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--archive <path>`                                 | **Yes** for `mcp` / `run` | The workflow document produced by the library's serializer. `mcp` and `run` only load an existing archive; `veloxdev init --archive <path>` creates one.              |
+| `--manifest <path>`                                | No                                  | Archive manifest; defaults to `<archive>.manifest.json` when that file exists. It carries assemblies, packages, allowed commands and permissions.                         |
+| `--assembly <path>`                                | No, repeatable                      | A dependency assembly loaded before the archive is read. Use it when the archive references component types not already in the manifest. Loading an assembly runs its code. |
+| `--workspace <dir>`                                | No                                  | Require every user file path (archive, manifest, assemblies, checkpoint, log, save) to stay inside this existing directory.                                                 |
+| `--allow-execution`                                | No                                  | Expose the tools that run node business code. Without it (or `allowExecution` in the manifest), execution tools are absent.                                               |
+| `--read-only` / `--allow-tool` / `--deny-tool` | No                                  | Static MCP tool-surface policy; `--deny-tool` wins over `--allow-tool`.                                                                                                 |
+| `--http` / `--http-token-file <path>`            | No                                  | Serve Streamable HTTP/SSE instead of stdio. `--http` requires a bearer token.                                                                                             |
+
+### HTTP transport
+
+Run the server in its own process (it is not spawned by the client):
 
 ```powershell
-dotnet new wpf-v-tree      -n WorkflowView     -ns MyApp.Views
-dotnet new wpf-v-node      -n NodeView         -ns MyApp.Views
-dotnet new wpf-v-slot      -n SlotView         -ns MyApp.Views
-dotnet new wpf-v-link      -n LinkView         -ns MyApp.Views
-dotnet new wpf-v-selector  -n TemplateSelector -ns MyApp.Views
-dotnet new wpf-v-decorator -n GridDecorator    -ns MyApp.Views
-dotnet new wpf-v-minimap   -n MinimapOverlay   -ns MyApp.Views
+veloxdev mcp --http --archive C:/work/workflow.vxwf --http-token-file C:/work/veloxdev-token.txt --workspace C:/work --allow-execution
 ```
 
-The other adapters use `ava-v-*`, `winui-v-*`, `maui-v-*`, `winforms-v-*`, `razor-v-*` and `jalium-v-*`.
+It binds `127.0.0.1:8787` by default. The MCP endpoint is `/`; `/health` and `/ready` are unauthenticated, while the MCP endpoint and `/metrics` require `Authorization: Bearer <token>`.
 
-</details>
+Claude Code `.mcp.json` for the HTTP transport:
 
-## Workflow in code
+```json
+{
+  "mcpServers": {
+    "veloxdev": {
+      "type": "http",
+      "url": "http://127.0.0.1:8787/",
+      "headers": {
+        "Authorization": "Bearer ${VELOXDEV_MCP_TOKEN}"
+      }
+    }
+  }
+}
+```
 
-The whole loop: a node, a wire, a compile and a run.
+Set `VELOXDEV_MCP_TOKEN` in the client environment to the first line of the token file, so both sides present the same token. For HTTPS or a non-loopback bind, add `--http-cert` (PKCS#12) or `--http-cert-pem` + `--http-key-pem`, and use the `https://` URL.
+
+## Quick start
+
+```powershell
+dotnet add package VeloxDev.WPF
+dotnet add package VeloxDev.Extensions.DependencyInjection
+dotnet add package VeloxDev.Extensions.Telemetry
+```
+
+**Component** · **Helper** · **View** · **DI**
+
+### Component
 
 ```csharp
 [WorkflowBuilder.Node<BiasNodeHelper>]
 public partial class BiasNodeViewModel
 {
     public BiasNodeViewModel() => InitializeWorkflow();
+
     [VeloxProperty] public partial SlotViewModel Input { get; set; }
     [VeloxProperty] public partial SlotViewModel Output { get; set; }
 }
-
-tree.CreateNodeCommand.Execute(bias);
-tree.SendConnectionCommand.Execute(ticker.Output);
-tree.ReceiveConnectionCommand.Execute(bias.Input);
-
-var compiler = new CompilerViewModel();
-var graph = (await compiler.CompileAsync(ticker, CompileRole.Root)).Single();
-var session = new RuntimeContext { Data = "seed" };
-await new RuntimeEngine().RunAsync(graph, session, CancellationToken.None);
 ```
 
-`BiasNodeHelper.ReceiveAsync` is the node's computation; the generator writes the rest.
+### Helper
 
-- `CompileRole.Terminal` compiles the ancestor cone for one node instead of walking downstream.
-- Branches compile to router segments, fan-out to parallel segments with keyed joins, and loops are redirects, not cycles.
-- `ValidateConnection` is the host's rule; drag-time previews use it and report a reason.
-- `SlotEnumerator<T>` + `[SlotSelectors]` rebuild a node's ports when its configuration changes.
+```csharp
+public sealed class BiasNodeHelper : NodeHelper<BiasNodeViewModel>
+{
+    public override Task<object?> ReceiveAsync(ITaskContext context, CancellationToken ct)
+        => Task.FromResult<object?>(context.Data);
+}
+```
 
-## Also in Core
+### View
 
-| Layer                   | What it gives you                                                                                                                                  |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **MVVM**          | Generated observable properties and async, cancellable commands — no `INotifyPropertyChanged` boilerplate                                       |
-| **Transition**    | Timelines, easing, keyframes and scheduling — the animation engine the adapters share                                                              |
-| **Theme**         | Runtime theme switching that animates between states instead of snapping                                                                           |
-| **AOP**           | Generated aspect interfaces with runtime proxies — intercept a member without touching the class that declares it                                   |
-| **Tickable**      | A frame-driven lifecycle loop with a fixed-step pump beside the variable one                                                                       |
-| **Serialization** | A closed-world archiver with generated readers and writers — no reflection, and an unseen type fails loudly instead of serializing an empty shell |
+```powershell
+dotnet new install VeloxDev.WPF.Templates
+dotnet new wpf-v-node -n NodeView -ns MyApp.Views
+```
 
-<details>
-<summary><b>Repository map</b></summary>
+### DI
 
-| Path                                                                    | What it holds                                                            |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| [`Src/Core/VeloxDev.Core`](Src/Core/VeloxDev.Core)                     | The model, canvas mechanics, compiler, runtime and the supporting layers |
-| [`Src/Extensions/VeloxDev.Extensions.Agent`](Src/Extensions/VeloxDev.Extensions.Agent) | The Agent, MCP, skills and sub-agents — additive to Core                |
-| [`Src/Extensions/VeloxDev.Extensions.Execution`](Src/Extensions/VeloxDev.Extensions.Execution) | File checkpoints, idempotency ledger and compiled-graph documents — no AI |
-| [`Src/Adapters/`](Src/Adapters/)                                       | The seven platform adapters                                              |
-| [`Src/Templates/`](Src/Templates/)                                     | The seven `dotnet new` item-template packs                             |
-| [`Src/Generators/`](Src/Generators/)                                   | The Roslyn generator                                                     |
-| [`Examples/`](Examples/)                                               | A demo per feature per GUI, including trimmed-publish demos              |
+```csharp
+builder.Services.AddVeloxDev(workflow =>
+{
+    // Application — process-wide services
+    workflow.ApplicationServices.AddSingleton<MyClock>();
+    workflow.ApplicationServices.AddSingleton<MyTelemetryContext>();
 
-</details>
+    // Graph — per-tree caches, locators and session state
+    workflow.GraphServices.AddSingleton<IHelperLocator, MyHelperLocator>();
+    workflow.GraphServices.AddSingleton<IBindingLocator, MyBindingLocator>();
+    workflow.GraphServices.AddScoped<MySession>();
+
+    // Runtime — per compiled run
+    workflow.RuntimeServices.AddScoped<IExecutionCheckpointStore>(
+        _ => new FileCheckpointStore("run.checkpoint.json"));
+    workflow.RuntimeServices.AddSingleton(new WorkflowRuntimeOptions
+    {
+        MaxParallelBranches = 8,
+        RunTimeout = TimeSpan.FromMinutes(10),
+        NodeTimeout = TimeSpan.FromSeconds(30),
+    });
+
+    // Compile — per CompileAsync call
+    workflow.CompileTimeServices.AddTransient<MyCompileCache>();
+    workflow.CompileTimeServices.AddSingleton<MyCompilePolicy>();
+});
+
+// The same container also owns the OTLP exporter.
+builder.Services.AddVeloxTelemetry(o =>
+    o.OtlpEndpoint = new Uri("http://localhost:4318"));
+
+var app = builder.Build();
+app.Services.UseVeloxDev();
+using var run = WorkflowApp.CreateRun(tree);
+```
+
+Each block registers services at the lifetime that owns them; the node class and helper are ordinary code, and the view is an item template.
 
 ## License
 
