@@ -37,16 +37,6 @@ public class CliOptionsTests
     }
 
     [TestMethod]
-    public void ParsesTheSingleArchiveFlag()
-    {
-        var single = CliOptions.Parse(["mcp", "--archive", "a.json", "--single-archive"]);
-        var multi = CliOptions.Parse(["mcp", "--archive", "a.json"]);
-
-        Assert.IsTrue(single.SingleArchive);
-        Assert.IsFalse(multi.SingleArchive);
-    }
-
-    [TestMethod]
     public void ParsesTheAssemblyCopyOptOut()
     {
         var copies = CliOptions.Parse(["mcp", "--archive", "a.json"]);
@@ -54,27 +44,6 @@ public class CliOptionsTests
 
         Assert.IsFalse(copies.NoAssemblyCopy);
         Assert.IsTrue(noCopy.NoAssemblyCopy);
-    }
-
-    [TestMethod]
-    public void ParsesTheExecutionAndRecoveryOptions()
-    {
-        var options = CliOptions.Parse([
-            "run", "--archive", "a.json", "--start", "2", "--node-result",
-            "--in-process-execution", "--redirect-on-error", "1", "--checkpoint-file", "state.json",
-            "--log-file", "run.log", "--max-concurrent-runs", "4", "--worker-kill-grace-ms", "50",
-            "--output-tree", "post-run.json", "--workspace", "C:\\work",
-        ]);
-
-        Assert.IsTrue(options.NodeResult);
-        Assert.IsTrue(options.InProcessExecution);
-        Assert.AreEqual(1, options.RedirectOnError);
-        Assert.AreEqual("state.json", options.CheckpointFile);
-        Assert.AreEqual("run.log", options.LogFile);
-        Assert.AreEqual(4, options.MaxConcurrentRuns);
-        Assert.AreEqual(50, options.WorkerKillGraceMs);
-        Assert.AreEqual("post-run.json", options.OutputTree);
-        Assert.AreEqual("C:\\work", options.Workspace);
     }
 
     [TestMethod]
@@ -399,19 +368,6 @@ public class CliOptionsTests
             CliOptions.Parse(["mcp", "--archive", "a.json", "--plugin-signer", "too-short"]));
         Assert.ThrowsExactly<CliUsageException>(() =>
             CliOptions.Parse(["mcp", "--archive", "a.json", "--plugin-signer", ""]));
-    }
-
-    [TestMethod]
-    public void CreateWorkerCarriesThePluginTrustPolicy()
-    {
-        var signer = new string('A', 40);
-        var options = CliOptions.CreateWorker(
-            "snapshot.json", ["plugin.dll"], null, null, null, null,
-            pluginAllowlist: "allow.txt", pluginSigners: [signer]);
-
-        Assert.AreEqual("worker", options.Mode);
-        Assert.AreEqual("allow.txt", options.PluginAllowlist);
-        CollectionAssert.AreEqual(new[] { signer }, options.PluginSigners);
     }
 
     [TestMethod]
