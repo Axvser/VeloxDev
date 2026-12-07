@@ -197,7 +197,7 @@ internal sealed class HostConfig
         };
     }
 
-    private static IReadOnlyList<string> ReadStrings(JsonElement root, string name)
+    private static List<string> ReadStrings(JsonElement root, string name)
     {
         if (!TryGet(root, name, out var value)) return [];
         if (value.ValueKind != JsonValueKind.Array)

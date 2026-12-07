@@ -7,6 +7,8 @@ namespace VeloxDev.Cli;
 /// <summary>Read-only preflight for a task workspace.</summary>
 internal static class TaskDoctor
 {
+    private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
+
     public static int Run(string[] args)
     {
         string? workspace = null;
@@ -90,7 +92,7 @@ internal static class TaskDoctor
                 errors,
                 warnings,
                 checks,
-            }, new JsonSerializerOptions { WriteIndented = true }));
+            }, IndentedJson));
         }
         else
         {

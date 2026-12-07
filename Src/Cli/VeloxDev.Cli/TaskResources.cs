@@ -53,5 +53,5 @@ internal sealed class TaskPrompts
 {
     [McpServerPrompt(Name = "workflow-task-operator")]
     [Description("Instructions for operating a VeloxDev task workspace: create/list, pass taskId, save, close, recover.")]
-    public string WorkflowOperator() => TaskMcpHost.Instructions;
+    public static string WorkflowOperator() => TaskMcpHost.Instructions;
 }

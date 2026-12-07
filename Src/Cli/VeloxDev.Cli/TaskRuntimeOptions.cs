@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using VeloxDev.Cli.Sandbox;
 
 namespace VeloxDev.Cli;
@@ -131,10 +131,10 @@ internal sealed record TaskRuntimeOptions(
             hostArguments);
     }
 
-    private static string? FindConfig(IReadOnlyList<string> args)
+    private static string? FindConfig(string[] args)
     {
         string? path = null;
-        for (var i = 0; i < args.Count; i++)
+        for (var i = 0; i < args.Length; i++)
         {
             if (args[i].StartsWith("--config=", StringComparison.Ordinal))
             {
@@ -143,7 +143,7 @@ internal sealed record TaskRuntimeOptions(
             }
 
             if (args[i] != "--config") continue;
-            if (i + 1 >= args.Count || string.IsNullOrWhiteSpace(args[i + 1]))
+            if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]))
                 throw new CliUsageException("--config requires a path.");
             path = args[++i];
         }
