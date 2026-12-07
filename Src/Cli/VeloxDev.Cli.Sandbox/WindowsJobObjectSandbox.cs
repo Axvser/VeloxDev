@@ -51,7 +51,8 @@ internal sealed class WindowsJob : IDisposable
 
             if (limits.MemoryMb is { } memoryMb and > 0)
             {
-                var bytes = (UIntPtr)checked((ulong)memoryMb * 1024 * 1024);
+                UIntPtr bytes;
+                checked { bytes = (UIntPtr)((ulong)memoryMb * 1024UL * 1024UL); }
                 extended.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
                 extended.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_MEMORY;
                 extended.ProcessMemoryLimit = bytes;

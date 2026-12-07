@@ -360,7 +360,7 @@ internal static class TaskWorkerHost
 
     private static async Task<(TaskMetadata? Metadata, string? Error)> SaveAsync(
         TaskDirectory task,
-        IReadOnlyDictionary<string, TaskToolDescriptor> lookup,
+        Dictionary<string, TaskToolDescriptor> lookup,
         TaskMetadata metadata,
         CancellationToken ct)
     {

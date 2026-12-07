@@ -144,7 +144,7 @@ internal sealed class TaskWorkerClient : IAsyncDisposable
                 try
                 {
                     if (started.Process.HasExited)
-                        detail = (await started.Process.StandardError.ReadToEndAsync().ConfigureAwait(false)).Trim();
+                        detail = (await started.Process.StandardError.ReadToEndAsync(CancellationToken.None).ConfigureAwait(false)).Trim();
                 }
                 catch { /* the process may already be gone */ }
                 await started.DisposeAsync().ConfigureAwait(false);

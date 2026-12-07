@@ -177,7 +177,7 @@ internal sealed class TaskRegistry : IAsyncDisposable
         return client;
     }
 
-    private async Task DropAsync(Slot slot)
+    private static async Task DropAsync(Slot slot)
     {
         if (slot.Client is null) return;
         try { await slot.Client.DisposeAsync().ConfigureAwait(false); }
