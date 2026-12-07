@@ -57,7 +57,8 @@ public class TaskRouterTests
                 "CloseTask",
                 new Dictionary<string, object?> { ["taskId"] = taskId, ["save"] = false },
                 cancellationToken: timeout.Token);
-            StringAssert.Contains(Text(closed), "\"status\":\"ok\"");
+            using var closedJson = JsonDocument.Parse(Text(closed));
+            Assert.AreEqual("ok", closedJson.RootElement.GetProperty("status").GetString());
         }
         finally
         {
@@ -73,9 +74,15 @@ public class TaskRouterTests
         var testDirectory = new DirectoryInfo(AppContext.BaseDirectory);
         var configuration = testDirectory.Parent!.Name;
 
-        var root = testDirectory;
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "VeloxDev.slnx")))
-            root = root.Parent;
+        var overrideRoot = Environment.GetEnvironmentVariable("VELOXDEV_TEST_ROOT");
+        DirectoryInfo? root = string.IsNullOrWhiteSpace(overrideRoot)
+            ? testDirectory
+            : new DirectoryInfo(overrideRoot);
+        if (string.IsNullOrWhiteSpace(overrideRoot))
+        {
+            while (root is not null && !File.Exists(Path.Combine(root.FullName, "VeloxDev.slnx")))
+                root = root.Parent;
+        }
 
         Assert.IsNotNull(root, "could not locate VeloxDev.slnx above " + AppContext.BaseDirectory);
         var cliDirectory = Path.Combine(root!.FullName, "Src", "Cli", "VeloxDev.Cli", "bin", configuration, "net8.0");

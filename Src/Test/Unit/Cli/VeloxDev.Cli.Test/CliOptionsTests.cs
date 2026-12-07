@@ -47,12 +47,8 @@ public class CliOptionsTests
     }
 
     [TestMethod]
-    public void ParsesInitAndHttpOptions()
+    public void ParsesHttpOptions()
     {
-        var init = CliOptions.Parse(["init", "--archive", "a.json", "--force"]);
-        Assert.AreEqual("init", init.Mode);
-        Assert.IsTrue(init.Force);
-
         var http = CliOptions.Parse([
             "mcp", "--archive", "a.json", "--http", "--http-port", "5199", "--http-token", "secret",
         ]);
@@ -171,13 +167,6 @@ public class CliOptionsTests
     }
 
     [TestMethod]
-    public void InitCannotRestorePackages()
-    {
-        Assert.ThrowsExactly<CliUsageException>(() =>
-            CliOptions.Parse(["init", "--archive", "a.json", "--restore"]));
-    }
-
-    [TestMethod]
     public void ParsesTheRootType()
     {
         var options = CliOptions.Parse(["mcp", "--archive", "a.json", "--root-type", "Demo.ViewModels.TreeViewModel"]);
@@ -244,8 +233,6 @@ public class CliOptionsTests
         Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
             ["run", "--archive", "a.json", "--start", "0", "--read-only"]));
         Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
-            ["init", "--archive", "a.json", "--deny-tool", "ListNodes"]));
-        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
             ["mcp", "--archive", "a.json", "--allow-tool", " "]));
     }
 
@@ -275,8 +262,6 @@ public class CliOptionsTests
             ["mcp", "--archive", "a.json", "--log-format", "xml"]));
         Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
             ["run", "--archive", "a.json", "--start", "0", "--metrics"]));
-        Assert.ThrowsExactly<CliUsageException>(() => CliOptions.Parse(
-            ["init", "--archive", "a.json", "--audit-file", "audit.jsonl"]));
     }
 
     [TestMethod]

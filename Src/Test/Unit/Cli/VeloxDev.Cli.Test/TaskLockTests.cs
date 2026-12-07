@@ -1,0 +1,59 @@
+using VeloxDev.Cli.Tasks;
+
+namespace VeloxDev.Cli.Test;
+
+[TestClass]
+public class TaskLockTests
+{
+    [TestMethod]
+    public void OneWriterAtATime()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "veloxdev-lock-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, ".lock");
+        try
+        {
+            using var first = TaskLock.Acquire(path, TimeSpan.FromSeconds(1));
+            Assert.ThrowsExactly<TaskBusyException>(() => TaskLock.Acquire(path, TimeSpan.Zero));
+            first.Dispose();
+            using var second = TaskLock.Acquire(path, TimeSpan.FromSeconds(1));
+            Assert.IsTrue(File.Exists(path));
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public void ConcurrentAcquireHasOneWinner()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "veloxdev-lock-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, ".lock");
+        try
+        {
+            var winners = 0;
+            var losers = 0;
+            Parallel.For(0, 32, _ =>
+            {
+                try
+                {
+                    using var taskLock = TaskLock.Acquire(path, TimeSpan.Zero);
+                    Interlocked.Increment(ref winners);
+                }
+                catch (TaskBusyException)
+                {
+                    Interlocked.Increment(ref losers);
+                }
+            });
+
+            Assert.AreEqual(1, winners);
+            Assert.AreEqual(31, losers);
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { }
+        }
+    }
+}
