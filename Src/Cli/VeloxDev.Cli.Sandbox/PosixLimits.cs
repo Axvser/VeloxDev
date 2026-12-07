@@ -10,9 +10,7 @@ public static class PosixLimits
     {
         if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
 
-        var (asLimit, noFile) = OperatingSystem.IsMacOS()
-            ? (5, 8)
-            : (9, 7);
+        var noFile = OperatingSystem.IsMacOS() ? 8 : 7;
 
         if (OperatingSystem.IsLinux())
         {
@@ -20,9 +18,8 @@ public static class PosixLimits
             try { _ = prctl(PrSetPdeathsig, 9); } catch { /* not fatal */ }
         }
 
-        if (limits.MemoryMb is { } memoryMb and > 0)
-            TrySet(asLimit, (ulong)memoryMb * 1024 * 1024);
-
+        // 不在 worker 内设置 RLIMIT_AS：.NET 的 GC 区域会预留远大于托管堆的虚拟地址空间。
+        // 内存硬限由 Job Object / cgroup / Docker --memory 负责。
         if (limits.MaxOpenFiles is { } files and > 0)
             TrySet(noFile, (ulong)files);
 
