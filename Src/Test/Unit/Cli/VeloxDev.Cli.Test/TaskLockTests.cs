@@ -35,11 +35,14 @@ public class TaskLockTests
         {
             var winners = 0;
             var losers = 0;
+            var acquired = new System.Collections.Concurrent.ConcurrentBag<TaskLock>();
             Parallel.For(0, 32, _ =>
             {
                 try
                 {
-                    using var taskLock = TaskLock.Acquire(path, TimeSpan.Zero);
+                    // Keep the winner held until every attempt has run; releasing inside the
+                    // iteration lets a later thread acquire it and become a second winner.
+                    acquired.Add(TaskLock.Acquire(path, TimeSpan.Zero));
                     Interlocked.Increment(ref winners);
                 }
                 catch (TaskBusyException)
@@ -48,8 +51,15 @@ public class TaskLockTests
                 }
             });
 
-            Assert.AreEqual(1, winners);
-            Assert.AreEqual(31, losers);
+            try
+            {
+                Assert.AreEqual(1, winners);
+                Assert.AreEqual(31, losers);
+            }
+            finally
+            {
+                foreach (var taskLock in acquired) taskLock.Dispose();
+            }
         }
         finally
         {
