@@ -30,7 +30,7 @@ export PATH="$PATH:$HOME/.dotnet/tools"
 veloxdev --version
 ```
 
-The CLI is a framework-dependent .NET tool targeting `net8.0`; it rolls forward to newer runtimes. On Unix the global tool lands in `~/.dotnet/tools`.
+Installation requires the .NET 8+ SDK. The CLI is a framework-dependent `net8.0` tool and rolls forward to newer runtimes. On Unix the global tool lands in `~/.dotnet/tools`.
 
 ## Client configuration
 

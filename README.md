@@ -51,7 +51,7 @@ dotnet tool install --global VeloxDev.Cli || dotnet tool update --global VeloxDe
 export PATH="$PATH:$HOME/.dotnet/tools"
 ```
 
-Requires the .NET 8 or newer runtime. On Unix the global tool lands in `~/.dotnet/tools`; add it to `PATH` as shown.
+Requires the .NET 8 or newer SDK to install; the tool runs on .NET 8 or newer. On Unix the global tool lands in `~/.dotnet/tools`; add it to `PATH` as shown.
 
 `veloxdev mcp --workspace C:/work` starts the one MCP server. It is loaded once, exposes one static tool list, and routes every task-scoped call by `taskId` to an isolated worker. Tasks live under `C:/work/tasks/<uuid>/`; `ListTasks` and `CreateTask` manage them.
 
