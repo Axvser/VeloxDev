@@ -1,0 +1,19 @@
+# Build the task worker image used by `--sandbox docker`.
+#
+#   docker build -f Src/Cli/Dockerfile.taskworker -t veloxdev-taskworker:local .
+#
+# The router mounts one task directory at /workspace/tasks/<id>; the container never sees the workspace root.
+# The image runs as the .NET non-root `app` user. On Linux bind mounts, give the task directory a matching owner
+# (or pass --user) before relying on save operations.
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+COPY . .
+RUN dotnet publish Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj -c Release -o /out \
+    -p:VeloxDevLocalCore=true
+
+FROM mcr.microsoft.com/dotnet/runtime:8.0 AS final
+WORKDIR /app
+COPY --from=build /out .
+ENV DOTNET_EnableDiagnostics=0
+USER app
+ENTRYPOINT ["dotnet", "/app/veloxdev.dll"]

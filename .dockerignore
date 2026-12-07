@@ -1,0 +1,7 @@
+.git
+.veloxdev
+.vs
+.scratch
+**/bin
+**/obj
+**/TestResults

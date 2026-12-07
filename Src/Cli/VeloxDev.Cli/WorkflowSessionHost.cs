@@ -15,36 +15,20 @@ internal sealed record ToolAuditEntry(
     string Arguments,
     string? Error);
 
-/// <summary>
-/// Owns the current <see cref="WorkflowSession"/> and lets it be replaced without restarting the server.
-/// <para>
-/// Native tool calls hold a lease on one session, so a reload never disposes a session a call is still using: the
-/// old one is retired and disposed when its last lease is released. The shared <see cref="PluginLoader"/> and log
-/// writer outlive sessions, which is what makes a reload cheap and keeps one log file across archives.
-/// </para>
-/// <para>
-/// Reload is refused in <c>--in-process-execution</c> mode: the toolkit's background run handles belong to the
-/// session being replaced, and there is no safe way to carry them across a swap. Isolated runs are snapshots owned
-/// by child processes, so they are unaffected.
-/// </para>
-/// </summary>
+/// <summary>Owns one loaded <see cref="WorkflowSession"/>, its policy, audit ring and metrics.</summary>
 internal sealed class WorkflowSessionHost : IAsyncDisposable
 {
     private const int AuditCapacity = 500;
     private static readonly System.Text.UTF8Encoding AuditEncoding = new(encoderShouldEmitUTF8Identifier: false);
     private readonly object _gate = new();
     private readonly object _auditFileGate = new();
-    private readonly SemaphoreSlim _reloadGate = new(1, 1);
     private readonly CliOptions _options;
     private readonly PluginLoader _plugins;
     private readonly TextWriterLogWriter? _logWriter;
     private readonly string? _logFile;
     private readonly string? _auditFile;
-    private readonly SemaphoreSlim? _runSlots;
     private readonly List<ToolAuditEntry> _audit = [];
     private WorkflowSession _current;
-    // 一份租约可能跨过多次换档：每个被换下的会话都要留着，最后一笔租约释放时一起销毁。
-    private readonly List<WorkflowSession> _retired = [];
     private int _leases;
     private bool _disposed;
     private int _auditWriteWarned;
@@ -64,9 +48,6 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
         _auditFile = auditFile;
         _current = current;
         Policy = ToolPolicy.FromOptions(options);
-        _runSlots = options.MaxConcurrentRuns > 0
-            ? new SemaphoreSlim(options.MaxConcurrentRuns, options.MaxConcurrentRuns)
-            : null;
     }
 
     /// <summary>The allow/deny/read-only policy every registration and invocation is checked against.</summary>
@@ -80,9 +61,6 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
 
     /// <summary>How long <c>SaveArchive</c> waits for the cross-process lock.</summary>
     public int SaveLockTimeoutMs => _options.SaveLockTimeoutMs;
-
-    /// <summary>Limits concurrent isolated workers, or <c>null</c> when the host asked for no limit.</summary>
-    public SemaphoreSlim? RunSlots => _runSlots;
 
     /// <summary>Per-process tool and run counters exposed by <c>GetMetrics</c> and <c>GET /metrics</c>.</summary>
     public CliMetrics Metrics { get; } = new();
@@ -140,24 +118,9 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
 
     internal void Release()
     {
-        WorkflowSession[] toDispose = [];
         lock (_gate)
         {
             _leases--;
-            if (_leases == 0 && _retired.Count > 0)
-            {
-                toDispose = [.. _retired];
-                _retired.Clear();
-            }
-        }
-
-        // Disposal closes the scope (and its toolkit). It is cheap; doing it on the releasing thread is simpler than
-        // carrying a second async path through every tool call. A failure here must not turn a completed tool call
-        // into an exception — the session is retired either way.
-        foreach (var session in toDispose)
-        {
-            try { session.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
-            catch { /* best-effort retirement */ }
         }
     }
 
@@ -330,65 +293,6 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
         }
     }
 
-    /// <summary>Replaces the loaded archive. The old session is retired until its last call finishes.</summary>
-    /// <param name="request">What to load.</param>
-    /// <param name="redirectOnError">The new session's redirect target, or <c>null</c> for none.</param>
-    /// <param name="cancellationToken">The caller's token.</param>
-    /// <exception cref="InvalidOperationException">In-process execution is on; restart to switch archives.</exception>
-    public async Task<WorkflowSession> ReloadAsync(
-        ArchiveRequest request, int? redirectOnError, CancellationToken cancellationToken = default)
-    {
-        await _reloadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            bool inProcess;
-            lock (_gate)
-            {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-                inProcess = _current.InProcessExecution;
-            }
-
-            if (inProcess)
-                throw new InvalidOperationException(
-                    "LoadArchive is unavailable with --in-process-execution: the run handles belong to the session being replaced. " +
-                    "Restart the server to switch archives, or use the isolated execution mode.");
-
-            if (_options.SingleArchive)
-                throw new InvalidOperationException(
-                    "LoadArchive is unavailable under --single-archive: this process serves one document for its lifetime, " +
-                    "which is what keeps runtime IDs stable. Start a new server process for another archive.");
-
-            // Build first. A failed load leaves the current session untouched.
-            var next = WorkflowSession.Create(
-                _options, request, _plugins, _logWriter, _logFile, redirectOnError,
-                executionEnabled: _current.ExecutionEnabled,
-                inProcessExecution: _current.InProcessExecution,
-                ownsLogWriter: false);
-
-            WorkflowSession? old;
-            lock (_gate)
-            {
-                old = _current;
-                _current = next;
-                if (_leases > 0)
-                {
-                    // 还有调用钉着旧会话：先交给 Release，最后一笔租约释放时再销毁。
-                    _retired.Add(old);
-                    old = null;
-                }
-            }
-
-            if (old is not null)
-                await old.DisposeAsync().ConfigureAwait(false);
-
-            return next;
-        }
-        finally
-        {
-            _reloadGate.Release();
-        }
-    }
-
     private static string? ResolveLogFile(string? path, string? workspace)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
@@ -414,26 +318,19 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         WorkflowSession current;
-        WorkflowSession[] retired;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
             current = _current;
-            retired = [.. _retired];
-            _retired.Clear();
         }
 
         await current.DisposeAsync().ConfigureAwait(false);
-        foreach (var session in retired)
-            await session.DisposeAsync().ConfigureAwait(false);
         _logWriter?.Dispose();
-        _runSlots?.Dispose();
-        _reloadGate.Dispose();
     }
 }
 
-/// <summary>A session pinned for one call; disposing it lets a reload finish retiring that session.</summary>
+/// <summary>A session pinned for one call.</summary>
 internal sealed class SessionLease(WorkflowSessionHost host, WorkflowSession session) : IDisposable
 {
     public WorkflowSession Session { get; } = session;

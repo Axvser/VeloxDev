@@ -3,9 +3,8 @@ using Microsoft.Extensions.AI;
 namespace VeloxDev.Cli;
 
 /// <summary>
-/// A stable MCP tool whose schema comes from the startup session and whose call goes to whatever session is current
-/// when it runs. <c>LoadArchive</c> swaps the session; this is what keeps the tool list — and every client's cached
-/// schema — valid across the swap.
+/// A tool whose schema comes from the session and whose call is routed through the host's policy, audit and
+/// current-session resolution.
 /// </summary>
 internal sealed class SessionBoundAIFunction : DelegatingAIFunction
 {

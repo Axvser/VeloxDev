@@ -1,9 +1,9 @@
 # VeloxDev.Cli.Protocol
 
 Contract for node libraries loaded by `VeloxDev.Cli`. A library implements `ICliPlugin`, registers the services
-its nodes need in `Configure`, and receives the running host in `Initialize`. The CLI discovers implementations in
-the assemblies named by the archive manifest or `--assembly`, builds the workflow service root, and only then
-deserializes the graph.
+its nodes need in `Configure`, and receives the running host in `Initialize`. A task worker discovers
+implementations in the assemblies copied into the task's `source/lib/`, builds the workflow service root, and only
+then deserializes the runtime snapshot.
 
 ```csharp
 public sealed class MyNodesPlugin : ICliPlugin

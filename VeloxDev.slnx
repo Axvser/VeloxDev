@@ -16,6 +16,8 @@
   </Folder>
   <Folder Name="/Cli/">
     <Project Path="Src/Cli/VeloxDev.Cli.Protocol/VeloxDev.Cli.Protocol.csproj" />
+    <Project Path="Src/Cli/VeloxDev.Cli.Tasks/VeloxDev.Cli.Tasks.csproj" />
+    <Project Path="Src/Cli/VeloxDev.Cli.Sandbox/VeloxDev.Cli.Sandbox.csproj" />
     <Project Path="Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj" />
   </Folder>
   <Folder Name="/Core/">

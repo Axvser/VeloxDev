@@ -39,7 +39,7 @@ public class ToolPolicyTests
 
         foreach (var denied in new[]
                  {
-                     "SaveArchive", "LoadArchive", "LoadAssemblies", "ApplyBatch",
+                     "SaveArchive", "ApplyBatch",
                      "SetRedirectOnError", "ClearRedirectOnError",
                      "RunCompiledWorkflow", "GetNodeResult", "StartCompiledWorkflow",
                      "ContinueCompiledWorkflow", "PauseCompiledRun", "ListCompiledRuns",

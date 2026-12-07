@@ -8,12 +8,9 @@ using VeloxDev.Serialization;
 
 namespace VeloxDev.Cli;
 
-/// <summary>
-/// Archive-level operations that are not graph commands: reporting what is loaded, writing the document back,
-/// pulling in an assembly the archive did not declare, and switching documents without restarting.
-/// </summary>
+/// <summary>Archive-level operations that are not graph commands: report, save and batch edit.</summary>
 [McpServerToolType]
-internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient? worker = null)
+internal sealed class ArchiveTools(WorkflowSessionHost host)
 {
     [McpServerTool(Name = "ArchiveInfo", ReadOnly = true)]
     [Description("Reports the archive this process loaded: path, root type, node/link counts, execution mode, redirect target, checkpoint and log files, the dependency assemblies already loaded, the task/assembly-staging and run-log directories, and the Core version. Call this first when you are unsure which graph you are operating.")]
@@ -22,49 +19,6 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
         if (Reject(nameof(ArchiveInfo), readOnly: true) is { } denied) return denied;
         using var lease = host.Acquire();
         return lease.Session.Describe();
-    }
-
-    [McpServerTool(Name = "LoadArchive", Destructive = true, OpenWorld = true)]
-    [Description("Replaces the loaded workflow with another archive without restarting the server. Unsaved edits to the current graph are discarded. Active isolated run handles from the old archive are stopped and returned as retiredHandles; a replacement worker starts on the next StartCompiledWorkflow. Refused in --in-process-execution mode because run handles belong to the old session. The tool list stays valid; every tool resolves the new session.")]
-    public async Task<string> LoadArchive(
-        [Description("Path to the workflow document.")] string path,
-        [Description("Optional manifest path; defaults to <archive>.manifest.json when present.")] string? manifest = null,
-        [Description("Optional dependency assemblies to load before reading the document.")] string[]? assemblies = null,
-        [Description("Optional concrete tree type when the document carries no root $type.")] string? rootType = null,
-        [Description("Optional redirect target (0-based node index) to install for subsequent runs; omit for none.")] int? redirectOnError = null,
-        CancellationToken cancellationToken = default)
-    {
-        if (Reject(nameof(LoadArchive), readOnly: false) is { } denied) return denied;
-        if (string.IsNullOrWhiteSpace(path))
-            return Error("An archive path is required.");
-
-        var started = Stopwatch.GetTimestamp();
-        var auditArguments = JsonSerializer.Serialize(new { path, manifest, assemblies, rootType, redirectOnError });
-        try
-        {
-            // Retire before building the next session. A failure here leaves the current archive and its worker
-            // untouched; the caller can retry after resolving the worker's error.
-            var retired = worker is null
-                ? (IReadOnlyList<string>)[]
-                : await worker.RetireAllAsync(cancellationToken).ConfigureAwait(false);
-
-            await host.ReloadAsync(
-                new ArchiveRequest(path, manifest, assemblies ?? [], rootType),
-                redirectOnError,
-                cancellationToken).ConfigureAwait(false);
-
-            using var lease = host.Acquire();
-            var described = AddRetired(lease.Session.Describe(), retired);
-            host.RecordToolCall("LoadArchive", auditArguments, ok: true, described.Length,
-                Stopwatch.GetElapsedTime(started));
-            return described;
-        }
-        catch (Exception ex)
-        {
-            host.RecordToolCall("LoadArchive", auditArguments, ok: false, resultChars: 0,
-                Stopwatch.GetElapsedTime(started), ex.Message);
-            return Error($"The archive could not be loaded: {ex.Message}");
-        }
     }
 
     [McpServerTool(Name = "GetCapabilities", ReadOnly = true)]
@@ -95,10 +49,10 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
     }
 
     [McpServerTool(Name = "ApplyBatch", Destructive = true)]
-    [Description("Applies a JSON array of native graph-edit calls in one tool call: [{\"tool\":\"CreateNode\",\"arguments\":{...}}, ...]. Only Mutation and Layout tools are accepted. With stopOnError=true the server snapshots the graph first and, on the first failing operation, reloads that snapshot as the live session; the file is returned as stateFile and the previous archive is untouched. Refused with stopOnError under --in-process-execution. At most 100 operations.")]
+    [Description("Applies a JSON array of native graph-edit calls in one tool call: [{\"tool\":\"CreateNode\",\"arguments\":{...}}, ...]. Only Mutation and Layout tools are accepted. Task workers run node code in-process, so stopOnError=true is refused; pass false. At most 100 operations.")]
     public async Task<string> ApplyBatch(
         [Description("JSON array of {tool, arguments} objects.")] string operationsJson,
-        [Description("Stop at the first failure and reload the pre-batch snapshot. Default true.")] bool stopOnError = true,
+        [Description("Stop at the first failure. Task workers refuse true because rollback needs an isolated session.")] bool stopOnError = false,
         CancellationToken cancellationToken = default)
     {
         if (Reject(nameof(ApplyBatch), readOnly: false) is { } denied) return denied;
@@ -144,6 +98,13 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
 
         using var lease = host.Acquire();
         var session = lease.Session;
+        if (stopOnError)
+        {
+            return Error(
+                "ApplyBatch with stopOnError=true is unavailable in a task worker: all execution is in-process, " +
+                "and rollback needs an isolated session. Pass stopOnError=false.");
+        }
+
         var rejected = operations
             .Select(operation => operation.Tool)
             .Where(tool => !session.IsBatchableTool(tool))
@@ -156,78 +117,29 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
                 "archive, query and execution tools are not allowed.");
         }
 
-        if (stopOnError && session.InProcessExecution)
-        {
-            return Error(
-                "ApplyBatch with stopOnError is unavailable under --in-process-execution: rollback reloads the " +
-                "archive, which that mode refuses. Pass stopOnError=false or run without --in-process-execution.");
-        }
-
         var started = Stopwatch.GetTimestamp();
-        string? snapshotPath = null;
-        if (stopOnError)
+        var results = new List<object>();
+        var failedCount = 0;
+        for (var i = 0; i < operations.Count; i++)
         {
+            var (tool, arguments) = operations[i];
             try
             {
-                var archiveFull = Path.GetFullPath(session.ArchivePath);
-                var directory = Path.GetDirectoryName(archiveFull) ?? Path.GetTempPath();
-                snapshotPath = Path.Combine(directory, $".veloxdev-batch-{Guid.NewGuid():N}.json");
-                File.WriteAllText(
-                    snapshotPath,
-                    session.Scope.Tree.Serialize(SerializationOptions.Create().WithCompact()));
+                var raw = await host.InvokeToolAsync(tool, arguments, cancellationToken).ConfigureAwait(false);
+                var text = raw?.ToString() ?? string.Empty;
+                var isError = IsErrorResult(text);
+                if (isError) failedCount++;
+                results.Add(new
+                {
+                    index = i,
+                    ok = !isError,
+                    result = text.Length > 1000 ? text[..1000] + "…" : text,
+                });
             }
             catch (Exception ex)
             {
-                return Error($"Could not write the rollback snapshot: {ex.Message}");
-            }
-        }
-
-        var results = new List<object>();
-        var failedCount = 0;
-        var rolledBack = false;
-        try
-        {
-            for (var i = 0; i < operations.Count; i++)
-            {
-                var (tool, arguments) = operations[i];
-                try
-                {
-                    var raw = await host.InvokeToolAsync(tool, arguments, cancellationToken).ConfigureAwait(false);
-                    var text = raw?.ToString() ?? string.Empty;
-                    var isError = IsErrorResult(text);
-                    if (isError) failedCount++;
-                    results.Add(new
-                    {
-                        index = i,
-                        tool,
-                        ok = !isError,
-                        result = text.Length > 1000 ? text[..1000] + "…" : text,
-                    });
-                    if (isError && stopOnError) break;
-                }
-                catch (Exception ex)
-                {
-                    failedCount++;
-                    results.Add(new { index = i, tool, ok = false, error = ex.Message });
-                    if (stopOnError) break;
-                }
-            }
-
-            if (failedCount > 0 && stopOnError && snapshotPath is not null)
-            {
-                await host.ReloadAsync(
-                    new ArchiveRequest(snapshotPath, null, [], null),
-                    redirectOnError: null,
-                    cancellationToken).ConfigureAwait(false);
-                rolledBack = true;
-            }
-        }
-        finally
-        {
-            if (!rolledBack && snapshotPath is not null)
-            {
-                try { File.Delete(snapshotPath); }
-                catch { /* the snapshot is disposable when the caller did not take it */ }
+                failedCount++;
+                results.Add(new { index = i, ok = false, error = ex.Message });
             }
         }
 
@@ -236,12 +148,6 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
             status = failedCount > 0 ? "error" : "ok",
             operationCount = operations.Count,
             failedCount,
-            rolledBack,
-            stateFile = rolledBack ? snapshotPath : null,
-            note = rolledBack
-                ? "The session was reloaded from the pre-batch snapshot; the previous archive file is untouched. " +
-                  "Call SaveArchive with the intended path to persist the restored graph."
-                : null,
             results,
         });
 
@@ -348,55 +254,6 @@ internal sealed class ArchiveTools(WorkflowSessionHost host, WorkerControlClient
                 if (Environment.TickCount64 >= deadline) return null;
                 Thread.Sleep(100);
             }
-        }
-    }
-
-    [McpServerTool(Name = "LoadAssemblies", Destructive = true, OpenWorld = true)]
-    [Description("Loads dependency assemblies into this process so their component types become creatable. Loading runs the assembly's code (module initializers), so pass only files you trust. Use it when a type the graph or the task needs is not in ListCreatableTypes. Paths are resolved against the process working directory.")]
-    public string LoadAssemblies(
-        [Description("Absolute or working-directory-relative paths of .NET assemblies to load.")] string[] paths)
-    {
-        if (Reject(nameof(LoadAssemblies), readOnly: false) is { } denied) return denied;
-        if (paths is null || paths.Length == 0)
-            return Error("At least one assembly path is required.");
-
-        var started = Stopwatch.GetTimestamp();
-        var auditArguments = JsonSerializer.Serialize(new { paths });
-        try
-        {
-            using var lease = host.Acquire();
-            var loaded = lease.Session.LoadAssemblies(paths);
-            var compatibility = lease.Session.Plugins.Compatibility;
-            var response = JsonSerializer.Serialize(new
-            {
-                status = "ok",
-                loaded,
-                warnings = lease.Session.Plugins.Warnings,
-                // The answer a caller usually wants right after loading a DLL: did it reference a different
-                // Core / Extensions.Agent than this host? ArchiveInfo repeats it session-wide.
-                compatibility = new
-                {
-                    status = compatibility.Status,
-                    mismatches = compatibility.Mismatches.Select(mismatch => new
-                    {
-                        assembly = mismatch.Assembly,
-                        reference = mismatch.Reference,
-                        wanted = mismatch.Wanted?.ToString(),
-                        loaded = mismatch.Loaded?.ToString(),
-                        majorMismatch = mismatch.MajorMismatch,
-                    }),
-                },
-                message = "The assemblies are loaded and their registered component types are available to ListCreatableTypes.",
-            });
-            host.RecordToolCall("LoadAssemblies", auditArguments, ok: true, response.Length,
-                Stopwatch.GetElapsedTime(started));
-            return response;
-        }
-        catch (Exception ex)
-        {
-            host.RecordToolCall("LoadAssemblies", auditArguments, ok: false, resultChars: 0,
-                Stopwatch.GetElapsedTime(started), ex.Message);
-            return Error($"A dependency assembly could not be loaded: {ex.Message}");
         }
     }
 

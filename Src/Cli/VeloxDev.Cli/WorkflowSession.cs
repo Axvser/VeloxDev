@@ -56,7 +56,6 @@ internal sealed class WorkflowSession : IAsyncDisposable
     private readonly HashSet<string> _readOnlyPolicyNames;
     private readonly CliPluginHost? _pluginHost;
     private readonly IReadOnlyList<string> _allowedCommands;
-    private readonly List<string> _latePluginWarnings = [];
 
     private WorkflowSession(
         string archivePath,
@@ -68,16 +67,11 @@ internal sealed class WorkflowSession : IAsyncDisposable
         RedirectPolicy redirect,
         bool executionEnabled,
         bool inProcessExecution,
-        int workerKillGraceMs,
         string? workspace,
-        bool singleArchive,
         bool runCsv,
-        int? workerMaxMemoryMb,
         TextWriterLogWriter? ownedLogWriter,
         CliPluginHost? pluginHost,
-        IReadOnlyList<string> allowedCommands,
-        IReadOnlyList<string> configFiles,
-        ProjectConfigState projectConfig)
+        IReadOnlyList<string> allowedCommands)
     {
         ArchivePath = archivePath;
         ManifestPath = manifestPath;
@@ -89,16 +83,11 @@ internal sealed class WorkflowSession : IAsyncDisposable
         Redirect = redirect;
         ExecutionEnabled = executionEnabled;
         InProcessExecution = inProcessExecution;
-        WorkerKillGraceMs = workerKillGraceMs;
         Workspace = workspace;
-        SingleArchive = singleArchive;
         RunCsvEnabled = runCsv;
-        WorkerMaxMemoryMb = workerMaxMemoryMb;
         _ownedLogWriter = ownedLogWriter;
         _pluginHost = pluginHost;
         _allowedCommands = allowedCommands;
-        ConfigFiles = configFiles;
-        ProjectConfig = projectConfig;
         _tools = BuildExposedFunctions().ToDictionary(
             t => t.Function.Name, t => t.Function, StringComparer.OrdinalIgnoreCase);
         _readOnlyPolicyNames = BuildReadOnlyPolicyNames();
@@ -131,43 +120,14 @@ internal sealed class WorkflowSession : IAsyncDisposable
     /// </summary>
     public bool InProcessExecution { get; }
 
-    /// <summary>How long the server waits past a worker's timeout before killing it.</summary>
-    public int WorkerKillGraceMs { get; }
-
     /// <summary>The optional path sandbox every read/write is checked against.</summary>
     public string? Workspace { get; }
-
-    /// <summary>
-    /// When true the process serves exactly one document: <c>LoadArchive</c> is refused, so runtime IDs stay
-    /// valid for the whole process lifetime.
-    /// </summary>
-    public bool SingleArchive { get; }
 
     /// <summary>Whether every execution result also gets a CSV log under the task directory.</summary>
     public bool RunCsvEnabled { get; }
 
-    /// <summary>The worker heap limit in MiB, or <c>null</c> for the runtime default.</summary>
-    public int? WorkerMaxMemoryMb { get; }
-
     /// <summary>Component commands the generic command tools may invoke.</summary>
     public IReadOnlyList<string> AllowedCommands => _allowedCommands;
-
-    // 启动时实际读入的配置文件，按优先级从低到高。只报路径，供诊断定位「哪个文件生效了」。
-    public IReadOnlyList<string> ConfigFiles { get; }
-
-    // 自动发现的项目配置的信任状态，以及未信任时被忽略的危险键。
-    public ProjectConfigState ProjectConfig { get; }
-
-    // 诊断只报文件、信任状态与被拒绝的键名，不回显配置值（其中可能有 token 或路径）。
-    private object? DescribeProjectConfig()
-        => ProjectConfig.File is null
-            ? null
-            : new
-            {
-                file = ProjectConfig.File,
-                trusted = ProjectConfig.Trusted,
-                ignoredKeys = ProjectConfig.IgnoredKeys,
-            };
 
     /// <summary>The plugins discovered from the assemblies this session loaded.</summary>
     internal CliPluginHost? PluginHost => _pluginHost;
@@ -204,17 +164,11 @@ internal sealed class WorkflowSession : IAsyncDisposable
         {
             status = "ok",
             archive = ArchivePath,
-            configFiles = ConfigFiles,
-            projectConfig = DescribeProjectConfig(),
-            configWarnings = ProjectConfig.Warnings,
             rootType = Scope.Tree.GetType().FullName,
             executionMode = ExecutionMode,
             serviceRoot = WorkflowServices.Root is not null,
             // 插件是否把某个 root attach 上来；serviceRoot 看的是进程级 facade，可能属于别的宿主。
             pluginRootAttached = _pluginHost?.RootAttached ?? false,
-            // 只报路径与保留数，不建目录：诊断是只读调用，不该在磁盘上留下副作用。
-            stateDirectory = WorkerStatePaths.ResolveDirectory(Workspace),
-            stateRetention = WorkerStatePaths.RetainedStateFiles,
             allowedCommands = _allowedCommands,
             pluginTrust = PluginTrust(),
             plugins = DescribePlugins(),
@@ -249,7 +203,6 @@ internal sealed class WorkflowSession : IAsyncDisposable
     {
         var warnings = new List<string>(Plugins.Warnings);
         if (_pluginHost is not null) warnings.AddRange(_pluginHost.Warnings);
-        warnings.AddRange(_latePluginWarnings);
         return warnings;
     }
 
@@ -396,7 +349,6 @@ internal sealed class WorkflowSession : IAsyncDisposable
             if (allowedCommands.Length > 0) scope.WithAllowedGenericCommands(allowedCommands);
 
             // Loaded assemblies register their [AgentContext] types in their module initializers; this copies them
-            // into the prompt-facing customer sets. It is idempotent, so LoadAssemblies can call it again later.
             scope.WithAutoDiscovery(AgentLanguages.English);
 
             // Every compiled run gets the same host policy object; the agent can change its target between runs.
@@ -424,9 +376,8 @@ internal sealed class WorkflowSession : IAsyncDisposable
 
             return new WorkflowSession(
                 archive.Path, archive.ManifestPath, checkpointFile, logFile ?? logWriter?.Path, scope, plugins, redirect,
-                execution, inProcess, options.WorkerKillGraceMs, workspace, options.SingleArchive,
-                !options.NoRunCsv, options.WorkerMaxMemoryMb, ownsLogWriter ? logWriter : null,
-                pluginHost, allowedCommands, options.ConfigFiles, options.ProjectConfig);
+                execution, inProcess, workspace, !options.NoRunCsv, ownsLogWriter ? logWriter : null,
+                pluginHost, allowedCommands);
         }
         catch
         {
@@ -439,17 +390,21 @@ internal sealed class WorkflowSession : IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// The tools this archive exposes over MCP, annotated for the client's approval UI.
-    /// <para>
-    /// Each tool is a stable proxy bound to <paramref name="host"/>, not to this session's toolkit. That is what
-    /// makes <c>LoadArchive</c> possible without re-registering tools: the proxy resolves the current session at
-    /// call time, while the name, description and schema come from this (the startup) session.
-    /// </para>
-    /// </summary>
+    /// <summary>The tools this session exposes, annotated for the client's approval UI.</summary>
     public IReadOnlyList<McpServerTool> CreateMcpTools(WorkflowSessionHost host)
+        => [.. CreateToolFunctions(host).Select(tool => McpServerTool.Create(
+            new SessionBoundAIFunction(host, tool.Function, tool.PolicyReadOnly),
+            new McpServerToolCreateOptions
+            {
+                ReadOnly = tool.ReadOnly,
+                Destructive = tool.Destructive,
+                OpenWorld = tool.OpenWorld,
+            }))];
+
+    /// <summary>The native tools this session exposes, before any MCP transport is involved.</summary>
+    internal IReadOnlyList<ToolFunction> CreateToolFunctions(WorkflowSessionHost host)
     {
-        var tools = new List<McpServerTool>();
+        var tools = new List<ToolFunction>();
         foreach (var (function, mutating, executable) in BuildExposedFunctions())
         {
             // The read-only profile uses the toolkit's categories, not a name list. Layout is excluded whole:
@@ -457,16 +412,26 @@ internal sealed class WorkflowSession : IAsyncDisposable
             var policyReadOnly = _readOnlyPolicyNames.Contains(function.Name);
             if (!host.Policy.IsAllowed(function.Name, policyReadOnly)) continue;
 
-            tools.Add(McpServerTool.Create(new SessionBoundAIFunction(host, function, policyReadOnly), new McpServerToolCreateOptions
-            {
-                ReadOnly = !mutating && !executable,
-                Destructive = mutating || executable,
-                OpenWorld = executable,
-            }));
+            tools.Add(new ToolFunction(
+                function,
+                ReadOnly: !mutating && !executable,
+                Destructive: mutating || executable,
+                OpenWorld: executable,
+                PolicyReadOnly: policyReadOnly));
         }
 
         return tools;
     }
+
+    /// <summary>Points the default save operation at the task's canonical archive instead of the runtime copy.</summary>
+    internal void UseSaveTarget(string path) => ArchivePath = path;
+
+    internal sealed record ToolFunction(
+        AIFunction Function,
+        bool ReadOnly,
+        bool Destructive,
+        bool OpenWorld,
+        bool PolicyReadOnly);
 
     /// <summary>The exposed native tool with this name, or <c>null</c> when this session does not have it.</summary>
     internal AIFunction? FindTool(string name)
@@ -533,38 +498,6 @@ internal sealed class WorkflowSession : IAsyncDisposable
     /// <summary>Sets or clears the host-level redirect fallback. The index is validated against the live tree.</summary>
     public void SetRedirectOnError(int? nodeIndex) => Redirect.Set(nodeIndex);
 
-    /// <summary>Loads additional dependency assemblies and refreshes the agent-visible type registry.</summary>
-    public IReadOnlyList<string> LoadAssemblies(IEnumerable<string> paths)
-    {
-        var loaded = new List<string>();
-        var assemblies = new List<Assembly>();
-        foreach (var path in paths)
-        {
-            var full = System.IO.Path.GetFullPath(path);
-            WorkspaceRule.Ensure(Workspace, full, "Dependency assembly");
-            assemblies.Add(Plugins.Load(full));
-            loaded.Add(full);
-        }
-
-        if (_pluginHost is not null)
-        {
-            _pluginHost.ReportLateAssemblies(assemblies);
-        }
-        else
-        {
-            foreach (var type in CliPluginHost.DiscoverPluginTypes(assemblies))
-            {
-                var warning =
-                    $"Plugin '{type.FullName}' was loaded after the session started; restart the process to activate it.";
-                if (!_latePluginWarnings.Contains(warning, StringComparer.Ordinal))
-                    _latePluginWarnings.Add(warning);
-            }
-        }
-
-        Scope.WithAutoDiscovery(AgentLanguages.English);
-        return loaded;
-    }
-
     // dryRun 只序列化并报告，不碰磁盘、不改 ArchivePath；backup 在替换前留一份 .bak；
     // compact 使用无空白格式，默认开启，避免每次保存都把 13 MB 的缩进文档写出去。
     public SaveArchiveResult SaveArchive(
@@ -627,8 +560,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
     {
         var tools = new List<string>(CreateMcpTools(host).Select(tool => tool.ProtocolTool.Name));
 
-        // 归档级工具与隔离执行工具由 McpHost 直接注册，不在 CreateMcpTools 的会话工具面里。用同一份策略和
-        // 同一份反射目录补上，避免手写清单与 Registration 分叉；执行/句柄整组按非只读处理。
+        // 归档级工具不在 CreateMcpTools 的会话工具面里；用同一份策略和反射目录补上。
         foreach (var (name, readOnly) in ToolRegistrar.Describe(typeof(ArchiveTools)))
         {
             if (host.Policy.IsAllowed(name, readOnly)) tools.Add(name);
@@ -636,21 +568,8 @@ internal sealed class WorkflowSession : IAsyncDisposable
 
         if (ExecutionEnabled)
         {
-            // RedirectTools 在两种执行模式下都由 McpHost 直接注册；漏掉它们会让 GetCapabilities 比客户端实际看到的少两个。
+            // RedirectTools 由 TaskToolCatalog 直接注册；漏掉它们会让 GetCapabilities 比客户端实际看到的少两个。
             foreach (var (name, _) in ToolRegistrar.Describe(typeof(RedirectTools), _ => false))
-            {
-                if (host.Policy.IsAllowed(name, false)) tools.Add(name);
-            }
-        }
-
-        if (ExecutionEnabled && !InProcessExecution)
-        {
-            foreach (var (name, _) in ToolRegistrar.Describe(typeof(ExecutionTools), _ => false))
-            {
-                if (host.Policy.IsAllowed(name, false)) tools.Add(name);
-            }
-
-            foreach (var (name, _) in ToolRegistrar.Describe(typeof(WorkerHandleTools), _ => false))
             {
                 if (host.Policy.IsAllowed(name, false)) tools.Add(name);
             }
@@ -673,17 +592,13 @@ internal sealed class WorkflowSession : IAsyncDisposable
         {
             status = "ok",
             archive = ArchivePath,
-            configFiles = ConfigFiles,
-            projectConfig = DescribeProjectConfig(),
-            configWarnings = ProjectConfig.Warnings,
             rootType = Scope.Tree.GetType().FullName,
             nodeCount = Scope.Tree.Nodes.Count,
             linkCount = Scope.Tree.Links.Count,
             executionEnabled = ExecutionEnabled,
             executionMode = ExecutionMode,
             inProcessExecution = InProcessExecution,
-            singleArchive = SingleArchive,
-            runtimeIdScope = SingleArchive ? "process" : "loaded-graph",
+            runtimeIdScope = "worker",
             maxToolResultChars = Scope.MaxToolResultChars,
             workspace = Workspace,
             assemblyCopy = Plugins.CopyAssemblies,
@@ -713,15 +628,9 @@ internal sealed class WorkflowSession : IAsyncDisposable
             status = "ok",
             archive = ArchivePath,
             manifest = ManifestPath,
-            configFiles = ConfigFiles,
-            projectConfig = DescribeProjectConfig(),
-            configWarnings = ProjectConfig.Warnings,
             rootType = Scope.Tree.GetType().FullName,
-            singleArchive = SingleArchive,
-            runtimeIdScope = SingleArchive ? "process" : "loaded-graph",
-            idStability = SingleArchive
-                ? "stable for the process lifetime"
-                : "stable until LoadArchive replaces the graph; start a new process to keep IDs",
+            runtimeIdScope = "worker",
+            idStability = "stable for the worker lifetime",
             nodeCount = Scope.Tree.Nodes.Count,
             linkCount = Scope.Tree.Links.Count,
             executionEnabled = ExecutionEnabled,
@@ -758,36 +667,6 @@ internal sealed class WorkflowSession : IAsyncDisposable
             coreVersion = typeof(VeloxDev.WorkflowSystem.ITreeComponent).Assembly.GetName().Version?.ToString(),
             extensionVersion = typeof(WorkflowAgentScope).Assembly.GetName().Version?.ToString(),
         });
-
-    /// <summary>The instructions the server sends during initialization.</summary>
-    public string BuildInstructions()
-    {
-        var execution = !ExecutionEnabled
-            ? "Node execution is disabled for this process. Inspect and edit the graph; run it with a process started with --allow-execution."
-            : InProcessExecution
-                ? "Node execution is enabled in-process: RunCompiledWorkflow, StartCompiledWorkflow, pause/resume/status and the node-level execution tools are available."
-                : "Node execution is enabled in an isolated worker: RunCompiledWorkflow and GetNodeResult run in a child process; StartCompiledWorkflow / PauseCompiledRun / ResumeCompiledRun / StopCompiledRun / GetCompiledRunStatus / ListCompiledRuns are proxied to that worker. Use SetRedirectOnError to install a host-level fallback for nodes that do not implement IRedirectable.";
-
-        return $"""
-            You are operating the VeloxDev workflow currently loaded in this server.
-            The graph is live in this process; do not edit the JSON file directly while this server is running.
-
-            Orient with GetWorkflowSummary and ListNodes. Use ListCreatableTypes before CreateNode, and GetNodeDetail
-            before changing a node you did not just create. Every structural edit goes through a component command, so
-            Undo and Redo work exactly as they do in the editor.
-
-            Save with SaveArchive when the graph should survive this process. LoadArchive switches to another
-            document; unsaved edits to the current graph are discarded. Runtime IDs belong to the loaded graph:
-            they stay valid while it lives, and with --single-archive LoadArchive is refused so they last for the
-            process. {execution}
-
-            Dependencies are copied to tasks/<taskId>_<timestamp>/ beside this executable before they are loaded,
-            so the source project's build output stays unlocked. ArchiveInfo.assemblyStaging names that directory;
-            --no-assembly-copy disables the copy. Execution results are also written as
-            tasks/<taskId>_<timestamp>/runs/<timestamp>.csv; the result's csvFile names the file, and --no-run-csv
-            disables it. Read ArchiveInfo or GetCapabilities for taskDirectory / runLogDirectory / runCsv.
-            """;
-    }
 
     /// <summary>
     /// The concrete tree type to read the document into. When nothing names one, the framework base is the

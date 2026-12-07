@@ -64,6 +64,8 @@
 	<ItemGroup>
 		<ProjectReference Include="..\..\Extensions\VeloxDev.Extensions.Agent\VeloxDev.Extensions.Agent.csproj" />
 		<ProjectReference Include="..\VeloxDev.Cli.Protocol\VeloxDev.Cli.Protocol.csproj" />
+		<ProjectReference Include="..\VeloxDev.Cli.Tasks\VeloxDev.Cli.Tasks.csproj" />
+		<ProjectReference Include="..\VeloxDev.Cli.Sandbox\VeloxDev.Cli.Sandbox.csproj" />
 		<ProjectReference Include="..\..\Extensions\VeloxDev.Extensions.DependencyInjection\VeloxDev.Extensions.DependencyInjection.csproj" Condition="'$(Configuration)' == 'Debug' Or '$(VeloxDevLocalCore)' == 'true'" />
 		<PackageReference Include="VeloxDev.Extensions.DependencyInjection" Version="14.0.0" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
 	</ItemGroup>

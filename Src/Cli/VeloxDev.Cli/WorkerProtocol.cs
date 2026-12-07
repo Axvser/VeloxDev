@@ -29,6 +29,14 @@ internal sealed class WorkerFrame
     public int? Port { get; set; }
     public int? Pid { get; set; }
     public string? Token { get; set; }
+    public string? Tool { get; set; }
+    public Dictionary<string, JsonElement>? Args { get; set; }
+    public string? TaskId { get; set; }
+    public string? SurfaceHash { get; set; }
+    public string[]? Tools { get; set; }
+    public long? Revision { get; set; }
+    public bool? Dirty { get; set; }
+    public bool? Save { get; set; }
 }
 
 internal static class WorkerProtocol

@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace VeloxDev.Cli;
 
-/// <summary>What to load, independent of where the request came from (startup options or the LoadArchive tool).</summary>
+/// <summary>What to load; task import and the worker treat it as a fixed request.</summary>
 internal sealed record ArchiveRequest(
     string Path,
     string? Manifest = null,
