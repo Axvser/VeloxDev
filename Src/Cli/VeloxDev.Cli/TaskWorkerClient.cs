@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using System.Reflection;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using VeloxDev.Cli.Sandbox;
@@ -354,13 +353,12 @@ internal sealed class TaskWorkerClient : IAsyncDisposable
 
     private static (string Executable, string[] Prefix) WorkerCommand()
     {
-        var processPath = Environment.ProcessPath ?? "dotnet";
-        var entry = Assembly.GetEntryAssembly()?.Location;
-        var isDotnet = string.Equals(
-            Path.GetFileNameWithoutExtension(processPath), "dotnet", StringComparison.OrdinalIgnoreCase);
-        if (isDotnet && !string.IsNullOrWhiteSpace(entry))
-            return (processPath, [entry, "taskworker"]);
-        return (processPath, ["taskworker"]);
+        // The router may be embedded in a test runner; the worker must always be this CLI's entry assembly,
+        // not Environment.ProcessPath.
+        var cliAssembly = typeof(TaskWorkerClient).Assembly.Location;
+        if (string.IsNullOrWhiteSpace(cliAssembly))
+            throw new TaskStoreException("The CLI assembly location is unavailable; cannot start a task worker.");
+        return ("dotnet", [cliAssembly, "taskworker"]);
     }
 
     internal static string ContainerTaskDirectory(TaskDirectory task)
