@@ -18,6 +18,8 @@ internal sealed class CliOptions
         a .task.json, a source/ directory and a disposable runtime/ snapshot.
 
         MCP options:
+          --config <path>                Optional host config JSON. Command-line options win; paths inside
+                                         the file resolve relative to the file's directory.
           --workspace <dir>              Required. The only path root for the host.
           --sandbox <mode>               auto | native | windows | docker | best-effort.
           --docker-image <image>         Image for --sandbox docker (default veloxdev-taskworker:local).
@@ -67,6 +69,10 @@ internal sealed class CliOptions
           veloxdev task import --workspace <dir> --id <task-id> --source-archive path
                                [--manifest path] [--assembly path]... [--root-type name]
           veloxdev task delete --workspace <dir> --id <task-id> [--permanent]
+
+        The host config accepts only host-level keys (workspace, sandbox, worker limits, HTTP/TLS,
+        policy, logging). It has no archive, manifest or assembly keys and no inline bearer token;
+        use httpTokenFile for the token. Unknown keys are refused by name.
 
         The task manifest carries assemblies, packages, rootType and allowedCommands, but it never
         grants execution or changes the tool surface. --allow-execution and --allow-command are
