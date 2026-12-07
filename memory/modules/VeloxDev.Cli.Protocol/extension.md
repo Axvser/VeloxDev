@@ -18,7 +18,7 @@
    }
    ```
 
-3. 把程序集放进 manifest `assemblies` 或 `--assembly`。
+3. 用 `CreateTask` / `task create` 把程序集导入任务的 `source/lib/`，或让源 manifest 列出它。
 4. 用 `GetHostDiagnostics` 核对：`plugins[].services` 有注册项，`nodes[].helper` 不是 `ContainerNodeHelper`。
 
 ## 二、看着能编译但错的捷径
@@ -29,7 +29,7 @@
 | 在 `Configure` 里解析服务 | 容器尚未构建，`GetService` 返回 null |
 | 用工厂注册 `IHelperLocator` | CLI 需要在配置期合成 locator，只接受实例 |
 | 两个插件注册同一个非 locator 服务 | `CliServiceRegistry` 抛错；不要指望 last-wins |
-| 依赖 `LoadAssemblies` 动态补插件 | root 已建好，`ReportLateAssemblies` 只报「重启」 |
+| 在 worker 运行后直接改 `source/lib` | worker 只加载 `runtime/<openId>/` 快照；关闭后重新导入才生效 |
 | 在 worker 节点级执行后期望活树更新 | worker 用独立 `nodeSession`，结果只有 `stateFile` |
 
 ## 三、加一个服务作用域
@@ -47,6 +47,6 @@
 |---|---|
 | `WorkflowSession.Create` | root 必须在反序列化之前 attach |
 | `WorkflowSession.DisposeAsync` | 插件与会话同生命周期 |
-| `WorkerControlServer` / `WorkerRunner` | worker 也要跑同一份发现；隔离执行与服务器共享同一批插件 |
+| `TaskWorkerHost` | 每个任务 worker 在反序列化前建 root；插件实例每任务一份 |
 | `PluginLoader.CheckVersionsUnsafe` | `VeloxDev.Cli.Protocol` 版本漂移要说出来 |
 | `ArchiveInfo` / `GetCapabilities` / `GetHostDiagnostics` | 插件与 helper 的可观测面 |
