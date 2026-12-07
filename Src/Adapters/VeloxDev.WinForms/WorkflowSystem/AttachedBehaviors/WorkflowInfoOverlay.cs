@@ -476,11 +476,15 @@ public sealed class WorkflowInfoOverlay : VisualElement
         var visibleLinks = 0;
         foreach (var item in items)
         {
-            if (item is INodeComponent)
+            // VisibleItems is virtualized and may briefly retain a removed node or link.
+            // Only count items that still belong to the tree; the totals come from the same snapshot.
+            if (item is INodeComponent node)
             {
-                visibleNodes++;
+                if (_tree.Nodes.Contains(node)) visibleNodes++;
             }
-            else if (item is ILinkComponent link && !ReferenceEquals(link, _tree.VirtualLink))
+            else if (item is ILinkComponent link
+                     && !ReferenceEquals(link, _tree.VirtualLink)
+                     && _tree.Links.Contains(link))
             {
                 visibleLinks++;
             }
