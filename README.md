@@ -1,20 +1,57 @@
 <div align="center">
 
+<img src="Assets/veloxdev-logo.png" width="96" height="96" alt="VeloxDev logo">
+
+# VeloxDev
+
+**Backend-first node & dataflow workflow engine for .NET.**
+
+[![NuGet](https://img.shields.io/nuget/v/VeloxDev.Core?logo=nuget&label=NuGet)](https://www.nuget.org/packages/VeloxDev.Core)
+[![Claude Code](https://img.shields.io/badge/Claude%20Code-skills-d97757)](skills/)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE.txt)
+
+<img src="Assets/veloxdev-promo.gif" width="100%" alt="VeloxDev tour: graph, view model, four layers, telemetry, agent, CLI, adapters">
+
+<sub>**The VeloxDev tour**</sub>
+
+</div>
+
 ## Skills
 
-Install or update every skill in one line:
+Install or update every skill.
+
+Windows PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/Axvser/VeloxDev/master/skills/veloxdev-install-skills/scripts/fetch_skills.py -OutFile fetch_skills.py; py -3 fetch_skills.py --dest $HOME\.claude\skills
+irm https://raw.githubusercontent.com/Axvser/VeloxDev/master/skills/veloxdev-install-skills/scripts/fetch_skills.py -OutFile fetch_skills.py; python fetch_skills.py --dest $HOME\.claude\skills
 ```
 
-The manifest records which files it manages, so rerunning the same line writes new and changed files and removes the files of skills that left the repository.
+macOS / Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Axvser/VeloxDev/master/skills/veloxdev-install-skills/scripts/fetch_skills.py -o fetch_skills.py
+python3 fetch_skills.py --dest ~/.claude/skills
+```
+
+Requires Python 3.7+; on Windows `py -3` is equivalent when the Python launcher is installed. The manifest records which files it manages, so rerunning the same commands writes new and changed files and removes the files of skills that left the repository.
 
 ## CLI (MCP)
 
+Windows PowerShell:
+
 ```powershell
-dotnet tool install --global VeloxDev.Cli; if ($LASTEXITCODE -ne 0) { dotnet tool update --global VeloxDev.Cli }
+dotnet tool install --global VeloxDev.Cli
+if ($LASTEXITCODE -ne 0) { dotnet tool update --global VeloxDev.Cli }
 ```
+
+macOS / Linux:
+
+```bash
+dotnet tool install --global VeloxDev.Cli || dotnet tool update --global VeloxDev.Cli
+export PATH="$PATH:$HOME/.dotnet/tools"
+```
+
+Requires the .NET 8 or newer runtime. On Unix the global tool lands in `~/.dotnet/tools`; add it to `PATH` as shown.
 
 `veloxdev mcp --workspace C:/work` starts the one MCP server. It is loaded once, exposes one static tool list, and routes every task-scoped call by `taskId` to an isolated worker. Tasks live under `C:/work/tasks/<uuid>/`; `ListTasks` and `CreateTask` manage them.
 
@@ -94,11 +131,23 @@ veloxdev task delete --workspace C:/work --id <task-id> --permanent
 
 ## Quick start
 
+Windows (WPF):
+
 ```powershell
 dotnet add package VeloxDev.WPF
 dotnet add package VeloxDev.Extensions.DependencyInjection
 dotnet add package VeloxDev.Extensions.Telemetry
 ```
+
+macOS / Linux (Avalonia):
+
+```bash
+dotnet add package VeloxDev.Avalonia
+dotnet add package VeloxDev.Extensions.DependencyInjection
+dotnet add package VeloxDev.Extensions.Telemetry
+```
+
+WPF is Windows-only; the WPF packages and `wpf-v-*` templates are for Windows. On macOS/Linux use Avalonia and `ava-v-*`.
 
 **Component** · **Helper** · **View** · **DI**
 
@@ -127,9 +176,18 @@ public sealed class BiasNodeHelper : NodeHelper<BiasNodeViewModel>
 
 ### View
 
+Windows (WPF):
+
 ```powershell
 dotnet new install VeloxDev.WPF.Templates
 dotnet new wpf-v-node -n NodeView -ns MyApp.Views
+```
+
+macOS / Linux (Avalonia):
+
+```bash
+dotnet new install VeloxDev.Avalonia.Templates
+dotnet new ava-v-node -n NodeView -ns MyApp.Views
 ```
 
 ### DI
