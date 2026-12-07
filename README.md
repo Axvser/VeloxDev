@@ -37,21 +37,12 @@ Requires Python 3.7+; on Windows `py -3` is equivalent when the Python launcher 
 
 ## CLI (MCP)
 
-Windows PowerShell:
-
 ```powershell
 dotnet tool install --global VeloxDev.Cli
-if ($LASTEXITCODE -ne 0) { dotnet tool update --global VeloxDev.Cli }
+dotnet tool update --global VeloxDev.Cli
 ```
 
-macOS / Linux:
-
-```bash
-dotnet tool install --global VeloxDev.Cli || dotnet tool update --global VeloxDev.Cli
-export PATH="$PATH:$HOME/.dotnet/tools"
-```
-
-Requires the .NET 8 or newer SDK to install; the tool runs on .NET 8 or newer. On Unix the global tool lands in `~/.dotnet/tools`; add it to `PATH` as shown.
+Requires the .NET 8 or newer SDK; the tool runs on .NET 8 or newer. On Unix, add `~/.dotnet/tools` to `PATH` if it is not already there.
 
 `veloxdev mcp --workspace C:/work` starts the one MCP server. It is loaded once, exposes one static tool list, and routes every task-scoped call by `taskId` to an isolated worker. Tasks live under `C:/work/tasks/<uuid>/`; `ListTasks` and `CreateTask` manage them.
 
@@ -131,23 +122,11 @@ veloxdev task delete --workspace C:/work --id <task-id> --permanent
 
 ## Quick start
 
-Windows (WPF):
-
 ```powershell
 dotnet add package VeloxDev.WPF
 dotnet add package VeloxDev.Extensions.DependencyInjection
 dotnet add package VeloxDev.Extensions.Telemetry
 ```
-
-macOS / Linux (Avalonia):
-
-```bash
-dotnet add package VeloxDev.Avalonia
-dotnet add package VeloxDev.Extensions.DependencyInjection
-dotnet add package VeloxDev.Extensions.Telemetry
-```
-
-WPF is Windows-only; the WPF packages and `wpf-v-*` templates are for Windows. On macOS/Linux use Avalonia and `ava-v-*`.
 
 **Component** · **Helper** · **View** · **DI**
 
@@ -176,18 +155,9 @@ public sealed class BiasNodeHelper : NodeHelper<BiasNodeViewModel>
 
 ### View
 
-Windows (WPF):
-
 ```powershell
 dotnet new install VeloxDev.WPF.Templates
 dotnet new wpf-v-node -n NodeView -ns MyApp.Views
-```
-
-macOS / Linux (Avalonia):
-
-```bash
-dotnet new install VeloxDev.Avalonia.Templates
-dotnet new ava-v-node -n NodeView -ns MyApp.Views
 ```
 
 ### DI

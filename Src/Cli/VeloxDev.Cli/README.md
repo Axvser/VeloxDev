@@ -14,23 +14,13 @@ veloxdev mcp --workspace C:/work
 
 ## Install
 
-Windows PowerShell:
-
 ```powershell
 dotnet tool install --global VeloxDev.Cli
-if ($LASTEXITCODE -ne 0) { dotnet tool update --global VeloxDev.Cli }
+dotnet tool update --global VeloxDev.Cli
 veloxdev --version
 ```
 
-macOS / Linux:
-
-```bash
-dotnet tool install --global VeloxDev.Cli || dotnet tool update --global VeloxDev.Cli
-export PATH="$PATH:$HOME/.dotnet/tools"
-veloxdev --version
-```
-
-Installation requires the .NET 8+ SDK. The CLI is a framework-dependent `net8.0` tool and rolls forward to newer runtimes. On Unix the global tool lands in `~/.dotnet/tools`.
+Installation requires the .NET 8+ SDK. The CLI is a framework-dependent `net8.0` tool and rolls forward to newer runtimes. On Unix, add `~/.dotnet/tools` to `PATH` if it is not already there.
 
 ## Client configuration
 
