@@ -207,7 +207,7 @@ internal static class TaskWorkerHost
                                     var arguments = BuildArguments(frame.Tool, frame.Args);
                                     var result = await tool.Function.InvokeAsync(arguments, cancellationToken)
                                         .ConfigureAwait(false);
-                                    var text = result as string ?? JsonSerializer.Serialize(result, ResultJson);
+                                    var text = ResultText(result);
 
                                     if (string.Equals(tool.Name, "SaveArchive", StringComparison.OrdinalIgnoreCase) &&
                                         !IsDryRun(frame.Args) && !IsErrorResult(text))
@@ -310,6 +310,16 @@ internal static class TaskWorkerHost
         return arguments;
     }
 
+    private static string ResultText(object? result)
+        => result switch
+        {
+            null => "",
+            string text => text,
+            JsonElement { ValueKind: JsonValueKind.String } element => element.GetString() ?? "",
+            JsonElement element => element.GetRawText(),
+            _ => JsonSerializer.Serialize(result, ResultJson),
+        };
+
     private static bool IsErrorResult(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return false;
@@ -360,7 +370,7 @@ internal static class TaskWorkerHost
         try
         {
             var result = await save.Function.InvokeAsync(new AIFunctionArguments(), ct).ConfigureAwait(false);
-            var text = result as string ?? JsonSerializer.Serialize(result, ResultJson);
+            var text = ResultText(result);
             if (IsErrorResult(text)) return (null, text);
             return (UpdateSavedMetadata(task, metadata), null);
         }

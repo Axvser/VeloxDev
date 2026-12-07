@@ -22,11 +22,15 @@ public sealed class TaskStore
     public const int MaxDescriptionLength = 4096;
 
     private static readonly TimeSpan CreateLockTimeout = TimeSpan.FromSeconds(30);
+    private readonly Func<string> _idFactory;
 
     /// <summary>Creates a store over an existing workspace directory.</summary>
+    /// <param name="workspace">The workspace root.</param>
+    /// <param name="idFactory">Optional id source; tests use it to force a collision.</param>
     /// <exception cref="DirectoryNotFoundException">The workspace does not exist.</exception>
-    public TaskStore(string workspace)
+    public TaskStore(string workspace, Func<string>? idFactory = null)
     {
+        _idFactory = idFactory ?? TaskId.NewId;
         Workspace = TaskPaths.NormalizeWorkspace(workspace);
         TasksRoot = Path.Combine(Workspace, TaskLayout.TasksDirectoryName);
         TrashRoot = Path.Combine(TasksRoot, TaskLayout.TrashDirectoryName);
@@ -144,7 +148,7 @@ public sealed class TaskStore
 
         for (var attempt = 0; attempt < 16; attempt++)
         {
-            var id = TaskId.NewId();
+            var id = _idFactory();
             var directory = DirectoryFor(id);
             if (Directory.Exists(directory)) continue;
 

@@ -56,7 +56,7 @@ internal sealed class TaskRegistry : IAsyncDisposable
                 await DropAsync(slot).ConfigureAwait(false);
                 throw new TaskStoreException($"Tool '{tool}' on task '{id}' exceeded the call timeout.");
             }
-            catch
+            catch (TaskStoreException)
             {
                 await DropAsync(slot).ConfigureAwait(false);
                 slot.Failures++;
@@ -67,6 +67,18 @@ internal sealed class TaskRegistry : IAsyncDisposable
                 }
 
                 throw;
+            }
+            catch (Exception ex)
+            {
+                await DropAsync(slot).ConfigureAwait(false);
+                slot.Failures++;
+                if (slot.Failures >= _settings.Worker.MaxFailures)
+                {
+                    slot.Faulted = true;
+                    slot.NextRetry = DateTimeOffset.UtcNow.AddSeconds(30);
+                }
+
+                throw new TaskStoreException($"Task '{id}' worker call failed: {ex.Message}", ex);
             }
         }
         finally
@@ -105,25 +117,21 @@ internal sealed class TaskRegistry : IAsyncDisposable
     public object DescribeState(string taskId)
     {
         var id = TaskId.Normalize(taskId);
-        if (!_slots.TryGetValue(id, out var slot) || slot.Client is null)
+        if (!_slots.TryGetValue(id, out var slot))
         {
-            return new
-            {
-                taskId = id,
-                state = "closed",
-            };
+            return new { taskId = id, state = "closed" };
         }
 
         return new
         {
             taskId = id,
-            state = slot.Faulted ? "faulted" : "open",
-            pid = slot.Client.IsAlive ? (int?)slot.Client.Pid : null,
-            surfaceHash = slot.Client.SurfaceHash,
-            dirty = slot.Client.Dirty,
-            revision = slot.Client.Revision,
+            state = slot.Faulted ? "faulted" : slot.Client is null ? "closed" : "open",
+            pid = slot.Client is { IsAlive: true } client ? (int?)client.Pid : null,
+            surfaceHash = slot.Client?.SurfaceHash,
+            dirty = slot.Client?.Dirty,
+            revision = slot.Client?.Revision,
             failures = slot.Failures,
-            backend = slot.Client.Description,
+            backend = slot.Client?.Description,
             lastUsed = slot.LastUsed,
         };
     }
