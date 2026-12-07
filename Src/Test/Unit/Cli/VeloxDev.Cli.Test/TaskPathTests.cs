@@ -17,7 +17,10 @@ public class TaskPathTests
                 Path.GetFullPath(Path.Combine(root, "source", "workflow.vxwf")),
                 resolved);
 
-            foreach (var bad in new[] { "../escape", "/absolute", "C:/x", "source/../../x", "source\\..\\x", "" })
+            var badPaths = new List<string> { "../escape", "/absolute", "source/../../x", "source\\..\\x", "" };
+            // "C:/x" is drive-qualified on Windows but a valid relative path on Unix.
+            if (OperatingSystem.IsWindows()) badPaths.Add("C:/x");
+            foreach (var bad in badPaths)
                 Assert.ThrowsExactly<TaskPathException>(() => TaskPaths.ResolveInside(root, bad, "Archive"));
         }
         finally
