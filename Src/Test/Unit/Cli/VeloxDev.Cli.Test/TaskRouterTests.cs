@@ -39,6 +39,14 @@ public class TaskRouterTests
             StringAssert.Contains(listNodes.JsonSchema.GetRawText(), "taskId",
                 "every task-scoped tool must require taskId in its schema");
 
+            var resources = await client.ListResourcesAsync(new ListResourcesRequestParams());
+            Assert.IsTrue(resources.Resources.Any(resource => resource.Uri.ToString() == "veloxdev://workspace/info"));
+            Assert.IsTrue(resources.Resources.Any(resource => resource.Uri.ToString() == "veloxdev://tasks"));
+            var prompts = await client.ListPromptsAsync(new ListPromptsRequestParams());
+            Assert.IsTrue(prompts.Prompts.Any(prompt => prompt.Name == "workflow-task-operator"));
+            var prompt = await client.GetPromptAsync(new GetPromptRequestParams { Name = "workflow-task-operator" });
+            Assert.IsTrue(prompt.Messages.Count > 0);
+
             var created = await client.CallToolAsync(
                 "CreateTask",
                 new Dictionary<string, object?> { ["description"] = "router test" },

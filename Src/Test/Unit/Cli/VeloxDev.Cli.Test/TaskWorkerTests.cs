@@ -84,6 +84,33 @@ public class TaskWorkerTests
         }
     }
 
+    [TestMethod]
+    public async Task SaveWritesSourceAndClearsDirty()
+    {
+        using var workspace = new WorkspaceFixture();
+        var task = workspace.CreateTask();
+        var settings = Settings();
+        await using var client = await TaskWorkerClient.StartAsync(
+            TaskDirectory.Open(workspace.Store.DirectoryFor(task.Id)), settings, CancellationToken.None);
+
+        var typesText = await client.InvokeAsync("ListCreatableTypes", new AIFunctionArguments(), CancellationToken.None);
+        using var types = JsonDocument.Parse(typesText);
+        var fullName = types.RootElement.GetProperty("nodeTypes")[0].GetProperty("fullName").GetString()!;
+        await client.InvokeAsync("CreateNode", new AIFunctionArguments
+        {
+            ["fullTypeName"] = fullName,
+            ["x"] = 0,
+            ["y"] = 0,
+        }, CancellationToken.None);
+        Assert.IsTrue((await client.StatusAsync(CancellationToken.None)).Dirty);
+
+        await client.InvokeAsync("SaveArchive", new AIFunctionArguments(), CancellationToken.None);
+        var metadata = workspace.Store.Read(task.Id);
+        Assert.IsTrue(metadata.Revision >= 1);
+        Assert.IsFalse((await client.StatusAsync(CancellationToken.None)).Dirty);
+        await client.ShutdownAsync(save: false, CancellationToken.None);
+    }
+
     private static async Task<string> ReadSurfaceHashAsync(WorkspaceFixture workspace, TaskWorkerSettings settings)
     {
         var task = workspace.CreateTask("probe");
