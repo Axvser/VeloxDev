@@ -21,6 +21,7 @@
 		<Version>14.0.1</Version>
 		<Authors>Axvser</Authors>
 		<Description>VeloxDev.Core + WinForms: the workflow surface and the VeloxDev transition engine adapter over the Easel visual runtime.</Description>
+		<PackageLicenseExpression>MIT</PackageLicenseExpression>
 		<PackageIcon>veloxdev-logo.png</PackageIcon>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
 		<PackageTags>winforms;workflow;ui;veloxdev;easel</PackageTags>
@@ -37,7 +38,7 @@
 		<!-- Easel is a git submodule under SubRepos/. Debug builds it from source; Release resolves
 		     the published package so the adapter's nuspec carries the real Easel dependency. -->
 		<ProjectReference Include="..\..\..\SubRepos\Easel\Src\Easel\Easel.csproj" Condition="'$(Configuration)' == 'Debug'" />
-		<PackageReference Include="WinForms.Easel" Version="3.0.0" Condition="'$(Configuration)' != 'Debug'" />
+		<PackageReference Include="WinForms.Easel" Version="3.1.2" Condition="'$(Configuration)' != 'Debug'" />
 	</ItemGroup>
 
 	<ItemGroup>
