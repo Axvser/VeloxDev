@@ -22,8 +22,29 @@
 | `IAgentContextProviderFactory` | Graph | `CreateContextProviders` | 显式 `WithContextProvider` 先执行 |
 | `IWorkflowLoader` | Graph（可注册到 Application） | `LoadWorkflow` | `WithWorkflowLoader` |
 | `ISubAgentAgentFactory` | Graph | `WithSubAgents()` 无参重载 | `WithSubAgents(SubAgentScope)` |
+| `IAgentSessionObserver` / `IAgentSessionInterceptor` / `IAgentMessageStore` / `IAgentAuditSink` | Graph | 首次 `Pipeline` / `Tools` 建 `AgentSessionRouter` | 无显式对应项；拦截器按注册顺序串行 |
+| `IAgentSessionAccessor` | Graph | `CreateContextAsync`（每轮） | — |
+| `IAgentToolInterceptor` / `IAgentToolResultTransformer` | Graph | 每次 tracked 工具调用前后 | — |
+| `IAgentPromptInterceptor` | Graph | `ProvideAllContexts` / `ProvideProgressiveContextPrompt` 返回前 | — |
+| `IAgentUserContextProvider` | Graph | `CreateContextProviders`（有 provider 才挂） | — |
+| `IAgentChatInterceptor` / `IAgentModelSelector` | Graph | 每次 `IChatClient` 调用（需 `WithAgentSession` / `CreateAgent`） | — |
+| `IAgentPermissionRuleProvider` / `IAgentPermissionModeProvider` | Graph | 首次 `EffectivePermission` | 任一 `WithPermissionMode` / `WithPermissionRule` / `WithoutPermissionRules` 视为显式 |
+| `IAgentContextCompactionPolicy` | Graph | `CreateContextProviders`（宿主未调 `WithContextCompaction`） | `WithContextCompaction` |
+| `IMcpServerProvider` | Graph | `WithMcps` 建 provider 前 | 已传 `McpScope` 的服务器 |
+| `ISubAgentObserver` | Graph | 子代理 spawn / 完成 / 失败 / 取消 | — |
+| `IAgentSynchronizationContextProvider` | Graph | 首次读 `UIContext` | `WithSynchronizationContext` |
+| `IAgentFactory` | Graph | `CreateAgent` | 不调 `CreateAgent` 时不参与 |
 
 `WorkflowValidation` 静态注册表保留：模块初始化器的插件不依赖宿主接线；DI 注册的校验器叠加并按引用去重。
+
+## 会话消息层
+
+`AgentSessionRouter` 每 scope 一个，首次 `Pipeline` 或 `Tools` 时解析全部会话 seam。`AgentPipelineAgent` 在每轮 `RunCore*` 用 `CreateContextAsync` 建 `AgentSessionContext`（session id、原生 `AgentSession`、树、accessor metadata、store history），再用 `Push` 放进 AsyncLocal；工具调用通过同一 ExecutionContext 读到它。**不要为会话新建 DI scope**：session 是传给 seam 的值。
+
+- 入站 `ChatMessage`（system/user/assistant/tool）走 `ProcessInboundAsync`：拦截器可改写 `Content` 或返回 null 丢弃，最终交给 inner agent。
+- `AgentPipeline.PublishAsync` 先把 `AgentEvent` 映射成 `AgentSessionMessage` 再走 stages；tool call/result 由 `TrackedAIFunction` 带完整 `ToolInvocation` / `AgentToolResult` 单独上报。
+- observer / audit / store 的异常吞掉；interceptor 的事件路径失败开放（保留原消息）；`IAgentToolInterceptor.BeforeAsync/AfterAsync` 抛异常会让该次工具调用失败。
+- `IAgentMessageStore.LoadAsync` 在 `CreateContextAsync` 调用，结果放在 `AgentSessionContext.History`；`SaveAsync` 对每条最终消息调用。
 
 ## 工具提供者的物化
 
@@ -44,7 +65,9 @@
 
 `Examples/Workflow/Common/Lib` 把 graph scope 放在 `TreeViewModel` 自己身上（`TreeViewModel.Services.cs`），不依赖 Helper：`AgentHelper` 是普通 `TreeHelper`，locator 安装它会替换初始的容器 Helper，scope 挂在 Helper 上会一起丢。
 
-`DemoWorkflowServices` 在 Graph 注册 validator、skill source、tool provider、loader、sub-agent factory 与 permission judge，在 Application 注册 media transcoder，在 Runtime 注册 execution observer；`AgentHelper` 只保留 UI 的 selection/confirmation handler 与 chat client。`WorkflowDemoSession.ConfigureSession` 把运行作用域已有的 observer 包进会话自己的行，而不是覆盖。
+`DemoWorkflowServices` 在 Graph 注册 validator、skill source、tool provider、loader、sub-agent factory、permission judge，以及演示用的 session accessor / observer / tool interceptor / chat interceptor / sub-agent observer；在 Application 注册 media transcoder，在 Runtime 注册 execution observer。`AgentHelper` 只保留 UI 的 selection/confirmation handler 与 chat client，并用 `scope.CreateAgent(...)` 建主 Agent（`DemoSubAgentAgentFactory` 同样用它），chat 拦截器与 `IAgentFactory` 在 demo 里会运行。`WorkflowDemoSession.ConfigureSession` 把运行作用域已有的 observer 包进会话自己的行，而不是覆盖。
+
+**demo 的对话面板由 `DemoSessionObserver` 喂**：`AgentHelper` 不调 `scope.WithTranscript`，而是把 `AgentSessionMessage` 映射成 `AgentTranscript` 条目（TurnStarted→AddUser、AssistantText/Reasoning→带合并的 Append、ToolResult→AddToolCall、TurnCompleted/Faulted→CloseOpen/AddError），经 `AgentHelper.UiContext` 投递到 UI 线程。平台面板仍绑 `Transcript`，内容来自 DI 会话路径；**不要再加回 `WithTranscript`**：内置 `TextPipeline`/`ToolPipeline` 会写第二遍。
 
 ## 坑
 

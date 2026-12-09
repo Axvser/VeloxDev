@@ -43,7 +43,14 @@ public sealed class AgentPipelineAgent(AIAgent innerAgent, AgentPipeline pipelin
     {
         // Materialized once: the prompt is read from these messages and then the same sequence is handed to
         // the inner agent, so a lazy or single-shot enumerable would be consumed twice.
-        var request = messages as IReadOnlyList<ChatMessage> ?? [.. messages];
+        IReadOnlyList<ChatMessage> request = messages as IReadOnlyList<ChatMessage> ?? [.. messages];
+
+        using var sessionLease = _pipeline.SessionRouter is { } router
+            ? router.Push(await router.CreateContextAsync(session, cancellationToken).ConfigureAwait(false))
+            : null;
+        if (_pipeline.SessionRouter is { } inbound)
+            request = await inbound.ProcessInboundAsync(request, cancellationToken).ConfigureAwait(false);
+
         var (prompt, attachments) = LastUserMessage(request);
         var started = Stopwatch.StartNew();
         await PublishAsync(new AgentTurnStarted(AgentRunKind.Complete, prompt, attachments), cancellationToken).ConfigureAwait(false);
@@ -81,7 +88,14 @@ public sealed class AgentPipelineAgent(AIAgent innerAgent, AgentPipeline pipelin
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         // Materialized once, for the same reason as the non-streaming path.
-        var request = messages as IReadOnlyList<ChatMessage> ?? [.. messages];
+        IReadOnlyList<ChatMessage> request = messages as IReadOnlyList<ChatMessage> ?? [.. messages];
+
+        using var sessionLease = _pipeline.SessionRouter is { } router
+            ? router.Push(await router.CreateContextAsync(session, cancellationToken).ConfigureAwait(false))
+            : null;
+        if (_pipeline.SessionRouter is { } inbound)
+            request = await inbound.ProcessInboundAsync(request, cancellationToken).ConfigureAwait(false);
+
         var (prompt, attachments) = LastUserMessage(request);
         var started = Stopwatch.StartNew();
         await PublishAsync(new AgentTurnStarted(AgentRunKind.Streaming, prompt, attachments), cancellationToken).ConfigureAwait(false);

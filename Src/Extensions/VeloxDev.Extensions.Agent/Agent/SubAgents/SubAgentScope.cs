@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using VeloxDev.AI.MCP;
 using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Safety;
+using VeloxDev.AI.Sessions;
 using VeloxDev.AI.Skills;
 using VeloxDev.AI.Workflow;
 using VeloxDev.AI.Workflow.Functions;
@@ -686,6 +687,7 @@ public sealed class SubAgentScope : IAsyncDisposable
         _entries.Add(entry);
         Children.Add(row);
         Republish();
+        NotifyObservers(new SubAgentObservation(id, SelfId, request.Task, SubAgentObservationState.Spawned, childDepth));
 
         entry.Run = Task.Run(() => RunAsync(entry, request));
         return id;
@@ -922,6 +924,8 @@ public sealed class SubAgentScope : IAsyncDisposable
         if (cancelled)
         {
             entry.Row.State = SubAgentState.Cancelled;
+            NotifyObservers(new SubAgentObservation(
+                entry.Row.Id, entry.Row.ParentId, entry.Row.Task, SubAgentObservationState.Cancelled, entry.Row.Depth));
             return;
         }
 
@@ -929,6 +933,8 @@ public sealed class SubAgentScope : IAsyncDisposable
         {
             entry.Row.Error = error.Message;
             entry.Row.State = SubAgentState.Failed;
+            NotifyObservers(new SubAgentObservation(
+                entry.Row.Id, entry.Row.ParentId, entry.Row.Task, SubAgentObservationState.Failed, entry.Row.Depth));
             return;
         }
 
@@ -938,6 +944,23 @@ public sealed class SubAgentScope : IAsyncDisposable
 
         entry.Row.Result = result ?? string.Empty;
         entry.Row.State = SubAgentState.Completed;
+        NotifyObservers(new SubAgentObservation(
+            entry.Row.Id, entry.Row.ParentId, entry.Row.Task, SubAgentObservationState.Completed, entry.Row.Depth));
+    }
+
+    // 观察者只上报，不参与调度：任何异常都吞掉，子代理的运行不因面板而改变。
+    private void NotifyObservers(SubAgentObservation observation)
+    {
+        if (_parent?.Tree is not { } tree) return;
+
+        foreach (var observer in AgentServiceLookup.All<ISubAgentObserver>(tree))
+            _ = NotifyObserverAsync(observer, observation);
+    }
+
+    private static async Task NotifyObserverAsync(ISubAgentObserver observer, SubAgentObservation observation)
+    {
+        try { await observer.OnEventAsync(observation, CancellationToken.None).ConfigureAwait(false); }
+        catch { /* observation only */ }
     }
 
     // ────────────────────────── the operations the tools map to ──────────────────────────

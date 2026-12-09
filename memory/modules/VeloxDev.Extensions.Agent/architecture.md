@@ -213,10 +213,14 @@ Agent 的可选 seam 从树绑定的 graph scope 解析，入口是 `AgentServic
 | 事 | 归谁 |
 | --- | --- |
 | 工具提供者、校验器、管线阶段、技能来源、定位器类 seam | Graph；首次建 toolkit / 提示词 / Pipeline 时解析并缓存 |
+| 会话消息转发 | `AgentSessionRouter`（每 scope 一个）在首次 `Pipeline` / `Tools` 时解析 observer / interceptor / store / audit；`AgentPipelineAgent` 在每轮 `RunCore*` 用 `Push(context)` 把 `AgentSessionContext` 放进 AsyncLocal，**不建 per-session DI scope** |
+| 工具调用拦截 | `ToolPipeline.SessionRouter` 由 `WorkflowAgentToolkit.Tools` 挂上；`TrackedAIFunction` 在实际调用前后调 `BeforeToolAsync` / `AfterToolAsync`（参数、结果、拦截器都在这里） |
+| LLM 请求/响应 | `AgentInterceptingChatClient`（`WithAgentSession` / `CreateAgent` 才包）；`IAgentChatInterceptor`、`IAgentModelSelector` 在 `IChatClient` 边界运行 |
+| 会话 fork / 输入排队 | `AIAgent.ForkSessionAsync` 走 MAF 序列化/反序列化；`AgentMessageQueue` 串行化 run 与消息，执行中收到的消息排队，fork 用 `EnqueueOperationAsync` 排在同一条流里 |
 | Agent 启动的编译运行 | `WorkflowRunContext.Create(Tree)` 建 run scope，`CompiledRun` 持有并释放 |
 | 会话轮次 | 不是 workflow run；不为每轮新建 Runtime/Compile scope |
 
-细节、优先级与坑见 `dependency-injection.md`。
+细节、优先级与坑见 `dependency-injection.md`；与 MAF 官方实现的边界见 `maf-official.md`。
 
 ## 五、入口：我要改 X，先打开哪个文件
 

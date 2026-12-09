@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using VeloxDev.AI;
 using VeloxDev.AI.MCP;
 using VeloxDev.AI.Safety;
+using VeloxDev.AI.Sessions;
 using VeloxDev.AI.Skills;
 using VeloxDev.AI.SubAgents;
 using VeloxDev.AI.Workflow;
@@ -47,6 +48,16 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
     /// </para>
     /// </summary>
     public AgentTranscript Transcript { get; } = new();
+
+    // 会话消息在 Agent 的线程上到达；转录只允许 UI 线程写，由 DemoSessionObserver 经这里投递。
+    internal SynchronizationContext? UiContext { get; set; }
+
+    internal void Post(Action action)
+    {
+        var ui = UiContext;
+        if (ui is null || ReferenceEquals(ui, SynchronizationContext.Current)) { action(); return; }
+        ui.Post(_ => action(), null);
+    }
 
     /// <summary>
     /// Global MCP server loader and status (shared by the Agent and the UI): WorkflowView binds its Status panel,
@@ -332,10 +343,10 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
         // action, and this demo runs at AutoEdit — which asks about Curate — so the call reaches the host's
         // confirmation handler instead of being blocked by an absent tool.
 
-        // Attach the conversation before the agent exists: the scope composes its stage chain from this, and
-        // the agent below is wrapped with that chain — so every turn's answer, reasoning and tool calls land
-        // in the transcript without this host looping the stream itself.
-        scope.WithTranscript(helper.Transcript);
+        // The conversation is fed by the graph-scope IAgentSessionObserver (DemoSessionObserver), not by the
+        // scope's transcript stages: the UI therefore consumes the same session messages a host would audit.
+        // Do not call WithTranscript here — the built-in TextPipeline/ToolPipeline would write it a second time.
+        helper.UiContext = SynchronizationContext.Current;
 
         var apiKey = Environment.GetEnvironmentVariable(EnvironmentVariableName);
         if (string.IsNullOrWhiteSpace(apiKey))
@@ -380,7 +391,9 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
         // per invocation by the context providers and appended after these instructions. Tools are
         // deliberately NOT passed through ChatOptions: the framework unions that list with the providers'
         // without deduplicating, so the same tool offered through both channels reaches the model twice.
-        var agent = chatClient.AsAIAgent(new ChatClientAgentOptions
+        // CreateAgent resolves the graph-scope IAgentFactory when present, otherwise builds through
+        // AsAIAgent, wraps the client so chat interceptors / model selectors run, and attaches the pipeline.
+        var agent = scope.CreateAgent(chatClient, new ChatClientAgentOptions
         {
             ChatOptions = new ChatOptions { Instructions = contextPrompt },
             AIContextProviders = scope.CreateContextProviders(),
@@ -393,9 +406,9 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
         // Handed back so the host can move the permission mode later without rebuilding any of this.
         helper.Scope = scope;
 
-        // The pipeline goes in the framework's own middleware slot, which wraps the whole run — so both
-        // RunAsync and RunStreamingAsync are observed, and every caller above keeps calling them unchanged.
-        return agent.WithPipeline(scope.Pipeline);
+        // CreateAgent already attached the pipeline in the framework's middleware slot, so both RunAsync
+        // and RunStreamingAsync are observed and every caller above keeps calling them unchanged.
+        return agent;
     }
 
     private static SubAgentScope CreateSubAgents(ITreeComponent tree, IChatClient chatClient)

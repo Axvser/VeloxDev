@@ -293,6 +293,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
         Confirm = ConfirmMutationAsync,
         MaxResultChars = () => _scope.MaxToolResultChars,
         ToolGate = () => _scope.TreeGate,
+        SessionRouter = _scope.SessionRouter,
     };
 
     /// <summary>
