@@ -74,9 +74,10 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
     /// The sub-agent subsystem: the Agent dispatches background children through it, and each child holds what
     /// this scope holds — handed down whole unless the dispatch named a smaller list — never more than it.
     /// <para>
-    /// Created inside <see cref="ProvideAgent"/> rather than here, because a subsystem is built over a chat
-    /// client and that is not resolved until the key has been read. So this is <c>null</c> until
-    /// <see cref="Install"/> has run, and again once <see cref="Uninstall"/> has.
+    /// Created inside <see cref="ProvideAgent"/> rather than here, because it needs the agent scope and the
+    /// host's chat client. The factory comes from the tree's graph scope when the host registered one (the
+    /// full demo does); the inline client is the fallback. So this is <c>null</c> until <see cref="Install"/>
+    /// has run, and again once <see cref="Uninstall"/> has.
     /// </para>
     /// <para>
     /// Read the roster through <see cref="SubAgentScope.Snapshot"/>, not <c>SubAgentScope.Children</c>, from
@@ -360,7 +361,10 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
         // The depth limit is not redundant with WithMaxToolCalls(200) above. The budget is what makes the
         // tree terminate; a root allowing 200 calls terminates a 199-deep chain, which is bounded and
         // useless. Three levels is what this demo wants: a child, its helper, and one level of oversight.
-        helper.SubAgents = SubAgentScope.ForClient(chatClient).WithSubAgentDepth(3);
+        //
+        // The factory comes from the tree's graph scope when the host registered one (the full demo does,
+        // through DemoWorkflowServices); the inline client is the fallback for hosts that did not.
+        helper.SubAgents = CreateSubAgents(tree, chatClient).WithSubAgentDepth(3);
         scope.WithSubAgents(helper.SubAgents);
 
         // Progressive context: the static skeleton. Skills put the scope under dynamic management, so the
@@ -392,6 +396,19 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
         // The pipeline goes in the framework's own middleware slot, which wraps the whole run — so both
         // RunAsync and RunStreamingAsync are observed, and every caller above keeps calling them unchanged.
         return agent.WithPipeline(scope.Pipeline);
+    }
+
+    private static SubAgentScope CreateSubAgents(ITreeComponent tree, IChatClient chatClient)
+    {
+        try
+        {
+            return SubAgentScope.FromServices(tree);
+        }
+        catch (InvalidOperationException)
+        {
+            // No factory in the graph scope: keep the host working with the client it already built.
+            return SubAgentScope.ForClient(chatClient);
+        }
     }
 
     public override ILinkComponent CreateLink(ISlotComponent sender, ISlotComponent receiver)

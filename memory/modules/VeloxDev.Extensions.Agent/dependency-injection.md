@@ -40,6 +40,12 @@
 
 `CompiledRun` 持有 `WorkflowRunContext`：同步运行用 `using`；后台运行在 `GetCompiledRunStatus` 退休、`ClearFinishedRuns` 或 `WorkflowAgentScope.DisposeAsync` 时释放。`WorkflowAgentToolkit` 因此实现 `IDisposable` / `DisposeAsync`。
 
+## full demo
+
+`Examples/Workflow/Common/Lib` 把 graph scope 放在 `TreeViewModel` 自己身上（`TreeViewModel.Services.cs`），不依赖 Helper：`AgentHelper` 是普通 `TreeHelper`，locator 安装它会替换初始的容器 Helper，scope 挂在 Helper 上会一起丢。
+
+`DemoWorkflowServices` 在 Graph 注册 validator、skill source、tool provider、loader、sub-agent factory 与 permission judge，在 Application 注册 media transcoder，在 Runtime 注册 execution observer；`AgentHelper` 只保留 UI 的 selection/confirmation handler 与 chat client。`WorkflowDemoSession.ConfigureSession` 把运行作用域已有的 observer 包进会话自己的行，而不是覆盖。
+
 ## 坑
 
 - **绑定必须在第一次建 toolkit / 提示词 / Pipeline 之前。** 这些产物各自缓存一次解析结果；之后再 `tree.Services(provider)` 不会补齐。

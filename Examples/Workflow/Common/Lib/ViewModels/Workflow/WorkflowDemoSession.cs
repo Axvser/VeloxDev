@@ -223,6 +223,8 @@ public sealed class WorkflowDemoSession : IDisposable
     private WorkflowDemoSession(TreeViewModel tree, ControllerViewModel primary, string scratchDirectory)
     {
         Tree = tree;
+        // A tree restored from JSON never ran its constructor, so the container is bound here as well.
+        DemoWorkflowServices.Bind(tree);
         Controller = primary;
         LogPath = Path.Combine(scratchDirectory, "workflow.log");
         CheckpointPath = Path.Combine(scratchDirectory, "checkpoint.json");
@@ -313,7 +315,21 @@ public sealed class WorkflowDemoSession : IDisposable
         // The publish node's first delivery fails on purpose; this is what gets it through.
         context.RetryPolicy = new ExponentialBackoffRetry(maxAttempts: 3, baseDelayMs: 200, factor: 2.0);
         var tally = new RunTally();
-        context.Observer = new DelegateExecutionObserver(observation => Observe(context, observation, tally));
+        // 运行作用域里注册的观察者（DemoExecutionObserver）先到；这里只把它包进会话自己的行，而不是覆盖。
+        var scopedObserver = context.Observer;
+        context.Observer = scopedObserver is null
+            ? new DelegateExecutionObserver(observation => Observe(context, observation, tally))
+            : new DelegateExecutionObserver(observation =>
+            {
+                try
+                {
+                    scopedObserver.OnObservedAsync(observation, CancellationToken.None).GetAwaiter().GetResult();
+                }
+                finally
+                {
+                    Observe(context, observation, tally);
+                }
+            });
         context.ErrorSink = new DelegateExecutionErrorSink(Diagnostics.Add);
         context.Compensation = new DelegateExecutionCompensation(
             c => context.Log($"[Compensation] undo {NameOf(c.Node)} (attempt {c.Order})"));
