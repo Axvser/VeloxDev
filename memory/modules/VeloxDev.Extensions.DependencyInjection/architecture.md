@@ -22,6 +22,8 @@
 - `WorkflowApp.Build()` 返回默认 provider；用 `tree.Services(provider)` 绑定。
 - 显式 `SetHelper` 换成普通 Helper 后，节点找不到 scope host，转发停止；换成 `ContainerTreeHelper` 会重新从树绑定的 root 取 graph scope。
 
+`VeloxDev.Extensions.Agent` 从同一个 graph scope 取 Agent 侧 seam（工具提供者、校验器、管线阶段、交互 handler、权限 judge、技能来源等），入口 `AgentServiceLookup`；它不新增 scope 种类，会话轮次也不建 run scope。解析表与优先级见 [`VeloxDev.Extensions.Agent/dependency-injection.md`](../VeloxDev.Extensions.Agent/dependency-injection.md)。
+
 ## Compile 门面
 
 `WorkflowEngine.Compile(tree | entry, options)`（Core）返回未编译的 `WorkflowCompilation`；`CompileAsync` 懒编译一次并返回 `IReadOnlyList<CompiledGraph>`；`RunAsync` 每次从树新建 run scope，默认跑 `Graphs[0]`，返回 `RunOutcome`。入口来自树上的唯一 `WorkflowEntryAttribute`，或 `WorkflowCompileOptions.Entry` / `Compile(entry)` 重载。`WorkflowCompileOptions.RouteKeyResolver` 覆盖编译器默认的 `ResolveRouteKey(null)`；`ConfigureContext` 在每个 `CompileContext` 交给节点/边门禁前调用。失败统一抛 `WorkflowCompilationException`，`Errors` 是 `WorkflowCompilationError` 列表。

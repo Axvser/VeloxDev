@@ -22,7 +22,7 @@ using var provider = services.BuildServiceProvider();
 using var tree = new TreeDefaultViewModel();
 tree.Services(provider);
 
-using var workflow = new WorkflowEngine().Compile(tree);
+using var workflow = WorkflowEngine.Compile(tree);
 var outcome = await workflow.RunAsync();
 ```
 
