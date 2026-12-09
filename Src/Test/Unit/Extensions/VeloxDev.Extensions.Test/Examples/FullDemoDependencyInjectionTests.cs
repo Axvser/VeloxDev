@@ -1,0 +1,53 @@
+using System.Linq;
+using System.Threading.Tasks;
+using Demo.DependencyInjection;
+using Demo.ViewModels;
+using VeloxDev.AI;
+using VeloxDev.AI.Safety;
+using VeloxDev.AI.Skills;
+using VeloxDev.AI.SubAgents;
+using VeloxDev.AI.Workflow;
+using VeloxDev.Core.WorkflowSystem.CompilerEx;
+using VeloxDev.WorkflowSystem;
+
+namespace VeloxDev.Extensions.Test.Examples;
+
+/// <summary>
+/// The full demo's own wiring: the tree hosts its graph scope and the Agent seams registered by
+/// <c>DemoWorkflowServices</c> resolve without going through the helper locator.
+/// </summary>
+[TestClass]
+public class FullDemoDependencyInjectionTests
+{
+    [TestMethod]
+    public async Task FullDemoTree_HostsTheGraphScopeAndResolvesTheAgentSeams()
+    {
+        using var tree = new TreeViewModel();
+
+        Assert.IsInstanceOfType<IGraphServiceHost>(tree);
+        var services = ((IGraphServiceHost)tree).Services;
+        Assert.IsNotNull(services);
+
+        Assert.IsTrue(services.TryGet<IWorkflowTreeValidator>(out var validator));
+        Assert.IsInstanceOfType<DemoTreeValidator>(validator);
+        Assert.IsTrue(services.TryGet<ISkillSource>(out var skills));
+        Assert.IsInstanceOfType<DemoSkillSource>(skills);
+        Assert.IsTrue(services.TryGet<IAgentToolProvider>(out var tools));
+        Assert.IsInstanceOfType<DemoToolProvider>(tools);
+        Assert.IsTrue(services.TryGet<IWorkflowLoader>(out var loader));
+        Assert.IsInstanceOfType<DemoWorkflowLoader>(loader);
+        Assert.IsTrue(services.TryGet<ISubAgentAgentFactory>(out var subAgents));
+        Assert.IsInstanceOfType<DemoSubAgentAgentFactory>(subAgents);
+        Assert.IsTrue(services.TryGet<IAgentPermissionJudge>(out var judge));
+        Assert.IsInstanceOfType<DemoPermissionJudge>(judge);
+        Assert.IsTrue(services.TryGet<IAgentMediaTranscoder>(out var transcoder));
+        Assert.IsInstanceOfType<DemoMediaTranscoder>(transcoder);
+
+        using var run = WorkflowRunContext.Create(tree);
+        Assert.IsInstanceOfType<DemoExecutionObserver>(run.Context.Observer);
+
+        await using var scope = tree.AsAgentScope();
+        Assert.IsTrue(scope.ProvideTools().Any(tool => tool.Name == "GetDemoScene"));
+        Assert.IsInstanceOfType<DemoMediaTranscoder>(scope.CreateMediaOptions().Transcoder);
+    }
+}

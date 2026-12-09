@@ -1,7 +1,14 @@
+using Demo.DependencyInjection;
 using Demo.ViewModels;
 using Demo.ViewModels.Workflow.Helper;
 using Microsoft.Extensions.DependencyInjection;
+using VeloxDev.AI;
+using VeloxDev.AI.Safety;
+using VeloxDev.AI.Skills;
+using VeloxDev.AI.SubAgents;
+using VeloxDev.AI.Workflow;
 using VeloxDev.Cli.Protocol;
+using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.Extensions.DependencyInjection;
 using VeloxDev.WorkflowSystem;
 
@@ -66,7 +73,26 @@ public static class DemoWorkflowServices
             {
                 var collection = new ServiceCollection();
                 collection.AddVeloxDev(workflow =>
-                    workflow.ApplicationServices.AddSingleton<IHelperLocator>(new DemoHelperLocator()));
+                {
+                    // Component helpers stay on the locator: they are per-component and created by the tree.
+                    workflow.ApplicationServices.AddSingleton<IHelperLocator>(new DemoHelperLocator());
+
+                    // Host capabilities that are not per-view state. The tree graph is the scope: validator,
+                    // skills, tools, loader, sub-agent factory and judge are reached through it directly.
+                    workflow.GraphServices.AddSingleton<IWorkflowTreeValidator>(new DemoTreeValidator());
+                    workflow.GraphServices.AddSingleton<ISkillSource>(new DemoSkillSource());
+                    workflow.GraphServices.AddSingleton<IAgentToolProvider>(new DemoToolProvider());
+                    workflow.GraphServices.AddSingleton<IWorkflowLoader>(new DemoWorkflowLoader());
+                    workflow.GraphServices.AddSingleton<ISubAgentAgentFactory>(new DemoSubAgentAgentFactory());
+                    workflow.GraphServices.AddSingleton<IAgentPermissionJudge>(new DemoPermissionJudge());
+
+                    // The demo has no media input path yet; registering the seam is what lets a platform host
+                    // assign DemoMediaTranscoder.Handler without rebuilding the scope.
+                    workflow.ApplicationServices.AddSingleton<IAgentMediaTranscoder>(new DemoMediaTranscoder());
+
+                    // One observer per Agent-started run, composed with the demo's own run rows.
+                    workflow.RuntimeServices.AddScoped<IExecutionObserver, DemoExecutionObserver>();
+                });
                 provider = collection.BuildServiceProvider();
             }
 
