@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using Microsoft.Extensions.DependencyInjection;
 using VeloxDev.WorkflowSystem;
 
@@ -17,6 +18,14 @@ internal sealed class MicrosoftWorkflowServiceRoot : IWorkflowServiceRoot
 
     public object? GetService(Type serviceType)
     {
+        if (WorkflowServiceEnumerable.TryGetElement(serviceType, out var elementType))
+        {
+            if (kinds is not null && !kinds.Allows(WorkflowScopeKind.Application, elementType))
+                return WorkflowServiceEnumerable.Empty(elementType);
+
+            return root.GetService(serviceType);
+        }
+
         EnsureAllowed(WorkflowScopeKind.Application, serviceType);
         return root.GetService(serviceType);
     }
@@ -72,6 +81,10 @@ internal sealed class MicrosoftWorkflowServiceScope : IWorkflowServiceScope
     public object? GetService(Type serviceType)
     {
         if (disposed) return null;
+
+        if (WorkflowServiceEnumerable.TryGetElement(serviceType, out var elementType))
+            return GetEnumerable(serviceType, elementType);
+
         EnsureAllowed(serviceType);
         if (parent is not null && kinds?.IsGraphOwned(serviceType) == true)
             return parent.GetService(serviceType);
@@ -105,10 +118,41 @@ internal sealed class MicrosoftWorkflowServiceScope : IWorkflowServiceScope
         scope?.Dispose();
     }
 
+    private object? GetEnumerable(Type serviceType, Type elementType)
+    {
+        // 元素类型不可见时返回空数组，而不是把全部 scope 的实例漏出去。
+        if (kinds is not null && !kinds.Allows(Kind, elementType))
+            return WorkflowServiceEnumerable.Empty(elementType);
+
+        // graph-owned 的实例继续由父 graph scope 提供，保持 run/compile 与树共享同一份。
+        if (parent is not null && kinds?.IsGraphOwned(elementType) == true)
+            return parent.GetService(serviceType);
+
+        return provider.GetService(serviceType);
+    }
+
     private void EnsureAllowed(Type serviceType)
     {
         if (kinds is not null && !kinds.Allows(Kind, serviceType))
             throw new InvalidOperationException(
                 $"Service '{serviceType.FullName}' is not registered for the {Kind} scope.");
     }
+}
+
+internal static class WorkflowServiceEnumerable
+{
+    internal static bool TryGetElement(Type serviceType, out Type elementType)
+    {
+        if (serviceType.IsGenericType &&
+            serviceType.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+        {
+            elementType = serviceType.GetGenericArguments()[0];
+            return true;
+        }
+
+        elementType = null!;
+        return false;
+    }
+
+    internal static object Empty(Type elementType) => Array.CreateInstance(elementType, 0);
 }

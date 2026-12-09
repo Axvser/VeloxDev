@@ -50,7 +50,8 @@ public static class WorkflowApp
     public static RuntimeContext CreateRuntimeContext(ITreeComponent? tree = null)
     {
         var context = new RuntimeContext();
-        var graph = (tree as IGraphServiceHost)?.Services as IWorkflowServiceScope;
+        var graphHost = tree as IGraphServiceHost ?? tree?.GetHelper() as IGraphServiceHost;
+        var graph = graphHost?.Services as IWorkflowServiceScope;
         var scope = WorkflowServices.CreateScope(WorkflowScopeKind.Runtime, graph);
         if (scope is null) return context;
 

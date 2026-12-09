@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
@@ -28,12 +28,14 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </para>
 /// </summary>
 internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeContext, IIdempotentTaskContext,
-    IRuntimeServices, IRuntimeState, IBranchExecutionScope
+    IRuntimeServices, IRuntimeState, IBranchExecutionScope, IRunServiceHost
 {
     private readonly IRuntimeContext _session = session;
 
     private IRuntimeServices? Services => _session as IRuntimeServices;
     private IRuntimeState? State => _session as IRuntimeState;
+
+    IWorkflowServiceProvider? IRunServiceHost.Services => (_session as IRunServiceHost)?.Services;
 
     // 进度是分支私有的：扇出时每个分支都在推进自己的位置，写回共享会话只会让 UI 读到 last-writer-wins。
     // 组结束由 RunParallelAsync 汇总 TargetReached / EndedWithError；Status 由会话自己维护。

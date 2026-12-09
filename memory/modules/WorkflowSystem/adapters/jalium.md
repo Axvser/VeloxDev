@@ -1,4 +1,4 @@
-# WorkflowSystem — Jalium
+﻿# WorkflowSystem — Jalium
 
 > **基准：WPF**：类名、附着属性名、模板形态、装配方式逐项照 WPF；只有**实测走不通**的地方才不同，且每处带**当场量到的依据**。
 
@@ -295,7 +295,7 @@ Jalium 的连线右键菜单分成四件：
   （`ToMenuPosition`）。最后那一步不能省：`ContextMenu.Open` 把点**直接写进** `Popup.HorizontalOffset/VerticalOffset`，
   而 `Popup` 按**根视觉/窗口客户区**解释它们；直接把 `PointToScreen` 的结果喂进去，菜单会整体偏移一个窗口原点。
 - **线被别处删掉（Agent / Undo / …）时收菜单归宿主。** 树 helper 在开着的菜单指着的那条线离开 `tree.Links` 时发 **`LinkRemoved`**
-  （Core `Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Components/ITreeComponent.cs` 的 `LinkRemoved`、`Templates/Helpers/TreeHelper.cs` 的 `LinkRemoved`；
+  （Core `Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Components/Helpers/ITreeHelper.cs` 的 `LinkRemoved`、`Templates/Helpers/TreeHelper.Generic.cs` 的 `LinkRemoved`；
   没有 `ContextMenuDismissRequested`）。表面只认自己这份菜单指着的那条（`ReferenceEquals(state.MenuLink, link)` → `state.LinkMenu?.Close()`：
   `WorkflowSurfaceBehavior.cs` 的 `OnLinkRemoved`），收起后照常报 `Closed`、挂起随之放开；**平台仍然不记任何账**。
 

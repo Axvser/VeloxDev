@@ -9,11 +9,11 @@
 
 | 我想加 | 官方挂点（具体成员） | 位置 |
 |---|---|---|
-| 一种新节点 | `[WorkflowBuilder.NodeAttribute<THelper>]` + 重写 `THelper.ReceiveAsync` | `Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.NodeAttribute<T>`；`Interfaces/WorkflowSystem/Components/INodeComponent.cs` 的 `ReceiveAsync` |
+| 一种新节点 | `[WorkflowBuilder.NodeAttribute<THelper>]` + 重写 `THelper.ReceiveAsync` | `Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.NodeAttribute<T>`；`Interfaces/WorkflowSystem/Components/Helpers/INodeHelper.cs` 的 `ReceiveAsync` |
 | 一种新插槽 | `[WorkflowBuilder.SlotAttribute<THelper>]` | `Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.SlotAttribute<T>` |
-| 一种新连线 | `[WorkflowBuilder.LinkAttribute<THelper>(Type? slotType)]`；或在 TreeHelper 重写 `CreateLink` 统一换 | `Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.LinkAttribute<T>`；`Templates/Helpers/TreeHelper.cs` 的 `CreateLink` |
+| 一种新连线 | `[WorkflowBuilder.LinkAttribute<THelper>(Type? slotType)]`；或在 TreeHelper 重写 `CreateLink` 统一换 | `Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.LinkAttribute<T>`；`Templates/Helpers/TreeHelper.Generic.cs` 的 `CreateLink` |
 | 自定义整棵树 | `[WorkflowBuilder.TreeAttribute<THelper>(Type? virtualLinkType, Type? virtualSlotType)]` | `Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.TreeAttribute<T>` |
-| 连接规则 | 重写 `TreeHelper<T>.ValidateConnection(sender, receiver)`（默认 `true`） | `Templates/Helpers/TreeHelper.cs` 的 `TreeHelper<T>.ValidateConnection` |
+| 连接规则 | 重写 `TreeHelper<T>.ValidateConnection(sender, receiver)`（默认 `true`） | `Templates/Helpers/TreeHelper.Generic.cs` 的 `TreeHelper<T>.ValidateConnection` |
 | 领域校验（`ValidateWorkflow` 的结构检查之外） | 实现 `IWorkflowTreeValidator`（`Name` + `Validate`），在程序集的模块初始化器里 `WorkflowValidation.Register(instance)`；每次调用取快照合并，单条记录带 `validator` 与可选 `code`。校验器只读树；抛错只记一条 `warn` | Core.Extension 的 `Agent/Workflow/Validation/WorkflowValidation.cs` |
 | 节点默认坐标/尺寸 | `[DefaultAnchor(h, v, layer)]` / `[DefaultSize(w, h)]`，可加在不带 `[WorkflowBuilder.*]` 的子类上 | `Templates/NodeLayoutAttributes.cs` 的 `DefaultAnchorAttribute` / `DefaultSizeAttribute` |
 | 读节点的世界坐标/尺寸（setter 收的那一帧） | `node.GetWorldAnchor()` / `node.GetWorldSize()`；底层是 `Anchor.Expand(scale)` / `Size.Expand(scale)`，与 getter 的 `Collapse` 互逆。直接读 `node.Anchor` 拿到的是折叠帧 | `StandardEx/WorkflowNodeEx.cs` 的 `GetWorldAnchor` / `GetWorldSize`；`GUI/GeometryModels/Anchor.cs` 的 `Collapse` / `Expand` |
@@ -39,7 +39,7 @@
 | **槽口状态变化** | 框架不提供状态配色，也没有 `StateChanged` 事件：`State` 是普通可观察属性（`PropertyChanged`），自己拥有的 slot 类还可以实现生成的 `OnStateChanged(old, new)` partial；`SlotDefaultViewModel` 是 Core 里的 sealed。外观与副作用归宿主视图 | `Interfaces/WorkflowSystem/Components/ISlotComponent.cs`、`WorkflowSystem/Templates/ViewModels/SlotDefaultViewModel.cs` |
 | **连线的右键菜单** | **归模板**：条目声明在 `workflow-tree-view` 条目里，用户改模板增删；WinForms 用 tree 资源的 `VisualContextMenu`（`WorkflowSurfaceBehavior.LinkMenuKey`）给出，`LinkMenuBuilder` 仅作旧 `ContextMenuStrip` 回落，Jalium 与标记五家一样走 `WorkflowSurfaceBehavior.LinkMenuKey` | [item-template-specifications.md](../specifications/item-template-specifications.md) §五 |
 | 右键菜单的请求与开合 | Core **没有**菜单事件：**适配器从自己的 `PointerPressed(Right, link)` 里弹**（模板只声明条目，见 `WorkflowSurfaceBehavior.LinkMenuKey`）；宿主想否决，就在链上更靠前的一级（连线自己）订同一个事件并置 `PreventDefault` —— 顺序由「目标先于祖先」保证。开合由适配器自己置 `WorkflowInput.IsSuspended` | 七家适配器的 `WorkflowSurfaceBehavior`（WinForms 优先 `LinkMenuKey`，`LinkMenuBuilder` 回落） |
-| **让菜单不活得比它的线久**（Delete 键外的删除也算：Undo、Agent 改树） | 订**既有的** `tree.GetHelper().LinkRemoved`（Delete/Undo/Agent 改树都会发），比对是不是自己那份菜单指着的那条，是就关掉并放开挂起。**接线落点是适配层**（WPF/Avalonia/WinUI/MAUI/Jalium 五家：`WorkflowSurfaceBehavior.LinkMenuKey` 那个附着行为；Razor：组件参数 `LinkMenu` + RenderFragment；WinForms：`WorkflowSurfaceBehavior` 自己订阅 `LinkRemoved`），模板不参与 | `Templates/Helpers/TreeHelper.cs`（`OnLinksChanged`） |
+| **让菜单不活得比它的线久**（Delete 键外的删除也算：Undo、Agent 改树） | 订**既有的** `tree.GetHelper().LinkRemoved`（Delete/Undo/Agent 改树都会发），比对是不是自己那份菜单指着的那条，是就关掉并放开挂起。**接线落点是适配层**（WPF/Avalonia/WinUI/MAUI/Jalium 五家：`WorkflowSurfaceBehavior.LinkMenuKey` 那个附着行为；Razor：组件参数 `LinkMenu` + RenderFragment；WinForms：`WorkflowSurfaceBehavior` 自己订阅 `LinkRemoved`），模板不参与 | `Templates/Helpers/TreeHelper.Generic.cs`（`OnLinksChanged`） |
 
 > ⚠ **别把连线视图做成吃掉整块画布的命中面**（给它加背景、或让容器接指针）—— 那会吞掉画布手势。命中面必须只是**画出来的那道描边**；`LinkHitTestEx` 也是按发布的那条曲线判距的。
 > ⚠ **组件落位的事件里，`Anchor` 必须是完整落位 —— 图层（`Anchor.Layer`）跟着走。** 造值一律 `new Anchor(x, y, 源.Layer)`，不要 `new Anchor(x, y, 0)`（`StandardMove:120` 就是这么写的，测试钉住 layer=7 往返）。例外只有两处：**指针位置**（`PointerEventArgs.Position` 的 `Layer` 取来源视图的图层，但喂给 `SetPointerCommand` 的那个 anchor 仍是 0）；以及指针变成**虚拟连线终点**时 —— 那一处由 `StandardSetPointer` 统一取**起点那一端**的图层（七家适配器交上来的锚带不带图层都不影响结果）。
@@ -96,8 +96,8 @@
 | 2 | 自己 `Submit` 包住一个内部已经 `Submit` 的操作（典型：`SetSelector`） | 产生嵌套 undo 项，Ctrl+Z 语义崩坏 | 直接调，让内部提交 | `SelectorEx/SlotEnumerator.cs` 的 `SlotEnumerator<TSlot>.SetSelector`；AI 工具面 `SetEnumSlotCollection` 的文档明写「Do NOT wrap it in another Submit here」 |
 | 3 | 期望 `Move` / `SetAnchor` / `SetSize` 能撤销 | 它们按设计**不入栈** | 需要可撤销就自己提供 `IActionPair` 并走 `tree.GetHelper().Submit(...)` | `StandardEx/WorkflowNodeEx.cs` 的 `StandardSetAnchor` / `StandardSetSize` / `StandardMove` |
 | 4 | 依赖 `WorkflowGuard.Fail` 在 Release 里挡错误输入 | `[Conditional("DEBUG")]` 把**整个调用点连同消息参数**编译掉。Release 是彻底空操作 | 在调用方自己判断并处理；把它当 debug 断言，不当运行时防御 | `WorkflowGuard.cs` 的 `WorkflowGuard.Fail`（`[Conditional("DEBUG")]`）；`StandardEx/WorkflowSlotEx.cs` 的 `StandardSetChannel` |
-| 5 | 手动往 `Helper.VisibleItems` 里塞/删元素 | 空间索引与实际可见集脱钩，之后查询与渲染都不一致 | 改 `Viewport`（同步虚拟化）或 `MarkDirty()`（下一 tick 把虚拟化 + 广播布局送回宿主上下文执行） | `GUI/Virtualization/WorkflowSpatialEx.cs` 的 `VirtualizeCore`；`Templates/Helpers/TreeHelper.cs` 的 `Update` / `MarkDirty` |
-| 6 | 在 `Virtualize` 之外自己写一套「哪些节点可见」的副本 | 副本会漂；`BroadcastVisibleItemLayout` 只对权威 `VisibleItems` 重发 `Anchor`/`Size` | 只用 `VisibleItems` + `VisibleItemAdded/Removed` 事件 | `Templates/Helpers/TreeHelper.cs` 的 `VisibleItemAdded` / `VisibleItemRemoved` 与 `BroadcastVisibleItemLayout` |
+| 5 | 手动往 `Helper.VisibleItems` 里塞/删元素 | 空间索引与实际可见集脱钩，之后查询与渲染都不一致 | 改 `Viewport`（同步虚拟化）或 `MarkDirty()`（下一 tick 把虚拟化 + 广播布局送回宿主上下文执行） | `GUI/Virtualization/WorkflowSpatialEx.cs` 的 `VirtualizeCore`；`Templates/Helpers/TreeHelper.Generic.cs` 的 `Update` / `MarkDirty` |
+| 6 | 在 `Virtualize` 之外自己写一套「哪些节点可见」的副本 | 副本会漂；`BroadcastVisibleItemLayout` 只对权威 `VisibleItems` 重发 `Anchor`/`Size` | 只用 `VisibleItems` + `VisibleItemAdded/Removed` 事件 | `Templates/Helpers/TreeHelper.Generic.cs` 的 `VisibleItemAdded` / `VisibleItemRemoved` 与 `BroadcastVisibleItemLayout` |
 | 7 | 在适配器里重新实现坐标换算（`ToCanvasLocal`/`ClampScrollOffset`/`SlotAnchorFrom*`） | 自己内联会让七家行为各不相同；`WorkflowSurfaceMath` 是唯一的坐标数学 | 调 `WorkflowSurfaceMath` 的静态方法 | `GUI/Math/WorkflowSurfaceMath.cs` 的 `WorkflowSurfaceMath` |
 | 8 | 手写一个 ViewModel 但不在构造函数里调 `InitializeWorkflow()` | Helper 永远不会 `Install`，命令与事件全都不工作，且**不报错** | 构造函数第一行 `InitializeWorkflow();` | `Templates/ViewModels/NodeDefaultViewModel.cs` 的 `NodeDefaultViewModel()` 构造函数 |
 | 9 | 在 `InitializeWorkflowCore` 里用 `CreateSlotCommand` 挂初始插槽 | 那时 `node.Parent == null`；`StandardCreateSlot` 的幂等守卫也会把重复派发吞掉，队列里留下幽灵 undo 项 | 按生成器的方式：直接 `field.Parent = this; Slots.Add(field);` | `Writers/WorkflowWriter.cs` 的 `GenerateInitializeWorkflowBody` 里 Slot 分支及其上方注释；`StandardEx/WorkflowNodeEx.cs` 的 `StandardCreateSlot` 幂等守卫 |
@@ -107,7 +107,7 @@
 | 13 | 顺序颠倒：先读 `ActualOffset` 再写 `Scale`，或忘了 `EnsureNegativeCover` | 折叠负侧内容越出固定负偏移，深缩放（`Scale ≲ 0.4`）下连线**永久截断** —— 七家适配器共同的根因 | 写完 `Scale` → `EnsureNegativeCover(tree)` → 才读 `ActualOffset`/`ActualSize` | `GUI/Math/WorkflowSurfaceMath.cs` 的 `EnsureNegativeCover` 及其上方注释 |
 | 14 | 用 `SlotDefaultViewModel` 当模板抄默认 `Channel` | 生成器造的 slot 体默认 `MultipleBoth`，`SlotDefaultViewModel` 默认 `OneBoth`。抄错会让「第二根连线自动删掉第一根」 | 按需求显式设 `Channel` | `Writers/WorkflowWriter.cs` 的 `GenerateSlotBody`；`Templates/ViewModels/SlotDefaultViewModel.cs` 的 `channel` 字段 |
 | 15 | 新写一个 slot 实现，anchor 字段用 `new()` 而不是 `new(double.NaN, double.NaN, 0)` | `Anchor` 类本身默认 `0d`，但**只有 slot 约定用 NaN 表示「未测量」**；用 0 会让连线在测量落地前先在原点画一帧再跳走（闪烁），且 node 的 `[DefaultAnchor]` 默认位置会被误判为已就绪 | slot 的 anchor 字段默认 NaN。参考 `Writers/WorkflowWriter.cs` 的 `GenerateSlotBody`（生成器版）与 `Templates/ViewModels/SlotDefaultViewModel.cs` 的 `anchor` 字段（默认实现版）；node 的默认值是 0 或 `[DefaultAnchor]`（`Writers/WorkflowWriter.cs` 的 `GenerateNodeAnchorInitializer`），**不要照抄到 slot 上** | `GUI/GeometryModels/Anchor.cs` 的 `Anchor` 构造（默认 `0d`）；`GUI/Rendering/WorkflowSlotUpdateGate.cs` 的 `IsLinkRenderReady` |
-| 16 | 手写 `Targets`/`Sources` 来建连接 | 会漏掉 `LinksMap`、两端 slot 的状态位、以及 undo 项 | 只用两阶段 `SendConnection` / `ReceiveConnection`（**没有**公开的「连这两个节点」API） | `StandardEx/WorkflowTreeEx.cs` 的 `StandardSendConnection` / `StandardReceiveConnection`；`Templates/Helpers/TreeHelper.cs` 的 `SendConnection` / `ReceiveConnection` |
+| 16 | 手写 `Targets`/`Sources` 来建连接 | 会漏掉 `LinksMap`、两端 slot 的状态位、以及 undo 项 | 只用两阶段 `SendConnection` / `ReceiveConnection`（**没有**公开的「连这两个节点」API） | `StandardEx/WorkflowTreeEx.cs` 的 `StandardSendConnection` / `StandardReceiveConnection`；`Templates/Helpers/TreeHelper.Generic.cs` 的 `SendConnection` / `ReceiveConnection` |
 | 17 | 用值相等比较节点 / 用 `INodeComponent` 当字典键但没给比较器 | 节点/插槽是引用身份；`GroupData` 的 Key 就是节点引用 | 用 `WorkflowReferenceEqualityComparer<T>.Instance` | `GUI/Virtualization/WorkflowSpatialEx.cs` 的 `WorkflowReferenceEqualityComparer<T>`；`CompilerEx/Runtime/Model/RuntimeContext.cs` 的 `_outputs` |
 | 18 | 深拷贝 `CanvasLayout` 以外的几何记录后当状态保存 | `Anchor`/`Size` 的折叠临时对象带 `_owner`/`_collapseScale`；序列化靠它们回写原值 | 需要克隆走 `Clone()`；需要保存走序列化钩子 | `GUI/GeometryModels/Anchor.cs` 的 `_collapseScale` / `_owner` 与三个序列化钩子 |
 | 19 | 在 `ReceiveAsync` 里想读写「共享变量」，却发现 `context` 上没有 `Set`/`TryGet` | `ReceiveAsync` 收的是 `ITaskContext`，它只有 `Data`、`Attempt`、`CurrentOrder`、`Status` 和继承来的边语义（`Interfaces/WorkflowSystem/Execution/ITaskContext.cs`）。`Set`/`TryGet` 在 `ISharedVariables` 组合面（`CompilerEx/Runtime/Contracts/IRuntimeContext.cs`），编译运行时实际对象同时实现它 | `ctx is ISharedVariables shared` 后调用；不需要额外 attach | 同上 |
@@ -137,7 +137,7 @@
    `THelper` 约束是 `where T : INodeHelper, new()`（`Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.NodeAttribute<T>` 上那条 `where`）—— **必须有公开无参构造**。
 2. **槽位声明**（`[VeloxProperty] public partial TSlot X { get; set; }` 或 `[VeloxProperty] public partial SlotEnumerator<TSlot> X`）—— 类型决定生成器怎么挂它（`Writers/WorkflowWriter.cs` 的 `GetNodeInitMembers`）。
 3. **可选**：`[DefaultAnchor(...)]` / `[DefaultSize(...)]`，会被烘进后备字段初始化器（`Writers/WorkflowWriter.cs` 的 `GenerateNodeAnchorInitializer` / `GenerateNodeSizeInitializer`）。写成子类、由基类带 `[WorkflowBuilder.NodeAttribute]` 时，默认值走 `InitializeWorkflowCore` 覆写（同文件的 `GenerateNodeDefaultsOnlyOverrideBody`）——**基类必须有公开无参构造**。
-4. **写 Helper**：`partial class MyNodeHelper : NodeHelper<MyNodeViewModel>`（或 `NodeHelper`），重写 `ReceiveAsync`（返回 `null` 就是静默断链）与 `AccessAsync`（默认 `true`）。父类在 `Templates/Helpers/NodeHelper.cs` 的 `NodeHelper<T>`。
+4. **写 Helper**：`partial class MyNodeHelper : NodeHelper<MyNodeViewModel>`（或 `NodeHelper`），重写 `ReceiveAsync`（返回 `null` 就是静默断链）与 `AccessAsync`（默认 `true`）。父类在 `Templates/Helpers/NodeHelper.Generic.cs` 的 `NodeHelper<T>`。
 5. **给 AI 面加注释**（可选但强烈建议）：类与方法加 `[AgentContext(...)]`、命令参数加 `[AgentCommandParameter(typeof(T))]`。
 6. **验证**：`Move`/`SetAnchor`/`SetSize` 不撤销是正常的；`CreateSlotCommand`/`DeleteCommand` 撤销正常才算挂对。
 
@@ -146,7 +146,7 @@
 ### 3.2 加一个新插槽类型
 
 1. `[WorkflowBuilder.SlotAttribute<MySlotHelper>] partial class MySlotViewModel`（`Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.SlotAttribute<T>`）。
-2. Helper 继承 `SlotHelper<MySlotViewModel>`（`Templates/Helpers/SlotHelper.cs` 的 `SlotHelper<T>`），一般只要重写 `Install`/`Uninstall` 做订阅。
+2. Helper 继承 `SlotHelper<MySlotViewModel>`（`Templates/Helpers/SlotHelper.Generic.cs` 的 `SlotHelper<T>`），一般只要重写 `Install`/`Uninstall` 做订阅。
 3. 显式设默认 `Channel` —— 生成器默认 `MultipleBoth`（`Writers/WorkflowWriter.cs` 的 `GenerateSlotBody`）。
 4. 若要让节点默认带这种 slot，改节点的 `CreateSlotComponent<T>()` 覆写（生成器在 `WorkflowWriter.cs` 的 `GenerateNodeBody` 里生成它，回退到 `SlotDefaultViewModel`）。
 
@@ -168,7 +168,7 @@
 
 ### 3.4 加一个自定义 Link 类型
 
-- **全局替换**（所有连接都用它）：重写 `TreeHelper<T>.CreateLink(sender, receiver)`（`Templates/Helpers/TreeHelper.cs` 的 `CreateLink`）。
+- **全局替换**（所有连接都用它）：重写 `TreeHelper<T>.CreateLink(sender, receiver)`（`Templates/Helpers/TreeHelper.Generic.cs` 的 `CreateLink`）。
 - **按 Tree 声明**：`[WorkflowBuilder.TreeAttribute<THelper>(virtualLinkType: typeof(MyLink), virtualSlotType: typeof(MySlot))]` —— 这两个参数同时决定 `VirtualLink` 双端插槽的类型（`Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.TreeAttribute<T>`）。
 - 新 Link 的视图首行必须过门：`if (DataContext is ILinkComponent link && !link.IsRenderReady()) return;`（`GUI/Rendering/WorkflowLinkRenderEx.cs` 的 `IsRenderReady`）。
 
@@ -180,7 +180,7 @@
 public TreeHelper()                { useVirtualization = false; }   // 不开虚拟化，也不起 10fps tick
 public TreeHelper(double cellSize) { useVirtualization = true;  }   // 开，且启动 Tickable "TreeHelper"
 ```
-依据：`Templates/Helpers/TreeHelper.cs` 的 `TreeHelper()` / `TreeHelper(double cellSize)` 两个构造函数。自定义 Helper 若要虚拟化，**必须**自己选 `useVirtualization = true` 并调 `tree.EnableMap(CellSize, VisibleItems)`（参考 `Install`），否则 `Virtualize` 抛 `ArgumentNullException`（`GUI/Virtualization/WorkflowSpatialEx.cs` 的 `VirtualizeCore`）。每次 `Install` 都会把当时的 `SynchronizationContext.Current` 记成 tick 送回执行的目标（`Uninstall` 清掉），在 UI 线程装就是对的；在别的线程装则必须 `new TreeHelper<T>(cellSize).WithSynchronizationContext(ctx)`（`WithSynchronizationContext`），否则可见集仍会在 tick 线程上被修改。显式设过的值跨安装保留。
+依据：`Templates/Helpers/TreeHelper.Generic.cs` 的 `TreeHelper()` / `TreeHelper(double cellSize)` 两个构造函数。自定义 Helper 若要虚拟化，**必须**自己选 `useVirtualization = true` 并调 `tree.EnableMap(CellSize, VisibleItems)`（参考 `Install`），未启用时 `Virtualize` 抛 `ArgumentNullException`（`GUI/Virtualization/WorkflowSpatialEx.cs` 的 `VirtualizeCore`）。每次 `Install` 都会把当时的 `SynchronizationContext.Current` 记成 tick 送回执行的目标（`Uninstall` 清掉），在 UI 线程装就是对的；在别的线程装时必须 `new TreeHelper<T>(cellSize).WithSynchronizationContext(ctx)`（`WithSynchronizationContext`）；没有显式上下文时可见集在 tick 线程上被修改。显式设过的值跨安装保留。
 
 ### 3.6 加一个分支路由节点
 
@@ -217,7 +217,7 @@ public TreeHelper(double cellSize) { useVirtualization = true;  }   // 开，且
 1. **七个视图角色**：画布宿主、画布变换、视图池、节点拖拽、插槽连接、插槽布局、网格装饰器/小地图。
    逐角色职责表与既有各家的对应类，见 `skills/veloxdev-create-workflow/references/view-layer.md`（七角色表）。
 2. **绑定挂在 `DataTemplate` 根上**，附着属性名与 `PART_*` 命名约定见同一份 `view-layer.md`。
-3. **`Viewport` 是画布局部坐标，只有适配器写它**；写完同步触发虚拟化（`Templates/Helpers/TreeHelper.cs` 的 `OnViewportChanged`）。
+3. **`Viewport` 是画布局部坐标，只有适配器写它**；写完同步触发虚拟化（`Templates/Helpers/TreeHelper.Generic.cs` 的 `OnViewportChanged`）。
 4. **连线视图首行必须过渲染就绪门**：`if (DataContext is ILinkComponent link && !link.IsRenderReady()) return;`（`GUI/Rendering/WorkflowLinkRenderEx.cs` 的 `IsRenderReady`）。NaN 锚点 = 未测量，这是**跨平台统一**的机制。
 5. **插槽锚点写入用 Core 提供的三个函数之一**（按你测量到的坐标系选）：`SlotAnchorFromVisualCenter` / `SlotAnchorFromNode` / `SlotAnchorFromCanvasLocal`（`GUI/Math/WorkflowSurfaceMath.cs` 的这三个同名方法）。WinForms 的 `WorkflowSlotLayoutBehavior` 不走这三个函数：它把可视元素中心经 `PointToSurface`/`PointFromSurface` 换算到坐标宿主（默认最近的视觉 `Canvas`）后写 `Anchor`。
 6. **滚轮方向统一：上滚 = 放大**。六家用 `Scale` 坍缩因子：放大即 `Scale *= 1/1.1`（夹在 `[0.1, 10]`；写反成 `delta > 0 ? 1.1 : 1/1.1` 会把方向弄反）。WinForms 视觉相机是**实际缩放**：上滚 `zoom *= 1.1`。两者手指方向一致。
