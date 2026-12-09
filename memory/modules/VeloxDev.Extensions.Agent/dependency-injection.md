@@ -67,6 +67,8 @@
 
 `DemoWorkflowServices` 在 Graph 注册 validator、skill source、tool provider、loader、sub-agent factory、permission judge，以及演示用的 session accessor / observer / tool interceptor / chat interceptor / sub-agent observer；在 Application 注册 media transcoder，在 Runtime 注册 execution observer。`AgentHelper` 只保留 UI 的 selection/confirmation handler 与 chat client，并用 `scope.CreateAgent(...)` 建主 Agent（`DemoSubAgentAgentFactory` 同样用它），chat 拦截器与 `IAgentFactory` 在 demo 里会运行。`WorkflowDemoSession.ConfigureSession` 把运行作用域已有的 observer 包进会话自己的行，而不是覆盖。
 
+**`TreeViewModel` 必须先 `Bind` graph scope，再 `InitializeWorkflow`。** 树直接安装 AgentHelper 后，`Install` 里的 `ProvideAgent` 会立即建 Agent 与 `AgentSessionRouter`；绑定晚一步，router 的 observer/interceptor 表就是空的，`DemoSessionObserver` 永远收不到消息，对话面板空白。
+
 **demo 的对话面板由 `DemoSessionObserver` 喂**：`AgentHelper` 不调 `scope.WithTranscript`，而是把 `AgentSessionMessage` 映射成 `AgentTranscript` 条目（TurnStarted→AddUser、AssistantText/Reasoning→带合并的 Append、ToolResult→AddToolCall、TurnCompleted/Faulted→CloseOpen/AddError），经 `AgentHelper.UiContext` 投递到 UI 线程。平台面板仍绑 `Transcript`，内容来自 DI 会话路径；**不要再加回 `WithTranscript`**：内置 `TextPipeline`/`ToolPipeline` 会写第二遍。
 
 ## 坑
