@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>Demo</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -46,7 +46,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\Common\Lib\Lib.csproj" />
     <ProjectReference Include="..\..\..\..\Src\Adapters\VeloxDev.WinUI\VeloxDev.WinUI.csproj">
-      <SetTargetFramework>TargetFramework=net8.0-windows10.0.19041.0</SetTargetFramework>
+      <SetTargetFramework>TargetFramework=net10.0-windows10.0.19041.0</SetTargetFramework>
     </ProjectReference>
     <ProjectReference Include="..\..\..\..\Src\Core\VeloxDev.Core\VeloxDev.Core.csproj" />
   </ItemGroup>

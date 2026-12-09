@@ -60,7 +60,7 @@ public class DockerSandboxTests
         await client.DisposeAsync();
 
         var names = Run("ps", "-a", "--filter", "name=veloxdev-task-", "--format", "{{.Names}}");
-        Assert.AreEqual("", names.Trim(), "dispose must remove its container");
+        Assert.AreEqual("", names?.Trim(), "dispose must remove its container");
     }
 
     private static TaskWorkerSettings Settings()

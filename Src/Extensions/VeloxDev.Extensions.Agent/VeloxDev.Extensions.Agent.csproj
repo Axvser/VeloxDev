@@ -18,9 +18,9 @@
 
 	<ItemGroup>
 		<PackageReference Include="CliWrap" Version="3.10.5" />
-		<PackageReference Include="Microsoft.Agents.AI" Version="1.22.0" />
-		<PackageReference Include="Microsoft.Extensions.AI" Version="10.10.0" />
-		<PackageReference Include="ModelContextProtocol" Version="2.2.0" />
+		<PackageReference Include="Microsoft.Agents.AI" Version="1.29.0" />
+		<PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
+		<PackageReference Include="ModelContextProtocol" Version="2.4.1" />
 		<ProjectReference Include="../../Core/VeloxDev.Core/VeloxDev.Core.csproj" Condition="'$(Configuration)' == 'Debug' Or '$(VeloxDevLocalCore)' == 'true'" />
 		<ProjectReference Include="../VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj" Condition="'$(Configuration)' == 'Debug' Or '$(VeloxDevLocalCore)' == 'true'" />
 		<PackageReference Include="VeloxDev.Core" Version="14.0.0" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
