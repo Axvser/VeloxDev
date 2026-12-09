@@ -26,8 +26,10 @@ public partial class TreeViewModel
         Runs = new WorkflowRunCatalog(() => ExecutionLog) { Tree = this };
         Runs.Changed += OnRunsChanged;
 
-        InitializeWorkflow();
+        // graph scope 必须先绑定：InitializeWorkflow 会安装 AgentHelper，它的 Install 会建 Agent，
+        // 并在此刻组装 AgentPipeline 的 SessionRouter。绑定晚于这一步，observer/interceptor 表就永远为空。
         DemoWorkflowServices.Bind(this);
+        InitializeWorkflow();
         SubscribeTranscript();
         _agentMessages.Changed += () => OnPropertyChanged(nameof(PendingAgentMessages));
 
