@@ -12,10 +12,23 @@ builder.Services.AddVeloxDev(workflow =>
 });
 
 var app = builder.Build();
-app.Services.UseVeloxDev();
+app.Run();
 ```
 
-`AddVeloxDev` 注册四组 builder、`WorkflowServiceKindMap` 和 `IWorkflowServiceRoot`；容器仍由宿主构建。`UseVeloxDev` 把构建后的 provider 接到 `WorkflowServices`。
+`AddVeloxDev` 注册四组 builder、`WorkflowServiceKindMap`、`IWorkflowServiceRoot` 和 `WorkflowRootHostedService`。Host 的 `StartAsync` 会自动把 provider 接到 `WorkflowServices`，Host 型宿主不需要再写 `UseVeloxDev`。裸 `ServiceCollection` 没有 Start 相，仍需 `provider.UseVeloxDev()`（或 `WorkflowApp.Build()`）。
+
+## 编译与运行门面
+
+```csharp
+using var workflow = WorkflowApp.Compile(tree);
+var outcome = await workflow.RunAsync(ct);
+```
+
+- `Compile` 返回未编译对象；`CompileAsync` 懒编译并返回 `IReadOnlyList<CompiledGraph>`。
+- 入口：树上的唯一 `[WorkflowEntry]` 节点；或用 `WorkflowCompileOptions.Entry` / `Compile(entry)` 指定。
+- 每次 `RunAsync` 新建 run scope，默认跑 `Graphs[0]`；多图用 `RunAsync(graph)`。
+- 编译失败抛 `WorkflowCompilationException`，错误在 `Errors` 列表；入口找不到/多个也走这个异常。
+- `WorkflowCompileOptions` 的 `RouteKeyResolver`、`ConfigureContext` 直接传给 `CompilerViewModel`。
 
 ## 新增一个转发面
 
@@ -40,6 +53,8 @@ app.Services.UseVeloxDev();
 - 不要用 `IEnumerable<T>` 自行枚举 scope；门禁按元素类型过滤且 graph-owned 会向父 scope 延迟，直接拿 `provider.GetService` 会绕过这条规则。
 - 不要把有状态 handler 注册成 Singleton 却依赖 graph-scoped 服务；它会在首次解析的树里被永久捕获。
 - 不要在 `Closing` 之后继续调用 handler；容器 Helper 已在 `Closing` 解绑事件并随后释放 scope。
+- Host 型宿主已经自动 attach，不要再依赖“懒构建独占 provider”；裸容器仍必须有一次 `UseVeloxDev` / `Build`。
+- 树里不要放多个 `[WorkflowEntry]`；`Compile(tree)` 会抛 `EntryAmbiguous`，需要显式 `Entry`。
 
 ## 无宿主 / 测试
 

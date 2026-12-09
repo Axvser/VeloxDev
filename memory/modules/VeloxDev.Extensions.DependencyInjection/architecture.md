@@ -15,6 +15,16 @@
 
 `WorkflowServices` 仍是 Core 的静态桥；root 替换不迁移已有树的 scope，已有树保留旧 provider，新树使用新 root。root 摘除同样不撤销已有 scope。
 
+## 宿主挂接
+
+- `AddVeloxDev` 注册 `WorkflowRootHostedService`。Host `StartAsync` 时若尚无 root，就把宿主 provider attach 到 `WorkflowServices`；`StopAsync` 只摘自己挂上的 root。
+- 裸 `ServiceCollection` 没有 Start 相，HostedService 注册保持惰性，仍需 `provider.UseVeloxDev()` 或 `WorkflowApp.Build()`。
+- `WorkflowApp.Attach` 对同一个 provider 幂等：以根 engine scope 作为身份（`ServiceProvider` 与注入的 `IServiceProvider` 是两个对象），避免 HostedService 挂接后被 `UseVeloxDev` 替换、`StopAsync` 漏摘。
+
+## Compile 门面
+
+`WorkflowApp.Compile(tree | entry, options)` 返回未编译的 `WorkflowCompilation`；`CompileAsync` 懒编译一次并返回 `IReadOnlyList<CompiledGraph>`；`RunAsync` 每次新建 run scope，默认跑 `Graphs[0]`，返回 `RunOutcome`。入口来自树上的唯一 `WorkflowEntryAttribute`，或 `WorkflowCompileOptions.Entry` / `Compile(entry)` 重载。`WorkflowCompileOptions.RouteKeyResolver` 覆盖编译器默认的 `ResolveRouteKey(null)`；`ConfigureContext` 在每个 `CompileContext` 交给节点/边门禁前调用。失败统一抛 `WorkflowCompilationException`，`Errors` 是 `WorkflowCompilationError` 列表。
+
 ## 转发模型
 
 只有 `Container*Helper` 参与；`TreeHelper<T>` / `NodeHelper<T>` / `SlotHelper<T>` / `LinkHelper<T>` 及其普通子类完全不受影响。
@@ -62,3 +72,4 @@
 - `Src/Core/VeloxDev.Core/WorkflowSystem/Templates/Helpers/Container/`
 - `Src/Extensions/VeloxDev.Extensions.DependencyInjection/WorkflowServiceKindMap.cs`
 - `Src/Extensions/VeloxDev.Extensions.DependencyInjection/MicrosoftWorkflowServiceRoot.cs`
+- `Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Facade/ICompileEntryPoint.cs`
