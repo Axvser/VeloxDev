@@ -171,7 +171,8 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
     [VeloxProperty] private Viewport viewport = new();
     partial void OnViewportChanged(Viewport oldValue, Viewport newValue)
     {
-        Component?.Virtualize(newValue);
+        // 未启用虚拟化的 Helper 没有空间映射；Viewport 仍可能在宿主首次布局时被推送。
+        if (useVirtualization) Component?.Virtualize(newValue);
     }
 
     /// <inheritdoc />
@@ -269,7 +270,10 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
 
     /// <inheritdoc />
     public virtual void Virtualize(Viewport viewport)
-        => Component?.Virtualize(viewport);
+    {
+        if (!useVirtualization) return;
+        Component?.Virtualize(viewport);
+    }
 
     /// <summary>
     /// Binds the virtualization passes that <see cref="MarkDirty"/> schedules to <paramref name="context"/>, the
