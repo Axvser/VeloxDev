@@ -24,7 +24,9 @@ internal sealed class WorkflowRootHostedService : IHostedService
     {
         if (WorkflowServices.Root is null)
         {
-            attached = new MicrosoftWorkflowServiceRoot(provider, kinds);
+            // 优先挂 DI 里的 IWorkflowServiceRoot 单例，让注入方拿到的就是被挂接的实例。
+            attached = provider.GetService(typeof(IWorkflowServiceRoot)) as IWorkflowServiceRoot
+                ?? new MicrosoftWorkflowServiceRoot(provider, kinds);
             WorkflowServices.Attach(attached);
         }
 

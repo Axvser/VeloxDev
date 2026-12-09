@@ -77,4 +77,33 @@ public sealed class HostedWorkflowRootTests
 
         Assert.AreSame(root, WorkflowServices.Root);
     }
+
+    [TestMethod]
+    public async Task HostedService_AttachesTheRegisteredRoot()
+    {
+        WorkflowServices.Detach();
+
+        var services = new ServiceCollection();
+        services.AddVeloxDev(_ => { });
+        using var provider = services.BuildServiceProvider();
+
+        var hosted = provider.GetServices<IHostedService>().ToArray();
+        await hosted[0].StartAsync(CancellationToken.None);
+
+        Assert.AreSame(provider.GetRequiredService<IWorkflowServiceRoot>(), WorkflowServices.Root);
+    }
+
+    [TestMethod]
+    public void UseVeloxDev_AttachesTheRegisteredRoot()
+    {
+        WorkflowServices.Detach();
+
+        var services = new ServiceCollection();
+        services.AddVeloxDev(_ => { });
+        using var provider = services.BuildServiceProvider();
+
+        provider.UseVeloxDev();
+
+        Assert.AreSame(provider.GetRequiredService<IWorkflowServiceRoot>(), WorkflowServices.Root);
+    }
 }

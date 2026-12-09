@@ -17,9 +17,9 @@
 
 ## 宿主挂接
 
-- `AddVeloxDev` 注册 `WorkflowRootHostedService`。Host `StartAsync` 时若尚无 root，就把宿主 provider attach 到 `WorkflowServices`；`StopAsync` 只摘自己挂上的 root。
+- `AddVeloxDev` 注册 `WorkflowRootHostedService` 与 `IWorkflowServiceRoot` 单例。Host `StartAsync` 时若尚无 root，就把该单例 attach 到 `WorkflowServices`；`StopAsync` 只摘自己挂上的 root。
 - 裸 `ServiceCollection` 没有 Start 相，HostedService 注册保持惰性，仍需 `provider.UseVeloxDev()` 或 `WorkflowApp.Build()`。
-- `WorkflowApp.Attach` 对同一个 provider 幂等：以根 engine scope 作为身份（`ServiceProvider` 与注入的 `IServiceProvider` 是两个对象），避免 HostedService 挂接后被 `UseVeloxDev` 替换、`StopAsync` 漏摘。
+- `WorkflowApp.Attach` 对同一个 provider 幂等：以根 engine scope 作为身份（`ServiceProvider` 与注入的 `IServiceProvider` 是两个对象），避免 HostedService 挂接后被 `UseVeloxDev` 替换、`StopAsync` 漏摘；`UseVeloxDev` 优先复用注册的 `IWorkflowServiceRoot`。
 
 ## Compile 门面
 
