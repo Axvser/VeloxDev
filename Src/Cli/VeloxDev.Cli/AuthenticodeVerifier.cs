@@ -75,7 +75,7 @@ internal static class AuthenticodeVerifier
 
             try
             {
-                using var certificate = X509Certificate.CreateFromSignedFile(full);
+                using var certificate = X509CertificateLoader.LoadCertificateFromFile(full);
                 var thumbprint = certificate.GetCertHashString();
                 var sha256Thumbprint = Convert.ToHexString(SHA256.HashData(certificate.GetRawCertData()));
                 return new AuthenticodeResult(true, thumbprint, sha256Thumbprint, null);

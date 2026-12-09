@@ -30,7 +30,7 @@ internal static class HttpHosting
             var full = Path.GetFullPath(pfx);
             if (!File.Exists(full))
                 throw new FileNotFoundException($"The HTTP certificate was not found: {full}", full);
-            return new X509Certificate2(full, options.HttpCertPassword);
+            return X509CertificateLoader.LoadPkcs12FromFile(full, options.HttpCertPassword);
         }
 
         if (options.HttpCertPem is { } pem)
@@ -46,7 +46,7 @@ internal static class HttpHosting
 
             // On Windows Kestrel cannot serve a certificate whose key came from CreateFromPemFile (ephemeral key).
             // Re-importing through PKCS#12 gives it a persisted handle it can use.
-            return new X509Certificate2(pemCertificate.Export(X509ContentType.Pkcs12));
+            return X509CertificateLoader.LoadPkcs12(pemCertificate.Export(X509ContentType.Pkcs12), null);
         }
 
         return null;

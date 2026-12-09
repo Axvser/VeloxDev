@@ -16,6 +16,8 @@
          去读自己的产物有力。以前是靠传递引用解析到的（本工程没声明），NuGet 图一变就断，所以在这里钉住。
          生产代码里没有 Newtonsoft。 -->
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <!-- M.E.AI 11 / MAF 1.29 require STJ 11; the net10 inbox is 10. -->
+    <PackageReference Include="System.Text.Json" Version="11.0.1" />
     <PackageReference Include="coverlet.collector" Version="6.0.4">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
