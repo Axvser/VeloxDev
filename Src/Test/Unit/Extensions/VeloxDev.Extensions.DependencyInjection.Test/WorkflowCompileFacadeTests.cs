@@ -14,8 +14,6 @@ namespace VeloxDev.Extensions.DependencyInjection.Test;
 [DoNotParallelize]
 public sealed class WorkflowCompileFacadeTests
 {
-    private static readonly WorkflowEngine Engine = new();
-
     [TestCleanup]
     public void Cleanup() => WorkflowScopeDiagnostics.Reset();
 
@@ -26,7 +24,7 @@ public sealed class WorkflowCompileFacadeTests
         using var tree = CreateTree(provider);
         var entry = Add(tree, new EntryTestNode());
 
-        var compilation = Engine.Compile(tree);
+        var compilation = WorkflowEngine.Compile(tree);
 
         Assert.IsFalse(compilation.IsCompiled);
         Assert.AreSame(entry, compilation.Entry);
@@ -45,7 +43,7 @@ public sealed class WorkflowCompileFacadeTests
         using var tree = CreateTree(provider);
         var entry = Add(tree, new EntryTestNode());
 
-        var compilation = Engine.Compile(entry);
+        var compilation = WorkflowEngine.Compile(entry);
         await compilation.CompileAsync();
 
         Assert.AreSame(tree, compilation.Tree);
@@ -59,7 +57,7 @@ public sealed class WorkflowCompileFacadeTests
         using var tree = CreateTree(provider);
         Add(tree, new PlainTestNode());
 
-        var exception = Assert.ThrowsExactly<WorkflowCompilationException>(() => Engine.Compile(tree));
+        var exception = Assert.ThrowsExactly<WorkflowCompilationException>(() => WorkflowEngine.Compile(tree));
 
         Assert.AreEqual(1, exception.Errors.Count);
         Assert.AreEqual("EntryNotFound", exception.Errors[0].Code);
@@ -73,7 +71,7 @@ public sealed class WorkflowCompileFacadeTests
         Add(tree, new EntryTestNode());
         Add(tree, new OtherEntryTestNode());
 
-        var exception = Assert.ThrowsExactly<WorkflowCompilationException>(() => Engine.Compile(tree));
+        var exception = Assert.ThrowsExactly<WorkflowCompilationException>(() => WorkflowEngine.Compile(tree));
 
         Assert.AreEqual(1, exception.Errors.Count);
         Assert.AreEqual("EntryAmbiguous", exception.Errors[0].Code);
@@ -84,7 +82,7 @@ public sealed class WorkflowCompileFacadeTests
     {
         using var provider = BuildProvider();
         var exception = Assert.ThrowsExactly<WorkflowCompilationException>(
-            () => Engine.Compile(new EntryTestNode()));
+            () => WorkflowEngine.Compile(new EntryTestNode()));
 
         Assert.AreEqual(1, exception.Errors.Count);
         Assert.AreEqual("EntryNotMounted", exception.Errors[0].Code);
@@ -96,7 +94,7 @@ public sealed class WorkflowCompileFacadeTests
         using var provider = BuildProvider();
         using var tree = CreateTree(provider);
         Add(tree, new EntryTestNode());
-        using var compilation = await Engine.CompileAsync(tree);
+        using var compilation = await WorkflowEngine.CompileAsync(tree);
         WorkflowScopeDiagnostics.Reset();
 
         var first = await compilation.RunAsync();
@@ -114,7 +112,7 @@ public sealed class WorkflowCompileFacadeTests
         using var provider = BuildProvider();
         using var tree = CreateTree(provider);
         Add(tree, new EntryTestNode());
-        using var compilation = Engine.Compile(tree);
+        using var compilation = WorkflowEngine.Compile(tree);
 
         Assert.IsFalse(compilation.IsCompiled);
         await compilation.RunAsync();
@@ -127,7 +125,7 @@ public sealed class WorkflowCompileFacadeTests
         using var provider = BuildProvider();
         using var tree = CreateTree(provider);
         var entry = Add(tree, new AwareEntryNode());
-        using var compilation = Engine.Compile(tree, new WorkflowCompileOptions
+        using var compilation = WorkflowEngine.Compile(tree, new WorkflowCompileOptions
         {
             ConfigureContext = context => context.Offset = 42,
         });
@@ -145,7 +143,7 @@ public sealed class WorkflowCompileFacadeTests
         using var tree = CreateTree(provider);
         Add(tree, new RouterEntryNode());
         var calls = 0;
-        using var compilation = Engine.Compile(tree, new WorkflowCompileOptions
+        using var compilation = WorkflowEngine.Compile(tree, new WorkflowCompileOptions
         {
             RouteKeyResolver = _ =>
             {
@@ -165,7 +163,7 @@ public sealed class WorkflowCompileFacadeTests
         using var provider = BuildProvider();
         using var tree = CreateTree(provider);
         Add(tree, new ThrowingRouterEntryNode());
-        using var compilation = Engine.Compile(tree);
+        using var compilation = WorkflowEngine.Compile(tree);
 
         var exception = await Assert.ThrowsExactlyAsync<WorkflowCompilationException>(
             () => compilation.CompileAsync());

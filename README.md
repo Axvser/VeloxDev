@@ -196,7 +196,7 @@ builder.Services.AddVeloxTelemetry(o =>
 var app = builder.Build();
 tree.Services(app.Services);
 
-using var workflow = new WorkflowEngine().Compile(tree);
+using var workflow = WorkflowEngine.Compile(tree);
 var outcome = await workflow.RunAsync();
 ```
 
