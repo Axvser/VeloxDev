@@ -31,9 +31,9 @@ var outcome = await workflow.RunAsync();
 - `WorkflowEngine` 属于 Core；`Compile(entry)` 用节点所在的树。
 - 每次 `RunAsync` 从树新建 run scope，默认跑 `Graphs[0]`；多图用 `RunAsync(graph)`。
 - 手动运行用 `using var run = WorkflowRunContext.Create(tree);`。
-- 入口：树上的唯一 `[WorkflowEntry]` 节点；或用 `WorkflowCompileOptions.Entry` / `Compile(entry)` 指定。
+- 入口：树上的唯一 `[WorkflowEntry]` 节点；或用 `CompileOptions.Entry` / `Compile(entry)` 指定。
 - 编译失败抛 `WorkflowCompilationException`，错误在 `Errors` 列表；入口找不到/多个也走这个异常。
-- `WorkflowCompileOptions` 的 `RouteKeyResolver`、`ConfigureContext` 直接传给 `CompilerViewModel`。
+- `CompileOptions` 的 `RouteKeyResolver`、`ConfigureContext` 直接传给 `CompilerViewModel`。
 
 ## 新增一个转发面
 

@@ -177,7 +177,7 @@ builder.Services.AddVeloxDev(workflow =>
     // Runtime — per compiled run
     workflow.RuntimeServices.AddScoped<IExecutionCheckpointStore>(
         _ => new FileCheckpointStore("run.checkpoint.json"));
-    workflow.RuntimeServices.AddSingleton(new WorkflowRuntimeOptions
+    workflow.RuntimeServices.AddSingleton(new RuntimeOptions
     {
         MaxParallelBranches = 8,
         RunTimeout = TimeSpan.FromMinutes(10),

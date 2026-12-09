@@ -512,7 +512,7 @@ services.AddVeloxDev(workflow =>
 });
 ```
 
-An explicit `With*` call wins, and an unbound tree keeps the standard behaviour. Agent-started compiled runs open a normal run scope, so `RuntimeServices` capabilities (gate, observer, retry, error sink, compensation, checkpoint store, `WorkflowRuntimeOptions`) reach them without `WithSessionConfiguration`.
+An explicit `With*` call wins, and an unbound tree keeps the standard behaviour. Agent-started compiled runs open a normal run scope, so `RuntimeServices` capabilities (gate, observer, retry, error sink, compensation, checkpoint store, `RuntimeOptions`) reach them without `WithSessionConfiguration`.
 
 ## Links
 

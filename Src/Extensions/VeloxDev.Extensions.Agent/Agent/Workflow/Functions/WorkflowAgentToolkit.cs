@@ -2496,7 +2496,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
     private RuntimeContext NewSession(object? seed, INodeComponent? target, CompiledRun run)
     {
         // 从树的 graph scope 建 run scope：RuntimeServices 里的门、观察者、重试、错误汇、补偿、检查点和
-        // WorkflowRuntimeOptions 由 WorkflowRunContext 统一搬进上下文；未绑定容器时仍是裸上下文。
+        // RuntimeOptions 由 WorkflowRunContext 统一搬进上下文；未绑定容器时仍是裸上下文。
         var session = WorkflowRunContext.Create(_scope.Tree);
         run.Scope = session;
         var context = session.Context;

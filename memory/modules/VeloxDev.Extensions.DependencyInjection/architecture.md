@@ -26,7 +26,7 @@
 
 ## Compile 门面
 
-`WorkflowEngine.Compile(tree | entry, options)`（Core）返回未编译的 `WorkflowCompilation`；`CompileAsync` 懒编译一次并返回 `IReadOnlyList<CompiledGraph>`；`RunAsync` 每次从树新建 run scope，默认跑 `Graphs[0]`，返回 `RunOutcome`。入口来自树上的唯一 `WorkflowEntryAttribute`，或 `WorkflowCompileOptions.Entry` / `Compile(entry)` 重载。`WorkflowCompileOptions.RouteKeyResolver` 覆盖编译器默认的 `ResolveRouteKey(null)`；`ConfigureContext` 在每个 `CompileContext` 交给节点/边门禁前调用。失败统一抛 `WorkflowCompilationException`，`Errors` 是 `WorkflowCompilationError` 列表。
+`WorkflowEngine.Compile(tree | entry, options)`（Core）返回未编译的 `WorkflowCompilation`；`CompileAsync` 懒编译一次并返回 `IReadOnlyList<CompiledGraph>`；`RunAsync` 每次从树新建 run scope，默认跑 `Graphs[0]`，返回 `RunOutcome`。入口来自树上的唯一 `WorkflowEntryAttribute`，或 `CompileOptions.Entry` / `Compile(entry)` 重载。`CompileOptions.RouteKeyResolver` 覆盖编译器默认的 `ResolveRouteKey(null)`；`ConfigureContext` 在每个 `CompileContext` 交给节点/边门禁前调用。失败统一抛 `WorkflowCompilationException`，`Errors` 是 `WorkflowCompilationError` 列表。
 
 ## 转发模型
 
