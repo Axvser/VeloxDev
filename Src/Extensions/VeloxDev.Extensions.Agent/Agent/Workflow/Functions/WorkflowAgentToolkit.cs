@@ -27,7 +27,7 @@ namespace VeloxDev.AI.Workflow.Functions;
 /// full operational control over a single <see cref="ITreeComponent"/>.
 /// All JSON output uses <see cref="VeloxJsonFormat.Compact"/> to minimize token consumption.
 /// </summary>
-public sealed class WorkflowAgentToolkit
+public sealed class WorkflowAgentToolkit : IDisposable
 {
     private readonly WorkflowAgentScope _scope;
     private readonly WorkflowStateTracker _tracker;
@@ -89,6 +89,9 @@ public sealed class WorkflowAgentToolkit
     /// </summary>
     internal IList<AITool> CreateAllTools(WorkflowToolCategory categories = WorkflowToolCategory.All)
     {
+        // toolkit 可能早于树的容器绑定创建；这里再试一次，已物化时是空操作。
+        _scope.EnsureScopedTools();
+
         AITool T(Delegate method, string name, AgentActionCategory action)
             => new TrackedAIFunction(AIFunctionFactory.Create(method, name), Tools, _scope.Pipeline, action);
 
@@ -225,9 +228,9 @@ public sealed class WorkflowAgentToolkit
         // ── Interaction (only registered when handlers are configured AND level > 0) ──
         // Registered whenever the host gave a handler, and never gated by the mode: asking is how a plan gets
         // agreed to, so a mode that removed these would leave the Agent able only to refuse.
-        if (_scope.SelectionHandler != null)
+        if (_scope.HasSelectionHandler)
             Add(WorkflowToolCategory.Interaction, T(RequestSelection, nameof(RequestSelection), AgentActionCategory.Interact));
-        if (_scope.ConfirmationHandler != null)
+        if (_scope.HasConfirmationHandler)
             Add(WorkflowToolCategory.Interaction, T(RequestConfirmation, nameof(RequestConfirmation), AgentActionCategory.Interact));
 
         // Merge developer-registered custom tools (always included). AIFunction-typed tools are
@@ -239,7 +242,7 @@ public sealed class WorkflowAgentToolkit
         // The Agent's own two mode transitions. Registered when there is a handler to ask, like the other
         // interaction tools: entering plan is a change the user should see, and exiting it is what turns a
         // plan into work — neither is something to do silently. There is no tool for a wider mode.
-        if (_scope.ConfirmationHandler != null)
+        if (_scope.HasConfirmationHandler)
         {
             tools.Add(T(EnterPlanMode, nameof(EnterPlanMode), AgentActionCategory.Interact));
             tools.Add(T(ExitPlanMode, nameof(ExitPlanMode), AgentActionCategory.Interact));
@@ -2375,9 +2378,15 @@ public sealed class WorkflowAgentToolkit
     // second entry starts one and returns a handle, and these tools act on it. One registry per toolkit, i.e. per
     // scope — a handle means nothing outside the scope that started it.
 
-    private sealed class CompiledRun(string handle, ManualExecutionGate gate)
+    private sealed class CompiledRun(string handle, ManualExecutionGate gate) : IDisposable
     {
         public string Handle { get; } = handle;
+
+        /// <summary>
+        /// The run scope this session was built from, or <see langword="null"/> when the tree had no container.
+        /// Disposing the run releases it exactly once; the engine reads services from the context while running.
+        /// </summary>
+        public WorkflowRunContext? Scope { get; set; }
         /// <summary>
         /// The gate the engine is actually waiting on. Settled once the session is built: a host that brings its
         /// own is adopted, so that pausing the run pauses the gate the run is parked on.
@@ -2412,6 +2421,14 @@ public sealed class WorkflowAgentToolkit
 
         /// <summary>Set only when the engine itself let an exception escape — a host contract that threw.</summary>
         public Exception? Escaped { get; set; }
+
+        /// <summary>Releases the run scope and the cancellation source. Safe to call more than once.</summary>
+        public void Dispose()
+        {
+            Scope?.Dispose();
+            Scope = null;
+            Cts.Dispose();
+        }
     }
 
     /// <summary>Keeps every failure the run records, and passes it on to the host's own sink when there is one.</summary>
@@ -2478,30 +2495,43 @@ public sealed class WorkflowAgentToolkit
     /// </summary>
     private RuntimeContext NewSession(object? seed, INodeComponent? target, CompiledRun run)
     {
-        var context = new RuntimeContext
-        {
-            Data = seed,
-            Target = target,
-            LogWriter = _scope.LogWriter,
-        };
+        // 从树的 graph scope 建 run scope：RuntimeServices 里的门、观察者、重试、错误汇、补偿、检查点和
+        // WorkflowRuntimeOptions 由 WorkflowRunContext 统一搬进上下文；未绑定容器时仍是裸上下文。
+        var session = WorkflowRunContext.Create(_scope.Tree);
+        run.Scope = session;
+        var context = session.Context;
 
-        _scope.SessionConfiguration?.Invoke(context);
-
-        // PauseCompiledRun / ResumeCompiledRun 操作的是 run.Gate，所以 run.Gate 必须**就是引擎在等的那把**。
-        // 宿主自己的设置在上一行刚跑完：它带了门时，`??=` 会让我们的门整个用不上 ——
-        // 两个工具照样报 ok、`isPaused` 也如实反映那把没人等的门，**而运行根本没被停住**。
-        if (context.ExecutionGate is ManualExecutionGate hostGate)
+        try
         {
-            run.Gate = hostGate;                                             // 宿主自带：接过来，工具才操作得动
+            context.Data = seed;
+            context.Target = target;
+            // scope 的显式 LogWriter 优先；没有时保留 run scope 提供的那一个。
+            if (_scope.LogWriter is { } writer) context.LogWriter = writer;
+
+            _scope.SessionConfiguration?.Invoke(context);
+
+            // PauseCompiledRun / ResumeCompiledRun 操作的是 run.Gate，所以 run.Gate 必须**就是引擎在等的那把**。
+            // 宿主自己的设置在上一行刚跑完：它带了门时，`??=` 会让我们的门整个用不上 ——
+            // 两个工具照样报 ok、`isPaused` 也如实反映那把没人等的门，**而运行根本没被停住**。
+            if (context.ExecutionGate is ManualExecutionGate hostGate)
+            {
+                run.Gate = hostGate;                                             // 宿主自带：接过来，工具才操作得动
+            }
+            else
+            {
+                context.ExecutionGate ??= run.Gate;                              // 宿主没给：用我们的
+            }
+
+            context.CheckpointStore ??= _scope.EffectiveCheckpointStore;          // so ContinueCompiledWorkflow has a place to read
+            context.ErrorSink = new RecordingErrorSink(run, context.ErrorSink);
+            return context;
         }
-        else
+        catch
         {
-            context.ExecutionGate ??= run.Gate;                              // 宿主没给：用我们的
+            run.Scope = null;
+            session.Dispose();
+            throw;
         }
-
-        context.CheckpointStore ??= _scope.EffectiveCheckpointStore;          // so ContinueCompiledWorkflow has a place to read
-        context.ErrorSink = new RecordingErrorSink(run, context.ErrorSink);
-        return context;
     }
 
     private static VeloxJsonObject FailureJson(ExecutionError failure) => new()
@@ -2586,7 +2616,16 @@ public sealed class WorkflowAgentToolkit
             _lastCompiledGraph = graphs[0];
 
             var run = new CompiledRun(NextHandle(), new ManualExecutionGate());
-            run.Context = NewSession(seed, target: null, run);
+            try
+            {
+                run.Context = NewSession(seed, target: null, run);
+            }
+            catch
+            {
+                run.Dispose();
+                throw;
+            }
+
             lock (_runsGate) _runs[run.Handle] = run;
             run.Task = DriveAsync(graphs[0], run, place);
 
@@ -2649,11 +2688,60 @@ public sealed class WorkflowAgentToolkit
             {
                 if (!_runs.TryGetValue(handle, out var run)) continue;
                 _runs.Remove(handle);
-                run.Cts.Dispose();
+                run.Dispose();
                 removed++;
             }
         }
         return Ok($"Cleared {removed} finished compiled run(s).");
+    }
+
+    /// <summary>
+    /// Cancels every compiled run this toolkit still holds and releases its run scope and cancellation source.
+    /// Safe to call more than once.
+    /// </summary>
+    public void Dispose()
+    {
+        var runs = TakeRuns();
+        foreach (var run in runs)
+        {
+            run.Cts.Cancel();
+            run.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Cancels every compiled run, waits for it to end, then releases its run scope and cancellation source.
+    /// </summary>
+    /// <returns>A task that completes when every held run has ended.</returns>
+    public async ValueTask DisposeAsync()
+    {
+        var runs = TakeRuns();
+        foreach (var run in runs) run.Cts.Cancel();
+
+        foreach (var run in runs)
+        {
+            try
+            {
+                await run.Task.ConfigureAwait(false);
+            }
+            catch
+            {
+                // 运行自己的异常已经记在 run.Escaped 上；释放路径不再重抛。
+            }
+
+            run.Dispose();
+        }
+    }
+
+    private CompiledRun[] TakeRuns()
+    {
+        lock (_runsGate)
+        {
+            var runs = new CompiledRun[_runs.Count];
+            _runs.Values.CopyTo(runs, 0);
+            _runs.Clear();
+            return runs;
+        }
     }
 
     [Description("Reports on a run started by StartCompiledWorkflow / ContinueCompiledWorkflow: isRunning, runStatus, outcome (Completed / Cancelled / Failed — the precise reading, since runStatus shares 'Stopped' between a failure and a cancellation), isPaused, attempts, endedWithError, the final data, failures (the failures the run recorded, as records: phase / level / message / attempt / order), the last lines of the log, and logFile (an absolute path when the host sent the lines to a file — open it with your own file tool for the whole log). Also the way to learn a run has finished: a completed run's outcome stops being 'Unknown'. A payload over maxDataChars is split: data becomes {status:'truncated', dataOffset, maxChars, totalLength, hash, chunk, nextOffset} and you pass nextOffset back as dataOffset until nextOffset is null; concatenate the chunks in order to rebuild the canonical JSON, and compare hash if you suspect it changed. A finished run is retired only after its final data chunk has been delivered (or its data already fits); a run abandoned half-read stays listed until ClearFinishedRuns.")]
@@ -2689,7 +2777,7 @@ public sealed class WorkflowAgentToolkit
             ["failures"] = VeloxJsonValue.From(run.SnapshotFailures().Select(FailureJson)),
             ["logCount"] = context.Logs.Count,
             ["logs"] = LogTail(context.SnapshotLogs()),
-            ["logFile"] = _scope.LogFilePath is { } logPath ? logPath : VeloxJsonValue.Null,
+            ["logFile"] = (context.LogWriter as TextWriterLogWriter)?.Path is { } path ? path : VeloxJsonValue.Null,
         };
         if (run.Escaped is { } escaped)
             status["escaped"] = escaped.Message;
@@ -2699,7 +2787,7 @@ public sealed class WorkflowAgentToolkit
         if (finished && dataComplete)
         {
             lock (_runsGate) _runs.Remove(run.Handle);
-            run.Cts.Dispose();
+            run.Dispose();
         }
         return status.ToJson();
     }
@@ -2757,7 +2845,7 @@ public sealed class WorkflowAgentToolkit
             // The same session a background run gets — the scope's log writer, the host's configuration, the
             // checkpoint place, the failure records — apart from a gate, which this entry has no use for: it waits
             // for the end, so there is nothing to hold.
-            var run = new CompiledRun(NextHandle(), new ManualExecutionGate());
+            using var run = new CompiledRun(NextHandle(), new ManualExecutionGate());
             var context = NewSession(seed, role == CompileRole.Terminal ? node : null, run);
             using var timeoutCts = timeoutMs is int ms && ms > 0
                 ? CancellationTokenSource.CreateLinkedTokenSource(ct)
@@ -2804,7 +2892,7 @@ public sealed class WorkflowAgentToolkit
                 ["logCount"] = context.Logs.Count,
                 ["logs"] = LogTail(context.Logs),
                 // Present only when the host sent the lines to a file; an absolute path the model can open itself.
-                ["logFile"] = _scope.LogFilePath is { } logPath ? logPath : VeloxJsonValue.Null,
+                ["logFile"] = (context.LogWriter as TextWriterLogWriter)?.Path is { } path ? path : VeloxJsonValue.Null,
             };
             // targetReached is meaningful only for Terminal (result) runs; a Root chain run has no target.
             if (role == CompileRole.Terminal)
@@ -3230,7 +3318,14 @@ public sealed class WorkflowAgentToolkit
         }
 
         // 宿主程序集注册的领域校验器排在结构检查之后，共用同一份记录形状；一个校验器抛错不能带走整次检查。
-        foreach (var validator in WorkflowValidation.Snapshot())
+        // 进程级注册表与树 graph scope 里的校验器取并集：前者兼容模块初始化器，后者按树隔离。
+        var validators = new List<IWorkflowTreeValidator>(WorkflowValidation.Snapshot());
+        foreach (var scoped in AgentServiceLookup.All<IWorkflowTreeValidator>(Tree))
+        {
+            if (!validators.Contains(scoped)) validators.Add(scoped);
+        }
+
+        foreach (var validator in validators)
         {
             try
             {
@@ -3740,9 +3835,10 @@ public sealed class WorkflowAgentToolkit
         catch (Exception ex) { return Error($"Invalid options JSON: {ex.Message}"); }
 
         if (options.Length == 0) return Error("No options provided.");
-        if (_scope.SelectionHandler == null) return Error("No SelectionHandler registered on WorkflowAgentScope.");
+        var handler = _scope.EffectiveSelectionHandler;
+        if (handler is null) return Error("No SelectionHandler registered on WorkflowAgentScope.");
 
-        var result = await _scope.SelectionHandler(prompt, options, freeTextPrompt, allowMultiSelect);
+        var result = await handler(prompt, options, freeTextPrompt, allowMultiSelect);
         if (result == null)
             return Error("User rejected the selection.");
 
@@ -3777,7 +3873,7 @@ public sealed class WorkflowAgentToolkit
         [Description("A stable, unique key identifying this operation type, e.g. 'delete-all-nodes'. Used to remember session-wide approvals.")] string operationKey,
         [Description("A human-readable description of what will happen if confirmed.")] string description)
     {
-        if (_scope.ConfirmationHandler == null) return Error("No ConfirmationHandler registered on WorkflowAgentScope.");
+        if (!_scope.HasConfirmationHandler) return Error("No ConfirmationHandler registered on WorkflowAgentScope.");
 
         var allowed = await _scope.ResolveConfirmationAsync(operationKey, description);
         if (!allowed)

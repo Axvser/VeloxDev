@@ -25,6 +25,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\..\Extensions\VeloxDev.Extensions.Execution\VeloxDev.Extensions.Execution.csproj" />
     <ProjectReference Include="..\..\..\..\Extensions\VeloxDev.Extensions.Agent\VeloxDev.Extensions.Agent.csproj" />
+    <ProjectReference Include="..\..\..\..\Extensions\VeloxDev.Extensions.DependencyInjection\VeloxDev.Extensions.DependencyInjection.csproj" />
     <ProjectReference Include="..\..\..\..\Core\VeloxDev.Core\VeloxDev.Core.csproj" />
     <ProjectReference Include="..\..\..\..\..\Examples\Workflow\Common\Lib\Lib.csproj" />
   </ItemGroup>
