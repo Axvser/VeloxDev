@@ -1,7 +1,8 @@
-using VeloxDev.AI;
+﻿using VeloxDev.AI;
 using VeloxDev.MVVM;
 
 namespace VeloxDev.WorkflowSystem;
+
 
 /// <summary>A workflow link: the connection between a sender and a receiver slot.</summary>
 public interface ILinkComponent : IWorkflowComponent
@@ -25,17 +26,4 @@ public interface ILinkComponent : IWorkflowComponent
     /// <summary>Sets the helper that carries this link's behaviour.</summary>
     /// <param name="helper">The helper to install.</param>
     public void SetHelper(ILinkHelper helper);
-}
-
-/// <summary>The behaviour behind an <see cref="ILinkComponent"/>.</summary>
-public interface ILinkHelper : IWorkflowHelper
-{
-    /// <summary>Attaches this helper to <paramref name="link"/>.</summary>
-    public void Install(ILinkComponent link);
-
-    /// <summary>Detaches this helper from <paramref name="link"/>.</summary>
-    public void Uninstall(ILinkComponent link);
-
-    /// <summary>Deletes this link.</summary>
-    public void Delete();
 }

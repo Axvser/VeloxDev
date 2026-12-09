@@ -1,6 +1,7 @@
-using System;
+﻿using System;
 
 namespace VeloxDev.WorkflowSystem;
+
 
 /// <summary>
 /// What every routed pointer event carries: where it happened, on which component, from which view, and the handle
@@ -120,11 +121,4 @@ public abstract class PointerEventArgs : EventArgs
         Handle.PreventDefault = false;
         Handle.StopPropagation = false;
     }
-}
-
-/// <summary>The shape a retained <see cref="PointerEventArgs.Snapshot"/> takes when the event's concrete type is unknown to Core.</summary>
-internal sealed class PointerCapturedEventArgs(
-    Anchor position, InputModifiers modifiers, object? source, IWorkflowComponent? target, WorkflowEventHandle handle)
-    : PointerEventArgs(position, modifiers, source, target, handle)
-{
 }
