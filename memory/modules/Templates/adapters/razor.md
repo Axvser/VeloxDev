@@ -1,4 +1,4 @@
-# Templates — Razor (Blazor)
+﻿# Templates — Razor (Blazor)
 
 > 契约（七角色、附着属性、注册位置）在 `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3；
 > **适配器侧**的硬限制与坑在 `memory/modules/WorkflowSystem/adapters/razor.md`（尤其 §一 组件对应表、
@@ -88,7 +88,7 @@
    `Items="Tree.GetHelper().VisibleItems"`、`KeySelector="i => i"`，配 `NodeTemplate` + `LinkTemplate`
    两个模板（`workflow-tree-view/TemplateClass.razor` 的 `TemplateSelector`）。
    `VisibleItems` 由 `TreeHelper.Install` 里的 `EnableMap` 建出来
-   （`Src/Core/VeloxDev.Core/WorkflowSystem/Templates/Helpers/TreeHelper.cs` 的 `OnItemAddedToVisibleItems` / `OnItemRemovedFromVisibleItems`），
+   （`Src/Core/VeloxDev.Core/WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` 的 `OnItemAddedToVisibleItems` / `OnItemRemovedFromVisibleItems`），
    **首元素恒为 `tree.VirtualLink`**（`Src/Core/VeloxDev.Core/WorkflowSystem/GUI/Virtualization/WorkflowSpatialEx.cs` 的 `observable.Add(tree.VirtualLink)`），
    其余按视口增删 ⇒ **虚拟连线天然被池覆盖**，模板不需要 `@if (Tree.VirtualLink.IsVisible)` 分支；
    画不画由生成的 `<LinkView>` 自己的 `CanRender` 门决定。

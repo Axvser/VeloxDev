@@ -44,7 +44,7 @@
 | `ITransitionEffect.cs` 的 `InvokeCancled` | 拼写错（`Canceled` 事件是对的，`InvokeCancled` 少一个 `c`）。**改名是破坏性变更**：`Src/Core/VeloxDev.Core/TransitionSystem/Effects/TransitionEffect.cs` 的私有字段也叫 `_cancled`。新契约别复制这个拼写 |
 | `IVeloxCommand`（`IVeloxCommand.cs`） | 它 `: System.Windows.Input.ICommand` —— 契约直接继承了一个 BCL 接口，于是实现方必须同时满足两边。只在「所有实现方本来就都要实现 BCL 接口」时才这么做 |
 | `Interfaces/Tickable/ITickable.cs` | **当心不可见字符**：Cf 类字符能让编译器忽略，所以能编译，但裸路径打不开、`grep -l` 漏、文档生成器可能崩 —— 代码评审看不出来（见 architecture.md §六·9） |
-| `ITreeComponent.cs` | 单个文件里声明多个接口（`ITransitionScheduler.cs`、四族 VM 文件都是这样）是既有做法，但代价是**按文件名找接口会失效**；新契约优先一文件一接口 |
+| `ITreeComponent.cs` | `WorkflowSystem` 的四族组件/Helper 接口已按一文件一接口拆分（`ITreeHelper.cs`、`INodeHelper.cs` 等）；`ITransitionScheduler.cs` 这类旧文件仍是多接口同文件。新契约一律一文件一接口 —— 按文件名找接口才不会失效 |
 
 ---
 

@@ -1,8 +1,12 @@
-# WorkflowSystem 架构
+﻿# WorkflowSystem 架构
 
 > 模块位置：`Src/Core/VeloxDev.Core/WorkflowSystem/`
 > 对外接口：`Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/`（命名空间统一 `VeloxDev.WorkflowSystem`）
 > 平台差异见同目录 `adapters/<平台>.md`；扩展做法见 `extension.md`；适配器的公共管线见 [pipelines.md](pipelines.md)。
+
+## 文件布局
+
+一个 `.cs` 只放一个顶层类型；泛型用 `Xxx.Generic.cs`，非泛型用 `Xxx.cs`。`WorkflowSystem/Hosting/` 按职责分 `Binding/`、`Scopes/`、`Handlers/{Delegates,Lifecycle,Tree,Node,Slot,Link,Input,Base}/`、`Behaviors/`；容器 Helper 在 `Templates/Helpers/Container/`；Helper 契约接口在 `Interfaces/WorkflowSystem/Components/Helpers/`；布局类型分 `Layout/Contracts/` 与 `Layout/Model/`。同一命名空间下的文件移动不需要改 `using`。
 
 ---
 
@@ -20,7 +24,7 @@
 | 鼠标命中、拖拽、滚轮 | 适配器的七个角色行为（`WorkflowNodeDragBehavior` / `WorkflowSlotConnectionBehavior` / `WorkflowSurfaceBehavior` 等；Jalium 同样是附着行为，见 `adapters/jalium.md`） |
 | 持久化格式 | **由生成代码定义**（`VeloxDev.Serialization`，通用面入口 `ViewModelSerializer`（`Src/Core/VeloxDev.Core/Serialization/ViewModelSerializer.cs`），见 [`Serialization/architecture.md`](../Serialization/architecture.md)）。本模块只保留**序列化钩子**，且用的仍是 **.NET 序列化特性**（`System.Runtime.Serialization`，不是自定义接口）：`Anchor` / `Size` 的 `[OnSerializing]` / `[OnSerialized]` / `[OnDeserialized]`（`GUI/GeometryModels/Anchor.cs` 的 `OnSerializing` / `OnSerialized` / `OnDeserialized`，`Size.cs` 同名三个），`SlotEnumerator` 的 `[OnDeserializing]` / `[OnDeserialized]`（`SelectorEx/SlotEnumerator.cs` 的同名两个方法），`BranchOption` / `BranchSegment` 的 `[OnDeserialized]`（`CompilerEx/Compile/Model/BranchOption.cs` 的 `NormalizeKey`、`BranchSegment.cs` 的 `NormalizeCompileKey`）。全仓源码里没有 `IVeloxJsonSerializing` / `IVeloxJsonSerialized` / `IVeloxJsonDeserialized` 这类接口 |
 | 撤销栈的存储 | 栈在 `StandardEx/WorkflowTreeEx.cs` 的 `TreeCache`（见 §3.1）；Core 只定义一对 Redo/Undo 委托 `ActionPair.cs` 的 `ActionPair` |
-| 节点「算什么」 | 用户实现 `INodeHelper.ReceiveAsync`（`Interfaces/WorkflowSystem/Components/INodeComponent.cs` 的 `ReceiveAsync`）。默认实现返回 `null`，**什么都不往下传**（`Templates/Helpers/NodeHelper.cs` 的 `ReceiveAsync`） |
+| 节点「算什么」 | 用户实现 `INodeHelper.ReceiveAsync`（`Interfaces/WorkflowSystem/Components/Helpers/INodeHelper.cs` 的 `ReceiveAsync`）。默认实现返回 `null`，**什么都不往下传**（`Templates/Helpers/NodeHelper.Generic.cs` 的 `ReceiveAsync`） |
 
 **AI 工具面不在本模块内**：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/`（命名空间 `VeloxDev.AI.Workflow`）是本模块的**消费方**，不是组成部分；它引用 `VeloxDev.Core`（`Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj` 的 ProjectReference/PackageReference 对）。改 Core 的契约会连带打断它。
 
@@ -35,9 +39,9 @@
 | 组件 | 组件拥有（可序列化的状态） | Helper 拥有（运行时状态） | 依据 |
 |---|---|---|---|
 | Tree | `Layout`、`Nodes`、`Links`、`LinksMap`、`VirtualLink` | 撤销/重做栈（`TreeCache`）、`VisibleItems`、`Viewport` | `Interfaces/WorkflowSystem/Components/ITreeComponent.cs` 的 `Layout` / `VirtualLink` / `Nodes` / `Links` / `LinksMap`；`StandardEx/WorkflowTreeEx.cs` 的 `_cache` 与 `TreeCache` |
-| Node | `Parent`、`Anchor`、`Size`、`Slots` | `Input` relay、`Providers`（`_scaleTracker` 是组件上的运行期字段） | `Interfaces/WorkflowSystem/Components/INodeComponent.cs` 的 `Parent` / `Anchor` / `Size` / `Slots`；`Templates/ViewModels/NodeDefaultViewModel.cs` 的 `_scaleTracker`；`Templates/Helpers/NodeHelper.cs` 的 `Providers` |
-| Slot | `Parent`、`Channel`、`State`、`Anchor`、`Targets`、`Sources` | 无独立运行时状态（`SlotHelper<T>` 只有事件） | `Interfaces/WorkflowSystem/Components/ISlotComponent.cs` 的 `Targets` / `Sources` / `Parent` / `Channel` / `State` / `Anchor`；`Templates/Helpers/SlotHelper.cs` 的 `SlotHelper<T>` |
-| Link | `Sender`、`Receiver`、`IsVisible` | 无 | `Interfaces/WorkflowSystem/Components/ILinkComponent.cs` 的 `Sender` / `Receiver` / `IsVisible`；`Templates/Helpers/LinkHelper.cs` 的 `LinkHelper<T>` |
+| Node | `Parent`、`Anchor`、`Size`、`Slots` | `Input` relay、`Providers`（`_scaleTracker` 是组件上的运行期字段） | `Interfaces/WorkflowSystem/Components/INodeComponent.cs` 的 `Parent` / `Anchor` / `Size` / `Slots`；`Templates/ViewModels/NodeDefaultViewModel.cs` 的 `_scaleTracker`；`Templates/Helpers/NodeHelper.Generic.cs` 的 `Providers` |
+| Slot | `Parent`、`Channel`、`State`、`Anchor`、`Targets`、`Sources` | 无独立运行时状态（`SlotHelper<T>` 只有事件） | `Interfaces/WorkflowSystem/Components/ISlotComponent.cs` 的 `Targets` / `Sources` / `Parent` / `Channel` / `State` / `Anchor`；`Templates/Helpers/SlotHelper.Generic.cs` 的 `SlotHelper<T>` |
+| Link | `Sender`、`Receiver`、`IsVisible` | 无 | `Interfaces/WorkflowSystem/Components/ILinkComponent.cs` 的 `Sender` / `Receiver` / `IsVisible`；`Templates/Helpers/LinkHelper.Generic.cs` 的 `LinkHelper<T>` |
 
 **Helper 是「按实例挂」的，不是全局单例**。`EnsureComponentHelper()` 里 `if (Helper is not <具体类型>) Helper = new <具体类型>()` 是生成器写的（`Src/Generators/VeloxDev.Core.Generator/Writers/WorkflowWriter.cs` 的 `GenerateWorkflowLifecycleBody`），所以**手写组件必须自己在构造函数里调 `InitializeWorkflow()`**，见 `Templates/ViewModels/NodeDefaultViewModel.cs` 的 `NodeDefaultViewModel()` 构造函数。
 
@@ -48,7 +52,7 @@
 | 状态 | 唯一写者 | 说明 |
 |---|---|---|
 | `CanvasLayout.ActualOffset` / `ActualSize` | `CanvasLayout.Update()`（`GUI/GeometryModels/CanvasLayout.cs` 的 `Update`） | 由 `OriginSize` / `PositiveOffset` / `NegativeOffset` / `Scale` 的 partial 变更钩子驱动（`OnOriginSizeChanged` / `OnPositiveOffsetChanged` / `OnNegativeOffsetChanged` / `OnScaleChanged`）。适配器只能写那四个，**不能直接写 Actual\*** |
-| `TreeHelper.Viewport` | 适配器（`TreeHelper<T>.OnViewportChanged` 同步虚拟化，`Templates/Helpers/TreeHelper.cs` 的 `OnViewportChanged`） | 坐标系是**画布局部** |
+| `TreeHelper.Viewport` | 适配器（`TreeHelper<T>.OnViewportChanged` 同步虚拟化，`Templates/Helpers/TreeHelper.Generic.cs` 的 `OnViewportChanged`） | 坐标系是**画布局部** |
 | `CanvasLayout.ViewportOffset` | 适配器，两个方向各一处：滚动时写回、挂树时读出来恢复 | 坐标系是**世界**（与 `ActualOffset` 差一个平移，见 `WorkflowSurfaceMath.ViewportOffsetFromScroll` / `ViewportRestoreScroll`）。成对才有意义，见 [extension.md](extension.md) §3.9 第 10 条 |
 | `TreeHelper.VisibleItems` | `WorkflowSpatialEx.VirtualizeCore`（`GUI/Virtualization/WorkflowSpatialEx.cs` 的 `VirtualizeCore`） | 任何地方直接改它都会让空间索引与可见集脱钩 |
 | `slot.Anchor` | 适配器的 slot-layout 行为，经 `WorkflowLayoutBatch` 合并后测量写入（布局 pass 同帧 `Flush`，其余触发 `Schedule`）；MAUI / Razor 的 `WorkflowSlotConnectionBehavior` 在连线开始与拖动中另写起点 / 候选锚点 | 见 [scheduling.md](scheduling.md) 与 `GUI/Rendering/WorkflowSlotUpdateGate.cs` 的 `WorkflowSlotUpdateGate` 类声明上方的长注释 |
@@ -146,7 +150,7 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 
 **扇出是并发的**：`RunParallelAsync` 用 `Task.WhenAll` 让分支交错执行（不是线程并行，也不离开宿主的 `SynchronizationContext`），每分支一个 `BranchRuntimeContext` 门面。**并发的取舍、确定性政策、以及「为什么不能用 `AsyncLocal`」——见 [compiler-execution.md](compiler-execution.md)。**
 
-**执行引擎只依赖接口**：`RuntimeEngine` 从 context 读取 `IRuntimeServices`（gate / observer / retry / error sink / compensation / checkpoint / fan-out / host redirect / logs / timeouts）与 `IRuntimeState`（绑定表、当前节点、完成列表、checkpoint 快照、序列与幂等键写侧）。节点面是 `IRuntimeContext` 的组合面：`ITaskContext`（`Data`/`Attempt`/`CurrentOrder`/`Status`）+ `IRunIdentity` + `IRunProgress` + `IRunLog` + `IDataflowContext` + `ISharedVariables` + `IRedirectState`。`RuntimeContext` 与 `BranchRuntimeContext` 实现并转发；自定义 context 只需实现节点实际读取的组合面。宿主服务通过 `IGraphServiceHost` / `IRunServiceHost` / `ICompileServiceHost` 接入，容器感知 Helper 再把这些作用域桥给组件。
+**执行引擎只依赖接口**：`RuntimeEngine` 从 context 读取 `IRuntimeServices`（gate / observer / retry / error sink / compensation / checkpoint / fan-out / host redirect / logs / timeouts）与 `IRuntimeState`（绑定表、当前节点、完成列表、checkpoint 快照、序列与幂等键写侧）。节点面是 `IRuntimeContext` 的组合面：`ITaskContext`（`Data`/`Attempt`/`CurrentOrder`/`Status`）+ `IRunIdentity` + `IRunProgress` + `IRunLog` + `IDataflowContext` + `ISharedVariables` + `IRedirectState`。`RuntimeContext` 与 `BranchRuntimeContext` 实现并转发；自定义 context 只需实现节点实际读取的组合面。宿主服务通过 `IGraphServiceHost` / `IRunServiceHost` / `ICompileServiceHost` 接入；`ContainerTreeHelper` 是 graph scope 的宿主与转发入口，执行面按 run → compile → graph → application 解析，事件面固定 graph scope。`BranchRuntimeContext` 也实现 `IRunServiceHost`。
 
 编译期的三个身份：`Order`（全局执行序，**`-1` = 绝对停止**）、`ChainIndex`（链内下标）、`Offset`（子图入口偏移）。定义在 `CompilerEx/Compile/Contracts/ICompileContext.cs`。
 
@@ -178,19 +182,19 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 ### 3.5 虚拟化
 
 ```
-TreeHelper.Install → tree.EnableMap(CellSize, VisibleItems)       Templates/Helpers/TreeHelper.cs 的 Install
+TreeHelper.Install → tree.EnableMap(CellSize, VisibleItems)       Templates/Helpers/TreeHelper.Generic.cs 的 Install
                    → WorkflowSpatialManager 建立空间网格            GUI/Virtualization/WorkflowSpatialManager.cs 的构造函数
 TreeHelper.Viewport 写入 → Virtualize(Viewport)，调用线程同步执行   GUI/Virtualization/WorkflowSpatialEx.cs 的 Virtualize
-TreeHelper.MarkDirty() → 10fps Tickable tick（tick 线程只判脏）     Templates/Helpers/TreeHelper.cs 的 MarkDirty / Update
+TreeHelper.MarkDirty() → 10fps Tickable tick（tick 线程只判脏）     Templates/Helpers/TreeHelper.Generic.cs 的 MarkDirty / Update
                    → 送宿主上下文 → Virtualize(Viewport) → VisibleItems 更新
                    → BroadcastVisibleItemLayout()（对每个可见节点重发 Anchor/Size）
 ```
 
 - **标脏来自命令行，不是直接写属性**：`NodeHelper<T>` 的 `SetAnchor` / `SetSize` / `Move` 改完模型就调 `Component?.Parent?.GetHelper().MarkDirty()`（生成的 `MoveCommand` / `SetAnchorCommand` / `SetSizeCommand` 走的正是这三个）；直接写 `node.Anchor` 不标脏。拖动/缩放的每个命令都让可见集在下一个 10fps tick 重建一趟。
 - **跨线程 `Virtualize` 保留最新值**：同一线程的嵌套调用仍直接返回（外层趟赢）；别的线程的调用只把 viewport 写进 `VirtualizeState.Pending`，持有者跑完当前趟后再补一趟，`ClearMap` 移除该状态。判别测试 `SpatialVirtualizationVisibleSetTests.AConcurrentNewerViewport_IsNotDropped`。
-- **tick 线程不碰可见集**：装了虚拟化的 helper 在 `Install` 时记下 `SynchronizationContext.Current`（安装线程就是宿主 UI 线程），脏了就把 `Virtualize + BroadcastVisibleItemLayout` 整趟 post 回该上下文，并用 `uiPassQueued` 合并 —— UI 忙时只留一趟。**上下文跟着安装走**：每次 `Install` 都重新取并递增 `installVersion`，投递时把版本带走；`Uninstall` 清掉自动捕获的值、递增 `installVersion` 并重置 `uiPassQueued`。换一个 UI 线程重装会改绑到新线程；上一次安装遗留的排队不会锁死新安装；旧 UI 线程里迟到的回投因版本不符被丢掉。没有上下文的宿主（服务端、控制台、无头测试）在 tick 线程内联执行；Debug 构建下只提示一次（`WarnMissingHostContextOnce`），行为不变。宿主在非 UI 线程装 helper 时用 `new TreeHelper<T>(cellSize).WithSynchronizationContext(ctx)` 显式给（`Templates/Helpers/TreeHelper.cs` 的 `WithSynchronizationContext`）；不给则这一趟落在 tick 线程；显式值（含显式 null）跨安装保留。**依据**：`VisibleItems` 绑在 UI 上，tick 线程直接改会与 Core 的 `ViewPool` 同步 Remove 分支并发，实测症状是连线随机消失。回归测试 `TreeHelperTickTests.TheDirtyPassTouchesTheVisibleSetOnTheThreadThatInstalledTheHelper`（把 helper 显式设成 null 上下文即红）。
+- **tick 线程不碰可见集**：装了虚拟化的 helper 在 `Install` 时记下 `SynchronizationContext.Current`（安装线程就是宿主 UI 线程），脏了就把 `Virtualize + BroadcastVisibleItemLayout` 整趟 post 回该上下文，并用 `uiPassQueued` 合并 —— UI 忙时只留一趟。**上下文跟着安装走**：每次 `Install` 都重新取并递增 `installVersion`，投递时把版本带走；`Uninstall` 清掉自动捕获的值、递增 `installVersion` 并重置 `uiPassQueued`。换一个 UI 线程重装会改绑到新线程；上一次安装遗留的排队不会锁死新安装；旧 UI 线程里迟到的回投因版本不符被丢掉。没有上下文的宿主（服务端、控制台、无头测试）在 tick 线程内联执行；Debug 构建下只提示一次（`WarnMissingHostContextOnce`），行为不变。宿主在非 UI 线程装 helper 时用 `new TreeHelper<T>(cellSize).WithSynchronizationContext(ctx)` 显式给（`Templates/Helpers/TreeHelper.Generic.cs` 的 `WithSynchronizationContext`）；不给则这一趟落在 tick 线程；显式值（含显式 null）跨安装保留。**依据**：`VisibleItems` 绑在 UI 上，tick 线程直接改会与 Core 的 `ViewPool` 同步 Remove 分支并发，实测症状是连线随机消失。回归测试 `TreeHelperTickTests.TheDirtyPassTouchesTheVisibleSetOnTheThreadThatInstalledTheHelper`（把 helper 显式设成 null 上下文即红）。
 
-- **只有 `TreeHelper(double cellSize)` 这个构造开虚拟化**，无参构造把 `useVirtualization = false`（`Templates/Helpers/TreeHelper.cs` 的 `TreeHelper()` 与 `TreeHelper(double cellSize)` 两个构造函数）。「图每次都全渲染」十有八九是用了无参构造。
+- **只有 `TreeHelper(double cellSize)` 这个构造开虚拟化**，无参构造把 `useVirtualization = false`（`Templates/Helpers/TreeHelper.Generic.cs` 的 `TreeHelper()` 与 `TreeHelper(double cellSize)` 两个构造函数）。「图每次都全渲染」十有八九是用了无参构造。
 - 索引有两张：节点网格 `_nodeMap` 与节点对（连线）网格 `_nodePairMap`（`WorkflowSpatialManager.cs` 的同名两个字段）。连线在两端都还没被索引时进 `_pendingLinks` 暂存，节点插入后 `RetryPendingLinks()` 补挂（`_pendingLinks` / `RetryPendingLinks`）。
 - 虚拟化每趟走 `CollectAgentBounds` / `CollectNodeProviders` / `TryGetLink`（`WorkflowSpatialManager`），结果填进 `WorkflowSpatialManager.Scratch`（`VirtualizationScratch`）的复用缓冲；`QueryNodes` 仍供 Agent 面的视口查询使用。扩张仍是 `expansionDepth: 1`，把「刚好在视口外但连线要穿过视口」的端点也捞出来。
 - **可见集顺序与缓冲复用无关**：`VirtualizationScratch` 的 `VisibleNodes` / `DesiredSet` 用引用比较器，`Clear` 后按同样插入序重填，`HashSet` 枚举序即插入序。`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/SpatialVirtualizationVisibleSetTests.cs` 钉住同一视口往返后的内容与顺序，以及 inset 只放大查询矩形。
@@ -312,7 +316,7 @@ WorkflowLayoutProblemBuilder.Build(tree, options)      ← 唯一读模型的一
    ⚠ **对外的读数也必须是世界值**：`ListNodes` / `GetNodeDetail` 等把节点几何报给宿主/模型的地方都要乘回 `Layout.Scale`（见 [`AI/architecture.md`](../AI/architecture.md) §七·七）；渲染需要折叠值，读数不需要。
 4. **`WorkflowGuard.Fail` 在 Release 里是彻底的空操作**。它是 `[Conditional("DEBUG")]`（`WorkflowGuard.cs` 的 `Fail` 上那个特性），连同消息参数一起被编译掉。所以 `StandardSetChannel` 在 slot 没挂到树上时 `return`（`StandardEx/WorkflowSlotEx.cs` 的 `StandardSetChannel` 开头 `if (component.Parent?.Parent is null)` 那一支）—— Debug 抛异常，Release 静默什么都不做。**不要把 `WorkflowGuard.Fail` 当成运行时防御**。
 5. **`Anchor` 默认 NaN 表示未测量**，连线在任一端点 NaN 时不得渲染（`WorkflowSlotUpdateGate.cs` 的 `IsLinkRenderReady`）。
-6. **`EnableMap` 必须先于 `Virtualize`。** `VirtualizeCore` 找不到空间映射抛 `ArgumentNullException`（`WorkflowSpatialEx.cs` 的 `VirtualizeCore` 里那处 `throw new ArgumentNullException(...)`）；`EnableMap` 的返回码是 `-1`（cellSize ≤ 0）/ `0`（已启用）/ `1`（成功）（`WorkflowSpatialEx.cs` 的 `EnableMap<T>`），`Uninstall` 里用 `ClearMap()` 的返回值 `== 5` 做 `Debug.WriteLine` 兜底（`Templates/Helpers/TreeHelper.cs` 的 `Uninstall`）。`EnableMap` 的两次表登记同进同退（失败回滚 manager）；`ClearMap` 同时移除 `Insets` 与 `Virtualizing` 条目，重新启用不会继承旧 inset。
+6. **`EnableMap` 必须先于 `Virtualize`。** `VirtualizeCore` 找不到空间映射抛 `ArgumentNullException`（`WorkflowSpatialEx.cs` 的 `VirtualizeCore` 里那处 `throw new ArgumentNullException(...)`）；`EnableMap` 的返回码是 `-1`（cellSize ≤ 0）/ `0`（已启用）/ `1`（成功）（`WorkflowSpatialEx.cs` 的 `EnableMap<T>`），`Uninstall` 里用 `ClearMap()` 的返回值 `== 5` 做 `Debug.WriteLine` 兜底（`Templates/Helpers/TreeHelper.Generic.cs` 的 `Uninstall`）。`EnableMap` 的两次表登记同进同退（失败回滚 manager）；`ClearMap` 同时移除 `Insets` 与 `Virtualizing` 条目，重新启用不会继承旧 inset。
 7. **`EnsureNegativeCover` 的调用时机是硬约束**：必须在写完新 `Scale` 之后、读 `ActualOffset`/`ActualSize` 之前（`GUI/Math/WorkflowSurfaceMath.cs` 的 `EnsureNegativeCover` 及其上方注释）。增长单调。
 8. **`ClampScrollOffset` 在正/负边缘行为不对称**（`WorkflowSurfaceMath.cs` 的 `ClampScrollOffset`）：正边缘直接返回 `max`、只把 extent 拉长；负边缘在 `extendRatio > 0` 时抬高 `NegativeOffset` 并返回增长后的量，让调用方的前向滚动抵消这次平移。
 9. **`SlotEnumerator` 的 slot 属性必须写成 `[VeloxProperty] public partial T X { get; set; }`。** 生成器按 `_camelCase` 合成后备字段并在 `InitializeWorkflowCore` 里引用它，手写一个别的名字的字段会让生成的初始化代码失效（`Src/Generators/VeloxDev.Core.Generator/Writers/WorkflowWriter.cs` 的 `GetNodeInitMembers` 合成后备字段、`GenerateInitializeWorkflowBody` 在 `InitializeWorkflowCore` 里引用；生成规则见 `skills/veloxdev-create-workflow/references/model.md`）。
@@ -348,9 +352,9 @@ Src/Adapters/VeloxDev.*/       七家 GUI 适配器
 
 | 我想改 | 打开 |
 |---|---|
-| 节点收到数据时算什么 | `Templates/Helpers/NodeHelper.cs` 的 `ReceiveAsync`（`Interfaces/WorkflowSystem/Components/INodeComponent.cs` 的 `ReceiveAsync` 是契约）。默认返回 `null` = 静默不往下传 |
-| 一条边能不能连 | `Templates/Helpers/TreeHelper.cs` 的 `ValidateConnection`（`TreeHelper<T>.ValidateConnection`，默认 `true`）。协议见 §3.2 |
-| 用户拖出的连线用什么类型 | `TreeHelper<T>.CreateLink`（`Templates/Helpers/TreeHelper.cs` 的 `CreateLink`，默认 `LinkDefaultViewModel`） |
+| 节点收到数据时算什么 | `Templates/Helpers/NodeHelper.Generic.cs` 的 `ReceiveAsync`（`Interfaces/WorkflowSystem/Components/Helpers/INodeHelper.cs` 的 `ReceiveAsync` 是契约）。默认返回 `null` = 静默不往下传 |
+| 一条边能不能连 | `Templates/Helpers/TreeHelper.Generic.cs` 的 `ValidateConnection`（`TreeHelper<T>.ValidateConnection`，默认 `true`）。协议见 §3.2 |
+| 用户拖出的连线用什么类型 | `TreeHelper<T>.CreateLink`（`Templates/Helpers/TreeHelper.Generic.cs` 的 `CreateLink`，默认 `LinkDefaultViewModel`） |
 | 连接的容量/自动清理规则 | `Interfaces/WorkflowSystem/Enums/SlotChannel.cs` 的 `SlotChannel` + `StandardEx/WorkflowTreeEx.cs` 的 `ShouldCleanupConnections` |
 | slot 的状态位怎么算 | `StandardEx/WorkflowSlotEx.cs` 的 `StandardUpdateState`（由 `Targets.Count`/`Sources.Count` 推导） |
 | 改通道时旧连接怎么清 | `StandardEx/WorkflowSlotEx.cs` 的 `StandardSetChannel`（按**旧**通道的位决定删哪些） |
@@ -367,7 +371,7 @@ Src/Adapters/VeloxDev.*/       七家 GUI 适配器
 | 什么进可见集 | `GUI/Virtualization/WorkflowSpatialEx.cs` 的 `VirtualizeCore`；暂存与补挂 `WorkflowSpatialManager.cs` 的 `InsertLink` / `RetryPendingLinks` |
 | 可见集怎么变成视图 | 契约 `Interfaces/WorkflowSystem/ViewHosting/`；通用流程 `WorkflowSystem/ViewHosting/`（`ViewPoolCore` / `ViewSourcePipelineCore`）；六家适配器各自的 `WorkflowSystem/ViewHosting/`，入口为 `ViewPool`；Razor 例外见 [view-hosting.md](view-hosting.md) |
 | 网格索引的数据结构 | `GUI/Virtualization/SpatialGridHashMap.cs`（注意 `OnItemPropertyChanged` 里 `_reindexing` 上方那段注释：重入时改 `Dictionary` 会毁内部状态） |
-| 可见集变化后怎么让视图刷新 | `Templates/Helpers/TreeHelper.cs` 的 `BroadcastVisibleItemLayout()`（对每个可见节点重发 `Anchor`/`Size`） |
+| 可见集变化后怎么让视图刷新 | `Templates/Helpers/TreeHelper.Generic.cs` 的 `BroadcastVisibleItemLayout()`（对每个可见节点重发 `Anchor`/`Size`） |
 | 撤销/重做栈 | `StandardEx/WorkflowTreeEx.cs`（`StandardRedo`/`StandardSubmit`/`StandardUndo`/`StandardClearHistory`） |
 | slot 数量可变的节点（选择器） | `SelectorEx/SlotEnumerator.cs`、`SelectorEx/ConditionalSlot.cs`、`Interfaces/WorkflowSystem/Providers/IConditionalSlotProvider.cs`（**两个重载：泛型 + 非泛型，见下**） |
 | 网格装饰器 / 小地图的 Core 契约 | `Interfaces/WorkflowSystem/Surface/IWorkflowGridDecorator.cs`、`IWorkflowMinimapOverlay.cs`、`MinimapDrawContext.cs` |

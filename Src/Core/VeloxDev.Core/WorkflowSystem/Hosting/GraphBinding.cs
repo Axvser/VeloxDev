@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading;
 
 namespace VeloxDev.WorkflowSystem;
@@ -172,10 +172,14 @@ public static class WorkflowBindingResolver
 
     private static IGraphServiceHost? HostOf(IWorkflowComponent component) => component switch
     {
-        IGraphServiceHost tree => tree,
-        INodeComponent node => node.Parent as IGraphServiceHost,
-        ISlotComponent slot => slot.Parent?.Parent as IGraphServiceHost,
-        ILinkComponent link => (link.Sender?.Parent?.Parent ?? link.Receiver?.Parent?.Parent) as IGraphServiceHost,
+        IGraphServiceHost host => host,
+        ITreeComponent tree => tree.GetHelper() as IGraphServiceHost,
+        INodeComponent node => node.Parent as IGraphServiceHost
+            ?? node.Parent?.GetHelper() as IGraphServiceHost,
+        ISlotComponent slot => slot.Parent?.Parent as IGraphServiceHost
+            ?? slot.Parent?.Parent?.GetHelper() as IGraphServiceHost,
+        ILinkComponent link => (link.Sender?.Parent?.Parent ?? link.Receiver?.Parent?.Parent) as IGraphServiceHost
+            ?? (link.Sender?.Parent?.Parent ?? link.Receiver?.Parent?.Parent)?.GetHelper() as IGraphServiceHost,
         _ => null,
     };
 }

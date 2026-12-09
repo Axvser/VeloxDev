@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.ObjectModel;
 using System.Threading;
 using VeloxDev.MVVM;
@@ -13,6 +13,7 @@ public sealed partial class TreeDefaultViewModel : ITreeComponent, IRuntimeIdent
 {
     private ITreeHelper helper = new ContainerTreeHelper();
     private IWorkflowServiceScope? graphScope;
+    private readonly object graphScopeGate = new();
     private int closeState;
 
     /// <inheritdoc />
@@ -63,8 +64,16 @@ public sealed partial class TreeDefaultViewModel : ITreeComponent, IRuntimeIdent
         get
         {
             if (Volatile.Read(ref closeState) != 0) return null;
+
             if (graphScope is null && WorkflowServices.Root is not null)
-                graphScope = WorkflowServices.CreateScope(WorkflowScopeKind.Graph);
+            {
+                lock (graphScopeGate)
+                {
+                    if (graphScope is null && WorkflowServices.Root is not null)
+                        graphScope = WorkflowServices.CreateScope(WorkflowScopeKind.Graph);
+                }
+            }
+
             return graphScope is not null ? graphScope : WorkflowServices.Root;
         }
     }

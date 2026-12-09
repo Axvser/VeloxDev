@@ -13,7 +13,7 @@
 | | 是什么 | 谁在用 | 依据 |
 |---|---|---|---|
 | **A. 事件参数族** | 两个 `EventArgs` 类型（抽象基类 `TimeLineEventArgs` + `FrameEventArgs`），跨模块共用的「回调参数」形状 | `TickManager`（`FrameEventArgs`）；`TransitionSystem` 的 `TransitionEventArgs` 继承本模块基类 | `TimeLineEventArgs.cs`、`FrameEventArgs.cs`、`TransitionSystem/Events/TransitionEventArgs.cs` 的 `TransitionEventArgs : TimeLineEventArgs` |
-| **B. Tickable 式帧循环** | 命名 channel、两条后台泵、生命周期钩子 | Unity 式宿主；Core 内唯一消费者是 `WorkflowSystem/Templates/Helpers/TreeHelper.cs` | `TickManager.cs`、`TreeHelper.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10)]` 与 `partial void Update` |
+| **B. Tickable 式帧循环** | 命名 channel、两条后台泵、生命周期钩子 | Unity 式宿主；Core 内唯一消费者是 `WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` | `TickManager.cs`、`TreeHelper.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10)]` 与 `partial void Update` |
 
 **不解决什么：**
 
@@ -169,7 +169,7 @@ ExecuteBehaviorsUpdateSync / LateUpdateSync
 
 **Core 内部有一个消费者：**
 
-`Src/Core/VeloxDev.Core/WorkflowSystem/Templates/Helpers/TreeHelper.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10)]`，channel 在带 `cellSize` 的构造里 `TickManager.Start`，`Install` 里 `InitializeTickable()`，`Uninstall` 里 `CloseTickable()`，`partial void Update` 判脏后执行 `Virtualize` + `BroadcastVisibleItemLayout`。
+`Src/Core/VeloxDev.Core/WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10)]`，channel 在带 `cellSize` 的构造里 `TickManager.Start`，`Install` 里 `InitializeTickable()`，`Uninstall` 里 `CloseTickable()`，`partial void Update` 判脏后执行 `Virtualize` + `BroadcastVisibleItemLayout`。
 
 **tick 线程只判脏，不碰可见集。** 装了虚拟化的 helper 在 `Install` 时记下 `SynchronizationContext.Current`，`Update` 把 `Virtualize` + `BroadcastVisibleItemLayout` 整趟 post 回该上下文（`TreeHelper.cs` 的 `partial void Update`）；没有上下文时退回同线程执行。编组是消费方自己的责任，本模块不提供（对照：`TransitionSystem` 有一条完整的 `IThreadDispatcher` 通路）。在 `VeloxDev.Update[TreeHelper]` 上改 UI 绑定集合会随机丢连线。`[Tickable]` 只装在泛型类 `TreeHelper<T>` 上（`TreeHelper.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10)]`），`nameof(TreeHelper)` 在泛型内解析为不带参数个数的 `"TreeHelper"`。
 
