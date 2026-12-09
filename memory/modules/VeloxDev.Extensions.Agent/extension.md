@@ -21,6 +21,11 @@
 | 一个宿主可开关的成员 | 继承 `AgentMemberViewModel` + `ApplyToScope` | `Agent/Dashboard/AgentMemberViewModel.cs` 的 `AgentMemberViewModel`、`ApplyToScope` | 是（必须穿透到 scope） |
 | 宿主提供只读工具 | `WithQueryTools(promptContext, tools…)` | `WorkflowAgentScope.WithQueryTools` | 是（计入读预算） |
 | 宿主提供任意工具 | `WithTools(promptContext, tools…)` | `WorkflowAgentScope.WithTools` | 是（计入写预算） |
+| 从 graph scope 提供工具 | 实现 `IAgentToolProvider`，注册到 `GraphServices` | `Agent/AgentToolProvider.cs`、`WorkflowAgentScope.EnsureScopedTools` | 物化成普通 custom-tool 组，预算/授权/prompt 全部照旧 |
+| 从 graph scope 提供领域校验器 | 实现 `IWorkflowTreeValidator` | `Agent/Workflow/Validation/WorkflowValidation.cs` | 与进程级注册表取并集 |
+| 从 graph scope 追加管线阶段 | 实现 `IAgentPipelineStage` | `Agent/Pipelines/AgentPipeline.cs`、`WorkflowAgentScope.Pipeline` | 排在四个框架阶段之后 |
+| 从 graph scope 提供技能来源 | 实现 `ISkillSource`，或 `WithSkills()` 无参重载 | `Agent/Skills/ISkillSource.cs`、`WorkflowAgentScope.WithSkills` | 显式来源先入 |
+| 从 graph scope 提供权限 judge / 交互 handler / context provider factory / 工作流加载器 / 媒体转码器 / 子代理工厂 | 实现对应接口并注册到 `GraphServices`（媒体转码器也可放 `ApplicationServices`） | `Agent/AgentInteractionHandlers.cs`、`Agent/Safety/IAgentPermissionJudge.cs`、`Agent/Workflow/IAgentContextProviderFactory.cs`、`Agent/Workflow/IWorkflowLoader.cs`、`Agent/Media/IAgentMediaTranscoder.cs`、`Agent/SubAgents/ISubAgentAgentFactory.cs` | 显式 `With*` 优先；解析表见 `dependency-injection.md` |
 | 宿主接对话记录 | `WithTranscript(AgentTranscript)` | `WorkflowAgentScope.WithTranscript` | **只能设一次**，重复抛 `InvalidOperationException` |
 | 让模型读写工作流文件 | `WithWorkflowDirectory(dir)` + `SaveWorkflowToFile` / `LoadWorkflowFromFile` | `WorkflowAgentScope`、`WorkflowAgentToolkit`、`Agent/Workflow/WorkflowFileSandbox.cs` | 是（未配置目录时两个工具不注册；相对路径锁在目录内；读取受 `WithWorkflowFileMaxBytes` 限制） |
 | 调整工作流文件读取上限 | `WithWorkflowFileMaxBytes(int)` | `WorkflowAgentScope.WithWorkflowFileMaxBytes` | 默认 64 MiB；`0` = 无上限 |
@@ -33,7 +38,7 @@
 |---|---|---|
 | `WithAllowNodeExecution(bool)` | **`false`（拒绝）** | `WithAllowNodeExecution`、内部标志 `AllowNodeExecution`。理由（`WithAllowNodeExecution` 的注释）：这些工具跑**节点的任意业务代码**，「Security is enforced here, not in prompt prose」 |
 | `WithAllowedGenericCommands(params string[])` | **从不调用 = 完全禁用** | `WithAllowedGenericCommands`、判定 `IsGenericCommandAllowed`。名字的 `"Command"` 后缀可省（`WithAllowedGenericCommands`） |
-| `WithSelectionHandler` / `WithConfirmationHandler` | 未设对应处理器 = 不注册 `RequestSelection` / `RequestConfirmation` | 注册处 `WorkflowAgentToolkit.CreateAllTools` 按 `_scope.SelectionHandler` / `ConfirmationHandler` 非空分叉；处理器本身由 `WithSelectionHandler` / `WithConfirmationHandler` 设置 |
+| `WithSelectionHandler` / `WithConfirmationHandler` | 未设对应处理器（显式或 graph scope）= 不注册 `RequestSelection` / `RequestConfirmation` | 注册处 `WorkflowAgentToolkit.CreateAllTools` 按 `HasSelectionHandler` / `HasConfirmationHandler` 分叉；`Effective*Handler` 先显式、后 graph scope |
 | `McpScope` 的权限接线 | 两个写工具永远注册，能否执行由权限模式与规则决定 | `WorkflowAgentScope.WithMcps` 把 `PermissionCheck` 接到 `McpScope`；`McpAgentToolkit.CreateTools` 注册全部工具 |
 | `WithMaxToolCalls` / `WithMaxReadToolCalls` / `WithMaxWriteToolCalls` | 无上限 | `WorkflowAgentToolkit.CheckInvocation`。**`Bypass` 下三道次数上限都不生效，计数也不走**（`AccountAsync` 跳过 `Spend`）；根 scope 的派发授权改用 `SpawnBudget`，token 上限不受影响 |
 | `WithToolEnabled` / `SetToolEnabled` | 全开 | `CreateTools` 的 `.Where` **加** `CheckInvocation` 的第一条 |

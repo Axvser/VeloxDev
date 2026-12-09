@@ -496,6 +496,24 @@ Adding or reconfiguring a server is always offered as a tool; whether a call run
 
 Bind `McpScope.Status`: per-server `Name` / `StateText` (NotStarted / Installing / Connecting / Connected / Error) / `ToolCount` / `Error`, plus aggregates `ConnectedCount` / `ErrorCount` / `WorkingCount`. Updates marshal to the UI thread via `WithSynchronizationContext`.
 
+## Dependency injection
+
+`VeloxDev.Extensions.DependencyInjection` can supply the agent's optional seams from the tree's graph scope. Register them with the ordinary builders; the scope reads them from `tree.GetHelper()` / `tree` when it builds its toolkit, prompt or pipeline.
+
+```csharp
+services.AddVeloxDev(workflow =>
+{
+    workflow.GraphServices.AddSingleton<IAgentToolProvider, MyToolProvider>();
+    workflow.GraphServices.AddSingleton<IWorkflowTreeValidator, MyDomainValidator>();
+    workflow.GraphServices.AddSingleton<IAgentPipelineStage, MyAuditStage>();
+    workflow.GraphServices.AddSingleton<ISkillSource, MySkillSource>();
+    workflow.GraphServices.AddSingleton<IAgentPermissionJudge, MyJudge>();
+    workflow.RuntimeServices.AddScoped<IExecutionObserver, MyObserver>();
+});
+```
+
+An explicit `With*` call wins, and an unbound tree keeps the standard behaviour. Agent-started compiled runs open a normal run scope, so `RuntimeServices` capabilities (gate, observer, retry, error sink, compensation, checkpoint store, `WorkflowRuntimeOptions`) reach them without `WithSessionConfiguration`.
+
 ## Links
 
 - Repository: https://github.com/Axvser/VeloxDev

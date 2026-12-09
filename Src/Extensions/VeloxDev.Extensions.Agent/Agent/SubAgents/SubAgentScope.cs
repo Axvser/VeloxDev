@@ -14,6 +14,7 @@ using VeloxDev.AI.Safety;
 using VeloxDev.AI.Skills;
 using VeloxDev.AI.Workflow;
 using VeloxDev.AI.Workflow.Functions;
+using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.AI.SubAgents;
 
@@ -214,6 +215,36 @@ public sealed class SubAgentScope : IAsyncDisposable
                 .AsAIAgent(scope.CreateContextProviders(), instructions ?? DefaultInstructions)
                 .WithPipeline(scope.Pipeline);
         });
+    }
+
+    /// <summary>
+    /// A subsystem whose children are built through an <see cref="ISubAgentAgentFactory"/>.
+    /// </summary>
+    /// <param name="factory">Builds the agent for one child scope.</param>
+    /// <param name="instructions">The child's standing preamble.</param>
+    /// <returns>The subsystem.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="factory"/> is <see langword="null"/>.</exception>
+    public static SubAgentScope FromFactory(ISubAgentAgentFactory factory, string? instructions = null)
+        => new((factory ?? throw new ArgumentNullException(nameof(factory))).Create, instructions);
+
+    /// <summary>
+    /// A subsystem built from the <see cref="ISubAgentAgentFactory"/> registered in <paramref name="tree"/>'s
+    /// graph scope.
+    /// </summary>
+    /// <param name="tree">The tree whose graph scope holds the factory.</param>
+    /// <param name="instructions">The child's standing preamble.</param>
+    /// <returns>The subsystem.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="tree"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">No factory is registered.</exception>
+    public static SubAgentScope FromServices(ITreeComponent tree, string? instructions = null)
+    {
+        if (tree is null) throw new ArgumentNullException(nameof(tree));
+
+        var factory = AgentServiceLookup.Get<ISubAgentAgentFactory>(tree)
+            ?? throw new InvalidOperationException(
+                "No ISubAgentAgentFactory is registered in the tree's graph scope.");
+
+        return FromFactory(factory, instructions);
     }
 
     /// <summary>

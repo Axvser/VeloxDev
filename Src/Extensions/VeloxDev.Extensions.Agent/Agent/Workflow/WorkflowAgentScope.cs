@@ -131,6 +131,20 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     private readonly StringBuilder _customToolPrompt = new();
     private readonly List<CustomToolGroup> _customToolGroups = [];
 
+    // graph scope 贡献的 tool provider 只物化一次；子代理 scope 由父 scope 的 GrantCustomToolsTo 过滤后下发。
+    private bool scopedToolsMaterialized;
+    private bool isSpawnedChild;
+
+    private bool scopedSkillSourcesApplied;
+    private bool scopedInteractionResolved;
+    private IAgentSelectionHandler? scopedSelectionHandler;
+    private IAgentConfirmationHandler? scopedConfirmationHandler;
+    private bool permissionJudgeExplicitlySet;
+    private bool confirmationHandlerExplicitlySet;
+    private bool selectionHandlerExplicitlySet;
+    private bool scopedPermissionJudgeResolved;
+    private IAgentPermissionJudge? scopedPermissionJudge;
+
     private AgentLanguages _defaultLanguage = AgentLanguages.English;
     private AgentLanguages? _outputLanguage;
 
@@ -275,7 +289,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// </summary>
     internal ToolGate TreeGate => TreeGates.GetValue(Tree, static _ => new ToolGate());
 
-    private Func<string, ITreeComponent>? _workflowLoader;
+    private IWorkflowLoader? _workflowLoader;
 
     /// <summary>Raised after <see cref="LoadWorkflow"/> replaces the scope's tree.</summary>
     public event EventHandler? TreeChanged;
@@ -285,6 +299,16 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// <see cref="TreeChanged"/> fires; the scope's tools follow the new tree immediately.
     /// </summary>
     public WorkflowAgentScope WithWorkflowLoader(Func<string, ITreeComponent> loader)
+        => WithWorkflowLoader(new DelegateWorkflowLoader(loader));
+
+    /// <summary>
+    /// Supplies the loader <see cref="LoadWorkflow"/> uses. An explicit loader wins over one registered in
+    /// the tree's graph scope.
+    /// </summary>
+    /// <param name="loader">The loader.</param>
+    /// <returns>This scope.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="loader"/> is <see langword="null"/>.</exception>
+    public WorkflowAgentScope WithWorkflowLoader(IWorkflowLoader loader)
     {
         _workflowLoader = loader ?? throw new ArgumentNullException(nameof(loader));
         return this;
@@ -335,8 +359,9 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     {
         if (string.IsNullOrWhiteSpace(json)) throw new ArgumentException("A graph document is required.", nameof(json));
 
-        var restored = _workflowLoader is { } loader
-            ? loader(json)
+        var loader = _workflowLoader ?? AgentServiceLookup.Get<IWorkflowLoader>(Tree);
+        var restored = loader is not null
+            ? loader.Load(json)
             : VeloxDev.Serialization.ViewModelSerializer.Deserialize<TreeDefaultViewModel>(json);
         if (restored is null) throw new InvalidOperationException("The workflow loader returned null.");
 
@@ -429,6 +454,9 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// </summary>
     internal void GrantCustomToolsTo(WorkflowAgentScope child, IReadOnlyCollection<string> granted)
     {
+        // 子 scope 不再自行解析工具提供者：父 scope 已经把物化后的组按下发名单过滤好了。
+        child.isSpawnedChild = true;
+
         foreach (var group in _customToolGroups)
         {
             var tools = group.Tools
@@ -475,6 +503,10 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
         // conversion layer between the child's call and the host's dialog for no gain.
         child.SelectionHandler = SelectionHandler;
         child.ConfirmationHandler = ConfirmationHandler;
+        child.selectionHandlerExplicitlySet = selectionHandlerExplicitlySet;
+        child.confirmationHandlerExplicitlySet = confirmationHandlerExplicitlySet;
+        // A child over the same tree resolves the graph scope's handlers itself; copying them here would
+        // pin the parent's resolution even when the host later rebinds.
     }
 
     /// <summary>
@@ -859,10 +891,32 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     }
 
     /// <summary>The policy in force. Never null.</summary>
-    public AgentPermissionPolicy PermissionPolicy => _permission;
+    public AgentPermissionPolicy PermissionPolicy => EffectivePermission;
 
     /// <summary>The mode in force.</summary>
     public AgentPermissionMode PermissionMode => _permission.Mode;
+
+    /// <summary>
+    /// The policy with the graph scope's judge filled in when the host set none. An explicit
+    /// <c>WithPermissionJudge</c> call — including one that removed the judge — wins.
+    /// </summary>
+    private AgentPermissionPolicy EffectivePermission
+    {
+        get
+        {
+            var policy = _permission;
+            if (policy.Judge is not null || permissionJudgeExplicitlySet) return policy;
+
+            if (!scopedPermissionJudgeResolved)
+            {
+                scopedPermissionJudge = AgentServiceLookup.Get<IAgentPermissionJudge>(Tree);
+                // 未绑定时留一个重试机会：宿主可能先建 scope 再绑树。
+                scopedPermissionJudgeResolved = scopedPermissionJudge is not null;
+            }
+
+            return scopedPermissionJudge is null ? policy : policy.WithJudge(scopedPermissionJudge.Judge);
+        }
+    }
 
     /// <summary>Adds host rules for a mode, after the text the library ships for it.</summary>
     /// <param name="mode">The mode.</param>
@@ -944,11 +998,23 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// <returns>This scope.</returns>
     public WorkflowAgentScope WithPermissionJudge(Func<ToolInvocation, PermissionDecision>? judge)
     {
+        permissionJudgeExplicitlySet = true;
         _permission = _permission.WithJudge(judge);
         Interlocked.Increment(ref _permissionRevision);
         BumpVersion();
         return this;
     }
+
+    /// <summary>
+    /// Supplies the judge through its contract. An explicitly registered delegate — including
+    /// <see cref="WithPermissionJudge(Func{ToolInvocation, PermissionDecision}?)"/> with <c>null</c> — wins
+    /// over this and over one resolved from the tree's graph scope.
+    /// </summary>
+    /// <param name="judge">The judge.</param>
+    /// <returns>This scope.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="judge"/> is <see langword="null"/>.</exception>
+    public WorkflowAgentScope WithPermissionJudge(IAgentPermissionJudge judge)
+        => WithPermissionJudge((judge ?? throw new ArgumentNullException(nameof(judge))).Judge);
 
     /// <summary>
     /// The refusal a call gets when the policy denies it. It names the mode and what to change, because a
@@ -989,6 +1055,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// </summary>
     public WorkflowAgentScope WithSelectionHandler(Func<AgentSelectionEventArgs, Task> handler)
     {
+        selectionHandlerExplicitlySet = true;
         SelectionHandler = handler is null ? null : async (prompt, options, freeTextPrompt, allowMultiSelect) =>
         {
             var args = new AgentSelectionEventArgs(prompt, options)
@@ -1009,6 +1076,16 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     }
 
     /// <summary>
+    /// Registers a handler for the <c>RequestSelection</c> tool through its contract. An explicitly registered
+    /// delegate wins over this and over one resolved from the tree's graph scope.
+    /// </summary>
+    /// <param name="handler">The handler.</param>
+    /// <returns>This scope.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="handler"/> is <see langword="null"/>.</exception>
+    public WorkflowAgentScope WithSelectionHandler(IAgentSelectionHandler handler)
+        => WithSelectionHandler((handler ?? throw new ArgumentNullException(nameof(handler))).HandleAsync);
+
+    /// <summary>
     /// Registers an asynchronous handler for the <c>RequestConfirmation</c> tool.
     /// The handler receives an <see cref="AgentConfirmationEventArgs"/> describing the operation,
     /// and must set <see cref="AgentConfirmationEventArgs.Result"/> before completing.
@@ -1016,6 +1093,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// </summary>
     public WorkflowAgentScope WithConfirmationHandler(Func<AgentConfirmationEventArgs, Task> handler)
     {
+        confirmationHandlerExplicitlySet = true;
         ConfirmationHandler = handler is null ? null : async (key, desc) =>
         {
             var args = new AgentConfirmationEventArgs(key, desc);
@@ -1024,6 +1102,82 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
         };
         BumpVersion();
         return this;
+    }
+
+    /// <summary>
+    /// Registers a handler for the <c>RequestConfirmation</c> tool through its contract. An explicitly
+    /// registered delegate wins over this and over one resolved from the tree's graph scope.
+    /// </summary>
+    /// <param name="handler">The handler.</param>
+    /// <returns>This scope.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="handler"/> is <see langword="null"/>.</exception>
+    public WorkflowAgentScope WithConfirmationHandler(IAgentConfirmationHandler handler)
+        => WithConfirmationHandler((handler ?? throw new ArgumentNullException(nameof(handler))).HandleAsync);
+
+    /// <summary>The selection handler in force: the explicit one, then the graph scope's, or <c>null</c>.</summary>
+    internal Func<string, string[], string, bool, Task<SelectionResult?>>? EffectiveSelectionHandler
+    {
+        get
+        {
+            if (SelectionHandler is not null || selectionHandlerExplicitlySet) return SelectionHandler;
+            var handler = ResolveScopedInteraction().Selection;
+            return handler is null ? null : (prompt, options, freeTextPrompt, allowMultiSelect)
+                => SelectWith(handler, prompt, options, freeTextPrompt, allowMultiSelect);
+        }
+    }
+
+    /// <summary>The confirmation handler in force: the explicit one, then the graph scope's, or <c>null</c>.</summary>
+    internal Func<string, string, Task<AgentConfirmationResult>>? EffectiveConfirmationHandler
+    {
+        get
+        {
+            if (ConfirmationHandler is not null || confirmationHandlerExplicitlySet) return ConfirmationHandler;
+            var handler = ResolveScopedInteraction().Confirmation;
+            return handler is null ? null : (key, description) => ConfirmWith(handler, key, description);
+        }
+    }
+
+    internal bool HasSelectionHandler => EffectiveSelectionHandler is not null;
+
+    internal bool HasConfirmationHandler => EffectiveConfirmationHandler is not null;
+
+    private static async Task<SelectionResult?> SelectWith(
+        IAgentSelectionHandler handler,
+        string prompt,
+        string[] options,
+        string freeTextPrompt,
+        bool allowMultiSelect)
+    {
+        var args = new AgentSelectionEventArgs(prompt, options)
+        {
+            AllowMultiSelect = allowMultiSelect,
+            FreeTextPrompt = freeTextPrompt,
+        };
+        await handler.HandleAsync(args);
+        return new SelectionResult
+        {
+            SelectedOption = args.SelectedOption,
+            SelectedOptions = args.SelectedOptions ?? [],
+            FreeTextResponse = args.FreeTextResponse,
+        };
+    }
+
+    private static async Task<AgentConfirmationResult> ConfirmWith(
+        IAgentConfirmationHandler handler, string operationKey, string description)
+    {
+        var args = new AgentConfirmationEventArgs(operationKey, description);
+        await handler.HandleAsync(args);
+        return args.Result;
+    }
+
+    private (IAgentSelectionHandler? Selection, IAgentConfirmationHandler? Confirmation) ResolveScopedInteraction()
+    {
+        if (scopedInteractionResolved) return (scopedSelectionHandler, scopedConfirmationHandler);
+
+        scopedInteractionResolved = true;
+        scopedSelectionHandler = AgentServiceLookup.Get<IAgentSelectionHandler>(Tree);
+        scopedConfirmationHandler = AgentServiceLookup.Get<IAgentConfirmationHandler>(Tree);
+        return (scopedSelectionHandler, scopedConfirmationHandler);
     }
 
     /// <summary>
@@ -1036,10 +1190,11 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
         if (_sessionAllowedOperations.Contains(operationKey))
             return true;
 
-        if (ConfirmationHandler is null)
+        var handler = EffectiveConfirmationHandler;
+        if (handler is null)
             return false;
 
-        var result = await ConfirmationHandler(operationKey, description);
+        var result = await handler(operationKey, description);
         if (result == AgentConfirmationResult.AllowAlways)
             _sessionAllowedOperations.Add(operationKey);
 
@@ -1343,6 +1498,9 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// </summary>
     public string ProvideProgressiveContextPrompt(AgentLanguages language)
     {
+        // graph scope 的工具提供者必须在骨架渲染前物化，否则它们的说明文字进不了这一份快照。
+        EnsureScopedTools();
+
         var result = new StringBuilder();
 
         result.AppendLine("# Workflow Agent Context (Progressive)");
@@ -1587,7 +1745,54 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// each caller its own budget and its own snapshot history.
     /// </para>
     /// </summary>
-    public WorkflowAgentToolkit CreateToolkit() => _toolkit ??= new WorkflowAgentToolkit(this, ParentLedger);
+    public WorkflowAgentToolkit CreateToolkit()
+    {
+        EnsureScopedTools();
+        return _toolkit ??= new WorkflowAgentToolkit(this, ParentLedger);
+    }
+
+    /// <summary>
+    /// Materializes the <see cref="IAgentToolProvider"/> instances registered in the tree's graph scope into
+    /// this scope's custom-tool groups.
+    /// <para>
+    /// Runs once, before the first toolkit or prompt is built, so the contributed tools follow the ordinary
+    /// custom-tool path: tracked wrapping, budgets, sub-agent grants and prompt guidance all apply. A spawned
+    /// child skips this — its parent's <c>GrantCustomToolsTo</c> already handed down the granted subset.
+    /// </para>
+    /// </summary>
+    internal void EnsureScopedTools()
+    {
+        if (scopedToolsMaterialized || isSpawnedChild) return;
+
+        var providers = AgentServiceLookup.All<IAgentToolProvider>(Tree);
+        if (providers.Count == 0) return;
+
+        foreach (var provider in providers)
+        {
+            var tools = provider.CreateTools();
+            if (tools is null || tools.Count == 0) continue;
+
+            if (provider.QueryOnly) WithQueryTools(provider.PromptContext, [.. tools]);
+            else WithTools(provider.PromptContext, [.. tools]);
+        }
+
+        // 任一 provider 抛错时不置位：下一次调用还会重试，而不是把半份工具面当成完整结果。
+        scopedToolsMaterialized = true;
+    }
+
+    /// <summary>
+    /// Returns media limits with the transcoder registered in the tree's graph scope filled in when
+    /// <paramref name="options"/> has none. An explicit <see cref="AgentMediaOptions.Transcoder"/> wins.
+    /// </summary>
+    /// <param name="options">The options to use, or <see langword="null"/> for the shipped defaults.</param>
+    /// <returns>The options with a transcoder when one could be resolved; otherwise the input unchanged.</returns>
+    public AgentMediaOptions CreateMediaOptions(AgentMediaOptions? options = null)
+    {
+        options ??= AgentMediaOptions.CreateDefault();
+        if (options.Transcoder is null)
+            options.Transcoder = AgentServiceLookup.Get<IAgentMediaTranscoder>(Tree);
+        return options;
+    }
 
     /// <summary>
     /// Asks the compiled run that owns <paramref name="context"/> to stop, when this scope started it through
@@ -1690,12 +1895,24 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     public WorkflowAgentScope WithSkills(string rootPath)
     {
         var skills = Skills ??= new SkillScope().WithSource(new EmbeddedSkillSource(SystemName));
-        // Bind the skill list to the same thread the components are bound to, so a host can bind
-        // Status.Skills directly.
-        skills.WithSynchronizationContext(UIContext);
-        // The skill subsystem renders in whatever language it is told, and the scope owns that choice.
-        skills.WithPromptLanguage(_defaultLanguage);
+        ApplySkillScopeSettings(skills);
+        // 显式根目录先入，graph scope 里的源后入：同名技能仍由宿主的显式来源拥有。
         skills.WithSkillRoot(rootPath);
+        AttachScopedSkillSources(skills);
+        skills.Refresh();
+        return AttachSkillProvider();
+    }
+
+    /// <summary>
+    /// Brings skills under dynamic management using only the <see cref="ISkillSource"/> instances registered
+    /// in the tree's graph scope, plus the library's embedded prompt documents.
+    /// </summary>
+    /// <returns>This scope.</returns>
+    public WorkflowAgentScope WithSkills()
+    {
+        var skills = Skills ??= new SkillScope().WithSource(new EmbeddedSkillSource(SystemName));
+        ApplySkillScopeSettings(skills);
+        AttachScopedSkillSources(skills);
         skills.Refresh();
         return AttachSkillProvider();
     }
@@ -1707,9 +1924,30 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     public WorkflowAgentScope WithSkills(SkillScope skills)
     {
         Skills = skills ?? throw new ArgumentNullException(nameof(skills));
-        Skills.WithSynchronizationContext(UIContext);
-        Skills.WithPromptLanguage(_defaultLanguage);
+        ApplySkillScopeSettings(Skills);
+        AttachScopedSkillSources(Skills);
         return AttachSkillProvider();
+    }
+
+    private void ApplySkillScopeSettings(SkillScope skills)
+    {
+        // Bind the skill list to the same thread the components are bound to, so a host can bind
+        // Status.Skills directly.
+        skills.WithSynchronizationContext(UIContext);
+        // The skill subsystem renders in whatever language it is told, and the scope owns that choice.
+        skills.WithPromptLanguage(_defaultLanguage);
+    }
+
+    private void AttachScopedSkillSources(SkillScope skills)
+    {
+        if (scopedSkillSourcesApplied) return;
+
+        var sources = AgentServiceLookup.All<ISkillSource>(Tree);
+        if (sources.Count == 0) return;
+
+        scopedSkillSourcesApplied = true;
+        foreach (var source in sources)
+            skills.WithSource(source);
     }
 
     /// <summary>
@@ -1792,6 +2030,10 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
             pipeline.Use(CreateToolkit().CreateAccountingStage());
             pipeline.Use(new TokenUsageStage(this));
 
+            // 宿主阶段排在框架阶段之后：它们只观察经过内置处理的事件，无法改变计数、转写或门禁的行为。
+            foreach (var stage in AgentServiceLookup.All<IAgentPipelineStage>(Tree))
+                pipeline.Use(stage);
+
             _pipeline = pipeline;
             return _pipeline;
         }
@@ -1850,7 +2092,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
         // And the same policy, for the one question a rule about a tool cannot answer: adding a server from a
         // local package installs software while an Http endpoint does not, and that difference lives in the
         // arguments rather than in the tool's name.
-        mcp.PermissionCheck = invocation => _permission.Evaluate(invocation);
+        mcp.PermissionCheck = invocation => EffectivePermission.Evaluate(invocation);
         // Same UI thread as the components: the MCP status list is meant to be bound by the host.
         mcp.WithSynchronizationContext(UIContext);
         // Composed with this scope's policy, so MCP-sourced tools join the same budgets and callbacks.
@@ -1859,6 +2101,22 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
 
         BumpVersion();
         return this;
+    }
+
+    /// <summary>
+    /// Attaches the sub-agent subsystem using the <see cref="ISubAgentAgentFactory"/> registered in the
+    /// tree's graph scope.
+    /// </summary>
+    /// <returns>This scope.</returns>
+    /// <exception cref="InvalidOperationException">No factory is registered.</exception>
+    public WorkflowAgentScope WithSubAgents()
+    {
+        var factory = AgentServiceLookup.Get<ISubAgentAgentFactory>(Tree)
+            ?? throw new InvalidOperationException(
+                "No ISubAgentAgentFactory is registered in the tree's graph scope. " +
+                "Register one, or call WithSubAgents(SubAgentScope).");
+
+        return WithSubAgents(SubAgentScope.FromFactory(factory));
     }
 
     /// <summary>
@@ -2019,6 +2277,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// </summary>
     public IReadOnlyList<AIContextProvider> CreateContextProviders()
     {
+        EnsureScopedTools();
         var providers = new List<AIContextProvider>();
 
         // 压缩排最前：它重写的是消息历史，排在它之后的切片应该看到裁剪过的版本，而不是完整的。
@@ -2033,6 +2292,11 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
         if (_todoProvider is not null) providers.Add(_todoProvider);
         if (_agentModeProvider is not null) providers.Add(_agentModeProvider);
         foreach (var factory in _contextProviderFactories) providers.Add(factory(this));
+
+        // graph scope 注册的工厂排最后：它们看到的是前面所有 provider 叠加后的上下文。
+        foreach (var factory in AgentServiceLookup.All<IAgentContextProviderFactory>(Tree))
+            providers.Add(factory.Create(this));
+
         return providers;
     }
 
@@ -2497,6 +2761,10 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// </summary>
     public async ValueTask DisposeAsync()
     {
+        // 运行作用域归 toolkit 持有；scope 结束时先取消、等后台运行收尾，再释放。
+        if (_toolkit is not null)
+            await _toolkit.DisposeAsync().ConfigureAwait(false);
+
         if (SubAgents is { } subAgents)
             await subAgents.DisposeAsync().ConfigureAwait(false);
 

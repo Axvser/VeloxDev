@@ -206,6 +206,18 @@ MAUI 是 `AttachSession`，Jalium 是 `SubscribeTree`，WinForms 是 `LoadDemo`�
 
 ---
 
+## 四点六、服务注入（Agent 侧）
+
+Agent 的可选 seam 从树绑定的 graph scope 解析，入口是 `AgentServiceLookup.For(tree)`：先试 `tree as IGraphServiceHost`，未实现时改用 `tree.GetHelper() as IGraphServiceHost`；未绑定容器返回空，一切退回 fluent 配置。
+
+| 事 | 归谁 |
+| --- | --- |
+| 工具提供者、校验器、管线阶段、技能来源、定位器类 seam | Graph；首次建 toolkit / 提示词 / Pipeline 时解析并缓存 |
+| Agent 启动的编译运行 | `WorkflowRunContext.Create(Tree)` 建 run scope，`CompiledRun` 持有并释放 |
+| 会话轮次 | 不是 workflow run；不为每轮新建 Runtime/Compile scope |
+
+细节、优先级与坑见 `dependency-injection.md`。
+
 ## 五、入口：我要改 X，先打开哪个文件
 
 | 想改的东西 | 先打开 |

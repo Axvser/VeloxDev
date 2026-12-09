@@ -1,0 +1,49 @@
+# VeloxDev.Extensions.Agent — 服务注入
+
+> 代码：`Agent/AgentServiceLookup.cs` 与各 seam 的解析点。容器实现在 `VeloxDev.Extensions.DependencyInjection`。
+
+## 解析入口
+
+`AgentServiceLookup.For(tree)` 走与 `WorkflowBindingResolver.HostOf` 同一条回退：先试 `tree as IGraphServiceHost`，未实现时改用 `tree.GetHelper() as IGraphServiceHost`。没有绑定容器的树返回 `null`，所有 seam 退回 scope 的显式配置或默认行为。
+
+只有 **graph scope**（及其链上的 Application）可见；Agent 的会话轮次不是 workflow run，不为其新建 Runtime/Compile scope。Agent 启动的编译运行例外，见下文。
+
+## 各 seam
+
+| seam | scope | 解析时机 | 显式调用优先 |
+| --- | --- | --- | --- |
+| `IAgentToolProvider` | Graph | 首次建 toolkit / 提示词 / context providers（`EnsureScopedTools`） | `WithTools` / `WithQueryTools` 先于 provider 物化 |
+| `IWorkflowTreeValidator` | Graph | 每次 `ValidateWorkflow` | 与 `WorkflowValidation` 静态注册表取并集，静态在前 |
+| `IAgentPipelineStage` | Graph | `Pipeline` 首次组装 | 框架四个阶段之后追加 |
+| `ISkillSource` | Graph | `WithSkills(...)` 附加技能时 | 显式根目录 / 已建 `SkillScope` 的源先入 |
+| `IAgentMediaTranscoder` | Graph（可注册到 Application） | `CreateMediaOptions` | `AgentMediaOptions.Transcoder` 非空则不动 |
+| `IAgentPermissionJudge` | Graph | 首次需要 `AgentPermissionPolicy.Evaluate` | `WithPermissionJudge` 任一重载（含 `null`）视为显式设置，跳过回退 |
+| `IAgentSelectionHandler` / `IAgentConfirmationHandler` | Graph | 首次检查交互工具是否存在 | `WithSelectionHandler` / `WithConfirmationHandler` 任一重载 |
+| `IAgentContextProviderFactory` | Graph | `CreateContextProviders` | 显式 `WithContextProvider` 先执行 |
+| `IWorkflowLoader` | Graph（可注册到 Application） | `LoadWorkflow` | `WithWorkflowLoader` |
+| `ISubAgentAgentFactory` | Graph | `WithSubAgents()` 无参重载 | `WithSubAgents(SubAgentScope)` |
+
+`WorkflowValidation` 静态注册表保留：模块初始化器的插件不依赖宿主接线；DI 注册的校验器叠加并按引用去重。
+
+## 工具提供者的物化
+
+`EnsureScopedTools` 把 `IAgentToolProvider.CreateTools()` 的结果注册成普通 custom-tool 组，因此 tracked 包装、预算、MCP/技能共享的 `ToolPipeline`、子代理授权过滤与提示词段落全部照旧生效。`PromptContext` 进 `_customToolPrompt`，`QueryOnly` 走 `WithQueryTools`（不计写预算、不标脏）。
+
+- 子代理 scope 不自行解析 provider：父 scope 已物化，`GrantCustomToolsTo` 按授权名单过滤后下发；`isSpawnedChild` 阻止子 scope 再解析一次。
+- 物化失败不置位，下一次调用重试；全部成功才置位。
+
+## Agent 启动的运行
+
+`WorkflowAgentToolkit.NewSession` 用 `WorkflowRunContext.Create(scope.Tree)` 建会话，`RuntimeServices` 里的门、观察者、重试、错误汇、补偿、检查点、`WorkflowRuntimeOptions` 与 `IRuntimeContextConfigurator` 自动进入上下文。
+
+赋值顺序：run scope 的能力/选项 → scope 的 `LogWriter`（非空才覆盖）→ `WithSessionConfiguration` → Agent 自己的暂停门与检查点（只填 `null`）。`logFile` 从 `context.LogWriter` 读，DI 提供的 `TextWriterLogWriter` 也能报告路径。
+
+`CompiledRun` 持有 `WorkflowRunContext`：同步运行用 `using`；后台运行在 `GetCompiledRunStatus` 退休、`ClearFinishedRuns` 或 `WorkflowAgentScope.DisposeAsync` 时释放。`WorkflowAgentToolkit` 因此实现 `IDisposable` / `DisposeAsync`。
+
+## 坑
+
+- **绑定必须在第一次建 toolkit / 提示词 / Pipeline 之前。** 这些产物各自缓存一次解析结果；之后再 `tree.Services(provider)` 不会补齐。
+- **演示树先换 Helper。** `TreeViewModel` 等生成树不是 `IGraphServiceHost`，`tree.Services(provider)` 要求 `tree.GetHelper()` 是 `ContainerTreeHelper`；`TreeDefaultViewModel` 自己就是 host。
+- **显式配置赢。** `WithPermissionJudge(null)` 是「显式移除」，不是「回退到 DI」；交互 handler 同理。
+- **子代理复用自己的解析。** `GrantInteractionTo` 只复制显式 handler；DI handler 由子 scope 在同一个 graph scope 上自己取，不要在父 scope 上缓存后下传。
+- **没有容器就没有 Agent 侧 DI。** 未绑定树上的 scope 全部退回 fluent 配置；不要给 `AgentServiceLookup` 加进程级兜底。
