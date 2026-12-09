@@ -6,7 +6,7 @@ using VeloxDev.MVVM;
 namespace VeloxDev.WorkflowSystem;
 
 /// <summary>The default implementation of <see cref="ITreeComponent"/>.</summary>
-public sealed partial class TreeDefaultViewModel : ITreeComponent, IRuntimeIdentifiable, IGraphServiceHost, IWorkflowBindingHost, IDisposable
+public sealed partial class TreeDefaultViewModel : ITreeComponent, IRuntimeIdentifiable, IGraphServiceHost, IWorkflowServiceBinder, IWorkflowBindingHost, IDisposable
 #if NET8_0_OR_GREATER
     , IAsyncDisposable
 #endif
@@ -14,6 +14,7 @@ public sealed partial class TreeDefaultViewModel : ITreeComponent, IRuntimeIdent
     private ITreeHelper helper = new ContainerTreeHelper();
     private IWorkflowServiceScope? graphScope;
     private readonly object graphScopeGate = new();
+    private IWorkflowServiceRoot? servicesRoot;
     private int closeState;
 
     /// <inheritdoc />
@@ -58,24 +59,51 @@ public sealed partial class TreeDefaultViewModel : ITreeComponent, IRuntimeIdent
     /// <inheritdoc />
     public string RuntimeId { get; } = Guid.NewGuid().ToString("N");
 
-    /// <summary>The graph-scoped provider, created lazily from the attached workflow root.</summary>
+    /// <summary>The graph-scoped provider, created lazily from the bound workflow root.</summary>
     IWorkflowServiceProvider? IGraphServiceHost.Services
     {
         get
         {
             if (Volatile.Read(ref closeState) != 0) return null;
 
-            if (graphScope is null && WorkflowServices.Root is not null)
+            var currentRoot = Volatile.Read(ref servicesRoot);
+            if (graphScope is null && currentRoot is not null)
             {
                 lock (graphScopeGate)
                 {
-                    if (graphScope is null && WorkflowServices.Root is not null)
-                        graphScope = WorkflowServices.CreateScope(WorkflowScopeKind.Graph);
+                    if (graphScope is null && currentRoot is not null)
+                        graphScope = WorkflowScopeFactory.Create(WorkflowScopeKind.Graph, currentRoot);
                 }
             }
 
-            return graphScope is not null ? graphScope : WorkflowServices.Root;
+            return graphScope is not null ? graphScope : currentRoot;
         }
+    }
+
+    /// <summary>Binds the workflow service root and rebuilds the graph scope from it.</summary>
+    void IWorkflowServiceBinder.BindServices(IWorkflowServiceRoot services)
+    {
+        if (services is null) throw new ArgumentNullException(nameof(services));
+        if (Volatile.Read(ref closeState) != 0)
+            throw new ObjectDisposedException(nameof(TreeDefaultViewModel));
+
+        IWorkflowServiceScope? previous;
+        lock (graphScopeGate)
+        {
+            if (ReferenceEquals(servicesRoot, services)) return;
+            servicesRoot = services;
+            previous = graphScope;
+            graphScope = null;
+        }
+
+        previous?.Dispose();
+        binding = null;
+        (Helper as IWorkflowServiceRootSink)?.NotifyServicesChanged();
+
+        // 虚拟链接不属于任何节点，scope 变化不经过 helper 的通知链；重设 host 让它的 binding 重新解析 locator。
+        (Binding as IGraphBindingControl)?.SetGraphHost(this);
+        if (virtualLink is IWorkflowBindingHost linkHost)
+            (linkHost.Binding as IGraphBindingControl)?.SetGraphHost(this);
     }
 
     /// <summary>Creates the component and installs its default helper.</summary>
@@ -158,6 +186,7 @@ public sealed partial class TreeDefaultViewModel : ITreeComponent, IRuntimeIdent
         {
             graphScope?.Dispose();
             graphScope = null;
+            servicesRoot = null;
             (Binding as IGraphBindingControl)?.Detach();
             if (virtualLink is IWorkflowBindingHost linkBinding)
                 (linkBinding.Binding as IGraphBindingControl)?.Detach();

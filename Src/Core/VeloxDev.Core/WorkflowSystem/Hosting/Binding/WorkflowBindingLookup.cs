@@ -24,7 +24,6 @@ internal static class WorkflowBindingLookup
 
     public static TService? Resolve<TService>(IGraphServiceHost? host) where TService : class
     {
-        if (host?.Services is { } services && TryGet(services, out TService found)) return found;
-        return WorkflowServices.Root is { } root && TryGet(root, out TService fallback) ? fallback : null;
+        return host?.Services is { } services && TryGet(services, out TService found) ? found : null;
     }
 }

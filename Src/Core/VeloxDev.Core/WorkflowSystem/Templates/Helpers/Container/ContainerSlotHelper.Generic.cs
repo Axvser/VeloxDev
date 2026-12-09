@@ -18,7 +18,6 @@ public class ContainerSlotHelper<T> : SlotHelper<T>, IWorkflowContainerHelper, I
     private ISlotBehavior? behavior;
     private int appliedGeneration = int.MinValue;
     private bool installed;
-    private IDisposable? rootSubscription;
     private IGraphBinding? observedBinding;
 
     private IWorkflowScopeHost? scopeHost;
@@ -38,7 +37,6 @@ public class ContainerSlotHelper<T> : SlotHelper<T>, IWorkflowContainerHelper, I
         base.Install(slot);
         installedSlot = slot;
         installed = true;
-        rootSubscription = WorkflowServices.SubscribeRootChanged(OnRootChanged);
         bindingHost = slot as IWorkflowBindingHost;
         if (bindingHost is not null)
         {
@@ -62,8 +60,6 @@ public class ContainerSlotHelper<T> : SlotHelper<T>, IWorkflowContainerHelper, I
         if (bindingHost is not null) bindingHost.BindingResolved -= OnBindingResolved;
         if (observedBinding is not null) observedBinding.Changed -= OnBindingChanged;
         observedBinding = null;
-        rootSubscription?.Dispose();
-        rootSubscription = null;
         bindingHost = null;
         installedSlot = null;
         appliedGeneration = int.MinValue;
@@ -236,7 +232,12 @@ public class ContainerSlotHelper<T> : SlotHelper<T>, IWorkflowContainerHelper, I
         if (scopeHost is not null) scopeHost.Changed -= OnScopeHostChanged;
     }
 
-    private void OnScopeHostChanged(object? sender, EventArgs args) => ResetForwarding();
+    private void OnScopeHostChanged(object? sender, EventArgs args)
+    {
+        appliedGeneration = int.MinValue;
+        ResetForwarding();
+        ApplyBinding(bindingHost?.Binding);
+    }
 
     private void EnsureSlotEventSubscriptions()
     {
@@ -431,13 +432,6 @@ public class ContainerSlotHelper<T> : SlotHelper<T>, IWorkflowContainerHelper, I
         for (var i = 0; i < lifecycle.Count; i++) lifecycle[i].Closed(installedSlot);
     }
 
-    private void OnRootChanged()
-    {
-        appliedGeneration = int.MinValue;
-        ResetForwarding();
-        ApplyBinding(bindingHost?.Binding);
-    }
-
     private void OnBindingChanged(object? sender, GraphBindingChangedEventArgs e)
     {
         if (bindingHost is not null) ApplyBinding(observedBinding);
@@ -497,8 +491,7 @@ public class ContainerSlotHelper<T> : SlotHelper<T>, IWorkflowContainerHelper, I
     private bool TryLocate(IGraphServiceHost? host)
     {
         var services = (host ?? scopeHost as IGraphServiceHost)?.Services;
-        return TryLocateFrom(services, installedSlot) ||
-               TryLocateFrom(WorkflowServices.Root, installedSlot);
+        return TryLocateFrom(services, installedSlot);
     }
 
     private bool TryLocateFrom(IWorkflowServiceProvider? provider, ISlotComponent? slot)

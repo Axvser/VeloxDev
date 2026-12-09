@@ -25,7 +25,7 @@
 
 | 捷径 | 实际后果 |
 |---|---|
-| 在模块初始化器里 `WorkflowServices.Attach` | 覆盖 CLI 的 root，其他插件的注册丢失 |
+| 在模块初始化器里自行构建并绑定 workflow provider | 覆盖 CLI 的会话 provider，其他插件的注册丢失 |
 | 在 `Configure` 里解析服务 | 容器尚未构建，`GetService` 返回 null |
 | 用工厂注册 `IHelperLocator` | CLI 需要在配置期合成 locator，只接受实例 |
 | 两个插件注册同一个非 locator 服务 | `CliServiceRegistry` 抛错；不要指望 last-wins |

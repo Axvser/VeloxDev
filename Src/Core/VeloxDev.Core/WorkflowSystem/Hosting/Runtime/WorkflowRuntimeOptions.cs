@@ -1,8 +1,7 @@
-﻿using System;
+using System;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
-using VeloxDev.WorkflowSystem;
 
-namespace VeloxDev.Extensions.DependencyInjection;
+namespace VeloxDev.WorkflowSystem;
 
 /// <summary>Convenience values that are not naturally resolved by type alone.</summary>
 public sealed class WorkflowRuntimeOptions

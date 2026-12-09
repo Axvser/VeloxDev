@@ -1,18 +1,17 @@
-﻿using System;
+using System;
 using System.Threading.Tasks;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
-using VeloxDev.WorkflowSystem;
 
-namespace VeloxDev.Extensions.DependencyInjection;
+namespace VeloxDev.WorkflowSystem;
 
-/// <summary>Compiler tuning values for <see cref="WorkflowApp.Compile(ITreeComponent, WorkflowCompileOptions?)"/>.</summary>
+/// <summary>Compiler tuning values for <see cref="WorkflowEngine.Compile(ITreeComponent, WorkflowCompileOptions?)"/>.</summary>
 public sealed record WorkflowCompileOptions
 {
     /// <summary>The compilation role; defaults to <see cref="CompileRole.Root"/>.</summary>
     public CompileRole Role { get; init; } = CompileRole.Root;
 
     /// <summary>
-    /// The entry node. When omitted, <see cref="WorkflowApp.Compile(ITreeComponent, WorkflowCompileOptions?)"/>
+    /// The entry node. When omitted, <see cref="WorkflowEngine.Compile(ITreeComponent, WorkflowCompileOptions?)"/>
     /// uses the tree's unique <see cref="WorkflowEntryAttribute"/> node.
     /// </summary>
     public INodeComponent? Entry { get; init; }

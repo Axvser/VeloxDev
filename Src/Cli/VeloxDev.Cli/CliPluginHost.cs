@@ -18,35 +18,34 @@ internal sealed class CliPluginInfo
     public List<string> Warnings { get; } = [];
 }
 
-// 一个会话一个插件 root。root 在树反序列化之前 attach，节点的 ContainerHelper 才能在构造时找到专用 helper。
+// 一个会话一个插件 provider。树反序列化后绑到它上面，节点 helper 在 graph scope 变化时重解析专用 helper。
 internal sealed class CliPluginHost : IDisposable
 {
     private readonly List<ICliPlugin> _plugins;
     private readonly List<CliPluginInfo> _infos;
     private readonly List<string> _warnings;
     private readonly ServiceProvider? _provider;
-    private readonly IWorkflowServiceRoot? _root;
     private bool _disposed;
 
     private CliPluginHost(
         List<ICliPlugin> plugins,
         List<CliPluginInfo> infos,
         List<string> warnings,
-        ServiceProvider? provider,
-        IWorkflowServiceRoot? root)
+        ServiceProvider? provider)
     {
         _plugins = plugins;
         _infos = infos;
         _warnings = warnings;
         _provider = provider;
-        _root = root;
     }
 
     public IReadOnlyList<CliPluginInfo> Plugins => _infos;
 
     public IReadOnlyList<string> Warnings => _warnings;
 
-    public bool RootAttached => _root is not null;
+    internal IServiceProvider? Services => _provider;
+
+    public bool RootAttached => _provider is not null;
 
     public static CliPluginHost Create(
         IReadOnlyList<Assembly> assemblies,
@@ -57,7 +56,7 @@ internal sealed class CliPluginHost : IDisposable
         var warnings = new List<string>();
         var types = Discover(assemblies, warnings);
         if (types.Count == 0)
-            return new CliPluginHost([], [], warnings, null, null);
+            return new CliPluginHost([], [], warnings, null);
 
         var plugins = new List<ICliPlugin>();
         var infos = new List<CliPluginInfo>();
@@ -115,7 +114,7 @@ internal sealed class CliPluginHost : IDisposable
         // 一个只声明了 Name、什么都没注册的插件不该顶掉宿主自己的 root（例如 demo 树的 EnsureAttached）。
         if (registrations.Count == 0 && locators.Count == 0)
         {
-            var empty = new CliPluginHost(plugins, infos, warnings, null, null);
+            var empty = new CliPluginHost(plugins, infos, warnings, null);
             empty.InitializeAll(archivePath, workspace, executionEnabled);
             return empty;
         }
@@ -131,19 +130,6 @@ internal sealed class CliPluginHost : IDisposable
                 $"The plugin service container could not be built: {ex.Message}", ex);
         }
 
-        IWorkflowServiceRoot? root;
-        try
-        {
-            provider.UseVeloxDev();
-            root = WorkflowServices.Root;
-        }
-        catch (Exception ex)
-        {
-            provider.Dispose();
-            throw new InvalidOperationException(
-                $"The plugin service root could not be attached: {ex.Message}", ex);
-        }
-
         foreach (var registration in registrations)
         {
             var info = infos.FirstOrDefault(item =>
@@ -151,7 +137,7 @@ internal sealed class CliPluginHost : IDisposable
             info?.Services.Add(registration);
         }
 
-        var host = new CliPluginHost(plugins, infos, warnings, provider, root);
+        var host = new CliPluginHost(plugins, infos, warnings, provider);
         host.InitializeAll(archivePath, workspace, executionEnabled);
         return host;
     }
@@ -159,7 +145,7 @@ internal sealed class CliPluginHost : IDisposable
     internal static IReadOnlyList<Type> DiscoverPluginTypes(IReadOnlyList<Assembly> assemblies)
         => Discover(assemblies, warnings: null);
 
-    // 启动后加载的程序集不会补进已建好的 root；只报告，不伪装成已生效。
+    // 启动后加载的程序集不会补进已建好的 provider；只报告，不伪装成已生效。
     public IReadOnlyList<string> ReportLateAssemblies(IReadOnlyList<Assembly> assemblies)
     {
         var known = new HashSet<Type>(_plugins.Select(plugin => plugin.GetType()));
@@ -195,9 +181,6 @@ internal sealed class CliPluginHost : IDisposable
             }
         }
 
-        if (_root is not null && ReferenceEquals(WorkflowServices.Root, _root))
-            WorkflowServices.Detach();
-
         _provider?.Dispose();
     }
 
@@ -209,7 +192,7 @@ internal sealed class CliPluginHost : IDisposable
             var info = _infos[index];
             try
             {
-                plugin.Initialize(new CliHostContext(plugin.Name, archivePath, workspace, executionEnabled));
+                plugin.Initialize(new CliHostContext(plugin.Name, archivePath, workspace, executionEnabled, _provider));
                 info.Initialized = true;
             }
             catch (Exception ex)

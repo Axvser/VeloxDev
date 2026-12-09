@@ -6,6 +6,7 @@ using VeloxDev.AI;
 using VeloxDev.AI.Workflow;
 using VeloxDev.AI.Workflow.Functions;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
+using VeloxDev.Extensions.DependencyInjection;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
 
@@ -166,8 +167,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
             archive = ArchivePath,
             rootType = Scope.Tree.GetType().FullName,
             executionMode = ExecutionMode,
-            serviceRoot = WorkflowServices.Root is not null,
-            // 插件是否把某个 root attach 上来；serviceRoot 看的是进程级 facade，可能属于别的宿主。
+            serviceRoot = _pluginHost?.RootAttached ?? false,
             pluginRootAttached = _pluginHost?.RootAttached ?? false,
             allowedCommands = _allowedCommands,
             pluginTrust = PluginTrust(),
@@ -314,8 +314,8 @@ internal sealed class WorkflowSession : IAsyncDisposable
 
         var rootType = ResolveRootType(request.RootType ?? archive.ManifestRootType);
 
-        // The plugin root must exist before deserialization: a node constructor installs its
-        // ContainerNodeHelper immediately, and the locator has to be resolvable at that moment.
+        // The plugin provider is built before deserialization; the tree binds right after it. Nodes created during
+        // deserialization re-resolve their locator when the tree's graph scope appears.
         CliPluginHost? pluginHost = null;
         try
         {
@@ -342,6 +342,9 @@ internal sealed class WorkflowSession : IAsyncDisposable
                 ex);
         }
 
+        if (pluginHost.Services is { } services)
+            tree.Services(services);
+
         try
         {
             var scope = new WorkflowAgentScope(tree);
@@ -356,9 +359,9 @@ internal sealed class WorkflowSession : IAsyncDisposable
             scope.WithSessionConfiguration(context =>
             {
                 context.HostRedirect = redirect.Resolve;
-                // The attached root is the run's service view. A host configuration set later still wins because
+                // The tree's graph scope is the run's service view. A host configuration set later still wins because
                 // NewSession invokes this callback after its own defaults.
-                if (WorkflowServices.Root is { } root) context.Services = root;
+                if (scope.Tree is IGraphServiceHost { Services: { } services }) context.Services = services;
             });
             if (redirectOnError is { } redirectIndex) redirect.Set(redirectIndex);
 
@@ -606,7 +609,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
             taskDirectory = TaskDirectory,
             runLogDirectory = RunLogDirectory,
             runCsv = RunCsvEnabled,
-            serviceRoot = WorkflowServices.Root is not null,
+            serviceRoot = _pluginHost?.RootAttached ?? false,
             allowedCommands = _allowedCommands,
             pluginTrust = PluginTrust(),
             plugins = DescribePlugins(),
@@ -645,7 +648,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
             taskDirectory = TaskDirectory,
             runLogDirectory = RunLogDirectory,
             runCsv = RunCsvEnabled,
-            serviceRoot = WorkflowServices.Root is not null,
+            serviceRoot = _pluginHost?.RootAttached ?? false,
             allowedCommands = _allowedCommands,
             pluginTrust = PluginTrust(),
             plugins = DescribePlugins(),

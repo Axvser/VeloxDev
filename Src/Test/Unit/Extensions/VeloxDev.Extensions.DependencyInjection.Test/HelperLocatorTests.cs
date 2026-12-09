@@ -11,12 +11,7 @@ namespace VeloxDev.Extensions.DependencyInjection.Test;
 public sealed class HelperLocatorTests
 {
     [TestCleanup]
-    public void Cleanup()
-    {
-        if (WorkflowServices.Detach() is IDisposable disposable)
-            disposable.Dispose();
-        WorkflowScopeDiagnostics.Reset();
-    }
+    public void Cleanup() => WorkflowScopeDiagnostics.Reset();
 
     [TestMethod]
     public void GraphLocator_SelectsTreeAndNodeHelpers()
@@ -26,9 +21,9 @@ public sealed class HelperLocatorTests
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<IHelperLocator>(
                 new FixedLocator(tree: treeHelper, node: nodeHelper)));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         Assert.AreSame(treeHelper, tree.GetHelper());
 
         var node = new NodeDefaultViewModel();
@@ -44,9 +39,9 @@ public sealed class HelperLocatorTests
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<IHelperLocator>(
                 new FixedLocator(node: nodeHelper)));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -62,9 +57,9 @@ public sealed class HelperLocatorTests
             configuration.GraphServices.AddSingleton<IHelperLocator>(new FixedLocator());
             configuration.GraphServices.AddSingleton<INodeReceiveBehavior>(behavior);
         });
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -84,9 +79,9 @@ public sealed class HelperLocatorTests
                 new FixedLocator(node: new ContainerNodeHelper()));
             configuration.GraphServices.AddSingleton<INodeReceiveBehavior>(behavior);
         });
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -103,12 +98,21 @@ public sealed class HelperLocatorTests
         using var provider = Build(configuration =>
             configuration.ApplicationServices.AddSingleton<IHelperLocator>(
                 new FixedLocator(slot: slotHelper, link: linkHelper)));
-        provider.UseVeloxDev();
 
+        using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
+        var node = new NodeDefaultViewModel();
+        tree.GetHelper().CreateNode(node);
         var slot = new SlotDefaultViewModel();
+        node.GetHelper().CreateSlot(slot);
         Assert.AreSame(slotHelper, slot.GetHelper());
 
-        var link = new LinkDefaultViewModel();
+        var other = new NodeDefaultViewModel();
+        tree.GetHelper().CreateNode(other);
+        var receiver = new SlotDefaultViewModel();
+        other.GetHelper().CreateSlot(receiver);
+
+        var link = new LinkDefaultViewModel { Sender = slot, Receiver = receiver };
         Assert.AreSame(linkHelper, link.GetHelper());
     }
 
@@ -118,7 +122,6 @@ public sealed class HelperLocatorTests
         var locator = new FixedLocator(node: new ProbeNodeHelper());
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<IHelperLocator>(locator));
-        provider.UseVeloxDev();
 
         var node = new ExplicitTestNode();
         Assert.IsInstanceOfType<ExplicitHelper>(node.GetHelper());
@@ -131,10 +134,11 @@ public sealed class HelperLocatorTests
         using var provider = Build(configuration =>
             configuration.GraphServices.AddScoped<IHelperLocator>(_ =>
                 new FixedLocator(tree: new ProbeTreeHelper())));
-        provider.UseVeloxDev();
 
         using var first = new TreeDefaultViewModel();
+        first.Services(provider);
         using var second = new TreeDefaultViewModel();
+        second.Services(provider);
 
         Assert.AreNotSame(first.GetHelper(), second.GetHelper());
     }
@@ -145,17 +149,16 @@ public sealed class HelperLocatorTests
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<IHelperLocator>(
                 new FixedLocator(tree: new ProbeTreeHelper())));
-        provider.UseVeloxDev();
 
         var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         tree.Dispose();
         tree.Dispose();
     }
 
     [TestMethod]
-    public void ProviderAttachedAfterConstruction_RebindsTheHelper()
+    public void BindingAfterConstruction_RebindsTheHelper()
     {
-        WorkflowServices.Detach();
         using var tree = new TreeDefaultViewModel();
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
@@ -163,7 +166,7 @@ public sealed class HelperLocatorTests
         var nodeHelper = new ProbeNodeHelper();
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<IHelperLocator>(new FixedLocator(node: nodeHelper)));
-        provider.UseVeloxDev();
+        tree.Services(provider);
 
         Assert.AreSame(nodeHelper, node.GetHelper());
     }
@@ -223,11 +226,7 @@ public sealed class HelperLocatorTests
 public sealed class BindingLifecycleTests
 {
     [TestCleanup]
-    public void Cleanup()
-    {
-        if (WorkflowServices.Detach() is IDisposable disposable) disposable.Dispose();
-        WorkflowScopeDiagnostics.Reset();
-    }
+    public void Cleanup() => WorkflowScopeDiagnostics.Reset();
 
     [TestMethod]
     public void SlotAndLink_BindWhenTheirGraphParentAppears()
@@ -237,9 +236,9 @@ public sealed class BindingLifecycleTests
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<IHelperLocator>(
                 new FixedLocator(slot: slotHelper, link: linkHelper)));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -257,9 +256,9 @@ public sealed class BindingLifecycleTests
         var linkHelper = new ProbeLinkHelper();
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<IHelperLocator>(new FixedLocator(link: linkHelper)));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         Assert.AreSame(linkHelper, tree.VirtualLink.GetHelper());
     }
 
@@ -268,10 +267,11 @@ public sealed class BindingLifecycleTests
     {
         using var provider = Build(configuration =>
             configuration.GraphServices.AddScoped<INodeReceiveBehavior>(_ => new Marks(Guid.NewGuid().ToString("N"))));
-        provider.UseVeloxDev();
 
         using var firstTree = new TreeDefaultViewModel();
+        firstTree.Services(provider);
         using var secondTree = new TreeDefaultViewModel();
+        secondTree.Services(provider);
         var node = new NodeDefaultViewModel();
         firstTree.GetHelper().CreateNode(node);
         var before = Drive(node);
@@ -319,11 +319,7 @@ public sealed class BindingLifecycleTests
 public sealed class BindingLocatorTests
 {
     [TestCleanup]
-    public void Cleanup()
-    {
-        if (WorkflowServices.Detach() is IDisposable disposable) disposable.Dispose();
-        WorkflowScopeDiagnostics.Reset();
-    }
+    public void Cleanup() => WorkflowScopeDiagnostics.Reset();
 
     [TestMethod]
     public void GraphBindingLocator_SuppliesTheComponentBinding()
@@ -331,9 +327,9 @@ public sealed class BindingLocatorTests
         var binding = new RecordingBinding();
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<IBindingLocator>(new FixedBindingLocator(binding)));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -344,25 +340,24 @@ public sealed class BindingLocatorTests
     }
 
     [TestMethod]
-    public void ApplicationBindingLocator_IsTheFallback()
+    public void ApplicationBindingLocator_IsVisibleThroughTheGraphScope()
     {
         var binding = new RecordingBinding();
         using var provider = Build(configuration =>
             configuration.ApplicationServices.AddSingleton<IBindingLocator>(new FixedBindingLocator(binding)));
-        provider.UseVeloxDev();
 
+        using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
+        tree.GetHelper().CreateNode(node);
 
         Assert.AreSame(binding, node.Binding);
-        Assert.AreEqual(0, binding.SetCalls);
+        Assert.AreSame(tree, binding.Host);
     }
 
     [TestMethod]
     public void NoBindingLocator_UsesTheDefaultGraphBinding()
     {
-        using var provider = Build(_ => { });
-        provider.UseVeloxDev();
-
         var node = new NodeDefaultViewModel();
 
         Assert.IsInstanceOfType<GraphBinding>(node.Binding);
@@ -372,10 +367,9 @@ public sealed class BindingLocatorTests
     public void GeneratedComponentBinding_IsReadOnlyAndHooked()
     {
         using var provider = Build(_ => { });
-        provider.UseVeloxDev();
-
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new DefaultDiNode();
         tree.GetHelper().CreateNode(node);
 
