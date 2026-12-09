@@ -30,7 +30,8 @@ var outcome = await new RuntimeEngine().RunAsync(graphs[0], run.Context);
 ```
 
 - `WorkflowEngine` 属于 Core，直接返回 `IReadOnlyList<CompiledGraph>`。
-- tree 重载编译 `CompileEntryPointRegistry.Snapshot(tree)` 的入口桶；node 重载接收 `IReadOnlyList<INodeComponent>`，只编译 `IsEntryPoint()` 为 true 的项。
+- tree 重载编译 `CompileEntryPointRegistry.SnapshotAsync(tree)` 的有效表；node 重载接收 `IReadOnlyList<INodeComponent>`，直接求值并编译 `IsEntryPoint()` 为 true 的项。
+- `IsEntryPoint()` 的结果按树缓存；状态变化但父树未变时调 `CompileEntryPointRegistry.NotifyChangedAsync(node)`。
 - 入口节点实现 `ICompileEntryPoint`；生成器沿类与基链识别，并在 `InitializeWorkflow` 里登记。
 - 手动运行用 `using var run = WorkflowRunContext.Create(tree);` 配 `RuntimeEngine.RunAsync(graph, run.Context, ct)`。
 - 编译失败或无入口抛 `WorkflowCompilationException`，错误在 `Errors` 列表。
