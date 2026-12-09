@@ -11,7 +11,7 @@ namespace VeloxDev.Extensions.DependencyInjection;
 /// The application-level registration facade. For a host-owned container, call
 /// <see cref="ServiceCollectionExtensions.AddVeloxDev"/> or <see cref="Attach(IServiceProvider)"/> once after the provider is built.
 /// </summary>
-public static class WorkflowApp
+public static partial class WorkflowApp
 {
     private static readonly ServiceCollection DefaultServices = new();
     private static readonly WorkflowServiceKindMap DefaultKinds = new();
@@ -34,6 +34,14 @@ public static class WorkflowApp
 
     internal static IServiceProvider Attach(IServiceProvider provider, WorkflowServiceKindMap? kinds)
     {
+        // 同一个 provider 重复 Attach（例如 Host 已自动挂接后又调用 UseVeloxDev）不换 root 实例，
+        // 否则 HostedService 的 StopAsync 会因为引用不同而漏摘。
+        if (WorkflowServices.Root is MicrosoftWorkflowServiceRoot existing &&
+            ReferenceEquals(existing.Identity, MicrosoftWorkflowServiceRoot.IdentityOf(provider)))
+        {
+            return provider;
+        }
+
         WorkflowServices.Attach(new MicrosoftWorkflowServiceRoot(provider, kinds));
         return provider;
     }
@@ -139,6 +147,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(configuration.KindMap);
         services.AddSingleton<IWorkflowServiceRoot>(sp =>
             new MicrosoftWorkflowServiceRoot(sp, sp.GetRequiredService<WorkflowServiceKindMap>()));
+        services.AddHostedService<WorkflowRootHostedService>();
         return services;
     }
 
