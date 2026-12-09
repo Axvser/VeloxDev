@@ -90,10 +90,30 @@ internal sealed class TrackedAIFunction(
         // ── Pre-flight: the owner may refuse the call outright (budgets are enforced here) ──
         var invocation = new ToolInvocation(Name, _category, _source, arguments);
 
+        if (_tools.SessionRouter is { } sessionRouter)
+        {
+            try
+            {
+                invocation = await sessionRouter.BeforeToolAsync(invocation, cancellationToken);
+                ApplyArguments(arguments, invocation);
+            }
+            catch (Exception ex)
+            {
+                var message = $"Tool '{Name}' interception failed: {ex.Message}";
+                await sessionRouter.ReportToolResultAsync(
+                    invocation, message, AgentToolOutcome.Failed, TimeSpan.Zero, ex, cancellationToken);
+                await ReportAsync(message, AgentToolOutcome.Failed, TimeSpan.Zero, cancellationToken);
+                return Error(message);
+            }
+        }
+
         if (_tools.CheckRefusal(invocation) is { } refusal)
         {
             // Reported as completed-without-started: the call never ran, so announcing it first would make
             // the pair a lie, and a host counting events would count something that did not happen.
+            if (_tools.SessionRouter is { } refusalRouter)
+                await refusalRouter.ReportToolResultAsync(
+                    invocation, refusal, AgentToolOutcome.Refused, TimeSpan.Zero, null, cancellationToken);
             await ReportAsync(refusal, AgentToolOutcome.Refused, TimeSpan.Zero, cancellationToken);
             return Error(refusal);
         }
@@ -105,6 +125,9 @@ internal sealed class TrackedAIFunction(
         // on it. Reported as Refused, like the budget gate: the call never ran.
         if (await _tools.CheckConfirmationAsync(invocation, cancellationToken) is { } denial)
         {
+            if (_tools.SessionRouter is { } denialRouter)
+                await denialRouter.ReportToolResultAsync(
+                    invocation, denial, AgentToolOutcome.Refused, TimeSpan.Zero, null, cancellationToken);
             await ReportAsync(denial, AgentToolOutcome.Refused, TimeSpan.Zero, cancellationToken);
             return Error(denial);
         }
@@ -135,6 +158,9 @@ internal sealed class TrackedAIFunction(
             var result = await base.InvokeCoreAsync(arguments, cancellationToken);
             result = CapResult(result);
             elapsed.Stop();
+            if (_tools.SessionRouter is { } successRouter)
+                result = await successRouter.AfterToolAsync(
+                    invocation, result, AgentToolOutcome.Succeeded, elapsed.Elapsed, null, cancellationToken);
             await ReportAsync(result?.ToString() ?? string.Empty, AgentToolOutcome.Succeeded, elapsed.Elapsed, cancellationToken);
             return result;
         }
@@ -144,6 +170,9 @@ internal sealed class TrackedAIFunction(
             var message = $"Tool '{Name}' threw an unhandled exception: {ex.Message}";
             // The run continues: a tool that throws is reported, not fatal, which is why the outcome is
             // carried on the event rather than left to be inferred from a missing one.
+            if (_tools.SessionRouter is { } failureRouter)
+                await failureRouter.ReportToolResultAsync(
+                    invocation, message, AgentToolOutcome.Failed, elapsed.Elapsed, ex, cancellationToken);
             await ReportAsync(message, AgentToolOutcome.Failed, elapsed.Elapsed, cancellationToken);
             return Error(message);
         }
@@ -151,6 +180,16 @@ internal sealed class TrackedAIFunction(
         {
             lease?.Dispose();
         }
+    }
+
+    // 拦截器可以换参数字典；必须写回 wrapper 实际交给 function 的那一份。
+    private static void ApplyArguments(AIFunctionArguments arguments, ToolInvocation invocation)
+    {
+        if (ReferenceEquals(arguments, invocation.Arguments)) return;
+
+        arguments.Clear();
+        foreach (var pair in invocation.Arguments)
+            arguments[pair.Key] = pair.Value;
     }
 
     // 读与交互只读图，可以并行；编辑与执行改图，必须独占。

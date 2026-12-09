@@ -4,6 +4,7 @@ using Demo.ViewModels.Workflow.Helper;
 using Microsoft.Extensions.DependencyInjection;
 using VeloxDev.AI;
 using VeloxDev.AI.Safety;
+using VeloxDev.AI.Sessions;
 using VeloxDev.AI.Skills;
 using VeloxDev.AI.SubAgents;
 using VeloxDev.AI.Workflow;
@@ -85,6 +86,14 @@ public static class DemoWorkflowServices
                     workflow.GraphServices.AddSingleton<IWorkflowLoader>(new DemoWorkflowLoader());
                     workflow.GraphServices.AddSingleton<ISubAgentAgentFactory>(new DemoSubAgentAgentFactory());
                     workflow.GraphServices.AddSingleton<IAgentPermissionJudge>(new DemoPermissionJudge());
+
+                    // Session forwarding: metadata, every turn/tool/LLM message, and sub-agent lifecycle.
+                    // The demo taps them into Debug output; a host projects them into its own panel/store.
+                    workflow.GraphServices.AddSingleton<IAgentSessionAccessor>(new DemoSessionAccessor());
+                    workflow.GraphServices.AddSingleton<IAgentSessionObserver>(new DemoSessionObserver());
+                    workflow.GraphServices.AddSingleton<IAgentToolInterceptor>(new DemoToolInterceptor());
+                    workflow.GraphServices.AddSingleton<IAgentChatInterceptor>(new DemoChatInterceptor());
+                    workflow.GraphServices.AddSingleton<ISubAgentObserver>(new DemoSubAgentObserver());
 
                     // The demo has no media input path yet; registering the seam is what lets a platform host
                     // assign DemoMediaTranscoder.Handler without rebuilding the scope.

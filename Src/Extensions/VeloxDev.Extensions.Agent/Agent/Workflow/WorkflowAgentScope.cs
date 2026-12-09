@@ -1,6 +1,7 @@
 ﻿using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Compaction;
 using VeloxDev.AI.Pipelines;
+using VeloxDev.AI.Sessions;
 using Microsoft.Extensions.AI;
 using System;
 using System.Collections.Generic;
@@ -135,11 +136,16 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     private bool scopedToolsMaterialized;
     private bool isSpawnedChild;
 
+    /// <summary>Whether this scope was created for a dispatched sub-agent rather than by the host.</summary>
+    public bool IsSpawnedChild => isSpawnedChild;
+
     private bool scopedSkillSourcesApplied;
     private bool scopedInteractionResolved;
     private IAgentSelectionHandler? scopedSelectionHandler;
     private IAgentConfirmationHandler? scopedConfirmationHandler;
     private bool permissionJudgeExplicitlySet;
+    private bool permissionRulesExplicitlySet;
+    private bool scopedPermissionRulesResolved;
     private bool confirmationHandlerExplicitlySet;
     private bool selectionHandlerExplicitlySet;
     private bool scopedPermissionJudgeResolved;
@@ -673,7 +679,27 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
 
     // ── UI-thread marshalling ───────────────────────────────────────────────
 
-    internal SynchronizationContext? UIContext { get; private set; }
+    private SynchronizationContext? _uiContext;
+    private bool _uiContextResolved;
+
+    internal SynchronizationContext? UIContext
+    {
+        get
+        {
+            if (!_uiContextResolved)
+            {
+                _uiContextResolved = true;
+                _uiContext = AgentServiceLookup.Get<IAgentSynchronizationContextProvider>(Tree)?.GetContext();
+            }
+
+            return _uiContext;
+        }
+        private set
+        {
+            _uiContext = value;
+            _uiContextResolved = true;
+        }
+    }
 
     /// <summary>
     /// Registers the UI <see cref="SynchronizationContext"/> (e.g. the WPF/Avalonia dispatcher
@@ -894,7 +920,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     public AgentPermissionPolicy PermissionPolicy => EffectivePermission;
 
     /// <summary>The mode in force.</summary>
-    public AgentPermissionMode PermissionMode => _permission.Mode;
+    public AgentPermissionMode PermissionMode => EffectivePermission.Mode;
 
     /// <summary>
     /// The policy with the graph scope's judge filled in when the host set none. An explicit
@@ -904,6 +930,8 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     {
         get
         {
+            if (!permissionRulesExplicitlySet) ApplyScopedPermissionRules();
+
             var policy = _permission;
             if (policy.Judge is not null || permissionJudgeExplicitlySet) return policy;
 
@@ -916,6 +944,35 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
 
             return scopedPermissionJudge is null ? policy : policy.WithJudge(scopedPermissionJudge.Judge);
         }
+    }
+
+    // 宿主没显式配置模式/规则时，图作用域的 provider 只应用一次；未绑定时留重试机会。
+    private void ApplyScopedPermissionRules()
+    {
+        if (scopedPermissionRulesResolved) return;
+
+        var changed = false;
+        if (AgentServiceLookup.Get<IAgentPermissionModeProvider>(Tree)?.GetMode() is { } mode
+            && mode != _permission.Mode)
+        {
+            _permission = _permission.WithMode(mode);
+            changed = true;
+        }
+
+        var rules = new List<AgentPermissionRule>();
+        foreach (var provider in AgentServiceLookup.All<IAgentPermissionRuleProvider>(Tree))
+            rules.AddRange(provider.GetRules());
+        if (rules.Count > 0)
+        {
+            _permission = _permission.WithRules(rules);
+            changed = true;
+        }
+
+        scopedPermissionRulesResolved = changed;
+        if (!changed) return;
+
+        Interlocked.Increment(ref _permissionRevision);
+        BumpVersion();
     }
 
     /// <summary>Adds host rules for a mode, after the text the library ships for it.</summary>
@@ -944,6 +1001,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// <returns>This scope.</returns>
     public WorkflowAgentScope WithPermissionMode(AgentPermissionMode mode)
     {
+        permissionRulesExplicitlySet = true;
         if (_permission.Mode == mode) return this;
 
         _permission = _permission.WithMode(mode);
@@ -972,6 +1030,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// <returns>This scope.</returns>
     public WorkflowAgentScope WithPermissionRule(PermissionDecision decision, params string[] patterns)
     {
+        permissionRulesExplicitlySet = true;
         if (patterns is null || patterns.Length == 0) return this;
 
         _permission = _permission.WithRules([.. patterns.Select(p => new AgentPermissionRule(decision, p))]);
@@ -984,6 +1043,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// <returns>This scope.</returns>
     public WorkflowAgentScope WithoutPermissionRules()
     {
+        permissionRulesExplicitlySet = true;
         _permission = _permission.WithoutRules();
         Interlocked.Increment(ref _permissionRevision);
         BumpVersion();
@@ -1480,7 +1540,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
         AppendEmbeddedSkills(result);
         AppendOutputLanguageDirective(result);
         CaptureSkeletonReceipt();
-        return result.ToString();
+        return SessionRouter.TransformPrompt(result.ToString());
     }
 
     /// <summary>
@@ -1622,7 +1682,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
         AppendEmbeddedSkills(result);
         AppendOutputLanguageDirective(result);
         CaptureSkeletonReceipt();
-        return result.ToString();
+        return SessionRouter.TransformPrompt(result.ToString());
     }
 
     /// <summary>
@@ -1992,6 +2052,11 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
 
     private AgentPipeline? _pipeline;
     private AgentTranscript? _transcript;
+    private VeloxDev.AI.Sessions.AgentSessionRouter? _sessionRouter;
+
+    /// <summary>The session seam: observers, interceptors, stores and audits resolved from the graph scope.</summary>
+    internal VeloxDev.AI.Sessions.AgentSessionRouter SessionRouter
+        => _sessionRouter ??= VeloxDev.AI.Sessions.AgentSessionRouter.Create(this);
 
     /// <summary>
     /// The conversation this scope reports into, once <see cref="WithTranscript"/> has attached one.
@@ -2014,7 +2079,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
         {
             if (_pipeline is not null) return _pipeline;
 
-            var pipeline = new AgentPipeline();
+            var pipeline = new AgentPipeline { SessionRouter = SessionRouter };
 
             // The text stage is always present, even with no conversation attached yet: this getter is
             // reached by anything that composes a subsystem, so a host that attaches its transcript
@@ -2095,6 +2160,13 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
         mcp.PermissionCheck = invocation => EffectivePermission.Evaluate(invocation);
         // Same UI thread as the components: the MCP status list is meant to be bound by the host.
         mcp.WithSynchronizationContext(UIContext);
+
+        // graph scope 的服务器提供者先并入，再建 provider：MCP 的 provider 在创建时冻结注册表。
+        var extraServers = new List<McpServerConfiguration>();
+        foreach (var provider in AgentServiceLookup.All<IMcpServerProvider>(Tree))
+            extraServers.AddRange(provider.GetServers());
+        if (extraServers.Count > 0) mcp.WithServers([.. extraServers]);
+
         // Composed with this scope's policy, so MCP-sourced tools join the same budgets and callbacks.
         // Without it the subsystem would fall back to marshalling only, and its calls would go uncounted.
         _mcpProvider = mcp.CreateContextProvider(SharedTools, Pipeline);
@@ -2224,6 +2296,30 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// <param name="maxOutputTokens">The most the model may generate per response, in tokens.</param>
     public WorkflowAgentScope WithContextCompaction(int maxContextWindowTokens, int maxOutputTokens)
     {
+        CreateCompactionProvider(maxContextWindowTokens, maxOutputTokens);
+        BumpVersion();
+        return this;
+    }
+
+    private bool compactionPolicyResolved;
+
+    // 宿主没调 WithContextCompaction 时，图作用域的策略可以补上模型的两个预算。
+    private void EnsureCompactionFromPolicy()
+    {
+        if (_compactionProvider is not null || compactionPolicyResolved) return;
+
+        foreach (var policy in AgentServiceLookup.All<IAgentContextCompactionPolicy>(Tree))
+        {
+            if (!policy.TryGetLimits(out var maxContextWindowTokens, out var maxOutputTokens)) continue;
+
+            compactionPolicyResolved = true;
+            CreateCompactionProvider(maxContextWindowTokens, maxOutputTokens);
+            return;
+        }
+    }
+
+    private void CreateCompactionProvider(int maxContextWindowTokens, int maxOutputTokens)
+    {
         // 整个 Microsoft.Agents.AI.Compaction 命名空间都标着 [Experimental]（MAAI001）。把引用圈在这一处是为了
         // 让诊断只落在本库内：宿主用上面两个整数配置，自己永远不必写出那个实验类型名。
 #pragma warning disable MAAI001
@@ -2236,8 +2332,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
             $"{nameof(CompactionProvider)}:{StateDiscriminator}",
             null);
 #pragma warning restore MAAI001
-        BumpVersion();
-        return this;
+        compactionPolicyResolved = true;
     }
 
     /// <summary>
@@ -2278,6 +2373,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     public IReadOnlyList<AIContextProvider> CreateContextProviders()
     {
         EnsureScopedTools();
+        EnsureCompactionFromPolicy();
         var providers = new List<AIContextProvider>();
 
         // 压缩排最前：它重写的是消息历史，排在它之后的切片应该看到裁剪过的版本，而不是完整的。
@@ -2296,6 +2392,11 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
         // graph scope 注册的工厂排最后：它们看到的是前面所有 provider 叠加后的上下文。
         foreach (var factory in AgentServiceLookup.All<IAgentContextProviderFactory>(Tree))
             providers.Add(factory.Create(this));
+
+        // 用户身份等每用户上下文排最后：它不改变指令结构，只补充事实。没有 provider 时不挂空 provider，
+        // 否则宿主按数量断言 context provider 的既有行为会被改变。
+        if (AgentServiceLookup.All<IAgentUserContextProvider>(Tree).Count > 0)
+            providers.Add(new VeloxDev.AI.Sessions.UserContextAgentProvider(Tree, SessionRouter));
 
         return providers;
     }

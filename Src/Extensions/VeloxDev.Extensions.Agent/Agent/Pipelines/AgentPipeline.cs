@@ -53,6 +53,9 @@ public sealed class AgentPipeline
     /// <summary>The stages, in order, as an immutable snapshot.</summary>
     public IReadOnlyList<IAgentPipelineStage> Stages => _stages;
 
+    // WorkflowScope 在组合链时挂上；事件仍按原顺序经过 stages。
+    internal VeloxDev.AI.Sessions.AgentSessionRouter? SessionRouter { get; set; }
+
     /// <summary>Appends a stage. Returns this, so stages read as a chain.</summary>
     public AgentPipeline Use(IAgentPipelineStage stage)
     {
@@ -84,8 +87,19 @@ public sealed class AgentPipeline
     /// stopped reporting would be worse than one that never had the stage.
     /// </para>
     /// </summary>
-    public ValueTask PublishAsync(AgentEvent agentEvent, CancellationToken cancellationToken = default)
-        => InvokeAsync(0, agentEvent ?? throw new ArgumentNullException(nameof(agentEvent)), cancellationToken);
+    public async ValueTask PublishAsync(AgentEvent agentEvent, CancellationToken cancellationToken = default)
+    {
+        if (agentEvent is null) throw new ArgumentNullException(nameof(agentEvent));
+
+        // 会话转发先于 stages，且自身吞掉异常：一个坏 sink 不能改变事件的传递。
+        if (SessionRouter is { } router)
+        {
+            try { await router.PublishEventAsync(agentEvent, cancellationToken).ConfigureAwait(false); }
+            catch { /* session forwarding is best-effort */ }
+        }
+
+        await InvokeAsync(0, agentEvent, cancellationToken).ConfigureAwait(false);
+    }
 
     // Index-passing rather than a mutable cursor in a closure: a stage that publishes a second event must
     // not advance the outer chain past where it was.

@@ -4,7 +4,7 @@ using Microsoft.Extensions.AI;
 using OpenAI;
 using System.ClientModel;
 using VeloxDev.AI;
-using VeloxDev.AI.Pipelines;
+using VeloxDev.AI.Sessions;
 using VeloxDev.AI.SubAgents;
 using VeloxDev.AI.Workflow;
 
@@ -43,8 +43,10 @@ public sealed class DemoSubAgentAgentFactory : ISubAgentAgentFactory
             .GetChatClient(string.IsNullOrWhiteSpace(model) ? DefaultModel : model)
             .AsIChatClient();
 
-        return chatClient
-            .AsAIAgent(scope.CreateContextProviders(), Instructions)
-            .WithPipeline(scope.Pipeline);
+        return scope.CreateAgent(chatClient, new ChatClientAgentOptions
+        {
+            ChatOptions = new ChatOptions { Instructions = Instructions },
+            AIContextProviders = scope.CreateContextProviders(),
+        });
     }
 }

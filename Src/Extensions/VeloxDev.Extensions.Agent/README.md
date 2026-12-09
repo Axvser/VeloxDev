@@ -509,10 +509,55 @@ services.AddVeloxDev(workflow =>
     workflow.GraphServices.AddSingleton<ISkillSource, MySkillSource>();
     workflow.GraphServices.AddSingleton<IAgentPermissionJudge, MyJudge>();
     workflow.RuntimeServices.AddScoped<IExecutionObserver, MyObserver>();
+
+    // Session forwarding: every turn, tool call and LLM reply becomes an AgentSessionMessage.
+    workflow.GraphServices.AddSingleton<IAgentSessionObserver, MySessionObserver>();
+    workflow.GraphServices.AddSingleton<IAgentSessionInterceptor, MySessionInterceptor>();
+    workflow.GraphServices.AddSingleton<IAgentSessionAccessor, MySessionMetadata>();
+    workflow.GraphServices.AddSingleton<IAgentMessageStore, MySessionStore>();
+    workflow.GraphServices.AddSingleton<IAgentAuditSink, MyAuditSink>();
+    workflow.GraphServices.AddSingleton<IAgentToolInterceptor, MyToolInterceptor>();
+    workflow.GraphServices.AddSingleton<IAgentToolResultTransformer, MyResultTransformer>();
+    workflow.GraphServices.AddSingleton<IAgentPromptInterceptor, MyPromptInterceptor>();
+    workflow.GraphServices.AddSingleton<IAgentUserContextProvider, MyUserContext>();
+    workflow.GraphServices.AddSingleton<IAgentChatInterceptor, MyChatInterceptor>();
+    workflow.GraphServices.AddSingleton<IAgentModelSelector, MyModelSelector>();
+    workflow.GraphServices.AddSingleton<IAgentContextCompactionPolicy, MyCompactionPolicy>();
+    workflow.GraphServices.AddSingleton<IMcpServerProvider, MyMcpServers>();
+    workflow.GraphServices.AddSingleton<IAgentPermissionRuleProvider, MyRules>();
+    workflow.GraphServices.AddSingleton<IAgentPermissionModeProvider, MyMode>();
+    workflow.GraphServices.AddSingleton<ISubAgentObserver, MySubAgents>();
+    workflow.GraphServices.AddSingleton<IAgentSynchronizationContextProvider, MyUiContext>();
+    workflow.GraphServices.AddSingleton<IAgentFactory, MyAgentFactory>();
 });
 ```
 
 An explicit `With*` call wins, and an unbound tree keeps the standard behaviour. Agent-started compiled runs open a normal run scope, so `RuntimeServices` capabilities (gate, observer, retry, error sink, compensation, checkpoint store, `RuntimeOptions`) reach them without `WithSessionConfiguration`.
+
+### Session messages
+
+`AgentSessionObserver` and `AgentSessionInterceptor` receive an `AgentSessionContext` (session id, native `AgentSession`, tree, metadata, loaded history) plus an `AgentSessionMessage`. Kinds cover `SystemContext`, `UserMessage`, `Reasoning`, `ToolCall`, `ToolResult`, `AssistantText`, `Media`, `Usage`, and turn boundaries. Observers and sinks are best-effort; an interceptor returning `null` drops the message, and an interceptor that throws keeps the original.
+
+The seams are graph-scoped singletons: a session is a value passed through them, not a DI scope. `IAgentMessageStore.SaveAsync` runs for every message; `LoadAsync` supplies the history exposed on `AgentSessionContext.History`. `IAgentToolInterceptor` sees the full `ToolInvocation` (arguments included) and the final result; it is the only session seam allowed to fail a call when it throws.
+
+### Agent and chat wrappers
+
+`scope.CreateAgent(chatClient, options)` resolves `IAgentFactory` when present, otherwise builds the agent through `AsAIAgent`, and always attaches the scope pipeline. Chat interceptors and the model selector only run when the client is wrapped — `CreateAgent` does that through `WithAgentSession`; a host building its own agent calls `chatClient.WithAgentSession(scope).AsAIAgent(...)`.
+
+### Forking and queued input
+
+```csharp
+// Independent copy at the current position; the original session is untouched.
+AgentSession fork = await agent.ForkSessionAsync(session);
+
+// One turn at a time. Messages sent while a run is active are buffered and drained in order.
+var queue = new AgentMessageQueue();
+await queue.EnqueueAsync(message, (text, ct) => RunTurnAsync(text, ct));
+// or, when the agent/session pair is fixed:
+await queue.SendAsync(agent, session, message, streaming: true);
+```
+
+`ForkSessionAsync` uses MAF's session serialization, so the payload is sensitive. The queue resolves the agent/session at execution time through the delegate, which is what lets a fork taken between turns apply to the next message; `EnqueueOperationAsync` puts the fork itself in the same ordered stream. A cancelled or failed run clears pending messages. The full demo wires `TreeViewModel.AskAsync` to the queue and exposes `ForkAgentSessionAsync` as a command.
 
 ## Links
 

@@ -6,6 +6,7 @@ using System.Collections.Specialized;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Serialization;
+using VeloxDev.AI.Sessions;
 using VeloxDev.AI.Workflow;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.MVVM;
@@ -26,6 +27,7 @@ public partial class TreeViewModel
         InitializeWorkflow();
         DemoWorkflowServices.Bind(this);
         SubscribeTranscript();
+        _agentMessages.Changed += () => OnPropertyChanged(nameof(PendingAgentMessages));
 
         // 侧栏的两行计数（七家同一口径）跟着这三处变化走：总数挂在 Nodes/Links，可见数挂在虚拟化集合。
         Nodes.CollectionChanged += OnCountSourceChanged;
@@ -70,6 +72,12 @@ public partial class TreeViewModel
 
     [VeloxProperty] private bool useStreamingAgentResponse = true;
 
+    // 同一会话一次只能跑一轮：执行中收到的消息在这里排队，当前轮结束后按顺序取出。
+    private readonly AgentMessageQueue _agentMessages = new();
+
+    /// <summary>Messages waiting for the running Agent turn to finish.</summary>
+    public int PendingAgentMessages => _agentMessages.PendingCount;
+
     /// <summary>Sends a user message to the Agent. The pipeline reports the run, so this host records nothing.</summary>
     [VeloxCommand]
     public async Task AskAsync(object? parameter, CancellationToken ct)
@@ -82,17 +90,13 @@ public partial class TreeViewModel
 
         try
         {
-            // Nothing is recorded here any more. The pipeline reports the run — the prompt, the answer,
-            // the reasoning and every tool call — and the panel renders from that, so this host neither
-            // parses the stream nor keeps a second copy of the conversation.
-            if (UseStreamingAgentResponse)
-            {
-                await AskStreamingCoreAsync(helper, message);
-                return;
-            }
-
-            // No run options: the agent's context providers supply the tool set on every invocation.
-            await helper.Agent.RunAsync(message, helper.Session);
+            // The queue runs the first message now and buffers the rest; each turn resolves the helper's
+            // current agent/session, so a fork taken between turns applies to the next message.
+            await _agentMessages.EnqueueAsync(
+                message,
+                (text, token) => RunAgentAsync(helper, text, UseStreamingAgentResponse, token),
+                ct);
+            OnPropertyChanged(nameof(PendingAgentMessages));
         }
         catch (OperationCanceledException)
         {
@@ -106,22 +110,39 @@ public partial class TreeViewModel
     }
 
     /// <summary>
-    /// Drives one streaming run to completion.
-    /// <para>
-    /// Isolated into a separate method so that the JIT compilation of
-    /// <c>IAsyncEnumerable&lt;T&gt;</c> / <c>await foreach</c> does not prevent <see cref="AskAsync"/> from
-    /// executing at all when the required runtime type cannot be resolved.
-    /// </para>
-    /// <para>
-    /// The body is a drain: reading the stream is what makes the run happen, and the pipeline — attached as
-    /// agent middleware — sees every update on its way past. This used to buffer characters, split them on
-    /// punctuation and push the pieces into two collections, which is where the answer-after-a-tool-call
-    /// was lost and where a long reply cost a full re-render per fragment.
-    /// </para>
+    /// Forks the current Agent session into an independent one at the current position. The fork is queued
+    /// with the messages, so it can never land in the middle of a turn.
     /// </summary>
-    private static async Task AskStreamingCoreAsync(AgentHelper helper, string message)
+    [VeloxCommand]
+    public async Task ForkAgentSessionAsync(object? parameter, CancellationToken ct)
     {
-        await foreach (var _ in helper.Agent!.RunStreamingAsync(message, helper.Session!))
+        if (Helper is not AgentHelper helper || helper.Agent is null || helper.Session is null) return;
+
+        await _agentMessages.EnqueueOperationAsync(async token =>
+        {
+            if (helper.Agent is null || helper.Session is null) return;
+            helper.Session = await helper.Agent
+                .ForkSessionAsync(helper.Session, cancellationToken: token)
+                .ConfigureAwait(false);
+        }, ct);
+
+        OnPropertyChanged(nameof(PendingAgentMessages));
+    }
+
+    private static async Task RunAgentAsync(
+        AgentHelper helper, string message, bool streaming, CancellationToken ct)
+    {
+        if (helper.Agent is null || helper.Session is null) return;
+
+        if (!streaming)
+        {
+            // No run options: the agent's context providers supply the tool set on every invocation.
+            await helper.Agent.RunAsync(message, helper.Session, cancellationToken: ct);
+            return;
+        }
+
+        await foreach (var _ in helper.Agent.RunStreamingAsync(
+            message, helper.Session, cancellationToken: ct))
         {
         }
     }

@@ -77,6 +77,9 @@ public sealed class ToolPipeline(Func<AgentTranscript?>? transcript = null, Func
     /// </summary>
     public Func<SemaphoreSlim?>? MutationGate { get; set; }
 
+    /// <summary>The session seam every wrapped call reports to and is intercepted by, when the scope has one.</summary>
+    internal VeloxDev.AI.Sessions.AgentSessionRouter? SessionRouter { get; set; }
+
     /// <summary>The thread the wrapper should marshal a call onto, resolved now.</summary>
     internal SynchronizationContext? ResolveContext() => MarshalTo?.Invoke();
 
