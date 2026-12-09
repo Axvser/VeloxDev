@@ -60,6 +60,33 @@ public sealed class WorkflowCompileFacadeTests
     }
 
     [TestMethod]
+    public async Task CompileAsync_Tree_CachesEntryPointUntilNotified()
+    {
+        using var provider = BuildProvider();
+        using var tree = CreateTree(provider);
+        var entry = Add(tree, new CountingEntryNode());
+
+        await WorkflowEngine.CompileAsync(tree);
+        Assert.AreEqual(1, entry.Calls);
+
+        await WorkflowEngine.CompileAsync(tree);
+        Assert.AreEqual(1, entry.Calls);
+
+        entry.Value = false;
+        await CompileEntryPointRegistry.NotifyChangedAsync(entry);
+        Assert.AreEqual(2, entry.Calls);
+
+        await Assert.ThrowsExactlyAsync<WorkflowCompilationException>(
+            () => WorkflowEngine.CompileAsync(tree));
+        Assert.AreEqual(2, entry.Calls);
+
+        entry.Value = true;
+        await CompileEntryPointRegistry.NotifyChangedAsync(entry);
+        Assert.AreEqual(3, entry.Calls);
+        Assert.IsTrue((await WorkflowEngine.CompileAsync(tree)).Count > 0);
+    }
+
+    [TestMethod]
     public async Task CompileAsync_Tree_FollowsParentChanges()
     {
         using var provider = BuildProvider();
@@ -312,6 +339,22 @@ public partial class EntryOnlySubclass : BaseEntryNode
 public partial class PlainTestNode
 {
     public PlainTestNode() => InitializeWorkflow();
+}
+
+[WorkflowBuilder.Node]
+public partial class CountingEntryNode : ICompileEntryPoint
+{
+    public CountingEntryNode() => InitializeWorkflow();
+
+    public int Calls { get; private set; }
+
+    public bool Value { get; set; } = true;
+
+    public Task<bool> IsEntryPoint()
+    {
+        Calls++;
+        return Task.FromResult(Value);
+    }
 }
 
 [WorkflowBuilder.Node]

@@ -26,7 +26,7 @@
 
 ## Compile 门面
 
-`WorkflowEngine.CompileAsync(tree | IReadOnlyList<INodeComponent>, options, ct)`（Core）直接返回 `IReadOnlyList<CompiledGraph>`；tree 重载读 `CompileEntryPointRegistry.Snapshot(tree)` 的入口桶，node 重载编译批次中 `IsEntryPoint()` 为 true 的节点。入口节点实现 `ICompileEntryPoint`，生成的 `InitializeWorkflow` 负责登记；登记表订阅 `Parent` 变化维护树索引。`CompileOptions.RouteKeyResolver` 覆盖编译器默认的 `ResolveRouteKey(null)`；`ConfigureContext` 在每个 `CompileContext` 交给节点/边门禁前调用。失败统一抛 `WorkflowCompilationException`，`Errors` 是 `WorkflowCompilationError` 列表。
+`WorkflowEngine.CompileAsync(tree | IReadOnlyList<INodeComponent>, options, ct)`（Core）直接返回 `IReadOnlyList<CompiledGraph>`；tree 重载读 `CompileEntryPointRegistry.SnapshotAsync(tree)` 的有效表（只求值 pending 条目），node 重载直接求值批次中 `IsEntryPoint()` 为 true 的节点。入口节点实现 `ICompileEntryPoint`，生成的 `InitializeWorkflow` 只负责登记；`Parent` 变化与 `NotifyChangedAsync` 只把对应条目标脏并重算。`CompileOptions.RouteKeyResolver` 覆盖编译器默认的 `ResolveRouteKey(null)`；`ConfigureContext` 在每个 `CompileContext` 交给节点/边门禁前调用。失败统一抛 `WorkflowCompilationException`，`Errors` 是 `WorkflowCompilationError` 列表。
 
 ## 转发模型
 

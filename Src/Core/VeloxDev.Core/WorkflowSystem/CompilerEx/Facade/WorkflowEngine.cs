@@ -10,25 +10,27 @@ namespace VeloxDev.WorkflowSystem;
 /// <summary>Compiles the entry points registered for a tree, or an explicit batch of nodes.</summary>
 public static class WorkflowEngine
 {
-    /// <summary>Compiles every registered entry point mounted on <paramref name="tree"/>.</summary>
-    /// <param name="tree">The tree whose registered entry points are compiled.</param>
+    /// <summary>Compiles every entry point currently valid on <paramref name="tree"/>.</summary>
+    /// <param name="tree">The tree whose valid entry points are compiled.</param>
     /// <param name="options">Compiler tuning values.</param>
-    /// <param name="ct">Cancels the compilation.</param>
-    /// <returns>One or more compiled graphs, in registration order.</returns>
-    /// <exception cref="WorkflowCompilationException">No registered entry point is mounted on the tree, or compilation failed.</exception>
-    public static Task<IReadOnlyList<CompiledGraph>> CompileAsync(
+    /// <param name="ct">Cancels pending entry-point evaluation and the compilation.</param>
+    /// <returns>One or more compiled graphs, in mount order.</returns>
+    /// <exception cref="WorkflowCompilationException">No entry point is currently valid on the tree, or compilation failed.</exception>
+    public static async Task<IReadOnlyList<CompiledGraph>> CompileAsync(
         ITreeComponent tree,
         CompileOptions? options = null,
         CancellationToken ct = default)
     {
         if (tree is null) throw new ArgumentNullException(nameof(tree));
 
-        var entries = CompileEntryPointRegistry.Snapshot(tree).OfType<INodeComponent>().ToArray();
-        return CompileEntriesAsync(
+        var valid = await CompileEntryPointRegistry.SnapshotAsync(tree, ct).ConfigureAwait(false);
+        var entries = valid.OfType<INodeComponent>().ToArray();
+        return await CompileGraphsAsync(
             entries,
             options,
             ct,
-            "No registered entry point is mounted on this tree; implement ICompileEntryPoint and return true from IsEntryPoint().");
+            "No entry point is currently valid on this tree; implement ICompileEntryPoint and call NotifyChangedAsync when its status changes.")
+            .ConfigureAwait(false);
     }
 
     /// <summary>Compiles the entry points among an explicit batch of nodes.</summary>
@@ -37,18 +39,27 @@ public static class WorkflowEngine
     /// <param name="ct">Cancels the compilation.</param>
     /// <returns>One or more compiled graphs, in the batch's order.</returns>
     /// <exception cref="WorkflowCompilationException">A candidate is not mounted, none is an entry point, or compilation failed.</exception>
-    public static Task<IReadOnlyList<CompiledGraph>> CompileAsync(
+    public static async Task<IReadOnlyList<CompiledGraph>> CompileAsync(
         IReadOnlyList<INodeComponent> nodes,
         CompileOptions? options = null,
         CancellationToken ct = default)
     {
         if (nodes is null) throw new ArgumentNullException(nameof(nodes));
 
-        return CompileEntriesAsync(
-            nodes,
+        var entries = new List<INodeComponent>();
+        foreach (var candidate in nodes)
+        {
+            if (candidate is not ICompileEntryPoint entryPoint) continue;
+            ThrowIfNotMounted(candidate);
+            if (await entryPoint.IsEntryPoint().ConfigureAwait(false)) entries.Add(candidate);
+        }
+
+        return await CompileGraphsAsync(
+            entries,
             options,
             ct,
-            "None of the supplied nodes is an entry point for this compilation; implement ICompileEntryPoint and return true from IsEntryPoint().");
+            "None of the supplied nodes is an entry point for this compilation; implement ICompileEntryPoint and return true from IsEntryPoint().")
+            .ConfigureAwait(false);
     }
 
     /// <summary>Creates a run context whose run-scoped services are populated from the tree's graph scope.</summary>
@@ -57,33 +68,27 @@ public static class WorkflowEngine
     public static WorkflowRunContext CreateRun(ITreeComponent? tree = null)
         => WorkflowRunContext.Create(tree);
 
-    private static async Task<IReadOnlyList<CompiledGraph>> CompileEntriesAsync(
-        IReadOnlyList<INodeComponent> candidates,
+    private static void ThrowIfNotMounted(INodeComponent node)
+    {
+        if (node.Parent is ITreeComponent) return;
+
+        throw new WorkflowCompilationException(new[]
+        {
+            new WorkflowCompilationError(
+                "EntryNotMounted",
+                "The entry node has no tree; add it to a tree before compiling.",
+                node),
+        });
+    }
+
+    // 条目已判定为入口，这里只编译与汇总。
+    private static async Task<IReadOnlyList<CompiledGraph>> CompileGraphsAsync(
+        IReadOnlyList<INodeComponent> entries,
         CompileOptions? options,
         CancellationToken ct,
         string missingEntryMessage)
     {
         options ??= new CompileOptions();
-
-        var entries = new List<INodeComponent>();
-        foreach (var candidate in candidates)
-        {
-            if (candidate is not ICompileEntryPoint entryPoint) continue;
-
-            if (candidate.Parent is not ITreeComponent)
-            {
-                throw new WorkflowCompilationException(new[]
-                {
-                    new WorkflowCompilationError(
-                        "EntryNotMounted",
-                        "The entry node has no tree; add it to a tree before compiling.",
-                        candidate),
-                });
-            }
-
-            if (await entryPoint.IsEntryPoint().ConfigureAwait(false))
-                entries.Add(candidate);
-        }
 
         if (entries.Count == 0)
         {
@@ -92,6 +97,8 @@ public static class WorkflowEngine
                 new WorkflowCompilationError("EntryNotFound", missingEntryMessage),
             });
         }
+
+        foreach (var entry in entries) ThrowIfNotMounted(entry);
 
         var compiler = new CompilerViewModel();
         var graphs = new List<CompiledGraph>();
