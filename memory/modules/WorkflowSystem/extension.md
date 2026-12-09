@@ -18,7 +18,7 @@
 | 节点默认坐标/尺寸 | `[DefaultAnchor(h, v, layer)]` / `[DefaultSize(w, h)]`，可加在不带 `[WorkflowBuilder.*]` 的子类上 | `Templates/NodeLayoutAttributes.cs` 的 `DefaultAnchorAttribute` / `DefaultSizeAttribute` |
 | 读节点的世界坐标/尺寸（setter 收的那一帧） | `node.GetWorldAnchor()` / `node.GetWorldSize()`；底层是 `Anchor.Expand(scale)` / `Size.Expand(scale)`，与 getter 的 `Collapse` 互逆。直接读 `node.Anchor` 拿到的是折叠帧 | `StandardEx/WorkflowNodeEx.cs` 的 `GetWorldAnchor` / `GetWorldSize`；`GUI/GeometryModels/Anchor.cs` 的 `Collapse` / `Expand` |
 | 分支路由节点 | 实现 `ICompileTimeRouter`（`GetRouteTable` + `ResolveRouteKey`） | `CompilerEx/Compile/Contracts/ICompileTimeRouter.cs` |
-| 树的默认编译入口 | 节点类标 `[WorkflowEntry]`；`WorkflowEngine.Compile(tree)` 找唯一一个，多个/没有会抛 `EntryAmbiguous` / `EntryNotFound` | `CompilerEx/Facade/ICompileEntryPoint.cs`；`CompilerEx/Facade/WorkflowEngine.cs`；`WorkflowCompileOptions.Entry` 可显式指定 |
+| 树的默认编译入口 | 节点类标 `[WorkflowEntry]`；`WorkflowEngine.Compile(tree)` 找唯一一个，多个/没有会抛 `EntryAmbiguous` / `EntryNotFound` | `CompilerEx/Facade/ICompileEntryPoint.cs`；`CompilerEx/Facade/WorkflowEngine.cs`；`CompileOptions.Entry` 可显式指定 |
 | 读编译身份 | **不实现接口**：编译后用 `compiledGraph.TryGetCompileInfo(node, out var info)` 读 `NodeCompileInfo`。要在节点上显示徽标，才实现 `ICompileTimeAware` 收一份通知快照（引擎不回读） | `CompilerEx/Compile/Model/CompiledGraph.cs` 的 `TryGetCompileInfo`；`CompilerEx/Compile/Contracts/ICompileTimeAware.cs` |
 | 运行期读上下文 | **不实现接口**：`ReceiveAsync` 收到的就是 `ITaskContext`；需要日志、共享变量、输出或重定向状态时转成 `IRuntimeContext`（编译运行时它就是同一个会话）。还没有独立的“运行前通知”；节点在驱动里拿同一个对象 | `CompilerEx/Runtime/Contracts/IRuntimeContext.cs` 的 `IRuntimeContext` 组合面 |
 | 重定向（回退到上游节点重跑） | 实现 `IRedirectable`（`ResolveRedirectAsync` 返回上游节点） | `CompilerEx/Runtime/Contracts/IRedirectable.cs` |

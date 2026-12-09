@@ -15,11 +15,11 @@ public static class WorkflowEngine
     /// <exception cref="WorkflowCompilationException">The entry cannot be resolved.</exception>
     public static WorkflowCompilation Compile(
         ITreeComponent tree,
-        WorkflowCompileOptions? options = null)
+        CompileOptions? options = null)
     {
         if (tree is null) throw new ArgumentNullException(nameof(tree));
 
-        options ??= new WorkflowCompileOptions();
+        options ??= new CompileOptions();
         var entry = options.Entry ?? ResolveEntry(tree);
         return new WorkflowCompilation(tree, entry, options);
     }
@@ -31,7 +31,7 @@ public static class WorkflowEngine
     /// <exception cref="WorkflowCompilationException">The entry is not mounted on a tree.</exception>
     public static WorkflowCompilation Compile(
         INodeComponent entry,
-        WorkflowCompileOptions? options = null)
+        CompileOptions? options = null)
     {
         if (entry is null) throw new ArgumentNullException(nameof(entry));
 
@@ -46,7 +46,7 @@ public static class WorkflowEngine
             });
         }
 
-        options ??= new WorkflowCompileOptions();
+        options ??= new CompileOptions();
         return new WorkflowCompilation(tree, entry, options with { Entry = entry });
     }
 
@@ -57,7 +57,7 @@ public static class WorkflowEngine
     /// <returns>The compiled workflow.</returns>
     public static async Task<WorkflowCompilation> CompileAsync(
         ITreeComponent tree,
-        WorkflowCompileOptions? options = null,
+        CompileOptions? options = null,
         CancellationToken ct = default)
     {
         var compilation = Compile(tree, options);
@@ -72,7 +72,7 @@ public static class WorkflowEngine
     /// <returns>The compiled workflow.</returns>
     public static async Task<WorkflowCompilation> CompileAsync(
         INodeComponent entry,
-        WorkflowCompileOptions? options = null,
+        CompileOptions? options = null,
         CancellationToken ct = default)
     {
         var compilation = Compile(entry, options);
@@ -99,13 +99,13 @@ public static class WorkflowEngine
             {
                 new WorkflowCompilationError(
                     "EntryNotFound",
-                    "No node is marked [WorkflowEntry]; pass WorkflowCompileOptions.Entry or compile from a node."),
+                    "No node is marked [WorkflowEntry]; pass CompileOptions.Entry or compile from a node."),
             }),
             _ => throw new WorkflowCompilationException(new[]
             {
                 new WorkflowCompilationError(
                     "EntryAmbiguous",
-                    "Multiple nodes are marked [WorkflowEntry]; pass WorkflowCompileOptions.Entry to choose one."),
+                    "Multiple nodes are marked [WorkflowEntry]; pass CompileOptions.Entry to choose one."),
             }),
         };
     }

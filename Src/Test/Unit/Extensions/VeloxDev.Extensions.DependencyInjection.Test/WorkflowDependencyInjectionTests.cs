@@ -73,7 +73,7 @@ public sealed class WorkflowDependencyInjectionTests
         using var provider = Build(services =>
         {
             services.AddSingleton<IExecutionCheckpointStore>(store);
-            services.AddSingleton(new WorkflowRuntimeOptions
+            services.AddSingleton(new RuntimeOptions
             {
                 MaxParallelBranches = 7,
                 RunTimeout = TimeSpan.FromMinutes(3),

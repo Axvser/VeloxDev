@@ -4,7 +4,7 @@ using VeloxDev.Core.WorkflowSystem.CompilerEx;
 namespace VeloxDev.WorkflowSystem;
 
 /// <summary>Convenience values that are not naturally resolved by type alone.</summary>
-public sealed class WorkflowRuntimeOptions
+public sealed class RuntimeOptions
 {
     /// <summary>Fan-out branch cap; <c>null</c> keeps the context value.</summary>
     public int? MaxParallelBranches { get; set; }

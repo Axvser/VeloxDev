@@ -34,7 +34,7 @@
 
 ## Agent 启动的运行
 
-`WorkflowAgentToolkit.NewSession` 用 `WorkflowRunContext.Create(scope.Tree)` 建会话，`RuntimeServices` 里的门、观察者、重试、错误汇、补偿、检查点、`WorkflowRuntimeOptions` 与 `IRuntimeContextConfigurator` 自动进入上下文。
+`WorkflowAgentToolkit.NewSession` 用 `WorkflowRunContext.Create(scope.Tree)` 建会话，`RuntimeServices` 里的门、观察者、重试、错误汇、补偿、检查点、`RuntimeOptions` 与 `IRuntimeContextConfigurator` 自动进入上下文。
 
 赋值顺序：run scope 的能力/选项 → scope 的 `LogWriter`（非空才覆盖）→ `WithSessionConfiguration` → Agent 自己的暂停门与检查点（只填 `null`）。`logFile` 从 `context.LogWriter` 读，DI 提供的 `TextWriterLogWriter` 也能报告路径。
 

@@ -125,7 +125,7 @@ public sealed class WorkflowCompileFacadeTests
         using var provider = BuildProvider();
         using var tree = CreateTree(provider);
         var entry = Add(tree, new AwareEntryNode());
-        using var compilation = WorkflowEngine.Compile(tree, new WorkflowCompileOptions
+        using var compilation = WorkflowEngine.Compile(tree, new CompileOptions
         {
             ConfigureContext = context => context.Offset = 42,
         });
@@ -143,7 +143,7 @@ public sealed class WorkflowCompileFacadeTests
         using var tree = CreateTree(provider);
         Add(tree, new RouterEntryNode());
         var calls = 0;
-        using var compilation = WorkflowEngine.Compile(tree, new WorkflowCompileOptions
+        using var compilation = WorkflowEngine.Compile(tree, new CompileOptions
         {
             RouteKeyResolver = _ =>
             {

@@ -33,7 +33,7 @@ services.AddVeloxDev(workflow =>
             site));
     workflow.RuntimeServices.AddSingleton<INodeRetryPolicy>(new ChaosRetryPolicy());
     workflow.RuntimeServices.AddSingleton<IExecutionCompensation>(new TraceCompensation(site));
-    workflow.RuntimeServices.AddSingleton(new WorkflowRuntimeOptions
+    workflow.RuntimeServices.AddSingleton(new RuntimeOptions
     {
         MaxParallelBranches = 4,
         RunTimeout = TimeSpan.FromSeconds(30),

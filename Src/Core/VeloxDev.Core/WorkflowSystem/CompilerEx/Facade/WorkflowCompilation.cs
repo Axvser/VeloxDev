@@ -23,7 +23,7 @@ public sealed class WorkflowCompilation : IDisposable
     internal WorkflowCompilation(
         ITreeComponent tree,
         INodeComponent entry,
-        WorkflowCompileOptions options)
+        CompileOptions options)
     {
         Tree = tree ?? throw new ArgumentNullException(nameof(tree));
         Entry = entry ?? throw new ArgumentNullException(nameof(entry));
@@ -37,7 +37,7 @@ public sealed class WorkflowCompilation : IDisposable
     public INodeComponent Entry { get; }
 
     /// <summary>The options this compilation was created with.</summary>
-    public WorkflowCompileOptions Options { get; }
+    public CompileOptions Options { get; }
 
     /// <summary>Whether the graphs have been produced.</summary>
     public bool IsCompiled => compiled;

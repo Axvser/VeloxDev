@@ -60,7 +60,7 @@ public sealed class WorkflowRunContext : IDisposable
         context.Compensation = Get<IExecutionCompensation>(scope);
         context.CheckpointStore = Get<IExecutionCheckpointStore>(scope);
 
-        var options = Get<WorkflowRuntimeOptions>(scope);
+        var options = Get<RuntimeOptions>(scope);
         if (options is not null)
         {
             if (options.MaxParallelBranches is { } max) context.MaxParallelBranches = max;
