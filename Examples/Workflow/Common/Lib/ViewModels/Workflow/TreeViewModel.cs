@@ -15,7 +15,9 @@ using VeloxDev.WorkflowSystem;
 
 namespace Demo.ViewModels;
 
-[WorkflowBuilder.Tree]
+// 直接指定带虚拟化的 AgentHelper：默认 ContainerTreeHelper 是无参构造（虚拟化关闭），要等 locator
+// 在绑定解析后才替换；而宿主在窗口初始布局就会推 Viewport，替换前后的可见集都会出现空窗。
+[WorkflowBuilder.Tree<AgentHelper>]
 public partial class TreeViewModel
 {
     public TreeViewModel()

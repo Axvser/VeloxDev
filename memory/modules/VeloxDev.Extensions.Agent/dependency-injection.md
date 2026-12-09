@@ -63,7 +63,7 @@
 
 ## full demo
 
-`Examples/Workflow/Common/Lib` 把 graph scope 放在 `TreeViewModel` 自己身上（`TreeViewModel.Services.cs`），不依赖 Helper：`AgentHelper` 是普通 `TreeHelper`，locator 安装它会替换初始的容器 Helper，scope 挂在 Helper 上会一起丢。
+`Examples/Workflow/Common/Lib` 把 graph scope 放在 `TreeViewModel` 自己身上（`TreeViewModel.Services.cs`）。`TreeViewModel` 用 `[WorkflowBuilder.Tree<AgentHelper>]` 直接安装带虚拟化的 Helper；不要依赖 locator 在启动时替换默认的 `ContainerTreeHelper`——无参构造虚拟化关闭，首帧会留下空 `VisibleItems`。
 
 `DemoWorkflowServices` 在 Graph 注册 validator、skill source、tool provider、loader、sub-agent factory、permission judge，以及演示用的 session accessor / observer / tool interceptor / chat interceptor / sub-agent observer；在 Application 注册 media transcoder，在 Runtime 注册 execution observer。`AgentHelper` 只保留 UI 的 selection/confirmation handler 与 chat client，并用 `scope.CreateAgent(...)` 建主 Agent（`DemoSubAgentAgentFactory` 同样用它），chat 拦截器与 `IAgentFactory` 在 demo 里会运行。`WorkflowDemoSession.ConfigureSession` 把运行作用域已有的 observer 包进会话自己的行，而不是覆盖。
 
