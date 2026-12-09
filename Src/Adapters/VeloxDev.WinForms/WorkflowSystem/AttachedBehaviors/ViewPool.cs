@@ -7,6 +7,7 @@ using VisualPanel = Easel.Visuals.Controls.Panel;
 
 namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 
+
 /// <summary>
 /// A workflow-free visual view pool: keeps one visual child per item in an observable source, choosing the view
 /// through a <see cref="VisualTemplateSelector"/>.
@@ -141,11 +142,4 @@ public sealed class ViewPool
             system.Dispose();
         }
     }
-}
-
-/// <summary>Identifies the visual Canvas whose pooled views changed.</summary>
-public sealed class ViewPoolChangedEventArgs(VisualElement host) : EventArgs
-{
-    /// <summary>The Canvas that owns the pool.</summary>
-    public VisualElement Host { get; } = host;
 }
