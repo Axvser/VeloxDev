@@ -131,7 +131,7 @@ ReceiveConnection(receiverSlot) → 校验 receiver 方向 → RaiseConnecting�
 ### 3.3 编译 → 运行
 
 ```
-CompilerViewModel.CompileAsync<T>(node, role, ct)          CompilerEx/Compile/CompilerViewModel.cs 的 CompileAsync
+CompilerViewModel.CompileAsync<T>(node, role, ct, routeKeyResolver?, configureContext?)  CompilerEx/Compile/CompilerViewModel.cs 的 CompileAsync
   ├ CompileRole.Root     → CompileGraphAsync               CompilerViewModel.cs 的 CompileGraphAsync
   └ CompileRole.Terminal → BuildAncestorConeAsync          CompilerViewModel.Reverse.cs 的 BuildAncestorConeAsync
                           → CompileConeAsync               CompilerViewModel.Reverse.cs 的 CompileConeAsync
@@ -154,7 +154,7 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 
 编译期的三个身份：`Order`（全局执行序，**`-1` = 绝对停止**）、`ChainIndex`（链内下标）、`Offset`（子图入口偏移）。定义在 `CompilerEx/Compile/Contracts/ICompileContext.cs`。
 
-**Router 的静态/动态是运行期判定的**：编译器调 `router.ResolveRouteKey(null)`（`CompilerViewModel.cs` 的 `CompileGraphAsync`），返回 `null` 就是动态（同行 `isDynamic = currentKey is null`）。`RouterCompileMode` 枚举（`CompilerEx/Compile/Contracts/RouterCompileMode.cs` 的 `RouterCompileMode`）**只是给用户代码/Agent 面用的标签，编译器从不读它** —— `Src/Core/VeloxDev.Core/` 下除定义外零引用；其余引用在测试（`VeloxDev.Core.Test/WorkflowSystem/CompilerEx/`）、demo（`Examples/Workflow/`）与 Core.Extension 的嵌入式 skill 文档里。
+**Router 的静态/动态是运行期判定的**：编译器默认调 `router.ResolveRouteKey(null)`（`CompilerViewModel.cs` 的 `CompileGraphAsync`）；`CompileAsync` 的 `routeKeyResolver` 参数可以覆盖这一次查询。返回 `null` 就是动态（同行 `isDynamic = currentKey is null`）。`RouterCompileMode` 枚举（`CompilerEx/Compile/Contracts/RouterCompileMode.cs` 的 `RouterCompileMode`）**只是给用户代码/Agent 面用的标签，编译器从不读它** —— `Src/Core/VeloxDev.Core/` 下除定义外零引用；其余引用在测试（`VeloxDev.Core.Test/WorkflowSystem/CompilerEx/`）、demo（`Examples/Workflow/`）与 Core.Extension 的嵌入式 skill 文档里。
 
 **redirect 不是环**：编译产物一定是无环的。redirect 是运行期契约 —— `IRedirectable.ResolveRedirectAsync` 返回一个更早的 `Order`，`RuntimeEngine` 就以这个 target **重跑整张图**（`RuntimeEngine.cs` 的 `RunAsync`），最多 `MaxRedirects = 50`。每轮 `context.Attempt = redirects + 1`（同在 `RunAsync` 的重跑循环里），输出按 `Attempt` 戳 + `ActiveRedirectTarget` 前缀双重过滤（`CompilerEx/Runtime/Model/RuntimeContext.cs` 的 `IsCurrentPassOrPreserved`）。**注意：`Src/` 里没有一个 `IRedirectable` 实现者**（demo 的 python 节点是仓里的参考实现：脚本按标题点名要回退的节点，节点再把标题解析成编译 Order）；`Warn` 就是一行日志（运行继续、值照传），`Error` 与未捕获的异常则直接结束整轮（见 [compiler-execution.md](compiler-execution.md) §六）。
 

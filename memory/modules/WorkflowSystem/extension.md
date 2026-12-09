@@ -18,6 +18,7 @@
 | 节点默认坐标/尺寸 | `[DefaultAnchor(h, v, layer)]` / `[DefaultSize(w, h)]`，可加在不带 `[WorkflowBuilder.*]` 的子类上 | `Templates/NodeLayoutAttributes.cs` 的 `DefaultAnchorAttribute` / `DefaultSizeAttribute` |
 | 读节点的世界坐标/尺寸（setter 收的那一帧） | `node.GetWorldAnchor()` / `node.GetWorldSize()`；底层是 `Anchor.Expand(scale)` / `Size.Expand(scale)`，与 getter 的 `Collapse` 互逆。直接读 `node.Anchor` 拿到的是折叠帧 | `StandardEx/WorkflowNodeEx.cs` 的 `GetWorldAnchor` / `GetWorldSize`；`GUI/GeometryModels/Anchor.cs` 的 `Collapse` / `Expand` |
 | 分支路由节点 | 实现 `ICompileTimeRouter`（`GetRouteTable` + `ResolveRouteKey`） | `CompilerEx/Compile/Contracts/ICompileTimeRouter.cs` |
+| 树的默认编译入口 | 节点类标 `[WorkflowEntry]`；`WorkflowApp.Compile(tree)` 找唯一一个，多个/没有会抛 `EntryAmbiguous` / `EntryNotFound` | `CompilerEx/Facade/ICompileEntryPoint.cs`；`WorkflowCompileOptions.Entry` 可显式指定 |
 | 读编译身份 | **不实现接口**：编译后用 `compiledGraph.TryGetCompileInfo(node, out var info)` 读 `NodeCompileInfo`。要在节点上显示徽标，才实现 `ICompileTimeAware` 收一份通知快照（引擎不回读） | `CompilerEx/Compile/Model/CompiledGraph.cs` 的 `TryGetCompileInfo`；`CompilerEx/Compile/Contracts/ICompileTimeAware.cs` |
 | 运行期读上下文 | **不实现接口**：`ReceiveAsync` 收到的就是 `ITaskContext`；需要日志、共享变量、输出或重定向状态时转成 `IRuntimeContext`（编译运行时它就是同一个会话）。还没有独立的“运行前通知”；节点在驱动里拿同一个对象 | `CompilerEx/Runtime/Contracts/IRuntimeContext.cs` 的 `IRuntimeContext` 组合面 |
 | 重定向（回退到上游节点重跑） | 实现 `IRedirectable`（`ResolveRedirectAsync` 返回上游节点） | `CompilerEx/Runtime/Contracts/IRedirectable.cs` |
@@ -187,7 +188,7 @@ public TreeHelper(double cellSize) { useVirtualization = true;  }   // 开，且
 1. 实现 `ICompileTimeRouter`（`CompilerEx/Compile/Contracts/ICompileTimeRouter.cs`）：
    - `GetRouteTable()` → `key → 下游节点列表`；
    - `ResolveRouteKey(payload)` → 运行期给的 key。
-2. **静态 vs 动态不是靠 `RouterCompileMode` 字段决定的** —— 编译器只看 `ResolveRouteKey(null)` 是否返回 `null`（`CompilerEx/Compile/CompilerViewModel.cs` 的 `CompileGraphAsync` 里 `currentKey` / `isDynamic` 那两行）。想静态就在 `payload is null` 时返回当前选中的 key；想动态就在 `payload is null` 时返回 `null`。
+2. **静态 vs 动态不是靠 `RouterCompileMode` 字段决定的** —— 编译器默认只看 `ResolveRouteKey(null)` 是否返回 `null`（`CompilerEx/Compile/CompilerViewModel.cs` 的 `CompileGraphAsync` 里 `currentKey` / `isDynamic` 那两行）；`CompileAsync` 的 `routeKeyResolver` 可以覆盖这次查询。想静态就在 `payload is null` 时返回当前选中的 key；想动态就在 `payload is null` 时返回 `null`。
    `RouterCompileMode` 枚举（`CompilerEx/Compile/Contracts/RouterCompileMode.cs` 的 `RouterCompileMode`）是给你自己的节点/Agent 面做标签用的，**Core 编译器从不读它**。
 3. **同一个 key 指到多个下游 = fan-out**，会被编成 `ParallelSegment`（`CompilerViewModel.cs` 的 `CompileGraphAsync` 里 fan-out 那一段）。
 4. **同一个 router 的同一个 route key 若有多条路径到达同一节点，编译报错**。
