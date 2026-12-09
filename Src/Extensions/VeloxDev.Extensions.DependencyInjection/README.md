@@ -22,11 +22,12 @@ using var provider = services.BuildServiceProvider();
 using var tree = new TreeDefaultViewModel();
 tree.Services(provider);
 
-using var workflow = WorkflowEngine.Compile(tree);
-var outcome = await workflow.RunAsync();
+var graphs = await WorkflowEngine.CompileAsync(tree);
+using var run = WorkflowRunContext.Create(tree);
+var outcome = await new RuntimeEngine().RunAsync(graphs[0], run.Context);
 ```
 
-The graph scope is created per bound tree, the run scope per `WorkflowRunContext.Create(tree)` (or `WorkflowCompilation.RunAsync`), and the compile scope per compile. Every tree binds its own container; different trees can bind different providers.
+The graph scope is created per bound tree, the run scope per `WorkflowRunContext.Create(tree)`, and the compile scope per `CompileAsync` entry. Entry nodes implement `ICompileEntryPoint`; the generated `InitializeWorkflow` registers them, and `CompileAsync(tree)` compiles every registered entry mounted on the tree. Every tree binds its own container; different trees can bind different providers.
 
 ## Standalone
 

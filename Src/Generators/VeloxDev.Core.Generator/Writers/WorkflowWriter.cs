@@ -21,6 +21,7 @@ namespace VeloxDev.Generators.Writers
         private WorkflowAttributeModel? _workflowModel;
         private bool _isBaseClassWorkflowGenerated;
         private bool _hasNodeDefaultsWithoutAttribute;
+        private bool _hasEntryPointWithoutAttribute;
 
         /// <inheritdoc />
         public override void Initialize(Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax classDeclaration, INamedTypeSymbol namedTypeSymbol)
@@ -31,12 +32,16 @@ namespace VeloxDev.Generators.Writers
             _isBaseClassWorkflowGenerated = _workflowModel != null && CheckBaseClassForWorkflowInfrastructure(namedTypeSymbol.BaseType, _workflowModel.WorkflowType);
             _hasNodeDefaultsWithoutAttribute = _workflowModel == null
                 && IsNodeDefaultOnlySubclass(namedTypeSymbol);
+            _hasEntryPointWithoutAttribute = _workflowModel == null
+                && !_hasNodeDefaultsWithoutAttribute
+                && ImplementsCompileEntryPoint(namedTypeSymbol)
+                && InheritsGeneratedWorkflowBase(namedTypeSymbol);
         }
 
         /// <inheritdoc />
         public override bool CanWrite()
         {
-            return Symbol != null && (_workflowModel != null || _hasNodeDefaultsWithoutAttribute);
+            return Symbol != null && (_workflowModel != null || _hasNodeDefaultsWithoutAttribute || _hasEntryPointWithoutAttribute);
         }
 
         /// <summary>
@@ -378,6 +383,31 @@ namespace VeloxDev.Generators.Writers
             };
         }
 
+        // ICompileEntryPoint 与登记表的完全限定名，写进生成源码。
+        private const string CompileEntryPointInterface = "global::VeloxDev.WorkflowSystem.ICompileEntryPoint";
+        private const string CompileEntryPointRegistryType = "global::VeloxDev.WorkflowSystem.CompileEntryPointRegistry";
+
+        // 类或基链实现 ICompileEntryPoint 时返回登记语句，否则返回空。
+        private static string GenerateCompileEntryPointRegistration(INamedTypeSymbol? symbol)
+            => ImplementsCompileEntryPoint(symbol) ? $"{CompileEntryPointRegistryType}.Register(this);" : string.Empty;
+
+        // AllInterfaces 覆盖类自身与基链。
+        private static bool ImplementsCompileEntryPoint(INamedTypeSymbol? symbol)
+            => symbol is not null && symbol.AllInterfaces.Any(@interface =>
+                @interface.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) == CompileEntryPointInterface);
+
+        // 无特性子类要靠基类生成的 InitializeWorkflowCore 才能登记。
+        private bool InheritsGeneratedWorkflowBase(INamedTypeSymbol symbol)
+        {
+            var current = symbol.BaseType;
+            while (current != null && current.SpecialType != SpecialType.System_Object)
+            {
+                if (current.GetAttributes().Any(IsWorkflowViewModelAttribute)) return true;
+                current = current.BaseType;
+            }
+            return false;
+        }
+
         private string GetWorkflowHelperInterfaceName(int workflowType)
         {
             return workflowType switch
@@ -402,6 +432,18 @@ namespace VeloxDev.Generators.Writers
                     var defaultsSb = new StringBuilder();
                     GenerateNodeDefaultsOnlyOverrideBody(defaultsSb);
                     return defaultsSb.ToString();
+                }
+                if (_hasEntryPointWithoutAttribute)
+                {
+                    var entrySb = new StringBuilder();
+                    entrySb.AppendLine($$"""
+                        protected override void InitializeWorkflowCore()
+                        {
+                            base.InitializeWorkflowCore();
+                            {{GenerateCompileEntryPointRegistration(Symbol)}}
+                        }
+                        """);
+                    return entrySb.ToString();
                 }
                 return string.Empty;
             }
@@ -447,12 +489,15 @@ namespace VeloxDev.Generators.Writers
                     }
                 """);
 
-            // 节点子类用自身的插槽/枚举器扩展一次性初始化核心，并可选地加上自己的 DefaultAnchor/DefaultSize。
+            var entryRegistration = GenerateCompileEntryPointRegistration(model.TargetClassSymbol);
+
+            // 节点子类用自身的插槽/枚举器扩展一次性初始化核心，并可选地加上自己的 DefaultAnchor/DefaultSize；
+            // 入口点登记一并写进同一个覆盖，避免派生入口只在基类实例上生效。
             if (model.WorkflowType == 2)
             {
                 var members = GetNodeInitMembers(model.TargetClassSymbol);
                 var defaults = GenerateNodeDefaultAssignments(model.TargetClassSymbol);
-                if (members.Count > 0 || !string.IsNullOrWhiteSpace(defaults))
+                if (members.Count > 0 || !string.IsNullOrWhiteSpace(defaults) || !string.IsNullOrWhiteSpace(entryRegistration))
                 {
                     var initBody = GenerateInitializeWorkflowBody(model.TargetClassSymbol, isOverride: false);
                     sb.AppendLine($$"""
@@ -461,9 +506,20 @@ namespace VeloxDev.Generators.Writers
                             base.InitializeWorkflowCore();
                             {{initBody}}
                             {{defaults}}
+                            {{entryRegistration}}
                         }
                         """);
                 }
+            }
+            else if (!string.IsNullOrWhiteSpace(entryRegistration))
+            {
+                sb.AppendLine($$"""
+                    protected override void InitializeWorkflowCore()
+                    {
+                        base.InitializeWorkflowCore();
+                        {{entryRegistration}}
+                    }
+                    """);
             }
         }
 
@@ -538,6 +594,7 @@ namespace VeloxDev.Generators.Writers
             var coreBody = string.IsNullOrWhiteSpace(initializeCoreBody)
                 ? string.Empty
                 : initializeCoreBody;
+            var entryRegistration = GenerateCompileEntryPointRegistration(model.TargetClassSymbol);
 
             return $$"""
                 private bool __veloxWorkflowInitializationStarted;
@@ -573,6 +630,7 @@ namespace VeloxDev.Generators.Writers
                         __veloxWorkflowCoreInitialized = true;
                         InitializeWorkflowCore();
                     }
+                    {{entryRegistration}}
                     if (this is {{NAMESPACE_VELOX_IWORKFLOW}}.IGraphServiceHost graphHost)
                     {
                         var host = graphHost as {{NAMESPACE_VELOX_IWORKFLOW}}.IGraphServiceHost;
@@ -1488,6 +1546,7 @@ namespace VeloxDev.Generators.Writers
                 {
                     base.InitializeWorkflowCore();
                     {{GenerateNodeDefaultAssignments(Symbol!)}}
+                    {{GenerateCompileEntryPointRegistration(Symbol)}}
                 }
                 """);
         }

@@ -1,83 +1,54 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using VeloxDev.Core.WorkflowSystem.CompilerEx;
 
 namespace VeloxDev.WorkflowSystem;
 
-/// <summary>Initiates workflow compilation and creates run contexts from the services bound to a tree.</summary>
+/// <summary>Compiles the entry points registered for a tree, or an explicit batch of nodes.</summary>
 public static class WorkflowEngine
 {
-    /// <summary>Creates an uncompiled workflow whose entry is supplied by the options or marked with <see cref="WorkflowEntryAttribute"/>.</summary>
-    /// <param name="tree">The tree to compile.</param>
+    /// <summary>Compiles every registered entry point mounted on <paramref name="tree"/>.</summary>
+    /// <param name="tree">The tree whose registered entry points are compiled.</param>
     /// <param name="options">Compiler tuning values.</param>
-    /// <returns>An uncompiled workflow.</returns>
-    /// <exception cref="WorkflowCompilationException">The entry cannot be resolved.</exception>
-    public static WorkflowCompilation Compile(
+    /// <param name="ct">Cancels the compilation.</param>
+    /// <returns>One or more compiled graphs, in registration order.</returns>
+    /// <exception cref="WorkflowCompilationException">No registered entry point is mounted on the tree, or compilation failed.</exception>
+    public static Task<IReadOnlyList<CompiledGraph>> CompileAsync(
         ITreeComponent tree,
-        CompileOptions? options = null)
+        CompileOptions? options = null,
+        CancellationToken ct = default)
     {
         if (tree is null) throw new ArgumentNullException(nameof(tree));
 
-        options ??= new CompileOptions();
-        var entry = options.Entry ?? ResolveEntry(tree);
-        return new WorkflowCompilation(tree, entry, options);
+        var entries = CompileEntryPointRegistry.Snapshot(tree).OfType<INodeComponent>().ToArray();
+        return CompileEntriesAsync(
+            entries,
+            options,
+            ct,
+            "No registered entry point is mounted on this tree; implement ICompileEntryPoint and return true from IsEntryPoint().");
     }
 
-    /// <summary>Creates an uncompiled workflow from an explicit entry node. The tree comes from <see cref="INodeComponent.Parent"/>.</summary>
-    /// <param name="entry">The node compilation starts from.</param>
-    /// <param name="options">Compiler tuning values.</param>
-    /// <returns>An uncompiled workflow.</returns>
-    /// <exception cref="WorkflowCompilationException">The entry is not mounted on a tree.</exception>
-    public static WorkflowCompilation Compile(
-        INodeComponent entry,
-        CompileOptions? options = null)
-    {
-        if (entry is null) throw new ArgumentNullException(nameof(entry));
-
-        if (entry.Parent is not ITreeComponent tree)
-        {
-            throw new WorkflowCompilationException(new[]
-            {
-                new WorkflowCompilationError(
-                    "EntryNotMounted",
-                    "The entry node has no tree; add it to a tree before compiling.",
-                    entry),
-            });
-        }
-
-        options ??= new CompileOptions();
-        return new WorkflowCompilation(tree, entry, options with { Entry = entry });
-    }
-
-    /// <summary>Creates and compiles a workflow whose entry is supplied by the options or marked with <see cref="WorkflowEntryAttribute"/>.</summary>
-    /// <param name="tree">The tree to compile.</param>
+    /// <summary>Compiles the entry points among an explicit batch of nodes.</summary>
+    /// <param name="nodes">Candidate nodes; those that implement <see cref="ICompileEntryPoint"/> and return <see langword="true"/> are compiled.</param>
     /// <param name="options">Compiler tuning values.</param>
     /// <param name="ct">Cancels the compilation.</param>
-    /// <returns>The compiled workflow.</returns>
-    public static async Task<WorkflowCompilation> CompileAsync(
-        ITreeComponent tree,
+    /// <returns>One or more compiled graphs, in the batch's order.</returns>
+    /// <exception cref="WorkflowCompilationException">A candidate is not mounted, none is an entry point, or compilation failed.</exception>
+    public static Task<IReadOnlyList<CompiledGraph>> CompileAsync(
+        IReadOnlyList<INodeComponent> nodes,
         CompileOptions? options = null,
         CancellationToken ct = default)
     {
-        var compilation = Compile(tree, options);
-        await compilation.CompileAsync(ct).ConfigureAwait(false);
-        return compilation;
-    }
+        if (nodes is null) throw new ArgumentNullException(nameof(nodes));
 
-    /// <summary>Creates and compiles a workflow from an explicit entry node.</summary>
-    /// <param name="entry">The node compilation starts from.</param>
-    /// <param name="options">Compiler tuning values.</param>
-    /// <param name="ct">Cancels the compilation.</param>
-    /// <returns>The compiled workflow.</returns>
-    public static async Task<WorkflowCompilation> CompileAsync(
-        INodeComponent entry,
-        CompileOptions? options = null,
-        CancellationToken ct = default)
-    {
-        var compilation = Compile(entry, options);
-        await compilation.CompileAsync(ct).ConfigureAwait(false);
-        return compilation;
+        return CompileEntriesAsync(
+            nodes,
+            options,
+            ct,
+            "None of the supplied nodes is an entry point for this compilation; implement ICompileEntryPoint and return true from IsEntryPoint().");
     }
 
     /// <summary>Creates a run context whose run-scoped services are populated from the tree's graph scope.</summary>
@@ -86,27 +57,74 @@ public static class WorkflowEngine
     public static WorkflowRunContext CreateRun(ITreeComponent? tree = null)
         => WorkflowRunContext.Create(tree);
 
-    private static INodeComponent ResolveEntry(ITreeComponent tree)
+    private static async Task<IReadOnlyList<CompiledGraph>> CompileEntriesAsync(
+        IReadOnlyList<INodeComponent> candidates,
+        CompileOptions? options,
+        CancellationToken ct,
+        string missingEntryMessage)
     {
-        var entries = tree.Nodes
-            .Where(node => node.GetType().IsDefined(typeof(WorkflowEntryAttribute), false))
-            .ToArray();
+        options ??= new CompileOptions();
 
-        return entries.Length switch
+        var entries = new List<INodeComponent>();
+        foreach (var candidate in candidates)
         {
-            1 => entries[0],
-            0 => throw new WorkflowCompilationException(new[]
+            if (candidate is not ICompileEntryPoint entryPoint) continue;
+
+            if (candidate.Parent is not ITreeComponent)
             {
-                new WorkflowCompilationError(
-                    "EntryNotFound",
-                    "No node is marked [WorkflowEntry]; pass CompileOptions.Entry or compile from a node."),
-            }),
-            _ => throw new WorkflowCompilationException(new[]
+                throw new WorkflowCompilationException(new[]
+                {
+                    new WorkflowCompilationError(
+                        "EntryNotMounted",
+                        "The entry node has no tree; add it to a tree before compiling.",
+                        candidate),
+                });
+            }
+
+            if (await entryPoint.IsEntryPoint().ConfigureAwait(false))
+                entries.Add(candidate);
+        }
+
+        if (entries.Count == 0)
+        {
+            throw new WorkflowCompilationException(new[]
             {
-                new WorkflowCompilationError(
-                    "EntryAmbiguous",
-                    "Multiple nodes are marked [WorkflowEntry]; pass CompileOptions.Entry to choose one."),
-            }),
-        };
+                new WorkflowCompilationError("EntryNotFound", missingEntryMessage),
+            });
+        }
+
+        var compiler = new CompilerViewModel();
+        var graphs = new List<CompiledGraph>();
+        foreach (var entry in entries)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var compiled = await compiler.CompileAsync(
+                    entry,
+                    options.Role,
+                    ct,
+                    options.RouteKeyResolver,
+                    options.ConfigureContext).ConfigureAwait(false);
+                graphs.AddRange(compiled);
+            }
+            catch (WorkflowCompilationException)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                throw new WorkflowCompilationException(new[]
+                {
+                    new WorkflowCompilationError(
+                        "CompileFailed",
+                        exception.Message,
+                        entry,
+                        exception),
+                });
+            }
+        }
+
+        return graphs;
     }
 }

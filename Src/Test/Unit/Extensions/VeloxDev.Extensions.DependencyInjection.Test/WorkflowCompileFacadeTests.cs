@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -18,105 +17,132 @@ public sealed class WorkflowCompileFacadeTests
     public void Cleanup() => WorkflowScopeDiagnostics.Reset();
 
     [TestMethod]
-    public async Task Compile_ReturnsUncompiledObject_AndResolvesTheMarkedEntry()
+    public async Task CompileAsync_Tree_CompilesRegisteredEntries()
     {
         using var provider = BuildProvider();
         using var tree = CreateTree(provider);
         var entry = Add(tree, new EntryTestNode());
 
-        var compilation = WorkflowEngine.Compile(tree);
+        var graphs = await WorkflowEngine.CompileAsync(tree);
 
-        Assert.IsFalse(compilation.IsCompiled);
-        Assert.AreSame(entry, compilation.Entry);
-
-        var graphs = await compilation.CompileAsync();
-
-        Assert.IsTrue(compilation.IsCompiled);
         Assert.IsTrue(graphs.Count > 0);
-        Assert.AreSame(graphs, compilation.Graphs);
+        Assert.IsNotNull(entry.CompileContext);
     }
 
     [TestMethod]
-    public async Task CompileFromEntryNode_UsesItsParentTree()
+    public async Task CompileAsync_Tree_CompilesEveryRegisteredEntry()
     {
         using var provider = BuildProvider();
         using var tree = CreateTree(provider);
-        var entry = Add(tree, new EntryTestNode());
+        var first = Add(tree, new EntryTestNode());
+        var second = Add(tree, new OtherEntryTestNode());
 
-        var compilation = WorkflowEngine.Compile(entry);
-        await compilation.CompileAsync();
+        var graphs = await WorkflowEngine.CompileAsync(tree);
 
-        Assert.AreSame(tree, compilation.Tree);
-        Assert.AreSame(entry, compilation.Entry);
+        Assert.IsTrue(graphs.Count >= 2);
+        Assert.IsNotNull(first.CompileContext);
+        Assert.IsNotNull(second.CompileContext);
     }
 
     [TestMethod]
-    public void Compile_WithoutEntry_ThrowsEntryNotFound()
+    public async Task CompileAsync_Tree_IgnoresEntryPointsOfOtherTrees()
+    {
+        using var provider = BuildProvider();
+        using var tree = CreateTree(provider);
+        using var other = CreateTree(provider);
+        var entry = Add(tree, new EntryTestNode());
+        var otherEntry = Add(other, new OtherEntryTestNode());
+
+        await WorkflowEngine.CompileAsync(tree);
+
+        Assert.IsNotNull(entry.CompileContext);
+        Assert.IsNull(otherEntry.CompileContext);
+    }
+
+    [TestMethod]
+    public async Task CompileAsync_Tree_FollowsParentChanges()
+    {
+        using var provider = BuildProvider();
+        using var first = CreateTree(provider);
+        using var second = CreateTree(provider);
+        var entry = new EntryTestNode();
+
+        var missing = await Assert.ThrowsExactlyAsync<WorkflowCompilationException>(
+            () => WorkflowEngine.CompileAsync(first));
+        Assert.AreEqual("EntryNotFound", missing.Errors[0].Code);
+
+        entry.Parent = first;
+        Assert.IsTrue((await WorkflowEngine.CompileAsync(first)).Count > 0);
+
+        entry.Parent = second;
+        var moved = await Assert.ThrowsExactlyAsync<WorkflowCompilationException>(
+            () => WorkflowEngine.CompileAsync(first));
+        Assert.AreEqual("EntryNotFound", moved.Errors[0].Code);
+        Assert.IsTrue((await WorkflowEngine.CompileAsync(second)).Count > 0);
+    }
+
+    [TestMethod]
+    public async Task CompileAsync_Tree_ThrowsEntryNotFound_WhenNoEntryPointIsRegistered()
     {
         using var provider = BuildProvider();
         using var tree = CreateTree(provider);
         Add(tree, new PlainTestNode());
 
-        var exception = Assert.ThrowsExactly<WorkflowCompilationException>(() => WorkflowEngine.Compile(tree));
+        var exception = await Assert.ThrowsExactlyAsync<WorkflowCompilationException>(
+            () => WorkflowEngine.CompileAsync(tree));
 
         Assert.AreEqual(1, exception.Errors.Count);
         Assert.AreEqual("EntryNotFound", exception.Errors[0].Code);
     }
 
     [TestMethod]
-    public void Compile_WithTwoEntries_ThrowsEntryAmbiguous()
+    public async Task CompileAsync_Tree_SkipsEntriesWhoseIsEntryPointIsFalse()
     {
         using var provider = BuildProvider();
         using var tree = CreateTree(provider);
-        Add(tree, new EntryTestNode());
-        Add(tree, new OtherEntryTestNode());
+        Add(tree, new ConditionalEntryNode { Value = false });
 
-        var exception = Assert.ThrowsExactly<WorkflowCompilationException>(() => WorkflowEngine.Compile(tree));
+        var exception = await Assert.ThrowsExactlyAsync<WorkflowCompilationException>(
+            () => WorkflowEngine.CompileAsync(tree));
 
-        Assert.AreEqual(1, exception.Errors.Count);
-        Assert.AreEqual("EntryAmbiguous", exception.Errors[0].Code);
+        Assert.AreEqual("EntryNotFound", exception.Errors[0].Code);
     }
 
     [TestMethod]
-    public void Compile_FromUnmountedEntry_ThrowsEntryNotMounted()
+    public async Task CompileAsync_Nodes_CompilesOnlyEntryPointsInTheBatch()
     {
         using var provider = BuildProvider();
-        var exception = Assert.ThrowsExactly<WorkflowCompilationException>(
-            () => WorkflowEngine.Compile(new EntryTestNode()));
+        using var tree = CreateTree(provider);
+        var entry = Add(tree, new EntryTestNode());
+        var plain = Add(tree, new PlainTestNode());
+
+        var graphs = await WorkflowEngine.CompileAsync(new INodeComponent[] { entry, plain });
+
+        Assert.IsTrue(graphs.Count > 0);
+        Assert.IsNotNull(entry.CompileContext);
+    }
+
+    [TestMethod]
+    public async Task CompileAsync_Nodes_ThrowsEntryNotFound_WhenNoCandidateIsAnEntryPoint()
+    {
+        using var provider = BuildProvider();
+        using var tree = CreateTree(provider);
+        var plain = Add(tree, new PlainTestNode());
+
+        var exception = await Assert.ThrowsExactlyAsync<WorkflowCompilationException>(
+            () => WorkflowEngine.CompileAsync(new INodeComponent[] { plain }));
+
+        Assert.AreEqual("EntryNotFound", exception.Errors[0].Code);
+    }
+
+    [TestMethod]
+    public async Task CompileAsync_Nodes_ThrowsEntryNotMounted()
+    {
+        var exception = await Assert.ThrowsExactlyAsync<WorkflowCompilationException>(
+            () => WorkflowEngine.CompileAsync(new INodeComponent[] { new EntryTestNode() }));
 
         Assert.AreEqual(1, exception.Errors.Count);
         Assert.AreEqual("EntryNotMounted", exception.Errors[0].Code);
-    }
-
-    [TestMethod]
-    public async Task RunAsync_CreatesOneRunScopePerCall()
-    {
-        using var provider = BuildProvider();
-        using var tree = CreateTree(provider);
-        Add(tree, new EntryTestNode());
-        using var compilation = await WorkflowEngine.CompileAsync(tree);
-        WorkflowScopeDiagnostics.Reset();
-
-        var first = await compilation.RunAsync();
-        var second = await compilation.RunAsync();
-
-        Assert.AreNotEqual(RunOutcome.Unknown, first);
-        Assert.AreNotEqual(RunOutcome.Unknown, second);
-        Assert.AreEqual(2, WorkflowScopeDiagnostics.Snapshot.RuntimeCreated);
-        Assert.AreEqual(2, WorkflowScopeDiagnostics.Snapshot.RuntimeDisposed);
-    }
-
-    [TestMethod]
-    public async Task RunAsync_CompilesLazily()
-    {
-        using var provider = BuildProvider();
-        using var tree = CreateTree(provider);
-        Add(tree, new EntryTestNode());
-        using var compilation = WorkflowEngine.Compile(tree);
-
-        Assert.IsFalse(compilation.IsCompiled);
-        await compilation.RunAsync();
-        Assert.IsTrue(compilation.IsCompiled);
     }
 
     [TestMethod]
@@ -124,13 +150,12 @@ public sealed class WorkflowCompileFacadeTests
     {
         using var provider = BuildProvider();
         using var tree = CreateTree(provider);
-        var entry = Add(tree, new AwareEntryNode());
-        using var compilation = WorkflowEngine.Compile(tree, new CompileOptions
+        var entry = Add(tree, new EntryTestNode());
+
+        await WorkflowEngine.CompileAsync(tree, new CompileOptions
         {
             ConfigureContext = context => context.Offset = 42,
         });
-
-        await compilation.CompileAsync();
 
         Assert.IsNotNull(entry.CompileContext);
         Assert.AreEqual(42, entry.CompileContext!.Offset);
@@ -143,7 +168,8 @@ public sealed class WorkflowCompileFacadeTests
         using var tree = CreateTree(provider);
         Add(tree, new RouterEntryNode());
         var calls = 0;
-        using var compilation = WorkflowEngine.Compile(tree, new CompileOptions
+
+        await WorkflowEngine.CompileAsync(tree, new CompileOptions
         {
             RouteKeyResolver = _ =>
             {
@@ -151,8 +177,6 @@ public sealed class WorkflowCompileFacadeTests
                 return Task.FromResult<object?>("forced");
             },
         });
-
-        await compilation.CompileAsync();
 
         Assert.AreEqual(1, calls);
     }
@@ -163,14 +187,51 @@ public sealed class WorkflowCompileFacadeTests
         using var provider = BuildProvider();
         using var tree = CreateTree(provider);
         Add(tree, new ThrowingRouterEntryNode());
-        using var compilation = WorkflowEngine.Compile(tree);
 
         var exception = await Assert.ThrowsExactlyAsync<WorkflowCompilationException>(
-            () => compilation.CompileAsync());
+            () => WorkflowEngine.CompileAsync(tree));
 
         Assert.AreEqual(1, exception.Errors.Count);
         Assert.AreEqual("CompileFailed", exception.Errors[0].Code);
         Assert.IsNotNull(exception.Errors[0].Inner);
+    }
+
+    [TestMethod]
+    public async Task Registry_RegistersDerivedInstancesThroughTheBaseChain()
+    {
+        using var provider = BuildProvider();
+        using var tree = CreateTree(provider);
+        var entry = Add(tree, new DerivedEntryNode());
+
+        Assert.IsTrue(CompileEntryPointRegistry.Contains(entry));
+
+        var graphs = await WorkflowEngine.CompileAsync(tree);
+        Assert.IsTrue(graphs.Count > 0);
+    }
+
+    [TestMethod]
+    public async Task Registry_RegistersAttributeLessSubclassesOfAnEntryBase()
+    {
+        using var provider = BuildProvider();
+        using var tree = CreateTree(provider);
+        var entry = Add(tree, new EntryOnlySubclass());
+
+        Assert.IsTrue(CompileEntryPointRegistry.Contains(entry));
+
+        var graphs = await WorkflowEngine.CompileAsync(tree);
+        Assert.IsTrue(graphs.Count > 0);
+    }
+
+    [TestMethod]
+    public void Registry_RegistersGeneratedInstancesOnce()
+    {
+        var entry = new EntryTestNode();
+
+        Assert.IsTrue(CompileEntryPointRegistry.Contains(entry));
+        Assert.AreEqual(1, Count(entry));
+
+        CompileEntryPointRegistry.Register(entry);
+        Assert.AreEqual(1, Count(entry));
     }
 
     private static ServiceProvider BuildProvider()
@@ -192,20 +253,59 @@ public sealed class WorkflowCompileFacadeTests
         tree.GetHelper().CreateNode(node);
         return node;
     }
+
+    private static int Count(ICompileEntryPoint entry)
+    {
+        var count = 0;
+        foreach (var candidate in CompileEntryPointRegistry.Snapshot())
+        {
+            if (ReferenceEquals(candidate, entry)) count++;
+        }
+        return count;
+    }
 }
 
-[WorkflowEntry]
 [WorkflowBuilder.Node]
-public partial class EntryTestNode
+public partial class EntryTestNode : ICompileEntryPoint, ICompileTimeAware
 {
     public EntryTestNode() => InitializeWorkflow();
+
+    public Task<bool> IsEntryPoint() => Task.FromResult(true);
+
+    public ICompileContext? CompileContext { get; private set; }
+
+    public void AttachCompileTimeContext(ICompileContext context) => CompileContext = context;
 }
 
-[WorkflowEntry]
 [WorkflowBuilder.Node]
-public partial class OtherEntryTestNode
+public partial class OtherEntryTestNode : ICompileEntryPoint, ICompileTimeAware
 {
     public OtherEntryTestNode() => InitializeWorkflow();
+
+    public Task<bool> IsEntryPoint() => Task.FromResult(true);
+
+    public ICompileContext? CompileContext { get; private set; }
+
+    public void AttachCompileTimeContext(ICompileContext context) => CompileContext = context;
+}
+
+[WorkflowBuilder.Node]
+public partial class BaseEntryNode : ICompileEntryPoint
+{
+    public BaseEntryNode() => InitializeWorkflow();
+
+    public Task<bool> IsEntryPoint() => Task.FromResult(true);
+}
+
+[WorkflowBuilder.Node]
+public partial class DerivedEntryNode : BaseEntryNode
+{
+    public DerivedEntryNode() => InitializeWorkflow();
+}
+
+public partial class EntryOnlySubclass : BaseEntryNode
+{
+    public EntryOnlySubclass() => InitializeWorkflow();
 }
 
 [WorkflowBuilder.Node]
@@ -214,22 +314,22 @@ public partial class PlainTestNode
     public PlainTestNode() => InitializeWorkflow();
 }
 
-[WorkflowEntry]
 [WorkflowBuilder.Node]
-public partial class AwareEntryNode : ICompileTimeAware
+public partial class ConditionalEntryNode : ICompileEntryPoint
 {
-    public AwareEntryNode() => InitializeWorkflow();
+    public ConditionalEntryNode() => InitializeWorkflow();
 
-    public ICompileContext? CompileContext { get; private set; }
+    public bool Value { get; set; }
 
-    public void AttachCompileTimeContext(ICompileContext context) => CompileContext = context;
+    public Task<bool> IsEntryPoint() => Task.FromResult(Value);
 }
 
-[WorkflowEntry]
 [WorkflowBuilder.Node]
-public partial class RouterEntryNode : ICompileTimeRouter
+public partial class RouterEntryNode : ICompileTimeRouter, ICompileEntryPoint
 {
     public RouterEntryNode() => InitializeWorkflow();
+
+    public Task<bool> IsEntryPoint() => Task.FromResult(true);
 
     public Task<IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>> GetRouteTable()
         => Task.FromResult<IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>>(
@@ -238,11 +338,12 @@ public partial class RouterEntryNode : ICompileTimeRouter
     public Task<object?> ResolveRouteKey(object? payload) => Task.FromResult<object?>("default");
 }
 
-[WorkflowEntry]
 [WorkflowBuilder.Node]
-public partial class ThrowingRouterEntryNode : ICompileTimeRouter
+public partial class ThrowingRouterEntryNode : ICompileTimeRouter, ICompileEntryPoint
 {
     public ThrowingRouterEntryNode() => InitializeWorkflow();
+
+    public Task<bool> IsEntryPoint() => Task.FromResult(true);
 
     public Task<IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>> GetRouteTable()
         => throw new InvalidOperationException("router failed");

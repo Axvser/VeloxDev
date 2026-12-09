@@ -26,7 +26,7 @@
 
 ## Compile 门面
 
-`WorkflowEngine.Compile(tree | entry, options)`（Core）返回未编译的 `WorkflowCompilation`；`CompileAsync` 懒编译一次并返回 `IReadOnlyList<CompiledGraph>`；`RunAsync` 每次从树新建 run scope，默认跑 `Graphs[0]`，返回 `RunOutcome`。入口来自树上的唯一 `WorkflowEntryAttribute`，或 `CompileOptions.Entry` / `Compile(entry)` 重载。`CompileOptions.RouteKeyResolver` 覆盖编译器默认的 `ResolveRouteKey(null)`；`ConfigureContext` 在每个 `CompileContext` 交给节点/边门禁前调用。失败统一抛 `WorkflowCompilationException`，`Errors` 是 `WorkflowCompilationError` 列表。
+`WorkflowEngine.CompileAsync(tree | IReadOnlyList<INodeComponent>, options, ct)`（Core）直接返回 `IReadOnlyList<CompiledGraph>`；tree 重载读 `CompileEntryPointRegistry.Snapshot(tree)` 的入口桶，node 重载编译批次中 `IsEntryPoint()` 为 true 的节点。入口节点实现 `ICompileEntryPoint`，生成的 `InitializeWorkflow` 负责登记；登记表订阅 `Parent` 变化维护树索引。`CompileOptions.RouteKeyResolver` 覆盖编译器默认的 `ResolveRouteKey(null)`；`ConfigureContext` 在每个 `CompileContext` 交给节点/边门禁前调用。失败统一抛 `WorkflowCompilationException`，`Errors` 是 `WorkflowCompilationError` 列表。
 
 ## 转发模型
 
@@ -80,8 +80,8 @@
 - `Src/Core/VeloxDev.Core/WorkflowSystem/Hosting/Runtime/WorkflowRunContext.cs`
 - `Src/Core/VeloxDev.Core/WorkflowSystem/Templates/Helpers/Container/`
 - `Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Facade/WorkflowEngine.cs`
+- `Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Facade/ICompileEntryPoint.cs`
 - `Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Facade/CompileEntryPointRegistry.cs`
 - `Src/Extensions/VeloxDev.Extensions.DependencyInjection/WorkflowApp.cs`
 - `Src/Extensions/VeloxDev.Extensions.DependencyInjection/WorkflowServiceKindMap.cs`
 - `Src/Extensions/VeloxDev.Extensions.DependencyInjection/MicrosoftWorkflowServiceRoot.cs`
-- `Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Facade/ICompileEntryPoint.cs`
