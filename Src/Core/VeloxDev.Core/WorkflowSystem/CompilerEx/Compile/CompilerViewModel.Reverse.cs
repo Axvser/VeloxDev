@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
@@ -55,6 +55,7 @@ public sealed partial class CompilerViewModel
                     var helper = sender.GetHelper();
                     if (helper is null) continue;   // mirrors the forward walk: no helper ⇒ treated as unconnected
                     var accessCtx = new CompileContext { Sender = source, Receiver = slot, Services = compileServices };
+                    compileContextConfigurator?.Invoke(accessCtx);
                     if (!await helper.AccessAsync(accessCtx, ct).ConfigureAwait(false))
                         continue;                   // rejected edge ⇒ not an ancestor dependency
 

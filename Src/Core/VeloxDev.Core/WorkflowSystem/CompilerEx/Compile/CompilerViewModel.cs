@@ -25,6 +25,8 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 public sealed partial class CompilerViewModel
 {
     private IWorkflowServiceProvider? compileServices;
+    private Func<ICompileTimeRouter, Task<object?>>? compileTimeRouteKeyResolver;
+    private Action<CompileContext>? compileContextConfigurator;
 
     [VeloxProperty] private ObservableCollection<CompiledGraph> _graphs = [];
 
@@ -38,7 +40,9 @@ public sealed partial class CompilerViewModel
     /// Both roles return one compiled graph (multi-graph semantics) and store it in <see cref="Graphs"/>.
     /// </summary>
     public async Task<IReadOnlyList<CompiledGraph>> CompileAsync<T>(
-        T component, CompileRole role, CancellationToken ct = default)
+        T component, CompileRole role, CancellationToken ct = default,
+        Func<ICompileTimeRouter, Task<object?>>? routeKeyResolver = null,
+        Action<CompileContext>? configureContext = null)
         where T : IWorkflowComponent
     {
         if (component is not INodeComponent node)
@@ -50,7 +54,11 @@ public sealed partial class CompilerViewModel
         var graphScope = graphHost?.Services as IWorkflowServiceScope;
         using var compileScope = WorkflowServices.CreateScope(WorkflowScopeKind.Compile, graphScope);
         var previousServices = compileServices;
+        var previousRouteKeyResolver = compileTimeRouteKeyResolver;
+        var previousContextConfigurator = compileContextConfigurator;
         compileServices = compileScope is not null ? compileScope : WorkflowServices.Root;
+        compileTimeRouteKeyResolver = routeKeyResolver;
+        compileContextConfigurator = configureContext;
         try
         {
             CompiledGraph graph = role switch
@@ -69,6 +77,8 @@ public sealed partial class CompilerViewModel
         finally
         {
             compileServices = previousServices;
+            compileTimeRouteKeyResolver = previousRouteKeyResolver;
+            compileContextConfigurator = previousContextConfigurator;
         }
     }
 
@@ -107,7 +117,9 @@ public sealed partial class CompilerViewModel
                 // simply ends before the target (the target is not reached), exactly like forward semantics.
                 if (state.Cone is not null)
                     routeTable = RestrictRouteToCone(node, routeTable, state.Cone);
-                var currentKey = await router.ResolveRouteKey(null);   // compile-time payload = null
+                var currentKey = compileTimeRouteKeyResolver is { } routeKeyResolver
+                    ? await routeKeyResolver(router).ConfigureAwait(false)
+                    : await router.ResolveRouteKey(null).ConfigureAwait(false);   // compile-time payload = null
                 var isDynamic = currentKey is null;
                 var options = new ObservableCollection<BranchOption>();
                 var exits = new List<INodeComponent?>();
@@ -270,7 +282,7 @@ public sealed partial class CompilerViewModel
     }
 
     /// <summary>Flushes the current linear chain into an ChainSegment and assigns each node in the chain a compile identity.</summary>
-    private static void FlushChain(List<CompileSegment> entries, List<INodeComponent> chain,
+    private void FlushChain(List<CompileSegment> entries, List<INodeComponent> chain,
         CompileState state, int offset, IWorkflowServiceProvider? services)
     {
         if (chain.Count == 0) return;
@@ -281,7 +293,7 @@ public sealed partial class CompilerViewModel
         chain.Clear();
     }
 
-    private static void AssignCompileIdentity(INodeComponent node, int order, int chainIndex, int offset,
+    private void AssignCompileIdentity(INodeComponent node, int order, int chainIndex, int offset,
         CompileState state, IWorkflowServiceProvider? services = null)
     {
         var info = new NodeCompileInfo(
@@ -299,14 +311,16 @@ public sealed partial class CompilerViewModel
         {
             try
             {
-                aware.AttachCompileTimeContext(new CompileContext
+                var compileContext = new CompileContext
                 {
                     Order = info.Order,
                     ChainIndex = info.ChainIndex,
                     Offset = info.Offset,
                     InputNodes = info.InputNodes,
                     Services = services,
-                });
+                };
+                compileContextConfigurator?.Invoke(compileContext);
+                aware.AttachCompileTimeContext(compileContext);
             }
             catch (Exception)
             {
@@ -319,7 +333,7 @@ public sealed partial class CompilerViewModel
     /// (Order = -1). Stops at a join point (multi-input, part of the main line) or an already active node; nodes are
     /// added to visited so the main line does not process them again.
     /// </summary>
-    private static void MarkStoppedBranch(INodeComponent start, CompileState state)
+    private void MarkStoppedBranch(INodeComponent start, CompileState state)
     {
         var queue = new Queue<INodeComponent>();
         queue.Enqueue(start);
@@ -477,6 +491,7 @@ public sealed partial class CompilerViewModel
                     Receiver = receiver,
                     Services = compileServices,
                 };
+                compileContextConfigurator?.Invoke(compileCtx);
                 if (!await helper.AccessAsync(compileCtx, ct).ConfigureAwait(false))
                     continue;
                 validTargets.Add(target);
