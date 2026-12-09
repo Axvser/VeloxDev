@@ -33,16 +33,21 @@ public static partial class WorkflowApp
         => Attach(provider, null);
 
     internal static IServiceProvider Attach(IServiceProvider provider, WorkflowServiceKindMap? kinds)
+        => Attach(new MicrosoftWorkflowServiceRoot(provider, kinds), provider);
+
+    internal static IServiceProvider Attach(IWorkflowServiceRoot root, IServiceProvider provider)
     {
         // 同一个 provider 重复 Attach（例如 Host 已自动挂接后又调用 UseVeloxDev）不换 root 实例，
         // 否则 HostedService 的 StopAsync 会因为引用不同而漏摘。
+        if (ReferenceEquals(WorkflowServices.Root, root)) return provider;
+
         if (WorkflowServices.Root is MicrosoftWorkflowServiceRoot existing &&
             ReferenceEquals(existing.Identity, MicrosoftWorkflowServiceRoot.IdentityOf(provider)))
         {
             return provider;
         }
 
-        WorkflowServices.Attach(new MicrosoftWorkflowServiceRoot(provider, kinds));
+        WorkflowServices.Attach(root);
         return provider;
     }
 
@@ -151,7 +156,12 @@ public static class ServiceCollectionExtensions
         return services;
     }
 
-    /// <summary>Attaches a built host provider to the workflow helpers.</summary>
+    /// <summary>Attaches a built host provider to the workflow helpers, reusing the registered <see cref="IWorkflowServiceRoot"/> when present.</summary>
     public static IServiceProvider UseVeloxDev(this IServiceProvider provider)
-        => WorkflowApp.Attach(provider, provider.GetService(typeof(WorkflowServiceKindMap)) as WorkflowServiceKindMap);
+    {
+        if (provider.GetService(typeof(IWorkflowServiceRoot)) is IWorkflowServiceRoot root)
+            return WorkflowApp.Attach(root, provider);
+
+        return WorkflowApp.Attach(provider, provider.GetService(typeof(WorkflowServiceKindMap)) as WorkflowServiceKindMap);
+    }
 }

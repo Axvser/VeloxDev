@@ -15,7 +15,7 @@ var app = builder.Build();
 app.Run();
 ```
 
-`AddVeloxDev` 注册四组 builder、`WorkflowServiceKindMap`、`IWorkflowServiceRoot` 和 `WorkflowRootHostedService`。Host 的 `StartAsync` 会自动把 provider 接到 `WorkflowServices`，Host 型宿主不需要再写 `UseVeloxDev`。裸 `ServiceCollection` 没有 Start 相，仍需 `provider.UseVeloxDev()`（或 `WorkflowApp.Build()`）。
+`AddVeloxDev` 把四组 builder 交给 `configure`，并注册 `WorkflowServiceKindMap`、`IWorkflowServiceRoot` 和 `WorkflowRootHostedService`。Host 的 `StartAsync` 会自动把该 root 单例接到 `WorkflowServices`，Host 型宿主不需要再写 `UseVeloxDev`。裸 `ServiceCollection` 没有 Start 相，仍需 `provider.UseVeloxDev()`（或 `WorkflowApp.Build()`）；前者同样优先复用该单例。
 
 ## 编译与运行门面
 
