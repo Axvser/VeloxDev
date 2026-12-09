@@ -127,7 +127,7 @@ context.RegisterSourceOutput(
 
 | writer | 职责 | 它读的配置 | 需要注意 |
 |---|---|---|---|
-| `Writers/WorkflowWriter.cs`（最大） | `TreeAttribute/NodeAttribute/SlotAttribute/LinkAttribute` 四种模型；`WorkflowType` 1..4 分派；另支持一个**没贴特性、只重声明节点默认值**的子类路径 | 四个特性的构造参数 | 节点布局/尺寸/`RuntimeId` 的初始化代码都在这里 |
+| `Writers/WorkflowWriter.cs`（最大） | `TreeAttribute/NodeAttribute/SlotAttribute/LinkAttribute` 四种模型；`WorkflowType` 1..4 分派；另支持**没贴特性、只重声明节点默认值**与**只实现 `ICompileEntryPoint`** 两条子类路径 | 四个特性的构造参数 | 节点布局/尺寸/`RuntimeId` 的初始化代码都在这里；类或基链上有 `ICompileEntryPoint` 时，在 `InitializeWorkflow`（或 `InitializeWorkflowCore` 覆盖）里发 `CompileEntryPointRegistry.Register(this)` |
 | `Writers/MVVMWriter.cs` | 属性的 setter 体、通知事件、集合订阅、Workflow 槽位生命周期 | `VeloxPropertyAttribute` + `DetectSetterMode()` 探测基类 | 见下 |
 | `Writers/CommandWriter.cs` | 懒建 `IVeloxCommand` 属性 + 可选 `CanExecute{名}Command` partial 钩子 | `VeloxCommandAttribute`，**位置参数先读、具名参数覆盖**；名字为 `"Auto"` 时取方法名去掉 `Async` | 构造选择 `BuildSpec` + `CommandConstruction` 枚举，转换 thunk 的构造已并入其中 |
 

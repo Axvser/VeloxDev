@@ -117,9 +117,9 @@ public sealed class WorkflowDependencyInjectionTests
         using var tree = new TreeDefaultViewModel();
         tree.Services(provider);
 
-        var entry = new AwareEntryNode();
+        var entry = new EntryTestNode();
         tree.GetHelper().CreateNode(entry);
-        using var compilation = await WorkflowEngine.CompileAsync(tree);
+        await WorkflowEngine.CompileAsync(tree);
 
         Assert.IsNotNull(entry.CompileContext);
         Assert.IsNotNull(((ICompileServiceHost)entry.CompileContext!).Services);

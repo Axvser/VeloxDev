@@ -130,6 +130,8 @@ ReceiveConnection(receiverSlot) → 校验 receiver 方向 → RaiseConnecting�
 
 ### 3.3 编译 → 运行
 
+**门面只负责收集入口**：`WorkflowEngine.CompileAsync(tree)` 从 `CompileEntryPointRegistry.Snapshot(tree)` 直接取该树的入口桶，`CompileAsync(nodes)` 取批次中 `IsEntryPoint()` 为真的节点；每个入口调一次 `CompilerViewModel.CompileAsync`，多入口按挂载顺序拼接图列表。入口在生成的 `InitializeWorkflow` 里自行登记，登记表订阅 `Parent` 变化维护索引，门面不做反射扫描或父树比较。
+
 ```
 CompilerViewModel.CompileAsync<T>(node, role, ct, routeKeyResolver?, configureContext?)  CompilerEx/Compile/CompilerViewModel.cs 的 CompileAsync
   ├ CompileRole.Root     → CompileGraphAsync               CompilerViewModel.cs 的 CompileGraphAsync

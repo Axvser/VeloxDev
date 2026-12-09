@@ -24,15 +24,16 @@ Agent 扩展包复用同一个 graph scope，不另建 scope：注册 `IAgentToo
 ## 编译与运行
 
 ```csharp
-using var workflow = WorkflowEngine.Compile(tree);
-var outcome = await workflow.RunAsync();
+var graphs = await WorkflowEngine.CompileAsync(tree);
+using var run = WorkflowRunContext.Create(tree);
+var outcome = await new RuntimeEngine().RunAsync(graphs[0], run.Context);
 ```
 
-- `WorkflowEngine` 属于 Core；`Compile(entry)` 用节点所在的树。
-- 每次 `RunAsync` 从树新建 run scope，默认跑 `Graphs[0]`；多图用 `RunAsync(graph)`。
-- 手动运行用 `using var run = WorkflowRunContext.Create(tree);`。
-- 入口：树上的唯一 `[WorkflowEntry]` 节点；或用 `CompileOptions.Entry` / `Compile(entry)` 指定。
-- 编译失败抛 `WorkflowCompilationException`，错误在 `Errors` 列表；入口找不到/多个也走这个异常。
+- `WorkflowEngine` 属于 Core，直接返回 `IReadOnlyList<CompiledGraph>`。
+- tree 重载编译 `CompileEntryPointRegistry.Snapshot(tree)` 的入口桶；node 重载接收 `IReadOnlyList<INodeComponent>`，只编译 `IsEntryPoint()` 为 true 的项。
+- 入口节点实现 `ICompileEntryPoint`；生成器沿类与基链识别，并在 `InitializeWorkflow` 里登记。
+- 手动运行用 `using var run = WorkflowRunContext.Create(tree);` 配 `RuntimeEngine.RunAsync(graph, run.Context, ct)`。
+- 编译失败或无入口抛 `WorkflowCompilationException`，错误在 `Errors` 列表。
 - `CompileOptions` 的 `RouteKeyResolver`、`ConfigureContext` 直接传给 `CompilerViewModel`。
 
 ## 新增一个转发面
@@ -60,7 +61,7 @@ var outcome = await workflow.RunAsync();
 - 不要在 `Closing` 之后继续调用 handler；容器 Helper 已在 `Closing` 解绑事件并随后释放 scope。
 - 未挂树、未绑定的组件没有容器上下文；application locator 只通过已绑定的 graph scope 可见。
 - 重绑同一棵树会释放旧 graph scope 并按新 provider 重建；不要把重绑当成热替换而不处理旧 scope 资源。
-- 树里不要放多个 `[WorkflowEntry]`；`Compile(tree)` 会抛 `EntryAmbiguous`，需要显式 `Entry`。
+- 不要让入口节点绕过生成的 `InitializeWorkflow`：`CompileAsync(tree)` 只读登记表，未登记的入口不会被编译；显式批次重载可传节点。
 
 ## 无宿主 / 测试
 

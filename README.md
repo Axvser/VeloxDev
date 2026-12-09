@@ -134,9 +134,11 @@ dotnet add package VeloxDev.Extensions.Telemetry
 
 ```csharp
 [WorkflowBuilder.Node<BiasNodeHelper>]
-public partial class BiasNodeViewModel
+public partial class BiasNodeViewModel : ICompileEntryPoint
 {
     public BiasNodeViewModel() => InitializeWorkflow();
+
+    public Task<bool> IsEntryPoint() => Task.FromResult(true);
 
     [VeloxProperty] public partial SlotViewModel Input { get; set; }
     [VeloxProperty] public partial SlotViewModel Output { get; set; }
@@ -196,8 +198,9 @@ builder.Services.AddVeloxTelemetry(o =>
 var app = builder.Build();
 tree.Services(app.Services);
 
-using var workflow = WorkflowEngine.Compile(tree);
-var outcome = await workflow.RunAsync();
+var graphs = await WorkflowEngine.CompileAsync(tree);
+using var run = WorkflowRunContext.Create(tree);
+var outcome = await new RuntimeEngine().RunAsync(graphs[0], run.Context);
 ```
 
 Each block registers services at the lifetime that owns them; the node class and helper are ordinary code, and the view is an item template.
