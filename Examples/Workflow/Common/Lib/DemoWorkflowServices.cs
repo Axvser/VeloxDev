@@ -56,20 +56,23 @@ public static class DemoWorkflowServices
     private static readonly object Gate = new();
     private static ServiceProvider? provider;
 
-    public static void EnsureAttached()
+    /// <summary>Binds the demo container to <paramref name="tree"/>, building it on first use.</summary>
+    public static void Bind(ITreeComponent tree)
     {
-        if (WorkflowServices.Root is not null) return;
-
+        ServiceProvider services;
         lock (Gate)
         {
-            if (WorkflowServices.Root is not null) return;
+            if (provider is null)
+            {
+                var collection = new ServiceCollection();
+                collection.AddVeloxDev(workflow =>
+                    workflow.ApplicationServices.AddSingleton<IHelperLocator>(new DemoHelperLocator()));
+                provider = collection.BuildServiceProvider();
+            }
 
-            var services = new ServiceCollection();
-            services.AddVeloxDev(workflow =>
-                workflow.ApplicationServices.AddSingleton<IHelperLocator>(new DemoHelperLocator()));
-
-            provider = services.BuildServiceProvider();
-            provider.UseVeloxDev();
+            services = provider;
         }
+
+        tree.Services(services);
     }
 }

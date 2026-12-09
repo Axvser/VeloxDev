@@ -9,13 +9,6 @@ namespace VeloxDev.Extensions.Telemetry.Test;
 [DoNotParallelize]
 public sealed class TelemetryDependencyInjectionTests
 {
-    [TestCleanup]
-    public void Cleanup()
-    {
-        if (WorkflowServices.Detach() is IDisposable disposable)
-            disposable.Dispose();
-    }
-
     [TestMethod]
     public void AddVeloxTelemetry_AttachesWhenTheRunIsCreated()
     {
@@ -24,9 +17,10 @@ public sealed class TelemetryDependencyInjectionTests
         services.AddVeloxDev();
 
         using var provider = services.BuildServiceProvider();
-        provider.UseVeloxDev();
+        using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
 
-        using var run = WorkflowApp.CreateRun();
+        using var run = WorkflowRunContext.Create(tree);
         Assert.IsNotNull(run.Context.Observer);
         Assert.IsNotNull(run.Context.ErrorSink);
     }

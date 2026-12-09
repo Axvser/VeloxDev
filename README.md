@@ -194,8 +194,10 @@ builder.Services.AddVeloxTelemetry(o =>
     o.OtlpEndpoint = new Uri("http://localhost:4318"));
 
 var app = builder.Build();
-app.Services.UseVeloxDev();
-using var run = WorkflowApp.CreateRun(tree);
+tree.Services(app.Services);
+
+using var workflow = new WorkflowEngine().Compile(tree);
+var outcome = await workflow.RunAsync();
 ```
 
 Each block registers services at the lifetime that owns them; the node class and helper are ordinary code, and the view is an item template.

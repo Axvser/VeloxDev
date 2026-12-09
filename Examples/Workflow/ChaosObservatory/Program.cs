@@ -44,9 +44,9 @@ services.AddScoped<SiteConfigurator>();
 services.AddScoped<IRuntimeContextConfigurator>(sp => sp.GetRequiredService<SiteConfigurator>());
 
 using var provider = services.BuildServiceProvider();
-provider.UseVeloxDev();
 
 using var tree = new TreeDefaultViewModel();
+tree.Services(provider);
 var runNumber = 0;
 var graph = BuildGraph(tree, site, () => Volatile.Read(ref runNumber));
 var compiler = new CompilerViewModel();
@@ -65,7 +65,7 @@ try
     while (!stop.IsCancellationRequested)
     {
         Volatile.Write(ref runNumber, completed);
-        using var run = WorkflowApp.CreateRun(tree);
+        using var run = WorkflowRunContext.Create(tree);
         Console.WriteLine($"run {completed + 1}: {run.Context.RunId ?? "(new)"}");
         try
         {

@@ -1,32 +1,35 @@
 ﻿# VeloxDev.Extensions.DependencyInjection — 扩展
 
-## 宿主注册
+## 组合与绑定
 
 ```csharp
-builder.Services.AddVeloxDev(workflow =>
+var services = new ServiceCollection();
+services.AddVeloxDev(workflow =>
 {
     workflow.GraphServices.AddSingleton<ITreeScopeHandler, MyTreeRules>();
     workflow.GraphServices.AddSingleton<INodeScopeEvents, AuditEvents>();
     workflow.GraphServices.AddScoped<IInputScopeHandler, InputTrace>();
     workflow.RuntimeServices.AddScoped<INodeScopeHandler, RunSandbox>();
 });
+using var provider = services.BuildServiceProvider();
 
-var app = builder.Build();
-app.Run();
+using var tree = new TreeDefaultViewModel();
+tree.Services(provider);
 ```
 
-`AddVeloxDev` 把四组 builder 交给 `configure`，并注册 `WorkflowServiceKindMap`、`IWorkflowServiceRoot` 和 `WorkflowRootHostedService`。Host 的 `StartAsync` 会自动把该 root 单例接到 `WorkflowServices`，Host 型宿主不需要再写 `UseVeloxDev`。裸 `ServiceCollection` 没有 Start 相，仍需 `provider.UseVeloxDev()`（或 `WorkflowApp.Build()`）；前者同样优先复用该单例。
+`AddVeloxDev` 把四组 builder 交给 `configure`，并注册 `WorkflowServiceKindMap` 与 `IWorkflowServiceRoot` 单例。`tree.Services(provider)` 解析该单例并交给树或 Helper；每个树绑定自己的 provider，进程内可并存多个容器。绑定前已安装的组件会在 `Changed` 后重新解析 handler 与 helper；已关闭的树不能再绑定。
 
-## 编译与运行门面
+## 编译与运行
 
 ```csharp
-using var workflow = WorkflowApp.Compile(tree);
-var outcome = await workflow.RunAsync(ct);
+using var workflow = new WorkflowEngine().Compile(tree);
+var outcome = await workflow.RunAsync();
 ```
 
-- `Compile` 返回未编译对象；`CompileAsync` 懒编译并返回 `IReadOnlyList<CompiledGraph>`。
+- `WorkflowEngine` 属于 Core；`Compile(entry)` 用节点所在的树。
+- 每次 `RunAsync` 从树新建 run scope，默认跑 `Graphs[0]`；多图用 `RunAsync(graph)`。
+- 手动运行用 `using var run = WorkflowRunContext.Create(tree);`。
 - 入口：树上的唯一 `[WorkflowEntry]` 节点；或用 `WorkflowCompileOptions.Entry` / `Compile(entry)` 指定。
-- 每次 `RunAsync` 新建 run scope，默认跑 `Graphs[0]`；多图用 `RunAsync(graph)`。
 - 编译失败抛 `WorkflowCompilationException`，错误在 `Errors` 列表；入口找不到/多个也走这个异常。
 - `WorkflowCompileOptions` 的 `RouteKeyResolver`、`ConfigureContext` 直接传给 `CompilerViewModel`。
 
@@ -53,17 +56,20 @@ var outcome = await workflow.RunAsync(ct);
 - 不要用 `IEnumerable<T>` 自行枚举 scope；门禁按元素类型过滤且 graph-owned 会向父 scope 延迟，直接拿 `provider.GetService` 会绕过这条规则。
 - 不要把有状态 handler 注册成 Singleton 却依赖 graph-scoped 服务；它会在首次解析的树里被永久捕获。
 - 不要在 `Closing` 之后继续调用 handler；容器 Helper 已在 `Closing` 解绑事件并随后释放 scope。
-- Host 型宿主已经自动 attach，不要再依赖“懒构建独占 provider”；裸容器仍必须有一次 `UseVeloxDev` / `Build`。
+- 未挂树、未绑定的组件没有容器上下文；application locator 只通过已绑定的 graph scope 可见。
+- 重绑同一棵树会释放旧 graph scope 并按新 provider 重建；不要把重绑当成热替换而不处理旧 scope 资源。
 - 树里不要放多个 `[WorkflowEntry]`；`Compile(tree)` 会抛 `EntryAmbiguous`，需要显式 `Entry`。
 
 ## 无宿主 / 测试
 
 ```csharp
 WorkflowApp.GraphServices.AddSingleton<INodeScopeHandler>(new MyHandler());
-var provider = WorkflowApp.Build();
+using var provider = WorkflowApp.Build();
 
-using var run = WorkflowApp.CreateRun(tree);
+using var tree = new TreeDefaultViewModel();
+tree.Services(provider);
+using var run = WorkflowRunContext.Create(tree);
 await new RuntimeEngine().RunAsync(graph, run.Context, ct);
 ```
 
-测试结束用 `WorkflowServices.Detach()`；每个测试独立 provider，避免静态 root 串台。
+测试各自建 provider 并绑定自己的树；没有共享静态状态需要清理。

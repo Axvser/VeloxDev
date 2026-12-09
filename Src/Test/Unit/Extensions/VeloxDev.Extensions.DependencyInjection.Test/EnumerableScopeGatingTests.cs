@@ -13,21 +13,15 @@ namespace VeloxDev.Extensions.DependencyInjection.Test;
 public sealed class EnumerableScopeGatingTests
 {
     [TestCleanup]
-    public void Cleanup()
-    {
-        if (WorkflowServices.Detach() is IDisposable disposable)
-            disposable.Dispose();
-        WorkflowScopeDiagnostics.Reset();
-    }
+    public void Cleanup() => WorkflowScopeDiagnostics.Reset();
 
     [TestMethod]
     public void GraphOnlyHandler_IsHiddenFromTheApplicationRoot()
     {
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<IProbeHandler>(new ProbeHandler("graph")));
-        provider.UseVeloxDev();
 
-        var root = WorkflowServices.Root!;
+        var root = RootOf(provider);
         Assert.IsTrue(root.TryGet<IEnumerable<IProbeHandler>>(out var handlers));
         Assert.AreEqual(0, handlers.Count());
     }
@@ -37,14 +31,13 @@ public sealed class EnumerableScopeGatingTests
     {
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<IProbeHandler>(new ProbeHandler("graph")));
-        provider.UseVeloxDev();
 
-        using var graph = WorkflowServices.CreateScope(WorkflowScopeKind.Graph);
-        Assert.IsTrue(graph!.TryGet<IEnumerable<IProbeHandler>>(out var graphHandlers));
+        using var graph = RootOf(provider).CreateScope(WorkflowScopeKind.Graph);
+        Assert.IsTrue(graph.TryGet<IEnumerable<IProbeHandler>>(out var graphHandlers));
         var graphHandler = graphHandlers.Single();
 
-        using var run = WorkflowServices.CreateScope(WorkflowScopeKind.Runtime, graph);
-        Assert.IsTrue(run!.TryGet<IEnumerable<IProbeHandler>>(out var runHandlers));
+        using var run = graph.CreateScope(WorkflowScopeKind.Runtime);
+        Assert.IsTrue(run.TryGet<IEnumerable<IProbeHandler>>(out var runHandlers));
         Assert.AreSame(graphHandler, runHandlers.Single());
     }
 
@@ -53,14 +46,13 @@ public sealed class EnumerableScopeGatingTests
     {
         using var provider = Build(configuration =>
             configuration.RuntimeServices.AddSingleton<IProbeHandler>(new ProbeHandler("run")));
-        provider.UseVeloxDev();
 
-        using var graph = WorkflowServices.CreateScope(WorkflowScopeKind.Graph);
-        Assert.IsTrue(graph!.TryGet<IEnumerable<IProbeHandler>>(out var graphHandlers));
+        using var graph = RootOf(provider).CreateScope(WorkflowScopeKind.Graph);
+        Assert.IsTrue(graph.TryGet<IEnumerable<IProbeHandler>>(out var graphHandlers));
         Assert.AreEqual(0, graphHandlers.Count());
 
-        using var run = WorkflowServices.CreateScope(WorkflowScopeKind.Runtime, graph);
-        Assert.IsTrue(run!.TryGet<IEnumerable<IProbeHandler>>(out var runHandlers));
+        using var run = graph.CreateScope(WorkflowScopeKind.Runtime);
+        Assert.IsTrue(run.TryGet<IEnumerable<IProbeHandler>>(out var runHandlers));
         Assert.AreEqual("run", runHandlers.Single().Name);
     }
 
@@ -69,18 +61,17 @@ public sealed class EnumerableScopeGatingTests
     {
         using var provider = Build(configuration =>
             configuration.CompileTimeServices.AddSingleton<IProbeHandler>(new ProbeHandler("compile")));
-        provider.UseVeloxDev();
 
-        using var graph = WorkflowServices.CreateScope(WorkflowScopeKind.Graph);
-        Assert.IsTrue(graph!.TryGet<IEnumerable<IProbeHandler>>(out var graphHandlers));
+        using var graph = RootOf(provider).CreateScope(WorkflowScopeKind.Graph);
+        Assert.IsTrue(graph.TryGet<IEnumerable<IProbeHandler>>(out var graphHandlers));
         Assert.AreEqual(0, graphHandlers.Count());
 
-        using var run = WorkflowServices.CreateScope(WorkflowScopeKind.Runtime, graph);
-        Assert.IsTrue(run!.TryGet<IEnumerable<IProbeHandler>>(out var runHandlers));
+        using var run = graph.CreateScope(WorkflowScopeKind.Runtime);
+        Assert.IsTrue(run.TryGet<IEnumerable<IProbeHandler>>(out var runHandlers));
         Assert.AreEqual(0, runHandlers.Count());
 
-        using var compile = WorkflowServices.CreateScope(WorkflowScopeKind.Compile, graph);
-        Assert.IsTrue(compile!.TryGet<IEnumerable<IProbeHandler>>(out var compileHandlers));
+        using var compile = graph.CreateScope(WorkflowScopeKind.Compile);
+        Assert.IsTrue(compile.TryGet<IEnumerable<IProbeHandler>>(out var compileHandlers));
         Assert.AreEqual("compile", compileHandlers.Single().Name);
     }
 
@@ -93,10 +84,9 @@ public sealed class EnumerableScopeGatingTests
             configuration.GraphServices.AddSingleton<IProbeHandler>(new ProbeHandler("second"));
             configuration.GraphServices.AddSingleton<IProbeHandler>(new ProbeHandler("third"));
         });
-        provider.UseVeloxDev();
 
-        using var graph = WorkflowServices.CreateScope(WorkflowScopeKind.Graph);
-        Assert.IsTrue(graph!.TryGet<IEnumerable<IProbeHandler>>(out var handlers));
+        using var graph = RootOf(provider).CreateScope(WorkflowScopeKind.Graph);
+        Assert.IsTrue(graph.TryGet<IEnumerable<IProbeHandler>>(out var handlers));
         CollectionAssert.AreEqual(
             new[] { "first", "second", "third" },
             handlers.Select(handler => handler.Name).ToArray());
@@ -123,15 +113,18 @@ public sealed class EnumerableScopeGatingTests
         var hostHandler = new ProbeHandler("host");
         using var provider = Build(configuration => { }, services =>
             services.AddSingleton<IProbeHandler>(hostHandler));
-        provider.UseVeloxDev();
 
-        Assert.IsTrue(WorkflowServices.Root!.TryGet<IEnumerable<IProbeHandler>>(out var rootHandlers));
+        var root = RootOf(provider);
+        Assert.IsTrue(root.TryGet<IEnumerable<IProbeHandler>>(out var rootHandlers));
         Assert.AreSame(hostHandler, rootHandlers.Single());
 
-        using var graph = WorkflowServices.CreateScope(WorkflowScopeKind.Graph);
-        Assert.IsTrue(graph!.TryGet<IEnumerable<IProbeHandler>>(out var graphHandlers));
+        using var graph = root.CreateScope(WorkflowScopeKind.Graph);
+        Assert.IsTrue(graph.TryGet<IEnumerable<IProbeHandler>>(out var graphHandlers));
         Assert.AreSame(hostHandler, graphHandlers.Single());
     }
+
+    private static IWorkflowServiceRoot RootOf(IServiceProvider provider)
+        => provider.GetRequiredService<IWorkflowServiceRoot>();
 
     private static ServiceProvider Build(
         Action<WorkflowServiceConfiguration> configure,

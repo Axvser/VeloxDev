@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 
-namespace VeloxDev.Extensions.DependencyInjection;
+namespace VeloxDev.WorkflowSystem;
 
 /// <summary>Raised when a workflow cannot be compiled.</summary>
 public sealed class WorkflowCompilationException : Exception

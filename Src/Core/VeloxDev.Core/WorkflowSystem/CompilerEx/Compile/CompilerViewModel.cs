@@ -52,11 +52,11 @@ public sealed partial class CompilerViewModel
         var graphHost = node.Parent as IGraphServiceHost
             ?? node.Parent?.GetHelper() as IGraphServiceHost;
         var graphScope = graphHost?.Services as IWorkflowServiceScope;
-        using var compileScope = WorkflowServices.CreateScope(WorkflowScopeKind.Compile, graphScope);
+        using var compileScope = WorkflowScopeFactory.TryCreate(WorkflowScopeKind.Compile, graphScope);
         var previousServices = compileServices;
         var previousRouteKeyResolver = compileTimeRouteKeyResolver;
         var previousContextConfigurator = compileContextConfigurator;
-        compileServices = compileScope is not null ? compileScope : WorkflowServices.Root;
+        compileServices = compileScope;
         compileTimeRouteKeyResolver = routeKeyResolver;
         compileContextConfigurator = configureContext;
         try

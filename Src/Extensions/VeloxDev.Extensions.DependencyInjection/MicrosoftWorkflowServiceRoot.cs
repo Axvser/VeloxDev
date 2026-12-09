@@ -18,13 +18,6 @@ internal sealed class MicrosoftWorkflowServiceRoot : IWorkflowServiceRoot
 
     internal IServiceProvider Provider => root;
 
-    // ServiceProvider 与它内部的根 scope 是两个对象；IServiceProvider 注入拿到的是后者。
-    // 用根 scope 作为身份，UseVeloxDev 与 HostedService 才能认出“同一个 provider”。
-    internal object Identity => IdentityOf(root);
-
-    internal static object IdentityOf(IServiceProvider provider)
-        => provider.GetService(typeof(IServiceProvider)) ?? provider;
-
     public object? GetService(Type serviceType)
     {
         if (WorkflowServiceEnumerable.TryGetElement(serviceType, out var elementType))

@@ -10,7 +10,7 @@ public static class TelemetryServiceCollectionExtensions
 {
     /// <summary>
     /// Registers a scoped <see cref="TelemetryConfigurator"/> that attaches the bridge to every
-    /// <see cref="RuntimeContext"/> created through <c>WorkflowApp.CreateRun</c>.
+    /// <see cref="RuntimeContext"/> created through <see cref="WorkflowRunContext.Create"/>.
     /// </summary>
     public static IServiceCollection AddVeloxTelemetry(
         this IServiceCollection services,

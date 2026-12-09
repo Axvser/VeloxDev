@@ -14,22 +14,19 @@ namespace VeloxDev.Extensions.DependencyInjection.Test;
 [DoNotParallelize]
 public sealed class WorkflowCompileFacadeTests
 {
+    private static readonly WorkflowEngine Engine = new();
+
     [TestCleanup]
-    public void Cleanup()
-    {
-        if (WorkflowServices.Detach() is IDisposable disposable)
-            disposable.Dispose();
-        WorkflowScopeDiagnostics.Reset();
-    }
+    public void Cleanup() => WorkflowScopeDiagnostics.Reset();
 
     [TestMethod]
     public async Task Compile_ReturnsUncompiledObject_AndResolvesTheMarkedEntry()
     {
         using var provider = BuildProvider();
-        using var tree = new TreeDefaultViewModel();
+        using var tree = CreateTree(provider);
         var entry = Add(tree, new EntryTestNode());
 
-        var compilation = WorkflowApp.Compile(tree);
+        var compilation = Engine.Compile(tree);
 
         Assert.IsFalse(compilation.IsCompiled);
         Assert.AreSame(entry, compilation.Entry);
@@ -45,10 +42,10 @@ public sealed class WorkflowCompileFacadeTests
     public async Task CompileFromEntryNode_UsesItsParentTree()
     {
         using var provider = BuildProvider();
-        using var tree = new TreeDefaultViewModel();
+        using var tree = CreateTree(provider);
         var entry = Add(tree, new EntryTestNode());
 
-        var compilation = WorkflowApp.Compile(entry);
+        var compilation = Engine.Compile(entry);
         await compilation.CompileAsync();
 
         Assert.AreSame(tree, compilation.Tree);
@@ -59,10 +56,10 @@ public sealed class WorkflowCompileFacadeTests
     public void Compile_WithoutEntry_ThrowsEntryNotFound()
     {
         using var provider = BuildProvider();
-        using var tree = new TreeDefaultViewModel();
+        using var tree = CreateTree(provider);
         Add(tree, new PlainTestNode());
 
-        var exception = Assert.ThrowsExactly<WorkflowCompilationException>(() => WorkflowApp.Compile(tree));
+        var exception = Assert.ThrowsExactly<WorkflowCompilationException>(() => Engine.Compile(tree));
 
         Assert.AreEqual(1, exception.Errors.Count);
         Assert.AreEqual("EntryNotFound", exception.Errors[0].Code);
@@ -72,11 +69,11 @@ public sealed class WorkflowCompileFacadeTests
     public void Compile_WithTwoEntries_ThrowsEntryAmbiguous()
     {
         using var provider = BuildProvider();
-        using var tree = new TreeDefaultViewModel();
+        using var tree = CreateTree(provider);
         Add(tree, new EntryTestNode());
         Add(tree, new OtherEntryTestNode());
 
-        var exception = Assert.ThrowsExactly<WorkflowCompilationException>(() => WorkflowApp.Compile(tree));
+        var exception = Assert.ThrowsExactly<WorkflowCompilationException>(() => Engine.Compile(tree));
 
         Assert.AreEqual(1, exception.Errors.Count);
         Assert.AreEqual("EntryAmbiguous", exception.Errors[0].Code);
@@ -87,7 +84,7 @@ public sealed class WorkflowCompileFacadeTests
     {
         using var provider = BuildProvider();
         var exception = Assert.ThrowsExactly<WorkflowCompilationException>(
-            () => WorkflowApp.Compile(new EntryTestNode()));
+            () => Engine.Compile(new EntryTestNode()));
 
         Assert.AreEqual(1, exception.Errors.Count);
         Assert.AreEqual("EntryNotMounted", exception.Errors[0].Code);
@@ -97,9 +94,9 @@ public sealed class WorkflowCompileFacadeTests
     public async Task RunAsync_CreatesOneRunScopePerCall()
     {
         using var provider = BuildProvider();
-        using var tree = new TreeDefaultViewModel();
+        using var tree = CreateTree(provider);
         Add(tree, new EntryTestNode());
-        using var compilation = await WorkflowApp.CompileAsync(tree);
+        using var compilation = await Engine.CompileAsync(tree);
         WorkflowScopeDiagnostics.Reset();
 
         var first = await compilation.RunAsync();
@@ -115,9 +112,9 @@ public sealed class WorkflowCompileFacadeTests
     public async Task RunAsync_CompilesLazily()
     {
         using var provider = BuildProvider();
-        using var tree = new TreeDefaultViewModel();
+        using var tree = CreateTree(provider);
         Add(tree, new EntryTestNode());
-        using var compilation = WorkflowApp.Compile(tree);
+        using var compilation = Engine.Compile(tree);
 
         Assert.IsFalse(compilation.IsCompiled);
         await compilation.RunAsync();
@@ -128,9 +125,9 @@ public sealed class WorkflowCompileFacadeTests
     public async Task ConfigureContext_RunsBeforeTheNodeReceivesIt()
     {
         using var provider = BuildProvider();
-        using var tree = new TreeDefaultViewModel();
+        using var tree = CreateTree(provider);
         var entry = Add(tree, new AwareEntryNode());
-        using var compilation = WorkflowApp.Compile(tree, new WorkflowCompileOptions
+        using var compilation = Engine.Compile(tree, new WorkflowCompileOptions
         {
             ConfigureContext = context => context.Offset = 42,
         });
@@ -145,10 +142,10 @@ public sealed class WorkflowCompileFacadeTests
     public async Task RouteKeyResolver_ReplacesTheCompileTimePayload()
     {
         using var provider = BuildProvider();
-        using var tree = new TreeDefaultViewModel();
+        using var tree = CreateTree(provider);
         Add(tree, new RouterEntryNode());
         var calls = 0;
-        using var compilation = WorkflowApp.Compile(tree, new WorkflowCompileOptions
+        using var compilation = Engine.Compile(tree, new WorkflowCompileOptions
         {
             RouteKeyResolver = _ =>
             {
@@ -166,9 +163,9 @@ public sealed class WorkflowCompileFacadeTests
     public async Task CompileAsync_WrapsCompilerFailures()
     {
         using var provider = BuildProvider();
-        using var tree = new TreeDefaultViewModel();
+        using var tree = CreateTree(provider);
         Add(tree, new ThrowingRouterEntryNode());
-        using var compilation = WorkflowApp.Compile(tree);
+        using var compilation = Engine.Compile(tree);
 
         var exception = await Assert.ThrowsExactlyAsync<WorkflowCompilationException>(
             () => compilation.CompileAsync());
@@ -180,12 +177,16 @@ public sealed class WorkflowCompileFacadeTests
 
     private static ServiceProvider BuildProvider()
     {
-        WorkflowServices.Detach();
         var services = new ServiceCollection();
         services.AddVeloxDev(_ => { });
-        var provider = services.BuildServiceProvider();
-        provider.UseVeloxDev();
-        return provider;
+        return services.BuildServiceProvider();
+    }
+
+    private static TreeDefaultViewModel CreateTree(IServiceProvider provider)
+    {
+        var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
+        return tree;
     }
 
     private static T Add<T>(ITreeComponent tree, T node) where T : INodeComponent

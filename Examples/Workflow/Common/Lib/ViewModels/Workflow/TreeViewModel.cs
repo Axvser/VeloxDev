@@ -19,12 +19,12 @@ public partial class TreeViewModel
 {
     public TreeViewModel()
     {
-        DemoWorkflowServices.EnsureAttached();
         // 按属性取集合而不是把字段交出去：反序列化可能替换 ExecutionLog 实例。
         Runs = new WorkflowRunCatalog(() => ExecutionLog) { Tree = this };
         Runs.Changed += OnRunsChanged;
 
         InitializeWorkflow();
+        DemoWorkflowServices.Bind(this);
         SubscribeTranscript();
 
         // 侧栏的两行计数（七家同一口径）跟着这三处变化走：总数挂在 Nodes/Links，可见数挂在虚拟化集合。

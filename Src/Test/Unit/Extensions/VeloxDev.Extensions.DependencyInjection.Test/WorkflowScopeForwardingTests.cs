@@ -15,12 +15,7 @@ namespace VeloxDev.Extensions.DependencyInjection.Test;
 public sealed class WorkflowScopeForwardingTests
 {
     [TestCleanup]
-    public void Cleanup()
-    {
-        if (WorkflowServices.Detach() is IDisposable disposable)
-            disposable.Dispose();
-        WorkflowScopeDiagnostics.Reset();
-    }
+    public void Cleanup() => WorkflowScopeDiagnostics.Reset();
 
     [TestMethod]
     public void GraphNodeHandler_DecoratesReceiveAndCallsTheBasePath()
@@ -28,9 +23,9 @@ public sealed class WorkflowScopeForwardingTests
         var handler = new NodeProbe();
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<INodeScopeHandler>(handler));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -51,9 +46,9 @@ public sealed class WorkflowScopeForwardingTests
         var handler = new NodeProbe { ShortCircuitResult = "handled" };
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<INodeScopeHandler>(handler));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -70,9 +65,9 @@ public sealed class WorkflowScopeForwardingTests
         var handler = new NodeProbe();
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<INodeScopeHandler>(handler));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -89,12 +84,12 @@ public sealed class WorkflowScopeForwardingTests
         var runHandler = new NodeProbe { ShortCircuitResult = "run" };
         using var provider = Build(configuration =>
             configuration.RuntimeServices.AddSingleton<INodeScopeHandler>(runHandler));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
-        using var run = WorkflowApp.CreateRun(tree);
+        using var run = WorkflowRunContext.Create(tree);
 
         var result = node.GetHelper().ReceiveAsync(run.Context, CancellationToken.None)
             .GetAwaiter().GetResult();
@@ -109,9 +104,9 @@ public sealed class WorkflowScopeForwardingTests
         var handler = new TreeProbe { ValidationResult = false };
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<ITreeScopeHandler>(handler));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var sender = new SlotDefaultViewModel();
         var receiver = new SlotDefaultViewModel();
 
@@ -127,9 +122,9 @@ public sealed class WorkflowScopeForwardingTests
         var handler = new LifecycleProbe();
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<IWorkflowScopeLifecycleHandler>(handler));
-        provider.UseVeloxDev();
 
         var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -146,9 +141,9 @@ public sealed class WorkflowScopeForwardingTests
         var handler = new TreeEventsProbe();
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<ITreeScopeEvents>(handler));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -161,9 +156,9 @@ public sealed class WorkflowScopeForwardingTests
         var handler = new NodeEventsProbe();
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<INodeScopeEvents>(handler));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
         node.GetHelper().CreateSlot(new SlotDefaultViewModel());
@@ -177,9 +172,9 @@ public sealed class WorkflowScopeForwardingTests
         var handler = new InputProbe();
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<IInputScopeHandler>(handler));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -205,9 +200,9 @@ public sealed class WorkflowScopeForwardingTests
         var handler = new NodeProbe { ShortCircuitResult = "graph" };
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<INodeScopeHandler>(handler));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -225,9 +220,9 @@ public sealed class WorkflowScopeForwardingTests
         var handler = new NodeProbe { ShortCircuitResult = "graph" };
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<INodeScopeHandler>(handler));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -246,9 +241,9 @@ public sealed class WorkflowScopeForwardingTests
         var handler = new NodeProbe { ShortCircuitResult = "tree" };
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<INodeScopeHandler>(handler));
-        provider.UseVeloxDev();
 
         var tree = new DiTree();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -265,9 +260,9 @@ public sealed class WorkflowScopeForwardingTests
     public void NoInputHandlers_DoesNotSubscribeToTheRelay()
     {
         using var provider = Build(configuration => { });
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -288,9 +283,9 @@ public sealed class WorkflowScopeForwardingTests
             configuration.GraphServices.AddSingleton<IInputScopeHandler>(input);
             configuration.GraphServices.AddSingleton<ITreeScopeEvents>(events);
         });
-        provider.UseVeloxDev();
 
         var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
         Assert.AreEqual(1, events.NodeAddedCalls);
@@ -312,7 +307,6 @@ public sealed class WorkflowScopeForwardingTests
         var handler = new NodeProbe();
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<INodeScopeHandler>(handler));
-        provider.UseVeloxDev();
 
         var node = new ExplicitNode();
         node.GetHelper().ReceiveAsync(new TaskContext(), CancellationToken.None)

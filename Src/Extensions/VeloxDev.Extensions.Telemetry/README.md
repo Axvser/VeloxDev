@@ -27,14 +27,17 @@ services.AddVeloxTelemetry(o =>
     o.OtlpEndpoint = new Uri("http://otel-collector:4318");
 });
 services.AddVeloxDev();
-provider.UseVeloxDev();
 
-using var run = WorkflowApp.CreateRun(tree);
+using var provider = services.BuildServiceProvider();
+using var tree = new TreeDefaultViewModel();
+tree.Services(provider);
+
+using var run = WorkflowRunContext.Create(tree);
 // run.Context.Observer / ErrorSink / CheckpointStore are already composed.
 ```
 
 `AddVeloxTelemetry` registers a scoped configurator; the run scope owns the attachment and disposes it.
-`WorkflowApp.CreateRun(tree)` creates the run as a child of the tree's graph scope, so graph-level resource
+`WorkflowRunContext.Create(tree)` creates the run as a child of the tree's graph scope, so graph-level resource
 attributes can flow into the run without a second attachment path.
 
 ## Minimal wiring

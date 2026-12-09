@@ -14,15 +14,10 @@ namespace VeloxDev.Extensions.DependencyInjection.Test;
 public sealed class WorkflowScopeLifecycleTests
 {
     [TestCleanup]
-    public void Cleanup()
-    {
-        if (WorkflowServices.Detach() is IDisposable disposable)
-            disposable.Dispose();
-        WorkflowScopeDiagnostics.Reset();
-    }
+    public void Cleanup() => WorkflowScopeDiagnostics.Reset();
 
     [TestMethod]
-    public void RootAttachedAfterTheTreeAndNode_StartsForwarding()
+    public void BindingAfterTheTreeAndNode_StartsForwarding()
     {
         var handler = new NodeProbe { ShortCircuitResult = "late" };
         using var provider = Build(configuration =>
@@ -32,7 +27,7 @@ public sealed class WorkflowScopeLifecycleTests
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
-        provider.UseVeloxDev();
+        tree.Services(provider);
 
         var result = node.GetHelper().ReceiveAsync(new TaskContext(), CancellationToken.None)
             .GetAwaiter().GetResult();
@@ -42,19 +37,46 @@ public sealed class WorkflowScopeLifecycleTests
     }
 
     [TestMethod]
-    public void RootDetached_KeepsTheExistingTreeScope()
+    public void RebindingTheTree_UsesTheNewProvider()
     {
-        var handler = new NodeProbe { ShortCircuitResult = "kept" };
+        var first = new NodeProbe { ShortCircuitResult = "first" };
+        var second = new NodeProbe { ShortCircuitResult = "second" };
+
         using var provider = Build(configuration =>
-            configuration.GraphServices.AddSingleton<INodeScopeHandler>(handler));
-        provider.UseVeloxDev();
+            configuration.GraphServices.AddSingleton<INodeScopeHandler>(first));
 
         using var tree = new TreeDefaultViewModel();
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
+        tree.Services(provider);
 
-        WorkflowServices.Detach();
+        using var replacement = Build(configuration =>
+            configuration.GraphServices.AddSingleton<INodeScopeHandler>(second));
+        tree.Services(replacement);
 
+        var result = node.GetHelper().ReceiveAsync(new TaskContext(), CancellationToken.None)
+            .GetAwaiter().GetResult();
+
+        Assert.AreEqual("second", result);
+        Assert.AreEqual(0, first.ReceiveCalls);
+    }
+
+    [TestMethod]
+    public void DisposingOneTree_DoesNotAffectAnother()
+    {
+        var handler = new NodeProbe { ShortCircuitResult = "kept" };
+        using var provider = Build(configuration =>
+            configuration.GraphServices.AddSingleton<INodeScopeHandler>(handler));
+
+        var first = new TreeDefaultViewModel();
+        first.Services(provider);
+        using var second = new TreeDefaultViewModel();
+        second.Services(provider);
+
+        first.Dispose();
+
+        var node = new NodeDefaultViewModel();
+        second.GetHelper().CreateNode(node);
         var result = node.GetHelper().ReceiveAsync(new TaskContext(), CancellationToken.None)
             .GetAwaiter().GetResult();
 
@@ -62,41 +84,20 @@ public sealed class WorkflowScopeLifecycleTests
     }
 
     [TestMethod]
-    public void RootReplacement_DoesNotMigrateAnExistingTree()
-    {
-        var first = new NodeProbe { ShortCircuitResult = "first" };
-        var second = new NodeProbe { ShortCircuitResult = "second" };
-
-        using var provider = Build(configuration =>
-            configuration.GraphServices.AddSingleton<INodeScopeHandler>(first));
-        provider.UseVeloxDev();
-
-        using var tree = new TreeDefaultViewModel();
-        var node = new NodeDefaultViewModel();
-        tree.GetHelper().CreateNode(node);
-
-        using var replacement = Build(configuration =>
-            configuration.GraphServices.AddSingleton<INodeScopeHandler>(second));
-        replacement.UseVeloxDev();
-
-        var result = node.GetHelper().ReceiveAsync(new TaskContext(), CancellationToken.None)
-            .GetAwaiter().GetResult();
-
-        Assert.AreEqual("first", result);
-        Assert.AreEqual(0, second.ReceiveCalls);
-    }
-
-    [TestMethod]
-    public void ConcurrentTreeCreation_CreatesOneScopePerTree()
+    public void ConcurrentTreeBinding_CreatesOneScopePerTree()
     {
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<INodeScopeHandler>(new NodeProbe()));
-        provider.UseVeloxDev();
         WorkflowScopeDiagnostics.Reset();
 
         const int count = 8;
         var trees = new TreeDefaultViewModel[count];
-        Parallel.For(0, count, index => trees[index] = new TreeDefaultViewModel());
+        Parallel.For(0, count, index =>
+        {
+            var tree = new TreeDefaultViewModel();
+            tree.Services(provider);
+            trees[index] = tree;
+        });
 
         Assert.AreEqual(count, WorkflowScopeDiagnostics.Snapshot.GraphCreated);
         foreach (var tree in trees) tree.Dispose();
@@ -107,9 +108,9 @@ public sealed class WorkflowScopeLifecycleTests
     public void NoHandlers_ReceiveAllocatesNothing()
     {
         using var provider = Build(configuration => { });
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
         var context = new RuntimeContext();
@@ -135,9 +136,9 @@ public sealed class WorkflowScopeLifecycleTests
         var handler = new NodeProbe();
         using var provider = Build(configuration =>
             configuration.GraphServices.AddSingleton<INodeScopeHandler>(handler));
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
         var context = new RuntimeContext();

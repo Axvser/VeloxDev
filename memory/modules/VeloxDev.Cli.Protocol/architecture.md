@@ -11,7 +11,7 @@
 3. `Dispose()`：会话销毁时释放。
 
 CLI 侧的实现是 `Src/Cli/VeloxDev.Cli/CliPluginHost.cs`；本包只定义接口、`CliServiceScope` 与
-`CliServiceLifetime`，不认识 `WorkflowServices` 或 `WorkflowServiceConfiguration`。
+`CliServiceLifetime`，不认识 `IWorkflowServiceRoot`、`IServiceProvider` 或 `WorkflowServiceConfiguration`。
 
 ## 二、依赖方向
 

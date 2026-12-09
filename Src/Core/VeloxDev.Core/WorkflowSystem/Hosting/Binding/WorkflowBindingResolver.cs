@@ -4,7 +4,7 @@ using System.Threading;
 namespace VeloxDev.WorkflowSystem;
 
 
-/// <summary>Resolves a component's binding from its graph scope, then the application root.</summary>
+/// <summary>Resolves a component's binding from the graph scope of the tree it belongs to.</summary>
 public static class WorkflowBindingResolver
 {
     /// <summary>Locates a custom binding or returns <c>null</c> when the default should be used.</summary>
@@ -13,10 +13,6 @@ public static class WorkflowBindingResolver
         if (HostOf(component)?.Services is { } graph &&
             TryGet(graph, out IBindingLocator graphLocator))
             return graphLocator.Locate(component);
-
-        if (WorkflowServices.Root is { } root &&
-            TryGet(root, out IBindingLocator applicationLocator))
-            return applicationLocator.Locate(component);
 
         return null;
     }

@@ -12,17 +12,11 @@ namespace VeloxDev.Extensions.DependencyInjection.Test;
 public sealed class WorkflowDependencyInjectionTests
 {
     [TestCleanup]
-    public void Cleanup()
-    {
-        if (WorkflowServices.Detach() is IDisposable disposable)
-            disposable.Dispose();
-        WorkflowScopeDiagnostics.Reset();
-    }
+    public void Cleanup() => WorkflowScopeDiagnostics.Reset();
 
     [TestMethod]
     public void NoContainer_ContainerHelperFallsBackToStandardBehaviour()
     {
-        WorkflowServices.Detach();
         var node = new NodeDefaultViewModel();
 
         Assert.IsInstanceOfType<ContainerNodeHelper>(node.GetHelper());
@@ -39,9 +33,9 @@ public sealed class WorkflowDependencyInjectionTests
         {
             services.AddSingleton<INodeReceiveBehavior>(behaviour);
         });
-        WorkflowApp.Attach(provider);
 
-        var tree = new TreeDefaultViewModel();
+        using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
 
@@ -59,10 +53,9 @@ public sealed class WorkflowDependencyInjectionTests
         {
             services.AddScoped<INodeReceiveBehavior>(_ => new RecordingBehaviour(Guid.NewGuid().ToString("N")));
         });
-        WorkflowApp.Attach(provider);
 
-        var first = CreateNodeInNewTree();
-        var second = CreateNodeInNewTree();
+        var first = CreateNodeInNewTree(provider);
+        var second = CreateNodeInNewTree(provider);
         var firstResult = first.GetHelper().ReceiveAsync(new TaskContext(), CancellationToken.None)
             .GetAwaiter().GetResult();
         var secondResult = second.GetHelper().ReceiveAsync(new TaskContext(), CancellationToken.None)
@@ -86,9 +79,11 @@ public sealed class WorkflowDependencyInjectionTests
                 RunTimeout = TimeSpan.FromMinutes(3),
             });
         });
-        WorkflowApp.Attach(provider);
 
-        using var run = WorkflowApp.CreateRun();
+        using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
+
+        using var run = WorkflowRunContext.Create(tree);
         Assert.AreSame(store, run.Context.CheckpointStore);
         Assert.AreEqual(7, run.Context.MaxParallelBranches);
         Assert.AreEqual(TimeSpan.FromMinutes(3), run.Context.RunTimeout);
@@ -104,30 +99,30 @@ public sealed class WorkflowDependencyInjectionTests
         {
             configuration.GraphServices.AddScoped<GraphScopedProbe>(_ => new GraphScopedProbe());
         });
-        provider.UseVeloxDev();
 
         using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var graphScope = ((IGraphServiceHost)tree).Services!;
         Assert.IsTrue(graphScope.TryGet<GraphScopedProbe>(out var graphProbe));
 
-        using var run = WorkflowApp.CreateRun(tree);
+        using var run = WorkflowRunContext.Create(tree);
         Assert.IsTrue(run.Context.Services!.TryGet<GraphScopedProbe>(out var runProbe));
         Assert.AreSame(graphProbe, runProbe);
     }
 
     [TestMethod]
-    public void CompileScope_IsVisibleToCompileTimeAwareNodes()
+    public async Task CompileScope_IsVisibleToCompileTimeAwareNodes()
     {
         using var provider = Build(_ => { });
-        WorkflowApp.Attach(provider);
+        using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
 
-        var start = new ProbeNode();
-        var next = new ProbeNode();
-        ProbeGraph.Wire(start, next);
-        ProbeGraph.Compile(start);
+        var entry = new AwareEntryNode();
+        tree.GetHelper().CreateNode(entry);
+        using var compilation = await new WorkflowEngine().CompileAsync(tree);
 
-        Assert.IsNotNull(start.CompileContext);
-        Assert.IsNotNull(((ICompileServiceHost)start.CompileContext!).Services);
+        Assert.IsNotNull(entry.CompileContext);
+        Assert.IsNotNull(((ICompileServiceHost)entry.CompileContext!).Services);
     }
 
     [TestMethod]
@@ -154,16 +149,13 @@ public sealed class WorkflowDependencyInjectionTests
             configuration.RuntimeServices.AddSingleton<IExecutionCheckpointStore>(store);
             configuration.GraphServices.AddSingleton<INodeReceiveBehavior>(new RecordingBehaviour("graph"));
         });
-        provider.UseVeloxDev();
 
-        using var graph = WorkflowServices.CreateScope(WorkflowScopeKind.Graph);
-        Assert.IsNotNull(graph);
-        Assert.IsTrue(graph!.TryGet<INodeReceiveBehavior>(out _));
+        using var graph = provider.GetRequiredService<IWorkflowServiceRoot>().CreateScope(WorkflowScopeKind.Graph);
+        Assert.IsTrue(graph.TryGet<INodeReceiveBehavior>(out _));
         Assert.ThrowsExactly<InvalidOperationException>(() => graph.TryGet<IExecutionCheckpointStore>(out _));
 
-        using var run = WorkflowServices.CreateScope(WorkflowScopeKind.Runtime);
-        Assert.IsNotNull(run);
-        Assert.IsTrue(run!.TryGet<IExecutionCheckpointStore>(out var resolved));
+        using var run = graph.CreateScope(WorkflowScopeKind.Runtime);
+        Assert.IsTrue(run.TryGet<IExecutionCheckpointStore>(out var resolved));
         Assert.AreSame(store, resolved);
         Assert.IsTrue(run.TryGet<INodeReceiveBehavior>(out _));
     }
@@ -172,9 +164,10 @@ public sealed class WorkflowDependencyInjectionTests
     public void RunHandle_DisposesTheRuntimeScopeExactlyOnce()
     {
         using var provider = Build(_ => { });
-        provider.UseVeloxDev();
+        using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
 
-        var run = WorkflowApp.CreateRun();
+        var run = WorkflowRunContext.Create(tree);
         run.Dispose();
         run.Dispose();
         Assert.AreEqual(1, WorkflowScopeDiagnostics.Snapshot.RuntimeDisposed);
@@ -184,11 +177,11 @@ public sealed class WorkflowDependencyInjectionTests
     public void Tree_Dispose_ClosesAndDisposesTheGraphScopeExactlyOnce()
     {
         using var provider = Build(_ => { });
-        provider.UseVeloxDev();
         WorkflowScopeDiagnostics.Reset();
-
-        var tree = new TreeDefaultViewModel();
+        using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         _ = ((IGraphServiceHost)tree).Services;
+
         Assert.AreEqual(1, WorkflowScopeDiagnostics.Snapshot.GraphCreated);
 
         tree.Dispose();
@@ -197,9 +190,10 @@ public sealed class WorkflowDependencyInjectionTests
         Assert.AreEqual(0, WorkflowScopeDiagnostics.Snapshot.Live);
     }
 
-    private static NodeDefaultViewModel CreateNodeInNewTree()
+    private static NodeDefaultViewModel CreateNodeInNewTree(IServiceProvider provider)
     {
         var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
         return node;

@@ -1,7 +1,6 @@
 using System;
-using VeloxDev.WorkflowSystem;
 
-namespace VeloxDev.Extensions.DependencyInjection;
+namespace VeloxDev.WorkflowSystem;
 
 /// <summary>One reason a workflow compilation could not produce a graph.</summary>
 /// <param name="Code">A stable machine-readable code, such as <c>EntryNotFound</c>.</param>

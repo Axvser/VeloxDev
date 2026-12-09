@@ -1,11 +1,10 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
-using VeloxDev.WorkflowSystem;
 
-namespace VeloxDev.Extensions.DependencyInjection;
+namespace VeloxDev.WorkflowSystem;
 
 /// <summary>
 /// A lazily compiled workflow. <see cref="CompileAsync"/> compiles once; every <see cref="RunAsync(CancellationToken)"/> creates a new
@@ -120,7 +119,7 @@ public sealed class WorkflowCompilation : IDisposable
         if (graph is null) throw new ArgumentNullException(nameof(graph));
         ThrowIfDisposed();
 
-        using var run = WorkflowApp.CreateRun(Tree);
+        using var run = WorkflowRunContext.Create(Tree);
         await new RuntimeEngine().RunAsync(graph, run.Context, ct).ConfigureAwait(false);
         return (run.Context as IRunProgress)?.Outcome ?? RunOutcome.Unknown;
     }

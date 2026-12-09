@@ -18,7 +18,6 @@ public class ContainerLinkHelper<T> : LinkHelper<T>, IWorkflowContainerHelper, I
     private ILinkBehavior? behavior;
     private int appliedGeneration = int.MinValue;
     private bool installed;
-    private IDisposable? rootSubscription;
     private IGraphBinding? observedBinding;
 
     private IWorkflowScopeHost? scopeHost;
@@ -36,7 +35,6 @@ public class ContainerLinkHelper<T> : LinkHelper<T>, IWorkflowContainerHelper, I
         base.Install(link);
         installedLink = link;
         installed = true;
-        rootSubscription = WorkflowServices.SubscribeRootChanged(OnRootChanged);
         bindingHost = link as IWorkflowBindingHost;
         if (bindingHost is not null)
         {
@@ -60,8 +58,6 @@ public class ContainerLinkHelper<T> : LinkHelper<T>, IWorkflowContainerHelper, I
         if (bindingHost is not null) bindingHost.BindingResolved -= OnBindingResolved;
         if (observedBinding is not null) observedBinding.Changed -= OnBindingChanged;
         observedBinding = null;
-        rootSubscription?.Dispose();
-        rootSubscription = null;
         bindingHost = null;
         installedLink = null;
         appliedGeneration = int.MinValue;
@@ -197,7 +193,12 @@ public class ContainerLinkHelper<T> : LinkHelper<T>, IWorkflowContainerHelper, I
         if (scopeHost is not null) scopeHost.Changed -= OnScopeHostChanged;
     }
 
-    private void OnScopeHostChanged(object? sender, EventArgs args) => ResetForwarding();
+    private void OnScopeHostChanged(object? sender, EventArgs args)
+    {
+        appliedGeneration = int.MinValue;
+        ResetForwarding();
+        ApplyBinding(bindingHost?.Binding);
+    }
 
     private void EnsureLinkEventSubscriptions()
     {
@@ -341,13 +342,6 @@ public class ContainerLinkHelper<T> : LinkHelper<T>, IWorkflowContainerHelper, I
         for (var i = 0; i < lifecycle.Count; i++) lifecycle[i].Closed(installedLink);
     }
 
-    private void OnRootChanged()
-    {
-        appliedGeneration = int.MinValue;
-        ResetForwarding();
-        ApplyBinding(bindingHost?.Binding);
-    }
-
     private void OnBindingChanged(object? sender, GraphBindingChangedEventArgs e)
     {
         if (bindingHost is not null) ApplyBinding(observedBinding);
@@ -407,8 +401,7 @@ public class ContainerLinkHelper<T> : LinkHelper<T>, IWorkflowContainerHelper, I
     private bool TryLocate(IGraphServiceHost? host)
     {
         var services = (host ?? scopeHost as IGraphServiceHost)?.Services;
-        return TryLocateFrom(services, installedLink) ||
-               TryLocateFrom(WorkflowServices.Root, installedLink);
+        return TryLocateFrom(services, installedLink);
     }
 
     private bool TryLocateFrom(IWorkflowServiceProvider? provider, ILinkComponent? link)

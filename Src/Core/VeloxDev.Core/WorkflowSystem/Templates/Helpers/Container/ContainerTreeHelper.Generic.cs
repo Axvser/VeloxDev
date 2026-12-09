@@ -9,7 +9,7 @@ namespace VeloxDev.WorkflowSystem;
 
 /// <summary>Generic form of <see cref="ContainerTreeHelper"/>.</summary>
 public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper, IWorkflowScopeHost,
-    IContainerScopeParticipant, IContainerTreeScopeHost
+    IContainerScopeParticipant, IContainerTreeScopeHost, IWorkflowServiceBinder, IWorkflowServiceRootSink
     where T : class, ITreeComponent
 {
     private IWorkflowBindingHost? bindingHost;
@@ -17,7 +17,7 @@ public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper, I
     private ITreeBehavior? behavior;
     private int appliedGeneration = int.MinValue;
     private bool installed;
-    private IDisposable? rootSubscription;
+    private IWorkflowServiceRoot? root;
     private IGraphBinding? observedBinding;
 
     private IWorkflowServiceScope? graphScope;
@@ -72,18 +72,41 @@ public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper, I
             if (installedTree is IGraphServiceHost host) return host.Services;
             if (Volatile.Read(ref graphScopeClosed) != 0) return null;
 
-            if (graphScope is null && WorkflowServices.Root is not null)
+            var currentRoot = Volatile.Read(ref root);
+            if (graphScope is null && currentRoot is not null)
             {
                 lock (graphScopeGate)
                 {
-                    if (graphScope is null && WorkflowServices.Root is not null)
-                        graphScope = WorkflowServices.CreateScope(WorkflowScopeKind.Graph);
+                    if (graphScope is null && currentRoot is not null)
+                        graphScope = WorkflowScopeFactory.Create(WorkflowScopeKind.Graph, currentRoot);
                 }
             }
 
-            return (IWorkflowServiceProvider?)graphScope ?? WorkflowServices.Root;
+            return (IWorkflowServiceProvider?)graphScope ?? currentRoot;
         }
     }
+
+    void IWorkflowServiceBinder.BindServices(IWorkflowServiceRoot services)
+    {
+        if (services is null) throw new ArgumentNullException(nameof(services));
+        if (Volatile.Read(ref graphScopeClosed) != 0)
+            throw new ObjectDisposedException(GetType().FullName);
+
+        // 树自己实现 graph host 时，Helper 的 Services 会转发给树，绑定必须落在树身上。
+        if (installedTree is IWorkflowServiceBinder treeBinder && !ReferenceEquals(treeBinder, this))
+        {
+            treeBinder.BindServices(services);
+            return;
+        }
+
+        if (ReferenceEquals(Volatile.Read(ref root), services)) return;
+
+        ReplaceGraphScope();
+        Volatile.Write(ref root, services);
+        OnRootChanged();
+    }
+
+    void IWorkflowServiceRootSink.NotifyServicesChanged() => OnRootChanged();
 
     /// <inheritdoc />
     public WorkflowScopeHandlers Handlers
@@ -143,7 +166,6 @@ public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper, I
         handlers = null;
         lifecycleInstalled = false;
 
-        rootSubscription = WorkflowServices.SubscribeRootChanged(OnRootChanged);
         bindingHost = tree as IWorkflowBindingHost;
         if (bindingHost is not null)
         {
@@ -168,8 +190,6 @@ public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper, I
         if (bindingHost is not null) bindingHost.BindingResolved -= OnBindingResolved;
         if (observedBinding is not null) observedBinding.Changed -= OnBindingChanged;
         observedBinding = null;
-        rootSubscription?.Dispose();
-        rootSubscription = null;
         bindingHost = null;
         appliedGeneration = int.MinValue;
         installed = false;
@@ -755,11 +775,34 @@ public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper, I
     {
         if (Interlocked.Exchange(ref graphScopeClosed, 1) != 0) return;
 
-        handlers = null;
-        scopedLayoutSolver = null;
-        graphScope?.Dispose();
-        graphScope = null;
+        IWorkflowServiceScope? scope;
+        lock (graphScopeGate)
+        {
+            handlers = null;
+            scopedLayoutSolver = null;
+            scope = graphScope;
+            graphScope = null;
+            Volatile.Write(ref root, null);
+        }
+
+        scope?.Dispose();
         RaiseChanged();
+    }
+
+    // 换 root：旧 graph scope 连同按它解析的缓存一起丢弃，但不把 graphScopeClosed 置位，随后按新 root 重建。
+    private void ReplaceGraphScope()
+    {
+        IWorkflowServiceScope? scope;
+        lock (graphScopeGate)
+        {
+            handlers = null;
+            scopedLayoutSolver = null;
+            scope = graphScope;
+            graphScope = null;
+            Interlocked.Exchange(ref graphScopeClosed, 0);
+        }
+
+        scope?.Dispose();
     }
 
     private void OnBindingChanged(object? sender, GraphBindingChangedEventArgs e)
@@ -822,8 +865,7 @@ public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper, I
     private bool TryLocate(IGraphServiceHost? host)
     {
         var services = (host ?? this as IGraphServiceHost)?.Services;
-        return TryLocateFrom(services, installedTree) ||
-               TryLocateFrom(WorkflowServices.Root, installedTree);
+        return TryLocateFrom(services, installedTree);
     }
 
     private bool TryLocateFrom(IWorkflowServiceProvider? provider, ITreeComponent? tree)
