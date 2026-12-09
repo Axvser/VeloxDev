@@ -497,10 +497,10 @@ public partial class WorkflowView : ContentView
                 PickerTitle = "选择工作流文件",
                 FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
                 {
-                    { DevicePlatform.WinUI, [".json"] },
-                    { DevicePlatform.Android, ["application/json"] },
-                    { DevicePlatform.iOS, ["public.json"] },
-                    { DevicePlatform.MacCatalyst, ["public.json"] },
+                    { DevicePlatform.WinUI, new[] { ".json" } },
+                    { DevicePlatform.Android, new[] { "application/json" } },
+                    { DevicePlatform.iOS, new[] { "public.json" } },
+                    { DevicePlatform.MacCatalyst, new[] { "public.json" } },
                 }),
             });
 
