@@ -250,7 +250,23 @@ WinUI 的 tree-view **故意不绑**并在注释里写明理由（`workflow-tree
 
 ⚠ **人面向文档只举了子集**（Razor 的树边框/圆角）；上表是跨平台的完整枚举。
 
-### 7.2 Avalonia 的 tree-view 生成出来就编译不过 —— 而它自己写明了
+### 7.2 条件指令按文件类型换注释符
+
+模板引擎按扩展名识别条件语法：`.xaml` / `.axaml` 用 `<!--#if (symbol) -->`，`.razor` 用 `@*#if (symbol)*@`，`.cs` 用 `#if (symbol)`。写成 `//#if` 的 XAML/Avalonia/Razor 不会被处理，指令原样留在生成文件里并让编译失败。
+
+`.xaml` 的指令可以放在开始标签的属性之间——引擎先剥指令，XML 解析器看不到它们。
+
+### 7.3 15.0.0 加的可选面
+
+| 条目 | symbol | 默认 | 说明 |
+|---|---|---|---|
+| `workflow-node-view` | `designWidth` / `designHeight` | 260 / 180 | 卡片设计尺寸与缩放除数；MAUI 只按宽度缩放，只有 `designWidth` |
+| `workflow-tree-view` | `includeMinimap` / `includeLinkMenu` | true | `false` 时删掉元素与对应的 `MinimapOverlayName` / `LinkMenuKey` |
+| `workflow-tree-view` | `includeSlotTemplate` | false | `true` 时给树资源与 selector 加 `SlotTemplate`；WinForms 已自带，不提供该参数 |
+
+默认值必须让生成结果与 `Examples/Workflow/<GUI> Trimmed` 的镜像逐字一致；只有非默认组合才改变生成物。
+
+### 7.4 Avalonia 的 tree-view 生成出来就编译不过 —— 而它自己写明了
 
 `workflow-tree-view/TemplateClass.axaml` 文件头的注释：
 `compiled bindings need a concrete x:DataType as their starting type … until you do, the build fails HERE on vm:TreeViewModel`；

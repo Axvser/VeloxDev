@@ -1,9 +1,9 @@
-﻿// VeloxDev customization: Add node-specific visual state or events here; workflow behavior is configured in XAML.
+// VeloxDev customization: Add node-specific visual state or events here; workflow behavior is configured in XAML.
 namespace TemplateNamespace;
 
 public partial class TemplateClass : ContentView
 {
-    private const double DesignWidth = 260;
+    private const double DesignWidth = TemplateNodeDesignWidth;
 
     public TemplateClass()
     {
@@ -16,8 +16,8 @@ public partial class TemplateClass : ContentView
         ApplyScale(width);
     }
 
-    /// <summary>Scales every layout metric of the card by the zoom collapse factor (collapsed width / 260),
-    /// so the 260x180 design re-flows uniformly into the collapsed box. Uses layout-only changes (no render
+    /// <summary>Scales every layout metric of the card by the zoom collapse factor (collapsed width / TemplateNodeDesignWidth),
+    /// so the design-width card re-flows uniformly into the collapsed box. Uses layout-only changes (no render
     /// transforms) so the slot-layout behavior's layout-position measurement keeps producing correct link
     /// anchors.</summary>
     private void ApplyScale(double width)

@@ -54,6 +54,24 @@
       "description": "Workflow surface corner radius.",
       "defaultValue": "3",
       "replaces": "TemplateSurfaceCornerRadius"
+    },
+    "includeMinimap": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Include the minimap overlay.",
+      "defaultValue": true
+    },
+    "includeLinkMenu": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Include the empty link context menu resource.",
+      "defaultValue": true
+    },
+    "includeSlotTemplate": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Include a SlotTemplate in the tree resources and selector.",
+      "defaultValue": false
     }
   },
   "primaryOutputs": [

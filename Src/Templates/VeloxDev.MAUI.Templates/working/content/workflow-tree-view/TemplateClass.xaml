@@ -11,17 +11,36 @@
              behaviors:WorkflowSurfaceBehavior.CanvasName="PART_Canvas"
              behaviors:WorkflowSurfaceBehavior.GridDecoratorName="PART_GridDecorator"
              behaviors:WorkflowSurfaceBehavior.PointerPressSourceName="PART_SurfaceBorder"
+<!--#if (includeMinimap) -->
              behaviors:WorkflowSurfaceBehavior.MinimapOverlayName="PART_MinimapOverlay"
+<!--#endif -->
+<!--#if (includeLinkMenu) -->
              behaviors:WorkflowSurfaceBehavior.LinkMenuKey="LinkContextMenu">
+<!--#else -->
+             >
+<!--#endif -->
     <ContentView.Resources>
         <DataTemplate x:Key="NodeTemplate">
             <local:NodeView WidthRequest="{Binding Size.Width}" HeightRequest="{Binding Size.Height}" />
         </DataTemplate>
         <!-- VeloxDev customization: one viewport-sized link layer; the pool only materializes nodes. -->
+<!--#if (includeSlotTemplate) -->
+        <DataTemplate x:Key="SlotTemplate">
+            <local:SlotView />
+        </DataTemplate>
+<!--#endif -->
+<!--#if (includeSlotTemplate) -->
+        <local:TemplateSelector x:Key="WorkflowTemplateSelector"
+                                NodeTemplate="{StaticResource NodeTemplate}"
+                                SlotTemplate="{StaticResource SlotTemplate}" />
+<!--#else -->
         <local:TemplateSelector x:Key="WorkflowTemplateSelector" NodeTemplate="{StaticResource NodeTemplate}" />
+<!--#endif -->
         <!-- VeloxDev customization: add or remove the link menu's entries; each item receives the pressed link. -->
+<!--#if (includeLinkMenu) -->
         <MenuFlyout x:Key="LinkContextMenu">
         </MenuFlyout>
+<!--#endif -->
     </ContentView.Resources>
 
     <Grid>
@@ -53,9 +72,11 @@
                 </ScrollView>
             </local:GridDecorator>
         </Border>
+<!--#if (includeMinimap) -->
         <local:MinimapOverlay x:Name="PART_MinimapOverlay"
                               HorizontalOptions="Fill"
                               VerticalOptions="Fill"
                               ScrollViewerName="PART_ScrollViewer" />
+<!--#endif -->
     </Grid>
 </ContentView>

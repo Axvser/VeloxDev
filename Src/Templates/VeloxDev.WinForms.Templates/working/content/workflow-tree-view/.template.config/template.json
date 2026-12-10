@@ -1,4 +1,4 @@
-﻿{
+{
   "$schema": "http://json.schemastore.org/template",
   "author": "Axvser",
   "classifications": [
@@ -54,6 +54,18 @@
       "description": "Workflow surface corner radius.",
       "defaultValue": "0",
       "replaces": "TemplateSurfaceCornerRadius"
+    },
+    "includeMinimap": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Include the minimap overlay.",
+      "defaultValue": true
+    },
+    "includeLinkMenu": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Include the empty link context menu resource.",
+      "defaultValue": true
     }
   },
   "primaryOutputs": [

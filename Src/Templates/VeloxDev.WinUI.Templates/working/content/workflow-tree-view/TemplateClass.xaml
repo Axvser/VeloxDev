@@ -10,8 +10,14 @@
              behaviors:WorkflowSurfaceBehavior.CanvasName="PART_Canvas"
              behaviors:WorkflowSurfaceBehavior.GridDecoratorName="PART_GridDecorator"
              behaviors:WorkflowSurfaceBehavior.PointerPressSourceName="PART_SurfaceBorder"
+<!--#if (includeMinimap) -->
              behaviors:WorkflowSurfaceBehavior.MinimapOverlayName="PART_MinimapOverlay"
+<!--#endif -->
+<!--#if (includeLinkMenu) -->
              behaviors:WorkflowSurfaceBehavior.LinkMenuKey="LinkContextMenu">
+<!--#else -->
+             >
+<!--#endif -->
     <UserControl.Resources>
         <DataTemplate x:Key="NodeTemplate">
             <local:NodeView Width="{Binding Size.Width}"
@@ -30,12 +36,22 @@
                             LineColor="#DDFFFFFF"
                             Canvas.ZIndex="-1" />
         </DataTemplate>
+<!--#if (includeSlotTemplate) -->
+        <DataTemplate x:Key="SlotTemplate">
+            <local:SlotView />
+        </DataTemplate>
+<!--#endif -->
         <local:TemplateSelector x:Key="WorkflowTemplateSelector"
                                 NodeTemplate="{StaticResource NodeTemplate}"
+<!--#if (includeSlotTemplate) -->
+                                SlotTemplate="{StaticResource SlotTemplate}"
+<!--#endif -->
                                 LinkTemplate="{StaticResource LinkTemplate}" />
         <!-- VeloxDev customization: add or remove the link menu's entries; each item receives the pressed link. -->
+<!--#if (includeLinkMenu) -->
         <MenuFlyout x:Key="LinkContextMenu">
         </MenuFlyout>
+<!--#endif -->
     </UserControl.Resources>
     <Grid>
         <Border x:Name="PART_SurfaceBorder"
@@ -62,9 +78,11 @@
                 </ScrollViewer>
             </local:GridDecorator>
         </Border>
+<!--#if (includeMinimap) -->
         <local:MinimapOverlay x:Name="PART_MinimapOverlay"
                               HorizontalAlignment="Stretch"
                               VerticalAlignment="Stretch"
                               ScrollViewerName="PART_ScrollViewer" />
+<!--#endif -->
     </Grid>
 </UserControl>

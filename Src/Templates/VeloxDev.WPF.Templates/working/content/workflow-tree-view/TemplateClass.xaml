@@ -11,8 +11,14 @@
              behaviors:WorkflowSurfaceBehavior.CanvasName="PART_Canvas"
              behaviors:WorkflowSurfaceBehavior.GridDecoratorName="PART_GridDecorator"
              behaviors:WorkflowSurfaceBehavior.PointerPressSourceName="PART_SurfaceBorder"
+<!--#if (includeMinimap) -->
              behaviors:WorkflowSurfaceBehavior.MinimapOverlayName="PART_MinimapOverlay"
+<!--#endif -->
+<!--#if (includeLinkMenu) -->
              behaviors:WorkflowSurfaceBehavior.LinkMenuKey="LinkContextMenu">
+<!--#else -->
+             >
+<!--#endif -->
     <UserControl.Resources>
         <DataTemplate x:Key="NodeTemplate">
             <workflowViews:NodeView Width="{Binding Size.Width}"
@@ -34,12 +40,22 @@
                                     Panel.ZIndex="-1"
                                     RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:TemplateClass}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}" />
         </DataTemplate>
+<!--#if (includeSlotTemplate) -->
+        <DataTemplate x:Key="SlotTemplate">
+            <workflowViews:SlotView />
+        </DataTemplate>
+<!--#endif -->
         <workflowViews:TemplateSelector x:Key="WorkflowTemplateSelector"
                                         NodeTemplate="{StaticResource NodeTemplate}"
+<!--#if (includeSlotTemplate) -->
+                                        SlotTemplate="{StaticResource SlotTemplate}"
+<!--#endif -->
                                         LinkTemplate="{StaticResource LinkTemplate}" />
         <!-- VeloxDev customization: add or remove the link menu's entries; each item receives the pressed link. -->
+<!--#if (includeLinkMenu) -->
         <ContextMenu x:Key="LinkContextMenu">
         </ContextMenu>
+<!--#endif -->
     </UserControl.Resources>
     <Grid>
         <Border x:Name="PART_SurfaceBorder"
@@ -66,9 +82,11 @@
                 </ScrollViewer>
             </workflowViews:GridDecorator>
         </Border>
+<!--#if (includeMinimap) -->
         <workflowViews:MinimapOverlay x:Name="PART_MinimapOverlay"
                                       HorizontalAlignment="Stretch"
                                       VerticalAlignment="Stretch"
                                       ScrollViewerName="PART_ScrollViewer" />
+<!--#endif -->
     </Grid>
 </UserControl>

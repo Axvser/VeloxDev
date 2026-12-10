@@ -9,7 +9,7 @@
              behaviors:WorkflowSlotLayoutBehavior.SlotEnumeratorNames="PART_OutputSlots"
              behaviors:WorkflowSlotLayoutBehavior.CoordinateHostName="PART_Canvas">
     <!-- Elastic on zoom: the code-behind scales the header row, fonts and slot glyphs by
-         (collapsed width / 260), so content re-flows into the collapsed box and nothing clips. -->
+         (collapsed width / TemplateNodeDesignWidth), so content re-flows into the collapsed box and nothing clips. -->
     <Grid x:Name="DesignGrid" RowDefinitions="36,*">
         <Border Grid.RowSpan="2"
                 Stroke="TemplateNodeBorderBrush"

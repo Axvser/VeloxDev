@@ -14,7 +14,7 @@
          collapse toward the world origin), so the content scales adaptively. The child is pinned to the
          DESIGN size (the node's size at scale 1) so the scale factor is 1/scale. -->
     <Viewbox Stretch="Uniform">
-    <Grid Clip="{x:Null}" Width="260" Height="180">
+    <Grid Clip="{x:Null}" Width="TemplateNodeDesignWidth" Height="TemplateNodeDesignHeight">
         <Grid.RowDefinitions>
             <RowDefinition Height="36" />
             <RowDefinition Height="*" />

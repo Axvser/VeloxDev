@@ -1,4 +1,4 @@
-﻿<!-- VeloxDev customization: generate the sibling views, then update the local type names if you renamed them. -->
+<!-- VeloxDev customization: generate the sibling views, then update the local type names if you renamed them. -->
 <local:TemplateClass
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -9,10 +9,14 @@
     behaviors:WorkflowSurfaceBehavior.CanvasName="PART_Canvas"
     behaviors:WorkflowSurfaceBehavior.ScrollViewerName="PART_ScrollViewer"
     behaviors:WorkflowSurfaceBehavior.GridDecoratorName="PART_GridDecorator"
+<!--#if (includeMinimap) -->
     behaviors:WorkflowSurfaceBehavior.MinimapOverlayName="PART_MinimapOverlay"
+<!--#endif -->
     behaviors:WorkflowSurfaceBehavior.PointerPressSourceName="PART_SurfaceBorder"
     behaviors:WorkflowSurfaceBehavior.ZoomEnabled="True"
+<!--#if (includeLinkMenu) -->
     behaviors:WorkflowSurfaceBehavior.LinkMenuKey="LinkContextMenu"
+<!--#endif -->
     ClipToBounds="False">
 
   <!-- VeloxDev customization: the whole surface is visual, including the minimap. The host only provides the
@@ -40,7 +44,9 @@
       <local:SlotView />
     </DataTemplate>
     <!-- VeloxDev customization: add or remove the link menu's entries; each item receives the pressed link. -->
+<!--#if (includeLinkMenu) -->
     <VisualContextMenu x:Key="LinkContextMenu" />
+<!--#endif -->
     <!-- The host resolves this key in the tree root's resources; no code-behind selector instance is needed. -->
     <local:CustomTemplateSelector x:Key="WorkflowTemplateSelector"
                                   NodeTemplate="{StaticResource NodeTemplate}"
@@ -72,9 +78,11 @@
       </local:GridDecorator>
     </Border>
 
+<!--#if (includeMinimap) -->
     <local:MinimapOverlay x:Name="PART_MinimapOverlay"
                           HorizontalAlignment="Stretch"
                           VerticalAlignment="Stretch" />
+<!--#endif -->
   </Grid>
 
 </local:TemplateClass>

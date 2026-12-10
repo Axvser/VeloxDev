@@ -68,6 +68,20 @@
       "description": "Node corner radius.",
       "defaultValue": "6",
       "replaces": "TemplateNodeCornerRadius"
+    },
+    "designWidth": {
+      "type": "parameter",
+      "datatype": "int",
+      "description": "Design width of the node card at scale 1.",
+      "defaultValue": 260,
+      "replaces": "TemplateNodeDesignWidth"
+    },
+    "designHeight": {
+      "type": "parameter",
+      "datatype": "int",
+      "description": "Design height of the node card at scale 1.",
+      "defaultValue": 180,
+      "replaces": "TemplateNodeDesignHeight"
     }
   },
   "primaryOutputs": [
