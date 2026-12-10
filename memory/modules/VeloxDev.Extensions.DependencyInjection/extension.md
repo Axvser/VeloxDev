@@ -17,7 +17,7 @@ using var tree = new TreeDefaultViewModel();
 tree.Services(provider);
 ```
 
-`AddVeloxDev` 把四组 builder 交给 `configure`，并注册 `WorkflowServiceKindMap` 与 `IWorkflowServiceRoot` 单例。`tree.Services(provider)` 解析该单例并交给树或 Helper；每个树绑定自己的 provider，进程内可并存多个容器。绑定前已安装的组件会在 `Changed` 后重新解析 handler 与 helper；已关闭的树不能再绑定。
+`AddVeloxDev` 把四组 builder 交给 `configure`，并注册 `WorkflowServiceKindMap` 与 `IWorkflowServiceRoot` 单例；同一 collection 上重复调用会复用已注册的 kind map 与 root。`tree.Services(provider)` 解析该单例并交给树或 Helper；每个树绑定自己的 provider，进程内可并存多个容器。绑定前已安装的组件会在 `Changed` 后重新解析 handler 与 helper；已关闭的树不能再绑定。
 
 Agent 扩展包复用同一个 graph scope，不另建 scope：注册 `IAgentToolProvider`、`IWorkflowTreeValidator`、`IAgentPipelineStage`、交互 handler 等沿用上面的 `GraphServices.Add*`。清单见 [`VeloxDev.Extensions.Agent/dependency-injection.md`](../VeloxDev.Extensions.Agent/dependency-injection.md)。
 
