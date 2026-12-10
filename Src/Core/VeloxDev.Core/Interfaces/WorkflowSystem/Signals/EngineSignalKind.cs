@@ -46,4 +46,10 @@ public enum EngineSignalKind
 
     /// <summary>Runtime advisory progress report published by a component.</summary>
     NodeProgressReport = 12,
+
+    /// <summary>Compile-time join policy query for a join node.</summary>
+    ProvideJoinPolicy = 13,
+
+    /// <summary>Compile-time loop policy query for a loop header.</summary>
+    ProvideLoopPolicy = 14,
 }

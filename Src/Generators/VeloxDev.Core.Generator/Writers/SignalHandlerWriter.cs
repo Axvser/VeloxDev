@@ -19,6 +19,8 @@ namespace VeloxDev.Generators.Writers
             ("OnRuntimeResolveRouteKey", "RuntimeResolveRouteKeySignal", "object?"),
             ("OnRuntimeValidateEdge", "RuntimeValidateEdgeSignal", "bool"),
             ("OnResolveRedirect", "ResolveRedirectSignal", $"{Ns}.INodeComponent?"),
+            ("OnProvideJoinPolicy", "ProvideJoinPolicySignal", $"{Ns}.JoinPolicyKind?"),
+            ("OnProvideLoopPolicy", "ProvideLoopPolicySignal", $"{Ns}.LoopPolicyOptions?"),
         ];
 
         // 只有主体是组件、且组件能据此行动的观察才生成 partial；DI-only 的 kind 在这里没有名字。

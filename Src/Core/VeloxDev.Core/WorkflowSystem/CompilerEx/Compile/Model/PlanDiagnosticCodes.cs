@@ -1,0 +1,37 @@
+namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
+
+/// <summary>
+/// The stable diagnostic codes a plan compiler and executor use in <see cref="PlanDiagnostic"/>.
+/// </summary>
+public static class PlanDiagnosticCodes
+{
+    /// <summary>A PNFJ mode was requested but the structured parser refused the graph.</summary>
+    public const string GraphNotPnfj = "GraphNotPnfj";
+
+    /// <summary>A series-parallel mode was requested but the reduction failed.</summary>
+    public const string GraphNotSeriesParallel = "GraphNotSeriesParallel";
+
+    /// <summary>The graph violates a structural rule.</summary>
+    public const string GraphShapeViolation = "GraphShapeViolation";
+
+    /// <summary>A strongly connected component has neither a guard nor a finite bound.</summary>
+    public const string UnboundedCycle = "UnboundedCycle";
+
+    /// <summary>A runtime loop hit its iteration cap.</summary>
+    public const string LoopLimitExceeded = "LoopLimitExceeded";
+
+    /// <summary>No progress is possible while nodes are still pending.</summary>
+    public const string DagDeadlock = "DagDeadlock";
+
+    /// <summary>A join policy could not be inferred and none was supplied.</summary>
+    public const string AmbiguousJoin = "AmbiguousJoin";
+
+    /// <summary>Redirect was requested off a dominator or in a cyclic graph.</summary>
+    public const string RedirectUnsupported = "RedirectUnsupported";
+
+    /// <summary>Checkpoint resume was requested for a mode or state that cannot be snapshotted.</summary>
+    public const string PlanCheckpointUnsupported = "PlanCheckpointUnsupported";
+
+    /// <summary>A token queue exceeded its configured bound.</summary>
+    public const string TokenOverflow = "TokenOverflow";
+}
