@@ -57,6 +57,27 @@ compares without writing; `--check` exits `1` when changes are pending; `--json`
 repository or a higher GitHub API rate limit. Writes are atomic and path-checked; skills are never embedded in
 the CLI package.
 
+## Templates
+
+```powershell
+veloxdev templates list
+veloxdev templates check
+veloxdev templates install --platform wpf
+veloxdev templates update --all
+veloxdev templates uninstall --platform wpf
+```
+
+The seven `VeloxDev.<Platform>.Templates` packs are versioned independently from the CLI and Core; the command
+reads each pack's own latest version from NuGet and never derives it from the CLI version. `dotnet new` remains
+the installer and owns signature checking, the template cache and short-name registration; the command only
+runs `dotnet new install` / `uninstall`.
+
+`templates install` and `update` remove a local folder mount of the same pack before installing from NuGet, so a
+mount used for testing cannot shadow the published package. `--hive <dir>` maps to `--debug:custom-hive` for a
+disposable test hive (default `~/.templateengine`); `--dry-run` prints the `dotnet new` commands; `--json`
+executes and reports the cleanup/install actions. `check` exits `1` when an installed pack is outdated or a local
+mount remains. `--version`, `--prerelease` and `--source` are available on install/update.
+
 ## Client configuration
 
 ```json

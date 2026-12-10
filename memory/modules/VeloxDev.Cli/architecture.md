@@ -41,7 +41,8 @@ veloxdev mcp --workspace C:/work
 5. **`source/` 永不加载。** 打开任务复制到 `runtime/<openId>/`；worker 只从快照加载。关闭/崩溃后快照可删。
 6. **持久化只走 `SaveArchive(taskId)`。** 编辑在 worker 内存里；关闭、淘汰、崩溃的保存语义由 `CloseTask(save)` 决定。
 7. **任务 manifest 不授权。** `allowExecution` / `allowedCommands` 不改变工具面；`--allow-execution` 与 `--allow-command` 是 host 决定。
-8. **`update` 与 `skills` 不在 MCP 工具面。** 两者只由终端命令触发：`update` 读 NuGet V3，`skills` 读 GitHub；它们都不经过路由器，也不改变 surface hash。
+8. **`update`、`skills` 与 `templates` 不在 MCP 工具面。** 三者只由终端命令触发：`update`/`templates` 读 NuGet V3，`skills` 读 GitHub；它们都不经过路由器，也不改变 surface hash。
+9. **模板由 `dotnet new` 安装。** `templates` 只负责查 NuGet、扫描 hive、识别本地挂载并拼装 `dotnet new install/uninstall`；不直接下载或解包 nupkg。
 
 ## 四、入口
 
@@ -58,3 +59,4 @@ veloxdev mcp --workspace C:/work
 | 一次性执行/预检 | `TaskCli.RunTaskAsync`、`TaskDoctor.cs` |
 | 版本列表/更新检查 | `UpdateCommand.cs`、`CliVersion.cs` |
 | skills 安装/更新 | `SkillsCommand.cs`、`GitHubSkillsClient.cs`、`SkillsInstaller.cs` |
+| 模板列表/安装/清理 | `TemplatesCommand.cs`、`TemplateHive.cs`、`DotnetNewRunner.cs`、`TemplatePackages.cs`、`NuGetPackageClient.cs` |

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using NuGet.Versioning;
 
@@ -61,56 +60,22 @@ internal static class UpdateCommand
         UpdateOptions options,
         CancellationToken cancellationToken)
     {
-        var (flatBase, registrationBase) = await ReadServiceIndexAsync(
-            http, options.Source, cancellationToken).ConfigureAwait(false);
-
-        var versions = await ReadVersionsAsync(
-            http, flatBase, options.Source, cancellationToken).ConfigureAwait(false);
-        var warnings = new List<string>();
-
-        Dictionary<string, (bool Listed, DateTimeOffset? Published)>? metadata = null;
-        if (registrationBase is not null)
-        {
-            try
-            {
-                metadata = await ReadRegistrationAsync(http, registrationBase, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidDataException)
-            {
-                warnings.Add($"registration metadata unavailable ({ex.Message}); listed/published columns may be incomplete");
-            }
-        }
-        else
-        {
-            warnings.Add("the source exposes no registration resource; listed/published columns may be incomplete");
-        }
+        var client = new NuGetPackageClient(http);
+        var set = await client.GetVersionsAsync(options.Source, PackageId, cancellationToken)
+            .ConfigureAwait(false);
+        var warnings = new List<string>(set.Warnings);
 
         var current = CliVersion.Numeric;
         var installed = NuGetVersion.TryParse(current, out var installedVersion) ? installedVersion : null;
 
-        var rows = new List<UpdateVersion>();
-        foreach (var raw in versions)
-        {
-            if (!NuGetVersion.TryParse(raw, out var parsed)) continue;
-            var listed = metadata is not null && metadata.TryGetValue(raw, out var meta)
-                ? meta.Listed
-                : metadata is null ? (bool?)null : false;
-            var published = metadata is not null && metadata.TryGetValue(raw, out meta) ? meta.Published : null;
-            // 没拿到 registration 时按 listed 处理，否则 flat container 里的 unlisted 旧版本会被当成不存在。
-            if (metadata is null) listed = true;
-
-            rows.Add(new UpdateVersion(
-                raw,
-                parsed.IsPrerelease,
-                listed,
-                published,
-                installedVersion is not null && VersionComparer.VersionRelease.Equals(parsed, installedVersion),
-                LatestStable: false,
-                LatestPrerelease: false));
-        }
-
-        rows.Sort((left, right) => VersionComparer.VersionRelease.Compare(
-            NuGetVersion.Parse(right.Version), NuGetVersion.Parse(left.Version)));
+        var rows = set.Versions.Select(item => new UpdateVersion(
+            item.Raw,
+            item.IsPrerelease,
+            item.Listed,
+            item.Published,
+            installedVersion is not null && VersionComparer.VersionRelease.Equals(item.Version, installedVersion),
+            LatestStable: false,
+            LatestPrerelease: false)).ToList();
 
         var latestStable = rows.FirstOrDefault(row => !row.IsPrerelease && row.Listed != false);
         var latestPrerelease = rows.FirstOrDefault(row => row.IsPrerelease && row.Listed != false);
@@ -149,178 +114,6 @@ internal static class UpdateCommand
             upToDate,
             visible,
             warnings);
-    }
-
-    private static async Task<(string Flat, string? Registration)> ReadServiceIndexAsync(
-        HttpClient http,
-        string source,
-        CancellationToken cancellationToken)
-    {
-        using var document = await GetJsonAsync(http, source, cancellationToken).ConfigureAwait(false);
-        if (!document.RootElement.TryGetProperty("resources", out var resources) ||
-            resources.ValueKind != JsonValueKind.Array)
-        {
-            throw new InvalidDataException($"the NuGet source {source} has no resources array");
-        }
-
-        string? flat = null;
-        string? registration = null;
-        var registrationRank = -1;
-        foreach (var resource in resources.EnumerateArray())
-        {
-            var id = resource.TryGetProperty("@id", out var idElement) ? idElement.GetString() : null;
-            if (string.IsNullOrWhiteSpace(id)) continue;
-
-            foreach (var type in ReadTypes(resource))
-            {
-                if (type.StartsWith("PackageBaseAddress/3.0.0", StringComparison.Ordinal))
-                    flat ??= id;
-                var rank = type.StartsWith("RegistrationsBaseUrl/3.6.0", StringComparison.Ordinal) ? 3
-                    : type.StartsWith("RegistrationsBaseUrl/3.4.0", StringComparison.Ordinal) ? 2
-                    : type.StartsWith("RegistrationsBaseUrl/3.0.0", StringComparison.Ordinal) ? 1
-                    : 0;
-                if (rank > registrationRank)
-                {
-                    registrationRank = rank;
-                    registration = id;
-                }
-            }
-        }
-
-        if (flat is null)
-            throw new InvalidDataException($"the NuGet source {source} exposes no PackageBaseAddress resource");
-        return (flat, registration);
-    }
-
-    private static IEnumerable<string> ReadTypes(JsonElement resource)
-    {
-        if (!resource.TryGetProperty("@type", out var type)) yield break;
-        if (type.ValueKind == JsonValueKind.String)
-        {
-            var value = type.GetString();
-            if (!string.IsNullOrWhiteSpace(value)) yield return value;
-        }
-        else if (type.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in type.EnumerateArray())
-            {
-                var value = item.GetString();
-                if (!string.IsNullOrWhiteSpace(value)) yield return value;
-            }
-        }
-    }
-
-    private static async Task<List<string>> ReadVersionsAsync(
-        HttpClient http,
-        string flatBase,
-        string source,
-        CancellationToken cancellationToken)
-    {
-        var url = $"{flatBase.TrimEnd('/')}/{PackagePath}/index.json";
-        using var document = await GetJsonAsync(http, url, cancellationToken).ConfigureAwait(false);
-        if (!document.RootElement.TryGetProperty("versions", out var versions) ||
-            versions.ValueKind != JsonValueKind.Array)
-        {
-            throw new InvalidDataException($"the NuGet package index at {url} has no versions array");
-        }
-
-        var result = new List<string>();
-        foreach (var version in versions.EnumerateArray())
-        {
-            var value = version.GetString();
-            if (!string.IsNullOrWhiteSpace(value)) result.Add(value);
-        }
-        if (result.Count == 0)
-            throw new InvalidDataException($"the NuGet package {PackageId} has no published versions at {source}");
-        return result;
-    }
-
-    private static async Task<Dictionary<string, (bool Listed, DateTimeOffset? Published)>> ReadRegistrationAsync(
-        HttpClient http,
-        string registrationBase,
-        CancellationToken cancellationToken)
-    {
-        var url = $"{registrationBase.TrimEnd('/')}/{PackagePath}/index.json";
-        using var document = await GetJsonAsync(http, url, cancellationToken).ConfigureAwait(false);
-        if (!document.RootElement.TryGetProperty("items", out var pages) ||
-            pages.ValueKind != JsonValueKind.Array)
-        {
-            throw new InvalidDataException($"the NuGet registration index at {url} has no items array");
-        }
-
-        var result = new Dictionary<string, (bool Listed, DateTimeOffset? Published)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var page in pages.EnumerateArray())
-        {
-            if (page.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
-            {
-                ReadRegistrationPage(items, result);
-                continue;
-            }
-
-            // registration 的 page 可以懒加载；没有内联 items 时按 @id 取这一页。
-            var pageUrl = page.TryGetProperty("@id", out var id) ? id.GetString() : null;
-            if (string.IsNullOrWhiteSpace(pageUrl)) continue;
-            using var pageDocument = await GetJsonAsync(http, pageUrl, cancellationToken).ConfigureAwait(false);
-            if (pageDocument.RootElement.TryGetProperty("items", out var pageItems) &&
-                pageItems.ValueKind == JsonValueKind.Array)
-            {
-                ReadRegistrationPage(pageItems, result);
-            }
-        }
-
-        return result;
-    }
-
-    private static void ReadRegistrationPage(
-        JsonElement items,
-        Dictionary<string, (bool Listed, DateTimeOffset? Published)> result)
-    {
-        foreach (var item in items.EnumerateArray())
-        {
-            if (!item.TryGetProperty("catalogEntry", out var entry) || entry.ValueKind != JsonValueKind.Object)
-                continue;
-
-            var version = entry.TryGetProperty("version", out var versionElement) ? versionElement.GetString() : null;
-            if (string.IsNullOrWhiteSpace(version)) continue;
-
-            var listed = !entry.TryGetProperty("listed", out var listedElement) ||
-                listedElement.ValueKind != JsonValueKind.False;
-            DateTimeOffset? published = null;
-            if (entry.TryGetProperty("published", out var publishedElement) &&
-                publishedElement.ValueKind == JsonValueKind.String &&
-                DateTimeOffset.TryParse(publishedElement.GetString(), CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal, out var parsed) &&
-                parsed.Year > 1900)
-            {
-                published = parsed;
-            }
-
-            result[version] = (listed, published);
-        }
-    }
-
-    private static async Task<JsonDocument> GetJsonAsync(
-        HttpClient http,
-        string url,
-        CancellationToken cancellationToken)
-    {
-        using var response = await http.GetAsync(url, cancellationToken).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-        {
-            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            var detail = Trim(body);
-            throw new HttpRequestException(
-                $"HTTP {(int)response.StatusCode} for {url}{(detail.Length > 0 ? $": {detail}" : string.Empty)}");
-        }
-
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
-    }
-
-    private static string Trim(string text)
-    {
-        var value = text.Trim();
-        return value.Length <= 300 ? value : value[..300];
     }
 
     private static void WriteCheck(UpdateListing listing, UpdateOptions options)
