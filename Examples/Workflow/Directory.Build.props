@@ -7,7 +7,7 @@
 		                  OutputItemType="Analyzer"
 		                  ReferenceOutputAssembly="false"
 		                  Condition="'$(Configuration)' == 'Debug'" />
-		<PackageReference Include="VeloxDev.Core.Generator" Version="14.0.0"
+		<PackageReference Include="VeloxDev.Core.Generator" Version="15.0.0"
 		                  Condition="'$(Configuration)' != 'Debug'" />
 		<!-- MAF 1.29 / M.E.AI 11 require STJ 11; the net8/9/10 inbox is older. -->
 		<PackageReference Include="System.Text.Json" Version="11.0.1" Condition="'$(ManagePackageVersionsCentrally)' != 'true'" />

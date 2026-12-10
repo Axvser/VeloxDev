@@ -348,7 +348,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           # 8.0.x is the runtime Microsoft.Sbom.DotNetTool (a net8.0 tool)
-          # needs; global.json still selects the 10.0 SDK for the pack.
+          # needs; the 10.0.x SDK is the newest installed and is used for the pack.
           dotnet-version: |
             8.0.x
             10.0.x
