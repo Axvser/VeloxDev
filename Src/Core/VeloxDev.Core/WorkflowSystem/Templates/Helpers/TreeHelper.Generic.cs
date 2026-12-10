@@ -172,7 +172,7 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
     partial void OnViewportChanged(Viewport oldValue, Viewport newValue)
     {
         // 未启用虚拟化的 Helper 没有空间映射；Viewport 仍可能在宿主首次布局时被推送。
-        if (useVirtualization) Component?.Virtualize(newValue);
+        if (useVirtualization) Virtualize(newValue);
     }
 
     /// <inheritdoc />
