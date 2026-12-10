@@ -91,8 +91,8 @@ public class TemplateClass : UserControl
 
         var design = new Grid
         {
-            Width = 260d,
-            Height = 180d,
+            Width = TemplateNodeDesignWidthd,
+            Height = TemplateNodeDesignHeightd,
             ClipToBounds = false,
         };
         design.RowDefinitions.Add(new RowDefinition { Height = new GridLength(36d) });

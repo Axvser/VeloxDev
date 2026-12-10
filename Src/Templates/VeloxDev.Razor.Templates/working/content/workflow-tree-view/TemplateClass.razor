@@ -23,20 +23,27 @@
                                RulerTickColor="@WorkflowPresentation.RulerTickColor"
                                RulerDividerColor="@WorkflowPresentation.RulerDividerColor" />
             </GridDecorator>
+@*#if (includeMinimap)*@
             <Minimap Context="vp">
                 <MinimapOverlay Viewport="vp"
                                 Width="180" Height="120"
                                 ScrollViewerId="@ScrollViewerId" />
             </Minimap>
+@*#endif*@
             <ChildContent Context="sc">
                 @* VeloxDev customization: choose the view each component gets. *@
                 <TemplateSelector Items="Tree.GetHelper().VisibleItems" KeySelector="i => i"
                                   NodeTemplate="NodeTemplate ?? RenderGenericNode"
+@*#if (includeSlotTemplate)*@
+                                  SlotTemplate="RenderGenericSlot"
+@*#endif*@
                                   LinkTemplate="RenderGenericLink(sc)" />
             </ChildContent>
             @* VeloxDev customization: add or remove the link menu's entries; each entry receives the pressed link. *@
+@*#if (includeLinkMenu)*@
             <LinkMenu Context="link">
             </LinkMenu>
+@*#endif*@
         </WorkflowSurfaceBehavior>
     </div>
 }
@@ -47,6 +54,13 @@
         => link => @<div style="display:contents;pointer-events:none;">
                         <LinkView Link="link" CanvasWidth="@canvas.Width" CanvasHeight="@canvas.Height" />
                     </div>;
+
+@*#if (includeSlotTemplate)*@
+    /// <summary>Default slot template used when the caller does not supply one.</summary>
+    private RenderFragment<ISlotComponent> RenderGenericSlot => slot => @<text>
+        <SlotView Slot="slot" Tree="Tree" />
+    </text>;
+@*#endif*@
 
     /// <summary>Default node template used when the caller does not supply <see cref="TemplateClass.NodeTemplate"/>.</summary>
     private RenderFragment<INodeComponent> RenderGenericNode => node => @<text>

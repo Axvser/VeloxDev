@@ -20,6 +20,14 @@
     "surfaceCornerRadius": {
       "longName": "corner-radius",
       "shortName": "cr"
+    },
+    "includeMinimap": {
+      "longName": "include-minimap",
+      "shortName": "im"
+    },
+    "includeLinkMenu": {
+      "longName": "include-link-menu",
+      "shortName": "il"
     }
   }
 }

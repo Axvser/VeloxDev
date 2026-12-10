@@ -20,8 +20,13 @@
 唯一会自动跟上的是 `template.json` 的**文本替换**（`replaces`），而它只在**生成那一刻**生效：
 把 `TemplateClass` / `TemplateNamespace` / `TemplateSlotColor` 这类 token 换成用户传的值。
 ⇒ 加一个新 symbol 的正确做法是**两件事一起做**：在 `symbols` 里加带 `replaces` 的条目，
-**并且**在模板文件里把对应字面量写成那个 token。只加 `symbols` 不写 token 就是
+**并且**在模板文件里把对应字面量写成那个 token；同时在条目目录的 `Src/Templates/VeloxDev.WPF.Templates/working/content/workflow-node-view/.template.config/dotnetcli.host.json`
+`symbolInfo` 里给它 `longName` / `shortName`（其它条目同理）。只加 `symbols` 不写 token 就是
 `architecture.md` §7.1 那批空转参数之一。
+
+加**条件内容**时，按文件类型写指令：`.xaml` / `.axaml` 用 `<!--#if (symbol) -->`，
+`.razor` 用 `@*#if (symbol)*@`，`.cs` 用 `#if (symbol)`（见 `architecture.md` §7.2）。
+默认值必须让生成结果与镜像逐字一致；非默认组合要单独生成一次并编译。
 
 **改动怎么验证**：模板项目不编译 C#（`EnableDefaultCompileItems=false` + `IncludeBuildOutput=false`，`VeloxDev.WPF.Templates/working/VeloxDev.WPF.Templates.csproj`），**生成的代码编译不过不会被任何构建发现**。
 
@@ -179,9 +184,8 @@ Razor 的 `slotBackground` 就是这一类的正面样本：它的 `description`
 | 常量 | 被复制到 |
 |---|---|
 | 标尺厚度（28 或 36） | 模板侧唯一副本是 **Razor**：`workflow-tree-view/TemplateClass.razor` 的 `RulerThickness="28"`。**WinForms 与 Jalium 都是单一来源**：WinForms 在**模板** `workflow-grid-decorator/TemplateClass.cs` 的 `RulerThickness`（默认 28，`RulerBand => RulerThickness`，标尺由该视觉元素的视口固定层自己画）；Jalium 同样在 `workflow-grid-decorator/TemplateClass.cs`，模板其余文件零副本 |
-| 节点设计尺寸 `260×180` | WPF / WinUI `workflow-node-view/TemplateClass.xaml` 的 `Grid Width="260" Height="180"`、MAUI `workflow-node-view/TemplateClass.xaml.cs` 的 `DesignWidth`、Razor `workflow-node-view/TemplateClass.razor.cs` 的 `DesignWidth`、Jalium `workflow-node-view/TemplateClass.cs` 的 `Width = 260`/`Height = 180` |
+| 节点设计尺寸 `260×180` | 由 `workflow-node-view` 的 `designWidth` / `designHeight` 统一替换：WPF / Avalonia / WinUI / WinForms 的 XAML `Width="TemplateNodeDesignWidth" Height="TemplateNodeDesignHeight"`、Razor 的 CSS `width:TemplateNodeDesignWidthpx` 与 `DesignWidth` 常量、Jalium 的 `Width = TemplateNodeDesignWidthd`（`d` 后缀保留 double 字面量）。MAUI 只按宽度缩放，只有 `designWidth` |
 | 连线控制点最小拉出量 `40`（配 `0.5·\|dx\|`） | 模板各自一份命名常量：Avalonia `workflow-link-view/TemplateClass.axaml.cs` 的 `PullMinimum`、WPF `workflow-link-view/TemplateClass.xaml.cs` 的 `MinimumPull`、WinUI `workflow-link-view/TemplateClass.xaml.cs` 的 `BuildCurve` 里字面量 `40`、Razor `workflow-link-view/TemplateClass.razor.cs` 的 `PullMinimum`；**Razor 再加适配器 JS 的 `LINK_PULL_MIN`**（`Src/Adapters/VeloxDev.Razor/wwwroot/veloxdev.workflow.js`）；WinForms 在视觉 `workflow-link-view/TemplateClass.xaml.cs` 的 `MinimumPull = 40`；MAUI 在 `WorkflowLinkOverlay.cs` 的 `PullMinimum`，Jalium 在模板 `workflow-link-view/TemplateClass.cs` 的 `MinimumPull = 40`。镜像 demo 各存对应的那一份。**Razor 那两份最危险**：JS 在缩放塌缩那一帧独立重算同一条曲线，两边公式一岔就闪回旧形状 |
-
 
 ---
 

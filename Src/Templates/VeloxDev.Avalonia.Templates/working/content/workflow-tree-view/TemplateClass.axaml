@@ -16,8 +16,14 @@
              behaviors:WorkflowSurfaceBehavior.CanvasName="PART_Canvas"
              behaviors:WorkflowSurfaceBehavior.GridDecoratorName="PART_GridDecorator"
              behaviors:WorkflowSurfaceBehavior.PointerPressSourceName="PART_SurfaceBorder"
+<!--#if (includeMinimap) -->
              behaviors:WorkflowSurfaceBehavior.MinimapOverlayName="PART_MinimapOverlay"
+<!--#endif -->
+<!--#if (includeLinkMenu) -->
              behaviors:WorkflowSurfaceBehavior.LinkMenuKey="WorkflowTreeMenu">
+<!--#else -->
+             >
+<!--#endif -->
 
     <UserControl.Resources>
         <!-- Node Templates -->
@@ -38,13 +44,23 @@
         </DataTemplate>
 
         <!-- VeloxDev customization: choose the view each component gets. -->
+<!--#if (includeSlotTemplate) -->
+        <DataTemplate x:Key="SlotTemplate" DataType="framework:ISlotComponent">
+            <local:SlotView />
+        </DataTemplate>
+<!--#endif -->
         <local:TemplateSelector x:Key="WorkflowTemplateSelector"
                                 NodeTemplate="{StaticResource NodeTemplate}"
+<!--#if (includeSlotTemplate) -->
+                                SlotTemplate="{StaticResource SlotTemplate}"
+<!--#endif -->
                                 LinkTemplate="{StaticResource LinkTemplate}" />
 
         <!-- VeloxDev customization: add or remove the link menu's entries; each item receives the pressed link. -->
+<!--#if (includeLinkMenu) -->
         <ContextMenu x:Key="WorkflowTreeMenu">
         </ContextMenu>
+<!--#endif -->
     </UserControl.Resources>
 
     <!-- Render Node Editor -->
@@ -69,9 +85,11 @@
             </local:GridDecorator>
         </Border>
         <!-- Minimap: full-surface layer; the overlay draws itself in the content viewport's top-right corner. -->
+<!--#if (includeMinimap) -->
         <local:MinimapOverlay x:Name="PART_MinimapOverlay"
                               HorizontalAlignment="Stretch"
                               VerticalAlignment="Stretch"
                               ScrollViewerName="PART_ScrollViewer"/>
+<!--#endif -->
     </Grid>
 </UserControl>

@@ -74,7 +74,7 @@ public partial class TemplateClass : ComponentBase, IDisposable
 
     /// <summary>The node card's DESIGN width (its size at scale 1). The card is laid out at this
     /// size and scaled by (collapsed width / design width) so content shrinks uniformly on zoom.</summary>
-    private const double DesignWidth = 260;
+    private const double DesignWidth = TemplateNodeDesignWidth;
 
     /// <summary>CSS scale factor for the design-size card = the zoom collapse factor
     /// (collapsed width / design width). 1 at scale 1, 0.5 at scale 2.</summary>

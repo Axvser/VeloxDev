@@ -59,16 +59,20 @@ public class TemplateClass : UserControl
         gridDecorator.Children.Add(scrollViewer);
         surfaceBorder.Child = gridDecorator;
 
+#if (includeMinimap)
         var minimap = new MinimapOverlay
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
             ScrollViewerName = "PART_ScrollViewer",
         };
+#endif
 
         var root = new Grid();
         root.Children.Add(surfaceBorder);
+#if (includeMinimap)
         root.Children.Add(minimap);
+#endif
         Content = root;
 
         var scope = new NameScope();
@@ -77,7 +81,9 @@ public class TemplateClass : UserControl
         RegisterName("PART_GridDecorator", gridDecorator);
         RegisterName("PART_ScrollViewer", scrollViewer);
         RegisterName("PART_Canvas", _canvas);
+#if (includeMinimap)
         RegisterName("PART_MinimapOverlay", minimap);
+#endif
 
         WorkflowSurfaceBehavior.SetIsEnabled(this, true);
         WorkflowSurfaceBehavior.SetZoomEnabled(this, true);
@@ -85,8 +91,12 @@ public class TemplateClass : UserControl
         WorkflowSurfaceBehavior.SetCanvasName(this, "PART_Canvas");
         WorkflowSurfaceBehavior.SetGridDecoratorName(this, "PART_GridDecorator");
         WorkflowSurfaceBehavior.SetPointerPressSourceName(this, "PART_SurfaceBorder");
+#if (includeMinimap)
         WorkflowSurfaceBehavior.SetMinimapOverlayName(this, "PART_MinimapOverlay");
+#endif
+#if (includeLinkMenu)
         WorkflowSurfaceBehavior.SetLinkMenuKey(this, "LinkContextMenu");
+#endif
 
         _nodeTemplate = new DataTemplate();
         _nodeTemplate.SetVisualTree(() => new NodeView());
@@ -97,13 +107,20 @@ public class TemplateClass : UserControl
             NodeTemplate = _nodeTemplate,
             LinkTemplate = _linkTemplate,
         };
+#if (includeSlotTemplate)
+        var slotTemplate = new DataTemplate();
+        slotTemplate.SetVisualTree(() => new SlotView());
+        _selector.SlotTemplate = slotTemplate;
+#endif
         ViewPool.SetTemplateSelector(_canvas, _selector);
 
         // The surface behavior resolves its selector from this fixed resource key as well.
         Resources[WorkflowSurfaceBehavior.TemplateSelectorKey] = _selector;
 
         // The template ships an empty menu; add entries to this instance in your own project.
+#if (includeLinkMenu)
         Resources["LinkContextMenu"] = new ContextMenu();
+#endif
 
         DataContextChanged += OnDataContextChanged;
     }

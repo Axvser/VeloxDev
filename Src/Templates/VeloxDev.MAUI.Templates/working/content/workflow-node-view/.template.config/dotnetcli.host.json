@@ -24,6 +24,10 @@
     "nodeCornerRadius": {
       "longName": "corner-radius",
       "shortName": "cr"
+    },
+    "designWidth": {
+      "longName": "design-width",
+      "shortName": "dw"
     }
   }
 }
