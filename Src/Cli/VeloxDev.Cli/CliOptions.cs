@@ -13,6 +13,7 @@ internal sealed class CliOptions
           veloxdev doctor --workspace <dir> [--json]
           veloxdev update [--check | --list] [--json] [--prerelease]
           veloxdev skills <install|update|check> --dest <dir> [options]
+          veloxdev templates [list|check|install|update|uninstall] [options]
           veloxdev --version
 
         The MCP surface is static: every task-scoped tool requires a taskId returned by
@@ -82,7 +83,9 @@ internal sealed class CliOptions
           update reads the NuGet V3 service index; --list prints every published
           version with its publish date and listed/installed state. skills fetches
           the skills tree from GitHub directly; .veloxdev-skills.json drives stale
-          file cleanup. Neither command runs inside the MCP server.
+          file cleanup. templates manages the seven VeloxDev item-template packs
+          through `dotnet new`; a local folder mount is removed before the NuGet
+          install. None of these commands runs inside the MCP server.
 
         The host config accepts only host-level keys (workspace, sandbox, worker limits, HTTP/TLS,
         policy, logging). It has no archive, manifest or assembly keys and no inline bearer token;

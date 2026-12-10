@@ -62,6 +62,9 @@ try
         case "skills":
             return await SkillsCommand.RunAsync(args[1..], CancellationToken.None);
 
+        case "templates":
+            return await TemplatesCommand.RunAsync(args[1..], CancellationToken.None);
+
         default:
             Console.Error.WriteLine($"Unknown command '{args[0]}'.");
             Console.Error.WriteLine();
