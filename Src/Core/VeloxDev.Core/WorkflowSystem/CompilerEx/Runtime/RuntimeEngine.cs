@@ -260,13 +260,17 @@ public sealed class RuntimeEngine
                 // 目标才拿到与上一趟相同的载荷；不补时它拿到的是上一趟结尾留下的 null。
                 if (state is not null && state.TryGetRegisteredOutput(node, out var preserved))
                     context.Data = preserved;
+                ObserveComponent(context, PipelineObservationKind.NodeSkipped, node, message: "redirect prefix");
                 continue;
             }
 
             // 恢复：检查点里已经做完的节点不再驱动 —— 它的效果已经在那儿了，重跑只会把副作用做第二遍。
             // 注意这里按「节点」而不是按 Order：扇出里几个分支的 Order 是交错的，一个阈值会连带跳过没跑过的兄弟。
             if (done?.Contains(node) == true)
+            {
+                ObserveComponent(context, PipelineObservationKind.NodeSkipped, node, message: "checkpoint");
                 continue;
+            }
 
             context.NodeIndex = i;
             context.RedirectRequested = false;   // 一并清掉 ReportedLevel（派生属性）
@@ -289,59 +293,20 @@ public sealed class RuntimeEngine
             // 只是提醒：值照常传下去，运行继续，连 IRedirectable 都不问 —— 没出问题就没有要改的路线。
             if (reported is null or ExecutionReportLevel.Warning) continue;
 
-            // 报的是错但节点没有自己的重定向契约：先问宿主策略，它可以说「回到某个上游节点重跑」。
-            // 只有非 IRedirectable 的节点才会走到这里 —— 实现了契约的节点自己拥有决定权，包括「我不管」（null）。
-            if (node is not IRedirectable redirectable)
-            {
-                if (capabilities?.HostRedirect is { } hostPolicy)
-                {
-                    INodeComponent? hostTarget;
-                    try
-                    {
-                        hostTarget = hostPolicy(context, node);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        // A host hook is no more allowed to throw than a node resolver: there is no answer left.
-                        context.CurrentOrder = -1;
-                        context.EndedWithError = true;
-                        await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Redirect, node, ex.Message, ex, ct);
-                        return true;
-                    }
+            // 先问信号；Handled 即节点给出答案（包括 null = 不重定向）。
+            // 信号没有处理时，旧 IRedirectable 只是迁移期 fallback；都没有才问宿主策略。
+            INodeComponent? target = null;
+            var signalHandled = false;
 
-                    if (hostTarget is not null)
-                    {
-                        var hostOrder = NodeOrder(bindings, hostTarget);
-                        if (hostOrder >= 0 && hostOrder < order && IsUpstreamOf(node, hostTarget))
-                        {
-                            context.PendingRedirectTarget = hostOrder;
-                            break;
-                        }
-
-                        // A host answer that cannot be a fallback is a host bug, not a declined request: end the
-                        // flow instead of carrying on and silently dropping the error that raised the question.
-                        context.Log($"Host redirect target '{hostTarget.GetType().Name}' (Order {hostOrder}) is not an upstream compiled node; the flow ends.");
-                    }
-                }
-
-                // 没有策略、策略说不管、或给了一个非法目标 ⇒ 整轮就此结束，与从前一样（CurrentOrder = -1、EndedWithError）。
-                context.CurrentOrder = -1;
-                context.EndedWithError = true;
-                await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Node, node,
-                    "Node reported an error but does not implement IRedirectable; the flow ends (status -1).", null, ct);
-                return true;
-            }
-
-            // With IRedirectable → its answer is the upstream node to fall back to. The engine owns the
-            // order mapping, so an implementer never has to know a compile-time execution number.
-            INodeComponent? target;
             try
             {
-                target = await redirectable.ResolveRedirectAsync(context, ct);
+                var redirectSignal = new ResolveRedirectSignal(context);
+                var redirectResponse = await SignalPortOf(context)
+                    .SendAsync(node, redirectSignal, RuntimeSignalContext(redirectSignal, node, context), ct)
+                    .ConfigureAwait(false);
+
+                signalHandled = redirectResponse.Handled;
+                target = signalHandled ? redirectResponse.Value : null;
             }
             catch (OperationCanceledException)
             {
@@ -349,12 +314,79 @@ public sealed class RuntimeEngine
             }
             catch (Exception ex)
             {
-                // IRedirectable 是宿主实现的契约，它的 bug 与节点体抛异常同一种失败。原先没有守卫，异常会穿出
-                // RunAsync 并把 Status 停在 "Running" —— 明明什么都没在跑，会话却说还在跑。
                 context.CurrentOrder = -1;
                 context.EndedWithError = true;
                 await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Redirect, node, ex.Message, ex, ct);
                 return true;
+            }
+
+            if (!signalHandled)
+            {
+                if (node is IRedirectable redirectable)
+                {
+                    // With IRedirectable → its answer is the upstream node to fall back to. The engine owns the
+                    // order mapping, so an implementer never has to know a compile-time execution number.
+                    try
+                    {
+                        target = await redirectable.ResolveRedirectAsync(context, ct);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        // IRedirectable 是宿主实现的契约，它的 bug 与节点体抛异常同一种失败。
+                        context.CurrentOrder = -1;
+                        context.EndedWithError = true;
+                        await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Redirect, node, ex.Message, ex, ct);
+                        return true;
+                    }
+                }
+                else
+                {
+                    if (capabilities?.HostRedirect is { } hostPolicy)
+                    {
+                        INodeComponent? hostTarget;
+                        try
+                        {
+                            hostTarget = hostPolicy(context, node);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            // A host hook is no more allowed to throw than a node resolver: there is no answer left.
+                            context.CurrentOrder = -1;
+                            context.EndedWithError = true;
+                            await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Redirect, node, ex.Message, ex, ct);
+                            return true;
+                        }
+
+                        if (hostTarget is not null)
+                        {
+                            var hostOrder = NodeOrder(bindings, hostTarget);
+                            if (hostOrder >= 0 && hostOrder < order && IsUpstreamOf(node, hostTarget))
+                            {
+                                context.PendingRedirectTarget = hostOrder;
+                                break;
+                            }
+
+                            // A host answer that cannot be a fallback is a host bug, not a declined request: end the
+                            // flow instead of carrying on and silently dropping the error that raised the question.
+                            context.Log($"Host redirect target '{hostTarget.GetType().Name}' (Order {hostOrder}) is not an upstream compiled node; the flow ends.");
+                        }
+                    }
+
+                    // 没有策略、策略说不管、或给了一个非法目标 ⇒ 整轮就此结束，与从前一样。
+                    context.CurrentOrder = -1;
+                    context.EndedWithError = true;
+                    await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Node, node,
+                        "Node reported an error but does not implement IRedirectable; the flow ends (status -1).", null, ct);
+                    return true;
+                }
             }
 
             // 契约说「我也没办法」：不是错误，值照常往下走。
@@ -366,10 +398,12 @@ public sealed class RuntimeEngine
             if (targetOrder < 0 || targetOrder >= order || !IsUpstreamOf(node, target))
             {
                 context.Log($"Redirect target '{target.GetType().Name}' (Order {targetOrder}) is not an upstream compiled node; ignored.");
+                ObserveComponent(context, PipelineObservationKind.RedirectRejected, node, target);
                 continue;
             }
 
             context.PendingRedirectTarget = targetOrder;
+            ObserveComponent(context, PipelineObservationKind.RedirectAccepted, node, target);
             // 已经决定回到 target 重跑：本趟后面的节点不再驱动。它们会在下一趟从 target 起重算；
             // 继续驱动只会先做一遍副作用 —— demo 里正是它让没被选中的报告节点也跑成 Completed。
             break;
@@ -612,7 +646,10 @@ public sealed class RuntimeEngine
         }
 
         if (context.Target is { } target && ReferenceEquals(node, target))
+        {
             context.TargetReached = true;
+            ObserveComponent(context, PipelineObservationKind.NodeTargetReached, node);
+        }
         // Execution status code = compile-time fixed number (stop nodes with Order = -1 are not driven, but keep the status code).
         bindings.TryGetValue(node, out var info);
         if (info is not null)
@@ -642,13 +679,16 @@ public sealed class RuntimeEngine
                 // overridden with a read-only "source Node → output" dictionary; the node reads each upstream
                 // result in ReceiveAsync via context.Data is IGroupData.
                 if (info?.InputNodes is { Count: > 1 } inputs)
+                {
                     context.Data = new GroupData(context.CollectGroupedInputs(inputs));
+                    ObserveComponent(context, PipelineObservationKind.NodeInputAggregated, node, inputs);
+                }
 
                 var nodeTimeout = timeoutCapabilities?.NodeTimeoutPolicy?.TimeoutFor(node, context)
                                   ?? timeoutCapabilities?.NodeTimeout;
                 var result = nodeTimeout is { } bound
                     ? await ReceiveWithTimeoutAsync(node, context, bound, ct)
-                    : await node.GetHelper().ReceiveAsync(context, ct);
+                    : await ReceiveAsyncViaEngineAsync(node, context, ct);
 
                 // 报了错 ⇒ 这次驱动视为返回 null（日志已经忠实记下）；只是警告 ⇒ 值照常传下去，提醒不该吃掉结果。
                 if (ReportedLevel(context, state) == ExecutionReportLevel.Error) result = null;
@@ -663,6 +703,7 @@ public sealed class RuntimeEngine
             }
             catch (OperationCanceledException)
             {
+                ObserveComponent(context, PipelineObservationKind.NodeCancelled, node);
                 throw;   // 取消从不重试
             }
             catch (Exception ex)
@@ -690,6 +731,35 @@ public sealed class RuntimeEngine
         }
     }
 
+    private static IEngineSignalPort SignalPortOf(IRuntimeContext context)
+        => (context as RuntimeContext)?.SignalPort ?? DefaultEngineSignalPort.Instance;
+
+    private static EngineSignalContext RuntimeSignalContext(
+        IEngineSignal signal, INodeComponent node, IRuntimeContext context)
+        => new(
+            signal,
+            node,
+            context,
+            null,
+            context,
+            null,
+            (context as RuntimeContext)?.SignalPublisher ?? NoOpEngineSignalPublisher.Instance);
+
+    // 信号优先；没有 handler / NotHandled 时回退到自驱动入口 ReceiveAsync。
+    private static async Task<object?> ReceiveAsyncViaEngineAsync(
+        INodeComponent node, IRuntimeContext context, CancellationToken ct)
+    {
+        var signal = new ReceiveSignal(context);
+        var response = await SignalPortOf(context)
+            .SendAsync(node, signal, RuntimeSignalContext(signal, node, context), ct)
+            .ConfigureAwait(false);
+
+        if (response.Handled) return response.Value;
+
+        var helper = node.GetHelper();
+        return helper is null ? null : await helper.ReceiveAsync(context, ct).ConfigureAwait(false);
+    }
+
     // 节点级超时：把 ReceiveAsync 与定时器赛跑。节点不配合取消时也不在这里等它 —— 任务被放弃并观察其异常。
     private static async Task<object?> ReceiveWithTimeoutAsync(
         INodeComponent node, IRuntimeContext context, TimeSpan timeout, CancellationToken ct)
@@ -698,7 +768,7 @@ public sealed class RuntimeEngine
             throw new ArgumentOutOfRangeException(nameof(timeout), timeout, "A node timeout cannot be negative.");
 
         using var nodeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var receive = node.GetHelper().ReceiveAsync(context, nodeCts.Token);
+        var receive = ReceiveAsyncViaEngineAsync(node, context, nodeCts.Token);
         var delay = Task.Delay(timeout, ct);
         var completed = await Task.WhenAny(receive, delay).ConfigureAwait(false);
 
@@ -714,6 +784,7 @@ public sealed class RuntimeEngine
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
+        ObserveComponent(context, PipelineObservationKind.NodeTimedOut, node, timeout);
         throw new TimeoutException($"Node '{node.GetType().Name}' exceeded its timeout of {timeout}.");
     }
 
@@ -806,9 +877,127 @@ public sealed class RuntimeEngine
         ExecutionObservationKind kind, INodeComponent? node,
         string? detail, TimeSpan elapsed, CancellationToken ct)
     {
-        // 没有观察者时不要进 async 状态机：这是每节点数次的热路径。
+        // 组件观察与 DI sink 和宿主观察者相互独立；没有消费者时不要进 async 状态机。
+        _ = ObservePipelineAsync(context, kind, node, detail, elapsed, ct);
+
         if (capabilities?.Observer is not { } observer) return Task.CompletedTask;
         return ObserveCoreAsync(observer, context, kind, node, detail, elapsed, ct);
+    }
+
+    private static async Task ObservePipelineAsync(
+        IRuntimeContext context,
+        ExecutionObservationKind kind,
+        INodeComponent? node,
+        string? detail,
+        TimeSpan elapsed,
+        CancellationToken ct)
+    {
+        var mapped = kind switch
+        {
+            ExecutionObservationKind.RunStarted => PipelineObservationKind.RunStarted,
+            ExecutionObservationKind.BranchStarted => PipelineObservationKind.BranchStarted,
+            ExecutionObservationKind.BranchEnded => PipelineObservationKind.BranchCompleted,
+            ExecutionObservationKind.NodeStarted => PipelineObservationKind.NodeStarted,
+            ExecutionObservationKind.NodeSucceeded => PipelineObservationKind.NodeSucceeded,
+            ExecutionObservationKind.NodeFailed => PipelineObservationKind.NodeFailed,
+            ExecutionObservationKind.NodeRetried => PipelineObservationKind.NodeRetried,
+            ExecutionObservationKind.RunEnded => context.EndedWithError
+                ? PipelineObservationKind.RunFailed
+                : PipelineObservationKind.RunCompleted,
+            _ => (PipelineObservationKind?)null,
+        };
+
+        if (mapped is not { } pipelineKind)
+            return;
+
+        var observation = new PipelineObservation(
+            pipelineKind,
+            EngineSignalPhase.Runtime,
+            0,
+            DateTimeOffset.UtcNow,
+            node,
+            null,
+            context,
+            null,
+            null,
+            elapsed,
+            detail);
+
+        await PublishObservationAsync(context, observation, node, ct).ConfigureAwait(false);
+    }
+
+    private static async Task PublishObservationAsync(
+        IRuntimeContext context,
+        PipelineObservation observation,
+        INodeComponent? node,
+        CancellationToken ct)
+    {
+        var runtime = context as RuntimeContext;
+        var sinks = runtime?.ObservationSinks;
+
+        // 组件只收主体是它自己的事件。
+        if (node is IEngineSignalHandler)
+        {
+            try
+            {
+                var signal = new PipelineObservedSignal(observation);
+                var signalContext = new EngineSignalContext(
+                    signal,
+                    node,
+                    context,
+                    null,
+                    context,
+                    observation,
+                    runtime?.SignalPublisher ?? NoOpEngineSignalPublisher.Instance);
+
+                await SignalPortOf(context)
+                    .SendObservationAsync(node, observation, signalContext, ct)
+                    .ConfigureAwait(false);
+            }
+            catch
+            {
+                // 观察不得改变运行。
+            }
+        }
+
+        if (sinks is { Count: > 0 })
+        {
+            foreach (var sink in sinks)
+            {
+                try
+                {
+                    await sink.OnObservedAsync(observation, ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // 一个 sink 的 bug 不影响运行或其它 sink。
+                }
+            }
+        }
+    }
+
+    // 定向观察：主体是该组件，组件与 DI sink 都收。
+    private static void ObserveComponent(
+        IRuntimeContext context,
+        PipelineObservationKind kind,
+        INodeComponent node,
+        object? value = null,
+        string? message = null)
+    {
+        var observation = new PipelineObservation(
+            kind,
+            EngineSignalPhase.Runtime,
+            0,
+            DateTimeOffset.UtcNow,
+            node,
+            null,
+            context,
+            null,
+            null,
+            value,
+            message);
+
+        _ = PublishObservationAsync(context, observation, node, CancellationToken.None);
     }
 
     private static async Task ObserveCoreAsync(

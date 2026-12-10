@@ -99,6 +99,13 @@ namespace VeloxDev.Generators.Writers
             {
                 interfaces.Add($"{NAMESPACE_VELOX_IWORKFLOW}.IRuntimeIdentifiable");
             }
+
+            // 节点是引擎信号的组件端；派生节点从基类继承接口，只写 override。
+            if (model.WorkflowType == 2)
+            {
+                interfaces.Add($"{NAMESPACE_VELOX_IWORKFLOW}.IEngineSignalHandler");
+            }
+
             return [.. interfaces];
         }
 
@@ -408,6 +415,25 @@ namespace VeloxDev.Generators.Writers
             return false;
         }
 
+        // 基链里是否有节点基类；无特性子类只有在节点基类下才继承并覆盖 IEngineSignalHandler。
+        private static bool InheritsNodeWorkflowBase(INamedTypeSymbol symbol)
+        {
+            var current = symbol.BaseType;
+            while (current != null && current.SpecialType != SpecialType.System_Object)
+            {
+                if (current.GetAttributes().Any(attribute =>
+                        attribute.AttributeClass?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+                            .Contains("WorkflowBuilder.NodeAttribute") == true))
+                {
+                    return true;
+                }
+
+                current = current.BaseType;
+            }
+
+            return false;
+        }
+
         private string GetWorkflowHelperInterfaceName(int workflowType)
         {
             return workflowType switch
@@ -431,6 +457,7 @@ namespace VeloxDev.Generators.Writers
                 {
                     var defaultsSb = new StringBuilder();
                     GenerateNodeDefaultsOnlyOverrideBody(defaultsSb);
+                    defaultsSb.AppendLine(SignalHandlerWriter.Generate(isDerived: true));
                     return defaultsSb.ToString();
                 }
                 if (_hasEntryPointWithoutAttribute)
@@ -443,6 +470,10 @@ namespace VeloxDev.Generators.Writers
                             {{GenerateCompileEntryPointRegistration(Symbol)}}
                         }
                         """);
+                    if (InheritsNodeWorkflowBase(Symbol!))
+                    {
+                        entrySb.AppendLine(SignalHandlerWriter.Generate(isDerived: true));
+                    }
                     return entrySb.ToString();
                 }
                 return string.Empty;
@@ -455,6 +486,10 @@ namespace VeloxDev.Generators.Writers
                 GenerateHelperOverrideBody(sb, model);
                 // 基类已经有整套基础设施，派生只补 Helper —— 但端口要自己说：基类那份读的是基类的槽属性，
                 // 派生若声明了自己的槽，继承来的实现看不见它们。
+                if (model.WorkflowType == 2)
+                {
+                    sb.AppendLine(SignalHandlerWriter.Generate(isDerived: true));
+                }
                 return sb.ToString();
             }
 
@@ -472,6 +507,11 @@ namespace VeloxDev.Generators.Writers
                 case 4: // Link
                     GenerateLinkBody(sb, (LinkAttributeModel)model);
                     break;
+            }
+
+            if (model.WorkflowType == 2)
+            {
+                sb.AppendLine(SignalHandlerWriter.Generate(isDerived: false));
             }
 
             return sb.ToString();

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
@@ -53,6 +54,10 @@ public sealed class WorkflowRunContext : IDisposable
         if (scope is null) return context;
 
         context.Services = scope;
+        context.SignalPort = Get<IEngineSignalPort>(scope) ?? DefaultEngineSignalPort.Instance;
+        context.SignalPublisher = Get<IEngineSignalPublisher>(scope) ?? NoOpEngineSignalPublisher.Instance;
+        if (scope.TryGet<IEnumerable<IPipelineObservationSink>>(out var sinks))
+            context.ObservationSinks = sinks.ToArray();
         context.ExecutionGate = Get<IExecutionGate>(scope);
         context.Observer = Get<IExecutionObserver>(scope);
         context.RetryPolicy = Get<INodeRetryPolicy>(scope);

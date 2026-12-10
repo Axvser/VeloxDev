@@ -1,4 +1,6 @@
-﻿using System.Collections.ObjectModel;
+﻿using System;
+using System.Collections.ObjectModel;
+using System.Linq;
 using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
@@ -27,6 +29,9 @@ public sealed partial class CompilerViewModel
     private IWorkflowServiceProvider? compileServices;
     private Func<ICompileTimeRouter, Task<object?>>? compileTimeRouteKeyResolver;
     private Action<CompileContext>? compileContextConfigurator;
+    private IEngineSignalPort signalPort = DefaultEngineSignalPort.Instance;
+    private IEngineSignalPublisher signalPublisher = NoOpEngineSignalPublisher.Instance;
+    private CompileSignalPublisher? compilePublisher;
 
     [VeloxProperty] private ObservableCollection<CompiledGraph> _graphs = [];
 
@@ -56,9 +61,17 @@ public sealed partial class CompilerViewModel
         var previousServices = compileServices;
         var previousRouteKeyResolver = compileTimeRouteKeyResolver;
         var previousContextConfigurator = compileContextConfigurator;
+        var previousPort = signalPort;
+        var previousPublisher = signalPublisher;
+        var previousCompilePublisher = compilePublisher;
         compileServices = compileScope;
         compileTimeRouteKeyResolver = routeKeyResolver;
         compileContextConfigurator = configureContext;
+        signalPort = compileScope is not null && compileScope.TryGet<IEngineSignalPort>(out var port)
+            ? port
+            : DefaultEngineSignalPort.Instance;
+        compilePublisher = new CompileSignalPublisher();
+        signalPublisher = compilePublisher;
         try
         {
             CompiledGraph graph = role switch
@@ -72,6 +85,8 @@ public sealed partial class CompilerViewModel
             var graphs = new List<CompiledGraph> { graph };
             _graphs.Clear();
             foreach (var g in graphs) _graphs.Add(g);
+
+            ThrowIfCompileDiagnosticsFailed();
             return graphs;
         }
         finally
@@ -79,6 +94,9 @@ public sealed partial class CompilerViewModel
             compileServices = previousServices;
             compileTimeRouteKeyResolver = previousRouteKeyResolver;
             compileContextConfigurator = previousContextConfigurator;
+            signalPort = previousPort;
+            signalPublisher = previousPublisher;
+            compilePublisher = previousCompilePublisher;
         }
     }
 
@@ -104,22 +122,54 @@ public sealed partial class CompilerViewModel
                 break;
             resumedAfterBranch = false;
 
-            if (node is ICompileTimeRouter router)
+            var router = node as ICompileTimeRouter;
+            var routerSignal = new ProvideRouterContextSignal();
+            var routerResponse = await signalPort
+                .SendAsync(node, routerSignal, CreateSignalContext(routerSignal, node, null), ct)
+                .ConfigureAwait(false);
+
+            // 信号优先；旧 ICompileTimeRouter 只是迁移期 fallback。Handled 但值为 null 视为不是路由器。
+            var routeTable = routerResponse.Handled
+                ? (IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>?)routerResponse.Value
+                : router is not null
+                    ? await router.GetRouteTable().ConfigureAwait(false)
+                    : null;
+
+            if (routeTable is not null)
             {
                 FlushChain(entries, chain, state, offset, compileServices);
                 AssignCompileIdentity(node, state.Counter, 0, offset, state, compileServices);
                 state.Counter++;
 
-                var routeTable = await router.GetRouteTable();
                 // Reverse/restricted compilation (CompileRole.Terminal) keeps the router's real branch semantics
                 // but keeps only the branch that actually leads into the target's cone — sibling branches are not
                 // compiled. If the router's own decision selects a branch outside the cone at runtime, the flow
                 // simply ends before the target (the target is not reached), exactly like forward semantics.
                 if (state.Cone is not null)
                     routeTable = RestrictRouteToCone(node, routeTable, state.Cone);
-                var currentKey = compileTimeRouteKeyResolver is { } routeKeyResolver
-                    ? await routeKeyResolver(router).ConfigureAwait(false)
-                    : await router.ResolveRouteKey(null).ConfigureAwait(false);   // compile-time payload = null
+
+                object? currentKey;
+                if (compileTimeRouteKeyResolver is { } routeKeyResolver && router is not null)
+                {
+                    currentKey = await routeKeyResolver(router).ConfigureAwait(false);
+                }
+                else
+                {
+                    var keySignal = new CompileResolveRouteKeySignal(null);
+                    var keyResponse = await signalPort
+                        .SendAsync(node, keySignal, CreateSignalContext(keySignal, node, null), ct)
+                        .ConfigureAwait(false);
+
+                    currentKey = keyResponse.Handled
+                        ? keyResponse.Value
+                        : router is not null
+                            ? await router.ResolveRouteKey(null).ConfigureAwait(false)
+                            : null;   // compile-time payload = null
+                }
+
+                Observe(node, PipelineObservationKind.RouteKeyResolved, null,
+                    new { Key = currentKey, IsDynamic = currentKey is null });
+
                 var isDynamic = currentKey is null;
                 var options = new ObservableCollection<BranchOption>();
                 var exits = new List<INodeComponent?>();
@@ -201,7 +251,7 @@ public sealed partial class CompilerViewModel
                     }
                 }
 
-                entries.Add(new BranchSegment
+                var branchSegment = new BranchSegment
                 {
                     Router = node,
                     Options = options,
@@ -212,7 +262,9 @@ public sealed partial class CompilerViewModel
                     // Recorded beside the key because an enum cannot survive an object member's round trip — see
                     // CompileKeyNormalizer. Null for every other key kind.
                     CompileKeyTypeName = CompileKeyNormalizer.TypeNameOf(currentKey),
-                });
+                };
+                entries.Add(branchSegment);
+                Observe(node, PipelineObservationKind.BranchCompiled, null, branchSegment);
 
                 // The join point after a branch: the next node all active branch exits jointly point to.
                 node = CommonNext(exits, state.Cone);
@@ -226,7 +278,10 @@ public sealed partial class CompilerViewModel
                         .Distinct(WorkflowReferenceEqualityComparer<INodeComponent>.Instance)
                         .ToList();
                     if (distinctExits.Count > 1)
+                    {
                         state.JoinInputs[node] = distinctExits;
+                        Observe(node, PipelineObservationKind.NodeJoinRegistered, null, distinctExits);
+                    }
                 }
                 resumedAfterBranch = node is not null;
                 continue;
@@ -253,7 +308,12 @@ public sealed partial class CompilerViewModel
                         branches.Add(sub);
                         exits.Add(LastNode(sub));
                     }
-                    entries.Add(new ParallelSegment { Branches = new ObservableCollection<CompiledGraph>(branches) });
+                    var parallelSegment = new ParallelSegment
+                    {
+                        Branches = new ObservableCollection<CompiledGraph>(branches),
+                    };
+                    entries.Add(parallelSegment);
+                    Observe(node, PipelineObservationKind.ParallelCompiled, null, parallelSegment);
 
                     node = CommonNext(exits, state.Cone);
                     if (node is not null)
@@ -289,7 +349,10 @@ public sealed partial class CompilerViewModel
         for (int i = 0; i < chain.Count; i++)
             AssignCompileIdentity(chain[i], state.Counter + i, i, offset, state, services);
         state.Counter += chain.Count;
-        entries.Add(new ChainSegment { Nodes = new ObservableCollection<INodeComponent>(chain) });
+        var chainSegment = new ChainSegment { Nodes = new ObservableCollection<INodeComponent>(chain) };
+        entries.Add(chainSegment);
+        if (chain.Count > 0)
+            Observe(chain[0], PipelineObservationKind.ChainCompiled, null, chain.ToArray());
         chain.Clear();
     }
 
@@ -305,21 +368,31 @@ public sealed partial class CompilerViewModel
         // 权威副本留在图上：引擎只读这一份，节点实现与否都不影响汇合与重定向。
         state.Bindings[node] = info;
 
+        var compileContext = new CompileContext
+        {
+            Order = info.Order,
+            ChainIndex = info.ChainIndex,
+            Offset = info.Offset,
+            InputNodes = info.InputNodes,
+            Services = services,
+        };
+
+        try
+        {
+            compileContextConfigurator?.Invoke(compileContext);
+        }
+        catch (Exception)
+        {
+        }
+
+        Observe(node, PipelineObservationKind.NodeCompiled, compileContext, info);
+
         // 给节点的那一份只是通知（例如显示编译徽标）；节点改了它也不会影响上面的绑定表。
         // 通知失败同样不属于编译失败：产物已经完整，节点自己的显示问题不该挡住编译。
         if (node is ICompileTimeAware aware)
         {
             try
             {
-                var compileContext = new CompileContext
-                {
-                    Order = info.Order,
-                    ChainIndex = info.ChainIndex,
-                    Offset = info.Offset,
-                    InputNodes = info.InputNodes,
-                    Services = services,
-                };
-                compileContextConfigurator?.Invoke(compileContext);
                 aware.AttachCompileTimeContext(compileContext);
             }
             catch (Exception)
@@ -344,6 +417,7 @@ public sealed partial class CompilerViewModel
             if (!ReferenceEquals(n, start) && HasMultipleInputs(n)) continue;
             state.Visited.Add(n);
             AssignCompileIdentity(n, -1, -1, 0, state);
+            Observe(n, PipelineObservationKind.NodeCompileSkipped, null, message: "stopped branch");
             foreach (var t in AllTargets(n))
                 if (t is not null) queue.Enqueue(t);
         }
@@ -478,8 +552,7 @@ public sealed partial class CompilerViewModel
                 var target = receiver.Parent as INodeComponent;
                 if (target is null) continue;
 
-                var helper = node.GetHelper();
-                if (helper is null) continue;
+                if (node.GetHelper() is null) continue;
 
                 // Compile-time placeholder identity: Order uses the current cursor (the sender node is not yet numbered); Sender/Receiver hold the edge to validate.
                 var compileCtx = new CompileContext
@@ -492,8 +565,12 @@ public sealed partial class CompilerViewModel
                     Services = compileServices,
                 };
                 compileContextConfigurator?.Invoke(compileCtx);
-                if (!await helper.AccessAsync(compileCtx, ct).ConfigureAwait(false))
+                if (!await ValidateEdgeAsync(node, sender, receiver, compileCtx, ct).ConfigureAwait(false))
+                {
+                    Observe(node, PipelineObservationKind.EdgePruned, compileCtx,
+                        new { Sender = sender, Receiver = receiver });
                     continue;
+                }
                 validTargets.Add(target);
             }
         }
@@ -501,6 +578,99 @@ public sealed partial class CompilerViewModel
         if (state.Cone is not null)
             distinctTargets = distinctTargets.Where(state.Cone.Contains).ToList();
         return distinctTargets;
+    }
+
+    private EngineSignalContext CreateSignalContext(
+        IEngineSignal signal, INodeComponent node, CompileContext? compile)
+        => new(signal, node, compile, compile, null, null, signalPublisher);
+
+    // 信号优先，旧接口只是迁移期的 fallback。
+    private async Task<bool> ValidateEdgeAsync(
+        INodeComponent node,
+        ISlotComponent sender,
+        ISlotComponent receiver,
+        CompileContext compile,
+        CancellationToken ct)
+    {
+        var signal = new CompileValidateEdgeSignal(sender, receiver);
+        var response = await signalPort
+            .SendAsync(node, signal, CreateSignalContext(signal, node, compile), ct)
+            .ConfigureAwait(false);
+
+        if (response.Handled) return response.Value;
+
+        var helper = node.GetHelper();
+        if (helper is null) return false;
+        return await helper.AccessAsync(compile, ct).ConfigureAwait(false);
+    }
+
+    // 观察是诊断：fire-and-forget，异常吞掉，不改变编译结果。
+    private void Observe(
+        INodeComponent node,
+        PipelineObservationKind kind,
+        CompileContext? compile,
+        object? value = null,
+        WorkflowDiagnostic? diagnostic = null,
+        string? message = null)
+    {
+        var observation = new PipelineObservation(
+            kind,
+            EngineSignalPhase.Compile,
+            0,
+            DateTimeOffset.UtcNow,
+            node,
+            compile,
+            null,
+            diagnostic,
+            null,
+            value,
+            message);
+
+        _ = ObserveAsync(node, observation, compile);
+    }
+
+    private async Task ObserveAsync(
+        INodeComponent node,
+        PipelineObservation observation,
+        CompileContext? compile)
+    {
+        try
+        {
+            var signal = new PipelineObservedSignal(observation);
+            var context = new EngineSignalContext(
+                signal, node, compile, compile, null, observation, signalPublisher);
+            await signalPort
+                .SendObservationAsync(node, observation, context, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch
+        {
+            // 观察是诊断，不得改变编译。
+        }
+    }
+
+    private void ThrowIfCompileDiagnosticsFailed()
+    {
+        var errors = compilePublisher?.Diagnostics
+            .Where(d => d.Level == WorkflowDiagnosticLevel.Error)
+            .Select(d => new WorkflowCompilationError(d.Code, d.Message, d.Node, d.Exception))
+            .ToArray();
+
+        if (errors is { Length: > 0 })
+            throw new WorkflowCompilationException(errors);
+    }
+
+    private sealed class CompileSignalPublisher : IEngineSignalPublisher
+    {
+        public List<WorkflowDiagnostic> Diagnostics { get; } = [];
+
+        public Task PublishAsync(IEngineSignalSource signal, CancellationToken ct)
+        {
+            if (signal is CompileDiagnosticSignal diagnostic)
+                Diagnostics.Add(diagnostic.Diagnostic);
+
+            return Task.CompletedTask;
+        }
     }
 
     /// <summary>Compile cursor: a global order counter plus a visited set (avoids ref parameters so it can be shared across async recursion).</summary>

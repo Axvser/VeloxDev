@@ -16,6 +16,16 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
 {
     /// <summary>The run-scoped provider attached by the DI package; <c>null</c> when no container is used.</summary>
     public IWorkflowServiceProvider? Services { get; set; }
+
+    /// <summary>The port the engine uses to address nodes. Defaults to <see cref="DefaultEngineSignalPort"/>.</summary>
+    public IEngineSignalPort SignalPort { get; set; } = DefaultEngineSignalPort.Instance;
+
+    /// <summary>The publisher nodes use for source signals. Defaults to the no-op publisher.</summary>
+    public IEngineSignalPublisher SignalPublisher { get; set; } = NoOpEngineSignalPublisher.Instance;
+
+    /// <summary>The DI observation sinks; empty when the host registered none.</summary>
+    public IReadOnlyList<IPipelineObservationSink> ObservationSinks { get; set; } = [];
+
     /// <summary>Runtime execution session — always false (only the compile phase is true).</summary>
     public bool IsCompilePhase => false;
 

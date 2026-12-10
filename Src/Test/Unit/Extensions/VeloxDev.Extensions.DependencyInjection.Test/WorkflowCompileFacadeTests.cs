@@ -60,29 +60,19 @@ public sealed class WorkflowCompileFacadeTests
     }
 
     [TestMethod]
-    public async Task CompileAsync_Tree_CachesEntryPointUntilNotified()
+    public async Task CompileAsync_Tree_FollowsExplicitOpenAndClose()
     {
         using var provider = BuildProvider();
         using var tree = CreateTree(provider);
-        var entry = Add(tree, new CountingEntryNode());
+        var entry = Add(tree, new EntryTestNode());
 
-        await WorkflowEngine.CompileAsync(tree);
-        Assert.AreEqual(1, entry.Calls);
+        Assert.IsTrue((await WorkflowEngine.CompileAsync(tree)).Count > 0);
 
-        await WorkflowEngine.CompileAsync(tree);
-        Assert.AreEqual(1, entry.Calls);
-
-        entry.Value = false;
-        await CompileEntryPointRegistry.NotifyChangedAsync(entry);
-        Assert.AreEqual(2, entry.Calls);
-
+        entry.CloseEntryPoint();
         await Assert.ThrowsExactlyAsync<WorkflowCompilationException>(
             () => WorkflowEngine.CompileAsync(tree));
-        Assert.AreEqual(2, entry.Calls);
 
-        entry.Value = true;
-        await CompileEntryPointRegistry.NotifyChangedAsync(entry);
-        Assert.AreEqual(3, entry.Calls);
+        entry.OpenEntryPoint();
         Assert.IsTrue((await WorkflowEngine.CompileAsync(tree)).Count > 0);
     }
 
@@ -123,11 +113,11 @@ public sealed class WorkflowCompileFacadeTests
     }
 
     [TestMethod]
-    public async Task CompileAsync_Tree_SkipsEntriesWhoseIsEntryPointIsFalse()
+    public async Task CompileAsync_Tree_SkipsClosedEntries()
     {
         using var provider = BuildProvider();
         using var tree = CreateTree(provider);
-        Add(tree, new ConditionalEntryNode { Value = false });
+        Add(tree, new ConditionalEntryNode());
 
         var exception = await Assert.ThrowsExactlyAsync<WorkflowCompilationException>(
             () => WorkflowEngine.CompileAsync(tree));
@@ -295,9 +285,11 @@ public sealed class WorkflowCompileFacadeTests
 [WorkflowBuilder.Node]
 public partial class EntryTestNode : ICompileEntryPoint, ICompileTimeAware
 {
-    public EntryTestNode() => InitializeWorkflow();
-
-    public Task<bool> IsEntryPoint() => Task.FromResult(true);
+    public EntryTestNode()
+    {
+        InitializeWorkflow();
+        this.OpenEntryPoint();
+    }
 
     public ICompileContext? CompileContext { get; private set; }
 
@@ -307,9 +299,11 @@ public partial class EntryTestNode : ICompileEntryPoint, ICompileTimeAware
 [WorkflowBuilder.Node]
 public partial class OtherEntryTestNode : ICompileEntryPoint, ICompileTimeAware
 {
-    public OtherEntryTestNode() => InitializeWorkflow();
-
-    public Task<bool> IsEntryPoint() => Task.FromResult(true);
+    public OtherEntryTestNode()
+    {
+        InitializeWorkflow();
+        this.OpenEntryPoint();
+    }
 
     public ICompileContext? CompileContext { get; private set; }
 
@@ -319,9 +313,11 @@ public partial class OtherEntryTestNode : ICompileEntryPoint, ICompileTimeAware
 [WorkflowBuilder.Node]
 public partial class BaseEntryNode : ICompileEntryPoint
 {
-    public BaseEntryNode() => InitializeWorkflow();
-
-    public Task<bool> IsEntryPoint() => Task.FromResult(true);
+    public BaseEntryNode()
+    {
+        InitializeWorkflow();
+        this.OpenEntryPoint();
+    }
 }
 
 [WorkflowBuilder.Node]
@@ -342,37 +338,19 @@ public partial class PlainTestNode
 }
 
 [WorkflowBuilder.Node]
-public partial class CountingEntryNode : ICompileEntryPoint
-{
-    public CountingEntryNode() => InitializeWorkflow();
-
-    public int Calls { get; private set; }
-
-    public bool Value { get; set; } = true;
-
-    public Task<bool> IsEntryPoint()
-    {
-        Calls++;
-        return Task.FromResult(Value);
-    }
-}
-
-[WorkflowBuilder.Node]
 public partial class ConditionalEntryNode : ICompileEntryPoint
 {
     public ConditionalEntryNode() => InitializeWorkflow();
-
-    public bool Value { get; set; }
-
-    public Task<bool> IsEntryPoint() => Task.FromResult(Value);
 }
 
 [WorkflowBuilder.Node]
 public partial class RouterEntryNode : ICompileTimeRouter, ICompileEntryPoint
 {
-    public RouterEntryNode() => InitializeWorkflow();
-
-    public Task<bool> IsEntryPoint() => Task.FromResult(true);
+    public RouterEntryNode()
+    {
+        InitializeWorkflow();
+        this.OpenEntryPoint();
+    }
 
     public Task<IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>> GetRouteTable()
         => Task.FromResult<IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>>(
@@ -384,9 +362,11 @@ public partial class RouterEntryNode : ICompileTimeRouter, ICompileEntryPoint
 [WorkflowBuilder.Node]
 public partial class ThrowingRouterEntryNode : ICompileTimeRouter, ICompileEntryPoint
 {
-    public ThrowingRouterEntryNode() => InitializeWorkflow();
-
-    public Task<bool> IsEntryPoint() => Task.FromResult(true);
+    public ThrowingRouterEntryNode()
+    {
+        InitializeWorkflow();
+        this.OpenEntryPoint();
+    }
 
     public Task<IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>> GetRouteTable()
         => throw new InvalidOperationException("router failed");
