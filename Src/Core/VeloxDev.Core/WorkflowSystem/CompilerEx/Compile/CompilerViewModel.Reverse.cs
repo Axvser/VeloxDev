@@ -52,11 +52,10 @@ public sealed partial class CompilerViewModel
                     ct.ThrowIfCancellationRequested();
                     if (source.Parent is not INodeComponent sender) continue;
 
-                    var helper = sender.GetHelper();
-                    if (helper is null) continue;   // mirrors the forward walk: no helper ⇒ treated as unconnected
+                    if (sender.GetHelper() is null) continue;   // mirrors the forward walk: no helper ⇒ treated as unconnected
                     var accessCtx = new CompileContext { Sender = source, Receiver = slot, Services = compileServices };
                     compileContextConfigurator?.Invoke(accessCtx);
-                    if (!await helper.AccessAsync(accessCtx, ct).ConfigureAwait(false))
+                    if (!await ValidateEdgeAsync(sender, source, slot, accessCtx, ct).ConfigureAwait(false))
                         continue;                   // rejected edge ⇒ not an ancestor dependency
 
                     if (!predSets.TryGetValue(node, out var list))

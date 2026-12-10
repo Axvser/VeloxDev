@@ -34,7 +34,7 @@ public static class WorkflowEngine
     }
 
     /// <summary>Compiles the entry points among an explicit batch of nodes.</summary>
-    /// <param name="nodes">Candidate nodes; those that implement <see cref="ICompileEntryPoint"/> and return <see langword="true"/> are compiled.</param>
+    /// <param name="nodes">Candidate nodes; those that implement <see cref="ICompileEntryPoint"/> and are open are compiled.</param>
     /// <param name="options">Compiler tuning values.</param>
     /// <param name="ct">Cancels the compilation.</param>
     /// <returns>One or more compiled graphs, in the batch's order.</returns>
@@ -51,7 +51,7 @@ public static class WorkflowEngine
         {
             if (candidate is not ICompileEntryPoint entryPoint) continue;
             ThrowIfNotMounted(candidate);
-            if (await entryPoint.IsEntryPoint().ConfigureAwait(false)) entries.Add(candidate);
+            if (CompileEntryPointRegistry.IsOpen(entryPoint)) entries.Add(candidate);
         }
 
         return await CompileGraphsAsync(

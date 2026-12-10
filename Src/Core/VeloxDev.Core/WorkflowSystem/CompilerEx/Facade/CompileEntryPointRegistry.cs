@@ -7,20 +7,16 @@ using System.Threading.Tasks;
 
 namespace VeloxDev.WorkflowSystem;
 
-/// <summary>
-/// Thread-safe weak registry of <see cref="ICompileEntryPoint"/> instances with a per-tree valid table.
-/// </summary>
+/// <summary>Thread-safe weak registry of compile-entry candidates with a per-tree open table.</summary>
 /// <remarks>
 /// <para>
 /// Components register during <see cref="IWorkflowComponent.InitializeWorkflow"/>; registration only records the
-/// instance and subscribes to <see cref="INodeComponent.Parent"/>. The registry does not evaluate
-/// <see cref="ICompileEntryPoint.IsEntryPoint"/> there.
+/// instance and subscribes to <see cref="INodeComponent.Parent"/>. The initial state is closed.
 /// </para>
 /// <para>
-/// <see cref="SnapshotAsync"/> evaluates only the entries still pending for that tree and returns the cached valid
-/// table; later compiles call no <c>IsEntryPoint</c> unless something invalidated an entry. A parent change moves the
-/// entry to the new tree's pending set. Call <see cref="NotifyChangedAsync"/> when the result may have changed for
-/// another reason: it invalidates that one entry, evaluates it once, and moves it in or out of the valid table.
+/// <see cref="CompileEntryPointExtensions.OpenEntryPoint"/> adds the entry to its tree's open table and
+/// <see cref="CompileEntryPointExtensions.CloseEntryPoint"/> removes it. A parent change moves the entry to the new
+/// tree's table while preserving its open state; it never re-evaluates anything.
 /// </para>
 /// <para>
 /// Membership lookup is O(1) and registration is idempotent. Buckets and the global list hold weak references;
@@ -64,41 +60,34 @@ public static class CompileEntryPointRegistry
     public static bool Contains(ICompileEntryPoint entry)
         => entry is not null && membership.TryGetValue(entry, out _);
 
-    /// <summary>Returns the tree's cached valid entries, evaluating only entries pending for it.</summary>
-    /// <param name="tree">The tree whose valid table is read.</param>
-    /// <param name="ct">Cancels pending entry-point evaluation.</param>
-    /// <returns>The entries whose last evaluation returned <see langword="true"/>.</returns>
-    public static async Task<IReadOnlyList<ICompileEntryPoint>> SnapshotAsync(
-        ITreeComponent tree,
-        CancellationToken ct = default)
+    /// <summary>Whether <paramref name="entry"/> is currently open.</summary>
+    /// <param name="entry">The component to inspect.</param>
+    /// <returns><see langword="true"/> when the entry participates in compilation.</returns>
+    public static bool IsOpen(ICompileEntryPoint entry)
+    {
+        if (entry is null) return false;
+        return states.TryGetValue(entry, out var state) && state.Open;
+    }
+
+    /// <summary>Returns the tree's open entries.</summary>
+    /// <param name="tree">The tree whose open table is read.</param>
+    /// <returns>The entries whose state is open, in registration order.</returns>
+    public static IReadOnlyList<ICompileEntryPoint> Snapshot(ITreeComponent tree)
     {
         if (tree is null) throw new ArgumentNullException(nameof(tree));
         if (!trees.TryGetValue(tree, out var bucket)) return Array.Empty<ICompileEntryPoint>();
 
-        List<ICompileEntryPoint> pending;
-        lock (gate) pending = Materialize(bucket.Pending);
-
-        foreach (var entry in pending)
-            await RefreshAsync(entry, ct).ConfigureAwait(false);
-
-        lock (gate) return Materialize(bucket.Valid);
+        lock (gate) return Materialize(bucket.Open);
     }
 
-    /// <summary>Invalidates one entry, evaluates it once and moves it in or out of its tree's valid table.</summary>
-    /// <param name="entry">The component whose entry status may have changed.</param>
-    /// <param name="ct">Cancels the evaluation.</param>
-    /// <remarks>
-    /// Call this when <see cref="ICompileEntryPoint.IsEntryPoint"/> can return a different value without a parent
-    /// change. Entries not registered with <see cref="Register"/> are ignored.
-    /// </remarks>
-    public static async Task NotifyChangedAsync(ICompileEntryPoint entry, CancellationToken ct = default)
-    {
-        if (entry is null) throw new ArgumentNullException(nameof(entry));
-        if (!states.TryGetValue(entry, out var state)) return;
-
-        lock (gate) Invalidate(entry, state);
-        await RefreshAsync(entry, ct).ConfigureAwait(false);
-    }
+    /// <summary>Returns the tree's open entries.</summary>
+    /// <param name="tree">The tree whose open table is read.</param>
+    /// <param name="ct">Unused; kept for call-site compatibility.</param>
+    /// <returns>The entries whose state is open, in registration order.</returns>
+    public static Task<IReadOnlyList<ICompileEntryPoint>> SnapshotAsync(
+        ITreeComponent tree,
+        CancellationToken ct = default)
+        => Task.FromResult(Snapshot(tree));
 
     /// <summary>The live registered entries in registration order, regardless of their cached validity.</summary>
     /// <returns>A snapshot that stays valid after later registrations.</returns>
@@ -119,6 +108,32 @@ public static class CompileEntryPointRegistry
         return live;
     }
 
+    // 扩展方法唯一的写口：先保证已登记，再改状态并同步当前树的 open 表。
+    internal static void SetOpen(ICompileEntryPoint entry, bool open)
+    {
+        if (entry is null) throw new ArgumentNullException(nameof(entry));
+        Register(entry);
+
+        lock (gate)
+        {
+            if (!states.TryGetValue(entry, out var state)) return;
+            state.Open = open;
+
+            if (state.Tree is not { } weak || !weak.TryGetTarget(out var tree))
+                return;
+
+            if (!trees.TryGetValue(tree, out var bucket))
+            {
+                if (!open) return;
+                bucket = new TreeBucket();
+                trees.Add(tree, bucket);
+            }
+
+            if (open) Add(bucket.Open, entry);
+            else Remove(bucket.Open, entry);
+        }
+    }
+
     private static void OnEntryPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(INodeComponent.Parent)) return;
@@ -128,79 +143,19 @@ public static class CompileEntryPointRegistry
         lock (gate) MoveToTree(entry, state, node.Parent);
     }
 
-    private static async Task RefreshAsync(ICompileEntryPoint entry, CancellationToken ct)
-    {
-        if (!states.TryGetValue(entry, out var state)) return;
-
-        await state.Gate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            long version;
-            lock (gate)
-            {
-                if (state.Valid is not null) return;
-                version = state.Version;
-            }
-
-            var isEntry = await entry.IsEntryPoint().ConfigureAwait(false);
-
-            lock (gate)
-            {
-                if (state.Version != version) return;
-                state.Valid = isEntry;
-                Complete(entry, state, isEntry);
-            }
-        }
-        finally
-        {
-            state.Gate.Release();
-        }
-    }
-
-    // 调用方持有 gate。状态已成功算完，把条目从 pending 移到有效表或移出。
-    private static void Complete(ICompileEntryPoint entry, EntryState state, bool isEntry)
-    {
-        if (state.Tree is not { } weak || !weak.TryGetTarget(out var tree) || !trees.TryGetValue(tree, out var bucket))
-            return;
-
-        Remove(bucket.Pending, entry);
-        if (isEntry) Add(bucket.Valid, entry);
-        else Remove(bucket.Valid, entry);
-    }
-
-    // 调用方持有 gate。版本递增让在途求值作废，并重新排队。
-    private static void Invalidate(ICompileEntryPoint entry, EntryState state)
-    {
-        state.Version++;
-        state.Valid = null;
-
-        if (state.Tree is not { } weak || !weak.TryGetTarget(out var tree) || !trees.TryGetValue(tree, out var bucket))
-            return;
-
-        Remove(bucket.Valid, entry);
-        Add(bucket.Pending, entry);
-    }
-
-    // 调用方持有 gate。Parent 变化时把条目从旧树的表里摘掉，再排进新树。
+    // 调用方持有 gate。Parent 变化只迁移，不改 Open；换树后 open 仍是 open。
     private static void MoveToTree(ICompileEntryPoint entry, EntryState state, ITreeComponent? tree)
     {
         if (state.Tree is { } current && current.TryGetTarget(out var currentTree) && ReferenceEquals(currentTree, tree))
-        {
-            Invalidate(entry, state);
             return;
-        }
 
-        if (state.Tree is { } previous && previous.TryGetTarget(out var oldTree) && trees.TryGetValue(oldTree, out var oldBucket))
-        {
-            Remove(oldBucket.Pending, entry);
-            Remove(oldBucket.Valid, entry);
-        }
+        if (state.Tree is { } previous && previous.TryGetTarget(out var oldTree) &&
+            trees.TryGetValue(oldTree, out var oldBucket))
+            Remove(oldBucket.Open, entry);
 
         state.Tree = tree is null ? null : new WeakReference<ITreeComponent>(tree);
-        state.Version++;
-        state.Valid = null;
 
-        if (tree is null) return;
+        if (tree is null || !state.Open) return;
 
         if (!trees.TryGetValue(tree, out var bucket))
         {
@@ -208,7 +163,7 @@ public static class CompileEntryPointRegistry
             trees.Add(tree, bucket);
         }
 
-        Add(bucket.Pending, entry);
+        Add(bucket.Open, entry);
     }
 
     // 调用方持有 gate。同一实例在表里最多一份。
@@ -255,14 +210,11 @@ public static class CompileEntryPointRegistry
     private sealed class EntryState
     {
         public WeakReference<ITreeComponent>? Tree;
-        public readonly SemaphoreSlim Gate = new(1, 1);
-        public long Version;
-        public bool? Valid;
+        public bool Open;
     }
 
     private sealed class TreeBucket
     {
-        public List<WeakReference<ICompileEntryPoint>> Pending { get; } = [];
-        public List<WeakReference<ICompileEntryPoint>> Valid { get; } = [];
+        public List<WeakReference<ICompileEntryPoint>> Open { get; } = [];
     }
 }
