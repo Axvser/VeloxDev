@@ -22,6 +22,41 @@ veloxdev --version
 
 Installation requires the .NET 8+ SDK. The CLI is a framework-dependent `net8.0` tool and rolls forward to newer runtimes. On Unix, add `~/.dotnet/tools` to `PATH` if it is not already there.
 
+## Version check
+
+```powershell
+veloxdev update --check
+veloxdev update --list
+```
+
+`update` reads the NuGet V3 service index (default nuget.org, `--source` overrides it), merges the flat container
+with the registration metadata, and reports stable/preview channels, publish dates and unlisted versions.
+`--list` prints the table; `--json` returns the same data for scripts; `--prerelease` includes previews and
+compares against the latest preview. `--check` exits `1` when a newer version is available.
+
+```powershell
+dotnet tool update  --global VeloxDev.Cli --version <version>
+dotnet tool update  --global VeloxDev.Cli --version <version> --allow-downgrade
+dotnet tool install --global VeloxDev.Cli --version <version>
+```
+
+The tool never replaces its own files while running. `dotnet tool` owns the install and its signature checks.
+
+## Skills
+
+```powershell
+veloxdev skills install --dest ~/.claude/skills
+veloxdev skills check   --dest ~/.claude/skills
+```
+
+`skills` discovers the skills tree from the GitHub API, downloads each `<skill>/SKILL.md` directory, and keeps a
+`.veloxdev-skills.json` manifest so a later run updates, adds and removes only files it manages. `--dry-run`
+compares without writing; `--check` exits `1` when changes are pending; `--json` returns the same report as
+`fetch_skills.py`; `--no-clean` keeps stale managed files. The default destination is
+`~/.veloxdev/skills`; `--repo`, `--ref` and `--subdir` select another tree. Set `GITHUB_TOKEN` for a private
+repository or a higher GitHub API rate limit. Writes are atomic and path-checked; skills are never embedded in
+the CLI package.
+
 ## Client configuration
 
 ```json

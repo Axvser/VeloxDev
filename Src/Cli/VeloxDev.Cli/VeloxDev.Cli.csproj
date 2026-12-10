@@ -43,6 +43,7 @@
 		<!-- MAF 1.29 / M.E.AI 11 use STJ 11; keep it primary over the net10 inbox. -->
 		<PackageReference Include="System.Text.Json" Version="11.0.1" />
 		<PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
+		<PackageReference Include="NuGet.Versioning" Version="8.0.1" />
 		<PackageReference Include="Microsoft.SourceLink.GitHub" Version="8.0.0">
 			<PrivateAssets>all</PrivateAssets>
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
