@@ -50,10 +50,10 @@ Node 侧接口按方向分：
 
 | 方向 | 接口 | 不实现的后果 |
 |---|---|---|
-| Node → 编译器（提供上下文/决策） | `ICompileTimeRouter`、`IRedirectable` | 该节点不是路由器 / 没有回退策略，功能由别的机制补 |
-| 编译器 → Node（通知） | `ICompileTimeAware`（`AssignCompileIdentity` 调 `AttachCompileTimeContext`，发一份 `CompileContext` 快照） | **没有后果**：引擎从不回读通知副本；`IRuntimeContext` 本来就是 `ReceiveAsync` 的参数。通知自己抛异常也只跳过通知。运行期不再有额外 attach：节点直接使用 `ReceiveAsync` 收到的组合上下文 |
+| Node → 编译器（提供上下文/决策） | `ProvideRouterContext` / `CompileResolveRouteKey` / `ResolveRedirect` 信号 | 该节点不是路由器 / 没有回退策略，功能由别的机制补 |
+| 编译器 → Node（通知） | `NodeCompiled` 观察（`AssignCompileIdentity` 发一份 `CompileContext` 快照） | **没有后果**：引擎从不回读通知副本；`IRuntimeContext` 本来就是 `ReceiveAsync` 的参数。观察自己抛异常也只跳过观察。运行期不再有额外 attach：节点直接使用 `ReceiveAsync` 收到的组合上下文 |
 
-`ICompileTimeAware` 的副本可被节点随意改，不影响运行（判别测试 `CompileIdentityOwnershipTests.EngineReadsTheGraphBinding_NotTheNodesNotificationCopy`）；`PlainNode`（什么都不实现）仍有汇合 `GroupData`、可被重定向重跑、错误记录带正确 Order（同文件其余用例）。
+`NodeCompiled` 的副本可被节点随意改，不影响运行（判别测试 `CompileIdentityOwnershipTests.EngineReadsTheGraphBinding_NotTheNodesNotificationCopy`）；`PlainNode` 不记录自己的编译标识，仍有汇合 `GroupData`、可被重定向重跑、错误记录带正确 Order（同文件其余用例）。
 
 ## 五、两条与「广播路径」的不对称
 
@@ -64,27 +64,27 @@ Node 侧接口按方向分：
 
 ## 六、两档报告：`Warn` 只是提醒，`Error`（与未捕获的异常）主动停止
 
-| 节点做了什么 | 有 `IRedirectable` | 没有 |
+| 节点做了什么 | 回答 `ResolveRedirect` | 没有 |
 |---|---|---|
 | 干净返回 | — | 值传下去 |
 | `Warn()`（正常返回） | **不改变走向**（连问都不问） | 值照常传下去，运行继续 |
 | `Error()`，或抛异常（重试耗尽后） | 问它的决定 → 重定向或继续 | 有宿主 `HostRedirect` 时问它；否则 **整轮结束**：`CurrentOrder = -1`、`EndedWithError = true`、Status `"Stopped"`、Outcome `Failed` |
 
-- **宿主兜底**：`RuntimeContext.HostRedirect`（不在 `IRuntimeContext` 上，与 pause / observer / retry / error sink / compensator 同一批，靠转型到具体类取）只在节点**没有** `IRedirectable` 时被问。返回上游节点 ⇒ 与节点契约走同一条重跑路径；返回 `null` ⇒ 照旧结束；返回非上游 ⇒ **结束**而不是像节点契约那样忽略；策略抛异常 ⇒ `Redirect` 档失败并结束。实现了 `IRedirectable` 的节点自己拥有决定权，包括返回 `null` 继续 —— 宿主不覆盖它。测试见 `RuntimeRedirectTests` 的 `HostRedirect` 用例。
+- **宿主兜底**：`RuntimeContext.HostRedirect`（不在 `IRuntimeContext` 上，与 pause / observer / retry / error sink / compensator 同一批，靠转型到具体类取）只在节点**没有**回答 `ResolveRedirect` 时被问。返回上游节点 ⇒ 与节点契约走同一条重跑路径；返回 `null` ⇒ 照旧结束；返回非上游 ⇒ **结束**而不是像节点契约那样忽略；策略抛异常 ⇒ `Redirect` 档失败并结束。回答了 `ResolveRedirect` 的节点自己拥有决定权，包括返回 `null` 继续 —— 宿主不覆盖它。测试见 `RuntimeRedirectTests` 的 `HostRedirect` 用例。
 - 判据是 `RuntimeContext.ReportedLevel`（`ExecutionReportLevel?`：null / Warning / Error），由 `Error()`/`Warn()` 写；**抛异常那支由 `DriveAsync` 的 catch 调 `context.Error(...)` 写同一档** —— 所以异常没有单独的通道，它就是 Error 档。`IRuntimeContext.RedirectRequested` 是从 `ReportedLevel` **派生**的（契约上的 bool 没动，赋 `true` 按 Error 算）。
 - **警告不吃掉结果**：`DriveAsync` 只在 Error 档把这次驱动记成「返回 null」+ `RegisterOutput(node, null)`；Warn 档节点返回什么，下游就收到什么（汇合点里读到的是那个值，不是 null）。
 - **级别是分支私有的**：门面自带一份（与 `Data`/`CurrentNode` 同理）—— 写在会话上，交错的两个分支会互相覆盖。引擎读它走 `RuntimeEngine.ReportedLevel(context, session)`。
 - **请求回退的这一趟在请求点结束**：`RunExecuteAsync` 接受合法目标后跳出当前链，`RunGraphAsync` 看到 `PendingRedirectTarget` 非空就不再驱动后续 entry；下一趟从 target 起重算（`DemoGraphTests.ANewRun_ClearsThePreviousRunsNodeStatuses` 钉住）。
-- **`ResolveRedirectAsync` 返回的是节点，不是 Order**：引擎用 `NodeOrder` 把它映射成执行位置，并用 `SearchReverseNodes` 校验它确实是请求节点的上游、且 `Order >= 0`（在本次编译图里）；否则写一行日志忽略。实现者因此不需要知道编译序号，也不会把兄弟分支或无关链误当成「更早」。`PendingRedirectTarget` 仍是 `int`，检查点与产物收集形状不变。
-- demo 的 [`PythonHelper.cs`](../../../Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/PythonHelper.cs) 的 `ReceiveAsync` 里，`WarnAsync("Python script is empty; nothing to run.")` 对应「这一支没东西可跑」，末尾 `catch (Exception ex)` 里的 `throw` 对应「没有任何下游能绕过它」。生产实现者是 demo 的 `PythonScriptNodeViewModel` 与 `TimerNodeViewModel`；不实现 `IRedirectable` 的节点，Error 档的默认后果就是终止。
+- **`ResolveRedirect` 返回的是节点，不是 Order**：引擎用 `NodeOrder` 把它映射成执行位置，并用 `SearchReverseNodes` 校验它确实是请求节点的上游、且 `Order >= 0`（在本次编译图里）；否则写一行日志忽略。实现者因此不需要知道编译序号，也不会把兄弟分支或无关链误当成「更早」。`PendingRedirectTarget` 仍是 `int`，检查点与产物收集形状不变。
+- demo 的 [`PythonHelper.cs`](../../../Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/PythonHelper.cs) 的 `ReceiveAsync` 里，`WarnAsync("Python script is empty; nothing to run.")` 对应「这一支没东西可跑」，末尾 `catch (Exception ex)` 里的 `throw` 对应「没有任何下游能绕过它」。生产实现者是 demo 的 `PythonScriptNodeViewModel` 与 `TimerNodeViewModel`；没有 `ResolveRedirect` 答案的节点，Error 档的默认后果就是终止。
 - **同步那对只写日志，异步那对才记录到宿主**：`ErrorAsync`/`WarnAsync` = 同步那对 + 把 `ExecutionError` 交给 `IExecutionErrorSink`（带 `ExecutionReportLevel`，见 §十），**档位语义完全继承**（`ErrorAsync` 一样停）。同步的 `Error`/`Warn` 必须保持 `void`（`ILogWriter.Write` 是同步的，节点帧里不能阻塞），所以它不碰 sink。
 - 节点自己报的记录里带 `CurrentNode`：**扇出里存在分支门面上**，与级别同一个理由。
 
-测试：`NodeReportTests`（Warn 让值流过、Error 无处理者时结束整轮、Error 有 `IRedirectable` 时由契约安排、警告后的值与汇合点）；`RuntimeRedirectTests` 另有 `HostRedirect` 用例（非契约节点被兜底、契约节点不被覆盖、非法宿主目标结束、策略抛异常结束）；抛异常的用例是 `RuntimeEngineRunTests.ANodeThatThrows_WithoutIRedirectable_EndsTheFlowWithStatusMinusOne` 与 `EngineHostContractFailureTests.AnAttachThatThrows_EndsTheRun_InsteadOfSilentlySkippingTheNode`。
+测试：`NodeReportTests`（Warn 让值流过、Error 无处理者时结束整轮、Error 有 `ResolveRedirect` 答案时由契约安排、警告后的值与汇合点）；`RuntimeRedirectTests` 另有 `HostRedirect` 用例（非契约节点被兜底、契约节点不被覆盖、非法宿主目标结束、策略抛异常结束）；抛异常的用例是 `RuntimeEngineRunTests.ANodeThatThrows_WithoutIRedirectable_EndsTheFlowWithStatusMinusOne` 与 `EngineHostContractFailureTests.AnAttachThatThrows_EndsTheRun_InsteadOfSilentlySkippingTheNode`。
 
 ## 七、测试在哪、什么没测
 
-- 引擎子集在 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/`：**全部用手写探针**（`ProbeNodeBase` 只有拓扑与调用记录；`ProbeNode` 加 `ICompileTimeAware`；`PlainNode` 不实现通知；`RedirectableNode : ProbeNode` 实现 `IRedirectable`），**从不针对真实的 `NodeDefaultViewModel`/`TreeDefaultViewModel`**。`CompileIdentityOwnershipTests` 用 `PlainNode` 钉住「不实现通知接口时汇合/重定向/状态码仍正确」。
+- 引擎子集在 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/`：**全部用手写探针**（`ProbeNodeBase` 实现 `IEngineSignalHandler` 并提供拓扑/调用记录；`ProbeNode` 只记录 `NodeCompiled` 副本；`PlainNode` 不记录；`RedirectableNode : ProbeNode` 重写 `ResolveRedirect`），**从不针对真实的 `NodeDefaultViewModel`/`TreeDefaultViewModel`**。`CompileIdentityOwnershipTests` 用 `PlainNode` 钉住「不记录编译通知时汇合/重定向/状态码仍正确」。
 - 并发契约由 `ParallelExecutionTests` 钉住（其中 `FanOut_CompilesToAParallelSegment` 是前置确认）：时间窗相交、上限为 1 时串行、分支只看得到扇出源载荷、**日志按真实时序**（因果交错：A 先记一行、等 B 记完再记第二行 → 断言 `A1 < B1 < A2`，成块合并必然读成 `A1, A2, B1`）、重定向取分支序最先。其中有的在串行引擎下必然失败（时间窗不相交 / `s0.Calls == 2`）。
 - 日志 sink 与上限另由 `CompilerLogWriterTests`（`Core.Test`）钉住：writer 与 `Logs` 逐行同序、上限只裁内存（`0` = 只落 writer）、**writer 抛异常不改变运行**（吞掉并报 `LogWriteFailed`）、分支的 `Warn` 不置会话的 `RedirectRequested`；Agent 路径那条在 `Core.Extension.Test` 的 `WorkflowLifecycleFidelityTests.WithLogWriter_RoutesACompiledRunsLinesToTheHostsSink`。
 - **没测**：`ControllerViewModel` 整个（`Examples/` 没有测试工程）；Agent 侧 `CompileWorkflow`/`GetCompileStatus`/`GetExecutionLog` 这几个工具；`ChainIndex`/`Offset`/`Segment.Id`/`Depth` 的值。（重定向上限 50 次那条路由 `RuntimeRedirectTests.RedirectLoopsExceedingLimit_AbortWithException` 钉住。）
