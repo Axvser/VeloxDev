@@ -4,17 +4,30 @@ using System.Threading;
 namespace VeloxDev.WorkflowSystem;
 
 
-// 作用域创建的单一入口：保证诊断计数与 Dispose 计数一一对应。
-internal static class WorkflowScopeFactory
+/// <summary>Creates tracked workflow scopes so diagnostics and disposal stay paired.</summary>
+/// <remarks>
+/// <para>Use this factory when a host implements <see cref="IGraphServiceHost"/> itself and creates its graph scope
+/// from a bound <see cref="IWorkflowServiceRoot"/>; scopes created through it are visible to
+/// <see cref="WorkflowScopeDiagnostics"/>.</para>
+/// </remarks>
+public static class WorkflowScopeFactory
 {
-    internal static IWorkflowServiceScope Create(WorkflowScopeKind kind, IWorkflowServiceRoot root)
+    /// <summary>Creates a tracked scope of <paramref name="kind"/> from <paramref name="root"/>.</summary>
+    /// <param name="kind">The scope family the new scope represents.</param>
+    /// <param name="root">The root that owns the new scope.</param>
+    /// <returns>The tracked scope; dispose it exactly once.</returns>
+    public static IWorkflowServiceScope Create(WorkflowScopeKind kind, IWorkflowServiceRoot root)
     {
         var scope = root.CreateScope(kind);
         WorkflowScopeDiagnostics.OnCreated(kind);
         return new TrackedWorkflowScope(scope, kind);
     }
 
-    internal static IWorkflowServiceScope? TryCreate(WorkflowScopeKind kind, IWorkflowServiceScope? parent)
+    /// <summary>Creates a tracked child scope when a parent exists; returns <c>null</c> otherwise.</summary>
+    /// <param name="kind">The scope family the new scope represents.</param>
+    /// <param name="parent">The parent scope, or <c>null</c> when the host has no bound tree.</param>
+    /// <returns>The tracked child scope, or <c>null</c>.</returns>
+    public static IWorkflowServiceScope? TryCreate(WorkflowScopeKind kind, IWorkflowServiceScope? parent)
         => parent is null ? null : Create(kind, parent);
 
     private static IWorkflowServiceScope Create(WorkflowScopeKind kind, IWorkflowServiceScope parent)
