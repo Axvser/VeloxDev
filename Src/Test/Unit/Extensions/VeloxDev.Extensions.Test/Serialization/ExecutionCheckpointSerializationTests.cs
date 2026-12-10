@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.Serialization;
+using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Extensions.Test.Serialization;
 
@@ -82,6 +84,87 @@ public class ExecutionCheckpointSerializationTests
         var nested = Assert.IsInstanceOfType<Dictionary<string, object?>>(restored.Outputs["n3"]);
         Assert.AreEqual("B", nested["nested"]);
         Assert.IsNull(restored.Outputs["n4"], "a node that produced null is recorded as having produced null");
+    }
+
+    /// <summary>
+    /// The v2 members are part of the same document, not a side file: mode, edge fingerprint, activation and edge
+    /// buffers, loop iterations and token counters all survive a JSON round trip.
+    /// </summary>
+    [TestMethod]
+    public void AV2Checkpoint_RoundTripsModeAndPlanState()
+    {
+        var checkpoint = new ExecutionCheckpoint
+        {
+            FormatVersion = ExecutionCheckpoint.CurrentFormatVersion,
+            Mode = (int)GraphMode.Cyclic,
+            Shape = ["a", "b"],
+            Types = ["NodeDefaultViewModel", "NodeDefaultViewModel"],
+            Outputs = new Dictionary<string, object?> { ["a"] = "A" },
+            EdgeShape = ["a->b#0", "b->a#0"],
+            ActivationStates = new Dictionary<string, int>
+            {
+                ["a"] = (int)NodeActivationState.Completed,
+                ["b"] = (int)NodeActivationState.Inactive,
+            },
+            EdgeBuffers =
+            [
+                new EdgeArrivalCheckpoint
+                {
+                    EdgeKey = "b->a#0",
+                    Value = "B",
+                    TokenId = 7,
+                    RootTokenId = 3,
+                    Iteration = 2,
+                    PassEpoch = 1,
+                },
+            ],
+            LoopIterations = new Dictionary<string, int> { ["a"] = 2 },
+            NextTokenId = 9,
+            TokensInFlight = 1,
+        };
+
+        var restored = checkpoint.SerializeCheckpoint().DeserializeCheckpoint();
+
+        Assert.IsNotNull(restored);
+        Assert.AreEqual(ExecutionCheckpoint.CurrentFormatVersion, restored.FormatVersion);
+        Assert.AreEqual((int)GraphMode.Cyclic, restored.Mode);
+        CollectionAssert.AreEqual(checkpoint.EdgeShape, restored.EdgeShape);
+        Assert.AreEqual((int)NodeActivationState.Completed, restored.ActivationStates["a"]);
+        Assert.AreEqual((int)NodeActivationState.Inactive, restored.ActivationStates["b"]);
+        Assert.HasCount(1, restored.EdgeBuffers);
+        var arrival = restored.EdgeBuffers[0];
+        Assert.AreEqual("b->a#0", arrival.EdgeKey);
+        Assert.AreEqual("B", arrival.Value);
+        Assert.AreEqual(7L, arrival.TokenId);
+        Assert.AreEqual(3L, arrival.RootTokenId);
+        Assert.AreEqual(2, arrival.Iteration);
+        Assert.AreEqual(1, arrival.PassEpoch);
+        Assert.AreEqual(2, restored.LoopIterations["a"]);
+        Assert.AreEqual(9L, restored.NextTokenId);
+        Assert.AreEqual(1, restored.TokensInFlight);
+    }
+
+    /// <summary>A document written before Mode existed carries none of the v2 members; it loads as the PNFJ path.</summary>
+    [TestMethod]
+    public void ALegacyCheckpointWithoutMode_LoadsAsPnfj()
+    {
+        var json = new ExecutionCheckpoint
+        {
+            Shape = ["n1"],
+            Types = ["NodeDefaultViewModel"],
+            Outputs = new Dictionary<string, object?> { ["n1"] = "A" },
+        }.SerializeCheckpoint();
+
+        json = Regex.Replace(json, "\\s*\"FormatVersion\"\\s*:\\s*-?\\d+\\s*,?", "");
+        json = Regex.Replace(json, "\\s*\"Mode\"\\s*:\\s*-?\\d+\\s*,?", "");
+
+        var restored = json.DeserializeCheckpoint();
+
+        Assert.IsNotNull(restored);
+        Assert.AreEqual((int)GraphMode.Pnfj, restored!.Mode);
+        Assert.IsEmpty(restored.EdgeShape);
+        Assert.IsEmpty(restored.ActivationStates);
+        Assert.IsEmpty(restored.LoopIterations);
     }
 
     [TestMethod]

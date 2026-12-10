@@ -35,7 +35,9 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </para>
 /// <para>
 /// <b>Redirect.</b> Acyclic plans accept a target that dominates the failing node and reset exactly the dominated
-/// suffix; a cyclic plan rejects redirect with <c>RedirectUnsupported</c>. The 50-redirect cap is shared with PNFJ.
+/// suffix. A cyclic plan maps any target inside a loop region to that region's header and restarts the region from
+/// iteration zero; a target outside the loop regions — or in a different region from the failing node — is rejected
+/// with <c>RedirectUnsupported</c>. The 50-redirect cap is shared with PNFJ.
 /// </para>
 /// </remarks>
 public sealed class GeneralGraphExecutor : IPlanExecutor
@@ -44,6 +46,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
     private static readonly IReadOnlyList<int> NoEdges = Array.Empty<int>();
     private static readonly IComparer<ReadyItem> ReadyComparer = Comparer<ReadyItem>.Create(CompareReady);
+
+    private readonly INodeDriver? _explicitDriver;
 
     private IExecutionPlan _plan = null!;
     private IRuntimeContext _context = null!;
@@ -81,6 +85,20 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     private Dictionary<int, (bool Active, object? Value, WorkflowToken Token)> _externalOutputs = [];
     private HashSet<int> _resumedRegions = [];
     private HashSet<int> _finishedRegions = [];
+    private Dictionary<int, List<string>> _regionEntryEdges = [];
+    private bool _regionRestartPending;
+
+    /// <summary>Creates the executor with the default node driver.</summary>
+    public GeneralGraphExecutor()
+    {
+    }
+
+    /// <summary>Creates the executor bound to a specific node driver.</summary>
+    /// <param name="driver">
+    /// The driver to use; <see langword="null"/> falls back to the run context's driver and then
+    /// <see cref="DefaultNodeDriver.Instance"/>.
+    /// </param>
+    public GeneralGraphExecutor(INodeDriver? driver) => _explicitDriver = driver;
 
     /// <inheritdoc />
     public async Task<RunOutcome> ExecuteAsync(
@@ -115,7 +133,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         _runtime = context as RuntimeContext;
         _services = context as IRuntimeServices;
         _state = context as IRuntimeState;
-        _driver = _runtime?.NodeDriver ?? DefaultNodeDriver.Instance;
+        _driver = _explicitDriver ?? _runtime?.NodeDriver ?? DefaultNodeDriver.Instance;
         _tokenOptions = _runtime?.TokenOptions ?? new TokenGraphOptions();
 
         var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
@@ -182,6 +200,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
         _view = new PlanRuntimeStateView(plan);
         _seed = context.Data;
+
+        _regionEntryEdges = [];
+        _regionRestartPending = false;
 
         if (_runtime is not null)
         {
@@ -576,7 +597,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
         if (!clean)
         {
-            var outcome = await ResolveRedirectAsync(drive, result, ct).ConfigureAwait(false);
+            var outcome = await ResolveRedirectAsync(drive, result, inRegion, ct).ConfigureAwait(false);
             if (inRegion && outcome != RedirectOutcome.Accepted) outcome = RedirectOutcome.EndFlow;
 
             switch (outcome)
@@ -584,7 +605,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 case RedirectOutcome.Accepted:
                     _states[drive.Node] = NodeActivationState.Inactive;
                     SetViewState(drive.Node, NodeActivationState.Inactive);
-                    return true;
+                    // 循环区域里的接受是「重开该区域」：终止本轮区域驱动，由 RunRegionAsync 从 header 重新开始。
+                    return !inRegion;
 
                 case RedirectOutcome.EndFlow:
                     _states[drive.Node] = NodeActivationState.Failed;
@@ -869,6 +891,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     {
         _backArrivals = [];
         _externalOutputs.Clear();
+        if (!_regionEntryEdges.ContainsKey(region.Id))
+            _regionEntryEdges[region.Id] = CaptureRegionEntryEdges(region);
         var resumed = _resumedRegions.Contains(region.Id);
         var iteration = resumed && _view.GetLoopIteration(region.Id) >= 0
             ? _view.GetLoopIteration(region.Id)
@@ -897,6 +921,16 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
             if (!await DriveRegionIterationAsync(region, iteration, ct).ConfigureAwait(false))
             {
+                if (_regionRestartPending)
+                {
+                    // 区域已被重定向到自己的 header：本轮作废，迭代与激活状态从头再来。
+                    _regionRestartPending = false;
+                                iteration = 0;
+                    prepared = false;
+                    resumed = false;
+                    continue;
+                }
+
                 if (_limitFailure is { } limit)
                     await FailRunAsync(
                         limit.StartsWith("TokenOverflow", System.StringComparison.Ordinal)
@@ -1177,7 +1211,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     private enum RedirectOutcome { Continue, Accepted, EndFlow }
 
     private async Task<RedirectOutcome> ResolveRedirectAsync(
-        PreparedDrive drive, NodeDriveResult result, CancellationToken ct)
+        PreparedDrive drive, NodeDriveResult result, bool inRegion, CancellationToken ct)
     {
         var signal = new ResolveRedirectSignal(_context);
         EngineSignalResponse<INodeComponent?> response;
@@ -1200,7 +1234,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         {
             var target = response.Value;
             if (target is null) return RedirectOutcome.Continue;
-            return await TryAcceptRedirectAsync(drive, target, ct).ConfigureAwait(false)
+            return await TryAcceptRedirectAsync(drive, target, inRegion, ct).ConfigureAwait(false)
                 ? RedirectOutcome.Accepted
                 : RedirectOutcome.Continue;
         }
@@ -1222,51 +1256,185 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         }
 
         if (hostTarget is null) return RedirectOutcome.EndFlow;
-        if (!await TryAcceptRedirectAsync(drive, hostTarget, ct).ConfigureAwait(false))
+        if (!await TryAcceptRedirectAsync(drive, hostTarget, inRegion, ct).ConfigureAwait(false))
             return RedirectOutcome.EndFlow;
         return RedirectOutcome.Accepted;
     }
 
     private async Task<bool> TryAcceptRedirectAsync(
-        PreparedDrive drive, INodeComponent target, CancellationToken ct)
+        PreparedDrive drive, INodeComponent target, bool inRegion, CancellationToken ct)
     {
-        if (IsCyclic)
+        if (!_nodePlans.TryGetValue(target, out var targetPlan) || targetPlan.Order < 0)
         {
-            _context.Log($"Redirect to '{target.GetType().Name}' is not supported inside a cyclic plan.");
+            _context.Log($"Redirect target '{target.GetType().Name}' is not part of this plan; ignored.");
             await RuntimeEngine.ObserveComponentAsync(
-                _context, PipelineObservationKind.RedirectRejected, drive.Node, target,
-                PlanDiagnosticCodes.RedirectUnsupported);
+                _context, PipelineObservationKind.RedirectRejected, drive.Node, target).ConfigureAwait(false);
             return false;
         }
 
-        if (!_nodePlans.TryGetValue(target, out var targetPlan) ||
-            targetPlan.Order < 0 ||
-            targetPlan.Order >= drive.Plan.Order ||
+        if (IsCyclic)
+            return await TryAcceptCyclicRedirectAsync(drive, target, targetPlan, inRegion, ct).ConfigureAwait(false);
+
+        if (targetPlan.Order >= drive.Plan.Order ||
             _dominators is null ||
             !_dominators.TryGetValue(drive.Node, out var dominators) ||
             !dominators.Contains(target))
         {
             _context.Log($"Redirect target '{target.GetType().Name}' is not a dominator of the failing node; ignored.");
-            await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.RedirectRejected, drive.Node, target);
+            await RuntimeEngine.ObserveComponentAsync(
+                _context, PipelineObservationKind.RedirectRejected, drive.Node, target).ConfigureAwait(false);
             return false;
         }
 
-        _redirects++;
-        if (_redirects > MaxRedirects)
-        {
-            _context.Log($"Redirected more than {MaxRedirects} times. Aborting.");
-            await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.RedirectLimitExceeded, drive.Node, target);
-            _limitFailure ??= $"Redirected more than {MaxRedirects} times. Aborting.";
-            return false;
-        }
+        if (!await TryConsumeRedirectCapAsync(drive, target).ConfigureAwait(false)) return false;
 
         _context.Attempt++;
         _context.ActiveRedirectTarget = targetPlan.Order;
-        await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.RedirectAccepted, drive.Node, target);
+        await RuntimeEngine.ObserveComponentAsync(
+            _context, PipelineObservationKind.RedirectAccepted, drive.Node, target).ConfigureAwait(false);
 
         await ResetDominatedSuffixAsync(target, targetPlan.Order, ct).ConfigureAwait(false);
         _redirectPending = true;
         return true;
+    }
+
+    // 循环计划里的重定向只有一种安全落点：目标所在区域（或失败节点所在区域）的 header。
+    // 重开整个区域，迭代与激活状态归零，区域外的上游产物原样保留。
+    private async Task<bool> TryAcceptCyclicRedirectAsync(
+        PreparedDrive drive, INodeComponent target, NodePlan targetPlan, bool inRegion, CancellationToken ct)
+    {
+        if (!_regionOfNode.TryGetValue(target, out var targetRegion))
+        {
+            await RejectCyclicRedirectAsync(
+                drive, target,
+                "the target is not inside a loop region, so it has no header to restart.").ConfigureAwait(false);
+            return false;
+        }
+
+        if (_regionOfNode.TryGetValue(drive.Node, out var currentRegion) &&
+            currentRegion.Id != targetRegion.Id)
+        {
+            await RejectCyclicRedirectAsync(
+                drive, target,
+                $"the failing node is in loop region {currentRegion.Id} and the target in region {targetRegion.Id}; " +
+                "a cyclic plan can only restart its own region.").ConfigureAwait(false);
+            return false;
+        }
+
+        var header = targetRegion.Header;
+        if (!_nodePlans.TryGetValue(header, out var headerPlan) || headerPlan.Order < 0)
+        {
+            await RejectCyclicRedirectAsync(
+                drive, target,
+                "the target region has no usable header.").ConfigureAwait(false);
+            return false;
+        }
+
+        if (!await TryConsumeRedirectCapAsync(drive, header).ConfigureAwait(false)) return false;
+
+        _context.Attempt++;
+        _context.ActiveRedirectTarget = headerPlan.Order;
+        await RuntimeEngine.ObserveComponentAsync(
+            _context, PipelineObservationKind.RedirectAccepted, drive.Node, header).ConfigureAwait(false);
+
+        await ResetRegionForRestartAsync(targetRegion, ct).ConfigureAwait(false);
+
+        if (inRegion)
+        {
+            _regionRestartPending = true;
+        }
+        else
+        {
+            _redirectPending = true;
+        }
+
+        return true;
+    }
+
+    private async Task RejectCyclicRedirectAsync(
+        PreparedDrive drive, INodeComponent target, string reason)
+    {
+        var message = PlanDiagnosticCodes.RedirectUnsupported + ": " + reason;
+        _context.Log($"Redirect to '{target.GetType().Name}' was rejected: {reason}");
+        await RuntimeEngine.ObserveComponentAsync(
+            _context, PipelineObservationKind.RedirectRejected, drive.Node, target, message).ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryConsumeRedirectCapAsync(PreparedDrive drive, INodeComponent target)
+    {
+        _redirects++;
+        if (_redirects <= MaxRedirects) return true;
+
+        _context.Log($"Redirected more than {MaxRedirects} times. Aborting.");
+        await RuntimeEngine.ObserveComponentAsync(
+            _context, PipelineObservationKind.RedirectLimitExceeded, drive.Node, target).ConfigureAwait(false);
+        _limitFailure ??= $"Redirected more than {MaxRedirects} times. Aborting.";
+        return false;
+    }
+
+    // 第一次进入区域时哪些入口边带着到达值；重开时按这份记录重投，条件未选中的入口不会复活。
+    private List<string> CaptureRegionEntryEdges(LoopRegion region)
+    {
+        var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
+        var body = new HashSet<INodeComponent>(region.Body, comparer);
+        var keys = new List<string>();
+
+        foreach (var edge in _plan.Edges)
+        {
+            if (!body.Contains(edge.Receiver) || body.Contains(edge.Sender)) continue;
+            if (_buffers[edge.Key].HasArrival) keys.Add(edge.Key);
+        }
+
+        return keys;
+    }
+
+    // 区域重开：区域外上游的产物保留并重新投递到入口边；区域内的状态与缓冲全部归零。
+    private async Task ResetRegionForRestartAsync(LoopRegion region, CancellationToken ct)
+    {
+        var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
+        var body = new HashSet<INodeComponent>(region.Body, comparer);
+
+        foreach (var node in region.Body)
+        {
+            _states[node] = NodeActivationState.Inactive;
+            SetViewState(node, NodeActivationState.Inactive);
+        }
+
+        foreach (var edge in _plan.Edges)
+        {
+            if (!body.Contains(edge.Sender) || !body.Contains(edge.Receiver)) continue;
+            _buffers[edge.Key].Reset();
+        }
+
+        // 入口边：第一次进入区域时记下的活跃外部边。被跳过或条件未选中的边重开后仍不投递。
+        var entryEdges = _regionEntryEdges.TryGetValue(region.Id, out var recorded)
+            ? new HashSet<string>(recorded, StringComparer.Ordinal)
+            : [];
+
+        foreach (var edge in _plan.Edges)
+        {
+            if (!body.Contains(edge.Receiver) || body.Contains(edge.Sender)) continue;
+
+            var buffer = _buffers[edge.Key];
+            buffer.Reset();
+
+            if (!entryEdges.Contains(edge.Key) || !TryGetPreserved(edge.Sender, out var value))
+            {
+                buffer.MarkDead();
+                continue;
+            }
+
+            var token = new WorkflowToken(
+                ++_nextTokenId, _nextTokenId, 0, _context.Attempt, edge.Id, edge.Sender);
+            Deliver(buffer, token, value);
+        }
+
+        _backArrivals = [];
+        _externalOutputs.Clear();
+        _finishedRegions.Remove(region.Id);
+        _resumedRegions.Remove(region.Id);
+        _view.SetLoopIteration(region.Id, 0);
+        await Task.CompletedTask.ConfigureAwait(false);
     }
 
     private async Task ResetDominatedSuffixAsync(

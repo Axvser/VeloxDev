@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Runtime.Serialization;
 using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
@@ -36,9 +37,9 @@ public sealed partial class CompiledGraph
             WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
 
     // 一般图的计划与节点级计划表。PNFJ 为 null / 空表，行为与旧版一致。
-    internal GraphPlan? Plan { get; init; }
+    internal GraphPlan? Plan { get; set; }
 
-    internal IReadOnlyDictionary<INodeComponent, NodePlan> PlanBindings { get; init; } =
+    internal IReadOnlyDictionary<INodeComponent, NodePlan> PlanBindings { get; set; } =
         new Dictionary<INodeComponent, NodePlan>(
             WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
 
@@ -156,4 +157,24 @@ public sealed partial class CompiledGraph
     private static IReadOnlyDictionary<INodeComponent, NodePlan> EmptyPlanBindings()
         => new Dictionary<INodeComponent, NodePlan>(
             WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
+
+    // 计划在 PlanSegment 里归档；读回来后把它接回 CompileGraph，TryGetNodePlan 与检查点指纹才能工作。
+    [OnDeserialized]
+    internal void OnDeserialized(StreamingContext context)
+    {
+        if (Plan is null)
+        {
+            foreach (var entry in Entries)
+            {
+                if (entry is PlanSegment { Plan: { } plan })
+                {
+                    Plan = plan;
+                    break;
+                }
+            }
+        }
+
+        if (Plan is { } graphPlan)
+            PlanBindings = graphPlan.Bindings;
+    }
 }

@@ -6,12 +6,30 @@ using VeloxDev.WorkflowSystem;
 namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 
 /// <summary>
-/// Part 5: redirect on the general path. Acyclic plans accept only a dominator and reset the dominated suffix;
-/// cyclic plans reject with <c>RedirectUnsupported</c>; the 50-redirect cap is shared with PNFJ.
+/// Part 5/6: redirect on the general path. Acyclic plans accept only a dominator and reset the dominated suffix;
+/// cyclic plans remap any target inside the failing region to that region's header and restart it; the 50-redirect
+/// cap is shared with PNFJ.
 /// </summary>
 [TestClass]
 public class ModeRedirectTests
 {
+    private static CompilePlanOptions FixedCountCyclic(int iterations = 2)
+        => new()
+        {
+            RequestedMode = GraphMode.Cyclic,
+            LoopPolicyResolver = _ => new LoopPolicyOptions(iterations, LoopPolicyKind.FixedCount),
+        };
+
+    private static (GraphSpec Spec, CompiledGraph Graph) TwoNodeLoop()
+    {
+        var a = new RedirectableNode("a");
+        var b = new ProbeNode("b");
+        ProbeGraph.Wire(a, b);
+        ProbeGraph.Wire(b, a);
+        var spec = new GraphSpec("CyclicRedirect", a, [a, b], [(a, b), (b, a)]);
+        return (spec, PlanRuntimeHarness.Compile(spec, FixedCountCyclic()));
+    }
+
     private static GraphSpec Chain()
     {
         var s = new ProbeNode("s");
@@ -85,19 +103,55 @@ public class ModeRedirectTests
     }
 
     [TestMethod]
-    public async Task Cyclic_Redirect_IsRejected_ByDefault()
+    public async Task Cyclic_Redirect_InsideTheRegion_RestartsAtTheHeader()
+    {
+        var (spec, graph) = TwoNodeLoop();
+        var a = (RedirectableNode)PlanRuntimeHarness.Find(spec, "a");
+        var b = (ProbeNodeBase)PlanRuntimeHarness.Find(spec, "b");
+        var plan = PlanRuntimeHarness.PlanOf(graph);
+        Assert.AreSame(a, plan.Loops.Single().Header, "precondition: a is the loop header");
+
+        var calls = 0;
+        a.Handler = (ctx, _) =>
+        {
+            calls++;
+            if (calls == 1) ((IRunLog)ctx).Error("boom");
+            return "A" + calls;
+        };
+        // The target is b, not the header: the executor must remap it to the region header.
+        a.Resolve = _ => calls == 1 ? b : null;
+        b.Handler = (_, _) => "B";
+
+        var sink = new RecordingObservationSink();
+        var context = new RuntimeContext { ObservationSinks = [sink] };
+        await PlanRuntimeHarness.RunAsync(graph, context: context);
+
+        Assert.AreEqual(RunOutcome.Completed, context.Outcome);
+        Assert.HasCount(3, a.Calls, "the failed drive plus two restarted iterations from the header");
+        Assert.HasCount(2, b.Calls, "the failed iteration never reached b; the two restarted ones did");
+        Assert.IsTrue(sink.Has(PipelineObservationKind.RedirectAccepted));
+        var accepted = sink.Observations.First(observation =>
+            observation.Kind == PipelineObservationKind.RedirectAccepted);
+        Assert.AreSame(a, accepted.Value, "the accepted target is the region header, not the requested node");
+    }
+
+    [TestMethod]
+    public async Task Cyclic_Redirect_ToATargetOutsideTheLoop_IsRejected()
     {
         var a = new RedirectableNode("a");
         var b = new ProbeNode("b");
+        var c = new ProbeNode("c");
         ProbeGraph.Wire(a, b);
         ProbeGraph.Wire(b, a);
-        var spec = new GraphSpec("CyclicRedirect", a, [a, b], [(a, b), (b, a)]);
+        ProbeGraph.Wire(a, c);
+        var spec = new GraphSpec("CyclicRedirectUnsafe", a, [a, b, c], [(a, b), (b, a), (a, c)]);
 
         a.Handler = (ctx, _) => { ((IRunLog)ctx).Error("boom"); return "A"; };
-        a.Resolve = _ => a;
+        a.Resolve = _ => c;   // outside every loop region: no header to restart
         b.Handler = (_, _) => "B";
+        c.Handler = (_, _) => "C";
 
-        var graph = PlanRuntimeHarness.Compile(spec, GraphMode.Cyclic);
+        var graph = PlanRuntimeHarness.Compile(spec, FixedCountCyclic());
         var sink = new RecordingObservationSink();
         var context = new RuntimeContext { ObservationSinks = [sink] };
         await PlanRuntimeHarness.RunAsync(graph, context: context);
@@ -108,6 +162,8 @@ public class ModeRedirectTests
             observation.Kind == PipelineObservationKind.RedirectRejected);
         Assert.IsNotNull(rejection);
         StringAssert.Contains(rejection!.Message ?? "", PlanDiagnosticCodes.RedirectUnsupported);
+        StringAssert.Contains(rejection.Message ?? "", "not inside a loop region");
+        Assert.HasCount(0, c.Calls, "an unsafe target is rejected instead of being driven");
     }
 
     [TestMethod]

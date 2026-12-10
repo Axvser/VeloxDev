@@ -46,6 +46,39 @@ public class PlanSegmentProjectionTests
     }
 
     [TestMethod]
+    public void PlanSegment_ProjectsItsLoopRegions()
+    {
+        var a = new ProjectionNode("a");
+        var b = new ProjectionNode("b");
+        var forward = new PlanEdge(0, "a->b#0", a, b);
+        var back = new PlanEdge(1, "b->a#0", b, a, isBackEdge: true, loopRegionId: 0);
+        var loop = new LoopRegion(
+            0, a, new INodeComponent[] { a, b }, new[] { back },
+            maxIterations: 7, policy: LoopPolicyKind.FixedCount);
+        var plan = new GraphPlan(
+            GraphMode.Cyclic,
+            GraphCapabilities.LoopRegions | GraphCapabilities.Tokens,
+            new[]
+            {
+                new NodePlan(a, 0, incoming: new[] { back }, outgoing: new[] { forward },
+                    sccId: 0, isLoopHeader: true, loopDepth: 1),
+                new NodePlan(b, 1, inputNodes: new INodeComponent[] { a }, incoming: new[] { forward },
+                    outgoing: new[] { back }, sccId: 0, loopDepth: 1, isSink: true),
+            },
+            new[] { forward, back },
+            new[] { loop });
+
+        var entries = new VeloxJsonArray();
+        AppendEntry(entries, new PlanSegment { Plan = plan }, 0);
+        var json = entries.ToJson();
+
+        StringAssert.Contains(json, "\"mode\":\"Cyclic\"");
+        StringAssert.Contains(json, "\"backEdge\":true");
+        StringAssert.Contains(json, "\"maxIterations\":7");
+        StringAssert.Contains(json, "\"policy\":\"FixedCount\"");
+    }
+
+    [TestMethod]
     public void UnknownSegment_IsRejectedInsteadOfSilentlyNamed()
     {
         var entries = new VeloxJsonArray();

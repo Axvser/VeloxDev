@@ -18,7 +18,7 @@ public sealed partial class CompilerViewModel
             .BuildAsync(start, ct, signalPort, compileTimeRouteKeyResolver, compileContextConfigurator, compileServices)
             .ConfigureAwait(false);
 
-        var analysis = GraphAnalyzer.Analyze(
+        var analysis = ResolveAnalyzer().Analyze(
             topology, new CompilePlanOptions { RequestedMode = GraphMode.Pnfj });
 
         if (!analysis.HasErrors) return;

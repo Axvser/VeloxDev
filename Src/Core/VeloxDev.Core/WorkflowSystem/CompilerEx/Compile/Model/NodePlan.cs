@@ -12,6 +12,11 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </remarks>
 public sealed class NodePlan
 {
+    /// <summary>Creates an empty plan entry for the archive reader.</summary>
+    public NodePlan()
+    {
+    }
+
     /// <summary>Creates a node plan.</summary>
     /// <param name="node">The node this plan describes.</param>
     /// <param name="order">The global drive order.</param>
@@ -51,35 +56,35 @@ public sealed class NodePlan
     }
 
     /// <summary>The node this plan describes.</summary>
-    public INodeComponent Node { get; }
+    public INodeComponent Node { get; set; } = null!;
 
     /// <summary>The global drive order.</summary>
-    public int Order { get; }
+    public int Order { get; set; }
 
     /// <summary>The upstream sources a join aggregates into <see cref="IGroupData"/>.</summary>
-    public IReadOnlyList<INodeComponent> InputNodes { get; }
+    public IReadOnlyList<INodeComponent> InputNodes { get; set; } = [];
 
     /// <summary>The incoming edges, in plan order.</summary>
-    public IReadOnlyList<PlanEdge> Incoming { get; }
+    public IReadOnlyList<PlanEdge> Incoming { get; set; } = [];
 
     /// <summary>The outgoing edges, in plan order.</summary>
-    public IReadOnlyList<PlanEdge> Outgoing { get; }
+    public IReadOnlyList<PlanEdge> Outgoing { get; set; } = [];
 
     /// <summary>The join behavior the executor applies.</summary>
-    public JoinPolicyKind JoinPolicy { get; }
+    public JoinPolicyKind JoinPolicy { get; set; }
 
     /// <summary>The incoming-edge activation mask built from conditional edges.</summary>
-    public ActivationMask Activation { get; }
+    public ActivationMask Activation { get; set; } = ActivationMask.Empty;
 
     /// <summary>The strongly connected component id, or <c>-1</c> when the node is acyclic.</summary>
-    public int SccId { get; }
+    public int SccId { get; set; } = -1;
 
     /// <summary>Whether the node is the header of a loop region.</summary>
-    public bool IsLoopHeader { get; }
+    public bool IsLoopHeader { get; set; }
 
     /// <summary>The number of enclosing loop regions.</summary>
-    public int LoopDepth { get; }
+    public int LoopDepth { get; set; }
 
     /// <summary>Whether the node has no outgoing edges.</summary>
-    public bool IsSink { get; }
+    public bool IsSink { get; set; }
 }

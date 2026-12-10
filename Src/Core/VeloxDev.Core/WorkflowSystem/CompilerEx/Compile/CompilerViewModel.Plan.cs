@@ -32,7 +32,7 @@ public sealed partial class CompilerViewModel : IPlanCompiler
 
         var topology = await BuildPlanTopologyAsync(
             request.Node, request.Role, routeKeyResolver, configureContext, ct).ConfigureAwait(false);
-        var analysis = GraphAnalyzer.Analyze(topology, options);
+        var analysis = ResolveAnalyzer().Analyze(topology, options);
 
         if (analysis.HasErrors)
             throw ToCompilationException(analysis.Diagnostics);
@@ -155,6 +155,14 @@ public sealed partial class CompilerViewModel : IPlanCompiler
                 errors.Add(new WorkflowCompilationError(diagnostic.Code, diagnostic.Message, diagnostic.Node));
 
         return new WorkflowCompilationException(errors);
+    }
+
+    // 编译作用域里注册的分析器优先；没有就用内置实现。
+    private IGraphAnalyzer ResolveAnalyzer()
+    {
+        if (compileServices is not null && compileServices.TryGet<IGraphAnalyzer>(out var analyzer))
+            return analyzer;
+        return GraphAnalyzer.Instance;
     }
 
     // 计划编译与 CompileAsync 使用同一套编译作用域；区别只在请求对象。

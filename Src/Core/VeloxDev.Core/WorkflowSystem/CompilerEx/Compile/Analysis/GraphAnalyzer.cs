@@ -3,11 +3,27 @@ using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
-// 检测顺序按设计：SCC/自环 →（无环时）PNFJ 解析 → SP 归约 → DAG。
-// 环一律归为 Cyclic；条件回边没有单独成类，因为 Part 2 的语法分析把条件边也当作拓扑边。
-internal static class GraphAnalyzer
+/// <summary>
+/// The built-in <see cref="IGraphAnalyzer"/>: SCC / PNFJ / series-parallel / DAG detection in that order.
+/// </summary>
+/// <remarks>
+/// The default a compile scope uses when the host registers no analyzer. Hosts may replace it through DI; the
+/// analysis is a pure function of the topology and the options.
+/// </remarks>
+public sealed class GraphAnalyzer : IGraphAnalyzer
 {
-    public static GraphAnalysis Analyze(GraphTopology topology, CompilePlanOptions? options = null)
+    /// <summary>The shared stateless instance.</summary>
+    public static GraphAnalyzer Instance { get; } = new();
+
+    /// <inheritdoc />
+    GraphAnalysis IGraphAnalyzer.Analyze(IGraphTopology topology, CompilePlanOptions? options)
+        => Analyze(topology, options);
+
+    /// <summary>Analyzes <paramref name="topology"/> with the built-in detector.</summary>
+    /// <param name="topology">The topology to analyze.</param>
+    /// <param name="options">The compilation options; <see langword="null"/> uses the defaults.</param>
+    /// <returns>The analysis.</returns>
+    public static GraphAnalysis Analyze(IGraphTopology topology, CompilePlanOptions? options = null)
     {
         var requested = options?.RequestedMode;
         var components = StronglyConnectedComponents.Compute(topology);
@@ -55,15 +71,18 @@ internal static class GraphAnalyzer
         return new GraphAnalysis(topology, mode, graphShape, components, diagnostics);
     }
 
-    public static bool HasFork(GraphTopology topology)
+    /// <summary>Whether any node has more than one outgoing edge.</summary>
+    /// <param name="topology">The topology to inspect.</param>
+    /// <returns><see langword="true"/> when a fork point exists.</returns>
+    public static bool HasFork(IGraphTopology topology)
     {
         foreach (var node in topology.Nodes)
             if (topology.OutDegree(node) >= 2) return true;
         return false;
     }
 
-    private static StronglyConnectedComponent? FindCyclicComponent(
-        IReadOnlyList<StronglyConnectedComponent> components)
+    private static IGraphComponent? FindCyclicComponent(
+        IReadOnlyList<IGraphComponent> components)
     {
         foreach (var component in components)
             if (component.IsCyclic) return component;
@@ -71,8 +90,8 @@ internal static class GraphAnalyzer
     }
 
     private static void AddCycleDiagnostic(
-        GraphTopology topology,
-        StronglyConnectedComponent component,
+        IGraphTopology topology,
+        IGraphComponent component,
         GraphMode? requested,
         List<PlanDiagnostic> diagnostics)
     {
@@ -93,7 +112,7 @@ internal static class GraphAnalyzer
     }
 
     private static TopologyEdge? FindBackEdge(
-        GraphTopology topology, StronglyConnectedComponent component)
+        IGraphTopology topology, IGraphComponent component)
     {
         var members = new HashSet<INodeComponent>(
             component.Nodes, VeloxDev.WorkflowSystem.StandardEx.WorkflowReferenceEqualityComparer<INodeComponent>.Instance);

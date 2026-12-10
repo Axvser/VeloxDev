@@ -8,7 +8,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 // 这里只回答「是不是」，归约树留给计划发射器（Part 4）。
 internal static class SeriesParallelReducer
 {
-    public static bool IsSeriesParallel(GraphTopology topology)
+    public static bool IsSeriesParallel(IGraphTopology topology)
     {
         var count = topology.Nodes.Count;
         if (count == 0) return true;
