@@ -5,7 +5,7 @@ namespace VeloxDev.WorkflowSystem;
 /// </summary>
 /// <remarks>
 /// <para>
-/// It is deliberately not a member of <see cref="ITaskContext"/> or <see cref="IRuntimeContext"/>: adding one would
+/// It is deliberately not a member of <see cref="ITaskContext"/> or <c>IRuntimeContext</c>: adding one would
 /// break every external implementation. A node opts in with <c>context is ITokenContext</c>.
 /// </para>
 /// <para>

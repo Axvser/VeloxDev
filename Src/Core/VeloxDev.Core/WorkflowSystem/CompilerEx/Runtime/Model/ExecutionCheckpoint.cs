@@ -57,7 +57,7 @@ public sealed class ExecutionCheckpoint
     /// </summary>
     public object? Data { get; set; }
 
-    /// <summary>What each completed node produced, keyed by <see cref="KeyOf"/>.</summary>
+    /// <summary>What each completed node produced, keyed by the node's stable checkpoint key.</summary>
     public Dictionary<string, object?> Outputs { get; set; } = [];
 
     /// <summary>The graph's nodes in drive order — the fingerprint a resume checks itself against.</summary>
