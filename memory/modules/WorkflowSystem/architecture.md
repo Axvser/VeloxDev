@@ -147,12 +147,13 @@ CompiledGraph { Entries: CompileSegment[] }                CompilerEx/Compile/Mo
   ↓
 RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/RuntimeEngine.cs 的 RunAsync
   → RunGraphAsync / RunExecuteAsync / RunBranchAsync / RunParallelAsync（均在 RuntimeEngine.cs）
-  → DriveAsync(node) → node.GetHelper().ReceiveAsync(context, ct)   RuntimeEngine.cs 的 DriveAsync
+  → DefaultNodeDriver.DriveAsync(node) → node.GetHelper().ReceiveAsync(context, ct)
+                                                           CompilerEx/Runtime/Model/DefaultNodeDriver.cs
 ```
 
 **扇出是并发的**：`RunParallelAsync` 用 `Task.WhenAll` 让分支交错执行（不是线程并行，也不离开宿主的 `SynchronizationContext`），每分支一个 `BranchRuntimeContext` 门面。**并发的取舍、确定性政策、以及「为什么不能用 `AsyncLocal`」——见 [compiler-execution.md](compiler-execution.md)。**
 
-**执行引擎只依赖接口**：`RuntimeEngine` 从 context 读取 `IRuntimeServices`（gate / observer / retry / error sink / compensation / checkpoint / fan-out / host redirect / logs / timeouts）与 `IRuntimeState`（绑定表、当前节点、完成列表、checkpoint 快照、序列与幂等键写侧）。节点面是 `IRuntimeContext` 的组合面：`ITaskContext`（`Data`/`Attempt`/`CurrentOrder`/`Status`）+ `IRunIdentity` + `IRunProgress` + `IRunLog` + `IDataflowContext` + `ISharedVariables` + `IRedirectState`。`RuntimeContext` 与 `BranchRuntimeContext` 实现并转发；自定义 context 只需实现节点实际读取的组合面。宿主服务通过 `IGraphServiceHost` / `IRunServiceHost` / `ICompileServiceHost` 接入；`ContainerTreeHelper` 是 graph scope 的宿主与转发入口，执行面按 run → compile → graph → application 解析，事件面固定 graph scope。`BranchRuntimeContext` 也实现 `IRunServiceHost`。
+**执行引擎只依赖接口**：`RuntimeEngine` 与 `DefaultNodeDriver` 从 context 读取 `IRuntimeServices`（gate / observer / retry / error sink / compensation / checkpoint / fan-out / host redirect / logs / timeouts）与 `IRuntimeState`（绑定表、当前节点、完成列表、checkpoint 快照、序列与幂等键写侧）。节点面是 `IRuntimeContext` 的组合面：`ITaskContext`（`Data`/`Attempt`/`CurrentOrder`/`Status`）+ `IRunIdentity` + `IRunProgress` + `IRunLog` + `IDataflowContext` + `ISharedVariables` + `IRedirectState`。`RuntimeContext` 与 `BranchRuntimeContext` 实现并转发；自定义 context 只需实现节点实际读取的组合面。宿主服务通过 `IGraphServiceHost` / `IRunServiceHost` / `ICompileServiceHost` 接入；`ContainerTreeHelper` 是 graph scope 的宿主与转发入口，执行面按 run → compile → graph → application 解析，事件面固定 graph scope。`BranchRuntimeContext` 也实现 `IRunServiceHost`。
 
 编译期的三个身份：`Order`（全局执行序，**`-1` = 绝对停止**）、`ChainIndex`（链内下标）、`Offset`（子图入口偏移）。定义在 `CompilerEx/Compile/Contracts/ICompileContext.cs`。
 
@@ -162,7 +163,7 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 
 **UI 可见的写入必须回宿主上下文**：命令体在 `CommandPipeline` 的线程池线程继续执行（锁后 `ConfigureAwait(false)`），而 `HasCompiledGraphs` / `RuntimeContext` / `IsActive` / `BeginWorkflowRun` 都被 WinUI 绑定；WinUI 不替后台 `PropertyChanged` 编组，WPF 容忍。demo 的 `ControllerViewModel` 在构造时记下 `SynchronizationContext`，把这些写入包回创建线程；headless 无上下文时原地执行。执行期间节点自己的 `LastStatus` 等属性若在引擎线程写，平台绑定同样可能不刷新。
 
-**汇合聚合**：绑定表里的 `NodeCompileInfo.InputNodes.Count > 1` 时，`DriveAsync` 注入 `new GroupData(context.CollectGroupedInputs(inputs))` 作为 `Data`（`RuntimeEngine.cs` 的 `DriveAsync`），它是一个只读字典 `IReadOnlyDictionary<INodeComponent, object?>`（`CompilerEx/Runtime/Model/GroupData.cs` 的 `IGroupData` / `GroupData`），Key = 来源 Node 的**引用身份**（比较器是 `WorkflowReferenceEqualityComparer<INodeComponent>`，`GUI/Virtualization/WorkflowSpatialEx.cs` 末尾的 `WorkflowReferenceEqualityComparer<T>`）。单输入时 `Data` 保持裸链式传递，`InputNodes` 为 `null`。
+**汇合聚合**：绑定表里的 `NodeCompileInfo.InputNodes.Count > 1` 时，`DefaultNodeDriver.DriveAsync` 注入 `new GroupData(context.CollectGroupedInputs(inputs))` 作为 `Data`（`Runtime/Model/DefaultNodeDriver.cs`），它是一个只读字典 `IReadOnlyDictionary<INodeComponent, object?>`（`CompilerEx/Runtime/Model/GroupData.cs` 的 `IGroupData` / `GroupData`），Key = 来源 Node 的**引用身份**（比较器是 `WorkflowReferenceEqualityComparer<INodeComponent>`，`GUI/Virtualization/WorkflowSpatialEx.cs` 末尾的 `WorkflowReferenceEqualityComparer<T>`）。单输入时 `Data` 保持裸链式传递，`InputNodes` 为 `null`。
 
 ### 3.4 渲染（几何）
 
@@ -376,9 +377,9 @@ Src/Adapters/VeloxDev.*/       七家 GUI 适配器
 | slot 的状态位怎么算 | `StandardEx/WorkflowSlotEx.cs` 的 `StandardUpdateState`（由 `Targets.Count`/`Sources.Count` 推导） |
 | 改通道时旧连接怎么清 | `StandardEx/WorkflowSlotEx.cs` 的 `StandardSetChannel`（按**旧**通道的位决定删哪些） |
 | 图怎么被切成执行段 | `CompilerEx/Compile/CompilerViewModel.cs`（正向）与 `CompilerViewModel.Reverse.cs`（逆向锥） |
-| 运行期怎么走 | `CompilerEx/Runtime/RuntimeEngine.cs`（`RunGraphAsync` → `DriveAsync`） |
+| 运行期怎么走 | `CompilerEx/Runtime/RuntimeEngine.cs`（`RunGraphAsync` → `DefaultNodeDriver.DriveAsync`） |
 | 重定向 / 重试语义 | `CompilerEx/Runtime/RuntimeEngine.cs` 的 `RunAsync`；入口信号 `Interfaces/WorkflowSystem/Signals/ResolveRedirectSignal.cs` |
-| 暂停 / 观察 / 重试 / 结构化错误 / 补偿 / 宿主重定向 / 检查点 | 六个可选能力加检查点都是 `RuntimeContext` 的具体类成员，引擎在 `DriveAsync` 与 `RunAsync` 的收尾里读；前五个见 [compiler-execution.md](compiler-execution.md) §十，宿主重定向见 §六，检查点见 §十一 |
+| 暂停 / 观察 / 重试 / 结构化错误 / 补偿 / 宿主重定向 / 检查点 | 六个可选能力加检查点都是 `RuntimeContext` 的具体类成员，引擎在 `DefaultNodeDriver.DriveAsync` 与 `RunAsync` 的收尾里读；前五个见 [compiler-execution.md](compiler-execution.md) §十，宿主重定向见 §六，检查点见 §十一 |
 | 汇合点的输入怎么聚合 | `CompilerEx/Runtime/Model/RuntimeContext.cs` 的 `CollectGroupedInputs`；结构 `GroupData.cs` 的 `GroupData` |
 | 画布坐标换算 | `GUI/Math/WorkflowSurfaceMath.cs`（全模块的坐标数学） |
 | 节点自动布局 / 分离投影 | `WorkflowSystem/Layout/TileSeparationStage.cs`；管道 `WorkflowLayoutPipeline.cs`，展开见 [layout.md](layout.md) |

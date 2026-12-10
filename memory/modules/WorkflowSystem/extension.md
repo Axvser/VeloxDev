@@ -116,7 +116,7 @@
 | 20 | 在适配器里 `new` 一个自己的 Tree/Node | 视图必须绑定到**已经 `InitializeWorkflow()` 过**的组件；适配器只负责视图池化与几何 | 组件由用户 ViewModel 层提供，适配器只消费 | `Templates/ViewModels/*.cs` 的构造即 `InitializeWorkflow()` |
 | 21 | `[SlotSelectors]` 标了却还想让 Agent 用 `PatchNodeProperties` 改它 | 工具面**主动拒绝**并指向专用工具 | 用 `SetEnumSlotCollection` | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/ComponentPatcher.cs` 里 `// Reject [SlotSelectors]-marked properties` 那一段 |
 | 22 | 连线视图在悬停时取键盘焦点（为了让 Delete 生效），却不拦平台随之而来的「把焦点元素滚进视口」 | 连线视图的框往往是**整块画布大小** ⇒ 焦点一落上去，滚动容器就把画布跳一段。三家机制不同：Avalonia 是 `ScrollViewer.BringIntoViewOnFocusChange`（默认 true）、WPF 是 `RequestBringIntoView`、Jalium 是平台的安全区/软键盘事件分支延迟发的 `BringIntoView`（**极小概率**：需「表面持有焦点 + 该事件 + 其后一次布局」同时成立） | 在**该视图自己**身上吃掉这条请求（`AddHandler(RequestBringIntoViewEvent, …, e => e.Handled = true)`；Jalium 那种要按 `TargetObject == this` 收窄）。**不要**关掉整块画布的自动滚进视口 —— 节点卡里输入框的同类请求仍该生效 | 七家非 Trimmed demo 的实测见各自 `adapters/<平台>.md` §五；Avalonia 的因果 A/B 与 Jalium 的 IL 级机制链都记在那里 |
-| 23 | 在节点里 `Warn(...)` 一句，以为它像 `Error(...)` 一样会停住整轮（或反过来：`Error(...)` 一句以为只是记个日志） | 两档不同：`Warn` **完全不影响控制流**（值照传、连 `ResolveRedirect` 都不问）；`Error` 与未捕获的异常是**停止** —— 没人能处理就结束整轮（`CurrentOrder = -1`、`EndedWithError`）。 | 只是想说句话 → `Log`；想记一笔让宿主看得到但不打断 → `Warn`/`WarnAsync`；这一步失败、整轮该停 → `Error`/`ErrorAsync`；想改路线而不是停 → 实现 `OnResolveRedirect` partial | `CompilerEx/Runtime/RuntimeEngine.cs` 的 `RunExecuteAsync` / `DriveAsync`；[compiler-execution.md](compiler-execution.md) §六 |
+| 23 | 在节点里 `Warn(...)` 一句，以为它像 `Error(...)` 一样会停住整轮（或反过来：`Error(...)` 一句以为只是记个日志） | 两档不同：`Warn` **完全不影响控制流**（值照传、连 `ResolveRedirect` 都不问）；`Error` 与未捕获的异常是**停止** —— 没人能处理就结束整轮（`CurrentOrder = -1`、`EndedWithError`）。 | 只是想说句话 → `Log`；想记一笔让宿主看得到但不打断 → `Warn`/`WarnAsync`；这一步失败、整轮该停 → `Error`/`ErrorAsync`；想改路线而不是停 → 实现 `OnResolveRedirect` partial | `CompilerEx/Runtime/RuntimeEngine.cs` 的 `RunExecuteAsync`、`CompilerEx/Runtime/Model/DefaultNodeDriver.cs` 的 `DriveAsync`；[compiler-execution.md](compiler-execution.md) §六 |
 | 25 | 自己写一个 `IRuntimeContext` 实现（或从别处拿一个），指望暂停 / 观察 / 重试 / 错误 sink / 补偿 / 宿主重定向照旧生效 | 这些是 `IRuntimeServices` 的宿主能力，引擎从 context 上的该接口读取；只实现节点组合面而不实现 `IRuntimeServices` 时这些能力不存在，也没有隐式具体类转型 | 需要可选能力就实现 `IRuntimeServices`（`RuntimeContext` 已实现），或由 DI 作用域填充；节点面只实现实际读取的组合接口 | `CompilerEx/Runtime/Contracts/IRuntimeServices.cs`；`CompilerEx/Runtime/Model/RuntimeContext.cs` |
 
 | 26 | 把「容忍多近才不动」「钉住不移动」写进 `TileSeparationStage` 的分支 | 产品规则就绑死在一个阶段上，未来换分层方案时无法整体替换；硬违规与软对齐的边界也会散在代码里 | 实现 `IWorkflowLayoutPositionPolicy`，由 `TileSeparationStage` 构造函数注入；硬违规仍由阶段强制修复 | `Src/Core/VeloxDev.Core/WorkflowSystem/Layout/TileSeparationStage.cs` 的 `_policy.ShouldApply`；`TolerancePositionPolicy.cs` |
@@ -200,7 +200,7 @@ public TreeHelper(double cellSize) { useVirtualization = true;  }   // 开，且
 - 目标必须能由请求节点经 `SearchReverseNodes` 到达，且 `Order >= 0`（在本次编译图里）；下游、兄弟分支、被剪枝的节点、无关链都会被忽略并写一行日志。
 - 单次运行最多 `MaxRedirects = 50`（`RunAsync` 内的常量）。
 - 被跳过的节点再次执行时，只有 `Attempt == 当前 Attempt` 或 `Order < ActiveRedirectTarget` 的输出才被采信（`CompilerEx/Runtime/Model/RuntimeContext.cs` 的 `IsCurrentPassOrPreserved`）。**这是「前缀保留」契约**：终止节点之前的产物可以直接用，之后的一律重算。
-- **`Error` 与未捕获的异常会来问你**（`Warn` 不会 —— 那只是一行日志，运行照常走）：引擎发 `ResolveRedirect` 信号要目标（`RuntimeContext.cs` 的 `Error`；抛异常那支在 `RuntimeEngine.DriveAsync` 的 catch，重试耗尽后）。返回 `null` = 不重定向，值照常往下走、链条继续。
+- **`Error` 与未捕获的异常会来问你**（`Warn` 不会 —— 那只是一行日志，运行照常走）：引擎发 `ResolveRedirect` 信号要目标（`RuntimeContext.cs` 的 `Error`；抛异常那支在 `DefaultNodeDriver.DriveAsync` 的 catch，重试耗尽后）。返回 `null` = 不重定向，值照常往下走、链条继续。
 
 ### 3.8 加一个网格装饰器 / 小地图
 
