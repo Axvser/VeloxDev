@@ -123,6 +123,31 @@ public sealed class EnumerableScopeGatingTests
         Assert.AreSame(hostHandler, graphHandlers.Single());
     }
 
+    [TestMethod]
+    public void CallingAddVeloxDevTwice_SharesOneKindMap()
+    {
+        var services = new ServiceCollection();
+        services.AddVeloxDev(configuration =>
+            configuration.GraphServices.AddSingleton<IProbeHandler>(new ProbeHandler("graph")));
+        services.AddVeloxDev(configuration =>
+            configuration.RuntimeServices.AddSingleton<IRunProbe>(new RunProbe()));
+
+        Assert.AreEqual(1, services.Count(descriptor => descriptor.ServiceType == typeof(WorkflowServiceKindMap)));
+        Assert.AreEqual(1, services.Count(descriptor => descriptor.ServiceType == typeof(IWorkflowServiceRoot)));
+
+        using var provider = services.BuildServiceProvider();
+        var root = RootOf(provider);
+        using var application = root.CreateScope(WorkflowScopeKind.Application);
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+        {
+            application.TryGet<IProbeHandler>(out _);
+        });
+        using var graph = root.CreateScope(WorkflowScopeKind.Graph);
+        using var run = graph.CreateScope(WorkflowScopeKind.Runtime);
+        Assert.IsTrue(run.TryGet<IProbeHandler>(out _));
+        Assert.IsTrue(run.TryGet<IRunProbe>(out _));
+    }
+
     private static IWorkflowServiceRoot RootOf(IServiceProvider provider)
         => provider.GetRequiredService<IWorkflowServiceRoot>();
 
@@ -144,5 +169,13 @@ public sealed class EnumerableScopeGatingTests
     private sealed class ProbeHandler(string name) : IProbeHandler
     {
         public string Name { get; } = name;
+    }
+
+    private interface IRunProbe
+    {
+    }
+
+    private sealed class RunProbe : IRunProbe
+    {
     }
 }

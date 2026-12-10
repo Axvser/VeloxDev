@@ -199,6 +199,64 @@ public sealed class WorkflowDependencyInjectionTests
         return node;
     }
 
+    [TestMethod]
+    public void RunScope_PopulatesEveryCapabilityAndOption()
+    {
+        var gate = new GateProbe();
+        var observer = new ObserverProbe();
+        var retry = new RetryProbe();
+        var sink = new ErrorSinkProbe();
+        var compensation = new CompensationProbe();
+        var store = new RecordingCheckpointStore();
+        var writer = new LogWriterProbe();
+        var timeoutPolicy = new TimeoutPolicyProbe();
+        Func<IRuntimeContext, INodeComponent, INodeComponent?> redirect = (_, node) => node;
+        var order = new List<string>();
+
+        using var provider = BuildConfigured(configuration =>
+        {
+            configuration.RuntimeServices.AddSingleton<IExecutionGate>(gate);
+            configuration.RuntimeServices.AddSingleton<IExecutionObserver>(observer);
+            configuration.RuntimeServices.AddSingleton<INodeRetryPolicy>(retry);
+            configuration.RuntimeServices.AddSingleton<IExecutionErrorSink>(sink);
+            configuration.RuntimeServices.AddSingleton<IExecutionCompensation>(compensation);
+            configuration.RuntimeServices.AddSingleton<IExecutionCheckpointStore>(store);
+            configuration.RuntimeServices.AddSingleton(new RuntimeOptions
+            {
+                MaxParallelBranches = 3,
+                RunTimeout = TimeSpan.FromMinutes(2),
+                NodeTimeout = TimeSpan.FromSeconds(30),
+                NodeTimeoutPolicy = timeoutPolicy,
+                LogWriter = writer,
+                MaxRetainedLogs = 5,
+                HostRedirect = redirect,
+            });
+            configuration.RuntimeServices.AddSingleton<IRuntimeContextConfigurator>(
+                new ConfiguratorProbe("first", order));
+            configuration.RuntimeServices.AddSingleton<IRuntimeContextConfigurator>(
+                new ConfiguratorProbe("second", order));
+        });
+
+        using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
+        using var run = WorkflowRunContext.Create(tree);
+
+        Assert.AreSame(gate, run.Context.ExecutionGate);
+        Assert.AreSame(observer, run.Context.Observer);
+        Assert.AreSame(retry, run.Context.RetryPolicy);
+        Assert.AreSame(sink, run.Context.ErrorSink);
+        Assert.AreSame(compensation, run.Context.Compensation);
+        Assert.AreSame(store, run.Context.CheckpointStore);
+        Assert.AreEqual(3, run.Context.MaxParallelBranches);
+        Assert.AreEqual(TimeSpan.FromMinutes(2), run.Context.RunTimeout);
+        Assert.AreEqual(TimeSpan.FromSeconds(30), run.Context.NodeTimeout);
+        Assert.AreSame(timeoutPolicy, run.Context.NodeTimeoutPolicy);
+        Assert.AreSame(writer, run.Context.LogWriter);
+        Assert.AreEqual(5, run.Context.MaxRetainedLogs);
+        Assert.AreSame(redirect, run.Context.HostRedirect);
+        CollectionAssert.AreEqual(new[] { "first:run", "second:run" }, order);
+    }
+
     private static ServiceProvider Build(Action<IServiceCollection> configure)
     {
         var services = new ServiceCollection();
@@ -235,6 +293,52 @@ public sealed class WorkflowDependencyInjectionTests
         public Task SaveAsync(ExecutionCheckpoint checkpoint, CancellationToken ct) => Task.CompletedTask;
 
         public Task<ExecutionCheckpoint?> LoadAsync(CancellationToken ct) => Task.FromResult<ExecutionCheckpoint?>(null);
+    }
+
+    private sealed class GateProbe : IExecutionGate
+    {
+        public Task WaitAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class ObserverProbe : IExecutionObserver
+    {
+        public Task OnObservedAsync(ExecutionObservation observation, CancellationToken cancellationToken)
+            => Task.CompletedTask;
+    }
+
+    private sealed class RetryProbe : INodeRetryPolicy
+    {
+        public Task<TimeSpan?> NextRetryAsync(NodeFailure failure, CancellationToken cancellationToken)
+            => Task.FromResult<TimeSpan?>(null);
+    }
+
+    private sealed class ErrorSinkProbe : IExecutionErrorSink
+    {
+        public Task OnErrorAsync(ExecutionError error, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class CompensationProbe : IExecutionCompensation
+    {
+        public Task CompensateAsync(NodeCompensation compensation, CancellationToken cancellationToken)
+            => Task.CompletedTask;
+    }
+
+    private sealed class LogWriterProbe : ILogWriter
+    {
+        public void Write(string line)
+        {
+        }
+    }
+
+    private sealed class TimeoutPolicyProbe : INodeTimeoutPolicy
+    {
+        public TimeSpan? TimeoutFor(INodeComponent node, IRuntimeContext context) => TimeSpan.FromSeconds(1);
+    }
+
+    private sealed class ConfiguratorProbe(string name, List<string> order) : IRuntimeContextConfigurator
+    {
+        public void Configure(RuntimeContext context)
+            => order.Add($"{name}:{(context.Services is null ? "none" : "run")}");
     }
 }
 
