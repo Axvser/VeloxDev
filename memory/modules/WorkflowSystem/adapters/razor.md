@@ -4,6 +4,7 @@
 > （`WorkflowInput.For(tree).Route(...)` + `IInputEvents`），命中归 Core 的共享曲线判定，外观、删除与菜单的接线归宿主/适配器。
 >
 > 代码：`Src/Adapters/VeloxDev.Razor/WorkflowSystem/AttachedBehaviors/`（组件）+ `Src/Adapters/VeloxDev.Razor/wwwroot/veloxdev.workflow.js`（手势与几何）。
+> **输入映射**：平台到标准输入的翻译在 `Src/Adapters/VeloxDev.Razor/WorkflowSystem/Input/RazorInputMapper.cs`；`WorkflowSurfaceBehavior` 只留原生事件、命中与手势，`RoutePointerAsync` 保持标准按钮/修饰键的公开签名。
 > 契约与七角色共性见 `../extension.md` §3.9；**组件参数就是 API 面**，见 `WorkflowSystem/AttachedBehaviors/` 下各组件的 `[Parameter]`。
 > 逐平台怎么写视图层见 `skills/veloxdev-create-workflow/references/view-layer.md` 与
 > `skills/veloxdev-create-workflow/references/gui/razor.md`。

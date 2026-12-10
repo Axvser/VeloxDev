@@ -7,6 +7,7 @@
 > （`WorkflowInput.For(tree).Route(...)` + `IInputEvents`），命中归 Core 的共享曲线判定，外观、删除与菜单的接线归宿主/适配器。
 >
 > 代码：`Src/Adapters/VeloxDev.MAUI/WorkflowSystem/AttachedBehaviors/`。
+> **输入映射**：平台到标准输入的翻译在 `Src/Adapters/VeloxDev.MAUI/WorkflowSystem/Input/MauiInputMapper.cs`；表面行为与连线 overlay 只留原生事件、命中与绘制。
 > 七个视图角色的职责、附着属性命名约定、绑定挂哪儿，在 `../extension.md` §3.9 与
 > `skills/veloxdev-create-workflow/references/view-layer.md`（七角色表见 §The seven roles）；给使用者的平台说明在
 > `skills/veloxdev-create-workflow/references/gui/maui.md`。

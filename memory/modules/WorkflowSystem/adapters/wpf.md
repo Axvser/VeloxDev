@@ -8,6 +8,7 @@
 > 逐角色职责表在 `skills/veloxdev-create-workflow/references/new-adapter.md` / `references/view-layer.md`。
 > 代码在 `Src/Adapters/VeloxDev.WPF/WorkflowSystem/AttachedBehaviors/`。
 > **路径写法**：下文的裸文件名（`WorkflowSurfaceBehavior.cs`、`ViewPool.cs` 等）都相对 `Src/Adapters/VeloxDev.WPF/WorkflowSystem/AttachedBehaviors/`；引用 Core、`ViewHosting/` 子目录或别家时写全路径。
+> **输入映射**：平台到标准输入的翻译在 `Src/Adapters/VeloxDev.WPF/WorkflowSystem/Input/WpfInputMapper.cs`；`WorkflowSurfaceBehavior` 只留原生事件、命中与手势。
 
 ---
 
@@ -128,7 +129,7 @@ else Dispatcher.BeginInvoke(InvalidateVisual);
 - **步长** `SystemParameters.WheelScrollLines`（默认 3）× **16** = 48/格 —— 与 WPF 自己 `ScrollViewer` 在同档位下的步长一致（实测逐字相同）。`WheelScrollLines` 为 `-1`（按页滚）时退回视口高度。
 - **键的 target 是 `input.PointerTarget`**：树级的键（Ctrl+Z/Ctrl+Y）在指针位于空白画布或节点上时也到得了树；没有 `if (input.HoveredLink is null) return;` 这道门。Delete 仍然只吞它自己那一手。
 - **焦点**：按下时把焦点交给宿主，点空白画布也收得到键。落在 `TextBoxBase` 里的按下**不抢** —— 那里的 Ctrl+Z 撤的是文字。实测：点空白画布后 Ctrl+Z 生效（`节点 4/4 → 3/3 → 2/2 → 1/1 → 0/0`），Ctrl+Y 回到 `4/4`。
-- **`ToKey` 补八个修饰键**：WPF 的 `Key` 实测 `LWin=70 / RWin=71 / LeftShift=116 … RightAlt=121`，而三段算术区间是 A–Z `44–69`、D0–D9 `34–43`、F1–F12 `90–101` ⇒ 修饰键都在区间外，不会被那三条 `if` 抢走。
+- **`WpfInputMapper.ToKey` 补八个修饰键**：WPF 的 `Key` 实测 `LWin=70 / RWin=71 / LeftShift=116 … RightAlt=121`，而三段算术区间是 A–Z `44–69`、D0–D9 `34–43`、F1–F12 `90–101` ⇒ 修饰键都在区间外，不会被那三条 `if` 抢走。
 
 ### 三点六、滚轮该挂哪一层：实测把「换层」这条路堵死了（2026-10-11 探针）
 

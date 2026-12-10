@@ -6,6 +6,7 @@
 > 人面向的「这家怎么用」在 `skills/veloxdev-create-workflow/references/gui/jalium.md`。
 > 代码在 `Src/Adapters/VeloxDev.Jalium/WorkflowSystem/AttachedBehaviors/`（视图池的各层在 `ViewHosting/`）与
 > `Src/Templates/VeloxDev.Jalium.Templates/working/content/`（条目都是代码优先的 `.cs` 视图类）。
+> **输入映射**：平台到标准输入的翻译在 `Src/Adapters/VeloxDev.Jalium/WorkflowSystem/Input/JaliumInputMapper.cs`；`WorkflowSurfaceBehavior` 只留原生事件、命中与手势。
 
 ## 〇、平台 `.jalxaml` 能力实测（2026-10-05；仓库内已不使用标记）
 
