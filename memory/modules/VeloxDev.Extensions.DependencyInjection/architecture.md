@@ -4,7 +4,7 @@
 
 ## Scope 归属
 
-`ContainerTreeHelper` 是唯一的 graph scope 宿主（`IWorkflowScopeHost` / `IGraphServiceHost`），也是所有转发管线的入口。树组件不必实现 `IGraphServiceHost`；`WorkflowBindingResolver.HostOf`、`WorkflowRunContext.Create`、`CompilerViewModel.CompileAsync` 都会回退到 `tree.GetHelper() as IGraphServiceHost`。
+`ContainerTreeHelper` 是默认的 graph scope 宿主（`IWorkflowScopeHost` / `IGraphServiceHost`），也是所有转发管线的入口；`TreeDefaultViewModel` 与自实现 `IGraphServiceHost` 的树也可以持有 scope。树组件不必实现 `IGraphServiceHost`；`WorkflowBindingResolver.HostOf`、`WorkflowRunContext.Create`、`CompilerViewModel.CompileAsync` 都会回退到 `tree.GetHelper() as IGraphServiceHost`。
 
 | 作用域 | 创建者 | 生命周期 |
 | --- | --- | --- |
@@ -17,9 +17,10 @@
 
 ## 树绑定
 
-- `AddVeloxDev` 只注册四组 builder 的配置入口、`WorkflowServiceKindMap` 与 `IWorkflowServiceRoot` 单例。
+- `AddVeloxDev` 只注册四组 builder 的配置入口、`WorkflowServiceKindMap` 与 `IWorkflowServiceRoot` 单例；重复调用共用同一张 kind map 与同一个 root 注册。
 - `TreeDefaultViewModel` 与 `ContainerTreeHelper` 实现 `IWorkflowServiceBinder`；绑定目标是树或 Helper，`IWorkflowServiceRootSink` 丢弃旧 handler 缓存并通知子组件。
 - `WorkflowApp.Build()` 返回默认 provider；用 `tree.Services(provider)` 绑定。
+- 自实现 `IGraphServiceHost` 的树用 `WorkflowScopeFactory.Create(Graph, root)` 建 scope，`WorkflowScopeDiagnostics` 才统计得到。
 - 显式 `SetHelper` 换成普通 Helper 后，节点找不到 scope host，转发停止；换成 `ContainerTreeHelper` 会重新从树绑定的 root 取 graph scope。
 
 `VeloxDev.Extensions.Agent` 从同一个 graph scope 取 Agent 侧 seam（工具提供者、校验器、管线阶段、交互 handler、权限 judge、技能来源等），入口 `AgentServiceLookup`；它不新增 scope 种类，会话轮次也不建 run scope。解析表与优先级见 [`VeloxDev.Extensions.Agent/dependency-injection.md`](../VeloxDev.Extensions.Agent/dependency-injection.md)。
@@ -68,6 +69,7 @@
 - 事件面是 graph 生命周期；run 专属事件不存在。
 - 未挂树的组件没有容器上下文，不解析 application locator；绑定必须落在树上。
 - `INodeMoveEvents`、`INodeDeltaMove`、`ITreePointerTarget`、`IConditionalSlotProviders` 是分配优化能力，不是定制面，不转服务。
+- `Viewport` 属性 setter 经 `Virtualize` 进入 handler 链；`VisibleItems` 是虚拟化输出，不是定制面。
 - 旧 `INodeReceiveBehavior` / `ITreeBehavior` / `ISlotBehavior` / `ILinkBehavior` 仍作为兼容路径保留；新接口优先。
 
 ## 关键文件
