@@ -1,0 +1,86 @@
+using VeloxDev.WorkflowSystem;
+
+namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
+
+/// <summary>
+/// One directed edge of an <see cref="IExecutionPlan"/>.
+/// </summary>
+/// <remarks>
+/// <see cref="Id"/> indexes the plan's edge list and is the runtime handle. <see cref="Key"/> is the stable,
+/// structural identity used by checkpoints, where node references cannot be written down.
+/// </remarks>
+public sealed class PlanEdge
+{
+    /// <summary>Creates an edge.</summary>
+    /// <param name="id">The edge index within the plan.</param>
+    /// <param name="key">The stable checkpoint key.</param>
+    /// <param name="sender">The source node.</param>
+    /// <param name="receiver">The destination node.</param>
+    /// <param name="senderSlot">The source slot, when known.</param>
+    /// <param name="receiverSlot">The destination slot, when known.</param>
+    /// <param name="routeKey">The router key for a conditional edge; <see langword="null"/> for a plain edge.</param>
+    /// <param name="isConditional">Whether the edge's presence depends on a condition or route key.</param>
+    /// <param name="isBackEdge">Whether the edge closes a loop region.</param>
+    /// <param name="requiresRuntimeValidation">
+    /// Whether the edge must ask <see cref="RuntimeValidateEdgeSignal"/> before it may deliver.
+    /// </param>
+    /// <param name="loopRegionId">The owning loop region, or <c>-1</c> outside any loop.</param>
+    public PlanEdge(
+        int id,
+        string key,
+        INodeComponent sender,
+        INodeComponent receiver,
+        ISlotComponent? senderSlot = null,
+        ISlotComponent? receiverSlot = null,
+        object? routeKey = null,
+        bool isConditional = false,
+        bool isBackEdge = false,
+        bool requiresRuntimeValidation = false,
+        int loopRegionId = -1)
+    {
+        Id = id;
+        Key = key;
+        Sender = sender;
+        Receiver = receiver;
+        SenderSlot = senderSlot;
+        ReceiverSlot = receiverSlot;
+        RouteKey = routeKey;
+        IsConditional = isConditional;
+        IsBackEdge = isBackEdge;
+        RequiresRuntimeValidation = requiresRuntimeValidation;
+        LoopRegionId = loopRegionId;
+    }
+
+    /// <summary>The edge index within <see cref="IExecutionPlan.Edges"/>.</summary>
+    public int Id { get; }
+
+    /// <summary>The stable checkpoint key, typically <c>"senderKey-&gt;receiverKey#ordinal"</c>.</summary>
+    public string Key { get; }
+
+    /// <summary>The source node.</summary>
+    public INodeComponent Sender { get; }
+
+    /// <summary>The destination node.</summary>
+    public INodeComponent Receiver { get; }
+
+    /// <summary>The source slot, when the edge was built from a slot connection.</summary>
+    public ISlotComponent? SenderSlot { get; }
+
+    /// <summary>The destination slot, when the edge was built from a slot connection.</summary>
+    public ISlotComponent? ReceiverSlot { get; }
+
+    /// <summary>The router key that activates a conditional edge; <see langword="null"/> on a plain edge.</summary>
+    public object? RouteKey { get; }
+
+    /// <summary>Whether the edge's presence depends on a condition or route key.</summary>
+    public bool IsConditional { get; }
+
+    /// <summary>Whether the edge is part of a loop region's feedback path.</summary>
+    public bool IsBackEdge { get; }
+
+    /// <summary>Whether the executor must ask <see cref="RuntimeValidateEdgeSignal"/> before delivering.</summary>
+    public bool RequiresRuntimeValidation { get; }
+
+    /// <summary>The owning <see cref="LoopRegion.Id"/>, or <c>-1</c> outside any loop.</summary>
+    public int LoopRegionId { get; }
+}

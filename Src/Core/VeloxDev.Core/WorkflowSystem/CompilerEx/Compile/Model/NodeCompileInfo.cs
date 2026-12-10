@@ -22,6 +22,25 @@ public sealed class NodeCompileInfo
         InputNodes = inputNodes;
     }
 
+    /// <summary>
+    /// Creates a compile identity for an external plan compiler.
+    /// </summary>
+    /// <remarks>
+    /// The default values match what the general compiler writes: no chain index, no entry offset, and join inputs
+    /// only when the node aggregates more than one source.
+    /// </remarks>
+    /// <param name="order">The global drive order.</param>
+    /// <param name="chainIndex">The in-chain index, or <c>-1</c> when the node is not on a structured chain.</param>
+    /// <param name="offset">The entry offset of the containing sub-graph.</param>
+    /// <param name="inputNodes">The upstream sources a join aggregates, or <see langword="null"/>.</param>
+    /// <returns>The compile identity.</returns>
+    public static NodeCompileInfo Create(
+        int order,
+        int chainIndex = -1,
+        int offset = 0,
+        IReadOnlyList<INodeComponent>? inputNodes = null)
+        => new(order, chainIndex, offset, inputNodes);
+
     /// <summary>Global execution order; <c>-1</c> is the absolute stop state.</summary>
     public int Order { get; }
 
