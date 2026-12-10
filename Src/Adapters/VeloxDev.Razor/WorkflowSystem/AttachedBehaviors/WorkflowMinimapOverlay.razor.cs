@@ -47,15 +47,15 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
 
     /// <summary>Gets or sets the minimap background color.</summary>
     [Parameter]
-    public string Background { get; set; } = "#331E1E1E";
+    public string Background { get; set; } = "rgba(30,30,30,0.2)";
 
     /// <summary>Gets or sets the minimap border color.</summary>
     [Parameter]
-    public string BorderColor { get; set; } = "#DC94A3B8";
+    public string BorderColor { get; set; } = "rgba(148,163,184,0.863)";
 
     /// <summary>Gets or sets the node fill color.</summary>
     [Parameter]
-    public string NodeFill { get; set; } = "#DC38BDF8";
+    public string NodeFill { get; set; } = "rgba(56,189,248,0.863)";
 
     /// <summary>Gets or sets the node corner radius in pixels.</summary>
     [Parameter]
@@ -72,7 +72,7 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
 
     /// <summary>Gets or sets the viewport indicator stroke color.</summary>
     [Parameter]
-    public string ViewportStroke { get; set; } = "#F0FFFFFF";
+    public string ViewportStroke { get; set; } = "rgba(255,255,255,0.941)";
 
     /// <summary>Gets or sets the viewport indicator stroke width.</summary>
     [Parameter]

@@ -13,7 +13,7 @@
                     @if (MappedNodes is not null && WorkflowTree?.Nodes is { Count: > 0 } nodeOrder)
                     {
                         <MinimapNodeLayer @key="_layerGeneration" Nodes="nodeOrder" Rects="MappedNodes"
-                                          Fill="NodeFill" RadiusCss="NodeRadiusCss" />
+                                          Fill="@NodeFill" RadiusCss="@NodeRadiusCss" />
                     }
                 </g>
                 @* Viewport block x/y/width/height are owned entirely by JS (setMinimapViewport),

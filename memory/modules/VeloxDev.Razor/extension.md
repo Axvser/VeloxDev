@@ -188,3 +188,8 @@
 8. **JS 与 .NET 的连线几何不是同一份**：`wwwroot/veloxdev.workflow.js` 的 `linkCurveFromSlotElements` 仍按水平控制点重算曲线
    （注释还写着 `LinkView.BuildCurve`），而 .NET 的 link view 已改用 `LinkCurve.LinkCurvePoints`（沿端口外法线）。
    两端都在左右边时两者一致；任一端落在上下边时会画得不一样。改连线几何时两处都要动。
+9. **Blazor 的字符串组件参数必须写 `@`。** `Fill="NodeFill"` 传的是字面量 `"NodeFill"`，不是父组件的属性值；
+   SVG 收到无效 fill 会按黑色画。`WorkflowMinimapOverlay.razor` 的 `Fill` / `RadiusCss` 就是这类；
+   改组件参数时先看参数类型，`string` 且要传属性值就写 `@`。
+10. **Razor 适配器的颜色默认值是 CSS，不是 XAML ARGB。** `#DC38BDF8` 在 CSS 里是另一种颜色（或无效）；
+   模板的 `ToCss` 负责把符号的 `#AARRGGBB` 转成 `rgba()`，适配器自身的默认值也必须是 `rgba()`。
