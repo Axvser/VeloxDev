@@ -6,6 +6,7 @@
 > **读法**：契约在 `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3；人面向的搭建指南在
 > `skills/veloxdev-create-workflow/references/practices/gui/winforms.md`；视觉运行时在 Easel 子模块的 `SubRepos/Easel/Src/Easel`。
 > **路径写法**：下文裸文件名都相对 `Src/Adapters/VeloxDev.WinForms/WorkflowSystem/AttachedBehaviors/`。
+> **输入映射**：平台到标准输入的翻译在 `Src/Adapters/VeloxDev.WinForms/WorkflowSystem/Input/WinFormsInputMapper.cs`；`WorkflowSurfaceBehavior` 只留原生事件、命中与手势。
 
 ---
 

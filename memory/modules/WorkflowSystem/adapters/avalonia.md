@@ -4,6 +4,7 @@
 > （`WorkflowInput.For(tree).Route(...)` + `IInputEvents`），命中归 Core 的共享曲线判定，外观、删除与菜单的接线归宿主/适配器。
 >
 > 代码：`Src/Adapters/VeloxDev.Avalonia/WorkflowSystem/AttachedBehaviors/`。
+> **输入映射**：平台到标准输入的翻译在 `Src/Adapters/VeloxDev.Avalonia/WorkflowSystem/Input/AvaloniaInputMapper.cs`；`WorkflowSurfaceBehavior` 只留原生事件、命中与手势。
 > 契约、注册位置、七角色职责表在 `memory/modules/WorkflowSystem/extension.md` §3.9 与
 > `skills/veloxdev-create-workflow/references/view-layer.md`；「怎么搭一个工作流界面」在
 > `skills/veloxdev-create-workflow/references/gui/avalonia.md`。

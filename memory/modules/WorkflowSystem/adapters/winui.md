@@ -8,6 +8,7 @@
 > `skills/veloxdev-create-workflow/references/gui/winui.md`。
 
 代码：`Src/Adapters/VeloxDev.WinUI/WorkflowSystem/AttachedBehaviors/`。
+**输入映射**：平台到标准输入的翻译在 `Src/Adapters/VeloxDev.WinUI/WorkflowSystem/Input/WinUiInputMapper.cs`；`WorkflowSurfaceBehavior` 只留原生事件、命中与手势。
 
 **参考实现是 `Examples/Workflow/WinUI Trimmed/`（offset frame）**；完整版用另一条腿：**每条线自己的包围盒**
 （见 §四·P3）。
