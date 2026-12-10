@@ -33,6 +33,7 @@ public static class WorkflowApp
             if (!defaultsRegistered)
             {
                 DefaultServices.AddSingleton(DefaultKinds);
+                DefaultServices.AddSingleton<IEngineSignalPort>(DefaultEngineSignalPort.Instance);
                 DefaultServices.AddSingleton<IWorkflowServiceRoot>(sp =>
                     new MicrosoftWorkflowServiceRoot(sp, sp.GetRequiredService<WorkflowServiceKindMap>()));
                 defaultsRegistered = true;
@@ -54,6 +55,7 @@ public static class ServiceCollectionExtensions
         if (services is null) throw new ArgumentNullException(nameof(services));
         var kinds = FindKindMap(services) ?? new WorkflowServiceKindMap();
         var configuration = new WorkflowServiceConfiguration(services, kinds);
+        services.AddSingleton<IEngineSignalPort>(DefaultEngineSignalPort.Instance);
         configure?.Invoke(configuration);
         if (FindKindMap(services) is null)
             services.AddSingleton(configuration.KindMap);

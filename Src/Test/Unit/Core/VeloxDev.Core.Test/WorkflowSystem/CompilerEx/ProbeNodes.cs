@@ -9,8 +9,8 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 // ─────────────────────────────────────────────────────────────────────────────
 // 探针基建:CompilerEx(编译器 → 运行时引擎)契约测试用。节点不挂树、不走 undo/Link,
 // 只实现 Compiler/Engine 真正消费的东西 —— 槽连接拓扑 + Helper 的
-// AccessAsync/ReceiveAsync。可选的通知接口(ICompileTimeAware)只挂在
-// ProbeNode 上;PlainNode 什么都不实现,用来钉住「引擎不依赖节点提供编译状态」。
+// AccessAsync/ReceiveAsync。信号处理器挂在 ProbeNodeBase 上；ProbeNode 只记录
+// 编译身份通知的副本,PlainNode 不记录,用来钉住「引擎不依赖节点提供编译状态」。
 // 每个节点记录自己每次被驱动的调用(ProbeCall),供断言"驱动顺序/每 pass 数据/重定向跳段"。
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -110,11 +110,6 @@ internal sealed class ProbeHelper : NodeHelper<ProbeNodeBase>
         return Task.FromResult(owner.Handler?.Invoke(context, ct));
     }
 
-    public override Task<bool> AccessAsync(IAccessContext context, CancellationToken ct)
-    {
-        var owner = Component;
-        return Task.FromResult(owner?.AccessGate?.Invoke(context) ?? true);
-    }
 }
 
 /// <summary>
@@ -122,7 +117,7 @@ internal sealed class ProbeHelper : NodeHelper<ProbeNodeBase>
 /// implements none of the optional notification contracts — <see cref="ProbeNode"/> adds those, and
 /// <see cref="PlainNode"/> deliberately does not.
 /// </summary>
-internal abstract class ProbeNodeBase : INodeComponent
+internal abstract class ProbeNodeBase : INodeComponent, IEngineSignalHandler
 {
     private readonly ProbeHelper _helper;
 
@@ -199,6 +194,45 @@ internal abstract class ProbeNodeBase : INodeComponent
     public INodeHelper GetHelper() => _helper;
     public void SetHelper(INodeHelper helper) { }
 
+    // ── IEngineSignalHandler / 编译通知 ──
+
+    /// <summary>设置后在 NodeCompiled 观察到达时抛出，钉住「观察失败不影响编译」。</summary>
+    public Action<ICompileContext>? CompileAttachGate { get; set; }
+
+    /// <summary>编译身份通知的副本；引擎从不回读它。</summary>
+    public ICompileContext? CompileContext { get; private set; }
+
+    /// <summary>模拟旧的通知入口，测试用它改写节点上的副本。</summary>
+    public void AttachCompileTimeContext(ICompileContext context)
+    {
+        CompileAttachGate?.Invoke(context);
+        CompileContext = context;
+    }
+
+    public virtual async Task<EngineSignalResult> HandleEngineSignalAsync(
+        EngineSignalContext context, CancellationToken ct)
+    {
+        switch (context.Signal)
+        {
+            case PipelineObservedSignal observed
+                when observed.Observation.Kind == PipelineObservationKind.NodeCompiled:
+                AttachCompileTimeContext(observed.Observation.Compile!);
+                return EngineSignalResult.Ok();
+
+            case ReceiveSignal receive:
+                return EngineSignalResult.Ok(
+                    await _helper.ReceiveAsync(receive.Context, ct).ConfigureAwait(false));
+
+            case CompileValidateEdgeSignal:
+            case RuntimeValidateEdgeSignal:
+                return EngineSignalResult.Ok(
+                    context.Access is { } access && AccessGate is { } gate ? gate(access) : true);
+
+            default:
+                return EngineSignalResult.NotHandled;
+        }
+    }
+
     public override string ToString() => Name;
 
     private static int _id;
@@ -206,29 +240,16 @@ internal abstract class ProbeNodeBase : INodeComponent
 }
 
 /// <summary>
-/// Probe node that opts into the optional compile-identity notification. Handler defaults to null (ReceiveAsync
+/// Probe node that records the compile-identity notification copy. Handler defaults to null (ReceiveAsync
 /// returns null); tests inject per-node behavior through Handler/AccessGate.
 /// </summary>
-internal class ProbeNode : ProbeNodeBase, ICompileTimeAware
+internal class ProbeNode : ProbeNodeBase
 {
     public ProbeNode(string? name = null) : base(name) { }
-
-    // ── ICompileTimeAware ──
-
-    // 设了就抛这个异常，钉住「编译期通知失败不影响编译产物」。
-    public Action<ICompileContext>? CompileAttachGate { get; set; }
-
-    public ICompileContext? CompileContext { get; private set; }
-
-    public void AttachCompileTimeContext(ICompileContext context)
-    {
-        CompileAttachGate?.Invoke(context);
-        CompileContext = context;
-    }
 }
 
 /// <summary>
-/// Probe node implementing none of the optional notification contracts. Used to pin that compile identity,
+/// Probe node that does not record the compile-identity notification. Used to pin that compile identity,
 /// join aggregation and redirect skipping work without the node carrying any compiler state.
 /// </summary>
 internal sealed class PlainNode : ProbeNodeBase
@@ -237,11 +258,11 @@ internal sealed class PlainNode : ProbeNodeBase
 }
 
 /// <summary>
-/// Router node: ICompileTimeRouter. Static mode exposes only the currently selected branch at compile time;
+/// Router node: answers the router signals. Static mode exposes only the currently selected branch at compile time;
 /// Dynamic exposes all branches, ResolveRouteKey(null) returns null (undecidable at compile time) and the key is
 /// decided at runtime by Selection.
 /// </summary>
-internal sealed class RouterNode : ProbeNode, ICompileTimeRouter
+internal sealed class RouterNode : ProbeNode
 {
     public RouterCompileMode CompileMode { get; set; } = RouterCompileMode.Dynamic;
 
@@ -286,13 +307,39 @@ internal sealed class RouterNode : ProbeNode, ICompileTimeRouter
         }
         return Task.FromResult(result);
     }
+
+    public override async Task<EngineSignalResult> HandleEngineSignalAsync(
+        EngineSignalContext context, CancellationToken ct)
+    {
+        switch (context.Signal)
+        {
+            case ProvideRouterContextSignal:
+            {
+                var source = await GetRouteTable().ConfigureAwait(false);
+                var table = new RouteTable();
+                foreach (var entry in source) table[entry.Key] = entry.Value;
+                return EngineSignalResult.Ok(table);
+            }
+
+            case CompileResolveRouteKeySignal compile:
+                return EngineSignalResult.Ok(
+                    await ResolveRouteKey(compile.Payload).ConfigureAwait(false));
+
+            case RuntimeResolveRouteKeySignal runtime:
+                return EngineSignalResult.Ok(
+                    await ResolveRouteKey(runtime.Payload).ConfigureAwait(false));
+
+            default:
+                return await base.HandleEngineSignalAsync(context, ct).ConfigureAwait(false);
+        }
+    }
 }
 
 /// <summary>
-/// Redirectable node: INodeComponent + IRedirectable. After the node triggers Error/Warn, the engine calls
-/// ResolveRedirectAsync — returning an upstream node re-runs the whole graph from it, returning null continues.
+/// Redirectable node: answers the ResolveRedirect signal. Returning an upstream node re-runs the whole graph from
+/// it, returning null continues.
 /// </summary>
-internal sealed class RedirectableNode : ProbeNode, IRedirectable
+internal sealed class RedirectableNode : ProbeNode
 {
     /// <summary>Redirect decision: given the runtime context, returns the upstream target node (null = continue).</summary>
     public Func<IRuntimeContext, INodeComponent?>? Resolve { get; set; }
@@ -302,9 +349,14 @@ internal sealed class RedirectableNode : ProbeNode, IRedirectable
 
     public RedirectableNode(string? name = null) : base(name) { }
 
-    public Task<INodeComponent?> ResolveRedirectAsync(IRuntimeContext context, CancellationToken ct)
+    public override Task<EngineSignalResult> HandleEngineSignalAsync(
+        EngineSignalContext context, CancellationToken ct)
     {
+        if (context.Signal is not ResolveRedirectSignal)
+            return base.HandleEngineSignalAsync(context, ct);
+
         if (ResolveThrows is { } error) throw error;
-        return Task.FromResult(Resolve?.Invoke(context));
+        var target = Resolve?.Invoke((IRuntimeContext)context.Runtime!);
+        return Task.FromResult(EngineSignalResult.Ok(target));
     }
 }

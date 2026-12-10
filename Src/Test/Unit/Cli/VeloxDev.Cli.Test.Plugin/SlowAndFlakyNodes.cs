@@ -17,15 +17,14 @@ public sealed class SlowHelper : NodeHelper<SlowNodeViewModel>
 /// <summary>A two-port node with a controllable receive delay.</summary>
 [WorkflowBuilder.Node<SlowHelper>]
 [DefaultSize(120, 60)]
-public partial class SlowNodeViewModel : ICompileTimeAware
+public partial class SlowNodeViewModel
 {
     public SlowNodeViewModel() => InitializeWorkflow();
 
-    // The compiler only assigns Order/ChainIndex to nodes that implement this contract; without it the host
-    // redirect validator sees Order = -1 and refuses the target as "not an upstream compiled node".
     public ICompileContext? CompileContext { get; private set; }
 
-    public void AttachCompileTimeContext(ICompileContext context) => CompileContext = context;
+    partial void OnNodeCompiled(PipelineObservation observation)
+        => CompileContext = observation.Compile;
 
     /// <summary>Delay applied by every receive.</summary>
     public int DelayMilliseconds { get; set; } = 150;
@@ -55,13 +54,14 @@ public sealed class FlakyHelper : NodeHelper<FlakyNodeViewModel>
 /// <summary>A two-port node that reports an error once, then completes.</summary>
 [WorkflowBuilder.Node<FlakyHelper>]
 [DefaultSize(120, 60)]
-public partial class FlakyNodeViewModel : ICompileTimeAware
+public partial class FlakyNodeViewModel
 {
     public FlakyNodeViewModel() => InitializeWorkflow();
 
     public ICompileContext? CompileContext { get; private set; }
 
-    public void AttachCompileTimeContext(ICompileContext context) => CompileContext = context;
+    partial void OnNodeCompiled(PipelineObservation observation)
+        => CompileContext = observation.Compile;
 
     [VeloxProperty] public partial PluginSlotViewModel InputSlot { get; set; }
 

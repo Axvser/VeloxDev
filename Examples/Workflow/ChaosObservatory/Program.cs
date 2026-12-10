@@ -200,26 +200,42 @@ static Graph BuildGraph(TreeDefaultViewModel tree, SiteEventQueue site, Func<int
 
 sealed record Graph(ProbeNode Root, IReadOnlyList<ProbeNode> Nodes, IReadOnlyList<(string From, string To)> Edges);
 
-sealed class ChaosRouter(string name) : ProbeNode(name), ICompileTimeRouter
+sealed class ChaosRouter(string name) : ProbeNode(name)
 {
     private IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>> routeTable =
         new Dictionary<object, IReadOnlyList<INodeComponent>>();
 
     public void SetRoutes(IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>> routes) => routeTable = routes;
 
-    public Task<IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>> GetRouteTable()
-        => Task.FromResult(routeTable);
+    public override async Task<EngineSignalResult> HandleEngineSignalAsync(
+        EngineSignalContext context, CancellationToken ct)
+    {
+        switch (context.Signal)
+        {
+            case ProvideRouterContextSignal:
+                var table = new RouteTable();
+                foreach (var entry in routeTable) table[entry.Key] = entry.Value;
+                return EngineSignalResult.Ok(table);
 
-    public Task<object?> ResolveRouteKey(object? payload)
-        => Task.FromResult<object?>(Random.Shared.Next(2) == 0 ? "left" : "right");
+            case CompileResolveRouteKeySignal:
+            case RuntimeResolveRouteKeySignal:
+                return EngineSignalResult.Ok(Random.Shared.Next(2) == 0 ? "left" : "right");
+
+            default:
+                return await base.HandleEngineSignalAsync(context, ct).ConfigureAwait(false);
+        }
+    }
 }
 
-sealed class ChaosRedirectNode(string name) : ProbeNode(name), IRedirectable
+sealed class ChaosRedirectNode(string name) : ProbeNode(name)
 {
     public INodeComponent? RedirectTarget { get; set; }
 
-    public Task<INodeComponent?> ResolveRedirectAsync(IRuntimeContext context, CancellationToken ct)
-        => Task.FromResult(RedirectTarget);
+    public override Task<EngineSignalResult> HandleEngineSignalAsync(
+        EngineSignalContext context, CancellationToken ct)
+        => context.Signal is ResolveRedirectSignal
+            ? Task.FromResult(EngineSignalResult.Ok(RedirectTarget))
+            : base.HandleEngineSignalAsync(context, ct);
 }
 
 sealed class ChaosRetryPolicy : INodeRetryPolicy

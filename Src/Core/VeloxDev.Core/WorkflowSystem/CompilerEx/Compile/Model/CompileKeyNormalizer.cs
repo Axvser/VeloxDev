@@ -5,7 +5,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <summary>
 /// Keeps a branch key's <b>type</b> across a round trip.
 /// <para>
-/// A key is held as <see cref="object"/> because an <see cref="ICompileTimeRouter"/> may key its routes by anything,
+/// A key is held as <see cref="object"/> because a router may key its routes by anything,
 /// and a number comes back from JSON as <see cref="long"/>: an enum in an <c>object</c> member returns as its
 /// underlying number even with <c>TypeNameHandling.All</c> — measured, and pinned by
 /// <c>ComponentModelExTests.AnEnumInAnObjectMember_ComesBackAsItsNumber</c>. A <i>static</i> branch survives that by

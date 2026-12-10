@@ -136,7 +136,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
         set => ReportedLevel = value ? ExecutionReportLevel.Error : null;
     }
 
-    /// <summary>Whether the flow ended early because "the node errored but does not implement <see cref="IRedirectable"/>" (status set to -1).</summary>
+    /// <summary>Whether the flow ended early because the node errored and did not answer <c>ResolveRedirect</c> (status set to -1).</summary>
     public bool EndedWithError { get; set; }
 
     /// <summary>
@@ -218,12 +218,12 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
     public IExecutionErrorSink? ErrorSink { get; set; }
 
     /// <summary>
-    /// Asked where to go when a node reports an error but does not implement <see cref="IRedirectable"/>;
+    /// Asked where to go when a node reports an error but does not answer <c>ResolveRedirect</c>;
     /// <c>null</c> (the default) lets the failure end the flow.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>The node's own contract wins.</b> A node implementing <see cref="IRedirectable"/> owns the decision,
+    /// <b>The node's own contract wins.</b> A node answering <c>ResolveRedirect</c> owns the decision,
     /// including declining it by returning <see langword="null"/> — which carries on, exactly as before. The host
     /// is only asked for nodes that have no way to answer.
     /// </para>

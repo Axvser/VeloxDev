@@ -3,7 +3,7 @@ namespace VeloxDev.WorkflowSystem;
 
 /// <summary>
 /// The dedicated contract for the dataflow access context — the parameter of
-/// <see cref="INodeHelper.AccessAsync"/>, describing one dataflow access from "sender → receiver"
+/// the <c>CompileValidateEdge</c> / <c>RuntimeValidateEdge</c> signals, describing one dataflow access from "sender → receiver"
 /// (a directed data edge and its phase). The payload <see cref="IContext.Data"/> is inherited from the root
 /// contract (always null at compile-time). Both the compile phase
 /// (<see cref="VeloxDev.Core.WorkflowSystem.CompilerEx.ICompileContext"/>) and the runtime phase

@@ -24,8 +24,14 @@ internal static class SelectorBroadcast
             if (receiverNode is null) continue;
 
             var ctx = new TaskContext(data, slot, receiver);
-            var helper = owner.GetHelper();
-            if (helper is not null && !await helper.AccessAsync(ctx, ct).ConfigureAwait(false))
+            var signal = new RuntimeValidateEdgeSignal(slot, receiver, data);
+            var response = await DefaultEngineSignalPort.Instance.SendAsync(
+                owner,
+                signal,
+                new EngineSignalContext(
+                    signal, owner, ctx, null, ctx, data, NoOpEngineSignalPublisher.Instance),
+                ct).ConfigureAwait(false);
+            if (response.Handled && !response.Value)
                 continue;
 
             receiverNode.ReceiveCommand.Execute(ctx);

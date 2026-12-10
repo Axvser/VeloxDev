@@ -22,19 +22,6 @@ internal static class WorkflowScopeChains
         return next;
     }
 
-    internal static NodeAccessNext Compose(
-        IReadOnlyList<INodeScopeHandler> handlers, NodeAccessNext terminal)
-    {
-        var next = terminal;
-        for (var i = handlers.Count - 1; i >= 0; i--)
-        {
-            var handler = handlers[i];
-            var inner = next;
-            next = (node, context, ct) => handler.AccessAsync(node, context, inner, ct);
-        }
-        return next;
-    }
-
     internal static NodeAsyncNext ComposeBroadcast(
         IReadOnlyList<INodeScopeHandler> handlers, NodeAsyncNext terminal)
     {

@@ -12,22 +12,23 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// compiled graphs (multi-graph semantics).
 /// v1 decomposition algorithm (direct pruning, no cycles):
 ///  - linear segment (single input / single output) → ChainSegment;
-///  - node implementing <see cref="ICompileTimeRouter"/> → BranchSegment (static branches are pruned by the current
+///  - node answering <c>ProvideRouterContext</c> → BranchSegment (static branches are pruned by the current
 ///    key, dynamic branches are all kept);
 ///  - route key pointing to multiple downstream nodes → ParallelSegment (fan-out/join); no downstream → IsTerminal
 ///    terminal branch;
 ///  - the node all branch exits jointly point to → join point, used as the start of the next chain segment in the
 ///    parent graph (order carries an offset, not reset to zero);
 ///  - every compiled node's identity is recorded in the graph's binding table
-///    (<see cref="CompiledGraph.TryGetCompileInfo"/>); a node implementing <see cref="ICompileTimeAware"/> is also
-///    notified with a <see cref="CompileContext"/> copy, but the runtime never reads that copy back.
-/// Runtime redirect is handled by nodes implementing <see cref="IRedirectable"/> (in-chain redirect); the compiled
+///    (<see cref="CompiledGraph.TryGetCompileInfo"/>); a node also receives a
+///    <see cref="PipelineObservationKind.NodeCompiled"/> observation carrying a <see cref="CompileContext"/> copy,
+///    but the runtime never reads that copy back.
+/// Runtime redirect is handled by nodes answering <c>ResolveRedirect</c> (in-chain redirect); the compiled
 /// graph itself is acyclic.
 /// </summary>
 public sealed partial class CompilerViewModel
 {
     private IWorkflowServiceProvider? compileServices;
-    private Func<ICompileTimeRouter, Task<object?>>? compileTimeRouteKeyResolver;
+    private Func<INodeComponent, Task<object?>>? compileTimeRouteKeyResolver;
     private Action<CompileContext>? compileContextConfigurator;
     private IEngineSignalPort signalPort = DefaultEngineSignalPort.Instance;
     private IEngineSignalPublisher signalPublisher = NoOpEngineSignalPublisher.Instance;
@@ -46,7 +47,7 @@ public sealed partial class CompilerViewModel
     /// </summary>
     public async Task<IReadOnlyList<CompiledGraph>> CompileAsync<T>(
         T component, CompileRole role, CancellationToken ct = default,
-        Func<ICompileTimeRouter, Task<object?>>? routeKeyResolver = null,
+        Func<INodeComponent, Task<object?>>? routeKeyResolver = null,
         Action<CompileContext>? configureContext = null)
         where T : IWorkflowComponent
     {
@@ -122,18 +123,15 @@ public sealed partial class CompilerViewModel
                 break;
             resumedAfterBranch = false;
 
-            var router = node as ICompileTimeRouter;
             var routerSignal = new ProvideRouterContextSignal();
             var routerResponse = await signalPort
                 .SendAsync(node, routerSignal, CreateSignalContext(routerSignal, node, null), ct)
                 .ConfigureAwait(false);
 
-            // 信号优先；旧 ICompileTimeRouter 只是迁移期 fallback。Handled 但值为 null 视为不是路由器。
+            // Handled 但值为 null 视为不是路由器。
             var routeTable = routerResponse.Handled
                 ? (IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>?)routerResponse.Value
-                : router is not null
-                    ? await router.GetRouteTable().ConfigureAwait(false)
-                    : null;
+                : null;
 
             if (routeTable is not null)
             {
@@ -149,9 +147,9 @@ public sealed partial class CompilerViewModel
                     routeTable = RestrictRouteToCone(node, routeTable, state.Cone);
 
                 object? currentKey;
-                if (compileTimeRouteKeyResolver is { } routeKeyResolver && router is not null)
+                if (compileTimeRouteKeyResolver is { } routeKeyResolver)
                 {
-                    currentKey = await routeKeyResolver(router).ConfigureAwait(false);
+                    currentKey = await routeKeyResolver(node).ConfigureAwait(false);
                 }
                 else
                 {
@@ -160,11 +158,7 @@ public sealed partial class CompilerViewModel
                         .SendAsync(node, keySignal, CreateSignalContext(keySignal, node, null), ct)
                         .ConfigureAwait(false);
 
-                    currentKey = keyResponse.Handled
-                        ? keyResponse.Value
-                        : router is not null
-                            ? await router.ResolveRouteKey(null).ConfigureAwait(false)
-                            : null;   // compile-time payload = null
+                    currentKey = keyResponse.Handled ? keyResponse.Value : null;   // compile-time payload = null
                 }
 
                 Observe(node, PipelineObservationKind.RouteKeyResolved, null,
@@ -385,20 +379,9 @@ public sealed partial class CompilerViewModel
         {
         }
 
-        Observe(node, PipelineObservationKind.NodeCompiled, compileContext, info);
-
         // 给节点的那一份只是通知（例如显示编译徽标）；节点改了它也不会影响上面的绑定表。
         // 通知失败同样不属于编译失败：产物已经完整，节点自己的显示问题不该挡住编译。
-        if (node is ICompileTimeAware aware)
-        {
-            try
-            {
-                aware.AttachCompileTimeContext(compileContext);
-            }
-            catch (Exception)
-            {
-            }
-        }
+        Observe(node, PipelineObservationKind.NodeCompiled, compileContext, info);
     }
 
     /// <summary>
@@ -524,7 +507,7 @@ public sealed partial class CompilerViewModel
     /// <summary>
     /// The "validity-aware" variant of <see cref="SingleTarget"/> for chain continuation: returns the downstream
     /// node uniquely reachable through valid output edges (exactly one after deduplication); otherwise null. Every
-    /// output edge runs <see cref="INodeHelper.AccessAsync"/> static validation at compile-time
+    /// output edge runs <c>CompileValidateEdge</c> static validation at compile-time
     /// with an <see cref="ICompileContext"/> — invalid edges are skipped per the runtime broadcast semantics
     /// (treated as unconnected) and do not enter the compiled graph.
     /// </summary>
@@ -536,7 +519,7 @@ public sealed partial class CompilerViewModel
     }
 
     /// <summary>
-    /// All distinct downstream nodes reachable through valid output edges (each edge runs AccessAsync with an
+    /// All distinct downstream nodes reachable through valid output edges (each edge runs CompileValidateEdge with an
     /// <see cref="ICompileContext"/>; invalid edges are skipped per the runtime broadcast semantics).
     /// Returns 0 for a leaf node, 1 for a linear chain, &gt;1 for a plain-node fan-out.
     /// </summary>
@@ -597,11 +580,8 @@ public sealed partial class CompilerViewModel
             .SendAsync(node, signal, CreateSignalContext(signal, node, compile), ct)
             .ConfigureAwait(false);
 
-        if (response.Handled) return response.Value;
-
-        var helper = node.GetHelper();
-        if (helper is null) return false;
-        return await helper.AccessAsync(compile, ct).ConfigureAwait(false);
+        // 没有 handler / NotHandled ⇒ 默认允许。
+        return response.Handled ? response.Value : true;
     }
 
     // 观察是诊断：fire-and-forget，异常吞掉，不改变编译结果。

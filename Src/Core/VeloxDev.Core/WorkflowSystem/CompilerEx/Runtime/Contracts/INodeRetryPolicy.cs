@@ -23,7 +23,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </para>
 /// <para>
 /// Returning <c>null</c> — or a policy that is not configured — leaves the failure on the engine's ordinary path:
-/// a redirect for an <see cref="IRedirectable"/> node, otherwise the flow ends. Cancellation is never retried.
+/// a redirect for a node that answers <c>ResolveRedirect</c>, otherwise the flow ends. Cancellation is never retried.
 /// </para>
 /// </remarks>
 /// <seealso cref="ExponentialBackoffRetry"/>

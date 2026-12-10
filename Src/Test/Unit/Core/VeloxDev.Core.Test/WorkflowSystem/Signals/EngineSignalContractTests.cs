@@ -18,7 +18,7 @@ public class EngineSignalContractTests
 
         public Func<EngineSignalContext, EngineSignalResult>? OnSignal { get; set; }
 
-        public Task<EngineSignalResult> HandleEngineSignalAsync(
+        public override Task<EngineSignalResult> HandleEngineSignalAsync(
             EngineSignalContext context, CancellationToken cancellationToken)
             => Task.FromResult(OnSignal?.Invoke(context) ?? EngineSignalResult.NotHandled);
     }

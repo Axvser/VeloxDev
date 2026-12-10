@@ -17,7 +17,7 @@ namespace Demo.ViewModels;
 /// </summary>
 [WorkflowBuilder.Node(workSemaphore: 1)]
 [DefaultSize(280, 260)]
-public partial class PythonScriptNodeViewModel : ICompileTimeAware, IRedirectable
+public partial class PythonScriptNodeViewModel : ICompileContextSnapshot
 {
     public PythonScriptNodeViewModel() => InitializeWorkflow();
     // Ports are intentionally left unset here: the graph builder names them, and a node with no ports until
@@ -51,10 +51,10 @@ public partial class PythonScriptNodeViewModel : ICompileTimeAware, IRedirectabl
     /// <summary>Whether the node is in the compile-time absolute stop state (unselected static branch / terminated).</summary>
     public bool IsCompileStopped => CompileContext is { Order: -1 };
 
-    /// <inheritdoc/>
-    public void AttachCompileTimeContext(ICompileContext context)
+    partial void OnNodeCompiled(PipelineObservation observation)
     {
-        CompileContext = context;
+        CompileContext = observation.Compile;
+        var context = observation.Compile!;
         LastExecutionOrder = context.Order >= 0 ? context.Order + 1 : 0;
         OnPropertyChanged(nameof(CompileContext));
         OnPropertyChanged(nameof(IsCompileStopped));
@@ -92,18 +92,25 @@ public partial class PythonScriptNodeViewModel : ICompileTimeAware, IRedirectabl
     /// </remarks>
     public string? RedirectTo { get; internal set; }
 
-    /// <inheritdoc />
-    /// <returns>The named upstream node, or <c>null</c> when the name is empty or points outside this node's upstream.</returns>
-    public Task<INodeComponent?> ResolveRedirectAsync(IRuntimeContext context, CancellationToken ct)
+    partial void OnResolveRedirect(
+        EngineSignalContext signalContext,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<INodeComponent?> result)
+        => result = AsyncSignalResult<INodeComponent?>.From(
+            ResolveRedirectTarget(((ResolveRedirectSignal)signalContext.Signal).Context));
+
+    /// <summary>
+    /// Returns the named upstream node, or <c>null</c> when the name is empty or points outside this node's upstream.
+    /// </summary>
+    private INodeComponent? ResolveRedirectTarget(IRuntimeContext context)
     {
-        if (string.IsNullOrEmpty(RedirectTo)) return Task.FromResult<INodeComponent?>(null);
+        if (string.IsNullOrEmpty(RedirectTo)) return null;
 
         // 脚本只认识标题，而回退只可能落在上游：直接走标准扩展的反向查询，找到的就是合法目标。
         // 走图而不是走编译期的上游锥：ICompileContext.InputNodes 只在汇合点（Count > 1）上填，
         // 单输入节点恒为 null，顺着它往上找第一步就断了。
-        var target = this.SearchReverseNodes(
+        return this.SearchReverseNodes(
             node => string.Equals(TitleOf(node), RedirectTo, StringComparison.Ordinal)).FirstOrDefault();
-        return Task.FromResult<INodeComponent?>(target);
     }
 
     // 演示图里能被脚本点名的节点类型。脚本要的是一个「从哪儿重跑」的落点，而落点未必是 python 节点

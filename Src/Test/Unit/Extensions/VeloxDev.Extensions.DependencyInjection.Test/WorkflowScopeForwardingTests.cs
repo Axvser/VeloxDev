@@ -61,25 +61,6 @@ public sealed class WorkflowScopeForwardingTests
     }
 
     [TestMethod]
-    public void GraphNodeHandler_SeesAccess()
-    {
-        var handler = new NodeProbe();
-        using var provider = Build(configuration =>
-            configuration.GraphServices.AddSingleton<INodeScopeHandler>(handler));
-
-        using var tree = new TreeDefaultViewModel();
-        tree.Services(provider);
-        var node = new NodeDefaultViewModel();
-        tree.GetHelper().CreateNode(node);
-
-        var result = node.GetHelper().AccessAsync(new AccessProbe(), CancellationToken.None)
-            .GetAwaiter().GetResult();
-
-        Assert.IsTrue(result);
-        Assert.AreEqual(1, handler.AccessCalls);
-    }
-
-    [TestMethod]
     public void RuntimeNodeHandler_WinsOverTheGraphHandler()
     {
         var runHandler = new NodeProbe { ShortCircuitResult = "run" };
@@ -667,7 +648,6 @@ public sealed class WorkflowScopeForwardingTests
     private sealed class NodeProbe : NodeScopeHandlerBase
     {
         public int ReceiveCalls { get; private set; }
-        public int AccessCalls { get; private set; }
         public int NextCalls { get; private set; }
         public string? ShortCircuitResult { get; init; }
 
@@ -681,12 +661,6 @@ public sealed class WorkflowScopeForwardingTests
             return next(node, context, cancellationToken);
         }
 
-        public override Task<bool> AccessAsync(
-            INodeComponent node, IAccessContext context, NodeAccessNext next, CancellationToken cancellationToken)
-        {
-            AccessCalls++;
-            return next(node, context, cancellationToken);
-        }
     }
 
     private sealed class TreeProbe : TreeScopeHandlerBase

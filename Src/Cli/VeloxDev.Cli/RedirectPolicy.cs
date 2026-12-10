@@ -5,7 +5,7 @@ namespace VeloxDev.Cli;
 
 /// <summary>
 /// The session's host-level redirect setting: an optional node index the engine falls back to when a node reports
-/// an error but has no <see cref="IRedirectable"/> contract of its own.
+/// an error but does not answer <c>ResolveRedirect</c> itself.
 /// <para>
 /// This is deliberately a session setting, not a parameter on a run call. The engine validates the target as an
 /// upstream node of the failing one on every use; the setting is what <c>Context.HostRedirect</c> reads, so every

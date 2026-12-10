@@ -372,7 +372,7 @@ public sealed class WorkflowRunTaskViewModel : INotifyPropertyChanged
     {
         if (node is null) return "运行";
 
-        var order = (node as ICompileTimeAware)?.CompileContext?.Order ?? -1;
+        var order = (node as ICompileContextSnapshot)?.CompileContext?.Order ?? -1;
         var prefix = order >= 0 ? $"#{order + 1} " : string.Empty;
         return prefix + WorkflowElementCatalog.Describe(node);
     }

@@ -187,7 +187,7 @@ public static class WorkflowNodeEx
     /// <summary>Delivers <paramref name="parameter"/> along every outgoing connection, after access validation.</summary>
     public static async Task StandardBroadcastAsync(this INodeComponent component, object? parameter, CancellationToken ct = default)
     {
-        var helper = component?.GetHelper() ?? throw new ArgumentException($"Failed to obtain the Helper instance.");
+        var sourceNode = component ?? throw new ArgumentException($"The component is null.");
 
         List<(INodeComponent Node, ITaskContext Context)> nodes = [];
         foreach (var sender in component.Slots.ToArray())
@@ -203,7 +203,7 @@ public static class WorkflowNodeEx
 
                 // First build the task context for this delivery, then use it for runtime real-time validation (a failed validation is treated as unconnected).
                 var ctx = new TaskContext(parameter, sender, receiver);
-                if (!await helper.AccessAsync(ctx, ct).ConfigureAwait(false))
+                if (!await ValidateEdgeAsync(sourceNode, sender, receiver, parameter, ctx, ct).ConfigureAwait(false))
                     continue;
 
                 nodes.Add((receiverNode, ctx));
@@ -220,7 +220,7 @@ public static class WorkflowNodeEx
     /// <summary>Delivers <paramref name="parameter"/> along every incoming connection, after access validation.</summary>
     public static async Task StandardReverseBroadcastAsync(this INodeComponent component, object? parameter, CancellationToken ct = default)
     {
-        var helper = component?.GetHelper() ?? throw new ArgumentException($"Failed to obtain the Helper instance.");
+        var sourceNode = component ?? throw new ArgumentException($"The component is null.");
 
         List<(INodeComponent Node, ITaskContext Context)> nodes = [];
         foreach (var receiver in component.Slots.ToArray())
@@ -236,7 +236,7 @@ public static class WorkflowNodeEx
 
                 // First build the task context for this delivery, then use it for runtime real-time validation (a failed validation is treated as unconnected).
                 var ctx = new TaskContext(parameter, sender, receiver);
-                if (!await helper.AccessAsync(ctx, ct).ConfigureAwait(false))
+                if (!await ValidateEdgeAsync(sourceNode, sender, receiver, parameter, ctx, ct).ConfigureAwait(false))
                     continue;
 
                 nodes.Add((senderNode, ctx));
@@ -487,5 +487,25 @@ public static class WorkflowNodeEx
         {
             slot.GetHelper().UpdateState();
         }
+    }
+
+    // 运行时边校验走信号；未处理时保持旧默认（允许）。
+    private static async Task<bool> ValidateEdgeAsync(
+        INodeComponent node,
+        ISlotComponent sender,
+        ISlotComponent receiver,
+        object? data,
+        IAccessContext access,
+        CancellationToken ct)
+    {
+        var signal = new RuntimeValidateEdgeSignal(sender, receiver, data);
+        var response = await DefaultEngineSignalPort.Instance.SendAsync(
+            node,
+            signal,
+            new EngineSignalContext(
+                signal, node, access, null, access as ITaskContext, data, NoOpEngineSignalPublisher.Instance),
+            ct).ConfigureAwait(false);
+
+        return !response.Handled || response.Value;
     }
 }
