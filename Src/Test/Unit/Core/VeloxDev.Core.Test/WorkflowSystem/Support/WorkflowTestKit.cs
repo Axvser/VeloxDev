@@ -89,8 +89,10 @@ internal sealed class StubNode : INodeComponent
     public void SetHelper(INodeHelper helper) { }
 }
 
-internal sealed class StubTree : ITreeComponent
+internal sealed class StubTree : ITreeComponent, IGraphServiceHost
 {
+    public IWorkflowServiceProvider? Services => null;
+
     public CanvasLayout Layout { get; set; } = new();
     public ILinkComponent VirtualLink { get; set; } = null!;
     public ObservableCollection<INodeComponent> Nodes { get; set; } = [];
