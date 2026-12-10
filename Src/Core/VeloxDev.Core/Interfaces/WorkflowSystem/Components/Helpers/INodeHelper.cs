@@ -48,18 +48,6 @@ public interface INodeHelper : IWorkflowHelper
     /// <summary>Broadcasts <paramref name="parameter"/> in reverse.</summary>
     public Task ReverseBroadcastAsync(object? parameter, CancellationToken ct);
 
-    /// <summary>
-    /// Dataflow access validation: the same hook is reused across both phases, taking a dataflow access context
-    /// <see cref="IAccessContext"/> (carrying the two end slots Sender/Receiver and the payload Data).
-    /// - Compile phase: <see cref="IAccessContext.IsCompilePhase"/> is true and Data is null, doing static detection
-    ///   without data;
-    /// - Runtime phase: <see cref="IAccessContext.IsCompilePhase"/> is false and Data carries the payload, doing
-    ///   real-time detection.
-    /// Returning false skips that connection as "unconnected" (runtime broadcast does not deliver; the compile
-    /// phase does not include it in the compiled graph).
-    /// </summary>
-    public Task<bool> AccessAsync(IAccessContext context, CancellationToken ct);
-
     /// <summary>Deletes the node this helper is installed on.</summary>
     public void Delete();
 }

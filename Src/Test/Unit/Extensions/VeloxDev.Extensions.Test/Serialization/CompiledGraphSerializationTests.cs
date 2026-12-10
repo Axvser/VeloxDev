@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Demo.ViewModels;
 using Demo.Workflow;
@@ -22,7 +23,7 @@ public enum ProbeGrade { Low, High }
 /// no option.
 /// </summary>
 [WorkflowBuilder.Node<NodeHelper<ProbeRouterNode>>(workSemaphore: 1)]
-public partial class ProbeRouterNode : ICompileTimeRouter
+public partial class ProbeRouterNode
 {
     public ProbeRouterNode() => InitializeWorkflow();
 
@@ -33,19 +34,31 @@ public partial class ProbeRouterNode : ICompileTimeRouter
     /// <summary>The grade resolved at run time.</summary>
     public ProbeGrade Resolved { get; set; } = ProbeGrade.High;
 
-    /// <inheritdoc />
-    public Task<IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>> GetRouteTable()
-        => Task.FromResult<IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>>(
-            new Dictionary<object, IReadOnlyList<INodeComponent>>
-            {
-                [ProbeGrade.Low] = LowBranch is null ? [] : [LowBranch],
-                [ProbeGrade.High] = HighBranch is null ? [] : [HighBranch],
-            });
+    partial void OnProvideRouterContext(
+        EngineSignalContext context,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<RouteTable?> result)
+    {
+        var table = new RouteTable
+        {
+            [ProbeGrade.Low] = LowBranch is null ? [] : [LowBranch],
+            [ProbeGrade.High] = HighBranch is null ? [] : [HighBranch],
+        };
 
-    /// <inheritdoc />
-    /// <remarks>Null at compile time — which is what makes the compiled branch <b>dynamic</b> — and the grade at run time.</remarks>
-    public Task<object?> ResolveRouteKey(object? payload)
-        => Task.FromResult<object?>(payload is null ? null : Resolved);
+        result = AsyncSignalResult<RouteTable?>.From(table);
+    }
+
+    partial void OnCompileResolveRouteKey(
+        EngineSignalContext context,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<object?> result)
+        => result = AsyncSignalResult<object?>.From((object?)null);
+
+    partial void OnRuntimeResolveRouteKey(
+        EngineSignalContext context,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<object?> result)
+        => result = AsyncSignalResult<object?>.From((object?)Resolved);
 }
 
 /// <summary>

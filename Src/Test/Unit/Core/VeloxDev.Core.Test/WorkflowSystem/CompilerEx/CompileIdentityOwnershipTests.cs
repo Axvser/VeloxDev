@@ -8,10 +8,9 @@ using VeloxDev.WorkflowSystem;
 namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 
 /// <summary>
-/// Compile identity belongs to the compiled graph, not to the node. <see cref="PlainNode"/> implements neither
-/// <see cref="ICompileTimeAware"/>; these tests pin that it still takes part in join
-/// aggregation, redirect re-runs, status codes and error records, and that the notification copy a node may hold is
-/// never read back by the engine.
+/// Compile identity belongs to the compiled graph, not to the node. <see cref="PlainNode"/> does not record
+/// the compile notification copy; these tests pin that it still takes part in join aggregation, redirect re-runs,
+/// status codes and error records, and that the notification copy a node may hold is never read back by the engine.
 /// </summary>
 [TestClass]
 public class CompileIdentityOwnershipTests

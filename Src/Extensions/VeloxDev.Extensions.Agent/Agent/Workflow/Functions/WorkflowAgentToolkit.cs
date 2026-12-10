@@ -2562,7 +2562,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
     /// Compiles the sub-graph reachable from a start node (typically a controller) and runs it
     /// through the runtime engine (<see cref="RuntimeEngine"/>), exactly like the demo's Run
     /// button. The engine drives the CHAIN: it injects an <see cref="IRuntimeContext"/> session into
-    /// every <see cref="ICompileTimeAware"/> node, selects branches via <see cref="ICompileTimeRouter"/>,
+    /// every node, selects branches via the <c>RuntimeResolveRouteKey</c> signal,
     /// and handles redirects — the node's own ReceiveAsync executes in "compiled-step" mode and does
     /// NOT auto-broadcast (the engine owns downstream dispatch). This is the chain-level entry,
     /// distinct from <see cref="ExecuteNode"/> (node-level EXEC via ReceiveCommand).
@@ -3370,13 +3370,13 @@ public sealed class WorkflowAgentToolkit : IDisposable
 
     // ────────────────────────── Compiler Functions ──────────────────────────
 
-    [Description("Compiles the workflow sub-graph reachable from a start node (typically the controller/entry node) and returns the compiled plan: compiled segments (chain / branch / parallel), routing branches with their options/skipped/terminal flags, fan-out groups, and every compiled node's Order / ChainIndex / Offset. Order = -1 means the node is on a pruned static branch — absolute stop (do NOT drive it as part of the live chain). Compiling also notifies nodes implementing ICompileTimeAware (updates IsCompileStopped badges); the engine itself never needs that interface.")]
+    [Description("Compiles the workflow sub-graph reachable from a start node (typically the controller/entry node) and returns the compiled plan: compiled segments (chain / branch / parallel), routing branches with their options/skipped/terminal flags, fan-out groups, and every compiled node's Order / ChainIndex / Offset. Order = -1 means the node is on a pruned static branch — absolute stop (do NOT drive it as part of the live chain). Compiling also sends the NodeCompiled observation (updates IsCompileStopped badges); the engine reads identity from the graph's binding table.")]
     private Task<string> CompileWorkflow(
         [Description("Node index of the compile entry point (usually the controller/entry node).")] int startNodeIndex,
         CancellationToken cancellationToken = default)
         => CompileRoleAsync(startNodeIndex, CompileRole.Root, cancellationToken);
 
-    [Description("Reverse-compiles a node's ancestor cone (Terminal role, read-only): the upstream producers feeding the node, traced backward from its input slots; returns the compiled plan that computes just that node's result — compiled segments plus every compiled node's Order / ChainIndex / Offset. No controller/start node is needed: the cone's entry frontier is derived automatically. Routers on the cone keep real BranchSegment semantics and only the branch leading to the node is compiled (sibling branches are absent, not Order=-1). If MORE THAN ONE route key of the same router reaches the node, compilation returns an error — a single forward run can only take one branch, so that node has no result; ask for a node on one of those branches instead. Same artifact shape as CompileWorkflow, scoped to the node instead of the whole reachable chain. Compiling notifies cone nodes implementing ICompileTimeAware.")]
+    [Description("Reverse-compiles a node's ancestor cone (Terminal role, read-only): the upstream producers feeding the node, traced backward from its input slots; returns the compiled plan that computes just that node's result — compiled segments plus every compiled node's Order / ChainIndex / Offset. No controller/start node is needed: the cone's entry frontier is derived automatically. Routers on the cone keep real BranchSegment semantics and only the branch leading to the node is compiled (sibling branches are absent, not Order=-1). If MORE THAN ONE route key of the same router reaches the node, compilation returns an error — a single forward run can only take one branch, so that node has no result; ask for a node on one of those branches instead. Same artifact shape as CompileWorkflow, scoped to the node instead of the whole reachable chain. Compiling sends NodeCompiled to cone nodes.")]
     private Task<string> CompileNodeResult(
         [Description("Node index whose ancestor cone to compile (its output is what a terminal run would compute).")] int nodeIndex,
         CancellationToken cancellationToken = default)
@@ -3754,7 +3754,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
         var arr = new VeloxJsonArray();
         if (_lastCompiledGraph is not { } graph) return arr;
 
-        // 编译身份归编译产物：遍历树找「实现了通知接口的节点」会漏掉未实现 ICompileTimeAware 的节点。
+        // 编译身份归编译产物：不要按节点是否记录通知来筛选。
         for (int i = 0; i < Tree.Nodes.Count; i++)
         {
             var n = Tree.Nodes[i];

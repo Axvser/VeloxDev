@@ -3,7 +3,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
 /// <summary>
 /// The router's compile mode: decides the branch dictionary returned by
-/// <see cref="ICompileTimeRouter.GetRouteTable"/> at compile-time.
+/// the <c>ProvideRouterContext</c> signal at compile-time.
 /// - <see cref="Static"/>: returns only the currently selected branch at compile-time; the compiled graph contains
 ///   only the selected path, with order fixed at compile-time.
 /// - <see cref="Dynamic"/>: returns all branches at compile-time; the compiled graph keeps every branch and the key

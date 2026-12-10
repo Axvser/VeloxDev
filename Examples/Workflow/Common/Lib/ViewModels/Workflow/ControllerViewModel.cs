@@ -6,7 +6,7 @@ namespace Demo.ViewModels;
 
 [WorkflowBuilder.Node]
 [DefaultSize(230, 170)]
-public partial class ControllerViewModel : ICompileTimeAware
+public partial class ControllerViewModel : ICompileContextSnapshot
 {
     // 命令体在管线的线程池线程上继续执行（CommandPipeline 在锁后 ConfigureAwait(false)），而这里的
     // HasCompiledGraphs / RuntimeContext / IsActive 都被 WinUI 绑定。WinUI 不像 WPF 那样替后台
@@ -234,10 +234,9 @@ public partial class ControllerViewModel : ICompileTimeAware
     /// <summary>Compile-time identity injected by the compiler (the controller is the origin; Order is usually 0).</summary>
     public ICompileContext? CompileContext { get; private set; }
 
-    /// <inheritdoc/>
-    public void AttachCompileTimeContext(ICompileContext context)
+    partial void OnNodeCompiled(PipelineObservation observation)
     {
-        CompileContext = context;
+        CompileContext = observation.Compile;
         OnPropertyChanged(nameof(CompileContext));
         OnPropertyChanged(nameof(IsCompileStopped));
     }

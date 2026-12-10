@@ -12,8 +12,8 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// by runtime state.
 /// <para>
 /// It also owns the <b>compile identity</b> of every node it contains. The compiler writes the bindings here and the
-/// runtime reads them back from here; nodes are never asked to carry compiler state. That is why a node without
-/// <see cref="ICompileTimeAware"/> still takes part in joins and redirects.
+/// runtime reads them back from here; nodes are never asked to carry compiler state. That is why a node that does
+/// not record the compile notification still takes part in joins and redirects.
 /// </para>
 /// </summary>
 public sealed partial class CompiledGraph

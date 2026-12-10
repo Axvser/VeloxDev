@@ -66,18 +66,12 @@ public class NodeHelper<T> : INodeHelper, INodeEvents, INodeMoveEvents, INodeDel
         if (Component is not null) await Component.StandardReverseBroadcastAsync(parameter, ct);
     }
     private static readonly Task<object?> NullReceive = Task.FromResult<object?>(null);
-    private static readonly Task<bool> TrueAccess = Task.FromResult(true);
 
     /// <inheritdoc />
     public virtual Task<object?> ReceiveAsync(
         ITaskContext context,
         CancellationToken ct)
         => NullReceive;
-    /// <inheritdoc />
-    public virtual Task<bool> AccessAsync(
-        IAccessContext context,
-        CancellationToken ct)
-        => TrueAccess;
 
     /// <inheritdoc />
     public virtual void SetAnchor(Anchor anchor)

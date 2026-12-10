@@ -12,10 +12,6 @@ public interface INodeScopeHandler
     Task<object?> ReceiveAsync(
         INodeComponent node, ITaskContext context, NodeReceiveNext next, CancellationToken cancellationToken);
 
-    /// <summary>Validates one dataflow access.</summary>
-    Task<bool> AccessAsync(
-        INodeComponent node, IAccessContext context, NodeAccessNext next, CancellationToken cancellationToken);
-
     /// <summary>Broadcasts a value forward.</summary>
     Task BroadcastAsync(
         INodeComponent node, object? parameter, NodeAsyncNext next, CancellationToken cancellationToken);

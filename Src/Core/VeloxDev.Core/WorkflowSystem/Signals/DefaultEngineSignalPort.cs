@@ -34,6 +34,10 @@ public sealed class DefaultEngineSignalPort : IEngineSignalPort
         if (!response.Handled)
             return new EngineSignalResponse<TResult>(false, default, response.Diagnostic);
 
+        // null 是引用/可空结果的合法值（例如 ResolveRedirect 的「不回退」）；值类型仍要求类型匹配。
+        if (response.Value is null && default(TResult) is null)
+            return new EngineSignalResponse<TResult>(true, default, response.Diagnostic);
+
         if (response.Value is TResult typed)
             return new EngineSignalResponse<TResult>(true, typed, response.Diagnostic);
 

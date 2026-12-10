@@ -120,7 +120,7 @@ public sealed class WorkflowElementEntry : INotifyPropertyChanged
 
     private static string CompileText(INodeComponent node)
     {
-        if (node is not ICompileTimeAware aware || aware.CompileContext is not { } context)
+        if (node is not ICompileContextSnapshot snapshot || snapshot.CompileContext is not { } context)
             return "未编译";
 
         return context.Order < 0

@@ -14,11 +14,6 @@ public abstract class NodeScopeHandlerBase : INodeScopeHandler
         => next(node, context, cancellationToken);
 
     /// <inheritdoc />
-    public virtual Task<bool> AccessAsync(
-        INodeComponent node, IAccessContext context, NodeAccessNext next, CancellationToken cancellationToken)
-        => next(node, context, cancellationToken);
-
-    /// <inheritdoc />
     public virtual Task BroadcastAsync(
         INodeComponent node, object? parameter, NodeAsyncNext next, CancellationToken cancellationToken)
         => next(node, parameter, cancellationToken);

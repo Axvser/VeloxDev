@@ -8,8 +8,8 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </summary>
 /// <remarks>
 /// The compiler owns this record. It is stored in the graph's binding table
-/// (<see cref="CompiledGraph.TryGetCompileInfo"/>), never on the node; a node implementing
-/// <see cref="ICompileTimeAware"/> receives a <see cref="CompileContext"/> copy as an optional notification only.
+/// (<see cref="CompiledGraph.TryGetCompileInfo"/>), never on the node; a node receives a
+/// <see cref="CompileContext"/> copy through the <see cref="PipelineObservationKind.NodeCompiled"/> observation only.
 /// </remarks>
 public sealed class NodeCompileInfo
 {

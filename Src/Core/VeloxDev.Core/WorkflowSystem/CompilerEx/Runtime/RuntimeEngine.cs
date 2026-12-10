@@ -9,17 +9,17 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// Runtime engine: drives node execution along a compiled graph (<see cref="CompiledGraph"/>).
 /// It does not rely on nodes broadcasting on their own — the engine "takes the data and drives the next node":
 ///  - ChainSegment: drives nodes one by one along a linear segment;
-///  - BranchSegment: drives the router itself, then selects a branch via <see cref="ICompileTimeRouter.ResolveRouteKey"/> and drives the chosen subgraph;
+///  - BranchSegment: drives the router itself, then selects a branch via the <c>RuntimeResolveRouteKey</c> signal and drives the chosen subgraph;
 ///  - ParallelSegment: fan-out group, executes each branch in order (sequential order carries the "wait for all upstream" merge semantics).
 /// When a node calls <see cref="IRunLog.Error"/>/<see cref="IRunLog.Warn"/> or throws inside ReceiveAsync,
-/// it is treated as a redirect request: if the node implements <see cref="IRedirectable"/>, it returns an upstream
+/// it is treated as a redirect request: if the node answers <c>ResolveRedirect</c>, it returns an upstream
 /// node, the engine maps that to its compile order, ends the pass there and re-runs the whole graph from it, skipping
 /// nodes before the target; when the target is a Router it only re-routes without recomputing.
 /// <para>
 /// <b>Two levels, two outcomes.</b> <see cref="IRunLog.Warn"/> is a note: the line is written and the run
 /// carries on with whatever the node returned. <see cref="IRunLog.Error"/>, and an exception a node did not
 /// catch, are a stop: the line is written, that drive counts as having produced a null, and — unless the node
-/// implements <see cref="IRedirectable"/>, which then gets to place the run instead — the whole flow ends with
+/// answers <c>ResolveRedirect</c>, which then gets to place the run instead — the whole flow ends with
 /// status -1. A router or a redirect contract that throws ends it too, for the same reason: there is no answer left
 /// to give.
 /// </para>
@@ -235,7 +235,7 @@ public sealed class RuntimeEngine
     /// <summary>
     /// Drives a linear chain. On a later pass, nodes with Order &lt; the redirect target are skipped;
     /// a node error (Error/Warn/exception) is treated as a redirect request:
-    /// with <see cref="IRedirectable"/> the node returns an upstream node, which the engine maps to its compile
+    /// with a node answering <c>ResolveRedirect</c>, it returns an upstream node, which the engine maps to its compile
     /// order and sets on <see cref="IRedirectState.PendingRedirectTarget"/> so RunAsync re-runs the whole graph
     /// from there; without it the flow ends with status -1. Returns true when the flow ends early.
     /// </summary>
@@ -290,11 +290,11 @@ public sealed class RuntimeEngine
                 reported = ExecutionReportLevel.Error;
             }
 
-            // 只是提醒：值照常传下去，运行继续，连 IRedirectable 都不问 —— 没出问题就没有要改的路线。
+            // 只是提醒：值照常传下去，运行继续，连 ResolveRedirect 都不问 —— 没出问题就没有要改的路线。
             if (reported is null or ExecutionReportLevel.Warning) continue;
 
             // 先问信号；Handled 即节点给出答案（包括 null = 不重定向）。
-            // 信号没有处理时，旧 IRedirectable 只是迁移期 fallback；都没有才问宿主策略。
+            // 信号没有处理时才问宿主策略。
             INodeComponent? target = null;
             var signalHandled = false;
 
@@ -322,13 +322,12 @@ public sealed class RuntimeEngine
 
             if (!signalHandled)
             {
-                if (node is IRedirectable redirectable)
+                if (capabilities?.HostRedirect is { } hostPolicy)
                 {
-                    // With IRedirectable → its answer is the upstream node to fall back to. The engine owns the
-                    // order mapping, so an implementer never has to know a compile-time execution number.
+                    INodeComponent? hostTarget;
                     try
                     {
-                        target = await redirectable.ResolveRedirectAsync(context, ct);
+                        hostTarget = hostPolicy(context, node);
                     }
                     catch (OperationCanceledException)
                     {
@@ -336,57 +335,34 @@ public sealed class RuntimeEngine
                     }
                     catch (Exception ex)
                     {
-                        // IRedirectable 是宿主实现的契约，它的 bug 与节点体抛异常同一种失败。
+                        // A host hook is no more allowed to throw than a node resolver: there is no answer left.
                         context.CurrentOrder = -1;
                         context.EndedWithError = true;
                         await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Redirect, node, ex.Message, ex, ct);
                         return true;
                     }
-                }
-                else
-                {
-                    if (capabilities?.HostRedirect is { } hostPolicy)
+
+                    if (hostTarget is not null)
                     {
-                        INodeComponent? hostTarget;
-                        try
+                        var hostOrder = NodeOrder(bindings, hostTarget);
+                        if (hostOrder >= 0 && hostOrder < order && IsUpstreamOf(node, hostTarget))
                         {
-                            hostTarget = hostPolicy(context, node);
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            throw;
-                        }
-                        catch (Exception ex)
-                        {
-                            // A host hook is no more allowed to throw than a node resolver: there is no answer left.
-                            context.CurrentOrder = -1;
-                            context.EndedWithError = true;
-                            await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Redirect, node, ex.Message, ex, ct);
-                            return true;
+                            context.PendingRedirectTarget = hostOrder;
+                            break;
                         }
 
-                        if (hostTarget is not null)
-                        {
-                            var hostOrder = NodeOrder(bindings, hostTarget);
-                            if (hostOrder >= 0 && hostOrder < order && IsUpstreamOf(node, hostTarget))
-                            {
-                                context.PendingRedirectTarget = hostOrder;
-                                break;
-                            }
-
-                            // A host answer that cannot be a fallback is a host bug, not a declined request: end the
-                            // flow instead of carrying on and silently dropping the error that raised the question.
-                            context.Log($"Host redirect target '{hostTarget.GetType().Name}' (Order {hostOrder}) is not an upstream compiled node; the flow ends.");
-                        }
+                        // A host answer that cannot be a fallback is a host bug, not a declined request: end the
+                        // flow instead of carrying on and silently dropping the error that raised the question.
+                        context.Log($"Host redirect target '{hostTarget.GetType().Name}' (Order {hostOrder}) is not an upstream compiled node; the flow ends.");
                     }
-
-                    // 没有策略、策略说不管、或给了一个非法目标 ⇒ 整轮就此结束，与从前一样。
-                    context.CurrentOrder = -1;
-                    context.EndedWithError = true;
-                    await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Node, node,
-                        "Node reported an error but does not implement IRedirectable; the flow ends (status -1).", null, ct);
-                    return true;
                 }
+
+                // 没有策略、策略说不管、或给了一个非法目标 ⇒ 整轮就此结束，与从前一样。
+                context.CurrentOrder = -1;
+                context.EndedWithError = true;
+                await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Node, node,
+                    "Node reported an error but did not answer ResolveRedirect; the flow ends (status -1).", null, ct);
+                return true;
             }
 
             // 契约说「我也没办法」：不是错误，值照常往下走。
@@ -440,13 +416,24 @@ public sealed class RuntimeEngine
             context.Data = routerOutput;
         }
 
-        if (branch.Router is ICompileTimeRouter router)
+        if (branch.Router is { } routerNode)
         {
             object? key;
             try
             {
                 // 静态：用编译期锁定的键（编译那一刻的选中值）；动态：运行期重新解析。
-                key = branch.IsDynamic ? await router.ResolveRouteKey(context) : branch.CompileKey;
+                if (!branch.IsDynamic)
+                {
+                    key = branch.CompileKey;
+                }
+                else
+                {
+                    var keySignal = new RuntimeResolveRouteKeySignal(context);
+                    var keyResponse = await SignalPortOf(context)
+                        .SendAsync(routerNode, keySignal, RuntimeSignalContext(keySignal, routerNode, context), ct)
+                        .ConfigureAwait(false);
+                    key = keyResponse.Handled ? keyResponse.Value : null;
+                }
             }
             catch (OperationCanceledException)
             {
@@ -605,7 +592,7 @@ public sealed class RuntimeEngine
         }
     }
 
-    // 编译序只认绑定表：节点上的 ICompileTimeAware 是通知副本，改它不该能改运行行为。
+    // 编译序只认绑定表：节点上的 NodeCompiled 观察副本是通知，改它不该能改运行行为。
     // 不在图里的节点（别的编译产物 / 未编译）一律 -1。
     private static int NodeOrder(
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings, INodeComponent node)

@@ -5,7 +5,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <summary>
 /// The compile-time identity context interface. Implemented by <see cref="CompileContext"/>; the authoritative
 /// copy is held by the compiled graph (<see cref="CompiledGraph.TryGetCompileInfo"/>), and
-/// <see cref="ICompileTimeAware.AttachCompileTimeContext"/> receives a snapshot as an optional notification.
+/// The <see cref="PipelineObservationKind.NodeCompiled"/> observation carries a snapshot as an optional notification.
 /// </summary>
 public interface ICompileContext : IAccessContext
 {

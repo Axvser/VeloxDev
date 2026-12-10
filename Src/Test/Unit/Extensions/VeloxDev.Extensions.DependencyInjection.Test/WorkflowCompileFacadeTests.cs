@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -283,7 +284,7 @@ public sealed class WorkflowCompileFacadeTests
 }
 
 [WorkflowBuilder.Node]
-public partial class EntryTestNode : ICompileEntryPoint, ICompileTimeAware
+public partial class EntryTestNode : ICompileEntryPoint
 {
     public EntryTestNode()
     {
@@ -293,11 +294,12 @@ public partial class EntryTestNode : ICompileEntryPoint, ICompileTimeAware
 
     public ICompileContext? CompileContext { get; private set; }
 
-    public void AttachCompileTimeContext(ICompileContext context) => CompileContext = context;
+    partial void OnNodeCompiled(PipelineObservation observation)
+        => CompileContext = observation.Compile;
 }
 
 [WorkflowBuilder.Node]
-public partial class OtherEntryTestNode : ICompileEntryPoint, ICompileTimeAware
+public partial class OtherEntryTestNode : ICompileEntryPoint
 {
     public OtherEntryTestNode()
     {
@@ -307,7 +309,8 @@ public partial class OtherEntryTestNode : ICompileEntryPoint, ICompileTimeAware
 
     public ICompileContext? CompileContext { get; private set; }
 
-    public void AttachCompileTimeContext(ICompileContext context) => CompileContext = context;
+    partial void OnNodeCompiled(PipelineObservation observation)
+        => CompileContext = observation.Compile;
 }
 
 [WorkflowBuilder.Node]
@@ -344,7 +347,7 @@ public partial class ConditionalEntryNode : ICompileEntryPoint
 }
 
 [WorkflowBuilder.Node]
-public partial class RouterEntryNode : ICompileTimeRouter, ICompileEntryPoint
+public partial class RouterEntryNode : ICompileEntryPoint
 {
     public RouterEntryNode()
     {
@@ -352,15 +355,27 @@ public partial class RouterEntryNode : ICompileTimeRouter, ICompileEntryPoint
         this.OpenEntryPoint();
     }
 
-    public Task<IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>> GetRouteTable()
-        => Task.FromResult<IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>>(
-            new Dictionary<object, IReadOnlyList<INodeComponent>>());
+    partial void OnProvideRouterContext(
+        EngineSignalContext context,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<RouteTable?> result)
+        => result = AsyncSignalResult<RouteTable?>.From(new RouteTable());
 
-    public Task<object?> ResolveRouteKey(object? payload) => Task.FromResult<object?>("default");
+    partial void OnCompileResolveRouteKey(
+        EngineSignalContext context,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<object?> result)
+        => result = AsyncSignalResult<object?>.From("default");
+
+    partial void OnRuntimeResolveRouteKey(
+        EngineSignalContext context,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<object?> result)
+        => result = AsyncSignalResult<object?>.From("default");
 }
 
 [WorkflowBuilder.Node]
-public partial class ThrowingRouterEntryNode : ICompileTimeRouter, ICompileEntryPoint
+public partial class ThrowingRouterEntryNode : ICompileEntryPoint
 {
     public ThrowingRouterEntryNode()
     {
@@ -368,8 +383,15 @@ public partial class ThrowingRouterEntryNode : ICompileTimeRouter, ICompileEntry
         this.OpenEntryPoint();
     }
 
-    public Task<IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>> GetRouteTable()
+    partial void OnProvideRouterContext(
+        EngineSignalContext context,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<RouteTable?> result)
         => throw new InvalidOperationException("router failed");
 
-    public Task<object?> ResolveRouteKey(object? payload) => Task.FromResult<object?>(null);
+    partial void OnCompileResolveRouteKey(
+        EngineSignalContext context,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<object?> result)
+        => result = AsyncSignalResult<object?>.From((object?)null);
 }

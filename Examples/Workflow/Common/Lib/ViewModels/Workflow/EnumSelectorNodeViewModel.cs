@@ -9,7 +9,7 @@ namespace Demo.ViewModels;
 
 [WorkflowBuilder.Node(workSemaphore: 1)]
 [DefaultSize(280, 380)]
-public partial class EnumSelectorNodeViewModel : ICompileTimeRouter, ICompileTimeAware
+public partial class EnumSelectorNodeViewModel : ICompileContextSnapshot
 {
     public EnumSelectorNodeViewModel()
     {
@@ -130,15 +130,43 @@ public partial class EnumSelectorNodeViewModel : ICompileTimeRouter, ICompileTim
     /// <summary>Whether the node is in the compile-time absolute stop state (unselected static branch / terminated).</summary>
     public bool IsCompileStopped => CompileContext is { Order: -1 };
 
-    /// <inheritdoc/>
-    public void AttachCompileTimeContext(ICompileContext context)
+    partial void OnNodeCompiled(PipelineObservation observation)
     {
-        CompileContext = context;
+        CompileContext = observation.Compile;
+        var context = observation.Compile!;
         LastExecutionOrder = context.Order >= 0 ? context.Order + 1 : 0;
         OnPropertyChanged(nameof(CompileContext));
         OnPropertyChanged(nameof(IsCompileStopped));
         OnPropertyChanged(nameof(HasExecutionOrder));
         OnPropertyChanged(nameof(ExecutionOrderText));
+    }
+
+    partial void OnProvideRouterContext(
+        EngineSignalContext signalContext,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<RouteTable?> result)
+        => result = AsyncSignalResult<RouteTable?>.From(GetRouteTableSignalAsync());
+
+    partial void OnCompileResolveRouteKey(
+        EngineSignalContext signalContext,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<object?> result)
+        => result = AsyncSignalResult<object?>.From(
+            ResolveRouteKey(((CompileResolveRouteKeySignal)signalContext.Signal).Payload));
+
+    partial void OnRuntimeResolveRouteKey(
+        EngineSignalContext signalContext,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<object?> result)
+        => result = AsyncSignalResult<object?>.From(
+            ResolveRouteKey(((RuntimeResolveRouteKeySignal)signalContext.Signal).Payload));
+
+    private async Task<RouteTable?> GetRouteTableSignalAsync()
+    {
+        var source = await GetRouteTable().ConfigureAwait(false);
+        var table = new RouteTable();
+        foreach (var entry in source) table[entry.Key] = entry.Value;
+        return table;
     }
 
     /// <summary>

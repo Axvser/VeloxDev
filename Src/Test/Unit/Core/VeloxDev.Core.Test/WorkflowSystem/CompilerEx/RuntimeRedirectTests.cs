@@ -176,7 +176,7 @@ public class RuntimeRedirectTests
         ProbeGraph.Wire(x, y);
         var graph = ProbeGraph.Compile(router);
 
-        var xOrder = (x as ICompileTimeAware)?.CompileContext?.Order;
+        var xOrder = x.CompileContext?.Order;
         Assert.AreEqual(1, xOrder, "precondition: the target sits after the router, inside its branch");
         y.Handler = (ctx, _) =>
         {

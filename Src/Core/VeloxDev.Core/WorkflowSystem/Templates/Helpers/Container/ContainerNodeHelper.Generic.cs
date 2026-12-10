@@ -28,7 +28,6 @@ public class ContainerNodeHelper<T> : NodeHelper<T>, IWorkflowContainerHelper, I
     private bool inputSubscribed;
     private WorkflowScopeHandlers chainHandlers = WorkflowScopeHandlers.Empty;
     private NodeReceiveNext? receiveChain;
-    private NodeAccessNext? accessChain;
     private NodeAsyncNext? broadcastChain;
     private NodeAsyncNext? reverseBroadcastChain;
     private NodeSlotNext? createSlotChain;
@@ -122,16 +121,6 @@ public class ContainerNodeHelper<T> : NodeHelper<T>, IWorkflowContainerHelper, I
             return behavior is null ? base.ReceiveAsync(context, ct) : behavior.ReceiveAsync(this, context, ct);
 
         var chain = receiveChain ??= WorkflowScopeChains.Compose(current.Node, ReceiveCore);
-        return chain(installedNode!, context, ct);
-    }
-
-    /// <inheritdoc />
-    public override Task<bool> AccessAsync(IAccessContext context, CancellationToken ct)
-    {
-        var current = EnsureExecutionHandlers(null, context);
-        if (current.Node.Count == 0) return base.AccessAsync(context, ct);
-
-        var chain = accessChain ??= WorkflowScopeChains.Compose(current.Node, AccessCore);
         return chain(installedNode!, context, ct);
     }
 
@@ -231,10 +220,6 @@ public class ContainerNodeHelper<T> : NodeHelper<T>, IWorkflowContainerHelper, I
         INodeComponent node, ITaskContext context, CancellationToken ct)
         => base.ReceiveAsync(context, ct);
 
-    private Task<bool> AccessCore(
-        INodeComponent node, IAccessContext context, CancellationToken ct)
-        => base.AccessAsync(context, ct);
-
     private Task ForwardBroadcast(
         WorkflowScopeHandlers current, object? parameter, CancellationToken ct, bool reverse)
     {
@@ -297,7 +282,6 @@ public class ContainerNodeHelper<T> : NodeHelper<T>, IWorkflowContainerHelper, I
     private void ClearExecutionChains()
     {
         receiveChain = null;
-        accessChain = null;
         broadcastChain = null;
         reverseBroadcastChain = null;
         createSlotChain = null;

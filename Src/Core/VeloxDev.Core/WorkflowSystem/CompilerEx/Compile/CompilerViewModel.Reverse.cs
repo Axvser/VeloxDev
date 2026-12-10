@@ -27,7 +27,7 @@ public sealed partial class CompilerViewModel
     }
 
     /// <summary>
-    /// Reverse BFS from the target over slot.Sources edges, keeping only edges whose owner's AccessAsync gate
+    /// Reverse BFS from the target over slot.Sources edges, keeping only edges whose owner's CompileValidateEdge gate
     /// accepts them (same "unconnected when rejected" rule the forward compiler applies). Returns the ancestor cone
     /// plus, per node, its in-cone predecessors (distinct source nodes).
     /// </summary>

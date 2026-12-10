@@ -12,7 +12,7 @@ namespace Demo.ViewModels;
 /// </summary>
 [WorkflowBuilder.Node(workSemaphore: 1)]
 [DefaultSize(200, 140)]
-public partial class TimerNodeViewModel : ICompileTimeRouter, ICompileTimeAware
+public partial class TimerNodeViewModel : ICompileContextSnapshot
 {
     public TimerNodeViewModel() => InitializeWorkflow();
 
@@ -34,15 +34,41 @@ public partial class TimerNodeViewModel : ICompileTimeRouter, ICompileTimeAware
 
     public bool IsCompileStopped => CompileContext is { Order: -1 };
 
-    /// <inheritdoc/>
-    public void AttachCompileTimeContext(ICompileContext context)
+    partial void OnNodeCompiled(PipelineObservation observation)
     {
-        CompileContext = context;
+        CompileContext = observation.Compile;
+        var context = observation.Compile!;
         LastExecutionOrder = context.Order >= 0 ? context.Order + 1 : 0;
         OnPropertyChanged(nameof(CompileContext));
         OnPropertyChanged(nameof(IsCompileStopped));
         OnPropertyChanged(nameof(HasExecutionOrder));
         OnPropertyChanged(nameof(ExecutionOrderText));
+    }
+
+    partial void OnProvideRouterContext(
+        EngineSignalContext signalContext,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<RouteTable?> result)
+        => result = AsyncSignalResult<RouteTable?>.From(GetRouteTableSignalAsync());
+
+    partial void OnCompileResolveRouteKey(
+        EngineSignalContext signalContext,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<object?> result)
+        => result = AsyncSignalResult<object?>.From("tick");
+
+    partial void OnRuntimeResolveRouteKey(
+        EngineSignalContext signalContext,
+        CancellationToken cancellationToken,
+        ref AsyncSignalResult<object?> result)
+        => result = AsyncSignalResult<object?>.From("tick");
+
+    private async Task<RouteTable?> GetRouteTableSignalAsync()
+    {
+        var source = await GetRouteTable().ConfigureAwait(false);
+        var table = new RouteTable();
+        foreach (var entry in source) table[entry.Key] = entry.Value;
+        return table;
     }
 
     // Execution sequence number (hand-written; the generator does not cover this yet)

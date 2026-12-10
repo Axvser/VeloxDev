@@ -12,7 +12,7 @@ namespace VeloxDev.Cli;
 internal sealed class RedirectTools(WorkflowSessionHost host)
 {
     [McpServerTool(Name = "SetRedirectOnError", Destructive = true)]
-    [Description("Sets the host-level fallback used when a node reports an error but does not implement IRedirectable: the run re-runs from this upstream node instead of ending. The engine validates the target against every failure — it must be an upstream node in the compiled graph, and an invalid answer ends the run rather than being ignored. Use ListNodes for the index. Applies to every run started afterwards; nodes that implement IRedirectable keep their own decision, including declining.")]
+    [Description("Sets the host-level fallback used when a node reports an error but does not answer ResolveRedirect: the run re-runs from this upstream node instead of ending. The engine validates the target against every failure — it must be an upstream node in the compiled graph, and an invalid answer ends the run rather than being ignored. Use ListNodes for the index. Applies to every run started afterwards; nodes that answer ResolveRedirect keep their own decision, including declining.")]
     public string SetRedirectOnError(
         [Description("0-based node index from ListNodes. It should be upstream of the node expected to fail.")] int nodeIndex)
     {
@@ -38,7 +38,7 @@ internal sealed class RedirectTools(WorkflowSessionHost host)
     }
 
     [McpServerTool(Name = "ClearRedirectOnError", Destructive = true)]
-    [Description("Removes the host-level redirect fallback. Subsequent runs end when a node without IRedirectable reports an error, as before.")]
+    [Description("Removes the host-level redirect fallback. Subsequent runs end when a node without a ResolveRedirect answer reports an error, as before.")]
     public string ClearRedirectOnError()
     {
         using var lease = host.Acquire();
