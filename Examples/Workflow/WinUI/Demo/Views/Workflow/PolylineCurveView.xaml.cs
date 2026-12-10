@@ -11,6 +11,7 @@ using System.Numerics;
 using Demo.Workflow;
 using VeloxDev.TransitionSystem;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 using Windows.Foundation;
 
 namespace Demo.Views;

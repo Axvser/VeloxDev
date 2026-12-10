@@ -1,4 +1,4 @@
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.Input;
 
 /// <summary>
 /// Optional capability of a component's Helper: it carries the pointer and keyboard events that were routed to that

@@ -8,6 +8,7 @@ using Jalium.UI.Media;
 using Jalium.UI.Threading;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.AttachedBehaviors;
+using VeloxDev.WorkflowSystem.Input;
 
 namespace Demo.Views.Workflow;
 

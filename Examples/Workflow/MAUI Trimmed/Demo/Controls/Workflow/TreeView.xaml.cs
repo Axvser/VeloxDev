@@ -1,5 +1,6 @@
 // VeloxDev customization: Set BindingContext to your ITreeComponent before the control is loaded.
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 
 namespace Demo.Controls;
 

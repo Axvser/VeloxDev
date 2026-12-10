@@ -11,6 +11,7 @@ using PlatformInput = Microsoft.AspNetCore.Components.Web;
 using Microsoft.JSInterop;
 using VeloxDev.WorkflowSystem;
 using Wf = VeloxDev.WorkflowSystem;
+using WfInput = VeloxDev.WorkflowSystem.Input;
 using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
@@ -150,7 +151,7 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
 
     // 连线右键菜单：条目由宿主以 LinkMenu 传入，接线全在这里 —— 订输入面、弹出、挂起指针跟踪。
     private WorkflowInput? _input;
-    private EventHandler<Wf.PointerPressedEventArgs>? _menuPressed;
+    private EventHandler<WfInput.PointerPressedEventArgs>? _menuPressed;
     private EventHandler<ILinkComponent>? _menuLinkRemoved;
     private int _menuLeft;
     private int _menuTop;
@@ -207,89 +208,20 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     {
         if (_input is not { } input) return;
 
-        var mapped = ToKey(e.Key, e.Code);
-        var modifiers = ModifiersOf(e.CtrlKey, e.ShiftKey, e.AltKey, e.MetaKey);
-
         // 键没有坐标，目标取路由**已经在跟踪**的那个指针目标（与六家原生适配器同形）：指针停在空白画布上时
         // 它是 null，链的尽头仍是树，Ctrl+Z 这类树级的键因此照常走得到。
         if (isDown)
         {
-            input.Route(Wf.KeyEventPool.RentKeyDown(
-                mapped, RawKeyCode(e.Key), modifiers, e.Repeat, _surfaceRoot, input.PointerTarget));
+            RazorInputMapper.KeyDown(input, e.Key, e.Code, e.Repeat, _surfaceRoot, input.PointerTarget,
+                e.CtrlKey, e.ShiftKey, e.AltKey, e.MetaKey);
         }
         else
         {
-            input.Route(Wf.KeyEventPool.RentKeyUp(
-                mapped, RawKeyCode(e.Key), modifiers, e.Repeat, _surfaceRoot, input.PointerTarget));
+            RazorInputMapper.KeyUp(input, e.Key, e.Code, e.Repeat, _surfaceRoot, input.PointerTarget,
+                e.CtrlKey, e.ShiftKey, e.AltKey, e.MetaKey);
         }
 
         await Task.CompletedTask;
-    }
-
-    // 浏览器把按键身份报成字符串（KeyboardEvent.key），没有数字虚拟键码可交；可打印键带回它的字符码，
-    // 其余留 0 —— RawKeyCode 只服务于诊断与 Unknown 键，本家给不出更多。
-    private static int RawKeyCode(string key) => key.Length == 1 ? key[0] : 0;
-
-    // 浏览器那四个标志位对到 Core 的修饰位：Alt=1 Ctrl=2 Shift=4 Meta=8。
-    private static Wf.InputModifiers ModifiersOf(bool ctrl, bool shift, bool alt, bool meta)
-    {
-        var modifiers = Wf.InputModifiers.None;
-        if (alt) modifiers |= Wf.InputModifiers.Alt;
-        if (ctrl) modifiers |= Wf.InputModifiers.Control;
-        if (shift) modifiers |= Wf.InputModifiers.Shift;
-        if (meta) modifiers |= Wf.InputModifiers.Meta;
-        return modifiers;
-    }
-
-    // 浏览器给的是键名（KeyboardEvent.key）：字母数字直接认，其余逐个点名，没点到的报 Unknown。
-    // 修饰键要看**物理键**（KeyboardEvent.code）：`key` 只说 "Shift"，分不出左右。
-    private static Wf.InputKey ToKey(string key, string code)
-    {
-        if (key.Length == 1)
-        {
-            var c = key[0];
-            if (c >= 'a' && c <= 'z') return Wf.InputKey.A + (c - 'a');
-            if (c >= 'A' && c <= 'Z') return Wf.InputKey.A + (c - 'A');
-            if (c >= '0' && c <= '9') return Wf.InputKey.D0 + (c - '0');
-            if (c == ' ') return Wf.InputKey.Space;
-        }
-
-        if (key.Length is 2 or 3 && key[0] == 'F' && int.TryParse(key.AsSpan(1), out var fn) && fn is >= 1 and <= 12)
-        {
-            return Wf.InputKey.F1 + (fn - 1);
-        }
-
-        // 修饰键逐个点名（它们在 Core 三个算术区间之外）。
-        switch (code)
-        {
-            case "ShiftLeft": return Wf.InputKey.LeftShift;
-            case "ShiftRight": return Wf.InputKey.RightShift;
-            case "ControlLeft": return Wf.InputKey.LeftCtrl;
-            case "ControlRight": return Wf.InputKey.RightCtrl;
-            case "AltLeft": return Wf.InputKey.LeftAlt;
-            case "AltRight": return Wf.InputKey.RightAlt;
-            case "MetaLeft": return Wf.InputKey.LWin;
-            case "MetaRight": return Wf.InputKey.RWin;
-        }
-
-        return key switch
-        {
-            "Delete" or "Del" => Wf.InputKey.Delete,
-            "Backspace" => Wf.InputKey.Back,
-            "Tab" => Wf.InputKey.Tab,
-            "Enter" => Wf.InputKey.Enter,
-            "Escape" or "Esc" => Wf.InputKey.Escape,
-            "Insert" => Wf.InputKey.Insert,
-            "Home" => Wf.InputKey.Home,
-            "End" => Wf.InputKey.End,
-            "PageUp" => Wf.InputKey.PageUp,
-            "PageDown" => Wf.InputKey.PageDown,
-            "ArrowLeft" => Wf.InputKey.Left,
-            "ArrowUp" => Wf.InputKey.Up,
-            "ArrowRight" => Wf.InputKey.Right,
-            "ArrowDown" => Wf.InputKey.Down,
-            _ => Wf.InputKey.Unknown,
-        };
     }
 
     // 视口坐标是右键那一刻记下的；菜单相对视口定位，与画布坐标无关。
@@ -304,8 +236,8 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         _menuLeft = (int)Math.Round(e.ClientX);
         _menuTop = (int)Math.Round(e.ClientY);
 
-        await RoutePointerAsync(SurfacePointerKind.Pressed, e.ClientX, e.ClientY, Wf.MouseButton.Right,
-            modifiers: ModifiersOf(e.CtrlKey, e.ShiftKey, e.AltKey, e.MetaKey));
+        await RoutePointerAsync(SurfacePointerKind.Pressed, e.ClientX, e.ClientY, WfInput.MouseButton.Right,
+            modifiers: RazorInputMapper.ModifiersOf(e.CtrlKey, e.ShiftKey, e.AltKey, e.MetaKey));
     }
 
     // 指针移动/松开也进输入路由：占位法（surface 自己转发）与逐线转发汇到同一个入口。
@@ -313,11 +245,11 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     // 普通滚轮不在这里 —— 它整笔归 JS（见 veloxdev.workflow.js 的 initWheelScroll 与 RequestWheelScroll）。
     private async Task OnSurfacePointerMove(PlatformInput.PointerEventArgs e)
         => await RoutePointerAsync(SurfacePointerKind.Moved, e.ClientX, e.ClientY,
-            target: _hoverTarget, modifiers: ModifiersOf(e.CtrlKey, e.ShiftKey, e.AltKey, e.MetaKey));
+            target: _hoverTarget, modifiers: RazorInputMapper.ModifiersOf(e.CtrlKey, e.ShiftKey, e.AltKey, e.MetaKey));
 
     private async Task OnSurfacePointerUp(PlatformInput.PointerEventArgs e)
-        => await RoutePointerAsync(SurfacePointerKind.Released, e.ClientX, e.ClientY, Wf.MouseButton.Left,
-            target: _hoverTarget, modifiers: ModifiersOf(e.CtrlKey, e.ShiftKey, e.AltKey, e.MetaKey));
+        => await RoutePointerAsync(SurfacePointerKind.Released, e.ClientX, e.ClientY, WfInput.MouseButton.Left,
+            target: _hoverTarget, modifiers: RazorInputMapper.ModifiersOf(e.CtrlKey, e.ShiftKey, e.AltKey, e.MetaKey));
 
     // 换树才重接：按模型实例比对，同一棵树在重复的 OnParametersSet 里不再动订阅。
     private void SyncTreeSubscriptions()
@@ -638,7 +570,7 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
             if (!ReferenceEquals(MenuLink, link)) return;
             CloseLinkMenu();
         };
-        ((Wf.IInputEvents)bound.GetHelper()).Input.PointerPressed += _menuPressed;
+        ((WfInput.IInputEvents)bound.GetHelper()).Input.PointerPressed += _menuPressed;
         bound.GetHelper().LinkRemoved += _menuLinkRemoved;
     }
 
@@ -647,7 +579,7 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         if (_input is not { } input) return;
 
         var helper = input.Tree.GetHelper();
-        if (_menuPressed is not null && helper is Wf.IInputEvents events) events.Input.PointerPressed -= _menuPressed;
+        if (_menuPressed is not null && helper is WfInput.IInputEvents events) events.Input.PointerPressed -= _menuPressed;
         if (_menuLinkRemoved is not null) helper.LinkRemoved -= _menuLinkRemoved;
 
         // 只在还挂着自己那一个时才摘：同一棵树上两个表面时，摘别人的会把对方的滚动口一起清掉。
@@ -663,9 +595,9 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     }
 
     // 命中连线且宿主真的给了条目才开菜单：空白处也会路由一次（Target 为 null），在这里挡掉。
-    private void ShowLinkMenu(Wf.PointerPressedEventArgs e)
+    private void ShowLinkMenu(WfInput.PointerPressedEventArgs e)
     {
-        if (e.Button != Wf.MouseButton.Right) return;
+        if (!RazorInputMapper.IsRightButton(e.Button)) return;
         if (e.Target is not ILinkComponent link || LinkMenu is null) return;
 
         // 链上更靠前的一级（连线自己）可以否决这次按下 —— 它说不给菜单，这里就不给。
@@ -697,21 +629,21 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     /// <param name="kind">What the pointer did.</param>
     /// <param name="clientX">Viewport x of the pointer, as reported by the browser.</param>
     /// <param name="clientY">Viewport y of the pointer, as reported by the browser.</param>
-    /// <param name="button">Which button, for a press or a release.</param>
+    /// <param name="button">Which pointer button a press or a release concerns.</param>
     /// <param name="deltaY">Wheel movement in the adapter's shared sign convention (up is positive), for a wheel event.</param>
     /// <param name="target">
     /// The component the pointer is on when the DOM element that fired already knows it (a link view's
     /// <c>mouseenter</c>); left <see langword="null"/> the surface resolves it from the position.
     /// </param>
-    /// <param name="modifiers">The modifier keys held, as Core's bitmask.</param>
+    /// <param name="modifiers">The modifier keys held while the event happened.</param>
     /// <remarks>
     /// While <see cref="WorkflowInput.IsSuspended"/> is set (a menu is open) the route keeps the pointer target,
     /// so moving onto the menu does not clear the one the menu acts on.
     /// </remarks>
     public async Task RoutePointerAsync(
         SurfacePointerKind kind, double clientX, double clientY,
-        Wf.MouseButton button = Wf.MouseButton.None, double deltaY = 0, IWorkflowComponent? target = null,
-        Wf.InputModifiers modifiers = Wf.InputModifiers.None)
+        WfInput.MouseButton button = WfInput.MouseButton.None, double deltaY = 0, IWorkflowComponent? target = null,
+        WfInput.InputModifiers modifiers = WfInput.InputModifiers.None)
     {
         // 路由按树取用（Core 只保留一处）：本家不持有实例，换树自然换路由
         if (_input is not { } input)
@@ -728,19 +660,22 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         var y = local[1];
         target ??= input.Tree.HitTestVisibleLinks(x, y, input.HitRadius);
 
-        // 租借而非新建：Route 在 finally 里归还池化实例；这里在 Route 返回后不再读它，所以完全满足
-        // 「同步路由期间有效」的契约（见 PointerEventPool）。
-        PointerEventArgs args = kind switch
+        // 租借、路由与归还都在翻译器里；这里在 Route 返回后只读路由维护的悬停连线。
+        _ = kind switch
         {
-            SurfacePointerKind.Entered => PointerEventPool.RentEntered(x, y, 0, modifiers, _surfaceRoot, target),
-            SurfacePointerKind.Exited => PointerEventPool.RentExited(x, y, 0, modifiers, _surfaceRoot, target),
-            SurfacePointerKind.Pressed => PointerEventPool.RentPressed(x, y, 0, modifiers, _surfaceRoot, target, button, 1),
-            SurfacePointerKind.Released => PointerEventPool.RentReleased(x, y, 0, modifiers, _surfaceRoot, target, button, 1),
-            SurfacePointerKind.Wheel => PointerEventPool.RentWheel(x, y, 0, modifiers, _surfaceRoot, target, 0d, deltaY),
-            _ => PointerEventPool.RentMoved(x, y, 0, modifiers, _surfaceRoot, target),
+            SurfacePointerKind.Entered => RazorInputMapper.Entered(
+                input, x, y, 0, _surfaceRoot, target, modifiers),
+            SurfacePointerKind.Exited => RazorInputMapper.Exited(
+                input, x, y, 0, _surfaceRoot, target, modifiers),
+            SurfacePointerKind.Pressed => RazorInputMapper.Pressed(
+                input, x, y, 0, _surfaceRoot, target, button, 1, modifiers),
+            SurfacePointerKind.Released => RazorInputMapper.Released(
+                input, x, y, 0, _surfaceRoot, target, button, 1, modifiers),
+            SurfacePointerKind.Wheel => RazorInputMapper.Wheel(
+                input, x, y, 0, _surfaceRoot, target, 0d, deltaY, modifiers),
+            _ => RazorInputMapper.Moved(
+                input, x, y, 0, _surfaceRoot, target, modifiers),
         };
-
-        input.Route(args);
 
         // 悬停到连线上就把焦点收到表面根：Delete 才有路由，而「悬停（不点）就能删」是契约。
         // preventScroll 是本家对那一次「焦点把画布卷进视口」的防护 —— 不用它，鼠标碰到线画布就跳一段。
@@ -763,8 +698,7 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     [JSInvokable]
     public bool RequestPressVerdict(double localX, double localY, int button, int modifiers, string? targetId)
         => Tree is { } tree
-           && RoutePress(tree, ResolveComponentTarget(targetId, tree), localX, localY,
-                  ToButton(button), (Wf.InputModifiers)modifiers);
+           && RoutePress(tree, ResolveComponentTarget(targetId, tree), localX, localY, button, modifiers);
 
     /// <summary>
     /// Answers the JavaScript's Ctrl + wheel before it zooms: routes the wheel through <see cref="WorkflowInput"/>
@@ -787,11 +721,10 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         var input = WorkflowInput.For(tree);
         var target = ResolveComponentTarget(targetId, tree)
                      ?? tree.HitTestVisibleLinks(localX, localY, input.HitRadius);
-        var args = PointerEventPool.RentWheel(
-            localX, localY, 0, (Wf.InputModifiers)modifiers, null, target, 0d, deltaY);
-        input.Route(args);
+        var handle = RazorInputMapper.Wheel(
+            input, localX, localY, 0, null, target, 0d, deltaY, modifiers);
         // 归还发生在 Route 的 finally，句柄的否决位到下一次同种租借才清 —— 这里读到的就是这次裁决。
-        return args.Handle.PreventDefault;
+        return handle.PreventDefault;
     }
 
     /// <summary>
@@ -818,11 +751,10 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         var input = WorkflowInput.For(tree);
         var target = ResolveComponentTarget(targetId, tree)
                      ?? tree.HitTestVisibleLinks(localX, localY, input.HitRadius);
-        var args = PointerEventPool.RentWheel(
-            localX, localY, 0, (Wf.InputModifiers)modifiers, null, target, deltaX, deltaY);
-        input.Route(args);
+        var handle = RazorInputMapper.Wheel(
+            input, localX, localY, 0, null, target, deltaX, deltaY, modifiers);
 
-        if (args.Handle.PreventDefault)
+        if (handle.PreventDefault)
         {
             return true;
         }
@@ -847,21 +779,20 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     // 与六家原生适配器读句柄同一契约，只是这里裁决要跨一次 JS↔.NET 往返。
     private static bool RoutePress(
         ITreeComponent tree, IWorkflowComponent? target, double x, double y,
-        Wf.MouseButton button, Wf.InputModifiers modifiers)
+        int button, int modifiers)
     {
         var input = WorkflowInput.For(tree);
         target ??= tree.HitTestVisibleLinks(x, y, input.HitRadius);
-        var args = PointerEventPool.RentPressed(x, y, 0, modifiers, null, target, button, 1);
-        input.Route(args);
+        var handle = RazorInputMapper.Pressed(input, x, y, 0, null, target, button, 1, modifiers);
         // 句柄在租借时清零、归还时不清，所以 Route 返回后读到的正是这一笔的裁决。
-        return args.Handle.PreventDefault;
+        return handle.PreventDefault;
     }
 
     // 落在节点/插槽上的按下由组件自己路由 —— Blazor 没有隧道相，表面的起手（JS mousedown）比组件晚，
     // 句柄只能由组件这一侧取。返回订阅者是否否决了这一笔。
     internal static bool RouteComponentPress(
         ITreeComponent tree, IWorkflowComponent target, double x, double y, int button, int modifiers)
-        => RoutePress(tree, target, x, y, ToButton(button), (Wf.InputModifiers)modifiers);
+        => RoutePress(tree, target, x, y, button, modifiers);
 
     // JS 回传的 data-veloxdev-node-id / -slot-id 换回组件；认不到（空白、连线、已换树）返回 null。
     private static IWorkflowComponent? ResolveComponentTarget(string? id, ITreeComponent? tree)
@@ -883,17 +814,6 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
 
         return null;
     }
-
-    // 浏览器 MouseEvent.button：0 左 / 1 中 / 2 右 / 3、4 两个扩展键。
-    private static Wf.MouseButton ToButton(int button) => button switch
-    {
-        0 => Wf.MouseButton.Left,
-        1 => Wf.MouseButton.Middle,
-        2 => Wf.MouseButton.Right,
-        3 => Wf.MouseButton.XButton1,
-        4 => Wf.MouseButton.XButton2,
-        _ => Wf.MouseButton.None,
-    };
 
     // 视口坐标 → canvas-local：容器是纯平移，所以换算整个交给 JS（与槽口锚点测量同一公式）。
     // 模块未加载（IsEnabled 关掉）时没有可转发的位置，直接放弃。

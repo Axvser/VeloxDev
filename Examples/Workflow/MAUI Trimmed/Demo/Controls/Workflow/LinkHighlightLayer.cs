@@ -4,6 +4,7 @@
 using Microsoft.Maui.Graphics;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.AttachedBehaviors;
+using VeloxDev.WorkflowSystem.Input;
 
 namespace Demo.Controls;
 

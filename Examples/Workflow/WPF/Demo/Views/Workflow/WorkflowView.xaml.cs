@@ -1,4 +1,5 @@
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 using Demo.ViewModels;
 using Demo.ViewModels.Workflow.Helper;
 using Demo.Workflow;
@@ -965,11 +966,11 @@ public partial class WorkflowView : UserControl
     // 删不删由这里写（与悬停高亮同一条路）。
     private void HookLinkKeys(ITreeComponent tree)
     {
-        if (tree.GetHelper() is not Wf.IInputEvents events) return;
+        if (tree.GetHelper() is not IInputEvents events) return;
 
         events.Input.KeyDown += (_, e) =>
         {
-            if (e.Key != Wf.InputKey.Delete || e.Handle.PreventDefault) return;
+            if (e.Key != InputKey.Delete || e.Handle.PreventDefault) return;
             if (e.Target is not ILinkComponent link || !link.DeleteCommand.CanExecute(null)) return;
 
             link.DeleteCommand.Execute(null);

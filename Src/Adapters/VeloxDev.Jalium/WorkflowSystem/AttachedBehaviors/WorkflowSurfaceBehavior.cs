@@ -12,6 +12,7 @@ using Jalium.UI.Threading;
 using VeloxDev.WorkflowSystem.StandardEx;
 using PlatformInput = Jalium.UI.Input;
 using Wf = VeloxDev.WorkflowSystem;
+using WfInput = VeloxDev.WorkflowSystem.Input;
 
 namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 
@@ -146,7 +147,7 @@ public static class WorkflowSurfaceBehavior
 
         public MouseEventHandler? MouseLeaveHandler;
 
-        public EventHandler<Wf.PointerPressedEventArgs>? InputPressedHandler;
+        public EventHandler<WfInput.PointerPressedEventArgs>? InputPressedHandler;
 
         public EventHandler<ILinkComponent>? LinkRemovedHandler;
 
@@ -154,7 +155,7 @@ public static class WorkflowSurfaceBehavior
         public SurfaceViewportRestoreCore? Restore;
 
         // 虚拟连线端点的落点：SetPointer 会把它拷成新 Anchor，所以这个实例同样只在一次移动内有效。
-        // 只在 Helper 没实现 ITreePointerTarget 的回退路径里用；键事件已走 KeyEventPool。
+        // 只在 Helper 没实现 ITreePointerTarget 的回退路径里用；键事件已走输入映射器。
         public Anchor PointerAnchor { get; } = new();
 
         // 最后一次指针的世界坐标。滚动/缩放不产生 move，但在途 VirtualLink 需要用它重喂端点。
@@ -326,7 +327,7 @@ public static class WorkflowSurfaceBehavior
         }
 
         var world = state.LastPointerWorld;
-        if (tree.GetHelper() is ITreePointerTarget pointerTarget)
+        if (tree.GetHelper() is WfInput.ITreePointerTarget pointerTarget)
         {
             pointerTarget.SetPointerPosition(world.X, world.Y);
         }
@@ -1217,7 +1218,7 @@ public static class WorkflowSurfaceBehavior
         input.Scroller = state.Surface;
         input.Navigator = state.Surface;
 
-        if (tree.GetHelper() is Wf.IInputEvents events)
+        if (tree.GetHelper() is WfInput.IInputEvents events)
         {
             state.InputPressedHandler = (_, e) => OnLinkPointerPressed(state, e);
             events.Input.PointerPressed += state.InputPressedHandler;
@@ -1245,7 +1246,7 @@ public static class WorkflowSurfaceBehavior
         }
 
         var helper = tree.GetHelper();
-        if (helper is Wf.IInputEvents events && state.InputPressedHandler is not null)
+        if (helper is WfInput.IInputEvents events && state.InputPressedHandler is not null)
         {
             events.Input.PointerPressed -= state.InputPressedHandler;
         }
@@ -1311,7 +1312,7 @@ public static class WorkflowSurfaceBehavior
         }
 
         state.PressHandle = RoutePointer(state, host, e.GetPosition(host), WorldPoint(state, e), e.OriginalSource as DependencyObject,
-            PointerRouteKind.Pressed, e.KeyboardModifiers, ButtonOf(e.ChangedButton));
+            PointerRouteKind.Pressed, e.KeyboardModifiers, e.ChangedButton);
         state.RoutedPress = e;
 
         // 订阅者在这一笔上说「走自己的路」，平移就让开。
@@ -1361,7 +1362,7 @@ public static class WorkflowSurfaceBehavior
         if (tree.VirtualLink is { IsVisible: true, Sender: not null, Receiver: not null }
             && input.ConnectionSender is not null)
         {
-            if (tree.GetHelper() is ITreePointerTarget pointerTarget)
+            if (tree.GetHelper() is WfInput.ITreePointerTarget pointerTarget)
             {
                 pointerTarget.SetPointerPosition(world.X, world.Y);
             }
@@ -1471,7 +1472,7 @@ public static class WorkflowSurfaceBehavior
         if (state.Tree is not null)
         {
             RoutePointer(state, host, e.GetPosition(host), WorldPoint(state, e), e.OriginalSource as DependencyObject,
-                PointerRouteKind.Released, e.KeyboardModifiers, ButtonOf(e.ChangedButton));
+                PointerRouteKind.Released, e.KeyboardModifiers, e.ChangedButton);
         }
 
         if (state.IsPanning)
@@ -1537,8 +1538,8 @@ public static class WorkflowSurfaceBehavior
 
             var exit = state.HasPointerWorld ? state.LastPointerWorld : new Point(0d, 0d);
             state.HasPointerWorld = false;
-            WorkflowInput.For(tree).Route(PointerEventPool.RentExited(
-                exit.X, exit.Y, 0, Wf.InputModifiers.None, host, null));
+            JaliumInputMapper.Exited(
+                WorkflowInput.For(tree), exit.X, exit.Y, 0, host, null);
         }
     }
 
@@ -1722,8 +1723,8 @@ public static class WorkflowSurfaceBehavior
 
         // 键也过输入路由。target 用路由**已经在维护**的那个指针目标，不再要求「指针停在一条线上」：
         // Ctrl+Z 是树级的键，指针在空白画布上时链的尽头仍是树。
-        input.Route(Wf.KeyEventPool.RentKeyDown(
-            ToKey(e.Key), (int)e.Key, Modifiers(e.KeyboardModifiers), false, host, input.PointerTarget));
+        JaliumInputMapper.KeyDown(
+            input, e.Key, (int)e.Key, false, e.KeyboardModifiers, host, input.PointerTarget);
 
         // 只吞本层自己那一手管的键。先前只在指针下有连线时才转发、且无条件吞 Delete，方向键与翻页键因此
         // 进不来；其余六家也只吞 Delete，与它们同形。
@@ -1740,8 +1741,8 @@ public static class WorkflowSurfaceBehavior
             return;
         }
 
-        input.Route(Wf.KeyEventPool.RentKeyUp(
-            ToKey(e.Key), (int)e.Key, Modifiers(e.KeyboardModifiers), false, host, input.PointerTarget));
+        JaliumInputMapper.KeyUp(
+            input, e.Key, (int)e.Key, false, e.KeyboardModifiers, host, input.PointerTarget);
     }
 
     // 四种指针动作只差构造哪个 args；句柄、位置与目标的取法相同。用枚举而不是 Func<...>：每个事件
@@ -1755,7 +1756,7 @@ public static class WorkflowSurfaceBehavior
     }
 
     // ── 路由寿命契约 ──────────────────────────────────────────────────────
-    // 指针事件从 Core 的 PointerEventPool 租用（Rent*），句柄与位置都随实例走：
+    // 指针事件由输入映射器从 Core 的池租用（Rent*），句柄与位置都随实例走：
     //   1. 租到的实例只在本次同步 Route 期间有效；Route 在 finally 里把它还回池，下一次同种 Rent 会改写
     //      位置、清零句柄否决位。订阅者要在路由之后留存，必须 Snapshot()（或 Position.Clone()）。
     //   2. 句柄的标志在 **Rent 时** 清零、归还时不清，所以本类可以像其余六家一样在 Route 返回后立刻读
@@ -1774,7 +1775,7 @@ public static class WorkflowSurfaceBehavior
         DependencyObject? hit,
         PointerRouteKind kind,
         ModifierKeys modifiers,
-        Wf.MouseButton button = Wf.MouseButton.None,
+        PlatformInput.MouseButton? button = null,
         double wheelDelta = 0d)
     {
         if (state.Input is not { } input)
@@ -1795,7 +1796,7 @@ public static class WorkflowSurfaceBehavior
         IWorkflowComponent? target,
         PointerRouteKind kind,
         ModifierKeys modifiers,
-        Wf.MouseButton button,
+        PlatformInput.MouseButton? button,
         double wheelDelta = 0d)
     {
         if (state.Input is not { } input)
@@ -1803,29 +1804,26 @@ public static class WorkflowSurfaceBehavior
             return new WorkflowEventHandle();
         }
 
-        var inputModifiers = Modifiers(modifiers);
-        Wf.PointerEventArgs args = kind switch
+        var handle = kind switch
         {
-            PointerRouteKind.Pressed => PointerEventPool.RentPressed(
-                anchorPoint.X, anchorPoint.Y, 0, inputModifiers, host, target, button, 1),
-            PointerRouteKind.Released => PointerEventPool.RentReleased(
-                anchorPoint.X, anchorPoint.Y, 0, inputModifiers, host, target, button, 1),
-            PointerRouteKind.Wheel => PointerEventPool.RentWheel(
-                anchorPoint.X, anchorPoint.Y, 0, inputModifiers, host, target, 0d, wheelDelta),
-            _ => PointerEventPool.RentMoved(
-                anchorPoint.X, anchorPoint.Y, 0, inputModifiers, host, target),
+            PointerRouteKind.Pressed => JaliumInputMapper.Pressed(
+                input, anchorPoint.X, anchorPoint.Y, 0, host, target, button!.Value, 1, modifiers),
+            PointerRouteKind.Released => JaliumInputMapper.Released(
+                input, anchorPoint.X, anchorPoint.Y, 0, host, target, button!.Value, 1, modifiers),
+            PointerRouteKind.Wheel => JaliumInputMapper.Wheel(
+                input, anchorPoint.X, anchorPoint.Y, 0, host, target, wheelDelta, modifiers),
+            _ => JaliumInputMapper.Moved(
+                input, anchorPoint.X, anchorPoint.Y, 0, host, target, modifiers),
         };
 
-        input.Route(args);
-
-        // Route 已把池化实例还回池，但句柄的否决位在 Rent 之前保持原样，所以这里读到的仍是本次裁决。
+        // 句柄的否决位在 Rent 时清零、归还时不清，所以这里读到的仍是本次裁决。
         // 命中一条线就把键盘焦点收到表面：Delete 才进得来（与其余六家一致）。
         if (input.HoveredLink is not null)
         {
             host.Focus();
         }
 
-        return args.Handle;
+        return handle;
     }
 
     // 指针底下是什么，由适配器回答 —— 节点和插槽也是答案的一部分。只认连线的话，路由的 Target 就永远
@@ -1883,7 +1881,7 @@ public static class WorkflowSurfaceBehavior
         }
 
         var handle = RouteTo(state, host, e.GetPosition(host), component,
-            PointerRouteKind.Pressed, e.KeyboardModifiers, ButtonOf(e.ChangedButton));
+            PointerRouteKind.Pressed, e.KeyboardModifiers, e.ChangedButton);
 
         // 标记这一笔已路由：表面在按下源上不再重复路由同一个物理按下。
         state.RoutedPress = e;
@@ -1968,9 +1966,9 @@ public static class WorkflowSurfaceBehavior
 
     // 右键菜单归表面：右键落在表面上，而弹出要根视觉坐标、模型给的是画布坐标 —— 只有表面同时知道这两件事。
     // 条目由宿主在资源里声明（LinkMenuKey），库只负责订阅、定位、弹出与开合上报。
-    private static void OnLinkPointerPressed(SurfaceState state, Wf.PointerPressedEventArgs e)
+    private static void OnLinkPointerPressed(SurfaceState state, WfInput.PointerPressedEventArgs e)
     {
-        if (e.Button != Wf.MouseButton.Right || e.Target is not ILinkComponent link)
+        if (e.Button != WfInput.MouseButton.Right || e.Target is not ILinkComponent link)
         {
             return;
         }
@@ -2055,69 +2053,6 @@ public static class WorkflowSurfaceBehavior
     {
         var screen = host.PointToScreen(new Point(position.Horizontal, position.Vertical));
         return VisualTreeHelper.GetRoot(host) is Visual root ? root.PointFromScreen(screen) : screen;
-    }
-
-    private static Wf.MouseButton ButtonOf(PlatformInput.MouseButton button) => button switch
-    {
-        PlatformInput.MouseButton.Left => Wf.MouseButton.Left,
-        PlatformInput.MouseButton.Right => Wf.MouseButton.Right,
-        PlatformInput.MouseButton.Middle => Wf.MouseButton.Middle,
-        PlatformInput.MouseButton.XButton1 => Wf.MouseButton.XButton1,
-        PlatformInput.MouseButton.XButton2 => Wf.MouseButton.XButton2,
-        _ => Wf.MouseButton.None,
-    };
-
-    private static Wf.InputModifiers Modifiers(ModifierKeys keys)
-    {
-        // Bit tests, not Enum.HasFlag: HasFlag boxes both the receiver and the argument on every call, and this
-        // runs on each routed pointer move. ModifierKeys is [Flags], so the two forms are value-identical.
-        var modifiers = Wf.InputModifiers.None;
-        if ((keys & ModifierKeys.Alt) != 0) modifiers |= Wf.InputModifiers.Alt;
-        if ((keys & ModifierKeys.Control) != 0) modifiers |= Wf.InputModifiers.Control;
-        if ((keys & ModifierKeys.Shift) != 0) modifiers |= Wf.InputModifiers.Shift;
-        if ((keys & ModifierKeys.Windows) != 0) modifiers |= Wf.InputModifiers.Meta;
-        return modifiers;
-    }
-
-    // 键按字母/数字/功能键三段连续区间做算术映射（两边枚举的这几段都是连续的），其余逐个点名。
-    private static Wf.InputKey ToKey(Key key)
-    {
-        if (key >= Key.A && key <= Key.Z) return Wf.InputKey.A + (key - Key.A);
-        if (key >= Key.D0 && key <= Key.D9) return Wf.InputKey.D0 + (key - Key.D0);
-        if (key >= Key.F1 && key <= Key.F12) return Wf.InputKey.F1 + (key - Key.F1);
-
-        return key switch
-        {
-            Key.None => Wf.InputKey.None,
-            Key.Cancel => Wf.InputKey.Cancel,
-            Key.Back => Wf.InputKey.Back,
-            Key.Tab => Wf.InputKey.Tab,
-            Key.Enter => Wf.InputKey.Enter,
-            Key.Escape => Wf.InputKey.Escape,
-            Key.Space => Wf.InputKey.Space,
-            Key.PageUp => Wf.InputKey.PageUp,
-            Key.PageDown => Wf.InputKey.PageDown,
-            Key.End => Wf.InputKey.End,
-            Key.Home => Wf.InputKey.Home,
-            Key.Left => Wf.InputKey.Left,
-            Key.Up => Wf.InputKey.Up,
-            Key.Right => Wf.InputKey.Right,
-            Key.Down => Wf.InputKey.Down,
-            Key.Insert => Wf.InputKey.Insert,
-            Key.Delete => Wf.InputKey.Delete,
-            // 修饰键也要点名：宿主想跟踪「Shift 现在按没按住」只能听它自己的按下与抬起，`Modifiers` 说的是
-            // 「按别的键时谁被按着」。这几个值都在上面三段算术区间之外（反射 Jalium 实测：70、71、116–121，
-            // 而 A–Z 是 44–69、D0–D9 是 34–43、F1–F12 是 90–101），不会被那三条 if 抢走。
-            Key.LeftShift => Wf.InputKey.LeftShift,
-            Key.RightShift => Wf.InputKey.RightShift,
-            Key.LeftCtrl => Wf.InputKey.LeftCtrl,
-            Key.RightCtrl => Wf.InputKey.RightCtrl,
-            Key.LeftAlt => Wf.InputKey.LeftAlt,
-            Key.RightAlt => Wf.InputKey.RightAlt,
-            Key.LWin => Wf.InputKey.LWin,
-            Key.RWin => Wf.InputKey.RWin,
-            _ => Wf.InputKey.Unknown,
-        };
     }
 
     private static IEnumerable<DependencyObject> EnumerateSelfAndVisualAncestors(DependencyObject source)

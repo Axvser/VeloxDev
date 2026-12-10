@@ -4,6 +4,7 @@ using Bunit;
 using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.AttachedBehaviors;
+using VeloxDev.WorkflowSystem.Input;
 
 namespace VeloxDev.Razor.Headless.Tests.Tests;
 

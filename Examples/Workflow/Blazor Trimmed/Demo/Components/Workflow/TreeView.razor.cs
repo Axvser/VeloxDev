@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 
 namespace Demo.Components.Workflow;
 

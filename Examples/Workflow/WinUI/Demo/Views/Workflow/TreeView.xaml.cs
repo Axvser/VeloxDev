@@ -19,6 +19,7 @@ using VeloxDev.AI;
 using VeloxDev.AI.Safety;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 using WorkflowBehaviors = VeloxDev.WorkflowSystem.AttachedBehaviors;
 
 namespace Demo.Views

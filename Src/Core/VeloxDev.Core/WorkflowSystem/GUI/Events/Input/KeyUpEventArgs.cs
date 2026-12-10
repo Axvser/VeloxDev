@@ -1,4 +1,4 @@
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.Input;
 
 /// <summary>Raised when a key comes up.</summary>
 /// <remarks>Core has no default reaction to a key going up; it is what a host's own gesture bookkeeping needs.</remarks>

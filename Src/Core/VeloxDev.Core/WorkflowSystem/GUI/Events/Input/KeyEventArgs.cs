@@ -1,6 +1,6 @@
 ﻿using System;
 
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.Input;
 
 
 /// <summary>

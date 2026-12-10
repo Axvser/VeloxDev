@@ -11,6 +11,7 @@ using System.Windows.Threading;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
 using Wf = VeloxDev.WorkflowSystem;
+using WfInput = VeloxDev.WorkflowSystem.Input;
 
 namespace VeloxDev.WorkflowSystem.AttachedBehaviors
 {
@@ -53,7 +54,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         // 刚刚那一次按下建出来的句柄。路由在本类里、比节点与插槽的处理器更早（隧道相），所以句柄
         // 现成 —— 组件行为读它就知道订阅者有没有否决这一笔。每次按下都会重写，不会拿到上一笔的。
         public WorkflowEventHandle? PressHandle { get; set; }
-        public EventHandler<Wf.PointerPressedEventArgs>? MenuPressed { get; set; }
+        public EventHandler<WfInput.PointerPressedEventArgs>? MenuPressed { get; set; }
         public EventHandler<ILinkComponent>? MenuLinkRemoved { get; set; }
         public RoutedEventHandler? MenuOpened { get; set; }
         public RoutedEventHandler? MenuClosed { get; set; }
@@ -303,7 +304,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             if (!ReferenceEquals(state.MenuLink, link)) return;
             if (state.LinkMenu is { } open) open.IsOpen = false;
         };
-        ((Wf.IInputEvents)tree.GetHelper()).Input.PointerPressed += state.MenuPressed;
+        ((WfInput.IInputEvents)tree.GetHelper()).Input.PointerPressed += state.MenuPressed;
         tree.GetHelper().LinkRemoved += state.MenuLinkRemoved;
     }
 
@@ -327,7 +328,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         if (state.Input is { } input)
         {
             var helper = input.Tree.GetHelper();
-            if (state.MenuPressed is not null && helper is Wf.IInputEvents events)
+            if (state.MenuPressed is not null && helper is WfInput.IInputEvents events)
             {
                 events.Input.PointerPressed -= state.MenuPressed;
             }
@@ -352,10 +353,10 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
     }
 
     // 右键落在表面上，而弹出要屏幕坐标；只有表面同时知道画布与屏幕两件事，所以菜单由表面弹。
-    private static void ShowLinkMenu(UserControl host, SurfaceState state, Wf.PointerPressedEventArgs e)
+    private static void ShowLinkMenu(UserControl host, SurfaceState state, WfInput.PointerPressedEventArgs e)
     {
         // 只有右键、且落在连线上才弹：空白画布没有可操作的对象。
-        if (e.Button != Wf.MouseButton.Right) return;
+        if (e.Button != WfInput.MouseButton.Right) return;
         if (e.Target is not ILinkComponent link) return;
         if (state.LinkMenu is null || state.Canvas is null) return;
         if (host.DataContext is not ITreeComponent tree) return;
@@ -833,7 +834,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         var layout = viewModel.Layout;
         var localX = WorkflowSurfaceMath.ToCanvasLocal(point.X, layout.ActualOffset.Horizontal);
         var localY = WorkflowSurfaceMath.ToCanvasLocal(point.Y, layout.ActualOffset.Vertical);
-        if (viewModel.GetHelper() is ITreePointerTarget pointerTarget)
+        if (viewModel.GetHelper() is WfInput.ITreePointerTarget pointerTarget)
         {
             pointerTarget.SetPointerPosition(localX, localY);
         }
@@ -887,7 +888,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
         var input = WorkflowInput.For(viewModel);
         // 离开事件不带位置（合成 entered/exited 才需要）；租借实例由 Route 在同步返回时归还。
-        input.Route(PointerEventPool.RentExited(0d, 0d, 0, Modifiers(), host, null));
+        WpfInputMapper.Exited(input, host);
         FocusHoveredLink(input, state);
     }
 
@@ -906,14 +907,13 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
-        var button = ToButton(e.ChangedButton);
-        if (button == Wf.MouseButton.None)
+        if (!WpfInputMapper.IsSupportedButton(e.ChangedButton))
         {
             return;
         }
 
         var pressHandle = RoutePointer(state, viewModel, e.GetPosition(state.Canvas), host, e.OriginalSource as DependencyObject,
-            PointerRouteKind.Pressed, button, e.ClickCount);
+            PointerRouteKind.Pressed, e.ChangedButton, e.ClickCount);
 
         // 池化句柄归池、下一次按下会被清位；这个字段要读到同一笔的冒泡阶段（以及其它行为的 GetPressHandle），
         // 所以留一份脱池副本。每次按下一次，不在移动路径上。
@@ -957,14 +957,13 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
-        var button = ToButton(e.ChangedButton);
-        if (button == Wf.MouseButton.None)
+        if (!WpfInputMapper.IsSupportedButton(e.ChangedButton))
         {
             return;
         }
 
         RoutePointer(state, viewModel, e.GetPosition(state.Canvas), host, e.OriginalSource as DependencyObject,
-            PointerRouteKind.Released, button, e.ClickCount);
+            PointerRouteKind.Released, e.ChangedButton, e.ClickCount);
     }
 
     // 滚轮也进输入面（缩放那条路是 Ctrl+滚轮，归 ScrollViewer 的预览事件，两者不重叠）。
@@ -1099,7 +1098,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
     // 表面一个人画完所有线、没有「每线的可视对象」，所以命中只能对着发布出去的曲线做。
     private static WorkflowEventHandle RoutePointer(
         SurfaceState state, ITreeComponent tree, Point point, FrameworkElement source, DependencyObject? hit,
-        PointerRouteKind kind, Wf.MouseButton button = Wf.MouseButton.None, int clickCount = 0, double wheelDelta = 0d)
+        PointerRouteKind kind, PlatformInput.MouseButton? button = null, int clickCount = 0, double wheelDelta = 0d)
     {
         // 位置按数值算，不建 Anchor：租借的实参自带一只池化 Anchor，Reset 会就地写回。
         var horizontal = WorkflowSurfaceMath.ToCanvasLocal(point.X, tree.Layout.ActualOffset.Horizontal);
@@ -1107,20 +1106,18 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         var layer = Panel.GetZIndex(source);
         var input = WorkflowInput.For(tree);
         var target = ResolveTarget(hit, tree, horizontal, vertical, input.HitRadius);
-        var modifiers = Modifiers();
 
-        Wf.PointerEventArgs args = kind switch
+        var handle = kind switch
         {
-            PointerRouteKind.Moved => PointerEventPool.RentMoved(horizontal, vertical, layer, modifiers, source, target),
-            PointerRouteKind.Entered => PointerEventPool.RentEntered(horizontal, vertical, layer, modifiers, source, target),
-            PointerRouteKind.Pressed => PointerEventPool.RentPressed(horizontal, vertical, layer, modifiers, source, target, button, clickCount),
-            PointerRouteKind.Released => PointerEventPool.RentReleased(horizontal, vertical, layer, modifiers, source, target, button, clickCount),
-            _ => PointerEventPool.RentWheel(horizontal, vertical, layer, modifiers, source, target, 0d, wheelDelta),
+            PointerRouteKind.Moved => WpfInputMapper.Moved(input, horizontal, vertical, layer, source, target),
+            PointerRouteKind.Entered => WpfInputMapper.Entered(input, horizontal, vertical, layer, source, target),
+            PointerRouteKind.Pressed => WpfInputMapper.Pressed(input, horizontal, vertical, layer, source, target, button!.Value, clickCount),
+            PointerRouteKind.Released => WpfInputMapper.Released(input, horizontal, vertical, layer, source, target, button!.Value, clickCount),
+            _ => WpfInputMapper.Wheel(input, horizontal, vertical, layer, source, target, wheelDelta),
         };
 
-        input.Route(args);
         FocusHoveredLink(input, state);
-        return args.Handle;
+        return handle;
     }
 
     private enum PointerRouteKind
@@ -1207,67 +1204,6 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         return host is null ? null : host.GetValue(StateProperty) is SurfaceState state ? state.PressHandle : null;
     }
 
-    private static Wf.MouseButton ToButton(PlatformInput.MouseButton button) => button switch
-    {
-        PlatformInput.MouseButton.Left => Wf.MouseButton.Left,
-        PlatformInput.MouseButton.Right => Wf.MouseButton.Right,
-        PlatformInput.MouseButton.Middle => Wf.MouseButton.Middle,
-        PlatformInput.MouseButton.XButton1 => Wf.MouseButton.XButton1,
-        PlatformInput.MouseButton.XButton2 => Wf.MouseButton.XButton2,
-        _ => Wf.MouseButton.None,
-    };
-
-    private static Wf.InputModifiers Modifiers()
-    {
-        var keys = Keyboard.Modifiers;
-        var modifiers = Wf.InputModifiers.None;
-        if ((keys & ModifierKeys.Alt) != 0) modifiers |= Wf.InputModifiers.Alt;
-        if ((keys & ModifierKeys.Control) != 0) modifiers |= Wf.InputModifiers.Control;
-        if ((keys & ModifierKeys.Shift) != 0) modifiers |= Wf.InputModifiers.Shift;
-        if ((keys & ModifierKeys.Windows) != 0) modifiers |= Wf.InputModifiers.Meta;
-        return modifiers;
-    }
-
-    // 键按字母/数字/功能键三段连续区间做算术映射（两边枚举的这几段都是连续的），其余逐个点名，没点到的报 Unknown。
-    private static Wf.InputKey ToKey(Key key)
-    {
-        if (key >= Key.A && key <= Key.Z) return Wf.InputKey.A + (key - Key.A);
-        if (key >= Key.D0 && key <= Key.D9) return Wf.InputKey.D0 + (key - Key.D0);
-        if (key >= Key.F1 && key <= Key.F12) return Wf.InputKey.F1 + (key - Key.F1);
-
-        return key switch
-        {
-            Key.None => Wf.InputKey.None,
-            Key.Cancel => Wf.InputKey.Cancel,
-            Key.Back => Wf.InputKey.Back,
-            Key.Tab => Wf.InputKey.Tab,
-            Key.Enter => Wf.InputKey.Enter,
-            Key.Escape => Wf.InputKey.Escape,
-            Key.Space => Wf.InputKey.Space,
-            Key.PageUp => Wf.InputKey.PageUp,
-            Key.PageDown => Wf.InputKey.PageDown,
-            Key.End => Wf.InputKey.End,
-            Key.Home => Wf.InputKey.Home,
-            Key.Left => Wf.InputKey.Left,
-            Key.Up => Wf.InputKey.Up,
-            Key.Right => Wf.InputKey.Right,
-            Key.Down => Wf.InputKey.Down,
-            Key.Insert => Wf.InputKey.Insert,
-            Key.Delete => Wf.InputKey.Delete,
-            // 修饰键也要点名：宿主想跟踪「Shift 现在按没按住」只能听它自己的按下与抬起，`Modifiers` 说的是
-            // 「按别的键时谁被按着」。这几个值都在上面三段算术区间之外，不会被那三条 if 抢走。
-            Key.LeftShift => Wf.InputKey.LeftShift,
-            Key.RightShift => Wf.InputKey.RightShift,
-            Key.LeftCtrl => Wf.InputKey.LeftCtrl,
-            Key.RightCtrl => Wf.InputKey.RightCtrl,
-            Key.LeftAlt => Wf.InputKey.LeftAlt,
-            Key.RightAlt => Wf.InputKey.RightAlt,
-            Key.LWin => Wf.InputKey.LWin,
-            Key.RWin => Wf.InputKey.RWin,
-            _ => Wf.InputKey.Unknown,
-        };
-    }
-
     // 悬停把键盘焦点交给能接住它的东西：Delete 才能沿焦点所在子树冒泡到宿主的键路由。
     // 优先交给画出那条线的控件；它不可聚焦时（**模板与 Trimmed 的连线视图默认就是**）退回宿主本身 ——
     // 否则「悬停 + Delete」在生成出来的工程里根本没有路由，而且不报错。
@@ -1307,8 +1243,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
         // target 用路由**已经在维护**的那个指针目标，不再要求「指针停在一条线上」：Ctrl+Z 是树级的键，
         // 指针在空白画布上时链的尽头仍是树（占位/拖拽预览那类旧 sender 也不参与判定）。
-        input.Route(Wf.KeyEventPool.RentKeyDown(
-            ToKey(e.Key), (int)e.Key, Modifiers(), e.IsRepeat, host, input.PointerTarget));
+        WpfInputMapper.KeyDown(input, e.Key, (int)e.Key, e.IsRepeat, host, input.PointerTarget);
 
         // 只吞本层自己那一手管的键。先前无条件吞，于是指针停在一条线上时方向键、翻页键、空格全被吃掉，
         // 画布那段时间对键盘整段无响应；Avalonia 只有 Delete 走得到这里、Jalium 也只吞 Delete，与它们同形。
@@ -1332,8 +1267,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         var input = WorkflowInput.For(viewModel);
-        input.Route(Wf.KeyEventPool.RentKeyUp(
-            ToKey(e.Key), (int)e.Key, Modifiers(), e.IsRepeat, host, input.PointerTarget));
+        WpfInputMapper.KeyUp(input, e.Key, (int)e.Key, e.IsRepeat, host, input.PointerTarget);
     }
 
     private static void OnMouseUp(object sender, MouseButtonEventArgs e)

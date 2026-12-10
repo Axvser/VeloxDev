@@ -7,6 +7,7 @@ using System.Diagnostics;
 using Demo.Workflow;
 using VeloxDev.TransitionSystem;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 
 namespace Demo;
 

@@ -1,6 +1,6 @@
 ﻿using System.Collections.Generic;
 
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.Input;
 
 
 /// <summary>

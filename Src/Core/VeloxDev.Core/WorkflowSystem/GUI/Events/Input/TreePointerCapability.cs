@@ -1,4 +1,4 @@
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.Input;
 
 /// <summary>
 /// Optional capability of a tree's Helper: feed the connection pointer a canvas-local position without building an

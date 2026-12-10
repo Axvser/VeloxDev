@@ -190,7 +190,7 @@ public sealed class WorkflowNodeDragBehavior
         }
 
         // 这一笔按下由节点自己转发（本家没有隧道路由相：链接层挂在交互源上的转发比这里晚，而这里的
-        // 句柄必须先有）。订阅者在节点自己的 InputRelay 上置 PreventDefault，就是「这一次别拖」——
+        // 句柄必须先有）。订阅者在节点自己的 WfInput.InputRelay 上置 PreventDefault，就是「这一次别拖」——
         // 否决了连指针捕获也不做，那一笔要走的定制才拿得到指针。
         if (state.OwnerView is { } owner
             && WorkflowSurfaceBehavior.RouteComponentPress(owner, CanvasPoint(owner, e))?.PreventDefault == true)
@@ -320,7 +320,7 @@ public sealed class WorkflowNodeDragBehavior
                 state.LastPanY = 0d;
                 // 非 Windows 没有可用的按下事件，Started 是这一笔的第一个点 —— 由节点自己转发它。
                 // 转发没有指针位置（PanUpdated 不给），锚点退回节点自己的锚点。订阅者在节点自己的
-                // InputRelay 上置 PreventDefault，就是「这一次别拖」。
+                // WfInput.InputRelay 上置 PreventDefault，就是「这一次别拖」。
                 state.IsPressPrevented =
                     WorkflowSurfaceBehavior.RouteComponentPress(view, null)?.PreventDefault == true;
                 state.IsDragging = !state.IsPressPrevented;

@@ -3,6 +3,7 @@ using Demo.ViewModels.Workflow.Enums;
 using Jalium.UI.Controls;
 using Jalium.UI.Media;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 using Size = VeloxDev.WorkflowSystem.Size;
 using TreeView = Demo.Views.Workflow.TreeView;
 

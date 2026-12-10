@@ -1,4 +1,4 @@
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.Input;
 
 /// <summary>Raised when the pointer leaves a component — or leaves the surface, where the target is null.</summary>
 /// <remarks>

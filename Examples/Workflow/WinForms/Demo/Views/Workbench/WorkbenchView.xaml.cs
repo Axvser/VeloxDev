@@ -13,6 +13,7 @@ using Easel.Visuals.Controls;
 using VeloxDev.AI;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 using WorkflowBehaviors = VeloxDev.WorkflowSystem.AttachedBehaviors;
 using Wf = VeloxDev.WorkflowSystem;
 using VisualPanel = Easel.Visuals.Controls.Panel;
@@ -565,7 +566,7 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
 
         var input = Wf.WorkflowInput.For(tree);
         _surfaceInput = input;
-        if (tree.GetHelper() is Wf.IInputEvents events)
+        if (tree.GetHelper() is IInputEvents events)
         {
             events.Input.PointerPressed += OnSurfacePointerPressed;
             events.Input.KeyDown += OnSurfaceKeyDown;
@@ -580,7 +581,7 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
             return;
         }
 
-        if (input.Tree.GetHelper() is Wf.IInputEvents events)
+        if (input.Tree.GetHelper() is IInputEvents events)
         {
             events.Input.PointerPressed -= OnSurfacePointerPressed;
             events.Input.KeyDown -= OnSurfaceKeyDown;
@@ -588,19 +589,19 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
         }
 
         // Clear the routed hover target before the tree goes away; otherwise the last link stays lit.
-        input.Route(new Wf.PointerExitedEventArgs(
-            new Wf.Anchor(), Wf.InputModifiers.None, this, null, new Wf.WorkflowEventHandle()));
+        input.Route(new PointerExitedEventArgs(
+            new Wf.Anchor(), InputModifiers.None, this, null, new Wf.WorkflowEventHandle()));
         _surfaceInput = null;
     }
 
-    private void OnSurfacePointerPressed(object? sender, Wf.PointerPressedEventArgs e)
+    private void OnSurfacePointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (e.Handle.PreventDefault)
         {
             return;
         }
 
-        if (e.Button == Wf.MouseButton.Right
+        if (e.Button == MouseButton.Right
             && e.Target is Wf.INodeComponent node
             && ShowNodeLayoutMenu(node, e.Position))
         {
@@ -608,7 +609,7 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
             return;
         }
 
-        if (e.Modifiers.HasFlag(Wf.InputModifiers.Control))
+        if (e.Modifiers.HasFlag(InputModifiers.Control))
         {
             if (e.Target is Wf.INodeComponent selected)
             {
@@ -617,21 +618,21 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
 
             e.Handle.PreventDefault = true;
         }
-        else if (e.Target is null && e.Modifiers.HasFlag(Wf.InputModifiers.Shift))
+        else if (e.Target is null && e.Modifiers.HasFlag(InputModifiers.Shift))
         {
             // Shift-drag on the empty canvas belongs to the host.
             e.Handle.PreventDefault = true;
         }
     }
 
-    private void OnSurfaceKeyDown(object? sender, Wf.KeyDownEventArgs e)
+    private void OnSurfaceKeyDown(object? sender, KeyDownEventArgs e)
     {
         if (_surfaceInput is not { } input || e.Handle.PreventDefault)
         {
             return;
         }
 
-        if (e.Key == Wf.InputKey.Delete)
+        if (e.Key == InputKey.Delete)
         {
             if (input.HoveredLink is not { } hovered)
             {
@@ -647,17 +648,17 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
             return;
         }
 
-        if (!e.Modifiers.HasFlag(Wf.InputModifiers.Control))
+        if (!e.Modifiers.HasFlag(InputModifiers.Control))
         {
             return;
         }
 
-        var redo = e.Modifiers.HasFlag(Wf.InputModifiers.Shift);
-        if (e.Key == Wf.InputKey.Z && !redo)
+        var redo = e.Modifiers.HasFlag(InputModifiers.Shift);
+        if (e.Key == InputKey.Z && !redo)
         {
             input.Tree.UndoCommand.Execute(null);
         }
-        else if (e.Key == Wf.InputKey.Y || (e.Key == Wf.InputKey.Z && redo))
+        else if (e.Key == InputKey.Y || (e.Key == InputKey.Z && redo))
         {
             input.Tree.RedoCommand.Execute(null);
         }
@@ -669,9 +670,9 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
         e.Handle.PreventDefault = true;
     }
 
-    private void OnSurfacePointerWheel(object? sender, Wf.PointerWheelEventArgs e)
+    private void OnSurfacePointerWheel(object? sender, PointerWheelEventArgs e)
     {
-        if (!e.Modifiers.HasFlag(Wf.InputModifiers.Shift) || _surfaceInput is not { } input)
+        if (!e.Modifiers.HasFlag(InputModifiers.Shift) || _surfaceInput is not { } input)
         {
             return;
         }

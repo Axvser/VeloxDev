@@ -6,6 +6,7 @@ using System.Windows.Media;
 using Demo.Workflow;
 using VeloxDev.TransitionSystem;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 
 namespace Demo.Views.Workflow;
 
