@@ -68,6 +68,63 @@ public static class WorkflowEngine
     public static WorkflowRunContext CreateRun(ITreeComponent? tree = null)
         => WorkflowRunContext.Create(tree);
 
+    /// <summary>Compiles every valid entry point on <paramref name="tree"/> as a general plan.</summary>
+    /// <param name="tree">The tree whose valid entry points are compiled.</param>
+    /// <param name="options">Plan-compilation tuning values; <see langword="null"/> analyzes every graph.</param>
+    /// <param name="ct">Cancels pending entry-point evaluation and the compilation.</param>
+    /// <returns>One plan-bearing compiled graph per entry point, in mount order.</returns>
+    /// <exception cref="WorkflowCompilationException">No entry point is currently valid, or compilation failed.</exception>
+    /// <remarks>
+    /// Accepted PNFJ graphs still return the structured segment tree (mode <see cref="GraphMode.Pnfj"/>, no plan)
+    /// when <see cref="CompilePlanOptions.RequestedMode"/> is <see langword="null"/>. Set a general mode to force a
+    /// plan for a PNFJ-shaped graph.
+    /// </remarks>
+    public static async Task<IReadOnlyList<CompiledGraph>> CompilePlanAsync(
+        ITreeComponent tree,
+        CompilePlanOptions? options = null,
+        CancellationToken ct = default)
+    {
+        if (tree is null) throw new ArgumentNullException(nameof(tree));
+
+        var valid = await CompileEntryPointRegistry.SnapshotAsync(tree, ct).ConfigureAwait(false);
+        var entries = valid.OfType<INodeComponent>().ToArray();
+        return await CompilePlanGraphsAsync(
+            entries,
+            options,
+            ct,
+            "No entry point is currently valid on this tree; implement ICompileEntryPoint and call NotifyChangedAsync when its status changes.")
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Compiles the entry points among an explicit batch of nodes as general plans.</summary>
+    /// <param name="nodes">Candidate nodes; those that implement <see cref="ICompileEntryPoint"/> and are open are compiled.</param>
+    /// <param name="options">Plan-compilation tuning values; <see langword="null"/> analyzes every graph.</param>
+    /// <param name="ct">Cancels the compilation.</param>
+    /// <returns>One plan-bearing compiled graph per entry point, in the batch's order.</returns>
+    /// <exception cref="WorkflowCompilationException">A candidate is not mounted, none is an entry point, or compilation failed.</exception>
+    public static async Task<IReadOnlyList<CompiledGraph>> CompilePlanAsync(
+        IReadOnlyList<INodeComponent> nodes,
+        CompilePlanOptions? options = null,
+        CancellationToken ct = default)
+    {
+        if (nodes is null) throw new ArgumentNullException(nameof(nodes));
+
+        var entries = new List<INodeComponent>();
+        foreach (var candidate in nodes)
+        {
+            if (candidate is not ICompileEntryPoint entryPoint) continue;
+            ThrowIfNotMounted(candidate);
+            if (CompileEntryPointRegistry.IsOpen(entryPoint)) entries.Add(candidate);
+        }
+
+        return await CompilePlanGraphsAsync(
+            entries,
+            options,
+            ct,
+            "None of the supplied nodes is an entry point for this compilation; implement ICompileEntryPoint and return true from IsEntryPoint().")
+            .ConfigureAwait(false);
+    }
+
     private static void ThrowIfNotMounted(INodeComponent node)
     {
         if (node.Parent is ITreeComponent) return;
@@ -114,6 +171,57 @@ public static class WorkflowEngine
                     options.RouteKeyResolver,
                     options.ConfigureContext).ConfigureAwait(false);
                 graphs.AddRange(compiled);
+            }
+            catch (WorkflowCompilationException)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                throw new WorkflowCompilationException(new[]
+                {
+                    new WorkflowCompilationError(
+                        "CompileFailed",
+                        exception.Message,
+                        entry,
+                        exception),
+                });
+            }
+        }
+
+        return graphs;
+    }
+
+    // 计划通道与结构化通道共用入口判定；差别只在于传给编译器的是 CompilePlanRequest。
+    private static async Task<IReadOnlyList<CompiledGraph>> CompilePlanGraphsAsync(
+        IReadOnlyList<INodeComponent> entries,
+        CompilePlanOptions? options,
+        CancellationToken ct,
+        string missingEntryMessage)
+    {
+        options ??= new CompilePlanOptions();
+
+        if (entries.Count == 0)
+        {
+            throw new WorkflowCompilationException(new[]
+            {
+                new WorkflowCompilationError("EntryNotFound", missingEntryMessage),
+            });
+        }
+
+        foreach (var entry in entries) ThrowIfNotMounted(entry);
+
+        var compiler = (IPlanCompiler)new CompilerViewModel();
+        var graphs = new List<CompiledGraph>();
+        foreach (var entry in entries)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var graph = await compiler.CompileAsync(
+                    new CompilePlanRequest(entry, CompileRole.Root, options),
+                    ct).ConfigureAwait(false);
+                graphs.Add(graph);
             }
             catch (WorkflowCompilationException)
             {

@@ -17,8 +17,9 @@ internal static class GraphTopologyBuilder
         IEngineSignalPort? signalPort = null,
         Func<INodeComponent, Task<object?>>? routeKeyResolver = null,
         Action<CompileContext>? configureContext = null,
-        IWorkflowServiceProvider? services = null)
-        => BuildAsync(new[] { start }, ct, signalPort, routeKeyResolver, configureContext, services);
+        IWorkflowServiceProvider? services = null,
+        ISet<INodeComponent>? restrictTo = null)
+        => BuildAsync(new[] { start }, ct, signalPort, routeKeyResolver, configureContext, services, restrictTo);
 
     public static async Task<GraphTopology> BuildAsync(
         IReadOnlyList<INodeComponent> starts,
@@ -26,7 +27,8 @@ internal static class GraphTopologyBuilder
         IEngineSignalPort? signalPort = null,
         Func<INodeComponent, Task<object?>>? routeKeyResolver = null,
         Action<CompileContext>? configureContext = null,
-        IWorkflowServiceProvider? services = null)
+        IWorkflowServiceProvider? services = null,
+        ISet<INodeComponent>? restrictTo = null)
     {
         if (starts is null) throw new ArgumentNullException(nameof(starts));
 
@@ -42,7 +44,10 @@ internal static class GraphTopologyBuilder
 
         void Discover(INodeComponent node)
         {
-            if (node is null || !discovered.Add(node)) return;
+            // restrictTo 只用于反向锥：锥外的槽连接既不登记节点也不进入拓扑。
+            if (node is null) return;
+            if (restrictTo is not null && !restrictTo.Contains(node)) return;
+            if (!discovered.Add(node)) return;
             nodeIndex[node] = nodes.Count;
             nodes.Add(node);
             queue.Enqueue(node);
@@ -56,7 +61,7 @@ internal static class GraphTopologyBuilder
             ct.ThrowIfCancellationRequested();
             var node = queue.Dequeue();
             var outgoing = await ReadOutgoingAsync(
-                node, nodeIndex, port, routeKeyResolver, configureContext, services, ct).ConfigureAwait(false);
+                node, nodeIndex, port, routeKeyResolver, configureContext, services, restrictTo, ct).ConfigureAwait(false);
 
             foreach (var edge in outgoing)
             {
@@ -80,6 +85,7 @@ internal static class GraphTopologyBuilder
         Func<INodeComponent, Task<object?>>? routeKeyResolver,
         Action<CompileContext>? configureContext,
         IWorkflowServiceProvider? services,
+        ISet<INodeComponent>? restrictTo,
         CancellationToken ct)
     {
         var result = new List<TopologyEdge>();
@@ -104,6 +110,7 @@ internal static class GraphTopologyBuilder
                 foreach (var target in entry.Value)
                 {
                     if (target is null) continue;
+                    if (restrictTo is not null && !restrictTo.Contains(target)) continue;
                     FindSlotPair(node, target, out var senderSlot, out var receiverSlot);
                     result.Add(new TopologyEdge(
                         node, target, senderSlot, receiverSlot, entry.Key, IsConditional: true));
@@ -126,6 +133,7 @@ internal static class GraphTopologyBuilder
                 if (receiver is null) continue;
                 var target = receiver.Parent;
                 if (target is null) continue;
+                if (restrictTo is not null && !restrictTo.Contains(target)) continue;
 
                 var compile = new CompileContext
                 {
