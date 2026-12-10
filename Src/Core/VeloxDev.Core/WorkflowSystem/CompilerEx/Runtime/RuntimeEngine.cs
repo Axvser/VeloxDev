@@ -281,8 +281,8 @@ public sealed class RuntimeEngine
             ExecutionReportLevel? reported;
             try
             {
-                await DriveAsync(node, context, bindings, ct);
-                reported = ReportedLevel(context, state);
+                var drive = await DriveAsync(node, context, bindings, ct);
+                reported = drive.Error is null ? drive.ReportedLevel : ExecutionReportLevel.Error;
             }
             catch (OperationCanceledException)
             {
@@ -290,7 +290,7 @@ public sealed class RuntimeEngine
             }
             catch (Exception)
             {
-                // DriveAsync 已在 catch 里记过 Error（也就是 Error 档）、问过重试策略，并把 Data 置空。
+                // 驱动入口外的异常（例如暂停门自己抛出）同样按 Error 档处理。
                 reported = ExecutionReportLevel.Error;
             }
 
@@ -412,7 +412,10 @@ public sealed class RuntimeEngine
         // 目标正好是路由器时也走这一支：**只重选路、不重算**（路由器自己的 ReceiveAsync 不驱动）。
         if (redirectTarget is not int target || target < routerOrder)
         {
-            await DriveAsync(branch.Router, context, bindings, ct);
+            var drive = await DriveAsync(branch.Router, context, bindings, ct);
+            // 路由器驱动失败在原实现里会穿出 RunBranchAsync；保持原样，通用执行器才改用返回结果。
+            if (drive.Error is { } routerFailure)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(routerFailure).Throw();
         }
         else if (state is not null && state.TryGetRegisteredOutput(branch.Router, out var routerOutput))
         {
@@ -598,134 +601,25 @@ public sealed class RuntimeEngine
 
     // 编译序只认绑定表：节点上的 NodeCompiled 观察副本是通知，改它不该能改运行行为。
     // 不在图里的节点（别的编译产物 / 未编译）一律 -1。
-    private static int NodeOrder(
-        IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings, INodeComponent node)
-        => bindings.TryGetValue(node, out var info) ? info.Order : -1;
+    internal static int NodeOrder(
+        IReadOnlyDictionary<INodeComponent, NodeCompileInfo>? bindings, INodeComponent node)
+        => bindings is not null && bindings.TryGetValue(node, out var info) ? info.Order : -1;
 
     // 沿 Sources 反向可达即上游。用它而不是 Order 比较：分属两支的节点 Order 可以一大一小，
     // 但它们之间并没有可回退的先后关系。
     private static bool IsUpstreamOf(INodeComponent node, INodeComponent target)
         => node.SearchReverseNodes().Any(candidate => ReferenceEquals(candidate, target));
 
-    // 驱动一个节点：注入 IRuntimeContext、经 ReceiveAsync 执行、把返回值写回 Data 供下游链式传递。
-    // 抛异常照旧记 Error 再抛（RunExecuteAsync 决定谁来安排下一步）—— 除非配了重试策略并愿意再给一次机会。
-    // 报了错或抛异常的驱动记成「返回 null」交给下游；只是警告的，值照传（提醒不该吃掉结果）。
-    private static async Task DriveAsync(
+    // 节点驱动整套行为在 DefaultNodeDriver；这里只把引擎已经解析好的绑定表交给它。
+    private static Task<NodeDriveResult> DriveAsync(
         INodeComponent node, IRuntimeContext context,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings, CancellationToken ct)
-    {
-        if (node is null || context is null) return;
-        var capabilities = context as IRuntimeServices;
-        var state = context as IRuntimeState;
-        var timeoutCapabilities = context as IRuntimeServices;
+        => DefaultNodeDriver.Instance.DriveCoreAsync(node, context, bindings, plan: null, ct);
 
-        // 暂停点：每个节点驱动前问一次，节点体内绝不打断（与工具层「半个变更不允许中途丢弃」同一条规矩）。
-        // 只在门真的关上时才写 Status —— 开着的门不该让会话每过一个节点闪一次 "Paused"。
-        if (capabilities?.ExecutionGate is { } gate)
-        {
-            var wait = gate.WaitAsync(ct);
-            if (wait.IsCompleted)
-            {
-                await wait;   // 门开着：不产生 await 让位，也不动 Status
-            }
-            else
-            {
-                context.Status = "Paused";
-                try { await wait; }
-                finally { context.Status = "Running"; }
-            }
-        }
-
-        if (context.Target is { } target && ReferenceEquals(node, target))
-        {
-            context.TargetReached = true;
-            ObserveComponent(context, PipelineObservationKind.NodeTargetReached, node);
-        }
-        // Execution status code = compile-time fixed number (stop nodes with Order = -1 are not driven, but keep the status code).
-        bindings.TryGetValue(node, out var info);
-        if (info is not null)
-            context.CurrentOrder = info.Order;
-        if (capabilities is null || capabilities.LogsEnabled)
-            context.Log(node.GetType().Name);
-
-        // 记下这次驱动的是哪个节点：节点经 context.ErrorAsync/WarnAsync 报错时要带进结构化记录。
-        // 扇出里必须写在门面上 —— 写在会话上会被交错的分支互相覆盖。
-        // 幂等键同样按「当前节点」写：RunId 决定运行，Order 决定逻辑节点；重试/重驱/恢复都拿到同一个键，
-        // 不同 run 或不同节点则不同。
-        var idempotencyKey = $"{context.RunId ?? string.Empty}:{(info is null ? -1 : info.Order)}";
-        if (state is not null) state.CurrentNode = node;
-        if (state is not null) state.CurrentIdempotencyKey = idempotencyKey;
-
-        // 节点即将收到的载荷。留一份是为了重试从同一个输入开始，而不是接着失败那次留下的半成品。
-        var input = context.Data;
-        var failures = 0;
-        while (true)
-        {
-            var startedAt = Stopwatch.GetTimestamp();
-            await ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeStarted, node, null, TimeSpan.Zero, ct);
-
-            try
-            {
-                // Join injection: when compile-time registered inputs are plural (Count > 1) → the bare Data is
-                // overridden with a read-only "source Node → output" dictionary; the node reads each upstream
-                // result in ReceiveAsync via context.Data is IGroupData.
-                if (info?.InputNodes is { Count: > 1 } inputs)
-                {
-                    context.Data = new GroupData(context.CollectGroupedInputs(inputs));
-                    ObserveComponent(context, PipelineObservationKind.NodeInputAggregated, node, inputs);
-                }
-
-                var nodeTimeout = timeoutCapabilities?.NodeTimeoutPolicy?.TimeoutFor(node, context)
-                                  ?? timeoutCapabilities?.NodeTimeout;
-                var result = nodeTimeout is { } bound
-                    ? await ReceiveWithTimeoutAsync(node, context, bound, ct)
-                    : await ReceiveAsyncViaEngineAsync(node, context, ct);
-
-                // 报了错 ⇒ 这次驱动视为返回 null（日志已经忠实记下）；只是警告 ⇒ 值照常传下去，提醒不该吃掉结果。
-                if (ReportedLevel(context, state) == ExecutionReportLevel.Error) result = null;
-
-                context.RegisterOutput(node, result);   // register the output after driving, for downstream join points to aggregate
-                context.Data = result;
-                await ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeSucceeded, node, null, ElapsedSince(startedAt), ct);
-                // 扇出内部的分支不逐节点保存：检查点在组边界保存一次，避免把半组产物写成恢复点。
-                if (context is not IBranchExecutionScope)
-                    await SaveCheckpointAsync(capabilities, state, context, ct);
-                return;
-            }
-            catch (OperationCanceledException)
-            {
-                ObserveComponent(context, PipelineObservationKind.NodeCancelled, node);
-                throw;   // 取消从不重试
-            }
-            catch (Exception ex)
-            {
-                failures++;
-                var elapsed = ElapsedSince(startedAt);
-                await ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeFailed, node, ex.Message, elapsed, ct);
-
-                var delay = await NextRetryAsync(capabilities, context, node, ex, failures, elapsed, ct);
-                if (delay is { } wait)
-                {
-                    // 重试不是新一轮：Attempt 数的是「过图的趟数」，同时是产物表的戳，重试时动它会让汇合聚合跟着变。
-                    context.Log($"[Retry {failures}] {node.GetType().Name}: {ex.Message}");
-                    await ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeRetried, node, failures.ToString(), TimeSpan.Zero, ct);
-                    await Task.Delay(wait, ct);
-                    context.Data = input;
-                    continue;
-                }
-
-                await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Node, node, ex.Message, ex, ct);
-                context.RegisterOutput(node, null);   // 同上：抛异常的这次驱动同样记为「返回 null」
-                context.Data = null;
-                throw;
-            }
-        }
-    }
-
-    private static IEngineSignalPort SignalPortOf(IRuntimeContext context)
+    internal static IEngineSignalPort SignalPortOf(IRuntimeContext context)
         => (context as RuntimeContext)?.SignalPort ?? DefaultEngineSignalPort.Instance;
 
-    private static EngineSignalContext RuntimeSignalContext(
+    internal static EngineSignalContext RuntimeSignalContext(
         IEngineSignal signal, INodeComponent node, IRuntimeContext context)
         => new(
             signal,
@@ -736,78 +630,10 @@ public sealed class RuntimeEngine
             null,
             (context as RuntimeContext)?.SignalPublisher ?? NoOpEngineSignalPublisher.Instance);
 
-    // 信号优先；没有 handler / NotHandled 时回退到自驱动入口 ReceiveAsync。
-    private static async Task<object?> ReceiveAsyncViaEngineAsync(
-        INodeComponent node, IRuntimeContext context, CancellationToken ct)
-    {
-        var signal = new ReceiveSignal(context);
-        var response = await SignalPortOf(context)
-            .SendAsync(node, signal, RuntimeSignalContext(signal, node, context), ct)
-            .ConfigureAwait(false);
-
-        if (response.Handled) return response.Value;
-
-        var helper = node.GetHelper();
-        return helper is null ? null : await helper.ReceiveAsync(context, ct).ConfigureAwait(false);
-    }
-
-    // 节点级超时：把 ReceiveAsync 与定时器赛跑。节点不配合取消时也不在这里等它 —— 任务被放弃并观察其异常。
-    private static async Task<object?> ReceiveWithTimeoutAsync(
-        INodeComponent node, IRuntimeContext context, TimeSpan timeout, CancellationToken ct)
-    {
-        if (timeout < TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(timeout), timeout, "A node timeout cannot be negative.");
-
-        using var nodeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var receive = ReceiveAsyncViaEngineAsync(node, context, nodeCts.Token);
-        var delay = Task.Delay(timeout, ct);
-        var completed = await Task.WhenAny(receive, delay).ConfigureAwait(false);
-
-        if (ReferenceEquals(completed, receive))
-            return await receive.ConfigureAwait(false);
-
-        if (ct.IsCancellationRequested)
-            throw new OperationCanceledException(ct);
-
-        nodeCts.Cancel();
-        _ = receive.ContinueWith(
-            static task => _ = task.Exception,
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
-        ObserveComponent(context, PipelineObservationKind.NodeTimedOut, node, timeout);
-        throw new TimeoutException($"Node '{node.GetType().Name}' exceeded its timeout of {timeout}.");
-    }
-
-    // 问一次重试策略：失败的那次还能不能再来一次。返回等待时长 = 再来，null = 交回引擎原有路径。
-    // 只有抛出的异常会被问，而且节点自己请求过重定向时不问 —— Error()/Warn() 是节点选择的控制流，不是待重试的失败。
-    // 策略自己抛异常当作「不再试」：宿主的 bug 不该顶替节点本来的失败。
-    private static async Task<TimeSpan?> NextRetryAsync(
-        IRuntimeServices? capabilities, IRuntimeContext context, INodeComponent node, Exception error, int failures,
-        TimeSpan elapsed, CancellationToken ct)
-    {
-        if (context.RedirectRequested) return null;
-        if (capabilities?.RetryPolicy is not { } policy) return null;
-
-        try
-        {
-            return await policy.NextRetryAsync(new NodeFailure(node, error, failures, elapsed), ct);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            context.Log($"[Retry] {node.GetType().Name} was not retried: the policy failed to decide ({ex.Message}).");
-            return null;
-        }
-    }
-
     // 按引擎原有方式记一次失败（一行日志），并把同一条失败交给可选的 sink。
-    private static async Task ReportErrorAsync(
+    internal static async Task ReportErrorAsync(
         IRuntimeServices? capabilities, IRuntimeState? state, IRuntimeContext context,
-        IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
+        IReadOnlyDictionary<INodeComponent, NodeCompileInfo>? bindings,
         ExecutionFailurePhase phase, INodeComponent? node,
         string message, Exception? error, CancellationToken ct)
     {
@@ -818,7 +644,7 @@ public sealed class RuntimeEngine
     // 只交给 sink、不写日志：日志里已经有这条失败，或者本就不该有（宿主主动取消不是错误）。
     private static async Task NotifyErrorAsync(
         IRuntimeServices? capabilities, IRuntimeState? state, IRuntimeContext context,
-        IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
+        IReadOnlyDictionary<INodeComponent, NodeCompileInfo>? bindings,
         ExecutionFailurePhase phase, INodeComponent? node,
         string message, Exception? error, CancellationToken ct)
     {
@@ -863,7 +689,7 @@ public sealed class RuntimeEngine
 
     // 发一条观察给可选的观察者，它拿它做什么都不影响运行：抛异常只换回一行日志。
     // 与日志写入器的契约正好相反（那边失败本身就是证据，必须上报），观察不是证据。
-    private static Task ObserveAsync(
+    internal static Task ObserveAsync(
         IRuntimeServices? capabilities, IRuntimeState? state, IRuntimeContext context,
         ExecutionObservationKind kind, INodeComponent? node,
         string? detail, TimeSpan elapsed, CancellationToken ct)
@@ -968,7 +794,7 @@ public sealed class RuntimeEngine
     }
 
     // 定向观察：主体是该组件，组件与 DI sink 都收。
-    private static void ObserveComponent(
+    internal static void ObserveComponent(
         IRuntimeContext context,
         PipelineObservationKind kind,
         INodeComponent node,
@@ -1057,7 +883,7 @@ public sealed class RuntimeEngine
     }
 
     // 每成功驱动一个节点就把位置写下来（配了 store 才做）。写不下来不改变运行：一行日志，照常往下走。
-    private static Task SaveCheckpointAsync(
+    internal static Task SaveCheckpointAsync(
         IRuntimeServices? capabilities, IRuntimeState? state, IRuntimeContext context,
         CancellationToken ct, bool force = false)
     {
@@ -1088,10 +914,6 @@ public sealed class RuntimeEngine
             context.Log($"[Checkpoint] the run's place was not saved: {ex.Message}");
         }
     }
-
-    // 这次驱动报的级别：门面自带一份（分支私有，与 Data 同理），不在门面上时读会话。
-    private static ExecutionReportLevel? ReportedLevel(IRuntimeContext context, IRuntimeState? state)
-        => state?.ReportedLevel;
 
     // 距某个 Stopwatch.GetTimestamp 读数过了多久，供观察事件用。
     private static TimeSpan ElapsedSince(long timestamp)

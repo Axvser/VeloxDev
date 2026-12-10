@@ -17,8 +17,8 @@
 
 **`AsyncLocal` 不能做流隔离**：它的写入**不跨帧回流给调用方**，而这个引擎的交接恰恰跨帧 ——
 
-- `DriveAsync` 在**自己的延续**里写 `context.Data`，由**调用它的** `RunExecuteAsync` 读走（链式传递）；
-- 节点里调 `Error()` 在**节点帧**里置旗标，由 `DriveAsync` 的延续读走（重定向判定）。
+- `DefaultNodeDriver.DriveAsync` 在**自己的延续**里写 `context.Data`，由**调用它的** `RunExecuteAsync` 读走（链式传递）；
+- 节点里调 `Error()` 在**节点帧**里置旗标，由 `DefaultNodeDriver` 的延续读走（重定向判定）。
 
 按 AsyncLocal 改会得到「扇出载荷为空」「重定向没发生」（`FanoutParallel_RestoresSourcePayload_BeforeEachBranch`、`RedirectToPredecessor_SkipsPrefixOnRerun_CountsNodesPerPass` 钉住）。旗标又**必须**跨帧（节点只拿得到 `context` 一个对象，没法把归属传给别的容器），成立的形态是「每分支一个对象」：
 
@@ -36,14 +36,14 @@
 - **重定向**：多个分支同时请求时**分支序最先者胜**，其余写一行日志忽略。「最先」实现为**按编译顺序**而非按墙钟先到，为的是让一轮运行可复现。
 - **`Data`**：跑完留下**最后一支**的载荷，与串行时留下的残留值逐字一致（Agent 工具在 `RunAsync` 返回后读它，见 `WorkflowAgentToolkit` 的结果 JSON）。
 - **异常语义**：`Task.WhenAll` 下一个分支抛异常时整组跑完再抛，不立即中止兄弟。节点异常在它自己的驱动里就被消化成「报告 + 记 null」（§六），到不了 `Task.WhenAll`。
-- 产物表 `_outputs`、完成列表 `_completed` 与黑板 `_variables` 共用 `RuntimeContext._stateGate`：`RegisterOutput` / `ResetOutputs` / `Snapshot` / `CollectGroupedInputs` / `Set` / `TryGet` 都在它下面读写。这把锁不是可选的 —— 宿主没有 `SynchronizationContext` 时（`WorkflowAgentToolkit` 的 `new RuntimeEngine().RunAsync`、CLI），或节点内任一处 `ConfigureAwait(false)` 之后，两条分支的续体会落在池线程；`DriveAsync` 每节点成功后调 `SaveCheckpointAsync` → `Snapshot()` 枚举产物表，是最短的一条并发路径。
+- 产物表 `_outputs`、完成列表 `_completed` 与黑板 `_variables` 共用 `RuntimeContext._stateGate`：`RegisterOutput` / `ResetOutputs` / `Snapshot` / `CollectGroupedInputs` / `Set` / `TryGet` 都在它下面读写。这把锁不是可选的 —— 宿主没有 `SynchronizationContext` 时（`WorkflowAgentToolkit` 的 `new RuntimeEngine().RunAsync`、CLI），或节点内任一处 `ConfigureAwait(false)` 之后，两条分支的续体会落在池线程；`DefaultNodeDriver.DriveAsync` 每节点成功后调 `SaveCheckpointAsync` → `Snapshot()` 枚举产物表，是最短的一条并发路径。
 - 日志用另一把 `_logsGate`：取号、`ILogWriter.Write`、`_logs.Add` 在同一临界区完成，所以 `Logs` 的次序与序号一致；`SnapshotLogs` 从同一把锁取副本。直接枚举 `Logs` 跨追加会抛（版本检查 / `Count`→`CopyTo`），工具侧一律用 `SnapshotLogs` —— `RuntimeContextLogConcurrencyTests.EnumeratingTheLiveCollectionAcrossAMutation_Throws` 用阻塞枚举器把这条钉住。两把锁不嵌套。
 
 ## 四、编译身份归编译产物；Node 侧接口分两类
 
 **身份存在图上，不在节点上。** `CompilerViewModel.AssignCompileIdentity` 把 `NodeCompileInfo` 写进 `CompiledGraph.CompileBindings`（每个节点一条，`WorkflowReferenceEqualityComparer`），所有子图共享同一份；`graph.TryGetCompileInfo(node)` 是唯一读取口。引擎不靠节点提供任何状态：
 
-- `RuntimeEngine.NodeOrder` / `DriveAsync`（`CurrentOrder` 与汇合注入）/ `NotifyErrorAsync` / `CompensateAsync` 都从绑定表取；`RuntimeEngine.RunAsync` 把表随调用链下传，并写进 `RuntimeContext.CompileBindings` 供 `ReportNodeAsync` 与 `IsCurrentPassOrPreserved` 使用。
+- `RuntimeEngine.NodeOrder` / `DefaultNodeDriver.DriveAsync`（`CurrentOrder` 与汇合注入）/ `NotifyErrorAsync` / `CompensateAsync` 都从绑定表取；`RuntimeEngine.RunAsync` 把表随调用链下传，并写进 `RuntimeContext.CompileBindings` 供 `ReportNodeAsync` 与 `IsCurrentPassOrPreserved` 使用。
 - 绑定表**不进序列化**：`SerializeCompiledGraph` 往返后的图对所有节点返回 false，Order = -1。
 
 Node 侧接口按方向分：
@@ -59,7 +59,7 @@ Node 侧接口按方向分：
 
 | | 广播路径 | 编译执行 |
 |---|---|---|
-| `context.Sender` / `Receiver` | 由 `StandardEx/WorkflowNodeEx.cs` 的 `StandardBroadcastAsync` / `StandardReverseBroadcastAsync` 构造 `TaskContext(parameter, sender, receiver)` 填上真实上下游 slot | **恒为 `null`** —— `DriveAsync` 从不给 `RuntimeContext` 的 `_sender`/`_receiver` 赋值（代码级核对；未做运行时验证） |
+| `context.Sender` / `Receiver` | 由 `StandardEx/WorkflowNodeEx.cs` 的 `StandardBroadcastAsync` / `StandardReverseBroadcastAsync` 构造 `TaskContext(parameter, sender, receiver)` 填上真实上下游 slot | **恒为 `null`** —— `DefaultNodeDriver.DriveAsync` 从不给 `RuntimeContext` 的 `_sender`/`_receiver` 赋值（代码级核对；未做运行时验证） |
 | 多输入节点的输入 | 按 slot 广播 | 只有 `InputNodes.Count > 1` 才聚合成 `GroupData`，否则是单值 `Data` |
 
 ## 六、两档报告：`Warn` 只是提醒，`Error`（与未捕获的异常）主动停止
@@ -71,9 +71,9 @@ Node 侧接口按方向分：
 | `Error()`，或抛异常（重试耗尽后） | 问它的决定 → 重定向或继续 | 有宿主 `HostRedirect` 时问它；否则 **整轮结束**：`CurrentOrder = -1`、`EndedWithError = true`、Status `"Stopped"`、Outcome `Failed` |
 
 - **宿主兜底**：`RuntimeContext.HostRedirect`（不在 `IRuntimeContext` 上，与 pause / observer / retry / error sink / compensator 同一批，靠转型到具体类取）只在节点**没有**回答 `ResolveRedirect` 时被问。返回上游节点 ⇒ 与节点契约走同一条重跑路径；返回 `null` ⇒ 照旧结束；返回非上游 ⇒ **结束**而不是像节点契约那样忽略；策略抛异常 ⇒ `Redirect` 档失败并结束。回答了 `ResolveRedirect` 的节点自己拥有决定权，包括返回 `null` 继续 —— 宿主不覆盖它。测试见 `RuntimeRedirectTests` 的 `HostRedirect` 用例。
-- 判据是 `RuntimeContext.ReportedLevel`（`ExecutionReportLevel?`：null / Warning / Error），由 `Error()`/`Warn()` 写；**抛异常那支由 `DriveAsync` 的 catch 调 `context.Error(...)` 写同一档** —— 所以异常没有单独的通道，它就是 Error 档。`IRuntimeContext.RedirectRequested` 是从 `ReportedLevel` **派生**的（契约上的 bool 没动，赋 `true` 按 Error 算）。
-- **警告不吃掉结果**：`DriveAsync` 只在 Error 档把这次驱动记成「返回 null」+ `RegisterOutput(node, null)`；Warn 档节点返回什么，下游就收到什么（汇合点里读到的是那个值，不是 null）。
-- **级别是分支私有的**：门面自带一份（与 `Data`/`CurrentNode` 同理）—— 写在会话上，交错的两个分支会互相覆盖。引擎读它走 `RuntimeEngine.ReportedLevel(context, session)`。
+- 判据是 `RuntimeContext.ReportedLevel`（`ExecutionReportLevel?`：null / Warning / Error），由 `Error()`/`Warn()` 写；**抛异常那支由 `DefaultNodeDriver.DriveAsync` 的 catch 调 `context.Error(...)` 写同一档** —— 所以异常没有单独的通道，它就是 Error 档。`IRuntimeContext.RedirectRequested` 是从 `ReportedLevel` **派生**的（契约上的 bool 没动，赋 `true` 按 Error 算）。
+- **警告不吃掉结果**：`DefaultNodeDriver.DriveAsync` 只在 Error 档把这次驱动记成「返回 null」+ `RegisterOutput(node, null)`；Warn 档节点返回什么，下游就收到什么（汇合点里读到的是那个值，不是 null）。
+- **级别是分支私有的**：门面自带一份（与 `Data`/`CurrentNode` 同理）—— 写在会话上，交错的两个分支会互相覆盖。驱动读它走 `IRuntimeState.ReportedLevel`（门面自带一份）。
 - **请求回退的这一趟在请求点结束**：`RunExecuteAsync` 接受合法目标后跳出当前链，`RunGraphAsync` 看到 `PendingRedirectTarget` 非空就不再驱动后续 entry；下一趟从 target 起重算（`DemoGraphTests.ANewRun_ClearsThePreviousRunsNodeStatuses` 钉住）。
 - **`ResolveRedirect` 返回的是节点，不是 Order**：引擎用 `NodeOrder` 把它映射成执行位置，并用 `SearchReverseNodes` 校验它确实是请求节点的上游、且 `Order >= 0`（在本次编译图里）；否则写一行日志忽略。实现者因此不需要知道编译序号，也不会把兄弟分支或无关链误当成「更早」。`PendingRedirectTarget` 仍是 `int`，检查点与产物收集形状不变。
 - demo 的 [`PythonHelper.cs`](../../../Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/PythonHelper.cs) 的 `ReceiveAsync` 里，`WarnAsync("Python script is empty; nothing to run.")` 对应「这一支没东西可跑」，末尾 `catch (Exception ex)` 里的 `throw` 对应「没有任何下游能绕过它」。生产实现者是 demo 的 `PythonScriptNodeViewModel` 与 `TimerNodeViewModel`；没有 `ResolveRedirect` 答案的节点，Error 档的默认后果就是终止。
@@ -119,17 +119,17 @@ Node 侧接口按方向分：
 
 | 契约 | 轴 | 挂点 | 配了会多出什么 |
 |---|---|---|---|
-| `IExecutionGate` | 暂停 | `DriveAsync` 顶部 | `Status` 出现第四个值 `"Paused"` |
+| `IExecutionGate` | 暂停 | `DefaultNodeDriver.DriveAsync` 顶部 | `Status` 出现第四个值 `"Paused"` |
 | `IExecutionObserver` | 可观测 | run 起止 / 每节点 / 每分支 | 一行不写日志的观察流（`ExecutionObservation`） |
-| `INodeRetryPolicy` | 异常→重试 | `DriveAsync` 的 catch 内 | `[Retry n]` 日志行 |
+| `INodeRetryPolicy` | 异常→重试 | `DefaultNodeDriver.DriveAsync` 的 catch 内 | `[Retry n]` 日志行 |
 | `IExecutionErrorSink` | 结构化错误 | 引擎每次记错误处 + 节点自己调 `ErrorAsync`/`WarnAsync` 时 | `ExecutionError` 记录（取消也送一条，带 `ExecutionReportLevel`，见 §六） |
 | `IExecutionCompensation` | 补偿 | `RunAsync` 的 finally，逆序 | 失败/取消收尾时的逐节点回调 |
 
-**解析点只有一个**：`RuntimeEngine` 从 context 读取 `IRuntimeServices` 与 `IRuntimeState`；扇出里节点拿到的是 `BranchRuntimeContext` 门面，它把这两个接口递归转发到宿主会话。嵌套扇出的内层门面继续转发，门/观察者/重试/检查点因此不会在最宽的地方静默失效（`ExecutionGateTests.AClosedGate_AlsoHoldsANestedFanOut` 钉住）。
+**解析点只有一层**：`RuntimeEngine` 与 `DefaultNodeDriver` 都从 context 读取 `IRuntimeServices` 与 `IRuntimeState`；扇出里节点拿到的是 `BranchRuntimeContext` 门面，它把这两个接口递归转发到宿主会话。嵌套扇出的内层门面继续转发，门/观察者/重试/检查点因此不会在最宽的地方静默失效（`ExecutionGateTests.AClosedGate_AlsoHoldsANestedFanOut` 钉住）。
 
 其余几条容易记错的：
 
-- **重试不是新一轮**。`Attempt` 数的是过图的趟数，同时是产物表的戳（`RuntimeContext.cs` 的 `_outputs` 与 `CollectGroupedInputs`），重试绝不碰它；重试只对**抛出的异常**生效，节点自己 `Error()`/`Warn()` 是刻意的重定向请求、不重试（`RuntimeEngine.NextRetryAsync` 先看 `RedirectRequested`）。
+- **重试不是新一轮**。`Attempt` 数的是过图的趟数，同时是产物表的戳（`RuntimeContext.cs` 的 `_outputs` 与 `CollectGroupedInputs`），重试绝不碰它；重试只对**抛出的异常**生效，节点自己 `Error()`/`Warn()` 是刻意的重定向请求、不重试（`DefaultNodeDriver.NextRetryAsync` 先看 `RedirectRequested`）。
 - **`ExponentialBackoffRetry` 的 `maxAttempts` 是总尝试次数（含首次）**：实现用 `RetryNumber >= maxAttempts`（`RetryNumber + 1 >= maxAttempts` 会少给一次，与文档矛盾）。重试测试钉住这条。
 - **补偿看的是整轮、不是单趟**。列表是 `RuntimeContext.CompletedThisRun`（按驱动序、每节点一条、重跑移到末尾），只有 `ResetOutputs` 清它 —— 重定向跳过的前缀只被驱动过一趟，若按趟清就永远补偿不到它。`ExecutionCompensationTests.AfterARedirect_...` 钉住这条（顺序 `r, s1, x, s0`）。
 - **取消只进 sink，不进日志**：宿主自己停的运行不是失败，写一行 `[Error]` 会让以后读 `Logs` 的人以为出过错。`RunOutcome` 才是把 `"Stopped"` 拆成 Failed / Cancelled 的那个成员（`RunOutcome.Unknown` = 取消之外没跑完，例如异常穿出 `RunAsync`）。
@@ -160,7 +160,7 @@ Node 侧接口按方向分：
 - **检查点节流**：`RuntimeContext.CheckpointInterval`（默认 1）每 N 个完成节点保存一次。扇出组边界与 `Completed` 结束强制保存；取消/失败不强制——它们可能停在半组，强制会把半组产物写成恢复点。恢复从最后一次周期保存开始，重驱窗口 ≤ N + 停止点后的尾部。
 - **快照的节点键是索引的**：`Snapshot` 用 `CheckpointKeys`（引用比较）O(1) 取键，`Shape`/`Types` 一次运行算一次并共享；没有索引时每份快照按节点线性扫描，大图会退化成 O(n²)。
 - 配置点是 `RuntimeContext.CheckpointStore`（具体类成员，同其它能力）；恢复入口是 `RuntimeEngine.RunAsync(graph, context, ct, resumeFrom)` 的**第四个参数**（可选，老调用点不受影响）。
-- **保存**在 `DriveAsync` 里每次「成功驱动」之后（`Snapshot()`），**但扇出分支内部不保存**：`context is BranchRuntimeContext` 时跳过，整组结束由 `RunParallelAsync` 在组边界保存一次（`context.PendingRedirectTarget` 非空时不写）。所以**半途被取消的扇出没有恢复点**，恢复会重驱整组；失败的那次同样不写 —— 恢复会重新驱动那个节点。
+- **保存**在 `DefaultNodeDriver.DriveAsync` 里每次「成功驱动」之后（`Snapshot()`），**但扇出分支内部不保存**：`context is IBranchExecutionScope`（`BranchRuntimeContext`）时跳过，整组结束由 `RunParallelAsync` 在组边界保存一次（`context.PendingRedirectTarget` 非空时不写）。所以**半途被取消的扇出没有恢复点**，恢复会重驱整组；失败的那次同样不写 —— 恢复会重新驱动那个节点。
 - **跳过按节点、不按 Order**：`RunGraphAsync` 多带一个「已完成节点集合」。用 Order 阈值在扇出里是错的 —— 几个分支的 Order 交错，一个阈值会连带跳过没跑过的兄弟（这与重定向的按 Order 跳过不同：那是「契约保留前缀」，一刀切本来就是它的语义）。该集合只作用于恢复的那一轮，一旦发生重定向就交回按 Order 的旧规则。
 - **恢复的那一轮原样沿用检查点里的 `Attempt`，不是加一**：产物表按 `Attempt` 盖戳，加一等于把铺回去的产物降级成陈旧产物，汇合点立刻读不到它们（`Resuming_SkipsWhatTheCheckpointRecords_...` 钉住）。此后的重定向照旧一轮加一。
 - **形状不符直接拒**，而且在动会话之前抛 `InvalidOperationException`（`Status` 仍停在 `Idle`，不是谎称在跑）—— `RequireSameShape`。
