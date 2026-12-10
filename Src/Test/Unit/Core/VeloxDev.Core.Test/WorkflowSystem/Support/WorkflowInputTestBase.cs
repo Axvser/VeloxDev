@@ -1,4 +1,5 @@
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 
 namespace VeloxDev.Core.Test.WorkflowSystem;
 

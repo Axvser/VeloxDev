@@ -6,6 +6,7 @@ using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using PlatformInput = Avalonia.Input;
 using Wf = VeloxDev.WorkflowSystem;
+using WfInput = VeloxDev.WorkflowSystem.Input;
 using Avalonia.Input.GestureRecognizers;
 using Avalonia.Interactivity;
 using Avalonia.Media;
@@ -91,7 +92,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         // 挂在输入路由上的画布滚动口。本类拥有它、宿主拿它去滚；换树时连同 Input 一起换新。
         public IWorkflowSurfaceScroller? Scroller { get; set; }
 
-        public EventHandler<Wf.PointerPressedEventArgs>? MenuPressed { get; set; }
+        public EventHandler<WfInput.PointerPressedEventArgs>? MenuPressed { get; set; }
         public EventHandler<ILinkComponent>? MenuLinkRemoved { get; set; }
         public EventHandler<RoutedEventArgs>? MenuOpened { get; set; }
         public EventHandler<RoutedEventArgs>? MenuClosed { get; set; }
@@ -301,7 +302,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             if (!ReferenceEquals(state.MenuLink, link)) return;
             state.LinkMenu?.Close();
         };
-        ((Wf.IInputEvents)bound.GetHelper()).Input.PointerPressed += state.MenuPressed;
+        ((WfInput.IInputEvents)bound.GetHelper()).Input.PointerPressed += state.MenuPressed;
         bound.GetHelper().LinkRemoved += state.MenuLinkRemoved;
     }
 
@@ -325,7 +326,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         if (state.Input is { } input)
         {
             var helper = input.Tree.GetHelper();
-            if (state.MenuPressed is not null && helper is Wf.IInputEvents events)
+            if (state.MenuPressed is not null && helper is WfInput.IInputEvents events)
             {
                 events.Input.PointerPressed -= state.MenuPressed;
             }
@@ -348,10 +349,10 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
     }
 
     // 右键落在表面上，而弹出要屏幕坐标；只有表面同时知道画布与屏幕两件事，所以菜单由表面弹。
-    private static void ShowLinkMenu(UserControl host, SurfaceState state, Wf.PointerPressedEventArgs e)
+    private static void ShowLinkMenu(UserControl host, SurfaceState state, WfInput.PointerPressedEventArgs e)
     {
         // 只有右键、且落在连线上才弹：空白画布没有可操作的对象。
-        if (e.Button != Wf.MouseButton.Right) return;
+        if (!AvaloniaInputMapper.IsRightButton(e)) return;
         if (e.Target is not ILinkComponent link) return;
         if (state.LinkMenu is null || state.Canvas is null) return;
         if (host.DataContext is not ITreeComponent tree) return;
@@ -409,29 +410,25 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         var target = ResolveTarget(e.Source, viewModel, horizontal, vertical, input.HitRadius);
 
         // 一条动作一具（池化）句柄：租用时清零，Route 同步返回后仍可读，下一次同类租用才被复用。
-        var modifiers = Modifiers(e.KeyModifiers);
-        Wf.PointerEventArgs args = kind switch
+        var modifiers = e.KeyModifiers;
+        WorkflowEventHandle handle = kind switch
         {
-            PointerRouteKind.Entered => Wf.PointerEventPool.RentEntered(
-                horizontal, vertical, layer, modifiers, host, target),
-            PointerRouteKind.Moved => Wf.PointerEventPool.RentMoved(
-                horizontal, vertical, layer, modifiers, host, target),
-            PointerRouteKind.Exited => Wf.PointerEventPool.RentExited(
-                horizontal, vertical, layer, modifiers, host, null),
-            PointerRouteKind.Pressed => Wf.PointerEventPool.RentPressed(
-                horizontal, vertical, layer, modifiers, state.PointerPressSource ?? host, target,
-                ButtonOf(e, state), ((PlatformInput.PointerPressedEventArgs)e).ClickCount),
-            PointerRouteKind.Released => Wf.PointerEventPool.RentReleased(
-                horizontal, vertical, layer, modifiers, host, target, ButtonOf(e, state), 1),
-            _ => Wf.PointerEventPool.RentWheel(
-                horizontal, vertical, layer, modifiers, host, target,
+            PointerRouteKind.Entered => AvaloniaInputMapper.Entered(
+                input, horizontal, vertical, layer, host, target, modifiers),
+            PointerRouteKind.Moved => AvaloniaInputMapper.Moved(
+                input, horizontal, vertical, layer, host, target, modifiers),
+            PointerRouteKind.Exited => AvaloniaInputMapper.Exited(
+                input, horizontal, vertical, layer, host, modifiers),
+            PointerRouteKind.Pressed => AvaloniaInputMapper.Pressed(
+                input, horizontal, vertical, layer, state.PointerPressSource ?? host, target,
+                e, state.ScrollViewer, ((PlatformInput.PointerPressedEventArgs)e).ClickCount),
+            PointerRouteKind.Released => AvaloniaInputMapper.Released(
+                input, horizontal, vertical, layer, host, target, e, state.ScrollViewer),
+            _ => AvaloniaInputMapper.Wheel(
+                input, horizontal, vertical, layer, host, target, modifiers,
                 -((PlatformInput.PointerWheelEventArgs)e).Delta.X, ((PlatformInput.PointerWheelEventArgs)e).Delta.Y),
         };
 
-        input.Route(args);
-
-        // Route 归还的是池里的实例，但句柄对象直到下一次同类租用才重置 —— 约定允许这里读它。
-        var handle = args.Handle;
         FocusHoveredLink(input, state);
         return handle;
     }
@@ -459,58 +456,6 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         }
 
         return tree.HitTestVisibleLinks(x, y, radius);
-    }
-
-    private static Wf.InputModifiers Modifiers(KeyModifiers keys)
-    {
-        // Bit tests, not Enum.HasFlag: HasFlag boxes both the receiver and the argument on every call, and this
-        // runs on each routed pointer move. KeyModifiers is [Flags], so the two forms are equivalent.
-        var modifiers = Wf.InputModifiers.None;
-        if ((keys & KeyModifiers.Alt) != 0) modifiers |= Wf.InputModifiers.Alt;
-        if ((keys & KeyModifiers.Control) != 0) modifiers |= Wf.InputModifiers.Control;
-        if ((keys & KeyModifiers.Shift) != 0) modifiers |= Wf.InputModifiers.Shift;
-        if ((keys & KeyModifiers.Meta) != 0) modifiers |= Wf.InputModifiers.Meta;
-        return modifiers;
-    }
-
-    // 键按字母/数字/功能键三段连续区间做算术映射（两边枚举的这几段都是连续的），其余逐个点名，没点到的报 Unknown。
-    private static Wf.InputKey ToKey(Key key)
-    {
-        if (key >= Key.A && key <= Key.Z) return Wf.InputKey.A + (key - Key.A);
-        if (key >= Key.D0 && key <= Key.D9) return Wf.InputKey.D0 + (key - Key.D0);
-        if (key >= Key.F1 && key <= Key.F12) return Wf.InputKey.F1 + (key - Key.F1);
-
-        return key switch
-        {
-            Key.None => Wf.InputKey.None,
-            Key.Cancel => Wf.InputKey.Cancel,
-            Key.Back => Wf.InputKey.Back,
-            Key.Tab => Wf.InputKey.Tab,
-            Key.Enter => Wf.InputKey.Enter,
-            Key.Escape => Wf.InputKey.Escape,
-            Key.Space => Wf.InputKey.Space,
-            Key.PageUp => Wf.InputKey.PageUp,
-            Key.PageDown => Wf.InputKey.PageDown,
-            Key.End => Wf.InputKey.End,
-            Key.Home => Wf.InputKey.Home,
-            Key.Left => Wf.InputKey.Left,
-            Key.Up => Wf.InputKey.Up,
-            Key.Right => Wf.InputKey.Right,
-            Key.Down => Wf.InputKey.Down,
-            Key.Insert => Wf.InputKey.Insert,
-            Key.Delete => Wf.InputKey.Delete,
-            // 修饰键也要点名：宿主想跟踪「Shift 现在按没按住」只能听它自己的按下与抬起，`Modifiers` 说的是
-            // 「按别的键时谁被按着」。这几个值都在上面三段算术区间之外（实测 70、71、116–121），不会被那三条 if 抢走。
-            Key.LeftShift => Wf.InputKey.LeftShift,
-            Key.RightShift => Wf.InputKey.RightShift,
-            Key.LeftCtrl => Wf.InputKey.LeftCtrl,
-            Key.RightCtrl => Wf.InputKey.RightCtrl,
-            Key.LeftAlt => Wf.InputKey.LeftAlt,
-            Key.RightAlt => Wf.InputKey.RightAlt,
-            Key.LWin => Wf.InputKey.LWin,
-            Key.RWin => Wf.InputKey.RWin,
-            _ => Wf.InputKey.Unknown,
-        };
     }
 
     // 悬停把键盘焦点交给能接住它的东西：Delete 才能沿焦点所在子树冒泡到宿主的键路由。
@@ -1029,7 +974,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         if (sender is not UserControl host || host.GetValue(StateProperty) is not SurfaceState state)
             return;
 
-        if ((Modifiers(e.KeyModifiers) & Wf.InputModifiers.Control) != 0)
+        if (AvaloniaInputMapper.HasControl(e.KeyModifiers))
             return;
 
         // 内层闸门：指针底下最近的、且不是画布自己那台的滚动容器，若沿这一笔方向还有余量，这一笔归它。
@@ -1200,7 +1145,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         var layout = viewModel.Layout;
         var localX = WorkflowSurfaceMath.ToCanvasLocal(point.X, layout.ActualOffset.Horizontal);
         var localY = WorkflowSurfaceMath.ToCanvasLocal(point.Y, layout.ActualOffset.Vertical);
-        if (viewModel.GetHelper() is ITreePointerTarget pointerTarget)
+        if (viewModel.GetHelper() is WfInput.ITreePointerTarget pointerTarget)
         {
             pointerTarget.SetPointerPosition(localX, localY);
         }
@@ -1242,10 +1187,8 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         // 键也过输入路由。target 用路由**已经在维护**的那个指针目标，不再要求「指针停在一条线上」：
         // Ctrl+Z 是树级的键，指针在空白画布上时链的尽头仍是树。
         // Avalonia 的键事件参数不带自动重复标记（WPF 的 IsRepeat 在这里没有对应），所以一律报 false。
-        input.Route(Wf.KeyEventPool.RentKeyDown(
-            ToKey(e.Key), (int)e.Key, Modifiers(e.KeyModifiers), false,
-            host, input.PointerTarget));
-
+        AvaloniaInputMapper.KeyDown(
+            input, e.Key, (int)e.Key, e.KeyModifiers, false, host, input.PointerTarget);
         // 只吞本层自己那一手管的键。先前无条件吞，于是指针停在一条线上时方向键、翻页键、空格全被吃掉，
         // 画布那段时间对键盘整段无响应；其它适配器也只吞 Delete，与它们同形。
         if (e.Key == Key.Delete)
@@ -1263,23 +1206,8 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             return;
 
         var input = WorkflowInput.For(viewModel);
-        input.Route(Wf.KeyEventPool.RentKeyUp(
-            ToKey(e.Key), (int)e.Key, Modifiers(e.KeyModifiers), false,
-            host, input.PointerTarget));
-    }
-
-    private static Wf.MouseButton ButtonOf(PlatformInput.PointerEventArgs e, SurfaceState state)
-    {
-        if (state.ScrollViewer is not { } viewer)
-            return Wf.MouseButton.None;
-
-        var properties = e.GetCurrentPoint(viewer).Properties;
-        if (properties.IsRightButtonPressed) return Wf.MouseButton.Right;
-        if (properties.IsLeftButtonPressed) return Wf.MouseButton.Left;
-        if (properties.IsMiddleButtonPressed) return Wf.MouseButton.Middle;
-        if (properties.IsXButton1Pressed) return Wf.MouseButton.XButton1;
-        if (properties.IsXButton2Pressed) return Wf.MouseButton.XButton2;
-        return Wf.MouseButton.None;
+        AvaloniaInputMapper.KeyUp(
+            input, e.Key, (int)e.Key, e.KeyModifiers, false, host, input.PointerTarget);
     }
 
     private static void OnPointerReleased(object? sender, PlatformInput.PointerReleasedEventArgs e)

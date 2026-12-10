@@ -2,6 +2,7 @@ using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 
 namespace Demo.Views.Workflow;
 

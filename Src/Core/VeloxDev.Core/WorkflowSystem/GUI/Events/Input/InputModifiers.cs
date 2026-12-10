@@ -1,6 +1,6 @@
 using System;
 
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.Input;
 
 /// <summary>
 /// The modifier keys held while an input event happened. Mirrors <c>Avalonia.Input.KeyModifiers</c>.

@@ -1,4 +1,4 @@
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.Input;
 
 /// <summary>Raised when the wheel turns over the surface.</summary>
 /// <remarks>

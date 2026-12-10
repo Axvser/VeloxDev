@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
+using WfInput = VeloxDev.WorkflowSystem.Input;
 
 namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 
@@ -98,7 +99,7 @@ public partial class WorkflowSlotConnectionBehavior : ComponentBase, IAsyncDispo
     [JSInvokable]
     public bool RequestPressVerdict(double localX, double localY, int button, int modifiers, string? targetId)
     {
-        // 连线由这一笔按下触发；订阅者在插槽自己的 InputRelay 上置 PreventDefault 就是「这一次别连」。
+        // 连线由这一笔按下触发；订阅者在插槽自己的 WfInput.InputRelay 上置 PreventDefault 就是「这一次别连」。
         if (Tree is not { } tree || Slot is not { } slot)
         {
             return false;
@@ -132,7 +133,7 @@ public partial class WorkflowSlotConnectionBehavior : ComponentBase, IAsyncDispo
             return;
         }
 
-        if (Tree.GetHelper() is ITreePointerTarget pointerTarget)
+        if (Tree.GetHelper() is WfInput.ITreePointerTarget pointerTarget)
         {
             pointerTarget.SetPointerPosition(worldX, worldY);
         }

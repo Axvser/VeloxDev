@@ -5,6 +5,7 @@ using PlatformInput = Microsoft.Maui.Controls;
 using VeloxDev.TransitionSystem;
 using VeloxDev.WorkflowSystem;
 using Wf = VeloxDev.WorkflowSystem;
+using WfInput = VeloxDev.WorkflowSystem.Input;
 
 namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 
@@ -46,7 +47,7 @@ namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 /// </para>
 /// <para>
 /// Hover feedback is the host's: this layer paints resting links and nothing else. A host that wants a link to
-/// look different while the pointer is on it subscribes the tree's <c>Wf.IInputEvents</c> and draws its own
+/// look different while the pointer is on it subscribes the tree's <c>WfInput.IInputEvents</c> and draws its own
 /// layer above this one, from the curve the link published (<see cref="ILinkHitTestable.Curve"/>) — so the two can
 /// never disagree about where the line is.
 /// </para>
@@ -787,8 +788,8 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         // 键盘钩子要升级到窗口根，而 XamlRoot 在挂钩子那会儿还没就绪（见 AttachKeyHook 的注释）
         TryUpgradeKeyHook();
 #endif
-        RoutePointer(point, (x, y, layer, t) =>
-            Wf.PointerEventPool.RentMoved(x, y, layer, WorkflowSurfaceBehavior.ModifiersNow(), this, t));
+        RoutePointer(point, (input, x, y, layer, t) =>
+            MauiInputMapper.Moved(input, x, y, layer, this, t));
     }
 
     // 指针离开整块输入面：指针目标跟着走 —— 留在身后会让「现在按 Delete 删哪条」变得没有答案。
@@ -800,22 +801,21 @@ public sealed class WorkflowLinkOverlay : GraphicsView
             return;
         }
 
-        _input.Route(Wf.PointerEventPool.RentExited(
-            0d, 0d, 0, WorkflowSurfaceBehavior.ModifiersNow(), this, null));
+        MauiInputMapper.Exited(_input, this);
     }
 
     // 指针进入整块输入面。
     private void OnHoverEntered(Point point)
     {
-        RoutePointer(point, (x, y, layer, t) =>
-            Wf.PointerEventPool.RentEntered(x, y, layer, WorkflowSurfaceBehavior.ModifiersNow(), this, t));
+        RoutePointer(point, (input, x, y, layer, t) =>
+            MauiInputMapper.Entered(input, x, y, layer, this, t));
     }
 
     // 指针进来时统一在这里翻译：被指到的线由共享的曲线命中判出来，事件交给输入路由。
     // 返回这一笔的句柄 —— 订阅者说「这一次不要框架那一手」的地方；丢掉句柄，否决就没人读。
     // 位置直接以三个分量交给租借方法，锚点由池内就地重写，热路径不再分配 Anchor。
     private WorkflowEventHandle RoutePointer(
-        Point point, Func<double, double, int, IWorkflowComponent?, Wf.PointerEventArgs> args)
+        Point point, Func<WorkflowInput, double, double, int, IWorkflowComponent?, WorkflowEventHandle> route)
     {
         if (_input is not { } input) return NoRouteHandle;
 
@@ -824,12 +824,11 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         var vertical = point.Y - ruler - ContentOffsetY + ScrollOffsetY;
         var target = input.Tree.HitTestVisibleLinks(horizontal, vertical, input.HitRadius);
 
-        var routed = args(horizontal, vertical, 0, target);
-        input.Route(routed);
+        var handle = route(input, horizontal, vertical, 0, target);
         FocusHoveredLink();
-        // Route 在 finally 里把租来的实例还给池；句柄的否决位要到下一次同类租借才清零，
+        // 租来的实例由 Route 在 finally 里还给池；句柄的否决位要到下一次同类租借才清零，
         // 调用方（RoutePressOnce/RouteWheelOnce）在这里立刻拷走即可。
-        return routed.Handle;
+        return handle;
     }
 
     /// <summary>
@@ -838,17 +837,23 @@ public sealed class WorkflowLinkOverlay : GraphicsView
     /// link produces.
     /// </summary>
     /// <param name="onOverlay">Where the press landed, in this layer's coordinates.</param>
-    /// <param name="button">Which button.</param>
-    private void OnPressed(Point onOverlay, Wf.MouseButton button)
+#if WINDOWS
+    private void OnPressed(Point onOverlay, Microsoft.UI.Input.PointerPointProperties properties)
+#else
+    private void OnPressed(Point onOverlay, ButtonsMask button)
+#endif
     {
         // 一笔按下只转发一次：本家没有隧道路由相，节点/插槽的处理器与表面自己那一手都比这一层先跑
         // （平台事件从命中元素往上冒泡，越深越早），它们已经转发过的这一笔不再重复发给宿主。
         if (_input is { } input)
         {
             WorkflowSurfaceBehavior.RoutePressOnce(input.Tree, () =>
-                RoutePointer(onOverlay, (x, y, layer, t) =>
-                    Wf.PointerEventPool.RentPressed(
-                        x, y, layer, WorkflowSurfaceBehavior.ModifiersNow(), this, t, button, 1)));
+                RoutePointer(onOverlay, (inp, x, y, layer, t) =>
+#if WINDOWS
+                    MauiInputMapper.Pressed(inp, x, y, layer, this, t, properties, 1)));
+#else
+                    MauiInputMapper.Pressed(inp, x, y, layer, this, t, button, 1)));
+#endif
         }
     }
 
@@ -869,11 +874,18 @@ public sealed class WorkflowLinkOverlay : GraphicsView
 #endif
 
     // 松手：这一笔按下的登记到此作废（组件与表面读的是同一条，见 RoutePressOnce），下一次按下重新记。
-    private void OnReleased(Point onOverlay, Wf.MouseButton button)
+#if WINDOWS
+    private void OnReleased(Point onOverlay, Microsoft.UI.Input.PointerPointProperties properties)
+#else
+    private void OnReleased(Point onOverlay, ButtonsMask button)
+#endif
     {
-        RoutePointer(onOverlay, (x, y, layer, t) =>
-            Wf.PointerEventPool.RentReleased(
-                x, y, layer, WorkflowSurfaceBehavior.ModifiersNow(), this, t, button, 1));
+        RoutePointer(onOverlay, (inp, x, y, layer, t) =>
+#if WINDOWS
+            MauiInputMapper.Released(inp, x, y, layer, this, t, properties, 1));
+#else
+            MauiInputMapper.Released(inp, x, y, layer, this, t, button, 1));
+#endif
 
         if (WorkflowTree is { } tree)
         {
@@ -888,9 +900,8 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         if (WorkflowTree is not { }) return;
 
         WorkflowSurfaceBehavior.RouteWheelOnce(eventKey, () =>
-            RoutePointer(onOverlay, (x, y, layer, t) =>
-                Wf.PointerEventPool.RentWheel(
-                    x, y, layer, WorkflowSurfaceBehavior.ModifiersNow(), this, t, 0d, delta)));
+            RoutePointer(onOverlay, (input, x, y, layer, t) =>
+                MauiInputMapper.Wheel(input, x, y, layer, this, t, 0d, delta)));
     }
 
 #if !WINDOWS
@@ -915,22 +926,21 @@ public sealed class WorkflowLinkOverlay : GraphicsView
 
     private void OnGesturePointerPressed(object? sender, PlatformInput.PointerEventArgs e)
     {
-        var button = e.Button == ButtonsMask.Secondary ? Wf.MouseButton.Right
-            : e.Button == ButtonsMask.Primary ? Wf.MouseButton.Left
-            : (Wf.MouseButton?)null;
-
-        if (button is null || _interactionSource is null || e.GetPosition(this) is not { } onOverlay)
+        var button = e.Button;
+        if (button is not (ButtonsMask.Primary or ButtonsMask.Secondary)
+            || _interactionSource is null
+            || e.GetPosition(this) is not { } onOverlay)
         {
             return;
         }
 
         // 只有左键（触摸/鼠标）走长按；右键本身就是菜单手势，不需要等。
-        if (button is Wf.MouseButton.Left)
+        if (button is ButtonsMask.Primary)
         {
             StartLongPress(onOverlay);
         }
 
-        OnPressed(onOverlay, button.Value);
+        OnPressed(onOverlay, button);
     }
 
     private void OnGesturePointerReleased(object? sender, PlatformInput.PointerEventArgs e)
@@ -939,7 +949,7 @@ public sealed class WorkflowLinkOverlay : GraphicsView
 
         if (e.GetPosition(this) is { } onOverlay)
         {
-            OnReleased(onOverlay, Wf.MouseButton.Left);
+            OnReleased(onOverlay, ButtonsMask.Primary);
         }
     }
 
@@ -952,9 +962,8 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         if (origin is { } point)
         {
             // 长按只存在于非 Windows 平台（Android/iOS/MacCatalyst），这些平台没有键态来源，修饰键保持 None。
-            RoutePointer(point, (x, y, layer, t) =>
-                Wf.PointerEventPool.RentPressed(
-                    x, y, layer, Wf.InputModifiers.None, this, t, Wf.MouseButton.Right, 1));
+            RoutePointer(point, (input, x, y, layer, t) =>
+                MauiInputMapper.Pressed(input, x, y, layer, this, t, ButtonsMask.Secondary, 1));
         }
     }
 
@@ -1024,12 +1033,7 @@ public sealed class WorkflowLinkOverlay : GraphicsView
             TryUpgradeKeyHook();
 
             var properties = e.GetCurrentPoint(element).Properties;
-            var button = properties.IsRightButtonPressed ? Wf.MouseButton.Right
-                : properties.IsMiddleButtonPressed ? Wf.MouseButton.Middle
-                : properties.IsLeftButtonPressed ? Wf.MouseButton.Left
-                : (Wf.MouseButton?)null;
-
-            if (button is not null && ToOverlayPoint(e) is { } onOverlay)
+            if (MauiInputMapper.IsSupportedButton(properties) && ToOverlayPoint(e) is { } onOverlay)
             {
                 // 键要有人接：**任何一次**按下都先把焦点收到表面 —— 空白画布、节点、插槽、连线都算，
                 // Ctrl+Z 才有路由。卡片里的可编辑控件除外：在那里按 Ctrl+Z 撤的该是文字。
@@ -1038,19 +1042,15 @@ public sealed class WorkflowLinkOverlay : GraphicsView
                     _interactionSource?.Focus();
                 }
 
-                OnPressed(onOverlay, button.Value);
+                OnPressed(onOverlay, properties);
             }
         };
         _releasedHandler = (_, e) =>
         {
             var properties = e.GetCurrentPoint(element).Properties;
-            var button = properties.IsRightButtonPressed ? Wf.MouseButton.Right
-                : properties.IsMiddleButtonPressed ? Wf.MouseButton.Middle
-                : Wf.MouseButton.Left;
-
             if (ToOverlayPoint(e) is { } onOverlay)
             {
-                OnReleased(onOverlay, button);
+                OnReleased(onOverlay, properties);
             }
         };
         _wheelHandler = (_, e) =>
@@ -1275,8 +1275,7 @@ public sealed class WorkflowLinkOverlay : GraphicsView
 
         // target 用路由**已经在维护**的那个指针目标，不再要求「指针停在一条线上」：Ctrl+Z 是树级的键，
         // 指针在空白画布上时链的尽头仍是树（占位/拖拽预览那类旧 sender 也不参与判定）。
-        input.Route(Wf.KeyEventPool.RentKeyDown(
-            ToKey(e.Key), (int)e.Key, WorkflowSurfaceBehavior.ModifiersNow(), false, this, input.PointerTarget));
+        MauiInputMapper.KeyDown(input, e.Key, (int)e.Key, false, this, input.PointerTarget);
 
         // 只吞本层自己那一手管的键，否则方向键、翻页键、空格会被一起吃掉（与 WinUI/Avalonia/Jalium 同形）。
         if (e.Key == Windows.System.VirtualKey.Delete)
@@ -1293,58 +1292,9 @@ public sealed class WorkflowLinkOverlay : GraphicsView
             return;
         }
 
-        input.Route(Wf.KeyEventPool.RentKeyUp(
-            ToKey(e.Key), (int)e.Key, WorkflowSurfaceBehavior.ModifiersNow(), false, this, input.PointerTarget));
+        MauiInputMapper.KeyUp(input, e.Key, (int)e.Key, false, this, input.PointerTarget);
     }
 
-    // 键按字母/数字/功能键三段连续区间做算术映射（两边枚举的这几段都是连续的），其余逐个点名，没点到的报 Unknown。
-    private static Wf.InputKey ToKey(Windows.System.VirtualKey key)
-    {
-        if (key >= Windows.System.VirtualKey.A && key <= Windows.System.VirtualKey.Z)
-            return Wf.InputKey.A + (key - Windows.System.VirtualKey.A);
-        if (key >= Windows.System.VirtualKey.Number0 && key <= Windows.System.VirtualKey.Number9)
-            return Wf.InputKey.D0 + (key - Windows.System.VirtualKey.Number0);
-        if (key >= Windows.System.VirtualKey.F1 && key <= Windows.System.VirtualKey.F12)
-            return Wf.InputKey.F1 + (key - Windows.System.VirtualKey.F1);
-
-        return key switch
-        {
-            Windows.System.VirtualKey.Cancel => Wf.InputKey.Cancel,
-            Windows.System.VirtualKey.Back => Wf.InputKey.Back,
-            Windows.System.VirtualKey.Tab => Wf.InputKey.Tab,
-            Windows.System.VirtualKey.Enter => Wf.InputKey.Enter,
-            Windows.System.VirtualKey.Escape => Wf.InputKey.Escape,
-            Windows.System.VirtualKey.Space => Wf.InputKey.Space,
-            Windows.System.VirtualKey.PageUp => Wf.InputKey.PageUp,
-            Windows.System.VirtualKey.PageDown => Wf.InputKey.PageDown,
-            Windows.System.VirtualKey.End => Wf.InputKey.End,
-            Windows.System.VirtualKey.Home => Wf.InputKey.Home,
-            Windows.System.VirtualKey.Left => Wf.InputKey.Left,
-            Windows.System.VirtualKey.Up => Wf.InputKey.Up,
-            Windows.System.VirtualKey.Right => Wf.InputKey.Right,
-            Windows.System.VirtualKey.Down => Wf.InputKey.Down,
-            Windows.System.VirtualKey.Insert => Wf.InputKey.Insert,
-            Windows.System.VirtualKey.Delete => Wf.InputKey.Delete,
-            // 八个修饰键逐个点名：它们的值刻意落在三段连续区间的外面，不能走上面的算术映射。
-            // Alt 在 WinRT 里拼作 Menu（LeftMenu/RightMenu）。
-            Windows.System.VirtualKey.LeftShift => Wf.InputKey.LeftShift,
-            Windows.System.VirtualKey.RightShift => Wf.InputKey.RightShift,
-            Windows.System.VirtualKey.LeftControl => Wf.InputKey.LeftCtrl,
-            Windows.System.VirtualKey.RightControl => Wf.InputKey.RightCtrl,
-            Windows.System.VirtualKey.LeftMenu => Wf.InputKey.LeftAlt,
-            Windows.System.VirtualKey.RightMenu => Wf.InputKey.RightAlt,
-            Windows.System.VirtualKey.LeftWindows => Wf.InputKey.LWin,
-            Windows.System.VirtualKey.RightWindows => Wf.InputKey.RWin,
-            // 无侧的修饰键码（Shift=16、Control=17、Menu=18）：真实键盘的 WM_KEYDOWN 里左右 Shift 报的都是
-            // 0x10（左右之分在扫描码里），SendInput 合成的键更是**只有**这个码 —— 实测 `keyup:Shift` 到此，
-            // 报 16。不点名就落 `Unknown`，宿主「按 Shift 判横滚、松手复位」那对按下/抬起就配不上（实测：
-            // 松开 Shift 后仍按横滚执行）。归到左侧变体，与 WPF 的 KeyInterop（VK_SHIFT → Key.LeftShift）同一条。
-            Windows.System.VirtualKey.Shift => Wf.InputKey.LeftShift,
-            Windows.System.VirtualKey.Control => Wf.InputKey.LeftCtrl,
-            Windows.System.VirtualKey.Menu => Wf.InputKey.LeftAlt,
-            _ => Wf.InputKey.Unknown,
-        };
-    }
 #endif
 
     #endregion

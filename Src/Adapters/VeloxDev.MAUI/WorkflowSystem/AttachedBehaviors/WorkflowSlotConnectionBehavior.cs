@@ -2,6 +2,7 @@ using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
 using PlatformInput = Microsoft.Maui.Controls;
 using Wf = VeloxDev.WorkflowSystem;
+using WfInput = VeloxDev.WorkflowSystem.Input;
 
 #if WINDOWS
 using Microsoft.UI.Xaml;
@@ -226,7 +227,7 @@ public sealed class WorkflowSlotConnectionBehavior
         }
 
         // 这一笔按下由插槽自己转发（本家没有隧道路由相：链接层挂在交互源上的转发比这里晚，而句柄
-        // 必须先有）。订阅者在插槽自己的 InputRelay 上置 PreventDefault，就是「这一笔别连」。
+        // 必须先有）。订阅者在插槽自己的 WfInput.InputRelay 上置 PreventDefault，就是「这一笔别连」。
         // pointer 已经在画布坐标系里（见调用方的 FindCoordinateHost），量不到就用插槽自己的锚点。
         if (WorkflowSurfaceBehavior.RouteComponentPress(view, pointer)?.PreventDefault == true)
         {
@@ -276,7 +277,7 @@ public sealed class WorkflowSlotConnectionBehavior
 
         active.Pointer.Horizontal = pointer.Value.X;
         active.Pointer.Vertical = pointer.Value.Y;
-        if (active.Tree.GetHelper() is ITreePointerTarget pointerTarget)
+        if (active.Tree.GetHelper() is WfInput.ITreePointerTarget pointerTarget)
         {
             pointerTarget.SetPointerPosition(active.Pointer.Horizontal, active.Pointer.Vertical);
         }

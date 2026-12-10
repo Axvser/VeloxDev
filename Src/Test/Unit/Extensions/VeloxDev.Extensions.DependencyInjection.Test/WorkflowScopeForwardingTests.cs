@@ -7,6 +7,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.Extensions.DependencyInjection;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 
 namespace VeloxDev.Extensions.DependencyInjection.Test;
 

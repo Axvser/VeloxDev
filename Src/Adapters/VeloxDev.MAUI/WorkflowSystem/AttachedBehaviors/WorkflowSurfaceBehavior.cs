@@ -3,6 +3,7 @@ using PlatformInput = Microsoft.Maui.Controls;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
 using Wf = VeloxDev.WorkflowSystem;
+using WfInput = VeloxDev.WorkflowSystem.Input;
 
 namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 
@@ -93,7 +94,7 @@ public sealed class WorkflowSurfaceBehavior
 
         // 这棵树的输入路由：菜单开着时由它挂起指针跟踪，接线的那两个订阅也从它来。
         public WorkflowInput? Input { get; set; }
-        public EventHandler<Wf.PointerPressedEventArgs>? MenuPressed { get; set; }
+        public EventHandler<WfInput.PointerPressedEventArgs>? MenuPressed { get; set; }
         public EventHandler<ILinkComponent>? MenuLinkRemoved { get; set; }
 
 #if WINDOWS
@@ -324,7 +325,7 @@ public sealed class WorkflowSurfaceBehavior
             DismissLinkMenu(state);
 #endif
         };
-        ((Wf.IInputEvents)bound.GetHelper()).Input.PointerPressed += state.MenuPressed;
+        ((WfInput.IInputEvents)bound.GetHelper()).Input.PointerPressed += state.MenuPressed;
         bound.GetHelper().LinkRemoved += state.MenuLinkRemoved;
     }
 
@@ -333,7 +334,7 @@ public sealed class WorkflowSurfaceBehavior
         if (state.Input is { } input)
         {
             var helper = input.Tree.GetHelper();
-            if (state.MenuPressed is not null && helper is Wf.IInputEvents events)
+            if (state.MenuPressed is not null && helper is WfInput.IInputEvents events)
             {
                 events.Input.PointerPressed -= state.MenuPressed;
             }
@@ -424,10 +425,10 @@ public sealed class WorkflowSurfaceBehavior
 #if WINDOWS
     // 菜单条目在 LinkMenuKey 指向的资源里声明；这里只管定位与弹出。
     // 画布坐标 → 视口像素：px = Ruler + 锚点 + 内容偏移 − 滚动偏移（与链接层绘制/命中共用同一条换算）。
-    private static void ShowLinkMenu(ContentView host, SurfaceState state, Wf.PointerPressedEventArgs e)
+    private static void ShowLinkMenu(ContentView host, SurfaceState state, WfInput.PointerPressedEventArgs e)
     {
         // 只有右键、且落在连线上才弹：空白画布没有可操作的对象。
-        if (e.Button != Wf.MouseButton.Right) return;
+        if (!MauiInputMapper.IsRightButton(e)) return;
         if (e.Target is not ILinkComponent link) return;
 
         // 链上更靠前的一级（连线自己）可以否决这次按下 —— 它说不给菜单，这里就不给。
@@ -492,10 +493,10 @@ public sealed class WorkflowSurfaceBehavior
 #else
     // 非 Windows 没有能在指定点弹出的跨平台菜单，所以把声明的条目物化进适配器自建的浮层，
     // 落在长按处。长按本身由链接层翻译成右键交给 hub；这里只负责呈现。
-    private static void ShowLinkMenu(ContentView host, SurfaceState state, Wf.PointerPressedEventArgs e)
+    private static void ShowLinkMenu(ContentView host, SurfaceState state, WfInput.PointerPressedEventArgs e)
     {
         // 只有右键、且落在连线上才弹：空白画布没有可操作的对象。
-        if (e.Button != Wf.MouseButton.Right) return;
+        if (!MauiInputMapper.IsRightButton(e)) return;
         if (e.Target is not ILinkComponent link) return;
 
         // 链上更靠前的一级（连线自己）可以否决这次按下 —— 它说不给菜单，这里就不给。
@@ -1955,12 +1956,10 @@ public sealed class WorkflowSurfaceBehavior
         return RoutePressOnce(input.Tree, () =>
         {
             var routed = WorkflowInput.For(input.Tree);
-            var args = Wf.PointerEventPool.RentPressed(
-                input.Point.X, input.Point.Y, 0, Modifiers(e.KeyModifiers), input.Canvas,
+            return MauiInputMapper.Pressed(
+                routed, input.Point.X, input.Point.Y, 0, input.Canvas,
                 ResolveTarget(null, input.Tree, input.Point, routed.HitRadius),
-                Wf.MouseButton.Left, 1);
-            routed.Route(args);
-            return args.Handle;
+                PlatformInput.ButtonsMask.Primary, e.KeyModifiers, 1);
         });
     }
 
@@ -1976,12 +1975,10 @@ public sealed class WorkflowSurfaceBehavior
         return RouteWheelOnce(e, () =>
         {
             var routed = WorkflowInput.For(input.Tree);
-            var args = Wf.PointerEventPool.RentWheel(
-                input.Point.X, input.Point.Y, 0, Modifiers(e.KeyModifiers), input.Canvas,
+            return MauiInputMapper.Wheel(
+                routed, input.Point.X, input.Point.Y, 0, input.Canvas,
                 ResolveTarget(null, input.Tree, input.Point, routed.HitRadius),
-                deltaX, deltaY);
-            routed.Route(args);
-            return args.Handle;
+                e.KeyModifiers, deltaX, deltaY);
         });
     }
 #endif
@@ -2340,7 +2337,7 @@ public sealed class WorkflowSurfaceBehavior
 
     // 组件把落在自己身上的一笔按下转发出去：目标就是它自己（沿视图的 BindingContext 链认，含自身）。
     // 于是 WorkflowInput.Chain 里 slot → node → tree 那条链走得到 —— 只认连线的路由永远只答「连线或
-    // 空白」，那两级是死代码。订阅者在组件自己的 InputRelay 上置 PreventDefault，就是「这一次别拖 / 别连」。
+    // 空白」，那两级是死代码。订阅者在组件自己的 WfInput.InputRelay 上置 PreventDefault，就是「这一次别拖 / 别连」。
     // pointerInCanvas 是画布坐标系里的指针位置；量不到（非 Windows 的 Pan 手势不给位置）就退回组件
     // 自己的锚点。返回 null 表示找不到表面或树，调用方按「没人否决」继续。
     internal static WorkflowEventHandle? RouteComponentPress(View source, Point? pointerInCanvas)
@@ -2356,13 +2353,12 @@ public sealed class WorkflowSurfaceBehavior
         var target = ResolveTarget(source, tree, pointerInCanvas, input.HitRadius);
         var (horizontal, vertical, layer) = AnchorFor(target, pointerInCanvas);
 
-        var args = Wf.PointerEventPool.RentPressed(
-            horizontal, vertical, layer, ModifiersNow(), source, target, Wf.MouseButton.Left, 1);
-        input.Route(args);
+        var handle = MauiInputMapper.Pressed(
+            input, horizontal, vertical, layer, source, target, PlatformInput.ButtonsMask.Primary, 1);
 
         RoutedPressTree = tree;
         RoutedPressRegistered = true;
-        CopyHandle(args.Handle, RoutedPressMirror);
+        CopyHandle(handle, RoutedPressMirror);
         return RoutedPressMirror;
     }
 
@@ -2461,40 +2457,6 @@ public sealed class WorkflowSurfaceBehavior
             ISlotComponent slot => (slot.Anchor.Horizontal, slot.Anchor.Vertical, slot.Anchor.Layer),
             _ => (0d, 0d, 0),
         };
-    }
-
-    // 平台事件自带的修饰键逐个映射。只在本家 Windows 头可用 —— 那一头的 PointerRoutedEventArgs 带 KeyModifiers
-    // （与 WinUI 同形）；KeyRoutedEventArgs 不带，走 ModifiersNow()。
-#if WINDOWS
-    internal static Wf.InputModifiers Modifiers(Windows.System.VirtualKeyModifiers keys)
-    {
-        var modifiers = Wf.InputModifiers.None;
-        if ((keys & Windows.System.VirtualKeyModifiers.Menu) != 0) modifiers |= Wf.InputModifiers.Alt;
-        if ((keys & Windows.System.VirtualKeyModifiers.Control) != 0) modifiers |= Wf.InputModifiers.Control;
-        if ((keys & Windows.System.VirtualKeyModifiers.Shift) != 0) modifiers |= Wf.InputModifiers.Shift;
-        if ((keys & Windows.System.VirtualKeyModifiers.Windows) != 0) modifiers |= Wf.InputModifiers.Meta;
-        return modifiers;
-    }
-#endif
-
-    // 不带修饰键状态的输入（指针悬停/按下、组件转发）只能问当前线程的键盘状态。Windows 头与 WinUI 同源
-    // （Microsoft.UI.Input 现取）；其余平台 MAUI 没有跨平台键态 API（PointerEventArgs 只有 Button/PlatformArgs），
-    // Android/iOS/MacCatalyst 无从现取，返回 None。
-    internal static Wf.InputModifiers ModifiersNow()
-    {
-#if WINDOWS
-        var modifiers = Wf.InputModifiers.None;
-        if (IsDown(Windows.System.VirtualKey.Menu)) modifiers |= Wf.InputModifiers.Alt;
-        if (IsDown(Windows.System.VirtualKey.Control)) modifiers |= Wf.InputModifiers.Control;
-        if (IsDown(Windows.System.VirtualKey.Shift)) modifiers |= Wf.InputModifiers.Shift;
-        if (IsDown(Windows.System.VirtualKey.LeftWindows) || IsDown(Windows.System.VirtualKey.RightWindows)) modifiers |= Wf.InputModifiers.Meta;
-        return modifiers;
-
-        static bool IsDown(Windows.System.VirtualKey key)
-            => (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key) & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
-#else
-        return Wf.InputModifiers.None;
-#endif
     }
 
     // 组件量指针位置用：指针要换算到画布元素自己的坐标系，组件才有和内部各处一致的那个点。

@@ -1,4 +1,4 @@
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.Input;
 
 /// <summary>Raised when the pointer arrives over a component — or over empty canvas, where the target is null.</summary>
 /// <seealso cref="PointerEventArgs"/>

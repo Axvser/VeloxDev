@@ -13,6 +13,7 @@ using VeloxDev.WorkflowSystem.Platform;
 using VeloxDev.WorkflowSystem.StandardEx;
 using PlatformInput = System.Windows.Forms;
 using Wf = VeloxDev.WorkflowSystem;
+using WfInput = VeloxDev.WorkflowSystem.Input;
 using VisualCanvas = Easel.Visuals.Controls.Canvas;
 using VisualContextMenu = Easel.Visuals.Controls.VisualContextMenu;
 using VisualScrollViewer = Easel.Visuals.Controls.ScrollViewer;
@@ -1611,20 +1612,20 @@ public sealed class WorkflowSurfaceBehavior
 
         var world = SurfaceToWorld(state.Host!, surfacePoint);
         var target = ResolveTarget(state, surfacePoint);
-        var pressed = Wf.PointerEventPool.RentPressed(
+        var pressed = WinFormsInputMapper.Pressed(
+            Wf.WorkflowInput.For(tree),
             world.X, world.Y, 0,
-            ToModifiers(args.Modifiers),
             state.VisualHost,
             target,
-            ToButton(args.Button),
-            args.ClickCount);
-        Wf.WorkflowInput.For(tree).Route(pressed);
+            args.Button,
+            args.ClickCount,
+            args.Modifiers);
 
         // 按下句柄要活到拖拽/连线结束：池化实例的下一次 Rent 会清掉标志位，留一份脱钩副本。
         var handle = new Wf.WorkflowEventHandle
         {
-            PreventDefault = pressed.Handle.PreventDefault,
-            StopPropagation = pressed.Handle.StopPropagation,
+            PreventDefault = pressed.PreventDefault,
+            StopPropagation = pressed.StopPropagation,
         };
         StorePressHandles(state, surfacePoint, handle);
 
@@ -1652,7 +1653,7 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         var world = SurfaceToWorld(state.Host!, surfacePoint);
-        if (tree.GetHelper() is Wf.ITreePointerTarget pointerTarget)
+        if (tree.GetHelper() is WfInput.ITreePointerTarget pointerTarget)
         {
             pointerTarget.SetPointerPosition(world.X, world.Y);
         }
@@ -1667,11 +1668,12 @@ public sealed class WorkflowSurfaceBehavior
             return;
         }
 
-        Wf.WorkflowInput.For(tree).Route(Wf.PointerEventPool.RentMoved(
+        WinFormsInputMapper.Moved(
+            Wf.WorkflowInput.For(tree),
             world.X, world.Y, 0,
-            ToModifiers(args.Modifiers),
             state.VisualHost,
-            ResolveTarget(state, surfacePoint)));
+            ResolveTarget(state, surfacePoint),
+            args.Modifiers);
         UpdateHover(state);
     }
 
@@ -1684,13 +1686,14 @@ public sealed class WorkflowSurfaceBehavior
 
         var world = SurfaceToWorld(state.Host!, surfacePoint);
         var target = ResolveTarget(state, surfacePoint);
-        Wf.WorkflowInput.For(tree).Route(Wf.PointerEventPool.RentReleased(
+        WinFormsInputMapper.Released(
+            Wf.WorkflowInput.For(tree),
             world.X, world.Y, 0,
-            ToModifiers(args.Modifiers),
             state.VisualHost,
             target,
-            ToButton(args.Button),
-            args.ClickCount));
+            args.Button,
+            args.ClickCount,
+            args.Modifiers);
 
         if (tree.VirtualLink is { IsVisible: true })
         {
@@ -1724,19 +1727,19 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         var world = SurfaceToWorld(state.Host!, surfacePoint);
-        var wheel = Wf.PointerEventPool.RentWheel(
+        var wheel = WinFormsInputMapper.Wheel(
+            Wf.WorkflowInput.For(tree),
             world.X, world.Y, 0,
-            ToModifiers(modifiers),
             state.VisualHost,
             ResolveTarget(state, surfacePoint),
             // Raw wheel delta (one notch = 120), the same scale ScrollBy consumes and the same
             // PointerWheelEventArgs carries on the other adapters. Normalizing here made a host's
             // documented `ScrollBy(-e.DeltaY, 0)` divide by 120 a second time (barely any movement).
             horizontalWheel ? delta : 0d,
-            horizontalWheel ? 0d : delta);
-        Wf.WorkflowInput.For(tree).Route(wheel);
+            horizontalWheel ? 0d : delta,
+            modifiers);
 
-        if (wheel.Handle.PreventDefault)
+        if (wheel.PreventDefault)
         {
             return;
         }
@@ -1884,52 +1887,6 @@ public sealed class WorkflowSurfaceBehavior
         state.PressHandle = null;
     }
 
-    private static Wf.InputModifiers ToModifiers(Keys keys)
-    {
-        var modifiers = Wf.InputModifiers.None;
-        if ((keys & Keys.Alt) != 0) modifiers |= Wf.InputModifiers.Alt;
-        if ((keys & Keys.Control) != 0) modifiers |= Wf.InputModifiers.Control;
-        if ((keys & Keys.Shift) != 0) modifiers |= Wf.InputModifiers.Shift;
-        return modifiers;
-    }
-
-    private static Wf.MouseButton ToButton(MouseButtons button) => button switch
-    {
-        MouseButtons.Left => Wf.MouseButton.Left,
-        MouseButtons.Right => Wf.MouseButton.Right,
-        MouseButtons.Middle => Wf.MouseButton.Middle,
-        MouseButtons.XButton1 => Wf.MouseButton.XButton1,
-        MouseButtons.XButton2 => Wf.MouseButton.XButton2,
-        _ => Wf.MouseButton.None,
-    };
-
-    internal static Wf.InputKey ToKey(Keys key)
-    {
-        if (key >= Keys.A && key <= Keys.Z) return Wf.InputKey.A + ((int)key - (int)Keys.A);
-        if (key >= Keys.D0 && key <= Keys.D9) return Wf.InputKey.D0 + ((int)key - (int)Keys.D0);
-        if (key >= Keys.F1 && key <= Keys.F12) return Wf.InputKey.F1 + ((int)key - (int)Keys.F1);
-
-        return key switch
-        {
-            Keys.None => Wf.InputKey.None,
-            Keys.Tab => Wf.InputKey.Tab,
-            Keys.Enter => Wf.InputKey.Enter,
-            Keys.Escape => Wf.InputKey.Escape,
-            Keys.Space => Wf.InputKey.Space,
-            Keys.PageUp => Wf.InputKey.PageUp,
-            Keys.PageDown => Wf.InputKey.PageDown,
-            Keys.End => Wf.InputKey.End,
-            Keys.Home => Wf.InputKey.Home,
-            Keys.Left => Wf.InputKey.Left,
-            Keys.Up => Wf.InputKey.Up,
-            Keys.Right => Wf.InputKey.Right,
-            Keys.Down => Wf.InputKey.Down,
-            Keys.Insert => Wf.InputKey.Insert,
-            Keys.Delete => Wf.InputKey.Delete,
-            _ => Wf.InputKey.Unknown,
-        };
-    }
-
     private static object? GetRequired(VisualElement element, DependencyProperty property)
     {
         if (element is null) throw new ArgumentNullException(nameof(element));
@@ -1946,7 +1903,7 @@ public sealed class WorkflowSurfaceBehavior
 
     private static void HookMenu(SurfaceState state)
     {
-        if (state.Tree?.GetHelper() is Wf.IInputEvents events)
+        if (state.Tree?.GetHelper() is WfInput.IInputEvents events)
         {
             state.MenuPressed = (_, e) => ShowLinkMenu(state, e);
             events.Input.PointerPressed += state.MenuPressed;
@@ -1955,7 +1912,7 @@ public sealed class WorkflowSurfaceBehavior
 
     private static void UnhookMenu(SurfaceState state)
     {
-        if (state.MenuPressed is not null && state.Tree?.GetHelper() is Wf.IInputEvents events)
+        if (state.MenuPressed is not null && state.Tree?.GetHelper() is WfInput.IInputEvents events)
         {
             events.Input.PointerPressed -= state.MenuPressed;
         }
@@ -1965,9 +1922,9 @@ public sealed class WorkflowSurfaceBehavior
         state.LinkMenu = null;
     }
 
-    private static void ShowLinkMenu(SurfaceState state, Wf.PointerPressedEventArgs e)
+    private static void ShowLinkMenu(SurfaceState state, WfInput.PointerPressedEventArgs e)
     {
-        if (e.Button != Wf.MouseButton.Right
+        if (e.Button != WfInput.MouseButton.Right
             || e.Target is not Wf.ILinkComponent link
             || e.Handle.PreventDefault
             || state.Host is not { } host)
@@ -2391,7 +2348,7 @@ public sealed class WorkflowSurfaceBehavior
         public Wf.IWorkflowSurfaceScroller? Scroller { get; set; }
         public Wf.WorkflowSurfaceComposition? SurfaceComposition { get; set; }
 
-        public EventHandler<Wf.PointerPressedEventArgs>? MenuPressed { get; set; }
+        public EventHandler<WfInput.PointerPressedEventArgs>? MenuPressed { get; set; }
 
         public ContextMenuStrip? LinkMenu { get; set; }
 
@@ -2611,12 +2568,7 @@ public sealed class WorkflowSurfaceBehavior
         {
             if (Tree is { } tree)
             {
-                var input = Wf.WorkflowInput.For(tree);
-                input.Route(Wf.PointerEventPool.RentExited(
-                    0d, 0d, 0,
-                    Wf.InputModifiers.None,
-                    VisualHost,
-                    null));
+                WinFormsInputMapper.Exited(Wf.WorkflowInput.For(tree), VisualHost);
             }
 
             UpdateHover(this);
@@ -2630,13 +2582,14 @@ public sealed class WorkflowSurfaceBehavior
             }
 
             var input = Wf.WorkflowInput.For(tree);
-            input.Route(Wf.KeyEventPool.RentKeyDown(
-                ToKey(args.KeyCode),
+            WinFormsInputMapper.KeyDown(
+                input,
+                args.KeyCode,
                 (int)args.KeyCode,
-                ToModifiers(args.Modifiers),
                 args.IsRepeat,
                 VisualHost,
-                input.PointerTarget));
+                input.PointerTarget,
+                args.Modifiers);
         }
 
         public void OnKeyUp(object? sender, VisualKeyEventArgs args)
@@ -2647,13 +2600,14 @@ public sealed class WorkflowSurfaceBehavior
             }
 
             var input = Wf.WorkflowInput.For(tree);
-            input.Route(Wf.KeyEventPool.RentKeyUp(
-                ToKey(args.KeyCode),
+            WinFormsInputMapper.KeyUp(
+                input,
+                args.KeyCode,
                 (int)args.KeyCode,
-                ToModifiers(args.Modifiers),
                 false,
                 VisualHost,
-                input.PointerTarget));
+                input.PointerTarget,
+                args.Modifiers);
         }
 
         public void OnMinimapScrollRequested(double scrollX, double scrollY)

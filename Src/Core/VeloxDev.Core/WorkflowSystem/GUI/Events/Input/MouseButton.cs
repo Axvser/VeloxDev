@@ -1,4 +1,4 @@
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.Input;
 
 /// <summary>
 /// Which pointer button an input event concerns. The spellings mirror <c>Avalonia.Input.MouseButton</c>; the wheel
@@ -10,8 +10,9 @@ namespace VeloxDev.WorkflowSystem;
 /// button" an event can carry — a plain move, or a device whose press cannot be attributed.
 /// </para>
 /// <para>
-/// The name carries the <c>Workflow</c> prefix because every adapter file imports both this namespace and a
-/// platform's input namespace, where a plain <c>MouseButton</c> already exists.
+/// This namespace is separate from <see cref="WorkflowInput"/>'s because adapter files import both it and a
+/// platform's input namespace, where a plain <c>MouseButton</c> already exists; they refer to this one through
+/// the <c>WfInput</c> alias.
 /// </para>
 /// </remarks>
 public enum MouseButton

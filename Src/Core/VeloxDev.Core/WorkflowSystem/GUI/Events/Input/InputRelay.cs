@@ -1,6 +1,6 @@
 using System;
 
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.Input;
 
 /// <summary>
 /// The pointer and keyboard events one component receives. One instance per Helper, so the raising logic exists once

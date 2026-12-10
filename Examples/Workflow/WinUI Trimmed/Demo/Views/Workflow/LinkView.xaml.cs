@@ -9,6 +9,7 @@ using System.Globalization;
 // Alias Path: `using Microsoft.UI.Xaml.Shapes;` would collide with System.IO.Path (implicit usings).
 using Path = Microsoft.UI.Xaml.Shapes.Path;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 using Windows.Foundation;
 
 namespace Demo.Views.Workflow;

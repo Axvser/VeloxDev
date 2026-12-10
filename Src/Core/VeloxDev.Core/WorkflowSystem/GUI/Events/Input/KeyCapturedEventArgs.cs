@@ -1,6 +1,6 @@
 ﻿using System;
 
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.Input;
 
 
 /// <summary>The shape a retained <see cref="KeyEventArgs.Snapshot"/> takes when the event's concrete type is unknown to Core.</summary>

@@ -9,10 +9,12 @@ using Jalium.UI.Interop;
 using Jalium.UI.Media;
 using VeloxDev.TransitionSystem;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 using VeloxDev.WorkflowSystem.StandardEx;
 using Size = VeloxDev.WorkflowSystem.Size;
 using PlatformInput = Jalium.UI.Input;
 using Wf = VeloxDev.WorkflowSystem;
+using WfInput = VeloxDev.WorkflowSystem.Input;
 
 namespace Demo.Views.Workflow;
 
@@ -209,8 +211,8 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         }
 
         var handle = new WorkflowEventHandle();
-        input.Route(new Wf.KeyDownEventArgs(
-            ToKey(e.Key), (int)e.Key, Wf.InputModifiers.None, false, this, hovered, handle));
+        input.Route(new KeyDownEventArgs(
+            ToKey(e.Key), (int)e.Key, InputModifiers.None, false, this, hovered, handle));
 
         if (e.Key != Key.Delete) return;
 
@@ -242,7 +244,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         }
 
         var input = WorkflowInput.For(_tree);
-        if (_tree.GetHelper() is Wf.IInputEvents events)
+        if (_tree.GetHelper() is IInputEvents events)
         {
             // 菜单归表面：宿主在更靠前的一级（连线自己）订同一个事件并置 PreventDefault 就能否决这一次。
             events.Input.PointerPressed += OnLinkPointerPressed;
@@ -263,7 +265,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         }
 
         var helper = input.Tree.GetHelper();
-        if (helper is Wf.IInputEvents events) events.Input.PointerPressed -= OnLinkPointerPressed;
+        if (helper is IInputEvents events) events.Input.PointerPressed -= OnLinkPointerPressed;
         helper.LinkRemoved -= OnLinkRemoved;
         // 换树/解绑时菜单还开着就先收：Closed 会顺手把挂起放开
         _linkMenu?.Close();
@@ -292,8 +294,8 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         var target = link ?? input.Tree.HitTestVisibleLinks(
             anchor.Horizontal - OriginX, anchor.Vertical - OriginY, input.HitRadius);
 
-        input.Route(new Wf.PointerMovedEventArgs(
-            anchor, Wf.InputModifiers.None, this, target, new WorkflowEventHandle()));
+        input.Route(new WfInput.PointerMovedEventArgs(
+            anchor, InputModifiers.None, this, target, new WorkflowEventHandle()));
 
         if (!ReferenceEquals(_selectedLink, input.HoveredLink))
         {
@@ -304,12 +306,12 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
 
     // 右键菜单归表面：这一家的连线是表面一笔画出来的、不吃指针，右键也落在表面上，
     // 而弹出要根视觉坐标、模型给的是画布坐标 —— 只有表面同时知道这两件事。
-    private void OnLinkPointerPressed(object? sender, Wf.PointerPressedEventArgs e)
+    private void OnLinkPointerPressed(object? sender, WfInput.PointerPressedEventArgs e)
     {
         // Ctrl+左键：把节点加入/移出 Agent 工作集（与其余六家同一手势）。置 PreventDefault 让
         // 框架这一笔的拖拽/连线手势不启动；节点自己的卡会收到 IsAgentSelected 通知并重画。
-        if (e.Button == Wf.MouseButton.Left
-            && e.Modifiers.HasFlag(Wf.InputModifiers.Control)
+        if (e.Button == WfInput.MouseButton.Left
+            && e.Modifiers.HasFlag(InputModifiers.Control)
             && e.Target is INodeComponent node)
         {
             Demo.Workflow.AgentSelection.Toggle(node);
@@ -317,7 +319,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
             return;
         }
 
-        if (e.Button != Wf.MouseButton.Right) return;
+        if (e.Button != WfInput.MouseButton.Right) return;
         if (e.Target is not ILinkComponent link) return;
         if (_linkMenu?.IsOpen == true) return;
 
@@ -351,31 +353,31 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
     }
 
     // 键按字母/数字/功能键三段连续区间做算术映射（两边枚举的这几段都是连续的），其余逐个点名，没点到的报 Unknown。
-    private static Wf.InputKey ToKey(Key key)
+    private static InputKey ToKey(Key key)
     {
-        if (key >= Key.A && key <= Key.Z) return Wf.InputKey.A + (key - Key.A);
-        if (key >= Key.D0 && key <= Key.D9) return Wf.InputKey.D0 + (key - Key.D0);
-        if (key >= Key.F1 && key <= Key.F12) return Wf.InputKey.F1 + (key - Key.F1);
+        if (key >= Key.A && key <= Key.Z) return InputKey.A + (key - Key.A);
+        if (key >= Key.D0 && key <= Key.D9) return InputKey.D0 + (key - Key.D0);
+        if (key >= Key.F1 && key <= Key.F12) return InputKey.F1 + (key - Key.F1);
 
         return key switch
         {
-            Key.None => Wf.InputKey.None,
-            Key.Back => Wf.InputKey.Back,
-            Key.Tab => Wf.InputKey.Tab,
-            Key.Enter => Wf.InputKey.Enter,
-            Key.Escape => Wf.InputKey.Escape,
-            Key.Space => Wf.InputKey.Space,
-            Key.PageUp => Wf.InputKey.PageUp,
-            Key.PageDown => Wf.InputKey.PageDown,
-            Key.End => Wf.InputKey.End,
-            Key.Home => Wf.InputKey.Home,
-            Key.Left => Wf.InputKey.Left,
-            Key.Up => Wf.InputKey.Up,
-            Key.Right => Wf.InputKey.Right,
-            Key.Down => Wf.InputKey.Down,
-            Key.Insert => Wf.InputKey.Insert,
-            Key.Delete => Wf.InputKey.Delete,
-            _ => Wf.InputKey.Unknown,
+            Key.None => InputKey.None,
+            Key.Back => InputKey.Back,
+            Key.Tab => InputKey.Tab,
+            Key.Enter => InputKey.Enter,
+            Key.Escape => InputKey.Escape,
+            Key.Space => InputKey.Space,
+            Key.PageUp => InputKey.PageUp,
+            Key.PageDown => InputKey.PageDown,
+            Key.End => InputKey.End,
+            Key.Home => InputKey.Home,
+            Key.Left => InputKey.Left,
+            Key.Up => InputKey.Up,
+            Key.Right => InputKey.Right,
+            Key.Down => InputKey.Down,
+            Key.Insert => InputKey.Insert,
+            Key.Delete => InputKey.Delete,
+            _ => InputKey.Unknown,
         };
     }
 

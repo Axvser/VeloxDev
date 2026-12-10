@@ -1,4 +1,4 @@
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.Input;
 
 /// <summary>Raised while the pointer moves over the surface.</summary>
 /// <seealso cref="PointerEventArgs"/>

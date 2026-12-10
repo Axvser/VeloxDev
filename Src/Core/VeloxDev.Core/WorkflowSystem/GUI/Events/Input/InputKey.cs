@@ -1,4 +1,4 @@
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.Input;
 
 /// <summary>
 /// The keys a workflow surface can name. The spellings mirror <c>Avalonia.Input.Key</c>.

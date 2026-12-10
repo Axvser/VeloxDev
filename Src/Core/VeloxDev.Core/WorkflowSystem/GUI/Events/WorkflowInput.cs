@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
 
+using VeloxDev.WorkflowSystem.Input;
 namespace VeloxDev.WorkflowSystem;
 
 /// <summary>

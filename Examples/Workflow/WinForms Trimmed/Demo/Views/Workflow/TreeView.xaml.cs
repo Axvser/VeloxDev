@@ -2,6 +2,7 @@
 using Easel;
 using Easel.Visuals;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 
 namespace Demo.Views.Workflow;
 

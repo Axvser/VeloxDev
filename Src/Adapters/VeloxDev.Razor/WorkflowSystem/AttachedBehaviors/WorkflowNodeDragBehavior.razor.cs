@@ -230,7 +230,7 @@ public partial class WorkflowNodeDragBehavior : ComponentBase, IAsyncDisposable
     [JSInvokable]
     public bool RequestPressVerdict(double localX, double localY, int button, int modifiers, string? targetId)
     {
-        // 拖拽由这一笔按下触发；订阅者在节点自己的 InputRelay 上置 PreventDefault 就是「这一次别拖」。
+        // 拖拽由这一笔按下触发；订阅者在节点自己的 WfInput.InputRelay 上置 PreventDefault 就是「这一次别拖」。
         // 节点必须已在树上，路由才有从（Node.Parent 就是它所属的树）。
         if (Node is not { } node || node.Parent is not { } tree)
         {

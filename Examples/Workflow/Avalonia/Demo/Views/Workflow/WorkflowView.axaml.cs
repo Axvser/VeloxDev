@@ -1,4 +1,5 @@
 ﻿using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Input;
 using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
@@ -603,7 +604,7 @@ public partial class WorkflowView : UserControl
                 if (e.Target is INodeComponent node) AgentSelection.Toggle(node);
                 e.Handle.PreventDefault = true;
             }
-            else if (e.Button == Wf.MouseButton.Right && e.Target is INodeComponent node)
+            else if (e.Button == MouseButton.Right && e.Target is INodeComponent node)
             {
                 ShowNodeLayoutMenu(node, e.Source as Control);
                 e.Handle.PreventDefault = true;
@@ -874,11 +875,11 @@ public partial class WorkflowView : UserControl
     // 删不删由这里写（与悬停高亮同一条路）。
     private void HookLinkKeys(ITreeComponent tree)
     {
-        if (tree.GetHelper() is not Wf.IInputEvents events) return;
+        if (tree.GetHelper() is not IInputEvents events) return;
 
         events.Input.KeyDown += (_, e) =>
         {
-            if (e.Key != Wf.InputKey.Delete || e.Handle.PreventDefault) return;
+            if (e.Key != InputKey.Delete || e.Handle.PreventDefault) return;
             if (e.Target is not ILinkComponent link || !link.DeleteCommand.CanExecute(null)) return;
 
             link.DeleteCommand.Execute(null);
