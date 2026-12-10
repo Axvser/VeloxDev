@@ -11,6 +11,8 @@ internal sealed class CliOptions
           veloxdev task <list|create|show|import|delete> --workspace <dir> [options]
           veloxdev run --workspace <dir> --task <id> --start <n> [--node-result]
           veloxdev doctor --workspace <dir> [--json]
+          veloxdev update [--check | --list] [--json] [--prerelease]
+          veloxdev skills <install|update|check> --dest <dir> [options]
           veloxdev --version
 
         The MCP surface is static: every task-scoped tool requires a taskId returned by
@@ -69,6 +71,18 @@ internal sealed class CliOptions
           veloxdev task import --workspace <dir> --id <task-id> --source-archive path
                                [--manifest path] [--assembly path]... [--root-type name]
           veloxdev task delete --workspace <dir> --id <task-id> [--permanent]
+
+        Version and skills:
+          veloxdev update --list   [--json] [--prerelease] [--source <url>]
+          veloxdev update --check  [--json] [--prerelease]
+          veloxdev skills install|update|check --dest <dir>
+                           [--repo <owner/name>] [--ref <ref>] [--subdir <name>]
+                           [--dry-run] [--json] [--no-clean] [--timeout <seconds>]
+
+          update reads the NuGet V3 service index; --list prints every published
+          version with its publish date and listed/installed state. skills fetches
+          the skills tree from GitHub directly; .veloxdev-skills.json drives stale
+          file cleanup. Neither command runs inside the MCP server.
 
         The host config accepts only host-level keys (workspace, sandbox, worker limits, HTTP/TLS,
         policy, logging). It has no archive, manifest or assembly keys and no inline bearer token;
