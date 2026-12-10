@@ -196,6 +196,18 @@ public sealed class ExecutionCheckpoint
                     foreach (var sub in parallel.Branches)
                         if (sub is not null) Walk(sub, nodes);
                     break;
+
+                case PlanSegment plan:
+                    // 计划节点已经是规范拓扑序；循环体不再重复展开（环的迭代是运行期状态，不是形状）。
+                    var graphPlan = plan.Plan
+                        ?? throw new NotSupportedException("PlanSegment has no plan.");
+                    foreach (var node in graphPlan.Nodes)
+                        if (node is not null) nodes.Add((node, KeyOf(node, nodes.Count)));
+                    break;
+
+                default:
+                    throw new NotSupportedException(
+                        $"Unsupported compiled segment '{entry.GetType().Name}'.");
             }
         }
     }

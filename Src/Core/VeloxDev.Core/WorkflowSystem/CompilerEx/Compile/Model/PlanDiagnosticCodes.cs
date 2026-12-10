@@ -8,6 +8,12 @@ public static class PlanDiagnosticCodes
     /// <summary>A PNFJ mode was requested but the structured parser refused the graph.</summary>
     public const string GraphNotPnfj = "GraphNotPnfj";
 
+    /// <summary>The graph is not properly nested fork-join; the message names the first offending edge.</summary>
+    public const string UnsupportedGraphShape = "UnsupportedGraphShape";
+
+    /// <summary>The graph contains a cycle the selected mode does not support.</summary>
+    public const string GraphContainsCycle = "GraphContainsCycle";
+
     /// <summary>A series-parallel mode was requested but the reduction failed.</summary>
     public const string GraphNotSeriesParallel = "GraphNotSeriesParallel";
 

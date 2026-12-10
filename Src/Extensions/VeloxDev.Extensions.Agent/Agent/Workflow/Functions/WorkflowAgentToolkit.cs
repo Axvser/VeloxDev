@@ -3815,9 +3815,43 @@ public sealed class WorkflowAgentToolkit : IDisposable
                 foreach (var g in parallel.Branches)
                     AppendGraphEntries(entries, g, depth + 1);
                 break;
-            default:
-                obj["type"] = entry.GetType().Name;
+            case PlanSegment plan:
+            {
+                var graphPlan = plan.Plan
+                    ?? throw new NotSupportedException("PlanSegment has no plan.");
+                obj["type"] = "Plan";
+                obj["mode"] = graphPlan.Mode.ToString();
+                obj["nodes"] = VeloxJsonValue.From(graphPlan.Nodes.Select(n => n.GetType().Name));
+
+                var edges = new VeloxJsonArray();
+                foreach (var edge in graphPlan.Edges)
+                {
+                    edges.Add(new VeloxJsonObject
+                    {
+                        ["from"] = edge.Sender.GetType().Name,
+                        ["to"] = edge.Receiver.GetType().Name,
+                        ["conditional"] = edge.IsConditional,
+                        ["backEdge"] = edge.IsBackEdge,
+                    });
+                }
+                obj["edges"] = edges;
+
+                var loops = new VeloxJsonArray();
+                foreach (var loop in graphPlan.Loops)
+                {
+                    loops.Add(new VeloxJsonObject
+                    {
+                        ["header"] = loop.Header.GetType().Name,
+                        ["maxIterations"] = loop.MaxIterations,
+                        ["policy"] = loop.Policy.ToString(),
+                    });
+                }
+                obj["loops"] = loops;
                 break;
+            }
+            default:
+                throw new NotSupportedException(
+                    $"Unsupported compiled segment '{entry.GetType().Name}'.");
         }
         entries.Add(obj);
     }

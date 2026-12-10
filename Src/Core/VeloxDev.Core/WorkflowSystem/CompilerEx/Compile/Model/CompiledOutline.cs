@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
@@ -55,6 +56,16 @@ public static class CompiledOutline
                     rows.Add(new CompiledOutlineRow(depth, "Parallel", $"{parallel.Branches.Count} branches", []));
                     foreach (var sub in parallel.Branches) Walk(sub, depth + 1, rows);
                     break;
+
+                case PlanSegment plan:
+                    var graphPlan = plan.Plan
+                        ?? throw new NotSupportedException("PlanSegment has no plan.");
+                    rows.Add(new CompiledOutlineRow(depth, "Plan", Describe(graphPlan), graphPlan.Nodes));
+                    break;
+
+                default:
+                    throw new NotSupportedException(
+                        $"Unsupported compiled segment '{entry.GetType().Name}'.");
             }
         }
     }
@@ -74,6 +85,9 @@ public static class CompiledOutline
         => option.IsTerminal
             ? $"'{option.Label}' → terminal"
             : $"'{option.Label}' → {Summarize(option.Graph)}";
+
+    private static string Describe(GraphPlan plan)
+        => $"{plan.Mode} · {plan.Nodes.Count} nodes · {plan.Edges.Count} edges · {plan.Loops.Count} loops";
 
     /// <summary>A branch line names its router; the options name their own keys.</summary>
     private static IReadOnlyList<INodeComponent> Named(BranchSegment branch)
