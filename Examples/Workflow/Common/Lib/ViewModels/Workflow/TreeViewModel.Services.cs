@@ -24,7 +24,7 @@ public partial class TreeViewModel : IGraphServiceHost, IWorkflowServiceBinder, 
                 lock (__graphScopeGate)
                 {
                     if (__graphScope is null && currentRoot is not null)
-                        __graphScope = currentRoot.CreateScope(WorkflowScopeKind.Graph);
+                        __graphScope = WorkflowScopeFactory.Create(WorkflowScopeKind.Graph, currentRoot);
                 }
             }
 
