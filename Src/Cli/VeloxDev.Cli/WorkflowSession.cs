@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using ModelContextProtocol.Server;
 using VeloxDev.AI;
+using VeloxDev.Cli.Protocol;
 using VeloxDev.AI.Workflow;
 using VeloxDev.AI.Workflow.Functions;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
@@ -169,6 +170,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
             executionMode = ExecutionMode,
             serviceRoot = _pluginHost?.RootAttached ?? false,
             pluginRootAttached = _pluginHost?.RootAttached ?? false,
+            pluginCapabilities = _pluginHost?.Capabilities.ToString(),
             allowedCommands = _allowedCommands,
             pluginTrust = PluginTrust(),
             plugins = DescribePlugins(),
@@ -189,12 +191,24 @@ internal sealed class WorkflowSession : IAsyncDisposable
                 name = plugin.Name,
                 type = plugin.Type,
                 assembly = plugin.Assembly,
+                version = plugin.Version,
+                protocolVersion = plugin.ProtocolVersion,
+                requires = plugin.Requires.ToString(),
+                order = plugin.Order,
+                dependsOn = plugin.DependsOn,
                 initialized = plugin.Initialized,
                 services = plugin.Services.Select(service => new
                 {
                     scope = service.Scope,
                     lifetime = service.Lifetime,
                     serviceType = service.ServiceType,
+                }),
+                diagnostics = plugin.Diagnostics.Select(diagnostic => new
+                {
+                    code = diagnostic.Code,
+                    severity = diagnostic.Severity.ToString(),
+                    message = diagnostic.Message,
+                    data = diagnostic.Data,
                 }),
                 warnings = plugin.Warnings,
             })];
@@ -256,7 +270,8 @@ internal sealed class WorkflowSession : IAsyncDisposable
         int? redirectOnError,
         bool? executionEnabled = null,
         bool? inProcessExecution = null,
-        bool ownsLogWriter = false)
+        bool ownsLogWriter = false,
+        ICliTaskContext? taskContext = null)
     {
         var workspace = WorkspaceRule.Normalize(options.Workspace);
         // The worker's snapshot is written by the parent under the process temp root; it is host-owned, not a
@@ -314,12 +329,19 @@ internal sealed class WorkflowSession : IAsyncDisposable
 
         var rootType = ResolveRootType(request.RootType ?? archive.ManifestRootType);
 
+        var capabilities = CliHostCapabilities.None;
+        if (taskContext is not null) capabilities |= CliHostCapabilities.TaskMode;
+        if (execution) capabilities |= CliHostCapabilities.Execution;
+        if (allowedCommands.Length > 0) capabilities |= CliHostCapabilities.Commands;
+        if (options.ReadOnly) capabilities |= CliHostCapabilities.ReadOnly;
+
         // The plugin provider is built before deserialization; the tree binds right after it. Nodes created during
         // deserialization re-resolve their locator when the tree's graph scope appears.
         CliPluginHost? pluginHost = null;
         try
         {
-            pluginHost = CliPluginHost.Create(plugins.LoadedAssemblies, archive.Path, workspace, execution);
+            pluginHost = CliPluginHost.Create(
+                plugins.LoadedAssemblies, archive.Path, workspace, execution, capabilities, taskContext);
         }
         catch (Exception ex)
         {

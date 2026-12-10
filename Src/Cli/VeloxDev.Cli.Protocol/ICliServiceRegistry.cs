@@ -15,6 +15,10 @@ namespace VeloxDev.Cli.Protocol;
 /// registrations is harder to diagnose than a startup error. <c>IHelperLocator</c> is the exception: the CLI
 /// composes every plugin's locator into one service.
 /// </para>
+/// <para>
+/// <c>AddMany</c> is the explicit opt-in for collection services: observers, validators and similar
+/// contracts that are resolved as a sequence. It does not weaken the one-registration rule for <c>Add</c>.
+/// </para>
 /// </remarks>
 public interface ICliServiceRegistry
 {
@@ -35,4 +39,21 @@ public interface ICliServiceRegistry
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">The service type is already registered.</exception>
     void Add(CliServiceScope scope, CliServiceLifetime lifetime, Type serviceType, Func<object> factory);
+
+    /// <summary>Adds an existing instance to a collection service.</summary>
+    /// <param name="scope">The workflow scope that owns the service.</param>
+    /// <param name="serviceType">The service contract type, resolved as part of its <c>IEnumerable&lt;T&gt;</c>.</param>
+    /// <param name="instance">The implementation; it must be assignable to <paramref name="serviceType"/>.</param>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="instance"/> is not assignable to <paramref name="serviceType"/>, or the type is an open generic.</exception>
+    void AddMany(CliServiceScope scope, Type serviceType, object instance);
+
+    /// <summary>Adds a factory to a collection service.</summary>
+    /// <param name="scope">The workflow scope that owns the service.</param>
+    /// <param name="lifetime">How the container creates and reuses the instance.</param>
+    /// <param name="serviceType">The service contract type, resolved as part of its <c>IEnumerable&lt;T&gt;</c>.</param>
+    /// <param name="factory">Creates one instance. It receives no container; capture dependencies in the plugin.</param>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The service type is an open generic, or is <c>IHelperLocator</c>.</exception>
+    void AddMany(CliServiceScope scope, CliServiceLifetime lifetime, Type serviceType, Func<object> factory);
 }
