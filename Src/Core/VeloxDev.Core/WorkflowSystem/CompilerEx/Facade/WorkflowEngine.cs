@@ -29,7 +29,7 @@ public static class WorkflowEngine
             entries,
             options,
             ct,
-            "No entry point is currently valid on this tree; implement ICompileEntryPoint and call NotifyChangedAsync when its status changes.")
+            "No entry point is currently valid on this tree; implement ICompileEntryPoint and call OpenEntryPoint when it becomes valid.")
             .ConfigureAwait(false);
     }
 
@@ -58,7 +58,7 @@ public static class WorkflowEngine
             entries,
             options,
             ct,
-            "None of the supplied nodes is an entry point for this compilation; implement ICompileEntryPoint and return true from IsEntryPoint().")
+            "None of the supplied nodes is an open entry point for this compilation; implement ICompileEntryPoint and call OpenEntryPoint before compiling.")
             .ConfigureAwait(false);
     }
 
@@ -92,7 +92,7 @@ public static class WorkflowEngine
             entries,
             options,
             ct,
-            "No entry point is currently valid on this tree; implement ICompileEntryPoint and call NotifyChangedAsync when its status changes.")
+            "No entry point is currently valid on this tree; implement ICompileEntryPoint and call OpenEntryPoint when it becomes valid.")
             .ConfigureAwait(false);
     }
 
@@ -121,7 +121,7 @@ public static class WorkflowEngine
             entries,
             options,
             ct,
-            "None of the supplied nodes is an entry point for this compilation; implement ICompileEntryPoint and return true from IsEntryPoint().")
+            "None of the supplied nodes is an open entry point for this compilation; implement ICompileEntryPoint and call OpenEntryPoint before compiling.")
             .ConfigureAwait(false);
     }
 

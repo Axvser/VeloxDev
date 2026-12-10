@@ -1067,7 +1067,6 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
             var ready = new List<(INodeComponent Node, bool SeedHeader)>();
             var skips = new List<INodeComponent>();
-            var waiting = false;
 
             foreach (var node in region.Body.OrderBy(node => _nodePlans[node].Order))
             {
@@ -1098,7 +1097,6 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                         ready.Add((node, false));   // a region re-evaluates; a dead input is handled by quiescence below
                         break;
                     default:
-                        waiting = true;
                         break;
                 }
             }
