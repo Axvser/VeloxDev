@@ -130,7 +130,9 @@ public sealed class DefaultNodeDriver : INodeDriver
                 context.Data = result;
                 await RuntimeEngine.ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeSucceeded, node, null, ElapsedSince(startedAt), ct);
                 // 扇出内部的分支不逐节点保存：检查点在组边界保存一次，避免把半组产物写成恢复点。
-                if (context is not IBranchExecutionScope)
+                // 通用执行器同样接管保存：它的批次/迭代边界才是边缓冲与激活表一致的地方。
+                if (context is not IBranchExecutionScope &&
+                    (context as RuntimeContext)?.SuppressNodeCheckpoint != true)
                     await RuntimeEngine.SaveCheckpointAsync(capabilities, state, context, ct);
                 return new NodeDriveResult(result, state?.ReportedLevel, false, null);
             }

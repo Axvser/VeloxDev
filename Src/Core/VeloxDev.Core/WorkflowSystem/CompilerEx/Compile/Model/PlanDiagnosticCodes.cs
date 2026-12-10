@@ -26,6 +26,9 @@ public static class PlanDiagnosticCodes
     /// <summary>A runtime loop hit its iteration cap.</summary>
     public const string LoopLimitExceeded = "LoopLimitExceeded";
 
+    /// <summary>A token-driven run exhausted its per-node or total-step bound.</summary>
+    public const string GraphIterationLimitExceeded = "GraphIterationLimitExceeded";
+
     /// <summary>No progress is possible while nodes are still pending.</summary>
     public const string DagDeadlock = "DagDeadlock";
 

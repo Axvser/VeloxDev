@@ -29,7 +29,12 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 public sealed class ExecutionCheckpoint
 {
     /// <summary>The checkpoint format this build reads and writes.</summary>
-    public const int CurrentFormatVersion = 1;
+    /// <remarks>
+    /// Version 2 adds <see cref="Mode"/>, <see cref="EdgeShape"/>, activation and edge-buffer state, loop iterations
+    /// and token counters. A version 1 document has none of those members and is accepted only for a PNFJ graph,
+    /// where it is normalized to <see cref="GraphMode.Pnfj"/>.
+    /// </remarks>
+    public const int CurrentFormatVersion = 2;
 
     /// <summary>
     /// The on-disk format this checkpoint was written with. A document written before versioning existed has no
@@ -65,7 +70,28 @@ public sealed class ExecutionCheckpoint
     /// </summary>
     public List<string> Types { get; set; } = [];
 
-    // 图里的节点，按引擎驱动的顺序，各自带上检查点给它归档的键。
+    /// <summary>The execution mode the checkpoint was written for; <c>0</c> is <see cref="GraphMode.Pnfj"/>.</summary>
+    public int Mode { get; set; }
+
+    /// <summary>The plan's edge keys in canonical order — the edge-aware half of the resume fingerprint.</summary>
+    public List<string> EdgeShape { get; set; } = [];
+
+    /// <summary>The state each plan node was in, keyed by <see cref="NodeKeyOf"/>.</summary>
+    public Dictionary<string, int> ActivationStates { get; set; } = [];
+
+    /// <summary>The arrivals still waiting on plan edges, keyed by <see cref="PlanEdge.Key"/>.</summary>
+    public List<EdgeArrivalCheckpoint> EdgeBuffers { get; set; } = [];
+
+    /// <summary>The current iteration of each loop region, keyed by the header node's key.</summary>
+    public Dictionary<string, int> LoopIterations { get; set; } = [];
+
+    /// <summary>The next token id the executor would issue.</summary>
+    public long NextTokenId { get; set; }
+
+    /// <summary>How many tokens were in flight when the snapshot was taken.</summary>
+    public int TokensInFlight { get; set; }
+
+    // 图的节点，按引擎驱动的顺序，各自带上检查点给它归档的键。
     // 顺序即遍历顺序：链按次序、分支先路由器再依次下钻每个选项的子图、扇出按分支序。
     internal static IReadOnlyList<(INodeComponent Node, string Key)> NodesOf(CompiledGraph graph)
     {
@@ -88,10 +114,23 @@ public sealed class ExecutionCheckpoint
     // 或者对没有身份的节点用「类型名#序号」。
     // 后果要记住：序列化往返过的图 RuntimeId 全是新的 ⇒ 它的指纹对不上、恢复会被拒 —— 这正是想要的，
     // 那些确实是不同的节点对象，把旧产物喂过去就是猜。
-    private static string KeyOf(INodeComponent node, int index)
+    internal static string NodeKeyOf(INodeComponent node, int index)
         => node is IRuntimeIdentifiable identifiable && !string.IsNullOrEmpty(identifiable.RuntimeId)
             ? identifiable.RuntimeId
             : $"{node.GetType().Name}#{index}";
+
+    // 一般计划的规范序：GraphPlan.Nodes 已经按 Order 排好，循环体不重复展开。
+    internal static IReadOnlyList<(INodeComponent Node, string Key)> NodesOf(IExecutionPlan plan)
+    {
+        var nodes = new List<(INodeComponent, string)>();
+        if (plan is null) return nodes;
+
+        var index = 0;
+        foreach (var node in plan.Nodes)
+            if (node is not null) nodes.Add((node, NodeKeyOf(node, index++)));
+
+        return nodes;
+    }
 
     /// <summary>
     /// Re-keys a checkpoint so it fits <paramref name="target"/> — the same graph structure with different node
@@ -148,6 +187,14 @@ public sealed class ExecutionCheckpoint
         foreach (var entry in checkpoint.Outputs)
             if (map.TryGetValue(entry.Key, out var key)) outputs[key] = Rekey(entry.Value, map);
 
+        var activationStates = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var entry in checkpoint.ActivationStates)
+            if (map.TryGetValue(entry.Key, out var key)) activationStates[key] = entry.Value;
+
+        var loopIterations = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var entry in checkpoint.LoopIterations)
+            if (map.TryGetValue(entry.Key, out var key)) loopIterations[key] = entry.Value;
+
         return new ExecutionCheckpoint
         {
             FormatVersion = checkpoint.FormatVersion,
@@ -158,6 +205,13 @@ public sealed class ExecutionCheckpoint
             Outputs = outputs,
             Shape = [.. nodes.Select(entry => entry.Key)],
             Types = [.. nodes.Select(entry => entry.Node.GetType().Name)],
+            Mode = checkpoint.Mode,
+            EdgeShape = checkpoint.EdgeShape,
+            ActivationStates = activationStates,
+            EdgeBuffers = checkpoint.EdgeBuffers,
+            LoopIterations = loopIterations,
+            NextTokenId = checkpoint.NextTokenId,
+            TokensInFlight = checkpoint.TokensInFlight,
         };
     }
 
@@ -183,11 +237,11 @@ public sealed class ExecutionCheckpoint
             {
                 case ChainSegment chain:
                     foreach (var node in chain.Nodes)
-                        if (node is not null) nodes.Add((node, KeyOf(node, nodes.Count)));
+                        if (node is not null) nodes.Add((node, NodeKeyOf(node, nodes.Count)));
                     break;
 
                 case BranchSegment branch:
-                    if (branch.Router is { } router) nodes.Add((router, KeyOf(router, nodes.Count)));
+                    if (branch.Router is { } router) nodes.Add((router, NodeKeyOf(router, nodes.Count)));
                     foreach (var option in branch.Options)
                         if (option?.Graph is { } subgraph) Walk(subgraph, nodes);
                     break;
@@ -202,7 +256,7 @@ public sealed class ExecutionCheckpoint
                     var graphPlan = plan.Plan
                         ?? throw new NotSupportedException("PlanSegment has no plan.");
                     foreach (var node in graphPlan.Nodes)
-                        if (node is not null) nodes.Add((node, KeyOf(node, nodes.Count)));
+                        if (node is not null) nodes.Add((node, NodeKeyOf(node, nodes.Count)));
                     break;
 
                 default:
