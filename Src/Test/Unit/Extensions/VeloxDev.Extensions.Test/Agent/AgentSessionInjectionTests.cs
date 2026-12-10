@@ -310,6 +310,40 @@ public class AgentSessionInjectionTests
         Assert.IsNotNull(agent);
     }
 
+    [TestMethod]
+    public void AuditSinkAndSubAgentObserver_ResolveFromTheGraphScope()
+    {
+        var audit = new ProbeAuditSink();
+        var observer = new ProbeSubAgentObserver();
+        using var provider = Build(workflow =>
+        {
+            workflow.GraphServices.AddSingleton<IAgentAuditSink>(audit);
+            workflow.GraphServices.AddSingleton<ISubAgentObserver>(observer);
+        });
+        using var tree = Bind(provider);
+
+        CollectionAssert.AreEqual(
+            new[] { audit }, AgentServiceLookup.All<IAgentAuditSink>(tree).ToArray());
+        CollectionAssert.AreEqual(
+            new[] { observer }, AgentServiceLookup.All<ISubAgentObserver>(tree).ToArray());
+        CollectionAssert.AreEqual(
+            Array.Empty<IAgentAuditSink>(),
+            AgentServiceLookup.All<IAgentAuditSink>(new TreeDefaultViewModel()).ToArray());
+    }
+
+    private sealed class ProbeAuditSink : IAgentAuditSink
+    {
+        public ValueTask WriteAsync(
+            AgentSessionContext session, AgentSessionMessage message, CancellationToken cancellationToken)
+            => ValueTask.CompletedTask;
+    }
+
+    private sealed class ProbeSubAgentObserver : ISubAgentObserver
+    {
+        public ValueTask OnEventAsync(SubAgentObservation observation, CancellationToken cancellationToken)
+            => ValueTask.CompletedTask;
+    }
+
     private sealed class ProbeObserver : IAgentSessionObserver
     {
         public List<AgentSessionMessage> Messages { get; } = [];

@@ -10,6 +10,15 @@
     <NoWarn>$(NoWarn);MSTEST0037;CS0067</NoWarn>
   </PropertyGroup>
 
+  <!-- 本机受限令牌下 VSTest testhost 打不开父进程句柄；先
+       dotnet build -t:Rebuild -p:VeloxDevMtpRunner=true，再用 dotnet run（不加 build）切到 MTP 直跑。
+       CI 与覆盖脚本保持默认的 VSTest，以免影响既有的 coverlet 采集。 -->
+  <PropertyGroup Condition="'$(VeloxDevMtpRunner)' == 'true'">
+    <OutputType>Exe</OutputType>
+    <EnableMSTestRunner>true</EnableMSTestRunner>
+    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="MSTest" Version="4.0.2" />
     <!-- 测试里用 JObject 解析工具返回的 JSON —— 一个**独立**的解析器当裁判，比拿被测的同一套序列化器

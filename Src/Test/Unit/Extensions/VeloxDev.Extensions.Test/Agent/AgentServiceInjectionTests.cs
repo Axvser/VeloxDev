@@ -10,6 +10,7 @@ using Newtonsoft.Json.Linq;
 using VeloxDev.AI;
 using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Safety;
+using VeloxDev.AI.Skills;
 using VeloxDev.AI.SubAgents;
 using VeloxDev.AI.Workflow;
 using VeloxDev.Extensions.DependencyInjection;
@@ -193,6 +194,32 @@ public class AgentServiceInjectionTests
         scope.WithSubAgents();
 
         Assert.IsNotNull(scope.SubAgents);
+    }
+
+    [TestMethod]
+    public void GraphSkillSource_IsAttachedByWithSkills()
+    {
+        var source = new ProbeSkillSource();
+        using var provider = Build(workflow => workflow.GraphServices.AddSingleton<ISkillSource>(source));
+        using var tree = Bind(provider);
+
+        var scope = tree.AsAgentScope().WithSkills();
+        Assert.IsNotNull(scope.Skills);
+        scope.Skills!.Refresh();
+
+        Assert.IsTrue(scope.Skills.Status.Skills.Any(skill => skill.Name == "probe"));
+    }
+
+    private sealed class ProbeSkillSource : ISkillSource
+    {
+        public SkillSourceKind Kind => SkillSourceKind.Embedded;
+
+        public IReadOnlyList<SkillDescriptor> Discover()
+            => [new SkillDescriptor { Name = "probe", Description = "probe skill", Source = SkillSourceKind.Embedded }];
+
+        public string? ReadBody(string skillName, AgentLanguages language) => "probe body";
+
+        public string? ReadResource(string skillName, string relativePath, AgentLanguages language) => null;
     }
 
     private sealed class ProbeValidator : IWorkflowTreeValidator

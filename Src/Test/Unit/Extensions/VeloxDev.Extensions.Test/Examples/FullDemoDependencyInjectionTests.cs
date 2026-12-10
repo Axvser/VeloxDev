@@ -17,8 +17,28 @@ namespace VeloxDev.Extensions.Test.Examples;
 /// <c>DemoWorkflowServices</c> resolve without going through the helper locator.
 /// </summary>
 [TestClass]
+[DoNotParallelize]
 public class FullDemoDependencyInjectionTests
 {
+    [TestCleanup]
+    public void Cleanup() => WorkflowScopeDiagnostics.Reset();
+
+    [TestMethod]
+    public void FullDemoTree_CreatesATrackedGraphScope()
+    {
+        WorkflowScopeDiagnostics.Reset();
+        var before = WorkflowScopeDiagnostics.Snapshot;
+
+        using var tree = new TreeViewModel();
+
+        var during = WorkflowScopeDiagnostics.Snapshot;
+        Assert.AreEqual(before.GraphCreated + 1, during.GraphCreated);
+        Assert.AreEqual(before.Live + 1, during.Live);
+
+        tree.Dispose();
+        Assert.AreEqual(before.Live, WorkflowScopeDiagnostics.Snapshot.Live);
+    }
+
     [TestMethod]
     public async Task FullDemoTree_HostsTheGraphScopeAndResolvesTheAgentSeams()
     {
