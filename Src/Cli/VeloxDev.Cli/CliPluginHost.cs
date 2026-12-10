@@ -13,9 +13,26 @@ internal sealed class CliPluginInfo
     public string Name { get; init; } = "";
     public string Type { get; init; } = "";
     public string Assembly { get; init; } = "";
+    public string Version { get; init; } = "";
+    public int ProtocolVersion { get; init; }
+    public CliHostCapabilities Requires { get; init; }
+    public int Order { get; init; }
+    public IReadOnlyList<string> DependsOn { get; init; } = [];
     public bool Initialized { get; set; }
     public List<CliPluginServiceInfo> Services { get; } = [];
     public List<string> Warnings { get; } = [];
+    public List<CliDiagnostic> Diagnostics { get; } = [];
+}
+
+internal sealed class CliPluginDescriptor
+{
+    public required Type Type { get; init; }
+    public required string Name { get; init; }
+    public string Version { get; init; } = "";
+    public int ProtocolVersion { get; init; }
+    public CliHostCapabilities Requires { get; init; }
+    public int Order { get; init; }
+    public IReadOnlyList<string> DependsOn { get; init; } = [];
 }
 
 // 一个会话一个插件 provider。树反序列化后绑到它上面，节点 helper 在 graph scope 变化时重解析专用 helper。
@@ -25,23 +42,33 @@ internal sealed class CliPluginHost : IDisposable
     private readonly List<CliPluginInfo> _infos;
     private readonly List<string> _warnings;
     private readonly ServiceProvider? _provider;
+    private readonly ICliTaskContext? _taskContext;
+    private readonly CancellationTokenSource _stopping;
     private bool _disposed;
 
     private CliPluginHost(
         List<ICliPlugin> plugins,
         List<CliPluginInfo> infos,
         List<string> warnings,
-        ServiceProvider? provider)
+        ServiceProvider? provider,
+        CliHostCapabilities capabilities,
+        ICliTaskContext? taskContext,
+        CancellationTokenSource stopping)
     {
         _plugins = plugins;
         _infos = infos;
         _warnings = warnings;
         _provider = provider;
+        Capabilities = capabilities;
+        _taskContext = taskContext;
+        _stopping = stopping;
     }
 
     public IReadOnlyList<CliPluginInfo> Plugins => _infos;
 
     public IReadOnlyList<string> Warnings => _warnings;
+
+    public CliHostCapabilities Capabilities { get; }
 
     internal IServiceProvider? Services => _provider;
 
@@ -51,43 +78,76 @@ internal sealed class CliPluginHost : IDisposable
         IReadOnlyList<Assembly> assemblies,
         string archivePath,
         string? workspace,
-        bool executionEnabled)
+        bool executionEnabled,
+        CliHostCapabilities capabilities = CliHostCapabilities.None,
+        ICliTaskContext? taskContext = null)
     {
+        if (executionEnabled) capabilities |= CliHostCapabilities.Execution;
+        if (taskContext is not null) capabilities |= CliHostCapabilities.TaskMode;
+
         var warnings = new List<string>();
         var types = Discover(assemblies, warnings);
+        return CreateForTypes(types, archivePath, workspace, executionEnabled, capabilities, taskContext, warnings);
+    }
+
+    internal static CliPluginHost CreateForTypes(
+        IReadOnlyList<Type> types,
+        string archivePath,
+        string? workspace,
+        bool executionEnabled,
+        CliHostCapabilities capabilities,
+        ICliTaskContext? taskContext,
+        List<string>? warnings = null)
+    {
+        warnings ??= [];
+        var stopping = new CancellationTokenSource();
         if (types.Count == 0)
-            return new CliPluginHost([], [], warnings, null);
+            return new CliPluginHost([], [], warnings, null, capabilities, taskContext, stopping);
+
+        var descriptors = BuildDescriptors(types, capabilities, warnings);
+        var ordered = OrderDescriptors(descriptors);
 
         var plugins = new List<ICliPlugin>();
         var infos = new List<CliPluginInfo>();
-        foreach (var type in types)
+        foreach (var descriptor in ordered)
         {
             ICliPlugin plugin;
             try
             {
-                plugin = (ICliPlugin)Activator.CreateInstance(type)!;
+                plugin = (ICliPlugin)Activator.CreateInstance(descriptor.Type)!;
             }
             catch (Exception ex)
             {
                 throw new InvalidOperationException(
-                    $"Plugin type '{type.FullName}' could not be created: {ex.Message}", ex);
+                    $"Plugin type '{descriptor.Type.FullName}' could not be created: {ex.Message}", ex);
             }
 
-            var name = string.IsNullOrWhiteSpace(plugin.Name) ? type.Name : plugin.Name;
+            var name = string.IsNullOrWhiteSpace(plugin.Name) ? descriptor.Name : plugin.Name;
             if (string.IsNullOrWhiteSpace(plugin.Name))
-                warnings.Add($"Plugin type '{type.FullName}' returned an empty Name; '{type.Name}' is used in diagnostics.");
+                warnings.Add(
+                    $"Plugin type '{descriptor.Type.FullName}' returned an empty Name; '{descriptor.Name}' is used in diagnostics.");
+            if (!string.Equals(name, descriptor.Name, StringComparison.Ordinal))
+                warnings.Add(
+                    $"Plugin metadata names '{descriptor.Name}' but ICliPlugin.Name is '{name}'; dependencies use '{descriptor.Name}'.");
 
             plugins.Add(plugin);
             infos.Add(new CliPluginInfo
             {
                 Name = name,
-                Type = type.FullName ?? type.Name,
-                Assembly = type.Assembly.GetName().Name ?? type.Assembly.FullName ?? "<unknown>",
+                Type = descriptor.Type.FullName ?? descriptor.Type.Name,
+                Assembly = descriptor.Type.Assembly.GetName().Name
+                    ?? descriptor.Type.Assembly.FullName ?? "<unknown>",
+                Version = descriptor.Version,
+                ProtocolVersion = descriptor.ProtocolVersion,
+                Requires = descriptor.Requires,
+                Order = descriptor.Order,
+                DependsOn = descriptor.DependsOn,
             });
         }
 
         var registrations = new List<CliPluginServiceInfo>();
         var owners = new Dictionary<Type, string>();
+        var collections = new HashSet<Type>();
         var locators = new List<IHelperLocator>();
         var services = new ServiceCollection();
         services.AddVeloxDev(configuration =>
@@ -97,7 +157,7 @@ internal sealed class CliPluginHost : IDisposable
                 try
                 {
                     plugin.Configure(new CliServiceRegistry(
-                        configuration, plugin.Name, owners, registrations, locators));
+                        configuration, plugin.Name, owners, collections, registrations, locators));
                 }
                 catch (Exception ex)
                 {
@@ -114,7 +174,8 @@ internal sealed class CliPluginHost : IDisposable
         // 一个只声明了 Name、什么都没注册的插件不该顶掉宿主自己的 root（例如 demo 树的 EnsureAttached）。
         if (registrations.Count == 0 && locators.Count == 0)
         {
-            var empty = new CliPluginHost(plugins, infos, warnings, null);
+            var empty = new CliPluginHost(
+                plugins, infos, warnings, null, capabilities, taskContext, stopping);
             empty.InitializeAll(archivePath, workspace, executionEnabled);
             return empty;
         }
@@ -137,7 +198,8 @@ internal sealed class CliPluginHost : IDisposable
             info?.Services.Add(registration);
         }
 
-        var host = new CliPluginHost(plugins, infos, warnings, provider);
+        var host = new CliPluginHost(
+            plugins, infos, warnings, provider, capabilities, taskContext, stopping);
         host.InitializeAll(archivePath, workspace, executionEnabled);
         return host;
     }
@@ -169,11 +231,16 @@ internal sealed class CliPluginHost : IDisposable
         if (_disposed) return;
         _disposed = true;
 
+        try { _stopping.Cancel(); } catch (ObjectDisposedException) { }
+
         for (var index = _plugins.Count - 1; index >= 0; index--)
         {
             try
             {
-                _plugins[index].Dispose();
+                if (_plugins[index] is IAsyncCliPlugin asyncPlugin)
+                    asyncPlugin.DisposeAsync().GetAwaiter().GetResult();
+                else
+                    _plugins[index].Dispose();
             }
             catch (Exception ex)
             {
@@ -182,6 +249,100 @@ internal sealed class CliPluginHost : IDisposable
         }
 
         _provider?.Dispose();
+        _stopping.Dispose();
+    }
+
+    internal static List<CliPluginDescriptor> BuildDescriptors(
+        IReadOnlyList<Type> types,
+        CliHostCapabilities capabilities,
+        List<string> warnings)
+    {
+        var result = new List<CliPluginDescriptor>();
+        foreach (var type in types)
+        {
+            var attribute = type.GetCustomAttribute<CliPluginAttribute>(inherit: false);
+            var fallbackName = type.Name;
+            var name = string.IsNullOrWhiteSpace(attribute?.Name) ? fallbackName : attribute!.Name;
+            if (attribute is not null && string.IsNullOrWhiteSpace(attribute.Name))
+                warnings.Add($"Plugin type '{type.FullName}' declares an empty CliPluginAttribute.Name; '{fallbackName}' is used.");
+
+            var protocolVersion = attribute?.ProtocolVersion ?? 0;
+            if (protocolVersion > CliProtocol.Version)
+            {
+                throw new InvalidOperationException(
+                    $"Plugin '{name}' targets CLI protocol {protocolVersion}, " +
+                    $"but this host implements protocol {CliProtocol.Version}.");
+            }
+
+            var requires = attribute?.Requires ?? CliHostCapabilities.None;
+            var missing = requires & ~capabilities;
+            if (missing != CliHostCapabilities.None)
+            {
+                throw new InvalidOperationException(
+                    $"Plugin '{name}' requires capabilities {missing}, " +
+                    $"which the host does not provide (host: {capabilities}).");
+            }
+
+            result.Add(new CliPluginDescriptor
+            {
+                Type = type,
+                Name = name,
+                Version = attribute?.Version ?? string.Empty,
+                ProtocolVersion = protocolVersion,
+                Requires = requires,
+                Order = attribute?.Order ?? 0,
+                DependsOn = attribute?.DependsOn ?? Array.Empty<string>(),
+            });
+        }
+
+        var duplicate = result
+            .GroupBy(descriptor => descriptor.Name, StringComparer.Ordinal)
+            .FirstOrDefault(group => group.Count() > 1);
+        if (duplicate is not null)
+            throw new InvalidOperationException(
+                $"Two plugins declare the name '{duplicate.Key}'; plugin names must be unique.");
+
+        return result;
+    }
+
+    internal static List<CliPluginDescriptor> OrderDescriptors(
+        IReadOnlyList<CliPluginDescriptor> descriptors)
+    {
+        var byName = descriptors.ToDictionary(descriptor => descriptor.Name, StringComparer.Ordinal);
+        var visiting = new HashSet<string>(StringComparer.Ordinal);
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var ordered = new List<CliPluginDescriptor>();
+
+        foreach (var descriptor in descriptors
+                     .OrderBy(item => item.Order)
+                     .ThenBy(item => item.Name, StringComparer.Ordinal))
+        {
+            Visit(descriptor);
+        }
+
+        return ordered;
+
+        void Visit(CliPluginDescriptor descriptor)
+        {
+            if (visited.Contains(descriptor.Name)) return;
+            if (!visiting.Add(descriptor.Name))
+                throw new InvalidOperationException(
+                    $"Plugin dependency cycle at '{descriptor.Name}'.");
+
+            foreach (var dependencyName in descriptor.DependsOn)
+            {
+                if (!byName.TryGetValue(dependencyName, out var dependency))
+                {
+                    throw new InvalidOperationException(
+                        $"Plugin '{descriptor.Name}' depends on '{dependencyName}', which is not loaded.");
+                }
+                Visit(dependency);
+            }
+
+            visiting.Remove(descriptor.Name);
+            visited.Add(descriptor.Name);
+            ordered.Add(descriptor);
+        }
     }
 
     private void InitializeAll(string archivePath, string? workspace, bool executionEnabled)
@@ -190,9 +351,16 @@ internal sealed class CliPluginHost : IDisposable
         {
             var plugin = _plugins[index];
             var info = _infos[index];
+            var stateDirectory = ResolveStateDirectory(plugin.Name, info);
+            var context = new CliHostContext(
+                plugin.Name, archivePath, workspace, executionEnabled, Capabilities,
+                _taskContext, stateDirectory, _provider, info.Diagnostics, _stopping.Token);
             try
             {
-                plugin.Initialize(new CliHostContext(plugin.Name, archivePath, workspace, executionEnabled, _provider));
+                if (plugin is IAsyncCliPlugin asyncPlugin)
+                    asyncPlugin.InitializeAsync(context, _stopping.Token).GetAwaiter().GetResult();
+                else
+                    plugin.Initialize(context);
                 info.Initialized = true;
             }
             catch (Exception ex)
@@ -203,6 +371,31 @@ internal sealed class CliPluginHost : IDisposable
                 CliLog.Warn("plugin.initialize-failed", warning, ("plugin", plugin.Name));
             }
         }
+    }
+
+    private string? ResolveStateDirectory(string pluginName, CliPluginInfo info)
+    {
+        if (_taskContext is null) return null;
+        var directory = Path.Combine(_taskContext.StateDirectory, SafeSegment(pluginName));
+        try
+        {
+            Directory.CreateDirectory(directory);
+            return directory;
+        }
+        catch (Exception ex)
+        {
+            var warning = $"Plugin '{pluginName}' state directory could not be created: {ex.Message}";
+            info.Warnings.Add(warning);
+            _warnings.Add(warning);
+            return null;
+        }
+    }
+
+    private static string SafeSegment(string value)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var name = new string(value.Select(character => invalid.Contains(character) ? '_' : character).ToArray()).Trim();
+        return name.Length == 0 ? "plugin" : name;
     }
 
     private static List<Type> Discover(IReadOnlyList<Assembly> assemblies, List<string>? warnings)

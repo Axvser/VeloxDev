@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using VeloxDev.Cli.Protocol;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
 
 namespace VeloxDev.Cli;
@@ -66,7 +67,8 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
     public CliMetrics Metrics { get; } = new();
 
     /// <summary>Creates the host and loads the startup archive.</summary>
-    public static WorkflowSessionHost Create(CliOptions options, bool forceExecution = false)
+    public static WorkflowSessionHost Create(
+        CliOptions options, bool forceExecution = false, ICliTaskContext? taskContext = null)
     {
         var plugins = new PluginLoader();
         plugins.StrictVersions = options.StrictPluginVersions;
@@ -88,7 +90,8 @@ internal sealed class WorkflowSessionHost : IAsyncDisposable
                 options, request, plugins, logWriter, logFile, options.RedirectOnError,
                 executionEnabled: forceExecution ? true : null,
                 inProcessExecution: forceExecution ? true : null,
-                ownsLogWriter: false);
+                ownsLogWriter: false,
+                taskContext: taskContext);
 
             return new WorkflowSessionHost(options, plugins, logWriter, logFile, auditFile, session);
         }

@@ -27,6 +27,9 @@ public static class TaskLayout
     /// <summary>Checkpoint files.</summary>
     public const string CheckpointsDirectoryName = "checkpoints";
 
+    /// <summary>Plugin-owned per-task state.</summary>
+    public const string StateDirectoryName = "state";
+
     /// <summary>Soft-deleted tasks.</summary>
     public const string TrashDirectoryName = ".trash";
 

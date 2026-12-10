@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using VeloxDev.Cli.Protocol;
 using VeloxDev.Cli.Sandbox;
 using VeloxDev.Cli.Tasks;
 
@@ -100,8 +101,18 @@ internal static class TaskWorkerHost
                 var snapshot = TaskImporter.CreateSnapshot(task, metadata, openId);
                 TaskImporter.CleanupRuntime(task, keepOpenId: openId);
 
+                var taskContext = new CliTaskContext(
+                    task.Id,
+                    task.Directory,
+                    task.SourceDirectory,
+                    snapshot.Directory,
+                    Path.Combine(task.Directory, TaskLayout.RunsDirectoryName),
+                    Path.Combine(task.Directory, TaskLayout.CheckpointsDirectoryName),
+                    Path.Combine(task.Directory, TaskLayout.StateDirectoryName),
+                    metadata.Description);
+
                 var options = BuildOptions(snapshot, task, metadata, hostArguments);
-                host = WorkflowSessionHost.Create(options);
+                host = WorkflowSessionHost.Create(options, taskContext: taskContext);
                 host.Current.UseSaveTarget(task.ArchivePath);
 
                 var surface = TaskToolCatalog.Build(host);
