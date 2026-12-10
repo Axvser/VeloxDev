@@ -33,6 +33,7 @@ public sealed partial class CompilerViewModel
     private IEngineSignalPort signalPort = DefaultEngineSignalPort.Instance;
     private IEngineSignalPublisher signalPublisher = NoOpEngineSignalPublisher.Instance;
     private CompileSignalPublisher? compilePublisher;
+    private IReadOnlyList<IPipelineObservationSink> observationSinks = [];
 
     [VeloxProperty] private ObservableCollection<CompiledGraph> _graphs = [];
 
@@ -65,6 +66,7 @@ public sealed partial class CompilerViewModel
         var previousPort = signalPort;
         var previousPublisher = signalPublisher;
         var previousCompilePublisher = compilePublisher;
+        var previousSinks = observationSinks;
         compileServices = compileScope;
         compileTimeRouteKeyResolver = routeKeyResolver;
         compileContextConfigurator = configureContext;
@@ -73,6 +75,10 @@ public sealed partial class CompilerViewModel
             : DefaultEngineSignalPort.Instance;
         compilePublisher = new CompileSignalPublisher();
         signalPublisher = compilePublisher;
+        observationSinks = compileScope is not null &&
+                           compileScope.TryGet<IEnumerable<IPipelineObservationSink>>(out var sinks)
+            ? sinks.ToArray()
+            : [];
         try
         {
             CompiledGraph graph = role switch
@@ -98,6 +104,7 @@ public sealed partial class CompilerViewModel
             signalPort = previousPort;
             signalPublisher = previousPublisher;
             compilePublisher = previousCompilePublisher;
+            observationSinks = previousSinks;
         }
     }
 
@@ -606,26 +613,43 @@ public sealed partial class CompilerViewModel
             value,
             message);
 
-        _ = ObserveAsync(node, observation, compile);
+        // fire-and-forget 会在 CompileAsync 的 finally 之后才跑；端口、publisher、sink 必须在调用点捕获。
+        _ = ObserveAsync(
+            node, observation, compile, signalPort, observationSinks, signalPublisher);
     }
 
-    private async Task ObserveAsync(
+    private static async Task ObserveAsync(
         INodeComponent node,
         PipelineObservation observation,
-        CompileContext? compile)
+        CompileContext? compile,
+        IEngineSignalPort port,
+        IReadOnlyList<IPipelineObservationSink> sinks,
+        IEngineSignalPublisher publisher)
     {
         try
         {
             var signal = new PipelineObservedSignal(observation);
             var context = new EngineSignalContext(
-                signal, node, compile, compile, null, observation, signalPublisher);
-            await signalPort
+                signal, node, compile, compile, null, observation, publisher);
+            await port
                 .SendObservationAsync(node, observation, context, CancellationToken.None)
                 .ConfigureAwait(false);
         }
         catch
         {
             // 观察是诊断，不得改变编译。
+        }
+
+        foreach (var sink in sinks)
+        {
+            try
+            {
+                await sink.OnObservedAsync(observation, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch
+            {
+                // 一个 sink 的 bug 不影响编译或其它 sink。
+            }
         }
     }
 

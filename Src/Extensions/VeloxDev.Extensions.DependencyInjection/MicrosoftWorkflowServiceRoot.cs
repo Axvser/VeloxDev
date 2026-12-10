@@ -126,8 +126,11 @@ internal sealed class MicrosoftWorkflowServiceScope : IWorkflowServiceScope
         if (kinds is not null && !kinds.Allows(Kind, elementType))
             return WorkflowServiceEnumerable.Empty(elementType);
 
-        // graph-owned 的实例继续由父 graph scope 提供，保持 run/compile 与树共享同一份。
-        if (parent is not null && kinds?.IsGraphOwned(elementType) == true)
+        // graph-owned 的实例由父 graph scope 提供，保持 run/compile 与树共享同一份。
+        // graph scope 自己不能再向父 root 要：root 的 enumerate 门禁只允许 Application，会把 Graph 实例滤空。
+        if (Kind != WorkflowScopeKind.Graph &&
+            parent is not null &&
+            kinds?.IsGraphOwned(elementType) == true)
             return parent.GetService(serviceType);
 
         return provider.GetService(serviceType);
