@@ -17,13 +17,13 @@
 | 领域校验（`ValidateWorkflow` 的结构检查之外） | 实现 `IWorkflowTreeValidator`（`Name` + `Validate`），在程序集的模块初始化器里 `WorkflowValidation.Register(instance)`；每次调用取快照合并，单条记录带 `validator` 与可选 `code`。校验器只读树；抛错只记一条 `warn` | Core.Extension 的 `Agent/Workflow/Validation/WorkflowValidation.cs` |
 | 节点默认坐标/尺寸 | `[DefaultAnchor(h, v, layer)]` / `[DefaultSize(w, h)]`，可加在不带 `[WorkflowBuilder.*]` 的子类上 | `Templates/NodeLayoutAttributes.cs` 的 `DefaultAnchorAttribute` / `DefaultSizeAttribute` |
 | 读节点的世界坐标/尺寸（setter 收的那一帧） | `node.GetWorldAnchor()` / `node.GetWorldSize()`；底层是 `Anchor.Expand(scale)` / `Size.Expand(scale)`，与 getter 的 `Collapse` 互逆。直接读 `node.Anchor` 拿到的是折叠帧 | `StandardEx/WorkflowNodeEx.cs` 的 `GetWorldAnchor` / `GetWorldSize`；`GUI/GeometryModels/Anchor.cs` 的 `Collapse` / `Expand` |
-| 分支路由节点 | 实现 `ICompileTimeRouter`（`GetRouteTable` + `ResolveRouteKey`） | `CompilerEx/Compile/Contracts/ICompileTimeRouter.cs` |
-| 编译入口 | 节点实现 `ICompileEntryPoint`（`IsEntryPoint` 决定是否参与）；生成器沿类与基链识别，在生成的 `InitializeWorkflow` 里只调用 `CompileEntryPointRegistry.Register(this)`。登记表按 `Parent` 建每棵树的有效表：`SnapshotAsync` 只求值 pending 条目，编译只读有效表；`Parent` 变化把条目标脏，非父树原因的状态变化调 `NotifyChangedAsync`。`CompileAsync(IReadOnlyList<INodeComponent>)` 直接求值显式批次 | `CompilerEx/Facade/ICompileEntryPoint.cs`、`CompileEntryPointRegistry.cs`、`WorkflowEngine.cs` |
-| 读编译身份 | **不实现接口**：编译后用 `compiledGraph.TryGetCompileInfo(node, out var info)` 读 `NodeCompileInfo`。要在节点上显示徽标，才实现 `ICompileTimeAware` 收一份通知快照（引擎不回读） | `CompilerEx/Compile/Model/CompiledGraph.cs` 的 `TryGetCompileInfo`；`CompilerEx/Compile/Contracts/ICompileTimeAware.cs` |
+| 分支路由节点 | 实现生成的 `OnProvideRouterContext` / `OnCompileResolveRouteKey` / `OnRuntimeResolveRouteKey` partial（或手写 `IEngineSignalHandler`） | `Interfaces/WorkflowSystem/Signals/` |
+| 编译入口 | `ICompileEntryPoint` 是空标记；生成器沿类与基链识别，在生成的 `InitializeWorkflow` 里只调用 `CompileEntryPointRegistry.Register(this)`。默认 closed，状态由 `OpenEntryPoint` / `CloseEntryPoint` 显式控制；`Parent` 变化只迁移表项，不改状态。`CompileAsync(IReadOnlyList<INodeComponent>)` 直接检查 open 状态 | `CompilerEx/Facade/ICompileEntryPoint.cs`、`CompileEntryPointExtensions.cs`、`CompileEntryPointRegistry.cs`、`WorkflowEngine.cs` |
+| 读编译身份 | **不实现接口**：编译后用 `compiledGraph.TryGetCompileInfo(node, out var info)` 读 `NodeCompileInfo`。要在节点上显示徽标，实现生成的 `OnNodeCompiled` partial（或手写 handler）收一份 `PipelineObservation.Compile` 快照；只想读快照可实现 `ICompileContextSnapshot` | `CompilerEx/Compile/Model/CompiledGraph.cs` 的 `TryGetCompileInfo`；`Interfaces/WorkflowSystem/Execution/ICompileContextSnapshot.cs` |
 | 运行期读上下文 | **不实现接口**：`ReceiveAsync` 收到的就是 `ITaskContext`；需要日志、共享变量、输出或重定向状态时转成 `IRuntimeContext`（编译运行时它就是同一个会话）。还没有独立的“运行前通知”；节点在驱动里拿同一个对象 | `CompilerEx/Runtime/Contracts/IRuntimeContext.cs` 的 `IRuntimeContext` 组合面 |
-| 重定向（回退到上游节点重跑） | 实现 `IRedirectable`（`ResolveRedirectAsync` 返回上游节点） | `CompilerEx/Runtime/Contracts/IRedirectable.cs` |
+| 重定向（回退到上游节点重跑） | 实现生成的 `OnResolveRedirect` partial（或手写 handler），返回上游节点 | `Interfaces/WorkflowSystem/Signals/ResolveRedirectSignal.cs` |
 | 运行要能**中途存盘、之后再接着跑** | 配 `RuntimeContext.CheckpointStore`（`IExecutionCheckpointStore`，Core 自带 `InMemoryCheckpointStore`，落盘用 `Core.Extension` 的 `FileCheckpointStore`）；恢复把 store 里的 `ExecutionCheckpoint` 传给 `RuntimeEngine.RunAsync(graph, context, ct, resumeFrom)`。**图必须是同一张**（指纹不符会拒），序列化往返过的图恢复不了 | `CompilerEx/Runtime/Contracts/IExecutionCheckpointStore.cs`；[compiler-execution.md](compiler-execution.md) §十一 |
-| 运行要能暂停 / 观察 / 重试 / 收结构化错误 / 失败后补偿 / 失败后退回宿主指定的上游 | **不是实现接口，是往会话插一个对象**：`RuntimeContext` 的 `ExecutionGate` / `Observer` / `RetryPolicy` / `ErrorSink` / `Compensation` / `HostRedirect`。六个契约都随库带默认实现（`ManualExecutionGate`、`ExponentialBackoffRetry`…）与委托适配器，不配置就什么都没有；`HostRedirect` 只对**没有** `IRedirectable` 的失败节点生效 | `CompilerEx/Runtime/Model/RuntimeContext.cs`（「可选能力」一节）；语义见 [compiler-execution.md](compiler-execution.md) §十 与 §六 |
+| 运行要能暂停 / 观察 / 重试 / 收结构化错误 / 失败后补偿 / 失败后退回宿主指定的上游 | **不是实现接口，是往会话插一个对象**：`RuntimeContext` 的 `ExecutionGate` / `Observer` / `RetryPolicy` / `ErrorSink` / `Compensation` / `HostRedirect`。六个契约都随库带默认实现（`ManualExecutionGate`、`ExponentialBackoffRetry`…）与委托适配器，不配置就什么都没有；`HostRedirect` 只对**没有** `ResolveRedirect` 答案的失败节点生效 | `CompilerEx/Runtime/Model/RuntimeContext.cs`（「可选能力」一节）；语义见 [compiler-execution.md](compiler-execution.md) §十 与 §六 |
 | 数量可变的端口集合 | `[VeloxProperty] [SlotSelectors(typeof(...))] public partial SlotEnumerator<TSlot> X { get; set; }` | `SelectorEx/SlotEnumerator.cs` 的 `SlotEnumerator<TSlot>`；`Src/Core/VeloxDev.Core/AI/SlotSelectorsAttribute.cs` 的 `SlotSelectorsAttribute` |
 | 自定义空间索引 | 实现 `ISpatialBoundsProvider`（`Bounds` + `INotifyPropertyChanged`）/ `ISpatialMap<T>` | `Interfaces/WorkflowSystem/Spatial/ISpatialBoundsProvider.cs`、`ISpatialMap.cs` 的 `ISpatialMap<T>` |
 | 网格装饰器 / 小地图 | 实现 `IWorkflowGridDecorator` / `IWorkflowMinimapOverlay` | `Interfaces/WorkflowSystem/Surface/IWorkflowGridDecorator.cs` 的 `IWorkflowGridDecorator`、`IWorkflowMinimapOverlay.cs` 的 `IWorkflowMinimapOverlay` |
@@ -116,7 +116,7 @@
 | 20 | 在适配器里 `new` 一个自己的 Tree/Node | 视图必须绑定到**已经 `InitializeWorkflow()` 过**的组件；适配器只负责视图池化与几何 | 组件由用户 ViewModel 层提供，适配器只消费 | `Templates/ViewModels/*.cs` 的构造即 `InitializeWorkflow()` |
 | 21 | `[SlotSelectors]` 标了却还想让 Agent 用 `PatchNodeProperties` 改它 | 工具面**主动拒绝**并指向专用工具 | 用 `SetEnumSlotCollection` | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/ComponentPatcher.cs` 里 `// Reject [SlotSelectors]-marked properties` 那一段 |
 | 22 | 连线视图在悬停时取键盘焦点（为了让 Delete 生效），却不拦平台随之而来的「把焦点元素滚进视口」 | 连线视图的框往往是**整块画布大小** ⇒ 焦点一落上去，滚动容器就把画布跳一段。三家机制不同：Avalonia 是 `ScrollViewer.BringIntoViewOnFocusChange`（默认 true）、WPF 是 `RequestBringIntoView`、Jalium 是平台的安全区/软键盘事件分支延迟发的 `BringIntoView`（**极小概率**：需「表面持有焦点 + 该事件 + 其后一次布局」同时成立） | 在**该视图自己**身上吃掉这条请求（`AddHandler(RequestBringIntoViewEvent, …, e => e.Handled = true)`；Jalium 那种要按 `TargetObject == this` 收窄）。**不要**关掉整块画布的自动滚进视口 —— 节点卡里输入框的同类请求仍该生效 | 七家非 Trimmed demo 的实测见各自 `adapters/<平台>.md` §五；Avalonia 的因果 A/B 与 Jalium 的 IL 级机制链都记在那里 |
-| 23 | 在节点里 `Warn(...)` 一句，以为它像 `Error(...)` 一样会停住整轮（或反过来：`Error(...)` 一句以为只是记个日志） | 两档不同：`Warn` **完全不影响控制流**（值照传、连 `IRedirectable` 都不问）；`Error` 与未捕获的异常是**停止** —— 没人能处理就结束整轮（`CurrentOrder = -1`、`EndedWithError`）。而全仓生产代码没有一个 `IRedirectable` 实现者，所以「有没有人处理」的答案目前恒为「没有」 | 只是想说句话 → `Log`；想记一笔让宿主看得到但不打断 → `Warn`/`WarnAsync`；这一步失败、整轮该停 → `Error`/`ErrorAsync`；想改路线而不是停 → 实现 `IRedirectable` | `CompilerEx/Runtime/RuntimeEngine.cs` 的 `RunExecuteAsync` / `DriveAsync`；[compiler-execution.md](compiler-execution.md) §六 |
+| 23 | 在节点里 `Warn(...)` 一句，以为它像 `Error(...)` 一样会停住整轮（或反过来：`Error(...)` 一句以为只是记个日志） | 两档不同：`Warn` **完全不影响控制流**（值照传、连 `ResolveRedirect` 都不问）；`Error` 与未捕获的异常是**停止** —— 没人能处理就结束整轮（`CurrentOrder = -1`、`EndedWithError`）。 | 只是想说句话 → `Log`；想记一笔让宿主看得到但不打断 → `Warn`/`WarnAsync`；这一步失败、整轮该停 → `Error`/`ErrorAsync`；想改路线而不是停 → 实现 `OnResolveRedirect` partial | `CompilerEx/Runtime/RuntimeEngine.cs` 的 `RunExecuteAsync` / `DriveAsync`；[compiler-execution.md](compiler-execution.md) §六 |
 | 25 | 自己写一个 `IRuntimeContext` 实现（或从别处拿一个），指望暂停 / 观察 / 重试 / 错误 sink / 补偿 / 宿主重定向照旧生效 | 这些是 `IRuntimeServices` 的宿主能力，引擎从 context 上的该接口读取；只实现节点组合面而不实现 `IRuntimeServices` 时这些能力不存在，也没有隐式具体类转型 | 需要可选能力就实现 `IRuntimeServices`（`RuntimeContext` 已实现），或由 DI 作用域填充；节点面只实现实际读取的组合接口 | `CompilerEx/Runtime/Contracts/IRuntimeServices.cs`；`CompilerEx/Runtime/Model/RuntimeContext.cs` |
 
 | 26 | 把「容忍多近才不动」「钉住不移动」写进 `TileSeparationStage` 的分支 | 产品规则就绑死在一个阶段上，未来换分层方案时无法整体替换；硬违规与软对齐的边界也会散在代码里 | 实现 `IWorkflowLayoutPositionPolicy`，由 `TileSeparationStage` 构造函数注入；硬违规仍由阶段强制修复 | `Src/Core/VeloxDev.Core/WorkflowSystem/Layout/TileSeparationStage.cs` 的 `_policy.ShouldApply`；`TolerancePositionPolicy.cs` |
@@ -138,7 +138,7 @@
    `THelper` 约束是 `where T : INodeHelper, new()`（`Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.NodeAttribute<T>` 上那条 `where`）—— **必须有公开无参构造**。
 2. **槽位声明**（`[VeloxProperty] public partial TSlot X { get; set; }` 或 `[VeloxProperty] public partial SlotEnumerator<TSlot> X`）—— 类型决定生成器怎么挂它（`Writers/WorkflowWriter.cs` 的 `GetNodeInitMembers`）。
 3. **可选**：`[DefaultAnchor(...)]` / `[DefaultSize(...)]`，会被烘进后备字段初始化器（`Writers/WorkflowWriter.cs` 的 `GenerateNodeAnchorInitializer` / `GenerateNodeSizeInitializer`）。写成子类、由基类带 `[WorkflowBuilder.NodeAttribute]` 时，默认值走 `InitializeWorkflowCore` 覆写（同文件的 `GenerateNodeDefaultsOnlyOverrideBody`）——**基类必须有公开无参构造**。
-4. **写 Helper**：`partial class MyNodeHelper : NodeHelper<MyNodeViewModel>`（或 `NodeHelper`），重写 `ReceiveAsync`（返回 `null` 就是静默断链）与 `AccessAsync`（默认 `true`）。父类在 `Templates/Helpers/NodeHelper.Generic.cs` 的 `NodeHelper<T>`。
+4. **写 Helper**：`partial class MyNodeHelper : NodeHelper<MyNodeViewModel>`（或 `NodeHelper`），重写 `ReceiveAsync`（返回 `null` 就是静默断链）。边校验走生成的 `OnCompileValidateEdge` / `OnRuntimeValidateEdge` partial。父类在 `Templates/Helpers/NodeHelper.Generic.cs` 的 `NodeHelper<T>`。
 5. **给 AI 面加注释**（可选但强烈建议）：类与方法加 `[AgentContext(...)]`、命令参数加 `[AgentCommandParameter(typeof(T))]`。
 6. **验证**：`Move`/`SetAnchor`/`SetSize` 不撤销是正常的；`CreateSlotCommand`/`DeleteCommand` 撤销正常才算挂对。
 
@@ -185,10 +185,10 @@ public TreeHelper(double cellSize) { useVirtualization = true;  }   // 开，且
 
 ### 3.6 加一个分支路由节点
 
-1. 实现 `ICompileTimeRouter`（`CompilerEx/Compile/Contracts/ICompileTimeRouter.cs`）：
-   - `GetRouteTable()` → `key → 下游节点列表`；
-   - `ResolveRouteKey(payload)` → 运行期给的 key。
-2. **静态 vs 动态不是靠 `RouterCompileMode` 字段决定的** —— 编译器默认只看 `ResolveRouteKey(null)` 是否返回 `null`（`CompilerEx/Compile/CompilerViewModel.cs` 的 `CompileGraphAsync` 里 `currentKey` / `isDynamic` 那两行）；`CompileAsync` 的 `routeKeyResolver` 可以覆盖这次查询。想静态就在 `payload is null` 时返回当前选中的 key；想动态就在 `payload is null` 时返回 `null`。
+1. 在 `[WorkflowBuilder.Node]` 节点上实现生成的 partial（或手写 `IEngineSignalHandler`）：
+   - `OnProvideRouterContext(..., ref AsyncSignalResult<RouteTable?> result)` → `key → 下游节点列表`；
+   - `OnCompileResolveRouteKey` / `OnRuntimeResolveRouteKey` → 编译期/运行期给的 key。
+2. **静态 vs 动态不是靠 `RouterCompileMode` 字段决定的** —— 编译器看 `CompileResolveRouteKey` 的答案是否 `null`（`CompilerEx/Compile/CompilerViewModel.cs` 的 `CompileGraphAsync` 里 `currentKey` / `isDynamic` 那两行）；`CompileOptions.RouteKeyResolver`（`Func<INodeComponent, Task<object?>>`）可以覆盖这次查询。想静态就在编译期返回当前选中的 key；想动态就在编译期返回 `null`。
    `RouterCompileMode` 枚举（`CompilerEx/Compile/Contracts/RouterCompileMode.cs` 的 `RouterCompileMode`）是给你自己的节点/Agent 面做标签用的，**Core 编译器从不读它**。
 3. **同一个 key 指到多个下游 = fan-out**，会被编成 `ParallelSegment`（`CompilerViewModel.cs` 的 `CompileGraphAsync` 里 fan-out 那一段）。
 4. **同一个 router 的同一个 route key 若有多条路径到达同一节点，编译报错**。
@@ -196,11 +196,11 @@ public TreeHelper(double cellSize) { useVirtualization = true;  }   // 开，且
 
 ### 3.7 加一个可重定向节点
 
-实现 `IRedirectable`，在 `ResolveRedirectAsync` 里返回**上游节点**（`INodeComponent?`）；引擎从图的绑定表把它映射成编译 Order。
+实现生成的 `OnResolveRedirect` partial（或手写 `IEngineSignalHandler`），返回**上游节点**（`INodeComponent?`）；引擎从图的绑定表把它映射成编译 Order。
 - 目标必须能由请求节点经 `SearchReverseNodes` 到达，且 `Order >= 0`（在本次编译图里）；下游、兄弟分支、被剪枝的节点、无关链都会被忽略并写一行日志。
 - 单次运行最多 `MaxRedirects = 50`（`RunAsync` 内的常量）。
 - 被跳过的节点再次执行时，只有 `Attempt == 当前 Attempt` 或 `Order < ActiveRedirectTarget` 的输出才被采信（`CompilerEx/Runtime/Model/RuntimeContext.cs` 的 `IsCurrentPassOrPreserved`）。**这是「前缀保留」契约**：终止节点之前的产物可以直接用，之后的一律重算。
-- **`Error` 与未捕获的异常会来问你**（`Warn` 不会 —— 那只是一行日志，运行照常走）：引擎调 `ResolveRedirectAsync` 要目标（`RuntimeContext.cs` 的 `Error`；抛异常那支在 `RuntimeEngine.DriveAsync` 的 catch，重试耗尽后）。返回 `null` = 不重定向，值照常往下走、链条继续。
+- **`Error` 与未捕获的异常会来问你**（`Warn` 不会 —— 那只是一行日志，运行照常走）：引擎发 `ResolveRedirect` 信号要目标（`RuntimeContext.cs` 的 `Error`；抛异常那支在 `RuntimeEngine.DriveAsync` 的 catch，重试耗尽后）。返回 `null` = 不重定向，值照常往下走、链条继续。
 
 ### 3.8 加一个网格装饰器 / 小地图
 
@@ -297,7 +297,7 @@ public TreeHelper(double cellSize) { useVirtualization = true;  }   // 开，且
 
 ### 4.4 加一个**编译/运行期语义**
 
-- [ ] `ICompileTimeRouter` / `ICompileTimeAware` / `IRedirectable` 之一，或实现 `IRuntimeContext` 的某个组合面（`CompilerEx/` 的 Contracts 目录）
+- [ ] 结果型信号 partial（`OnProvideRouterContext` / `OnResolveRedirect` / …）或 `IEngineSignalHandler`，或实现 `IRuntimeContext` 的某个组合面（`CompilerEx/` 的 Contracts 目录）
 - [ ] 对应 Segment 类型：`CompilerEx/Compile/Model/` 的段模型
 - [ ] **`RuntimeEngine.RunGraphAsync` 的段分派**：`CompilerEx/Runtime/RuntimeEngine.cs` 的 `RunGraphAsync`（`RunExecuteAsync` / `RunBranchAsync` / `RunParallelAsync`）—— 加段类型必须加分支
 - [ ] **`Context` 契约**：`CompilerEx/Runtime/Contracts/IRuntimeContext.cs` 与 `CompilerEx/Compile/Contracts/ICompileContext.cs` 加成员会影响所有实现

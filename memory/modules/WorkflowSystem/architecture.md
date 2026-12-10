@@ -130,7 +130,7 @@ ReceiveConnection(receiverSlot) → 校验 receiver 方向 → RaiseConnecting�
 
 ### 3.3 编译 → 运行
 
-**门面只负责收集入口**：`WorkflowEngine.CompileAsync(tree)` 读 `CompileEntryPointRegistry.SnapshotAsync(tree)` 的有效表，`CompileAsync(nodes)` 直接求值显式批次；每个入口调一次 `CompilerViewModel.CompileAsync`，多入口按挂载顺序拼接图列表。`InitializeWorkflow` 只登记；登记表按 `Parent` 建有效表，`SnapshotAsync` 只求值 pending 条目，`Parent` 变化与 `NotifyChangedAsync` 只重算对应条目，门面不做反射扫描或全表父树比较。
+**门面只负责收集入口**：`WorkflowEngine.CompileAsync(tree)` 读 `CompileEntryPointRegistry.SnapshotAsync(tree)` 的 open 表，`CompileAsync(nodes)` 直接检查显式批次的 open 状态；每个入口调一次 `CompilerViewModel.CompileAsync`，多入口按挂载顺序拼接图列表。`InitializeWorkflow` 只登记；`ICompileEntryPoint` 是空标记，默认 closed，`OpenEntryPoint` / `CloseEntryPoint` 显式改状态；`Parent` 变化只把表项迁到新树，**不改变 open 状态**，也不求值用户代码。
 
 ```
 CompilerViewModel.CompileAsync<T>(node, role, ct, routeKeyResolver?, configureContext?)  CompilerEx/Compile/CompilerViewModel.cs 的 CompileAsync
@@ -142,7 +142,7 @@ CompiledGraph { Entries: CompileSegment[] }                CompilerEx/Compile/Mo
   段有三种：ChainSegment / BranchSegment / ParallelSegment
   ↓ 每个节点把 NodeCompileInfo { Order, ChainIndex, Offset, InputNodes } 记进图自带的绑定表
     graph.TryGetCompileInfo(node)                          CompiledGraph.cs 的 CompileBindings / TryGetCompileInfo
-    （实现 ICompileTimeAware 的节点另收一份 CompileContext 通知，引擎不回读）
+    （节点另收 `NodeCompiled` 观察，携带 CompileContext 副本；引擎不回读）
                                                            CompilerViewModel.cs 的 AssignCompileIdentity
   ↓
 RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/RuntimeEngine.cs 的 RunAsync
@@ -158,7 +158,7 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 
 **Router 的静态/动态是运行期判定的**：编译器默认调 `router.ResolveRouteKey(null)`（`CompilerViewModel.cs` 的 `CompileGraphAsync`）；`CompileAsync` 的 `routeKeyResolver` 参数可以覆盖这一次查询。返回 `null` 就是动态（同行 `isDynamic = currentKey is null`）。`RouterCompileMode` 枚举（`CompilerEx/Compile/Contracts/RouterCompileMode.cs` 的 `RouterCompileMode`）**只是给用户代码/Agent 面用的标签，编译器从不读它** —— `Src/Core/VeloxDev.Core/` 下除定义外零引用；其余引用在测试（`VeloxDev.Core.Test/WorkflowSystem/CompilerEx/`）、demo（`Examples/Workflow/`）与 Core.Extension 的嵌入式 skill 文档里。
 
-**redirect 不是环**：编译产物一定是无环的。redirect 是运行期契约 —— `IRedirectable.ResolveRedirectAsync` 返回一个更早的 `Order`，`RuntimeEngine` 就以这个 target **重跑整张图**（`RuntimeEngine.cs` 的 `RunAsync`），最多 `MaxRedirects = 50`。每轮 `context.Attempt = redirects + 1`（同在 `RunAsync` 的重跑循环里），输出按 `Attempt` 戳 + `ActiveRedirectTarget` 前缀双重过滤（`CompilerEx/Runtime/Model/RuntimeContext.cs` 的 `IsCurrentPassOrPreserved`）。**注意：`Src/` 里没有一个 `IRedirectable` 实现者**（demo 的 python 节点是仓里的参考实现：脚本按标题点名要回退的节点，节点再把标题解析成编译 Order）；`Warn` 就是一行日志（运行继续、值照传），`Error` 与未捕获的异常则直接结束整轮（见 [compiler-execution.md](compiler-execution.md) §六）。
+**redirect 不是环**：编译产物一定是无环的。redirect 是运行期契约 —— `ResolveRedirect` 信号返回一个更早的 `Order`，`RuntimeEngine` 就以这个 target **重跑整张图**（`RuntimeEngine.cs` 的 `RunAsync`），最多 `MaxRedirects = 50`。每轮 `context.Attempt = redirects + 1`（同在 `RunAsync` 的重跑循环里），输出按 `Attempt` 戳 + `ActiveRedirectTarget` 前缀双重过滤（`CompilerEx/Runtime/Model/RuntimeContext.cs` 的 `IsCurrentPassOrPreserved`）。**节点通过生成的 `OnResolveRedirect` partial 或手写 handler 回答**（demo 的 python 节点是仓里的参考实现：脚本按标题点名要回退的节点，节点再把标题解析成编译 Order）；`Warn` 就是一行日志（运行继续、值照传），`Error` 与未捕获的异常则直接结束整轮（见 [compiler-execution.md](compiler-execution.md) §六）。
 
 **UI 可见的写入必须回宿主上下文**：命令体在 `CommandPipeline` 的线程池线程继续执行（锁后 `ConfigureAwait(false)`），而 `HasCompiledGraphs` / `RuntimeContext` / `IsActive` / `BeginWorkflowRun` 都被 WinUI 绑定；WinUI 不替后台 `PropertyChanged` 编组，WPF 容忍。demo 的 `ControllerViewModel` 在构造时记下 `SynchronizationContext`，把这些写入包回创建线程；headless 无上下文时原地执行。执行期间节点自己的 `LastStatus` 等属性若在引擎线程写，平台绑定同样可能不刷新。
 
@@ -306,6 +306,21 @@ WorkflowLayoutProblemBuilder.Build(tree, options)      ← 唯一读模型的一
 - **七家全量 Demo 都有节点右键布局菜单**：WinUI 用 `RightTapped`，WPF 用右键抬起，Avalonia / MAUI / WinForms / Jalium 用各自的 context menu，Blazor 用 `@oncontextmenu`；条目来自 `Examples/Workflow/Common/Lib` 的 `WorkflowLayoutDemo` 预设。
 - **命名空间是 `VeloxDev.WorkflowSystem`，不是 `.Layout`**（会遮蔽 MAUI 的 `Layout` 类型，适配器报 CS0118）。完整依据见 [layout.md](layout.md) §一。
 
+### 3.8 引擎信号（编译/运行时与组件的唯一通道）
+
+契约在 `Interfaces/WorkflowSystem/Signals/`：
+
+- `IEngineSignalHandler.HandleEngineSignalAsync` 是组件端唯一入口。生成器为 `[WorkflowBuilder.Node]` 根节点生成 `public virtual`，派生节点生成 `public override`（先 `base` 再自己的 partial）；partial 是私有的可选实现。
+- `IEngineSignalPort` 是管线唯一的信号缝：`SendAsync<TResult>(node, IEngineSignal<TResult>, context, ct)` 返回 `EngineSignalResponse<TResult>`，`SendObservationAsync` 定向投递观察。默认实现 `DefaultEngineSignalPort`。
+- `IEngineSignalPublisher` 是组件→引擎的 source 通道；自驱动用 `NoOpEngineSignalPublisher`。
+- `AsyncSignalResult<T>` 承载同步值 `Value` 或异步 `PendingTask`；公共契约只用 `Task`，`ValueTask` 只在现代 TFM 的 `From` 重载。
+- 结果型信号 7 个：`ProvideRouterContext`、`CompileResolveRouteKey`、`CompileValidateEdge`、`Receive`、`RuntimeResolveRouteKey`、`RuntimeValidateEdge`、`ResolveRedirect`。
+- 观察 kind 在 `PipelineObservationKind`。组件只收定向 kind（`NodeCompiled`、`Node*` 生命周期、`Branch*`、`ParallelGroup*`、`Dag*`、`RedirectAccepted` 等），其余只进 `IPipelineObservationSink`；`PipelineObservationOptions` 控制高频数据/日志/状态的 opt-in。
+- source 信号：`CompileDiagnostic`、`RuntimeReport`、`RedirectRequested`、`NodeStatusReport`、`NodeProgressReport`；由编译器/执行器的 publisher 处理，不回发其他组件。
+- 编译入口：`ICompileEntryPoint` 空标记；`OpenEntryPoint` / `CloseEntryPoint` 改 open 表；默认 closed；`Parent` 变化保持状态。
+- 旧接口已删：`ICompileTimeAware`、`ICompileTimeRouter`、`IRedirectable`、`INodeHelper.AccessAsync`、`NodeAccessNext`；读编译身份用 `NodeCompiled` 观察或 `ICompileContextSnapshot`。
+- DI：`IEngineSignalPort` 默认注册在 `AddVeloxDev`；`IPipelineObservationSink` 可多注册（Graph scope），编译/运行都解析；graph-owned `IEnumerable` 由 graph scope 自己解析。
+
 ---
 
 ## 四、不变量
@@ -362,7 +377,7 @@ Src/Adapters/VeloxDev.*/       七家 GUI 适配器
 | 改通道时旧连接怎么清 | `StandardEx/WorkflowSlotEx.cs` 的 `StandardSetChannel`（按**旧**通道的位决定删哪些） |
 | 图怎么被切成执行段 | `CompilerEx/Compile/CompilerViewModel.cs`（正向）与 `CompilerViewModel.Reverse.cs`（逆向锥） |
 | 运行期怎么走 | `CompilerEx/Runtime/RuntimeEngine.cs`（`RunGraphAsync` → `DriveAsync`） |
-| 重定向 / 重试语义 | `CompilerEx/Runtime/RuntimeEngine.cs` 的 `RunAsync`；契约 `CompilerEx/Runtime/Contracts/IRedirectable.cs` |
+| 重定向 / 重试语义 | `CompilerEx/Runtime/RuntimeEngine.cs` 的 `RunAsync`；入口信号 `Interfaces/WorkflowSystem/Signals/ResolveRedirectSignal.cs` |
 | 暂停 / 观察 / 重试 / 结构化错误 / 补偿 / 宿主重定向 / 检查点 | 六个可选能力加检查点都是 `RuntimeContext` 的具体类成员，引擎在 `DriveAsync` 与 `RunAsync` 的收尾里读；前五个见 [compiler-execution.md](compiler-execution.md) §十，宿主重定向见 §六，检查点见 §十一 |
 | 汇合点的输入怎么聚合 | `CompilerEx/Runtime/Model/RuntimeContext.cs` 的 `CollectGroupedInputs`；结构 `GroupData.cs` 的 `GroupData` |
 | 画布坐标换算 | `GUI/Math/WorkflowSurfaceMath.cs`（全模块的坐标数学） |
@@ -434,7 +449,7 @@ provider 一律 `isFresh = true`。
 ## 七、`CompilerViewModel` 的两个已知硬约束
 
 1. **Terminal 角色的锥必须是 series-parallel。** 若独立生产者「没有在目标之前汇入同一个 join」，`CompileConeAsync` 直接抛 `InvalidOperationException`（`CompilerEx/Compile/CompilerViewModel.Reverse.cs` 的 `CompileConeAsync` 里那处 `throw`）。
-2. **同一个 router 的同一个 route key 若有多条路径到达同一节点，编译报错**（AI 工具面 `CompileNodeResult` 的文档写明了这条；Core 侧对应 `CompilerViewModel.cs` 的 `RestrictRouteToCone` 与它里面那处 `throw new InvalidOperationException`）。Router 分支的存在性由 `helper.AccessAsync(CompileContext{Sender, Receiver}, ct)` 过门（`CompilerViewModel.Reverse.cs` 的 `BuildAncestorConeAsync` 里那次 `AccessAsync`）：**被拒的边不算祖先依赖**。
+2. **同一个 router 的同一个 route key 若有多条路径到达同一节点，编译报错**（AI 工具面 `CompileNodeResult` 的文档写明了这条；Core 侧对应 `CompilerViewModel.cs` 的 `RestrictRouteToCone` 与它里面那处 `throw new InvalidOperationException`）。Router 分支的存在性由 `CompileValidateEdge` 信号过门（`CompilerViewModel.Reverse.cs` 的 `BuildAncestorConeAsync` 里的 `ValidateEdgeAsync`）：**被拒的边不算祖先依赖**。
 
 ## 八、Surface 聚合
 
