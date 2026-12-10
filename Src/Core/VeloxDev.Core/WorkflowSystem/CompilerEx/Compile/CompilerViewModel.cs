@@ -81,6 +81,11 @@ public sealed partial class CompilerViewModel
             : [];
         try
         {
+            // P0：结构化编译只产出 PNFJ。先证明形状，再走原编译器；非 PNFJ 显式拒绝，绝不静默丢边。
+            // Terminal（反向锥）保持原有通道：它的多入口漏斗检查在 CompileConeAsync 里，错误类型与消息是既有契约。
+            if (role == CompileRole.Root)
+                await ValidatePnfjShapeAsync(node, ct).ConfigureAwait(false);
+
             CompiledGraph graph = role switch
             {
                 CompileRole.Root => await CompileGraphAsync(node, new CompileState(), ct).ConfigureAwait(false),
@@ -464,11 +469,31 @@ public sealed partial class CompilerViewModel
 
     private static INodeComponent? LastNode(CompileSegment entry) => entry switch
     {
-        ChainSegment exec when exec.Nodes.Count > 0 => exec.Nodes[exec.Nodes.Count - 1],
+        ChainSegment exec => exec.Nodes.Count > 0 ? exec.Nodes[exec.Nodes.Count - 1] : null,
         BranchSegment branch when branch.Options.Count > 0 => LastNode(branch.Options[branch.Options.Count - 1].Graph),
+        BranchSegment => null,
         ParallelSegment par when par.Branches.Count > 0 => LastNode(par.Branches[par.Branches.Count - 1]),
-        _ => null,
+        ParallelSegment => null,
+        PlanSegment plan => LastNode(plan),
+        _ => throw new NotSupportedException(
+            $"Unsupported compiled segment '{entry.GetType().Name}'."),
     };
+
+    // 计划段的「末节点」：优先取规范拓扑序里最后一个 sink；没有标记时退回最后一个节点。
+    private static INodeComponent? LastNode(PlanSegment segment)
+    {
+        var plan = segment.Plan;
+        if (plan is null || plan.Nodes.Count == 0) return null;
+
+        for (var i = plan.Nodes.Count - 1; i >= 0; i--)
+        {
+            var node = plan.Nodes[i];
+            if (plan.TryGetNodePlan(node, out var nodePlan) && nodePlan is { IsSink: true })
+                return node;
+        }
+
+        return plan.Nodes[plan.Nodes.Count - 1];
+    }
 
     /// <summary>The common downstream (join point) of all branch exits; returns null when there is no common downstream (each branch ends on its own).</summary>
     private static INodeComponent? CommonNext(

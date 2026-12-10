@@ -220,9 +220,13 @@ public sealed class RuntimeEngine
                 case ParallelSegment parallel:
                     terminated = await RunParallelAsync(parallel, context, bindings, ct, redirectTarget, done);
                     break;
+                case PlanSegment:
+                    // 通用执行器尚未安装（Part 5）。这里必须显式失败：静默跳过会让一次计划运行看起来「成功但什么都没做」。
+                    throw new NotSupportedException("general executor not installed");
                 default:
-                    terminated = false;
-                    break;
+                    // 未知段以前会被静默忽略，检查点形状也因此少算节点；改成显式失败。
+                    throw new NotSupportedException(
+                        $"Unsupported compiled segment '{entry.GetType().Name}'.");
             }
             if (terminated) return true;
 

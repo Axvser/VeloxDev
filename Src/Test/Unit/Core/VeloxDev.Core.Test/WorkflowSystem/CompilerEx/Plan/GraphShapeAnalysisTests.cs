@@ -1,0 +1,198 @@
+using System.Linq;
+using VeloxDev.Core.WorkflowSystem.CompilerEx;
+using VeloxDev.WorkflowSystem;
+
+namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
+
+/// <summary>
+/// F1–F13 shape detection. Detection is independent of compilation: the analyzer must pick the smallest
+/// executable class (Pnfj → SeriesParallel → Dag, or Cyclic) without ever inventing a PNFJ result it cannot prove.
+/// </summary>
+[TestClass]
+public class GraphShapeAnalysisTests
+{
+    [TestMethod]
+    public void LinearGraph_DetectsPnfjChain()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.Linear());
+
+        Assert.AreEqual(GraphMode.Pnfj, analysis.Mode);
+        Assert.AreEqual(GraphShape.Chain, analysis.Shape);
+        Assert.IsFalse(analysis.HasErrors);
+    }
+
+    [TestMethod]
+    public void Diamond_DetectsPnfj()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.Diamond());
+
+        Assert.AreEqual(GraphMode.Pnfj, analysis.Mode);
+        Assert.AreEqual(GraphShape.ForkJoin, analysis.Shape);
+        Assert.IsFalse(analysis.HasErrors);
+    }
+
+    [TestMethod]
+    public void NestedAfterJoin_DetectsPnfj()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.NestedAfterJoin());
+
+        Assert.AreEqual(GraphMode.Pnfj, analysis.Mode);
+        Assert.AreEqual(GraphShape.ForkJoin, analysis.Shape);
+        Assert.IsFalse(analysis.HasErrors);
+    }
+
+    [TestMethod]
+    public void NestedBypass_IsNotPnfj()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.NestedBypass());
+
+        Assert.AreNotEqual(GraphMode.Pnfj, analysis.Mode);
+        Assert.AreNotEqual(GraphShape.ForkJoin, analysis.Shape);
+        Assert.AreNotEqual(GraphShape.Chain, analysis.Shape);
+    }
+
+    [TestMethod]
+    public void Wheatstone_DetectsGeneralDag()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.Wheatstone());
+
+        Assert.AreEqual(GraphMode.Dag, analysis.Mode);
+        Assert.AreEqual(GraphShape.Dag, analysis.Shape);
+    }
+
+    [TestMethod]
+    public void CrossEdge_DetectsGeneralDag()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.CrossEdge());
+
+        Assert.AreEqual(GraphMode.Dag, analysis.Mode);
+        Assert.AreEqual(GraphShape.Dag, analysis.Shape);
+    }
+
+    [TestMethod]
+    public void Cycle_DetectsCyclic()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.Cycle());
+
+        Assert.AreEqual(GraphMode.Cyclic, analysis.Mode);
+        Assert.AreEqual(GraphShape.Cyclic, analysis.Shape);
+        Assert.IsTrue(analysis.Components.Any(c => c.IsCyclic), "the A/B component must be reported");
+    }
+
+    [TestMethod]
+    public void SelfLoop_DetectsCyclic()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.SelfLoop());
+
+        Assert.AreEqual(GraphMode.Cyclic, analysis.Mode);
+        Assert.AreEqual(GraphShape.Cyclic, analysis.Shape);
+        Assert.IsTrue(analysis.Components.Any(c => c.Nodes.Count == 1 && c.IsCyclic));
+    }
+
+    [TestMethod]
+    public void DisconnectedEntries_AreAnalyzedPerRoot()
+    {
+        foreach (var spec in GraphFixtures.Disconnected())
+        {
+            var analysis = GraphFixtures.Analyze(spec);
+
+            Assert.AreEqual(GraphMode.Pnfj, analysis.Mode, spec.Name);
+            Assert.AreEqual(GraphShape.Chain, analysis.Shape, spec.Name);
+        }
+    }
+
+    [TestMethod]
+    public void BranchReconvergence_DetectsPnfj()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.BranchReconvergence());
+
+        Assert.AreEqual(GraphMode.Pnfj, analysis.Mode);
+        Assert.AreEqual(GraphShape.ForkJoin, analysis.Shape);
+    }
+
+    [TestMethod]
+    public void FanOutThree_DetectsPnfj()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.FanOutThree());
+
+        Assert.AreEqual(GraphMode.Pnfj, analysis.Mode);
+        Assert.AreEqual(GraphShape.ForkJoin, analysis.Shape);
+    }
+
+    [TestMethod]
+    public void ConditionalActivation_DetectsPnfj()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.ConditionalActivation());
+
+        Assert.AreEqual(GraphMode.Pnfj, analysis.Mode);
+        Assert.AreEqual(GraphShape.ForkJoin, analysis.Shape);
+    }
+
+    [TestMethod]
+    public void WaitAnyFixture_IsStructurallyPnfj()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.WaitAny());
+
+        Assert.AreEqual(GraphMode.Pnfj, analysis.Mode, "the join policy is a plan concern, not a shape one");
+    }
+
+    [TestMethod]
+    public void TerminatingLoop_DetectsCyclic()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.TerminatingLoop());
+
+        Assert.AreEqual(GraphMode.Cyclic, analysis.Mode);
+    }
+
+    [TestMethod]
+    public void ConditionalEdges_AreTaggedWithTheirRouteKey()
+    {
+        var spec = GraphFixtures.BranchReconvergence();
+        var topology = GraphTopologyBuilder.BuildAsync(spec.Start, default).GetAwaiter().GetResult();
+
+        var router = spec.Start;
+        var edges = topology.OutgoingEdges[router];
+
+        Assert.HasCount(2, edges);
+        Assert.IsTrue(edges.All(e => e.IsConditional), "router edges must be conditional");
+        CollectionAssert.AreEquivalent(
+            new object[] { "K1", "K2" },
+            edges.Select(e => e.RouteKey).ToArray());
+    }
+
+    [TestMethod]
+    public void TopologyOrdering_IsDeterministic()
+    {
+        var first = GraphFixtures.Analyze(GraphFixtures.NestedBypass());
+        var second = GraphFixtures.Analyze(GraphFixtures.NestedBypass());
+
+        CollectionAssert.AreEqual(
+            first.Topology.Nodes.Select(n => n.ToString()).ToArray(),
+            second.Topology.Nodes.Select(n => n.ToString()).ToArray());
+        CollectionAssert.AreEqual(
+            first.Topology.Edges.Select(e => e.Sender + "->" + e.Receiver).ToArray(),
+            second.Topology.Edges.Select(e => e.Sender + "->" + e.Receiver).ToArray());
+    }
+
+    [TestMethod]
+    public void SeriesParallelReducer_AcceptsADiamond()
+    {
+        var topology = GraphTopologyBuilder
+            .BuildAsync(GraphFixtures.Diamond().Start, default)
+            .GetAwaiter()
+            .GetResult();
+
+        Assert.IsTrue(SeriesParallelReducer.IsSeriesParallel(topology));
+    }
+
+    [TestMethod]
+    public void SeriesParallelReducer_RejectsAWheatstoneBridge()
+    {
+        var topology = GraphTopologyBuilder
+            .BuildAsync(GraphFixtures.Wheatstone().Start, default)
+            .GetAwaiter()
+            .GetResult();
+
+        Assert.IsFalse(SeriesParallelReducer.IsSeriesParallel(topology));
+    }
+}
