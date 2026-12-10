@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Runtime.Serialization;
 using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
@@ -26,11 +27,23 @@ public sealed partial class GraphPlan : IExecutionPlan
     [VeloxProperty] private GraphMode _mode = GraphMode.Pnfj;
     [VeloxProperty] private GraphCapabilities _capabilities = GraphCapabilities.None;
     [VeloxProperty] private ObservableCollection<INodeComponent> _nodes = [];
+    [VeloxProperty] private ObservableCollection<NodePlan> _nodePlans = [];
     [VeloxProperty] private ObservableCollection<PlanEdge> _edges = [];
     [VeloxProperty] private ObservableCollection<LoopRegion> _loops = [];
 
-    private readonly Dictionary<INodeComponent, NodePlan> _bindings;
+    private Dictionary<INodeComponent, NodePlan> _bindings;
     private readonly IReadOnlyList<PlanDiagnostic> _diagnostics;
+
+    /// <summary>
+    /// Creates an empty plan for the archive reader. The document fills the members; <see cref="OnDeserialized"/>
+    /// then rebuilds the node lookup from <see cref="NodePlans"/>.
+    /// </summary>
+    public GraphPlan()
+    {
+        _bindings = new Dictionary<INodeComponent, NodePlan>(
+            WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
+        _diagnostics = new List<PlanDiagnostic>();
+    }
 
     /// <summary>Creates a plan from node plans and edges.</summary>
     /// <param name="mode">The execution strategy.</param>
@@ -59,16 +72,31 @@ public sealed partial class GraphPlan : IExecutionPlan
         _capabilities = capabilities;
 
         var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
-        _bindings = new Dictionary<INodeComponent, NodePlan>(comparer);
 
         var ordered = nodePlans.OrderBy(plan => plan.Order).ToList();
         _nodes = new ObservableCollection<INodeComponent>(ordered.Select(plan => plan.Node));
+        _nodePlans = new ObservableCollection<NodePlan>(ordered);
+        _bindings = new Dictionary<INodeComponent, NodePlan>(comparer);
         foreach (var plan in ordered)
             _bindings[plan.Node] = plan;
 
         _edges = new ObservableCollection<PlanEdge>(edges);
         _loops = new ObservableCollection<LoopRegion>(loops);
         _diagnostics = diagnostics?.ToList() ?? new List<PlanDiagnostic>();
+    }
+
+    // 归档读回来时只有成员数据，_bindings 必须按 NodePlans 重建，TryGetNodePlan 才继续成立。
+    [OnDeserialized]
+    internal void OnDeserialized(StreamingContext context)
+    {
+        _bindings = new Dictionary<INodeComponent, NodePlan>(
+            WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
+
+        foreach (var plan in NodePlans)
+        {
+            if (plan?.Node is not null)
+                _bindings[plan.Node] = plan;
+        }
     }
 
     /// <summary>Diagnostics produced while the plan was built; never <see langword="null"/>.</summary>

@@ -11,6 +11,11 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </remarks>
 public sealed class PlanEdge
 {
+    /// <summary>Creates an empty edge for the archive reader.</summary>
+    public PlanEdge()
+    {
+    }
+
     /// <summary>Creates an edge.</summary>
     /// <param name="id">The edge index within the plan.</param>
     /// <param name="key">The stable checkpoint key.</param>
@@ -52,35 +57,35 @@ public sealed class PlanEdge
     }
 
     /// <summary>The edge index within <see cref="IExecutionPlan.Edges"/>.</summary>
-    public int Id { get; }
+    public int Id { get; set; }
 
     /// <summary>The stable checkpoint key, typically <c>"senderKey-&gt;receiverKey#ordinal"</c>.</summary>
-    public string Key { get; }
+    public string Key { get; set; } = "";
 
     /// <summary>The source node.</summary>
-    public INodeComponent Sender { get; }
+    public INodeComponent Sender { get; set; } = null!;
 
     /// <summary>The destination node.</summary>
-    public INodeComponent Receiver { get; }
+    public INodeComponent Receiver { get; set; } = null!;
 
     /// <summary>The source slot, when the edge was built from a slot connection.</summary>
-    public ISlotComponent? SenderSlot { get; }
+    public ISlotComponent? SenderSlot { get; set; }
 
     /// <summary>The destination slot, when the edge was built from a slot connection.</summary>
-    public ISlotComponent? ReceiverSlot { get; }
+    public ISlotComponent? ReceiverSlot { get; set; }
 
     /// <summary>The router key that activates a conditional edge; <see langword="null"/> on a plain edge.</summary>
-    public object? RouteKey { get; }
+    public object? RouteKey { get; set; }
 
     /// <summary>Whether the edge's presence depends on a condition or route key.</summary>
-    public bool IsConditional { get; }
+    public bool IsConditional { get; set; }
 
     /// <summary>Whether the edge is part of a loop region's feedback path.</summary>
-    public bool IsBackEdge { get; }
+    public bool IsBackEdge { get; set; }
 
     /// <summary>Whether the executor must ask <see cref="RuntimeValidateEdgeSignal"/> before delivering.</summary>
-    public bool RequiresRuntimeValidation { get; }
+    public bool RequiresRuntimeValidation { get; set; }
 
     /// <summary>The owning <see cref="LoopRegion.Id"/>, or <c>-1</c> outside any loop.</summary>
-    public int LoopRegionId { get; }
+    public int LoopRegionId { get; set; } = -1;
 }

@@ -1,5 +1,6 @@
 ﻿using System;
 using Microsoft.Extensions.DependencyInjection;
+using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Extensions.DependencyInjection;
@@ -23,6 +24,15 @@ public static class WorkflowApp
 
     /// <summary>Graph-scoped defaults.</summary>
     public static WorkflowServiceBuilder GraphServices { get; } = new(DefaultServices, WorkflowScopeKind.Graph, DefaultKinds);
+
+    // 计划通道的默认实现登记在最早的位置：宿主之后注册同名契约即可覆盖（DI 取最后一个）。
+    static WorkflowApp()
+    {
+        CompileTimeServices.AddSingleton<IGraphAnalyzer>(GraphAnalyzer.Instance);
+        CompileTimeServices.AddSingleton<IPlanCompilerFactory>(DefaultPlanCompilerFactory.Instance);
+        RuntimeServices.AddSingleton<INodeDriver>(DefaultNodeDriver.Instance);
+        RuntimeServices.AddSingleton<IPlanExecutorFactory>(DefaultPlanExecutorFactory.Instance);
+    }
 
     /// <summary>Builds the default provider; bind it to a tree with <see cref="WorkflowTreeExtensions.Services{TTree}(TTree, IServiceProvider)"/>.</summary>
     /// <returns>The built provider, owned by the caller.</returns>
@@ -56,6 +66,13 @@ public static class ServiceCollectionExtensions
         var kinds = FindKindMap(services) ?? new WorkflowServiceKindMap();
         var configuration = new WorkflowServiceConfiguration(services, kinds);
         services.AddSingleton<IEngineSignalPort>(DefaultEngineSignalPort.Instance);
+
+        // 先登记计划通道的默认实现，configure 里的同名注册再覆盖它们。
+        configuration.CompileTimeServices.AddSingleton<IGraphAnalyzer>(GraphAnalyzer.Instance);
+        configuration.CompileTimeServices.AddSingleton<IPlanCompilerFactory>(DefaultPlanCompilerFactory.Instance);
+        configuration.RuntimeServices.AddSingleton<INodeDriver>(DefaultNodeDriver.Instance);
+        configuration.RuntimeServices.AddSingleton<IPlanExecutorFactory>(DefaultPlanExecutorFactory.Instance);
+
         configure?.Invoke(configuration);
         if (FindKindMap(services) is null)
             services.AddSingleton(configuration.KindMap);

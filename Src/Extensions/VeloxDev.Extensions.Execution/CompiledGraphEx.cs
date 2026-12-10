@@ -45,13 +45,15 @@ namespace VeloxDev.Serialization;
 public static class CompiledGraphEx
 {
     /// <summary>
-    /// The declared property types a snapshot drops: the tree back-pointer (which reaches the tree) and the slot
-    /// topology collections (which reach the whole connected component).
+    /// The declared property types a snapshot drops: the tree back-pointer (which reaches the tree), the slot
+    /// topology collections (which reach the whole connected component), and slot references on plan edges
+    /// (topology-only, like the compile bindings).
     /// </summary>
     private static readonly Type[] SnapshotExclusions =
     [
         typeof(ITreeComponent),
         typeof(ObservableCollection<ISlotComponent>),
+        typeof(ISlotComponent),
     ];
 
     /// <summary>Serializes <paramref name="graph"/> as a snapshot — see the type's remarks for what that keeps.</summary>

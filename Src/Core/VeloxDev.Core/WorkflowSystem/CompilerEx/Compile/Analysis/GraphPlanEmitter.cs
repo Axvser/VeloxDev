@@ -165,7 +165,7 @@ internal static class GraphPlanEmitter
     }
 
     private static Dictionary<INodeComponent, int> BuildComponentMap(
-        IReadOnlyList<StronglyConnectedComponent> components,
+        IReadOnlyList<IGraphComponent> components,
         IEqualityComparer<INodeComponent> comparer)
     {
         var map = new Dictionary<INodeComponent, int>(comparer);
@@ -184,9 +184,9 @@ internal static class GraphPlanEmitter
     }
 
     private static RegionInfo BuildRegion(
-        GraphTopology topology,
+        IGraphTopology topology,
         int componentIndex,
-        StronglyConnectedComponent component,
+        IGraphComponent component,
         IReadOnlyDictionary<INodeComponent, int> compOf,
         int regionId)
     {
@@ -234,7 +234,7 @@ internal static class GraphPlanEmitter
     }
 
     private static List<TopologyEdge> InternalEdges(
-        GraphTopology topology,
+        IGraphTopology topology,
         IReadOnlyDictionary<INodeComponent, int> compOf,
         int componentIndex)
     {
@@ -296,8 +296,8 @@ internal static class GraphPlanEmitter
 
     // 规范拓扑序：Kahn 按分量推进，同层按发现序号取小；环内成员按发现序号依次输出。
     private static Dictionary<INodeComponent, int> ComputeNodeOrder(
-        GraphTopology topology,
-        IReadOnlyList<StronglyConnectedComponent> components,
+        IGraphTopology topology,
+        IReadOnlyList<IGraphComponent> components,
         IReadOnlyDictionary<INodeComponent, int> compOf,
         out List<int> componentOrder)
     {
@@ -365,7 +365,7 @@ internal static class GraphPlanEmitter
     }
 
     private static Dictionary<TopologyEdge, PlanEdge> BuildPlanEdges(
-        GraphTopology topology,
+        IGraphTopology topology,
         IReadOnlyDictionary<INodeComponent, int> orderOf,
         IReadOnlyDictionary<INodeComponent, int> compOf,
         IReadOnlyDictionary<int, RegionInfo> regions,
@@ -476,7 +476,7 @@ internal static class GraphPlanEmitter
     }
 
     private static GraphCapabilities CapabilitiesFor(
-        GraphMode mode, GraphTopology topology, bool hasLoops)
+        GraphMode mode, IGraphTopology topology, bool hasLoops)
     {
         var capabilities = mode switch
         {

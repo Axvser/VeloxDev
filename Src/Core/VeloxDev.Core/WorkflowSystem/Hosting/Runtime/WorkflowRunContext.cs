@@ -65,6 +65,14 @@ public sealed class WorkflowRunContext : IDisposable
         context.Compensation = Get<IExecutionCompensation>(scope);
         context.CheckpointStore = Get<IExecutionCheckpointStore>(scope);
 
+        // 计划通道的接缝：驱动、执行器、汇合与循环策略都可由 run scope 覆盖；缺省实现由 DI 默认注册提供。
+        context.NodeDriver = Get<INodeDriver>(scope) ?? DefaultNodeDriver.Instance;
+        context.PlanExecutor = Get<IPlanExecutor>(scope);
+        if (context.PlanExecutor is null && Get<IPlanExecutorFactory>(scope) is { } planExecutorFactory)
+            context.PlanExecutor = planExecutorFactory.Create(context.NodeDriver);
+        context.JoinPolicy = Get<IJoinPolicy>(scope);
+        context.LoopPolicy = Get<ILoopPolicy>(scope);
+
         var options = Get<RuntimeOptions>(scope);
         if (options is not null)
         {

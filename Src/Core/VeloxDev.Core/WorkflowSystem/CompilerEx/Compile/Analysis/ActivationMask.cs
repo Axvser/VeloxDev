@@ -19,11 +19,17 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </remarks>
 public sealed class ActivationMask : IActivationMask
 {
-    private readonly ulong[] _words;
-    private readonly int _capacity;
+    private ulong[] _words;
+    private int _capacity;
 
     /// <summary>An empty mask.</summary>
     public static ActivationMask Empty { get; } = new(Array.Empty<ulong>(), 0);
+
+    /// <summary>Creates an empty mask for the archive reader.</summary>
+    public ActivationMask()
+    {
+        _words = Array.Empty<ulong>();
+    }
 
     /// <summary>Creates an empty mask sized for <paramref name="capacity"/> incoming edges.</summary>
     /// <param name="capacity">The number of edge indices the mask covers.</param>
@@ -61,8 +67,35 @@ public sealed class ActivationMask : IActivationMask
     /// <remarks>The returned array is the live backing store; callers must not mutate it after compilation.</remarks>
     public ulong[] Words => _words;
 
+    /// <summary>
+    /// The archive form of <see cref="Words"/>: the same bit patterns as signed 64-bit values, since the archive
+    /// format has no unsigned scalar. Assigning rebuilds the backing words.
+    /// </summary>
+    public long[] SerializedWords
+    {
+        get
+        {
+            var copy = new long[_words.Length];
+            for (var i = 0; i < _words.Length; i++)
+                copy[i] = unchecked((long)_words[i]);
+            return copy;
+        }
+        set
+        {
+            if (value is null)
+            {
+                _words = Array.Empty<ulong>();
+                return;
+            }
+
+            _words = new ulong[value.Length];
+            for (var i = 0; i < value.Length; i++)
+                _words[i] = unchecked((ulong)value[i]);
+        }
+    }
+
     /// <summary>The number of edge indices the mask covers.</summary>
-    public int Capacity => _capacity;
+    public int Capacity { get => _capacity; set => _capacity = value; }
 
     /// <summary>The number of bits that are set.</summary>
     public int Count

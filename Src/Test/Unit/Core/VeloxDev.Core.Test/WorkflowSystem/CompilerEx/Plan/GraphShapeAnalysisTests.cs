@@ -175,6 +175,36 @@ public class GraphShapeAnalysisTests
     }
 
     [TestMethod]
+    public void DefaultAnalyzer_DetectsAllFourModes()
+    {
+        Assert.AreEqual(GraphMode.Pnfj, GraphFixtures.Analyze(GraphFixtures.Linear()).Mode,
+            "a linear chain is the PNFJ fast path");
+
+        // 扇出到 a/b，同时 s 直接连 t：三条并行路径，PNFJ 解析器不接受，但二端子 SP 能消去。
+        var s = new ProbeNode("s");
+        var a = new ProbeNode("a");
+        var b = new ProbeNode("b");
+        var t = new ProbeNode("t");
+        ProbeGraph.Wire(s, a);
+        ProbeGraph.Wire(s, b);
+        ProbeGraph.Wire(a, t);
+        ProbeGraph.Wire(b, t);
+        ProbeGraph.Wire(s, t);
+        var parallel = new GraphSpec(
+            "ParallelThree", s, [s, a, b, t], [(s, a), (s, b), (a, t), (b, t), (s, t)]);
+
+        var seriesParallel = GraphFixtures.Analyze(parallel);
+        Assert.AreEqual(GraphMode.SeriesParallel, seriesParallel.Mode,
+            "three parallel paths are series-parallel but not properly nested");
+        Assert.AreEqual(GraphShape.SeriesParallel, seriesParallel.Shape);
+
+        Assert.AreEqual(GraphMode.Dag, GraphFixtures.Analyze(GraphFixtures.Wheatstone()).Mode,
+            "the Wheatstone bridge is not series-parallel");
+        Assert.AreEqual(GraphMode.Cyclic, GraphFixtures.Analyze(GraphFixtures.Cycle()).Mode,
+            "an SCC makes the graph cyclic");
+    }
+
+    [TestMethod]
     public void SeriesParallelReducer_AcceptsADiamond()
     {
         var topology = GraphTopologyBuilder

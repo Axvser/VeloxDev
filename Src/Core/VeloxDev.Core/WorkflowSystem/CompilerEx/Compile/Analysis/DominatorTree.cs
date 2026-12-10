@@ -8,21 +8,21 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 // netstandard2.0 没有 PriorityQueue，这里只用数组与逆后序，复杂度在实际图上接近 O(V+E)。
 internal sealed class DominatorTree
 {
-    private readonly GraphTopology _topology;
+    private readonly IGraphTopology _topology;
     private readonly int[] _idom;
     private readonly int _virtualRoot;
 
-    private DominatorTree(GraphTopology topology, int[] idom, int virtualRoot)
+    private DominatorTree(IGraphTopology topology, int[] idom, int virtualRoot)
     {
         _topology = topology;
         _idom = idom;
         _virtualRoot = virtualRoot;
     }
 
-    public static DominatorTree Build(GraphTopology topology)
+    public static DominatorTree Build(IGraphTopology topology)
         => BuildCore(topology, reverse: false);
 
-    public static DominatorTree BuildPostDominators(GraphTopology topology)
+    public static DominatorTree BuildPostDominators(IGraphTopology topology)
         => BuildCore(topology, reverse: true);
 
     // 返回 immediate dominator；虚拟根（没有共同支配者）返回 null。
@@ -59,7 +59,7 @@ internal sealed class DominatorTree
         return _topology.Nodes[dominator];
     }
 
-    private static DominatorTree BuildCore(GraphTopology topology, bool reverse)
+    private static DominatorTree BuildCore(IGraphTopology topology, bool reverse)
     {
         var count = topology.Nodes.Count;
         var total = count + 1;

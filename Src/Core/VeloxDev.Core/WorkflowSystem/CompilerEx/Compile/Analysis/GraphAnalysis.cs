@@ -3,34 +3,54 @@ using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
-// 一次形状分析的结果：检测到的模式 / 形状、SCC 与诊断。
-// Mode 是检测出的最小可执行类别；RequestedMode 只决定要不要把不匹配记成错误。
-internal sealed class GraphAnalysis
+/// <summary>
+/// One shape analysis: the detected execution class, the topology it was read from, its components and diagnostics.
+/// </summary>
+/// <remarks>
+/// <see cref="Mode"/> is the smallest executable class the analyzer proved; <see cref="GraphMode"/> also carries the
+/// host's requested mode in <see cref="CompilePlanOptions.RequestedMode"/>, which only decides whether a mismatch is
+/// recorded as an error. A host implementing <see cref="IGraphAnalyzer"/> returns this type, so its constructor and
+/// members are public.
+/// </remarks>
+public sealed class GraphAnalysis
 {
+    /// <summary>Creates an analysis result.</summary>
+    /// <param name="topology">The topology the analysis read.</param>
+    /// <param name="mode">The detected execution class.</param>
+    /// <param name="shape">The detected structural shape.</param>
+    /// <param name="components">The strongly connected components, in deterministic order.</param>
+    /// <param name="diagnostics">The analysis diagnostics; may be empty.</param>
+    /// <exception cref="System.ArgumentNullException">A required argument is <see langword="null"/>.</exception>
     public GraphAnalysis(
-        GraphTopology topology,
+        IGraphTopology topology,
         GraphMode mode,
         GraphShape shape,
-        IReadOnlyList<StronglyConnectedComponent> components,
+        IReadOnlyList<IGraphComponent> components,
         IReadOnlyList<PlanDiagnostic> diagnostics)
     {
-        Topology = topology;
+        Topology = topology ?? throw new System.ArgumentNullException(nameof(topology));
         Mode = mode;
         Shape = shape;
-        Components = components;
-        Diagnostics = diagnostics;
+        Components = components ?? throw new System.ArgumentNullException(nameof(components));
+        Diagnostics = diagnostics ?? throw new System.ArgumentNullException(nameof(diagnostics));
     }
 
-    public GraphTopology Topology { get; }
+    /// <summary>The topology the analysis read.</summary>
+    public IGraphTopology Topology { get; }
 
+    /// <summary>The detected execution class.</summary>
     public GraphMode Mode { get; }
 
+    /// <summary>The detected structural shape.</summary>
     public GraphShape Shape { get; }
 
-    public IReadOnlyList<StronglyConnectedComponent> Components { get; }
+    /// <summary>The strongly connected components, in deterministic order.</summary>
+    public IReadOnlyList<IGraphComponent> Components { get; }
 
+    /// <summary>The analysis diagnostics; may be empty.</summary>
     public IReadOnlyList<PlanDiagnostic> Diagnostics { get; }
 
+    /// <summary>Whether any diagnostic is an error.</summary>
     public bool HasErrors
     {
         get

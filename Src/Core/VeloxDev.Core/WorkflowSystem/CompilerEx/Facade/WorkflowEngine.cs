@@ -211,13 +211,21 @@ public static class WorkflowEngine
 
         foreach (var entry in entries) ThrowIfNotMounted(entry);
 
-        var compiler = (IPlanCompiler)new CompilerViewModel();
         var graphs = new List<CompiledGraph>();
         foreach (var entry in entries)
         {
             ct.ThrowIfCancellationRequested();
+            var compileScope = CreateCompileScope(entry);
             try
             {
+                IPlanCompiler compiler;
+                if (compileScope is not null && compileScope.TryGet<IPlanCompiler>(out var registered))
+                    compiler = registered;
+                else if (compileScope is not null && compileScope.TryGet<IPlanCompilerFactory>(out var factory))
+                    compiler = factory.Create();
+                else
+                    compiler = new CompilerViewModel();
+
                 var graph = await compiler.CompileAsync(
                     new CompilePlanRequest(entry, CompileRole.Root, options),
                     ct).ConfigureAwait(false);
@@ -238,8 +246,21 @@ public static class WorkflowEngine
                         exception),
                 });
             }
+            finally
+            {
+                compileScope?.Dispose();
+            }
         }
 
         return graphs;
+    }
+
+    // 计划编译工厂属于 Compile scope；宿主没绑容器时回落到内置编译器。
+    private static IWorkflowServiceScope? CreateCompileScope(INodeComponent entry)
+    {
+        var graphHost = entry.Parent as IGraphServiceHost
+            ?? entry.Parent?.GetHelper() as IGraphServiceHost;
+        var graph = graphHost?.Services as IWorkflowServiceScope;
+        return WorkflowScopeFactory.TryCreate(WorkflowScopeKind.Compile, graph);
     }
 }

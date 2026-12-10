@@ -188,3 +188,21 @@ Node 侧接口按方向分：
 | 编译执行时补 `Sender`/`Receiver` | 第五节的不对称仍未消 |
 | `ExecuteCommandOnNode` 的完成语义 | Agent 侧它同步返回、不等完成，而同族的 `ExecuteNode` 会等 `Exited` —— 属 Extension 模块 |
 | 七家 demo 的运行控制**在像素层仍未验** | 七家的控件与处理器都已接上，但**点下去的样子**没人看过：除 Avalonia 外合成输入进不了输入管线（已实测），而且这七处是七种 UI 栈（两家还是命令式搭界面）⇒ 只能人眼验。**依据**：WinForms 的控制器按钮在节点卡 `Controls/WorkflowNodeCard.cs` 的 `BuildController`（Compile/Run/Stop/Close），**不在** `Form1.cs` 的 `ReloadExecutionLog`（日志刷新） |
+
+## 十四、四模式与通用计划执行
+
+| 模式 | 入口 | 编译器 | 执行器 |
+|---|---|---|---|
+| `Pnfj`（默认） | `CompilerViewModel.CompileAsync<T>` / `WorkflowEngine.CompileAsync` | 结构化通道 | `RuntimeEngine` 段树通道 |
+| `SeriesParallel` / `Dag` / `Cyclic` | `WorkflowEngine.CompilePlanAsync` / `IPlanCompiler` | `IPlanCompiler` + `GraphAnalyzer` + `GraphPlanEmitter` | `IPlanExecutor` / `GeneralGraphExecutor` |
+
+- **形状**：`GraphAnalyzer` 顺序 SCC → PNFJ → SP → DAG。`RequestedMode = null` 时 PNFJ 仍返回原段树；显式 PNFJ 遇非 PNFJ 图用 `GraphNotPnfj` / `UnsupportedGraphShape` 带出越界边；Cyclic 的每个 SCC 必须有条件边或有限 `MaxIterations`，否则 `UnboundedCycle`。计划里的节点序是规范拓扑序，循环体不重复展开。
+- **计划模型**：`PlanSegment.Plan` → `GraphPlan { Mode, Capabilities, Nodes, NodePlans, Edges, Loops }`；`NodePlan` 带 `InputNodes` / `Incoming` / `Outgoing` / `JoinPolicy` / `Activation` / `SccId` / `IsLoopHeader`；`LoopRegion` 带 `Header` / `Body` / `BackEdges` / `MaxIterations` / `Policy`；`PlanEdge.Key` 是检查点与边的稳定身份（`senderKey->receiverKey#ordinal`）。
+- **执行**：`GeneralGraphExecutor` 每轮按 `(Order, Attempt, Sequence)` 取就绪集，受 `RuntimeContext.MaxParallelBranches` 限制；每边一个 `EdgeBuffer`；`IJoinPolicy` 决定 `Single` / `WaitAll` / `WaitAllActive` / `WaitAny`；条件边未选中、被跳过的节点、被抑制的回边都把边标成 dead。SCC 由 `RunRegionAsync` 作为循环单元驱动，回边活跃则下一轮，未活跃则退出；`MaxIterationsPerNode` / `MaxTotalSteps` / `MaxTokensPerEdge` 超限记 `GraphIterationLimitExceeded` / `TokenOverflow`。
+- **数据**：零到达用 run seed；单到达是裸值（与链一致）；多到达是 `PlanGroupData`（同时实现 `IGroupData` 与 `IEdgeGroupData`，token 带 `TokenId` / `RootTokenId` / `Iteration` / `PassEpoch`）。`ITaskContext.Data` 的形状没变。
+- **节点驱动**：`INodeDriver.DriveAsync` / `DefaultNodeDriver` 是 PNFJ 与通用路径共用的唯一节点面（gate、timeout、retry、信号 Receive、输出登记、观察、检查点跳过）。`GeneralGraphExecutor` 只用它，不复制节点行为。
+- **重定向**：无环计划只接受失败节点的支配者，重置被支配后缀并保留集合外产物；循环计划把目标映射到目标 `LoopRegion.Header`（失败节点与目标必须在同一区域，或目标区域从区域外进入），重置该区域的迭代/激活/边缓冲并从第 0 轮重开，区域外上游产物重投到入口边；区域外目标或跨区域目标以 `RedirectUnsupported` 拒绝。50 次上限与 PNFJ 共用。
+- **检查点 v2**：`ExecutionCheckpoint.CurrentFormatVersion = 2`。PNFJ 继续写 `Data` / `Outputs` / `Shape` / `Types`；通用路径额外写 `Mode`、`EdgeShape`（`PlanEdge.Key` 序）、`ActivationStates`、`EdgeBuffers`、`LoopIterations`、`NextTokenId`、`TokensInFlight`。`RequireSameShape` 先核版本、模式、节点指纹与边指纹，再动会话。无 `Mode` 的旧文档按 PNFJ 读。
+- **序列化**：`CompiledGraph` → `PlanSegment` → `GraphPlan` 全链可归档；`NodePlan` / `PlanEdge` / `LoopRegion` 有生成读写器，节点引用靠 `$id` / `$ref` 保持同一实例。`ActivationMask` 用 `SerializedWords`（`long[]`）归档，因为归档格式没有无符号标量。快照模式排除 `ITreeComponent` / `ObservableCollection<ISlotComponent>` / `ISlotComponent`；`PlanEdge` 的 slot 引用因此只保留在 `includeTree: true` 文档里。
+- **DI 接缝**：`WorkflowRunContext.Create` 从 run scope 填 `NodeDriver` / `PlanExecutor` / `JoinPolicy` / `LoopPolicy`；`WorkflowEngine.CompilePlanGraphsAsync` 从 compile scope 取 `IPlanCompiler`（优先）或 `IPlanCompilerFactory`，`CompilerViewModel` 从同一 scope 取 `IGraphAnalyzer`。`WorkflowApp` / `AddVeloxDev` 先登记 `GraphAnalyzer`、`DefaultPlanCompilerFactory`（Compile）、`DefaultNodeDriver` 与 `DefaultPlanExecutorFactory`（Runtime），宿主在 configure 里注册同名契约即覆盖。分析器只依赖公开的 `IGraphTopology`，Core 外的实现不接触可变内部类型。
+- 测试：`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/Plan/`（形状、编译、运行时、join/activation、token、checkpoint、redirect、cancellation、projection）；`VeloxDev.Extensions.Test/Serialization/CompiledGraphModeSerializationTests.cs`、`ExecutionCheckpointSerializationTests.cs`；`VeloxDev.Extensions.DependencyInjection.Test/GeneralGraphCustomizationTests.cs`；Agent 投影在 `VeloxDev.Extensions.Test/Agent/Workflow/PlanSegmentProjectionTests.cs`。

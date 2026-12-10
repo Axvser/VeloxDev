@@ -2,8 +2,13 @@ using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
-// 拓扑快照里的一条边。它是编译期的结构事实，不带运行期 Id/Key —— 那些由计划发射器分配。
-internal readonly record struct TopologyEdge(
+/// <summary>
+/// One edge of an <see cref="VeloxDev.WorkflowSystem.IGraphTopology"/>: the compile-time structural fact.
+/// </summary>
+/// <remarks>
+/// Runtime <c>Id</c> / <c>Key</c> are assigned later by the plan emitter; this type stays a pure topology edge.
+/// </remarks>
+public readonly record struct TopologyEdge(
     INodeComponent Sender,
     INodeComponent Receiver,
     ISlotComponent? SenderSlot,

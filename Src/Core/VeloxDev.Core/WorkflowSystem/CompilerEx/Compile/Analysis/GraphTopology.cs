@@ -6,7 +6,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
 // 一棵图在编译期的只读快照：节点、边、入口、汇，以及按引用索引的邻接表。
 // 顺序在构造时固定：节点按发现顺序，边按发现顺序；分析器与诊断都依赖这个顺序保持可重复。
-internal sealed class GraphTopology
+internal sealed class GraphTopology : IGraphTopology
 {
     private readonly Dictionary<INodeComponent, int> _indices;
 

@@ -139,7 +139,8 @@ CompilerViewModel.CompileAsync<T>(node, role, ct, routeKeyResolver?, configureCo
                           → CompileConeAsync               CompilerViewModel.Reverse.cs 的 CompileConeAsync
   ↓ 产出
 CompiledGraph { Entries: CompileSegment[] }                CompilerEx/Compile/Model/CompiledGraph.cs 的 CompiledGraph
-  段有三种：ChainSegment / BranchSegment / ParallelSegment
+  段有四种：ChainSegment / BranchSegment / ParallelSegment / PlanSegment
+  （PlanSegment 只出现在通用计划通道：Mode != Pnfj 时持有 GraphPlan）
   ↓ 每个节点把 NodeCompileInfo { Order, ChainIndex, Offset, InputNodes } 记进图自带的绑定表
     graph.TryGetCompileInfo(node)                          CompiledGraph.cs 的 CompileBindings / TryGetCompileInfo
     （节点另收 `NodeCompiled` 观察，携带 CompileContext 副本；引擎不回读）
@@ -164,6 +165,16 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 **UI 可见的写入必须回宿主上下文**：命令体在 `CommandPipeline` 的线程池线程继续执行（锁后 `ConfigureAwait(false)`），而 `HasCompiledGraphs` / `RuntimeContext` / `IsActive` / `BeginWorkflowRun` 都被 WinUI 绑定；WinUI 不替后台 `PropertyChanged` 编组，WPF 容忍。demo 的 `ControllerViewModel` 在构造时记下 `SynchronizationContext`，把这些写入包回创建线程；headless 无上下文时原地执行。执行期间节点自己的 `LastStatus` 等属性若在引擎线程写，平台绑定同样可能不刷新。
 
 **汇合聚合**：绑定表里的 `NodeCompileInfo.InputNodes.Count > 1` 时，`DefaultNodeDriver.DriveAsync` 注入 `new GroupData(context.CollectGroupedInputs(inputs))` 作为 `Data`（`Runtime/Model/DefaultNodeDriver.cs`），它是一个只读字典 `IReadOnlyDictionary<INodeComponent, object?>`（`CompilerEx/Runtime/Model/GroupData.cs` 的 `IGroupData` / `GroupData`），Key = 来源 Node 的**引用身份**（比较器是 `WorkflowReferenceEqualityComparer<INodeComponent>`，`GUI/Virtualization/WorkflowSpatialEx.cs` 末尾的 `WorkflowReferenceEqualityComparer<T>`）。单输入时 `Data` 保持裸链式传递，`InputNodes` 为 `null`。
+
+**通用计划通道（四模式）**：`CompileAsync` 仍是 PNFJ 快路径；`WorkflowEngine.CompilePlanAsync(tree|nodes, CompilePlanOptions, ct)` / `IPlanCompiler` 是唯一能产出 `GraphMode.SeriesParallel` / `Dag` / `Cyclic` 的入口。`RequestedMode = null` 时分析器仍然让 PNFJ 形状返回原段树；显式模式才发射 `PlanSegment`。`CompiledGraph.Mode` / `Capabilities` 记录被接受的图类，`TryGetNodePlan(node)` 读节点级计划（PNFJ 恒 false）。
+
+| 模式 | 编译器 | 执行器 | 关键产物 |
+|---|---|---|---|
+| `Pnfj`（默认） | `CompilerViewModel` 结构化通道 | `RuntimeEngine` 段树通道 | `Chain` / `Branch` / `Parallel` 段 |
+| `SeriesParallel` / `Dag` / `Cyclic` | `IPlanCompiler`（`CompilerViewModel` 显式实现）+ `GraphPlanEmitter` | `IPlanExecutor` / `GeneralGraphExecutor` | `PlanSegment` → `GraphPlan`（规范拓扑序节点、`PlanEdge`、`NodePlan`、`LoopRegion`） |
+
+- 形状检测在 `IGraphAnalyzer`（默认 `GraphAnalyzer`：SCC → PNFJ → SP → DAG）；`CompilePlanOptions.RequestedMode = Pnfj` 的非 PNFJ 图带具体越界边报错，不静默丢边。编译身份继续写进 `CompiledGraph.CompileBindings`，通用通道额外写 `PlanBindings`。
+- 调度、per-edge 缓冲、join/激活、循环区域、token 上限、redirect 与检查点 v2 的语义见 [compiler-execution.md](compiler-execution.md) §十四。DI 只复用现有 Application/Graph/Compile/Runtime 四个 scope，不新增 `WorkflowScopeKind`。
 
 ### 3.4 渲染（几何）
 

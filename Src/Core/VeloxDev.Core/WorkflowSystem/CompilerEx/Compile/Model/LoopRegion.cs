@@ -12,6 +12,13 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </remarks>
 public sealed class LoopRegion
 {
+    /// <summary>Creates an empty region for the archive reader.</summary>
+    public LoopRegion()
+    {
+        Body = [];
+        BackEdges = [];
+    }
+
     /// <summary>Creates a loop region.</summary>
     /// <param name="id">The region id, unique within the plan.</param>
     /// <param name="header">The node that owns the loop decision.</param>
@@ -36,20 +43,20 @@ public sealed class LoopRegion
     }
 
     /// <summary>The region id, unique within the plan.</summary>
-    public int Id { get; }
+    public int Id { get; set; }
 
     /// <summary>The node that owns the loop decision.</summary>
-    public INodeComponent Header { get; }
+    public INodeComponent Header { get; set; } = null!;
 
     /// <summary>The region members in deterministic order, including the header.</summary>
-    public IReadOnlyList<INodeComponent> Body { get; }
+    public IReadOnlyList<INodeComponent> Body { get; set; }
 
     /// <summary>The feedback edges that close the region.</summary>
-    public IReadOnlyList<PlanEdge> BackEdges { get; }
+    public IReadOnlyList<PlanEdge> BackEdges { get; set; }
 
     /// <summary>The iteration cap.</summary>
-    public int MaxIterations { get; }
+    public int MaxIterations { get; set; } = 1000;
 
     /// <summary>The termination behavior.</summary>
-    public LoopPolicyKind Policy { get; }
+    public LoopPolicyKind Policy { get; set; } = LoopPolicyKind.While;
 }

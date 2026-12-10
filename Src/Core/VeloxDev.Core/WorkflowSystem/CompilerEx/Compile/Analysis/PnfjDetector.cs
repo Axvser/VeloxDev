@@ -7,7 +7,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 // 任何不确定都返回失败并带出第一个越界边；调用方据此显式拒绝，绝不退化成静默丢边。
 internal static class PnfjDetector
 {
-    public static PnfjResult Detect(GraphTopology topology)
+    public static PnfjResult Detect(IGraphTopology topology)
     {
         if (topology.Nodes.Count == 0)
             return PnfjResult.Success;
@@ -74,7 +74,7 @@ internal static class PnfjDetector
         return PnfjResult.Success;
     }
 
-    private static HashSet<int> ReachWithout(GraphTopology topology, int start, int stop)
+    private static HashSet<int> ReachWithout(IGraphTopology topology, int start, int stop)
     {
         var region = new HashSet<int>();
         if (start < 0 || start == stop) return region;
@@ -111,7 +111,7 @@ internal static class PnfjDetector
     }
 
     private static TopologyEdge? FindCrossingEdge(
-        GraphTopology topology, HashSet<int> left, HashSet<int> right, HashSet<int> overlap)
+        IGraphTopology topology, HashSet<int> left, HashSet<int> right, HashSet<int> overlap)
     {
         // 优先找一条真正跨区间的边：它最接近「被旧编译器丢掉的那条」。
         foreach (var edge in topology.Edges)
@@ -139,7 +139,7 @@ internal static class PnfjDetector
     }
 
     private static TopologyEdge? FindBypassEdge(
-        GraphTopology topology, INodeComponent? join, List<HashSet<int>> regions)
+        IGraphTopology topology, INodeComponent? join, List<HashSet<int>> regions)
     {
         if (join is null) return null;
 
@@ -159,7 +159,7 @@ internal static class PnfjDetector
         return null;
     }
 
-    private static bool IsRouter(GraphTopology topology, INodeComponent node)
+    private static bool IsRouter(IGraphTopology topology, INodeComponent node)
     {
         foreach (var edge in topology.OutgoingEdges[node])
             if (edge.IsConditional) return true;

@@ -7,7 +7,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 // netstandard2.0 上不引入递归（大图会爆栈），也不依赖 PriorityQueue。
 internal static class StronglyConnectedComponents
 {
-    public static IReadOnlyList<StronglyConnectedComponent> Compute(GraphTopology topology)
+    public static IReadOnlyList<StronglyConnectedComponent> Compute(IGraphTopology topology)
     {
         var count = topology.Nodes.Count;
         var index = new int[count];
@@ -82,7 +82,7 @@ internal static class StronglyConnectedComponents
     }
 
     private static StronglyConnectedComponent PopComponent(
-        GraphTopology topology,
+        IGraphTopology topology,
         Stack<int> stack,
         bool[] onStack,
         int root,
