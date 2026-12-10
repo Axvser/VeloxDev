@@ -86,12 +86,19 @@ public class PlanSegmentProjectionTests
     }
 
     [TestMethod]
-    public async Task PlanSegment_RuntimeDispatch_ThrowsUntilTheGeneralExecutorLands()
+    public async Task PlanSegment_RuntimeDispatch_DrivesThePlan()
     {
-        var (graph, _, _, _, _) = BuildPlan();
+        var (graph, _, a, b, _) = BuildPlan();
+        a.Handler = (_, _) => "A";
+        b.Handler = (_, _) => "B";
 
-        await Assert.ThrowsExactlyAsync<NotSupportedException>(
-            () => new RuntimeEngine().RunAsync(graph, new RuntimeContext(), CancellationToken.None));
+        var context = new RuntimeContext();
+        await new RuntimeEngine().RunAsync(graph, context, CancellationToken.None);
+
+        Assert.AreEqual("Completed", context.Status);
+        Assert.HasCount(1, a.Calls);
+        Assert.HasCount(1, b.Calls);
+        Assert.AreEqual("B", context.Data);
     }
 
     [TestMethod]

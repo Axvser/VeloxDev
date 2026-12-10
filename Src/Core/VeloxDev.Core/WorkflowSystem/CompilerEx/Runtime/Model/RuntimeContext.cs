@@ -12,7 +12,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// Inherits <see cref="ITaskContext"/>: the compiler passes this session object directly into
 /// <see cref="INodeHelper.ReceiveAsync"/> and writes <see cref="Data"/> per node.
 /// </summary>
-public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IRunServiceHost
+public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IRunServiceHost, IPlanRuntimeState, ITokenContext
 {
     /// <summary>The run-scoped provider attached by the DI package; <c>null</c> when no container is used.</summary>
     public IWorkflowServiceProvider? Services { get; set; }
@@ -25,6 +25,43 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
 
     /// <summary>The DI observation sinks; empty when the host registered none.</summary>
     public IReadOnlyList<IPipelineObservationSink> ObservationSinks { get; set; } = [];
+
+    // ── General-plan host overrides ───────────────────────────────────────────
+    // Concrete members, following MaxParallelBranches: adding them to IRuntimeServices would break every external
+    // implementation. A host that wants one sets it directly; the executor falls back to the built-in behavior.
+
+    /// <summary>The node driver the general executor uses; <c>null</c> means <see cref="DefaultNodeDriver"/>.</summary>
+    public INodeDriver? NodeDriver { get; set; }
+
+    /// <summary>An explicit plan executor; <c>null</c> lets the runtime construct the default one.</summary>
+    public IPlanExecutor? PlanExecutor { get; set; }
+
+    /// <summary>A run-scoped join policy override; <c>null</c> uses the plan's inferred kind.</summary>
+    public IJoinPolicy? JoinPolicy { get; set; }
+
+    /// <summary>A run-scoped loop policy override; <c>null</c> uses the region's kind and cap.</summary>
+    public ILoopPolicy? LoopPolicy { get; set; }
+
+    /// <summary>The token bounds a cyclic run applies; <c>null</c> uses the defaults.</summary>
+    public TokenGraphOptions? TokenOptions { get; set; }
+
+    /// <summary>The executor's live plan view; <c>null</c> outside a general run.</summary>
+    internal IPlanRuntimeState? PlanState { get; set; }
+
+    /// <summary>Fills the plan-specific fields into a checkpoint snapshot; set by the general executor.</summary>
+    internal Action<ExecutionCheckpoint>? PlanCheckpointEnricher { get; set; }
+
+    /// <summary>
+    /// When set, the node driver skips its per-node checkpoint save. A general executor saves at its own quiescent
+    /// boundaries instead, where its edge buffers and activation table are consistent with the completed outputs.
+    /// </summary>
+    internal bool SuppressNodeCheckpoint { get; set; }
+
+    /// <summary>The token driving the current sequential node, for <see cref="ITokenContext"/>.</summary>
+    internal WorkflowToken? CurrentToken { get; set; }
+
+    /// <summary>The edge values feeding the current sequential node, for <see cref="ITokenContext"/>.</summary>
+    internal IReadOnlyDictionary<int, object?>? CurrentEdgeValues { get; set; }
 
     /// <summary>Runtime execution session — always false (only the compile phase is true).</summary>
     public bool IsCompilePhase => false;
@@ -401,7 +438,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
                 }
             }
 
-            return new ExecutionCheckpoint
+            var checkpoint = new ExecutionCheckpoint
             {
                 RunId = RunId,
                 Attempt = Attempt,
@@ -412,6 +449,10 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
                 Shape = CheckpointShape ?? [],
                 Types = CheckpointTypes ?? [],
             };
+
+            // 一般执行器在静默点（批次/迭代边界）补齐计划状态；PNFJ 没有这个回调，字段保持默认。
+            PlanCheckpointEnricher?.Invoke(checkpoint);
+            return checkpoint;
         }
     }
 
@@ -712,4 +753,38 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
 
     Task IRuntimeState.ReportNodeAsync(INodeComponent? node, ExecutionReportLevel level, string message)
         => ReportNodeAsync(node, level, message);
+
+    // ── IPlanRuntimeState / ITokenContext: plan-specific views, forwarded to the executor ──
+    private static readonly ITokenBag EmptyTokenBag = new PlanTokenBag();
+    private static readonly IReadOnlyDictionary<int, int> EmptyLoopIterations =
+        new ReadOnlyDictionary<int, int>(new Dictionary<int, int>());
+
+    IExecutionPlan IPlanRuntimeState.Plan
+        => PlanState?.Plan
+           ?? throw new InvalidOperationException("No general execution plan is active on this session.");
+
+    ITokenBag IPlanRuntimeState.Tokens => PlanState?.Tokens ?? EmptyTokenBag;
+
+    IReadOnlyDictionary<int, int> IPlanRuntimeState.LoopIterations
+        => PlanState?.LoopIterations ?? EmptyLoopIterations;
+
+    NodeActivationState IPlanRuntimeState.GetNodeState(INodeComponent node)
+        => PlanState?.GetNodeState(node) ?? NodeActivationState.Inactive;
+
+    long ITokenContext.TokenId => CurrentToken?.TokenId ?? -1;
+
+    long ITokenContext.RootTokenId => CurrentToken?.RootTokenId ?? -1;
+
+    int ITokenContext.Iteration => CurrentToken?.Iteration ?? 0;
+
+    int ITokenContext.PassEpoch => CurrentToken?.PassEpoch ?? Attempt;
+
+    bool ITokenContext.TryGetEdgeValue(int edgeId, out object? value)
+    {
+        if (CurrentEdgeValues is { } values && values.TryGetValue(edgeId, out value))
+            return true;
+
+        value = null;
+        return false;
+    }
 }

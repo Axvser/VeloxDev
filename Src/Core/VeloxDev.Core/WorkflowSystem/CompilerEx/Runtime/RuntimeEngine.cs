@@ -85,7 +85,7 @@ public sealed class RuntimeEngine
         IReadOnlyList<(INodeComponent Node, string Key)>? nodes = null;
         if (resumeFrom is not null || capabilities?.CheckpointStore is not null)
             nodes = ExecutionCheckpoint.NodesOf(graph);
-        if (resumeFrom is not null) RequireSameShape(nodes!, resumeFrom);
+        if (resumeFrom is not null) RequireSameShape(nodes!, resumeFrom, graph);
 
         {
             // The id is what lets a store refuse another run's checkpoint; a new run gets one, a resume adopts
@@ -143,7 +143,7 @@ public sealed class RuntimeEngine
                 if (redirects > 0) context.Data = passSeed;
                 context.ActiveRedirectTarget = redirectTarget;   // null on the first pass; output collection uses it to tell contract-preserved prefix from stale branches
                 // 已经做完的节点只在恢复的那一轮跳过；重定向要的就是重新驱动，从那一轮起交回按 Order 的旧规则。
-                var terminated = await RunGraphAsync(graph, context, bindings, runToken, redirectTarget, redirects == 0 ? done : null);
+                var terminated = await RunGraphAsync(graph, context, bindings, runToken, redirectTarget, redirects == 0 ? done : null, redirects == 0 ? resumeFrom : null);
                 if (!terminated && context.PendingRedirectTarget is { } next)
                 {
                     redirects++;
@@ -201,7 +201,8 @@ public sealed class RuntimeEngine
     private async Task<bool> RunGraphAsync(
         CompiledGraph? graph, IRuntimeContext? context,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
-        CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done)
+        CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done,
+        ExecutionCheckpoint? resumeFrom = null)
     {
         if (graph is null || context is null) return false;
         foreach (var entry in graph.Entries)
@@ -220,9 +221,13 @@ public sealed class RuntimeEngine
                 case ParallelSegment parallel:
                     terminated = await RunParallelAsync(parallel, context, bindings, ct, redirectTarget, done);
                     break;
-                case PlanSegment:
-                    // 通用执行器尚未安装（Part 5）。这里必须显式失败：静默跳过会让一次计划运行看起来「成功但什么都没做」。
-                    throw new NotSupportedException("general executor not installed");
+                case PlanSegment plan:
+                    // 通用执行器接管整份计划（含重定向与检查点）；它不设置 PendingRedirectTarget，
+                    // 因此外层重定向循环只驱动这一趟。
+                    if (plan.Plan is not { } graphPlan)
+                        throw new NotSupportedException("PlanSegment has no plan.");
+                    terminated = await RunPlanAsync(graphPlan, context, ct, resumeFrom);
+                    break;
                 default:
                     // 未知段以前会被静默忽略，检查点形状也因此少算节点；改成显式失败。
                     throw new NotSupportedException(
@@ -464,7 +469,7 @@ public sealed class RuntimeEngine
                 return true;
             }
             if (chosen.Graph is not null)
-                return await RunGraphAsync(chosen.Graph, context, bindings, ct, redirectTarget, done);
+                return await RunGraphAsync(chosen.Graph, context, bindings, ct, redirectTarget, done, null);
         }
         return false;
     }
@@ -510,7 +515,7 @@ public sealed class RuntimeEngine
         if (count == 1)
         {
             context.Data = sourceData;
-            return await RunGraphAsync(branches[0], context, bindings, ct, redirectTarget, done);
+            return await RunGraphAsync(branches[0], context, bindings, ct, redirectTarget, done, null);
         }
 
         // The cap is per group and comes from the optional capability interface; a context that does not
@@ -586,7 +591,7 @@ public sealed class RuntimeEngine
                 branchContext as IRuntimeServices,
                 branchContext as IRuntimeState,
                 branchContext, ExecutionObservationKind.BranchStarted, null, $"branch {index}", TimeSpan.Zero, ct);
-            return await RunGraphAsync(branch, branchContext, bindings, ct, redirectTarget, done);
+            return await RunGraphAsync(branch, branchContext, bindings, ct, redirectTarget, done, null);
         }
         finally
         {
@@ -801,6 +806,18 @@ public sealed class RuntimeEngine
         object? value = null,
         string? message = null)
     {
+        _ = ObserveComponentAsync(context, kind, node, value, message);
+    }
+
+    // 与 ObserveComponent 相同，但等待投递完成。通用执行器用它把观察排在下一步之前，测试与
+    // 宿主 sink 才不会看到「运行结束了、观察还在路上」。
+    internal static Task ObserveComponentAsync(
+        IRuntimeContext context,
+        PipelineObservationKind kind,
+        INodeComponent node,
+        object? value = null,
+        string? message = null)
+    {
         var observation = new PipelineObservation(
             kind,
             EngineSignalPhase.Runtime,
@@ -814,7 +831,7 @@ public sealed class RuntimeEngine
             value,
             message);
 
-        _ = PublishObservationAsync(context, observation, node, CancellationToken.None);
+        return PublishObservationAsync(context, observation, node, CancellationToken.None);
     }
 
     private static async Task ObserveCoreAsync(
@@ -843,9 +860,34 @@ public sealed class RuntimeEngine
             _ => RunOutcome.Unknown,
         };
 
-    // 形状不符就明确拒绝：恢复要驱动的是「同一个图的同一些节点」，形状对不上时继续下去只会拿别人的产物喂错节点。
-    private static void RequireSameShape(IReadOnlyList<(INodeComponent Node, string Key)> nodes, ExecutionCheckpoint checkpoint)
+    // 通用计划交给计划执行器：它自己处理批次、汇合、循环、重定向与恢复。
+    // 只有它报告失败时才把 terminated 置真；失败已经写进 EndedWithError，外层据此收敛为 Stopped/Failed。
+    private static async Task<bool> RunPlanAsync(
+        GraphPlan plan, IRuntimeContext context, CancellationToken ct, ExecutionCheckpoint? resumeFrom)
     {
+        var executor = (context as RuntimeContext)?.PlanExecutor ?? new GeneralGraphExecutor();
+        var outcome = await executor.ExecuteAsync(plan, context, ct, resumeFrom);
+        return outcome is RunOutcome.Failed or RunOutcome.TimedOut or RunOutcome.Cancelled;
+    }
+
+    // 形状不符就明确拒绝：恢复要驱动的是「同一个图的同一些节点」，形状对不上时继续下去只会拿别人的产物喂错节点。
+    // 通用计划还要求模式一致、边指纹一致：节点顺序相同的两张图，边可以完全不同。
+    private static void RequireSameShape(
+        IReadOnlyList<(INodeComponent Node, string Key)> nodes,
+        ExecutionCheckpoint checkpoint,
+        CompiledGraph graph)
+    {
+        if (checkpoint.FormatVersion > ExecutionCheckpoint.CurrentFormatVersion)
+            throw new InvalidOperationException(
+                $"The checkpoint format {checkpoint.FormatVersion} is newer than this build understands " +
+                $"({ExecutionCheckpoint.CurrentFormatVersion}); resuming would drive it with the wrong schema.");
+
+        var checkpointMode = checkpoint.FormatVersion >= 2 ? (GraphMode)checkpoint.Mode : GraphMode.Pnfj;
+        if (checkpointMode != graph.Mode)
+            throw new InvalidOperationException(
+                $"The checkpoint was written for the {checkpointMode} mode and this graph is {graph.Mode}; " +
+                "resuming would drive it under the wrong execution semantics.");
+
         var limit = Math.Min(nodes.Count, checkpoint.Shape.Count);
         for (var i = 0; i < limit; i++)
         {
@@ -859,6 +901,22 @@ public sealed class RuntimeEngine
             throw new InvalidOperationException(
                 $"The checkpoint does not belong to this graph: it covers {checkpoint.Shape.Count} nodes and this graph has {nodes.Count}. " +
                 "Resuming would drive the wrong nodes with someone else's outputs.");
+
+        if (graph.Mode == GraphMode.Pnfj) return;
+
+        var expected = graph.Plan?.Edges.Select(edge => edge.Key).ToList() ?? [];
+        if (expected.Count != checkpoint.EdgeShape.Count)
+            throw new InvalidOperationException(
+                $"The checkpoint covers {checkpoint.EdgeShape.Count} edges and this graph has {expected.Count}; " +
+                "the same node order with different edges is a different plan.");
+
+        for (var i = 0; i < expected.Count; i++)
+        {
+            if (string.Equals(expected[i], checkpoint.EdgeShape[i], StringComparison.Ordinal)) continue;
+            throw new InvalidOperationException(
+                $"The checkpoint does not belong to this graph: edge {i} is '{expected[i]}' here and " +
+                $"'{checkpoint.EdgeShape[i]}' in the checkpoint.");
+        }
     }
 
     // 把检查点铺回会话：运行状态 + 产物表，并交出「已经做完的节点」集合。

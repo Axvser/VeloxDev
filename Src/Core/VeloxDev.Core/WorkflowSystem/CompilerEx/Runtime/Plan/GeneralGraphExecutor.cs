@@ -1,0 +1,1474 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.StandardEx;
+
+namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
+
+/// <summary>
+/// Drives a general <see cref="IExecutionPlan"/>: deterministic parallel DAG scheduling, per-edge token buffers,
+/// joins, loop regions, redirect and checkpoint v2.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Sequential scheduler, parallel batch.</b> Readiness is evaluated in one scheduling round; ready nodes are
+/// ordered by <c>(Order, Epoch, Sequence)</c> and driven in batches capped by
+/// <see cref="IRuntimeServices.MaxParallelBranches"/>. Branches are interleaved async operations on the host's
+/// synchronization context, never thread-pool work: no <c>Task.Run</c>. Results are applied in launch order, so the
+/// final output registry and <see cref="ITaskContext.Data"/> are reproducible.
+/// </para>
+/// <para>
+/// <b>Data invariant.</b> Zero arrivals use the run seed; one arrival is the raw value (chain-compatible); more than
+/// one is a <see cref="PlanGroupData"/> that is both node-keyed (<see cref="IGroupData"/>) and edge/token-keyed
+/// (<see cref="IEdgeGroupData"/>). The node driver is always <see cref="DefaultNodeDriver"/>; this type only builds
+/// the input view and the surrounding scheduling.
+/// </para>
+/// <para>
+/// <b>Loops.</b> A strongly connected component is driven as a unit by <c>RunRegionAsync</c>. A back edge that is
+/// active produces the next iteration's arrival; a conditional or data-dependent back edge that is inactive ends the
+/// region. The region cap fails the run with <c>GraphIterationLimitExceeded</c>; <see cref="LoopPolicyKind.FixedCount"/>
+/// exits normally at its count.
+/// </para>
+/// <para>
+/// <b>Redirect.</b> Acyclic plans accept a target that dominates the failing node and reset exactly the dominated
+/// suffix; a cyclic plan rejects redirect with <c>RedirectUnsupported</c>. The 50-redirect cap is shared with PNFJ.
+/// </para>
+/// </remarks>
+public sealed class GeneralGraphExecutor : IPlanExecutor
+{
+    private const int MaxRedirects = 50;
+
+    private static readonly IReadOnlyList<int> NoEdges = Array.Empty<int>();
+    private static readonly IComparer<ReadyItem> ReadyComparer = Comparer<ReadyItem>.Create(CompareReady);
+
+    private IExecutionPlan _plan = null!;
+    private IRuntimeContext _context = null!;
+    private RuntimeContext? _runtime;
+    private IRuntimeServices? _services;
+    private IRuntimeState? _state;
+    private INodeDriver _driver = DefaultNodeDriver.Instance;
+
+    private IReadOnlyList<INodeComponent> _nodes = [];
+    private Dictionary<INodeComponent, NodePlan> _nodePlans = null!;
+    private Dictionary<string, EdgeBuffer> _buffers = null!;
+    private Dictionary<int, string> _edgeKeyById = null!;
+    private Dictionary<string, PlanEdge> _edgeByKey = null!;
+    private Dictionary<INodeComponent, LoopRegion> _regionOfNode = null!;
+    private Dictionary<int, LoopRegion> _regionById = null!;
+    private Dictionary<INodeComponent, NodeActivationState> _states = null!;
+    private Dictionary<INodeComponent, int> _driveCounts = null!;
+    private Dictionary<INodeComponent, string> _nodeKeys = null!;
+    private Dictionary<string, INodeComponent> _nodeByKey = null!;
+    private Dictionary<INodeComponent, HashSet<INodeComponent>>? _dominators;
+
+    private PlanRuntimeStateView _view = null!;
+    private TokenGraphOptions _tokenOptions = new();
+
+    private long _nextTokenId;
+    private long _readySequence;
+    private int _totalSteps;
+    private int _redirects;
+    private object? _seed;
+    private bool _redirectPending;
+    private string? _limitFailure;
+
+    // 循环执行器的临时状态。
+    private List<EdgeArrival> _backArrivals = [];
+    private Dictionary<int, (bool Active, object? Value, WorkflowToken Token)> _externalOutputs = [];
+    private HashSet<int> _resumedRegions = [];
+    private HashSet<int> _finishedRegions = [];
+
+    /// <inheritdoc />
+    public async Task<RunOutcome> ExecuteAsync(
+        IExecutionPlan plan,
+        IRuntimeContext context,
+        CancellationToken ct,
+        ExecutionCheckpoint? resumeFrom = null)
+    {
+        if (plan is null || context is null) return RunOutcome.Unknown;
+        Setup(plan, context);
+
+        if (resumeFrom is not null) Restore(resumeFrom);
+
+        try
+        {
+            await RunSchedulerAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;   // the facade distinguishes cancellation from timeout
+        }
+
+        return _context.EndedWithError ? RunOutcome.Failed : RunOutcome.Completed;
+    }
+
+    // ── 初始化 / 恢复 ──────────────────────────────────────────────────────
+
+    private void Setup(IExecutionPlan plan, IRuntimeContext context)
+    {
+        _plan = plan;
+        _context = context;
+        _runtime = context as RuntimeContext;
+        _services = context as IRuntimeServices;
+        _state = context as IRuntimeState;
+        _driver = _runtime?.NodeDriver ?? DefaultNodeDriver.Instance;
+        _tokenOptions = _runtime?.TokenOptions ?? new TokenGraphOptions();
+
+        var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
+        _nodes = plan.Nodes;
+        _nodePlans = new Dictionary<INodeComponent, NodePlan>(comparer);
+        _buffers = new Dictionary<string, EdgeBuffer>(StringComparer.Ordinal);
+        _edgeKeyById = new Dictionary<int, string>();
+        _edgeByKey = new Dictionary<string, PlanEdge>(StringComparer.Ordinal);
+        _regionOfNode = new Dictionary<INodeComponent, LoopRegion>(comparer);
+        _regionById = new Dictionary<int, LoopRegion>();
+        _states = new Dictionary<INodeComponent, NodeActivationState>(comparer);
+        _driveCounts = new Dictionary<INodeComponent, int>(comparer);
+
+        foreach (var edge in plan.Edges)
+        {
+            _buffers[edge.Key] = new EdgeBuffer();
+            _edgeKeyById[edge.Id] = edge.Key;
+            _edgeByKey[edge.Key] = edge;
+        }
+
+        for (var i = 0; i < _nodes.Count; i++)
+        {
+            var node = _nodes[i];
+            if (!plan.TryGetNodePlan(node, out var existing) || existing is null)
+            {
+                var incoming = plan.Edges.Where(edge => ReferenceEquals(edge.Receiver, node)).ToList();
+                var outgoing = plan.Edges.Where(edge => ReferenceEquals(edge.Sender, node)).ToList();
+                var mask = new ActivationMask(incoming.Count);
+                for (var index = 0; index < incoming.Count; index++)
+                    if (incoming[index].IsConditional) mask.Set(index);
+
+                _nodePlans[node] = new NodePlan(
+                    node,
+                    i,
+                    incoming: incoming,
+                    outgoing: outgoing,
+                    joinPolicy: incoming.Count > 1 ? JoinPolicyKind.WaitAll : JoinPolicyKind.Single,
+                    activation: mask,
+                    isSink: outgoing.Count == 0);
+            }
+            else
+            {
+                _nodePlans[node] = existing;
+            }
+
+            _states[node] = NodeActivationState.Inactive;
+            _driveCounts[node] = 0;
+        }
+
+        foreach (var region in plan.Loops)
+        {
+            _regionById[region.Id] = region;
+            foreach (var node in region.Body) _regionOfNode[node] = region;
+        }
+
+        var nodeKeys = ExecutionCheckpoint.NodesOf(plan);
+        _nodeKeys = new Dictionary<INodeComponent, string>(comparer);
+        _nodeByKey = new Dictionary<string, INodeComponent>(StringComparer.Ordinal);
+        foreach (var (node, key) in nodeKeys)
+        {
+            _nodeKeys[node] = key;
+            _nodeByKey[key] = node;
+        }
+
+        _view = new PlanRuntimeStateView(plan);
+        _seed = context.Data;
+
+        if (_runtime is not null)
+        {
+            _runtime.PlanState = _view;
+            _runtime.PlanCheckpointEnricher = EnrichCheckpoint;
+            _runtime.SuppressNodeCheckpoint = true;
+        }
+
+        if (!IsCyclic) _dominators = ComputeDominators();
+    }
+
+    private bool IsCyclic => _plan.Mode == GraphMode.Cyclic || _plan.Loops.Count > 0;
+
+    private void Restore(ExecutionCheckpoint checkpoint)
+    {
+        if (checkpoint.FormatVersion < 2) return;   // version 1 is only accepted for PNFJ, which never reaches here
+
+        foreach (var entry in checkpoint.ActivationStates)
+        {
+            if (!_nodeByKey.TryGetValue(entry.Key, out var node)) continue;
+            if (_states.ContainsKey(node)) _states[node] = (NodeActivationState)entry.Value;
+        }
+
+        foreach (var arrival in checkpoint.EdgeBuffers)
+        {
+            if (!_buffers.TryGetValue(arrival.EdgeKey, out var buffer)) continue;
+            if (!_edgeByKey.TryGetValue(arrival.EdgeKey, out var edge)) continue;
+            buffer.Arrive(new EdgeArrival(
+                arrival.Value,
+                arrival.TokenId,
+                arrival.RootTokenId,
+                arrival.Iteration,
+                arrival.PassEpoch,
+                edge.Id,
+                edge.Sender));
+        }
+
+        if (checkpoint.NextTokenId > _nextTokenId) _nextTokenId = checkpoint.NextTokenId;
+
+        foreach (var entry in checkpoint.LoopIterations)
+        {
+            if (!_nodeByKey.TryGetValue(entry.Key, out var header)) continue;
+            if (!_regionOfNode.TryGetValue(header, out var region)) continue;
+
+            _view.SetLoopIteration(region.Id, entry.Value);
+            var anyPending = region.Body.Any(node =>
+                _states.TryGetValue(node, out var state) && !IsTerminal(state));
+            if (anyPending) _resumedRegions.Add(region.Id);
+            else _finishedRegions.Add(region.Id);
+        }
+    }
+
+    private void EnrichCheckpoint(ExecutionCheckpoint checkpoint)
+    {
+        checkpoint.FormatVersion = ExecutionCheckpoint.CurrentFormatVersion;
+        checkpoint.Mode = (int)_plan.Mode;
+        checkpoint.EdgeShape = _plan.Edges.Select(edge => edge.Key).ToList();
+
+        var activations = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var node in _nodes)
+            if (_nodeKeys.TryGetValue(node, out var key))
+                activations[key] = (int)_states[node];
+        checkpoint.ActivationStates = activations;
+
+        var arrivals = new List<EdgeArrivalCheckpoint>();
+        foreach (var pair in _buffers)
+        {
+            foreach (var arrival in pair.Value.Snapshot())
+            {
+                arrivals.Add(new EdgeArrivalCheckpoint
+                {
+                    EdgeKey = pair.Key,
+                    Value = arrival.Value,
+                    TokenId = arrival.TokenId,
+                    RootTokenId = arrival.RootTokenId,
+                    Iteration = arrival.Iteration,
+                    PassEpoch = arrival.PassEpoch,
+                });
+            }
+        }
+        checkpoint.EdgeBuffers = arrivals;
+
+        var iterations = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var region in _plan.Loops)
+        {
+            var iteration = _view.GetLoopIteration(region.Id);
+            if (iteration < 0) continue;
+            if (_nodeKeys.TryGetValue(region.Header, out var key)) iterations[key] = iteration;
+        }
+        checkpoint.LoopIterations = iterations;
+
+        checkpoint.NextTokenId = _nextTokenId;
+        checkpoint.TokensInFlight = _buffers.Values.Sum(buffer => buffer.Count) + _backArrivals.Count;
+    }
+
+    // ── 顶层调度 ──────────────────────────────────────────────────────────
+
+    private async Task RunSchedulerAsync(CancellationToken ct)
+    {
+        var ready = new List<ReadyItem>();
+        var skips = new List<INodeComponent>();
+        var regionSkips = new List<LoopRegion>();
+
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (AllTerminal()) return;
+
+            ready.Clear();
+            skips.Clear();
+            regionSkips.Clear();
+            var waiting = false;
+            INodeComponent? deadlocked = null;
+
+            foreach (var node in _nodes)
+            {
+                if (_regionOfNode.ContainsKey(node)) continue;
+                var state = _states[node];
+                if (IsTerminal(state)) continue;
+
+                var decision = EvaluateJoin(_nodePlans[node]);
+                switch (decision.Outcome)
+                {
+                    case JoinOutcome.Ready:
+                        ready.Add(new ReadyItem(node, _nodePlans[node].Order, _context.Attempt, ++_readySequence));
+                        break;
+                    case JoinOutcome.Skip:
+                        skips.Add(node);
+                        break;
+                    case JoinOutcome.Deadlock:
+                        deadlocked = node;
+                        break;
+                    default:
+                        waiting = true;
+                        break;
+                }
+            }
+
+            var regionCandidates = new List<LoopRegion>();
+            foreach (var region in _plan.Loops)
+            {
+                if (_finishedRegions.Contains(region.Id)) continue;
+                if (_resumedRegions.Contains(region.Id))
+                {
+                    regionCandidates.Add(region);
+                    continue;
+                }
+
+                var status = EvaluateRegionReadiness(region);
+                if (status == RegionReadiness.Ready) regionCandidates.Add(region);
+                else if (status == RegionReadiness.Skip) regionSkips.Add(region);
+                else waiting = true;
+            }
+
+            if (deadlocked is not null)
+            {
+                await FailRunAsync(
+                    PlanDiagnosticCodes.DagDeadlock,
+                    $"DagDeadlock: no progress is possible while '{deadlocked}' waits for an input that can never arrive.",
+                    deadlocked,
+                    ct).ConfigureAwait(false);
+                return;
+            }
+
+            if (regionCandidates.Count > 0)
+            {
+                var region = regionCandidates.OrderBy(region => RegionOrder(region)).First();
+                var regionOrder = RegionOrder(region);
+                var minReady = ready.Count == 0 ? int.MaxValue : ready.Min(item => item.Order);
+                if (regionOrder <= minReady)
+                {
+                    if (!await RunRegionAsync(region, ct).ConfigureAwait(false)) return;
+                    continue;
+                }
+            }
+
+            if (ready.Count > 0)
+            {
+                ready.Sort(ReadyComparer);
+                if (!await DriveBatchAsync(ready, ct).ConfigureAwait(false)) return;
+                continue;
+            }
+
+            if (skips.Count > 0 || regionSkips.Count > 0)
+            {
+                foreach (var node in skips.OrderBy(node => _nodePlans[node].Order))
+                    await SkipNodeAsync(node, "inactive input", ct).ConfigureAwait(false);
+
+                foreach (var region in regionSkips.OrderBy(RegionOrder))
+                    await SkipRegionAsync(region, ct).ConfigureAwait(false);
+
+                if (_limitFailure is { } limit)
+                {
+                    await FailRunAsync(LimitCode(limit), limit, null, ct).ConfigureAwait(false);
+                    return;
+                }
+                continue;
+            }
+
+            if (waiting)
+            {
+                await FailRunAsync(
+                    PlanDiagnosticCodes.DagDeadlock,
+                    "DagDeadlock: the ready queue is empty while nodes are still waiting for inputs.",
+                    null,
+                    ct).ConfigureAwait(false);
+                return;
+            }
+
+            return;
+        }
+    }
+
+    private bool AllTerminal()
+    {
+        foreach (var node in _nodes)
+            if (!IsTerminal(_states[node])) return false;
+        return true;
+    }
+
+    private static bool IsTerminal(NodeActivationState state)
+        => state is NodeActivationState.Completed or NodeActivationState.Skipped or NodeActivationState.Failed;
+
+    // ── DAG 批次执行 ──────────────────────────────────────────────────────
+
+    private async Task<bool> DriveBatchAsync(List<ReadyItem> ready, CancellationToken ct)
+    {
+        var cap = _runtime?.MaxParallelBranches ?? 0;
+        if (cap <= 0) cap = ready.Count;
+        if (cap <= 0) return true;
+
+        for (var start = 0; start < ready.Count; start += cap)
+        {
+            ct.ThrowIfCancellationRequested();
+            var chunk = ready.GetRange(start, Math.Min(cap, ready.Count - start));
+            var prepared = new List<PreparedDrive>(chunk.Count);
+
+            foreach (var item in chunk)
+            {
+                var plan = _nodePlans[item.Node];
+                if (!CheckDriveLimits(item.Node)) return false;
+
+                var decision = EvaluateJoin(plan);
+                var drive = TakeInputs(plan, decision, seedHeader: false);
+                _states[item.Node] = NodeActivationState.Running;
+                SetViewState(item.Node, NodeActivationState.Running);
+
+                await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.DagNodeReady, item.Node, plan.Order);
+                if (plan.Incoming.Count > 1)
+                    await RuntimeEngine.ObserveComponentAsync(
+                        _context, PipelineObservationKind.DagJoinSatisfied, item.Node, decision.ReadyEdgeIds);
+
+                prepared.Add(drive);
+            }
+
+            if (prepared.Count == 1)
+            {
+                var drive = prepared[0];
+                SetSequentialDrive(drive);
+                var result = await _driver
+                    .DriveAsync(drive.Node, null, _context, DriverPlan(drive.Plan), ct)
+                    .ConfigureAwait(false);
+
+                if (!await ApplyAsync(drive, result, inRegion: false, ct).ConfigureAwait(false)) return false;
+            }
+            else
+            {
+                var branches = new BranchRuntimeContext[prepared.Count];
+                var tasks = new Task<NodeDriveResult>[prepared.Count];
+                for (var i = 0; i < prepared.Count; i++)
+                {
+                    branches[i] = new BranchRuntimeContext(_context) { Data = prepared[i].Data, RedirectRequested = false };
+                    tasks[i] = _driver.DriveAsync(
+                        prepared[i].Node, null, branches[i], DriverPlan(prepared[i].Plan), ct);
+                }
+
+                var results = await Task.WhenAll(tasks).ConfigureAwait(false);
+
+                for (var i = 0; i < prepared.Count; i++)
+                {
+                    // 确定性应用：按启动顺序，不按完成顺序。
+                    _context.RegisterOutput(prepared[i].Node, results[i].Value);
+                    if (!await ApplyAsync(prepared[i], results[i], inRegion: false, ct).ConfigureAwait(false))
+                        return false;
+                    if (_redirectPending) break;
+                }
+
+                if (!_redirectPending && prepared.Count > 0)
+                {
+                    _context.Data = results[prepared.Count - 1].Value;
+                    _context.CurrentOrder = prepared[prepared.Count - 1].Plan.Order;
+                }
+            }
+
+            if (_limitFailure is { } limit)
+            {
+                await FailRunAsync(LimitCode(limit), limit, null, ct).ConfigureAwait(false);
+                return false;
+            }
+
+            if (_redirectPending)
+            {
+                _redirectPending = false;
+                return true;   // the next scheduling round rebuilds readiness from the reset suffix
+            }
+
+            if (_services?.CheckpointStore is not null)
+                await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
+                    .ConfigureAwait(false);
+        }
+
+        return true;
+    }
+
+    private PreparedDrive TakeInputs(NodePlan plan, JoinDecision decision, bool seedHeader)
+    {
+        var arrivals = new List<EdgeArrival>();
+        if (!seedHeader && decision.ReadyEdgeIds is { Count: > 0 } ids)
+        {
+            foreach (var id in ids)
+            {
+                if (!_edgeKeyById.TryGetValue(id, out var key)) continue;
+                if (_buffers[key].TryTake(out var arrival)) arrivals.Add(arrival);
+            }
+        }
+
+        var values = new Dictionary<int, object?>();
+        foreach (var arrival in arrivals) values[arrival.EdgeId] = arrival.Value;
+
+        object? data;
+        if (seedHeader)
+        {
+            data = _seed;
+        }
+        else if (plan.Incoming.Count == 0)
+        {
+            data = _seed;
+        }
+        else if (arrivals.Count == 0)
+        {
+            data = null;
+        }
+        else if (arrivals.Count == 1)
+        {
+            data = arrivals[0].Value;
+        }
+        else
+        {
+            var byNode = new Dictionary<INodeComponent, object?>(
+                WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
+            foreach (var arrival in arrivals)
+                if (!byNode.ContainsKey(arrival.SourceNode)) byNode[arrival.SourceNode] = arrival.Value;
+
+            data = new PlanGroupData(
+                new ReadOnlyDictionary<INodeComponent, object?>(byNode),
+                new ReadOnlyDictionary<int, object?>(values),
+                arrivals
+                    .Select(arrival => new WorkflowToken(
+                        arrival.TokenId, arrival.RootTokenId, arrival.Iteration, arrival.PassEpoch,
+                        arrival.EdgeId, arrival.SourceNode))
+                    .ToList());
+        }
+
+        var token = arrivals.Count > 0
+            ? new WorkflowToken(
+                arrivals[0].TokenId, arrivals[0].RootTokenId, arrivals[0].Iteration, arrivals[0].PassEpoch,
+                arrivals[0].EdgeId, arrivals[0].SourceNode)
+            : NewEntryToken();
+
+        return new PreparedDrive(plan.Node, plan, data, token, values);
+    }
+
+    private void SetSequentialDrive(PreparedDrive drive)
+    {
+        // 报告级别按每次驱动重置：上一个节点的 Error()/Warn() 不能影响这一个。
+        _context.RedirectRequested = false;
+        _context.Data = drive.Data;
+        if (_runtime is not null)
+        {
+            _runtime.CurrentToken = drive.Token;
+            _runtime.CurrentEdgeValues = new Dictionary<int, object?>(drive.EdgeValues);
+        }
+    }
+
+    // 运行必须停止时返回 false（失败或已应用重定向）。
+    private async Task<bool> ApplyAsync(
+        PreparedDrive drive, NodeDriveResult result, bool inRegion, CancellationToken ct)
+    {
+        var value = result.Value;
+        var clean = result.Error is null &&
+                    result.ReportedLevel is null or ExecutionReportLevel.Warning;
+
+        if (!clean)
+        {
+            var outcome = await ResolveRedirectAsync(drive, result, ct).ConfigureAwait(false);
+            if (inRegion && outcome != RedirectOutcome.Accepted) outcome = RedirectOutcome.EndFlow;
+
+            switch (outcome)
+            {
+                case RedirectOutcome.Accepted:
+                    _states[drive.Node] = NodeActivationState.Inactive;
+                    SetViewState(drive.Node, NodeActivationState.Inactive);
+                    return true;
+
+                case RedirectOutcome.EndFlow:
+                    _states[drive.Node] = NodeActivationState.Failed;
+                    SetViewState(drive.Node, NodeActivationState.Failed);
+                    await FailRunAsync(
+                        null,
+                        "Node reported an error and no redirect contract placed the run; the flow ends.",
+                        drive.Node,
+                        ct).ConfigureAwait(false);
+                    return false;
+
+                default:
+                    // 拒绝回答或目标非法：值照常往下走，与结构化契约一致。
+                    break;
+            }
+        }
+
+        _states[drive.Node] = NodeActivationState.Completed;
+        SetViewState(drive.Node, NodeActivationState.Completed);
+        _context.Data = value;
+        _context.CurrentOrder = drive.Plan.Order;
+
+        // 按应用顺序重新登记：并行批次要留下与顺序运行相同的产物顺序。
+        _context.RegisterOutput(drive.Node, value);
+
+        if (inRegion)
+            await PublishRegionNodeAsync(drive.Plan, value, drive.Token, ct).ConfigureAwait(false);
+        else
+            await PublishAsync(drive.Plan, value, drive.Token, ct).ConfigureAwait(false);
+
+        return !_redirectPending;
+    }
+
+    // ── 边投递 ────────────────────────────────────────────────────────────
+
+    private async Task PublishAsync(NodePlan plan, object? value, WorkflowToken token, CancellationToken ct)
+    {
+        if (plan.Outgoing.Count == 0) return;
+
+        var (hasRouter, routeKey) = await ResolveRouteKeyAsync(plan, value, ct).ConfigureAwait(false);
+
+        foreach (var edge in plan.Outgoing)
+        {
+            var active = await IsEdgeActiveAsync(edge, value, hasRouter, routeKey, ct).ConfigureAwait(false);
+            var buffer = _buffers[edge.Key];
+            if (!active)
+            {
+                buffer.MarkDead();
+                continue;
+            }
+
+            Deliver(buffer, NewToken(token, edge, token.Iteration), value);
+            if (_limitFailure is not null) return;
+        }
+    }
+
+    private async Task PublishRegionNodeAsync(
+        NodePlan plan, object? value, WorkflowToken token, CancellationToken ct)
+    {
+        var region = _regionOfNode[plan.Node];
+        var (hasRouter, routeKey) = await ResolveRouteKeyAsync(plan, value, ct).ConfigureAwait(false);
+
+        foreach (var edge in plan.Outgoing)
+        {
+            var receiverInRegion = _regionOfNode.TryGetValue(edge.Receiver, out var receiverRegion) &&
+                                   receiverRegion.Id == region.Id;
+            var active = await IsEdgeActiveAsync(edge, value, hasRouter, routeKey, ct).ConfigureAwait(false);
+
+            if (receiverInRegion && edge.IsBackEdge)
+            {
+                if (active)
+                {
+                    var next = NewToken(token, edge, token.Iteration + 1);
+                    _backArrivals.Add(new EdgeArrival(
+                        value,
+                        next.TokenId,
+                        next.RootTokenId,
+                        next.Iteration,
+                        _context.Attempt,
+                        edge.Id,
+                        edge.Sender));
+                }
+                continue;
+            }
+
+            if (receiverInRegion)
+            {
+                var buffer = _buffers[edge.Key];
+                if (active) Deliver(buffer, NewToken(token, edge, token.Iteration), value);
+                else buffer.MarkDead();
+                continue;
+            }
+
+            // 离开循环区域：先保留最后一次的值，区域退出后再投递，避免下游每轮都跑一遍。
+            _externalOutputs[edge.Id] = (active, value, token);
+        }
+    }
+
+    private void Deliver(EdgeBuffer buffer, WorkflowToken token, object? value)
+    {
+        var max = _tokenOptions.MaxTokensPerEdge;
+        if (max > 0 && buffer.Count >= max)
+        {
+            if (!_tokenOptions.StrictLimit) return;
+            _limitFailure ??= $"TokenOverflow: edge token buffer exceeded {max} waiting arrivals.";
+            return;
+        }
+
+        buffer.Arrive(new EdgeArrival(
+            value, token.TokenId, token.RootTokenId, token.Iteration, token.PassEpoch, token.EdgeId, token.SourceNode!));
+    }
+
+    private async Task<(bool HasRouter, object? Key)> ResolveRouteKeyAsync(
+        NodePlan plan, object? value, CancellationToken ct)
+    {
+        if (!plan.Outgoing.Any(edge => edge.RouteKey is not null)) return (false, null);
+
+        var signal = new RuntimeResolveRouteKeySignal(value);
+        try
+        {
+            var response = await RuntimeEngine.SignalPortOf(_context)
+                .SendAsync(plan.Node, signal, RuntimeEngine.RuntimeSignalContext(signal, plan.Node, _context), ct)
+                .ConfigureAwait(false);
+            return (true, response.Handled ? response.Value : null);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return (true, null);
+        }
+    }
+
+    private async Task<bool> IsEdgeActiveAsync(
+        PlanEdge edge, object? value, bool hasRouter, object? routeKey, CancellationToken ct)
+    {
+        if (edge.RouteKey is not null)
+            return hasRouter && Equals(routeKey, edge.RouteKey);
+
+        // 回边总要问一次：它是常规循环守卫，未处理默认继续。
+        if (edge.RequiresRuntimeValidation || edge.IsBackEdge)
+        {
+            if (edge.SenderSlot is null || edge.ReceiverSlot is null) return true;
+
+            var signal = new RuntimeValidateEdgeSignal(edge.SenderSlot, edge.ReceiverSlot, value);
+            var access = new PlanAccessContext(edge.SenderSlot, edge.ReceiverSlot, value);
+            var engineContext = new EngineSignalContext(
+                signal,
+                edge.Sender,
+                access,
+                null,
+                _context,
+                value,
+                RuntimeEngine.RuntimeSignalContext(signal, edge.Sender, _context).Publisher);
+
+            try
+            {
+                var response = await RuntimeEngine.SignalPortOf(_context)
+                    .SendAsync(edge.Sender, signal, engineContext, ct)
+                    .ConfigureAwait(false);
+                return !response.Handled || response.Value;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        return true;
+    }
+
+    // ── 汇合 ──────────────────────────────────────────────────────────────
+
+    private JoinDecision EvaluateJoin(NodePlan plan)
+    {
+        if (plan.Incoming.Count == 0)
+            return new JoinDecision(JoinOutcome.Ready, NoEdges);
+
+        var words = (plan.Incoming.Count + 63) / 64;
+        var arrived = new ulong[words];
+        var dead = new ulong[words];
+        var values = new Dictionary<int, object?>();
+        var token = new WorkflowToken(-1, -1, 0, _context.Attempt, -1, null);
+
+        for (var i = 0; i < plan.Incoming.Count; i++)
+        {
+            var edge = plan.Incoming[i];
+            var buffer = _buffers[edge.Key];
+            if (buffer.TryPeek(out var arrival))
+            {
+                arrived[i >> 6] |= 1UL << (i & 63);
+                values[edge.Id] = arrival.Value;
+                if (token.TokenId < 0)
+                    token = new WorkflowToken(
+                        arrival.TokenId, arrival.RootTokenId, arrival.Iteration, arrival.PassEpoch,
+                        arrival.EdgeId, arrival.SourceNode);
+            }
+            else if (buffer.IsDead)
+            {
+                dead[i >> 6] |= 1UL << (i & 63);
+            }
+        }
+
+        var policy = _runtime?.JoinPolicy ?? JoinPolicies.For(plan.JoinPolicy);
+        return policy.Decide(new JoinContext(plan, token, plan.Incoming, arrived, dead, values));
+    }
+
+    // ── 跳过 ──────────────────────────────────────────────────────────────
+
+    private async Task SkipNodeAsync(INodeComponent node, string reason, CancellationToken ct)
+    {
+        _states[node] = NodeActivationState.Skipped;
+        SetViewState(node, NodeActivationState.Skipped);
+        await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.DagNodeSkipped, node, message: reason);
+        await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.NodeSkipped, node, message: reason);
+
+        foreach (var edge in _nodePlans[node].Outgoing)
+            _buffers[edge.Key].MarkDead();
+
+        if (_services?.CheckpointStore is not null)
+            await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
+                .ConfigureAwait(false);
+    }
+
+    private async Task SkipRegionAsync(LoopRegion region, CancellationToken ct)
+    {
+        _finishedRegions.Add(region.Id);
+        foreach (var node in region.Body)
+        {
+            _states[node] = NodeActivationState.Skipped;
+            SetViewState(node, NodeActivationState.Skipped);
+            await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.NodeSkipped, node, message: "inactive loop region");
+
+            foreach (var edge in _nodePlans[node].Outgoing)
+                if (!_regionOfNode.TryGetValue(edge.Receiver, out var receiver) || receiver.Id != region.Id)
+                    _buffers[edge.Key].MarkDead();
+        }
+
+        _view.SetLoopIteration(region.Id, 0);
+        if (_services?.CheckpointStore is not null)
+            await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
+                .ConfigureAwait(false);
+    }
+
+    // ── 循环区域 ──────────────────────────────────────────────────────────
+
+    private RegionReadiness EvaluateRegionReadiness(LoopRegion region)
+    {
+        var body = new HashSet<INodeComponent>(
+            region.Body, WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
+
+        var external = _plan.Edges
+            .Where(edge => body.Contains(edge.Receiver) && !body.Contains(edge.Sender))
+            .ToList();
+
+        if (external.Count == 0) return RegionReadiness.Ready;
+
+        var anyArrived = false;
+        foreach (var edge in external)
+        {
+            var buffer = _buffers[edge.Key];
+            if (buffer.HasArrival)
+            {
+                anyArrived = true;
+                continue;
+            }
+
+            if (buffer.IsDead) continue;
+            return RegionReadiness.Wait;
+        }
+
+        return anyArrived ? RegionReadiness.Ready : RegionReadiness.Skip;
+    }
+
+    private async Task<bool> RunRegionAsync(LoopRegion region, CancellationToken ct)
+    {
+        _backArrivals = [];
+        _externalOutputs.Clear();
+        var resumed = _resumedRegions.Contains(region.Id);
+        var iteration = resumed && _view.GetLoopIteration(region.Id) >= 0
+            ? _view.GetLoopIteration(region.Id)
+            : 0;
+
+        var prepared = resumed;
+        var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
+
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (!prepared)
+            {
+                await PrepareIterationAsync(region, iteration, comparer, ct).ConfigureAwait(false);
+                if (_limitFailure is { } limit)
+                {
+                    await FailRunAsync(LimitCode(limit), limit, region.Header, ct).ConfigureAwait(false);
+                    return false;
+                }
+            }
+
+            _view.SetLoopIteration(region.Id, iteration);
+            await RuntimeEngine.ObserveComponentAsync(
+                _context, PipelineObservationKind.DagLoopIterationStarted, region.Header, iteration);
+
+            if (!await DriveRegionIterationAsync(region, iteration, ct).ConfigureAwait(false))
+            {
+                if (_limitFailure is { } limit)
+                    await FailRunAsync(
+                        limit.StartsWith("TokenOverflow", System.StringComparison.Ordinal)
+                            ? PlanDiagnosticCodes.TokenOverflow
+                            : PlanDiagnosticCodes.GraphIterationLimitExceeded,
+                        limit,
+                        region.Header,
+                        ct).ConfigureAwait(false);
+                return false;
+            }
+
+            var backActive = _backArrivals.Count > 0;
+            var token = new WorkflowToken(
+                _backArrivals.Count > 0 ? _backArrivals[0].TokenId : -1,
+                _backArrivals.Count > 0 ? _backArrivals[0].RootTokenId : -1,
+                iteration,
+                _context.Attempt,
+                -1,
+                region.Header);
+
+            var decision = LoopPolicies.Decide(region, iteration, backActive, _runtime?.LoopPolicy, token);
+            await RuntimeEngine.ObserveComponentAsync(
+                _context, PipelineObservationKind.DagLoopIterationCompleted, region.Header, iteration);
+
+            if (decision.Kind == LoopDecisionKind.Fail)
+            {
+                await FailRunAsync(
+                    PlanDiagnosticCodes.GraphIterationLimitExceeded,
+                    "GraphIterationLimitExceeded: " + (decision.Reason ?? "the loop iteration cap was reached."),
+                    region.Header,
+                    ct).ConfigureAwait(false);
+                return false;
+            }
+
+            if (decision.Kind == LoopDecisionKind.Exit)
+            {
+                _backArrivals = [];
+                await PublishRegionExitAsync(region, iteration, ct).ConfigureAwait(false);
+                foreach (var node in region.Body)
+                {
+                    if (!IsTerminal(_states[node]))
+                    {
+                        _states[node] = NodeActivationState.Completed;
+                        SetViewState(node, NodeActivationState.Completed);
+                    }
+                }
+
+                _finishedRegions.Add(region.Id);
+                _view.SetLoopIteration(region.Id, iteration);
+                if (_services?.CheckpointStore is not null)
+                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
+                        .ConfigureAwait(false);
+                return true;
+            }
+
+            // 继续：先准备下一轮再保存，检查点才可恢复。
+            var arrivals = _backArrivals;
+            _backArrivals = [];
+            iteration++;
+            await PrepareIterationAsync(region, iteration, comparer, ct, arrivals).ConfigureAwait(false);
+            if (_limitFailure is { } overflow)
+            {
+                await FailRunAsync(PlanDiagnosticCodes.TokenOverflow, overflow, region.Header, ct).ConfigureAwait(false);
+                return false;
+            }
+
+            _view.SetLoopIteration(region.Id, iteration);
+            if (_services?.CheckpointStore is not null)
+                await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
+                    .ConfigureAwait(false);
+
+            prepared = true;   // the iteration is already prepared and the checkpoint reflects it
+            resumed = false;
+        }
+    }
+
+    private async Task PrepareIterationAsync(
+        LoopRegion region,
+        int iteration,
+        IEqualityComparer<INodeComponent> comparer,
+        CancellationToken ct,
+        List<EdgeArrival>? seed = null)
+    {
+        var body = new HashSet<INodeComponent>(region.Body, comparer);
+
+        foreach (var node in region.Body)
+        {
+            _states[node] = NodeActivationState.Inactive;
+            SetViewState(node, NodeActivationState.Inactive);
+        }
+
+        foreach (var edge in _plan.Edges)
+        {
+            if (!body.Contains(edge.Sender) || !body.Contains(edge.Receiver)) continue;
+            _buffers[edge.Key].Reset();
+        }
+
+        if (iteration > 0)
+        {
+            // 外部输入只在进入时投递一次，不能阻塞后续迭代的汇合。
+            foreach (var edge in _plan.Edges)
+            {
+                if (!body.Contains(edge.Receiver) || body.Contains(edge.Sender)) continue;
+                if (!_buffers[edge.Key].HasArrival) _buffers[edge.Key].MarkDead();
+            }
+        }
+
+        if (seed is not null)
+        {
+            foreach (var arrival in seed)
+            {
+                if (!_edgeKeyById.TryGetValue(arrival.EdgeId, out var key)) continue;
+                Deliver(
+                    _buffers[key],
+                    new WorkflowToken(
+                        arrival.TokenId, arrival.RootTokenId, arrival.Iteration, arrival.PassEpoch,
+                        arrival.EdgeId, arrival.SourceNode),
+                    arrival.Value);
+            }
+        }
+
+        _externalOutputs.Clear();
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    private async Task<bool> DriveRegionIterationAsync(LoopRegion region, int iteration, CancellationToken ct)
+    {
+        var body = new HashSet<INodeComponent>(
+            region.Body, WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
+
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var ready = new List<(INodeComponent Node, bool SeedHeader)>();
+            var skips = new List<INodeComponent>();
+            var waiting = false;
+
+            foreach (var node in region.Body.OrderBy(node => _nodePlans[node].Order))
+            {
+                if (IsTerminal(_states[node])) continue;
+
+                var plan = _nodePlans[node];
+                var decision = EvaluateJoin(plan);
+                var seedHeader = decision.Outcome == JoinOutcome.Wait &&
+                                 iteration == 0 &&
+                                 ReferenceEquals(node, region.Header) &&
+                                 !HasArrival(plan);
+
+                if (seedHeader)
+                {
+                    ready.Add((node, true));
+                    continue;
+                }
+
+                switch (decision.Outcome)
+                {
+                    case JoinOutcome.Ready:
+                        ready.Add((node, false));
+                        break;
+                    case JoinOutcome.Skip:
+                        skips.Add(node);
+                        break;
+                    case JoinOutcome.Deadlock:
+                        ready.Add((node, false));   // a region re-evaluates; a dead input is handled by quiescence below
+                        break;
+                    default:
+                        waiting = true;
+                        break;
+                }
+            }
+
+            if (ready.Count > 0)
+            {
+                var (node, seedHeader) = ready[0];
+                var plan = _nodePlans[node];
+                if (!CheckDriveLimits(node)) return false;
+
+                var decision = seedHeader
+                    ? new JoinDecision(JoinOutcome.Ready, NoEdges)
+                    : EvaluateJoin(plan);
+                var drive = TakeInputs(plan, decision, seedHeader);
+
+                _states[node] = NodeActivationState.Running;
+                SetViewState(node, NodeActivationState.Running);
+                await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.DagNodeReady, node, plan.Order);
+                if (plan.Incoming.Count > 1)
+                    await RuntimeEngine.ObserveComponentAsync(
+                        _context, PipelineObservationKind.DagJoinSatisfied, node, decision.ReadyEdgeIds);
+
+                SetSequentialDrive(drive);
+                var result = await _driver
+                    .DriveAsync(node, null, _context, DriverPlan(plan), ct)
+                    .ConfigureAwait(false);
+
+                if (!await ApplyAsync(drive, result, inRegion: true, ct).ConfigureAwait(false)) return false;
+                continue;
+            }
+
+            if (skips.Count > 0)
+            {
+                foreach (var node in skips.OrderBy(node => _nodePlans[node].Order))
+                    await SkipRegionBodyNodeAsync(region, node, ct).ConfigureAwait(false);
+                continue;
+            }
+
+            // 静止：仍在等待的节点本轮不会到达，按未激活跳过。
+            foreach (var node in region.Body)
+            {
+                if (IsTerminal(_states[node])) continue;
+                await SkipRegionBodyNodeAsync(region, node, ct).ConfigureAwait(false);
+            }
+
+            return true;
+        }
+    }
+
+    private async Task SkipRegionBodyNodeAsync(LoopRegion region, INodeComponent node, CancellationToken ct)
+    {
+        _states[node] = NodeActivationState.Skipped;
+        SetViewState(node, NodeActivationState.Skipped);
+        await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.NodeSkipped, node, message: "inactive in iteration");
+
+        foreach (var edge in _nodePlans[node].Outgoing)
+        {
+            if (_regionOfNode.TryGetValue(edge.Receiver, out var receiver) && receiver.Id == region.Id)
+                _buffers[edge.Key].MarkDead();
+            else
+                _externalOutputs[edge.Id] = (false, null, default);
+        }
+
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    private async Task PublishRegionExitAsync(LoopRegion region, int iteration, CancellationToken ct)
+    {
+        foreach (var node in region.Body)
+        {
+            var plan = _nodePlans[node];
+            foreach (var edge in plan.Outgoing)
+            {
+                if (_regionOfNode.TryGetValue(edge.Receiver, out var receiver) && receiver.Id == region.Id)
+                    continue;
+
+                if (_externalOutputs.TryGetValue(edge.Id, out var output) && output.Active)
+                {
+                    Deliver(_buffers[edge.Key], NewToken(output.Token, edge, iteration), output.Value);
+                }
+                else
+                {
+                    _buffers[edge.Key].MarkDead();
+                }
+            }
+        }
+
+        _externalOutputs.Clear();
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    private bool HasArrival(NodePlan plan)
+    {
+        foreach (var edge in plan.Incoming)
+            if (_buffers[edge.Key].HasArrival) return true;
+        return false;
+    }
+
+    private int RegionOrder(LoopRegion region)
+    {
+        var min = int.MaxValue;
+        foreach (var node in region.Body)
+            if (_nodePlans.TryGetValue(node, out var plan))
+                min = Math.Min(min, plan.Order);
+        return min;
+    }
+
+    // ── 重定向 ────────────────────────────────────────────────────────────
+
+    private enum RedirectOutcome { Continue, Accepted, EndFlow }
+
+    private async Task<RedirectOutcome> ResolveRedirectAsync(
+        PreparedDrive drive, NodeDriveResult result, CancellationToken ct)
+    {
+        var signal = new ResolveRedirectSignal(_context);
+        EngineSignalResponse<INodeComponent?> response;
+        try
+        {
+            response = await RuntimeEngine.SignalPortOf(_context)
+                .SendAsync(drive.Node, signal, RuntimeEngine.RuntimeSignalContext(signal, drive.Node, _context), ct)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return RedirectOutcome.EndFlow;
+        }
+
+        if (response.Handled)
+        {
+            var target = response.Value;
+            if (target is null) return RedirectOutcome.Continue;
+            return await TryAcceptRedirectAsync(drive, target, ct).ConfigureAwait(false)
+                ? RedirectOutcome.Accepted
+                : RedirectOutcome.Continue;
+        }
+
+        if (_runtime?.HostRedirect is not { } host) return RedirectOutcome.EndFlow;
+
+        INodeComponent? hostTarget;
+        try
+        {
+            hostTarget = host(_context, drive.Node);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return RedirectOutcome.EndFlow;
+        }
+
+        if (hostTarget is null) return RedirectOutcome.EndFlow;
+        if (!await TryAcceptRedirectAsync(drive, hostTarget, ct).ConfigureAwait(false))
+            return RedirectOutcome.EndFlow;
+        return RedirectOutcome.Accepted;
+    }
+
+    private async Task<bool> TryAcceptRedirectAsync(
+        PreparedDrive drive, INodeComponent target, CancellationToken ct)
+    {
+        if (IsCyclic)
+        {
+            _context.Log($"Redirect to '{target.GetType().Name}' is not supported inside a cyclic plan.");
+            await RuntimeEngine.ObserveComponentAsync(
+                _context, PipelineObservationKind.RedirectRejected, drive.Node, target,
+                PlanDiagnosticCodes.RedirectUnsupported);
+            return false;
+        }
+
+        if (!_nodePlans.TryGetValue(target, out var targetPlan) ||
+            targetPlan.Order < 0 ||
+            targetPlan.Order >= drive.Plan.Order ||
+            _dominators is null ||
+            !_dominators.TryGetValue(drive.Node, out var dominators) ||
+            !dominators.Contains(target))
+        {
+            _context.Log($"Redirect target '{target.GetType().Name}' is not a dominator of the failing node; ignored.");
+            await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.RedirectRejected, drive.Node, target);
+            return false;
+        }
+
+        _redirects++;
+        if (_redirects > MaxRedirects)
+        {
+            _context.Log($"Redirected more than {MaxRedirects} times. Aborting.");
+            await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.RedirectLimitExceeded, drive.Node, target);
+            _limitFailure ??= $"Redirected more than {MaxRedirects} times. Aborting.";
+            return false;
+        }
+
+        _context.Attempt++;
+        _context.ActiveRedirectTarget = targetPlan.Order;
+        await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.RedirectAccepted, drive.Node, target);
+
+        await ResetDominatedSuffixAsync(target, targetPlan.Order, ct).ConfigureAwait(false);
+        _redirectPending = true;
+        return true;
+    }
+
+    private async Task ResetDominatedSuffixAsync(
+        INodeComponent target, int targetOrder, CancellationToken ct)
+    {
+        var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
+        var suffix = new HashSet<INodeComponent>(comparer);
+        foreach (var node in _nodes)
+        {
+            if (!_dominators!.TryGetValue(node, out var dominators) || !dominators.Contains(target)) continue;
+            if (_nodePlans[node].Order >= targetOrder) suffix.Add(node);
+        }
+
+        foreach (var node in suffix)
+        {
+            _states[node] = NodeActivationState.Inactive;
+            SetViewState(node, NodeActivationState.Inactive);
+        }
+
+        foreach (var edge in _plan.Edges)
+        {
+            if (!suffix.Contains(edge.Receiver)) continue;
+
+            var buffer = _buffers[edge.Key];
+            buffer.Reset();
+
+            if (suffix.Contains(edge.Sender)) continue;
+            if (!TryGetPreserved(edge.Sender, out var value))
+            {
+                buffer.MarkDead();
+                continue;
+            }
+
+            var active = await IsEdgeActiveAsync(edge, value, false, null, ct).ConfigureAwait(false);
+            if (active)
+            {
+                var token = new WorkflowToken(
+                    ++_nextTokenId, _nextTokenId, 0, _context.Attempt, edge.Id, edge.Sender);
+                Deliver(buffer, token, value);
+            }
+            else
+            {
+                buffer.MarkDead();
+            }
+        }
+    }
+
+    private bool TryGetPreserved(INodeComponent node, out object? value)
+    {
+        if (_state is not null) return _state.TryGetRegisteredOutput(node, out value);
+        value = null;
+        return false;
+    }
+
+    // ── 失败与上限 ────────────────────────────────────────────────────────
+
+    private bool CheckDriveLimits(INodeComponent node)
+    {
+        _driveCounts[node]++;
+        _totalSteps++;
+
+        if (_tokenOptions.MaxIterationsPerNode > 0 &&
+            _driveCounts[node] > _tokenOptions.MaxIterationsPerNode)
+        {
+            _limitFailure ??=
+                $"GraphIterationLimitExceeded: node '{node.GetType().Name}' was driven more than " +
+                $"{_tokenOptions.MaxIterationsPerNode} times.";
+            return false;
+        }
+
+        if (_tokenOptions.MaxTotalSteps > 0 && _totalSteps > _tokenOptions.MaxTotalSteps)
+        {
+            _limitFailure ??=
+                $"GraphIterationLimitExceeded: the run exceeded {_tokenOptions.MaxTotalSteps} node drives.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string LimitCode(string message)
+        => message.StartsWith("TokenOverflow", System.StringComparison.Ordinal)
+            ? PlanDiagnosticCodes.TokenOverflow
+            : PlanDiagnosticCodes.GraphIterationLimitExceeded;
+
+    private async Task FailRunAsync(string? code, string message, INodeComponent? node, CancellationToken ct)
+    {
+        _context.CurrentOrder = -1;
+        _context.EndedWithError = true;
+        _context.Status = "Stopped";
+        if (node is not null) SetViewState(node, NodeActivationState.Deadlocked);
+
+        var text = string.IsNullOrEmpty(code) ? message : code + ": " + message;
+        await RuntimeEngine.ReportErrorAsync(
+            _services, _state, _context, _state?.CompileBindings,
+            ExecutionFailurePhase.Run, node, text, null, CancellationToken.None)
+            .ConfigureAwait(false);
+    }
+
+    // ── 小工具 ────────────────────────────────────────────────────────────
+
+    private WorkflowToken NewEntryToken()
+    {
+        var id = ++_nextTokenId;
+        return new WorkflowToken(id, id, 0, _context.Attempt, -1, null);
+    }
+
+    private WorkflowToken NewToken(WorkflowToken parent, PlanEdge edge, int iteration)
+    {
+        var id = ++_nextTokenId;
+        var root = parent.TokenId < 0 ? id : parent.RootTokenId;
+        return new WorkflowToken(id, root, iteration, _context.Attempt, edge.Id, edge.Sender);
+    }
+
+    private void SetViewState(INodeComponent node, NodeActivationState state)
+    {
+        _view.States[node] = state;
+        if (_state is not null) _state.CurrentNode = node;
+    }
+
+    private static NodePlan DriverPlan(NodePlan plan) => new(plan.Node, plan.Order);
+
+    private static int CompareReady(ReadyItem left, ReadyItem right)
+    {
+        var order = left.Order.CompareTo(right.Order);
+        if (order != 0) return order;
+        var epoch = left.Epoch.CompareTo(right.Epoch);
+        if (epoch != 0) return epoch;
+        return left.Sequence.CompareTo(right.Sequence);
+    }
+
+    private Dictionary<INodeComponent, HashSet<INodeComponent>> ComputeDominators()
+    {
+        var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
+        var dominators = new Dictionary<INodeComponent, HashSet<INodeComponent>>(comparer);
+        foreach (var node in _nodes) dominators[node] = new HashSet<INodeComponent>(comparer) { node };
+
+        var changed = true;
+        while (changed)
+        {
+            changed = false;
+            foreach (var node in _nodes)
+            {
+                var predecessors = _nodePlans[node].Incoming
+                    .Where(edge => !edge.IsBackEdge)
+                    .Select(edge => edge.Sender)
+                    .Distinct(comparer)
+                    .ToList();
+
+                HashSet<INodeComponent> next;
+                if (predecessors.Count == 0)
+                {
+                    next = new HashSet<INodeComponent>(comparer) { node };
+                }
+                else
+                {
+                    next = null!;
+                    foreach (var predecessor in predecessors)
+                    {
+                        if (!dominators.TryGetValue(predecessor, out var candidate)) continue;
+                        if (next is null)
+                        {
+                            next = new HashSet<INodeComponent>(candidate, comparer);
+                        }
+                        else
+                        {
+                            next.IntersectWith(candidate);
+                        }
+                    }
+
+                    next ??= new HashSet<INodeComponent>(comparer);
+                    next.Add(node);
+                }
+
+                if (dominators[node].SetEquals(next)) continue;
+                dominators[node] = next;
+                changed = true;
+            }
+        }
+
+        return dominators;
+    }
+
+    private sealed class PreparedDrive
+    {
+        public PreparedDrive(
+            INodeComponent node, NodePlan plan, object? data, WorkflowToken token,
+            Dictionary<int, object?> edgeValues)
+        {
+            Node = node;
+            Plan = plan;
+            Data = data;
+            Token = token;
+            EdgeValues = edgeValues;
+        }
+
+        public INodeComponent Node { get; }
+        public NodePlan Plan { get; }
+        public object? Data { get; }
+        public WorkflowToken Token { get; }
+        public Dictionary<int, object?> EdgeValues { get; }
+    }
+
+    private enum RegionReadiness { Wait, Ready, Skip }
+}
