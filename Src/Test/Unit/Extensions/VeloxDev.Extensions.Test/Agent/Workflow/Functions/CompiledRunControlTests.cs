@@ -187,6 +187,32 @@ public class CompiledRunControlTests
         Assert.IsTrue(continued["logCount"]!.Value<int>() > 0, "the resumed run drove nodes of its own");
     }
 
+    /// <summary>
+    /// A host may put its own store on the session. The run writes there, so continuing must read there too —
+    /// not from the scope's default store, which never saw the run.
+    /// </summary>
+    [TestMethod]
+    public async Task AStoppedRun_WithAHostConfiguredStore_CanBeCarriedOn()
+    {
+        var (scope, session) = Build(TimeSpan.FromMilliseconds(40));
+        var store = new InMemoryCheckpointStore();
+        scope.WithSessionConfiguration(context => context.CheckpointStore = store);
+
+        var handle = Start(scope, ControllerIndex(session));
+        var stopped = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "StopCompiledRun", ("handle", handle)));
+        Assert.AreEqual("ok", stopped["status"]?.Value<string>());
+
+        var cancelled = await WaitForEndAsync(scope, handle);
+        Assert.AreEqual("Cancelled", cancelled["outcome"]?.Value<string>());
+        Assert.IsTrue(store.HasCheckpoint, "the stopped run wrote its place to the host's store");
+
+        var continuedHandle = Start(scope, ControllerIndex(session), "ContinueCompiledWorkflow");
+        var continued = await WaitForEndAsync(scope, continuedHandle);
+
+        Assert.AreEqual("Completed", continued["outcome"]?.Value<string>(), continued.ToString());
+        Assert.IsTrue(continued["logCount"]!.Value<int>() > 0, "the resumed run drove nodes of its own");
+    }
+
     [TestMethod]
     public async Task CarryingOn_WithNothingWrittenYet_IsRefused()
     {
