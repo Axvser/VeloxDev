@@ -22,7 +22,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <c>Mode</c> and <c>Capabilities</c> are serialized; the plan topology is reconstructed by the compiler.
 /// </para>
 /// </remarks>
-public sealed partial class GraphPlan : IExecutionPlan
+public sealed partial class GraphPlan : IExecutionPlan, IEngineGraphPlan
 {
     [VeloxProperty] private GraphMode _mode = GraphMode.Pnfj;
     [VeloxProperty] private GraphCapabilities _capabilities = GraphCapabilities.None;
@@ -33,6 +33,9 @@ public sealed partial class GraphPlan : IExecutionPlan
 
     private Dictionary<INodeComponent, NodePlan> _bindings;
     private readonly IReadOnlyList<PlanDiagnostic> _diagnostics;
+
+    // 引擎图是派生结构，不是 [VeloxProperty]：不随计划归档；读回后由 OnDeserialized 重建，首次访问也能补建。
+    private EngineGraph? _engineGraph;
 
     /// <summary>
     /// Creates an empty plan for the archive reader. The document fills the members; <see cref="OnDeserialized"/>
@@ -97,10 +100,21 @@ public sealed partial class GraphPlan : IExecutionPlan
             if (plan?.Node is not null)
                 _bindings[plan.Node] = plan;
         }
+
+        // 归档只带计划数据，引擎图按同一拓扑重建；同一拓扑 ⇒ 同一组 id。
+        _engineGraph = EngineGraphCompiler.BuildCore(this);
     }
 
     /// <summary>Diagnostics produced while the plan was built; never <see langword="null"/>.</summary>
     public IReadOnlyList<PlanDiagnostic> Diagnostics => _diagnostics;
+
+    /// <summary>The immutable engine topology derived from this plan.</summary>
+    EngineGraph IEngineGraphPlan.EngineGraph => _engineGraph ??= EngineGraphCompiler.BuildCore(this);
+
+    // 生成器挂好引擎图后由编译器/发射器写入；只在本程序集内使用。
+    internal EngineGraph? EngineGraphOrNull => _engineGraph;
+
+    internal void AttachEngineGraph(EngineGraph engineGraph) => _engineGraph = engineGraph;
 
     /// <summary>Reads the plan entry for <paramref name="node"/>.</summary>
     /// <param name="node">A node of this plan.</param>

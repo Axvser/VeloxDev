@@ -178,6 +178,7 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 
 - 形状检测在 `IGraphAnalyzer`（默认 `GraphAnalyzer`：SCC → PNFJ → SP → DAG）；SP 是二端子归约（`SeriesParallelReducer.Reduce`：虚拟源/汇、并联折叠、1/1 内部节点串联收缩），归约树经 `GraphAnalysis.SeriesParallelReduction` 暴露，PNFJ 图也带树。`CompilePlanOptions.RequestedMode = Pnfj` 的非 PNFJ 图带具体越界边报错，不静默丢边。编译身份继续写进 `CompiledGraph.CompileBindings`，通用通道额外写 `PlanBindings`。
 - 调度、per-edge 缓冲、join/激活、嵌套循环区域、token 上限、redirect 与检查点 v3 的语义见 [compiler-execution.md](compiler-execution.md) §十四。循环计划的重定向只在目标区域是失败节点最内层区域或其祖先时接受；恢复按 `(NodeKey, RegionPath, Iteration, PassEpoch)` 跳过已完成的驱动。DI 只复用现有 Application/Graph/Compile/Runtime 四个 scope，不新增 `WorkflowScopeKind`。
+- **引擎图是计划的派生只读拓扑**：`GraphPlan` 实现 `IEngineGraphPlan`，编译后由 `GraphPlanEmitter` 挂上，`OnDeserialized` 重建，非 `GraphPlan` 的外部计划由 `EngineGraphCompiler.Build` 首次使用时构建。节点 id = `Nodes` 下标，`EngineNode.Order` 取 `NodePlan.Order`，边/区域 id 沿用 `PlanEdge.Id` / `LoopRegion.Id`，槽 id 先按边首次出现再按节点槽分配；每个集合是 `ReadOnlyCollection<T>` 包私有数组，公开面不含组件或 `ObservableCollection`。它不归档、不进检查点（`GraphPlan` 的私有 `_engineGraph` 不是 `[VeloxProperty]`，`Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Compile/Model/GraphPlan.cs`），检查点仍只写字符串键。执行器尚未改读它（`Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Runtime/Plan/GeneralGraphExecutor.cs`）。
 
 ### 3.4 渲染（几何）
 

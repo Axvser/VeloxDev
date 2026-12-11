@@ -323,6 +323,9 @@ internal static class GraphPlanEmitter
             loopRegions,
             diagnostics);
 
+        // 发射完即挂上引擎图；归档不写它，读回时由 GraphPlan.OnDeserialized 重建。
+        EngineGraphCompiler.Build(plan);
+
         return CompiledGraph.Create(
             entries: new CompileSegment[] { new PlanSegment { Plan = plan } },
             plan: plan);
