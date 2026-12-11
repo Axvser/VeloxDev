@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Demo.ViewModels;
 using VeloxDev.Serialization;
@@ -44,6 +45,28 @@ public class DemoTreeRoundTripTests
         Assert.AreEqual("[User] do the thing", restored.AgentLog[0], "the log lines must survive, not just the collection");
         Assert.AreEqual("## conversation", restored.ConversationMarkdown, "the demo's own scalar must survive");
         Assert.IsFalse(restored.UseStreamingAgentResponse, "the demo's own flag must survive");
+    }
+
+    /// <summary>
+    /// The structured chat list is UI/session state. Its message view-model has no parameterless constructor, so
+    /// writing it into the document makes the load fail; the plain log and the Markdown scalar stay.
+    /// </summary>
+    [TestMethod]
+    public void AgentMessages_AreUiState_AndNotPartOfTheDocument()
+    {
+        var tree = new TreeViewModel();
+        tree.AgentLog.Add("[User] hi");
+        tree.AgentMessages.Add(AgentMessageViewModel.FromLogLine("[User] hi"));
+
+        var json = tree.Serialize();
+
+        Assert.IsTrue(
+            json.TryDeserialize<TreeViewModel>(out var restored),
+            $"a tree with agent messages must still read back.\n--- json head ---\n{Head(json)}");
+        Assert.IsFalse(json.Contains("AgentMessages", StringComparison.Ordinal),
+            "the structured chat list is not workflow state");
+        Assert.IsEmpty(restored!.AgentMessages);
+        Assert.HasCount(1, restored.AgentLog, "the plain log stays in the document");
     }
 
     [TestMethod]

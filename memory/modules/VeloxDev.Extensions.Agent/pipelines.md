@@ -59,6 +59,8 @@
 
 **`AgentLog` 只有一个写者：那条投影。** 错误走转录：`TreeViewModel.AppendAgentError(message)` → `AgentTranscript.AddError`，两条渲染路径各自加自己的前缀（行内 `[Error] …`、markdown `**错误：**`），所以**传裸消息**；同一条错误因此在七家都出现。`AppendAgentLog` 不碰 `AgentLog`，只喂 `AgentMessages` —— 它没有生产调用者，但 `AgentMessages` 是**有意留着的第三种形状**（按角色渲染的宿主可以绑它，见 `Src/.../Test/Examples/AgentTranscriptTests.cs` 的类注释）。MAUI 的发送失败提示调 `AppendAgentError`。
 
+**`AgentMessages` 是 UI 状态**：`TreeViewModel` 的 `agentMessages` 字段带 `[JsonIgnore]`，不进工作流文档 —— 消息 VM 没有无参构造，写进去 `LoadWorkflowFromFile` 读不回来。`AgentLog` 与 `ConversationMarkdown` 仍在文档里，`Src/.../Serialization/DemoTreeRoundTripTests.cs` 钉住这两半。
+
 **它不是会话状态**：它只是「有序的角色 + 文本」记录。会话是 MAF 的 `AgentSession`。宿主样例读它做三件事 —— `ToMarkdown(AgentMarkdownOptions?)`、`ToPlainTextLines()`，以及从 `Entries` 拿结构化条目；见 `Examples/Workflow/Common/Lib/ViewModels/Workflow/TreeViewModel.cs` 的 `ToMarkdown` / `ToPlainTextLines` 调用点。`ToJson()` / `Restore()` 持久化的也只是这份**显示记录**（角色 / 文本 / 时间戳 / 工具名 / 详情 / 结局），恢复它不会恢复模型的记忆 —— 要续对话仍需持久化 `AgentSession`。`ToMarkdown` 默认把**连续的**工具调用攒成一个块；`ChatFences` 打开时改为每个工具一格折叠面板。
 
 ### 推理的渲染形状（`ToMarkdown` 的文档注释 + `AgentMarkdownOptions`）
