@@ -194,7 +194,7 @@ public sealed class DefaultNodeDriver : INodeDriver
         }
     }
 
-    // 信号优先；没有 handler / NotHandled 时回退到自驱动入口 ReceiveAsync。
+    // 信号优先：组件处理后由端口返回；否则端口经框架适配器把同一次驱动交给 helper 的 ReceiveAsync。
     private static async Task<object?> ReceiveAsyncViaEngineAsync(
         INodeComponent node, IRuntimeContext context, CancellationToken ct)
     {
@@ -205,8 +205,11 @@ public sealed class DefaultNodeDriver : INodeDriver
 
         if (response.Handled) return response.Value;
 
-        var helper = node.GetHelper();
-        return helper is null ? null : await helper.ReceiveAsync(context, ct).ConfigureAwait(false);
+        // 协议违约：处理者声称处理了 Receive 却给出不可用的值。终态，不再回退。
+        if (response.Diagnostic is not null)
+            throw new InvalidOperationException(response.Diagnostic.Message);
+
+        return null;
     }
 
     // 节点级超时：把 ReceiveAsync 与定时器赛跑。节点不配合取消时也不在这里等它 —— 任务被放弃并观察其异常。

@@ -1,4 +1,5 @@
 ﻿using System.Collections.Specialized;
+using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem.StandardEx;
 
@@ -10,7 +11,7 @@ namespace VeloxDev.WorkflowSystem;
 /// [ Component Helper ] Provide standard supports for Node Component
 /// </summary>
 /// <typeparam name="T"> The type of the Node ViewModel that this helper is designed for. </typeparam>
-public class NodeHelper<T> : INodeHelper, INodeEvents, INodeMoveEvents, INodeDeltaMove, IInputEvents, IConditionalSlotProviders
+public class NodeHelper<T> : INodeHelper, INodeFreeMode, INodeEvents, INodeMoveEvents, INodeDeltaMove, IInputEvents, IConditionalSlotProviders
     where T : class, INodeComponent
 {
     /// <summary>The node this helper is installed on, when it matches <typeparamref name="T"/>.</summary>
@@ -72,6 +73,39 @@ public class NodeHelper<T> : INodeHelper, INodeEvents, INodeMoveEvents, INodeDel
         ITaskContext context,
         CancellationToken ct)
         => NullReceive;
+
+    private static readonly Task<bool?> NoEdgeVerdict = Task.FromResult<bool?>(null);
+    private static readonly Task<INodeComponent?> NoRedirect = Task.FromResult<INodeComponent?>(null);
+    private static readonly Task<RouteTable?> NoRouteTable = Task.FromResult<RouteTable?>(null);
+    private static readonly Task<object?> NoRouteKey = Task.FromResult<object?>(null);
+
+    /// <inheritdoc />
+    public virtual Task<bool?> ValidateEdgeAsync(
+        ISlotComponent sender,
+        ISlotComponent receiver,
+        object? value,
+        CancellationToken ct)
+        => NoEdgeVerdict;
+
+    /// <inheritdoc />
+    public virtual Task<INodeComponent?> ResolveRedirectAsync(IRuntimeContext context, CancellationToken ct)
+        => NoRedirect;
+
+    /// <inheritdoc />
+    public virtual Task<RouteTable?> GetRouteTableAsync(CancellationToken ct) => NoRouteTable;
+
+    /// <inheritdoc />
+    public virtual Task<object?> ResolveRouteKeyAsync(object? payload, CancellationToken ct) => NoRouteKey;
+
+    /// <inheritdoc />
+    public virtual JoinPolicyKind? GetJoinPolicy() => null;
+
+    /// <inheritdoc />
+    public virtual LoopPolicyOptions? GetLoopPolicy() => null;
+
+    /// <inheritdoc />
+    public virtual Task OnPipelineObservedAsync(PipelineObservation observation, CancellationToken ct)
+        => Task.CompletedTask;
 
     /// <inheritdoc />
     public virtual void SetAnchor(Anchor anchor)
