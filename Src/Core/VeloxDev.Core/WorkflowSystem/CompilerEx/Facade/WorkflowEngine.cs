@@ -188,6 +188,42 @@ public static class WorkflowEngine
     public static WorkflowRunContext CreateRun(ITreeComponent? tree = null)
         => WorkflowRunContext.Create(tree);
 
+    private static readonly RuntimeEngine Runtime = new();
+
+    /// <summary>Drives a compiled graph through the same plan executor as <see cref="RuntimeEngine"/>.</summary>
+    /// <param name="graph">The compiled graph to drive.</param>
+    /// <param name="context">The run session, usually <see cref="WorkflowRunContext.Context"/>.</param>
+    /// <param name="ct">The host's token; cancelling stops the run at the next node boundary.</param>
+    /// <param name="resumeFrom">An optional checkpoint to carry on from.</param>
+    /// <param name="options">
+    /// The per-run policy, such as <see cref="ExecutionThreading"/>; <see langword="null"/> keeps the defaults.
+    /// </param>
+    /// <returns>A task that completes when the run ends; the outcome is on <paramref name="context"/>.</returns>
+    public static Task RunAsync(
+        CompiledGraph graph,
+        IRuntimeContext context,
+        CancellationToken ct,
+        ExecutionCheckpoint? resumeFrom = null,
+        WorkflowRunOptions? options = null)
+        => Runtime.RunAsync(graph, context, ct, resumeFrom, options);
+
+    /// <summary>Drives a compiled graph with a run context created by <see cref="CreateRun(ITreeComponent)"/>.</summary>
+    /// <param name="graph">The compiled graph to drive.</param>
+    /// <param name="run">The run context; its <see cref="WorkflowRunContext.Context"/> receives the outcome.</param>
+    /// <param name="ct">The host's token; cancelling stops the run at the next node boundary.</param>
+    /// <param name="resumeFrom">An optional checkpoint to carry on from.</param>
+    /// <param name="options">The per-run policy; <see langword="null"/> keeps the defaults.</param>
+    public static Task RunAsync(
+        CompiledGraph graph,
+        WorkflowRunContext run,
+        CancellationToken ct,
+        ExecutionCheckpoint? resumeFrom = null,
+        WorkflowRunOptions? options = null)
+    {
+        if (run is null) throw new ArgumentNullException(nameof(run));
+        return RunAsync(graph, run.Context, ct, resumeFrom, options);
+    }
+
     private static void ThrowIfNotMounted(INodeComponent node)
     {
         if (node.Parent is ITreeComponent) return;
