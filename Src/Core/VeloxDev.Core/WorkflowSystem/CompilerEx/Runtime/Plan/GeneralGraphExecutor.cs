@@ -36,9 +36,11 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </para>
 /// <para>
 /// <b>Redirect.</b> Acyclic plans accept a target that dominates the failing node and reset exactly the dominated
-/// suffix. A cyclic plan maps a target inside the failing node's innermost loop region to that region's header and
-/// restarts the region from iteration zero; a target in a different region — or in no region — is rejected with
-/// <c>RedirectUnsupported</c>. The 50-redirect cap is shared with PNFJ.
+/// suffix. A cyclic plan accepts a target whose region is the failing node's innermost region or an ancestor of it,
+/// maps it to that region's header and restarts the region subtree from iteration zero; sibling, descendant and
+/// out-of-loop targets are rejected with <c>RedirectUnsupported</c>. A target and failing node both outside every
+/// loop still take the acyclic dominator rule over the forward skeleton. The 50-redirect cap is shared with PNFJ,
+/// and each accepted redirect increments <see cref="ITaskContext.Attempt"/>, the pass epoch.
 /// </para>
 /// </remarks>
 public sealed class GeneralGraphExecutor : IPlanExecutor
@@ -85,6 +87,12 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     private object? _seed;
     private bool _redirectPending;
     private string? _limitFailure;
+
+    // 接受区域重定向时记下的目标区域：区域栈里的每一帧据此判断「重开自己」还是「把控制权交还祖先」。
+    private RegionRunState? _restartRegion;
+
+    // 最近一次区域重定向的目标路径键，写进检查点让恢复知道哪个区域被重开过。
+    private string? _redirectRegionPath;
 
     // 活动区域框架：外层在前，当前帧在末尾。离开所有活动区域的产物先落在第 0 帧的 ExternalOutputs。
     private readonly List<RegionRunState> _regionStack = [];
@@ -209,10 +217,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             _runtime.SuppressNodeCheckpoint = true;
         }
 
-        if (!IsCyclic) _dominators = ComputeDominators();
+        // 循环计划也要有前向骨架支配集：回边不参与，两个都在循环外的节点仍按 acyclic 规则重开。
+        _dominators = ComputeDominators();
     }
-
-    private bool IsCyclic => _plan.Mode == GraphMode.Cyclic || _plan.Loops.Count > 0;
 
     private void BuildRegionStates()
     {
@@ -302,6 +309,10 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         if (checkpoint.FormatVersion < 2) return;   // version 1 is only accepted for PNFJ, which never reaches here
 
         ExecutionCheckpoint.UpgradeToV3(checkpoint);
+
+        // v3 起 PassEpoch 与 Attempt 同步；旧文档没有这个字段，保持 RuntimeEngine 铺好的 Attempt。
+        if (checkpoint.PassEpoch > 0) _context.Attempt = checkpoint.PassEpoch;
+        _redirectRegionPath = checkpoint.RedirectRegionPath;
 
         foreach (var entry in checkpoint.ActivationStates)
         {
@@ -397,6 +408,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         foreach (var state in _regionStack)
             if (!state.Finished) stack.Add(state.PathKey);
         checkpoint.LoopStack = stack;
+
+        checkpoint.PassEpoch = _context.Attempt;
+        checkpoint.RedirectRegionPath = _redirectRegionPath;
 
         checkpoint.NextTokenId = _nextTokenId;
 
@@ -1052,21 +1066,26 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
                 if (!await DriveRegionIterationAsync(state, ct).ConfigureAwait(false))
                 {
-                    if (state.RestartRequested)
+                    if (_restartRegion is { } restart)
                     {
-                        // 区域已被重定向到自己的 header：本轮作废，迭代与激活状态从头再来。
-                        state.RestartRequested = false;
-                        await ResetRegionForRestartAsync(state, ct).ConfigureAwait(false);
-                        state.Iteration = 0;
-                        state.Prepared = false;
-                        await PrepareRegionIterationAsync(state, 0, seed: null, ct).ConfigureAwait(false);
-                        if (_limitFailure is { } restartLimit)
+                        if (ReferenceEquals(restart, state))
                         {
-                            await FailRunAsync(LimitCode(restartLimit), restartLimit, state.Region.Header, ct).ConfigureAwait(false);
-                            return RegionOutcome.Failed;
+                            // 目标就是这个区域：重置已在接受时完成，这里只把第 0 轮重新铺开。
+                            _restartRegion = null;
+                            state.Iteration = 0;
+                            state.Prepared = false;
+                            await PrepareRegionIterationAsync(state, 0, seed: null, ct).ConfigureAwait(false);
+                            if (_limitFailure is { } restartLimit)
+                            {
+                                await FailRunAsync(LimitCode(restartLimit), restartLimit, state.Region.Header, ct).ConfigureAwait(false);
+                                return RegionOutcome.Failed;
+                            }
+                            state.Prepared = true;
+                            continue;
                         }
-                        state.Prepared = true;
-                        continue;
+
+                        // 目标是祖先区域：本帧退出，让祖先帧重置子树并从头开始。
+                        return RegionOutcome.RestartAncestor;
                     }
 
                     if (_limitFailure is { } limit)
@@ -1179,7 +1198,6 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             descendant.Prepared = false;
             descendant.Finished = false;
             descendant.Resumed = false;
-            descendant.RestartRequested = false;
             descendant.BackArrivals.Clear();
             descendant.ExternalOutputs.Clear();
             RemoveFromStack(descendant);
@@ -1318,6 +1336,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                     {
                         var outcome = await RunRegionAsync(child, ct).ConfigureAwait(false);
                         if (outcome == RegionOutcome.Failed) return false;
+                        // 重定向目标是祖先：子帧只负责把控制权往上传，由祖先帧重置并重开。
+                        if (outcome == RegionOutcome.RestartAncestor) return false;
                         progressed = true;
                         break;
                     }
@@ -1533,6 +1553,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         return RedirectOutcome.Accepted;
     }
 
+    // 目标先按「所在区域」过滤：只有失败节点所在的最内层区域或它的祖先可以重开。
+    // 目标与失败节点都在循环外时，退回 acyclic 的支配点规则（支配集建在前向骨架上，回边不参与）。
     private async Task<bool> TryAcceptRedirectAsync(
         PreparedDrive drive, INodeComponent target, bool inRegion, CancellationToken ct)
     {
@@ -1544,9 +1566,76 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             return false;
         }
 
-        if (IsCyclic)
-            return await TryAcceptCyclicRedirectAsync(drive, target, targetPlan, inRegion, ct).ConfigureAwait(false);
+        var targetPath = _loopPath.TryGetValue(target, out var foundTarget) ? foundTarget : Array.Empty<int>();
+        var failingPath = _loopPath.TryGetValue(drive.Node, out var foundFailing) ? foundFailing : Array.Empty<int>();
 
+        if (targetPath.Length > 0)
+            return await TryAcceptRegionRedirectAsync(drive, target, targetPath, failingPath, inRegion, ct)
+                .ConfigureAwait(false);
+
+        if (failingPath.Length > 0)
+        {
+            await RejectCyclicRedirectAsync(
+                drive, target,
+                $"[failing-region={RegionPathText(failingPath)}] " +
+                "the target is not inside a loop region, so it has no header to restart; " +
+                "a cyclic plan cannot jump out of an active region.").ConfigureAwait(false);
+            return false;
+        }
+
+        return await TryAcceptAcyclicRedirectAsync(drive, target, targetPlan, ct).ConfigureAwait(false);
+    }
+
+    // 被接受的循环目标是目标区域自身，或其祖先；映射到该区域的 header，从第 0 轮重开。
+    private async Task<bool> TryAcceptRegionRedirectAsync(
+        PreparedDrive drive, INodeComponent target, int[] targetPath, int[] failingPath,
+        bool inRegion, CancellationToken ct)
+    {
+        var targetRegionId = targetPath[targetPath.Length - 1];
+        if (!_regions.TryGetValue(targetRegionId, out var state))
+        {
+            await RejectCyclicRedirectAsync(
+                drive, target, "the target region has no runtime state.").ConfigureAwait(false);
+            return false;
+        }
+
+        if (Array.IndexOf(failingPath, targetRegionId) < 0)
+        {
+            await RejectCyclicRedirectAsync(
+                drive, target,
+                $"[target-region={state.PathKey}] [failing-region={RegionPathText(failingPath)}] " +
+                "the target region is not the failing node's region or an ancestor of it.").ConfigureAwait(false);
+            return false;
+        }
+
+        var header = state.Region.Header;
+        if (!_nodePlans.TryGetValue(header, out var headerPlan) || headerPlan.Order < 0)
+        {
+            await RejectCyclicRedirectAsync(
+                drive, target,
+                "the target region has no usable header.").ConfigureAwait(false);
+            return false;
+        }
+
+        if (!await TryConsumeRedirectCapAsync(drive, header).ConfigureAwait(false)) return false;
+
+        _context.Attempt++;
+        _context.ActiveRedirectTarget = headerPlan.Order;
+        await RuntimeEngine.ObserveComponentAsync(
+            _context, PipelineObservationKind.RedirectAccepted, drive.Node, header).ConfigureAwait(false);
+
+        _redirectRegionPath = state.PathKey;
+        await ResetRegionSubtreeAsync(state, ct).ConfigureAwait(false);
+
+        if (inRegion) _restartRegion = state;
+        else _redirectPending = true;
+
+        return true;
+    }
+
+    private async Task<bool> TryAcceptAcyclicRedirectAsync(
+        PreparedDrive drive, INodeComponent target, NodePlan targetPlan, CancellationToken ct)
+    {
         if (targetPlan.Order >= drive.Plan.Order ||
             _dominators is null ||
             !_dominators.TryGetValue(drive.Node, out var dominators) ||
@@ -1570,66 +1659,12 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         return true;
     }
 
-    // 循环计划里的重定向只有一种安全落点：失败节点所在的最内层区域（或失败节点在区域外时目标所在的区域）。
-    // 重开整个区域，迭代与激活状态归零，区域外的上游产物原样保留。
-    private async Task<bool> TryAcceptCyclicRedirectAsync(
-        PreparedDrive drive, INodeComponent target, NodePlan targetPlan, bool inRegion, CancellationToken ct)
+    // 诊断里点名最内层区域的路径键；区域外的节点没有路径，用固定文本表示。
+    private string RegionPathText(IReadOnlyList<int> path)
     {
-        var targetPath = _loopPath.TryGetValue(target, out var foundTarget) ? foundTarget : Array.Empty<int>();
-        if (targetPath.Length == 0)
-        {
-            await RejectCyclicRedirectAsync(
-                drive, target,
-                "the target is not inside a loop region, so it has no header to restart.").ConfigureAwait(false);
-            return false;
-        }
-
-        var failingPath = _loopPath.TryGetValue(drive.Node, out var foundFailing) ? foundFailing : Array.Empty<int>();
-        var targetRegionId = targetPath[targetPath.Length - 1];
-        if (failingPath.Length > 0 && failingPath[failingPath.Length - 1] != targetRegionId)
-        {
-            await RejectCyclicRedirectAsync(
-                drive, target,
-                $"the failing node is in loop region {failingPath[failingPath.Length - 1]} and the target in region {targetRegionId}; " +
-                "a cyclic plan can only restart the failing node's own region.").ConfigureAwait(false);
-            return false;
-        }
-
-        if (!_regions.TryGetValue(targetRegionId, out var state))
-        {
-            await RejectCyclicRedirectAsync(
-                drive, target, "the target region has no runtime state.").ConfigureAwait(false);
-            return false;
-        }
-
-        var header = state.Region.Header;
-        if (!_nodePlans.TryGetValue(header, out var headerPlan) || headerPlan.Order < 0)
-        {
-            await RejectCyclicRedirectAsync(
-                drive, target,
-                "the target region has no usable header.").ConfigureAwait(false);
-            return false;
-        }
-
-        if (!await TryConsumeRedirectCapAsync(drive, header).ConfigureAwait(false)) return false;
-
-        _context.Attempt++;
-        _context.ActiveRedirectTarget = headerPlan.Order;
-        await RuntimeEngine.ObserveComponentAsync(
-            _context, PipelineObservationKind.RedirectAccepted, drive.Node, header).ConfigureAwait(false);
-
-        await ResetRegionForRestartAsync(state, ct).ConfigureAwait(false);
-
-        if (inRegion)
-        {
-            state.RestartRequested = true;
-        }
-        else
-        {
-            _redirectPending = true;
-        }
-
-        return true;
+        if (path.Count == 0) return "(outside every loop)";
+        var id = path[path.Count - 1];
+        return _regions.TryGetValue(id, out var state) ? state.PathKey : "#" + id;
     }
 
     private async Task RejectCyclicRedirectAsync(
@@ -1669,7 +1704,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     }
 
     // 区域重开：区域外上游的产物保留并重新投递到入口边；区域内（含后代）的状态与缓冲全部归零。
-    private async Task ResetRegionForRestartAsync(RegionRunState state, CancellationToken ct)
+    // 区域栈回卷到目标区域本身；更深的帧由 RunRegionAsync 从内向外用 RestartAncestor 退出。
+    private async Task ResetRegionSubtreeAsync(RegionRunState state, CancellationToken ct)
     {
         var region = state.Region;
         var body = _regionBodySets[region.Id];
@@ -1692,12 +1728,26 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             descendant.Prepared = false;
             descendant.Finished = false;
             descendant.Resumed = false;
-            descendant.RestartRequested = false;
             descendant.BackArrivals.Clear();
             descendant.ExternalOutputs.Clear();
             RemoveFromStack(descendant);
             _view.SetLoopIteration(descendant.Region.Id, 0);
         }
+
+        DropExecutionRecords(region);
+
+        // 子树节点暂存在最外层区域的外部产物属于被作废的这一趟；不删的话区域退出时会投递旧值。
+        if (_regionStack.Count > 0)
+        {
+            var external = _regionStack[0].ExternalOutputs;
+            foreach (var edge in _plan.Edges)
+                if (body.Contains(edge.Sender) && !IsInActiveRegion(edge.Receiver))
+                    external.Remove(edge.Id);
+        }
+
+        var depth = _regionStack.IndexOf(state);
+        if (depth >= 0 && depth + 1 < _regionStack.Count)
+            _regionStack.RemoveRange(depth + 1, _regionStack.Count - depth - 1);
 
         // 入口边：第一次进入区域时记下的活跃外部边。被跳过或条件未选中的边重开后仍不投递。
         var entryEdges = _regionEntryEdges.TryGetValue(region.Id, out var recorded)
@@ -1730,6 +1780,11 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         state.Iteration = 0;
         _view.SetLoopIteration(region.Id, 0);
         await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    // Part 3 的按节点执行记录表还没引入；重开子树时记录必须一并清掉，先把入口留在这里。
+    private void DropExecutionRecords(LoopRegion region)
+    {
     }
 
     private async Task ResetDominatedSuffixAsync(
@@ -1931,5 +1986,5 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
     private enum RegionReadiness { Wait, Ready, Skip }
 
-    private enum RegionOutcome { Exited, Failed }
+    private enum RegionOutcome { Exited, Failed, RestartAncestor }
 }

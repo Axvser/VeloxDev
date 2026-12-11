@@ -32,10 +32,10 @@ public sealed class ExecutionCheckpoint
     /// <remarks>
     /// Version 2 adds <see cref="Mode"/>, <see cref="EdgeShape"/>, activation and edge-buffer state, loop iterations
     /// and token counters. Version 3 replaces the flat <see cref="LoopIterations"/> header keys with the nested
-    /// <see cref="RegionIterations"/> path keys and adds <see cref="LoopStack"/>. A version 2 document is still read:
-    /// its <see cref="LoopIterations"/> entries are top-level path keys, so they migrate in place. A version 1
-    /// document has none of those members and is accepted only for a PNFJ graph, where it is normalized to
-    /// <see cref="GraphMode.Pnfj"/>.
+    /// <see cref="RegionIterations"/> path keys and adds <see cref="LoopStack"/>, <see cref="PassEpoch"/> and
+    /// <see cref="RedirectRegionPath"/>. A version 2 document is still read: its <see cref="LoopIterations"/> entries
+    /// are top-level path keys, so they migrate in place. A version 1 document has none of those members and is
+    /// accepted only for a PNFJ graph, where it is normalized to <see cref="GraphMode.Pnfj"/>.
     /// </remarks>
     public const int CurrentFormatVersion = 3;
 
@@ -100,6 +100,18 @@ public sealed class ExecutionCheckpoint
 
     /// <summary>The path keys of the regions active at the snapshot, outermost to innermost.</summary>
     public List<string> LoopStack { get; set; } = [];
+
+    /// <summary>
+    /// The pass/epoch the run was on when the snapshot was taken. A redirect increments the epoch, so a resume
+    /// written after one carries the new pass even when <see cref="Attempt"/> was written by an older build.
+    /// </summary>
+    public int PassEpoch { get; set; }
+
+    /// <summary>
+    /// The path key of the region a redirect restarted, when the snapshot was taken after one. Resume treats that
+    /// region and its descendants as starting at iteration zero; <see langword="null"/> when no region was reset.
+    /// </summary>
+    public string? RedirectRegionPath { get; set; }
 
     /// <summary>The next token id the executor would issue.</summary>
     public long NextTokenId { get; set; }
@@ -250,6 +262,10 @@ public sealed class ExecutionCheckpoint
             LoopIterations = loopIterations,
             RegionIterations = regionIterations,
             LoopStack = loopStack,
+            PassEpoch = checkpoint.PassEpoch,
+            RedirectRegionPath = checkpoint.RedirectRegionPath is { } redirect
+                ? RekeyPath(redirect, map)
+                : null,
             NextTokenId = checkpoint.NextTokenId,
             TokensInFlight = checkpoint.TokensInFlight,
         };

@@ -26,9 +26,6 @@ internal sealed class RegionRunState
     public bool Finished { get; set; }
     public bool Resumed { get; set; }
 
-    // 区域已被重定向到自己的 header，当前帧作废后从第 0 轮重来。
-    public bool RestartRequested { get; set; }
-
     public List<EdgeArrival> BackArrivals { get; } = [];
 
     public Dictionary<int, (bool Active, object? Value, WorkflowToken Token)> ExternalOutputs { get; } = [];
