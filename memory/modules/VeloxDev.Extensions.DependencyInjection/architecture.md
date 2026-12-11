@@ -25,6 +25,12 @@
 
 `VeloxDev.Extensions.Agent` 从同一个 graph scope 取 Agent 侧 seam（工具提供者、校验器、管线阶段、交互 handler、权限 judge、技能来源等），入口 `AgentServiceLookup`；它不新增 scope 种类，会话轮次也不建 run scope。解析表与优先级见 [`VeloxDev.Extensions.Agent/dependency-injection.md`](../VeloxDev.Extensions.Agent/dependency-injection.md)。
 
+## 快照与 2PC 的默认注册
+
+- `WorkflowApp.GraphServices` / `AddVeloxDev` 的 Graph 默认注册 `IComponentFactory → DefaultComponentFactory`。宿主在 configure 里注册同名契约即覆盖；默认工厂自己再用容器解析组件/helper，也可以只注册类型本身（建议 transient，描述符会多次请求同一类型）。
+- `WorkflowRunContext.Create` 在 run scope 同时解析 `TransactionOptions` 与 `ITransactionStore`。`TransactionOptions.Enabled = true` 且 store 存在才创建 `TransactionCoordinator`；缺一项时 `RuntimeContext.Transactions` 为空、运行保持默认的至少一次。落盘用 `FileTransactionStore`（Execution 包）；测试用 `InMemoryTransactionStore`。
+- 快照 API 收显式 `IComponentFactory`（`WorkflowSnapshotEx.Restore`），不要求容器；容器只是默认工厂的优先来源。
+
 ## Compile 门面
 
 `WorkflowEngine.CompileAsync(WorkflowCompileRequest | tree | IReadOnlyList<INodeComponent>, options, ct)`（Core）直接返回 `IReadOnlyList<CompiledGraph>`；tree 重载读 `CompileEntryPointRegistry.SnapshotAsync(tree)` 的有效表（只求值 pending 条目），node 重载直接求值批次中 `IsEntryPoint()` 为 true 的节点，`Node` + `Role` 编译单节点。入口节点实现 `ICompileEntryPoint`，生成的 `InitializeWorkflow` 只负责登记；`Parent` 变化与 `NotifyChangedAsync` 只把对应条目标脏并重算。`WorkflowCompileOptions.RouteKeyResolver` 覆盖编译器默认的 `CompileResolveRouteKey` 查询；`ConfigureContext` 在每个 `CompileContext` 交给节点/边门禁前调用。失败统一抛 `WorkflowCompilationException`，`Errors` 是 `WorkflowCompilationError` 列表。每个入口从 Compile scope 依次解析 `IPlanCompiler` → `IPlanCompilerFactory` → 内置 `CompilerViewModel`；`CompilerViewModel` 再从同一 scope 解析 `IGraphAnalyzer` / `IGraphTopologyBuilder`。宿主直接注册的同名契约胜过工厂。

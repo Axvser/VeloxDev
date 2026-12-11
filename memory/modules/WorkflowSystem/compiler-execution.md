@@ -215,3 +215,26 @@ Node 侧接口按方向分：
 - **SP 归约**：`SeriesParallelReducer.Reduce(topology, options)` 加虚拟源/汇，用稳定列表折叠并联、用工作队列收缩入度=出度=1 的内部节点，返回 `SeriesParallelReduction`（`Root` 树、`UnreducedNodeIndices`、`LimitExceeded`）。`GraphAnalysis.SeriesParallelReduction` 在无环图上总是填充（PNFJ 图也带树），检测顺序仍是 Cyclic → PNFJ → SP → Dag。F3 `NestedBypass` 与 `Wheatstone` 是桥式非 SP，`SpNestedBypass` 是 SP；`WorkflowCompileOptions.MaxAnalyzedNodes` 超限时以 `SeriesParallelLimitExceeded` 判否。
 - **公开拓扑构建器**：`IGraphTopologyBuilder` / `GraphTopologyRequest` / `GraphTopologyOptions` 是公开 seam，`GraphTopologyBuilder.Instance` 是内置单例；`GraphTopology` 仍 internal，`Nodes` / `Edges` / 邻接字典全部经 `ReadOnlyCollection` / `ReadOnlyDictionary` 包装。`CompilerViewModel.ResolveTopologyBuilder` 先查 compile scope 再回落单例；Root、Terminal（祖先锥作为 `RestrictTo`）与 PNFJ 校验都走同一条请求重载。`GraphTopologyOptions.ThrowOnUnreachableStart` 让被 `RestrictTo` 排除的起点显式失败，默认把孤立起点当作单节点拓扑。
 - 测试：`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/Plan/`（形状、编译、运行时、join/activation、token、checkpoint、redirect、cancellation、线性快路径）；`VeloxDev.Extensions.Test/Serialization/CompiledGraphModeSerializationTests.cs`、`ExecutionCheckpointSerializationTests.cs`；`VeloxDev.Extensions.DependencyInjection.Test/GeneralGraphCustomizationTests.cs`、`PlanServiceRegistrationTests.cs`；Agent 投影在 `VeloxDev.Extensions.Test/Agent/Workflow/PlanProjectionTests.cs`。
+
+## 十五、运行期扩展：线程池、2PC、组件集快照
+
+**线程池是 per-run 选择**：`RuntimeEngine.RunAsync(..., WorkflowRunOptions { Threading = ExecutionThreading.ThreadPool })`。只有 `DefaultNodeDriver` 的节点体经 `ThreadPoolScheduler` 离宿主上下文，其余接缝（观察、产物、检查点、错误、取消）仍回捕获的 `SynchronizationContext`；默认 Inline，四参数重载不改变行为。细节与边界见 [runtime-threading.md](runtime-threading.md)。
+
+**2PC 是 opt-in 且只覆盖显式登记的资源**：节点用 `WorkflowTransaction.Enlist` 登记 `IEnlistableResource`，驱动在 `RegisterOutput` 之前提交；`Committing` 是持久决定点，之后的失败只重试 commit、不重试节点；崩溃恢复把已提交的尝试补成 `Completed` + `Published = false` 的执行记录并补投产物。完整状态机、store 与恢复矩阵见 [transactions.md](transactions.md)。
+
+**组件集快照**：一个 `WorkflowSnapshot` 模式，两个 scope。
+
+| | Engine | Full |
+|---|---|---|
+| 内容 | 计划引用的节点/槽、类型键、拓扑无关 `StateJson`、`SnapshotPlan`、检查点、绑定表 | 整棵树：节点/槽/链接/树、父集合、锚点、尺寸、布局、链接映射 |
+| 计划 | 必须 | 有 `Graph` 就带 |
+| 还原结果 | 无树的 `CompiledGraph`，可无头运行/恢复 | 可编辑的 `ITreeComponent`，撤销栈为空 |
+
+- 描述符只用快照本地整数 id；组件状态由生成读写器写成片段，排除所有外向引用（`Parent` / `Slots` / `Targets` / `Sources` / `LinksMap` / 树集合 / helper），Engine 另排除 `Anchor` / `Size`。捕获与还原都不递归，环与共享拓扑只是两个数字。
+- `EngineGraph` 不入档：还原的 `SnapshotPlan` 重建 `GraphPlan`，再由 `EngineGraphCompiler` 派生同一拓扑。
+- 还原经 `IComponentFactory` 按归档类型键创建，默认 `DefaultComponentFactory` 的顺序是：归档登记表 → 容器实例 → 生成 reader 的无参构造。没有 `Type.GetType`、`Activator` 或 JSON 类型名激活；未知键抛 `WorkflowSnapshotException`，可选 `AllowedTypeKeys` 白名单。还原时先建齐再校验，全部通过才返回。
+- helper 不写状态：按类型键重建并在 `Install` 里恢复行为；没有 helper 键时保留组件构造时安装的默认 helper。
+- 检查点经 `ExecutionCheckpoint.Rekey` 按位置换键，`TransactionId` 与 `Published = false` 记录原样保留（快照因此可以承载 Part 3 的恢复记录）。
+- 公开入口在 Core.Extension 的 `WorkflowSnapshotEx`（与 `CompiledGraphEx` / `CheckpointEx` 同处）：`CaptureEngine` / `CaptureFull` / `Serialize` / `Deserialize` / `Restore`。schema 与 builder/restorer 在 Core 的 `Interfaces/WorkflowSystem/Snapshots/` 与 `CompilerEx/Snapshots/`；`WorkflowApp.GraphServices` 注册默认工厂。
+- 版本：`WorkflowSnapshot.CurrentVersion = 1`，更高版本在创建任何组件之前拒绝。Engine scope 是 `O(计划)`，Full 是 `O(树)`；`SnapshotCaptureOptions.IncludeState` / `IncludeCheckpoint` 可省内容。
+- 测试在 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/Snapshots/SnapshotTests.cs`：两 scope 往返、排除项、无头恢复、边校验、未知/helper 类型、完整还原可编辑、DI 工厂与 helper 覆盖、环形拓扑、更高版本、非归档类型、原子性、无 `Type.GetType`、检查点换键、事务 id / `Published` 保留。

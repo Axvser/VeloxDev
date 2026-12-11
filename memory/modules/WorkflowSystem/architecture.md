@@ -160,6 +160,8 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 
 **扇出是并发的**：一轮就绪批次里，各分支以异步交错执行，每分支一个 `BranchRuntimeContext` 门面；`MaxParallelBranches` 限制一批。默认 `ExecutionThreading.Inline` 不离开宿主的 `SynchronizationContext`；显式选择 `ExecutionThreading.ThreadPool` 时，只有节点体经 `ThreadPoolScheduler` 跑在线程池上，其余接缝回到捕获的宿主上下文，见 [runtime-threading.md](runtime-threading.md)。**并发的取舍、确定性政策、以及「为什么不能用 `AsyncLocal`」——见 [compiler-execution.md](compiler-execution.md)。**
 
+**运行期还有两条 opt-in 契约**：节点可把外部副作用登记进 2PC（`WorkflowTransaction.Enlist` + `IEnlistableResource`；`Committing` 是持久决定点，恢复补投已提交但未写检查点的产物，见 [transactions.md](transactions.md)）；宿主可用 `WorkflowSnapshotEx` 拍下计划/检查点（Engine scope）或整棵树（Full scope），还原只经归档类型键创建组件，不写 `EngineGraph` 也不写 helper 状态，见 [compiler-execution.md](compiler-execution.md) §十五。
+
 **执行引擎只依赖接口**：`RuntimeEngine` 与 `GeneralGraphExecutor` 从 context 读取 `IRuntimeServices`（gate / observer / retry / error sink / compensation / checkpoint / fan-out / host redirect / logs / timeouts / join & loop 策略）与 `IRuntimeState`（绑定表、当前节点、完成列表、checkpoint 快照、序列与幂等键写侧）。节点面是 `IRuntimeContext` 的组合面：`ITaskContext`（`Input`/`Attempt`/`CurrentOrder`/`Status`）+ `IRunIdentity` + `IRunProgress` + `IRunLog` + `IDataflowContext` + `ISharedVariables` + `IRedirectState`。`RuntimeContext` 与 `BranchRuntimeContext` 实现并转发；自定义 context 只需实现节点实际读取的组合面。宿主服务通过 `IGraphServiceHost` / `IRunServiceHost` / `ICompileServiceHost` 接入；`ContainerTreeHelper` 是 graph scope 的宿主与转发入口，执行面按 run → compile → graph → application 解析，事件面固定 graph scope。`BranchRuntimeContext` 也实现 `IRunServiceHost`。
 
 编译身份只有两个：`Order`（计划的全局驱动序，0 起）与 `InputNodes`（汇合点的上游来源）；定义在 `CompilerEx/Compile/Contracts/ICompileContext.cs`。计划外的节点没有绑定，不存在 `-1` 停止标记。
@@ -400,6 +402,9 @@ Src/Adapters/VeloxDev.*/       七家 GUI 适配器
 | 运行期怎么走 | `CompilerEx/Runtime/RuntimeEngine.cs` 的 `RunAsync` → `IPlanExecutor`（`GeneralGraphExecutor`）→ `DefaultNodeDriver.DriveAsync` |
 | 重定向 / 重试语义 | `CompilerEx/Runtime/Plan/GeneralGraphExecutor.cs` 的 `ApplyRedirectAsync`；入口信号 `Interfaces/WorkflowSystem/Signals/ResolveRedirectSignal.cs` |
 | 暂停 / 观察 / 重试 / 结构化错误 / 补偿 / 宿主重定向 / 检查点 | 六个可选能力加检查点都是 `RuntimeContext` 的具体类成员，引擎在 `DefaultNodeDriver.DriveAsync`、`GeneralGraphExecutor` 与 `RuntimeEngine` 的收尾里读；前五个见 [compiler-execution.md](compiler-execution.md) §十，宿主重定向见 §六，检查点见 §十一 |
+| 外部副作用要 2PC / 崩溃后按决定恢复 | 节点里 `WorkflowTransaction.Enlist(resource)`；store 与 `TransactionOptions` 同时注册到 run scope 才创建协调器；已提交但未写检查点的产物由 `RecoverAsync` 补成 `Published=false` 记录。状态机见 [transactions.md](transactions.md) |
+| 把一次运行或整张图存成可还原的文档 | `WorkflowSnapshotEx.CaptureEngine(graph, checkpoint)` / `CaptureFull(tree, graph, checkpoint)`，`Serialize` / `Deserialize` / `Restore(factory)`；`IComponentFactory` 按归档类型键激活，`DefaultComponentFactory` 由 `WorkflowApp.GraphServices` 注册。见 [compiler-execution.md](compiler-execution.md) §十五 |
+| 节点体要不要真并行 | `RuntimeEngine.RunAsync(..., new WorkflowRunOptions { Threading = ExecutionThreading.ThreadPool })`；默认 Inline。见 [runtime-threading.md](runtime-threading.md) |
 | 汇合点的输入怎么聚合 | `CompilerEx/Runtime/Model/RuntimeContext.cs` 的 `CollectGroupedInputs`；结构 `Interfaces/WorkflowSystem/Execution/NodeInput.cs` 的 `NodeInput` |
 | 画布坐标换算 | `GUI/Math/WorkflowSurfaceMath.cs`（全模块的坐标数学） |
 | 节点自动布局 / 分离投影 | `WorkflowSystem/Layout/TileSeparationStage.cs`；管道 `WorkflowLayoutPipeline.cs`，展开见 [layout.md](layout.md) |

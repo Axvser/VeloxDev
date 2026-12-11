@@ -238,6 +238,7 @@
 
 **反过来，有一处必须联动、而且它不在本模块：生成器。** `Src/Generators/VeloxDev.Core.Generator/AIContextTree.cs` 往每个程序集里加一个只读的上下文分片与一组访问器（见 `architecture.md` §七），各助手全部读它。**所以「哪些成员进 Agent 面」「命令叫什么」「说明与参数类型从哪来」这些问题要改生成器，改 Core 的助手改不动它们**；反过来，改助手的拒绝文案/错误形状只动 Core。两条交叉线：命名规则抽在生成器的 `Base/AIContextNaming.cs`（`MVVMFieldAnalizer` 与 `CommandWriter` 都转调它），成员遍历抽在 Core 的 `AIContextDirectory.MembersAcross`（渲染器与各助手都转调它）。
 - **没有序列化契约**：`AgentLanguages` 是 `byte` 枚举，但没有任何地方对它做自定义序列化；跨进程传的是它自己的值。
+- **运行期的线程池 / 2PC / 组件集快照不是 Agent 工具面**：它们由宿主在 `RuntimeEngine.RunAsync`、run scope 与 `WorkflowSnapshotEx` 上使用；Agent 工具只读计划/引擎图与执行日志。给工具面加这些能力要新开工具，不是改既有工具。
 
 ---
 
