@@ -207,6 +207,16 @@ namespace VeloxDev.Generators.Base
     }
 
     /// <summary>One serialized type.</summary>
+    /// <summary>One point in an archive constructor that runs before the document's members are assigned.</summary>
+    internal sealed class VeloxJsonConstructorRisk(string description, Location location)
+    {
+        /// <summary>What the constructor does there, in the words the diagnostic shows.</summary>
+        internal string Description { get; } = description;
+
+        /// <summary>Where it does it; also an additional location on the diagnostic.</summary>
+        internal Location Location { get; } = location;
+    }
+
     internal sealed class VeloxJsonType
     {
         internal VeloxJsonType(
@@ -863,14 +873,7 @@ namespace VeloxDev.Generators.Base
                 }
 
                 if (!selected.Analysis.IsPure)
-                {
-                    notices.Add(Diagnostic.Create(
-                        Diagnostics.RiskyArchiveConstructor,
-                        selected.Constructor.Locations.FirstOrDefault(),
-                        symbol.ToDisplayString(),
-                        selected.Constructor.ToDisplayString(),
-                        selected.Analysis.Risk ?? "the constructor does more than assign its parameters"));
-                }
+                    notices.Add(CreateRiskDiagnostic(symbol, selected.Constructor, selected.Analysis.Risks));
 
                 return (selected.Constructor, false, ToDocumentMembers(selected.Analysis.Members, members));
             }
@@ -881,14 +884,7 @@ namespace VeloxDev.Generators.Base
             {
                 var analysis = AnalyzeConstructor(symbol, nonPublicParameterless);
                 if (!analysis.IsPure)
-                {
-                    notices.Add(Diagnostic.Create(
-                        Diagnostics.RiskyArchiveConstructor,
-                        nonPublicParameterless.Locations.FirstOrDefault(),
-                        symbol.ToDisplayString(),
-                        nonPublicParameterless.ToDisplayString(),
-                        analysis.Risk ?? "the constructor does more than assign its parameters"));
-                }
+                    notices.Add(CreateRiskDiagnostic(symbol, nonPublicParameterless, analysis.Risks));
 
                 return (nonPublicParameterless, true, ToDocumentMembers(analysis.Members, members));
             }
@@ -899,6 +895,25 @@ namespace VeloxDev.Generators.Base
                 symbol.ToDisplayString(),
                 "it has no public constructor and no non-public parameterless constructor"));
             return (null, false, []);
+        }
+
+        /// <summary>
+        /// Builds the risk diagnostic: one message line per timing point, plus an additional location on each.
+        /// </summary>
+        private static Diagnostic CreateRiskDiagnostic(
+            INamedTypeSymbol symbol, IMethodSymbol constructor, IReadOnlyList<VeloxJsonConstructorRisk> risks)
+        {
+            var description = string.Join("\n", risks.Select(static risk =>
+                $"line {risk.Location.GetLineSpan().StartLinePosition.Line + 1}: {risk.Description}"));
+
+            return Diagnostic.Create(
+                Diagnostics.RiskyArchiveConstructor,
+                constructor.Locations.FirstOrDefault(),
+                risks.Select(static risk => risk.Location).ToArray(),
+                null,
+                symbol.ToDisplayString(),
+                constructor.ToDisplayString(),
+                description);
         }
 
         private static IReadOnlyList<string> ToDocumentMembers(
@@ -912,59 +927,69 @@ namespace VeloxDev.Generators.Base
                 .ToList();
 
         /// <summary>
-        /// Classifies a constructor as a pure initializer, the members it initializes, and the first reason it is
-        /// not one.
+        /// Classifies a constructor as a pure initializer, the members it initializes, and every point that runs
+        /// before the document's members are assigned.
         /// </summary>
         /// <remarks>
         /// Pure means the body only assigns a parameter or a constant to one of the type's own members, and the
         /// member's setter (when hand-written) does nothing else. Anything that computes, calls, validates,
-        /// subscribes or writes outside the instance is a risk: the archive calls the constructor with default
-        /// arguments, so such a constructor sees the wrong values and may leave effects behind.
+        /// subscribes or writes outside the instance is a timing risk: the archive calls the constructor with
+        /// default arguments, then assigns the writable members, so such a point sees the wrong values or runs in
+        /// a different order. The whole constructor is walked so the diagnostic can list every point, not just
+        /// the first.
         /// </remarks>
-        private static (bool IsPure, List<string> Members, string? Risk) AnalyzeConstructor(
+        private static (bool IsPure, List<string> Members, List<VeloxJsonConstructorRisk> Risks) AnalyzeConstructor(
             INamedTypeSymbol type, IMethodSymbol constructor)
         {
             var initialized = new List<string>();
+            var risks = new List<VeloxJsonConstructorRisk>();
             var syntax = constructor.DeclaringSyntaxReferences
                 .Select(static reference => reference.GetSyntax())
                 .OfType<ConstructorDeclarationSyntax>()
                 .FirstOrDefault();
-            if (syntax is null) return (true, initialized, null);
+            if (syntax is null) return (true, initialized, risks);
 
             if (syntax.Initializer is { } initializer)
             {
                 if (initializer.ThisOrBaseKeyword.IsKind(SyntaxKind.ThisKeyword))
-                    return (false, initialized, "it chains to another constructor with this(...)");
-                if (initializer.ArgumentList.Arguments.Count > 0)
-                    return (false, initialized, "it passes arguments to a base constructor");
+                    risks.Add(Risk("it chains to another constructor with this(...)", initializer));
+                else if (initializer.ArgumentList.Arguments.Count > 0)
+                    risks.Add(Risk("it passes arguments to a base constructor", initializer));
             }
 
             if (syntax.ExpressionBody is { } expressionBody)
             {
-                return expressionBody.Expression is AssignmentExpressionSyntax assignment
-                    ? AnalyzeAssignment(type, constructor, assignment, initialized)
-                    : (false, initialized, "its expression body is not a simple assignment");
+                if (expressionBody.Expression is AssignmentExpressionSyntax assignment)
+                    AnalyzeAssignment(type, constructor, assignment, initialized, risks);
+                else
+                    risks.Add(Risk($"its expression body is not a simple assignment: `{Truncate(expressionBody.Expression.ToString())}`", expressionBody.Expression));
+
+                return (risks.Count == 0, initialized, risks);
             }
 
-            if (syntax.Body is null) return (true, initialized, null);
+            if (syntax.Body is null) return (true, initialized, risks);
 
             foreach (var statement in syntax.Body.Statements)
             {
                 if (statement is not ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax assignment }
                     || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression))
                 {
-                    return (false, initialized, "it contains a statement that is not a simple assignment");
+                    risks.Add(Risk(DescribeStatement(statement), statement));
+                    continue;
                 }
 
-                var result = AnalyzeAssignment(type, constructor, assignment, initialized);
-                if (!result.IsPure) return result;
+                AnalyzeAssignment(type, constructor, assignment, initialized, risks);
             }
 
-            return (true, initialized, null);
+            return (risks.Count == 0, initialized, risks);
         }
 
-        private static (bool IsPure, List<string> Members, string? Risk) AnalyzeAssignment(
-            INamedTypeSymbol type, IMethodSymbol constructor, AssignmentExpressionSyntax assignment, List<string> initialized)
+        private static void AnalyzeAssignment(
+            INamedTypeSymbol type,
+            IMethodSymbol constructor,
+            AssignmentExpressionSyntax assignment,
+            List<string> initialized,
+            List<VeloxJsonConstructorRisk> risks)
         {
             var targetName = assignment.Left switch
             {
@@ -974,28 +999,61 @@ namespace VeloxDev.Generators.Base
             };
 
             if (targetName is null)
-                return (false, initialized, "it assigns something other than one of the type's own members");
+            {
+                risks.Add(Risk($"it assigns something other than one of the type's own members: `{Truncate(assignment.Left.ToString())}`", assignment));
+                return;
+            }
 
             var member = FindMember(type, targetName);
             if (member is null)
-                return (false, initialized, $"it assigns '{targetName}', which is not a member of the type");
+            {
+                risks.Add(Risk($"it assigns '{targetName}', which is not a member of the type", assignment));
+                return;
+            }
 
             var (memberName, memberSymbol) = member.Value;
             if (memberSymbol is IPropertySymbol property && HasNonTrivialSetter(property))
-                return (false, initialized, $"the setter of '{property.Name}' does more than assign a value");
+                risks.Add(Risk($"the setter of '{property.Name}' does more than assign a value", assignment));
 
             var right = Unwrap(assignment.Right);
-            var valueIsParameter = right is IdentifierNameSyntax identifierName
-                                   && constructor.Parameters.Any(parameter => parameter.Name == identifierName.Identifier.Text);
+            var directParameter = right is IdentifierNameSyntax identifierName
+                ? constructor.Parameters.FirstOrDefault(parameter => parameter.Name == identifierName.Identifier.Text)
+                : null;
             var valueIsConstant = right is LiteralExpressionSyntax or DefaultExpressionSyntax
                                   || right is PrefixUnaryExpressionSyntax { Operand: LiteralExpressionSyntax };
 
-            if (!valueIsParameter && !valueIsConstant)
-                return (false, initialized, "a parameter is transformed or another value is computed");
+            if (directParameter is null && !valueIsConstant)
+            {
+                var usedParameter = constructor.Parameters.FirstOrDefault(parameter =>
+                    right.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
+                        .Any(identifier => identifier.Identifier.Text == parameter.Name));
+
+                risks.Add(usedParameter is null
+                    ? Risk($"the assigned value is computed: `{Truncate(assignment.Right.ToString())}`", assignment)
+                    : Risk($"parameter '{usedParameter.Name}' is transformed by `{Truncate(assignment.Right.ToString())}`", assignment));
+            }
 
             initialized.Add(memberName);
-            return (true, initialized, null);
         }
+
+        private static VeloxJsonConstructorRisk Risk(string description, SyntaxNode node)
+            => new(description, node.GetLocation());
+
+        private static string DescribeStatement(StatementSyntax statement)
+            => statement switch
+            {
+                IfStatementSyntax => $"it branches at `{Truncate(statement.ToString())}`",
+                ForStatementSyntax or ForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax
+                    => $"it loops at `{Truncate(statement.ToString())}`",
+                TryStatementSyntax => $"it has a try/catch at `{Truncate(statement.ToString())}`",
+                ThrowStatementSyntax => $"it throws `{Truncate(statement.ToString())}`",
+                LocalDeclarationStatementSyntax => $"it declares a local: `{Truncate(statement.ToString())}`",
+                ExpressionStatementSyntax expression => $"it executes `{Truncate(expression.Expression.ToString())}`",
+                _ => $"it contains a statement that is not a simple assignment: `{Truncate(statement.ToString())}`",
+            };
+
+        private static string Truncate(string text, int max = 80)
+            => text.Length <= max ? text : text.Substring(0, max - 3) + "...";
 
         private static ExpressionSyntax Unwrap(ExpressionSyntax expression)
             => expression is ParenthesizedExpressionSyntax parenthesized ? Unwrap(parenthesized.Expression) : expression;

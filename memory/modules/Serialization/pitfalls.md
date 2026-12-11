@@ -75,7 +75,7 @@
 
 **两段式读取**：每个成员先读进 `__m_<成员>` 局部变量；`FinishObject` 之后先按**构造器赋值顺序**回填它初始化过的可写成员，再回填其余成员。这样依赖构造参数初始化成员的 setter 不会在文档顺序提前时看到默认值（`OrderSensitive` 钉住）。
 
-**分析器**：`VELOX_JSON_CTOR003`（Warning）只报**不纯**的激活构造器 —— 参数被转换/计算、调用方法、事件订阅、控制流、显式 `this(...)`/`base(...)`、或目标 setter 有逻辑。纯赋值（`Member = param;` / 常量 / default，目标是 auto-property、`[VeloxProperty]` 提升属性或字段）静默。多个 public 构造器报 `VELOX_JSON_CTOR002`（Warning）。
+**分析器**：`VELOX_JSON_CTOR003`（Warning）只报**不纯**的激活构造器 —— 参数被转换/计算、调用方法、事件订阅、控制流、显式 `this(...)`/`base(...)`、或目标 setter 有逻辑。消息逐条列出每个时序点（`line N: parameter 'x' is transformed by \`x.Trim()\`` / `it executes \`Initialize()\``），并把风险表达式/语句作为 `AdditionalLocations`。纯赋值（`Member = param;` / 常量 / default，目标是 auto-property、`[VeloxProperty]` 提升属性或字段）静默。多个 public 构造器报 `VELOX_JSON_CTOR002`（Warning）。
 
 **边界**：构造函数独自赋值的 get-only 成员**不写进文档**，加载后是默认值（`AgentMessages` 的 `Role` / 工具字段就是这样）；分析器是语法级判定，被调用方法内部的副作用证明不了，生成 setter 与 `OnXChanged` 钩子按已知规则视为纯。
 
