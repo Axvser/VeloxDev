@@ -462,7 +462,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     // 汇合载荷与节点输入都按「节点引用」携带来源 ⇒ 写进检查点前必须换成节点键：引用写不进文件，而序列化会顺着
     // 它把整棵树拖进去（与 CompiledGraphEx 排除 Parent 同一个坑）。运行中的对象不动，只换快照里这一份。
     // NodeInput 变成一份与拓扑无关的字典：声明形状 + 每个到达的来源键 / 边键 / 值 / token 字段。
-    private static object? Normalize(object? value, IReadOnlyDictionary<INodeComponent, string>? keys)
+    internal static object? Normalize(object? value, IReadOnlyDictionary<INodeComponent, string>? keys)
     {
         if (value is not NodeInput input || keys is null) return value;
 

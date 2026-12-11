@@ -32,10 +32,12 @@ public sealed class ExecutionCheckpoint
     /// <remarks>
     /// Version 2 adds <see cref="Mode"/>, <see cref="EdgeShape"/>, activation and edge-buffer state, loop iterations
     /// and token counters. Version 3 replaces the flat <see cref="LoopIterations"/> header keys with the nested
-    /// <see cref="RegionIterations"/> path keys and adds <see cref="LoopStack"/>, <see cref="PassEpoch"/> and
-    /// <see cref="RedirectRegionPath"/>. A version 2 document is still read: its <see cref="LoopIterations"/> entries
-    /// are top-level path keys, so they migrate in place. A version 1 document has none of those members and is
-    /// accepted only for a PNFJ graph, where it is normalized to <see cref="GraphMode.Pnfj"/>.
+    /// <see cref="RegionIterations"/> path keys, adds <see cref="LoopStack"/>, <see cref="PassEpoch"/> and
+    /// <see cref="RedirectRegionPath"/>, and records every completed drive in <see cref="NodeExecutions"/>. A
+    /// version 2 document (or a version 3 document written before execution records existed) is still read: missing
+    /// records are synthesized from <see cref="ActivationStates"/> and <see cref="Outputs"/>. A version 1 document
+    /// has none of those members and is accepted only for a PNFJ graph, where it is normalized to
+    /// <see cref="GraphMode.Pnfj"/>.
     /// </remarks>
     public const int CurrentFormatVersion = 3;
 
@@ -102,6 +104,12 @@ public sealed class ExecutionCheckpoint
     public List<string> LoopStack { get; set; } = [];
 
     /// <summary>
+    /// The node drives the run has already performed in the current pass and active iterations, keyed by stable
+    /// node and region identity. A restored <c>Completed</c> or <c>Skipped</c> entry is never driven again.
+    /// </summary>
+    public List<NodeExecutionCheckpoint> NodeExecutions { get; set; } = [];
+
+    /// <summary>
     /// The pass/epoch the run was on when the snapshot was taken. A redirect increments the epoch, so a resume
     /// written after one carries the new pass even when <see cref="Attempt"/> was written by an older build.
     /// </summary>
@@ -147,15 +155,78 @@ public sealed class ExecutionCheckpoint
             ? identifiable.RuntimeId
             : $"{node.GetType().Name}#{index}";
 
-    // 把 v2 的扁平 LoopIterations 迁到 v3 的路径键上。v2 没有嵌套，header 键本身就是顶层区域的路径键。
-    // v3 文档原样返回；字段是幂等的，重复调用不会改变已迁移的内容。
-    internal static void UpgradeToV3(ExecutionCheckpoint checkpoint)
+    // 把 v2（或引入执行记录之前的 v3）文档补成当前形状。
+    // 扁平 LoopIterations 迁到路径键；NodeExecutions 为空时按 ActivationStates + Outputs 合成：
+    // Completed 且产物在 ⇒ Completed；Completed 但没有产物 ⇒ 降级为 Pending（不能安全地跳过）；其余 ⇒ Pending。
+    // 节点属于哪个区域只有执行器知道，coordinates 由调用方按计划提供；没有提供时当作顶层（空路径、第 0 轮）。
+    internal static void UpgradeToV3(
+        ExecutionCheckpoint checkpoint,
+        Func<string, (string RegionPath, int Iteration)>? coordinates = null)
     {
         if (checkpoint is null) return;
-        if (checkpoint.RegionIterations.Count > 0) return;
 
-        foreach (var entry in checkpoint.LoopIterations)
-            checkpoint.RegionIterations[entry.Key] = entry.Value;
+        // 先迁 RegionIterations：coordinates 读的是迁移后的表。
+        if (checkpoint.RegionIterations.Count == 0)
+        {
+            foreach (var entry in checkpoint.LoopIterations)
+                checkpoint.RegionIterations[entry.Key] = entry.Value;
+        }
+
+        if (checkpoint.PassEpoch == 0) checkpoint.PassEpoch = checkpoint.Attempt;
+
+        // 有记录就是已经升级过（或本来就是当前格式），只补齐字段，不再合成。
+        if (checkpoint.NodeExecutions.Count > 0)
+        {
+            checkpoint.FormatVersion = CurrentFormatVersion;
+            return;
+        }
+
+        var records = new List<NodeExecutionCheckpoint>(checkpoint.ActivationStates.Count);
+        foreach (var entry in checkpoint.ActivationStates)
+        {
+            var activation = (NodeActivationState)entry.Value;
+            var record = new NodeExecutionCheckpoint
+            {
+                NodeKey = entry.Key,
+                PassEpoch = checkpoint.PassEpoch,
+            };
+
+            if (coordinates is not null)
+            {
+                var (regionPath, iteration) = coordinates(entry.Key);
+                record.RegionPath = regionPath;
+                record.Iteration = iteration;
+            }
+
+            if (activation == NodeActivationState.Skipped)
+            {
+                record.State = (int)NodeExecutionState.Skipped;
+                record.Published = true;
+            }
+            else if (activation == NodeActivationState.Completed)
+            {
+                if (checkpoint.Outputs.TryGetValue(entry.Key, out var output))
+                {
+                    record.State = (int)NodeExecutionState.Completed;
+                    record.Output = output;
+                    record.Published = true;
+                }
+                else
+                {
+                    // 没有产物的 Completed 不能喂给下游，恢复时重驱一次。
+                    record.State = (int)NodeExecutionState.Pending;
+                }
+            }
+            else
+            {
+                record.State = (int)NodeExecutionState.Pending;
+            }
+
+            records.Add(record);
+        }
+
+        checkpoint.NodeExecutions = records;
+        checkpoint.FormatVersion = CurrentFormatVersion;
     }
 
     // 一般计划的规范序：GraphPlan.Nodes 已经按 Order 排好，循环体不重复展开。
@@ -245,6 +316,28 @@ public sealed class ExecutionCheckpoint
         foreach (var path in checkpoint.LoopStack)
             if (RekeyPath(path, map) is { } rekeyed) loopStack.Add(rekeyed);
 
+        // 执行记录逐条换键：节点键不在映射或路径任一段未知就丢弃这一条（与扁平键的规则一致）。
+        var nodeExecutions = new List<NodeExecutionCheckpoint>(checkpoint.NodeExecutions.Count);
+        foreach (var record in checkpoint.NodeExecutions)
+        {
+            if (!map.TryGetValue(record.NodeKey, out var nodeKey)) continue;
+            var regionPath = record.RegionPath.Length == 0
+                ? record.RegionPath
+                : RekeyPath(record.RegionPath, map);
+            if (regionPath is null) continue;
+
+            nodeExecutions.Add(new NodeExecutionCheckpoint
+            {
+                NodeKey = nodeKey,
+                RegionPath = regionPath,
+                Iteration = record.Iteration,
+                PassEpoch = record.PassEpoch,
+                State = record.State,
+                Output = Rekey(record.Output, map),
+                Published = record.Published,
+            });
+        }
+
         return new ExecutionCheckpoint
         {
             FormatVersion = checkpoint.FormatVersion,
@@ -262,6 +355,7 @@ public sealed class ExecutionCheckpoint
             LoopIterations = loopIterations,
             RegionIterations = regionIterations,
             LoopStack = loopStack,
+            NodeExecutions = nodeExecutions,
             PassEpoch = checkpoint.PassEpoch,
             RedirectRegionPath = checkpoint.RedirectRegionPath is { } redirect
                 ? RekeyPath(redirect, map)

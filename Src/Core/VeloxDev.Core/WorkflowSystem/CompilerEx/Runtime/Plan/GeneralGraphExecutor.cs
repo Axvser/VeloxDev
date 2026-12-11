@@ -42,6 +42,15 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// loop still take the acyclic dominator rule over the forward skeleton. The 50-redirect cap is shared with PNFJ,
 /// and each accepted redirect increments <see cref="ITaskContext.Attempt"/>, the pass epoch.
 /// </para>
+/// <para>
+/// <b>Exactly-once resume (state level).</b> Every drive is recorded under
+/// <c>(NodeKey, RegionPath, Iteration, PassEpoch)</c>. On resume a restored <c>Completed</c> or <c>Skipped</c>
+/// record is not driven again: a completed node's saved output is republished only when it had not reached its
+/// outgoing edges, and a skipped node's outgoing edges are marked dead again so downstream joins still advance. A
+/// <c>Pending</c> record is driven again, so the boundary is at-least-once for work that stopped before its
+/// checkpoint. External side effects are not made exactly-once by this: a node must deduplicate them with the
+/// idempotency key, which carries the same iteration and pass epoch.
+/// </para>
 /// </remarks>
 public sealed class GeneralGraphExecutor : IPlanExecutor
 {
@@ -75,6 +84,10 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     private Dictionary<INodeComponent, int> _driveCounts = null!;
     private Dictionary<INodeComponent, string> _nodeKeys = null!;
     private Dictionary<string, INodeComponent> _nodeByKey = null!;
+
+    // 按节点执行记录：键是 (NodeKey, RegionPath, Iteration, PassEpoch)。恢复时 Completed/Skipped 不再重驱，
+    // Pending/Failed 照常重驱；每轮循环开始与区域重开时把过期轮次的记录剪掉，检查点只留当前轮。
+    private Dictionary<string, NodeExecutionRecord> _executions = null!;
     private Dictionary<INodeComponent, HashSet<INodeComponent>>? _dominators;
 
     private PlanRuntimeStateView _view = null!;
@@ -155,6 +168,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         _regionById = new Dictionary<int, LoopRegion>();
         _states = new Dictionary<INodeComponent, NodeActivationState>(comparer);
         _driveCounts = new Dictionary<INodeComponent, int>(comparer);
+        _executions = new Dictionary<string, NodeExecutionRecord>(StringComparer.Ordinal);
 
         foreach (var edge in plan.Edges)
         {
@@ -308,7 +322,16 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     {
         if (checkpoint.FormatVersion < 2) return;   // version 1 is only accepted for PNFJ, which never reaches here
 
-        ExecutionCheckpoint.UpgradeToV3(checkpoint);
+        // 旧文档没有执行记录时按 ActivationStates + Outputs 合成；节点属于哪个区域只有这里知道，用计划补坐标。
+        // 坐标从 RegionIterations 读，所以 UpgradeToV3 内部会先迁移扁平 LoopIterations。
+        ExecutionCheckpoint.UpgradeToV3(checkpoint, nodeKey =>
+        {
+            if (!_nodeByKey.TryGetValue(nodeKey, out var node)) return (string.Empty, 0);
+            if (!_loopPath.TryGetValue(node, out var path) || path.Length == 0) return (string.Empty, 0);
+            if (!_regions.TryGetValue(path[path.Length - 1], out var state)) return (string.Empty, 0);
+            var iteration = checkpoint.RegionIterations.TryGetValue(state.PathKey, out var saved) ? saved : 0;
+            return (state.PathKey, iteration);
+        });
 
         // v3 起 PassEpoch 与 Attempt 同步；旧文档没有这个字段，保持 RuntimeEngine 铺好的 Attempt。
         if (checkpoint.PassEpoch > 0) _context.Attempt = checkpoint.PassEpoch;
@@ -319,6 +342,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             if (!_nodeByKey.TryGetValue(entry.Key, out var node)) continue;
             if (_states.ContainsKey(node)) _states[node] = (NodeActivationState)entry.Value;
         }
+
+        RestoreExecutions(checkpoint);
 
         foreach (var arrival in checkpoint.EdgeBuffers)
         {
@@ -360,6 +385,57 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             {
                 state.Finished = true;
                 state.Prepared = true;
+            }
+        }
+    }
+
+    // 执行记录是恢复时的权威状态：Completed 且已投递的节点直接算完成；未投递的留待补投；
+    // Pending/Failed 必须重驱，所以把可能被 ActivationStates 标成终态的节点放回 Inactive。
+    private void RestoreExecutions(ExecutionCheckpoint checkpoint)
+    {
+        _executions.Clear();
+
+        foreach (var entry in checkpoint.NodeExecutions)
+        {
+            if (!_nodeByKey.ContainsKey(entry.NodeKey)) continue;
+            if (entry.RegionPath.Length > 0 && !_regionByPathKey.ContainsKey(entry.RegionPath)) continue;
+
+            var key = NodeExecutionRecord.KeyOf(
+                entry.NodeKey, entry.RegionPath, entry.Iteration, entry.PassEpoch);
+
+            _executions[key] = new NodeExecutionRecord
+            {
+                NodeKey = entry.NodeKey,
+                RegionPath = entry.RegionPath,
+                Iteration = entry.Iteration,
+                PassEpoch = entry.PassEpoch,
+                State = (NodeExecutionState)entry.State,
+                Output = entry.Output,
+                Published = entry.Published,
+            };
+        }
+
+        foreach (var record in _executions.Values)
+        {
+            if (record.PassEpoch != _context.Attempt) continue;
+            if (!_nodeByKey.TryGetValue(record.NodeKey, out var node)) continue;
+
+            switch (record.State)
+            {
+                case NodeExecutionState.Completed:
+                    // 未投递的 Completed 恢复后要补投，先回到 Inactive 让调度重新看到它。
+                    _states[node] = record.Published
+                        ? NodeActivationState.Completed
+                        : NodeActivationState.Inactive;
+                    break;
+
+                case NodeExecutionState.Skipped:
+                    _states[node] = NodeActivationState.Skipped;
+                    break;
+
+                default:
+                    if (IsTerminal(_states[node])) _states[node] = NodeActivationState.Inactive;
+                    break;
             }
         }
     }
@@ -409,6 +485,35 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             if (!state.Finished) stack.Add(state.PathKey);
         checkpoint.LoopStack = stack;
 
+        // 只写当前趟、当前轮次的记录：恢复时 Completed/Skipped 不再重驱，Pending 继续。
+        // 产物按节点键归一化，快照里不出现节点引用。
+        var executions = new List<NodeExecutionCheckpoint>(_executions.Count);
+        foreach (var record in _executions.Values)
+        {
+            if (record.PassEpoch != _context.Attempt) continue;
+            executions.Add(new NodeExecutionCheckpoint
+            {
+                NodeKey = record.NodeKey,
+                RegionPath = record.RegionPath,
+                Iteration = record.Iteration,
+                PassEpoch = record.PassEpoch,
+                State = (int)record.State,
+                Output = RuntimeContext.Normalize(record.Output, _nodeKeys),
+                Published = record.Published,
+            });
+        }
+
+        executions.Sort(static (left, right) =>
+        {
+            var order = string.CompareOrdinal(left.NodeKey, right.NodeKey);
+            if (order != 0) return order;
+            order = string.CompareOrdinal(left.RegionPath, right.RegionPath);
+            if (order != 0) return order;
+            order = left.Iteration.CompareTo(right.Iteration);
+            return order != 0 ? order : left.PassEpoch.CompareTo(right.PassEpoch);
+        });
+        checkpoint.NodeExecutions = executions;
+
         checkpoint.PassEpoch = _context.Attempt;
         checkpoint.RedirectRegionPath = _redirectRegionPath;
 
@@ -424,6 +529,10 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
     private async Task RunSchedulerAsync(CancellationToken ct)
     {
+        // 恢复出来的顶层记录先补投：Completed 未投递的产物重新落到出边，Skipped 节点补标死边，
+        // 否则下游汇合会等一条永远不来的边。区域里的记录由各自区域帧处理。
+        await ReplayRestoredTopLevelAsync(ct).ConfigureAwait(false);
+
         var ready = new List<ReadyItem>();
         var skips = new List<INodeComponent>();
         var regionSkips = new List<RegionRunState>();
@@ -552,6 +661,22 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
     private async Task<bool> DriveBatchAsync(List<ReadyItem> ready, CancellationToken ct)
     {
+        // 恢复出来的 Completed/Skipped 记录不重驱；未投递的产物在这里补投。
+        var filtered = new List<ReadyItem>(ready.Count);
+        foreach (var item in ready)
+        {
+            if (!IsSettledExecution(item.Node))
+            {
+                filtered.Add(item);
+                continue;
+            }
+
+            await ReplaySettledExecutionAsync(item.Node, inRegion: false, ct).ConfigureAwait(false);
+        }
+
+        if (filtered.Count == 0) return true;
+        ready = filtered;
+
         var cap = _runtime?.MaxParallelBranches ?? 0;
         if (cap <= 0) cap = ready.Count;
         if (cap <= 0) return true;
@@ -569,6 +694,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
                 var decision = EvaluateJoin(plan, ignoreInactiveBackEdges: false);
                 var drive = TakeInputs(plan, decision, seedHeader: false);
+                BeginExecution(drive);
                 _states[item.Node] = NodeActivationState.Running;
                 SetViewState(item.Node, NodeActivationState.Running);
 
@@ -588,7 +714,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                     .DriveAsync(drive.Node, null, _context, DriverPlan(drive.Plan), ct)
                     .ConfigureAwait(false);
 
-                if (!await ApplyAsync(drive, result, inRegion: false, ct).ConfigureAwait(false)) return false;
+                var applied = await ApplyAsync(drive, result, inRegion: false, ct).ConfigureAwait(false);
+                FinishExecution(drive, result.Value);
+                if (!applied) return false;
             }
             else
             {
@@ -614,8 +742,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 {
                     // 确定性应用：按启动顺序，不按完成顺序。
                     _context.RegisterOutput(prepared[i].Node, results[i].Value);
-                    if (!await ApplyAsync(prepared[i], results[i], inRegion: false, ct).ConfigureAwait(false))
-                        return false;
+                    var applied = await ApplyAsync(prepared[i], results[i], inRegion: false, ct).ConfigureAwait(false);
+                    FinishExecution(prepared[i], results[i].Value);
+                    if (!applied) return false;
                     if (_redirectPending) break;
                 }
 
@@ -958,6 +1087,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     {
         _states[node] = NodeActivationState.Skipped;
         SetViewState(node, NodeActivationState.Skipped);
+        RecordSkipped(node);
         await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.DagNodeSkipped, node, message: reason);
         await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.NodeSkipped, node, message: reason);
 
@@ -979,6 +1109,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         {
             _states[node] = NodeActivationState.Skipped;
             SetViewState(node, NodeActivationState.Skipped);
+            RecordSkipped(node);
             await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.NodeSkipped, node, message: "inactive loop region");
 
             foreach (var edge in _nodePlans[node].Outgoing)
@@ -1179,6 +1310,10 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         var body = _regionBodySets[region.Id];
         state.Iteration = iteration;
 
+        // 新一轮开始：上一轮及更早的执行记录作废；后代区域会被一并重置，它们的记录全部丢掉。
+        // 检查点因此只保留每个活动区域当前轮次的记录。
+        PruneExecutionRecords(state, iteration);
+
         foreach (var node in region.Body)
         {
             _states[node] = NodeActivationState.Inactive;
@@ -1248,6 +1383,16 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         {
             ct.ThrowIfCancellationRequested();
 
+            // 恢复出来的本轮记录先落入状态：Completed 不重驱（未投递的补投），Skipped 补标死边。
+            var replayed = false;
+            foreach (var node in direct)
+            {
+                if (await ReplaySettledExecutionIfChangedAsync(node, inRegion: true, ct).ConfigureAwait(false))
+                    replayed = true;
+            }
+
+            if (replayed) continue;
+
             var ready = new List<(INodeComponent Node, bool SeedHeader)>();
             var skips = new List<INodeComponent>();
 
@@ -1299,6 +1444,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                     ? new JoinDecision(JoinOutcome.Ready, NoEdges)
                     : EvaluateJoin(plan, ignoreInactiveBackEdges: ReferenceEquals(node, region.Header) && state.Iteration == 0);
                 var drive = TakeInputs(plan, decision, seedHeader);
+                BeginExecution(drive);
 
                 _states[node] = NodeActivationState.Running;
                 SetViewState(node, NodeActivationState.Running);
@@ -1312,7 +1458,14 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                     .DriveAsync(node, null, _context, DriverPlan(plan), ct)
                     .ConfigureAwait(false);
 
-                if (!await ApplyAsync(drive, result, inRegion: true, ct).ConfigureAwait(false)) return false;
+                var applied = await ApplyAsync(drive, result, inRegion: true, ct).ConfigureAwait(false);
+                FinishExecution(drive, result.Value);
+                if (!applied) return false;
+
+                // 迭代内的保存点：Completed 记录与边缓冲已一致，恢复能从这里接上。
+                if (_services?.CheckpointStore is not null)
+                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct)
+                        .ConfigureAwait(false);
                 continue;
             }
 
@@ -1371,6 +1524,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     {
         _states[node] = NodeActivationState.Skipped;
         SetViewState(node, NodeActivationState.Skipped);
+        RecordSkipped(node);
         await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.NodeSkipped, node, message: "inactive in iteration");
 
         foreach (var edge in _nodePlans[node].Outgoing)
@@ -1782,9 +1936,256 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         await Task.CompletedTask.ConfigureAwait(false);
     }
 
-    // Part 3 的按节点执行记录表还没引入；重开子树时记录必须一并清掉，先把入口留在这里。
+    // 区域重开：目标子树（含后代）的旧执行记录全部作废。epoch 已经加一，旧键本来就匹配不上；
+    // 这里显式删掉是给检查点减负，也避免同一趟里残留旧记录。
     private void DropExecutionRecords(LoopRegion region)
     {
+        if (!_regionBodySets.TryGetValue(region.Id, out var body)) return;
+
+        List<string>? stale = null;
+        foreach (var pair in _executions)
+        {
+            if (_nodeByKey.TryGetValue(pair.Value.NodeKey, out var node) && body.Contains(node))
+                (stale ??= []).Add(pair.Key);
+        }
+
+        // 区域体重叠时按节点集合已覆盖；再按路径前缀兜底，保证后代路径一定被清掉。
+        if (_regions.TryGetValue(region.Id, out var state))
+        {
+            var prefix = state.PathKey;
+            foreach (var pair in _executions)
+            {
+                var path = pair.Value.RegionPath;
+                if (path.Length == 0) continue;
+                if (!path.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                if (path.Length > prefix.Length && path[prefix.Length] != '/') continue;
+                (stale ??= []).Add(pair.Key);
+            }
+        }
+
+        if (stale is null) return;
+        foreach (var key in stale) _executions.Remove(key);
+    }
+
+    // ── 执行记录 ──────────────────────────────────────────────────────────
+
+    // 一次驱动的坐标：最内层区域路径与该区域当前轮次；顶层是空路径、第 0 轮。
+    private (string RegionPath, int Iteration) CoordinatesOf(INodeComponent node)
+    {
+        if (_loopPath.TryGetValue(node, out var path) && path.Length > 0 &&
+            _regions.TryGetValue(path[path.Length - 1], out var region))
+        {
+            return (region.PathKey, region.Iteration >= 0 ? region.Iteration : 0);
+        }
+
+        return (string.Empty, 0);
+    }
+
+    private string ExecutionKeyOf(INodeComponent node)
+    {
+        var (regionPath, iteration) = CoordinatesOf(node);
+        var nodeKey = _nodeKeys.TryGetValue(node, out var key) ? key : node.GetType().Name;
+        return NodeExecutionRecord.KeyOf(nodeKey, regionPath, iteration, _context.Attempt);
+    }
+
+    // 驱动前登记 Pending：若中途进程停在这里，恢复会把它当未完成重驱（至少一次）。
+    private void BeginExecution(PreparedDrive drive)
+    {
+        var (regionPath, iteration) = CoordinatesOf(drive.Node);
+        var nodeKey = _nodeKeys.TryGetValue(drive.Node, out var key) ? key : drive.Node.GetType().Name;
+        var executionKey = NodeExecutionRecord.KeyOf(nodeKey, regionPath, iteration, _context.Attempt);
+
+        var record = new NodeExecutionRecord
+        {
+            NodeKey = nodeKey,
+            RegionPath = regionPath,
+            Iteration = iteration,
+            PassEpoch = _context.Attempt,
+            State = NodeExecutionState.Pending,
+        };
+
+        _executions[executionKey] = record;
+        drive.ExecutionKey = executionKey;
+        drive.Execution = record;
+    }
+
+    // 驱动结束后按节点最终状态落记录：Completed 带产物且已投递；Failed 留待重驱；被重定向作废的驱动不保留。
+    private void FinishExecution(PreparedDrive drive, object? value)
+    {
+        var record = drive.Execution;
+        if (record is null) return;
+
+        var state = _states.TryGetValue(drive.Node, out var current) ? current : NodeActivationState.Inactive;
+        switch (state)
+        {
+            case NodeActivationState.Completed:
+                record.State = NodeExecutionState.Completed;
+                record.Output = value;
+                record.Published = true;
+                break;
+
+            case NodeActivationState.Failed:
+                record.State = NodeExecutionState.Failed;
+                record.Output = value;
+                record.Published = false;
+                break;
+
+            default:
+                // Inactive：这次驱动被接受的重定向作废了；epoch 已变，旧键不再匹配。
+                _executions.Remove(drive.ExecutionKey);
+                drive.Execution = null;
+                break;
+        }
+    }
+
+    private void RecordSkipped(INodeComponent node)
+    {
+        var (regionPath, iteration) = CoordinatesOf(node);
+        var nodeKey = _nodeKeys.TryGetValue(node, out var key) ? key : node.GetType().Name;
+        var executionKey = NodeExecutionRecord.KeyOf(nodeKey, regionPath, iteration, _context.Attempt);
+
+        _executions[executionKey] = new NodeExecutionRecord
+        {
+            NodeKey = nodeKey,
+            RegionPath = regionPath,
+            Iteration = iteration,
+            PassEpoch = _context.Attempt,
+            State = NodeExecutionState.Skipped,
+            Published = true,
+        };
+    }
+
+    private bool IsSettledExecution(INodeComponent node)
+        => _executions.TryGetValue(ExecutionKeyOf(node), out var record) &&
+           record.State is NodeExecutionState.Completed or NodeExecutionState.Skipped;
+
+    // 恢复时顶层记录先补投；区域节点的同类工作由区域帧在进入本轮时完成。
+    private async Task ReplayRestoredTopLevelAsync(CancellationToken ct)
+    {
+        foreach (var record in _executions.Values)
+        {
+            if (record.PassEpoch != _context.Attempt) continue;
+            if (!_nodeByKey.TryGetValue(record.NodeKey, out var node)) continue;
+            if (_loopPath.TryGetValue(node, out var path) && path.Length > 0) continue;
+
+            await ReplaySettledExecutionAsync(node, inRegion: false, ct).ConfigureAwait(false);
+        }
+    }
+
+    // 区域帧里的版本：返回是否改动了状态或投递位，调用方据此决定是否重跑本轮评估。
+    private async Task<bool> ReplaySettledExecutionIfChangedAsync(
+        INodeComponent node, bool inRegion, CancellationToken ct)
+    {
+        if (!_executions.TryGetValue(ExecutionKeyOf(node), out var record)) return false;
+        if (record.State is not (NodeExecutionState.Completed or NodeExecutionState.Skipped)) return false;
+
+        var beforePublished = record.Published;
+        var beforeState = _states.TryGetValue(node, out var current) ? current : NodeActivationState.Inactive;
+
+        await ReplaySettledExecutionAsync(node, inRegion, ct).ConfigureAwait(false);
+
+        var afterState = _states.TryGetValue(node, out var updated) ? updated : NodeActivationState.Inactive;
+        return beforeState != afterState || beforePublished != record.Published;
+    }
+
+    // Completed：不重驱；未投递的产物补投一次。Skipped：不重驱；补标死边让下游照常推进。
+    private async Task ReplaySettledExecutionAsync(INodeComponent node, bool inRegion, CancellationToken ct)
+    {
+        if (!_executions.TryGetValue(ExecutionKeyOf(node), out var record)) return;
+
+        if (record.State == NodeExecutionState.Completed)
+        {
+            if (!record.Published)
+            {
+                if (inRegion)
+                    await RepublishRegionNodeAsync(node, record, ct).ConfigureAwait(false);
+                else
+                    await RepublishTopLevelAsync(node, record, ct).ConfigureAwait(false);
+                record.Published = true;
+            }
+
+            if (_states.TryGetValue(node, out var state) && state == NodeActivationState.Completed) return;
+            _states[node] = NodeActivationState.Completed;
+            SetViewState(node, NodeActivationState.Completed);
+            return;
+        }
+
+        if (record.State != NodeExecutionState.Skipped) return;
+
+        if (!_states.TryGetValue(node, out var skipped) || skipped != NodeActivationState.Skipped)
+        {
+            _states[node] = NodeActivationState.Skipped;
+            SetViewState(node, NodeActivationState.Skipped);
+        }
+
+        if (inRegion)
+            await ReplaySkippedRegionNodeAsync(node).ConfigureAwait(false);
+        else
+            MarkTopLevelSkipEdges(node);
+    }
+
+    private async Task RepublishTopLevelAsync(
+        INodeComponent node, NodeExecutionRecord record, CancellationToken ct)
+    {
+        var token = new WorkflowToken(
+            ++_nextTokenId, _nextTokenId, record.Iteration, record.PassEpoch, -1, node);
+        await PublishAsync(_nodePlans[node], record.Output, token, ct).ConfigureAwait(false);
+    }
+
+    private async Task RepublishRegionNodeAsync(
+        INodeComponent node, NodeExecutionRecord record, CancellationToken ct)
+    {
+        var token = new WorkflowToken(
+            ++_nextTokenId, _nextTokenId, record.Iteration, record.PassEpoch, -1, node);
+        await PublishRegionNodeAsync(_nodePlans[node], record.Output, token, ct).ConfigureAwait(false);
+    }
+
+    // 与 SkipRegionBodyNodeAsync 的边处理一致，但不发观察、不重复记录。
+    private async Task ReplaySkippedRegionNodeAsync(INodeComponent node)
+    {
+        foreach (var edge in _nodePlans[node].Outgoing)
+        {
+            if (edge.IsBackEdge) continue;
+            if (IsInActiveRegion(edge.Receiver))
+                _buffers[edge.Key].MarkDead();
+            else
+                StashExternal(edge.Id, false, null, default);
+        }
+
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    private void MarkTopLevelSkipEdges(INodeComponent node)
+    {
+        foreach (var edge in _nodePlans[node].Outgoing)
+            _buffers[edge.Key].MarkDead();
+    }
+
+    // 新一轮开始剪掉过期轮次：本区域只留当前轮，后代区域整片作废（它们随外层重置重新开始）。
+    private void PruneExecutionRecords(RegionRunState state, int iteration)
+    {
+        var prefix = state.PathKey;
+        List<string>? stale = null;
+
+        foreach (var pair in _executions)
+        {
+            var path = pair.Value.RegionPath;
+            if (path.Length == 0) continue;
+
+            var isSelf = string.Equals(path, prefix, StringComparison.Ordinal);
+            var isDescendant = !isSelf &&
+                               path.Length > prefix.Length &&
+                               path.StartsWith(prefix, StringComparison.Ordinal) &&
+                               path[prefix.Length] == '/';
+
+            if (!isSelf && !isDescendant) continue;
+            if (isSelf && pair.Value.Iteration == iteration) continue;
+
+            (stale ??= []).Add(pair.Key);
+        }
+
+        if (stale is null) return;
+        foreach (var key in stale) _executions.Remove(key);
     }
 
     private async Task ResetDominatedSuffixAsync(
@@ -1982,6 +2383,10 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         public NodePlan Plan { get; }
         public NodeInput Input { get; }
         public WorkflowToken Token { get; }
+
+        // 这次驱动对应的执行记录；BeginExecution 填，FinishExecution 按最终状态收尾。
+        public string ExecutionKey { get; set; } = "";
+        public NodeExecutionRecord? Execution { get; set; }
     }
 
     private enum RegionReadiness { Wait, Ready, Skip }
