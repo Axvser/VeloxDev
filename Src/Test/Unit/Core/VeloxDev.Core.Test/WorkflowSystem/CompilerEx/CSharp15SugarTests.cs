@@ -3,13 +3,14 @@ using System.Collections.Generic;
 using VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 
 /// <summary>
-/// The C# 15 indexer sugar over <see cref="NodeInput"/>, <see cref="GraphPlan"/>, <see cref="CompiledGraph"/> and
-/// <see cref="EngineGraph"/>: it returns the projected value, throws on a failed projection, and leaves the
-/// canonical <c>TryGet*</c> members unchanged.
+/// The C# 15 indexer sugar over <see cref="NodeInput"/>, <see cref="GraphPlan"/>, <see cref="CompiledGraph"/>,
+/// <see cref="EngineGraph"/>, <see cref="ISharedVariables"/> and <see cref="ITreeComponent"/>: it returns the
+/// projected value, throws on a failed projection, and leaves the canonical <c>TryGet*</c> members unchanged.
 /// </summary>
 [TestClass]
 public class CSharp15SugarTests
@@ -147,5 +148,124 @@ public class CSharp15SugarTests
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => { _ = engine.Edge(-1); });
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => { _ = engine.Slot(-1); });
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => { _ = engine.Region(-1); });
+    }
+
+    [TestMethod]
+    public void EngineGraph_WrappedIdIndexers_MatchTheOfMembers()
+    {
+        var engine = ((IEngineGraphPlan)PlanRuntimeHarness.PlanOf(
+            PlanRuntimeHarness.Compile(GraphFixtures.NestedLoopsWithJoin(), GraphMode.Cyclic))).EngineGraph;
+
+        Assert.AreSame(engine.NodeOf(0), engine[new EngineNodeId(0)]);
+        Assert.AreSame(engine.SlotOf(0), engine[new EngineSlotId(0)]);
+        Assert.AreSame(engine.EdgeOf(engine.Edges[0].Id), engine[new EngineEdgeId(engine.Edges[0].Id)]);
+        Assert.AreSame(engine.RegionOf(0), engine[new EngineLoopRegionId(0)]);
+    }
+
+    [TestMethod]
+    public void EngineGraph_WrappedIdIndexers_ThrowLikeTheOfMembers()
+    {
+        var engine = ((IEngineGraphPlan)PlanRuntimeHarness.PlanOf(
+            PlanRuntimeHarness.Compile(GraphFixtures.Diamond(), GraphMode.Dag))).EngineGraph;
+
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => { _ = engine[new EngineNodeId(-1)]; });
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => { _ = engine[new EngineEdgeId(-1)]; });
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => { _ = engine[new EngineSlotId(-1)]; });
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => { _ = engine[new EngineLoopRegionId(-1)]; });
+    }
+
+    // ── Shared variables ───────────────────────────────────────────────────
+
+    [TestMethod]
+    public void SharedVariables_Indexer_ReadsAndWrites()
+    {
+        ISharedVariables variables = new SharedVariables();
+
+        variables["answer"] = 42;
+        Assert.AreEqual(42, variables["answer"]);
+
+        variables["nil"] = null;
+        Assert.IsNull(variables["nil"]);
+
+        Assert.ThrowsExactly<KeyNotFoundException>(() => { _ = variables["missing"]; });
+    }
+
+    [TestMethod]
+    public void SharedVariables_Indexer_KeepsTheBclEmptyKeyRule()
+    {
+        ISharedVariables variables = new SharedVariables();
+
+        variables[string.Empty] = "ignored";
+        Assert.ThrowsExactly<KeyNotFoundException>(() => { _ = variables[string.Empty]; });
+    }
+
+    private sealed class SharedVariables : ISharedVariables
+    {
+        private readonly Dictionary<string, object?> _values = new(StringComparer.Ordinal);
+
+        public void Set(string key, object? value)
+        {
+            if (string.IsNullOrEmpty(key))
+                return;
+
+            _values[key] = value;
+        }
+
+        public bool TryGet(string key, out object? value) => _values.TryGetValue(key, out value);
+    }
+
+    // ── Tree viewport ──────────────────────────────────────────────────────
+
+    private const double NodeSize = 40d;
+    private const double CellSize = 100d;
+
+    [TestMethod]
+    public void TreeViewport_Indexer_ReturnsIntersectingNodesReadOnly()
+    {
+        var tree = Tree((0, 0), (300, 300));
+
+        var picked = tree[new Viewport(-10, -10, 60, 60)];
+
+        Assert.HasCount(1, picked);
+        Assert.AreSame(tree.Nodes[0], picked[0]);
+
+        var mutable = (IList<INodeComponent>)picked;
+        Assert.IsTrue(mutable.IsReadOnly);
+        Assert.ThrowsExactly<NotSupportedException>(() => mutable.Add(tree.Nodes[1]));
+    }
+
+    [TestMethod]
+    public void TreeViewport_Indexer_EmptyViewportIsEmpty()
+    {
+        var tree = Tree((0, 0));
+
+        Assert.IsEmpty(tree[new Viewport(0, 0, 0, 0)]);
+        Assert.IsEmpty(tree[new Viewport(0, 0, -1, 10)]);
+    }
+
+    [TestMethod]
+    public void TreeViewport_Indexer_WithoutSpatialMapReportsWhatIsMissing()
+    {
+        var tree = new TreeDefaultViewModel();
+
+        Assert.ThrowsExactly<ArgumentNullException>(() => { _ = tree[new Viewport(0, 0, 10, 10)]; });
+    }
+
+    // 摆几个节点：左上角在 (left, top)，边长 NodeSize。节点先摆好再开索引，建表时就会把它们收进去。
+    private static TreeDefaultViewModel Tree(params (double Left, double Top)[] positions)
+    {
+        var tree = new TreeDefaultViewModel();
+        foreach (var (left, top) in positions)
+        {
+            tree.Nodes.Add(new NodeDefaultViewModel
+            {
+                Parent = tree,
+                Anchor = new Anchor(left, top, 0),
+                Size = new Size { Width = NodeSize, Height = NodeSize },
+            });
+        }
+
+        tree.EnableMap(CellSize, tree.GetHelper().VisibleItems);
+        return tree;
     }
 }

@@ -171,7 +171,7 @@ RegisterInterpolator(typeof(SolidColorBrush), new BrushSampler());  // 同一个
 
 | 事实 | 元素 | 后果 |
 |---|---|---|
-| `<TargetFramework>net10.0</TargetFramework>`（**单 TFM、不带平台后缀**） | `TargetFramework` | 七家里**只有这家**是单 TFM 且不带 `-windows`（Razor 是多 TFM `net6.0;net8.0`，仍不带 `-windows`）。csproj 顶部注释把理由写明了：适配器只用跨平台核心，**不用 `net10.0-windows` 的 `Jalium.UI.Desktop` 入口包**，所以能同时服务 Windows / Linux / Android |
+| `<TargetFramework>net10.0</TargetFramework>`（**单 TFM、不带平台后缀**） | `TargetFramework` | 七家里**只有这家**是单 TFM 且不带 `-windows`（Razor 是多 TFM `net6.0;net10.0`，仍不带 `-windows`）。csproj 顶部注释把理由写明了：适配器只用跨平台核心，**不用 `net10.0-windows` 的 `Jalium.UI.Desktop` 入口包**，所以能同时服务 Windows / Linux / Android |
 | 唯一的 Jalium 引用是 `Jalium.UI.Controls 26.11.0` | `PackageReference Include="Jalium.UI.Controls"` | 平台中立核心（`Canvas`/`ScrollViewer`/`Border`/`Control` + `DrawingContext`/`Geometry`/`FormattedText`）。`Jalium.UI.Desktop 26.11.0` 由消费 demo 自己引，带窗口宿主与 XAML 工具链；适配器包本身不带 `Jalium.UI.Build` |
 | Debug → `ProjectReference`／非 Debug → `PackageReference VeloxDev.Core 14.0.0` | 两个引用项 | 与另外六家同形的双轨；两条同时生效会报重复成员 |
 | `NoWarn` 写成**一条** `1573;1591` | `NoWarn` | 与 WPF 现状同形。**注意**：`8605` / `8604`（DP 的 CLR 包装拆箱）在这个集合里没有触发点 —— 模板里值类型 DP 走泛型 `Read<T>`，不注册任何 DP 的 CLR 包装 |

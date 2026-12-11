@@ -31,7 +31,7 @@
 | 大图 checkpoint | 设 `CheckpointInterval`，让写入次数与重驱窗口成反比 | 默认每节点保存：全量快照 O(n²)，文件 store 还每节点 fsync |
 | 多 run 同路径 | 给每个 run 独立的 `FileCheckpointStore` 路径或用 expected run id；跨进程由 `.lock` 串行化 | 默认无 run id 的 store 接受任意 run：同路径仍是 last-writer-wins |
 | 进程级恢复 | 崩在别处后用 `CheckpointCrashRecoveryTests` 的 CrashHost 模式复现：ready 文件 + `Kill(entireProcessTree)` | 只在测试进程内取消/抛异常，不证明磁盘上的恢复点 |
-| netstandard2.0 行为 | 用 `VeloxDev.Core.NetStandard.Tests`（`SetTargetFramework=netstandard2.0`，按路径跑） | 只编译不执行：测试仍加载 net8 资产 |
+| netstandard2.0 行为 | 用 `VeloxDev.Core.NetStandard.Tests`（`SetTargetFramework=netstandard2.0`，按路径跑） | 只编译不执行：测试仍加载 net10 资产 |
 
 ## 三、联动
 

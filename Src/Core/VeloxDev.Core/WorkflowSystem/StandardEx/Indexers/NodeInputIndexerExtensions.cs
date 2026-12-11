@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace VeloxDev.WorkflowSystem;
+namespace VeloxDev.WorkflowSystem.StandardEx;
 
 /// <summary>
 /// Indexer sugar over <see cref="NodeInput"/> for callers that need a value rather than a

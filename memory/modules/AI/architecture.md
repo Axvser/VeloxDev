@@ -110,7 +110,7 @@ SetProperty(obj, "Name", v)     → 节点（CanWrite 标志）→ 访问器 Set
 7. **参数类型只来自 `[AgentCommandParameter]`**，接口上写了就以接口为准（见 §七）；目录里没有按方法名猜参数类型的启发式。
 8. **`DiscoverCommands` 的顺序是声明顺序**（目录保序）。名字仍按名字去重；**同名不同元数的方法在目录里只能留一个节点**（`AIContextTreeRegistry.List` 按名字去重），所以 `DiscoverMethods` 一个方法名只报一条 —— 但 `Invoke` 仍按实参个数支持全部重载（访问器里 `switch (args.Length)` 每个合法个数一个分支）。
 9. **`AgentContextReader.HasAgentContext` 不看语言**：只要有任何语言的 `[AgentContext]` 就为 true，与 `GetContexts` 的选取无关。
-10. **Core/AI 零反射，裁剪/AOT 契约开在 `net8.0` / `net11.0` 那两档。** `Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的 `TargetFrameworks` 是 `netstandard2.0;netframework4.6.1;net5.0;netcoreapp3.0;net8.0;net11.0`，其中 `IsAotCompatible` 对 `net8.0` 与 `net11.0` 为 true；Extension 的 csproj 同样如此。**Core 与 Extension 两侧都没有反射**（`…ByReflection` 回退体现在住在测试工程 `ReflectionContextOracle`）；少数无法消除的点改成「按需声明」而不是消除 —— 见 §七。
+10. **Core/AI 零反射，裁剪/AOT 契约开在 `net10.0` / `net11.0` 那两档。** `Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的 `TargetFrameworks` 是 `netstandard2.0;netframework4.6.1;netcoreapp3.0;net5.0;net10.0;net11.0`，其中 `IsAotCompatible` 对 `net10.0` 与 `net11.0` 为 true；Extension 的 csproj 同样如此。**Core 与 Extension 两侧都没有反射**（`…ByReflection` 回退体现在住在测试工程 `ReflectionContextOracle`）；少数无法消除的点改成「按需声明」而不是消除 —— 见 §七。
 
 ---
 
@@ -199,7 +199,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 ### 验证裁剪
 
-`IsTrimmable=true` 单独用不够：SDK 10 上它不引 `Microsoft.NET.ILLink.Tasks`，「0 警告」是假象。必须显式 `-p:EnableTrimAnalyzer=true`，且 Core 要一起多目标到 net8.0（否则 Extension 的 net8.0 构建引用不到它）。
+`IsTrimmable=true` 单独用不够：SDK 10 上它不引 `Microsoft.NET.ILLink.Tasks`，「0 警告」是假象。必须显式 `-p:EnableTrimAnalyzer=true`，且 Core 要一起多目标到 net10.0（否则 Extension 的 net10.0 构建引用不到它）。
 
 ### Extension 侧的对象面
 
@@ -229,7 +229,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 `VeloxDev.Core` 与 `VeloxDev.Extensions.Agent` 的 IL2xxx/IL3050 都是 0。工具面与存档路径用 `VeloxDev.Serialization`（生成式 JSON 读写 + 不反射的 JSON 树），不用 Newtonsoft；形状、闭世界、逐字节兼容与读入侧**实测确认消不掉的两处**记在 [`VeloxDev.Extensions.Agent/architecture.md`](../VeloxDev.Extensions.Agent/architecture.md) §八。`SlotEnumerator.ResolveTypeByName` 是目录查询；`CompileKeyNormalizer` 的路由键、`TransitionProperty.FindIndexer`、`Interpolator` 三处**换法实测过会红**，按需声明，理由在各自注释里。
 
-两个 csproj 的 net8.0 / net11.0 两档开 `IsAotCompatible=true`（`VeloxDev.Core.csproj` / `VeloxDev.Extensions.Agent.csproj` 里 `Condition="'$(TargetFramework)' == 'net8.0' Or '$(TargetFramework)' == 'net11.0'"` 的 `IsAotCompatible`），分析器在这两档常开。`Examples/Workflow/Avalonia Trimmed/Directory.Build.props` 里没有 `TrimmerRootAssembly`；端到端裁剪发布没验过 —— 桌面那条路被 `NETSDK1124` 挡着（`-p:PublishTrimmed=true` 是全局属性，会泄漏给多目标的 Core/Extension），配了裁剪的是 Browser/Android 两条（此判断未再复核）。
+两个 csproj 的 net10.0 / net11.0 两档开 `IsAotCompatible=true`（`VeloxDev.Core.csproj` / `VeloxDev.Extensions.Agent.csproj` 里 `Condition="'$(TargetFramework)' == 'net10.0' Or '$(TargetFramework)' == 'net11.0'"` 的 `IsAotCompatible`），分析器在这两档常开。`Examples/Workflow/Avalonia Trimmed/Directory.Build.props` 里没有 `TrimmerRootAssembly`；端到端裁剪发布没验过 —— 桌面那条路被 `NETSDK1124` 挡着（`-p:PublishTrimmed=true` 是全局属性，会泄漏给多目标的 Core/Extension），配了裁剪的是 Browser/Android 两条（此判断未再复核）。
 
 ### 踩过的坑（测试锁定）
 

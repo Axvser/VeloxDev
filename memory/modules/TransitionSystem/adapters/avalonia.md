@@ -73,7 +73,7 @@ Input -1 · Default 0 · Loaded 1 · UiThreadRender 2 · AfterRender 3 · Render
 
 ### 6. 同时目标 `netstandard2.0` 与 `net6.0`
 
-`Src/Adapters/VeloxDev.Avalonia/VeloxDev.Avalonia.csproj` 的 `TargetFrameworks = netstandard2.0;net6.0`。后果：
+`Src/Adapters/VeloxDev.Avalonia/VeloxDev.Avalonia.csproj` 的 `TargetFrameworks = netstandard2.0;net6.0;net10.0`。后果：
 
 - `System.Numerics` 的重载与 Core 一样带 `#if !NETSTANDARD2_0` 守卫（`Transition.cs` 里 `System.Numerics.Vector2`/`Vector3`/`Vector4`/`Quaternion` 那几个重载所在的 `#if` 区）。
 

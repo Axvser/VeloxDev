@@ -93,11 +93,11 @@
 ## 七、`GlobalUsings.cs` 与 csproj
 
 - `GlobalUsings.cs` 只三条：`VeloxDev.TransitionSystem`、`VeloxDev.TransitionSystem.Abstractions`、`VeloxDev.Threading`。**七家逐字相同**（`git ls-files 'Src/Adapters/*/GlobalUsings.cs'` 全部核过）。所以这家的文件里看不到这三个 using 是正常的（`Interpolator.cs` 的 `InterpolatorCore`、`TransitionInterpreter.cs` 的 `TransitionInterpreterCore<>` 都靠它）。它**不含** `DynamicTheme` 与 `WorkflowSystem`；后者靠 §三.3 的命名空间嵌套，前者各文件自己写。
-- TFM：`netstandard2.0;net6.0;net8.0`（`VeloxDev.Avalonia.csproj` 的 `TargetFrameworks`）。**七家里只有这一家声明 `netstandard2.0`**（`grep -l netstandard2.0 Src/Adapters/*/*.csproj` 只命中它）。代价是**全模块只有少量条件编译**：`Transition.cs` 的 `#if !NETSTANDARD2_0` 块（`System.Numerics` 那组重载）与 `BoxShadowsSampler.cs` 的零调用者死代码，细节见 `TransitionSystem/adapters/avalonia.md` §二.6。
+- TFM：`netstandard2.0;net6.0;net10.0`（`VeloxDev.Avalonia.csproj` 的 `TargetFrameworks`）。**七家里只有这一家声明 `netstandard2.0`**（`grep -l netstandard2.0 Src/Adapters/*/*.csproj` 只命中它）。代价是**全模块只有少量条件编译**：`Transition.cs` 的 `#if !NETSTANDARD2_0` 块（`System.Numerics` 那组重载）与 `BoxShadowsSampler.cs` 的零调用者死代码，细节见 `TransitionSystem/adapters/avalonia.md` §二.6。
 - 平台版本锚点 `AvaloniaVersion=11.1.0`（csproj 的 `AvaloniaVersion`），三处 `PackageReference` 共用：升版本改这一处。
 - 另外三条：`AvaloniaUseCompiledBindingsByDefault=true`（csproj 的 `AvaloniaUseCompiledBindingsByDefault`，所以 `{Binding $parent[local:TreeView].(behaviors:…)}` 这类写法按编译期绑定解析）、`GeneratePackageOnBuild=True`（csproj 的 `GeneratePackageOnBuild`）、`AvaloniaResource Include="Assets\**"`（csproj 的 `AvaloniaResource`）—— 最后一条指向的目录**在仓库里不存在**（`git ls-files` 与磁盘都没有 `Assets/`），空 glob。
 - `Debug` 走 `ProjectReference`、非 Debug 走 `PackageReference`（csproj 里 `Configuration` 条件的那一对）是**七家统一形状**（版本 11.0.0），规则与原因见 `VeloxDev.Core.Generator/architecture.md` §五。
-- `obj/` 下另有 **csproj 未声明**的 TFM 产物（如 `net8.0` / `net10.0`）；当前裁剪元数据只落在 `net8.0` 上（`net8.0 的编译产物` 的 `[assembly: AssemblyMetadata("IsTrimmable", "True")]`，`net10.0` 那份没有）。机制与 Core 那边同：外部 MSBuild 属性覆盖 ⇒ **不能反推「这个包本身可裁剪」**。这家是七家里唯一有裁剪 demo 的（`Examples/Workflow/Avalonia Trimmed/`，其 `Directory.Build.props` 不再显式 root `VeloxDev.Extensions.Agent`，理由写在注释里）。
+- `obj/` 下可能另有 **csproj 未声明**的 TFM 产物（如树外属性覆盖留下的 `net8.0`）；当前裁剪元数据落在 `net10.0` 上（`net10.0 的编译产物` 的 `[assembly: AssemblyMetadata("IsTrimmable", "True")]`）。机制与 Core 那边同：外部 MSBuild 属性覆盖 ⇒ **不能反推「这个包本身可裁剪」**。这家是七家里唯一有裁剪 demo 的（`Examples/Workflow/Avalonia Trimmed/`，其 `Directory.Build.props` 不再显式 root `VeloxDev.Extensions.Agent`，理由写在注释里）。
 
 ---
 
@@ -111,7 +111,7 @@
 5. **故意让一次 XAML 编译失败，会把 Avalonia 的构建服务卡住；此后每一笔「成功」的构建都在产出一个没有编译 XAML 的程序集。** 症状是**启动即抛**
    `Avalonia.Markup.Xaml.XamlLoadException: No precompiled XAML found for <App>`（栈顶在 `App.axaml.cs` 的 `Initialize()`）。
    机制：XAML 编译由一个**常驻的构建服务进程**做（命令行形如 `dotnet exec .../avalonia.buildservices/<ver>/tools/netstandard2.0/...`），它把目标程序集载进自己进程来改写。一次失败的编译把它留在「载着 `obj/<cfg>/<tfm>/<App>.dll`」的状态，后续构建就改不动那个文件了 —— 而且**增量构建既不报错、也不产出编译后的 XAML**，只有 `-t:Rebuild` 才会明说：
-   `AVLN9999: The process cannot access the file '...obj\Debug\net8.0\Demo.dll' because it is being used by another process`。
+   `AVLN9999: The process cannot access the file '...obj\Debug\net10.0\Demo.dll' because it is being used by another process`。
    解法：先 `dotnet build-server shutdown`，再按命令行把剩下的持有者找出来 kill —— `Get-CimInstance Win32_Process -Filter "Name='dotnet.exe'" | ? { $_.CommandLine -like '*avalonia.buildservices*' }` —— 然后 `-t:Rebuild`。
    **实测于 2026-09-22**：一次故意写错的绑定（`AVLN2000`）之后，连续两笔构建都报「0 警告 0 错误」，产出的 `Demo.dll` 启动即抛上句；关服务 + `Rebuild` 后恢复正常。同日稍后另一次实测里，持有者**不是**那个服务，而是整解并行构建留下的 `MSBuild.dll /nodemode:1 /nodeReuse:true` 驻留节点，`dotnet build-server shutdown` 一条命令即解。所以持有者至少有两种：Avalonia 自己的构建服务与 MSBuild 的 node-reuse 节点。**先关构建服务、再重试，两步都不成再去找 `avalonia.buildservices`**。（**不可复核**：依赖本机当时进程状态。）
    ⚠ **推论：Avalonia 工程的「构建绿」不足以证明程序集可用。** 改完 XAML 要真启动一次。

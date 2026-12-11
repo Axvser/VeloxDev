@@ -175,8 +175,8 @@ return accepted;
 
 | 事实 | 锚点 | 后果 |
 |---|---|---|
-| `<TargetFrameworks>net8.0-windows10.0.19041.0;net10.0-windows10.0.19041.0` | `TargetFrameworks` | 七家里唯一这个二元组；它与 `TargetPlatformMinVersion 10.0.17763.0` 是两个不同的数 |
-| `RuntimeIdentifier` 默认 `win-x64`、`RuntimeIdentifiers` 多档（`RuntimeIdentifier`/`RuntimeIdentifiers`，都带 `Condition="'$(X)' == ''"`） | | 所以**输出路径带 rid**（`bin/Debug/net8.0-windows10.0.19041.0/win-x64/`）；找产物时按 TFM 直接搜会少一层 |
+| `<TargetFrameworks>net10.0-windows10.0.19041.0</TargetFrameworks>` | `TargetFrameworks` | 单 TFM；它与 `TargetPlatformMinVersion 10.0.17763.0` 是两个不同的数 |
+| `RuntimeIdentifier` 默认 `win-x64`、`RuntimeIdentifiers` 多档（`RuntimeIdentifier`/`RuntimeIdentifiers`，都带 `Condition="'$(X)' == ''"`） | | 所以**输出路径带 rid**（`bin/Debug/net10.0-windows10.0.19041.0/win-x64/`）；找产物时按 TFM 直接搜会少一层 |
 | `<UseWinUI>true` + `WinUISDKReferences false` + `EnableCoreMrtTooling false`（`UseWinUI`/`WinUISDKReferences`/`EnableCoreMrtTooling`） | | 后两条是**关掉**默认注入（XAML 引用与 MRT 资源工具）—— 这一家不产出 WinUI 资源索引，`Examples/Workflow/WinUI Trimmed/Demo/Demo.csproj` 的 `WinUISDKReferences` 也是 `false` 同款 |
 | `<Nullable>enable`（`Nullable`）、`LangVersion latest`（`LangVersion`）、`AllowUnsafeBlocks`（`AllowUnsafeBlocks`） | | csproj 已开可空，但模块里仍有若干文件在**文件头**重复写 `#nullable enable`（`DynamicTheme/ThemeValueConverters.cs`、`TransitionSystem/UIThreadInspector.cs`）—— 冗余而非必需 |
 | **没有** `GenerateDocumentationFile`、**没有** `NoWarn` | — | 与 WPF 不同（WPF 两个都有）。⇒ 这一家不产 XML 文档、也没有 WPF §五·2 那类静默覆盖 |
@@ -185,7 +185,7 @@ return accepted;
 
 **条件编译只有一处，而且在这家恒为真**：`TransitionSystem/Transition.cs` 的 `#if !NETSTANDARD2_0` 块包着 `System.Numerics` 那组重载（`Vector2`/`Vector3`/`Vector4`/`Quaternion`）—— 本模块两个 TFM 都不带 netstandard，所以这些重载**永远编进去**。（全模块只有这一处 `#if`。）这与 WPF 那条坑同形（WPF 的守卫同样恒为真），但**同样的守卫在 Avalonia 那边是真的有用**（它有 netstandard2.0）。同文件的 `RectangleF` 重载用的是 `System.Drawing.RectangleF`（来自 `System.Drawing.Primitives`，与 Windows 无关），**没有**被任何守卫包住。
 
-**demo 侧的耦合**：各 WinUI demo 都用 `SetTargetFramework` 锁到自己的 TFM 再引用本模块（`Examples/Workflow/WinUI Trimmed/Demo/Demo.csproj` = `net10.0-…`、`Examples/Transition/WinUI/Demo/Demo.csproj` 与 `Examples/Workflow/WinUI/Demo/Demo.csproj` = `net8.0-…`），且 demo 自己引的 `Microsoft.WindowsAppSDK` 是 **1.8.x**，比本模块的 **1.6.241114003**（`Microsoft.WindowsAppSDK` 的 `PackageReference`）新 —— 两个版本号在同一个进程里并存。
+**demo 侧的耦合**：各 WinUI demo 都用 `SetTargetFramework` 锁到自己的 TFM 再引用本模块（`Examples/Workflow/WinUI Trimmed/Demo/Demo.csproj`、`Examples/Transition/WinUI/Demo/Demo.csproj` 与 `Examples/Workflow/WinUI/Demo/Demo.csproj` 都是 `net10.0-…`），且 demo 自己引的 `Microsoft.WindowsAppSDK` 是 **1.8.x**，比本模块的 **1.6.241114003**（`Microsoft.WindowsAppSDK` 的 `PackageReference`）新 —— 两个版本号在同一个进程里并存。
 
 ---
 
