@@ -8,6 +8,14 @@
 		<NoWarn>$(NoWarn);MSTEST0037;MSTEST0001</NoWarn>
 	</PropertyGroup>
 
+	<!-- 本机受限令牌下 VSTest testhost 打不开父进程句柄；需要直跑时用
+	     dotnet build -t:Rebuild -p:VeloxDevMtpRunner=true，再运行生成的 exe。CI 保持默认 VSTest。 -->
+	<PropertyGroup Condition="'$(VeloxDevMtpRunner)' == 'true'">
+		<OutputType>Exe</OutputType>
+		<EnableMSTestRunner>true</EnableMSTestRunner>
+		<TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+	</PropertyGroup>
+
 	<ItemGroup>
 		<PackageReference Include="MSTest" Version="4.0.2" />
 		<!-- M.E.AI 11 / MAF 1.29 require STJ 11; the inbox is older. -->
