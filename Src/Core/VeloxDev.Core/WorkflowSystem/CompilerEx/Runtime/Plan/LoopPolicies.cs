@@ -9,6 +9,9 @@ internal static class LoopPolicies
 {
     public static ILoopPolicy Default { get; } = new MaxIterationsLoopPolicy();
 
+    // 节点自由模式入口在运行期给出的策略覆盖：按它自己的上限与终止方式判定。
+    public static ILoopPolicy For(LoopPolicyOptions options) => new OptionsLoopPolicy(options);
+
     public static LoopDecision Decide(
         LoopRegion region,
         int iteration,
@@ -23,6 +26,31 @@ internal static class LoopPolicies
             return overridePolicy.Decide(new LoopContext(region, token, iteration, backEdgeActive));
 
         return Default.Decide(new LoopContext(region, token, iteration, backEdgeActive));
+    }
+
+    private sealed class OptionsLoopPolicy(LoopPolicyOptions options) : ILoopPolicy
+    {
+        public LoopDecision Decide(in LoopContext context)
+        {
+            if (!context.BackEdgeActive)
+                return new LoopDecision(LoopDecisionKind.Exit, "the back edge is inactive");
+
+            var atCap = options.MaxIterations > 0 && context.Iteration + 1 >= options.MaxIterations;
+            return options.Kind switch
+            {
+                LoopPolicyKind.FixedCount => atCap
+                    ? new LoopDecision(LoopDecisionKind.Exit, "the fixed iteration count was reached")
+                    : new LoopDecision(LoopDecisionKind.Continue),
+                LoopPolicyKind.TokenUntilEmpty => atCap
+                    ? new LoopDecision(LoopDecisionKind.Fail, "the token iteration cap was reached")
+                    : new LoopDecision(LoopDecisionKind.Continue),
+                _ => atCap
+                    ? new LoopDecision(
+                        options.StrictIterationLimit ? LoopDecisionKind.Fail : LoopDecisionKind.Exit,
+                        "the loop iteration cap was reached")
+                    : new LoopDecision(LoopDecisionKind.Continue),
+            };
+        }
     }
 
     private sealed class MaxIterationsLoopPolicy : ILoopPolicy

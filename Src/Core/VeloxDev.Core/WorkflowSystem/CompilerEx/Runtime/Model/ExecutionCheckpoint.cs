@@ -36,7 +36,8 @@ public sealed class ExecutionCheckpoint
     /// <see cref="RedirectRegionPath"/>, and records every completed drive in <see cref="NodeExecutions"/>. A
     /// version 2 document (or a version 3 document written before execution records existed) is still read: missing
     /// records are synthesized from <see cref="ActivationStates"/> and <see cref="Outputs"/>. <see cref="EntryIterations"/>
-    /// is additive inside version 3: a document without it simply has no multi-entry progress to restore. A version 1 document
+    /// and <see cref="Compensations"/> are additive inside version 3: a document without them simply has no multi-entry
+    /// progress or compensation state to restore. A version 1 document
     /// has none of those members and is accepted only for a PNFJ graph, where it is normalized to
     /// <see cref="GraphMode.Pnfj"/>.
     /// </remarks>
@@ -116,6 +117,12 @@ public sealed class ExecutionCheckpoint
     /// node and region identity. A restored <c>Completed</c> or <c>Skipped</c> entry is never driven again.
     /// </summary>
     public List<NodeExecutionCheckpoint> NodeExecutions { get; set; } = [];
+
+    /// <summary>
+    /// The node effects the run still holds, so a resume can undo them or recognise one already undone. Additive inside
+    /// version 3: a document written before it existed simply has no compensation state to restore.
+    /// </summary>
+    public List<CompensationCheckpoint> Compensations { get; set; } = [];
 
     /// <summary>
     /// The pass/epoch the run was on when the snapshot was taken. A redirect increments the epoch, so a resume
@@ -353,6 +360,30 @@ public sealed class ExecutionCheckpoint
             });
         }
 
+        // 补偿记录同样按节点键与路径键换键：未知键或未知路径段的记录丢弃，产物按节点键重归一。
+        var compensations = new List<CompensationCheckpoint>(checkpoint.Compensations.Count);
+        foreach (var record in checkpoint.Compensations)
+        {
+            if (!map.TryGetValue(record.NodeKey, out var nodeKey)) continue;
+            var regionPath = record.RegionPath.Length == 0
+                ? record.RegionPath
+                : RekeyPath(record.RegionPath, map);
+            if (regionPath is null) continue;
+
+            compensations.Add(new CompensationCheckpoint
+            {
+                NodeKey = nodeKey,
+                Order = record.Order,
+                RegionPath = regionPath,
+                Iteration = record.Iteration,
+                PassEpoch = record.PassEpoch,
+                Handled = record.Handled,
+                Succeeded = record.Succeeded,
+                Scope = record.Scope,
+                Output = Rekey(record.Output, map),
+            });
+        }
+
         return new ExecutionCheckpoint
         {
             FormatVersion = checkpoint.FormatVersion,
@@ -372,6 +403,7 @@ public sealed class ExecutionCheckpoint
             EntryIterations = entryIterations,
             LoopStack = loopStack,
             NodeExecutions = nodeExecutions,
+            Compensations = compensations,
             PassEpoch = checkpoint.PassEpoch,
             RedirectRegionPath = checkpoint.RedirectRegionPath is { } redirect
                 ? RekeyPath(redirect, map)

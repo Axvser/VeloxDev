@@ -305,6 +305,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
 
     private TimeSpan? _runTimeout;
     private TimeSpan? _nodeTimeout;
+    private TimeSpan? _compensationTimeout;
 
     /// <summary>A bound for the whole run, or <see langword="null"/> (the default) for no bound.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> is negative.</exception>
@@ -334,6 +335,23 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
 
     /// <summary>A per-node bound that takes precedence over <see cref="NodeTimeout"/>, or <see langword="null"/>.</summary>
     public INodeTimeoutPolicy? NodeTimeoutPolicy { get; set; }
+
+    /// <summary>
+    /// A bound for one compensator call, or <see langword="null"/> (the default). Each call gets its own token, so a
+    /// compensator that hangs cannot hold the run's cleanup forever; on timeout it is marked as failed and the rest
+    /// still run.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> is negative.</exception>
+    public TimeSpan? CompensationTimeout
+    {
+        get => _compensationTimeout;
+        set
+        {
+            if (value is { } timeout && timeout < TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(value), value, "CompensationTimeout cannot be negative.");
+            _compensationTimeout = value;
+        }
+    }
 
     /// <summary>
     /// Where the run's place is written down after each node succeeds; <c>null</c> (the default) keeps no place.

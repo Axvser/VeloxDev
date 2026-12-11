@@ -87,7 +87,7 @@ internal sealed class TestSlot : ISlotComponent
 /// injected Handler. ValidateEdge passes by default; the node's AccessGate can reject individual edges (pruned at
 /// compile time).
 /// </summary>
-internal sealed class ProbeHelper : NodeHelper<ProbeNodeBase>
+internal class ProbeHelper : NodeHelper<ProbeNodeBase>
 {
     public override Task<object?> ReceiveAsync(ITaskContext context, CancellationToken ct)
     {
@@ -167,10 +167,10 @@ internal abstract class ProbeNodeBase : INodeComponent, IEngineSignalHandler
     public IVeloxCommand ReverseBroadcastCommand { get; } = new TestCommand();
     public IVeloxCommand CloseCommand { get; } = new TestCommand();
 
-    protected ProbeNodeBase(string? name = null)
+    protected ProbeNodeBase(string? name = null, ProbeHelper? helper = null)
     {
         Name = name ?? $"n{NextId()}";
-        _helper = new ProbeHelper();
+        _helper = helper ?? new ProbeHelper();
 
         Input = new TestSlot { Parent = this };
         Output = new TestSlot { Parent = this };
@@ -245,7 +245,7 @@ internal abstract class ProbeNodeBase : INodeComponent, IEngineSignalHandler
 /// </summary>
 internal class ProbeNode : ProbeNodeBase
 {
-    public ProbeNode(string? name = null) : base(name) { }
+    public ProbeNode(string? name = null, ProbeHelper? helper = null) : base(name, helper) { }
 }
 
 /// <summary>
@@ -254,7 +254,117 @@ internal class ProbeNode : ProbeNodeBase
 /// </summary>
 internal sealed class PlainNode : ProbeNodeBase
 {
-    public PlainNode(string? name = null) : base(name) { }
+    public PlainNode(string? name = null, ProbeHelper? helper = null) : base(name, helper) { }
+}
+
+// 自己实现 ICompensator 并记录每次调用的节点。
+internal class CompensableNode : ProbeNode, ICompensator
+{
+    public CompensableNode(string? name = null, ProbeHelper? helper = null) : base(name, helper) { }
+
+    // 按调用顺序记录的每次补偿。
+    public List<CompensationContext> Compensations { get; } = [];
+
+    // 可选行为；抛异常就是调用方看到的补偿失败。
+    public Func<CompensationContext, CancellationToken, Task>? OnCompensate { get; set; }
+
+    public async Task CompensateAsync(CompensationContext context, CancellationToken cancellationToken)
+    {
+        Compensations.Add(context);
+        if (OnCompensate is { } handler) await handler(context, cancellationToken).ConfigureAwait(false);
+    }
+}
+
+// helper 实现 ICompensator、组件不实现。
+internal class CompensableHelper : ProbeHelper, ICompensator
+{
+    public List<CompensationContext> Compensations { get; } = [];
+
+    public Func<CompensationContext, CancellationToken, Task>? OnCompensate { get; set; }
+
+    public async Task CompensateAsync(CompensationContext context, CancellationToken cancellationToken)
+    {
+        Compensations.Add(context);
+        if (OnCompensate is { } handler) await handler(context, cancellationToken).ConfigureAwait(false);
+    }
+}
+
+// helper 是补偿器的节点：组件优先的解析必须落到 helper 上。
+internal sealed class HelperCompensableNode : ProbeNodeBase
+{
+    public HelperCompensableNode(string? name, CompensableHelper helper) : base(name, helper) { }
+}
+
+// 测试可覆盖每个自由模式入口、并统计调用次数的 helper。
+internal class FreeModeProbeHelper : ProbeHelper
+{
+    public Func<ISlotComponent, ISlotComponent, object?, CancellationToken, Task<bool?>>? OnValidateEdge { get; set; }
+    public Func<IRuntimeContext, CancellationToken, Task<INodeComponent?>>? OnResolveRedirect { get; set; }
+    public Func<CancellationToken, Task<RouteTable?>>? OnRouteTable { get; set; }
+    public Func<object?, CancellationToken, Task<object?>>? OnRouteKey { get; set; }
+    public JoinPolicyKind? JoinPolicy { get; set; }
+    public LoopPolicyOptions? LoopPolicy { get; set; }
+
+    public int ValidateEdgeCalls { get; set; }
+    public int ResolveRedirectCalls { get; set; }
+    public int RouteTableCalls { get; set; }
+    public int RouteKeyCalls { get; set; }
+    public int JoinPolicyCalls { get; set; }
+    public int LoopPolicyCalls { get; set; }
+    public int ObservationCalls { get; set; }
+
+    public override Task<bool?> ValidateEdgeAsync(
+        ISlotComponent sender, ISlotComponent receiver, object? value, CancellationToken ct)
+    {
+        ValidateEdgeCalls++;
+        return OnValidateEdge is { } handler ? handler(sender, receiver, value, ct) : base.ValidateEdgeAsync(sender, receiver, value, ct);
+    }
+
+    public override Task<INodeComponent?> ResolveRedirectAsync(IRuntimeContext context, CancellationToken ct)
+    {
+        ResolveRedirectCalls++;
+        return OnResolveRedirect is { } handler ? handler(context, ct) : base.ResolveRedirectAsync(context, ct);
+    }
+
+    public override Task<RouteTable?> GetRouteTableAsync(CancellationToken ct)
+    {
+        RouteTableCalls++;
+        return OnRouteTable is { } handler ? handler(ct) : base.GetRouteTableAsync(ct);
+    }
+
+    public override Task<object?> ResolveRouteKeyAsync(object? payload, CancellationToken ct)
+    {
+        RouteKeyCalls++;
+        return OnRouteKey is { } handler ? handler(payload, ct) : base.ResolveRouteKeyAsync(payload, ct);
+    }
+
+    public override JoinPolicyKind? GetJoinPolicy()
+    {
+        JoinPolicyCalls++;
+        return JoinPolicy;
+    }
+
+    public override LoopPolicyOptions? GetLoopPolicy()
+    {
+        LoopPolicyCalls++;
+        return LoopPolicy;
+    }
+
+    public override Task OnPipelineObservedAsync(PipelineObservation observation, CancellationToken ct)
+    {
+        ObservationCalls++;
+        return Task.CompletedTask;
+    }
+}
+
+// 组件 handler 全部拒绝的探针节点，于是答案只能来自 helper 的自由模式入口。
+internal sealed class FreeModeNode : ProbeNode
+{
+    public FreeModeNode(string? name, FreeModeProbeHelper helper) : base(name, helper) { }
+
+    public override Task<EngineSignalResult> HandleEngineSignalAsync(
+        EngineSignalContext context, CancellationToken ct)
+        => Task.FromResult(EngineSignalResult.NotHandled);
 }
 
 /// <summary>
@@ -339,7 +449,7 @@ internal sealed class RouterNode : ProbeNode
 /// Redirectable node: answers the ResolveRedirect signal. Returning an upstream node re-runs the whole graph from
 /// it, returning null continues.
 /// </summary>
-internal sealed class RedirectableNode : ProbeNode
+internal class RedirectableNode : ProbeNode
 {
     /// <summary>Redirect decision: given the runtime context, returns the upstream target node (null = continue).</summary>
     public Func<IRuntimeContext, INodeComponent?>? Resolve { get; set; }

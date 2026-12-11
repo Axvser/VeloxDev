@@ -199,8 +199,10 @@ public sealed class DefaultNodeDriver : INodeDriver
         INodeComponent node, IRuntimeContext context, CancellationToken ct)
     {
         var signal = new ReceiveSignal(context);
-        var response = await RuntimeEngine.SignalPortOf(context)
-            .SendAsync(node, signal, RuntimeEngine.RuntimeSignalContext(signal, node, context), ct)
+        var response = await NodeFreeModeDispatch
+            .ReceiveAsync(
+                node, signal, RuntimeEngine.RuntimeSignalContext(signal, node, context),
+                RuntimeEngine.SignalPortOf(context), ct)
             .ConfigureAwait(false);
 
         if (response.Handled) return response.Value;

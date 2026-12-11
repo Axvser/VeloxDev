@@ -477,9 +477,10 @@ internal static class GraphPlanEmitter
     {
         if (options.LoopPolicyResolver is { } resolver) return resolver(header);
 
+        // 节点的自由模式入口（组件 handler 优先，helper 次之）在推断之前回答问题。
         var signal = new ProvideLoopPolicySignal();
-        var response = await signalPort
-            .SendAsync(header, signal, SignalContext(signal, header), ct)
+        var response = await NodeFreeModeDispatch
+            .GetLoopPolicyAsync(header, signal, SignalContext(signal, header), signalPort, ct)
             .ConfigureAwait(false);
         return response.Handled ? response.Value : null;
     }
@@ -499,8 +500,8 @@ internal static class GraphPlanEmitter
         if (options.JoinPolicyResolver is { } resolver) return resolver(node, inputNodes);
 
         var signal = new ProvideJoinPolicySignal();
-        var response = await signalPort
-            .SendAsync(node, signal, SignalContext(signal, node), ct)
+        var response = await NodeFreeModeDispatch
+            .GetJoinPolicyAsync(node, signal, SignalContext(signal, node), signalPort, ct)
             .ConfigureAwait(false);
         if (response.Handled && response.Value is { } supplied) return supplied;
 
