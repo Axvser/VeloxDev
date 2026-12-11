@@ -106,6 +106,41 @@ public sealed class CheckpointDurabilityTests
     }
 
     /// <summary>
+    /// A load that starts while a save holds the lock and the target is transiently absent — the window in which
+    /// <c>File.Replace</c> moves the directory entry — must wait for the save, not report the checkpoint as never
+    /// saved. Regression for a pre-lock <c>File.Exists</c> fast path that read that window as "no checkpoint".
+    /// </summary>
+    [TestMethod]
+    public async Task LoadDuringSave_WaitsWhenTheTargetIsTransientlyAbsent()
+    {
+        var path = Path.Combine(NewDirectory(), "run.json");
+        var saved = Checkpoint(1, entries: 5);
+
+        await new FileCheckpointStore(path).SaveAsync(saved, CancellationToken.None);
+
+        // 模拟保存方的替换窗口：它已创建并持有 .lock，而目标文件此刻不可见。
+        Task<ExecutionCheckpoint?> load;
+        using (var saveInProgress = new FileStream(
+                   path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            File.Delete(path);
+
+            load = new FileCheckpointStore(path).LoadAsync(CancellationToken.None);
+            await Task.Delay(150);
+
+            Assert.IsFalse(
+                load.IsCompleted,
+                "a load must wait for the in-progress save instead of reporting the target as never saved");
+
+            await File.WriteAllTextAsync(path, saved.SerializeCheckpoint());
+        }
+
+        var loaded = await load;
+        Assert.IsNotNull(loaded);
+        Assert.AreEqual(saved.Outputs.Count, loaded.Outputs.Count);
+    }
+
+    /// <summary>
     /// A file with content that is not a checkpoint is corruption and must be reported, not returned as
     /// <see langword="null"/>.
     /// </summary>

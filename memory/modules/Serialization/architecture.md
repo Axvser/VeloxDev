@@ -112,7 +112,7 @@
 - **`FileCheckpointStore` 的落盘是流式的**：同目录临时文件直接接收 `VeloxJsonSerializer.WriteTo(stream, …)`，
   不先拼整份 string/byte[]，`Flush(true)` 后替换目标；读取同样从 `FileStream` 流式反序列化，读者以
   `FileShare.ReadWrite | FileShare.Delete` 打开并重试替换窗口。损坏的非空文件抛 `InvalidDataException`，
-  缺失/空文件才返回 `null`（`CheckpointEx.cs`）。
+  缺失/空文件才返回 `null`；缺失但 `.lock` 已存在时先等锁复查同一窗口（`CheckpointEx.cs`）。
 - **保存默认同步、可 opt-in 线程池**：默认在调用线程上流式同步写（最低分配）；`new FileCheckpointStore(path, offloadWrites: true)`
   在门下用 store 自有的 `ArrayPool<byte>` 缓冲同步序列化，再 `Task.Run` 写盘；UI 线程不被序列化/fsync 堵住，
   缓冲跨保存复用，10k 条目稳态约 37 B/entry（与同步流式同量级）。`VeloxJsonSerializer.WriteToAsync`

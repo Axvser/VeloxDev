@@ -214,8 +214,10 @@ public sealed class FileCheckpointStore : IExecutionCheckpointStore
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            // 没有文件就不创建目录或锁文件：加载一个从未保存过的位置仍然是「无事发生」。
-            if (!File.Exists(Path)) return null;
+            // 从未保存过的位置仍然「无事发生」：既不建目录也不建锁文件。
+            // 但目标可能在保存方替换目录项的瞬间短暂不可见；锁文件一旦创建就不再删除，
+            // 所以「目标缺失 + 锁文件存在」必须等锁后复查，不能据此报告「没保存过」。
+            if (!File.Exists(Path) && !File.Exists(Path + ".lock")) return null;
             using var fileLock = await AcquireFileLockAsync(cancellationToken).ConfigureAwait(false);
             using var stream = await OpenWhenPresentAsync(cancellationToken).ConfigureAwait(false);
             if (stream is null || stream.Length == 0) return null;
