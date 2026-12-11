@@ -10,7 +10,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
 /// <summary>
 /// A run's place: what it has already driven, what those nodes produced, and enough of the run's own state to
-/// carry on from there. Written by <see cref="RuntimeEngine.RunAsync"/> after each node succeeds when a
+/// carry on from there. Written by <see cref="RuntimeEngine.RunAsync(CompiledGraph, IRuntimeContext, CancellationToken, ExecutionCheckpoint?)"/> after each node succeeds when a
 /// <see cref="IExecutionCheckpointStore"/> is configured, and handed back to it to resume.
 /// </summary>
 /// <remarks>
@@ -265,7 +265,7 @@ public sealed class ExecutionCheckpoint
     /// <para>
     /// <b>Why it exists.</b> A checkpoint is filed by <see cref="IRuntimeIdentifiable.RuntimeId"/>, and a graph
     /// that came back from serialization has fresh ones — so resuming onto it is refused by
-    /// <see cref="RuntimeEngine.RunAsync"/>. That refusal is right: those really are different node objects. This
+    /// <see cref="RuntimeEngine.RunAsync(CompiledGraph, IRuntimeContext, CancellationToken, ExecutionCheckpoint?)"/>. That refusal is right: those really are different node objects. This
     /// is the host's opt-in that says <i>I know they are, and here is the mapping</i> — positional, because the
     /// traversal order is the one thing the same structure always shares.
     /// </para>

@@ -17,7 +17,7 @@ public sealed class WorkflowRunContext : IDisposable
 
     internal WorkflowRunContext(RuntimeContext context) => Context = context;
 
-    /// <summary>The context to pass to <see cref="RuntimeEngine.RunAsync"/>.</summary>
+    /// <summary>The context to pass to <see cref="RuntimeEngine.RunAsync(CompiledGraph, IRuntimeContext, CancellationToken, ExecutionCheckpoint?)"/>.</summary>
     public RuntimeContext Context { get; }
 
     /// <summary>Creates a run context whose run-scoped services are populated from the tree's graph scope.</summary>

@@ -15,7 +15,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <para>
 /// <b><see cref="WaitAsync"/> must honour the token, and cancellation must <i>throw</i>.</b> Returning normally on
 /// cancellation would leave the caller looping, and a run stopped by the host while paused has to end rather than
-/// hang: <see cref="RuntimeEngine.RunAsync"/> already turns <see cref="System.OperationCanceledException"/> into
+/// hang: <see cref="RuntimeEngine.RunAsync(CompiledGraph, IRuntimeContext, CancellationToken, ExecutionCheckpoint?)"/> already turns <see cref="System.OperationCanceledException"/> into
 /// <c>Status = "Stopped"</c>.
 /// </para>
 /// <para>

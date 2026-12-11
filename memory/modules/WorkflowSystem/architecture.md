@@ -158,7 +158,7 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 
 **计划是唯一编译产物**：没有段树，也没有“PNFJ 快路径 / 通用路径”两条运行时。`Pnfj`、`SeriesParallel`、`Dag`、`Cyclic` 都发一份 `GraphPlan`；`CompiledGraph.Plan` 是它，`Mode` / `Capabilities` 只是镜像。`GeneralGraphExecutor` 对“单入单出的无环链”有一条内部快路径：按 `Order` 逐节点驱动；遇到重定向复位或前驱产物缺失就交回完整调度器，行为不变。
 
-**扇出是并发的**：一轮就绪批次里，各分支以异步交错执行（不是线程并行，也不离开宿主的 `SynchronizationContext`），每分支一个 `BranchRuntimeContext` 门面；`MaxParallelBranches` 限制一批。**并发的取舍、确定性政策、以及「为什么不能用 `AsyncLocal`」——见 [compiler-execution.md](compiler-execution.md)。**
+**扇出是并发的**：一轮就绪批次里，各分支以异步交错执行，每分支一个 `BranchRuntimeContext` 门面；`MaxParallelBranches` 限制一批。默认 `ExecutionThreading.Inline` 不离开宿主的 `SynchronizationContext`；显式选择 `ExecutionThreading.ThreadPool` 时，只有节点体经 `ThreadPoolScheduler` 跑在线程池上，其余接缝回到捕获的宿主上下文，见 [runtime-threading.md](runtime-threading.md)。**并发的取舍、确定性政策、以及「为什么不能用 `AsyncLocal`」——见 [compiler-execution.md](compiler-execution.md)。**
 
 **执行引擎只依赖接口**：`RuntimeEngine` 与 `GeneralGraphExecutor` 从 context 读取 `IRuntimeServices`（gate / observer / retry / error sink / compensation / checkpoint / fan-out / host redirect / logs / timeouts / join & loop 策略）与 `IRuntimeState`（绑定表、当前节点、完成列表、checkpoint 快照、序列与幂等键写侧）。节点面是 `IRuntimeContext` 的组合面：`ITaskContext`（`Input`/`Attempt`/`CurrentOrder`/`Status`）+ `IRunIdentity` + `IRunProgress` + `IRunLog` + `IDataflowContext` + `ISharedVariables` + `IRedirectState`。`RuntimeContext` 与 `BranchRuntimeContext` 实现并转发；自定义 context 只需实现节点实际读取的组合面。宿主服务通过 `IGraphServiceHost` / `IRunServiceHost` / `ICompileServiceHost` 接入；`ContainerTreeHelper` 是 graph scope 的宿主与转发入口，执行面按 run → compile → graph → application 解析，事件面固定 graph scope。`BranchRuntimeContext` 也实现 `IRunServiceHost`。
 

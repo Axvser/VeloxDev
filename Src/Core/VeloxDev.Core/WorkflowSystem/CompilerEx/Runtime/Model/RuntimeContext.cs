@@ -287,7 +287,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     public IExecutionCompensation? Compensation { get; set; }
 
     /// <summary>
-    /// The run this session belongs to. <c>null</c> (the default) lets <see cref="RuntimeEngine.RunAsync"/> assign
+    /// The run this session belongs to. <c>null</c> (the default) lets <see cref="RuntimeEngine.RunAsync(CompiledGraph, IRuntimeContext, CancellationToken, ExecutionCheckpoint?)"/> assign
     /// a new id, or adopt the checkpoint's id when resuming; a non-empty id must match the checkpoint being resumed.
     /// </summary>
     public string? RunId { get; set; }
@@ -354,7 +354,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
 
     /// <summary>
     /// Where the run's place is written down after each node succeeds; <c>null</c> (the default) keeps no place.
-    /// Pair it with <see cref="RuntimeEngine.RunAsync"/>'s <c>resumeFrom</c> to carry a run across a stop.
+    /// Pair it with <see cref="RuntimeEngine.RunAsync(CompiledGraph, IRuntimeContext, CancellationToken, ExecutionCheckpoint?)"/>'s <c>resumeFrom</c> to carry a run across a stop.
     /// </summary>
     /// <seealso cref="IExecutionCheckpointStore"/>
     public IExecutionCheckpointStore? CheckpointStore { get; set; }
@@ -613,11 +613,18 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     // 把节点自己报的这条交给宿主的 sink。node 由调用方给出，不查会话 —— 扇出里门面自带当前节点，
     // 问会话要会被交错的分支互相覆盖。报告不得失败：sink 抛异常只换回一行日志（同 NotifyErrorAsync）。
     // 令牌恒为 None：这是记录而不是可打断的工作，且这条调用发生在节点帧里、拿不到运行令牌。
-    internal async Task ReportNodeAsync(INodeComponent? node, ExecutionReportLevel level, string message)
+    internal Task ReportNodeAsync(INodeComponent? node, ExecutionReportLevel level, string message)
     {
-        if (ErrorSink is not { } sink) return;
+        if (ErrorSink is not { } sink) return Task.CompletedTask;
         var order = TryGetCompileInfo(node, out var info) ? info!.Order : -1;
         var record = new ExecutionError(ExecutionFailurePhase.Node, node, message, null, Attempt, order, level);
+
+        // 节点体可能在池线程上报错；sink 属于宿主，记录必须回捕获的上下文。
+        return ThreadPoolScheduler.DispatchIfOffloaded(() => WriteNodeReportAsync(sink, record));
+    }
+
+    private async Task WriteNodeReportAsync(IExecutionErrorSink sink, ExecutionError record)
+    {
         try
         {
             await sink.OnErrorAsync(record, CancellationToken.None);
