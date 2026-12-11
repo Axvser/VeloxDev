@@ -1,12 +1,12 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
-		<LangVersion>latest</LangVersion>
+		<TargetFrameworks>netstandard2.0;net8.0;net11.0</TargetFrameworks>
+		<LangVersion>15.0</LangVersion>
 		<Nullable>enable</Nullable>
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
-		<!-- 见 VeloxDev.Core.csproj：net8.0 那一档承载裁剪/AOT 契约，分析器常开。 -->
-		<IsAotCompatible Condition="'$(TargetFramework)' == 'net8.0'">true</IsAotCompatible>
+		<!-- 见 VeloxDev.Core.csproj：net8.0 / net11.0 那几档承载裁剪/AOT 契约，分析器常开。 -->
+		<IsAotCompatible Condition="'$(TargetFramework)' == 'net8.0' Or '$(TargetFramework)' == 'net11.0'">true</IsAotCompatible>
 		<Title>VeloxDev.Extensions.Agent</Title>
 		<Version>14.2.0</Version>
 		<Authors>Axvser</Authors>

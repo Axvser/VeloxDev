@@ -34,7 +34,7 @@
 | 拦截未标记的成员 | 生成器只把**被标记的 public 成员**放进镜像接口（`AopSurface.GenerateSource` 里 `OfType<FieldDeclarationSyntax>()` / `OfType<PropertyDeclarationSyntax>()` / `OfType<MethodDeclarationSyntax>()` 三个分支） |
 | 非 public 成员「至少能编译」 | **静默失效**：类被判为 AOP 类（`AnalizeHelper.IsAopClass` 按类回答 yes），接口里却没有那个成员，`Aop()` 照常返回、调用照常直达真身 —— 没有诊断、没有异常 |
 | 标了重载方法 / 表达式体属性 | **生成代码编译失败**（CS0102 / CS0548），不是运行期问题 —— 见 §七·1、§七·2 |
-| 在 `netstandard2.0` / `net461` 上降级 | **不存在**。这些 .cs 全部包在 `#if NET` 里，而 `Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的 `TargetFrameworks` 是 `netstandard2.0;netframework4.6.1;net5.0;netcoreapp3.0;net8.0` ⇒ 前两个 TFM 上这个命名空间**根本不存在**（编译器报「类型不存在」，不是运行期静默降级） |
+| 在 `netstandard2.0` / `net461` 上降级 | **不存在**。这些 .cs 全部包在 `#if NET` 里，而 `Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的 `TargetFrameworks` 是 `netstandard2.0;netframework4.6.1;net5.0;netcoreapp3.0;net8.0;net11.0` ⇒ 前两个 TFM 上这个命名空间**根本不存在**（编译器报「类型不存在」，不是运行期静默降级） |
 
 **Core 与适配器都不消费它**：`Src/Adapters/` 下没有任何一处引用 `VeloxDev.AspectOriented`；`Src/` 里提到这个命名空间的只有它自己的契约（`Interfaces/AspectOriented/IAspectOriented.cs`）、生成器（`AopSurface.cs`/`AopWriter.cs`/`Analizer.cs` 里的字符串）与测试。使用者是 `Examples/AOP/WPF`、`Examples/AOP/Avalonia` 与 `skills/veloxdev-add-aspects/SKILL.md`。它是**纯对外能力**，没有内部回归压力。
 
