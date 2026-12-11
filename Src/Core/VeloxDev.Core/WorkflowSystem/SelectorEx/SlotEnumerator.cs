@@ -680,19 +680,18 @@ public partial class SlotEnumerator<TSlot> : IConditionalSlotProvider<TSlot>, IC
         _memberName = memberName;
 
         // 把本枚举器交给持有节点的调用方 —— 条目的名字在我身上，而我的属性名只有节点知道。
-        if (parent?.GetHelper() is IConditionalSlotProviders registry
-            && !registry.Providers.Contains(this))
+        if (parent?.GetHelper() is IConditionalSlotRegistry registry)
         {
-            registry.Providers.Add(this);
+            registry.Register(this);
         }
     }
 
     /// <inheritdoc />
     public void Uninstall()
     {
-        if (Parent?.GetHelper() is IConditionalSlotProviders registry)
+        if (Parent?.GetHelper() is IConditionalSlotRegistry registry)
         {
-            registry.Providers.Remove(this);
+            registry.Unregister(this);
         }
 
         FlushDeferredRemovals();

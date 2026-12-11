@@ -74,7 +74,7 @@
 - 只有容器 Helper 转发；显式 `<THelper>` / `SetHelper` 是 OOP 出口。
 - 事件面是 graph 生命周期；run 专属事件不存在。
 - 未挂树的组件没有容器上下文，不解析 application locator；绑定必须落在树上。
-- `INodeMoveEvents`、`INodeDeltaMove`、`ITreePointerTarget`、`IConditionalSlotProviders` 是分配优化能力，不是定制面，不转服务。
+- `INodeMoveEvents`、`INodeDeltaMove`、`ITreePointerTarget` 是分配优化能力，不是定制面，不转服务；`IConditionalSlotRegistry` 同样留在 helper 上，`NodeHelper<T>` 的 `Register` / `Unregister` 可重写。
 - `Viewport` 属性 setter 经 `Virtualize` 进入 handler 链；`VisibleItems` 是虚拟化输出，不是定制面。
 - 旧 `INodeReceiveBehavior` / `ITreeBehavior` / `ISlotBehavior` / `ILinkBehavior` 仍作为兼容路径保留；新接口优先。
 

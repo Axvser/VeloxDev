@@ -53,6 +53,8 @@
 > ⚠ **组件落位的事件里，`Anchor` 必须是完整落位 —— 图层（`Anchor.Layer`）跟着走。** 造值一律 `new Anchor(x, y, 源.Layer)`，不要 `new Anchor(x, y, 0)`（`StandardMove:120` 就是这么写的，测试钉住 layer=7 往返）。例外只有两处：**指针位置**（`PointerEventArgs.Position` 的 `Layer` 取来源视图的图层，但喂给 `SetPointerCommand` 的那个 anchor 仍是 0）；以及指针变成**虚拟连线终点**时 —— 那一处由 `StandardSetPointer` 统一取**起点那一端**的图层（七家适配器交上来的锚带不带图层都不影响结果）。
 > ⚠ **模型层事件经「能力接口」暴露，不加进 `I<Kind>Helper`** —— 往那个接口加成员会打断每一个实现者。
 > `NodeHelper<T>` / `SlotHelper<T>` / `TreeHelper<T>` 已实现能力接口，自定义 Helper 继承即得；订阅时要转型。
+> `IConditionalSlotRegistry` 的 `Providers` / `Register` / `Unregister` 可重写 —— 自定义 Helper 可以换掉枚举器的存放与读取方式。
+> `SetHelper` 只重挂生成出来的 `[VeloxProperty]` 枚举器；手写 `Install` 的枚举器要自己重新 `Install` 到新 helper 上。
 > `Connecting` 与 `ValidateConnection` 是**复合**关系：事件先问（可逐次否决），校验器再问（Helper 的规则），任一说不就不连。
 > ⚠ **命中还要避开节点框**：卡片是不透明的，压在它下面的那段线**没画出来**，因此也不应答 —— `LinkHitTestEx.HitTestVisibleLinks` 在返回之前查一次「这点上面盖着哪张卡」。**端口是例外**：离这条线自己端口 `DefaultHitRadius` 以内仍然算命中（端口就画在卡片边缘上，停在端口上就是冲着这条线去的）。
 > ⚠ **命中门不是 `IsRenderReady()`**（要求锚点已测量）。命中要对着视图**画出来的**那条曲线（`PublishCurve` 发布的运行期几何）—— 用「曲线有没有被发布」当门，不是「锚点测过没有」。

@@ -101,7 +101,7 @@
 7. **输入/输出插槽按通道拆的逻辑现在在适配器 `WorkflowPresentation`**：`InputSlotsOf`（只带 source 标志、
    排除任何 target 标志）与 `OutputSlotsOf`（带 target 标志）
    （`Src/Adapters/VeloxDev.Razor/WorkflowSystem/AttachedBehaviors/WorkflowPresentation.cs` 的 `InputSlotsOf` / `OutputSlotsOf`），
-   插槽显示名走 `IConditionalSlotProviders`（`SlotNamesOf`，理由在其 `<remarks>`）。
+   插槽显示名走 `IConditionalSlotRegistry`（`SlotNamesOf`，理由在其 `<remarks>`）。
    两处尺寸仍在 tree-view 标记里写死：输入 `SlotSize="18"`、输出 `SlotSize="14"`
    （`workflow-tree-view/TemplateClass.razor` 的 `RenderGenericNode`），而 slot-view 自己的默认是 `IconSize = 20`
    （`workflow-slot-view/TemplateClass.razor.cs` 的 `IconSize`）—— **改插槽大小要改的是 tree-view 这两个字面量**，

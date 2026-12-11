@@ -635,6 +635,8 @@ namespace VeloxDev.Generators.Writers
                 ? string.Empty
                 : initializeCoreBody;
             var entryRegistration = GenerateCompileEntryPointRegistration(model.TargetClassSymbol);
+            var unregisterBody = GenerateSlotEnumeratorUnregisterBody(model);
+            var reinstallBody = GenerateSlotEnumeratorReinstallBody(model);
 
             return $$"""
                 private bool __veloxWorkflowInitializationStarted;
@@ -689,6 +691,7 @@ namespace VeloxDev.Generators.Writers
                 {
                     if (global::System.Object.ReferenceEquals(Helper, helper)) return;
                     __veloxWorkflowInitializationStarted = true;
+                    {{unregisterBody}}
                     if (__veloxWorkflowHelperInstalled)
                     {
                         Helper.Uninstall(({{componentType}})this);
@@ -696,8 +699,47 @@ namespace VeloxDev.Generators.Writers
                     Helper = helper;
                     helper.Install(({{componentType}})this);
                     __veloxWorkflowHelperInstalled = true;
+                    {{reinstallBody}}
                 }
                 """;
+        }
+
+        // 换 helper 前先从旧 helper 摘掉生成的枚举器；旧 helper 不是注册表时什么都不做。
+        private string GenerateSlotEnumeratorUnregisterBody(WorkflowAttributeModel model)
+        {
+            if (model.WorkflowType != 2) return string.Empty;
+
+            var sb = new StringBuilder();
+            var wroteHeader = false;
+            foreach (var m in GetNodeInitMembers(model.TargetClassSymbol))
+            {
+                if (!m.IsSlotEnumerator) continue;
+                if (!wroteHeader)
+                {
+                    sb.AppendLine("if (Helper is global::VeloxDev.WorkflowSystem.IConditionalSlotRegistry previousRegistry)");
+                    sb.AppendLine("{");
+                    wroteHeader = true;
+                }
+                sb.AppendLine($"    if ({m.FieldName} is not null) previousRegistry.Unregister({m.FieldName});");
+            }
+            if (!wroteHeader) return string.Empty;
+
+            sb.AppendLine("}");
+            return sb.ToString().TrimEnd();
+        }
+
+        // 新 helper 装好后把生成的枚举器重新挂上去。
+        private string GenerateSlotEnumeratorReinstallBody(WorkflowAttributeModel model)
+        {
+            if (model.WorkflowType != 2) return string.Empty;
+
+            var sb = new StringBuilder();
+            foreach (var m in GetNodeInitMembers(model.TargetClassSymbol))
+            {
+                if (!m.IsSlotEnumerator) continue;
+                sb.AppendLine($"if ({m.FieldName} is not null) {m.FieldName}.Install(this, \"{m.PropertyName}\");");
+            }
+            return sb.ToString().TrimEnd();
         }
 
         private void GenerateTreeBody(StringBuilder sb, TreeAttributeModel model)
