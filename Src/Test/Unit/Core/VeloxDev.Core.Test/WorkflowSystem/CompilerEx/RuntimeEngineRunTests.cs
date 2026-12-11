@@ -1,12 +1,13 @@
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
+using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 
 /// <summary>
 /// Runtime engine contract: drives nodes along compiled segments; the engine owns downstream dispatch (never
-/// triggers ReceiveCommand/BroadcastCommand). ReceiveAsync return values are written back into the session Data
-/// for downstream reads; fan-out is "structurally parallel, executed in order + source payload restore";
-/// multi-input joins aggregate each upstream's output into an IGroupData; terminal/error decide the final state.
+/// triggers ReceiveCommand/BroadcastCommand). ReceiveAsync return values are threaded into the next node's input and
+/// into the session Result; fan-out is "structurally parallel, executed in order + source payload restore";
+/// multi-input joins expose every upstream output through <see cref="NodeInput"/>; terminal/error decide the final state.
 /// </summary>
 [TestClass]
 public class RuntimeEngineRunTests
@@ -30,12 +31,12 @@ public class RuntimeEngineRunTests
         Assert.HasCount(1, c.Calls);
 
         // 数据链:每个节点收到的是上一个节点的返回值。
-        Assert.IsNull(a.Calls[0].Data, "first node receives the seed (null)");
-        Assert.AreEqual("A", b.Calls[0].Data, "B must receive A's output");
-        Assert.AreEqual("B", c.Calls[0].Data, "C must receive B's output");
+        Assert.IsNull(a.Calls[0].Input.Value, "first node receives the seed (null)");
+        Assert.AreEqual("A", b.Calls[0].Input.Value, "B must receive A's output");
+        Assert.AreEqual("B", c.Calls[0].Input.Value, "C must receive B's output");
         Assert.IsTrue(a.Calls[0].Compiled && b.Calls[0].Compiled && c.Calls[0].Compiled,
             "compiled driving passes an IRuntimeContext (IsCompilePhase == false)");
-        Assert.AreEqual("C", session.Data, "session Data ends as the last node's output");
+        Assert.AreEqual("C", session.Result, "session Result is the last node's output");
 
         // ReceiveAsync hands the same run session to every node.
         Assert.IsTrue(a.ReceivedContexts.Count == 1 && ReferenceEquals(a.ReceivedContexts[0], session));
@@ -82,12 +83,12 @@ public class RuntimeEngineRunTests
         Assert.HasCount(1, b.Calls);
 
         // 两条分支都必须读到同一个源负载,而不是前一条分支的输出。
-        Assert.AreEqual("SRC", a.Calls[0].Data, "first branch receives the fan-out source payload");
-        Assert.AreEqual("SRC", b.Calls[0].Data, "second branch must NOT see the first branch's output");
+        Assert.AreEqual("SRC", a.Calls[0].Input.Value, "first branch receives the fan-out source payload");
+        Assert.AreEqual("SRC", b.Calls[0].Input.Value, "second branch must NOT see the first branch's output");
     }
 
     [TestMethod]
-    public async Task JoinWithTwoUpstreams_ReceivesGroupDataKeyedBySourceNode()
+    public async Task JoinWithTwoUpstreams_ReceivesNodeInputKeyedBySourceNode()
     {
         object? joinPayload = "unset";
         var p = new ProbeNode("p") { Handler = (_, _) => "SRC" };
@@ -97,8 +98,8 @@ public class RuntimeEngineRunTests
         {
             Handler = (ctx, _) =>
             {
-                joinPayload = ctx.Data;
-                return ctx.Data;
+                joinPayload = ctx.Input;
+                return ctx.Input;
             },
         };
         ProbeGraph.Wire(p, a);
@@ -110,11 +111,10 @@ public class RuntimeEngineRunTests
         var session = await ProbeGraph.RunAsync(graph);
 
         Assert.AreEqual("Completed", session.Status);
-        Assert.IsInstanceOfType(joinPayload, typeof(IGroupData), "join node should receive an IGroupData");
-        var group = Assert.IsInstanceOfType<IGroupData>(joinPayload);
-        Assert.AreEqual(2, group.Count);
-        Assert.IsTrue(group.TryGetValue(a, out var va) && Equals(va, "AV"), "group must carry upstream A's output");
-        Assert.IsTrue(group.TryGetValue(b, out var vb) && Equals(vb, "BV"), "group must carry upstream B's output");
+        var input = Assert.IsInstanceOfType<NodeInput>(joinPayload, "join node should receive the join shape");
+        Assert.AreEqual(2, input.Count);
+        Assert.IsTrue(input.TryGetNode(a, out var va) && Equals(va, "AV"), "input must carry upstream A's output");
+        Assert.IsTrue(input.TryGetNode(b, out var vb) && Equals(vb, "BV"), "input must carry upstream B's output");
     }
 
     [TestMethod]

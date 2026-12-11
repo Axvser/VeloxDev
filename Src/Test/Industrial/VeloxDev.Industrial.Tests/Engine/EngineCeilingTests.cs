@@ -74,7 +74,7 @@ public sealed class EngineCeilingTests
                 try
                 {
                     await Task.Delay(1, cancellationToken).ConfigureAwait(false);
-                    return context.Data;
+                    return context.Input.Value;
                 }
                 finally
                 {

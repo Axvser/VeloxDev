@@ -1,4 +1,5 @@
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
+using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 
@@ -36,8 +37,8 @@ public class CompileToReverseTests
 
         Assert.AreEqual("Completed", reverseSession.Status);
         Assert.IsTrue(reverseSession.TargetReached, "linear target must be reached");
-        Assert.AreEqual("B", reverseSession.Data, "reverse run must end with the target's own output");
-        Assert.AreEqual("B", forwardSession.Data, "must equal the forward run's result for the same node");
+        Assert.AreEqual("B", reverseSession.Result, "reverse run must end with the target's own output");
+        Assert.AreEqual("B", forwardSession.Result, "must equal the forward run's result for the same node");
         CollectionAssert.AreEqual(
             forward.Entries.SelectMany(e => e is ChainSegment c ? c.Nodes : []).Cast<ProbeNode>().ToArray(),
             reverse.Entries.SelectMany(e => e is ChainSegment c ? c.Nodes : []).Cast<ProbeNode>().ToArray());
@@ -62,7 +63,7 @@ public class CompileToReverseTests
 
         Assert.AreEqual("Completed", session.Status);
         Assert.IsTrue(session.TargetReached, "selecting the target's branch must reach the target");
-        Assert.AreEqual("A-result", session.Data);
+        Assert.AreEqual("A-result", session.Result);
         Assert.IsEmpty(b1.Calls, "sibling branch B must not run");
         var branch = graph.Entries.OfType<BranchSegment>().SingleOrDefault();
         Assert.IsNotNull(branch, "the router keeps real BranchSegment semantics (not flattened)");
@@ -94,12 +95,12 @@ public class CompileToReverseTests
         Assert.IsFalse(session.TargetReached, "the target's branch was not selected → target must NOT be reached");
         Assert.IsEmpty(target.Calls, "the target must not be driven");
         Assert.IsEmpty(a1.Calls, "the target's branch head must not be driven");
-        Assert.IsNull(session.Data, "no value may be fabricated when the target is unreached");
+        Assert.IsNull(session.Result, "no value may be fabricated when the target is unreached");
         Assert.HasCount(1, router.Calls, "the router itself is still driven before its decision");
     }
 
     [TestMethod]
-    public async Task FanOutJoin_TargetAfterJoin_CompilesConeFunnel_GroupDataAtJoin()
+    public async Task FanOutJoin_TargetAfterJoin_CompilesConeFunnel_NodeInputAtJoin()
     {
         object? joinPayload = "unset";
         var p = new ProbeNode("p") { Handler = (_, _) => "SRC" };
@@ -107,7 +108,7 @@ public class CompileToReverseTests
         var b = new ProbeNode("b") { Handler = (_, _) => "BV" };
         var join = new ProbeNode("join")
         {
-            Handler = (ctx, _) => { joinPayload = ctx.Data; return "J"; },
+            Handler = (ctx, _) => { joinPayload = ctx.Input; return "J"; },
         };
         var target = new ProbeNode("target") { Handler = (_, _) => "T" };
         ProbeGraph.Wire(p, a);
@@ -121,14 +122,13 @@ public class CompileToReverseTests
 
         Assert.AreEqual("Completed", session.Status);
         Assert.IsTrue(session.TargetReached, "target after the funnel join must be reached");
-        Assert.AreEqual("T", session.Data);
-        Assert.IsInstanceOfType<IGroupData>(joinPayload);
-        var group = Assert.IsInstanceOfType<IGroupData>(joinPayload);
-        Assert.IsTrue(group.TryGetValue(a, out var va) && Equals(va, "AV"), "join aggregates branch a");
-        Assert.IsTrue(group.TryGetValue(b, out var vb) && Equals(vb, "BV"), "join aggregates branch b");
+        Assert.AreEqual("T", session.Result);
+        var joinInput = Assert.IsInstanceOfType<NodeInput>(joinPayload);
+        Assert.IsTrue(joinInput.TryGetNode(a, out var va) && Equals(va, "AV"), "join aggregates branch a");
+        Assert.IsTrue(joinInput.TryGetNode(b, out var vb) && Equals(vb, "BV"), "join aggregates branch b");
         // 两条平行分支读到的都是同一个源负载(扇出语义在锥内保留)。
-        Assert.AreEqual("SRC", a.Calls[0].Data);
-        Assert.AreEqual("SRC", b.Calls[0].Data);
+        Assert.AreEqual("SRC", a.Calls[0].Input.Value);
+        Assert.AreEqual("SRC", b.Calls[0].Input.Value);
     }
 
     [TestMethod]
@@ -139,7 +139,7 @@ public class CompileToReverseTests
         var e2 = new ProbeNode("e2") { Handler = (_, _) => "E2" };
         var target = new ProbeNode("target")
         {
-            Handler = (ctx, _) => { targetPayload = ctx.Data; return "N"; },
+            Handler = (ctx, _) => { targetPayload = ctx.Input; return "N"; },
         };
         ProbeGraph.Wire(e1, target);
         ProbeGraph.Wire(e2, target);
@@ -149,11 +149,10 @@ public class CompileToReverseTests
 
         Assert.AreEqual("Completed", session.Status);
         Assert.IsTrue(session.TargetReached, "two-source funnel must reach the target");
-        Assert.AreEqual("N", session.Data);
-        Assert.IsInstanceOfType<IGroupData>(targetPayload);
-        var group = Assert.IsInstanceOfType<IGroupData>(targetPayload);
-        Assert.IsTrue(group.TryGetValue(e1, out var v1) && Equals(v1, "E1"), "target sees source e1 output");
-        Assert.IsTrue(group.TryGetValue(e2, out var v2) && Equals(v2, "E2"), "target sees source e2 output");
+        Assert.AreEqual("N", session.Result);
+        var targetInput = Assert.IsInstanceOfType<NodeInput>(targetPayload);
+        Assert.IsTrue(targetInput.TryGetNode(e1, out var v1) && Equals(v1, "E1"), "target sees source e1 output");
+        Assert.IsTrue(targetInput.TryGetNode(e2, out var v2) && Equals(v2, "E2"), "target sees source e2 output");
 
         // 顶层是一条入口扇出(ParallelSegment)再汇合到 target。
         var parallel = graph.Entries.OfType<ParallelSegment>().SingleOrDefault();
@@ -172,7 +171,7 @@ public class CompileToReverseTests
 
         Assert.AreEqual("Completed", session.Status);
         Assert.IsTrue(session.TargetReached, "an entry-less leaf is trivially reached");
-        Assert.AreEqual("leaf", session.Data);
+        Assert.AreEqual("leaf", session.Result);
         Assert.HasCount(1, leaf.Calls);
     }
 

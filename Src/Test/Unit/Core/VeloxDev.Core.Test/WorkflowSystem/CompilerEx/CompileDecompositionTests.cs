@@ -136,7 +136,7 @@ public class CompileDecompositionTests
         Assert.IsNotNull(tailChain, "the common downstream of both fan-out branches continues as a chain");
         CollectionAssert.AreEqual(new INodeComponent[] { join }, tailChain!.Nodes.ToArray());
 
-        // 汇合点编译身份登记了多分支出口(运行期据此聚合 GroupData)。
+        // 汇合点编译身份登记了多分支出口(运行期据此聚合 NodeInput 的到达集合)。
         Assert.IsNotNull(join.CompileContext, "join node must receive a compile identity");
         Assert.IsNotNull(join.CompileContext!.InputNodes, "join should be registered with its input sources");
         Assert.AreEqual(2, join.CompileContext.InputNodes!.Count);

@@ -14,8 +14,8 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 // 每个节点记录自己每次被驱动的调用(ProbeCall),供断言"驱动顺序/每 pass 数据/重定向跳段"。
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// <summary>Record of one ReceiveAsync drive: the driven node, the runtime pass attempt, the input data received, and the phase.</summary>
-internal readonly record struct ProbeCall(ProbeNodeBase Node, int Attempt, object? Data, bool Compiled);
+/// <summary>Record of one ReceiveAsync drive: the driven node, the runtime pass attempt, the node input received, and the phase.</summary>
+internal readonly record struct ProbeCall(ProbeNodeBase Node, int Attempt, NodeInput Input, bool Compiled);
 
 /// <summary>No-op IVeloxCommand: countable, with an optional Execute hook (models ReceiveCommand dispatch).</summary>
 internal sealed class TestCommand : IVeloxCommand
@@ -98,7 +98,7 @@ internal sealed class ProbeHelper : NodeHelper<ProbeNodeBase>
         var call = new ProbeCall(
             owner,
             Attempt: context is IRuntimeContext rc ? rc.Attempt : 0,
-            Data: context.Data,
+            Input: context.Input,
             Compiled: context is IRuntimeContext);
         owner.Calls.Add(call);
         owner.ReceivedContexts.Add(context);
@@ -127,7 +127,7 @@ internal abstract class ProbeNodeBase : INodeComponent, IEngineSignalHandler
     /// <summary>Drive records (runtime ReceiveAsync only; compile-time AccessAsync is not recorded).</summary>
     public List<ProbeCall> Calls { get; } = new(1);
 
-    /// <summary>Node business logic: input context → return value (written to context.Data for downstream).</summary>
+    /// <summary>Node business logic: input context → return value (the engine threads it to the next drive).</summary>
     public Func<ITaskContext, CancellationToken, object?>? Handler { get; set; }
 
     /// <summary>

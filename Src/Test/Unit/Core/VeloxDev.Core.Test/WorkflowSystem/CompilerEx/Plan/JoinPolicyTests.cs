@@ -29,15 +29,16 @@ public class JoinPolicyTests
         PlanRuntimeHarness.Find(spec, "s").Handler = (_, _) => "S";
         PlanRuntimeHarness.Find(spec, "a").Handler = (_, _) => "A";
         PlanRuntimeHarness.Find(spec, "b").Handler = (_, _) => "B";
-        ((ProbeNodeBase)j).Handler = (ctx, _) => { seen = ctx.Data; return "J"; };
+        ((ProbeNodeBase)j).Handler = (ctx, _) => { seen = ctx.Input; return "J"; };
 
         var graph = PlanRuntimeHarness.Compile(spec, DagWithJoin(j, JoinPolicyKind.WaitAll));
         var context = await PlanRuntimeHarness.RunAsync(graph);
 
         Assert.AreEqual("Completed", context.Status);
         Assert.HasCount(1, ((ProbeNodeBase)j).Calls);
-        Assert.IsInstanceOfType(seen, typeof(IGroupData));
-        Assert.HasCount(2, (IGroupData)seen!);
+        var input = Assert.IsInstanceOfType<NodeInput>(seen);
+        Assert.IsTrue(input.IsJoin);
+        Assert.HasCount(2, input.Arrivals);
     }
 
     [TestMethod]
@@ -74,7 +75,7 @@ public class JoinPolicyTests
         PlanRuntimeHarness.Find(spec, "b").Handler = (_, _) => "B";
 
         object? seen = null;
-        ((ProbeNodeBase)j).Handler = (ctx, _) => { seen = ctx.Data; return "J"; };
+        ((ProbeNodeBase)j).Handler = (ctx, _) => { seen = ctx.Input; return "J"; };
 
         var graph = PlanRuntimeHarness.Compile(spec, GraphMode.Dag);
         var context = await PlanRuntimeHarness.RunAsync(graph);
@@ -83,7 +84,10 @@ public class JoinPolicyTests
         Assert.HasCount(0, ((ProbeNodeBase)PlanRuntimeHarness.Find(spec, "a")).Calls,
             "the unselected router branch is never driven");
         Assert.HasCount(1, ((ProbeNodeBase)j).Calls);
-        Assert.AreEqual("B", seen, "one active input keeps the raw value");
+        var input = Assert.IsInstanceOfType<NodeInput>(seen);
+        Assert.IsTrue(input.IsJoin, "one active arrival does not collapse the declared join shape");
+        Assert.AreEqual(1, input.Count);
+        Assert.AreEqual("B", input.Value, "one active input keeps the raw value");
     }
 
     [TestMethod]
@@ -96,14 +100,16 @@ public class JoinPolicyTests
         PlanRuntimeHarness.Find(spec, "s").Handler = (_, _) => "S";
         PlanRuntimeHarness.Find(spec, "a").Handler = (_, _) => "A";
         PlanRuntimeHarness.Find(spec, "b").Handler = (_, _) => "B";
-        ((ProbeNodeBase)j).Handler = (ctx, _) => { seen = ctx.Data; return "J"; };
+        ((ProbeNodeBase)j).Handler = (ctx, _) => { seen = ctx.Input; return "J"; };
 
         var graph = PlanRuntimeHarness.Compile(spec, DagWithJoin(j, JoinPolicyKind.WaitAny));
         var context = await PlanRuntimeHarness.RunAsync(graph);
 
         Assert.AreEqual("Completed", context.Status);
         Assert.HasCount(1, ((ProbeNodeBase)j).Calls, "WaitAny never re-fires");
-        Assert.AreEqual("A", seen, "both arrivals are observed in one round; the plan order decides");
+        var input = Assert.IsInstanceOfType<NodeInput>(seen);
+        Assert.AreEqual(1, input.Count);
+        Assert.AreEqual("A", input.Value, "both arrivals are observed in one round; the plan order decides");
     }
 
     [TestMethod]
@@ -144,7 +150,7 @@ public class JoinPolicyTests
         d.Handler = (_, _) => "D";
 
         object? seenByE = null;
-        ((ProbeNodeBase)e).Handler = (ctx, _) => { seenByE = ctx.Data; return "E"; };
+        ((ProbeNodeBase)e).Handler = (ctx, _) => { seenByE = ctx.Input; return "E"; };
 
         var graph = PlanRuntimeHarness.Compile(spec, GraphMode.Dag);
         var context = await PlanRuntimeHarness.RunAsync(graph);
@@ -153,7 +159,10 @@ public class JoinPolicyTests
         Assert.HasCount(1, ((ProbeNodeBase)a).Calls);
         Assert.HasCount(0, ((ProbeNodeBase)b).Calls);
         Assert.HasCount(0, ((ProbeNodeBase)d).Calls);
-        Assert.AreEqual("C", seenByE, "only the active producer feeds the join");
+        var input = Assert.IsInstanceOfType<NodeInput>(seenByE);
+        Assert.IsTrue(input.IsJoin);
+        Assert.AreEqual(1, input.Count, "only the active producer feeds the join");
+        Assert.AreEqual("C", input.Value);
         Assert.HasCount(1, ((ProbeNodeBase)PlanRuntimeHarness.Find(spec, "f")).Calls);
         _ = e;
     }

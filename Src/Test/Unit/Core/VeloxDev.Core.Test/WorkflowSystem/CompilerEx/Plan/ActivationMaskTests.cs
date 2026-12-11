@@ -68,12 +68,15 @@ public class ActivationMaskTests
         var (spec, graph, _) = CompileSelected("K2");
 
         object? seenByE = null;
-        ((ProbeNodeBase)PlanRuntimeHarness.Find(spec, "e")).Handler = (ctx, _) => { seenByE = ctx.Data; return "E"; };
+        ((ProbeNodeBase)PlanRuntimeHarness.Find(spec, "e")).Handler = (ctx, _) => { seenByE = ctx.Input; return "E"; };
 
         var context = await PlanRuntimeHarness.RunAsync(graph);
 
         Assert.AreEqual(RunOutcome.Completed, context.Outcome);
-        Assert.AreEqual("D", seenByE, "B is inactive; only D's line was activated");
+        var input = Assert.IsInstanceOfType<NodeInput>(seenByE);
+        Assert.IsTrue(input.IsJoin, "one active arrival keeps the declared join shape");
+        Assert.AreEqual(1, input.Count);
+        Assert.AreEqual("D", input.Value, "B is inactive; only D's line was activated");
     }
 
     [TestMethod]

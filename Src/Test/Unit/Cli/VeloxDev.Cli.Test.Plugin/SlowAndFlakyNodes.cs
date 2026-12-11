@@ -10,7 +10,7 @@ public sealed class SlowHelper : NodeHelper<SlowNodeViewModel>
     public override async Task<object?> ReceiveAsync(ITaskContext context, CancellationToken ct)
     {
         await Task.Delay(Component?.DelayMilliseconds ?? 150, ct).ConfigureAwait(false);
-        return context.Data;
+        return context.Input.Value;
     }
 }
 
@@ -47,7 +47,7 @@ public sealed class FlakyHelper : NodeHelper<FlakyNodeViewModel>
         if (Interlocked.Increment(ref attempts) == 1)
             throw new InvalidOperationException("the flaky node fails on its first attempt");
 
-        return Task.FromResult(context.Data);
+        return Task.FromResult(context.Input.Value);
     }
 }
 

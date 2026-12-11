@@ -30,13 +30,13 @@ public class CompileIdentityOwnershipTests
 
         Assert.HasCount(1, a.Calls);
         Assert.IsTrue(a.Calls[0].Compiled, "ReceiveAsync still receives the runtime session as its argument");
-        Assert.AreEqual("seed", a.Calls[0].Data);
+        Assert.AreEqual("seed", a.Calls[0].Input.Value);
         Assert.AreEqual("Completed", session.Status);
         Assert.AreEqual(0, session.CurrentOrder);
     }
 
     [TestMethod]
-    public async Task PlainJoin_ReceivesGroupData_FromTheGraphsBindingTable()
+    public async Task PlainJoin_ReceivesNodeInput_FromTheGraphsBindingTable()
     {
         var p = new PlainNode("p") { Handler = (_, _) => "P" };
         var left = new PlainNode("left") { Handler = (_, _) => "L" };
@@ -56,12 +56,11 @@ public class CompileIdentityOwnershipTests
         var session = await ProbeGraph.RunAsync(graph);
 
         Assert.HasCount(1, join.Calls);
-        Assert.IsInstanceOfType<IGroupData>(join.Calls[0].Data,
-            "a plain node at a join still receives the aggregated GroupData");
-        var group = (IGroupData)join.Calls[0].Data!;
-        Assert.HasCount(2, group);
-        Assert.AreEqual("L", group[left]);
-        Assert.AreEqual("R", group[right]);
+        var input = join.Calls[0].Input;
+        Assert.IsTrue(input.IsJoin, "a plain node at a join still receives the join-shaped input");
+        Assert.HasCount(2, input.Arrivals);
+        Assert.IsTrue(input.TryGetNode(left, out var fromLeft) && Equals(fromLeft, "L"));
+        Assert.IsTrue(input.TryGetNode(right, out var fromRight) && Equals(fromRight, "R"));
         Assert.AreEqual("Completed", session.Status);
     }
 

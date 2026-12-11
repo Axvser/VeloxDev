@@ -52,7 +52,7 @@ public class EntrySemanticsTests
         Assert.HasCount(1, b.ReceivedDeliveries, "valid edge p→b must deliver");
 
         var toA = a.ReceivedDeliveries[0];
-        Assert.AreEqual("payload", toA.Data);
+        Assert.AreEqual("payload", toA.Input.Value);
         Assert.IsTrue(ReferenceEquals(toA.Sender, p.Output), "delivery carries the concrete sender slot");
         Assert.IsTrue(ReferenceEquals(toA.Receiver, a.Input), "delivery carries the concrete receiver slot");
 

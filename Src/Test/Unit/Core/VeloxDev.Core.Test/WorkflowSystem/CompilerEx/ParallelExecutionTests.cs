@@ -65,7 +65,7 @@ public class ParallelExecutionTests
             if (Interlocked.Increment(ref arrived) == 2) gate.TrySetResult(true);
             await Task.WhenAny(gate.Task, Task.Delay(1500));
             ends[index] = DateTime.UtcNow;
-            return ctx.Data ?? string.Empty;
+            return ctx.Input.IsSingle ? ctx.Input.Value : string.Empty;
         }
 
         a.AsyncHandler = (ctx, ct) => Body(0, ctx, ct);
@@ -103,11 +103,11 @@ public class ParallelExecutionTests
         var (s, a, b, _) = FanOut();
         object? seenByB = null;
         a.Handler = (_, _) => "A";
-        b.Handler = (ctx, _) => { seenByB = ctx.Data; return "B"; };
+        b.Handler = (ctx, _) => { seenByB = ctx.Input.Value; return "B"; };
 
         await ProbeGraph.RunAsync(ProbeGraph.Compile(s));
 
-        Assert.AreEqual("SRC", a.Calls[0].Data, "the first branch receives the fan-out source payload");
+        Assert.AreEqual("SRC", a.Calls[0].Input.Value, "the first branch receives the fan-out source payload");
         Assert.AreEqual("SRC", seenByB, "a sibling's output must never arrive as another branch's input");
     }
 

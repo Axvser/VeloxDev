@@ -117,7 +117,7 @@ public sealed class ExecutionMetricsTests
             node.AsyncHandler = async (context, cancellationToken) =>
             {
                 await Task.Yield();
-                return context.Data;
+                return context.Input.Value;
             };
 
         var metrics = new ExecutionMetrics();

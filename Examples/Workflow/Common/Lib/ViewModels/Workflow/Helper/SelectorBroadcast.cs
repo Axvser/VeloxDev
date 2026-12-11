@@ -23,7 +23,7 @@ internal static class SelectorBroadcast
             var receiverNode = receiver.Parent;
             if (receiverNode is null) continue;
 
-            var ctx = new TaskContext(data, slot, receiver);
+            var ctx = new TaskContext(NodeInput.Single(new InputArrival(value: data)), slot, receiver);
             var signal = new RuntimeValidateEdgeSignal(slot, receiver, data);
             var response = await DefaultEngineSignalPort.Instance.SendAsync(
                 owner,

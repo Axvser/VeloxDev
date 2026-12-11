@@ -232,7 +232,7 @@ public partial class EnumSelectorNodeViewModel : ICompileContextSnapshot
 
             // Otherwise, when the payload carries per-member 0/1 flags (e.g. a python node emitting High/Low/Zero),
             // route by whichever flag is set — lets the voltage demo's computed grade drive the branch.
-            if (OutputSlots is not null && ctx.Data is IDictionary<string, object?> data)
+            if (OutputSlots is not null && ctx.Input.IsSingle && ctx.Input.Value is IDictionary<string, object?> data)
             {
                 foreach (var item in OutputSlots.Items)
                 {

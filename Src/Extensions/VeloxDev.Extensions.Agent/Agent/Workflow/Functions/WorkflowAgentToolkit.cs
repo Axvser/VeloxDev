@@ -1169,7 +1169,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
     [Description("Executes ReceiveCommand on a node and WAITS until the node actually completes. Returns 'ok' only after real completion; returns an error if the receive fails or exceeds timeoutMs. Disabled by default: the host must call WithAllowNodeExecution(true) on the scope.")]
     private async Task<string> ExecuteNode(
         [Description("Node index.")] int nodeIndex,
-        [Description("Optional parameter (becomes ITaskContext.Data, nullable).")] string? parameter = null,
+        [Description("Optional parameter (becomes the node's single input arrival, nullable).")] string? parameter = null,
         [Description("Optional timeout in milliseconds. Omit to wait indefinitely (the tool call's own cancellation still applies).")] int? timeoutMs = null,
         CancellationToken cancellationToken = default)
     {
@@ -1178,7 +1178,8 @@ public sealed class WorkflowAgentToolkit : IDisposable
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
         try
         {
-            await WaitForCommandAsync(node.ReceiveCommand, new TaskContext(data: parameter), cancellationToken, timeoutMs);
+            await WaitForCommandAsync(node.ReceiveCommand,
+                new TaskContext(NodeInput.Single(new InputArrival(value: parameter))), cancellationToken, timeoutMs);
             return Ok($"Receive on node {nodeIndex} completed.");
         }
         catch (OperationCanceledException)
@@ -2339,7 +2340,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
     [Description("Executes ReceiveCommand on multiple nodes and WAITS for each to complete before returning. Optionally pass a parameter shared by all, and a per-node timeout. Disabled by default: requires WithAllowNodeExecution(true).")]
     private async Task<string> ExecuteNodes(
         [Description("JSON array of node indices, e.g. [0,1,2].")] string nodeIndicesJson,
-        [Description("Optional parameter passed to each ReceiveCommand (becomes ITaskContext.Data).")] string? parameter = null,
+        [Description("Optional parameter passed to each ReceiveCommand (becomes the node's single input arrival).")] string? parameter = null,
         [Description("Optional per-node timeout in milliseconds. Omit to wait indefinitely.")] int? timeoutMs = null,
         CancellationToken cancellationToken = default)
     {
@@ -2360,7 +2361,8 @@ public sealed class WorkflowAgentToolkit : IDisposable
             }
             try
             {
-                await WaitForCommandAsync(Tree.Nodes[idx].ReceiveCommand, new TaskContext(data: parameter), cancellationToken, timeoutMs);
+                await WaitForCommandAsync(Tree.Nodes[idx].ReceiveCommand,
+                    new TaskContext(NodeInput.Single(new InputArrival(value: parameter))), cancellationToken, timeoutMs);
                 completed++;
             }
             catch (Exception ex)
@@ -2504,7 +2506,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
 
         try
         {
-            context.Data = seed;
+            context.Seed = seed;
             context.Target = target;
             // scope 的显式 LogWriter 优先；没有时保留 run scope 提供的那一个。
             if (_scope.LogWriter is { } writer) context.LogWriter = writer;
@@ -2570,7 +2572,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
     [Description("Runs the compiled workflow (chain-level execution) from a start node, typically a controller. Compiles the reachable sub-graph, creates a runtime session (IRuntimeContext), and drives the whole chain via the execution engine — the same entry the demo's Run button uses. Nodes execute their ReceiveAsync with an IRuntimeContext (compiled-step semantics; no auto-broadcast — the engine drives the chain). Returns the session outcome: runStatus (Completed/Stopped), outcome (Completed/Cancelled/Failed — the precise reading, since runStatus has to share 'Stopped' between a failure and a cancellation), execution log, final data, attempts, whether it ended with an error, failures (the same failures as records: phase/level/message/attempt/order), and logFile (an absolute path, present only when the host sent the lines to a file — open it with your own file tool to read the whole log rather than the returned excerpt). Disabled by default: requires WithAllowNodeExecution(true).")]
     private Task<string> RunCompiledWorkflow(
         [Description("Node index of the compile entry point (usually a controller).")] int startNodeIndex,
-        [Description("Optional seed payload injected into the runtime session (becomes the session's Data).")] string? seed = null,
+        [Description("Optional seed payload injected into the runtime session (becomes the run's entry seed).")] string? seed = null,
         [Description("Optional timeout in milliseconds. Omit to wait for the run to end.")] int? timeoutMs = null,
         CancellationToken cancellationToken = default)
         => RunCompiledRoleAsync(startNodeIndex, CompileRole.Root, nameof(RunCompiledWorkflow), seed, timeoutMs, cancellationToken);
@@ -2578,7 +2580,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
     [Description("Computes a node's RESULT in isolation (Terminal role): discovers the node's ancestor cone — all upstream producers feeding it, traced backward from its input slots — and drives it with the execution engine from the cone's own entry frontier, so no controller/start node is needed. Routers inside the cone KEEP real branch selection: only the branch leading to this node is compiled, so the result exactly matches a normal run that took that branch. IMPORTANT error contract: if a router on the cone actually selects a SIBLING branch at runtime, the target is NOT reached — the tool returns status:error with message naming the target ('... was NOT reached ... No result was produced.') and no data; never treat another branch's final payload as this node's result. Returns targetReached:true when the node was driven. Disabled by default: requires WithAllowNodeExecution(true).")]
     private Task<string> GetNodeResult(
         [Description("Node index whose result to compute (its output becomes the run's final data).")] int nodeIndex,
-        [Description("Optional seed payload injected into the runtime session (becomes the session's Data).")] string? seed = null,
+        [Description("Optional seed payload injected into the runtime session (becomes the run's entry seed).")] string? seed = null,
         [Description("Optional timeout in milliseconds. Omit to wait for the run to end.")] int? timeoutMs = null,
         CancellationToken cancellationToken = default)
         => RunCompiledRoleAsync(nodeIndex, CompileRole.Terminal, nameof(GetNodeResult), seed, timeoutMs, cancellationToken);
@@ -2586,7 +2588,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
     [Description("Starts a compiled workflow run (chain-level, same compile + engine path as RunCompiledWorkflow) and returns AT ONCE with a handle, instead of waiting for the run to end. Use it when the run may be long or may need holding: the handle is what PauseCompiledRun / ResumeCompiledRun / StopCompiledRun / GetCompiledRunStatus take. The run keeps going on the host's thread while you do other things — status is polled with GetCompiledRunStatus, whose 'outcome' tells you how it ended. Disabled by default: requires WithAllowNodeExecution(true).")]
     private Task<string> StartCompiledWorkflow(
         [Description("Node index of the compile entry point (usually a controller).")] int startNodeIndex,
-        [Description("Optional seed payload injected into the runtime session (becomes the session's Data).")] string? seed = null)
+        [Description("Optional seed payload injected into the runtime session (becomes the run's entry seed).")] string? seed = null)
         => StartCompiledAsync(startNodeIndex, seed, resume: false, nameof(StartCompiledWorkflow));
 
     [Description("Starts a compiled run that CARRIES ON from the last place a previous run left in the scope's checkpoint store, instead of starting over: the nodes that place records as done are not driven again and what they produced is restored for the nodes behind them. Returns a handle at once, exactly like StartCompiledWorkflow. Use it after a run was stopped (StopCompiledRun) or ended badly, once whatever it needed has been fixed. Errors when there is no checkpoint to carry on from — run the workflow once first. Disabled by default: requires WithAllowNodeExecution(true).")]
@@ -2762,7 +2764,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
         // —— 「还在跑」的回答配上一具已经被退休的句柄，再问就成了未知句柄。
         // 读任务而不是 context.IsRunning：后者是引擎在后台线程里才置起来的，抢在同一瞬会读到「没在跑」。
         var finished = run.Task.IsCompleted;
-        var (data, dataComplete) = PagedRunData(context.Data, maxDataChars, dataOffset);
+        var (data, dataComplete) = PagedRunData(context.Result, maxDataChars, dataOffset);
         var status = new VeloxJsonObject
         {
             ["status"] = "ok",
@@ -2887,7 +2889,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
                 ["outcome"] = context.Outcome.ToString(),
                 ["endedWithError"] = context.EndedWithError,
                 ["attempts"] = context.Attempt,
-                ["data"] = DataJson(context.Data),
+                ["data"] = DataJson(context.Result),
                 // The same failures the log carries, as records: phase / level / message / attempt / order.
                 ["failures"] = VeloxJsonValue.From(run.SnapshotFailures().Select(FailureJson)),
                 ["logCount"] = context.Logs.Count,
@@ -4085,7 +4087,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
 
     /// <summary>Renders a compiled run's payload for the model.</summary>
     /// <remarks>
-    /// <c>context.Data</c> is whatever the host's own business code put there — an arbitrary object that need
+    /// <c>context.Result</c> is whatever the host's own business code put there — an arbitrary object that need
     /// not take part in the archive format. <see cref="VeloxJsonValue.From"/> throws for exactly those, and
     /// letting that escape would turn the whole status call into an error envelope — hiding the status the
     /// Agent asked for, over a payload it only wanted to look at. A payload the format cannot carry is

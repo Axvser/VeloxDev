@@ -31,7 +31,7 @@ public class ExecutionRetryTests
         Assert.AreEqual(3, tries, "the node gets the attempts the policy allows");
         Assert.HasCount(3, a.Calls);
         Assert.AreEqual("Completed", context.Status);
-        Assert.AreEqual("A", context.Data);
+        Assert.AreEqual("A", context.Result);
         Assert.AreEqual(1, context.Attempt, "a retry is not a pass over the graph");
         Assert.AreEqual(RunOutcome.Completed, context.Outcome);
         Assert.IsTrue(context.Logs.Any(l => l.Contains("[Retry 1]", StringComparison.Ordinal)),

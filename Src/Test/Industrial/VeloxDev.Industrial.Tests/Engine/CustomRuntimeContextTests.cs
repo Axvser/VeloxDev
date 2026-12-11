@@ -122,7 +122,7 @@ public sealed class CustomRuntimeContextTests
             branch.Handler = (taskContext, _) =>
             {
                 lock (keys) keys.Add((taskContext as IIdempotentTaskContext)?.CurrentIdempotencyKey);
-                return taskContext.Data;
+                return taskContext.Input.Value;
             };
             ProbeGraph.Wire(source, branch);
         }
@@ -148,7 +148,7 @@ public sealed class CustomRuntimeContextTests
     }
 
     /// <summary>Only the required runtime contract; no optional interfaces.</summary>
-    internal class PlainContext : IRuntimeContext
+    internal class PlainContext : IRuntimeContext, IInputSettable
     {
         public readonly RuntimeContext Inner = new();
 
@@ -166,7 +166,8 @@ public sealed class CustomRuntimeContextTests
         public int CurrentOrder { get => Inner.CurrentOrder; set => Inner.CurrentOrder = value; }
         public INodeComponent? Target { get => Inner.Target; set => Inner.Target = value; }
         public bool TargetReached { get => Inner.TargetReached; set => Inner.TargetReached = value; }
-        public object? Data { get => Inner.Data; set => Inner.Data = value; }
+        public NodeInput Input { get => ((IInputSettable)Inner).Input; set => ((IInputSettable)Inner).Input = value; }
+        public object? Value => null;
         public bool RedirectRequested { get => Inner.RedirectRequested; set => Inner.RedirectRequested = value; }
         public bool EndedWithError { get => Inner.EndedWithError; set => Inner.EndedWithError = value; }
         public int? PendingRedirectTarget { get => Inner.PendingRedirectTarget; set => Inner.PendingRedirectTarget = value; }

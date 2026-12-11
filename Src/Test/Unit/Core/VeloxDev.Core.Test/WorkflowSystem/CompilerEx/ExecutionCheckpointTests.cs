@@ -58,7 +58,7 @@ public class ExecutionCheckpointTests
         var a = new ProbeNode("a") { Handler = (_, _) => { cts.Cancel(); return "A"; } };
         var b = new ProbeNode("b") { Handler = (_, _) => "B" };
         object? seen = null;
-        var join = new ProbeNode("join") { Handler = (ctx, _) => { seen = ctx.Data; return "J"; } };
+        var join = new ProbeNode("join") { Handler = (ctx, _) => { seen = ctx.Input; return "J"; } };
         ProbeGraph.Wire(p, a);
         ProbeGraph.Wire(p, b);
         ProbeGraph.Wire(a, join);
@@ -82,11 +82,11 @@ public class ExecutionCheckpointTests
         Assert.HasCount(2, a.Calls, "the finished branch is re-driven: its half of the group was never written down");
         Assert.HasCount(1, b.Calls, "the branch that never ran is driven by the resume");
         Assert.HasCount(1, join.Calls);
-        var group = Assert.IsInstanceOfType<IGroupData>(seen, "the join receives the group of upstream outputs");
-        Assert.AreEqual(2, group.Count, "both upstreams are in it — one restored, one just produced");
-        Assert.IsTrue(group.TryGetValue(a, out var fromA) && Equals(fromA, "A"),
+        var input = Assert.IsInstanceOfType<NodeInput>(seen, "the join receives the set of upstream arrivals");
+        Assert.AreEqual(2, input.Count, "both upstreams are in it — one restored, one just produced");
+        Assert.IsTrue(input.TryGetNode(a, out var fromA) && Equals(fromA, "A"),
             "the restored output is what the join reads for the node that was skipped");
-        Assert.IsTrue(group.TryGetValue(b, out var fromB) && Equals(fromB, "B"));
+        Assert.IsTrue(input.TryGetNode(b, out var fromB) && Equals(fromB, "B"));
     }
 
     /// <summary>
@@ -143,16 +143,16 @@ public class ExecutionCheckpointTests
     }
 
     /// <summary>
-    /// A group payload is keyed by node reference, which cannot be written down — and would drag the whole tree
-    /// along if it were. The snapshot files it by node key instead.
+    /// A node input carries its sources as node references, which cannot be written down — and would drag the whole
+    /// tree along if they were. The snapshot files the arrivals by node key instead.
     /// </summary>
     [TestMethod]
-    public async Task AGroupPayload_IsStoredByNodeKey_NotByNodeReference()
+    public async Task ANodeInputPayload_IsStoredByNodeKey_NotByNodeReference()
     {
         var p = new ProbeNode("p") { Handler = (_, _) => "SRC" };
         var a = new ProbeNode("a") { Handler = (_, _) => "A" };
         var b = new ProbeNode("b") { Handler = (_, _) => "B" };
-        var join = new ProbeNode("join") { Handler = (ctx, _) => ctx.Data };   // 把收到的汇合载荷原样返回
+        var join = new ProbeNode("join") { Handler = (ctx, _) => ctx.Input };   // 把收到的节点输入原样返回
         ProbeGraph.Wire(p, a);
         ProbeGraph.Wire(p, b);
         ProbeGraph.Wire(a, join);
@@ -163,10 +163,16 @@ public class ExecutionCheckpointTests
         var checkpoint = await store.LoadAsync(CancellationToken.None);
         Assert.IsNotNull(checkpoint);
         var payload = Assert.IsInstanceOfType<Dictionary<string, object?>>(checkpoint.Data,
-            "the group is filed as a plain dictionary keyed by node key");
-        Assert.HasCount(2, payload, "both upstreams are in it");
-        Assert.IsTrue(payload.Values.Any(v => Equals(v, "A")) && payload.Values.Any(v => Equals(v, "B")),
-            $"and their outputs came along; got: {string.Join(", ", payload.Select(kv => $"{kv.Key}={kv.Value}"))}");
+            "the node input is filed as a plain dictionary");
+        Assert.AreEqual(true, payload["isJoin"]);
+        Assert.AreEqual(2, Convert.ToInt32(payload["declaredCount"]));
+        var arrivals = Assert.IsInstanceOfType<List<object?>>(payload["arrivals"]);
+        Assert.HasCount(2, arrivals, "both upstreams are in it");
+        Assert.IsTrue(arrivals.All(entry => ((Dictionary<string, object?>)entry!)["source"] is string),
+            "every arrival carries its source as a node key rather than a reference");
+        var values = arrivals.Select(entry => ((Dictionary<string, object?>)entry!)["value"]).ToList();
+        Assert.IsTrue(values.Any(v => Equals(v, "A")) && values.Any(v => Equals(v, "B")),
+            $"and their outputs came along; got: {string.Join(", ", values.Select(v => v?.ToString()))}");
     }
 
     [TestMethod]

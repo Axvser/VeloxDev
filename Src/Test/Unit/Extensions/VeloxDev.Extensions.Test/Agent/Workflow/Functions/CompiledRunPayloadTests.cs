@@ -19,7 +19,7 @@ namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <c>context.Data</c> is the host's own business object — a node's output, whatever type that happens to be.
+/// <c>context.Result</c> is the host's own business object — a node's output, whatever type that happens to be.
 /// The tool rendered it with <c>VeloxJsonValue.From</c>, which falls through to the archive serializer and
 /// therefore throws <c>MissingWriter</c> for any type outside the generated closure. There was no guard, so the
 /// throw escaped into the tracked wrapper and the whole status call came back an error envelope: the Agent asked

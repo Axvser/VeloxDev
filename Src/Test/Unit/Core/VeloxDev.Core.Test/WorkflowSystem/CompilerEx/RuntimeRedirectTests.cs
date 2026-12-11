@@ -71,7 +71,7 @@ public class RuntimeRedirectTests
 
         Assert.AreEqual(2, session.Attempt);
         Assert.HasCount(2, b.Calls);
-        Assert.AreEqual("A", b.Calls[1].Data,
+        Assert.AreEqual("A", b.Calls[1].Input.Value,
             "the target is driven with the skipped prefix's output, exactly as it was on the first pass");
     }
 
@@ -99,7 +99,7 @@ public class RuntimeRedirectTests
 
         Assert.AreEqual(2, session.Attempt);
         Assert.HasCount(2, a.Calls);
-        Assert.AreEqual("SEED", a.Calls[1].Data, "the first node is re-driven with the run's seed");
+        Assert.AreEqual("SEED", a.Calls[1].Input.Value, "the first node is re-driven with the run's seed");
     }
 
     [TestMethod]
@@ -225,7 +225,7 @@ public class RuntimeRedirectTests
 
         Assert.AreEqual(2, session.Attempt);
         Assert.HasCount(2, x.Calls);
-        Assert.AreEqual("ROUTED", x.Calls[1].Data,
+        Assert.AreEqual("ROUTED", x.Calls[1].Input.Value,
             "the skipped router's output is the branch's payload on the re-run");
     }
 
