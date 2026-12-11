@@ -1,3 +1,4 @@
+using System.Threading;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.WorkflowSystem;
 
@@ -10,7 +11,21 @@ namespace Demo.ViewModels.Workflow.Helper;
 /// </summary>
 public class TimerHelper : NodeHelper<TimerNodeViewModel>
 {
+    // LastTick is bound to the UI, and the engine may drive this body on a pool continuation.
+    private SynchronizationContext? _host;
+
+    /// <inheritdoc />
+    public override void Install(INodeComponent node)
+    {
+        _host = SynchronizationContext.Current;
+        base.Install(node);
+    }
+
+    /// <inheritdoc />
     public override Task<object?> ReceiveAsync(ITaskContext ctx, CancellationToken ct)
+        => UiDispatch.RunAsync(_host, () => ReceiveCoreAsync(ctx, ct));
+
+    private Task<object?> ReceiveCoreAsync(ITaskContext ctx, CancellationToken ct)
     {
         if (Component is null) return Task.FromResult<object?>(null);
 
