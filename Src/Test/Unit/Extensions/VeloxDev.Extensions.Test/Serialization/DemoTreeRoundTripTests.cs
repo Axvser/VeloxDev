@@ -48,24 +48,35 @@ public class DemoTreeRoundTripTests
     }
 
     /// <summary>
-    /// The structured chat list is UI/session state. Its message view-model has no parameterless constructor, so
-    /// writing it into the document makes the load fail; the plain log and the Markdown scalar stay.
+    /// The structured chat list is in the document: the activation path constructs each message with its
+    /// constructor's defaults and restores the writable members. The constructor-only <c>Role</c> and tool
+    /// fields keep their defaults — the price of not carrying them in the document.
     /// </summary>
     [TestMethod]
-    public void AgentMessages_AreUiState_AndNotPartOfTheDocument()
+    public void AgentMessages_LoadWithWritableValuesAndKeepConstructorDefaults()
     {
         var tree = new TreeViewModel();
         tree.AgentLog.Add("[User] hi");
         tree.AgentMessages.Add(AgentMessageViewModel.FromLogLine("[User] hi"));
+        tree.AgentMessages.Add(AgentMessageViewModel.ToolCall("FindNodes", """{"status":"ok"}"""));
 
         var json = tree.Serialize();
 
         Assert.IsTrue(
             json.TryDeserialize<TreeViewModel>(out var restored),
-            $"a tree with agent messages must still read back.\n--- json head ---\n{Head(json)}");
-        Assert.IsFalse(json.Contains("AgentMessages", StringComparison.Ordinal),
-            "the structured chat list is not workflow state");
-        Assert.IsEmpty(restored!.AgentMessages);
+            $"a tree with agent messages must read back.\n--- json head ---\n{Head(json)}");
+        Assert.HasCount(2, restored!.AgentMessages);
+
+        Assert.AreEqual("hi", restored.AgentMessages[0].Text);
+        Assert.IsFalse(restored.AgentMessages[0].IsExpanded);
+        Assert.AreEqual(AgentMessageRole.User, restored.AgentMessages[0].Role);
+
+        Assert.AreEqual(AgentMessageRole.User, restored.AgentMessages[1].Role,
+            "the constructor-only Role keeps its default");
+        Assert.AreEqual(string.Empty, restored.AgentMessages[1].ToolName,
+            "the constructor-only tool fields keep their defaults");
+        Assert.AreEqual(string.Empty, restored.AgentMessages[1].Detail);
+
         Assert.HasCount(1, restored.AgentLog, "the plain log stays in the document");
     }
 
