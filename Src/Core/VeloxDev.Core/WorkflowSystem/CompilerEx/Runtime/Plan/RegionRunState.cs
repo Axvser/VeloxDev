@@ -1,0 +1,35 @@
+using System.Collections.Generic;
+using VeloxDev.WorkflowSystem;
+
+namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
+
+// 一个循环区域的运行状态。区域是递归驱动的：外层正在跑时，内层只可能由外层的某一轮进入。
+// BackArrivals 只装本区域自己的回边；离开所有活动区域的产物先存在最外层区域的 ExternalOutputs，
+// 等它正常退出时一次性投递。
+internal sealed class RegionRunState
+{
+    public RegionRunState(LoopRegion region, string pathKey)
+    {
+        Region = region;
+        PathKey = pathKey;
+    }
+
+    public LoopRegion Region { get; }
+
+    // 检查点键路径：headerKey / innerHeaderKey，与区域 Id 无关。
+    public string PathKey { get; }
+
+    // -1 = 还没进入过；进入第一轮时置 0。
+    public int Iteration { get; set; } = -1;
+
+    public bool Prepared { get; set; }
+    public bool Finished { get; set; }
+    public bool Resumed { get; set; }
+
+    // 区域已被重定向到自己的 header，当前帧作废后从第 0 轮重来。
+    public bool RestartRequested { get; set; }
+
+    public List<EdgeArrival> BackArrivals { get; } = [];
+
+    public Dictionary<int, (bool Active, object? Value, WorkflowToken Token)> ExternalOutputs { get; } = [];
+}

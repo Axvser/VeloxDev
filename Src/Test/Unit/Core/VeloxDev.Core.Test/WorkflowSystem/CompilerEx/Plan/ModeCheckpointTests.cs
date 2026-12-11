@@ -7,8 +7,9 @@ using VeloxDev.WorkflowSystem;
 namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 
 /// <summary>
-/// Part 5: checkpoint v2 on the general path. The fingerprint adds mode and edge keys; a v1 document is accepted
-/// only for PNFJ; a mode or edge mismatch is refused before the session is touched.
+/// Part 5: checkpoint v3 on the general path. The fingerprint adds mode and edge keys; loop iterations are keyed by
+/// region path; a v1 document is accepted only for PNFJ; a mode or edge mismatch is refused before the session is
+/// touched.
 /// </summary>
 [TestClass]
 public class ModeCheckpointTests
@@ -35,7 +36,7 @@ public class ModeCheckpointTests
         var checkpoint = await store.LoadAsync(default);
         Assert.IsNotNull(checkpoint);
 
-        Assert.AreEqual(2, checkpoint!.FormatVersion);
+        Assert.AreEqual(ExecutionCheckpoint.CurrentFormatVersion, checkpoint!.FormatVersion);
         Assert.AreEqual((int)GraphMode.Dag, checkpoint.Mode);
         Assert.HasCount(plan.Edges.Count, checkpoint.EdgeShape);
         CollectionAssert.AreEqual(plan.Edges.Select(edge => edge.Key).ToArray(), checkpoint.EdgeShape.ToArray());
@@ -141,7 +142,7 @@ public class ModeCheckpointTests
     }
 
     [TestMethod]
-    public async Task Token_Checkpoint_CarriesLoopIterations()
+    public async Task Token_Checkpoint_CarriesRegionIterations()
     {
         var spec = GraphFixtures.TerminatingLoop();
         var a = (ProbeNodeBase)PlanRuntimeHarness.Find(spec, "a");
@@ -157,7 +158,8 @@ public class ModeCheckpointTests
 
         Assert.IsNotNull(checkpoint);
         Assert.AreEqual((int)GraphMode.Cyclic, checkpoint!.Mode);
-        Assert.IsTrue(checkpoint.LoopIterations.Count > 0, "the loop's current iteration is part of the snapshot");
+        Assert.IsTrue(checkpoint.RegionIterations.Count > 0, "the loop's current iteration is part of the snapshot");
+        Assert.IsEmpty(checkpoint.LoopIterations, "v3 writes path keys, not flat header keys");
         Assert.IsTrue(checkpoint.EdgeShape.Any(key => key.Contains("->")));
     }
 
@@ -189,7 +191,7 @@ public class ModeCheckpointTests
     }
 
     [TestMethod]
-    public async Task PnfjCheckpoint_StillUsesFormatV2_AndResumes()
+    public async Task PnfjCheckpoint_StillUsesCurrentFormat_AndResumes()
     {
         var a = new ProbeNode("a") { Handler = (_, _) => "A" };
         var b = new ProbeNode("b") { Handler = (_, _) => "B" };
@@ -199,7 +201,7 @@ public class ModeCheckpointTests
         var (_, store) = await RunWithStore(graph);
         var checkpoint = await store.LoadAsync(default);
         Assert.IsNotNull(checkpoint);
-        Assert.AreEqual(2, checkpoint!.FormatVersion);
+        Assert.AreEqual(ExecutionCheckpoint.CurrentFormatVersion, checkpoint!.FormatVersion);
         Assert.AreEqual((int)GraphMode.Pnfj, checkpoint.Mode);
         Assert.IsEmpty(checkpoint.EdgeShape, "PNFJ does not carry an edge fingerprint");
 

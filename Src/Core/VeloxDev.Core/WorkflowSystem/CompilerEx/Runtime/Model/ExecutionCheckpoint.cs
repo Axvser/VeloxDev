@@ -31,10 +31,13 @@ public sealed class ExecutionCheckpoint
     /// <summary>The checkpoint format this build reads and writes.</summary>
     /// <remarks>
     /// Version 2 adds <see cref="Mode"/>, <see cref="EdgeShape"/>, activation and edge-buffer state, loop iterations
-    /// and token counters. A version 1 document has none of those members and is accepted only for a PNFJ graph,
-    /// where it is normalized to <see cref="GraphMode.Pnfj"/>.
+    /// and token counters. Version 3 replaces the flat <see cref="LoopIterations"/> header keys with the nested
+    /// <see cref="RegionIterations"/> path keys and adds <see cref="LoopStack"/>. A version 2 document is still read:
+    /// its <see cref="LoopIterations"/> entries are top-level path keys, so they migrate in place. A version 1
+    /// document has none of those members and is accepted only for a PNFJ graph, where it is normalized to
+    /// <see cref="GraphMode.Pnfj"/>.
     /// </remarks>
-    public const int CurrentFormatVersion = 2;
+    public const int CurrentFormatVersion = 3;
 
     /// <summary>
     /// The on-disk format this checkpoint was written with. A document written before versioning existed has no
@@ -83,8 +86,20 @@ public sealed class ExecutionCheckpoint
     /// <summary>The arrivals still waiting on plan edges, keyed by <see cref="PlanEdge.Key"/>.</summary>
     public List<EdgeArrivalCheckpoint> EdgeBuffers { get; set; } = [];
 
-    /// <summary>The current iteration of each loop region, keyed by the header node's key.</summary>
+    /// <summary>
+    /// The current iteration of each top-level loop region, keyed by the header node's key. Written by version 2
+    /// and read by version 3 as a top-level path key; the version 3 writer leaves it empty.
+    /// </summary>
     public Dictionary<string, int> LoopIterations { get; set; } = [];
+
+    /// <summary>
+    /// The current iteration of each loop region, keyed by its path key — the header node keys joined with
+    /// <c>/</c>, outermost to innermost. Stable across recompiles because it never names a region id.
+    /// </summary>
+    public Dictionary<string, int> RegionIterations { get; set; } = [];
+
+    /// <summary>The path keys of the regions active at the snapshot, outermost to innermost.</summary>
+    public List<string> LoopStack { get; set; } = [];
 
     /// <summary>The next token id the executor would issue.</summary>
     public long NextTokenId { get; set; }
@@ -119,6 +134,17 @@ public sealed class ExecutionCheckpoint
         => node is IRuntimeIdentifiable identifiable && !string.IsNullOrEmpty(identifiable.RuntimeId)
             ? identifiable.RuntimeId
             : $"{node.GetType().Name}#{index}";
+
+    // 把 v2 的扁平 LoopIterations 迁到 v3 的路径键上。v2 没有嵌套，header 键本身就是顶层区域的路径键。
+    // v3 文档原样返回；字段是幂等的，重复调用不会改变已迁移的内容。
+    internal static void UpgradeToV3(ExecutionCheckpoint checkpoint)
+    {
+        if (checkpoint is null) return;
+        if (checkpoint.RegionIterations.Count > 0) return;
+
+        foreach (var entry in checkpoint.LoopIterations)
+            checkpoint.RegionIterations[entry.Key] = entry.Value;
+    }
 
     // 一般计划的规范序：GraphPlan.Nodes 已经按 Order 排好，循环体不重复展开。
     internal static IReadOnlyList<(INodeComponent Node, string Key)> NodesOf(IExecutionPlan plan)
@@ -196,6 +222,17 @@ public sealed class ExecutionCheckpoint
         foreach (var entry in checkpoint.LoopIterations)
             if (map.TryGetValue(entry.Key, out var key)) loopIterations[key] = entry.Value;
 
+        var regionIterations = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var entry in checkpoint.RegionIterations)
+        {
+            if (RekeyPath(entry.Key, map) is not { } path) continue;
+            regionIterations[path] = entry.Value;
+        }
+
+        var loopStack = new List<string>(checkpoint.LoopStack.Count);
+        foreach (var path in checkpoint.LoopStack)
+            if (RekeyPath(path, map) is { } rekeyed) loopStack.Add(rekeyed);
+
         return new ExecutionCheckpoint
         {
             FormatVersion = checkpoint.FormatVersion,
@@ -211,9 +248,26 @@ public sealed class ExecutionCheckpoint
             ActivationStates = activationStates,
             EdgeBuffers = checkpoint.EdgeBuffers,
             LoopIterations = loopIterations,
+            RegionIterations = regionIterations,
+            LoopStack = loopStack,
             NextTokenId = checkpoint.NextTokenId,
             TokensInFlight = checkpoint.TokensInFlight,
         };
+    }
+
+    // 路径键按 / 拆开逐段换键；任何一段未知就丢掉整条（与扁平键的规则一致）。
+    private static string? RekeyPath(string path, IReadOnlyDictionary<string, string> map)
+    {
+        if (path.Length == 0) return path;
+
+        var parts = path.Split('/');
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (!map.TryGetValue(parts[i], out var key)) return null;
+            parts[i] = key;
+        }
+
+        return string.Join("/", parts);
     }
 
     // 载荷里的汇合字典与节点输入快照都是按**节点键**归档的（见 RuntimeContext.Snapshot 里的 Normalize），

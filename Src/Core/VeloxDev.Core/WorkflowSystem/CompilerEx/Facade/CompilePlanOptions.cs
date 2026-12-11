@@ -21,6 +21,9 @@ public sealed record CompilePlanOptions
     /// <summary>When <see langword="false"/>, a cycle with no finite bound is a compile error.</summary>
     public bool AllowUnboundedCycles { get; init; }
 
+    /// <summary>When <see langword="true"/>, an irreducible cyclic component is a compile error instead of a flat fallback.</summary>
+    public bool RejectIrreducibleLoops { get; init; }
+
     /// <summary>The iteration cap applied to a loop region that does not declare its own.</summary>
     public int DefaultMaxLoopIterations { get; init; } = 1000;
 

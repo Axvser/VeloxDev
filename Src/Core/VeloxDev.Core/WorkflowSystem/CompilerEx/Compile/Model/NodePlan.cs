@@ -29,6 +29,9 @@ public sealed class NodePlan
     /// <param name="isLoopHeader">Whether the node is a loop region header.</param>
     /// <param name="loopDepth">The number of enclosing loop regions.</param>
     /// <param name="isSink">Whether the node has no outgoing edges.</param>
+    /// <param name="loopPath">The enclosing region ids, outermost to innermost.</param>
+    /// <param name="innermostLoopRegionId">The last id of <paramref name="loopPath"/>, or <c>-1</c> outside loops.</param>
+    /// <param name="loopHeaderRegionId">The region this node heads, or <c>-1</c> when it heads none.</param>
     public NodePlan(
         INodeComponent node,
         int order,
@@ -40,7 +43,10 @@ public sealed class NodePlan
         int sccId = -1,
         bool isLoopHeader = false,
         int loopDepth = 0,
-        bool isSink = false)
+        bool isSink = false,
+        IReadOnlyList<int>? loopPath = null,
+        int innermostLoopRegionId = -1,
+        int loopHeaderRegionId = -1)
     {
         Node = node;
         Order = order;
@@ -53,6 +59,9 @@ public sealed class NodePlan
         IsLoopHeader = isLoopHeader;
         LoopDepth = loopDepth;
         IsSink = isSink;
+        LoopPath = loopPath ?? [];
+        InnermostLoopRegionId = innermostLoopRegionId;
+        LoopHeaderRegionId = loopHeaderRegionId;
     }
 
     /// <summary>The node this plan describes.</summary>
@@ -87,4 +96,13 @@ public sealed class NodePlan
 
     /// <summary>Whether the node has no outgoing edges.</summary>
     public bool IsSink { get; set; }
+
+    /// <summary>The enclosing loop region ids, outermost to innermost; empty outside every loop.</summary>
+    public IReadOnlyList<int> LoopPath { get; set; } = [];
+
+    /// <summary>The innermost enclosing region id, or <c>-1</c> outside every loop.</summary>
+    public int InnermostLoopRegionId { get; set; } = -1;
+
+    /// <summary>The region this node heads, or <c>-1</c> when the node heads no region.</summary>
+    public int LoopHeaderRegionId { get; set; } = -1;
 }

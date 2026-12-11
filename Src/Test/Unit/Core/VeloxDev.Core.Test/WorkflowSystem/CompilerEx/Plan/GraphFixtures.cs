@@ -280,6 +280,70 @@ internal static class GraphFixtures
         return b.Build("TerminatingLoop", a);
     }
 
+    // 外层循环的 header 在外，内层循环在它体内。两个 header 各自只有一条回边；
+    // afterInner 是两个循环共享的返回路径，每个外层轮次只应经过它一次。
+    public static GraphSpec NestedLoops()
+    {
+        var b = new Builder();
+        var s = b.Add(new ProbeNode("s"));
+        var outerHead = b.Add(new ProbeNode("outerHead"));
+        var mid = b.Add(new ProbeNode("mid"));
+        var innerHead = b.Add(new ProbeNode("innerHead"));
+        var innerBody = b.Add(new ProbeNode("innerBody"));
+        var afterInner = b.Add(new ProbeNode("afterInner"));
+        var outNode = b.Add(new ProbeNode("out"));
+        b.Link(s, outerHead);
+        b.Link(outerHead, mid);
+        b.Link(mid, innerHead);
+        b.Link(innerHead, innerBody);
+        b.Link(innerBody, innerHead);
+        b.Link(innerBody, afterInner);
+        b.Link(afterInner, outerHead);
+        b.Link(afterInner, outNode);
+        return b.Build("NestedLoops", s);
+    }
+
+    // 内层 header 是路由器：两条条件边只活一条，汇合点 join 同时承接两条分支并送回 header。
+    public static GraphSpec NestedLoopsWithJoin()
+    {
+        var b = new Builder();
+        var s = b.Add(new ProbeNode("s"));
+        var outerHead = b.Add(new ProbeNode("outerHead"));
+        var router = b.Add(new RouterNode("router") { CompileMode = RouterCompileMode.Dynamic, Selection = "K1" });
+        var x = b.Add(new ProbeNode("x"));
+        var y = b.Add(new ProbeNode("y"));
+        var join = b.Add(new ProbeNode("join"));
+        var afterInner = b.Add(new ProbeNode("afterInner"));
+        var outNode = b.Add(new ProbeNode("out"));
+        router.RouteTable["K1"] = [x];
+        router.RouteTable["K2"] = [y];
+        b.Link(s, outerHead);
+        b.Link(outerHead, router);
+        b.Link(router, x);
+        b.Link(router, y);
+        b.Link(x, join);
+        b.Link(y, join);
+        b.Link(join, router);
+        b.Link(join, afterInner);
+        b.Link(afterInner, outerHead);
+        b.Link(afterInner, outNode);
+        return b.Build("NestedLoopsWithJoin", s);
+    }
+
+    // 同一个环分量有两个外部入口：a、b 互不支配，回边集合为空，只能整体退回扁平区域。
+    public static GraphSpec IrreducibleScc()
+    {
+        var b = new Builder();
+        var s = b.Add(new ProbeNode("s"));
+        var a = b.Add(new ProbeNode("a"));
+        var bb = b.Add(new ProbeNode("b"));
+        b.Link(s, a);
+        b.Link(s, bb);
+        b.Link(a, bb);
+        b.Link(bb, a);
+        return b.Build("IrreducibleScc", s);
+    }
+
     public static IReadOnlyList<GraphSpec> All()
     {
         var specs = new List<GraphSpec>

@@ -10,7 +10,7 @@ using VeloxDev.WorkflowSystem.StandardEx;
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
 // 把分析结果发射成一份 GraphPlan：规范拓扑序、边表、汇合策略、激活掩码与循环区域。
-// 它只构造计划，不执行；运行时语义（就绪队列、token、循环体驱动）属于下一阶段。
+// 循环区域来自每个环分量的自然环森林；一个分量可以产出多个嵌套区域。
 internal static class GraphPlanEmitter
 {
     public static async Task<CompiledGraph> EmitAsync(
@@ -26,8 +26,6 @@ internal static class GraphPlanEmitter
 
         var compOf = BuildComponentMap(analysis.Components, comparer);
         var cyclicComponents = new HashSet<int>();
-        var regions = new Dictionary<int, RegionInfo>();
-        var backEdges = new HashSet<TopologyEdge>();
 
         // 区域编号按分量内最小发现序号排序，保证同一张图每次拿到同一组 Id。
         var cyclicOrder = new List<int>();
@@ -35,26 +33,75 @@ internal static class GraphPlanEmitter
             if (analysis.Components[ci].IsCyclic) cyclicOrder.Add(ci);
         cyclicOrder.Sort((left, right) => MinIndex(analysis, left).CompareTo(MinIndex(analysis, right)));
 
+        var dominators = cyclicOrder.Count > 0 ? DominatorTree.Build(topology) : null;
+        var regionInfos = new List<RegionInfo>();
+        var regionsByComponent = new Dictionary<int, List<RegionInfo>>();
+        var backEdgeRegion = new Dictionary<TopologyEdge, int>();
+
         var nextRegionId = 0;
         foreach (var ci in cyclicOrder)
         {
             var component = analysis.Components[ci];
             cyclicComponents.Add(ci);
 
-            var region = BuildRegion(
-                topology, ci, component, compOf, nextRegionId++);
-            foreach (var edge in region.BackEdges) backEdges.Add(edge);
+            var forest = dominators is null
+                ? Array.Empty<LoopForestRegion>()
+                : LoopForestBuilder.Build(topology, ci, component, compOf, dominators, nextRegionId)
+                    .ToArray();
+            nextRegionId += forest.Length;
 
+            var componentRegions = new List<RegionInfo>(forest.Length);
+            foreach (var raw in forest)
+            {
+                var info = new RegionInfo
+                {
+                    Id = raw.Id,
+                    ComponentIndex = ci,
+                    ParentId = raw.ParentId,
+                    Depth = raw.Depth,
+                    Header = raw.Header,
+                    Body = raw.Body,
+                    BackEdges = raw.BackEdges,
+                    IsIrreducibleFallback = raw.IsIrreducibleFallback,
+                };
+
+                componentRegions.Add(info);
+                regionInfos.Add(info);
+                foreach (var edge in info.BackEdges) backEdgeRegion[edge] = info.Id;
+            }
+
+            regionsByComponent[ci] = componentRegions;
+
+            if (componentRegions.Count == 1 && componentRegions[0].IsIrreducibleFallback)
+            {
+                diagnostics.Add(new PlanDiagnostic(
+                    options.RejectIrreducibleLoops
+                        ? WorkflowDiagnosticLevel.Error
+                        : WorkflowDiagnosticLevel.Warning,
+                    PlanDiagnosticCodes.LoopForestIrreducible,
+                    "The cyclic component at '" + GraphDiagnosticText.Describe(componentRegions[0].Header) +
+                    "' has loops that do not nest; it is driven as one flat region. " +
+                    "Restructure the component into properly nested loops to give each loop its own iteration.",
+                    componentRegions[0].Header,
+                    LoopRegionId: componentRegions[0].Id));
+            }
+        }
+
+        var loopPathOf = BuildLoopPaths(regionInfos, comparer);
+        var internalEdgesByComponent = BuildInternalEdges(topology, compOf);
+
+        foreach (var region in regionInfos)
+        {
             var policy = await ResolveLoopPolicyAsync(
                 region.Header, options, signalPort, ct).ConfigureAwait(false);
             var maxIterations = policy?.MaxIterations > 0
                 ? policy.MaxIterations
                 : options.DefaultMaxLoopIterations;
 
-            var hasConditionalGuard = region.BackEdges.Any(edge => edge.IsConditional) ||
-                                      InternalEdges(topology, compOf, ci).Any(edge => edge.IsConditional);
+            var hasConditionalGuard = HasConditionalGuard(
+                region, internalEdgesByComponent, backEdgeRegion, loopPathOf);
 
-            // 有限上限本身就是守卫；既无上限又无条件边才是无界环。
+            // 有限上限本身就是守卫；既无上限又无条件边才是无界环。子区域的守卫不传给父区域。
             if (maxIterations <= 0)
             {
                 if (!hasConditionalGuard && !options.AllowUnboundedCycles)
@@ -76,7 +123,6 @@ internal static class GraphPlanEmitter
 
             region.MaxIterations = maxIterations;
             region.Policy = policy?.Kind ?? LoopPolicyKind.While;
-            regions[ci] = region;
         }
 
         if (diagnostics.Any(d => d.Level == WorkflowDiagnosticLevel.Error))
@@ -89,7 +135,8 @@ internal static class GraphPlanEmitter
             topology, analysis.Components, compOf, out var componentOrder);
 
         var edgeMap = BuildPlanEdges(
-            topology, orderOf, compOf, regions, backEdges, out var planEdges);
+            topology, orderOf, compOf, backEdgeRegion, loopPathOf,
+            out var planEdges);
 
         var incomingByNode = new Dictionary<INodeComponent, List<PlanEdge>>(comparer);
         var outgoingByNode = new Dictionary<INodeComponent, List<PlanEdge>>(comparer);
@@ -105,7 +152,11 @@ internal static class GraphPlanEmitter
         }
 
         var mayBeInactive = ComputeMayBeInactive(
-            analysis, compOf, regions, componentOrder, incomingByNode, comparer);
+            analysis, compOf, regionsByComponent, componentOrder, incomingByNode, comparer);
+
+        var headerRegionOf = new Dictionary<INodeComponent, int>(comparer);
+        foreach (var region in regionInfos)
+            if (!headerRegionOf.ContainsKey(region.Header)) headerRegionOf[region.Header] = region.Id;
 
         var nodePlans = new List<NodePlan>(topology.Nodes.Count);
         foreach (var node in topology.Nodes.OrderBy(n => orderOf[n]))
@@ -124,8 +175,13 @@ internal static class GraphPlanEmitter
             for (var i = 0; i < incoming.Count; i++)
                 if (incoming[i].IsConditional) activation.Set(i);
 
+            var path = loopPathOf.TryGetValue(node, out var pathInfos)
+                ? pathInfos.Select(info => info.Id).ToArray()
+                : Array.Empty<int>();
             var ci = compOf[node];
-            regions.TryGetValue(ci, out var region);
+            var sccId = regionsByComponent.ContainsKey(ci) ? analysis.Components[ci].Id : -1;
+            var headerRegion = headerRegionOf.TryGetValue(node, out var foundHeader) ? foundHeader : -1;
+
             nodePlans.Add(new NodePlan(
                 node,
                 orderOf[node],
@@ -134,13 +190,16 @@ internal static class GraphPlanEmitter
                 outgoing,
                 joinPolicy,
                 activation,
-                region is null ? -1 : analysis.Components[ci].Id,
-                region is not null && ReferenceEquals(region.Header, node),
-                region is null ? 0 : 1,
-                outgoing.Count == 0));
+                sccId,
+                headerRegion != -1,
+                path.Length,
+                outgoing.Count == 0,
+                path,
+                path.Length == 0 ? -1 : path[path.Length - 1],
+                headerRegion));
         }
 
-        var loopRegions = regions.Values
+        var loopRegions = regionInfos
             .OrderBy(region => region.Id)
             .Select(region => new LoopRegion(
                 region.Id,
@@ -148,7 +207,10 @@ internal static class GraphPlanEmitter
                 region.Body,
                 region.BackEdges.Select(edge => edgeMap[edge]).ToList(),
                 region.MaxIterations,
-                region.Policy))
+                region.Policy,
+                region.ParentId,
+                region.Depth,
+                region.IsIrreducibleFallback))
             .ToList();
 
         var plan = new GraphPlan(
@@ -183,67 +245,105 @@ internal static class GraphPlanEmitter
         return min;
     }
 
-    private static RegionInfo BuildRegion(
-        IGraphTopology topology,
-        int componentIndex,
-        IGraphComponent component,
-        IReadOnlyDictionary<INodeComponent, int> compOf,
-        int regionId)
+    // 每个节点属于哪些区域，外层在前。区域体包含后代，所以一个节点可以出现在多条路径上。
+    private static Dictionary<INodeComponent, List<RegionInfo>> BuildLoopPaths(
+        List<RegionInfo> regions,
+        IEqualityComparer<INodeComponent> comparer)
     {
-        var header = component.Nodes[0];
-        foreach (var node in component.Nodes)
+        var result = new Dictionary<INodeComponent, List<RegionInfo>>(comparer);
+        foreach (var region in regions.OrderBy(r => r.Depth).ThenBy(r => r.Id))
         {
-            if (topology.IncomingEdges[node].Any(edge => compOf[edge.Sender] != componentIndex))
+            foreach (var node in region.Body)
             {
-                header = node;
-                break;
+                if (!result.TryGetValue(node, out var path))
+                {
+                    path = [];
+                    result[node] = path;
+                }
+                path.Add(region);
             }
         }
-
-        // 从 header 做生成树；树外的分量内边（含自环）就是回边。
-        var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
-        var visited = new HashSet<INodeComponent>(comparer) { header };
-        var treeEdges = new HashSet<TopologyEdge>();
-        var queue = new Queue<INodeComponent>();
-        queue.Enqueue(header);
-
-        while (queue.Count > 0)
-        {
-            var node = queue.Dequeue();
-            foreach (var edge in topology.OutgoingEdges[node])
-            {
-                if (compOf[edge.Receiver] != componentIndex) continue;
-                if (!visited.Add(edge.Receiver)) continue;
-                treeEdges.Add(edge);
-                queue.Enqueue(edge.Receiver);
-            }
-        }
-
-        var backEdges = InternalEdges(topology, compOf, componentIndex)
-            .Where(edge => !treeEdges.Contains(edge))
-            .ToList();
-
-        return new RegionInfo
-        {
-            Id = regionId,
-            ComponentIndex = componentIndex,
-            Header = header,
-            Body = component.Nodes,
-            BackEdges = backEdges,
-        };
-    }
-
-    private static List<TopologyEdge> InternalEdges(
-        IGraphTopology topology,
-        IReadOnlyDictionary<INodeComponent, int> compOf,
-        int componentIndex)
-    {
-        var result = new List<TopologyEdge>();
-        foreach (var edge in topology.Edges)
-            if (compOf[edge.Sender] == componentIndex && compOf[edge.Receiver] == componentIndex)
-                result.Add(edge);
 
         return result;
+    }
+
+    private static Dictionary<int, List<TopologyEdge>> BuildInternalEdges(
+        IGraphTopology topology,
+        IReadOnlyDictionary<INodeComponent, int> compOf)
+    {
+        var result = new Dictionary<int, List<TopologyEdge>>();
+        foreach (var edge in topology.Edges)
+        {
+            var component = compOf[edge.Sender];
+            if (component != compOf[edge.Receiver]) continue;
+            if (!result.TryGetValue(component, out var list))
+            {
+                list = [];
+                result[component] = list;
+            }
+            list.Add(edge);
+        }
+
+        return result;
+    }
+
+    private static bool HasConditionalGuard(
+        RegionInfo region,
+        Dictionary<int, List<TopologyEdge>> internalEdgesByComponent,
+        Dictionary<TopologyEdge, int> backEdgeRegion,
+        Dictionary<INodeComponent, List<RegionInfo>> loopPathOf)
+    {
+        foreach (var edge in region.BackEdges)
+            if (edge.IsConditional) return true;
+
+        if (!internalEdgesByComponent.TryGetValue(region.ComponentIndex, out var internalEdges))
+            return false;
+
+        foreach (var edge in internalEdges)
+        {
+            if (!edge.IsConditional) continue;
+            if (OwnerOf(edge, backEdgeRegion, loopPathOf) == region.Id) return true;
+        }
+
+        return false;
+    }
+
+    // 回边属于它的 header 区域；其余内部边属于两端共同的最内层区域；跨分量/跨兄弟为 -1。
+    private static int OwnerOf(
+        TopologyEdge edge,
+        Dictionary<TopologyEdge, int> backEdgeRegion,
+        Dictionary<INodeComponent, List<RegionInfo>> loopPathOf)
+    {
+        if (backEdgeRegion.TryGetValue(edge, out var owner)) return owner;
+        return CommonInnermost(edge.Sender, edge.Receiver, loopPathOf);
+    }
+
+    private static int CommonInnermost(
+        INodeComponent sender,
+        INodeComponent receiver,
+        Dictionary<INodeComponent, List<RegionInfo>> loopPathOf)
+    {
+        if (!loopPathOf.TryGetValue(sender, out var senderPath)) return -1;
+        if (!loopPathOf.TryGetValue(receiver, out var receiverPath)) return -1;
+
+        var best = -1;
+        var depth = -1;
+        foreach (var candidate in senderPath)
+        {
+            if (candidate.Depth <= depth) continue;
+            if (!ContainsRegion(receiverPath, candidate.Id)) continue;
+            best = candidate.Id;
+            depth = candidate.Depth;
+        }
+
+        return best;
+    }
+
+    private static bool ContainsRegion(List<RegionInfo> path, int regionId)
+    {
+        foreach (var region in path)
+            if (region.Id == regionId) return true;
+        return false;
     }
 
     private static async Task<LoopPolicyOptions?> ResolveLoopPolicyAsync(
@@ -368,8 +468,8 @@ internal static class GraphPlanEmitter
         IGraphTopology topology,
         IReadOnlyDictionary<INodeComponent, int> orderOf,
         IReadOnlyDictionary<INodeComponent, int> compOf,
-        IReadOnlyDictionary<int, RegionInfo> regions,
-        ISet<TopologyEdge> backEdges,
+        Dictionary<TopologyEdge, int> backEdgeRegion,
+        Dictionary<INodeComponent, List<RegionInfo>> loopPathOf,
         out List<PlanEdge> planEdges)
     {
         planEdges = new List<PlanEdge>(topology.Edges.Count);
@@ -384,11 +484,12 @@ internal static class GraphPlanEmitter
             ordinals.TryGetValue(pair, out var ordinal);
             ordinals[pair] = ordinal + 1;
 
-            var senderComponent = compOf[edge.Sender];
-            var isInternal = senderComponent == compOf[edge.Receiver];
-            var loopRegionId = isInternal && regions.TryGetValue(senderComponent, out var region)
-                ? region.Id
-                : -1;
+            var isBackEdge = backEdgeRegion.ContainsKey(edge);
+            var loopRegionId = isBackEdge
+                ? backEdgeRegion[edge]
+                : compOf[edge.Sender] == compOf[edge.Receiver]
+                    ? CommonInnermost(edge.Sender, edge.Receiver, loopPathOf)
+                    : -1;
 
             var planEdge = new PlanEdge(
                 planEdges.Count,
@@ -399,7 +500,7 @@ internal static class GraphPlanEmitter
                 edge.ReceiverSlot,
                 edge.RouteKey,
                 edge.IsConditional,
-                backEdges.Contains(edge),
+                isBackEdge,
                 // 非路由的条件边才需要运行期验证；普通边不额外打一趟信号。
                 edge.IsConditional && edge.RouteKey is null,
                 loopRegionId);
@@ -415,7 +516,7 @@ internal static class GraphPlanEmitter
     private static Dictionary<INodeComponent, bool> ComputeMayBeInactive(
         GraphAnalysis analysis,
         IReadOnlyDictionary<INodeComponent, int> compOf,
-        IReadOnlyDictionary<int, RegionInfo> regions,
+        IReadOnlyDictionary<int, List<RegionInfo>> regionsByComponent,
         IReadOnlyList<int> componentOrder,
         IReadOnlyDictionary<INodeComponent, List<PlanEdge>> incomingByNode,
         IEqualityComparer<INodeComponent> comparer)
@@ -425,18 +526,25 @@ internal static class GraphPlanEmitter
         foreach (var ci in componentOrder)
         {
             var component = analysis.Components[ci];
-            var cyclic = component.IsCyclic;
 
-            bool inactive;
-            if (cyclic)
+            if (component.IsCyclic)
             {
-                var header = regions[ci].Header;
+                if (!regionsByComponent.TryGetValue(ci, out var regions) || regions.Count == 0) continue;
+
+                var header = regions[0].Header;
+                foreach (var region in regions)
+                {
+                    if (region.Depth != 0) continue;
+                    header = region.Header;
+                    break;
+                }
+
                 var external = incomingByNode[header]
                     .Where(edge => compOf[edge.Sender] != ci)
                     .ToList();
-                inactive = external.Count > 0 &&
-                           external.All(edge => edge.IsConditional ||
-                                                (result.TryGetValue(edge.Sender, out var value) && value));
+                var inactive = external.Count > 0 &&
+                               external.All(edge => edge.IsConditional ||
+                                                    (result.TryGetValue(edge.Sender, out var value) && value));
 
                 foreach (var member in component.Nodes) result[member] = inactive;
                 continue;
@@ -444,10 +552,10 @@ internal static class GraphPlanEmitter
 
             var node = component.Nodes[0];
             var incoming = incomingByNode[node];
-            inactive = incoming.Count > 0 &&
-                       incoming.All(edge => edge.IsConditional ||
-                                            (result.TryGetValue(edge.Sender, out var value) && value));
-            result[node] = inactive;
+            var nodeInactive = incoming.Count > 0 &&
+                               incoming.All(edge => edge.IsConditional ||
+                                                    (result.TryGetValue(edge.Sender, out var value) && value));
+            result[node] = nodeInactive;
         }
 
         return result;
@@ -507,10 +615,13 @@ internal static class GraphPlanEmitter
     {
         public int Id;
         public int ComponentIndex;
+        public int ParentId = -1;
+        public int Depth;
         public INodeComponent Header = null!;
         public IReadOnlyList<INodeComponent> Body = [];
         public List<TopologyEdge> BackEdges = [];
         public int MaxIterations;
         public LoopPolicyKind Policy;
+        public bool IsIrreducibleFallback;
     }
 }
