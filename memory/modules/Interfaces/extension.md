@@ -110,7 +110,7 @@
 
 ### 5. 异步成员：官方是「换行 + 取消参数放最后」，别自己造 `AsyncResult`
 
-`IVeloxCommand` 的 `ExecuteAsync`/`LockAsync`/`UnlockAsync`/`ClearAsync`/`InterruptAsync`/`ContinueAsync`/`ChangeSemaphoreAsync` 等多个 `Task` 成员，取消参数的习惯是**放最后、有默认值就写 `= default`**（`ITimeSource.WaitWhileStalledAsync`、`ITransitionScheduler` 两个 `Execute` 重载的 `externCts`），也有明确不给默认值、要求调用方显式传的（WorkflowSystem 的 `ReceiveAsync`/`BroadcastAsync`/`ReverseBroadcastAsync`/`AccessAsync`，`INodeHelper`）。新增时**跟同子目录的邻居保持一致**，别发明第三种。
+`IVeloxCommand` 的 `ExecuteAsync`/`LockAsync`/`UnlockAsync`/`ClearAsync`/`InterruptAsync`/`ContinueAsync`/`ChangeSemaphoreAsync` 等多个 `Task` 成员，取消参数的习惯是**放最后、有默认值就写 `= default`**（`ITimeSource.WaitWhileStalledAsync`、`ITransitionScheduler` 两个 `Execute` 重载的 `externCts`），也有明确不给默认值、要求调用方显式传的（WorkflowSystem 的 `ReceiveAsync`/`BroadcastAsync`/`ReverseBroadcastAsync`，`INodeHelper`）。新增时**跟同子目录的邻居保持一致**，别发明第三种。
 
 ### 6. 别把实现细节写进契约的 XML
 

@@ -13,7 +13,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 /// <see cref="IRuntimeContext.Warn"/> is a note: the line is written, the value the node returned still flows, and
 /// the run carries on. <see cref="IRuntimeContext.Error"/> — and an exception the node did not catch — is a stop:
 /// the line is written, that drive counts as having produced <c>null</c>, and the flow ends unless the node
-/// implements <see cref="IRedirectable"/>, which is the one configured answer to a failure.
+/// answers the <c>ResolveRedirect</c> signal, which is the one configured answer to a failure.
 /// </para>
 /// <para>
 /// This is what the demo's python node needs: warn when a script is empty (the graph has thirty branches and one
@@ -94,7 +94,7 @@ public class NodeReportTests
     }
 
     /// <summary>
-    /// The configured answer to a failure: a node that implements <see cref="IRedirectable"/> gets asked where the
+    /// The configured answer to a failure: a node that answers <c>ResolveRedirect</c> gets asked where the
     /// run should go instead of the flow simply ending. Without it there is nobody to ask, which is why the test
     /// above ends the run.
     /// </summary>

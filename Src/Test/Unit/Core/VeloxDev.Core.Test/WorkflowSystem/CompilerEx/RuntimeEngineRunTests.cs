@@ -135,7 +135,7 @@ public class RuntimeEngineRunTests
     /// through, the flow ends at that node.
     /// </summary>
     [TestMethod]
-    public async Task ANodeThatThrows_WithoutIRedirectable_EndsTheFlowWithStatusMinusOne()
+    public async Task ANodeThatThrows_WithoutARedirectAnswer_EndsTheFlowWithStatusMinusOne()
     {
         var a = new ProbeNode("a") { Handler = (_, _) => "A" };
         var b = new ProbeNode("b")
@@ -147,7 +147,7 @@ public class RuntimeEngineRunTests
 
         var session = await ProbeGraph.RunAsync(graph);
 
-        Assert.IsTrue(session.EndedWithError, "an error-level failure with no IRedirectable must end the run");
+        Assert.IsTrue(session.EndedWithError, "an error-level failure with no ResolveRedirect answer must end the run");
         Assert.AreEqual("Stopped", session.Status);
         Assert.AreEqual(-1, session.CurrentOrder, "status code should drop to -1 (absolute stop)");
         Assert.HasCount(1, a.Calls);

@@ -49,7 +49,7 @@ var outcome = await new RuntimeEngine().RunAsync(graphs[0], run.Context);
 
 - 一个契约一个家族；同一 kind 的多次注册形成链。跨 kind 注册同一类型会在 `AddVeloxDev` 抛错。
 - 组件侧 seam（`ITreeScopeHandler`、`INodeScopeHandler`、各事件、`IInputScopeHandler`、`IWorkflowScopeLifecycleHandler`）放 `GraphServices`。`RuntimeServices` 只用于 `INodeScopeHandler` 的 per-run 执行覆盖。
-- `ReceiveAsync` / `AccessAsync` 的 handler 调 `next` 才是装饰；不调就是短路。
+- `ReceiveAsync` 的 handler 调 `next` 才是装饰；不调就是短路。
 - 事件 handler 只订阅一次/组件；`Close` 时由容器 Helper 解绑。
 - 布局用 `IWorkflowLayoutSolver` 服务，不写 handler。
 

@@ -156,7 +156,7 @@ public sealed class WorkflowDemoSession : IDisposable
 
     private const string ValidateScript = """
         import json, sys
-        # The audit, and the demo's IRedirectable node: a script cannot call the runtime, so it says what it wants
+        # The audit, and the demo's ResolveRedirect node: a script cannot call the runtime, so it says what it wants
         # in its result -- "error" is the complaint, "redirect" names the node to fall back to. The engine re-runs
         # the whole graph from there, which is how this graph loops without a cycle in it.
         #
@@ -481,7 +481,7 @@ public sealed class WorkflowDemoSession : IDisposable
             "Joins stats / histogram / anomalies and computes the voltage grade (High / Low / Zero).",
             MergeReportScript, 1720, 320, ["stats", "dist", "anomalies"], ["report"]);
         var audit = NewPython("Audit",
-            "Audits what was just published. Under 20 samples it reports an error and names the node the run should fall back to — the engine re-runs the whole graph from there. This is the demo's IRedirectable node: a loop with no cycle in the graph.",
+            "Audits what was just published. Under 20 samples it reports an error and names the node the run should fall back to — the engine re-runs the whole graph from there. This is the demo's ResolveRedirect node: a loop with no cycle in the graph.",
             ValidateScript, 2420, 320, ["report"], ["report"]);
 
         var enumSelector = new EnumSelectorNodeViewModel

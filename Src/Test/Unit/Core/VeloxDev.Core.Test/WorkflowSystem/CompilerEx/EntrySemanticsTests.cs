@@ -7,7 +7,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 /// <summary>
 /// Semantic boundary between the three execution entry points:
 ///  ① single-node task (ReceiveCommand + ITaskContext);
-///  ② edge-level broadcast (StandardBroadcastAsync per-edge dispatch, AccessAsync gate, rejected edges skipped);
+///  ② edge-level broadcast (StandardBroadcastAsync per-edge dispatch, ValidateEdge gate, rejected edges skipped);
 ///  ③ chain-level compiled run (the engine drives only via Helper.ReceiveAsync with an IRuntimeContext and never
 ///     triggers node commands — the engine owns downstream dispatch).
 /// </summary>
@@ -56,7 +56,7 @@ public class EntrySemanticsTests
         Assert.IsTrue(ReferenceEquals(toA.Sender, p.Output), "delivery carries the concrete sender slot");
         Assert.IsTrue(ReferenceEquals(toA.Receiver, a.Input), "delivery carries the concrete receiver slot");
 
-        // 运行时 AccessAsync 失败 → 该边按"未连接"跳过。
+        // 运行时 ValidateEdge 失败 → 该边按"未连接"跳过。
         var gated = new ProbeNode("gated");
         var keep = new ProbeNode("keep");
         var skip = new ProbeNode("skip");
@@ -66,8 +66,8 @@ public class EntrySemanticsTests
 
         await gated.StandardBroadcastAsync("x", CancellationToken.None);
 
-        Assert.HasCount(1, keep.ReceivedDeliveries, "edge passing AccessAsync must deliver");
-        Assert.IsEmpty(skip.ReceivedDeliveries, "edge rejected by AccessAsync must be treated as unconnected");
+        Assert.HasCount(1, keep.ReceivedDeliveries, "edge passing ValidateEdge must deliver");
+        Assert.IsEmpty(skip.ReceivedDeliveries, "edge rejected by ValidateEdge must be treated as unconnected");
     }
 
     [TestMethod]

@@ -3,7 +3,8 @@ namespace VeloxDev.WorkflowSystem;
 
 /// <summary>
 /// Lightweight read-only carrier of <see cref="ITaskContext"/>: the dataflow context constructed for broadcast
-/// delivery, manual Run, or AI-driven node activation. All members are nullable.
+/// delivery, manual Run, or AI-driven node activation. Only <see cref="Value"/> and <see cref="Sender"/> /
+/// <see cref="Receiver"/> are nullable; <see cref="Input"/> defaults to <see cref="NodeInput.Empty"/>.
 /// </summary>
 public struct TaskContext : ITaskContext, IInputSettable
 {

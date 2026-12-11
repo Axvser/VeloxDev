@@ -101,7 +101,7 @@ public class CompilerLogWriterTests
 
     /// <summary>
     /// A writer is a sink, not a filter: adding one changes nothing about what the run does with a node's warning.
-    /// The line lands in both places, and the chain carries on — no node here implements <c>IRedirectable</c>, so
+    /// The line lands in both places, and the chain carries on — no node here answers <c>ResolveRedirect</c>, so
     /// there is no handler to place the run instead.
     /// </summary>
     [TestMethod]

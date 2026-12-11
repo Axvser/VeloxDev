@@ -47,11 +47,10 @@
 
 Node execution has one terminal path: **`INodeHelper.ReceiveAsync(ITaskContext, ct) → Task<object?>`**. A direct invoke enters through **`Node.ReceiveCommand`**; the compiled engine calls `Helper.ReceiveAsync` itself (it does not dispatch `ReceiveCommand`).
 
-- `IContext` — root contract of the workflow context hierarchy, carrying the universal payload `Data` (real at runtime, null at compile identity).
-- `IAccessContext` — a dataflow access (edge): `IsCompilePhase` (true = compile-time static check, false = runtime real-time), `Sender` / `Receiver`; the parameter of the node's `AccessAsync` gate.
-- `ITaskContext` — the task payload: `Data` / `Sender` / `Receiver` (all nullable, inherited from `IAccessContext`). To actively invoke a node, construct it — e.g. `ExecuteNode`'s `parameter` becomes `ITaskContext.Data`.
-- `IRuntimeContext` — compiler runtime session (UID / logs / shared variables / status / redirect state; writable `Data`); it is the `ReceiveAsync` argument during compiled runs (`IRuntimeAware` is an optional extra notification of the same object).
-- `ICompileContext` — compile-time identity (Order / ChainIndex / Offset); a notification snapshot for nodes implementing `ICompileTimeAware`. The authoritative copy is `CompiledGraph.TryGetCompileInfo`.
+- `IAccessContext` — a dataflow access (edge): `IsCompilePhase` (true = compile-time static check, false = runtime real-time), `Sender` / `Receiver`, `Value`; the parameter of the `CompileValidateEdge` / `RuntimeValidateEdge` signals.
+- `ITaskContext` — what `ReceiveAsync` receives: `Input` (`NodeInput`; read-only here, written through `IInputSettable`), `Attempt`, `CurrentOrder`, `Status`, plus `Sender` / `Receiver`. To actively invoke a node, construct it — e.g. `ExecuteNode`'s `parameter` becomes the single input arrival (`NodeInput.Single(new InputArrival(value: parameter))`).
+- `IRuntimeContext` — compiler runtime session (UID / logs / shared variables / status / redirect state); the concrete `RuntimeContext` adds `Seed` (host entry) and `Result` (current/final payload); it is the `ReceiveAsync` argument during compiled runs.
+- `ICompileContext` — compile-time identity (Order / ChainIndex / Offset / InputNodes); the `NodeCompiled` observation carries an optional snapshot. The authoritative copy is `CompiledGraph.TryGetCompileInfo`.
 
 ## Slot Connection Safety Rules
 

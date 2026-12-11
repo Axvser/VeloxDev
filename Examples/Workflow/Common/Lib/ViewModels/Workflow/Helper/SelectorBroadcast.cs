@@ -10,8 +10,7 @@ namespace Demo.ViewModels.Workflow.Helper;
 internal static class SelectorBroadcast
 {
     /// <summary>
-    /// Delivers the data only to <paramref name="slot"/>'s downstream targets (each passes the owner's AccessAsync
-    /// gate, consistent with <c>StandardBroadcastAsync</c>). A null slot does nothing.
+    /// Delivers the data only to <paramref name="slot"/>'s downstream targets (each passes the owner's RuntimeValidateEdge gate, consistent with <c>StandardBroadcastAsync</c>). A null slot does nothing.
     /// </summary>
     public static async Task ToSlotAsync(INodeComponent owner, ISlotComponent? slot, object? data, CancellationToken ct)
     {
