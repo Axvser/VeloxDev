@@ -162,7 +162,7 @@ Node 侧接口按方向分：
 - **保存失败不停止运行；恢复按执行记录跳过已完成的驱动**：`SaveCheckpointAsync` 失败只写一行日志，运行继续；最后成功保存之后的节点仍会重驱（保存失败的节点也在内）。通用路径的 `NodeExecutions` 以 `(NodeKey, RegionPath, Iteration, PassEpoch)` 记下每次驱动，`Completed` / `Skipped` 在恢复时不再重驱，未投递的产物补投一次；`Pending` / `Failed` 仍重驱。这是状态级恰一次，外部副作用仍是至少一次，节点须按幂等键去重。
 - **检查点节流**：`RuntimeContext.CheckpointInterval`（默认 1）每 N 个完成节点保存一次。扇出批次、区域迭代边界与 `Completed` 结束强制保存；链式快路径逐节点保存走周期判定（不强制）；取消/失败不强制——它们可能停在半组，强制会把半组产物写成恢复点。恢复从最后一次周期保存开始，重驱窗口 ≤ N + 停止点后的尾部。
 - **快照的节点键是索引的**：`Snapshot` 用 `CheckpointKeys`（引用比较）O(1) 取键，`Shape`/`Types` 一次运行算一次并共享；没有索引时每份快照按节点线性扫描，大图会退化成 O(n²)。
-- 配置点是 `IRuntimeServices.CheckpointStore`（`RuntimeContext` 实现）；恢复入口是 `RuntimeEngine.RunAsync(graph, context, ct, resumeFrom)` 的**第四个参数**（可选，老调用点不受影响）。
+- 配置点是 `IRuntimeServices.CheckpointStore`（`RuntimeContext` 实现）；恢复入口是 `WorkflowEngine.RunAsync(graph, context, ct, resumeFrom)` 的**第四个参数**（可选，老调用点不受影响）。
 - **保存**在 `DefaultNodeDriver.DriveAsync` 里每次「成功驱动」之后（`Snapshot()`），**但扇出分支内部不保存**：`context is IBranchExecutionScope`（`BranchRuntimeContext`）时跳过，整批结束由执行器在批次边界保存一次（`_redirectPending` 非空时不写）。`GeneralGraphExecutor` 在批次/区域迭代边界强制保存；链式快路径逐节点保存走周期判定（不强制）。**半途被取消的扇出没有恢复点**，恢复会重驱整批；失败的那次同样不写 —— 恢复会重新驱动那个节点。
 - **恢复按执行记录跳过已完成的驱动，不按 Order**：`NodeExecutions` 以 `(NodeKey, RegionPath, Iteration, PassEpoch)` 为键；用 Order 阈值在扇出里会连带跳过没跑过的兄弟。该集合只作用于恢复的那一轮，一旦发生重定向就按新的 epoch 重置。
 - **恢复的那一轮原样沿用检查点里的 `Attempt`，不是加一**：产物表按 `Attempt` 盖戳，加一等于把铺回去的产物降级成陈旧产物，汇合点立刻读不到它们（`Resuming_SkipsWhatTheCheckpointRecords_...` 钉住）。此后的重定向照旧一轮加一。
@@ -218,7 +218,7 @@ Node 侧接口按方向分：
 
 ## 十五、运行期扩展：线程池、2PC、组件集快照
 
-**线程池是 per-run 选择**：`RuntimeEngine.RunAsync(..., WorkflowRunOptions { Threading = ExecutionThreading.ThreadPool })`。只有 `DefaultNodeDriver` 的节点体经 `ThreadPoolScheduler` 离宿主上下文，其余接缝（观察、产物、检查点、错误、取消）仍回捕获的 `SynchronizationContext`；默认 Inline，四参数重载不改变行为。细节与边界见 [runtime-threading.md](runtime-threading.md)。
+**线程池是 per-run 选择**：`WorkflowEngine.RunAsync(..., options: WorkflowRunOptions { Threading = ExecutionThreading.ThreadPool })`。只有 `DefaultNodeDriver` 的节点体经 `ThreadPoolScheduler` 离宿主上下文，其余接缝（观察、产物、检查点、错误、取消）仍回捕获的 `SynchronizationContext`；默认 Inline，四参数重载不改变行为。细节与边界见 [runtime-threading.md](runtime-threading.md)。
 
 **2PC 是 opt-in 且只覆盖显式登记的资源**：节点用 `WorkflowTransaction.Enlist` 登记 `IEnlistableResource`，驱动在 `RegisterOutput` 之前提交；`Committing` 是持久决定点，之后的失败只重试 commit、不重试节点；崩溃恢复把已提交的尝试补成 `Completed` + `Published = false` 的执行记录并补投产物。完整状态机、store 与恢复矩阵见 [transactions.md](transactions.md)。
 
