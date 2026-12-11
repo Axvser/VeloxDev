@@ -79,13 +79,13 @@ public static class WorkflowPresentation
     /// <remarks>
     /// The names live on the <see cref="ConditionalSlot{TSlot}"/> entries inside each
     /// <see cref="SlotEnumerator{TSlot}"/>, not on the slot view models — and the node hands its enumerators over
-    /// through <see cref="IConditionalSlotProviders"/>, so this reads them instead of reflecting over the node's
+    /// through <see cref="IConditionalSlotRegistry"/>, so this reads them instead of reflecting over the node's
     /// properties by name.
     /// </remarks>
     public static Dictionary<ISlotComponent, string> SlotNamesOf(INodeComponent node)
     {
         var map = new Dictionary<ISlotComponent, string>();
-        if (node?.GetHelper() is not IConditionalSlotProviders providers) return map;
+        if (node?.GetHelper() is not IConditionalSlotRegistry providers) return map;
 
         foreach (var provider in providers.Providers)
         {

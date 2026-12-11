@@ -116,7 +116,7 @@ tree 直接引用 `NodeView` / `LinkView` / `TemplateSelector` / `GridDecorator`
 
 ### P9 · 裁剪版必须保留 `Name` 与 `CanvasTransform`
 
-NodeView 的输入/输出槽通过 `INodeComponent.Slots` 与 `IConditionalSlotProviders` 读取，不走反射；仍走反射的只有节点显示名 `Name` 和祖先树的 `CanvasTransform`。`PublishTrimmed` 的宿主必须保留这两个 public 成员；demo 的 `ILLink.Descriptors.xml` 已保留 `NodeViewModel` 与 `TreeView`，否则标题/变换为空。槽位不再依赖反射，因此输入口不会因裁剪而丢失 `DataContext`。
+NodeView 的输入/输出槽通过 `INodeComponent.Slots` 与 `IConditionalSlotRegistry` 读取，不走反射；仍走反射的只有节点显示名 `Name` 和祖先树的 `CanvasTransform`。`PublishTrimmed` 的宿主必须保留这两个 public 成员；demo 的 `ILLink.Descriptors.xml` 已保留 `NodeViewModel` 与 `TreeView`，否则标题/变换为空。槽位不再依赖反射，因此输入口不会因裁剪而丢失 `DataContext`。
 
 ### P8 · 模板解析失败是静默的
 

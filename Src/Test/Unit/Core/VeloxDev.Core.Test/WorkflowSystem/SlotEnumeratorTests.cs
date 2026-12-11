@@ -126,12 +126,22 @@ file sealed class StubNode : INodeComponent
     public void OnPropertyChanging(string propertyName) => PropertyChanging?.Invoke(this, new PropertyChangingEventArgs(propertyName));
     public void OnPropertyChanged(string propertyName) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     // 用真的 NodeHelper：`SlotEnumerator.Install` 会把枚举器登记到节点的
-    // IConditionalSlotProviders 能力上，而那个能力正是 NodeHelper 提供的。桩若照旧抛异常，
+    // IConditionalSlotRegistry 能力上，而那个能力正是 NodeHelper 提供的。桩若照旧抛异常，
     // 每一次 Install 都会炸（这条路径是 2026-10-05 加上的）。
     private readonly NodeHelper<StubNode> _helper = new();
 
     public INodeHelper GetHelper() => _helper;
     public void SetHelper(INodeHelper helper) { }
+}
+
+// 生成出来的 SetHelper 才有真实的换 helper 路径；手写桩的 SetHelper 是空实现。
+[WorkflowBuilder.Node<NodeHelper>]
+internal partial class RegistryProbeNode
+{
+    public RegistryProbeNode() => InitializeWorkflow();
+
+    [VeloxProperty]
+    public partial SlotEnumerator<SlotDefaultViewModel> OutputSlots { get; set; }
 }
 
 // ---------------------------------------------------------------------------
@@ -895,6 +905,34 @@ public class SlotEnumeratorTests
         Assert.AreEqual("stats",
             enumerator.Items.First(item => ReferenceEquals(item.Slot, tree.Links[0].Receiver)).Name,
             "the link follows the name, not the index it used to sit at");
+    }
+
+    /// <summary>
+    /// Replacing the helper moves the node's registered enumerators onto the new one and empties the old registry.
+    /// </summary>
+    /// <remarks>
+    /// The registry lives on the helper, so a swap otherwise leaves the new helper unable to name a single port —
+    /// silently, because readers just see an empty list. The generator knows the enumerator fields and re-installs
+    /// them after the swap; the old helper is detached, so its registry must not keep entries.
+    /// </remarks>
+    [TestMethod]
+    public void SwappingTheHelper_MovesEnumeratorsToTheNewRegistry()
+    {
+        var node = new RegistryProbeNode();
+        var oldHelper = (IConditionalSlotRegistry)node.GetHelper();
+        var enumerator = node.OutputSlots;
+
+        Assert.HasCount(1, oldHelper.Providers, "precondition: initialization registered the enumerator");
+
+        var newHelperInstance = new NodeHelper();
+        node.SetHelper(newHelperInstance);
+
+        var newHelper = (IConditionalSlotRegistry)newHelperInstance;
+        Assert.AreSame(newHelperInstance, node.GetHelper());
+        Assert.HasCount(1, newHelper.Providers);
+        Assert.AreSame(enumerator, newHelper.Providers[0], "the same instance follows the node to the new helper");
+        Assert.IsEmpty(oldHelper.Providers, "the detached helper must not keep registry entries");
+        Assert.AreSame(node, enumerator.Parent);
     }
 
     /// <summary>An <see cref="ISlotProvider"/> whose ports are just the names it was handed.</summary>

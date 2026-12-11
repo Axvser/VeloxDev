@@ -192,7 +192,7 @@ public class NodeView : UserControl
 
         var conditional = new HashSet<ISlotComponent>();
         var outputs = new List<IConditionalSlot>();
-        if (node.GetHelper() is IConditionalSlotProviders providers)
+        if (node.GetHelper() is IConditionalSlotRegistry providers)
         {
             foreach (var provider in providers.Providers)
             {

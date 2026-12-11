@@ -11,7 +11,7 @@ namespace VeloxDev.WorkflowSystem;
 /// [ Component Helper ] Provide standard supports for Node Component
 /// </summary>
 /// <typeparam name="T"> The type of the Node ViewModel that this helper is designed for. </typeparam>
-public class NodeHelper<T> : INodeHelper, INodeFreeMode, INodeEvents, INodeMoveEvents, INodeDeltaMove, IInputEvents, IConditionalSlotProviders
+public class NodeHelper<T> : INodeHelper, INodeFreeMode, INodeEvents, INodeMoveEvents, INodeDeltaMove, IInputEvents, IConditionalSlotRegistry
     where T : class, INodeComponent
 {
     /// <summary>The node this helper is installed on, when it matches <typeparamref name="T"/>.</summary>
@@ -21,8 +21,19 @@ public class NodeHelper<T> : INodeHelper, INodeFreeMode, INodeEvents, INodeMoveE
     /// <inheritdoc />
     public InputRelay Input { get; } = new();
 
+    private readonly List<IConditionalSlotProvider> providers = [];
+
     /// <inheritdoc />
-    public IList<IConditionalSlotProvider> Providers { get; } = [];
+    public virtual IReadOnlyList<IConditionalSlotProvider> Providers => providers;
+
+    /// <inheritdoc />
+    public virtual void Register(IConditionalSlotProvider provider)
+    {
+        if (!providers.Contains(provider)) providers.Add(provider);
+    }
+
+    /// <inheritdoc />
+    public virtual void Unregister(IConditionalSlotProvider provider) => providers.Remove(provider);
 
     /// <inheritdoc />
     public event EventHandler<ISlotComponent>? SlotAdded;
@@ -41,6 +52,8 @@ public class NodeHelper<T> : INodeHelper, INodeFreeMode, INodeEvents, INodeMoveE
     {
         Component = null;
         commands = [];
+        // 注册表跟着 helper 走；换 helper 时生成代码会把枚举器重新登记到新 helper 上。
+        providers.Clear();
         node.Slots.CollectionChanged -= OnSlotsChanged;
     }
     /// <inheritdoc />
