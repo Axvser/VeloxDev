@@ -3,11 +3,16 @@
   <!--
     VSTest writes its results under <project>/TestResults by default and creates the directory even when no
     logger is attached, so every `dotnet test` run leaves an empty ignored folder in the source tree. Point it
-    at the OS temp area instead; the path is resolved by MSBuild, so it does not depend on the working directory
-    or the shell's environment variables.
+    under the project's bin directory instead: the OS temp area is not writable for test processes here, and bin
+    is already ignored.
   -->
   <PropertyGroup>
-    <VSTestResultsDirectory>$([System.IO.Path]::Combine($([System.IO.Path]::GetTempPath()), 'VeloxDev.TestResults', '$(MSBuildProjectName)'))</VSTestResultsDirectory>
+    <VSTestResultsDirectory>$(MSBuildProjectDirectory)\bin\$(Configuration)\TestResults</VSTestResultsDirectory>
   </PropertyGroup>
+
+  <!-- 测试进程写不进 %TEMP%：临时路径统一走这份实现，所有测试工程共享同一个源文件。 -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)TestPaths.cs" Link="TestPaths.cs" />
+  </ItemGroup>
 
 </Project>

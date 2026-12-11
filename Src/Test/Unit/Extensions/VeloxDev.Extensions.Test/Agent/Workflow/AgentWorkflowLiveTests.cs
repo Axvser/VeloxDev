@@ -8,6 +8,7 @@ using Demo.Workflow;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using VeloxDev.AI.Workflow;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Agent.Workflow;
 
@@ -62,7 +63,7 @@ public class AgentWorkflowLiveTests
 
     private string Scratch()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"veloxdev-agent-live-{Guid.NewGuid():N}");
+        var directory = Path.Combine(TestPaths.Temp, $"veloxdev-agent-live-{Guid.NewGuid():N}");
         _scratch.Add(directory);
         return directory;
     }

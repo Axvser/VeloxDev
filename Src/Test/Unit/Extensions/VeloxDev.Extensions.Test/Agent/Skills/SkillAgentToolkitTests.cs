@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using VeloxDev.AI;
 using VeloxDev.AI.Skills;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Agent.Skills;
 
@@ -127,7 +128,7 @@ public class SkillAgentToolkitTests
     [TestMethod]
     public void ReadSkillResource_FileSkill_ReturnsTheResourceAndRefusesEscapes()
     {
-        var root = Path.Combine(Path.GetTempPath(), "veloxdev-skill-tests", Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(TestPaths.Temp, "veloxdev-skill-tests", Guid.NewGuid().ToString("N"));
         var skillDir = Path.Combine(root, "disk-skill");
         Directory.CreateDirectory(Path.Combine(skillDir, "references"));
         File.WriteAllText(Path.Combine(skillDir, "SKILL.md"),
@@ -154,7 +155,7 @@ public class SkillAgentToolkitTests
     [TestMethod]
     public void ListSkills_ReportsTheResourcePaths_ReadSkillResourceAccepts()
     {
-        var root = Path.Combine(Path.GetTempPath(), "veloxdev-skill-tests", Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(TestPaths.Temp, "veloxdev-skill-tests", Guid.NewGuid().ToString("N"));
         var skillDir = Path.Combine(root, "disk-skill");
         Directory.CreateDirectory(Path.Combine(skillDir, "references"));
         File.WriteAllText(Path.Combine(skillDir, "SKILL.md"),

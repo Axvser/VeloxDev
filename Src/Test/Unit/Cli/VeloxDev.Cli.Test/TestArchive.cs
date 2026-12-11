@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -9,7 +10,7 @@ internal sealed class TestArchive : IDisposable
 {
     public TestArchive()
     {
-        Directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "veloxdev-cli-tests", Guid.NewGuid().ToString("N"));
+        Directory = System.IO.Path.Combine(TestPaths.Temp, "veloxdev-cli-tests", Guid.NewGuid().ToString("N"));
         System.IO.Directory.CreateDirectory(Directory);
     }
 

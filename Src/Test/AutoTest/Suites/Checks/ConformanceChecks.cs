@@ -2,6 +2,7 @@
 using VeloxDev.AT.Conformance;
 using VeloxDev.AT.Drivers;
 using VeloxDev.AT.Engine;
+using VeloxDev.Testing;
 
 namespace VeloxDev.AT.Suites;
 
@@ -77,7 +78,7 @@ internal static class ConformanceChecks
         try
         {
             var path = Path.Combine(
-                Path.GetTempPath(),
+                TestPaths.Temp,
                 $"veloxdev-at-{driver.Platform}-{what}-{DateTime.Now:HHmmss}.png");
 
             var written = driver.CaptureScreenshot(path);

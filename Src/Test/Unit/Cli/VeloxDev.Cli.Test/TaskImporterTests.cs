@@ -2,6 +2,7 @@ using System.Text.Json;
 using VeloxDev.Cli.Tasks;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -162,7 +163,7 @@ public class TaskImporterTests
 
     private static string NewWorkspace()
     {
-        var path = Path.Combine(Path.GetTempPath(), "veloxdev-import-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(TestPaths.Temp, "veloxdev-import-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         return path;
     }

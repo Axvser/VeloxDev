@@ -10,6 +10,7 @@ using Newtonsoft.Json.Linq;
 using VeloxDev.AI.Workflow;
 using VeloxDev.Extensions.Test.Examples;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 
@@ -45,7 +46,7 @@ public class CompiledRunControlTests
 
     private string Scratch()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"veloxdev-agent-run-{Guid.NewGuid():N}");
+        var directory = Path.Combine(TestPaths.Temp, $"veloxdev-agent-run-{Guid.NewGuid():N}");
         _scratch.Add(directory);
         return directory;
     }

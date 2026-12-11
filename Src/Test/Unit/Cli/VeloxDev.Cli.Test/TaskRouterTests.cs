@@ -1,6 +1,7 @@
 using System.Text.Json;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -12,7 +13,7 @@ public class TaskRouterTests
     public async Task OneSurfaceRoutesEveryTaskCall()
     {
         var workspace = Path.Combine(
-            Path.GetTempPath(), "veloxdev-task-test-" + Guid.NewGuid().ToString("N"));
+            TestPaths.Temp, "veloxdev-task-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(workspace);
         try
         {

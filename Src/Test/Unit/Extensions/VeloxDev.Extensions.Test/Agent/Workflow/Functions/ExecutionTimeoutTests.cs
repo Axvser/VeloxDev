@@ -8,6 +8,7 @@ using Demo.Workflow;
 using Newtonsoft.Json.Linq;
 using VeloxDev.AI.Workflow;
 using VeloxDev.Extensions.Test.Examples;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 
@@ -38,7 +39,7 @@ public class ExecutionTimeoutTests
 
     private string Scratch()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"veloxdev-timeout-{Guid.NewGuid():N}");
+        var directory = Path.Combine(TestPaths.Temp, $"veloxdev-timeout-{Guid.NewGuid():N}");
         _scratch.Add(directory);
         return directory;
     }

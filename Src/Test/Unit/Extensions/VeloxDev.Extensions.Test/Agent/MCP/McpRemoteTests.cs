@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.AI.MCP;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Agent.MCP;
 
@@ -211,7 +212,7 @@ public class McpRemoteTests
             Options = Map(("env", Map(("FILESYSTEM_ROOT", "C:/data"), ("API_KEY", "k"))), ("workingDirectory", "C:/data")),
         };
 
-        var options = McpScope.BuildStdioTransportOptions(config, System.IO.Path.GetTempPath());
+        var options = McpScope.BuildStdioTransportOptions(config, TestPaths.Temp);
 
         Assert.IsNotNull(options.EnvironmentVariables, "env must map to EnvironmentVariables");
         Assert.AreEqual("C:/data", options.EnvironmentVariables!["FILESYSTEM_ROOT"]);

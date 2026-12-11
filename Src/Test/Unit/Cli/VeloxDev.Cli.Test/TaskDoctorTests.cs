@@ -1,4 +1,5 @@
 using VeloxDev.Cli.Tasks;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -76,7 +77,7 @@ public class TaskDoctorTests
 
     private static string NewWorkspace()
     {
-        var path = Path.Combine(Path.GetTempPath(), "veloxdev-doctor-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(TestPaths.Temp, "veloxdev-doctor-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         return path;
     }

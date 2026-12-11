@@ -1,3 +1,5 @@
+using VeloxDev.Testing;
+
 namespace VeloxDev.Cli.Test;
 
 [TestClass]
@@ -6,7 +8,7 @@ public class RunLogCsvTests
     [TestMethod]
     public void WritesLogsAndFailuresAsEscapedCsv()
     {
-        var root = Path.Combine(Path.GetTempPath(), $"veloxdev-csv-{Guid.NewGuid():N}");
+        var root = Path.Combine(TestPaths.Temp, $"veloxdev-csv-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
         try
         {
@@ -48,7 +50,7 @@ public class RunLogCsvTests
     [TestMethod]
     public void WritesARunRowEvenWithoutLogsOrFailures()
     {
-        var root = Path.Combine(Path.GetTempPath(), $"veloxdev-csv-{Guid.NewGuid():N}");
+        var root = Path.Combine(TestPaths.Temp, $"veloxdev-csv-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
         try
         {
