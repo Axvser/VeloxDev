@@ -176,7 +176,7 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 | `SeriesParallel` / `Dag` / `Cyclic` | `IPlanCompiler`（`CompilerViewModel` 显式实现）+ `GraphPlanEmitter` | `IPlanExecutor` / `GeneralGraphExecutor` | `PlanSegment` → `GraphPlan`（规范拓扑序节点、`PlanEdge`、`NodePlan`、`LoopRegion`） |
 
 - 形状检测在 `IGraphAnalyzer`（默认 `GraphAnalyzer`：SCC → PNFJ → SP → DAG）；`CompilePlanOptions.RequestedMode = Pnfj` 的非 PNFJ 图带具体越界边报错，不静默丢边。编译身份继续写进 `CompiledGraph.CompileBindings`，通用通道额外写 `PlanBindings`。
-- 调度、per-edge 缓冲、join/激活、循环区域、token 上限、redirect 与检查点 v2 的语义见 [compiler-execution.md](compiler-execution.md) §十四。DI 只复用现有 Application/Graph/Compile/Runtime 四个 scope，不新增 `WorkflowScopeKind`。
+- 调度、per-edge 缓冲、join/激活、嵌套循环区域、token 上限、redirect 与检查点 v3 的语义见 [compiler-execution.md](compiler-execution.md) §十四。DI 只复用现有 Application/Graph/Compile/Runtime 四个 scope，不新增 `WorkflowScopeKind`。
 
 ### 3.4 渲染（几何）
 

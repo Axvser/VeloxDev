@@ -23,6 +23,9 @@ public static class PlanDiagnosticCodes
     /// <summary>A strongly connected component has neither a guard nor a finite bound.</summary>
     public const string UnboundedCycle = "UnboundedCycle";
 
+    /// <summary>A cyclic component has overlapping loops and is driven as one flat region.</summary>
+    public const string LoopForestIrreducible = "LoopForestIrreducible";
+
     /// <summary>A runtime loop hit its iteration cap.</summary>
     public const string LoopLimitExceeded = "LoopLimitExceeded";
 

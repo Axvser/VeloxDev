@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,7 +10,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
 /// <summary>
 /// Drives a general <see cref="IExecutionPlan"/>: deterministic parallel DAG scheduling, per-edge token buffers,
-/// joins, loop regions, redirect and checkpoint v2.
+/// joins, nested loop regions, redirect and checkpoint v3.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -29,16 +28,17 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// surrounding scheduling.
 /// </para>
 /// <para>
-/// <b>Loops.</b> A strongly connected component is driven as a unit by <c>RunRegionAsync</c>. A back edge that is
-/// active produces the next iteration's arrival; a conditional or data-dependent back edge that is inactive ends the
-/// region. The region cap fails the run with <c>GraphIterationLimitExceeded</c>; <see cref="LoopPolicyKind.FixedCount"/>
-/// exits normally at its count.
+/// <b>Nested loops.</b> Each <see cref="LoopRegion"/> is driven by its own frame on <c>RunRegionAsync</c>. A
+/// node is driven only by its innermost region frame; child regions are entered from the enclosing iteration when
+/// their entry edges deliver. A back edge feeds only its owning region's next iteration, and a first iteration
+/// ignores back-edge inputs that have not arrived so an entry edge can start the loop. Nested counters therefore
+/// stay independent: resetting an outer iteration resets the whole subtree below it, and no ancestor frame resets.
 /// </para>
 /// <para>
 /// <b>Redirect.</b> Acyclic plans accept a target that dominates the failing node and reset exactly the dominated
-/// suffix. A cyclic plan maps any target inside a loop region to that region's header and restarts the region from
-/// iteration zero; a target outside the loop regions — or in a different region from the failing node — is rejected
-/// with <c>RedirectUnsupported</c>. The 50-redirect cap is shared with PNFJ.
+/// suffix. A cyclic plan maps a target inside the failing node's innermost loop region to that region's header and
+/// restarts the region from iteration zero; a target in a different region — or in no region — is rejected with
+/// <c>RedirectUnsupported</c>. The 50-redirect cap is shared with PNFJ.
 /// </para>
 /// </remarks>
 public sealed class GeneralGraphExecutor : IPlanExecutor
@@ -62,8 +62,13 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     private Dictionary<string, EdgeBuffer> _buffers = null!;
     private Dictionary<int, string> _edgeKeyById = null!;
     private Dictionary<string, PlanEdge> _edgeByKey = null!;
-    private Dictionary<INodeComponent, LoopRegion> _regionOfNode = null!;
     private Dictionary<int, LoopRegion> _regionById = null!;
+    private Dictionary<int, RegionRunState> _regions = null!;
+    private Dictionary<string, RegionRunState> _regionByPathKey = null!;
+    private Dictionary<int, HashSet<INodeComponent>> _regionBodySets = null!;
+    private Dictionary<int, List<RegionRunState>> _childRegions = null!;
+    private List<RegionRunState> _topRegions = null!;
+    private Dictionary<INodeComponent, int[]> _loopPath = null!;
     private Dictionary<INodeComponent, NodeActivationState> _states = null!;
     private Dictionary<INodeComponent, int> _driveCounts = null!;
     private Dictionary<INodeComponent, string> _nodeKeys = null!;
@@ -81,13 +86,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     private bool _redirectPending;
     private string? _limitFailure;
 
-    // 循环执行器的临时状态。
-    private List<EdgeArrival> _backArrivals = [];
-    private Dictionary<int, (bool Active, object? Value, WorkflowToken Token)> _externalOutputs = [];
-    private HashSet<int> _resumedRegions = [];
-    private HashSet<int> _finishedRegions = [];
-    private Dictionary<int, List<string>> _regionEntryEdges = [];
-    private bool _regionRestartPending;
+    // 活动区域框架：外层在前，当前帧在末尾。离开所有活动区域的产物先落在第 0 帧的 ExternalOutputs。
+    private readonly List<RegionRunState> _regionStack = [];
+    private Dictionary<int, List<string>> _regionEntryEdges = null!;
 
     /// <summary>Creates the executor with the default node driver.</summary>
     public GeneralGraphExecutor()
@@ -143,7 +144,6 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         _buffers = new Dictionary<string, EdgeBuffer>(StringComparer.Ordinal);
         _edgeKeyById = new Dictionary<int, string>();
         _edgeByKey = new Dictionary<string, PlanEdge>(StringComparer.Ordinal);
-        _regionOfNode = new Dictionary<INodeComponent, LoopRegion>(comparer);
         _regionById = new Dictionary<int, LoopRegion>();
         _states = new Dictionary<INodeComponent, NodeActivationState>(comparer);
         _driveCounts = new Dictionary<INodeComponent, int>(comparer);
@@ -184,12 +184,6 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             _driveCounts[node] = 0;
         }
 
-        foreach (var region in plan.Loops)
-        {
-            _regionById[region.Id] = region;
-            foreach (var node in region.Body) _regionOfNode[node] = region;
-        }
-
         var nodeKeys = ExecutionCheckpoint.NodesOf(plan);
         _nodeKeys = new Dictionary<INodeComponent, string>(comparer);
         _nodeByKey = new Dictionary<string, INodeComponent>(StringComparer.Ordinal);
@@ -199,11 +193,14 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             _nodeByKey[key] = node;
         }
 
+        BuildRegionStates();
+        BuildLoopPaths(comparer);
+
         _view = new PlanRuntimeStateView(plan);
         _seed = RuntimeEngine.SeedOf(context);
 
         _regionEntryEdges = [];
-        _regionRestartPending = false;
+        _regionStack.Clear();
 
         if (_runtime is not null)
         {
@@ -217,9 +214,94 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
     private bool IsCyclic => _plan.Mode == GraphMode.Cyclic || _plan.Loops.Count > 0;
 
+    private void BuildRegionStates()
+    {
+        var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
+        _regions = new Dictionary<int, RegionRunState>();
+        _regionByPathKey = new Dictionary<string, RegionRunState>(StringComparer.Ordinal);
+        _regionBodySets = new Dictionary<int, HashSet<INodeComponent>>();
+        _childRegions = new Dictionary<int, List<RegionRunState>>();
+
+        foreach (var region in _plan.Loops)
+        {
+            _regionById[region.Id] = region;
+            _regionBodySets[region.Id] = new HashSet<INodeComponent>(region.Body, comparer);
+        }
+
+        // 先按 Depth 建外层的路径键，内层才能拼出 outer/inner。
+        foreach (var region in _plan.Loops.OrderBy(r => r.Depth).ThenBy(r => r.Id))
+        {
+            var headerKey = _nodeKeys.TryGetValue(region.Header, out var key)
+                ? key
+                : region.Header.GetType().Name;
+            string pathKey;
+            if (region.ParentId >= 0 &&
+                _regions.TryGetValue(region.ParentId, out var parent) &&
+                parent.PathKey.Length > 0)
+            {
+                pathKey = parent.PathKey + "/" + headerKey;
+            }
+            else
+            {
+                pathKey = headerKey;
+            }
+
+            var state = new RegionRunState(region, pathKey);
+            _regions[region.Id] = state;
+            if (!_regionByPathKey.ContainsKey(pathKey)) _regionByPathKey[pathKey] = state;
+
+            if (region.ParentId >= 0 && _regions.TryGetValue(region.ParentId, out var owner))
+            {
+                if (!_childRegions.TryGetValue(region.ParentId, out var children))
+                {
+                    children = [];
+                    _childRegions[region.ParentId] = children;
+                }
+                children.Add(state);
+            }
+        }
+
+        _topRegions = [];
+        foreach (var state in _regions.Values)
+        {
+            if (state.Region.ParentId < 0) _topRegions.Add(state);
+        }
+        _topRegions.Sort((left, right) => RegionOrder(left).CompareTo(RegionOrder(right)));
+
+        foreach (var children in _childRegions.Values)
+            children.Sort((left, right) => RegionOrder(left).CompareTo(RegionOrder(right)));
+    }
+
+    // 节点的区域路径以计划为准；归档计划若没带路径，就按区域体重新算一份。
+    private void BuildLoopPaths(IEqualityComparer<INodeComponent> comparer)
+    {
+        _loopPath = new Dictionary<INodeComponent, int[]>(comparer);
+
+        foreach (var node in _nodes)
+        {
+            if (_nodePlans.TryGetValue(node, out var plan) && plan.LoopPath.Count > 0)
+            {
+                _loopPath[node] = plan.LoopPath.ToArray();
+                continue;
+            }
+
+            var path = new List<RegionRunState>();
+            foreach (var region in _regions.Values)
+                if (_regionBodySets[region.Region.Id].Contains(node)) path.Add(region);
+            path.Sort((left, right) => left.Region.Depth.CompareTo(right.Region.Depth));
+            if (path.Count == 0) continue;
+
+            var ids = new int[path.Count];
+            for (var i = 0; i < path.Count; i++) ids[i] = path[i].Region.Id;
+            _loopPath[node] = ids;
+        }
+    }
+
     private void Restore(ExecutionCheckpoint checkpoint)
     {
         if (checkpoint.FormatVersion < 2) return;   // version 1 is only accepted for PNFJ, which never reaches here
+
+        ExecutionCheckpoint.UpgradeToV3(checkpoint);
 
         foreach (var entry in checkpoint.ActivationStates)
         {
@@ -243,16 +325,31 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
         if (checkpoint.NextTokenId > _nextTokenId) _nextTokenId = checkpoint.NextTokenId;
 
-        foreach (var entry in checkpoint.LoopIterations)
+        foreach (var entry in checkpoint.RegionIterations)
         {
-            if (!_nodeByKey.TryGetValue(entry.Key, out var header)) continue;
-            if (!_regionOfNode.TryGetValue(header, out var region)) continue;
+            if (!_regionByPathKey.TryGetValue(entry.Key, out var state)) continue;
 
-            _view.SetLoopIteration(region.Id, entry.Value);
-            var anyPending = region.Body.Any(node =>
-                _states.TryGetValue(node, out var state) && !IsTerminal(state));
-            if (anyPending) _resumedRegions.Add(region.Id);
-            else _finishedRegions.Add(region.Id);
+            state.Iteration = entry.Value;
+            _view.SetLoopIteration(state.Region.Id, entry.Value);
+
+            var anyPending = false;
+            foreach (var node in state.Region.Body)
+            {
+                if (!_states.TryGetValue(node, out var activation) || IsTerminal(activation)) continue;
+                anyPending = true;
+                break;
+            }
+
+            if (anyPending)
+            {
+                state.Resumed = true;
+                state.Prepared = true;
+            }
+            else
+            {
+                state.Finished = true;
+                state.Prepared = true;
+            }
         }
     }
 
@@ -286,17 +383,27 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         }
         checkpoint.EdgeBuffers = arrivals;
 
+        // v3 写路径键；扁平 LoopIterations 只保留读取兼容，v3 写空。
         var iterations = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var region in _plan.Loops)
+        foreach (var state in _regions.Values)
         {
-            var iteration = _view.GetLoopIteration(region.Id);
-            if (iteration < 0) continue;
-            if (_nodeKeys.TryGetValue(region.Header, out var key)) iterations[key] = iteration;
+            if (state.Iteration < 0) continue;
+            iterations[state.PathKey] = state.Iteration;
         }
-        checkpoint.LoopIterations = iterations;
+        checkpoint.RegionIterations = iterations;
+        checkpoint.LoopIterations = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        var stack = new List<string>(_regionStack.Count);
+        foreach (var state in _regionStack)
+            if (!state.Finished) stack.Add(state.PathKey);
+        checkpoint.LoopStack = stack;
 
         checkpoint.NextTokenId = _nextTokenId;
-        checkpoint.TokensInFlight = _buffers.Values.Sum(buffer => buffer.Count) + _backArrivals.Count;
+
+        var inFlight = 0;
+        foreach (var buffer in _buffers.Values) inFlight += buffer.Count;
+        foreach (var state in _regions.Values) inFlight += state.BackArrivals.Count;
+        checkpoint.TokensInFlight = inFlight;
     }
 
     // ── 顶层调度 ──────────────────────────────────────────────────────────
@@ -305,7 +412,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     {
         var ready = new List<ReadyItem>();
         var skips = new List<INodeComponent>();
-        var regionSkips = new List<LoopRegion>();
+        var regionSkips = new List<RegionRunState>();
 
         while (true)
         {
@@ -320,11 +427,11 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
             foreach (var node in _nodes)
             {
-                if (_regionOfNode.ContainsKey(node)) continue;
+                if (_loopPath.TryGetValue(node, out var path) && path.Length > 0) continue;
                 var state = _states[node];
                 if (IsTerminal(state)) continue;
 
-                var decision = EvaluateJoin(_nodePlans[node]);
+                var decision = EvaluateJoin(_nodePlans[node], ignoreInactiveBackEdges: false);
                 switch (decision.Outcome)
                 {
                     case JoinOutcome.Ready:
@@ -342,19 +449,19 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 }
             }
 
-            var regionCandidates = new List<LoopRegion>();
-            foreach (var region in _plan.Loops)
+            var regionCandidates = new List<RegionRunState>();
+            foreach (var state in _topRegions)
             {
-                if (_finishedRegions.Contains(region.Id)) continue;
-                if (_resumedRegions.Contains(region.Id))
+                if (state.Finished) continue;
+                if (state.Resumed)
                 {
-                    regionCandidates.Add(region);
+                    regionCandidates.Add(state);
                     continue;
                 }
 
-                var status = EvaluateRegionReadiness(region);
-                if (status == RegionReadiness.Ready) regionCandidates.Add(region);
-                else if (status == RegionReadiness.Skip) regionSkips.Add(region);
+                var status = EvaluateRegionReadiness(state.Region);
+                if (status == RegionReadiness.Ready) regionCandidates.Add(state);
+                else if (status == RegionReadiness.Skip) regionSkips.Add(state);
                 else waiting = true;
             }
 
@@ -370,12 +477,12 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
             if (regionCandidates.Count > 0)
             {
-                var region = regionCandidates.OrderBy(region => RegionOrder(region)).First();
-                var regionOrder = RegionOrder(region);
+                var state = regionCandidates.OrderBy(RegionOrder).First();
+                var regionOrder = RegionOrder(state);
                 var minReady = ready.Count == 0 ? int.MaxValue : ready.Min(item => item.Order);
                 if (regionOrder <= minReady)
                 {
-                    if (!await RunRegionAsync(region, ct).ConfigureAwait(false)) return;
+                    if (await RunRegionAsync(state, ct).ConfigureAwait(false) == RegionOutcome.Failed) return;
                     continue;
                 }
             }
@@ -392,8 +499,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 foreach (var node in skips.OrderBy(node => _nodePlans[node].Order))
                     await SkipNodeAsync(node, "inactive input", ct).ConfigureAwait(false);
 
-                foreach (var region in regionSkips.OrderBy(RegionOrder))
-                    await SkipRegionAsync(region, ct).ConfigureAwait(false);
+                foreach (var state in regionSkips.OrderBy(RegionOrder))
+                    await SkipRegionAsync(state, ct).ConfigureAwait(false);
 
                 if (_limitFailure is { } limit)
                 {
@@ -446,7 +553,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 var plan = _nodePlans[item.Node];
                 if (!CheckDriveLimits(item.Node)) return false;
 
-                var decision = EvaluateJoin(plan);
+                var decision = EvaluateJoin(plan, ignoreInactiveBackEdges: false);
                 var drive = TakeInputs(plan, decision, seedHeader: false);
                 _states[item.Node] = NodeActivationState.Running;
                 SetViewState(item.Node, NodeActivationState.Running);
@@ -615,7 +722,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 case RedirectOutcome.Accepted:
                     _states[drive.Node] = NodeActivationState.Inactive;
                     SetViewState(drive.Node, NodeActivationState.Inactive);
-                    // 循环区域里的接受是「重开该区域」：终止本轮区域驱动，由 RunRegionAsync 从 header 重新开始。
+                    // 区域里的接受是「重开该区域」：当前帧归零后由 RunRegionAsync 重来。
                     return !inRegion;
 
                 case RedirectOutcome.EndFlow:
@@ -668,7 +775,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 continue;
             }
 
-            Deliver(buffer, NewToken(token, edge, token.Iteration), value);
+            Deliver(buffer, NewToken(token, edge, IterationForEdge(edge)), value);
             if (_limitFailure is not null) return;
         }
     }
@@ -676,21 +783,20 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     private async Task PublishRegionNodeAsync(
         NodePlan plan, object? value, WorkflowToken token, CancellationToken ct)
     {
-        var region = _regionOfNode[plan.Node];
         var (hasRouter, routeKey) = await ResolveRouteKeyAsync(plan, value, ct).ConfigureAwait(false);
 
         foreach (var edge in plan.Outgoing)
         {
-            var receiverInRegion = _regionOfNode.TryGetValue(edge.Receiver, out var receiverRegion) &&
-                                   receiverRegion.Id == region.Id;
             var active = await IsEdgeActiveAsync(edge, value, hasRouter, routeKey, ct).ConfigureAwait(false);
 
-            if (receiverInRegion && edge.IsBackEdge)
+            // 回边只喂它所属区域：同一 header 的多条回边合并成同一区域，迭代号取该区域的下一轮。
+            if (edge.IsBackEdge)
             {
                 if (active)
                 {
-                    var next = NewToken(token, edge, token.Iteration + 1);
-                    _backArrivals.Add(new EdgeArrival(
+                    var owner = OwnerRegion(edge);
+                    var next = NewToken(token, edge, owner.Iteration + 1);
+                    owner.BackArrivals.Add(new EdgeArrival(
                         value,
                         next.TokenId,
                         next.RootTokenId,
@@ -702,16 +808,17 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 continue;
             }
 
-            if (receiverInRegion)
+            // 接收方在当前区域、任一活动祖先区域或它们的后代体里：立刻投递，祖先调度器随后消费。
+            if (IsInActiveRegion(edge.Receiver))
             {
                 var buffer = _buffers[edge.Key];
-                if (active) Deliver(buffer, NewToken(token, edge, token.Iteration), value);
+                if (active) Deliver(buffer, NewToken(token, edge, IterationForEdge(edge)), value);
                 else buffer.MarkDead();
                 continue;
             }
 
-            // 离开循环区域：先保留最后一次的值，区域退出后再投递，避免下游每轮都跑一遍。
-            _externalOutputs[edge.Id] = (active, value, token);
+            // 离开所有活动区域：先存着，等最外层区域正常退出时再投递一次。
+            StashExternal(edge.Id, active, value, token);
         }
     }
 
@@ -796,7 +903,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
     // ── 汇合 ──────────────────────────────────────────────────────────────
 
-    private JoinDecision EvaluateJoin(NodePlan plan)
+    private JoinDecision EvaluateJoin(NodePlan plan, bool ignoreInactiveBackEdges)
     {
         if (plan.Incoming.Count == 0)
             return new JoinDecision(JoinOutcome.Ready, NoEdges);
@@ -820,8 +927,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                         arrival.TokenId, arrival.RootTokenId, arrival.Iteration, arrival.PassEpoch,
                         arrival.EdgeId, arrival.SourceNode);
             }
-            else if (buffer.IsDead)
+            else if (buffer.IsDead || (ignoreInactiveBackEdges && edge.IsBackEdge))
             {
+                // 第一轮里还没到达的回边视为未激活：入口边先让 header 跑起来，回边只负责后续轮次。
                 dead[i >> 6] |= 1UL << (i & 63);
             }
         }
@@ -847,9 +955,12 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 .ConfigureAwait(false);
     }
 
-    private async Task SkipRegionAsync(LoopRegion region, CancellationToken ct)
+    private async Task SkipRegionAsync(RegionRunState state, CancellationToken ct)
     {
-        _finishedRegions.Add(region.Id);
+        var region = state.Region;
+        state.Finished = true;
+        state.Prepared = true;
+
         foreach (var node in region.Body)
         {
             _states[node] = NodeActivationState.Skipped;
@@ -857,8 +968,17 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.NodeSkipped, node, message: "inactive loop region");
 
             foreach (var edge in _nodePlans[node].Outgoing)
-                if (!_regionOfNode.TryGetValue(edge.Receiver, out var receiver) || receiver.Id != region.Id)
-                    _buffers[edge.Key].MarkDead();
+            {
+                if (edge.IsBackEdge) continue;
+                if (_regionBodySets[region.Id].Contains(edge.Receiver)) continue;
+                PublishInactiveEdge(edge);
+            }
+        }
+
+        foreach (var descendant in DescendantRegions(state))
+        {
+            descendant.Finished = true;
+            descendant.Prepared = true;
         }
 
         _view.SetLoopIteration(region.Id, 0);
@@ -871,18 +991,13 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
     private RegionReadiness EvaluateRegionReadiness(LoopRegion region)
     {
-        var body = new HashSet<INodeComponent>(
-            region.Body, WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
-
-        var external = _plan.Edges
-            .Where(edge => body.Contains(edge.Receiver) && !body.Contains(edge.Sender))
-            .ToList();
-
-        if (external.Count == 0) return RegionReadiness.Ready;
+        var body = _regionBodySets[region.Id];
 
         var anyArrived = false;
-        foreach (var edge in external)
+        foreach (var edge in _plan.Edges)
         {
+            if (!body.Contains(edge.Receiver) || body.Contains(edge.Sender)) continue;
+
             var buffer = _buffers[edge.Key];
             if (buffer.HasArrival)
             {
@@ -894,137 +1009,156 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             return RegionReadiness.Wait;
         }
 
-        return anyArrived ? RegionReadiness.Ready : RegionReadiness.Skip;
+        return anyArrived || !HasAnyEntryEdge(region) ? RegionReadiness.Ready : RegionReadiness.Skip;
     }
 
-    private async Task<bool> RunRegionAsync(LoopRegion region, CancellationToken ct)
+    private bool HasAnyEntryEdge(LoopRegion region)
     {
-        _backArrivals = [];
-        _externalOutputs.Clear();
-        if (!_regionEntryEdges.ContainsKey(region.Id))
-            _regionEntryEdges[region.Id] = CaptureRegionEntryEdges(region);
-        var resumed = _resumedRegions.Contains(region.Id);
-        var iteration = resumed && _view.GetLoopIteration(region.Id) >= 0
-            ? _view.GetLoopIteration(region.Id)
-            : 0;
+        var body = _regionBodySets[region.Id];
+        foreach (var edge in _plan.Edges)
+            if (body.Contains(edge.Receiver) && !body.Contains(edge.Sender)) return true;
+        return false;
+    }
 
-        var prepared = resumed;
-        var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
+    private async Task<RegionOutcome> RunRegionAsync(RegionRunState state, CancellationToken ct)
+    {
+        _regionStack.Add(state);
+        if (!_regionEntryEdges.ContainsKey(state.Region.Id))
+            _regionEntryEdges[state.Region.Id] = CaptureRegionEntryEdges(state.Region);
 
-        while (true)
+        try
         {
-            ct.ThrowIfCancellationRequested();
-
-            if (!prepared)
+            if (!state.Prepared)
             {
-                await PrepareIterationAsync(region, iteration, comparer, ct).ConfigureAwait(false);
-                if (_limitFailure is { } limit)
+                var start = state.Resumed && state.Iteration >= 0 ? state.Iteration : 0;
+                await PrepareRegionIterationAsync(state, start, seed: null, ct).ConfigureAwait(false);
+                if (_limitFailure is { } prepareLimit)
                 {
-                    await FailRunAsync(LimitCode(limit), limit, region.Header, ct).ConfigureAwait(false);
-                    return false;
-                }
-            }
-
-            _view.SetLoopIteration(region.Id, iteration);
-            await RuntimeEngine.ObserveComponentAsync(
-                _context, PipelineObservationKind.DagLoopIterationStarted, region.Header, iteration);
-
-            if (!await DriveRegionIterationAsync(region, iteration, ct).ConfigureAwait(false))
-            {
-                if (_regionRestartPending)
-                {
-                    // 区域已被重定向到自己的 header：本轮作废，迭代与激活状态从头再来。
-                    _regionRestartPending = false;
-                                iteration = 0;
-                    prepared = false;
-                    resumed = false;
-                    continue;
+                    await FailRunAsync(LimitCode(prepareLimit), prepareLimit, state.Region.Header, ct).ConfigureAwait(false);
+                    return RegionOutcome.Failed;
                 }
 
-                if (_limitFailure is { } limit)
-                    await FailRunAsync(
-                        limit.StartsWith("TokenOverflow", System.StringComparison.Ordinal)
-                            ? PlanDiagnosticCodes.TokenOverflow
-                            : PlanDiagnosticCodes.GraphIterationLimitExceeded,
-                        limit,
-                        region.Header,
-                        ct).ConfigureAwait(false);
-                return false;
+                state.Prepared = true;
+                state.Resumed = false;
             }
 
-            var backActive = _backArrivals.Count > 0;
-            var token = new WorkflowToken(
-                _backArrivals.Count > 0 ? _backArrivals[0].TokenId : -1,
-                _backArrivals.Count > 0 ? _backArrivals[0].RootTokenId : -1,
-                iteration,
-                _context.Attempt,
-                -1,
-                region.Header);
-
-            var decision = LoopPolicies.Decide(region, iteration, backActive, _runtime?.LoopPolicy, token);
-            await RuntimeEngine.ObserveComponentAsync(
-                _context, PipelineObservationKind.DagLoopIterationCompleted, region.Header, iteration);
-
-            if (decision.Kind == LoopDecisionKind.Fail)
+            while (true)
             {
-                await FailRunAsync(
-                    PlanDiagnosticCodes.GraphIterationLimitExceeded,
-                    "GraphIterationLimitExceeded: " + (decision.Reason ?? "the loop iteration cap was reached."),
-                    region.Header,
-                    ct).ConfigureAwait(false);
-                return false;
-            }
+                ct.ThrowIfCancellationRequested();
 
-            if (decision.Kind == LoopDecisionKind.Exit)
-            {
-                _backArrivals = [];
-                await PublishRegionExitAsync(region, iteration, ct).ConfigureAwait(false);
-                foreach (var node in region.Body)
+                _view.SetLoopIteration(state.Region.Id, state.Iteration);
+                await RuntimeEngine.ObserveComponentAsync(
+                    _context, PipelineObservationKind.DagLoopIterationStarted, state.Region.Header, state.Iteration);
+
+                if (!await DriveRegionIterationAsync(state, ct).ConfigureAwait(false))
                 {
-                    if (!IsTerminal(_states[node]))
+                    if (state.RestartRequested)
                     {
+                        // 区域已被重定向到自己的 header：本轮作废，迭代与激活状态从头再来。
+                        state.RestartRequested = false;
+                        await ResetRegionForRestartAsync(state, ct).ConfigureAwait(false);
+                        state.Iteration = 0;
+                        state.Prepared = false;
+                        await PrepareRegionIterationAsync(state, 0, seed: null, ct).ConfigureAwait(false);
+                        if (_limitFailure is { } restartLimit)
+                        {
+                            await FailRunAsync(LimitCode(restartLimit), restartLimit, state.Region.Header, ct).ConfigureAwait(false);
+                            return RegionOutcome.Failed;
+                        }
+                        state.Prepared = true;
+                        continue;
+                    }
+
+                    if (_limitFailure is { } limit)
+                        await FailRunAsync(
+                            limit.StartsWith("TokenOverflow", StringComparison.Ordinal)
+                                ? PlanDiagnosticCodes.TokenOverflow
+                                : PlanDiagnosticCodes.GraphIterationLimitExceeded,
+                            limit,
+                            state.Region.Header,
+                            ct).ConfigureAwait(false);
+                    return RegionOutcome.Failed;
+                }
+
+                var backActive = state.BackArrivals.Count > 0;
+                var token = new WorkflowToken(
+                    backActive ? state.BackArrivals[0].TokenId : -1,
+                    backActive ? state.BackArrivals[0].RootTokenId : -1,
+                    state.Iteration,
+                    _context.Attempt,
+                    -1,
+                    state.Region.Header);
+
+                var decision = LoopPolicies.Decide(
+                    state.Region, state.Iteration, backActive, _runtime?.LoopPolicy, token);
+                await RuntimeEngine.ObserveComponentAsync(
+                    _context, PipelineObservationKind.DagLoopIterationCompleted, state.Region.Header, state.Iteration);
+
+                if (decision.Kind == LoopDecisionKind.Fail)
+                {
+                    await FailRunAsync(
+                        PlanDiagnosticCodes.GraphIterationLimitExceeded,
+                        "GraphIterationLimitExceeded: " + (decision.Reason ?? "the loop iteration cap was reached."),
+                        state.Region.Header,
+                        ct).ConfigureAwait(false);
+                    return RegionOutcome.Failed;
+                }
+
+                if (decision.Kind == LoopDecisionKind.Exit)
+                {
+                    state.BackArrivals.Clear();
+                    await PublishRegionExitAsync(state, state.Iteration, ct).ConfigureAwait(false);
+                    foreach (var node in state.Region.Body)
+                    {
+                        if (IsTerminal(_states[node])) continue;
                         _states[node] = NodeActivationState.Completed;
                         SetViewState(node, NodeActivationState.Completed);
                     }
+
+                    state.Finished = true;
+                    state.Prepared = true;
+                    _view.SetLoopIteration(state.Region.Id, state.Iteration);
+                    if (_services?.CheckpointStore is not null)
+                        await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
+                            .ConfigureAwait(false);
+                    return RegionOutcome.Exited;
                 }
 
-                _finishedRegions.Add(region.Id);
-                _view.SetLoopIteration(region.Id, iteration);
+                // 继续：先把下一轮准备好再保存，检查点才可恢复。
+                var seed = new List<EdgeArrival>(state.BackArrivals);
+                state.BackArrivals.Clear();
+                state.Iteration++;
+                await PrepareRegionIterationAsync(state, state.Iteration, seed, ct).ConfigureAwait(false);
+                if (_limitFailure is { } overflow)
+                {
+                    await FailRunAsync(PlanDiagnosticCodes.TokenOverflow, overflow, state.Region.Header, ct).ConfigureAwait(false);
+                    return RegionOutcome.Failed;
+                }
+
+                _view.SetLoopIteration(state.Region.Id, state.Iteration);
                 if (_services?.CheckpointStore is not null)
                     await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
                         .ConfigureAwait(false);
-                return true;
+
+                state.Prepared = true;
+                state.Resumed = false;
             }
-
-            // 继续：先准备下一轮再保存，检查点才可恢复。
-            var arrivals = _backArrivals;
-            _backArrivals = [];
-            iteration++;
-            await PrepareIterationAsync(region, iteration, comparer, ct, arrivals).ConfigureAwait(false);
-            if (_limitFailure is { } overflow)
-            {
-                await FailRunAsync(PlanDiagnosticCodes.TokenOverflow, overflow, region.Header, ct).ConfigureAwait(false);
-                return false;
-            }
-
-            _view.SetLoopIteration(region.Id, iteration);
-            if (_services?.CheckpointStore is not null)
-                await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
-                    .ConfigureAwait(false);
-
-            prepared = true;   // the iteration is already prepared and the checkpoint reflects it
-            resumed = false;
+        }
+        finally
+        {
+            RemoveFromStack(state);
         }
     }
 
-    private async Task PrepareIterationAsync(
-        LoopRegion region,
+    private async Task PrepareRegionIterationAsync(
+        RegionRunState state,
         int iteration,
-        IEqualityComparer<INodeComponent> comparer,
-        CancellationToken ct,
-        List<EdgeArrival>? seed = null)
+        List<EdgeArrival>? seed,
+        CancellationToken ct)
     {
-        var body = new HashSet<INodeComponent>(region.Body, comparer);
+        var region = state.Region;
+        var body = _regionBodySets[region.Id];
+        state.Iteration = iteration;
 
         foreach (var node in region.Body)
         {
@@ -1032,15 +1166,29 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             SetViewState(node, NodeActivationState.Inactive);
         }
 
+        // 区域体内的边全部归零：后代区域的内部边也在内，所以外层的下一轮会让每个子区域重新开始。
         foreach (var edge in _plan.Edges)
         {
             if (!body.Contains(edge.Sender) || !body.Contains(edge.Receiver)) continue;
             _buffers[edge.Key].Reset();
         }
 
+        foreach (var descendant in DescendantRegions(state))
+        {
+            descendant.Iteration = 0;
+            descendant.Prepared = false;
+            descendant.Finished = false;
+            descendant.Resumed = false;
+            descendant.RestartRequested = false;
+            descendant.BackArrivals.Clear();
+            descendant.ExternalOutputs.Clear();
+            RemoveFromStack(descendant);
+            _view.SetLoopIteration(descendant.Region.Id, 0);
+        }
+
         if (iteration > 0)
         {
-            // 外部输入只在进入时投递一次，不能阻塞后续迭代的汇合。
+            // 外部输入只在进入时投递一次；没有到达的入口边标死，后续轮次的 header 不再等它。
             foreach (var edge in _plan.Edges)
             {
                 if (!body.Contains(edge.Receiver) || body.Contains(edge.Sender)) continue;
@@ -1062,14 +1210,21 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             }
         }
 
-        _externalOutputs.Clear();
+        state.ExternalOutputs.Clear();
         await Task.CompletedTask.ConfigureAwait(false);
     }
 
-    private async Task<bool> DriveRegionIterationAsync(LoopRegion region, int iteration, CancellationToken ct)
+    private async Task<bool> DriveRegionIterationAsync(RegionRunState state, CancellationToken ct)
     {
-        var body = new HashSet<INodeComponent>(
-            region.Body, WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
+        var region = state.Region;
+        var direct = new List<INodeComponent>();
+        foreach (var node in region.Body)
+        {
+            if (!_loopPath.TryGetValue(node, out var path) || path.Length == 0) continue;
+            if (path[path.Length - 1] != region.Id) continue;
+            direct.Add(node);
+        }
+        direct.Sort((left, right) => _nodePlans[left].Order.CompareTo(_nodePlans[right].Order));
 
         while (true)
         {
@@ -1078,18 +1233,23 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             var ready = new List<(INodeComponent Node, bool SeedHeader)>();
             var skips = new List<INodeComponent>();
 
-            foreach (var node in region.Body.OrderBy(node => _nodePlans[node].Order))
+            foreach (var node in direct)
             {
                 if (IsTerminal(_states[node])) continue;
 
                 var plan = _nodePlans[node];
-                var decision = EvaluateJoin(plan);
-                var seedHeader = decision.Outcome == JoinOutcome.Wait &&
-                                 iteration == 0 &&
-                                 ReferenceEquals(node, region.Header) &&
+                var isHeader = ReferenceEquals(node, region.Header);
+                var ignoreInactiveBackEdges = isHeader && state.Iteration == 0;
+                var decision = EvaluateJoin(plan, ignoreInactiveBackEdges);
+
+                // 闭合区域（header 只有回边）在第一轮由运行种子启动；嵌套区域只由外层入口边投递启动。
+                var seedHeader = isHeader &&
+                                 state.Iteration == 0 &&
+                                 region.ParentId < 0 &&
+                                 !HasNonBackIncoming(plan) &&
                                  !HasArrival(plan);
 
-                if (seedHeader)
+                if (seedHeader && decision.Outcome is JoinOutcome.Wait or JoinOutcome.Skip)
                 {
                     ready.Add((node, true));
                     continue;
@@ -1104,7 +1264,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                         skips.Add(node);
                         break;
                     case JoinOutcome.Deadlock:
-                        ready.Add((node, false));   // a region re-evaluates; a dead input is handled by quiescence below
+                        ready.Add((node, false));   // a region re-evaluates; a dead input is handled by quiescence
                         break;
                     default:
                         break;
@@ -1119,7 +1279,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
                 var decision = seedHeader
                     ? new JoinDecision(JoinOutcome.Ready, NoEdges)
-                    : EvaluateJoin(plan);
+                    : EvaluateJoin(plan, ignoreInactiveBackEdges: ReferenceEquals(node, region.Header) && state.Iteration == 0);
                 var drive = TakeInputs(plan, decision, seedHeader);
 
                 _states[node] = NodeActivationState.Running;
@@ -1141,22 +1301,53 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             if (skips.Count > 0)
             {
                 foreach (var node in skips.OrderBy(node => _nodePlans[node].Order))
-                    await SkipRegionBodyNodeAsync(region, node, ct).ConfigureAwait(false);
+                    await SkipRegionBodyNodeAsync(state, node, ct).ConfigureAwait(false);
                 continue;
             }
 
-            // 静止：仍在等待的节点本轮不会到达，按未激活跳过。
-            foreach (var node in region.Body)
+            // 子区域按 RegionOrder 依次检查：能进入就递归运行到它退出，再回到本轮的直接节点。
+            var progressed = false;
+            if (_childRegions.TryGetValue(region.Id, out var children))
             {
-                if (IsTerminal(_states[node])) continue;
-                await SkipRegionBodyNodeAsync(region, node, ct).ConfigureAwait(false);
+                foreach (var child in children)
+                {
+                    if (child.Finished) continue;
+
+                    var status = EvaluateRegionReadiness(child.Region);
+                    if (child.Resumed || status == RegionReadiness.Ready)
+                    {
+                        var outcome = await RunRegionAsync(child, ct).ConfigureAwait(false);
+                        if (outcome == RegionOutcome.Failed) return false;
+                        progressed = true;
+                        break;
+                    }
+
+                    if (status == RegionReadiness.Skip)
+                    {
+                        await SkipRegionAsync(child, ct).ConfigureAwait(false);
+                        progressed = true;
+                        break;
+                    }
+                }
             }
 
+            if (progressed) continue;
+
+            // 静止：仍在等待的直接节点本轮不会到达，按未激活跳过；它们的死边可能让子区域入口全部关闭。
+            var skippedAny = false;
+            foreach (var node in direct)
+            {
+                if (IsTerminal(_states[node])) continue;
+                await SkipRegionBodyNodeAsync(state, node, ct).ConfigureAwait(false);
+                skippedAny = true;
+            }
+
+            if (skippedAny) continue;
             return true;
         }
     }
 
-    private async Task SkipRegionBodyNodeAsync(LoopRegion region, INodeComponent node, CancellationToken ct)
+    private async Task SkipRegionBodyNodeAsync(RegionRunState state, INodeComponent node, CancellationToken ct)
     {
         _states[node] = NodeActivationState.Skipped;
         SetViewState(node, NodeActivationState.Skipped);
@@ -1164,37 +1355,38 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
         foreach (var edge in _nodePlans[node].Outgoing)
         {
-            if (_regionOfNode.TryGetValue(edge.Receiver, out var receiver) && receiver.Id == region.Id)
+            if (edge.IsBackEdge) continue;
+            if (IsInActiveRegion(edge.Receiver))
                 _buffers[edge.Key].MarkDead();
             else
-                _externalOutputs[edge.Id] = (false, null, default);
+                StashExternal(edge.Id, false, null, default);
         }
 
         await Task.CompletedTask.ConfigureAwait(false);
     }
 
-    private async Task PublishRegionExitAsync(LoopRegion region, int iteration, CancellationToken ct)
+    private async Task PublishRegionExitAsync(RegionRunState state, int iteration, CancellationToken ct)
     {
-        foreach (var node in region.Body)
+        // 只有最外层活动区域负责把离开全部区域的产物投递出去；子区域边界上的边已经由投递规则即时送达。
+        if (_regionStack.Count == 0 || !ReferenceEquals(_regionStack[0], state))
         {
-            var plan = _nodePlans[node];
-            foreach (var edge in plan.Outgoing)
-            {
-                if (_regionOfNode.TryGetValue(edge.Receiver, out var receiver) && receiver.Id == region.Id)
-                    continue;
-
-                if (_externalOutputs.TryGetValue(edge.Id, out var output) && output.Active)
-                {
-                    Deliver(_buffers[edge.Key], NewToken(output.Token, edge, iteration), output.Value);
-                }
-                else
-                {
-                    _buffers[edge.Key].MarkDead();
-                }
-            }
+            state.ExternalOutputs.Clear();
+            return;
         }
 
-        _externalOutputs.Clear();
+        var body = _regionBodySets[state.Region.Id];
+        foreach (var edge in _plan.Edges)
+        {
+            if (!body.Contains(edge.Sender) || body.Contains(edge.Receiver)) continue;
+            if (IsInActiveRegion(edge.Receiver)) continue;
+
+            if (state.ExternalOutputs.TryGetValue(edge.Id, out var output) && output.Active)
+                Deliver(_buffers[edge.Key], NewToken(output.Token, edge, iteration), output.Value);
+            else
+                _buffers[edge.Key].MarkDead();
+        }
+
+        state.ExternalOutputs.Clear();
         await Task.CompletedTask.ConfigureAwait(false);
     }
 
@@ -1205,13 +1397,85 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         return false;
     }
 
-    private int RegionOrder(LoopRegion region)
+    private static bool HasNonBackIncoming(NodePlan plan)
+    {
+        foreach (var edge in plan.Incoming)
+            if (!edge.IsBackEdge) return true;
+        return false;
+    }
+
+    private int RegionOrder(RegionRunState state)
     {
         var min = int.MaxValue;
-        foreach (var node in region.Body)
+        foreach (var node in state.Region.Body)
             if (_nodePlans.TryGetValue(node, out var plan))
                 min = Math.Min(min, plan.Order);
         return min;
+    }
+
+    private IEnumerable<RegionRunState> DescendantRegions(RegionRunState state)
+    {
+        if (!_childRegions.TryGetValue(state.Region.Id, out var children)) yield break;
+        foreach (var child in children)
+        {
+            yield return child;
+            foreach (var descendant in DescendantRegions(child)) yield return descendant;
+        }
+    }
+
+    private RegionRunState OwnerRegion(PlanEdge edge)
+    {
+        if (edge.LoopRegionId >= 0 && _regions.TryGetValue(edge.LoopRegionId, out var owner)) return owner;
+        if (_regionStack.Count > 0) return _regionStack[_regionStack.Count - 1];
+
+        // 归档计划没带 ownership 时按边表反查，保证回边总能找到唯一区域。
+        foreach (var state in _regions.Values)
+            foreach (var backEdge in state.Region.BackEdges)
+                if (backEdge.Id == edge.Id) return state;
+
+        return _regions.Values.First();
+    }
+
+    private int IterationForEdge(PlanEdge edge)
+    {
+        if (_loopPath.TryGetValue(edge.Sender, out var path) && path.Length > 0 &&
+            _regions.TryGetValue(path[path.Length - 1], out var innermost) && innermost.Iteration >= 0)
+            return innermost.Iteration;
+        return 0;
+    }
+
+    private bool IsInActiveRegion(INodeComponent node)
+    {
+        for (var i = _regionStack.Count - 1; i >= 0; i--)
+            if (_regionBodySets[_regionStack[i].Region.Id].Contains(node)) return true;
+        return false;
+    }
+
+    private void StashExternal(int edgeId, bool active, object? value, WorkflowToken token)
+    {
+        if (_regionStack.Count == 0)
+        {
+            if (_edgeKeyById.TryGetValue(edgeId, out var key)) _buffers[key].MarkDead();
+            return;
+        }
+
+        _regionStack[0].ExternalOutputs[edgeId] = (active, value, token);
+    }
+
+    private void PublishInactiveEdge(PlanEdge edge)
+    {
+        if (IsInActiveRegion(edge.Receiver)) _buffers[edge.Key].MarkDead();
+        else StashExternal(edge.Id, false, null, default);
+    }
+
+    private void RemoveFromStack(RegionRunState state)
+    {
+        for (var i = _regionStack.Count - 1; i >= 0; i--)
+        {
+            if (!ReferenceEquals(_regionStack[i], state)) continue;
+            _regionStack.RemoveAt(i);
+            return;
+        }
     }
 
     // ── 重定向 ────────────────────────────────────────────────────────────
@@ -1306,12 +1570,13 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         return true;
     }
 
-    // 循环计划里的重定向只有一种安全落点：目标所在区域（或失败节点所在区域）的 header。
+    // 循环计划里的重定向只有一种安全落点：失败节点所在的最内层区域（或失败节点在区域外时目标所在的区域）。
     // 重开整个区域，迭代与激活状态归零，区域外的上游产物原样保留。
     private async Task<bool> TryAcceptCyclicRedirectAsync(
         PreparedDrive drive, INodeComponent target, NodePlan targetPlan, bool inRegion, CancellationToken ct)
     {
-        if (!_regionOfNode.TryGetValue(target, out var targetRegion))
+        var targetPath = _loopPath.TryGetValue(target, out var foundTarget) ? foundTarget : Array.Empty<int>();
+        if (targetPath.Length == 0)
         {
             await RejectCyclicRedirectAsync(
                 drive, target,
@@ -1319,17 +1584,25 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             return false;
         }
 
-        if (_regionOfNode.TryGetValue(drive.Node, out var currentRegion) &&
-            currentRegion.Id != targetRegion.Id)
+        var failingPath = _loopPath.TryGetValue(drive.Node, out var foundFailing) ? foundFailing : Array.Empty<int>();
+        var targetRegionId = targetPath[targetPath.Length - 1];
+        if (failingPath.Length > 0 && failingPath[failingPath.Length - 1] != targetRegionId)
         {
             await RejectCyclicRedirectAsync(
                 drive, target,
-                $"the failing node is in loop region {currentRegion.Id} and the target in region {targetRegion.Id}; " +
-                "a cyclic plan can only restart its own region.").ConfigureAwait(false);
+                $"the failing node is in loop region {failingPath[failingPath.Length - 1]} and the target in region {targetRegionId}; " +
+                "a cyclic plan can only restart the failing node's own region.").ConfigureAwait(false);
             return false;
         }
 
-        var header = targetRegion.Header;
+        if (!_regions.TryGetValue(targetRegionId, out var state))
+        {
+            await RejectCyclicRedirectAsync(
+                drive, target, "the target region has no runtime state.").ConfigureAwait(false);
+            return false;
+        }
+
+        var header = state.Region.Header;
         if (!_nodePlans.TryGetValue(header, out var headerPlan) || headerPlan.Order < 0)
         {
             await RejectCyclicRedirectAsync(
@@ -1345,11 +1618,11 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         await RuntimeEngine.ObserveComponentAsync(
             _context, PipelineObservationKind.RedirectAccepted, drive.Node, header).ConfigureAwait(false);
 
-        await ResetRegionForRestartAsync(targetRegion, ct).ConfigureAwait(false);
+        await ResetRegionForRestartAsync(state, ct).ConfigureAwait(false);
 
         if (inRegion)
         {
-            _regionRestartPending = true;
+            state.RestartRequested = true;
         }
         else
         {
@@ -1383,8 +1656,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     // 第一次进入区域时哪些入口边带着到达值；重开时按这份记录重投，条件未选中的入口不会复活。
     private List<string> CaptureRegionEntryEdges(LoopRegion region)
     {
-        var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
-        var body = new HashSet<INodeComponent>(region.Body, comparer);
+        var body = _regionBodySets[region.Id];
         var keys = new List<string>();
 
         foreach (var edge in _plan.Edges)
@@ -1396,11 +1668,11 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         return keys;
     }
 
-    // 区域重开：区域外上游的产物保留并重新投递到入口边；区域内的状态与缓冲全部归零。
-    private async Task ResetRegionForRestartAsync(LoopRegion region, CancellationToken ct)
+    // 区域重开：区域外上游的产物保留并重新投递到入口边；区域内（含后代）的状态与缓冲全部归零。
+    private async Task ResetRegionForRestartAsync(RegionRunState state, CancellationToken ct)
     {
-        var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
-        var body = new HashSet<INodeComponent>(region.Body, comparer);
+        var region = state.Region;
+        var body = _regionBodySets[region.Id];
 
         foreach (var node in region.Body)
         {
@@ -1414,10 +1686,23 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             _buffers[edge.Key].Reset();
         }
 
+        foreach (var descendant in DescendantRegions(state))
+        {
+            descendant.Iteration = 0;
+            descendant.Prepared = false;
+            descendant.Finished = false;
+            descendant.Resumed = false;
+            descendant.RestartRequested = false;
+            descendant.BackArrivals.Clear();
+            descendant.ExternalOutputs.Clear();
+            RemoveFromStack(descendant);
+            _view.SetLoopIteration(descendant.Region.Id, 0);
+        }
+
         // 入口边：第一次进入区域时记下的活跃外部边。被跳过或条件未选中的边重开后仍不投递。
         var entryEdges = _regionEntryEdges.TryGetValue(region.Id, out var recorded)
             ? new HashSet<string>(recorded, StringComparer.Ordinal)
-            : [];
+            : new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var edge in _plan.Edges)
         {
@@ -1437,10 +1722,12 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             Deliver(buffer, token, value);
         }
 
-        _backArrivals = [];
-        _externalOutputs.Clear();
-        _finishedRegions.Remove(region.Id);
-        _resumedRegions.Remove(region.Id);
+        state.BackArrivals.Clear();
+        state.ExternalOutputs.Clear();
+        state.Finished = false;
+        state.Resumed = false;
+        state.Prepared = false;
+        state.Iteration = 0;
         _view.SetLoopIteration(region.Id, 0);
         await Task.CompletedTask.ConfigureAwait(false);
     }
@@ -1524,7 +1811,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     }
 
     private static string LimitCode(string message)
-        => message.StartsWith("TokenOverflow", System.StringComparison.Ordinal)
+        => message.StartsWith("TokenOverflow", StringComparison.Ordinal)
             ? PlanDiagnosticCodes.TokenOverflow
             : PlanDiagnosticCodes.GraphIterationLimitExceeded;
 
@@ -1643,4 +1930,6 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     }
 
     private enum RegionReadiness { Wait, Ready, Skip }
+
+    private enum RegionOutcome { Exited, Failed }
 }
