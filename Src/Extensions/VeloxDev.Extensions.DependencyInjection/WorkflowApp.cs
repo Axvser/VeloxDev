@@ -2,6 +2,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Snapshots;
 
 namespace VeloxDev.Extensions.DependencyInjection;
 
@@ -33,6 +34,8 @@ public static class WorkflowApp
         CompileTimeServices.AddSingleton<IPlanCompilerFactory>(DefaultPlanCompilerFactory.Instance);
         RuntimeServices.AddSingleton<INodeDriver>(DefaultNodeDriver.Instance);
         RuntimeServices.AddSingleton<IPlanExecutorFactory>(DefaultPlanExecutorFactory.Instance);
+        // 快照还原按类型键激活组件；默认工厂先用登记表，再看容器，最后用生成的读写器构造。
+        GraphServices.AddSingleton<IComponentFactory, DefaultComponentFactory>();
     }
 
     /// <summary>Builds the default provider; bind it to a tree with <see cref="WorkflowTreeExtensions.Services{TTree}(TTree, IServiceProvider)"/>.</summary>
@@ -74,6 +77,7 @@ public static class ServiceCollectionExtensions
         configuration.CompileTimeServices.AddSingleton<IPlanCompilerFactory>(DefaultPlanCompilerFactory.Instance);
         configuration.RuntimeServices.AddSingleton<INodeDriver>(DefaultNodeDriver.Instance);
         configuration.RuntimeServices.AddSingleton<IPlanExecutorFactory>(DefaultPlanExecutorFactory.Instance);
+        configuration.GraphServices.AddSingleton<IComponentFactory, DefaultComponentFactory>();
 
         configure?.Invoke(configuration);
         if (FindKindMap(services) is null)
