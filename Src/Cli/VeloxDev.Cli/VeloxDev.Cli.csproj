@@ -13,7 +13,7 @@
 		<IsPackable>true</IsPackable>
 		<PackAsTool>true</PackAsTool>
 		<ToolCommandName>veloxdev</ToolCommandName>
-		<!-- net8.0 is the floor, not a ceiling: a host with only .NET 9/10 installed can still run the tool. -->
+		<!-- net10.0 is the floor, not a ceiling: a host with only a newer runtime installed can still run the tool. -->
 		<RollForward>LatestMajor</RollForward>
 		<!-- The worker launches `dotnet <cli.dll>`; a framework-dependent tool is the cross-platform shape. -->
 		<UseAppHost>false</UseAppHost>

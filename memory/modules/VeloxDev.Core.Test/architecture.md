@@ -29,7 +29,7 @@ Core 是六目标项目；**测试项目是单目标 `net10.0`**（`VeloxDev.Cor
 
 实测：`Src/Core/VeloxDev.Core/bin/Debug/net8.0/VeloxDev.Core.dll` 与 `Src/Test/Unit/Core/VeloxDev.Core.Test/bin/Debug/net10.0/VeloxDev.Core.dll` 的 md5 相同（读数随每次重建变化，不可复核）。
 
-旁证：`Src/Test/Unit/Core/VeloxDev.Core.Test/obj/project.assets.json` 里 `VeloxDev.Core` 资产的 `"framework": ".NETCoreApp,Version=v8.0"`。
+旁证：`ProjectReference 的资产解析结果` 里 `VeloxDev.Core` 资产的 `"framework": ".NETCoreApp,Version=v8.0"`。
 
 | TFM | 被测试执行? | 后果 |
 |---|---|---|

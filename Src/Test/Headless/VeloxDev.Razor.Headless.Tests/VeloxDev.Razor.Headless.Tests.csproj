@@ -5,7 +5,7 @@
     「无头」在这里指没有浏览器/桌面；JS 模块本身不被 .NET 覆盖率统计，覆盖的是 C# 适配层。
   -->
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
