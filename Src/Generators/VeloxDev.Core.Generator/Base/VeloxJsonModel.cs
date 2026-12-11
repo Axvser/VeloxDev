@@ -1,4 +1,4 @@
-﻿using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using System.Collections.Generic;
@@ -802,8 +802,8 @@ namespace VeloxDev.Generators.Base
         {
             // notices 传 null：闭包那一趟已经为每个类型报过一次成员级的诊断，这里再报就是同一个毛病说两遍。
             var members = ReadMembers(symbol, contracts, assembly, notices: null).ToList();
-            var activation = SelectActivation(symbol, members, notices);
             if (members.Count == 0) return null;
+            var activation = SelectActivation(symbol, members, notices);
 
             return new VeloxJsonType(
                 symbol,
@@ -1217,6 +1217,7 @@ namespace VeloxDev.Generators.Base
                 if (promoted.Contains(property.Name)) continue;
 
                 var (options, renamed) = ReadArchive(property, notices);
+                if ((options & ArchiveFlags.IgnoreField) != 0) continue;
                 if (!CanBeMarked(property, options, assembly, notices)) continue;
 
                 // 没有 public setter 的计算属性默认丢弃。KeepProperty 把它写进文档，读侧却必须跳过 ——
@@ -1259,6 +1260,8 @@ namespace VeloxDev.Generators.Base
                 {
                     if (member is not IPropertySymbol property) continue;
                     if (property.IsIndexer || property.IsStatic) continue;
+                    var (inheritedOptions, _) = ReadArchive(property, notices);
+                    if ((inheritedOptions & ArchiveFlags.IgnoreField) != 0) continue;
                     if (property.SetMethod is not { DeclaredAccessibility: Accessibility.Public } inheritedSetter ||
                         inheritedSetter.IsInitOnly) continue;
                     if (!emitted.Add(property.Name)) continue;
@@ -1270,6 +1273,8 @@ namespace VeloxDev.Generators.Base
                 {
                     if (member is not IFieldSymbol field) continue;
                     if (!AIContextNaming.HasAttribute(field, VeloxPropertyAttributeName)) continue;
+                    var (inheritedFieldOptions, _) = ReadArchive(field, notices);
+                    if ((inheritedFieldOptions & ArchiveFlags.IgnoreField) != 0) continue;
 
                     var name = AIContextNaming.PromotedPropertyName(field.Name);
                     if (name.Length == 0 || !emitted.Add(name)) continue;

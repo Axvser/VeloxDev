@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using VeloxDev.Serialization;
 using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
@@ -17,15 +18,19 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IRuntimePayloadHost, IRunServiceHost, IPlanRuntimeState, ITransactionHost, IDriveTransactionCoordinatesHost, IRuntimeExecutionHost
 {
     /// <summary>The run-scoped provider attached by the DI package; <c>null</c> when no container is used.</summary>
+    [Archive(ArchiveOptions.IgnoreField)]
     public IWorkflowServiceProvider? Services { get; set; }
 
     /// <summary>The port the engine uses to address nodes. Defaults to <see cref="DefaultEngineSignalPort"/>.</summary>
+    [Archive(ArchiveOptions.IgnoreField)]
     public IEngineSignalPort SignalPort { get; set; } = DefaultEngineSignalPort.Instance;
 
     /// <summary>The publisher nodes use for source signals. Defaults to the no-op publisher.</summary>
+    [Archive(ArchiveOptions.IgnoreField)]
     public IEngineSignalPublisher SignalPublisher { get; set; } = NoOpEngineSignalPublisher.Instance;
 
     /// <summary>The DI observation sinks; empty when the host registered none.</summary>
+    [Archive(ArchiveOptions.IgnoreField)]
     public IReadOnlyList<IPipelineObservationSink> ObservationSinks { get; set; } = [];
 
     // ── General-plan host overrides ───────────────────────────────────────────
@@ -33,18 +38,23 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     // 宿主自带 IRuntimeContext 时拿不到它们，执行器回落到内置行为。
 
     /// <summary>The node driver the general executor uses; <c>null</c> means <see cref="DefaultNodeDriver"/>.</summary>
+    [Archive(ArchiveOptions.IgnoreField)]
     public INodeDriver? NodeDriver { get; set; }
 
     /// <summary>An explicit plan executor; <c>null</c> lets the runtime construct the default one.</summary>
+    [Archive(ArchiveOptions.IgnoreField)]
     public IPlanExecutor? PlanExecutor { get; set; }
 
     /// <inheritdoc />
+    [Archive(ArchiveOptions.IgnoreField)]
     public IJoinPolicy? JoinPolicy { get; set; }
 
     /// <inheritdoc />
+    [Archive(ArchiveOptions.IgnoreField)]
     public ILoopPolicy? LoopPolicy { get; set; }
 
     /// <summary>The token bounds a cyclic run applies; <c>null</c> uses the defaults.</summary>
+    [Archive(ArchiveOptions.IgnoreField)]
     public TokenGraphOptions? TokenOptions { get; set; }
 
     /// <summary>The executor's live plan view; <c>null</c> outside a general run.</summary>
@@ -192,6 +202,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     /// gets the uncapped behaviour.
     /// </para>
     /// </remarks>
+    [Archive(ArchiveOptions.IgnoreField)]
     public int? MaxParallelBranches { get; set; }
 
     /// <summary>
@@ -203,12 +214,15 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     /// them to the contract would break every external implementation. The node driver reads this through
     /// <see cref="ITransactionHost"/>.
     /// </remarks>
+    [Archive(ArchiveOptions.IgnoreField)]
     public ITransactionCoordinator? Transactions { get; set; }
 
     /// <summary>Whether node drives open transactions; <see langword="false"/> (the default) pushes no ambient scope.</summary>
+    [Archive(ArchiveOptions.IgnoreField)]
     public bool TransactionsEnabled { get; set; }
 
     /// <summary>The transaction of the drive currently running on this session; branch contexts keep their own.</summary>
+    [Archive(ArchiveOptions.IgnoreField)]
     public string? CurrentTransactionId { get; set; }
 
     // 执行器在驱动前写入的节点坐标；分支门面各存一份，主会话只在顺序驱动时用。
@@ -243,6 +257,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     /// implementation, and this is host policy rather than session state (a custom context simply keeps the
     /// in-memory behaviour).
     /// </remarks>
+    [Archive(ArchiveOptions.IgnoreField)]
     public ILogWriter? LogWriter { get; set; }
 
     /// <summary>
@@ -255,6 +270,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     /// serializes <see cref="Logs"/> into its result, so trimming by default would silently change what the model
     /// is shown.
     /// </remarks>
+    [Archive(ArchiveOptions.IgnoreField)]
     public int? MaxRetainedLogs { get; set; }
 
     // 引擎用它决定要不要为每个节点构造日志参数；与 AppendLog 的快速路径同一条判据。
@@ -266,18 +282,22 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
 
     /// <summary>Where the run pauses between nodes; <c>null</c> (the default) means it never pauses.</summary>
     /// <seealso cref="IExecutionGate"/>
+    [Archive(ArchiveOptions.IgnoreField)]
     public IExecutionGate? ExecutionGate { get; set; }
 
     /// <summary>Watches what the run does; <c>null</c> (the default) observes nothing.</summary>
     /// <seealso cref="IExecutionObserver"/>
+    [Archive(ArchiveOptions.IgnoreField)]
     public IExecutionObserver? Observer { get; set; }
 
     /// <summary>Decides whether a node that threw gets another go; <c>null</c> (the default) means it does not.</summary>
     /// <seealso cref="INodeRetryPolicy"/>
+    [Archive(ArchiveOptions.IgnoreField)]
     public INodeRetryPolicy? RetryPolicy { get; set; }
 
     /// <summary>Receives every failure as a record; <c>null</c> (the default) leaves them as log lines only.</summary>
     /// <seealso cref="IExecutionErrorSink"/>
+    [Archive(ArchiveOptions.IgnoreField)]
     public IExecutionErrorSink? ErrorSink { get; set; }
 
     /// <summary>
@@ -301,6 +321,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     /// does. The run's existing 50-redirect cap still applies.
     /// </para>
     /// </remarks>
+    [Archive(ArchiveOptions.IgnoreField)]
     public Func<IRuntimeContext, INodeComponent, INodeComponent?>? HostRedirect { get; set; }
 
     /// <summary>
@@ -308,6 +329,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     /// nobody.
     /// </summary>
     /// <seealso cref="IExecutionCompensation"/>
+    [Archive(ArchiveOptions.IgnoreField)]
     public IExecutionCompensation? Compensation { get; set; }
 
     /// <summary>
@@ -357,6 +379,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     }
 
     /// <summary>A per-node bound that takes precedence over <see cref="NodeTimeout"/>, or <see langword="null"/>.</summary>
+    [Archive(ArchiveOptions.IgnoreField)]
     public INodeTimeoutPolicy? NodeTimeoutPolicy { get; set; }
 
     /// <inheritdoc />
@@ -377,6 +400,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     /// Pair it with <see cref="RuntimeEngine.RunAsync(CompiledGraph, IRuntimeContext, CancellationToken, ExecutionCheckpoint?)"/>'s <c>resumeFrom</c> to carry a run across a stop.
     /// </summary>
     /// <seealso cref="IExecutionCheckpointStore"/>
+    [Archive(ArchiveOptions.IgnoreField)]
     public IExecutionCheckpointStore? CheckpointStore { get; set; }
 
     private int _checkpointInterval = 1;
