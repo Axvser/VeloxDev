@@ -6,6 +6,7 @@ using System;
 using System.ClientModel;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -131,7 +132,8 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
         new()
         {
             Name = "Remote 示例",
-            Description = "远程 Streamable HTTP 服务器",
+            // mcp.example.invalid 故意不可达：这个服务器用来展示连接失败在状态面板里的样子。
+            Description = "远程 Streamable HTTP 示例（故意不可达）",
             RunMode = McpServerRunMode.Http,
             Endpoint = "https://mcp.example.invalid/mcp",
             Options = Options(
@@ -145,7 +147,10 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
             RunMode = McpServerRunMode.Npx,
             Package = "@modelcontextprotocol/server-filesystem",
             Arguments = [AppContext.BaseDirectory],
-            Options = Options(("env", Options(("FILESYSTEM_ROOT", AppContext.BaseDirectory)))),
+            // npm 默认把缓存放在 AppData；这个 demo 可能在写不进那里的受限令牌下运行，所以指到应用目录。
+            Options = Options(("env", Options(
+                ("FILESYSTEM_ROOT", AppContext.BaseDirectory),
+                ("npm_config_cache", EnsureNpmCache())))),
         },
     ];
 
@@ -158,6 +163,22 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
         var map = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var (key, value) in members) map[key] = value;
         return map;
+    }
+
+    // The file-backed workflow tools need an existing sandbox; the app directory is writable for the demo.
+    private static string EnsureWorkflowDirectory()
+    {
+        var directory = Path.Combine(AppContext.BaseDirectory, "workflows");
+        Directory.CreateDirectory(directory);
+        return directory;
+    }
+
+    // npx writes its cache under AppData by default, which a restricted token may not be able to create.
+    private static string EnsureNpmCache()
+    {
+        var directory = Path.Combine(AppContext.BaseDirectory, "npm-cache");
+        Directory.CreateDirectory(directory);
+        return directory;
     }
 
     /// <summary>Loads all pre-registered MCP servers (status is driven live through <see cref="Mcp"/>).</summary>
@@ -309,6 +330,9 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
             // scope as embedded skills; "skills" is a disk root (resolved against the app base directory)
             // where an application drops its own Agent Skills folders — it is allowed not to exist yet.
             .WithSkills("skills")
+            // A full SerializeWorkflow of this graph is larger than the tool result cap; the file tools let the
+            // Agent write it down and read it back instead of losing the tail to truncation.
+            .WithWorkflowDirectory(EnsureWorkflowDirectory())
             // MCP servers join the tool set per turn, so load/unload takes effect on the next turn.
             .WithMcps(helper.Mcp)
             // The Agent Framework's own task tracking and operating modes. Nothing about these is this
