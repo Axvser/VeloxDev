@@ -33,14 +33,14 @@
 | AI notifier 族 + `IAIContextAccessor` | `Src/Core/VeloxDev.Core/AI/AgentConfirmationEventArgs.cs` 的 `IAgentConfirmationNotifier`、`AgentSelectionEventArgs.cs` 的 `IAgentSelectionNotifier`、`AgentToolCallEventArgs.cs` 的 `IAgentToolCallNotifier`、`AI/IAIContextAccessor.cs` 的 `IAIContextAccessor` | 与那份 EventArgs **同文件**，或归 AI 模块 —— 不属于「跨实现模块的契约目录」 |
 | 编译期内部管线 `ICompile*` | `Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Compile/Contracts/`（`ICompileContext`、`ICompileTimeAware`、`ICompileTimeRouter`） | 只有该子系统实现 |
 | 运行期内部管线 `IExecution*`/`ILogWriter`/`INodeRetryPolicy`/`IRedirectable`/`IRuntimeAware`/`IRuntimeContext` | `Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Runtime/Contracts/`（`IRedirectable.cs` 的 `IRedirectable`、`IRuntimeAware.cs` 的 `IRuntimeAware`、`IRuntimeContext.cs` 的 `IRuntimeContext` 等） | 运行期内部管线 |
-| `IGroupData` | `Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Runtime/Model/GroupData.cs` 的 `IGroupData` | 引擎注入给节点的只读产物字典（详见 `memory/modules/WorkflowSystem/`） |
+| `NodeInput` / `InputArrival` | `Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Execution/NodeInput.cs` 的 `NodeInput`、`InputArrival.cs` 的 `InputArrival` | 节点的唯一输入形状（详见 `memory/modules/WorkflowSystem/`） |
 | WorkflowSystem 事件/交互族 `I*Events`、`I*EventSink`、`IWorkflowSurfaceScroller`、`IWorkflowSurfaceNavigator`、`IInputEvents`、`ILinkHitTestable` | `Src/Core/VeloxDev.Core/WorkflowSystem/GUI/Events/`、`GUI/Events/{Node,Slot,Tree,Input}/`、`GUI/Interaction/` | Core 内部事件轴，外部不实现 |
 | `IConditionalSlot` | `Src/Core/VeloxDev.Core/WorkflowSystem/SelectorEx/ConditionalSlot.cs` 的 `IConditionalSlot` | SelectorEx 内部 |
 | `IAopHookTarget` | `Src/Core/VeloxDev.Core/AspectOriented/AspectHooks.cs` 的 `IAopHookTarget` | AOP 运行期内部 |
 | 强类型命令族 `IVeloxCommand<TParam1..TParamN, TResult>` 与 `IVeloxCommandEvents<TParam,TResult>` | `Src/Core/VeloxDev.Core/MVVM/CommandArities.cs`、`MVVM/CommandEventArgs{TParam,TResult}.cs` 的 `IVeloxCommandEvents<TParam, TResult>` | MVVM 模块内部管线 |
 | `IVeloxJson*` | `Src/Core/VeloxDev.Core/Serialization/VeloxJsonRegistry.cs` | 序列化模块内部。**只有读写器这两个**（没有生命周期钩子接口，钩子用 BCL 那四个特性，见 `memory/modules/Serialization/pitfalls.md` §七） |
 
-**可执行的判据**：契约进 `Interfaces/`，当且仅当它**跨越实现模块的边界** —— 由一个核心实现 + 若干外部（应用/适配器/生成器）各自实现。只被一个子系统实现、外部从不实现的，跟实现同住。`IContext` 的 XML 自己把这棵树写出来了（`IContext` 上那对 `[AgentContext]`：派生 `IAccessContext`/`ITaskContext`/`IRuntimeContext`/`ICompileContext`），其中前两个在 `Interfaces/` 而 `IRuntimeContext`/`ICompileContext` 在 `CompilerEx/` —— 同一棵树，跨目录。
+**可执行的判据**：契约进 `Interfaces/`，当且仅当它**跨越实现模块的边界** —— 由一个核心实现 + 若干外部（应用/适配器/生成器）各自实现。只被一个子系统实现、外部从不实现的，跟实现同住。`IAccessContext` / `ITaskContext` 在 `Interfaces/`，`IRuntimeContext` / `ICompileContext` 在 `CompilerEx/` —— 同一棵契约树，跨目录：`ITaskContext` / `IRuntimeContext` 与 `ICompileContext` 都实现 `IAccessContext`。
 
 ---
 
@@ -109,7 +109,7 @@
 
 | 被引用的模块 | 咬合在哪个接口/成员 |
 |---|---|
-| `VeloxDev.AI` | `[AgentContext]`/`[AgentCommandParameter]` 标在 WorkflowSystem 的契约上（`IWorkflowComponent` 的 `[AgentContext]` 对、`ITreeComponent` 的 `LinksMap` 注解、`IContext` 的 `[AgentContext]` 等）。读取规则见 `memory/modules/AI/architecture.md` |
+| `VeloxDev.AI` | `[AgentCommandParameter]` 标在 WorkflowSystem 的契约上（`ITreeComponent` / `INodeComponent`）；`[AgentContext]` 是 AI 侧的标注特性。读取规则见 `memory/modules/AI/architecture.md` |
 | `VeloxDev.MVVM` | `IVeloxCommand` 作为契约的属性类型（`IWorkflowComponent` 的 `CloseCommand`、`ITreeComponent` 的 `CreateNodeCommand` 等） |
 | `VeloxDev.TimeLine` | `ITickable.cs` 的 `using VeloxDev.TimeLine`（`FrameEventArgs`）；`ITransitionInterpreter.cs` 不 `using VeloxDev.TimeLine`（`TransitionEventArgs` 在 `VeloxDev.TransitionSystem`） |
 | `VeloxDev.Threading` | `ITransitionHost<TPriorityCore>` 的基接口列表里的 `IThreadDispatcher<TPriorityCore>` |
