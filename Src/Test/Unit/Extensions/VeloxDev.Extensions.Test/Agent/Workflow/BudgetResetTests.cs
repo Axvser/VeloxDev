@@ -257,6 +257,26 @@ public class BudgetResetTests
     }
 
     [TestMethod]
+    public void InspectTools_AreQueryTools_AndNeverSpendTheWriteBudget()
+    {
+        // InspectPlan / InspectEngineGraph read the last compiled graph and change nothing. With the write
+        // budget already at zero they must still run: a read-only tool charged to the mutation budget is
+        // refused precisely when the Agent is inspecting instead of editing.
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMaxWriteToolCalls(0);
+        var toolkit = scope.CreateToolkit();
+
+        var plan = Invoke(scope, "InspectPlan");
+        var engine = Invoke(scope, "InspectEngineGraph");
+
+        Assert.IsFalse(plan.Contains("Mutation tool call limit", StringComparison.OrdinalIgnoreCase),
+            $"InspectPlan must not be refused as a mutation: {plan}");
+        Assert.IsFalse(engine.Contains("Mutation tool call limit", StringComparison.OrdinalIgnoreCase),
+            $"InspectEngineGraph must not be refused as a mutation: {engine}");
+        Assert.AreEqual(2, toolkit.CallUsage.ReadCalls, "both inspect tools are charged to the read budget");
+        Assert.AreEqual(0, toolkit.CallUsage.WriteCalls, "and neither spends a mutation slot");
+    }
+
+    [TestMethod]
     public void TheResetIsNotCountedAgainstTheMutationBudget()
     {
         // It touches the budget, not the workflow. Classified as a mutation it would spend a mutation slot

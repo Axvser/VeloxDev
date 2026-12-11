@@ -29,6 +29,8 @@ public class ToolPolicyTests
 
         var native = session.CreateMcpTools(host).Select(tool => tool.ProtocolTool.Name).ToHashSet(StringComparer.Ordinal);
         Assert.IsTrue(native.Contains("ListNodes"));
+        Assert.IsTrue(native.Contains("InspectPlan"), "the last compiled plan is a read-only inspection");
+        Assert.IsTrue(native.Contains("InspectEngineGraph"), "the dense engine graph is a read-only inspection");
         Assert.IsFalse(native.Contains("CreateNode"), "mutation is not read-only");
         Assert.IsFalse(native.Contains("ArrangeLayout"), "the layout category mixes preview and apply");
 
@@ -36,6 +38,8 @@ public class ToolPolicyTests
         CollectionAssert.Contains(tools, "ArchiveInfo");
         CollectionAssert.Contains(tools, "GetCapabilities");
         CollectionAssert.Contains(tools, "GetAuditLog");
+        CollectionAssert.Contains(tools, "InspectPlan");
+        CollectionAssert.Contains(tools, "InspectEngineGraph");
 
         foreach (var denied in new[]
                  {

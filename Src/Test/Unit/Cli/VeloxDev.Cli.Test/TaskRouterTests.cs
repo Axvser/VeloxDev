@@ -93,9 +93,36 @@ public class TaskRouterTests
         }
 
         Assert.IsNotNull(root, "could not locate VeloxDev.slnx above " + AppContext.BaseDirectory);
-        var cliDirectory = Path.Combine(root!.FullName, "Src", "Cli", "VeloxDev.Cli", "bin", configuration, "net8.0");
+        var cliDirectory = CliOutputDirectory(root!.FullName, configuration);
         var cli = Path.Combine(cliDirectory, "veloxdev.dll");
         Assert.IsTrue(File.Exists(cli), $"The CLI was not built at its own output: {cli}");
         return (cli, cliDirectory);
+    }
+
+    // The CLI targets whatever TFM its csproj names; the harness must follow the output that actually exists
+    // instead of a hardcoded folder, or a clean net10.0 build silently runs a stale net8.0 binary.
+    internal static string CliOutputDirectory(string root, string configuration)
+    {
+        var bin = Path.Combine(root, "Src", "Cli", "VeloxDev.Cli", "bin", configuration);
+        var preferred = Path.Combine(bin, new DirectoryInfo(AppContext.BaseDirectory).Name);
+        if (File.Exists(Path.Combine(preferred, "veloxdev.dll"))) return preferred;
+
+        var candidates = Directory.Exists(bin)
+            ? Directory.GetDirectories(bin)
+                .Where(directory => File.Exists(Path.Combine(directory, "veloxdev.dll")))
+                .OrderByDescending(directory => TfmRank(Path.GetFileName(directory)))
+                .ToArray()
+            : [];
+        Assert.IsTrue(candidates.Length > 0, $"The CLI was not built under {bin}");
+        return candidates[0];
+    }
+
+    private static (int Major, int Minor) TfmRank(string name)
+    {
+        var digits = name.StartsWith("net", StringComparison.OrdinalIgnoreCase) ? name[3..] : name;
+        var parts = digits.Split('.');
+        var major = parts.Length > 0 && int.TryParse(parts[0], out var parsedMajor) ? parsedMajor : -1;
+        var minor = parts.Length > 1 && int.TryParse(parts[1], out var parsedMinor) ? parsedMinor : -1;
+        return (major, minor);
     }
 }

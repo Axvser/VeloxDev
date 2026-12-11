@@ -230,6 +230,48 @@
   <Type name="VeloxDev.WorkflowSystem.EngineGraph">
     <Text>Immutable dense-id topology the executor schedules from, derived from the plan: engine nodes (id, order, incoming/outgoing edges, slots, loop path), slots, edges and loop regions. Rebuilt after deserialization and never written to a checkpoint; engine node id = index in the plan's Nodes.</Text>
   </Type>
+  <Type name="VeloxDev.WorkflowSystem.WorkflowCompileRequest">
+    <Text>One compile call's request: Tree, Nodes or Node names exactly one target, Role selects Root or Terminal, and Options carries RequestedMode. There is no request-level Mode and no CompilePlanAsync.</Text>
+  </Type>
+  <Type name="VeloxDev.WorkflowSystem.ExecutionThreading">
+    <Text>How a compiled run schedules node bodies: Inline on the caller, or ThreadPool through the scheduler.</Text>
+  </Type>
+  <Type name="VeloxDev.WorkflowSystem.WorkflowRunOptions">
+    <Text>Per-run policy passed as the fifth RunAsync argument: Threading (default Inline) and MaxParallelBranches; pushed to the executor through IRunOptionsAware, not resolved from DI.</Text>
+  </Type>
+  <Type name="VeloxDev.WorkflowSystem.Transactions.TransactionOptions">
+    <Text>Run-scoped 2PC policy resolved beside ITransactionStore: Enabled (default false), CallTimeout, RecoveryLease and MaxCommitRetries. No store or Enabled false keeps at-least-once behaviour.</Text>
+  </Type>
+  <Type name="VeloxDev.WorkflowSystem.Transactions.ITransactionStore">
+    <Text>Durable transaction records: SaveAsync atomically replaces one record, LoadAsync / LoadOpenAsync read it, and TryAcquireRecoveryLeaseAsync admits one recoverer per run.</Text>
+  </Type>
+  <Type name="VeloxDev.WorkflowSystem.Transactions.ITransactionCoordinator">
+    <Text>Drives two-phase commit: BeginAsync (replays a committed attempt), CommitAsync (durable decision before resource commits), RollbackAsync, RecoverAsync for orphaned records.</Text>
+  </Type>
+  <Type name="VeloxDev.WorkflowSystem.Transactions.IEnlistableResource">
+    <Text>An external effect a node explicitly enlists: ResourceId plus PrepareAsync / CommitAsync / RollbackAsync, each idempotent for a transaction id.</Text>
+  </Type>
+  <Type name="VeloxDev.WorkflowSystem.Transactions.ITransactionResourceResolver">
+    <Text>Recreates live resources from the ids a durable record kept, so recovery can finish it; optional, and recovery refuses a record it cannot address.</Text>
+  </Type>
+  <Type name="VeloxDev.WorkflowSystem.Snapshots.WorkflowSnapshot">
+    <Text>Serializable component snapshot schema: the declared component graph plus values; distinct from a run's ExecutionCheckpoint.</Text>
+  </Type>
+  <Type name="VeloxDev.WorkflowSystem.Snapshots.IComponentFactory">
+    <Text>Creates snapshot components and helpers by archive type key; the Graph-scoped DI seam, with host registrations replacing the default.</Text>
+  </Type>
+  <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.IRuntimeServices">
+    <Text>Optional host policies the engine reads from a runtime context: gate, observer, retry, error sink, run compensation, checkpoint store, join/loop policies, CompensationTimeout, HostRedirect and the timeouts.</Text>
+  </Type>
+  <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.IRuntimePayloadHost">
+    <Text>Optional payload seam: Seed is read before the first drive and Result is written after every drive, so a custom session keeps the chained payload without downcasting.</Text>
+  </Type>
+  <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.IRuntimeExecutionHost">
+    <Text>Optional engine-machinery seam: NodeDriver, PlanExecutor, TokenOptions, SignalPort, SignalPublisher and observation sinks; null members use the defaults.</Text>
+  </Type>
+  <Type name="VeloxDev.WorkflowSystem.ICompensator">
+    <Text>Node-level compensation: CompensateAsync reverses one driven node's effect. Run-wide compensation is IExecutionCompensation; the two seams are mutually exclusive.</Text>
+  </Type>
   <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.RouterCompileMode">
     <Text>The router's compile mode: Static returns only the currently selected branch at compile time, so the compiled graph holds that single path with its order fixed; Dynamic returns every branch at compile time, so the compiled graph keeps the whole branch structure and the key is resolved at run time.</Text>
   </Type>
