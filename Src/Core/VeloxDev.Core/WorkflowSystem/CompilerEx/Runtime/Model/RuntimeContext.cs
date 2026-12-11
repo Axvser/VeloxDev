@@ -14,7 +14,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <see cref="INodeHelper.ReceiveAsync"/>, writing <see cref="Input"/> per node and <see cref="Result"/> after each
 /// drive.
 /// </summary>
-public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IRunServiceHost, IPlanRuntimeState, ITransactionHost, IDriveTransactionCoordinatesHost
+public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IRuntimePayloadHost, IRunServiceHost, IPlanRuntimeState, ITransactionHost, IDriveTransactionCoordinatesHost
 {
     /// <summary>The run-scoped provider attached by the DI package; <c>null</c> when no container is used.</summary>
     public IWorkflowServiceProvider? Services { get; set; }
@@ -29,8 +29,8 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     public IReadOnlyList<IPipelineObservationSink> ObservationSinks { get; set; } = [];
 
     // ── General-plan host overrides ───────────────────────────────────────────
-    // Concrete members, following MaxParallelBranches: adding them to IRuntimeServices would break every external
-    // implementation. A host that wants one sets it directly; the executor falls back to the built-in behavior.
+    // 驱动与令牌选项只存在于具体会话：它们不是运行能力，也不该出现在 IRuntimeServices 上。
+    // 宿主自带 IRuntimeContext 时拿不到它们，执行器回落到内置行为。
 
     /// <summary>The node driver the general executor uses; <c>null</c> means <see cref="DefaultNodeDriver"/>.</summary>
     public INodeDriver? NodeDriver { get; set; }
@@ -38,10 +38,10 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     /// <summary>An explicit plan executor; <c>null</c> lets the runtime construct the default one.</summary>
     public IPlanExecutor? PlanExecutor { get; set; }
 
-    /// <summary>A run-scoped join policy override; <c>null</c> uses the plan's inferred kind.</summary>
+    /// <inheritdoc />
     public IJoinPolicy? JoinPolicy { get; set; }
 
-    /// <summary>A run-scoped loop policy override; <c>null</c> uses the region's kind and cap.</summary>
+    /// <inheritdoc />
     public ILoopPolicy? LoopPolicy { get; set; }
 
     /// <summary>The token bounds a cyclic run applies; <c>null</c> uses the defaults.</summary>
@@ -362,11 +362,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     /// <summary>A per-node bound that takes precedence over <see cref="NodeTimeout"/>, or <see langword="null"/>.</summary>
     public INodeTimeoutPolicy? NodeTimeoutPolicy { get; set; }
 
-    /// <summary>
-    /// A bound for one compensator call, or <see langword="null"/> (the default). Each call gets its own token, so a
-    /// compensator that hangs cannot hold the run's cleanup forever; on timeout it is marked as failed and the rest
-    /// still run.
-    /// </summary>
+    /// <inheritdoc />
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> is negative.</exception>
     public TimeSpan? CompensationTimeout
     {

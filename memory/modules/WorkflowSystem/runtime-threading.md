@@ -5,7 +5,7 @@
 ## 契约
 
 - `ExecutionThreading.ThreadPool` 的含义是「框架可以把节点体并发跑在线程池上，节点作者负责线程安全与 UI marshal」。没有逐节点标记、没有能力探测、没有 `Task.Run` 默认。
-- 并发上限：`WorkflowRunOptions.MaxParallelBranches` ?? 会话 `IRuntimeServices.MaxParallelBranches` ?? `Environment.ProcessorCount`，由 `ThreadPoolScheduler` 的信号量执行；执行器自身的批次上限照旧。
+- 并发上限：`WorkflowRunOptions.MaxParallelBranches` 与会话 `IRuntimeServices.MaxParallelBranches` 同时存在时取较小者，都缺省时线程池用 `Environment.ProcessorCount`；同一有效值也限制执行器的批次大小（Inline 下同样生效，`1` 即串行化扇出）。
 - 只有 `DefaultNodeDriver` 的节点体（`ReceiveAsyncViaEngineAsync`）经过 `ThreadPoolScheduler.RunAsync`；`ReceiveWithTimeoutAsync` 的 `Task.Delay` 与 `Task.WhenAny` 留在调用者上下文。
 
 ## 宿主上下文

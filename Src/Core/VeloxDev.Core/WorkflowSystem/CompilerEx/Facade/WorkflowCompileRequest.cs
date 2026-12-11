@@ -31,7 +31,10 @@ public sealed record WorkflowCompileRequest
     /// <summary>The single node to compile; its role is <see cref="Role"/>.</summary>
     public INodeComponent? Node { get; init; }
 
-    /// <summary>The role of <see cref="Node"/>; ignored for the tree and node-batch sources.</summary>
+    /// <summary>
+    /// The role of <see cref="Node"/>. A <see cref="Tree"/> or <see cref="Nodes"/> request compiles every entry with
+    /// <see cref="CompileRole.Root"/> and rejects any other value with an <see cref="ArgumentException"/>.
+    /// </summary>
     public CompileRole Role { get; init; } = CompileRole.Root;
 
     /// <summary>Overrides <see cref="WorkflowCompileOptions.RequestedMode"/> when set.</summary>

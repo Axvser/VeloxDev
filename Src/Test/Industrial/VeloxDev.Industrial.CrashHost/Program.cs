@@ -48,12 +48,8 @@ public static class Program
     }
 
     private static CompiledGraph Compile(ProbeNode start)
-    {
-        var graphs = ((IPlanCompiler)new CompilerViewModel()).CompileAsync(
+        => ((IPlanCompiler)new CompilerViewModel()).CompileAsync(
             new CompilePlanRequest(start, CompileRole.Root, new WorkflowCompileOptions())).GetAwaiter().GetResult();
-        if (graphs.Count == 0) throw new InvalidOperationException("the chain did not compile");
-        return graphs[0];
-    }
 
     private static (ProbeNode Start, List<ProbeNode> Nodes) BuildChain(int count)
     {

@@ -19,7 +19,10 @@ public static class WorkflowEngine
     /// <param name="ct">Cancels pending entry-point evaluation and the compilation.</param>
     /// <returns>One plan-bearing compiled graph per compiled entry, in the source's order.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="request"/> is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException">The request does not name exactly one source.</exception>
+    /// <exception cref="ArgumentException">
+    /// The request does not name exactly one source, or it sets a non-default <see cref="WorkflowCompileRequest.Role"/>
+    /// on a <see cref="WorkflowCompileRequest.Tree"/> or <see cref="WorkflowCompileRequest.Nodes"/> request.
+    /// </exception>
     /// <exception cref="WorkflowCompilationException">No entry point is valid, a candidate is not mounted, or compilation failed.</exception>
     /// <remarks>
     /// This is the unified compile seam: every mode — PNFJ, series-parallel, DAG and cyclic — returns a plan, and a
@@ -71,6 +74,10 @@ public static class WorkflowEngine
             catch (WorkflowCompilationException)
             {
                 throw;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;   // 取消不是编译失败：调用方必须能按异常类型分辨
             }
             catch (Exception exception)
             {
@@ -210,6 +217,15 @@ public static class WorkflowEngine
         {
             throw new ArgumentException(
                 "A WorkflowCompileRequest must name exactly one source: Tree, Nodes or Node.",
+                nameof(request));
+        }
+
+        // 角色只对单节点有意义；树/批的每个入口都按 Root 编译，设置了别的角色就明确拒绝。
+        if (request.Node is null && request.Role != CompileRole.Root)
+        {
+            throw new ArgumentException(
+                "CompileRole applies only to a single Node request. A Tree or Nodes request compiles every entry " +
+                "with CompileRole.Root; set Node to compile a Terminal cone.",
                 nameof(request));
         }
 

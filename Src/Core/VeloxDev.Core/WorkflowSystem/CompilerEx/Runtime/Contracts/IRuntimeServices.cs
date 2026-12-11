@@ -32,6 +32,15 @@ public interface IRuntimeServices
     /// <summary>How many fan-out branches may be in flight at once; <c>null</c> means no cap.</summary>
     int? MaxParallelBranches { get; }
 
+    /// <summary>A run-scoped join policy override; <c>null</c> uses the plan's inferred kind.</summary>
+    IJoinPolicy? JoinPolicy { get; }
+
+    /// <summary>A run-scoped loop policy override; <c>null</c> uses the region's kind and cap.</summary>
+    ILoopPolicy? LoopPolicy { get; }
+
+    /// <summary>A bound for one compensator call; <c>null</c> means no per-call bound.</summary>
+    TimeSpan? CompensationTimeout { get; }
+
     /// <summary>Asked where to go when a failing node has no redirect contract; <c>null</c> ends the flow.</summary>
     Func<IRuntimeContext, INodeComponent, INodeComponent?>? HostRedirect { get; }
 

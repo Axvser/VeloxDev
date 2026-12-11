@@ -57,6 +57,83 @@ public sealed class CustomRuntimeContextTests
         Assert.AreEqual(context.RunId, checkpoint.RunId);
     }
 
+    /// <summary>The engine keeps the entry seed and the final result through <see cref="IRuntimePayloadHost"/>.</summary>
+    [TestMethod]
+    public async Task ACustomContext_KeepsTheSeedAndResultPayload()
+    {
+        var context = new CapableContext { Seed = "seed" };
+        var node = new ProbeNode("a") { Handler = (taskContext, _) => "out:" + taskContext.Input.Value };
+
+        await new RuntimeEngine().RunAsync(ProbeGraph.Compile(node), context, CancellationToken.None);
+
+        Assert.AreEqual("out:seed", context.Result, "the engine writes the result through IRuntimePayloadHost");
+        Assert.AreEqual(RunOutcome.Completed, context.Outcome);
+    }
+
+    /// <summary>Join, loop and compensation-timeout policies are read through <see cref="IRuntimeServices"/>.</summary>
+    [TestMethod]
+    public async Task ACustomContext_GetsTheHostPolicies()
+    {
+        var join = new RecordingJoinPolicy();
+        var loop = new ExitLoopPolicy();
+        var joinContext = new CapableContext();
+        joinContext.Inner.JoinPolicy = join;
+        var s = new ProbeNode("s") { Handler = (_, _) => "SRC" };
+        var a = new ProbeNode("a") { Handler = (_, _) => "A" };
+        var b = new ProbeNode("b") { Handler = (_, _) => "B" };
+        var j = new ProbeNode("j");
+        ProbeGraph.Wire(s, a);
+        ProbeGraph.Wire(s, b);
+        ProbeGraph.Wire(a, j);
+        ProbeGraph.Wire(b, j);
+
+        await new RuntimeEngine().RunAsync(ProbeGraph.Compile(s), joinContext, CancellationToken.None);
+        Assert.IsTrue(join.Calls > 0, "the host join policy was consulted");
+
+        var loopContext = new CapableContext();
+        loopContext.Inner.LoopPolicy = loop;
+        var a2 = new ProbeNode("a2") { Handler = (_, _) => "A" };
+        var b2 = new ProbeNode("b2") { Handler = (_, _) => "B" };
+        ProbeGraph.Wire(a2, b2);
+        ProbeGraph.Wire(b2, a2);
+
+        await new RuntimeEngine().RunAsync(ProbeGraph.Compile(a2), loopContext, CancellationToken.None);
+        Assert.IsTrue(loop.Calls > 0, "the host loop policy was consulted instead of the region cap");
+        Assert.AreEqual(RunOutcome.Completed, loopContext.Outcome);
+
+        var timeoutContext = new CapableContext();
+        timeoutContext.Inner.CompensationTimeout = TimeSpan.FromMilliseconds(1);
+        var compensable = new CompensableNode("effect")
+        {
+            Handler = (_, _) => "done",
+            OnCompensate = (_, ct) => Task.Delay(TimeSpan.FromSeconds(30), ct),
+        };
+        var failing = new ProbeNode("failing");
+        failing.Handler = (taskContext, _) =>
+        {
+            ((IRuntimeContext)taskContext).Error("deliberate");
+            return null;
+        };
+        ProbeGraph.Wire(compensable, failing);
+
+        await new RuntimeEngine().RunAsync(ProbeGraph.Compile(compensable), timeoutContext, CancellationToken.None);
+        Assert.IsTrue(
+            timeoutContext.Logs.Any(line => line.Contains("timed out", StringComparison.OrdinalIgnoreCase)),
+            $"the host compensation timeout was applied; got: {string.Join(" | ", timeoutContext.Logs)}");
+    }
+
+    /// <summary>The session branch cap is read through <see cref="IRuntimeServices"/>, not the concrete session.</summary>
+    [TestMethod]
+    public async Task ACustomContext_HonoursTheSessionBranchCap()
+    {
+        var context = new CapableContext();
+        context.Inner.MaxParallelBranches = 1;
+
+        var (overlap, _) = await RunGatedFanOut(context);
+
+        Assert.IsFalse(overlap, "a cap of one must serialise the group even for a custom context");
+    }
+
     /// <summary>Host redirect, error sink and compensation are read through the optional interfaces.</summary>
     [TestMethod]
     public async Task ACustomContext_GetsRedirectSinkAndCompensation()
@@ -136,6 +213,77 @@ public sealed class CustomRuntimeContextTests
         Assert.IsTrue(observations.Count >= 2, "branch observations reached the host observer");
     }
 
+    private static async Task<(bool Overlap, DateTime[] Starts)> RunGatedFanOut(
+        CapableContext context, WorkflowRunOptions? options = null)
+    {
+        var source = new ProbeNode("s") { Handler = (_, _) => "SRC" };
+        var a = new ProbeNode("a");
+        var b = new ProbeNode("b");
+        var join = new ProbeNode("j");
+        ProbeGraph.Wire(source, a);
+        ProbeGraph.Wire(source, b);
+        ProbeGraph.Wire(a, join);
+        ProbeGraph.Wire(b, join);
+
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var arrived = 0;
+        var starts = new DateTime[2];
+        var ends = new DateTime[2];
+
+        async Task<object?> Body(int index, ITaskContext taskContext, CancellationToken ct)
+        {
+            starts[index] = DateTime.UtcNow;
+            if (Interlocked.Increment(ref arrived) == 2) gate.TrySetResult(true);
+            await Task.WhenAny(gate.Task, Task.Delay(1500, ct));
+            ends[index] = DateTime.UtcNow;
+            return taskContext.Input.IsSingle ? taskContext.Input.Value : string.Empty;
+        }
+
+        a.AsyncHandler = (taskContext, ct) => Body(0, taskContext, ct);
+        b.AsyncHandler = (taskContext, ct) => Body(1, taskContext, ct);
+
+        await new RuntimeEngine().RunAsync(
+            ProbeGraph.Compile(source), context, CancellationToken.None, resumeFrom: null, options);
+        return (starts[0] < ends[1] && starts[1] < ends[0], starts);
+    }
+
+    private sealed class RecordingJoinPolicy : IJoinPolicy
+    {
+        public int Calls { get; private set; }
+
+        public JoinDecision Decide(in JoinContext context)
+        {
+            Calls++;
+            var ids = new List<int>();
+            for (var i = 0; i < context.Incoming.Count; i++)
+            {
+                if ((context.ArrivedMask[i >> 6] & (1UL << (i & 63))) != 0)
+                {
+                    ids.Add(context.Incoming[i].Id);
+                    continue;
+                }
+
+                if ((context.DeadMask[i >> 6] & (1UL << (i & 63))) == 0)
+                    return new JoinDecision(JoinOutcome.Wait);
+            }
+
+            return ids.Count == 0
+                ? new JoinDecision(JoinOutcome.Skip, null, "inactive")
+                : new JoinDecision(JoinOutcome.Ready, ids);
+        }
+    }
+
+    private sealed class ExitLoopPolicy : ILoopPolicy
+    {
+        public int Calls { get; private set; }
+
+        public LoopDecision Decide(in LoopContext context)
+        {
+            Calls++;
+            return new LoopDecision(LoopDecisionKind.Exit, "host exit");
+        }
+    }
+
     private sealed class RecordingGate : IExecutionGate
     {
         public int Calls { get; private set; }
@@ -188,9 +336,12 @@ public sealed class CustomRuntimeContextTests
             IEnumerable<INodeComponent> inputNodes) => Inner.CollectGroupedInputs(inputNodes);
     }
 
-    internal sealed class CapableContext : PlainContext, IRuntimeServices, IRuntimeState, IIdempotentTaskContext
+    internal sealed class CapableContext : PlainContext, IRuntimeServices, IRuntimeState, IIdempotentTaskContext, IRuntimePayloadHost
     {
         public int NextCalls { get; private set; }
+
+        public object? Seed { get => Inner.Seed; set => Inner.Seed = value; }
+        public object? Result { get => Inner.Result; set => Inner.Result = value; }
 
         public IExecutionGate? ExecutionGate => ((IRuntimeServices)Inner).ExecutionGate;
         public IExecutionObserver? Observer => ((IRuntimeServices)Inner).Observer;
@@ -199,6 +350,9 @@ public sealed class CustomRuntimeContextTests
         public IExecutionCompensation? Compensation => ((IRuntimeServices)Inner).Compensation;
         public IExecutionCheckpointStore? CheckpointStore => ((IRuntimeServices)Inner).CheckpointStore;
         public int? MaxParallelBranches => ((IRuntimeServices)Inner).MaxParallelBranches;
+        public IJoinPolicy? JoinPolicy => ((IRuntimeServices)Inner).JoinPolicy;
+        public ILoopPolicy? LoopPolicy => ((IRuntimeServices)Inner).LoopPolicy;
+        public TimeSpan? CompensationTimeout => ((IRuntimeServices)Inner).CompensationTimeout;
         public Func<IRuntimeContext, INodeComponent, INodeComponent?>? HostRedirect => ((IRuntimeServices)Inner).HostRedirect;
         public bool LogsEnabled => ((IRuntimeServices)Inner).LogsEnabled;
         public TimeSpan? RunTimeout => ((IRuntimeServices)Inner).RunTimeout;

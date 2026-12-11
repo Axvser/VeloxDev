@@ -60,7 +60,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// idempotency key, which carries the same iteration and pass epoch.
 /// </para>
 /// </remarks>
-public sealed class GeneralGraphExecutor : IPlanExecutor
+public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
 {
     private const int MaxRedirects = 50;
 
@@ -68,6 +68,15 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     private static readonly IComparer<ReadyItem> ReadyComparer = Comparer<ReadyItem>.Create(CompareReady);
 
     private readonly INodeDriver? _explicitDriver;
+
+    private WorkflowRunOptions? _runOptions;
+
+    /// <inheritdoc />
+    public WorkflowRunOptions? RunOptions
+    {
+        get => _runOptions;
+        set => _runOptions = value;
+    }
 
     // 纯链快路径：无区域、单入单出、无条件/回边/运行期校验时按 Order 直接逐节点驱动，
     // 省掉每轮全图扫描与汇合分配。UseFastPath 只给测试对比完整调度器。
@@ -624,7 +633,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     // 宿主汇合策略与节点自由模式汇合策略会改变单输入的判定，存在时回落到完整调度器。
     private ChainPlan? BuildChainPlan()
     {
-        if (_runtime?.JoinPolicy is not null) return null;
+        if (_services?.JoinPolicy is not null) return null;
 
         var engine = _engine;
         var count = engine.NodeCount;
@@ -778,7 +787,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             }
 
             if (_services?.CheckpointStore is not null)
-                await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
+                await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct)
                     .ConfigureAwait(false);
         }
 
@@ -942,8 +951,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         if (filtered.Count == 0) return true;
         ready = filtered;
 
-        var cap = _runtime?.MaxParallelBranches ?? 0;
-        if (cap <= 0) cap = ready.Count;
+        var cap = RuntimeEngine.EffectiveParallelism(_runOptions, _services) ?? ready.Count;
         if (cap <= 0) return true;
 
         for (var start = 0; start < ready.Count; start += cap)
@@ -1482,7 +1490,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
         // 宿主 IJoinPolicy 优先；没有时问节点的自由模式入口，最后才用引擎图推断的策略。
         var component = ComponentOf(nodeId);
-        var policy = _runtime?.JoinPolicy;
+        var policy = _services?.JoinPolicy;
         if (policy is null && component is not null &&
             NodeFreeModeDispatch.FreeModeOf(component) is { } freeMode &&
             freeMode.GetJoinPolicy() is { } helperKind)
@@ -2464,7 +2472,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     // 宿主 ILoopPolicy 优先；没有时用节点自由模式入口的 GetLoopPolicy 覆盖编译期推断；都没有交回区域自身策略。
     private ILoopPolicy? LoopPolicyOverrideFor(int headerNodeId)
     {
-        if (_runtime?.LoopPolicy is { } host) return host;
+        if (_services?.LoopPolicy is { } host) return host;
         var header = ComponentOf(headerNodeId);
         if (header is not null && NodeFreeModeDispatch.FreeModeOf(header) is { } freeMode &&
             freeMode.GetLoopPolicy() is { } options)
@@ -2594,7 +2602,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 : RedirectOutcome.Continue;
         }
 
-        if (_runtime?.HostRedirect is not { } host) return RedirectOutcome.EndFlow;
+        if (_services?.HostRedirect is not { } host) return RedirectOutcome.EndFlow;
 
         INodeComponent? hostTarget;
         try
@@ -3264,7 +3272,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         }
 
         record.Scope = scope;
-        var timeout = _runtime?.CompensationTimeout;
+        var timeout = _services?.CompensationTimeout;
         CancellationTokenSource? timeoutCts = null;
         try
         {
