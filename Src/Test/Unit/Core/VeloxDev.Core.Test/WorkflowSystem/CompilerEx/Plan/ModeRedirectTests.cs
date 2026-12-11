@@ -73,7 +73,7 @@ public class ModeRedirectTests
     }
 
     [TestMethod]
-    public async Task Dag_Redirect_ToNonDominator_IsRejected()
+    public async Task Dag_Redirect_ToNonDominator_IsNowAccepted()
     {
         var s = new ProbeNode("s");
         var a = new RedirectableNode("a");
@@ -87,7 +87,7 @@ public class ModeRedirectTests
 
         s.Handler = (_, _) => "S";
         a.Handler = (ctx, _) => { ((IRunLog)ctx).Error("boom"); return "A"; };
-        a.Resolve = _ => b;   // sibling, not a dominator
+        a.Resolve = _ => b;   // sibling, no longer required to be a dominator
         b.Handler = (_, _) => "B";
         j.Handler = (_, _) => "J";
 
@@ -96,10 +96,11 @@ public class ModeRedirectTests
         var context = new RuntimeContext { ObservationSinks = [sink] };
         await PlanRuntimeHarness.RunAsync(graph, context: context);
 
-        Assert.AreEqual(RunOutcome.Completed, context.Outcome, "a rejected target continues the run");
-        Assert.HasCount(1, b.Calls);
-        Assert.HasCount(1, j.Calls);
-        Assert.IsTrue(sink.Has(PipelineObservationKind.RedirectRejected));
+        Assert.AreEqual(RunOutcome.Completed, context.Outcome);
+        Assert.HasCount(2, b.Calls, "the new target is re-driven after the reset");
+        Assert.HasCount(1, j.Calls, "the join still fires once");
+        Assert.IsTrue(sink.Has(PipelineObservationKind.RedirectAccepted));
+        Assert.IsFalse(sink.Has(PipelineObservationKind.RedirectRejected));
     }
 
     [TestMethod]
@@ -136,7 +137,7 @@ public class ModeRedirectTests
     }
 
     [TestMethod]
-    public async Task Cyclic_Redirect_ToATargetOutsideTheLoop_IsRejected()
+    public async Task Cyclic_Redirect_ToATargetOutsideTheLoop_IsNowAccepted()
     {
         var a = new RedirectableNode("a");
         var b = new ProbeNode("b");
@@ -144,10 +145,16 @@ public class ModeRedirectTests
         ProbeGraph.Wire(a, b);
         ProbeGraph.Wire(b, a);
         ProbeGraph.Wire(a, c);
-        var spec = new GraphSpec("CyclicRedirectUnsafe", a, [a, b, c], [(a, b), (b, a), (a, c)]);
+        var spec = new GraphSpec("CyclicRedirectOutside", a, [a, b, c], [(a, b), (b, a), (a, c)]);
 
-        a.Handler = (ctx, _) => { ((IRunLog)ctx).Error("boom"); return "A"; };
-        a.Resolve = _ => c;   // outside every loop region: no header to restart
+        var drives = 0;
+        a.Handler = (ctx, _) =>
+        {
+            drives++;
+            if (drives == 1) ((IRunLog)ctx).Error("boom");
+            return "A";
+        };
+        a.Resolve = _ => drives == 1 ? c : null;   // outside the loop: unwind, then drive c
         b.Handler = (_, _) => "B";
         c.Handler = (_, _) => "C";
 
@@ -156,14 +163,12 @@ public class ModeRedirectTests
         var context = new RuntimeContext { ObservationSinks = [sink] };
         await PlanRuntimeHarness.RunAsync(graph, context: context);
 
-        Assert.AreEqual(RunOutcome.Failed, context.Outcome);
-        Assert.IsTrue(sink.Has(PipelineObservationKind.RedirectRejected));
-        var rejection = sink.Observations.FirstOrDefault(observation =>
-            observation.Kind == PipelineObservationKind.RedirectRejected);
-        Assert.IsNotNull(rejection);
-        StringAssert.Contains(rejection!.Message ?? "", PlanDiagnosticCodes.RedirectUnsupported);
-        StringAssert.Contains(rejection.Message ?? "", "not inside a loop region");
-        Assert.HasCount(0, c.Calls, "an unsafe target is rejected instead of being driven");
+        Assert.AreEqual(RunOutcome.Completed, context.Outcome);
+        Assert.HasCount(1, c.Calls, "the out-of-loop target is driven after the unwind");
+        var accepted = sink.Observations.First(observation =>
+            observation.Kind == PipelineObservationKind.RedirectAccepted);
+        Assert.AreSame(c, accepted.Value);
+        Assert.IsFalse(sink.Has(PipelineObservationKind.RedirectRejected));
     }
 
     [TestMethod]

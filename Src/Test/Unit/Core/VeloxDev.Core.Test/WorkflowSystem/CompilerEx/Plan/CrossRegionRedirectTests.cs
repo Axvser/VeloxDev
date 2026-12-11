@@ -8,10 +8,9 @@ using VeloxDev.WorkflowSystem;
 namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 
 /// <summary>
-/// Part 2: cross-region redirect. A cyclic target is accepted only when its region is the failing node's innermost
-/// region or one of its ancestors; siblings, descendants and jumps out of an active region are rejected with a path
-/// diagnostic. A target and failing node both outside every loop keep the acyclic dominator rule. An accepted
-/// redirect resets the target subtree, increments the epoch, and is check-pointed by region path.
+/// Part 2: cross-region redirect. Any plan node is a valid target: a sibling region restarts the common parent, a
+/// descendant region is force-entered inside the current iteration, and a target outside every loop unwinds to the
+/// top level. An accepted redirect resets the target scope, increments the epoch, and is check-pointed by region path.
 /// </summary>
 [TestClass]
 public class CrossRegionRedirectTests
@@ -158,7 +157,7 @@ public class CrossRegionRedirectTests
     }
 
     [TestMethod]
-    public async Task CyclicRedirect_ToSiblingRegion_IsRejected_WithPathDiagnostic()
+    public async Task CyclicRedirect_ToSiblingRegion_RestartsTheCommonParent()
     {
         var s = new ProbeNode("s");
         var a = new RedirectableNode("a");
@@ -188,22 +187,18 @@ public class CrossRegionRedirectTests
         var context = new RuntimeContext { ObservationSinks = [sink] };
         await PlanRuntimeHarness.RunAsync(graph, context: context);
 
-        Assert.AreEqual(RunOutcome.Failed, context.Outcome,
-            "a rejected target inside a region ends the flow, as before this change");
-        var rejection = sink.Observations.First(observation =>
-            observation.Kind == PipelineObservationKind.RedirectRejected);
+        Assert.AreEqual(RunOutcome.Completed, context.Outcome,
+            "a cross-region sibling target is now accepted");
         var targetRegion = plan.Loops.Single(region => region.Body.Contains(d));
-        var failingRegion = plan.Loops.Single(region => region.Body.Contains(a));
-        var message = rejection.Message ?? "";
-        StringAssert.Contains(message, PlanDiagnosticCodes.RedirectUnsupported);
-        StringAssert.Contains(message, "target-region=" + PathKeyOf(plan, targetRegion.Header));
-        StringAssert.Contains(message, "failing-region=" + PathKeyOf(plan, failingRegion.Header));
-        StringAssert.Contains(message, "not the failing node's region or an ancestor");
-        Assert.IsFalse(sink.Has(PipelineObservationKind.RedirectAccepted));
+        var accepted = sink.Observations.First(observation =>
+            observation.Kind == PipelineObservationKind.RedirectAccepted);
+        Assert.AreSame(targetRegion.Header, accepted.Value, "the entry is the target region header");
+        Assert.HasCount(1, d.Calls, "the target region runs after the current region is abandoned");
+        Assert.IsFalse(sink.Has(PipelineObservationKind.RedirectRejected));
     }
 
     [TestMethod]
-    public async Task CyclicRedirect_ToDescendantRegion_IsRejected_WithPathDiagnostic()
+    public async Task CyclicRedirect_ToDescendantRegion_ForceEntersTheChild()
     {
         var f = NestedRedirect();
         GateNestedLoops(f, outer: 2, inner: 2, out _);
@@ -223,23 +218,18 @@ public class CrossRegionRedirectTests
         var context = new RuntimeContext { ObservationSinks = [sink] };
         await PlanRuntimeHarness.RunAsync(graph, context: context);
 
-        Assert.AreEqual(RunOutcome.Failed, context.Outcome,
-            "a rejected target inside a region ends the flow, as before this change");
-        var rejection = sink.Observations.First(observation =>
-            observation.Kind == PipelineObservationKind.RedirectRejected);
+        Assert.AreEqual(RunOutcome.Completed, context.Outcome,
+            "a descendant target is now accepted and force-enters the child region");
         var outerRegion = plan.Loops.Single(region => region.ParentId < 0);
         var innerRegion = plan.Loops.Single(region => region.ParentId == outerRegion.Id);
-        var outerPath = PathKeyOf(plan, outerRegion.Header);
-        var innerPath = outerPath + "/" + PathKeyOf(plan, innerRegion.Header);
-        var message = rejection.Message ?? "";
-        StringAssert.Contains(message, "target-region=" + innerPath);
-        StringAssert.Contains(message, "failing-region=" + outerPath);
-        StringAssert.Contains(message, "not the failing node's region or an ancestor");
-        Assert.IsFalse(sink.Has(PipelineObservationKind.RedirectAccepted));
+        var accepted = sink.Observations.First(observation =>
+            observation.Kind == PipelineObservationKind.RedirectAccepted);
+        Assert.AreSame(innerRegion.Header, accepted.Value, "the descendant region header is the entry");
+        Assert.IsFalse(sink.Has(PipelineObservationKind.RedirectRejected));
     }
 
     [TestMethod]
-    public async Task CyclicRedirect_OutOfActiveRegion_IsRejected()
+    public async Task CyclicRedirect_OutOfActiveRegion_UnwindsToTheTopLevel()
     {
         var f = NestedRedirect();
         GateNestedLoops(f, outer: 2, inner: 2, out _);
@@ -254,23 +244,16 @@ public class CrossRegionRedirectTests
         f.InnerBody.Resolve = _ => drives == 1 ? f.Start : null;
 
         var graph = PlanRuntimeHarness.Compile(f.Spec, Cyclic());
-        var plan = PlanRuntimeHarness.PlanOf(graph);
         var sink = new RecordingObservationSink();
         var context = new RuntimeContext { ObservationSinks = [sink] };
         await PlanRuntimeHarness.RunAsync(graph, context: context);
 
-        Assert.AreEqual(RunOutcome.Failed, context.Outcome,
-            "a rejected target inside a region ends the flow, as before this change");
-        var rejection = sink.Observations.First(observation =>
-            observation.Kind == PipelineObservationKind.RedirectRejected);
-        var outerRegion = plan.Loops.Single(region => region.ParentId < 0);
-        var innerRegion = plan.Loops.Single(region => region.ParentId == outerRegion.Id);
-        var failingPath = PathKeyOf(plan, outerRegion.Header) + "/" + PathKeyOf(plan, innerRegion.Header);
-        var message = rejection.Message ?? "";
-        StringAssert.Contains(message, "failing-region=" + failingPath);
-        StringAssert.Contains(message, "cannot jump out of an active region");
-        StringAssert.Contains(message, "not inside a loop region");
-        Assert.IsFalse(sink.Has(PipelineObservationKind.RedirectAccepted));
+        Assert.AreEqual(RunOutcome.Completed, context.Outcome,
+            "a jump out of an active region is now accepted and unwinds to the top level");
+        var accepted = sink.Observations.First(observation =>
+            observation.Kind == PipelineObservationKind.RedirectAccepted);
+        Assert.AreSame(f.Start, accepted.Value, "the acyclic target is the entry after the unwind");
+        Assert.IsFalse(sink.Has(PipelineObservationKind.RedirectRejected));
     }
 
     [TestMethod]

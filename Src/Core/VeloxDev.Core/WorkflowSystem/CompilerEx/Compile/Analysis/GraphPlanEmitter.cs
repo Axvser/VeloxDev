@@ -598,7 +598,8 @@ internal static class GraphPlanEmitter
             GraphMode.Cyclic =>
                 GraphCapabilities.ForkJoin | GraphCapabilities.ConditionalEdges |
                 GraphCapabilities.MultiEntry | GraphCapabilities.JoinPolicies |
-                GraphCapabilities.Checkpoint | GraphCapabilities.LoopRegions | GraphCapabilities.Tokens,
+                GraphCapabilities.Checkpoint | GraphCapabilities.Redirect |
+                GraphCapabilities.LoopRegions | GraphCapabilities.Tokens,
             _ => GraphCapabilities.None,
         };
 

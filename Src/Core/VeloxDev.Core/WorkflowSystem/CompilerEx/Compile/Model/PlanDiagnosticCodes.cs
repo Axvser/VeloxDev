@@ -44,6 +44,12 @@ public static class PlanDiagnosticCodes
     /// <summary>Redirect was requested off a dominator or in a cyclic graph.</summary>
     public const string RedirectUnsupported = "RedirectUnsupported";
 
+    /// <summary>
+    /// An arbitrary redirect reset a coarse scope — a flat fallback region or a multi-entry cluster — so more of the
+    /// graph restarts than the target alone. External side effects are not compensated.
+    /// </summary>
+    public const string RedirectCoarseScope = "RedirectCoarseScope";
+
     /// <summary>Checkpoint resume was requested for a mode or state that cannot be snapshotted.</summary>
     public const string PlanCheckpointUnsupported = "PlanCheckpointUnsupported";
 
