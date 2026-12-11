@@ -13,7 +13,7 @@ namespace VeloxDev.Core.NetStandard.Tests;
 /// What the netstandard2.0 build of VeloxDev.Core actually does when loaded on a modern runtime.
 /// </summary>
 /// <remarks>
-/// The rest of the suite runs the net8.0 asset even from a net10.0 test project. This project binds the
+/// The rest of the suite runs the net10.0 asset even from a net10.0 test project. This project binds the
 /// netstandard2.0 asset explicitly, so the <c>#if NETSTANDARD2_0</c> branches are the ones under test.
 /// </remarks>
 [TestClass]
@@ -22,7 +22,7 @@ public sealed class NetStandardCoreTests
     /// <summary>Gets the per-test output sink.</summary>
     public TestContext TestContext { get; set; } = null!;
 
-    /// <summary>The loaded Core assembly must be the netstandard2.0 asset, not the net8.0 one.</summary>
+    /// <summary>The loaded Core assembly must be the netstandard2.0 asset, not the net10.0 one.</summary>
     [TestMethod]
     public void TheTestHost_LoadsTheNetStandardAsset()
     {

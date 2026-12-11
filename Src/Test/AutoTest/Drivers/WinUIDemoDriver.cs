@@ -29,7 +29,7 @@ internal sealed class WinUIDemoDriver : DemoDriverBase
     /// <c>RuntimeIdentifier</c> defaults to <c>win-x64</c> for this project.
     /// </summary>
     protected override string ExecutablePath => AtConfig.DemoExecutable(
-        @"Examples\Transition\WinUI\Demo\bin\Debug\net8.0-windows10.0.19041.0\win-x64\Demo.exe");
+        @"Examples\Transition\WinUI\Demo\bin\Debug\net10.0-windows10.0.19041.0\win-x64\Demo.exe");
 
     protected override string ReadyAutomationId => "over.state";
 

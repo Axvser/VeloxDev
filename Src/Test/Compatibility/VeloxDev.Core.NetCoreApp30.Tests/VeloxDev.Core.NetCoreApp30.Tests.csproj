@@ -21,7 +21,7 @@
     </PackageReference>
   </ItemGroup>
 
-  <!-- Bind the netcoreapp3.0 Core asset explicitly; a plain net10 ProjectReference would pick net8.0. -->
+  <!-- Bind the netcoreapp3.0 Core asset explicitly; a plain net10 ProjectReference would pick net10.0. -->
   <ItemGroup>
     <ProjectReference Include="..\..\..\Core\VeloxDev.Core\VeloxDev.Core.csproj"
                       SetTargetFramework="TargetFramework=netcoreapp3.0" />

@@ -5,7 +5,7 @@
     与 AUTO TEST 的区别是它不需要交互式桌面 —— 可以在 CI 里跑。
   -->
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
