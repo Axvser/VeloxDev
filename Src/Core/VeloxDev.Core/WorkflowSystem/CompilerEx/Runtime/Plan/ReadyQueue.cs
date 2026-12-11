@@ -1,10 +1,9 @@
 using System.Collections.Generic;
-using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
-// 就绪节点及其排序键；Order 唯一，Epoch/Sequence 为未来并行与重定向预留。
-internal readonly record struct ReadyItem(INodeComponent Node, int Order, int Epoch, long Sequence);
+// 就绪节点的引擎 id 及其排序键；Order 唯一，Epoch/Sequence 为未来并行与重定向预留。
+internal readonly record struct ReadyItem(int NodeId, int Order, int Epoch, long Sequence);
 
 // 按 (Order, Epoch, Sequence) 排序的确定性最小堆。
 // netstandard2.0 没有 PriorityQueue，手写二叉堆；同一张图同一输入下出队顺序可复现。
