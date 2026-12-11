@@ -15,7 +15,9 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// input injection, signal-first receive with helper fallback, node timeout, retry, failure reporting, output
 /// registration, the node lifecycle observations and the per-node checkpoint save. It keeps no run state of its own;
 /// every input comes from the <see cref="IRuntimeContext"/> and the explicit arguments, so a graph executor can
-/// reuse it for one node at a time.
+/// reuse it for one node at a time. The idempotency key is <c>RunId:Order</c> for a PNFJ drive; a plan drive appends
+/// the loop iteration and redirect pass epoch (<c>RunId:Order:Iteration:PassEpoch</c>), both read from the first
+/// <see cref="NodeInput.Arrivals"/> entry, so the <see cref="INodeDriver"/> signature stays unchanged.
 /// </remarks>
 public sealed class DefaultNodeDriver : INodeDriver
 {
@@ -92,9 +94,28 @@ public sealed class DefaultNodeDriver : INodeDriver
 
         // 记下这次驱动的是哪个节点：节点经 context.ErrorAsync/WarnAsync 报错时要带进结构化记录。
         // 扇出里必须写在门面上 —— 写在会话上会被交错的分支互相覆盖。
-        // 幂等键同样按「当前节点」写：RunId 决定运行，Order 决定逻辑节点；重试/重驱/恢复都拿到同一个键，
-        // 不同 run 或不同节点则不同。
-        var idempotencyKey = $"{context.RunId ?? string.Empty}:{(info is null ? -1 : info.Order)}";
+        // 幂等键：PNFJ 仍是 RunId:Order；计划驱动把循环迭代与重定向趟也带进来，重驱同一逻辑节点才能区分
+        // 「同一轮重试」与「新一轮 / 新一趟」。坐标从 NodeInput 的到达里取，接口签名不变。
+        var order = info is null ? -1 : info.Order;
+        string idempotencyKey;
+        if (plan is null)
+        {
+            idempotencyKey = $"{context.RunId ?? string.Empty}:{order}";
+        }
+        else
+        {
+            var iteration = 0;
+            var passEpoch = context.Attempt;
+            if (context.Input.Count > 0)
+            {
+                var arrival = context.Input.Arrivals[0];
+                iteration = arrival.Iteration;
+                passEpoch = arrival.Token?.PassEpoch ?? context.Attempt;
+            }
+
+            idempotencyKey = $"{context.RunId ?? string.Empty}:{order}:{iteration}:{passEpoch}";
+        }
+
         if (state is not null) state.CurrentNode = node;
         if (state is not null) state.CurrentIdempotencyKey = idempotencyKey;
 
