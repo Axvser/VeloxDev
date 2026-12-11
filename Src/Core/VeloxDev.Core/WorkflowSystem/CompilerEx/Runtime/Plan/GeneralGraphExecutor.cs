@@ -1024,6 +1024,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                         Result = initial,
                         RedirectRequested = false,
                     };
+                    SetDriveCoordinates(branches[i], prepared[i]);
                     tasks[i] = DriveBranchAsync(i);
                 }
 
@@ -1152,6 +1153,14 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         // 报告级别按每次驱动重置：上一个节点的 Error()/Warn() 不能影响这一个。
         _context.RedirectRequested = false;
         RuntimeEngine.SetInput(_context, drive.Input);
+        SetDriveCoordinates(_context, drive);
+    }
+
+    // 驱动前把节点坐标放进会话；分支门面各存一份，顺序驱动用主会话的那一份。
+    private static void SetDriveCoordinates(IRuntimeContext context, PreparedDrive drive)
+    {
+        if (context is IDriveTransactionCoordinatesHost host)
+            host.DriveTransactionCoordinates = new DriveTransactionCoordinates(drive.NodeKey, drive.RegionPath, drive.Iteration);
     }
 
     // 运行必须停止时返回 false（失败或已应用重定向）。
@@ -3125,6 +3134,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         _executions[executionKey] = record;
         drive.ExecutionKey = executionKey;
         drive.Execution = record;
+        drive.NodeKey = nodeKey;
+        drive.RegionPath = regionPath;
+        drive.Iteration = iteration;
     }
 
     // 驱动结束后按节点最终状态落记录：Completed 带产物且已投递；Failed 留待重驱；被重定向作废的驱动不保留。
@@ -3605,6 +3617,11 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         public WorkflowToken Token { get; }
 
         public int Order => Node.Order;
+
+        // 这次驱动的稳定检查点键与区域坐标；BeginExecution 填，驱动据此写事务记录。
+        public string NodeKey { get; set; } = "";
+        public string RegionPath { get; set; } = "";
+        public int Iteration { get; set; }
 
         // 这次驱动对应的执行记录；BeginExecution 填，FinishExecution 按最终状态收尾。
         public string ExecutionKey { get; set; } = "";

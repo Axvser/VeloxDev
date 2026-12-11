@@ -71,7 +71,8 @@ public sealed class WorkflowRunContext : IDisposable
         var transactionStore = Get<ITransactionStore>(scope);
         if (transactionOptions is { Enabled: true } && transactionStore is not null)
         {
-            context.Transactions = new TransactionCoordinator(transactionStore, transactionOptions);
+            context.Transactions = new TransactionCoordinator(
+                transactionStore, transactionOptions, Get<ITransactionResourceResolver>(scope));
             context.TransactionsEnabled = true;
         }
 

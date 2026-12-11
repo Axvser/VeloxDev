@@ -14,7 +14,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// has already accepted. The recovery lease is an in-memory expiry stamp: it never protects against a second
 /// process, which is what the durable file store is for.
 /// </remarks>
-public sealed class InMemoryTransactionStore : ITransactionStore
+public sealed class InMemoryTransactionStore : ITransactionStore, ITransactionRecoveryLease
 {
     private readonly object _gate = new();
     private readonly Dictionary<string, Dictionary<string, TransactionRecord>> _runs = new(StringComparer.Ordinal);
@@ -89,6 +89,14 @@ public sealed class InMemoryTransactionStore : ITransactionStore
             _leases[key] = now + (lease < TimeSpan.Zero ? TimeSpan.Zero : lease);
             return Task.FromResult(true);
         }
+    }
+
+    /// <inheritdoc />
+    public Task ReleaseRecoveryLeaseAsync(string runId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_gate) _leases.Remove(runId ?? string.Empty);
+        return Task.CompletedTask;
     }
 
     // 终态只有回滚完成 / 失败 / 放弃；Committed 仍要能被找到，回放才知道这次驱动已经做过。

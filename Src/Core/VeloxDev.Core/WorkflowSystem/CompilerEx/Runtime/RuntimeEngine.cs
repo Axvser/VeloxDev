@@ -2,6 +2,7 @@ using System.Diagnostics;
 using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
+using VeloxDev.WorkflowSystem.Transactions;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
@@ -121,6 +122,26 @@ public sealed class RuntimeEngine
             {
                 throw new InvalidOperationException(
                     $"The checkpoint belongs to run '{resumedId}', not run '{context.RunId}'.");
+            }
+        }
+
+        // 2PC 恢复在执行器之前：先给孤儿记录收尾，再把已提交但还没写进检查点的产物补回去。
+        // 恢复失败（租约被占、资源无法重建）整趟拒绝启动，避免第二个进程重复驱动同一笔效果。
+        // 合成/补入的检查点指纹取自同一计划，形状必然匹配；已有检查点只追加记录，不改 Shape/EdgeShape。
+        if (context is ITransactionHost { TransactionsEnabled: true, Transactions: { } coordinator })
+        {
+            var report = await coordinator.RecoverAsync(context.RunId ?? string.Empty, CancellationToken.None)
+                .ConfigureAwait(false);
+            if (report.Committed.Count > 0)
+            {
+                var recoveryEpoch = resumeFrom is not null
+                    ? (resumeFrom.PassEpoch > 0 ? resumeFrom.PassEpoch : Math.Max(1, resumeFrom.Attempt))
+                    : 1;
+                resumeFrom = TransactionRecovery.MergeIntoCheckpoint(
+                    plan, context.RunId ?? string.Empty, resumeFrom, report.Committed, recoveryEpoch);
+
+                // 原来没有检查点时 nodes 未算过；恢复补出一份后，会话仍需要这张按节点取键的表。
+                if (nodes is null) nodes = ExecutionCheckpoint.NodesOf(plan);
             }
         }
 
