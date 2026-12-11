@@ -5,9 +5,10 @@ using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
-// 把一个环分量拆成自然环森林：回边 = 指向支配者的内部边；同一 header 的回边并成一个区域；
-// 环体按前驱闭包求出，再把严格包含的小环挂成子区域。不可归约（非嵌套相交或覆盖不全）时退回
-// 今天的一整块扁平区域，并标记 IsIrreducibleFallback。
+// 把环分量归约成区域。可归约时仍是自然环森林；有支配回边但自然环体相交或没有覆盖整个分量时，
+// 整个分量编成一个多入口区域；完全没有支配回边的不可约核心编成环簇（按外部入口合成 entry）。
+// 两条新路径都按 entry 记录迭代，不再存在扁平回退；真正无法表示的结构（例如空分量）报
+// LoopForestIrreducible 错误。
 // netstandard2.0：只用手写循环与 HashSet，不用递归、PriorityQueue 或 LINQ 的 ToHashSet。
 internal static class LoopForestBuilder
 {
@@ -17,10 +18,25 @@ internal static class LoopForestBuilder
         IGraphComponent component,
         IReadOnlyDictionary<INodeComponent, int> componentOf,
         DominatorTree dominators,
-        int nextRegionId)
+        int nextRegionId,
+        List<PlanDiagnostic> diagnostics)
     {
         var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
         var members = new HashSet<INodeComponent>(component.Nodes, comparer);
+
+        // 空分量没有任何节点可以承载 entry；这是真正不可表示的结构，直接报错，不做兜底。
+        if (component.Nodes.Count == 0)
+        {
+            diagnostics.Add(new PlanDiagnostic(
+                WorkflowDiagnosticLevel.Error,
+                PlanDiagnosticCodes.LoopForestIrreducible,
+                "The cyclic component at index " + componentIndex.ToString() +
+                " has no nodes, so no loop entry can be built.",
+                null,
+                LoopRegionId: nextRegionId));
+            return [];
+        }
+
         var internalEdges = InternalEdges(topology, componentIndex, componentOf);
 
         var dominance = HasExternalEntry(topology, componentIndex, component, componentOf)
@@ -31,8 +47,9 @@ internal static class LoopForestBuilder
         foreach (var edge in internalEdges)
             if (dominance.Dominates(edge.Receiver, edge.Sender)) backEdges.Add(edge);
 
+        // 没有支配回边 ⇒ 经典的不可约核心（互不支配的多个入口）。按外部入口合成环簇 entry。
         if (backEdges.Count == 0)
-            return [Flat(topology, componentIndex, component, componentOf, nextRegionId)];
+            return [Cluster(topology, componentIndex, component, componentOf, members, internalEdges, nextRegionId)];
 
         var headers = new List<INodeComponent>();
         var tailsOf = new Dictionary<INodeComponent, List<INodeComponent>>(comparer);
@@ -62,8 +79,9 @@ internal static class LoopForestBuilder
             });
         }
 
+        // 相交但互不包含、或自然环体没有覆盖整个分量：一个多入口区域承载所有 entry。
         if (!IsNested(loops, members, comparer))
-            return [Flat(topology, componentIndex, component, componentOf, nextRegionId)];
+            return [MultiEntry(topology, loops, members, nextRegionId)];
 
         for (var i = 0; i < loops.Count; i++) loops[i].Id = nextRegionId + i;
 
@@ -99,10 +117,10 @@ internal static class LoopForestBuilder
                 Id = loop.Id,
                 ParentId = loop.ParentId,
                 Depth = loop.Depth,
+                Kind = LoopRegionKind.Natural,
                 Header = loop.Header,
                 Body = loop.Body,
                 BackEdges = loop.BackEdges,
-                IsIrreducibleFallback = false,
             });
         }
 
@@ -127,6 +145,179 @@ internal static class LoopForestBuilder
         }
 
         return union.SetEquals(members);
+    }
+
+    // 一个分量一条区域：Body 是全部成员，Entries 是每个 header 的自然环；entry 之间允许重叠。
+    private static LoopForestRegion MultiEntry(
+        IGraphTopology topology,
+        List<RawLoop> loops,
+        HashSet<INodeComponent> members,
+        int regionId)
+    {
+        AssignEntryParents(loops);
+
+        var entries = new List<LoopForestEntry>(loops.Count);
+        var backEdges = new List<TopologyEdge>();
+        foreach (var loop in loops)
+        {
+            entries.Add(new LoopForestEntry
+            {
+                Header = loop.Header,
+                Body = loop.Body,
+                BodySet = loop.BodySet,
+                BackEdges = loop.BackEdges,
+                ParentIndex = loop.ParentIndex,
+            });
+            backEdges.AddRange(loop.BackEdges);
+        }
+
+        return new LoopForestRegion
+        {
+            Id = regionId,
+            ParentId = -1,
+            Depth = 0,
+            Kind = LoopRegionKind.MultiEntry,
+            Header = entries[0].Header,
+            Body = OrderedMembers(topology, members),
+            BackEdges = backEdges,
+            Entries = entries,
+        };
+    }
+
+    // 没有支配回边：以分量的外部入口为 entry header，body 是分量内的前向可达集（强连通下即整个分量），
+    // 回边是所有返回该 header 的内部边。闭合分量没有外部入口时用发现序最小的成员兜底。
+    private static LoopForestRegion Cluster(
+        IGraphTopology topology,
+        int componentIndex,
+        IGraphComponent component,
+        IReadOnlyDictionary<INodeComponent, int> componentOf,
+        HashSet<INodeComponent> members,
+        List<TopologyEdge> internalEdges,
+        int regionId)
+    {
+        var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
+        var headerCandidates = new List<INodeComponent>();
+
+        foreach (var node in component.Nodes)
+        {
+            var hasIncoming = false;
+            var hasExternalEntry = false;
+            if (topology.IncomingEdges.TryGetValue(node, out var incoming))
+            {
+                foreach (var edge in incoming)
+                {
+                    hasIncoming = true;
+                    if (componentOf[edge.Sender] != componentIndex)
+                    {
+                        hasExternalEntry = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!hasIncoming || hasExternalEntry) headerCandidates.Add(node);
+        }
+
+        if (headerCandidates.Count == 0) headerCandidates.Add(LowestOrderNode(topology, component.Nodes));
+        headerCandidates.Sort((left, right) => topology.IndexOf(left).CompareTo(topology.IndexOf(right)));
+
+        var entries = new List<LoopForestEntry>(headerCandidates.Count);
+        var backEdges = new List<TopologyEdge>();
+        foreach (var header in headerCandidates)
+        {
+            var body = ForwardReachable(topology, header, members, comparer);
+            var own = internalEdges.FindAll(edge => ReferenceEquals(edge.Receiver, header));
+            entries.Add(new LoopForestEntry
+            {
+                Header = header,
+                Body = body,
+                BodySet = new HashSet<INodeComponent>(body, comparer),
+                BackEdges = own,
+            });
+            backEdges.AddRange(own);
+        }
+
+        AssignEntryParents(entries);
+
+        return new LoopForestRegion
+        {
+            Id = regionId,
+            ParentId = -1,
+            Depth = 0,
+            Kind = LoopRegionKind.CyclicCluster,
+            Header = entries[0].Header,
+            Body = OrderedMembers(topology, members),
+            BackEdges = backEdges,
+            Entries = entries,
+        };
+    }
+
+    // entry 的父 = 严格包含其 body、且 body 最小的那个 entry；只用于恢复嵌套顺序，不影响调度。
+    private static void AssignEntryParents(List<RawLoop> loops)
+    {
+        for (var index = 0; index < loops.Count; index++)
+        {
+            var parent = -1;
+            var smallest = int.MaxValue;
+            for (var other = 0; other < loops.Count; other++)
+            {
+                if (other == index) continue;
+                var candidate = loops[other];
+                if (candidate.Body.Count <= loops[index].Body.Count) continue;
+                if (!candidate.BodySet.IsSupersetOf(loops[index].BodySet)) continue;
+                if (candidate.Body.Count >= smallest) continue;
+                smallest = candidate.Body.Count;
+                parent = other;
+            }
+
+            loops[index].ParentIndex = parent;
+        }
+    }
+
+    private static void AssignEntryParents(List<LoopForestEntry> entries)
+    {
+        for (var index = 0; index < entries.Count; index++)
+        {
+            var parent = -1;
+            var smallest = int.MaxValue;
+            for (var other = 0; other < entries.Count; other++)
+            {
+                if (other == index) continue;
+                var candidate = entries[other];
+                if (candidate.Body.Count <= entries[index].Body.Count) continue;
+                if (!candidate.BodySet.IsSupersetOf(entries[index].BodySet)) continue;
+                if (candidate.Body.Count >= smallest) continue;
+                smallest = candidate.Body.Count;
+                parent = other;
+            }
+
+            entries[index].ParentIndex = parent;
+        }
+    }
+
+    private static List<INodeComponent> OrderedMembers(
+        IGraphTopology topology, HashSet<INodeComponent> members)
+    {
+        var ordered = new List<INodeComponent>(members.Count);
+        foreach (var node in members) ordered.Add(node);
+        ordered.Sort((left, right) => topology.IndexOf(left).CompareTo(topology.IndexOf(right)));
+        return ordered;
+    }
+
+    private static INodeComponent LowestOrderNode(
+        IGraphTopology topology, IReadOnlyList<INodeComponent> nodes)
+    {
+        var best = nodes[0];
+        var bestIndex = topology.IndexOf(best);
+        for (var i = 1; i < nodes.Count; i++)
+        {
+            var index = topology.IndexOf(nodes[i]);
+            if (index < 0 || (bestIndex >= 0 && index >= bestIndex)) continue;
+            best = nodes[i];
+            bestIndex = index;
+        }
+
+        return best;
     }
 
     // 自然环体：header + 每条回边尾，再沿分量内前驱闭包；header 本身不入栈，
@@ -161,19 +352,14 @@ internal static class LoopForestBuilder
         return ordered;
     }
 
-    // 不可归约时沿用旧算法：从 header 做 BFS 生成树，树外的分量内边全部当回边。
-    private static LoopForestRegion Flat(
+    // 环簇 entry 的 body：沿分量内的前向边从 header BFS（强连通分量下就是全部成员）。
+    private static List<INodeComponent> ForwardReachable(
         IGraphTopology topology,
-        int componentIndex,
-        IGraphComponent component,
-        IReadOnlyDictionary<INodeComponent, int> componentOf,
-        int regionId)
+        INodeComponent header,
+        HashSet<INodeComponent> members,
+        IEqualityComparer<INodeComponent> comparer)
     {
-        var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
-        var header = ChooseRoot(topology, componentIndex, component, componentOf);
-
-        var visited = new HashSet<INodeComponent>(comparer) { header };
-        var treeEdges = new HashSet<TopologyEdge>();
+        var body = new HashSet<INodeComponent>(comparer) { header };
         var queue = new Queue<INodeComponent>();
         queue.Enqueue(header);
 
@@ -183,42 +369,15 @@ internal static class LoopForestBuilder
             if (!topology.OutgoingEdges.TryGetValue(node, out var outgoing)) continue;
             foreach (var edge in outgoing)
             {
-                if (componentOf[edge.Receiver] != componentIndex) continue;
-                if (!visited.Add(edge.Receiver)) continue;
-                treeEdges.Add(edge);
-                queue.Enqueue(edge.Receiver);
+                if (!members.Contains(edge.Receiver)) continue;
+                if (body.Add(edge.Receiver)) queue.Enqueue(edge.Receiver);
             }
         }
 
-        var backEdges = InternalEdges(topology, componentIndex, componentOf)
-            .FindAll(edge => !treeEdges.Contains(edge));
-
-        return new LoopForestRegion
-        {
-            Id = regionId,
-            ParentId = -1,
-            Depth = 0,
-            Header = header,
-            Body = component.Nodes,
-            BackEdges = backEdges,
-            IsIrreducibleFallback = true,
-        };
-    }
-
-    private static INodeComponent ChooseRoot(
-        IGraphTopology topology,
-        int componentIndex,
-        IGraphComponent component,
-        IReadOnlyDictionary<INodeComponent, int> componentOf)
-    {
-        foreach (var node in component.Nodes)
-        {
-            if (!topology.IncomingEdges.TryGetValue(node, out var incoming)) continue;
-            foreach (var edge in incoming)
-                if (componentOf[edge.Sender] != componentIndex) return node;
-        }
-
-        return component.Nodes[0];
+        var ordered = new List<INodeComponent>(body.Count);
+        foreach (var node in body) ordered.Add(node);
+        ordered.Sort((left, right) => topology.IndexOf(left).CompareTo(topology.IndexOf(right)));
+        return ordered;
     }
 
     private static bool HasExternalEntry(
@@ -333,6 +492,7 @@ internal static class LoopForestBuilder
     {
         public int Id;
         public int ParentId = -1;
+        public int ParentIndex = -1;
         public int Depth = -1;
         public INodeComponent Header = null!;
         public List<INodeComponent> Body = [];
@@ -341,14 +501,25 @@ internal static class LoopForestBuilder
     }
 }
 
-// 编译器内部的森林节点；PlanEdge 要到边表建好之后才有，所以这里只带拓扑边。
+// 编译器内部的区域节点；PlanEdge 要到边表建好之后才有，所以这里只带拓扑边。
 internal sealed class LoopForestRegion
 {
     public int Id;
     public int ParentId = -1;
     public int Depth;
+    public LoopRegionKind Kind;
     public INodeComponent Header = null!;
     public IReadOnlyList<INodeComponent> Body = Array.Empty<INodeComponent>();
     public List<TopologyEdge> BackEdges = [];
-    public bool IsIrreducibleFallback;
+    public List<LoopForestEntry> Entries = [];
+}
+
+// 编译器内部的 entry；Id 由发射器统一分配，ParentIndex 指向同一个区域的 entry 下标。
+internal sealed class LoopForestEntry
+{
+    public INodeComponent Header = null!;
+    public IReadOnlyList<INodeComponent> Body = Array.Empty<INodeComponent>();
+    public HashSet<INodeComponent> BodySet = null!;
+    public List<TopologyEdge> BackEdges = [];
+    public int ParentIndex = -1;
 }

@@ -26,8 +26,17 @@ public static class PlanDiagnosticCodes
     /// <summary>A strongly connected component has neither a guard nor a finite bound.</summary>
     public const string UnboundedCycle = "UnboundedCycle";
 
-    /// <summary>A cyclic component has overlapping loops and is driven as one flat region.</summary>
+    /// <summary>
+    /// A cyclic component cannot be represented as loop entries at all. Natural loops stay natural; overlapping or
+    /// uncovered components become a multi-entry region instead and report <see cref="LoopForestMultiEntry"/>.
+    /// </summary>
     public const string LoopForestIrreducible = "LoopForestIrreducible";
+
+    /// <summary>
+    /// A cyclic component was compiled as one multi-entry or cyclic-cluster region because its loops share or fail
+    /// to cover the component. Iterations are tracked per entry, and a redirect into the region restarts all entries.
+    /// </summary>
+    public const string LoopForestMultiEntry = "LoopForestMultiEntry";
 
     /// <summary>A runtime loop hit its iteration cap.</summary>
     public const string LoopLimitExceeded = "LoopLimitExceeded";
@@ -45,8 +54,8 @@ public static class PlanDiagnosticCodes
     public const string RedirectUnsupported = "RedirectUnsupported";
 
     /// <summary>
-    /// An arbitrary redirect reset a coarse scope — a flat fallback region or a multi-entry cluster — so more of the
-    /// graph restarts than the target alone. External side effects are not compensated.
+    /// An arbitrary redirect reset a coarse scope — a multi-entry or cyclic-cluster region — so more of the graph
+    /// restarts than the target alone. External side effects are not compensated.
     /// </summary>
     public const string RedirectCoarseScope = "RedirectCoarseScope";
 

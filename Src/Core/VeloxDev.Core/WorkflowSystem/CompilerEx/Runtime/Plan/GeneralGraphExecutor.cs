@@ -76,6 +76,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     private Dictionary<int, LoopRegion> _regionById = null!;
     private Dictionary<int, RegionRunState> _regions = null!;
     private Dictionary<string, RegionRunState> _regionByPathKey = null!;
+    private Dictionary<string, EntryRunState> _entryByPathKey = null!;
+    private Dictionary<int, EntryRunState> _backEdgeEntryById = null!;
     private Dictionary<int, HashSet<INodeComponent>> _regionBodySets = null!;
     private Dictionary<int, List<RegionRunState>> _childRegions = null!;
     private List<RegionRunState> _topRegions = null!;
@@ -240,6 +242,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
         _regions = new Dictionary<int, RegionRunState>();
         _regionByPathKey = new Dictionary<string, RegionRunState>(StringComparer.Ordinal);
+        _entryByPathKey = new Dictionary<string, EntryRunState>(StringComparer.Ordinal);
+        _backEdgeEntryById = new Dictionary<int, EntryRunState>();
         _regionBodySets = new Dictionary<int, HashSet<INodeComponent>>();
         _childRegions = new Dictionary<int, List<RegionRunState>>();
 
@@ -270,6 +274,25 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             var state = new RegionRunState(region, pathKey);
             _regions[region.Id] = state;
             if (!_regionByPathKey.ContainsKey(pathKey)) _regionByPathKey[pathKey] = state;
+
+            // 多入口 / 环簇：每个 entry 一条 regionPath@entryHeaderKey 的检查点路径。
+            if (region.Kind != LoopRegionKind.Natural)
+            {
+                foreach (var entry in region.Entries)
+                {
+                    var entryHeaderKey = _nodeKeys.TryGetValue(entry.Header, out var entryKey)
+                        ? entryKey
+                        : entry.Header.GetType().Name;
+                    var entryState = new EntryRunState(region, entry, pathKey + "@" + entryHeaderKey);
+                    state.EntryStates[entry.Id] = entryState;
+                    if (!_entryByPathKey.ContainsKey(entryState.PathKey))
+                        _entryByPathKey[entryState.PathKey] = entryState;
+
+                    foreach (var backEdge in entry.BackEdges)
+                        if (!_backEdgeEntryById.ContainsKey(backEdge.Id))
+                            _backEdgeEntryById[backEdge.Id] = entryState;
+                }
+            }
 
             if (region.ParentId >= 0 && _regions.TryGetValue(region.ParentId, out var owner))
             {
@@ -330,6 +353,29 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             if (!_loopPath.TryGetValue(node, out var path) || path.Length == 0) return (string.Empty, 0);
             if (!_regions.TryGetValue(path[path.Length - 1], out var state)) return (string.Empty, 0);
             var iteration = checkpoint.RegionIterations.TryGetValue(state.PathKey, out var saved) ? saved : 0;
+
+            // 多入口/环簇的合成记录要落到 regionPath@entryHeaderKey，否则恢复时键对不上。
+            if (state.Region.Kind != LoopRegionKind.Natural)
+            {
+                EntryRunState? best = null;
+                var bestIteration = int.MinValue;
+                foreach (var entryState in state.EntryStates.Values)
+                {
+                    if (!entryState.BodySet.Contains(node)) continue;
+                    var entryIteration = checkpoint.EntryIterations.TryGetValue(entryState.PathKey, out var value)
+                        ? value
+                        : 0;
+                    if (best is null || entryIteration > bestIteration ||
+                        (entryIteration == bestIteration && entryState.Entry.Id < best.Entry.Id))
+                    {
+                        best = entryState;
+                        bestIteration = entryIteration;
+                    }
+                }
+
+                if (best is not null) return (best.PathKey, bestIteration);
+            }
+
             return (state.PathKey, iteration);
         });
 
@@ -388,6 +434,30 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             }
         }
 
+        // 多入口 / 环簇的 entry 迭代：entry 体内还有未终态节点 ⇒ 该 entry 继续，否则已经退出。
+        foreach (var entry in checkpoint.EntryIterations)
+        {
+            if (!_entryByPathKey.TryGetValue(entry.Key, out var entryState)) continue;
+
+            entryState.Iteration = entry.Value;
+            var anyPending = false;
+            foreach (var node in entryState.Entry.Body)
+            {
+                if (!_states.TryGetValue(node, out var activation) || IsTerminal(activation)) continue;
+                anyPending = true;
+                break;
+            }
+
+            entryState.Exited = !anyPending;
+
+            var state = _regions[entryState.Region.Id];
+            if (!anyPending) continue;
+            state.Resumed = true;
+            state.Prepared = true;
+            if (entry.Value > state.Iteration) state.Iteration = entry.Value;
+            _view.SetLoopIteration(state.Region.Id, state.Iteration);
+        }
+
         // 重开过的区域（含后代）恢复成「未准备」，让正常入口投递重新铺开第 0 轮，
         // 而不是沿用检查点里半套的状态。键仍是纯拓扑路径键。
         if (checkpoint.RedirectRegionPath is { Length: > 0 } redirectPath)
@@ -408,6 +478,14 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                path[root.Length] == '/';
     }
 
+    // 执行记录的路径可能是 regionPath 或 regionPath@entryHeaderKey；区域段必须在计划里存在。
+    private bool IsKnownExecutionPath(string path)
+    {
+        var at = path.IndexOf('@');
+        var regionPath = at < 0 ? path : path.Substring(0, at);
+        return _regionByPathKey.ContainsKey(regionPath);
+    }
+
     // 执行记录是恢复时的权威状态：Completed 且已投递的节点直接算完成；未投递的留待补投；
     // Pending/Failed 必须重驱，所以把可能被 ActivationStates 标成终态的节点放回 Inactive。
     private void RestoreExecutions(ExecutionCheckpoint checkpoint)
@@ -417,7 +495,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         foreach (var entry in checkpoint.NodeExecutions)
         {
             if (!_nodeByKey.ContainsKey(entry.NodeKey)) continue;
-            if (entry.RegionPath.Length > 0 && !_regionByPathKey.ContainsKey(entry.RegionPath)) continue;
+            if (entry.RegionPath.Length > 0 && !IsKnownExecutionPath(entry.RegionPath)) continue;
 
             var key = NodeExecutionRecord.KeyOf(
                 entry.NodeKey, entry.RegionPath, entry.Iteration, entry.PassEpoch);
@@ -493,11 +571,22 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         var iterations = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var state in _regions.Values)
         {
+            if (state.Region.Kind != LoopRegionKind.Natural) SyncRegionIteration(state);
             if (state.Iteration < 0) continue;
             iterations[state.PathKey] = state.Iteration;
         }
         checkpoint.RegionIterations = iterations;
         checkpoint.LoopIterations = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        // 多入口 / 环簇的每 entry 迭代：regionPath@entryHeaderKey。自然区域为空。
+        var entryIterations = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var state in _regions.Values)
+        {
+            if (state.Region.Kind == LoopRegionKind.Natural) continue;
+            foreach (var entryState in state.EntryStates.Values)
+                if (entryState.Iteration >= 0) entryIterations[entryState.PathKey] = entryState.Iteration;
+        }
+        checkpoint.EntryIterations = entryIterations;
 
         var stack = new List<string>(_regionStack.Count);
         foreach (var state in _regionStack)
@@ -540,7 +629,11 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
         var inFlight = 0;
         foreach (var buffer in _buffers.Values) inFlight += buffer.Count;
-        foreach (var state in _regions.Values) inFlight += state.BackArrivals.Count;
+        foreach (var state in _regions.Values)
+        {
+            inFlight += state.BackArrivals.Count;
+            foreach (var entryState in state.EntryStates.Values) inFlight += entryState.BackArrivals.Count;
+        }
         checkpoint.TokensInFlight = inFlight;
     }
 
@@ -624,7 +717,10 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 var minReady = ready.Count == 0 ? int.MaxValue : ready.Min(item => item.Order);
                 if (regionOrder <= minReady)
                 {
-                    if (await RunRegionAsync(state, ct).ConfigureAwait(false) == RegionOutcome.Failed) return;
+                    var outcome = state.Region.Kind == LoopRegionKind.Natural
+                        ? await RunRegionAsync(state, ct).ConfigureAwait(false)
+                        : await RunMultiEntryRegionAsync(state, ct).ConfigureAwait(false);
+                    if (outcome == RegionOutcome.Failed) return;
                     continue;
                 }
             }
@@ -971,21 +1067,38 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         {
             var active = await IsEdgeActiveAsync(edge, value, hasRouter, routeKey, ct).ConfigureAwait(false);
 
-            // 回边只喂它所属区域：同一 header 的多条回边合并成同一区域，迭代号取该区域的下一轮。
+            // 回边只喂它所属区域：自然区域是整区下一轮，多入口/环簇是该 entry 自己的下一轮。
             if (edge.IsBackEdge)
             {
                 if (active)
                 {
                     var owner = OwnerRegion(edge);
-                    var next = NewToken(token, edge, owner.Iteration + 1);
-                    owner.BackArrivals.Add(new EdgeArrival(
-                        value,
-                        next.TokenId,
-                        next.RootTokenId,
-                        next.Iteration,
-                        _context.Attempt,
-                        edge.Id,
-                        edge.Sender));
+
+                    if (owner.Region.Kind != LoopRegionKind.Natural &&
+                        _backEdgeEntryById.TryGetValue(edge.Id, out var entryState))
+                    {
+                        var entryNext = NewToken(token, edge, entryState.Iteration + 1);
+                        entryState.BackArrivals.Add(new EdgeArrival(
+                            value,
+                            entryNext.TokenId,
+                            entryNext.RootTokenId,
+                            entryNext.Iteration,
+                            _context.Attempt,
+                            edge.Id,
+                            edge.Sender));
+                    }
+                    else
+                    {
+                        var next = NewToken(token, edge, owner.Iteration + 1);
+                        owner.BackArrivals.Add(new EdgeArrival(
+                            value,
+                            next.TokenId,
+                            next.RootTokenId,
+                            next.Iteration,
+                            _context.Attempt,
+                            edge.Id,
+                            edge.Sender));
+                    }
                 }
                 continue;
             }
@@ -1575,6 +1688,454 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         }
     }
 
+    // ── 多入口 / 环簇区域 ─────────────────────────────────────────────────
+
+    // 一个 entry 的迭代只在它自己的回边到达时前进。整个区域按「一次一个节点」的数据流不动点驱动：
+    // 谁的就绪代价最低就先跑谁；没有就绪节点时先重发到期 entry，再按既有规则跳过等待节点。
+    private async Task<RegionOutcome> RunMultiEntryRegionAsync(RegionRunState state, CancellationToken ct)
+    {
+        _regionStack.Add(state);
+        state.Aborted = false;
+
+        try
+        {
+            if (!state.Prepared)
+            {
+                await PrepareClusterStartAsync(state, ct).ConfigureAwait(false);
+                if (_limitFailure is { } prepareLimit)
+                {
+                    await FailRunAsync(LimitCode(prepareLimit), prepareLimit, state.Region.Header, ct).ConfigureAwait(false);
+                    return RegionOutcome.Failed;
+                }
+
+                state.Prepared = true;
+                state.Resumed = false;
+            }
+
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                if (!await DriveClusterAsync(state, ct).ConfigureAwait(false))
+                {
+                    if (state.Aborted)
+                    {
+                        state.Aborted = false;
+                        return RegionOutcome.UnwindToTop;
+                    }
+
+                    if (_restartRegion is { } restart)
+                    {
+                        if (ReferenceEquals(restart, state))
+                        {
+                            // 目标就是这个区域：重置已在接受时完成，这里只重新铺开 entry 的第 0 轮。
+                            _restartRegion = null;
+                            state.Prepared = false;
+                            await PrepareClusterStartAsync(state, ct).ConfigureAwait(false);
+                            if (_limitFailure is { } restartLimit)
+                            {
+                                await FailRunAsync(LimitCode(restartLimit), restartLimit, state.Region.Header, ct).ConfigureAwait(false);
+                                return RegionOutcome.Failed;
+                            }
+
+                            state.Prepared = true;
+                            continue;
+                        }
+
+                        return RegionOutcome.RestartAncestor;
+                    }
+
+                    if (_limitFailure is { } limit)
+                    {
+                        await FailRunAsync(LimitCode(limit), limit, state.Region.Header, ct).ConfigureAwait(false);
+                        return RegionOutcome.Failed;
+                    }
+
+                    return RegionOutcome.Failed;
+                }
+
+                await PublishRegionExitAsync(state, state.Iteration, ct).ConfigureAwait(false);
+                foreach (var node in state.Region.Body)
+                {
+                    if (IsTerminal(_states[node])) continue;
+                    _states[node] = NodeActivationState.Completed;
+                    SetViewState(node, NodeActivationState.Completed);
+                }
+
+                foreach (var entryState in OrderedEntries(state))
+                {
+                    if (entryState.Exited) continue;
+                    entryState.Exited = true;
+                    entryState.BackArrivals.Clear();
+                    await RuntimeEngine.ObserveComponentAsync(
+                        _context, PipelineObservationKind.DagLoopIterationCompleted,
+                        entryState.Entry.Header, entryState.Iteration).ConfigureAwait(false);
+                }
+
+                SyncRegionIteration(state);
+                state.Finished = true;
+                state.Prepared = true;
+                if (_services?.CheckpointStore is not null)
+                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
+                        .ConfigureAwait(false);
+                return RegionOutcome.Exited;
+            }
+        }
+        finally
+        {
+            RemoveFromStack(state);
+        }
+    }
+
+    // 进入多入口/环簇的第 0 轮：复位整区状态与内部缓冲，entry 迭代归零。
+    // 区域入口边（外部投递）不在复位范围内，重定向时已由 ApplyRedirectAsync 重新铺好。
+    private async Task PrepareClusterStartAsync(RegionRunState state, CancellationToken ct)
+    {
+        var region = state.Region;
+        var body = _regionBodySets[region.Id];
+
+        foreach (var node in region.Body)
+        {
+            _states[node] = NodeActivationState.Inactive;
+            SetViewState(node, NodeActivationState.Inactive);
+        }
+
+        // 初始轮把区内边标成 dead：不可约核心没有可用的拓扑先后，外部入口先跑起来，
+        // 发送方跑完的 Arrive 会清掉 dead，汇合据此逐轮推进。
+        foreach (var edge in _plan.Edges)
+        {
+            if (!body.Contains(edge.Sender) || !body.Contains(edge.Receiver)) continue;
+            _buffers[edge.Key].Reset();
+            _buffers[edge.Key].MarkDead();
+        }
+
+        foreach (var entryState in state.EntryStates.Values)
+        {
+            entryState.Iteration = 0;
+            entryState.Exited = false;
+            entryState.BackArrivals.Clear();
+            _view.SetLoopIteration(region.Id, 0);
+        }
+
+        state.Iteration = 0;
+        state.ExternalOutputs.Clear();
+        _view.SetLoopIteration(region.Id, 0);
+
+        foreach (var entryState in OrderedEntries(state))
+            await RuntimeEngine.ObserveComponentAsync(
+                _context, PipelineObservationKind.DagLoopIterationStarted,
+                entryState.Entry.Header, entryState.Iteration).ConfigureAwait(false);
+
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    // 不动点主体。true = 所有 entry 静止可退出；false = 被重定向/失败/上限打断，由调用方解释。
+    private async Task<bool> DriveClusterAsync(RegionRunState state, CancellationToken ct)
+    {
+        var region = state.Region;
+        var direct = new List<INodeComponent>(region.Body.Count);
+        foreach (var node in region.Body) direct.Add(node);
+        direct.Sort((left, right) => _nodePlans[left].Order.CompareTo(_nodePlans[right].Order));
+
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            // 恢复出来的本轮记录先落入状态：Completed 不重驱（未投递的补投），Skipped 补标死边。
+            var replayed = false;
+            foreach (var node in direct)
+            {
+                if (await ReplaySettledExecutionIfChangedAsync(node, inRegion: true, ct).ConfigureAwait(false))
+                    replayed = true;
+            }
+
+            if (replayed) continue;
+
+            var ready = new List<(INodeComponent Node, bool SeedHeader)>();
+            var skips = new List<INodeComponent>();
+
+            foreach (var node in direct)
+            {
+                if (IsTerminal(_states[node])) continue;
+
+                var plan = _nodePlans[node];
+                var headerEntry = HeaderEntryOf(node, state);
+                var isHeader = headerEntry is not null;
+                var entryIteration = headerEntry?.Iteration ?? 0;
+                var ignoreInactiveBackEdges = isHeader && entryIteration == 0;
+                var decision = EvaluateJoin(plan, ignoreInactiveBackEdges);
+
+                // 闭合 entry（header 只有回边）在它自己的第 0 轮由运行种子启动；
+                // ForceEntry 只拉起区域的重入 header。
+                var seedHeader = isHeader &&
+                                 entryIteration == 0 &&
+                                 !HasArrival(plan) &&
+                                 ((state.ForceEntry && ReferenceEquals(node, region.Header)) ||
+                                  (region.ParentId < 0 && !HasNonBackIncoming(plan)));
+
+                if (seedHeader && decision.Outcome is JoinOutcome.Wait or JoinOutcome.Skip)
+                {
+                    ready.Add((node, true));
+                    continue;
+                }
+
+                switch (decision.Outcome)
+                {
+                    case JoinOutcome.Ready:
+                        ready.Add((node, false));
+                        break;
+                    case JoinOutcome.Skip:
+                        skips.Add(node);
+                        break;
+                    case JoinOutcome.Deadlock:
+                        ready.Add((node, false));   // 区域会重新评估；死输入由静止规则处理
+                        break;
+                    default:
+                        break;
+                }
+            }
+
+            if (ready.Count > 0)
+            {
+                var (node, seedHeader) = ready[0];
+                var plan = _nodePlans[node];
+                if (!CheckDriveLimits(node)) return false;
+
+                var headerEntry = HeaderEntryOf(node, state);
+                var decision = seedHeader
+                    ? new JoinDecision(JoinOutcome.Ready, NoEdges)
+                    : EvaluateJoin(plan, ignoreInactiveBackEdges:
+                        headerEntry is not null && headerEntry.Iteration == 0);
+                var drive = TakeInputs(plan, decision, seedHeader);
+                BeginExecution(drive);
+
+                _states[node] = NodeActivationState.Running;
+                SetViewState(node, NodeActivationState.Running);
+                await RuntimeEngine.ObserveComponentAsync(_context, PipelineObservationKind.DagNodeReady, node, plan.Order);
+                if (plan.Incoming.Count > 1)
+                    await RuntimeEngine.ObserveComponentAsync(
+                        _context, PipelineObservationKind.DagJoinSatisfied, node, decision.ReadyEdgeIds);
+
+                SetSequentialDrive(drive);
+                var result = await _driver
+                    .DriveAsync(node, null, _context, DriverPlan(plan), ct)
+                    .ConfigureAwait(false);
+
+                var applied = await ApplyAsync(drive, result, inRegion: true, ct).ConfigureAwait(false);
+                FinishExecution(drive, result.Value);
+                if (!applied) return false;
+
+                if (ReferenceEquals(node, region.Header)) state.ForceEntry = false;
+
+                // 迭代内的保存点：Completed 记录与边缓冲已一致，恢复能从这里接上。
+                if (_services?.CheckpointStore is not null)
+                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct)
+                        .ConfigureAwait(false);
+                continue;
+            }
+
+            if (skips.Count > 0)
+            {
+                foreach (var node in skips.OrderBy(node => _nodePlans[node].Order))
+                    await SkipRegionBodyNodeAsync(state, node, ct).ConfigureAwait(false);
+                continue;
+            }
+
+            // 2. 重发到期 entry：迭代序号只在这里前进，且只由该 entry 自己的回边触发。
+            var refired = false;
+            foreach (var entryState in OrderedEntries(state))
+            {
+                if (entryState.Exited) continue;
+                if (entryState.BackArrivals.Count == 0) continue;
+
+                var backActive = true;
+                var token = new WorkflowToken(
+                    entryState.BackArrivals[0].TokenId,
+                    entryState.BackArrivals[0].RootTokenId,
+                    entryState.Iteration,
+                    _context.Attempt,
+                    -1,
+                    entryState.Entry.Header);
+
+                var decision = LoopPolicies.Decide(
+                    entryState.LoopView, entryState.Iteration, backActive, _runtime?.LoopPolicy, token);
+
+                await RuntimeEngine.ObserveComponentAsync(
+                    _context, PipelineObservationKind.DagLoopIterationCompleted,
+                    entryState.Entry.Header, entryState.Iteration).ConfigureAwait(false);
+
+                if (decision.Kind == LoopDecisionKind.Fail)
+                {
+                    await FailRunAsync(
+                        PlanDiagnosticCodes.GraphIterationLimitExceeded,
+                        "GraphIterationLimitExceeded: " + (decision.Reason ?? "the loop iteration cap was reached."),
+                        entryState.Entry.Header,
+                        ct).ConfigureAwait(false);
+                    return false;
+                }
+
+                if (decision.Kind == LoopDecisionKind.Exit)
+                {
+                    entryState.BackArrivals.Clear();
+                    entryState.Exited = true;
+                    refired = true;
+                    break;
+                }
+
+                var seed = new List<EdgeArrival>(entryState.BackArrivals);
+                entryState.BackArrivals.Clear();
+                entryState.Iteration++;
+                ResetEntryIteration(entryState, seed);
+                SyncRegionIteration(state);
+
+                await RuntimeEngine.ObserveComponentAsync(
+                    _context, PipelineObservationKind.DagLoopIterationStarted,
+                    entryState.Entry.Header, entryState.Iteration).ConfigureAwait(false);
+
+                if (_services?.CheckpointStore is not null)
+                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
+                        .ConfigureAwait(false);
+
+                refired = true;
+                break;
+            }
+
+            if (refired) continue;
+
+            // 3. 静止：body 已无未终态节点的 entry 收尾退出；还有节点的先记为待处理。
+            var pending = false;
+            foreach (var entryState in OrderedEntries(state))
+            {
+                if (entryState.Exited) continue;
+                if (EntryHasNonTerminalNode(entryState))
+                {
+                    pending = true;
+                    continue;
+                }
+
+                entryState.BackArrivals.Clear();
+                entryState.Exited = true;
+                await RuntimeEngine.ObserveComponentAsync(
+                    _context, PipelineObservationKind.DagLoopIterationCompleted,
+                    entryState.Entry.Header, entryState.Iteration).ConfigureAwait(false);
+            }
+
+            if (!pending) return true;
+
+            // 仍有 entry 挂着未终态节点，但没有任何就绪/回边：按既有规则跳过等待节点，让死分支推进。
+            var skippedAny = false;
+            foreach (var node in direct)
+            {
+                if (IsTerminal(_states[node])) continue;
+                await SkipRegionBodyNodeAsync(state, node, ct).ConfigureAwait(false);
+                skippedAny = true;
+            }
+
+            if (skippedAny) continue;
+
+            await FailRunAsync(
+                PlanDiagnosticCodes.DagDeadlock,
+                "DagDeadlock: a multi-entry region cannot make progress while an entry still has pending nodes.",
+                state.Region.Header,
+                ct).ConfigureAwait(false);
+            return false;
+        }
+    }
+
+    // entry 推进一轮：只复位它自己的 body 与两端都在 body 内的边，再投递自己的回边到达。
+    private void ResetEntryIteration(EntryRunState entryState, List<EdgeArrival> seed)
+    {
+        foreach (var node in entryState.Entry.Body)
+        {
+            _states[node] = NodeActivationState.Inactive;
+            SetViewState(node, NodeActivationState.Inactive);
+        }
+
+        foreach (var edge in _plan.Edges)
+        {
+            if (!entryState.BodySet.Contains(edge.Sender) || !entryState.BodySet.Contains(edge.Receiver)) continue;
+            _buffers[edge.Key].Reset();
+        }
+
+        // 从 entry 体外进入的边只承载一次输入：没有到达的标死，header 靠自己的回边到达起步。
+        // 之后如果体外发送方真的再投递，Arrive 会清掉 dead。
+        foreach (var edge in _plan.Edges)
+        {
+            if (!entryState.BodySet.Contains(edge.Receiver)) continue;
+            if (entryState.BodySet.Contains(edge.Sender)) continue;
+            if (!_buffers[edge.Key].HasArrival) _buffers[edge.Key].MarkDead();
+        }
+
+        PruneEntryExecutionRecords(entryState, entryState.Iteration);
+
+        foreach (var arrival in seed)
+        {
+            if (!_edgeKeyById.TryGetValue(arrival.EdgeId, out var key)) continue;
+            Deliver(
+                _buffers[key],
+                new WorkflowToken(
+                    arrival.TokenId, arrival.RootTokenId, arrival.Iteration, arrival.PassEpoch,
+                    arrival.EdgeId, arrival.SourceNode),
+                arrival.Value);
+        }
+    }
+
+    // 迭代前进后只保留该 entry 当前轮的记录；自然区域的路径剪枝不碰 @ 键。
+    private void PruneEntryExecutionRecords(EntryRunState entryState, int iteration)
+    {
+        var prefix = entryState.PathKey;
+        List<string>? stale = null;
+
+        foreach (var pair in _executions)
+        {
+            if (!string.Equals(pair.Value.RegionPath, prefix, StringComparison.Ordinal)) continue;
+            if (pair.Value.Iteration == iteration) continue;
+            (stale ??= []).Add(pair.Key);
+        }
+
+        if (stale is null) return;
+        foreach (var key in stale) _executions.Remove(key);
+    }
+
+    private static List<EntryRunState> OrderedEntries(RegionRunState state)
+    {
+        var ordered = new List<EntryRunState>(state.EntryStates.Count);
+        foreach (var entryState in state.EntryStates.Values) ordered.Add(entryState);
+        ordered.Sort((left, right) => left.Entry.Id.CompareTo(right.Entry.Id));
+        return ordered;
+    }
+
+    private static EntryRunState? HeaderEntryOf(INodeComponent node, RegionRunState state)
+    {
+        foreach (var entryState in state.EntryStates.Values)
+            if (ReferenceEquals(entryState.Entry.Header, node)) return entryState;
+        return null;
+    }
+
+    private bool EntryHasNonTerminalNode(EntryRunState entryState)
+    {
+        foreach (var node in entryState.Entry.Body)
+        {
+            // 状态字典由执行器独占；查不到时按未终态处理。
+            if (!_states.TryGetValue(node, out var activation)) return true;
+            if (!IsTerminal(activation)) return true;
+        }
+
+        return false;
+    }
+
+    // 区域级迭代 = 所有 entry 迭代的最大值；恢复到只认 RegionIterations 的读者仍安全。
+    private void SyncRegionIteration(RegionRunState state)
+    {
+        if (state.Region.Kind == LoopRegionKind.Natural) return;
+
+        var max = -1;
+        foreach (var entryState in state.EntryStates.Values)
+            if (entryState.Iteration > max) max = entryState.Iteration;
+        state.Iteration = max;
+        _view.SetLoopIteration(state.Region.Id, max);
+    }
+
     private async Task SkipRegionBodyNodeAsync(RegionRunState state, INodeComponent node, CancellationToken ct)
     {
         _states[node] = NodeActivationState.Skipped;
@@ -1883,7 +2444,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         var coarse = false;
         foreach (var region in resetRegions)
         {
-            if (!region.Region.IsIrreducibleFallback) continue;
+            if (region.Region.Kind == LoopRegionKind.Natural) continue;
             coarse = true;
             break;
         }
@@ -1984,7 +2545,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         {
             _coarseRedirectWarned = true;
             var message = PlanDiagnosticCodes.RedirectCoarseScope +
-                ": the redirect resets a coarse region (a flat fallback or a multi-entry cluster); " +
+                ": the redirect resets a coarse region (a multi-entry or cyclic-cluster region); " +
                 "the whole cluster restarts and external side effects are repeated, not compensated.";
             _context.Log(message);
             await RuntimeEngine.ObserveComponentAsync(
@@ -2046,6 +2607,12 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             region.Aborted = false;
             region.BackArrivals.Clear();
             region.ExternalOutputs.Clear();
+            foreach (var entryState in region.EntryStates.Values)
+            {
+                entryState.Iteration = 0;
+                entryState.Exited = false;
+                entryState.BackArrivals.Clear();
+            }
             _view.SetLoopIteration(region.Region.Id, 0);
         }
 
@@ -2176,10 +2743,56 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         if (_loopPath.TryGetValue(node, out var path) && path.Length > 0 &&
             _regions.TryGetValue(path[path.Length - 1], out var region))
         {
+            // 多入口/环簇：节点归属「包含它、迭代最大」的 entry（并列取最小 entry id）；
+            // 没有任何 entry 覆盖的成员退回区域级路径键。
+            if (region.Region.Kind != LoopRegionKind.Natural)
+            {
+                var entry = ActiveEntryFor(node, region);
+                if (entry is not null)
+                    return (entry.PathKey, entry.Iteration >= 0 ? entry.Iteration : 0);
+            }
+
             return (region.PathKey, region.Iteration >= 0 ? region.Iteration : 0);
         }
 
         return (string.Empty, 0);
+    }
+
+    // 覆盖该节点的活动 entry：未退出优先，其次迭代最大，最后 entry id 最小。
+    private static EntryRunState? ActiveEntryFor(INodeComponent node, RegionRunState region)
+    {
+        EntryRunState? best = null;
+        var bestExited = true;
+        var bestIteration = int.MinValue;
+
+        foreach (var entryState in region.EntryStates.Values)
+        {
+            if (!entryState.BodySet.Contains(node)) continue;
+
+            if (best is null)
+            {
+                best = entryState;
+                bestExited = entryState.Exited;
+                bestIteration = entryState.Iteration;
+                continue;
+            }
+
+            if (bestExited != entryState.Exited)
+            {
+                if (bestExited) { best = entryState; bestExited = entryState.Exited; bestIteration = entryState.Iteration; }
+                continue;
+            }
+
+            if (entryState.Iteration > bestIteration ||
+                (entryState.Iteration == bestIteration && entryState.Entry.Id < best.Entry.Id))
+            {
+                best = entryState;
+                bestExited = entryState.Exited;
+                bestIteration = entryState.Iteration;
+            }
+        }
+
+        return best;
     }
 
     private string ExecutionKeyOf(INodeComponent node)

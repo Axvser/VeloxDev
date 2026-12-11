@@ -46,7 +46,7 @@ internal static class GraphPlanEmitter
 
             var forest = dominators is null
                 ? Array.Empty<LoopForestRegion>()
-                : LoopForestBuilder.Build(topology, ci, component, compOf, dominators, nextRegionId)
+                : LoopForestBuilder.Build(topology, ci, component, compOf, dominators, nextRegionId, diagnostics)
                     .ToArray();
             nextRegionId += forest.Length;
 
@@ -59,11 +59,23 @@ internal static class GraphPlanEmitter
                     ComponentIndex = ci,
                     ParentId = raw.ParentId,
                     Depth = raw.Depth,
+                    Kind = raw.Kind,
                     Header = raw.Header,
                     Body = raw.Body,
                     BackEdges = raw.BackEdges,
-                    IsIrreducibleFallback = raw.IsIrreducibleFallback,
                 };
+
+                foreach (var rawEntry in raw.Entries)
+                {
+                    info.Entries.Add(new EntryInfo
+                    {
+                        Header = rawEntry.Header,
+                        Body = rawEntry.Body,
+                        BodySet = rawEntry.BodySet,
+                        BackEdges = rawEntry.BackEdges,
+                        ParentIndex = rawEntry.ParentIndex,
+                    });
+                }
 
                 componentRegions.Add(info);
                 regionInfos.Add(info);
@@ -72,18 +84,23 @@ internal static class GraphPlanEmitter
 
             regionsByComponent[ci] = componentRegions;
 
-            if (componentRegions.Count == 1 && componentRegions[0].IsIrreducibleFallback)
+            // 多入口/环簇是粗粒度表示：同一分量的多个 loop 合用一个区域，重定向会整簇重开。
+            if (componentRegions.Count == 1 && componentRegions[0].Kind != LoopRegionKind.Natural)
             {
+                var region = componentRegions[0];
+                var why = region.Kind == LoopRegionKind.CyclicCluster
+                    ? "has no dominance back edge"
+                    : "has loops that share or do not cover the component";
                 diagnostics.Add(new PlanDiagnostic(
-                    options.RejectIrreducibleLoops
-                        ? WorkflowDiagnosticLevel.Error
-                        : WorkflowDiagnosticLevel.Warning,
-                    PlanDiagnosticCodes.LoopForestIrreducible,
-                    "The cyclic component at '" + GraphDiagnosticText.Describe(componentRegions[0].Header) +
-                    "' has loops that do not nest; it is driven as one flat region. " +
-                    "Restructure the component into properly nested loops to give each loop its own iteration.",
-                    componentRegions[0].Header,
-                    LoopRegionId: componentRegions[0].Id));
+                    WorkflowDiagnosticLevel.Warning,
+                    PlanDiagnosticCodes.LoopForestMultiEntry,
+                    "The cyclic component at '" + GraphDiagnosticText.Describe(region.Header) + "' " + why +
+                    "; it is driven as one " +
+                    (region.Kind == LoopRegionKind.CyclicCluster ? "cyclic-cluster" : "multi-entry") +
+                    " region with per-entry iterations. Restructure it into properly nested loops to give each loop " +
+                    "its own region.",
+                    region.Header,
+                    LoopRegionId: region.Id));
             }
         }
 
@@ -92,37 +109,78 @@ internal static class GraphPlanEmitter
 
         foreach (var region in regionInfos)
         {
-            var policy = await ResolveLoopPolicyAsync(
-                region.Header, options, signalPort, ct).ConfigureAwait(false);
-            var maxIterations = policy?.MaxIterations > 0
-                ? policy.MaxIterations
-                : options.DefaultMaxLoopIterations;
-
-            var hasConditionalGuard = HasConditionalGuard(
-                region, internalEdgesByComponent, backEdgeRegion, loopPathOf);
-
-            // 有限上限本身就是守卫；既无上限又无条件边才是无界环。子区域的守卫不传给父区域。
-            if (maxIterations <= 0)
+            // 自然区域按 header 解析一次；多入口/环簇每个 entry 各自解析策略、上限与无界检查。
+            if (region.Kind == LoopRegionKind.Natural)
             {
-                if (!hasConditionalGuard && !options.AllowUnboundedCycles)
+                var policy = await ResolveLoopPolicyAsync(
+                    region.Header, options, signalPort, ct).ConfigureAwait(false);
+                var maxIterations = policy?.MaxIterations > 0
+                    ? policy.MaxIterations
+                    : options.DefaultMaxLoopIterations;
+
+                var hasConditionalGuard = HasConditionalGuard(
+                    region, internalEdgesByComponent, backEdgeRegion, loopPathOf);
+
+                // 有限上限本身就是守卫；既无上限又无条件边才是无界环。子区域的守卫不传给父区域。
+                if (maxIterations <= 0)
                 {
-                    diagnostics.Add(new PlanDiagnostic(
-                        WorkflowDiagnosticLevel.Error,
-                        PlanDiagnosticCodes.UnboundedCycle,
-                        "The loop region at '" + GraphDiagnosticText.Describe(region.Header) +
-                        "' has no conditional edge and no finite iteration bound; supply a finite MaxIterations.",
-                        region.Header,
-                        LoopRegionId: region.Id));
+                    if (!hasConditionalGuard && !options.AllowUnboundedCycles)
+                    {
+                        diagnostics.Add(new PlanDiagnostic(
+                            WorkflowDiagnosticLevel.Error,
+                            PlanDiagnosticCodes.UnboundedCycle,
+                            "The loop region at '" + GraphDiagnosticText.Describe(region.Header) +
+                            "' has no conditional edge and no finite iteration bound; supply a finite MaxIterations.",
+                            region.Header,
+                            LoopRegionId: region.Id));
+                    }
+                    else
+                    {
+                        // 允许无界或只靠条件边守卫时仍带上有限 token 上限。
+                        maxIterations = 1000;
+                    }
                 }
-                else
-                {
-                    // 允许无界或只靠条件边守卫时仍带上有限 token 上限。
-                    maxIterations = 1000;
-                }
+
+                region.MaxIterations = maxIterations;
+                region.Policy = policy?.Kind ?? LoopPolicyKind.While;
+                continue;
             }
 
-            region.MaxIterations = maxIterations;
-            region.Policy = policy?.Kind ?? LoopPolicyKind.While;
+            var entryCap = 0;
+            foreach (var entry in region.Entries)
+            {
+                var policy = await ResolveLoopPolicyAsync(
+                    entry.Header, options, signalPort, ct).ConfigureAwait(false);
+                var maxIterations = policy?.MaxIterations > 0
+                    ? policy.MaxIterations
+                    : options.DefaultMaxLoopIterations;
+
+                if (maxIterations <= 0)
+                {
+                    if (!HasConditionalGuard(entry, internalEdgesByComponent, compOf) && !options.AllowUnboundedCycles)
+                    {
+                        diagnostics.Add(new PlanDiagnostic(
+                            WorkflowDiagnosticLevel.Error,
+                            PlanDiagnosticCodes.UnboundedCycle,
+                            "The loop entry at '" + GraphDiagnosticText.Describe(entry.Header) +
+                            "' has no conditional edge and no finite iteration bound; supply a finite MaxIterations.",
+                            entry.Header,
+                            LoopRegionId: region.Id));
+                    }
+                    else
+                    {
+                        maxIterations = 1000;
+                    }
+                }
+
+                entry.MaxIterations = maxIterations;
+                entry.Policy = policy?.Kind ?? LoopPolicyKind.While;
+                if (maxIterations > entryCap) entryCap = maxIterations;
+            }
+
+            // 区域级值取 entry 的最大值，让只认 RegionIterations 的读者仍能安全恢复。
+            region.MaxIterations = entryCap > 0 ? entryCap : options.DefaultMaxLoopIterations;
+            region.Policy = region.Entries.Count > 0 ? region.Entries[0].Policy : LoopPolicyKind.While;
         }
 
         if (diagnostics.Any(d => d.Level == WorkflowDiagnosticLevel.Error))
@@ -130,6 +188,41 @@ internal static class GraphPlanEmitter
                 .Where(d => d.Level == WorkflowDiagnosticLevel.Error)
                 .Select(d => new WorkflowCompilationError(d.Code, d.Message, d.Node))
                 .ToArray());
+
+        // entry id 全计划唯一；父 entry 用同一区域内的下标解析成 id。
+        var nextEntryId = 0;
+        foreach (var region in regionInfos.OrderBy(r => r.Id))
+        {
+            foreach (var entry in region.Entries) entry.Id = nextEntryId++;
+
+            foreach (var entry in region.Entries)
+            {
+                entry.ParentEntryIds = entry.ParentIndex >= 0 && entry.ParentIndex < region.Entries.Count
+                    ? [region.Entries[entry.ParentIndex].Id]
+                    : [];
+            }
+        }
+
+        // 节点 ⇒ 包含它的 entry id（多入口/环簇才填写）。
+        var loopEntryIdsOf = new Dictionary<INodeComponent, List<int>>(comparer);
+        foreach (var region in regionInfos)
+        {
+            if (region.Kind == LoopRegionKind.Natural) continue;
+            foreach (var entry in region.Entries)
+            {
+                foreach (var node in entry.Body)
+                {
+                    if (!loopEntryIdsOf.TryGetValue(node, out var ids))
+                    {
+                        ids = [];
+                        loopEntryIdsOf[node] = ids;
+                    }
+                    if (!ids.Contains(entry.Id)) ids.Add(entry.Id);
+                }
+            }
+        }
+
+        foreach (var ids in loopEntryIdsOf.Values) ids.Sort();
 
         var orderOf = ComputeNodeOrder(
             topology, analysis.Components, compOf, out var componentOrder);
@@ -196,7 +289,8 @@ internal static class GraphPlanEmitter
                 outgoing.Count == 0,
                 path,
                 path.Length == 0 ? -1 : path[path.Length - 1],
-                headerRegion));
+                headerRegion,
+                loopEntryIdsOf.TryGetValue(node, out var entryIds) ? entryIds : null));
         }
 
         var loopRegions = regionInfos
@@ -210,7 +304,15 @@ internal static class GraphPlanEmitter
                 region.Policy,
                 region.ParentId,
                 region.Depth,
-                region.IsIrreducibleFallback))
+                region.Kind,
+                region.Entries.Select(entry => new LoopEntry(
+                    entry.Id,
+                    entry.Header,
+                    entry.Body,
+                    entry.BackEdges.Select(edge => edgeMap[edge]).ToList(),
+                    entry.MaxIterations,
+                    entry.Policy,
+                    entry.ParentEntryIds)).ToList()))
             .ToList();
 
         var plan = new GraphPlan(
@@ -303,6 +405,27 @@ internal static class GraphPlanEmitter
         {
             if (!edge.IsConditional) continue;
             if (OwnerOf(edge, backEdgeRegion, loopPathOf) == region.Id) return true;
+        }
+
+        return false;
+    }
+
+    // 多入口 entry 的守卫：自己的回边是条件边，或 entry 体内有任一条件边。
+    private static bool HasConditionalGuard(
+        EntryInfo entry,
+        Dictionary<int, List<TopologyEdge>> internalEdgesByComponent,
+        IReadOnlyDictionary<INodeComponent, int> compOf)
+    {
+        foreach (var edge in entry.BackEdges)
+            if (edge.IsConditional) return true;
+
+        if (!compOf.TryGetValue(entry.Header, out var componentIndex)) return false;
+        if (!internalEdgesByComponent.TryGetValue(componentIndex, out var internalEdges)) return false;
+
+        foreach (var edge in internalEdges)
+        {
+            if (!edge.IsConditional) continue;
+            if (entry.BodySet.Contains(edge.Sender) && entry.BodySet.Contains(edge.Receiver)) return true;
         }
 
         return false;
@@ -618,11 +741,25 @@ internal static class GraphPlanEmitter
         public int ComponentIndex;
         public int ParentId = -1;
         public int Depth;
+        public LoopRegionKind Kind = LoopRegionKind.Natural;
         public INodeComponent Header = null!;
         public IReadOnlyList<INodeComponent> Body = [];
         public List<TopologyEdge> BackEdges = [];
+        public List<EntryInfo> Entries = [];
         public int MaxIterations;
         public LoopPolicyKind Policy;
-        public bool IsIrreducibleFallback;
+    }
+
+    private sealed class EntryInfo
+    {
+        public int Id;
+        public INodeComponent Header = null!;
+        public IReadOnlyList<INodeComponent> Body = [];
+        public HashSet<INodeComponent> BodySet = null!;
+        public List<TopologyEdge> BackEdges = [];
+        public int ParentIndex = -1;
+        public IReadOnlyList<int> ParentEntryIds = [];
+        public int MaxIterations;
+        public LoopPolicyKind Policy;
     }
 }
