@@ -37,7 +37,47 @@ public sealed class RuntimeEngine
     /// <paramref name="resumeFrom"/> was taken over a different graph. Refused before the session is touched, since
     /// the alternative is driving the wrong nodes with someone else's outputs.
     /// </exception>
-    public async Task RunAsync(CompiledGraph graph, IRuntimeContext context, CancellationToken ct, ExecutionCheckpoint? resumeFrom = null)
+    public Task RunAsync(CompiledGraph graph, IRuntimeContext context, CancellationToken ct, ExecutionCheckpoint? resumeFrom = null)
+        => RunAsync(graph, context, ct, resumeFrom, options: null);
+
+    /// <summary>
+    /// Drives <paramref name="graph"/> with a per-run execution policy. The policy only affects this call.
+    /// </summary>
+    /// <param name="graph">The compiled graph to drive.</param>
+    /// <param name="context">The session to drive it with.</param>
+    /// <param name="ct">The host's token.</param>
+    /// <param name="resumeFrom">An optional checkpoint to carry on from.</param>
+    /// <param name="options">
+    /// The threading policy for this run; <c>null</c> keeps <see cref="ExecutionThreading.Inline"/>. Under
+    /// <see cref="ExecutionThreading.ThreadPool"/> node bodies may run concurrently on the pool, and the node
+    /// author owns thread safety and UI marshalling. Only the node body is offloaded: observations, output
+    /// registration, checkpoints, error records and cancellation continue on the host's captured context.
+    /// </param>
+    public async Task RunAsync(
+        CompiledGraph graph,
+        IRuntimeContext context,
+        CancellationToken ct,
+        ExecutionCheckpoint? resumeFrom,
+        WorkflowRunOptions? options)
+    {
+        // 宿主上下文必须在任何 await 之前取：线程池里的节点体之外，所有框架接缝都要回到它。
+        var hostContext = SynchronizationContext.Current;
+        var previousScheduler = ThreadPoolScheduler.Current;
+        var scheduler = options?.Threading == ExecutionThreading.ThreadPool
+            ? ThreadPoolScheduler.BeginRun(hostContext, EffectiveMaxParallelism(options, context))
+            : null;
+
+        try
+        {
+            await RunCoreAsync(graph, context, ct, resumeFrom).ConfigureAwait(true);
+        }
+        finally
+        {
+            if (scheduler is not null) ThreadPoolScheduler.EndRun(previousScheduler);
+        }
+    }
+
+    private async Task RunCoreAsync(CompiledGraph graph, IRuntimeContext context, CancellationToken ct, ExecutionCheckpoint? resumeFrom)
     {
         if (graph?.Plan is not { } plan || context is null) return;
         var capabilities = context as IRuntimeServices;
@@ -238,7 +278,10 @@ public sealed class RuntimeEngine
         var record = new ExecutionError(phase, node, message, error, context.Attempt, order);
         try
         {
-            await sink.OnErrorAsync(record, ct);
+            // 运行级失败可能在线程池上收尾（执行器内部 ConfigureAwait(false)）；记录仍回宿主上下文。
+            await (ThreadPoolScheduler.Current is { } scheduler
+                ? scheduler.DispatchIfNotOnCaptured(() => sink.OnErrorAsync(record, ct))
+                : sink.OnErrorAsync(record, ct));
         }
         catch (Exception ex)
         {
@@ -276,6 +319,19 @@ public sealed class RuntimeEngine
 
     // 发一条观察给可选的观察者，它拿它做什么都不影响运行：抛异常只换回一行日志。
     internal static Task ObserveAsync(
+        IRuntimeServices? capabilities, IRuntimeState? state, IRuntimeContext context,
+        ExecutionObservationKind kind, INodeComponent? node,
+        string? detail, TimeSpan elapsed, CancellationToken ct)
+    {
+        // ThreadPool 运行里，池线程上的观察要回到运行开始的宿主上下文；Inline 与已在宿主上的调用不多绕。
+        if (ThreadPoolScheduler.Current is not { } scheduler)
+            return ObserveInlineAsync(capabilities, state, context, kind, node, detail, elapsed, ct);
+
+        return scheduler.DispatchIfNotOnCaptured(
+            () => ObserveInlineAsync(capabilities, state, context, kind, node, detail, elapsed, ct));
+    }
+
+    private static Task ObserveInlineAsync(
         IRuntimeServices? capabilities, IRuntimeState? state, IRuntimeContext context,
         ExecutionObservationKind kind, INodeComponent? node,
         string? detail, TimeSpan elapsed, CancellationToken ct)
@@ -398,6 +454,20 @@ public sealed class RuntimeEngine
         object? value = null,
         string? message = null)
     {
+        if (ThreadPoolScheduler.Current is not { } scheduler)
+            return PublishComponentObservationAsync(context, kind, node, value, message);
+
+        return scheduler.DispatchIfNotOnCaptured(
+            () => PublishComponentObservationAsync(context, kind, node, value, message));
+    }
+
+    private static Task PublishComponentObservationAsync(
+        IRuntimeContext context,
+        PipelineObservationKind kind,
+        INodeComponent node,
+        object? value,
+        string? message)
+    {
         var observation = new PipelineObservation(
             kind,
             EngineSignalPhase.Runtime,
@@ -507,7 +577,9 @@ public sealed class RuntimeEngine
         if (!ignoreDedupe && !force && state.CheckpointInterval > 1 && completed % state.CheckpointInterval != 0)
             return Task.CompletedTask;
 
-        return SaveCheckpointCoreAsync(state, context, store, version, ct);
+        return ThreadPoolScheduler.Current is { } scheduler
+            ? scheduler.DispatchIfNotOnCaptured(() => SaveCheckpointCoreAsync(state, context, store, version, ct))
+            : SaveCheckpointCoreAsync(state, context, store, version, ct);
     }
 
     private static async Task SaveCheckpointCoreAsync(
@@ -523,6 +595,15 @@ public sealed class RuntimeEngine
         {
             context.Log($"[Checkpoint] the run's place was not saved: {ex.Message}");
         }
+    }
+
+    // 线程池并发上限：运行选项 > 会话的 MaxParallelBranches > 处理器数。
+    private static int EffectiveMaxParallelism(WorkflowRunOptions? options, IRuntimeContext context)
+    {
+        var max = options?.MaxParallelBranches
+                  ?? (context as IRuntimeServices)?.MaxParallelBranches
+                  ?? Environment.ProcessorCount;
+        return max < 1 ? Environment.ProcessorCount : max;
     }
 
     // 距某个 Stopwatch.GetTimestamp 读数过了多久，供观察事件用。

@@ -145,9 +145,11 @@ public sealed class DefaultNodeDriver : INodeDriver
 
                 var nodeTimeout = timeoutCapabilities?.NodeTimeoutPolicy?.TimeoutFor(node, context)
                                   ?? timeoutCapabilities?.NodeTimeout;
+                // 只有节点体交给线程池；超时包装、结果登记、观察、重试与检查点仍在本上下文上。
+                var scheduler = ThreadPoolScheduler.Current;
                 var result = nodeTimeout is { } bound
-                    ? await ReceiveWithTimeoutAsync(node, context, bound, ct)
-                    : await ReceiveAsyncViaEngineAsync(node, context, ct);
+                    ? await ReceiveWithTimeoutAsync(node, context, bound, ct, scheduler)
+                    : await ReceiveBodyAsync(node, context, scheduler, ct);
 
                 // 报了错 ⇒ 这次驱动视为返回 null（日志已经忠实记下）；只是警告 ⇒ 值照常传下去，提醒不该吃掉结果。
                 if (state?.ReportedLevel == ExecutionReportLevel.Error) result = null;
@@ -214,15 +216,25 @@ public sealed class DefaultNodeDriver : INodeDriver
         return null;
     }
 
+    // 节点体：Inline 直接调用；ThreadPool 运行时经调度器在池上执行，等待返回的调用者仍留在宿主上下文。
+    private static Task<object?> ReceiveBodyAsync(
+        INodeComponent node, IRuntimeContext context, ThreadPoolScheduler? scheduler, CancellationToken ct)
+        => scheduler is null
+            ? ReceiveAsyncViaEngineAsync(node, context, ct)
+            : scheduler.RunAsync(token => ReceiveAsyncViaEngineAsync(node, context, token), ct);
+
     // 节点级超时：把 ReceiveAsync 与定时器赛跑。节点不配合取消时也不在这里等它 —— 任务被放弃并观察其异常。
     private static async Task<object?> ReceiveWithTimeoutAsync(
-        INodeComponent node, IRuntimeContext context, TimeSpan timeout, CancellationToken ct)
+        INodeComponent node, IRuntimeContext context, TimeSpan timeout, CancellationToken ct,
+        ThreadPoolScheduler? scheduler)
     {
         if (timeout < TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(timeout), timeout, "A node timeout cannot be negative.");
 
         using var nodeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var receive = ReceiveAsyncViaEngineAsync(node, context, nodeCts.Token);
+        var receive = scheduler is null
+            ? ReceiveAsyncViaEngineAsync(node, context, nodeCts.Token)
+            : scheduler.RunAsync(token => ReceiveAsyncViaEngineAsync(node, context, token), nodeCts.Token);
         var delay = Task.Delay(timeout, ct);
         var completed = await Task.WhenAny(receive, delay).ConfigureAwait(false);
 
