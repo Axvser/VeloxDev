@@ -174,9 +174,9 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 
 **汇合聚合**：`NodePlan.InputNodes.Count > 1` 时，`DefaultNodeDriver.DriveAsync` 把 `NodeInput.Many(arrivals, declaredCount: inputs.Count)` 写进 `context.Input`（`Runtime/Model/DefaultNodeDriver.cs`）；每个 `InputArrival` 由 `RuntimeContext.CollectGroupedInputs` 的结果构造，`Source` = 来源 Node 的**引用身份**（比较器是 `WorkflowReferenceEqualityComparer<INodeComponent>`，`GUI/Virtualization/WorkflowSpatialEx.cs` 末尾的 `WorkflowReferenceEqualityComparer<T>`）。单输入/链式是 `NodeInput.Single`，声明多输入时即使只有一个到达也不折叠成单输入形状；`InputNodes` 为 `null` 时无汇合。
 
-**输入只读，写入是引擎接缝**：`ITaskContext.Input` 只有 getter；引擎与执行器经 `IInputSettable`（`Interfaces/WorkflowSystem/Execution/IInputSettable.cs`）写入，自定义 `IRuntimeContext` 要实现它才会被驱动。会话载荷分两个通道：`RuntimeContext.Seed` 是宿主入口值，`RuntimeContext.Result` 是当前（结束时为最终）链式载荷；`BranchRuntimeContext` 同样自带 `Input` / `Result` / `Seed`。
+**输入只读，写入是引擎接缝**：`ITaskContext.Input` 只有 getter；引擎与执行器经 `IInputSettable`（`Interfaces/WorkflowSystem/Execution/IInputSettable.cs`）写入，自定义 `IRuntimeContext` 要实现它才会被驱动。会话载荷走可选契约 `IRuntimePayloadHost`（`Seed` / `Result`）：引擎从它读入口值、每次驱动后写回；`RuntimeContext` 与 `BranchRuntimeContext` 都实现它，自定义会话不实现就得不到载荷（不会隐式转型具体类）。
 
-**统一入口与选项**：`WorkflowCompileRequest` 带 `CompileRole`、`Mode`（覆盖 `Options.RequestedMode`）、`WorkflowCompileOptions`、route/configure。`WorkflowCompileOptions.MaxLoopIterations` 默认 `8`，供未声明自己上限的循环区域使用；`AllowUnboundedCycles` 控制无界环是报错还是放行；`MaxAnalyzedNodes` 限制 SP 归约规模；`JoinPolicyResolver` / `LoopPolicyResolver` 覆盖编译期推断。`CompiledGraph.Mode` / `Capabilities` 记录被接受的图类，`TryGetNodePlan(node)` 读节点级计划。
+**统一入口与选项**：`WorkflowCompileRequest` 带 `CompileRole`、`Mode`（覆盖 `Options.RequestedMode`）、`WorkflowCompileOptions`、route/configure。`Role` 只对单 `Node` 请求有效；`Tree` / `Nodes` 设非 `Root` 以 `ArgumentException` 拒绝。`WorkflowCompileOptions.MaxLoopIterations` 默认 `8`，供未声明自己上限的循环区域使用（`LoopPolicyOptions.MaxIterations = 0` 即用它）；`AllowUnboundedCycles` 控制无界环是报错还是放行；`MaxAnalyzedNodes` 限制 SP 归约规模；`JoinPolicyResolver` / `LoopPolicyResolver` 覆盖编译期推断。`CompiledGraph.Mode` / `Capabilities` 记录被接受的图类，`TryGetNodePlan(node)` 读节点级计划。
 
 | 模式 | 编译器 | 执行器 | 关键产物 |
 |---|---|---|---|

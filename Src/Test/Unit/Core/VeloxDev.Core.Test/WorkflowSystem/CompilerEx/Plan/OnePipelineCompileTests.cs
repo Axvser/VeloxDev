@@ -138,6 +138,70 @@ public class OnePipelineCompileTests
     }
 
     [TestMethod]
+    public void LoopPolicyResolver_WithDefaultOptions_DoesNotRaiseTheCompileCap()
+    {
+        var options = new WorkflowCompileOptions
+        {
+            RequestedMode = GraphMode.Cyclic,
+            LoopPolicyResolver = _ => new LoopPolicyOptions(),
+        };
+
+        var plan = PlanRuntimeHarness.PlanOf(
+            PlanRuntimeHarness.Compile(GraphFixtures.TerminatingLoop(), options));
+
+        Assert.HasCount(1, plan.Loops);
+        Assert.AreEqual(8, plan.Loops[0].MaxIterations, "a default LoopPolicyOptions falls back to the compile option");
+    }
+
+    [TestMethod]
+    public void LoopPolicyResolver_WithAnExplicitCap_OverridesTheCompileCap()
+    {
+        var options = new WorkflowCompileOptions
+        {
+            RequestedMode = GraphMode.Cyclic,
+            LoopPolicyResolver = _ => new LoopPolicyOptions(MaxIterations: 5),
+        };
+
+        var plan = PlanRuntimeHarness.PlanOf(
+            PlanRuntimeHarness.Compile(GraphFixtures.TerminatingLoop(), options));
+
+        Assert.AreEqual(5, plan.Loops[0].MaxIterations);
+    }
+
+    [TestMethod]
+    public async Task UnifiedFacade_CancellationInsideTheCompiler_IsNotWrapped()
+    {
+        var spec = GraphFixtures.Cycle();
+        spec.Start.Parent = new StubTree();
+        var options = new WorkflowCompileOptions
+        {
+            LoopPolicyResolver = _ => throw new OperationCanceledException("the compile was cancelled"),
+        };
+
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(
+            () => WorkflowEngine.CompileAsync(
+                WorkflowCompileRequest.ForNode(spec.Start, CompileRole.Root, options),
+                CancellationToken.None));
+    }
+
+    [TestMethod]
+    public async Task UnifiedFacade_TerminalRoleOnATree_IsRejected()
+    {
+        var entry = new EntryProbeNode("s");
+        var a = new ProbeNode("a");
+        ProbeGraph.Wire(entry, a);
+        var tree = new StubTree();
+        entry.Parent = tree;
+        entry.OpenEntryPoint();
+        var request = WorkflowCompileRequest.ForTree(tree) with { Role = CompileRole.Terminal };
+
+        var error = await Assert.ThrowsExactlyAsync<ArgumentException>(
+            () => WorkflowEngine.CompileAsync(request, CancellationToken.None));
+
+        StringAssert.Contains(error.Message, "single Node");
+    }
+
+    [TestMethod]
     public async Task UnifiedFacade_Tree_CompilesPlanBearingGraphs()
     {
         var entry = new EntryProbeNode("s");

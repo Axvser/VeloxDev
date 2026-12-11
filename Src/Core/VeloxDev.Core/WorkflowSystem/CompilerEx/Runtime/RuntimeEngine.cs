@@ -70,7 +70,7 @@ public sealed class RuntimeEngine
 
         try
         {
-            await RunCoreAsync(graph, context, ct, resumeFrom).ConfigureAwait(true);
+            await RunCoreAsync(graph, context, ct, resumeFrom, options).ConfigureAwait(true);
         }
         finally
         {
@@ -78,7 +78,12 @@ public sealed class RuntimeEngine
         }
     }
 
-    private async Task RunCoreAsync(CompiledGraph graph, IRuntimeContext context, CancellationToken ct, ExecutionCheckpoint? resumeFrom)
+    private async Task RunCoreAsync(
+        CompiledGraph graph,
+        IRuntimeContext context,
+        CancellationToken ct,
+        ExecutionCheckpoint? resumeFrom,
+        WorkflowRunOptions? options)
     {
         if (graph?.Plan is not { } plan || context is null) return;
         var capabilities = context as IRuntimeServices;
@@ -168,6 +173,8 @@ public sealed class RuntimeEngine
         }
 
         var executor = (context as RuntimeContext)?.PlanExecutor ?? new GeneralGraphExecutor();
+        // 批次上限与线程池信号量必须看同一份运行策略，否则运行选项对批次不生效。
+        if (executor is IRunOptionsAware aware) aware.RunOptions = options;
         try
         {
             await ObserveAsync(capabilities, state, context, ExecutionObservationKind.RunStarted, null, null, TimeSpan.Zero, runToken);
@@ -211,22 +218,12 @@ public sealed class RuntimeEngine
         }
     }
 
-    // 会话载荷只放在具体会话上（IRuntimeContext 不新增成员，避免破坏外部实现）。分支门面自带一份。
+    // 会话载荷走可选契约：宿主自带 IRuntimeContext 时实现 IRuntimePayloadHost 即可拿到同样的种子与结果。
     internal static object? SeedOf(IRuntimeContext context)
-        => context switch
-        {
-            RuntimeContext runtime => runtime.Seed,
-            BranchRuntimeContext branch => branch.Seed,
-            _ => null,
-        };
+        => (context as IRuntimePayloadHost)?.Seed;
 
     internal static object? ResultOf(IRuntimeContext context)
-        => context switch
-        {
-            RuntimeContext runtime => runtime.Result,
-            BranchRuntimeContext branch => branch.Result,
-            _ => null,
-        };
+        => (context as IRuntimePayloadHost)?.Result;
 
     // 节点输入只在引擎侧写：节点合约保持只读，自定义 IRuntimeContext 实现 IInputSettable 才能被驱动。
     internal static void SetInput(IRuntimeContext context, NodeInput input)
@@ -236,28 +233,12 @@ public sealed class RuntimeEngine
 
     internal static void SetResult(IRuntimeContext context, object? value)
     {
-        switch (context)
-        {
-            case RuntimeContext runtime:
-                runtime.Result = value;
-                break;
-            case BranchRuntimeContext branch:
-                branch.Result = value;
-                break;
-        }
+        if (context is IRuntimePayloadHost host) host.Result = value;
     }
 
     internal static void SetSeed(IRuntimeContext context, object? value)
     {
-        switch (context)
-        {
-            case RuntimeContext runtime:
-                runtime.Seed = value;
-                break;
-            case BranchRuntimeContext branch:
-                branch.Seed = value;
-                break;
-        }
+        if (context is IRuntimePayloadHost host) host.Seed = value;
     }
 
     internal static IEngineSignalPort SignalPortOf(IRuntimeContext context)
@@ -618,14 +599,20 @@ public sealed class RuntimeEngine
         }
     }
 
-    // 线程池并发上限：运行选项 > 会话的 MaxParallelBranches > 处理器数。
-    private static int EffectiveMaxParallelism(WorkflowRunOptions? options, IRuntimeContext context)
+    // 一次运行的有效并发：运行选项与会话上限同时存在时取较小者；都没有则不限（批次）或按处理器数（线程池）。
+    internal static int? EffectiveParallelism(WorkflowRunOptions? options, IRuntimeServices? services)
     {
-        var max = options?.MaxParallelBranches
-                  ?? (context as IRuntimeServices)?.MaxParallelBranches
-                  ?? Environment.ProcessorCount;
-        return max < 1 ? Environment.ProcessorCount : max;
+        var runCap = options?.MaxParallelBranches;
+        var sessionCap = services?.MaxParallelBranches;
+        int? cap = runCap is { } run && sessionCap is { } session
+            ? Math.Min(run, session)
+            : runCap ?? sessionCap;
+        return cap is > 0 ? cap : null;
     }
+
+    // 线程池并发上限：有效并发，缺失时回落到处理器数。
+    private static int EffectiveMaxParallelism(WorkflowRunOptions? options, IRuntimeContext context)
+        => EffectiveParallelism(options, context as IRuntimeServices) ?? Environment.ProcessorCount;
 
     // 距某个 Stopwatch.GetTimestamp 读数过了多久，供观察事件用。
     private static TimeSpan ElapsedSince(long timestamp)

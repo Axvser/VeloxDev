@@ -20,9 +20,13 @@ public sealed class WorkflowRunOptions
     public ExecutionThreading Threading { get; init; } = ExecutionThreading.Inline;
 
     /// <summary>
-    /// The most node bodies that may run at once under <see cref="ExecutionThreading.ThreadPool"/>.
-    /// <c>null</c> falls back to the session's <c>MaxParallelBranches</c> and then to
-    /// <see cref="Environment.ProcessorCount"/>.
+    /// The most node bodies that may run at once, for both the executor's batches and the thread-pool scheduler.
+    /// <c>null</c> falls back to the session's <c>MaxParallelBranches</c> and then to no batch cap (thread pool:
+    /// <see cref="Environment.ProcessorCount"/>). When both this and the session cap are set, the smaller value wins.
     /// </summary>
+    /// <remarks>
+    /// The cap applies to a fan-out batch in <see cref="ExecutionThreading.Inline"/> too: a value of one serialises
+    /// the group instead of interleaving its branches.
+    /// </remarks>
     public int? MaxParallelBranches { get; init; }
 }

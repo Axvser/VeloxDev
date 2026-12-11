@@ -35,7 +35,9 @@ internal static class LoopPolicies
             if (!context.BackEdgeActive)
                 return new LoopDecision(LoopDecisionKind.Exit, "the back edge is inactive");
 
-            var atCap = options.MaxIterations > 0 && context.Iteration + 1 >= options.MaxIterations;
+            // 0 = 用编译期写进区域的默认上限；选项自带正数才覆盖它。
+            var cap = options.MaxIterations > 0 ? options.MaxIterations : context.Region.MaxIterations;
+            var atCap = cap > 0 && context.Iteration + 1 >= cap;
             return options.Kind switch
             {
                 LoopPolicyKind.FixedCount => atCap

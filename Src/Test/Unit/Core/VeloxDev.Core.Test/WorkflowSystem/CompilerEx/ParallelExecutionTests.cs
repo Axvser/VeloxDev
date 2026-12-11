@@ -53,7 +53,8 @@ public class ParallelExecutionTests
     /// finishing, and reports when each was in flight. If the branches overlap, both release each other almost
     /// immediately; if they are serialised, the first one waits out the timeout and the second runs after it.
     /// </summary>
-    private static async Task<(DateTime[] Starts, DateTime[] Ends)> RunGatedFanOut(int? maxParallelBranches)
+    private static async Task<(DateTime[] Starts, DateTime[] Ends)> RunGatedFanOut(
+        int? maxParallelBranches, WorkflowRunOptions? options = null)
     {
         var (s, a, b, _) = FanOut();
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -74,7 +75,8 @@ public class ParallelExecutionTests
         b.AsyncHandler = (ctx, ct) => Body(1, ctx, ct);
 
         var context = new RuntimeContext { MaxParallelBranches = maxParallelBranches };
-        await new RuntimeEngine().RunAsync(ProbeGraph.Compile(s), context, CancellationToken.None);
+        await new RuntimeEngine().RunAsync(
+            ProbeGraph.Compile(s), context, CancellationToken.None, resumeFrom: null, options);
         return (starts, ends);
     }
 
@@ -97,6 +99,30 @@ public class ParallelExecutionTests
 
         Assert.IsFalse(Overlap(starts, ends),
             $"a cap of one must let one branch finish before the next starts; a=[{starts[0]:HH:mm:ss.fff},{ends[0]:HH:mm:ss.fff}] b=[{starts[1]:HH:mm:ss.fff},{ends[1]:HH:mm:ss.fff}]");
+    }
+
+    /// <summary>A per-run cap reaches the executor's batch, not only the thread-pool semaphore.</summary>
+    [TestMethod]
+    public async Task RunOption_CapsTheBatchEvenWithoutASessionCap()
+    {
+        var (starts, ends) = await RunGatedFanOut(
+            maxParallelBranches: null,
+            options: new WorkflowRunOptions { MaxParallelBranches = 1 });
+
+        Assert.IsFalse(Overlap(starts, ends),
+            $"the run option must serialise the batch; a=[{starts[0]:HH:mm:ss.fff},{ends[0]:HH:mm:ss.fff}] b=[{starts[1]:HH:mm:ss.fff},{ends[1]:HH:mm:ss.fff}]");
+    }
+
+    /// <summary>When the run option and the session cap disagree, the smaller wins.</summary>
+    [TestMethod]
+    public async Task RunOptionAndSessionCap_TakeTheSmaller()
+    {
+        var (starts, ends) = await RunGatedFanOut(
+            maxParallelBranches: 4,
+            options: new WorkflowRunOptions { MaxParallelBranches = 1 });
+
+        Assert.IsFalse(Overlap(starts, ends),
+            $"min(run option, session cap) is one; a=[{starts[0]:HH:mm:ss.fff},{ends[0]:HH:mm:ss.fff}] b=[{starts[1]:HH:mm:ss.fff},{ends[1]:HH:mm:ss.fff}]");
     }
 
     [TestMethod]

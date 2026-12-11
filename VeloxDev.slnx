@@ -207,6 +207,10 @@
     <Project Path="Src/Test/Headless/VeloxDev.Razor.Headless.Tests/VeloxDev.Razor.Headless.Tests.csproj" />
     <Project Path="Src/Test/Headless/VeloxDev.Jalium.Headless.Tests/VeloxDev.Jalium.Headless.Tests.csproj" />
   </Folder>
+  <Folder Name="/Test/Industrial/">
+    <Project Path="Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj" />
+    <Project Path="Src/Test/Industrial/VeloxDev.Industrial.CrashHost/VeloxDev.Industrial.CrashHost.csproj" />
+  </Folder>
   <Folder Name="/Test/Benchmarks/">
     <Project Path="Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks/VeloxDev.Adapters.Benchmarks.csproj" />
     <Project Path="Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.Headed/VeloxDev.Adapters.Benchmarks.Headed.csproj" />

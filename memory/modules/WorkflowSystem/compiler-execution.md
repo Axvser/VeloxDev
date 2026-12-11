@@ -12,7 +12,7 @@
 
 - `GeneralGraphExecutor` 一轮算出就绪节点，按 `(Order, Epoch, Sequence)` 排序后分成若干批，批内分支**交错执行**，**不用 `Task.Run`**：分支在调用方上下文上启动、靠 `await` 让位，I/O 型分支重叠，整批**不离开宿主的 `SynchronizationContext`**（「组件是 UI 绑定的」这条契约不破）。
 - 推论：**CPU 型分支仍轮流占线程**。把分支体丢到线程池能拿到真并行，但会破坏上面那条契约（`TrackedAIFunction` 的存在理由）。
-- 上限：`RuntimeContext.MaxParallelBranches`（`Runtime/Model/RuntimeContext.cs` 的 `MaxParallelBranches`），默认 `null` = 不限、按批次生效。**刻意不进 `IRuntimeContext`**：给那个契约加成员会破坏每个外部实现，而这是引擎策略不是会话状态（自定义会话拿到的就是不限并发）。
+- 上限：`IRuntimeServices.MaxParallelBranches`（`RuntimeContext` 实现），默认 `null` = 不限、按批次生效；单次运行可用 `WorkflowRunOptions.MaxParallelBranches` 覆盖，两者都设时取较小者。不在 `IRuntimeContext` 上（加成员会破坏每个外部实现），自定义会话实现 `IRuntimeServices` 即可拿到。
 - 收益形状：一个扇出源 → N 个处理器 → 一个汇聚，每个处理器 `await` 一次进程调用（demo 的 python 节点就是），墙钟从 Σ 变 ≈ max。
 
 ## 二、每分支一个会话门面（`BranchRuntimeContext`）
@@ -118,7 +118,7 @@ Node 侧接口按方向分：
 
 ## 十、可选能力契约：暂停 / 观察 / 重试 / 结构化错误 / 补偿
 
-暂停 / 观察 / 重试 / 结构化错误 / 补偿是**彼此独立**的契约，一家一个接口。契约全在 `Runtime/Contracts/`，默认实现在 `Runtime/Model/`（一族的委托适配器一个文件，照 `LogWriters.cs` 的先例）；配置点一律是 `RuntimeContext` 的**具体类成员**，不进 `IRuntimeContext`（加成员会破坏每个外部实现，`MaxParallelBranches`/`LogWriter` 已是先例）。**不配置 = 默认行为逐字不变**：没有日志行、没有多一次 `await`、每个节点派发次数照旧。
+暂停 / 观察 / 重试 / 结构化错误 / 补偿是**彼此独立**的契约，一家一个接口。契约全在 `Runtime/Contracts/`，默认实现在 `Runtime/Model/`（一族的委托适配器一个文件，照 `LogWriters.cs` 的先例）；配置点一律不进 `IRuntimeContext`（加成员会破坏每个外部实现）。运行能力放在 `IRuntimeServices`（gate / observer / retry / error sink / compensation / checkpoint / `MaxParallelBranches` / `JoinPolicy` / `LoopPolicy` / `CompensationTimeout` / `HostRedirect` / 日志 / 超时），只有驱动与令牌策略留在 `RuntimeContext` 具体类（`NodeDriver` / `PlanExecutor` / `TokenOptions` / `LogWriter`）。**不配置 = 默认行为逐字不变**：没有日志行、没有多一次 `await`、每个节点派发次数照旧。
 
 | 契约 | 轴 | 挂点 | 配了会多出什么 |
 |---|---|---|---|
@@ -160,10 +160,10 @@ Node 侧接口按方向分：
 - **可观测聚合**：`ExecutionMetrics` 实现 `IExecutionObserver`，聚合 run/node/branch、成功/失败/重试、活跃节点、耗时与最后 outcome；`Snapshot()` 并发安全。observer 事件只覆盖节点失败，router/redirect 失败明细需要接 `IExecutionErrorSink`。
 - **效果账本**：`IdempotencyLedger` 提供线程安全 `IsCompleted` / `TryBegin` / `MarkCompleted` / `Abandon`，可选文件持久化（原子写、损坏抛 `InvalidDataException`）。只对使用它的节点成立效果级 exactly-once；引擎仍是至少一次，文件账本假设单写者、无跨进程锁。
 - **保存失败不停止运行；恢复按执行记录跳过已完成的驱动**：`SaveCheckpointAsync` 失败只写一行日志，运行继续；最后成功保存之后的节点仍会重驱（保存失败的节点也在内）。通用路径的 `NodeExecutions` 以 `(NodeKey, RegionPath, Iteration, PassEpoch)` 记下每次驱动，`Completed` / `Skipped` 在恢复时不再重驱，未投递的产物补投一次；`Pending` / `Failed` 仍重驱。这是状态级恰一次，外部副作用仍是至少一次，节点须按幂等键去重。
-- **检查点节流**：`RuntimeContext.CheckpointInterval`（默认 1）每 N 个完成节点保存一次。扇出组边界与 `Completed` 结束强制保存；取消/失败不强制——它们可能停在半组，强制会把半组产物写成恢复点。恢复从最后一次周期保存开始，重驱窗口 ≤ N + 停止点后的尾部。
+- **检查点节流**：`RuntimeContext.CheckpointInterval`（默认 1）每 N 个完成节点保存一次。扇出批次、区域迭代边界与 `Completed` 结束强制保存；链式快路径逐节点保存走周期判定（不强制）；取消/失败不强制——它们可能停在半组，强制会把半组产物写成恢复点。恢复从最后一次周期保存开始，重驱窗口 ≤ N + 停止点后的尾部。
 - **快照的节点键是索引的**：`Snapshot` 用 `CheckpointKeys`（引用比较）O(1) 取键，`Shape`/`Types` 一次运行算一次并共享；没有索引时每份快照按节点线性扫描，大图会退化成 O(n²)。
-- 配置点是 `RuntimeContext.CheckpointStore`（具体类成员，同其它能力）；恢复入口是 `RuntimeEngine.RunAsync(graph, context, ct, resumeFrom)` 的**第四个参数**（可选，老调用点不受影响）。
-- **保存**在 `DefaultNodeDriver.DriveAsync` 里每次「成功驱动」之后（`Snapshot()`），**但扇出分支内部不保存**：`context is IBranchExecutionScope`（`BranchRuntimeContext`）时跳过，整批结束由执行器在批次边界保存一次（`_redirectPending` 非空时不写）。`GeneralGraphExecutor` 另在每个区域节点驱动后按 `CheckpointInterval` 保存，区域边界强制保存。**半途被取消的扇出没有恢复点**，恢复会重驱整批；失败的那次同样不写 —— 恢复会重新驱动那个节点。
+- 配置点是 `IRuntimeServices.CheckpointStore`（`RuntimeContext` 实现）；恢复入口是 `RuntimeEngine.RunAsync(graph, context, ct, resumeFrom)` 的**第四个参数**（可选，老调用点不受影响）。
+- **保存**在 `DefaultNodeDriver.DriveAsync` 里每次「成功驱动」之后（`Snapshot()`），**但扇出分支内部不保存**：`context is IBranchExecutionScope`（`BranchRuntimeContext`）时跳过，整批结束由执行器在批次边界保存一次（`_redirectPending` 非空时不写）。`GeneralGraphExecutor` 在批次/区域迭代边界强制保存；链式快路径逐节点保存走周期判定（不强制）。**半途被取消的扇出没有恢复点**，恢复会重驱整批；失败的那次同样不写 —— 恢复会重新驱动那个节点。
 - **恢复按执行记录跳过已完成的驱动，不按 Order**：`NodeExecutions` 以 `(NodeKey, RegionPath, Iteration, PassEpoch)` 为键；用 Order 阈值在扇出里会连带跳过没跑过的兄弟。该集合只作用于恢复的那一轮，一旦发生重定向就按新的 epoch 重置。
 - **恢复的那一轮原样沿用检查点里的 `Attempt`，不是加一**：产物表按 `Attempt` 盖戳，加一等于把铺回去的产物降级成陈旧产物，汇合点立刻读不到它们（`Resuming_SkipsWhatTheCheckpointRecords_...` 钉住）。此后的重定向照旧一轮加一。
 - **形状不符直接拒**，而且在动会话之前抛 `InvalidOperationException`（`Status` 仍停在 `Idle`，不是谎称在跑）—— `RequireSameShape`。
@@ -198,10 +198,10 @@ Node 侧接口按方向分：
 |---|---|---|---|
 | 任意模式（`Pnfj` / `SeriesParallel` / `Dag` / `Cyclic`） | `WorkflowEngine.CompileAsync(WorkflowCompileRequest)` / `IPlanCompiler` | `IPlanCompiler` + `IGraphAnalyzer` + `GraphPlanEmitter`，恒发一个 `GraphPlan` | `IPlanExecutor` / `GeneralGraphExecutor` |
 
-- **统一入口**：`WorkflowCompileRequest` 用 `Tree` / `Nodes` / `Node` 三选一描述来源，带 `CompileRole`、`Mode`、`WorkflowCompileOptions`、route/configure；`WorkflowEngine.CompileAsync(request)` 从 compile scope 依次解析 `IPlanCompiler` → `IPlanCompilerFactory` → 内置 `CompilerViewModel`。便捷重载（tree / nodes / node+role）都收口到这条请求。
+- **统一入口**：`WorkflowCompileRequest` 用 `Tree` / `Nodes` / `Node` 三选一描述来源，带 `CompileRole`、`Mode`、`WorkflowCompileOptions`、route/configure；`WorkflowEngine.CompileAsync(request)` 从 compile scope 依次解析 `IPlanCompiler` → `IPlanCompilerFactory` → 内置 `CompilerViewModel`。便捷重载（tree / nodes / node+role）都收口到这条请求。`Role` 只对单 `Node` 请求有效；`Tree` / `Nodes` 设非 `Root` 以 `ArgumentException` 拒绝。编译器内部抛出的 `OperationCanceledException` 原样穿出，不包成 `WorkflowCompilationException`。
 - **形状**：`GraphAnalyzer` 顺序 SCC → PNFJ → SP → DAG。`RequestedMode = null` 时用检测到的模式发计划；显式 PNFJ 遇非 PNFJ 图用 `GraphNotPnfj` / `UnsupportedGraphShape` 带出越界边；Cyclic 的每个 SCC 必须有条件边或有限 `MaxIterations`，无界时报 `UnboundedCycle`。计划里的节点序是规范拓扑序，循环体不重复展开。
 - **Terminal**：`CompileRole.Terminal` 对所有无环形状先沿 `Sources` 算祖先锥，再把拓扑限制在锥内发计划；`RuntimeContext.Target` 命中的节点由 `DefaultNodeDriver` 置 `TargetReached`。锥里有环时以 `UnsupportedCompileRole` 精确拒绝。
-- **循环上限**：`WorkflowCompileOptions.MaxLoopIterations` 默认 `8`，供未声明自己上限的循环区域使用；测试需要更多迭代时显式传入。
+- **循环上限**：`WorkflowCompileOptions.MaxLoopIterations` 默认 `8`，供未声明自己上限的循环区域使用；`LoopPolicyOptions.MaxIterations` 默认 `0` = 用该编译默认值，正数才覆盖它。测试需要更多迭代时显式传入。
 - **计划模型**：`CompiledGraph.Plan` → `GraphPlan { Mode, Capabilities, Nodes, NodePlans, Edges, Loops }`；`NodePlan` 带 `InputNodes` / `Incoming` / `Outgoing` / `JoinPolicy` / `Activation` / `SccId` / `IsLoopHeader` / `LoopPath`（外→内区域 id）/ `InnermostLoopRegionId` / `LoopHeaderRegionId` / `LoopEntryIds`（多入口区域里包含该节点的 entry id，按 id 排序）；`LoopRegion` 带 `Header` / `Body`（含后代）/ `BackEdges`（只属于本区域）/ `ParentId` / `Depth` / `MaxIterations` / `Policy` / `Kind`（`Natural` / `MultiEntry` / `CyclicCluster`）/ `Entries`（非自然区域非空，`LoopEntry` 带自己的 `Header` / `Body` / `BackEdges` / `MaxIterations` / `Policy` / `ParentEntryIds`）；`PlanEdge.Key` 是检查点与边的稳定身份（`senderKey->receiverKey#ordinal`），`PlanEdge.LoopRegionId` 对回边是它的 header 区域，其余内部边是两端共同的最内层区域。
 - **循环森林**：`LoopForestBuilder` 在每个环分量内取回边（`u→v` 且 `v` 支配 `u`，自环恒真），按 header 合并，做分量内前驱闭包得到自然环体，再按环体包含关系挂父子。闭合分量（无外部入边）没有全局入口，支配集在分量内以首节点为根重算。环体两两嵌套且覆盖整个分量 ⇒ 自然森林（`Kind = Natural`，一区域一 header）；有回边但环体相交或并集不覆盖分量 ⇒ 整个分量一个 `Kind = MultiEntry` 区域，`Entries` 是每个 header 的自然环（允许重叠），发 `LoopForestMultiEntry` 警告；完全没有支配回边 ⇒ `Kind = CyclicCluster`，按外部入口（无外部入口时用发现序最小成员）合成 entry，body 是分量内前向可达集，回边是返回该 header 的内部边，同样发 `LoopForestMultiEntry` 警告。空分量等真正无法表示的结构报 `LoopForestIrreducible` 错误，没有扁平回退。
 - **执行**：`GeneralGraphExecutor` 从 `EngineGraph` 的引擎 id 调度：激活/边缓冲/区域/entry/redirect/补偿状态都是按 id 索引的数组或 int 键字典，`RegionRunState` 持 `EngineLoopRegion`、`EntryRunState` 持 `EngineLoopEntry`、`RedirectPlan` 只装 id。`EngineComponentTable` 建一次组件数组、检查点字符串键、区域体 id 集合/最小 Order，以及给 `INodeDriver` / `IJoinPolicy` / `ILoopPolicy` 的缓存适配视图（`DriverPlans` 只带 Order，`JoinPlans` 带 InputNodes）；handler / compensator / 自由模式的分辨不缓存（helper 可被 `SetHelper` 替换）。每轮按 `(Order, Attempt, Sequence)` 取就绪集，受 `RuntimeContext.MaxParallelBranches` 限制；每边一个 `EdgeBuffer`；`IJoinPolicy` 决定 `Single` / `WaitAll` / `WaitAllActive` / `WaitAny`；条件边未选中、被跳过的节点、被抑制的回边都把边标成 dead。边校验用 `EngineEdge.SenderSlotId` / `ReceiverSlotId` 经表取槽组件，`-1` 表示未绑定（无头）⇒ 边激活；槽组件缺失不短路校验。每个 `LoopRegion` 由 `RegionRunState` 记录自己的迭代/回边到达/外部产物，`RunRegionAsync` 递归驱动：节点只由最内层区域帧驱动，外层轮次准备时重置整个子树，子区域只在外层体里的入口边到达时进入。第一轮 header 忽略尚未到达的回边（入口边先让它跑起来；只有回边的闭合区域仍由运行种子启动）。回边只进 `edge.LoopRegionId` 那个区域的下一轮，离开所有活动区域的产物先存在最外层区域的 `ExternalOutputs`、区域正常退出时投递一次。多入口 / 环簇由 `RunMultiEntryRegionAsync` 驱动：一次一个节点的不动点，entry 迭代只在它自己的回边到达时前进，只复位该 entry 的 body；起始轮把区内边标成 dead（发送方 `Arrive` 会清掉），让外部入口先跑起来，entry 外进入的边在重开时无到达就标死。`MaxIterationsPerNode` / `MaxTotalSteps` / `MaxTokensPerEdge` 超限记 `GraphIterationLimitExceeded` / `TokenOverflow`。

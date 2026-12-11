@@ -30,8 +30,8 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </para>
 /// </summary>
 internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeContext, IInputSettable,
-    IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IBranchExecutionScope, IRunServiceHost, ITransactionHost,
-    IDriveTransactionCoordinatesHost
+    IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IRuntimePayloadHost, IBranchExecutionScope,
+    IRunServiceHost, ITransactionHost, IDriveTransactionCoordinatesHost
 {
     private readonly IRuntimeContext _session = session;
 
@@ -276,6 +276,9 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
     IExecutionCompensation? IRuntimeServices.Compensation => Services?.Compensation;
     IExecutionCheckpointStore? IRuntimeServices.CheckpointStore => Services?.CheckpointStore;
     int? IRuntimeServices.MaxParallelBranches => Services?.MaxParallelBranches;
+    IJoinPolicy? IRuntimeServices.JoinPolicy => Services?.JoinPolicy;
+    ILoopPolicy? IRuntimeServices.LoopPolicy => Services?.LoopPolicy;
+    TimeSpan? IRuntimeServices.CompensationTimeout => Services?.CompensationTimeout;
     Func<IRuntimeContext, INodeComponent, INodeComponent?>? IRuntimeServices.HostRedirect => Services?.HostRedirect;
     TimeSpan? IRuntimeServices.RunTimeout => Services?.RunTimeout;
     TimeSpan? IRuntimeServices.NodeTimeout => Services?.NodeTimeout;
