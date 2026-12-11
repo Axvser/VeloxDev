@@ -260,6 +260,22 @@ public class OnePipelineCompileTests
     }
 
     [TestMethod]
+    public async Task PnfjPlan_RunsThroughTheWorkflowEngineFacade()
+    {
+        var spec = GraphFixtures.Linear();
+        spec.Start.Handler = (_, _) => "A";
+        Find(spec, "c").Handler = (_, _) => "C";
+        Find(spec, "d").Handler = (_, _) => "D";
+
+        var graph = CompilePlan(spec, new WorkflowCompileOptions { RequestedMode = GraphMode.Pnfj });
+        using var run = WorkflowEngine.CreateRun();
+        await WorkflowEngine.RunAsync(graph, run, CancellationToken.None);
+
+        Assert.AreEqual("Completed", run.Context.Status);
+        Assert.AreEqual("D", run.Context.Result);
+    }
+
+    [TestMethod]
     public async Task PnfjPlan_RunsThroughTheRuntimeEngine()
     {
         var spec = GraphFixtures.Linear();
