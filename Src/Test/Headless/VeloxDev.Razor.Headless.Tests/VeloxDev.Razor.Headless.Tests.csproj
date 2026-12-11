@@ -13,6 +13,12 @@
     <NoWarn>$(NoWarn);MSTEST0032;MSTEST0037;CS0067</NoWarn>
   </PropertyGroup>
 
+  <!-- 受限令牌下 testhost 打不开父进程句柄；关掉父进程查询，VSTest 无需提权即可启动。
+       TestHost.targets 只在属性为空时才默认 true。 -->
+  <PropertyGroup>
+    <_MSTestEnableParentProcessQuery>false</_MSTestEnableParentProcessQuery>
+  </PropertyGroup>
+
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>

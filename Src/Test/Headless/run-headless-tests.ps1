@@ -18,7 +18,8 @@ $failed = @()
 foreach ($project in $projects)
 {
     Write-Host "==> $project"
-    dotnet test $project --nologo -v minimal
+    # 结果目录放在工程自身的 bin 下：受限令牌的测试进程写不进 %TEMP% 的 TestResults。
+    dotnet test $project --nologo -v minimal --results-directory (Join-Path (Split-Path -Parent $project) 'bin/TestResults')
     if ($LASTEXITCODE -ne 0)
     {
         $failed += $project
