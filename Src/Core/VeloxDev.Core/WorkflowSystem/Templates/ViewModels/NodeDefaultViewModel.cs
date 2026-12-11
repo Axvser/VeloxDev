@@ -149,7 +149,7 @@ public sealed partial class NodeDefaultViewModel : INodeComponent, IRuntimeIdent
     [VeloxCommand]
     private async Task<object?> Receive(object? parameter, CancellationToken ct)
     {
-        var ctx = parameter as ITaskContext ?? new TaskContext(parameter);
+        var ctx = parameter as ITaskContext ?? new TaskContext(NodeInput.Single(new InputArrival(value: parameter)));
         return await Helper.ReceiveAsync(ctx, ct);
     }
     [VeloxCommand]

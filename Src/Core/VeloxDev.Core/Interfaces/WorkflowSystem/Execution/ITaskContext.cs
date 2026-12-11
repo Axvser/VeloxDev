@@ -1,3 +1,4 @@
+
 namespace VeloxDev.WorkflowSystem;
 
 /// <summary>
@@ -7,8 +8,16 @@ namespace VeloxDev.WorkflowSystem;
 /// </summary>
 public interface ITaskContext : IAccessContext
 {
-    /// <summary>Writable chained payload; the engine writes each node's return value back for the next node.</summary>
-    new object? Data { get; set; }
+    /// <summary>
+    /// The node's complete input for this drive. It carries the chain value as a single arrival, a join's active
+    /// arrivals, or an entry seed; a node reads it instead of a bare payload.
+    /// </summary>
+    /// <remarks>
+    /// Read-only on this contract: the engine prepares each delivery and writes it through
+    /// <see cref="IInputSettable"/>. A custom <see cref="VeloxDev.Core.WorkflowSystem.CompilerEx.IRuntimeContext"/>
+    /// must implement <see cref="IInputSettable"/> when it wants the engine to drive it.
+    /// </remarks>
+    NodeInput Input { get; }
 
     /// <summary>The current pass over the graph; a retry does not change it.</summary>
     int Attempt { get; set; }

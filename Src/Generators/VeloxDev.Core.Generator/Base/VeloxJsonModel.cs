@@ -969,8 +969,10 @@ namespace VeloxDev.Generators.Base
                 if (!CanBeMarked(property, options, assembly, notices)) continue;
 
                 // 没有 public setter 的计算属性默认丢弃。KeepProperty 把它写进文档，读侧却必须跳过 ——
-                // 没有 setter 可赋值，所以它是只写得出去的那一种成员。
-                var writable = property.SetMethod is { DeclaredAccessibility: Accessibility.Public };
+                // 没有 setter 可赋值，所以它是只写得出去的那一种成员。init-only 访问器同样只能在对象初始化器里
+                // 赋值，生成 `t.X = …` 会 CS8852，所以也不可写。
+                var writable = property.SetMethod is { DeclaredAccessibility: Accessibility.Public } setter
+                               && !setter.IsInitOnly;
                 if (!writable && (options & ArchiveFlags.KeepProperty) == 0) continue;
 
                 var condition = ReadWriteCondition(property, property.Type, notices);
@@ -1006,7 +1008,8 @@ namespace VeloxDev.Generators.Base
                 {
                     if (member is not IPropertySymbol property) continue;
                     if (property.IsIndexer || property.IsStatic) continue;
-                    if (property.SetMethod is not { DeclaredAccessibility: Accessibility.Public }) continue;
+                    if (property.SetMethod is not { DeclaredAccessibility: Accessibility.Public } inheritedSetter ||
+                        inheritedSetter.IsInitOnly) continue;
                     if (!emitted.Add(property.Name)) continue;
 
                     yield return BuildMember(property.Name, property.Type, required: IsRequired(property));
@@ -1098,7 +1101,8 @@ namespace VeloxDev.Generators.Base
                     {
                         if (member is not IPropertySymbol property) continue;
                         if (property.IsIndexer || property.IsStatic) continue;
-                        if (property.SetMethod is not { DeclaredAccessibility: Accessibility.Public }) continue;
+                        if (property.SetMethod is not { DeclaredAccessibility: Accessibility.Public } inheritedSetter ||
+                            inheritedSetter.IsInitOnly) continue;
 
                         yield return BuildMember(property.Name, property.Type, required: IsRequired(property));
                     }

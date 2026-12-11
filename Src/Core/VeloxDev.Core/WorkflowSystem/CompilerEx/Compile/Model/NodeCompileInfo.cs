@@ -51,7 +51,7 @@ public sealed class NodeCompileInfo
     public int Offset { get; }
 
     /// <summary>
-    /// The upstream sources a join point aggregates into <see cref="IGroupData"/>; <see langword="null"/> on chained
+    /// The upstream sources a join point aggregates into a <see cref="NodeInput"/>; <see langword="null"/> on chained
     /// and single-input nodes.
     /// </summary>
     public IReadOnlyList<INodeComponent>? InputNodes { get; }

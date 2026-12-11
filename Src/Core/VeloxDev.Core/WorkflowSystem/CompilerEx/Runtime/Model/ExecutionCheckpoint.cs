@@ -52,8 +52,9 @@ public sealed class ExecutionCheckpoint
     public int? ActiveRedirectTarget { get; set; }
 
     /// <summary>
-    /// The chained payload at the moment of the snapshot. An <see cref="IGroupData"/> is stored as a plain
-    /// dictionary keyed by node key, since a node reference cannot be written down (and would drag the tree in).
+    /// The serialized session result at the moment of the snapshot — the run's chained payload, <b>not</b> node
+    /// input. A <see cref="NodeInput"/> is stored as a topology-free snapshot keyed by node key, since a node
+    /// reference cannot be written down (and would drag the tree in).
     /// </summary>
     public object? Data { get; set; }
 
@@ -215,16 +216,52 @@ public sealed class ExecutionCheckpoint
         };
     }
 
-    // 载荷里的汇合字典是按**节点键**归档的（见 RuntimeContext.Snapshot 里的 Normalize），换了图那些键也要换。
-    // 只认「每个键都能在映射表里找到」的字典 —— 那是这类归档的特征；别的字典原样留着。
+    // 载荷里的汇合字典与节点输入快照都是按**节点键**归档的（见 RuntimeContext.Snapshot 里的 Normalize），
+    // 换了图那些键也要换。只认「每个键都能在映射表里找到」的普通字典，以及带 arrivals 的输入快照；
+    // 别的字典原样留着。
     private static object? Rekey(object? value, IReadOnlyDictionary<string, string> map)
     {
         if (value is not Dictionary<string, object?> dictionary || dictionary.Count == 0) return value;
+
+        if (dictionary.TryGetValue("arrivals", out var rawArrivals) &&
+            dictionary.ContainsKey("declaredCount"))
+        {
+            if (rawArrivals is not List<object?> arrivals) return value;
+
+            var rekeyedArrivals = new List<object?>(arrivals.Count);
+            foreach (var item in arrivals)
+                rekeyedArrivals.Add(item is Dictionary<string, object?> arrival
+                    ? RekeyArrival(arrival, map)
+                    : item);
+
+            var snapshot = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var entry in dictionary)
+                snapshot[entry.Key] = entry.Key == "arrivals" ? rekeyedArrivals : entry.Value;
+            return snapshot;
+        }
+
         foreach (var key in dictionary.Keys)
             if (!map.ContainsKey(key)) return value;
 
         var rekeyed = new Dictionary<string, object?>();
         foreach (var entry in dictionary) rekeyed[map[entry.Key]] = Rekey(entry.Value, map);
+        return rekeyed;
+    }
+
+    private static Dictionary<string, object?> RekeyArrival(
+        Dictionary<string, object?> arrival, IReadOnlyDictionary<string, string> map)
+    {
+        var rekeyed = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var entry in arrival)
+        {
+            rekeyed[entry.Key] = entry.Key switch
+            {
+                "source" when entry.Value is string source && map.TryGetValue(source, out var key) => key,
+                "value" => Rekey(entry.Value, map),
+                _ => entry.Value,
+            };
+        }
+
         return rekeyed;
     }
 

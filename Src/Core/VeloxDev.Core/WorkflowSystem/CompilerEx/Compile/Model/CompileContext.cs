@@ -15,8 +15,8 @@ public sealed partial class CompileContext : ICompileContext, ICompileServiceHos
     /// <summary>Compile-time identity, always true (static-check phase).</summary>
     public bool IsCompilePhase => true;
 
-    /// <summary>No data payload at compile-time, always null.</summary>
-    public object? Data => null;
+    /// <summary>No edge payload at compile-time, always null.</summary>
+    public object? Value => null;
 
     /// <summary>Sender output slot of the edge to validate; null on the identity instance held by the node itself, only filled in on edge instances constructed by the compiler.</summary>
     public ISlotComponent? Sender { get; set; }
@@ -24,7 +24,7 @@ public sealed partial class CompileContext : ICompileContext, ICompileServiceHos
     /// <summary>Receiver input slot of the edge to validate; null on the identity instance held by the node itself, only filled in on edge instances constructed by the compiler.</summary>
     public ISlotComponent? Receiver { get; set; }
 
-    /// <summary>Join-point input source nodes (registered at compile-time; aggregated into GroupData injected as Data when Count &gt; 1 at runtime). Null on non-join nodes.</summary>
+    /// <summary>Join-point input source nodes (registered at compile-time; aggregated into a <see cref="NodeInput"/> join input when Count &gt; 1 at runtime). Null on non-join nodes.</summary>
     public IReadOnlyList<INodeComponent>? InputNodes { get; set; }
 
     [VeloxProperty] private int _order = -1;         // Global computed order; -1 = absolute stop state

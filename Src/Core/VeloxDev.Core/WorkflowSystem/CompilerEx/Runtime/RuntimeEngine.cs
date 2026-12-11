@@ -123,8 +123,9 @@ public sealed class RuntimeEngine
         var done = resumeFrom is null ? null : Restore(context, nodes!, resumeFrom);
 
         // 重定向重跑从这一轮最初进图时的载荷起步：目标若是图的首节点，它没有可跳过的前缀，唯一的输入
-        // 就是这份 seed。其余情况下，每跳过一个前缀节点都会用它的产物覆盖 Data（RunExecuteAsync）。
-        var passSeed = context.Data;
+        // 就是这份 seed。其余情况下，每跳过一个前缀节点都会用它的产物覆盖链式载荷（RunExecuteAsync）。
+        // 恢复时以检查点里的结果作为新的起点。
+        var passSeed = resumeFrom is null ? SeedOf(context) : resumeFrom.Data;
 
         int? redirectTarget = null;
         var redirects = 0;
@@ -140,10 +141,10 @@ public sealed class RuntimeEngine
                 if (redirects == 0)
                     await ObserveAsync(capabilities, state, context, ExecutionObservationKind.RunStarted, null, null, TimeSpan.Zero, runToken);
                 context.PendingRedirectTarget = null;
-                if (redirects > 0) context.Data = passSeed;
+                SetResult(context, passSeed);
                 context.ActiveRedirectTarget = redirectTarget;   // null on the first pass; output collection uses it to tell contract-preserved prefix from stale branches
                 // 已经做完的节点只在恢复的那一轮跳过；重定向要的就是重新驱动，从那一轮起交回按 Order 的旧规则。
-                var terminated = await RunGraphAsync(graph, context, bindings, runToken, redirectTarget, redirects == 0 ? done : null, redirects == 0 ? resumeFrom : null);
+                var (terminated, _) = await RunGraphAsync(graph, context, bindings, runToken, redirectTarget, redirects == 0 ? done : null, passSeed, redirects == 0 ? resumeFrom : null);
                 if (!terminated && context.PendingRedirectTarget is { } next)
                 {
                     redirects++;
@@ -197,14 +198,17 @@ public sealed class RuntimeEngine
         }
     }
 
-    /// <summary>Drives every entry of a graph. Returns true when the run ends here (terminal branch or error termination).</summary>
-    private async Task<bool> RunGraphAsync(
+    /// <summary>
+    /// Drives every entry of a graph. Returns whether the run ends here (terminal branch or error termination) and
+    /// the chain value left for the next entry.
+    /// </summary>
+    private async Task<(bool Terminated, object? Current)> RunGraphAsync(
         CompiledGraph? graph, IRuntimeContext? context,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
         CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done,
-        ExecutionCheckpoint? resumeFrom = null)
+        object? current, ExecutionCheckpoint? resumeFrom = null)
     {
-        if (graph is null || context is null) return false;
+        if (graph is null || context is null) return (false, current);
         foreach (var entry in graph.Entries)
         {
             ct.ThrowIfCancellationRequested();
@@ -213,32 +217,35 @@ public sealed class RuntimeEngine
             switch (entry)
             {
                 case ChainSegment exec:
-                    terminated = await RunExecuteAsync(exec, context, bindings, ct, redirectTarget, done);
+                    (terminated, current) = await RunExecuteAsync(exec, context, bindings, ct, redirectTarget, done, current);
                     break;
                 case BranchSegment branch:
-                    terminated = await RunBranchAsync(branch, context, bindings, ct, redirectTarget, done);
+                    (terminated, current) = await RunBranchAsync(branch, context, bindings, ct, redirectTarget, done, current);
                     break;
                 case ParallelSegment parallel:
-                    terminated = await RunParallelAsync(parallel, context, bindings, ct, redirectTarget, done);
+                    (terminated, current) = await RunParallelAsync(parallel, context, bindings, ct, redirectTarget, done, current);
                     break;
                 case PlanSegment plan:
                     // 通用执行器接管整份计划（含重定向与检查点）；它不设置 PendingRedirectTarget，
-                    // 因此外层重定向循环只驱动这一趟。
+                    // 因此外层重定向循环只驱动这一趟。计划自己把当前载荷写进会话的 Result。
                     if (plan.Plan is not { } graphPlan)
                         throw new NotSupportedException("PlanSegment has no plan.");
+                    // 计划从进入这一段的链式载荷起步（与旧的「把当前载荷写进会话」等价）。
+                    SetSeed(context, current);
                     terminated = await RunPlanAsync(graphPlan, context, ct, resumeFrom);
+                    current = ResultOf(context);
                     break;
                 default:
                     // 未知段以前会被静默忽略，检查点形状也因此少算节点；改成显式失败。
                     throw new NotSupportedException(
                         $"Unsupported compiled segment '{entry.GetType().Name}'.");
             }
-            if (terminated) return true;
+            if (terminated) return (true, current);
 
             // 本趟已经请求回退：后面的 entry 属于下一趟从 target 起的重算，这一趟不再继续驱动。
-            if (context.PendingRedirectTarget is not null) return false;
+            if (context.PendingRedirectTarget is not null) return (false, current);
         }
-        return false;
+        return (false, current);
     }
 
     /// <summary>
@@ -248,10 +255,10 @@ public sealed class RuntimeEngine
     /// order and sets on <see cref="IRedirectState.PendingRedirectTarget"/> so RunAsync re-runs the whole graph
     /// from there; without it the flow ends with status -1. Returns true when the flow ends early.
     /// </summary>
-    private async Task<bool> RunExecuteAsync(
+    private async Task<(bool Terminated, object? Current)> RunExecuteAsync(
         ChainSegment exec, IRuntimeContext context,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
-        CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done)
+        CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done, object? current)
     {
         var capabilities = context as IRuntimeServices;
         var state = context as IRuntimeState;
@@ -265,10 +272,13 @@ public sealed class RuntimeEngine
             // Cross-chain redirect skip semantics: nodes before the target are not driven.
             if (redirectTarget is int t && order < t)
             {
-                // 跳过不等于没发生：目标读的是链式 Data，不是产物表。把被跳节点的产物按顺序补回 Data，
-                // 目标才拿到与上一趟相同的载荷；不补时它拿到的是上一趟结尾留下的 null。
+                // 跳过不等于没发生：目标读的是链式载荷，不是产物表。把被跳节点的产物按顺序补回链式载荷，
+                // 目标才拿到与上一趟相同的输入；不补时它拿到的是上一趟结尾留下的 null。
                 if (state is not null && state.TryGetRegisteredOutput(node, out var preserved))
-                    context.Data = preserved;
+                {
+                    current = preserved;
+                    SetResult(context, current);
+                }
                 ObserveComponent(context, PipelineObservationKind.NodeSkipped, node, message: "redirect prefix");
                 continue;
             }
@@ -283,10 +293,14 @@ public sealed class RuntimeEngine
 
             context.NodeIndex = i;
             context.RedirectRequested = false;   // 一并清掉 ReportedLevel（派生属性）
+            // 链式输入：单到达。汇合节点会由驱动用声明的输入集合换成 Many，这里只准备单输入视图。
+            SetInput(context, NodeInput.Single(new InputArrival(value: current)));
             ExecutionReportLevel? reported;
+            object? drivenValue = current;
             try
             {
                 var drive = await DriveAsync(node, context, bindings, ct);
+                drivenValue = drive.Value;
                 reported = drive.Error is null ? drive.ReportedLevel : ExecutionReportLevel.Error;
             }
             catch (OperationCanceledException)
@@ -295,9 +309,12 @@ public sealed class RuntimeEngine
             }
             catch (Exception)
             {
-                // 驱动入口外的异常（例如暂停门自己抛出）同样按 Error 档处理。
+                // 驱动入口外的异常（例如暂停门自己抛出）同样按 Error 档处理；载荷保持不变。
                 reported = ExecutionReportLevel.Error;
             }
+
+            current = drivenValue;
+            SetResult(context, current);
 
             // 只是提醒：值照常传下去，运行继续，连 ResolveRedirect 都不问 —— 没出问题就没有要改的路线。
             if (reported is null or ExecutionReportLevel.Warning) continue;
@@ -326,7 +343,7 @@ public sealed class RuntimeEngine
                 context.CurrentOrder = -1;
                 context.EndedWithError = true;
                 await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Redirect, node, ex.Message, ex, ct);
-                return true;
+                return (true, current);
             }
 
             if (!signalHandled)
@@ -348,7 +365,7 @@ public sealed class RuntimeEngine
                         context.CurrentOrder = -1;
                         context.EndedWithError = true;
                         await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Redirect, node, ex.Message, ex, ct);
-                        return true;
+                        return (true, current);
                     }
 
                     if (hostTarget is not null)
@@ -371,7 +388,7 @@ public sealed class RuntimeEngine
                 context.EndedWithError = true;
                 await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Node, node,
                     "Node reported an error but did not answer ResolveRedirect; the flow ends (status -1).", null, ct);
-                return true;
+                return (true, current);
             }
 
             // 契约说「我也没办法」：不是错误，值照常往下走。
@@ -393,7 +410,7 @@ public sealed class RuntimeEngine
             // 继续驱动只会先做一遍副作用 —— demo 里正是它让没被选中的报告节点也跑成 Completed。
             break;
         }
-        return false;
+        return (false, current);
     }
 
     /// <summary>
@@ -401,12 +418,12 @@ public sealed class RuntimeEngine
     /// node before the target, and nodes before the target are the preserved prefix — while a redirect aimed
     /// <b>inside</b> the branch still enters it, so the nodes at and after the target are driven again.
     /// </summary>
-    private async Task<bool> RunBranchAsync(
+    private async Task<(bool Terminated, object? Current)> RunBranchAsync(
         BranchSegment branch, IRuntimeContext context,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
-        CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done)
+        CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done, object? current)
     {
-        if (branch.Router is null) return false;
+        if (branch.Router is null) return (false, current);
         var capabilities = context as IRuntimeServices;
         var state = context as IRuntimeState;
         var routerOrder = NodeOrder(bindings, branch.Router);
@@ -417,15 +434,19 @@ public sealed class RuntimeEngine
         // 目标正好是路由器时也走这一支：**只重选路、不重算**（路由器自己的 ReceiveAsync 不驱动）。
         if (redirectTarget is not int target || target < routerOrder)
         {
+            SetInput(context, NodeInput.Single(new InputArrival(value: current)));
             var drive = await DriveAsync(branch.Router, context, bindings, ct);
             // 路由器驱动失败在原实现里会穿出 RunBranchAsync；保持原样，通用执行器才改用返回结果。
             if (drive.Error is { } routerFailure)
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(routerFailure).Throw();
+            current = drive.Value;
+            SetResult(context, current);
         }
         else if (state is not null && state.TryGetRegisteredOutput(branch.Router, out var routerOutput))
         {
             // 路由器被跳过（目标在它之后，或目标就是它）时，分支的输入就是它上一趟的输出。
-            context.Data = routerOutput;
+            current = routerOutput;
+            SetResult(context, current);
         }
 
         if (branch.Router is { } routerNode)
@@ -458,7 +479,7 @@ public sealed class RuntimeEngine
                 context.CurrentOrder = -1;
                 context.EndedWithError = true;
                 await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Router, branch.Router, ex.Message, ex, ct);
-                return true;
+                return (true, current);
             }
 
             context.BranchKey = key;
@@ -466,12 +487,12 @@ public sealed class RuntimeEngine
             if (chosen is null || chosen.IsTerminal)
             {
                 context.Log($"Branch '{key}' has no downstream node; the run ends.");
-                return true;
+                return (true, current);
             }
             if (chosen.Graph is not null)
-                return await RunGraphAsync(chosen.Graph, context, bindings, ct, redirectTarget, done, null);
+                return await RunGraphAsync(chosen.Graph, context, bindings, ct, redirectTarget, done, current);
         }
-        return false;
+        return (false, current);
     }
 
     /// <summary>
@@ -501,22 +522,19 @@ public sealed class RuntimeEngine
     /// stay meaningful; do not reintroduce a per-branch buffer.
     /// </para>
     /// </summary>
-    private async Task<bool> RunParallelAsync(
+    private async Task<(bool Terminated, object? Current)> RunParallelAsync(
         ParallelSegment parallel, IRuntimeContext context,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
-        CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done)
+        CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done, object? current)
     {
-        var sourceData = context.Data;   // the fan-out source's output, broadcast to every branch
+        var sourceData = current;   // the fan-out source's output, broadcast to every branch
         var branches = parallel.Branches;
         var count = branches.Count;
 
         // No branch, or one: nothing to interleave and nothing to merge, so keep the plain path.
-        if (count == 0) return false;
+        if (count == 0) return (false, current);
         if (count == 1)
-        {
-            context.Data = sourceData;
-            return await RunGraphAsync(branches[0], context, bindings, ct, redirectTarget, done, null);
-        }
+            return await RunGraphAsync(branches[0], context, bindings, ct, redirectTarget, done, sourceData);
 
         // The cap is per group and comes from the optional capability interface; a context that does not
         // implement it simply runs uncapped.
@@ -526,11 +544,16 @@ public sealed class RuntimeEngine
         using var gate = limit is int n && n > 0 ? new SemaphoreSlim(n, n) : null;
 
         var branchContexts = new BranchRuntimeContext[count];
-        var tasks = new Task<bool>[count];
+        var tasks = new Task<(bool Terminated, object? Current)>[count];
         for (int i = 0; i < count; i++)
         {
-            branchContexts[i] = new BranchRuntimeContext(context) { Data = sourceData };
-            tasks[i] = RunOneBranchAsync(branches[i], branchContexts[i], bindings, i, ct, redirectTarget, done, gate);
+            branchContexts[i] = new BranchRuntimeContext(context)
+            {
+                Seed = sourceData,
+                Result = sourceData,
+                Input = NodeInput.Single(new InputArrival(value: sourceData)),
+            };
+            tasks[i] = RunOneBranchAsync(branches[i], branchContexts[i], bindings, i, ct, redirectTarget, done, sourceData, gate);
         }
 
         var terminated = await Task.WhenAll(tasks);
@@ -562,26 +585,28 @@ public sealed class RuntimeEngine
             if (branchContexts[i].EndedWithError) context.EndedWithError = true;
         }
 
-        context.Data = branchContexts[count - 1].Data;   // what the sequential loop used to leave behind
+        current = branchContexts[count - 1].Result;   // what the sequential loop used to leave behind
+        SetResult(context, current);
 
         // 检查点只在组边界保存：分支内部逐节点保存会混入某一支的载荷与半组产物。
         // 已经请求重定向的这一趟不算完成，不写一个会被下一趟覆盖的恢复点。
         if (context.PendingRedirectTarget is null)
             await SaveCheckpointAsync(capabilities, state, context, ct, force: true);
 
-        foreach (var ended in terminated)
-            if (ended) return true;
-        return false;
+        foreach (var (ended, _) in terminated)
+            if (ended) return (true, current);
+        return (false, current);
     }
 
     /// <summary>
     /// Runs one branch against its own <see cref="BranchRuntimeContext"/>, waiting on the group's concurrency
     /// gate first when the host set a cap (the cap bounds one fan-out, not the run).
     /// </summary>
-    private async Task<bool> RunOneBranchAsync(
+    private async Task<(bool Terminated, object? Current)> RunOneBranchAsync(
         CompiledGraph branch, BranchRuntimeContext branchContext,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
-        int index, CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done, SemaphoreSlim? gate)
+        int index, CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done,
+        object? current, SemaphoreSlim? gate)
     {
         if (gate is not null) await gate.WaitAsync(ct);
         var started = Stopwatch.GetTimestamp();
@@ -591,7 +616,7 @@ public sealed class RuntimeEngine
                 branchContext as IRuntimeServices,
                 branchContext as IRuntimeState,
                 branchContext, ExecutionObservationKind.BranchStarted, null, $"branch {index}", TimeSpan.Zero, ct);
-            return await RunGraphAsync(branch, branchContext, bindings, ct, redirectTarget, done, null);
+            return await RunGraphAsync(branch, branchContext, bindings, ct, redirectTarget, done, current);
         }
         finally
         {
@@ -620,6 +645,56 @@ public sealed class RuntimeEngine
         INodeComponent node, IRuntimeContext context,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings, CancellationToken ct)
         => DefaultNodeDriver.Instance.DriveCoreAsync(node, context, bindings, plan: null, ct);
+
+    // 会话载荷只放在具体会话上（IRuntimeContext 不新增成员，避免破坏外部实现）。分支门面自带一份；
+    // 其它实现没有这两个通道，引擎仍用局部变量把链式载荷传下去，只是宿主看不到镜像。
+    internal static object? SeedOf(IRuntimeContext context)
+        => context switch
+        {
+            RuntimeContext runtime => runtime.Seed,
+            BranchRuntimeContext branch => branch.Seed,
+            _ => null,
+        };
+
+    internal static object? ResultOf(IRuntimeContext context)
+        => context switch
+        {
+            RuntimeContext runtime => runtime.Result,
+            BranchRuntimeContext branch => branch.Result,
+            _ => null,
+        };
+
+    // 节点输入只在引擎侧写：节点合约保持只读，自定义 IRuntimeContext 实现 IInputSettable 才能被驱动。
+    internal static void SetInput(IRuntimeContext context, NodeInput input)
+    {
+        if (context is IInputSettable settable) settable.Input = input;
+    }
+
+    internal static void SetResult(IRuntimeContext context, object? value)
+    {
+        switch (context)
+        {
+            case RuntimeContext runtime:
+                runtime.Result = value;
+                break;
+            case BranchRuntimeContext branch:
+                branch.Result = value;
+                break;
+        }
+    }
+
+    internal static void SetSeed(IRuntimeContext context, object? value)
+    {
+        switch (context)
+        {
+            case RuntimeContext runtime:
+                runtime.Seed = value;
+                break;
+            case BranchRuntimeContext branch:
+                branch.Seed = value;
+                break;
+        }
+    }
 
     internal static IEngineSignalPort SignalPortOf(IRuntimeContext context)
         => (context as RuntimeContext)?.SignalPort ?? DefaultEngineSignalPort.Instance;
@@ -926,7 +1001,9 @@ public sealed class RuntimeEngine
     {
         context.Attempt = checkpoint.Attempt;
         context.ActiveRedirectTarget = checkpoint.ActiveRedirectTarget;
-        context.Data = checkpoint.Data;
+        // 检查点的 Data 是会话结果，不是节点输入：铺回 Result，并作为恢复后那一趟的链式起点。
+        SetResult(context, checkpoint.Data);
+        SetSeed(context, checkpoint.Data);
 
         var done = new HashSet<INodeComponent>(WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
         if (checkpoint.Outputs.Count == 0) return done;

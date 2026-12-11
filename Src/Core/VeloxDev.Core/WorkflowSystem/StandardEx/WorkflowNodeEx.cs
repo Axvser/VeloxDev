@@ -202,8 +202,8 @@ public static class WorkflowNodeEx
                 if (receiverNode is null) continue;
 
                 // First build the task context for this delivery, then use it for runtime real-time validation (a failed validation is treated as unconnected).
-                var ctx = new TaskContext(parameter, sender, receiver);
-                if (!await ValidateEdgeAsync(sourceNode, sender, receiver, parameter, ctx, ct).ConfigureAwait(false))
+                var ctx = new TaskContext(NodeInput.Single(new InputArrival(value: parameter)), sender, receiver);
+                if (!await ValidateEdgeAsync(sourceNode, sender, receiver, ctx, ct).ConfigureAwait(false))
                     continue;
 
                 nodes.Add((receiverNode, ctx));
@@ -235,8 +235,8 @@ public static class WorkflowNodeEx
                 if (senderNode is null) continue;
 
                 // First build the task context for this delivery, then use it for runtime real-time validation (a failed validation is treated as unconnected).
-                var ctx = new TaskContext(parameter, sender, receiver);
-                if (!await ValidateEdgeAsync(sourceNode, sender, receiver, parameter, ctx, ct).ConfigureAwait(false))
+                var ctx = new TaskContext(NodeInput.Single(new InputArrival(value: parameter)), sender, receiver);
+                if (!await ValidateEdgeAsync(sourceNode, sender, receiver, ctx, ct).ConfigureAwait(false))
                     continue;
 
                 nodes.Add((senderNode, ctx));
@@ -494,16 +494,16 @@ public static class WorkflowNodeEx
         INodeComponent node,
         ISlotComponent sender,
         ISlotComponent receiver,
-        object? data,
         IAccessContext access,
         CancellationToken ct)
     {
-        var signal = new RuntimeValidateEdgeSignal(sender, receiver, data);
+        var payload = access.Value;
+        var signal = new RuntimeValidateEdgeSignal(sender, receiver, payload);
         var response = await DefaultEngineSignalPort.Instance.SendAsync(
             node,
             signal,
             new EngineSignalContext(
-                signal, node, access, null, access as ITaskContext, data, NoOpEngineSignalPublisher.Instance),
+                signal, node, access, null, access as ITaskContext, payload, NoOpEngineSignalPublisher.Instance),
             ct).ConfigureAwait(false);
 
         return !response.Handled || response.Value;

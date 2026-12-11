@@ -13,9 +13,10 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// attempt at this change failed exactly there, and the engine's existing redirect/prefix tests caught it.
 /// </para>
 /// <para>
-/// So each branch gets its own object instead. It owns the payload, the redirect request and the progress
-/// position; identity, the log, the output registry and the shared variables are forwarded to the session the host
-/// created. Progress is aggregated at the group boundary, so a sibling cannot overwrite what the session shows.
+/// So each branch gets its own object instead. It owns the node input, the current payload, the redirect request and
+/// the progress position; identity, the log, the output registry and the shared variables are forwarded to the
+/// session the host created. Progress is aggregated at the group boundary, so a sibling cannot overwrite what the
+/// session shows.
 /// Forwarding the log rather than buffering it is deliberate: the run's lines must read in the order they
 /// happened, interleaved branches included, so that a file-backed <see cref="ILogWriter"/> and
 /// <see cref="IRunLog.Logs"/> tell exactly the same story. That is also what keeps the host's single
@@ -27,8 +28,8 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <c>EntrySemanticsTests.OneRunSession_IsInjectedAsTheSameInstance_ToEveryNode</c> pins.
 /// </para>
 /// </summary>
-internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeContext, IIdempotentTaskContext,
-    IRuntimeServices, IRuntimeState, IBranchExecutionScope, IRunServiceHost
+internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeContext, IInputSettable,
+    IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IBranchExecutionScope, IRunServiceHost
 {
     private readonly IRuntimeContext _session = session;
 
@@ -62,9 +63,18 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
     // These are the four a sibling could otherwise overwrite between our await and our node's read.
 
     /// <inheritdoc />
-    public object? Data { get; set; }
+    public NodeInput Input { get; set; }
 
-    // 这次驱动报了什么级别。分支私有，与 Data / RedirectRequested 同理：两个分支交错时报的级别不是同一个。
+    /// <inheritdoc />
+    public object? Value => null;
+
+    /// <summary>The branch's current payload, threaded by the engine within this branch.</summary>
+    public object? Result { get; set; }
+
+    /// <summary>The value this branch started from (the fan-out source's output).</summary>
+    public object? Seed { get; set; }
+
+    // 这次驱动报了什么级别。分支私有，与 Input / Result / RedirectRequested 同理：两个分支交错时报的级别不是同一个。
     internal ExecutionReportLevel? ReportedLevel { get; set; }
 
     /// <inheritdoc />

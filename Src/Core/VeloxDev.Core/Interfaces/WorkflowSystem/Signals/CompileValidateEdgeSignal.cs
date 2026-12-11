@@ -15,8 +15,8 @@ public readonly struct CompileValidateEdgeSignal(
     /// <summary>The receiver slot.</summary>
     public ISlotComponent Receiver { get; } = receiver;
 
-    /// <summary>The payload.</summary>
-    public object? Data { get; } = data;
+    /// <summary>The edge payload.</summary>
+    public object? Value { get; } = data;
 
     /// <inheritdoc />
     public EngineSignalKind Kind => EngineSignalKind.CompileValidateEdge;

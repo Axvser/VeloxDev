@@ -203,14 +203,8 @@
       <Text>Receiver input slot (downstream), nullable</Text>
     </Member>
   </Type>
-  <Type name="VeloxDev.WorkflowSystem.IContext">
-    <Text>Root contract of the workflow context hierarchy, carrying a universal payload Data (nullable).</Text>
-    <Member name="Data">
-      <Text>Payload data (nullable): real data at runtime, always null at compile time</Text>
-    </Member>
-  </Type>
   <Type name="VeloxDev.WorkflowSystem.ITaskContext">
-    <Text>Dataflow task context; the input contract of ReceiveCommand → Helper.ReceiveAsync.</Text>
+    <Text>Dataflow task context; the input contract of ReceiveCommand → Helper.ReceiveAsync. The node input is NodeInput Input.</Text>
   </Type>
   <Type name="VeloxDev.WorkflowSystem.IWorkflowGridDecorator">
     <Text>Workflow grid-decorator data-exchange contract: receives scroll and content offsets for grid + ruler painting</Text>
@@ -221,7 +215,7 @@
   <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.ICompileContext">
     <Text>Compile-time identity context: fixed Order / in-chain index ChainIndex / sub-graph Offset</Text>
     <Member name="InputNodes">
-      <Text>Join-point input source nodes: when Count &gt; 1 the runtime aggregates each upstream output into a read-only GroupData dictionary injected as Data; null on chained/single-input nodes</Text>
+      <Text>Join-point input source nodes: when Count &gt; 1 the runtime aggregates each upstream output into a NodeInput join input; null on chained/single-input nodes</Text>
     </Member>
   </Type>
   <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.RouterCompileMode">
@@ -231,7 +225,7 @@
     <Text>Compiler runtime session context: UID/logs/shared variables/execution position, passed to nodes as the task context during compiled runs</Text>
   </Type>
   <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.IDataflowContext">
-    <Text>The chained payload and the output registry used by join points</Text>
+    <Text>The output registry used to build a join point's NodeInput</Text>
     <Member name="RegisterOutput">
       <Text>Register a node's output for this run stamped with the current attempt: the engine writes it after driving each node, and multi-input joins aggregate per input group</Text>
     </Member>
@@ -239,7 +233,7 @@
       <Text>Clear the product registry once at the start of each RunAsync (not cleared on redirect re-runs; stale outputs are filtered by pass stamp)</Text>
     </Member>
     <Member name="CollectGroupedInputs">
-      <Text>Collect outputs for a group of input nodes as IGroupData: only this pass's outputs plus the contract-preserved prefix before the redirect target; unregistered sources are absent</Text>
+      <Text>Collect outputs for a group of input nodes as a node-keyed dictionary: only this pass's outputs plus the contract-preserved prefix before the redirect target; unregistered sources are absent</Text>
     </Member>
   </Type>
   <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.IRedirectState">
@@ -247,9 +241,6 @@
     <Member name="ActiveRedirectTarget">
       <Text>Active redirect target Order set by the engine at the start of each pass (null on the first pass); the output collector uses it to distinguish contract-preserved prefix from stale branches</Text>
     </Member>
-  </Type>
-  <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.IGroupData">
-    <Text>Group data: multi-input join reads each upstream node's output as a read-only dictionary (Key=source node reference, Value=its output this run)</Text>
   </Type>
   <Type name="VeloxDev.WorkflowSystem.Anchor">
     <Text>Used to describe the spatial position of components in the workflow system</Text>

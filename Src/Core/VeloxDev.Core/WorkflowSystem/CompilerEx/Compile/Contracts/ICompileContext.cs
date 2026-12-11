@@ -20,9 +20,8 @@ public interface ICompileContext : IAccessContext
 
     /// <summary>
     /// Join-point input source nodes (registered from each branch's exit at compile-time). When Count &gt; 1,
-    /// the runtime aggregates each upstream output into a <see cref="GroupData"/> injected as
-    /// <see cref="ITaskContext.Data"/>; null on chained/single-input nodes, preserving bare Data chaining
-    /// semantics.
+    /// the runtime aggregates each upstream output into a <see cref="NodeInput"/> join input; null on
+    /// chained/single-input nodes, where the chain drives a single-arrival input.
     /// </summary>
     IReadOnlyList<INodeComponent>? InputNodes { get; set; }
 }

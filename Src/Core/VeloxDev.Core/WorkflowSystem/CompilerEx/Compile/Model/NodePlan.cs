@@ -61,7 +61,7 @@ public sealed class NodePlan
     /// <summary>The global drive order.</summary>
     public int Order { get; set; }
 
-    /// <summary>The upstream sources a join aggregates into <see cref="IGroupData"/>.</summary>
+    /// <summary>The upstream sources a join aggregates into a <see cref="NodeInput"/>.</summary>
     public IReadOnlyList<INodeComponent> InputNodes { get; set; } = [];
 
     /// <summary>The incoming edges, in plan order.</summary>
