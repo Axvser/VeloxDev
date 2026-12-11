@@ -1,4 +1,6 @@
 ﻿using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -258,6 +260,22 @@ namespace VeloxDev.Generators.Base
 
         /// <summary>The name of the generated reader class for this type.</summary>
         internal string ReaderClassName { get; set; } = string.Empty;
+
+        /// <summary>
+        /// The constructor <c>Create()</c> activates when the type has no public parameterless one, or
+        /// <see langword="null"/> when <c>Create()</c> uses <c>new T()</c> (or cannot construct the type).
+        /// </summary>
+        internal IMethodSymbol? ActivationConstructor { get; set; }
+
+        /// <summary>Whether <see cref="ActivationConstructor"/> is non-public and needs the non-public overload.</summary>
+        internal bool ActivationIsNonPublic { get; set; }
+
+        /// <summary>
+        /// The documented members the activation constructor assigns from its parameters, in assignment order.
+        /// The reader assigns these before the remaining members so a setter that depends on one of them sees the
+        /// restored value rather than the constructor's default.
+        /// </summary>
+        internal IReadOnlyList<string> ConstructorInitializedMembers { get; set; } = [];
 
         /// <summary>
         /// Every member the type requires, its own and its bases'. Kept apart from <see cref="Members"/> because
@@ -784,6 +802,7 @@ namespace VeloxDev.Generators.Base
         {
             // notices 传 null：闭包那一趟已经为每个类型报过一次成员级的诊断，这里再报就是同一个毛病说两遍。
             var members = ReadMembers(symbol, contracts, assembly, notices: null).ToList();
+            var activation = SelectActivation(symbol, members, notices);
             if (members.Count == 0) return null;
 
             return new VeloxJsonType(
@@ -793,12 +812,244 @@ namespace VeloxDev.Generators.Base
                 members,
                 DeclaredIn(symbol, assembly))
             {
+                ActivationConstructor = activation.Constructor,
+                ActivationIsNonPublic = activation.NonPublic,
+                ConstructorInitializedMembers = activation.Members,
                 RequiredMembers = RequiredMembers.NamesOf(symbol),
                 Serializing = ReadHooks(symbol, OnSerializingAttributeName, notices, assembly),
                 Serialized = ReadHooks(symbol, OnSerializedAttributeName, notices, assembly),
                 Deserializing = ReadHooks(symbol, OnDeserializingAttributeName, notices, assembly),
                 Deserialized = ReadHooks(symbol, OnDeserializedAttributeName, notices, assembly),
             };
+        }
+
+        /// <summary>
+        /// Chooses the constructor <c>Create()</c> activates when the type has no public parameterless one, and
+        /// reports the constructors that do more than assign their parameters.
+        /// </summary>
+        /// <remarks>
+        /// A class gets activation only when it has a public parameterized constructor or a non-public
+        /// parameterless one. Several public constructors are allowed: a pure initializer wins, and the first
+        /// declaration is the fallback; the ambiguity is reported. A non-public parameterized constructor has no
+        /// simple <c>Activator</c> overload, so that type stays write-only and is reported.
+        /// </remarks>
+        private static (IMethodSymbol? Constructor, bool NonPublic, IReadOnlyList<string> Members) SelectActivation(
+            INamedTypeSymbol symbol, IReadOnlyList<VeloxJsonMember> members, List<Diagnostic> notices)
+        {
+            if (symbol.TypeKind == TypeKind.Struct
+                || symbol.InstanceConstructors.Any(ctor =>
+                    ctor.Parameters.Length == 0 && ctor.DeclaredAccessibility == Accessibility.Public))
+                return (null, false, []);
+
+            var publicConstructors = symbol.InstanceConstructors
+                .Where(ctor => ctor.Parameters.Length > 0 && ctor.DeclaredAccessibility == Accessibility.Public)
+                .ToList();
+
+            if (publicConstructors.Count > 0)
+            {
+                var analyses = publicConstructors
+                    .Select(ctor => (Constructor: ctor, Analysis: AnalyzeConstructor(symbol, ctor)))
+                    .ToList();
+                var pure = analyses.Where(static pair => pair.Analysis.IsPure).ToList();
+                var selected = pure.Count > 0 ? pure[0] : analyses[0];
+
+                if (publicConstructors.Count > 1)
+                {
+                    notices.Add(Diagnostic.Create(
+                        Diagnostics.AmbiguousArchiveConstructor,
+                        selected.Constructor.Locations.FirstOrDefault(),
+                        symbol.ToDisplayString(),
+                        selected.Constructor.ToDisplayString()));
+                }
+
+                if (!selected.Analysis.IsPure)
+                {
+                    notices.Add(Diagnostic.Create(
+                        Diagnostics.RiskyArchiveConstructor,
+                        selected.Constructor.Locations.FirstOrDefault(),
+                        symbol.ToDisplayString(),
+                        selected.Constructor.ToDisplayString(),
+                        selected.Analysis.Risk ?? "the constructor does more than assign its parameters"));
+                }
+
+                return (selected.Constructor, false, ToDocumentMembers(selected.Analysis.Members, members));
+            }
+
+            var nonPublicParameterless = symbol.InstanceConstructors.FirstOrDefault(ctor =>
+                ctor.Parameters.Length == 0 && ctor.DeclaredAccessibility != Accessibility.Public);
+            if (nonPublicParameterless is not null)
+            {
+                var analysis = AnalyzeConstructor(symbol, nonPublicParameterless);
+                if (!analysis.IsPure)
+                {
+                    notices.Add(Diagnostic.Create(
+                        Diagnostics.RiskyArchiveConstructor,
+                        nonPublicParameterless.Locations.FirstOrDefault(),
+                        symbol.ToDisplayString(),
+                        nonPublicParameterless.ToDisplayString(),
+                        analysis.Risk ?? "the constructor does more than assign its parameters"));
+                }
+
+                return (nonPublicParameterless, true, ToDocumentMembers(analysis.Members, members));
+            }
+
+            notices.Add(Diagnostic.Create(
+                Diagnostics.NoUsableArchiveConstructor,
+                symbol.Locations.FirstOrDefault(),
+                symbol.ToDisplayString(),
+                "it has no public constructor and no non-public parameterless constructor"));
+            return (null, false, []);
+        }
+
+        private static IReadOnlyList<string> ToDocumentMembers(
+            IReadOnlyList<string> targets, IReadOnlyList<VeloxJsonMember> members)
+            => targets
+                .Select(target => members.FirstOrDefault(member =>
+                    System.StringComparer.OrdinalIgnoreCase.Equals(member.Name, target))?.Name)
+                .Where(static name => name is not null)
+                .Select(static name => name!)
+                .Distinct(System.StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+        /// <summary>
+        /// Classifies a constructor as a pure initializer, the members it initializes, and the first reason it is
+        /// not one.
+        /// </summary>
+        /// <remarks>
+        /// Pure means the body only assigns a parameter or a constant to one of the type's own members, and the
+        /// member's setter (when hand-written) does nothing else. Anything that computes, calls, validates,
+        /// subscribes or writes outside the instance is a risk: the archive calls the constructor with default
+        /// arguments, so such a constructor sees the wrong values and may leave effects behind.
+        /// </remarks>
+        private static (bool IsPure, List<string> Members, string? Risk) AnalyzeConstructor(
+            INamedTypeSymbol type, IMethodSymbol constructor)
+        {
+            var initialized = new List<string>();
+            var syntax = constructor.DeclaringSyntaxReferences
+                .Select(static reference => reference.GetSyntax())
+                .OfType<ConstructorDeclarationSyntax>()
+                .FirstOrDefault();
+            if (syntax is null) return (true, initialized, null);
+
+            if (syntax.Initializer is { } initializer)
+            {
+                if (initializer.ThisOrBaseKeyword.IsKind(SyntaxKind.ThisKeyword))
+                    return (false, initialized, "it chains to another constructor with this(...)");
+                if (initializer.ArgumentList.Arguments.Count > 0)
+                    return (false, initialized, "it passes arguments to a base constructor");
+            }
+
+            if (syntax.ExpressionBody is { } expressionBody)
+            {
+                return expressionBody.Expression is AssignmentExpressionSyntax assignment
+                    ? AnalyzeAssignment(type, constructor, assignment, initialized)
+                    : (false, initialized, "its expression body is not a simple assignment");
+            }
+
+            if (syntax.Body is null) return (true, initialized, null);
+
+            foreach (var statement in syntax.Body.Statements)
+            {
+                if (statement is not ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax assignment }
+                    || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression))
+                {
+                    return (false, initialized, "it contains a statement that is not a simple assignment");
+                }
+
+                var result = AnalyzeAssignment(type, constructor, assignment, initialized);
+                if (!result.IsPure) return result;
+            }
+
+            return (true, initialized, null);
+        }
+
+        private static (bool IsPure, List<string> Members, string? Risk) AnalyzeAssignment(
+            INamedTypeSymbol type, IMethodSymbol constructor, AssignmentExpressionSyntax assignment, List<string> initialized)
+        {
+            var targetName = assignment.Left switch
+            {
+                IdentifierNameSyntax identifier => identifier.Identifier.Text,
+                MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax } access => access.Name.Identifier.Text,
+                _ => null,
+            };
+
+            if (targetName is null)
+                return (false, initialized, "it assigns something other than one of the type's own members");
+
+            var member = FindMember(type, targetName);
+            if (member is null)
+                return (false, initialized, $"it assigns '{targetName}', which is not a member of the type");
+
+            var (memberName, memberSymbol) = member.Value;
+            if (memberSymbol is IPropertySymbol property && HasNonTrivialSetter(property))
+                return (false, initialized, $"the setter of '{property.Name}' does more than assign a value");
+
+            var right = Unwrap(assignment.Right);
+            var valueIsParameter = right is IdentifierNameSyntax identifierName
+                                   && constructor.Parameters.Any(parameter => parameter.Name == identifierName.Identifier.Text);
+            var valueIsConstant = right is LiteralExpressionSyntax or DefaultExpressionSyntax
+                                  || right is PrefixUnaryExpressionSyntax { Operand: LiteralExpressionSyntax };
+
+            if (!valueIsParameter && !valueIsConstant)
+                return (false, initialized, "a parameter is transformed or another value is computed");
+
+            initialized.Add(memberName);
+            return (true, initialized, null);
+        }
+
+        private static ExpressionSyntax Unwrap(ExpressionSyntax expression)
+            => expression is ParenthesizedExpressionSyntax parenthesized ? Unwrap(parenthesized.Expression) : expression;
+
+        private static bool HasNonTrivialSetter(IPropertySymbol property)
+        {
+            var setter = property.SetMethod;
+            if (setter is null) return false;
+
+            var syntax = setter.DeclaringSyntaxReferences
+                .Select(static reference => reference.GetSyntax())
+                .OfType<AccessorDeclarationSyntax>()
+                .FirstOrDefault();
+            if (syntax is null) return false;
+
+            if (syntax.ExpressionBody is { } expressionBody)
+                return expressionBody.Expression is not AssignmentExpressionSyntax;
+            if (syntax.Body is null) return false;
+
+            return syntax.Body.Statements.Count != 1
+                   || syntax.Body.Statements[0] is not ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax setterAssignment }
+                   || !setterAssignment.IsKind(SyntaxKind.SimpleAssignmentExpression);
+        }
+
+        private static (string MemberName, ISymbol Symbol)? FindMember(INamedTypeSymbol type, string name)
+        {
+            for (var current = type; current is not null; current = current.BaseType)
+            {
+                if (current.SpecialType == SpecialType.System_Object) break;
+
+                foreach (var symbol in current.GetMembers())
+                {
+                    switch (symbol)
+                    {
+                        case IPropertySymbol property when !property.IsStatic && !property.IsIndexer && property.Name == name:
+                            return (property.Name, property);
+
+                        case IFieldSymbol field when !field.IsStatic:
+                            if (AIContextNaming.HasAttribute(field, VeloxPropertyAttributeName))
+                            {
+                                var promoted = AIContextNaming.PromotedPropertyName(field.Name);
+                                if (!string.IsNullOrEmpty(promoted) && (field.Name == name || promoted == name))
+                                    return (promoted, field);
+                            }
+                            else if (field.Name == name)
+                            {
+                                return (field.Name, field);
+                            }
+                            break;
+                    }
+                }
+            }
+
+            return null;
         }
 
         /// <summary>

@@ -87,3 +87,13 @@
 **它只动单个成员，不动规则**：成员顺序是逐字节契约，`[Archive]` 不重排、不改变其余成员的取舍。改「所有成员」的粒度仍然只有 `SerializationOptions.WithExcludedPropertyTypes`，而且它按**声明类型**精确匹配。
 
 写这个特性时有三个约束（生成器看不见别的生成器、生成器引用不了目标程序集、引用程序集剥非 public 成员），都记在 [pitfalls.md](pitfalls.md) §七。
+
+---
+
+## 四·六、想让没有公开无参构造的类型可读
+
+不用加特性。生成器会选一个 public 构造器（多个时优先纯赋值，否则第一个），`Create()` 用 `Activator` 以参数默认值构造，然后回填可写成员；没有 public 构造器时，非 public 无参构造走 `nonPublic: true`。**构造器只应是赋值**：`Member = param;` / 常量 / `default`，目标是 auto-property、`[VeloxProperty]` 提升属性或字段。
+
+分析器 `VELOX_JSON_CTOR003`（Warning）会指出不纯的构造器：参数转换/计算、方法调用、事件订阅、控制流、`this(...)`/`base(...)`、目标 setter 有逻辑。多个 public 构造器报 `VELOX_JSON_CTOR002`；没有可用构造路径报 `VELOX_JSON_CTOR001`（Info）。
+
+**构造器独有赋值的 get-only 成员读不回来**：它们不进文档，加载后是默认值。构造器是纯赋值时这没有副作用；有实际的转换/调用时分析器会警告。读侧会先回填构造器初始化过的可写成员，再回填其余成员，避免 setter 的时序错误。AOT 已验证 `Activator` 形态可用。
