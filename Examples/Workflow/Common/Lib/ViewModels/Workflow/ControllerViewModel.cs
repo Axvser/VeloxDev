@@ -137,7 +137,7 @@ public partial class ControllerViewModel : ICompileContextSnapshot
 
         // 新一轮先把上一轮的节点状态清掉：节点只在被驱动时写 LastStatus，不清就会把上一个选中分支的
         // Completed 留在画布上 —— 看上去像「一次运行跑了两个终点」。Resume 不清：已完成的节点正是它要继续的证据。
-        if (!resume) ResetRunState(graph);
+        if (!resume) OnHost(() => ResetRunState(graph));
 
         // IsActive 是这里写、别处读的：Blazor 的状态栏与 Stop 按钮直接绑它，树的 IsWorkflowRunning 由它推导。
         // 在此之前它从没被写过，所以状态栏永远显示 Idle、Stop 永远禁用。

@@ -1,4 +1,6 @@
 ﻿using System.ComponentModel;
+using System.Diagnostics;
+using System.Threading;
 using CliWrap;
 using CliWrap.Buffered;
 using VeloxDev.Serialization;
@@ -18,7 +20,22 @@ public class PythonHelper : NodeHelper<PythonScriptNodeViewModel>
     /// <summary>Maximum wall-clock time a single script may take before the run is cancelled.</summary>
     protected virtual TimeSpan Timeout => TimeSpan.FromSeconds(30);
 
-    public override async Task<object?> ReceiveAsync(ITaskContext ctx, CancellationToken ct)
+    // The node's LastStatus / LastRun / LastOutput are bound to the UI, and the engine may drive this body on a
+    // pool continuation. The whole body runs on the context the node was installed on so those writes stay there.
+    private SynchronizationContext? _host;
+
+    /// <inheritdoc />
+    public override void Install(INodeComponent node)
+    {
+        _host = SynchronizationContext.Current;
+        base.Install(node);
+    }
+
+    /// <inheritdoc />
+    public override Task<object?> ReceiveAsync(ITaskContext ctx, CancellationToken ct)
+        => UiDispatch.RunAsync(_host, () => ReceiveCoreAsync(ctx, ct));
+
+    private async Task<object?> ReceiveCoreAsync(ITaskContext ctx, CancellationToken ct)
     {
         if (Component is null) return null;
         var runtime = ctx as IRuntimeContext;
@@ -39,14 +56,18 @@ public class PythonHelper : NodeHelper<PythonScriptNodeViewModel>
         Component.LastStatus = "Running";
         try
         {
-            var raw = await InvokePythonAsync(Component.Script, payload, Component.PythonExecutable, ct);
+            // The probe may start a process; keep it off the UI thread the body runs on.
+            var configured = Component.PythonExecutable;
+            var executable = await Task.Run(() => ResolveExecutable(configured), ct);
+            var raw = await InvokePythonAsync(Component.Script, payload, executable, ct);
             var parsed = ParseResult(raw);
+            var finishedAt = DateTime.Now.ToString("HH:mm:ss");
             Component.LastStatus = "Completed";
-            Component.LastRun = DateTime.Now.ToString("HH:mm:ss");
+            Component.LastRun = finishedAt;
             Component.LastOutput = Truncate(raw);
             if (runtime is not null)
             {
-                runtime.Log($"Python finished in {Component.LastRun}: {Truncate(raw, 200)}");
+                runtime.Log($"Python finished in {finishedAt}: {Truncate(raw, 200)}");
                 await ReportAsync(runtime, parsed);
             }
             return parsed;
@@ -150,6 +171,51 @@ public class PythonHelper : NodeHelper<PythonScriptNodeViewModel>
         map["_attempt"] = runtime?.Attempt ?? 1;
         map["_drive"] = drive;
         return map;
+    }
+
+    // The node's default is bare "python"; on this machine that resolves to the WindowsApps alias, which fails to
+    // start. VELOXDEV_PYTHON wins; otherwise the first candidate that actually answers --version is used.
+    private static readonly Lazy<string> ResolvedInterpreter = new(ResolveInterpreter);
+
+    private static string ResolveExecutable(string configured)
+        => string.Equals(configured, "python", StringComparison.OrdinalIgnoreCase)
+            ? ResolvedInterpreter.Value
+            : configured;
+
+    private static string ResolveInterpreter()
+    {
+        var configured = Environment.GetEnvironmentVariable("VELOXDEV_PYTHON");
+        if (!string.IsNullOrWhiteSpace(configured)) return configured;
+
+        foreach (var candidate in new[] { "python3.11", "python3", "python" })
+            if (CanRun(candidate)) return candidate;
+
+        return "python";
+    }
+
+    private static bool CanRun(string executable)
+    {
+        try
+        {
+            using var probe = Process.Start(new ProcessStartInfo(executable, "--version")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            if (probe is null) return false;
+            if (!probe.WaitForExit(5000))
+            {
+                try { probe.Kill(); } catch { /* already gone */ }
+                return false;
+            }
+            return probe.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>

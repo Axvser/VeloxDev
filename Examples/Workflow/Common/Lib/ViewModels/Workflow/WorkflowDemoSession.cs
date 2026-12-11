@@ -3,6 +3,7 @@ using Demo.ViewModels.Workflow.Helper;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
@@ -253,6 +254,9 @@ public sealed class WorkflowDemoSession : IDisposable
     /// <summary>Every failure the run recorded, as records rather than as lines — the demo's <c>IExecutionErrorSink</c>.</summary>
     public ObservableCollection<ExecutionError> Diagnostics { get; } = [];
 
+    // The engine may report a failure from a pool continuation; the collection is bound to the UI.
+    private readonly SynchronizationContext? _ui = SynchronizationContext.Current;
+
     /// <summary>Where the run's log is appended (the writer is the complete record; the in-memory view is what the UI binds).</summary>
     public string LogPath { get; }
 
@@ -330,7 +334,7 @@ public sealed class WorkflowDemoSession : IDisposable
                     Observe(context, observation, tally);
                 }
             });
-        context.ErrorSink = new DelegateExecutionErrorSink(Diagnostics.Add);
+        context.ErrorSink = new DelegateExecutionErrorSink(error => OnHost(() => Diagnostics.Add(error)));
         context.Compensation = new DelegateExecutionCompensation(
             c => context.Log($"[Compensation] undo {NameOf(c.Node)} (attempt {c.Order})"));
         context.CheckpointStore = Checkpoints;
@@ -384,6 +388,18 @@ public sealed class WorkflowDemoSession : IDisposable
 
     private static string NameOf(INodeComponent node)
         => node is PythonScriptNodeViewModel python ? python.Title : node.GetType().Name;
+
+    private void OnHost(Action action)
+    {
+        var ui = _ui;
+        if (ui is null || ReferenceEquals(SynchronizationContext.Current, ui))
+        {
+            action();
+            return;
+        }
+
+        ui.Post(static state => ((Action)state!)(), action);
+    }
 
     // 运行产物落在这个目录下：与 python 节点的临时文件同处，且不会脏了工作区（demo 从 IDE 启动时工作目录是仓库根）。
     private static string Scratch(string path)

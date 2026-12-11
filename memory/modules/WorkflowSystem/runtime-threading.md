@@ -14,6 +14,7 @@
 - 回到宿主的接缝：驱动后续（`SetResult` / `RegisterOutput` / 重试 / 观察 / 检查点保存）、`RuntimeEngine.ObserveAsync` / `ObserveComponentAsync`（`DispatchIfNotOnCaptured`）、`RuntimeEngine.SaveCheckpointAsync`、`NotifyErrorAsync`。
 - 节点自己调 `ErrorAsync` / `WarnAsync` 时，`RuntimeContext.ReportNodeAsync` 经 `ThreadPoolScheduler.DispatchIfOffloaded` 把 sink 记录送回宿主；`BranchRuntimeContext` 的同类调用由会话方法收口。`Log` / `Set` / `TryGet` 自带锁，仍在池上执行。
 - 捕获上下文为 null 的宿主（无 UI）直接在当前线程执行回调；线程池行为照常。
+- **Inline 不保证节点体从 UI 线程开始**：Agent 的 `StartCompiledWorkflow` 从编组到 UI 的工具调用里启动后台运行，执行器的 `ConfigureAwait(false)` 在第一次真实 `await` 后把后续节点留在池上。写绑定属性的节点 helper 必须在 `Install` 时记下宿主上下文，整段节点体投回去 —— demo 的 `PythonHelper` / `TimerHelper` / `EnumSelectorHelper` 走 `Helper/UiDispatch.cs`；只投递单个属性写会让 `RedirectTo` 等引擎随后读取的状态与 UI 更新产生竞态。
 
 ## 边界
 
