@@ -2451,6 +2451,10 @@ public sealed class WorkflowAgentToolkit : IDisposable
     private readonly object _runsGate = new();
     private int _runCounter;
 
+    // ContinueCompiledWorkflow 没有句柄参数，「上一次运行留下的位置」只能按最近一次会话的存储找。
+    // 宿主可以在 WithSessionConfiguration 里换掉 context.CheckpointStore；这时 scope 的默认存储里没有东西可读。
+    private IExecutionCheckpointStore? _lastCheckpointStore;
+
     private string NextHandle() => $"run-{Interlocked.Increment(ref _runCounter)}";
 
     // 工具操作的门必须就是引擎在等的那把。宿主配了一把我们驱动不了的门时（`DelegateExecutionGate` 之类），
@@ -2529,6 +2533,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
             }
 
             context.CheckpointStore ??= _scope.EffectiveCheckpointStore;          // so ContinueCompiledWorkflow has a place to read
+            _lastCheckpointStore = context.CheckpointStore;                      // the host may have replaced it above
             context.ErrorSink = new RecordingErrorSink(run, context.ErrorSink);
             return context;
         }
@@ -2594,7 +2599,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
         [Description("Optional seed payload injected into the runtime session (becomes the run's entry seed).")] string? seed = null)
         => StartCompiledAsync(startNodeIndex, seed, resume: false, nameof(StartCompiledWorkflow));
 
-    [Description("Starts a compiled run that CARRIES ON from the last place a previous run left in the scope's checkpoint store, instead of starting over: the nodes that place records as done are not driven again and what they produced is restored for the nodes behind them. Returns a handle at once, exactly like StartCompiledWorkflow. Use it after a run was stopped (StopCompiledRun) or ended badly, once whatever it needed has been fixed. Errors when there is no checkpoint to carry on from — run the workflow once first. Disabled by default: requires WithAllowNodeExecution(true).")]
+    [Description("Starts a compiled run that CARRIES ON from the last place a previous run left in the checkpoint store that run wrote to, instead of starting over: the nodes that place records as done are not driven again and what they produced is restored for the nodes behind them. Returns a handle at once, exactly like StartCompiledWorkflow. Use it after a run was stopped (StopCompiledRun) or ended badly, once whatever it needed has been fixed. Errors when there is no checkpoint to carry on from — run the workflow once first. Disabled by default: requires WithAllowNodeExecution(true).")]
     private Task<string> ContinueCompiledWorkflow(
         [Description("Node index of the compile entry point (usually a controller) — the same graph the checkpoint was taken over.")] int startNodeIndex,
         [Description("Optional seed payload injected into the runtime session.")] string? seed = null)
@@ -2612,7 +2617,8 @@ public sealed class WorkflowAgentToolkit : IDisposable
             ExecutionCheckpoint? place = null;
             if (resume)
             {
-                place = await _scope.EffectiveCheckpointStore.LoadAsync(CancellationToken.None);
+                var store = _lastCheckpointStore ?? _scope.EffectiveCheckpointStore;
+                place = await store.LoadAsync(CancellationToken.None);
                 if (place is null)
                     return Error("There is no checkpoint to carry on from: nothing has been written yet. Run the workflow once (StartCompiledWorkflow) and stop it mid-way, then continue.");
             }
@@ -2820,7 +2826,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
         return Ok($"Run '{run.Handle}' is going again (currently {run.Context!.Status}).");
     }
 
-    [Description("Stops a running compiled workflow: the node being driven finishes, the run ends at that boundary with outcome Cancelled, and the checkpoint it left stays in the scope's store — ContinueCompiledWorkflow can carry on from it. Different from PauseCompiledRun, which holds the run without ending it.")]
+    [Description("Stops a running compiled workflow: the node being driven finishes, the run ends at that boundary with outcome Cancelled, and the checkpoint it left stays in the store the run wrote to — ContinueCompiledWorkflow can carry on from it. Different from PauseCompiledRun, which holds the run without ending it.")]
     private string StopCompiledRun(
         [Description("The handle returned when the run was started.")] string handle)
     {

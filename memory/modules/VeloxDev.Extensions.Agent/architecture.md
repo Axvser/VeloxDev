@@ -120,7 +120,7 @@ WorkflowAgentScope                      Agent/Workflow/WorkflowAgentScope.cs
 | `PauseCompiledRun` / `ResumeCompiledRun` | 门：停在下一个节点边界 / 放行 |
 | `StopCompiledRun` | 取消（`outcome = Cancelled`），留下的位置仍在 store 里 |
 | `GetCompiledRunStatus` | `isRunning` / `outcome` / `isPaused` / `failures` / 日志尾 / `logFile`；`data` 超过 `maxDataChars`（默认 16 KiB）时换成 `{status:"truncated", dataOffset, totalLength, hash, chunk, nextOffset}`，把 `nextOffset` 当 `dataOffset` 继续读。结束且数据完整交付后才退休；读了一半的句柄留给 `ClearFinishedRuns` |
-| `ContinueCompiledWorkflow` | 从 store 里最后一次检查点起新一轮（已完成的节点不再驱动） |
+| `ContinueCompiledWorkflow` | 从**上一次运行实际写过的 store**里最后一次检查点起新一轮（已完成的节点不再驱动）；宿主在 `WithSessionConfiguration` 里换掉 `context.CheckpointStore` 时，读的是那个 store，不是 scope 的默认 store（`WorkflowAgentToolkit._lastCheckpointStore`） |
 | `ListCompiledRuns` / `ClearFinishedRuns` | 找回句柄 / 释放已结束的句柄（运行中的不动）。句柄不再只能靠 `GetCompiledRunStatus` 退休 |
 
 所有节点级执行与等待式运行都接受 `timeoutMs`（`ExecuteNode` / `ExecuteNodes` / `BroadcastNode` / `ReverseBroadcastNode` / `RunCompiledWorkflow` / `GetNodeResult`）；超时返回错误，图保持原样。
