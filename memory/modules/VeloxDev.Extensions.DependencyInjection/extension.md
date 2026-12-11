@@ -26,14 +26,14 @@ Agent 扩展包复用同一个 graph scope，不另建 scope：注册 `IAgentToo
 ```csharp
 var graphs = await WorkflowEngine.CompileAsync(tree);
 using var run = WorkflowRunContext.Create(tree);
-var outcome = await new RuntimeEngine().RunAsync(graphs[0], run.Context);
+var outcome = await WorkflowEngine.RunAsync(graphs[0], run.Context);
 ```
 
 - `WorkflowEngine` 属于 Core，直接返回 `IReadOnlyList<CompiledGraph>`。
 - tree 重载编译 `CompileEntryPointRegistry.SnapshotAsync(tree)` 的 open 表；node 重载接收 `IReadOnlyList<INodeComponent>`，只编译批次中已 open 的项。
 - 入口默认 closed；`OpenEntryPoint` / `CloseEntryPoint` 显式改状态，`Parent` 变化只迁移表项，不求值用户代码。
 - 入口节点实现 `ICompileEntryPoint`；生成器沿类与基链识别，并在 `InitializeWorkflow` 里登记。
-- 手动运行用 `using var run = WorkflowRunContext.Create(tree);` 配 `RuntimeEngine.RunAsync(graph, run.Context, ct)`。
+- 手动运行用 `using var run = WorkflowRunContext.Create(tree);` 配 `WorkflowEngine.RunAsync(graph, run.Context, ct)`。
 - 编译失败或无入口抛 `WorkflowCompilationException`，错误在 `Errors` 列表。
 - `WorkflowCompileOptions` 的 `RouteKeyResolver`、`ConfigureContext` 直接交给计划编译器；`CompilePlanRequest` 上显式设置的同名值优先。
 - 计划接缝在各自的 scope 里覆盖：Compile 的 `IPlanCompiler` / `IPlanCompilerFactory` / `IGraphAnalyzer` / `IGraphTopologyBuilder`，Runtime 的 `IPlanExecutor` / `IPlanExecutorFactory` / `INodeDriver` / `IJoinPolicy` / `ILoopPolicy`；直接注册胜过工厂。
@@ -78,7 +78,7 @@ using var provider = WorkflowApp.Build();
 using var tree = new TreeDefaultViewModel();
 tree.Services(provider);
 using var run = WorkflowRunContext.Create(tree);
-await new RuntimeEngine().RunAsync(graph, run.Context, ct);
+await WorkflowEngine.RunAsync(graph, run.Context, ct);
 ```
 
 测试各自建 provider 并绑定自己的树；没有共享静态状态需要清理。

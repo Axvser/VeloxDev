@@ -149,7 +149,7 @@ CompiledGraph { Plan: GraphPlan, Mode, Capabilities, CompileBindings }
     graph.TryGetCompileInfo(node)                          CompiledGraph.cs 的 CompileBindings / TryGetCompileInfo
     （节点另收 `NodeCompiled` 观察，携带 CompileContext 副本；引擎不回读）
   ↓
-RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/RuntimeEngine.cs 的 RunAsync
+WorkflowEngine.RunAsync(graph, IRuntimeContext, ct)        CompilerEx/Facade/WorkflowEngine.cs 的 RunAsync；内部转发 RuntimeEngine
   → ((RuntimeContext)context).PlanExecutor ?? new GeneralGraphExecutor()
   → IPlanExecutor.ExecuteAsync(plan, context, ct, resumeFrom)   Runtime/Plan/GeneralGraphExecutor.cs
     → DefaultNodeDriver.DriveAsync(node) → IEngineSignalPort.SendAsync(node, ReceiveSignal)
@@ -405,7 +405,7 @@ Src/Adapters/VeloxDev.*/       七家 GUI 适配器
 | 暂停 / 观察 / 重试 / 结构化错误 / 补偿 / 宿主重定向 / 检查点 | 六个可选能力加检查点都是 `RuntimeContext` 的具体类成员，引擎在 `DefaultNodeDriver.DriveAsync`、`GeneralGraphExecutor` 与 `RuntimeEngine` 的收尾里读；前五个见 [compiler-execution.md](compiler-execution.md) §十，宿主重定向见 §六，检查点见 §十一 |
 | 外部副作用要 2PC / 崩溃后按决定恢复 | 节点里 `WorkflowTransaction.Enlist(resource)`；store 与 `TransactionOptions` 同时注册到 run scope 才创建协调器；已提交但未写检查点的产物由 `RecoverAsync` 补成 `Published=false` 记录。状态机见 [transactions.md](transactions.md) |
 | 把一次运行或整张图存成可还原的文档 | `WorkflowSnapshotEx.CaptureEngine(graph, checkpoint)` / `CaptureFull(tree, graph, checkpoint)`，`Serialize` / `Deserialize` / `Restore(factory)`；`IComponentFactory` 按归档类型键激活，`DefaultComponentFactory` 由 `WorkflowApp.GraphServices` 注册。见 [compiler-execution.md](compiler-execution.md) §十五 |
-| 节点体要不要真并行 | `RuntimeEngine.RunAsync(..., new WorkflowRunOptions { Threading = ExecutionThreading.ThreadPool })`；默认 Inline。见 [runtime-threading.md](runtime-threading.md) |
+| 节点体要不要真并行 | `WorkflowEngine.RunAsync(..., options: new WorkflowRunOptions { Threading = ExecutionThreading.ThreadPool })`；默认 Inline。见 [runtime-threading.md](runtime-threading.md) |
 | 汇合点的输入怎么聚合 | `CompilerEx/Runtime/Model/RuntimeContext.cs` 的 `CollectGroupedInputs`；结构 `Interfaces/WorkflowSystem/Execution/NodeInput.cs` 的 `NodeInput` |
 | 画布坐标换算 | `GUI/Math/WorkflowSurfaceMath.cs`（全模块的坐标数学） |
 | 节点自动布局 / 分离投影 | `WorkflowSystem/Layout/TileSeparationStage.cs`；管道 `WorkflowLayoutPipeline.cs`，展开见 [layout.md](layout.md) |

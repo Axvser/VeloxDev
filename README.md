@@ -1,21 +1,5 @@
 <div align="center">
 
-<img src="Assets/veloxdev-logo.png" width="96" height="96" alt="VeloxDev logo">
-
-# VeloxDev
-
-**Backend-first node & dataflow workflow engine for .NET.**
-
-[![NuGet](https://img.shields.io/nuget/v/VeloxDev.Core?logo=nuget&label=NuGet)](https://www.nuget.org/packages/VeloxDev.Core)
-[![Claude Code](https://img.shields.io/badge/Claude%20Code-skills-d97757)](skills/)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE.txt)
-
-<img src="Assets/veloxdev-promo.gif" width="100%" alt="VeloxDev tour: graph, view model, four layers, telemetry, agent, CLI, adapters">
-
-<sub>**The VeloxDev tour**</sub>
-
-</div>
-
 ## Skills
 
 Install or update every skill.
@@ -66,18 +50,18 @@ The task flow is:
 3. `SaveArchive(taskId)` writes the in-memory graph to `source/workflow.vxwf`.
 4. `CloseTask(taskId, save)` evicts the worker; a crash loses unsaved edits.
 
-| Argument                                                                                          | Required       | Meaning                                                                                                                                           |
-| ------------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--config <path>`                                                                                | No             | Optional host config JSON. Command-line options win; paths inside the file resolve from its directory. Host keys only: no archive/assembly keys, no inline token. |
-| `--workspace <dir>`                                                                             | **Yes**  | The only path root. Tasks live under `<dir>/tasks/`; imports stay inside it unless `--import-root` adds a read-only source root.              |
-| `--sandbox <mode>`                                                                              | No             | `auto`, `native`, `windows`, `docker` or `best-effort`. Native uses Job Objects on Windows, cgroups/rlimits on Linux, rlimits on macOS. |
-| `--task-memory-mb`, `--task-cpu-percent`, `--task-max-processes`, `--task-max-open-files` | No             | Hard per-worker limits.                                                                                                                           |
-| `--max-task-workers`, `--task-idle-minutes`, `--task-call-timeout-ms`                       | No             | Worker pool and watchdog settings.                                                                                                                |
-| `--allow-execution`                                                                             | No             | Expose the tools that run node business code. A task manifest cannot grant this.                                                                  |
-| `--allow-command <name>`                                                                        | No, repeatable | Expose the generic component-command tools.                                                                                                       |
-| `--read-only` / `--allow-tool` / `--deny-tool`                                              | No             | Static MCP tool-surface policy; `--deny-tool` wins.                                                                                             |
-| `--plugin-allowlist <path>` / `--plugin-signer <thumbprint>`                                  | No             | Host-side trust. Both are checked before a task import copies an assembly.                                                                        |
-| `--http` / `--http-token-file <path>`                                                         | No             | Serve the Streamable HTTP transport instead of stdio. `--http` requires a bearer token.                                                         |
+| Argument                                                                                          | Required       | Meaning                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--config <path>`                                                                               | No             | Optional host config JSON. Command-line options win; paths inside the file resolve from its directory. Host keys only: no archive/assembly keys, no inline token. |
+| `--workspace <dir>`                                                                             | **Yes**  | The only path root. Tasks live under `<dir>/tasks/`; imports stay inside it unless `--import-root` adds a read-only source root.                              |
+| `--sandbox <mode>`                                                                              | No             | `auto`, `native`, `windows`, `docker` or `best-effort`. Native uses Job Objects on Windows, cgroups/rlimits on Linux, rlimits on macOS.                 |
+| `--task-memory-mb`, `--task-cpu-percent`, `--task-max-processes`, `--task-max-open-files` | No             | Hard per-worker limits.                                                                                                                                           |
+| `--max-task-workers`, `--task-idle-minutes`, `--task-call-timeout-ms`                       | No             | Worker pool and watchdog settings.                                                                                                                                |
+| `--allow-execution`                                                                             | No             | Expose the tools that run node business code. A task manifest cannot grant this.                                                                                  |
+| `--allow-command <name>`                                                                        | No, repeatable | Expose the generic component-command tools.                                                                                                                       |
+| `--read-only` / `--allow-tool` / `--deny-tool`                                              | No             | Static MCP tool-surface policy; `--deny-tool` wins.                                                                                                             |
+| `--plugin-allowlist <path>` / `--plugin-signer <thumbprint>`                                  | No             | Host-side trust. Both are checked before a task import copies an assembly.                                                                                        |
+| `--http` / `--http-token-file <path>`                                                         | No             | Serve the Streamable HTTP transport instead of stdio. `--http` requires a bearer token.                                                                         |
 
 ### HTTP transport
 
@@ -202,7 +186,7 @@ tree.Services(app.Services);
 
 var graphs = await WorkflowEngine.CompileAsync(tree);
 using var run = WorkflowRunContext.Create(tree);
-var outcome = await new RuntimeEngine().RunAsync(graphs[0], run.Context);
+var outcome = await WorkflowEngine.RunAsync(graphs[0], run.Context);
 ```
 
 Each block registers services at the lifetime that owns them; the node class and helper are ordinary code, and the view is an item template.

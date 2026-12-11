@@ -1,6 +1,6 @@
 # WorkflowSystem 运行期线程池
 
-运行可以显式把节点体交给线程池；框架自己的接缝仍回到宿主上下文。入口是 `RuntimeEngine.RunAsync` 的重载与 `WorkflowRunOptions`（`Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Execution/WorkflowRunOptions.cs`）。`Threading` 缺省为 `ExecutionThreading.Inline`；四参数重载转调 `options: null`，行为与 Inline 相同。
+运行可以显式把节点体交给线程池；框架自己的接缝仍回到宿主上下文。入口是 `WorkflowEngine.RunAsync`（内部转发 `RuntimeEngine.RunAsync`）与 `WorkflowRunOptions`（`Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Execution/WorkflowRunOptions.cs`）。`Threading` 缺省为 `ExecutionThreading.Inline`；四参数重载转调 `options: null`，行为与 Inline 相同。
 
 ## 契约
 
