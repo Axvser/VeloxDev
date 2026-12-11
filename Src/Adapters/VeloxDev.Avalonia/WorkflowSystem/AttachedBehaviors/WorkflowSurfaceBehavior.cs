@@ -1241,6 +1241,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         state.IsPanning = false;
     }
 
+#pragma warning disable IL2075 // Avalonia 的 GestureRecognizerCollection 把列表藏在非公开字段里；这里只是尽力移除手势，取不到就跳过
     private static void OnScrollViewerLayoutUpdated(object? sender, EventArgs e)
     {
         if (sender is not ScrollViewer viewer)
@@ -1264,6 +1265,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             viewer.LayoutUpdated -= OnScrollViewerLayoutUpdated;
         }
     }
+#pragma warning restore IL2075
 
     private static void OnScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
