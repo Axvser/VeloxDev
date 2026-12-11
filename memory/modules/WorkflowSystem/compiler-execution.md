@@ -153,7 +153,7 @@ Node 侧接口按方向分：
 | `InMemoryCheckpointStore` | 同上 | 默认实现，保留对象图本身 |
 | `CheckpointEx` + `FileCheckpointStore` | `Src/Extensions/VeloxDev.Extensions.Execution/CheckpointEx.cs` | JSON 往返 + 文件 store（临时文件 + 刷盘 + 原子替换；损坏文件抛 `InvalidDataException`） |
 
-- **落盘是原子替换**：`FileCheckpointStore.SaveAsync` 写同目录临时文件、`Flush(true)`、再 `File.Replace`/`Move`；崩溃或并发读只看到上一次完整保存的文档或本次完整保存的文档。`LoadAsync` 在文件缺失/空时返回 `null`，非空但解析失败抛 `InvalidDataException`（损坏不是「没保存过」）。
+- **落盘是原子替换**：`FileCheckpointStore.SaveAsync` 写同目录临时文件、`Flush(true)`、再 `File.Replace`/`Move`；崩溃或并发读只看到上一次完整保存的文档或本次完整保存的文档。`LoadAsync` 在文件缺失/空时返回 `null`，非空但解析失败抛 `InvalidDataException`（损坏不是「没保存过」）。目标缺失但 `<path>.lock` 存在时先等锁再复查：`File.Replace`/`Move` 的瞬间目录项会短暂不可见，锁前的 `File.Exists` 不能据此报告「从未保存」。
 - **一条路径只服务一个 run**：`ExecutionCheckpoint.RunId` / `RuntimeContext.RunId` 由引擎赋值（新 run 生成，恢复沿用检查点，显式不一致在动会话前抛）。`FileCheckpointStore` 可带 expected run id，保存/加载时拒绝别的 run；首次保存把 id 原子写进 `<path>.run` sidecar。跨进程用 `<path>.lock`（`FileShare.None`，默认 5 s 可配置超时）串行化同路径的读写；同路径不同 run 的保存/加载被拒绝，同一 run 的并发由锁串行。expected-id store 接受无 `RunId` 的旧检查点并归一化。
 - **节点的效果键**：`IIdempotentTaskContext.CurrentIdempotencyKey`（可选接口，`IRuntimeContext` 未扩）在每次驱动前设置。计划驱动取第一个到达的 `InputArrival`，拼成 `RunId:Order:Iteration:PassEpoch`。重试与恢复/重 Key 稳定；重定向换 `PassEpoch`，同一逻辑节点在新一趟因此是新键。分支门面各自持有。节点按这个 key 去重副作用才能得到「效果恰好一次」。
 - **运行/节点超时**：`IRuntimeServices` 的 `RunTimeout` / `NodeTimeout` / `NodeTimeoutPolicy` 由 `RuntimeContext`/`BranchRuntimeContext` 实现并转发。运行超时以 `RunOutcome.TimedOut` 收尾（不是 `Cancelled`），仍走错误汇、补偿与 checkpoint；节点超时抛 `TimeoutException` 进入既有重试/失败路径。不配合取消的任务不会被强杀：引擎到点停止等待并观察放弃的任务，它可能继续到自然结束。

@@ -24,6 +24,7 @@
 | 复用探针图 | 每轮清 `Calls` / `AttachedContexts` | 直接跑：探针自身的记录会伪装成产品泄漏 |
 | 临时文件 | `Scratch.Create` | 直接 `Path.GetTempPath()`：部分沙箱拒绝测试进程写临时目录 |
 | 文件并发 | 两个 `FileCheckpointStore` 实例各开各的，读方单独实例 | 读写共用一个实例：实例级 `SemaphoreSlim` 会把竞态串行掉，测不到原子替换 |
+| 替换窗口 | 自己以 `FileShare.None` 打开 `<path>.lock`、删掉目标，再发起 `LoadAsync`：固定住「保存方持锁且目标短暂不可见」 | 只靠自然并发：窗口约 15% 命中，回归不稳定 |
 | 损坏文件 | 非空且解析失败断言 `InvalidDataException` | 把损坏当成 `null`：静默丢恢复点，生产上会从头重跑 |
 | 规模 | 10k 与 100k 两档，或直接测 per-node 操作 | 只测 2k：O(n²) 在小图上仍像线性 |
 | checkpoint 新字段 | 先判断能否不提 `FormatVersion` 读旧文档；提版本就加拒绝测试 | 直接加成员：缺字段读成默认值，旧文档被当成合法 |
