@@ -42,4 +42,7 @@ public sealed class NodeExecutionCheckpoint
 
     /// <summary>Whether the output has already been published to the outgoing edges.</summary>
     public bool Published { get; set; }
+
+    /// <summary>The two-phase transaction of the drive; empty when transactions were disabled.</summary>
+    public string TransactionId { get; set; } = "";
 }

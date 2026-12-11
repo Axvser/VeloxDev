@@ -30,6 +30,9 @@ internal sealed class NodeExecutionRecord
     // 产物是否已经投递到出边。未投递的记录在恢复时补投一次，但不重驱节点。
     public bool Published { get; set; }
 
+    // 这次驱动所在的 2PC 事务；未启用事务时为空串。补偿记录据此带上提交过的事务 id。
+    public string TransactionId { get; set; } = "";
+
     // 四元组拼成一个字典键；分隔符不会出现在节点键、路径键或数字里。
     public static string KeyOf(string nodeKey, string regionPath, int iteration, int passEpoch)
         => nodeKey + "\u001f" + regionPath + "\u001f" + iteration + "\u001f" + passEpoch;

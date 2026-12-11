@@ -350,6 +350,7 @@ public sealed class ExecutionCheckpoint
                 State = record.State,
                 Output = Rekey(record.Output, map),
                 Published = record.Published,
+                TransactionId = record.TransactionId,
             });
         }
 
@@ -374,6 +375,7 @@ public sealed class ExecutionCheckpoint
                 Succeeded = record.Succeeded,
                 Scope = record.Scope,
                 Output = Rekey(record.Output, map),
+                TransactionId = record.TransactionId,
             });
         }
 

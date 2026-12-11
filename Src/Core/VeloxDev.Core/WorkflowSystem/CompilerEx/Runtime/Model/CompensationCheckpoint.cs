@@ -38,4 +38,7 @@ public sealed class CompensationCheckpoint
 
     /// <summary>The normalized output the drive produced.</summary>
     public object? Output { get; set; }
+
+    /// <summary>The two-phase transaction of the drive; empty when transactions were disabled.</summary>
+    public string TransactionId { get; set; } = "";
 }

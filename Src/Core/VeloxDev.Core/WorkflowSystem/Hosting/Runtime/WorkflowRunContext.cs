@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
+using VeloxDev.WorkflowSystem.Transactions;
 
 namespace VeloxDev.WorkflowSystem;
 
@@ -64,6 +65,15 @@ public sealed class WorkflowRunContext : IDisposable
         context.ErrorSink = Get<IExecutionErrorSink>(scope);
         context.Compensation = Get<IExecutionCompensation>(scope);
         context.CheckpointStore = Get<IExecutionCheckpointStore>(scope);
+
+        // 2PC 是 opt-in：store 与开启的选项都在 run scope 里才创建协调器；缺一样都保持原来的至少一次行为。
+        var transactionOptions = Get<TransactionOptions>(scope);
+        var transactionStore = Get<ITransactionStore>(scope);
+        if (transactionOptions is { Enabled: true } && transactionStore is not null)
+        {
+            context.Transactions = new TransactionCoordinator(transactionStore, transactionOptions);
+            context.TransactionsEnabled = true;
+        }
 
         // 计划通道的接缝：驱动、执行器、汇合与循环策略都可由 run scope 覆盖；缺省实现由 DI 默认注册提供。
         context.NodeDriver = Get<INodeDriver>(scope) ?? DefaultNodeDriver.Instance;

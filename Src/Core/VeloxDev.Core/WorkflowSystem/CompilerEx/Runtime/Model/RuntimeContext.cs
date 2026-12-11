@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
+using VeloxDev.WorkflowSystem.Transactions;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
@@ -13,7 +14,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <see cref="INodeHelper.ReceiveAsync"/>, writing <see cref="Input"/> per node and <see cref="Result"/> after each
 /// drive.
 /// </summary>
-public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IRunServiceHost, IPlanRuntimeState
+public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IRunServiceHost, IPlanRuntimeState, ITransactionHost
 {
     /// <summary>The run-scoped provider attached by the DI package; <c>null</c> when no container is used.</summary>
     public IWorkflowServiceProvider? Services { get; set; }
@@ -192,6 +193,23 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     /// </para>
     /// </remarks>
     public int? MaxParallelBranches { get; set; }
+
+    /// <summary>
+    /// The run's two-phase coordinator; <see langword="null"/> (the default) keeps the engine's existing
+    /// at-least-once behaviour. Set together with <see cref="TransactionsEnabled"/>.
+    /// </summary>
+    /// <remarks>
+    /// Concrete rather than a member of <see cref="IRuntimeContext"/>: two-phase commits are host policy, and adding
+    /// them to the contract would break every external implementation. The node driver reads this through
+    /// <see cref="ITransactionHost"/>.
+    /// </remarks>
+    public ITransactionCoordinator? Transactions { get; set; }
+
+    /// <summary>Whether node drives open transactions; <see langword="false"/> (the default) pushes no ambient scope.</summary>
+    public bool TransactionsEnabled { get; set; }
+
+    /// <summary>The transaction of the drive currently running on this session; branch contexts keep their own.</summary>
+    public string? CurrentTransactionId { get; set; }
 
     /// <summary>The engine-requested redirect target Order (may be cross-chain). RunAsync re-runs the whole graph with it.</summary>
     public int? PendingRedirectTarget { get; set; }
