@@ -17,6 +17,9 @@ public static class PlanDiagnosticCodes
     /// <summary>A series-parallel mode was requested but the reduction failed.</summary>
     public const string GraphNotSeriesParallel = "GraphNotSeriesParallel";
 
+    /// <summary>The series-parallel reduction was skipped because the topology exceeds its configured analysis bound.</summary>
+    public const string SeriesParallelLimitExceeded = "SeriesParallelLimitExceeded";
+
     /// <summary>The graph violates a structural rule.</summary>
     public const string GraphShapeViolation = "GraphShapeViolation";
 

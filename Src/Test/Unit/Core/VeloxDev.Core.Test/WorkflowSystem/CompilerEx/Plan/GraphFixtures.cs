@@ -122,6 +122,43 @@ internal static class GraphFixtures
         return b.Build("NestedBypass", s);
     }
 
+    // 真正的 SP 嵌套旁路：旁路边绕过的只是汇合点的尾巴。
+    // a/b → c 串联，再与 s→d 的旁路并联，最后经 d 到汇。
+    public static GraphSpec SpNestedBypass()
+    {
+        var b = new Builder();
+        var s = b.Add(new ProbeNode("s"));
+        var a = b.Add(new ProbeNode("a"));
+        var bb = b.Add(new ProbeNode("b"));
+        var c = b.Add(new ProbeNode("c"));
+        var d = b.Add(new ProbeNode("d"));
+        b.Link(s, a);
+        b.Link(s, bb);
+        b.Link(a, c);
+        b.Link(bb, c);
+        b.Link(c, d);
+        b.Link(s, d);
+        return b.Build("SpNestedBypass", s);
+    }
+
+    // 菱形汇合点之后又有一条从起点直达的旁路：共享汇合点，仍是 SP。
+    public static GraphSpec SharedJoin()
+    {
+        var b = new Builder();
+        var s = b.Add(new ProbeNode("s"));
+        var a = b.Add(new ProbeNode("a"));
+        var bb = b.Add(new ProbeNode("b"));
+        var j = b.Add(new ProbeNode("j"));
+        var k = b.Add(new ProbeNode("k"));
+        b.Link(s, a);
+        b.Link(s, bb);
+        b.Link(a, j);
+        b.Link(bb, j);
+        b.Link(j, k);
+        b.Link(s, k);
+        return b.Build("SharedJoin", s);
+    }
+
     // F4
     public static GraphSpec Wheatstone()
     {
@@ -348,7 +385,7 @@ internal static class GraphFixtures
     {
         var specs = new List<GraphSpec>
         {
-            Diamond(), NestedAfterJoin(), NestedBypass(), Wheatstone(), CrossEdge(),
+            Diamond(), NestedAfterJoin(), NestedBypass(), SpNestedBypass(), Wheatstone(), CrossEdge(),
             Cycle(), SelfLoop(), BranchReconvergence(), FanOutThree(),
             ConditionalActivation(), WaitAny(), TerminatingLoop(),
         };
@@ -358,7 +395,7 @@ internal static class GraphFixtures
 
     public static GraphAnalysis Analyze(GraphSpec spec)
     {
-        var topology = GraphTopologyBuilder
+        var topology = GraphTopologyBuilder.Instance
             .BuildAsync(spec.Start, default)
             .GetAwaiter()
             .GetResult();

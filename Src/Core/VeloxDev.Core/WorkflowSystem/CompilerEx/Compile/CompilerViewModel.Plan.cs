@@ -81,18 +81,27 @@ public sealed partial class CompilerViewModel : IPlanCompiler
     }
 
     // 反向角色先算祖先锥，再把拓扑限制在锥内；正向角色直接按起点向前遍历。
-    private async Task<GraphTopology> BuildPlanTopologyAsync(
+    private async Task<IGraphTopology> BuildPlanTopologyAsync(
         INodeComponent node,
         CompileRole role,
         Func<INodeComponent, Task<object?>>? routeKeyResolver,
         Action<CompileContext>? configureContext,
         CancellationToken ct)
     {
+        var builder = ResolveTopologyBuilder();
+
         if (role == CompileRole.Root)
         {
-            return await GraphTopologyBuilder
-                .BuildAsync(node, ct, signalPort, routeKeyResolver, configureContext, compileServices)
-                .ConfigureAwait(false);
+            return await builder.BuildAsync(
+                new GraphTopologyRequest(
+                    new[] { node },
+                    new GraphTopologyOptions(),
+                    RestrictTo: null,
+                    RouteKeyResolver: routeKeyResolver,
+                    ConfigureContext: configureContext,
+                    SignalPort: signalPort,
+                    Services: compileServices),
+                ct).ConfigureAwait(false);
         }
 
         if (role != CompileRole.Terminal)
@@ -104,9 +113,16 @@ public sealed partial class CompilerViewModel : IPlanCompiler
             .ToList();
         if (entries.Count == 0) entries.Add(node);
 
-        return await GraphTopologyBuilder
-            .BuildAsync(entries, ct, signalPort, routeKeyResolver, configureContext, compileServices, cone.Nodes)
-            .ConfigureAwait(false);
+        return await builder.BuildAsync(
+            new GraphTopologyRequest(
+                entries,
+                new GraphTopologyOptions(),
+                RestrictTo: cone.Nodes,
+                RouteKeyResolver: routeKeyResolver,
+                ConfigureContext: configureContext,
+                SignalPort: signalPort,
+                Services: compileServices),
+            ct).ConfigureAwait(false);
     }
 
     // 通用计划也要给节点发一次 NodeCompiled / NodeJoinRegistered，旧读者（徽标、诊断）在每种模式下都能收到。
@@ -163,6 +179,14 @@ public sealed partial class CompilerViewModel : IPlanCompiler
         if (compileServices is not null && compileServices.TryGet<IGraphAnalyzer>(out var analyzer))
             return analyzer;
         return GraphAnalyzer.Instance;
+    }
+
+    // 拓扑构建器与分析器同一套解析规则：编译作用域优先，缺失时回落到内置单例。
+    private IGraphTopologyBuilder ResolveTopologyBuilder()
+    {
+        if (compileServices is not null && compileServices.TryGet<IGraphTopologyBuilder>(out var builder))
+            return builder;
+        return GraphTopologyBuilder.Instance;
     }
 
     // 计划编译与 CompileAsync 使用同一套编译作用域；区别只在请求对象。

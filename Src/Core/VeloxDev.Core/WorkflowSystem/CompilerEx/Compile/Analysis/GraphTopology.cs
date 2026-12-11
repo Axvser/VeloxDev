@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
 
@@ -20,19 +21,39 @@ internal sealed class GraphTopology : IGraphTopology
         IReadOnlyDictionary<INodeComponent, IReadOnlyList<TopologyEdge>> incomingEdges,
         IReadOnlyDictionary<INodeComponent, IReadOnlyList<TopologyEdge>> outgoingEdges)
     {
-        Nodes = nodes;
-        Edges = edges;
-        Entries = entries;
-        Sinks = sinks;
-        Predecessors = predecessors;
-        Successors = successors;
-        IncomingEdges = incomingEdges;
-        OutgoingEdges = outgoingEdges;
+        Nodes = WrapList(nodes);
+        Edges = WrapList(edges);
+        Entries = WrapList(entries);
+        Sinks = WrapList(sinks);
+        Predecessors = WrapMap(predecessors);
+        Successors = WrapMap(successors);
+        IncomingEdges = WrapMap(incomingEdges);
+        OutgoingEdges = WrapMap(outgoingEdges);
 
         _indices = new Dictionary<INodeComponent, int>(
             WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
         for (var i = 0; i < nodes.Count; i++)
             _indices[nodes[i]] = i;
+    }
+
+    // 公开面只给只读包装：外部即使向下转型到 IList/IReadOnlyList 的底层类型也无法改动快照。
+    private static IReadOnlyList<T> WrapList<T>(IReadOnlyList<T> source)
+        => source is List<T> list
+            ? new ReadOnlyCollection<T>(list)
+            : new ReadOnlyCollection<T>(new List<T>(source));
+
+    private static IReadOnlyDictionary<INodeComponent, IReadOnlyList<T>> WrapMap<T>(
+        IReadOnlyDictionary<INodeComponent, IReadOnlyList<T>> source)
+    {
+        var comparer = source is Dictionary<INodeComponent, IReadOnlyList<T>> concrete
+            ? concrete.Comparer
+            : WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
+
+        var copy = new Dictionary<INodeComponent, IReadOnlyList<T>>(source.Count, comparer);
+        foreach (var pair in source)
+            copy[pair.Key] = WrapList(pair.Value);
+
+        return new ReadOnlyDictionary<INodeComponent, IReadOnlyList<T>>(copy);
     }
 
     public IReadOnlyList<INodeComponent> Nodes { get; }

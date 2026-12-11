@@ -27,6 +27,13 @@ public sealed record CompilePlanOptions
     /// <summary>The iteration cap applied to a loop region that does not declare its own.</summary>
     public int DefaultMaxLoopIterations { get; init; } = 1000;
 
+    /// <summary>
+    /// Bounds the number of nodes the series-parallel reduction analyzes; <c>0</c> means unlimited. A larger topology
+    /// is reported as not series-parallel with <see cref="PlanDiagnosticCodes.SeriesParallelLimitExceeded"/> instead of
+    /// being reduced.
+    /// </summary>
+    public int MaxAnalyzedNodes { get; init; }
+
     /// <summary>Resolves a join policy for a node, given its incoming sources.</summary>
     public Func<INodeComponent, IReadOnlyList<INodeComponent>, JoinPolicyKind>? JoinPolicyResolver { get; init; }
 
