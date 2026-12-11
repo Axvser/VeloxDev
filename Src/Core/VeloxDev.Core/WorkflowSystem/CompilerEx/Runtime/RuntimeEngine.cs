@@ -129,6 +129,8 @@ public sealed class RuntimeEngine
 
         int? redirectTarget = null;
         var redirects = 0;
+        // 计划段自己拥有节点级台账；即使是取消（ExecuteAsync 抛出）也要在开始前认定，否则外层会再补一遍。
+        var planOwnsNodeCompensation = graph.Entries.Any(entry => entry is PlanSegment);
         try
         {
             // A redirect is uniformly implemented as "re-run the whole graph with the target Order":
@@ -144,7 +146,8 @@ public sealed class RuntimeEngine
                 SetResult(context, passSeed);
                 context.ActiveRedirectTarget = redirectTarget;   // null on the first pass; output collection uses it to tell contract-preserved prefix from stale branches
                 // 已经做完的节点只在恢复的那一轮跳过；重定向要的就是重新驱动，从那一轮起交回按 Order 的旧规则。
-                var (terminated, _) = await RunGraphAsync(graph, context, bindings, runToken, redirectTarget, redirects == 0 ? done : null, passSeed, redirects == 0 ? resumeFrom : null);
+                var (terminated, _, planCompensated) = await RunGraphAsync(graph, context, bindings, runToken, redirectTarget, redirects == 0 ? done : null, passSeed, redirects == 0 ? resumeFrom : null);
+                planOwnsNodeCompensation |= planCompensated;
                 if (!terminated && context.PendingRedirectTarget is { } next)
                 {
                     redirects++;
@@ -192,7 +195,7 @@ public sealed class RuntimeEngine
             // 线性节点由周期保存覆盖，恢复重驱未保存的尾部即可（至少一次）。
             if (outcome == RunOutcome.Completed && capabilities?.CheckpointStore is not null)
                 await SaveCheckpointAsync(capabilities, state, context, CancellationToken.None, force: true);
-            await CompensateAsync(capabilities, state, context, bindings, outcome);
+            await CompensateAsync(capabilities, state, context, bindings, outcome, planOwnsNodeCompensation);
             // 放在最后：宿主在 RunEnded 里收尾时，补偿已经走完。不传运行令牌 —— 取消之后它已取消，观察者会拒掉这条唯一能收束的观察。
             await ObserveAsync(capabilities, state, context, ExecutionObservationKind.RunEnded, null, null, ElapsedSince(startedAt), CancellationToken.None);
         }
@@ -202,13 +205,14 @@ public sealed class RuntimeEngine
     /// Drives every entry of a graph. Returns whether the run ends here (terminal branch or error termination) and
     /// the chain value left for the next entry.
     /// </summary>
-    private async Task<(bool Terminated, object? Current)> RunGraphAsync(
+    private async Task<(bool Terminated, object? Current, bool PlanCompensated)> RunGraphAsync(
         CompiledGraph? graph, IRuntimeContext? context,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
         CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done,
         object? current, ExecutionCheckpoint? resumeFrom = null)
     {
-        if (graph is null || context is null) return (false, current);
+        if (graph is null || context is null) return (false, current, false);
+        var planCompensated = false;
         foreach (var entry in graph.Entries)
         {
             ct.ThrowIfCancellationRequested();
@@ -220,10 +224,16 @@ public sealed class RuntimeEngine
                     (terminated, current) = await RunExecuteAsync(exec, context, bindings, ct, redirectTarget, done, current);
                     break;
                 case BranchSegment branch:
-                    (terminated, current) = await RunBranchAsync(branch, context, bindings, ct, redirectTarget, done, current);
+                    var branchResult = await RunBranchAsync(branch, context, bindings, ct, redirectTarget, done, current);
+                    terminated = branchResult.Terminated;
+                    current = branchResult.Current;
+                    planCompensated |= branchResult.PlanCompensated;
                     break;
                 case ParallelSegment parallel:
-                    (terminated, current) = await RunParallelAsync(parallel, context, bindings, ct, redirectTarget, done, current);
+                    var parallelResult = await RunParallelAsync(parallel, context, bindings, ct, redirectTarget, done, current);
+                    terminated = parallelResult.Terminated;
+                    current = parallelResult.Current;
+                    planCompensated |= parallelResult.PlanCompensated;
                     break;
                 case PlanSegment plan:
                     // 通用执行器接管整份计划（含重定向与检查点）；它不设置 PendingRedirectTarget，
@@ -232,7 +242,7 @@ public sealed class RuntimeEngine
                         throw new NotSupportedException("PlanSegment has no plan.");
                     // 计划从进入这一段的链式载荷起步（与旧的「把当前载荷写进会话」等价）。
                     SetSeed(context, current);
-                    terminated = await RunPlanAsync(graphPlan, context, ct, resumeFrom);
+                    (terminated, planCompensated) = await RunPlanAsync(graphPlan, context, ct, resumeFrom);
                     current = ResultOf(context);
                     break;
                 default:
@@ -240,12 +250,12 @@ public sealed class RuntimeEngine
                     throw new NotSupportedException(
                         $"Unsupported compiled segment '{entry.GetType().Name}'.");
             }
-            if (terminated) return (true, current);
+            if (terminated) return (true, current, planCompensated);
 
             // 本趟已经请求回退：后面的 entry 属于下一趟从 target 起的重算，这一趟不再继续驱动。
-            if (context.PendingRedirectTarget is not null) return (false, current);
+            if (context.PendingRedirectTarget is not null) return (false, current, planCompensated);
         }
-        return (false, current);
+        return (false, current, planCompensated);
     }
 
     /// <summary>
@@ -327,8 +337,10 @@ public sealed class RuntimeEngine
             try
             {
                 var redirectSignal = new ResolveRedirectSignal(context);
-                var redirectResponse = await SignalPortOf(context)
-                    .SendAsync(node, redirectSignal, RuntimeSignalContext(redirectSignal, node, context), ct)
+                var redirectResponse = await NodeFreeModeDispatch
+                    .ResolveRedirectAsync(
+                        node, redirectSignal, RuntimeSignalContext(redirectSignal, node, context),
+                        SignalPortOf(context), ct)
                     .ConfigureAwait(false);
 
                 signalHandled = redirectResponse.Handled;
@@ -418,12 +430,12 @@ public sealed class RuntimeEngine
     /// node before the target, and nodes before the target are the preserved prefix — while a redirect aimed
     /// <b>inside</b> the branch still enters it, so the nodes at and after the target are driven again.
     /// </summary>
-    private async Task<(bool Terminated, object? Current)> RunBranchAsync(
+    private async Task<(bool Terminated, object? Current, bool PlanCompensated)> RunBranchAsync(
         BranchSegment branch, IRuntimeContext context,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
         CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done, object? current)
     {
-        if (branch.Router is null) return (false, current);
+        if (branch.Router is null) return (false, current, false);
         var capabilities = context as IRuntimeServices;
         var state = context as IRuntimeState;
         var routerOrder = NodeOrder(bindings, branch.Router);
@@ -462,8 +474,10 @@ public sealed class RuntimeEngine
                 else
                 {
                     var keySignal = new RuntimeResolveRouteKeySignal(context);
-                    var keyResponse = await SignalPortOf(context)
-                        .SendAsync(routerNode, keySignal, RuntimeSignalContext(keySignal, routerNode, context), ct)
+                    var keyResponse = await NodeFreeModeDispatch
+                        .ResolveRouteKeyAsync(
+                            routerNode, keySignal, RuntimeSignalContext(keySignal, routerNode, context),
+                            SignalPortOf(context), ct)
                         .ConfigureAwait(false);
                     key = keyResponse.Handled ? keyResponse.Value : null;
                 }
@@ -479,7 +493,7 @@ public sealed class RuntimeEngine
                 context.CurrentOrder = -1;
                 context.EndedWithError = true;
                 await ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Router, branch.Router, ex.Message, ex, ct);
-                return (true, current);
+                return (true, current, false);
             }
 
             context.BranchKey = key;
@@ -487,12 +501,12 @@ public sealed class RuntimeEngine
             if (chosen is null || chosen.IsTerminal)
             {
                 context.Log($"Branch '{key}' has no downstream node; the run ends.");
-                return (true, current);
+                return (true, current, false);
             }
             if (chosen.Graph is not null)
                 return await RunGraphAsync(chosen.Graph, context, bindings, ct, redirectTarget, done, current);
         }
-        return (false, current);
+        return (false, current, false);
     }
 
     /// <summary>
@@ -522,7 +536,7 @@ public sealed class RuntimeEngine
     /// stay meaningful; do not reintroduce a per-branch buffer.
     /// </para>
     /// </summary>
-    private async Task<(bool Terminated, object? Current)> RunParallelAsync(
+    private async Task<(bool Terminated, object? Current, bool PlanCompensated)> RunParallelAsync(
         ParallelSegment parallel, IRuntimeContext context,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
         CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done, object? current)
@@ -532,7 +546,7 @@ public sealed class RuntimeEngine
         var count = branches.Count;
 
         // No branch, or one: nothing to interleave and nothing to merge, so keep the plain path.
-        if (count == 0) return (false, current);
+        if (count == 0) return (false, current, false);
         if (count == 1)
             return await RunGraphAsync(branches[0], context, bindings, ct, redirectTarget, done, sourceData);
 
@@ -544,7 +558,7 @@ public sealed class RuntimeEngine
         using var gate = limit is int n && n > 0 ? new SemaphoreSlim(n, n) : null;
 
         var branchContexts = new BranchRuntimeContext[count];
-        var tasks = new Task<(bool Terminated, object? Current)>[count];
+        var tasks = new Task<(bool Terminated, object? Current, bool PlanCompensated)>[count];
         for (int i = 0; i < count; i++)
         {
             branchContexts[i] = new BranchRuntimeContext(context)
@@ -593,16 +607,20 @@ public sealed class RuntimeEngine
         if (context.PendingRedirectTarget is null)
             await SaveCheckpointAsync(capabilities, state, context, ct, force: true);
 
-        foreach (var (ended, _) in terminated)
-            if (ended) return (true, current);
-        return (false, current);
+        var planCompensated = false;
+        foreach (var (ended, _, compensated) in terminated)
+        {
+            planCompensated |= compensated;
+            if (ended) return (true, current, planCompensated);
+        }
+        return (false, current, planCompensated);
     }
 
     /// <summary>
     /// Runs one branch against its own <see cref="BranchRuntimeContext"/>, waiting on the group's concurrency
     /// gate first when the host set a cap (the cap bounds one fan-out, not the run).
     /// </summary>
-    private async Task<(bool Terminated, object? Current)> RunOneBranchAsync(
+    private async Task<(bool Terminated, object? Current, bool PlanCompensated)> RunOneBranchAsync(
         CompiledGraph branch, BranchRuntimeContext branchContext,
         IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings,
         int index, CancellationToken ct, int? redirectTarget, HashSet<INodeComponent>? done,
@@ -744,11 +762,17 @@ public sealed class RuntimeEngine
     // 引擎自己什么都不回滚：一个节点的副作用是什么、哪些可逆，只有宿主知道。
     private static async Task CompensateAsync(
         IRuntimeServices? capabilities, IRuntimeState? state, IRuntimeContext context,
-        IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings, RunOutcome outcome)
+        IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings, RunOutcome outcome,
+        bool planOwnsNodeCompensation)
     {
-        if (capabilities?.Compensation is not { } compensation) return;
         if (outcome is not (RunOutcome.Failed or RunOutcome.Cancelled or RunOutcome.TimedOut)) return;
         if (state is null) return;
+
+        // 节点级补偿先走（计划运行由计划执行器负责，PNFJ 在这里补），宿主回调最后走。
+        if (!planOwnsNodeCompensation)
+            await CompensateNodesAsync(state, context, bindings, outcome).ConfigureAwait(false);
+
+        if (capabilities?.Compensation is not { } compensation) return;
 
         var completed = state.CompletedThisRun;
         for (var i = completed.Count - 1; i >= 0; i--)
@@ -765,6 +789,71 @@ public sealed class RuntimeEngine
                 context.Log($"[Compensation] {node.GetType().Name} was not compensated: {ex.Message}");
             }
         }
+    }
+
+    // PNFJ 没有计划台账：按本轮成功列表逆序找节点的 ICompensator（组件优先，helper 次之），各调一次。
+    private static async Task CompensateNodesAsync(
+        IRuntimeState state, IRuntimeContext context,
+        IReadOnlyDictionary<INodeComponent, NodeCompileInfo> bindings, RunOutcome outcome)
+    {
+        var scope = outcome == RunOutcome.Failed
+            ? CompensationScope.RunFailure
+            : CompensationScope.RunCancelled;
+        var timeout = (context as RuntimeContext)?.CompensationTimeout;
+        var completed = state.CompletedThisRun;
+
+        for (var i = completed.Count - 1; i >= 0; i--)
+        {
+            var (node, output) = completed[i];
+            if (GeneralGraphExecutor.ResolveCompensator(node) is not { } compensator) continue;
+
+            var order = NodeOrder(bindings, node);
+            var record = new CompensationRecord
+            {
+                NodeKey = PnfjNodeKeyOf(state, node, order),
+                Order = order,
+                Output = output,
+                Scope = scope,
+                PassEpoch = context.Attempt,
+            };
+
+            CancellationTokenSource? timeoutCts = null;
+            try
+            {
+                var token = CancellationToken.None;
+                if (timeout is { } bound)
+                {
+                    timeoutCts = new CancellationTokenSource(bound);
+                    token = timeoutCts.Token;
+                }
+
+                await compensator.CompensateAsync(new CompensationContext(record, node, context), token);
+                record.Succeeded = true;
+            }
+            catch (OperationCanceledException) when (timeoutCts is not null && timeoutCts.IsCancellationRequested)
+            {
+                record.Diagnostic = "the compensator exceeded the compensation timeout.";
+                context.Log($"[Compensation] {node.GetType().Name} timed out after {timeout}.");
+            }
+            catch (Exception ex)
+            {
+                record.Diagnostic = ex.Message;
+                context.Log($"[Compensation] {node.GetType().Name} was not compensated: {ex.Message}");
+            }
+            finally
+            {
+                record.Handled = true;
+                timeoutCts?.Dispose();
+            }
+        }
+    }
+
+    private static string PnfjNodeKeyOf(IRuntimeState state, INodeComponent node, int order)
+    {
+        if (state is RuntimeContext runtime && runtime.CheckpointKeys is { } keys &&
+            keys.TryGetValue(node, out var key))
+            return key;
+        return ExecutionCheckpoint.NodeKeyOf(node, order >= 0 ? order : 0);
     }
 
     // 发一条观察给可选的观察者，它拿它做什么都不影响运行：抛异常只换回一行日志。
@@ -832,8 +921,8 @@ public sealed class RuntimeEngine
         var runtime = context as RuntimeContext;
         var sinks = runtime?.ObservationSinks;
 
-        // 组件只收主体是它自己的事件。
-        if (node is IEngineSignalHandler)
+        // 组件只收主体是它自己的事件；组件不是 handler 时由 dispatch 交给 helper 的自由模式入口。
+        if (node is not null)
         {
             try
             {
@@ -847,8 +936,8 @@ public sealed class RuntimeEngine
                     observation,
                     runtime?.SignalPublisher ?? NoOpEngineSignalPublisher.Instance);
 
-                await SignalPortOf(context)
-                    .SendObservationAsync(node, observation, signalContext, ct)
+                await NodeFreeModeDispatch
+                    .ObserveAsync(node, observation, signalContext, SignalPortOf(context), ct)
                     .ConfigureAwait(false);
             }
             catch
@@ -937,12 +1026,13 @@ public sealed class RuntimeEngine
 
     // 通用计划交给计划执行器：它自己处理批次、汇合、循环、重定向与恢复。
     // 只有它报告失败时才把 terminated 置真；失败已经写进 EndedWithError，外层据此收敛为 Stopped/Failed。
-    private static async Task<bool> RunPlanAsync(
+    private static async Task<(bool Terminated, bool PlanCompensated)> RunPlanAsync(
         GraphPlan plan, IRuntimeContext context, CancellationToken ct, ExecutionCheckpoint? resumeFrom)
     {
         var executor = (context as RuntimeContext)?.PlanExecutor ?? new GeneralGraphExecutor();
         var outcome = await executor.ExecuteAsync(plan, context, ct, resumeFrom);
-        return outcome is RunOutcome.Failed or RunOutcome.TimedOut or RunOutcome.Cancelled;
+        // 计划执行器自己拥有节点级补偿台账；外层引擎只保留宿主 IExecutionCompensation。
+        return (outcome is RunOutcome.Failed or RunOutcome.TimedOut or RunOutcome.Cancelled, true);
     }
 
     // 形状不符就明确拒绝：恢复要驱动的是「同一个图的同一些节点」，形状对不上时继续下去只会拿别人的产物喂错节点。
@@ -1020,7 +1110,7 @@ public sealed class RuntimeEngine
     // 每成功驱动一个节点就把位置写下来（配了 store 才做）。写不下来不改变运行：一行日志，照常往下走。
     internal static Task SaveCheckpointAsync(
         IRuntimeServices? capabilities, IRuntimeState? state, IRuntimeContext context,
-        CancellationToken ct, bool force = false)
+        CancellationToken ct, bool force = false, bool ignoreDedupe = false)
     {
         if (capabilities?.CheckpointStore is not { } store) return Task.CompletedTask;
         if (state is null) return Task.CompletedTask;
@@ -1028,8 +1118,9 @@ public sealed class RuntimeEngine
         var completed = state.CompletedCount;
         var version = state.CompletedVersion;
         // 同一份快照只写一次；用登记版本而不是数量：重定向重驱同一节点时数量不变、产物却变了。
-        if (version == state.LastCheckpointVersion) return Task.CompletedTask;
-        if (!force && state.CheckpointInterval > 1 && completed % state.CheckpointInterval != 0)
+        // ignoreDedupe 只给补偿后的强制快照用：产物没变时也必须落盘，否则恢复看不到「效果已撤」。
+        if (!ignoreDedupe && version == state.LastCheckpointVersion) return Task.CompletedTask;
+        if (!ignoreDedupe && !force && state.CheckpointInterval > 1 && completed % state.CheckpointInterval != 0)
             return Task.CompletedTask;
 
         return SaveCheckpointCoreAsync(state, context, store, version, ct);

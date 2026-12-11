@@ -91,6 +91,10 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     // Pending/Failed 照常重驱；每轮循环开始与区域重开时把过期轮次的记录剪掉，检查点只留当前轮。
     private Dictionary<string, NodeExecutionRecord> _executions = null!;
 
+    // 还立着的节点效果与补偿器。只有存在补偿器的 Completed/Failed 驱动会登记；重定向重置前与运行失败/取消后按逆序补偿。
+    private CompensationLedger _ledger = null!;
+    private Dictionary<int, INodeComponent> _nodeByOrder = null!;
+
     private PlanRuntimeStateView _view = null!;
     private TokenGraphOptions _tokenOptions = new();
 
@@ -147,7 +151,16 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         }
         catch (OperationCanceledException)
         {
+            // 运行令牌已经取消；补偿必须用新令牌，否则清理永远不会发生。
+            await FlushCompensationAsync(CompensationScope.RunCancelled, CancellationToken.None).ConfigureAwait(false);
+            await SavePostCompensationCheckpointAsync(CancellationToken.None).ConfigureAwait(false);
             throw;   // the facade distinguishes cancellation from timeout
+        }
+
+        if (_context.EndedWithError)
+        {
+            await FlushCompensationAsync(CompensationScope.RunFailure, CancellationToken.None).ConfigureAwait(false);
+            await SavePostCompensationCheckpointAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
         return _context.EndedWithError ? RunOutcome.Failed : RunOutcome.Completed;
@@ -175,6 +188,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         _states = new Dictionary<INodeComponent, NodeActivationState>(comparer);
         _driveCounts = new Dictionary<INodeComponent, int>(comparer);
         _executions = new Dictionary<string, NodeExecutionRecord>(StringComparer.Ordinal);
+        _ledger = new CompensationLedger();
+        _nodeByOrder = new Dictionary<int, INodeComponent>();
 
         foreach (var edge in plan.Edges)
         {
@@ -210,6 +225,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
             _states[node] = NodeActivationState.Inactive;
             _driveCounts[node] = 0;
+            _nodeByOrder[_nodePlans[node].Order] = node;
         }
 
         var nodeKeys = ExecutionCheckpoint.NodesOf(plan);
@@ -390,6 +406,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         }
 
         RestoreExecutions(checkpoint);
+
+        // 执行记录先铺（权威状态），补偿记录再把「已经撤掉的 Completed」降级为重驱。
+        RestoreCompensations(checkpoint);
 
         foreach (var arrival in checkpoint.EdgeBuffers)
         {
@@ -621,6 +640,27 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             return order != 0 ? order : left.PassEpoch.CompareTo(right.PassEpoch);
         });
         checkpoint.NodeExecutions = executions;
+
+        // 未处理记录一律写（仍是立着的效果）；已处理记录只写当前趟（恢复时用来把同趟 Completed 降级为重驱）。
+        var compensations = new List<CompensationCheckpoint>(_ledger.Count);
+        foreach (var record in _ledger.Records)
+        {
+            if (record.Handled && record.PassEpoch != _context.Attempt) continue;
+            compensations.Add(new CompensationCheckpoint
+            {
+                NodeKey = record.NodeKey,
+                Order = record.Order,
+                RegionPath = record.RegionPath,
+                Iteration = record.Iteration,
+                PassEpoch = record.PassEpoch,
+                Handled = record.Handled,
+                Succeeded = record.Succeeded,
+                Scope = (int)record.Scope,
+                Output = RuntimeContext.Normalize(record.Output, _nodeKeys),
+            });
+        }
+
+        checkpoint.Compensations = compensations;
 
         checkpoint.PassEpoch = _context.Attempt;
         checkpoint.RedirectRegionPath = _redirectRegionPath;
@@ -1139,8 +1179,10 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         var signal = new RuntimeResolveRouteKeySignal(value);
         try
         {
-            var response = await RuntimeEngine.SignalPortOf(_context)
-                .SendAsync(plan.Node, signal, RuntimeEngine.RuntimeSignalContext(signal, plan.Node, _context), ct)
+            var response = await NodeFreeModeDispatch
+                .ResolveRouteKeyAsync(
+                    plan.Node, signal, RuntimeEngine.RuntimeSignalContext(signal, plan.Node, _context),
+                    RuntimeEngine.SignalPortOf(_context), ct)
                 .ConfigureAwait(false);
             return (true, response.Handled ? response.Value : null);
         }
@@ -1178,8 +1220,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
             try
             {
-                var response = await RuntimeEngine.SignalPortOf(_context)
-                    .SendAsync(edge.Sender, signal, engineContext, ct)
+                var response = await NodeFreeModeDispatch
+                    .ValidateEdgeAsync(
+                        edge.Sender, signal, engineContext, RuntimeEngine.SignalPortOf(_context), ct)
                     .ConfigureAwait(false);
                 return !response.Handled || response.Value;
             }
@@ -1229,7 +1272,12 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             }
         }
 
-        var policy = _runtime?.JoinPolicy ?? JoinPolicies.For(plan.JoinPolicy);
+        // 宿主 IJoinPolicy 优先；没有时问节点的自由模式入口，最后才用计划推断的策略。
+        var policy = _runtime?.JoinPolicy;
+        if (policy is null && NodeFreeModeDispatch.FreeModeOf(plan.Node) is { } freeMode &&
+            freeMode.GetJoinPolicy() is { } helperKind)
+            policy = JoinPolicies.For(helperKind);
+        policy ??= JoinPolicies.For(plan.JoinPolicy);
         return policy.Decide(new JoinContext(plan, token, plan.Incoming, arrived, dead, values));
     }
 
@@ -1406,7 +1454,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                     state.Region.Header);
 
                 var decision = LoopPolicies.Decide(
-                    state.Region, state.Iteration, backActive, _runtime?.LoopPolicy, token);
+                    state.Region, state.Iteration, backActive, LoopPolicyOverrideFor(state.Region.Header), token);
                 await RuntimeEngine.ObserveComponentAsync(
                     _context, PipelineObservationKind.DagLoopIterationCompleted, state.Region.Header, state.Iteration);
 
@@ -1958,7 +2006,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                     entryState.Entry.Header);
 
                 var decision = LoopPolicies.Decide(
-                    entryState.LoopView, entryState.Iteration, backActive, _runtime?.LoopPolicy, token);
+                    entryState.LoopView, entryState.Iteration, backActive,
+                    LoopPolicyOverrideFor(entryState.Entry.Header), token);
 
                 await RuntimeEngine.ObserveComponentAsync(
                     _context, PipelineObservationKind.DagLoopIterationCompleted,
@@ -2194,6 +2243,15 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         return false;
     }
 
+    // 宿主 ILoopPolicy 优先；没有时用节点自由模式入口的 GetLoopPolicy 覆盖编译期推断；都没有交回区域自身策略。
+    private ILoopPolicy? LoopPolicyOverrideFor(INodeComponent header)
+    {
+        if (_runtime?.LoopPolicy is { } host) return host;
+        if (NodeFreeModeDispatch.FreeModeOf(header) is { } freeMode && freeMode.GetLoopPolicy() is { } options)
+            return LoopPolicies.For(options);
+        return null;
+    }
+
     private int RegionOrder(RegionRunState state)
     {
         var min = int.MaxValue;
@@ -2276,11 +2334,13 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         PreparedDrive drive, NodeDriveResult result, bool inRegion, CancellationToken ct)
     {
         var signal = new ResolveRedirectSignal(_context);
-        EngineSignalResponse<INodeComponent?> response;
+        FreeModeResult<INodeComponent?> response;
         try
         {
-            response = await RuntimeEngine.SignalPortOf(_context)
-                .SendAsync(drive.Node, signal, RuntimeEngine.RuntimeSignalContext(signal, drive.Node, _context), ct)
+            response = await NodeFreeModeDispatch
+                .ResolveRedirectAsync(
+                    drive.Node, signal, RuntimeEngine.RuntimeSignalContext(signal, drive.Node, _context),
+                    RuntimeEngine.SignalPortOf(_context), ct)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -2537,16 +2597,19 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     private async Task ApplyRedirectAsync(
         PreparedDrive drive, RedirectPlan plan, CancellationToken ct)
     {
+        // 重置之前、epoch 递增之前：产物表还在，补偿器读到的是这一趟的产物与旧 PassEpoch。
+        await CompensateScopeAsync(plan.ResetNodes, CompensationScope.RedirectReset, ct).ConfigureAwait(false);
+
         _context.Attempt++;
         _context.ActiveRedirectTarget = _nodePlans[plan.EntryNode].Order;
 
-        // 粗粒度作用域（扁平回退或未来的多入口簇）：整簇重开，外部副作用不补偿，只警告一次。
+        // 粗粒度作用域（扁平回退或未来的多入口簇）：整簇重开，作用域内的效果按台账补偿，只警告一次。
         if (plan.Coarse && !_coarseRedirectWarned)
         {
             _coarseRedirectWarned = true;
             var message = PlanDiagnosticCodes.RedirectCoarseScope +
                 ": the redirect resets a coarse region (a multi-entry or cyclic-cluster region); " +
-                "the whole cluster restarts and external side effects are repeated, not compensated.";
+                "the whole cluster restarts and the effects registered in the reset scope are compensated.";
             _context.Log(message);
             await RuntimeEngine.ObserveComponentAsync(
                 _context, PipelineObservationKind.DiagnosticReported, plan.EntryNode, null, message)
@@ -2836,12 +2899,15 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 record.State = NodeExecutionState.Completed;
                 record.Output = value;
                 record.Published = true;
+                RegisterCompensation(drive.Node, record, value);
                 break;
 
             case NodeActivationState.Failed:
                 record.State = NodeExecutionState.Failed;
                 record.Output = value;
                 record.Published = false;
+                // 失败的驱动可能已经产生部分效果，同样可补偿；输出按 null 登记。
+                RegisterCompensation(drive.Node, record, null);
                 break;
 
             default:
@@ -2867,6 +2933,168 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             State = NodeExecutionState.Skipped,
             Published = true,
         };
+    }
+
+    // ── 补偿 ──────────────────────────────────────────────────────────────
+
+    // 组件权威：组件实现 ICompensator 就用组件，否则问 helper。NodeHelper<T> 不实现它。
+    internal static ICompensator? ResolveCompensator(INodeComponent node)
+        => node as ICompensator ?? node.GetHelper() as ICompensator;
+
+    // Completed/Failed 登记；重驱的新登记在台账里顶掉同一 Order 的旧记录。没有补偿器不登记。
+    private void RegisterCompensation(INodeComponent node, NodeExecutionRecord execution, object? output)
+    {
+        if (ResolveCompensator(node) is null) return;
+        if (!_nodePlans.TryGetValue(node, out var plan)) return;
+
+        _ledger.Register(new CompensationRecord
+        {
+            NodeKey = execution.NodeKey,
+            Order = plan.Order,
+            RegionPath = execution.RegionPath,
+            Iteration = execution.Iteration,
+            PassEpoch = execution.PassEpoch,
+            Output = output,
+        });
+    }
+
+    // 重定向重置：在 Attempt++ 与任何状态/缓冲复位之前，按登记逆序补偿作用域内尚未处理的记录。
+    private async Task CompensateScopeAsync(
+        HashSet<INodeComponent> resetNodes, CompensationScope scope, CancellationToken ct)
+    {
+        if (_ledger.Count == 0 || resetNodes.Count == 0) return;
+
+        var orders = new HashSet<int>();
+        foreach (var node in resetNodes)
+            if (_nodePlans.TryGetValue(node, out var plan))
+                orders.Add(plan.Order);
+
+        for (var i = _ledger.Records.Count - 1; i >= 0; i--)
+        {
+            var record = _ledger.Records[i];
+            if (record.Handled || !orders.Contains(record.Order)) continue;
+            await CompensateRecordAsync(record, scope, ct).ConfigureAwait(false);
+        }
+    }
+
+    // 运行失败/取消：所有未处理记录按登记逆序补偿一次，用新令牌（运行令牌这时已经取消）。
+    private async Task FlushCompensationAsync(CompensationScope scope, CancellationToken ct)
+    {
+        if (_ledger.Count == 0) return;
+        for (var i = _ledger.Records.Count - 1; i >= 0; i--)
+        {
+            var record = _ledger.Records[i];
+            if (record.Handled) continue;
+            await CompensateRecordAsync(record, scope, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task CompensateRecordAsync(
+        CompensationRecord record, CompensationScope scope, CancellationToken ct)
+    {
+        if (!_nodeByOrder.TryGetValue(record.Order, out var node) ||
+            ResolveCompensator(node) is not { } compensator)
+        {
+            // 登记时一定有补偿器；之后被换掉时不再重试，但把记录收尾，避免反复尝试。
+            record.Handled = true;
+            record.Diagnostic = "the node no longer has a compensator.";
+            return;
+        }
+
+        record.Scope = scope;
+        var timeout = _runtime?.CompensationTimeout;
+        CancellationTokenSource? timeoutCts = null;
+        try
+        {
+            var token = ct;
+            if (timeout is { } bound)
+            {
+                timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(bound);
+                token = timeoutCts.Token;
+            }
+
+            await compensator
+                .CompensateAsync(new CompensationContext(record, node, _context), token)
+                .ConfigureAwait(false);
+            record.Succeeded = true;
+        }
+        catch (OperationCanceledException)
+            when (timeoutCts is not null && timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            record.Diagnostic = "the compensator exceeded the compensation timeout.";
+            _context.Log($"[Compensation] {node.GetType().Name} timed out after {timeout}.");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;   // 外部取消：交给调用方
+        }
+        catch (Exception ex)
+        {
+            // 尽力而为：一个节点撤不回来，既不盖住最初那次失败，也不连累后面还没撤的节点。
+            record.Diagnostic = ex.Message;
+            _context.Log($"[Compensation] {node.GetType().Name} was not compensated: {ex.Message}");
+        }
+        finally
+        {
+            record.Handled = true;
+            timeoutCts?.Dispose();
+        }
+    }
+
+    // 失败/取消后的强制快照：让恢复看到「效果已撤销」，否则会把 Completed 记录当成已完成而跳过重驱。
+    private async Task SavePostCompensationCheckpointAsync(CancellationToken ct)
+    {
+        if (_services?.CheckpointStore is null || _state is null) return;
+        await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true, ignoreDedupe: true)
+            .ConfigureAwait(false);
+    }
+
+    private void RestoreCompensations(ExecutionCheckpoint checkpoint)
+    {
+        _ledger.Clear();
+        foreach (var saved in checkpoint.Compensations)
+        {
+            if (!_nodeByKey.TryGetValue(saved.NodeKey, out var node)) continue;   // 未知节点键：丢弃
+            if (!_nodePlans.TryGetValue(node, out var plan)) continue;
+
+            if (saved.Handled && saved.Succeeded)
+            {
+                // 效果已经被撤销：把同坐标的 Completed 执行记录移除，节点在新一轮重驱。
+                var key = NodeExecutionRecord.KeyOf(
+                    saved.NodeKey, saved.RegionPath, saved.Iteration, saved.PassEpoch);
+                if (_executions.TryGetValue(key, out var execution) &&
+                    execution.State == NodeExecutionState.Completed)
+                {
+                    _executions.Remove(key);
+                    if (_states.TryGetValue(node, out var state) &&
+                        state is NodeActivationState.Completed or NodeActivationState.Skipped)
+                        _states[node] = NodeActivationState.Inactive;
+                }
+
+                continue;   // 已处理且成功的记录不再保留
+            }
+
+            if (saved.Handled)
+            {
+                // 撤销失败：效果可能还在，保留执行记录（不重驱），也不自动重试。
+                _context.Log(
+                    $"[Compensation] node '{saved.NodeKey}' was not undone before the stop; the effect may still stand.");
+                continue;
+            }
+
+            // 未处理：重建台账记录，未来的失败/取消仍可补偿它。
+            _ledger.Restore(new CompensationRecord
+            {
+                NodeKey = saved.NodeKey,
+                Order = plan.Order,
+                RegionPath = saved.RegionPath,
+                Iteration = saved.Iteration,
+                PassEpoch = saved.PassEpoch,
+                Output = saved.Output,
+                Scope = (CompensationScope)saved.Scope,
+            });
+        }
     }
 
     private bool IsSettledExecution(INodeComponent node)
