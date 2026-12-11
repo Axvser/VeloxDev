@@ -68,7 +68,7 @@ public class ModeRedirectTests
         Assert.HasCount(2, s.Calls, "the dominator is re-driven");
         Assert.HasCount(2, a.Calls, "the failing node is re-driven");
         Assert.HasCount(1, b.Calls, "the sink was never reached before the redirect");
-        Assert.AreEqual("B", context.Data);
+        Assert.AreEqual("B", context.Result);
         Assert.IsTrue(sink.Has(PipelineObservationKind.RedirectAccepted));
     }
 

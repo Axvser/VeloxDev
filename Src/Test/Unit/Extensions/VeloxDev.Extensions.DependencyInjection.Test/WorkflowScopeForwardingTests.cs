@@ -942,7 +942,7 @@ public sealed class WorkflowScopeForwardingTests
         public bool IsCompilePhase => false;
         public ISlotComponent? Sender => null;
         public ISlotComponent? Receiver => null;
-        public object? Data => null;
+        public object? Value => null;
     }
 
 }

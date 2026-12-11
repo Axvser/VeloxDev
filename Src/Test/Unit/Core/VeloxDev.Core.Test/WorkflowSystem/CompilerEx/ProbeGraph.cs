@@ -25,7 +25,7 @@ internal static class ProbeGraph
     public static async Task<RuntimeContext> RunAsync(
         CompiledGraph graph, object? seed = null, CancellationToken ct = default, ProbeNodeBase? target = null)
     {
-        var context = new RuntimeContext { Data = seed, Target = target };
+        var context = new RuntimeContext { Seed = seed, Target = target };
         await new RuntimeEngine().RunAsync(graph, context, ct);
         return context;
     }

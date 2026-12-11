@@ -44,7 +44,7 @@ internal static class PlanRuntimeHarness
         ExecutionCheckpoint? resumeFrom = null)
     {
         context ??= new RuntimeContext();
-        if (seed is not null) context.Data = seed;
+        if (seed is not null) context.Seed = seed;
         await new RuntimeEngine().RunAsync(graph, context, ct, resumeFrom);
         return context;
     }

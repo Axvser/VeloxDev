@@ -11,14 +11,14 @@ public class EnumSelectorHelper : NodeHelper<EnumSelectorNodeViewModel>
 
         // Compiled execution: the engine passes RuntimeContext (IRuntimeContext + ITaskContext); the sequence number is fixed at compile time.
         // Only record the routing direction; do not rewrite the badge. The router is routing-only: it must pass
-        // the incoming payload through (return ctx.Data), otherwise the selected branch would see null Data.
+        // the incoming payload through (return ctx.Input.Value), otherwise the selected branch would see a null input.
         if (ctx is IRuntimeContext)
         {
             Component.LastRouted = Component.SelectedValue is { } sv ? $"[{sv}]" : "[?]";
-            return ctx.Data;
+            return ctx.Input.Value;
         }
 
-        var context = NetworkFlowContext.From(ctx.Data);
+        var context = NetworkFlowContext.From(ctx.Input.Value);
         context.Variables.TryGetValue("selector.value", out var valueKey);
 
         object? routeValue = null;

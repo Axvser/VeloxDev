@@ -7,8 +7,8 @@ using VeloxDev.WorkflowSystem.StandardEx;
 namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 
 /// <summary>
-/// Part 5: the general DAG executor. Deterministic order, one drive per node, and the data invariant
-/// (one active input → raw value; several → <see cref="IGroupData"/>).
+/// Part 5: the general DAG executor. Deterministic order, one drive per node, and the input invariant
+/// (a single declared input → <see cref="NodeInput.Single"/>; several → the join shape).
 /// </summary>
 [TestClass]
 public class DagRuntimeTests
@@ -37,9 +37,9 @@ public class DagRuntimeTests
         object? seenByJoin = null;
         object? seenByA = null;
         object? seenByB = null;
-        ((ProbeNodeBase)a).Handler = (ctx, _) => { seenByA = ctx.Data; order.Add("a"); return "A"; };
-        ((ProbeNodeBase)b).Handler = (ctx, _) => { seenByB = ctx.Data; order.Add("b"); return "B"; };
-        ((ProbeNodeBase)j).Handler = (ctx, _) => { seenByJoin = ctx.Data; order.Add("j"); return "J"; };
+        ((ProbeNodeBase)a).Handler = (ctx, _) => { seenByA = ctx.Input.Value; order.Add("a"); return "A"; };
+        ((ProbeNodeBase)b).Handler = (ctx, _) => { seenByB = ctx.Input.Value; order.Add("b"); return "B"; };
+        ((ProbeNodeBase)j).Handler = (ctx, _) => { seenByJoin = ctx.Input; order.Add("j"); return "J"; };
 
         var graph = PlanRuntimeHarness.Compile(spec, GraphMode.Dag);
         var context = await PlanRuntimeHarness.RunAsync(graph, seed: "SEED");
@@ -58,12 +58,12 @@ public class DagRuntimeTests
 
         Assert.AreEqual("S", seenByA, "a branch receives the fan-out source, never a sibling");
         Assert.AreEqual("S", seenByB);
-        Assert.IsInstanceOfType(seenByJoin, typeof(IGroupData));
-        var group = (IGroupData)seenByJoin!;
-        Assert.HasCount(2, group);
-        Assert.IsTrue(group.ContainsKey(a));
-        Assert.IsTrue(group.ContainsKey(b));
-        Assert.AreEqual("J", context.Data);
+        var joinInput = Assert.IsInstanceOfType<NodeInput>(seenByJoin);
+        Assert.IsTrue(joinInput.IsJoin);
+        Assert.HasCount(2, joinInput.Arrivals);
+        Assert.IsTrue(joinInput.TryGetNode(a, out _));
+        Assert.IsTrue(joinInput.TryGetNode(b, out _));
+        Assert.AreEqual("J", context.Result);
     }
 
     [TestMethod]
@@ -98,16 +98,15 @@ public class DagRuntimeTests
         Handle(PlanRuntimeHarness.Find(spec, "s"), "S");
         Handle(a, "A");
         Handle(b, "B");
-        ((ProbeNodeBase)d).Handler = (ctx, _) => { seenByD = ctx.Data; return "D"; };
+        ((ProbeNodeBase)d).Handler = (ctx, _) => { seenByD = ctx.Input; return "D"; };
 
         var graph = PlanRuntimeHarness.Compile(spec, GraphMode.Dag);
         await PlanRuntimeHarness.RunAsync(graph);
 
-        Assert.IsInstanceOfType(seenByD, typeof(IGroupData));
-        var group = (IGroupData)seenByD!;
-        Assert.HasCount(2, group, "the cross edge A→D must deliver");
-        Assert.IsTrue(group.ContainsKey(a));
-        Assert.IsTrue(group.ContainsKey(b));
+        var input = Assert.IsInstanceOfType<NodeInput>(seenByD);
+        Assert.HasCount(2, input.Arrivals, "the cross edge A→D must deliver");
+        Assert.IsTrue(input.TryGetNode(a, out _));
+        Assert.IsTrue(input.TryGetNode(b, out _));
     }
 
     [TestMethod]
@@ -179,12 +178,12 @@ public class DagRuntimeTests
         Handle(PlanRuntimeHarness.Find(spec, "a"), "A");
         Handle(PlanRuntimeHarness.Find(spec, "b"), "B");
         Handle(PlanRuntimeHarness.Find(spec, "c"), "C");
-        ((ProbeNodeBase)j).Handler = (ctx, _) => { seen = ctx.Data; return "J"; };
+        ((ProbeNodeBase)j).Handler = (ctx, _) => { seen = ctx.Input; return "J"; };
 
         var graph = PlanRuntimeHarness.Compile(spec, GraphMode.Dag);
         await PlanRuntimeHarness.RunAsync(graph);
 
-        Assert.IsInstanceOfType(seen, typeof(IGroupData));
-        Assert.HasCount(3, (IGroupData)seen!);
+        var input = Assert.IsInstanceOfType<NodeInput>(seen);
+        Assert.HasCount(3, input.Arrivals);
     }
 }

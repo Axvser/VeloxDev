@@ -98,7 +98,7 @@ public class PlanSegmentProjectionTests
         Assert.AreEqual("Completed", context.Status);
         Assert.HasCount(1, a.Calls);
         Assert.HasCount(1, b.Calls);
-        Assert.AreEqual("B", context.Data);
+        Assert.AreEqual("B", context.Result);
     }
 
     [TestMethod]

@@ -45,7 +45,7 @@ public class NodeReportTests
         Assert.IsTrue(session.Logs.Any(l => l.Contains("[Warning] nothing to run", StringComparison.Ordinal)),
             $"the warning is the record, and it must stay; got: {string.Join(" | ", session.Logs)}");
         Assert.HasCount(1, b.Calls, "the run must reach the node after the one that warned");
-        Assert.AreEqual("A", b.Calls[0].Data, "a warning is a note — the value the node returned still flows");
+        Assert.AreEqual("A", b.Calls[0].Input.Value, "a warning is a note — the value the node returned still flows");
         Assert.IsFalse(session.EndedWithError);
         Assert.AreEqual("Completed", session.Status);
         Assert.AreEqual(RunOutcome.Completed, session.Outcome);
@@ -78,7 +78,7 @@ public class NodeReportTests
         var a = new ProbeNode("a") { Handler = (ctx, _) => { ((IRuntimeContext)ctx).Warn("nothing to run"); return "A"; } };
         var b = new ProbeNode("b") { Handler = (_, _) => "B" };
         object? seen = null;
-        var join = new ProbeNode("join") { Handler = (ctx, _) => { seen = ctx.Data; return null; } };
+        var join = new ProbeNode("join") { Handler = (ctx, _) => { seen = ctx.Input; return null; } };
         ProbeGraph.Wire(p, a);
         ProbeGraph.Wire(p, b);
         ProbeGraph.Wire(a, join);
@@ -86,11 +86,11 @@ public class NodeReportTests
 
         await ProbeGraph.RunAsync(ProbeGraph.Compile(p));
 
-        var group = Assert.IsInstanceOfType<IGroupData>(seen, "the join receives the group of upstream outputs");
-        Assert.AreEqual(2, group.Count, "the warned node is in the group, not missing from it");
-        Assert.IsTrue(group.TryGetValue(a, out var fromA) && Equals(fromA, "A"),
+        var input = Assert.IsInstanceOfType<NodeInput>(seen, "the join receives the set of upstream arrivals");
+        Assert.AreEqual(2, input.Count, "the warned node is in the input, not missing from it");
+        Assert.IsTrue(input.TryGetNode(a, out var fromA) && Equals(fromA, "A"),
             "and it is there with the value it produced — a note does not discard work");
-        Assert.IsTrue(group.TryGetValue(b, out var fromB) && Equals(fromB, "B"), "its sibling is unaffected");
+        Assert.IsTrue(input.TryGetNode(b, out var fromB) && Equals(fromB, "B"), "its sibling is unaffected");
     }
 
     /// <summary>

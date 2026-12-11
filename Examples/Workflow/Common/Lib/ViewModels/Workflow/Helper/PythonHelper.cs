@@ -111,7 +111,7 @@ public class PythonHelper : NodeHelper<PythonScriptNodeViewModel>
 
     /// <summary>
     /// Maps the incoming payload to a JSON-serializable object. At a join point (several wired input ports) the
-    /// engine injects <see cref="IGroupData"/> (keyed by source node); the payload is rebuilt as
+    /// engine delivers a <see cref="NodeInput"/> carrying one arrival per source node; the payload is rebuilt as
     /// <c>{ portName: sourceOutput }</c> so the script sees meaningful field names. Otherwise the single upstream
     /// output is passed through as-is.
     /// </summary>
@@ -125,17 +125,18 @@ public class PythonHelper : NodeHelper<PythonScriptNodeViewModel>
     /// </remarks>
     public object? BuildInputPayload(ITaskContext ctx, IRuntimeContext? runtime = null, int drive = 0)
     {
+        var input = ctx.Input;
         var map = new Dictionary<string, object?>();
-        if (ctx.Data is IGroupData group && Component?.InputSlots is { } inputSlots)
+        if (input.IsJoin && Component?.InputSlots is { } inputSlots)
         {
             foreach (var item in inputSlots.Items)
             {
                 var source = item.Slot?.Sources?.FirstOrDefault()?.Parent;
-                if (source is not null && group.TryGetValue(source, out var value))
+                if (source is not null && input.TryGetNode(source, out var value))
                     map[item.Name] = value;
             }
         }
-        else if (ctx.Data is IDictionary<string, object?> payload)
+        else if (input.IsSingle && input.Value is IDictionary<string, object?> payload)
         {
             // Copied rather than mutated: the dictionary is the upstream node's own output, and the engine state
             // the script is about to read has no business appearing in another node's result.
@@ -143,7 +144,7 @@ public class PythonHelper : NodeHelper<PythonScriptNodeViewModel>
         }
         else
         {
-            return ctx.Data;
+            return input.IsSingle ? input.Value : input;
         }
 
         map["_attempt"] = runtime?.Attempt ?? 1;

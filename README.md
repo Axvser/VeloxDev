@@ -151,7 +151,7 @@ public partial class BiasNodeViewModel : ICompileEntryPoint
 public sealed class BiasNodeHelper : NodeHelper<BiasNodeViewModel>
 {
     public override Task<object?> ReceiveAsync(ITaskContext context, CancellationToken ct)
-        => Task.FromResult<object?>(context.Data);
+        => Task.FromResult<object?>(context.Input.Value);
 }
 ```
 

@@ -70,7 +70,7 @@ try
         try
         {
             await new RuntimeEngine().RunAsync(graphs[0], run.Context, stop.Token);
-            Console.WriteLine($"run {completed + 1}: {run.Context.Outcome}, {run.Context.Data}, logs={run.Context.Logs.Count}");
+            Console.WriteLine($"run {completed + 1}: {run.Context.Outcome}, {run.Context.Result}, logs={run.Context.Logs.Count}");
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
@@ -156,7 +156,8 @@ static Graph BuildGraph(TreeDefaultViewModel tree, SiteEventQueue site, Func<int
                 seenFailures[node.Name] = attempt + 1;
                 throw new InvalidOperationException($"chaos at {node.Name}");
             }
-            return context.Data;
+            // 汇合点把整个到达集合继续往下游带，单输入则透传值。
+            return context.Input.IsSingle ? context.Input.Value : context.Input;
         };
     }
 

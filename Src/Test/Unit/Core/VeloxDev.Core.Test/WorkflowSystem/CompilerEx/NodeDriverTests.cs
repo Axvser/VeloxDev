@@ -24,7 +24,7 @@ public class NodeDriverTests
     {
         var a = new ProbeNode("a") { Handler = (_, _) => "A" };
         var graph = ProbeGraph.Compile(a);
-        var context = new RuntimeContext { Data = "seed", RunId = "run-1" };
+        var context = new RuntimeContext { Seed = "seed", RunId = "run-1" };
         ((IRuntimeState)context).CompileBindings = graph.CompileBindings;
 
         var result = await DefaultNodeDriver.Instance.DriveAsync(a, null, context, null, CancellationToken.None);
@@ -32,7 +32,7 @@ public class NodeDriverTests
         Assert.AreEqual("A", result.Value);
         Assert.IsNull(result.Error);
         Assert.IsFalse(result.TimedOut);
-        Assert.AreEqual("A", context.Data, "the driver writes the output back for the next chain node");
+        Assert.AreEqual("A", context.Result, "the driver mirrors the output so the checkpoint it saves is current");
         Assert.AreEqual(0, context.CurrentOrder, "the compile order comes from the binding table");
         Assert.AreEqual("run-1:0", ((IIdempotentTaskContext)context).CurrentIdempotencyKey);
         Assert.IsTrue(((IRuntimeState)context).TryGetRegisteredOutput(a, out var output) && Equals(output, "A"));
@@ -101,7 +101,7 @@ public class NodeDriverTests
         Assert.IsTrue(result.TimedOut, "a timeout is reported in the result, not only as an exception");
         Assert.IsInstanceOfType<TimeoutException>(result.Error);
         Assert.IsNull(result.Value);
-        Assert.IsNull(context.Data, "a failed drive leaves a null payload for the next node");
+        Assert.IsNull(context.Result, "a failed drive leaves the session payload untouched");
         Assert.IsTrue(((IRuntimeState)context).TryGetRegisteredOutput(a, out var output) && output is null);
     }
 
@@ -123,14 +123,14 @@ public class NodeDriverTests
         context.RegisterOutput(b, "B");
 
         object? seen = null;
-        join.Handler = (ctx, _) => { seen = ctx.Data; return "J"; };
+        join.Handler = (ctx, _) => { seen = ctx.Input; return "J"; };
         var result = await DefaultNodeDriver.Instance.DriveAsync(join, null, context, null, CancellationToken.None);
 
         Assert.AreEqual("J", result.Value);
-        var group = Assert.IsInstanceOfType<IGroupData>(seen, "a plural input still arrives as the group dictionary");
-        Assert.AreEqual(2, group.Count);
-        Assert.IsTrue(group.TryGetValue(a, out var fromA) && Equals(fromA, "A"));
-        Assert.IsTrue(group.TryGetValue(b, out var fromB) && Equals(fromB, "B"));
+        var input = Assert.IsInstanceOfType<NodeInput>(seen, "a plural input still arrives as the join shape");
+        Assert.AreEqual(2, input.Count);
+        Assert.IsTrue(input.TryGetNode(a, out var fromA) && Equals(fromA, "A"));
+        Assert.IsTrue(input.TryGetNode(b, out var fromB) && Equals(fromB, "B"));
     }
 
     /// <summary>
@@ -150,13 +150,13 @@ public class NodeDriverTests
         context.RegisterOutput(b, "B");
 
         object? seen = null;
-        join.Handler = (ctx, _) => { seen = ctx.Data; return "J"; };
+        join.Handler = (ctx, _) => { seen = ctx.Input; return "J"; };
         var result = await DefaultNodeDriver.Instance.DriveAsync(join, null, context, plan, CancellationToken.None);
 
         Assert.AreEqual("J", result.Value);
         Assert.AreEqual(7, context.CurrentOrder, "the plan order replaces the missing binding table");
-        var group = Assert.IsInstanceOfType<IGroupData>(seen);
-        Assert.AreEqual(2, group.Count);
+        var input = Assert.IsInstanceOfType<NodeInput>(seen);
+        Assert.AreEqual(2, input.Count);
     }
 
     /// <summary>
@@ -195,7 +195,7 @@ public class NodeDriverTests
 
         Assert.IsNull(result.Value, "an Error-level drive counts as having produced null");
         Assert.AreEqual(ExecutionReportLevel.Error, result.ReportedLevel);
-        Assert.IsNull(context.Data);
+        Assert.IsNull(context.Result);
         Assert.IsTrue(((IRuntimeState)context).TryGetRegisteredOutput(a, out var output) && output is null);
     }
 }

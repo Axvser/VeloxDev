@@ -136,7 +136,7 @@ public class ModeCheckpointTests
         foreach (var node in spec.Nodes)
             Assert.AreEqual(before[node], ((ProbeNodeBase)node).Calls.Count,
                 "a completed node is not driven again: " + node);
-        Assert.AreEqual(first.Data, resumed.Data, "the preserved payload is restored");
+        Assert.AreEqual(first.Result, resumed.Result, "the preserved payload is restored");
         Assert.AreEqual(RunOutcome.Completed, resumed.Outcome);
     }
 
@@ -148,8 +148,8 @@ public class ModeCheckpointTests
         var b = (ProbeNodeBase)PlanRuntimeHarness.Find(spec, "b");
         a.Handler = (_, _) => "A";
         b.Handler = (_, _) => "B";
-        a.AccessGate = access => access.Data is null;
-        b.AccessGate = access => access.Data is null;
+        a.AccessGate = access => access.Value is null;
+        b.AccessGate = access => access.Value is null;
 
         var graph = PlanRuntimeHarness.Compile(spec, new CompilePlanOptions { RequestedMode = GraphMode.Cyclic });
         var (_, store) = await RunWithStore(graph);
@@ -169,8 +169,8 @@ public class ModeCheckpointTests
         var b = (ProbeNodeBase)PlanRuntimeHarness.Find(spec, "b");
         a.Handler = (_, _) => "A";
         b.Handler = (_, _) => "B";
-        a.AccessGate = access => access.Data is null;
-        b.AccessGate = access => access.Data is null;
+        a.AccessGate = access => access.Value is null;
+        b.AccessGate = access => access.Value is null;
 
         var graph = PlanRuntimeHarness.Compile(spec, new CompilePlanOptions { RequestedMode = GraphMode.Cyclic });
         var (first, store) = await RunWithStore(graph);

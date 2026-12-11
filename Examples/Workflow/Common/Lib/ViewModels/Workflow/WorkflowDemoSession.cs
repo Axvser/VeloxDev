@@ -14,7 +14,7 @@ namespace Demo.Workflow;
 ///
 ///   Controller → Ticker → Source Selector (STATIC: Synthetic) → Generate Dataset (the SampleFile option is pruned
 ///     at compile time, so the node behind it stops at Order = -1) → [Numeric Stats, Frequency Dist, Anomaly Scan]
-///     → join Merge Report (GroupData) → Publish (its first delivery fails; the retry policy gets it through)
+///     → join Merge Report (NodeInput) → Publish (its first delivery fails; the retry policy gets it through)
 ///     → Audit (rejects the quick pass: Error + redirect back to the tick)
 ///     → Enum Selector (DYNAMIC: routes by the computed grade) → [Report High, Report Low, Report Zero].
 ///

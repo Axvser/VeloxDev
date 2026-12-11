@@ -17,17 +17,21 @@ public class TokenGraphTests
     private static CompilePlanOptions Cyclic(int maxIterations = 1000)
         => new() { RequestedMode = GraphMode.Cyclic, DefaultMaxLoopIterations = maxIterations };
 
+    // 迭代号随到达携带；没有到达时与旧旁路契约一样报告 -1。
+    private static int IterationOf(ITaskContext ctx)
+        => ctx.Input.Count > 0 ? ctx.Input.Arrivals[0].Iteration : -1;
+
     private static (GraphSpec Spec, CompiledGraph Graph, GraphPlan Plan) Terminating(int limit)
     {
         var spec = GraphFixtures.TerminatingLoop();
         var a = (ProbeNodeBase)PlanRuntimeHarness.Find(spec, "a");
         var b = (ProbeNodeBase)PlanRuntimeHarness.Find(spec, "b");
 
-        a.Handler = (ctx, _) => ctx is ITokenContext token ? token.Iteration : -1;
-        b.Handler = (ctx, _) => ctx is ITokenContext token ? token.Iteration : -1;
+        a.Handler = (ctx, _) => IterationOf(ctx);
+        b.Handler = (ctx, _) => IterationOf(ctx);
 
         // The back edge is A→B or B→A depending on the SCC tree; both senders answer the same guard.
-        Func<IAccessContext, bool> guard = access => Convert.ToInt32(access.Data ?? 0) < limit;
+        Func<IAccessContext, bool> guard = access => Convert.ToInt32(access.Value ?? 0) < limit;
         a.AccessGate = guard;
         b.AccessGate = guard;
 
@@ -68,7 +72,7 @@ public class TokenGraphTests
         var b = (ProbeNodeBase)PlanRuntimeHarness.Find(spec, "b");
         a.Handler = (_, _) => "A";
         b.Handler = (_, _) => "B";
-        b.AccessGate = access => access.Data is null;   // compile-time allowed, runtime denied
+        b.AccessGate = access => access.Value is null;   // compile-time allowed, runtime denied
 
         var graph = PlanRuntimeHarness.Compile(spec, Cyclic());
         var context = await PlanRuntimeHarness.RunAsync(graph);
@@ -164,14 +168,15 @@ public class TokenGraphTests
         var seen = new List<int>();
         var a = (ProbeNodeBase)PlanRuntimeHarness.Find(spec, "a");
         var b = (ProbeNodeBase)PlanRuntimeHarness.Find(spec, "b");
-        a.Handler = (ctx, _) => { var iteration = ctx is ITokenContext t ? t.Iteration : -1; seen.Add(iteration); return iteration; };
-        b.Handler = (ctx, _) => { var iteration = ctx is ITokenContext t ? t.Iteration : -1; seen.Add(iteration); return iteration; };
-        Func<IAccessContext, bool> guard = access => Convert.ToInt32(access.Data ?? 0) < 2;
+        a.Handler = (ctx, _) => { var iteration = IterationOf(ctx); seen.Add(iteration); return iteration; };
+        b.Handler = (ctx, _) => { var iteration = IterationOf(ctx); seen.Add(iteration); return iteration; };
+        Func<IAccessContext, bool> guard = access => Convert.ToInt32(access.Value ?? 0) < 2;
         a.AccessGate = guard;
         b.AccessGate = guard;
 
         var graph = PlanRuntimeHarness.Compile(spec, Cyclic());
-        await PlanRuntimeHarness.RunAsync(graph);
+        // 入口种子让循环头的首次驱动也带一个到达（迭代 0）；否则它是空输入、没有迭代号可读。
+        await PlanRuntimeHarness.RunAsync(graph, seed: "seed");
 
         CollectionAssert.AreEqual(new[] { 0, 0, 1, 1, 2, 2 }, seen,
             "each iteration is visible to the nodes that run in it");

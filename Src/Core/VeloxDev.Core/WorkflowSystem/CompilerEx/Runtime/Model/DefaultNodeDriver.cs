@@ -131,6 +131,9 @@ public sealed class DefaultNodeDriver : INodeDriver
                 // 报了错 ⇒ 这次驱动视为返回 null（日志已经忠实记下）；只是警告 ⇒ 值照常传下去，提醒不该吃掉结果。
                 if (state?.ReportedLevel == ExecutionReportLevel.Error) result = null;
 
+                // 本节点的检查点在下一次引擎写 Result 之前保存：先把本次结果写进会话载荷，
+                // 否则快照里的 Data 会落后一个节点（引擎随后会再写同一个值）。
+                RuntimeEngine.SetResult(context, result);
                 context.RegisterOutput(node, result);   // register the output after driving, for downstream join points to aggregate
                 await RuntimeEngine.ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeSucceeded, node, null, ElapsedSince(startedAt), ct);
                 // 扇出内部的分支不逐节点保存：检查点在组边界保存一次，避免把半组产物写成恢复点。

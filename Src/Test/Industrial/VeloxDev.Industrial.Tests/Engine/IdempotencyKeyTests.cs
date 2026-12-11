@@ -110,13 +110,13 @@ public sealed class IdempotencyKeyTests
         {
             leftKey = Key(context);
             await Task.Yield();
-            return context.Data;
+            return context.Input.Value;
         };
         right.AsyncHandler = async (context, _) =>
         {
             rightKey = Key(context);
             await Task.Yield();
-            return context.Data;
+            return context.Input.Value;
         };
 
         var context = new RuntimeContext { MaxRetainedLogs = 0 };

@@ -80,7 +80,7 @@ public sealed class EngineScaleTests
                 try
                 {
                     await Task.Delay(5, cancellationToken).ConfigureAwait(false);
-                    return context.Data;
+                    return context.Input.Value;
                 }
                 finally
                 {
