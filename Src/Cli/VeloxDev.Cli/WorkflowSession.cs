@@ -381,9 +381,9 @@ internal sealed class WorkflowSession : IAsyncDisposable
             scope.WithSessionConfiguration(context =>
             {
                 context.HostRedirect = redirect.Resolve;
-                // The tree's graph scope is the run's service view. A host configuration set later still wins because
-                // NewSession invokes this callback after its own defaults.
-                if (scope.Tree is IGraphServiceHost { Services: { } services }) context.Services = services;
+                // 不要用树的 graph scope 覆盖 context.Services：WorkflowRunContext.Create 已经建好以 graph
+                // 为父的 run scope，覆盖它会让节点级 GetService 看不到 RuntimeServices，且 run 释放时会把
+                // graph scope 一并销毁。运行期间需要 graph/application 服务时，沿 run scope 的父链即可取到。
             });
             if (redirectOnError is { } redirectIndex) redirect.Set(redirectIndex);
 

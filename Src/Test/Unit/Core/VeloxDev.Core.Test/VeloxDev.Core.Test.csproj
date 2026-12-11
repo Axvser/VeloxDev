@@ -8,6 +8,14 @@
     <NoWarn>$(NoWarn);MSTEST0032;MSTEST0037;CS0067</NoWarn>
   </PropertyGroup>
 
+  <!-- 本机受限令牌下 VSTest testhost 打不开父进程句柄；需要 TestContext 注入或完整跑一遍时用
+       dotnet build -t:Rebuild -p:VeloxDevMtpRunner=true，再直接运行生成的 exe。CI 保持默认 VSTest。 -->
+  <PropertyGroup Condition="'$(VeloxDevMtpRunner)' == 'true'">
+    <OutputType>Exe</OutputType>
+    <EnableMSTestRunner>true</EnableMSTestRunner>
+    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="MSTest" Version="4.0.2" />
     <PackageReference Include="coverlet.collector" Version="6.0.4">

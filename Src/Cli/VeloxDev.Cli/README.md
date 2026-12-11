@@ -20,7 +20,7 @@ dotnet tool update --global VeloxDev.Cli
 veloxdev --version
 ```
 
-Installation requires the .NET 8+ SDK. The CLI is a framework-dependent `net8.0` tool and rolls forward to newer runtimes. On Unix, add `~/.dotnet/tools` to `PATH` if it is not already there.
+Installation requires the .NET 10+ SDK. The CLI is a framework-dependent `net10.0` tool and rolls forward to newer runtimes. On Unix, add `~/.dotnet/tools` to `PATH` if it is not already there.
 
 ## Version check
 

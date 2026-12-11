@@ -463,7 +463,8 @@ public sealed class WorkflowAgentToolkit : IDisposable
             "GetEnumSlotByValue", "GetLinkDetail", "GetNodeStatistics", "ListCreatableTypes",
             "ValidateWorkflow", "SearchForward", "SearchReverse", "SearchAllRelative",
             "IsConnected", "FindPath", "RequestSelection", "RequestConfirmation", "ResetToolCallLimit",
-            "CompileWorkflow", "CompileNodeResult", "GetCompileStatus", "GetExecutionLog",
+            "CompileWorkflow", "CompileNodeResult", "InspectPlan", "InspectEngineGraph",
+            "GetCompileStatus", "GetExecutionLog",
             "GetLayoutInfo", "PreviewLayout", "SerializeWorkflow",
             "LocateNode", "LocateSlot", "LocateLink", "ListCompiledRuns",
         };

@@ -206,7 +206,8 @@ public class CompilerLogWriterTests
     [TestMethod]
     public void TextWriterLogWriter_For_AppendsWithoutABom()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"veloxdev-logwriter-{Guid.NewGuid():N}.log");
+        // 工具启动的测试进程可能写不进 %TEMP%；与其它探针一致，把临时文件放在测试程序集旁边。
+        var path = Path.Combine(AppContext.BaseDirectory, $"veloxdev-logwriter-{Guid.NewGuid():N}.log");
         try
         {
             File.WriteAllText(path, "existing\n");

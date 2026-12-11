@@ -4,6 +4,8 @@ using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 using VeloxDev.Extensions.DependencyInjection;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Snapshots;
+using VeloxDev.WorkflowSystem.Transactions;
 
 namespace VeloxDev.Extensions.DependencyInjection.Test;
 
@@ -174,6 +176,51 @@ public sealed class WorkflowDependencyInjectionTests
     }
 
     [TestMethod]
+    public void RunScope_NodeLookupsSeeRuntimeAndGraphServices()
+    {
+        var graphProbe = new GraphScopedProbe();
+        var runtimeProbe = new RuntimeScopedProbe();
+        using var provider = BuildConfigured(configuration =>
+        {
+            configuration.GraphServices.AddSingleton(graphProbe);
+            configuration.RuntimeServices.AddSingleton(runtimeProbe);
+        });
+
+        using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
+        using var run = WorkflowRunContext.Create(tree);
+        var services = ((IRunServiceHost)run.Context).Services;
+        Assert.IsNotNull(services);
+
+        Assert.IsTrue(services.TryGet<GraphScopedProbe>(out var resolvedGraph), "the run scope reaches its graph parent");
+        Assert.AreSame(graphProbe, resolvedGraph);
+        Assert.IsTrue(services.TryGet<RuntimeScopedProbe>(out var resolvedRuntime), "and its own runtime registrations");
+        Assert.AreSame(runtimeProbe, resolvedRuntime);
+    }
+
+    [TestMethod]
+    public void ReplacingServices_DoesNotMakeTheRunDisposeAScopeItDidNotCreate()
+    {
+        // The CLI used to put the tree's graph scope into context.Services. The run still owns the run scope,
+        // so disposing it must release that scope — never the longer-lived graph scope a host put there.
+        WorkflowScopeDiagnostics.Reset();
+        using var provider = BuildConfigured(configuration =>
+            configuration.GraphServices.AddSingleton<GraphScopedProbe>(_ => new GraphScopedProbe()));
+        using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
+        var graphScope = ((IGraphServiceHost)tree).Services!;
+        Assert.IsTrue(graphScope.TryGet<GraphScopedProbe>(out _));
+
+        var run = WorkflowRunContext.Create(tree);
+        run.Context.Services = graphScope;   // a host session configuration replacing the service view
+        run.Dispose();
+
+        Assert.AreEqual(1, WorkflowScopeDiagnostics.Snapshot.RuntimeDisposed, "the run scope it created is released");
+        Assert.AreEqual(0, WorkflowScopeDiagnostics.Snapshot.GraphDisposed, "the graph scope outlives the run");
+        Assert.IsTrue(graphScope.TryGet<GraphScopedProbe>(out _), "and remains usable after the run");
+    }
+
+    [TestMethod]
     public void Tree_Dispose_ClosesAndDisposesTheGraphScopeExactlyOnce()
     {
         using var provider = Build(_ => { });
@@ -257,8 +304,110 @@ public sealed class WorkflowDependencyInjectionTests
         CollectionAssert.AreEqual(new[] { "first:run", "second:run" }, order);
     }
 
-    private static ServiceProvider Build(Action<IServiceCollection> configure)
+    [TestMethod]
+    public void RunScope_BuildsTheTransactionCoordinatorFromStoreAndOptions()
     {
+        var store = new InMemoryTransactionStore();
+        var resolver = new ResourceResolverProbe(new TransactionResourceProbe("r"));
+        using var provider = BuildConfigured(configuration =>
+        {
+            configuration.RuntimeServices.AddSingleton<ITransactionStore>(store);
+            configuration.RuntimeServices.AddSingleton(new TransactionOptions { Enabled = true });
+            configuration.RuntimeServices.AddSingleton<ITransactionResourceResolver>(resolver);
+        });
+
+        using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
+        using var run = WorkflowRunContext.Create(tree);
+
+        Assert.IsTrue(run.Context.TransactionsEnabled, "an enabled option plus a store turns 2PC on for the run");
+        Assert.IsNotNull(run.Context.Transactions, "the coordinator is built into context.Transactions");
+    }
+
+    [TestMethod]
+    public async Task RunScope_PassesTheResolverIntoTheTransactionCoordinator()
+    {
+        var store = new InMemoryTransactionStore();
+        var resource = new TransactionResourceProbe("r");
+        var resolver = new ResourceResolverProbe(resource);
+        using var provider = BuildConfigured(configuration =>
+        {
+            configuration.RuntimeServices.AddSingleton<ITransactionStore>(store);
+            configuration.RuntimeServices.AddSingleton(new TransactionOptions { Enabled = true });
+            configuration.RuntimeServices.AddSingleton<ITransactionResourceResolver>(resolver);
+        });
+
+        using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
+        using var run = WorkflowRunContext.Create(tree);
+        Assert.IsNotNull(run.Context.Transactions);
+
+        // A durable decision left behind by an earlier process: recovery can only finish it through the
+        // resolver, so a successful commit proves the resolver reached the coordinator.
+        await store.SaveAsync(
+            new TransactionRecord
+            {
+                TransactionId = "tx",
+                RunId = "run",
+                IdempotencyKey = "run:0:0:1",
+                NodeKey = "ProbeNode#0",
+                State = TransactionState.Committing,
+                CreatedUtc = DateTime.UtcNow,
+                UpdatedUtc = DateTime.UtcNow,
+                Resources = [new TransactionResourceRecord { ResourceId = "r", PrepareOrder = 0 }],
+            },
+            CancellationToken.None);
+
+        var report = await run.Context.Transactions.RecoverAsync("run", CancellationToken.None);
+
+        Assert.AreEqual(1, report.Committed.Count);
+        Assert.AreEqual(1, resource.Commits, "the record's resource was committed through the resolver");
+        Assert.AreEqual(1, resolver.Calls);
+    }
+
+    [TestMethod]
+    public void RunScope_KeepsTransactionsOffWithoutAnEnabledOptionAndStore()
+    {
+        using (var disabled = BuildConfigured(configuration =>
+               {
+                   configuration.RuntimeServices.AddSingleton<ITransactionStore>(new InMemoryTransactionStore());
+                   configuration.RuntimeServices.AddSingleton(new TransactionOptions { Enabled = false });
+               }))
+        using (var tree = new TreeDefaultViewModel())
+        {
+            tree.Services(disabled);
+            using var run = WorkflowRunContext.Create(tree);
+            Assert.IsFalse(run.Context.TransactionsEnabled, "an option that is not enabled is a no-op");
+            Assert.IsNull(run.Context.Transactions);
+        }
+
+        using (var missingStore = BuildConfigured(configuration =>
+               {
+                   configuration.RuntimeServices.AddSingleton(new TransactionOptions { Enabled = true });
+               }))
+        using (var tree = new TreeDefaultViewModel())
+        {
+            tree.Services(missingStore);
+            using var run = WorkflowRunContext.Create(tree);
+            Assert.IsFalse(run.Context.TransactionsEnabled, "enabled without a store keeps at-least-once behaviour");
+            Assert.IsNull(run.Context.Transactions);
+        }
+    }
+
+    [TestMethod]
+    public void GraphScope_HostComponentFactoryRegistrationWins()
+    {
+        var factory = new ComponentFactoryProbe();
+        using var provider = BuildConfigured(configuration =>
+            configuration.GraphServices.AddSingleton<IComponentFactory>(factory));
+
+        using var graph = provider.GetRequiredService<IWorkflowServiceRoot>().CreateScope(WorkflowScopeKind.Graph);
+
+        Assert.IsTrue(graph.TryGet<IComponentFactory>(out var resolved));
+        Assert.AreSame(factory, resolved, "the host's Graph-scope factory replaces the default");
+    }
+
+    private static ServiceProvider Build(Action<IServiceCollection> configure)    {
         var services = new ServiceCollection();
         services.AddVeloxDev();
         configure(services);
@@ -273,6 +422,10 @@ public sealed class WorkflowDependencyInjectionTests
     }
 
     private sealed class GraphScopedProbe
+    {
+    }
+
+    private sealed class RuntimeScopedProbe
     {
     }
 
@@ -339,6 +492,51 @@ public sealed class WorkflowDependencyInjectionTests
     {
         public void Configure(RuntimeContext context)
             => order.Add($"{name}:{(context.Services is null ? "none" : "run")}");
+    }
+
+    private sealed class TransactionResourceProbe(string id) : IEnlistableResource
+    {
+        public string ResourceId { get; } = id;
+        public int Commits { get; private set; }
+        public int Rollbacks { get; private set; }
+
+        public Task PrepareAsync(TransactionContext context, CancellationToken ct) => Task.CompletedTask;
+
+        public Task CommitAsync(TransactionContext context, CancellationToken ct)
+        {
+            Commits++;
+            return Task.CompletedTask;
+        }
+
+        public Task RollbackAsync(TransactionContext context, CancellationToken ct)
+        {
+            Rollbacks++;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class ResourceResolverProbe(IEnlistableResource resource) : ITransactionResourceResolver
+    {
+        public int Calls { get; private set; }
+
+        public IEnlistableResource? Resolve(string resourceId)
+        {
+            Calls++;
+            return string.Equals(resourceId, resource.ResourceId, StringComparison.Ordinal) ? resource : null;
+        }
+    }
+
+    private sealed class ComponentFactoryProbe : IComponentFactory
+    {
+        public bool CanCreate(string typeKey) => false;
+        public INodeComponent CreateNode(string typeKey) => throw new NotSupportedException();
+        public ISlotComponent CreateSlot(string typeKey) => throw new NotSupportedException();
+        public ILinkComponent CreateLink(string typeKey) => throw new NotSupportedException();
+        public ITreeComponent CreateTree(string typeKey) => throw new NotSupportedException();
+        public INodeHelper? CreateNodeHelper(INodeComponent node, string? helperTypeKey) => null;
+        public ISlotHelper? CreateSlotHelper(ISlotComponent slot, string? helperTypeKey) => null;
+        public ILinkHelper? CreateLinkHelper(ILinkComponent link, string? helperTypeKey) => null;
+        public ITreeHelper? CreateTreeHelper(ITreeComponent tree, string? helperTypeKey) => null;
     }
 }
 

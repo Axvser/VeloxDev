@@ -18,6 +18,12 @@ public sealed class RuntimeOptions
     /// <summary>Per-node timeout policy.</summary>
     public INodeTimeoutPolicy? NodeTimeoutPolicy { get; set; }
 
+    /// <summary>
+    /// Bound for one compensating drive; <c>null</c> keeps the context value and lets it compensate with no
+    /// additional bound. This is the DI-reachable form of <c>IRuntimeServices.CompensationTimeout</c>.
+    /// </summary>
+    public TimeSpan? CompensationTimeout { get; set; }
+
     /// <summary>Log writer, when the host wants a file or another sink.</summary>
     public ILogWriter? LogWriter { get; set; }
 

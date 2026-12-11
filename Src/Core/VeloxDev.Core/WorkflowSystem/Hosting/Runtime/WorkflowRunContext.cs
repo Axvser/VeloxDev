@@ -15,8 +15,17 @@ public sealed class WorkflowRunContext : IDisposable
 #endif
 {
     private int disposed;
+    private readonly IWorkflowServiceProvider? ownedServices;
 
-    internal WorkflowRunContext(RuntimeContext context) => Context = context;
+    internal WorkflowRunContext(RuntimeContext context) : this(context, null)
+    {
+    }
+
+    internal WorkflowRunContext(RuntimeContext context, IWorkflowServiceProvider? ownedServices)
+    {
+        Context = context;
+        this.ownedServices = ownedServices;
+    }
 
     /// <summary>The context to pass to <see cref="RuntimeEngine.RunAsync(CompiledGraph, IRuntimeContext, CancellationToken, ExecutionCheckpoint?)"/>.</summary>
     public RuntimeContext Context { get; }
@@ -25,13 +34,17 @@ public sealed class WorkflowRunContext : IDisposable
     /// <param name="tree">The tree whose graph scope parents the run scope; <c>null</c> creates a context without services.</param>
     /// <returns>The context; disposing it disposes the run scope.</returns>
     public static WorkflowRunContext Create(ITreeComponent? tree = null)
-        => new(CreateRuntimeContext(tree));
+    {
+        var context = new RuntimeContext();
+        var scope = CreateRuntimeContext(tree, context);
+        return new WorkflowRunContext(context, scope);
+    }
 
     /// <inheritdoc />
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        (Context.Services as IDisposable)?.Dispose();
+        (ownedServices as IDisposable)?.Dispose();
     }
 
 #if NET8_0_OR_GREATER
@@ -39,20 +52,21 @@ public sealed class WorkflowRunContext : IDisposable
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        if (Context.Services is IAsyncDisposable asyncDisposable)
+        if (ownedServices is IAsyncDisposable asyncDisposable)
             await asyncDisposable.DisposeAsync().ConfigureAwait(false);
         else
-            (Context.Services as IDisposable)?.Dispose();
+            (ownedServices as IDisposable)?.Dispose();
     }
 #endif
 
-    private static RuntimeContext CreateRuntimeContext(ITreeComponent? tree)
+    // 只返回并记录本方法自己建的 run scope。宿主可能用 SessionConfiguration 换掉 Context.Services，
+    // 那个作用域不归这里所有，run 结束不能连带把它释放掉（例如 CLI 把树的 graph scope 放进上下文）。
+    private static IWorkflowServiceProvider? CreateRuntimeContext(ITreeComponent? tree, RuntimeContext context)
     {
-        var context = new RuntimeContext();
         var graphHost = tree as IGraphServiceHost ?? tree?.GetHelper() as IGraphServiceHost;
         var graph = graphHost?.Services as IWorkflowServiceScope;
         var scope = WorkflowScopeFactory.TryCreate(WorkflowScopeKind.Runtime, graph);
-        if (scope is null) return context;
+        if (scope is null) return null;
 
         context.Services = scope;
         context.SignalPort = Get<IEngineSignalPort>(scope) ?? DefaultEngineSignalPort.Instance;
@@ -91,6 +105,7 @@ public sealed class WorkflowRunContext : IDisposable
             if (options.RunTimeout is { } run) context.RunTimeout = run;
             if (options.NodeTimeout is { } node) context.NodeTimeout = node;
             if (options.NodeTimeoutPolicy is { } policy) context.NodeTimeoutPolicy = policy;
+            if (options.CompensationTimeout is { } compensation) context.CompensationTimeout = compensation;
             if (options.LogWriter is { } writer) context.LogWriter = writer;
             if (options.MaxRetainedLogs is { } retained) context.MaxRetainedLogs = retained;
             if (options.HostRedirect is { } redirect) context.HostRedirect = redirect;
@@ -102,7 +117,7 @@ public sealed class WorkflowRunContext : IDisposable
                 configurator.Configure(context);
         }
 
-        return context;
+        return scope;
     }
 
     private static T? Get<T>(IWorkflowServiceProvider provider) where T : class

@@ -197,7 +197,7 @@ public class TaskRouterPolicyTests
         }
 
         Assert.IsNotNull(root, "could not locate VeloxDev.slnx");
-        var cliDirectory = Path.Combine(root!.FullName, "Src", "Cli", "VeloxDev.Cli", "bin", configuration, "net8.0");
+        var cliDirectory = TaskRouterTests.CliOutputDirectory(root!.FullName, configuration);
         var cli = Path.Combine(cliDirectory, "veloxdev.dll");
         Assert.IsTrue(File.Exists(cli), $"CLI not built: {cli}");
         return (cli, cliDirectory);

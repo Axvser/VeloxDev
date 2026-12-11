@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.Extensions.DependencyInjection;
@@ -34,6 +35,19 @@ public sealed class WorkflowCompositionTests
     }
 
     [TestMethod]
+    public void WorkflowAppBuild_HostEngineSignalPortWins()
+    {
+        var port = new SignalPortProbe();
+        WorkflowApp.ApplicationServices.AddSingleton<IEngineSignalPort>(port);
+
+        var provider = WorkflowApp.Build();
+        using var providerScope = provider as IDisposable;
+
+        Assert.AreSame(port, provider.GetRequiredService<IEngineSignalPort>(),
+            "a host registration made through ApplicationServices must win over the default");
+    }
+
+    [TestMethod]
     public void CustomRoot_BindsThroughTheCoreExtension()
     {
         var handler = new ShortCircuitNodeHandler("custom");
@@ -56,6 +70,19 @@ public sealed class WorkflowCompositionTests
 
     private sealed class AppProbe : IAppProbe
     {
+    }
+
+    private sealed class SignalPortProbe : IEngineSignalPort
+    {
+        public Task<EngineSignalResponse<TResult>> SendAsync<TResult>(
+            INodeComponent node, IEngineSignal<TResult> signal, EngineSignalContext context,
+            CancellationToken cancellationToken)
+            => Task.FromResult(new EngineSignalResponse<TResult>(false, default, null));
+
+        public Task SendObservationAsync(
+            INodeComponent node, PipelineObservation observation, EngineSignalContext context,
+            CancellationToken cancellationToken)
+            => Task.CompletedTask;
     }
 
     private sealed class ShortCircuitNodeHandler(string marker) : NodeScopeHandlerBase

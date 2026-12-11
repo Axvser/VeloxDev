@@ -10,9 +10,14 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 internal static class EngineGraphCompiler
 {
     // 测试用：一趟构建里两趟边遍历与一趟节点计划遍历的实际次数，用来钉住是线性而不是每节点扫边。
-    internal static int LastNodeVisits { get; private set; }
+    // 线程静态：方法级并行下，别的测试的构建不能覆盖本线程刚测出的计数。
+    [ThreadStatic] private static int lastNodeVisits;
 
-    internal static int LastEdgeVisits { get; private set; }
+    [ThreadStatic] private static int lastEdgeVisits;
+
+    internal static int LastNodeVisits => lastNodeVisits;
+
+    internal static int LastEdgeVisits => lastEdgeVisits;
 
     // 已挂好引擎图的计划直接复用；外部计划交给它自己的 IEngineGraphPlan，否则当场构建。
     internal static EngineGraph Build(IExecutionPlan plan)
@@ -36,8 +41,8 @@ internal static class EngineGraphCompiler
     {
         if (plan is null) throw new ArgumentNullException(nameof(plan));
 
-        LastNodeVisits = 0;
-        LastEdgeVisits = 0;
+        lastNodeVisits = 0;
+        lastEdgeVisits = 0;
 
         var nodes = plan.Nodes;
         var nodeCount = nodes.Count;
@@ -62,7 +67,7 @@ internal static class EngineGraphCompiler
         // 第一趟：解析端点、统计度数。端点不在节点表里的边保留但不出现在邻接表（防御损坏计划）。
         for (var ei = 0; ei < edgeCount; ei++)
         {
-            LastEdgeVisits++;
+            lastEdgeVisits++;
             var edge = planEdges[ei];
             var edgeId = edge.Id;
             edgeIds[ei] = edgeId;
@@ -104,7 +109,7 @@ internal static class EngineGraphCompiler
         // 第二趟：填邻接表、按首次出现分配槽 id、发射引擎边。
         for (var ei = 0; ei < edgeCount; ei++)
         {
-            LastEdgeVisits++;
+            lastEdgeVisits++;
             var edge = planEdges[ei];
             var edgeId = edgeIds[ei];
             var sender = senderNodes[ei];
@@ -228,7 +233,7 @@ internal static class EngineGraphCompiler
         var engineNodes = new EngineNode[nodeCount];
         for (var i = 0; i < nodeCount; i++)
         {
-            LastNodeVisits++;
+            lastNodeVisits++;
             var node = nodes[i];
             NodePlan? nodePlan = null;
             if (node is not null) plan.TryGetNodePlan(node, out nodePlan);
