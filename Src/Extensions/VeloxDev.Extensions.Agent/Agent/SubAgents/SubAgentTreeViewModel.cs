@@ -1,4 +1,5 @@
 using System;
+using VeloxDev.Serialization;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
@@ -23,19 +24,25 @@ namespace VeloxDev.AI.SubAgents;
 /// </summary>
 public sealed partial class SubAgentTreeNodeViewModel
 {
+    [Archive(ArchiveOptions.IgnoreField)]
     [VeloxProperty] private bool isExpanded = true;
+    [Archive(ArchiveOptions.IgnoreField)]
     [VeloxProperty] private string expandGlyph = ExpandedGlyph;
 
     // 顶节点给「作用域自身」显示的名字。宿主可设；对其余节点没有意义。
+    [Archive(ArchiveOptions.IgnoreField)]
     [VeloxProperty] private string scopeTitle = DefaultScopeTitle;
 
     // 作用域自己那一份消耗，宿主知道就填。库测不出来 —— 作用域的 agent 是宿主的，只有宿主的对话产生它的用量。
     // 留 null 时顶节点退回去显示子树合计：那是诚实的数字，而不是对宿主用量的猜测。
+    [Archive(ArchiveOptions.IgnoreField)]
     [VeloxProperty] private long? scopeTokens = null;
 
     // 自下而上算出的合计。字段用小写直读，是因为 RecomputeAggregates 里要连算几个节点，
     // 每读一次就发一次通知只会让面板白刷。
+    [Archive(ArchiveOptions.IgnoreField)]
     [VeloxProperty] private long subtreeTokens = 0;
+    [Archive(ArchiveOptions.IgnoreField)]
     [VeloxProperty] private int subtreeCallCount = 0;
 
     private const string ExpandedGlyph = "▾";
@@ -318,6 +325,7 @@ public sealed partial class SubAgentTreeViewModel : IDisposable
     // 树顶：恰好一个节点（作用域自身），供只渲染第一层的层级控件使用；更深层挂在各节点的 Children 上。
     // 它必须是 [VeloxProperty]：本类的 INotifyPropertyChanged 基建由生成器按「有没有 VeloxProperty 成员」
     // 决定，去掉它就是去掉 OnPropertyChanged —— 而下面的计数全是派生属性，没有它就一个都发不出去。
+    [Archive(ArchiveOptions.IgnoreField)]
     [VeloxProperty] private ObservableCollection<SubAgentTreeNodeViewModel> tree = [];
 
     /// <summary>Builds a tree over <paramref name="scope"/> and renders it once.</summary>

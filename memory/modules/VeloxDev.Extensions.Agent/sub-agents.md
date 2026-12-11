@@ -231,6 +231,8 @@
 | `Dispose` **不取消任何孩子** | 关一个面板不是对面板所展示的工作的决定；取消是 `SubAgentScope.Cancel` 或 scope 自己 `DisposeAsync` 的事 |
 | **计数随节点一起走** | 这一轮修掉的真缺陷：只清 `Roots` 会让 `TotalCount` 永远停在旧值，而 `Rebuild` 在 disposed 之后早返回，**永远修不回来**。`AfterDispose_NothingRebuilds` 现在连「计数与节点一致」一起断言 |
 
+**面板状态不进工作流文档**：`SubAgentTreeNodeViewModel` / `SubAgentTreeViewModel` 的 `[VeloxProperty]` 字段带 `[Archive(ArchiveOptions.IgnoreField)]`；MVVM 属性照常生成，归档生成器不再为它们发条目，非纯构造器的诊断也随之不再出现。
+
 **为什么 `_rebuildGate` 是必要的而不是保险**：没有 `_ui` 上下文时那条「一切都在绑定的线程上」的假设**静默退化成了「完全没有串行化」**。更糟的是那处损坏**不是在这里被观察到的** —— `Fill` 在别的线程上抛的异常来自 `Finish` 内部的 `PropertyChanged` 处理器，而 `Finish` 活在 `RunAsync` 的 `try` 里，于是它被**当成那个孩子自己的失败原因**记账（测试表现为 `CompletedCount == 0` 而 `FailedCount == 1`，一个孩子无辜变红）。
 
 **`Finish` 里先写载荷再写状态**（`SubAgentScope.Finish`）：`State` 是 `[VeloxProperty]`，赋值会触发 `PropertyChanged` → `Republish()` → `Changed`，而消费者（正是一个面板）就在这个通知上读 —— 状态先动的一瞬间，一个已完成的孩子**没有 `Result`**。三个分支（取消 / 失败 / 完成）统一按「先载荷后状态」写，`RunAsync` 里的 `StartedAt` 同理排在 `State = Running` 之前。
