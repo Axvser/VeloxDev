@@ -7,16 +7,16 @@ using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
-// 把模型里的槽连接读成一张显式拓扑快照。它是分析器的唯一输入；结构化编译器仍走自己的 DFS，
-// 两者对「哪些边有效」的判定必须一致，所以这里逐条复刻 CompileValidateEdge 与静态路由剪枝。
+// 把模型里的槽连接读成一张显式拓扑快照。它是分析器的唯一输入，也是计划编译器判定「哪些边有效」的唯一来源：
+// 逐条应用 CompileValidateEdge 与静态路由剪枝。
 /// <summary>
 /// The built-in <see cref="IGraphTopologyBuilder"/>: reads slot connections and router tables into an immutable
 /// topology snapshot.
 /// </summary>
 /// <remarks>
 /// The builder only reads public component contracts (<see cref="INodeComponent.Slots"/>, the router signals and
-/// <see cref="CompileContext"/>); it mirrors the structured compiler's edge validation so both channels agree on which
-/// edges exist. It is stateless: every build allocates its own lists, and concurrent builds are independent.
+/// <see cref="CompileContext"/>); the plan compiler consumes this snapshot, so edge validity has one definition. It
+/// is stateless: every build allocates its own lists, and concurrent builds are independent.
 /// </remarks>
 public sealed class GraphTopologyBuilder : IGraphTopologyBuilder
 {

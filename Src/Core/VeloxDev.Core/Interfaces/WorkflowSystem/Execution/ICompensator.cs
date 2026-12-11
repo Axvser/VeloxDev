@@ -9,7 +9,8 @@ namespace VeloxDev.WorkflowSystem;
 /// <b>This is the per-node implementation of compensation.</b> The run-wide host callback stays
 /// <see cref="VeloxDev.Core.WorkflowSystem.CompilerEx.IExecutionCompensation"/>; a node that wants to undo its own
 /// effect implements this interface (or its helper does). Component first, helper second, exactly like signal
-/// handling: <c>node as ICompensator ?? node.GetHelper() as ICompensator</c>. The component wins.
+/// handling: <c>node as ICompensator ?? node.GetHelper() as ICompensator</c>. The component wins. The two seams are
+/// mutually exclusive: a node resolved here is compensated once, and the run-wide callback does not see it.
 /// </para>
 /// <para>
 /// A compensated node is re-driven in the new epoch, so an implementation must be safe to call more than once after

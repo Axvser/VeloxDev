@@ -30,12 +30,12 @@ var outcome = await new RuntimeEngine().RunAsync(graphs[0], run.Context);
 ```
 
 - `WorkflowEngine` 属于 Core，直接返回 `IReadOnlyList<CompiledGraph>`。
-- tree 重载编译 `CompileEntryPointRegistry.SnapshotAsync(tree)` 的有效表；node 重载接收 `IReadOnlyList<INodeComponent>`，直接求值并编译 `IsEntryPoint()` 为 true 的项。
-- `IsEntryPoint()` 的结果按树缓存；状态变化但父树未变时调 `CompileEntryPointRegistry.NotifyChangedAsync(node)`。
+- tree 重载编译 `CompileEntryPointRegistry.SnapshotAsync(tree)` 的 open 表；node 重载接收 `IReadOnlyList<INodeComponent>`，只编译批次中已 open 的项。
+- 入口默认 closed；`OpenEntryPoint` / `CloseEntryPoint` 显式改状态，`Parent` 变化只迁移表项，不求值用户代码。
 - 入口节点实现 `ICompileEntryPoint`；生成器沿类与基链识别，并在 `InitializeWorkflow` 里登记。
 - 手动运行用 `using var run = WorkflowRunContext.Create(tree);` 配 `RuntimeEngine.RunAsync(graph, run.Context, ct)`。
 - 编译失败或无入口抛 `WorkflowCompilationException`，错误在 `Errors` 列表。
-- `WorkflowCompileOptions` 的 `RouteKeyResolver`、`ConfigureContext` 经 `WorkflowCompileRequest` 传给计划编译器。
+- `WorkflowCompileOptions` 的 `RouteKeyResolver`、`ConfigureContext` 直接交给计划编译器；`CompilePlanRequest` 上显式设置的同名值优先。
 - 计划接缝在各自的 scope 里覆盖：Compile 的 `IPlanCompiler` / `IPlanCompilerFactory` / `IGraphAnalyzer` / `IGraphTopologyBuilder`，Runtime 的 `IPlanExecutor` / `IPlanExecutorFactory` / `INodeDriver` / `IJoinPolicy` / `ILoopPolicy`；直接注册胜过工厂。
 - 节点级补偿是 `ICompensator`（组件或 helper 实现），不是 DI 服务；`IExecutionCompensation` 仍是整轮宿主回调。
 - 快照还原的默认 `IComponentFactory` 在 Graph scope；覆盖就 `workflow.GraphServices.AddSingleton<IComponentFactory, MyFactory>()`。还原时也可直接把工厂传给 `WorkflowSnapshotEx.Restore`。

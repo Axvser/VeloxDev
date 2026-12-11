@@ -4,7 +4,7 @@ using VeloxDev.WorkflowSystem;
 namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 
 /// <summary>
-/// Runtime engine contract: drives nodes along compiled segments; the engine owns downstream dispatch (never
+/// Runtime engine contract: drives nodes through the compiled plan; the engine owns downstream dispatch (never
 /// triggers ReceiveCommand/BroadcastCommand). ReceiveAsync return values are threaded into the next node's input and
 /// into the session Result; fan-out is "structurally parallel, executed in order + source payload restore";
 /// multi-input joins expose every upstream output through <see cref="NodeInput"/>; terminal/error decide the final state.

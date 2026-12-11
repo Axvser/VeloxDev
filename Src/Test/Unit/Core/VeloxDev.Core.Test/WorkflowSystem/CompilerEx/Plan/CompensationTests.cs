@@ -377,14 +377,14 @@ public class CompensationTests
     // ── PNFJ 宿主拆分 ────────────────────────────────────────────────────
 
     [TestMethod]
-    public async Task PnfjRun_StillUsesIExecutionCompensation_AndAddsNodeCompensatorsOnce()
+    public async Task RunFailure_UsesHostCallbackForPlainNodes_AndNodeCompensatorOnce()
     {
-        var s = Node("s");
-        var a = Node("a");
+        var s = new ProbeNode("s") { Handler = (_, _) => "s" };
+        var a = new ProbeNode("a") { Handler = (_, _) => "a" };
         var b = new CompensableNode("b");
         b.Handler = (_, _) => throw new InvalidOperationException("boom");
 
-        var spec = Chain("PnfjComp", s, a, b);
+        var spec = Chain("MixedComp", s, a, b);
         var host = new List<string>();
         var context = new RuntimeContext
         {
@@ -392,14 +392,14 @@ public class CompensationTests
         };
 
         var graph = ProbeGraph.Compile(spec.Start);
-        Assert.HasCount(3, GraphFixtures.CompiledNodes(graph).ToArray(), "precondition: the PNFJ chain compiled");
+        Assert.HasCount(3, GraphFixtures.CompiledNodes(graph).ToArray(), "precondition: the chain compiled");
         await new RuntimeEngine().RunAsync(graph, context, CancellationToken.None);
 
         Assert.AreEqual(RunOutcome.Failed, context.Outcome,
             "got: " + context.Outcome + " | " + string.Join(" | ", context.Logs));
-        CollectionAssert.AreEqual(new[] { "b", "a", "s" }, host, "the host callback still sees the run-wide list");
-        Assert.HasCount(1, b.Compensations);
-        Assert.HasCount(1, a.Compensations);
-        Assert.HasCount(1, s.Compensations);
+        CollectionAssert.AreEqual(new[] { "a", "s" }, host,
+            "the host callback owns the nodes without a self-compensator");
+        Assert.HasCount(1, b.Compensations, "the self-compensating node is undone exactly once");
+        Assert.IsFalse(host.Contains("b"), "a self-compensating node is not also handed to the host");
     }
 }

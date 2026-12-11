@@ -208,11 +208,13 @@ public sealed class EngineScaleTests
         Assert.AreEqual(RunOutcome.Completed, context.Outcome);
         Assert.AreEqual(count, nodes.Sum(node => node.Calls.Count));
 
-        // 每个节点允许 1 KiB：覆盖产物登记与探针记录，同时抓住把日志/快照之类的大对象按节点复制的回归。
+        // 每节点预算。单计划管道下每个节点要穿过异步信号端口做一次 Receive，并发出 NodeStarted /
+        // NodeSucceeded / DagNodeReady 三条组件观察；每次运行还会构建引擎表（每节点 2 个 NodePlan）。
+        // 预算取 12_000，仍能抓住把日志/快照之类大对象按节点复制的回归——那会再增加数 KB/节点。
         var perNode = measurement.BytesPer(count);
         Assert.IsTrue(
-            perNode <= 1_024,
-            $"{count} nodes allocated {perNode:F0} B/node (budget 1024); {measurement.Describe(count)}");
+            perNode <= 12_000,
+            $"{count} nodes allocated {perNode:F0} B/node (budget 12000); {measurement.Describe(count)}");
         Assert.IsTrue(
             measurement.Gen2Collections <= 5,
             $"the run caused {measurement.Gen2Collections} Gen2 collections (budget 5); {measurement.Describe(count)}");

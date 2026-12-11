@@ -15,7 +15,7 @@ namespace VeloxDev.WorkflowSystem;
 public static class WorkflowEngine
 {
     /// <summary>Compiles the entry points described by <paramref name="request"/> into plan-bearing graphs.</summary>
-    /// <param name="request">The tree, node batch or single node, its role, mode and plan options.</param>
+    /// <param name="request">The tree, node batch or single node, its role and plan options.</param>
     /// <param name="ct">Cancels pending entry-point evaluation and the compilation.</param>
     /// <returns>One plan-bearing compiled graph per compiled entry, in the source's order.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="request"/> is <see langword="null"/>.</exception>
@@ -36,7 +36,6 @@ public static class WorkflowEngine
         if (request is null) throw new ArgumentNullException(nameof(request));
 
         var options = request.Options ?? new WorkflowCompileOptions();
-        if (request.Mode is { } mode) options = options with { RequestedMode = mode };
 
         var entries = await ResolveEntriesAsync(request, ct).ConfigureAwait(false);
         var missingEntryMessage = request.Tree is not null
@@ -62,12 +61,7 @@ public static class WorkflowEngine
             {
                 var compiler = ResolvePlanCompiler(compileScope);
                 var graph = await compiler.CompileAsync(
-                    new CompilePlanRequest(
-                        entry,
-                        request.Role,
-                        options,
-                        request.RouteKeyResolver,
-                        request.ConfigureContext),
+                    new CompilePlanRequest(entry, request.Role, options),
                     ct).ConfigureAwait(false);
                 graphs.Add(graph);
             }
@@ -140,8 +134,7 @@ public static class WorkflowEngine
             new WorkflowCompileRequest
             {
                 Tree = tree ?? throw new ArgumentNullException(nameof(tree)),
-                Mode = mode,
-                Options = options,
+                Options = WithMode(options, mode),
             },
             ct);
 
@@ -159,8 +152,7 @@ public static class WorkflowEngine
             new WorkflowCompileRequest
             {
                 Nodes = nodes ?? throw new ArgumentNullException(nameof(nodes)),
-                Mode = mode,
-                Options = options,
+                Options = WithMode(options, mode),
             },
             ct);
 
@@ -180,10 +172,15 @@ public static class WorkflowEngine
             {
                 Node = node ?? throw new ArgumentNullException(nameof(node)),
                 Role = role,
-                Mode = mode,
-                Options = options,
+                Options = WithMode(options, mode),
             },
             ct);
+
+    // 模式只有一个载体：WorkflowCompileOptions.RequestedMode。便捷重载把 mode 参数并进选项。
+    private static WorkflowCompileOptions WithMode(WorkflowCompileOptions? options, GraphMode? mode)
+        => mode is { } requested
+            ? (options ?? new WorkflowCompileOptions()) with { RequestedMode = requested }
+            : options ?? new WorkflowCompileOptions();
 
     /// <summary>Creates a run context whose run-scoped services are populated from the tree's graph scope.</summary>
     /// <param name="tree">The tree whose graph scope parents the run scope; <c>null</c> creates a context without services.</param>

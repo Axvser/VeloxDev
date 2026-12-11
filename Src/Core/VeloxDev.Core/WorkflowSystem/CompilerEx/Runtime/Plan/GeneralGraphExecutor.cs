@@ -24,9 +24,10 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <para>
 /// <b>Sequential scheduler, parallel batch.</b> Readiness is evaluated in one scheduling round; ready nodes are
 /// ordered by <c>(Order, Epoch, Sequence)</c> and driven in batches capped by
-/// <see cref="IRuntimeServices.MaxParallelBranches"/>. Branches are interleaved async operations on the host's
-/// synchronization context, never thread-pool work: no <c>Task.Run</c>. Results are applied in launch order, so the
-/// final output registry and the session's <see cref="ITaskContext.Input"/> / <c>Result</c> are reproducible.
+/// <see cref="IRuntimeServices.MaxParallelBranches"/>. By default branches are interleaved async operations on the
+/// host's synchronization context; under <c>ExecutionThreading.ThreadPool</c> the node driver dispatches them to the
+/// thread pool. Results are applied in launch order, so the final output registry and the session's
+/// <see cref="ITaskContext.Input"/> / <c>Result</c> are reproducible either way.
 /// </para>
 /// <para>
 /// <b>Input invariant.</b> A node with no incoming edges, or a loop header seeded before its first arrival, receives
@@ -197,11 +198,12 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
     private void Setup(IExecutionPlan plan, IRuntimeContext context)
     {
         _context = context;
+        var host = context as IRuntimeExecutionHost;
         _runtime = context as RuntimeContext;
         _services = context as IRuntimeServices;
         _state = context as IRuntimeState;
-        _driver = _explicitDriver ?? _runtime?.NodeDriver ?? DefaultNodeDriver.Instance;
-        _tokenOptions = _runtime?.TokenOptions ?? new TokenGraphOptions();
+        _driver = _explicitDriver ?? host?.NodeDriver ?? DefaultNodeDriver.Instance;
+        _tokenOptions = host?.TokenOptions ?? new TokenGraphOptions();
 
         // 计划带引擎图就复用；外部计划当场构建一次。之后调度只读 _engine / _table。
         _engine = plan is IEngineGraphPlan enginePlan ? enginePlan.EngineGraph : EngineGraphCompiler.Build(plan);
@@ -1095,16 +1097,37 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
     private PreparedDrive TakeInputs(
         EngineNode engineNode, NodePlan driverPlan, JoinDecision decision, bool seedHeader)
     {
-        var arrivals = new List<EdgeArrival>();
+        // 单边到达是链式/普通 DAG 的常态：不进 List，避免每节点一次列表与数组分配。
+        EdgeArrival firstArrival = default;
+        var hasFirst = false;
+        List<EdgeArrival>? arrivals = null;
+
         if (!seedHeader && decision.ReadyEdgeIds is { Count: > 0 } ids)
         {
-            foreach (var edgeId in ids)
+            if (ids.Count == 1)
             {
-                if ((uint)edgeId >= (uint)_buffers.Length) continue;
-                if (_buffers[edgeId].TryTake(out var arrival)) arrivals.Add(arrival);
+                if ((uint)ids[0] < (uint)_buffers.Length)
+                    hasFirst = _buffers[ids[0]].TryTake(out firstArrival);
+            }
+            else
+            {
+                arrivals = new List<EdgeArrival>(ids.Count);
+                for (var i = 0; i < ids.Count; i++)
+                {
+                    var edgeId = ids[i];
+                    if ((uint)edgeId >= (uint)_buffers.Length) continue;
+                    if (_buffers[edgeId].TryTake(out var arrival)) arrivals.Add(arrival);
+                }
+
+                if (arrivals.Count > 0)
+                {
+                    firstArrival = arrivals[0];
+                    hasFirst = true;
+                }
             }
         }
 
+        var arrivalCount = arrivals?.Count ?? (hasFirst ? 1 : 0);
         NodeInput input;
         if (seedHeader || engineNode.Incoming.Count == 0)
         {
@@ -1115,25 +1138,33 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         else if (engineNode.Incoming.Count == 1)
         {
             // 声明只有一个输入 ⇒ 单输入形状；没有到达时是空输入。
-            input = arrivals.Count == 0
+            input = arrivalCount == 0
                 ? NodeInput.Empty
-                : NodeInput.Single(ToArrival(arrivals[0]));
+                : NodeInput.Single(ToArrival(firstArrival));
         }
         else
         {
             // 声明多个输入 ⇒ 汇合形状固定；即使只有 0 或 1 个到达，Many 也不折叠。
-            var mapped = new List<InputArrival>(arrivals.Count);
-            foreach (var arrival in arrivals) mapped.Add(ToArrival(arrival));
+            var mapped = new List<InputArrival>(arrivalCount);
+            if (arrivals is not null)
+            {
+                foreach (var arrival in arrivals) mapped.Add(ToArrival(arrival));
+            }
+            else if (hasFirst)
+            {
+                mapped.Add(ToArrival(firstArrival));
+            }
+
             input = NodeInput.Many(mapped, declaredCount: engineNode.Incoming.Count);
         }
 
         // 条件边的编译期掩码随输入一起交给节点；运行时到达/死亡位图仍是执行器自己的状态。
         input = input with { Activation = engineNode.Activation };
 
-        var token = arrivals.Count > 0
+        var token = hasFirst
             ? new WorkflowToken(
-                arrivals[0].TokenId, arrivals[0].RootTokenId, arrivals[0].Iteration, arrivals[0].PassEpoch,
-                arrivals[0].EdgeId, arrivals[0].SourceNode)
+                firstArrival.TokenId, firstArrival.RootTokenId, firstArrival.Iteration, firstArrival.PassEpoch,
+                firstArrival.EdgeId, firstArrival.SourceNode)
             : NewEntryToken();
 
         return new PreparedDrive(engineNode.Id, engineNode, ComponentOf(engineNode.Id), driverPlan, input, token);

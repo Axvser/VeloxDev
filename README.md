@@ -136,9 +136,11 @@ dotnet add package VeloxDev.Extensions.Telemetry
 [WorkflowBuilder.Node<BiasNodeHelper>]
 public partial class BiasNodeViewModel : ICompileEntryPoint
 {
-    public BiasNodeViewModel() => InitializeWorkflow();
-
-    public Task<bool> IsEntryPoint() => Task.FromResult(true);
+    public BiasNodeViewModel()
+    {
+        InitializeWorkflow();   // registers the instance with the entry-point registry
+        OpenEntryPoint();       // valid from construction; call CloseEntryPoint when it stops being one
+    }
 
     [VeloxProperty] public partial SlotViewModel Input { get; set; }
     [VeloxProperty] public partial SlotViewModel Output { get; set; }

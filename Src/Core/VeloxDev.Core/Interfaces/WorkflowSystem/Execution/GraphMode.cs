@@ -5,12 +5,11 @@ namespace VeloxDev.WorkflowSystem;
 /// </summary>
 /// <remarks>
 /// <see cref="Pnfj"/> keeps the value <c>0</c>, so documents written before the mode existed deserialize as the path
-/// they were compiled with. An <see cref="IPlanCompiler"/> emits a general plan for every mode, PNFJ included; the
-/// structured segment tree is the separate legacy compilation path.
+/// they were compiled with. An <see cref="IPlanCompiler"/> emits a general plan for every mode, PNFJ included.
 /// </remarks>
 public enum GraphMode
 {
-    /// <summary>The structured chain / branch / parallel fast path.</summary>
+    /// <summary>A properly nested fork-join graph, emitted and driven as one plan.</summary>
     Pnfj = 0,
 
     /// <summary>A graph that reduces to series-parallel composition.</summary>

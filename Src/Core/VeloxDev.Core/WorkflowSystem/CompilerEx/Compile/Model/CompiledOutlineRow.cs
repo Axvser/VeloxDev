@@ -5,7 +5,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
 
 /// <summary>
-/// One line of a compiled graph's outline: how deep it sits, what kind of segment it is, and a short label.
+/// One line of a compiled graph's outline: how deep it sits, what kind of row it is, and a short label.
 /// </summary>
 /// <param name="Depth">Nesting depth, <c>0</c> at the graph's own entries — what a list view indents by.</param>
 /// <param name="Kind">
@@ -13,7 +13,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// separate vocabularies.
 /// </param>
 /// <param name="Label">A compact description: the plan's mode and node/edge/loop counts.</param>
-/// <param name="Nodes">The nodes this line names, in order. Empty for a segment that names none.</param>
+/// <param name="Nodes">The nodes this line names, in order. Empty for a row that names none.</param>
 public readonly record struct CompiledOutlineRow(
     int Depth,
     string Kind,

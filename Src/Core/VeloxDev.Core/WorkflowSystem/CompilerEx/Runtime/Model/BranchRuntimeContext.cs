@@ -86,9 +86,6 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
     }
 
     /// <inheritdoc />
-    public int? PendingRedirectTarget { get; set; }
-
-    /// <inheritdoc />
     /// <remarks>
     /// Forwarded to the session, not buffered per branch: the run's lines must read in the order they actually
     /// happened — interleaved branches included — so that a file-backed <see cref="ILogWriter"/> and

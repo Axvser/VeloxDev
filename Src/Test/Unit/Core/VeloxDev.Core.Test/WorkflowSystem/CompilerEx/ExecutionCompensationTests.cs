@@ -92,6 +92,28 @@ public class ExecutionCompensationTests
             $"the node that could not be undone has to be visible; got: {string.Join(" | ", context.Logs)}");
     }
 
+    [TestMethod]
+    public async Task ASelfCompensatingNode_IsNotAlsoHandedToTheHostCallback()
+    {
+        using var cts = new CancellationTokenSource();
+        var s = new ProbeNode("s") { Handler = (_, _) => "S" };
+        var a = new CompensableNode("a") { Handler = (_, _) => { cts.Cancel(); return "A"; } };
+        var b = new ProbeNode("b");
+        ProbeGraph.Wire(s, a);
+        ProbeGraph.Wire(a, b);
+
+        var context = new RuntimeContext();
+        var (names, _) = Recording(context);
+
+        await new RuntimeEngine().RunAsync(ProbeGraph.Compile(s), context, cts.Token);
+
+        Assert.AreEqual(RunOutcome.Cancelled, context.Outcome);
+        Assert.IsEmpty(b.Calls, "the cancellation is observed at the next node boundary");
+        Assert.HasCount(1, a.Compensations, "the executor's ICompensator owns this node");
+        CollectionAssert.AreEqual(new[] { "s" }, names,
+            $"the run-wide callback only sees nodes without a self-compensator; got: {string.Join(", ", names)}");
+    }
+
     /// <summary>
     /// `s0 → s1 → r → x`: r asks for a re-run toward s1 on the first pass, and on the second x throws while its
     /// own redirect contract is what breaks — the one failure the engine cannot work around, which is how a run

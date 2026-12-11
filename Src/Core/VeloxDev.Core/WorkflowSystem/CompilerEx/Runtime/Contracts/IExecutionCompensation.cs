@@ -23,9 +23,14 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </para>
 /// <para>
 /// Called <b>most recent first</b>, once per node the run drove this pass (a failed drive is registered with a
-/// <see langword="null"/> output), and only when the run ends with <see cref="RunOutcome.Failed"/> or
-/// <see cref="RunOutcome.Cancelled"/> — a completed run compensates nothing.
+/// <see langword="null"/> output), and only when the run ends with <see cref="RunOutcome.Failed"/>,
+/// <see cref="RunOutcome.Cancelled"/> or <see cref="RunOutcome.TimedOut"/> — a completed run compensates nothing.
 /// A compensation that throws is logged and the rest still run: the original failure stays the headline.
+/// </para>
+/// <para>
+/// <b>Ownership.</b> A node that implements <see cref="ICompensator"/> (or whose helper does) is compensated once by
+/// the plan executor's ledger and is <b>not</b> handed to this callback. The two seams are mutually exclusive, so a
+/// host that registers both cannot undo one effect twice.
 /// </para>
 /// </remarks>
 /// <seealso cref="DelegateExecutionCompensation"/>

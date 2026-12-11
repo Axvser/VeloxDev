@@ -193,15 +193,13 @@ public class FoundationContractTests
     }
 
     [TestMethod]
-    public void TokenRecords_CarryIdentityAndValue()
+    public void WorkflowToken_CarriesIdentityAndValue()
     {
         var token = new WorkflowToken(TokenId: 7, RootTokenId: 3, Iteration: 2, PassEpoch: 1, EdgeId: 9, SourceNode: null);
-        var output = new TokenOutput(token, "value");
 
-        Assert.AreEqual(7, output.Token.TokenId);
-        Assert.AreEqual(3, output.Token.RootTokenId);
-        Assert.AreEqual(2, output.Token.Iteration);
-        Assert.AreEqual(9, output.Token.EdgeId);
-        Assert.AreEqual("value", output.Value);
+        Assert.AreEqual(7, token.TokenId);
+        Assert.AreEqual(3, token.RootTokenId);
+        Assert.AreEqual(2, token.Iteration);
+        Assert.AreEqual(9, token.EdgeId);
     }
 }

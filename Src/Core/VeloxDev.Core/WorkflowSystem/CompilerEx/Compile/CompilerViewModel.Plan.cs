@@ -15,8 +15,7 @@ public sealed partial class CompilerViewModel : IPlanCompiler
     async Task<CompiledGraph> IPlanCompiler.CompileAsync(CompilePlanRequest request, CancellationToken ct)
     {
         var options = request.Options ?? new WorkflowCompileOptions();
-        var routeKeyResolver = request.RouteKeyResolver ?? options.RouteKeyResolver;
-        var configureContext = request.ConfigureContext ?? options.ConfigureContext;
+        var (routeKeyResolver, configureContext) = request.ResolveHooks();
 
         using var environment = new PlanCompileEnvironment(
             this, request.Node, routeKeyResolver, configureContext);

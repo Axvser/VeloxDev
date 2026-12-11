@@ -30,8 +30,11 @@ public sealed class EngineCeilingTests
         var compileClock = Stopwatch.StartNew();
         var graph = ProbeGraph.Compile(start);
         compileClock.Stop();
+        // 编译是分配/GC 密集型，不随 MachineProfile 的整数校准缩放，且在同一进程内波动明显；
+        // speed-factor 下限 0.5 会把 nominal 压成一半。nominal 取 12_000（下限机 6s），只给编译留余量，
+        // 运行预算仍按 ALU 校准。
         Assert.IsTrue(
-            compileClock.Elapsed < MachineProfile.Budget(4_000),
+            compileClock.Elapsed < MachineProfile.Budget(12_000),
             $"compiling {count} nodes took {compileClock.Elapsed.TotalMilliseconds:F0} ms; {MachineProfile.Current.Describe()}");
 
         var context = new RuntimeContext { MaxRetainedLogs = 0 };

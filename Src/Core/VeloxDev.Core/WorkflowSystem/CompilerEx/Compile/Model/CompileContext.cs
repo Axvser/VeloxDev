@@ -5,8 +5,8 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
 /// <summary>
 /// The compile-time context: the compile identity assigned to each node during compilation.
-/// Global order is monotonically continuous: a downstream branch's Graph start carries an offset (not reset to
-/// zero); -1 means the absolute stop state (unselected branch / termination).
+/// <see cref="ICompileContext.Order"/> is the node's position in the plan's canonical topological order; a node
+/// that is never driven (an unselected branch) has no plan entry and is not compiled.
 /// </summary>
 public sealed partial class CompileContext : ICompileContext, ICompileServiceHost
 {
@@ -27,7 +27,5 @@ public sealed partial class CompileContext : ICompileContext, ICompileServiceHos
     /// <summary>Join-point input source nodes (registered at compile-time; aggregated into a <see cref="NodeInput"/> join input when Count &gt; 1 at runtime). Null on non-join nodes.</summary>
     public IReadOnlyList<INodeComponent>? InputNodes { get; set; }
 
-    [VeloxProperty] private int _order = -1;         // Global computed order; -1 = absolute stop state
-    [VeloxProperty] private int _chainIndex = -1;    // Order within its chain (starting at 0)
-    [VeloxProperty] private int _offset = 0;         // Entry offset for this graph (Router downstream > 0)
+    [VeloxProperty] private int _order = -1;         // Position in the plan's canonical topological order
 }
