@@ -35,7 +35,8 @@ public sealed class ExecutionCheckpoint
     /// <see cref="RegionIterations"/> path keys, adds <see cref="LoopStack"/>, <see cref="PassEpoch"/> and
     /// <see cref="RedirectRegionPath"/>, and records every completed drive in <see cref="NodeExecutions"/>. A
     /// version 2 document (or a version 3 document written before execution records existed) is still read: missing
-    /// records are synthesized from <see cref="ActivationStates"/> and <see cref="Outputs"/>. A version 1 document
+    /// records are synthesized from <see cref="ActivationStates"/> and <see cref="Outputs"/>. <see cref="EntryIterations"/>
+    /// is additive inside version 3: a document without it simply has no multi-entry progress to restore. A version 1 document
     /// has none of those members and is accepted only for a PNFJ graph, where it is normalized to
     /// <see cref="GraphMode.Pnfj"/>.
     /// </remarks>
@@ -99,6 +100,13 @@ public sealed class ExecutionCheckpoint
     /// <c>/</c>, outermost to innermost. Stable across recompiles because it never names a region id.
     /// </summary>
     public Dictionary<string, int> RegionIterations { get; set; } = [];
+
+    /// <summary>
+    /// The current iteration of each entry of a multi-entry or cyclic-cluster region, keyed by
+    /// <c>regionPath@entryHeaderKey</c>. Absent on documents written before entries existed; natural region path keys
+    /// never contain <c>@</c>, so those documents stay unambiguous.
+    /// </summary>
+    public Dictionary<string, int> EntryIterations { get; set; } = [];
 
     /// <summary>The path keys of the regions active at the snapshot, outermost to innermost.</summary>
     public List<string> LoopStack { get; set; } = [];
@@ -312,6 +320,13 @@ public sealed class ExecutionCheckpoint
             regionIterations[path] = entry.Value;
         }
 
+        var entryIterations = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var entry in checkpoint.EntryIterations)
+        {
+            if (RekeyPath(entry.Key, map) is not { } path) continue;
+            entryIterations[path] = entry.Value;
+        }
+
         var loopStack = new List<string>(checkpoint.LoopStack.Count);
         foreach (var path in checkpoint.LoopStack)
             if (RekeyPath(path, map) is { } rekeyed) loopStack.Add(rekeyed);
@@ -354,6 +369,7 @@ public sealed class ExecutionCheckpoint
             EdgeBuffers = checkpoint.EdgeBuffers,
             LoopIterations = loopIterations,
             RegionIterations = regionIterations,
+            EntryIterations = entryIterations,
             LoopStack = loopStack,
             NodeExecutions = nodeExecutions,
             PassEpoch = checkpoint.PassEpoch,
@@ -365,19 +381,30 @@ public sealed class ExecutionCheckpoint
         };
     }
 
-    // 路径键按 / 拆开逐段换键；任何一段未知就丢掉整条（与扁平键的规则一致）。
+    // 路径键按 / 与 @ 拆开逐段换键；任何一段未知就丢掉整条（与扁平键的规则一致）。
+    // @ 只出现在多入口 entry 路径里：regionPath@entryHeaderKey，两段都是节点键。
     private static string? RekeyPath(string path, IReadOnlyDictionary<string, string> map)
     {
         if (path.Length == 0) return path;
 
-        var parts = path.Split('/');
-        for (var i = 0; i < parts.Length; i++)
+        var builder = new System.Text.StringBuilder(path.Length);
+        var start = 0;
+        for (var i = 0; i <= path.Length; i++)
         {
-            if (!map.TryGetValue(parts[i], out var key)) return null;
-            parts[i] = key;
+            if (i < path.Length && path[i] != '/' && path[i] != '@') continue;
+
+            var segment = path.Substring(start, i - start);
+            if (segment.Length > 0)
+            {
+                if (!map.TryGetValue(segment, out var key)) return null;
+                builder.Append(key);
+            }
+
+            if (i < path.Length) builder.Append(path[i]);
+            start = i + 1;
         }
 
-        return string.Join("/", parts);
+        return builder.ToString();
     }
 
     // 载荷里的汇合字典与节点输入快照都是按**节点键**归档的（见 RuntimeContext.Snapshot 里的 Normalize），

@@ -34,5 +34,8 @@ internal sealed class RegionRunState
 
     public List<EdgeArrival> BackArrivals { get; } = [];
 
+    // 多入口 / 环簇：entry id → 运行状态。自然区域为空。
+    public Dictionary<int, EntryRunState> EntryStates { get; } = [];
+
     public Dictionary<int, (bool Active, object? Value, WorkflowToken Token)> ExternalOutputs { get; } = [];
 }

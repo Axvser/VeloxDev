@@ -721,7 +721,8 @@ public class ArbitraryRedirectTests
 
         var graph = PlanRuntimeHarness.Compile(spec, ArbitraryFixed(1));
         var plan = PlanRuntimeHarness.PlanOf(graph);
-        Assert.IsTrue(plan.Loops.Any(region => region.IsIrreducibleFallback), "precondition: a flat fallback region");
+        Assert.IsTrue(plan.Loops.Any(region => region.Kind != LoopRegionKind.Natural),
+            "precondition: a coarse multi-entry / cluster region");
 
         var sink = new RecordingObservationSink();
         var context = new RuntimeContext { ObservationSinks = [sink] };

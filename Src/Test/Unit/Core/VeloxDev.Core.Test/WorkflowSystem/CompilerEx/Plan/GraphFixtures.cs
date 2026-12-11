@@ -367,7 +367,29 @@ internal static class GraphFixtures
         return b.Build("NestedLoopsWithJoin", s);
     }
 
-    // 同一个环分量有两个外部入口：a、b 互不支配，回边集合为空，只能整体退回扁平区域。
+    // 一个 SCC 里两个支配 header：内层 d 的环体 {b,d} 完全含于外层 c 的环体 {b,c,d}，另有成员 a
+    // 不被任何自然环覆盖。有支配回边但环体并集不等于分量 ⇒ 多入口区域（entry c 含 entry d）。
+    public static GraphSpec MultiEntryNested()
+    {
+        var b = new Builder();
+        var s = b.Add(new ProbeNode("s"));
+        var a = b.Add(new ProbeNode("a"));
+        var bb = b.Add(new ProbeNode("b"));
+        var c = b.Add(new ProbeNode("c"));
+        var d = b.Add(new ProbeNode("d"));
+        b.Link(s, a);
+        b.Link(s, c);
+        b.Link(a, c);
+        b.Link(bb, d);
+        b.Link(c, a);
+        b.Link(c, d);
+        b.Link(d, a);
+        b.Link(d, bb);
+        b.Link(d, c);
+        return b.Build("MultiEntryNested", s);
+    }
+
+    // 同一个环分量有两个外部入口：a、b 互不支配，回边集合为空，是不可约核心（环簇）。
     public static GraphSpec IrreducibleScc()
     {
         var b = new Builder();

@@ -32,6 +32,7 @@ public sealed class NodePlan
     /// <param name="loopPath">The enclosing region ids, outermost to innermost.</param>
     /// <param name="innermostLoopRegionId">The last id of <paramref name="loopPath"/>, or <c>-1</c> outside loops.</param>
     /// <param name="loopHeaderRegionId">The region this node heads, or <c>-1</c> when it heads none.</param>
+    /// <param name="loopEntryIds">The multi-entry region entries whose body contains this node, ordered by entry id.</param>
     public NodePlan(
         INodeComponent node,
         int order,
@@ -46,7 +47,8 @@ public sealed class NodePlan
         bool isSink = false,
         IReadOnlyList<int>? loopPath = null,
         int innermostLoopRegionId = -1,
-        int loopHeaderRegionId = -1)
+        int loopHeaderRegionId = -1,
+        IReadOnlyList<int>? loopEntryIds = null)
     {
         Node = node;
         Order = order;
@@ -62,6 +64,7 @@ public sealed class NodePlan
         LoopPath = loopPath ?? [];
         InnermostLoopRegionId = innermostLoopRegionId;
         LoopHeaderRegionId = loopHeaderRegionId;
+        LoopEntryIds = loopEntryIds ?? [];
     }
 
     /// <summary>The node this plan describes.</summary>
@@ -105,4 +108,9 @@ public sealed class NodePlan
 
     /// <summary>The region this node heads, or <c>-1</c> when the node heads no region.</summary>
     public int LoopHeaderRegionId { get; set; } = -1;
+
+    /// <summary>
+    /// The multi-entry region entries whose body contains this node, ordered by entry id; empty for a natural region.
+    /// </summary>
+    public IReadOnlyList<int> LoopEntryIds { get; set; } = [];
 }

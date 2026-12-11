@@ -213,7 +213,7 @@ public class NestedLoopTests
     }
 
     [TestMethod]
-    public void IrreducibleScc_FallsBackToFlatRegion_WithWarning()
+    public void IrreducibleScc_BecomesCyclicCluster_WithMultiEntryWarning()
     {
         var spec = GraphFixtures.IrreducibleScc();
         var graph = PlanRuntimeHarness.Compile(spec, Cyclic());
@@ -221,32 +221,19 @@ public class NestedLoopTests
 
         Assert.HasCount(1, plan.Loops);
         var region = plan.Loops[0];
-        Assert.IsTrue(region.IsIrreducibleFallback);
+        Assert.AreEqual(LoopRegionKind.CyclicCluster, region.Kind);
+        Assert.AreEqual(2, region.Entries.Count, "both external entries are synthesized");
         Assert.AreEqual(-1, region.ParentId);
         Assert.AreEqual(0, region.Depth);
         Assert.IsTrue(plan.Diagnostics.Any(diagnostic =>
-                diagnostic.Code == PlanDiagnosticCodes.LoopForestIrreducible &&
+                diagnostic.Code == PlanDiagnosticCodes.LoopForestMultiEntry &&
                 diagnostic.Level == WorkflowDiagnosticLevel.Warning),
-            "the flat fallback is reported as a warning");
+            "the cluster is reported as a warning, not an error");
 
         var nodePlan = PlanRuntimeHarness.NodePlanOf(graph, PlanRuntimeHarness.Find(spec, "a"));
         Assert.AreEqual(region.Id, nodePlan.InnermostLoopRegionId);
         Assert.AreEqual(1, nodePlan.LoopDepth);
-    }
-
-    [TestMethod]
-    public void IrreducibleScc_WithRejectOption_IsACompileError()
-    {
-        var options = new CompilePlanOptions
-        {
-            RequestedMode = GraphMode.Cyclic,
-            RejectIrreducibleLoops = true,
-        };
-
-        var exception = Assert.ThrowsExactly<WorkflowCompilationException>(
-            () => PlanRuntimeHarness.Compile(GraphFixtures.IrreducibleScc(), options));
-
-        Assert.IsTrue(exception.Errors.Any(error => error.Code == PlanDiagnosticCodes.LoopForestIrreducible));
+        Assert.HasCount(2, nodePlan.LoopEntryIds, "a cluster body is shared by every entry");
     }
 
     [TestMethod]
