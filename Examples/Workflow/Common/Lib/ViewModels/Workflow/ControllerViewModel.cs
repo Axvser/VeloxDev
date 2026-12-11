@@ -219,8 +219,8 @@ public partial class ControllerViewModel : ICompileContextSnapshot
         OnPropertyChanged(nameof(IsCompileStopped));
     }
 
-    /// <summary>Whether the node is in the compile-time absolute stop state.</summary>
-    public bool IsCompileStopped => CompileContext is { Order: -1 };
+    /// <summary>Whether the node was compiled out of the plan.</summary>
+    public bool IsCompileStopped => CompileContext is null;
 
     [VeloxProperty] public partial SlotViewModel OutputSlot { get; set; }
 

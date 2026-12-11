@@ -36,9 +36,12 @@
 | Set slot channel | SetSlotChannel | Slot.SetChannelCommand |
 | Inspect link | GetLinkDetail | Introspection (no mutation) |
 | Execute node (many) | ExecuteNodes | Node.ReceiveCommand × N |
-| Compile plan (Root / Terminal) | CompileWorkflow / CompileNodeResult | CompilerViewModel (no IVeloxCommand) |
-| Run compiled chain | RunCompiledWorkflow | Compiler + RuntimeEngine (Root role) |
-| Run a single node's result (Terminal) | GetNodeResult | Compiler + RuntimeEngine (Terminal role) |
+| Compile plan (Root / Terminal) | CompileWorkflow / CompileNodeResult | WorkflowEngine.CompileAsync (one GraphPlan per mode) |
+| Inspect the last plan | InspectPlan | Plan nodes / node plans / edges / loop regions (no recompile) |
+| Inspect the engine graph | InspectEngineGraph | Dense engine nodes / slots / edges / regions |
+| Compile identity | GetCompileStatus | Per-node Order (no recompile) |
+| Run compiled chain | RunCompiledWorkflow | WorkflowEngine + RuntimeEngine (Root role) |
+| Run a single node's result (Terminal) | GetNodeResult | WorkflowEngine + RuntimeEngine (Terminal role) |
 | Node statistics | GetNodeStatistics | In/out degree, connected nodes |
 | List creatable types | ListCreatableTypes | Discover available node/slot types |
 | Validate workflow | ValidateWorkflow | Check for issues (zero size, isolated nodes) |
@@ -50,7 +53,7 @@ Node execution has one terminal path: **`INodeHelper.ReceiveAsync(ITaskContext, 
 - `IAccessContext` — a dataflow access (edge): `IsCompilePhase` (true = compile-time static check, false = runtime real-time), `Sender` / `Receiver`, `Value`; the parameter of the `CompileValidateEdge` / `RuntimeValidateEdge` signals.
 - `ITaskContext` — what `ReceiveAsync` receives: `Input` (`NodeInput`; read-only here, written through `IInputSettable`), `Attempt`, `CurrentOrder`, `Status`, plus `Sender` / `Receiver`. To actively invoke a node, construct it — e.g. `ExecuteNode`'s `parameter` becomes the single input arrival (`NodeInput.Single(new InputArrival(value: parameter))`).
 - `IRuntimeContext` — compiler runtime session (UID / logs / shared variables / status / redirect state); the concrete `RuntimeContext` adds `Seed` (host entry) and `Result` (current/final payload); it is the `ReceiveAsync` argument during compiled runs.
-- `ICompileContext` — compile-time identity (Order / ChainIndex / Offset / InputNodes); the `NodeCompiled` observation carries an optional snapshot. The authoritative copy is `CompiledGraph.TryGetCompileInfo`.
+- `ICompileContext` — compile-time identity (`Order`, `InputNodes`); the `NodeCompiled` observation carries an optional snapshot. The authoritative copy is `CompiledGraph.TryGetCompileInfo`. A compiled-in node is in the plan; there is no `Order = -1` stop marker.
 
 ## Slot Connection Safety Rules
 

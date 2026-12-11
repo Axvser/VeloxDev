@@ -213,10 +213,22 @@
     <Text>Workflow minimap-overlay data-exchange contract: receives viewport size + tree for thumbnail rendering and drag navigation</Text>
   </Type>
   <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.ICompileContext">
-    <Text>Compile-time identity context: fixed Order / in-chain index ChainIndex / sub-graph Offset</Text>
+    <Text>Compile-time identity context: the plan's global drive Order plus InputNodes; there is no in-chain index, sub-graph offset or -1 stop marker</Text>
     <Member name="InputNodes">
       <Text>Join-point input source nodes: when Count &gt; 1 the runtime aggregates each upstream output into a NodeInput join input; null on chained/single-input nodes</Text>
     </Member>
+  </Type>
+  <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.GraphPlan">
+    <Text>The one execution plan for every mode (Pnfj, SeriesParallel, Dag, Cyclic): Mode, Capabilities, Nodes, NodePlans, Edges and Loops. It is the sole compiled content; there is no segment tree, and it is serialized with the graph.</Text>
+  </Type>
+  <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.CompiledGraph">
+    <Text>Compiled output: one GraphPlan plus Mode, Capabilities and the compile-identity bindings. TryGetNodePlan reads a node's plan entry; TryGetCompileInfo reads its Order; a node absent from the plan is not driven.</Text>
+  </Type>
+  <Type name="VeloxDev.WorkflowSystem.WorkflowCompileOptions">
+    <Text>Tuning for the one plan pipeline: RequestedMode (null = analyze and choose), MaxLoopIterations (default 8), AllowUnboundedCycles, MaxAnalyzedNodes, join/loop policy resolvers, route key resolver and context configurator.</Text>
+  </Type>
+  <Type name="VeloxDev.WorkflowSystem.EngineGraph">
+    <Text>Immutable dense-id topology the executor schedules from, derived from the plan: engine nodes (id, order, incoming/outgoing edges, slots, loop path), slots, edges and loop regions. Rebuilt after deserialization and never written to a checkpoint; engine node id = index in the plan's Nodes.</Text>
   </Type>
   <Type name="VeloxDev.Core.WorkflowSystem.CompilerEx.RouterCompileMode">
     <Text>The router's compile mode: Static returns only the currently selected branch at compile time, so the compiled graph holds that single path with its order fixed; Dynamic returns every branch at compile time, so the compiled graph keeps the whole branch structure and the key is resolved at run time.</Text>

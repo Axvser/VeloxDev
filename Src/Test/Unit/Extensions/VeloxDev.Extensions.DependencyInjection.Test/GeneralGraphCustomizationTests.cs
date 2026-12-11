@@ -188,6 +188,71 @@ public sealed class GeneralGraphCustomizationTests
     }
 
     [TestMethod]
+    public async Task CompileScope_CompiledGraphCarriesInspectablePlanEntries()
+    {
+        using var provider = BuildProvider(_ => { });
+        var entry = new EntryTestNode();
+        using var tree = CreateTree(provider, entry);
+
+        var graph = (await WorkflowEngine.CompileAsync(
+            tree, new WorkflowCompileOptions { RequestedMode = GraphMode.Dag }))[0];
+
+        Assert.IsNotNull(graph.Plan, "the compiled graph carries its plan");
+        Assert.IsTrue(graph.TryGetNodePlan(entry, out var plan), "the entry has a node plan");
+        Assert.IsNotNull(plan);
+        Assert.AreEqual(0, plan!.Order);
+        Assert.IsTrue(graph.TryGetCompileInfo(entry, out var info), "the entry has compile identity");
+        Assert.IsNotNull(info);
+    }
+
+    [TestMethod]
+    public async Task CompileScope_APlanCompiler_BeatsTheFactory()
+    {
+        var compiler = new RecordingCompiler();
+        var factory = new RecordingCompilerFactory();
+        using var provider = BuildProvider(configuration =>
+        {
+            configuration.CompileTimeServices.AddSingleton<IPlanCompiler>(compiler);
+            configuration.CompileTimeServices.AddSingleton<IPlanCompilerFactory>(factory);
+        });
+        var entry = new EntryTestNode();
+        using var tree = CreateTree(provider, entry);
+
+        var graphs = await WorkflowEngine.CompileAsync(
+            tree, new WorkflowCompileOptions { RequestedMode = GraphMode.Dag });
+
+        Assert.HasCount(1, graphs);
+        Assert.AreEqual(1, compiler.Calls, "a directly registered compiler wins over the factory");
+        Assert.AreEqual(0, factory.Creates, "the compiler factory is not consulted when IPlanCompiler is registered");
+    }
+
+    [TestMethod]
+    public async Task RuntimeScope_APlanExecutor_BeatsTheFactory()
+    {
+        var executor = new RecordingExecutor(DefaultNodeDriver.Instance);
+        var factory = new RecordingExecutorFactory();
+        using var provider = BuildProvider(configuration =>
+        {
+            configuration.RuntimeServices.AddSingleton<IPlanExecutor>(executor);
+            configuration.RuntimeServices.AddSingleton<IPlanExecutorFactory>(factory);
+        });
+        var entry = new EntryTestNode();
+        using var tree = CreateTree(provider, entry);
+
+        var graph = (await WorkflowEngine.CompileAsync(
+            tree, new WorkflowCompileOptions { RequestedMode = GraphMode.Dag }))[0];
+
+        using var run = WorkflowRunContext.Create(tree);
+        Assert.AreSame(executor, run.Context.PlanExecutor, "a directly registered executor wins over the factory");
+        Assert.AreEqual(0, factory.Creates, "the executor factory is not consulted when IPlanExecutor is registered");
+
+        await new RuntimeEngine().RunAsync(graph, run.Context, CancellationToken.None);
+
+        Assert.AreEqual("Completed", run.Context.Status);
+        Assert.AreEqual(1, executor.Calls);
+    }
+
+    [TestMethod]
     public async Task RuntimeScope_PlanExecutorFactory_ReplacesTheBuiltInExecutor()
     {
         var factory = new RecordingExecutorFactory();

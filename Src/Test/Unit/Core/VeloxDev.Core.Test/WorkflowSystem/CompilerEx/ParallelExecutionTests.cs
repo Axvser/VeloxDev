@@ -21,7 +21,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 [TestClass]
 public class ParallelExecutionTests
 {
-    /// <summary>`s → {a, b} → j`: a plain node's fan-out, which the compiler turns into a ParallelSegment.</summary>
+    /// <summary>`s → {a, b} → j`: a plain node's fan-out, which the plan compiler turns into two branch edges and a join.</summary>
     private static (ProbeNode Source, ProbeNode A, ProbeNode B, ProbeNode Join) FanOut()
     {
         var s = new ProbeNode("s") { Handler = (_, _) => "SRC" };

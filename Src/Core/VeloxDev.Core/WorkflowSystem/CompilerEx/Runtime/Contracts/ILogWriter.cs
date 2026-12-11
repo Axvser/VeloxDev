@@ -16,7 +16,7 @@
 /// </para>
 /// <para>
 /// <b>Writes happen on the thread driving the run</b> — normally the host's
-/// <see cref="System.Threading.SynchronizationContext"/>, deliberately (see <c>RuntimeEngine.RunParallelAsync</c>).
+/// <see cref="System.Threading.SynchronizationContext"/>, deliberately (see <c>GeneralGraphExecutor</c>'s batch drive).
 /// A writer that touches the file system synchronously therefore puts that IO on that thread; queue the line and
 /// drain it on a background thread if that matters.
 /// </para>

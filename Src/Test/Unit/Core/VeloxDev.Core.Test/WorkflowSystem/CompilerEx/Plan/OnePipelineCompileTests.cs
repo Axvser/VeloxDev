@@ -33,7 +33,7 @@ public class OnePipelineCompileTests
         => spec.Nodes.Single(node => node.ToString() == name);
 
     [TestMethod]
-    public void PnfjMode_EmitsAPlanSegmentWithPnfjCapabilities()
+    public void PnfjMode_EmitsAPlanWithPnfjCapabilities()
     {
         var spec = GraphFixtures.Diamond();
         var graph = CompilePlan(spec, new WorkflowCompileOptions { RequestedMode = GraphMode.Pnfj });

@@ -45,11 +45,11 @@ public partial class PythonScriptNodeViewModel : ICompileContextSnapshot
     [VeloxProperty] private string lastRun = "-";
     [VeloxProperty] private string lastOutput = "-";
 
-    /// <summary>Compile-time identity injected by the compiler (Order = -1 means absolute stop).</summary>
+    /// <summary>Compile-time identity injected by the compiler; null when the node is not in the plan.</summary>
     public ICompileContext? CompileContext { get; private set; }
 
-    /// <summary>Whether the node is in the compile-time absolute stop state (unselected static branch / terminated).</summary>
-    public bool IsCompileStopped => CompileContext is { Order: -1 };
+    /// <summary>Whether the node was compiled out of the plan (unselected static branch).</summary>
+    public bool IsCompileStopped => CompileContext is null;
 
     partial void OnNodeCompiled(PipelineObservation observation)
     {

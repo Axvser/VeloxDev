@@ -15,7 +15,7 @@ namespace VeloxDev.Extensions.Test.Agent.Workflow;
 /// The projection method is static and private; reflection keeps the test on the exact production code path.
 /// </summary>
 [TestClass]
-public class PlanSegmentProjectionTests
+public class PlanProjectionTests
 {
     [TestMethod]
     public void Plan_IsProjectedToAgent()

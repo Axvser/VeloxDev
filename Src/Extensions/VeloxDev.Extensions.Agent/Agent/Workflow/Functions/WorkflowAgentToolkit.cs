@@ -125,6 +125,8 @@ public sealed class WorkflowAgentToolkit : IDisposable
             T(GetWorkflowState, nameof(GetWorkflowState), AgentActionCategory.Read),
             T(CompileWorkflow, nameof(CompileWorkflow), AgentActionCategory.Read),
             T(CompileNodeResult, nameof(CompileNodeResult), AgentActionCategory.Read),
+            T(InspectPlan, nameof(InspectPlan), AgentActionCategory.Read),
+            T(InspectEngineGraph, nameof(InspectEngineGraph), AgentActionCategory.Read),
             T(GetCompileStatus, nameof(GetCompileStatus), AgentActionCategory.Read),
             T(GetExecutionLog, nameof(GetExecutionLog), AgentActionCategory.Read),
             T(SerializeWorkflow, nameof(SerializeWorkflow), AgentActionCategory.Read),
@@ -3371,25 +3373,66 @@ public sealed class WorkflowAgentToolkit : IDisposable
 
     // ────────────────────────── Compiler Functions ──────────────────────────
 
-    [Description("Compiles the workflow sub-graph reachable from a start node (typically the controller/entry node) and returns the compiled plan: the mode, the plan nodes in drive order, the edges (with conditional / back-edge flags) and the loop regions, plus every compiled node's Order. Compiling also sends the NodeCompiled observation; the engine reads identity from the plan.")]
+    [Description("Compiles the workflow sub-graph from a node and returns the compiled plan: mode, capabilities, plan nodes in drive order, edges (condition/back-edge flags, route keys), loop regions, and every node's plan (order, join policy, loop placement). role=Root (default) compiles downstream from the start node; role=Terminal compiles the ancestor cone that computes that node as the result. mode=Auto (default) analyzes the shape; pass Pnfj, SeriesParallel, Dag or Cyclic to request one. maxLoopIterations caps loop regions that declare no own limit (default 8). Compiling sends the NodeCompiled observation; the engine reads identity from the plan.")]
     private Task<string> CompileWorkflow(
         [Description("Node index of the compile entry point (usually the controller/entry node).")] int startNodeIndex,
+        [Description("Root (default) compiles downstream from the node; Terminal compiles the ancestor cone that computes this node.")] string role = "Root",
+        [Description("Auto (default), Pnfj, SeriesParallel, Dag or Cyclic.")] string mode = "Auto",
+        [Description("Iteration cap for loop regions that declare none. Default 8.")] int maxLoopIterations = 8,
+        [Description("When true, a cycle with no finite bound compiles instead of failing.")] bool allowUnboundedCycles = false,
         CancellationToken cancellationToken = default)
-        => CompileRoleAsync(startNodeIndex, CompileRole.Root, cancellationToken);
+        => CompileRoleAsync(startNodeIndex, role, mode, maxLoopIterations, allowUnboundedCycles, cancellationToken);
 
-    [Description("Reverse-compiles a node's ancestor cone (Terminal role, read-only): the upstream producers feeding the node, traced backward from its input slots; returns the compiled plan that computes just that node's result — the plan mode, nodes, edges and loop regions plus every compiled node's Order. No controller/start node is needed: the cone's entry frontier is derived automatically. Sibling branches that cannot reach the node are absent from the plan. Compiling sends NodeCompiled to cone nodes. A cyclic ancestor cone is rejected (no finite forward decomposition ends at the target).")]
+    [Description("Reverse-compiles a node's ancestor cone (Terminal role, read-only): the upstream producers feeding the node, traced backward from its input slots; returns the plan that computes just that node's result — mode, capabilities, nodes, edges, loop regions and every compiled node's plan. No controller/start node is needed: the cone's entry frontier is derived automatically. Sibling branches that cannot reach the node are absent. A cyclic ancestor cone is rejected (no finite forward decomposition ends at the target).")]
     private Task<string> CompileNodeResult(
         [Description("Node index whose ancestor cone to compile (its output is what a terminal run would compute).")] int nodeIndex,
+        [Description("Auto (default), Pnfj, SeriesParallel, Dag or Cyclic.")] string mode = "Auto",
+        [Description("Iteration cap for loop regions that declare none. Default 8.")] int maxLoopIterations = 8,
+        [Description("When true, a cycle with no finite bound compiles instead of failing.")] bool allowUnboundedCycles = false,
         CancellationToken cancellationToken = default)
-        => CompileRoleAsync(nodeIndex, CompileRole.Terminal, cancellationToken);
+        => CompileRoleAsync(nodeIndex, "Terminal", mode, maxLoopIterations, allowUnboundedCycles, cancellationToken);
 
-    /// <summary>Shared compile-plan body for the two compile roles (CompileWorkflow = Root, CompileNodeResult = Terminal).</summary>
-    private async Task<string> CompileRoleAsync(int nodeIndex, CompileRole role, CancellationToken ct)
+    /// <summary>Shared compile-plan body for both compile roles.</summary>
+    private async Task<string> CompileRoleAsync(
+        int nodeIndex, string roleText, string modeText, int maxLoopIterations, bool allowUnboundedCycles,
+        CancellationToken ct)
     {
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
+
+        CompileRole? role;
+        if (string.IsNullOrWhiteSpace(roleText) || string.Equals(roleText, "Root", StringComparison.OrdinalIgnoreCase))
+            role = CompileRole.Root;
+        else if (string.Equals(roleText, "Terminal", StringComparison.OrdinalIgnoreCase))
+            role = CompileRole.Terminal;
+        else
+            return Error($"Unknown compile role '{roleText}'. Use Root or Terminal.");
+
+        GraphMode? mode = null;
+        if (!string.IsNullOrWhiteSpace(modeText) &&
+            !string.Equals(modeText, "Auto", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!Enum.TryParse<GraphMode>(modeText.Trim(), ignoreCase: true, out var parsed))
+                return Error($"Unknown graph mode '{modeText}'. Use Auto, Pnfj, SeriesParallel, Dag or Cyclic.");
+            mode = parsed;
+        }
+
+        var options = new WorkflowCompileOptions
+        {
+            MaxLoopIterations = maxLoopIterations > 0 ? maxLoopIterations : 8,
+            AllowUnboundedCycles = allowUnboundedCycles,
+        };
+
         try
         {
-            var graphs = await WorkflowEngine.CompileAsync(node, role, ct: ct);
+            var graphs = await WorkflowEngine.CompileAsync(
+                new WorkflowCompileRequest
+                {
+                    Node = node,
+                    Role = role.Value,
+                    Mode = mode,
+                    Options = options,
+                },
+                ct);
             if (graphs.Count > 0) _lastCompiledGraph = graphs[0];
 
             var entries = new VeloxJsonArray();
@@ -3399,7 +3442,8 @@ public sealed class WorkflowAgentToolkit : IDisposable
             return new VeloxJsonObject
             {
                 ["status"] = "ok",
-                ["role"] = role.ToString(),
+                ["role"] = role.Value.ToString(),
+                ["requestedMode"] = mode?.ToString() ?? "Auto",
                 ["graphCount"] = graphs.Count,
                 ["entries"] = entries,
                 ["nodeOrders"] = BuildCompileOrders(),
@@ -3409,6 +3453,121 @@ public sealed class WorkflowAgentToolkit : IDisposable
         {
             return Error($"Compile failed: {ex.Message}");
         }
+    }
+
+    [Description("Returns the plan of the most recent CompileWorkflow / CompileNodeResult compile WITHOUT recompiling: mode, capabilities, every node's plan (order, join policy, activation mask, SCC, loop path / region ids), edges (keys, condition and back-edge flags, route keys) and loop regions (body, back edges, entries, policy). Use InspectEngineGraph for the executor-facing dense engine ids.")]
+    private string InspectPlan()
+    {
+        if (_lastCompiledGraph?.Plan is not { } plan)
+            return Error("No compiled plan yet. Call CompileWorkflow / CompileNodeResult first.");
+
+        return new VeloxJsonObject
+        {
+            ["status"] = "ok",
+            ["mode"] = plan.Mode.ToString(),
+            ["capabilities"] = plan.Capabilities.ToString(),
+            ["nodeCount"] = plan.Nodes.Count,
+            ["edgeCount"] = plan.Edges.Count,
+            ["loopCount"] = plan.Loops.Count,
+            ["nodePlans"] = BuildNodePlansJson(plan),
+            ["edges"] = BuildPlanEdgesJson(plan),
+            ["loops"] = BuildPlanLoopsJson(plan),
+        }.ToJson();
+    }
+
+    [Description("Returns the immutable engine graph the executor schedules from: engine nodes (id, order, join policy, incoming/outgoing edge ids, input nodes, slots, loop path, region ids), engine slots (owner node, role, channel, edges), engine edges (sender/receiver engine node ids and slots, conditional/back-edge/validation flags, owning region) and loop regions. Engine ids are dense indexes (node id = index in plan nodes); use them when a run's observations or a plan need mapping to engine ids. Requires a prior CompileWorkflow / CompileNodeResult.")]
+    private string InspectEngineGraph()
+    {
+        if (_lastCompiledGraph?.Plan is not { } plan)
+            return Error("No compiled plan yet. Call CompileWorkflow / CompileNodeResult first.");
+
+        var engine = ((IEngineGraphPlan)plan).EngineGraph;
+
+        var nodes = new VeloxJsonArray();
+        foreach (var node in engine.Nodes)
+        {
+            nodes.Add(new VeloxJsonObject
+            {
+                ["id"] = node.Id,
+                ["t"] = plan.Nodes[node.Id].GetType().Name,
+                ["order"] = node.Order,
+                ["join"] = node.JoinPolicy.ToString(),
+                ["in"] = VeloxJsonValue.From(node.Incoming),
+                ["out"] = VeloxJsonValue.From(node.Outgoing),
+                ["inputs"] = VeloxJsonValue.From(node.InputNodes),
+                ["slots"] = VeloxJsonValue.From(node.Slots),
+                ["loopPath"] = VeloxJsonValue.From(node.LoopPath),
+                ["innerRegion"] = node.InnermostRegionId,
+                ["headerRegion"] = node.HeaderRegionId,
+                ["sink"] = node.IsSink,
+            });
+        }
+
+        var slots = new VeloxJsonArray();
+        foreach (var slot in engine.Slots)
+        {
+            slots.Add(new VeloxJsonObject
+            {
+                ["id"] = slot.Id,
+                ["node"] = slot.NodeId,
+                ["role"] = slot.Role.ToString(),
+                ["channel"] = slot.Channel.ToString(),
+                ["in"] = VeloxJsonValue.From(slot.IncomingEdges),
+                ["out"] = VeloxJsonValue.From(slot.OutgoingEdges),
+            });
+        }
+
+        var edges = new VeloxJsonArray();
+        foreach (var edge in engine.Edges)
+        {
+            edges.Add(new VeloxJsonObject
+            {
+                ["id"] = edge.Id,
+                ["key"] = edge.Key,
+                ["from"] = edge.SenderNodeId,
+                ["to"] = edge.ReceiverNodeId,
+                ["fromSlot"] = edge.SenderSlotId,
+                ["toSlot"] = edge.ReceiverSlotId,
+                ["conditional"] = edge.IsConditional,
+                ["backEdge"] = edge.IsBackEdge,
+                ["validation"] = edge.RequiresRuntimeValidation,
+                ["region"] = edge.LoopRegionId,
+            });
+        }
+
+        var regions = new VeloxJsonArray();
+        foreach (var region in engine.Regions)
+        {
+            regions.Add(new VeloxJsonObject
+            {
+                ["id"] = region.Id,
+                ["header"] = region.HeaderNodeId,
+                ["parent"] = region.ParentId,
+                ["depth"] = region.Depth,
+                ["kind"] = region.Kind.ToString(),
+                ["policy"] = region.Policy.ToString(),
+                ["maxIterations"] = region.MaxIterations,
+                ["body"] = VeloxJsonValue.From(region.Body),
+                ["backEdges"] = VeloxJsonValue.From(region.BackEdges),
+                ["children"] = VeloxJsonValue.From(region.ChildRegions),
+                ["entries"] = region.Entries.Count,
+            });
+        }
+
+        return new VeloxJsonObject
+        {
+            ["status"] = "ok",
+            ["mode"] = engine.Mode.ToString(),
+            ["capabilities"] = engine.Capabilities.ToString(),
+            ["nodeCount"] = engine.NodeCount,
+            ["slotCount"] = engine.SlotCount,
+            ["edgeCount"] = engine.EdgeCount,
+            ["regionCount"] = engine.RegionCount,
+            ["nodes"] = nodes,
+            ["slots"] = slots,
+            ["edges"] = edges,
+            ["regions"] = regions,
+        }.ToJson();
     }
 
     [Description("Returns the current compile identity (Order) of every compiled node WITHOUT recompiling. Call CompileWorkflow / CompileNodeResult first to populate it.")]
@@ -3772,7 +3931,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
         return arr;
     }
 
-    // 计划是编译产物的唯一内容：一行给出模式、节点、边与循环区域。
+    // 计划是编译产物的唯一内容：一行给出模式、能力、节点、边、循环区域与节点计划。
     private static void AppendGraphEntries(VeloxJsonArray entries, CompiledGraph graph, int depth)
     {
         if (graph.Plan is not { } plan) return;
@@ -3782,34 +3941,94 @@ public sealed class WorkflowAgentToolkit : IDisposable
             ["depth"] = depth,
             ["type"] = "Plan",
             ["mode"] = plan.Mode.ToString(),
+            ["capabilities"] = plan.Capabilities.ToString(),
             ["nodes"] = VeloxJsonValue.From(plan.Nodes.Select(n => n.GetType().Name)),
+            ["nodePlans"] = BuildNodePlansJson(plan),
+            ["edges"] = BuildPlanEdgesJson(plan),
+            ["loops"] = BuildPlanLoopsJson(plan),
         };
+        entries.Add(obj);
+    }
 
-        var edges = new VeloxJsonArray();
+    private static VeloxJsonArray BuildNodePlansJson(GraphPlan plan)
+    {
+        var result = new VeloxJsonArray();
+        for (var i = 0; i < plan.Nodes.Count; i++)
+        {
+            var node = plan.Nodes[i];
+            var item = new VeloxJsonObject
+            {
+                ["i"] = i,
+                ["t"] = node.GetType().Name,
+            };
+            if (plan.TryGetNodePlan(node, out var nodePlan) && nodePlan is not null)
+            {
+                item["order"] = nodePlan.Order;
+                item["join"] = nodePlan.JoinPolicy.ToString();
+                item["scc"] = nodePlan.SccId;
+                item["loopDepth"] = nodePlan.LoopDepth;
+                item["loopHeader"] = nodePlan.IsLoopHeader;
+                item["loopPath"] = VeloxJsonValue.From(nodePlan.LoopPath);
+                item["innerRegion"] = nodePlan.InnermostLoopRegionId;
+                item["headerRegion"] = nodePlan.LoopHeaderRegionId;
+                item["sink"] = nodePlan.IsSink;
+                item["in"] = VeloxJsonValue.From(nodePlan.Incoming.Select(edge => edge.Id));
+                item["out"] = VeloxJsonValue.From(nodePlan.Outgoing.Select(edge => edge.Id));
+                item["inputs"] = VeloxJsonValue.From(nodePlan.InputNodes.Select(n => n.GetType().Name));
+                if (nodePlan.Activation.Any)
+                    item["activation"] = VeloxJsonValue.From(Enumerable.Range(0, nodePlan.Activation.Capacity)
+                        .Where(nodePlan.Activation.IsSet));
+            }
+            result.Add(item);
+        }
+
+        return result;
+    }
+
+    private static VeloxJsonArray BuildPlanEdgesJson(GraphPlan plan)
+    {
+        var result = new VeloxJsonArray();
         foreach (var edge in plan.Edges)
         {
-            edges.Add(new VeloxJsonObject
+            var item = new VeloxJsonObject
             {
+                ["id"] = edge.Id,
+                ["key"] = edge.Key,
                 ["from"] = edge.Sender.GetType().Name,
                 ["to"] = edge.Receiver.GetType().Name,
                 ["conditional"] = edge.IsConditional,
                 ["backEdge"] = edge.IsBackEdge,
-            });
+                ["validation"] = edge.RequiresRuntimeValidation,
+                ["region"] = edge.LoopRegionId,
+            };
+            if (edge.RouteKey is not null) item["routeKey"] = edge.RouteKey.ToString();
+            result.Add(item);
         }
-        obj["edges"] = edges;
 
-        var loops = new VeloxJsonArray();
+        return result;
+    }
+
+    private static VeloxJsonArray BuildPlanLoopsJson(GraphPlan plan)
+    {
+        var result = new VeloxJsonArray();
         foreach (var loop in plan.Loops)
         {
-            loops.Add(new VeloxJsonObject
+            result.Add(new VeloxJsonObject
             {
+                ["id"] = loop.Id,
                 ["header"] = loop.Header.GetType().Name,
-                ["maxIterations"] = loop.MaxIterations,
+                ["parent"] = loop.ParentId,
+                ["depth"] = loop.Depth,
+                ["kind"] = loop.Kind.ToString(),
                 ["policy"] = loop.Policy.ToString(),
+                ["maxIterations"] = loop.MaxIterations,
+                ["body"] = VeloxJsonValue.From(loop.Body.Select(n => n.GetType().Name)),
+                ["backEdges"] = VeloxJsonValue.From(loop.BackEdges.Select(edge => edge.Id)),
+                ["entries"] = loop.Entries.Count,
             });
         }
-        obj["loops"] = loops;
-        entries.Add(obj);
+
+        return result;
     }
 
     // ────────────────────────── Interaction Tools ──────────────────────────

@@ -35,7 +35,9 @@ var outcome = await new RuntimeEngine().RunAsync(graphs[0], run.Context);
 - 入口节点实现 `ICompileEntryPoint`；生成器沿类与基链识别，并在 `InitializeWorkflow` 里登记。
 - 手动运行用 `using var run = WorkflowRunContext.Create(tree);` 配 `RuntimeEngine.RunAsync(graph, run.Context, ct)`。
 - 编译失败或无入口抛 `WorkflowCompilationException`，错误在 `Errors` 列表。
-- `CompileOptions` 的 `RouteKeyResolver`、`ConfigureContext` 直接传给 `CompilerViewModel`。
+- `WorkflowCompileOptions` 的 `RouteKeyResolver`、`ConfigureContext` 经 `WorkflowCompileRequest` 传给计划编译器。
+- 计划接缝在各自的 scope 里覆盖：Compile 的 `IPlanCompiler` / `IPlanCompilerFactory` / `IGraphAnalyzer` / `IGraphTopologyBuilder`，Runtime 的 `IPlanExecutor` / `IPlanExecutorFactory` / `INodeDriver` / `IJoinPolicy` / `ILoopPolicy`；直接注册胜过工厂。
+- 节点级补偿是 `ICompensator`（组件或 helper 实现），不是 DI 服务；`IExecutionCompensation` 仍是整轮宿主回调。
 
 ## 新增一个转发面
 

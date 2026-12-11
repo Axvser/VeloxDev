@@ -110,6 +110,8 @@ WorkflowAgentScope                      Agent/Workflow/WorkflowAgentScope.cs
 
 ## 三点五、编译运行的控制面
 
+编译面工具围绕同一份 `GraphPlan`：`CompileWorkflow(nodeIndex, role, mode, maxLoopIterations, allowUnboundedCycles)` 编译 Root（或 `role=Terminal`）计划，`CompileNodeResult` 固定 Terminal 锥；`InspectPlan` 读最近一次计划的 node plans / edges / loops，`InspectEngineGraph` 读执行器用的稠密引擎 id 拓扑，`GetCompileStatus` 只读每个节点的 `Order`。`RunCompiledWorkflow` / `GetNodeResult` 走同一条 `WorkflowEngine.CompileAsync`，`GetNodeResult` 在 `TargetReached == false` 时不返回任何分支的替代值。
+
 `RunCompiledWorkflow` 是**跑到完才返回**的，所以模型说什么都到不了"还在跑的那一轮"。新增一条后台入口 + 一组控制工具后，一组编译执行能力里"需要有人按一下"的那两件（暂停门、检查点）才真的能被 Agent 用：
 
 | 工具 | 作用 |
