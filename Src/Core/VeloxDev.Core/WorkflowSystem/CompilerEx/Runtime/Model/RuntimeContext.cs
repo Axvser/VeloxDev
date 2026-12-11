@@ -14,7 +14,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <see cref="INodeHelper.ReceiveAsync"/>, writing <see cref="Input"/> per node and <see cref="Result"/> after each
 /// drive.
 /// </summary>
-public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IRunServiceHost, IPlanRuntimeState, ITransactionHost
+public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IRunServiceHost, IPlanRuntimeState, ITransactionHost, IDriveTransactionCoordinatesHost
 {
     /// <summary>The run-scoped provider attached by the DI package; <c>null</c> when no container is used.</summary>
     public IWorkflowServiceProvider? Services { get; set; }
@@ -210,6 +210,15 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
 
     /// <summary>The transaction of the drive currently running on this session; branch contexts keep their own.</summary>
     public string? CurrentTransactionId { get; set; }
+
+    // 执行器在驱动前写入的节点坐标；分支门面各存一份，主会话只在顺序驱动时用。
+    internal DriveTransactionCoordinates? DriveTransactionCoordinates { get; set; }
+
+    DriveTransactionCoordinates? IDriveTransactionCoordinatesHost.DriveTransactionCoordinates
+    {
+        get => DriveTransactionCoordinates;
+        set => DriveTransactionCoordinates = value;
+    }
 
     /// <summary>The engine-requested redirect target Order (may be cross-chain). RunAsync re-runs the whole graph with it.</summary>
     public int? PendingRedirectTarget { get; set; }

@@ -18,6 +18,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\..\Core\VeloxDev.Core\VeloxDev.Core.csproj" />
+    <!-- Part 3/4: the durable transaction store lives in the execution extension; its file/lease tests run here. -->
+    <ProjectReference Include="..\..\..\..\Extensions\VeloxDev.Extensions.Execution\VeloxDev.Extensions.Execution.csproj" />
   </ItemGroup>
 
   <!-- 签名覆盖测试要用 [VeloxCommand]，而 analyzer 不随 ProjectReference 传递。

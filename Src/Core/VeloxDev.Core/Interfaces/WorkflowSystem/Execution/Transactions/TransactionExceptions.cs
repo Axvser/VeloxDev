@@ -62,3 +62,31 @@ public sealed class TransactionDecisionRecordedException : InvalidOperationExcep
     {
     }
 }
+
+/// <summary>A run's recovery could not proceed, so the run must not start.</summary>
+/// <remarks>
+/// Raised when the recovery lease is held by another process, or when a record names an enlisted resource this host
+/// cannot reconstruct. Continuing would drive effects a different actor may already be finishing.
+/// </remarks>
+public class TransactionRecoveryException : TransactionException
+{
+    /// <summary>Creates the exception.</summary>
+    /// <param name="message">The refusal reason.</param>
+    /// <param name="innerException">The underlying failure, if any.</param>
+    public TransactionRecoveryException(string message, Exception? innerException = null)
+        : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>The run's recovery lease is held by another caller.</summary>
+/// <remarks>Recovery refuses to run concurrently with another process; the run does not start.</remarks>
+public sealed class TransactionRecoveryLeaseException : TransactionRecoveryException
+{
+    /// <summary>Creates the exception.</summary>
+    /// <param name="message">The refusal reason.</param>
+    public TransactionRecoveryLeaseException(string message)
+        : base(message)
+    {
+    }
+}

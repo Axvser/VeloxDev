@@ -127,13 +127,17 @@ public sealed class DefaultNodeDriver : INodeDriver
         var transactionHost = context as ITransactionHost;
         var coordinator = transactionHost is { TransactionsEnabled: true } ? transactionHost.Transactions : null;
         var useTransactions = coordinator is not null && plan is not null;
+
+        // 执行器在驱动前放进会话的坐标是权威值：节点键与检查点同源，区域路径是真实的最内层路径。
+        // 自带 IRuntimeContext 且不实现内部坐标接口的宿主退回「类型名#驱动序、空区域」。
+        var suppliedCoordinates = (context as IDriveTransactionCoordinatesHost)?.DriveTransactionCoordinates;
         var transactionCoordinates = new TransactionCoordinates(
             context.RunId ?? string.Empty,
             idempotencyKey,
-            TransactionNodeKey(node, order),
+            suppliedCoordinates?.NodeKey ?? TransactionNodeKey(node, order),
             order,
-            RegionPath: string.Empty,
-            iteration,
+            suppliedCoordinates?.RegionPath ?? string.Empty,
+            suppliedCoordinates?.Iteration ?? iteration,
             passEpoch);
 
         if (state is not null) state.CurrentNode = node;

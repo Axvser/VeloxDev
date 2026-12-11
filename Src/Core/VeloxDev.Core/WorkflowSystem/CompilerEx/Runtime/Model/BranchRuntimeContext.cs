@@ -30,7 +30,8 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </para>
 /// </summary>
 internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeContext, IInputSettable,
-    IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IBranchExecutionScope, IRunServiceHost, ITransactionHost
+    IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IBranchExecutionScope, IRunServiceHost, ITransactionHost,
+    IDriveTransactionCoordinatesHost
 {
     private readonly IRuntimeContext _session = session;
 
@@ -130,6 +131,15 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
 
     /// <summary>The transaction of this branch's current drive; branch-local because branches interleave.</summary>
     public string? CurrentTransactionId { get; set; }
+
+    // 分支私有的节点坐标：执行器在启动这一支的驱动前置入，交错时不会被兄弟分支覆盖。
+    internal DriveTransactionCoordinates? DriveTransactionCoordinates { get; set; }
+
+    DriveTransactionCoordinates? IDriveTransactionCoordinatesHost.DriveTransactionCoordinates
+    {
+        get => DriveTransactionCoordinates;
+        set => DriveTransactionCoordinates = value;
+    }
 
     // 协调器与开关属于整个运行，只有「当前事务 id」是分支私有的。
     ITransactionCoordinator? ITransactionHost.Transactions => (_session as ITransactionHost)?.Transactions;
