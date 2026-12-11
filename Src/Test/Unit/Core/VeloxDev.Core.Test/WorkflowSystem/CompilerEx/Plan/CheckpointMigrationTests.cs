@@ -17,7 +17,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 public class CheckpointMigrationTests
 {
     private static CompilePlanOptions Cyclic(int maxIterations = 1000)
-        => new() { RequestedMode = GraphMode.Cyclic, DefaultMaxLoopIterations = maxIterations };
+        => new() { RequestedMode = GraphMode.Cyclic, MaxLoopIterations = maxIterations };
 
     private static CompilePlanOptions Dag() => new() { RequestedMode = GraphMode.Dag };
 

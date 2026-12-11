@@ -14,6 +14,12 @@ public static class PlanDiagnosticCodes
     /// <summary>The graph contains a cycle the selected mode does not support.</summary>
     public const string GraphContainsCycle = "GraphContainsCycle";
 
+    /// <summary>
+    /// The requested <see cref="CompileRole"/> cannot compile the detected graph class —
+    /// for example, a Terminal target whose ancestor cone is cyclic has no finite forward decomposition.
+    /// </summary>
+    public const string UnsupportedCompileRole = "UnsupportedCompileRole";
+
     /// <summary>A series-parallel mode was requested but the reduction failed.</summary>
     public const string GraphNotSeriesParallel = "GraphNotSeriesParallel";
 

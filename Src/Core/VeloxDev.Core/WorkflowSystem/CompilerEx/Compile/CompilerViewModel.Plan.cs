@@ -8,8 +8,8 @@ using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
-// IPlanCompiler 的显式实现。公开的 CompileAsync<T> 保持原样：它永远走结构化编译，
-// 不分析形状、不发射计划。只有这里按 RequestedMode 选择结构化通道还是计划发射器。
+// IPlanCompiler 的显式实现。计划通道对每种模式（含 PNFJ）都发射 PlanSegment；
+// 公开的 CompileAsync<T> 在 Part 1 期间仍是旧结构化实现，Part 2 删除。
 public sealed partial class CompilerViewModel : IPlanCompiler
 {
     async Task<CompiledGraph> IPlanCompiler.CompileAsync(CompilePlanRequest request, CancellationToken ct)
@@ -21,34 +21,31 @@ public sealed partial class CompilerViewModel : IPlanCompiler
         using var environment = new PlanCompileEnvironment(
             this, request.Node, routeKeyResolver, configureContext);
 
-        // 显式 PNFJ：交给结构化通道自己的形状校验；非 PNFJ 图由它带出越界边。
-        if (options.RequestedMode == GraphMode.Pnfj)
-        {
-            if (request.Role == CompileRole.Root)
-                await ValidatePnfjShapeAsync(request.Node, ct).ConfigureAwait(false);
-
-            return await CompileStructuredCoreAsync(request.Node, request.Role, ct).ConfigureAwait(false);
-        }
-
         var topology = await BuildPlanTopologyAsync(
             request.Node, request.Role, routeKeyResolver, configureContext, ct).ConfigureAwait(false);
         var analysis = ResolveAnalyzer().Analyze(topology, options);
 
-        if (analysis.HasErrors)
-            throw ToCompilationException(analysis.Diagnostics);
+        var diagnostics = new List<PlanDiagnostic>(analysis.Diagnostics);
 
-        // Auto：PNFJ 仍返回与旧版完全一致的结构化段树；其余形状才发射计划。
-        if (options.RequestedMode is null)
+        // 反向锥没有有限的前向分解：环上的 Terminal 无法只算到目标，明确拒绝而不是交出一张会漏边的计划。
+        if (request.Role == CompileRole.Terminal && analysis.Mode == GraphMode.Cyclic)
         {
-            if (analysis.Mode == GraphMode.Pnfj)
-                return await CompileStructuredCoreAsync(request.Node, request.Role, ct).ConfigureAwait(false);
-
-            return await EmitPlanAsync(analysis, analysis.Mode, options, ct).ConfigureAwait(false);
+            diagnostics.Add(new PlanDiagnostic(
+                WorkflowDiagnosticLevel.Error,
+                PlanDiagnosticCodes.UnsupportedCompileRole,
+                "CompileRole.Terminal cannot compile the ancestor cone of '" +
+                GraphDiagnosticText.Describe(request.Node) +
+                "': the cone is cyclic, so it has no finite forward decomposition that ends at the target. " +
+                "Compile the cycle with CompileRole.Root, or remove the cycle from the target's ancestors.",
+                request.Node));
         }
 
-        // 显式一般模式：接受比请求更简单的图（PNFJ ⊂ SP ⊂ DAG）。
-        // 不可能的请求已由分析器记成错误：SP 请求非 SP、DAG 请求有环、PNFJ 请求非 PNFJ。
-        return await EmitPlanAsync(analysis, options.RequestedMode.Value, options, ct).ConfigureAwait(false);
+        if (diagnostics.Any(d => d.Level == WorkflowDiagnosticLevel.Error))
+            throw ToCompilationException(diagnostics);
+
+        // 请求的模式永远胜过检测结果（分析器已把不可能的请求记成错误）；Auto 用检测到的模式。
+        var mode = options.RequestedMode ?? analysis.Mode;
+        return await EmitPlanAsync(analysis, mode, options, ct).ConfigureAwait(false);
     }
 
     private async Task<CompiledGraph> EmitPlanAsync(
@@ -60,24 +57,6 @@ public sealed partial class CompilerViewModel : IPlanCompiler
 
         NotifyPlanCompiled(graph);
         return graph;
-    }
-
-    // 结构化通道的本体就是公开 CompileAsync 在形状校验之后调用的一段；这里不重复作用域与校验。
-    private async Task<CompiledGraph> CompileStructuredCoreAsync(
-        INodeComponent node, CompileRole role, CancellationToken ct)
-    {
-        switch (role)
-        {
-            case CompileRole.Root:
-                return await CompileGraphAsync(node, new CompileState(), ct).ConfigureAwait(false);
-
-            case CompileRole.Terminal:
-                return await CompileConeAsync(
-                    node, await BuildAncestorConeAsync(node, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
-
-            default:
-                throw new ArgumentOutOfRangeException(nameof(role), role, null);
-        }
     }
 
     // 反向角色先算祖先锥，再把拓扑限制在锥内；正向角色直接按起点向前遍历。
@@ -134,11 +113,10 @@ public sealed partial class CompilerViewModel : IPlanCompiler
         {
             if (!plan.TryGetNodePlan(node, out var nodePlan) || nodePlan is null) continue;
 
+            // 计划通道只有 Order：段内下标与子图偏移不属于计划语义。
             var compileContext = new CompileContext
             {
                 Order = nodePlan.Order,
-                ChainIndex = -1,
-                Offset = 0,
                 InputNodes = nodePlan.InputNodes.Count > 0 ? nodePlan.InputNodes : null,
                 Services = compileServices,
             };

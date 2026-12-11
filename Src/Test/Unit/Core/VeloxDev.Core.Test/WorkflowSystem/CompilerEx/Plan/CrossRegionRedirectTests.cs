@@ -16,7 +16,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 public class CrossRegionRedirectTests
 {
     private static CompilePlanOptions Cyclic()
-        => new() { RequestedMode = GraphMode.Cyclic, DefaultMaxLoopIterations = 1000 };
+        => new() { RequestedMode = GraphMode.Cyclic, MaxLoopIterations = 1000 };
 
     private static CompilePlanOptions FixedCount(int iterations)
         => new()

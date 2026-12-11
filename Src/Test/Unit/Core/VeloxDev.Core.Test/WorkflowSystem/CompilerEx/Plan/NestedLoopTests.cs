@@ -16,7 +16,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 public class NestedLoopTests
 {
     private static CompilePlanOptions Cyclic(int maxIterations = 1000)
-        => new() { RequestedMode = GraphMode.Cyclic, DefaultMaxLoopIterations = maxIterations };
+        => new() { RequestedMode = GraphMode.Cyclic, MaxLoopIterations = maxIterations };
 
     private static int IterationOf(ITaskContext ctx)
         => ctx.Input.Count > 0 ? ctx.Input.Arrivals[0].Iteration : -1;

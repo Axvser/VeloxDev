@@ -16,7 +16,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 public class IrreducibleLoopTests
 {
     private static CompilePlanOptions Cyclic(int maxIterations = 1000)
-        => new() { RequestedMode = GraphMode.Cyclic, DefaultMaxLoopIterations = maxIterations };
+        => new() { RequestedMode = GraphMode.Cyclic, MaxLoopIterations = maxIterations };
 
     private static CompilePlanOptions Fixed(int iterations)
         => new()
@@ -206,7 +206,7 @@ public class IrreducibleLoopTests
     [TestMethod]
     public void UnboundedEntry_IsACompileError()
     {
-        // DefaultMaxLoopIterations = 0 且没有条件边：每个 entry 都必须单独报 UnboundedCycle。
+        // MaxLoopIterations = 0 且没有条件边：每个 entry 都必须单独报 UnboundedCycle。
         var exception = Assert.ThrowsExactly<WorkflowCompilationException>(
             () => PlanRuntimeHarness.Compile(GraphFixtures.MultiEntryNested(), Cyclic(maxIterations: 0)));
 
