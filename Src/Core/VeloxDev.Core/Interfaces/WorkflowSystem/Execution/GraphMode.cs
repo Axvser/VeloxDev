@@ -4,9 +4,9 @@ namespace VeloxDev.WorkflowSystem;
 /// The execution strategy a compiled graph was produced for.
 /// </summary>
 /// <remarks>
-/// <see cref="Pnfj"/> is the legacy structured path and keeps the value <c>0</c>, so documents written before the
-/// mode existed deserialize as the path they were compiled with. The other modes are general-graph plans produced
-/// by an <see cref="IPlanCompiler"/> and consumed by an <see cref="IPlanExecutor"/>.
+/// <see cref="Pnfj"/> keeps the value <c>0</c>, so documents written before the mode existed deserialize as the path
+/// they were compiled with. An <see cref="IPlanCompiler"/> emits a general plan for every mode, PNFJ included; the
+/// structured segment tree is the separate legacy compilation path.
 /// </remarks>
 public enum GraphMode
 {

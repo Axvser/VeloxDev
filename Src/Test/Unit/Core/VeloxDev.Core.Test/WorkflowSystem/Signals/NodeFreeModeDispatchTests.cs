@@ -157,7 +157,7 @@ public class NodeFreeModeDispatchTests
         var graph = PlanRuntimeHarness.Compile(spec, new CompilePlanOptions
         {
             RequestedMode = GraphMode.Cyclic,
-            DefaultMaxLoopIterations = 1000,
+            MaxLoopIterations = 1000,
         });
         var plan = PlanRuntimeHarness.PlanOf(graph);
         Assert.AreEqual(2, plan.Loops.Single().MaxIterations, "the helper's cap was applied at compile time");

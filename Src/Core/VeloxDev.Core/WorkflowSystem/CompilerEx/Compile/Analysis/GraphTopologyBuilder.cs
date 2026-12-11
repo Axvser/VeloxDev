@@ -225,11 +225,10 @@ public sealed class GraphTopologyBuilder : IGraphTopologyBuilder
                 if (target is null) continue;
                 if (restrictTo is not null && !restrictTo.Contains(target)) continue;
 
+                // 计划拓扑只有 Order；段内下标与子图偏移不参与计划编译。
                 var compile = new CompileContext
                 {
                     Order = nodeIndex.TryGetValue(node, out var order) ? order : -1,
-                    ChainIndex = -1,
-                    Offset = 0,
                     Sender = sender,
                     Receiver = receiver,
                     Services = services,

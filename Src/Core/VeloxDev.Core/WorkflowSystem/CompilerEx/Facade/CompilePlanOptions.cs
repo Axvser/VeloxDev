@@ -10,8 +10,8 @@ namespace VeloxDev.WorkflowSystem;
 /// </summary>
 /// <remarks>
 /// This record is additive to <see cref="CompileOptions"/> and is used by <see cref="IPlanCompiler"/>. Leaving
-/// <see cref="RequestedMode"/> <see langword="null"/> analyzes the graph; setting <see cref="GraphMode.Pnfj"/>
-/// requests the legacy structured fast path.
+/// <see cref="RequestedMode"/> <see langword="null"/> analyzes the graph and emits the detected mode's plan;
+/// setting <see cref="GraphMode.Pnfj"/> asks for a plan in PNFJ mode.
 /// </remarks>
 public sealed record CompilePlanOptions
 {
@@ -22,7 +22,7 @@ public sealed record CompilePlanOptions
     public bool AllowUnboundedCycles { get; init; }
 
     /// <summary>The iteration cap applied to a loop region that does not declare its own.</summary>
-    public int DefaultMaxLoopIterations { get; init; } = 1000;
+    public int MaxLoopIterations { get; init; } = 8;
 
     /// <summary>
     /// Bounds the number of nodes the series-parallel reduction analyzes; <c>0</c> means unlimited. A larger topology

@@ -226,16 +226,24 @@ public class GeneralPlanCompilationTests
     }
 
     [TestMethod]
-    public void AutoMode_PnfjGraph_StillUsesTheStructuredPath()
+    public void AutoMode_PnfjGraph_EmitsAPnfjPlan()
     {
         var spec = GraphFixtures.Diamond();
         var graph = Compile(spec, new CompilePlanOptions());
+        var plan = PlanOf(graph);
 
         Assert.AreEqual(GraphMode.Pnfj, graph.Mode);
-        Assert.IsTrue(graph.TryGetCompileInfo(spec.Start, out var info));
-        Assert.IsFalse(graph.TryGetNodePlan(spec.Start, out _), "a PNFJ graph has no plan");
-        Assert.IsFalse(graph.Entries.Any(entry => entry is PlanSegment));
-        _ = info;
+        Assert.AreEqual(GraphMode.Pnfj, plan.Mode);
+        Assert.HasCount(4, plan.Nodes);
+        Assert.HasCount(4, plan.Edges);
+        Assert.AreEqual(
+            GraphCapabilities.ForkJoin | GraphCapabilities.Checkpoint |
+            GraphCapabilities.Redirect | GraphCapabilities.ParallelBranches,
+            graph.Capabilities & (
+                GraphCapabilities.ForkJoin | GraphCapabilities.Checkpoint |
+                GraphCapabilities.Redirect | GraphCapabilities.ParallelBranches));
+        Assert.IsTrue(graph.TryGetCompileInfo(spec.Start, out _), "the legacy identity table still works");
+        Assert.IsTrue(graph.TryGetNodePlan(spec.Start, out _), "a PNFJ plan carries node plans");
     }
 
     [TestMethod]
@@ -317,7 +325,7 @@ public class GeneralPlanCompilationTests
         Assert.AreSame(Find(spec, "b"), loop.BackEdges[0].Sender);
         Assert.AreSame(Find(spec, "a"), loop.BackEdges[0].Receiver);
         Assert.IsTrue(loop.BackEdges[0].IsBackEdge);
-        Assert.AreEqual(1000, loop.MaxIterations);
+        Assert.AreEqual(8, loop.MaxIterations, "the default loop cap is 8");
         Assert.AreEqual(LoopPolicyKind.While, loop.Policy);
         Assert.IsTrue(NodePlanOf(plan, spec.Start).IsLoopHeader);
     }
@@ -343,7 +351,7 @@ public class GeneralPlanCompilationTests
         var options = new CompilePlanOptions
         {
             RequestedMode = GraphMode.Cyclic,
-            DefaultMaxLoopIterations = 0,
+            MaxLoopIterations = 0,
         };
 
         var exception = Assert.ThrowsExactly<WorkflowCompilationException>(
@@ -360,7 +368,7 @@ public class GeneralPlanCompilationTests
         var options = new CompilePlanOptions
         {
             RequestedMode = GraphMode.Cyclic,
-            DefaultMaxLoopIterations = 0,
+            MaxLoopIterations = 0,
             AllowUnboundedCycles = true,
         };
 
@@ -485,7 +493,7 @@ public class GeneralPlanCompilationTests
     }
 
     [TestMethod]
-    public void CompilePlanAsync_Tree_WithAutoMode_KeepsPnfjStructured()
+    public void CompilePlanAsync_Tree_WithAutoMode_EmitsAPnfjPlan()
     {
         var s = new EntryProbeNode("s");
         var a = new ProbeNode("a");
@@ -498,7 +506,7 @@ public class GeneralPlanCompilationTests
 
         Assert.HasCount(1, graphs);
         Assert.AreEqual(GraphMode.Pnfj, graphs[0].Mode);
-        Assert.IsFalse(graphs[0].Entries.Any(entry => entry is PlanSegment));
+        Assert.HasCount(1, graphs[0].Entries.OfType<PlanSegment>());
     }
 
     private sealed class JoinPolicyProbeNode : ProbeNode

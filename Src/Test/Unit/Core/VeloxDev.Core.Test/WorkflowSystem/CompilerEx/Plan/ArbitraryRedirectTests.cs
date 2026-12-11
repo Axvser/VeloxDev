@@ -31,7 +31,7 @@ public class ArbitraryRedirectTests
         => new()
         {
             RequestedMode = GraphMode.Cyclic,
-            DefaultMaxLoopIterations = 1000,
+            MaxLoopIterations = 1000,
         };
 
     private static int IterationOf(ITaskContext ctx)

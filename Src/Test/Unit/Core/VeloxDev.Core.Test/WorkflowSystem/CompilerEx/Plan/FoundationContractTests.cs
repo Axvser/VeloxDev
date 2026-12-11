@@ -190,7 +190,7 @@ public class FoundationContractTests
 
         Assert.IsNull(options.RequestedMode);
         Assert.IsFalse(options.AllowUnboundedCycles);
-        Assert.AreEqual(1000, options.DefaultMaxLoopIterations);
+        Assert.AreEqual(8, options.MaxLoopIterations);
         Assert.IsNull(options.JoinPolicyResolver);
         Assert.IsNull(options.LoopPolicyResolver);
     }

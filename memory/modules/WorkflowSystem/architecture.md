@@ -169,12 +169,12 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 
 **输入只读，写入是引擎接缝**：`ITaskContext.Input` 只有 getter；引擎与执行器经 `IInputSettable`（`Interfaces/WorkflowSystem/Execution/IInputSettable.cs`）写入，自定义 `IRuntimeContext` 要实现它才会被驱动。会话载荷分两个通道：`RuntimeContext.Seed` 是宿主入口值，`RuntimeContext.Result` 是当前（结束时为最终）链式载荷；`BranchRuntimeContext` 同样自带 `Input` / `Result` / `Seed`。
 
-**通用计划通道（四模式）**：`CompileAsync` 仍是 PNFJ 快路径；`WorkflowEngine.CompilePlanAsync(tree|nodes, CompilePlanOptions, ct)` / `IPlanCompiler` 是唯一能产出 `GraphMode.SeriesParallel` / `Dag` / `Cyclic` 的入口。`RequestedMode = null` 时分析器仍然让 PNFJ 形状返回原段树；显式模式才发射 `PlanSegment`。`CompiledGraph.Mode` / `Capabilities` 记录被接受的图类，`TryGetNodePlan(node)` 读节点级计划（PNFJ 恒 false）。
+**统一计划通道**：`WorkflowEngine.CompileAsync(WorkflowCompileRequest)` / `CompilePlanAsync` / `IPlanCompiler` 对每种模式（含 `Pnfj`）都发射一个 `PlanSegment`；`RequestedMode = null` 用检测到的模式，不再回 PNFJ 段树。`WorkflowCompileRequest` 用 `Tree` / `Nodes` / `Node` 三选一选择来源，带 `CompileRole`、`Mode`、`CompilePlanOptions` 与 route/configure。`CompiledGraph.Mode` / `Capabilities` 记录被接受的图类，`TryGetNodePlan(node)` 读节点级计划。`CompilerViewModel.CompileAsync<T>` 的旧结构化通道在 Part 2 删除。
 
 | 模式 | 编译器 | 执行器 | 关键产物 |
 |---|---|---|---|
-| `Pnfj`（默认） | `CompilerViewModel` 结构化通道 | `RuntimeEngine` 段树通道 | `Chain` / `Branch` / `Parallel` 段 |
-| `SeriesParallel` / `Dag` / `Cyclic` | `IPlanCompiler`（`CompilerViewModel` 显式实现）+ `GraphPlanEmitter` | `IPlanExecutor` / `GeneralGraphExecutor` | `PlanSegment` → `GraphPlan`（规范拓扑序节点、`PlanEdge`、`NodePlan`、`LoopRegion`） |
+| 任意模式（含 `Pnfj`） | `IPlanCompiler`（`CompilerViewModel` 显式实现）+ `GraphPlanEmitter` | `IPlanExecutor` / `GeneralGraphExecutor` | `PlanSegment` → `GraphPlan`（规范拓扑序节点、`PlanEdge`、`NodePlan`、`LoopRegion`） |
+| `Pnfj` 旧结构化路径 | `CompilerViewModel` 结构化通道 | `RuntimeEngine` 段树通道 | `Chain` / `Branch` / `Parallel` 段 |
 
 - 形状检测在 `IGraphAnalyzer`（默认 `GraphAnalyzer`：SCC → PNFJ → SP → DAG）；SP 是二端子归约（`SeriesParallelReducer.Reduce`：虚拟源/汇、并联折叠、1/1 内部节点串联收缩），归约树经 `GraphAnalysis.SeriesParallelReduction` 暴露，PNFJ 图也带树。`CompilePlanOptions.RequestedMode = Pnfj` 的非 PNFJ 图带具体越界边报错，不静默丢边。编译身份继续写进 `CompiledGraph.CompileBindings`，通用通道额外写 `PlanBindings`。
 - 调度、per-edge 缓冲、join/激活、嵌套循环区域、token 上限、redirect 与检查点 v3 的语义见 [compiler-execution.md](compiler-execution.md) §十四。循环计划的重定向只在目标区域是失败节点最内层区域或其祖先时接受；恢复按 `(NodeKey, RegionPath, Iteration, PassEpoch)` 跳过已完成的驱动。DI 只复用现有 Application/Graph/Compile/Runtime 四个 scope，不新增 `WorkflowScopeKind`。

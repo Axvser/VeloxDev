@@ -8,9 +8,10 @@ namespace VeloxDev.WorkflowSystem;
 /// Compiles a component tree into a <see cref="CompiledGraph"/> that may carry a general plan.
 /// </summary>
 /// <remarks>
-/// This is the plan-oriented compiler seam. The existing <c>CompileAsync</c> facade remains the PNFJ entry point and
-/// is not replaced by this interface. Implementations must be safe to call once per compilation and may be
-/// constructed by an <see cref="IPlanCompilerFactory"/>.
+/// This is the plan-oriented compiler seam. Every mode — including <see cref="GraphMode.Pnfj"/> and
+/// <see cref="CompileRole.Terminal"/> — produces a <see cref="VeloxDev.Core.WorkflowSystem.CompilerEx.PlanSegment"/>;
+/// the legacy structured compilation remains a separate public method during the transition. Implementations must
+/// be safe to call once per compilation and may be constructed by an <see cref="IPlanCompilerFactory"/>.
 /// </remarks>
 public interface IPlanCompiler
 {

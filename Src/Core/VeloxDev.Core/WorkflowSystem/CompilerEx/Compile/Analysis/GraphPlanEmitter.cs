@@ -116,7 +116,7 @@ internal static class GraphPlanEmitter
                     region.Header, options, signalPort, ct).ConfigureAwait(false);
                 var maxIterations = policy?.MaxIterations > 0
                     ? policy.MaxIterations
-                    : options.DefaultMaxLoopIterations;
+                    : options.MaxLoopIterations;
 
                 var hasConditionalGuard = HasConditionalGuard(
                     region, internalEdgesByComponent, backEdgeRegion, loopPathOf);
@@ -153,7 +153,7 @@ internal static class GraphPlanEmitter
                     entry.Header, options, signalPort, ct).ConfigureAwait(false);
                 var maxIterations = policy?.MaxIterations > 0
                     ? policy.MaxIterations
-                    : options.DefaultMaxLoopIterations;
+                    : options.MaxLoopIterations;
 
                 if (maxIterations <= 0)
                 {
@@ -179,7 +179,7 @@ internal static class GraphPlanEmitter
             }
 
             // 区域级值取 entry 的最大值，让只认 RegionIterations 的读者仍能安全恢复。
-            region.MaxIterations = entryCap > 0 ? entryCap : options.DefaultMaxLoopIterations;
+            region.MaxIterations = entryCap > 0 ? entryCap : options.MaxLoopIterations;
             region.Policy = region.Entries.Count > 0 ? region.Entries[0].Policy : LoopPolicyKind.While;
         }
 
@@ -715,6 +715,10 @@ internal static class GraphPlanEmitter
     {
         var capabilities = mode switch
         {
+            // PNFJ 计划只承诺旧快路径的四种能力；边/汇合/循环标志由下方拓扑补充。
+            GraphMode.Pnfj =>
+                GraphCapabilities.ForkJoin | GraphCapabilities.Checkpoint |
+                GraphCapabilities.Redirect | GraphCapabilities.ParallelBranches,
             GraphMode.SeriesParallel =>
                 GraphCapabilities.ForkJoin | GraphCapabilities.ConditionalEdges |
                 GraphCapabilities.JoinPolicies | GraphCapabilities.Checkpoint | GraphCapabilities.Redirect,
