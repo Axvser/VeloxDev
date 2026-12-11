@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -11,7 +12,7 @@ public class PluginTrustTests
     [TestMethod]
     public void CommentsBlankLinesAndBothHashFormatsParse()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"veloxdev-allow-{Guid.NewGuid():N}.txt");
+        var path = Path.Combine(TestPaths.Temp, $"veloxdev-allow-{Guid.NewGuid():N}.txt");
         var first = new string('A', 64);
         var second = new string('B', 64);
         try
@@ -42,7 +43,7 @@ public class PluginTrustTests
     [TestMethod]
     public void ALineWithoutASha256IsRefused()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"veloxdev-allow-{Guid.NewGuid():N}.txt");
+        var path = Path.Combine(TestPaths.Temp, $"veloxdev-allow-{Guid.NewGuid():N}.txt");
         try
         {
             File.WriteAllText(path, "# ok\nnot-a-hash lib/One.dll\n");
@@ -59,7 +60,7 @@ public class PluginTrustTests
     [TestMethod]
     public void AMissingAllowlistIsRefused()
     {
-        var missing = Path.Combine(Path.GetTempPath(), $"veloxdev-allow-{Guid.NewGuid():N}.txt");
+        var missing = Path.Combine(TestPaths.Temp, $"veloxdev-allow-{Guid.NewGuid():N}.txt");
         var error = Assert.ThrowsExactly<FileNotFoundException>(
             () => PluginTrustPolicy.Create(missing, [], workspace: null));
 
@@ -69,8 +70,8 @@ public class PluginTrustTests
     [TestMethod]
     public void AnAllowlistOutsideTheWorkspaceIsRefused()
     {
-        var root = Path.Combine(Path.GetTempPath(), $"veloxdev-workspace-{Guid.NewGuid():N}");
-        var outside = Path.Combine(Path.GetTempPath(), $"veloxdev-outside-{Guid.NewGuid():N}.txt");
+        var root = Path.Combine(TestPaths.Temp, $"veloxdev-workspace-{Guid.NewGuid():N}");
+        var outside = Path.Combine(TestPaths.Temp, $"veloxdev-outside-{Guid.NewGuid():N}.txt");
         Directory.CreateDirectory(root);
         File.WriteAllText(outside, new string('A', 64));
         try
@@ -94,7 +95,7 @@ public class PluginTrustTests
 
         Assert.IsFalse(policy.Enabled);
         Assert.AreEqual("none", policy.Describe().Mode);
-        policy.Enforce(Path.Combine(Path.GetTempPath(), "does-not-matter.dll"));
+        policy.Enforce(Path.Combine(TestPaths.Temp, "does-not-matter.dll"));
     }
 
     [TestMethod]

@@ -1,5 +1,6 @@
 ﻿using VeloxDev.AT.Conformance;
 using VeloxDev.AT.Drivers;
+using VeloxDev.Testing;
 
 namespace VeloxDev.AT.Suites;
 
@@ -65,7 +66,7 @@ public class ReachabilityStress
 
     private static string Screenshot(IDemoDriver driver, string row)
     {
-        var path = Path.Combine(Path.GetTempPath(), $"veloxdev-stress-{row}-{DateTime.Now:HHmmss}.png");
+        var path = Path.Combine(TestPaths.Temp, $"veloxdev-stress-{row}-{DateTime.Now:HHmmss}.png");
         var written = driver.CaptureScreenshot(path);
         return written is null ? string.Empty : $" [screenshot: {written}]";
     }

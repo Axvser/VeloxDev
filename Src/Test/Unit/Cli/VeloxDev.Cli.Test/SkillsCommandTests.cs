@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -154,7 +155,7 @@ public class SkillsCommandTests
     [TestMethod]
     public void ExtractSkillsReadsOnlyTheSkillsSubdirectory()
     {
-        var archive = Path.Combine(Path.GetTempPath(), $"veloxdev-skills-{Guid.NewGuid():N}.tar.gz");
+        var archive = Path.Combine(TestPaths.Temp, $"veloxdev-skills-{Guid.NewGuid():N}.tar.gz");
         try
         {
             using (var file = File.Create(archive))
@@ -200,7 +201,7 @@ public class SkillsCommandTests
     }
 
     private static string NewDestination()
-        => Path.Combine(Path.GetTempPath(), $"veloxdev-skills-test-{Guid.NewGuid():N}");
+        => Path.Combine(TestPaths.Temp, $"veloxdev-skills-test-{Guid.NewGuid():N}");
 
     private static void Delete(string destination)
     {

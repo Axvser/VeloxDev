@@ -8,6 +8,7 @@ using Newtonsoft.Json.Linq;
 using System.Threading.Tasks;
 using Demo.ViewModels;
 using Demo.Workflow;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Examples;
 
@@ -87,7 +88,7 @@ public class DemoScriptTests
         if (Python is null) Assert.Inconclusive("no Python on this machine: the scripts are not exercised");
 
         var scripts = Scripts();
-        var directory = Path.Combine(Path.GetTempPath(), $"veloxdev-demo-scripts-{Guid.NewGuid():N}");
+        var directory = Path.Combine(TestPaths.Temp, $"veloxdev-demo-scripts-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         try
         {

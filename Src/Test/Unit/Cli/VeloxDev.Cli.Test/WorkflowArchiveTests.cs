@@ -1,3 +1,5 @@
+using VeloxDev.Testing;
+
 namespace VeloxDev.Cli.Test;
 
 [TestClass]
@@ -98,7 +100,7 @@ public class WorkflowArchiveTests
     {
         using var fixture = new TestArchive();
         var path = fixture.WriteRaw("{}");
-        var outside = Path.Combine(Path.GetTempPath(), "definitely-outside.dll");
+        var outside = Path.Combine(TestPaths.Temp, "definitely-outside.dll");
         fixture.WriteManifest($$"""{ "assemblies": [ "{{outside.Replace("\\", "\\\\")}}" ] }""");
 
         Assert.ThrowsExactly<InvalidDataException>(() => WorkflowArchive.Load(path));
@@ -107,7 +109,7 @@ public class WorkflowArchiveTests
     [TestMethod]
     public void MissingArchiveIsReportedAsSuch()
     {
-        var missing = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json");
+        var missing = Path.Combine(TestPaths.Temp, Guid.NewGuid().ToString("N") + ".json");
 
         Assert.ThrowsExactly<FileNotFoundException>(() => WorkflowArchive.Load(missing));
     }

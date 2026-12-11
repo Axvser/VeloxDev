@@ -9,6 +9,7 @@ using VeloxDev.AI.MCP;
 using VeloxDev.AI.Skills;
 using VeloxDev.AI.Workflow;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Agent.Workflow;
 
@@ -256,7 +257,7 @@ public class WorkflowAgentContextProviderTests
         // A host may point at a directory that does not exist yet (a skill folder it creates at runtime);
         // the library's own documents must still be discoverable.
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithSkills(Path.Combine(Path.GetTempPath(), "veloxdev-nonexistent-" + Guid.NewGuid().ToString("N")));
+            .WithSkills(Path.Combine(TestPaths.Temp, "veloxdev-nonexistent-" + Guid.NewGuid().ToString("N")));
 
         Assert.HasCount(7, scope.Skills!.Status.Skills);
         Assert.AreEqual(7, scope.Skills.Status.ActiveCount);

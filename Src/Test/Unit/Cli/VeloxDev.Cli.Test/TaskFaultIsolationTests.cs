@@ -5,6 +5,7 @@ using VeloxDev.Cli.Sandbox;
 using VeloxDev.Cli.Tasks;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -67,7 +68,7 @@ public class TaskFaultIsolationTests
     {
         public PluginWorkspace()
         {
-            var path = Path.Combine(Path.GetTempPath(), "veloxdev-fault-" + Guid.NewGuid().ToString("N"));
+            var path = Path.Combine(TestPaths.Temp, "veloxdev-fault-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(path);
             Store = new TaskStore(path);
             PluginDirectory = Path.GetDirectoryName(

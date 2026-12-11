@@ -5,6 +5,7 @@ using VeloxDev.Cli.Sandbox;
 using VeloxDev.Cli.Tasks;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -135,7 +136,7 @@ public class TaskWorkerTests
     {
         public WorkspaceFixture()
         {
-            var path = Path.Combine(Path.GetTempPath(), "veloxdev-worker-" + Guid.NewGuid().ToString("N"));
+            var path = Path.Combine(TestPaths.Temp, "veloxdev-worker-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(path);
             Store = new TaskStore(path);
         }

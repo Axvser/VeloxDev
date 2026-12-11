@@ -1,4 +1,5 @@
 using VeloxDev.Cli.Sandbox;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -90,7 +91,7 @@ public class SandboxTests
         public TempDirectory()
         {
             Path = System.IO.Path.Combine(
-                System.IO.Path.GetTempPath(), "veloxdev-sandbox-" + Guid.NewGuid().ToString("N"));
+                TestPaths.Temp, "veloxdev-sandbox-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path);
         }
 

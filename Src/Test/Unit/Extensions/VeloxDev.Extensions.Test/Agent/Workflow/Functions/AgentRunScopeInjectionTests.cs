@@ -11,6 +11,7 @@ using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.Extensions.DependencyInjection;
 using VeloxDev.Extensions.Test.Examples;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 
@@ -24,7 +25,7 @@ public class AgentRunScopeInjectionTests
     [TestMethod]
     public async Task AgentStartedRun_ResolvesRuntimeServicesFromTheRunScope()
     {
-        var scratch = Path.Combine(Path.GetTempPath(), $"veloxdev-agent-run-{Guid.NewGuid():N}");
+        var scratch = Path.Combine(TestPaths.Temp, $"veloxdev-agent-run-{Guid.NewGuid():N}");
         var session = HeadlessDemo.Create(scratch);
         var observer = new ProbeObserver();
 

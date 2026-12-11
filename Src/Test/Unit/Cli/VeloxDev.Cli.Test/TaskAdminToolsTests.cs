@@ -4,6 +4,7 @@ using VeloxDev.Cli.Sandbox;
 using VeloxDev.Cli.Tasks;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -58,7 +59,7 @@ public class TaskAdminToolsTests
         using var tooMany = JsonDocument.Parse(admin.CreateTask("two"));
         Assert.AreEqual("error", tooMany.RootElement.GetProperty("status").GetString());
 
-        var outside = Path.Combine(Path.GetTempPath(), "veloxdev-outside-" + Guid.NewGuid().ToString("N") + ".json");
+        var outside = Path.Combine(TestPaths.Temp, "veloxdev-outside-" + Guid.NewGuid().ToString("N") + ".json");
         File.WriteAllText(outside, new TreeDefaultViewModel().Serialize());
         try
         {
@@ -123,7 +124,7 @@ public class TaskAdminToolsTests
 
         public WorkspaceFixture(int maxTasks = 10)
         {
-            _workspace = Path.Combine(Path.GetTempPath(), "veloxdev-admin-" + Guid.NewGuid().ToString("N"));
+            _workspace = Path.Combine(TestPaths.Temp, "veloxdev-admin-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_workspace);
             _maxTasks = maxTasks;
         }

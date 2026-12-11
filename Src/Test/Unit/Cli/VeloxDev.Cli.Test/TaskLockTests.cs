@@ -1,4 +1,5 @@
 using VeloxDev.Cli.Tasks;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -8,7 +9,7 @@ public class TaskLockTests
     [TestMethod]
     public void OneWriterAtATime()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "veloxdev-lock-" + Guid.NewGuid().ToString("N"));
+        var directory = Path.Combine(TestPaths.Temp, "veloxdev-lock-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, ".lock");
         try
@@ -28,7 +29,7 @@ public class TaskLockTests
     [TestMethod]
     public void ConcurrentAcquireHasOneWinner()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "veloxdev-lock-" + Guid.NewGuid().ToString("N"));
+        var directory = Path.Combine(TestPaths.Temp, "veloxdev-lock-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, ".lock");
         try

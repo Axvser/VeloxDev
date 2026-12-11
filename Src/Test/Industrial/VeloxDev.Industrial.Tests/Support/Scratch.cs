@@ -1,39 +1,17 @@
+using VeloxDev.Testing;
+
 namespace VeloxDev.Industrial.Tests.Support;
 
 /// <summary>
-/// A writable scratch directory for file-backed tests, chosen at runtime.
+/// A writable scratch directory for file-backed tests inside the test output directory.
 /// </summary>
 /// <remarks>
-/// The OS temp directory is the normal choice. Some sandboxes deny it to test hosts while still allowing the
-/// test output directory, so the fallback keeps the durability tests runnable there too.
+/// The OS temp directory is denied to test hosts in some sandboxes; the test output directory is writable.
 /// </remarks>
 internal static class Scratch
 {
     /// <summary>Creates a new scratch directory and returns its absolute path.</summary>
-    public static string Create()
-    {
-        var candidates = new[]
-        {
-            Path.Combine(Path.GetTempPath(), "veloxdev-industrial", Guid.NewGuid().ToString("N")),
-            Path.Combine(AppContext.BaseDirectory, "scratch", Guid.NewGuid().ToString("N")),
-        };
-
-        Exception? last = null;
-        foreach (var candidate in candidates)
-        {
-            try
-            {
-                Directory.CreateDirectory(candidate);
-                return candidate;
-            }
-            catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
-            {
-                last = exception;
-            }
-        }
-
-        throw new IOException("no writable scratch directory was available", last);
-    }
+    internal static string Create() => TestPaths.CreateDirectory("veloxdev-industrial");
 
     /// <summary>Deletes a scratch directory, ignoring a lock that outlives the test.</summary>
     /// <param name="directory">The path returned by <see cref="Create"/>.</param>

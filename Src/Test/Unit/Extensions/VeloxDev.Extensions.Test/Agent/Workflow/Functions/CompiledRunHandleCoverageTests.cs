@@ -12,6 +12,7 @@ using Newtonsoft.Json.Linq;
 using VeloxDev.AI.Workflow;
 using VeloxDev.Extensions.Test.Examples;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 
@@ -42,7 +43,7 @@ public class CompiledRunHandleCoverageTests
 
     private string Scratch()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"veloxdev-runs-{Guid.NewGuid():N}");
+        var directory = Path.Combine(TestPaths.Temp, $"veloxdev-runs-{Guid.NewGuid():N}");
         _scratch.Add(directory);
         return directory;
     }

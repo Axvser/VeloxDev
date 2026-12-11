@@ -1,3 +1,5 @@
+using VeloxDev.Testing;
+
 namespace VeloxDev.Cli.Test;
 
 [TestClass]
@@ -97,7 +99,7 @@ public class CliOptionsTests
     [TestMethod]
     public void HttpTokenFileWinsOverTheEnvironment()
     {
-        var path = Path.GetTempFileName();
+        var path = TestPaths.CreateFile("veloxdev", ".tmp");
         var previous = Environment.GetEnvironmentVariable("VELOXDEV_MCP_TOKEN");
         try
         {
@@ -295,7 +297,7 @@ public class CliOptionsTests
     public void StrictSecurityRefusesACommandLineTokenAndPlaintextRemoteBinding()
     {
         var previous = Environment.GetEnvironmentVariable("VELOXDEV_MCP_TOKEN");
-        var tokenFile = Path.GetTempFileName();
+        var tokenFile = TestPaths.CreateFile("veloxdev", ".tmp");
         try
         {
             Environment.SetEnvironmentVariable("VELOXDEV_MCP_TOKEN", null);

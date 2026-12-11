@@ -1,5 +1,6 @@
 using System.Text.Json;
 using VeloxDev.Serialization;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -118,7 +119,7 @@ public class TaskCliTests
 
     private static string NewWorkspace()
     {
-        var path = Path.Combine(Path.GetTempPath(), "veloxdev-cli-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(TestPaths.Temp, "veloxdev-cli-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         return path;
     }

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using VeloxDev.AI;
 using VeloxDev.AI.Skills;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Agent.Skills;
 
@@ -18,7 +19,7 @@ public class SkillScopeTests
 
     private static string NewTempRoot()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "veloxdev-skill-tests", Guid.NewGuid().ToString("N"));
+        var dir = Path.Combine(TestPaths.Temp, "veloxdev-skill-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         return dir;
     }

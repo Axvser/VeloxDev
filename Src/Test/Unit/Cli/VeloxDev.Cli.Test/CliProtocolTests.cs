@@ -1,4 +1,5 @@
 using VeloxDev.Cli.Protocol;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -103,7 +104,7 @@ public class CliProtocolTests
     [TestMethod]
     public void HostContextCarriesCapabilitiesTaskStateAndStoppingToken()
     {
-        var stateRoot = Path.Combine(Path.GetTempPath(), $"veloxdev-protocol-{Guid.NewGuid():N}");
+        var stateRoot = Path.Combine(TestPaths.Temp, $"veloxdev-protocol-{Guid.NewGuid():N}");
         try
         {
             var task = new FakeTaskContext(stateRoot, "task-42");

@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.AI;
 using VeloxDev.AI;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Agent.Media;
 
@@ -302,7 +303,7 @@ public class AgentMediaTests
     [TestMethod]
     public void FromFile_TextAndCodeExtensions_AreResolvedFromTheExtension()
     {
-        var root = Path.Combine(Path.GetTempPath(), "veloxdev-media-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(TestPaths.Temp, "veloxdev-media-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
@@ -327,7 +328,7 @@ public class AgentMediaTests
     [TestMethod]
     public void FromFile_TextExtensionWithBinaryBytes_FallsBackToBinary()
     {
-        var root = Path.Combine(Path.GetTempPath(), "veloxdev-media-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(TestPaths.Temp, "veloxdev-media-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
@@ -350,7 +351,7 @@ public class AgentMediaTests
     [TestMethod]
     public void FromFile_ExplicitMediaTypeWinsOverTheExtension()
     {
-        var root = Path.Combine(Path.GetTempPath(), "veloxdev-media-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(TestPaths.Temp, "veloxdev-media-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {

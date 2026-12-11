@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Serialization;
 
@@ -178,7 +179,7 @@ public class ExecutionCheckpointSerializationTests
     [TestMethod]
     public async Task FileCheckpointStore_KeepsThePlace_AcrossInstances()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"veloxdev-checkpoint-{Guid.NewGuid():N}.json");
+        var path = Path.Combine(TestPaths.Temp, $"veloxdev-checkpoint-{Guid.NewGuid():N}.json");
         try
         {
             await new FileCheckpointStore(path).SaveAsync(Checkpoint(), CancellationToken.None);
@@ -201,7 +202,7 @@ public class ExecutionCheckpointSerializationTests
     [TestMethod]
     public async Task FileCheckpointStore_SaveReplacesWhatWasThere()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"veloxdev-checkpoint-{Guid.NewGuid():N}.json");
+        var path = Path.Combine(TestPaths.Temp, $"veloxdev-checkpoint-{Guid.NewGuid():N}.json");
         try
         {
             var store = new FileCheckpointStore(path);
@@ -227,7 +228,7 @@ public class ExecutionCheckpointSerializationTests
     [TestMethod]
     public async Task FileCheckpointStore_WithNoFileYet_LoadsNothing()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"veloxdev-checkpoint-{Guid.NewGuid():N}.json");
+        var path = Path.Combine(TestPaths.Temp, $"veloxdev-checkpoint-{Guid.NewGuid():N}.json");
 
         var loaded = await new FileCheckpointStore(path).LoadAsync(CancellationToken.None);
 

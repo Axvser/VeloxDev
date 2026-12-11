@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using VeloxDev.AI.MCP;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Agent.MCP;
 
@@ -144,7 +145,7 @@ public class McpConfigurationFileTests
     [TestMethod]
     public void WithServersFromFile_RegistersEveryEnabledEntry()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"mcp-{Guid.NewGuid():N}.json");
+        var path = Path.Combine(TestPaths.Temp, $"mcp-{Guid.NewGuid():N}.json");
         File.WriteAllText(path, Document);
         try
         {
@@ -172,7 +173,7 @@ public class McpConfigurationFileTests
             Arguments = ["server.js", "--port", "0"],
         };
 
-        var options = McpScope.BuildStdioTransportOptions(config, Path.GetTempPath());
+        var options = McpScope.BuildStdioTransportOptions(config, TestPaths.Temp);
 
         Assert.AreEqual("node", options.Command);
         CollectionAssert.AreEqual(new[] { "server.js", "--port", "0" }, options.Arguments!.ToArray());
@@ -189,6 +190,6 @@ public class McpConfigurationFileTests
         };
 
         Assert.ThrowsExactly<InvalidOperationException>(
-            () => McpScope.BuildStdioTransportOptions(config, Path.GetTempPath()));
+            () => McpScope.BuildStdioTransportOptions(config, TestPaths.Temp));
     }
 }

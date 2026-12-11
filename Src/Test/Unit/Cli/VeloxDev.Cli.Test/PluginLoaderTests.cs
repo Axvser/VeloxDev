@@ -1,3 +1,5 @@
+using VeloxDev.Testing;
+
 namespace VeloxDev.Cli.Test;
 
 [TestClass]
@@ -6,8 +8,8 @@ public class PluginLoaderTests
     [TestMethod]
     public void PrepareCopyWritesAnOwnedCopyAndLeavesTheSourceUnlocked()
     {
-        var sourceRoot = Path.Combine(Path.GetTempPath(), $"veloxdev-loader-source-{Guid.NewGuid():N}");
-        var stagingRoot = Path.Combine(Path.GetTempPath(), $"veloxdev-loader-staging-{Guid.NewGuid():N}");
+        var sourceRoot = Path.Combine(TestPaths.Temp, $"veloxdev-loader-source-{Guid.NewGuid():N}");
+        var stagingRoot = Path.Combine(TestPaths.Temp, $"veloxdev-loader-staging-{Guid.NewGuid():N}");
         Directory.CreateDirectory(sourceRoot);
 
         var assemblySource = Path.Combine(AppContext.BaseDirectory, "VeloxDev.Cli.Test.Copy.dll");
@@ -43,7 +45,7 @@ public class PluginLoaderTests
     public void PrepareCopyCanBeDisabled()
     {
         var source = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "VeloxDev.Cli.Test.Copy.dll"));
-        var loader = new PluginLoader(Path.Combine(Path.GetTempPath(), $"veloxdev-loader-staging-{Guid.NewGuid():N}"))
+        var loader = new PluginLoader(Path.Combine(TestPaths.Temp, $"veloxdev-loader-staging-{Guid.NewGuid():N}"))
         {
             CopyAssemblies = false,
         };
@@ -117,7 +119,7 @@ public class PluginLoaderTests
 
     private static PluginLoader CreateLoader(string? allowlist)
     {
-        var loader = new PluginLoader(Path.Combine(Path.GetTempPath(), $"veloxdev-loader-staging-{Guid.NewGuid():N}"))
+        var loader = new PluginLoader(Path.Combine(TestPaths.Temp, $"veloxdev-loader-staging-{Guid.NewGuid():N}"))
         {
             CopyAssemblies = false,
         };
@@ -127,7 +129,7 @@ public class PluginLoaderTests
 
     private static string WriteAllowlist(string hash)
     {
-        var path = Path.Combine(Path.GetTempPath(), $"veloxdev-allow-{Guid.NewGuid():N}.txt");
+        var path = Path.Combine(TestPaths.Temp, $"veloxdev-allow-{Guid.NewGuid():N}.txt");
         File.WriteAllText(path, hash + "  VeloxDev.Cli.Test.Copy.dll" + Environment.NewLine);
         return path;
     }

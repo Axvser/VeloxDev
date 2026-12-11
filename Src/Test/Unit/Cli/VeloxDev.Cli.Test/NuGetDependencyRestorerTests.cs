@@ -1,4 +1,5 @@
 using System.Text.Json;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -97,7 +98,7 @@ public sealed class NuGetDependencyRestorerTests
     {
         public TemporaryDirectory()
         {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "veloxdev-restore-test-" + Guid.NewGuid().ToString("N"));
+            Path = System.IO.Path.Combine(TestPaths.Temp, "veloxdev-restore-test-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path);
         }
 

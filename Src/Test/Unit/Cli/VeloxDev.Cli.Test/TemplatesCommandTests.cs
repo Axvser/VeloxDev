@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -215,7 +216,7 @@ public class TemplatesCommandTests
 
     private static string NewHive(params (string Package, string Version)[] packages)
     {
-        var hive = Path.Combine(Path.GetTempPath(), $"veloxdev-templates-test-{Guid.NewGuid():N}");
+        var hive = Path.Combine(TestPaths.Temp, $"veloxdev-templates-test-{Guid.NewGuid():N}");
         var directory = Path.Combine(hive, "packages");
         Directory.CreateDirectory(directory);
         foreach (var package in packages)

@@ -9,6 +9,7 @@ using Microsoft.Extensions.AI;
 using Newtonsoft.Json.Linq;
 using VeloxDev.AI.Workflow;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 
@@ -28,7 +29,7 @@ public class WorkflowFileToolTests
 
     private string Scratch()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"veloxdev-agent-files-{Guid.NewGuid():N}");
+        var directory = Path.Combine(TestPaths.Temp, $"veloxdev-agent-files-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         _directories.Add(directory);
         return directory;

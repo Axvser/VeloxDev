@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using ModelContextProtocol.Client;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -207,7 +208,7 @@ public class TaskRouterPolicyTests
     {
         public TempWorkspace()
         {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "veloxdev-router-" + Guid.NewGuid().ToString("N"));
+            Path = System.IO.Path.Combine(TestPaths.Temp, "veloxdev-router-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path);
         }
 

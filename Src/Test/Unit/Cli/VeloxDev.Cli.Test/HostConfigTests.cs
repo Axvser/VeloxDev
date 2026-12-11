@@ -1,5 +1,6 @@
 using VeloxDev.Cli;
 using VeloxDev.Cli.Sandbox;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Cli.Test;
 
@@ -150,7 +151,7 @@ public class HostConfigTests
     {
         public ConfigFixture()
         {
-            Directory = Path.Combine(Path.GetTempPath(), "veloxdev-hostconfig-" + Guid.NewGuid().ToString("N"));
+            Directory = Path.Combine(TestPaths.Temp, "veloxdev-hostconfig-" + Guid.NewGuid().ToString("N"));
             System.IO.Directory.CreateDirectory(Directory);
             File.WriteAllText(Path.Combine(Directory, "token.txt"), "test-token\n");
         }

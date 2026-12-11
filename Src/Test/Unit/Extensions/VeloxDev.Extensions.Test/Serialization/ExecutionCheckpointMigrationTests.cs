@@ -11,6 +11,7 @@ using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.MVVM;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Serialization;
 
@@ -42,7 +43,7 @@ public class ExecutionCheckpointMigrationTests
 
     private string Scratch()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"veloxdev-rekey-{Guid.NewGuid():N}");
+        var directory = Path.Combine(TestPaths.Temp, $"veloxdev-rekey-{Guid.NewGuid():N}");
         _scratch.Add(directory);
         return directory;
     }

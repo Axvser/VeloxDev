@@ -11,6 +11,7 @@ using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.MVVM;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.Testing;
 
 namespace VeloxDev.Extensions.Test.Examples;
 
@@ -48,7 +49,7 @@ public class DemoGraphTests
 
     private string Scratch()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"veloxdev-demo-graph-{Guid.NewGuid():N}");
+        var directory = Path.Combine(TestPaths.Temp, $"veloxdev-demo-graph-{Guid.NewGuid():N}");
         _scratch.Add(directory);
         return directory;
     }
