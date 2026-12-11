@@ -4,6 +4,8 @@ using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
 
+#pragma warning disable VELOX_JSON_CTOR003 // 探针节点由测试构造，不经过归档
+
 namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 
 // ─────────────────────────────────────────────────────────────────────────────

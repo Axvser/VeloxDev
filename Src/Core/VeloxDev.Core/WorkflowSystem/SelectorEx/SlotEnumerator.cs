@@ -318,12 +318,14 @@ public partial class SlotEnumerator<TSlot> : IConditionalSlotProvider<TSlot>, IC
         }
         else
         {
+#pragma warning disable IL2057 // 字符串重载只服务非裁剪宿主；裁剪/AOT 宿主应传 Type 或 ISlotProvider
             Type? selectorType = selector switch
             {
                 Type t => t,
                 string s => Type.GetType(s),
                 _ => null
             };
+#pragma warning restore IL2057
 
             if (selectorType is null)
             {

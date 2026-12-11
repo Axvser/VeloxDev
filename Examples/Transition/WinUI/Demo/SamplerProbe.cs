@@ -145,7 +145,7 @@ internal static class SamplerProbe
     internal static string Description(string samplerName) => Spec(samplerName).Description;
 
     // 每条采样器的名字，也是它把手的令牌后缀。界面由它生成。
-    internal static IReadOnlyList<string> SamplerNames { get; } = [.. Probes.Select(probe => probe.Name)];
+    internal static IReadOnlyList<string> SamplerNames { get; } = Probes.Select(probe => probe.Name).ToArray();
 
     // 演示台把一条采样器跑一遍的时长。VELOXDEV_BENCH_MS 可以覆盖 —— 验收要在真 app 里把每条采样器都跑一遍，
     // 默认时长下光播放就是几百秒，快跑时用它压短。
