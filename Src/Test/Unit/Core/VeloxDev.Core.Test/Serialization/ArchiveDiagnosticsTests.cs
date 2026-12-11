@@ -454,6 +454,109 @@ public class ArchiveDiagnosticsTests
             "(*) marks the ones reached without being named by a declaration");
     }
 
+    private const string APureInitializerConstructor = """
+        using VeloxDev.Serialization;
+
+        namespace Probe;
+
+        [Archivable]
+        public class Model
+        {
+            public Model(string name)
+            {
+                Name = name;
+            }
+
+            public string? Name { get; set; }
+        }
+        """;
+
+    private const string AConstructorThatTransformsAParameter = """
+        using VeloxDev.Serialization;
+
+        namespace Probe;
+
+        [Archivable]
+        public class Model
+        {
+            public Model(string name)
+            {
+                Name = name.Trim();
+            }
+
+            public string? Name { get; set; }
+        }
+        """;
+
+    private const string AConstructorThatCallsSomething = """
+        using VeloxDev.Serialization;
+
+        namespace Probe;
+
+        [Archivable]
+        public class Model
+        {
+            public Model(string name)
+            {
+                Name = name;
+                Initialize();
+            }
+
+            public string? Name { get; set; }
+
+            private void Initialize()
+            {
+            }
+        }
+        """;
+
+    private const string SeveralPublicConstructors = """
+        using VeloxDev.Serialization;
+
+        namespace Probe;
+
+        [Archivable]
+        public class Model
+        {
+            public Model(string name)
+            {
+                Name = name;
+            }
+
+            public Model(int count)
+            {
+                Count = count;
+            }
+
+            public string? Name { get; set; }
+            public int Count { get; set; }
+        }
+        """;
+
+    /// <summary>A pure initializer is exactly what the activation path can restore without side effects.</summary>
+    [TestMethod]
+    public void APureInitializerConstructor_IsNotReported()
+    {
+        var (diagnostics, generated) = GeneratorProbe.Run(new VeloxJson(), APureInitializerConstructor, "Probe");
+
+        Assert.IsFalse(diagnostics.Any(static d => d.Id == "VELOX_JSON_CTOR003"),
+            GeneratorProbe.Describe(diagnostics));
+        StringAssert.Contains(generated, "Activator.CreateInstance",
+            "the type without a public parameterless constructor is activated");
+    }
+
+    [TestMethod]
+    public void AConstructorThatTransformsAParameter_IsReported()
+        => AssertReports("VELOX_JSON_CTOR003", AConstructorThatTransformsAParameter);
+
+    [TestMethod]
+    public void AConstructorThatCallsSomething_IsReported()
+        => AssertReports("VELOX_JSON_CTOR003", AConstructorThatCallsSomething);
+
+    [TestMethod]
+    public void SeveralPublicConstructors_AreReported()
+        => AssertReports("VELOX_JSON_CTOR002", SeveralPublicConstructors);
+
     private static void AssertReports(string id, string source)
     {
         var (diagnostics, _) = GeneratorProbe.Run(new VeloxJson(), source, "Probe");

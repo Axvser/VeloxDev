@@ -62,6 +62,25 @@
 
 ---
 
+## 四·一、没有公开无参构造：默认值激活 + 两段式读取
+
+`SelectActivation`（`Base/VeloxJsonModel.cs`）选构造路径：
+
+- 有 public 无参构造（或 struct）→ 既有 `new T()`；
+- 否则 public 构造器：多个时优先**纯赋值**的，仍没有就走声明顺序第一个；
+- 没有 public 构造器：非 public 的无参构造走 `Activator.CreateInstance(type, nonPublic: true)`；
+- 都没有 → `VELOX_JSON_CTOR001`（Info），读取仍抛 `NotSupportedException`。
+
+`Create()` 发出 `Activator.CreateInstance(typeof(T), new object?[] { default(P1), … })`。**构造参数只提供初始值**：可写成员随后由文档回填。AOT 探针验证了 public 有参、public 无参、`nonPublic: true` 三种形态。
+
+**两段式读取**：每个成员先读进 `__m_<成员>` 局部变量；`FinishObject` 之后先按**构造器赋值顺序**回填它初始化过的可写成员，再回填其余成员。这样依赖构造参数初始化成员的 setter 不会在文档顺序提前时看到默认值（`OrderSensitive` 钉住）。
+
+**分析器**：`VELOX_JSON_CTOR003`（Warning）只报**不纯**的激活构造器 —— 参数被转换/计算、调用方法、事件订阅、控制流、显式 `this(...)`/`base(...)`、或目标 setter 有逻辑。纯赋值（`Member = param;` / 常量 / default，目标是 auto-property、`[VeloxProperty]` 提升属性或字段）静默。多个 public 构造器报 `VELOX_JSON_CTOR002`（Warning）。
+
+**边界**：构造函数独自赋值的 get-only 成员**不写进文档**，加载后是默认值（`AgentMessages` 的 `Role` / 工具字段就是这样）；分析器是语法级判定，被调用方法内部的副作用证明不了，生成 setter 与 `OnXChanged` 钩子按已知规则视为纯。
+
+---
+
 ## 五、成员声明成基类：派生类**跨程序集不会被自动收进来**
 
 闭包那一趟（`Base/VeloxJsonModel.cs`）按一张祖先索引（`BuildFamilyIndex`，键是「自己 + 基类链 + 全部接口」）收集**本程序集里派生 / 实现了这个类型**的具体类型。接口、抽象类、**具体基类**都走这一条（具体基类也展开）—— 只展开接口/抽象类就会让「声明成 `Animal`、装的却是 `Dog`」写得出读不回来。两点要记住：
@@ -77,7 +96,7 @@
 | 实现者在**别的程序集**且在那儿不是 root | 抛 `MissingWriter` | 抛 `MissingReader` |
 | ↳ 例外：该类型实现了 `IEnumerable` | **静默写成数组**，不抛 | — |
 | 成员声明成 `object` | 同上 | **不抛**：`ReadByShape` 降级成 `Dictionary<string, object?>` |
-| 被计入但**没有公开无参构造** | 成功 | `Create()` 抛 `NotSupportedException` |
+| 被计入但**没有公开无参构造** | 成功 | `Create()` 用 `Activator` + 构造参数默认值；可写成员回填（见 §四·一） |
 
 **修法**：给具体类型贴 `[Archivable]`（或 `[Archivable(typeof(它))]`），让它在自己所在的程序集里成为 root。前提是那个程序集引用了 `VeloxDev.MVVM`，否则生成器在那一边根本不跑。**不要**加反射兜底。
 

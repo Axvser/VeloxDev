@@ -43,7 +43,7 @@
 
 两者都在 `Diagnostics.cs`，都进了 `AnalyzerReleases.Unshipped.md`。
 
-**代价**：向下展开可能收进**没有公开无参构造**的类型，它的 `Create()` 会抛 `NotSupportedException`（既有行为，见 [pitfalls.md](pitfalls.md) §五）。
+**没有公开无参构造的类型**：`SelectActivation` 选一个 public 构造器（多个时优先纯赋值，否则第一个）或一个非 public 无参构造；`Create()` 用 `Activator` 以构造参数默认值（或 `nonPublic: true`）激活。读侧两段式：各成员先读进局部变量，再按构造器赋值顺序优先回填它初始化过的可写成员，其余成员随后。构造器不是纯赋值时报 `VELOX_JSON_CTOR003`（Warning），多个 public 构造器报 `VELOX_JSON_CTOR002`；没有可用构造路径才保持 `NotSupportedException`（`VELOX_JSON_CTOR001` Info）。见 [pitfalls.md](pitfalls.md) §四·一。
 
 ### 同一个封闭泛型，可能被两个程序集各注册一次（归属由调用方**说出**）
 

@@ -210,9 +210,11 @@ namespace VeloxDev.Generators.Writers
             builder.AppendLine($"internal sealed class {type.ReaderClassName} : global::{SerializationNamespace}.IVeloxJsonReader");
             builder.AppendLine("{");
 
-            // 没有公开无参构造的类型建不出来 —— 面板视图模型是这种。写入照发，读取明说建不出来，
-            // 而不是生成一个编译不过的 `new`。
-            if (HasPublicParameterlessConstructor(type.Symbol))
+            if (type.ActivationConstructor is { } activation)
+            {
+                WriteActivationCreate(builder, type, activation);
+            }
+            else if (HasPublicParameterlessConstructor(type.Symbol))
             {
                 // 有 required 成员时必须写对象初始化器：C# 不允许把它们留空，只写 `new T()` 的文件根本编不过 ——
                 // 于是「带 required 的类型一律没法序列化」曾经是这个生成器的一个硬洞。
@@ -229,10 +231,31 @@ namespace VeloxDev.Generators.Writers
             }
 
             builder.AppendLine();
-            WriteReaderBody(builder, type, target, async: false);
+            WriteReaderBody(builder, type, target, async: false, twoPhase: type.ActivationConstructor is not null);
             builder.AppendLine();
-            WriteReaderBody(builder, type, target, async: true);
+            WriteReaderBody(builder, type, target, async: true, twoPhase: type.ActivationConstructor is not null);
             builder.AppendLine("}");
+        }
+
+        /// <summary>
+        /// Emits <c>Create()</c> for a type the archive activates through one of its constructors.
+        /// </summary>
+        /// <remarks>
+        /// The arguments are the parameters' default values: the constructor only supplies initial state, and the
+        /// reader overwrites every writable member afterwards. A native-AOT probe confirmed both overloads below
+        /// construct a <c>typeof</c> literal's type normally.
+        /// </remarks>
+        private static void WriteActivationCreate(StringBuilder builder, VeloxJsonType type, IMethodSymbol activation)
+        {
+            var target = FullTypeOf(type.Symbol);
+            if (type.ActivationIsNonPublic)
+            {
+                builder.AppendLine($"    public object Create() => global::System.Activator.CreateInstance(typeof({target}), nonPublic: true)!;");
+                return;
+            }
+
+            var arguments = string.Join(", ", activation.Parameters.Select(static parameter => $"default({FullTypeOf(parameter.Type)})"));
+            builder.AppendLine($"    public object Create() => global::System.Activator.CreateInstance(typeof({target}), new object?[] {{ {arguments} }})!;");
         }
 
         /// <summary>
@@ -242,7 +265,8 @@ namespace VeloxDev.Generators.Writers
         /// Same dispatch, same order; the asynchronous one awaits its refills. <c>MemberNameEquals</c> stays
         /// synchronous on both — comparing a name in the buffer does no I/O.
         /// </remarks>
-        private static void WriteReaderBody(StringBuilder builder, VeloxJsonType type, string target, bool async)
+        private static void WriteReaderBody(
+            StringBuilder builder, VeloxJsonType type, string target, bool async, bool twoPhase = false)
         {
             var wait = async ? "await " : string.Empty;
             var configure = async ? ".ConfigureAwait(false)" : string.Empty;
@@ -258,13 +282,26 @@ namespace VeloxDev.Generators.Writers
             builder.AppendLine();
 
             // 必填成员先立一个「见过了没有」的旗子，读完再收账 —— 缺成员是文档的事，不是某一行的错。
-            var required = type.Members.Where(static m => m.IsRequired && !m.WriteOnly).ToList();
-            foreach (var member in required)
+            var readers = type.Members.Where(static m => !m.WriteOnly).ToList();
+            var required = readers.Where(static m => m.IsRequired).ToList();
+
+            if (twoPhase)
             {
-                builder.AppendLine($"        var seen_{member.Name} = false;");
+                // 构造型读取器先把每个成员读进局部变量，读完再按构造器的赋值顺序回填：
+                // 构造参数初始化的成员先落，依赖它们的 setter 不会看到默认值。
+                foreach (var member in readers)
+                    builder.AppendLine($"        var __m_{member.Name} = default({FullTypeOf(member.DeclaredType)});");
+                builder.AppendLine();
+                foreach (var member in readers)
+                    builder.AppendLine($"        var seen_{member.Name} = false;");
+            }
+            else
+            {
+                foreach (var member in required)
+                    builder.AppendLine($"        var seen_{member.Name} = false;");
             }
 
-            if (required.Count > 0) builder.AppendLine();
+            if ((twoPhase ? readers.Count : required.Count) > 0) builder.AppendLine();
 
             // 成员名不落成字符串：NextMember() 只定位，MemberNameEquals 就地拿原文与字面量比。
             // 换掉原来的 `while (NextMember(out var name)) switch (name)` —— 那条每读一个成员都要
@@ -282,8 +319,8 @@ namespace VeloxDev.Generators.Writers
                 // 每个分支各起一个作用域：多个分支都用到模式变量的话会撞名。
                 builder.AppendLine($"            {(first ? "if" : "else if")} (reader.MemberNameEquals(\"{Escape(member.DocumentName)}\"))");
                 builder.AppendLine("            {");
-                if (member.IsRequired) builder.AppendLine($"                seen_{member.Name} = true;");
-                builder.AppendLine($"                {ReadMember(member, async)}");
+                if (member.IsRequired || twoPhase) builder.AppendLine($"                seen_{member.Name} = true;");
+                builder.AppendLine($"                {ReadMember(member, async, twoPhase ? "__m_" + member.Name : null)}");
                 builder.AppendLine("            }");
 
                 first = false;
@@ -301,6 +338,24 @@ namespace VeloxDev.Generators.Writers
                 builder.AppendLine($"            \"'{Escape(type.FullName)}' requires '{Escape(member.DocumentName)}', and this document does not carry it.\");");
             }
 
+            if (twoPhase)
+            {
+                builder.AppendLine();
+                builder.AppendLine("        // 构造参数初始化的成员先落：它们的 setter 可能被后面的成员读取。");
+                var ordered = new List<VeloxJsonMember>();
+                foreach (var name in type.ConstructorInitializedMembers)
+                {
+                    var member = readers.FirstOrDefault(m => System.StringComparer.Ordinal.Equals(m.Name, name));
+                    if (member is not null && !ordered.Contains(member)) ordered.Add(member);
+                }
+
+                foreach (var member in readers)
+                    if (!ordered.Contains(member)) ordered.Add(member);
+
+                foreach (var member in ordered)
+                    builder.AppendLine($"        if (seen_{member.Name}) t.{member.Name} = __m_{member.Name};");
+            }
+
             builder.AppendLine();
 
             if (type.Deserialized.Count > 0)
@@ -313,9 +368,9 @@ namespace VeloxDev.Generators.Writers
         }
 
         /// <summary>Reads one member's value back into the target.</summary>
-        private static string ReadMember(VeloxJsonMember member, bool async)
+        private static string ReadMember(VeloxJsonMember member, bool async, string? access = null)
         {
-            var access = "t." + member.Name;
+            access ??= "t." + member.Name;
             var declaredType = FullTypeOf(member.DeclaredType);
             var wait = async ? "await " : string.Empty;
             var configure = async ? ".ConfigureAwait(false)" : string.Empty;

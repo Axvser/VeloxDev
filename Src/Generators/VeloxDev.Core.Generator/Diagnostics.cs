@@ -216,6 +216,52 @@ namespace VeloxDev.Generators
             isEnabledByDefault: true);
 
         /// <summary>
+        /// A type without a public parameterless constructor and without a constructor the archive can activate.
+        /// </summary>
+        /// <remarks>
+        /// Info rather than warning: the type remains a legal write-only member, as it always was. It only becomes
+        /// unreadable, and the author may not need to read it.
+        /// </remarks>
+        public static readonly DiagnosticDescriptor NoUsableArchiveConstructor = new(
+            id: "VELOX_JSON_CTOR001",
+            title: "No usable archive constructor",
+            messageFormat: "'{0}' cannot be constructed by the archive: {1}",
+            category: JsonCategory,
+            defaultSeverity: DiagnosticSeverity.Info,
+            isEnabledByDefault: true);
+
+        /// <summary>
+        /// A type without a public parameterless constructor has several public constructors.
+        /// </summary>
+        /// <remarks>
+        /// Warning rather than error: the archive picks one deterministically (a pure initializer first, then
+        /// declaration order), so the build proceeds — but the author should know which one the document uses.
+        /// </remarks>
+        public static readonly DiagnosticDescriptor AmbiguousArchiveConstructor = new(
+            id: "VELOX_JSON_CTOR002",
+            title: "Ambiguous archive constructor",
+            messageFormat: "'{0}' has more than one public constructor; the archive uses '{1}'",
+            category: JsonCategory,
+            defaultSeverity: DiagnosticSeverity.Warning,
+            isEnabledByDefault: true);
+
+        /// <summary>
+        /// The constructor the archive activates does more than assign its parameters to members.
+        /// </summary>
+        /// <remarks>
+        /// Warning rather than error: the document still loads, but the constructor runs with default arguments,
+        /// so a transformation, validation, call or subscription sees the wrong values and may leave effects
+        /// behind. The point is to surface that at build time rather than as a half-built instance at load time.
+        /// </remarks>
+        public static readonly DiagnosticDescriptor RiskyArchiveConstructor = new(
+            id: "VELOX_JSON_CTOR003",
+            title: "Archive constructor is not a pure initializer",
+            messageFormat: "The archive constructor '{1}' for '{0}' is not a pure initializer: {2}. The load constructs it with default arguments and then assigns writable members, so the restored instance may differ.",
+            category: JsonCategory,
+            defaultSeverity: DiagnosticSeverity.Warning,
+            isEnabledByDefault: true);
+
+        /// <summary>
         /// More than one method on a type carries the same serialization callback attribute.
         /// </summary>
         /// <remarks>
