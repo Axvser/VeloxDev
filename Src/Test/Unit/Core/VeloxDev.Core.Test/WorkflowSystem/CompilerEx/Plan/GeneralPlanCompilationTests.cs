@@ -16,20 +16,17 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 [TestClass]
 public class GeneralPlanCompilationTests
 {
-    private static CompiledGraph Compile(GraphSpec spec, CompilePlanOptions options)
+    private static CompiledGraph Compile(GraphSpec spec, WorkflowCompileOptions options)
         => ((IPlanCompiler)new CompilerViewModel()).CompileAsync(
             new CompilePlanRequest(spec.Start, CompileRole.Root, options)).GetAwaiter().GetResult();
 
     private static CompiledGraph Compile(GraphSpec spec, GraphMode mode)
-        => Compile(spec, new CompilePlanOptions { RequestedMode = mode });
+        => Compile(spec, new WorkflowCompileOptions { RequestedMode = mode });
 
     private static GraphPlan PlanOf(CompiledGraph graph)
     {
-        Assert.HasCount(1, graph.Entries, "a general graph carries exactly one PlanSegment");
-        Assert.IsTrue(graph.Entries[0] is PlanSegment, "the segment must be a PlanSegment");
-        var plan = ((PlanSegment)graph.Entries[0]).Plan;
-        Assert.IsNotNull(plan);
-        return plan!;
+        Assert.IsNotNull(graph.Plan, "a compiled graph carries a plan");
+        return graph.Plan!;
     }
 
     private static NodePlan NodePlanOf(GraphPlan plan, INodeComponent node)
@@ -165,7 +162,7 @@ public class GeneralPlanCompilationTests
     public void JoinPolicyResolver_OverridesInference()
     {
         var spec = GraphFixtures.Diamond();
-        var options = new CompilePlanOptions
+        var options = new WorkflowCompileOptions
         {
             RequestedMode = GraphMode.Dag,
             JoinPolicyResolver = (node, _) => node == Find(spec, "j")
@@ -229,7 +226,7 @@ public class GeneralPlanCompilationTests
     public void AutoMode_PnfjGraph_EmitsAPnfjPlan()
     {
         var spec = GraphFixtures.Diamond();
-        var graph = Compile(spec, new CompilePlanOptions());
+        var graph = Compile(spec, new WorkflowCompileOptions());
         var plan = PlanOf(graph);
 
         Assert.AreEqual(GraphMode.Pnfj, graph.Mode);
@@ -250,7 +247,7 @@ public class GeneralPlanCompilationTests
     public void AutoMode_NonPnfjGraph_EmitsTheDetectedMode()
     {
         var spec = GraphFixtures.NestedBypass();
-        var graph = Compile(spec, new CompilePlanOptions());
+        var graph = Compile(spec, new WorkflowCompileOptions());
         var plan = PlanOf(graph);
 
         Assert.AreNotEqual(GraphMode.Pnfj, graph.Mode);
@@ -273,7 +270,7 @@ public class GeneralPlanCompilationTests
     public void ExplicitPnfj_OnNonPnfjGraph_IsRejected()
     {
         var exception = Assert.ThrowsExactly<WorkflowCompilationException>(
-            () => Compile(GraphFixtures.Wheatstone(), new CompilePlanOptions { RequestedMode = GraphMode.Pnfj }));
+            () => Compile(GraphFixtures.Wheatstone(), new WorkflowCompileOptions { RequestedMode = GraphMode.Pnfj }));
 
         CollectionAssert.Contains(
             exception.Errors.Select(error => error.Code).ToArray(),
@@ -284,7 +281,7 @@ public class GeneralPlanCompilationTests
     public void ExplicitSeriesParallel_OnNonSpGraph_IsRejected()
     {
         var exception = Assert.ThrowsExactly<WorkflowCompilationException>(
-            () => Compile(GraphFixtures.Wheatstone(), new CompilePlanOptions { RequestedMode = GraphMode.SeriesParallel }));
+            () => Compile(GraphFixtures.Wheatstone(), new WorkflowCompileOptions { RequestedMode = GraphMode.SeriesParallel }));
 
         CollectionAssert.Contains(
             exception.Errors.Select(error => error.Code).ToArray(),
@@ -295,7 +292,7 @@ public class GeneralPlanCompilationTests
     public void ExplicitDag_OnCyclicGraph_IsRejected()
     {
         var exception = Assert.ThrowsExactly<WorkflowCompilationException>(
-            () => Compile(GraphFixtures.Cycle(), new CompilePlanOptions { RequestedMode = GraphMode.Dag }));
+            () => Compile(GraphFixtures.Cycle(), new WorkflowCompileOptions { RequestedMode = GraphMode.Dag }));
 
         CollectionAssert.Contains(
             exception.Errors.Select(error => error.Code).ToArray(),
@@ -348,7 +345,7 @@ public class GeneralPlanCompilationTests
     [TestMethod]
     public void UnguardedCycle_WithoutFiniteBound_IsRejected()
     {
-        var options = new CompilePlanOptions
+        var options = new WorkflowCompileOptions
         {
             RequestedMode = GraphMode.Cyclic,
             MaxLoopIterations = 0,
@@ -365,7 +362,7 @@ public class GeneralPlanCompilationTests
     [TestMethod]
     public void UnguardedCycle_WithAllowUnbounded_GetsAMandatoryFiniteBound()
     {
-        var options = new CompilePlanOptions
+        var options = new WorkflowCompileOptions
         {
             RequestedMode = GraphMode.Cyclic,
             MaxLoopIterations = 0,
@@ -406,16 +403,15 @@ public class GeneralPlanCompilationTests
     }
 
     [TestMethod]
-    public void PlanSegment_HoldsThePlanAndCompiledGraphDelegatesToIt()
+    public void CompiledGraph_ExposesItsPlanAndDelegatesNodeLookupsToIt()
     {
         var spec = GraphFixtures.Diamond();
         var graph = Compile(spec, GraphMode.Dag);
-        var segment = (PlanSegment)graph.Entries[0];
 
-        Assert.IsNotNull(segment.Plan);
+        Assert.IsNotNull(graph.Plan);
         var node = Find(spec, "a");
         Assert.IsTrue(graph.TryGetNodePlan(node, out var fromGraph));
-        Assert.AreSame(NodePlanOf(segment.Plan!, node), fromGraph);
+        Assert.AreSame(NodePlanOf(graph.Plan!, node), fromGraph);
     }
 
     [TestMethod]
@@ -461,7 +457,7 @@ public class GeneralPlanCompilationTests
             new CompilePlanRequest(
                 Find(spec, "j"),
                 CompileRole.Terminal,
-                new CompilePlanOptions { RequestedMode = GraphMode.Dag }))
+                new WorkflowCompileOptions { RequestedMode = GraphMode.Dag }))
             .GetAwaiter()
             .GetResult();
 
@@ -472,7 +468,7 @@ public class GeneralPlanCompilationTests
     }
 
     [TestMethod]
-    public void CompilePlanAsync_Nodes_WithDagMode_ReturnsAPlan()
+    public void CompileAsync_Nodes_WithDagMode_ReturnsAPlan()
     {
         var s = new EntryProbeNode("s");
         var a = new ProbeNode("a");
@@ -481,9 +477,10 @@ public class GeneralPlanCompilationTests
         s.Parent = tree;
         s.OpenEntryPoint();
 
-        var graphs = WorkflowEngine.CompilePlanAsync(
+        var graphs = WorkflowEngine.CompileAsync(
             new INodeComponent[] { s },
-            new CompilePlanOptions { RequestedMode = GraphMode.Dag })
+            GraphMode.Dag,
+            new WorkflowCompileOptions())
             .GetAwaiter()
             .GetResult();
 
@@ -493,7 +490,7 @@ public class GeneralPlanCompilationTests
     }
 
     [TestMethod]
-    public void CompilePlanAsync_Tree_WithAutoMode_EmitsAPnfjPlan()
+    public void CompileAsync_Tree_WithAutoMode_EmitsAPnfjPlan()
     {
         var s = new EntryProbeNode("s");
         var a = new ProbeNode("a");
@@ -502,11 +499,11 @@ public class GeneralPlanCompilationTests
         s.Parent = tree;
         s.OpenEntryPoint();
 
-        var graphs = WorkflowEngine.CompilePlanAsync(tree).GetAwaiter().GetResult();
+        var graphs = WorkflowEngine.CompileAsync(tree).GetAwaiter().GetResult();
 
         Assert.HasCount(1, graphs);
         Assert.AreEqual(GraphMode.Pnfj, graphs[0].Mode);
-        Assert.HasCount(1, graphs[0].Entries.OfType<PlanSegment>());
+        Assert.IsNotNull(graphs[0].Plan);
     }
 
     private sealed class JoinPolicyProbeNode : ProbeNode

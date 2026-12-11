@@ -132,7 +132,7 @@ public class ModeCancellationTests
         a.AccessGate = _ => true;
         b.AccessGate = _ => true;
 
-        var graph = PlanRuntimeHarness.Compile(spec, new CompilePlanOptions { RequestedMode = GraphMode.Cyclic });
+        var graph = PlanRuntimeHarness.Compile(spec, new WorkflowCompileOptions { RequestedMode = GraphMode.Cyclic });
         var context = new RuntimeContext();
         await PlanRuntimeHarness.RunAsync(graph, context: context, ct: cts.Token);
 

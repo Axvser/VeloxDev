@@ -15,10 +15,10 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 [TestClass]
 public class IrreducibleLoopTests
 {
-    private static CompilePlanOptions Cyclic(int maxIterations = 1000)
+    private static WorkflowCompileOptions Cyclic(int maxIterations = 1000)
         => new() { RequestedMode = GraphMode.Cyclic, MaxLoopIterations = maxIterations };
 
-    private static CompilePlanOptions Fixed(int iterations)
+    private static WorkflowCompileOptions Fixed(int iterations)
         => new()
         {
             RequestedMode = GraphMode.Cyclic,
@@ -320,7 +320,7 @@ public class IrreducibleLoopTests
             new IGraphComponent[] { new EmptyCyclicComponent() },
             Array.Empty<PlanDiagnostic>());
 
-        var options = new CompilePlanOptions { RequestedMode = GraphMode.Cyclic };
+        var options = new WorkflowCompileOptions { RequestedMode = GraphMode.Cyclic };
         var exception = await Assert.ThrowsExactlyAsync<WorkflowCompilationException>(
             () => GraphPlanEmitter.EmitAsync(
                 analysis, GraphMode.Cyclic, options, DefaultEngineSignalPort.Instance, default));

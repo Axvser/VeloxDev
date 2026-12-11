@@ -29,10 +29,8 @@ public class CompiledStructurePanelTests
         Assert.IsNotNull(graph, "compiling must leave a graph behind");
         Assert.HasCount(CompiledOutline.Of(graph).Count, rows,
             "the panel shows exactly the outline of the compiled graph, row for row");
-        Assert.AreEqual("Execute", rows[0].Kind, "the demo's chain starts with the controller");
-        Assert.IsTrue(rows.Any(r => r.Kind == "Parallel"), "the demo's fan-out must be in there");
-        Assert.IsTrue(rows.Any(r => r.Kind is "Option" or "Terminal"), "and so must the router's route keys");
-        Assert.IsTrue(rows.Any(r => r.Depth > 0), "a branch's options are nested — the panel indents by Depth");
+        Assert.AreEqual("Plan", rows[0].Kind, "the plan is one row");
+        Assert.IsTrue(rows[0].Nodes.Contains(session.Controller), "and it names the controller as a plan node");
     }
 
     [TestMethod]

@@ -8,7 +8,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </summary>
 /// <remarks>
 /// <see cref="Mode"/> is the smallest executable class the analyzer proved; <see cref="GraphMode"/> also carries the
-/// host's requested mode in <see cref="CompilePlanOptions.RequestedMode"/>, which only decides whether a mismatch is
+/// host's requested mode in <see cref="WorkflowCompileOptions.RequestedMode"/>, which only decides whether a mismatch is
 /// recorded as an error. A host implementing <see cref="IGraphAnalyzer"/> returns this type, so its constructor and
 /// members are public.
 /// </remarks>

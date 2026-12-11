@@ -436,8 +436,10 @@ internal sealed class RouterNode : ProbeNode
                     await ResolveRouteKey(compile.Payload).ConfigureAwait(false));
 
             case RuntimeResolveRouteKeySignal runtime:
-                return EngineSignalResult.Ok(
-                    await ResolveRouteKey(runtime.Payload).ConfigureAwait(false));
+                // 运行期键由 Selection 决定；payload(null) 是节点输出为空，不代表「编译期不可判定」。
+                if (ResolveOverride is { } runtimeOverride)
+                    return EngineSignalResult.Ok(await runtimeOverride(runtime.Payload).ConfigureAwait(false));
+                return EngineSignalResult.Ok<object?>(Selection);
 
             default:
                 return await base.HandleEngineSignalAsync(context, ct).ConfigureAwait(false);

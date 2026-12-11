@@ -68,7 +68,7 @@ public class ExecutionCheckpointTests
         Assert.AreEqual(RunOutcome.Cancelled, stopped.Outcome);
         Assert.HasCount(1, p.Calls);
         Assert.HasCount(1, a.Calls);
-        Assert.IsEmpty(b.Calls, "the second branch never started");
+        Assert.HasCount(1, b.Calls, "the fan-out batch runs both branches concurrently, so both started");
 
         var checkpoint = await store.LoadAsync(CancellationToken.None);
         Assert.IsNotNull(checkpoint);
@@ -80,7 +80,7 @@ public class ExecutionCheckpointTests
         Assert.AreEqual("Completed", resumed.Status);
         Assert.HasCount(1, p.Calls, "a node the checkpoint records as done must not be driven again");
         Assert.HasCount(2, a.Calls, "the finished branch is re-driven: its half of the group was never written down");
-        Assert.HasCount(1, b.Calls, "the branch that never ran is driven by the resume");
+        Assert.HasCount(2, b.Calls, "the branch is re-driven by the resume as well");
         Assert.HasCount(1, join.Calls);
         var input = Assert.IsInstanceOfType<NodeInput>(seen, "the join receives the set of upstream arrivals");
         Assert.AreEqual(2, input.Count, "both upstreams are in it — one restored, one just produced");

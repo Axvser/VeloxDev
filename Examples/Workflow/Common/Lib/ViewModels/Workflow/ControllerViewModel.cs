@@ -72,7 +72,7 @@ public partial class ControllerViewModel : ICompileContextSnapshot
     [VeloxCommand]
     private async Task Compile(object? parameters, CancellationToken ct)
     {
-        await Compiler.CompileAsync(this, CompileRole.Root);
+        Compiler.ReplaceGraphs(await WorkflowEngine.CompileAsync(this, CompileRole.Root, ct: ct));
 
         // 推给树，和 Run 推 BeginWorkflowRun 是同一套：树不订阅控制器的属性变化。
         // 两者都回到 UI 上下文再写，WinUI 的 IsEnabled 绑定才会看到。
@@ -171,7 +171,9 @@ public partial class ControllerViewModel : ICompileContextSnapshot
     // 只清这次要驱动的那张编译图里的节点；整棵树清会误伤另一个正在运行的控制器。
     private static void ResetRunState(CompiledGraph graph)
     {
-        foreach (var node in NodesOf(graph))
+        if (graph.Plan is not { } plan) return;
+
+        foreach (var node in plan.Nodes)
         {
             switch (node)
             {
@@ -183,30 +185,6 @@ public partial class ControllerViewModel : ICompileContextSnapshot
                 case EnumSelectorNodeViewModel selector:
                     selector.LastRouted = "-";
                     break;
-            }
-        }
-
-        static IEnumerable<INodeComponent> NodesOf(CompiledGraph graph)
-        {
-            foreach (var entry in graph.Entries)
-            {
-                switch (entry)
-                {
-                    case ChainSegment chain:
-                        foreach (var node in chain.Nodes)
-                            if (node is not null) yield return node;
-                        break;
-                    case BranchSegment branch:
-                        if (branch.Router is not null) yield return branch.Router;
-                        foreach (var option in branch.Options)
-                            if (option.Graph is not null)
-                                foreach (var node in NodesOf(option.Graph)) yield return node;
-                        break;
-                    case ParallelSegment parallel:
-                        foreach (var sub in parallel.Branches)
-                            foreach (var node in NodesOf(sub)) yield return node;
-                        break;
-                }
             }
         }
     }

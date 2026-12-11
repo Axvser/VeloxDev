@@ -76,7 +76,7 @@ public sealed class CoreTfmSmokeTests
         var graph = ProbeGraph.Compile(first);
 
         Assert.IsNotNull(graph);
-        Assert.IsTrue(graph.Entries.Count > 0);
+        Assert.IsTrue(graph.Plan is { Nodes.Count: > 0 });
     }
 
     /// <summary>The archive serializer and the checkpoint reader/writer work on this asset.</summary>

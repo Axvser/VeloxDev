@@ -11,19 +11,17 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 /// <summary>Compile / run helpers shared by the general-graph runtime tests.</summary>
 internal static class PlanRuntimeHarness
 {
-    public static CompiledGraph Compile(GraphSpec spec, CompilePlanOptions options)
+    public static CompiledGraph Compile(GraphSpec spec, WorkflowCompileOptions options)
         => ((IPlanCompiler)new CompilerViewModel()).CompileAsync(
             new CompilePlanRequest(spec.Start, CompileRole.Root, options)).GetAwaiter().GetResult();
 
     public static CompiledGraph Compile(GraphSpec spec, GraphMode mode)
-        => Compile(spec, new CompilePlanOptions { RequestedMode = mode });
+        => Compile(spec, new WorkflowCompileOptions { RequestedMode = mode });
 
     public static GraphPlan PlanOf(CompiledGraph graph)
     {
-        var segment = graph.Entries.OfType<PlanSegment>().FirstOrDefault();
-        Assert.IsNotNull(segment, "a general graph carries a PlanSegment");
-        Assert.IsNotNull(segment!.Plan, "the PlanSegment carries a plan");
-        return segment.Plan!;
+        Assert.IsNotNull(graph.Plan, "a compiled graph carries a plan");
+        return graph.Plan!;
     }
 
     public static NodePlan NodePlanOf(CompiledGraph graph, INodeComponent node)

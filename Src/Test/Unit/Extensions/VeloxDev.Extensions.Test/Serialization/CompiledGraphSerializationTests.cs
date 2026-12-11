@@ -76,7 +76,7 @@ public class CompiledGraphSerializationTests
     private static (WorkflowDemoSession Session, TreeViewModel Tree, CompiledGraph Graph) CompiledDemo()
     {
         var session = HeadlessDemo.Create();
-        var graphs = new CompilerViewModel()
+        var graphs = WorkflowEngine
             .CompileAsync(session.Controller, CompileRole.Root)
             .GetAwaiter().GetResult();
 
@@ -84,9 +84,9 @@ public class CompiledGraphSerializationTests
         return (session, session.Tree, graphs[0]);
     }
 
-    /// <summary>The structure the compiler produced is exactly what comes back.</summary>
+    /// <summary>The plan the compiler produced is exactly what comes back.</summary>
     [TestMethod]
-    public void ASnapshot_RoundTripsTheSegmentStructure()
+    public void ASnapshot_RoundTripsThePlan()
     {
         var (_, _, graph) = CompiledDemo();
         var before = Describe(graph);
@@ -95,9 +95,12 @@ public class CompiledGraphSerializationTests
         var restored = json.DeserializeCompiledGraph();
 
         Assert.IsNotNull(restored);
-        Assert.AreEqual(before, Describe(restored), "the segment structure must survive the round trip");
-        Assert.IsTrue(before.Contains("Parallel"), "precondition: the demo graph has a fan-out");
-        Assert.IsTrue(before.Contains("Branch"), "precondition: the demo graph has a routed branch");
+        Assert.AreEqual(before, Describe(restored), "the plan must survive the round trip");
+        Assert.IsNotNull(graph.Plan);
+        Assert.IsTrue(graph.Plan!.Edges.Any(e => e.IsConditional), "precondition: the demo graph has routed edges");
+        Assert.IsTrue(graph.Plan.Nodes.Any(n =>
+                graph.TryGetNodePlan(n, out var np) && np!.InputNodes.Count > 1),
+            "precondition: the demo graph has a fan-out/join");
     }
 
     /// <summary>
@@ -106,7 +109,7 @@ public class CompiledGraphSerializationTests
     /// selector on enum members — so this asserts the whole type sequence, which fails on an <c>Int64</c> anywhere.
     /// </summary>
     [TestMethod]
-    public void ASnapshot_RestoresBranchKeysWithTheTypeTheyWentInWith()
+    public void ASnapshot_RestoresRouteKeysWithTheTypeTheyWentInWith()
     {
         var (_, _, graph) = CompiledDemo();
         var liveKeys = BranchKeys(graph).ToList();
@@ -118,7 +121,7 @@ public class CompiledGraphSerializationTests
         var restored = graph.SerializeCompiledGraph().DeserializeCompiledGraph();
         var restoredKeys = BranchKeys(restored!).ToList();
 
-        Assert.HasCount(liveKeys.Count, restoredKeys, "every branch option must survive");
+        Assert.HasCount(liveKeys.Count, restoredKeys, "every route key must survive");
         CollectionAssert.AreEqual(
             liveKeys.Select(Show).ToList(),
             restoredKeys.Select(Show).ToList(),
@@ -136,18 +139,11 @@ public class CompiledGraphSerializationTests
     [TestMethod]
     public void ARestoredKey_ThatMatchesNoMember_IsAnUndefinedValueRatherThanAnError()
     {
-        var option = new BranchOption
-        {
-            Key = 42L,
-            KeyTypeName = typeof(ProbeGrade).AssemblyQualifiedName,
-            Label = "42",
-        };
+        var restored = RestoreRouteKey(42L, typeof(ProbeGrade).AssemblyQualifiedName);
 
-        var restored = option.Serialize().Deserialize<BranchOption>();
-
-        Assert.AreEqual(typeof(ProbeGrade), restored.Key!.GetType(), "the type is still restored");
-        Assert.AreEqual(ProbeGrade.Low.GetType(), restored.Key.GetType());
-        Assert.IsFalse(Enum.IsDefined(typeof(ProbeGrade), restored.Key),
+        Assert.AreEqual(typeof(ProbeGrade), restored!.GetType(), "the type is still restored");
+        Assert.AreEqual(ProbeGrade.Low.GetType(), restored.GetType());
+        Assert.IsFalse(Enum.IsDefined(typeof(ProbeGrade), restored),
             "42 is not a member, so the value is undefined — and that is the intended outcome, not an exception");
     }
 
@@ -155,16 +151,9 @@ public class CompiledGraphSerializationTests
     [TestMethod]
     public void ARestoredKey_WhoseTypeNameDoesNotResolve_IsLeftAsItCame()
     {
-        var option = new BranchOption
-        {
-            Key = 7L,
-            KeyTypeName = "Some.Assembly.That.Is.Not.Loaded+ProbeGrade, Nowhere",
-            Label = "7",
-        };
+        var restored = RestoreRouteKey(7L, "Some.Assembly.That.Is.Not.Loaded+ProbeGrade, Nowhere");
 
-        var restored = option.Serialize().Deserialize<BranchOption>();
-
-        Assert.AreEqual(7L, restored.Key, "an unresolvable type name must not change the value");
+        Assert.AreEqual(7L, restored, "an unresolvable type name must not change the value");
     }
 
     /// <summary>
@@ -184,12 +173,10 @@ public class CompiledGraphSerializationTests
         router.LowBranch = new NodeDefaultViewModel();
         router.HighBranch = new TestEnumNode();
 
-        var graphs = await new CompilerViewModel().CompileAsync(router, CompileRole.Root);
-        var graph = graphs.Single();
-        var branch = graph.Entries.OfType<BranchSegment>().Single();
-        Assert.IsTrue(branch.IsDynamic,
-            "precondition: the branch must be dynamic, or its key is never compared at run time");
-        Assert.IsNull(branch.CompileKey, "precondition: a dynamic branch locks no compile-time key");
+        var graph = await ((IPlanCompiler)new CompilerViewModel()).CompileAsync(
+            new CompilePlanRequest(router, CompileRole.Root, new WorkflowCompileOptions()));
+        Assert.IsTrue(graph.Plan!.Edges.Any(e => e.IsConditional),
+            "precondition: the router's routes are conditional edges, or the key is never compared at run time");
 
         var restored = graph.SerializeCompiledGraph().DeserializeCompiledGraph();
         var session = new RuntimeContext();
@@ -271,72 +258,52 @@ public class CompiledGraphSerializationTests
         Assert.IsNull(restoredInfo);
     }
 
-    /// <summary>A one-line-per-segment description, so a structure mismatch is readable in the failure message.</summary>
+    /// <summary>Round-trips a one-edge plan and returns the restored route key.</summary>
+    private static object? RestoreRouteKey(object key, string? typeName)
+    {
+        var sender = new NodeDefaultViewModel();
+        var receiver = new NodeDefaultViewModel();
+        var edge = new PlanEdge(0, "a->b#0", sender, receiver, routeKey: key)
+        {
+            RouteKeyTypeName = typeName,
+        };
+        var plan = new GraphPlan(
+            GraphMode.Dag,
+            GraphCapabilities.None,
+            new[]
+            {
+                new NodePlan(sender, 0, outgoing: new[] { edge }),
+                new NodePlan(
+                    receiver, 1, inputNodes: new INodeComponent[] { sender }, incoming: new[] { edge }, isSink: true),
+            },
+            new[] { edge },
+            Array.Empty<LoopRegion>());
+
+        var restored = CompiledGraph.Create(plan: plan).SerializeCompiledGraph().DeserializeCompiledGraph();
+        return restored!.Plan!.Edges.Single().RouteKey;
+    }
+
+    /// <summary>A one-line-per-edge description of the plan, so a structure mismatch is readable.</summary>
     private static string Describe(CompiledGraph graph)
     {
-        static void Walk(CompiledGraph g, System.Text.StringBuilder sb, int depth)
-        {
-            foreach (var entry in g.Entries)
-            {
-                switch (entry)
-                {
-                    case ChainSegment chain:
-                        sb.AppendLine($"{new string(' ', depth)}Chain[{string.Join(",", chain.Nodes.Select(n => n.GetType().Name))}]");
-                        break;
-                    case BranchSegment branch:
-                        sb.AppendLine($"{new string(' ', depth)}Branch(dynamic={branch.IsDynamic},key={branch.CompileKey})");
-                        foreach (var option in branch.Options)
-                        {
-                            sb.AppendLine($"{new string(' ', depth + 1)}Option({option.Label},terminal={option.IsTerminal})");
-                            if (option.Graph is not null) Walk(option.Graph, sb, depth + 2);
-                        }
-                        break;
-                    case ParallelSegment parallel:
-                        sb.AppendLine($"{new string(' ', depth)}Parallel({parallel.Branches.Count})");
-                        foreach (var b in parallel.Branches) Walk(b, sb, depth + 1);
-                        break;
-                }
-            }
-        }
+        var plan = graph.Plan;
+        if (plan is null) return "no plan";
 
         var sb = new System.Text.StringBuilder();
-        Walk(graph, sb, 0);
+        sb.AppendLine($"Plan({plan.Mode}, nodes={plan.Nodes.Count}, edges={plan.Edges.Count}, loops={plan.Loops.Count})");
+        foreach (var edge in plan.Edges)
+            sb.AppendLine(
+                $"  {edge.Sender.GetType().Name}->{edge.Receiver.GetType().Name} " +
+                $"key={edge.RouteKey} conditional={edge.IsConditional} back={edge.IsBackEdge}");
         return sb.ToString();
     }
 
-    /// <summary>Every branch option's key, in document order — across nested graphs, so both routers are covered.</summary>
+    /// <summary>Every route key in the plan, in edge order.</summary>
     private static System.Collections.Generic.IEnumerable<object?> BranchKeys(CompiledGraph? graph)
-    {
-        if (graph is null) yield break;
-        foreach (var entry in graph.Entries)
-        {
-            switch (entry)
-            {
-                case BranchSegment branch:
-                    foreach (var option in branch.Options)
-                    {
-                        yield return option.Key;
-                        // A branch's sub-graph holds the rest of the chain — including, in the demo, the second
-                        // router. Walking only the root's entries would miss every nested branch.
-                        foreach (var nested in BranchKeys(option.Graph)) yield return nested;
-                    }
-                    break;
-                case ParallelSegment parallel:
-                    foreach (var b in parallel.Branches)
-                        foreach (var key in BranchKeys(b)) yield return key;
-                    break;
-            }
-        }
-    }
+        => graph?.Plan?.Edges.Where(edge => edge.RouteKey is not null).Select(edge => edge.RouteKey)
+           ?? System.Linq.Enumerable.Empty<object?>();
 
     private static INodeComponent FirstNode(CompiledGraph graph)
-    {
-        foreach (var entry in graph.Entries)
-        {
-            if (entry is ChainSegment chain && chain.Nodes.Count > 0) return chain.Nodes[0];
-            if (entry is ParallelSegment parallel && parallel.Branches.Count > 0) return FirstNode(parallel.Branches[0]);
-        }
-
-        throw new InvalidOperationException("the compiled graph has no chain to take a node from");
-    }
+        => graph.Plan?.Nodes.FirstOrDefault()
+           ?? throw new InvalidOperationException("the compiled graph has no plan node");
 }

@@ -170,13 +170,13 @@ public sealed class WorkflowCompileFacadeTests
         using var tree = CreateTree(provider);
         var entry = Add(tree, new EntryTestNode());
 
-        await WorkflowEngine.CompileAsync(tree, new CompileOptions
+        await WorkflowEngine.CompileAsync(tree, new WorkflowCompileOptions
         {
-            ConfigureContext = context => context.Offset = 42,
+            ConfigureContext = context => context.Order = 42,
         });
 
         Assert.IsNotNull(entry.CompileContext);
-        Assert.AreEqual(42, entry.CompileContext!.Offset);
+        Assert.AreEqual(42, entry.CompileContext!.Order);
     }
 
     [TestMethod]
@@ -187,7 +187,7 @@ public sealed class WorkflowCompileFacadeTests
         Add(tree, new RouterEntryNode());
         var calls = 0;
 
-        await WorkflowEngine.CompileAsync(tree, new CompileOptions
+        await WorkflowEngine.CompileAsync(tree, new WorkflowCompileOptions
         {
             RouteKeyResolver = _ =>
             {

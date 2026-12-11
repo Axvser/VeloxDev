@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -604,6 +605,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         {
             ct.ThrowIfCancellationRequested();
             if (AllTerminal()) return;
+            // 宿主契约/上限已经判运行失败：别再调度，否则等待中的节点会被误报成 DagDeadlock。
+            if (_context.EndedWithError) return;
 
             ready.Clear();
             skips.Clear();
@@ -790,6 +793,31 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             {
                 var branches = new BranchRuntimeContext[prepared.Count];
                 var tasks = new Task<NodeDriveResult>[prepared.Count];
+
+                async Task<NodeDriveResult> DriveBranchAsync(int i)
+                {
+                    var started = Stopwatch.GetTimestamp();
+                    await RuntimeEngine.ObserveAsync(
+                        branches[i] as IRuntimeServices, branches[i] as IRuntimeState, branches[i],
+                        ExecutionObservationKind.BranchStarted, null, $"branch {i}", TimeSpan.Zero, ct)
+                        .ConfigureAwait(false);
+                    try
+                    {
+                        return await _driver.DriveAsync(
+                            prepared[i].Component, null, branches[i], prepared[i].DriverPlan, ct)
+                            .ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        await RuntimeEngine.ObserveAsync(
+                            branches[i] as IRuntimeServices, branches[i] as IRuntimeState, branches[i],
+                            ExecutionObservationKind.BranchEnded, null, $"branch {i}",
+                            TimeSpan.FromSeconds((Stopwatch.GetTimestamp() - started) / (double)Stopwatch.Frequency),
+                            CancellationToken.None)
+                            .ConfigureAwait(false);
+                    }
+                }
+
                 for (var i = 0; i < prepared.Count; i++)
                 {
                     var initial = prepared[i].Input.Count == 1 ? prepared[i].Input.Value : null;
@@ -800,12 +828,12 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                         Result = initial,
                         RedirectRequested = false,
                     };
-                    tasks[i] = _driver.DriveAsync(
-                        prepared[i].Component, null, branches[i], prepared[i].DriverPlan, ct);
+                    tasks[i] = DriveBranchAsync(i);
                 }
 
                 var results = await Task.WhenAll(tasks).ConfigureAwait(false);
 
+                var winner = -1;
                 for (var i = 0; i < prepared.Count; i++)
                 {
                     // 确定性应用：按启动顺序，不按完成顺序。
@@ -813,7 +841,23 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                     var applied = await ApplyAsync(prepared[i], results[i], inRegion: false, ct).ConfigureAwait(false);
                     FinishExecution(prepared[i], results[i].Value);
                     if (!applied) return false;
-                    if (_redirectPending) break;
+                    if (_redirectPending)
+                    {
+                        winner = i;
+                        break;
+                    }
+                }
+
+                // 同一批次里只有最先提出重定向的分支生效；把其余分支的请求写进日志，而不是静默丢弃。
+                if (winner >= 0)
+                {
+                    for (var j = winner + 1; j < prepared.Count; j++)
+                    {
+                        if (results[j].Error is null && results[j].ReportedLevel is null or ExecutionReportLevel.Warning)
+                            continue;
+                        _context.Log(
+                            $"Redirect request from branch {j} was ignored; branch {winner} already asked for a redirect.");
+                    }
                 }
 
                 if (!_redirectPending && prepared.Count > 0)
@@ -859,10 +903,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         NodeInput input;
         if (seedHeader || engineNode.Incoming.Count == 0)
         {
-            // 入口种子：有 seed 时是一个单到达，没有时是空输入。
-            input = _seed is null
-                ? NodeInput.Empty
-                : NodeInput.Single(new InputArrival(value: _seed));
+            // 入口种子始终是单到达：负载可能为 null，但「入口没有输入」与「输入为空集合」是两回事，
+            // 节点读 ctx.Input.Value 时前者是 null、后者会抛。
+            input = NodeInput.Single(new InputArrival(value: _seed));
         }
         else if (engineNode.Incoming.Count == 1)
         {
@@ -956,6 +999,12 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
                     return true;
 
+                case RedirectOutcome.Failed:
+                    // 重定向契约/路由契约自己抛了：失败已经按 Redirect/Router 档上报，这里只收敛。
+                    _states[drive.NodeId] = NodeActivationState.Failed;
+                    SetViewState(drive.NodeId, NodeActivationState.Failed);
+                    return false;
+
                 case RedirectOutcome.EndFlow:
                     _states[drive.NodeId] = NodeActivationState.Failed;
                     SetViewState(drive.NodeId, NodeActivationState.Failed);
@@ -963,7 +1012,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                         null,
                         "Node reported an error and no redirect contract placed the run; the flow ends.",
                         drive.NodeId,
-                        ct).ConfigureAwait(false);
+                        ct,
+                        ExecutionFailurePhase.Node).ConfigureAwait(false);
                     return false;
 
                 default:
@@ -995,7 +1045,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     {
         if (node.Outgoing.Count == 0) return;
 
-        var (hasRouter, routeKey) = await ResolveRouteKeyAsync(node, component, value, ct).ConfigureAwait(false);
+        var (hasRouter, routeKey, routeFailed) = await ResolveRouteKeyAsync(node, component, value, ct).ConfigureAwait(false);
+        if (routeFailed) return;
+        if (hasRouter) _context.BranchKey = routeKey;
 
         foreach (var edgeId in node.Outgoing)
         {
@@ -1016,7 +1068,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     private async Task PublishRegionNodeAsync(
         EngineNode node, INodeComponent component, object? value, WorkflowToken token, CancellationToken ct)
     {
-        var (hasRouter, routeKey) = await ResolveRouteKeyAsync(node, component, value, ct).ConfigureAwait(false);
+        var (hasRouter, routeKey, routeFailed) = await ResolveRouteKeyAsync(node, component, value, ct).ConfigureAwait(false);
+        if (routeFailed) return;
+        if (hasRouter) _context.BranchKey = routeKey;
 
         foreach (var edgeId in node.Outgoing)
         {
@@ -1087,7 +1141,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             value, token.TokenId, token.RootTokenId, token.Iteration, token.PassEpoch, token.EdgeId, token.SourceNode!));
     }
 
-    private async Task<(bool HasRouter, object? Key)> ResolveRouteKeyAsync(
+    private async Task<(bool HasRouter, object? Key, bool Failed)> ResolveRouteKeyAsync(
         EngineNode node, INodeComponent component, object? value, CancellationToken ct)
     {
         var hasRouteKey = false;
@@ -1097,9 +1151,11 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             hasRouteKey = true;
             break;
         }
-        if (!hasRouteKey || component is null) return (false, null);
+        if (!hasRouteKey || component is null) return (false, null, false);
 
-        var signal = new RuntimeResolveRouteKeySignal(value);
+        // 运行期路由键的载荷是会话本身（路由节点读 context.Input 决定分支），与结构化通道一致；
+        // 传节点输出会让只看输入的节点退回默认值。
+        var signal = new RuntimeResolveRouteKeySignal(_context);
         try
         {
             var response = await NodeFreeModeDispatch
@@ -1107,15 +1163,22 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                     component, signal, RuntimeEngine.RuntimeSignalContext(signal, component, _context),
                     RuntimeEngine.SignalPortOf(_context), ct)
                 .ConfigureAwait(false);
-            return (true, response.Handled ? response.Value : null);
+            return (true, response.Handled ? response.Value : null, false);
         }
         catch (OperationCanceledException)
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
-            return (true, null);
+            // 路由器契约抛了：没有可走的分支，整轮就此结束（Router 档）。
+            await FailRunAsync(
+                null,
+                "The router contract threw: " + ex.Message,
+                node.Id,
+                ct,
+                ExecutionFailurePhase.Router).ConfigureAwait(false);
+            return (true, null, true);
         }
     }
 
@@ -2276,7 +2339,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
     // ── 重定向 ────────────────────────────────────────────────────────────
 
-    private enum RedirectOutcome { Continue, Accepted, EndFlow }
+    private enum RedirectOutcome { Continue, Accepted, EndFlow, Failed }
 
     private async Task<RedirectOutcome> ResolveRedirectAsync(
         PreparedDrive drive, NodeDriveResult result, bool inRegion, CancellationToken ct)
@@ -2295,9 +2358,16 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            return RedirectOutcome.EndFlow;
+            // 重定向契约自己抛了：没有答案可给，按 Redirect 档结束。
+            await FailRunAsync(
+                null,
+                "The redirect contract threw: " + ex.Message,
+                drive.NodeId,
+                ct,
+                ExecutionFailurePhase.Redirect).ConfigureAwait(false);
+            return RedirectOutcome.Failed;
         }
 
         if (response.Handled)
@@ -2320,9 +2390,15 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            return RedirectOutcome.EndFlow;
+            await FailRunAsync(
+                null,
+                "The host redirect policy threw: " + ex.Message,
+                drive.NodeId,
+                ct,
+                ExecutionFailurePhase.Redirect).ConfigureAwait(false);
+            return RedirectOutcome.Failed;
         }
 
         if (hostTarget is null) return RedirectOutcome.EndFlow;
@@ -2591,9 +2667,11 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 continue;
             }
 
+            // 作用域外的发送方已经被驱动过：入口边把它的产物原样重新投递，不再按路由器条件重判——
+            // 上一趟已经按那个键走到了这里，目标分支正是因此才在重置范围内。
             var seed = TryGetPreserved(ComponentOf(edge.SenderNodeId), out var preserved) &&
                        (plan.Mode != RedirectMode.Out || plan.ForwardCone.Contains(edge.SenderNodeId));
-            if (seed && await IsEdgeActiveAsync(edge, preserved, false, null, ct).ConfigureAwait(false))
+            if (seed)
                 Deliver(buffer, NewRedirectEntryToken(edge), preserved);
             else
                 buffer.MarkDead();
@@ -3010,6 +3088,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     private async Task SavePostCompensationCheckpointAsync(CancellationToken ct)
     {
         if (_services?.CheckpointStore is null || _state is null) return;
+        // 没有可补偿的节点效果时，失败/取消不覆盖上一份正常检查点：那份可能正好是完整的线性前缀。
+        if (_ledger.Count == 0) return;
         await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true, ignoreDedupe: true)
             .ConfigureAwait(false);
     }
@@ -3232,7 +3312,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             ? PlanDiagnosticCodes.TokenOverflow
             : PlanDiagnosticCodes.GraphIterationLimitExceeded;
 
-    private async Task FailRunAsync(string? code, string message, int? nodeId, CancellationToken ct)
+    private async Task FailRunAsync(
+        string? code, string message, int? nodeId, CancellationToken ct,
+        ExecutionFailurePhase phase = ExecutionFailurePhase.Run)
     {
         _context.CurrentOrder = -1;
         _context.EndedWithError = true;
@@ -3252,7 +3334,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         var text = string.IsNullOrEmpty(code) ? message : code + ": " + message;
         await RuntimeEngine.ReportErrorAsync(
             _services, _state, _context, _state?.CompileBindings,
-            ExecutionFailurePhase.Run, node, text, null, CancellationToken.None)
+            phase, node, text, null, CancellationToken.None)
             .ConfigureAwait(false);
     }
 

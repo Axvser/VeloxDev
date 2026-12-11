@@ -142,7 +142,7 @@ public class CompensationTests
         a.Resolve = ctx => drives == 2 ? b : null;
 
         var spec = new GraphSpec("RegionRestart", a, [a, b], [(a, b), (b, a)]);
-        var options = new CompilePlanOptions
+        var options = new WorkflowCompileOptions
         {
             RequestedMode = GraphMode.Cyclic,
             LoopPolicyResolver = _ => new LoopPolicyOptions(2, LoopPolicyKind.FixedCount),
@@ -183,7 +183,7 @@ public class CompensationTests
         b.Resolve = _ => drives == 1 ? a : null;
 
         var spec = new GraphSpec("ClusterReset", s, [s, a, b], [(s, a), (s, b), (a, b), (b, a)]);
-        var options = new CompilePlanOptions
+        var options = new WorkflowCompileOptions
         {
             RequestedMode = GraphMode.Cyclic,
             LoopPolicyResolver = _ => new LoopPolicyOptions(1, LoopPolicyKind.FixedCount),

@@ -96,7 +96,7 @@ public sealed class GeneralGraphCustomizationTests
 
         public int Calls { get; private set; }
 
-        public GraphAnalysis Analyze(IGraphTopology topology, CompilePlanOptions? options = null)
+        public GraphAnalysis Analyze(IGraphTopology topology, WorkflowCompileOptions? options = null)
         {
             Calls++;
             var baseline = GraphAnalyzer.Analyze(topology, options);
@@ -145,8 +145,8 @@ public sealed class GeneralGraphCustomizationTests
         var entry = new EntryTestNode();
         using var tree = CreateTree(provider, entry);
 
-        var graphs = await WorkflowEngine.CompilePlanAsync(
-            tree, new CompilePlanOptions { RequestedMode = GraphMode.Dag });
+        var graphs = await WorkflowEngine.CompileAsync(
+            tree, new WorkflowCompileOptions { RequestedMode = GraphMode.Dag });
 
         Assert.HasCount(1, graphs);
         Assert.AreEqual(GraphMode.Dag, graphs[0].Mode);
@@ -163,8 +163,8 @@ public sealed class GeneralGraphCustomizationTests
         var entry = new EntryTestNode();
         using var tree = CreateTree(provider, entry);
 
-        var graphs = await WorkflowEngine.CompilePlanAsync(
-            tree, new CompilePlanOptions { RequestedMode = GraphMode.Dag });
+        var graphs = await WorkflowEngine.CompileAsync(
+            tree, new WorkflowCompileOptions { RequestedMode = GraphMode.Dag });
 
         Assert.HasCount(1, graphs);
         Assert.AreEqual(1, analyzer.Calls, "the host analyzer performed the shape analysis");
@@ -179,7 +179,7 @@ public sealed class GeneralGraphCustomizationTests
         var entry = new EntryTestNode();
         using var tree = CreateTree(provider, entry);
 
-        var graphs = await WorkflowEngine.CompilePlanAsync(tree, new CompilePlanOptions());
+        var graphs = await WorkflowEngine.CompileAsync(tree, new WorkflowCompileOptions());
 
         Assert.HasCount(1, graphs);
         Assert.AreEqual(GraphMode.SeriesParallel, graphs[0].Mode,
@@ -196,8 +196,8 @@ public sealed class GeneralGraphCustomizationTests
         var entry = new EntryTestNode();
         using var tree = CreateTree(provider, entry);
 
-        var graph = (await WorkflowEngine.CompilePlanAsync(
-            tree, new CompilePlanOptions { RequestedMode = GraphMode.Dag }))[0];
+        var graph = (await WorkflowEngine.CompileAsync(
+            tree, new WorkflowCompileOptions { RequestedMode = GraphMode.Dag }))[0];
 
         using var run = WorkflowRunContext.Create(tree);
         Assert.IsNotNull(factory.Executor, "the factory ran while the run scope was built");
@@ -218,8 +218,8 @@ public sealed class GeneralGraphCustomizationTests
         var entry = new EntryTestNode();
         using var tree = CreateTree(provider, entry);
 
-        var graph = (await WorkflowEngine.CompilePlanAsync(
-            tree, new CompilePlanOptions { RequestedMode = GraphMode.Dag }))[0];
+        var graph = (await WorkflowEngine.CompileAsync(
+            tree, new WorkflowCompileOptions { RequestedMode = GraphMode.Dag }))[0];
 
         using var run = WorkflowRunContext.Create(tree);
         Assert.AreSame(driver, run.Context.NodeDriver, "the run context carries the resolved driver");

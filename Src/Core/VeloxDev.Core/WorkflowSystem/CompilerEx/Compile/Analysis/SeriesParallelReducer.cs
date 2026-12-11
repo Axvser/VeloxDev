@@ -8,7 +8,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 // 自环与大小 > 1 的 SCC 直接拒绝 —— SP 必须无环。
 internal static class SeriesParallelReducer
 {
-    public static SeriesParallelReduction Reduce(IGraphTopology topology, CompilePlanOptions? options = null)
+    public static SeriesParallelReduction Reduce(IGraphTopology topology, WorkflowCompileOptions? options = null)
     {
         var count = topology.Nodes.Count;
         var edgeCount = topology.Edges.Count;

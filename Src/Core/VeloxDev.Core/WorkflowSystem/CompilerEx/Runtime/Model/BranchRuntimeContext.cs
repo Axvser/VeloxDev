@@ -40,7 +40,6 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
 
     // 进度是分支私有的：扇出时每个分支都在推进自己的位置，写回共享会话只会让 UI 读到 last-writer-wins。
     // 组结束由 RunParallelAsync 汇总 TargetReached / EndedWithError；Status 由会话自己维护。
-    private CompileSegment? _currentEntry = session.CurrentEntry;
     private int _nodeIndex = session.NodeIndex;
     private object? _branchKey = session.BranchKey;
     private string _status = session.Status;
@@ -106,9 +105,6 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
 
     /// <inheritdoc />
     public int Sequence { get => _session.Sequence; set => _session.Sequence = value; }
-
-    /// <inheritdoc />
-    public CompileSegment? CurrentEntry { get => _currentEntry; set => _currentEntry = value; }
 
     /// <inheritdoc />
     public int NodeIndex { get => _nodeIndex; set => _nodeIndex = value; }

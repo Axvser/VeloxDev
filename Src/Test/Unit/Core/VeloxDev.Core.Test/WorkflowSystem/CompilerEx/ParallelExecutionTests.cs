@@ -36,14 +36,16 @@ public class ParallelExecutionTests
     }
 
     [TestMethod]
-    public void FanOut_CompilesToAParallelSegment()   // 前置确认：下面三条测的确实是并行段
+    public void FanOut_CompilesToAPlanWithTwoBranchesAndAJoin()   // 前置确认：下面三条测的确实是并行批次
     {
-        var (s, _, _, _) = FanOut();
+        var (s, _, _, j) = FanOut();
 
         var graph = ProbeGraph.Compile(s);
 
-        Assert.IsNotNull(graph.Entries.Select(ProbeGraph.AsParallel).FirstOrDefault(p => p is not null),
-            "a plain node with two targets must compile into a ParallelSegment");
+        Assert.IsNotNull(graph.Plan);
+        Assert.HasCount(4, graph.Plan!.Nodes, "source, two branches and the join");
+        Assert.IsTrue(graph.TryGetNodePlan(j, out var joinPlan));
+        Assert.HasCount(2, joinPlan!.InputNodes, "the join aggregates both branches");
     }
 
     /// <summary>

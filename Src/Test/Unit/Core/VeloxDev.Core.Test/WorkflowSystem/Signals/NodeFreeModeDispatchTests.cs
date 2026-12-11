@@ -154,7 +154,7 @@ public class NodeFreeModeDispatchTests
         ProbeGraph.Wire(b, a);
 
         var spec = new GraphSpec("HelperLoop", a, [a, b], [(a, b), (b, a)]);
-        var graph = PlanRuntimeHarness.Compile(spec, new CompilePlanOptions
+        var graph = PlanRuntimeHarness.Compile(spec, new WorkflowCompileOptions
         {
             RequestedMode = GraphMode.Cyclic,
             MaxLoopIterations = 1000,

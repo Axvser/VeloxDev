@@ -16,16 +16,16 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 [TestClass]
 public class OnePipelineCompileTests
 {
-    private static CompiledGraph CompilePlan(GraphSpec spec, CompilePlanOptions? options = null)
+    private static CompiledGraph CompilePlan(GraphSpec spec, WorkflowCompileOptions? options = null)
         => ((IPlanCompiler)new CompilerViewModel()).CompileAsync(
-            new CompilePlanRequest(spec.Start, CompileRole.Root, options ?? new CompilePlanOptions()))
+            new CompilePlanRequest(spec.Start, CompileRole.Root, options ?? new WorkflowCompileOptions()))
             .GetAwaiter()
             .GetResult();
 
     private static CompiledGraph CompileTerminal(
-        ProbeNodeBase target, CompilePlanOptions? options = null)
+        ProbeNodeBase target, WorkflowCompileOptions? options = null)
         => ((IPlanCompiler)new CompilerViewModel()).CompileAsync(
-            new CompilePlanRequest(target, CompileRole.Terminal, options ?? new CompilePlanOptions()))
+            new CompilePlanRequest(target, CompileRole.Terminal, options ?? new WorkflowCompileOptions()))
             .GetAwaiter()
             .GetResult();
 
@@ -36,7 +36,7 @@ public class OnePipelineCompileTests
     public void PnfjMode_EmitsAPlanSegmentWithPnfjCapabilities()
     {
         var spec = GraphFixtures.Diamond();
-        var graph = CompilePlan(spec, new CompilePlanOptions { RequestedMode = GraphMode.Pnfj });
+        var graph = CompilePlan(spec, new WorkflowCompileOptions { RequestedMode = GraphMode.Pnfj });
         var plan = PlanRuntimeHarness.PlanOf(graph);
 
         Assert.AreEqual(GraphMode.Pnfj, graph.Mode);
@@ -57,7 +57,7 @@ public class OnePipelineCompileTests
         var plan = PlanRuntimeHarness.PlanOf(graph);
 
         Assert.AreEqual(GraphMode.Pnfj, graph.Mode);
-        Assert.HasCount(1, graph.Entries.OfType<PlanSegment>());
+        Assert.AreSame(plan, graph.Plan, "the plan is the graph's content");
         Assert.HasCount(4, plan.Nodes);
     }
 
@@ -89,7 +89,7 @@ public class OnePipelineCompileTests
         var spec = GraphFixtures.SpNestedBypass();
         var target = (ProbeNodeBase)Find(spec, "d");
 
-        var graph = CompileTerminal(target, new CompilePlanOptions { RequestedMode = GraphMode.SeriesParallel });
+        var graph = CompileTerminal(target, new WorkflowCompileOptions { RequestedMode = GraphMode.SeriesParallel });
         var plan = PlanRuntimeHarness.PlanOf(graph);
 
         Assert.AreEqual(GraphMode.SeriesParallel, graph.Mode);
@@ -103,7 +103,7 @@ public class OnePipelineCompileTests
         var spec = GraphFixtures.NestedBypass();
         var target = (ProbeNodeBase)Find(spec, "f");
 
-        var graph = CompileTerminal(target, new CompilePlanOptions { RequestedMode = GraphMode.Dag });
+        var graph = CompileTerminal(target, new WorkflowCompileOptions { RequestedMode = GraphMode.Dag });
         var plan = PlanRuntimeHarness.PlanOf(graph);
 
         Assert.AreEqual(GraphMode.Dag, graph.Mode);
@@ -152,7 +152,7 @@ public class OnePipelineCompileTests
 
         Assert.HasCount(1, graphs);
         Assert.AreEqual(GraphMode.Pnfj, graphs[0].Mode);
-        Assert.HasCount(1, graphs[0].Entries.OfType<PlanSegment>());
+        Assert.IsNotNull(graphs[0].Plan);
     }
 
     [TestMethod]
@@ -166,7 +166,7 @@ public class OnePipelineCompileTests
         entry.OpenEntryPoint();
 
         var graphs = await WorkflowEngine.CompileAsync(
-            WorkflowCompileRequest.ForNodes(new INodeComponent[] { entry }, new CompilePlanOptions
+            WorkflowCompileRequest.ForNodes(new INodeComponent[] { entry }, new WorkflowCompileOptions
             {
                 RequestedMode = GraphMode.Dag,
             }),
@@ -174,7 +174,7 @@ public class OnePipelineCompileTests
 
         Assert.HasCount(1, graphs);
         Assert.AreEqual(GraphMode.Dag, graphs[0].Mode);
-        Assert.HasCount(1, graphs[0].Entries.OfType<PlanSegment>());
+        Assert.IsNotNull(graphs[0].Plan);
     }
 
     [TestMethod]
@@ -203,7 +203,7 @@ public class OnePipelineCompileTests
         Find(spec, "c").Handler = (_, _) => "C";
         Find(spec, "d").Handler = (_, _) => "D";
 
-        var graph = CompilePlan(spec, new CompilePlanOptions { RequestedMode = GraphMode.Pnfj });
+        var graph = CompilePlan(spec, new WorkflowCompileOptions { RequestedMode = GraphMode.Pnfj });
         var context = await PlanRuntimeHarness.RunAsync(graph);
 
         Assert.AreEqual("Completed", context.Status);

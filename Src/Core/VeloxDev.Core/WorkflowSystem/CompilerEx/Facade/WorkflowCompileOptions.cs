@@ -6,14 +6,13 @@ using VeloxDev.Core.WorkflowSystem.CompilerEx;
 namespace VeloxDev.WorkflowSystem;
 
 /// <summary>
-/// Plan-compilation tuning values for the plan-oriented compiler seam.
+/// Compilation tuning values for the one plan pipeline.
 /// </summary>
 /// <remarks>
-/// This record is additive to <see cref="CompileOptions"/> and is used by <see cref="IPlanCompiler"/>. Leaving
-/// <see cref="RequestedMode"/> <see langword="null"/> analyzes the graph and emits the detected mode's plan;
-/// setting <see cref="GraphMode.Pnfj"/> asks for a plan in PNFJ mode.
+/// Leaving <see cref="RequestedMode"/> <see langword="null"/> analyzes the graph and emits the detected mode's
+/// plan; setting <see cref="GraphMode.Pnfj"/> asks for a plan in PNFJ mode.
 /// </remarks>
-public sealed record CompilePlanOptions
+public sealed record WorkflowCompileOptions
 {
     /// <summary>The requested mode; <see langword="null"/> analyzes the graph and chooses the smallest mode.</summary>
     public GraphMode? RequestedMode { get; init; }

@@ -9,19 +9,12 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </summary>
 public interface ICompileContext : IAccessContext
 {
-    /// <summary>Compile-time fixed execution order (-1 = absolute stop).</summary>
+    /// <summary>Compile-time fixed execution order.</summary>
     int Order { get; set; }
 
-    /// <summary>Index within the linear segment.</summary>
-    int ChainIndex { get; set; }
-
-    /// <summary>Sub-graph entry offset.</summary>
-    int Offset { get; set; }
-
     /// <summary>
-    /// Join-point input source nodes (registered from each branch's exit at compile-time). When Count &gt; 1,
-    /// the runtime aggregates each upstream output into a <see cref="NodeInput"/> join input; null on
-    /// chained/single-input nodes, where the chain drives a single-arrival input.
+    /// Join-point input source nodes. When Count &gt; 1, the runtime aggregates each upstream output into a
+    /// <see cref="NodeInput"/> join input; null on single-input nodes.
     /// </summary>
     IReadOnlyList<INodeComponent>? InputNodes { get; set; }
 }

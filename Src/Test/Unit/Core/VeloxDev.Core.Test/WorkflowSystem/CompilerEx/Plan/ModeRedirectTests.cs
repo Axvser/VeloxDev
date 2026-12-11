@@ -13,7 +13,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 [TestClass]
 public class ModeRedirectTests
 {
-    private static CompilePlanOptions FixedCountCyclic(int iterations = 2)
+    private static WorkflowCompileOptions FixedCountCyclic(int iterations = 2)
         => new()
         {
             RequestedMode = GraphMode.Cyclic,

@@ -1,6 +1,7 @@
 using VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.Serialization;
+using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Industrial.CrashHost;
 
@@ -48,7 +49,8 @@ public static class Program
 
     private static CompiledGraph Compile(ProbeNode start)
     {
-        var graphs = new CompilerViewModel().CompileAsync(start, CompileRole.Root).GetAwaiter().GetResult();
+        var graphs = ((IPlanCompiler)new CompilerViewModel()).CompileAsync(
+            new CompilePlanRequest(start, CompileRole.Root, new WorkflowCompileOptions())).GetAwaiter().GetResult();
         if (graphs.Count == 0) throw new InvalidOperationException("the chain did not compile");
         return graphs[0];
     }

@@ -116,8 +116,7 @@ public class ModeCheckpointTests
             edges,
             Array.Empty<LoopRegion>());
 
-        return CompiledGraph.Create(
-            entries: new CompileSegment[] { new PlanSegment { Plan = plan } }, plan: plan);
+        return CompiledGraph.Create(plan: plan);
     }
 
     [TestMethod]
@@ -152,7 +151,7 @@ public class ModeCheckpointTests
         a.AccessGate = access => access.Value is null;
         b.AccessGate = access => access.Value is null;
 
-        var graph = PlanRuntimeHarness.Compile(spec, new CompilePlanOptions { RequestedMode = GraphMode.Cyclic });
+        var graph = PlanRuntimeHarness.Compile(spec, new WorkflowCompileOptions { RequestedMode = GraphMode.Cyclic });
         var (_, store) = await RunWithStore(graph);
         var checkpoint = await store.LoadAsync(default);
 
@@ -174,7 +173,7 @@ public class ModeCheckpointTests
         a.AccessGate = access => access.Value is null;
         b.AccessGate = access => access.Value is null;
 
-        var graph = PlanRuntimeHarness.Compile(spec, new CompilePlanOptions { RequestedMode = GraphMode.Cyclic });
+        var graph = PlanRuntimeHarness.Compile(spec, new WorkflowCompileOptions { RequestedMode = GraphMode.Cyclic });
         var (first, store) = await RunWithStore(graph);
         var checkpoint = await store.LoadAsync(default);
         Assert.IsNotNull(checkpoint);
@@ -203,7 +202,7 @@ public class ModeCheckpointTests
         Assert.IsNotNull(checkpoint);
         Assert.AreEqual(ExecutionCheckpoint.CurrentFormatVersion, checkpoint!.FormatVersion);
         Assert.AreEqual((int)GraphMode.Pnfj, checkpoint.Mode);
-        Assert.IsEmpty(checkpoint.EdgeShape, "PNFJ does not carry an edge fingerprint");
+        Assert.HasCount(1, checkpoint.EdgeShape, "PNFJ is a plan too; its edges are part of the fingerprint");
 
         var resumed = new RuntimeContext { CheckpointStore = store };
         await new RuntimeEngine().RunAsync(graph, resumed, default, checkpoint);

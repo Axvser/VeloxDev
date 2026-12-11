@@ -108,7 +108,6 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     }
 
     // ── Execution position / decision state (maintained by the engine) ──
-    [VeloxProperty] private CompileSegment? _currentEntry;
     [VeloxProperty] private int _nodeIndex = -1;
     [VeloxProperty] private object? _branchKey;
     [VeloxProperty] private int _attempt;

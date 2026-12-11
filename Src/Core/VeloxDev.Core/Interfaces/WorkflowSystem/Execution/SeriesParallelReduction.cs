@@ -17,7 +17,7 @@ namespace VeloxDev.WorkflowSystem;
 /// <para>
 /// A failed reduction is not an error: it reports the vertices that could not be contracted through
 /// <see cref="UnreducedNodeIndices"/>, which the analyzer uses for diagnostics. A graph over
-/// <see cref="CompilePlanOptions.MaxAnalyzedNodes"/> is also refused, with <see cref="LimitExceeded"/> set instead of
+/// <see cref="WorkflowCompileOptions.MaxAnalyzedNodes"/> is also refused, with <see cref="LimitExceeded"/> set instead of
 /// attempting an unbounded reduction.
 /// </para>
 /// </remarks>
@@ -56,7 +56,7 @@ public sealed class SeriesParallelReduction
 
     /// <summary>
     /// Whether the reduction was refused because the topology exceeds
-    /// <see cref="CompilePlanOptions.MaxAnalyzedNodes"/> rather than because it is not series-parallel.
+    /// <see cref="WorkflowCompileOptions.MaxAnalyzedNodes"/> rather than because it is not series-parallel.
     /// </summary>
     public bool LimitExceeded { get; }
 }

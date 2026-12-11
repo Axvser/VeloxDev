@@ -16,7 +16,7 @@ namespace VeloxDev.WorkflowSystem;
 /// single node compiles with <see cref="Role"/>.
 /// </para>
 /// <para>
-/// <see cref="Mode"/> overrides <see cref="CompilePlanOptions.RequestedMode"/>; leaving both <see langword="null"/>
+/// <see cref="Mode"/> overrides <see cref="WorkflowCompileOptions.RequestedMode"/>; leaving both <see langword="null"/>
 /// analyzes each graph and emits the detected mode's plan.
 /// </para>
 /// </remarks>
@@ -34,11 +34,11 @@ public sealed record WorkflowCompileRequest
     /// <summary>The role of <see cref="Node"/>; ignored for the tree and node-batch sources.</summary>
     public CompileRole Role { get; init; } = CompileRole.Root;
 
-    /// <summary>Overrides <see cref="CompilePlanOptions.RequestedMode"/> when set.</summary>
+    /// <summary>Overrides <see cref="WorkflowCompileOptions.RequestedMode"/> when set.</summary>
     public GraphMode? Mode { get; init; }
 
     /// <summary>The plan-compilation options; <see langword="null"/> uses the defaults.</summary>
-    public CompilePlanOptions? Options { get; init; }
+    public WorkflowCompileOptions? Options { get; init; }
 
     /// <summary>Overrides the compile-time route key query.</summary>
     public Func<INodeComponent, Task<object?>>? RouteKeyResolver { get; init; }
@@ -52,7 +52,7 @@ public sealed record WorkflowCompileRequest
     /// <returns>The request.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="tree"/> is <see langword="null"/>.</exception>
     public static WorkflowCompileRequest ForTree(
-        ITreeComponent tree, CompilePlanOptions? options = null)
+        ITreeComponent tree, WorkflowCompileOptions? options = null)
         => new() { Tree = tree ?? throw new ArgumentNullException(nameof(tree)), Options = options };
 
     /// <summary>Creates a request that compiles the open entry points among <paramref name="nodes"/>.</summary>
@@ -61,7 +61,7 @@ public sealed record WorkflowCompileRequest
     /// <returns>The request.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="nodes"/> is <see langword="null"/>.</exception>
     public static WorkflowCompileRequest ForNodes(
-        IReadOnlyList<INodeComponent> nodes, CompilePlanOptions? options = null)
+        IReadOnlyList<INodeComponent> nodes, WorkflowCompileOptions? options = null)
         => new() { Nodes = nodes ?? throw new ArgumentNullException(nameof(nodes)), Options = options };
 
     /// <summary>Creates a request that compiles one node in <paramref name="role"/>.</summary>
@@ -71,6 +71,6 @@ public sealed record WorkflowCompileRequest
     /// <returns>The request.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="node"/> is <see langword="null"/>.</exception>
     public static WorkflowCompileRequest ForNode(
-        INodeComponent node, CompileRole role = CompileRole.Root, CompilePlanOptions? options = null)
+        INodeComponent node, CompileRole role = CompileRole.Root, WorkflowCompileOptions? options = null)
         => new() { Node = node ?? throw new ArgumentNullException(nameof(node)), Role = role, Options = options };
 }

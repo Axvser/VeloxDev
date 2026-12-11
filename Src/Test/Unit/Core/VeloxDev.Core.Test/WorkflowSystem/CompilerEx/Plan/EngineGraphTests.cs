@@ -521,10 +521,8 @@ public class EngineGraphTests
             field!.GetCustomAttribute<VeloxPropertyAttribute>(),
             "the engine graph must not be a [VeloxProperty]; it is derived, not archived");
 
-        var segment = new PlanSegment();
         Assert.IsTrue(typeof(IEngineGraphPlan).IsAssignableFrom(typeof(GraphPlan)),
-            "PlanSegment.Plan carries the engine graph through IEngineGraphPlan");
-        _ = segment;
+            "the plan carries the engine graph through IEngineGraphPlan");
     }
 
     // ── helpers ───────────────────────────────────────────────────────────

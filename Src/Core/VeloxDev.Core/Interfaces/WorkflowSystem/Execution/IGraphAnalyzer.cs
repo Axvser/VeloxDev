@@ -17,5 +17,5 @@ public interface IGraphAnalyzer
     /// <param name="topology">The read-only topology snapshot.</param>
     /// <param name="options">The compilation options; <see langword="null"/> analyzes with the defaults.</param>
     /// <returns>The analysis, including diagnostics for a rejected requested mode.</returns>
-    GraphAnalysis Analyze(IGraphTopology topology, CompilePlanOptions? options = null);
+    GraphAnalysis Analyze(IGraphTopology topology, WorkflowCompileOptions? options = null);
 }

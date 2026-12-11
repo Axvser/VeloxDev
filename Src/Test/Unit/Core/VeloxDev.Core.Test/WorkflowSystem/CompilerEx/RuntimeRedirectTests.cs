@@ -103,28 +103,28 @@ public class RuntimeRedirectTests
     }
 
     [TestMethod]
-    public async Task RedirectTargetNotAnUpstreamNode_IsIgnored_FlowCompletesSinglePass()
+    public async Task RedirectToADownstreamNode_IsAcceptedByTheArbitraryPlan_AndRedrivesIt()
     {
         var a = new ProbeNode("a") { Handler = (_, _) => "A" };
         var c = new ProbeNode("c") { Handler = (_, _) => "C" };
         var b = new RedirectableNode("b") { Handler = (_, _) => throw new InvalidOperationException("boom") };
         ProbeGraph.Wire(a, b);
         ProbeGraph.Wire(b, c);
-        b.Resolve = _ => c; // 下游节点：不是上游，回退没有意义
+        b.Resolve = _ => c; // 一般计划允许任意目标：下游目标从它自己的前向锥重开
         var graph = ProbeGraph.Compile(a);
 
         var session = await ProbeGraph.RunAsync(graph);
 
-        Assert.AreEqual(1, session.Attempt, "invalid redirect target must not trigger a re-run");
-        Assert.AreEqual("Completed", session.Status, "flow continues past an ignored redirect request");
+        Assert.AreEqual(2, session.Attempt, "the arbitrary plan accepts a downstream target and re-runs it");
+        Assert.AreEqual("Completed", session.Status);
         Assert.IsFalse(session.EndedWithError);
         Assert.HasCount(1, a.Calls);
         Assert.HasCount(1, b.Calls);
-        Assert.HasCount(1, c.Calls, "the chain carries on after the ignored request");
+        Assert.HasCount(1, c.Calls, "pass 2 starts at the target and drives it from its own reset scope");
     }
 
     [TestMethod]
-    public async Task RedirectToRouter_ReroutesOnly_WithoutRecomputingRouter()
+    public async Task RedirectToRouter_ReDrivesItAndReroutes()
     {
         // 动态 Router(0) 分支 A:[a], B:[b]。a 第一次跑抛错并请求回到 Router;重跑时把选中键改成 B。
         var router = new RouterNode("router") { CompileMode = RouterCompileMode.Dynamic, Selection = "A" };
@@ -152,7 +152,7 @@ public class RuntimeRedirectTests
 
         Assert.AreEqual("Completed", session.Status);
         Assert.AreEqual(2, session.Attempt);
-        Assert.HasCount(1, router.Calls, "re-route-only must not re-drive the router on pass 2");
+        Assert.HasCount(2, router.Calls, "the router is an ordinary plan node: the reset scope re-drives it");
         Assert.HasCount(1, a.Calls, "branch A ran on pass 1 only");
         Assert.HasCount(1, b.Calls, "branch B ran after the re-route on pass 2");
         Assert.AreEqual("B", session.BranchKey, "branch re-selection must honour the runtime key");
@@ -298,9 +298,10 @@ public class RuntimeRedirectTests
         ProbeGraph.Wire(b, c);
         var graph = ProbeGraph.Compile(a);
 
+        var stranger = new ProbeNode("stranger"); // not part of the plan
         var session = new RuntimeContext
         {
-            HostRedirect = (_, _) => c, // downstream, never a valid fallback
+            HostRedirect = (_, _) => stranger,
         };
 
         await new RuntimeEngine().RunAsync(graph, session, CancellationToken.None);
@@ -342,9 +343,12 @@ public class RuntimeRedirectTests
         ProbeGraph.Wire(a, b);
         var graph = ProbeGraph.Compile(a);
 
-        var ex = Assert.ThrowsExactly<InvalidOperationException>(
-            () => ProbeGraph.RunAsync(graph).GetAwaiter().GetResult());
-        StringAssert.Contains(ex.Message, "50", "abort message must cite the redirect limit");
+        var session = ProbeGraph.RunAsync(graph).GetAwaiter().GetResult();
+
+        Assert.AreEqual(RunOutcome.Failed, session.Outcome, "over the redirect cap the run fails");
+        Assert.IsTrue(session.EndedWithError);
         Assert.IsTrue(b.Calls.Count > 50, "the redirect loop must have attempted far more than one pass");
+        Assert.IsTrue(session.Logs.Any(line => line.Contains("50")),
+            "the abort must cite the redirect limit");
     }
 }

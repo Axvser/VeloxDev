@@ -17,7 +17,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 [TestClass]
 public class ExactlyOnceResumeTests
 {
-    private static CompilePlanOptions Cyclic(int maxIterations = 1000)
+    private static WorkflowCompileOptions Cyclic(int maxIterations = 1000)
         => new() { RequestedMode = GraphMode.Cyclic, MaxLoopIterations = maxIterations };
 
     private static int IterationOf(ITaskContext ctx)

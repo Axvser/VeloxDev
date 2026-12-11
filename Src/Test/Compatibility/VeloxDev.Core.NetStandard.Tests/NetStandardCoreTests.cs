@@ -69,7 +69,7 @@ public sealed class NetStandardCoreTests
         var graph = ProbeGraph.Compile(first);
 
         Assert.IsNotNull(graph);
-        Assert.IsTrue(graph.Entries.Count > 0);
+        Assert.IsTrue(graph.Plan is { Nodes.Count: > 0 });
     }
 
     /// <summary>The archive serializer and the checkpoint reader/writer work on netstandard2.0.</summary>
