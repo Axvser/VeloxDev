@@ -8,8 +8,8 @@ namespace VeloxDev.WorkflowSystem;
 /// Drives an <see cref="IExecutionPlan"/> for one run.
 /// </summary>
 /// <remarks>
-/// The executor is invoked by the runtime facade after it has chosen the general path; a PNFJ graph never resolves
-/// one. Implementations may be constructed by an <see cref="IPlanExecutorFactory"/>.
+/// The runtime facade always resolves an executor for a compiled plan; the built-in general executor drives every
+/// mode, PNFJ included. Implementations may be constructed by an <see cref="IPlanExecutorFactory"/>.
 /// </remarks>
 public interface IPlanExecutor
 {

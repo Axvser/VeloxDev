@@ -5,7 +5,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </summary>
 public static class PlanDiagnosticCodes
 {
-    /// <summary>A PNFJ mode was requested but the structured parser refused the graph.</summary>
+    /// <summary>A PNFJ mode was requested but the plan analyzer refused the graph.</summary>
     public const string GraphNotPnfj = "GraphNotPnfj";
 
     /// <summary>The graph is not properly nested fork-join; the message names the first offending edge.</summary>
@@ -26,9 +26,6 @@ public static class PlanDiagnosticCodes
     /// <summary>The series-parallel reduction was skipped because the topology exceeds its configured analysis bound.</summary>
     public const string SeriesParallelLimitExceeded = "SeriesParallelLimitExceeded";
 
-    /// <summary>The graph violates a structural rule.</summary>
-    public const string GraphShapeViolation = "GraphShapeViolation";
-
     /// <summary>A strongly connected component has neither a guard nor a finite bound.</summary>
     public const string UnboundedCycle = "UnboundedCycle";
 
@@ -44,17 +41,11 @@ public static class PlanDiagnosticCodes
     /// </summary>
     public const string LoopForestMultiEntry = "LoopForestMultiEntry";
 
-    /// <summary>A runtime loop hit its iteration cap.</summary>
-    public const string LoopLimitExceeded = "LoopLimitExceeded";
-
     /// <summary>A token-driven run exhausted its per-node or total-step bound.</summary>
     public const string GraphIterationLimitExceeded = "GraphIterationLimitExceeded";
 
     /// <summary>No progress is possible while nodes are still pending.</summary>
     public const string DagDeadlock = "DagDeadlock";
-
-    /// <summary>A join policy could not be inferred and none was supplied.</summary>
-    public const string AmbiguousJoin = "AmbiguousJoin";
 
     /// <summary>Redirect was requested off a dominator or in a cyclic graph.</summary>
     public const string RedirectUnsupported = "RedirectUnsupported";
@@ -64,9 +55,6 @@ public static class PlanDiagnosticCodes
     /// restarts than the target alone. External side effects are not compensated.
     /// </summary>
     public const string RedirectCoarseScope = "RedirectCoarseScope";
-
-    /// <summary>Checkpoint resume was requested for a mode or state that cannot be snapshotted.</summary>
-    public const string PlanCheckpointUnsupported = "PlanCheckpointUnsupported";
 
     /// <summary>A token queue exceeded its configured bound.</summary>
     public const string TokenOverflow = "TokenOverflow";

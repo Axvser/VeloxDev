@@ -7,7 +7,7 @@ namespace VeloxDev.WorkflowSystem;
 
 /// <summary>
 /// The arguments of one <see cref="WorkflowEngine.CompileAsync(WorkflowCompileRequest, System.Threading.CancellationToken)"/>
-/// call: what to compile, the role of the compiled node, the requested graph mode and the plan options.
+/// call: what to compile, the role of the compiled node and the plan options.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -16,7 +16,7 @@ namespace VeloxDev.WorkflowSystem;
 /// single node compiles with <see cref="Role"/>.
 /// </para>
 /// <para>
-/// <see cref="Mode"/> overrides <see cref="WorkflowCompileOptions.RequestedMode"/>; leaving both <see langword="null"/>
+/// The requested mode is <see cref="WorkflowCompileOptions.RequestedMode"/>: leaving it <see langword="null"/>
 /// analyzes each graph and emits the detected mode's plan.
 /// </para>
 /// </remarks>
@@ -37,17 +37,8 @@ public sealed record WorkflowCompileRequest
     /// </summary>
     public CompileRole Role { get; init; } = CompileRole.Root;
 
-    /// <summary>Overrides <see cref="WorkflowCompileOptions.RequestedMode"/> when set.</summary>
-    public GraphMode? Mode { get; init; }
-
     /// <summary>The plan-compilation options; <see langword="null"/> uses the defaults.</summary>
     public WorkflowCompileOptions? Options { get; init; }
-
-    /// <summary>Overrides the compile-time route key query.</summary>
-    public Func<INodeComponent, Task<object?>>? RouteKeyResolver { get; init; }
-
-    /// <summary>Called on every <see cref="CompileContext"/> before the compiler uses it.</summary>
-    public Action<CompileContext>? ConfigureContext { get; init; }
 
     /// <summary>Creates a request that compiles every valid entry point on <paramref name="tree"/>.</summary>
     /// <param name="tree">The tree whose valid entry points are compiled.</param>

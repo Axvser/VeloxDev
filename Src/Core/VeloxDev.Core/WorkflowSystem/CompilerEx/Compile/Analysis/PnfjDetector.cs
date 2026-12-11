@@ -66,7 +66,7 @@ internal static class PnfjDetector
                         "The graph is not properly nested fork-join: fork '" +
                         GraphDiagnosticText.Describe(fork) + "' has a direct edge '" +
                         GraphDiagnosticText.DescribeEdge(fork, join) +
-                        "' to its own join, leaving an empty branch that the structured compiler cannot represent.");
+                        "' to its own join, leaving an empty branch that the plan pipeline cannot represent.");
                 }
             }
         }

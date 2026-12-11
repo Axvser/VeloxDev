@@ -317,7 +317,6 @@ public sealed class CustomRuntimeContextTests
         public object? Value => null;
         public bool RedirectRequested { get => Inner.RedirectRequested; set => Inner.RedirectRequested = value; }
         public bool EndedWithError { get => Inner.EndedWithError; set => Inner.EndedWithError = value; }
-        public int? PendingRedirectTarget { get => Inner.PendingRedirectTarget; set => Inner.PendingRedirectTarget = value; }
         public int? ActiveRedirectTarget { get => Inner.ActiveRedirectTarget; set => Inner.ActiveRedirectTarget = value; }
         public bool IsCompilePhase => false;
         public ISlotComponent? Sender => Inner.Sender;

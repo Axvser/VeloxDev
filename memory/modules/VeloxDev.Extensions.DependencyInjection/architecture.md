@@ -33,7 +33,7 @@
 
 ## Compile 门面
 
-`WorkflowEngine.CompileAsync(WorkflowCompileRequest | tree | IReadOnlyList<INodeComponent>, options, ct)`（Core）直接返回 `IReadOnlyList<CompiledGraph>`；tree 重载读 `CompileEntryPointRegistry.SnapshotAsync(tree)` 的有效表（只求值 pending 条目），node 重载直接求值批次中 `IsEntryPoint()` 为 true 的节点，`Node` + `Role` 编译单节点。入口节点实现 `ICompileEntryPoint`，生成的 `InitializeWorkflow` 只负责登记；`Parent` 变化与 `NotifyChangedAsync` 只把对应条目标脏并重算。`WorkflowCompileOptions.RouteKeyResolver` 覆盖编译器默认的 `CompileResolveRouteKey` 查询；`ConfigureContext` 在每个 `CompileContext` 交给节点/边门禁前调用。失败统一抛 `WorkflowCompilationException`，`Errors` 是 `WorkflowCompilationError` 列表。每个入口从 Compile scope 依次解析 `IPlanCompiler` → `IPlanCompilerFactory` → 内置 `CompilerViewModel`；`CompilerViewModel` 再从同一 scope 解析 `IGraphAnalyzer` / `IGraphTopologyBuilder`。宿主直接注册的同名契约胜过工厂。
+`WorkflowEngine.CompileAsync(WorkflowCompileRequest | tree | IReadOnlyList<INodeComponent>, options, ct)`（Core）直接返回 `IReadOnlyList<CompiledGraph>`；tree 重载读 `CompileEntryPointRegistry.SnapshotAsync(tree)` 的 open 表，node 重载只编译批次中已 open 的节点，`Node` + `Role` 编译单节点。入口节点实现空标记 `ICompileEntryPoint`，生成的 `InitializeWorkflow` 只负责登记；默认 closed，`OpenEntryPoint` / `CloseEntryPoint` 显式改状态，`Parent` 变化只把表项迁到新树。`WorkflowCompileOptions.RouteKeyResolver` 覆盖编译器默认的 `CompileResolveRouteKey` 查询；`ConfigureContext` 在每个 `CompileContext` 交给节点/边门禁前调用。失败统一抛 `WorkflowCompilationException`，`Errors` 是 `WorkflowCompilationError` 列表。每个入口从 Compile scope 依次解析 `IPlanCompiler` → `IPlanCompilerFactory` → 内置 `CompilerViewModel`；`CompilerViewModel` 再从同一 scope 解析 `IGraphAnalyzer` / `IGraphTopologyBuilder`。宿主直接注册的同名契约胜过工厂。
 
 ## 转发模型
 

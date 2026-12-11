@@ -15,4 +15,12 @@ public readonly record struct CompilePlanRequest(
     CompileRole Role,
     WorkflowCompileOptions Options,
     Func<INodeComponent, Task<object?>>? RouteKeyResolver = null,
-    Action<CompileContext>? ConfigureContext = null);
+    Action<CompileContext>? ConfigureContext = null)
+{
+    // 编译钩子只有这一条优先级：seam 上的显式值胜过选项；门面与拓扑请求传的都是已解析值。
+    internal (Func<INodeComponent, Task<object?>>? RouteKeyResolver, Action<CompileContext>? ConfigureContext) ResolveHooks()
+    {
+        var options = Options ?? new WorkflowCompileOptions();
+        return (RouteKeyResolver ?? options.RouteKeyResolver, ConfigureContext ?? options.ConfigureContext);
+    }
+}

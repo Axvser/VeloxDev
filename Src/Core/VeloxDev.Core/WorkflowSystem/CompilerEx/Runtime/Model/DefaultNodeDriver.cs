@@ -9,16 +9,18 @@ using VeloxDev.WorkflowSystem.Transactions;
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
 /// <summary>
-/// The stock <see cref="INodeDriver"/>: the per-node behavior the structured runtime has always used.
+/// The stock <see cref="INodeDriver"/>: the per-node behavior the plan executor uses.
 /// </summary>
 /// <remarks>
 /// One drive covers the execution gate, the target check, compile order, the log line, the idempotency key, join
 /// input injection, signal-first receive with helper fallback, node timeout, retry, failure reporting, output
 /// registration, the node lifecycle observations and the per-node checkpoint save. It keeps no run state of its own;
 /// every input comes from the <see cref="IRuntimeContext"/> and the explicit arguments, so a graph executor can
-/// reuse it for one node at a time. The idempotency key is <c>RunId:Order</c> for a PNFJ drive; a plan drive appends
-/// the loop iteration and redirect pass epoch (<c>RunId:Order:Iteration:PassEpoch</c>), both read from the first
-/// <see cref="NodeInput.Arrivals"/> entry, so the <see cref="INodeDriver"/> signature stays unchanged.
+/// reuse it for one node at a time. The plan executor always supplies the node's <see cref="NodePlan"/>, so the
+/// idempotency key appends the loop iteration and redirect pass epoch
+/// (<c>RunId:Order:Iteration:PassEpoch</c>), both read from the first <see cref="NodeInput.Arrivals"/> entry; a caller
+/// that drives without a plan entry keeps the shorter <c>RunId:Order</c> form, so the <see cref="INodeDriver"/>
+/// signature stays unchanged.
 /// <para>
 /// When the session implements <see cref="ITransactionHost"/> with an enabled coordinator, each attempt opens a
 /// transaction and pushes it ambient for the node body. A clean drive commits it <b>before</b> the output is
@@ -81,29 +83,28 @@ public sealed class DefaultNodeDriver : INodeDriver
             RuntimeEngine.ObserveComponent(context, PipelineObservationKind.NodeTargetReached, node);
         }
 
-        // PNFJ 走绑定表；通用模式由计划给出编译序与汇合输入（设计 §2.5：plan 只用于合成 InputNodes）。
+        // 计划执行器总给出节点计划；没有计划（外部调用方直接驱动）时回落到绑定表。
+        // 计划的 Order/InputNodes 直接可用，这里不再为每个节点新建 NodeCompileInfo。
         NodeCompileInfo? info = null;
-        if (plan is not null)
-        {
-            info = NodeCompileInfo.Create(
-                plan.Order, inputNodes: plan.InputNodes.Count > 1 ? plan.InputNodes : null);
-        }
-        else if (bindings is not null && bindings.TryGetValue(node, out var compileInfo))
-        {
-            info = compileInfo;
-        }
+        if (plan is null && bindings is not null && bindings.TryGetValue(node, out var boundInfo))
+            info = boundInfo;
+
+        var order = plan?.Order ?? info?.Order ?? -1;
+        var joinInputs =
+            plan?.InputNodes is { Count: > 1 } planInputs ? planInputs
+            : info?.InputNodes is { Count: > 1 } boundInputs ? boundInputs
+            : null;
 
         // Execution status code = compile-time fixed number (stop nodes with Order = -1 are not driven, but keep the status code).
-        if (info is not null)
-            context.CurrentOrder = info.Order;
+        if (order >= 0)
+            context.CurrentOrder = order;
         if (capabilities is null || capabilities.LogsEnabled)
             context.Log(node.GetType().Name);
 
         // 记下这次驱动的是哪个节点：节点经 context.ErrorAsync/WarnAsync 报错时要带进结构化记录。
         // 扇出里必须写在门面上 —— 写在会话上会被交错的分支互相覆盖。
-        // 幂等键：PNFJ 仍是 RunId:Order；计划驱动把循环迭代与重定向趟也带进来，重驱同一逻辑节点才能区分
+        // 幂等键：没有计划条目时是 RunId:Order；计划驱动把循环迭代与重定向趟也带进来，重驱同一逻辑节点才能区分
         // 「同一轮重试」与「新一轮 / 新一趟」。坐标从 NodeInput 的到达里取，接口签名不变。
-        var order = info is null ? -1 : info.Order;
         var iteration = 0;
         var passEpoch = context.Attempt;
         string idempotencyKey;
@@ -123,7 +124,7 @@ public sealed class DefaultNodeDriver : INodeDriver
             idempotencyKey = $"{context.RunId ?? string.Empty}:{order}:{iteration}:{passEpoch}";
         }
 
-        // 2PC 只覆盖计划驱动：PNFJ 的幂等键不区分节点，不能作为事务身份。宿主没有 store 时整段跳过。
+        // 2PC 只覆盖计划驱动：无计划条目的幂等键不区分节点，不能作为事务身份。宿主没有 store 时整段跳过。
         var transactionHost = context as ITransactionHost;
         var coordinator = transactionHost is { TransactionsEnabled: true } ? transactionHost.Transactions : null;
         var useTransactions = coordinator is not null && plan is not null;
@@ -175,7 +176,7 @@ public sealed class DefaultNodeDriver : INodeDriver
                     // Join injection: when compile-time registered inputs are plural (Count > 1), the single-input view
                     // is replaced with a join input whose arrivals are the registered upstream outputs; the declared
                     // count keeps the shape stable even when only one source delivered.
-                    if (info?.InputNodes is { Count: > 1 } inputs)
+                    if (joinInputs is { Count: > 1 } inputs)
                     {
                         var grouped = context.CollectGroupedInputs(inputs);
                         var arrivals = new List<InputArrival>(inputs.Count);

@@ -23,7 +23,10 @@ public interface IRuntimeServices
     /// <summary>Receives every failure the run records; <c>null</c> leaves them in the log only.</summary>
     IExecutionErrorSink? ErrorSink { get; }
 
-    /// <summary>Receives the nodes a failed/cancelled run already drove; <c>null</c> tells nobody.</summary>
+    /// <summary>
+    /// Receives the nodes a run that ends failed, cancelled or timed out already drove, except nodes that carry their
+    /// own <see cref="VeloxDev.WorkflowSystem.ICompensator"/>; <c>null</c> tells nobody.
+    /// </summary>
     IExecutionCompensation? Compensation { get; }
 
     /// <summary>Where the run's place is kept; <c>null</c> keeps no place.</summary>

@@ -7,9 +7,9 @@ namespace VeloxDev.WorkflowSystem;
 /// </summary>
 /// <remarks>
 /// This is the compile-time shape seam. The workflow facade resolves an implementation from the compile scope — a
-/// host registration wins over the built-in <c>GraphAnalyzer</c> — and uses the returned
-/// <see cref="GraphAnalysis.Mode"/> to choose the plan or the structured fast path. Implementations must be
-/// stateless with respect to one analysis: every input is the topology and the options.
+/// host registration wins over the built-in <c>GraphAnalyzer</c> — and the returned
+/// <see cref="GraphAnalysis.Mode"/> feeds the one plan pipeline. Implementations must be stateless with respect to
+/// one analysis: every input is the topology and the options.
 /// </remarks>
 public interface IGraphAnalyzer
 {

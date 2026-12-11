@@ -3418,6 +3418,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
 
         var options = new WorkflowCompileOptions
         {
+            RequestedMode = mode,
             MaxLoopIterations = maxLoopIterations > 0 ? maxLoopIterations : 8,
             AllowUnboundedCycles = allowUnboundedCycles,
         };
@@ -3429,7 +3430,6 @@ public sealed class WorkflowAgentToolkit : IDisposable
                 {
                     Node = node,
                     Role = role.Value,
-                    Mode = mode,
                     Options = options,
                 },
                 ct);

@@ -69,8 +69,12 @@ public sealed class CheckpointSchemaMatrixTests
     }
 
     /// <summary>A future or negative version is refused by the text entry and the file store.</summary>
+    /// <remarks>
+    /// <see cref="ExecutionCheckpoint.CurrentFormatVersion"/> is 3, and 2 is a supported legacy format; the "future"
+    /// row therefore starts at 4.
+    /// </remarks>
     [TestMethod]
-    [DataRow(2)]
+    [DataRow(4)]
     [DataRow(-1)]
     public async Task FutureOrNegativeVersion_IsRejectedByBothEntries(int version)
     {

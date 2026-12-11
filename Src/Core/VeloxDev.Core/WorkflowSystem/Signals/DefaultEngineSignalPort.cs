@@ -67,11 +67,17 @@ public sealed class DefaultEngineSignalPort : IEngineSignalPort
         EngineSignalContext context,
         CancellationToken cancellationToken)
     {
-        var observed = context with
-        {
-            Signal = new PipelineObservedSignal(observation),
-            Payload = observation,
-        };
+        // 调用方（RuntimeEngine.PublishObservationAsync）已把信号与载荷放进上下文时直接复用，否则补一份。
+        var observed =
+            context.Signal is PipelineObservedSignal existing &&
+            ReferenceEquals(existing.Observation, observation) &&
+            ReferenceEquals(context.Payload, observation)
+                ? context
+                : context with
+                {
+                    Signal = new PipelineObservedSignal(observation),
+                    Payload = observation,
+                };
 
         if (node is IEngineSignalHandler component)
         {

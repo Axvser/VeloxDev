@@ -166,7 +166,7 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 
 编译身份只有两个：`Order`（计划的全局驱动序，0 起）与 `InputNodes`（汇合点的上游来源）；定义在 `CompilerEx/Compile/Contracts/ICompileContext.cs`。计划外的节点没有绑定，不存在 `-1` 停止标记。
 
-**Router 的静态/动态由编译期答案决定**：`OnCompileResolveRouteKey` 返回非空 → 该 key 写进 `PlanEdge.RouteKey`，只激活匹配的边；返回 `null` → 所有分支保留为条件边，执行器运行期从会话载荷重解析（`RuntimeResolveRouteKey`）。`WorkflowCompileRequest.RouteKeyResolver` 可覆盖这次查询。`RouterCompileMode` 枚举（`CompilerEx/Compile/Contracts/RouterCompileMode.cs`）**只是给用户代码/Agent 面用的标签，编译器从不读它**。
+**Router 的静态/动态由编译期答案决定**：`OnCompileResolveRouteKey` 返回非空 → 该 key 写进 `PlanEdge.RouteKey`，只激活匹配的边；返回 `null` → 所有分支保留为条件边，执行器运行期从会话载荷重解析（`RuntimeResolveRouteKey`）。`WorkflowCompileOptions.RouteKeyResolver` 可覆盖这次查询。`RouterCompileMode` 枚举（`CompilerEx/Compile/Contracts/RouterCompileMode.cs`）**只是给用户代码/Agent 面用的标签，编译器从不读它**。
 
 **Redirect 是运行期契约，不是环**：无环计划接受一个支配失败节点的目标，重置被支配的后缀；循环计划接受失败节点最内层区域或其祖先区域，映射到该区域 header 并从第 0 轮重开；兄弟、后代、跨循环边界的目标以 `RedirectUnsupported` 拒绝。上限 `MaxRedirects = 50`；每次接受都递增 `context.Attempt`（pass epoch），产物按 `Attempt` 戳过滤。节点通过生成的 `OnResolveRedirect` partial 或手写 handler 回答；`Warn` 是一行日志（运行继续、值照传），`Error` 与未捕获异常进入失败/重定向路径（见 [compiler-execution.md](compiler-execution.md)）.
 
@@ -176,7 +176,7 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 
 **输入只读，写入是引擎接缝**：`ITaskContext.Input` 只有 getter；引擎与执行器经 `IInputSettable`（`Interfaces/WorkflowSystem/Execution/IInputSettable.cs`）写入，自定义 `IRuntimeContext` 要实现它才会被驱动。会话载荷走可选契约 `IRuntimePayloadHost`（`Seed` / `Result`）：引擎从它读入口值、每次驱动后写回；`RuntimeContext` 与 `BranchRuntimeContext` 都实现它，自定义会话不实现就得不到载荷（不会隐式转型具体类）。
 
-**统一入口与选项**：`WorkflowCompileRequest` 带 `CompileRole`、`Mode`（覆盖 `Options.RequestedMode`）、`WorkflowCompileOptions`、route/configure。`Role` 只对单 `Node` 请求有效；`Tree` / `Nodes` 设非 `Root` 以 `ArgumentException` 拒绝。`WorkflowCompileOptions.MaxLoopIterations` 默认 `8`，供未声明自己上限的循环区域使用（`LoopPolicyOptions.MaxIterations = 0` 即用它）；`AllowUnboundedCycles` 控制无界环是报错还是放行；`MaxAnalyzedNodes` 限制 SP 归约规模；`JoinPolicyResolver` / `LoopPolicyResolver` 覆盖编译期推断。`CompiledGraph.Mode` / `Capabilities` 记录被接受的图类，`TryGetNodePlan(node)` 读节点级计划。
+**统一入口与选项**：`WorkflowCompileRequest` 带 `CompileRole` 与 `WorkflowCompileOptions`；请求模式只有 `Options.RequestedMode` 一个载体，route/configure 也在选项上。`Role` 只对单 `Node` 请求有效；`Tree` / `Nodes` 设非 `Root` 以 `ArgumentException` 拒绝。`WorkflowCompileOptions.MaxLoopIterations` 默认 `8`，供未声明自己上限的循环区域使用（`LoopPolicyOptions.MaxIterations = 0` 即用它）；`AllowUnboundedCycles` 控制无界环是报错还是放行；`MaxAnalyzedNodes` 限制 SP 归约规模；`JoinPolicyResolver` / `LoopPolicyResolver` 覆盖编译期推断。`CompiledGraph.Mode` / `Capabilities` 记录被接受的图类，`TryGetNodePlan(node)` 读节点级计划。
 
 | 模式 | 编译器 | 执行器 | 关键产物 |
 |---|---|---|---|
@@ -338,10 +338,10 @@ WorkflowLayoutProblemBuilder.Build(tree, options)      ← 唯一读模型的一
 - `IEngineSignalPublisher` 是组件→引擎的 source 通道；自驱动用 `NoOpEngineSignalPublisher`。
 - `AsyncSignalResult<T>` 承载同步值 `Value` 或异步 `PendingTask`；公共契约只用 `Task`，`ValueTask` 只在现代 TFM 的 `From` 重载。
 - 结果型信号：`ProvideRouterContext`、`CompileResolveRouteKey`、`CompileValidateEdge`、`Receive`、`RuntimeResolveRouteKey`、`RuntimeValidateEdge`、`ResolveRedirect`、`ProvideJoinPolicy`、`ProvideLoopPolicy`。
-- 观察 kind 在 `PipelineObservationKind`。组件只收定向 kind（`NodeCompiled`、`Node*` 生命周期、`Branch*`、`ParallelGroup*`、`Dag*`、`RedirectAccepted` 等），其余只进 `IPipelineObservationSink`；`PipelineObservationOptions` 控制高频数据/日志/状态的 opt-in。
+- 观察 kind 在 `PipelineObservationKind`。组件只收定向 kind（`NodeCompiled`、`Node*` 生命周期、`BranchStarted` / `BranchCompleted`、`Dag*`、`RedirectAccepted` 等），其余只进 `IPipelineObservationSink`；`PipelineObservationOptions` 控制高频数据/日志/状态的 opt-in。
 - source 信号：`CompileDiagnostic`、`RuntimeReport`、`RedirectRequested`、`NodeStatusReport`、`NodeProgressReport`；由编译器/执行器的 publisher 处理，不回发其他组件。
 - 编译入口：`ICompileEntryPoint` 空标记；`OpenEntryPoint` / `CloseEntryPoint` 改 open 表；默认 closed；`Parent` 变化保持状态。
-- 旧接口已删：`ICompileTimeAware`、`ICompileTimeRouter`、`IRedirectable`、`INodeHelper.AccessAsync`、`NodeAccessNext`；读编译身份用 `NodeCompiled` 观察或 `ICompileContextSnapshot`。
+- 读编译身份用 `NodeCompiled` 观察或 `ICompileContextSnapshot`。
 - DI：`IEngineSignalPort` 默认注册在 `AddVeloxDev`；`IPipelineObservationSink` 可多注册（Graph scope），编译/运行都解析；graph-owned `IEnumerable` 由 graph scope 自己解析。
 
 ---

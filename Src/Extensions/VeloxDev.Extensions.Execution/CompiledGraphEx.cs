@@ -8,7 +8,7 @@ namespace VeloxDev.Serialization;
 /// <summary>
 /// Serializes a <see cref="CompiledGraph"/> as a document in its own right.
 /// <para>
-/// A compiled graph is an ordinary VeloxDev view model — segments holding nodes in observable collections, no slots
+/// A compiled graph is an ordinary VeloxDev view model — a plan plus nodes in observable collections, no slots
 /// and no links in its own shape — so it serializes with the same machinery a tree does. What it needs on top is a
 /// decision about <b>how far the document reaches</b>, because a node is the live canvas instance and its writable
 /// members point outward: <c>Parent</c> reaches the tree, and a slot's <c>Targets</c>/<c>Sources</c> reach every node
@@ -20,7 +20,7 @@ namespace VeloxDev.Serialization;
 /// <list type="bullet">
 ///   <item>
 ///     <description>
-///     <b>Snapshot</b> (the default) — drops both outward edges. The document is the segment structure plus each
+///     <b>Snapshot</b> (the default) — drops both outward edges. The document is the plan structure plus each
 ///     node's own state, which is what a deep copy, an archive or a list view wants. It is <i>not</i> re-mountable:
 ///     the restored nodes have no <c>Parent</c>, so nothing re-collapses their geometry for the zoom and nothing
 ///     marks the tree dirty when they move.

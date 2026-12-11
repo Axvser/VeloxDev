@@ -14,7 +14,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// <see cref="INodeHelper.ReceiveAsync"/>, writing <see cref="Input"/> per node and <see cref="Result"/> after each
 /// drive.
 /// </summary>
-public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IRuntimePayloadHost, IRunServiceHost, IPlanRuntimeState, ITransactionHost, IDriveTransactionCoordinatesHost
+public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IRuntimePayloadHost, IRunServiceHost, IPlanRuntimeState, ITransactionHost, IDriveTransactionCoordinatesHost, IRuntimeExecutionHost
 {
     /// <summary>The run-scoped provider attached by the DI package; <c>null</c> when no container is used.</summary>
     public IWorkflowServiceProvider? Services { get; set; }
@@ -219,9 +219,6 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
         get => DriveTransactionCoordinates;
         set => DriveTransactionCoordinates = value;
     }
-
-    /// <summary>The engine-requested redirect target Order (may be cross-chain). RunAsync re-runs the whole graph with it.</summary>
-    public int? PendingRedirectTarget { get; set; }
 
     /// <summary>
     /// The "current re-run target Order" the engine writes at the start of each pass (null on the first pass).
@@ -795,6 +792,19 @@ public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, II
     }
 
     IReadOnlyList<(INodeComponent Node, object? Output)> IRuntimeState.CompletedThisRun => CompletedThisRun;
+
+    // 执行实现覆盖走 IRuntimeExecutionHost；公开属性保持不变，引擎不再转型具体会话。
+    INodeDriver? IRuntimeExecutionHost.NodeDriver => NodeDriver;
+
+    IPlanExecutor? IRuntimeExecutionHost.PlanExecutor => PlanExecutor;
+
+    TokenGraphOptions? IRuntimeExecutionHost.TokenOptions => TokenOptions;
+
+    IEngineSignalPort? IRuntimeExecutionHost.SignalPort => SignalPort;
+
+    IEngineSignalPublisher? IRuntimeExecutionHost.SignalPublisher => SignalPublisher;
+
+    IReadOnlyList<IPipelineObservationSink>? IRuntimeExecutionHost.ObservationSinks => ObservationSinks;
 
     int IRuntimeState.CompletedCount => CompletedCount;
 

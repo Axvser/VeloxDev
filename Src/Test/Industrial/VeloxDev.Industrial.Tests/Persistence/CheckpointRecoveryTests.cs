@@ -15,25 +15,23 @@ public sealed class CheckpointRecoveryTests
     public TestContext TestContext { get; set; } = null!;
 
     /// <summary>
-    /// The fourth save fails and the run is cancelled right after it; the resume re-drives the node whose save
-    /// was lost, and everything already written is skipped.
+    /// The fourth save fails; the failing store also cancels the run, so the run stops before the next node. The
+    /// resume re-drives the node whose save was lost, and everything already written is skipped.
     /// </summary>
+    /// <remarks>
+    /// The cancellation has to come from the save itself, not from the node body: a cancelled run deliberately does
+    /// not write a new checkpoint (<c>SaveCheckpointAsync</c> returns when the token is cancelled), so a node that
+    /// cancels in its body never reaches the injected failing save.
+    /// </remarks>
     [TestMethod]
     public async Task AResumeAfterAFailedSave_ReDrivesTheNodeThatWasNotWritten()
     {
         const int count = 10;
         var (start, nodes) = BuildChain(count);
-        var store = new FlakyStore(failOnSave: 4);
 
         using var cancellation = new CancellationTokenSource();
+        var store = new FlakyStore(failOnSave: 4, onFailure: cancellation.Cancel);
         var first = new RuntimeContext { CheckpointStore = store, MaxRetainedLogs = 0 };
-
-        // 节点 3 的保存是第 4 次（注入失败）；它在节点体里取消，确保运行停在这里、后面没有新的保存覆盖它。
-        nodes[3].Handler = (_, _) =>
-        {
-            cancellation.Cancel();
-            return "ok";
-        };
 
         await new RuntimeEngine().RunAsync(ProbeGraph.Compile(start), first, cancellation.Token);
 
@@ -75,10 +73,15 @@ public sealed class CheckpointRecoveryTests
     private sealed class FlakyStore : IExecutionCheckpointStore
     {
         private readonly int _failOnSave;
+        private readonly Action? _onFailure;
         private ExecutionCheckpoint? _last;
         private int _saves;
 
-        public FlakyStore(int failOnSave) => _failOnSave = failOnSave;
+        public FlakyStore(int failOnSave, Action? onFailure = null)
+        {
+            _failOnSave = failOnSave;
+            _onFailure = onFailure;
+        }
 
         public int FailedSaves { get; private set; }
 
@@ -89,6 +92,7 @@ public sealed class CheckpointRecoveryTests
             if (_saves >= _failOnSave)
             {
                 FailedSaves++;
+                _onFailure?.Invoke();
                 throw new IOException("the disk is full");
             }
 

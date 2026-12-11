@@ -36,9 +36,9 @@ public sealed record WorkflowCompileOptions
     /// <summary>Resolves the loop policy for a loop header.</summary>
     public Func<INodeComponent, LoopPolicyOptions>? LoopPolicyResolver { get; init; }
 
-    /// <summary>Overrides the compile-time route key query.</summary>
+    /// <summary>Overrides the compile-time route key query; a value set on <see cref="CompilePlanRequest"/> for one call wins.</summary>
     public Func<INodeComponent, Task<object?>>? RouteKeyResolver { get; init; }
 
-    /// <summary>Called on every <see cref="CompileContext"/> before the compiler uses it.</summary>
+    /// <summary>Called on every <see cref="CompileContext"/> before the compiler uses it; a value set on <see cref="CompilePlanRequest"/> for one call wins.</summary>
     public Action<CompileContext>? ConfigureContext { get; init; }
 }

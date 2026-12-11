@@ -172,7 +172,7 @@ public sealed class RuntimeEngine
             SetResult(context, resumeFrom.Data);
         }
 
-        var executor = (context as RuntimeContext)?.PlanExecutor ?? new GeneralGraphExecutor();
+        var executor = (context as IRuntimeExecutionHost)?.PlanExecutor ?? new GeneralGraphExecutor();
         // 批次上限与线程池信号量必须看同一份运行策略，否则运行选项对批次不生效。
         if (executor is IRunOptionsAware aware) aware.RunOptions = options;
         try
@@ -242,7 +242,7 @@ public sealed class RuntimeEngine
     }
 
     internal static IEngineSignalPort SignalPortOf(IRuntimeContext context)
-        => (context as RuntimeContext)?.SignalPort ?? DefaultEngineSignalPort.Instance;
+        => (context as IRuntimeExecutionHost)?.SignalPort ?? DefaultEngineSignalPort.Instance;
 
     internal static EngineSignalContext RuntimeSignalContext(
         IEngineSignal signal, INodeComponent node, IRuntimeContext context)
@@ -253,7 +253,7 @@ public sealed class RuntimeEngine
             null,
             context,
             null,
-            (context as RuntimeContext)?.SignalPublisher ?? NoOpEngineSignalPublisher.Instance);
+            (context as IRuntimeExecutionHost)?.SignalPublisher ?? NoOpEngineSignalPublisher.Instance);
 
     // 按引擎原有方式记一次失败（一行日志），并把同一条失败交给可选的 sink。
     internal static async Task ReportErrorAsync(
@@ -305,6 +305,9 @@ public sealed class RuntimeEngine
         for (var i = completed.Count - 1; i >= 0; i--)
         {
             var (node, output) = completed[i];
+            // 自补偿节点归计划执行器的 ICompensator 台账所有：这里再回调一次宿主就是把同一效果撤两次。
+            // 两条接缝因此互斥——有 ICompensator 的节点只走节点级，没有的才交给整轮宿主回调。
+            if (GeneralGraphExecutor.ResolveCompensator(node) is not null) continue;
             var order = bindings.TryGetValue(node, out var info) ? info.Order : -1;
             try
             {
@@ -393,8 +396,8 @@ public sealed class RuntimeEngine
         INodeComponent? node,
         CancellationToken ct)
     {
-        var runtime = context as RuntimeContext;
-        var sinks = runtime?.ObservationSinks;
+        var host = context as IRuntimeExecutionHost;
+        var sinks = host?.ObservationSinks;
 
         // 组件只收主体是它自己的事件；组件不是 handler 时由 dispatch 交给 helper 的自由模式入口。
         if (node is not null)
@@ -409,7 +412,7 @@ public sealed class RuntimeEngine
                     null,
                     context,
                     observation,
-                    runtime?.SignalPublisher ?? NoOpEngineSignalPublisher.Instance);
+                    host?.SignalPublisher ?? NoOpEngineSignalPublisher.Instance);
 
                 await NodeFreeModeDispatch
                     .ObserveAsync(node, observation, signalContext, SignalPortOf(context), ct)

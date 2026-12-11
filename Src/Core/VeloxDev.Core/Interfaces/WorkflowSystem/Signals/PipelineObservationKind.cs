@@ -23,9 +23,6 @@ public enum PipelineObservationKind
     NodeCompiled,
     NodeCompileSkipped,
     NodeJoinRegistered,
-    ChainCompiled,
-    BranchCompiled,
-    ParallelCompiled,
     EdgePruned,
     RouteKeyResolved,
     EntryPointRegistered,
@@ -70,17 +67,9 @@ public enum PipelineObservationKind
     NodeCompensated,
     NodeCompensationFailed,
 
-    // Segments and branches.
-    ChainStarted,
-    ChainCompleted,
-    BranchStarting,
+    // Branches.
     BranchStarted,
     BranchCompleted,
-    BranchSkipped,
-    ParallelGroupStarting,
-    ParallelGroupStarted,
-    ParallelGroupCompleted,
-    ParallelGroupFailed,
     DagNodeReady,
     DagJoinSatisfied,
     DagNodeSkipped,
