@@ -46,8 +46,7 @@ public partial class TreeViewModel
 
     [VeloxProperty] private ObservableCollection<string> executionLog = [];
     [VeloxProperty] private ObservableCollection<string> agentLog = [];
-    // 结构化对话是 UI/会话状态：消息 VM 没有无参构造，写进文档会让 LoadWorkflowFromFile 读不回来。
-    [JsonIgnore]
+    // 消息 VM 没有无参构造；归档用构造参数的默认值构造它，再回填可写成员（Text / IsExpanded）。
     [VeloxProperty] private ObservableCollection<AgentMessageViewModel> agentMessages = [];
     [VeloxProperty] private string conversationMarkdown = "";
     [VeloxProperty] private bool isWorkflowRunning = false;
