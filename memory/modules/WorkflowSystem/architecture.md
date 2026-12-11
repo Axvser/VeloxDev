@@ -148,7 +148,8 @@ CompiledGraph { Entries: CompileSegment[] }                CompilerEx/Compile/Mo
   ↓
 RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/RuntimeEngine.cs 的 RunAsync
   → RunGraphAsync / RunExecuteAsync / RunBranchAsync / RunParallelAsync（均在 RuntimeEngine.cs）
-  → DefaultNodeDriver.DriveAsync(node) → node.GetHelper().ReceiveAsync(context, ct)
+  → DefaultNodeDriver.DriveAsync(node) → IEngineSignalPort.SendAsync(node, ReceiveSignal)
+    → 组件 handler，或 NodeHelperSignalAdapter → node.GetHelper().ReceiveAsync(context, ct)
                                                            CompilerEx/Runtime/Model/DefaultNodeDriver.cs
 ```
 
@@ -326,9 +327,10 @@ WorkflowLayoutProblemBuilder.Build(tree, options)      ← 唯一读模型的一
 
 - `IEngineSignalHandler.HandleEngineSignalAsync` 是组件端唯一入口。生成器为 `[WorkflowBuilder.Node]` 根节点生成 `public virtual`，派生节点生成 `public override`（先 `base` 再自己的 partial）；partial 是私有的可选实现。
 - `IEngineSignalPort` 是管线唯一的信号缝：`SendAsync<TResult>(node, IEngineSignal<TResult>, context, ct)` 返回 `EngineSignalResponse<TResult>`，`SendObservationAsync` 定向投递观察。默认实现 `DefaultEngineSignalPort`。
+- helper 不实现 `IEngineSignalHandler`：组件不是 handler 或返回 `NotHandled` 时，端口用 `NodeHelperSignalAdapter` 包住 `node.GetHelper()`，把信号转到 `INodeFreeMode` 的自由模式入口（`NodeHelper<T>` 的默认实现全部返回 `null`，观察为空操作）。`null` 一律还原成 `NotHandled`，交回引擎默认（含宿主策略）；只有 `Receive` 恒接 `ReceiveAsync` 并恒以 handled 返回 —— 返回 `null` 也是一次已完成的驱动。适配器按 helper 引用缓存，handler 判定每次现查。
 - `IEngineSignalPublisher` 是组件→引擎的 source 通道；自驱动用 `NoOpEngineSignalPublisher`。
 - `AsyncSignalResult<T>` 承载同步值 `Value` 或异步 `PendingTask`；公共契约只用 `Task`，`ValueTask` 只在现代 TFM 的 `From` 重载。
-- 结果型信号 7 个：`ProvideRouterContext`、`CompileResolveRouteKey`、`CompileValidateEdge`、`Receive`、`RuntimeResolveRouteKey`、`RuntimeValidateEdge`、`ResolveRedirect`。
+- 结果型信号：`ProvideRouterContext`、`CompileResolveRouteKey`、`CompileValidateEdge`、`Receive`、`RuntimeResolveRouteKey`、`RuntimeValidateEdge`、`ResolveRedirect`、`ProvideJoinPolicy`、`ProvideLoopPolicy`。
 - 观察 kind 在 `PipelineObservationKind`。组件只收定向 kind（`NodeCompiled`、`Node*` 生命周期、`Branch*`、`ParallelGroup*`、`Dag*`、`RedirectAccepted` 等），其余只进 `IPipelineObservationSink`；`PipelineObservationOptions` 控制高频数据/日志/状态的 opt-in。
 - source 信号：`CompileDiagnostic`、`RuntimeReport`、`RedirectRequested`、`NodeStatusReport`、`NodeProgressReport`；由编译器/执行器的 publisher 处理，不回发其他组件。
 - 编译入口：`ICompileEntryPoint` 空标记；`OpenEntryPoint` / `CloseEntryPoint` 改 open 表；默认 closed；`Parent` 变化保持状态。
