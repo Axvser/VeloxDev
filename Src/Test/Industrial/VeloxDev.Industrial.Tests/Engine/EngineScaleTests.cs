@@ -93,8 +93,8 @@ public sealed class EngineScaleTests
 
         var graph = ProbeGraph.Compile(source);
         Assert.IsTrue(
-            graph.Entries.Any(entry => ProbeGraph.AsParallel(entry) is not null),
-            "a source with 256 targets must compile into a parallel segment");
+            graph.Plan is { Nodes.Count: > 1 },
+            "a source with 256 targets must compile into a plan with all branches");
 
         var context = new RuntimeContext { MaxParallelBranches = cap, MaxRetainedLogs = 0 };
         await RunWithinBudget(graph, context, MachineProfile.ParallelBudget(5_000, branches));

@@ -10,11 +10,8 @@ public interface IRunProgress
     /// <summary>Whether a run is in progress.</summary>
     bool IsRunning { get; set; }
 
-    /// <summary>Index of the current node within its chain.</summary>
+    /// <summary>Index of the current node within its drive batch.</summary>
     int NodeIndex { get; set; }
-
-    /// <summary>The CompileSegment currently executing.</summary>
-    CompileSegment? CurrentEntry { get; set; }
 
     /// <summary>Current branch key.</summary>
     object? BranchKey { get; set; }

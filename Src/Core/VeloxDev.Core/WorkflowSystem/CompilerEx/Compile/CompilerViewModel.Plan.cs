@@ -8,13 +8,13 @@ using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
-// IPlanCompiler 的显式实现。计划通道对每种模式（含 PNFJ）都发射 PlanSegment；
-// 公开的 CompileAsync<T> 在 Part 1 期间仍是旧结构化实现，Part 2 删除。
+// IPlanCompiler 的显式实现。计划通道对每种模式（含 PNFJ）都发射一份 GraphPlan，
+// 计划是编译产物的唯一内容。
 public sealed partial class CompilerViewModel : IPlanCompiler
 {
     async Task<CompiledGraph> IPlanCompiler.CompileAsync(CompilePlanRequest request, CancellationToken ct)
     {
-        var options = request.Options ?? new CompilePlanOptions();
+        var options = request.Options ?? new WorkflowCompileOptions();
         var routeKeyResolver = request.RouteKeyResolver ?? options.RouteKeyResolver;
         var configureContext = request.ConfigureContext ?? options.ConfigureContext;
 
@@ -49,7 +49,7 @@ public sealed partial class CompilerViewModel : IPlanCompiler
     }
 
     private async Task<CompiledGraph> EmitPlanAsync(
-        GraphAnalysis analysis, GraphMode mode, CompilePlanOptions options, CancellationToken ct)
+        GraphAnalysis analysis, GraphMode mode, WorkflowCompileOptions options, CancellationToken ct)
     {
         var graph = await GraphPlanEmitter
             .EmitAsync(analysis, mode, options, signalPort, ct)
@@ -131,7 +131,7 @@ public sealed partial class CompilerViewModel : IPlanCompiler
             }
 
             Observe(node, PipelineObservationKind.NodeCompiled, compileContext,
-                NodeCompileInfo.Create(nodePlan.Order, -1, 0, compileContext.InputNodes));
+                NodeCompileInfo.Create(nodePlan.Order, compileContext.InputNodes));
 
             if (nodePlan.JoinPolicy != JoinPolicyKind.Single)
                 Observe(node, PipelineObservationKind.NodeJoinRegistered, compileContext, nodePlan.InputNodes);

@@ -1,7 +1,7 @@
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
 /// <summary>
-/// Declares the role the node passed to <see cref="CompilerViewModel.CompileAsync"/> plays:
+/// Declares the role the node passed to <see cref="VeloxDev.WorkflowSystem.WorkflowEngine.CompileAsync(VeloxDev.WorkflowSystem.WorkflowCompileRequest, System.Threading.CancellationToken)"/> plays:
 /// - <see cref="Root"/>: treat the node as the root starter — compile the execution graph reachable from it
 ///   downstream, along Targets;
 /// - <see cref="Terminal"/>: treat the node as the result terminal — walk backward along Sources to collect its

@@ -448,32 +448,5 @@ internal static class GraphFixtures
     }
 
     public static IEnumerable<INodeComponent> CompiledNodes(CompiledGraph graph)
-    {
-        foreach (var entry in graph.Entries)
-            foreach (var node in SegmentNodes(entry))
-                yield return node;
-    }
-
-    private static IEnumerable<INodeComponent> SegmentNodes(CompileSegment entry)
-    {
-        switch (entry)
-        {
-            case ChainSegment chain:
-                foreach (var node in chain.Nodes) yield return node;
-                break;
-            case BranchSegment branch:
-                if (branch.Router is not null) yield return branch.Router;
-                foreach (var option in branch.Options)
-                    if (option.Graph is not null)
-                        foreach (var node in CompiledNodes(option.Graph)) yield return node;
-                break;
-            case ParallelSegment parallel:
-                foreach (var sub in parallel.Branches)
-                    foreach (var node in CompiledNodes(sub)) yield return node;
-                break;
-            case PlanSegment plan when plan.Plan is not null:
-                foreach (var node in plan.Plan.Nodes) yield return node;
-                break;
-        }
-    }
+        => graph.Plan?.Nodes ?? [];
 }

@@ -8,8 +8,8 @@ using VeloxDev.WorkflowSystem;
 namespace VeloxDev.Extensions.Test.Serialization;
 
 /// <summary>
-/// The general plan as a document. The segments carry a <see cref="PlanSegment"/> whose <see cref="GraphPlan"/>
-/// must survive with its mode, node/edge topology, join policies, activation masks and loop regions.
+/// The general plan as a document. The graph carries a <see cref="GraphPlan"/>
+/// that must survive with its mode, node/edge topology, join policies, activation masks and loop regions.
 /// </summary>
 [TestClass]
 public class CompiledGraphModeSerializationTests
@@ -28,16 +28,14 @@ public class CompiledGraphModeSerializationTests
         to.Sources.Add(from);
     }
 
-    private static CompiledGraph Compile(INodeComponent start, CompilePlanOptions options)
+    private static CompiledGraph Compile(INodeComponent start, WorkflowCompileOptions options)
         => ((IPlanCompiler)new CompilerViewModel()).CompileAsync(
             new CompilePlanRequest(start, CompileRole.Root, options)).GetAwaiter().GetResult();
 
     private static GraphPlan PlanOf(CompiledGraph graph)
     {
-        var segment = graph.Entries.OfType<PlanSegment>().FirstOrDefault();
-        Assert.IsNotNull(segment, "a general graph carries a PlanSegment");
-        Assert.IsNotNull(segment!.Plan, "the PlanSegment carries a plan");
-        return segment.Plan!;
+        Assert.IsNotNull(graph.Plan, "a compiled graph carries a plan");
+        return graph.Plan!;
     }
 
     private static NodePlan NodePlanOf(CompiledGraph graph, INodeComponent node)
@@ -59,7 +57,7 @@ public class CompiledGraphModeSerializationTests
         Wire(aSlot, jSlot);
         Wire(bSlot, jSlot);
 
-        var graph = Compile(s, new CompilePlanOptions { RequestedMode = GraphMode.Dag });
+        var graph = Compile(s, new WorkflowCompileOptions { RequestedMode = GraphMode.Dag });
         return (graph, PlanOf(graph), s, a, b, j);
     }
 
@@ -131,8 +129,7 @@ public class CompiledGraphModeSerializationTests
             new[] { aPlan, bPlan },
             new[] { edge },
             Array.Empty<LoopRegion>());
-        var graph = CompiledGraph.Create(
-            entries: new CompileSegment[] { new PlanSegment { Plan = plan } }, plan: plan);
+        var graph = CompiledGraph.Create(plan: plan);
 
         var restored = graph.SerializeCompiledGraph().DeserializeCompiledGraph();
         Assert.IsNotNull(restored);
@@ -184,8 +181,7 @@ public class CompiledGraphModeSerializationTests
             new[] { forward, back },
             new[] { loop });
 
-        var graph = CompiledGraph.Create(
-            entries: new CompileSegment[] { new PlanSegment { Plan = plan } }, plan: plan);
+        var graph = CompiledGraph.Create(plan: plan);
 
         var restored = graph.SerializeCompiledGraph().DeserializeCompiledGraph();
         Assert.IsNotNull(restored);
@@ -214,15 +210,16 @@ public class CompiledGraphModeSerializationTests
         var bSlot = AddNode(out var b);
         Wire(aSlot, bSlot);
 
-        var graph = Compile(a, new CompilePlanOptions());
+        var graph = Compile(a, new WorkflowCompileOptions());
         Assert.AreEqual(GraphMode.Pnfj, graph.Mode);
-        Assert.IsNull(graph.Entries.OfType<PlanSegment>().FirstOrDefault(), "the fast path carries no plan");
+        Assert.IsNotNull(graph.Plan, "even the PNFJ path carries a plan");
 
         var json = graph.SerializeCompiledGraph();
         json = Regex.Replace(json, "\\s*\"Mode\"\\s*:\\s*-?\\d+\\s*,?", "");
         var restored = json.DeserializeCompiledGraph();
 
         Assert.IsNotNull(restored);
-        Assert.AreEqual(GraphMode.Pnfj, restored!.Mode, "a document written before Mode existed is the PNFJ path");
+        Assert.IsNotNull(restored!.Plan);
+        Assert.AreEqual(GraphMode.Pnfj, restored.Mode, "a document written before Mode existed is the PNFJ path");
     }
 }

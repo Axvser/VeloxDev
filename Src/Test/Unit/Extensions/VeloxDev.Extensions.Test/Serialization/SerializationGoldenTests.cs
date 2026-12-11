@@ -103,7 +103,6 @@ public class SerializationGoldenTests
     public void ACompiledGraph_MatchesItsGoldenFile()
     {
         var graph = new CompiledGraph();
-        graph.Entries.Add(new ChainSegment { Id = Guid.Parse("11111111-1111-1111-1111-111111111111") });
 
         AssertMatchesGolden("compiled-graph", CompiledGraphEx.SerializeCompiledGraph(graph, includeTree: false));
     }

@@ -16,7 +16,7 @@ internal static class GraphPlanEmitter
     public static async Task<CompiledGraph> EmitAsync(
         GraphAnalysis analysis,
         GraphMode mode,
-        CompilePlanOptions options,
+        WorkflowCompileOptions options,
         IEngineSignalPort signalPort,
         CancellationToken ct)
     {
@@ -326,9 +326,7 @@ internal static class GraphPlanEmitter
         // 发射完即挂上引擎图；归档不写它，读回时由 GraphPlan.OnDeserialized 重建。
         EngineGraphCompiler.Build(plan);
 
-        return CompiledGraph.Create(
-            entries: new CompileSegment[] { new PlanSegment { Plan = plan } },
-            plan: plan);
+        return CompiledGraph.Create(plan: plan);
     }
 
     private static Dictionary<INodeComponent, int> BuildComponentMap(
@@ -474,7 +472,7 @@ internal static class GraphPlanEmitter
 
     private static async Task<LoopPolicyOptions?> ResolveLoopPolicyAsync(
         INodeComponent header,
-        CompilePlanOptions options,
+        WorkflowCompileOptions options,
         IEngineSignalPort signalPort,
         CancellationToken ct)
     {
@@ -492,7 +490,7 @@ internal static class GraphPlanEmitter
         INodeComponent node,
         IReadOnlyList<PlanEdge> incoming,
         IReadOnlyList<INodeComponent> inputNodes,
-        CompilePlanOptions options,
+        WorkflowCompileOptions options,
         IEngineSignalPort signalPort,
         IReadOnlyDictionary<INodeComponent, bool> mayBeInactive,
         IReadOnlyDictionary<INodeComponent, int> compOf,
@@ -630,7 +628,11 @@ internal static class GraphPlanEmitter
                 isBackEdge,
                 // 非路由的条件边才需要运行期验证；普通边不额外打一趟信号。
                 edge.IsConditional && edge.RouteKey is null,
-                loopRegionId);
+                loopRegionId)
+            {
+                // 枚举键要记住类型名：反序列化后数字才能变回枚举，动态路由器才匹配得到边。
+                RouteKeyTypeName = CompileKeyNormalizer.TypeNameOf(edge.RouteKey),
+            };
 
             planEdges.Add(planEdge);
             edgeMap[edge] = planEdge;

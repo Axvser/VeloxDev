@@ -2614,7 +2614,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
                     return Error("There is no checkpoint to carry on from: nothing has been written yet. Run the workflow once (StartCompiledWorkflow) and stop it mid-way, then continue.");
             }
 
-            var graphs = await new CompilerViewModel().CompileAsync(node, CompileRole.Root);
+            var graphs = await WorkflowEngine.CompileAsync(node, CompileRole.Root);
             if (graphs.Count == 0) return Error("Compile produced no graphs from this start node.");
             _lastCompiledGraph = graphs[0];
 
@@ -2837,8 +2837,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
 
         try
         {
-            var compiler = new CompilerViewModel();
-            var graphs = await compiler.CompileAsync(node, role);
+            var graphs = await WorkflowEngine.CompileAsync(node, role);
             if (graphs.Count == 0)
                 return Error(role == CompileRole.Terminal
                     ? "Compile produced no graph for this terminal node."
@@ -3372,13 +3371,13 @@ public sealed class WorkflowAgentToolkit : IDisposable
 
     // ────────────────────────── Compiler Functions ──────────────────────────
 
-    [Description("Compiles the workflow sub-graph reachable from a start node (typically the controller/entry node) and returns the compiled plan: compiled segments (chain / branch / parallel), routing branches with their options/skipped/terminal flags, fan-out groups, and every compiled node's Order / ChainIndex / Offset. Order = -1 means the node is on a pruned static branch — absolute stop (do NOT drive it as part of the live chain). Compiling also sends the NodeCompiled observation (updates IsCompileStopped badges); the engine reads identity from the graph's binding table.")]
+    [Description("Compiles the workflow sub-graph reachable from a start node (typically the controller/entry node) and returns the compiled plan: the mode, the plan nodes in drive order, the edges (with conditional / back-edge flags) and the loop regions, plus every compiled node's Order. Compiling also sends the NodeCompiled observation; the engine reads identity from the plan.")]
     private Task<string> CompileWorkflow(
         [Description("Node index of the compile entry point (usually the controller/entry node).")] int startNodeIndex,
         CancellationToken cancellationToken = default)
         => CompileRoleAsync(startNodeIndex, CompileRole.Root, cancellationToken);
 
-    [Description("Reverse-compiles a node's ancestor cone (Terminal role, read-only): the upstream producers feeding the node, traced backward from its input slots; returns the compiled plan that computes just that node's result — compiled segments plus every compiled node's Order / ChainIndex / Offset. No controller/start node is needed: the cone's entry frontier is derived automatically. Routers on the cone keep real BranchSegment semantics and only the branch leading to the node is compiled (sibling branches are absent, not Order=-1). If MORE THAN ONE route key of the same router reaches the node, compilation returns an error — a single forward run can only take one branch, so that node has no result; ask for a node on one of those branches instead. Same artifact shape as CompileWorkflow, scoped to the node instead of the whole reachable chain. Compiling sends NodeCompiled to cone nodes.")]
+    [Description("Reverse-compiles a node's ancestor cone (Terminal role, read-only): the upstream producers feeding the node, traced backward from its input slots; returns the compiled plan that computes just that node's result — the plan mode, nodes, edges and loop regions plus every compiled node's Order. No controller/start node is needed: the cone's entry frontier is derived automatically. Sibling branches that cannot reach the node are absent from the plan. Compiling sends NodeCompiled to cone nodes. A cyclic ancestor cone is rejected (no finite forward decomposition ends at the target).")]
     private Task<string> CompileNodeResult(
         [Description("Node index whose ancestor cone to compile (its output is what a terminal run would compute).")] int nodeIndex,
         CancellationToken cancellationToken = default)
@@ -3390,8 +3389,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
         try
         {
-            var compiler = new CompilerViewModel();
-            var graphs = await compiler.CompileAsync(node, role, ct);
+            var graphs = await WorkflowEngine.CompileAsync(node, role, ct: ct);
             if (graphs.Count > 0) _lastCompiledGraph = graphs[0];
 
             var entries = new VeloxJsonArray();
@@ -3413,7 +3411,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
         }
     }
 
-    [Description("Returns the current compile identity of every compiled node (Order / ChainIndex / Offset, isStopped = Order == -1) WITHOUT recompiling. Call CompileWorkflow / CompileNodeResult first to populate it.")]
+    [Description("Returns the current compile identity (Order) of every compiled node WITHOUT recompiling. Call CompileWorkflow / CompileNodeResult first to populate it.")]
     private string GetCompileStatus()
     {
         var orders = BuildCompileOrders();
@@ -3768,93 +3766,49 @@ public sealed class WorkflowAgentToolkit : IDisposable
                     ["id"] = GetComponentId(n),
                     ["t"] = n.GetType().Name,
                     ["order"] = info.Order,
-                    ["chainIndex"] = info.ChainIndex,
-                    ["offset"] = info.Offset,
-                    ["isStopped"] = info.Order == -1,
                 });
             }
         }
         return arr;
     }
 
+    // 计划是编译产物的唯一内容：一行给出模式、节点、边与循环区域。
     private static void AppendGraphEntries(VeloxJsonArray entries, CompiledGraph graph, int depth)
     {
-        foreach (var entry in graph.Entries)
-            AppendEntry(entries, entry, depth);
-    }
+        if (graph.Plan is not { } plan) return;
 
-    private static void AppendEntry(VeloxJsonArray entries, CompileSegment entry, int depth)
-    {
-        var obj = new VeloxJsonObject { ["depth"] = depth };
-        switch (entry)
+        var obj = new VeloxJsonObject
         {
-            case ChainSegment exec:
-                obj["type"] = "Execute";
-                obj["nodes"] = VeloxJsonValue.From(exec.Nodes.Select(n => n.GetType().Name));
-                break;
-            case BranchSegment branch:
-                obj["type"] = "Branch";
-                obj["router"] = branch.Router?.GetType().Name;
-                obj["isDynamic"] = branch.IsDynamic;
-                if (branch.CompileKey is { } ck) obj["compileKey"] = ck.ToString();
-                var options = new VeloxJsonArray();
-                foreach (var o in branch.Options)
-                {
-                    options.Add(new VeloxJsonObject
-                    {
-                        ["key"] = o.Key?.ToString(),
-                        ["label"] = o.Label,
-                        ["isTerminal"] = o.IsTerminal,
-                    });
-                    if (o.Graph is not null)
-                        AppendGraphEntries(entries, o.Graph, depth + 1);
-                }
-                obj["options"] = options;
-                break;
-            case ParallelSegment parallel:
-                obj["type"] = "Parallel";
-                obj["branches"] = parallel.Branches.Count;
-                foreach (var g in parallel.Branches)
-                    AppendGraphEntries(entries, g, depth + 1);
-                break;
-            case PlanSegment plan:
+            ["depth"] = depth,
+            ["type"] = "Plan",
+            ["mode"] = plan.Mode.ToString(),
+            ["nodes"] = VeloxJsonValue.From(plan.Nodes.Select(n => n.GetType().Name)),
+        };
+
+        var edges = new VeloxJsonArray();
+        foreach (var edge in plan.Edges)
+        {
+            edges.Add(new VeloxJsonObject
             {
-                var graphPlan = plan.Plan
-                    ?? throw new NotSupportedException("PlanSegment has no plan.");
-                obj["type"] = "Plan";
-                obj["mode"] = graphPlan.Mode.ToString();
-                obj["nodes"] = VeloxJsonValue.From(graphPlan.Nodes.Select(n => n.GetType().Name));
-
-                var edges = new VeloxJsonArray();
-                foreach (var edge in graphPlan.Edges)
-                {
-                    edges.Add(new VeloxJsonObject
-                    {
-                        ["from"] = edge.Sender.GetType().Name,
-                        ["to"] = edge.Receiver.GetType().Name,
-                        ["conditional"] = edge.IsConditional,
-                        ["backEdge"] = edge.IsBackEdge,
-                    });
-                }
-                obj["edges"] = edges;
-
-                var loops = new VeloxJsonArray();
-                foreach (var loop in graphPlan.Loops)
-                {
-                    loops.Add(new VeloxJsonObject
-                    {
-                        ["header"] = loop.Header.GetType().Name,
-                        ["maxIterations"] = loop.MaxIterations,
-                        ["policy"] = loop.Policy.ToString(),
-                    });
-                }
-                obj["loops"] = loops;
-                break;
-            }
-            default:
-                throw new NotSupportedException(
-                    $"Unsupported compiled segment '{entry.GetType().Name}'.");
+                ["from"] = edge.Sender.GetType().Name,
+                ["to"] = edge.Receiver.GetType().Name,
+                ["conditional"] = edge.IsConditional,
+                ["backEdge"] = edge.IsBackEdge,
+            });
         }
+        obj["edges"] = edges;
+
+        var loops = new VeloxJsonArray();
+        foreach (var loop in plan.Loops)
+        {
+            loops.Add(new VeloxJsonObject
+            {
+                ["header"] = loop.Header.GetType().Name,
+                ["maxIterations"] = loop.MaxIterations,
+                ["policy"] = loop.Policy.ToString(),
+            });
+        }
+        obj["loops"] = loops;
         entries.Add(obj);
     }
 

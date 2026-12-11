@@ -49,8 +49,7 @@ using var tree = new TreeDefaultViewModel();
 tree.Services(provider);
 var runNumber = 0;
 var graph = BuildGraph(tree, site, () => Volatile.Read(ref runNumber));
-var compiler = new CompilerViewModel();
-var graphs = await compiler.CompileAsync(graph.Root, CompileRole.Root, stop.Token);
+var graphs = await WorkflowEngine.CompileAsync(graph.Root, CompileRole.Root, ct: stop.Token);
 Console.WriteLine($"compiled {graphs.Count} graph(s), {graph.Nodes.Count} nodes");
 site.Publish(new
 {

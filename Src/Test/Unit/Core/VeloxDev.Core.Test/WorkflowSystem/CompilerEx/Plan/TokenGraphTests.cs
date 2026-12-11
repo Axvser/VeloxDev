@@ -14,7 +14,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 [TestClass]
 public class TokenGraphTests
 {
-    private static CompilePlanOptions Cyclic(int maxIterations = 1000)
+    private static WorkflowCompileOptions Cyclic(int maxIterations = 1000)
         => new() { RequestedMode = GraphMode.Cyclic, MaxLoopIterations = maxIterations };
 
     // 迭代号随到达携带；没有到达时与旧旁路契约一样报告 -1。

@@ -96,30 +96,9 @@ public class DemoGraphTests
     private static PythonScriptNodeViewModel PythonNode(WorkflowDemoSession session, string title)
         => session.Tree.Nodes.OfType<PythonScriptNodeViewModel>().First(n => n.Title == title);
 
-    /// <summary>Every segment of a compiled graph, nested ones included — a branch's options hold graphs of their own.</summary>
-    private static IEnumerable<CompileSegment> Segments(CompiledGraph graph)
-    {
-        foreach (var entry in graph.Entries)
-        {
-            yield return entry;
-            switch (entry)
-            {
-                case BranchSegment branch:
-                    foreach (var option in branch.Options)
-                        if (option.Graph is { } sub)
-                            foreach (var nested in Segments(sub)) yield return nested;
-                    break;
-                case ParallelSegment parallel:
-                    foreach (var sub in parallel.Branches)
-                        foreach (var nested in Segments(sub)) yield return nested;
-                    break;
-            }
-        }
-    }
-
     /// <summary>
-    /// The compiled shape is the compile half of the story: static pruning, a dynamic router with all its options,
-    /// a fan-out, and the nodes a pruned branch leaves behind at <c>Order = -1</c>.
+    /// The compiled shape is the compile half of the story: static pruning, a dynamic router's conditional edges,
+    /// a fan-out/join, and the fact that a pruned branch's node is absent from the plan.
     /// </summary>
     [TestMethod]
     public async Task TheCompiledGraph_CarriesEveryShapeTheEngineDrives()
@@ -128,20 +107,21 @@ public class DemoGraphTests
         await CompileAsync(session);
         var graph = session.Controller.Compiler.Graphs.First();
 
-        var branches = Segments(graph).OfType<BranchSegment>().ToList();
-        // The ticker is a router too (a node with a single target still compiles to a branch), so the two selectors
-        // are asked about by name rather than by counting branch segments.
-        var staticBranch = branches.Single(b => !b.IsDynamic && b.Router is EnumSelectorNodeViewModel);
-        var dynamicBranch = branches.Single(b => b.IsDynamic && b.Router is EnumSelectorNodeViewModel);
-        Assert.HasCount(1, staticBranch.Options, "a static branch keeps only the option that was selected at compile time");
-        Assert.AreEqual(3, dynamicBranch.Options.Count, "a dynamic branch keeps all of them");
+        var plan = graph.Plan;
+        Assert.IsNotNull(plan, "the demo compiles to a plan");
 
-        Assert.IsTrue(Segments(graph).OfType<ParallelSegment>().Any(), "the three analyzers are one fan-out group");
-        Assert.IsNotEmpty(Segments(graph).OfType<ChainSegment>());
+        // The dynamic router keeps every route as a conditional edge; the static one pruned its unselected branch.
+        Assert.IsTrue(plan!.Edges.Any(edge => edge.IsConditional && edge.RouteKey is not null),
+            "a dynamic router keeps its route-keyed edges");
+
+        // The fan-out funnels into a join: some node aggregates more than one input.
+        Assert.IsTrue(plan.Nodes.Any(node =>
+                graph.TryGetNodePlan(node, out var nodePlan) && nodePlan!.InputNodes.Count > 1),
+            "the analyzers are one fan-out group that joins before the audit");
 
         var pruned = PythonNode(session, "Load Sample File");
-        Assert.AreEqual(-1, pruned.CompileContext?.Order, "the pruned option's node stops at the absolute-stop order");
-        Assert.IsTrue(pruned.IsCompileStopped, "and says so on the canvas");
+        Assert.IsFalse(plan.Nodes.Contains(pruned),
+            "the statically pruned branch is absent from the plan rather than compiled at Order -1");
     }
 
     [TestMethod]

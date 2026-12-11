@@ -109,7 +109,7 @@ public class CompileIdentityOwnershipTests
         var graph = ProbeGraph.Compile(s);
 
         // 编译后把节点上的通知副本改乱：引擎若回读节点，回退目标(99)会被当成「不进上游」而拒绝。
-        var bogus = new CompileContext { Order = 99, ChainIndex = 99, Offset = 0 };
+        var bogus = new CompileContext { Order = 99 };
         s.AttachCompileTimeContext(bogus);
         a.AttachCompileTimeContext(bogus);
 
@@ -155,28 +155,9 @@ public class CompileIdentityOwnershipTests
 
         var graph = ProbeGraph.Compile(a);
 
-        Assert.HasCount(1, graph.Entries);
         Assert.IsTrue(graph.TryGetCompileInfo(a, out var info), "the binding was written before the notification");
         Assert.AreEqual(0, info!.Order);
         Assert.IsNull(a.CompileContext, "a failed notification leaves no partial copy");
     }
 
-    [TestMethod]
-    public void StaticPrunedPlainNode_StillGetsAnAbsoluteStopBinding()
-    {
-        var router = new RouterNode("router") { CompileMode = RouterCompileMode.Static, Selection = "A" };
-        var live = new PlainNode("live");
-        var pruned = new PlainNode("pruned");
-        router.RouteTable["A"] = [live];
-        router.RouteTable["B"] = [pruned];
-        ProbeGraph.Wire(router, live);
-        ProbeGraph.Wire(router, pruned);
-
-        var graph = ProbeGraph.Compile(router);
-
-        Assert.IsTrue(graph.TryGetCompileInfo(pruned, out var info), "the reset signal is recorded on the graph too");
-        Assert.AreEqual(-1, info!.Order, "-1 is the absolute stop state");
-        Assert.IsTrue(graph.TryGetCompileInfo(live, out var liveInfo));
-        Assert.AreEqual(1, liveInfo!.Order);
-    }
 }

@@ -12,7 +12,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx.Plan;
 [TestClass]
 public class JoinPolicyTests
 {
-    private static CompilePlanOptions DagWithJoin(INodeComponent join, JoinPolicyKind kind)
+    private static WorkflowCompileOptions DagWithJoin(INodeComponent join, JoinPolicyKind kind)
         => new()
         {
             RequestedMode = GraphMode.Dag,

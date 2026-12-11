@@ -13,6 +13,6 @@ namespace VeloxDev.WorkflowSystem;
 public readonly record struct CompilePlanRequest(
     INodeComponent Node,
     CompileRole Role,
-    CompilePlanOptions Options,
+    WorkflowCompileOptions Options,
     Func<INodeComponent, Task<object?>>? RouteKeyResolver = null,
     Action<CompileContext>? ConfigureContext = null);

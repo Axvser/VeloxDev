@@ -56,25 +56,19 @@ public class FoundationContractTests
             new[] { edge },
             Array.Empty<LoopRegion>());
 
-        var segment = new PlanSegment { Plan = plan };
         var compileBindings = new Dictionary<INodeComponent, NodeCompileInfo>
         {
             [a] = NodeCompileInfo.Create(0),
             [b] = NodeCompileInfo.Create(1, inputNodes: new INodeComponent[] { a }),
         };
 
-        var graph = CompiledGraph.Create(
-            entries: new CompileSegment[] { segment },
-            plan: plan,
-            compileBindings: compileBindings);
+        var graph = CompiledGraph.Create(plan: plan, compileBindings: compileBindings);
 
         Assert.AreEqual(GraphMode.Dag, graph.Mode);
         Assert.AreEqual(
             GraphCapabilities.ForkJoin | GraphCapabilities.JoinPolicies,
             graph.Capabilities);
-        Assert.HasCount(1, graph.Entries);
-        Assert.AreSame(segment, graph.Entries[0]);
-        Assert.AreSame(plan, segment.Plan);
+        Assert.AreSame(plan, graph.Plan);
 
         Assert.IsTrue(graph.TryGetNodePlan(b, out var nodePlan));
         Assert.AreSame(bPlan, nodePlan);
@@ -106,7 +100,7 @@ public class FoundationContractTests
             new[] { edge },
             Array.Empty<LoopRegion>());
 
-        var graph = CompiledGraph.Create(entries: null, plan: plan);
+        var graph = CompiledGraph.Create(plan: plan);
 
         Assert.AreEqual(GraphMode.SeriesParallel, graph.Mode);
         Assert.IsTrue(graph.TryGetCompileInfo(b, out var info));
@@ -117,7 +111,7 @@ public class FoundationContractTests
     }
 
     [TestMethod]
-    public void PnfjCompiledGraph_KeepsModeAndHasNoPlan()
+    public void PnfjCompiledGraph_CarriesAPnfjPlan()
     {
         var a = new ProbeNode("a");
         var b = new ProbeNode("b");
@@ -130,8 +124,11 @@ public class FoundationContractTests
             GraphCapabilities.ForkJoin | GraphCapabilities.Checkpoint |
             GraphCapabilities.Redirect | GraphCapabilities.ParallelBranches,
             graph.Capabilities);
-        Assert.IsFalse(graph.TryGetNodePlan(a, out var plan));
-        Assert.IsNull(plan);
+        Assert.IsNotNull(graph.Plan, "every mode carries a plan");
+        Assert.AreEqual(GraphMode.Pnfj, graph.Plan!.Mode);
+        Assert.HasCount(2, graph.Plan.Nodes);
+        Assert.IsTrue(graph.TryGetNodePlan(a, out var plan));
+        Assert.IsNotNull(plan);
         Assert.IsTrue(graph.TryGetCompileInfo(a, out var info), "the legacy identity table still works");
         Assert.IsNotNull(info);
     }
@@ -184,9 +181,9 @@ public class FoundationContractTests
     }
 
     [TestMethod]
-    public void CompilePlanOptions_DefaultsToAutoMode()
+    public void WorkflowCompileOptions_DefaultsToAutoMode()
     {
-        var options = new CompilePlanOptions();
+        var options = new WorkflowCompileOptions();
 
         Assert.IsNull(options.RequestedMode);
         Assert.IsFalse(options.AllowUnboundedCycles);

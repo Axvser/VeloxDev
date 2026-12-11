@@ -1,3 +1,4 @@
+using System.Runtime.Serialization;
 using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
@@ -76,6 +77,18 @@ public sealed class PlanEdge
 
     /// <summary>The router key that activates a conditional edge; <see langword="null"/> on a plain edge.</summary>
     public object? RouteKey { get; set; }
+
+    /// <summary>
+    /// <see cref="RouteKey"/>'s type, recorded by the compiler only when the key is an enum — an enum in an
+    /// <c>object</c> member comes back from JSON as its number, and a dynamic router would then match no edge.
+    /// <c>null</c> for every other key kind, which round-trips as itself.
+    /// </summary>
+    public string? RouteKeyTypeName { get; set; }
+
+    /// <summary>Restores an enum key after loading; every member is populated before this runs.</summary>
+    [OnDeserialized]
+    internal void NormalizeRouteKey(StreamingContext _)
+        => RouteKey = CompileKeyNormalizer.Normalize(RouteKey, RouteKeyTypeName);
 
     /// <summary>Whether the edge's presence depends on a condition or route key.</summary>
     public bool IsConditional { get; set; }

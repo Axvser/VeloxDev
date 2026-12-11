@@ -156,7 +156,6 @@ public sealed class CustomRuntimeContextTests
         public string? RunId { get => Inner.RunId; set => Inner.RunId = value; }
         public int Sequence { get => Inner.Sequence; set => Inner.Sequence = value; }
         public ObservableCollection<string> Logs { get => Inner.Logs; set => Inner.Logs = value; }
-        public CompileSegment? CurrentEntry { get => Inner.CurrentEntry; set => Inner.CurrentEntry = value; }
         public int NodeIndex { get => Inner.NodeIndex; set => Inner.NodeIndex = value; }
         public object? BranchKey { get => Inner.BranchKey; set => Inner.BranchKey = value; }
         public int Attempt { get => Inner.Attempt; set => Inner.Attempt = value; }

@@ -221,7 +221,7 @@ public class EngineGraphExecutorTests
         b.AccessGate = guard;
 
         var graph = PlanRuntimeHarness.Compile(
-            spec, new CompilePlanOptions { RequestedMode = GraphMode.Cyclic });
+            spec, new WorkflowCompileOptions { RequestedMode = GraphMode.Cyclic });
         var plan = PlanRuntimeHarness.PlanOf(graph);
         var engine = ((IEngineGraphPlan)plan).EngineGraph;
         var table = EngineComponentTable.Create(engine, plan);

@@ -58,27 +58,7 @@ public class ExecutionCheckpointMigrationTests
     }
 
     private static IEnumerable<PythonScriptNodeViewModel> PythonNodes(CompiledGraph graph)
-        => graph.Entries.SelectMany(Enumerate)
-            .OfType<ChainSegment>()
-            .SelectMany(chain => chain.Nodes)
-            .OfType<PythonScriptNodeViewModel>();
-
-    private static IEnumerable<CompileSegment> Enumerate(CompileSegment entry)
-    {
-        yield return entry;
-        switch (entry)
-        {
-            case BranchSegment branch:
-                foreach (var option in branch.Options)
-                    if (option.Graph is { } sub)
-                        foreach (var nested in sub.Entries.SelectMany(Enumerate)) yield return nested;
-                break;
-            case ParallelSegment parallel:
-                foreach (var sub in parallel.Branches)
-                    foreach (var nested in sub.Entries.SelectMany(Enumerate)) yield return nested;
-                break;
-        }
-    }
+        => graph.Plan?.Nodes.OfType<PythonScriptNodeViewModel>() ?? Enumerable.Empty<PythonScriptNodeViewModel>();
 
     private static async Task RunCommandAsync(IVeloxCommand command)
     {
@@ -136,11 +116,13 @@ public class ExecutionCheckpointMigrationTests
     [TestMethod]
     public async Task ARekeyOntoAGraphOfADifferentSize_IsRefused()
     {
-        // A chain of one node: same kind of checkpoint, nothing like the same graph.
-        var smaller = new CompiledGraph();
-        var chain = new ChainSegment();
-        chain.Nodes.Add(new PythonScriptNodeViewModel());
-        smaller.Entries.Add(chain);
+        // A plan of one node: same kind of checkpoint, nothing like the same graph.
+        var smaller = CompiledGraph.Create(plan: new GraphPlan(
+            GraphMode.Dag,
+            GraphCapabilities.None,
+            new[] { new NodePlan(new PythonScriptNodeViewModel(), 0, isSink: true) },
+            Array.Empty<PlanEdge>(),
+            Array.Empty<LoopRegion>()));
 
         var place = new ExecutionCheckpoint { Shape = ["a", "b", "c"], Types = ["X", "Y", "Z"] };
 
@@ -155,10 +137,12 @@ public class ExecutionCheckpointMigrationTests
     [TestMethod]
     public void ARekeyOntoASameSizedGraphOfOtherTypes_IsRefused()
     {
-        var target = new CompiledGraph();
-        var chain = new ChainSegment();
-        chain.Nodes.Add(new ControllerViewModel());
-        target.Entries.Add(chain);
+        var target = CompiledGraph.Create(plan: new GraphPlan(
+            GraphMode.Dag,
+            GraphCapabilities.None,
+            new[] { new NodePlan(new ControllerViewModel(), 0, isSink: true) },
+            Array.Empty<PlanEdge>(),
+            Array.Empty<LoopRegion>()));
 
         var place = new ExecutionCheckpoint { Shape = ["a"], Types = ["PythonScriptNodeViewModel"] };
 

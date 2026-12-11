@@ -142,16 +142,9 @@ public sealed class ExecutionCheckpoint
     /// <summary>How many tokens were in flight when the snapshot was taken.</summary>
     public int TokensInFlight { get; set; }
 
-    // 图的节点，按引擎驱动的顺序，各自带上检查点给它归档的键。
-    // 顺序即遍历顺序：链按次序、分支先路由器再依次下钻每个选项的子图、扇出按分支序。
+    // 图的节点，按引擎驱动的顺序，各自带上检查点给它归档的键；计划是图的唯一内容。
     internal static IReadOnlyList<(INodeComponent Node, string Key)> NodesOf(CompiledGraph graph)
-    {
-        var nodes = new List<(INodeComponent, string)>();
-        if (graph is null) return nodes;
-
-        Walk(graph, nodes);
-        return nodes;
-    }
+        => graph?.Plan is { } plan ? NodesOf(plan) : [];
 
     // 图的形状 —— NodesOf 去掉节点，只留键。
     internal static List<string> ShapeOf(CompiledGraph graph)
@@ -488,41 +481,4 @@ public sealed class ExecutionCheckpoint
         return rekeyed;
     }
 
-    // 深度优先：分支先记路由器、再按选项顺序下钻子图；扇出按分支序。
-    private static void Walk(CompiledGraph graph, List<(INodeComponent, string)> nodes)
-    {
-        foreach (var entry in graph.Entries)
-        {
-            switch (entry)
-            {
-                case ChainSegment chain:
-                    foreach (var node in chain.Nodes)
-                        if (node is not null) nodes.Add((node, NodeKeyOf(node, nodes.Count)));
-                    break;
-
-                case BranchSegment branch:
-                    if (branch.Router is { } router) nodes.Add((router, NodeKeyOf(router, nodes.Count)));
-                    foreach (var option in branch.Options)
-                        if (option?.Graph is { } subgraph) Walk(subgraph, nodes);
-                    break;
-
-                case ParallelSegment parallel:
-                    foreach (var sub in parallel.Branches)
-                        if (sub is not null) Walk(sub, nodes);
-                    break;
-
-                case PlanSegment plan:
-                    // 计划节点已经是规范拓扑序；循环体不再重复展开（环的迭代是运行期状态，不是形状）。
-                    var graphPlan = plan.Plan
-                        ?? throw new NotSupportedException("PlanSegment has no plan.");
-                    foreach (var node in graphPlan.Nodes)
-                        if (node is not null) nodes.Add((node, NodeKeyOf(node, nodes.Count)));
-                    break;
-
-                default:
-                    throw new NotSupportedException(
-                        $"Unsupported compiled segment '{entry.GetType().Name}'.");
-            }
-        }
-    }
 }

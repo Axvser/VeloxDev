@@ -16,14 +16,14 @@ public sealed class GraphAnalyzer : IGraphAnalyzer
     public static GraphAnalyzer Instance { get; } = new();
 
     /// <inheritdoc />
-    GraphAnalysis IGraphAnalyzer.Analyze(IGraphTopology topology, CompilePlanOptions? options)
+    GraphAnalysis IGraphAnalyzer.Analyze(IGraphTopology topology, WorkflowCompileOptions? options)
         => Analyze(topology, options);
 
     /// <summary>Analyzes <paramref name="topology"/> with the built-in detector.</summary>
     /// <param name="topology">The topology to analyze.</param>
     /// <param name="options">The compilation options; <see langword="null"/> uses the defaults.</param>
     /// <returns>The analysis.</returns>
-    public static GraphAnalysis Analyze(IGraphTopology topology, CompilePlanOptions? options = null)
+    public static GraphAnalysis Analyze(IGraphTopology topology, WorkflowCompileOptions? options = null)
     {
         var requested = options?.RequestedMode;
         var components = StronglyConnectedComponents.Compute(topology);

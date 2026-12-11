@@ -124,8 +124,8 @@ public sealed class WorkflowElementEntry : INotifyPropertyChanged
             return "未编译";
 
         return context.Order < 0
-            ? "已剪枝（Order = -1）"
-            : $"顺序 #{context.Order + 1} · 链 {context.ChainIndex} · 偏移 {context.Offset}";
+            ? "未编译"
+            : $"顺序 #{context.Order + 1}";
     }
 }
 

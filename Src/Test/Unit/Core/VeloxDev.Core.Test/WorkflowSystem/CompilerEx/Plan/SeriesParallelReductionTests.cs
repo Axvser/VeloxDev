@@ -178,7 +178,7 @@ public class SeriesParallelReductionTests
     {
         var analysis = GraphAnalyzer.Analyze(
             Topology(GraphFixtures.Wheatstone()),
-            new CompilePlanOptions { RequestedMode = GraphMode.SeriesParallel });
+            new WorkflowCompileOptions { RequestedMode = GraphMode.SeriesParallel });
 
         Assert.IsTrue(analysis.HasErrors);
         var error = analysis.Diagnostics.First(d => d.Level == WorkflowDiagnosticLevel.Error);

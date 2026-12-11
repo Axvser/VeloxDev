@@ -13,13 +13,12 @@ internal static class ProbeGraph
         to.Input.Sources.Add(from.Output);
     }
 
-    /// <summary>Compiles the reachable sub-graph rooted at start and returns the first CompiledGraph.</summary>
+    /// <summary>Compiles the reachable sub-graph rooted at start through the one plan compiler.</summary>
     public static CompiledGraph Compile(ProbeNodeBase start)
-    {
-        var graphs = new CompilerViewModel().CompileAsync(start, CompileRole.Root).GetAwaiter().GetResult();
-        Assert.IsTrue(graphs.Count > 0, "CompileAsync should produce at least one graph.");
-        return graphs[0];
-    }
+        => ((IPlanCompiler)new CompilerViewModel()).CompileAsync(
+            new CompilePlanRequest(start, CompileRole.Root, new WorkflowCompileOptions()))
+            .GetAwaiter()
+            .GetResult();
 
     /// <summary>Drives a compiled graph with the runtime engine and returns the session (for Status/Attempt/logs asserts). Optionally tracks a target node.</summary>
     public static async Task<RuntimeContext> RunAsync(
@@ -29,8 +28,4 @@ internal static class ProbeGraph
         await new RuntimeEngine().RunAsync(graph, context, ct);
         return context;
     }
-
-    public static ChainSegment? AsChain(CompileSegment? entry) => entry as ChainSegment;
-    public static BranchSegment? AsBranch(CompileSegment? entry) => entry as BranchSegment;
-    public static ParallelSegment? AsParallel(CompileSegment? entry) => entry as ParallelSegment;
 }

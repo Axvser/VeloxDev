@@ -19,7 +19,7 @@ public class ArbitraryRedirectTests
     // ── 选项 ───────────────────────────────────────────────────────────────
 
     // FixedCount 把每个区域的迭代次数钉死：n = 进入后的总轮数。
-    private static CompilePlanOptions ArbitraryFixed(int iterations)
+    private static WorkflowCompileOptions ArbitraryFixed(int iterations)
         => new()
         {
             RequestedMode = GraphMode.Cyclic,
@@ -27,7 +27,7 @@ public class ArbitraryRedirectTests
         };
 
     // While + 有界上限，配合 AccessGate 控制退出（与 CrossRegionRedirectTests 同一套夹具）。
-    private static CompilePlanOptions ArbitraryWhile()
+    private static WorkflowCompileOptions ArbitraryWhile()
         => new()
         {
             RequestedMode = GraphMode.Cyclic,

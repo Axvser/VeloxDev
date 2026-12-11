@@ -11,14 +11,14 @@ using VeloxDev.WorkflowSystem;
 namespace VeloxDev.Extensions.Test.Agent.Workflow;
 
 /// <summary>
-/// The Agent's compiled-plan projection must describe a plan segment instead of falling through to a type name.
+/// The Agent's compiled-plan projection must describe the graph's plan instead of falling through to a type name.
 /// The projection method is static and private; reflection keeps the test on the exact production code path.
 /// </summary>
 [TestClass]
 public class PlanSegmentProjectionTests
 {
     [TestMethod]
-    public void PlanSegment_IsProjectedToAgent()
+    public void Plan_IsProjectedToAgent()
     {
         var a = new ProjectionNode("a");
         var b = new ProjectionNode("b");
@@ -35,7 +35,7 @@ public class PlanSegmentProjectionTests
             Array.Empty<LoopRegion>());
 
         var entries = new VeloxJsonArray();
-        AppendEntry(entries, new PlanSegment { Plan = plan }, 0);
+        AppendGraphEntries(entries, CompiledGraph.Create(plan: plan), 0);
         var json = entries.ToJson();
 
         StringAssert.Contains(json, "\"type\":\"Plan\"");
@@ -46,7 +46,7 @@ public class PlanSegmentProjectionTests
     }
 
     [TestMethod]
-    public void PlanSegment_ProjectsItsLoopRegions()
+    public void Plan_ProjectsItsLoopRegions()
     {
         var a = new ProjectionNode("a");
         var b = new ProjectionNode("b");
@@ -69,7 +69,7 @@ public class PlanSegmentProjectionTests
             new[] { loop });
 
         var entries = new VeloxJsonArray();
-        AppendEntry(entries, new PlanSegment { Plan = plan }, 0);
+        AppendGraphEntries(entries, CompiledGraph.Create(plan: plan), 0);
         var json = entries.ToJson();
 
         StringAssert.Contains(json, "\"mode\":\"Cyclic\"");
@@ -78,32 +78,17 @@ public class PlanSegmentProjectionTests
         StringAssert.Contains(json, "\"policy\":\"FixedCount\"");
     }
 
-    [TestMethod]
-    public void UnknownSegment_IsRejectedInsteadOfSilentlyNamed()
-    {
-        var entries = new VeloxJsonArray();
-
-        var exception = Assert.ThrowsExactly<TargetInvocationException>(
-            () => AppendEntry(entries, new UnknownSegment(), 0));
-
-        Assert.IsInstanceOfType<NotSupportedException>(exception.InnerException);
-    }
-
-    private static void AppendEntry(VeloxJsonArray entries, CompileSegment entry, int depth)
+    private static void AppendGraphEntries(VeloxJsonArray entries, CompiledGraph graph, int depth)
     {
         var method = typeof(WorkflowAgentToolkit).GetMethod(
-            "AppendEntry",
+            "AppendGraphEntries",
             BindingFlags.NonPublic | BindingFlags.Static,
             binder: null,
-            types: new[] { typeof(VeloxJsonArray), typeof(CompileSegment), typeof(int) },
+            types: new[] { typeof(VeloxJsonArray), typeof(CompiledGraph), typeof(int) },
             modifiers: null);
 
-        Assert.IsNotNull(method, "the Agent projection must keep a single AppendEntry(segment) method");
-        method!.Invoke(null, new object[] { entries, entry, depth });
-    }
-
-    private sealed class UnknownSegment : CompileSegment
-    {
+        Assert.IsNotNull(method, "the Agent projection must keep a single AppendGraphEntries(graph) method");
+        method!.Invoke(null, new object[] { entries, graph, depth });
     }
 
     // 计划投影只读节点的类型名；这里实现 INodeComponent 的最小可构造版本，不参与运行。

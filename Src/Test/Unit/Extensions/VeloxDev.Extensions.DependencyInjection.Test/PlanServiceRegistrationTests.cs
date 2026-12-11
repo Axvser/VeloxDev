@@ -70,8 +70,8 @@ public sealed class PlanServiceRegistrationTests
         var entry = new EntryTestNode();
         using var tree = CreateTree(provider, entry);
 
-        var graphs = await WorkflowEngine.CompilePlanAsync(
-            tree, new CompilePlanOptions { RequestedMode = GraphMode.Dag });
+        var graphs = await WorkflowEngine.CompileAsync(
+            tree, new WorkflowCompileOptions { RequestedMode = GraphMode.Dag });
 
         Assert.HasCount(1, graphs);
         Assert.AreEqual(1, builder.Calls, "the host builder produced the topology for the plan compile");
@@ -85,8 +85,8 @@ public sealed class PlanServiceRegistrationTests
         var entry = new EntryTestNode();
         tree.GetHelper().CreateNode(entry);
 
-        var graphs = await WorkflowEngine.CompilePlanAsync(
-            tree, new CompilePlanOptions { RequestedMode = GraphMode.Dag });
+        var graphs = await WorkflowEngine.CompileAsync(
+            tree, new WorkflowCompileOptions { RequestedMode = GraphMode.Dag });
 
         Assert.HasCount(1, graphs);
         Assert.AreEqual(GraphMode.Dag, graphs[0].Mode);
