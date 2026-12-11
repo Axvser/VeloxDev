@@ -33,4 +33,24 @@ public sealed class DemoAgentToolTests
         CollectionAssert.Contains(tools, "SaveWorkflowToFile");
         CollectionAssert.Contains(tools, "LoadWorkflowFromFile");
     }
+
+    /// <summary>
+    /// The demo allowlists one standard command as the generic-command example; every other name stays refused.
+    /// </summary>
+    [TestMethod]
+    public async Task TheDemoScope_AllowlistsOneGenericCommand()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("API_KEY_DEEPSEEK")))
+            Assert.Inconclusive("API_KEY_DEEPSEEK is not configured; the demo cannot build its agent.");
+
+        var session = HeadlessDemo.Create();
+        var helper = (AgentHelper)session.Tree.GetHelper();
+
+        await AgentHelper.ProvideAgent(session.Tree, helper);
+        var scope = helper.Scope!;
+
+        Assert.IsTrue(scope.IsGenericCommandAllowed("ReceiveCommand"));
+        Assert.IsFalse(scope.IsGenericCommandAllowed("Delete"),
+            "a command not named on the allowlist must stay refused");
+    }
 }

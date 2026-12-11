@@ -309,6 +309,9 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
             .WithAutoDiscovery()
             .WithMaxToolCalls(200)                  // maximum tool call count
             .WithAllowNodeExecution(true)           // explicitly allow the Agent to run node business code (safely off by default; the demo needs it)
+            // Sample of the generic-command gate: one standard command, nothing else. The dedicated ExecuteNode
+            // tool covers the same operation; this is here so ExecuteCommandOnNode/ById can be exercised.
+            .WithAllowedGenericCommands("ReceiveCommand")
             .WithSynchronizationContext(SynchronizationContext.Current) // marshal tool calls to the UI thread (components are UI-bound)
             .WithToolCallCallback(args =>           // tool-call callback
             {
