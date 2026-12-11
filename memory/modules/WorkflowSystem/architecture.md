@@ -330,7 +330,7 @@ WorkflowLayoutProblemBuilder.Build(tree, options)      ← 唯一读模型的一
 
 ### 3.8 引擎信号（编译/运行时与组件的唯一通道）
 
-契约在 `Interfaces/WorkflowSystem/Signals/`：
+契约在 `Interfaces/WorkflowSystem/Signals/`，按角色分 `Core/`、`Handlers/`、`Results/`、`Sources/`、`Observations/`、`Diagnostics/`：
 
 - `IEngineSignalHandler.HandleEngineSignalAsync` 是组件端唯一入口。生成器为 `[WorkflowBuilder.Node]` 根节点生成 `public virtual`，派生节点生成 `public override`（先 `base` 再自己的 partial）；partial 是私有的可选实现。
 - `IEngineSignalPort` 是管线唯一的信号缝：`SendAsync<TResult>(node, IEngineSignal<TResult>, context, ct)` 返回 `EngineSignalResponse<TResult>`，`SendObservationAsync` 定向投递观察。默认实现 `DefaultEngineSignalPort`。
@@ -400,7 +400,7 @@ Src/Adapters/VeloxDev.*/       七家 GUI 适配器
 | 改通道时旧连接怎么清 | `StandardEx/WorkflowSlotEx.cs` 的 `StandardSetChannel`（按**旧**通道的位决定删哪些） |
 | 图怎么被编成计划 | `CompilerEx/Compile/CompilerViewModel.Plan.cs`（入口与发射）与 `CompilerViewModel.Reverse.cs`（逆向锥） |
 | 运行期怎么走 | `CompilerEx/Runtime/RuntimeEngine.cs` 的 `RunAsync` → `IPlanExecutor`（`GeneralGraphExecutor`）→ `DefaultNodeDriver.DriveAsync` |
-| 重定向 / 重试语义 | `CompilerEx/Runtime/Plan/GeneralGraphExecutor.cs` 的 `ApplyRedirectAsync`；入口信号 `Interfaces/WorkflowSystem/Signals/ResolveRedirectSignal.cs` |
+| 重定向 / 重试语义 | `CompilerEx/Runtime/Plan/GeneralGraphExecutor.cs` 的 `ApplyRedirectAsync`；入口信号 `Interfaces/WorkflowSystem/Signals/Results/ResolveRedirectSignal.cs` |
 | 暂停 / 观察 / 重试 / 结构化错误 / 补偿 / 宿主重定向 / 检查点 | 六个可选能力加检查点都是 `RuntimeContext` 的具体类成员，引擎在 `DefaultNodeDriver.DriveAsync`、`GeneralGraphExecutor` 与 `RuntimeEngine` 的收尾里读；前五个见 [compiler-execution.md](compiler-execution.md) §十，宿主重定向见 §六，检查点见 §十一 |
 | 外部副作用要 2PC / 崩溃后按决定恢复 | 节点里 `WorkflowTransaction.Enlist(resource)`；store 与 `TransactionOptions` 同时注册到 run scope 才创建协调器；已提交但未写检查点的产物由 `RecoverAsync` 补成 `Published=false` 记录。状态机见 [transactions.md](transactions.md) |
 | 把一次运行或整张图存成可还原的文档 | `WorkflowSnapshotEx.CaptureEngine(graph, checkpoint)` / `CaptureFull(tree, graph, checkpoint)`，`Serialize` / `Deserialize` / `Restore(factory)`；`IComponentFactory` 按归档类型键激活，`DefaultComponentFactory` 由 `WorkflowApp.GraphServices` 注册。见 [compiler-execution.md](compiler-execution.md) §十五 |
