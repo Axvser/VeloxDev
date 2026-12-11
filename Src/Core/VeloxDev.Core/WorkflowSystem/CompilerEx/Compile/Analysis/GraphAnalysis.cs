@@ -20,19 +20,22 @@ public sealed class GraphAnalysis
     /// <param name="shape">The detected structural shape.</param>
     /// <param name="components">The strongly connected components, in deterministic order.</param>
     /// <param name="diagnostics">The analysis diagnostics; may be empty.</param>
+    /// <param name="seriesParallelReduction">The series-parallel reduction, when the analyzer computed one.</param>
     /// <exception cref="System.ArgumentNullException">A required argument is <see langword="null"/>.</exception>
     public GraphAnalysis(
         IGraphTopology topology,
         GraphMode mode,
         GraphShape shape,
         IReadOnlyList<IGraphComponent> components,
-        IReadOnlyList<PlanDiagnostic> diagnostics)
+        IReadOnlyList<PlanDiagnostic> diagnostics,
+        SeriesParallelReduction? seriesParallelReduction = null)
     {
         Topology = topology ?? throw new System.ArgumentNullException(nameof(topology));
         Mode = mode;
         Shape = shape;
         Components = components ?? throw new System.ArgumentNullException(nameof(components));
         Diagnostics = diagnostics ?? throw new System.ArgumentNullException(nameof(diagnostics));
+        SeriesParallelReduction = seriesParallelReduction;
     }
 
     /// <summary>The topology the analysis read.</summary>
@@ -49,6 +52,12 @@ public sealed class GraphAnalysis
 
     /// <summary>The analysis diagnostics; may be empty.</summary>
     public IReadOnlyList<PlanDiagnostic> Diagnostics { get; }
+
+    /// <summary>
+    /// The two-terminal series-parallel reduction the analyzer computed, or <see langword="null"/> when it was not run
+    /// (for example on a cyclic topology).
+    /// </summary>
+    public SeriesParallelReduction? SeriesParallelReduction { get; }
 
     /// <summary>Whether any diagnostic is an error.</summary>
     public bool HasErrors

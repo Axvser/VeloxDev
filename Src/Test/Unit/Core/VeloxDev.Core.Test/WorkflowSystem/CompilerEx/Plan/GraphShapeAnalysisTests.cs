@@ -42,13 +42,45 @@ public class GraphShapeAnalysisTests
     }
 
     [TestMethod]
-    public void NestedBypass_IsNotPnfj()
+    public void NestedBypass_IsDag_BecauseItIsTheWheatstoneMinor()
     {
+        // F3 在强制串联 a/b/d 之后是 K4 − {s,f}，即 Wheatstone 桥，按定义不是 SP。
         var analysis = GraphFixtures.Analyze(GraphFixtures.NestedBypass());
 
-        Assert.AreNotEqual(GraphMode.Pnfj, analysis.Mode);
-        Assert.AreNotEqual(GraphShape.ForkJoin, analysis.Shape);
-        Assert.AreNotEqual(GraphShape.Chain, analysis.Shape);
+        Assert.AreEqual(GraphMode.Dag, analysis.Mode);
+        Assert.AreEqual(GraphShape.Dag, analysis.Shape);
+        Assert.IsNotNull(analysis.SeriesParallelReduction);
+        Assert.IsFalse(analysis.SeriesParallelReduction!.IsSeriesParallel);
+    }
+
+    [TestMethod]
+    public void SpNestedBypass_DetectsSeriesParallel()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.SpNestedBypass());
+
+        Assert.AreEqual(GraphMode.SeriesParallel, analysis.Mode);
+        Assert.AreEqual(GraphShape.SeriesParallel, analysis.Shape);
+        Assert.IsTrue(analysis.SeriesParallelReduction!.IsSeriesParallel);
+    }
+
+    [TestMethod]
+    public void Wheatstone_RemainsDag_AndReportsNoReduction()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.Wheatstone());
+
+        Assert.AreEqual(GraphMode.Dag, analysis.Mode);
+        Assert.IsNotNull(analysis.SeriesParallelReduction);
+        Assert.IsFalse(analysis.SeriesParallelReduction!.IsSeriesParallel);
+    }
+
+    [TestMethod]
+    public void NestedAfterJoin_IsPnfj_AndAlsoReducesToSeriesParallel()
+    {
+        var analysis = GraphFixtures.Analyze(GraphFixtures.NestedAfterJoin());
+
+        Assert.AreEqual(GraphMode.Pnfj, analysis.Mode, "PNFJ is checked before SP");
+        Assert.IsNotNull(analysis.SeriesParallelReduction);
+        Assert.IsTrue(analysis.SeriesParallelReduction!.IsSeriesParallel);
     }
 
     [TestMethod]
@@ -148,7 +180,7 @@ public class GraphShapeAnalysisTests
     public void ConditionalEdges_AreTaggedWithTheirRouteKey()
     {
         var spec = GraphFixtures.BranchReconvergence();
-        var topology = GraphTopologyBuilder.BuildAsync(spec.Start, default).GetAwaiter().GetResult();
+        var topology = GraphTopologyBuilder.Instance.BuildAsync(spec.Start, default).GetAwaiter().GetResult();
 
         var router = spec.Start;
         var edges = topology.OutgoingEdges[router];
@@ -207,22 +239,22 @@ public class GraphShapeAnalysisTests
     [TestMethod]
     public void SeriesParallelReducer_AcceptsADiamond()
     {
-        var topology = GraphTopologyBuilder
+        var topology = GraphTopologyBuilder.Instance
             .BuildAsync(GraphFixtures.Diamond().Start, default)
             .GetAwaiter()
             .GetResult();
 
-        Assert.IsTrue(SeriesParallelReducer.IsSeriesParallel(topology));
+        Assert.IsTrue(SeriesParallelReducer.Reduce(topology).IsSeriesParallel);
     }
 
     [TestMethod]
     public void SeriesParallelReducer_RejectsAWheatstoneBridge()
     {
-        var topology = GraphTopologyBuilder
+        var topology = GraphTopologyBuilder.Instance
             .BuildAsync(GraphFixtures.Wheatstone().Start, default)
             .GetAwaiter()
             .GetResult();
 
-        Assert.IsFalse(SeriesParallelReducer.IsSeriesParallel(topology));
+        Assert.IsFalse(SeriesParallelReducer.Reduce(topology).IsSeriesParallel);
     }
 }

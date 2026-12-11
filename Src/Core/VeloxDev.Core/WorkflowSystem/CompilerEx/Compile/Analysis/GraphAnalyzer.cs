@@ -36,14 +36,17 @@ public sealed class GraphAnalyzer : IGraphAnalyzer
             return new GraphAnalysis(topology, GraphMode.Cyclic, GraphShape.Cyclic, components, diagnostics);
         }
 
+        // 归约在 PNFJ 之前算：检测顺序不变（PNFJ 仍先于 SP），但 PNFJ 图也会带上它的 SP 树。
+        var reduction = SeriesParallelReducer.Reduce(topology, options);
+
         var pnfj = PnfjDetector.Detect(topology);
         if (pnfj.IsPnfj)
         {
             var shape = HasFork(topology) ? GraphShape.ForkJoin : GraphShape.Chain;
-            return new GraphAnalysis(topology, GraphMode.Pnfj, shape, components, diagnostics);
+            return new GraphAnalysis(topology, GraphMode.Pnfj, shape, components, diagnostics, reduction);
         }
 
-        var seriesParallel = SeriesParallelReducer.IsSeriesParallel(topology);
+        var seriesParallel = reduction.IsSeriesParallel;
         var mode = seriesParallel ? GraphMode.SeriesParallel : GraphMode.Dag;
         var graphShape = seriesParallel ? GraphShape.SeriesParallel : GraphShape.Dag;
 
@@ -61,14 +64,31 @@ public sealed class GraphAnalyzer : IGraphAnalyzer
         }
         else if (requested == GraphMode.SeriesParallel && !seriesParallel)
         {
+            var firstNode = FirstUnreducedNode(topology, reduction);
+            var nodeText = firstNode is null
+                ? string.Empty
+                : " The first unreduced node is '" + GraphDiagnosticText.Describe(firstNode) + "'.";
+
             diagnostics.Add(new PlanDiagnostic(
                 WorkflowDiagnosticLevel.Error,
-                PlanDiagnosticCodes.GraphNotSeriesParallel,
-                "The requested series-parallel mode was rejected: the graph does not reduce to a two-terminal series-parallel form.",
-                pnfj.FailureNode));
+                reduction.LimitExceeded
+                    ? PlanDiagnosticCodes.SeriesParallelLimitExceeded
+                    : PlanDiagnosticCodes.GraphNotSeriesParallel,
+                "The requested series-parallel mode was rejected: the graph does not reduce to a two-terminal " +
+                "series-parallel form." + nodeText,
+                firstNode));
         }
 
-        return new GraphAnalysis(topology, mode, graphShape, components, diagnostics);
+        return new GraphAnalysis(topology, mode, graphShape, components, diagnostics, reduction);
+    }
+
+    private static INodeComponent? FirstUnreducedNode(
+        IGraphTopology topology, SeriesParallelReduction reduction)
+    {
+        if (reduction.UnreducedNodeIndices.Count == 0) return null;
+
+        var index = reduction.UnreducedNodeIndices[0];
+        return index >= 0 && index < topology.Nodes.Count ? topology.Nodes[index] : null;
     }
 
     /// <summary>Whether any node has more than one outgoing edge.</summary>

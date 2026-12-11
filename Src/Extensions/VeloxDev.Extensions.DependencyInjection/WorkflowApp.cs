@@ -28,6 +28,7 @@ public static class WorkflowApp
     // 计划通道的默认实现登记在最早的位置：宿主之后注册同名契约即可覆盖（DI 取最后一个）。
     static WorkflowApp()
     {
+        CompileTimeServices.AddSingleton<IGraphTopologyBuilder>(GraphTopologyBuilder.Instance);
         CompileTimeServices.AddSingleton<IGraphAnalyzer>(GraphAnalyzer.Instance);
         CompileTimeServices.AddSingleton<IPlanCompilerFactory>(DefaultPlanCompilerFactory.Instance);
         RuntimeServices.AddSingleton<INodeDriver>(DefaultNodeDriver.Instance);
@@ -68,6 +69,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IEngineSignalPort>(DefaultEngineSignalPort.Instance);
 
         // 先登记计划通道的默认实现，configure 里的同名注册再覆盖它们。
+        configuration.CompileTimeServices.AddSingleton<IGraphTopologyBuilder>(GraphTopologyBuilder.Instance);
         configuration.CompileTimeServices.AddSingleton<IGraphAnalyzer>(GraphAnalyzer.Instance);
         configuration.CompileTimeServices.AddSingleton<IPlanCompilerFactory>(DefaultPlanCompilerFactory.Instance);
         configuration.RuntimeServices.AddSingleton<INodeDriver>(DefaultNodeDriver.Instance);

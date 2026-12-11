@@ -9,9 +9,38 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
 // 把模型里的槽连接读成一张显式拓扑快照。它是分析器的唯一输入；结构化编译器仍走自己的 DFS，
 // 两者对「哪些边有效」的判定必须一致，所以这里逐条复刻 CompileValidateEdge 与静态路由剪枝。
-internal static class GraphTopologyBuilder
+/// <summary>
+/// The built-in <see cref="IGraphTopologyBuilder"/>: reads slot connections and router tables into an immutable
+/// topology snapshot.
+/// </summary>
+/// <remarks>
+/// The builder only reads public component contracts (<see cref="INodeComponent.Slots"/>, the router signals and
+/// <see cref="CompileContext"/>); it mirrors the structured compiler's edge validation so both channels agree on which
+/// edges exist. It is stateless: every build allocates its own lists, and concurrent builds are independent.
+/// </remarks>
+public sealed class GraphTopologyBuilder : IGraphTopologyBuilder
 {
-    public static Task<GraphTopology> BuildAsync(
+    /// <summary>The shared stateless instance.</summary>
+    public static GraphTopologyBuilder Instance { get; } = new();
+
+    private GraphTopologyBuilder()
+    {
+    }
+
+    /// <inheritdoc />
+    public Task<IGraphTopology> BuildAsync(GraphTopologyRequest request, CancellationToken ct = default)
+        => BuildCoreAsync(request, ct);
+
+    /// <summary>Builds a topology that starts at one node.</summary>
+    /// <param name="start">The discovery root.</param>
+    /// <param name="ct">Cancels the walk between nodes.</param>
+    /// <param name="signalPort">The signal port; <see langword="null"/> uses the default.</param>
+    /// <param name="routeKeyResolver">Overrides the compile-time route key query.</param>
+    /// <param name="configureContext">Called on every <see cref="CompileContext"/> before edge validation.</param>
+    /// <param name="services">The compile-scoped services.</param>
+    /// <param name="restrictTo">When set, nodes outside the set are neither discovered nor traversed.</param>
+    /// <returns>The immutable topology snapshot.</returns>
+    public Task<IGraphTopology> BuildAsync(
         INodeComponent start,
         CancellationToken ct = default,
         IEngineSignalPort? signalPort = null,
@@ -19,9 +48,27 @@ internal static class GraphTopologyBuilder
         Action<CompileContext>? configureContext = null,
         IWorkflowServiceProvider? services = null,
         ISet<INodeComponent>? restrictTo = null)
-        => BuildAsync(new[] { start }, ct, signalPort, routeKeyResolver, configureContext, services, restrictTo);
+        => BuildAsync(
+            new GraphTopologyRequest(
+                new[] { start },
+                new GraphTopologyOptions(),
+                restrictTo,
+                routeKeyResolver,
+                configureContext,
+                signalPort,
+                services),
+            ct);
 
-    public static async Task<GraphTopology> BuildAsync(
+    /// <summary>Builds a topology that starts at every node in <paramref name="starts"/>.</summary>
+    /// <param name="starts">The discovery roots.</param>
+    /// <param name="ct">Cancels the walk between nodes.</param>
+    /// <param name="signalPort">The signal port; <see langword="null"/> uses the default.</param>
+    /// <param name="routeKeyResolver">Overrides the compile-time route key query.</param>
+    /// <param name="configureContext">Called on every <see cref="CompileContext"/> before edge validation.</param>
+    /// <param name="services">The compile-scoped services.</param>
+    /// <param name="restrictTo">When set, nodes outside the set are neither discovered nor traversed.</param>
+    /// <returns>The immutable topology snapshot.</returns>
+    public Task<IGraphTopology> BuildAsync(
         IReadOnlyList<INodeComponent> starts,
         CancellationToken ct = default,
         IEngineSignalPort? signalPort = null,
@@ -29,10 +76,42 @@ internal static class GraphTopologyBuilder
         Action<CompileContext>? configureContext = null,
         IWorkflowServiceProvider? services = null,
         ISet<INodeComponent>? restrictTo = null)
-    {
-        if (starts is null) throw new ArgumentNullException(nameof(starts));
+        => BuildAsync(
+            new GraphTopologyRequest(
+                starts,
+                new GraphTopologyOptions(),
+                restrictTo,
+                routeKeyResolver,
+                configureContext,
+                signalPort,
+                services),
+            ct);
 
-        var port = signalPort ?? DefaultEngineSignalPort.Instance;
+    private static async Task<IGraphTopology> BuildCoreAsync(GraphTopologyRequest request, CancellationToken ct)
+    {
+        var starts = request.Starts ?? throw new ArgumentNullException(nameof(request.Starts));
+        var options = request.Options ?? new GraphTopologyOptions();
+        if (options.MaxNodes < 0)
+            throw new ArgumentOutOfRangeException(nameof(request), options.MaxNodes, "MaxNodes must not be negative.");
+
+        var restrictTo = request.RestrictTo;
+        var routeKeyResolver = request.RouteKeyResolver;
+        var configureContext = request.ConfigureContext;
+        var services = request.Services;
+        var port = request.SignalPort ?? DefaultEngineSignalPort.Instance;
+
+        if (options.ThrowOnUnreachableStart)
+        {
+            foreach (var start in starts)
+            {
+                if (start is null)
+                    throw new InvalidOperationException("A topology start is null.");
+                if (restrictTo is not null && !restrictTo.Contains(start))
+                    throw new InvalidOperationException(
+                        "A topology start is outside RestrictTo; the build would produce an empty topology.");
+            }
+        }
+
         var comparer = WorkflowReferenceEqualityComparer<INodeComponent>.Instance;
 
         var nodes = new List<INodeComponent>();
@@ -48,6 +127,10 @@ internal static class GraphTopologyBuilder
             if (node is null) return;
             if (restrictTo is not null && !restrictTo.Contains(node)) return;
             if (!discovered.Add(node)) return;
+            if (options.MaxNodes > 0 && nodes.Count >= options.MaxNodes)
+                throw new InvalidOperationException(
+                    "The topology exceeds the configured MaxNodes (" + options.MaxNodes + ").");
+
             nodeIndex[node] = nodes.Count;
             nodes.Add(node);
             queue.Enqueue(node);
@@ -61,7 +144,8 @@ internal static class GraphTopologyBuilder
             ct.ThrowIfCancellationRequested();
             var node = queue.Dequeue();
             var outgoing = await ReadOutgoingAsync(
-                node, nodeIndex, port, routeKeyResolver, configureContext, services, restrictTo, ct).ConfigureAwait(false);
+                node, nodeIndex, port, routeKeyResolver, configureContext, services, restrictTo,
+                options.IncludeSlotPairs, ct).ConfigureAwait(false);
 
             foreach (var edge in outgoing)
             {
@@ -86,6 +170,7 @@ internal static class GraphTopologyBuilder
         Action<CompileContext>? configureContext,
         IWorkflowServiceProvider? services,
         ISet<INodeComponent>? restrictTo,
+        bool includeSlotPairs,
         CancellationToken ct)
     {
         var result = new List<TopologyEdge>();
@@ -113,7 +198,12 @@ internal static class GraphTopologyBuilder
                     if (restrictTo is not null && !restrictTo.Contains(target)) continue;
                     FindSlotPair(node, target, out var senderSlot, out var receiverSlot);
                     result.Add(new TopologyEdge(
-                        node, target, senderSlot, receiverSlot, entry.Key, IsConditional: true));
+                        node,
+                        target,
+                        includeSlotPairs ? senderSlot : null,
+                        includeSlotPairs ? receiverSlot : null,
+                        entry.Key,
+                        IsConditional: true));
                 }
             }
 
@@ -150,7 +240,12 @@ internal static class GraphTopologyBuilder
                     continue;
 
                 result.Add(new TopologyEdge(
-                    node, target, sender, receiver, RouteKey: null, IsConditional: false));
+                    node,
+                    target,
+                    includeSlotPairs ? sender : null,
+                    includeSlotPairs ? receiver : null,
+                    RouteKey: null,
+                    IsConditional: false));
             }
         }
 

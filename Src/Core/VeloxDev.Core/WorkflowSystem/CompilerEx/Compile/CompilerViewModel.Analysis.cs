@@ -14,9 +14,16 @@ public sealed partial class CompilerViewModel
 {
     private async Task ValidatePnfjShapeAsync(INodeComponent start, CancellationToken ct)
     {
-        var topology = await GraphTopologyBuilder
-            .BuildAsync(start, ct, signalPort, compileTimeRouteKeyResolver, compileContextConfigurator, compileServices)
-            .ConfigureAwait(false);
+        var topology = await ResolveTopologyBuilder().BuildAsync(
+            new GraphTopologyRequest(
+                new[] { start },
+                new GraphTopologyOptions(),
+                RestrictTo: null,
+                RouteKeyResolver: compileTimeRouteKeyResolver,
+                ConfigureContext: compileContextConfigurator,
+                SignalPort: signalPort,
+                Services: compileServices),
+            ct).ConfigureAwait(false);
 
         var analysis = ResolveAnalyzer().Analyze(
             topology, new CompilePlanOptions { RequestedMode = GraphMode.Pnfj });
