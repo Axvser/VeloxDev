@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Transactions;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
@@ -18,6 +19,12 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// reuse it for one node at a time. The idempotency key is <c>RunId:Order</c> for a PNFJ drive; a plan drive appends
 /// the loop iteration and redirect pass epoch (<c>RunId:Order:Iteration:PassEpoch</c>), both read from the first
 /// <see cref="NodeInput.Arrivals"/> entry, so the <see cref="INodeDriver"/> signature stays unchanged.
+/// <para>
+/// When the session implements <see cref="ITransactionHost"/> with an enabled coordinator, each attempt opens a
+/// transaction and pushes it ambient for the node body. A clean drive commits it <b>before</b> the output is
+/// registered or a checkpoint is written; a failed drive rolls it back before the retry or redirect path continues.
+/// A committed record replays its stored result instead of driving the node again.
+/// </para>
 /// </remarks>
 public sealed class DefaultNodeDriver : INodeDriver
 {
@@ -97,6 +104,8 @@ public sealed class DefaultNodeDriver : INodeDriver
         // 幂等键：PNFJ 仍是 RunId:Order；计划驱动把循环迭代与重定向趟也带进来，重驱同一逻辑节点才能区分
         // 「同一轮重试」与「新一轮 / 新一趟」。坐标从 NodeInput 的到达里取，接口签名不变。
         var order = info is null ? -1 : info.Order;
+        var iteration = 0;
+        var passEpoch = context.Attempt;
         string idempotencyKey;
         if (plan is null)
         {
@@ -104,8 +113,6 @@ public sealed class DefaultNodeDriver : INodeDriver
         }
         else
         {
-            var iteration = 0;
-            var passEpoch = context.Attempt;
             if (context.Input.Count > 0)
             {
                 var arrival = context.Input.Arrivals[0];
@@ -116,6 +123,19 @@ public sealed class DefaultNodeDriver : INodeDriver
             idempotencyKey = $"{context.RunId ?? string.Empty}:{order}:{iteration}:{passEpoch}";
         }
 
+        // 2PC 只覆盖计划驱动：PNFJ 的幂等键不区分节点，不能作为事务身份。宿主没有 store 时整段跳过。
+        var transactionHost = context as ITransactionHost;
+        var coordinator = transactionHost is { TransactionsEnabled: true } ? transactionHost.Transactions : null;
+        var useTransactions = coordinator is not null && plan is not null;
+        var transactionCoordinates = new TransactionCoordinates(
+            context.RunId ?? string.Empty,
+            idempotencyKey,
+            TransactionNodeKey(node, order),
+            order,
+            RegionPath: string.Empty,
+            iteration,
+            passEpoch);
+
         if (state is not null) state.CurrentNode = node;
         if (state is not null) state.CurrentIdempotencyKey = idempotencyKey;
 
@@ -123,76 +143,170 @@ public sealed class DefaultNodeDriver : INodeDriver
         var failures = 0;
         while (true)
         {
-            var startedAt = Stopwatch.GetTimestamp();
-            await RuntimeEngine.ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeStarted, node, null, TimeSpan.Zero, ct);
+            // 每次尝试一个新事务：重试沿用同一个幂等键，但事务 id 是新的。回放直接短路，不再驱动节点。
+            ITransactionScope? scope = null;
+            IDisposable? ambient = null;
+            if (useTransactions)
+            {
+                scope = await coordinator!.BeginAsync(transactionCoordinates, ct).ConfigureAwait(false);
+                if (scope.IsReplay)
+                {
+                    return new NodeDriveResult(scope.ReplayResult, null, false, null)
+                    {
+                        TransactionId = scope.TransactionId,
+                    };
+                }
 
+                ambient = WorkflowTransaction.Push(scope);
+                transactionHost!.CurrentTransactionId = scope.TransactionId;
+            }
+
+            var startedAt = Stopwatch.GetTimestamp();
             try
             {
-                // Join injection: when compile-time registered inputs are plural (Count > 1), the single-input view
-                // is replaced with a join input whose arrivals are the registered upstream outputs; the declared
-                // count keeps the shape stable even when only one source delivered.
-                if (info?.InputNodes is { Count: > 1 } inputs)
+                await RuntimeEngine.ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeStarted, node, null, TimeSpan.Zero, ct);
+
+                try
                 {
-                    var grouped = context.CollectGroupedInputs(inputs);
-                    var arrivals = new List<InputArrival>(inputs.Count);
-                    foreach (var source in inputs)
-                        if (grouped.TryGetValue(source, out var value))
-                            arrivals.Add(new InputArrival(source: source, edgeId: -1, value: value));
+                    // Join injection: when compile-time registered inputs are plural (Count > 1), the single-input view
+                    // is replaced with a join input whose arrivals are the registered upstream outputs; the declared
+                    // count keeps the shape stable even when only one source delivered.
+                    if (info?.InputNodes is { Count: > 1 } inputs)
+                    {
+                        var grouped = context.CollectGroupedInputs(inputs);
+                        var arrivals = new List<InputArrival>(inputs.Count);
+                        foreach (var source in inputs)
+                            if (grouped.TryGetValue(source, out var value))
+                                arrivals.Add(new InputArrival(source: source, edgeId: -1, value: value));
 
-                    RuntimeEngine.SetInput(context, NodeInput.Many(arrivals, declaredCount: inputs.Count));
-                    RuntimeEngine.ObserveComponent(context, PipelineObservationKind.NodeInputAggregated, node, inputs);
+                        RuntimeEngine.SetInput(context, NodeInput.Many(arrivals, declaredCount: inputs.Count));
+                        RuntimeEngine.ObserveComponent(context, PipelineObservationKind.NodeInputAggregated, node, inputs);
+                    }
+
+                    var nodeTimeout = timeoutCapabilities?.NodeTimeoutPolicy?.TimeoutFor(node, context)
+                                      ?? timeoutCapabilities?.NodeTimeout;
+                    // 只有节点体交给线程池；超时包装、结果登记、观察、重试与检查点仍在本上下文上。
+                    var scheduler = ThreadPoolScheduler.Current;
+                    var result = nodeTimeout is { } bound
+                        ? await ReceiveWithTimeoutAsync(node, context, bound, ct, scheduler)
+                        : await ReceiveBodyAsync(node, context, scheduler, ct);
+
+                    // 报了错 ⇒ 这次驱动视为返回 null（日志已经忠实记下）；只是警告 ⇒ 值照常传下去，提醒不该吃掉结果。
+                    if (state?.ReportedLevel == ExecutionReportLevel.Error) result = null;
+
+                    // 干净返回先在 2PC 里提交，再让引擎登记产物与检查点：提交失败就不会留下「已完成」的执行记录。
+                    // 未提交就失败的驱动（报错、超时、异常）在这里回滚，重定向看到的是一个没有立住效果的节点。
+                    var clean = state?.ReportedLevel is null or ExecutionReportLevel.Warning;
+                    if (scope is not null)
+                    {
+                        if (clean)
+                        {
+                            scope.SetResult(result);
+                            await coordinator!.CommitAsync(scope, ct).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await coordinator!.RollbackAsync(scope, CancellationToken.None).ConfigureAwait(false);
+                        }
+                    }
+
+                    // 本节点的检查点在下一次引擎写 Result 之前保存：先把本次结果写进会话载荷，
+                    // 否则快照里的 Data 会落后一个节点（引擎随后会再写同一个值）。
+                    RuntimeEngine.SetResult(context, result);
+                    context.RegisterOutput(node, result);   // register the output after driving, for downstream join points to aggregate
+                    await RuntimeEngine.ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeSucceeded, node, null, ElapsedSince(startedAt), ct);
+                    // 扇出内部的分支不逐节点保存：检查点在组边界保存一次，避免把半组产物写成恢复点。
+                    // 通用执行器同样接管保存：它的批次/迭代边界才是边缓冲与激活表一致的地方。
+                    if (context is not IBranchExecutionScope &&
+                        (context as RuntimeContext)?.SuppressNodeCheckpoint != true)
+                        await RuntimeEngine.SaveCheckpointAsync(capabilities, state, context, ct);
+                    return new NodeDriveResult(result, state?.ReportedLevel, false, null)
+                    {
+                        TransactionId = scope?.TransactionId,
+                    };
                 }
-
-                var nodeTimeout = timeoutCapabilities?.NodeTimeoutPolicy?.TimeoutFor(node, context)
-                                  ?? timeoutCapabilities?.NodeTimeout;
-                // 只有节点体交给线程池；超时包装、结果登记、观察、重试与检查点仍在本上下文上。
-                var scheduler = ThreadPoolScheduler.Current;
-                var result = nodeTimeout is { } bound
-                    ? await ReceiveWithTimeoutAsync(node, context, bound, ct, scheduler)
-                    : await ReceiveBodyAsync(node, context, scheduler, ct);
-
-                // 报了错 ⇒ 这次驱动视为返回 null（日志已经忠实记下）；只是警告 ⇒ 值照常传下去，提醒不该吃掉结果。
-                if (state?.ReportedLevel == ExecutionReportLevel.Error) result = null;
-
-                // 本节点的检查点在下一次引擎写 Result 之前保存：先把本次结果写进会话载荷，
-                // 否则快照里的 Data 会落后一个节点（引擎随后会再写同一个值）。
-                RuntimeEngine.SetResult(context, result);
-                context.RegisterOutput(node, result);   // register the output after driving, for downstream join points to aggregate
-                await RuntimeEngine.ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeSucceeded, node, null, ElapsedSince(startedAt), ct);
-                // 扇出内部的分支不逐节点保存：检查点在组边界保存一次，避免把半组产物写成恢复点。
-                // 通用执行器同样接管保存：它的批次/迭代边界才是边缓冲与激活表一致的地方。
-                if (context is not IBranchExecutionScope &&
-                    (context as RuntimeContext)?.SuppressNodeCheckpoint != true)
-                    await RuntimeEngine.SaveCheckpointAsync(capabilities, state, context, ct);
-                return new NodeDriveResult(result, state?.ReportedLevel, false, null);
-            }
-            catch (OperationCanceledException)
-            {
-                RuntimeEngine.ObserveComponent(context, PipelineObservationKind.NodeCancelled, node);
-                throw;   // 取消从不重试
-            }
-            catch (Exception ex)
-            {
-                failures++;
-                var elapsed = ElapsedSince(startedAt);
-                await RuntimeEngine.ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeFailed, node, ex.Message, elapsed, ct);
-
-                var delay = await NextRetryAsync(capabilities, context, node, ex, failures, elapsed, ct);
-                if (delay is { } wait)
+                catch (OperationCanceledException)
                 {
-                    // 重试不是新一轮：Attempt 数的是「过图的趟数」，同时是产物表的戳，重试时动它会让汇合聚合跟着变。
-                    context.Log($"[Retry {failures}] {node.GetType().Name}: {ex.Message}");
-                    await RuntimeEngine.ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeRetried, node, failures.ToString(), TimeSpan.Zero, ct);
-                    await Task.Delay(wait, ct);
-                    continue;
+                    if (scope is not null) await RollbackQuietlyAsync(coordinator!, scope).ConfigureAwait(false);
+                    RuntimeEngine.ObserveComponent(context, PipelineObservationKind.NodeCancelled, node);
+                    throw;   // 取消从不重试
                 }
+                catch (TransactionCommitException ex) when (ex.DecisionRecorded)
+                {
+                    // 决策已经落盘：回滚与重试都会重复外部效果。留给执行器按运行失败收尾，记录保持 Committing。
+                    await RuntimeEngine.ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeFailed, node, ex.Message, ElapsedSince(startedAt), CancellationToken.None);
+                    await RuntimeEngine.ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Node, node, ex.Message, ex, CancellationToken.None);
+                    context.RegisterOutput(node, null);
+                    return new NodeDriveResult(null, ExecutionReportLevel.Error, false, ex)
+                    {
+                        TransactionId = scope?.TransactionId,
+                    };
+                }
+                catch (TransactionDecisionRecordedException ex)
+                {
+                    await RuntimeEngine.ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeFailed, node, ex.Message, ElapsedSince(startedAt), CancellationToken.None);
+                    await RuntimeEngine.ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Node, node, ex.Message, ex, CancellationToken.None);
+                    context.RegisterOutput(node, null);
+                    return new NodeDriveResult(null, ExecutionReportLevel.Error, false, ex)
+                    {
+                        TransactionId = scope?.TransactionId,
+                    };
+                }
+                catch (Exception ex)
+                {
+                    // 节点失败 / 准备失败 / 超时：先回滚这次尝试，再走原有的重试与上报路径。
+                    if (scope is not null) await RollbackQuietlyAsync(coordinator!, scope).ConfigureAwait(false);
 
-                await RuntimeEngine.ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Node, node, ex.Message, ex, ct);
-                context.RegisterOutput(node, null);   // 同上：抛异常的这次驱动同样记为「返回 null」
-                // 失败驱动的返回值为 null，引擎据此把链式载荷置空。
-                // 结构化引擎把失败当异常接住再走重定向；通用执行器直接读结果。两者都不必再抛（取消除外）。
-                return new NodeDriveResult(null, ExecutionReportLevel.Error, ex is TimeoutException, ex);
+                    failures++;
+                    var elapsed = ElapsedSince(startedAt);
+                    await RuntimeEngine.ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeFailed, node, ex.Message, elapsed, ct);
+
+                    var delay = await NextRetryAsync(capabilities, context, node, ex, failures, elapsed, ct);
+                    if (delay is { } wait)
+                    {
+                        // 重试不是新一轮：Attempt 数的是「过图的趟数」，同时是产物表的戳，重试时动它会让汇合聚合跟着变。
+                        context.Log($"[Retry {failures}] {node.GetType().Name}: {ex.Message}");
+                        await RuntimeEngine.ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeRetried, node, failures.ToString(), TimeSpan.Zero, ct);
+                        await Task.Delay(wait, ct);
+                        continue;   // 下一轮用同一个幂等键、新的事务 id
+                    }
+
+                    await RuntimeEngine.ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Node, node, ex.Message, ex, ct);
+                    context.RegisterOutput(node, null);   // 同上：抛异常的这次驱动同样记为「返回 null」
+                    // 失败驱动的返回值为 null，引擎据此把链式载荷置空。
+                    // 结构化引擎把失败当异常接住再走重定向；通用执行器直接读结果。两者都不必再抛（取消除外）。
+                    return new NodeDriveResult(null, ExecutionReportLevel.Error, ex is TimeoutException, ex)
+                    {
+                        TransactionId = scope?.TransactionId,
+                    };
+                }
             }
+            finally
+            {
+                ambient?.Dispose();
+                if (transactionHost is not null) transactionHost.CurrentTransactionId = null;
+            }
+        }
+    }
+
+    // 事务记录里的节点身份：有运行时标识就用它，否则用「类型名#驱动序」这个稳定组合。
+    private static string TransactionNodeKey(INodeComponent node, int order)
+        => node is IRuntimeIdentifiable identifiable && !string.IsNullOrEmpty(identifiable.RuntimeId)
+            ? identifiable.RuntimeId
+            : $"{node.GetType().Name}#{order}";
+
+    // 回滚不得盖住节点原本的失败：决策已写的拒绝与资源自己的异常都只记在心里。
+    private static async Task RollbackQuietlyAsync(ITransactionCoordinator coordinator, ITransactionScope scope)
+    {
+        try
+        {
+            await coordinator.RollbackAsync(scope, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (TransactionDecisionRecordedException)
+        {
+        }
+        catch (Exception)
+        {
         }
     }
 

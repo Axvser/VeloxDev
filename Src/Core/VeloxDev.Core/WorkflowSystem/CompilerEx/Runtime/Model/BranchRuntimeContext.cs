@@ -1,5 +1,6 @@
 ﻿using System.Collections.ObjectModel;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.Transactions;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
@@ -29,7 +30,7 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </para>
 /// </summary>
 internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeContext, IInputSettable,
-    IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IBranchExecutionScope, IRunServiceHost
+    IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IBranchExecutionScope, IRunServiceHost, ITransactionHost
 {
     private readonly IRuntimeContext _session = session;
 
@@ -126,6 +127,14 @@ internal sealed class BranchRuntimeContext(IRuntimeContext session) : IRuntimeCo
 
     /// <summary>The stable key of the node this branch most recently drove; branch-local because branches interleave.</summary>
     public string? CurrentIdempotencyKey { get; internal set; }
+
+    /// <summary>The transaction of this branch's current drive; branch-local because branches interleave.</summary>
+    public string? CurrentTransactionId { get; set; }
+
+    // 协调器与开关属于整个运行，只有「当前事务 id」是分支私有的。
+    ITransactionCoordinator? ITransactionHost.Transactions => (_session as ITransactionHost)?.Transactions;
+
+    bool ITransactionHost.TransactionsEnabled => (_session as ITransactionHost)?.TransactionsEnabled ?? false;
 
     /// <inheritdoc />
     public INodeComponent? Target { get => _session.Target; set => _session.Target = value; }

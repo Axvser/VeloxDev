@@ -45,4 +45,14 @@ public sealed class CompensationRecord
 
     /// <summary>The failure or timeout reason, when compensation did not succeed.</summary>
     public string? Diagnostic { get; set; }
+
+    /// <summary>
+    /// The transaction the drive ran in — committed for a post-commit effect, rolled back for a failed one; empty
+    /// when the host did not enable two-phase commits.
+    /// </summary>
+    /// <remarks>
+    /// A compensator for a resource-backed effect passes this id to <see cref="Transactions.IEnlistableResource.RollbackAsync"/>
+    /// (a resource may implement both interfaces) to undo a decision that two-phase commit is no longer allowed to.
+    /// </remarks>
+    public string TransactionId { get; init; } = "";
 }

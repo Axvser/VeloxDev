@@ -12,4 +12,14 @@ public readonly record struct NodeDriveResult(
     object? Value,
     ExecutionReportLevel? ReportedLevel,
     bool TimedOut,
-    Exception? Error);
+    Exception? Error)
+{
+    /// <summary>
+    /// The transaction the drive ran in, when the host enabled two-phase commits; <see langword="null"/> otherwise.
+    /// </summary>
+    /// <remarks>
+    /// Set on both a clean drive and a rolled-back one. The executor copies it into the node's execution and
+    /// compensation records so a compensator can reverse a post-commit effect.
+    /// </remarks>
+    public string? TransactionId { get; init; }
+}

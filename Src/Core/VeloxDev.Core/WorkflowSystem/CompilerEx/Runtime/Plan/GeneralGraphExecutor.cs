@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
+using VeloxDev.WorkflowSystem.Transactions;
 
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
@@ -465,6 +466,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 State = (NodeExecutionState)entry.State,
                 Output = entry.Output,
                 Published = entry.Published,
+                TransactionId = entry.TransactionId,
             };
         }
 
@@ -563,6 +565,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 State = (int)record.State,
                 Output = RuntimeContext.Normalize(record.Output, _table.NodeKeyByComponent),
                 Published = record.Published,
+                TransactionId = record.TransactionId,
             });
         }
 
@@ -593,6 +596,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 Succeeded = record.Succeeded,
                 Scope = (int)record.Scope,
                 Output = RuntimeContext.Normalize(record.Output, _table.NodeKeyByComponent),
+                TransactionId = record.TransactionId,
             });
         }
 
@@ -757,7 +761,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 .ConfigureAwait(false);
 
             var applied = await ApplyAsync(drive, result, inRegion: false, ct).ConfigureAwait(false);
-            FinishExecution(drive, result.Value);
+            FinishExecution(drive, result);
 
             if (!applied)
             {
@@ -978,7 +982,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                     .ConfigureAwait(false);
 
                 var applied = await ApplyAsync(drive, result, inRegion: false, ct).ConfigureAwait(false);
-                FinishExecution(drive, result.Value);
+                FinishExecution(drive, result);
                 if (!applied) return false;
             }
             else
@@ -1031,7 +1035,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                     // 确定性应用：按启动顺序，不按完成顺序。
                     _context.RegisterOutput(prepared[i].Component, results[i].Value);
                     var applied = await ApplyAsync(prepared[i], results[i], inRegion: false, ct).ConfigureAwait(false);
-                    FinishExecution(prepared[i], results[i].Value);
+                    FinishExecution(prepared[i], results[i]);
                     if (!applied) return false;
                     if (_redirectPending)
                     {
@@ -1157,6 +1161,16 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         var value = result.Value;
         var clean = result.Error is null &&
                     result.ReportedLevel is null or ExecutionReportLevel.Warning;
+
+        // 提交决策已写、资源却没提交完：重定向会绕过这笔已经决定的效果，直接按运行失败收尾，留给恢复完成提交。
+        if (!clean &&
+            result.Error is TransactionCommitException { DecisionRecorded: true } or TransactionDecisionRecordedException)
+        {
+            _states[drive.NodeId] = NodeActivationState.Failed;
+            SetViewState(drive.NodeId, NodeActivationState.Failed);
+            await FailRunAsync(null, result.Error.Message, drive.NodeId, ct, ExecutionFailurePhase.Node).ConfigureAwait(false);
+            return false;
+        }
 
         if (!clean)
         {
@@ -1869,7 +1883,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                     .ConfigureAwait(false);
 
                 var applied = await ApplyAsync(drive, result, inRegion: true, ct).ConfigureAwait(false);
-                FinishExecution(drive, result.Value);
+                FinishExecution(drive, result);
                 if (!applied) return false;
 
                 // 迭代内的保存点：Completed 记录与边缓冲已一致，恢复能从这里接上。
@@ -2167,7 +2181,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                     .ConfigureAwait(false);
 
                 var applied = await ApplyAsync(drive, result, inRegion: true, ct).ConfigureAwait(false);
-                FinishExecution(drive, result.Value);
+                FinishExecution(drive, result);
                 if (!applied) return false;
 
                 if (nodeId == region.HeaderNodeId) state.ForceEntry = false;
@@ -3114,24 +3128,25 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     }
 
     // 驱动结束后按节点最终状态落记录：Completed 带产物且已投递；Failed 留待重驱；被重定向作废的驱动不保留。
-    private void FinishExecution(PreparedDrive drive, object? value)
+    private void FinishExecution(PreparedDrive drive, NodeDriveResult result)
     {
         var record = drive.Execution;
         if (record is null) return;
 
+        record.TransactionId = result.TransactionId ?? "";
         var state = _states[drive.NodeId];
         switch (state)
         {
             case NodeActivationState.Completed:
                 record.State = NodeExecutionState.Completed;
-                record.Output = value;
+                record.Output = result.Value;
                 record.Published = true;
-                RegisterCompensation(drive.NodeId, record, value);
+                RegisterCompensation(drive.NodeId, record, result.Value);
                 break;
 
             case NodeActivationState.Failed:
                 record.State = NodeExecutionState.Failed;
-                record.Output = value;
+                record.Output = result.Value;
                 record.Published = false;
                 // 失败的驱动可能已经产生部分效果，同样可补偿；输出按 null 登记。
                 RegisterCompensation(drive.NodeId, record, null);
@@ -3182,6 +3197,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             Iteration = execution.Iteration,
             PassEpoch = execution.PassEpoch,
             Output = output,
+            TransactionId = execution.TransactionId,
         });
     }
 
@@ -3327,6 +3343,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 PassEpoch = saved.PassEpoch,
                 Output = saved.Output,
                 Scope = (CompensationScope)saved.Scope,
+                TransactionId = saved.TransactionId,
             });
         }
     }
