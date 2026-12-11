@@ -557,6 +557,44 @@ public class ArchiveDiagnosticsTests
     public void SeveralPublicConstructors_AreReported()
         => AssertReports("VELOX_JSON_CTOR002", SeveralPublicConstructors);
 
+    private const string AConstructorWithTwoTimingRisks = """
+        using VeloxDev.Serialization;
+
+        namespace Probe;
+
+        [Archivable]
+        public class Model
+        {
+            public Model(string name)
+            {
+                Name = name.Trim();
+                Initialize();
+            }
+
+            public string? Name { get; set; }
+
+            private void Initialize()
+            {
+            }
+        }
+        """;
+
+    /// <summary>The diagnostic is the explanation: one line per timing point, and a location on each.</summary>
+    [TestMethod]
+    public void TheRiskDiagnostic_ListsEveryTimingPoint()
+    {
+        var (diagnostics, _) = GeneratorProbe.Run(new VeloxJson(), AConstructorWithTwoTimingRisks, "Probe");
+
+        var diagnostic = diagnostics.Single(d => d.Id == "VELOX_JSON_CTOR003");
+        var message = diagnostic.GetMessage();
+
+        StringAssert.Contains(message, "name.Trim()");
+        StringAssert.Contains(message, "Initialize()");
+        StringAssert.Contains(message, "line ");
+        Assert.AreEqual(2, diagnostic.AdditionalLocations.Count,
+            "the transformed assignment and the called statement are additional locations");
+    }
+
     private static void AssertReports(string id, string source)
     {
         var (diagnostics, _) = GeneratorProbe.Run(new VeloxJson(), source, "Probe");

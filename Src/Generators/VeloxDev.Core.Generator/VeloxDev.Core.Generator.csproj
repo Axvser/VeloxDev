@@ -24,6 +24,8 @@
 		<!-- 4.4 起才有 `ISymbol.IsRequired`；编译器合成的 `[RequiredMember]` 在源码符号上看不到，
 		     所以检测 required 成员没有别的路。4.8 是 .NET 8 SDK 自带的编译器版本，消费方不会因此抬高门槛。 -->
 		<PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" PrivateAssets="all" />
+		<!-- The code fix providers compile against the IDE's workspaces assemblies; they are not packed. -->
+		<PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="4.8.0" PrivateAssets="all" />
 	</ItemGroup>
 
 	<!-- 诊断 ID 的发布跟踪：`EnforceExtendedAnalyzerRules` 打开的 RS2008 要的就是这两份文件。

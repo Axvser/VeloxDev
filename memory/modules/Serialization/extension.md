@@ -97,3 +97,5 @@
 分析器 `VELOX_JSON_CTOR003`（Warning）会指出不纯的构造器：参数转换/计算、方法调用、事件订阅、控制流、`this(...)`/`base(...)`、目标 setter 有逻辑。多个 public 构造器报 `VELOX_JSON_CTOR002`；没有可用构造路径报 `VELOX_JSON_CTOR001`（Info）。
 
 **构造器独有赋值的 get-only 成员读不回来**：它们不进文档，加载后是默认值。构造器是纯赋值时这没有副作用；有实际的转换/调用时分析器会警告。读侧会先回填构造器初始化过的可写成员，再回填其余成员，避免 setter 的时序错误。AOT 已验证 `Activator` 形态可用。
+
+`VELOX_JSON_CTOR003` 的**消息本身**逐条列出现有构造器的时序点（行号 + 表达式/语句），`AdditionalLocations` 指向每个点；`VELOX_JSON_CTOR001/002/003` 的 lightbulb 只提供两条：**给类型的归档成员加 `[Archive(ArchiveOptions.IgnoreField)]`**（这个类型不是文档状态）或**文件级 `#pragma warning disable`**（显式接受）。**不提供“补 public 无参构造”的修补**——那只是把同一组默认值换成另一条构造路径，纯赋值/转换/业务触发的判断仍留给开发者。`CodeFixes/ArchiveConstructorCodeFixProvider.cs`；`ArchiveCodeFixTests` 钉住两条修补与“没有加构造器动作”。

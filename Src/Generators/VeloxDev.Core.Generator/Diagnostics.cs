@@ -246,17 +246,19 @@ namespace VeloxDev.Generators
             isEnabledByDefault: true);
 
         /// <summary>
-        /// The constructor the archive activates does more than assign its parameters to members.
+        /// The constructor the archive activates does more than assign its parameters to members; the message
+        /// lists every such point with its line.
         /// </summary>
         /// <remarks>
         /// Warning rather than error: the document still loads, but the constructor runs with default arguments,
         /// so a transformation, validation, call or subscription sees the wrong values and may leave effects
-        /// behind. The point is to surface that at build time rather than as a half-built instance at load time.
+        /// behind. The diagnostic's additional locations are the risky expressions/statements, so the IDE can
+        /// highlight them alongside the constructor itself.
         /// </remarks>
         public static readonly DiagnosticDescriptor RiskyArchiveConstructor = new(
             id: "VELOX_JSON_CTOR003",
             title: "Archive constructor is not a pure initializer",
-            messageFormat: "The archive constructor '{1}' for '{0}' is not a pure initializer: {2}. The load constructs it with default arguments and then assigns writable members, so the restored instance may differ.",
+            messageFormat: "The archive constructor '{1}' for '{0}' is not a pure initializer. The load constructs it with default arguments, then assigns writable members, so these points run with defaults or in a different order: {2}.",
             category: JsonCategory,
             defaultSeverity: DiagnosticSeverity.Warning,
             isEnabledByDefault: true);
