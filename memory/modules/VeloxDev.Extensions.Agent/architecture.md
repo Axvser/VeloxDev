@@ -281,7 +281,7 @@ Agent 的可选 seam 从树绑定的 graph scope 解析，入口是 `AgentServic
 
 ## 七、平台差异
 
-**本模块没有平台差异轴。** `netstandard2.0;net8.0`（`VeloxDev.Extensions.Agent.csproj` 的 `<TargetFrameworks>`），只依赖 `SynchronizationContext` 抽象，七家 GUI 一视同仁。
+**本模块没有平台差异轴。** `netstandard2.0;net8.0;net11.0`（`VeloxDev.Extensions.Agent.csproj` 的 `<TargetFrameworks>`），只依赖 `SynchronizationContext` 抽象，七家 GUI 一视同仁。
 
 平台差异出现在**宿主接线**上：各家 demo 自己决定把 agent 面板、MCP 状态面板挂在哪、用什么对话框实现 `RequestSelection` / `RequestConfirmation`。要照抄接线方式看 `Examples/Workflow/Avalonia/Demo/Views/Workflow/WorkflowView.axaml.cs`、`Examples/Workflow/Blazor/Demo/Demo/Components/Pages/Workflow.razor.cs`、`Examples/Workflow/Jalium/Demo/MainWindow.cs` 三家。平台侧的通用陷阱见 `memory/modules/TransitionSystem/adapters/<平台>.md` 与 `memory/modules/WorkflowSystem/adapters/<平台>.md`，此处不重复。
 

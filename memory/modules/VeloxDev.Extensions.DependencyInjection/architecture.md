@@ -1,6 +1,6 @@
 ﻿# VeloxDev.Extensions.DependencyInjection — 架构
 
-> 代码：`Src/Extensions/VeloxDev.Extensions.DependencyInjection/` 与 `Src/Core/VeloxDev.Core/WorkflowSystem/Hosting/`。目标 `netstandard2.0;net8.0`。
+> 代码：`Src/Extensions/VeloxDev.Extensions.DependencyInjection/` 与 `Src/Core/VeloxDev.Core/WorkflowSystem/Hosting/`。目标 `netstandard2.0;net8.0;net11.0`。
 
 ## Scope 归属
 
