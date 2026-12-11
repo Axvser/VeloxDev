@@ -269,7 +269,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 - **`SetEnumSlotCollection` 的非枚举路径**（`WorkflowAgentToolkit.cs`）：`TypeIntrospector.ResolveType(nonEnumTypeName)` 走的是 AI 闭世界，紧接着 `VeloxJsonSerializer.Deserialize(json, targetType)` 走的是归档闭世界。provider 是普通类（既不是组件也不是 `[VeloxProperty]` 持有者），**必须自己带 `[Archivable]`**。缺了它引擎会报「has no registered JSON reader」，现在这句直接点名 `[Archivable]`。
 - **`ComponentPatcher` / `CommandInvoker` 的枚举参数**：工具面**写**枚举用名字（`AppendScalarProperties`、`WorkflowStateTracker` 都写 `ToString()`），而归档引擎的运行期读法**刻意没有枚举分支**（`TryReadScalar` 对 enum 返回 null，生成的 reader 才用强制转换）。于是 `PatchNodeProperties {"CompileMode":"Static"}` —— 写在 `EnumSelectorNodeViewModel` 自己的 `[AgentContext]` 里的例子 —— 直接抛。**修在工具层**：`AgentJsonValue.Convert` 就地认名字或底层整数，引擎那条「没有独立枚举读法」的设计不动。
-- **`VeloxJsonValue.From(context.Data)`**：运行载荷是宿主的业务对象，可以是任何一个归档不认识的类型，然后整个状态调用变成错误信封。`WorkflowAgentToolkit.DataJson` 现在兜底成文本。
+- **`VeloxJsonValue.From(context.Result)`**：运行载荷是宿主的业务对象，可以是任何一个归档不认识的类型，然后整个状态调用变成错误信封。`WorkflowAgentToolkit.DataJson` 现在兜底成文本。
 
 ### 两条收录规则
 
@@ -409,7 +409,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 资源是**每个程序集各自**的：生成器只遍历当前编译，别家的类型解析不到。`VeloxDev.Core.Generator.targets`、`Src/Directory.Build.targets`、`Examples/Directory.Build.targets` 按 `**/*.agentcontext.xml` 收成 `AdditionalFiles`；同一路径被加两次时 `AIContextXml.Parse` 去重。框架自己的说明在 `Src/Core/VeloxDev.Core/Assets/VeloxDev.Core.agentcontext.xml`，由 `VeloxDev.Core.csproj` 显式收 —— 资源已在项目目录内，约定 glob 也能覆盖。
 
-该文件的英文条目都不写 `language`（默认 English）：框架说明只有英文，中文请求由 `AgentTextSelection.Select` 整体回退到英文。资源不重写继承关系已经表达过的说明 —— 类的继承成员由 `AIContextDirectory.MembersAcross` 沿基类链合并，接口的基契约由每个渲染块里的 `Base Interfaces` 列出；四个 `*DefaultViewModel` 在资源里没有条目，`TaskContext` 只留类型说明、不重写 `Data`/`Sender`/`Receiver`。
+该文件的英文条目都不写 `language`（默认 English）：框架说明只有英文，中文请求由 `AgentTextSelection.Select` 整体回退到英文。资源不重写继承关系已经表达过的说明 —— 类的继承成员由 `AIContextDirectory.MembersAcross` 沿基类链合并，接口的基契约由每个渲染块里的 `Base Interfaces` 列出；四个 `*DefaultViewModel` 在资源里没有条目，`TaskContext` 只留类型说明、不重写 `Input`/`Value`/`Sender`/`Receiver`。
 
 ## 八、Agent 节点选中：动态提示词，不是新工具
 
