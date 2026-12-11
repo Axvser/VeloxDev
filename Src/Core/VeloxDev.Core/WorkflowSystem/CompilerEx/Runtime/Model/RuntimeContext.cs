@@ -10,9 +10,10 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// shared context (UID / sequence / logs / shared variables) plus execution position and decision
 /// state (maintained by the engine, bound to UI progress).
 /// Inherits <see cref="ITaskContext"/>: the compiler passes this session object directly into
-/// <see cref="INodeHelper.ReceiveAsync"/> and writes <see cref="Data"/> per node.
+/// <see cref="INodeHelper.ReceiveAsync"/>, writing <see cref="Input"/> per node and <see cref="Result"/> after each
+/// drive.
 /// </summary>
-public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IRunServiceHost, IPlanRuntimeState, ITokenContext
+public sealed partial class RuntimeContext : IRuntimeContext, IInputSettable, IIdempotentTaskContext, IRuntimeServices, IRuntimeState, IRunServiceHost, IPlanRuntimeState
 {
     /// <summary>The run-scoped provider attached by the DI package; <c>null</c> when no container is used.</summary>
     public IWorkflowServiceProvider? Services { get; set; }
@@ -56,12 +57,6 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
     /// boundaries instead, where its edge buffers and activation table are consistent with the completed outputs.
     /// </summary>
     internal bool SuppressNodeCheckpoint { get; set; }
-
-    /// <summary>The token driving the current sequential node, for <see cref="ITokenContext"/>.</summary>
-    internal WorkflowToken? CurrentToken { get; set; }
-
-    /// <summary>The edge values feeding the current sequential node, for <see cref="ITokenContext"/>.</summary>
-    internal IReadOnlyDictionary<int, object?>? CurrentEdgeValues { get; set; }
 
     /// <summary>Runtime execution session — always false (only the compile phase is true).</summary>
     public bool IsCompilePhase => false;
@@ -127,9 +122,17 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
     [VeloxProperty] private int _currentOrder = -1;
 
     // ── Data-flow payload (injected per node by the compiler while driving; exposed as ITaskContext) ──
-    [VeloxProperty] private object? _data;
+    // Input is the node's delivery; Seed is the host's entry value; Result is the current (and final) payload.
+    [VeloxProperty] private object? _seed;
+    [VeloxProperty] private object? _result;
     [VeloxProperty] private ISlotComponent? _sender;
     [VeloxProperty] private ISlotComponent? _receiver;
+
+    /// <summary>The node's input for the current drive.</summary>
+    public NodeInput Input { get; set; }
+
+    /// <summary>The edge payload; a compiled drive never sets the slot pair, so it is always null.</summary>
+    public object? Value => null;
 
     // Shared variables (blackboard): readable/writable by nodes, the engine, and the UI; not directly
     // UI-bound, accessed through methods
@@ -443,7 +446,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
                 RunId = RunId,
                 Attempt = Attempt,
                 ActiveRedirectTarget = ActiveRedirectTarget,
-                Data = Normalize(Data, keys),
+                Data = Normalize(Result, keys),
                 Outputs = outputs,
                 // shape/types 在一次运行里不变；快照共享它们，调用方按只读使用。
                 Shape = CheckpointShape ?? [],
@@ -456,18 +459,37 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
         }
     }
 
-    // 汇合载荷是按「节点引用」键的字典 ⇒ 写进检查点前必须换成节点键：引用写不进文件，而序列化会顺着它把
-    // 整棵树拖进去（与 CompiledGraphEx 排除 Parent 同一个坑）。运行中的对象不动，只换快照里这一份。
+    // 汇合载荷与节点输入都按「节点引用」携带来源 ⇒ 写进检查点前必须换成节点键：引用写不进文件，而序列化会顺着
+    // 它把整棵树拖进去（与 CompiledGraphEx 排除 Parent 同一个坑）。运行中的对象不动，只换快照里这一份。
+    // NodeInput 变成一份与拓扑无关的字典：声明形状 + 每个到达的来源键 / 边键 / 值 / token 字段。
     private static object? Normalize(object? value, IReadOnlyDictionary<INodeComponent, string>? keys)
     {
-        if (value is not IGroupData group || keys is null) return value;
-        var map = new Dictionary<string, object?>();
-        foreach (var entry in group)
+        if (value is not NodeInput input || keys is null) return value;
+
+        var arrivals = new List<object?>(input.Count);
+        foreach (var arrival in input.Arrivals)
         {
-            if (keys.TryGetValue(entry.Key, out var key))
-                map[key] = Normalize(entry.Value, keys);
+            arrivals.Add(new Dictionary<string, object?>
+            {
+                ["source"] = arrival.Source is not null && keys.TryGetValue(arrival.Source, out var sourceKey)
+                    ? sourceKey
+                    : null,
+                ["edgeId"] = arrival.EdgeId,
+                ["edgeKey"] = arrival.EdgeKey,
+                ["value"] = Normalize(arrival.Value, keys),
+                ["tokenId"] = arrival.Token?.TokenId,
+                ["rootTokenId"] = arrival.Token?.RootTokenId,
+                ["iteration"] = arrival.Iteration,
+                ["isBackEdge"] = arrival.IsBackEdge,
+            });
         }
-        return map;
+
+        return new Dictionary<string, object?>
+        {
+            ["isJoin"] = input.IsJoin,
+            ["declaredCount"] = input.DeclaredCount,
+            ["arrivals"] = arrivals,
+        };
     }
 
     /// <summary>Raised when <see cref="LogWriter"/> throws. The line is still kept in <see cref="Logs"/> and the run
@@ -567,7 +589,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
     /// </summary>
     /// <remarks>
     /// The engine writes it on whichever context it is driving with, so a fan-out's branches keep their own — see
-    /// <see cref="BranchRuntimeContext.CurrentNode"/>, and the same reason <see cref="Data"/> is branch-local.
+    /// <see cref="BranchRuntimeContext.CurrentNode"/>, and the same reason <see cref="Input"/> is branch-local.
     /// </remarks>
     internal INodeComponent? CurrentNode { get; set; }
 
@@ -646,8 +668,8 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
         }
     }
 
-    // 重定向那一趟会跳过目标之前的节点，但它们的产物仍是这一趟的输入。按驱动顺序把这些产物补回 Data，
-    // 目标才拿得到与上一趟相同的载荷；这里刻意不套「本趟 / 保留前缀」的过滤 —— 要取的正是上一趟的条目。
+    // 重定向那一趟会跳过目标之前的节点，但它们的产物仍是这一趟的输入。按驱动顺序把这些产物补回链式载荷，
+    // 目标才拿得到与上一趟相同的输入；这里刻意不套「本趟 / 保留前缀」的过滤 —— 要取的正是上一趟的条目。
     internal bool TryGetRegisteredOutput(INodeComponent node, out object? value)
     {
         lock (_stateGate)
@@ -754,7 +776,7 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
     Task IRuntimeState.ReportNodeAsync(INodeComponent? node, ExecutionReportLevel level, string message)
         => ReportNodeAsync(node, level, message);
 
-    // ── IPlanRuntimeState / ITokenContext: plan-specific views, forwarded to the executor ──
+    // ── IPlanRuntimeState: plan-specific views, forwarded to the executor ──
     private static readonly ITokenBag EmptyTokenBag = new PlanTokenBag();
     private static readonly IReadOnlyDictionary<int, int> EmptyLoopIterations =
         new ReadOnlyDictionary<int, int>(new Dictionary<int, int>());
@@ -770,21 +792,4 @@ public sealed partial class RuntimeContext : IRuntimeContext, IIdempotentTaskCon
 
     NodeActivationState IPlanRuntimeState.GetNodeState(INodeComponent node)
         => PlanState?.GetNodeState(node) ?? NodeActivationState.Inactive;
-
-    long ITokenContext.TokenId => CurrentToken?.TokenId ?? -1;
-
-    long ITokenContext.RootTokenId => CurrentToken?.RootTokenId ?? -1;
-
-    int ITokenContext.Iteration => CurrentToken?.Iteration ?? 0;
-
-    int ITokenContext.PassEpoch => CurrentToken?.PassEpoch ?? Attempt;
-
-    bool ITokenContext.TryGetEdgeValue(int edgeId, out object? value)
-    {
-        if (CurrentEdgeValues is { } values && values.TryGetValue(edgeId, out value))
-            return true;
-
-        value = null;
-        return false;
-    }
 }

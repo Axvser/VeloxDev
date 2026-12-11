@@ -19,13 +19,14 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// ordered by <c>(Order, Epoch, Sequence)</c> and driven in batches capped by
 /// <see cref="IRuntimeServices.MaxParallelBranches"/>. Branches are interleaved async operations on the host's
 /// synchronization context, never thread-pool work: no <c>Task.Run</c>. Results are applied in launch order, so the
-/// final output registry and <see cref="ITaskContext.Data"/> are reproducible.
+/// final output registry and the session's <see cref="ITaskContext.Input"/> / <c>Result</c> are reproducible.
 /// </para>
 /// <para>
-/// <b>Data invariant.</b> Zero arrivals use the run seed; one arrival is the raw value (chain-compatible); more than
-/// one is a <see cref="PlanGroupData"/> that is both node-keyed (<see cref="IGroupData"/>) and edge/token-keyed
-/// (<see cref="IEdgeGroupData"/>). The node driver is always <see cref="DefaultNodeDriver"/>; this type only builds
-/// the input view and the surrounding scheduling.
+/// <b>Input invariant.</b> A node with no incoming edges, or a loop header seeded before its first arrival, receives
+/// a single-arrival entry input built from the run seed. A node with declared incoming edges receives a
+/// <see cref="NodeInput"/> join built from the edge buffers; its shape follows the declared count, never the active
+/// count. The node driver is always <see cref="DefaultNodeDriver"/>; this type only builds the input view and the
+/// surrounding scheduling.
 /// </para>
 /// <para>
 /// <b>Loops.</b> A strongly connected component is driven as a unit by <c>RunRegionAsync</c>. A back edge that is
@@ -199,7 +200,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         }
 
         _view = new PlanRuntimeStateView(plan);
-        _seed = context.Data;
+        _seed = RuntimeEngine.SeedOf(context);
 
         _regionEntryEdges = [];
         _regionRestartPending = false;
@@ -474,7 +475,14 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 var tasks = new Task<NodeDriveResult>[prepared.Count];
                 for (var i = 0; i < prepared.Count; i++)
                 {
-                    branches[i] = new BranchRuntimeContext(_context) { Data = prepared[i].Data, RedirectRequested = false };
+                    var initial = prepared[i].Input.Count == 1 ? prepared[i].Input.Value : null;
+                    branches[i] = new BranchRuntimeContext(_context)
+                    {
+                        Input = prepared[i].Input,
+                        Seed = initial,
+                        Result = initial,
+                        RedirectRequested = false,
+                    };
                     tasks[i] = _driver.DriveAsync(
                         prepared[i].Node, null, branches[i], DriverPlan(prepared[i].Plan), ct);
                 }
@@ -492,7 +500,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
                 if (!_redirectPending && prepared.Count > 0)
                 {
-                    _context.Data = results[prepared.Count - 1].Value;
+                    RuntimeEngine.SetResult(_context, results[prepared.Count - 1].Value);
                     _context.CurrentOrder = prepared[prepared.Count - 1].Plan.Order;
                 }
             }
@@ -529,42 +537,31 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             }
         }
 
-        var values = new Dictionary<int, object?>();
-        foreach (var arrival in arrivals) values[arrival.EdgeId] = arrival.Value;
-
-        object? data;
-        if (seedHeader)
+        NodeInput input;
+        if (seedHeader || plan.Incoming.Count == 0)
         {
-            data = _seed;
+            // 入口种子：有 seed 时是一个单到达，没有时是空输入。
+            input = _seed is null
+                ? NodeInput.Empty
+                : NodeInput.Single(new InputArrival(value: _seed));
         }
-        else if (plan.Incoming.Count == 0)
+        else if (plan.Incoming.Count == 1)
         {
-            data = _seed;
-        }
-        else if (arrivals.Count == 0)
-        {
-            data = null;
-        }
-        else if (arrivals.Count == 1)
-        {
-            data = arrivals[0].Value;
+            // 声明只有一个输入 ⇒ 单输入形状；没有到达时是空输入。
+            input = arrivals.Count == 0
+                ? NodeInput.Empty
+                : NodeInput.Single(ToArrival(arrivals[0]));
         }
         else
         {
-            var byNode = new Dictionary<INodeComponent, object?>(
-                WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
-            foreach (var arrival in arrivals)
-                if (!byNode.ContainsKey(arrival.SourceNode)) byNode[arrival.SourceNode] = arrival.Value;
-
-            data = new PlanGroupData(
-                new ReadOnlyDictionary<INodeComponent, object?>(byNode),
-                new ReadOnlyDictionary<int, object?>(values),
-                arrivals
-                    .Select(arrival => new WorkflowToken(
-                        arrival.TokenId, arrival.RootTokenId, arrival.Iteration, arrival.PassEpoch,
-                        arrival.EdgeId, arrival.SourceNode))
-                    .ToList());
+            // 声明多个输入 ⇒ 汇合形状固定；即使只有 0 或 1 个到达，Many 也不折叠。
+            var mapped = new List<InputArrival>(arrivals.Count);
+            foreach (var arrival in arrivals) mapped.Add(ToArrival(arrival));
+            input = NodeInput.Many(mapped, declaredCount: plan.Incoming.Count);
         }
+
+        // 条件边的编译期掩码随输入一起交给节点；运行时到达/死亡位图仍是执行器自己的状态。
+        input = input with { Activation = plan.Activation };
 
         var token = arrivals.Count > 0
             ? new WorkflowToken(
@@ -572,19 +569,32 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
                 arrivals[0].EdgeId, arrivals[0].SourceNode)
             : NewEntryToken();
 
-        return new PreparedDrive(plan.Node, plan, data, token, values);
+        return new PreparedDrive(plan.Node, plan, input, token);
+    }
+
+    // 边到达 → 节点输入到达：来源、边键、循环迭代与 token 都随到达带过去。
+    private InputArrival ToArrival(EdgeArrival arrival)
+    {
+        var edgeKey = _edgeKeyById.TryGetValue(arrival.EdgeId, out var key) ? key : string.Empty;
+        var isBackEdge = _edgeByKey.TryGetValue(edgeKey, out var edge) && edge.IsBackEdge;
+
+        return new InputArrival(
+            source: arrival.SourceNode,
+            edgeId: arrival.EdgeId,
+            edgeKey: edgeKey,
+            value: arrival.Value,
+            token: new WorkflowToken(
+                arrival.TokenId, arrival.RootTokenId, arrival.Iteration, arrival.PassEpoch,
+                arrival.EdgeId, arrival.SourceNode),
+            iteration: arrival.Iteration,
+            isBackEdge: isBackEdge);
     }
 
     private void SetSequentialDrive(PreparedDrive drive)
     {
         // 报告级别按每次驱动重置：上一个节点的 Error()/Warn() 不能影响这一个。
         _context.RedirectRequested = false;
-        _context.Data = drive.Data;
-        if (_runtime is not null)
-        {
-            _runtime.CurrentToken = drive.Token;
-            _runtime.CurrentEdgeValues = new Dictionary<int, object?>(drive.EdgeValues);
-        }
+        RuntimeEngine.SetInput(_context, drive.Input);
     }
 
     // 运行必须停止时返回 false（失败或已应用重定向）。
@@ -626,7 +636,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
         _states[drive.Node] = NodeActivationState.Completed;
         SetViewState(drive.Node, NodeActivationState.Completed);
-        _context.Data = value;
+        RuntimeEngine.SetResult(_context, value);
         _context.CurrentOrder = drive.Plan.Order;
 
         // 按应用顺序重新登记：并行批次要留下与顺序运行相同的产物顺序。
@@ -1618,22 +1628,18 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
     private sealed class PreparedDrive
     {
-        public PreparedDrive(
-            INodeComponent node, NodePlan plan, object? data, WorkflowToken token,
-            Dictionary<int, object?> edgeValues)
+        public PreparedDrive(INodeComponent node, NodePlan plan, NodeInput input, WorkflowToken token)
         {
             Node = node;
             Plan = plan;
-            Data = data;
+            Input = input;
             Token = token;
-            EdgeValues = edgeValues;
         }
 
         public INodeComponent Node { get; }
         public NodePlan Plan { get; }
-        public object? Data { get; }
+        public NodeInput Input { get; }
         public WorkflowToken Token { get; }
-        public Dictionary<int, object?> EdgeValues { get; }
     }
 
     private enum RegionReadiness { Wait, Ready, Skip }

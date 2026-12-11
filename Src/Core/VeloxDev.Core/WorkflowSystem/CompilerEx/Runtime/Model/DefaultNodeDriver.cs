@@ -98,8 +98,7 @@ public sealed class DefaultNodeDriver : INodeDriver
         if (state is not null) state.CurrentNode = node;
         if (state is not null) state.CurrentIdempotencyKey = idempotencyKey;
 
-        // 节点即将收到的载荷。留一份是为了重试从同一个输入开始，而不是接着失败那次留下的半成品。
-        var input = context.Data;
+        // 节点输入由引擎按每次驱动备好；Input 不可变，重试直接重驱同一个输入，不必另存副本。
         var failures = 0;
         while (true)
         {
@@ -108,12 +107,18 @@ public sealed class DefaultNodeDriver : INodeDriver
 
             try
             {
-                // Join injection: when compile-time registered inputs are plural (Count > 1) → the bare Data is
-                // overridden with a read-only "source Node → output" dictionary; the node reads each upstream
-                // result in ReceiveAsync via context.Data is IGroupData.
+                // Join injection: when compile-time registered inputs are plural (Count > 1), the single-input view
+                // is replaced with a join input whose arrivals are the registered upstream outputs; the declared
+                // count keeps the shape stable even when only one source delivered.
                 if (info?.InputNodes is { Count: > 1 } inputs)
                 {
-                    context.Data = new GroupData(context.CollectGroupedInputs(inputs));
+                    var grouped = context.CollectGroupedInputs(inputs);
+                    var arrivals = new List<InputArrival>(inputs.Count);
+                    foreach (var source in inputs)
+                        if (grouped.TryGetValue(source, out var value))
+                            arrivals.Add(new InputArrival(source: source, edgeId: -1, value: value));
+
+                    RuntimeEngine.SetInput(context, NodeInput.Many(arrivals, declaredCount: inputs.Count));
                     RuntimeEngine.ObserveComponent(context, PipelineObservationKind.NodeInputAggregated, node, inputs);
                 }
 
@@ -127,7 +132,6 @@ public sealed class DefaultNodeDriver : INodeDriver
                 if (state?.ReportedLevel == ExecutionReportLevel.Error) result = null;
 
                 context.RegisterOutput(node, result);   // register the output after driving, for downstream join points to aggregate
-                context.Data = result;
                 await RuntimeEngine.ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeSucceeded, node, null, ElapsedSince(startedAt), ct);
                 // 扇出内部的分支不逐节点保存：检查点在组边界保存一次，避免把半组产物写成恢复点。
                 // 通用执行器同样接管保存：它的批次/迭代边界才是边缓冲与激活表一致的地方。
@@ -154,13 +158,12 @@ public sealed class DefaultNodeDriver : INodeDriver
                     context.Log($"[Retry {failures}] {node.GetType().Name}: {ex.Message}");
                     await RuntimeEngine.ObserveAsync(capabilities, state, context, ExecutionObservationKind.NodeRetried, node, failures.ToString(), TimeSpan.Zero, ct);
                     await Task.Delay(wait, ct);
-                    context.Data = input;
                     continue;
                 }
 
                 await RuntimeEngine.ReportErrorAsync(capabilities, state, context, bindings, ExecutionFailurePhase.Node, node, ex.Message, ex, ct);
                 context.RegisterOutput(node, null);   // 同上：抛异常的这次驱动同样记为「返回 null」
-                context.Data = null;
+                // 失败驱动的返回值为 null，引擎据此把链式载荷置空。
                 // 结构化引擎把失败当异常接住再走重定向；通用执行器直接读结果。两者都不必再抛（取消除外）。
                 return new NodeDriveResult(null, ExecutionReportLevel.Error, ex is TimeoutException, ex);
             }

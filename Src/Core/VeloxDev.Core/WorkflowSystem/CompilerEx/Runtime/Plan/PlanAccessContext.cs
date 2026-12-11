@@ -6,11 +6,11 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 // 独立小对象而不是复用会话：并行分支不能互相覆盖 Sender/Receiver。
 internal sealed class PlanAccessContext : IAccessContext
 {
-    public PlanAccessContext(ISlotComponent? sender, ISlotComponent? receiver, object? data)
+    public PlanAccessContext(ISlotComponent? sender, ISlotComponent? receiver, object? value)
     {
         Sender = sender;
         Receiver = receiver;
-        Data = data;
+        Value = value;
     }
 
     public bool IsCompilePhase => false;
@@ -19,5 +19,5 @@ internal sealed class PlanAccessContext : IAccessContext
 
     public ISlotComponent? Receiver { get; }
 
-    public object? Data { get; }
+    public object? Value { get; }
 }

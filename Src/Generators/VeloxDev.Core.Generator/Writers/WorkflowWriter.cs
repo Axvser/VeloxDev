@@ -997,7 +997,7 @@ namespace VeloxDev.Generators.Writers
                     }
                     protected virtual async {{TaskFullName}}<{{ObjectFullName}}?> Receive({{ObjectFullName}}? parameter, {{CancellationTokenFullName}} ct)
                     {
-                        var ctx = parameter as {{NAMESPACE_VELOX_WORKFLOW}}.ITaskContext ?? new {{NAMESPACE_VELOX_WORKFLOW}}.TaskContext(parameter);
+                        var ctx = parameter as {{NAMESPACE_VELOX_WORKFLOW}}.ITaskContext ?? new {{NAMESPACE_VELOX_WORKFLOW}}.TaskContext({{NAMESPACE_VELOX_WORKFLOW}}.NodeInput.Single(new {{NAMESPACE_VELOX_WORKFLOW}}.InputArrival(value: parameter)));
                         return await Helper.ReceiveAsync(ctx, ct);
                     }
                     protected virtual async {{TaskFullName}} Broadcast({{ObjectFullName}}? parameter, {{CancellationTokenFullName}} ct)

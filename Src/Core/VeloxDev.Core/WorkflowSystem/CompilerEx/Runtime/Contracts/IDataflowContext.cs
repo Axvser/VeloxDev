@@ -4,7 +4,7 @@ using VeloxDev.WorkflowSystem;
 namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 
 
-/// <summary>The chained payload and the output registry used by join points.</summary>
+/// <summary>The output registry used to build a join point's <see cref="NodeInput"/>.</summary>
 public interface IDataflowContext
 {
     /// <summary>Registers a node's output for this run (a failed drive registers <see langword="null"/>).</summary>

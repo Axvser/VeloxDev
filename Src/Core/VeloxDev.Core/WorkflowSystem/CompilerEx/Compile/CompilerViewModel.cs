@@ -277,8 +277,8 @@ public sealed partial class CompilerViewModel
                 if (node is not null)
                 {
                     // Join registration: write each branch exit (input source) into JoinInputs so the node's
-                    // compile identity can backfill InputNodes, and the runtime aggregates them into a GroupData
-                    // injected as Data. Single-input joins keep bare Data chaining semantics.
+                    // compile identity can backfill InputNodes, and the runtime aggregates them into a NodeInput
+                    // join input. Single-input nodes keep single-arrival chain semantics.
                     var distinctExits = exits.Where(e => e is not null)
                         .Cast<INodeComponent>()
                         .Distinct(WorkflowReferenceEqualityComparer<INodeComponent>.Instance)
