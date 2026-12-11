@@ -7,8 +7,8 @@ namespace Demo.ViewModels;
 
 /// <summary>
 /// Timer node: acts as a data source that emits the current timestamp each run, and fans out to every
-/// downstream target through a single route key ("tick") — the compiler turns that fan-out into a
-/// ParallelSegment so two Python workers run against the same tick and their outputs join downstream.
+/// downstream target through a single route key ("tick") — the plan compiler emits the conditional
+/// fan-out edges, and the executor drives the ready branches concurrently, joining their outputs downstream.
 /// </summary>
 [WorkflowBuilder.Node(workSemaphore: 1)]
 [DefaultSize(200, 140)]
@@ -29,16 +29,16 @@ public partial class TimerNodeViewModel : ICompileContextSnapshot
     public bool HasInputSlot => _inputSlot is not null;
     public bool HasOutputSlot => _outputSlot is not null;
 
-    /// <summary>Compile-time identity injected by the compiler (Order = -1 means absolute stop).</summary>
+    /// <summary>Compile-time identity injected by the compiler; null when the node is not in the plan.</summary>
     public ICompileContext? CompileContext { get; private set; }
 
-    public bool IsCompileStopped => CompileContext is { Order: -1 };
+    public bool IsCompileStopped => CompileContext is null;
 
     partial void OnNodeCompiled(PipelineObservation observation)
     {
         CompileContext = observation.Compile;
         var context = observation.Compile!;
-        LastExecutionOrder = context.Order >= 0 ? context.Order + 1 : 0;
+        LastExecutionOrder = context.Order + 1;
         OnPropertyChanged(nameof(CompileContext));
         OnPropertyChanged(nameof(IsCompileStopped));
         OnPropertyChanged(nameof(HasExecutionOrder));
@@ -88,7 +88,7 @@ public partial class TimerNodeViewModel : ICompileContextSnapshot
     public bool HasExecutionOrder => LastExecutionOrder > 0 || IsCompileStopped;
     public string ExecutionOrderText => IsCompileStopped ? "⊘" : LastExecutionOrder > 0 ? $"#{LastExecutionOrder}" : "-";
 
-    /// <summary>Single route key fan-out: the key is always "tick", so the compiler emits one branch whose sub-graph is a ParallelSegment over all downstream targets.</summary>
+    /// <summary>Single route key fan-out: the key is always "tick", so the compiler marks every downstream edge with the same route key and the executor drives the selected branches concurrently.</summary>
     /// <inheritdoc/>
     public Task<object?> ResolveRouteKey(object? payload) => Task.FromResult<object?>("tick");
 

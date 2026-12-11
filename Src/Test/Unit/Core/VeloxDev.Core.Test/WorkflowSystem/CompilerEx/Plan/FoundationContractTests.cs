@@ -35,7 +35,7 @@ public class FoundationContractTests
     }
 
     [TestMethod]
-    public void ExternalCompiler_BuildsPlanWithBindingsAndPlanSegment()
+    public void ExternalCompiler_BuildsPlanWithBindings()
     {
         var a = new ProbeNode("a");
         var b = new ProbeNode("b");

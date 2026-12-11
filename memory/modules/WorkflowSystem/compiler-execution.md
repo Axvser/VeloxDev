@@ -2,22 +2,24 @@
 
 > 代码：`Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/`（`Compile/` 与 `Runtime/`）。
 > 提交标签用 `[Compiler]`（提交规范把它列为独立模块名），但记忆按模块粒度落在 `WorkflowSystem/` 下。
-> 编译/运行的**流程与段类型**见 [architecture.md](architecture.md) §3.3。
+> 编译/运行的**流程与计划**见 [architecture.md](architecture.md) §3.3。
+>
+> **一条计划管道**：`Pnfj` / `SeriesParallel` / `Dag` / `Cyclic` 都编译成 `GraphPlan`，由 `GeneralGraphExecutor` 驱动。没有段树，也没有第二条结构化运行时。
 
 ---
 
 ## 一、扇出是并发的，但不是线程并行
 
-- `RunParallelAsync`（`Runtime/RuntimeEngine.cs` 的 `RunParallelAsync`）用 `Task.WhenAll` 让分支**交错执行**，**不用 `Task.Run`**：分支在调用方上下文上启动、靠 `await` 让位，I/O 型分支重叠，整组**不离开宿主的 `SynchronizationContext`**（「组件是 UI 绑定的」这条契约不破）。
+- `GeneralGraphExecutor` 一轮算出就绪节点，按 `(Order, Epoch, Sequence)` 排序后分成若干批，批内分支**交错执行**，**不用 `Task.Run`**：分支在调用方上下文上启动、靠 `await` 让位，I/O 型分支重叠，整批**不离开宿主的 `SynchronizationContext`**（「组件是 UI 绑定的」这条契约不破）。
 - 推论：**CPU 型分支仍轮流占线程**。把分支体丢到线程池能拿到真并行，但会破坏上面那条契约（`TrackedAIFunction` 的存在理由）。
-- 上限：`RuntimeContext.MaxParallelBranches`（`Runtime/Model/RuntimeContext.cs` 的 `MaxParallelBranches`），默认 `null` = 不限、按组生效。**刻意不进 `IRuntimeContext`**：给那个契约加成员会破坏每个外部实现，而这是引擎策略不是会话状态（自定义会话拿到的就是不限并发）。
+- 上限：`RuntimeContext.MaxParallelBranches`（`Runtime/Model/RuntimeContext.cs` 的 `MaxParallelBranches`），默认 `null` = 不限、按批次生效。**刻意不进 `IRuntimeContext`**：给那个契约加成员会破坏每个外部实现，而这是引擎策略不是会话状态（自定义会话拿到的就是不限并发）。
 - 收益形状：一个扇出源 → N 个处理器 → 一个汇聚，每个处理器 `await` 一次进程调用（demo 的 python 节点就是），墙钟从 Σ 变 ≈ max。
 
 ## 二、每分支一个会话门面（`BranchRuntimeContext`）
 
 **`AsyncLocal` 不能做流隔离**：它的写入**不跨帧回流给调用方**，而这个引擎的交接恰恰跨帧 ——
 
-- `DefaultNodeDriver.DriveAsync` 在**自己的延续**里写 `context.Result`（`RuntimeEngine.SetResult`），由**调用它的** `RunExecuteAsync` 读走（链式传递）；
+- `DefaultNodeDriver.DriveAsync` 在**自己的延续**里写 `context.Result`（`RuntimeEngine.SetResult`），由**调用它的**执行器读走（链式传递）；
 - 节点里调 `Error()` 在**节点帧**里置旗标，由 `DefaultNodeDriver` 的延续读走（重定向判定）。
 
 按 AsyncLocal 改会得到「扇出载荷为空」「重定向没发生」（`FanoutParallel_RestoresSourcePayload_BeforeEachBranch`、`RedirectToPredecessor_SkipsPrefixOnRerun_CountsNodesPerPass` 钉住）。旗标又**必须**跨帧（节点只拿得到 `context` 一个对象，没法把归属传给别的容器），成立的形态是「每分支一个对象」：
@@ -26,7 +28,7 @@
 |---|---|
 | `Input`/`Result`、`RedirectRequested`、`PendingRedirectTarget`、`CurrentEntry`/`NodeIndex`/`BranchKey`/`Status`/`CurrentOrder`、`TargetReached`、`EndedWithError` | `Uid`、`Sequence`、`Attempt`、`IsRunning`、`Target`、`ActiveRedirectTarget`、`Set`/`TryGet`、**`Logs`**、`RegisterOutput`/`ResetOutputs`/`CollectGroupedInputs` |
 
-节点拿到的永远是**本分支**的门面（以 `IRuntimeContext` 出现），所以载荷、旗标与进度天然归属正确；而身份/产物表/黑板仍只有一个 → UI 仍只绑一个会话、汇合点仍聚合一个产物表。进度的组级汇总由 `RunParallelAsync` 在 `Task.WhenAll` 之后做：任一分支 `TargetReached`/`EndedWithError` 即置位会话；`Status` 不再由分支写回。
+节点拿到的永远是**本分支**的门面（以 `IRuntimeContext` 出现），载荷、旗标与进度因此归属本分支；身份/产物表/黑板仍只有一个 → UI 仍只绑一个会话、汇合点仍聚合一个产物表。批内任一分支持有 `TargetReached`/`EndedWithError` 即置位会话；`Status` 由执行器收尾写回。
 
 **链式图不受影响**：不在扇出里的节点仍拿到宿主那一个会话。`EntrySemanticsTests.OneRunSession_IsInjectedAsTheSameInstance_ToEveryNode` 用的是 a→b→c 链。
 
@@ -35,23 +37,24 @@
 - **日志**：**严格按真实时序**，分支直写会话、不按分支归块。所以序号在 `Logs` 里单调递增，而文件 sink（`ILogWriter`）与 `Logs` 逐行一致 —— 这是拿日志文件对时序的前提。
 - **重定向**：多个分支同时请求时**分支序最先者胜**，其余写一行日志忽略。「最先」实现为**按编译顺序**而非按墙钟先到，为的是让一轮运行可复现。
 - **`Result`**：跑完留下**最后一支**的载荷，与串行时留下的残留值逐字一致（Agent 工具在 `RunAsync` 返回后读它，见 `WorkflowAgentToolkit` 的结果 JSON）。
-- **异常语义**：`Task.WhenAll` 下一个分支抛异常时整组跑完再抛，不立即中止兄弟。节点异常在它自己的驱动里就被消化成「报告 + 记 null」（§六），到不了 `Task.WhenAll`。
+- **异常语义**：批内一个分支抛异常时整批跑完再抛，不立即中止兄弟。节点异常在它自己的驱动里就被消化成「报告 + 记 null」（§六），到不了批的汇总。
 - 产物表 `_outputs`、完成列表 `_completed` 与黑板 `_variables` 共用 `RuntimeContext._stateGate`：`RegisterOutput` / `ResetOutputs` / `Snapshot` / `CollectGroupedInputs` / `Set` / `TryGet` 都在它下面读写。这把锁不是可选的 —— 宿主没有 `SynchronizationContext` 时（`WorkflowAgentToolkit` 的 `new RuntimeEngine().RunAsync`、CLI），或节点内任一处 `ConfigureAwait(false)` 之后，两条分支的续体会落在池线程；`DefaultNodeDriver.DriveAsync` 每节点成功后调 `SaveCheckpointAsync` → `Snapshot()` 枚举产物表，是最短的一条并发路径。
 - 日志用另一把 `_logsGate`：取号、`ILogWriter.Write`、`_logs.Add` 在同一临界区完成，所以 `Logs` 的次序与序号一致；`SnapshotLogs` 从同一把锁取副本。直接枚举 `Logs` 跨追加会抛（版本检查 / `Count`→`CopyTo`），工具侧一律用 `SnapshotLogs` —— `RuntimeContextLogConcurrencyTests.EnumeratingTheLiveCollectionAcrossAMutation_Throws` 用阻塞枚举器把这条钉住。两把锁不嵌套。
 
 ## 四、编译身份归编译产物；Node 侧接口分两类
 
-**身份存在图上，不在节点上。** `CompilerViewModel.AssignCompileIdentity` 把 `NodeCompileInfo` 写进 `CompiledGraph.CompileBindings`（每个节点一条，`WorkflowReferenceEqualityComparer`），所有子图共享同一份；`graph.TryGetCompileInfo(node)` 是唯一读取口。引擎不靠节点提供任何状态：
+**身份存在图上，不在节点上。** 计划编译器把 `NodeCompileInfo { Order, InputNodes }` 写进 `CompiledGraph.CompileBindings`（每个节点一条，`WorkflowReferenceEqualityComparer`）；`graph.TryGetCompileInfo(node)` 是唯一读取口。引擎不靠节点提供任何状态：
 
-- `RuntimeEngine.NodeOrder` / `DefaultNodeDriver.DriveAsync`（`CurrentOrder` 与汇合注入）/ `NotifyErrorAsync` / `CompensateAsync` 都从绑定表取；`RuntimeEngine.RunAsync` 把表随调用链下传，并写进 `RuntimeContext.CompileBindings` 供 `ReportNodeAsync` 与 `IsCurrentPassOrPreserved` 使用。
-- 绑定表**不进序列化**：`SerializeCompiledGraph` 往返后的图对所有节点返回 false，Order = -1。
+- `DefaultNodeDriver.DriveAsync`（`CurrentOrder`）、`RuntimeEngine.NotifyErrorAsync` / `CompensateAsync` 都从绑定表取；`RuntimeEngine.RunAsync` 把表随调用链下传，并写进 `RuntimeContext.CompileBindings`。
+- 计划执行器自己的驱动顺序来自 `NodePlan.Order`（`EngineComponentTable.DriverPlans`），不依赖绑定表。
+- 绑定表**不进序列化**：`SerializeCompiledGraph` 往返后的图对所有节点返回 false；计划本身仍随图归档。
 
 Node 侧接口按方向分：
 
 | 方向 | 接口 | 不实现的后果 |
 |---|---|---|
 | Node → 编译器（提供上下文/决策） | `ProvideRouterContext` / `CompileResolveRouteKey` / `ResolveRedirect` 信号 | 该节点不是路由器 / 没有回退策略，功能由别的机制补 |
-| 编译器 → Node（通知） | `NodeCompiled` 观察（`AssignCompileIdentity` 发一份 `CompileContext` 快照） | **没有后果**：引擎从不回读通知副本；`IRuntimeContext` 本来就是 `ReceiveAsync` 的参数。观察自己抛异常也只跳过观察。运行期不再有额外 attach：节点直接使用 `ReceiveAsync` 收到的组合上下文 |
+| 编译器 → Node（通知） | `NodeCompiled` 观察（计划编译发一份 `CompileContext` 快照） | **没有后果**：引擎从不回读通知副本；`IRuntimeContext` 是 `ReceiveAsync` 的参数。观察自己抛异常也只跳过观察。运行期没有额外 attach：节点直接使用 `ReceiveAsync` 收到的组合上下文 |
 
 `NodeCompiled` 的副本可被节点随意改，不影响运行（判别测试 `CompileIdentityOwnershipTests.EngineReadsTheGraphBinding_NotTheNodesNotificationCopy`）；`PlainNode` 不记录自己的编译标识，汇合点仍收到 `NodeInput.Many`、可被重定向重跑、错误记录带正确 Order（同文件其余用例）。
 
@@ -74,8 +77,8 @@ Node 侧接口按方向分：
 - 判据是 `RuntimeContext.ReportedLevel`（`ExecutionReportLevel?`：null / Warning / Error），由 `Error()`/`Warn()` 写；**抛异常那支由 `DefaultNodeDriver.DriveAsync` 的 catch 调 `context.Error(...)` 写同一档** —— 所以异常没有单独的通道，它就是 Error 档。`IRuntimeContext.RedirectRequested` 是从 `ReportedLevel` **派生**的（契约上的 bool 没动，赋 `true` 按 Error 算）。
 - **警告不吃掉结果**：`DefaultNodeDriver.DriveAsync` 只在 Error 档把这次驱动记成「返回 null」+ `RegisterOutput(node, null)`；Warn 档节点返回什么，下游就收到什么（汇合点里读到的是那个值，不是 null）。
 - **级别是分支私有的**：门面自带一份（与 `Input`/`Result`/`CurrentNode` 同理）—— 写在会话上，交错的两个分支会互相覆盖。驱动读它走 `IRuntimeState.ReportedLevel`（门面自带一份）。
-- **请求回退的这一趟在请求点结束**：`RunExecuteAsync` 接受合法目标后跳出当前链，`RunGraphAsync` 看到 `PendingRedirectTarget` 非空就不再驱动后续 entry；下一趟从 target 起重算（`DemoGraphTests.ANewRun_ClearsThePreviousRunsNodeStatuses` 钉住）。
-- **`ResolveRedirect` 返回的是节点，不是 Order**：引擎用 `NodeOrder` 把它映射成执行位置，并用 `SearchReverseNodes` 校验它确实是请求节点的上游、且 `Order >= 0`（在本次编译图里）；否则写一行日志忽略。实现者因此不需要知道编译序号，也不会把兄弟分支或无关链误当成「更早」。`PendingRedirectTarget` 仍是 `int`，检查点与产物收集形状不变。
+- **请求回退的这一趟在请求点结束**：`ApplyAsync` 接受合法目标后把后缀复位，`_redirectPending` 让执行器在下一轮按重置后的状态重建就绪；不会继续驱动即将重跑的下游。
+- **`ResolveRedirect` 返回的是节点，不是 Order**：执行器用 `EngineComponentTable.NodeIdByComponent` 映射成引擎 id，再按目标区域与失败区域的关系决定重开范围（§十四）；合法目标可以是计划里的任意节点，只有在计划外或没有计划条目时以 `RedirectUnsupported` 拒绝。实现者不需要知道编译序号。
 - demo 的 [`PythonHelper.cs`](../../../Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/PythonHelper.cs) 的 `ReceiveAsync` 里，`WarnAsync("Python script is empty; nothing to run.")` 对应「这一支没东西可跑」，末尾 `catch (Exception ex)` 里的 `throw` 对应「没有任何下游能绕过它」。生产实现者是 demo 的 `PythonScriptNodeViewModel` 与 `TimerNodeViewModel`；没有 `ResolveRedirect` 答案的节点，Error 档的默认后果就是终止。
 - **同步那对只写日志，异步那对才记录到宿主**：`ErrorAsync`/`WarnAsync` = 同步那对 + 把 `ExecutionError` 交给 `IExecutionErrorSink`（带 `ExecutionReportLevel`，见 §十），**档位语义完全继承**（`ErrorAsync` 一样停）。同步的 `Error`/`Warn` 必须保持 `void`（`ILogWriter.Write` 是同步的，节点帧里不能阻塞），所以它不碰 sink。
 - 节点自己报的记录里带 `CurrentNode`：**扇出里存在分支门面上**，与级别同一个理由。
@@ -85,26 +88,26 @@ Node 侧接口按方向分：
 ## 七、测试在哪、什么没测
 
 - 引擎子集在 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/`：**全部用手写探针**（`ProbeNodeBase` 实现 `IEngineSignalHandler` 并提供拓扑/调用记录；`ProbeNode` 只记录 `NodeCompiled` 副本；`PlainNode` 不记录；`RedirectableNode : ProbeNode` 重写 `ResolveRedirect`），**从不针对真实的 `NodeDefaultViewModel`/`TreeDefaultViewModel`**。`CompileIdentityOwnershipTests` 用 `PlainNode` 钉住「不记录编译通知时汇合/重定向/状态码仍正确」。
-- 并发契约由 `ParallelExecutionTests` 钉住（其中 `FanOut_CompilesToAParallelSegment` 是前置确认）：时间窗相交、上限为 1 时串行、分支只看得到扇出源载荷、**日志按真实时序**（因果交错：A 先记一行、等 B 记完再记第二行 → 断言 `A1 < B1 < A2`，成块合并必然读成 `A1, A2, B1`）、重定向取分支序最先。其中有的在串行引擎下必然失败（时间窗不相交 / `s0.Calls == 2`）。
+- 并发契约由 `ParallelExecutionTests` 钉住（其中 `FanOut_CompilesToAPlanWithTwoBranchesAndAJoin` 是前置确认）：时间窗相交、上限为 1 时串行、分支只看得到扇出源载荷、**日志按真实时序**（因果交错：A 先记一行、等 B 记完再记第二行 → 断言 `A1 < B1 < A2`，成块合并必然读成 `A1, A2, B1`）、重定向取分支序最先。其中有的在串行引擎下必然失败（时间窗不相交 / `s0.Calls == 2`）。
 - 日志 sink 与上限另由 `CompilerLogWriterTests`（`Core.Test`）钉住：writer 与 `Logs` 逐行同序、上限只裁内存（`0` = 只落 writer）、**writer 抛异常不改变运行**（吞掉并报 `LogWriteFailed`）、分支的 `Warn` 不置会话的 `RedirectRequested`；Agent 路径那条在 `Core.Extension.Test` 的 `WorkflowLifecycleFidelityTests.WithLogWriter_RoutesACompiledRunsLinesToTheHostsSink`。
-- **没测**：`ControllerViewModel` 整个（`Examples/` 没有测试工程）；Agent 侧 `CompileWorkflow`/`GetCompileStatus`/`GetExecutionLog` 这几个工具；`ChainIndex`/`Offset`/`Segment.Id`/`Depth` 的值。（重定向上限 50 次那条路由 `RuntimeRedirectTests.RedirectLoopsExceedingLimit_AbortWithException` 钉住。）
+- **没测**：`ControllerViewModel` 整个（`Examples/` 没有测试工程）；Agent 侧 `CompileWorkflow` / `InspectPlan` / `InspectEngineGraph` / `GetExecutionLog` 的输出形状。（重定向上限 50 次那条路由 `RuntimeRedirectTests.RedirectLoopsExceedingLimit_AbortWithException` 钉住。）
 
 ## 八、编译图作为可序列化文档
 
-`CompiledGraph` 本就是标准 VM（段 + `ObservableCollection`，自身不含 slot/link），所以**列表视图可以直接绑**（`Entries` → `BranchSegment.Options` → `ParallelSegment.Branches` 的嵌套模板）。序列化走 Core.Extension 的专用扩展 `CompiledGraphEx`：`SerializeCompiledGraph(graph, includeTree = false, options)` / `DeserializeCompiledGraph(json)`。
+`CompiledGraph` 本身就是标准 VM（`[VeloxProperty] GraphPlan` + `Mode` / `Capabilities`，自身不含 slot/link），**列表视图因此可以直接绑计划的节点**。序列化走 Core.Extension 的专用扩展 `CompiledGraphEx`：`SerializeCompiledGraph(graph, includeTree = false, options)` / `DeserializeCompiledGraph(json)`。
 
 **两处实测约束：**
 
 1. **一个节点就能把整棵树拖进 payload**：节点的 `Parent` 是可写的 `ITreeComponent`，以图为根加载还会得到**第二棵孤儿树**作为节点的 Parent；slot 的 `Targets`/`Sources` 同理会把**整个连通分量**拖进来。⇒ 快照模式按**声明类型**排除这两类（`typeof(ITreeComponent)`、`typeof(ObservableCollection<ISlotComponent>)`），经 `SerializationOptions.WithExcludedPropertyTypes` 落到既有的 `WritablePropertiesOnlyResolver` 上（默认空 ⇒ 树的往返逐字不变）。**按名排除会误伤**：`Parent` 在 slot 上指的是它的**节点**，那是前向需要的。
-2. **枚举键会退化成 `long`**：实测钉在 `ComponentModelExTests.AnEnumInAnObjectMember_ComesBackAsItsNumber`，且 `TypeNameHandling.All` **也救不回来**。静态分支靠两边都退化相等；**动态分支在运行期重新解析出真枚举、与还原出的 `long` 永不相等** ⇒ 那条分支会像「没有下游」一样结束。⇒ `BranchSegment`/`BranchOption` 各带一个「键的类型名」侧信道（**只在键是枚举时**记录），在 `[OnDeserialized]` 里用 `CompileKeyNormalizer` 归一化。用 `[OnDeserialized]` 而不是生成的 setter：后者在编译器赋值时就会触发，加载时也可能早于类型名成员被读到。越界数字保持为未定义枚举值、类型名解析不到就原样保留，都不抛。
+2. **枚举键会退化成 `long`**：实测钉在 `ComponentModelExTests.AnEnumInAnObjectMember_ComesBackAsItsNumber`，且 `TypeNameHandling.All` **也救不回来**。静态分支靠两边都退化相等；**动态分支在运行期重新解析出真枚举、与还原出的 `long` 永不相等** ⇒ 那条边不会被激活。⇒ `PlanEdge` 带一个 `RouteKeyTypeName` 侧信道（**只在键是枚举时**记录），在 `[OnDeserialized]` 里用 `CompileKeyNormalizer` 归一化。用 `[OnDeserialized]` 而不是生成的 setter：后者在编译器赋值时就会触发，加载时也可能早于类型名成员被读到。越界数字保持为未定义枚举值、类型名解析不到就原样保留，都不抛。
 
-**两种模式的代价**：默认**快照** = 段结构 + 每个节点自身的状态，**不可回灌**（还原节点无 `Parent` ⇒ 几何不再按缩放坍缩、移动不再标脏）；`includeTree: true` = 保留外向引用、可回灌，但 payload ≈ 整棵树 + 连通分量。两种模式下**还原节点的 `RuntimeId` 都是新的，还原图也没有绑定表**（绑定表是运行期状态，不进归档）⇒ `TryGetCompileInfo` 对所有还原节点返回 false、Order = -1。
+**两种模式的代价**：默认**快照** = 计划 + 每个节点自身的状态，**不可回灌**（还原节点无 `Parent` ⇒ 几何不按缩放坍缩、移动不标脏）；`includeTree: true` = 保留外向引用、可回灌，但 payload ≈ 整棵树 + 连通分量。两种模式下**还原节点的 `RuntimeId` 都是新的，还原图也没有绑定表**（绑定表是运行期状态，不进归档）⇒ `TryGetCompileInfo` 对所有还原节点返回 false；计划本身随图往返。
 
-**列表视图有两条路**：嵌套模板直接绑 `Entries` / `Options` / `Branches`；想一次看到整张结构就用 `CompiledOutline.Of(graph)`（Core 的纯函数 → `Depth`/`Kind`/`Label`/`Nodes`，段类型词 `Execute`/`Branch`/`Parallel` 与 Agent 侧那份投影一致）。图在编译后冻结，所以拍平只需算一次。demo 的 Avalonia 侧栏已按后者做了一个面板：控制器编译后**推**给树（`TreeViewModel.RefreshCompiledStructure`，与 `Run` 推 `BeginWorkflowRun` 同一约定 —— 树不订阅控制器的属性变化），**其余六家只差同一段 XAML**。
+**列表视图有两条路**：嵌套模板直接绑计划里的节点/边/区域；想一次看到整张结构就用 `CompiledOutline.Of(graph)`（Core 的纯函数 → 一行 `Kind = "Plan"`，`Label` 是模式与节点/边/区域计数）。图在编译后冻结，拍平只需算一次。demo 的 Avalonia 侧栏已按后者做了一个面板：控制器编译后**推**给树（`TreeViewModel.RefreshCompiledStructure`，与 `Run` 推 `BeginWorkflowRun` 同一约定 —— 树不订阅控制器的属性变化），**其余六家只差同一段 XAML**。
 
 **验证强度**：数据通路有单测（编译经控制器命令 → 填充树上的列表、重编译替换而非追加）；XAML 绑定由 Avalonia 的编译绑定在**构建期**校验；**像素层未验** —— demo 的交互无法用合成输入驱动（实测两次点击仍到不了 Avalonia 的输入管线，`Run` 始终置灰），面板显示仍需人眼。
 
-**端到端「还原后的图能跑」已验**：`CompiledGraphSerializationTests.ARestoredGraph_DynamicallyRoutesOnItsEnumKey` —— 一张**动态 + 枚举键**的分支图，序列化→反序列化→`RuntimeEngine.RunAsync` 仍路由到正确那一支。判别性：去掉 `BranchOption` 的 `[OnDeserialized]` 时它失败，日志为 `Branch 'Low' has no downstream node; the run ends.`（还原的选项键还是 `long`，一个都不匹配）。
+**端到端「还原后的图能跑」已验**：`CompiledGraphSerializationTests.ARestoredGraph_DynamicallyRoutesOnItsEnumKey` —— 一张**动态 + 枚举键**的分支图，序列化→反序列化→`RuntimeEngine.RunAsync` 仍路由到正确那一支。判别性：去掉 `PlanEdge` 的 `[OnDeserialized]` 时它失败（还原的 `RouteKey` 还是 `long`，一个条件边都匹配不上）。
 
 ## 九、日志 sink 与上限（`ILogWriter`）
 
@@ -146,13 +149,13 @@ Node 侧接口按方向分：
 | 件 | 位置 | 说明 |
 |---|---|---|
 | `IExecutionCheckpointStore` | `Runtime/Contracts/` | `SaveAsync` / `LoadAsync`。一个 store 一个运行，只存「最后一次」；`LoadAsync` 是宿主自己调的，引擎不会去读 |
-| `ExecutionCheckpoint` | `Runtime/Model/ExecutionCheckpoint.cs` | `RunId` / `Attempt` / `ActiveRedirectTarget` / `Data` / `Outputs`（节点键 → 产物）/ `Shape`（指纹）；通用路径另有 `RegionIterations` / `LoopStack` / `NodeExecutions` / `PassEpoch` / `RedirectRegionPath` 等 v3 字段 |
+| `ExecutionCheckpoint` | `Runtime/Model/ExecutionCheckpoint.cs` | `RunId` / `Attempt` / `ActiveRedirectTarget` / `Data` / `Outputs` / `Shape`（指纹）；v3 另有 `Mode` / `EdgeShape` / `ActivationStates` / `EdgeBuffers` / `RegionIterations` / `EntryIterations` / `LoopStack` / `NodeExecutions` / `PassEpoch` / `RedirectRegionPath` 等字段 |
 | `InMemoryCheckpointStore` | 同上 | 默认实现，保留对象图本身 |
 | `CheckpointEx` + `FileCheckpointStore` | `Src/Extensions/VeloxDev.Extensions.Execution/CheckpointEx.cs` | JSON 往返 + 文件 store（临时文件 + 刷盘 + 原子替换；损坏文件抛 `InvalidDataException`） |
 
 - **落盘是原子替换**：`FileCheckpointStore.SaveAsync` 写同目录临时文件、`Flush(true)`、再 `File.Replace`/`Move`；崩溃或并发读只看到上一次完整保存的文档或本次完整保存的文档。`LoadAsync` 在文件缺失/空时返回 `null`，非空但解析失败抛 `InvalidDataException`（损坏不是「没保存过」）。
 - **一条路径只服务一个 run**：`ExecutionCheckpoint.RunId` / `RuntimeContext.RunId` 由引擎赋值（新 run 生成，恢复沿用检查点，显式不一致在动会话前抛）。`FileCheckpointStore` 可带 expected run id，保存/加载时拒绝别的 run；首次保存把 id 原子写进 `<path>.run` sidecar。跨进程用 `<path>.lock`（`FileShare.None`，默认 5 s 可配置超时）串行化同路径的读写；同路径不同 run 的保存/加载被拒绝，同一 run 的并发由锁串行。expected-id store 接受无 `RunId` 的旧检查点并归一化。
-- **节点的效果键**：`IIdempotentTaskContext.CurrentIdempotencyKey`（可选接口，`IRuntimeContext` 未扩）在每次驱动前设置。PNFJ 是 `RunId:Order`；计划驱动取第一个到达的 `InputArrival`，拼成 `RunId:Order:Iteration:PassEpoch`。重试与恢复/重 Key 稳定；重定向换 `PassEpoch`，同一逻辑节点在新一趟因此是新键。分支门面各自持有。节点按这个 key 去重副作用才能得到「效果恰好一次」。
+- **节点的效果键**：`IIdempotentTaskContext.CurrentIdempotencyKey`（可选接口，`IRuntimeContext` 未扩）在每次驱动前设置。计划驱动取第一个到达的 `InputArrival`，拼成 `RunId:Order:Iteration:PassEpoch`。重试与恢复/重 Key 稳定；重定向换 `PassEpoch`，同一逻辑节点在新一趟因此是新键。分支门面各自持有。节点按这个 key 去重副作用才能得到「效果恰好一次」。
 - **运行/节点超时**：`IRuntimeServices` 的 `RunTimeout` / `NodeTimeout` / `NodeTimeoutPolicy` 由 `RuntimeContext`/`BranchRuntimeContext` 实现并转发。运行超时以 `RunOutcome.TimedOut` 收尾（不是 `Cancelled`），仍走错误汇、补偿与 checkpoint；节点超时抛 `TimeoutException` 进入既有重试/失败路径。不配合取消的任务不会被强杀：引擎到点停止等待并观察放弃的任务，它可能继续到自然结束。
 - **可观测聚合**：`ExecutionMetrics` 实现 `IExecutionObserver`，聚合 run/node/branch、成功/失败/重试、活跃节点、耗时与最后 outcome；`Snapshot()` 并发安全。observer 事件只覆盖节点失败，router/redirect 失败明细需要接 `IExecutionErrorSink`。
 - **效果账本**：`IdempotencyLedger` 提供线程安全 `IsCompleted` / `TryBegin` / `MarkCompleted` / `Abandon`，可选文件持久化（原子写、损坏抛 `InvalidDataException`）。只对使用它的节点成立效果级 exactly-once；引擎仍是至少一次，文件账本假设单写者、无跨进程锁。
@@ -160,8 +163,8 @@ Node 侧接口按方向分：
 - **检查点节流**：`RuntimeContext.CheckpointInterval`（默认 1）每 N 个完成节点保存一次。扇出组边界与 `Completed` 结束强制保存；取消/失败不强制——它们可能停在半组，强制会把半组产物写成恢复点。恢复从最后一次周期保存开始，重驱窗口 ≤ N + 停止点后的尾部。
 - **快照的节点键是索引的**：`Snapshot` 用 `CheckpointKeys`（引用比较）O(1) 取键，`Shape`/`Types` 一次运行算一次并共享；没有索引时每份快照按节点线性扫描，大图会退化成 O(n²)。
 - 配置点是 `RuntimeContext.CheckpointStore`（具体类成员，同其它能力）；恢复入口是 `RuntimeEngine.RunAsync(graph, context, ct, resumeFrom)` 的**第四个参数**（可选，老调用点不受影响）。
-- **保存**在 `DefaultNodeDriver.DriveAsync` 里每次「成功驱动」之后（`Snapshot()`），**但扇出分支内部不保存**：`context is IBranchExecutionScope`（`BranchRuntimeContext`）时跳过，整组结束由 `RunParallelAsync` 在组边界保存一次（`context.PendingRedirectTarget` 非空时不写）。通用路径另在每个区域节点驱动后按 `CheckpointInterval` 保存，区域边界强制保存。所以**半途被取消的扇出没有恢复点**，恢复会重驱整组；失败的那次同样不写 —— 恢复会重新驱动那个节点。
-- **跳过按节点、不按 Order**：`RunGraphAsync` 多带一个「已完成节点集合」。用 Order 阈值在扇出里是错的 —— 几个分支的 Order 交错，一个阈值会连带跳过没跑过的兄弟（这与重定向的按 Order 跳过不同：那是「契约保留前缀」，一刀切本来就是它的语义）。该集合只作用于恢复的那一轮，一旦发生重定向就交回按 Order 的旧规则。
+- **保存**在 `DefaultNodeDriver.DriveAsync` 里每次「成功驱动」之后（`Snapshot()`），**但扇出分支内部不保存**：`context is IBranchExecutionScope`（`BranchRuntimeContext`）时跳过，整批结束由执行器在批次边界保存一次（`_redirectPending` 非空时不写）。`GeneralGraphExecutor` 另在每个区域节点驱动后按 `CheckpointInterval` 保存，区域边界强制保存。**半途被取消的扇出没有恢复点**，恢复会重驱整批；失败的那次同样不写 —— 恢复会重新驱动那个节点。
+- **恢复按执行记录跳过已完成的驱动，不按 Order**：`NodeExecutions` 以 `(NodeKey, RegionPath, Iteration, PassEpoch)` 为键；用 Order 阈值在扇出里会连带跳过没跑过的兄弟。该集合只作用于恢复的那一轮，一旦发生重定向就按新的 epoch 重置。
 - **恢复的那一轮原样沿用检查点里的 `Attempt`，不是加一**：产物表按 `Attempt` 盖戳，加一等于把铺回去的产物降级成陈旧产物，汇合点立刻读不到它们（`Resuming_SkipsWhatTheCheckpointRecords_...` 钉住）。此后的重定向照旧一轮加一。
 - **形状不符直接拒**，而且在动会话之前抛 `InvalidOperationException`（`Status` 仍停在 `Idle`，不是谎称在跑）—— `RequireSameShape`。
 - **节点键**是 `RuntimeId`（节点实现 `IRuntimeIdentifiable` 时）；没有时用 `类型名#序号`，测试探针也能用。**序列化往返过的图**（还原节点的 `RuntimeId` 全是新的）默认被拒 —— 那些确实是不同的节点对象，把旧产物喂给它们就是猜；**要接上就显式迁移**：`ExecutionCheckpoint.Rekey(place, graph)` 按**位置**重新归档（先核结构：节点数与**节点类型**的驱动序都要一致，`Types` 是为此新加的成员），返回一份新的检查点（保留 `RunId`），引擎的形状核对随之通过。这就是崩溃恢复的形状（存盘 → 重载图 → 接着跑），`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Serialization/ExecutionCheckpointMigrationTests.cs` 钉住：原样传被拒、re-key 后通过且已完成节点被跳过。
@@ -173,12 +176,12 @@ Node 侧接口按方向分：
 
 **demo 侧已接**：门与检查点需要人手动触发（其余能力在运行里自己生效），所以它们在 demo 里有可点的东西 —— `WorkflowDemoSession.Gate` 交给每一轮运行、`HasCheckpoint` 给按钮判可用；`ControllerViewModel` 因此有了 `ResumeCommand`（`Run`/`Resume` 共用 `DriveAsync`，`CheckpointSource` 由会话注册且是 `internal`，所以不进序列化）。**七家 demo 都有**一块「运行控制」（Pause / Resume / 从检查点继续）：Avalonia / WPF / WinUI / MAUI / Blazor / Jalium 放在各自宿主外壳的侧栏，WinForms 放在 `Form1` 的工具栏（与「停止工作流 / 重置示例」同一排）。**放在外壳而不是节点卡上**：门与检查点是**会话级**的，而节点卡（如 WinForms 的 `Controls/WorkflowNodeCard.cs` 的 `BuildController`）上下文只有节点 VM，要够到会话得顺着 `Parent` 往上爬。`ConfigureRun` 每次都 `Gate.Resume()`（一轮运行不带着上一轮的暂停开始）⇒ **「运行前先暂停」不成立**，暂停只能在运行中途按（也正是 UI 的用法）；会话的暂存目录可指定（`Create(scratchDirectory)`）—— 并行测试各自一个目录，否则日志与检查点这两条**固定路径**会互相踩。
 
-## 十二、重定向与分支的四处边界
+## 十二、重定向与复位的四处边界
 
-1. **目标落进（嵌套）分支内部时，分支照进、只跳「目标之前」的节点。** `RunBranchAsync` 不整分支跳过：分支一律进，跳节点交给「**目标之前不驱动**」这条统一规则；路由器的驱动条件是 `target < routerOrder` —— 目标在路由器之后（含落在分支内部）时，路由器属于保留前缀、**不再驱动**。写成 `routerOrder < t` 会把「目标落在分支内部」误判成「整条跳过」，那一趟**一个节点都不会重跑**（实测：日志有 `Redirecting to compile state #3 …`，第二趟零驱动，运行照样 `Completed`）。`RuntimeRedirectTests.RedirectIntoABranch_EntersIt_AndDrivesFromTheTargetInside` 是判别测试：目标在分支内被驱动 2 次。demo 的回退目标 `Generate Dataset` 就落在分支内部，正是这条的实例。
-2. **一条分支的所有选项都通向的节点，只会被编进其中一个选项。** demo 里 `Publish` 挂在三个报告节点之后 ⇒ 编译器把它编进遍历时先遇到的那个选项（实测它的 order 11 只属于 `Zero` 选项）⇒ 路由到 `Low` 的那一轮它根本不跑。想「分支之后再收拢」的步骤，得放到分支**之前**。
-3. **报错的驱动记 null；接受回退的那一趟在请求点结束。** 报错本身仍把这次驱动记成 `null`（§六），但一旦回退目标被接受，`RunExecuteAsync` 立即跳出、`RunGraphAsync` 不再驱动后续 entry ⇒ 尾巴**不会**再收到这一趟的 null。回退被拒绝（返回 `null` / 目标不在上游）时链条照常继续，尾巴才拿到 null —— demo 脚本里「空载荷就记一行 warning」的分支仍然覆盖后者。
-4. **跳过前缀时要把前缀的产物补回 `Result`。** 目标读的是链式 `Result`，不是产物表；只跳过不补，目标拿到的是上一趟结尾留下的 null（往往正是报错节点写下的）。真实节点会在第二趟直接失败，之后每趟都回退、直到 50 次上限 —— demo 的 `Generate Dataset` 就是实例（实测：真实 Python 下第二趟输入为 null，`d.get` 抛异常，audit 每趟只看到 0 个样本）。stub 测试曾把这条盖住：`StubPythonHelper` 不看输入。实现：`RuntimeContext.TryGetRegisteredOutput` 读上一趟登记的产物；`RuntimeEngine.RunExecuteAsync` 在 `order < target` 的跳过分支里按驱动顺序写回 `context.Result`；`RunBranchAsync` 在路由器被跳过（目标在它之后，或目标就是它）时写回路由器的产物。目标若是图的首节点、没有前缀可恢复，`RunAsync` 在每趟重定向开始时先把 `Result` 重置为这一轮的 seed（`passSeed`）。守卫：`RuntimeRedirectTests.RedirectTarget_ReceivesTheSkippedPrefixsOutput_NotTheLastPassesNull`、`RedirectIntoABranch_RestoresTheRoutersOutputAsTheBranchesPayload`、`RedirectToTheFirstNode_ReplaysTheRunsSeedPayload`，以及 `DemoGraphTests.TheRedirectPass_HandsTheGeneratorTheTickersPayloadAgain`。
+1. **循环内目标映射到区域 header，不是精确节点。** 目标区域必须是失败节点最内层区域或其祖先；执行器从该 header 重开整段，不试图从目标节点本身接上。目标在下游或兄弟区域时以 `RedirectUnsupported` 拒绝。
+2. **静态裁掉的分支不在计划里。** 编译期被 `CompileValidateEdge`/静态路由裁掉的节点没有计划条目，不会出现在 `NodePlans` 里；重定向不能把目标指过去。
+3. **报错的驱动记 null；接受回退的这一趟在请求点结束。** 报错本身仍把这次驱动记成 `null`（§六），但回退目标一旦被接受，`ApplyAsync` 置 `_redirectPending`，执行器不驱动即将重跑的下游。
+4. **复位作用域之外的产物要重新投递。** 重置前保留上游发送方在产物表里的输出，入口边按它重新 `Deliver`；没有保留值的入口边标死，避免下游空等。扁平/多入口簇整体重开时发一次 `RedirectCoarseScope` 警告，并按补偿台账撤销作用域内的节点效果。
 
 ## 十三、未做
 
@@ -193,14 +196,13 @@ Node 侧接口按方向分：
 
 | 模式 | 入口 | 编译器 | 执行器 |
 |---|---|---|---|
-| 任意模式（含 `Pnfj`） | `WorkflowEngine.CompileAsync(WorkflowCompileRequest)` / `CompilePlanAsync` / `IPlanCompiler` | `IPlanCompiler` + `GraphAnalyzer` + `GraphPlanEmitter`，恒发一个 `PlanSegment` | `IPlanExecutor` / `GeneralGraphExecutor` |
-| `Pnfj` 旧结构化路径（Part 2 删除） | `CompilerViewModel.CompileAsync<T>` / `WorkflowEngine.CompileAsync(CompileOptions)` | 结构化通道 | `RuntimeEngine` 段树通道 |
+| 任意模式（`Pnfj` / `SeriesParallel` / `Dag` / `Cyclic`） | `WorkflowEngine.CompileAsync(WorkflowCompileRequest)` / `IPlanCompiler` | `IPlanCompiler` + `IGraphAnalyzer` + `GraphPlanEmitter`，恒发一个 `GraphPlan` | `IPlanExecutor` / `GeneralGraphExecutor` |
 
-- **统一入口**：`WorkflowCompileRequest` 用 `Tree` / `Nodes` / `Node` 三选一描述来源，带 `CompileRole`、`Mode`、`CompilePlanOptions`、route/configure；`WorkflowEngine.CompileAsync(request)` 从 compile scope 依次解析 `IPlanCompiler` → `IPlanCompilerFactory` → 内置 `CompilerViewModel`。`CompilePlanAsync` 是它的树/节点批别名。
-- **形状**：`GraphAnalyzer` 顺序 SCC → PNFJ → SP → DAG。`RequestedMode = null` 时用检测到的模式发计划（PNFJ 也发计划，不再回段树）；显式 PNFJ 遇非 PNFJ 图用 `GraphNotPnfj` / `UnsupportedGraphShape` 带出越界边；Cyclic 的每个 SCC 必须有条件边或有限 `MaxIterations`，否则 `UnboundedCycle`。计划里的节点序是规范拓扑序，循环体不重复展开。计划路径只写 `Order`，不写 `ChainIndex` / `Offset`。
-- **Terminal**：`CompileRole.Terminal` 对 PNFJ / SP / DAG 先沿 `Sources` 算祖先锥，再把拓扑限制在锥内发计划；`RuntimeContext.Target` 命中的节点仍由 `DefaultNodeDriver` 置 `TargetReached`。锥里有环时以 `UnsupportedCompileRole` 精确拒绝（没有在目标处收束的有限前向分解）。
-- **循环上限**：`CompilePlanOptions.MaxLoopIterations` 默认 `8`，供未声明自己上限的循环区域使用；测试需要更多迭代时显式传入。
-- **计划模型**：`PlanSegment.Plan` → `GraphPlan { Mode, Capabilities, Nodes, NodePlans, Edges, Loops }`；`NodePlan` 带 `InputNodes` / `Incoming` / `Outgoing` / `JoinPolicy` / `Activation` / `SccId` / `IsLoopHeader` / `LoopPath`（外→内区域 id）/ `InnermostLoopRegionId` / `LoopHeaderRegionId` / `LoopEntryIds`（多入口区域里包含该节点的 entry id，按 id 排序）；`LoopRegion` 带 `Header` / `Body`（含后代）/ `BackEdges`（只属于本区域）/ `ParentId` / `Depth` / `MaxIterations` / `Policy` / `Kind`（`Natural` / `MultiEntry` / `CyclicCluster`）/ `Entries`（非自然区域非空，`LoopEntry` 带自己的 `Header` / `Body` / `BackEdges` / `MaxIterations` / `Policy` / `ParentEntryIds`）；`PlanEdge.Key` 是检查点与边的稳定身份（`senderKey->receiverKey#ordinal`），`PlanEdge.LoopRegionId` 对回边是它的 header 区域，其余内部边是两端共同的最内层区域。
+- **统一入口**：`WorkflowCompileRequest` 用 `Tree` / `Nodes` / `Node` 三选一描述来源，带 `CompileRole`、`Mode`、`WorkflowCompileOptions`、route/configure；`WorkflowEngine.CompileAsync(request)` 从 compile scope 依次解析 `IPlanCompiler` → `IPlanCompilerFactory` → 内置 `CompilerViewModel`。便捷重载（tree / nodes / node+role）都收口到这条请求。
+- **形状**：`GraphAnalyzer` 顺序 SCC → PNFJ → SP → DAG。`RequestedMode = null` 时用检测到的模式发计划；显式 PNFJ 遇非 PNFJ 图用 `GraphNotPnfj` / `UnsupportedGraphShape` 带出越界边；Cyclic 的每个 SCC 必须有条件边或有限 `MaxIterations`，无界时报 `UnboundedCycle`。计划里的节点序是规范拓扑序，循环体不重复展开。
+- **Terminal**：`CompileRole.Terminal` 对所有无环形状先沿 `Sources` 算祖先锥，再把拓扑限制在锥内发计划；`RuntimeContext.Target` 命中的节点由 `DefaultNodeDriver` 置 `TargetReached`。锥里有环时以 `UnsupportedCompileRole` 精确拒绝。
+- **循环上限**：`WorkflowCompileOptions.MaxLoopIterations` 默认 `8`，供未声明自己上限的循环区域使用；测试需要更多迭代时显式传入。
+- **计划模型**：`CompiledGraph.Plan` → `GraphPlan { Mode, Capabilities, Nodes, NodePlans, Edges, Loops }`；`NodePlan` 带 `InputNodes` / `Incoming` / `Outgoing` / `JoinPolicy` / `Activation` / `SccId` / `IsLoopHeader` / `LoopPath`（外→内区域 id）/ `InnermostLoopRegionId` / `LoopHeaderRegionId` / `LoopEntryIds`（多入口区域里包含该节点的 entry id，按 id 排序）；`LoopRegion` 带 `Header` / `Body`（含后代）/ `BackEdges`（只属于本区域）/ `ParentId` / `Depth` / `MaxIterations` / `Policy` / `Kind`（`Natural` / `MultiEntry` / `CyclicCluster`）/ `Entries`（非自然区域非空，`LoopEntry` 带自己的 `Header` / `Body` / `BackEdges` / `MaxIterations` / `Policy` / `ParentEntryIds`）；`PlanEdge.Key` 是检查点与边的稳定身份（`senderKey->receiverKey#ordinal`），`PlanEdge.LoopRegionId` 对回边是它的 header 区域，其余内部边是两端共同的最内层区域。
 - **循环森林**：`LoopForestBuilder` 在每个环分量内取回边（`u→v` 且 `v` 支配 `u`，自环恒真），按 header 合并，做分量内前驱闭包得到自然环体，再按环体包含关系挂父子。闭合分量（无外部入边）没有全局入口，支配集在分量内以首节点为根重算。环体两两嵌套且覆盖整个分量 ⇒ 自然森林（`Kind = Natural`，一区域一 header）；有回边但环体相交或并集不覆盖分量 ⇒ 整个分量一个 `Kind = MultiEntry` 区域，`Entries` 是每个 header 的自然环（允许重叠），发 `LoopForestMultiEntry` 警告；完全没有支配回边 ⇒ `Kind = CyclicCluster`，按外部入口（无外部入口时用发现序最小成员）合成 entry，body 是分量内前向可达集，回边是返回该 header 的内部边，同样发 `LoopForestMultiEntry` 警告。空分量等真正无法表示的结构报 `LoopForestIrreducible` 错误，没有扁平回退。
 - **执行**：`GeneralGraphExecutor` 从 `EngineGraph` 的引擎 id 调度：激活/边缓冲/区域/entry/redirect/补偿状态都是按 id 索引的数组或 int 键字典，`RegionRunState` 持 `EngineLoopRegion`、`EntryRunState` 持 `EngineLoopEntry`、`RedirectPlan` 只装 id。`EngineComponentTable` 建一次组件数组、检查点字符串键、区域体 id 集合/最小 Order，以及给 `INodeDriver` / `IJoinPolicy` / `ILoopPolicy` 的缓存适配视图（`DriverPlans` 只带 Order，`JoinPlans` 带 InputNodes）；handler / compensator / 自由模式的分辨不缓存（helper 可被 `SetHelper` 替换）。每轮按 `(Order, Attempt, Sequence)` 取就绪集，受 `RuntimeContext.MaxParallelBranches` 限制；每边一个 `EdgeBuffer`；`IJoinPolicy` 决定 `Single` / `WaitAll` / `WaitAllActive` / `WaitAny`；条件边未选中、被跳过的节点、被抑制的回边都把边标成 dead。边校验用 `EngineEdge.SenderSlotId` / `ReceiverSlotId` 经表取槽组件，`-1` 表示未绑定（无头）⇒ 边激活；槽组件缺失不短路校验。每个 `LoopRegion` 由 `RegionRunState` 记录自己的迭代/回边到达/外部产物，`RunRegionAsync` 递归驱动：节点只由最内层区域帧驱动，外层轮次准备时重置整个子树，子区域只在外层体里的入口边到达时进入。第一轮 header 忽略尚未到达的回边（入口边先让它跑起来；只有回边的闭合区域仍由运行种子启动）。回边只进 `edge.LoopRegionId` 那个区域的下一轮，离开所有活动区域的产物先存在最外层区域的 `ExternalOutputs`、区域正常退出时投递一次。多入口 / 环簇由 `RunMultiEntryRegionAsync` 驱动：一次一个节点的不动点，entry 迭代只在它自己的回边到达时前进，只复位该 entry 的 body；起始轮把区内边标成 dead（发送方 `Arrive` 会清掉），让外部入口先跑起来，entry 外进入的边在重开时无到达就标死。`MaxIterationsPerNode` / `MaxTotalSteps` / `MaxTokensPerEdge` 超限记 `GraphIterationLimitExceeded` / `TokenOverflow`。
 - **数据**：入口无 seed 时 `NodeInput.Empty`，有 seed 时 `NodeInput.Single`；声明一个输入是 `NodeInput.Single`（零到达时 `Empty`）；声明多个输入是 `NodeInput.Many`（`declaredCount` = `Incoming.Count`，即使 0/1 个到达也不折叠）。每个 `InputArrival` 带 `Source` / `EdgeId` / `EdgeKey` / `Value` / `Token` / `Iteration` / `IsBackEdge`，`Input.Activation` 带编译期条件掩码。`NodeInput.IsJoin` / `DeclaredCount` 描述声明形状，不随 `Count` 变。
@@ -208,8 +210,8 @@ Node 侧接口按方向分：
 - **重定向**：任意计划节点都是合法目标（只有不在计划里、未编译的目标以 `RedirectUnsupported` 精确拒绝）。`BuildRedirectPlan` 按目标区域与失败区域的关系分类：同层/祖先 `Upward`、后代 `Downward`、不可比取共同最内层 `Sideways`（互不相交的顶层区域 `Escape`）、目标在循环外 `Acyclic`（失败也在外）或 `Out`（失败在内）；重入点永远是区域 header（循环内）或目标本身（循环外）。重置集 `S = ForwardCone(target)（不含回边）∪ RegionSubtree(Rroot)`，Out/Escape 再加所有活动帧；清状态/执行记录/边缓冲/区域迭代（写 0），入口边按保留产物重投否则标死，`Attempt++`。`Upward`/`Sideways` 用 `_restartRegion` 回卷栈并重开，`Acyclic` 置 `_redirectPending`，`Downward` 给最近后代区域挂 `RestartRequested`+`ForceEntry` 并让当前外层轮次继续（`_continueRegionAfterRedirect`），`Out`/`Escape` 给活动帧挂 `Aborted` 并返回 `RegionOutcome.UnwindToTop`；`Escape` 还会清空并标死被放弃区域的入口边（`MarkDead` 不清队列，必须先 `Reset`）。失败节点若不在重置范围（目标在它下游）记成 `Skipped`，避免整轮空等。扁平回退或多入口簇被整体重开时发一次 `RedirectCoarseScope` 警告；外部副作用不补偿。`Downward` 深嵌套时强制进入的是当前帧能到达的最近后代区域（目标为直接子区域时即 `Rt`）。每次接受 `Attempt++`（新 epoch），50 次上限与 PNFJ 共用。
 - **检查点 v3**：`ExecutionCheckpoint.CurrentFormatVersion = 3`。PNFJ 继续写 `Data` / `Outputs` / `Shape` / `Types`；通用路径额外写 `Mode`、`EdgeShape`（`PlanEdge.Key` 序）、`ActivationStates`、`EdgeBuffers`、`RegionIterations`（路径键 `outerHeaderKey/innerHeaderKey` → 迭代，多入口/环簇取 `max(entry.Iteration)`）、`EntryIterations`（`regionPath@entryHeaderKey` → 该 entry 的迭代，自然区域为空；多入口节点的 `NodeExecutions.RegionPath` 也带 `@`）、`LoopStack`（活动路径，外→内）、`NodeExecutions`（每次驱动的 `NodeKey` / `RegionPath` / `Iteration` / `PassEpoch` / `State` / `Output` / `Published`）、`PassEpoch`（重定向后的新 epoch）、`RedirectRegionPath`（重开根的区域路径键；Out 为最外层被重置区域）、`NextTokenId`、`TokensInFlight`。v3 留空扁平的 `LoopIterations`；读 v2 文档时把 header 键迁到同名顶层路径键，并按 `ActivationStates` + `Outputs` 合成执行记录（Completed 无产物降级为 Pending）。`Rekey` 按 `/` 与 `@` 拆开逐段换键，`RedirectRegionPath` / `EntryIterations` 键与 `NodeExecutions.RegionPath` 同样换键。`RequireSameShape` 先核版本、模式、节点指纹与边指纹，再动会话。无 `Mode` 的旧文档按 PNFJ 读。
 - **恰一次（计划路径）**：`NodeExecutionRecord` 以 `(NodeKey, RegionPath, Iteration, PassEpoch)` 为键，`Completed` / `Skipped` 不重驱，未投递的产物补投一次；`Pending` / `Failed` 重驱。`PruneExecutionRecords` 每轮只留本区域当前轮、后代整片作废；`ResetRegionSubtreeAsync` 的 `DropExecutionRecords` 显式清掉目标子树；重定向 `Attempt++` 让旧键失配。外部副作用仍是至少一次，幂等键用同一组坐标。
-- **序列化**：`CompiledGraph` → `PlanSegment` → `GraphPlan` 全链可归档；`NodePlan` / `PlanEdge` / `LoopRegion` 有生成读写器，节点引用靠 `$id` / `$ref` 保持同一实例。`ActivationMask` 用 `SerializedWords`（`long[]`）归档，因为归档格式没有无符号标量。快照模式排除 `ITreeComponent` / `ObservableCollection<ISlotComponent>` / `ISlotComponent`；`PlanEdge` 的 slot 引用因此只保留在 `includeTree: true` 文档里。
-- **DI 接缝**：`WorkflowRunContext.Create` 从 run scope 填 `NodeDriver` / `PlanExecutor` / `JoinPolicy` / `LoopPolicy`；`WorkflowEngine.CompilePlanGraphsAsync` 从 compile scope 取 `IPlanCompiler`（优先）或 `IPlanCompilerFactory`，`CompilerViewModel` 从同一 scope 取 `IGraphAnalyzer` 与 `IGraphTopologyBuilder`。`WorkflowApp` / `AddVeloxDev` 先登记 `GraphTopologyBuilder`、`GraphAnalyzer`、`DefaultPlanCompilerFactory`（Compile）、`DefaultNodeDriver` 与 `DefaultPlanExecutorFactory`（Runtime），宿主在 configure 里注册同名契约即覆盖。分析器只依赖公开的 `IGraphTopology`，Core 外的实现不接触可变内部类型。
-- **SP 归约**：`SeriesParallelReducer.Reduce(topology, options)` 加虚拟源/汇，用稳定列表折叠并联、用工作队列收缩入度=出度=1 的内部节点，返回 `SeriesParallelReduction`（`Root` 树、`UnreducedNodeIndices`、`LimitExceeded`）。`GraphAnalysis.SeriesParallelReduction` 在无环图上总是填充（PNFJ 图也带树），检测顺序仍是 Cyclic → PNFJ → SP → Dag。F3 `NestedBypass` 与 `Wheatstone` 是桥式非 SP，`SpNestedBypass` 是 SP；`CompilePlanOptions.MaxAnalyzedNodes` 超限时以 `SeriesParallelLimitExceeded` 判否。
+- **序列化**：`CompiledGraph` → `GraphPlan` 全链可归档；`NodePlan` / `PlanEdge` / `LoopRegion` 有生成读写器，节点引用靠 `$id` / `$ref` 保持同一实例。`ActivationMask` 用 `SerializedWords`（`long[]`）归档，归档格式没有无符号标量。快照模式排除 `ITreeComponent` / `ObservableCollection<ISlotComponent>` / `ISlotComponent`；`PlanEdge` 的 slot 引用因此只保留在 `includeTree: true` 文档里。
+- **DI 接缝**：`WorkflowRunContext.Create` 从 run scope 填 `NodeDriver` / `PlanExecutor` / `JoinPolicy` / `LoopPolicy`；`WorkflowEngine.CompileAsync` 从 compile scope 取 `IPlanCompiler`（优先）或 `IPlanCompilerFactory`，`CompilerViewModel` 从同一 scope 取 `IGraphAnalyzer` 与 `IGraphTopologyBuilder`。`WorkflowApp` / `AddVeloxDev` 先登记 `GraphTopologyBuilder`、`GraphAnalyzer`、`DefaultPlanCompilerFactory`（Compile）、`DefaultNodeDriver` 与 `DefaultPlanExecutorFactory`（Runtime），宿主在 configure 里注册同名契约即覆盖（直接注册胜过工厂）。分析器只依赖公开的 `IGraphTopology`，Core 外的实现不接触可变内部类型。
+- **SP 归约**：`SeriesParallelReducer.Reduce(topology, options)` 加虚拟源/汇，用稳定列表折叠并联、用工作队列收缩入度=出度=1 的内部节点，返回 `SeriesParallelReduction`（`Root` 树、`UnreducedNodeIndices`、`LimitExceeded`）。`GraphAnalysis.SeriesParallelReduction` 在无环图上总是填充（PNFJ 图也带树），检测顺序仍是 Cyclic → PNFJ → SP → Dag。F3 `NestedBypass` 与 `Wheatstone` 是桥式非 SP，`SpNestedBypass` 是 SP；`WorkflowCompileOptions.MaxAnalyzedNodes` 超限时以 `SeriesParallelLimitExceeded` 判否。
 - **公开拓扑构建器**：`IGraphTopologyBuilder` / `GraphTopologyRequest` / `GraphTopologyOptions` 是公开 seam，`GraphTopologyBuilder.Instance` 是内置单例；`GraphTopology` 仍 internal，`Nodes` / `Edges` / 邻接字典全部经 `ReadOnlyCollection` / `ReadOnlyDictionary` 包装。`CompilerViewModel.ResolveTopologyBuilder` 先查 compile scope 再回落单例；Root、Terminal（祖先锥作为 `RestrictTo`）与 PNFJ 校验都走同一条请求重载。`GraphTopologyOptions.ThrowOnUnreachableStart` 让被 `RestrictTo` 排除的起点显式失败，默认把孤立起点当作单节点拓扑。
-- 测试：`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/Plan/`（形状、编译、运行时、join/activation、token、checkpoint、redirect、cancellation、projection）；`VeloxDev.Extensions.Test/Serialization/CompiledGraphModeSerializationTests.cs`、`ExecutionCheckpointSerializationTests.cs`；`VeloxDev.Extensions.DependencyInjection.Test/GeneralGraphCustomizationTests.cs`；Agent 投影在 `VeloxDev.Extensions.Test/Agent/Workflow/PlanSegmentProjectionTests.cs`。
+- 测试：`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/Plan/`（形状、编译、运行时、join/activation、token、checkpoint、redirect、cancellation、线性快路径）；`VeloxDev.Extensions.Test/Serialization/CompiledGraphModeSerializationTests.cs`、`ExecutionCheckpointSerializationTests.cs`；`VeloxDev.Extensions.DependencyInjection.Test/GeneralGraphCustomizationTests.cs`、`PlanServiceRegistrationTests.cs`；Agent 投影在 `VeloxDev.Extensions.Test/Agent/Workflow/PlanProjectionTests.cs`。

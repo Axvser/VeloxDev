@@ -22,7 +22,7 @@
 |---|---|
 | 怎么画节点/连线 | 七家适配器 `Src/Adapters/VeloxDev.*/WorkflowSystem/AttachedBehaviors/`，Core 只给坐标数学 |
 | 鼠标命中、拖拽、滚轮 | 适配器的七个角色行为（`WorkflowNodeDragBehavior` / `WorkflowSlotConnectionBehavior` / `WorkflowSurfaceBehavior` 等；Jalium 同样是附着行为，见 `adapters/jalium.md`） |
-| 持久化格式 | **由生成代码定义**（`VeloxDev.Serialization`，通用面入口 `ViewModelSerializer`（`Src/Core/VeloxDev.Core/Serialization/ViewModelSerializer.cs`），见 [`Serialization/architecture.md`](../Serialization/architecture.md)）。本模块只保留**序列化钩子**，且用的仍是 **.NET 序列化特性**（`System.Runtime.Serialization`，不是自定义接口）：`Anchor` / `Size` 的 `[OnSerializing]` / `[OnSerialized]` / `[OnDeserialized]`（`GUI/GeometryModels/Anchor.cs` 的 `OnSerializing` / `OnSerialized` / `OnDeserialized`，`Size.cs` 同名三个），`SlotEnumerator` 的 `[OnDeserializing]` / `[OnDeserialized]`（`SelectorEx/SlotEnumerator.cs` 的同名两个方法），`BranchOption` / `BranchSegment` 的 `[OnDeserialized]`（`CompilerEx/Compile/Model/BranchOption.cs` 的 `NormalizeKey`、`BranchSegment.cs` 的 `NormalizeCompileKey`）。全仓源码里没有 `IVeloxJsonSerializing` / `IVeloxJsonSerialized` / `IVeloxJsonDeserialized` 这类接口 |
+| 持久化格式 | **由生成代码定义**（`VeloxDev.Serialization`，通用面入口 `ViewModelSerializer`（`Src/Core/VeloxDev.Core/Serialization/ViewModelSerializer.cs`），见 [`Serialization/architecture.md`](../Serialization/architecture.md)）。本模块只保留**序列化钩子**，且用的仍是 **.NET 序列化特性**（`System.Runtime.Serialization`，不是自定义接口）：`Anchor` / `Size` 的 `[OnSerializing]` / `[OnSerialized]` / `[OnDeserialized]`（`GUI/GeometryModels/Anchor.cs` 的 `OnSerializing` / `OnSerialized` / `OnDeserialized`，`Size.cs` 同名三个），`SlotEnumerator` 的 `[OnDeserializing]` / `[OnDeserialized]`（`SelectorEx/SlotEnumerator.cs` 的同名两个方法），`PlanEdge` 的 `[OnDeserialized]`（`CompilerEx/Compile/Model/PlanEdge.cs` 的 `NormalizeRouteKey`）与 `GraphPlan` 的 `[OnDeserialized]`（同名文件，重建 `_engineGraph`）。全仓源码里没有 `IVeloxJsonSerializing` / `IVeloxJsonSerialized` / `IVeloxJsonDeserialized` 这类接口 |
 | 撤销栈的存储 | 栈在 `StandardEx/WorkflowTreeEx.cs` 的 `TreeCache`（见 §3.1）；Core 只定义一对 Redo/Undo 委托 `ActionPair.cs` 的 `ActionPair` |
 | 节点「算什么」 | 用户实现 `INodeHelper.ReceiveAsync`（`Interfaces/WorkflowSystem/Components/Helpers/INodeHelper.cs` 的 `ReceiveAsync`）。默认实现返回 `null`，**什么都不往下传**（`Templates/Helpers/NodeHelper.Generic.cs` 的 `ReceiveAsync`） |
 
@@ -130,55 +130,59 @@ ReceiveConnection(receiverSlot) → 校验 receiver 方向 → RaiseConnecting�
 
 ### 3.3 编译 → 运行
 
-**门面只负责收集入口**：`WorkflowEngine.CompileAsync(tree)` 读 `CompileEntryPointRegistry.SnapshotAsync(tree)` 的 open 表，`CompileAsync(nodes)` 直接检查显式批次的 open 状态；每个入口调一次 `CompilerViewModel.CompileAsync`，多入口按挂载顺序拼接图列表。`InitializeWorkflow` 只登记；`ICompileEntryPoint` 是空标记，默认 closed，`OpenEntryPoint` / `CloseEntryPoint` 显式改状态；`Parent` 变化只把表项迁到新树，**不改变 open 状态**，也不求值用户代码。
+**门面只负责收集入口**：`WorkflowEngine.CompileAsync(WorkflowCompileRequest)` 用 `Tree` / `Nodes` / `Node` 三选一选择来源；tree 读 `CompileEntryPointRegistry.SnapshotAsync(tree)` 的 open 表，nodes 批次检查显式批次的 open 状态，单节点直接采用请求里的 `Role`。每个入口解析一次 `IPlanCompiler`（compile scope，缺失时 `IPlanCompilerFactory`，再缺失内置 `CompilerViewModel`）。`InitializeWorkflow` 只登记；`ICompileEntryPoint` 是空标记，默认 closed，`OpenEntryPoint` / `CloseEntryPoint` 显式改状态；`Parent` 变化只把表项迁到新树，**不改变 open 状态**，也不求值用户代码。
 
 ```
-CompilerViewModel.CompileAsync<T>(node, role, ct, routeKeyResolver?, configureContext?)  CompilerEx/Compile/CompilerViewModel.cs 的 CompileAsync
-  ├ CompileRole.Root     → CompileGraphAsync               CompilerViewModel.cs 的 CompileGraphAsync
-  └ CompileRole.Terminal → BuildAncestorConeAsync          CompilerViewModel.Reverse.cs 的 BuildAncestorConeAsync
-                          → CompileConeAsync               CompilerViewModel.Reverse.cs 的 CompileConeAsync
+WorkflowEngine.CompileAsync(WorkflowCompileRequest, ct)     CompilerEx/Facade/WorkflowEngine.cs
+  ├ Tree  → SnapshotAsync(open entries)
+  ├ Nodes → 批次里 open 的入口
+  └ Node  → 单节点 + CompileRole
+  ↓ 每个入口
+IPlanCompiler.CompileAsync(CompilePlanRequest)              CompilerEx/Compile/CompilerViewModel.Plan.cs
+  ├ Role.Root     → BuildPlanTopologyAsync（沿 Targets 前向）
+  └ Role.Terminal → BuildAncestorConeAsync（沿 Sources 反向）→ 拓扑限制在锥内
+  → IGraphAnalyzer.Analyze(topology, WorkflowCompileOptions) GraphAnalyzer / GraphPlanEmitter
   ↓ 产出
-CompiledGraph { Entries: CompileSegment[] }                CompilerEx/Compile/Model/CompiledGraph.cs 的 CompiledGraph
-  段有四种：ChainSegment / BranchSegment / ParallelSegment / PlanSegment
-  （PlanSegment 只出现在通用计划通道：Mode != Pnfj 时持有 GraphPlan）
-  ↓ 每个节点把 NodeCompileInfo { Order, ChainIndex, Offset, InputNodes } 记进图自带的绑定表
+CompiledGraph { Plan: GraphPlan, Mode, Capabilities, CompileBindings }
+  GraphPlan { Mode, Capabilities, Nodes, NodePlans, Edges, Loops }   CompilerEx/Compile/Model/GraphPlan.cs
+  ↓ 每个节点把 NodeCompileInfo { Order, InputNodes } 记进图自带的绑定表
     graph.TryGetCompileInfo(node)                          CompiledGraph.cs 的 CompileBindings / TryGetCompileInfo
     （节点另收 `NodeCompiled` 观察，携带 CompileContext 副本；引擎不回读）
-                                                           CompilerViewModel.cs 的 AssignCompileIdentity
   ↓
 RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/RuntimeEngine.cs 的 RunAsync
-  → RunGraphAsync / RunExecuteAsync / RunBranchAsync / RunParallelAsync（均在 RuntimeEngine.cs）
-  → DefaultNodeDriver.DriveAsync(node) → IEngineSignalPort.SendAsync(node, ReceiveSignal)
-    → 组件 handler，或 NodeHelperSignalAdapter → node.GetHelper().ReceiveAsync(context, ct)
-                                                           CompilerEx/Runtime/Model/DefaultNodeDriver.cs
+  → ((RuntimeContext)context).PlanExecutor ?? new GeneralGraphExecutor()
+  → IPlanExecutor.ExecuteAsync(plan, context, ct, resumeFrom)   Runtime/Plan/GeneralGraphExecutor.cs
+    → DefaultNodeDriver.DriveAsync(node) → IEngineSignalPort.SendAsync(node, ReceiveSignal)
+      → 组件 handler，或 NodeHelperSignalAdapter → node.GetHelper().ReceiveAsync(context, ct)
 ```
 
-**扇出是并发的**：`RunParallelAsync` 用 `Task.WhenAll` 让分支交错执行（不是线程并行，也不离开宿主的 `SynchronizationContext`），每分支一个 `BranchRuntimeContext` 门面。**并发的取舍、确定性政策、以及「为什么不能用 `AsyncLocal`」——见 [compiler-execution.md](compiler-execution.md)。**
+**计划是唯一编译产物**：没有段树，也没有“PNFJ 快路径 / 通用路径”两条运行时。`Pnfj`、`SeriesParallel`、`Dag`、`Cyclic` 都发一份 `GraphPlan`；`CompiledGraph.Plan` 是它，`Mode` / `Capabilities` 只是镜像。`GeneralGraphExecutor` 对“单入单出的无环链”有一条内部快路径：按 `Order` 逐节点驱动；遇到重定向复位或前驱产物缺失就交回完整调度器，行为不变。
 
-**执行引擎只依赖接口**：`RuntimeEngine` 与 `DefaultNodeDriver` 从 context 读取 `IRuntimeServices`（gate / observer / retry / error sink / compensation / checkpoint / fan-out / host redirect / logs / timeouts）与 `IRuntimeState`（绑定表、当前节点、完成列表、checkpoint 快照、序列与幂等键写侧）。节点面是 `IRuntimeContext` 的组合面：`ITaskContext`（`Input`/`Attempt`/`CurrentOrder`/`Status`）+ `IRunIdentity` + `IRunProgress` + `IRunLog` + `IDataflowContext` + `ISharedVariables` + `IRedirectState`。`RuntimeContext` 与 `BranchRuntimeContext` 实现并转发；自定义 context 只需实现节点实际读取的组合面。宿主服务通过 `IGraphServiceHost` / `IRunServiceHost` / `ICompileServiceHost` 接入；`ContainerTreeHelper` 是 graph scope 的宿主与转发入口，执行面按 run → compile → graph → application 解析，事件面固定 graph scope。`BranchRuntimeContext` 也实现 `IRunServiceHost`。
+**扇出是并发的**：一轮就绪批次里，各分支以异步交错执行（不是线程并行，也不离开宿主的 `SynchronizationContext`），每分支一个 `BranchRuntimeContext` 门面；`MaxParallelBranches` 限制一批。**并发的取舍、确定性政策、以及「为什么不能用 `AsyncLocal`」——见 [compiler-execution.md](compiler-execution.md)。**
 
-编译期的三个身份：`Order`（全局执行序，**`-1` = 绝对停止**）、`ChainIndex`（链内下标）、`Offset`（子图入口偏移）。定义在 `CompilerEx/Compile/Contracts/ICompileContext.cs`。
+**执行引擎只依赖接口**：`RuntimeEngine` 与 `GeneralGraphExecutor` 从 context 读取 `IRuntimeServices`（gate / observer / retry / error sink / compensation / checkpoint / fan-out / host redirect / logs / timeouts / join & loop 策略）与 `IRuntimeState`（绑定表、当前节点、完成列表、checkpoint 快照、序列与幂等键写侧）。节点面是 `IRuntimeContext` 的组合面：`ITaskContext`（`Input`/`Attempt`/`CurrentOrder`/`Status`）+ `IRunIdentity` + `IRunProgress` + `IRunLog` + `IDataflowContext` + `ISharedVariables` + `IRedirectState`。`RuntimeContext` 与 `BranchRuntimeContext` 实现并转发；自定义 context 只需实现节点实际读取的组合面。宿主服务通过 `IGraphServiceHost` / `IRunServiceHost` / `ICompileServiceHost` 接入；`ContainerTreeHelper` 是 graph scope 的宿主与转发入口，执行面按 run → compile → graph → application 解析，事件面固定 graph scope。`BranchRuntimeContext` 也实现 `IRunServiceHost`。
 
-**Router 的静态/动态是运行期判定的**：编译器默认调 `router.ResolveRouteKey(null)`（`CompilerViewModel.cs` 的 `CompileGraphAsync`）；`CompileAsync` 的 `routeKeyResolver` 参数可以覆盖这一次查询。返回 `null` 就是动态（同行 `isDynamic = currentKey is null`）。`RouterCompileMode` 枚举（`CompilerEx/Compile/Contracts/RouterCompileMode.cs` 的 `RouterCompileMode`）**只是给用户代码/Agent 面用的标签，编译器从不读它** —— `Src/Core/VeloxDev.Core/` 下除定义外零引用；其余引用在测试（`VeloxDev.Core.Test/WorkflowSystem/CompilerEx/`）、demo（`Examples/Workflow/`）与 Core.Extension 的嵌入式 skill 文档里。
+编译身份只有两个：`Order`（计划的全局驱动序，0 起）与 `InputNodes`（汇合点的上游来源）；定义在 `CompilerEx/Compile/Contracts/ICompileContext.cs`。计划外的节点没有绑定，不存在 `-1` 停止标记。
 
-**PNFJ 的 redirect 不是环**：PNFJ 编译产物一定是无环的。redirect 是运行期契约 —— `ResolveRedirect` 信号返回一个更早的 `Order`，`RuntimeEngine` 就以这个 target **重跑整张图**（`RuntimeEngine.cs` 的 `RunAsync`），最多 `MaxRedirects = 50`。每轮 `context.Attempt = redirects + 1`（同在 `RunAsync` 的重跑循环里），输出按 `Attempt` 戳 + `ActiveRedirectTarget` 前缀双重过滤（`CompilerEx/Runtime/Model/RuntimeContext.cs` 的 `IsCurrentPassOrPreserved`）。**节点通过生成的 `OnResolveRedirect` partial 或手写 handler 回答**（demo 的 python 节点是仓里的参考实现：脚本按标题点名要回退的节点，节点再把标题解析成编译 Order）；`Warn` 就是一行日志（运行继续、值照传），`Error` 与未捕获的异常则直接结束整轮（见 [compiler-execution.md](compiler-execution.md) §六）。循环计划用 `GeneralGraphExecutor` 的区域重定向，见 §3.3 通用计划通道。
+**Router 的静态/动态由编译期答案决定**：`OnCompileResolveRouteKey` 返回非空 → 该 key 写进 `PlanEdge.RouteKey`，只激活匹配的边；返回 `null` → 所有分支保留为条件边，执行器运行期从会话载荷重解析（`RuntimeResolveRouteKey`）。`WorkflowCompileRequest.RouteKeyResolver` 可覆盖这次查询。`RouterCompileMode` 枚举（`CompilerEx/Compile/Contracts/RouterCompileMode.cs`）**只是给用户代码/Agent 面用的标签，编译器从不读它**。
+
+**Redirect 是运行期契约，不是环**：无环计划接受一个支配失败节点的目标，重置被支配的后缀；循环计划接受失败节点最内层区域或其祖先区域，映射到该区域 header 并从第 0 轮重开；兄弟、后代、跨循环边界的目标以 `RedirectUnsupported` 拒绝。上限 `MaxRedirects = 50`；每次接受都递增 `context.Attempt`（pass epoch），产物按 `Attempt` 戳过滤。节点通过生成的 `OnResolveRedirect` partial 或手写 handler 回答；`Warn` 是一行日志（运行继续、值照传），`Error` 与未捕获异常进入失败/重定向路径（见 [compiler-execution.md](compiler-execution.md)）.
 
 **UI 可见的写入必须回宿主上下文**：命令体在 `CommandPipeline` 的线程池线程继续执行（锁后 `ConfigureAwait(false)`），而 `HasCompiledGraphs` / `RuntimeContext` / `IsActive` / `BeginWorkflowRun` 都被 WinUI 绑定；WinUI 不替后台 `PropertyChanged` 编组，WPF 容忍。demo 的 `ControllerViewModel` 在构造时记下 `SynchronizationContext`，把这些写入包回创建线程；headless 无上下文时原地执行。执行期间节点自己的 `LastStatus` 等属性若在引擎线程写，平台绑定同样可能不刷新。
 
-**汇合聚合**：绑定表里的 `NodeCompileInfo.InputNodes.Count > 1` 时，`DefaultNodeDriver.DriveAsync` 把 `NodeInput.Many(arrivals, declaredCount: inputs.Count)` 写进 `context.Input`（`Runtime/Model/DefaultNodeDriver.cs`）；每个 `InputArrival` 由 `RuntimeContext.CollectGroupedInputs` 的结果构造，`Source` = 来源 Node 的**引用身份**（比较器是 `WorkflowReferenceEqualityComparer<INodeComponent>`，`GUI/Virtualization/WorkflowSpatialEx.cs` 末尾的 `WorkflowReferenceEqualityComparer<T>`）。单输入/链式是 `NodeInput.Single`，声明多输入时即使只有一个到达也不折叠成单输入形状；`InputNodes` 为 `null` 时无汇合。
+**汇合聚合**：`NodePlan.InputNodes.Count > 1` 时，`DefaultNodeDriver.DriveAsync` 把 `NodeInput.Many(arrivals, declaredCount: inputs.Count)` 写进 `context.Input`（`Runtime/Model/DefaultNodeDriver.cs`）；每个 `InputArrival` 由 `RuntimeContext.CollectGroupedInputs` 的结果构造，`Source` = 来源 Node 的**引用身份**（比较器是 `WorkflowReferenceEqualityComparer<INodeComponent>`，`GUI/Virtualization/WorkflowSpatialEx.cs` 末尾的 `WorkflowReferenceEqualityComparer<T>`）。单输入/链式是 `NodeInput.Single`，声明多输入时即使只有一个到达也不折叠成单输入形状；`InputNodes` 为 `null` 时无汇合。
 
 **输入只读，写入是引擎接缝**：`ITaskContext.Input` 只有 getter；引擎与执行器经 `IInputSettable`（`Interfaces/WorkflowSystem/Execution/IInputSettable.cs`）写入，自定义 `IRuntimeContext` 要实现它才会被驱动。会话载荷分两个通道：`RuntimeContext.Seed` 是宿主入口值，`RuntimeContext.Result` 是当前（结束时为最终）链式载荷；`BranchRuntimeContext` 同样自带 `Input` / `Result` / `Seed`。
 
-**统一计划通道**：`WorkflowEngine.CompileAsync(WorkflowCompileRequest)` / `CompilePlanAsync` / `IPlanCompiler` 对每种模式（含 `Pnfj`）都发射一个 `PlanSegment`；`RequestedMode = null` 用检测到的模式，不再回 PNFJ 段树。`WorkflowCompileRequest` 用 `Tree` / `Nodes` / `Node` 三选一选择来源，带 `CompileRole`、`Mode`、`CompilePlanOptions` 与 route/configure。`CompiledGraph.Mode` / `Capabilities` 记录被接受的图类，`TryGetNodePlan(node)` 读节点级计划。`CompilerViewModel.CompileAsync<T>` 的旧结构化通道在 Part 2 删除。
+**统一入口与选项**：`WorkflowCompileRequest` 带 `CompileRole`、`Mode`（覆盖 `Options.RequestedMode`）、`WorkflowCompileOptions`、route/configure。`WorkflowCompileOptions.MaxLoopIterations` 默认 `8`，供未声明自己上限的循环区域使用；`AllowUnboundedCycles` 控制无界环是报错还是放行；`MaxAnalyzedNodes` 限制 SP 归约规模；`JoinPolicyResolver` / `LoopPolicyResolver` 覆盖编译期推断。`CompiledGraph.Mode` / `Capabilities` 记录被接受的图类，`TryGetNodePlan(node)` 读节点级计划。
 
 | 模式 | 编译器 | 执行器 | 关键产物 |
 |---|---|---|---|
-| 任意模式（含 `Pnfj`） | `IPlanCompiler`（`CompilerViewModel` 显式实现）+ `GraphPlanEmitter` | `IPlanExecutor` / `GeneralGraphExecutor` | `PlanSegment` → `GraphPlan`（规范拓扑序节点、`PlanEdge`、`NodePlan`、`LoopRegion`） |
-| `Pnfj` 旧结构化路径 | `CompilerViewModel` 结构化通道 | `RuntimeEngine` 段树通道 | `Chain` / `Branch` / `Parallel` 段 |
+| 任意模式（`Pnfj` / `SeriesParallel` / `Dag` / `Cyclic`） | `IPlanCompiler`（`CompilerViewModel` 显式实现）+ `IGraphAnalyzer` + `GraphPlanEmitter` | `IPlanExecutor` / `GeneralGraphExecutor` | `GraphPlan`（规范拓扑序节点、`PlanEdge`、`NodePlan`、`LoopRegion`） |
 
-- 形状检测在 `IGraphAnalyzer`（默认 `GraphAnalyzer`：SCC → PNFJ → SP → DAG）；SP 是二端子归约（`SeriesParallelReducer.Reduce`：虚拟源/汇、并联折叠、1/1 内部节点串联收缩），归约树经 `GraphAnalysis.SeriesParallelReduction` 暴露，PNFJ 图也带树。`CompilePlanOptions.RequestedMode = Pnfj` 的非 PNFJ 图带具体越界边报错，不静默丢边。编译身份继续写进 `CompiledGraph.CompileBindings`，通用通道额外写 `PlanBindings`。
+- 形状检测在 `IGraphAnalyzer`（默认 `GraphAnalyzer`：SCC → PNFJ → SP → DAG）；SP 是二端子归约（`SeriesParallelReducer.Reduce`：虚拟源/汇、并联折叠、1/1 内部节点串联收缩），归约树经 `GraphAnalysis.SeriesParallelReduction` 暴露，PNFJ 图也带树。请求 `Pnfj` 的非 PNFJ 图带具体越界边报错，不静默丢边。编译身份写进 `CompiledGraph.CompileBindings`（`Order` + `InputNodes`）。
 - 调度、per-edge 缓冲、join/激活、嵌套循环区域、token 上限、redirect 与检查点 v3 的语义见 [compiler-execution.md](compiler-execution.md) §十四。循环计划的重定向只在目标区域是失败节点最内层区域或其祖先时接受；恢复按 `(NodeKey, RegionPath, Iteration, PassEpoch)` 跳过已完成的驱动。DI 只复用现有 Application/Graph/Compile/Runtime 四个 scope，不新增 `WorkflowScopeKind`。
-- **引擎图是计划的派生只读拓扑**：`GraphPlan` 实现 `IEngineGraphPlan`，编译后由 `GraphPlanEmitter` 挂上，`OnDeserialized` 重建，非 `GraphPlan` 的外部计划由 `EngineGraphCompiler.Build` 首次使用时构建。节点 id = `Nodes` 下标，`EngineNode.Order` 取 `NodePlan.Order`，边/区域 id 沿用 `PlanEdge.Id` / `LoopRegion.Id`，槽 id 先按边首次出现再按节点槽分配；每个集合是 `ReadOnlyCollection<T>` 包私有数组，公开面不含组件或 `ObservableCollection`。它不归档、不进检查点（`GraphPlan` 的私有 `_engineGraph` 不是 `[VeloxProperty]`，`Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Compile/Model/GraphPlan.cs`），检查点仍只写字符串键。`GeneralGraphExecutor` 从它调度：`EngineComponentTable` 建一次组件/键/适配视图数组，运行期状态（激活、边缓冲、区域、entry、redirect、补偿）全部按引擎 id 索引，组件只在驱动与信号处按 id 查表。
+- **引擎图是计划的派生只读拓扑**：`GraphPlan` 实现 `IEngineGraphPlan`，编译后由 `GraphPlanEmitter` 挂上，`OnDeserialized` 重建，非 `GraphPlan` 的外部计划由 `EngineGraphCompiler.Build` 首次使用时构建。节点 id = `Nodes` 下标，`EngineNode.Order` 取 `NodePlan.Order`，边/区域 id 沿用 `PlanEdge.Id` / `LoopRegion.Id`，槽 id 先按边首次出现再按节点槽分配；每个集合是 `ReadOnlyCollection<T>` 包私有数组，公开面不含组件或 `ObservableCollection`。它不归档、不进检查点（`GraphPlan` 的私有 `_engineGraph` 不是 `[VeloxProperty]`），检查点仍只写字符串键。`GeneralGraphExecutor` 从它调度：`EngineComponentTable` 建一次组件/键/适配视图数组，运行期状态（激活、边缓冲、区域、entry、redirect、补偿）全部按引擎 id 索引，组件只在驱动与信号处按 id 查表。
 
 ### 3.4 渲染（几何）
 
@@ -392,10 +396,10 @@ Src/Adapters/VeloxDev.*/       七家 GUI 适配器
 | 连接的容量/自动清理规则 | `Interfaces/WorkflowSystem/Enums/SlotChannel.cs` 的 `SlotChannel` + `StandardEx/WorkflowTreeEx.cs` 的 `ShouldCleanupConnections` |
 | slot 的状态位怎么算 | `StandardEx/WorkflowSlotEx.cs` 的 `StandardUpdateState`（由 `Targets.Count`/`Sources.Count` 推导） |
 | 改通道时旧连接怎么清 | `StandardEx/WorkflowSlotEx.cs` 的 `StandardSetChannel`（按**旧**通道的位决定删哪些） |
-| 图怎么被切成执行段 | `CompilerEx/Compile/CompilerViewModel.cs`（正向）与 `CompilerViewModel.Reverse.cs`（逆向锥） |
-| 运行期怎么走 | `CompilerEx/Runtime/RuntimeEngine.cs`（`RunGraphAsync` → `DefaultNodeDriver.DriveAsync`） |
-| 重定向 / 重试语义 | `CompilerEx/Runtime/RuntimeEngine.cs` 的 `RunAsync`；入口信号 `Interfaces/WorkflowSystem/Signals/ResolveRedirectSignal.cs` |
-| 暂停 / 观察 / 重试 / 结构化错误 / 补偿 / 宿主重定向 / 检查点 | 六个可选能力加检查点都是 `RuntimeContext` 的具体类成员，引擎在 `DefaultNodeDriver.DriveAsync` 与 `RunAsync` 的收尾里读；前五个见 [compiler-execution.md](compiler-execution.md) §十，宿主重定向见 §六，检查点见 §十一 |
+| 图怎么被编成计划 | `CompilerEx/Compile/CompilerViewModel.Plan.cs`（入口与发射）与 `CompilerViewModel.Reverse.cs`（逆向锥） |
+| 运行期怎么走 | `CompilerEx/Runtime/RuntimeEngine.cs` 的 `RunAsync` → `IPlanExecutor`（`GeneralGraphExecutor`）→ `DefaultNodeDriver.DriveAsync` |
+| 重定向 / 重试语义 | `CompilerEx/Runtime/Plan/GeneralGraphExecutor.cs` 的 `ApplyRedirectAsync`；入口信号 `Interfaces/WorkflowSystem/Signals/ResolveRedirectSignal.cs` |
+| 暂停 / 观察 / 重试 / 结构化错误 / 补偿 / 宿主重定向 / 检查点 | 六个可选能力加检查点都是 `RuntimeContext` 的具体类成员，引擎在 `DefaultNodeDriver.DriveAsync`、`GeneralGraphExecutor` 与 `RuntimeEngine` 的收尾里读；前五个见 [compiler-execution.md](compiler-execution.md) §十，宿主重定向见 §六，检查点见 §十一 |
 | 汇合点的输入怎么聚合 | `CompilerEx/Runtime/Model/RuntimeContext.cs` 的 `CollectGroupedInputs`；结构 `Interfaces/WorkflowSystem/Execution/NodeInput.cs` 的 `NodeInput` |
 | 画布坐标换算 | `GUI/Math/WorkflowSurfaceMath.cs`（全模块的坐标数学） |
 | 节点自动布局 / 分离投影 | `WorkflowSystem/Layout/TileSeparationStage.cs`；管道 `WorkflowLayoutPipeline.cs`，展开见 [layout.md](layout.md) |
@@ -465,8 +469,8 @@ provider 一律 `isFresh = true`。
 
 ## 七、`CompilerViewModel` 的两个已知硬约束
 
-1. **Terminal 角色的锥必须是 series-parallel。** 若独立生产者「没有在目标之前汇入同一个 join」，`CompileConeAsync` 直接抛 `InvalidOperationException`（`CompilerEx/Compile/CompilerViewModel.Reverse.cs` 的 `CompileConeAsync` 里那处 `throw`）。
-2. **同一个 router 的同一个 route key 若有多条路径到达同一节点，编译报错**（AI 工具面 `CompileNodeResult` 的文档写明了这条；Core 侧对应 `CompilerViewModel.cs` 的 `RestrictRouteToCone` 与它里面那处 `throw new InvalidOperationException`）。Router 分支的存在性由 `CompileValidateEdge` 信号过门（`CompilerViewModel.Reverse.cs` 的 `BuildAncestorConeAsync` 里的 `ValidateEdgeAsync`）：**被拒的边不算祖先依赖**。
+1. **Terminal 角色的锥必须无环。** 环上的祖先锥没有在目标处收束的有限前向分解，编译以 `UnsupportedCompileRole` 拒绝（`CompilerEx/Compile/CompilerViewModel.Plan.cs` 的 `diagnostics.Add`）。
+2. **Terminal 锥里的路由只保留通向目标的边。** Router 分支的存在性由 `CompileValidateEdge` 信号过门（`CompilerViewModel.Reverse.cs` 的 `BuildAncestorConeAsync` 里的 `ValidateEdgeAsync`）：**被拒的边不算祖先依赖**。运行期若路由实际选了兄弟分支，目标不会被驱动，`TargetReached` 保持 `false`。
 
 ## 八、Surface 聚合
 

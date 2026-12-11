@@ -24,7 +24,7 @@ public partial class ComponentModelExTests
 
     internal enum ProbeKind { Alpha, Beta, Gamma }
 
-    /// <summary>Stands in for <c>BranchSegment.CompileKey</c> / <c>BranchOption.Key</c>: an enum in an object member.</summary>
+    /// <summary>Stands in for <c>PlanEdge.RouteKey</c> / <c>PlanEdge.RouteKeyTypeName</c>: an enum in an object member.</summary>
     internal sealed partial class KeyHolder
     {
         [VeloxProperty] private object? key;
@@ -54,7 +54,7 @@ public partial class ComponentModelExTests
 
     /// <summary>
     /// Establishes, against the real serializer, the fact the compiled-graph document is built around: an enum in an
-    /// <c>object?</c> member comes back as its number. This is why <c>BranchSegment.CompileKey</c> and
+    /// <c>object?</c> member comes back as its number. This is why <c>PlanEdge.RouteKey</c> and
     /// <c>BranchOption.Key</c> carry a type-name side channel — without one, a restored graph's <i>dynamic</i>
     /// branch compares a live enum against a restored <c>long</c> and never matches.
     /// </summary>

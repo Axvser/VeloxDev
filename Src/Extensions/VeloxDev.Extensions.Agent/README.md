@@ -7,7 +7,7 @@
 | Module | Description |
 |---|---|
 | **Workflow Agent** | `WorkflowAgentScope` + `WorkflowAgentToolkit`: 60+ function-calling tools that let an Agent add/remove nodes & links, patch properties, execute nodes, compile routing, inspect/preview/apply the tree's layout solution, lay out the canvas, and read a versioned compact graph state (`GetWorkflowState`) |
-| **Compiler support** (via `VeloxDev.Extensions.Execution`) | `CompileWorkflow` / `GetCompileStatus` / `RunCompiledWorkflow` (chain-level execution) / `GetExecutionLog`; **holding and carrying on** a run (`StartCompiledWorkflow`, `PauseCompiledRun`, `ResumeCompiledRun`, `StopCompiledRun`, `GetCompiledRunStatus`, `ContinueCompiledWorkflow`) together with the checkpointing behind them (`CheckpointEx`, `FileCheckpointStore`) |
+| **Compiler support** (via `VeloxDev.Extensions.Execution`) | `CompileWorkflow` / `CompileNodeResult` / `InspectPlan` / `InspectEngineGraph` / `GetCompileStatus` / `RunCompiledWorkflow` / `GetNodeResult` / `GetExecutionLog`; **holding and carrying on** a run (`StartCompiledWorkflow`, `PauseCompiledRun`, `ResumeCompiledRun`, `StopCompiledRun`, `GetCompiledRunStatus`, `ContinueCompiledWorkflow`) together with the checkpointing behind them (`CheckpointEx`, `FileCheckpointStore`) |
 | **MCP** | `McpScope` (stdio local + remote Streamable HTTP), `McpAgentToolkit` (Agent-managed servers), global bindable status VM (`McpStatusViewModel`) — **usable on its own** via `McpScope.CreateContextProvider()` |
 | **Skills** | `SkillScope` + `ISkillSource` (embedded documents, or Agent-Skills folders on disk), per-skill enable/disable, bindable `SkillsViewModel` — **usable on its own** via `SkillScope.CreateContextProvider()` |
 | **Embedded prompt corpus** | `Resources/Workflow/en/{Skills,References,Safety}`, English-only, embedded and merged into the Agent system prompt |
@@ -256,7 +256,7 @@ instructions = null, …)` would otherwise capture a single-string call.)
 | Entry | Tool | Semantics |
 |---|---|---|
 | **Node-level** | `ExecuteNode` | A single node's `ReceiveCommand` (EXEC/RECV) |
-| **Chain-level, waits** | `RunCompiledWorkflow` | Drive the whole compiled chain via `CompilerViewModel` + `RuntimeEngine`, and return when it is over |
+| **Chain-level, waits** | `RunCompiledWorkflow` | Drive the whole compiled plan via `WorkflowEngine.CompileAsync` + `RuntimeEngine`, and return when it is over |
 | **Chain-level, returns a handle** | `StartCompiledWorkflow` | The same run, handed back as a handle while it is still going |
 
 ## Holding a run
@@ -302,9 +302,7 @@ unset: the pause gate and the checkpoint store are the Agent's own only when nob
 
 ## The compiled graph as a document
 
-`CompiledGraph` is an ordinary VeloxDev view model — segments holding nodes in `ObservableCollection`s, with no slots
-and no links of its own. So it binds to a list (nested `ItemsControl`s over `Entries`, `BranchSegment.Options` and
-`ParallelSegment.Branches`) and it serializes:
+`CompiledGraph` is an ordinary VeloxDev view model — it holds one `GraphPlan` (nodes, node plans, edges and loop regions in `ObservableCollection`s) plus its `Mode` / `Capabilities` and the compile-identity bindings, with no slots and no links of its own. So it binds to a list over the plan and it serializes:
 
 ```csharp
 var json = graph.SerializeCompiledGraph();                    // snapshot — the default
@@ -315,24 +313,26 @@ var full = graph.SerializeCompiledGraph(includeTree: true);   // keeps what a re
 
 ⚙ **A snapshot is not re-mountable.** It drops the two outward edges — a node's `Parent` (which would otherwise drag
 the whole tree in, and come back as a second, orphan tree) and a slot's `Targets`/`Sources` (which would otherwise
-drag in every node connected to the graph) — so the document is the segment structure plus each node's own state. The
+drag in every node connected to the graph) — so the document is the plan plus each node's own state. The
 restored nodes have no `Parent`: their geometry no longer collapses for the canvas zoom, and moving them no longer
 marks a tree dirty. Reach for `includeTree: true` when the result must go back onto a canvas, and expect that
 document to cost about the size of the tree.
 
 ⚙ **A restored node gets a fresh `RuntimeId`, and the restored graph has no compile bindings.** Neither member is
 writable and the binding table is runtime state, so a round trip cannot preserve them. Compile identity belongs to
-the graph, not the node: the restored graph has no binding table, so `Order` is `-1` for every restored node.
+the graph, not the node: the restored graph has no binding table, so `TryGetCompileInfo` returns `false` for every
+node. The plan itself is serialized and rebuilt.
 
 ⚙ **Branch keys are the exception that is repaired.** An enum key would come back as its number — JSON has no notion
 of an enum inside an `object` member, measured, and no setting changes that — the archive format has no per-member
 type tag to spend on it — which would leave a
 *dynamic* branch matching no option at all. The compiler therefore records the key's type beside it.
 
-⚙ **A flat outline is one call away.** `CompiledOutline.Of(graph)` returns one read-only row per segment — its depth,
-its kind (`Execute` / `Branch` / `Parallel`), a label and the nodes it names — for a list that shows the whole
-structure at once rather than a nested `ItemsControl`. The graph is frozen once compiled, so the outline is computed
-once and never has to be kept in step.
+⚙ **A flat outline is one call away.** `CompiledOutline.Of(graph)` returns one read-only row per plan node and loop
+region — its depth, its kind, a label and the nodes it names — for a list that shows the whole structure at once.
+The graph is frozen once compiled, so the outline is computed once and never has to be kept in step.
+`InspectPlan` and `InspectEngineGraph` expose the same data to the model: the plan with node plans, and the dense
+engine ids the executor schedules from.
 
 ## File-backed save and load
 

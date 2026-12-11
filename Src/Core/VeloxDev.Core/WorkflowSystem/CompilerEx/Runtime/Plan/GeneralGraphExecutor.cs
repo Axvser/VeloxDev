@@ -15,6 +15,12 @@ namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
 /// </summary>
 /// <remarks>
 /// <para>
+/// <b>Linear fast path.</b> A plan that is one acyclic single-incoming chain is driven node by node in
+/// <see cref="EngineNode.Order"/> without the ready-queue scan. Any non-linear event — a redirect that resets the
+/// suffix, or a missing predecessor arrival — hands the rest to the general scheduler, so the observable behavior is
+/// the same as driving the plan through the scheduler from the start.
+/// </para>
+/// <para>
 /// <b>Sequential scheduler, parallel batch.</b> Readiness is evaluated in one scheduling round; ready nodes are
 /// ordered by <c>(Order, Epoch, Sequence)</c> and driven in batches capped by
 /// <see cref="IRuntimeServices.MaxParallelBranches"/>. Branches are interleaved async operations on the host's
@@ -61,6 +67,12 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
     private static readonly IComparer<ReadyItem> ReadyComparer = Comparer<ReadyItem>.Create(CompareReady);
 
     private readonly INodeDriver? _explicitDriver;
+
+    // 纯链快路径：无区域、单入单出、无条件/回边/运行期校验时按 Order 直接逐节点驱动，
+    // 省掉每轮全图扫描与汇合分配。UseFastPath 只给测试对比完整调度器。
+    private ChainPlan? _chain;
+    internal bool UseFastPath { get; set; } = true;
+    internal bool IsFastPathEligible => _chain is not null;
 
     private IRuntimeContext _context = null!;
     private RuntimeContext? _runtime;
@@ -140,7 +152,18 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
 
         try
         {
-            await RunSchedulerAsync(ct).ConfigureAwait(false);
+            if (_chain is { } chain)
+            {
+                if (await RunChainAsync(chain, ct).ConfigureAwait(false) == ChainOutcome.Fallback)
+                {
+                    // 重定向已把后缀复位成非纯链状态：剩下的交给完整调度器，语义与一直走完整路径相同。
+                    await RunSchedulerAsync(ct).ConfigureAwait(false);
+                }
+            }
+            else
+            {
+                await RunSchedulerAsync(ct).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -173,6 +196,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         // 计划带引擎图就复用；外部计划当场构建一次。之后调度只读 _engine / _table。
         _engine = plan is IEngineGraphPlan enginePlan ? enginePlan.EngineGraph : EngineGraphCompiler.Build(plan);
         _table = EngineComponentTable.Create(_engine, plan);
+        _chain = UseFastPath ? BuildChainPlan() : null;
 
         _states = new NodeActivationState[_engine.NodeCount];
         _buffers = new EdgeBuffer[_table.EdgeCapacity];
@@ -587,6 +611,174 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
             foreach (var entryState in state.EntryStates.Values) inFlight += entryState.BackArrivals.Count;
         }
         checkpoint.TokensInFlight = inFlight;
+    }
+
+    // ── 纯链快路径 ────────────────────────────────────────────────────────
+
+    // 只接受「一条单入单出的无环链」：区域、条件边、回边、运行期边校验、激活掩码都排除。
+    // 这样每步只有一条前置边可等，驱动顺序就是 Order，完整调度器的就绪扫描没有存在的必要。
+    // 宿主汇合策略与节点自由模式汇合策略会改变单输入的判定，存在时回落到完整调度器。
+    private ChainPlan? BuildChainPlan()
+    {
+        if (_runtime?.JoinPolicy is not null) return null;
+
+        var engine = _engine;
+        var count = engine.NodeCount;
+        if (count == 0 || engine.RegionCount != 0) return null;
+        if (engine.EdgeCount != count - 1) return null;
+
+        var start = -1;
+        for (var nodeId = 0; nodeId < count; nodeId++)
+        {
+            var node = engine.NodeOf(nodeId);
+            if (node.LoopPath.Count != 0 || node.Activation.Any) return null;
+            if (node.Outgoing.Count > 1) return null;
+
+            var component = ComponentOf(nodeId);
+            if (component is not null)
+            {
+                try
+                {
+                    // 自由模式的汇合策略会改变单输入的判定；解析失败也只是不启用快路径，不能影响运行。
+                    if (NodeFreeModeDispatch.FreeModeOf(component) is { } freeMode &&
+                        freeMode.GetJoinPolicy() is not null)
+                        return null;
+                }
+                catch
+                {
+                    return null;
+                }
+            }
+
+            if (node.Incoming.Count == 0)
+            {
+                if (start >= 0) return null;
+                start = nodeId;
+            }
+            else if (node.Incoming.Count != 1)
+            {
+                return null;
+            }
+        }
+
+        if (start < 0) return null;
+
+        foreach (var edge in engine.Edges)
+        {
+            if (edge.IsBackEdge || edge.IsConditional || edge.RouteKey is not null ||
+                edge.RequiresRuntimeValidation)
+                return null;
+        }
+
+        var order = new int[count];
+        var incomingEdge = new int[count];
+        var readyEdges = new int[count][];
+        var visited = new bool[count];
+        var current = start;
+        var previousEdge = -1;
+
+        for (var step = 0; step < count; step++)
+        {
+            if ((uint)current >= (uint)count || visited[current]) return null;
+            visited[current] = true;
+
+            var node = engine.NodeOf(current);
+            if (node.Order != step) return null;   // 快路径只在节点已按 Order 排列时成立
+            if (step == 0)
+            {
+                if (node.Incoming.Count != 0) return null;
+            }
+            else if (node.Incoming.Count != 1)
+            {
+                return null;
+            }
+
+            order[step] = current;
+            incomingEdge[step] = previousEdge;
+            readyEdges[step] = previousEdge < 0 ? Array.Empty<int>() : [previousEdge];
+
+            if (step == count - 1)
+            {
+                if (node.Outgoing.Count != 0) return null;
+                break;
+            }
+
+            if (node.Outgoing.Count != 1) return null;
+            var edge = engine.EdgeOf(node.Outgoing[0]);
+            if (edge.SenderNodeId != current) return null;
+            previousEdge = edge.Id;
+            current = edge.ReceiverNodeId;
+        }
+
+        return new ChainPlan(order, incomingEdge, readyEdges);
+    }
+
+    // 逐节点驱动，其余与 DriveBatchAsync 的单节点块一致：同样的检查点、观察、状态与执行记录。
+    private async Task<ChainOutcome> RunChainAsync(ChainPlan chain, CancellationToken ct)
+    {
+        for (var step = 0; step < chain.Order.Length; step++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_context.EndedWithError) return ChainOutcome.Stopped;
+
+            var nodeId = chain.Order[step];
+            if (IsTerminal(_states[nodeId])) continue;
+
+            // 恢复出来的 Completed/Skipped 不重驱；未投递的产物补投一次。
+            if (IsSettledExecution(nodeId))
+            {
+                await ReplaySettledExecutionAsync(nodeId, inRegion: false, ct).ConfigureAwait(false);
+                if (IsTerminal(_states[nodeId])) continue;
+            }
+
+            // 前驱产物必须已经在边上；不在（重定向重置、上限丢弃）就交回完整调度器，保持死锁/重驱语义一致。
+            var incomingEdge = chain.IncomingEdge[step];
+            if (incomingEdge >= 0 && !_buffers[incomingEdge].HasArrival) return ChainOutcome.Fallback;
+
+            if (!CheckDriveLimits(nodeId)) return ChainOutcome.Stopped;
+
+            var engineNode = _engine.NodeOf(nodeId);
+            var driverPlan = _table.DriverPlans[nodeId];
+            var drive = TakeInputs(
+                engineNode, driverPlan,
+                new JoinDecision(JoinOutcome.Ready, chain.ReadyEdges[step]),
+                seedHeader: false);
+
+            BeginExecution(drive);
+            _states[nodeId] = NodeActivationState.Running;
+            SetViewState(nodeId, NodeActivationState.Running);
+            await RuntimeEngine.ObserveComponentAsync(
+                _context, PipelineObservationKind.DagNodeReady, drive.Component, engineNode.Order)
+                .ConfigureAwait(false);
+
+            SetSequentialDrive(drive);
+            var result = await _driver
+                .DriveAsync(drive.Component, null, _context, drive.DriverPlan, ct)
+                .ConfigureAwait(false);
+
+            var applied = await ApplyAsync(drive, result, inRegion: false, ct).ConfigureAwait(false);
+            FinishExecution(drive, result.Value);
+
+            if (!applied)
+            {
+                if (_context.EndedWithError) return ChainOutcome.Stopped;
+                _redirectPending = false;   // 复位已生效；完整调度器按就绪重算，不再看这个批次旗标
+                return ChainOutcome.Fallback;   // 接受的重定向已复位后缀
+            }
+
+            // 重定向已把后缀复位；这一步之后链序不再成立，交给完整调度器重建就绪。
+            if (_redirectPending)
+            {
+                _redirectPending = false;
+                return ChainOutcome.Fallback;
+            }
+
+            if (_services?.CheckpointStore is not null)
+                await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
+                    .ConfigureAwait(false);
+        }
+
+        return ChainOutcome.Completed;
     }
 
     // ── 顶层调度 ──────────────────────────────────────────────────────────
@@ -3401,6 +3593,23 @@ public sealed class GeneralGraphExecutor : IPlanExecutor
         public string ExecutionKey { get; set; } = "";
         public NodeExecutionRecord? Execution { get; set; }
     }
+
+    // 纯链的预计算表：驱动顺序、每步唯一的前置边、每步的就绪边列表（首步为空）。
+    private sealed class ChainPlan
+    {
+        public ChainPlan(int[] order, int[] incomingEdge, int[][] readyEdges)
+        {
+            Order = order;
+            IncomingEdge = incomingEdge;
+            ReadyEdges = readyEdges;
+        }
+
+        public int[] Order { get; }
+        public int[] IncomingEdge { get; }
+        public int[][] ReadyEdges { get; }
+    }
+
+    private enum ChainOutcome { Completed, Fallback, Stopped }
 
     private enum RegionReadiness { Wait, Ready, Skip }
 

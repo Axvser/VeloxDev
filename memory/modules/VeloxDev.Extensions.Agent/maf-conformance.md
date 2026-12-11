@@ -75,7 +75,7 @@
 | `ChatHistoryProvider` / session 序列化 | 会改变多轮 token 行为，需单独评估；且会话反序列化的安全要求（不可信来源等同不可信输入）要一并设计 |
 | 工具入参长度/范围校验 | 需要先定「哪些工具、什么上限」，属于新增策略而非修正 |
 | `HarnessAgent`（`Microsoft.Agents.AI.Harness`） | **其最新版 1.21.0 落后于本项目 pin 的 core 1.22.0**（同轨发版），引入会逼版本回退；且它自带 agent 循环，与 `AgentPipelineAgent` 打架；它的每个部件在 1.22.0 里都已单独存在（`TodoProvider`/`AgentModeProvider`/`CompactionProvider`/`BackgroundAgentsProvider`/`AgentFileStore`/`ToolApprovalAgent`/`OpenTelemetryAgent`） |
-| 把 `WorkflowSystem` 换成 MAF 的 Workflows | 名字撞车、语义正交：MAF 的是**执行图**（executors/edges/checkpoints/`RequestPort`），本库的是**可视化编辑器图模型**（Tree/Node/Slot/Link + 7 家 GUI 适配器 + undo 栈）。本库已有的执行面是确定性的 `CompilerEngine` / `RunCompiledWorkflow`，正落在 MAF「能用函数解决就别上 agent」那一侧 |
+| 把 `WorkflowSystem` 换成 MAF 的 Workflows | 名字撞车、语义正交：MAF 的是**执行图**（executors/edges/checkpoints/`RequestPort`），本库的是**可视化编辑器图模型**（Tree/Node/Slot/Link + 7 家 GUI 适配器 + undo 栈）。本库已有的执行面是确定性的计划编译器 / `RunCompiledWorkflow`，正落在 MAF「能用函数解决就别上 agent」那一侧 |
 | 打开 .NET 分析器 | `Src/` 多数项目是 `netstandard2.0`/`netcoreapp3.0`/`netframework4.6.1`，分析器默认不开。**打开会新增工作而不是减少工作** —— 那是独立项目，不是清理 |
 
 ---

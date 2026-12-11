@@ -4,14 +4,14 @@
 
 ## Scope 归属
 
-`ContainerTreeHelper` 是默认的 graph scope 宿主（`IWorkflowScopeHost` / `IGraphServiceHost`），也是所有转发管线的入口；`TreeDefaultViewModel` 与自实现 `IGraphServiceHost` 的树也可以持有 scope。树组件不必实现 `IGraphServiceHost`；`WorkflowBindingResolver.HostOf`、`WorkflowRunContext.Create`、`CompilerViewModel.CompileAsync` 都会回退到 `tree.GetHelper() as IGraphServiceHost`。
+`ContainerTreeHelper` 是默认的 graph scope 宿主（`IWorkflowScopeHost` / `IGraphServiceHost`），也是所有转发管线的入口；`TreeDefaultViewModel` 与自实现 `IGraphServiceHost` 的树也可以持有 scope。树组件不必实现 `IGraphServiceHost`；`WorkflowBindingResolver.HostOf`、`WorkflowRunContext.Create`、`WorkflowEngine.CompileAsync` 都会回退到 `tree.GetHelper() as IGraphServiceHost`。
 
 | 作用域 | 创建者 | 生命周期 |
 | --- | --- | --- |
 | Application | 宿主 root | 进程 |
 | Graph | 树的 `Services` 首次访问，从绑定的 `IWorkflowServiceRoot` 建 scope，锁保护 | 树 Helper 的 Install → Close/Uninstall |
 | Runtime | `WorkflowRunContext.Create(tree)` | `WorkflowRunContext` 释放一次 |
-| Compile | `CompilerViewModel.CompileAsync` | 同一次调用的 `finally` |
+| Compile | `WorkflowEngine.CompileAsync`（计划编译环境） | 同一次编译入口的 `finally` |
 
 容器跟着树走：没有进程级 root，也没有静态 attach。`tree.Services(provider)` 解析 provider 里的 `IWorkflowServiceRoot` 单例并交给 `IWorkflowServiceBinder`；不同树可绑不同 provider。同一棵树重绑会丢弃旧 graph scope、重解析 handler 与 helper，旧 provider 的 scope 不迁移。
 
@@ -27,7 +27,7 @@
 
 ## Compile 门面
 
-`WorkflowEngine.CompileAsync(tree | IReadOnlyList<INodeComponent>, options, ct)`（Core）直接返回 `IReadOnlyList<CompiledGraph>`；tree 重载读 `CompileEntryPointRegistry.SnapshotAsync(tree)` 的有效表（只求值 pending 条目），node 重载直接求值批次中 `IsEntryPoint()` 为 true 的节点。入口节点实现 `ICompileEntryPoint`，生成的 `InitializeWorkflow` 只负责登记；`Parent` 变化与 `NotifyChangedAsync` 只把对应条目标脏并重算。`CompileOptions.RouteKeyResolver` 覆盖编译器默认的 `ResolveRouteKey(null)`；`ConfigureContext` 在每个 `CompileContext` 交给节点/边门禁前调用。失败统一抛 `WorkflowCompilationException`，`Errors` 是 `WorkflowCompilationError` 列表。
+`WorkflowEngine.CompileAsync(WorkflowCompileRequest | tree | IReadOnlyList<INodeComponent>, options, ct)`（Core）直接返回 `IReadOnlyList<CompiledGraph>`；tree 重载读 `CompileEntryPointRegistry.SnapshotAsync(tree)` 的有效表（只求值 pending 条目），node 重载直接求值批次中 `IsEntryPoint()` 为 true 的节点，`Node` + `Role` 编译单节点。入口节点实现 `ICompileEntryPoint`，生成的 `InitializeWorkflow` 只负责登记；`Parent` 变化与 `NotifyChangedAsync` 只把对应条目标脏并重算。`WorkflowCompileOptions.RouteKeyResolver` 覆盖编译器默认的 `CompileResolveRouteKey` 查询；`ConfigureContext` 在每个 `CompileContext` 交给节点/边门禁前调用。失败统一抛 `WorkflowCompilationException`，`Errors` 是 `WorkflowCompilationError` 列表。每个入口从 Compile scope 依次解析 `IPlanCompiler` → `IPlanCompilerFactory` → 内置 `CompilerViewModel`；`CompilerViewModel` 再从同一 scope 解析 `IGraphAnalyzer` / `IGraphTopologyBuilder`。宿主直接注册的同名契约胜过工厂。
 
 ## 转发模型
 
