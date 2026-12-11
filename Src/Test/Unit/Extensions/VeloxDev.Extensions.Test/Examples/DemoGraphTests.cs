@@ -206,7 +206,7 @@ public class DemoGraphTests
 
     /// <summary>
     /// The redirect pass must hand the generator the same kind of payload the first pass did. The engine skips
-    /// the ticker and the source selector and restores their output into <c>Data</c>; without that restoration the
+    /// the ticker and the source selector and restores their output into <c>Result</c>; without that restoration the
     /// second pass started from null, which every real script refuses (<c>d.get</c> on <c>None</c>) — the run then
     /// looped back forever instead of reaching a report. The stubs ignore their input, so this assertion is what
     /// keeps the gap visible at the demo level.
@@ -221,7 +221,7 @@ public class DemoGraphTests
         Assert.IsFalse(trail[0].Contains("payload=null", StringComparison.Ordinal),
             "pass 1 drives the generator with the ticker's output");
         Assert.IsFalse(trail[1].Contains("payload=null", StringComparison.Ordinal),
-            $"the redirect pass must restore the skipped prefix's output into Data; trail: {string.Join(" ; ", trail)}");
+            $"the redirect pass must restore the skipped prefix's output into Result; trail: {string.Join(" ; ", trail)}");
     }
 
     /// <summary>

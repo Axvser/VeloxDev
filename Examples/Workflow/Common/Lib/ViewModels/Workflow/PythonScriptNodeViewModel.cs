@@ -79,7 +79,7 @@ public partial class PythonScriptNodeViewModel : ICompileContextSnapshot
     public bool HasExecutionOrder => LastExecutionOrder > 0 || IsCompileStopped;
     public string ExecutionOrderText => IsCompileStopped ? "⊘" : LastExecutionOrder > 0 ? $"#{LastExecutionOrder}" : "-";
 
-    // ── IRedirectable ─────────────────────────────────────────────────────────
+    // ── ResolveRedirect ─────────────────────────────────────────────────────────
 
     /// <summary>
     /// The node a script asked to fall back to, by title — the <c>"redirect"</c> field of its output. Written by

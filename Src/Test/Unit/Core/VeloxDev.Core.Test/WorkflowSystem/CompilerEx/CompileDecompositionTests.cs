@@ -7,7 +7,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 /// Compile-phase contract: CompilerViewModel decomposes the reachable sub-graph into Chain/Branch/Parallel
 /// segments and injects the compile identity. Verified on self-contained probe nodes + manual wiring: segment
 /// shapes, global Order, static pruning (Order = -1), dynamic keep-all branches, plain-node fan-out →
-/// ParallelSegment + join registration (JoinInputs), and pruning of AccessAsync-rejected edges.
+/// ParallelSegment + join registration (JoinInputs), and pruning of ValidateEdge-rejected edges.
 /// </summary>
 [TestClass]
 public class CompileDecompositionTests

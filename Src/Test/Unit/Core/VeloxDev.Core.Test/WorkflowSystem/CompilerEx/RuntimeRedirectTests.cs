@@ -5,9 +5,9 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 
 /// <summary>
 /// Redirect contract: an in-node Error/Warn/exception is treated as a request to fall back to an upstream node.
-/// Implementing IRedirectable with an upstream target re-runs the whole graph from that node's compile order, skipping
+/// Answering `ResolveRedirect` with an upstream target re-runs the whole graph from that node's compile order, skipping
 /// nodes before it; a target that is not upstream is ignored; a target that is the router itself only re-routes
-/// without recomputing; without IRedirectable the status drops to -1; over the limit the run aborts.
+/// without recomputing; without a redirect answer the status drops to -1; over the limit the run aborts.
 /// </summary>
 [TestClass]
 public class RuntimeRedirectTests
@@ -77,7 +77,7 @@ public class RuntimeRedirectTests
 
     /// <summary>
     /// A redirect back to the graph's first node has no skipped prefix to restore from, so the target must start
-    /// from the run's original seed again — not from whatever the failing pass left in Data.
+    /// from the run's original seed again — not from whatever the failing pass left in Result.
     /// </summary>
     [TestMethod]
     public async Task RedirectToTheFirstNode_ReplaysTheRunsSeedPayload()
@@ -232,7 +232,7 @@ public class RuntimeRedirectTests
     [TestMethod]
     public async Task HostRedirect_PlacesANodeThatHasNoRedirectContract()
     {
-        // b does not implement IRedirectable. The host policy is the only thing that can place it.
+        // b does not answer ResolveRedirect. The host policy is the only thing that can place it.
         var a = new ProbeNode("a") { Handler = (_, _) => "A" };
         var b = new ProbeNode("b")
         {
@@ -262,7 +262,7 @@ public class RuntimeRedirectTests
     [TestMethod]
     public async Task HostRedirect_IsNotAskedWhenTheNodeHasItsOwnContract()
     {
-        // A node that implements IRedirectable owns the answer, including "I decline" (null → carry on).
+        // A node that answers ResolveRedirect owns the answer, including "I decline" (null → carry on).
         var a = new ProbeNode("a") { Handler = (_, _) => "A" };
         var b = new RedirectableNode("b")
         {

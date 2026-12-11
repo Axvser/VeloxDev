@@ -288,7 +288,7 @@ hands over the fields and stops there.
 gave it; there is nothing special for the library to do, because a path is a path. With the default in-memory log the
 run's `logs` are the record, and no file tool is needed at all.
 
-⚙ **A large final payload is paged, not dropped.** `GetCompiledRunStatus` renders `context.Data` as its
+⚙ **A large final payload is paged, not dropped.** `GetCompiledRunStatus` renders `context.Result` as its
 canonical JSON text. When it does not fit `maxDataChars`, `data` becomes
 `{status:"truncated", dataOffset, maxChars, totalLength, hash, chunk, nextOffset}`; pass `nextOffset`
 back as `dataOffset` until `nextOffset` is null and concatenate the chunks to rebuild the value. A finished
@@ -321,9 +321,8 @@ marks a tree dirty. Reach for `includeTree: true` when the result must go back o
 document to cost about the size of the tree.
 
 ⚙ **A restored node gets a fresh `RuntimeId`, and the restored graph has no compile bindings.** Neither member is
-writable and the binding table is runtime state, so a round trip cannot preserve them — `Order` is `-1` on every
-restored node. A node that does not implement `ICompileTimeAware` keeps its identity because the binding table lives
-on the graph, not on the node.
+writable and the binding table is runtime state, so a round trip cannot preserve them. Compile identity belongs to
+the graph, not the node: the restored graph has no binding table, so `Order` is `-1` for every restored node.
 
 ⚙ **Branch keys are the exception that is repaired.** An enum key would come back as its number — JSON has no notion
 of an enum inside an `object` member, measured, and no setting changes that — the archive format has no per-member

@@ -160,7 +160,7 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 
 **Router 的静态/动态是运行期判定的**：编译器默认调 `router.ResolveRouteKey(null)`（`CompilerViewModel.cs` 的 `CompileGraphAsync`）；`CompileAsync` 的 `routeKeyResolver` 参数可以覆盖这一次查询。返回 `null` 就是动态（同行 `isDynamic = currentKey is null`）。`RouterCompileMode` 枚举（`CompilerEx/Compile/Contracts/RouterCompileMode.cs` 的 `RouterCompileMode`）**只是给用户代码/Agent 面用的标签，编译器从不读它** —— `Src/Core/VeloxDev.Core/` 下除定义外零引用；其余引用在测试（`VeloxDev.Core.Test/WorkflowSystem/CompilerEx/`）、demo（`Examples/Workflow/`）与 Core.Extension 的嵌入式 skill 文档里。
 
-**redirect 不是环**：编译产物一定是无环的。redirect 是运行期契约 —— `ResolveRedirect` 信号返回一个更早的 `Order`，`RuntimeEngine` 就以这个 target **重跑整张图**（`RuntimeEngine.cs` 的 `RunAsync`），最多 `MaxRedirects = 50`。每轮 `context.Attempt = redirects + 1`（同在 `RunAsync` 的重跑循环里），输出按 `Attempt` 戳 + `ActiveRedirectTarget` 前缀双重过滤（`CompilerEx/Runtime/Model/RuntimeContext.cs` 的 `IsCurrentPassOrPreserved`）。**节点通过生成的 `OnResolveRedirect` partial 或手写 handler 回答**（demo 的 python 节点是仓里的参考实现：脚本按标题点名要回退的节点，节点再把标题解析成编译 Order）；`Warn` 就是一行日志（运行继续、值照传），`Error` 与未捕获的异常则直接结束整轮（见 [compiler-execution.md](compiler-execution.md) §六）。
+**PNFJ 的 redirect 不是环**：PNFJ 编译产物一定是无环的。redirect 是运行期契约 —— `ResolveRedirect` 信号返回一个更早的 `Order`，`RuntimeEngine` 就以这个 target **重跑整张图**（`RuntimeEngine.cs` 的 `RunAsync`），最多 `MaxRedirects = 50`。每轮 `context.Attempt = redirects + 1`（同在 `RunAsync` 的重跑循环里），输出按 `Attempt` 戳 + `ActiveRedirectTarget` 前缀双重过滤（`CompilerEx/Runtime/Model/RuntimeContext.cs` 的 `IsCurrentPassOrPreserved`）。**节点通过生成的 `OnResolveRedirect` partial 或手写 handler 回答**（demo 的 python 节点是仓里的参考实现：脚本按标题点名要回退的节点，节点再把标题解析成编译 Order）；`Warn` 就是一行日志（运行继续、值照传），`Error` 与未捕获的异常则直接结束整轮（见 [compiler-execution.md](compiler-execution.md) §六）。循环计划用 `GeneralGraphExecutor` 的区域重定向，见 §3.3 通用计划通道。
 
 **UI 可见的写入必须回宿主上下文**：命令体在 `CommandPipeline` 的线程池线程继续执行（锁后 `ConfigureAwait(false)`），而 `HasCompiledGraphs` / `RuntimeContext` / `IsActive` / `BeginWorkflowRun` 都被 WinUI 绑定；WinUI 不替后台 `PropertyChanged` 编组，WPF 容忍。demo 的 `ControllerViewModel` 在构造时记下 `SynchronizationContext`，把这些写入包回创建线程；headless 无上下文时原地执行。执行期间节点自己的 `LastStatus` 等属性若在引擎线程写，平台绑定同样可能不刷新。
 
@@ -176,7 +176,7 @@ RuntimeEngine.RunAsync(graph, IRuntimeContext, ct)         CompilerEx/Runtime/Ru
 | `SeriesParallel` / `Dag` / `Cyclic` | `IPlanCompiler`（`CompilerViewModel` 显式实现）+ `GraphPlanEmitter` | `IPlanExecutor` / `GeneralGraphExecutor` | `PlanSegment` → `GraphPlan`（规范拓扑序节点、`PlanEdge`、`NodePlan`、`LoopRegion`） |
 
 - 形状检测在 `IGraphAnalyzer`（默认 `GraphAnalyzer`：SCC → PNFJ → SP → DAG）；`CompilePlanOptions.RequestedMode = Pnfj` 的非 PNFJ 图带具体越界边报错，不静默丢边。编译身份继续写进 `CompiledGraph.CompileBindings`，通用通道额外写 `PlanBindings`。
-- 调度、per-edge 缓冲、join/激活、嵌套循环区域、token 上限、redirect 与检查点 v3 的语义见 [compiler-execution.md](compiler-execution.md) §十四。DI 只复用现有 Application/Graph/Compile/Runtime 四个 scope，不新增 `WorkflowScopeKind`。
+- 调度、per-edge 缓冲、join/激活、嵌套循环区域、token 上限、redirect 与检查点 v3 的语义见 [compiler-execution.md](compiler-execution.md) §十四。循环计划的重定向只在目标区域是失败节点最内层区域或其祖先时接受；恢复按 `(NodeKey, RegionPath, Iteration, PassEpoch)` 跳过已完成的驱动。DI 只复用现有 Application/Graph/Compile/Runtime 四个 scope，不新增 `WorkflowScopeKind`。
 
 ### 3.4 渲染（几何）
 

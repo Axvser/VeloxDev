@@ -65,7 +65,7 @@
       <Text>Delete the current node, parameter is Null, related Slots and Links will be deleted</Text>
     </Member>
     <Member name="ReceiveCommand">
-      <Text>Receive data and execute the node; parameter is a nullable ITaskContext (data/sender/receiver)</Text>
+      <Text>Receives the node input and runs the node; parameter is a nullable ITaskContext (Input/Sender/Receiver)</Text>
     </Member>
     <Member name="BroadcastCommand">
       <Text>Broadcast data forward, parameter is Nullable</Text>
@@ -192,7 +192,7 @@
     </Member>
   </Type>
   <Type name="VeloxDev.WorkflowSystem.IAccessContext">
-    <Text>Dataflow access context: the dedicated parameter contract of AccessAsync, describing one access from Sender to Receiver. The compile phase performs static detection without data; the runtime phase performs real-time detection with the payload.</Text>
+    <Text>Dataflow access context: the dedicated parameter contract of the CompileValidateEdge / RuntimeValidateEdge signals, describing one access from Sender to Receiver. The compile phase performs static detection with a null Value; the runtime phase carries the payload in Value.</Text>
     <Member name="IsCompilePhase">
       <Text>Validation phase: true = compile time (no data), false = runtime (with data)</Text>
     </Member>
@@ -294,6 +294,6 @@
     <Text>Computed canvas size snapshot of a workflow surface</Text>
   </Type>
   <Type name="VeloxDev.WorkflowSystem.TaskContext">
-    <Text>Readonly struct carrier of ITaskContext with nullable data/sender/receiver</Text>
+    <Text>Readonly struct carrier of ITaskContext: Input (NodeInput), Sender, Receiver, Attempt, CurrentOrder, Status</Text>
   </Type>
 </AgentContext>

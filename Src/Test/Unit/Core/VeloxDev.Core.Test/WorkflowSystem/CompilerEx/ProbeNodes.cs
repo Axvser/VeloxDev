@@ -9,7 +9,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem.CompilerEx;
 // ─────────────────────────────────────────────────────────────────────────────
 // 探针基建:CompilerEx(编译器 → 运行时引擎)契约测试用。节点不挂树、不走 undo/Link,
 // 只实现 Compiler/Engine 真正消费的东西 —— 槽连接拓扑 + Helper 的
-// AccessAsync/ReceiveAsync。信号处理器挂在 ProbeNodeBase 上；ProbeNode 只记录
+// RuntimeValidateEdge/ReceiveAsync。信号处理器挂在 ProbeNodeBase 上；ProbeNode 只记录
 // 编译身份通知的副本,PlainNode 不记录,用来钉住「引擎不依赖节点提供编译状态」。
 // 每个节点记录自己每次被驱动的调用(ProbeCall),供断言"驱动顺序/每 pass 数据/重定向跳段"。
 // ─────────────────────────────────────────────────────────────────────────────
@@ -84,7 +84,7 @@ internal sealed class TestSlot : ISlotComponent
 
 /// <summary>
 /// Node helper used by the engine/compiler: logs each ReceiveAsync into the node's Calls, then hands over to the
-/// injected Handler. AccessAsync passes by default; the node's AccessGate can reject individual edges (pruned at
+/// injected Handler. ValidateEdge passes by default; the node's AccessGate can reject individual edges (pruned at
 /// compile time).
 /// </summary>
 internal sealed class ProbeHelper : NodeHelper<ProbeNodeBase>
@@ -124,7 +124,7 @@ internal abstract class ProbeNodeBase : INodeComponent, IEngineSignalHandler
     /// <summary>Task contexts received through ReceiveAsync, in drive order.</summary>
     public List<ITaskContext> ReceivedContexts { get; } = new(1);
 
-    /// <summary>Drive records (runtime ReceiveAsync only; compile-time AccessAsync is not recorded).</summary>
+    /// <summary>Drive records (runtime ReceiveAsync only; compile-time ValidateEdge is not recorded).</summary>
     public List<ProbeCall> Calls { get; } = new(1);
 
     /// <summary>Node business logic: input context → return value (the engine threads it to the next drive).</summary>

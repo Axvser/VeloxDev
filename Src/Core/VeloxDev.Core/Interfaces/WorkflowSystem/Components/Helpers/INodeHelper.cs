@@ -38,7 +38,7 @@ public interface INodeHelper : IWorkflowHelper
     /// <see cref="ITaskContext"/> here. Returning a non-null value allows the
     /// Compiler to chain results.
     /// </summary>
-    /// <param name="context">The task context (data/sender/receiver, all nullable).</param>
+    /// <param name="context">The task context: the node input plus sender/receiver.</param>
     /// <param name="ct">Cancellation token.</param>
     public Task<object?> ReceiveAsync(ITaskContext context, CancellationToken ct);
 

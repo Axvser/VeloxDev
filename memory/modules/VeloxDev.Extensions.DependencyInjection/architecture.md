@@ -34,7 +34,7 @@
 只有 `Container*Helper` 参与；`TreeHelper<T>` / `NodeHelper<T>` / `SlotHelper<T>` / `LinkHelper<T>` 及其普通子类完全不受影响。
 
 - **事件面**：`ITreeScopeEvents` / `INodeScopeEvents` / `ISlotScopeEvents` / `ILinkScopeEvents` / `IInputScopeHandler`。每个组件只在该家族有 handler 时订阅一个 dispatcher；dispatcher 循环 handler 数组，handler 数增加不增加订阅内存。`Closing` 先解绑，scope 释放后没有回调。
-- **环绕面**：`ITreeScopeHandler` / `INodeScopeHandler` / `ISlotScopeHandler` / `ILinkScopeHandler`。`ReceiveAsync` / `AccessAsync` 用 continuation（`next` 可短路或装饰），其余方法由 `WorkflowScopeChains` 预组合；链在 helper 首次使用时构建，每次调用不做 DI 解析。
+- **环绕面**：`ITreeScopeHandler` / `INodeScopeHandler` / `ISlotScopeHandler` / `ILinkScopeHandler`。`ReceiveAsync` 用 continuation（`next` 可短路或装饰），其余方法由 `WorkflowScopeChains` 预组合；链在 helper 首次使用时构建，每次调用不做 DI 解析。
 - **生命周期**：`IWorkflowScopeLifecycleHandler` 的 `Installed` / `Uninstalling` / `Closing` / `CloseAsync` / `Closed` 由四类容器 Helper 调用。scope 变化时旧 handler 先 `Uninstalling`，新 handler 再 `Installed`。
 - **布局**：`IWorkflowLayoutSolver` 从 graph scope 解析，显式 `LayoutSolver` 优先。
 
@@ -58,7 +58,7 @@
 
 ## 性能
 
-- 默认 `NodeHelper.ReceiveAsync` / `AccessAsync` 返回缓存的已完成 Task；无 DI 且无 handler 的热路径零分配。
+- 默认 `NodeHelper.ReceiveAsync` 返回缓存的已完成 Task；无 DI 且无 handler 的热路径零分配。
 - 有同步 handler 时，链只在首次使用构建；`ReceiveAsync` 1000 次实测 0 字节分配（`RuntimeContext` 类上下文）。
 - `ContainerNodeHelper` 只用引用比较判断 run/compile provider 是否变化；`WorkflowScopeHandlers` 的 run 解析结果按 provider 弱缓存。
 - 每个组件每家族最多一个 dispatcher；无 handler 的家族不订阅。输入路由仍是组件级 relay，订阅内存随组件数增长。

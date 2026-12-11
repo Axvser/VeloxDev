@@ -76,7 +76,7 @@ public class CompiledRunPayloadTests
         // which is the shape of a host's own result type.
         var payload = new Version(1, 2);
 
-        // The ticker is the demo's data source: it is what puts a value into the session's Data. Answering with
+        // The ticker is the demo's data source: it is what puts a value into the session's Result. Answering with
         // the payload makes the run's data exactly the object the tool has to render.
         session.Tree.Nodes.OfType<TimerNodeViewModel>().Single().SetHelper(new PayloadTimerHelper(payload));
 

@@ -41,7 +41,7 @@ Other Terminal notes:
 
 ### Compile identity (ICompileContext)
 
-Compile identity belongs to the compiled graph, not to the node: `CompiledGraph.TryGetCompileInfo(node)` reports it for every compiled node, whether or not the node implements anything. A node implementing `ICompileTimeAware` additionally receives an `ICompileContext` snapshot, which is a notification for display — the engine never reads it back.
+Compile identity belongs to the compiled graph, not to the node: `CompiledGraph.TryGetCompileInfo(node)` reports it for every compiled node, whether or not the node implements anything. A node that wants compile identity during the run receives an `ICompileContext` snapshot through the `NodeCompiled` observation (or exposes it via `ICompileContextSnapshot`); it is a notification for display — the engine never reads it back.
 
 | Member | Meaning |
 |---|---|

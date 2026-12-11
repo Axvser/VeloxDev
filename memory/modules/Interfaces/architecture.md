@@ -31,8 +31,8 @@
 | `IApplicationState` | `Src/Core/VeloxDev.Core/Lifetime/IApplicationState.cs` 的 `IApplicationState` | 归 `Lifetime` 模块，与它的实现 `ApplicationState`（同文件）同住 |
 | `IThreadAffinity`、`IThreadDispatcher<TPriorityCore>` | `Src/Core/VeloxDev.Core/Threading/IThreadDispatcher.cs` 的 `IThreadAffinity`、`IThreadDispatcher<TPriorityCore>` | 归 `Threading` 模块 |
 | AI notifier 族 + `IAIContextAccessor` | `Src/Core/VeloxDev.Core/AI/AgentConfirmationEventArgs.cs` 的 `IAgentConfirmationNotifier`、`AgentSelectionEventArgs.cs` 的 `IAgentSelectionNotifier`、`AgentToolCallEventArgs.cs` 的 `IAgentToolCallNotifier`、`AI/IAIContextAccessor.cs` 的 `IAIContextAccessor` | 与那份 EventArgs **同文件**，或归 AI 模块 —— 不属于「跨实现模块的契约目录」 |
-| 编译期内部管线 `ICompile*` | `Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Compile/Contracts/`（`ICompileContext`、`ICompileTimeAware`、`ICompileTimeRouter`） | 只有该子系统实现 |
-| 运行期内部管线 `IExecution*`/`ILogWriter`/`INodeRetryPolicy`/`IRedirectable`/`IRuntimeAware`/`IRuntimeContext` | `Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Runtime/Contracts/`（`IRedirectable.cs` 的 `IRedirectable`、`IRuntimeAware.cs` 的 `IRuntimeAware`、`IRuntimeContext.cs` 的 `IRuntimeContext` 等） | 运行期内部管线 |
+| 编译期内部管线 `ICompile*` | `Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Compile/Contracts/`（`ICompileContext`、`RouterCompileMode`） | 只有该子系统实现 |
+| 运行期内部管线 `IExecution*`/`ILogWriter`/`INodeRetryPolicy`/`IRedirectState`/`IRuntimeContext` | `Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Runtime/Contracts/`（`IRedirectState.cs` 的 `IRedirectState`、`IRuntimeContext.cs` 的 `IRuntimeContext`、`ILogWriter.cs` 的 `ILogWriter`、`INodeRetryPolicy.cs` 的 `INodeRetryPolicy` 等） | 运行期内部管线 |
 | `NodeInput` / `InputArrival` | `Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Execution/NodeInput.cs` 的 `NodeInput`、`InputArrival.cs` 的 `InputArrival` | 节点的唯一输入形状（详见 `memory/modules/WorkflowSystem/`） |
 | WorkflowSystem 事件/交互族 `I*Events`、`I*EventSink`、`IWorkflowSurfaceScroller`、`IWorkflowSurfaceNavigator`、`IInputEvents`、`ILinkHitTestable` | `Src/Core/VeloxDev.Core/WorkflowSystem/GUI/Events/`、`GUI/Events/{Node,Slot,Tree,Input}/`、`GUI/Interaction/` | Core 内部事件轴，外部不实现 |
 | `IConditionalSlot` | `Src/Core/VeloxDev.Core/WorkflowSystem/SelectorEx/ConditionalSlot.cs` 的 `IConditionalSlot` | SelectorEx 内部 |
@@ -128,7 +128,7 @@
 4. **空接口有两种，别混用**：`IAspectOriented` 与 `ITheme`（都是空接口体）是**约束载体**（只出现在 `where T : …` 里，`ProxyEx.cs` 的 `where T : IAspectOriented`、`AopCache.cs` 的两处 `where TInterface : class, IAspectOriented`、`ThemeConfigAttribute.cs` 的 `ThemeConfigAttribute<...>` 系列）；`ITaskContext : IAccessContext`、`ITransitionScheduler : ITransitionSchedulerCore` 是**派生收窄**（继承一个接口、一个成员都不加）。判断法：看它有没有被 `where` 用。
 5. **WorkflowSystem 四族的 helper 不在基接口上。** `IWorkflowComponent` 只有初始化/通知/`CloseCommand`；`GetHelper()`/`SetHelper()` 由四个子契约各声明一次（`ITreeComponent`、`INodeComponent`、`ISlotComponent`、`ILinkComponent`）—— 所以拿到基接口引用**拿不到 helper**。
 6. **命令属性的数量按语义给，不按对称**：`IVeloxCommand` 属性在五个契约里按各自职责给出（Tree/Node 多，基类与 Link 少），不追求五个契约相同。
-7. **异步成员一律把取消参数放最后**，但默认值不统一：`ITimeSource.WaitWhileStalledAsync`（`CancellationToken cancellationToken = default`）与 `ITransitionScheduler` 两个 `Execute` 重载的 `externCts = default` 给默认值，WorkflowSystem 的 `ReceiveAsync`/`BroadcastAsync`/`ReverseBroadcastAsync`/`AccessAsync`（`INodeHelper`）不给，必须显式传。
+7. **异步成员一律把取消参数放最后**，但默认值不统一：`ITimeSource.WaitWhileStalledAsync`（`CancellationToken cancellationToken = default`）与 `ITransitionScheduler` 两个 `Execute` 重载的 `externCts = default` 给默认值，WorkflowSystem 的 `ReceiveAsync`/`BroadcastAsync`/`ReverseBroadcastAsync`（`INodeHelper`）不给，必须显式传。
 8. **契约里的拼写错误会被固化。** `ITransitionEffectCore` 有 `Canceled` 事件却只有 `InvokeCancled(...)`（少一个 `c`），全仓按错拼写用（`Src/Core/VeloxDev.Core/TransitionSystem/Effects/TransitionEffect.cs` 的字段就叫 `_cancled`）。
 9. **改 `ITickable` 这类名字时当心不可见字符** —— 编译器忽略 Cf 类字符，带与不带**是同一个标识符**，所以编译得过、评审看不出来。坑**全在人这一侧**：裸路径打不开文件（实测 `FileNotFoundError`）、`grep -l` 漏、`git ls-files` 把路径转义成 `"…\342\200\213.cs"`。**纪律**：新契约的名字里绝不允许出现 Cf 类字符。
 

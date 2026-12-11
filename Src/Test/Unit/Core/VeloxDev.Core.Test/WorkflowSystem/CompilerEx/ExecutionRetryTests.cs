@@ -80,7 +80,7 @@ public class ExecutionRetryTests
         await new RuntimeEngine().RunAsync(ProbeGraph.Compile(a), context, CancellationToken.None);
 
         Assert.HasCount(1, a.Calls, "a deliberate redirect is not a failure to retry");
-        Assert.AreEqual(1, resolved, "the redirect request must still reach IRedirectable");
+        Assert.AreEqual(1, resolved, "the redirect request must still reach ResolveRedirect");
         Assert.IsFalse(context.Logs.Any(l => l.Contains("[Retry", StringComparison.Ordinal)),
             $"nothing may have been retried; got: {string.Join(" | ", context.Logs)}");
     }
