@@ -72,6 +72,8 @@ Agent 拿到的从来不是 `McpClientTool`，而是 scope 自己的 `McpToolPro
 **代理挂在 `TrackedAIFunction` 里面**，所以 `McpAgentContextProvider.BuildTools` 一行都不用改：
 它只问 `LoadedTools` 里是不是 `AIFunction` 再包一层。顺序是 `TrackedAIFunction(McpToolProxy)`。
 
+**结果要先归一化**：`McpClientTool.InvokeCoreAsync` 对干净结果返回 `AIContent` 或 `AIContent[]`，而 `TrackedAIFunction` 的 `result?.ToString()` 会把数组变成类型名。代理在 `InvokeCoreAsync` 里经 `McpContentText.Normalize` 把文本块拼成字符串（非文本块报类型与大小），`JsonElement` 保留原文；`McpContentTextTests` 钉住这几条。
+
 ### 二·二、改参数：惰性 + 先建后换
 
 `McpScope.WithServers` 同名覆盖注册时，**只**把新配置交给已有的托管对象

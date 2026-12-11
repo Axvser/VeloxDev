@@ -44,7 +44,10 @@ internal sealed class McpToolProxy(string name, HostedMcpServer owner) : AIFunct
     }
 
     /// <inheritdoc/>
-    protected override ValueTask<object?> InvokeCoreAsync(
+    protected override async ValueTask<object?> InvokeCoreAsync(
         AIFunctionArguments arguments, CancellationToken cancellationToken)
-        => owner.InvokeAsync(name, arguments, cancellationToken);
+    {
+        var result = await owner.InvokeAsync(name, arguments, cancellationToken).ConfigureAwait(false);
+        return McpContentText.Normalize(result);
+    }
 }
