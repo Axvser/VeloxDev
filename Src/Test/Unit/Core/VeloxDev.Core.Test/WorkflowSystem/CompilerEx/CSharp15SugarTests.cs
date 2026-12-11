@@ -251,6 +251,16 @@ public class CSharp15SugarTests
         Assert.ThrowsExactly<ArgumentNullException>(() => { _ = tree[new Viewport(0, 0, 10, 10)]; });
     }
 
+    [TestMethod]
+    public void Tree_CreateRunContext_ReturnsTheRunSession()
+    {
+        var tree = new TreeDefaultViewModel();
+
+        using var run = tree.CreateRunContext();
+
+        Assert.IsNotNull(run.Context);
+    }
+
     // 摆几个节点：左上角在 (left, top)，边长 NodeSize。节点先摆好再开索引，建表时就会把它们收进去。
     private static TreeDefaultViewModel Tree(params (double Left, double Top)[] positions)
     {

@@ -185,7 +185,7 @@ var app = builder.Build();
 tree.Services(app.Services);
 
 var graphs = await WorkflowEngine.CompileAsync(tree);
-using var run = WorkflowRunContext.Create(tree);
+using var run = tree.CreateRunContext(); // 等价于 WorkflowRunContext.Create(tree)
 var outcome = await WorkflowEngine.RunAsync(graphs[0], run.Context);
 ```
 
