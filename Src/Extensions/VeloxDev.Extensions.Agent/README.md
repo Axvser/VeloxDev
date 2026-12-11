@@ -266,6 +266,10 @@ instructions = null, …)` would otherwise capture a single-string call.)
 Agent drives the capabilities that need a hand (`IExecutionGate`, the checkpoint store), rather than only the ones
 that configure themselves.
 
+Thread-pool threading (`WorkflowRunOptions`), two-phase transactions (`IEnlistableResource`) and component snapshots
+(`WorkflowSnapshotEx`) are host-level: the host configures them on the run scope/context or calls them directly. They
+are not part of the Agent tool surface.
+
 ```text
 StartCompiledWorkflow(startNodeIndex)        → { handle }
 PauseCompiledRun(handle)                     → held at the next node boundary

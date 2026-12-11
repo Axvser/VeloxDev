@@ -33,6 +33,9 @@
 | 组件 | `I<名词>Component`，**继承 `IWorkflowComponent`**（属性通知由基接口带） | 4 族：`I{Tree,Node,Slot,Link}Component` |
 | 组件的配套工具 | `I<名词>Helper` | `IWorkflowHelper`（基）与 `I{Tree,Node,Slot,Link}Helper`（`ITreeComponent` 的 `GetHelper()` 返回 `ITreeHelper`） |
 | 提供者（给一个集合/映射） | `I<名词>Provider` | `ISlotProvider`、`IConditionalSlotProvider<TSlot>`、`ISpatialBoundsProvider` |
+| 按类型键创建对象 | `I<名词>Factory` | `IComponentFactory`（快照还原；`DefaultComponentFactory` 查归档登记表、容器、生成 reader） |
+| 可登记进 2PC 的外部资源 | `I<名词>Resource` | `IEnlistableResource`（`ResourceId` + `PrepareAsync` / `CommitAsync` / `RollbackAsync`） |
+| 快照文档 | **不是接口**：`[Archivable]` 的纯数据类 | `WorkflowSnapshot` 与 `Snapshot*` 描述符在 `Interfaces/WorkflowSystem/Snapshots/`；版本常量在 `WorkflowSnapshot.CurrentVersion` |
 | 平台要实现的「数据交换」契约 | `I<名词>Decorator` / `I<名词>Overlay` | `IWorkflowGridDecorator`、`IWorkflowMinimapOverlay` |
 | 异步通知/回执 | 接口 `I<名词>Notifier`，**与 `Agent<名词>EventArgs` 同文件** | `Src/Core/VeloxDev.Core/AI/AgentSelectionEventArgs.cs` 的 `IAgentSelectionNotifier` |
 | 事件参数 | `<名词>EventArgs`（`XXX` 不带 `I`） | `FrameEventArgs`、`TransitionEventArgs` |

@@ -38,6 +38,9 @@ var outcome = await new RuntimeEngine().RunAsync(graphs[0], run.Context);
 - `WorkflowCompileOptions` 的 `RouteKeyResolver`、`ConfigureContext` 经 `WorkflowCompileRequest` 传给计划编译器。
 - 计划接缝在各自的 scope 里覆盖：Compile 的 `IPlanCompiler` / `IPlanCompilerFactory` / `IGraphAnalyzer` / `IGraphTopologyBuilder`，Runtime 的 `IPlanExecutor` / `IPlanExecutorFactory` / `INodeDriver` / `IJoinPolicy` / `ILoopPolicy`；直接注册胜过工厂。
 - 节点级补偿是 `ICompensator`（组件或 helper 实现），不是 DI 服务；`IExecutionCompensation` 仍是整轮宿主回调。
+- 快照还原的默认 `IComponentFactory` 在 Graph scope；覆盖就 `workflow.GraphServices.AddSingleton<IComponentFactory, MyFactory>()`。还原时也可直接把工厂传给 `WorkflowSnapshotEx.Restore`。
+- 2PC 在 run scope：`workflow.RuntimeServices.AddSingleton<ITransactionStore>(new FileTransactionStore(root))` + `workflow.RuntimeServices.AddSingleton(new TransactionOptions { Enabled = true })`；缺一项就没有协调器。
+- 线程池是 per-run 选项（`WorkflowRunOptions.Threading`），不是 DI 注册；DI 的 `RuntimeOptions` 只管运行默认值。
 
 ## 新增一个转发面
 
