@@ -10,7 +10,7 @@
 1. 新建 `Src/Test/Headless/VeloxDev.<GUI>.Headless.Tests/`：
    - 引用 `VeloxDev.AdapterTestKit` 与 `Src/Adapters/VeloxDev.<GUI>/`；
    - MSTest 4.0.2，`IsPackable=false`，`[assembly: DoNotParallelize]`；
-   - 目标框架跟着适配器走（WPF 是 `net8.0-windows` + `UseWPF`；Avalonia 是 `net8.0`）。
+   - 目标框架跟着适配器走（WPF 是 `net10.0-windows` + `UseWPF`；Avalonia 是 `net10.0`）。
 2. 复制一份最近的 `Infrastructure/<GUI>HeadlessSurface.cs`，只改平台相关四件事：
    - **命名解析**：WPF 用 `NameScope.RegisterName`；Avalonia 用 `NameScope.Register` + `Complete`；
      WinForms 可能直接传控件引用（它没有名字解析）。

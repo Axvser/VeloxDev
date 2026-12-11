@@ -63,7 +63,7 @@
 
 | 事实 | 元素 | 后果 |
 |---|---|---|
-| `<TargetFrameworks>netframework4.6.1;net5.0-windows;netcoreapp3.0;net8.0-windows` | `TargetFrameworks` | 七家里只有这家与 WPF 是这个四元组 |
+| `<TargetFrameworks>netframework4.6.1;net5.0-windows;netcoreapp3.0;net10.0-windows` | `TargetFrameworks` | 七家里只有这家与 WPF 是这个四元组 |
 | `UseWindowsForms` + `SuppressTfmSupportBuildWarnings` | 同名属性 | `netcoreapp3.0` 不带 `-windows`，靠后者压掉兼容告警 |
 | `Nullable` + `ImplicitUsings` + `LangVersion latest` | 同名属性 | 全模块开可空 |
 | `GeneratePackageOnBuild` + `<Version>` | 同名属性 | 与其余六家同；**没有** `GenerateDocumentationFile` |
@@ -75,7 +75,7 @@
 
 **验证**：`dotnet test Src/Test/Headless/VeloxDev.WinForms.Headless.Tests/VeloxDev.WinForms.Headless.Tests.csproj`；`powershell -NoProfile -ExecutionPolicy Bypass -File Src/Test/Harness/verify-workflow-item-templates-all.ps1 -Strict`；构建 `Examples/Workflow/WinForms/Demo/Demo.csproj` 与 `Examples/Workflow/WinForms Trimmed/Demo/Demo.csproj`。`WorkflowSurfaceHeadlessTests` 覆盖相机/命中/缩放与池的物化，`SlotLayoutHeadlessTests` 覆盖槽测量与拖动/连接，`RenderingHeadlessTests` 覆盖无窗口绘制；模板 harness 证明七家生成、构建、drift 0，但不证明绘制。
 
-**别用 `bin/`/`obj/` 目录名推支持的框架**：两个下游 demo 都是 `net10.0-windows`，解析到 `net8.0-windows` 那份资产。旧 TFM 的兼容层在 `Compat.cs`：IsExternalInit、UnconditionalSuppressMessageAttribute、Clamp/IsFinite/TickCount64。
+**别用 `bin/`/`obj/` 目录名推支持的框架**：两个下游 demo 都是 `net10.0-windows`，解析到 `net10.0-windows` 那份资产。旧 TFM 的兼容层在 `Compat.cs`：IsExternalInit、UnconditionalSuppressMessageAttribute、Clamp/IsFinite/TickCount64。
 
 ## 五、陷阱（带依据）
 

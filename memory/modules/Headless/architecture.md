@@ -1,8 +1,8 @@
 ﻿# Headless — 架构
 
 > 代码：`Src/Test/Headless/`。共享夹具 `VeloxDev.AdapterTestKit`（`netstandard2.0`，只引用 Core），
-> 加五套测试 —— WPF（`net8.0-windows` + `UseWPF`）、Avalonia（`net8.0` + `Avalonia.Headless` 11.1.0）、
-> WinForms（`net8.0-windows` + `UseWindowsForms`）、Razor（`net8.0` + `bunit` 2.12.5）、
+> 加五套测试 —— WPF（`net10.0-windows` + `UseWPF`）、Avalonia（`net10.0` + `Avalonia.Headless` 11.1.0）、
+> WinForms（`net10.0-windows` + `UseWindowsForms`）、Razor（`net10.0` + `bunit` 2.12.5）、
 > Jalium（`net10.0-windows` + `Jalium.UI.Controls` 26.10.8）。
 > 已登记在 `VeloxDev.slnx` 的 `/Test/Headless/` 下。根 `dotnet test` 也会跑 WPF/WinForms 套件，要求 Windows。按路径跑 `run-headless-tests.ps1` 是快循环，`check-coverage.ps1` 跑行覆盖地板。
 > 它只是 `Src/Test/` 的一个分组；`Unit/`、`Benchmarks/`、`AutoTest/`、`Harness/` 的归属判据见 `Src/Test/README.md`。

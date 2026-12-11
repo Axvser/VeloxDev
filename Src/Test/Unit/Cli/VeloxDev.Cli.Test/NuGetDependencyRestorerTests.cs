@@ -17,7 +17,7 @@ public sealed class NuGetDependencyRestorerTests
         StringAssert.Contains(xml, "MyCompany.Nodes");
         StringAssert.Contains(xml, "1.2.3");
         StringAssert.Contains(xml, "https://feed.example/v3/index.json");
-        StringAssert.Contains(xml, "net8.0");
+        StringAssert.Contains(xml, "net10.0");
     }
 
     [TestMethod]
@@ -26,7 +26,7 @@ public sealed class NuGetDependencyRestorerTests
         using var temp = new TemporaryDirectory();
         var packageRoot = Path.Combine(temp.Path, "packages");
         var output = Path.Combine(temp.Path, "out");
-        var packageDir = Path.Combine(packageRoot, "my.plugin", "1.0.0", "lib", "net8.0");
+        var packageDir = Path.Combine(packageRoot, "my.plugin", "1.0.0", "lib", "net10.0");
         Directory.CreateDirectory(packageDir);
         File.WriteAllBytes(Path.Combine(packageDir, "My.Plugin.dll"), [1, 2, 3]);
 
@@ -36,11 +36,11 @@ public sealed class NuGetDependencyRestorerTests
             packageFolders = new Dictionary<string, object> { [packageRoot] = new { } },
             targets = new Dictionary<string, object>
             {
-                ["net8.0"] = new Dictionary<string, object>
+                ["net10.0"] = new Dictionary<string, object>
                 {
                     ["My.Plugin/1.0.0"] = new
                     {
-                        compile = new Dictionary<string, object> { ["lib/net8.0/My.Plugin.dll"] = new { } },
+                        compile = new Dictionary<string, object> { ["lib/net10.0/My.Plugin.dll"] = new { } },
                     },
                 },
             },
@@ -63,7 +63,7 @@ public sealed class NuGetDependencyRestorerTests
         using var temp = new TemporaryDirectory();
         var packageRoot = Path.Combine(temp.Path, "packages");
         var output = Path.Combine(temp.Path, "out");
-        var packageDir = Path.Combine(packageRoot, "my.plugin", "1.0.0", "lib", "net8.0");
+        var packageDir = Path.Combine(packageRoot, "my.plugin", "1.0.0", "lib", "net10.0");
         Directory.CreateDirectory(packageDir);
         File.WriteAllBytes(Path.Combine(packageDir, "My.Plugin.dll"), [1, 2, 3]);
 
@@ -73,11 +73,11 @@ public sealed class NuGetDependencyRestorerTests
             packageFolders = new Dictionary<string, object> { [packageRoot] = new { } },
             targets = new Dictionary<string, object>
             {
-                ["net8.0"] = new Dictionary<string, object>
+                ["net10.0"] = new Dictionary<string, object>
                 {
                     ["My.Plugin/1.0.0"] = new
                     {
-                        compile = new Dictionary<string, object> { ["lib/net8.0/My.Plugin.dll"] = new { } },
+                        compile = new Dictionary<string, object> { ["lib/net10.0/My.Plugin.dll"] = new { } },
                     },
                 },
             },

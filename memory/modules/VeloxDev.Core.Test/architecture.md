@@ -2,7 +2,7 @@
 
 > 代码：`Src/Test/Unit/Core/VeloxDev.Core.Test/`（不含 `bin/`、`obj/`、`TestResults/`）。
 > `WorkflowSystem/Layout` 下有独立的布局测试与 `LayoutTestKit`；布局的规范与坑见 [WorkflowSystem/layout.md](../WorkflowSystem/layout.md)。
-> 被测：`Src/Core/VeloxDev.Core/`（`Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的 `TargetFrameworks` 是六目标 `netstandard2.0;netframework4.6.1;net5.0;netcoreapp3.0;net8.0;net11.0`）
+> 被测：`Src/Core/VeloxDev.Core/`（`Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的 `TargetFrameworks` 是六目标 `netstandard2.0;netframework4.6.1;netcoreapp3.0;net5.0;net10.0;net11.0`）
 > 姊妹模块：`memory/modules/VeloxDev.Extensions.Test/`（那个引 `Lib`、测 AI 工具面）。两者的共享面只有「同样一行并行设置」。
 
 ---
@@ -19,21 +19,21 @@
 | 验适配器采样器的覆盖面 | `Src/Test/AutoTest/`（独立 csproj，不在 `VeloxDev.slnx`） |
 | 验 AOT / 裁剪 | **仓库外**。仓库里没有探针源码或工程文件（`git ls-files` 零命中，`VeloxDev.slnx` 无 `TrimProbe`）—— 它不跑这里的测试，这里的测试也覆盖不到它（它有自己的验证线） |
 | 验 CLI 入口 | `Src/Cli/`，独立模块 |
-| 跨 TFM 行为一致 | Core.Test 只执行 **net8.0** 资产（§二）；netstandard2.0 另由 `VeloxDev.Core.NetStandard.Tests` 绑定执行；net461 / net5.0 / netcoreapp3.0 仍只编译 |
+| 跨 TFM 行为一致 | Core.Test 只执行 **net10.0** 资产（§二）；netstandard2.0 另由 `VeloxDev.Core.NetStandard.Tests` 绑定执行；net461 / net5.0 / netcoreapp3.0 仍只编译 |
 
 ---
 
 ## 二、多目标与「测的是哪一份 Core」
 
-Core 是六目标项目；**测试项目是单目标 `net10.0`**（`VeloxDev.Core.Test.csproj` 的 `TargetFramework`），所以 ProjectReference 从 Core 的六份资产里挑出**最近兼容的那一份 = `net8.0`**（`net11.0` 高于 `net10.0`，不可引用）。
+Core 是六目标项目；**测试项目是单目标 `net10.0`**（`VeloxDev.Core.Test.csproj` 的 `TargetFramework`），所以 ProjectReference 从 Core 的六份资产里挑出**最近兼容的那一份 = `net10.0`**（`net11.0` 高于 `net10.0`，不可引用）。
 
-实测：`Src/Core/VeloxDev.Core/bin/Debug/net8.0/VeloxDev.Core.dll` 与 `Src/Test/Unit/Core/VeloxDev.Core.Test/bin/Debug/net10.0/VeloxDev.Core.dll` 的 md5 相同（读数随每次重建变化，不可复核）。
+实测：`Src/Core/VeloxDev.Core/bin/Debug/net10.0/VeloxDev.Core.dll` 与 `Src/Test/Unit/Core/VeloxDev.Core.Test/bin/Debug/net10.0/VeloxDev.Core.dll` 的 md5 相同（读数随每次重建变化，不可复核）。
 
-旁证：`ProjectReference 的资产解析结果` 里 `VeloxDev.Core` 资产的 `"framework": ".NETCoreApp,Version=v8.0"`。
+旁证：`ProjectReference 的资产解析结果` 里 `VeloxDev.Core` 资产的 `"framework": ".NETCoreApp,Version=v10.0"`。
 
 | TFM | 被测试执行? | 后果 |
 |---|---|---|
-| `net8.0` | ✅ 唯一被跑的 | `#if !NETSTANDARD2_0` 的采样器真的被测（`Src/Core/VeloxDev.Core/TransitionSystem/NativeSamplers/Vector2Sampler.cs` 里 `#if !NETSTANDARD2_0` 一类）；`#if NET` 的 `AspectOriented/` 被编译进来**且有测试**（`AspectOriented/` 目录） |
+| `net10.0` | ✅ 唯一被跑的 | `#if !NETSTANDARD2_0` 的采样器真的被测（`Src/Core/VeloxDev.Core/TransitionSystem/NativeSamplers/Vector2Sampler.cs` 里 `#if !NETSTANDARD2_0` 一类）；`#if NET` 的 `AspectOriented/` 被编译进来**且有测试**（`AspectOriented/` 目录） |
 | `net5.0` | ❌ | 只有 Debug 构建产物存在，测试不加载它 |
 | `netstandard2.0` | ❌ | 该分支的 `#if` 代码路径永远不被执行 |
 | `netcoreapp3.0` | ❌ | 同上 |

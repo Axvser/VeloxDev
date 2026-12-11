@@ -237,12 +237,12 @@ diff、节点复用与生命周期全归 Blazor 渲染器。它**不接** Core �
 | 事实 | 元素 | 后果 |
 |---|---|---|
 | `Microsoft.NET.Sdk.Razor` | `Sdk` 属性 | 唯一让 `.razor` 成为编译输入、`wwwroot/` 成为静态资源的 SDK |
-| `<TargetFrameworks>net6.0;net8.0</TargetFrameworks>` | `TargetFrameworks` | 七家里只有 Jalium 是单 TFM；这里没有 `netstandard2.0`，所以 `Transition.cs` 的 `#if !NETSTANDARD2_0` 恒真 |
+| `<TargetFrameworks>net6.0;net10.0</TargetFrameworks>` | `TargetFrameworks` | 七家里只有 Jalium 是单 TFM；这里没有 `netstandard2.0`，所以 `Transition.cs` 的 `#if !NETSTANDARD2_0` 恒真 |
 | `<FrameworkReference Include="Microsoft.AspNetCore.App" />` | `FrameworkReference` | 提供 `ComponentBase` / `IJSRuntime` / `DotNetObjectReference`；**不是** `PackageReference` |
 | Core 双轨（Debug `ProjectReference` / 非 Debug `PackageReference` 11.0.0） | `ProjectReference` / `PackageReference` | 与生成器那套同形；改一条要同时看另一条 |
 | `GeneratePackageOnBuild` | `GeneratePackageOnBuild` | 所以 `obj/` 下会堆各版本 `.nupkg`，**那是产物、不是配置** |
 
-**`obj/` 里存在 csproj 未声明的 TFM 目录（如 `net8.0` / `net10.0`）** ⇒ csproj 的单一 TFM
+**`obj/` 里可能有 csproj 未声明的 TFM 目录（如树外属性覆盖留下的 `net8.0`）** ⇒ csproj 的 TFM
 不是最终值，那两个目录只能来自树外的 `-p:TargetFramework=…` 覆盖。**别按 obj 目录推本项目的 TFM。**
 
 ---

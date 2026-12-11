@@ -101,7 +101,7 @@ internal static class NuGetDependencyRestorer
         var builder = new StringBuilder();
         builder.AppendLine("<Project Sdk=\"Microsoft.NET.Sdk\">");
         builder.AppendLine("  <PropertyGroup>");
-        builder.AppendLine("    <TargetFramework>net8.0</TargetFramework>");
+        builder.AppendLine("    <TargetFramework>net10.0</TargetFramework>");
         builder.AppendLine(CultureInfo.InvariantCulture, $"    <RestorePackagesPath>{Escape(packageRoot)}</RestorePackagesPath>");
         builder.AppendLine("    <NuGetAudit>false</NuGetAudit>");
         builder.AppendLine("    <DisableImplicitNuGetFallbackFolder>true</DisableImplicitNuGetFallbackFolder>");

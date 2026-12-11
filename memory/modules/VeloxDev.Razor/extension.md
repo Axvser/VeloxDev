@@ -119,10 +119,10 @@
 
 ### E. 改 TFM / 引用方式
 
-1. 本家是 **`net6.0;net8.0` TFM 组**（`VeloxDev.Razor.csproj` 的 `TargetFrameworks`），两个都不是 `NETSTANDARD2_0`，`Transition.cs` 的 `#if !NETSTANDARD2_0` 因此**恒为真**；
+1. 本家是 **`net6.0;net10.0` TFM 组**（`VeloxDev.Razor.csproj` 的 `TargetFrameworks`），两个都不是 `NETSTANDARD2_0`，`Transition.cs` 的 `#if !NETSTANDARD2_0` 因此**恒为真**；
    加回 `netstandard2.0` 会让那组 `System.Numerics` 重载消失。加 TFM 还会改变 `wwwroot/` 的静态资源打包面。
 2. csproj 里的 `ProjectReference` / `PackageReference` 是一对**互斥**的双轨（Debug `ProjectReference` / 非 Debug `PackageReference`），改一条要同时看另一条。
-3. **别用 `obj/` 下的目录推断 TFM**：那里有 csproj 未声明的 `net8.0` / `net10.0` 产物目录（来自树外的属性覆盖）。
+3. **别用 `obj/` 下的目录推断 TFM**：那里可能有 csproj 未声明的 `net8.0` 产物目录（来自树外的属性覆盖）。
 
 ---
 

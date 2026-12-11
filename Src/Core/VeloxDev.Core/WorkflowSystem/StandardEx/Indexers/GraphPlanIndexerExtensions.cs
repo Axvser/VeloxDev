@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using VeloxDev.WorkflowSystem;
+using VeloxDev.Core.WorkflowSystem.CompilerEx;
 
-namespace VeloxDev.Core.WorkflowSystem.CompilerEx;
+namespace VeloxDev.WorkflowSystem.StandardEx;
 
 /// <summary>
 /// Indexer sugar over <see cref="GraphPlan"/> for callers that need an entry rather than a

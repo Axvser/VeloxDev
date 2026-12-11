@@ -8,13 +8,13 @@
 
 1. 在对应项目的共享矩阵 `Shared/CoreTfmSmokeTests.cs` 或项目自己的测试类加 `[TestMethod]`；公开方法写英语 `/// <summary>`。
 2. 断言先确认 `typeof(<Core type>).Assembly` 的 `TargetFrameworkAttribute` 仍是 `NETStandard v2.0`，再验行为。
-3. 只测**在 netstandard 与 net8 下实现不同**的路径；完全同源的普通行为留在 Core.Test，不要复制。
+3. 只测**在 netstandard 与 net10 下实现不同**的路径；完全同源的普通行为留在 Core.Test，不要复制。
 
 ## 二、官方做法 vs 捷径
 
 | 场景 | 官方做法 | 看着能过、但错的捷径 |
 |---|---|---|
-| 绑定资产 | `ProjectReference` 加 `SetTargetFramework="TargetFramework=<tfm>"`（netstandard2.0 / net5.0 / netcoreapp3.0） | 普通 ProjectReference：net10 测试会绑 net8.0，断言全在 net8 上跑 |
+| 绑定资产 | `ProjectReference` 加 `SetTargetFramework="TargetFramework=<tfm>"`（netstandard2.0 / net5.0 / netcoreapp3.0） | 普通 ProjectReference：net10 测试会绑 net10.0，断言全在 net10 上跑 |
 | net461 | 独立 net461 控制台 runner，在 .NET Framework 4.8 上运行 | 试图让 net10 宿主加载 net461 资产：CLR 不允许 |
 | 运行 | 按路径 `dotnet run --project ...`；net461 只在 Windows | 加进 `VeloxDev.slnx`：MTP 项目会让 .NET 10 的根 `dotnet test` 要求全仓 opt-in |
 | 平台裁剪 | 用反射断言成员不存在（如 ValueTask 工厂、Vector2 interpolator） | 只断言现有 API 能跑：证明不了裁剪分支 |

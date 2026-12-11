@@ -7,7 +7,7 @@
 
 ## 一、是什么
 
-在 net10 测试宿主里**实际加载指定 TFM 的 `VeloxDev.Core` 资产**，让对应 `#if` 分支进入执行，而不是只被编译。其余 Core 测试项目从 ProjectReference 选中的都是 net8.0 资产。
+在 net10 测试宿主里**实际加载指定 TFM 的 `VeloxDev.Core` 资产**，让对应 `#if` 分支进入执行，而不是只被编译。其余 Core 测试项目从 ProjectReference 选中的都是 net10.0 资产。
 
 ## 二、怎么绑定
 
