@@ -26,6 +26,12 @@ internal sealed class RegionRunState
     public bool Finished { get; set; }
     public bool Resumed { get; set; }
 
+    // 任意跨区域重定向用：父区域要求本区域在当前外层轮次里强制进入（Downward），
+    // 或本区域要原地重开（同一/祖先目标）。Aborted 用于循环内跳到循环外：所有活动帧逐层退到顶层。
+    public bool RestartRequested { get; set; }
+    public bool ForceEntry { get; set; }
+    public bool Aborted { get; set; }
+
     public List<EdgeArrival> BackArrivals { get; } = [];
 
     public Dictionary<int, (bool Active, object? Value, WorkflowToken Token)> ExternalOutputs { get; } = [];

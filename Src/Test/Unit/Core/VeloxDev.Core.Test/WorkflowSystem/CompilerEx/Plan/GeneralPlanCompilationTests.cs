@@ -304,7 +304,8 @@ public class GeneralPlanCompilationTests
         Assert.AreEqual(GraphMode.Cyclic, graph.Mode);
         Assert.IsTrue(graph.Capabilities.HasFlag(GraphCapabilities.LoopRegions));
         Assert.IsTrue(graph.Capabilities.HasFlag(GraphCapabilities.Tokens));
-        Assert.IsFalse(graph.Capabilities.HasFlag(GraphCapabilities.Redirect));
+        Assert.IsTrue(graph.Capabilities.HasFlag(GraphCapabilities.Redirect),
+            "cyclic plans support arbitrary cross-region redirect");
 
         Assert.HasCount(1, plan.Loops);
         var loop = plan.Loops[0];
