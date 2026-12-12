@@ -18,7 +18,7 @@
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
 		<PackageId>VeloxDev.WinForms</PackageId>
 		<Title>VeloxDev.WinForms</Title>
-		<Version>14.0.2</Version>
+		<Version>15.0.0</Version>
 		<Authors>Axvser</Authors>
 		<Description>VeloxDev.Core + WinForms: the workflow surface and the VeloxDev transition engine adapter over the Easel visual runtime.</Description>
 		<PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -43,7 +43,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="../../Core/VeloxDev.Core/VeloxDev.Core.csproj" Condition="'$(Configuration)' == 'Debug'" />
-		<PackageReference Include="VeloxDev.Core" Version="14.0.0" Condition="'$(Configuration)' != 'Debug'" />
+		<PackageReference Include="VeloxDev.Core" Version="15.0.0" Condition="'$(Configuration)' != 'Debug'" />
 	</ItemGroup>
 
 </Project>
