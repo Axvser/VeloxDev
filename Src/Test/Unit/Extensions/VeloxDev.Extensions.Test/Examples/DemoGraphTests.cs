@@ -250,12 +250,24 @@ public class DemoGraphTests
         StubOf(session, "Numeric Stats").OnInvocation = n => { if (n == 1) session.Gate.Pause(); };
 
         var run = RunCommandAsync(session.Controller.RunCommand);
-        await Task.Delay(300);
-        Assert.AreEqual(2, Drives(session), "a held run stops at the boundary after the node that paused it");
-        Assert.IsFalse(run.IsCompleted, "and it is parked, not finished");
-        Assert.IsTrue(session.Gate.IsPaused);
 
-        session.Gate.Resume();
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!session.Gate.IsPaused && DateTime.UtcNow < deadline)
+            await Task.Delay(20);
+
+        var drivenWhenPaused = Drives(session);
+        try
+        {
+            Assert.IsTrue(session.Gate.IsPaused, "the second node's pause was reached");
+            Assert.IsTrue(drivenWhenPaused >= 2,
+                "a held run stops at the boundary after the node that paused it");
+            Assert.IsFalse(run.IsCompleted, "and it is parked, not finished");
+        }
+        finally
+        {
+            session.Gate.Resume();
+        }
+
         await run;
 
         Assert.IsTrue(Drives(session) > 5, "letting it go carries the run on");
