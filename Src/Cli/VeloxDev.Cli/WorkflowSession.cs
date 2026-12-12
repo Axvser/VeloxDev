@@ -538,7 +538,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
         WorkspaceRule.Ensure(Workspace, target, "Archive");
         var json = compact
             ? Scope.Tree.Serialize(SerializationOptions.Create().WithCompact())
-            : Scope.Tree.Serialize();
+            : Scope.Tree.Serialize(SerializationOptions.Create().WithIndented());
         var bytes = System.Text.Encoding.UTF8.GetByteCount(json);
         var format = compact ? "compact" : "indented";
 

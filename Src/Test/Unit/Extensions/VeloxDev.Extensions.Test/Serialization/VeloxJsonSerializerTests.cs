@@ -36,7 +36,7 @@ public class VeloxJsonSerializerTests
     public void ACanvasLayout_ComesOutByteForByte()
     {
         var layout = new CanvasLayout { Scale = new Scale(2.5, 3.5), NegativeOffset = new Offset(50, 30) };
-        AssertMatchesGolden("canvas-layout", VeloxJsonSerializer.Serialize(layout));
+        AssertMatchesGolden("canvas-layout", VeloxJsonSerializer.Serialize(layout, indented: true));
     }
 
     /// <summary>A mounted two-node tree with one slot each — the shape the goldens were captured from.</summary>
@@ -61,7 +61,7 @@ public class VeloxJsonSerializerTests
 
     [TestMethod]
     public void AWholeTree_ComesOutByteForByte()
-        => AssertMatchesGolden("tree", VeloxJsonSerializer.Serialize(BuildTree()));
+        => AssertMatchesGolden("tree", VeloxJsonSerializer.Serialize(BuildTree(), indented: true));
 
     [TestMethod]
     public void TheFrozenDocument_ReadsBackThroughTheGeneratedReader()

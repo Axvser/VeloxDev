@@ -68,7 +68,7 @@ public sealed partial class VeloxJsonWriter
     /// <param name="writer">Where the document is written.</param>
     /// <param name="indented">Whether to lay the document out over lines, as the archive format does.</param>
     /// <exception cref="ArgumentNullException"><paramref name="writer"/> is <see langword="null"/>.</exception>
-    public VeloxJsonWriter(TextWriter writer, bool indented = true)
+    public VeloxJsonWriter(TextWriter writer, bool indented = false)
     {
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _indented = indented;

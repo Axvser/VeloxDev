@@ -127,6 +127,8 @@
 
 ## 三、逐字节契约（以及两道闸强度不同）
 
+**写入口默认 compact**：`VeloxJsonSerializer.Serialize` / `WriteTo*` 与 `ViewModelSerializer.Serialize*` 的 `indented` 默认是 `false`；`SerializationOptions.Create().WithIndented()` / `indented: true` 才排版。黄金文件仍是排版版，逐字节测试显式请求排版输出。
+
 冻结文档在 `Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Serialization/Golden/*.json`。**任何改动都不得让它们差一个字节。**
 
 两道闸，**强度不一样**，这是最容易误判的地方：

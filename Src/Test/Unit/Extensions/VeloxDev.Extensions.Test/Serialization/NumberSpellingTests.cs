@@ -68,9 +68,9 @@ public partial class NumberSpellingTests
         // JSON has no spelling for them，所以它们写成字符串 —— 读侧认三种字面量。
         var document = VeloxJsonSerializer.Serialize(Sample());
 
-        StringAssert.Contains(document, "\"NotANumber\": \"NaN\"");
-        StringAssert.Contains(document, "\"Above\": \"Infinity\"");
-        StringAssert.Contains(document, "\"Below\": \"-Infinity\"");
+        StringAssert.Contains(document, "\"NotANumber\":\"NaN\"");
+        StringAssert.Contains(document, "\"Above\":\"Infinity\"");
+        StringAssert.Contains(document, "\"Below\":\"-Infinity\"");
     }
 
     [TestMethod]
@@ -96,7 +96,7 @@ public partial class NumberSpellingTests
         // `-0.0 == 0.0` 为真，所以只有位模式能说明它是不是回来了。
         var document = VeloxJsonSerializer.Serialize(Sample());
 
-        StringAssert.Contains(document, "\"NegativeZero\": -0.0", "the writer must spell the sign out");
+        StringAssert.Contains(document, "\"NegativeZero\":-0.0", "the writer must spell the sign out");
 
         var restored = VeloxJsonSerializer.Deserialize<NumberModel>(document)!;
 

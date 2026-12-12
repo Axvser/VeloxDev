@@ -62,7 +62,7 @@ public static class ViewModelSerializer
         if (workflow == null)
             throw new ArgumentNullException(nameof(workflow), "Workflow object cannot be null for serialization");
 
-        return VeloxJsonSerializer.Serialize(workflow, options?.Formatting != VeloxJsonFormat.Compact, options?.ExcludedPropertyTypes);
+        return VeloxJsonSerializer.Serialize(workflow, options?.Formatting == VeloxJsonFormat.Indented, options?.ExcludedPropertyTypes);
     }
 
     private static bool TryDeserializeCore<T>(string json, out T? workflow, SerializationOptions? options = null)
@@ -227,7 +227,7 @@ public static class ViewModelSerializer
         if (workflow == null)
             throw new ArgumentNullException(nameof(workflow));
 
-        VeloxJsonSerializer.WriteTo(writer, workflow, options?.Formatting != VeloxJsonFormat.Compact, options?.ExcludedPropertyTypes);
+        VeloxJsonSerializer.WriteTo(writer, workflow, options?.Formatting == VeloxJsonFormat.Indented, options?.ExcludedPropertyTypes);
         writer.Flush();
     }
 
@@ -247,7 +247,7 @@ public static class ViewModelSerializer
         if (workflow == null)
             throw new ArgumentNullException(nameof(workflow));
 
-        VeloxJsonSerializer.WriteTo(stream, workflow, options?.Formatting != VeloxJsonFormat.Compact, options?.ExcludedPropertyTypes);
+        VeloxJsonSerializer.WriteTo(stream, workflow, options?.Formatting == VeloxJsonFormat.Indented, options?.ExcludedPropertyTypes);
     }
 
     /// <summary>Deserializes a workflow object from a <see cref="TextReader"/>, a piece at a time.</summary>
@@ -328,7 +328,7 @@ public static class ViewModelSerializer
 
         // 逐段写进 writer，不再先造一整份字符串；每一次把缓冲交给输出的 I/O 都是 await 的。
         await VeloxJsonSerializer.WriteToAsync(
-            writer, workflow, options?.Formatting != VeloxJsonFormat.Compact, options?.ExcludedPropertyTypes).ConfigureAwait(false);
+            writer, workflow, options?.Formatting == VeloxJsonFormat.Indented, options?.ExcludedPropertyTypes).ConfigureAwait(false);
     }
 
     /// <summary>Asynchronously deserializes a workflow object from a <see cref="TextReader"/>.</summary>
@@ -367,7 +367,7 @@ public static class ViewModelSerializer
         cancellationToken.ThrowIfCancellationRequested();
 
         await VeloxJsonSerializer.WriteToAsync(
-            stream, workflow, options?.Formatting != VeloxJsonFormat.Compact, options?.ExcludedPropertyTypes).ConfigureAwait(false);
+            stream, workflow, options?.Formatting == VeloxJsonFormat.Indented, options?.ExcludedPropertyTypes).ConfigureAwait(false);
     }
 
     /// <summary>

@@ -242,6 +242,11 @@
    判据 `NumberSpellingTests`：`-0.0`、`-0.0f`、`double?` 的 `-0.0` 各断言**位模式**（`==` 对它们为真，说明不了问题），
    并对照一个**集合元素**里的 `-0.0`（那里没有属性守卫，本来就是对的）。
 
+7. **用 System.Text.Json 校验归档文档会多一道 64 层限制**：`JsonDocumentOptions.MaxDepth` 默认 64，而 `VeloxJsonValue`
+   把 Python / 表格数据写成深层对象时可以超过它；归档自己的 reader 没有这个上限。demo 的
+   `Examples/Workflow/Common/Lib/DependencyInjection/DemoWorkflowLoader.cs` 用 `MaxDepth = 4096`。判据：`LoadWorkflowFromFile`
+   读回深层文档不报 `The maximum configured depth of 64 has been exceeded`。
+
 `VeloxJsonObject.Reindex`（`VeloxJsonValue.cs`）在 `_index.Clear()` 后要从 `from` 起重建成全部成员：只从 `from` 重建会让删掉成员**之前**的那段从索引里消失（`Has` / 索引器拿不到）。
 
 **读侧的标量表也漏了同一条 `byte[]` 与 `DateTime` 的 `RoundtripKind`**（见 §八）—— 两处只在集合元素上走得到，上面的测试都碰不到。

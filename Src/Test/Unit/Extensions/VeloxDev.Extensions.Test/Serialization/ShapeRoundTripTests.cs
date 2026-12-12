@@ -69,7 +69,7 @@ public partial class ShapeRoundTripTests
     {
         var json = VeloxJsonSerializer.Serialize(Sample());
 
-        StringAssert.Contains(json, "\"Payload\": \"AQL6\"", "base64, the spelling STJ and Json.NET agree on");
+        StringAssert.Contains(json, "\"Payload\":\"AQL6\"", "base64, the spelling STJ and Json.NET agree on");
     }
 
     [TestMethod]

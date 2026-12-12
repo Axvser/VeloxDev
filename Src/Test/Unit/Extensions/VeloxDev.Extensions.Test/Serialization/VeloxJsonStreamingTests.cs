@@ -52,8 +52,8 @@ public class VeloxJsonStreamingTests
     // 编译图那份快照是带着排除集写出来的，回写必须用同一对入口，否则比的是两种文档。
     private static string Reserialize(object graph)
         => graph is CompiledGraph compiled
-            ? compiled.SerializeCompiledGraph()
-            : VeloxJsonSerializer.Serialize(graph);
+            ? compiled.SerializeCompiledGraph(options: SerializationOptions.Create().WithIndented())
+            : VeloxJsonSerializer.Serialize(graph, indented: true);
 
     [TestMethod]
     [DataRow(1)]
@@ -115,8 +115,8 @@ public class VeloxJsonStreamingTests
             Assert.IsNotNull(streamed, $"{name}: the buffered read produced nothing");
 
             Assert.AreEqual(
-                VeloxJsonSerializer.Serialize(wholeString),
-                VeloxJsonSerializer.Serialize(streamed),
+                Reserialize(wholeString),
+                Reserialize(streamed),
                 $"{name}: the two sources disagree");
         }
     }
@@ -229,7 +229,7 @@ public class VeloxJsonStreamingTests
         var restored = await VeloxJsonSerializer.DeserializeAsync(stream, typeof(TreeDefaultViewModel));
 
         Assert.IsNotNull(restored, "the stream round trip produced nothing");
-        Assert.AreEqual(frozen, VeloxJsonSerializer.Serialize(restored), "the stream round trip changed the document");
+        Assert.AreEqual(frozen, VeloxJsonSerializer.Serialize(restored, indented: true), "the stream round trip changed the document");
     }
 
     [TestMethod]

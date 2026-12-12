@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Demo.DependencyInjection;
 using Demo.ViewModels;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
@@ -97,6 +98,66 @@ public class DemoTreeRoundTripTests
         Assert.IsNotNull(restoredNode, "the node must come back as the demo's own type, not a base template");
         Assert.AreEqual("source", restoredNode!.Title, "the node's own property must survive");
         Assert.AreEqual(250, restoredNode.IntervalMilliseconds, "the node's own property must survive");
+    }
+
+    [TestMethod]
+    public void Serialization_DefaultsToCompact()
+    {
+        var tree = new TreeViewModel();
+        tree.GetHelper().CreateNode(new TimerNodeViewModel { Title = "compact" });
+
+        var compact = tree.Serialize();
+        Assert.IsFalse(compact.Contains('\n'), "the default document must stay on one line");
+        Assert.IsFalse(compact.Contains('\r'), "the default document must stay on one line");
+
+        var indented = tree.Serialize(SerializationOptions.Create().WithIndented());
+        Assert.IsTrue(indented.Contains('\n'), "indentation remains available by request");
+    }
+
+    [TestMethod]
+    public void ADemoTreeCanBeFilledInPlace()
+    {
+        // The agent's LoadWorkflow must not hand the UI a different tree: the canvas and the scope would
+        // then point at different graphs, and the Agent's selection would live on the tree nobody shows.
+        var source = new TreeViewModel();
+        var first = new TimerNodeViewModel { Title = "restored" };
+        var second = new TimerNodeViewModel();
+        source.GetHelper().CreateNode(first);
+        source.GetHelper().CreateNode(second);
+        first.OutputSlot.SetChannelCommand.Execute(SlotChannel.OneTarget);
+        second.InputSlot.SetChannelCommand.Execute(SlotChannel.OneSource);
+        source.GetHelper().SendConnection(first.OutputSlot);
+        source.GetHelper().ReceiveConnection(second.InputSlot);
+        var json = source.Serialize();
+
+        var target = new TreeViewModel();
+        target.GetHelper().CreateNode(new TimerNodeViewModel { Title = "stale" });
+        target.Nodes.Clear();
+        target.Links.Clear();
+
+        VeloxJsonSerializer.Populate(target, json, typeof(TreeViewModel));
+
+        Assert.HasCount(2, target.Nodes);
+        Assert.AreEqual("restored", target.Nodes.OfType<TimerNodeViewModel>().First().Title);
+        Assert.HasCount(1, target.Links);
+        Assert.IsTrue(target.Nodes.Contains(target.Links[0].Sender.Parent!), "the link must hang off the target's nodes");
+    }
+
+    [TestMethod]
+    public void TheDemoLoaderFillsTheExistingTreeInsteadOfReplacingIt()
+    {
+        var source = new TreeViewModel();
+        source.GetHelper().CreateNode(new TimerNodeViewModel { Title = "loaded" });
+        var json = source.Serialize();
+
+        var target = new TreeViewModel();
+        target.GetHelper().CreateNode(new TimerNodeViewModel { Title = "stale" });
+
+        var restored = new DemoWorkflowLoader(target).Load(json);
+
+        Assert.AreSame(target, restored, "the host must keep the tree it is already showing");
+        Assert.HasCount(1, target.Nodes);
+        Assert.AreEqual("loaded", target.Nodes.OfType<TimerNodeViewModel>().Single().Title);
     }
 
     [TestMethod]
