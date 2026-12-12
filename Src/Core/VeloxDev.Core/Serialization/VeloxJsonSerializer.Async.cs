@@ -28,7 +28,7 @@ public static partial class VeloxJsonSerializer
     public static async Task WriteToAsync(
         Stream output,
         object value,
-        bool indented = true,
+        bool indented = false,
         IReadOnlyCollection<Type>? excludedTypes = null)
     {
         if (output is null) throw new ArgumentNullException(nameof(output));
@@ -48,7 +48,7 @@ public static partial class VeloxJsonSerializer
     public static async Task WriteToAsync(
         TextWriter output,
         object value,
-        bool indented = true,
+        bool indented = false,
         IReadOnlyCollection<Type>? excludedTypes = null)
     {
         if (output is null) throw new ArgumentNullException(nameof(output));

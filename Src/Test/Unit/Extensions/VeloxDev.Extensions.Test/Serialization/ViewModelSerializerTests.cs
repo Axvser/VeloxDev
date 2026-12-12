@@ -54,10 +54,10 @@ public partial class ViewModelSerializerTests
     [TestMethod]
     public void CompactAndIndented_DifferOnlyInWhitespace()
     {
-        var indented = Sample().Serialize();
-        var compact = Sample().Serialize(SerializationOptions.Create().WithCompact());
+        var indented = Sample().Serialize(SerializationOptions.Create().WithIndented());
+        var compact = Sample().Serialize();
 
-        StringAssert.Contains(indented, Environment.NewLine, "the default is human-readable");
+        StringAssert.Contains(indented, Environment.NewLine, "indentation is opt-in");
         Assert.IsFalse(compact.Contains(Environment.NewLine, StringComparison.Ordinal), "compact has no line breaks");
 
         // 缩进版还有换行与冒号后的空格，所以「只差空白」要比的是**去掉全部空白**之后的那份。

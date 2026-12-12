@@ -50,12 +50,12 @@ public static partial class VeloxJsonSerializer
     /// Writes a value as a document.
     /// </summary>
     /// <param name="value">The value to write.</param>
-    /// <param name="indented">Whether to lay the document out over lines. The archive format does.</param>
+    /// <param name="indented">Whether to lay the document out over lines. The default is compact.</param>
     /// <param name="excludedTypes">Member types to leave out, or <see langword="null"/> for all of them.</param>
     /// <returns>The document.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="value"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">The value's type has no registered writer.</exception>
-    public static string Serialize(object value, bool indented = true, System.Collections.Generic.IReadOnlyCollection<Type>? excludedTypes = null)
+    public static string Serialize(object value, bool indented = false, System.Collections.Generic.IReadOnlyCollection<Type>? excludedTypes = null)
     {
         if (value is null) throw new ArgumentNullException(nameof(value));
 
@@ -75,7 +75,7 @@ public static partial class VeloxJsonSerializer
     public static void WriteTo(
         TextWriter output,
         object value,
-        bool indented = true,
+        bool indented = false,
         System.Collections.Generic.IReadOnlyCollection<Type>? excludedTypes = null)
     {
         if (output is null) throw new ArgumentNullException(nameof(output));
@@ -114,7 +114,7 @@ public static partial class VeloxJsonSerializer
     public static void WriteTo(
         Stream output,
         object value,
-        bool indented = true,
+        bool indented = false,
         System.Collections.Generic.IReadOnlyCollection<Type>? excludedTypes = null)
     {
         if (output is null) throw new ArgumentNullException(nameof(output));

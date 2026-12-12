@@ -47,7 +47,7 @@ public class SerializationIdempotenceTests
         var tree = VeloxJsonSerializer.Deserialize<TreeDefaultViewModel>(frozen);
 
         Assert.IsNotNull(tree);
-        Assert.AreEqual(frozen, VeloxJsonSerializer.Serialize(tree), "write(read(tree.json)) must equal tree.json");
+        Assert.AreEqual(frozen, VeloxJsonSerializer.Serialize(tree, indented: true), "write(read(tree.json)) must equal tree.json");
     }
 
     [TestMethod]
@@ -58,7 +58,7 @@ public class SerializationIdempotenceTests
         var layout = VeloxJsonSerializer.Deserialize<CanvasLayout>(frozen);
 
         Assert.IsNotNull(layout);
-        Assert.AreEqual(frozen, VeloxJsonSerializer.Serialize(layout), "write(read(canvas-layout.json)) must equal canvas-layout.json");
+        Assert.AreEqual(frozen, VeloxJsonSerializer.Serialize(layout, indented: true), "write(read(canvas-layout.json)) must equal canvas-layout.json");
     }
 
     [TestMethod]
@@ -70,7 +70,7 @@ public class SerializationIdempotenceTests
         var enumerator = VeloxJsonSerializer.Deserialize<SlotEnumerator<SlotDefaultViewModel>>(frozen);
 
         Assert.IsNotNull(enumerator);
-        Assert.AreEqual(frozen, VeloxJsonSerializer.Serialize(enumerator), "write(read(slot-enumerator.json)) must equal slot-enumerator.json");
+        Assert.AreEqual(frozen, VeloxJsonSerializer.Serialize(enumerator, indented: true), "write(read(slot-enumerator.json)) must equal slot-enumerator.json");
     }
 
     [TestMethod]
@@ -82,6 +82,6 @@ public class SerializationIdempotenceTests
         var graph = frozen.DeserializeCompiledGraph();
 
         Assert.IsNotNull(graph);
-        Assert.AreEqual(frozen, graph.SerializeCompiledGraph(), "write(read(compiled-graph.json)) must equal compiled-graph.json");
+        Assert.AreEqual(frozen, graph.SerializeCompiledGraph(options: SerializationOptions.Create().WithIndented()), "write(read(compiled-graph.json)) must equal compiled-graph.json");
     }
 }

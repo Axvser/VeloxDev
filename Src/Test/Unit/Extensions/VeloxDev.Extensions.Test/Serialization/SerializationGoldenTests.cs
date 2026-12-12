@@ -82,21 +82,21 @@ public class SerializationGoldenTests
 
     [TestMethod]
     public void AWholeTree_MatchesItsGoldenFile()
-        => AssertMatchesGolden("tree", BuildTree().Serialize());
+        => AssertMatchesGolden("tree", BuildTree().Serialize(SerializationOptions.Create().WithIndented()));
 
     [TestMethod]
     public void ASlotEnumerator_MatchesItsGoldenFile()
     {
         // 枚举器实现 IEnumerable，却被写成对象而不是数组 —— 这条只有黄金文件看得见。
         var enumerator = new SlotEnumerator<SlotDefaultViewModel>();
-        AssertMatchesGolden("slot-enumerator", enumerator.Serialize());
+        AssertMatchesGolden("slot-enumerator", enumerator.Serialize(SerializationOptions.Create().WithIndented()));
     }
 
     [TestMethod]
     public void ACanvasLayout_MatchesItsGoldenFile()
     {
         var layout = new CanvasLayout { Scale = new Scale(2.5, 3.5), NegativeOffset = new Offset(50, 30) };
-        AssertMatchesGolden("canvas-layout", layout.Serialize());
+        AssertMatchesGolden("canvas-layout", layout.Serialize(SerializationOptions.Create().WithIndented()));
     }
 
     [TestMethod]
@@ -104,7 +104,8 @@ public class SerializationGoldenTests
     {
         var graph = new CompiledGraph();
 
-        AssertMatchesGolden("compiled-graph", CompiledGraphEx.SerializeCompiledGraph(graph, includeTree: false));
+        AssertMatchesGolden("compiled-graph", CompiledGraphEx.SerializeCompiledGraph(
+                graph, includeTree: false, SerializationOptions.Create().WithIndented()));
     }
 
     [TestMethod]

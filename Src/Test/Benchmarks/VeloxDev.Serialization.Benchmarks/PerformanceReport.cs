@@ -356,7 +356,7 @@ internal static class PerformanceReport
         ### 二、写与读
 
         ```csharp
-        string json = model.Serialize();                    // 缩进
+        string json = model.Serialize(SerializationOptions.Create().WithIndented()); // 缩进
         string flat = model.Serialize(SerializationOptions.Create().WithCompact());
         Model back = json.Deserialize<Model>();             // 失败抛
         if (json.TryDeserialize<Model>(out var safe)) { }   // 失败返回 false，不抛

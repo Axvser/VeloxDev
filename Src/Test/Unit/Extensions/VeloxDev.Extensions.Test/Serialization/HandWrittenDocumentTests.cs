@@ -36,7 +36,7 @@ public partial class HandWrittenDocumentTests
         Text = "plain",
         Flag = true,
         Count = 1,
-    });
+    }, indented: true);
 
     private static string Replace(string document, string from, string to)
     {
