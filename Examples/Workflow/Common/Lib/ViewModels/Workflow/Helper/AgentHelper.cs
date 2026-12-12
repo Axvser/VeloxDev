@@ -1,4 +1,5 @@
-﻿using Microsoft.Agents.AI;
+﻿using Demo.DependencyInjection;
+using Microsoft.Agents.AI;
 using VeloxDev.AI.Pipelines;
 using Microsoft.Extensions.AI;
 using OpenAI;
@@ -336,6 +337,9 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
             // A full SerializeWorkflow of this graph is larger than the tool result cap; the file tools let the
             // Agent write it down and read it back instead of losing the tail to truncation.
             .WithWorkflowDirectory(EnsureWorkflowDirectory())
+            // LoadWorkflow must fill this very tree: replacing it would leave the canvas on the old graph and
+            // put the Agent's selection where the host never looks.
+            .WithWorkflowLoader(new DemoWorkflowLoader(tree))
             // MCP servers join the tool set per turn, so load/unload takes effect on the next turn.
             .WithMcps(helper.Mcp)
             // The Agent Framework's own task tracking and operating modes. Nothing about these is this
@@ -382,13 +386,17 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
                 $"Environment variable '{EnvironmentVariableName}' is not configured.");
         }
 
-        var chatClient = new OpenAIClient(
+        var providerClient = new OpenAIClient(
             new ApiKeyCredential(apiKey),
             new OpenAIClientOptions
             {
                 Endpoint = new Uri(Endpoint)
             }).GetChatClient(string.IsNullOrWhiteSpace(Model) ? "deepseek-v4-flash" : Model)
               .AsIChatClient();
+
+        // DeepSeek 偶尔把工具调用写成 DSML 正文；这一层是 demo 对这家 provider 的兜底，
+        // 放在拦截器里面、FunctionInvokingChatClient 下面，修出来的调用才会被执行。
+        var chatClient = new DsmlToolCallRepairChatClient(providerClient);
 
         // Sub-agents: the Agent can dispatch background children, each holding what this scope holds — the
         // whole of it unless the dispatch named a smaller list. Attached here — before CreateContextProviders()
