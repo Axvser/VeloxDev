@@ -22,6 +22,10 @@ public partial class Workflow : ComponentBase, IDisposable
     [Inject]
     private IJSRuntime JS { get; set; } = null!;
 
+    // 无虚拟列表的宿主按窗口渲染：DOM 的大小必须有上限，否则每条流式片段都要重排整篇对话。
+    private const int ChatWindow = 400;
+    private const int OutputWindow = 600;
+
     private WorkflowDemoSession? _session;
     private string _agentMessage = "";
     private bool _useStreaming = true;

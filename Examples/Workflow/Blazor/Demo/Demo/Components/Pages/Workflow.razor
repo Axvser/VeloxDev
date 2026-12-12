@@ -557,7 +557,13 @@
                         }
                         @if (tree is not null)
                         {
-                            @foreach (var line in tree.ExecutionLog)
+                            @* Same window as the chat panel: a run that logs for minutes must not turn
+                               into a document whose every render walks every line ever written. *@
+                            if (tree.ExecutionLog.Count > OutputWindow)
+                            {
+                                <div class="wf-hint">仅显示最后 @OutputWindow 行 · 共 @tree.ExecutionLog.Count 行</div>
+                            }
+                            @foreach (var line in tree.ExecutionLog.Skip(Math.Max(0, tree.ExecutionLog.Count - OutputWindow)))
                             {
                                 <div class="wf-log-line">@line</div>
                             }
@@ -657,7 +663,13 @@
                         <div class="wf-agent-log" id="wf-agent-log">
                             @if (tree is not null)
                             {
-                                @foreach (var entry in tree.AgentLog)
+                                @* Render only the tail: a long conversation otherwise keeps the whole
+                                   document in the DOM and every streamed fragment re-diffs all of it. *@
+                                if (tree.AgentLog.Count > ChatWindow)
+                                {
+                                    <div class="wf-hint">仅显示最后 @ChatWindow 条 · 共 @tree.AgentLog.Count 条</div>
+                                }
+                                @foreach (var entry in tree.AgentLog.Skip(Math.Max(0, tree.AgentLog.Count - ChatWindow)))
                                 {
                                     <div class="wf-chat-line">@entry</div>
                                 }

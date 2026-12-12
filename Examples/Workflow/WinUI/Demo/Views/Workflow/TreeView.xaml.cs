@@ -972,10 +972,10 @@ namespace Demo.Views
             ScrollToEnd(ExecutionLogScroller);
         }
 
-        private static void ScrollToEnd(ScrollViewer? scroller)
+        private static void ScrollToEnd(ListView? list)
         {
-            if (scroller is null) return;
-            scroller.ChangeView(null, scroller.ScrollableHeight, null);
+            if (list is not { Items.Count: > 0 }) return;
+            list.ScrollIntoView(list.Items[list.Items.Count - 1]);
         }
 
         private async Task ShowMessageAsync(string title, string message, string primaryButtonText = "确定")

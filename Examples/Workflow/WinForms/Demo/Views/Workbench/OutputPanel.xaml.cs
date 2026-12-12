@@ -16,6 +16,10 @@ public sealed partial class OutputPanel : WorkbenchViewBase
     private WorkflowRunTaskViewModel? _outputTask;
     private ObservableCollection<string>? _log;
 
+    // 这家的 ListBox 每次集合变化都重建全部行；按窗口 + 200ms 合并，长日志才不会把界面拖死。
+    private const int OutputWindow = 600;
+    private bool _logQueued;
+
     /// <summary>Creates the panel from XAML.</summary>
     public OutputPanel()
     {
@@ -54,14 +58,41 @@ public sealed partial class OutputPanel : WorkbenchViewBase
     }
 
     private void OnLogChanged(object? sender, NotifyCollectionChangedEventArgs e)
-        => WorkbenchDispatcher.Post(RebuildLog);
+        => WorkbenchDispatcher.Post(QueueLogRebuild);
+
+    private void QueueLogRebuild()
+    {
+        if (_logQueued) return;
+
+        _logQueued = true;
+        _ = FlushLogAsync();
+    }
+
+    private async Task FlushLogAsync()
+    {
+        await Task.Delay(200);
+        _logQueued = false;
+        RebuildLog();
+    }
 
     // The engine appends from run threads; the list is rebuilt on the UI thread from a snapshot rather than
     // letting the ItemsControl observe a collection that changes off-thread.
     private void RebuildLog()
     {
-        LogList.ItemsSource = _log is null ? Array.Empty<string>() : _log.ToList();
-        CountLabel.Text = $"已记录 {_log?.Count ?? 0} 行";
+        if (_log is null)
+        {
+            LogList.ItemsSource = Array.Empty<string>();
+            CountLabel.Text = "已记录 0 行";
+            return;
+        }
+
+        LogList.ItemsSource = _log.Count <= OutputWindow
+            ? _log.ToList()
+            : _log.Skip(_log.Count - OutputWindow).ToList();
+
+        CountLabel.Text = _log.Count <= OutputWindow
+            ? $"已记录 {_log.Count} 行"
+            : $"已记录 {_log.Count} 行 · 显示最后 {OutputWindow} 行";
     }
 
     private void OnRunsPropertyChanged(object? sender, PropertyChangedEventArgs e)

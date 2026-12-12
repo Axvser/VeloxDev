@@ -914,31 +914,35 @@
                                            VerticalAlignment="Center"><Run Text="已记录 " /><Run Text="{Binding ExecutionLog.Count}" /><Run Text=" 行" /></TextBlock>
                             </Grid>
                         </Border>
-                        <ScrollViewer Grid.Row="1" x:Name="ExecutionLogScroller"
-                                      Margin="12,8,12,12"
-                                      VerticalScrollBarVisibility="Auto">
-                            <StackPanel Spacing="6">
-                                <TextBlock Text="实际执行顺序" Foreground="{StaticResource AccentTextBrush}"
-                                           FontWeight="SemiBold" />
-                                <TextBlock Text="运行一次，或让 Agent 编译 / 运行工作流。节点开始、完成、重试、重定向和运行收尾都会按发生顺序落在这里。"
-                                           FontSize="10" TextWrapping="Wrap"
-                                           Foreground="{StaticResource TextTertiaryBrush}"
-                                           Visibility="{Binding Runs.HasSelection, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}" />
-                                <ListView ItemsSource="{Binding ExecutionLog}"
-                                          Background="Transparent" BorderThickness="0"
-                                          SelectionMode="None"
-                                          ScrollViewer.VerticalScrollBarVisibility="Disabled">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding}"
-                                                       Foreground="{StaticResource TextPrimaryBrush}"
-                                                       FontFamily="{StaticResource MonoFontFamily}"
-                                                       FontSize="11.5" TextWrapping="Wrap" />
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
-                            </StackPanel>
-                        </ScrollViewer>
+                        <!-- The ListView scrolls itself; an outer ScrollViewer disables its virtualization. -->
+                        <Grid Grid.Row="1" Margin="12,8,12,12" RowSpacing="6">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="实际执行顺序" Foreground="{StaticResource AccentTextBrush}"
+                                       FontWeight="SemiBold" />
+                            <TextBlock Grid.Row="1"
+                                       Text="运行一次，或让 Agent 编译 / 运行工作流。节点开始、完成、重试、重定向和运行收尾都会按发生顺序落在这里。"
+                                       FontSize="10" TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextTertiaryBrush}"
+                                       Visibility="{Binding Runs.HasSelection, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}" />
+                            <ListView Grid.Row="2" x:Name="ExecutionLogScroller"
+                                      ItemsSource="{Binding ExecutionLog}"
+                                      Background="Transparent" BorderThickness="0"
+                                      SelectionMode="None"
+                                      ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                   FontFamily="{StaticResource MonoFontFamily}"
+                                                   FontSize="11.5" TextWrapping="Wrap" />
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </Grid>
                     </Grid>
                 </Grid>
             </Grid>

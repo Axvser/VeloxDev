@@ -249,6 +249,10 @@ public partial class TreeViewModel
     // 按条目增量写 MarkdownView。ChatFences 只决定这个标量的形状。
     private static readonly AgentMarkdownOptions ConversationMarkdownOptions = new() { ChatFences = true };
 
+    // 与 AgentLog 一一对应的条目表：流式条目长高时只换它那一行，不重算整篇。
+    private readonly List<AgentTranscriptEntry> _logEntries = [];
+    private readonly Dictionary<AgentTranscriptEntry, int> _logIndex = [];
+
     /// <summary>
     /// Renders the conversation from the pipeline's transcript, which owns the message boundaries and the
     /// tool-call grouping. This host used to derive both from its own message list, which is where the
@@ -259,27 +263,56 @@ public partial class TreeViewModel
         if (_subscribedTranscript is null)
         {
             ConversationMarkdown = string.Empty;
-            AgentLog.Clear();
+            RebuildAgentLog();
             return;
         }
 
-        ConversationMarkdown = _subscribedTranscript.ToMarkdown(ConversationMarkdownOptions);
+        RenderConversationMarkdown();
+        RebuildAgentLog();
+    }
 
-        // The platforms that bind the plain-text log get the same conversation, tool calls included —
-        // they used to miss those entirely, because a tool call only ever reached the message list.
-        //
-        // Synced from the tail, not by Clear + re-add: the transcript only ever appends an entry and only
-        // ever grows the last one, so everything before the change already matches. Replacing the list whole
-        // fires one collection notification per line, and every bound list re-lays out once per notification
-        // — with a few hundred entries that is the bulk of what a turn costs this host.
-        var lines = _subscribedTranscript.ToPlainTextLines();
+    private void RenderConversationMarkdown()
+        => ConversationMarkdown = _subscribedTranscript?.ToMarkdown(ConversationMarkdownOptions) ?? string.Empty;
 
-        var common = 0;
-        var shared = Math.Min(AgentLog.Count, lines.Count);
-        while (common < shared && AgentLog[common] == lines[common]) common++;
+    // 文档加载替换了宿主自己的集合后，用活转录重新投影一次。
+    internal void RebuildConversationFromTranscript() => RebuildConversationMarkdown();
 
-        while (AgentLog.Count > common) AgentLog.RemoveAt(AgentLog.Count - 1);
-        for (var i = common; i < lines.Count; i++) AgentLog.Add(lines[i]);
+    // 从转录整篇重建行表。只在初始订阅、重置和结构变化时走这里。
+    private void RebuildAgentLog()
+    {
+        _logEntries.Clear();
+        _logIndex.Clear();
+        AgentLog.Clear();
+
+        if (_subscribedTranscript is null) return;
+
+        foreach (var entry in _subscribedTranscript.Entries)
+            AppendAgentLogLine(entry);
+    }
+
+    // 新条目追加一行。转录只往尾部加，所以新行就是下一行。
+    private void AppendAgentLogLine(AgentTranscriptEntry entry)
+    {
+        if (entry is null || _logIndex.ContainsKey(entry)) return;
+
+        _logIndex[entry] = _logEntries.Count;
+        _logEntries.Add(entry);
+        AgentLog.Add(AgentTranscript.ToPlainTextLine(entry));
+    }
+
+    // 流式条目每落地一段只换自己那一行；找不到（订阅前就存在）才退回整篇重建。
+    private void UpdateAgentLogLine(AgentTranscriptEntry entry)
+    {
+        if (!_logIndex.TryGetValue(entry, out var index) ||
+            index >= AgentLog.Count || index >= _logEntries.Count)
+        {
+            RebuildAgentLog();
+            return;
+        }
+
+        var line = AgentTranscript.ToPlainTextLine(entry);
+        if (!string.Equals(AgentLog[index], line, StringComparison.Ordinal))
+            AgentLog[index] = line;
     }
 
     private readonly SynchronizationContext? _renderContext = SynchronizationContext.Current;
@@ -327,21 +360,39 @@ public partial class TreeViewModel
         // A streamed entry grows in place, so its text change is what moves the panel — the collection
         // itself only changes when a new entry opens, and that renders at once: a new bubble appearing a
         // throttle late reads as a stall. What the throttle bounds is the growth above.
-        RebuildConversationMarkdown();
+        if (e.Action == NotifyCollectionChangedAction.Add && e.NewStartingIndex == _logEntries.Count)
+        {
+            foreach (AgentTranscriptEntry entry in e.NewItems!)
+                AppendAgentLogLine(entry);
+        }
+        else
+        {
+            RebuildAgentLog();
+        }
+
+        RenderConversationMarkdown();
     }
 
     private void OnTranscriptEntryChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(AgentTranscriptEntry.Text))
-            QueueConversationRender();
+        if (e.PropertyName != nameof(AgentTranscriptEntry.Text) ||
+            sender is not AgentTranscriptEntry entry)
+            return;
+
+        UpdateAgentLogLine(entry);
+        QueueConversationRender();
     }
 
     private readonly object _renderGate = new();
     private Timer? _renderTimer;
     private bool _renderDirty;
 
-    /// <summary>How long the panel may lag behind the stream.</summary>
-    private static readonly TimeSpan RenderInterval = TimeSpan.FromMilliseconds(120);
+    /// <summary>
+    /// How long the whole-transcript Markdown may lag behind the stream. The plain-text lines are updated
+    /// per entry; this scalar is the one that still has to walk the whole conversation, so it runs on a
+    /// slower clock and no host binds it during a turn.
+    /// </summary>
+    private static readonly TimeSpan RenderInterval = TimeSpan.FromMilliseconds(1000);
 
     /// <summary>
     /// Throttles the render to <see cref="RenderInterval"/>.
@@ -384,8 +435,8 @@ public partial class TreeViewModel
         }
     }
 
-    /// <summary>Renders now, wherever the caller is.</summary>
-    private void RenderConversation() => RebuildConversationMarkdown();
+    /// <summary>Renders the Markdown now, wherever the caller is. The line list is already current.</summary>
+    private void RenderConversation() => RenderConversationMarkdown();
 
     [VeloxCommand]
     private async Task Save(object? parameter)
