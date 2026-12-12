@@ -12,6 +12,7 @@ namespace VeloxDev.Extensions.Test.Serialization;
 /// that must survive with its mode, node/edge topology, join policies, activation masks and loop regions.
 /// </summary>
 [TestClass]
+[DoNotParallelize]
 public class CompiledGraphModeSerializationTests
 {
     private static SlotDefaultViewModel AddNode(out NodeDefaultViewModel node)
