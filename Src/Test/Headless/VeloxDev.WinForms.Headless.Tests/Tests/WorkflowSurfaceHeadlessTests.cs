@@ -1,5 +1,6 @@
 ﻿using System.Drawing;
 using System.Windows.Forms;
+using Easel.Controls;
 using VeloxDev.AdapterTestKit;
 using VeloxDev.WinForms.Headless.Tests.Infrastructure;
 using VeloxDev.WorkflowSystem;
@@ -404,6 +405,33 @@ public sealed class WorkflowSurfaceHeadlessTests
         Assert.AreEqual(expectedY, world.Vertical, 1d);
         Assert.AreEqual(expectedX, graph.Tree.Helper.Viewport.Horizontal, 1d);
         Assert.AreEqual(expectedY, graph.Tree.Helper.Viewport.Vertical, 1d);
+    }
+
+    [TestMethod]
+    public void ScrollBarDrag_ReleasedOutsideThroughHostMouseUp_EndsTheDrag()
+    {
+        var graph = TestGraph.Create();
+        using var surface = new WinFormsHeadlessSurface(graph);
+        surface.Render();
+
+        var bar = surface.View.ScrollViewer.VerticalScrollBar;
+        Assert.IsNotNull(bar, "the default chrome must expose the vertical scrollbar");
+        Assert.AreEqual(Visibility.Visible, bar.Visibility);
+
+        // 拇指顶部按下再沿条带拖动：值开始跟随，拖动已经建立。
+        var press = bar.PointToSurface(new DrawingPointF(bar.Bounds.Width - 5f, 8f));
+        Assert.IsTrue(surface.Press(press), "the press must land on the thumb");
+        surface.MoveTo(new DrawingPointF(press.X, press.Y + 24f));
+        var dragged = bar.Value;
+        Assert.IsTrue(dragged > 0d, "dragging the thumb must scroll");
+
+        // 条带外松开：宿主的 MouseUp 订阅先于 ProcessPointerUp 运行。
+        var outside = bar.PointToSurface(new DrawingPointF(-40f, 24f));
+        surface.View.RaiseHostMouseUp((int)outside.X, (int)outside.Y);
+
+        // 松开后只剩悬停；值不能再被后续移动事件带着走。
+        surface.MoveTo(bar.PointToSurface(new DrawingPointF(bar.Bounds.Width - 5f, 40f)));
+        Assert.AreEqual(dragged, bar.Value, 1e-9, "releasing outside the bar must end the drag");
     }
 
     private static PointF NodeCenter(INodeComponent node)
