@@ -136,7 +136,7 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
             var snapshot = BuildSnapshot();
             _lastSnapshot = snapshot;
             Interlocked.Increment(ref _version);
-            return snapshot.ToJson(VeloxJsonFormat.Indented);
+            return snapshot.ToJson(VeloxJsonFormat.Compact);
         }
     }
 
@@ -161,7 +161,7 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
                     ["message"] = "No previous snapshot; returning full state.",
                     ["version"] = _version,
                     ["state"] = current,
-                }.ToJson(VeloxJsonFormat.Indented);
+                }.ToJson(VeloxJsonFormat.Compact);
             }
 
             var diff = ComputeDiff(_lastSnapshot, current);
@@ -173,7 +173,7 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
                 ["status"] = "diff",
                 ["version"] = _version,
                 ["changes"] = diff,
-            }.ToJson(VeloxJsonFormat.Indented);
+            }.ToJson(VeloxJsonFormat.Compact);
         }
     }
 

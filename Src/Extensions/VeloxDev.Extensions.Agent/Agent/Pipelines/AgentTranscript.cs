@@ -541,28 +541,27 @@ public partial class AgentTranscript
     {
         var lines = new List<string>(Entries.Count);
         foreach (var entry in Entries)
-        {
-            switch (entry.Role)
-            {
-                case AgentTranscriptRole.User:
-                    lines.Add($"[User] {entry.Text}");
-                    break;
-                case AgentTranscriptRole.Assistant:
-                    lines.Add($"[Agent] {entry.Text}");
-                    break;
-                case AgentTranscriptRole.Reasoning:
-                    lines.Add($"[Thinking] {entry.Text}");
-                    break;
-                case AgentTranscriptRole.ToolCall:
-                    lines.Add($"    🔧 {entry.Summary}");
-                    break;
-                case AgentTranscriptRole.Error:
-                    lines.Add($"[Error] {entry.Text}");
-                    break;
-            }
-        }
+            lines.Add(ToPlainTextLine(entry));
         return lines;
     }
+
+    /// <summary>Renders one entry in the same one-line shape <see cref="ToPlainTextLines"/> uses.</summary>
+    /// <param name="entry">The entry to render.</param>
+    /// <returns>The line a plain-text host shows for <paramref name="entry"/>.</returns>
+    /// <remarks>
+    /// A host that grows a streamed entry in place needs the changed line, not the whole conversation;
+    /// keeping the two paths on this method is what stops them from drifting apart.
+    /// </remarks>
+    public static string ToPlainTextLine(AgentTranscriptEntry entry)
+        => entry.Role switch
+        {
+            AgentTranscriptRole.User => $"[User] {entry.Text}",
+            AgentTranscriptRole.Assistant => $"[Agent] {entry.Text}",
+            AgentTranscriptRole.Reasoning => $"[Thinking] {entry.Text}",
+            AgentTranscriptRole.ToolCall => $"[Tool] {entry.Summary}",
+            AgentTranscriptRole.Error => $"[Error] {entry.Text}",
+            _ => entry.Text,
+        };
 
     /// <summary>
     /// Writes one reasoning block: the label as its own paragraph, then the thinking — fenced when

@@ -28,6 +28,16 @@
 | `IAgentPermissionJudge` + 确认 handler | 同步的宿主策略门（Allow/Ask/Deny、模式与规则）；官方 `ToolApprovalAgent` 是面向 `ApprovalRequiredAIFunction` 的异步审批协议，二者可以并存，不应冒充对方 |
 | `IAgentMessageStore` | 转发消息的审计 / 历史日志；**不是** `AgentSessionStore`，不保存 agent 会话状态 |
 
+## 工具循环预算
+
+`FunctionInvokingChatClient.MaximumIterationsPerRequest` 的框架默认是 **40**；本库默认 **128**。到限时最后一批 `tool_calls` 不执行，这一轮以空的 assistant 消息结束；下一轮历史里留下孤儿调用（DeepSeek 会 400，见下面的修复层）。`WorkflowAgentScope.WithMaxToolIterationsPerRequest(n)` 可继续抬高；demo 走默认值。`CreateAgent` 只在宿主没有自带 `FunctionInvokingChatClient` 时构造这个循环，自带的宿主自己负责。
+
+判据：`AgentSessionInjectionTests.MaxToolIterations_DefaultsTo128AndCanBeRaised`；长流程实测：40 轮时助手空行，200 轮时 147 次工具调用正常收尾。
+
+## provider 兼容层不进库
+
+单一 provider 的降级输出在 demo 侧修：DeepSeek 把 DSML 工具调用写进正文时，`Examples/Workflow/Common/Lib/DependencyInjection/DsmlToolCallRepairChatClient.cs` 套在 `WithAgentSession` 的 provider 里面；主代理与子代理的工厂都套这一层。它在入站历史里给没有结果的 `tool_calls` 补一条失败 tool 消息——DeepSeek 对孤儿调用返回 HTTP 400。`TextContent` 与 `TextReasoningContent` 都扫（信封可能落在思考里，正文会剩下空气泡）；外层 `calls` 未闭合时仍交出其中完整的 `invoke`。未知工具名**不丢**：交给 MAF 生成 not-found 结果并让模型继续，丢掉会让这一轮静默结束。库只保留通用的 `AgentInterceptingChatClient`。
+
 ## 命名边界
 
 - `IAgentMessageStore` 从 `IAgentSessionStore` 改名，避免与官方 `AgentSessionStore` 混淆；它仅保存 `AgentSessionMessage`。

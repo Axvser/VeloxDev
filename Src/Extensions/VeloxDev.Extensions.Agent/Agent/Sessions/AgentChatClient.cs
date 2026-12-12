@@ -46,9 +46,27 @@ public static class AgentSessionExtensions
         if (chatClient is null) throw new ArgumentNullException(nameof(chatClient));
 
         var factory = AgentServiceLookup.All<IAgentFactory>(scope.Tree);
-        var agent = factory.Count > 0
-            ? factory[0].Create(scope, chatClient, options)
-            : chatClient.WithAgentSession(scope).AsAIAgent(options ?? new ChatClientAgentOptions());
+        var sessionClient = chatClient.WithAgentSession(scope);
+
+        AIAgent agent;
+        if (factory.Count > 0)
+        {
+            agent = factory[0].Create(scope, chatClient, options);
+        }
+        else if (chatClient.GetService<FunctionInvokingChatClient>() is not null)
+        {
+            // The host already owns the loop; adding a second one would nest two invocation cycles.
+            agent = sessionClient.AsAIAgent(options ?? new ChatClientAgentOptions());
+        }
+        else
+        {
+            var toolLoop = new FunctionInvokingChatClient(sessionClient)
+            {
+                MaximumIterationsPerRequest = scope.MaxToolIterationsPerRequest,
+            };
+            agent = toolLoop.AsAIAgent(options ?? new ChatClientAgentOptions());
+        }
+
         return agent.WithPipeline(scope.Pipeline);
     }
 }

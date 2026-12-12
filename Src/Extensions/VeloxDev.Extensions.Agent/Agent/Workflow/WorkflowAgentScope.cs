@@ -73,6 +73,17 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     public int? MaxToolCalls { get; private set; }
 
     /// <summary>
+    /// The maximum model-to-tool round trips inside one model request. Defaults to 128.
+    /// </summary>
+    /// <remarks>
+    /// This is the loop budget, not the tool-call budget: one round trip may carry several calls. A long
+    /// self-verification run that keeps calling tools in one turn can reach the cap and end without a final
+    /// answer; keep this at least as high as <see cref="MaxToolCalls"/> so the call budget is the wall.
+    /// The framework's own default is 40; this scope deliberately runs higher.
+    /// </remarks>
+    public int MaxToolIterationsPerRequest { get; private set; } = 128;
+
+    /// <summary>
     /// Whether the framework marks the tree dirty after a tool call. Always <see langword="true"/>: the toolkit
     /// marks after every successful call and after a failure, whatever the category. Retained so existing code and
     /// prompt text that reads it stay valid.
@@ -215,6 +226,18 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     public WorkflowAgentScope WithMaxToolCalls(int maxCalls)
     {
         MaxToolCalls = maxCalls;
+        BumpVersion();
+        return this;
+    }
+
+    /// <summary>Raises the per-request model-to-tool round-trip cap above the default 128.</summary>
+    /// <param name="maxIterations">The cap; must be at least 1.</param>
+    /// <returns>This scope.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxIterations"/> is less than 1.</exception>
+    public WorkflowAgentScope WithMaxToolIterationsPerRequest(int maxIterations)
+    {
+        if (maxIterations < 1) throw new ArgumentOutOfRangeException(nameof(maxIterations));
+        MaxToolIterationsPerRequest = maxIterations;
         BumpVersion();
         return this;
     }
