@@ -38,8 +38,8 @@ public partial class EnumNameTests
     {
         var json = VeloxJsonSerializer.Serialize(Sample());
 
-        StringAssert.Contains(json, "\"Named\": \"Second\"", "the name, not the number");
-        StringAssert.Contains(json, "\"Numeric\": 1", "an unmarked enum is unchanged");
+        StringAssert.Contains(json, "\"Named\":\"Second\"", "the name, not the number");
+        StringAssert.Contains(json, "\"Numeric\":1", "an unmarked enum is unchanged");
     }
 
     [TestMethod]
@@ -59,7 +59,7 @@ public partial class EnumNameTests
         model.Maybe = null;
 
         var json = VeloxJsonSerializer.Serialize(model);
-        StringAssert.Contains(json, "\"Maybe\": null", "an absent value is the literal, not an empty string");
+        StringAssert.Contains(json, "\"Maybe\":null", "an absent value is the literal, not an empty string");
 
         Assert.IsNull(VeloxJsonSerializer.Deserialize<EnumNameModel>(json)!.Maybe);
     }

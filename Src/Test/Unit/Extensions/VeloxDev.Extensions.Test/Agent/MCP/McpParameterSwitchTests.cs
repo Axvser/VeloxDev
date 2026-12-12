@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Text.Json;
 using System.Threading.Tasks;
 using VeloxDev.AI.MCP;
 
@@ -53,7 +54,7 @@ public class McpParameterSwitchTests
 
         var result = await tool.InvokeAsync(Args("a.txt"));
 
-        Assert.AreEqual("C:/second:read_file:a.txt", result?.ToString(),
+        Assert.AreEqual("C:/second:read_file:a.txt", Text(result),
             "the call must be answered by the connection the new configuration built");
         Assert.AreEqual(1, connector.Clients[0].Disposals, "and the connection it replaced must be released once");
         Assert.AreEqual(2, connector.Clients.Count, "exactly one rebuild");
@@ -96,7 +97,7 @@ public class McpParameterSwitchTests
 
         var result = await tool.InvokeAsync(Args("a.txt"));
 
-        Assert.AreEqual("C:/first:read_file:a.txt", result?.ToString(),
+        Assert.AreEqual("C:/first:read_file:a.txt", Text(result),
             "a call after a failed reconfigure is served by the connection that still works");
         Assert.AreEqual(0, connector.Clients[0].Disposals, "the working connection must survive a bad configuration");
 
@@ -112,7 +113,7 @@ public class McpParameterSwitchTests
         connector.Refuse.Clear();
         scope.WithServers(Config("C:/third"));
 
-        Assert.AreEqual("C:/third:read_file:a.txt", (await tool.InvokeAsync(Args("a.txt")))?.ToString(),
+        Assert.AreEqual("C:/third:read_file:a.txt", Text(await tool.InvokeAsync(Args("a.txt"))),
             "and a further change is a fresh instruction, tried again");
     }
 
@@ -140,7 +141,7 @@ public class McpParameterSwitchTests
         Assert.AreSame(kept, Tool(scope, "read_file"), "the tool that survived keeps its identity");
 
         var result = await removed.InvokeAsync(Args("a.txt"));
-        StringAssert.Contains(result?.ToString() ?? string.Empty, "no longer offers",
+        StringAssert.Contains(Text(result), "no longer offers",
             "and the retired proxy says so plainly rather than failing obscurely or reaching the wrong server");
     }
 
@@ -165,7 +166,7 @@ public class McpParameterSwitchTests
         connector.Release("C:/second");
 
         foreach (var call in calls)
-            Assert.AreEqual("C:/second:read_file:a.txt", (await call)?.ToString());
+            Assert.AreEqual("C:/second:read_file:a.txt", Text(await call));
 
         Assert.AreEqual(2, connector.Clients.Count, "four calls that race one rebuild connect once between them");
         Assert.AreEqual(1, connector.Clients[0].Disposals, "and release the replaced connection once");
@@ -191,10 +192,10 @@ public class McpParameterSwitchTests
         var other = Tool(scope, "b_ping").InvokeAsync(Args("x")).AsTask();
         Assert.IsTrue(other.Wait(TimeSpan.FromSeconds(5)),
             "the other server's call must not queue behind a rebuild it has nothing to do with");
-        Assert.AreEqual("C:/b:b_ping:x", (await other)?.ToString());
+        Assert.AreEqual("C:/b:b_ping:x", Text(await other));
 
         connector.Release("C:/a/held");
-        Assert.AreEqual("C:/a/held:a_ping:x", (await blocked)?.ToString());
+        Assert.AreEqual("C:/a/held:a_ping:x", Text(await blocked));
     }
 
     /// <summary>Unloading really does take the proxies away, and a later load hands out new ones.</summary>
@@ -238,7 +239,7 @@ public class McpParameterSwitchTests
 
         scope.WithServers(Config("C:/second"));
 
-        Assert.AreEqual("C:/second:read_file:a.txt", (await childTool.InvokeAsync(Args("a.txt")))?.ToString(),
+        Assert.AreEqual("C:/second:read_file:a.txt", Text(await childTool.InvokeAsync(Args("a.txt"))),
             "a call through the view reaches the connection the parent just built");
         Assert.AreEqual(1, connector.Clients[0].Disposals);
         Assert.AreEqual(2, connector.Clients.Count,
@@ -273,7 +274,7 @@ public class McpParameterSwitchTests
         Assert.AreEqual(1, connector.Clients[0].Disposals,
             "the replaced connection must be released — this is the step that used to be skipped");
         Assert.AreEqual(2, connector.Clients.Count);
-        Assert.AreEqual("C:/second:read_file:a.txt", (await Tool(scope, "read_file").InvokeAsync(Args("a.txt")))?.ToString());
+        Assert.AreEqual("C:/second:read_file:a.txt", Text(await Tool(scope, "read_file").InvokeAsync(Args("a.txt"))));
     }
 
     // ── Reading and changing the arguments through the Agent's tools ─────────
@@ -352,7 +353,7 @@ public class McpParameterSwitchTests
         Assert.AreSame(options, attempt.Options,
             "and the host's connection options travel with it — a reconfigure must not drop credentials");
 
-        Assert.AreEqual("C:/second:read_file:a.txt", (await Tool(scope, "read_file").InvokeAsync(Args("a.txt")))?.ToString());
+        Assert.AreEqual("C:/second:read_file:a.txt", Text(await Tool(scope, "read_file").InvokeAsync(Args("a.txt"))));
     }
 
     /// <summary>Arguments that cannot be reached cost nothing: the working connection stays.</summary>
@@ -372,7 +373,7 @@ public class McpParameterSwitchTests
         StringAssert.Contains(result["error"]?.Value<string>() ?? string.Empty, "C:/broken");
 
         Assert.AreEqual(0, connector.Clients[0].Disposals, "the connection that works is not torn down");
-        Assert.AreEqual("C:/first:read_file:a.txt", (await Tool(scope, "read_file").InvokeAsync(Args("a.txt")))?.ToString(),
+        Assert.AreEqual("C:/first:read_file:a.txt", Text(await Tool(scope, "read_file").InvokeAsync(Args("a.txt"))),
             "and calls keep being served by it");
     }
 
@@ -498,12 +499,26 @@ public class McpParameterSwitchTests
     private static AIFunction Tool(McpScope scope, string name)
         => scope.LoadedTools.OfType<AIFunction>().Single(t => t.Name == name);
 
+    private static string Text(object? result)
+    {
+        var text = result switch
+        {
+            JsonElement element when element.ValueKind == JsonValueKind.String => element.GetString() ?? string.Empty,
+            JsonElement element => element.ToString(),
+            _ => result?.ToString() ?? string.Empty,
+        };
+
+        // M.E.AI 11 hands a tool's string result back JSON-encoded; the tests
+        // assert the payload, not the wire spelling.
+        return text.Length >= 2 && text[0] == '"' && text[^1] == '"' ? text[1..^1] : text;
+    }
+
     private static string Invoke(AITool tool, params (string Name, object? Value)[] args)
     {
         var callArgs = new AIFunctionArguments();
         foreach (var (name, value) in args) callArgs[name] = value;
         var result = ((AIFunction)tool).InvokeAsync(callArgs, CancellationToken.None).AsTask().GetAwaiter().GetResult();
-        return result?.ToString() ?? string.Empty;
+        return Text(result);
     }
 
     /// <summary>A client that records whether and how often it was released.</summary>
