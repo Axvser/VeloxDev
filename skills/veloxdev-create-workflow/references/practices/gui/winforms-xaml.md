@@ -202,7 +202,7 @@ candidate red for one drag; the release-time decision is unchanged. Structural c
 
 ## Input route
 
-All input goes through Core's route: `((IInputEvents)vm.GetHelper()).Input.*`. Do not subscribe per-control
+All input goes through Core's route: `((IInputEvents)vm.GetHelper()).Input.*` (`IInputEvents` and the argument types live in `VeloxDev.WorkflowSystem.Input`; `WorkflowInput` stays in `VeloxDev.WorkflowSystem`). Do not subscribe per-control
 mouse handlers for workflow gestures. `VisualHost` routes pointer/wheel/key to the visual root;
 `WorkflowSurfaceBehavior` converts through the camera inverse, divides drag deltas by zoom, and routes to
 `WorkflowInput`. Ctrl+wheel zooms around the pointer; a plain wheel goes through `WorkflowInput.Scroller`

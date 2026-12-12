@@ -1,6 +1,6 @@
 # Interface surface
 
-The types below are the adapter's contract with `VeloxDev.Core`. Namespace is `VeloxDev.WorkflowSystem` unless stated otherwise.
+The types below are the adapter's contract with `VeloxDev.Core`. Namespace is `VeloxDev.WorkflowSystem` unless stated otherwise; the input family in the Input section lives in `VeloxDev.WorkflowSystem.Input` (`WorkflowInput` and `WorkflowEventHandle` stay in the parent namespace).
 
 ## Workflow components and their helpers
 
@@ -87,6 +87,8 @@ input.Navigator = surface;
 | `WorkflowSlotUpdateGate` / `WorkflowLinkRenderEx` | `IsLinkRenderReady(link)` and `link.IsRenderReady()`: visible plus both endpoint anchors non-`NaN` (an endpoint with no parent is ready). |
 
 ## Input
+
+The family below (`IInputEvents`, `InputRelay`, the args, `InputKey`, `InputModifiers`, `MouseButton`) lives in `VeloxDev.WorkflowSystem.Input`; the adapter refers to it through the `WfInput` alias and routes through its platform mapper.
 
 | Type | Role |
 | --- | --- |

@@ -18,7 +18,7 @@ using var telemetry = VeloxTelemetry.Attach(context, o =>
     o.MetricInterval = TimeSpan.FromSeconds(30);
 });
 
-await new RuntimeEngine().RunAsync(graph, context, ct);
+await WorkflowEngine.RunAsync(graph, context, ct);
 ```
 
 `Attach` composes the existing `Observer`, `ErrorSink` and `CheckpointStore` and restores them on disposal. Keep the returned `TelemetryAttachment` alive for the lifetime of the session.

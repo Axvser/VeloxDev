@@ -130,7 +130,7 @@ if (DataContext is ILinkComponent link)
     link.PublishCurve(curve, this);   // the curve you just drew, and the control that drew it
 ```
 
-Hover highlight and Delete are the host's. Subscribe the routed pointer and key events on that link's own helper:
+Hover highlight and Delete are the host's. Subscribe the routed pointer and key events on that link's own helper. The input family lives in `VeloxDev.WorkflowSystem.Input`; `WorkflowInput` stays in `VeloxDev.WorkflowSystem`:
 
 ```csharp
 // _lit is a field on the link view; h is that link's own routed input.

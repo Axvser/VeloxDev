@@ -57,11 +57,25 @@ dotnet build
 
 ⚙ **All seven items go into one namespace.** That is how the tree resolves its siblings. Splitting them across two namespaces gives you a tree that cannot find its node view.
 
-⚙ **On WinForms the tree type-references `GridDecorator`, `CustomTemplateSelector`, `MinimapOverlay`, and the node/slot/link views inside its `DataTemplate`s.** A missing sibling breaks the tree build, so generate the whole suite — the minimap is not an optional host-wiring piece.
+⚙ **On WinForms the tree type-references `GridDecorator`, `CustomTemplateSelector`, `MinimapOverlay`, and the node/slot/link views inside its `DataTemplate`s.** A missing sibling breaks the tree build, so generate the whole suite unless you pass `--include-minimap false`; the minimap is the one sibling the tree can omit.
+
+## Optional surface pieces
+
+```powershell
+dotnet new wpf-v-node -n NodeView -ns MyApp.Views -o Views --design-width 300 --design-height 200
+dotnet new wpf-v-tree -n WorkflowView -ns MyApp.Views -o Views `
+  --include-minimap false --include-link-menu false --include-slot-template true
+```
+
+⚙ `--include-minimap false` removes the minimap element and its `MinimapOverlayName` wiring; `--include-link-menu false` removes the empty menu resource and `LinkMenuKey`. Both default to `true`, so the default suite is unchanged.
+
+⚙ `--include-slot-template true` adds a `SlotTemplate` resource and the selector's `SlotTemplate` property. It defaults to `false`; WinForms already ships a `SlotTemplate` and has no option.
+
+⚙ The design-size options only change the generated card's fixed design box and the scale divisor. MAUI scales by width only, so it exposes `designWidth` alone.
 
 ## The style contract
 
-Beyond `namespace`, the parameters only affect colours and geometry, and **the symbols in the table carry the same names and CLI aliases on every pack** — so a command line moves between GUIs unchanged, except where a per-GUI reference notes an addition or omission. Each item's aliases live in `.template.config/dotnetcli.host.json` (`symbolInfo.shortName`); `template.json` declares the symbol and its default. Both files are required to reproduce the CLI surface — an alias in `template.json` alone does nothing.
+Beyond `namespace`, the parameters affect colours, geometry and which optional surface pieces are generated, and **the symbols in the table carry the same names and CLI aliases on every pack** — so a command line moves between GUIs unchanged, except where a per-GUI reference notes an addition or omission. Each item's aliases live in `.template.config/dotnetcli.host.json` (`symbolInfo.shortName`); `template.json` declares the symbol and its default. Both files are required to reproduce the CLI surface — an alias in `template.json` alone does nothing.
 
 | Item | Option (short → symbol) | Meaning |
 |---|---|---|
@@ -70,6 +84,8 @@ Beyond `namespace`, the parameters only affect colours and geometry, and **the s
 | | `-bb` `nodeBorderBrush` | card border |
 | | `-bt` `nodeBorderThickness` | card border width |
 | | `-cr` `nodeCornerRadius` | card corner radius |
+| | `-dw` `designWidth` | design width at scale 1 (default 260) |
+| | `-dh` `designHeight` | design height at scale 1 (default 180; MAUI scales by width and has no such option) |
 | slot | `-bg` `slotBackground` | slot hit-test / backing fill |
 | | `-sc` `slotColor` | slot glyph fill |
 | | `-bc` `slotBorderColor` | slot border colour (where the slot draws a border) |
@@ -80,6 +96,9 @@ Beyond `namespace`, the parameters only affect colours and geometry, and **the s
 | | `-bb` `surfaceBorderBrush` | surface border |
 | | `-bt` `surfaceBorderThickness` | surface border width |
 | | `-cr` `surfaceCornerRadius` | surface corner radius |
+| | `-im` `includeMinimap` | include the minimap overlay (default true) |
+| | `-il` `includeLinkMenu` | include the empty link-menu resource (default true) |
+| | `-st` `includeSlotTemplate` | include a `SlotTemplate` in the tree resources and selector (default false; WinForms always ships one) |
 | decorator | `-bg` `gridBackground` | grid background |
 | | `-mic` `minorGridColor` | minor grid line |
 | | `-mac` `majorGridColor` | major grid line |

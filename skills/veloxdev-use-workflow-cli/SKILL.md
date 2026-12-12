@@ -35,6 +35,26 @@ veloxdev --version
 
 The CLI is a framework-dependent `net8.0` tool. `veloxdev mcp --help` lists the task-mode flags.
 
+## Maintain
+
+```powershell
+veloxdev update --check
+veloxdev update --list
+veloxdev skills install --dest <skills-root>
+veloxdev skills check   --dest <skills-root>
+veloxdev templates list
+veloxdev templates install --platform <p>... | --all
+veloxdev templates update  --platform <p>... | --all
+```
+
+`update` reads the NuGet V3 service index; `--list` prints every published version with its channel, publish date,
+listed state and whether it is installed, and `--check` exits `1` when a newer stable exists. `skills` fetches the
+skills tree from GitHub, writes through `.veloxdev-skills.json`, and uses the same manifest and JSON result as
+`fetch_skills.py`; `--dry-run` and `--check` never write. `templates` manages the seven item-template packs
+through `dotnet new`: it compares the installed nupkg with each pack's NuGet latest, removes a local folder mount
+of the same pack before installing, and never embeds template content. `--hive <dir>` selects a disposable
+template hive for testing.
+
 ## Configure
 
 ```json

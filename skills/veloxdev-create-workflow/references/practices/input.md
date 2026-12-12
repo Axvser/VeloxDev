@@ -11,6 +11,8 @@ Adapters translate their platform's pointer and keys into Core's standard argume
 | `WorkflowInput` | The per-tree route and drag state: `For(tree)`, `Route(...)`, `PointerTarget`, the connection-preview fields, `Scroller` / `Navigator`, `HitRadius`, `IsSuspended`. |
 | `WorkflowEventHandle` | The per-action decision pair: `PreventDefault` and `StopPropagation`. One handle is shared by every subscriber of the same routed action. |
 
+⚙ **Namespace.** The input family (`IInputEvents`, `InputRelay`, the pointer/key arguments, `InputKey`, `InputModifiers`, `MouseButton`) lives in `VeloxDev.WorkflowSystem.Input`; `WorkflowInput` and `WorkflowEventHandle` stay in `VeloxDev.WorkflowSystem`. Add `using VeloxDev.WorkflowSystem.Input;` in a file that subscribes or writes a handler signature.
+
 ## The route
 
 ```csharp
