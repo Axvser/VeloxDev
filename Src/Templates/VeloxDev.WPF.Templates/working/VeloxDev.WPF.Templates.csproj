@@ -4,7 +4,7 @@
     <TargetFramework>netstandard2.0</TargetFramework>
     <LangVersion>15.0</LangVersion>
     <PackageId>VeloxDev.WPF.Templates</PackageId>
-    <Version>14.0.0</Version>
+    <Version>15.0.0</Version>
     <Authors>Axvser</Authors>
     <Title>VeloxDev WPF templates</Title>
     <Description>Item templates for building VeloxDev workflow views with WPF.</Description>

@@ -17,7 +17,7 @@
 		<ProjectReference Include="..\..\..\..\Src\Extensions\VeloxDev.Extensions.Agent\VeloxDev.Extensions.Agent.csproj" />
 		<ProjectReference Include="..\..\..\..\Src\Cli\VeloxDev.Cli.Protocol\VeloxDev.Cli.Protocol.csproj" />
 		<ProjectReference Include="..\..\..\..\Src\Extensions\VeloxDev.Extensions.DependencyInjection\VeloxDev.Extensions.DependencyInjection.csproj" Condition="'$(Configuration)' == 'Debug'" />
-		<PackageReference Include="VeloxDev.Extensions.DependencyInjection" Version="14.0.0" Condition="'$(Configuration)' != 'Debug'" />
+		<PackageReference Include="VeloxDev.Extensions.DependencyInjection" Version="15.0.0" Condition="'$(Configuration)' != 'Debug'" />
 		<ProjectReference Include="..\..\..\..\Src\Core\VeloxDev.Core\VeloxDev.Core.csproj" />
 	</ItemGroup>
 

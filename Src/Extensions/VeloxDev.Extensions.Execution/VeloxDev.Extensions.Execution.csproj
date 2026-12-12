@@ -7,7 +7,7 @@
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
 		<IsAotCompatible Condition="'$(TargetFramework)' == 'net10.0' Or '$(TargetFramework)' == 'net11.0'">true</IsAotCompatible>
 		<Title>VeloxDev.Extensions.Execution</Title>
-		<Version>14.0.0</Version>
+		<Version>15.0.0</Version>
 		<Authors>Axvser</Authors>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
 		<Description>Execution and persistence extensions for VeloxDev.Core: file checkpoints, idempotency ledgers and compiled-graph documents. No AI dependencies.</Description>
@@ -17,7 +17,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="../../Core/VeloxDev.Core/VeloxDev.Core.csproj" Condition="'$(Configuration)' == 'Debug' Or '$(VeloxDevLocalCore)' == 'true'" />
-		<PackageReference Include="VeloxDev.Core" Version="14.0.0" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
+		<PackageReference Include="VeloxDev.Core" Version="15.0.0" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
 		<PackageReference Include="System.Buffers" Version="4.6.1" Condition="'$(TargetFramework)' == 'netstandard2.0'" />
 	</ItemGroup>
 

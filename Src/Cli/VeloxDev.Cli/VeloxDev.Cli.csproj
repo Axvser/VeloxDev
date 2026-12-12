@@ -19,7 +19,7 @@
 		<UseAppHost>false</UseAppHost>
 		<PackageId>VeloxDev.Cli</PackageId>
 		<Title>VeloxDev.Cli</Title>
-		<Version>14.3.1</Version>
+		<Version>15.0.0</Version>
 		<Authors>Axvser</Authors>
 		<Description>VeloxDev workflow host with stdio and HTTP MCP: load an archive and its component assemblies, inspect and edit the graph through the library's own commands, compile, execute and save.</Description>
 		<PackageIcon>veloxdev-logo.png</PackageIcon>
@@ -70,7 +70,7 @@
 		<ProjectReference Include="..\VeloxDev.Cli.Tasks\VeloxDev.Cli.Tasks.csproj" />
 		<ProjectReference Include="..\VeloxDev.Cli.Sandbox\VeloxDev.Cli.Sandbox.csproj" />
 		<ProjectReference Include="..\..\Extensions\VeloxDev.Extensions.DependencyInjection\VeloxDev.Extensions.DependencyInjection.csproj" Condition="'$(Configuration)' == 'Debug' Or '$(VeloxDevLocalCore)' == 'true'" />
-		<PackageReference Include="VeloxDev.Extensions.DependencyInjection" Version="14.0.0" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
+		<PackageReference Include="VeloxDev.Extensions.DependencyInjection" Version="15.0.0" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
 	</ItemGroup>
 
 </Project>
