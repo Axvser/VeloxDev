@@ -121,6 +121,10 @@
 
 `VisualHost` 按 `DeviceDpi/96` 物理渲染；相机、模型、装饰偏移是逻辑 DIP。物理客户区/标尺/小地图/滚动条宽经 `DpiScale` 换算。`VisualHost.LogicalClientSize` 是除回后的逻辑尺寸。
 
+### 4.6 鼠标捕获只由宿主释放
+
+`SurfaceState.OnHostMouseUp` 只在本适配器启动平移时清 `VisualHost.Capture`。`VisualHost.OnMouseUp` 先触发 WinForms `MouseUp` 事件、再调 `ProcessPointerUp`；在 `MouseUp` 处理器里无条件清 Capture 会触发 `OnMouseCaptureChanged` 清掉 `_capture`，按下时捕获的元素（`ScrollBar` 等拖动控件）收不到 `Released`，停在拖动高亮。回归：`WorkflowSurfaceHeadlessTests.ScrollBarDrag_ReleasedOutsideThroughHostMouseUp_EndsTheDrag`。
+
 ## 五、外部参照
 
 - 坐标与缩放数学：`Src/Core/VeloxDev.Core/WorkflowSystem/GUI/Math/WorkflowSurfaceMath.cs`（七家共用）。

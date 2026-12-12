@@ -2505,8 +2505,11 @@ public sealed class WorkflowSurfaceBehavior
 
         public void OnHostMouseUp(object? sender, MouseEventArgs e)
         {
+            // 只结束本适配器自己的平移。捕获归 VisualHost：提前清 Capture 会在 ProcessPointerUp
+            // 之前抹掉 _capture，滚动条等拖动控件收不到 Released，拇指停在拖动高亮上。
+            var wasPanning = Panning;
             Panning = false;
-            if (VisualHost is { } host)
+            if (wasPanning && VisualHost is { } host)
             {
                 host.Capture = false;
             }
