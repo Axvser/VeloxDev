@@ -94,8 +94,8 @@ def check_cli(path: Path, version: str) -> tuple[list[str], str]:
             if not is_dotnet_tool(metadata):
                 problems.append("package type is not DotnetTool")
 
-            entry = "tools/net8.0/any/veloxdev.dll"
-            settings = "tools/net8.0/any/DotnetToolSettings.xml"
+            entry = "tools/net10.0/any/veloxdev.dll"
+            settings = "tools/net10.0/any/DotnetToolSettings.xml"
             for required in (entry, settings):
                 if required not in names:
                     problems.append(f"missing {required}")
@@ -165,10 +165,11 @@ def check_protocol(path: Path, version: str) -> tuple[list[str], str]:
             if icon and icon not in names:
                 problems.append(f"icon file {icon!r} is missing from the package")
 
-            for framework in ("net8.0", "netstandard2.0"):
-                asset = f"lib/{framework}/VeloxDev.Cli.Protocol.dll"
-                if asset not in names:
-                    problems.append(f"missing {asset}")
+            # The protocol package ships the netstandard2.0 contract; the CLI
+            # bundles the same assembly under tools/net10.0/any.
+            asset = "lib/netstandard2.0/VeloxDev.Cli.Protocol.dll"
+            if asset not in names:
+                problems.append(f"missing {asset}")
 
             return problems, "id/version/readme/icon plus lib assets"
     except (OSError, zipfile.BadZipFile, PackageError) as exc:
