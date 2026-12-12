@@ -56,15 +56,15 @@ jobs:
       - name: Build Core shipping target frameworks
         run: |
           dotnet build Src/Core/VeloxDev.Core/VeloxDev.Core.csproj -c Debug -f netstandard2.0 --nologo
-          dotnet build Src/Core/VeloxDev.Core/VeloxDev.Core.csproj -c Debug -f net8.0 --nologo
+          dotnet build Src/Core/VeloxDev.Core/VeloxDev.Core.csproj -c Debug -f net10.0 --nologo
           dotnet build Src/Extensions/VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj -c Debug -f netstandard2.0 --nologo
-          dotnet build Src/Extensions/VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj -c Debug -f net8.0 --nologo
+          dotnet build Src/Extensions/VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj -c Debug -f net10.0 --nologo
           dotnet build Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj -c Debug -f netstandard2.0 --nologo
-          dotnet build Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj -c Debug -f net8.0 --nologo
+          dotnet build Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj -c Debug -f net10.0 --nologo
           dotnet build Src/Extensions/VeloxDev.Extensions.Telemetry/VeloxDev.Extensions.Telemetry.csproj -c Debug -f netstandard2.0 --nologo
-          dotnet build Src/Extensions/VeloxDev.Extensions.Telemetry/VeloxDev.Extensions.Telemetry.csproj -c Debug -f net8.0 --nologo
+          dotnet build Src/Extensions/VeloxDev.Extensions.Telemetry/VeloxDev.Extensions.Telemetry.csproj -c Debug -f net10.0 --nologo
           dotnet build Src/Extensions/VeloxDev.Extensions.DependencyInjection/VeloxDev.Extensions.DependencyInjection.csproj -c Debug -f netstandard2.0 --nologo
-          dotnet build Src/Extensions/VeloxDev.Extensions.DependencyInjection/VeloxDev.Extensions.DependencyInjection.csproj -c Debug -f net8.0 --nologo
+          dotnet build Src/Extensions/VeloxDev.Extensions.DependencyInjection/VeloxDev.Extensions.DependencyInjection.csproj -c Debug -f net10.0 --nologo
 
       - name: Core tests
         timeout-minutes: 20
