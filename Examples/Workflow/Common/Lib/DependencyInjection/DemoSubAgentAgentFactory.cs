@@ -37,11 +37,13 @@ public sealed class DemoSubAgentAgentFactory : ISubAgentAgentFactory
                 $"Environment variable '{EnvironmentVariableName}' is not configured; the demo cannot build a sub-agent.");
         }
 
-        var chatClient = new OpenAIClient(
-            new ApiKeyCredential(apiKey),
-            new OpenAIClientOptions { Endpoint = new Uri(Endpoint) })
-            .GetChatClient(string.IsNullOrWhiteSpace(model) ? DefaultModel : model)
-            .AsIChatClient();
+        // 子代理走同一个 provider，也有同一段 DSML 降级；修复层与主代理一致。
+        var chatClient = new DsmlToolCallRepairChatClient(
+            new OpenAIClient(
+                new ApiKeyCredential(apiKey),
+                new OpenAIClientOptions { Endpoint = new Uri(Endpoint) })
+                .GetChatClient(string.IsNullOrWhiteSpace(model) ? DefaultModel : model)
+                .AsIChatClient());
 
         return scope.CreateAgent(chatClient, new ChatClientAgentOptions
         {
