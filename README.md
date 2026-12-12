@@ -1,5 +1,21 @@
 <div align="center">
 
+<img src="Assets/veloxdev-logo.png" width="96" height="96" alt="VeloxDev logo">
+
+# VeloxDev
+
+**Backend-first node & dataflow workflow engine for .NET.**
+
+[![NuGet](https://img.shields.io/nuget/v/VeloxDev.Core?logo=nuget&label=NuGet)](https://www.nuget.org/packages/VeloxDev.Core)
+[![Claude Code](https://img.shields.io/badge/Claude%20Code-skills-d97757)](skills/)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE.txt)
+
+<img src="Assets/veloxdev-promo.gif" width="100%" alt="VeloxDev tour: graph, view model, four layers, telemetry, agent, CLI, adapters">
+
+<sub>**The VeloxDev tour**</sub>
+
+</div>
+
 ## Skills
 
 Install or update every skill.
