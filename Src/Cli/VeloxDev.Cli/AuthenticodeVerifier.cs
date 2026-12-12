@@ -75,7 +75,7 @@ internal static class AuthenticodeVerifier
 
             try
             {
-                using var certificate = X509CertificateLoader.LoadCertificateFromFile(full);
+                using var certificate = LoadSignerCertificate(full);
                 var thumbprint = certificate.GetCertHashString();
                 var sha256Thumbprint = Convert.ToHexString(SHA256.HashData(certificate.GetRawCertData()));
                 return new AuthenticodeResult(true, thumbprint, sha256Thumbprint, null);
@@ -93,6 +93,17 @@ internal static class AuthenticodeVerifier
             if (fileInfoPointer != IntPtr.Zero) Marshal.FreeHGlobal(fileInfoPointer);
             Marshal.FreeCoTaskMem(pathPointer);
         }
+    }
+
+    /// <summary>
+    /// Reads the Authenticode signer certificate from a signed PE. <see cref="X509CertificateLoader"/> has no
+    /// signed-file overload; the obsolete API is still the supported way to read a PE's signer.
+    /// </summary>
+    private static X509Certificate LoadSignerCertificate(string path)
+    {
+#pragma warning disable SYSLIB0057 // no X509CertificateLoader equivalent for Authenticode signers
+        return X509Certificate.CreateFromSignedFile(path);
+#pragma warning restore SYSLIB0057
     }
 
     private static string Describe(uint status) => status switch
