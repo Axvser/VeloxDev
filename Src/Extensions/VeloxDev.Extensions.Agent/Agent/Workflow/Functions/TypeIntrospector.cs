@@ -50,7 +50,7 @@ public static class TypeIntrospector
 
         var path = AIContextDirectory.Shared.PathFor(fullName);
         var entry = path is null ? null : AIContextDirectory.Shared.Entry(path);
-        if (entry is null) return obj.ToJson(VeloxJsonFormat.Indented);
+        if (entry is null) return obj.ToJson(VeloxJsonFormat.Compact);
 
         obj["kind"] = entry.Kind switch
         {
@@ -117,7 +117,7 @@ public static class TypeIntrospector
         }
         catch { /* default instance not available */ }
 
-        return obj.ToJson(VeloxJsonFormat.Indented);
+        return obj.ToJson(VeloxJsonFormat.Compact);
     }
 
     /// <summary>The name a cross-link carries, or <see langword="null"/> when the entry has no such link.</summary>

@@ -296,6 +296,17 @@ public class AgentSessionInjectionTests
     }
 
     [TestMethod]
+    public void MaxToolIterations_DefaultsTo128AndCanBeRaised()
+    {
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
+
+        Assert.AreEqual(128, scope.MaxToolIterationsPerRequest);
+        Assert.AreSame(scope, scope.WithMaxToolIterationsPerRequest(200));
+        Assert.AreEqual(200, scope.MaxToolIterationsPerRequest);
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => scope.WithMaxToolIterationsPerRequest(0));
+    }
+
+    [TestMethod]
     public void AgentFactory_IsUsedByCreateAgent()
     {
         var client = new ProbeChatClient();

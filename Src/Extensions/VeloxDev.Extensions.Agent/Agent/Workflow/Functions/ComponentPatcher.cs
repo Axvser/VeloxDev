@@ -205,7 +205,7 @@ public static class ComponentPatcher
             ["status"] = successCount > 0 ? "ok" : "error",
             ["message"] = $"{successCount}/{patch.Count} properties patched.",
             ["details"] = results,
-        }.ToJson(VeloxJsonFormat.Indented);
+        }.ToJson(VeloxJsonFormat.Compact);
     }
 
     /// <summary>

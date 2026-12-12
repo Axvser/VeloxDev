@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using VeloxDev.AI.Pipelines;
+using VeloxDev.AI.Workflow;
 using VeloxDev.Serialization;
 using System;
 using System.Collections;
@@ -106,6 +107,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
         // ── Query (read-only inspection) ──
         Add(WorkflowToolCategory.Query,
             T(ListNodes, nameof(ListNodes), AgentActionCategory.Read),
+            T(GetAgentSelection, nameof(GetAgentSelection), AgentActionCategory.Read),
             T(GetNodeDetail, nameof(GetNodeDetail), AgentActionCategory.Read),
             T(GetNodeDetailById, nameof(GetNodeDetailById), AgentActionCategory.Read),
             T(ReadComponentProperty, nameof(ReadComponentProperty), AgentActionCategory.Read),
@@ -454,7 +456,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "ListNodes", "GetNodeDetail", "GetNodeDetailById", "ReadComponentProperty",
+            "ListNodes", "GetAgentSelection", "GetNodeDetail", "GetNodeDetailById", "ReadComponentProperty",
             "ListConnections", "GetTypeSchema",
             "GetWorkflowSummary", "GetComponentContext",
             "ListComponentCommands", "GetChangesSinceSnapshot", "TakeSnapshot",
@@ -681,6 +683,30 @@ public sealed class WorkflowAgentToolkit : IDisposable
             ["returnedNodes"] = result.Count,
             ["truncated"] = result.Count < nodes.Count,
             ["nodes"] = result,
+        }.ToJson();
+    }
+
+    [Description("Returns the nodes the user currently has selected for the Agent (Ctrl+click on a canvas node in the desktop demos). Use this when asked which node is selected, or when a request says 'the selected node'. An empty list means nothing is selected — do not infer a selection from ListNodes. The same selection is repeated in this turn's dynamic prompt under 'Current Node Selection'.")]
+    private string GetAgentSelection()
+    {
+        var selected = Tree.GetAgentSelection();
+        var nodes = new VeloxJsonArray();
+
+        foreach (var node in selected)
+        {
+            nodes.Add(new VeloxJsonObject
+            {
+                ["i"] = IndexOfNode(node),
+                ["id"] = GetComponentId(node),
+                ["t"] = AgentTypeNames.SimpleOf(node),
+            });
+        }
+
+        return new VeloxJsonObject
+        {
+            ["status"] = "ok",
+            ["count"] = selected.Count,
+            ["nodes"] = nodes,
         }.ToJson();
     }
 
@@ -3757,7 +3783,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
         // 树是 UI 线程的：序列化与计数都先在这里做完，Task.Run 里只碰文件。
         var document = compact
             ? Tree.Serialize(SerializationOptions.Create().WithCompact())
-            : Tree.Serialize();
+            : Tree.Serialize(SerializationOptions.Create().WithIndented());
         var nodeCount = Tree.Nodes.Count;
         var linkCount = Tree.Links.Count;
 

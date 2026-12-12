@@ -50,6 +50,7 @@
 | `WithSelectionHandler` / `WithConfirmationHandler` | 未设对应处理器（显式或 graph scope）= 不注册 `RequestSelection` / `RequestConfirmation` | 注册处 `WorkflowAgentToolkit.CreateAllTools` 按 `HasSelectionHandler` / `HasConfirmationHandler` 分叉；`Effective*Handler` 先显式、后 graph scope |
 | `McpScope` 的权限接线 | 两个写工具永远注册，能否执行由权限模式与规则决定 | `WorkflowAgentScope.WithMcps` 把 `PermissionCheck` 接到 `McpScope`；`McpAgentToolkit.CreateTools` 注册全部工具 |
 | `WithMaxToolCalls` / `WithMaxReadToolCalls` / `WithMaxWriteToolCalls` | 无上限 | `WorkflowAgentToolkit.CheckInvocation`。**`Bypass` 下三道次数上限都不生效，计数也不走**（`AccountAsync` 跳过 `Spend`）；根 scope 的派发授权改用 `SpawnBudget`，token 上限不受影响 |
+| `WithMaxToolIterationsPerRequest` | 128（MAF 原生 40） | `CreateAgent` 在没有宿主自带 `FunctionInvokingChatClient` 时用它构造循环；长流程应设到不小于 `WithMaxToolCalls`。到限时最后一批调用不执行，这一轮以空助手结束 |
 | `WithToolEnabled` / `SetToolEnabled` | 全开 | `CreateTools` 的 `.Where` **加** `CheckInvocation` 的第一条 |
 | **一个子代理的额度** | 从父那里取一份**份额**，不是独立预算 | 授权在 `SubAgentScope.TrySpawn` 就被夹紧，执行期由 `CheckInvocation` 的根账本分支兜底 |
 | 权限模式的确认闸 | `Manual` 问、`Auto` 不问（除变更可达范围那一类） | `ToolPipeline.Confirm` → `WorkflowAgentToolkit.ConfirmMutationAsync`，判定 `AgentPermissionPolicy.Evaluate`；**确认钩子本身不产生提示文本**，所以只有模式变更才 `BumpVersion()` |
@@ -157,7 +158,7 @@
 | `WorkflowAgentToolkit.CreateTools` 的 `.Where(IsToolEnabled)` | 自动生效，**但前提是名字能对上**（`OrdinalIgnoreCase`）；`ResetToolCallLimit` 是唯一豁免 |
 | 新工具的 `max*` 参数 | 返回全量列表/日志的工具必须自带分页；全局 `MaxResultChars` 只会把整个结果换成一句提示 |
 | 新的 `With*` 开关（预算、结果上限、token 上限） | 要 `BumpVersion()`：闸门读实时值，包络读缓存文本，不 bump 模型会读到一个不被执行的上限 |
-| `WorkflowAgentScope.WithWorkflowLoader` / `TreeChanged` | `LoadWorkflow` 换树后宿主必须重绑画布；不订阅事件就还在画旧树 |
+| `WorkflowAgentScope.WithWorkflowLoader` / `TreeChanged` | `LoadWorkflow` 换树后宿主必须重绑画布；不订阅事件就还在画旧树。demo 的 `DemoWorkflowLoader(target)` 用 `Populate` 原地读入，所以 demo 不需要重绑 |
 | `WorkflowAgentScope` 的提示文本 | 模型不知道存在就不会用 |
 | `Resources/Workflow/en/Safety/*.md` | 若新工具与安全挡位有关 |
 | `skills/veloxdev-drive-workflow-with-ai/references/practices/tools.md`、同目录 `mcp.md`、`SKILL.md` | 公开文档里的工具清单 |
