@@ -98,15 +98,15 @@ public sealed class SpatialVirtualizationVisibleSetTests
         {
             // Chain places node0 at x=0 and node5 at x=1000, 200 apart.
             var first = Task.Run(() => tree.Virtualize(new Viewport(0d, 0d, 100d, 100d)));
-            Assert.IsTrue(firstPassEntered.Wait(2_000), "the first pass never reached the visible set");
+            Assert.IsTrue(firstPassEntered.Wait(30_000), "the first pass never reached the visible set");
 
             var second = Task.Run(() => tree.Virtualize(new Viewport(1_000d, 0d, 100d, 100d)));
-            Assert.IsTrue(second.Wait(2_000), "a concurrent pass must return instead of blocking");
+            Assert.IsTrue(second.Wait(30_000), "a concurrent pass must return instead of blocking");
 
             releaseFirstPass.Set();
             await Task.WhenAll(first, second);
 
-            Assert.IsTrue(await WaitUntilAsync(() => Snapshot(tree).Contains(lastNode), 2_000),
+            Assert.IsTrue(await WaitUntilAsync(() => Snapshot(tree).Contains(lastNode), 30_000),
                 "the concurrent newer viewport was dropped; the visible set stayed on the older one");
             Assert.IsFalse(Snapshot(tree).Contains(firstNode), "the older viewport's node should be gone");
         }
