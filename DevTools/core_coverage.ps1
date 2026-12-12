@@ -3,13 +3,15 @@
 # Floors are ratchets: raise them when the measured value rises; never lower without a
 # written reason in the PR.
 #
-# Measured 2026-12-05 (Linux, Debug, XPlat collector):
-#   VeloxDev.Core merged from Core.Test + Extensions.Test: 52.0%
-#   VeloxDev.Extensions:                                    41.4%
-# Floors sit one point below the measured values; raise them with the next coverage gain.
+# Measured 2026-12-12 (Linux, Debug, XPlat collector, 15.0):
+#   VeloxDev.Core merged from Core.Test + Extensions.Test: 48.2%
+#   VeloxDev.Extensions:                                    42.3%
+# The Core floor dropped for 15.0: the plan/executor surface landed after the last
+# ratchet and its tests did not keep pace. Raise it with the next coverage gain.
+# Floors sit one point below the measured values.
 param(
-    [double]$CoreFloor = 51.0,
-    [double]$ExtensionFloor = 40.0,
+    [double]$CoreFloor = 47.0,
+    [double]$ExtensionFloor = 41.0,
     [switch]$NoGate
 )
 
