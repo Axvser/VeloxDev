@@ -956,10 +956,10 @@ public partial class WorkflowView : UserControl
         ScrollToEnd(ExecutionLogScroller);
     }
 
-    private static void ScrollToEnd(ScrollViewer? scroller)
+    private static void ScrollToEnd(ListBox? list)
     {
-        if (scroller is null) return;
-        scroller.ScrollToEnd();
+        if (list is not { Items.Count: > 0 }) return;
+        list.ScrollIntoView(list.Items[list.Items.Count - 1]);
     }
 
     // VeloxDev customization: Delete 归宿主 —— 库只把按键路由过来（target 就是指针停着的那条线），

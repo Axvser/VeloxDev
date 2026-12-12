@@ -565,25 +565,34 @@
                                            Style="{StaticResource MicroTextStyle}" VerticalAlignment="Center" />
                             </Grid>
                         </Border>
-                        <ScrollViewer Grid.Row="1" x:Name="ExecutionLogScroller" Margin="12,8,12,12" VerticalScrollBarVisibility="Auto">
-                            <StackPanel>
-                                <TextBlock Text="执行轨迹" Foreground="{DynamicResource AccentTextBrush}" FontWeight="SemiBold" />
-                                <TextBlock Text="运行一次，或让 Agent 编译 / 运行工作流。节点开始、完成、重试、重定向和运行收尾都会按发生顺序落在这里。"
-                                           Style="{StaticResource MicroTextStyle}" TextWrapping="Wrap"
-                                           Visibility="{Binding Runs.HasSelection, Converter={StaticResource InverseBoolToVisibility}}" />
-                                <ListBox ItemsSource="{Binding ExecutionLog}" Background="{DynamicResource PanelBackgroundBrush}" ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                                         VirtualizingStackPanel.IsVirtualizing="True"
-                                         VirtualizingStackPanel.VirtualizationMode="Recycling">
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding .}" Foreground="{DynamicResource TextPrimaryBrush}"
-                                                       FontFamily="{DynamicResource MonoFontFamily}" FontSize="11.5"
-                                                       TextWrapping="Wrap"/>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-                            </StackPanel>
-                        </ScrollViewer>
+                        <!-- The list owns its scrolling: an outer ScrollViewer hands it infinite height and
+                             turns virtualization off, which is what made a long run drag the whole UI. -->
+                        <Grid Grid.Row="1" Margin="12,8,12,12">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="执行轨迹" Foreground="{DynamicResource AccentTextBrush}" FontWeight="SemiBold" />
+                            <TextBlock Grid.Row="1"
+                                       Text="运行一次，或让 Agent 编译 / 运行工作流。节点开始、完成、重试、重定向和运行收尾都会按发生顺序落在这里。"
+                                       Style="{StaticResource MicroTextStyle}" TextWrapping="Wrap"
+                                       Visibility="{Binding Runs.HasSelection, Converter={StaticResource InverseBoolToVisibility}}" />
+                            <ListBox Grid.Row="2" x:Name="ExecutionLogScroller"
+                                     ItemsSource="{Binding ExecutionLog}"
+                                     Background="{DynamicResource PanelBackgroundBrush}"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                     VirtualizingStackPanel.IsVirtualizing="True"
+                                     VirtualizingStackPanel.VirtualizationMode="Recycling">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding .}" Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   FontFamily="{DynamicResource MonoFontFamily}" FontSize="11.5"
+                                                   TextWrapping="Wrap"/>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
                     </Grid>
                 </Grid>
             </Grid>

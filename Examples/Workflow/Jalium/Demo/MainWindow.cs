@@ -60,6 +60,12 @@ internal sealed class MainWindow : Window
 
     // 输出页。
     private readonly ListBox _executionLog = new();
+
+    // Jalium 的 ListBox 每次集合变化都重建全部行；按尾部快照窗口合并，长日志才不会越跑越卡。
+    private const int ExecutionLogWindow = 600;
+    private const int AgentLogWindow = 400;
+    private bool _executionLogPending;
+    private bool _agentLogPending;
     private readonly TextBlock _outputRoot = new();
     private readonly TextBlock _outputState = new();
     private readonly TextBlock _outputProgress = new();
@@ -1576,8 +1582,8 @@ internal sealed class MainWindow : Window
 
         _surface.SetTree(tree);
         _elementCatalog.SetTree(tree);
-        _executionLog.ItemsSource = tree.ExecutionLog;
-        _agentLog.ItemsSource = tree.AgentLog;
+        _executionLog.ItemsSource = Tail(tree.ExecutionLog, ExecutionLogWindow);
+        _agentLog.ItemsSource = Tail(tree.AgentLog, AgentLogWindow);
 
         tree.ExecutionLog.CollectionChanged += OnExecutionLogChanged;
         tree.AgentLog.CollectionChanged += OnAgentLogChanged;
@@ -1698,15 +1704,39 @@ internal sealed class MainWindow : Window
     private void OnExecutionLogChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         UpdateOutputHeader();
-        ScrollOutputToEnd();
+        if (_executionLogPending || _boundTree is null) return;
+
+        _executionLogPending = true;
+        _uiDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            _executionLogPending = false;
+            if (_boundTree is not { } tree) return;
+            _executionLog.ItemsSource = Tail(tree.ExecutionLog, ExecutionLogWindow);
+            ScrollOutputToEnd();
+        }));
     }
 
     private void OnAgentLogChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (_agentLog.Items.Count > 0)
+        if (_agentLogPending || _boundTree is null) return;
+
+        _agentLogPending = true;
+        _uiDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
-            _agentLog.ScrollIntoView(_agentLog.Items[_agentLog.Items.Count - 1]);
-        }
+            _agentLogPending = false;
+            if (_boundTree is not { } tree) return;
+            _agentLog.ItemsSource = Tail(tree.AgentLog, AgentLogWindow);
+            if (_agentLog.Items.Count > 0)
+                _agentLog.ScrollIntoView(_agentLog.Items[_agentLog.Items.Count - 1]);
+        }));
+    }
+
+    private static List<string> Tail(ObservableCollection<string> source, int limit)
+    {
+        var start = Math.Max(0, source.Count - limit);
+        var tail = new List<string>(source.Count - start);
+        for (var i = start; i < source.Count; i++) tail.Add(source[i]);
+        return tail;
     }
 
     private void CenterViewport()

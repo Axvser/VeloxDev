@@ -20,6 +20,10 @@ public sealed partial class AgentView : WorkbenchViewBase
     private ObservableCollection<string>? _log;
     private bool _suppressPermission;
 
+    // Same constraint as the output pane: this ListBox rebuilds every row on a collection change.
+    private const int ChatWindow = 400;
+    private bool _logQueued;
+
     /// <summary>Creates the page from XAML.</summary>
     public AgentView()
     {
@@ -66,11 +70,34 @@ public sealed partial class AgentView : WorkbenchViewBase
     }
 
     private void OnLogChanged(object? sender, NotifyCollectionChangedEventArgs e)
-        => WorkbenchDispatcher.Post(RebuildLog);
+        => WorkbenchDispatcher.Post(QueueLogRebuild);
+
+    private void QueueLogRebuild()
+    {
+        if (_logQueued) return;
+
+        _logQueued = true;
+        _ = FlushLogAsync();
+    }
+
+    private async Task FlushLogAsync()
+    {
+        await Task.Delay(200);
+        _logQueued = false;
+        RebuildLog();
+    }
 
     private void RebuildLog()
     {
-        AgentLog.ItemsSource = _log is null ? Array.Empty<string>() : _log.ToList();
+        if (_log is null)
+        {
+            AgentLog.ItemsSource = Array.Empty<string>();
+            return;
+        }
+
+        AgentLog.ItemsSource = _log.Count <= ChatWindow
+            ? _log.ToList()
+            : _log.Skip(_log.Count - ChatWindow).ToList();
     }
 
     /// <summary>Rebinds the sub-agent card when the Agent scope appears or is replaced.</summary>
