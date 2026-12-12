@@ -1,6 +1,6 @@
 ---
 name: veloxdev-create-workflow
-description: Build a workflow editor in your own project with VeloxDev — reference the right package, author Tree/Node/Slot/Link ViewModels with [WorkflowBuilder], make nodes compute, compile and run a graph forwards or backwards with checkpoints, idempotent effects and run/node timeouts, arrange a graph automatically, scaffold and customize the canvas views with the dotnet new template packs, and extend the library at its intended seams (custom link type, connection rules, variable port sets, a workflow view adapter for another GUI; a custom sampler is covered by veloxdev-create-animation) without patching generated code. Use when building or modifying a workflow editor, graph, node canvas, or its views.
+description: Build a workflow editor in your own project with VeloxDev — reference the right package, author Tree/Node/Slot/Link ViewModels with [WorkflowBuilder], make nodes compute, compile and run PNFJ, series-parallel, DAG or cyclic graphs forwards or backwards (nested loops included) with checkpoints, idempotent effects, two-phase transactions, run/diagram snapshots, opt-in thread-pool node execution and run/node timeouts, arrange a graph automatically, scaffold and customize the canvas views with the dotnet new template packs, and extend the library at its intended seams (custom link type, connection rules, variable port sets, a workflow view adapter for another GUI; a custom sampler is covered by veloxdev-create-animation) without patching generated code. Use when building or modifying a workflow editor, graph, node canvas, or its views.
 ---
 
 ## Responsibility
@@ -29,9 +29,9 @@ Everything else about this repository (how the adapters are built, how the demos
 | The canvas on screen | one adapter: `VeloxDev.WPF` · `VeloxDev.Avalonia` · `VeloxDev.WinUI` · `VeloxDev.MAUI` · `VeloxDev.WinForms` · `VeloxDev.Razor` · `VeloxDev.Jalium` |
 | `Serialize()` / `Deserialize()` | `VeloxDev.Core` itself — the entry points are extension methods in `VeloxDev.Serialization` (backed by `VeloxJsonSerializer`); no extra package |
 | Driving the graph from an LLM | `VeloxDev.Extensions.Agent` |
-| Checkpoints, idempotent effects | `VeloxDev.Extensions.Execution` (`FileCheckpointStore`, `IdempotencyLedger`) |
+| Checkpoints, idempotent effects, two-phase transactions, component-set snapshots | `VeloxDev.Extensions.Execution` (`FileCheckpointStore`, `IdempotencyLedger`, `FileTransactionStore`, `WorkflowSnapshotEx`) |
 | Saving a compiled plan | `VeloxDev.Extensions.Execution` (`CompiledGraphEx`) |
-| Graph / run / compile scopes from Microsoft DI | `VeloxDev.Extensions.DependencyInjection` (`AddVeloxDev`, `UseVeloxDev`, `WorkflowApp.CreateRun`) |
+| Graph / run / compile scopes from Microsoft DI | `VeloxDev.Extensions.DependencyInjection` (`AddVeloxDev`, `tree.Services(provider)`); `WorkflowEngine`, `WorkflowRunContext` in `VeloxDev.WorkflowSystem` |
 | Metrics, traces and alerts for runs | `VeloxDev.Extensions.Telemetry` (opt-in; [veloxdev-observe-workflow](../veloxdev-observe-workflow/SKILL.md) skill) |
 
 An adapter package brings `VeloxDev.Core` in transitively. Rendering the canvas needs an adapter; using only the model and the engine needs neither.
@@ -75,7 +75,7 @@ Versions are deliberately not stated: take the latest published. An adapter and 
 
 ## The model in sixty seconds
 
-⚙ **Namespaces:** `VeloxDev.WorkflowSystem` (model, `WorkflowBuilder`, helpers), `VeloxDev.WorkflowSystem.StandardEx` (standard operations), `VeloxDev.Core.WorkflowSystem.CompilerEx` (compiler and runtime), `VeloxDev.MVVM` (`[VeloxProperty]` / `[VeloxCommand]`), `VeloxDev.Serialization` (`Serialize()` / `Deserialize()`).
+⚙ **Namespaces:** `VeloxDev.WorkflowSystem` (model, `WorkflowBuilder`, helpers), `VeloxDev.WorkflowSystem.StandardEx` (standard operations), `VeloxDev.WorkflowSystem.Transactions` (`WorkflowTransaction`, `ITransactionStore`, `ITransactionResourceResolver`), `VeloxDev.WorkflowSystem.Snapshots` (`WorkflowSnapshot`, `SnapshotRestoreOptions`, `DefaultComponentFactory`), `VeloxDev.Core.WorkflowSystem.CompilerEx` (compiler and runtime), `VeloxDev.Serialization` (`Serialize()` / `Deserialize()`, `WorkflowSnapshotEx`, `FileCheckpointStore`, `FileTransactionStore`), `VeloxDev.MVVM` (`[VeloxProperty]` / `[VeloxCommand]`).
 
 - A **Tree** owns `Nodes`, `Links`, `LinksMap` and a `CanvasLayout`. Nodes own **Slots**; a slot is a sender or a receiver; two slots wired together are a **Link**.
 - Every component is a `partial` class split in two: a **ViewModel** holding identity, state and geometry, and a **Helper** holding behaviour. `[WorkflowBuilder.Node<MyNodeHelper>]` generates the ViewModel half; you write the helper.
@@ -83,7 +83,7 @@ Versions are deliberately not stated: take the latest published. An adapter and 
 - **A connection drag has a live preview.** `WorkflowInput.For(tree)` carries `ConnectionSender`, `PreviewReceiver`, `PreviewState` and `PreviewCheck`; the adapters feed the candidate slot on every pointer move, and the tree's `VirtualLink` (as `IConnectionPreviewLink`) publishes the stage a link view paints. `StandardCheckConnection(sender, receiver)` is the pure rule set behind it.
 - **Every structural mutation is an undoable command** — create, connect, disconnect, delete and `SetSelector` build a `ActionPair` and go through `Submit`. That is how the undo stack and the GUI stay in step, and how an AI agent sees the same changes a mouse does.
 - **Anchor and Size getters return `Scale`-collapsed coordinates.** The fields store world coordinates; the getters return `world ÷ Scale`. This single fact explains most of the geometry traps in [references/pitfalls/geometry-and-viewport.md](references/pitfalls/geometry-and-viewport.md).
-- **A compiled fan-out runs concurrently.** `Task.WhenAll` drives the branches, each with its own `BranchRuntimeContext`; the branch-isolation rule and the `MaxParallelBranches` cap are under [the rules that decide whether your code works](#the-rules-that-decide-whether-your-code-works), and [execution.md](references/practices/execution.md#fan-out) carries the full model.
+- **A compiled fan-out runs concurrently.** One ready batch drives its branches with interleaved async operations, each with its own `BranchRuntimeContext`; the branch-isolation rule and the `MaxParallelBranches` cap are under [the rules that decide whether your code works](#the-rules-that-decide-whether-your-code-works), and [execution.md](references/practices/execution.md#fan-out) carries the full model.
 
 ## Where to read next
 
@@ -92,7 +92,11 @@ Versions are deliberately not stated: take the latest published. An adapter and 
 | Write a node, slot, link or tree ViewModel | [references/practices/model.md](references/practices/model.md) |
 | Make a node actually compute something | [references/practices/execution.md](references/practices/execution.md) |
 | Run a chain, or ask "what would this node output?" | [references/practices/execution.md](references/practices/execution.md) |
+| Compile SP, DAG or cyclic graphs, or replace the compiler/executor/driver/analyzer | [references/practices/general-graphs.md](references/practices/general-graphs.md) |
 | Save a checkpoint, retry safely, or bound a run/node | [references/practices/execution.md](references/practices/execution.md#run-controls) |
+| Commit an external side effect exactly once with recovery | [references/practices/execution.md](references/practices/execution.md#two-phase-transactions-for-external-effects) |
+| Snapshot a run or a whole editable diagram, then restore it | [references/practices/execution.md](references/practices/execution.md#snapshots) |
+| Run node bodies on the thread pool | [references/practices/execution.md](references/practices/execution.md) |
 | Register graph / run / compile services with Microsoft DI | [references/practices/dependency-injection.md](references/practices/dependency-injection.md) |
 | Export metrics/traces or wire alerts | the [veloxdev-observe-workflow](../veloxdev-observe-workflow/SKILL.md) skill |
 | Save and restore a graph, or save a compiled plan | [references/practices/model.md](references/practices/model.md#serialization) |
@@ -138,7 +142,7 @@ Open your GUI's reference alongside whichever of the above you are reading — i
 
 ⚙ **Turn virtualization on with `TreeHelper(cellSize)`.** The parameterless `TreeHelper` keeps virtualization off; the `cellSize` overload enables the spatial map and starts the `"TreeHelper"` tick loop.
 
-⚙ **A compiled fan-out is concurrent and branch-isolated.** Each branch receives its own `BranchRuntimeContext`: `Data`, redirect state and report level are branch-private; identity, logs, the blackboard and the output table are shared. Branches interleave at await points; the engine does not use thread parallelism. Use `RuntimeContext.MaxParallelBranches` to cap a group.
+⚙ **A compiled fan-out is concurrent and branch-isolated.** Each branch receives its own `BranchRuntimeContext`: `Input`, `Result`, `Seed`, redirect state and report level are branch-private; identity, logs, the blackboard and the output table are shared. Branches interleave at await points; the engine does not use thread parallelism. Use `RuntimeContext.MaxParallelBranches` to cap a batch.
 
 ## Customizing on top of VeloxDev
 
@@ -146,7 +150,8 @@ VeloxDev is meant to be extended, and each of these is the seam the library expe
 
 | You want to… | The seam |
 | --- | --- |
-| Give a node behaviour | your own `NodeHelper<T>` overriding `ReceiveAsync` / `AccessAsync` |
+| Give a node behaviour | your own `NodeHelper<T>` overriding `ReceiveAsync`; the generated `OnCompileValidateEdge` / `OnRuntimeValidateEdge` partials for the edge gate |
+| Answer engine signals without implementing `IEngineSignalHandler` | the helper's `INodeFreeMode` entries (`ValidateEdgeAsync`, `ResolveRedirectAsync`, `GetRouteTableAsync`, `ResolveRouteKeyAsync`, `GetJoinPolicy`, `GetLoopPolicy`, `OnPipelineObservedAsync`); the component's handler is asked first, the helper second |
 | Use your own link type | override `TreeHelper.CreateLink` |
 | Constrain what may connect | override `TreeHelper.ValidateConnection(sender, receiver)` |
 | Constrain a candidate for one drag only | subscribe `WorkflowInput.PreviewValidating` and call `e.Reject(message)` |
@@ -194,6 +199,9 @@ Read the symptom first, then the pitfall file. Each file records a failure the r
 | A fan-out branch sees stale data, or branches unexpectedly share state | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
 | A reroute or reverse query never reaches its target | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
 | A retry repeats an external effect | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
+| A snapshot restore activates the wrong type, or a helper/undo state is missing | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
+| A 2PC transaction rolls back after it committed | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
+| A thread-pooled node touches the UI from the wrong thread | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
 | A timed-out node keeps running | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
 | Two workers overwrite a checkpoint | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
 | The canvas does not pan, or a link swallows every gesture | [references/pitfalls/view-and-input.md](references/pitfalls/view-and-input.md) |

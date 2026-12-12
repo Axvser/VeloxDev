@@ -82,7 +82,7 @@ A skill may ship a `references/` directory beside its `SKILL.md`. Those files ar
 
 ## Dependency injection
 
-`VeloxDev.Extensions.DependencyInjection` is the Microsoft DI integration for graph, run and compile scopes. Register once with `AddVeloxDev`, attach the built provider with `UseVeloxDev`, and create runs with `WorkflowApp.CreateRun(tree)` so the run scope is a child of the graph scope and disposes with the context. Telemetry registers through the package’s own `AddVeloxTelemetry`; no extra DI package is needed. The registration surface, scope gating, run-context assembly, helper/binding locators, disposal and the container-free composition path live in [`veloxdev-create-workflow`](veloxdev-create-workflow/references/practices/dependency-injection.md).
+`VeloxDev.Extensions.DependencyInjection` is the Microsoft DI integration for graph, run and compile scopes. Register once with `AddVeloxDev`, bind each tree with `tree.Services(provider)`, and create runs with `WorkflowRunContext.Create(tree)` so the run scope is a child of the graph scope and disposes with the context. Telemetry registers through the package’s own `AddVeloxTelemetry`; no extra DI package is needed. The registration surface, scope gating, run-context assembly, helper/binding locators, disposal and the container-free composition path live in [`veloxdev-create-workflow`](veloxdev-create-workflow/references/practices/dependency-injection.md).
 
 `VeloxDev.Extensions.Execution` is covered by [`veloxdev-create-workflow`](veloxdev-create-workflow/references/practices/execution.md) for checkpoints and idempotent effects, and by [`model.md`](veloxdev-create-workflow/references/practices/model.md#serialization) for saving a compiled plan. `VeloxDev.Cli.Protocol` is covered by [`veloxdev-use-workflow-cli`](veloxdev-use-workflow-cli/references/practices/plugins.md) — the `ICliPlugin` host-service contract for terminal plugins.
 
@@ -90,7 +90,7 @@ A skill may ship a `references/` directory beside its `SKILL.md`. Those files ar
 
 | Skill | Practices | Pitfalls |
 | --- | --- | --- |
-| `veloxdev-create-workflow` | model, canvas math, execution, dependency injection, view layer, input, templates, auto-layout, new adapter, `gui/<gui>` × 8 (seven platforms plus `winforms-xaml`) | model/connections, geometry/viewport, execution, view/input, templates |
+| `veloxdev-create-workflow` | model, canvas math, execution, general graphs, dependency injection, view layer, input, templates, auto-layout, new adapter, `gui/<gui>` × 8 (seven platforms plus `winforms-xaml`) | model/connections, geometry/viewport, execution, view/input, templates |
 | `veloxdev-drive-workflow-with-ai` | wiring/policy, tools, agent context, skills, MCP, sub-agents, framework providers, Agent layout, media, dashboard/streaming, pipelines/toolkit | wiring, permissions/budget, MCP, skills/sub-agents |
 | `veloxdev-create-animation` | declarations, segments/effects, control/samplers, flow, adapter, winforms XAML | declarations, segments, samplers, flow, adapter |
 | `veloxdev-create-adapter` | interfaces, pipelines, build and package | adapter |

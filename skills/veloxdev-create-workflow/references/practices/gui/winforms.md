@@ -62,7 +62,7 @@ The attached properties, the `VisualHost` creation, the `DataContext` rule, the 
 
 ## Input
 
-All workflow input goes through Core's route, `WorkflowInput.For(tree)`; subscribe `((IInputEvents)vm.GetHelper()).Input.*` rather than per-control mouse events. The adapter-side routing, target resolution and focus rules are in [winforms-xaml.md](winforms-xaml.md#input-route).
+All workflow input goes through Core's route, `WorkflowInput.For(tree)`; subscribe `((IInputEvents)vm.GetHelper()).Input.*` rather than per-control mouse events. The adapter-side routing, target resolution and focus rules are in [winforms-xaml.md](winforms-xaml.md#input-route). The input family (`IInputEvents`, the pointer/key arguments) lives in `VeloxDev.WorkflowSystem.Input`; `WorkflowInput` stays in `VeloxDev.WorkflowSystem`.
 
 ## Adding your own content to a node
 

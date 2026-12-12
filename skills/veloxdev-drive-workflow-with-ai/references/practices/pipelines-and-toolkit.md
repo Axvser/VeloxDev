@@ -18,6 +18,33 @@ var agent = chatClient.AsAIAgent(providers).AsBuilder().UseAgentPipeline(pipelin
 
 `TextPipeline` coalesces fragments into `AgentTranscript` entries. `ToolPipeline` owns the pre-call gates (`Refuse`, `Confirm`, `MaxResultChars`, `ToolGate`, `MarshalTo`) and records completed calls. `DelegateAgentPipelineStage` wraps a lambda for a custom observer.
 
+## Session forwarding and DI
+
+When the tree is bound to a graph scope, register the session seams on `GraphServices` and they run automatically:
+
+```csharp
+services.AddVeloxDev(workflow =>
+{
+    workflow.GraphServices.AddSingleton<IAgentSessionObserver, MySessionObserver>();
+    workflow.GraphServices.AddSingleton<IAgentSessionInterceptor, MySessionInterceptor>();
+    workflow.GraphServices.AddSingleton<IAgentToolInterceptor, MyToolInterceptor>();
+    workflow.GraphServices.AddSingleton<IAgentToolResultTransformer, MyResultTransformer>();
+    workflow.GraphServices.AddSingleton<IAgentMessageStore, MySessionStore>();
+    workflow.GraphServices.AddSingleton<IAgentAuditSink, MyAuditSink>();
+});
+```
+
+Every callback receives `AgentSessionContext` (session id, native `AgentSession`, tree, metadata, loaded history) and `AgentSessionMessage` with a kind: `SystemContext`, `UserMessage`, `Reasoning`, `ToolCall`, `ToolResult`, `AssistantText`, `Media`, `Usage`, or a turn boundary. Observers cannot change a message; an interceptor returning `null` drops it. `IAgentToolInterceptor` is the full-fidelity tool seam: `BeforeAsync` gets / returns the `ToolInvocation` (arguments included), `AfterAsync` sees the result and outcome. Store and audit exceptions are swallowed; observers are best-effort.
+
+Attach chat interceptors and the model selector by wrapping the client:
+
+```csharp
+var agent = scope.CreateAgent(chatClient);                    // or:
+var agent = chatClient.WithAgentSession(scope).AsAIAgent(scope.CreateContextProviders());
+```
+
+`CreateAgent` resolves `IAgentFactory` when registered, otherwise builds through `AsAIAgent`, and attaches `scope.Pipeline` either way. A host that builds the agent itself must attach both the pipeline and `WithAgentSession`.
+
 ## The object toolkit
 
 `AgentObjectToolkit` wraps any object as ten generic MAF tools: `GetComponentInfo`, `ListProperties`, `GetProperty`, `SetProperty`, `PatchProperties`, `ListCommands`, `ExecuteCommand`, `ListMethods`, `InvokeMethod`, `ResolveType`.

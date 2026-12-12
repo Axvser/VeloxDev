@@ -57,7 +57,7 @@ public partial class MyNode
 public class MyNodeHelper : NodeHelper<MyNode>
 {
     public override Task<object?> ReceiveAsync(ITaskContext context, CancellationToken ct)
-        => Task.FromResult(context.Data);
+        => Task.FromResult<object?>(context.Input.Value);
 }
 
 // 1. Tree and nodes. CreateNode mounts each node; the tree owns it from then on.
@@ -76,14 +76,16 @@ tree.GetHelper().SendConnection(source.OutputSlot);
 tree.GetHelper().ReceiveConnection(sink.InputSlot);
 
 // 4. Compile from the node the run starts at, then drive the plan.
-var graph = (await new CompilerViewModel().CompileAsync(source, CompileRole.Root))[0];
-var session = new RuntimeContext { Data = "seed" };
-await new RuntimeEngine().RunAsync(graph, session, CancellationToken.None);
+var graph = (await WorkflowEngine.CompileAsync(source, CompileRole.Root))[0];
+var session = new RuntimeContext { Seed = "seed" };
+await WorkflowEngine.RunAsync(graph, session, CancellationToken.None);
 ```
 
 ⚙ **Mount every node before connecting it.** `CreateNode` sets the node's `Parent`, and a slot whose node is not in a tree cannot send or receive.
 
-⚙ **Compile from the node the run starts at.** `CompileRole.Root` compiles the reachable sub-graph; `RunAsync` drives it and writes the last node's output to `session.Data`.
+⚙ **Compile from the node the run starts at.** `CompileRole.Root` compiles the reachable sub-graph into one `GraphPlan`; `RunAsync` drives it and writes the last node's output to `session.Result`. Every mode — PNFJ, SP, DAG, cyclic — takes this same path; see [The execution engine](execution.md) and [General graphs](general-graphs.md).
+
+⚙ **A node reads `context.Input`.** One declared input arrives as `Input.Value`; a join is a `NodeInput` whose `Arrivals` (and `TryGetNode` / `TryGetEdge`) cover the active sources. The run seed goes in `RuntimeContext.Seed`, and the final payload comes out in `RuntimeContext.Result`.
 
 The tree, slot and link declarations are equally small — the non-generic attributes use the container-aware default helper:
 
@@ -167,9 +169,15 @@ Two shapes, and the compiler tells you which is which:
 
 ⚙ **The ViewModel holds state; the Helper holds behaviour.** A node's ViewModel is generated; its Helper is the class you write, and `ReceiveAsync` is where the node computes.
 
-⚙ `Helper.Component` is the back-reference (`protected set`). `NodeHelper<T>.ReceiveAsync` returns `null` and `AccessAsync` returns `true` by default; a node that forwards data downstream overrides `ReceiveAsync` and returns the value.
+⚙ `Helper.Component` is the back-reference (`protected set`). `NodeHelper<T>.ReceiveAsync` returns `null` by default; a node that forwards data downstream overrides it and returns the value. The edge gate is the generated `OnCompileValidateEdge` / `OnRuntimeValidateEdge` partials.
 
 `Install` / `Uninstall` bind the helper to its component; `GetStandardCommands()` gives a helper the command set it locks, clears and unlocks on `Closing` / `CloseAsync` / `Closed`.
+
+## Signals and free mode
+
+⚙ **`NodeHelper<T>` implements `INodeFreeMode`; a helper is never an `IEngineSignalHandler`.** The free-mode entries are `ValidateEdgeAsync`, `ResolveRedirectAsync`, `GetRouteTableAsync`, `ResolveRouteKeyAsync`, `GetJoinPolicy`, `GetLoopPolicy` and `OnPipelineObservedAsync`. The framework reaches them through `NodeHelperSignalAdapter`; `ReceiveAsync` is always reported handled, and a free-mode entry returning `null` means "no opinion".
+
+⚙ **Resolution is component first, helper second.** `DefaultEngineSignalPort` asks the addressed component's `IEngineSignalHandler` first; a handled response — including a handled `null` — wins, and the helper is consulted only when the component is not a handler or returns `NotHandled`. `ICompensator` follows the same rule: `node as ICompensator ?? node.GetHelper() as ICompensator`.
 
 ## Slots
 
@@ -401,4 +409,4 @@ var json = graph.SerializeCompiledGraph(includeTree: false);
 var restored = json.DeserializeCompiledGraph();
 ```
 
-The default is a **snapshot**: the segment structure plus each node's state. It cannot be fed back into a run as an equivalent live tree because restored nodes have no `Parent`. `includeTree: true` keeps the outward references (including the tree and connected components) and can be loaded back into a runnable tree. `CompiledOutline.Of(graph)` (in `VeloxDev.Core`) flattens the segments for a list view.
+The default is a **snapshot**: the plan (`GraphPlan`: nodes, node plans, edges, loop regions) plus each node's state. It cannot be fed back into a run as an equivalent live tree because restored nodes have no `Parent`. `includeTree: true` keeps the outward references (including the tree and connected components) and can be loaded back into a runnable tree. `CompiledOutline.Of(graph)` (in `VeloxDev.Core`) flattens the plan for a list view.

@@ -13,20 +13,25 @@ Package: **`VeloxDev.Extensions.Telemetry`** (namespace `VeloxDev.Extensions.Tel
 dotnet add package VeloxDev.Extensions.Telemetry
 ```
 
-⚙ **Register once with the host container.** `services.AddVeloxTelemetry(...)` registers a scoped `IRuntimeContextConfigurator`; `WorkflowApp.CreateRun(tree)` attaches the bridge and the run scope disposes it. The telemetry package owns this adapter itself — no separate telemetry-DI package is needed. `AddVeloxDev`, `UseVeloxDev` and `WorkflowApp` come from `VeloxDev.Extensions.DependencyInjection`, so the container path needs that package; `VeloxTelemetry.Attach` remains the manual path for hosts without a container.
+⚙ **Register once with the host container.** `services.AddVeloxTelemetry(...)` registers a scoped `IRuntimeContextConfigurator`; `WorkflowRunContext.Create(tree)` attaches the bridge and the run scope disposes it. The telemetry package owns this adapter itself — no separate telemetry-DI package is needed. `AddVeloxDev` and `tree.Services(provider)` come from `VeloxDev.Extensions.DependencyInjection`; `WorkflowRunContext` is in `VeloxDev.WorkflowSystem`. `VeloxTelemetry.Attach` remains the manual path for hosts without a container.
 
 ```powershell
-dotnet add package VeloxDev.Extensions.DependencyInjection   # for AddVeloxDev / UseVeloxDev / WorkflowApp
+dotnet add package VeloxDev.Extensions.DependencyInjection   # for AddVeloxDev / tree.Services(provider)
 ```
 
 ```csharp
 using VeloxDev.Extensions.DependencyInjection;
 using VeloxDev.Extensions.Telemetry;
+using VeloxDev.WorkflowSystem;
 
 services.AddVeloxTelemetry(o => o.OtlpEndpoint = new Uri("http://otel-collector:4318"));
 services.AddVeloxDev();
-provider.UseVeloxDev();
-using var run = WorkflowApp.CreateRun(tree);
+
+using var provider = services.BuildServiceProvider();
+using var tree = new TreeDefaultViewModel();
+tree.Services(provider);
+
+using var run = WorkflowRunContext.Create(tree);
 ```
 
 ⚙ **Export is batched.** `OnObservedAsync` records metrics and span events and returns; OTLP export runs on the OpenTelemetry SDK's readers and processors. A slow or unreachable Collector does not block a node.
@@ -50,7 +55,7 @@ using var telemetry = VeloxTelemetry.Attach(context, o =>
     o.TraceSampleRatio = 0.1;
 });
 
-await new RuntimeEngine().RunAsync(graph, context, ct);
+await WorkflowEngine.RunAsync(graph, context, ct);
 ```
 
 `TelemetryAttachment` exposes `Observer`, `Health` and `ForceFlush(TimeSpan?)`. Dispose flushes and restores the previous observer/sink/store.

@@ -24,7 +24,7 @@ command grants.
 
 The native library tools keep their names and parameters; the router adds `taskId`:
 
-- Query: `ListNodes`, `GetNodeDetail`, `GetTypeSchema`, `GetComponentContext`, `ListCreatableTypes`,
+- Query: `ListNodes`, `GetAgentSelection` (host-selected nodes; empty in headless), `GetNodeDetail`, `GetTypeSchema`, `GetComponentContext`, `ListCreatableTypes`,
   `ValidateWorkflow`, compile/status tools, topology and traversal.
 - Mutation: `CreateNode`, `CreateSlotOnNode`, `ConnectByProperty`, `PatchNodeProperties`, collection edits,
   `Undo` / `Redo`.

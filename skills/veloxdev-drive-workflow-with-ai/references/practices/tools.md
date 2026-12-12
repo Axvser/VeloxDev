@@ -14,6 +14,7 @@ The **built-in tools** are every member of the unconditional `WorkflowToolCatego
 | `GetWorkflowState(sinceVersion?, maxValueChars?, maxNodes?, nodeOffset?, skeleton?)` | versioned compact whole-graph snapshot (columnar, runtime IDs) or the delta since the version you pass. First/stale/never-issued version → full with `reason`; matching version → added/removed/modified nodes and links. `maxNodes`/`nodeOffset` page nodes and keep only links whose endpoints are on the page; `skeleton` returns `[id,type]` plus link endpoints without title/geometry/props. Values over `maxValueChars` become `{length,hash,readWith}`. Paged/skeleton replies are `resumable:false` and never establish a delta baseline; if context was compacted, omit `sinceVersion`. |
 | `GetFullTopology(maxNodes?)` | the whole graph — nodes, slots and links — in one call. `maxNodes` caps the node list and keeps only links whose endpoints are included; the reply reports `truncated` |
 | `ListNodes(maxNodes?)` | compact JSON per node: `{i, id, t, x, y, l, w, h, slots, …scalars}`. Uncapped it is a bare array; with `maxNodes` it becomes `{status, totalNodes, returnedNodes, truncated, nodes}` |
+| `GetAgentSelection()` | the nodes the user selected for the Agent (Ctrl+click in the demos): `{status, count, nodes:[{i, id, t}]}`. An empty list means nothing is selected — do not infer a selection from `ListNodes` |
 | `GetNodeDetail(nodeIndex, maxValueChars?)` | one node with its slots and connections. Scalar/enum values over `maxValueChars` (default 256) become `{length,hash,readWith}`; `0` disables the cap |
 | `GetNodeDetailById(runtimeId, maxValueChars?)` | the same, addressed by a stable id |
 | `ReadComponentProperty(runtimeId, propertyName, offset?, maxChars?, expectedHash?)` | paged read of one scalar/enum value on any node/slot/link; `offset`/`maxChars` are UTF-16 characters, `nextOffset` pages, `expectedHash` refuses a cross-version chunk |
@@ -32,9 +33,11 @@ The **built-in tools** are every member of the unconditional `WorkflowToolCatego
 | `ListComponentCommands(nodeIndex)` | command names and parameter types |
 | `ListCreatableTypes` | concrete node and slot types the compiled context tree carries (framework and customer roots) that have a public parameterless constructor |
 | `ValidateWorkflow` | structural lint: zero-size nodes, isolated nodes, slot-less nodes, duplicate links, cycles (one `error` per back edge), and SlotEnumerators with no selector |
-| `CompileWorkflow(startNodeIndex)` | the Root-role plan: segments, branches, `Order` / `ChainIndex` / `Offset` |
-| `CompileNodeResult(nodeIndex)` | the Terminal-role reverse compile of that node's ancestor cone |
-| `GetCompileStatus` | the current compile identity without recompiling |
+| `CompileWorkflow(startNodeIndex, role?, mode?, maxLoopIterations?, allowUnboundedCycles?)` | one `GraphPlan` for the selected role: `mode`, capabilities, nodes, node plans (order / join / loop placement), edges (route keys, conditional / back-edge flags) and loop regions |
+| `CompileNodeResult(nodeIndex, mode?, maxLoopIterations?, allowUnboundedCycles?)` | the Terminal-role reverse compile of that node's ancestor cone |
+| `InspectPlan()` | the last compiled plan without recompiling: node plans, edges, loop regions |
+| `InspectEngineGraph()` | the executor-facing engine graph: dense engine nodes (order, join, incoming/outgoing, slots, loop path), slots, edges and regions |
+| `GetCompileStatus` | the current compile identity (`Order` per node) without recompiling |
 
 ## Analytics
 
@@ -110,11 +113,13 @@ The tools that start or drive node code re-check the policy at call time and ret
 
 ⚙ **`GetNodeResult` reports `targetReached` explicitly.** If a router on the cone selects a sibling branch, the target is not reached: the tool returns `status:"error"` naming it, with no data. Point the router at the branch that leads to the node, then retry.
 
+⚙ **One plan for every mode, and inspection is free.** `Pnfj`, `SeriesParallel`, `Dag` and `Cyclic` all compile to a `GraphPlan`; there is no segment tree. `mode=Auto` analyzes the shape, a requested mode is validated, and `maxLoopIterations` (default 8) caps loops that declare none. `InspectPlan` returns the last plan and `InspectEngineGraph` the dense engine ids without recompiling. Join/loop policy precedence is host `IJoinPolicy` / `ILoopPolicy` → node free-mode signal → plan inference; node-level compensation is `ICompensator` on the component or helper.
+
 ⚙ `ExecuteNode` **blocks until the node completes**, unlike the GUI's fire-and-forget `ReceiveCommand`.
 
 ⚙ **`RunCompiledWorkflow` waits for the whole run to end**, which is why the handle form exists: use `StartCompiledWorkflow` when the run may be long or need holding, poll `GetCompiledRunStatus` for its outcome, and drive it with the pause / resume / stop tools. `GetCompiledRunStatus` starts no code and only resolves a handle the start tools produced, but it is classified `Execute` and counts against `MaxWriteToolCalls`. `WithCheckpointStore` and `WithLogWriter` are the host's hooks behind `ContinueCompiledWorkflow` and `logFile`.
 
-⚙ **Execution is at-least-once.** Retries, redirects and resumptions can drive the same logical node again. A node that must apply an external effect once reads `IIdempotentTaskContext.CurrentIdempotencyKey` and records it in `IdempotencyLedger` — namespace `VeloxDev.Core.WorkflowSystem.CompilerEx`, shipped by `VeloxDev.Extensions.Execution` — with `TryBegin` → effect → `MarkCompleted`, `Abandon` on failure. Run-level and node-level deadlines come from `IRuntimeServices` (`RunTimeout` / `NodeTimeout` / `NodeTimeoutPolicy`); a run that hits its deadline ends `TimedOut`, not `Cancelled`. Checkpoint files carry the `RunId` and have a `.run` sidecar; `FileCheckpointStore` owns the cross-process `.lock`. Hosts using `VeloxDev.Extensions.DependencyInjection` register checkpoint/observer/timeout once; `WorkflowApp.CreateRun()` binds them to the run context.
+⚙ **Execution is at-least-once.** Retries, redirects and resumptions can drive the same logical node again. A node that must apply an external effect once reads `IIdempotentTaskContext.CurrentIdempotencyKey` and records it in `IdempotencyLedger` — namespace `VeloxDev.Core.WorkflowSystem.CompilerEx`, shipped by `VeloxDev.Extensions.Execution` — with `TryBegin` → effect → `MarkCompleted`, `Abandon` on failure. Run-level and node-level deadlines come from `IRuntimeServices` (`RunTimeout` / `NodeTimeout` / `NodeTimeoutPolicy`); a run that hits its deadline ends `TimedOut`, not `Cancelled`. Checkpoint files carry the `RunId` and have a `.run` sidecar; `FileCheckpointStore` owns the cross-process `.lock`. Hosts using `VeloxDev.Extensions.DependencyInjection` register checkpoint/observer/timeout once; `WorkflowRunContext.Create(tree)` binds them to the run context.
 
 ## Command — gated by `WithAllowedGenericCommands(...)`
 

@@ -1,325 +1,320 @@
 # The execution engine
 
-`VeloxDev.Core`, namespace `VeloxDev.Core.WorkflowSystem.CompilerEx`. A graph is **compiled into a plan once**, then the plan is driven. The engine owns dispatch during a compiled run; a node returns its output from `ReceiveAsync`.
+`VeloxDev.Core`, namespace `VeloxDev.Core.WorkflowSystem.CompilerEx`. A graph is **compiled into one plan once**, then the plan is driven. Every mode — `Pnfj`, `SeriesParallel`, `Dag`, `Cyclic` — produces the same `GraphPlan`; there is no second structured pipeline. The engine owns dispatch during a compiled run; a node returns its output from `ReceiveAsync`.
 
-## The two calls
-
-The `controller` and `someNode` below belong to a graph built as in [A first working graph](model.md#a-first-working-graph).
+## Compile, then run
 
 ```csharp
-var compiler = new CompilerViewModel();
+var graphs = await WorkflowEngine.CompileAsync(new WorkflowCompileRequest
+{
+    Node = controller,
+    Role = CompileRole.Root,
+    Options = new WorkflowCompileOptions { MaxLoopIterations = 8 },
+});
+var graph = graphs[0];
 
-// Forward — run the whole chain from a controller
-var graph = (await compiler.CompileAsync(controller, CompileRole.Root))[0];
-var session = new RuntimeContext { Data = seed };
-await new RuntimeEngine().RunAsync(graph, session, CancellationToken.None);
-// session.Status is "Completed" or "Stopped"; session.Data is the chain's final payload
+var session = new RuntimeContext { Seed = seed };
+await WorkflowEngine.RunAsync(graph, session, CancellationToken.None);
+// session.Status is "Completed" or "Stopped"; session.Outcome is the precise reading
+// session.Result is the last driven node's output
+```
 
+```csharp
 // Reverse — compute one node's value, no start node needed
-var cone = (await compiler.CompileAsync(someNode, CompileRole.Terminal))[0];
-var probe = new RuntimeContext { Data = seed, Target = someNode };
-await new RuntimeEngine().RunAsync(cone, probe, CancellationToken.None);
+var cone = (await WorkflowEngine.CompileAsync(someNode, CompileRole.Terminal))[0];
+var probe = new RuntimeContext { Seed = seed, Target = someNode };
+await WorkflowEngine.RunAsync(cone, probe, CancellationToken.None);
 
-if (probe.TargetReached) Console.WriteLine(probe.Data);
+if (probe.TargetReached) Console.WriteLine(probe.Result);
 else Console.WriteLine("target NOT reached — no value fabricated");
 ```
 
 ```csharp
-Task<IReadOnlyList<CompiledGraph>> CompileAsync<T>(T component, CompileRole role, CancellationToken ct = default)
-    where T : IWorkflowComponent;
+Task<IReadOnlyList<CompiledGraph>> CompileAsync(WorkflowCompileRequest request, CancellationToken ct = default);
+Task<IReadOnlyList<CompiledGraph>> CompileAsync(INodeComponent node, CompileRole role,
+    GraphMode? mode = null, WorkflowCompileOptions? options = null, CancellationToken ct = default);
 Task RunAsync(CompiledGraph graph, IRuntimeContext context, CancellationToken ct, ExecutionCheckpoint? resumeFrom = null);
 ```
 
-⚙ **`RunAsync`'s `CancellationToken` has no default.** It is required.
+⚙ **`WorkflowCompileRequest` names exactly one source.** `Tree` compiles every open `ICompileEntryPoint`; `Nodes` compiles the open entries in the batch; `Node` compiles one node in `Role`. The requested mode has one carrier, `Options.RequestedMode`; the convenience overloads take a `GraphMode` and merge it into the options. The compiler is resolved from the compile scope: `IPlanCompiler`, then `IPlanCompilerFactory`, then the built-in `CompilerViewModel`.
 
-⚙ **`resumeFrom` resumes instead of restarting.** The checkpoint records the nodes already done, and those are not driven again; its `Shape` must match the graph or the call throws `InvalidOperationException` before the session is touched.
+⚙ **`RunAsync`'s `CancellationToken` has no default.** It is required. A graph with no `Plan` is a no-op.
+
+⚙ **`resumeFrom` resumes instead of restarting.** The checkpoint records the nodes already done, and those are not driven again; its shape (mode, node keys, edge keys) must match the graph or the call throws `InvalidOperationException` before the session is touched.
+
+## Compile options
+
+| Option | Meaning |
+|---|---|
+| `RequestedMode` | `null` analyzes the graph and emits the detected mode's plan; set `Pnfj`, `SeriesParallel`, `Dag` or `Cyclic` to require one. A request the graph cannot honor is a compile error, never a silent downgrade. |
+| `MaxLoopIterations` | Iteration cap for a loop region that declares none. Default **8**; pass a larger value when the flow needs more iterations. |
+| `AllowUnboundedCycles` | When `false`, a cycle with no conditional edge and no finite cap is `UnboundedCycle` at compile time. |
+| `MaxAnalyzedNodes` | Bounds the series-parallel reduction; `0` is unlimited. Exceeding it reports the graph as not series-parallel (`SeriesParallelLimitExceeded`). |
+| `JoinPolicyResolver` / `LoopPolicyResolver` | Compile-time inference overrides. |
+| `RouteKeyResolver` / `ConfigureContext` | Compile-time route query and per-context configuration. |
 
 ## Run controls
 
-The run controls are optional host capabilities. `RuntimeContext` implements `IRuntimeServices` and `IRuntimeState`; the engine reads those two interfaces from the `IRuntimeContext` it is given. A custom context that implements them gets the same behaviour; one that implements only the node-facing composition interfaces still runs the linear contract and has no optional behaviour.
-
-## Dependency injection
-
-`VeloxDev.Extensions.DependencyInjection` supplies graph, run and compile scopes on Microsoft DI; a container is optional, and every component falls back to its standard behaviour when none is attached. Registration, scope gating, run-context assembly, helper/binding locators and disposal are covered in [dependency-injection.md](dependency-injection.md).
-
-⚙ **Use `WorkflowApp.CreateRun(tree)`, not the parameterless overload, when the run needs graph-scoped services.** The tree must implement `IGraphServiceHost` and its `Services` must be a scope; otherwise the run scope is a child of the process root and shares no graph state. A custom `[WorkflowBuilder.Tree]` ViewModel implements `IGraphServiceHost.Services` itself — the shape is under [scope lifetimes](dependency-injection.md#scope-lifetimes).
+The run controls are optional host capabilities. `RuntimeContext` implements `IRuntimeServices` and `IRuntimeState`; the engine reads those two interfaces from the `IRuntimeContext` it is given. A custom context that implements them gets the same behaviour.
 
 | Capability | Member | Effect |
 |---|---|---|
-| Resume point | `CheckpointStore` (`IExecutionCheckpointStore`) | Saves the run's current place after each successful node; the host loads it and passes it as `resumeFrom`. |
+| Resume point | `CheckpointStore` (`IExecutionCheckpointStore`) | Saves the run's current place after each successful drive; pass it back as `resumeFrom`. |
 | Checkpoint cadence | `CheckpointInterval` | Saves every N completed nodes; the final successful save is always written. |
 | Retry | `RetryPolicy` (`INodeRetryPolicy`) | Retries thrown exceptions; an `Error`/`Warn` a node asked for is not an exception. |
-| Pause | `ExecutionGate` (`IExecutionGate`) | Awaited before each node, so a host can pause between nodes and resume. |
-| Observation | `Observer` (`IExecutionObserver`) | A structural observation stream at run / node / branch boundaries. |
+| Pause | `ExecutionGate` (`IExecutionGate`) | Awaited before each node. |
+| Observation | `Observer` (`IExecutionObserver`) | Structural observations at run / node / branch boundaries. |
 | Structured errors | `ErrorSink` (`IExecutionErrorSink`) | Every failure as an `ExecutionError` record. |
-| Compensation | `Compensation` (`IExecutionCompensation`) | Per-node callbacks in reverse order on failure or cancellation. |
-| Fan-out cap | `MaxParallelBranches` (`int?`) | Caps a fan-out group; `null` means uncapped. |
-| Run identity | `RunId` | Names the run; idempotency keys and checkpoint ownership use it. The engine assigns one when absent. |
-| Timeouts | `RunTimeout`, `NodeTimeout`, `NodeTimeoutPolicy` | Bounds the whole run and each drive; see [Timeouts](#timeouts). |
+| Host compensation | `Compensation` (`IExecutionCompensation`) | Whole-run callback after a failed / cancelled / timed-out run. |
+| Fan-out cap | `MaxParallelBranches` (`int?`) | Caps one ready batch; `null` is uncapped. |
+| Run identity | `RunId` | Idempotency keys and checkpoint ownership use it. Assigned when absent. |
+| Timeouts | `RunTimeout`, `NodeTimeout`, `NodeTimeoutPolicy` | Bound the run and each drive. |
 | Outcome | `Outcome` (`RunOutcome`) | `Completed`, `Failed`, `Cancelled`, `TimedOut` or `Unknown`. |
 
-⚙ **Capabilities compose through interfaces, not through a concrete cast.** Implement `IRuntimeServices` alongside your context to opt into the optional hooks; the engine reads it from the context, and the branch facade forwards it to the host session.
+⚙ **A run timeout is `TimedOut`, not `Cancelled`.** The error sink and compensation still run, but the final completion checkpoint is not taken. A node timeout enters the ordinary failure path, so the retry policy and redirect contract see it like any other failure.
 
-### Timeouts
-
-```csharp
-var session = new RuntimeContext
-{
-    RunTimeout = TimeSpan.FromMinutes(5),
-    NodeTimeout = TimeSpan.FromSeconds(30),
-    NodeTimeoutPolicy = new MyNodeTimeoutPolicy(), // optional; wins over NodeTimeout
-};
-
-await new RuntimeEngine().RunAsync(graph, session, ct);
-```
-
-⚙ **A run timeout ends the run as `RunOutcome.TimedOut`.** It is distinct from a host cancellation (`Cancelled`); the error sink and compensation still run, and per-node checkpoints still write, but the final completion checkpoint is not taken.
-
-⚙ **A node timeout enters the ordinary failure path.** The engine races `ReceiveAsync` against the bound and throws `TimeoutException`, so `RetryPolicy` and `IRedirectable` see it like any other node failure. A node that ignores cancellation is not force-killed: the engine stops waiting and observes the abandoned task.
-
-⚙ **`NodeTimeoutPolicy` is per-node and takes precedence over `NodeTimeout`.** Both are optional; with neither, the drive is unbounded.
-
-### Idempotent effects
-
-The engine is **at-least-once**: a retry, redirect or resumed run can drive the same logical node again. A node that performs an external effect reads the stable key and makes the effect idempotent:
-
-```csharp
-var ledger = new IdempotencyLedger("effects.log");
-if (context is IIdempotentTaskContext idem && idem.CurrentIdempotencyKey is { } key)
-{
-    if (!ledger.TryBegin(key)) return null; // already completed or in flight
-    try
-    {
-        await ApplyEffectAsync();
-        ledger.MarkCompleted(key);
-    }
-    catch
-    {
-        ledger.Abandon(key); // release the claim so a retry can try again
-        throw;
-    }
-}
-```
-
-`IdempotencyLedger` lives in `VeloxDev.Extensions.Execution` and can persist completed keys to one file. The key is `RunId:Order`, stable across retries, redirects, resume and rekey; it changes with the run or the compiled node.
-
-⚙ **Effect-level exactly-once is opt-in.** Only effects that use the ledger get it; the engine itself does not become exactly-once. A crash after the effect but before `MarkCompleted` leaves the effect retryable — put the ledger write in the same transaction as the effect when that window matters.
-
-### Checkpoint identity and locking
-
-```csharp
-using VeloxDev.Serialization;
-
-var store = new FileCheckpointStore(
-    path: "run.checkpoint.json",
-    offloadWrites: true,              // move blocking I/O off a UI thread
-    runId: session.RunId,
-    lockTimeout: TimeSpan.FromSeconds(5));
-```
-
-⚙ **`runId` binds the file to a run.** A checkpoint whose `ExecutionCheckpoint.RunId` differs is refused; a legacy checkpoint with no id is accepted and stamped with the expected id. The store writes a `.run` sidecar and a `.lock` file so separate processes do not interleave saves.
-
-⚙ **`offloadWrites` is a thread choice, not a durability choice.** Both modes write a temp file, flush it, and replace the target atomically; only the blocking call moves to the thread pool.
-
-### Observe runs
-
-`VeloxDev.Extensions.Telemetry` turns the same `IExecutionObserver` / `IExecutionErrorSink` seam into OTel metrics, spans and health snapshots. Wire it when the host needs dashboards or alerts; the [veloxdev-observe-workflow](../../../veloxdev-observe-workflow/SKILL.md) skill covers the package, Collector and alarm rules.
-
-## Compilation
-
-`CompileAsync` requires a **node** (anything else throws `ArgumentException`), clears and refills `Compiler.Graphs`, and returns exactly one graph.
-
-`RuntimeContext.Target` is caller-set and `TargetReached` is engine-set. Set `Target` on **any** run — forward or reverse — to have the engine report whether that node was driven.
-
-| `CompileRole` | Compiles | Walks |
-|---|---|---|
-| `Root` | the node's reachable sub-graph | downstream along `Targets` |
-| `Terminal` | the node's ancestor cone | backward along `Sources`, deriving the entry frontier itself |
-
-Compilation can throw `InvalidOperationException` when a `Terminal` cone cannot be expressed; see [Reverse compilation](#reverse-compilation).
+⚙ **Thread pooling is per run, not a global switch.** Pass `WorkflowRunOptions { Threading = ExecutionThreading.ThreadPool, MaxParallelBranches = n }` to `RunAsync`. Only the node body moves to the thread pool; observations, output registration, checkpoints, errors and cancellation remain on the host's captured `SynchronizationContext`. The default is `Inline`; the four-argument overload behaves as Inline. A node whose body touches UI state must not opt in — the framework does not inspect or mark nodes.
 
 ## The plan
 
-`CompiledGraph` is a class holding a `[VeloxProperty] ObservableCollection<CompileSegment> _entries`, not an `ObservableCollection` itself. It is nestable: `BranchSegment` / `ParallelSegment` each hold a child `CompiledGraph`. `CompileSegment` carries only structural state (`Id`, `Depth`).
+`CompiledGraph` holds `Plan` (`GraphPlan?`), `Mode`, `Capabilities` and the compile-identity bindings. The plan is the sole compiled content.
 
-| Segment | Drives |
+| Type | Carries |
 |---|---|
-| `ChainSegment` | `Nodes` in order |
-| `BranchSegment` | `Router`, `Options`, `IsDynamic`, `CompileKey` — resolves a key and picks the matching option |
-| `ParallelSegment` | `Branches` — a list of sub-graphs, driven concurrently |
+| `GraphPlan` | `Mode`, `Capabilities`, `Nodes`, `NodePlans`, `Edges`, `Loops` |
+| `NodePlan` | `Order`, join policy, activation mask, SCC, `LoopPath`, innermost / header region ids, sink flag |
+| `PlanEdge` | sender/receiver, stable `Key`, route key, conditional / back-edge / runtime-validation flags, owning region |
+| `LoopRegion` | header, body (descendants included), back edges owned by this region, `ParentId`, `Depth`, `MaxIterations`, policy, `Kind`, `Entries` |
 
-The compiler emits a `ChainSegment` at every end of a linear run: a leaf, a router boundary, a fan-out boundary or a join boundary.
+⚙ **The plan is serialized; the engine graph is derived.** `GraphPlan` is archived. `((IEngineGraphPlan)plan).EngineGraph` is an immutable, dense-id topology the executor schedules from; it is rebuilt after deserialization and never written to a checkpoint. Engine node ids are indexes into `plan.Nodes`; edge ids are plan edge ids.
 
-`ParallelSegment` represents a fan-out: several sub-graphs driven concurrently.
+⚙ **Pruned static branches are absent from the plan.** There is no `Order == -1` stop marker: a compiled-out node is not in the plan at all. `TryGetNodePlan(node)` returns `false` for it.
 
-## Fan-out
+## Scheduling and fan-out
 
-⚙ **A fan-out is concurrent: branches interleave at their await points.** `RuntimeEngine.RunParallelAsync` starts one asynchronous drive per branch and awaits them together with `Task.WhenAll`. Branches interleave at their `await` points on the caller's `SynchronizationContext`; the engine never uses `Task.Run`, so a CPU-bound branch still shares the thread and a host's UI context is not left.
+The executor is `GeneralGraphExecutor`. One scheduling round evaluates readiness for every node, orders ready nodes by `(Order, Epoch, Sequence)` and drives them in batches capped by `MaxParallelBranches`.
+
+### Fan-out
+
+⚙ **A ready batch is concurrent but not thread-parallel.** Branches interleave at their await points on the caller's `SynchronizationContext`; the engine never uses `Task.Run`. A CPU-bound branch still shares the thread.
 
 ⚙ **Each branch receives its own `BranchRuntimeContext` facade.**
 
 | Branch-private | Forwarded to the shared session |
 |---|---|
-| `Data`, `RedirectRequested`, `PendingRedirectTarget`, `ReportedLevel` | `Uid`, `Sequence`, `Attempt`, `IsRunning` |
-| `Status`, `CurrentEntry` / `NodeIndex` / `BranchKey` / `CurrentOrder` | `Target`, `ActiveRedirectTarget` |
-| `TargetReached`, `EndedWithError` | `Set` / `TryGet` (the blackboard), `Logs`, `RegisterOutput` / `ResetOutputs` / `CollectGroupedInputs` |
+| `Input`, `Result`, `Seed`, `RedirectRequested`, `ReportedLevel` | `RunId`, `Attempt`, `IsRunning` |
+| `Status`, `CurrentOrder`, `BranchKey` | `Target`, `ActiveRedirectTarget` |
+| `TargetReached`, `EndedWithError` | `Set` / `TryGet`, `Logs`, `RegisterOutput` / `CollectGroupedInputs` |
 
-A branch therefore sees its own payload and its own redirect/report state, while the tree identity, the log stream, the blackboard and the output table stay single. A branch never sees a sibling's `Data`.
+⚙ **Determinism follows drive order.** Results are applied in launch order, not completion order. Logs are written in real time. When several branches request a redirect in one batch, the earliest in order wins.
 
-⚙ **`MaxParallelBranches` limits a group.** The cap is read from `IRuntimeServices.MaxParallelBranches`; a branch facade forwards it to the host session. `null` is uncapped. A semaphore enforces it per group.
+⚙ **A linear chain has an internal fast path.** A plan that is one acyclic single-incoming chain is driven node by node in `Order` without the ready scan. A redirect, a missing predecessor arrival or any non-linear shape hands the rest to the full scheduler, so behaviour is identical. This is internal; there is no public API.
 
-⚙ **Determinism follows branch order.** Logs are written in real time. When several branches request a redirect in the same group, the earliest branch in compile order wins; the others log a line and are ignored. After the group, `context.Data` is the last branch's `Data`, which is the value a sequential loop would have left.
+⚙ **A join still sees every input.** A declared multi-input node receives `NodeInput.Many` built from its edge buffers and never collapses to `Single`. A declared one-input node receives `NodeInput.Single` when an arrival arrived and `NodeInput.Empty` otherwise. An entry node always receives `NodeInput.Single(new InputArrival(value: Seed))` — a null seed is a null value, not an empty input. The full shape is in [Node input at a join](general-graphs.md#node-input-at-a-join).
 
-⚙ **A join still sees every input.** `Task.WhenAll` completes the group before the join runs, and each branch registered its output in the shared output table. The join receives an `IGroupData` keyed by source node.
+## Compilation and Terminal
+
+| `CompileRole` | Compiles | Walks |
+|---|---|---|
+| `Root` | the node's reachable sub-graph | downstream along `Targets` |
+| `Terminal` | the node's ancestor cone | backward along `Sources`, deriving the cone's entry frontier |
+
+⚙ **Terminal is a real cone, not a filter.** Only nodes that can reach the target are in the plan; sibling branches are absent, so their nodes are never driven. Routers on the cone keep real branch selection: if a router picks a sibling branch at runtime, the target is not reached — `TargetReached` stays `false` and no value is fabricated.
+
+⚙ **A cyclic ancestor cone is rejected** with `UnsupportedCompileRole`: a finite forward decomposition cannot end at the target.
+
+⚙ **`RuntimeContext.Target` is caller-set and `TargetReached` is engine-set.** Set `Target` on any run — forward or reverse — to have the engine report whether that node was driven. `Result` alone is not a reliable reverse-probe signal: the last node that ran leaves its value there.
 
 ## Compile identity
 
-Every reached node is handed an `ICompileContext`:
+Compile identity belongs to the compiled graph, not the node. `CompiledGraph.TryGetCompileInfo(node)` reports it for every compiled node. A node that wants it during compilation receives an `ICompileContext` snapshot through the `NodeCompiled` observation.
 
 | Field | Meaning |
 |---|---|
-| `Order` | a global monotonic counter across the whole graph, never reset |
-| `ChainIndex` | index within its own chain |
-| `Offset` | the counter's value at the graph's entry — sub-graphs carry an offset instead of resetting |
-| `InputNodes` | the distinct upstream nodes, when the node is a join |
+| `Order` | the plan's global drive order (0-based) |
+| `InputNodes` | the distinct upstream nodes when the node is a join; `null` otherwise |
 
-⚙ **`Order == -1` means absolute stop.** Such a node still gets a compile context, so read its `Order` (`context is { Order: -1 }`). It is never driven.
-
-## Node author contract
-
-```csharp
-public interface INodeHelper : IWorkflowHelper
-{
-    Task<object?> ReceiveAsync(ITaskContext context, CancellationToken ct);    // the single execution entry
-    Task<bool>    AccessAsync(IAccessContext context, CancellationToken ct);   // the edge gate
-    Task BroadcastAsync(object? parameter, CancellationToken ct);
-    Task ReverseBroadcastAsync(object? parameter, CancellationToken ct);
-    void Install(INodeComponent node);
-    void Uninstall(INodeComponent node);
-    void CreateSlot(ISlotComponent slot);
-    void Move(Offset offset);
-    void SetAnchor(Anchor anchor);
-    void SetSize(Size size);
-    void Delete();
-}
-```
-
-A node computes in `ReceiveAsync` and **returns its output**; the engine writes that value to `context.Data` and registers it against the node.
-
-⚙ **Consumption and production are declared by topology.** `slot.Sources[].Parent` is an upstream node, `slot.Targets[].Parent` a downstream one. The compiler walks slots to `Targets`/`Sources` to `Parent` — never links, never channels.
-
-⚙ **`AccessAsync` is the edge gate and runs in both phases.** Returning `false` silently deletes the edge: the downstream node is never visited and never gets a compile context.
-
-⚙ **`ReceiveAsync` returning `null` is legal and wipes `Data`** for the next node.
-
-⚙ **A node returns its value from `ReceiveAsync`.** The engine drives every node itself; a node that relies on its own broadcast does nothing during a compiled run.
-
-⚙ `context.Error(...)` / `context.Warn(...)` are not logging — see [Redirects](#redirects--loops-without-cycles).
+⚙ **Compile identity is the plan's drive order plus join inputs.** A node outside the plan has no binding.
 
 ## The context hierarchy
 
 ```text
-IContext                    Data (the payload; always null at compile time)
-└── IAccessContext          + IsCompilePhase, Sender, Receiver
-    ├── ITaskContext        what ReceiveAsync receives
-    │   └── IRuntimeContext + Uid, Logs, Status, Attempt, blackboard, Target, TargetReached, writable Data
-    └── ICompileContext     + Order, ChainIndex, Offset, InputNodes
+IAccessContext              IsCompilePhase, Sender, Receiver, Value (the edge payload)
+├── ITaskContext            what ReceiveAsync receives: Input (NodeInput), Attempt, CurrentOrder, Status
+│   └── IRuntimeContext     + RunId, Logs, blackboard, Target, TargetReached, redirect state; RuntimeContext adds Seed / Result
+└── ICompileContext         + Order, InputNodes
 ```
 
-The single discriminator a node uses inside `ReceiveAsync` is `ctx is IRuntimeContext`.
-
-⚙ **A run injects a runtime context into every node.** In a chain, nodes receive the host's `IRuntimeContext` (usually a `RuntimeContext`); inside a fan-out they receive a `BranchRuntimeContext` facade over it. The facade forwards the shared blackboard (`Set`/`TryGet`), logs and outputs, and keeps `Data`, redirect state and report level private to the branch.
-
-⚙ `IsCompilePhase` is `true` on an `ICompileContext` and the compile phase always sees `Data == null`. Use `IsCompilePhase` as the discriminator.
+`Input` is read-only on `ITaskContext`. The engine writes it through `IInputSettable`; a custom `IRuntimeContext` must implement that interface to be driven. The single discriminator a node uses inside `ReceiveAsync` is `ctx is IRuntimeContext`.
 
 ## Routers
 
 ```csharp
-public interface ICompileTimeRouter
-{
-    Task<IReadOnlyDictionary<object, IReadOnlyList<INodeComponent>>> GetRouteTable();
-    Task<object?> ResolveRouteKey(object? payload);   // the runtime context, or null at compile time
-}
+partial void OnProvideRouterContext(EngineSignalContext c, CancellationToken ct, ref AsyncSignalResult<RouteTable?> result);
+partial void OnCompileResolveRouteKey(EngineSignalContext c, CancellationToken ct, ref AsyncSignalResult<object?> result);
+partial void OnRuntimeResolveRouteKey(EngineSignalContext c, CancellationToken ct, ref AsyncSignalResult<object?> result);
 ```
 
-`RouterCompileMode` is `Static` or `Dynamic`, and the compiler decides between them **solely** from `await ResolveRouteKey(null) is null`:
+⚙ **Static vs dynamic is decided by the compile-time answer, not by `RouterCompileMode`.** A non-null `CompileResolveRouteKey` answer locks the key and selects the matching edge at compile time (`PlanEdge.RouteKey`). A `null` answer keeps every branch conditional; the executor re-resolves the key from the session payload at runtime. `RouterCompileMode` is a label for user code and the Agent surface; the compiler does not read it.
 
-- a non-null key → **Static**: `CompileKey` is locked, and at runtime the engine uses that key and never calls `ResolveRouteKey(context)` again
-- `null` → **Dynamic**: every branch is kept and the key is resolved per run
+⚙ **A router returns its payload unchanged** (`return ctx.Input.Value;`). The selected edge receives that payload.
 
-⚙ **A router returns its payload unchanged** (`return ctx.Data;`). The selected branch receives that payload.
-
-⚙ **A dynamic router that answers at compile time becomes static.** That is a one-line difference in behaviour that is hard to spot from the node's own code.
-
-### Reverse compilation
-
-Terminal compilation walks backward over valid edges — gated by the same `AccessAsync` — building the ancestor cone, then derives the cone's entry frontier and compiles only what is needed.
-
-⚙ **On a cone, routers keep their real `BranchSegment` semantics.** Only the branches whose targets lie inside the cone are compiled; sibling branches are **absent from `Options`** entirely, and their nodes are never driven.
-
-⚙ **The target is never fabricated.** If the router resolves a key with no matching option at runtime, the run logs one line and ends — `Status` is still `"Completed"` — with `TargetReached == false`. That is what forward execution would have done.
-
-⚠ **`TargetReached` is the only reliable reverse-probe signal.** `session.Data` can be non-null when the target was never driven, because the last node that *did* run left its value there.
-
-⚙ **More than one route key reaching the cone** → `InvalidOperationException` at compile time.
-
-⚙ **Independent cone producers that do not funnel into one common join** → `InvalidOperationException`. The compiler throws instead of inventing a merge order.
-
-In a VeloxDev source checkout, the test suite is the specification here: `CompileToReverseTests.cs` and `RuntimeEngineRunTests.cs` in `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/`.
+⚙ **A dynamic router that answers at compile time becomes static.** That one-line difference in behaviour is hard to spot from the node's own code.
 
 ## Joins
 
-When a node has more than one distinct upstream node, the engine hands it an `IGroupData`:
-
 ```csharp
-if (context.Data is IGroupData group && group.TryGetValue(sourceNode, out var value)) { … }
+var payload = context.Input.Value;                       // the only arrival; throws when Count != 1
+if (context.Input.TryGetNode(sourceNode, out var value)) { … }
 ```
 
-`IGroupData` is an `IReadOnlyDictionary<INodeComponent, object?>`, keyed by **source node reference identity**.
+| Member | Meaning |
+|---|---|
+| `Value` | the only arrival's payload; requires `Count == 1` |
+| `Arrivals` | every `InputArrival` in delivery order |
+| `TryGetNode(source, out value)` | reads the arrival from that source node |
+| `TryGetEdge(edgeId, out value)` | reads the arrival on that plan edge |
+| `IsJoin` / `DeclaredCount` | the declared shape; neither follows the active `Count` |
 
-⚙ **The group injection is keyed on the compiled input set.** `IGroupData` replaces `context.Data` when the compiled `InputNodes` for that node has more than one entry; `ICompileTimeAware` is optional and plays no part. The join is how "wait for all inputs" is expressed: the fan-out group completes before the join runs.
+⚙ **The shape follows the declared incoming count.** A declared join stays `Many` even when only one source delivered. An inactive branch produces no arrival; `WaitAllActive` ignores inactive inputs, while `WaitAll` reports `DagDeadlock` if a declared input can never arrive.
 
-⚙ **An upstream that never registered an output is simply absent** — `TryGetValue` returns `false` and the indexer throws.
+⚙ **Join and loop policy precedence** is covered in [Join and loop policies](general-graphs.md#join-and-loop-policies). A host `IJoinPolicy` / `ILoopPolicy` in the run scope wins at execution time without recompiling.
 
-⚙ **A join boundary is detected from distinct source *nodes*** across all input slots. Two input slots fed by the same upstream node are not a join.
+## Loops
 
-## Redirects — loops without cycles
+Loop regions, nested counters, irreducible SCCs, join/loop policy precedence and the runtime caps are covered once in [Nested loops and loop policies](general-graphs.md#nested-loops-and-loop-policies). A loop target selected by a redirect re-enters at its region header.
+
+## Redirects
+
+⚙ **`Warn` is a note.** The value is passed on and the run continues.
+
+⚙ **`Error` is a stop unless the node answers `ResolveRedirect`.** An uncaught exception takes the same path.
+
+| Target relationship | What the engine does |
+|---|---|
+| Both outside every loop (`Acyclic`) | resets the target's forward cone and re-drives it |
+| Failure outside, target inside a loop (`Into`) | resets the target region's subtree and force-enters it from its header |
+| Target's region is the failing node's own region or an ancestor (`Upward`) | resets that region's subtree and restarts at its header |
+| Target's region is inside the failing node's region (`Downward`) | enters the nearest reachable descendant region from its header and resets its subtree |
+| Sibling regions under a common region (`Sideways`) | resets the common region's subtree and restarts at its header |
+| Disjoint top-level regions (`Escape`) | unwinds the active frames and resets and force-enters the target region from its header |
+| Failure inside a loop, target outside every loop (`Out`) | unwinds the active region frames and drives the target from the top-level scheduler |
+
+Any node with a compiled plan entry is a valid target. The executor classifies the target's relationship to the failing node, resets the target's forward cone plus the restart region's subtree (nodes, edge buffers, region iterations and execution records), and re-delivers preserved upstream outputs. A loop target re-enters at its region header. Only a target with no compiled plan entry — outside the plan or statically pruned — is rejected with `RedirectUnsupported`. **50 redirects** is the cap. Each accepted redirect increments `Attempt`, the pass epoch.
+
+⚙ **Compensation is node-level and component-first.** A `Completed` or `Failed` drive of a node whose component or helper implements `ICompensator` registers a record; the component is preferred (`node as ICompensator ?? node.GetHelper() as ICompensator`). A redirect reset compensates the reset scope before the epoch increments; a failed or cancelled run compensates every unprocessed record in reverse order. `IExecutionCompensation` on the run scope stays a whole-run host callback; it is not a second per-node mechanism.
+
+## Checkpoint and resume
+
+`ExecutionCheckpoint` v3 carries `Mode`, `EdgeShape`, `ActivationStates`, `EdgeBuffers`, `RegionIterations`, `EntryIterations`, `LoopStack`, `NodeExecutions`, `Compensations`, `PassEpoch`, `RedirectRegionPath`, `NextTokenId` and `TokensInFlight`. A v2 checkpoint is migrated; node keys, region paths and edge keys are strings, never engine ids. Mode or edge-shape mismatch is refused before the session is touched.
+
+⚙ **Resume is exactly-once at the state level.** A drive is identified by `(NodeKey, RegionPath, Iteration, PassEpoch)`. A `Completed` or `Skipped` record is not driven again; its saved output still flows (an unpublished output is republished once). `Pending` and `Failed` records are driven again.
+
+⚠ **External side effects remain at-least-once.** A node that must deduplicate reads `IIdempotentTaskContext.CurrentIdempotencyKey`: `RunId:Order:Iteration:PassEpoch`. It is stable across retries and resume and changes on a redirect.
+
+## Two-phase transactions for external effects
+
+2PC is opt-in and per node drive. The engine never scans a helper or infers an effect.
 
 ```csharp
-public interface IRedirectable
+using VeloxDev.WorkflowSystem.Transactions;
+
+public async Task<object?> ReceiveAsync(ITaskContext context, CancellationToken ct)
 {
-    Task<INodeComponent?> ResolveRedirectAsync(IRuntimeContext context, CancellationToken ct);
+    WorkflowTransaction.Enlist(myResource);      // requires 2PC: throws when the run has no coordinator
+    // WorkflowTransaction.TryEnlist(myResource) // transaction-compatible: false when none is active
+    // ... the effect itself
+    return result;
 }
 ```
 
-⚙ **`context.Warn(...)` is a note.** The line is logged with a `[Warning]` marker and the run carries on with whatever the node returned: the value is not discarded, and no redirect is asked for. The engine skips redirect handling for warnings, so a node whose helper calls `Warn` for an empty input keeps going.
+`WorkflowTransaction`, `IEnlistableResource`, `ITransactionStore`, `TransactionOptions` and `ITransactionResourceResolver` are in `VeloxDev.WorkflowSystem.Transactions`. Use `Enlist` when the node requires 2PC; use `TryEnlist` when it must also work without a coordinator.
 
-⚙ **`context.Error(...)` is a stop, and also not logging.** On a node that does not implement `IRedirectable`, the run ends: `Status = "Stopped"`, `CurrentOrder = -1`. An uncaught exception takes the same path. With `IRedirectable`, its answer decides where the run goes instead.
+`IEnlistableResource` has `ResourceId`, `PrepareAsync`, `CommitAsync`, `RollbackAsync`. All three must be idempotent; rollback must tolerate "not prepared". The coordinator writes `Open → Preparing → Prepared → Committing → Committed` to `ITransactionStore`; `Committing` is the durable decision point. A commit happens **before** `RegisterOutput`, so a failed commit cannot leave a `Completed` drive.
 
-⚙ **A redirect target is an upstream node, and the engine owns the order mapping.** Return a node that is reachable from the requesting node along `Sources` (`SearchReverseNodes`) and belongs to the compiled graph; the engine reads its `CompileContext.Order`. Anything else — a downstream node, a sibling branch, a pruned node, an unrelated chain — is ignored with a single log line and the flow carries on. Implementers never deal in compile orders, so a redirect can be named before the graph is compiled.
+⚙ **Enable it on the run scope**: register `ITransactionStore` (Core's `InMemoryTransactionStore` for tests, `FileTransactionStore` from `VeloxDev.Extensions.Execution` for disk), `TransactionOptions { Enabled = true }`, and — when durable records enlist resources — an `ITransactionResourceResolver` that recreates each enlisted `ResourceId`. `WorkflowRunContext.Create` builds the coordinator only when the store and options exist; recovery of a record that enlisted resources throws `TransactionRecoveryException` and refuses to start when the resolver is missing or cannot map an id.
 
-⚙ **The redirect route is shipped and exercised.** `PythonScriptNodeViewModel` implements `IRedirectable` (`ResolveRedirectAsync` finds the named node with `SearchReverseNodes`), and `PythonHelper` drives it: a script's `redirect` field becomes the node's `RedirectTo`, and an `error` in the same output is what makes the engine ask for that target.
+⚙ **`Committing` is never rolled back.** A commit failure after the decision does not retry the node; recovery retries the commit. A failure before it rolls back and may be retried as a new attempt (new `TransactionId`, same `IdempotencyKey`).
 
-⚙ **An accepted redirect ends the pass at the requesting node.** The engine stops walking the current chain, does not drive the remaining entries, and then re-runs the whole graph from the target's compile order with `Order < target` skipped; `Attempt` increments per pass. Continuing the pass first would perform the downstream side effects of a route that is about to be re-run — and with a dynamic router it can drive the fallback branch as well. **50 redirects** is the cap, after which it throws.
+⚙ **Crash recovery closes the gap.** `WorkflowEngine.RunAsync` recovers before the executor: a committed record whose checkpoint was not written is merged as `Completed` with `Published = false`, so the node is not driven again and its output is republished once. Recovery takes a run-level lease; a failed lease refuses to start.
 
-⚙ **The compiled graph is always acyclic** — a redirect is purely a runtime contract.
+⚠ **Only enlisted resources are covered.** An effect the node performs without `Enlist` is still at-least-once. After a post-commit redirect/reset, `ICompensator` is the only way to undo it; the compensation record carries the `TransactionId`.
 
-## Hooks
+## Snapshots
 
-| Interface | Fires | What you do with it |
+`WorkflowSnapshotEx` (in `VeloxDev.Extensions.Execution`, namespace `VeloxDev.Serialization`) captures a graph or a whole tree as one versioned document. `WorkflowSnapshot`, `SnapshotCaptureOptions`, `SnapshotRestoreOptions`, `DefaultComponentFactory` and `WorkflowSnapshotException` are in `VeloxDev.WorkflowSystem.Snapshots`.
+
+```csharp
+using VeloxDev.Serialization;
+using VeloxDev.WorkflowSystem.Snapshots;
+
+var engineSnapshot = graph.CaptureEngine(checkpoint);              // executable, headless
+var fullSnapshot   = tree.CaptureFull(graph, checkpoint);          // editable diagram
+
+string json = engineSnapshot.Serialize();
+var restored = WorkflowSnapshotEx.Deserialize(json)!
+    .Restore(new DefaultComponentFactory(),                      // or your IComponentFactory
+             new SnapshotRestoreOptions { AllowedTypeKeys = allowed });
+
+await WorkflowEngine.RunAsync(restored.Graph!, session, ct, restored.Checkpoint);
+```
+
+| Scope | Carries | Restore result |
 |---|---|---|
-| `ICompileTimeAware` | once per reached node, when compilation finishes | keep the `ICompileContext`; show `Order` in the UI; `context is { Order: -1 }` means stopped |
-| `IRuntimeContext` | already the `ReceiveAsync` argument | read logs, shared variables, outputs and redirect state; no extra attach hook exists |
-| `IRedirectable` | when a redirect is requested | return an upstream node, or `null` to decline |
+| `Engine` | plan-referenced nodes/slots, type keys, topology-free state, `SnapshotPlan`, checkpoint, bindings | headless `CompiledGraph`; no tree |
+| `Full` | every node/slot/link, tree collections, anchors, sizes, layout, links map | editable `ITreeComponent`; empty undo stack |
 
-⚙ `AttachCompileTimeContext` is called for reached nodes. A node without a compile context is outside the plan.
+⚙ **The `EngineGraph` is not stored.** Restore rebuilds the `GraphPlan` from `SnapshotPlan`; the engine graph is derived again.
+
+⚙ **Components activate by archive type key only.** `DefaultComponentFactory` consults the archive registry, then the DI container, then the generated reader's parameterless constructor. There is no `Type.GetType`, `Activator` or JSON type-name activation; an unknown node/slot/link/helper key throws `WorkflowSnapshotException` before a partial result is returned.
+
+⚙ **Helpers are recreated, not restored.** No helper state is written; a helper with required configuration rebuilds it in `Install` or its constructor, or comes from the container.
+
+⚙ **The checkpoint is re-keyed by position.** Fresh `RuntimeId`s are assigned by restore; `ExecutionCheckpoint.Rekey` maps the records onto them. Transaction ids and `Published = false` recovery records survive.
+
+⚙ **Engine state is topology-free.** Node/slot state is one archive fragment with every outward member excluded (`Parent`, `Slots`, `Targets`/`Sources`, tree collections, `LinksMap`, helper references). Engine scope also drops `Anchor`/`Size`; full scope keeps them.
+
+⚙ **A future schema is rejected** before any component is created (`WorkflowSnapshot.CurrentVersion`). `SnapshotCaptureOptions.IncludeState` / `IncludeCheckpoint` can omit either half.
+
+## Replace the engine parts
+
+`AddVeloxDev` / `WorkflowApp` register the factories, the analyzer, the topology builder, the node driver and the component factory; the rows naming `IPlanCompiler`, `IPlanExecutor`, `IJoinPolicy`, `ILoopPolicy` and `ICompensator` are fallbacks the engine uses when nothing is registered.
+
+| Seam | Scope | Default |
+|---|---|---|
+| `IPlanCompiler` / `IPlanCompilerFactory` | Compile | `CompilerViewModel` |
+| `IGraphAnalyzer` | Compile | `GraphAnalyzer` |
+| `IGraphTopologyBuilder` | Compile | `GraphTopologyBuilder` |
+| `IPlanExecutor` / `IPlanExecutorFactory` | Runtime | `GeneralGraphExecutor` |
+| `INodeDriver` | Runtime | `DefaultNodeDriver` |
+| `IJoinPolicy` / `ILoopPolicy` | Runtime | inferred from the plan |
+| `ICompensator` | Node / helper | none (opt-in per node) |
+
+⚙ **A direct registration beats its factory.** `IPlanCompiler` / `IPlanExecutor` registered in the scope are used as-is; the factory is consulted only when the direct service is absent.
+
+⚙ **A Core-external compiler builds a graph with the public factories.**
+
+```csharp
+var graph = CompiledGraph.Create(plan, compileBindings);
+var info = NodeCompileInfo.Create(order, inputNodes);
+```
+
+## Inspecting the plan and the engine graph
+
+```csharp
+if (graph.TryGetNodePlan(node, out var nodePlan)) { … }
+var plan = graph.Plan;
+var engine = ((IEngineGraphPlan)plan!).EngineGraph;
+```
+
+`CompiledOutline.Of(graph)` flattens the plan for a list view. The Agent toolkit exposes the same data through `CompileWorkflow` / `CompileNodeResult` (compile), `InspectPlan` (plan without recompiling) and `InspectEngineGraph` (dense engine ids).
 
 ## Checking a run
 
-⚙ **Recompile after editing the graph.** The plan is a snapshot; `CompileAsync` is what refreshes it.
+⚙ **Recompile after editing the graph.** The plan is a snapshot; `CompileAsync` refreshes it.
 
 ⚙ **Return the value from `ReceiveAsync` and let the engine dispatch.** `ReceiveCommand` and `BroadcastCommand` belong to the GUI path.
 
-⚙ **Cancellation propagates unchanged** — a cancelled run surfaces as `Status = "Stopped"`. Any other exception thrown from `ReceiveAsync` is recorded on the context and rethrown to the chain driver.
+⚙ **Cancellation propagates unchanged** — a cancelled run surfaces as `Status = "Stopped"` with `Outcome = Cancelled`.
 
 When a run ends early or a node seems to be skipped, read [references/pitfalls/execution.md](../pitfalls/execution.md).

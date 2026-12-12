@@ -46,6 +46,12 @@ The default destination is `~/.veloxdev/skills`. Point `--dest` at the skills
 root your agent already reads; the script creates it when missing. No `git clone`
 and no repository checkout are required. Python 3.7+ standard library only.
 
+## When the CLI is installed
+
+`veloxdev skills install --dest <dir>` performs the same discovery, manifest and atomic-write flow without
+Python, and reads the same `.veloxdev-skills.json`. Use it when the CLI is already installed; keep this script
+for bootstrapping a machine that has no CLI, or for a companion repository.
+
 ## Fetching a companion skills tree
 
 The same script fetches another repository's skills directory — for example the
