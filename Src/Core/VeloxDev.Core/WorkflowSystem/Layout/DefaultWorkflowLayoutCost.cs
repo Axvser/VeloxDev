@@ -75,12 +75,13 @@ public sealed class DefaultWorkflowLayoutCost : IWorkflowLayoutCost
 
         var overlaps = 0;
         area = 0d;
+        var seen = new HashSet<int>();
         for (var i = 0; i < problem.Nodes.Count; i++)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
 
             // Any positive overlap shares a cell, so the node's own cells are enough to find its partners.
-            foreach (var j in index.QueryHalo(Rectangle(state, i), 0))
+            foreach (var j in index.QueryHalo(Rectangle(state, i), 0, seen))
             {
                 if (j <= i) continue;
                 var overlap = IntersectionArea(state, i, j);
@@ -108,11 +109,12 @@ public sealed class DefaultWorkflowLayoutCost : IWorkflowLayoutCost
         }
 
         var crossings = 0;
+        var seen = new HashSet<int>();
         for (var i = 0; i < edges.Count; i++)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
 
-            foreach (var j in index.QueryHalo(segments[i].Bounds, 1))
+            foreach (var j in index.QueryHalo(segments[i].Bounds, 1, seen))
             {
                 if (j <= i) continue;
                 if (ShareEndpoint(edges[i], edges[j])) continue;

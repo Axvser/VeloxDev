@@ -91,8 +91,10 @@ public sealed class WorkflowLayoutOptions
     /// <summary>Whether the default cost measure counts overlaps and crossings.</summary>
     /// <remarks>
     /// Displacement and content bounds are always cheap and always reported. Overlap and crossing counts
-    /// scale with the graph, so a host solving a very large graph may turn them off; the breakdown then
-    /// reports <see cref="WorkflowLayoutCostBreakdown.CostMeasured"/> as <see langword="false"/>.
+    /// grow with the graph and are diagnostic only — no stage reads them — so they are off by default; a
+    /// host that wants them on a small graph enables this flag. The breakdown reports
+    /// <see cref="WorkflowLayoutCostBreakdown.CostMeasured"/> as <see langword="false"/> when they are off,
+    /// and its zero counts then mean "not measured", not "none".
     /// </remarks>
-    public bool MeasureCost { get; set; } = true;
+    public bool MeasureCost { get; set; }
 }

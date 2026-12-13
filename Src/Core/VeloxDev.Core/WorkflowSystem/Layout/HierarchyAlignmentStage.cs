@@ -22,6 +22,9 @@ namespace VeloxDev.WorkflowSystem;
 /// <para><see cref="WorkflowLayoutOptions.PositionTolerance"/> zero always writes the canonical position; a
 /// positive value keeps an existing placement that is within that distance on each axis. Pinned nodes are
 /// never written.</para>
+/// <para>The neighbour lists are compressed sparse rows (one offset array plus one de-duplicated index array
+/// per direction), so the pass is O(V + E) plus the deterministic Kahn ordering; no per-node list objects are
+/// allocated and no neighbour list is scanned with <c>List.Contains</c>.</para>
 /// </remarks>
 public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
 {
@@ -44,9 +47,8 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
         var columnGap = Math.Max(0d, options.ColumnGap);
         var tolerance = Math.Max(0d, options.PositionTolerance);
 
-        var children = CollectNeighbours(problem, senderSide: true);
-        var parents = CollectNeighbours(problem, senderSide: false);
-        var layering = ComputeLayering(problem);
+        var graph = BuildGraph(problem);
+        var layering = ComputeLayering(graph);
         for (var i = 0; i < layering.Rank.Length; i++) state.Rank[i] = layering.Rank[i];
 
         // 按层推进：第 r 层的节点只在上一步已经定稿的第 r-1 层之上摆放。这样同一层的父节点
@@ -66,59 +68,94 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
             }
         }
 
+        var count = problem.Nodes.Count;
+        var maxParentRight = new double[count];
+        var claimed = new int[count]; // rank 作为戳，避免每层清空一个集合
+        var groupBuffer = new List<int>();
+        var groupParents = new List<int>();
+        var groups = new List<int[]>();
+
         var aligned = 0;
-        var groups = 0;
+        var groupCount = 0;
         var placed = 0;
 
         for (var rank = 1; rank < byRank.Length; rank++)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
 
-            // 扇出只认「父节点下一层」的子节点。跨层的长边（次要输入）由子节点自己的最深父节点定位；
-            // 另一个父节点更靠右的孩子也不进组，否则扇出列会把那条边拉成反向。
-            var fanOutGroups = new Dictionary<int, List<int>>();
-            var claimed = new HashSet<int>();
+            // 所有父节点在这一步之前都已落位；每个孩子的「最右父右边缘」只算一次。
+            foreach (var node in byRank[rank])
+            {
+                var best = double.NegativeInfinity;
+                for (var k = graph.ParentOffsets[node]; k < graph.ParentOffsets[node + 1]; k++)
+                {
+                    var parent = graph.Parents[k];
+                    var right = state.X[parent] + problem.Nodes[parent].Width;
+                    if (right > best) best = right;
+                }
+
+                maxParentRight[node] = best;
+            }
+
+            // 扇出只认「父节点下一层」且没有更靠右父节点的孩子。跨层长边（次要输入）由孩子自己的
+            // 最深父节点定位；否则扇出列会把主链的边拉成反向。
+            groups.Clear();
+            groupParents.Clear();
             foreach (var parent in byRank[rank - 1])
             {
-                var group = CollectFanOutGroup(state, parent, children, parents, layering.Rank, claimed);
-                if (group.Count < 2) continue;
+                var parentRight = state.X[parent] + problem.Nodes[parent].Width;
+                groupBuffer.Clear();
+                for (var k = graph.ChildOffsets[parent]; k < graph.ChildOffsets[parent + 1]; k++)
+                {
+                    var child = graph.Children[k];
+                    if (layering.Rank[child] != rank) continue;
+                    if (claimed[child] == rank) continue;
+                    if (maxParentRight[child] > parentRight + Epsilon) continue;
+                    groupBuffer.Add(child);
+                }
 
-                fanOutGroups[parent] = group;
-                foreach (var child in group) claimed.Add(child);
+                if (groupBuffer.Count < 2) continue;
+
+                var group = groupBuffer.ToArray();
+                foreach (var child in group) claimed[child] = rank;
+                groups.Add(group);
+                groupParents.Add(parent);
             }
 
             foreach (var node in byRank[rank])
             {
-                if (claimed.Contains(node)) continue;
+                if (claimed[node] == rank) continue;
                 aligned += AlignToParents(
-                    state, node, parents, layering.Rank, hasLongOutgoing, rowGap, columnGap, tolerance);
+                    state, node, graph, layering.Rank, hasLongOutgoing, rowGap, columnGap, tolerance);
             }
 
-            foreach (var parent in byRank[rank - 1])
+            for (var i = 0; i < groups.Count; i++)
             {
-                if (!fanOutGroups.TryGetValue(parent, out var group)) continue;
-                groups++;
+                groupCount++;
+                var parent = groupParents[i];
                 placed += PlaceFanOutGroup(
-                    state, parent, group, hasLongOutgoing[parent], rowGap, columnGap, tolerance);
+                    state, parent, groups[i], hasLongOutgoing[parent], rowGap, columnGap, tolerance);
             }
         }
 
         context.Report("layout.alignedNodes", aligned);
-        context.Report("layout.fanOutGroups", groups);
+        context.Report("layout.fanOutGroups", groupCount);
         context.Report("layout.fanOutPlaced", placed);
     }
 
     private static int AlignToParents(
         WorkflowLayoutState state,
         int node,
-        Dictionary<int, List<int>> parents,
+        NeighbourGraph graph,
         int[] rank,
         bool[] hasLongOutgoing,
         double rowGap,
         double columnGap,
         double tolerance)
     {
-        if (!parents.TryGetValue(node, out var group) || group.Count == 0) return 0;
+        var start = graph.ParentOffsets[node];
+        var end = graph.ParentOffsets[node + 1];
+        if (start == end) return 0;
 
         var problem = state.Problem;
         var nodeInfo = problem.Nodes[node];
@@ -126,9 +163,9 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
 
         double centre;
         double right;
-        if (group.Count == 1)
+        if (end - start == 1)
         {
-            var parentIndex = group[0];
+            var parentIndex = graph.Parents[start];
             var parent = problem.Nodes[parentIndex];
             centre = state.Y[parentIndex] + (parent.Height * 0.5d);
             if (hasLongOutgoing[parentIndex])
@@ -145,13 +182,6 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
             // 最深父节点、朝更浅父节点所在的竖直一侧让开一行，长边就不会横穿主链的卡片。
             var deepestRank = int.MinValue;
             var shallowestRank = int.MaxValue;
-            foreach (var parentIndex in group)
-            {
-                var parentRank = rank[parentIndex];
-                if (parentRank > deepestRank) deepestRank = parentRank;
-                if (parentRank < shallowestRank) shallowestRank = parentRank;
-            }
-
             var top = double.PositiveInfinity;
             var bottom = double.NegativeInfinity;
             var deepTop = double.PositiveInfinity;
@@ -159,8 +189,18 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
             var shallowTop = double.PositiveInfinity;
             var shallowBottom = double.NegativeInfinity;
             right = double.NegativeInfinity;
-            foreach (var parentIndex in group)
+
+            for (var k = start; k < end; k++)
             {
+                var parentIndex = graph.Parents[k];
+                var parentRank = rank[parentIndex];
+                if (parentRank > deepestRank) deepestRank = parentRank;
+                if (parentRank < shallowestRank) shallowestRank = parentRank;
+            }
+
+            for (var k = start; k < end; k++)
+            {
+                var parentIndex = graph.Parents[k];
                 var parent = problem.Nodes[parentIndex];
                 var parentTop = state.Y[parentIndex];
                 var parentBottom = parentTop + parent.Height;
@@ -228,7 +268,7 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
     private static int PlaceFanOutGroup(
         WorkflowLayoutState state,
         int parent,
-        List<int> group,
+        IReadOnlyList<int> group,
         bool liftAboveLongEdge,
         double rowGap,
         double columnGap,
@@ -237,12 +277,15 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
         var problem = state.Problem;
 
         // 组里有钉住节点就凑不出规范中心；整组交给分离段，而不是围着固定点挪其余子节点。
-        if (group.Any(child => problem.Nodes[child].IsPinned)) return 0;
+        for (var i = 0; i < group.Count; i++)
+        {
+            if (problem.Nodes[group[i]].IsPinned) return 0;
+        }
 
         var parentNode = problem.Nodes[parent];
         var targetX = state.X[parent] + parentNode.Width + columnGap;
         var totalHeight = rowGap * (group.Count - 1);
-        foreach (var child in group) totalHeight += problem.Nodes[child].Height;
+        for (var i = 0; i < group.Count; i++) totalHeight += problem.Nodes[group[i]].Height;
 
         var parentCentre = state.Y[parent] + (parentNode.Height * 0.5d);
         var firstY = liftAboveLongEdge
@@ -255,8 +298,9 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
         }
 
         var cursor = firstY;
-        foreach (var child in group)
+        for (var i = 0; i < group.Count; i++)
         {
+            var child = group[i];
             state.X[child] = targetX;
             state.Y[child] = cursor;
             cursor += problem.Nodes[child].Height + rowGap;
@@ -266,7 +310,7 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
     }
 
     private static bool IsWithinTolerance(
-        WorkflowLayoutState state, int parent, List<int> group,
+        WorkflowLayoutState state, int parent, IReadOnlyList<int> group,
         double targetX, double firstY, double rowGap, double columnGap, double tolerance)
     {
         var problem = state.Problem;
@@ -289,8 +333,9 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
         }
 
         // 子列离父右边缘仍须留够列距，否则算硬冲突，不能当作「容差内」放过。
-        foreach (var child in group)
+        for (var i = 0; i < group.Count; i++)
         {
+            var child = group[i];
             var gap = state.X[child] - (state.X[parent] + problem.Nodes[parent].Width);
             if (gap < columnGap - Epsilon) return false;
         }
@@ -298,84 +343,75 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
         return true;
     }
 
-    // 只收「父节点下一层」且没有更靠右的其它父节点的孩子。后者如果进组，扇出列会落在那个父节点
-    // 的左边，主链又重新出现反向边。
-    private static List<int> CollectFanOutGroup(
-        WorkflowLayoutState state,
-        int parent,
-        Dictionary<int, List<int>> children,
-        Dictionary<int, List<int>> parents,
-        int[] rank,
-        HashSet<int> claimed)
-    {
-        var group = new List<int>();
-        if (!children.TryGetValue(parent, out var candidates)) return group;
-
-        var problem = state.Problem;
-        var parentRight = state.X[parent] + problem.Nodes[parent].Width;
-
-        foreach (var child in candidates)
-        {
-            if (claimed.Contains(child)) continue;
-            if (rank[child] != rank[parent] + 1) continue;
-
-            var blocked = false;
-            if (parents.TryGetValue(child, out var childParents))
-            {
-                foreach (var other in childParents)
-                {
-                    if (other == parent) continue;
-                    if (state.X[other] + problem.Nodes[other].Width > parentRight + Epsilon)
-                    {
-                        blocked = true;
-                        break;
-                    }
-                }
-            }
-
-            if (!blocked) group.Add(child);
-        }
-
-        return group;
-    }
-
-    private static Dictionary<int, List<int>> CollectNeighbours(WorkflowLayoutProblem problem, bool senderSide)
-    {
-        var map = new Dictionary<int, List<int>>();
-        foreach (var edge in problem.Edges)
-        {
-            var key = senderSide ? edge.Sender : edge.Receiver;
-            var neighbour = senderSide ? edge.Receiver : edge.Sender;
-            if (!map.TryGetValue(key, out var list))
-            {
-                list = [];
-                map[key] = list;
-            }
-
-            if (!list.Contains(neighbour)) list.Add(neighbour);
-        }
-
-        return map;
-    }
-
-    // 层号 = 最深父节点的层号 + 1；源节点为 0。长边的接收端因此不会被排到它的上游之前。
-    private static Layering ComputeLayering(WorkflowLayoutProblem problem)
+    // 压缩稀疏行：children 按 sender 分组，parents 按 receiver 分组；同一邻居只保留第一次出现，
+    // 组内顺序仍是快照边顺序，扇出组的孩子序因此不变。
+    private static NeighbourGraph BuildGraph(WorkflowLayoutProblem problem)
     {
         var count = problem.Nodes.Count;
-        var indegree = new int[count];
-        var outgoing = new List<int>[count];
-        var incoming = new List<int>[count];
-        for (var i = 0; i < count; i++)
+        var edges = problem.Edges;
+        var edgeCount = edges.Count;
+        var childCounts = new int[count];
+        var parentCounts = new int[count];
+
+        foreach (var edge in edges)
         {
-            outgoing[i] = [];
-            incoming[i] = [];
+            childCounts[edge.Sender]++;
+            parentCounts[edge.Receiver]++;
         }
 
-        foreach (var edge in problem.Edges)
+        var childOffsets = new int[count + 1];
+        var parentOffsets = new int[count + 1];
+        for (var i = 0; i < count; i++)
         {
-            indegree[edge.Receiver]++;
-            outgoing[edge.Sender].Add(edge.Receiver);
-            incoming[edge.Receiver].Add(edge.Sender);
+            childOffsets[i + 1] = childOffsets[i] + childCounts[i];
+            parentOffsets[i + 1] = parentOffsets[i] + parentCounts[i];
+        }
+
+        var children = new int[edgeCount];
+        var parents = new int[edgeCount];
+        var childCursor = new int[count];
+        var parentCursor = new int[count];
+        foreach (var edge in edges)
+        {
+            children[childOffsets[edge.Sender] + childCursor[edge.Sender]++] = edge.Receiver;
+            parents[parentOffsets[edge.Receiver] + parentCursor[edge.Receiver]++] = edge.Sender;
+        }
+
+        Deduplicate(children, childOffsets, count);
+        Deduplicate(parents, parentOffsets, count);
+        return new NeighbourGraph(childOffsets, children, parentOffsets, parents);
+    }
+
+    private static void Deduplicate(int[] neighbours, int[] offsets, int count)
+    {
+        var seen = new int[count];
+        var write = 0;
+        for (var node = 0; node < count; node++)
+        {
+            var start = offsets[node];
+            var end = offsets[node + 1];
+            offsets[node] = write;
+            var stamp = node + 1;
+            for (var k = start; k < end; k++)
+            {
+                var neighbour = neighbours[k];
+                if (seen[neighbour] == stamp) continue;
+                seen[neighbour] = stamp;
+                neighbours[write++] = neighbour;
+            }
+        }
+
+        offsets[count] = write;
+    }
+
+    // 层号 = 最深父节点的层号 + 1；源节点为 0。
+    private static Layering ComputeLayering(NeighbourGraph graph)
+    {
+        var count = graph.ChildOffsets.Length - 1;
+        var indegree = new int[count];
+        for (var i = 0; i < count; i++)
+        {
+            indegree[i] = graph.ParentOffsets[i + 1] - graph.ParentOffsets[i];
         }
 
         var rank = new int[count];
@@ -392,11 +428,12 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
         {
             var node = ready.Min;
             ready.Remove(node);
-            rank[node] = RankFromParents(node, incoming, rank);
+            rank[node] = RankFromParents(graph, rank, node);
             order.Add(node);
 
-            foreach (var next in outgoing[node])
+            for (var k = graph.ChildOffsets[node]; k < graph.ChildOffsets[node + 1]; k++)
             {
+                var next = graph.Children[k];
                 if (--indegree[next] == 0) ready.Add(next);
             }
         }
@@ -415,9 +452,9 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
             foreach (var node in pending)
             {
                 var resolved = true;
-                foreach (var parent in incoming[node])
+                for (var k = graph.ParentOffsets[node]; k < graph.ParentOffsets[node + 1]; k++)
                 {
-                    if (rank[parent] < 0)
+                    if (rank[graph.Parents[k]] < 0)
                     {
                         resolved = false;
                         break;
@@ -430,7 +467,7 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
                     continue;
                 }
 
-                rank[node] = RankFromParents(node, incoming, rank);
+                rank[node] = RankFromParents(graph, rank, node);
                 order.Add(node);
                 progressed = true;
             }
@@ -443,7 +480,7 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
                     if (node < breaker) breaker = node;
                 }
 
-                rank[breaker] = RankFromParents(breaker, incoming, rank);
+                rank[breaker] = RankFromParents(graph, rank, breaker);
                 order.Add(breaker);
                 next.Remove(breaker);
             }
@@ -454,15 +491,36 @@ public sealed class HierarchyAlignmentStage : IWorkflowLayoutStage
         return new Layering(order.ToArray(), rank);
     }
 
-    private static int RankFromParents(int node, List<int>[] incoming, int[] rank)
+    private static int RankFromParents(NeighbourGraph graph, int[] rank, int node)
     {
         var deepest = -1;
-        foreach (var parent in incoming[node])
+        for (var k = graph.ParentOffsets[node]; k < graph.ParentOffsets[node + 1]; k++)
         {
-            if (rank[parent] > deepest) deepest = rank[parent];
+            var parentRank = rank[graph.Parents[k]];
+            if (parentRank > deepest) deepest = parentRank;
         }
 
         return deepest < 0 ? 0 : deepest + 1;
+    }
+
+    private sealed class NeighbourGraph
+    {
+        public NeighbourGraph(
+            int[] childOffsets, int[] children, int[] parentOffsets, int[] parents)
+        {
+            ChildOffsets = childOffsets;
+            Children = children;
+            ParentOffsets = parentOffsets;
+            Parents = parents;
+        }
+
+        public int[] ChildOffsets { get; }
+
+        public int[] Children { get; }
+
+        public int[] ParentOffsets { get; }
+
+        public int[] Parents { get; }
     }
 
     private readonly struct Layering

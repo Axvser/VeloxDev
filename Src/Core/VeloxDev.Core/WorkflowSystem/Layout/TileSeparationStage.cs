@@ -62,13 +62,11 @@ public sealed class TileSeparationStage : IWorkflowLayoutStage
             Array.Copy(state.X, previousX, count);
             Array.Copy(state.Y, previousY, count);
 
-            var verticalIndex = BuildTileIndex(state, tileSize, originX, originY);
-            var verticalBands = BuildBands(state, verticalIndex, vertical: true);
-            SweepVertical(state, context, verticalBands, verticalIndex, rowGap, tolerance, bandsPerSweep);
+            var verticalBands = BuildBands(state, tileSize, originX, originY, vertical: true);
+            SweepVertical(state, context, verticalBands, rowGap, tolerance, bandsPerSweep);
 
-            var horizontalIndex = BuildTileIndex(state, tileSize, originX, originY);
-            var horizontalBands = BuildBands(state, horizontalIndex, vertical: false);
-            SweepHorizontal(state, context, horizontalBands, horizontalIndex, columnGap, tolerance, bandsPerSweep);
+            var horizontalBands = BuildBands(state, tileSize, originX, originY, vertical: false);
+            SweepHorizontal(state, context, horizontalBands, columnGap, tolerance, bandsPerSweep);
 
             sweeps = sweep + 1;
             if (MaxDelta(state, previousX, previousY) <= Epsilon) break;
@@ -85,12 +83,12 @@ public sealed class TileSeparationStage : IWorkflowLayoutStage
         WorkflowLayoutState state,
         WorkflowLayoutContext context,
         List<Band> bands,
-        LayoutTileIndex tileIndex,
         double rowGap,
         double tolerance,
         int parallelThreshold)
     {
         var problem = state.Problem;
+        var skipCompliant = tolerance <= 0d && _policy is TolerancePositionPolicy;
 
         RunBands(bands, context, parallelThreshold, band =>
         {
@@ -102,35 +100,38 @@ public sealed class TileSeparationStage : IWorkflowLayoutStage
                 return byPin != 0 ? byPin : a.CompareTo(b);
             });
 
-            var placed = new List<int>(band.Items.Count);
+            var range = new RangeMax();
+            range.Build(band.Items, state, vertical: true);
+
             foreach (var i in band.Items)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
                 var node = problem.Nodes[i];
+                var width = node.Width;
+
                 if (node.IsPinned)
                 {
-                    placed.Add(i);
+                    range.Update(state.X[i], state.X[i] + width, state.Y[i] + node.Height);
                     continue;
                 }
 
-                // 本阶段只解冲突；规范位置由 HierarchyAlignmentStage 负责，这里不另造软目标。
-                var floor = state.Y[i];
-
-                // Only a neighbour that also shares the horizontal span constrains the vertical axis.
-                foreach (var p in placed)
+                // 已放置节点里，X 区间与它相交的最大底边决定 floor 与硬违规。
+                var maxBottom = range.Query(state.X[i], state.X[i] + width);
+                var hard = rowGap > Epsilon && maxBottom > state.Y[i] - rowGap + Epsilon;
+                if (skipCompliant && !hard)
                 {
-                    if (!HorizontalOverlap(state, i, p)) continue;
-                    var required = state.Y[p] + problem.Nodes[p].Height + rowGap;
-                    if (required > floor) floor = required;
+                    range.Update(state.X[i], state.X[i] + width, state.Y[i] + node.Height);
+                    continue;
                 }
 
-                var proposed = floor;
+                var floor = state.Y[i];
+                var required = maxBottom + rowGap;
+                if (required > floor) floor = required;
 
-                // A pinned node below acts as a ceiling: pull the proposal above it instead of moving the pin.
+                var proposed = floor;
                 var ceiling = double.PositiveInfinity;
-                foreach (var p in band.Items)
+                foreach (var p in band.Pinned)
                 {
-                    if (p == i || !problem.Nodes[p].IsPinned) continue;
                     if (state.Y[p] < state.Y[i] - Epsilon) continue;
                     if (!HorizontalOverlap(state, i, p)) continue;
                     var candidate = state.Y[p] - rowGap - node.Height;
@@ -142,7 +143,6 @@ public sealed class TileSeparationStage : IWorkflowLayoutStage
                     proposed = Math.Max(floor, ceiling);
                 }
 
-                var hard = HasVerticalViolation(state, i, band.Members, tileIndex, rowGap);
                 var decision = new WorkflowLayoutPositionDecision(
                     i, state.X[i], state.Y[i], state.X[i], proposed,
                     node.IsPinned, hard, tolerance, WorkflowLayoutAxis.Vertical);
@@ -151,7 +151,7 @@ public sealed class TileSeparationStage : IWorkflowLayoutStage
                     state.Y[i] = proposed;
                 }
 
-                placed.Add(i);
+                range.Update(state.X[i], state.X[i] + width, state.Y[i] + node.Height);
             }
         });
     }
@@ -160,12 +160,12 @@ public sealed class TileSeparationStage : IWorkflowLayoutStage
         WorkflowLayoutState state,
         WorkflowLayoutContext context,
         List<Band> bands,
-        LayoutTileIndex tileIndex,
         double columnGap,
         double tolerance,
         int parallelThreshold)
     {
         var problem = state.Problem;
+        var skipCompliant = tolerance <= 0d && _policy is TolerancePositionPolicy;
 
         RunBands(bands, context, parallelThreshold, band =>
         {
@@ -177,32 +177,37 @@ public sealed class TileSeparationStage : IWorkflowLayoutStage
                 return byPin != 0 ? byPin : a.CompareTo(b);
             });
 
-            var placed = new List<int>(band.Items.Count);
+            var range = new RangeMax();
+            range.Build(band.Items, state, vertical: false);
+
             foreach (var i in band.Items)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
                 var node = problem.Nodes[i];
+                var height = node.Height;
+
                 if (node.IsPinned)
                 {
-                    placed.Add(i);
+                    range.Update(state.Y[i], state.Y[i] + height, state.X[i] + node.Width);
                     continue;
                 }
 
-                // 只解冲突：从节点自己的当前左边缘起步，不再按父右边缘拉齐。
-                var floor = state.X[i];
-                foreach (var p in placed)
+                var maxRight = range.Query(state.Y[i], state.Y[i] + height);
+                var hard = columnGap > Epsilon && maxRight > state.X[i] - columnGap + Epsilon;
+                if (skipCompliant && !hard)
                 {
-                    if (!VerticalOverlap(state, i, p)) continue;
-                    var required = state.X[p] + problem.Nodes[p].Width + columnGap;
-                    if (required > floor) floor = required;
+                    range.Update(state.Y[i], state.Y[i] + height, state.X[i] + node.Width);
+                    continue;
                 }
 
-                var proposed = floor;
+                var floor = state.X[i];
+                var required = maxRight + columnGap;
+                if (required > floor) floor = required;
 
+                var proposed = floor;
                 var ceiling = double.PositiveInfinity;
-                foreach (var p in band.Items)
+                foreach (var p in band.Pinned)
                 {
-                    if (p == i || !problem.Nodes[p].IsPinned) continue;
                     if (state.X[p] < state.X[i] - Epsilon) continue;
                     if (!VerticalOverlap(state, i, p)) continue;
                     var candidate = state.X[p] - columnGap - node.Width;
@@ -214,7 +219,6 @@ public sealed class TileSeparationStage : IWorkflowLayoutStage
                     proposed = Math.Max(floor, ceiling);
                 }
 
-                var hard = HasHorizontalViolation(state, i, band.Members, tileIndex, columnGap);
                 var decision = new WorkflowLayoutPositionDecision(
                     i, state.X[i], state.Y[i], proposed, state.Y[i],
                     node.IsPinned, hard, tolerance, WorkflowLayoutAxis.Horizontal);
@@ -223,41 +227,117 @@ public sealed class TileSeparationStage : IWorkflowLayoutStage
                     state.X[i] = proposed;
                 }
 
-                placed.Add(i);
+                range.Update(state.Y[i], state.Y[i] + height, state.X[i] + node.Width);
             }
         });
     }
 
-    private static bool HasVerticalViolation(
-        WorkflowLayoutState state, int index, HashSet<int> members,
-        LayoutTileIndex tileIndex, double rowGap)
+    // 一个 band 内的 1D 区间索引：range chmax 更新、range max 查询。
+    // placed 节点的底边（垂向）或右边缘（水平）只升不降，查询 O(log n)。
+    private sealed class RangeMax
     {
-        var bounds = Rectangle(state, index);
+        private double[] _coords = [];
+        private double[] _max = [];
+        private double[] _lazy = [];
+        private int _unique;
+        private int _leaves;
 
-        foreach (var other in tileIndex.QueryHalo(bounds, 1))
+        public void Build(List<int> items, WorkflowLayoutState state, bool vertical)
         {
-            if (other == index || !members.Contains(other)) continue;
-            if (!HorizontalOverlap(state, index, other)) continue;
-            if (VerticalGap(state, index, other) < rowGap - Epsilon) return true;
+            var count = items.Count;
+            var coords = new double[count * 2];
+            for (var i = 0; i < count; i++)
+            {
+                var index = items[i];
+                var node = state.Problem.Nodes[index];
+                var start = vertical ? state.X[index] : state.Y[index];
+                var length = vertical ? node.Width : node.Height;
+                coords[i * 2] = start;
+                coords[i * 2 + 1] = start + length;
+            }
+
+            Array.Sort(coords);
+            var unique = 0;
+            for (var i = 0; i < coords.Length; i++)
+            {
+                if (i > 0 && coords[i] == coords[unique - 1]) continue;
+                coords[unique++] = coords[i];
+            }
+
+            _coords = coords;
+            _unique = unique;
+            _leaves = unique > 1 ? unique - 1 : 0;
+            var size = Math.Max(1, _leaves * 4);
+            if (_max.Length < size)
+            {
+                _max = new double[size];
+                _lazy = new double[size];
+            }
+
+            for (var i = 0; i < size; i++)
+            {
+                _max[i] = double.NegativeInfinity;
+                _lazy[i] = double.NegativeInfinity;
+            }
         }
 
-        return false;
-    }
-
-    private static bool HasHorizontalViolation(
-        WorkflowLayoutState state, int index, HashSet<int> members,
-        LayoutTileIndex tileIndex, double columnGap)
-    {
-        var bounds = Rectangle(state, index);
-
-        foreach (var other in tileIndex.QueryHalo(bounds, 1))
+        public double Query(double start, double end)
         {
-            if (other == index || !members.Contains(other)) continue;
-            if (!VerticalOverlap(state, index, other)) continue;
-            if (HorizontalGap(state, index, other) < columnGap - Epsilon) return true;
+            var left = IndexOf(start);
+            var right = IndexOf(end);
+            return left < right ? Query(1, 0, _leaves, left, right) : double.NegativeInfinity;
         }
 
-        return false;
+        public void Update(double start, double end, double value)
+        {
+            var left = IndexOf(start);
+            var right = IndexOf(end);
+            if (left < right) Update(1, 0, _leaves, left, right, value);
+        }
+
+        private int IndexOf(double value)
+        {
+            var low = 0;
+            var high = _unique - 1;
+            while (low <= high)
+            {
+                var mid = low + ((high - low) >> 1);
+                if (_coords[mid] < value) low = mid + 1;
+                else if (_coords[mid] > value) high = mid - 1;
+                else return mid;
+            }
+
+            return low;
+        }
+
+        private double Query(int node, int left, int right, int queryLeft, int queryRight)
+        {
+            if (queryLeft <= left && right <= queryRight) return _max[node];
+
+            var mid = (left + right) >> 1;
+            var result = _lazy[node];
+            if (queryLeft < mid) result = Math.Max(result, Query(node * 2, left, mid, queryLeft, queryRight));
+            if (mid < queryRight) result = Math.Max(result, Query(node * 2 + 1, mid, right, queryLeft, queryRight));
+            return result;
+        }
+
+        private void Update(int node, int left, int right, int queryLeft, int queryRight, double value)
+        {
+            if (queryLeft <= left && right <= queryRight)
+            {
+                if (value > _max[node]) _max[node] = value;
+                if (value > _lazy[node]) _lazy[node] = value;
+                return;
+            }
+
+            var mid = (left + right) >> 1;
+            if (queryLeft < mid) Update(node * 2, left, mid, queryLeft, queryRight, value);
+            if (mid < queryRight) Update(node * 2 + 1, mid, right, queryLeft, queryRight, value);
+
+            var best = Math.Max(_max[node * 2], _max[node * 2 + 1]);
+            if (_lazy[node] > best) best = _lazy[node];
+            _max[node] = best;
+        }
     }
 
     private static bool HorizontalOverlap(WorkflowLayoutState state, int a, int b)
@@ -319,18 +399,37 @@ public sealed class TileSeparationStage : IWorkflowLayoutStage
         var repairs = 0;
         var passes = 0;
         var unresolvedPinned = 0;
+        var seen = new HashSet<int>();
+        var candidates = new List<int>();
+        var index = new LayoutTileIndex(tileSize, originX, originY);
 
         for (var pass = 0; pass < maxPasses; pass++)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
 
-            var index = BuildTileIndex(state, tileSize, originX, originY);
+            PopulateIndex(state, index);
             var repairedThisPass = 0;
             var pinnedThisPass = 0;
 
             for (var i = 0; i < problem.Nodes.Count; i++)
             {
-                var candidates = new List<int>(index.QueryHalo(Rectangle(state, i), 0));
+                candidates.Clear();
+                index.GetCellRange(
+                    Rectangle(state, i), 0,
+                    out var minX, out var minY, out var maxX, out var maxY);
+                seen.Clear();
+                for (var x = minX; x < maxX; x++)
+                {
+                    for (var y = minY; y < maxY; y++)
+                    {
+                        if (!index.TryGetBucket(x, y, out var bucket)) continue;
+                        foreach (var j in bucket)
+                        {
+                            if (seen.Add(j)) candidates.Add(j);
+                        }
+                    }
+                }
+
                 candidates.Sort();
 
                 foreach (var j in candidates)
@@ -464,19 +563,18 @@ public sealed class TileSeparationStage : IWorkflowLayoutStage
         };
     }
 
-    private static LayoutTileIndex BuildTileIndex(
-        WorkflowLayoutState state, double tileSize, double originX, double originY)
+    private static void PopulateIndex(WorkflowLayoutState state, LayoutTileIndex index)
     {
         var problem = state.Problem;
-        var index = new LayoutTileIndex(tileSize, originX, originY);
+        index.Clear();
         for (var i = 0; i < problem.Nodes.Count; i++)
         {
             index.Add(i, Rectangle(state, i));
         }
-        return index;
     }
 
-    private static List<Band> BuildBands(WorkflowLayoutState state, LayoutTileIndex index, bool vertical)
+    private static List<Band> BuildBands(
+        WorkflowLayoutState state, double tileSize, double originX, double originY, bool vertical)
     {
         var problem = state.Problem;
         var map = new Dictionary<int, Band>();
@@ -484,10 +582,11 @@ public sealed class TileSeparationStage : IWorkflowLayoutStage
         for (var i = 0; i < problem.Nodes.Count; i++)
         {
             var node = problem.Nodes[i];
-            var cell = index.CellOf(
-                state.X[i] + (node.Width * 0.5d),
-                state.Y[i] + (node.Height * 0.5d));
-            var key = vertical ? cell.X : cell.Y;
+            var centreX = state.X[i] + (node.Width * 0.5d);
+            var centreY = state.Y[i] + (node.Height * 0.5d);
+            var key = vertical
+                ? (int)Math.Floor((centreX - originX) / tileSize)
+                : (int)Math.Floor((centreY - originY) / tileSize);
 
             if (!map.TryGetValue(key, out var band))
             {
@@ -496,7 +595,7 @@ public sealed class TileSeparationStage : IWorkflowLayoutStage
             }
 
             band.Items.Add(i);
-            band.Members.Add(i);
+            if (node.IsPinned) band.Pinned.Add(i);
         }
 
         var bands = new List<Band>(map.Values);
@@ -537,6 +636,6 @@ public sealed class TileSeparationStage : IWorkflowLayoutStage
     {
         public int Key { get; } = key;
         public List<int> Items { get; } = [];
-        public HashSet<int> Members { get; } = [];
+        public List<int> Pinned { get; } = [];
     }
 }

@@ -23,6 +23,7 @@ public class LayoutPipelineTests
             MaxSweeps = 4,
             ParallelThreshold = 1,
             PositionTolerance = 0,
+            MeasureCost = true,
         };
 
         var serial = LayoutTestKit.Solve(tree, out _, options, parallel: false);
@@ -115,6 +116,7 @@ public class LayoutPipelineTests
             RowGap = 32,
             ColumnGap = 64,
             PositionTolerance = 0,
+            MeasureCost = true,
             // 代价测试要固定几何：对齐阶段会把单子边拉成同一条中心线，原来的交叉就没了。
             Pinned = _ => true,
         };
@@ -211,6 +213,7 @@ public class LayoutPipelineTests
             TileSize = 128,
             MaxSweeps = 2,
             PositionTolerance = 0,
+            MeasureCost = true,
         };
 
         var solution = LayoutTestKit.Solve(tree, out _, options);

@@ -320,9 +320,9 @@ WorkflowLayoutProblemBuilder.Build(tree, options)      ← 唯一读模型的一
 - 阶段只读快照、写 `state` 数组；**不许读模型、视图或 `Problem.Sources`**（后者只给 applier）。
 - 快照跳过世界几何非有限的节点及其边，原始下标记在 `WorkflowLayoutProblem.SkippedIndices`；`Sources` 与过滤后的节点逐位对齐。
 - 两次 band 扫描之后还有一次**全局正面积重叠修复**（tile 索引、确定性 mover、最小位移轴、迭代上限）；pinned-pinned 保留并在诊断里说明。band 局部判定看不到「跨列且跨行」的重叠，这一遍是兜底。
-- 代价只读 solved 数组（交叉用 solved 中心线，不读已发布曲线），重叠/交叉走临时 `LayoutTileIndex` 网格；`WorkflowLayoutOptions.MeasureCost` 可在超大图上关掉这两项。
+- 代价只读 solved 数组（交叉用 solved 中心线，不读已发布曲线），重叠/交叉走临时 `LayoutTileIndex` 网格；`WorkflowLayoutOptions.MeasureCost` 默认关闭，需要诊断的小图显式打开。分离段先做硬判定，无硬违规的节点跳过 `placed` 扫描；tile 索引的桶表跨轮复用。
 - `WorkflowLayoutApplier.Apply` 会核对节点的当前 anchor/layer/父树是否仍等于快照；不一致的节点跳过并计入 `WorkflowLayoutResult.SkippedCount`，不覆盖 Solve 之后的并发改动。
-- **默认两段**：`HierarchyAlignmentStage` 按拓扑序自顶向下写规范位置 —— 扇出组（父 + 2 个以上子）子列左边缘 = 父右边缘 + `ColumnGap`，以父垂心为中心按 `RowGap` 堆叠，子序取快照出边顺序；扇入合流点（2 个以上父）垂直中心 = 父组包围盒中心，左边缘 = 最右父右边缘 + `ColumnGap`；单子边垂直中心 = 父中心，左边缘 = 父右边缘 + `ColumnGap`。扇出优先于后两条，组内有 pinned 子则整组跳过。`TileSeparationStage` 只做冲突投影 —— tile 切块（中心归格，查询带 1 格 halo）→ 列带垂向扫描 → 行带水平扫描 → 按 `MaxSweeps` 重复，不夹取，允许负方向生长。
+- **默认两段**：`HierarchyAlignmentStage` 先按「最深父节点 + 1」定层（源为 0），再逐层写规范位置 —— 扇出组（父 + 2 个以上**下一层**子）子列左边缘 = 父右边缘 + `ColumnGap`，以父垂心为中心按 `RowGap` 堆叠，子序取快照出边顺序；扇入合流点（2 个以上父）垂直中心 = 父组包围盒中心，左边缘 = 最右父右边缘 + `ColumnGap`；单子边垂直中心 = 父中心，左边缘 = 父右边缘 + `ColumnGap`。跨层长边和「另一个父节点更靠右」的孩子不进扇出组，由自己的最深父节点定位，避免反向边；长边源（`hasLongOutgoing`）的下一层分支抬到中心线之上，跨层合流点贴最深父节点朝更浅父节点一侧让开一行，长边走廊里因此没有主链卡片；扇出优先于扇入/单子，组内有 pinned 子则整组跳过。`TileSeparationStage` 只做冲突投影 —— 中心格分带 → 带内 1D 区间线段树（range chmax + range max）维护底边/右边缘 → 列带垂向扫描 → 行带水平扫描 → 按 `MaxSweeps` 重复，不夹取，允许负方向生长；跨带的正面积重叠仍由 tile 索引的全局修复兜底。
 - **从指定节点开始**：`WorkflowLayoutOptions.StartNode` 非空时，只把沿 `Traversal`、`MaxDepth` 可达的节点当可动集，其余有限节点作为 pinned 障碍；起点默认固定（`PinStartNode`），布局从它向外长。`StartNode` 必须在树内且几何有限，否则 builder 抛 `ArgumentException`。
 - `PositionTolerance` 同时约束两段：`0` 表示严格规范位置（对齐段总写计算位置，分离段只修硬违规）；大于 `0` 时扇出组全员在容差内且保持最小间距就不动，单子/扇入节点的中心偏差不超过容差也不动，分离段的软位移只在超出容差时执行。**硬违规永远修**，pinned 永不移动。分离段没有远距离软目标，因此不需要额外的位移上限。
 - **Agent 面**：Core.Extension 的 `WorkflowAgentToolkit` 在 `WorkflowToolCategory.Layout` 下注册 `GetLayoutInfo` / `PreviewLayout` / `ArrangeLayout`。三者都走 `Tree.Arrange`，用的是树 helper 上注册的 solver（自定义实现也覆盖）；`PreviewLayout` 只是 `Options.DryRun`。
