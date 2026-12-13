@@ -6,14 +6,19 @@ namespace VeloxDev.WorkflowSystem;
 /// the <b>solved</b> rectangles — each edge is the straight segment between its nodes' solved centres — so a
 /// node that moved during the solve changes the count. Published view curves are deliberately not read: they
 /// describe the pre-layout drawing and would answer a different question.</para>
-/// <para>Overlap and crossing pairs are found through temporary <see cref="LayoutTileIndex"/> instances
-/// rather than an all-pairs walk. A very large graph can disable both counts with
-/// <see cref="WorkflowLayoutOptions.MeasureCost"/>; displacement and content bounds remain linear and are
-/// always reported.</para>
+/// <para>Overlap pairs use a temporary tile index. Crossing pairs use a separate segment index whose cells
+/// are four times coarser and are filled by walking each centre line (DDA), not by inserting its whole AABB.
+/// Each bucket records the sender and receiver shared by its entries, so a query whose edge shares that
+/// endpoint skips the bucket wholesale — the star's long edges never enumerate their mutual pairs. A very
+/// large graph can still disable both counts with <see cref="WorkflowLayoutOptions.MeasureCost"/>; displacement
+/// and content bounds remain linear and are always reported.</para>
 /// </remarks>
 public sealed class DefaultWorkflowLayoutCost : IWorkflowLayoutCost
 {
     private const double Epsilon = 1e-9d;
+
+    // 线段索引用更粗的格子：长边穿过的格子数少一个量级，桶里又只有真正穿过的线段。
+    private const double SegmentTileScale = 4d;
 
     /// <inheritdoc />
     public WorkflowLayoutCostBreakdown Measure(
@@ -99,13 +104,16 @@ public sealed class DefaultWorkflowLayoutCost : IWorkflowLayoutCost
         var edges = state.Problem.Edges;
         if (edges.Count < 2) return 0;
 
-        var index = new LayoutTileIndex(TileSize(state), 0d, 0d);
+        var tileSize = TileSize(state) * SegmentTileScale;
+        var index = new LayoutTileIndex(tileSize, 0d, 0d);
         var segments = new Segment[edges.Count];
         for (var i = 0; i < edges.Count; i++)
         {
             var segment = CentreLine(state, edges[i]);
             segments[i] = segment;
-            index.Add(i, segment.Bounds);
+            var edge = edges[i];
+            TraverseCells(segment.Ax, segment.Ay, segment.Bx, segment.By, tileSize,
+                (x, y) => index.AddCell(x, y, i, edge.Sender, edge.Receiver));
         }
 
         var crossings = 0;
@@ -114,15 +122,79 @@ public sealed class DefaultWorkflowLayoutCost : IWorkflowLayoutCost
         {
             context.CancellationToken.ThrowIfCancellationRequested();
 
-            foreach (var j in index.QueryHalo(segments[i].Bounds, 1, seen))
+            var edge = edges[i];
+            index.GetCellRange(segments[i].Bounds, 1, out var minX, out var minY, out var maxX, out var maxY);
+            seen.Clear();
+            for (var x = minX; x < maxX; x++)
             {
-                if (j <= i) continue;
-                if (ShareEndpoint(edges[i], edges[j])) continue;
-                if (SegmentsCross(segments[i], segments[j])) crossings++;
+                for (var y = minY; y < maxY; y++)
+                {
+                    if (!index.TryGetBucket(x, y, out var bucket, out var tagA, out var tagB)) continue;
+
+                    // 整个格子的线段都共享这条边的某个端点：任何一对都不可能是真交叉，整格跳过。
+                    if (tagA == edge.Sender || tagA == edge.Receiver
+                        || tagB == edge.Sender || tagB == edge.Receiver)
+                    {
+                        continue;
+                    }
+
+                    foreach (var j in bucket)
+                    {
+                        if (!seen.Add(j) || j <= i) continue;
+                        if (ShareEndpoint(edge, edges[j])) continue;
+                        if (SegmentsCross(segments[i], segments[j])) crossings++;
+                    }
+                }
             }
         }
 
         return crossings;
+    }
+
+    // 线段占格：只把线段真正穿过的格子登记进索引，AABB 里其余格子不产生假候选。
+    private static void TraverseCells(
+        double ax, double ay, double bx, double by, double tileSize, Action<int, int> visit)
+    {
+        var x0 = ax / tileSize;
+        var y0 = ay / tileSize;
+        var x1 = bx / tileSize;
+        var y1 = by / tileSize;
+
+        var cellX = (int)Math.Floor(x0);
+        var cellY = (int)Math.Floor(y0);
+        var endX = (int)Math.Floor(x1);
+        var endY = (int)Math.Floor(y1);
+
+        var dx = x1 - x0;
+        var dy = y1 - y0;
+        var stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+        var stepY = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+        var deltaX = stepX == 0 ? double.PositiveInfinity : Math.Abs(1d / dx);
+        var deltaY = stepY == 0 ? double.PositiveInfinity : Math.Abs(1d / dy);
+        var maxX = stepX == 0
+            ? double.PositiveInfinity
+            : (stepX > 0 ? cellX + 1 - x0 : x0 - cellX) / Math.Abs(dx);
+        var maxY = stepY == 0
+            ? double.PositiveInfinity
+            : (stepY > 0 ? cellY + 1 - y0 : y0 - cellY) / Math.Abs(dy);
+
+        var guard = Math.Abs(endX - cellX) + Math.Abs(endY - cellY) + 2;
+        for (var step = 0; step <= guard; step++)
+        {
+            visit(cellX, cellY);
+            if (cellX == endX && cellY == endY) break;
+
+            if (maxX < maxY)
+            {
+                cellX += stepX;
+                maxX += deltaX;
+            }
+            else
+            {
+                cellY += stepY;
+                maxY += deltaY;
+            }
+        }
     }
 
     private static Segment CentreLine(WorkflowLayoutState state, WorkflowLayoutEdge edge)

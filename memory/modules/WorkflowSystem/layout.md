@@ -106,8 +106,8 @@ WorkflowLayoutEx.Arrange(node, options)                 ← 从 Parent 找 tree 
 ## 六、代价：只读 solved 几何，网格粗筛
 
 - `DefaultWorkflowLayoutCost` **不读任何已发布曲线**。每条边用解后的节点矩形中心连成一条线段（`CentreLine`），交叉数就是这些 solved 线段之间的真交叉；节点被布局移动后计数随之变化。`CrossingsApproximate` 因此为 `true`（它描述「中心线近似」，不是「视图曲线」）。
-- 重叠与交叉都用临时 `LayoutTileIndex` 粗筛：重叠查节点矩形所在的格（正面积重叠必共享至少一格）；交叉把每条 solved 线段的 AABB 入格、查询同格 + 1 格邻格，只对候选对做精确判交。**没有 O(n²) 全对，也没有曲线段两两比较。**
-- `WorkflowLayoutOptions.MeasureCost`（默认 `false`）控制重叠/交叉计数；位移与内容包围盒仍线性计算并始终返回，`WorkflowLayoutCostBreakdown.CostMeasured` 区分「没有量」与「量了是 0」。计数只是诊断，没有阶段读它；1 万级图上交叉计数会退化到 O(V²)–O(V³)（每条边按 AABB 枚举 tile，长边共享源节点附近的桶），默认关闭；需要诊断的小图显式打开。
+- 重叠用临时 `LayoutTileIndex` 查节点矩形所在的格（正面积重叠必共享至少一格）。交叉用独立的线段索引：格子是 `TileSize × 4`，按 DDA 只登记线段穿过的格（不是整个 AABB）；查询同格 + 1 格邻格，只对候选对做精确判交。每个格记录全员共享的 sender/receiver，查询边命中该端点时整格跳过。
+- `WorkflowLayoutOptions.MeasureCost`（默认 `false`）控制重叠/交叉计数；位移与内容包围盒仍线性计算并始终返回，`WorkflowLayoutCostBreakdown.CostMeasured` 区分「没有量」与「量了是 0」。计数只是诊断，没有阶段读它。实测星形 8k 的交叉计数从约 229 s 降到约 0.3 s，分层 12k 从约 155 s 降到约 1.9 s；剩余成本主要随真交叉数增长（分层 12k 约 390 万对）。默认关闭，需要诊断时显式打开。
 - 共享端点的边对不算交叉；只认**真交叉**（端点相接、共线重叠都不算）。
 - 交叉数**不参与任何位置决策**；两个阶段都不读 cost。
 
@@ -146,7 +146,7 @@ WorkflowLayoutEx.Arrange(node, options)                 ← 从 Parent 找 tree 
 - **非有限几何必须在 builder 里过滤，不能在阶段里修**：`NaN` 坐标进了 tile 索引或 band 会把整组结果污染成 `NaN`，`WorkflowBounds` 的比较也随之失真。过滤在 `WorkflowLayoutProblemBuilder.Build`；被跳过节点的原始下标在 `SkippedIndices`，`Sources` 是过滤后的列表 —— applier 只能用过滤后的下标，别拿原始 `tree.Nodes` 下标去索引。边只要端点在跳过集合里就一并丢弃。
 - **`MeasureCost = false` 不是「零代价」**：此时 `CostMeasured = false` 且 `Crossings = 0` 是刻意的，不能把 0 当成「零交叉」。默认关闭；需要计数的小图（如 `LargeGraph_CostStaysLocalAndOverlapIsZero`，500 节点 / 200 边）在选项里显式打开。
 - **不要为了「更准」把 `ILinkHitTestable.Curve` 读回 cost**：曲线是布局前视图发布的旧几何，读它等于拿旧答案冒充 solved；`WorkflowLayoutPipeline.Solve` 承诺只读快照。若以后确实需要输入基线，在 builder 的调用线程一次性快照并单独命名，不能复用 `Crossings`。
-- **`LayoutTileIndex` 也被 cost 复用**：它按矩形入格，零宽/零高的线段 AABB 也能入格（`max(min + 1, ceil(...))`），所以中心线近似不需要第二套线段网格。
+- **重叠与交叉用两套格子**：重叠计数用节点矩形格（`LayoutTileIndex`）；交叉计数用 4× 粗的独立线段索引（DDA 插入 + 端点标签）。不要把线段的 AABB 塞进重叠格，那会让星形图的长边把源节点附近的桶撑爆。
 - **tolerance 与硬违规的次序**：阶段先算 `hard`，再问策略；策略只决定「软对齐要不要做」，不能决定「硬违规要不要修」。
 - **applier 的世界帧**：`StandardSetAnchor` 收世界坐标，快照 `problem.Nodes[i].X/Y` 也是世界坐标；不要在 applier 里再乘 `Layout.Scale`（那是 `StandardMove` 的语义，不是这里）。
 
