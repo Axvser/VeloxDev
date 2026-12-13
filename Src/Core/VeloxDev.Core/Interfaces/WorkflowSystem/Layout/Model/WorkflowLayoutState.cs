@@ -58,7 +58,8 @@ public sealed class WorkflowLayoutState
     /// <summary>The current world-space top edges.</summary>
     public double[] Y { get; }
 
-    /// <summary>Reserved for a layering stage: the rank of each node.</summary>
+    /// <summary>The rank of each node: its deepest parent's rank plus one, sources at zero.</summary>
+    /// <remarks>Written by <see cref="HierarchyAlignmentStage"/>; later stages may read it.</remarks>
     public int[] Rank { get; }
 
     /// <summary>Reserved for an ordering stage: the position of each node inside its rank.</summary>
