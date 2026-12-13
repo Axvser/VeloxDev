@@ -23,7 +23,7 @@
 		<PackageReference Include="ModelContextProtocol" Version="2.4.1" />
 		<ProjectReference Include="../../Core/VeloxDev.Core/VeloxDev.Core.csproj" Condition="'$(Configuration)' == 'Debug' Or '$(VeloxDevLocalCore)' == 'true'" />
 		<ProjectReference Include="../VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj" Condition="'$(Configuration)' == 'Debug' Or '$(VeloxDevLocalCore)' == 'true'" />
-		<PackageReference Include="VeloxDev.Core" Version="15.0.0" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
+		<PackageReference Include="VeloxDev.Core" Version="15.0.24" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
 		<PackageReference Include="VeloxDev.Extensions.Execution" Version="15.0.0" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
 	</ItemGroup>
 
