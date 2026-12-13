@@ -1,7 +1,7 @@
 # WorkflowSystem 自动布局（扇出规范化 + 分离投影）
 
 > 负责「节点自动布局」的管道：契约在 `Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Layout/`，实现在 `Src/Core/VeloxDev.Core/WorkflowSystem/Layout/`，测试在 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/Layout/`。
-> 实现两件事：**层级对齐**（`HierarchyAlignmentStage`：扇出组、扇入合流点、单子边）与**坐标后的分离约束投影**（`TileSeparationStage`）。没有 Sugiyama 分层、没有层内排序、没有正交走线；管道与数据模型按可替换阶段立起来。
+> 实现两件事：**层级对齐**（`HierarchyAlignmentStage`：按最深父节点定层、扇出组、扇入合流点、单子边）与**坐标后的分离约束投影**（`TileSeparationStage`）。没有 Sugiyama 分层、没有层内排序、没有正交走线；管道与数据模型按可替换阶段立起来。
 
 ## 一、命名空间必须是 `VeloxDev.WorkflowSystem`，不能是 `.Layout`
 
@@ -38,7 +38,7 @@ WorkflowLayoutEx.Arrange(node, options)                 ← 从 Parent 找 tree 
 
 - `WorkflowLayoutProblem.Sources` 只给 applier；**阶段与 cost 都不许碰它**。快照里也不再有链接引用（`WorkflowLayoutEdge` 只有两个下标），所以求解过程完全没有回读模型的路径。
 - `WorkflowLayoutProblemBuilder.Build` 会跳过世界几何非有限的节点（`NaN`/`Infinity` 的 anchor 或 size，典型是视图还没测量的节点）以及落在它们身上的边；原始下标记在 `WorkflowLayoutProblem.SkippedIndices`，`Sources` 与过滤后的 `Nodes` 仍逐位对齐，applier 的下标因此不变。
-- `WorkflowLayoutState` 的 `Rank` / `Order` / `RouteX` / `RouteY` 是给后续阶段预留的数组，当前阶段不写。`Rank`/`Order` 初值 `-1`，route 初值 `NaN`。
+- `WorkflowLayoutState` 的 `Rank` 由 `HierarchyAlignmentStage` 写入（`最深父节点 + 1`，源为 `0`）；`Order` / `RouteX` / `RouteY` 仍是给后续阶段预留、当前不写的数组。`Rank`/`Order` 初值 `-1`，route 初值 `NaN`。
 - 阶段只看 `Options` 与快照；并行时只读自己的 band、写自己的节点。
 
 ## 三、默认两段：先对齐层级，再解冲突
@@ -47,15 +47,17 @@ WorkflowLayoutEx.Arrange(node, options)                 ← 从 Parent 找 tree 
 
 ### 3.1 `HierarchyAlignmentStage`：写规范位置
 
-自顶向下按拓扑序处理，**父节点先定稿，子节点再对齐**。三条规则，优先级从高到低：
+**先定层，再按层推进**：节点的层号 = 最深父节点的层号 + 1（源为 `0`；环上剩余节点按「父节点都已定层则收下，整轮无进展按最小下标破环」处理）。第 `r` 层只在上一步已定稿的第 `r-1` 层之上摆放，因此同一层的父节点在扇出判定前都已落定。三条规则，优先级从高到低：
 
-1. **扇出组**（父节点有 2 个以上子节点）：子列左边缘 = 父右边缘 + `ColumnGap`；整组以父的垂直中心为中心，按子高 + `RowGap` 堆叠。子序取**快照出边顺序**，不取当前 Y。
-2. **扇入合流点**（节点有 2 个以上父节点）：垂直中心 = 父组**整体包围盒中心**（`min top` 与 `max bottom` 的中点），不是各父中心值的平均 —— 高度不一时前者才是视觉中心线；左边缘 = 最右父节点的右边缘 + `ColumnGap`。
-3. **单子边**（节点恰好 1 个父节点）：垂直中心 = 父节点的垂直中心；左边缘 = 父右边缘 + `ColumnGap`。
+1. **扇出组**（父节点有 2 个以上**下一层**子节点）：子列左边缘 = 父右边缘 + `ColumnGap`；整组以父的垂直中心为中心，按子高 + `RowGap` 堆叠。父节点有跨层出边时整组抬到父中心线之上（组底 = 父中心 - `RowGap`）。子序取**快照出边顺序**，不取当前 Y。
+2. **扇入合流点**（节点有 2 个以上父节点）：同一层父节点取**整体包围盒中心**（`min top` 与 `max bottom` 的中点），不是各父中心值的平均 —— 高度不一时前者才是视觉中心线；跨层父节点贴着最深父节点、朝更浅父节点所在的一侧让开一行（下侧：最深父底 + `RowGap`；上侧：最深父顶 - 自身高 - `RowGap`）。左边缘 = 最右父节点的右边缘 + `ColumnGap`。
+3. **单子边**（节点恰好 1 个父节点）：垂直中心 = 父节点的垂直中心；父节点有跨层出边时子节点底边 = 父中心 - `RowGap`；左边缘 = 父右边缘 + `ColumnGap`。
 
 规则细节：
 
-- **扇出优先**：属于「父节点有 2 个以上子节点」的节点不再按自己的父节点重新居中。
+- **长边走廊**：有跨层出边的节点（`hasLongOutgoing`）的下一层分支整体抬到它的中心线之上；跨层合流点贴在最深父节点旁一行。两条配合，长边从源节点中心线水平出去时，经过的整行没有主链卡片。
+- **扇出只收下一层、且没有更靠右父节点的孩子**：跨层长边（典型是次要输入 `图片源 → 深层合流点`）由自己的最深父节点定位；另一个父节点的右边缘更靠右时也不进组。`CollectFanOutGroup` 执行这两条过滤。
+- **扇出优先**：扇出组的孩子按组位置摆放，不按自己的父节点居中；`CollectFanOutGroup` 的 `claimed` 保证一个孩子只归一个组。
 - **容差**：`PositionTolerance = 0` 时总是写目标；大于 `0` 时，扇出组全员在容差内且保持最小间距就整组不动，单子/扇入节点的中心偏差不超过容差就不动。
 - **pinned**：扇出组里任一子节点 pinned，整组跳过（固定成员凑不出规范中心），交给分离段；单子/扇入节点自身 pinned 则不写。
 - **X 也走规范列**：扇入与单子规则同时写左边缘，目标分别是「最右父右边缘 + `ColumnGap`」与「父右边缘 + `ColumnGap`」。X/Y 的容差**按轴独立**判断：一轴在容差内只保留那一轴，另一轴仍可对齐。
@@ -63,16 +65,17 @@ WorkflowLayoutEx.Arrange(node, options)                 ← 从 Parent 找 tree 
 
 ### 3.2 `TileSeparationStage`：只解冲突
 
-1. **切块**：以快照 `ContentBounds` 左上角为原点、`Options.TileSize`（默认 `256`）为边长建 `LayoutTileIndex`（复用 `CellKey`）。节点按**中心**归唯一格；邻域查询用 `QueryHalo(rect, halo: 1)`。
+1. **分带**：以快照 `ContentBounds` 左上角为原点、`Options.TileSize`（默认 `256`）为边长，按节点**中心**归唯一格；同一列格（垂向）或同一行格（水平）的节点组成 band。band 内用 `RangeMax` 线段树（range chmax + range max）维护已放置节点的底边（垂向）/右边缘（水平），每次查询 O(log n)；band 的构建与排序每轮 O(n log n)。
 2. **band 是并行单位**：列带 = 中心格 `CellKey.X` 相同的一组节点；行带 = `CellKey.Y` 相同。`ParallelThreshold`（默认 `64`）按**带数**计；串行与并行写的是不相交节点，结果逐位相同。
 3. **垂向**：每个列带按 Y 从上到下，**从节点自己的当前 Y 起步**（没有额外的垂向对齐目标）：
    - 只和**水平区间相交**的已放置邻居拉开 `RowGap`；
    - 下方的钉住节点当**天花板**：能塞就上移避开，塞不下就保留冲突（钉住的不许动，见 §八）；
    - 当前是否硬违规由 band 内邻居判定，硬违规**无视策略**必须移动。
 4. **水平**：每个行带按 X 从左到右，**从节点自己的当前 X 起步**（没有按父右边缘对齐的目标），只和**垂直区间相交**的已放置邻居拉开 `ColumnGap`；钉住/硬违规判断同垂向。
-5. **重复**：`MaxSweeps`（默认 `8`，小于 1 当 1）轮「垂向 + 水平」；每轮结束比较数组最大位移，`≤ 1e-6` 就停。两轮之间重建 tile 索引与 band（位置变了）。
-6. **不夹取**：两个方向都允许越出原内容包围盒；`DefaultWorkflowLayoutCost` 的 `Bounds` 是解后矩形的并集，可能比 `problem.ContentBounds` 更大或更负。
-7. **全局硬重叠补救**：两次扫描都是 band 局部的 —— 中心既不在同一列带、也不在同一行带的两个重叠矩形会被两边一起漏掉。sweeps 结束后 `ResolveGlobalOverlaps` 用 tile 索引收集正面积重叠对，选确定性 mover（一方 pinned 就动另一方；两枚都 pinned 则保留并报诊断），沿右/左/下/上四个候选里**绝对位移最小**的轴推到满足 `Row/ColumnGap`。硬违规不看 `PositionTolerance`，pinned 永不为 mover；迭代上限 `max(4, MaxSweeps)`，修复对数与轮数写进 diagnostics（"Global overlap repair …"）。
+5. **重复**：`MaxSweeps`（默认 `8`，小于 1 当 1）轮「垂向 + 水平」；每轮结束比较数组最大位移，`≤ 1e-6` 就停。两轮之间重建 band 与带内线段树（位置变了）；全局修复的 tile 索引对象和桶表跨轮复用（`LayoutTileIndex.Clear`），不重新分配。
+6. **无硬违规直接跳过**：线段树查询同时给出「X/Y 区间相交的最大底边/右边缘」，它决定 floor 与硬违规；没有硬违规时 floor 必然等于当前坐标、策略也不会移动，pinned ceiling 扫描也不做；硬违规才推开。
+7. **不夹取**：两个方向都允许越出原内容包围盒；`DefaultWorkflowLayoutCost` 的 `Bounds` 是解后矩形的并集，可能比 `problem.ContentBounds` 更大或更负。
+8. **全局硬重叠补救**：两次扫描都是 band 局部的 —— 中心既不在同一列带、也不在同一行带的两个重叠矩形会被两边一起漏掉。sweeps 结束后 `ResolveGlobalOverlaps` 用 tile 索引收集正面积重叠对，选确定性 mover（一方 pinned 就动另一方；两枚都 pinned 则保留并报诊断），沿右/左/下/上四个候选里**绝对位移最小**的轴推到满足 `Row/ColumnGap`。硬违规不看 `PositionTolerance`，pinned 永不为 mover；迭代上限 `max(4, MaxSweeps)`，修复对数与轮数写进 diagnostics（"Global overlap repair …"）。
 
 数字都在 `WorkflowLayoutOptions` 的默认值里（`TileSize=256`、`ColumnGap=64`、`RowGap=32`、`MaxSweeps=8`、`ParallelThreshold=64`、`PositionTolerance=8`）。
 
@@ -104,7 +107,7 @@ WorkflowLayoutEx.Arrange(node, options)                 ← 从 Parent 找 tree 
 
 - `DefaultWorkflowLayoutCost` **不读任何已发布曲线**。每条边用解后的节点矩形中心连成一条线段（`CentreLine`），交叉数就是这些 solved 线段之间的真交叉；节点被布局移动后计数随之变化。`CrossingsApproximate` 因此为 `true`（它描述「中心线近似」，不是「视图曲线」）。
 - 重叠与交叉都用临时 `LayoutTileIndex` 粗筛：重叠查节点矩形所在的格（正面积重叠必共享至少一格）；交叉把每条 solved 线段的 AABB 入格、查询同格 + 1 格邻格，只对候选对做精确判交。**没有 O(n²) 全对，也没有曲线段两两比较。**
-- `WorkflowLayoutOptions.MeasureCost`（默认 `true`）可整体关掉重叠/交叉计数；位移与内容包围盒仍线性计算并始终返回，`WorkflowLayoutCostBreakdown.CostMeasured` 区分「没有量」与「量了是 0」。
+- `WorkflowLayoutOptions.MeasureCost`（默认 `false`）控制重叠/交叉计数；位移与内容包围盒仍线性计算并始终返回，`WorkflowLayoutCostBreakdown.CostMeasured` 区分「没有量」与「量了是 0」。计数只是诊断，没有阶段读它；1 万级图上交叉计数会退化到 O(V²)–O(V³)（每条边按 AABB 枚举 tile，长边共享源节点附近的桶），默认关闭；需要诊断的小图显式打开。
 - 共享端点的边对不算交叉；只认**真交叉**（端点相接、共线重叠都不算）。
 - 交叉数**不参与任何位置决策**；两个阶段都不读 cost。
 
@@ -125,21 +128,23 @@ WorkflowLayoutEx.Arrange(node, options)                 ← 从 Parent 找 tree 
 
 ## 八、坑
 
-- **并行确定性靠「本轮内不读别的 band」**：分离段每次扫描只读本带已放置的节点，没有跨带的软目标；把某个跨 band 的值读进循环（例如父节点的当前位置）会让串行/并行分叉。`HierarchyAlignmentStage` 整场单线程、按拓扑序，和 band 并行无关。
+- **并行确定性靠「本轮内不读别的 band」**：分离段每次扫描只读本带已放置的节点，没有跨带的软目标；把某个跨 band 的值读进循环（例如父节点的当前位置）会让串行/并行分叉。`HierarchyAlignmentStage` 整场单线程、按层推进，和 band 并行无关。
+- **扇出成员必须按层过滤**：只看「父节点出度 ≥ 2」会把跨层长边（次要输入）拉回源列，产生接收端在发送端左侧的**反向边**；VisionForge 的尺寸测量、缺陷检测、卡号识别、车牌分割教学图都是这个形状。层号取最深父节点 + 1，扇出只收 `rank == 父层 + 1` 的孩子；另一个父节点更靠右时也不收。`CollectFanOutGroup` 是唯一入口。
+- **长边还要有竖直通道**：只修列不修行时，单子边居中 + 跨层合流点取包围盒中心会把主链和次要输入源压在同一行，长边穿过中间卡片（VisionForge 尺寸测量 5 张卡同 `y=380`、车牌 9 张卡同 `y=600`）。`hasLongOutgoing` 把长边源的下一层分支抬到中心线之上，跨层合流点贴最深父节点让开一行。
 - **对齐段不经过策略**：`HierarchyAlignmentStage` 自己判断容差并直接写位置；`TolerancePositionPolicy` 只约束分离段，自定义策略无法阻止规范位置。
 - **组里有 pinned 子就整组跳过**：不要只排除那个 pinned 子、再按规范中心排其余子节点；那样组心会偏移，且下次运行结果不一致。
 - **单子/扇入也写 X**：目标分别是最右父右边缘 + `ColumnGap`、父右边缘 + `ColumnGap`。改回「只读父节点当前 X」或「只改 Y」会让合流点叠在父列里，被分离段往下推开，视觉上不居中。
-- **扇出优先于扇入/单子**：一个节点若同时是扇出组的孩子和多个父节点的合流点，按扇出组的位置走，不再按父组包围盒重新居中。改这个优先级会同时改掉多个已有用例。
-- **硬违规判定是 band 局部的**：垂向只把同列带、水平区间相交的邻居算作违规；跨列的冲突由水平扫的一轮处理。把邻域放宽到所有 halo 邻居会让节点为了「本轴修不好」的冲突而移动，违反「无硬违规不许动」。
+- **扇出优先于扇入/单子**：同时是扇出组孩子和多个父节点合流点的节点按扇出组的位置走，不按父组包围盒居中。这条只对「同层且没有更靠右父节点」的孩子成立；跨层的合流点走扇入。
+- **硬违规判定是 band 局部的**：垂向只把同列带、水平区间相交的邻居算作违规；跨列的冲突由水平扫的一轮处理。线段树只放本 band 的已放置节点；把别的 band 也放进去会让节点为了「本轴修不好」的冲突而移动，违反「无硬违规不许动」。
 - **钉住节点在下方的处理**：`SweepVertical` 把下方的 pinned 节点当 ceiling，能上移就上移；如果 `floor > ceiling`（两枚钉住节点之间塞不下），保留重叠是**有意**的 —— 钉住节点永不移动，不要用「修 bug」的方式去动它。`SweepHorizontal` 同理。
 - **`WorkflowBounds.IsEmpty` 是「宽或高 ≤ 0」**：`WorkflowLayoutProblem.ContentBounds` 用 min/max 计算，零面积内容也会得到 `IsEmpty=true`；`TileSeparationStage` 的 tile 原点因此回退到 `(0,0)`。不要拿 `IsEmpty` 当「没有节点」的判断，那用 `problem.IsEmpty`。
-- **tile 索引每次扫都重建**：位置在扫内会变，索引不能跨轮复用；`LayoutTileIndex` 只服务一次 build-then-query。
+- **全局修复的 tile 索引每次 pass 重建**：位置在 pass 内会变，索引不能跨 pass 复用；`LayoutTileIndex.Clear` 复用桶表但不复用格子内容。
 - **band 局部硬判定有盲区，靠全局修复补**：垂向只认同列带、水平只认同行带；中心同时跨列、跨行的两个矩形两边都看不到。`ResolveGlobalOverlaps` 是这条不变量的唯一兜底。
 - **全局修复必须单线程且确定性**：mover 固定「有 pin 动另一边，否则下标大的」；轴向固定 右→左→下→上 的平局顺序。把它并行化会让同一次 Solve 在不同调度下得到不同位置。
 - **两枚 pinned 的重叠是无解的**：全局修复保留它并在诊断里写出 "two pinned nodes"，不要为了消重叠去动 pin。密集重叠可能要多轮；迭代上限是 `max(4, MaxSweeps)`。
 - **applier 的快照核对是保护，不是兜底**：`WorkflowLayoutResult.SkippedCount` 非 0 意味着 Solve 与 Apply 之间有人改了模型；宿主应把这当成「这次结果没完全落地」，而不是静默当成成功。
 - **非有限几何必须在 builder 里过滤，不能在阶段里修**：`NaN` 坐标进了 tile 索引或 band 会把整组结果污染成 `NaN`，`WorkflowBounds` 的比较也随之失真。过滤在 `WorkflowLayoutProblemBuilder.Build`；被跳过节点的原始下标在 `SkippedIndices`，`Sources` 是过滤后的列表 —— applier 只能用过滤后的下标，别拿原始 `tree.Nodes` 下标去索引。边只要端点在跳过集合里就一并丢弃。
-- **`MeasureCost = false` 不是「零代价」**：此时 `CostMeasured = false` 且 `Crossings = 0` 是刻意的，不能把 0 当成「零交叉」。默认开启的代价走网格；`LargeGraph_CostStaysLocalAndOverlapIsZero`（500 节点 / 200 边）是量级守卫。
+- **`MeasureCost = false` 不是「零代价」**：此时 `CostMeasured = false` 且 `Crossings = 0` 是刻意的，不能把 0 当成「零交叉」。默认关闭；需要计数的小图（如 `LargeGraph_CostStaysLocalAndOverlapIsZero`，500 节点 / 200 边）在选项里显式打开。
 - **不要为了「更准」把 `ILinkHitTestable.Curve` 读回 cost**：曲线是布局前视图发布的旧几何，读它等于拿旧答案冒充 solved；`WorkflowLayoutPipeline.Solve` 承诺只读快照。若以后确实需要输入基线，在 builder 的调用线程一次性快照并单独命名，不能复用 `Crossings`。
 - **`LayoutTileIndex` 也被 cost 复用**：它按矩形入格，零宽/零高的线段 AABB 也能入格（`max(min + 1, ceil(...))`），所以中心线近似不需要第二套线段网格。
 - **tolerance 与硬违规的次序**：阶段先算 `hard`，再问策略；策略只决定「软对齐要不要做」，不能决定「硬违规要不要修」。
@@ -150,6 +155,8 @@ WorkflowLayoutEx.Arrange(node, options)                 ← 从 Parent 找 tree 
 - `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/Layout/SeparationProjectionTests.cs`：重叠修复、硬违规无视 tolerance、钉住不动、扇出组中心对齐父、负坐标/越界生长、缩放下的世界帧往返、跨列跨行的全局重叠修复、两枚 pinned 的无解用例。
 - `.../PositionToleranceTests.cs`：容忍内整组不动、超出才对齐、`0` 严格写规范位置。
 - `.../FanOutLayoutTests.cs`：扇出规范位置不依赖初始摆位、容差内整组不动、组内 pinned 整组跳过。
+- `.../RankedFanOutTests.cs`：跨层长边不把深层合流点拉回源列、扇出不认下一层之外的孩子、深层次要分支不反转合流列、另一个父节点更靠右时孩子不进扇出组、次要输入图上每条边都向右。
+- `.../LongEdgeLaneTests.cs`：长边源的主链抬到走廊之上、跨层合流点贴最深父节点让开一行、两条长边都不穿过中间卡片。
 - `.../HierarchyAlignmentTests.cs`：单子边居中并放到父右侧、链式传递列与中心、扇入取父组包围盒中心（含不等高）并放到最右父右侧、扇出后再扇入仍对齐组中心与列、容差内保留、容差按轴独立、pinned 不动。
 - `.../ScopedLayoutTests.cs`：从起点只动下游、上游/下游边界、未选节点作为固定障碍、起点固定、外来起点被拒绝、`node.Arrange` 走 helper 上注册的 solver、脱离树的节点抛 `ArgumentException`。
 - `.../LayoutPipelineTests.cs`：串行/并行逐位一致、`DryRun` 不写模型、一次 Undo 恢复全部、交叉数随 solved 位置变化且忽略已发布曲线（该用例把所有节点 pin 住，避免对齐段改变几何）、非有限几何被跳过且 `Sources` 下标对齐、500 节点 / 200 边的大图代价走网格、Apply 跳过 Solve 后被并发改动的节点。

@@ -182,6 +182,7 @@ public class SeparationProjectionTests
             ColumnGap = 16,
             MaxSweeps = 2,
             PositionTolerance = 0,
+            MeasureCost = true,
         };
 
         var solution = LayoutTestKit.Solve(tree, out _, options);
@@ -211,6 +212,7 @@ public class SeparationProjectionTests
             RowGap = 16,
             ColumnGap = 16,
             PositionTolerance = 0,
+            MeasureCost = true,
             Pinned = _ => true,
         };
 
