@@ -33,8 +33,9 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     [Description("Executes ReceiveCommand on multiple nodes, waiting for each to complete. Accepts a parameter shared by all nodes and a per-node timeout. Requires host node-execution enablement.")]
     private async Task<string> ExecuteNodes(
         [Description("JSON array of node indices, e.g. [0,1,2].")] string nodeIndicesJson,
-        [Description("Optional parameter passed to each ReceiveCommand (becomes the node's single input arrival). Valid JSON is parsed into a structured object/array/scalar; non-JSON text is passed as a string.")] string? parameter = null,
+        [Description("Optional parameter passed to each ReceiveCommand (becomes the node's single input arrival).")] string? parameter = null,
         [Description("Optional per-node timeout in milliseconds. Omit to wait indefinitely.")] int? timeoutMs = null,
+        [Description("How to interpret 'parameter': auto (default) parses valid JSON into a structured object/array/scalar and keeps non-JSON as a string; json requires valid JSON and rejects invalid text; text always passes the raw string.")] string parameterMode = "auto",
         CancellationToken cancellationToken = default)
     {
         if (!_scope.AllowNodeExecution)
@@ -42,6 +43,8 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         int[] indices;
         try { indices = [.. ((VeloxJsonArray)VeloxJsonValue.Parse(nodeIndicesJson)).Select(t => ((VeloxJsonScalar)t).AsInt32())]; }
         catch (Exception ex) { return Error($"Invalid JSON array: {ex.Message}"); }
+        if (!TryResolveNodeParameter(parameter, parameterMode, out var nodeInput, out var parameterError))
+            return Error(parameterError);
 
         int completed = 0;
         var errors = new VeloxJsonArray();
@@ -55,7 +58,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             try
             {
                 await WaitForCommandAsync(Tree.Nodes[idx].ReceiveCommand,
-                    new TaskContext(NodeInput.Single(new InputArrival(value: ParseNodeParameter(parameter)))), cancellationToken, timeoutMs);
+                    new TaskContext(NodeInput.Single(new InputArrival(value: nodeInput))), cancellationToken, timeoutMs);
                 completed++;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -206,14 +209,47 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         ["order"] = failure.Order,
     };
 
-    /// <summary>The last lines of a session's log — a status answer is not the place to paste a thousand of them.</summary>
-    private const int RunStatusLogTail = 40;
+    /// <summary>Default number of most recent log entries returned by compiled-run tools.</summary>
+    internal const int DefaultRunLogEntries = 40;
 
-    private static VeloxJsonArray LogTail(IEnumerable<string> lines)
+    /// <summary>
+    /// Returns the newest log entries within the requested entry and character budgets. maxLogEntries = 0 means
+    /// all entries; maxLogChars = 0 means no character cap. If the character budget cuts the newest line, that
+    /// line is truncated with an ellipsis; older lines that no longer fit are omitted.
+    /// </summary>
+    private static (VeloxJsonArray Logs, bool Truncated) LogTail(
+        IEnumerable<string> lines, int maxLogEntries, int maxLogChars)
     {
         var all = lines.ToList();
+        var take = maxLogEntries <= 0 ? all.Count : Math.Min(maxLogEntries, all.Count);
+        var start = all.Count - take;
+        var kept = new List<string>();
+        var used = 0;
+        var truncated = start > 0;
+        for (var i = all.Count - 1; i >= start; i--)
+        {
+            var line = all[i] ?? string.Empty;
+            if (maxLogChars > 0)
+            {
+                var remaining = maxLogChars - used;
+                if (remaining <= 0) { truncated = true; break; }
+                if (line.Length > remaining)
+                {
+                    if (kept.Count == 0)
+                    {
+                        var keep = Math.Max(0, remaining - 1);
+                        kept.Add(line.Substring(0, keep) + "…");
+                    }
+                    truncated = true;
+                    break;
+                }
+                used += line.Length;
+            }
+            kept.Add(line);
+        }
+        kept.Reverse();
         var tail = new VeloxJsonArray();
-        foreach (var line in all.Skip(Math.Max(0, all.Count - RunStatusLogTail))) tail.Add(line);
-        return tail;
+        foreach (var line in kept) tail.Add(line);
+        return (tail, truncated);
     }
 }

@@ -166,14 +166,77 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     }
 
     /// <summary>
-    /// A node-execution parameter arrives as text from JSON tool arguments. Structured JSON is materialized so
-    /// nodes receive the object/array/scalar they were written for; plain text stays a string.
+    /// Resolves a node-execution parameter according to <paramref name="mode"/>: auto parses valid JSON and
+    /// keeps plain text as a string; json requires valid JSON; text always keeps the raw string.
     /// </summary>
-    private static object? ParseNodeParameter(string? parameter)
+    private static bool TryResolveNodeParameter(
+        string? parameter, string? mode, out object? value, out string error)
     {
-        if (string.IsNullOrWhiteSpace(parameter)) return parameter;
-        try { return VeloxJsonValue.Parse(parameter!).Materialize(); }
-        catch { return parameter; }
+        value = parameter;
+        error = string.Empty;
+        var normalized = string.IsNullOrWhiteSpace(mode) ? "auto" : mode!.Trim().ToLowerInvariant();
+        if (normalized == "text") return true;
+        if (normalized == "auto")
+        {
+            if (string.IsNullOrWhiteSpace(parameter)) return true;
+            try { value = VeloxJsonValue.Parse(parameter!).Materialize(); }
+            catch { value = parameter; }
+            return true;
+        }
+        if (normalized != "json")
+        {
+            error = $"Unknown parameterMode '{mode}'. Use auto, json or text.";
+            return false;
+        }
+        if (parameter is null) { value = null; return true; }
+        if (string.IsNullOrWhiteSpace(parameter))
+        {
+            error = "parameterMode 'json' requires a non-empty JSON parameter.";
+            return false;
+        }
+        if (!LooksLikeJsonValue(parameter))
+        {
+            error = "Invalid JSON in 'parameter': expected a JSON object, array, string, number, boolean or null.";
+            return false;
+        }
+        try { value = VeloxJsonValue.Parse(parameter).Materialize(); return true; }
+        catch (Exception ex)
+        {
+            error = $"Invalid JSON in 'parameter': {ex.Message}";
+            return false;
+        }
+    }
+
+    private static bool LooksLikeJsonValue(string text)
+    {
+        if (text.Length == 0) return false;
+        if (text[0] is '{' or '[' or '"') return true;
+        if (text is "true" or "false" or "null") return true;
+        return IsJsonNumber(text);
+    }
+
+    private static bool IsJsonNumber(string text)
+    {
+        var i = 0;
+        if (text[i] == '-') i++;
+        if (i >= text.Length) return false;
+        if (text[i] == '0') i++;
+        else if (text[i] >= '1' && text[i] <= '9') { i++; while (i < text.Length && char.IsDigit(text[i])) i++; }
+        else return false;
+        if (i < text.Length && text[i] == '.')
+        {
+            i++;
+            if (i >= text.Length || !char.IsDigit(text[i])) return false;
+            while (i < text.Length && char.IsDigit(text[i])) i++;
+        }
+        if (i < text.Length && (text[i] == 'e' || text[i] == 'E'))
+        {
+            i++;
+            if (i < text.Length && (text[i] == '+' || text[i] == '-')) i++;
+            if (i >= text.Length || !char.IsDigit(text[i])) return false;
+            while (i < text.Length && char.IsDigit(text[i])) i++;
+        }
+        return i == text.Length;
     }
 
     // 文本型结果的同一条规矩：超限时留下预览与原始长度，而不是让全局兜底把整段换成一句提示。

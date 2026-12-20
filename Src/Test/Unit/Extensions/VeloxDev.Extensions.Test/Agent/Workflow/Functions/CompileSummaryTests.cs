@@ -48,4 +48,37 @@ public class CompileSummaryTests
         Assert.IsNotNull(result["entries"]);
         Assert.IsNull(result["graphs"]);
     }
+    [TestMethod]
+    public void InspectPlan_SummaryOnly_OmitsDetailArrays()
+    {
+        var scope = ScopeWithNode();
+        WorkflowToolInvoker.Invoke(scope, "CompileWorkflow", ("startNodeIndex", 0));
+
+        var result = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "InspectPlan", ("summaryOnly", true)));
+
+        Assert.AreEqual("ok", result["status"]?.Value<string>(), result.ToString());
+        Assert.IsTrue(result["summaryOnly"]?.Value<bool>() ?? false);
+        Assert.AreEqual(1, result["nodeCount"]?.Value<int>());
+        Assert.IsNotNull(result["nodeOrders"]);
+        Assert.IsNull(result["nodePlans"]);
+        Assert.IsNull(result["edges"]);
+        Assert.IsNull(result["loops"]);
+    }
+
+    [TestMethod]
+    public void InspectEngineGraph_SummaryOnly_OmitsDetailArrays()
+    {
+        var scope = ScopeWithNode();
+        WorkflowToolInvoker.Invoke(scope, "CompileWorkflow", ("startNodeIndex", 0));
+
+        var result = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "InspectEngineGraph", ("summaryOnly", true)));
+
+        Assert.AreEqual("ok", result["status"]?.Value<string>(), result.ToString());
+        Assert.IsTrue(result["summaryOnly"]?.Value<bool>() ?? false);
+        Assert.AreEqual(1, result["nodeCount"]?.Value<int>());
+        Assert.IsNull(result["nodes"]);
+        Assert.IsNull(result["slots"]);
+        Assert.IsNull(result["edges"]);
+        Assert.IsNull(result["regions"]);
+    }
 }

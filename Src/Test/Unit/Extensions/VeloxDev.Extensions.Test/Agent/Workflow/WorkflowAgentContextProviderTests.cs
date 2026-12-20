@@ -1,4 +1,5 @@
 using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.IO;
@@ -7,6 +8,7 @@ using System.Linq;
 using VeloxDev.AI;
 using VeloxDev.AI.MCP;
 using VeloxDev.AI.Skills;
+using VeloxDev.AI.Tools;
 using VeloxDev.AI.Workflow;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.Testing;
@@ -36,6 +38,24 @@ public class WorkflowAgentContextProviderTests
 
         Assert.IsNull(context.Instructions, "a scope with no selected nodes contributes no instructions");
         Assert.IsNotEmpty(context.Tools!);
+    }
+
+    [TestMethod]
+    public void ToolsAddedBetweenRuns_AppearInTheNextRender()
+    {
+        var mcp = new McpScope();
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMcps(mcp);
+        var provider = new WorkflowAgentContextProvider(scope);
+        var canonical = AgentToolNameEncoding.ForMcp("late", "late_tool");
+
+        var first = provider.BuildContext();
+        CollectionAssert.DoesNotContain(first.Tools!.Select(t => t.Name).ToArray(), canonical);
+
+        mcp.SeedLoadedTools("late", [AIFunctionFactory.Create(() => "ok", "late_tool")]);
+        var second = provider.BuildContext();
+
+        CollectionAssert.Contains(second.Tools!.Select(t => t.Name).ToArray(), canonical,
+            "an MCP server added between agent runs must reach the next run's tool list");
     }
 
     [TestMethod]
