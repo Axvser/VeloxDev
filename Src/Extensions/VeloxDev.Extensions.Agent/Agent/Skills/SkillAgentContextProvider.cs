@@ -28,6 +28,7 @@ public sealed class SkillAgentContextProvider : AIContextProvider
     private readonly AgentPipeline? _pipeline;
     private readonly SkillAgentToolkit _toolkit;
     private readonly bool _embeddedCorpusDelivered;
+    private readonly bool _contributeTools;
     private readonly string[] _stateKeys;
     private readonly object _gate = new();
 
@@ -49,13 +50,14 @@ public sealed class SkillAgentContextProvider : AIContextProvider
     /// </param>
     public SkillAgentContextProvider(
         SkillScope scope, ToolPipeline? tools = null, AgentPipeline? pipeline = null,
-        bool embeddedCorpusDelivered = false)
+        bool embeddedCorpusDelivered = false, bool contributeTools = true)
     {
         _scope = scope ?? throw new ArgumentNullException(nameof(scope));
         _toolPipeline = tools ?? new ToolPipeline(marshalTo: () => scope.UIContext);
         _pipeline = pipeline;
         _toolkit = new SkillAgentToolkit(scope) { Language = scope.PromptLanguage };
         _embeddedCorpusDelivered = embeddedCorpusDelivered;
+        _contributeTools = contributeTools;
 
         // Keyed by the scope, so two providers over one scope collide loudly at agent construction
         // instead of silently contributing everything twice.
@@ -89,7 +91,7 @@ public sealed class SkillAgentContextProvider : AIContextProvider
                 _toolkit.Language = language;
 
                 _instructions = BuildInstructions(language);
-                _tools = [.. _toolkit.CreateTools(_toolPipeline, _pipeline)];
+                _tools = _contributeTools ? [.. _toolkit.CreateTools(_toolPipeline, _pipeline)] : null;
                 _renderedFor = key;
             }
 

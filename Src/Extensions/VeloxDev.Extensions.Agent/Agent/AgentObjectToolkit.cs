@@ -1,5 +1,7 @@
 ﻿using Microsoft.Extensions.AI;
 using VeloxDev.AI.Pipelines;
+using VeloxDev.AI.Safety;
+using VeloxDev.AI.Tools;
 using VeloxDev.Serialization;
 using System;
 using System.Collections.Generic;
@@ -54,25 +56,42 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     /// </summary>
     public IList<AITool> CreateTools()
     {
-        AITool T(Delegate method, string name)
-            => new TrackedAIFunction(AIFunctionFactory.Create(method, name), Tools, Pipeline);
+        AITool T(Delegate method, string name, AgentActionCategory category)
+            => new TrackedAIFunction(
+                AIFunctionFactory.Create(method, name), Tools, Pipeline,
+                new AgentToolDescriptor
+                {
+                    Name = name,
+                    Source = new AgentToolSource(AgentToolSourceKind.Custom),
+                    PermissionCategory = category,
+                    BudgetBucket = category == AgentActionCategory.Read
+                        ? AgentToolBudgetBucket.Read
+                        : AgentToolBudgetBucket.Write,
+                });
 
         return
         [
-            T(GetComponentInfo, nameof(GetComponentInfo)),
-            T(ListProperties, nameof(ListProperties)),
-            T(GetProperty, nameof(GetProperty)),
-            T(SetProperty, nameof(SetProperty)),
-            T(PatchProperties, nameof(PatchProperties)),
-            T(ListCommands, nameof(ListCommands)),
-            T(ExecuteCommand, nameof(ExecuteCommand)),
-            T(ListMethods, nameof(ListMethods)),
-            T(InvokeMethod, nameof(InvokeMethod)),
-            T(ResolveType, nameof(ResolveType)),
+            T(GetComponentInfo, nameof(GetComponentInfo), AgentActionCategory.Read),
+            T(ListProperties, nameof(ListProperties), AgentActionCategory.Read),
+            T(GetProperty, nameof(GetProperty), AgentActionCategory.Read),
+            T(SetProperty, nameof(SetProperty), AgentActionCategory.Edit),
+            T(PatchProperties, nameof(PatchProperties), AgentActionCategory.Edit),
+            T(ListCommands, nameof(ListCommands), AgentActionCategory.Read),
+            T(ExecuteCommand, nameof(ExecuteCommand), AgentActionCategory.Execute),
+            T(ListMethods, nameof(ListMethods), AgentActionCategory.Read),
+            T(InvokeMethod, nameof(InvokeMethod), AgentActionCategory.Execute),
+            T(ResolveType, nameof(ResolveType), AgentActionCategory.Read),
         ];
     }
 
     // ────────────────────────── Tracking ──────────────────────────
+    internal void RecordExecuted(AgentToolCallCompleted completed)
+    {
+        var count = Interlocked.Increment(ref _toolCallCount);
+        ToolCalled?.Invoke(this, new AgentToolCallEventArgs(
+            completed.ToolName, completed.Result, count, completed.Outcome));
+    }
+
 
     private AgentPipeline? _pipeline;
     private ToolPipeline? _tools;
@@ -96,32 +115,12 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     public ToolPipeline Tools => _tools ??= new ToolPipeline()
     {
         Refuse = _ => MaxToolCalls.HasValue && _toolCallCount >= MaxToolCalls.Value
-            ? $"Tool call limit ({MaxToolCalls.Value}) exceeded. No further tool calls are allowed."
+            ? new AgentToolError(
+                AgentToolErrorCodes.BudgetExhausted,
+                $"Tool call limit ({MaxToolCalls.Value}) exceeded. No further tool calls are allowed.")
             : null,
     };
 
-    /// <summary>
-    /// Counts completed calls and raises <see cref="ToolCalled"/>.
-    /// <para>
-    /// Counts successes only, which is what the old <c>AfterCall</c> hook saw: a caller that wants the
-    /// refusals and failures too now has them on the pipeline, which is the point of the events carrying
-    /// an outcome rather than the absence of a call meaning "failed".
-    /// </para>
-    /// </summary>
-    private sealed class CountingStage(AgentObjectToolkit owner) : IAgentPipelineStage
-    {
-        public ValueTask OnEventAsync(
-            AgentEvent agentEvent, Func<AgentEvent, ValueTask> next, CancellationToken cancellationToken)
-        {
-            if (agentEvent is AgentToolCallCompleted { Outcome: AgentToolOutcome.Succeeded } completed)
-            {
-                var count = Interlocked.Increment(ref owner._toolCallCount);
-                owner.ToolCalled?.Invoke(owner, new AgentToolCallEventArgs(completed.ToolName, completed.Result, count));
-            }
-
-            return next(agentEvent);
-        }
-    }
 
     // ────────────────────────── Context ──────────────────────────
 
@@ -189,7 +188,9 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     {
         object? value = ParseJsonValue(jsonValue);
         var result = AgentPropertyAccessor.SetPropertyValue(_target, propertyName, value);
-        return new VeloxJsonObject { ["status"] = result.Success ? "ok" : "error", ["Error"] = result.Error }.ToJson();
+        if (!result.Success)
+            throw new AgentToolException(AgentToolErrorCodes.Failed, result.Error ?? "Property could not be set.");
+        return new VeloxJsonObject { ["status"] = "ok" }.ToJson();
     }
 
     [Description("Sets multiple properties at once from a JSON object. Rejected properties are skipped with an error.")]
@@ -198,7 +199,10 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     {
         VeloxJsonObject patch;
         try { patch = (VeloxJsonObject)VeloxJsonValue.Parse(jsonPatch); }
-        catch (Exception ex) { return new VeloxJsonObject { ["status"] = "error", ["message"] = $"Invalid JSON: {ex.Message}" }.ToJson(); }
+        catch (Exception ex)
+        {
+            throw new AgentToolException(AgentToolErrorCodes.InvalidArgument, $"Invalid JSON: {ex.Message}", null, ex);
+        }
 
         var dict = new Dictionary<string, object?>();
         foreach (var kv in patch)
@@ -209,9 +213,14 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
         var details = new VeloxJsonArray();
         foreach (var r in results)
             details.Add(new VeloxJsonObject { ["PropertyName"] = r.PropertyName, ["Success"] = r.Success, ["Error"] = r.Error });
+        if (results.Count > 0 && successCount == 0)
+            throw new AgentToolException(
+                AgentToolErrorCodes.Failed,
+                $"0/{results.Count} properties set.",
+                new Dictionary<string, object?> { ["items"] = details });
         return new VeloxJsonObject
         {
-            ["status"] = successCount > 0 ? "ok" : "error",
+            ["status"] = "ok",
             ["message"] = $"{successCount}/{results.Count} properties set.",
             ["details"] = details,
         }.ToJson();
@@ -240,13 +249,13 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     }
 
     [Description("Executes a named ICommand on the component. Appends 'Command' suffix automatically if missing.")]
-    private string ExecuteCommand(
+    private async Task<string> ExecuteCommand(
         [Description("Command name, e.g. 'Delete' or 'DeleteCommand'.")] string commandName,
-        [Description("JSON parameter, or null.")] string? jsonParameter = null)
+        [Description("JSON parameter, or null.")] string? jsonParameter = null,
+        CancellationToken cancellationToken = default)
     {
-        object? parameter = jsonParameter != null ? ParseJsonValue(jsonParameter) : null;
-        var result = AgentCommandDiscoverer.Execute(_target, commandName, parameter);
-        return new VeloxJsonObject { ["status"] = result.Success ? "ok" : "error", ["Error"] = result.Error }.ToJson();
+        await AgentCommandExecutor.ExecuteAsync(_target, commandName, jsonParameter, cancellationToken).ConfigureAwait(false);
+        return new VeloxJsonObject { ["status"] = "ok" }.ToJson();
     }
 
     // ────────────────────────── Methods ──────────────────────────
@@ -284,12 +293,12 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
         }
         catch (Exception ex)
         {
-            return new VeloxJsonObject { ["status"] = "error", ["message"] = $"Invalid args JSON: {ex.Message}" }.ToJson();
+            throw new AgentToolException(AgentToolErrorCodes.InvalidArgument, $"Invalid args JSON: {ex.Message}", null, ex);
         }
 
         var result = AgentMethodInvoker.Invoke(_target, methodName, args);
         if (!result.Success)
-            return new VeloxJsonObject { ["status"] = "error", ["Error"] = result.Error }.ToJson();
+            throw new AgentToolException(AgentToolErrorCodes.Failed, result.Error ?? "Method invocation failed.");
 
         try
         {
@@ -309,7 +318,7 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     {
         var type = AgentTypeResolver.ResolveType(fullTypeName);
         if (type == null)
-            return new VeloxJsonObject { ["status"] = "error", ["message"] = $"Type '{fullTypeName}' not found." }.ToJson();
+            throw new AgentToolException(AgentToolErrorCodes.NotFound, $"Type '{fullTypeName}' not found.");
 
         return new VeloxJsonObject
         {
@@ -352,26 +361,3 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     }
 }
 
-/// <summary>
-/// Extension methods for creating <see cref="AgentObjectToolkit"/> from any object.
-/// </summary>
-public static class AgentObjectToolkitExtensions
-{
-    /// <summary>
-    /// Creates an <see cref="AgentObjectToolkit"/> that wraps this object as a set of MAF <see cref="AITool"/> instances.
-    /// </summary>
-    public static AgentObjectToolkit AsAgentToolkit(
-        this object target,
-        AgentLanguages language = AgentLanguages.English,
-        ISet<string>? rejectedProperties = null)
-        => new(target, language, rejectedProperties);
-
-    /// <summary>
-    /// Convenience: creates the toolkit and returns all tools ready for use.
-    /// </summary>
-    public static IList<AITool> AsAgentTools(
-        this object target,
-        AgentLanguages language = AgentLanguages.English,
-        ISet<string>? rejectedProperties = null)
-        => new AgentObjectToolkit(target, language, rejectedProperties).CreateTools();
-}

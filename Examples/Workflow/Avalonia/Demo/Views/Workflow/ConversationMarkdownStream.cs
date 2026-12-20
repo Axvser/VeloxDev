@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using AvalonMarkdown.Views;
 using Avalonia.Threading;
+using VeloxDev.AI;
 using VeloxDev.AI.Pipelines;
 
 namespace Demo;
@@ -277,7 +278,7 @@ internal sealed class ConversationMarkdownStream
         var state = entry.Outcome switch
         {
             AgentToolOutcome.Succeeded => MarkdownStepState.Done,
-            AgentToolOutcome.Failed or AgentToolOutcome.Refused => MarkdownStepState.Error,
+            AgentToolOutcome.Failed or AgentToolOutcome.Refused or AgentToolOutcome.Cancelled => MarkdownStepState.Error,
             _ => MarkdownStepState.Chat,
         };
 
@@ -402,14 +403,5 @@ internal sealed class ConversationMarkdownStream
     {
         if (Dispatcher.UIThread.CheckAccess()) action();
         else Dispatcher.UIThread.Post(action);
-    }
-
-    private sealed class EntryTrack(AgentTranscriptEntry entry, string id)
-    {
-        public AgentTranscriptEntry Entry { get; } = entry;
-        public string Id { get; } = id;
-        public string? StepId { get; set; }
-        public int Emitted { get; set; }
-        public bool Closed { get; set; }
     }
 }

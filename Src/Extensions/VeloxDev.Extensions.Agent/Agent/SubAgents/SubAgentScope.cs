@@ -1,4 +1,4 @@
-using Microsoft.Agents.AI;
+﻿using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using System;
 using System.Collections.Generic;
@@ -13,96 +13,12 @@ using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Safety;
 using VeloxDev.AI.Sessions;
 using VeloxDev.AI.Skills;
+using VeloxDev.AI.Tools;
 using VeloxDev.AI.Workflow;
 using VeloxDev.AI.Workflow.Functions;
 using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.AI.SubAgents;
-
-/// <summary>
-/// What one spawn asks for: the task, and the slice of the parent's capabilities the child should get.
-/// <para>
-/// Every narrowing field is nullable, and a nullable field means <i>inherit</i> rather than <i>none</i> —
-/// the model omits what it does not care about, and the server fills it from the parent. There is no way to
-/// ask for something the parent does not have: whatever exceeds it is dropped and reported back.
-/// </para>
-/// </summary>
-internal sealed class SubAgentRequest
-{
-    public string Task { get; set; } = string.Empty;
-    public string? Name { get; set; }
-
-    /// <summary>
-    /// The exact tools the child may use, or <c>null</c> to inherit every tool the parent currently offers.
-    /// An empty array is a request for no tools at all, which is a different thing from omitting it.
-    /// </summary>
-    public string[]? AllowedTools { get; set; }
-
-    /// <summary>
-    /// The skills the child may read, or <c>null</c> to inherit every skill the parent has switched on.
-    /// An empty array grants none — and its skill tools go with them, since a <c>load_skill</c> with no
-    /// skills behind it is a tool that can only fail.
-    /// </summary>
-    public string[]? AllowedSkills { get; set; }
-
-    /// <summary>
-    /// The MCP servers the child may use, or <c>null</c> to inherit every server the parent has connected
-    /// and switched on — the same default <see cref="AllowedSkills"/> has. An empty array grants none, which
-    /// is a different thing from omitting it.
-    /// </summary>
-    public string[]? AllowedMcpServers { get; set; }
-
-    public int? MaxToolCalls { get; set; }
-    public int? MaxReadToolCalls { get; set; }
-    public int? MaxWriteToolCalls { get; set; }
-    public bool? AllowNodeExecution { get; set; }
-    public string[]? AllowedGenericCommands { get; set; }
-    public bool? AutoMarkDirty { get; set; }
-    public string? Notes { get; set; }
-
-    /// <summary>
-    /// The model this child should run on, or <c>null</c> for the host's default. Opaque to this library:
-    /// it is handed to the host's factory, which decides what names it knows.
-    /// </summary>
-    public string? Model { get; set; }
-}
-
-/// <summary>
-/// What a scope tells its own children about themselves: the facts of their own spawn, which no provider
-/// of theirs could otherwise know.
-/// <para>
-/// Held here rather than written into the child's instructions because the child's instructions are the
-/// host's — <see cref="SubAgentScope.ForClient"/> writes a fixed preamble, and a host that supplies its own
-/// would lose this. Contributed per turn instead, beside the roster, so it survives either choice.
-/// </para>
-/// </summary>
-internal sealed class ChildBriefing
-{
-    public string Name { get; set; } = string.Empty;
-    public int Depth { get; set; }
-    public int? MaxToolCalls { get; set; }
-    public string? Notes { get; set; }
-    public IReadOnlyList<string> Dropped { get; set; } = [];
-    public bool CanSpawn { get; set; }
-    public int RemainingDepth { get; set; }
-
-    /// <summary>The skills this child was given, as the names it can pass to <c>load_skill</c>.</summary>
-    public IReadOnlyList<string> GrantedSkills { get; set; } = [];
-
-    /// <summary>The MCP servers this child was given, as the names it reaches their tools through.</summary>
-    public IReadOnlyList<string> GrantedMcpServers { get; set; } = [];
-
-    /// <summary>
-    /// Whether the spawn that produced this child asked for less than its parent had.
-    /// <para>
-    /// It gates whether the child is read the roster of what it was given. Naming that roster is worth its
-    /// length exactly when the set is smaller than the parent's — a child handed two of nine skills cannot
-    /// find out which two any other way — and is pure repetition when it is not, because the child's own
-    /// skill and MCP providers already describe what they contribute.
-    /// </para>
-    /// </summary>
-    public bool Narrowed { get; set; }
-}
 
 /// <summary>
 /// The sub-agent subsystem: the registry of the agents a scope spawned, the tools that manage them, and the
@@ -396,8 +312,9 @@ public sealed class SubAgentScope : IAsyncDisposable
     /// standalone use — the provider then builds a thread-only policy from this scope's own context.
     /// </param>
     /// <param name="pipeline">The chain the host's events travel on, if any.</param>
-    public AIContextProvider CreateContextProvider(ToolPipeline? tools = null, AgentPipeline? pipeline = null)
-        => new SubAgentAgentContextProvider(this, tools, pipeline);
+    public AIContextProvider CreateContextProvider(
+        ToolPipeline? tools = null, AgentPipeline? pipeline = null, bool contributeTools = true)
+        => new SubAgentAgentContextProvider(this, tools, pipeline, contributeTools);
 
     // ────────────────────────── roster ──────────────────────────
 
@@ -532,7 +449,9 @@ public sealed class SubAgentScope : IAsyncDisposable
         // which is precisely what it was not. `LoadedTools` is already the set this wants: connected,
         // switched on, and with the individually disabled tools taken out.
         var mcpNames = new HashSet<string>(
-            parent.Mcp is { } mcpSource ? mcpSource.LoadedTools.Select(t => t.Name) : Enumerable.Empty<string>(),
+            parent.Mcp is { } mcpSource
+                ? mcpSource.LoadedToolsByServer.Select(p => AgentToolNameEncoding.ForMcp(p.Server, p.Tool.Name))
+                : Enumerable.Empty<string>(),
             StringComparer.OrdinalIgnoreCase);
         everyName.AddRange(mcpNames);
         everyName = [.. everyName.Distinct(StringComparer.OrdinalIgnoreCase)];
@@ -1118,20 +1037,4 @@ public sealed class SubAgentScope : IAsyncDisposable
 
         Children.Clear();
     }
-}
-
-/// <summary>
-/// One spawned child: its row, its scope, the subsystem it may spawn with, and the token that stops it.
-/// </summary>
-internal sealed class SubAgentEntry(
-    SubAgentStatusViewModel row,
-    WorkflowAgentScope scope,
-    SubAgentScope subAgents,
-    CancellationTokenSource cancellation)
-{
-    public SubAgentStatusViewModel Row { get; } = row;
-    public WorkflowAgentScope Scope { get; } = scope;
-    public SubAgentScope SubAgents { get; } = subAgents;
-    public CancellationTokenSource Cancellation { get; } = cancellation;
-    public Task? Run { get; set; }
 }

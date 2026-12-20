@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -247,28 +247,6 @@ public class WorkflowStateToolTests
     }
 
     [TestMethod]
-    public void TheLegacySnapshotTools_KeepTheirShape()
-    {
-        var tree = new TreeDefaultViewModel();
-        tree.GetHelper().CreateNode(new NodeDefaultViewModel());
-        var scope = new WorkflowAgentScope(tree);
-
-        var take = JObject.Parse(Invoke(scope, "TakeSnapshot"));
-        Assert.AreEqual("ok", take["status"]?.Value<string>());
-        Assert.IsTrue(take["version"]?.Value<long>() > 0);
-        Assert.AreEqual(1, take["nodeCount"]?.Value<int>());
-
-        var changes = JObject.Parse(Invoke(scope, "GetChangesSinceSnapshot"));
-        Assert.AreEqual("diff", changes["status"]?.Value<string>());
-        Assert.IsNotNull(changes["changes"]);
-
-        var fresh = new WorkflowAgentScope(tree);
-        var noBaseline = JObject.Parse(Invoke(fresh, "GetChangesSinceSnapshot"));
-        Assert.AreEqual("full", noBaseline["status"]?.Value<string>());
-        Assert.IsNotNull(noBaseline["state"]);
-    }
-
-    [TestMethod]
     public void TheStateTool_IsChargedToTheReadBudget()
     {
         var tree = new TreeDefaultViewModel();
@@ -299,11 +277,6 @@ public class WorkflowStateToolTests
         var scope = new WorkflowAgentScope(tree).WithMaxToolResultChars(0);
 
         var listNodes = Invoke(scope, "ListNodes");
-        var takeSnapshotTool = Invoke(scope, "TakeSnapshot");
-
-        var tracker = new WorkflowStateTracker(tree);
-        var oldFullSnapshot = tracker.TakeSnapshot();
-
         var compact = Invoke(scope, "GetWorkflowState");
         var version = JObject.Parse(compact)["version"]!.Value<long>();
 
@@ -311,15 +284,11 @@ public class WorkflowStateToolTests
         var delta = Invoke(scope, "GetWorkflowState", ("sinceVersion", version));
 
         Console.WriteLine($"[measure] nodes=30 ListNodes={listNodes.Length} chars");
-        Console.WriteLine($"[measure] TakeSnapshot(tool summary)={takeSnapshotTool.Length} chars");
-        Console.WriteLine($"[measure] TakeSnapshot(full graph the old diff stores)={oldFullSnapshot.Length} chars");
         Console.WriteLine($"[measure] GetWorkflowState(full, maxValueChars=256)={compact.Length} chars");
         Console.WriteLine($"[measure] GetWorkflowState(delta after one edit)={delta.Length} chars");
 
         Assert.IsTrue(compact.Length < listNodes.Length,
             "the compact snapshot must be smaller than ListNodes when nodes carry script-sized properties");
-        Assert.IsTrue(compact.Length < oldFullSnapshot.Length,
-            "and smaller than the full snapshot the legacy diff path keeps");
         Assert.IsTrue(delta.Length < compact.Length,
             "a delta after one edit must be much smaller than a full snapshot");
     }
@@ -482,15 +451,4 @@ public class WorkflowStateToolTests
         return (tree, new WorkflowAgentScope(tree), new LinkChain(tree, nodes));
     }
 
-    private sealed class LinkChain(TreeDefaultViewModel tree, INodeComponent[] nodes)
-    {
-        internal ILinkComponent CreateSecond()
-        {
-            tree.GetHelper().SendConnection(nodes[1].Slots[1]);
-            tree.GetHelper().ReceiveConnection(nodes[2].Slots[0]);
-            var link = tree.Links[tree.Links.Count - 1];
-            link.IsVisible = true;
-            return link;
-        }
-    }
 }

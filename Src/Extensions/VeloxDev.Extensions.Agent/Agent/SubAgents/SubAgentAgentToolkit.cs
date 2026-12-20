@@ -1,4 +1,4 @@
-using Microsoft.Extensions.AI;
+﻿using Microsoft.Extensions.AI;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -7,6 +7,8 @@ using System.Text;
 using System.Threading.Tasks;
 using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Safety;
+using VeloxDev.AI.Tools;
+using VeloxDev.AI.Workflow.Functions;
 using VeloxDev.AI.Workflow;
 using VeloxDev.Serialization;
 
@@ -42,50 +44,60 @@ public sealed class SubAgentAgentToolkit(SubAgentScope scope, WorkflowAgentScope
     public static readonly string[] ToolNames =
         ["SpawnSubAgent", "WaitSubAgents", "GetSubAgentResult", "ListSubAgents", "CancelSubAgent"];
 
-    /// <summary>
-    /// Every tool this toolkit can offer, ignoring the host's switches. This is what a host UI enumerates to
-    /// show the switchable surface; <see cref="CreateTools(ToolPipeline, AgentPipeline)"/> is what the model
-    /// is shown.
-    /// </summary>
-    public IList<AITool> CreateAllTools()
+    /// <summary>Builds the sub-agent toolkit's registrations for the shared tool registry.</summary>
+    public IReadOnlyList<AgentToolRegistration> BuildRegistrations()
     {
-        return
-        [
+        var functions = new AIFunction[]
+        {
             AIFunctionFactory.Create(SpawnSubAgent, ToolNames[0]),
             AIFunctionFactory.Create(WaitSubAgents, ToolNames[1]),
             AIFunctionFactory.Create(GetSubAgentResult, ToolNames[2]),
             AIFunctionFactory.Create(ListSubAgents, ToolNames[3]),
             AIFunctionFactory.Create(CancelSubAgent, ToolNames[4]),
-        ];
+        };
+        var result = new AgentToolRegistration[ToolNames.Length];
+        for (var i = 0; i < ToolNames.Length; i++)
+        {
+            var name = ToolNames[i];
+            var category = name switch
+            {
+                "WaitSubAgents" or "GetSubAgentResult" or "ListSubAgents" => AgentActionCategory.Read,
+                "CancelSubAgent" => AgentActionCategory.Interact,
+                _ => AgentActionCategory.Execute,
+            };
+            result[i] = new AgentToolRegistration(
+                new AgentToolDescriptor
+                {
+                    Name = name,
+                    Source = new AgentToolSource(AgentToolSourceKind.SubAgent),
+                    PermissionCategory = category,
+                    BudgetBucket = AgentToolBudgetBucket.Read,
+                    TakesTreeGate = !IsWaitTool(name),
+                },
+                functions[i]);
+        }
+        return result;
     }
+
+    /// <summary>
+    /// Every tool this toolkit can offer, ignoring the host's switches.
+    /// </summary>
+    public IList<AITool> CreateAllTools()
+        => [.. BuildRegistrations().Select(registration => (AITool)registration.Function)];
 
     /// <summary>Creates the tools, unwrapped, omitting the ones the host switched off.</summary>
     public IList<AITool> CreateTools()
         => [.. CreateAllTools().Where(tool => _host.IsToolEnabled(tool.Name))];
 
     /// <summary>
-    /// Creates the tools wrapped so that every call obeys <paramref name="tools"/> — marshalled onto the
-    /// host's thread, gated against the same budget and the same tree gate as every other call, and reported
-    /// afterwards. This is what the context provider contributes.
+    /// Creates the tools wrapped so that every call obeys <paramref name="tools"/>.
     /// </summary>
     public IList<AITool> CreateTools(ToolPipeline tools, AgentPipeline? pipeline = null)
     {
         if (tools is null) throw new ArgumentNullException(nameof(tools));
-        return [.. CreateTools().Select(tool =>
-            tool is AIFunction function
-                ? (AITool)new TrackedAIFunction(
-                    function, tools, pipeline, CategoryOf(tool.Name), gated: !IsWaitTool(tool.Name))
-                : tool)];
+        return [.. new AgentToolRegistry(BuildRegistrations())
+            .SelectTools(WorkflowToolCategory.All, _host.IsToolEnabled, tools, pipeline)];
     }
-
-    // 查询/等待/取消是会话操作，按 Read/Interact 分类；只有派发本身按 Execute。
-    private static AgentActionCategory CategoryOf(string name)
-        => name switch
-        {
-            "WaitSubAgents" or "GetSubAgentResult" or "ListSubAgents" => AgentActionCategory.Read,
-            "CancelSubAgent" => AgentActionCategory.Interact,
-            _ => AgentActionCategory.Execute,
-        };
 
     // 等孩子的那个工具不能持有树门：它要等到子代理跑完才返回，而子代理继续跑就要取同一把门 ——
     // 持门等待等于把双方一起锁死（只能等到超时）。它不读写工作流图，放行它是安全的。
@@ -448,5 +460,5 @@ public sealed class SubAgentAgentToolkit(SubAgentScope scope, WorkflowAgentScope
             : (text[..limit] + $"\n…[truncated: {text.Length - limit} more characters — call GetSubAgentResult for the whole report]", true);
 
     private static string Refused(string message)
-        => new VeloxJsonObject { ["status"] = "refused", ["message"] = message }.ToJson();
+        => throw new AgentToolException(AgentToolErrorCodes.Failed, message);
 }

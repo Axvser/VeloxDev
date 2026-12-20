@@ -1,4 +1,4 @@
-using Microsoft.Agents.AI;
+﻿using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using System;
 using System.Collections.Generic;
@@ -26,6 +26,7 @@ public sealed class SubAgentAgentContextProvider : AIContextProvider
     private readonly SubAgentScope _scope;
     private readonly ToolPipeline _toolPipeline;
     private readonly AgentPipeline? _pipeline;
+    private readonly bool _contributeTools;
     private readonly string[] _stateKeys;
     private readonly object _gate = new();
 
@@ -40,11 +41,13 @@ public sealed class SubAgentAgentContextProvider : AIContextProvider
     /// parent scope's own synchronization context.
     /// </param>
     /// <param name="pipeline">The chain the host's events travel on, if any.</param>
-    public SubAgentAgentContextProvider(SubAgentScope scope, ToolPipeline? tools = null, AgentPipeline? pipeline = null)
+    public SubAgentAgentContextProvider(
+        SubAgentScope scope, ToolPipeline? tools = null, AgentPipeline? pipeline = null, bool contributeTools = true)
     {
         _scope = scope ?? throw new ArgumentNullException(nameof(scope));
         _toolPipeline = tools ?? new ToolPipeline(marshalTo: () => scope.Parent?.UIContext);
         _pipeline = pipeline;
+        _contributeTools = contributeTools;
 
         // Keyed by this scope instance, so two providers over one scope collide loudly at agent
         // construction instead of silently contributing everything twice. A Guid rather than the workflow
@@ -82,7 +85,7 @@ public sealed class SubAgentAgentContextProvider : AIContextProvider
             {
                 var toolkit = new SubAgentAgentToolkit(_scope, host);
                 _instructions = BuildInstructions(toolkit);
-                _tools = toolkit.CreateTools(_toolPipeline, _pipeline);
+                _tools = _contributeTools ? toolkit.CreateTools(_toolPipeline, _pipeline) : null;
                 _renderedFor = version;
             }
 

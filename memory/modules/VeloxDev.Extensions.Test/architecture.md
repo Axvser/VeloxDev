@@ -1,4 +1,4 @@
-# VeloxDev.Extensions.Test — 架构
+﻿# VeloxDev.Extensions.Test — 架构
 
 > 代码：`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/`（不含 `bin/`、`obj/`、`TestResults/`）。
 > 被测：`Src/Extensions/VeloxDev.Extensions.Agent/`（AI 工具面，命名空间 `VeloxDev.AI.*`）
@@ -66,7 +66,7 @@ csproj 的 `PackageReference` 只有 MSTest / Newtonsoft.Json / coverlet 这几�
 | `SingleThreadContext : SynchronizationContext, IDisposable` | `Agent/Workflow/Functions/ToolThreadAffinityTests.cs` 的 `SingleThreadContext` | 专用线程 + 真 `BlockingCollection` 队列；断言线程 id 在进入 / await 后 / 返回时不变 |
 | 手写 skill 目录 | `Agent/Skills/SkillScopeTests.cs` 的临时目录夹具 | `%TEMP%\veloxdev-skill-tests\<guid>` 下写 `SKILL.md` |
 | `RecordingChatClient` / `OfflineAgent.RunOnce` | `Agent/Workflow/RecordingChatClient.cs` 的 `RecordingChatClient` / `RunOnce` | 记录型 `IChatClient`：跑一次真 agent，把 `ChatOptions.Tools` 的名字与所有系统文本录下来。用来断言**模型实际被喂了什么**，而不是「provider 说自己会喂什么」。**共享替身文件之一**（另一个是下面那个）—— 见 §六 |
-| `InstantChatClient` / `GateChatClient` / `ToolCallingChatClient` / `FaultingChatClient` / `CountingUIContext` / `SubAgentFixture` | `Agent/SubAgents/SubAgentDoubles.cs` | 子代理专用的整套离线替身，**同一文件里的一组类型**：立即答完 / 卡在 `TaskCompletionSource` 上等测试放行（并发、超时、取消全靠它）/ 第二轮往返时回一个指定名字的工具调用（于是轮询路径能离线穿过真 agent）/ 抛异常 / 记录线程 id 的 `SynchronizationContext` / 组装 `WorkflowAgentScope` + 父 `SubAgentScope` + 按名调工具的入口。**`GateChatClient.WaitForCalls` 与 `SubAgentFixture.WaitFor` 都是 `Thread.Sleep(5)` 轮询、超时 5000 ms**，所以在无 key 的机器上跑全量时它们会成为本模块唯一的真实等待（见 §四） |
+| `InstantChatClient` / `GateChatClient` / `ToolCallingChatClient` / `FaultingChatClient` / `CountingUIContext` / `SubAgentFixture` | `Agent/SubAgents/` 下各自的 `.cs` 文件 | 子代理专用的整套离线替身，一文件一个类型：立即答完 / 卡在 `TaskCompletionSource` 上等测试放行（并发、超时、取消全靠它）/ 第二轮往返时回一个指定名字的工具调用（于是轮询路径能离线穿过真 agent）/ 抛异常 / 记录线程 id 的 `SynchronizationContext` / 组装 `WorkflowAgentScope` + 父 `SubAgentScope` + 按名调工具的入口。**`GateChatClient.WaitForCalls` 与 `SubAgentFixture.WaitFor` 都是 `Thread.Sleep(5)` 轮询、超时 5000 ms**，所以在无 key 的机器上跑全量时它们会成为本模块唯一的真实等待（见 §四） |
 
 `SubAgentFixture` 的构造器收 `client` / `factory` / `ui` / `maxToolCalls` / `maxDepth` / `spawnBudget` / `skills` / `mcp` / `customTools`，并在挂子代理**之前**按 `WithSkills` → `WithMcps` → `WithTools` 的顺序装到父 scope 上 —— 顺序是契约，窄化在 spawn 时读的是父**当时**的配置。同一文件里还有一组**探针**（不是替身，但只有这里能写）：`SurfaceOf` / `SubAgentSurfaceOf` / `SkillSurfaceOf` / `McpSurfaceOf` / `CustomSurfaceOf` / `PromptOf` / `ProviderToolOf` / `SubAgentToolOf`。前几个问的是「这个 scope **真正**提供哪些工具名」，后几个取出具体的 provider 工具与实际拼出的提示词 —— 于是「窄化」可以被断言在**孩子的真实能力面**上，而不是视图自己的记账上。**它们都是按具体 provider 类型分叉的 `switch`，不是对 `AIContextProvider` 的多态调用** —— `BuildContext()` 是各子系统 provider 自己的 `internal`，基类上没有。
 
@@ -220,7 +220,7 @@ Check the source index, length, and the array's lower bounds. (Parameter 'source
 | 类型 | 源文件 |
 |---|---|
 | `AgentMemberViewModel` / `McpMemberViewModel` / `SkillMemberViewModel` / `ToolMemberViewModel` | `Agent/Dashboard/` 下对应的同名文件 |
-| `AgentEvent` | `Agent/Pipelines/AgentEvent.cs` |
+| `AgentEvent` | `Agent/Pipelines/Events/AgentEvent.cs` |
 | `PipelineDispatch` | `Agent/Pipelines/PipelineDispatch.cs` |
 | `AgentEmbeddedResources` | `Agent/AgentEmbeddedResources.cs` |
 | `AgentEx` | `AgentEx.cs` |

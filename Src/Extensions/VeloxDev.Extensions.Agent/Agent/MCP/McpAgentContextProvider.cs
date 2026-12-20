@@ -1,6 +1,8 @@
 ﻿using VeloxDev.AI.Safety;
+using VeloxDev.AI.Tools;
 using Microsoft.Agents.AI;
 using VeloxDev.AI.Pipelines;
+using VeloxDev.AI.Workflow.Functions;
 using Microsoft.Extensions.AI;
 using System;
 using System.Collections.Generic;
@@ -29,6 +31,7 @@ public sealed class McpAgentContextProvider : AIContextProvider
     private readonly McpScope _scope;
     private readonly ToolPipeline _toolPipeline;
     private readonly AgentPipeline? _pipeline;
+    private readonly bool _contributeTools;
     private readonly string[] _stateKeys;
     private readonly object _gate = new();
 
@@ -42,11 +45,13 @@ public sealed class McpAgentContextProvider : AIContextProvider
     /// How the contributed tools behave. Omit for standalone use — a thread-only policy is derived from
     /// the scope's own synchronization context.
     /// </param>
-    public McpAgentContextProvider(McpScope scope, ToolPipeline? tools = null, AgentPipeline? pipeline = null)
+    public McpAgentContextProvider(
+        McpScope scope, ToolPipeline? tools = null, AgentPipeline? pipeline = null, bool contributeTools = true)
     {
         _scope = scope ?? throw new ArgumentNullException(nameof(scope));
         _toolPipeline = tools ?? new ToolPipeline(marshalTo: () => scope.UIContext);
         _pipeline = pipeline;
+        _contributeTools = contributeTools;
 
         // Keyed by the scope, so two providers over one scope collide loudly at agent construction
         // instead of silently contributing everything twice.
@@ -85,7 +90,7 @@ public sealed class McpAgentContextProvider : AIContextProvider
             {
                 var toolkit = CreateToolkit();
                 _instructions = BuildInstructions(toolkit);
-                _tools = BuildTools(toolkit);
+                _tools = _contributeTools ? BuildTools(toolkit) : null;
                 _renderedFor = version;
             }
 
@@ -105,24 +110,8 @@ public sealed class McpAgentContextProvider : AIContextProvider
     /// both composes both providers.
     /// </summary>
     private IReadOnlyList<AITool> BuildTools(McpAgentToolkit toolkit)
-    {
-        var tools = new List<AITool>(toolkit.CreateTools(_toolPipeline, _pipeline));
-
-        // Server tools are AIFunctions (McpClientTool derives from it), so they wrap the same way. A tool
-        // that is not falls through unwrapped rather than being dropped.
-        //
-        // Each carries its server's name, and the category is Execute: a server's tool is whatever the server
-        // says it is — a filesystem one writes files — so the conservative reading is the honest one. A host
-        // that knows better aims a rule at the source.
-        foreach (var (server, tool) in _scope.LoadedToolsByServer)
-        {
-            tools.Add(tool is AIFunction function
-                ? new TrackedAIFunction(function, _toolPipeline, _pipeline, AgentActionCategory.Execute, $"mcp:{server}")
-                : tool);
-        }
-
-        return tools;
-    }
+        => [.. new AgentToolRegistry(toolkit.BuildAllRegistrations())
+            .SelectTools(WorkflowToolCategory.All, _ => true, _toolPipeline, _pipeline)];
 
     private string? BuildInstructions(McpAgentToolkit toolkit)
     {

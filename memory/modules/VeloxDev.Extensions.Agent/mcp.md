@@ -124,14 +124,14 @@ Agent 拿到的从来不是 `McpClientTool`，而是 scope 自己的 `McpToolPro
 
 ## 四、`CreateContextProvider` 与工具
 
-`McpScope.CreateContextProvider(ToolPipeline? tools, AgentPipeline? pipeline)`。
+`McpScope.CreateContextProvider(ToolPipeline? tools, AgentPipeline? pipeline, bool contributeTools = true)`。组合进 `WorkflowAgentScope.WithMcps` 时传 `contributeTools: false`，工具由工作流 provider 从共享 `ToolRegistry` 贡献；独立使用时由 MCP provider 贡献。
 
-- `McpAgentToolkit.CreateTools()` 返回**未包装**的那组管理工具（`ToolNames`）；`CreateTools(ToolPipeline, AgentPipeline?)` 返回包装过的 —— **provider 用的是后者**（`McpAgentContextProvider.BuildTools`），所以 MCP 工具与内置工具受同一套预算闸门管。
-- `CreateTools()` 全部按 `ToolNames` 里的常量注册（`ListName` / `LoadName` / …）；数组位置没有消费者，顺序只为宿主分类方便。`AddMcpServer` / `SetMcpServerArguments` 也永远注册（`IsGrantedView` 的授权视图除外）。
+- `McpAgentToolkit.BuildRegistrations()` / `BuildServerRegistrations()` / `BuildAllRegistrations()` 产出带 `AgentToolDescriptor` 的注册项；`CreateTools(ToolPipeline, AgentPipeline?)` 经 `AgentToolRegistry.SelectTools` 包装。服务器工具使用 canonical 名 `mcp__<encoded-server>__<encoded-tool>`（`AgentToolNameEncoding.ForMcp`），`RawName` 保留原名，`PermissionCategory = Execute`、`BudgetBucket = Write`。
+- `ManagementDescriptors` 是管理工具的唯一定义表：`List`/`Describe`/`ListResources`/`ReadResource`/`ListPrompts`/`GetPrompt` 为 `Read`/读桶；`Load`/`Unload`/`Add`/`SetArguments` 为 `Curate`/写桶。`ToolNames` / `ReadToolNames` / `CategoryOf` 都由它派生。授权视图只注册读工具。
 - `McpAgentContextProvider` 只按 **`scope.Version`** 缓存（**没有语言维度**）。`Version` 在装载 / 添加 / 卸载 / 新增预注册 / 服务器失败时自增（`McpScope.Version` 的写入点）。
 - `McpScope.BuildInventoryBlock()` 读 **`Status.Snapshot`** 而不是绑定的 `ObservableCollection` —— 注释写明理由：提示是在 **agent 调用线程**上渲染的，不是 UI 线程。
-- **这个 provider 只贡献 MCP 这一片，不含工作流内置工具**（`McpAgentContextProvider.BuildTools`：「内置工具是工作流层的，两者都要的宿主就把两个 provider 都挂上」）。所以 `CreateContextProviders()` 返回的那个数组是「每一片各出一个 provider」的组合，不是「谁都带全套」。
-- `LoadedTools` 交给它的**是 `McpToolProxy`**（不是 `McpClientTool`），`AIFunction` 所以**与内置工具同样被 `TrackedAIFunction` 包**（`McpAgentContextProvider.BuildTools`）；不是 `AIFunction` 的工具**原样放行**而不是被丢掉 —— 也就是说这类工具**不受预算与编组约束**，这是唯一一处「包装会漏」的地方。**`SeedLoadedTools` 塞进去的是裸 `AIFunction`**，没有托管对象、也就没有重建。
+- **独立 provider 只贡献 MCP 这一片**（管理工具 + 连接服务器的工具）；组合进工作流 scope 时不贡献 `Tools`，只贡献 instructions/状态，工作流 provider 从共享注册表贡献全部工具。
+- 服务器工具注册为 `AgentToolAliasFunction`（canonical 名）包裹原始 `AIFunction`，统一由 `TrackedAIFunction` 包装；不是 `AIFunction` 的服务器工具在 `BuildServerRegistrations` 中抛 `AgentToolRegistrationException`（fail-closed）。**`SeedLoadedTools` 塞进去的是裸 `AIFunction`**，没有托管对象、也就没有重建。
 - **参数是能读能写的**：`ListMcpServers` 每个服务器多返回 `description` / `package` / `version` / `arguments` / `endpoint`；
   `McpAgentToolkit.SetServerArguments` 只换 `Arguments`，**保留 runMode / package / Options**，
   并立刻生效（`McpScope.ReconfigureAsync` —— `WithServers` 只标脏，它额外调一次 `ReloadAsync`）。
@@ -140,7 +140,7 @@ Agent 拿到的从来不是 `McpClientTool`，而是 scope 自己的 `McpToolPro
   实测一行 `VeloxJsonValue.From(config.Options)` 就能把 `Bearer …` 与 client secret 原样序列化进提示词 ——
   守卫是 `McpParameterSwitchTests.ListMcpServers_NeverCarriesTheHostsOptionBag`（按**原始 JSON 串**断言，
   所以对将来新加的字段也成立）。
-- **只读分类按 `McpAgentToolkit.ReadToolNames` 走**：`ListMcpServers` / `DescribeMcpServer` / `ListMcpResources` / `ReadMcpResource` / `ListMcpPrompts` / `GetMcpPrompt` 在这一组里，`WorkflowAgentToolkit.BuildQueryToolNames` 会并入它。因此它们花的是只读预算、不花写入预算；`Load` / `Unload` / `Add` / `SetArguments` 仍然是写调用。新增读工具要加进 `ReadToolNames`；漏加会被当成变更调用。
+- **只读分类由 `ManagementDescriptors` 决定**：`ListMcpServers` / `DescribeMcpServer` / `ListMcpResources` / `ReadMcpResource` / `ListMcpPrompts` / `GetMcpPrompt` 是 `Read`/`BudgetBucket.Read`；`Load` / `Unload` / `Add` / `SetArguments` 是 `Curate`/`BudgetBucket.Write`。新增管理工具时在 `ManagementDescriptors` 里同时填权限分类与预算桶，`ReadToolNames` 自动派生。
 - **resources / prompts 也有工具面**：`ListMcpResources` / `ReadMcpResource` / `ListMcpPrompts` / `GetMcpPrompt` 调 `McpScope.ListResourcesAsync` / `ReadResourceAsync` / `ListPromptsAsync` / `GetPromptAsync`，后者经 `HostedMcpServer.WithClientAsync` 在**重建门**内读当前 client。资源正文按 `maxChars` 截断；二进制内容只报 `byteLength`，不把 base64 塞进上下文。提示词用 `GetPromptResult.ToChatMessages()` 展开，`maxChars` 是**整段消息文本**的预算。四个读工具在授权视图里也注册（它们是读），写工具不在。
 **sampling 不支持**：服务器不能反过来借宿主的模型；它需要宿主提供采样回调，而不是一组工具。
 
@@ -166,11 +166,8 @@ Agent 拿到的从来不是 `McpClientTool`，而是 scope 自己的 `McpToolPro
 **加一个 MCP 管理工具**
 
 1. 在 `McpAgentToolkit` 加一个 `private async Task<string> Xxx(...)`，用 `[Description]` 写清用途与前置条件。
-2. 在 `CreateTools()` 里 `AIFunctionFactory.Create(Xxx, "工具名")` 注册。**同时决定它归哪一类**：
-   「每个非视图 scope 都注册」的进 `ToolNames`；`AddMcpServer` / `SetMcpServerArguments` 也永远注册，名字同样放进 `ToolNames`。把名字写死在 `CreateTools` 里而不进 `ToolNames` 会让
-   `McpAgentContextProviderTests.BuildContext_ContributesTheManagementToolsAndTheirDescription` 当场红（它会红是对的：
-   那条断言就是 `ToolNames` 的定义）。
-3. **如果它该算只读**：把名字加进 `McpAgentToolkit.ReadToolNames`。`WorkflowAgentToolkit.BuildQueryToolNames` 会自动并入这一组（**不是**并入 `ToolNames` —— 那里面还有会装软件、拆连接的写工具）。漏了这一步就会被计入写入预算。
+2. 在 `ManagementDescriptors` 加入描述符，并在 `BuildRegistrations()` 里 `AIFunctionFactory.Create(Xxx, 名字)` 绑定。**描述符同时决定权限分类、预算桶与只读集合**：所有管理工具在普通 scope 注册，`IsGrantedView` 只保留读工具。漏登记会让 `McpAgentContextProviderTests.BuildContext_ContributesTheManagementToolsAndTheirDescription` 失败。
+3. **如果它该算只读**：在 `ManagementDescriptors` 里给它 `AgentActionCategory.Read` 与 `AgentToolBudgetBucket.Read`；`ReadToolNames` 与工具描述符都由这张表派生。
 4. 若它的行为受权限模式影响，同步改 `BuildPromptContext()` 的措辞 —— 现在这段文本刻意与模式无关，拒绝文案由权限层给出。
 5. 读资源的工具要自己封顶：结果里放 `truncated` / `originalLength`，二进制只报大小 —— 全局的 `MaxToolResultChars` 是最后一道闸，它把整个结果换成一句提示，模型就此什么都拿不到。
 

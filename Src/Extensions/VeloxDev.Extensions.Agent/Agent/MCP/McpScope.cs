@@ -1,4 +1,5 @@
-using VeloxDev.AI.Safety;
+﻿using VeloxDev.AI.Safety;
+using VeloxDev.AI.Tools;
 using CliWrap;
 using VeloxDev.AI.Pipelines;
 using CliWrap.Buffered;
@@ -83,7 +84,7 @@ public class McpScope : IAsyncDisposable
     /// <summary>What the policy says about a synthesised call — or, when nothing is composed, what the
     /// default mode would say, which is to ask.</summary>
     internal PermissionDecision Judge(string name, IReadOnlyDictionary<string, object?> arguments)
-        => PermissionCheck?.Invoke(new ToolInvocation(name, AgentActionCategory.Curate, "mcp:management", arguments))
+        => PermissionCheck?.Invoke(new ToolInvocation(new AgentToolDescriptor { Name = name, Source = new AgentToolSource(AgentToolSourceKind.McpManagement), PermissionCategory = AgentActionCategory.Curate, BudgetBucket = AgentToolBudgetBucket.Write }, arguments))
            ?? AgentPermissionPolicy.ModeDefault(AgentPermissionPolicy.DefaultMode, AgentActionCategory.Curate);
 
     /// <summary>
@@ -538,7 +539,7 @@ public class McpScope : IAsyncDisposable
                     r => (IReadOnlyList<AITool>)
                         [.. parent._loadedToolSets[r.Name]
                             .Where(t => parent.IsToolEnabled(r.Name, t.Name))
-                            .Where(t => toolsAllowed is null || toolsAllowed.Contains(t.Name))],
+                            .Where(t => toolsAllowed is null || toolsAllowed.Contains(AgentToolNameEncoding.ForMcp(r.Name, t.Name)))],
                     StringComparer.OrdinalIgnoreCase);
         }
 
@@ -576,8 +577,9 @@ public class McpScope : IAsyncDisposable
     /// <i>its</i> policy instead, so its budgets, callbacks and side effects still apply — and must pass
     /// the same instance it gives every other source, or the call counts diverge.
     /// </param>
-    public AIContextProvider CreateContextProvider(ToolPipeline? tools = null, AgentPipeline? pipeline = null)
-        => new McpAgentContextProvider(this, tools, pipeline);
+    public AIContextProvider CreateContextProvider(
+        ToolPipeline? tools = null, AgentPipeline? pipeline = null, bool contributeTools = true)
+        => new McpAgentContextProvider(this, tools, pipeline, contributeTools);
 
     /// <summary>
     /// Unloads a server (mid-session removal): removes its tool set, resets its status to

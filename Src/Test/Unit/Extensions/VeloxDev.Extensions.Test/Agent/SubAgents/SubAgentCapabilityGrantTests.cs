@@ -1,4 +1,4 @@
-using Microsoft.Extensions.AI;
+﻿using Microsoft.Extensions.AI;
 using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
@@ -8,6 +8,7 @@ using VeloxDev.AI;
 using VeloxDev.AI.MCP;
 using VeloxDev.AI.Skills;
 using VeloxDev.AI.SubAgents;
+using VeloxDev.AI.Tools;
 using VeloxDev.AI.Workflow;
 
 namespace VeloxDev.Extensions.Test.Agent.SubAgents;
@@ -53,6 +54,8 @@ public class SubAgentCapabilityGrantTests
         mcp.SeedLoadedTools("beta", [AIFunctionFactory.Create(() => "ok", "beta_read")]);
         return mcp;
     }
+
+    private static string Canonical(string server, string raw) => AgentToolNameEncoding.ForMcp(server, raw);
 
     /// <summary>One of the child's own provider tools, invoked as the model would.</summary>
     private static string InvokeProviderTool(
@@ -228,16 +231,16 @@ public class SubAgentCapabilityGrantTests
         // that is that the MCP surface it had been told it owned did not exist.
         await using var fx = new SubAgentFixture(mcp: TwoServers());
 
-        var id = fx.Spawn("read alpha", ("allowedTools", new[] { "ListNodes", "alpha_read" }));
+        var id = fx.Spawn("read alpha", ("allowedTools", new[] { "ListNodes", Canonical("alpha", "alpha_read") }));
         var row = fx.RowOf(id);
 
-        Assert.IsFalse(row.DroppedRequests.Any(d => d.Contains("alpha_read")),
+        Assert.IsFalse(row.DroppedRequests.Any(d => d.Contains(Canonical("alpha", "alpha_read"))),
             $"naming it must not be a refusal, and it was: {string.Join(" | ", row.DroppedRequests)}");
-        CollectionAssert.Contains(fx.RowVm(id).GrantedTools.ToArray(), "alpha_read");
+        CollectionAssert.Contains(fx.RowVm(id).GrantedTools.ToArray(), Canonical("alpha", "alpha_read"));
 
         // And the grant is a fact about the child rather than a line in a row: the tool is on the surface its
         // own MCP provider contributes, and switched on where that source keeps its switches.
-        CollectionAssert.Contains(SubAgentFixture.McpSurfaceOf(fx.ChildScope(id)).ToArray(), "alpha_read");
+        CollectionAssert.Contains(SubAgentFixture.McpSurfaceOf(fx.ChildScope(id)).ToArray(), Canonical("alpha", "alpha_read"));
         Assert.IsTrue(fx.ChildScope(id).Mcp!.IsToolEnabled("alpha", "alpha_read"));
     }
 
@@ -250,11 +253,11 @@ public class SubAgentCapabilityGrantTests
         // whitelist would be a claim rather than a boundary.
         await using var fx = new SubAgentFixture(mcp: TwoServers());
 
-        var id = fx.Spawn("read alpha only", ("allowedTools", new[] { "ListNodes", "alpha_read" }));
+        var id = fx.Spawn("read alpha only", ("allowedTools", new[] { "ListNodes", Canonical("alpha", "alpha_read") }));
         var surface = SubAgentFixture.McpSurfaceOf(fx.ChildScope(id));
 
-        CollectionAssert.Contains(surface.ToArray(), "alpha_read");
-        CollectionAssert.DoesNotContain(surface.ToArray(), "beta_read",
+        CollectionAssert.Contains(surface.ToArray(), Canonical("alpha", "alpha_read"));
+        CollectionAssert.DoesNotContain(surface.ToArray(), Canonical("beta", "beta_read"),
             "the servers come along, but the tools the spawn did not name do not");
     }
 
@@ -296,7 +299,7 @@ public class SubAgentCapabilityGrantTests
         var id = fx.Spawn("use the alpha server", ("allowedMcpServers", new[] { "alpha" }));
         var surface = SubAgentFixture.McpSurfaceOf(fx.ChildScope(id));
 
-        var expected = new List<string>(McpAgentToolkit.ReadToolNames) { "alpha_read" };
+        var expected = new List<string>(McpAgentToolkit.ReadToolNames) { Canonical("alpha", "alpha_read") };
         CollectionAssert.AreEquivalent(expected.ToArray(), surface.ToArray());
 
         foreach (var name in new[] { McpAgentToolkit.ToolNames[1], McpAgentToolkit.ToolNames[2], McpAgentToolkit.AddToolName })

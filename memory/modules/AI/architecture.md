@@ -17,24 +17,26 @@
 
 | 你以为在这里 | 实际在哪 |
 |---|---|
-| 工具怎么变成 `AITool`、工具名/描述/JSON 参数长什么样 | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs`（`CreateTools`）、`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/WorkflowAgentToolkit.cs` |
+| 工具怎么变成 `AITool`、工具名/描述/JSON 参数长什么样 | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs`（`CreateTools`）、`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Main.cs`（`BuildToolRegistrations`） |
 | 调用上限、拒绝、埋点、事件流水线 | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Pipelines/`（`AgentPipeline`/`ToolPipeline`）。Core 的 `AgentToolCallEventArgs` 是**事后**通知，且不含结果成败字段 |
 | 弹窗、用户点「同意/拒绝」的 UI | 各 demo，例如 `Examples/Workflow/WPF/Demo/Views/Workflow/WorkflowView.xaml.cs`（`ShowConfirmationDialogAsync`）。Core 只给 `AgentConfirmationEventArgs`/`AgentSelectionEventArgs` 两个 DTO |
-| 「等用户点完」的异步握手 | **不在 Core**。`EventHandler` 是同步的；`IAgentConfirmationNotifier` / `IAgentSelectionNotifier` 未实现，并已标 `[Obsolete]`；实际做这件事的是消费方的 `Func<..., Task>` 形状（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/WorkflowAgentScope.cs` 的 `WithSelectionHandler` / `WithConfirmationHandler`） |
+| 「等用户点完」的异步握手 | **不在 Core**。`EventHandler` 是同步的；`IAgentConfirmationNotifier` / `IAgentSelectionNotifier` 未实现，并已标 `[Obsolete]`；实际做这件事的是消费方的 `Func<..., Task>` 形状（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的 `WithSelectionHandler` / `WithConfirmationHandler`） |
 | 线程编组 | **不在 Core**。目录读写与访问器调用都在**调用方线程**上跑；`AgentObjectToolkit` 明说它刻意不注册编组（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs` 的 `Tools` 注释「It registers no thread marshalling on purpose」） |
 | 语言包 / 翻译 | 只有 `AgentLanguages` 枚举与码表，**没有一条文案**。文案由作者写在 `[AgentContext]` 或 `*.agentcontext.xml` 上（§七·十四） |
 | 类型 schema（属性列表、枚举值、默认实例） | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/TypeIntrospector.cs`（`GetTypeSchema`）；Core 的 `AgentTypeResolver` 只做「字符串 → `Type`」 |
 
-### 本模块**不是**唯一的实现路径
+### 本模块是命令与属性写入的唯一实现路径
 
-消费方**复用本模块的东西分几层**：`AgentContextAttribute`/`AgentCommandParameterAttribute`/`SlotSelectorsAttribute` 一组**特性类型**、`AgentContextReader`/`AgentTypeResolver` 几个纯读助手、事件 DTO 与接口，以及 §七 的目录面（`AIContextDirectory`/`AIContextTreeRegistry`/`IAIContextAccessor` —— 消费方直接读目录、直接调访问器）。**命令的发现/执行与属性的写入这两条在 Workflow 侧是分叉实现**：
+消费方**复用本模块的东西分几层**：`AgentContextAttribute`/`AgentCommandParameterAttribute`/`SlotSelectorsAttribute` 一组**特性类型**、`AgentContextReader`/`AgentTypeResolver` 几个纯读助手、事件 DTO 与接口，以及 §七 的目录面（`AIContextDirectory`/`AIContextTreeRegistry`/`IAIContextAccessor` —— 消费方直接读目录、直接调访问器）。**命令发现/执行与属性补丁只有 Core 的一条引擎**，通用对象工具与工作流工具都调用它：
 
-| 问题 | Core 通用路径 | Workflow 路径（各写各的） |
+| 问题 | 唯一实现 | 调用者 |
 |---|---|---|
-| 命令怎么被列出/执行 | `AgentCommandDiscoverer`，调用者 `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs` 的 `ListCommands` / `ExecuteCommand` | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/CommandInvoker.cs` 的 `DiscoverCommands` / `Invoke`，调用者 `.../Workflow/Functions/WorkflowAgentToolkit.cs` 的 `ListComponentCommands` / `ExecuteCommandOnNode` / `ExecuteCommandById` |
-| 属性怎么被批量写 | `AgentPropertyAccessor.SetProperties` | `.../Functions/ComponentPatcher.cs`（`ApplyPatch`，调用者 `.../WorkflowAgentToolkit.cs` 的 `PatchNodeProperties` / `PatchComponentById`），连标量对拷都另写了一版（`ComponentPatcher.CopyScalarProperties`） |
+| 命令怎么被列出/执行 | `Src/Core/VeloxDev.Core/AI/Commands/AgentCommandExecutor.cs` 的 `ExecuteAsync` / `ExecutePreparedAsync`，目录由 `AgentCommandDiscoverer.DiscoverCommands` 提供 | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs` 的 `ListCommands` / `ExecuteCommand`；`.../Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.StateAndCommands.cs` 的 `ListComponentCommands` / `ExecuteCommandOnNode` / `ExecuteCommandById` |
+| 属性怎么被批量写 | `Src/Core/VeloxDev.Core/AI/Patching/AgentPropertyPatcher.cs` 的 `Apply` | `AgentObjectToolkit` 的 patch 路径；`WorkflowAgentToolkit` 的 `PatchNodeProperties` / `PatchComponentById` 传 `WorkflowPropertyPatchPolicy.Instance` |
+| JSON → CLR | `Src/Core/VeloxDev.Core/AI/Commands/AgentJsonConverter.cs` 的 `Convert` | 两个引擎共用 |
+| 错误契约 | `Src/Core/VeloxDev.Core/AI/Errors/`（`AgentToolError` / `AgentToolException` / `AgentToolErrorCodes`）、`Src/Core/VeloxDev.Core/AI/AgentToolOutcome.cs` | 工具体抛 `AgentToolException`，包装器输出标准错误信封 |
 
-两条路**可观察行为**不同：改 Core 的规则 ≠ 改工具的行为。**`CommandInvoker` 也读目录**（`CommandInvoker.DiscoverCommands` 的 `MembersAcross`），但它仍是一份独立实现：自带一个**同名的 `CommandDescriptor`**（`CommandInvoker.cs` 的 `CommandDescriptor`，与 `AgentCommandDiscoverer.CommandDescriptor` 同名不同命名空间，字段是 `Type? ParameterType` 与 `Descriptions` 的 `KeyValuePair<AgentLanguages,string>`）；**不做语言过滤** —— 把节点上每种语言的说明全部倒出来（`DiscoverCommands` 里的 `Descriptions`）；参数用 `AgentJsonValue.Convert` 反序列化（`CommandInvoker.Invoke`）而不是 `AgentMethodInvoker` 的 `AIContextConvert` 转换表。**枚举参数两条路现在都能通**（见 §五·2）。
+`AgentCommandDiscoverer` 的同步 `Execute` 只是 `AgentCommandExecutor` 的兼容包装；`AgentCommandDescriptor` 是唯一的顶层命令描述符。**枚举参数**经 `AgentJsonConverter` 统一认名字或底层整数（见 §五·2）。
 
 ---
 
@@ -43,8 +45,8 @@
 | 特性 | 声明位置 | Core 里谁读它 | 消费方谁读它 |
 |---|---|---|---|
 | `AgentContextAttribute` | `AgentContextAttribute.cs` 的 `AgentContextAttribute` | **只有生成器**（`Src/Generators/VeloxDev.Core.Generator/Base/AIContextModel.cs` 的 `ReadTexts`）。运行期没有读取点：说明在编译期就被渲染成 `AgentText` 存进目录，Core 的 `AgentTextSelection.Select`（`AgentText.cs`）是**语言与回退规则的唯一所在**，`AgentContextReader` 只是按 `DeclaringType`+`Name` 查节点后转调它 | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/AgentContextCollector.cs` 的 `GetAgentContext`（转调 Core）、`.../Workflow/Functions/TypeIntrospector.cs` 的 `GetTypeSchema` |
-| `AgentCommandParameterAttribute` | `AgentCommandParameterAttribute.cs` 的 `AgentCommandParameterAttribute` | **只有生成器**（`AIContextModelBuilder.ReadCommandParameterType`）。存进目录的方式是节点上一条 `AIContextRefKind.CommandParameterType` 引用 | 运行期只有 `.../Agent/Workflow/Functions/CommandInvoker.cs` 的 `DiscoverCommands` / `Invoke` 经访问器的 `ParameterType(commandName)` 取它（`typeof` 字面量），用于反序列化参数 |
-| `SlotSelectorsAttribute` | `SlotSelectorsAttribute.cs` 的 `SlotSelectorsAttribute` | **没有。Core 一处都不读它**（生成器读，存成 `SlotSelectorType` 引用 + `HasSlotSelectors` 标志） | `.../Agent/Workflow/Functions/WorkflowAgentToolkit.cs` 的 `ListSlotProperties`（展示白名单）、`SetEnumSlotCollection` 的 `IsEnumTypeAllowed` 校验；`.../Functions/ComponentPatcher.cs` 的 `ApplyPatch`（拒绝直接 patch） |
+| `AgentCommandParameterAttribute` | `AgentCommandParameterAttribute.cs` 的 `AgentCommandParameterAttribute` | **只有生成器**（`AIContextModelBuilder.ReadCommandParameterType`）。存进目录的方式是节点上一条 `AIContextRefKind.CommandParameterType` 引用 | 运行期由 Core 的 `AgentCommandDiscoverer.DiscoverCommands` / `AgentCommandExecutor` 经访问器的 `ParameterType(commandName)` 取它（`typeof` 字面量），用于反序列化参数 |
+| `SlotSelectorsAttribute` | `SlotSelectorsAttribute.cs` 的 `SlotSelectorsAttribute` | **没有。Core 一处都不读它**（生成器读，存成 `SlotSelectorType` 引用 + `HasSlotSelectors` 标志） | `.../Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Slots.cs` 的 `ListSlotProperties`（展示白名单）、`SetEnumSlotCollection` 的 `IsEnumTypeAllowed` 校验；`.../Agent/Workflow/Functions/Patching/WorkflowPropertyPatchPolicy.cs` 的 `RejectProperty`（拒绝直接 patch） |
 
 **结论**：`SlotSelectorsAttribute` 住在 Core/AI，但它是**给消费方的 Workflow 工具箱用的**（语义属于 `SlotEnumerator<TSlot>` 的校验白名单）。Core 只是提供了一个「编译器保证的常量容器」。动它的语义 = 动 Extension，Core 无感。
 
@@ -66,7 +68,7 @@
 ```
 调用方（Extension）              Core/AI                                    返回
 ──────────────────────────────────────────────────────────────────────────────────────
-DiscoverCommands(obj, lang) ─── AIContextDirectory.MembersAcross(类型, "Commands") ─→ IReadOnlyList<CommandDescriptor>
+DiscoverCommands(obj, lang) ─── AIContextDirectory.MembersAcross(类型, "Commands") ─→ IReadOnlyList<AgentCommandDescriptor>
                                 参数类型 ← 节点上的 CommandParameterType 引用
                                 CanExecute ← 访问器，实参恒为 null（见 §四·2）
 DiscoverMethods(obj, lang)  ─── MembersAcross(类型, "Methods") + 参数子节点 ─→ IReadOnlyList<MethodDescriptor>
@@ -93,7 +95,7 @@ SetProperty(obj, "Name", v)     → 节点（CanWrite 标志）→ 访问器 Set
 2. **`CanExecute` 的实参恒为 `null`**（`AgentCommandDiscoverer.cs` 的 `DiscoverCommands` 与 `CanExecuteCommand`）—— 命令的 `ParameterType` 完全不参与。后果：需要非空参数才返回 `true` 的命令被报成 `canExecute: false`（假阴）。
 3. **命令名规范化单向且大小写敏感**：`name.EndsWith("Command") ? name : name + "Command"`（`AgentCommandDiscoverer.NormalizeCommandName`）。发现时给的是**原始属性名**（`"SaveCommand"`），执行时 `"Save"` 与 `"SaveCommand"` 都行，但 `"savecommand"` 会被拼成 `"savecommandCommand"` 然后找不到。
 4. **`[AgentContext]` 的语言参数占了位置参数第一位**（`AgentContextAttribute.cs` 的 `AgentContextAttribute` 构造），所以写不出 `[AgentContext("说明")]`（字符串撞 `AgentLanguages`，编译不过）。官方写法是 `[AgentContext(AgentLanguages.Chinese, "说明")]`，全仓一致，例 `Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Common/IWorkflowComponent.cs` 的接口级 `[AgentContext]`。
-5. **确认题的默认答案是「拒绝」**：`AgentConfirmationEventArgs.Result` 初值 `Deny`（`AgentConfirmationEventArgs.cs` 的 `Result` 属性）。处理器忘了赋值 = 拒绝，fail-closed。消费方在这之上做 `AllowAlways` 的会话级持久化（`.../Agent/Workflow/WorkflowAgentScope.cs` 的 `ResolveConfirmationAsync`）。
+5. **确认题的默认答案是「拒绝」**：`AgentConfirmationEventArgs.Result` 初值 `Deny`（`AgentConfirmationEventArgs.cs` 的 `Result` 属性）。处理器忘了赋值 = 拒绝，fail-closed。消费方在这之上做 `AllowAlways` 的会话级持久化（`.../Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的 `ResolveConfirmationAsync`）。
 6. **`AgentLanguages.Chinese` 与 `ChineseSimplified` 是同一个值**（`AgentLanguages.cs` 的 `Chinese = ChineseSimplified`，值 1）：枚举里有同值的别名。所以 `ToLanguageCode`/`GetDisplayName` 里 `Chinese or ChineseSimplified` 只覆盖一个值。**未定义值会抛** `ArgumentOutOfRangeException`（两处 switch 的 `_ => throw`）—— 例如反序列化来一个 `(AgentLanguages)99`。
 7. **码表方向不对称**（`AgentLanguages.cs` 的 `LanguageCodeMap`）：`no`/`nb`/`nn` 都 → `Norwegian`，但 `Norwegian.ToLanguageCode()` 只回 `no`；`zh`/`zh-hans`/`zh-cn`/`zh-sg` → `ChineseSimplified`，回程只有 `zh-Hans`。`TryParseLanguageCode` 额外做两件事：先把 `_` 换成 `-`（`normalizedCode`），失败后再按 `-` 切首段重试（`separatorIndex` 分支）—— 重试取的是**第一个 `-` 之前的那一段**，所以命中不了 `zh-hk` 这类两段码：`zh-HK-x-foo` 会退到 `zh`（→ `ChineseSimplified`），要命中 `zh-hk` 只有写成 `zh-HK` 本身。
 
@@ -104,7 +106,7 @@ SetProperty(obj, "Name", v)     → 节点（CanWrite 标志）→ 访问器 Set
 1. **重载解析仍按实参个数，不按类型。** 生成期把同一名字的方法排成 `switch (args.Length)`：精确元数优先，其余元数由「必填数 ≤ 个数 < 总数」的那个重载接手（尾部缺的参数由生成代码**省略实参**，编译器补它自己的默认值 —— 所以目录里不需要存默认值，只需要 `Optional` 标志）。**同元数的重载谁赢取决于声明顺序**，`Add(int)` 与 `Add(string)` 仍然无法区分。
 2. **枚举参数能进去。** 生成的转换走 `AIContextConvert.ToEnum<TEnum>`（字符串按名字、数字按底层值，`AIContextConvert.cs` 的 `ToEnum`）。数字形态也能落到枚举上（`ToEnum<TEnum>` 对非字符串走 `Enum.ToObject`）。
 3. **`GetPropertyValue` 对「不可读」与「不在目录里」都回 `null`，不抛。** `CanRead` 是「有**公开** getter」，所以 `{ private get; set; }` 走「不可读」这条路。
-4. **`CopyScalarProperties` 转调访问器的 `CopyScalarFrom`**，搬的是**两个类型共有的、可写的全部成员**（生成代码里 `(T)value!`）。**它零生产调用者** —— 实际跑的是 `ComponentPatcher.CopyScalarProperties` 那份自带白名单的分叉（`extension.md` §二·7），改 Core 这份不影响实际路径。
+4. **`CopyScalarProperties` 转调访问器的 `CopyScalarFrom`**，搬的是**两个类型共有的、可写的全部成员**（生成代码里 `(T)value!`）。**它零生产调用者**；属性补丁走 `AgentPropertyPatcher`，不经过它。
 5. **`SetProperties` 的 `rejected` 是按名字精确比对的 `ISet<string>`** —— 没有通配、没有前缀规则。这条没变。
 6. **`AgentMethodInvoker` 没有静态面**：没有 `InvokeStatic` 与 `DiscoverMethods(includeStatic:)`（目录不录静态方法，访问器只对实例做事），也没有 `MethodDescriptor.IsStatic` 与 `ParameterDescriptor.DefaultValue`（全仓零读取者）。
 7. **参数类型只来自 `[AgentCommandParameter]`**，接口上写了就以接口为准（见 §七）；目录里没有按方法名猜参数类型的启发式。
@@ -118,7 +120,7 @@ SetProperty(obj, "Name", v)     → 节点（CanWrite 标志）→ 访问器 Set
 
 | 想改的东西 | 先打开 |
 |---|---|
-| 命令怎么被执行（名字规范化、错误文本） | `AgentCommandDiscoverer.cs`（`Execute` / `CanExecuteCommand` / `NormalizeCommandName`） |
+| 命令怎么被执行（名字规范化、错误文本） | `Src/Core/VeloxDev.Core/AI/Commands/AgentCommandExecutor.cs`（`NormalizeCommandName` / `ExecuteAsync` / `ExecutePreparedAsync`）；`AgentCommandDiscoverer.cs` 只做目录与同步包装 |
 | **哪些成员算命令、叫什么名字、说明与参数类型从哪来** | **不在本模块** —— 生成期：`Src/Generators/VeloxDev.Core.Generator/Base/AIContextModel.cs`（`BuildProperty` / `BuildPromotedCommand` / `InterfaceCommandProperty`） |
 | 方法重载怎么挑、实参怎么补/转 | 生成期：`Src/Generators/VeloxDev.Core.Generator/Writers/AIContextTreeWriter.cs` 的 `ArityPlan` / `WriteInvokeBody`；转换表在同文件的 `RenderConversion` + `AIContextConvert.cs` |
 | 属性读写与类型转换规则 | `AgentPropertyAccessor.cs`（发现与拒绝文案）；转换在生成代码里，同上 |
@@ -126,14 +128,14 @@ SetProperty(obj, "Name", v)     → 节点（CanWrite 标志）→ 访问器 Set
 | 说明文字怎么取（语言、回退、多值） | `AgentTextSelection.Select`（`AgentText.cs`）一处；节点侧的入口是 `AIContextMembers.DescriptionsFor`，`MemberInfo`/`Type` 侧的入口是 `AgentContextReader`，都只是转调，见 §二表 |
 | 语言枚举与码表 | `AgentLanguages.cs` 的 `AgentLanguages`（枚举）、`LanguageCodeMap`（码表）、`AllLanguages`（派生列表）、`ToLanguageCode`/`GetDisplayName`（两处 switch） |
 | 确认 / 选择 / 工具调用的事件负载 | `AgentConfirmationEventArgs.cs`、`AgentSelectionEventArgs.cs`、`AgentToolCallEventArgs.cs` |
-| `SlotSelectors` 的行为 | **不在本模块** —— `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/WorkflowAgentToolkit.cs` 的 `ListSlotProperties` / `SetEnumSlotCollection`、`.../Functions/ComponentPatcher.cs` 的 `ApplyPatch` |
-| 工具面的整体装配（谁把描述符变成工具） | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs`（通用对象）、`.../Agent/Workflow/WorkflowAgentScope.cs`（工作流） |
+| `SlotSelectors` 的行为 | **不在本模块** —— `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Slots.cs` 的 `ListSlotProperties` / `SetEnumSlotCollection`、`.../Functions/Patching/WorkflowPropertyPatchPolicy.cs` 的 `RejectProperty` |
+| 工具面的整体装配（谁把描述符变成工具） | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs`（通用对象）、`.../Agent/Workflow/Scope/WorkflowAgentScope.Main.cs`（工作流） |
 
 ---
 
 ## 七、AIContextTree：编译期静态目录
 
-`AIContextTree` 把「Agent 面是什么」与「怎么对一个对象动手」都前移到编译期，让这套东西在 NativeAOT 下工作。**它是唯一的路径**：Core 的助手与 Extension 的 `AgentContextCollector`/`CommandInvoker`/`ComponentPatcher`/`TypeIntrospector`/`WorkflowAgentScope` 全部读目录；`…ByReflection` 实现只在测试工程里当 parity 的 oracle。
+`AIContextTree` 把「Agent 面是什么」与「怎么对一个对象动手」都前移到编译期，让这套东西在 NativeAOT 下工作。**它是唯一的路径**：Core 的助手与 Extension 的 `AgentContextCollector`/`AgentCommandExecutor`/`AgentPropertyPatcher`/`TypeIntrospector`/`WorkflowAgentScope` 全部读目录；`…ByReflection` 实现只在测试工程里当 parity 的 oracle。
 
 ### 两半
 
@@ -267,8 +269,8 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 ### 缝在哪（都实测过）
 
-- **`SetEnumSlotCollection` 的非枚举路径**（`WorkflowAgentToolkit.cs`）：`TypeIntrospector.ResolveType(nonEnumTypeName)` 走的是 AI 闭世界，紧接着 `VeloxJsonSerializer.Deserialize(json, targetType)` 走的是归档闭世界。provider 是普通类（既不是组件也不是 `[VeloxProperty]` 持有者），**必须自己带 `[Archivable]`**。缺了它引擎会报「has no registered JSON reader」，现在这句直接点名 `[Archivable]`。
-- **`ComponentPatcher` / `CommandInvoker` 的枚举参数**：工具面**写**枚举用名字（`AppendScalarProperties`、`WorkflowStateTracker` 都写 `ToString()`），而归档引擎的运行期读法**刻意没有枚举分支**（`TryReadScalar` 对 enum 返回 null，生成的 reader 才用强制转换）。于是 `PatchNodeProperties {"CompileMode":"Static"}` —— 写在 `EnumSelectorNodeViewModel` 自己的 `[AgentContext]` 里的例子 —— 直接抛。**修在工具层**：`AgentJsonValue.Convert` 就地认名字或底层整数，引擎那条「没有独立枚举读法」的设计不动。
+- **`SetEnumSlotCollection` 的非枚举路径**（`Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Slots.cs`）：`TypeIntrospector.ResolveType(nonEnumTypeName)` 走的是 AI 闭世界，紧接着 `VeloxJsonSerializer.Deserialize(json, targetType)` 走的是归档闭世界。provider 是普通类（既不是组件也不是 `[VeloxProperty]` 持有者），**必须自己带 `[Archivable]`**。缺了它引擎会报「has no registered JSON reader」，现在这句直接点名 `[Archivable]`。
+- **`AgentPropertyPatcher` / `AgentCommandExecutor` 的枚举参数**：工具面**写**枚举用名字（`AppendScalarProperties`、`WorkflowStateTracker` 都写 `ToString()`），而归档引擎的运行期读法**刻意没有枚举分支**（`TryReadScalar` 对 enum 返回 null，生成的 reader 才用强制转换）。于是 `PatchNodeProperties {"CompileMode":"Static"}` —— 写在 `EnumSelectorNodeViewModel` 自己的 `[AgentContext]` 里的例子 —— 原本直接抛。**修在 Core 引擎**：`AgentJsonConverter.Convert` 就地认名字或底层整数，归档引擎那条「没有独立枚举读法」的设计不动。
 - **`VeloxJsonValue.From(context.Result)`**：运行载荷是宿主的业务对象，可以是任何一个归档不认识的类型，然后整个状态调用变成错误信封。`WorkflowAgentToolkit.DataJson` 现在兜底成文本。
 
 ### 两条收录规则
@@ -294,7 +296,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 一个槽属性要被工具面认出来，要连过三关：**生成器给出标志 → 目录带着标志 → 工具按标志解析**。
 
 - **`AIContextFlags.IsSingleSlot` 由目录生成器算**，判据是「属性的类型实现了 `ISlotComponent`」。但 `[WorkflowBuilder.Slot<T>]` 声明的类型，那个接口是 **Workflow 生成器**在同一编译趟注入的 —— 生成器之间看不见彼此的产物，于是这些类型一律判 false。`EnumSelectorNodeViewModel.InputSlot` 就是这样。
-- **断口的三个下游**（都是静默的）：`ListSlotProperties` 不列它；`BuildSlotPropertyMap` 不认它，`GetNodeDetail` 里那个槽因此没有 `prop` 字段；`ResolveSlotId` / `ConnectByProperty` 按属性名解析不到它 → 只能回落到 `ConnectSlotsById`。**还有一条**：`ComponentPatcher` 靠同一个标志拒绝对槽属性赋值，标志缺了它就放行 —— 那是唯一绕过 `CreateSlotCommand` 的写入口。
+- **断口的三个下游**（都是静默的）：`ListSlotProperties` 不列它；`BuildSlotPropertyMap` 不认它，`GetNodeDetail` 里那个槽因此没有 `prop` 字段；`ResolveSlotId` / `ConnectByProperty` 按属性名解析不到它 → 只能回落到 `ConnectSlotsById`。**还有一条**：`AgentPropertyPatcher` 的 `WorkflowPropertyPatchPolicy` 靠同一组标志拒绝对槽属性赋值，标志缺了它就放行 —— 那是唯一绕过 `CreateSlotCommand` 的写入口。
 - **生成器算标志，工具侧同时有运行期兜底**（`TreeProperty.HoldsASingleSlot(target)` = 标志 || 值当前是 `ISlotComponent`）。**兜底实测不是死代码**：单独撤掉生成器那一行，用例仍绿；两处一起撤才红。
 - `IsSlotCollection` 对消费方声明的 `SlotEnumerator<T>` 为 true。`ResolveSlotId` 先查集合那条分支，而那条要求值是 `IList` —— 枚举器装的是 `ConditionalSlot`，不是 `IList`，所以它单独走 `IsSlotEnumerator` 分支。`AddSlotToCollection` / `RemoveSlotFromCollection` 也把枚举器单独分出来。
 
@@ -421,7 +423,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 - 存储是**每棵树一份**的 `ConditionalWeakTable<ITreeComponent, State>`（`WorkflowAgentSelection.cs`）。选中集在调用时取快照（稳定 `RuntimeId` + 类型名），渲染不读活模型，所以 agent 线程与 UI 线程不共享可变状态。
 - **移除靠反向表**：`ConditionalWeakTable<INodeComponent, NodeOwner>`（值是树的 `WeakReference`）。`ConditionalWeakTable` 在 netstandard2.0 上**不可枚举**，所以不能遍历所有树；反向表让节点删除后 `Parent` 已为 null 时仍能找到那棵树。`Set` 负责同步旧/新节点的归属，`Remove` 只清归属未变的那一项。
 - **选中即订阅，删除/重父自动移除**：`Observe` 订阅节点的 `PropertyChanged`（`Parent`）、父树的 `Nodes.CollectionChanged`（Remove/Replace/Reset）与 helper 的 `INodeEvents.Deleted` 三条；`Unobserve` 在节点移出选中集时对称摘除。三条在标准删除路径上都会触发，`Remove` 幂等；`Nodes.Clear()` 的 Reset 与整条 `Nodes` 属性被替换都直接清空该树选中集。**订阅只观察工作流，不写模型**；`TreeObserver` 只持树的弱引用，避免「树 → 集合 → 观察者 → 树」。
-- `WorkflowAgentScope.ContextKey` 把选中集 revision 与 `Version`、`UsageBand` 分开打包（24/24/3 位）；selection 改 → 上下文重渲染，但 `Version` 不变 → `BuildDynamicTools` 不重建工具。`GetAgentSelection` 是固定的只读工具（`QueryToolNames` 成员），存在与否不随选中集变化。
+- `WorkflowAgentScope.ContextKey` 把选中集 revision 与 `Version`、`UsageBand` 分开打包（24/24/3 位）；selection 改 → 上下文重渲染，但 `Version` 不变 → `BuildDynamicTools` 不重建工具。`GetAgentSelection` 是固定的只读工具（描述符 `PermissionCategory=Read`、`BudgetBucket=Read`），存在与否不随选中集变化。
 - `RenderEnvelope` 在闸门之前调 `AppendAgentSelection`；标题 `## Current Node Selection` / `## 当前选中的节点`，最多列 64 个身份，计数仍是全量。
 - **提示词是主路径，工具是兜底**：模型问「选中了谁」时，`GetAgentSelection` 返回 `{status,count,nodes:[{i,id,t}]}`；空表就是没选中，模型不该从 `ListNodes` 猜。宿主不产生选中集时（例如没有 Ctrl+click）两处都为空。
 - **demo 的加载路径与库契约不同**：库的 `LoadWorkflow` 换掉 scope 的 `Tree` 并要求宿主在 `TreeChanged` 上重绑；`Examples/Workflow/Common/Lib/DependencyInjection/DemoWorkflowLoader.cs` 带目标树时改用 `VeloxJsonSerializer.Populate` 原地读入，画布、scope 与选中集因此保持同一棵树。

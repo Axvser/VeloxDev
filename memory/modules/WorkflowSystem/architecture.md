@@ -351,7 +351,7 @@ WorkflowLayoutProblemBuilder.Build(tree, options)      ← 唯一读模型的一
 
 违反下面任何一条，通常**不报错**，只是静默行为错。
 
-1. **一次变更只能入栈一次。** 每个改模型的动作必须恰好经过一个 `Submit`。`SetSelector` 内部自己提交了一个 undo pair（`SelectorEx/SlotEnumerator.cs` 的 `SetSelector` 里那次 `tree.GetHelper().Submit(...)`），再包一层 `Submit` 就是两层栈项、Ctrl+Z 语义崩坏。AI 工具面的 `SetEnumSlotCollection` 注释直接写明了这一点（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/WorkflowAgentToolkit.cs`）。
+1. **一次变更只能入栈一次。** 每个改模型的动作必须恰好经过一个 `Submit`。`SetSelector` 内部自己提交了一个 undo pair（`SelectorEx/SlotEnumerator.cs` 的 `SetSelector` 里那次 `tree.GetHelper().Submit(...)`），再包一层 `Submit` 就是两层栈项、Ctrl+Z 语义崩坏。AI 工具面的 `SetEnumSlotCollection` 注释直接写明了这一点（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Main.cs`）。
 2. **`Move` / `SetAnchor` / `SetSize` 按设计不可撤销**（`StandardEx/WorkflowNodeEx.cs` 的 `StandardSetAnchor` / `StandardSetSize` / `StandardMove`）。几何变更是高频操作，逐帧入栈会挤爆撤销栈，所以**何时把它们做成可撤销由用户自己决定** —— 需要就自己提供一个 `IActionPair` 走 `tree.GetHelper().Submit(...)`，或订 `INodeEvents` 的 `Moving/Moved` 自己记账。后果：宿主把 Ctrl+Z 接到 `UndoCommand` 之后，拖完节点按 Ctrl+Z 撤的是**更早的一次结构改动**（建/删节点、连线、SetSelector…），不是那次拖动。同理 `WorkflowAgentToolkit` 的 `MoveNode`/`SetNodePosition` 文档里点明下层 `SetAnchorCommand` 没有 undo 项。
 3. **`Anchor` / `Size` 的 getter 是折叠值**（见 §二）。一切修改走 setter，setter 存世界原值。
    ⚠ **对外的读数也必须是世界值**：`ListNodes` / `GetNodeDetail` 等把节点几何报给宿主/模型的地方都要乘回 `Layout.Scale`（见 [`AI/architecture.md`](../AI/architecture.md) §七·七）；渲染需要折叠值，读数不需要。

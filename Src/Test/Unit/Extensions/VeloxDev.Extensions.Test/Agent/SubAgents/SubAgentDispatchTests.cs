@@ -1,4 +1,4 @@
-using Newtonsoft.Json.Linq;
+﻿using Newtonsoft.Json.Linq;
 using System;
 using System.Linq;
 using System.Threading.Tasks;
@@ -171,7 +171,7 @@ public class SubAgentDispatchTests
 
         var reply = JObject.Parse(fx.Invoke("GetSubAgentResult", ("id", "nope")));
 
-        Assert.AreEqual("refused", (string?)reply["status"]);
+        Assert.AreEqual("error", (string?)reply["status"]);
         StringAssert.Contains((string?)reply["message"] ?? string.Empty, "ListSubAgents",
             "a refusal has to point at the way to find the real handles");
     }
@@ -209,7 +209,7 @@ public class SubAgentDispatchTests
         var peek = JObject.Parse(SubAgentFixture.InvokeTool(
             SubAgentFixture.SubAgentToolOf(fx.ChildScope(mine), "GetSubAgentResult"), ("id", theirs)));
 
-        Assert.AreEqual("refused", (string?)peek["status"],
+        Assert.AreEqual("error", (string?)peek["status"],
             "a sibling's handle must not resolve from here, or one branch could read another's work");
     }
 
@@ -239,7 +239,7 @@ public class SubAgentDispatchTests
 
         var reply = JObject.Parse(fx.Invoke("SpawnSubAgent", ("task", "one more")));
 
-        Assert.AreEqual("refused", (string?)reply["status"]);
+        Assert.AreEqual("error", (string?)reply["status"]);
         StringAssert.Contains((string?)reply["message"] ?? string.Empty, "disposed");
     }
 

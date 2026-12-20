@@ -63,9 +63,6 @@ fetches one such value in `maxChars` chunks by runtime ID and property name; pas
 `status:"stale"` instead of silently mixing two versions. `GetNodeDetail` / `GetNodeDetailById` follow
 the same cap, and `maxValueChars: 0` turns it off.
 
-`TakeSnapshot` / `GetChangesSinceSnapshot` keep their original shape and counters; `GetWorkflowState`
-owns its own version and baseline, so using one pair does not disturb the other.
-
 **Paging and skeleton views are not baselines.** `maxNodes` + `nodeOffset` page the node rows (links are
 kept only when both of their endpoint slots are in the returned page, and the reply reports
 `totalNodes` / `returnedNodes` / `nextNodeOffset` / `truncated` and `linksOmitted` / `linksTruncated`).

@@ -106,8 +106,9 @@ public class SkillScope
     /// before skills were attached.
     /// </param>
     public AIContextProvider CreateContextProvider(
-        ToolPipeline? tools = null, AgentPipeline? pipeline = null, bool embeddedCorpusDelivered = false)
-        => new SkillAgentContextProvider(this, tools, pipeline, embeddedCorpusDelivered);
+        ToolPipeline? tools = null, AgentPipeline? pipeline = null, bool embeddedCorpusDelivered = false,
+        bool contributeTools = true)
+        => new SkillAgentContextProvider(this, tools, pipeline, embeddedCorpusDelivered, contributeTools);
 
     /// <summary>
     /// Optional UI thread context. When registered, discovery results and enabled-flag changes marshal to

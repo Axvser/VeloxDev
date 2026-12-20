@@ -1,4 +1,4 @@
-using Microsoft.Agents.AI;
+﻿using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using System;
 using System.Collections.Generic;
@@ -33,24 +33,10 @@ public sealed class WorkflowAgentContextProvider : AIContextProvider
     /// <summary>
     /// The last render, or <c>null</c> before the first one. Read and written with <see cref="Volatile"/>
     /// so the whole render crosses threads as one unit — a bare <c>long</c> key beside a bare field would
-    /// leave a window where a reader sees the new key and the old payload. A <see cref="Render"/> is never
+    /// leave a window where a reader sees the new key and the old payload. A <see cref="WorkflowAgentRender"/> is never
     /// mutated once published, so a reader either sees all of it or none of it.
     /// </summary>
-    private Render? _published;
-
-    /// <summary>One turn's contribution, and the keys it was built for.</summary>
-    private sealed class Render
-    {
-        /// <summary>The <see cref="WorkflowAgentScope.ContextKey"/> this was built for.</summary>
-        public long Key;
-
-        /// <summary>The <see cref="WorkflowAgentScope.Version"/> the tool list was built for.</summary>
-        public long ToolsVersion;
-
-        public IReadOnlyList<AITool>? Tools;
-
-        public AIContext Context = null!;
-    }
+    private WorkflowAgentRender? _published;
 
     /// <summary>Creates a provider bound to <paramref name="scope"/>.</summary>
     /// <param name="scope">The scope whose current state each invocation is rendered from.</param>
@@ -90,16 +76,18 @@ public sealed class WorkflowAgentContextProvider : AIContextProvider
         // not moved. The key carries the budget-usage band as well as the version: the band is the one fact
         // that moves without a configuration change, and the envelope states it.
         var key = _scope.ContextKey;
+        var toolsVersion = _scope.ToolCatalogVersion;
 
         var published = Volatile.Read(ref _published);
-        if (published is not null && published.Key == key) return published.Context;
+        if (published is not null && published.Key == key && published.ToolsVersion == toolsVersion)
+            return published.Context;
 
         lock (_gate)
         {
             published = _published;
-            if (published is null || published.Key != key)
+            if (published is null || published.Key != key || published.ToolsVersion != toolsVersion)
             {
-                published = BuildRender(key, published);
+                published = BuildRender(key, toolsVersion, published);
                 Volatile.Write(ref _published, published);
             }
 
@@ -109,23 +97,19 @@ public sealed class WorkflowAgentContextProvider : AIContextProvider
         }
     }
 
-    private Render BuildRender(long key, Render? previous)
+    private WorkflowAgentRender BuildRender(long key, long toolsVersion, WorkflowAgentRender? previous)
     {
-        var version = _scope.Version;
         var instructions = _scope.BuildDynamicInstructions();
 
-        // The tool list depends on the version alone, so a band-only move keeps the previous one rather
-        // than rebuilding sixty-odd wrappers to say the same thing. Note the framework hands this exact
-        // array to ChatOptions.Tools when this is the only provider on the agent, so it is shared with the
-        // host and must not be mutated in place.
-        var tools = previous is not null && previous.ToolsVersion == version
+        // The tool list depends on the catalog version alone, so a band-only move keeps the previous one.
+        var tools = previous is not null && previous.ToolsVersion == toolsVersion
             ? previous.Tools
             : _scope.BuildDynamicTools();
 
-        return new Render
+        return new WorkflowAgentRender
         {
             Key = key,
-            ToolsVersion = version,
+            ToolsVersion = toolsVersion,
             Tools = tools,
             Context = new AIContext { Instructions = instructions, Tools = tools },
         };

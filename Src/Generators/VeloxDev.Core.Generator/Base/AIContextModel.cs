@@ -953,7 +953,7 @@ namespace VeloxDev.Generators.Base
         /// 与 `VeloxJsonModel.RootReason`、`WorkflowWriter` 里那份同名兜底是同一条规则。
         /// 漏掉第二条的症状：`EnumSelectorNodeViewModel.InputSlot` 这类属性拿不到 `IsSingleSlot`，
         /// 于是 `ListSlotProperties` 不列它、`BuildSlotPropertyMap` 不认它（按属性名解析的连接工具全部报错）、
-        /// `ComponentPatcher` 也不拒绝对它直接赋值。
+        /// `AgentPropertyPatcher` 也不拒绝对它直接赋值。
         /// </remarks>
         private static bool IsSingleSlotType(ITypeSymbol type)
         {

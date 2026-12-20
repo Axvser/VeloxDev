@@ -89,7 +89,7 @@
 > ⚠ **七家 Trimmed demo 的可执行文件全叫 `Demo.exe`，而 harness 是按进程名找窗口的**（Avalonia 那家是 `Demo.Desktop.exe`）—— 别家遗留的实例会被当成目标抓走，**截到的是另一个应用，而且不报错**。跑之前先 `taskkill /F /IM Demo.exe /T`，跑完**先核对截图里的窗口标题**再读任何一个数字。**同一时刻只让一家在跑探针**。
 > **验 Shift+滚轮不需要先 `click:`**：七个 Trimmed demo 读滚轮事件自带的 `Modifiers`，它由适配器从平台键盘状态填入，不依赖焦点。若横滚退化成竖滚，先查这条链（该平台滚轮事件的修饰位来源、或它是否真的带着 Shift）。
 | **节点自动布局（可注入阶段）** | 主入口是节点扩展 `node.Arrange(options)`（`WorkflowLayoutEx`）：它从 `Parent` 找到树，再走 `tree.GetHelper()` 上注册的 `IWorkflowLayoutSolver`（`IWorkflowLayoutHost.LayoutSolver`）。**自定义方案按树注册**：`((IWorkflowLayoutHost)tree.GetHelper()).LayoutSolver = new DefaultWorkflowLayoutSolver(myPlanner, myCost)`，或实现 `IWorkflowLayoutSolver` 整套替换；不会影响别的编辑器。**从指定节点开始**：`Options.StartNode` + `Traversal`（下游/上游/双向）+ `MaxDepth`，起点默认固定，未选节点只当 pinned 障碍。WinUI 完整 Demo 把布局放在**节点右键菜单**（自动布局 → 下游/上游/双向；布局容差 0/8/32），侧栏元素列表不参与触发；其它六家尚未铺 | `WorkflowSystem/Layout/`；契约 `Interfaces/WorkflowSystem/Layout/`；展开见 [layout.md](layout.md) |
-| 给 AI 工具面加工具 | 在 `WorkflowAgentToolkit` 加 `[AgentCommand]` 方法，并用 `WorkflowToolCategory` 分类 | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/WorkflowAgentToolkit.cs`；`WorkflowToolCategory.cs` 的 `WorkflowToolCategory` |
+| 给 AI 工具面加工具 | 在 `WorkflowAgentToolkit` 加私有方法 + `[Description]`，在 `BuildToolRegistrations` 用 `R(...)` 注册描述符，并用 `WorkflowToolCategory` 分类 | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Main.cs`；`WorkflowToolCategory.cs` 的 `WorkflowToolCategory` |
 
 > `[SlotSelectors]` **不在** `WorkflowSystem` 命名空间下，它在 `Src/Core/VeloxDev.Core/AI/SlotSelectorsAttribute.cs` 的 `SlotSelectorsAttribute`（`VeloxDev.AI`）。
 > `AgentContext` / `AgentCommandParameter` 同样在 `Src/Core/VeloxDev.Core/AI/`（`AgentContextAttribute.cs` 的 `AgentContextAttribute`、`AgentCommandParameterAttribute.cs` 的 `AgentCommandParameterAttribute`）。它们是 AI 工具面的**注释面**：不加不报错，只是 Agent 读不到你的参数说明。
@@ -123,7 +123,7 @@
 | 19 | 在 `ReceiveAsync` 里想读写「共享变量」，却发现 `context` 上没有 `Set`/`TryGet` | `ReceiveAsync` 收的是 `ITaskContext`，它只有 `Input`、`Attempt`、`CurrentOrder`、`Status` 和继承来的边语义（`Interfaces/WorkflowSystem/Execution/ITaskContext.cs`）。`Set`/`TryGet` 在 `ISharedVariables` 组合面（`CompilerEx/Runtime/Contracts/IRuntimeContext.cs`），编译运行时实际对象同时实现它 | `ctx is ISharedVariables shared` 后调用；不需要额外 attach | 同上 |
 | 19b | 在 `ReceiveAsync` 里改共享状态，并指望它只属于自己这条分支 | 扇出分支**是并发交错的**（执行器一轮驱动一批就绪节点）：`Input`/`Result`、重定向旗标、报告级别由每分支的 `BranchRuntimeContext` 隔离，但**黑板 `Set`/`TryGet` 仍然共享** —— 按契约它就是全跑共享的，两个分支写同一个键是**竞态** | 分支私有的东西放 `Result` 或自己的字段；`Set`/`TryGet` 只放「整个运行共享」的状态 | `CompilerEx/Runtime/Model/BranchRuntimeContext.cs`；[compiler-execution.md](compiler-execution.md) §一/§三 |
 | 20 | 在适配器里 `new` 一个自己的 Tree/Node | 视图必须绑定到**已经 `InitializeWorkflow()` 过**的组件；适配器只负责视图池化与几何 | 组件由用户 ViewModel 层提供，适配器只消费 | `Templates/ViewModels/*.cs` 的构造即 `InitializeWorkflow()` |
-| 21 | `[SlotSelectors]` 标了却还想让 Agent 用 `PatchNodeProperties` 改它 | 工具面**主动拒绝**并指向专用工具 | 用 `SetEnumSlotCollection` | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/ComponentPatcher.cs` 里 `// Reject [SlotSelectors]-marked properties` 那一段 |
+| 21 | `[SlotSelectors]` 标了却还想让 Agent 用 `PatchNodeProperties` 改它 | 工具面**主动拒绝**并指向专用工具 | 用 `SetEnumSlotCollection` | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/Patching/WorkflowPropertyPatchPolicy.cs` 的 `RejectProperty` |
 | 22 | 连线视图在悬停时取键盘焦点（为了让 Delete 生效），却不拦平台随之而来的「把焦点元素滚进视口」 | 连线视图的框往往是**整块画布大小** ⇒ 焦点一落上去，滚动容器就把画布跳一段。三家机制不同：Avalonia 是 `ScrollViewer.BringIntoViewOnFocusChange`（默认 true）、WPF 是 `RequestBringIntoView`、Jalium 是平台的安全区/软键盘事件分支延迟发的 `BringIntoView`（**极小概率**：需「表面持有焦点 + 该事件 + 其后一次布局」同时成立） | 在**该视图自己**身上吃掉这条请求（`AddHandler(RequestBringIntoViewEvent, …, e => e.Handled = true)`；Jalium 那种要按 `TargetObject == this` 收窄）。**不要**关掉整块画布的自动滚进视口 —— 节点卡里输入框的同类请求仍该生效 | 七家非 Trimmed demo 的实测见各自 `adapters/<平台>.md` §五；Avalonia 的因果 A/B 与 Jalium 的 IL 级机制链都记在那里 |
 | 23 | 在节点里 `Warn(...)` 一句，以为它像 `Error(...)` 一样会停住整轮（或反过来：`Error(...)` 一句以为只是记个日志） | 两档不同：`Warn` **完全不影响控制流**（值照传、连 `ResolveRedirect` 都不问）；`Error` 与未捕获的异常是**停止** —— 没人能处理就结束整轮（`CurrentOrder = -1`、`EndedWithError`）。 | 只是想说句话 → `Log`；想记一笔让宿主看得到但不打断 → `Warn`/`WarnAsync`；这一步失败、整轮该停 → `Error`/`ErrorAsync`；想改路线而不是停 → 实现 `OnResolveRedirect` partial | `CompilerEx/Runtime/RuntimeEngine.cs` 的 `RunExecuteAsync`、`CompilerEx/Runtime/Model/DefaultNodeDriver.cs` 的 `DriveAsync`；[compiler-execution.md](compiler-execution.md) §六 |
 | 25 | 自己写一个 `IRuntimeContext` 实现（或从别处拿一个），指望暂停 / 观察 / 重试 / 错误 sink / 补偿 / 宿主重定向照旧生效 | 这些是 `IRuntimeServices` 的宿主能力，引擎从 context 上的该接口读取；只实现节点组合面而不实现 `IRuntimeServices` 时这些能力不存在，也没有隐式具体类转型 | 需要可选能力就实现 `IRuntimeServices`（`RuntimeContext` 已实现），或由 DI 作用域填充；节点面只实现实际读取的组合接口 | `CompilerEx/Runtime/Contracts/IRuntimeServices.cs`；`CompilerEx/Runtime/Model/RuntimeContext.cs` |
@@ -316,11 +316,11 @@ public TreeHelper(double cellSize) { useVirtualization = true;  }   // 开，且
 - [ ] **`GeneralGraphExecutor` 的调度/区域/重定向分支**：`CompilerEx/Runtime/Plan/GeneralGraphExecutor.cs` —— 新结构要接进就绪评估、输入合成与检查点
 - [ ] **`Context` 契约**：`CompilerEx/Runtime/Contracts/IRuntimeContext.cs` 与 `CompilerEx/Compile/Contracts/ICompileContext.cs` 加成员会影响所有实现
 - [ ] `VeloxDev.Core.Test/WorkflowSystem/CompilerEx/` 的探针节点（`ProbeNodes.cs`）—— 这是唯一覆盖编译/运行路径的测试面
-- [ ] AI 工具面的 `CompileWorkflow` / `InspectPlan` / `InspectEngineGraph` / `GetCompileStatus`（`WorkflowAgentToolkit.cs`）—— 它们读最近一次编译产物与计划
+- [ ] AI 工具面的 `CompileWorkflow` / `InspectPlan` / `InspectEngineGraph` / `GetCompileStatus`（`Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Compiler.cs`）—— 它们读最近一次编译产物与计划
 
 ### 4.5 加一个 **AI 工具**
 
-- [ ] `WorkflowAgentToolkit` 加 `[AgentCommand]` 方法
+- [ ] `WorkflowAgentToolkit` 加方法并在 `BuildToolRegistrations` 注册描述符
 - [ ] `WorkflowToolCategory` 加/选分类（`.../Functions/WorkflowToolCategory.cs`）
 - [ ] `AgentContextCollector` 若要暴露新的元数据
 - [ ] `WorkflowAgentContextProvider` 是**唯一工具来源**（`.../WorkflowAgentContextProvider.cs`），按 `_scope.ContextKey`（= `Version` + 预算用量档）缓存渲染

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace VeloxDev.AI.Workflow.Functions;
 
@@ -33,7 +33,7 @@ public enum WorkflowToolCategory
     /// <summary>Analytics: GetNodeStatistics.</summary>
     Analytics = 1 << 6,
 
-    /// <summary>State snapshots &amp; dirty marking: TakeSnapshot, GetChangesSinceSnapshot, MarkDirty.</summary>
+    /// <summary>State tracking and dirty marking: MarkDirty.</summary>
     State = 1 << 7,
 
     /// <summary>Reserved. No composite/bundled tools — every operation is a single component-command step.</summary>

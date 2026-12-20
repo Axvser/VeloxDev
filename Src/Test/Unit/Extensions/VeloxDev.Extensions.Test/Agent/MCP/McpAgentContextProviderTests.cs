@@ -22,44 +22,6 @@ namespace VeloxDev.Extensions.Test.Agent.MCP;
 [TestClass]
 public class McpAgentContextProviderTests
 {
-    private sealed class SingleThreadContext : SynchronizationContext, IDisposable
-    {
-        private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = [];
-
-        public int ThreadId { get; private set; }
-
-        public SingleThreadContext()
-        {
-            var thread = new Thread(() =>
-            {
-                ThreadId = Environment.CurrentManagedThreadId;
-                SetSynchronizationContext(this);
-                foreach (var (callback, state) in _queue.GetConsumingEnumerable())
-                    callback(state);
-            })
-            { IsBackground = true, Name = "mcp-provider-context" };
-            thread.Start();
-            SpinWait.SpinUntil(() => ThreadId != 0, TimeSpan.FromSeconds(5));
-        }
-
-        public override void Post(SendOrPostCallback d, object? state) => _queue.Add((d, state));
-
-        public override void Send(SendOrPostCallback d, object? state)
-        {
-            if (Environment.CurrentManagedThreadId == ThreadId) { d(state); return; }
-
-            using var done = new ManualResetEventSlim();
-            Exception? failure = null;
-            Post(_ =>
-            {
-                try { d(state); } catch (Exception ex) { failure = ex; } finally { done.Set(); }
-            }, null);
-            done.Wait(TimeSpan.FromSeconds(10));
-            if (failure is not null) throw failure;
-        }
-
-        public void Dispose() => _queue.CompleteAdding();
-    }
 
     private static string Invoke(AITool tool, params (string Name, object? Value)[] args)
     {
@@ -240,7 +202,7 @@ public class McpAgentContextProviderTests
         var refusals = 0;
         var list = new McpAgentContextProvider(
                 new McpScope(),
-                new ToolPipeline(null) { Refuse = _ => { refusals++; return "refused by the composing host"; } })
+                new ToolPipeline(null) { Refuse = _ => { refusals++; return new AgentToolError(AgentToolErrorCodes.NotAllowed, "refused by the composing host"); } })
             .BuildContext().Tools!.Single(t => t.Name == "ListMcpServers");
         var json = JObject.Parse(Invoke(list));
 

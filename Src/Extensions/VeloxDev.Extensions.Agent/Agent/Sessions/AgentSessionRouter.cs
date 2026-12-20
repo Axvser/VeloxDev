@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -29,6 +29,8 @@ internal sealed class AgentSessionRouter
     private readonly IReadOnlyList<IAgentPromptInterceptor> _promptInterceptors;
     private readonly ConditionalWeakTable<object, string> _sessionIds = new();
     private readonly AsyncLocal<AgentSessionContext?> _current = new();
+
+    internal void RestoreCurrent(AgentSessionContext? previous) => _current.Value = previous;
 
     private AgentSessionRouter(VeloxDev.AI.Workflow.WorkflowAgentScope scope)
     {
@@ -152,12 +154,13 @@ internal sealed class AgentSessionRouter
         AgentToolOutcome outcome,
         TimeSpan elapsed,
         Exception? error,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool executed = false)
         => InterceptAndDispatchAsync(
             new AgentSessionMessage(
                 AgentMessageKind.ToolResult, AgentMessageDirection.Outbound,
                 Current?.SessionId,
-                new AgentToolResult(invocation, result?.ToString() ?? string.Empty, outcome, elapsed, error),
+                new AgentToolResult(invocation, result?.ToString() ?? string.Empty, outcome, elapsed, error, executed),
                 invocation.Name),
             cancellationToken);
 
@@ -167,14 +170,15 @@ internal sealed class AgentSessionRouter
         AgentToolOutcome outcome,
         TimeSpan elapsed,
         Exception? error,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool executed = true)
     {
         if (outcome == AgentToolOutcome.Succeeded)
         {
             foreach (var transformer in _resultTransformers)
                 result = await transformer.TransformAsync(Context, invocation, result, cancellationToken).ConfigureAwait(false);
 
-            var completed = new AgentToolResult(invocation, result?.ToString() ?? string.Empty, outcome, elapsed);
+            var completed = new AgentToolResult(invocation, result?.ToString() ?? string.Empty, outcome, elapsed, null, executed);
             foreach (var interceptor in _toolInterceptors)
                 result = await interceptor.AfterAsync(Context, invocation, completed, cancellationToken).ConfigureAwait(false);
 
@@ -182,13 +186,13 @@ internal sealed class AgentSessionRouter
                 new AgentSessionMessage(
                     AgentMessageKind.ToolResult, AgentMessageDirection.Outbound,
                     Current?.SessionId,
-                    new AgentToolResult(invocation, result?.ToString() ?? string.Empty, outcome, elapsed),
+                    new AgentToolResult(invocation, result?.ToString() ?? string.Empty, outcome, elapsed, null, executed),
                     invocation.Name),
                 cancellationToken).ConfigureAwait(false);
             return result;
         }
 
-        var failed = new AgentToolResult(invocation, result?.ToString() ?? string.Empty, outcome, elapsed, error);
+        var failed = new AgentToolResult(invocation, result?.ToString() ?? string.Empty, outcome, elapsed, error, executed);
         foreach (var interceptor in _toolInterceptors)
             await interceptor.AfterAsync(Context, invocation, failed, cancellationToken).ConfigureAwait(false);
 
@@ -368,17 +372,6 @@ internal sealed class AgentSessionRouter
         {
             try { await store.SaveAsync(session, stamped, cancellationToken).ConfigureAwait(false); }
             catch { /* persistence only */ }
-        }
-    }
-
-    private sealed class SessionLease(AgentSessionRouter router, AgentSessionContext? previous) : IDisposable
-    {
-        private AgentSessionRouter? _router = router;
-
-        public void Dispose()
-        {
-            var router = Interlocked.Exchange(ref _router, null);
-            if (router is not null) router._current.Value = previous;
         }
     }
 }

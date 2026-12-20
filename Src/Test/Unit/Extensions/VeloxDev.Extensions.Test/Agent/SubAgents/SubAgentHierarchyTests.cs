@@ -1,4 +1,4 @@
-using Newtonsoft.Json.Linq;
+﻿using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -80,7 +80,7 @@ public class SubAgentHierarchyTests
         var reply = JObject.Parse(SubAgentFixture.InvokeTool(
             SubAgentFixture.SubAgentToolOf(fx.DescendantScope([child]), "SpawnSubAgent"), ("task", "the inner job")));
 
-        Assert.AreEqual("refused", (string?)reply["status"]);
+        Assert.AreEqual("error", (string?)reply["status"]);
         StringAssert.Contains((string?)reply["message"] ?? string.Empty, "depth",
             "the refusal names the limit, or the model reads it as an arbitrary refusal and retries");
         Assert.AreEqual(0, fx.ChildSubAgents(child).Snapshot.Count, "and nothing was created");

@@ -1,4 +1,4 @@
-# 几何工具：移动/定位/缩放与绘图不一致的那些坑
+﻿# 几何工具：移动/定位/缩放与绘图不一致的那些坑
 
 > 锚点/缩放/槽位测量的**机制**在
 > [`WorkflowSystem/architecture.md`](../WorkflowSystem/architecture.md) §关于 Anchor 与
@@ -21,7 +21,7 @@
 
 ⇒ **相对移动一律用 `MoveCommand(new Offset(dx,dy))`**：它与拖拽是同一条代码路径，缩放换算、`Layer` 保留、
 `MarkDirty()` 全部自动继承。这条已由
-`Agent/Workflow/Functions/WorkflowAgentToolkit.cs` 的 `MoveNode` 落实，
+`Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Main.cs` 的 `MoveNode` 落实，
 回归测试是 `NodeGeometryToolTests.MoveNode_LandsWhereADragWould_AtANonUnitScale`（两个节点、`Scale = 0.5`、
 一个用工具移、一个直接 `MoveCommand`，断言**世界位移相等**）。
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -12,6 +12,7 @@ using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Safety;
 using VeloxDev.AI.Skills;
 using VeloxDev.AI.SubAgents;
+using VeloxDev.AI.Tools;
 using VeloxDev.AI.Workflow;
 using VeloxDev.Extensions.DependencyInjection;
 using VeloxDev.Extensions.Test.Agent.SubAgents;
@@ -101,7 +102,15 @@ public class AgentServiceInjectionTests
         using var tree = Bind(provider);
         var scope = tree.AsAgentScope();
 
-        var invocation = new ToolInvocation("probe", AgentActionCategory.Edit, null, new Dictionary<string, object?>());
+        var invocation = new ToolInvocation(
+            new AgentToolDescriptor
+            {
+                Name = "probe",
+                Source = new AgentToolSource(AgentToolSourceKind.Custom),
+                PermissionCategory = AgentActionCategory.Edit,
+                BudgetBucket = AgentToolBudgetBucket.Write,
+            },
+            new Dictionary<string, object?>());
 
         Assert.AreEqual(PermissionDecision.Deny, scope.PermissionPolicy.Evaluate(invocation));
     }
@@ -210,48 +219,4 @@ public class AgentServiceInjectionTests
         Assert.IsTrue(scope.Skills.Status.Skills.Any(skill => skill.Name == "probe"));
     }
 
-    private sealed class ProbeSkillSource : ISkillSource
-    {
-        public SkillSourceKind Kind => SkillSourceKind.Embedded;
-
-        public IReadOnlyList<SkillDescriptor> Discover()
-            => [new SkillDescriptor { Name = "probe", Description = "probe skill", Source = SkillSourceKind.Embedded }];
-
-        public string? ReadBody(string skillName, AgentLanguages language) => "probe body";
-
-        public string? ReadResource(string skillName, string relativePath, AgentLanguages language) => null;
-    }
-
-    private sealed class ProbeValidator : IWorkflowTreeValidator
-    {
-        internal const string Message = "scoped validator ran";
-
-        public string Name => "scoped-probe";
-
-        public IEnumerable<WorkflowValidationIssue> Validate(ITreeComponent tree)
-            => [new WorkflowValidationIssue("info", -1, null, Message, "PROBE")];
-    }
-
-    private sealed class ProbeStage : IAgentPipelineStage
-    {
-        public int Count;
-
-        public ValueTask OnEventAsync(
-            AgentEvent agentEvent, Func<AgentEvent, ValueTask> next, CancellationToken cancellationToken)
-        {
-            Count++;
-            return next(agentEvent);
-        }
-    }
-
-    private sealed class ProbeLoader : IWorkflowLoader
-    {
-        public int Count;
-
-        public ITreeComponent Load(string document)
-        {
-            Count++;
-            return new TreeDefaultViewModel();
-        }
-    }
 }

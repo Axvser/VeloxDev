@@ -6,6 +6,7 @@ using System.Linq;
 using VeloxDev.AI;
 using VeloxDev.AI.MCP;
 using VeloxDev.AI.Safety;
+using VeloxDev.AI.Tools;
 using VeloxDev.AI.Workflow;
 using VeloxDev.WorkflowSystem;
 
@@ -361,7 +362,17 @@ public class AgentPermissionPolicyTests
     // ── Fixtures ────────────────────────────────────────────────────────────
 
     private static ToolInvocation Call(string name, AgentActionCategory category, string? source = null)
-        => new(name, category, source, new Dictionary<string, object?>());
+        => new(
+            new AgentToolDescriptor
+            {
+                Name = name,
+                Source = source is null
+                    ? new AgentToolSource(AgentToolSourceKind.Custom)
+                    : new AgentToolSource(AgentToolSourceKind.McpServer, source.StartsWith("mcp:") ? source.Substring(4) : source),
+                PermissionCategory = category,
+                BudgetBucket = AgentToolBudgetBucket.Write,
+            },
+            new Dictionary<string, object?>());
 
     private static string Invoke(WorkflowAgentScope scope, string toolName, params (string Name, object? Value)[] args)
     {

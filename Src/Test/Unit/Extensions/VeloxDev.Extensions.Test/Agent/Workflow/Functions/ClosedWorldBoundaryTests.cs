@@ -81,7 +81,7 @@ public class ClosedWorldBoundaryTests
     /// declared member of the interface allow-list below.
     /// </summary>
     /// <remarks>
-    /// <c>CommandInvoker</c> deserializes the model's JSON to the type <c>[AgentCommandParameter]</c> declares, so
+    /// <c>AgentCommandExecutor</c> deserializes the model's JSON to the type <c>[AgentCommandParameter]</c> declares, so
     /// a parameter type the archive has no reader for is a command the Agent can be told to run and cannot run.
     /// The four interfaces are the known, deliberate case: the Agent reaches those actions through their own
     /// dedicated tools (CreateNode, ConnectSlots, ExecuteNode) rather than by building the interface from JSON,

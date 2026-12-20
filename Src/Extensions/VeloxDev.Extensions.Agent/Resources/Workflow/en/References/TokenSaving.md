@@ -1,4 +1,4 @@
-## 💡 Token-Saving Tips
+﻿## 💡 Token-Saving Tips
 
 > **Reads can be batched; mutations cannot.** There is no composite tool — every mutation is one command per call (see OperationOrdering). Savings come from **read-side** batching (e.g. `GetFullTopology` for the whole graph) and **stable-handle reuse** (`RuntimeId`s), never from bundling edits.
 
@@ -15,7 +15,6 @@ Prefer read-side batching and stable handles over unnecessary re-reading:
 
 - **GetWorkflowState** — versioned compact snapshot; pass the last `version` back to receive only the delta (added/removed/modified nodes and links). Large property values come back as `{length, hash, readWith}`, so it is the cheapest whole-graph refresh. Read one back with **ReadComponentProperty** instead of re-reading the whole graph. If your context was compacted and you no longer hold the earlier snapshot, omit `sinceVersion`; a version alone cannot prove you still have the baseline. To budget a very large graph, page the node rows with `maxNodes`/`nodeOffset` (links are kept only when both endpoints are in the page) or ask for `skeleton:true` (`[id,type]` nodes and `[id,sender,receiver]` links, no geometry or properties). A paged or skeleton reply has `resumable:false` and no `version`: it is not a baseline, so the next unpaged full reply starts a fresh one.
 - **ReadComponentProperty** — pages one large scalar/enum value (by runtime ID + property name) in `maxChars` chunks. Pass `nextOffset` back as `offset`; `nextOffset` is null on the last chunk. Keep the first reply's `hash` and pass it as `expectedHash` on later chunks so a mid-read edit answers `status:'stale'` instead of mixing two versions. `GetNodeDetail`/`GetNodeDetailById` also report large values as `{length, hash, readWith}`.
-- **TakeSnapshot** / **GetChangesSinceSnapshot** — diff only, avoids re-reading everything.
 - **FindNodes** — filter by type name or property value, avoids manual filtering of ListNodes.
 - **SearchForward / SearchReverse / SearchAllRelative** — graph traversal without walking connections manually.
 - **IsConnected** — check reachability in one call.

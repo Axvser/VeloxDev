@@ -1,4 +1,4 @@
-# AI — 扩展
+﻿# AI — 扩展
 
 > 代码：`Src/Core/VeloxDev.Core/AI/`（命名空间 `VeloxDev.AI`）。
 > 消费方：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/`（同一个命名空间树下）。**单向依赖：Extension → Core。**
@@ -19,8 +19,8 @@
 | 控制 Agent 能写哪些属性 | `rejected` 集合 | `AgentPropertyAccessor.SetProperties`；由消费方构造时传（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs` 的 `AgentObjectToolkit` 构造） |
 | 加一个语言 | `AgentLanguages` 枚举 + 码表 + 两处 switch | `AgentLanguages.cs` 的 `AgentLanguages`、`LanguageCodeMap`、`ToLanguageCode`、`GetDisplayName`；另有消费方第二张码表（见 §四·1） |
 | 把一个新的对象整体暴露成工具面 | `AsAgentToolkit()` / `AsAgentTools()` | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs` 的 `AsAgentToolkit` / `AsAgentTools` |
-| 给确认/选择接自己的交互 | `Func<..., Task>` handler | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/WorkflowAgentScope.cs` 的 `WithConfirmationHandler` / `WithSelectionHandler` |
-| 让用户选中的节点进入 Agent 上下文（不新增工具） | `SelectForAgent` / `DeselectForAgent` / `ClearAgentSelection` / `GetAgentSelection` | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/WorkflowAgentSelectionExtensions.cs`；动态段在 `WorkflowAgentScope.cs` 的 `RenderEnvelope` → `AppendAgentSelection` |
+| 给确认/选择接自己的交互 | `Func<..., Task>` handler | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的 `WithConfirmationHandler` / `WithSelectionHandler` |
+| 让用户选中的节点进入 Agent 上下文（不新增工具） | `SelectForAgent` / `DeselectForAgent` / `ClearAgentSelection` / `GetAgentSelection` | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/WorkflowAgentSelectionExtensions.cs`；动态段在 `Workflow/Scope/WorkflowAgentScope.Envelope.cs` 的 `RenderEnvelope` → `AppendAgentSelection` |
 | 加一种新的「特性 + 反射读取」能力 | 特性类 + **一个读取助手** | 见 §二·6 —— 说明文字的语言选取规则收敛在 `AgentTextSelection.Select`，新助手照 `AgentContextReader`/`AIContextMembers.DescriptionsFor` 转调它，不复制过滤条件 |
 
 ---
@@ -57,7 +57,7 @@
 | 捷径 | 为什么错 | 依据 |
 |---|---|---|
 | 用 `SetProperties` 的 `rejected` 做通配/前缀屏蔽 | 它是**精确名字**比对的 `ISet<string>`，没有模式匹配 | `AgentPropertyAccessor.SetProperties` |
-| 用 `CopyScalarProperties` 做「同名字段对拷」并期待类型自适应 | 名不副实：它转调访问器的 `CopyScalarFrom`，搬的是**两个类型共有的、可写的全部成员**（不限标量），类型不同就在生成代码里硬转失败、被吞掉。**零生产调用者** —— 实际跑的是 `ComponentPatcher` 那份自带白名单的分叉 | `AgentPropertyAccessor.CopyScalarProperties`；`.../Functions/ComponentPatcher.cs` |
+| 用 `CopyScalarProperties` 做「同名字段对拷」并期待类型自适应 | 名不副实：它转调访问器的 `CopyScalarFrom`，搬的是**两个类型共有的、可写的全部成员**（不限标量），类型不同就在生成代码里硬转失败、被吞掉。**零生产调用者**；属性补丁走 `AgentPropertyPatcher` | `AgentPropertyAccessor.CopyScalarProperties` |
 | 靠 `SetPropertyValue` 报错来兜住非法值 | 它查目录拿 `CanWrite` 再写：枚举**能从字符串（`ignoreCase`）或数字进来**，其它不受支持的转换会抛、并被吞成 `SetResult.Error`（不会有异常逃出到调用方）。「不在目录里」与「只读」是两条不同的错误文案 | `AgentPropertyAccessor.SetPropertyValue`；`AIContextConvert` |
 | 以为写一个**不在目录里**的属性会悄悄失败 | 会失败，但原因是闭世界：**类型本身**不在目录里时，连属性列表都是空的 | `AIContextMembers.TypeNameOf`；`architecture.md` §七 |
 
@@ -79,8 +79,8 @@
 
 | 捷径 | 为什么错 | 依据 |
 |---|---|---|
-| 用字符串构造指望跨程序集能解析 | 字符串形式**能编译**，但白名单校验是**对字符串的 Ordinal 精确比对**：`IsEnumTypeAllowed` 拿 `selectorType.FullName` 去比生成期记下的 `SlotSelectorType` 引用名（`.../Functions/WorkflowAgentToolkit.cs` 的 `IsEnumTypeAllowed`），生成的类型名要与所写的字符串**逐字符相同**才行。没有任何 `Type.GetType` 或程序集扫描（全仓已零反射），`AgentTypeResolver.ResolveType` 也是闭世界（只查目录，`AgentTypeResolver.cs`） | `.../Functions/WorkflowAgentToolkit.cs` 的 `IsEnumTypeAllowed`；对照 `AgentTypeResolver.cs` 的 `ResolveType`、`.../Functions/TypeIntrospector.cs` 的 `ResolveType` |
-| 给 `[SlotSelectors]` 属性直接 patch | 消费方**按代码硬拒** | `.../Agent/Workflow/Functions/ComponentPatcher.cs` 的 `ApplyPatch`（`HasSlotSelectors` 分支） |
+| 用字符串构造指望跨程序集能解析 | 字符串形式**能编译**，但白名单校验是**对字符串的 Ordinal 精确比对**：`IsEnumTypeAllowed` 拿 `selectorType.FullName` 去比生成期记下的 `SlotSelectorType` 引用名（`.../Functions/Toolkit/WorkflowAgentToolkit.Slots.cs` 的 `IsEnumTypeAllowed`），生成的类型名要与所写的字符串**逐字符相同**才行。没有任何 `Type.GetType` 或程序集扫描（全仓已零反射），`AgentTypeResolver.ResolveType` 也是闭世界（只查目录，`AgentTypeResolver.cs`） | `.../Functions/Toolkit/WorkflowAgentToolkit.Slots.cs` 的 `IsEnumTypeAllowed`；对照 `AgentTypeResolver.cs` 的 `ResolveType`、`.../Functions/TypeIntrospector.cs` 的 `ResolveType` |
+| 给 `[SlotSelectors]` 属性直接 patch | 消费方**按代码硬拒** | `.../Agent/Workflow/Functions/Patching/WorkflowPropertyPatchPolicy.cs` 的 `RejectProperty`（`HasSlotSelectors` 分支） |
 | 以为空数组 = 什么都不允许 | 两个集合都空时语义是**「任意类型都接受」** | `SlotSelectorsAttribute.cs` 的 `AllowedEnumTypes` / `AllowedEnumTypeNames` 注释 |
 
 ### 6. 新增一种「特性 + 反射读取」
@@ -89,23 +89,22 @@
 
 **新增一个标注特性**（比上面多一步）：特性类 + `AIContextModelBuilder` 里的一处读取 + 目录节点上的承载方式（要么进 `AIContextFlags`，要么进 `AIContextRefKind`）—— 每个特性各自是这几样的一种组合，照抄最近的那个。
 
-### 7. 「我改 Core 的助手，为什么跑起来没变化」
+### 7. 命令与属性写入只有 Core 一条管线
 
-**官方**：先确认你要改的行为归**哪条管线**。命令的发现/执行与属性的写入各有两个分叉实现，Core 是最通用那条、不是唯一那条：
+**官方**：命令发现/执行走 `AgentCommandDiscoverer` + `AgentCommandExecutor`，属性补丁走 `AgentPropertyPatcher`；通用对象工具与工作流工具都调用这两条引擎：
 
-| 行为 | Core 那条 | Workflow 那条 |
+| 行为 | 唯一实现 | 调用方 |
 |---|---|---|
-| 列出/执行命令 | `AgentCommandDiscoverer.DiscoverCommands` / `Execute`（读目录） | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/CommandInvoker.cs`（**也读目录**了，但仍是一份独立实现：自带 `CommandDescriptor`、参数走生成的 `VeloxJsonSerializer` 反序列化、不按语言过滤） |
-| 批量写属性 | `AgentPropertyAccessor.SetProperties` | `.../Workflow/Functions/ComponentPatcher.cs`（`ApplyPatch`） |
-| 标量对拷 | `AgentPropertyAccessor.CopyScalarProperties`（**零生产调用者**；转调访问器，搬全部可写成员） | `.../Workflow/Functions/ComponentPatcher.cs` 的 `CopyScalarProperties`（自带标量白名单，实际跑的是这份） |
+| 列出/执行命令 | `Src/Core/VeloxDev.Core/AI/Commands/AgentCommandExecutor.cs` + `AI/AgentCommandDiscoverer.cs` | `AgentObjectToolkit`、`WorkflowAgentToolkit`（`ListComponentCommands` / `ExecuteCommandOnNode` / `ExecuteCommandById`） |
+| 批量写属性 | `Src/Core/VeloxDev.Core/AI/Patching/AgentPropertyPatcher.cs` + `AI/Commands/AgentJsonConverter.cs` | `AgentObjectToolkit`、`WorkflowAgentToolkit`（传 `WorkflowPropertyPatchPolicy`） |
 
 | 捷径 | 为什么错 | 依据 |
 |---|---|---|
-| 在 Core 里改命令的命名规范化/语言过滤，期待 Workflow 工具跟着变 | Workflow 工具走 `CommandInvoker`，不与 Core 共享任何一行实现 —— 改 Core 只影响 `AgentObjectToolkit`（通用对象）那条路 | `AgentObjectToolkit.ExecuteCommand` vs `WorkflowAgentToolkit` 的 `ExecuteCommandOnNode` / `ExecuteCommandById` |
-| 以为 Core 的转换表也管着 Workflow | 两条各有各的：Core 走**生成期那张表**（`AIContextConvert`，需要重新生成才会变），Workflow 那条走 `AgentJsonValue.Convert(VeloxJsonValue.Parse(json), paramType)`（运行期，改了立刻生效） | `CommandInvoker.Invoke` vs `AIContextConvert.cs` |
-| 以为「命令描述符」是同一个类型 | 有两个同名类：Core 的嵌套 `AgentCommandDiscoverer.CommandDescriptor` 与 `VeloxDev.AI.Workflow.Functions.CommandDescriptor`（`CommandInvoker.cs`）；字段也不同（后者带 `Descriptions` 的 `KeyValuePair<AgentLanguages,string>`） | 同上 |
+| 以为 `AgentCommandDiscoverer.Execute` 是工作流路径 | 它只是 `AgentCommandExecutor.ExecutePreparedAsync` 的同步包装；参数转换统一走 `AgentJsonConverter`（运行期，改一次全生效） | `AgentCommandDiscoverer.Execute` |
+| 以为枚举参数仍会抛 | `AgentJsonConverter.Convert` 认枚举名或底层整数，`AgentPropertyPatcher` 与 `AgentCommandExecutor` 共用 | `AgentJsonConverter.cs` |
+| 在 `CanExecute` 上拦执行 | `CanExecute` 只报告不强制；要拦在工具闸门或命令体里做 | `AgentCommandExecutor.Resolve` / 各工具 |
 
-**要一起改的两处**（改命令语义时）：`AgentCommandDiscoverer.cs`（通用路径）与 `CommandInvoker.cs`（Workflow 路径）。
+改动命令语义只需改 Core 引擎；工作流独有的东西只剩 `WorkflowPropertyPatchPolicy` 与工具层的策略/描述。
 
 ### 8. 节点选中是上下文，不是工具
 
@@ -160,8 +159,8 @@
 ### C. 给 `SlotEnumerator` 属性加白名单
 
 1. 在 `SlotEnumerator<TSlot>` 属性（或它的后备字段）上标 `[SlotSelectors(typeof(A), typeof(B))]` —— **用 typeof**。
-2. 消费方两处会读它：`ListSlotProperties` 输出白名单、`SetEnumSlotCollection` 的校验（`.../Agent/Workflow/Functions/WorkflowAgentToolkit.cs` 的 `IsEnumTypeAllowed`）。
-3. `ComponentPatcher` 会自动拒绝直接 patch 这个属性，**不需要额外注册**（`.../Agent/Workflow/Functions/ComponentPatcher.cs` 的 `ApplyPatch`）。
+2. 消费方两处会读它：`ListSlotProperties` 输出白名单、`SetEnumSlotCollection` 的校验（`.../Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Main.cs` 的 `IsEnumTypeAllowed`）。
+3. `AgentPropertyPatcher` 经 `WorkflowPropertyPatchPolicy` 自动拒绝直接 patch 这个属性，**不需要额外注册**（`.../Agent/Workflow/Functions/Patching/WorkflowPropertyPatchPolicy.cs` 的 `RejectProperty`）。
 
 ### D. 把一个新的对象类型整体暴露成工具面
 
@@ -216,20 +215,20 @@
 
 **转调 `AgentTextSelection.Select(...)` 即可** —— 语言与回退规则只在那一个方法里。今天的两条取值入口是 `AIContextMembers.DescriptionsFor(node, language)`（各助手用）与 `AgentContextReader`（`Type`/`MemberInfo` 用），都是转调。在助手内部再写一次 `Where(a => a.Language == language)` 会静默地不回退。
 
-### 4.3 给发现器加一个字段（例如 `CommandDescriptor` 上再挂一个属性）
+### 4.3 给发现器加一个字段（例如 `AgentCommandDescriptor` 上再挂一个属性）
 
 | # | 位置 | 漏了会怎样 |
 |---|---|---|
-| 1 | `AgentCommandDiscoverer.CommandDescriptor` + `DiscoverCommands` 里的填充 | 描述符上多出来的字段**必须有一个数据来源**：目录里没有的事实，得先加生成器（`AIContextFlags` 或 `AIContextRefKind`），Core 这边才有东西可读 |
-| 2 | 消费方的工具输出 `.../Agent/AgentObjectToolkit.cs` 的 `ListCommands` / `.../Agent/Workflow/Functions/WorkflowAgentToolkit.cs` 的对应 JSON 对象 | Core 加了字段，工具输出里**不会自动出现** |
+| 1 | `AgentCommandDescriptor.cs` + `AgentCommandDiscoverer.DiscoverCommands` 里的填充 | 描述符上多出来的字段**必须有一个数据来源**：目录里没有的事实，得先加生成器（`AIContextFlags` 或 `AIContextRefKind`），Core 这边才有东西可读 |
+| 2 | 消费方的工具输出 `.../Agent/AgentObjectToolkit.cs` 的 `ListCommands` / `.../Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Main.cs` 的对应 JSON 对象 | Core 加了字段，工具输出里**不会自动出现** |
 
 ### 4.4 加一个 `SlotSelectors` 的消费者
 
-只有消费方要动（`.../Agent/Workflow/Functions/WorkflowAgentToolkit.cs` 的 `IsEnumTypeAllowed` 校验与 `ListSlotProperties` 描述，`.../Agent/Workflow/Functions/ComponentPatcher.cs` 的 `ApplyPatch` 拒绝）。**Core 一行都不用改**。
+只有消费方要动（`.../Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Slots.cs` 的 `IsEnumTypeAllowed` 校验与 `ListSlotProperties` 描述，`.../Agent/Workflow/Functions/Patching/WorkflowPropertyPatchPolicy.cs` 的 `RejectProperty` 拒绝）。**Core 一行都不用改**。
 
 ### 4.5 加一个事件负载字段
 
-`AgentConfirmationEventArgs` / `AgentSelectionEventArgs` / `AgentToolCallEventArgs` 是纯 DTO，Core 里**没有任何生产者** —— 全是消费方 `new` 出来的（`.../Agent/Workflow/WorkflowAgentScope.cs` 的 `WithSelectionHandler` / `ResolveConfirmationAsync` / tool-call 处理器；`.../Agent/AgentObjectToolkit.cs` 的 `CountingStage`）。加字段要同步：各 demo 的对话框实现 + 消费方 handler 的包装层。
+`AgentConfirmationEventArgs` / `AgentSelectionEventArgs` / `AgentToolCallEventArgs` 是纯 DTO，Core 里**没有任何生产者** —— 全是消费方 `new` 出来的（`.../Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的 `WithSelectionHandler` / `ResolveConfirmationAsync` / tool-call 处理器；`.../Agent/AgentObjectToolkitCountingStage.cs` 的 `CountingStage`）。加字段要同步：各 demo 的对话框实现 + 消费方 handler 的包装层。
 
 ### 4.6 本模块**不需要**联动的东西
 
@@ -248,10 +247,10 @@
 
 | 成员 | 位置 | 说明 |
 |---|---|---|
-| `AgentPropertyAccessor.CopyScalarProperties` | `AgentPropertyAccessor.cs` | 零生产调用者（转调访问器的 `CopyScalarFrom`）；**消费方另写了一份同名实现在 `.../Agent/Workflow/Functions/ComponentPatcher.cs` 的 `CopyScalarProperties`**（自带标量白名单，没有转调 Core）—— 改 Core 那份不会影响实际跑的路径 |
-| `IAIContextAccessor.CopyScalarFrom` | 生成代码里，每个访问器一份 | 目前唯一的调用者就是上面那个零调用者的包装（`AgentPropertyAccessor.CopyScalarProperties`）—— 等到 `ComponentPatcher` 那条分叉也搬过来才有真实用途 |
+| `AgentPropertyAccessor.CopyScalarProperties` | `AgentPropertyAccessor.cs` | 零生产调用者（转调访问器的 `CopyScalarFrom`）；属性补丁走 `AgentPropertyPatcher`，不经它 |
+| `IAIContextAccessor.CopyScalarFrom` | 生成代码里，每个访问器一份 | 目前唯一的调用者就是上面那个零调用者的包装（`AgentPropertyAccessor.CopyScalarProperties`） |
 | `AgentContextReader.HasAgentContext` | `AgentContextReader.cs` | 零非测试调用者 |
-| `AgentLanguagesExtensions.ParseLanguageCode` | `AgentLanguages.cs` | **零调用者**（连测试都没有；测试用的是 `TryParseLanguageCode`）。`ToLanguageCode`/`GetDisplayName` 相反，消费方在用（`.../Agent/Workflow/WorkflowAgentScope.cs` 的 `GetDisplayName()` / `ToLanguageCode()`） |
-| `IAgentConfirmationNotifier` / `IAgentSelectionNotifier` | `AgentConfirmationEventArgs.cs`、`AgentSelectionEventArgs.cs` | **全仓零实现者，现已标 `[Obsolete]`**（保留仅为源码兼容）。`IAgent*Notifier` 里只有 `IAgentToolCallNotifier` 被实现了（`.../Agent/AgentObjectToolkit.cs` 的类声明、`.../Agent/Workflow/WorkflowAgentScope.cs` 的类声明）。确认/选择的实际通路是消费方的 `Func<..., Task>` handler —— 因为 `EventHandler` 没法表达「等用户点完」 |
+| `AgentLanguagesExtensions.ParseLanguageCode` | `AgentLanguages.cs` | **零调用者**（连测试都没有；测试用的是 `TryParseLanguageCode`）。`ToLanguageCode`/`GetDisplayName` 相反，消费方在用（`.../Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的 `GetDisplayName()` / `ToLanguageCode()`） |
+| `IAgentConfirmationNotifier` / `IAgentSelectionNotifier` | `AgentConfirmationEventArgs.cs`、`AgentSelectionEventArgs.cs` | **全仓零实现者，现已标 `[Obsolete]`**（保留仅为源码兼容）。`IAgent*Notifier` 里只有 `IAgentToolCallNotifier` 被实现了（`.../Agent/AgentObjectToolkit.cs` 的类声明、`.../Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的类声明）。确认/选择的实际通路是消费方的 `Func<..., Task>` handler —— 因为 `EventHandler` 没法表达「等用户点完」 |
 
-有非测试调用者的替身入口是 `AgentCommandDiscoverer.FindBackingCommand`，调用者是 `.../Agent/Workflow/Functions/ComponentPatcher.cs` 的 `FindBackingCommand` 一层薄委托。
+有非测试调用者的替身入口是 `AgentCommandDiscoverer.FindBackingCommand`，调用者是 `.../Agent/Workflow/Functions/Patching/WorkflowPropertyPatchPolicy.cs` 的 `RejectProperty`。

@@ -1,4 +1,4 @@
-using Microsoft.Agents.AI;
+﻿using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json.Linq;
@@ -9,6 +9,7 @@ using System.Threading;
 using VeloxDev.AI;
 using VeloxDev.AI.MCP;
 using VeloxDev.AI.Skills;
+using VeloxDev.AI.Tools;
 using VeloxDev.AI.Workflow;
 using VeloxDev.WorkflowSystem;
 
@@ -38,7 +39,7 @@ public class ComposedProvidersTests
     }
 
     private static IReadOnlyList<AITool> AllTools(WorkflowAgentScope scope)
-        => [.. scope.CreateContextProviders().SelectMany(p => Build(p).Tools ?? [])];
+        => [.. Build(scope.CreateContextProvider()).Tools ?? []];
 
     private static string? AllInstructions(WorkflowAgentScope scope)
         => string.Join("\n", scope.CreateContextProviders()
@@ -89,8 +90,9 @@ public class ComposedProvidersTests
 
         var tools = AllTools(scope);
 
-        CollectionAssert.Contains(tools.Select(t => t.Name).ToArray(), "server_tool_a",
-            "the loaded server's tools must be offered exactly once, by the MCP slice");
+        CollectionAssert.Contains(tools.Select(t => t.Name).ToArray(),
+            AgentToolNameEncoding.ForMcp("seeded", "server_tool_a"),
+            "the loaded server's tools must be offered exactly once under their canonical name");
         var duplicates = tools.GroupBy(t => t.Name).Where(g => g.Count() > 1).Select(g => g.Key).ToArray();
         Assert.IsEmpty(duplicates, $"tool names contributed twice: {string.Join(", ", duplicates)}");
     }
@@ -107,7 +109,7 @@ public class ComposedProvidersTests
         var workflowNames = Build(scope.CreateContextProvider()).Tools!.Select(t => t.Name).ToArray();
 
         CollectionAssert.DoesNotContain(workflowNames, "server_tool_a");
-        CollectionAssert.Contains(AllTools(scope).Select(t => t.Name).ToArray(), "server_tool_a");
+        CollectionAssert.Contains(workflowNames, AgentToolNameEncoding.ForMcp("seeded", "server_tool_a"));
     }
 
     [TestMethod]
@@ -198,14 +200,20 @@ public class ComposedProvidersTests
     [TestMethod]
     public void WorkflowSlice_OwnsNoSubsystemTool()
     {
-        // The complement of the no-duplicates test: the workflow provider must not speak for a subsystem.
+        // The composed scope has one tool provider; subsystem providers contribute instructions only.
         var scope = Composed();
         var workflowNames = Build(scope.CreateContextProvider()).Tools!.Select(t => t.Name).ToArray();
 
         foreach (var name in SkillAgentToolkit.ToolNames)
-            CollectionAssert.DoesNotContain(workflowNames, name);
+            CollectionAssert.Contains(workflowNames, name);
         foreach (var name in McpAgentToolkit.ToolNames)
-            CollectionAssert.DoesNotContain(workflowNames, name);
+            CollectionAssert.Contains(workflowNames, name);
+        foreach (var provider in scope.CreateContextProviders())
+        {
+            if (provider is WorkflowAgentContextProvider) continue;
+            if (provider is SkillAgentContextProvider s)
+                Assert.IsNull(s.BuildContext().Tools, "subsystem providers must not contribute tools when composed");
+        }
     }
 
     // ── The corpus has one owner, whichever order the host built things in ───

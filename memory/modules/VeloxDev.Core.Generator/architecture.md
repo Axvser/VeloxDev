@@ -270,7 +270,7 @@ NuGet 消费侧与 ProjectReference 相反：发布包把生成器列为 `VeloxD
 
    后两处共用 `AIContextModelBuilder.WorkflowBuilderComponentKind`，**别再各写一份** —— 它们本来就是同一条规则。
 
-   漏了会怎样，两处代价各不相同：`IsSingleSlotType` 漏了，消费方声明的槽属性拿不到 `AIContextFlags.IsSingleSlot`，于是 `ListSlotProperties` 不列它、`BuildSlotPropertyMap` 不认它（按属性名解析的连接工具全部报错）、`ComponentPatcher` 也不拒绝对它直接赋值。`ComponentKindOf` 漏的是**整类组件**：只写了 `[WorkflowBuilder.Node<T>]` 的节点类型不进目录，`CreateNode` / `GetTypeSchema` 对它一律答「不在目录里」。详见 [`AI/architecture.md`](../AI/architecture.md) §七·五、§七·六 与 [`WorkflowSystem/architecture.md`](../WorkflowSystem/architecture.md)。
+   漏了会怎样，两处代价各不相同：`IsSingleSlotType` 漏了，消费方声明的槽属性拿不到 `AIContextFlags.IsSingleSlot`，于是 `ListSlotProperties` 不列它、`BuildSlotPropertyMap` 不认它（按属性名解析的连接工具全部报错）、`AgentPropertyPatcher`（经 `WorkflowPropertyPatchPolicy`）也不拒绝对它直接赋值。`ComponentKindOf` 漏的是**整类组件**：只写了 `[WorkflowBuilder.Node<T>]` 的节点类型不进目录，`CreateNode` / `GetTypeSchema` 对它一律答「不在目录里」。详见 [`AI/architecture.md`](../AI/architecture.md) §七·五、§七·六 与 [`WorkflowSystem/architecture.md`](../WorkflowSystem/architecture.md)。
 
    ⚠ 补 `ComponentKindOf` 会**加宽消费方的目录**（不只带标注的组件），这是要的方向，但 prompt 体积会涨；回退点就是那一行。
 
