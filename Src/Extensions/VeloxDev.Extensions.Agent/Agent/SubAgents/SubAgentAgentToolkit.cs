@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using VeloxDev.AI.Pipelines;
+using VeloxDev.AI.Safety;
 using VeloxDev.AI.Workflow;
 using VeloxDev.Serialization;
 
@@ -72,9 +73,19 @@ public sealed class SubAgentAgentToolkit(SubAgentScope scope, WorkflowAgentScope
         if (tools is null) throw new ArgumentNullException(nameof(tools));
         return [.. CreateTools().Select(tool =>
             tool is AIFunction function
-                ? (AITool)new TrackedAIFunction(function, tools, pipeline, gated: !IsWaitTool(tool.Name))
+                ? (AITool)new TrackedAIFunction(
+                    function, tools, pipeline, CategoryOf(tool.Name), gated: !IsWaitTool(tool.Name))
                 : tool)];
     }
+
+    // 查询/等待/取消是会话操作，按 Read/Interact 分类；只有派发本身按 Execute。
+    private static AgentActionCategory CategoryOf(string name)
+        => name switch
+        {
+            "WaitSubAgents" or "GetSubAgentResult" or "ListSubAgents" => AgentActionCategory.Read,
+            "CancelSubAgent" => AgentActionCategory.Interact,
+            _ => AgentActionCategory.Execute,
+        };
 
     // 等孩子的那个工具不能持有树门：它要等到子代理跑完才返回，而子代理继续跑就要取同一把门 ——
     // 持门等待等于把双方一起锁死（只能等到超时）。它不读写工作流图，放行它是安全的。

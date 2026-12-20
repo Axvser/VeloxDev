@@ -2,7 +2,10 @@
 using VeloxDev.Serialization;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Input;
+using VeloxDev.MVVM;
 
 namespace VeloxDev.AI.Workflow.Functions;
 
@@ -62,26 +65,79 @@ public static class CommandInvoker
     /// The command's own <c>CanExecute</c> is not consulted — a command that reports it cannot run is still run.
     /// </remarks>
     public static string Invoke(object component, string commandName, string? jsonParameter)
+        => InvokeAsync(component, commandName, jsonParameter).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// Runs a named command and waits for this execution to end, so a failure or a locked refusal is
+    /// reported to the model instead of disappearing into a fire-and-forget dispatch.
+    /// </summary>
+    /// <param name="component">The component that owns the command.</param>
+    /// <param name="commandName">The command property name, with or without the <c>Command</c> suffix.</param>
+    /// <param name="jsonParameter">The parameter as JSON, or <c>null</c>.</param>
+    /// <param name="cancellationToken">Abandons the wait; the command body itself is not interrupted.</param>
+    /// <returns>A JSON status object.</returns>
+    public static async Task<string> InvokeAsync(
+        object component, string commandName, string? jsonParameter, CancellationToken cancellationToken = default)
     {
+        var failure = Prepare(component, commandName, jsonParameter, out var normalized, out var command, out var parameter);
+        if (failure is not null) return failure;
+
+        try
+        {
+            if (command is IVeloxCommandCompletion completable)
+            {
+                var completion = await completable.ExecuteAndWaitAsync(parameter, cancellationToken).ConfigureAwait(false);
+                if (completion.Exception is not null)
+                    return new VeloxJsonObject
+                    {
+                        ["status"] = "error",
+                        ["message"] = $"Command execution failed: {completion.Exception.Message}",
+                    }.ToJson();
+                if (completion.Outcome == CommandOutcome.Refused)
+                    return Error($"Command '{normalized}' was refused because it is locked.");
+            }
+            else
+            {
+                command!.Execute(parameter);
+            }
+
+            return Success(normalized!);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new VeloxJsonObject { ["status"] = "error", ["message"] = $"Command execution failed: {ex.Message}" }.ToJson();
+        }
+    }
+
+    private static string? Prepare(
+        object component, string commandName, string? jsonParameter,
+        out string? normalized, out ICommand? command, out object? parameter)
+    {
+        normalized = null;
+        command = null;
+        parameter = null;
+
         var accessor = AIContextTreeRegistry.FindAccessor(component);
         if (accessor is null)
             return Error("Component is null, or its type is not in the agent context tree.");
 
-        // Normalize command name
         if (!commandName.EndsWith("Command"))
             commandName += "Command";
+        normalized = commandName;
 
         var node = AIContextDirectory.Shared.MemberAcross(accessor.TypeName, "Commands", commandName);
         if (node is null)
             return Error($"Command '{commandName}' not found on type '{accessor.TypeName}'.");
 
-        if (!accessor.TryGet(component, commandName, out var value) || value is not ICommand command)
+        if (!accessor.TryGet(component, commandName, out var value) || value is not ICommand found)
             return Error($"Command '{commandName}' is null.");
+        command = found;
 
-        // Resolve parameter
-        object? parameter = null;
         var paramType = accessor.ParameterType(commandName);
-
         if (paramType != null && !string.IsNullOrWhiteSpace(jsonParameter))
         {
             try
@@ -101,16 +157,11 @@ public static class CommandInvoker
             parameter = jsonParameter;
         }
 
-        try
-        {
-            command.Execute(parameter);
-            return new VeloxJsonObject { ["status"] = "ok", ["message"] = $"Command '{commandName}' executed." }.ToJson();
-        }
-        catch (Exception ex)
-        {
-            return new VeloxJsonObject { ["status"] = "error", ["message"] = $"Command execution failed: {ex.Message}" }.ToJson();
-        }
+        return null;
     }
+
+    private static string Success(string commandName)
+        => new VeloxJsonObject { ["status"] = "ok", ["message"] = $"Command '{commandName}' executed." }.ToJson();
 
     private static string Error(string message)
         => new VeloxJsonObject { ["status"] = "error", ["message"] = message }.ToJson();

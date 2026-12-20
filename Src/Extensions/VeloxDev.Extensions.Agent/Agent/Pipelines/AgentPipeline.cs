@@ -64,6 +64,19 @@ public sealed class AgentPipeline
         return this;
     }
 
+    // 换树时替换头部由框架/图 scope 贡献的阶段，保留宿主在尾部追加的阶段。
+    internal void ReplaceStages(int prefixLength, IReadOnlyList<IAgentPipelineStage> replacement)
+    {
+        lock (_stagesLock)
+        {
+            var current = _stages;
+            var prefix = Math.Min(Math.Max(prefixLength, 0), current.Length);
+            var tail = new IAgentPipelineStage[current.Length - prefix];
+            Array.Copy(current, prefix, tail, 0, tail.Length);
+            _stages = [.. replacement, .. tail];
+        }
+    }
+
     /// <summary>Appends a stage written as a delegate.</summary>
     public AgentPipeline Use(Func<AgentEvent, Func<AgentEvent, ValueTask>, CancellationToken, ValueTask> handler)
         => Use(new DelegateAgentPipelineStage(handler ?? throw new ArgumentNullException(nameof(handler))));

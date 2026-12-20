@@ -53,18 +53,53 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// </summary>
     public int? MaxTokens { get; private set; }
 
-    private long _inputTokens;
-    private long _outputTokens;
-    private long _totalTokens;
+    private TokenCounter _tokens = new();
 
-    /// <summary>Input tokens reported by the model provider for this scope's runs.</summary>
-    public long InputTokens => Interlocked.Read(ref _inputTokens);
+    // 子代理与父 scope 共用同一口径：预算是一棵树一口锅，不是每层各自记一份。
+    private sealed class TokenCounter
+    {
+        private long _input;
+        private long _output;
+        private long _total;
 
-    /// <summary>Output tokens reported by the model provider for this scope's runs.</summary>
-    public long OutputTokens => Interlocked.Read(ref _outputTokens);
+        public long Input => Interlocked.Read(ref _input);
+        public long Output => Interlocked.Read(ref _output);
+        public long Total => Interlocked.Read(ref _total);
 
-    /// <summary>Total tokens reported by the model provider for this scope's runs.</summary>
-    public long TotalTokens => Interlocked.Read(ref _totalTokens);
+        public void Add(UsageDetails usage)
+        {
+            if (usage is null) return;
+            Interlocked.Add(ref _input, usage.InputTokenCount ?? 0);
+            Interlocked.Add(ref _output, usage.OutputTokenCount ?? 0);
+            Interlocked.Add(ref _total, usage.TotalTokenCount
+                ?? ((usage.InputTokenCount ?? 0) + (usage.OutputTokenCount ?? 0)));
+        }
+
+        public void Reset()
+        {
+            Interlocked.Exchange(ref _input, 0);
+            Interlocked.Exchange(ref _output, 0);
+            Interlocked.Exchange(ref _total, 0);
+        }
+    }
+
+    /// <summary>Input tokens reported by the model provider for this scope's runs, including descendants.</summary>
+    public long InputTokens => _tokens.Input;
+
+    /// <summary>Output tokens reported by the model provider for this scope's runs, including descendants.</summary>
+    public long OutputTokens => _tokens.Output;
+
+    /// <summary>Total tokens reported by the model provider for this scope's runs, including descendants.</summary>
+    public long TotalTokens => _tokens.Total;
+
+    // 子 scope 沿这条链找父/根上设置的 token 上限；计数本身由共享 TokenCounter 汇总。
+    internal WorkflowAgentScope? TokenBudgetParent { get; private set; }
+
+    internal void ShareTokenUsageWith(WorkflowAgentScope parent)
+    {
+        _tokens = parent._tokens;
+        TokenBudgetParent = parent;
+    }
 
     /// <summary>
     /// The cap on total tool calls, or <c>null</c> for no cap. Set by <see cref="WithMaxToolCalls"/>.
@@ -293,21 +328,9 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     }
 
     /// <summary>Clears the reported token counters, so a later switch can spend the budget again.</summary>
-    public void ResetTokenUsage()
-    {
-        Interlocked.Exchange(ref _inputTokens, 0);
-        Interlocked.Exchange(ref _outputTokens, 0);
-        Interlocked.Exchange(ref _totalTokens, 0);
-    }
+    public void ResetTokenUsage() => _tokens.Reset();
 
-    internal void AddUsage(UsageDetails usage)
-    {
-        if (usage is null) return;
-        Interlocked.Add(ref _inputTokens, usage.InputTokenCount ?? 0);
-        Interlocked.Add(ref _outputTokens, usage.OutputTokenCount ?? 0);
-        Interlocked.Add(ref _totalTokens, usage.TotalTokenCount
-            ?? ((usage.InputTokenCount ?? 0) + (usage.OutputTokenCount ?? 0)));
-    }
+    internal void AddUsage(UsageDetails usage) => _tokens.Add(usage);
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ITreeComponent, ToolGate> TreeGates = new();
 
@@ -395,9 +418,33 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
         if (restored is null) throw new InvalidOperationException("The workflow loader returned null.");
 
         Tree = restored;
+        OnTreeReplaced();
         BumpVersion();
         TreeChanged?.Invoke(this, EventArgs.Empty);
         return restored;
+    }
+
+    // 换树后把绑定旧树的缓存逐项作废：tracker、会话路由、管线中来自旧图 scope 的阶段都跟随新树。
+    private void OnTreeReplaced()
+    {
+        _sessionRouter = null;
+        var router = SessionRouter;
+        _toolkit?.OnTreeChanged(router);
+
+        if (_pipeline is not null)
+        {
+            _pipeline.SessionRouter = router;
+            var rebuilt = BuildTreeBoundStages();
+            _pipeline.ReplaceStages(_treeBoundStageCount, rebuilt);
+            _treeBoundStageCount = rebuilt.Count;
+        }
+
+        scopedInteractionResolved = false;
+        scopedSelectionHandler = null;
+        scopedConfirmationHandler = null;
+        scopedPermissionRulesResolved = false;
+        scopedPermissionJudgeResolved = false;
+        scopedPermissionJudge = null;
     }
 
     /// <summary>
@@ -425,8 +472,9 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
 
     /// <summary>
     /// Registers read-only custom <see cref="AITool"/> instances. They behave exactly like
-    /// <see cref="WithTools"/> tools, except they never trigger automatic dirty marking (mirroring the
-    /// built-in <c>QueryToolNames</c> set). Use for custom query / introspection tools.
+    /// <see cref="WithTools"/> tools, except they are charged to the read budget and never to the
+    /// mutation budget. Dirty marking is unconditional for every tool call. Use for custom query /
+    /// introspection tools.
     /// </summary>
     /// <param name="promptContext">Optional prompt text describing the custom tools.</param>
     /// <param name="tools">One or more <see cref="AITool"/> instances.</param>
@@ -524,6 +572,10 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
         // security hole rather than a cosmetic slip: a child that inherited the parent's Bypass without its
         // Deny rules would allow what the parent forbids.
         child._permission = _permission;
+        // 子 scope 继承的是完整策略快照，不是「让树上的 provider 再算一遍」：否则宿主在派生后
+        // 用 SetPermissionMode 收窄父 scope 时，子代理首次调用会被旧 provider 放宽回去。
+        child.permissionRulesExplicitlySet = true;
+        child.permissionJudgeExplicitlySet = true;
         foreach (var kvp in _modePromptOverrides)
             child._modePromptOverrides[kvp.Key] = kvp.Value;
 
@@ -887,6 +939,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     /// Keyed by the <c>operationKey</c> the Agent supplies.
     /// </summary>
     private readonly HashSet<string> _sessionAllowedOperations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _sessionAllowedOperationsLock = new();
 
     /// <summary>
     /// The session's permission policy: one mode, the host's rules, and an optional judge for
@@ -1263,15 +1316,22 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
         return (scopedSelectionHandler, scopedConfirmationHandler);
     }
 
-    /// <summary>
-    /// Called by <c>WorkflowAgentToolkit.RequestConfirmation</c>.
-    /// Returns <c>true</c> when the operation is allowed (either session-wide or one-time).
-    /// Persists session-wide approvals automatically.
-    /// </summary>
-    internal async Task<bool> ResolveConfirmationAsync(string operationKey, string description)
+    // 权限闸门的确认缓存用 gate: 前缀隔离，模型在 RequestConfirmation 里选的 key 不能预批准任何闸门。
+    internal Task<bool> ResolveConfirmationAsync(string operationKey, string description)
+        => ResolveConfirmationCoreAsync("gate:" + operationKey, operationKey, description);
+
+    // RequestConfirmation 工具自己的会话级缓存；与权限闸门互不相通。
+    internal Task<bool> ResolveRequestConfirmationAsync(string operationKey, string description)
+        => ResolveConfirmationCoreAsync("request:" + operationKey, operationKey, description);
+
+    private async Task<bool> ResolveConfirmationCoreAsync(
+        string cacheKey, string operationKey, string description)
     {
-        if (_sessionAllowedOperations.Contains(operationKey))
-            return true;
+        lock (_sessionAllowedOperationsLock)
+        {
+            if (_sessionAllowedOperations.Contains(cacheKey))
+                return true;
+        }
 
         var handler = EffectiveConfirmationHandler;
         if (handler is null)
@@ -1279,9 +1339,12 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
 
         var result = await handler(operationKey, description);
         if (result == AgentConfirmationResult.AllowAlways)
-            _sessionAllowedOperations.Add(operationKey);
+        {
+            lock (_sessionAllowedOperationsLock)
+                _sessionAllowedOperations.Add(cacheKey);
+        }
 
-        return result != AgentConfirmationResult.Deny;
+        return result is AgentConfirmationResult.AllowOnce or AgentConfirmationResult.AllowAlways;
     }
 
     internal async Task RaiseToolCalledAsync(string toolName, string result, int callCount)
@@ -2074,6 +2137,7 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
     // ── Event pipeline ──────────────────────────────────────────────────────
 
     private AgentPipeline? _pipeline;
+    private int _treeBoundStageCount;
     private AgentTranscript? _transcript;
     private VeloxDev.AI.Sessions.AgentSessionRouter? _sessionRouter;
 
@@ -2103,28 +2167,39 @@ public class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNotifier, I
             if (_pipeline is not null) return _pipeline;
 
             var pipeline = new AgentPipeline { SessionRouter = SessionRouter };
-
-            // The text stage is always present, even with no conversation attached yet: this getter is
-            // reached by anything that composes a subsystem, so a host that attaches its transcript
-            // afterwards would otherwise end up with a chain that can never feed it. The stage asks for the
-            // transcript per event and no-ops while there is none.
-            //
-            // Text first, then tools — and the order is load-bearing rather than cosmetic. The text stage
-            // holds the tail of the open entry between flushes, and a tool call closes that entry, so the
-            // tail must be written before the tool stage reaches AddToolCall: otherwise it lands in the
-            // entry the tool call opened, under the tool call rather than before it.
-            pipeline.Use(new TextPipeline(() => _transcript, () => UIContext));
-            pipeline.Use(SharedTools);
-            pipeline.Use(CreateToolkit().CreateAccountingStage());
-            pipeline.Use(new TokenUsageStage(this));
-
-            // 宿主阶段排在框架阶段之后：它们只观察经过内置处理的事件，无法改变计数、转写或门禁的行为。
-            foreach (var stage in AgentServiceLookup.All<IAgentPipelineStage>(Tree))
+            var treeBound = BuildTreeBoundStages();
+            foreach (var stage in treeBound)
                 pipeline.Use(stage);
+            _treeBoundStageCount = treeBound.Count;
 
             _pipeline = pipeline;
             return _pipeline;
         }
+    }
+
+    // 这些阶段绑定当前树或当前 toolkit；换树时整段重建，宿主在 Pipeline 上追加的阶段留在尾部。
+    private List<IAgentPipelineStage> BuildTreeBoundStages()
+    {
+        // The text stage is always present, even with no conversation attached yet: this getter is
+        // reached by anything that composes a subsystem, so a host that attaches its transcript
+        // afterwards would otherwise end up with a chain that can never feed it. The stage asks for the
+        // transcript per event and no-ops while there is none.
+        //
+        // Text first, then tools — and the order is load-bearing rather than cosmetic. The text stage
+        // holds the tail of the open entry between flushes, and a tool call closes that entry, so the
+        // tail must be written before the tool stage reaches AddToolCall: otherwise it lands in the
+        // entry the tool call opened, under the tool call rather than before it.
+        var stages = new List<IAgentPipelineStage>
+        {
+            new TextPipeline(() => _transcript, () => UIContext),
+            SharedTools,
+            CreateToolkit().CreateAccountingStage(),
+            new TokenUsageStage(this),
+        };
+
+        // 宿主阶段排在框架阶段之后：它们只观察经过内置处理的事件，无法改变计数、转写或门禁的行为。
+        stages.AddRange(AgentServiceLookup.All<IAgentPipelineStage>(Tree));
+        return stages;
     }
 
     /// <summary>

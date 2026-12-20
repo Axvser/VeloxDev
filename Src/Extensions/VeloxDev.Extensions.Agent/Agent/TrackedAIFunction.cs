@@ -132,10 +132,6 @@ internal sealed class TrackedAIFunction(
             return Error(denial);
         }
 
-        var elapsed = Stopwatch.StartNew();
-        if (_pipeline is not null)
-            await _pipeline.PublishAsync(new AgentToolCallStarted(Name), cancellationToken);
-
         // Per tree: readers overlap, a writer runs alone. The shared path keeps a sub-agent fan-out from
         // serializing its own queries; the exclusive path keeps every read out of a mutation.
         IDisposable? lease = null;
@@ -153,8 +149,13 @@ internal sealed class TrackedAIFunction(
             }
         }
 
+        var elapsed = Stopwatch.StartNew();
         try
         {
+            // 取门在 Started 之前：取消在等门时抛出去，不会留下一个没有 Completed 的事件对。
+            if (_pipeline is not null)
+                await _pipeline.PublishAsync(new AgentToolCallStarted(Name), cancellationToken);
+
             var result = await base.InvokeCoreAsync(arguments, cancellationToken);
             result = CapResult(result);
             elapsed.Stop();
@@ -257,6 +258,13 @@ internal sealed class TrackedAIFunction(
         {
             context.Post(async _ =>
             {
+                // 取消先于回调落地时不再开工：调用方已经看到取消，工具不能再悄悄改图。
+                if (ct.IsCancellationRequested)
+                {
+                    tcs.TrySetCanceled(ct);
+                    return;
+                }
+
                 try
                 {
                     var result = await body();

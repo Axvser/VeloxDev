@@ -59,7 +59,9 @@ public sealed record AgentPermissionRule(PermissionDecision Decision, string Pat
     }
 
     private static bool CategoryMatches(AgentActionCategory category, string name)
-        => Enum.TryParse<AgentActionCategory>(name.Trim(), ignoreCase: true, out var parsed) && parsed == category;
+        => Enum.TryParse<AgentActionCategory>(name.Trim(), ignoreCase: true, out var parsed)
+           && Enum.IsDefined(typeof(AgentActionCategory), parsed)
+           && parsed == category;
 
     /// <summary>A <c>*</c> glob over the whole string, case-insensitively.</summary>
     /// <remarks>

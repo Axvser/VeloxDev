@@ -112,6 +112,28 @@ public static class ComponentPatcher
             // 标志之外还要看**当前的值**：`[WorkflowBuilder.Slot<T>]` 类型的接口是另一个生成器注入的，
             // 目录生成器扫的时候看不见，所以为一个用旧版生成器构建的消费方，这个标志会缺 —— 而缺了它，
             // 直接给槽属性赋值这条绕过 CreateSlotCommand 的路就没人拦。
+            if (prop.Has(AIContextFlags.IsSlotEnumerator))
+            {
+                results.Add(new VeloxJsonObject
+                {
+                    ["property"] = propName,
+                    ["status"] = "rejected",
+                    ["reason"] = $"'{propName}' is a SlotEnumerator managed by the source generator. Use the 'SetEnumSlotCollection' tool instead of direct patching.",
+                });
+                continue;
+            }
+
+            if (prop.Has(AIContextFlags.IsSlotCollection))
+            {
+                results.Add(new VeloxJsonObject
+                {
+                    ["property"] = propName,
+                    ["status"] = "rejected",
+                    ["reason"] = $"'{propName}' is a slot collection managed by the source generator. Use AddSlotToCollection / RemoveSlotFromCollection instead of direct patching.",
+                });
+                continue;
+            }
+
             if (prop.Has(AIContextFlags.IsSingleSlot)
                 || (accessor!.TryGet(target, propName, out var currentSlot) && currentSlot is ISlotComponent))
             {
@@ -209,10 +231,9 @@ public static class ComponentPatcher
     }
 
     /// <summary>
-    /// Applies a JSON patch to a target object and records it in the workflow tree's
-    /// undo/redo history. Since <see cref="ApplyPatch"/> is now undoable itself, this
-    /// is a thin backward-compatible alias. The <paramref name="tree"/> argument is
-    /// ignored — the owning tree is resolved from the target's Parent chain.
+    /// Backward-compatible alias for <see cref="ApplyPatch"/>. Direct property writes are not undoable;
+    /// a change that must be undoable has to go through its backing command. The <paramref name="tree"/>
+    /// argument is ignored — the owning tree is resolved from the target's Parent chain.
     /// </summary>
     /// <param name="target">The object to patch.</param>
     /// <param name="jsonPatch">A JSON object string, e.g. {"Title":"New","Delay":500}.</param>

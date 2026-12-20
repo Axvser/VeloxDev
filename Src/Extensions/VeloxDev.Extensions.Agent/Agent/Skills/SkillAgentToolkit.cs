@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.AI;
 using VeloxDev.AI.Pipelines;
+using VeloxDev.AI.Safety;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -69,7 +70,9 @@ public sealed class SkillAgentToolkit(SkillScope scope)
     {
         if (tools is null) throw new ArgumentNullException(nameof(tools));
         return [.. CreateTools().Select(tool =>
-            tool is AIFunction function ? (AITool)new TrackedAIFunction(function, tools, pipeline) : tool)];
+            tool is AIFunction function
+                ? (AITool)new TrackedAIFunction(function, tools, pipeline, AgentActionCategory.Read)
+                : tool)];
     }
 
     [Description("Lists every discovered skill with its source (Embedded/File), state (NotStarted/Loading/Ready/Error), whether it is currently enabled, its bundled resources (count and the exact paths read_skill_resource accepts), and any error. Also returns aggregate counts. Pure query — call it first to see what is available and what is already switched on. Embedded skills are injected in full when enabled; file skills are advertised only, so use load_skill to read one.")]

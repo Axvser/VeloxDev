@@ -129,7 +129,7 @@
 
 于是「把这两样原样交给孩子」若只取消减法，结果是：**授权清单里出现 `RequestConfirmation`，而孩子的 scope 上这把工具不存在也永远调不通** —— 正是 `SubAgentHierarchyTests` 里那句 `A tool the model can see but never use is a trap`，也正是要求 3 要消灭的症状（把它从 MCP 换成交互工具，是同一个病）。
 
-**所以 `TrySpawn` 里必须有一句 `parent.GrantInteractionTo(child)`**（`SubAgentScope.TrySpawn` 里的调用；实现见 `WorkflowAgentScope.GrantInteractionTo`），它转交三样：整套 `_permission` 策略（模式 + 规则 + judge）、`_modePromptOverrides` 覆盖表、以及 `SelectionHandler` / `ConfirmationHandler` 两个委托（后两个是**直接赋值**，不走公开的 `With…` 重载 —— 那些重载吃的是宿主面向的事件参数，再包一层只是给孩子的调用和宿主的对话框之间加一层转换）。策略必须跟着走，因为孩子拿到的是自己的默认模式；不转交的话，父在 `Plan` / `Manual`，孩子却按 `Auto` 行动。
+**所以 `TrySpawn` 里必须有一句 `parent.GrantInteractionTo(child)`**（`SubAgentScope.TrySpawn` 里的调用；实现见 `WorkflowAgentScope.GrantInteractionTo`），它转交三样：整套 `_permission` 策略（模式 + 规则 + judge）、`_modePromptOverrides` 覆盖表、以及 `SelectionHandler` / `ConfirmationHandler` 两个委托（后两个是**直接赋值**，不走公开的 `With…` 重载 —— 那些重载吃的是宿主面向的事件参数，再包一层只是给孩子的调用和宿主的对话框之间加一层转换）。策略必须跟着走：孩子拿到的是自己的默认模式；不转交的话，父在 `Plan` / `Manual`，孩子却按 `Auto` 行动。复制策略后同时置 `permissionRulesExplicitlySet` / `permissionJudgeExplicitlySet`：孩子持有的是父的运行时快照，不能再让 graph scope provider 重算一遍。
 
 宿主的处理器就是宿主视图的对话框（Avalonia demo 在 `AgentHelper` 的 `WithSelectionHandler` / `WithConfirmationHandler` 注册，落到 `WorkflowView.axaml.cs`）。**接受这个后果**：一个后台孩子现在可以弹一个模态问题。父的回合不是阻塞的（派发 + 轮询），所以 UI 线程会响应；但那个弹窗在 UI 上**归属于无人的上下文**（它来自一个后台子代理）。
 
@@ -200,9 +200,9 @@
 | 五个名字并入只读集合（与技能工具同一段） | `BuildQueryToolNames` |
 | 自定义工具分组（可继承的前提） | `_customToolGroups`、`AppendCustomToolPrompt`、`GrantCustomToolsTo` |
 
-**`CheckInvocation` 的顺序是有讲究的**：逃生舱（`ResetToolCallLimit` 无条件放行）→ 禁用 → 权限模式拒绝 → **根锅 → 本层额度 → 读/写分档（`Bypass` 下整段跳过）** → token 上限。根锅排在**本层之前**，因为它更硬、且是模型唯一绕不过去的墙；报错时必须指名对的那堵墙，否则模型会围绕错误的限制做推理。根 scope 上这条**跳过**（`CheckInvocation` 里跳过根锅的那段），不然同一个计数器会对同一个上限报两次。禁用判定排在最前，所以「被关掉的工具」永远赢 —— 这是宿主能对孩子单独关掉一把工具的唯一入口（`TrySpawn` 末尾那个循环），而**它不对任何一类工具做无条件关停**（没有 `NoChildMayHold`，§四）。
+**`CheckInvocation` 的顺序是有讲究的**：逃生舱（`ResetToolCallLimit` 无条件放行）→ 禁用 → 权限模式拒绝 → **根锅（总数与对应读/写档）→ 本层额度 → 读/写分档（`Bypass` 下整段跳过）** → token 上限。根锅排在**本层之前**，它更硬、且是模型唯一绕不过去的墙；报错时必须指名对的那堵墙，否则模型会围绕错误的限制做推理。根 scope 上这条**跳过**（`CheckInvocation` 里跳过根锅的那段），不然同一个计数器会对同一个上限报两次。`DescribeExhaustedLimit` 走同一套根/本层判定，根 ceiling 已耗尽时孩子调重置会把它报给用户。禁用判定排在最前，所以「被关掉的工具」永远赢 —— 这是宿主能对孩子单独关掉一把工具的唯一入口（`TrySpawn` 末尾那个循环），而**它不对任何一类工具做无条件关停**（没有 `NoChildMayHold`，§四）。token 计数经 `WorkflowAgentScope.ShareTokenUsageWith` 与父共用，`CheckInvocation` 沿 `TokenBudgetParent` 检查各层 `MaxTokens`。
 
-**五个工具全部计入只读**（`BuildQueryToolNames` 把 `SubAgentAgentToolkit.ToolNames` 并进 `QueryToolNames`）：spawn/wait/cancel 既不改图，也只该花读预算。`ASpawnIsAQuery_AndSoIsNotChargedToTheMutationBudget` 连「读预算花光时 spawn 会被拒」一起钉住。
+**五个工具在预算上全部计入只读**（`BuildQueryToolNames` 把 `SubAgentAgentToolkit.ToolNames` 并进 `QueryToolNames`）：spawn/wait/cancel 既不改图，也只该花读预算。`ASpawnIsAQuery_AndSoIsNotChargedToTheMutationBudget` 连「读预算花光时 spawn 会被拒」一起钉住。权限分类按动作分开：`SpawnSubAgent` 为 `Execute`，`WaitSubAgents` / `GetSubAgentResult` / `ListSubAgents` 为 `Read`，`CancelSubAgent` 为 `Interact`（`SubAgentAgentToolkit.CategoryOf`）。
 
 **唯一不取树门的是 `WaitSubAgents`**（`SubAgentAgentToolkit.CreateTools(ToolPipeline, AgentPipeline)` 里 `gated: !IsWaitTool(...)` 传给 `TrackedAIFunction`）：它要等孩子跑完，而孩子继续跑就要取同一道门（`ToolGate`）；持门等待只能等到超时。它不读写图，放行是安全的。同理，`SpawnSubAgent` 的 `autoMarkDirty` 参数不起作用（`Description` 写明「ignored」）。
 

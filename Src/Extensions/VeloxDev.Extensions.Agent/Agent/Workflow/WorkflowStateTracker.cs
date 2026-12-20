@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.AI.Workflow;
 
@@ -183,16 +184,18 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
         for (int i = 0; i < _tree.Nodes.Count; i++)
         {
             var node = _tree.Nodes[i];
+            var world = node.GetWorldAnchor();
+            var size = node.GetWorldSize();
             var nObj = new VeloxJsonObject
             {
                 ["index"] = i,
                 ["id"] = GetRuntimeId(node),
                 ["type"] = AgentTypeNames.SimpleOf(node),
-                ["left"] = node.Anchor.Horizontal,
-                ["top"] = node.Anchor.Vertical,
-                ["layer"] = node.Anchor.Layer,
-                ["width"] = node.Size.Width,
-                ["height"] = node.Size.Height,
+                ["left"] = world.Horizontal,
+                ["top"] = world.Vertical,
+                ["layer"] = world.Layer,
+                ["width"] = size.Width,
+                ["height"] = size.Height,
                 ["slotCount"] = node.Slots.Count,
             };
 
