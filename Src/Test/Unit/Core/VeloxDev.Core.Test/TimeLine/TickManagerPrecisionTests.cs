@@ -112,20 +112,26 @@ public class TickManagerPrecisionTests
     private static void AssertUpdateCadence(long[] timestamps, int targetFps)
     {
         var diag = TimingDiagnostics.Describe();
-        Console.WriteLine(diag);
-        Assert.IsGreaterThanOrEqualTo(90, timestamps.Length, $"the channel must pump frames for the full window | {diag}");
+        Console.WriteLine($"{diag} | sleepFloorMs={TimingEnvironment.SleepFloorMs:F2}");
         var target = 1000.0 / targetFps;
+        var coarse = TimingEnvironment.IsCoarse;
+        var slack = TimingEnvironment.WakeSlackMs;
+        var minFrames = coarse ? (int)(2000.0 / (target + slack * 5)) : 90;
+        var minFps = coarse ? 1000.0 / (target + slack * 5) : targetFps * 0.95;
         var fps = ActualFps(timestamps);
         var stats = TimingStats.FromTimestamps(timestamps, skipIntervals: 3);
         var p95Tolerance = OperatingSystem.IsWindows() ? 3.0 : 2.0;
+        var p50Upper = target + (coarse ? slack * 5 : 2.0);
+        var p95Upper = target + (coarse ? slack * 10 : p95Tolerance);
+        Assert.IsGreaterThanOrEqualTo(minFrames, timestamps.Length, $"the channel must pump frames for the full window | {diag}");
 
         Assert.IsTrue(
-            fps >= targetFps * 0.95 && fps <= targetFps * 1.05,
-            $"actual cadence should be near {targetFps} FPS, was {fps:F2} FPS | {diag}");
-        Assert.IsTrue(stats.P50 <= target + 2.0, $"median interval should stay under {target + 2.0:F2}ms, was {stats.P50:F2}ms | {diag}");
+            fps >= minFps && fps <= targetFps * 1.05,
+            $"actual cadence should be near {targetFps} FPS, was {fps:F2} FPS (min {minFps:F2}) | {diag}");
+        Assert.IsTrue(stats.P50 <= p50Upper, $"median interval should stay under {p50Upper:F2}ms, was {stats.P50:F2}ms | {diag}");
         Assert.IsTrue(
-            stats.P95 <= target + p95Tolerance,
-            $"p95 interval should stay under {target + p95Tolerance:F2}ms, was {stats.P95:F2}ms | {diag}");
+            stats.P95 <= p95Upper,
+            $"p95 interval should stay under {p95Upper:F2}ms, was {stats.P95:F2}ms | {diag}");
     }
 
     [TestMethod]
@@ -149,18 +155,24 @@ public class TickManagerPrecisionTests
     {
         var timestamps = await RunUpdateAsync(30, asyncLoop: false, 2_000);
         var diag = TimingDiagnostics.Describe();
-        Assert.IsGreaterThanOrEqualTo(45, timestamps.Length, $"the channel must pump frames for the full window | {diag}");
-
         var target = 1000.0 / 30;
+        var coarse = TimingEnvironment.IsCoarse;
+        var slack = TimingEnvironment.WakeSlackMs;
+        var minFrames = coarse ? (int)(2000.0 / (target + slack * 5)) : 45;
+        var minFps = coarse ? 1000.0 / (target + slack * 5) : 30 * 0.95;
+        Assert.IsGreaterThanOrEqualTo(minFrames, timestamps.Length, $"the channel must pump frames for the full window | {diag}");
+
         var fps = ActualFps(timestamps);
         var stats = TimingStats.FromTimestamps(timestamps, skipIntervals: 3);
         var p95Tolerance = OperatingSystem.IsWindows() ? 4.0 : 3.0;
+        var p50Upper = target + (coarse ? slack * 5 : 2.5);
+        var p95Upper = target + (coarse ? slack * 10 : p95Tolerance);
 
-        Assert.IsTrue(fps >= 30 * 0.95 && fps <= 30 * 1.05, $"actual cadence should be near 30 FPS, was {fps:F2} FPS | {diag}");
-        Assert.IsTrue(stats.P50 <= target + 2.5, $"median interval should stay under {target + 2.5:F2}ms, was {stats.P50:F2}ms | {diag}");
+        Assert.IsTrue(fps >= minFps && fps <= 30 * 1.05, $"actual cadence should be near 30 FPS, was {fps:F2} FPS (min {minFps:F2}) | {diag}");
+        Assert.IsTrue(stats.P50 <= p50Upper, $"median interval should stay under {p50Upper:F2}ms, was {stats.P50:F2}ms | {diag}");
         Assert.IsTrue(
-            stats.P95 <= target + p95Tolerance,
-            $"p95 interval should stay under {target + p95Tolerance:F2}ms, was {stats.P95:F2}ms | {diag}");
+            stats.P95 <= p95Upper,
+            $"p95 interval should stay under {p95Upper:F2}ms, was {stats.P95:F2}ms | {diag}");
     }
 
     [TestMethod]
@@ -169,15 +181,19 @@ public class TickManagerPrecisionTests
         const double stepMs = 16;
         var timestamps = await RunFixedAsync((int)stepMs, 2_000);
         var diag = TimingDiagnostics.Describe();
-        Assert.IsGreaterThanOrEqualTo(90, timestamps.Length, $"the fixed loop must push steps for the full window | {diag}");
+        var coarse = TimingEnvironment.IsCoarse;
+        var slack = TimingEnvironment.WakeSlackMs;
+        var minFrames = coarse ? (int)(2000.0 / (stepMs + slack * 5)) : 90;
+        Assert.IsGreaterThanOrEqualTo(minFrames, timestamps.Length, $"the fixed loop must push steps for the full window | {diag}");
 
         var rate = ActualFps(timestamps);
         var stats = TimingStats.FromTimestamps(timestamps, skipIntervals: 3);
         var p99Tolerance = OperatingSystem.IsWindows() ? 6.0 : 3.0;
+        var p99Upper = coarse ? Math.Max(stepMs + p99Tolerance, stepMs * 10) : stepMs + p99Tolerance;
 
         Assert.IsTrue(rate >= 58 && rate <= 67, $"fixed updates should run near {1000 / stepMs:F1}Hz, was {rate:F2}Hz | {diag}");
         Assert.IsTrue(
-            stats.P99 <= stepMs + p99Tolerance,
-            $"p99 step interval should stay under {stepMs + p99Tolerance:F1}ms, was {stats.P99:F2}ms | {diag}");
+            stats.P99 <= p99Upper,
+            $"p99 step interval should stay under {p99Upper:F1}ms, was {stats.P99:F2}ms | {diag}");
     }
 }

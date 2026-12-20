@@ -60,13 +60,14 @@ public class NodeExecutionInputTests
         var fast = new PythonScriptNodeViewModel();
         tree.GetHelper().CreateNode(hanging);
         tree.GetHelper().CreateNode(fast);
-        hanging.SetHelper(new StubPythonHelper { PerCallDelay = TimeSpan.FromSeconds(5) });
+        hanging.SetHelper(new StubPythonHelper { PerCallDelay = TimeSpan.FromSeconds(30) });
         fast.SetHelper(new StubPythonHelper());
         var scope = new WorkflowAgentScope(tree).SetAllowNodeExecution(true);
 
+        // 足够宽松的单节点超时：慢 runner 上 100ms 连立即返回的节点都可能来不及完成。
         var result = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "ExecuteNodes",
             ("nodeIndicesJson", "[0,1]"),
-            ("timeoutMs", 100)));
+            ("timeoutMs", 2000)));
 
         Assert.AreEqual("partial", result["status"]?.Value<string>(), result.ToString());
         Assert.AreEqual(2, result["total"]?.Value<int>());

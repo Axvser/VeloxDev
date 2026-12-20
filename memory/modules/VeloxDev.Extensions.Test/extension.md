@@ -43,6 +43,8 @@
 | 用 `Task.Delay(500)` 等后台线程做完 | 慢（离线部分本可以很快跑完），且在负载下不稳 | `WaitUntilAsync(cond, msg, timeoutMs: 3000)`（`WorkflowLifecycleFidelityTests.cs`）：`Stopwatch` + `Task.Delay(5)` 轮询到条件成立。子代理那批用的是同款但更糙的 `Thread.Sleep(5)` + `Environment.TickCount64`（`SubAgentDoubles` 的 `WaitForCalls` / `WaitFor`），因为等的是**另一个线程上的孩子**而不是本线程的 await |
 | 直接在测试里声明一个生成类型 | 编译不过 —— analyzer 不随 ProjectReference 传递 | 先确认 `VeloxDev.Extensions.Test.csproj` 那组生成器引用在，再抄 `WorkflowSerializationTests.cs` 的形状（`[WorkflowBuilder.Node<...>]` + `[VeloxProperty] partial`，且构造函数里要 `InitializeWorkflow()`） |
 | 加一条依赖真实时钟的断言，不加 `[DoNotParallelize]` | 方法级并行下会偶发红 | 要么改成同步断言，要么加 `[DoNotParallelize]` **并在类注释里写明理由** |
+| 在后台子代理运行期间从测试线程直接调子代理工具 | `AgentTranscript` 的类注释写明非线程安全；测试线程与孩子后台运行并发写同一份 transcript 会让 `TextPipeline` / `ToolPipeline` 抛 `NullReferenceException`，被 `AgentPipeline` 吞掉后跳过 `AccountingStage`，预算计数少记 | `SubAgentFixture` 传 `ui: new SerializingContext()`（`Agent/SubAgents/SubAgentBudgetTests.cs` 的私有 context）；并发 MCP `AddAsync` 同理给 `McpScope.SetSynchronizationContext` 装串行 context（`Agent/MCP/McpScopeConcurrencyTests.cs`） |
+| 批量执行工具的 partial 用例用 100ms 超时 | 慢 runner 上立即返回的节点也可能超时，结果从 `partial` 变 `error` | 超时留足：`Agent/Workflow/Functions/NodeExecutionInputTests.cs` 的 `ExecuteNodes_ReportsPartialOutcome` 用 2000ms |
 | 指望 Release 跑本地生成器 | Release 走的是 csproj 里 `PackageReference` 的 NuGet 包，不是本地版本 | 验生成器改动用 `-c Debug`；Release 只用来复现「已发布版本下的行为」 |
 
 ---

@@ -33,6 +33,9 @@ public class McpScopeConcurrencyTests
     {
         var connector = new HeldConnector();
         await using var scope = new McpScope { ConnectOverride = connector.ConnectAsync };
+        // 两个并发 AddAsync 会同时写状态列表；显式装一个串行 UI 上下文，与真实宿主把状态更新封送到
+        // UI 线程的行为一致，避免测试撞上 ObservableCollection 的无锁并发写。
+        scope.SetSynchronizationContext(new SerializingContext());
 
         var first = Task.Run(() => scope.AddAsync(Config("duplicate", "held")));
         var second = Task.Run(() => scope.AddAsync(Config("duplicate", "held")));
@@ -71,6 +74,23 @@ public class McpScopeConcurrencyTests
     {
         public override void Post(SendOrPostCallback d, object? state)
             => throw new InvalidOperationException("the dispatcher is shut down");
+    }
+
+    // 串行执行投递的上下文：模拟 UI 线程，支持并发调用来回投递而不竞争状态集合。
+    private sealed class SerializingContext : SynchronizationContext
+    {
+        private readonly object _gate = new();
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            lock (_gate)
+            {
+                var previous = Current;
+                SetSynchronizationContext(this);
+                try { d(state); }
+                finally { SetSynchronizationContext(previous); }
+            }
+        }
     }
 
     // 记录自己被释放了多少次。

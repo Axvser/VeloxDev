@@ -1,6 +1,7 @@
 ﻿using Newtonsoft.Json.Linq;
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.AI;
 using VeloxDev.AI.Safety;
@@ -39,7 +40,7 @@ public class SubAgentBudgetTests
     {
         // A child that spends must show up on its parent's books, or the pot is not shared at all.
         await using var fx = new SubAgentFixture(
-            client: new ToolCallingChatClient("ListNodes"), maxToolCalls: 20);
+            client: new ToolCallingChatClient("ListNodes"), maxToolCalls: 20, ui: new SerializingContext());
 
         var id = fx.Spawn("list the nodes", ("allowedTools", new[] { "ListNodes" }), ("maxToolCalls", 5));
         SubAgentFixture.WaitFor(() => fx.RowOf(id).State == SubAgentState.Completed);
@@ -55,7 +56,7 @@ public class SubAgentBudgetTests
         // The mode ignores the cap and records no spend, so a root capped at zero must still be able to
         // delegate: the finite bound comes from SpawnBudget, and each level's grant is one less than its
         // parent's, which is what keeps depth terminating without a shared pot.
-        await using var fx = new SubAgentFixture(maxToolCalls: 0);
+        await using var fx = new SubAgentFixture(maxToolCalls: 0, ui: new SerializingContext());
         fx.Scope.SetPermissionMode(AgentPermissionMode.Bypass);
 
         // The whole surface is inherited, so the child keeps the dispatch tool it needs for the check below.
@@ -84,7 +85,7 @@ public class SubAgentBudgetTests
         // root has left, so a single child runs out of its own share before it can reach the root's wall —
         // the wall is only reachable by a sibling spending first. This is what makes the pot shared rather
         // than merely copied, and it is why the two refusals read differently.
-        await using var fx = new SubAgentFixture(maxToolCalls: 6);
+        await using var fx = new SubAgentFixture(maxToolCalls: 6, ui: new SerializingContext());
 
         var a = fx.Spawn("first", ("maxToolCalls", 3));
         var b = fx.Spawn("second", ("maxToolCalls", 2));
@@ -115,7 +116,7 @@ public class SubAgentBudgetTests
         // out is where the run stops. What is added for a child and not for a root is the duty: someone is
         // suspended on this run's result, and a child that sits waiting for an answer nobody will give wastes
         // that dispatcher's turn.
-        await using var fx = new SubAgentFixture(maxToolCalls: 4);
+        await using var fx = new SubAgentFixture(maxToolCalls: 4, ui: new SerializingContext());
 
         var id = fx.Spawn("the thing", ("maxToolCalls", 1));
         SubAgentFixture.InvokeOn(fx.ChildScope(id), "ListNodes");
@@ -134,7 +135,7 @@ public class SubAgentBudgetTests
         // is inherited by default and can be named in a whitelist. The alternative — a name in the grant list
         // that the child's scope has switched off — is the "visible and unusable" shape this change removes,
         // and it is what the model was before: told about a way out and refused it.
-        await using var fx = new SubAgentFixture(maxToolCalls: 4);
+        await using var fx = new SubAgentFixture(maxToolCalls: 4, ui: new SerializingContext());
 
         var id = fx.Spawn("the thing",
             ("maxToolCalls", 1),
@@ -166,7 +167,7 @@ public class SubAgentBudgetTests
         // holding the reset tool is useless unless the question it asks arrives at the host's dialog. Where it
         // lands is the cost of the widening — ResetChain walks to the root, so the child's ask reopens the
         // session and not merely its own share.
-        await using var fx = new SubAgentFixture(maxToolCalls: 4);
+        await using var fx = new SubAgentFixture(maxToolCalls: 4, ui: new SerializingContext());
         var asked = 0;
         fx.Scope.SetConfirmationHandler(args =>
         {
@@ -194,7 +195,7 @@ public class SubAgentBudgetTests
         // only when the level is above zero AND a handler is registered on that very scope, and a child scope
         // is a fresh one — so a child handed the tool without the configuration would hold a name it does not
         // have. Asserted at both settings, because "the level travels" is only true if the off state does too.
-        await using var on = new SubAgentFixture(maxToolCalls: 10);
+        await using var on = new SubAgentFixture(maxToolCalls: 10, ui: new SerializingContext());
         var asked = 0;
         on.Scope.SetConfirmationHandler(args =>
         {
@@ -220,7 +221,7 @@ public class SubAgentBudgetTests
         // And whatever mode the host is in travels too. It has to be one that permits dispatching a child at
         // all — a spawn is an execution, so Plan refuses it before the child exists — which is itself the
         // point: the mode reaches the spawn, not only the spawned.
-        await using var off = new SubAgentFixture(maxToolCalls: 10);
+        await using var off = new SubAgentFixture(maxToolCalls: 10, ui: new SerializingContext());
         off.Scope.SetPermissionMode(AgentPermissionMode.Bypass);
         off.Scope.SetConfirmationHandler(args =>
         {
@@ -241,7 +242,7 @@ public class SubAgentBudgetTests
     {
         // The user agreed to reopen the session's budget. Two things follow, and the asymmetry between them
         // is deliberate.
-        await using var fx = new SubAgentFixture(maxToolCalls: 4);
+        await using var fx = new SubAgentFixture(maxToolCalls: 4, ui: new SerializingContext());
         fx.Scope.SetConfirmationHandler(args =>
         {
             args.Result = AgentConfirmationResult.AllowAlways;
@@ -275,7 +276,7 @@ public class SubAgentBudgetTests
         // What a child does when its share runs out, pinned so the reset's asymmetry above stays a design and
         // not an omission: it is refused, it is told its dispatcher is waiting, and the grant it was given
         // does not silently grow behind the model's back.
-        await using var fx = new SubAgentFixture(maxToolCalls: 4);
+        await using var fx = new SubAgentFixture(maxToolCalls: 4, ui: new SerializingContext());
 
         var id = fx.Spawn("the thing", ("maxToolCalls", 1));
         SubAgentFixture.InvokeOn(fx.ChildScope(id), "ListNodes");
@@ -289,7 +290,7 @@ public class SubAgentBudgetTests
     public async Task WithoutTheUsersAgreement_TheTreeStaysClosed()
     {
         // The same path with a refusal, so the reset cannot be confused with an unconditional clear.
-        await using var fx = new SubAgentFixture(maxToolCalls: 1);
+        await using var fx = new SubAgentFixture(maxToolCalls: 1, ui: new SerializingContext());
         fx.Scope.SetConfirmationHandler(args =>
         {
             args.Result = AgentConfirmationResult.Deny;
@@ -308,7 +309,7 @@ public class SubAgentBudgetTests
     {
         // Spawning changes no part of the graph, so classifying it as a mutation would burn a host's write
         // budget for a read-only act — and would mark the tree dirty for an agent that only delegated.
-        await using var readBlocked = new SubAgentFixture();
+        await using var readBlocked = new SubAgentFixture(ui: new SerializingContext());
         readBlocked.Scope.SetMaxReadToolCalls(0);
 
         var refusal = readBlocked.Invoke("SpawnSubAgent", ("task", "the thing"));
@@ -317,7 +318,7 @@ public class SubAgentBudgetTests
             "a spawn that counted as a mutation would slip past a spent read budget");
         Assert.AreEqual(0, readBlocked.Rows.Count);
 
-        await using var writeBlocked = new SubAgentFixture();
+        await using var writeBlocked = new SubAgentFixture(ui: new SerializingContext());
         writeBlocked.Scope.SetMaxWriteToolCalls(0);
 
         var id = writeBlocked.Spawn("the thing");
@@ -345,5 +346,23 @@ public class SubAgentBudgetTests
         CollectionAssert.DoesNotContain(
             SubAgentFixture.SurfaceOf(scope).ToArray(), "SpawnSubAgent",
             "nothing contributes the sub-agent tools until a subsystem is attached");
+    }
+
+    // 单线程调度上下文：所有流水线事件与状态更新串行执行，模拟宿主 UI 线程；没有它时后台子代理运行
+    // 与测试线程会并发写同一份 transcript。
+    private sealed class SerializingContext : SynchronizationContext
+    {
+        private readonly object _gate = new();
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            lock (_gate)
+            {
+                var previous = Current;
+                SetSynchronizationContext(this);
+                try { d(state); }
+                finally { SetSynchronizationContext(previous); }
+            }
+        }
     }
 }

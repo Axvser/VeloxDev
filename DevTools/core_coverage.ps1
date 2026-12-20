@@ -3,15 +3,15 @@
 # Floors are ratchets: raise them when the measured value rises; never lower without a
 # written reason in the PR.
 #
-# Measured 2026-12-12 (Linux, Debug, XPlat collector, 15.0):
-#   VeloxDev.Core merged from Core.Test + Extensions.Test: 48.2%
-#   VeloxDev.Extensions:                                    42.3%
-# The Core floor dropped for 15.0: the plan/executor surface landed after the last
-# ratchet and its tests did not keep pace. Raise it with the next coverage gain.
-# Floors sit one point below the measured values.
+# Measured 2026-12-21 (Debug, XPlat collector, 15.0, source-generated files excluded):
+#   VeloxDev.Core merged from Core.Test + Extensions.Test: 81.8%
+#   VeloxDev.Extensions.* (Agent + Execution):              79.9%
+# Source-generated files under obj/ (*.g.cs) are compiler output, not authored lines; counting them
+# let generated accessor volume swing the denominator by thousands of lines between builds.
+# Floors sit about two points below the measured values to absorb per-OS coverage drift.
 param(
-    [double]$CoreFloor = 47.0,
-    [double]$ExtensionFloor = 41.0,
+    [double]$CoreFloor = 80.0,
+    [double]$ExtensionFloor = 78.0,
     [switch]$NoGate
 )
 
@@ -30,6 +30,10 @@ function Get-LineHits([string]$File, [string]$Assembly)
     $hits = @{}
     foreach ($class in $package.classes.class)
     {
+        # Source-generated files (AIContextTree accessors, MVVM boilerplate) live under obj/ and are
+        # compiler output, not authored lines; counting them volume-inflates the denominator.
+        $file = [string]$class.filename
+        if ($file -match '(^|[\\/])obj([\\/])' -or $file -like '*.g.cs') { continue }
         foreach ($line in $class.lines.line)
         {
             $key = '{0}|{1}' -f $class.name, $line.number
