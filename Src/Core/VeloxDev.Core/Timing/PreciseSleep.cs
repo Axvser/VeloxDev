@@ -12,6 +12,11 @@ internal static class PreciseSleep
 
     private static readonly bool IsWindows = OperatingSystem.IsWindows();
     private static int _nativeState; // 0 未探测，1 可用，-1 不可用
+    private static string? _nativeFailure;
+
+    internal static int NativeState => Volatile.Read(ref _nativeState);
+
+    internal static string NativeFailure => Volatile.Read(ref _nativeFailure) ?? "none";
 
     // 浏览器与 Windows 不走 libc nanosleep；移动端 AOT 或静态链接下 DllImport 可能失败，由调用方回退。
     internal static bool CanUseNativeSleep(bool isWindows, bool isBrowser) => !isWindows && !isBrowser;
@@ -43,8 +48,10 @@ internal static class PreciseSleep
                     return true;
                 }
 
-                if (Marshal.GetLastWin32Error() != EINTR)
+                var error = Marshal.GetLastWin32Error();
+                if (error != EINTR)
                 {
+                    Volatile.Write(ref _nativeFailure, $"nanosleep errno={error}");
                     Volatile.Write(ref _nativeState, -1);
                     return false;
                 }
@@ -57,6 +64,7 @@ internal static class PreciseSleep
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            Volatile.Write(ref _nativeFailure, $"{exception.GetType().Name}: {exception.Message}");
             Volatile.Write(ref _nativeState, -1);
             return false;
         }
