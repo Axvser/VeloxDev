@@ -14,4 +14,8 @@
                       SetTargetFramework="TargetFramework=netframework4.6.1" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\TimingFallbackProbe.cs" Link="TimingFallbackProbe.cs" />
+  </ItemGroup>
+
 </Project>

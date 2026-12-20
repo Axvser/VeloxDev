@@ -1,0 +1,112 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace VeloxDev.Core.Timing.Tests;
+
+/// <summary>
+/// Same-level timing suite for the legacy Core assets (netstandard2.0 / netcoreapp3.0 / net5.0) and their
+/// generic fallback path. On Windows the old branch uses PreciseWaitableTimer; on Unix those assets fall back to
+/// System.Threading.Timer, so the tail bound is wider than the net10 scheduler suite while the mean is still pinned.
+/// </summary>
+[TestClass]
+[DoNotParallelize]
+public sealed class TimingFallbackTests
+{
+    private static bool IsWindows => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+
+    private static double[] Intervals(long[] timestamps, int skip)
+    {
+        var intervals = new List<double>(Math.Max(0, timestamps.Length - 1 - skip));
+        for (var i = 1 + skip; i < timestamps.Length; i++)
+        {
+            intervals.Add((timestamps[i] - timestamps[i - 1]) * 1000.0 / Stopwatch.Frequency);
+        }
+
+        return [.. intervals];
+    }
+
+    private static double Mean(double[] values)
+        => values.Length == 0 ? 0d : values.Sum() / values.Length;
+
+    private static double Percentile(double[] values, double percentile)
+    {
+        var sorted = values.OrderBy(v => v).ToArray();
+        if (sorted.Length == 0) return 0d;
+        var index = percentile * (sorted.Length - 1);
+        var lower = (int)Math.Floor(index);
+        var upper = (int)Math.Ceiling(index);
+        if (lower == upper) return sorted[lower];
+        var weight = index - lower;
+        return sorted[lower] * (1d - weight) + sorted[upper] * weight;
+    }
+
+    [TestMethod]
+    public async Task DefaultPacer_At60Fps_KeepsMeanAndBoundedTail()
+    {
+        var result = await TimingFallbackProbe.RunAsync(60, 1000, recordFrames: true);
+
+        Assert.IsTrue(result.Completed, "the 1s animation must complete");
+        Assert.AreEqual(100d, result.FinalValue, 0.001d);
+        Assert.IsGreaterThanOrEqualTo(40, result.Timestamps.Length);
+
+        var intervals = Intervals(result.Timestamps, skip: 2);
+        var mean = Mean(intervals);
+        var p95 = Percentile(intervals, 0.95);
+        var meanTolerance = IsWindows ? 1.5 : 3.0;
+        var p95Tolerance = IsWindows ? 6.0 : 25.0;
+
+        Assert.IsTrue(
+            Math.Abs(mean - 1000.0 / 60) <= meanTolerance,
+            $"mean interval should be near 16.67ms, was {mean:F2}ms");
+        Assert.IsTrue(p95 <= 1000.0 / 60 + p95Tolerance, $"p95 interval was {p95:F2}ms");
+    }
+
+    [TestMethod]
+    public async Task DefaultPacer_At120Fps_KeepsAverageAndBoundedTail()
+    {
+        var result = await TimingFallbackProbe.RunAsync(120, 1000, recordFrames: true);
+
+        Assert.IsTrue(result.Completed, "the 1s animation must complete");
+        Assert.AreEqual(100d, result.FinalValue, 0.001d);
+        Assert.IsGreaterThanOrEqualTo(60, result.Timestamps.Length);
+
+        var spanMs = (result.Timestamps[^1] - result.Timestamps[0]) * 1000.0 / Stopwatch.Frequency;
+        var fps = (result.Timestamps.Length - 1) * 1000.0 / spanMs;
+        var intervals = Intervals(result.Timestamps, skip: 2);
+        var p95 = Percentile(intervals, 0.95);
+        var p95Tolerance = IsWindows ? 6.0 : 20.0;
+
+        Assert.IsTrue(fps >= 120 * 0.85, $"actual cadence should keep up with 120 FPS, was {fps:F2} FPS");
+        Assert.IsTrue(p95 <= 1000.0 / 120 + p95Tolerance, $"p95 interval was {p95:F2}ms");
+    }
+
+    [TestMethod]
+    public async Task DefaultPacer_DoesNotAllocatePerFrame()
+    {
+        var shortAlloc = GC.GetTotalAllocatedBytes(precise: true);
+        await TimingFallbackProbe.RunAsync(120, 400, recordFrames: false);
+        var shortBytes = GC.GetTotalAllocatedBytes(precise: true) - shortAlloc;
+
+        var longAlloc = GC.GetTotalAllocatedBytes(precise: true);
+        await TimingFallbackProbe.RunAsync(120, 800, recordFrames: false);
+        var longBytes = GC.GetTotalAllocatedBytes(precise: true) - longAlloc;
+
+        // 400ms more at 120 FPS is ~48 extra frames. A per-frame allocation would show as a positive delta; the
+        // timing path itself allocates nothing, so only constant setup costs remain and cancel between the two runs.
+        Assert.IsTrue(
+            longBytes - shortBytes < 4096,
+            $"the extra 48 frames allocated {longBytes - shortBytes}B (short={shortBytes}B, long={longBytes}B)");
+    }
+
+    [TestMethod]
+    public async Task CancellingTheAnimation_StopsFramesWithoutCompleting()
+    {
+        var result = await TimingFallbackProbe.RunAndExitAsync();
+
+        Assert.IsFalse(result.Completed, "a cancelled animation must not report Completed");
+        Assert.IsGreaterThanOrEqualTo(2, result.FramesBeforeExit, "the animation must have been pumping frames");
+        Assert.IsTrue(
+            result.FramesAfterExit <= result.FramesBeforeExit + 2,
+            $"frames kept arriving after Exit: {result.FramesBeforeExit} -> {result.FramesAfterExit}");
+    }
+}

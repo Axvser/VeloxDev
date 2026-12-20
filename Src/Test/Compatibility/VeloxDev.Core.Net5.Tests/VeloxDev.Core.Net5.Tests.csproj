@@ -29,6 +29,8 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\CoreTfmSmokeTests.cs" Link="CoreTfmSmokeTests.cs" />
+    <Compile Include="..\Shared\TimingFallbackProbe.cs" Link="TimingFallbackProbe.cs" />
+    <Compile Include="..\Shared\TimingFallbackTests.cs" Link="TimingFallbackTests.cs" />
     <Compile Include="..\Shared\TfmMSTestSettings.cs" Link="TfmMSTestSettings.cs" />
     <Compile Include="..\..\Unit\Core\VeloxDev.Core.Test\WorkflowSystem\CompilerEx\ProbeNodes.cs" Link="Support\ProbeNodes.cs" />
     <Compile Include="..\..\Unit\Core\VeloxDev.Core.Test\WorkflowSystem\CompilerEx\ProbeGraph.cs" Link="Support\ProbeGraph.cs" />

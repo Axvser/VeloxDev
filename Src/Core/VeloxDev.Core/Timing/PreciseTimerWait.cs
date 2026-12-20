@@ -16,9 +16,14 @@ internal class PreciseTimerWait : IDisposable, IThreadPoolWorkItem
     private bool _tokenBound;
     private volatile bool _disposed;
 
-    internal PreciseTimerWait()
+    internal PreciseTimerWait() : this(PreciseTimerScheduler.Instance)
     {
-        _scheduler = PreciseTimerScheduler.Instance;
+    }
+
+    // 测试与无法建调度器的宿主可以显式传入 null，直接走 System.Threading.Timer 回退路径。
+    internal PreciseTimerWait(PreciseTimerScheduler? scheduler)
+    {
+        _scheduler = scheduler;
         if (_scheduler is not null)
         {
             _entry = new PreciseTimerScheduler.Entry { Owner = this };

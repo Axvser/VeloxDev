@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.Versioning;
 using System.Threading;
+using VeloxDev.Core.Timing.Tests;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.MVVM;
 using VeloxDev.Serialization;
@@ -51,6 +53,14 @@ namespace VeloxDev.Core.Net461.Smoke
 
                 Require(InterpolatorCore.TryGetInterpolator(typeof(double), out _), "double interpolator missing");
                 Require(InterpolatorCore.TryGetInterpolator(typeof(Vector2), out _), "Vector2 interpolator missing");
+
+                var animation = TimingFallbackProbe.RunAsync(60, 800, true).GetAwaiter().GetResult();
+                Require(animation.Completed, "fallback animation did not complete");
+                Require(Math.Abs(animation.FinalValue - 100d) < 0.001d, "fallback animation did not reach its target");
+                Require(animation.Timestamps.Length >= 25, "fallback animation drew too few frames");
+                var spanMs = (animation.Timestamps[animation.Timestamps.Length - 1] - animation.Timestamps[0]) * 1000.0 / Stopwatch.Frequency;
+                var fps = (animation.Timestamps.Length - 1) * 1000.0 / spanMs;
+                Require(fps >= 40 && fps <= 90, "fallback animation cadence out of range: " + fps);
 
                 Console.WriteLine("net461 smoke passed: " + assembly.Location);
                 return 0;

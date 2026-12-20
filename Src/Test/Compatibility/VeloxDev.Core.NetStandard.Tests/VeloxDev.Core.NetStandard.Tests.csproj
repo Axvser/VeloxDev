@@ -29,6 +29,8 @@
   <!-- The probe graph helpers are the same ones the Core suite uses; linking keeps them in sync. -->
   <ItemGroup>
     <Compile Include="..\..\Unit\Core\VeloxDev.Core.Test\WorkflowSystem\CompilerEx\ProbeNodes.cs" Link="Support\ProbeNodes.cs" />
+    <Compile Include="..\Shared\TimingFallbackProbe.cs" Link="TimingFallbackProbe.cs" />
+    <Compile Include="..\Shared\TimingFallbackTests.cs" Link="TimingFallbackTests.cs" />
     <Compile Include="..\..\Unit\Core\VeloxDev.Core.Test\WorkflowSystem\CompilerEx\ProbeGraph.cs" Link="Support\ProbeGraph.cs" />
   </ItemGroup>
 
