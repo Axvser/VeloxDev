@@ -63,6 +63,7 @@ internal static class TimingFallbackProbe
         public double ElapsedMs;
         public double FinalValue;
         public bool Completed;
+        public int FrameCount;
     }
 
     internal sealed class ExitResult
@@ -75,7 +76,7 @@ internal static class TimingFallbackProbe
     internal static async Task<AnimationResult> RunAsync(int fps, int durationMs, bool recordFrames)
     {
         // Warm up JIT/types once so their allocations and startup costs sit outside the measured run.
-        await RunCoreAsync(60, 40, false).ConfigureAwait(false);
+        await RunCoreAsync(120, 300, false).ConfigureAwait(false);
         return await RunCoreAsync(fps, durationMs, recordFrames).ConfigureAwait(false);
     }
 
@@ -88,6 +89,7 @@ internal static class TimingFallbackProbe
             FPS = fps,
         };
         var timestamps = recordFrames ? new List<long>(fps * durationMs / 1000 + 8) : null;
+        var frameCount = 0;
         var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         if (recordFrames)
@@ -97,12 +99,13 @@ internal static class TimingFallbackProbe
                 lock (timestamps)
                 {
                     timestamps.Add(Stopwatch.GetTimestamp());
+                    frameCount++;
                 }
             };
         }
         else
         {
-            effect.Update += static (_, _) => { };
+            effect.Update += (_, _) => frameCount++;
         }
 
         effect.Completed += (_, _) => completed.TrySetResult(true);
@@ -118,6 +121,7 @@ internal static class TimingFallbackProbe
             ElapsedMs = watch.Elapsed.TotalMilliseconds,
             FinalValue = target.Value,
             Timestamps = recordFrames ? Snapshot(timestamps) : Array.Empty<long>(),
+            FrameCount = frameCount,
         };
 
         TransitionCore.Exit(target, IncludeMutual: true, IncludeNoMutual: true);
