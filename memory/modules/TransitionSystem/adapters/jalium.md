@@ -8,9 +8,9 @@
 
 ## 一、这家要写什么，为什么是这些
 
-契约要求的类一个不少（表见 extension.md §三·C）。这家唯一"有内容"的选择是**第七型参填 `DispatcherPriority`**（`TransitionScheduler.cs` 的 `TransitionScheduler`），与 WPF/Avalonia 同族。这个选择牵动的几处与 WPF 逐条同形：`CreateScheduler` 里测 `effect is ITransitionEffect<DispatcherPriority>`（`Interpolator.cs` 的 `CreateScheduler`；**这一处属 DynamicTheme 轴，在本家是休眠的** —— 它唯一的调用者是 `Src/Core/VeloxDev.Core/DynamicTheme/ThemeManager.cs` 的 `RunSwitch`，而全仓没有任何 Jalium 调用 `SetPlatformInterpolator`、`Examples/Theme/` 下也没有 Jalium）、宿主覆写 `InternalPriority`（`UIThreadInspector.cs` 的 `InternalPriority` 给 `Send`）、pacer 有真优先级可用（`TransitionInterpreter.cs` 的 `CreateFramePacer` 建 `DispatcherFramePacer`、`CreateTimer` 建带优先级的 `DispatcherTimer`）、`TransitionEffect.Priority` 给 `Render`（`TransitionEffect.cs` 的 `Priority`）。
+契约要求的类一个不少（表见 extension.md §三·C）。这家唯一"有内容"的选择是**第七型参填 `DispatcherPriority`**（`TransitionScheduler.cs` 的 `TransitionScheduler`），与 WPF/Avalonia 同族。这个选择牵动的几处与 WPF 逐条同形：`CreateScheduler` 里测 `effect is ITransitionEffect<DispatcherPriority>`（`Interpolator.cs` 的 `CreateScheduler`；**这一处属 DynamicTheme 轴，在本家是休眠的** —— 它唯一的调用者是 `Src/Core/VeloxDev.Core/DynamicTheme/ThemeManager.cs` 的 `RunSwitch`，而全仓没有任何 Jalium 调用 `SetPlatformInterpolator`、`Examples/Theme/` 下也没有 Jalium）、宿主覆写 `InternalPriority`（`UIThreadInspector.cs` 的 `InternalPriority` 给 `Send`）、pacer 有真优先级可用（`TransitionInterpreter.cs` 的 `CreateFramePacer` 建 `DispatcherFramePacer : DispatchedFramePacer`，`TryPost` 调 `dispatcher.BeginInvoke(DispatcherPriority.Render, action)`，先判 `HasShutdownStarted`）、`TransitionEffect.Priority` 给 `Render`（`TransitionEffect.cs` 的 `Priority`）。
 
-**这家的过渡层基本上是 WPF 的逐字副本**：`TransitionInterpreter.cs`（含 `DispatcherFramePacer` 的 `Arm`/`Disarm`/`Dispose`）与 `Src/Adapters/VeloxDev.WPF/TransitionSystem/TransitionInterpreter.cs` 除注释外逐字相同；`State.cs`、`TransitionScheduler.cs`、`TransitionEffects.cs`、`TransitionEffect.cs` 只换了 `using`。**⇒ 差异全部集中在采样器面与 `Property` 重载面；要给别家找跨平台范本，这两家等价，要理解 Jalium 只需要看那两处。**
+**这家的过渡层基本上是 WPF 的逐字副本**：`TransitionInterpreter.cs`（`DispatcherFramePacer : DispatchedFramePacer`，`TryPost` 调 `BeginInvoke(DispatcherPriority.Render, action)`）与 `Src/Adapters/VeloxDev.WPF/TransitionSystem/TransitionInterpreter.cs` 除关闭守卫外同形；`State.cs`、`TransitionScheduler.cs`、`TransitionEffects.cs`、`TransitionEffect.cs` 只换了 `using`。**⇒ 差异全部集中在采样器面与 `Property` 重载面；要给别家找跨平台范本，这两家等价，要理解 Jalium 只需要看那两处。**
 
 ### 1.1 采样器面：类与注册条数不等
 

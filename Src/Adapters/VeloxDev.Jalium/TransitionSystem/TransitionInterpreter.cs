@@ -12,35 +12,15 @@ namespace VeloxDev.TransitionSystem
                 ? new DispatcherFramePacer(dispatcher)
                 : null;
 
-        private sealed class DispatcherFramePacer(Dispatcher dispatcher) : FramePacerCore
+        // 到点由 Core 的共享高分辨率调度器负责，这里只把续体投回 Jalium dispatcher。
+        private sealed class DispatcherFramePacer(Dispatcher dispatcher) : DispatchedFramePacer
         {
-            private DispatcherTimer? _timer;
-
-            protected override void Arm(TimeSpan interval)
+            protected override bool TryPost(Action action)
             {
-                var timer = _timer ??= CreateTimer();
-                timer.Interval = interval;
-                timer.Start();
+                if (dispatcher.HasShutdownStarted) return false;
+                dispatcher.BeginInvoke(DispatcherPriority.Render, action);
+                return true;
             }
-
-            protected override void Disarm() => _timer?.Stop();
-
-            public override void Dispose()
-            {
-                base.Dispose();
-
-                _timer?.Stop();
-                _timer = null;
-            }
-
-            private DispatcherTimer CreateTimer()
-            {
-                var timer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher);
-                timer.Tick += OnTick;
-                return timer;
-            }
-
-            private void OnTick(object? sender, EventArgs e) => Fire();
         }
     }
 }

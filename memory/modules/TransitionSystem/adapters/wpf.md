@@ -47,11 +47,11 @@
 
 `NonPriority` 三家反过来**必须自己造存活状态**，因为没东西可问：MAUI 看 `Application.Current?.Windows?.Count`（`Src/Adapters/VeloxDev.MAUI/TransitionSystem/UIThreadInspector.cs` 的 `IsAlive`）、WinForms 持一个 `_isAppAlive`（`Src/Adapters/VeloxDev.WinForms/TransitionSystem/UIThreadInspector.cs` 的 `IsAlive`）、Razor 有个手动 `NotifyShutdown` 的 `_isAppRunning`（`Src/Adapters/VeloxDev.Razor/TransitionSystem/UIThreadInspector.cs` 的 `IsAlive`）。
 
-### 2.2 pacer：`DispatcherTimer` 天生可重复，但会在它所属的 dispatcher 上留下队列项
+### 2.2 pacer：继承 `DispatchedFramePacer`，到点后 `InvokeAsync(..., Render)` 投回 dispatcher
 
 - 等待线程必须从 `affinity.ThreadFor(target)` 派生，拿不到就返回 `null`（退回 `ArmNextFrame` 兜底）：`CreateFramePacer` 写成 `affinity.ThreadFor(target).TryGet<Dispatcher>(out var d) ? new DispatcherFramePacer(d) : null`（`TransitionInterpreter.cs` 的 `CreateFramePacer`）。**不要用 `Application.Current.Dispatcher` 代替** —— 那正是 extension.md §二·5「从平台而不是从 affinity 派生等待线程」的错法。
-- `DispatcherTimer` **本身没有 `IsRepeating` 属性**（它按设计就是重复的），所以 adapter.md 里那条「一次性定时器 ⇒ 动画恒为两帧」的陷阱在这家**结构上不可能发生**。
-- 反向的坑：**`Dispose` 必须 `base.Dispose()` + `_timer?.Stop()` + `_timer = null`**（`TransitionInterpreter.cs` 的 `DispatcherFramePacer.Dispose`，注释明写「WPF 的定时器在它所属的 dispatcher 上排队，不停表就会在动画结束后继续占着它」）。
+- `DispatcherFramePacer : DispatchedFramePacer`（Core `Runtime/DispatchedFramePacer.cs`）只实现 `TryPost`：`HasShutdownStarted || HasShutdownFinished` 时返回 `false`，否则 `dispatcher.InvokeAsync(action, DispatcherPriority.Render)` 后返回 `true`。定时等待与过期投递过滤在基类里，不再用 `DispatcherTimer`（后者受 Windows 约 15.6ms 定时器粒度限制）。
+- `Dispose` 由基类统一处理等待对象；WPF 侧不再创建可重复定时器，因此没有旧的 `DispatcherTimer` 清理代码。
 
 ### 2.3 一切以 `UserControl` 为界，不是就静默无效
 
@@ -64,7 +64,7 @@
 | 这家的做法 | 别家能不能抄 | 为什么 |
 |---|---|---|
 | `FindOrCreate` 三行式 `CreateScheduler` | **能** | 纯契约，与平台无关（`Interpolator.cs` 的 `CreateScheduler`） |
-| pacer 用平台定时器 + `Dispose` 停表 | **能**，换 API | 形状对，具体定时器对象各家不同 |
+| pacer 继承 `DispatchedFramePacer` + `TryPost` 投回 dispatcher | **能**，只换 `TryPost` 的投递 API | 等待与过期过滤共用 Core；不要让平台定时器做帧源 |
 | `HasShutdownStarted` 守卫 | **只有有 dispatcher 的家能** | 它问的是 dispatcher |
 | 采样器「无状态单例 + scratch」 | **能**，且必须 | `Samplers/TransformSampler.cs`（端点短路、scratch 类型守卫、`CloneTransform` 穷举、`LerpAngle` 读 `RotationDirection`、类型不匹配时退矩阵插值）是这家最完整的范本 |
 | 那批手写 `Property` 重载 | **不要抄数量** | 只有 `Transform` 那一个不是冗余；泛型 `Property<TValue>` 已经覆盖其余全部 |

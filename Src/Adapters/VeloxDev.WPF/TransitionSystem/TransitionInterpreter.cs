@@ -11,36 +11,15 @@ namespace VeloxDev.TransitionSystem
                 ? new DispatcherFramePacer(dispatcher)
                 : null;
 
-        private sealed class DispatcherFramePacer(Dispatcher dispatcher) : FramePacerCore
+        // 到点由 Core 的共享高分辨率调度器负责，这里只把续体以 Render 优先级投回 WPF dispatcher。
+        private sealed class DispatcherFramePacer(Dispatcher dispatcher) : DispatchedFramePacer
         {
-            private DispatcherTimer? _timer;
-
-            protected override void Arm(TimeSpan interval)
+            protected override bool TryPost(Action action)
             {
-                var timer = _timer ??= CreateTimer();
-                timer.Interval = interval;
-                timer.Start();
+                if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished) return false;
+                dispatcher.InvokeAsync(action, DispatcherPriority.Render);
+                return true;
             }
-
-            protected override void Disarm() => _timer?.Stop();
-
-            public override void Dispose()
-            {
-                base.Dispose();
-
-                // WPF 的定时器在它所属的 dispatcher 上排队，不停表就会在动画结束后继续占着它。
-                _timer?.Stop();
-                _timer = null;
-            }
-
-            private DispatcherTimer CreateTimer()
-            {
-                var timer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher);
-                timer.Tick += OnTick;
-                return timer;
-            }
-
-            private void OnTick(object? sender, EventArgs e) => Fire();
         }
     }
 }

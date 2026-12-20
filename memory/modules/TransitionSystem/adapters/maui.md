@@ -15,7 +15,7 @@
 | 成员 | MAUI 的选择 | 为什么 |
 |---|---|---|
 | `UIThreadInspector`（`UIThreadInspector.cs` 的 `UIThreadInspector`） | `TransitionHostBase<NonPriority>`；覆写 `ThreadFor` / `IsCurrentThread` / `PostCore` / `IsAlive` | MAUI 没有可传的 dispatcher 优先级，所以 `TPriorityCore` 取 `NonPriority`，也就**没有 `InternalPriority` 这条路可走**（`../extension.md` §三·C 的选型表把 MAUI 与 WinForms/Razor 归同类）。这几处的型参必须一致：`UIThreadInspector`、`Transition<T>`、`TransitionScheduler`、`Interpolator.CreateScheduler` 里对 `NonPriority` 的引用。 |
-| `TransitionInterpreter`（`TransitionInterpreter.cs` 的 `TransitionInterpreter`） | 必须覆写 `CreateFramePacer` | MAUI 上「活着的帧时钟」只有 `IDispatcherTimer`，由本家提供；见 §二·2 |
+| `TransitionInterpreter`（`TransitionInterpreter.cs` 的 `TransitionInterpreter`） | 必须覆写 `CreateFramePacer` | pacer 继承 `DispatchedFramePacer`，`TryPost` 走 `IDispatcher.Dispatch`；见 §二·2 |
 | `Interpolator`（`Interpolator.cs` 的 `CreateScheduler`） | 必须覆写 `CreateScheduler` | 七家同形，走 `FindOrCreate`；漏了主题切换静默瞬切（`../extension.md` §二·3） |
 | `Interpolator` 静态构造（`Interpolator.cs`） | **一整族**注册 | 见下 |
 
@@ -49,25 +49,13 @@ Rect   : RectF    (Interpolator.cs:19,20)
 - **推论（未实测）**：MAUI 的窗口数在进程早期是 0，此时写路径按「已死」处理（`../extension.md` §7 的 `CanSetValue()`），
   在 `App` 构造里对还没上屏的对象起动画理论上会被拒写。
 
-### 2. 这里的定时器必须**可重复**，否则每条动画只画两帧
+### 2. 帧源用 `DispatchedFramePacer`，不再用 `IDispatcherTimer`
 
-`TransitionInterpreter.cs` 里 `CreateTimer` 的注释明写机制，且代码照此实现：
-
-```csharp
-// 必须重复：MAUI 的非重复计时器 fire 过一次之后 Start() 不再装填，于是每条动画画两帧就永久停住。
-timer.IsRepeating = true;
-```
-
-- **与 WinUI 正相反**：WinUI 是 `timer.IsRepeating = false`（`Src/Adapters/VeloxDev.WinUI/TransitionSystem/TransitionInterpreter.cs` 的 `CreateTimer`）。
-  `IsRepeating` 的取值**跟宿主走，不能跨家抄**。
-- 重复不会多画：每一拍由 `FramePacerCore.Fire()` 先 `Disarm()` 再唤起续体（`TransitionInterpreter.cs` 的 `CreateTimer` 注释、`../extension.md` §二·5）。
-- Razor 不提供 pacer（`Src/Adapters/VeloxDev.Razor/TransitionSystem/TransitionInterpreter.cs` 的类型注释明写
-  「Deliberately without a frame pacer」），不能拿它当参照。
+`TransitionInterpreter.cs` 的 `DispatcherFramePacer : DispatchedFramePacer` 只实现 `TryPost`：`dispatcher.Dispatch(action)`，返回值即有没有被接受。等待在 Core 的 `PreciseTimerWait` 共享调度器上（不再有 `IDispatcherTimer.IsRepeating` 那条坑；那仍是 ViewHosting 的 `ViewScheduler`/`WorkflowSlotLayoutBehavior` 里读表/排版定时器的注意事项）。队列拒绝时基类就地放行续体。
 
 ### 3. 等待线程必须取自 `affinity.ThreadFor(target)`
 
-`CreateFramePacer`（`TransitionInterpreter.cs`）先 `affinity.ThreadFor(target).TryGet<IDispatcher>`，拿到才建 pacer，且**用同一个
-dispatcher 建定时器**。这是 `../extension.md` §二·5「从平台派生等待线程 → 每帧一次 dispatch」那条陷阱的正解，照抄时别把 dispatcher 换成 `Application.Current.Dispatcher`。
+`CreateFramePacer`（`TransitionInterpreter.cs`）先 `affinity.ThreadFor(target).TryGet<IDispatcher>`，拿到才建 pacer，`TryPost` 也用同一个 dispatcher。这是 `../extension.md` §二·5「从平台派生等待线程 → 每帧一次 dispatch」那条陷阱的正解，照抄时别把 dispatcher 换成 `Application.Current.Dispatcher`。
 
 `ThreadFor` 的取值顺序（`UIThreadInspector.cs` 的 `DispatcherFor`）：先 `target as BindableObject` 的 `Dispatcher`，**拿不到才退到应用级**。
 `IDispatcher` 只提供 `Dispatch(Action)` / `CreateTimer()`，所以 `PostCore` 的诚实报告就是它的返回值本身（`UIThreadInspector.cs` 的 `PostCore`）。
@@ -77,11 +65,10 @@ dispatcher 建定时器**。这是 `../extension.md` §二·5「从平台派生�
 于是 `ThreadFor` 可以返回一个**不含 IDispatcher 的 ThreadRef**，此时 `CreateFramePacer` 返回 null（回落 `ArmNextFrame` 默认实现，
 循环会在第一帧后漂到线程池 —— `../extension.md` §F），`PostCore` 则返回 `false`（诚实报告「没入队」）。
 
-### 4. `IDispatcherTimer` 的 tick 异常不会留在 MAUI 里
+### 4. 其它 `IDispatcherTimer` 的 tick 异常不会留在 MAUI 里
 
-不是 Transition 侧的代码，但决定本家所有定时器回调必须自带 try：`IDispatcherTimer.Tick` 里抛出的异常 MAUI 不接，
-直接冒到 WinUI 的 `UnhandledException`（dotnet/maui #12245，引用处 `Src/Adapters/VeloxDev.MAUI/WorkflowSystem/ViewHosting/ViewScheduler.cs` 与 `…/WorkflowSlotLayoutBehavior.cs` 里提到 #12245 的注释）。
-Transition 侧不需要额外处理 —— pacer 的 tick 只调基类 `Fire()`（`TransitionInterpreter.cs` 的 `OnTick`），失败由采样路径收口。
+Transition 的 pacer 已不走 `IDispatcherTimer`；但 `WorkflowSystem` 的 `ViewScheduler` / `WorkflowSlotLayoutBehavior` 仍用 `IDispatcherTimer`，
+它们的 `Tick` 回调必须自带 try：MAUI 不接异常，直接冒到 WinUI 的 `UnhandledException`（dotnet/maui #12245，见 `Src/Adapters/VeloxDev.MAUI/WorkflowSystem/ViewHosting/ViewScheduler.cs` 的注释）。
 
 ---
 

@@ -12,40 +12,26 @@ namespace VeloxDev.TransitionSystem
                 ? new DispatcherQueueFramePacer(queue)
                 : null;
 
-        private sealed class DispatcherQueueFramePacer(DispatcherQueue queue) : FramePacerCore
+        // 到点由 Core 的共享高分辨率调度器负责，这里只把续体投回 DispatcherQueue。
+        private sealed class DispatcherQueueFramePacer : DispatchedFramePacer
         {
-            private DispatcherQueueTimer? _timer;
+            private readonly DispatcherQueue _queue;
+            private readonly DispatcherQueueHandler _handler;
+            private Action? _action;
 
-            protected override void Arm(TimeSpan interval)
+            public DispatcherQueueFramePacer(DispatcherQueue queue)
             {
-                var timer = _timer ??= CreateTimer();
-                timer.Interval = interval;
-                timer.Start();
+                _queue = queue;
+                _handler = OnEnqueued;
             }
 
-            protected override void Disarm() => _timer?.Stop();
-
-            public override void Dispose()
+            protected override bool TryPost(Action action)
             {
-                base.Dispose();
-
-                if (_timer is not null)
-                {
-                    _timer.Stop();
-                    _timer.Tick -= OnTick;
-                    _timer = null;
-                }
+                _action = action;
+                return _queue.TryEnqueue(DispatcherQueuePriority.Normal, _handler);
             }
 
-            private DispatcherQueueTimer CreateTimer()
-            {
-                var timer = queue.CreateTimer();
-                timer.IsRepeating = false;
-                timer.Tick += OnTick;
-                return timer;
-            }
-
-            private void OnTick(DispatcherQueueTimer sender, object args) => Fire();
+            private void OnEnqueued() => _action?.Invoke();
         }
     }
 }

@@ -15,7 +15,7 @@
 |---|---|
 | `Interpolator` | 一行 `RegisterInterpolator` + `CreateScheduler`（`Interpolator.cs` 的静态构造、`CreateScheduler`） |
 | `UIThreadInspector` | **覆写全都要**：`IsAlive`/`ThreadFor`/`IsCurrentFor`/`IsCurrentThread`/`PostCore`（`UIThreadInspector.cs` 的覆写）—— 这家是七家里唯一覆写 `IsCurrentFor` 的 |
-| `TransitionInterpreter` | 一个 `CreateFramePacer`（`TransitionInterpreter.cs` 的 `CreateFramePacer`）+ 私有的 `PostedFramePacer`（这家唯一一个不能照抄别家的 pacer，见 §2.2） |
+| `TransitionInterpreter` | 一个 `CreateFramePacer`（`TransitionInterpreter.cs` 的 `CreateFramePacer`）+ 私有的 `PostedFramePacer : DispatchedFramePacer`（只实现 `TryPost`，见 §2.2） |
 | `State` / `TransitionScheduler` / `TransitionEffect` / `TransitionEffects` / 非泛型 `Transition` | 空壳（`State`、`TransitionScheduler`、`TransitionEffect` 是空壳、`TransitionEffects` 只给少量样本、非泛型 `Transition` 连体都没有） |
 
 `TPriorityCore` 填 `NonPriority`（`Transition.cs` 的 `NonPriority` 型参）。这一个决定牵动两处：`Transition<T>` 的第七个型参，与 `CreateScheduler` 里的 cast（`Interpolator.cs` 的 `CreateScheduler` 里那个 cast）。第二处写错 ⇒ 主题切换静默变瞬切（`extension.md` §二·3）。
@@ -39,27 +39,25 @@
 
 `_isAppAlive` 是静态字段，捕获成功时订阅一次 `ApplicationExit` 置 false（`UIThreadInspector.cs` 的 `SubscribeExit`/`OnApplicationExit`），`IsAlive => _isAppAlive`。同一个 UI 线程在新消息循环里再次被捕获时（同一线程、上下文变了或 `Application.MessageLoop` 已起）会把它复活。`PostCore` 在 `_isAppAlive == false` 时直接拒收，避免把动作排进一个不会再被泵的队列。对照有 dispatcher 的家：WPF/Jalium 直接问 `dispatcher.HasShutdownStarted`、WinUI 问 `queue.TryEnqueue` 的返回值（见 `wpf.md` §2.1）。**没有东西可问，所以必须自己记**。同一形状的还有 MAUI 与 Razor。
 
-### 2.2 帧源不能是 WM_TIMER ⇒ 这家的 pacer 是「线程池定时器 + 投递到控件」
+### 2.2 帧源不能是 WM_TIMER ⇒ 这家的 pacer 继承 `DispatchedFramePacer`，`TryPost` 走 `Control.BeginInvoke`
 
-**`WM_TIMER` 是这个平台上唯一不能用来当帧时钟的机制。** Windows 只在消息队列空无一物时才合成它，而那一刻只有一个「空闲时刻」——哪个到期定时器先被问到就归谁（这家进程里每个 `Transition` 都有一条自己的定时器）。队列里持续有输入/重绘消息时它会饿死。视觉表面的重绘是异步 `VisualHost.InvalidateSurface()`，不再有逐笔 `WM_MOUSEMOVE` 的同步 `Update()`，但 pacer 仍不能退回 `WM_TIMER`：定时器到期时队列是否空由平台决定，不由本框架决定。
+**`WM_TIMER` 是这个平台上唯一不能用来当帧时钟的机制。** Windows 只在消息队列空无一物时才合成它，而那一刻只有一个「空闲时刻」——哪个到期定时器先被问到就归谁。队列里持续有输入/重绘消息时它会饿死。视觉表面的重绘是异步 `VisualHost.InvalidateSurface()`，不再有逐笔 `WM_MOUSEMOVE` 的同步 `Update()`，但 pacer 仍不能退回 `WM_TIMER`：定时器到期时队列是否空由平台决定，不由本框架决定。
 
-所以 `CreateFramePacer` 是 `affinity.IsCurrent(target) ? new PostedFramePacer(UIThreadInspector.DispatcherFor(target)) : null`（`TransitionInterpreter.cs` 的 `CreateFramePacer`）：续体由 `System.Threading.Timer` 到期后经 `Control.BeginInvoke` 投回目标窗口（`PostedFramePacer.OnDue`）。**目标不是 `Control` 时（POCO 时钟、`VisualElement`）借 `DispatcherFor` 找它的 `VisualHost` 或 `Application.OpenForms` 里仍活着的窗体**，否则 pacer 拿到 null、按默认线程池路径放行。投递出去的消息按 FIFO 送达，不等队列空；续体仍在控件线程上恢复 ⇒ 属性写入照旧直写、`Update`/`LateUpdate` 仍在该线程（pacer 存在的理由不变）。
+所以 `CreateFramePacer` 是 `affinity.IsCurrent(target) ? new PostedFramePacer(UIThreadInspector.DispatcherFor(target)) : null`（`TransitionInterpreter.cs` 的 `CreateFramePacer`）：`PostedFramePacer : DispatchedFramePacer` 只实现 `TryPost`——目标 `Control` 还有句柄时 `control.BeginInvoke(action)` 返回 `true`，目标不是 `Control`、句柄没建或 `BeginInvoke` 抛 `InvalidOperationException` 时返回 `false`（基类就地放行续体，即回到默认的线程池等待语义）。**目标不是 `Control` 时（POCO 时钟、`VisualElement`）借 `DispatcherFor` 找它的 `VisualHost` 或 `Application.OpenForms` 里仍活着的窗体**，否则 pacer 拿到 null、按默认线程池路径放行。投递出去的消息按 FIFO 送达，不等队列空；续体仍在控件线程上恢复 ⇒ 属性写入照旧直写、`Update`/`LateUpdate` 仍在该线程（pacer 存在的理由不变）。
 
-- 对照：WPF / Avalonia / WinUI / MAUI / Jalium 五家**一律**从 `affinity.ThreadFor(target)` 派生（WPF 是 `affinity.ThreadFor(target).TryGet<Dispatcher>(out var d) ? new DispatcherFramePacer(d) : null`，`Src/Adapters/VeloxDev.WPF/TransitionSystem/TransitionInterpreter.cs` 的 `CreateFramePacer`；其余四家同形，只换 `TryGet` 的类型）——它们的 `DispatcherTimer` 是**按优先级排队的队列项**，不受这条规则影响；Razor 干脆不覆写，注释写着「Blazor 没有在渲染器自己线程上触发的定时器」（`Src/Adapters/VeloxDev.Razor/TransitionSystem/TransitionInterpreter.cs` 的类型注释）。
+- 其它五家（WPF / Avalonia / WinUI / MAUI / Jalium）也都继承同一个 `DispatchedFramePacer`，只换 `TryPost` 的投递 API（WPF/Avalonia/Jalium `DispatcherPriority.Render`、WinUI `DispatcherQueue.TryEnqueue`、MAUI `IDispatcher.Dispatch`）；等待都在 Core 的共享高分辨率调度器上。Razor 不覆写，走 Core 默认等待路径。
 - **仍然「有条件地」取**（七家里唯一，见 §三·4）：判据是「续体要投到哪个控件的窗口上，只有已经在它线程上时才认这个前提」。
 - `IsCurrent(target)` 走基类的 `IsCurrentFor(target, ThreadFor(target))`（`Src/Core/VeloxDev.Core/Threading/ThreadDispatcherBase.cs` 的 `IsCurrent`），而这家覆写了 `IsCurrentFor`（见 §三·1）。
 - **后果（要记住）**：从非 UI 线程**首次**发起一段动画 ⇒ 没有 pacer ⇒ 回落到 `ArmNextFrame` 的默认实现（`Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionInterpreter.cs` 的 `ArmNextFrame`），而 `FrameWait` **不还原 `SynchronizationContext`**（`extension.md` §F 已写）⇒ `Update`/`LateUpdate` 会漂到线程池线程上跑。所以「确保第一次触碰发生在 UI 线程」在这家不是优化，是前提。
-- **代价（换来的东西不是白给的）**：每帧多一次 `BeginInvoke`（一次小对象分配 + 一条投递消息）。空闲实测：16 条动画 60 fps 下 ~1300 次投递/秒，同时队列里还有 ~770 次 WM_PAINT/200 ms，画布每次重画 ~4 ms —— 都在余量内。CPU 全忙时帧会排队变慢而不是停止：`SamplerSet.Apply` 在执行时读的是最新时刻，所以积压的帧落地时画的是当前位置。
+- **代价**：每帧多一次 `BeginInvoke`（一次小对象分配 + 一条投递消息）。CPU 全忙时帧会排队变慢而不是停止：`SamplerSet.Apply` 在执行时读的是最新时刻，所以积压的帧落地时画的是当前位置。
 
 ### 2.3 目标无句柄 / 非控件时的退路
 
-`PostedFramePacer.OnDue` 在目标不是 `Control`、或 `IsHandleCreated == false` 时就地 `Fire()`（`TransitionInterpreter.cs` 的 `PostedFramePacer.OnDue`）——**即退回到默认的线程池等待语义**：续体在工作线程上恢复，`Update`/`LateUpdate` 也就漂到那里，属性写入各自编组（`Post` → `PostCore` → `BeginInvoke`）。这不是缺陷而是刻意的：pacer 只在「有窗口可投」时才值得存在，其余情况用它只会多一层等待。句柄在检查与投递之间消失（`BeginInvoke` 抛 `InvalidOperationException`，已释放控件抛其派生类 `ObjectDisposedException`）走同一条退路。
+`PostedFramePacer.TryPost` 返回 `false` 时，基类 `DispatchedFramePacer` 就地放行续体——**退回到默认的线程池等待语义**：续体在工作线程上恢复，`Update`/`LateUpdate` 也就漂到那里，属性写入各自编组（`Post` → `PostCore` → `BeginInvoke`）。这不是缺陷而是刻意的：pacer 只在「有窗口可投」时才值得存在。
 
-### 2.4 平台定时器是 `IDisposable`，而基类不管释放
+### 2.4 等待资源由基类释放
 
-`Dispose` 必须 `_disposed = true; timer = _timer; _timer = null; base.Dispose(); timer?.Dispose();`（`TransitionInterpreter.cs` 的 `PostedFramePacer.Dispose`）：基类先停表并放行挂着的续体，之后这块表才轮到被释放。WPF 那家的 `Dispose` **只停表、不释放**（见 `wpf.md` §2.2）——WPF 的 `DispatcherTimer` 生命周期归 dispatcher 管，这家的 `System.Threading.Timer` 必须自己 dispose，否则它自己的线程池回调（以及那条对已死窗口的投递尝试）会一直活下去。
-
-`Arm` 在已释放时必须 `Fire()` 放行而不是直接 return（`PostedFramePacer.Arm` 的 `_disposed` 分支）：基类 `Dispose` 就是靠「唤醒挂着的续体」让采样循环收尾的，丢掉它等于把循环永久停在一次等不到的唤醒上（宿主侧表现为「不报错、也再没有帧」）。
+`DispatchedFramePacer.Dispose` 置 `_disposed`、调 `base.Dispose()`（`Disarm` 取消等待并放行续体）再 `_wait.Dispose()`；`PostedFramePacer` 不再持有 `System.Threading.Timer`，无需自己的 `Dispose`。
 
 ### 2.5 捕获是惰性的，而且「按类型名认亲」
 
@@ -76,7 +74,7 @@
 | 1 | **`IsCurrentFor` 被覆写（七家里唯一）**：先问目标 `Control.InvokeRequired`，拿不到控件才回落到基类。WinForms 没有任何 API 能「查一个 `Control` 属于哪个线程」，但 `Control` 自己答得出「调用方在不在我的线程上」——**同一个问题的对偶问法**。这不只是查询优化：`ThreadDispatcherBase.Post`（`Src/Core/VeloxDev.Core/Threading/ThreadDispatcherBase.cs` 的 `Post`）在 `IsCurrentFor` 为真时直接 `RunInline`，所以覆写它等于让 UI 线程上的写完全绕开消息泵。 | `UIThreadInspector.cs` 的 `IsCurrentFor` |
 | 2 | **`PostCore` 优先走目标 `Control.BeginInvoke`（七家里唯一）**：别家一律从 `thread` 里 `TryGet<TDispatcher/TSyncContext>`。这家先看目标本身是不是一个已建句柄的 `Control`（`ControlDispatcher`），是就直接投。所以**即使从未捕获过 UI 上下文、即使首次调用来自后台线程**，只要 `target` 是 `Control`，写也落对线程（`ControlDispatcher` 的 XML 注释明写这一点）。基类专门声明这是被允许的自由（`ThreadDispatcherBase` 的 `PostCore` remarks：需要 target 而不是 thread 的宿主可以忽略 `thread`）。 | `UIThreadInspector.cs` 的 `PostCore` |
 | 3 | **`ThreadFor` 返回「已捕获的上下文」，不为调用方造一个**：`ThreadRef.From(_uiSyncContext)`（`ThreadFor`）。没捕获过就是 `From(null)`。Razor 那家给的是「当下看到的」`SynchronizationContext.Current ?? 捕获值`——**两家在「调用方不在 UI 线程时给什么」上是相反的选择**。基类契约禁止「造一个」（`extension.md` §二·6），这家与 Razor 的分歧在于「拿什么当兜底」。 | `UIThreadInspector.cs` 的 `ThreadFor` |
-| 4 | **pacer 在七家里唯一「有条件地」取得**（见 §2.2）：别家要么给、要么不给，这家先问线程再决定；而且它是七家里唯一**不拿平台定时器当帧源**的 pacer（线程池定时器 + `Control.BeginInvoke`，因为 WM_TIMER 会被输入饿死）。非控件目标通过 `UIThreadInspector.DispatcherFor` 借活窗体。 | `TransitionInterpreter.cs` 的 `CreateFramePacer`、`PostedFramePacer.OnDue` |
+| 4 | **pacer 在七家里唯一「有条件地」取得**（见 §2.2）：别家要么给、要么不给，这家先问线程再决定；`TryPost` 仍走 `Control.BeginInvoke`（因为 WM_TIMER 会被输入饿死），等待在 Core 的 `DispatchedFramePacer` 共享调度器上。非控件目标通过 `UIThreadInspector.DispatcherFor` 借活窗体。 | `TransitionInterpreter.cs` 的 `CreateFramePacer`、`PostedFramePacer.TryPost` |
 | 5 | **`TransitionEffect` 连 `Priority` 默认值都不用给**：`TransitionEffect : TransitionEffectCore` 是纯空壳（`TransitionEffect.cs` 的空壳），因为 `NonPriority` 是空结构体，`default!` 就是全部答案（`ThreadDispatcherBase` 的 `InternalPriority` remarks）。WPF 那家必须在这里给一个 `DispatcherPriority`。 | `TransitionEffect.cs` |
 
 （**不改的**：`State : StateCore` 空壳、`TransitionScheduler` 非泛型空壳（非泛型 `TransitionScheduler`）、`ThemeValueConverters.cs` —— 六家都有这一份，Jalium 才没有，所以它不构成背离。）

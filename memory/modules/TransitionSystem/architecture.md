@@ -113,6 +113,7 @@ TimeLine (TimeLineEventArgs) · WeakTypes (WeakDelegate) · Lifetime (Applicatio
 - 否则 `elapsedTicks = timeline.Ticks - run.PassAnchor` → `EmitFrame` → 到达末端就 return。
 - `await new FrameWait(this, 剩余到下一截止点, cts.Token)` —— 绝对截止网格：首拍 `frameStart + 1000/FPS ms`，之后每拍在上一拍截止点加一个周期；等待时长是「截止点 − 当前」，迟到时重锚并仍以 1ms 经 `FrameWait` 等（宿主 pacer 与取消照常参与）。**时间轴才是权威**，FPS 是采样率上限不是帧栅格（`RunPassAsync` 里 `sampleIntervalMs` 的注释）。
 - 默认 pacer 走 `PreciseTimerWait`（`Timing` 的进程级高分辨率调度器，同文件见 `ReusableTimerWait.cs` 子类别名）；平台适配器提供的 `CreateFramePacer` 收到的也是扣掉本帧耗时后的剩余等待。精度与 120 FPS 不塌缩由 `TransitionPrecisionTests` 钉住。
+- 平台适配器的 pacer 统一继承 `Runtime/DispatchedFramePacer.cs`（公开抽象类）：Core 负责共享高分辨率等待与绝对截止/过期投递过滤（`_deadline` 比较），适配器只实现 `TryPost(Action)` 把续体投回自己的 UI dispatcher（WPF/Avalonia/Jalium `DispatcherPriority.Render`、WinUI `DispatcherQueuePriority.Normal`、MAUI `IDispatcher.Dispatch`、WinForms `Control.BeginInvoke`）。队列拒绝时 `TryPost` 返回 `false`，续体就地在线程池放行（维持旧的编组回退）；`Dispose` 继承基类并释放等待对象。六家 WPF/Avalonia/WinUI/MAUI/Jalium/WinForms 已切到它；Razor 仍走 Core 默认路径（无平台 pacer）。核心契约由 `DispatchedFramePacerTests` 固定，WPF/Avalonia/WinForms/Jalium 各有无头 `TransitionPacerHeadlessTests` 钉住 60 FPS 的 16.67ms 均值与 p95 ≤ 20ms；WinUI/MAUI 没有无头宿主，只编译校验。
 
 `EmitFrame`（`Runtime/TransitionInterpreter.cs`）：
 

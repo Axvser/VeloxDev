@@ -92,7 +92,7 @@
 
 ### 5. 帧 pacer
 
-**官方**：`Arm` 每次挂上「一枚**可重复**的定时器 + 一个 pending 续体」，定时器 tick → `Disarm()` → `Fire()`；`Dispose` 里 `Disarm` 并**放行**续体。
+**官方**：优先继承 `Runtime/DispatchedFramePacer.cs`，只实现 `TryPost(Action)` 把续体投回 `affinity.ThreadFor(target)` 得到的 dispatcher；共享高分辨率等待、截止点比较与过期投递过滤都在基类里。只有确实需要平台渲染帧源时才直接继承 `FramePacerCore` —— 那时 `Arm` 每次挂上「一枚**可重复**的定时器 + 一个 pending 续体」，定时器 tick → `Disarm()` → `Fire()`；`Dispose` 里 `Disarm` 并**放行**续体。平台 `DispatcherTimer`/`DispatcherQueueTimer`/`IDispatcherTimer` 受 OS 定时器粒度限制（Windows 默认约 15.6ms，会把 60 FPS 量化到约 32/38 FPS），不要再用它们当帧源。
 
 | 捷径 | 为什么错 | 依据 |
 |---|---|---|
@@ -204,7 +204,7 @@
 **必须遵守的契约（违背即静默出问题，见 §二）：**
 
 - `CreateScheduler` 一定要**走 `FindOrCreate`**，不要 `new`；返回 `null` 是合法答案（「这个 effect 不是我的」）。
-- pacer 的等待线程必须与 `affinity.ThreadFor(target)` 一致；`Arm` 的定时器必须**可重复**；`Dispose` 要 `base.Dispose()` 并释放宿主定时器。
+- pacer 的等待线程必须与 `affinity.ThreadFor(target)` 一致；推荐继承 `DispatchedFramePacer`（`TryPost` 返回队列是否接受，拒绝时基类会就地放行）；直接继承 `FramePacerCore` 时 `Arm` 的定时器必须**可重复**，`Dispose` 要 `base.Dispose()` 并释放宿主资源。
 - `PostCore` 必须诚实报告是否入队。
 - `ThreadFor` 不能为调用方造 dispatcher。
 - 采样器一律无状态单例，端点不回写。
