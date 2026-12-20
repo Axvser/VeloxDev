@@ -203,17 +203,20 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     [Description("Executes ReceiveCommand on a node and waits for completion. Returns an error if the receive fails or exceeds timeoutMs. Requires host node-execution enablement.")]
     private async Task<string> ExecuteNode(
         [Description("Node index.")] int nodeIndex,
-        [Description("Optional parameter (becomes the node's single input arrival, nullable). Valid JSON is parsed into a structured object/array/scalar; non-JSON text is passed as a string.")] string? parameter = null,
+        [Description("Optional parameter (becomes the node's single input arrival, nullable).")] string? parameter = null,
         [Description("Optional timeout in milliseconds. Omit to wait indefinitely (the tool call's own cancellation still applies).")] int? timeoutMs = null,
+        [Description("How to interpret 'parameter': auto (default) parses valid JSON into a structured object/array/scalar and keeps non-JSON as a string; json requires valid JSON and rejects invalid text; text always passes the raw string.")] string parameterMode = "auto",
         CancellationToken cancellationToken = default)
     {
         if (!_scope.AllowNodeExecution)
             return Error("ExecuteNode is disabled by host policy. The host must enable node execution via SetAllowNodeExecution(true).");
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
+        if (!TryResolveNodeParameter(parameter, parameterMode, out var nodeInput, out var parameterError))
+            return Error(parameterError);
         try
         {
             await WaitForCommandAsync(node.ReceiveCommand,
-                new TaskContext(NodeInput.Single(new InputArrival(value: ParseNodeParameter(parameter)))), cancellationToken, timeoutMs);
+                new TaskContext(NodeInput.Single(new InputArrival(value: nodeInput))), cancellationToken, timeoutMs);
             return Ok($"Receive on node {nodeIndex} completed.");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

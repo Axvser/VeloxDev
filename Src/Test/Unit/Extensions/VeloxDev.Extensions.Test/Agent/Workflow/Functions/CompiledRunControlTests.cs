@@ -227,6 +227,48 @@ public class CompiledRunControlTests
     }
 
     [TestMethod]
+    public void RunCompiledWorkflow_AppliesLogLimits()
+    {
+        var (scope, session) = Build();
+
+        var result = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "RunCompiledWorkflow",
+            ("startNodeIndex", ControllerIndex(session)),
+            ("maxLogEntries", 2),
+            ("maxLogChars", 20)));
+
+        Assert.AreEqual("ok", result["status"]?.Value<string>(), result.ToString());
+        var logs = (JArray)result["logs"]!;
+        Assert.IsLessThanOrEqualTo(2, logs.Count, "maxLogEntries caps the returned log tail");
+        Assert.IsLessThanOrEqualTo(20, string.Concat(logs.Select(l => l.Value<string>() ?? string.Empty)).Length,
+            "maxLogChars caps the total characters across returned log entries");
+        Assert.IsTrue(result["logsTruncated"]?.Value<bool>() ?? false);
+    }
+
+    [TestMethod]
+    public async Task GetCompiledRunStatus_AppliesLogLimits()
+    {
+        var (scope, session) = Build(TimeSpan.FromMilliseconds(20));
+        var handle = Start(scope, ControllerIndex(session));
+        JObject? finished = null;
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline)
+        {
+            var status = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "GetCompiledRunStatus",
+                ("handle", handle), ("maxLogEntries", 1), ("maxLogChars", 12)));
+            if (status["status"]?.Value<string>() == "ok")
+            {
+                var logs = (JArray)status["logs"]!;
+                Assert.IsLessThanOrEqualTo(1, logs.Count);
+                Assert.IsLessThanOrEqualTo(12, string.Concat(logs.Select(l => l.Value<string>() ?? string.Empty)).Length);
+                Assert.IsNotNull(status["logsTruncated"]);
+                if (status["isRunning"]?.Value<bool>() == false) { finished = status; break; }
+            }
+            await Task.Delay(25);
+        }
+        Assert.IsNotNull(finished, "the run should finish within the test deadline");
+    }
+
+    [TestMethod]
     public async Task TheFailureRecords_AndTheLogFile_TravelWithTheResult()
     {
         var logPath = Path.Combine(Scratch(), "workflow.log");

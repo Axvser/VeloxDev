@@ -130,13 +130,14 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }
     }
 
-    [Description("Returns the plan of the most recent CompileWorkflow or CompileNodeResult call without recompiling: mode, capabilities, node plans, edges and loop regions.")]
-    private string InspectPlan()
+    [Description("Returns the plan of the most recent CompileWorkflow or CompileNodeResult call without recompiling: mode, capabilities, node plans, edges and loop regions. summaryOnly=true returns only counts and nodeOrders.")]
+    private string InspectPlan(
+        [Description("Return only mode/capabilities/counts and nodeOrders; omit node plans, edges and loops.")] bool summaryOnly = false)
     {
         if (_lastCompiledGraph?.Plan is not { } plan)
             return Error("No compiled plan yet. Call CompileWorkflow / CompileNodeResult first.");
 
-        return new VeloxJsonObject
+        var result = new VeloxJsonObject
         {
             ["status"] = "ok",
             ["mode"] = plan.Mode.ToString(),
@@ -144,19 +145,43 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             ["nodeCount"] = plan.Nodes.Count,
             ["edgeCount"] = plan.Edges.Count,
             ["loopCount"] = plan.Loops.Count,
-            ["nodePlans"] = BuildNodePlansJson(plan),
-            ["edges"] = BuildPlanEdgesJson(plan),
-            ["loops"] = BuildPlanLoopsJson(plan),
-        }.ToJson();
+        };
+        if (summaryOnly)
+        {
+            result["summaryOnly"] = true;
+            result["nodeOrders"] = BuildCompileOrders();
+        }
+        else
+        {
+            result["nodePlans"] = BuildNodePlansJson(plan);
+            result["edges"] = BuildPlanEdgesJson(plan);
+            result["loops"] = BuildPlanLoopsJson(plan);
+        }
+        return result.ToJson();
     }
 
-    [Description("Returns the executor-facing engine graph: engine nodes, slots, edges and loop regions with dense engine ids. Requires a prior CompileWorkflow or CompileNodeResult.")]
-    private string InspectEngineGraph()
+    [Description("Returns the executor-facing engine graph: engine nodes, slots, edges and loop regions with dense engine ids. Requires a prior CompileWorkflow or CompileNodeResult. summaryOnly=true returns only counts.")]
+    private string InspectEngineGraph(
+        [Description("Return only mode/capabilities/counts; omit engine nodes, slots, edges and regions.")] bool summaryOnly = false)
     {
         if (_lastCompiledGraph?.Plan is not { } plan)
             return Error("No compiled plan yet. Call CompileWorkflow / CompileNodeResult first.");
 
         var engine = ((IEngineGraphPlan)plan).EngineGraph;
+        if (summaryOnly)
+        {
+            return new VeloxJsonObject
+            {
+                ["status"] = "ok",
+                ["summaryOnly"] = true,
+                ["mode"] = engine.Mode.ToString(),
+                ["capabilities"] = engine.Capabilities.ToString(),
+                ["nodeCount"] = engine.NodeCount,
+                ["slotCount"] = engine.SlotCount,
+                ["edgeCount"] = engine.EdgeCount,
+                ["regionCount"] = engine.RegionCount,
+            }.ToJson();
+        }
 
         var nodes = new VeloxJsonArray();
         foreach (var node in engine.Nodes)

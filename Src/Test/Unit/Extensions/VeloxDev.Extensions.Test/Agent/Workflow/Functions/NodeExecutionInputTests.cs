@@ -74,4 +74,40 @@ public class NodeExecutionInputTests
         Assert.AreEqual(1, result["failed"]?.Value<int>());
         Assert.HasCount(1, (result["errors"] as JArray)!);
     }
+    [TestMethod]
+    public void ExecuteNode_TextMode_KeepsJsonLookingTextAsString()
+    {
+        var tree = new TreeDefaultViewModel();
+        var node = new PythonScriptNodeViewModel();
+        tree.GetHelper().CreateNode(node);
+        var stub = new StubPythonHelper();
+        node.SetHelper(stub);
+        var scope = new WorkflowAgentScope(tree).SetAllowNodeExecution(true);
+
+        var result = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "ExecuteNode",
+            ("nodeIndex", 0),
+            ("parameter", """{"seed":"probe"}"""),
+            ("parameterMode", "text")));
+
+        Assert.AreEqual("ok", result["status"]?.Value<string>(), result.ToString());
+        Assert.AreEqual(0, stub.Drives(node.Title), "text mode keeps raw JSON-looking text as a string");
+    }
+
+    [TestMethod]
+    public void ExecuteNode_JsonMode_RejectsInvalidJson()
+    {
+        var tree = new TreeDefaultViewModel();
+        var node = new PythonScriptNodeViewModel();
+        tree.GetHelper().CreateNode(node);
+        node.SetHelper(new StubPythonHelper());
+        var scope = new WorkflowAgentScope(tree).SetAllowNodeExecution(true);
+
+        var result = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "ExecuteNode",
+            ("nodeIndex", 0),
+            ("parameter", "not-json"),
+            ("parameterMode", "json")));
+
+        Assert.AreEqual("error", result["status"]?.Value<string>(), result.ToString());
+        StringAssert.Contains(result["message"]?.Value<string>() ?? string.Empty, "Invalid JSON");
+    }
 }

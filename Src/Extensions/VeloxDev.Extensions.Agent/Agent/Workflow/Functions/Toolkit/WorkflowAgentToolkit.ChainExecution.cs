@@ -44,16 +44,20 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         [Description("Node index of the compile entry point (usually a controller).")] int startNodeIndex,
         [Description("Optional seed payload injected into the runtime session (becomes the run's entry seed).")] string? seed = null,
         [Description("Optional timeout in milliseconds. Omit to wait for the run to end.")] int? timeoutMs = null,
+        [Description("Maximum number of most recent log entries to return. 0 = all. Default 40.")] int maxLogEntries = 40,
+        [Description("Maximum total characters across returned log entries. 0 = no cap.")] int maxLogChars = 0,
         CancellationToken cancellationToken = default)
-        => RunCompiledRoleAsync(startNodeIndex, CompileRole.Root, nameof(RunCompiledWorkflow), seed, timeoutMs, cancellationToken);
+        => RunCompiledRoleAsync(startNodeIndex, CompileRole.Root, nameof(RunCompiledWorkflow), seed, timeoutMs, maxLogEntries, maxLogChars, cancellationToken);
 
     [Description("Computes one node's result in isolation (Terminal role) from its ancestor cone and entry frontier. Routers on the cone keep real branch selection; if a router selects a sibling branch at runtime the target is not reached and the tool returns an error naming the target. Returns targetReached:true when the node was driven. Requires host node-execution enablement.")]
     private Task<string> GetNodeResult(
         [Description("Node index whose result to compute (its output becomes the run's final data).")] int nodeIndex,
         [Description("Optional seed payload injected into the runtime session (becomes the run's entry seed).")] string? seed = null,
         [Description("Optional timeout in milliseconds. Omit to wait for the run to end.")] int? timeoutMs = null,
+        [Description("Maximum number of most recent log entries to return. 0 = all. Default 40.")] int maxLogEntries = 40,
+        [Description("Maximum total characters across returned log entries. 0 = no cap.")] int maxLogChars = 0,
         CancellationToken cancellationToken = default)
-        => RunCompiledRoleAsync(nodeIndex, CompileRole.Terminal, nameof(GetNodeResult), seed, timeoutMs, cancellationToken);
+        => RunCompiledRoleAsync(nodeIndex, CompileRole.Terminal, nameof(GetNodeResult), seed, timeoutMs, maxLogEntries, maxLogChars, cancellationToken);
 
     [Description("Starts a compiled workflow run and returns immediately with a handle for PauseCompiledRun, ResumeCompiledRun, StopCompiledRun and GetCompiledRunStatus. Requires host node-execution enablement.")]
     private Task<string> StartCompiledWorkflow(
@@ -218,14 +222,18 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }
     }
 
-    [Description("Reports on a compiled run from StartCompiledWorkflow or ContinueCompiledWorkflow: isRunning, runStatus, outcome (Completed/Cancelled/Failed), isPaused, attempts, endedWithError, data, failures, log tail and logFile. Data over maxDataChars is split into {status:'truncated', dataOffset, maxChars, totalLength, hash, chunk, nextOffset}; pass nextOffset as dataOffset and concatenate chunk. A finished run is retired after its final chunk is delivered.")]
+    [Description("Reports on a compiled run from StartCompiledWorkflow or ContinueCompiledWorkflow: isRunning, runStatus, outcome (Completed/Cancelled/Failed), isPaused, attempts, endedWithError, data, failures, log tail and logFile. Data over maxDataChars is split into {status:'truncated', dataOffset, maxChars, totalLength, hash, chunk, nextOffset}; pass nextOffset as dataOffset and concatenate chunk. Logs are bounded by maxLogEntries and maxLogChars. A finished run is retired after its final chunk is delivered.")]
     private string GetCompiledRunStatus(
         [Description("The handle returned when the run was started.")] string handle,
         [Description("Maximum characters of the final data payload per reply. 0 = no cap.")] int maxDataChars = 16384,
-        [Description("UTF-16 character offset into the canonical data payload. Default 0; pass the reply's nextOffset to continue.")] int dataOffset = 0)
+        [Description("UTF-16 character offset into the canonical data payload. Default 0; pass the reply's nextOffset to continue.")] int dataOffset = 0,
+        [Description("Maximum number of most recent log entries to return. 0 = all. Default 40.")] int maxLogEntries = 40,
+        [Description("Maximum total characters across returned log entries. 0 = no cap.")] int maxLogChars = 0)
     {
         if (dataOffset < 0) return Error("dataOffset must be 0 or greater.");
         if (maxDataChars < 0) return Error("maxDataChars must be 0 or greater (0 = no cap).");
+        if (maxLogEntries < 0) return Error("maxLogEntries must be 0 or greater (0 = all).");
+        if (maxLogChars < 0) return Error("maxLogChars must be 0 or greater (0 = no cap).");
 
         if (!TryGetRun(handle, out var run, out var error)) return error;
 
@@ -236,6 +244,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         // 读任务而不是 context.IsRunning：后者是引擎在后台线程里才置起来的，抢在同一瞬会读到「没在跑」。
         var finished = run.Task.IsCompleted;
         var (data, dataComplete) = PagedRunData(context.Result, maxDataChars, dataOffset);
+        var logTail = LogTail(context.SnapshotLogs(), maxLogEntries, maxLogChars);
         var status = new VeloxJsonObject
         {
             ["status"] = "ok",
@@ -250,7 +259,8 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             ["failureCount"] = run.FailureCount,
             ["failures"] = VeloxJsonValue.From(run.SnapshotFailures().Select(FailureJson)),
             ["logCount"] = context.Logs.Count,
-            ["logs"] = LogTail(context.SnapshotLogs()),
+            ["logs"] = logTail.Logs,
+            ["logsTruncated"] = logTail.Truncated,
             ["logFile"] = (context.LogWriter as TextWriterLogWriter)?.Path is { } path ? path : VeloxJsonValue.Null,
         };
         if (run.Escaped is { } escaped)
@@ -300,10 +310,13 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 
     /// <summary>Shared chain-run body for the two compile roles (RunCompiledWorkflow = Root, GetNodeResult = Terminal).</summary>
     private async Task<string> RunCompiledRoleAsync(
-        int nodeIndex, CompileRole role, string toolName, string? seed, int? timeoutMs, CancellationToken ct)
+        int nodeIndex, CompileRole role, string toolName, string? seed, int? timeoutMs,
+        int maxLogEntries, int maxLogChars, CancellationToken ct)
     {
         if (!_scope.AllowNodeExecution)
             return Error($"{toolName} is disabled by host policy. The host must enable node execution via SetAllowNodeExecution(true).");
+        if (maxLogEntries < 0) return Error("maxLogEntries must be 0 or greater (0 = all).");
+        if (maxLogChars < 0) return Error("maxLogChars must be 0 or greater (0 = no cap).");
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
 
         try
@@ -350,6 +363,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
                     "No result was produced.");
             }
 
+            var logTail = LogTail(context.Logs, maxLogEntries, maxLogChars);
             var outcome = new VeloxJsonObject
             {
                 ["status"] = "ok",
@@ -363,7 +377,8 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
                 // The same failures the log carries, as records: phase / level / message / attempt / order.
                 ["failures"] = VeloxJsonValue.From(run.SnapshotFailures().Select(FailureJson)),
                 ["logCount"] = context.Logs.Count,
-                ["logs"] = LogTail(context.Logs),
+                ["logs"] = logTail.Logs,
+                ["logsTruncated"] = logTail.Truncated,
                 // Present only when the host sent the lines to a file; an absolute path the model can open itself.
                 ["logFile"] = (context.LogWriter as TextWriterLogWriter)?.Path is { } path ? path : VeloxJsonValue.Null,
             };
