@@ -13,7 +13,7 @@ var pipeline = new AgentPipeline()
     .Use((e, next, ct) => { Log(e); return next(e); });      // delegate stage
 
 var agent = chatClient.AsAIAgent(providers).AsBuilder().UseAgentPipeline(pipeline).Build();
-// or: agent.WithPipeline(pipeline)
+// or: agent.SetPipeline(pipeline)
 ```
 
 `TextPipeline` coalesces fragments into `AgentTranscript` entries. `ToolPipeline` owns the pre-call gates (`Refuse`, `Confirm`, `MaxResultChars`, `ToolGate`, `MarshalTo`) and records completed calls. `DelegateAgentPipelineStage` wraps a lambda for a custom observer.
@@ -40,10 +40,10 @@ Attach chat interceptors and the model selector by wrapping the client:
 
 ```csharp
 var agent = scope.CreateAgent(chatClient);                    // or:
-var agent = chatClient.WithAgentSession(scope).AsAIAgent(scope.CreateContextProviders());
+var agent = chatClient.SetAgentSession(scope).AsAIAgent(scope.CreateContextProviders());
 ```
 
-`CreateAgent` resolves `IAgentFactory` when registered, otherwise builds through `AsAIAgent`, and attaches `scope.Pipeline` either way. A host that builds the agent itself must attach both the pipeline and `WithAgentSession`.
+`CreateAgent` resolves `IAgentFactory` when registered, otherwise builds through `AsAIAgent`, and attaches `scope.Pipeline` either way. A host that builds the agent itself must attach both the pipeline and `SetAgentSession`.
 
 ## The object toolkit
 
@@ -73,4 +73,4 @@ var agent = chatClient.AsAIAgent(providers)
     .Build();
 ```
 
-`AgentTelemetryExtensions.UseAgentTelemetry` / `WithAgentTelemetry` turn on the Agent Framework's OpenTelemetry instrumentation. The host still owns the `TracerProvider` / `MeterProvider`, the exporters and flushing; register the source name there. Instrument the agent **or** the chat client, not both, or every span is duplicated. Keep `enableSensitiveData` off outside development.
+`AgentTelemetryExtensions.UseAgentTelemetry` / `SetAgentTelemetry` turn on the Agent Framework's OpenTelemetry instrumentation. The host still owns the `TracerProvider` / `MeterProvider`, the exporters and flushing; register the source name there. Instrument the agent **or** the chat client, not both, or every span is duplicated. Keep `enableSensitiveData` off outside development.

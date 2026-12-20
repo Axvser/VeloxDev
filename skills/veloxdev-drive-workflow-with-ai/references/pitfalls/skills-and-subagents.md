@@ -26,14 +26,6 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** read the change through the provider on the next turn. Do not rebuild the agent; the provider re-renders when the skill set changes.
 
-## The corpus is injected twice
-
-**Symptom:** the model sees every skill document twice.
-
-**Cause:** skills were attached after `ProvideProgressiveContextPrompt()` was frozen, or the host also injected the corpus.
-
-**Fix:** attach skills before building the skeleton; let the provider own the corpus. The static prompt omits it when skills are attached.
-
 ## `Refresh()` makes the prompt re-render every turn
 
 **Symptom:** token usage or prompt build cost rises unexpectedly.
@@ -46,9 +38,9 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** `ListSkills` / `load_skill` are denied in Plan mode.
 
-**Cause:** skill tools carry `AgentActionCategory.Execute` for permissions even though they are query tools for the budget.
+**Cause:** a host rule rejects the skill tool. Skill tools carry `PermissionCategory = Read`, `BudgetBucket = Read` and source `skill`, so the mode matrix allows them in every mode; only an explicit `Deny` rule can refuse them.
 
-**Fix:** use a mode that allows `Execute` (or an `Allow` rule) when the session needs to load skills. The budget classification does not imply a permission grant.
+**Fix:** check the host's `Deny` rules for `source:skill` or a matching skill tool name.
 
 ## A sub-agent cannot reach a skill or MCP server
 
@@ -64,7 +56,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** the budget alone terminates the tree slowly, and an unlimited root is bounded only by the fallback `SpawnBudget`.
 
-**Fix:** set `WithSubAgentDepth(n)` in addition to the budget. Every grant is strictly smaller than what remains.
+**Fix:** set `SetSubAgentDepth(n)` in addition to the budget. Every grant is strictly smaller than what remains.
 
 ## A stuck child cannot reopen its budget
 

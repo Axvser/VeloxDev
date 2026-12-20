@@ -8,13 +8,13 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** the refusal can come from the mode matrix, a permission rule, a judge, or a budget cap. The order is: mode/rule/judge first, then the shared allowance, then this scope's own caps.
 
-**Fix:** read the refusal text — it names the mode or rule. Check `WithPermissionMode`, `WithPermissionRule`, `WithPermissionJudge`, and the three call caps in that order.
+**Fix:** read the refusal text — it names the mode or rule. Check `SetPermissionMode`, `SetPermissionRule`, `SetPermissionJudge`, and the three call caps in that order.
 
 ## A `Deny` rule seems to be ignored under `Bypass`
 
 **Symptom:** a tool runs in `Bypass` although a `Deny` rule exists.
 
-**Cause:** the rule's pattern does not match the call. Patterns match a tool name (`DeleteNode`, `Get*`), a category (`category:Edit`), or a source (`source:mcp:*`); skill and sub-agent tools carry a null source, so a `source:` rule does not reach them.
+**Cause:** the rule's pattern does not match the call. Patterns match a tool name (`DeleteNode`, `Get*`), a category (`category:Edit`), or a source (`source:mcp:*`). Source keys are `workflow`, `custom`, `skill`, `subagent`, `mcp:management` and `mcp:<server>`.
 
 **Fix:** match on the tool name or category, or wrap the call in a tool that carries the source you want to gate.
 
@@ -24,23 +24,23 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** the mode says `Ask` and no confirmation handler is registered. An unanswerable prompt denies.
 
-**Fix:** register `WithConfirmationHandler`; or choose a mode that allows the category; or add an `Allow` rule for that call.
+**Fix:** register `SetConfirmationHandler`; or choose a mode that allows the category; or add an `Allow` rule for that call.
 
 ## The model believes execution is enabled but the tool refuses
 
 **Symptom:** the model calls `ExecuteNode` and gets `disabled by host policy`.
 
-**Cause:** `WithAllowNodeExecution` defaults to off. The tool is registered but the body gate refuses.
+**Cause:** `SetAllowNodeExecution` defaults to off. The tool is registered but the body gate refuses.
 
-**Fix:** call `WithAllowNodeExecution(true)` when the host permits running node code. The refusal is the intended confirmation that the gate is wired.
+**Fix:** call `SetAllowNodeExecution(true)` when the host permits running node code. The refusal is the intended confirmation that the gate is wired.
 
 ## A read-only tool is charged to the write budget
 
 **Symptom:** `MaxWriteToolCalls` is exhausted by queries.
 
-**Cause:** the tool is not in the Query classification. `Analytics` is a separate flag; a query-only custom tool must be registered with `WithQueryTools`; `GetCompiledRunStatus` is classified `Execute`.
+**Cause:** the tool's descriptor uses `BudgetBucket.Write`. `Analytics` is a separate category flag; a query-only custom tool must be registered with `SetQueryTools` to get `BudgetBucket.Read`.
 
-**Fix:** name `Analytics` alongside `Query` when filtering; register read-only customs with `WithQueryTools`; budget the handle-status calls as writes.
+**Fix:** name `Analytics` alongside `Query` when filtering; register read-only customs with `SetQueryTools`. `GetCompiledRunStatus` and `ClearFinishedRuns` are read-budgeted.
 
 ## The budget is spent and the model stops
 

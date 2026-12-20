@@ -6,17 +6,17 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** an `InvalidOperationException` about the wrong thread, a dispatcher exception, or an intermittent graph corruption.
 
-**Cause:** `WithSynchronizationContext` was not called, or it was called off the UI thread.
+**Cause:** `SetSynchronizationContext` was not called, or it was called off the UI thread.
 
-**Fix:** call `WithSynchronizationContext(SynchronizationContext.Current)` on the UI thread before the agent runs. Keep `ConfigureAwait(false)` out of tool bodies; the wrapper resumes on the context after each await.
+**Fix:** call `SetSynchronizationContext(SynchronizationContext.Current)` on the UI thread before the agent runs. Keep `ConfigureAwait(false)` out of tool bodies; the wrapper resumes on the context after each await.
 
 ## A tool appears twice in the prompt
 
 **Symptom:** the model calls one tool and the host sees two identical entries, or token usage is higher than expected.
 
-**Cause:** the tool was offered through both `ChatOptions.Tools` and a context provider (the framework unions lists without deduplicating), or a subsystem's management tools were registered manually in addition to the provider.
+**Cause:** the tool was offered through both `ChatOptions.Tools` and a context provider (the framework unions lists without deduplicating), or a subsystem's tools were registered manually even though the workflow provider already contributes them from the shared registry.
 
-**Fix:** let the provider be the single source. Remove the tool from `ChatOptions.Tools`; remove the manual registration of MCP / skill / sub-agent management tools.
+**Fix:** let the workflow provider be the single source. Remove the tool from `ChatOptions.Tools`; remove manual registration of MCP / skill / sub-agent tools.
 
 ## The agent cannot reach later registrations
 
@@ -30,9 +30,9 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** the model still describes an old permission mode, an old tool list or an old skill set.
 
-**Cause:** `scope.ProvideProgressiveContextPrompt()` was frozen into `ChatOptions.Instructions` before the change, and the host never attached the per-turn envelope provider.
+**Cause:** the host did not attach `scope.CreateContextProviders()`, so per-turn dynamic instructions (selection, output language, custom-tool prompt) and subsystem provider text never reach the model.
 
-**Fix:** build the agent with `CreateContextProviders()`; the provider's envelope repairs what drifted since the skeleton. If you build the agent by hand, rebuild the instructions after a configuration change.
+**Fix:** build the agent with `CreateContextProviders()`. `ProvideProgressiveContextPrompt()` is static architecture rules only; it never changes after a runtime configuration change. If you build the agent by hand, call the providers' build methods or rebuild the agent inputs yourself.
 
 ## Two providers built from one scope are rejected
 
@@ -58,4 +58,4 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** prefer `GetFullTopology`, `ResolveSlotId`, `ConnectByProperty` and the `…ById` tools. Resolve an index immediately before use; do not store one across mutations.
 
-Skill-specific failures — a skill not discovered, a duplicated corpus, a tool refused in `Plan` — are in [skills-and-subagents.md](skills-and-subagents.md).
+Skill-specific failures — a skill not discovered, a skill or sub-agent missing — are in [skills-and-subagents.md](skills-and-subagents.md).

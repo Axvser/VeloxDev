@@ -15,7 +15,7 @@ The **built-in tools** are every member of the unconditional `WorkflowToolCatego
 | `GetFullTopology(maxNodes?)` | the whole graph — nodes, slots and links — in one call. `maxNodes` caps the node list and keeps only links whose endpoints are included; the reply reports `truncated` |
 | `ListNodes(maxNodes?)` | compact JSON per node: `{i, id, t, x, y, l, w, h, slots, …scalars}`. Uncapped it is a bare array; with `maxNodes` it becomes `{status, totalNodes, returnedNodes, truncated, nodes}` |
 | `GetAgentSelection()` | the nodes the user selected for the Agent (Ctrl+click in the demos): `{status, count, nodes:[{i, id, t}]}`. An empty list means nothing is selected — do not infer a selection from `ListNodes` |
-| `GetNodeDetail(nodeIndex, maxValueChars?)` | one node with its slots and connections. Scalar/enum values over `maxValueChars` (default 256) become `{length,hash,readWith}`; `0` disables the cap |
+| `GetNodeDetail(nodeIndex, maxValueChars?)` | one node with its slots and connections. Slot entries carry `prop`, and conditional slots also carry `name` / `value`. Scalar/enum values over `maxValueChars` (default 256) become `{length,hash,readWith}`; `0` disables the cap |
 | `GetNodeDetailById(runtimeId, maxValueChars?)` | the same, addressed by a stable id |
 | `ReadComponentProperty(runtimeId, propertyName, offset?, maxChars?, expectedHash?)` | paged read of one scalar/enum value on any node/slot/link; `offset`/`maxChars` are UTF-16 characters, `nextOffset` pages, `expectedHash` refuses a cross-version chunk |
 | `FindNodes(typeName, propertyName, propertyValue, maxMatches?)` | filtered node list, cheaper than listing everything. With `maxMatches`, `matchCount` still counts every match |
@@ -26,17 +26,17 @@ The **built-in tools** are every member of the unconditional `WorkflowToolCatego
 | `ListConnections` | visible links as `{id, sid, rid}` |
 | `GetLinkDetail(linkId)` | a link's endpoint slots and their parent nodes |
 | `ResolveSlotId(nodeIndex, propertyName, collectionIndex)` | a slot's `RuntimeId` without fetching the whole node |
-| `ListSlotProperties(nodeIndex)` | single slots, slot collections and enumerators, with `allowedSelectorTypes` |
+| `ListSlotProperties(nodeIndex)` | single slots, slot collections and enumerators. Enumerator entries include `items` (`name`, `value`, slot `id`, `ch`), `currentSelectorType`, `allowedSelectorTypes` and a selector-kind-specific hint |
 | `GetEnumSlotByValue(nodeIndex, propertyName, conditionValue)` | the slot inside an enumerator for a given enum or bool value |
 | `GetTypeSchema(fullTypeName, maxChars?)` | a .NET type as a JSON schema — properties, types, current values. Over `maxChars` (default 32 KiB) the reply is a truncation envelope with a preview |
 | `GetComponentContext(fullTypeName, language, maxChars?)` | the runtime agent-context documentation for a type, from `[AgentContext]` or a `*.agentcontext.xml` resource. The tool maps a language name containing `Chinese` or `chinese` to Chinese and every other value to English. Same `maxChars` envelope |
 | `ListComponentCommands(nodeIndex)` | command names and parameter types |
 | `ListCreatableTypes` | concrete node and slot types the compiled context tree carries (framework and customer roots) that have a public parameterless constructor |
 | `ValidateWorkflow` | structural lint: zero-size nodes, isolated nodes, slot-less nodes, duplicate links, cycles (one `error` per back edge), and SlotEnumerators with no selector |
-| `CompileWorkflow(startNodeIndex, role?, mode?, maxLoopIterations?, allowUnboundedCycles?)` | one `GraphPlan` for the selected role: `mode`, capabilities, nodes, node plans (order / join / loop placement), edges (route keys, conditional / back-edge flags) and loop regions |
-| `CompileNodeResult(nodeIndex, mode?, maxLoopIterations?, allowUnboundedCycles?)` | the Terminal-role reverse compile of that node's ancestor cone |
-| `InspectPlan()` | the last compiled plan without recompiling: node plans, edges, loop regions |
-| `InspectEngineGraph()` | the executor-facing engine graph: dense engine nodes (order, join, incoming/outgoing, slots, loop path), slots, edges and regions |
+| `CompileWorkflow(startNodeIndex, role?, mode?, maxLoopIterations?, allowUnboundedCycles?, summaryOnly?)` | one `GraphPlan` for the selected role: `mode`, capabilities, nodes, node plans (order / join / loop placement), edges (route keys, conditional / back-edge flags) and loop regions. `summaryOnly: true` returns `graphs` counts plus `nodeOrders` without full entries |
+| `CompileNodeResult(nodeIndex, mode?, maxLoopIterations?, allowUnboundedCycles?, summaryOnly?)` | the Terminal-role reverse compile of that node's ancestor cone; also supports `summaryOnly` |
+| `InspectPlan(summaryOnly?)` | the last compiled plan without recompiling: node plans, edges, loop regions. `summaryOnly: true` returns only counts and `nodeOrders` |
+| `InspectEngineGraph(summaryOnly?)` | the executor-facing engine graph: dense engine nodes (order, join, incoming/outgoing, slots, loop path), slots, edges and regions. `summaryOnly: true` returns only counts |
 | `GetCompileStatus` | the current compile identity (`Order` per node) without recompiling |
 
 ## Analytics
@@ -55,9 +55,7 @@ A category of its own with exactly one member — its flag is neither `Query` no
 
 ## State
 
-`TakeSnapshot` (R), `GetChangesSinceSnapshot` (R), `MarkDirty` (M) — the only writing member.
-
-⚙ `WorkflowStateTracker` builds its snapshots and diffs with `VeloxJsonObject` / `VeloxJsonFormat` from `VeloxDev.Serialization`, not Newtonsoft `JObject`. `GetChangesSinceSnapshot` returns the tracker's indented JSON; `TakeSnapshot` answers with a compact status / version / count summary.
+`MarkDirty` (M) — marks the tree dirty and requests a frame pass. Graph state is read with `GetWorkflowState` in the Query group.
 
 ## Mutation — undoable unless marked
 
@@ -71,43 +69,43 @@ A category of its own with exactly one member — its flag is neither `Query` no
 | `ConnectByProperty` | connect by node + property name — the preferred form |
 | `DisconnectSlots` / `DisconnectSlotsById` | remove a connection |
 | `SetSlotChannel`† | change a slot's `SlotChannel` — a direct channel write, no undo entry |
-| `SetEnumSlotCollection` | replace a slot enumerator's selector set. The only way to change a `[SlotSelectors]` property. |
+| `SetEnumSlotCollection` | replace a slot enumerator's selector set. The only way to change a `[SlotSelectors]` property. Optional `channel` applies one `SlotChannel` to every generated slot. |
 | `ConnectEnumSlot` | connect one slot of a sender `SlotEnumerator` to a receiver |
 | `SetEnumSlotChannel`† | change one enumerator slot's `SlotChannel` — a direct write, no undo entry |
 | `Undo` / `Redo` / `ClearHistory` | history. `ClearHistory` drops the trail; the canvas is untouched. |
 | `MoveNode`† / `SetNodePosition`† / `ResizeNode`† | mirror the GUI drag: direct writes, **no undo entry** |
 | `PatchNodeProperties`† / `PatchComponentById`† | direct property writes, **not undoable by design** |
-| `LoadWorkflow(json)`† | replaces the scope's tree with the graph a `SerializeWorkflow` document restores. The host must rebind its canvas (`WithWorkflowLoader` / `TreeChanged`); the previous tree is left for the host |
-| `SaveWorkflowToFile(path, format?, backup?)` | **only when the host called `WithWorkflowDirectory`.** Writes the tree under that directory; the path is relative, file I/O is off the UI thread, a `<path>.lock` serialises writers, the write is atomic, and `<path>.bak` is kept by default. Use it for documents over the result cap |
-| `LoadWorkflowFromFile(path)`† | **only when the host called `WithWorkflowDirectory`.** Restores the tree from a relative path; same `WithWorkflowLoader` / `TreeChanged` contract as `LoadWorkflow`. A file over `WithWorkflowFileMaxBytes` (default 64 MiB) is refused without being read |
+| `LoadWorkflow(json)`† | replaces the scope's tree with the graph a `SerializeWorkflow` document restores. The host must rebind its canvas (`SetWorkflowLoader` / `TreeChanged`); the previous tree is left for the host |
+| `SaveWorkflowToFile(path, format?, backup?)` | **only when the host called `SetWorkflowDirectory`.** Writes the tree under that directory; the path is relative, file I/O is off the UI thread, a `<path>.lock` serialises writers, the write is atomic, and `<path>.bak` is kept by default. Use it for documents over the result cap |
+| `LoadWorkflowFromFile(path)`† | **only when the host called `SetWorkflowDirectory`.** Restores the tree from a relative path; same `SetWorkflowLoader` / `TreeChanged` contract as `LoadWorkflow`. A file over `SetWorkflowFileMaxBytes` (default 64 MiB) is refused without being read |
 | `ClearFinishedRuns()` | releases finished compiled-run handles; running ones are untouched |
 
-⚙ **The file tools are a sandbox, not a path argument.** `WithWorkflowDirectory(existingDir)` is what registers
+⚙ **The file tools are a sandbox, not a path argument.** `SetWorkflowDirectory(existingDir)` is what registers
 `SaveWorkflowToFile` / `LoadWorkflowFromFile`; both reject absolute paths and anything resolving outside the
 directory. Without it the tools are absent — do not ask the model to retype a large document into `LoadWorkflow(json)`.
-Reads are capped by `WithWorkflowFileMaxBytes` (default 64 MiB, `0` = no cap); a writer holds `<path>.lock` for at
+Reads are capped by `SetWorkflowFileMaxBytes` (default 64 MiB, `0` = no cap); a writer holds `<path>.lock` for at
 most 5 seconds and a timeout is an error naming the lock.
 
-⚙ **A rejected connection is silent at the framework level**, so the connect tools re-verify against `LinksMap` and return `status:"rejected"` with `reasons` and a `hint`. The index-based `ConnectSlots` also adds a `preferredAlternative` naming the `ConnectByProperty` call; `ConnectByProperty` and `ConnectSlotsById` do not. A model that reads only the status field knows the truth.
+⚙ **A rejected connection is silent at the framework level**, so the connect tools re-verify against `LinksMap` and fail with the standard error envelope: `code: "connection_rejected"`, with `details.reasons` and `details.hint`. The index-based `ConnectSlots` also adds `details.preferredAlternative` naming the `ConnectByProperty` call, and the tools include `details.senderProperty` / `details.receiverProperty` when known.
 
 ⚙ **A same-direction link replaces the previous one** when the channel is `One*`. That is the channel's contract and comes back as success.
 
 ⚙ **`PatchNodeProperties` refuses `[SlotSelectors]` properties** with an explicit pointer at `SetEnumSlotCollection`.
 
-## Execution — gated by `WithAllowNodeExecution(true)`
+## Execution — gated by `SetAllowNodeExecution(true)`
 
 The tools that start or drive node code re-check the policy at call time and return `disabled by host policy` when it is off. The handle operations act on a handle an earlier `StartCompiledWorkflow` / `ContinueCompiledWorkflow` produced and do **not** consult the gate.
 
 | Tool | Effect |
 |---|---|
-| `ExecuteNode(nodeIndex, parameter?, timeoutMs?)` | node-level EXEC/RECV; **waits for completion**, or returns an error after `timeoutMs` |
-| `ExecuteNodes(nodeIndicesJson, parameter?, timeoutMs?)` | the same over a set; the timeout is per node |
+| `ExecuteNode(nodeIndex, parameter?, timeoutMs?, parameterMode?)` | node-level EXEC/RECV; **waits for completion**, or returns an error after `timeoutMs`. `parameterMode`: `auto` (default) parses valid JSON into a structured value and keeps non-JSON as a string; `json` requires valid JSON; `text` always passes the raw string |
+| `ExecuteNodes(nodeIndicesJson, parameter?, timeoutMs?, parameterMode?)` | the same over a set; the timeout is per node; `parameterMode` has the same three modes. Returns `status: "ok"` with `total` / `completed` / `failed`; partial failure returns `status: "partial"` with `errors`; if nothing completed it returns the standard error envelope with `details` |
 | `BroadcastNode` / `ReverseBroadcastNode(..., timeoutMs?)` | the node's broadcast channels |
-| `RunCompiledWorkflow(startNodeIndex, seed?, timeoutMs?)` | chain-level: compile as `Root` and drive the whole reachable sub-graph; returns when the run ends |
-| `GetNodeResult(nodeIndex, seed?, timeoutMs?)` | result-level: compile the ancestor cone as `Terminal` and return that node's output |
+| `RunCompiledWorkflow(startNodeIndex, seed?, timeoutMs?, maxLogEntries?, maxLogChars?)` | chain-level: compile as `Root` and drive the whole reachable sub-graph; returns when the run ends. `maxLogEntries` defaults to 40 (0 = all); `maxLogChars` caps total returned log characters (0 = no cap) |
+| `GetNodeResult(nodeIndex, seed?, timeoutMs?, maxLogEntries?, maxLogChars?)` | result-level: compile the ancestor cone as `Terminal` and return that node's output; same log caps |
 | `StartCompiledWorkflow(startNodeIndex, seed?)` | the same chain-level path as `RunCompiledWorkflow`, but **returns a handle at once** while the run keeps going |
 | `ContinueCompiledWorkflow(startNodeIndex, seed?)` | starts a run that carries on from the scope's checkpoint store instead of starting over |
-| `GetCompiledRunStatus(handle, maxDataChars?, dataOffset?)` | a run's `isRunning` / `outcome` / `isPaused` / `failures` / log tail / `logFile`; `data` over `maxDataChars` (default 16 KiB) becomes `{status:"truncated", dataOffset, totalLength, hash, chunk, nextOffset}` — pass `nextOffset` back as `dataOffset` and concatenate chunks. A finished run retires only after the final data chunk is delivered; `ClearFinishedRuns` releases an abandoned one. **Not gated.** |
+| `GetCompiledRunStatus(handle, maxDataChars?, dataOffset?, maxLogEntries?, maxLogChars?)` | a run's `isRunning` / `outcome` / `isPaused` / `failures` / log tail / `logFile`; `data` over `maxDataChars` (default 16 KiB) becomes `{status:"truncated", dataOffset, totalLength, hash, chunk, nextOffset}` — pass `nextOffset` back as `dataOffset` and concatenate chunks. `logs` is bounded by `maxLogEntries` (default 40, 0 = all) and `maxLogChars` (0 = no cap); `logsTruncated` reports whether it was cut. A finished run retires only after the final data chunk is delivered; `ClearFinishedRuns` releases an abandoned one. **Not gated.** |
 | `PauseCompiledRun(handle)` / `ResumeCompiledRun(handle)` | hold a run at its next node boundary, and release it. **Not gated.** |
 | `StopCompiledRun(handle)` | ends the run at the next boundary with `outcome = Cancelled`, leaving its checkpoint behind for `ContinueCompiledWorkflow`. **Not gated.** |
 
@@ -117,15 +115,15 @@ The tools that start or drive node code re-check the policy at call time and ret
 
 ⚙ `ExecuteNode` **blocks until the node completes**, unlike the GUI's fire-and-forget `ReceiveCommand`.
 
-⚙ **`RunCompiledWorkflow` waits for the whole run to end**, which is why the handle form exists: use `StartCompiledWorkflow` when the run may be long or need holding, poll `GetCompiledRunStatus` for its outcome, and drive it with the pause / resume / stop tools. `GetCompiledRunStatus` starts no code and only resolves a handle the start tools produced, but it is classified `Execute` and counts against `MaxWriteToolCalls`. `WithCheckpointStore` and `WithLogWriter` are the host's hooks behind `ContinueCompiledWorkflow` and `logFile`.
+⚙ **`RunCompiledWorkflow` waits for the whole run to end**, which is why the handle form exists: use `StartCompiledWorkflow` when the run may be long or need holding, poll `GetCompiledRunStatus` for its outcome, and drive it with the pause / resume / stop tools. `GetCompiledRunStatus` is a `Read` tool charged to `MaxReadToolCalls`; `ClearFinishedRuns` is also `Read`. `SetCheckpointStore` and `SetLogWriter` are the host's hooks behind `ContinueCompiledWorkflow` and `logFile`.
 
 ⚙ **Execution is at-least-once.** Retries, redirects and resumptions can drive the same logical node again. A node that must apply an external effect once reads `IIdempotentTaskContext.CurrentIdempotencyKey` and records it in `IdempotencyLedger` — namespace `VeloxDev.Core.WorkflowSystem.CompilerEx`, shipped by `VeloxDev.Extensions.Execution` — with `TryBegin` → effect → `MarkCompleted`, `Abandon` on failure. Run-level and node-level deadlines come from `IRuntimeServices` (`RunTimeout` / `NodeTimeout` / `NodeTimeoutPolicy`); a run that hits its deadline ends `TimedOut`, not `Cancelled`. Checkpoint files carry the `RunId` and have a `.run` sidecar; `FileCheckpointStore` owns the cross-process `.lock`. Hosts using `VeloxDev.Extensions.DependencyInjection` register checkpoint/observer/timeout once; `WorkflowRunContext.Create(tree)` binds them to the run context.
 
-## Command — gated by `WithAllowedGenericCommands(...)`
+## Command — gated by `SetAllowedGenericCommands(...)`
 
 `ExecuteCommandOnNode(nodeIndex, commandName, jsonParameter?)`, `ExecuteCommandById(runtimeId, commandName, jsonParameter?)`.
 
-⚙ Calling `WithAllowedGenericCommands("Receive", "Delete")` **restricts** these two tools to that set. The `"Command"` suffix is added when the name does not already end with it, and matching is case-insensitive.
+⚙ Calling `SetAllowedGenericCommands("Receive", "Delete")` **restricts** these two tools to that set. The `"Command"` suffix is added when the name does not already end with it, and matching is case-insensitive.
 
 ## Layout — the tree's registered solution
 
@@ -145,17 +143,19 @@ Shared parameters: `nodeIndex?` (omit for the whole tree; when set, only the rea
 
 ## Interaction — registered conditionally
 
-`RequestSelection` only when `WithSelectionHandler` was set; `RequestConfirmation` only when `WithConfirmationHandler` was set. Registering one requires the handler, because the tool is useless without something to ask.
+`RequestSelection` only when `SetSelectionHandler` was set; `RequestConfirmation` only when `SetConfirmationHandler` was set. Registering one requires the handler, because the tool is useless without something to ask.
 
 `EnterPlanMode` / `ExitPlanMode` are added outside the `Interaction` flag whenever a confirmation handler exists — both ask through it (`mode:plan` / `mode:build`) before moving the mode. `ResetToolCallLimit` is always registered and asks under `extend-tool-call-budget`.
 
 ## Adding your own tools
 
 ```csharp
-scope.WithTools("<prompt text describing these tools>", myTools);
-scope.WithQueryTools("<prompt text>", myReadOnlyTools);   // classified as read-only for the budgets
+scope.SetTools("<prompt text describing these tools>", myTools);
+scope.SetQueryTools("<prompt text>", myReadOnlyTools);   // classified as read-only for the budgets
 ```
 
-⚙ Tools added this way are always included regardless of category, and get the tracking wrapper — budget accounting, UI-thread marshalling, `ToolCalled`, auto-dirty. A connected MCP server's tools get the same wrapper when they reach the model through a provider (`WithMcps`); merging `mcp.LoadedTools` into `ChatOptions.Tools` by hand gets none of it.
+⚙ Tools added this way are always included regardless of category, and get the tracking wrapper — budget accounting, UI-thread marshalling, `ToolCalled`, auto-dirty. A connected MCP server's tools get the same wrapper when they reach the model through a provider (`SetMcps`); merging `mcp.LoadedTools` into `ChatOptions.Tools` by hand gets none of it.
 
-⚙ Only `AIFunction` instances are wrapped. Anything else is added to the tool list untouched.
+⚙ Only `AIFunction` instances are accepted as custom tools; registering any other `AITool` fails with `AgentToolRegistrationException`. Tools registered with `SetTools` use source `custom`, category `Execute` and the write budget; `SetQueryTools` uses `Read` and the read budget.
+
+⚙ **Tool failures share one envelope.** A tool body throws `AgentToolException` with a stable `code`, a `message` and optional `details`; the wrapper returns `{"status":"error","code":...,"message":...,"details":{...}}`. Success payloads use `status:"ok"` or their documented shape; a semantic outcome such as a declined permission prompt can still be a successful result with `status:"denied"`.

@@ -1,6 +1,6 @@
 ---
 name: veloxdev-drive-workflow-with-ai
-description: Give an LLM control of a VeloxDev workflow graph — wire a WorkflowAgentScope onto a tree, hand the tools to an IChatClient through its context providers, set the host's policy gates and call budgets, document components for the model with [AgentContext] or a *.agentcontext.xml resource, load switchable skills (embedded documents or Agent-Skills folders on disk), connect external MCP servers, and dispatch background sub-agents — including using the MCP or skill subsystem on its own, without the workflow layer. Use when connecting an LLM or agent to a workflow graph, or when adding MCP servers, agent skills or sub-agents.
+description: Give an LLM control of a VeloxDev workflow graph — wire a WorkflowAgentScope onto a tree, hand the tools to an IChatClient through its context providers, set the host's policy gates and call budgets, document components for the model with [AgentContext] or a *.agentcontext.xml resource, load switchable host skills (Agent-Skills folders on disk or custom sources), connect external MCP servers, and dispatch background sub-agents — including using the MCP or skill subsystem on its own, without the workflow layer. Use when connecting an LLM or agent to a workflow graph, or when adding MCP servers, agent skills or sub-agents.
 ---
 
 ## Responsibility
@@ -19,13 +19,13 @@ dotnet add package VeloxDev.Extensions.Agent
 
 ```csharp
 var scope = tree.AsAgentScope()                       // tree : ITreeComponent
-    .WithPromptLanguage(AgentLanguages.English)
-    .WithOutputLanguage(AgentLanguages.Chinese)
-    .WithAutoDiscovery()                              // register the concrete node/slot types
-    .WithSynchronizationContext(SynchronizationContext.Current)
-    .WithAllowNodeExecution(true)
-    .WithSkills("skills")                             // switchable skills: embedded + a disk root
-    .WithMcps(mcp);                                   // MCP servers join the tool set per turn
+    .SetPromptLanguage(AgentLanguages.English)
+    .SetOutputLanguage(AgentLanguages.Chinese)
+    .SetAutoDiscovery()                              // register the concrete node/slot types
+    .SetSynchronizationContext(SynchronizationContext.Current)
+    .SetAllowNodeExecution(true)
+    .SetSkills("skills")                             // switchable host skills from a disk root
+    .SetMcps(mcp);                                   // MCP servers join the tool set per turn
 
 var agent = chatClient.AsAIAgent(new ChatClientAgentOptions
 {
@@ -40,17 +40,17 @@ var response = await agent.RunAsync(message, session);
 
 ⚙ **MAF types come from two packages, both transitive through `VeloxDev.Extensions.Agent`.** `IChatClient`, `ChatOptions` and the content types are in `Microsoft.Extensions.AI` (`using Microsoft.Extensions.AI;`); `ChatClientAgentOptions`, `AIAgent` and the `chatClient.AsAIAgent(...)` extension are in `Microsoft.Agents.AI` (`using Microsoft.Agents.AI;`).
 
-⚙ **`WithSynchronizationContext` is part of the contract.** Workflow components are UI-bound and every tool call is marshalled through it. Call it while on the UI thread; without it, tool calls touch the graph from a thread pool thread. The whole call stays on that context — including work after an `await` — and a custom `AIFunction` gets the same wrapper, while any other `AITool` passes through untouched. See [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md).
+⚙ **`SetSynchronizationContext` is part of the contract.** Workflow components are UI-bound and every tool call is marshalled through it. Call it while on the UI thread; without it, tool calls touch the graph from a thread pool thread. The whole call stays on that context — including work after an `await` — and a custom `AIFunction` gets the same wrapper, while any other `AITool` passes through untouched. See [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md).
 
 ⚙ **The prompt is built on the agent invocation thread, not on that context.** Anything read there must be thread-safe; the snapshot rules are in [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md).
 
-⚙ **The context provider is the single source of tools, and it re-renders per turn.** The scope's own provider (`WorkflowAgentContextProvider`, from `CreateContextProvider()`) contributes the current tool set — the built-in and custom tools only — on each invocation; the attached subsystems' providers contribute theirs beside it; a connected MCP server's tools come from the MCP provider. A skill switched off, a tool registered late, or a server loaded mid-session reaches the model on the next turn without rebuilding the agent.
+⚙ **The workflow provider is the single source of tools and re-renders per turn.** In a workflow scope, `WorkflowAgentContextProvider` contributes every tool from one registry — built-in, custom, skill, sub-agent and MCP — on each invocation; the attached subsystem providers contribute only prompt text and session state. A skill switched off, a tool registered late, or a server loaded mid-session reaches the model on the next turn without rebuilding the agent. Standalone `SkillScope` / `McpScope` providers still contribute their own tools.
 
 ⚙ **Pass tools through the provider, not `ChatOptions.Tools`.** MAF unions that list with the providers' contribution and does not deduplicate by name, so a tool offered through both channels is sent to the model twice.
 
-⚙ **`ProvideTools()` is a one-shot snapshot** for hosts that build the agent by hand; it does not pick up later registrations. `CreateToolkit()` returns one instance per scope, so the call counters and the snapshot history behind `GetChangesSinceSnapshot` stay consistent.
+⚙ **`ProvideTools()` is a one-shot snapshot** for hosts that build the agent by hand; it does not pick up later registrations. `CreateToolkit()` returns one instance per scope, so the call counters and state tracker stay consistent.
 
-⚙ **`WithAutoDiscovery(AgentLanguages? language = null)` is how the model learns your node types.** It lists the compiled agent context tree's `Customer/` directories — components (filed by the four component interfaces), enums, interfaces and data types — and registers what the generator admitted for prompt rendering. There is no assembly scan behind it: a type nothing annotated, no component interface reaches and no member references is not in the tree. `ListCreatableTypes` and `CreateNode` resolve against that same compiled tree (framework and customer roots), independently of whether `WithAutoDiscovery` ran; `WithEnums` / `WithInterfaces` / `WithComponents` / `WithData` (each takes a `Type[]` and an optional `AgentLanguages?`) add its context block to the prompt.
+⚙ **`SetAutoDiscovery(AgentLanguages? language = null)` is how the model learns your node types.** It lists the compiled agent context tree's `Customer/` directories — components (filed by the four component interfaces), enums, interfaces and data types — and registers what the generator admitted for prompt rendering. There is no assembly scan behind it: a type nothing annotated, no component interface reaches and no member references is not in the tree. `ListCreatableTypes` and `CreateNode` resolve against that same compiled tree (framework and customer roots), independently of whether `SetAutoDiscovery` ran; `SetEnums` / `SetInterfaces` / `SetComponents` / `SetData` (each takes a `Type[]` and an optional `AgentLanguages?`) add its context block to the prompt.
 
 ⚙ **Descriptions come from `[AgentContext]` or a `*.agentcontext.xml` resource; the model sees the same tree either way.** The XML is a compile-time input, not a runtime file. `GetComponentContext` and the prompt renderers read the compiled entries regardless of which form wrote them. See [references/practices/agent-context.md](references/practices/agent-context.md).
 
@@ -58,7 +58,7 @@ var response = await agent.RunAsync(message, session);
 
 ## Policy — off by default
 
-The gate table, the mode matrix, rule syntax and `ToolInvocation` shape are in [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md). Two consequences decide the host's wiring: the policy is read per call, so a mid-session change applies to the next call, and node execution is off until `WithAllowNodeExecution(true)`.
+The gate table, the mode matrix, rule syntax and `ToolInvocation` shape are in [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md). Two consequences decide the host's wiring: the policy is read per call, so a mid-session change applies to the next call, and node execution is off until `SetAllowNodeExecution(true)`.
 
 ## What the model gets
 
@@ -71,7 +71,7 @@ The gate table, the mode matrix, rule syntax and `ToolInvocation` shape are in [
 - **Interaction** — `RequestSelection`, `RequestConfirmation`, plus `EnterPlanMode` / `ExitPlanMode`, registered only when the matching handler is wired.
 - **Budget** — `ResetToolCallLimit`, always offered.
 
-⚙ **Indices are unstable; ids are not.** Creating or deleting shifts node indices, and a selector change rebuilds a slot enumerator's slots. The shipped prompt tells the model to prefer `GetFullTopology`, `ResolveSlotId` and `ConnectByProperty`. Custom prompts say the same.
+⚙ **Indices are unstable; ids are not.** Creating or deleting shifts node indices, and a selector change rebuilds a slot enumerator's slots. The built-in prompt states this architecture rule; prefer `GetFullTopology`, `ResolveSlotId` and `ConnectByProperty` across mutations.
 
 ⚙ **Some mutations are runtime state, not history entries**: `MoveNode` / `SetNodePosition` / `ResizeNode` (they mirror the GUI drag, which writes continuously), `PatchNodeProperties` / `PatchComponentById` (direct property writes) and `SetSlotChannel` / `SetEnumSlotChannel` (channel assignment). Everything structural — create, delete, connect, disconnect, `SetEnumSlotCollection` — is undoable.
 
@@ -84,7 +84,7 @@ The gate table, the mode matrix, rule syntax and `ToolInvocation` shape are in [
 | Understand the provider composition, thread hand-off and prompt build | [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md) |
 | Document a type or member for the model — with `[AgentContext]` or a `*.agentcontext.xml` resource | [references/practices/agent-context.md](references/practices/agent-context.md) |
 | Look up a built-in tool, its category and its result shape | [references/practices/tools.md](references/practices/tools.md) |
-| Add switchable skills (embedded or disk) | [references/practices/skills.md](references/practices/skills.md) |
+| Add switchable host skills | [references/practices/skills.md](references/practices/skills.md) |
 | Connect, reconfigure or gate MCP servers | [references/practices/mcp.md](references/practices/mcp.md) |
 | Dispatch background sub-agents | [references/practices/subagents.md](references/practices/subagents.md) |
 | Attach the framework-native todo / agent-mode / compaction providers | [references/practices/providers.md](references/practices/providers.md) |
@@ -109,12 +109,12 @@ Read the symptom first, then the pitfall file.
 
 ## Checking your wiring
 
-⚙ **Ask the agent to orient itself** — `GetWorkflowSummary`, then `GetFullTopology`. If those error, or `treeId`/counts do not match the host's tree, the scope is not bound; if they work but mutations do not, check `WithSynchronizationContext`, the permission mode, or a refusal rule.
+⚙ **Ask the agent to orient itself** — `GetWorkflowSummary`, then `GetFullTopology`. If those error, or `treeId`/counts do not match the host's tree, the scope is not bound; if they work but mutations do not, check `SetSynchronizationContext`, the permission mode, or a refusal rule.
 
 ⚙ **Try a mutation the agent should be allowed to make and one it should not.** With node execution off, asking it to run a chain comes back `disabled by host policy` — that reply confirms the gates are wired.
 
 ⚙ **Watch the undo stack.** Every structural tool call the agent makes appears as one entry, unless it is one of the runtime-state writes listed above. A missing entry means the agent reached a code path you added rather than the library's commands.
 
-⚙ In a source checkout, `Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs` is a complete working host — scope setup, an MCP panel, a sub-agent panel (`SubAgentScope.ForClient(chatClient).WithSubAgentDepth(3)`), per-conversation tool assembly and the permission-mode wiring.
+⚙ In a source checkout, `Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs` is a complete working host — scope setup, an MCP panel, a sub-agent panel (`SubAgentScope.ForClient(chatClient).SetSubAgentDepth(3)`), per-conversation tool assembly and the permission-mode wiring.
 
-⚙ In a source checkout, the prompts that ship to the model are the English documents under `Src/Extensions/VeloxDev.Extensions.Agent/Resources/Workflow/en/` — `References/` and `Safety/` are injected by `ProvideProgressiveContextPrompt`; `Skills/` is either frozen into the skeleton or contributed per turn by the skill provider. Read them to know what the model has already been told before you add to it.
+⚙ In a source checkout, `ProvideProgressiveContextPrompt()` emits only the workflow architecture rules (`AppendArchitectureRules`). Dynamic instructions — the current selection, output language and host custom-tool prompt — are contributed per turn by the workflow provider; host skills, MCP server inventory and sub-agent roster are contributed by their own providers. Read those sources to know what the model has already been told before adding host-specific guidance.

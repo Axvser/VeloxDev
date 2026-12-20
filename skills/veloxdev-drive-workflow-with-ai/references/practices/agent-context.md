@@ -6,7 +6,7 @@ are equivalent at runtime:
 - `[AgentContext]` on a type or member;
 - a `*.agentcontext.xml` resource read at compile time.
 
-Both become `AgentText` entries in the generated tree. `GetComponentContext`, `WithAutoDiscovery`,
+Both become `AgentText` entries in the generated tree. `GetComponentContext`, `SetAutoDiscovery`,
 `AgentContextCollector.GetClassContext` and the prompt renderers read the same tree, so the choice is about
 where the text lives, not about what the model can see.
 
