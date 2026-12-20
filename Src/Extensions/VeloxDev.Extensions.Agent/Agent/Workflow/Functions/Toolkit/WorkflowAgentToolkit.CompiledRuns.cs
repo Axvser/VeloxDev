@@ -30,7 +30,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 {
     // ────────────────────────── Bulk Operations ──────────────────────────
 
-    [Description("Executes ReceiveCommand on multiple nodes and WAITS for each to complete before returning. Optionally pass a parameter shared by all, and a per-node timeout. Disabled by default: requires WithAllowNodeExecution(true).")]
+    [Description("Executes ReceiveCommand on multiple nodes, waiting for each to complete. Accepts a parameter shared by all nodes and a per-node timeout. Requires host node-execution enablement.")]
     private async Task<string> ExecuteNodes(
         [Description("JSON array of node indices, e.g. [0,1,2].")] string nodeIndicesJson,
         [Description("Optional parameter passed to each ReceiveCommand (becomes the node's single input arrival).")] string? parameter = null,
@@ -38,7 +38,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         CancellationToken cancellationToken = default)
     {
         if (!_scope.AllowNodeExecution)
-            return Error("ExecuteNodes is disabled by host policy. The host must enable node execution via WithAllowNodeExecution(true).");
+            return Error("ExecuteNodes is disabled by host policy. The host must enable node execution via SetAllowNodeExecution(true).");
         int[] indices;
         try { indices = [.. ((VeloxJsonArray)VeloxJsonValue.Parse(nodeIndicesJson)).Select(t => ((VeloxJsonScalar)t).AsInt32())]; }
         catch (Exception ex) { return Error($"Invalid JSON array: {ex.Message}"); }
@@ -85,7 +85,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     private int _runCounter;
 
     // ContinueCompiledWorkflow 没有句柄参数，「上一次运行留下的位置」只能按最近一次会话的存储找。
-    // 宿主可以在 WithSessionConfiguration 里换掉 context.CheckpointStore；这时 scope 的默认存储里没有东西可读。
+    // 宿主可以在 SetSessionConfiguration 里换掉 context.CheckpointStore；这时 scope 的默认存储里没有东西可读。
     private IExecutionCheckpointStore? _lastCheckpointStore;
 
     private string NextHandle() => $"run-{Interlocked.Increment(ref _runCounter)}";
@@ -133,7 +133,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 
     /// <summary>
     /// The session a compiled run uses. The order is the contract: the scope's own settings first, then whatever
-    /// the host registered with <c>WithSessionConfiguration</c>, then the two things these tools need — and each
+    /// the host registered with <c>SetSessionConfiguration</c>, then the two things these tools need — and each
     /// of those only fills in what is still unset, so a capability the host configured is never overwritten.
     /// </summary>
     private RuntimeContext NewSession(object? seed, INodeComponent? target, CompiledRun run)

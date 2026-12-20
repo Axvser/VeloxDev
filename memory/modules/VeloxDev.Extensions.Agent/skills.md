@@ -1,7 +1,6 @@
 ﻿# VeloxDev.Extensions.Agent — Skills 子系统
 
-> 代码：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Skills/`。
-> 内置技能语料：`Resources/Workflow/en/Skills/*.md`（CompilerUsage / ConnectionValidation / DiscoveryFlow / NodeCreation / OperationOrdering / SlotEnumerator / SmartLayout 等）。
+> 代码：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Skills/`。库不携带内置技能语料；技能全部来自宿主（磁盘根目录、显式 `ISkillSource` 或 graph scope 注册的 `ISkillSource`）。
 
 ---
 
@@ -9,33 +8,21 @@
 
 | 来源 | `Kind` | 怎么进提示 |
 |---|---|---|
-| 嵌入资源 | `SkillSourceKind.Embedded`（`EmbeddedSkillSource.Kind`） | **正文全文注入**，按名字序拼接（`SkillScope.BuildEmbeddedBlock`） |
+| 宿主提供的嵌入式来源 | `SkillSourceKind.Embedded` | **正文全文注入**，按名字序拼接（`SkillScope.BuildEmbeddedBlock`） |
 | 文件系统 | `SkillSourceKind.File`（`FileSkillSource.Kind`） | **只做广告**：名字 + 描述，包在 `<available_skills>` 的 Agent Skills 约定块里（`SkillScope.BuildAdvertisement`），正文要模型自己用 `load_skill` 取 |
 
-两者**可以同时存在**，`SkillAgentContextProvider.BuildInstructions` 把两个块依次拼起来；**两个都空时返回 `null`**，贡献一个「空标题」不如什么都不贡献（`BuildInstructions` 末尾）。
-
-`BuildEmbeddedBlock` 的注释给了一个可以直接拿来验的等价关系：**全部技能都启用时，它逐字节等于技能可开关之前提示里带的内容**。「技能开关坏了」的判据是这句话。
-
-### 语料有三个可能的主人，但一时刻只有一个
-
-嵌入语料有第二条出口：`WorkflowAgentScope.ProvideProgressiveContextPrompt()` 在 **`Skills == null`** 时也会把整份语料拼进静态骨架。于是「骨架里一份 + provider 里一份」会让每篇技能文档进两次。规则是**后接的一方让位**：
-
-- `WorkflowAgentScope` 用 `_embeddedSkillsFrozenIntoPrompt` 记住「有骨架已经带着语料出门了」（sticky —— 字符串已经交到宿主手里，撤不回）。
-- `WithSkills(...)` 之后建的 provider 拿到这个事实（`SkillScope.CreateContextProvider(..., embeddedCorpusDelivered: true)`），于是**不再贡献 `BuildEmbeddedBlock`**，改为贡献 `SkillScope.BuildWithdrawnBlock`：**当前处于停用状态的嵌入技能名单**。
-- 骨架冻住的是「当时的启用状态」，之后 `SetEnabled(name, false)` 必须发声，否则是静默空操作；报「上面那几篇请忽略」既不说两遍正文，也不丢掉这次关闭。
-
-**两种宿主顺序都能跑**，但语义不同：先 `WithSkills` 再取骨架 ⇒ 语料归子系统（默认推荐，`AgentHelper.cs` 就是这个顺序）；先取骨架再 `WithSkills` ⇒ 语料冻在骨架里，子系统此后只报差量。文件技能永远不进 `BuildWithdrawnBlock`（它们本就只做广告，不在提示里）。测试：`ComposedProvidersTests.cs` 的 `SkeletonBuiltBeforeSkills_*` / `SkeletonBuiltAfterSkills_*` 那组，以及 `SkillScopeTests.cs` 的 `WithdrawnBlock_*` 那组。
+两者**可以同时存在**，`SkillAgentContextProvider.BuildInstructions` 把两个块依次拼起来；**两个都空时返回 `null`**。`ProvideProgressiveContextPrompt()` 只输出工作流架构法则，不包含任何技能正文，因此技能 provider 是技能文本的唯一来源。
 
 ---
 
 ## 二、缓存与版本
 
 - `SkillScope.Version` 在**发现集合**或**任一启用标志**变化时自增。
-- `PromptLanguage` 是**独立维度**：`WithPromptLanguage` 也自增 `Version`，provider 仍按 **`(Version, Language)` 元组**缓存。内置语料只有英文，`PromptLanguage` 不改变技能正文。
+- `PromptLanguage` 是**独立维度**：`SetPromptLanguage` 也自增 `Version`，provider 仍按 **`(Version, Language)` 元组**缓存。
 - `SkillAgentContextProvider` 的 `_stateKeys` 用 **`scope.InstanceId`**（每个 scope 一个 `Guid`，`SkillScope.InstanceId`）而不是像工作流那样用 `StateDiscriminator`。理由：一个 agent 上挂两个 scope 是正常布置，框架在**两个 provider 共用 state key** 时会抛。
 - `Refresh()` **是宿主动作，不是每轮动作** —— `SkillScope.Refresh` 的注释明说：它总是自增 `Version`，在 prompt provider 里每轮调它会直接废掉缓存。
 
-**provider 每次渲染会把 `_toolkit.Language` 重新赋成 `scope.PromptLanguage`**（`SkillAgentContextProvider.BuildContext` 里给 `_toolkit.Language` 赋值那一行）。内置语料是英文，该值只跟随 scope 记录，不改变工具返回的正文。
+**provider 每次渲染会把 `_toolkit.Language` 重新赋成 `scope.PromptLanguage`**（`SkillAgentContextProvider.BuildContext` 里给 `_toolkit.Language` 赋值那一行）。
 
 ---
 
@@ -56,15 +43,9 @@
 
 ---
 
-## 四、两个内置 source
+## 四、内置 source
 
-**`EmbeddedSkillSource`**（`EmbeddedSkillSource.cs`）
-
-- 名字与描述**以 frontmatter 为准**；缺失时才从文件名派生 kebab-case 名字、从第一个标题派生描述（`DeriveDescription`，会剥掉 🧭🛡️💡⚠ 与 `"Skill:"` 前缀）。
-- **`ReadResource` 恒返回 `null`** —— 嵌入技能**没有** bundled resource。
-- 文件路径由 `Agent/AgentEmbeddedResources.cs` 拼（`EmbeddedSkillSource.Discover` 里的字符串 `Resources/{system}/{lang}/Skills/{name}.md` 只是**展示给宿主看的 Path**，真正的读走 `AgentEmbeddedResources`）。
-
-**`FileSkillSource`**（`FileSkillSource.cs`）
+只有 **`FileSkillSource`**（`FileSkillSource.cs`）：
 
 - 只认两种布局：`<root>/SKILL.md`（单技能根）与 `<root>/<name>/SKILL.md`（`SkillFileName`）。**不做递归** —— 只有一层。
 - 可读资源的扩展名白名单（`ResourceExtensions`）：`.md .json .yaml .yml .csv .xml .txt`。
@@ -87,17 +68,16 @@
 
 ## 六、扩展点
 
-**加一个内置技能**（最简单的一条路）
+**宿主加一个嵌入式技能**
 
-1. 在 `Resources/Workflow/en/Skills/` 加 `<Name>.md`。内置语料只有英文一份，没有第二份目录。
-2. 顶部写 YAML frontmatter（至少 `name`、`description`）。**不写也能用**（名字从文件名 kebab-case 派生），但描述会变成从标题猜的，质量差很多。
-3. 不需要改任何 C#。`EmbeddedSkillSource.Discover()` 扫目录。
-4. 想验证：`WorkflowAgentScope.WithSkills(...)` 之后，`SkillScope.BuildEmbeddedBlock(AgentLanguages.English)` 里应出现该名字。
+1. 实现 `ISkillSource` 并把 `Kind` 设为 `SkillSourceKind.Embedded`。
+2. `new SkillScope().SetSource(src)`；或注册到 graph scope 的 `ISkillSource`，再在 `WorkflowAgentScope` 上调用 `SetSkills()` / `SetSkills(...)`。
+3. 想验证：`SkillScope.BuildEmbeddedBlock(language)` 里应出现该名字。
 
 **加一个外部 source**
 
 1. 实现 `ISkillSource`（`Agent/Skills/ISkillSource.cs`）：`Kind` / `Discover()` / `ReadBody()` / `ReadResource()`。
-2. `new SkillScope().WithSource(src)` 或 `WorkflowAgentScope.WithSkills(SkillScope)`（`WorkflowAgentScope`）。
+2. `new SkillScope().SetSource(src)` 或 `WorkflowAgentScope.SetSkills(SkillScope)`（`WorkflowAgentScope`）。
 3. **`Discover()` 必须无副作用、且绝不能返回技能正文** —— 正文只在 `ReadBody` 里给（这样广告模式才可能只发名字）。
 4. 名字冲突时你会**输给先注册的 source**；同一 source 返回多个同名 `SkillDescriptor` 时全部保留（各带 `Language`）。
 
@@ -109,7 +89,6 @@
 | 在 prompt provider 里调 `Refresh()` | 每轮自增 `Version`，缓存彻底失效（`SkillScope.Refresh` 的注释） |
 | 在 `SetEnabled` 之外直接改 `Status.Skills[i].IsEnabled` | `Version` 不自增 ⇒ provider 不重渲染。注意 `SkillMemberViewModel`（Dashboard）就是**故意**不直写这个属性的，见 `dashboard.md` |
 | 用 `ConfigureAwait(false)` / 线程池线程切开关 | `Find` 读的是 `ObservableCollection`；`SetEnabled` 的查找被刻意放在编组块里（`SetEnabled` 的 `RunOnUI` 块） |
-| 让 provider **无条件**贡献 `BuildEmbeddedBlock` | 骨架已经带过语料时（宿主先取骨架后 `WithSkills`）每篇技能文档进两遍。要按 `embeddedCorpusDelivered` 分叉到 `BuildWithdrawnBlock` —— 见 §一末 |
 | 改 `SkillAgentToolkit.ToolNames` 而不改 `BuildRegistrations()` | 工具名与描述符不一致会让 `AgentToolRegistry` 构造失败 |
 
 ---

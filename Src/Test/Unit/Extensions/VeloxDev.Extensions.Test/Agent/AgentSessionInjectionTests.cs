@@ -116,7 +116,7 @@ public class AgentSessionInjectionTests
         using var provider = Build(workflow =>
             workflow.GraphServices.AddSingleton<IAgentToolInterceptor>(new EchoToolInterceptor()));
         using var tree = Bind(provider);
-        var scope = tree.AsAgentScope().WithTools(
+        var scope = tree.AsAgentScope().SetTools(
             null, AIFunctionFactory.Create((string text) => $"echo:{text}", "EchoTool"));
 
         var tool = scope.ProvideTools().OfType<AIFunction>().Single(candidate => candidate.Name == "EchoTool");
@@ -204,7 +204,7 @@ public class AgentSessionInjectionTests
         using var provider = Build(workflow =>
             workflow.GraphServices.AddSingleton<IMcpServerProvider>(new ServerProvider(server)));
         using var tree = Bind(provider);
-        var scope = tree.AsAgentScope().WithMcps(new McpScope());
+        var scope = tree.AsAgentScope().SetMcps(new McpScope());
 
         Assert.IsTrue(scope.Mcp!.RegisteredServers.Any(candidate => candidate.Name == "probe"));
     }
@@ -221,7 +221,7 @@ public class AgentSessionInjectionTests
         using var tree = Bind(provider);
         var scope = tree.AsAgentScope();
 
-        var response = await client.WithAgentSession(scope).GetResponseAsync(
+        var response = await client.SetAgentSession(scope).GetResponseAsync(
             [new ChatMessage(ChatRole.User, "hi")]);
 
         Assert.AreEqual("model-2", client.LastOptions?.ModelId);
@@ -236,7 +236,7 @@ public class AgentSessionInjectionTests
         using var tree = Bind(provider);
         var scope = tree.AsAgentScope();
 
-        await new ProbeChatClient().WithAgentSession(scope).GetResponseAsync(
+        await new ProbeChatClient().SetAgentSession(scope).GetResponseAsync(
             [new ChatMessage(ChatRole.User, "hi")],
             new ChatOptions { Instructions = "system context" });
 
@@ -309,9 +309,9 @@ public class AgentSessionInjectionTests
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
 
         Assert.AreEqual(128, scope.MaxToolIterationsPerRequest);
-        Assert.AreSame(scope, scope.WithMaxToolIterationsPerRequest(200));
+        Assert.AreSame(scope, scope.SetMaxToolIterationsPerRequest(200));
         Assert.AreEqual(200, scope.MaxToolIterationsPerRequest);
-        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => scope.WithMaxToolIterationsPerRequest(0));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => scope.SetMaxToolIterationsPerRequest(0));
     }
 
     [TestMethod]

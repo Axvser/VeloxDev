@@ -474,7 +474,7 @@ public partial class WorkflowView : ContentView
             SubscribeAutoScroll(newSession.Tree);
             if (newSession.Tree.GetHelper() is AgentHelper helper)
             {
-                helper.Mcp.WithSynchronizationContext(SynchronizationContext.Current);
+                helper.Mcp.SetSynchronizationContext(SynchronizationContext.Current);
                 _ = helper.LoadMcpServersAsync();
             }
             // 会话在这里才到，所以权限模式的初值也得在这里取 —— 构造函数里还没有 helper 可读。

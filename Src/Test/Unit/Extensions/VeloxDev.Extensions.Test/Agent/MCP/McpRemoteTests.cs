@@ -71,7 +71,7 @@ public class McpRemoteTests
     {
         var scope = new McpScope();
         Uri? seenAuthorizationUri = null;
-        scope.WithOAuthAuthorizationRedirect((authUri, redirectUri, ct) =>
+        scope.SetOAuthAuthorizationRedirect((authUri, redirectUri, ct) =>
         {
             seenAuthorizationUri = authUri;
             // state and iss are what the SDK validates the response against; the host owes it both.
@@ -158,9 +158,9 @@ public class McpRemoteTests
     // ── Timeout & transport semantics ──
 
     [TestMethod]
-    public void WithConnectionTimeout_AppliedToTransportOptions()
+    public void SetConnectionTimeout_AppliedToTransportOptions()
     {
-        var scope = new McpScope().WithConnectionTimeout(TimeSpan.FromSeconds(7));
+        var scope = new McpScope().SetConnectionTimeout(TimeSpan.FromSeconds(7));
 
         var options = scope.BuildHttpTransportOptions(HttpConfig());
 
@@ -170,7 +170,7 @@ public class McpRemoteTests
     [TestMethod]
     public void PerServerConnectionTimeout_OverridesScopeDefault()
     {
-        var scope = new McpScope().WithConnectionTimeout(TimeSpan.FromSeconds(7));
+        var scope = new McpScope().SetConnectionTimeout(TimeSpan.FromSeconds(7));
         var config = HttpConfig(configure: c => c.Options = Map(("connectionTimeout", 2))); // seconds
 
         var options = scope.BuildHttpTransportOptions(config);

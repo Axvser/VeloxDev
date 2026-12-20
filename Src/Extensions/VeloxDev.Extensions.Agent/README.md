@@ -9,23 +9,24 @@
 | **Workflow Agent** | `WorkflowAgentScope` + `WorkflowAgentToolkit`: 60+ function-calling tools that let an Agent add/remove nodes & links, patch properties, execute nodes, compile routing, inspect/preview/apply the tree's layout solution, lay out the canvas, and read a versioned compact graph state (`GetWorkflowState`) |
 | **Compiler support** (via `VeloxDev.Extensions.Execution`) | `CompileWorkflow` / `CompileNodeResult` / `InspectPlan` / `InspectEngineGraph` / `GetCompileStatus` / `RunCompiledWorkflow` / `GetNodeResult` / `GetExecutionLog`; **holding and carrying on** a run (`StartCompiledWorkflow`, `PauseCompiledRun`, `ResumeCompiledRun`, `StopCompiledRun`, `GetCompiledRunStatus`, `ContinueCompiledWorkflow`) together with the checkpointing behind them (`CheckpointEx`, `FileCheckpointStore`) |
 | **MCP** | `McpScope` (stdio local + remote Streamable HTTP), `McpAgentToolkit` (Agent-managed servers), global bindable status VM (`McpStatusViewModel`) — **usable on its own** via `McpScope.CreateContextProvider()` |
-| **Skills** | `SkillScope` + `ISkillSource` (embedded documents, or Agent-Skills folders on disk), per-skill enable/disable, bindable `SkillsViewModel` — **usable on its own** via `SkillScope.CreateContextProvider()` |
-| **Embedded prompt corpus** | `Resources/Workflow/en/{Skills,References,Safety}`, English-only, embedded and merged into the Agent system prompt |
+| **Skills** | `SkillScope` + `ISkillSource` (Agent-Skills folders on disk or host-supplied sources), per-skill enable/disable, bindable `SkillsViewModel` — **usable on its own** via `SkillScope.CreateContextProvider()` |
+| **System prompt** | Minimal workflow architecture rules in `ProvideProgressiveContextPrompt()`; dynamic selection, output language and custom-tool instructions are rendered per turn by the context providers |
 
 ## Quick start: Workflow Agent
 
 ```csharp
 var scope = tree.AsAgentScope()                       // tree: ITreeComponent
-    .WithPromptLanguage(AgentLanguages.English)
-    .WithOutputLanguage(AgentLanguages.Chinese)
-    .WithAutoDiscovery(assemblyName: "MyLib")         // auto-discover components/enums/interfaces
-    .WithAllowNodeExecution(true)                     // explicitly allow node business code
-    .WithSynchronizationContext(SynchronizationContext.Current) // marshal tools to the UI thread
-    .WithSkills("skills")                             // switchable skills (embedded + a disk root)
-    .WithMcps(mcp);                                   // MCP servers join the tool set per turn
+    .SetPromptLanguage(AgentLanguages.English)
+    .SetOutputLanguage(AgentLanguages.Chinese)
+    .SetAutoDiscovery(assemblyName: "MyLib")         // auto-discover components/enums/interfaces
+    .SetAllowNodeExecution(true)                     // explicitly allow node business code
+    .SetSynchronizationContext(SynchronizationContext.Current) // marshal tools to the UI thread
+    .SetSkills("skills")                             // switchable host skills from a disk root
+    .SetMcps(mcp);                                   // MCP servers join the tool set per turn
 
-// The static skeleton is the agent's own instructions. Everything that changes — the skill list, the
-// tool set, connected MCP servers — is rendered per invocation by the context providers.
+// The static prompt carries only the workflow architecture rules. Everything that changes — the
+// selection, output language, custom-tool instructions, skill list, tool set, connected MCP servers —
+// is rendered per invocation by the context providers.
 var agent = chatClient.AsAIAgent(new ChatClientAgentOptions
 {
     ChatOptions = new ChatOptions { Instructions = scope.ProvideProgressiveContextPrompt() },
@@ -41,7 +42,7 @@ var response = await agent.RunAsync(message, session);
 the providers contribute and does **not** deduplicate by name, so a tool offered through both channels
 reaches the model twice. The provider is the single source of tools.
 
-⚙ **`WithSynchronizationContext` puts the entire tool call on that context — including work after an
+⚙ **`SetSynchronizationContext` puts the entire tool call on that context — including work after an
 await.** Register it while on the UI thread. The prompt, by contrast, is rendered on the agent's own
 thread: bind `Mcp.Status.Servers` / `Skills.Status.Skills` from your UI, and read their `Snapshot`
 counterparts from anywhere else.
@@ -193,7 +194,7 @@ call. The host still owns the provider, the exporter, flushing and shutdown.
 
 ```csharp
 var agent = chatClient.AsAIAgent(new ChatClientAgentOptions { /* … */ })
-    .WithAgentTelemetry("MyApp.WorkflowAgent");
+    .SetAgentTelemetry("MyApp.WorkflowAgent");
 // or, when already using a builder: .AsBuilder().UseAgentTelemetry("MyApp.WorkflowAgent").Build()
 
 // Register the same source name yourself — the framework creates the activities, it does not export them.
@@ -216,8 +217,8 @@ prompt text and its tools on every turn:
 
 ```csharp
 var mcp = new McpScope()
-    .WithSynchronizationContext(SynchronizationContext.Current)
-    .WithServers(new McpServerConfiguration
+    .SetSynchronizationContext(SynchronizationContext.Current)
+    .SetServers(new McpServerConfiguration
     {
         Name = "Microsoft Learn", RunMode = McpServerRunMode.Http,
         Endpoint = "https://learn.microsoft.com/api/mcp",
@@ -230,8 +231,8 @@ await mcp.LoadAsync(mcp.RegisteredServers);   // management + server tools arriv
 
 ```csharp
 var skills = new SkillScope()
-    .WithSynchronizationContext(SynchronizationContext.Current)
-    .WithSkillRoot("skills");
+    .SetSynchronizationContext(SynchronizationContext.Current)
+    .SetSkillRoot("skills");
 skills.Refresh();
 
 var agent = chatClient.AsAIAgent([skills.CreateContextProvider()]);
@@ -240,7 +241,9 @@ var agent = chatClient.AsAIAgent([skills.CreateContextProvider()]);
 The workflow layer simply composes the two — `scope.CreateContextProviders()` returns
 `[workflow, skills, mcp]` — and hands each subsystem's provider **its own** tool policy, so a tool from
 MCP or a skill counts against the same budgets, raises the same `ToolCalled`, and marks the tree dirty
-exactly like a built-in one. Attached on their own, the subsystems get thread-marshalling only.
+exactly like a built-in one. Attached on their own, the subsystems get thread-marshalling only. The MCP
+and sub-agent providers contribute only factual inventory/status text; the skill provider contributes
+enabled host skills and the per-turn advertisement.
 
 ⚙ **`AsAIAgent(providers, instructions)` has no tools parameter on purpose.** The framework unions a
 provider's tools with `ChatOptions.Tools` without deduplicating by name, so a tool offered through both
@@ -296,7 +299,7 @@ back as `dataOffset` until `nextOffset` is null and concatenate the chunks to re
 run is retired only once its final chunk has been delivered (or its data already fits whole); a run
 abandoned half-read stays registered until `ClearFinishedRuns`.
 
-⚙ **The host's session configuration reaches Agent runs.** `WithSessionConfiguration(context => ...)` sets the retry
+⚙ **The host's session configuration reaches Agent runs.** `SetSessionConfiguration(context => ...)` sets the retry
 policy, the observer, the error sink, the compensator, the gate and the checkpoint store on the session a run is about
 to use — they are host policy, not the model's to guess. What the tools need is only filled in where the host left it
 unset: the pause gate and the checkpoint store are the Agent's own only when nobody else set one.
@@ -337,14 +340,14 @@ engine ids the executor schedules from.
 
 ## File-backed save and load
 
-`WithWorkflowDirectory(existingDir)` registers `SaveWorkflowToFile(path, format?, backup?)` and
+`SetWorkflowDirectory(existingDir)` registers `SaveWorkflowToFile(path, format?, backup?)` and
 `LoadWorkflowFromFile(path)`. Paths are relative to that directory; absolute paths and anything resolving outside it
 are refused. Tree access stays on the calling thread and file I/O runs on the thread pool, so a large document does not
 block the UI. The save holds `<path>.lock` (5-second wait), is atomic (temporary file, then replace) and keeps
-`<path>.bak` by default. The load is capped by `WithWorkflowFileMaxBytes` (default 64 MiB, `0` = no cap) and replaces
-the scope's tree through the host's `WithWorkflowLoader`, so the host must rebind on `TreeChanged`.
+`<path>.bak` by default. The load is capped by `SetWorkflowFileMaxBytes` (default 64 MiB, `0` = no cap) and replaces
+the scope's tree through the host's `SetWorkflowLoader`, so the host must rebind on `TreeChanged`.
 
-`SerializeWorkflow(mode: "full")` returns the document when it fits `WithMaxToolResultChars`; over the cap it returns a
+`SerializeWorkflow(mode: "full")` returns the document when it fits `SetMaxToolResultChars`; over the cap it returns a
 truncation envelope whose `suggestedTool` is `SaveWorkflowToFile`. Use the file tools for large graphs instead of
 asking the model to retype the document into `LoadWorkflow(json)`.
 
@@ -352,7 +355,7 @@ asking the model to retype the document into `LoadWorkflow(json)`.
 
 ```csharp
 // Through the Agent:
-var scope = tree.AsAgentScope().WithLogWriter(TextWriterLogWriter.For("workflow.log"));
+var scope = tree.AsAgentScope().SetLogWriter(TextWriterLogWriter.For("workflow.log"));
 
 // Or driving the engine yourself:
 var session = new RuntimeContext { LogWriter = TextWriterLogWriter.For("workflow.log"), MaxRetainedLogs = 500 };
@@ -434,14 +437,14 @@ references are expanded from the process environment.
 
 ```csharp
 var configs = McpConfigurationFile.Load(".mcp.json");   // or Parse(json)
-mcp.WithServersFromFile(".mcp.json");                   // pre-register, load by name later
+mcp.SetServersFromFile(".mcp.json");                   // pre-register, load by name later
 await mcp.LoadConfigurationFileAsync(".mcp.json", ct);  // load now (replace semantics)
 ```
 
 ### stdio local (npm / npx / pip / dotnet / exe)
 
 ```csharp
-var mcp = new McpScope().WithSynchronizationContext(SynchronizationContext.Current);
+var mcp = new McpScope().SetSynchronizationContext(SynchronizationContext.Current);
 
 var configs = new[]
 {
@@ -475,7 +478,7 @@ Options = Map(
 //     ("clientId", "..."), ("clientSecret", "..."),
 //     ("redirectUri", "..."), ("scopes", new[] { "read" }))));
 // For OAuth the host must register the authorization redirect:
-mcp.WithOAuthAuthorizationRedirect(async (authUri, redirectUri, ct) =>
+mcp.SetOAuthAuthorizationRedirect(async (authUri, redirectUri, ct) =>
 {
     await OpenBrowserAsync(authUri);
     return await WaitForCallbackAsync(redirectUri, ct);            // return the callback URL string with the code
@@ -486,15 +489,15 @@ mcp.WithOAuthAuthorizationRedirect(async (authUri, redirectUri, ct) =>
 
 ### Agent-managed servers
 
-`McpScope.CreateContextProvider()` contributes the management tools — `ListMcpServers` (status), `DescribeMcpServer` (export tool-capability prompts), `LoadMcpServers` (install & connect), `UnloadMcpServer` (tear down mid-session), and the four reading tools `ListMcpResources` / `ReadMcpResource` / `ListMcpPrompts` / `GetMcpPrompt` — plus the tools of every connected server. Do not also register them with `WithTools`: the framework unions tool lists without deduplicating, so they would reach the model twice.
+`McpScope.CreateContextProvider()` contributes the management tools — `ListMcpServers` (status), `DescribeMcpServer` (export tool-capability prompts), `LoadMcpServers` (install & connect), `UnloadMcpServer` (tear down mid-session), and the four reading tools `ListMcpResources` / `ReadMcpResource` / `ListMcpPrompts` / `GetMcpPrompt` — plus the tools of every connected server. Do not also register them with `SetTools`: the framework unions tool lists without deduplicating, so they would reach the model twice.
 
 Adding or reconfiguring a server is always offered as a tool; whether a call runs is decided at call time by the session's permission mode and the host's rules. Those actions are `Curate`, so `Auto` and `AutoEdit` ask about them (`Manual` asks about every non-read call) and an unanswerable prompt denies; a refusal names the mode or rule that blocked it. A granted view registers only the reading tools (`McpAgentToolkit.ReadToolNames`), because loading installs software and unloading tears down a connection the parent may still be using.
 
-`WithServers(...)` pre-registers the configurations the Agent may load by name; `LoadAsync` and `AddAsync` also record whatever they are given, so a host that only loads directly still ends up with a reloadable set.
+`SetServers(...)` pre-registers the configurations the Agent may load by name; `LoadAsync` and `AddAsync` also record whatever they are given, so a host that only loads directly still ends up with a reloadable set.
 
 ### Global status VM (`McpStatusViewModel`)
 
-Bind `McpScope.Status`: per-server `Name` / `StateText` (NotStarted / Installing / Connecting / Connected / Error) / `ToolCount` / `Error`, plus aggregates `ConnectedCount` / `ErrorCount` / `WorkingCount`. Updates marshal to the UI thread via `WithSynchronizationContext`.
+Bind `McpScope.Status`: per-server `Name` / `StateText` (NotStarted / Installing / Connecting / Connected / Error) / `ToolCount` / `Error`, plus aggregates `ConnectedCount` / `ErrorCount` / `WorkingCount`. Updates marshal to the UI thread via `SetSynchronizationContext`.
 
 ## Dependency injection
 
@@ -532,7 +535,7 @@ services.AddVeloxDev(workflow =>
 });
 ```
 
-An explicit `With*` call wins, and an unbound tree keeps the standard behaviour. Agent-started compiled runs open a normal run scope, so `RuntimeServices` capabilities (gate, observer, retry, error sink, compensation, checkpoint store, `RuntimeOptions`) reach them without `WithSessionConfiguration`.
+An explicit `Set*` call wins, and an unbound tree keeps the standard behaviour. Agent-started compiled runs open a normal run scope, so `RuntimeServices` capabilities (gate, observer, retry, error sink, compensation, checkpoint store, `RuntimeOptions`) reach them without `SetSessionConfiguration`.
 
 ### Session messages
 
@@ -542,7 +545,7 @@ The seams are graph-scoped singletons: a session is a value passed through them,
 
 ### Agent and chat wrappers
 
-`scope.CreateAgent(chatClient, options)` resolves `IAgentFactory` when present, otherwise builds the agent through `AsAIAgent`, and always attaches the scope pipeline. Chat interceptors and the model selector only run when the client is wrapped — `CreateAgent` does that through `WithAgentSession`; a host building its own agent calls `chatClient.WithAgentSession(scope).AsAIAgent(...)`.
+`scope.CreateAgent(chatClient, options)` resolves `IAgentFactory` when present, otherwise builds the agent through `AsAIAgent`, and always attaches the scope pipeline. Chat interceptors and the model selector only run when the client is wrapped — `CreateAgent` does that through `SetAgentSession`; a host building its own agent calls `chatClient.SetAgentSession(scope).AsAIAgent(...)`.
 
 ### Forking and queued input
 

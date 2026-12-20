@@ -101,17 +101,7 @@ public sealed class SubAgentAgentContextProvider : AIContextProvider
 
     private static string? BuildInstructions(SubAgentAgentToolkit toolkit)
     {
-        var standing = toolkit.BuildPromptContext();
         var live = toolkit.BuildRosterBlock();
-
-        var text = new StringBuilder();
-        if (!string.IsNullOrWhiteSpace(standing)) text.AppendLine(standing.TrimEnd());
-        if (!string.IsNullOrWhiteSpace(live))
-        {
-            if (text.Length > 0) text.AppendLine();
-            text.AppendLine(live.TrimEnd());
-        }
-
-        return text.Length == 0 ? null : text.ToString();
+        return string.IsNullOrWhiteSpace(live) ? null : live.TrimEnd();
     }
 }

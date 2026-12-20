@@ -49,10 +49,10 @@ public class DispatchFailureTests
                     Interlocked.Increment(ref rebuilds);
             };
 
-            await Task.Run(() => scope.WithMaxToolCalls(5));
+            await Task.Run(() => scope.SetMaxToolCalls(5));
             Assert.AreEqual(0, Volatile.Read(ref rebuilds), "the rebuild never ran, so nothing was rebuilt");
 
-            await Task.Run(() => scope.WithMaxToolCalls(7));
+            await Task.Run(() => scope.SetMaxToolCalls(7));
             Assert.AreEqual(1, Volatile.Read(ref rebuilds), "a later change must still rebuild");
         }
     }
@@ -67,7 +67,7 @@ public class DispatchFailureTests
         var mcp = new McpScope();
         mcp.SeedLoadedTools("seeded", [AIFunctionFactory.Create(() => "ok", "seeded_tool")]);
         using var context = new SingleThreadContext();
-        mcp.WithSynchronizationContext(context);
+        mcp.SetSynchronizationContext(context);
 
         var row = new McpServerMemberViewModel(mcp, mcp.Status.Servers.Single());
         row.RebuildTools();

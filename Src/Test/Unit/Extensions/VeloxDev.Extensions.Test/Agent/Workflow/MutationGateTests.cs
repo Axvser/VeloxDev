@@ -61,9 +61,9 @@ public class MutationGateTests
 
         // Two separate scopes, two separate toolkits — only the tree is shared.
         var first = new WorkflowAgentScope(tree)
-            .WithTools("probe", [AIFunctionFactory.Create(probe.RunAsync, "GateProbe")]);
+            .SetTools("probe", [AIFunctionFactory.Create(probe.RunAsync, "GateProbe")]);
         var second = new WorkflowAgentScope(tree)
-            .WithTools("probe", [AIFunctionFactory.Create(probe.RunAsync, "GateProbe")]);
+            .SetTools("probe", [AIFunctionFactory.Create(probe.RunAsync, "GateProbe")]);
 
         var running = Task.Run(() => Invoke(first));
         Assert.IsTrue(probe.Entered.Wait(TimeSpan.FromSeconds(5)), "the first call never reached the tool body");

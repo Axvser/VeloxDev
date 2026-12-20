@@ -17,11 +17,11 @@ namespace VeloxDev.AI.Skills;
 /// exposes each one as a bindable, individually switchable <see cref="SkillStatusViewModel"/>, and
 /// renders the two prompt shapes a skill can take.
 /// <para>
-/// <b>Two shapes, decided by origin.</b> Skills embedded in the assembly are architectural prompt text:
-/// when enabled, their body is injected in full. Skills read from disk follow the Agent Skills
-/// convention and are <i>advertised</i> only — name and description reach the prompt, and the body is
-/// fetched on demand through the <c>load_skill</c> tool. That keeps a large external skill library from
-/// costing every turn.
+/// <b>Two shapes, decided by origin.</b> Sources declaring <see cref="SkillSourceKind.Embedded"/> are
+/// prompt text: when enabled, their body is injected in full. Sources declaring
+/// <see cref="SkillSourceKind.File"/> follow the Agent Skills convention and are <i>advertised</i> only —
+/// name and description reach the prompt, and the body is fetched on demand through the <c>load_skill</c>
+/// tool. The library ships no built-in skill corpus; all skills come from host sources.
 /// </para>
 /// <para>
 /// <b>Versioning.</b> <see cref="Version"/> advances whenever the discovered set or any skill's enabled
@@ -81,7 +81,7 @@ public class SkillScope
     public AgentLanguages PromptLanguage { get; private set; } = AgentLanguages.English;
 
     /// <summary>Sets the language skill text is rendered and read in. Advances <see cref="Version"/>.</summary>
-    public SkillScope WithPromptLanguage(AgentLanguages language)
+    public SkillScope SetPromptLanguage(AgentLanguages language)
     {
         if (PromptLanguage == language) return this;
         PromptLanguage = language;
@@ -95,26 +95,19 @@ public class SkillScope
     /// </summary>
     /// <param name="policy">
     /// How the contributed tools should behave. Omit for standalone use: the provider then builds a
-    /// thread-only policy from this scope's own <see cref="WithSynchronizationContext"/>. A composing
+    /// thread-only policy from this scope's own <see cref="SetSynchronizationContext"/>. A composing
     /// host passes <i>its</i> policy instead, so its budgets, callbacks and side effects still apply —
     /// and must pass the same instance it gives every other source, or the call counts diverge.
     /// </param>
-    /// <param name="embeddedCorpusDelivered">
-    /// <c>true</c> when the prompt the model is reading already carries the embedded corpus, so this
-    /// provider must state the difference rather than the corpus itself — see
-    /// <see cref="BuildWithdrawnBlock"/>. The workflow scope sets it when its static skeleton was built
-    /// before skills were attached.
-    /// </param>
     public AIContextProvider CreateContextProvider(
-        ToolPipeline? tools = null, AgentPipeline? pipeline = null, bool embeddedCorpusDelivered = false,
-        bool contributeTools = true)
-        => new SkillAgentContextProvider(this, tools, pipeline, embeddedCorpusDelivered, contributeTools);
+        ToolPipeline? tools = null, AgentPipeline? pipeline = null, bool contributeTools = true)
+        => new SkillAgentContextProvider(this, tools, pipeline, contributeTools);
 
     /// <summary>
     /// Optional UI thread context. When registered, discovery results and enabled-flag changes marshal to
     /// it, so a host can bind <see cref="Status"/> from the UI thread.
     /// </summary>
-    public SkillScope WithSynchronizationContext(SynchronizationContext? context)
+    public SkillScope SetSynchronizationContext(SynchronizationContext? context)
     {
         UIContext = context;
         return this;
@@ -128,7 +121,7 @@ public class SkillScope
     /// exist yet — it is examined by <see cref="Refresh"/>.
     /// </summary>
     /// <param name="path">Root directory holding the skill folders.</param>
-    public SkillScope WithSkillRoot(string path)
+    public SkillScope SetSkillRoot(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
             throw new ArgumentException("A skill root path is required.", nameof(path));
@@ -137,12 +130,12 @@ public class SkillScope
             ? Path.GetFullPath(path)
             : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, path));
 
-        return WithSource(new FileSkillSource(full));
+        return SetSource(new FileSkillSource(full));
     }
 
     /// <summary>Adds a skill source. Sources are consulted in registration order; the first one to
     /// declare a given name owns it.</summary>
-    public SkillScope WithSource(ISkillSource source)
+    public SkillScope SetSource(ISkillSource source)
     {
         if (source is null) throw new ArgumentNullException(nameof(source));
         lock (_gate) _sources.Add(source);
@@ -251,48 +244,6 @@ public class SkillScope
     }
 
     /// <summary>
-    /// The counterpart of <see cref="BuildEmbeddedBlock"/> for a prompt that already carries the corpus
-    /// somewhere else — the workflow scope's static skeleton, whenever a host built it before attaching
-    /// skills. That skeleton is frozen into the agent's own instructions at construction; the corpus in it
-    /// cannot be recalled, so this provider names the <i>difference</i> instead: the skills switched off
-    /// since, whose text the model can still read above and must now disregard.
-    /// <para>
-    /// The alternative — contributing nothing — would make <see cref="SetEnabled"/> a silent no-op on such
-    /// a scope: it would report success while the model kept following the disabled document. Empty while
-    /// nothing has drifted, which is the ordinary state and costs no tokens.
-    /// </para>
-    /// <para>
-    /// File skills never appear here: they are advertised rather than injected, so switching one off just
-    /// removes it from the advertisement — there is no text to withdraw.
-    /// </para>
-    /// <para>
-    /// The block is English regardless of <paramref name="language"/>; the parameter is retained for
-    /// source compatibility.
-    /// </para>
-    /// </summary>
-    public string BuildWithdrawnBlock(AgentLanguages language)
-    {
-        // Every embedded skill, enabled or not, is in the frozen corpus: the skeleton reads the documents
-        // off disk rather than the switch state. So what has to be withdrawn is exactly what is switched
-        // off now, whether it was switched off before or after that render.
-        var withdrawn = Status.Snapshot
-            .Where(s => s.Source == SkillSourceKind.Embedded && !s.IsActive)
-            .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
-        if (withdrawn.Length == 0) return string.Empty;
-
-        var sb = new StringBuilder();
-        sb.AppendLine("## Skill changes since this prompt was built");
-        sb.AppendLine();
-        sb.AppendLine("The skill documents earlier in this prompt were captured when the session started. These are no longer enabled — disregard their instructions:");
-        sb.AppendLine();
-        foreach (var skill in withdrawn)
-            sb.AppendLine($"- `{skill.Name}`");
-        return sb.ToString();
-    }
-
-    /// <summary>
     /// An advertisement block — each enabled file skill's name and description — plus the instruction to
     /// load a skill's body before following it. The text follows the Agent Skills convention so a model
     /// trained on that convention recognises it.
@@ -372,7 +323,7 @@ public class SkillScope
     {
         var view = new SkillScope { _narrow = new HashSet<string>(allowed, StringComparer.OrdinalIgnoreCase) };
         lock (_gate) view._sources.AddRange(_sources);
-        view.WithPromptLanguage(PromptLanguage);
+        view.SetPromptLanguage(PromptLanguage);
         view.Apply(_discovered, _owners);
         return view;
     }

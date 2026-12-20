@@ -162,7 +162,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 
     // ────────────────────────── Reverse Broadcast ──────────────────────────
 
-    [Description("Executes ReverseBroadcastCommand on a node to trigger ReceiveCommand on upstream (source) nodes, and waits until the reverse-broadcast command completes (upstream dispatch itself is fire-and-forget). Disabled by default: requires WithAllowNodeExecution(true).")]
+    [Description("Executes ReverseBroadcastCommand on a node to trigger ReceiveCommand on upstream nodes, waiting for completion; upstream dispatch is fire-and-forget. Requires host node-execution enablement.")]
     private async Task<string> ReverseBroadcastNode(
         [Description("Node index.")] int nodeIndex,
         [Description("Optional parameter.")] string? parameter = null,
@@ -170,7 +170,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         CancellationToken cancellationToken = default)
     {
         if (!_scope.AllowNodeExecution)
-            return Error("ReverseBroadcastNode is disabled by host policy. The host must enable node execution via WithAllowNodeExecution(true).");
+            return Error("ReverseBroadcastNode is disabled by host policy. The host must enable node execution via SetAllowNodeExecution(true).");
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
         try
         {

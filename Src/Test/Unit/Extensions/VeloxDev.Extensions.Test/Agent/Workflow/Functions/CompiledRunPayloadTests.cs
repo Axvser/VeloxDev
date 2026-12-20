@@ -86,7 +86,7 @@ public class CompiledRunPayloadTests
             node.SetHelper(new StubPythonHelper { CancelAtInvocation = 1 });
 
         var startIndex = session.Tree.Nodes.ToList().FindIndex(n => n is ControllerViewModel);
-        var scope = session.Tree.AsAgentScope().WithAllowNodeExecution(true);
+        var scope = session.Tree.AsAgentScope().SetAllowNodeExecution(true);
 
         var started = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "StartCompiledWorkflow",
             ("startNodeIndex", startIndex)));

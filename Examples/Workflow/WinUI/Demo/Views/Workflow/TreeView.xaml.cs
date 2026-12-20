@@ -602,7 +602,7 @@ namespace Demo.Views
             VetoFrameworkGestures(ViewModel);
             if (ViewModel.GetHelper() is AgentHelper helper)
             {
-                helper.Mcp.WithSynchronizationContext(SynchronizationContext.Current);
+                helper.Mcp.SetSynchronizationContext(SynchronizationContext.Current);
                 _ = helper.LoadMcpServersAsync();
             }
             ViewModel.Layout.UpdateCommand.Execute(null);

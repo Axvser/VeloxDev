@@ -30,7 +30,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 {
     // ────────────────────────── Compiler Functions ──────────────────────────
 
-    [Description("Compiles the workflow sub-graph from a node and returns the compiled plan: mode, capabilities, plan nodes in drive order, edges (condition/back-edge flags, route keys), loop regions, and every node's plan (order, join policy, loop placement). role=Root (default) compiles downstream from the start node; role=Terminal compiles the ancestor cone that computes that node as the result. mode=Auto (default) analyzes the shape; pass Pnfj, SeriesParallel, Dag or Cyclic to request one. maxLoopIterations caps loop regions that declare no own limit (default 8). Compiling sends the NodeCompiled observation; the engine reads identity from the plan.")]
+    [Description("Compiles the workflow sub-graph from a node and returns the plan: mode, capabilities, nodes in drive order, edges, loop regions and per-node plans. role=Root (default) compiles downstream; role=Terminal compiles the node's ancestor cone. mode=Auto (default) analyzes the shape, or pass Pnfj, SeriesParallel, Dag or Cyclic. maxLoopIterations defaults to 8.")]
     private Task<string> CompileWorkflow(
         [Description("Node index of the compile entry point (usually the controller/entry node).")] int startNodeIndex,
         [Description("Root (default) compiles downstream from the node; Terminal compiles the ancestor cone that computes this node.")] string role = "Root",
@@ -116,7 +116,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }
     }
 
-    [Description("Returns the plan of the most recent CompileWorkflow / CompileNodeResult compile WITHOUT recompiling: mode, capabilities, every node's plan (order, join policy, activation mask, SCC, loop path / region ids), edges (keys, condition and back-edge flags, route keys) and loop regions (body, back edges, entries, policy). Use InspectEngineGraph for the executor-facing dense engine ids.")]
+    [Description("Returns the plan of the most recent CompileWorkflow or CompileNodeResult call without recompiling: mode, capabilities, node plans, edges and loop regions.")]
     private string InspectPlan()
     {
         if (_lastCompiledGraph?.Plan is not { } plan)
@@ -136,7 +136,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }.ToJson();
     }
 
-    [Description("Returns the immutable engine graph the executor schedules from: engine nodes (id, order, join policy, incoming/outgoing edge ids, input nodes, slots, loop path, region ids), engine slots (owner node, role, channel, edges), engine edges (sender/receiver engine node ids and slots, conditional/back-edge/validation flags, owning region) and loop regions. Engine ids are dense indexes (node id = index in plan nodes); use them when a run's observations or a plan need mapping to engine ids. Requires a prior CompileWorkflow / CompileNodeResult.")]
+    [Description("Returns the executor-facing engine graph: engine nodes, slots, edges and loop regions with dense engine ids. Requires a prior CompileWorkflow or CompileNodeResult.")]
     private string InspectEngineGraph()
     {
         if (_lastCompiledGraph?.Plan is not { } plan)
@@ -384,7 +384,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         {
             var byteCount = Encoding.UTF8.GetByteCount(json);
             if (byteCount > maxBytes)
-                return Error($"The workflow document is {byteCount} bytes, over the {maxBytes}-byte limit (WorkflowFileMaxBytes). Raise it with WithWorkflowFileMaxBytes or use a smaller document.");
+                return Error($"The workflow document is {byteCount} bytes, over the {maxBytes}-byte limit (WorkflowFileMaxBytes). Raise it with SetWorkflowFileMaxBytes or use a smaller document.");
         }
 
         try
@@ -405,7 +405,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }
     }
 
-    [Description("Writes the current workflow to a file under the host-configured workflow directory. The host must call WithWorkflowDirectory, otherwise this tool is absent. The path is relative, the write is atomic, a per-file .lock stops two processes writing the same file at once, and an existing file is kept as <path>.bak by default. Use this for documents larger than the result cap.")]
+    [Description("Writes the current workflow to a file under the host-configured workflow directory. The host must call SetWorkflowDirectory, otherwise this tool is absent. The path is relative, the write is atomic, a per-file .lock stops two processes writing the same file at once, and an existing file is kept as <path>.bak by default. Use this for documents larger than the result cap.")]
     private async Task<string> SaveWorkflowToFile(
         [Description("Relative path under the workflow directory, e.g. 'graph.json'.")] string path,
         [Description("compact | indented. Default compact.")] string format = "compact",
@@ -557,7 +557,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
                 if (length > maxBytes)
                     return (null,
                         $"The workflow file is {length} bytes, over the {maxBytes}-byte limit "
-                        + "(WorkflowFileMaxBytes). Raise it with WithWorkflowFileMaxBytes or use a smaller file.");
+                        + "(WorkflowFileMaxBytes). Raise it with SetWorkflowFileMaxBytes or use a smaller file.");
             }
 
             return (File.ReadAllText(full), null);
@@ -574,7 +574,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         if (_scope.WorkflowDirectory is not { } root)
         {
             error = Error(
-                "No workflow directory is configured on the scope. The host must call WithWorkflowDirectory.");
+                "No workflow directory is configured on the scope. The host must call SetWorkflowDirectory.");
             return false;
         }
 

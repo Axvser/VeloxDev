@@ -39,7 +39,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     /// NOT auto-broadcast (the engine owns downstream dispatch). This is the chain-level entry,
     /// distinct from <see cref="ExecuteNode"/> (node-level EXEC via ReceiveCommand).
     /// </summary>
-    [Description("Runs the compiled workflow (chain-level execution) from a start node, typically a controller. Compiles the reachable sub-graph, creates a runtime session (IRuntimeContext), and drives the whole chain via the execution engine — the chain-level execution entry. Nodes execute their ReceiveAsync with an IRuntimeContext (compiled-step semantics; no auto-broadcast — the engine drives the chain). Returns the session outcome: runStatus (Completed/Stopped), outcome (Completed/Cancelled/Failed — the precise reading, since runStatus has to share 'Stopped' between a failure and a cancellation), execution log, final data, attempts, whether it ended with an error, failures (the same failures as records: phase/level/message/attempt/order), and logFile (an absolute path, present only when the host sent the lines to a file — open it with your own file tool to read the whole log rather than the returned excerpt). Disabled by default: requires WithAllowNodeExecution(true).")]
+    [Description("Runs the compiled workflow from a start node. Compiles the reachable sub-graph, creates an IRuntimeContext session, and drives the chain via the execution engine (no auto-broadcast). Returns runStatus, outcome, logs, final data, attempts, endedWithError, failures and logFile. Requires host node-execution enablement.")]
     private Task<string> RunCompiledWorkflow(
         [Description("Node index of the compile entry point (usually a controller).")] int startNodeIndex,
         [Description("Optional seed payload injected into the runtime session (becomes the run's entry seed).")] string? seed = null,
@@ -47,7 +47,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         CancellationToken cancellationToken = default)
         => RunCompiledRoleAsync(startNodeIndex, CompileRole.Root, nameof(RunCompiledWorkflow), seed, timeoutMs, cancellationToken);
 
-    [Description("Computes a node's RESULT in isolation (Terminal role): discovers the node's ancestor cone — all upstream producers feeding it, traced backward from its input slots — and drives it with the execution engine from the cone's own entry frontier, so no controller/start node is needed. Routers inside the cone KEEP real branch selection: only the branch leading to this node is compiled, so the result exactly matches a normal run that took that branch. IMPORTANT error contract: if a router on the cone actually selects a SIBLING branch at runtime, the target is NOT reached — the tool returns status:error with message naming the target ('... was NOT reached ... No result was produced.') and no data; never treat another branch's final payload as this node's result. Returns targetReached:true when the node was driven. Disabled by default: requires WithAllowNodeExecution(true).")]
+    [Description("Computes one node's result in isolation (Terminal role) from its ancestor cone and entry frontier. Routers on the cone keep real branch selection; if a router selects a sibling branch at runtime the target is not reached and the tool returns an error naming the target. Returns targetReached:true when the node was driven. Requires host node-execution enablement.")]
     private Task<string> GetNodeResult(
         [Description("Node index whose result to compute (its output becomes the run's final data).")] int nodeIndex,
         [Description("Optional seed payload injected into the runtime session (becomes the run's entry seed).")] string? seed = null,
@@ -55,13 +55,13 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         CancellationToken cancellationToken = default)
         => RunCompiledRoleAsync(nodeIndex, CompileRole.Terminal, nameof(GetNodeResult), seed, timeoutMs, cancellationToken);
 
-    [Description("Starts a compiled workflow run (chain-level, same compile + engine path as RunCompiledWorkflow) and returns AT ONCE with a handle, instead of waiting for the run to end. Use it when the run may be long or may need holding: the handle is what PauseCompiledRun / ResumeCompiledRun / StopCompiledRun / GetCompiledRunStatus take. The run keeps going on the host's thread while you do other things — status is polled with GetCompiledRunStatus, whose 'outcome' tells you how it ended. Disabled by default: requires WithAllowNodeExecution(true).")]
+    [Description("Starts a compiled workflow run and returns immediately with a handle for PauseCompiledRun, ResumeCompiledRun, StopCompiledRun and GetCompiledRunStatus. Requires host node-execution enablement.")]
     private Task<string> StartCompiledWorkflow(
         [Description("Node index of the compile entry point (usually a controller).")] int startNodeIndex,
         [Description("Optional seed payload injected into the runtime session (becomes the run's entry seed).")] string? seed = null)
         => StartCompiledAsync(startNodeIndex, seed, resume: false, nameof(StartCompiledWorkflow));
 
-    [Description("Starts a compiled run that CARRIES ON from the last place a previous run left in the checkpoint store that run wrote to, instead of starting over: the nodes that place records as done are not driven again and what they produced is restored for the nodes behind them. Returns a handle at once, exactly like StartCompiledWorkflow. Use it after a run was stopped (StopCompiledRun) or ended badly, once whatever it needed has been fixed. Errors when there is no checkpoint to carry on from — run the workflow once first. Disabled by default: requires WithAllowNodeExecution(true).")]
+    [Description("Starts a compiled run that continues from the last checkpoint: nodes recorded as done are not driven again. Returns a handle like StartCompiledWorkflow. Errors when no checkpoint exists. Requires host node-execution enablement.")]
     private Task<string> ContinueCompiledWorkflow(
         [Description("Node index of the compile entry point (usually a controller) — the same graph the checkpoint was taken over.")] int startNodeIndex,
         [Description("Optional seed payload injected into the runtime session.")] string? seed = null)
@@ -71,7 +71,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     private async Task<string> StartCompiledAsync(int nodeIndex, string? seed, bool resume, string toolName)
     {
         if (!_scope.AllowNodeExecution)
-            return Error($"{toolName} is disabled by host policy. The host must enable node execution via WithAllowNodeExecution(true).");
+            return Error($"{toolName} is disabled by host policy. The host must enable node execution via SetAllowNodeExecution(true).");
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
 
         try
@@ -152,7 +152,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         return new VeloxJsonObject { ["status"] = "ok", ["count"] = arr.Count, ["runs"] = arr }.ToJson();
     }
 
-    [Description("Retires every finished compiled run handle this scope holds, releasing the run's task and cancellation source. Running handles are left alone. Use after collecting a run's status if you do not intend to ask again.")]
+    [Description("Releases every finished compiled-run handle; running handles are left alone.")]
     private string ClearFinishedRuns()
     {
         var removed = 0;
@@ -218,7 +218,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }
     }
 
-    [Description("Reports on a run started by StartCompiledWorkflow / ContinueCompiledWorkflow: isRunning, runStatus, outcome (Completed / Cancelled / Failed — the precise reading, since runStatus shares 'Stopped' between a failure and a cancellation), isPaused, attempts, endedWithError, the final data, failures (the failures the run recorded, as records: phase / level / message / attempt / order), the last lines of the log, and logFile (an absolute path when the host sent the lines to a file — open it with your own file tool for the whole log). Also the way to learn a run has finished: a completed run's outcome stops being 'Unknown'. A payload over maxDataChars is split: data becomes {status:'truncated', dataOffset, maxChars, totalLength, hash, chunk, nextOffset} and you pass nextOffset back as dataOffset until nextOffset is null; concatenate the chunks in order to rebuild the canonical JSON, and compare hash if you suspect it changed. A finished run is retired only after its final data chunk has been delivered (or its data already fits); a run abandoned half-read stays listed until ClearFinishedRuns.")]
+    [Description("Reports on a compiled run from StartCompiledWorkflow or ContinueCompiledWorkflow: isRunning, runStatus, outcome (Completed/Cancelled/Failed), isPaused, attempts, endedWithError, data, failures, log tail and logFile. Data over maxDataChars is split into {status:'truncated', dataOffset, maxChars, totalLength, hash, chunk, nextOffset}; pass nextOffset as dataOffset and concatenate chunk. A finished run is retired after its final chunk is delivered.")]
     private string GetCompiledRunStatus(
         [Description("The handle returned when the run was started.")] string handle,
         [Description("Maximum characters of the final data payload per reply. 0 = no cap.")] int maxDataChars = 16384,
@@ -303,7 +303,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         int nodeIndex, CompileRole role, string toolName, string? seed, int? timeoutMs, CancellationToken ct)
     {
         if (!_scope.AllowNodeExecution)
-            return Error($"{toolName} is disabled by host policy. The host must enable node execution via WithAllowNodeExecution(true).");
+            return Error($"{toolName} is disabled by host policy. The host must enable node execution via SetAllowNodeExecution(true).");
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
 
         try

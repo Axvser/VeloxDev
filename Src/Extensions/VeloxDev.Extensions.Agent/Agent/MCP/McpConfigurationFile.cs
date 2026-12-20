@@ -21,7 +21,7 @@ namespace VeloxDev.AI.MCP;
 /// <para>
 /// Supported fields: <c>command</c>, <c>args</c>, <c>env</c>, <c>cwd</c>, <c>url</c>, <c>type</c>,
 /// <c>headers</c>, <c>description</c>, <c>disabled</c>. Unknown fields are ignored; a <c>disabled</c>
-/// entry is skipped. The result is intended for <see cref="McpScope.WithServers"/> or
+/// entry is skipped. The result is intended for <see cref="McpScope.SetServers"/> or
 /// <see cref="McpScope.LoadAsync"/>; it is not read from a file automatically.
 /// </para>
 /// </remarks>

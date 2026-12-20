@@ -5,7 +5,7 @@ namespace VeloxDev.AI;
 
 /// <summary>Handles the <c>RequestConfirmation</c> interaction tool for every scope over a bound tree.</summary>
 /// <remarks>
-/// Register one through the tree's graph scope. An explicitly registered <c>WithConfirmationHandler</c>
+/// Register one through the tree's graph scope. An explicitly registered <c>SetConfirmationHandler</c>
 /// delegate still wins; without either, the tool is not offered.
 /// </remarks>
 public interface IAgentConfirmationHandler
@@ -17,7 +17,7 @@ public interface IAgentConfirmationHandler
 
 /// <summary>Handles the <c>RequestSelection</c> interaction tool for every scope over a bound tree.</summary>
 /// <remarks>
-/// Register one through the tree's graph scope. An explicitly registered <c>WithSelectionHandler</c>
+/// Register one through the tree's graph scope. An explicitly registered <c>SetSelectionHandler</c>
 /// delegate still wins; without either, the tool is not offered.
 /// </remarks>
 public interface IAgentSelectionHandler

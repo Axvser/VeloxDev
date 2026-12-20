@@ -68,7 +68,7 @@ csproj 的 `PackageReference` 只有 MSTest / Newtonsoft.Json / coverlet 这几�
 | `RecordingChatClient` / `OfflineAgent.RunOnce` | `Agent/Workflow/RecordingChatClient.cs` 的 `RecordingChatClient` / `RunOnce` | 记录型 `IChatClient`：跑一次真 agent，把 `ChatOptions.Tools` 的名字与所有系统文本录下来。用来断言**模型实际被喂了什么**，而不是「provider 说自己会喂什么」。**共享替身文件之一**（另一个是下面那个）—— 见 §六 |
 | `InstantChatClient` / `GateChatClient` / `ToolCallingChatClient` / `FaultingChatClient` / `CountingUIContext` / `SubAgentFixture` | `Agent/SubAgents/` 下各自的 `.cs` 文件 | 子代理专用的整套离线替身，一文件一个类型：立即答完 / 卡在 `TaskCompletionSource` 上等测试放行（并发、超时、取消全靠它）/ 第二轮往返时回一个指定名字的工具调用（于是轮询路径能离线穿过真 agent）/ 抛异常 / 记录线程 id 的 `SynchronizationContext` / 组装 `WorkflowAgentScope` + 父 `SubAgentScope` + 按名调工具的入口。**`GateChatClient.WaitForCalls` 与 `SubAgentFixture.WaitFor` 都是 `Thread.Sleep(5)` 轮询、超时 5000 ms**，所以在无 key 的机器上跑全量时它们会成为本模块唯一的真实等待（见 §四） |
 
-`SubAgentFixture` 的构造器收 `client` / `factory` / `ui` / `maxToolCalls` / `maxDepth` / `spawnBudget` / `skills` / `mcp` / `customTools`，并在挂子代理**之前**按 `WithSkills` → `WithMcps` → `WithTools` 的顺序装到父 scope 上 —— 顺序是契约，窄化在 spawn 时读的是父**当时**的配置。同一文件里还有一组**探针**（不是替身，但只有这里能写）：`SurfaceOf` / `SubAgentSurfaceOf` / `SkillSurfaceOf` / `McpSurfaceOf` / `CustomSurfaceOf` / `PromptOf` / `ProviderToolOf` / `SubAgentToolOf`。前几个问的是「这个 scope **真正**提供哪些工具名」，后几个取出具体的 provider 工具与实际拼出的提示词 —— 于是「窄化」可以被断言在**孩子的真实能力面**上，而不是视图自己的记账上。**它们都是按具体 provider 类型分叉的 `switch`，不是对 `AIContextProvider` 的多态调用** —— `BuildContext()` 是各子系统 provider 自己的 `internal`，基类上没有。
+`SubAgentFixture` 的构造器收 `client` / `factory` / `ui` / `maxToolCalls` / `maxDepth` / `spawnBudget` / `skills` / `mcp` / `customTools`，并在挂子代理**之前**按 `SetSkills` → `SetMcps` → `SetTools` 的顺序装到父 scope 上 —— 顺序是契约，窄化在 spawn 时读的是父**当时**的配置。同一文件里还有一组**探针**（不是替身，但只有这里能写）：`SurfaceOf` / `SubAgentSurfaceOf` / `SkillSurfaceOf` / `McpSurfaceOf` / `CustomSurfaceOf` / `PromptOf` / `ProviderToolOf` / `SubAgentToolOf`。前几个问的是「这个 scope **真正**提供哪些工具名」，后几个取出具体的 provider 工具与实际拼出的提示词 —— 于是「窄化」可以被断言在**孩子的真实能力面**上，而不是视图自己的记账上。**它们都是按具体 provider 类型分叉的 `switch`，不是对 `AIContextProvider` 的多态调用** —— `BuildContext()` 是各子系统 provider 自己的 `internal`，基类上没有。
 
 **工具是按公共注册路径调的，不是反射**：`Agent/Workflow/Functions/WorkflowLifecycleFidelityTests.cs` 的辅助方法注释写明走 `scope.ProvideTools()` → `AIFunction.InvokeAsync`，「the same route an AI host uses — not by reflecting into private methods」。
 
@@ -191,7 +191,7 @@ Check the source index, length, and the array's lower bounds. (Parameter 'source
 
 **另一处独立缺陷（仍未修）**：`WorkflowAgentToolkit` 用 `context.ExecutionGate ??= run.Gate;` 挂门，而 `WorkflowDemoSession` 已在自己的配置里写过 `context.ExecutionGate = Gate;`。配置顺序是「宿主自己的设置在先」，所以 `??=` **永远不生效** —— `PauseCompiledRun`/`ResumeCompiledRun` 作用的是 `run.Gate`，引擎等的却是会话那把门。两个工具都报 ok、`isPaused` 也如实反映 `run.Gate`，**但运行根本没被停住**。
 
-`SubAgentLiveTests` 走**真实模型**（从环境变量 `API_KEY_DEEPSEEK` 取 key），其中 `ARealModel_DelegatesAReadHeavyTask_WithoutBeingToldTo` 断言的是**不被指示时的默示委派** —— 它是这条的唯一覆盖，没有同族那样的兜底（同族其它几条在「这次没派子代理」时会 `Assert.Inconclusive`，把这件事推给 `ARealModel_DispatchesAChildAtAll`，而那条测的是**明确要求时**的委派，是另一件事）。它**同一场景跑 3 次、任一次委派即通过**：指令真的变弱时三次全会失败；单次失手不再把套件染红。失败信息带上每一次的工具调用数、读取数与模型回答。
+`SubAgentLiveTests` 走**真实模型**（从环境变量 `API_KEY_DEEPSEEK` 取 key），覆盖明确要求时的派发、子代理执行与回传、参数窄化、任务标题与 token 计量；不覆盖未被指示时的自发派发。
 
 ---
 
@@ -222,7 +222,6 @@ Check the source index, length, and the array's lower bounds. (Parameter 'source
 | `AgentMemberViewModel` / `McpMemberViewModel` / `SkillMemberViewModel` / `ToolMemberViewModel` | `Agent/Dashboard/` 下对应的同名文件 |
 | `AgentEvent` | `Agent/Pipelines/Events/AgentEvent.cs` |
 | `PipelineDispatch` | `Agent/Pipelines/PipelineDispatch.cs` |
-| `AgentEmbeddedResources` | `Agent/AgentEmbeddedResources.cs` |
 | `AgentEx` | `AgentEx.cs` |
 | `SkillFrontmatter` | `Agent/Skills/SkillFrontmatter.cs` |
 
@@ -230,9 +229,8 @@ Check the source index, length, and the array's lower bounds. (Parameter 'source
 
 **子代理那一批的边界**：`Agent/SubAgents/` 里**没有**任何类型落进上表 —— 包括内部的 `SubAgentScope` / `SubAgentAgentToolkit` / `SubAgentAgentContextProvider`，它们因 `InternalsVisibleTo` 被直接构造。真正按名零引用的是几个 `internal`：`ChildBriefing`、`SubAgentEntry`、`ToolCallLedger`。前两个是纯粹的载体（没有行为可断言，它们的字段经由 `SubAgentSummary` 与面板行被检查），**`ToolCallLedger` 不是缺口而是刻意的** —— 它的每一条性质都由 `SubAgentBudgetTests` 从 `SubAgentScope` 那一侧钉住（一口锅、沿路径递减、`ResetChain` 只向上）。它不该有单独的测试类：那会变成「账本自己说自己」，而既有断言的价值正在于从不直接读账本。
 
-**不能离线证明的事集中在 `SubAgentLiveTests`**（类注释在 `Agent/SubAgents/SubAgentLiveTests.cs`），覆盖以下几件事：工具描述够不够清楚、模型会不会真的调用 `SpawnSubAgent`；被夹紧的孩子会不会**真的去调工具**再汇报（断言里带 `callCount > 0`，因为从零编一个答案能通过任何「回复非空」的断言）；模型会不会**真的去填** `allowedSkills` / `allowedMcpServers`；模型会不会**真的去填** `name`；以及**自发派发** —— 给一个「读一大堆、只要六个词」的合成语料、通篇不提「派发」，模型会不会自己把材料读进一个孩子；最后是 **token 计量**（`ARealChild_ReportsWhatItSpent`）—— 真实 provider 到底报不报用量、MAF 到底聚不聚合到 `AgentResponse.Usage`。自发派发那条问的是「会不会被调用」这一半，其余几条问的是「参数或计量会不会真的到位」。能力轴的参数填充是唯一买不到离线答案的地方 —— 参数描述在人看来通顺、模型却省略掉，而两条轴的默认值（都是**父的全量**）就会静默生效，离线测试全绿。`name` 那条是同一类静默失败，而它更硬一层：`name` 的读者是**人**（面板那一行，见 [`VeloxDev.Extensions.Agent/sub-agents.md`](../VeloxDev.Extensions.Agent/sub-agents.md) §八），所以连「填得对不对」都没有反馈回路可依。
+**不能离线证明的事集中在 `SubAgentLiveTests`**（类注释在 `Agent/SubAgents/SubAgentLiveTests.cs`），覆盖：工具描述够不够清楚、模型被明确要求时会不会调用 `SpawnSubAgent`；被夹紧的孩子会不会**真的去调工具**再汇报（断言里带 `callCount > 0`）；模型会不会**真的去填** `allowedSkills` / `allowedMcpServers`；模型会不会**真的去填** `name`；以及 **token 计量**（`ARealChild_ReportsWhatItSpent`）—— 真实 provider 到底报不报用量、MAF 到底聚不聚合到 `AgentResponse.Usage`。能力轴的默认值都是**父的全量**，模型省略参数时离线测试仍全绿；`name` 的读者是**人**（面板那一行，见 [`VeloxDev.Extensions.Agent/sub-agents.md`](../VeloxDev.Extensions.Agent/sub-agents.md) §八）。
 
-**判据用「工作的目的」**（gather material vs. act），例外是「整个答案是一次调用读出的一个值」；详见 `sub-agents.md` §五之末与 §十。
 
 ---
 
@@ -246,7 +244,7 @@ Check the source index, length, and the array's lower bounds. (Parameter 'source
 | 加一个「卡住 / 放行」的模型替身 | `Agent/SubAgents/SubAgentDoubles.cs` 的 `GateChatClient`（并发、超时、取消全靠它；`WaitForCalls` 同文件） |
 | 造一个父子 scope 现场 | `Agent/SubAgents/SubAgentDoubles.cs` 的 `SubAgentFixture`（`WaitFor` 同文件；`DescendantSubAgents(path)` 拿任意一层孙代理的名册；`skills` / `mcp` / `customTools` 三个可选参数把父装成带能力的宿主） |
 | 断言「窄化真的落到了能力上」 | `Agent/SubAgents/SubAgentDoubles.cs` 的探针组：`SkillSurfaceOf` / `McpSurfaceOf` / `CustomSurfaceOf` / `PromptOf` / `ProviderToolOf` |
-| 加一个带真实语料的能力源 | `Agent/SubAgents/SubAgentCapabilityGrantTests.cs` 的 `EmbeddedSkills()`（库自带的技能）与 `TwoServers()`（`SeedLoadedTools` 假的两个 MCP 服务器） |
+| 加一个带真实语料的能力源 | `Agent/SubAgents/SubAgentCapabilityGrantTests.cs` 的 `EmbeddedSkills()`（`TestSkillSource` 七个测试技能）与 `TwoServers()`（`SeedLoadedTools` 假的两个 MCP 服务器） |
 | 让测试能用生成器类型 | `VeloxDev.Extensions.Test.csproj` 那组生成器引用 |
 | 声明一个生成类型 | `Agent/Workflow/Functions/WorkflowSerializationTests.cs` 的 `TestEnumNode` / `TestRouteKind`（唯一先例） |
 | 等后台线程做完 | `Agent/Workflow/Functions/WorkflowLifecycleFidelityTests.cs` 的 `WaitUntilAsync` |

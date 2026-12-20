@@ -50,7 +50,7 @@ public class McpParameterSwitchTests
         await scope.AddAsync(Config("C:/first"));
         var tool = Tool(scope, "read_file");
 
-        scope.WithServers(Config("C:/second"));
+        scope.SetServers(Config("C:/second"));
 
         Assert.AreEqual(0, connector.Clients[0].Disposals,
             "changing the configuration releases nothing — a server nobody calls must not be reconnected");
@@ -73,7 +73,7 @@ public class McpParameterSwitchTests
         await scope.AddAsync(Config("C:/first"));
         var before = Tool(scope, "read_file");
 
-        scope.WithServers(Config("C:/second"));
+        scope.SetServers(Config("C:/second"));
         var afterTheChange = scope.Version;
 
         await before.InvokeAsync(Args("a.txt"));
@@ -96,7 +96,7 @@ public class McpParameterSwitchTests
         var tool = Tool(scope, "read_file");
 
         connector.Refuse.Add("C:/broken");
-        scope.WithServers(Config("C:/broken"));
+        scope.SetServers(Config("C:/broken"));
 
         var result = await tool.InvokeAsync(Args("a.txt"));
 
@@ -114,7 +114,7 @@ public class McpParameterSwitchTests
             "one configuration is attempted once — a bad one must not turn every later call into another connect");
 
         connector.Refuse.Clear();
-        scope.WithServers(Config("C:/third"));
+        scope.SetServers(Config("C:/third"));
 
         Assert.AreEqual("C:/third:read_file:a.txt", Text(await tool.InvokeAsync(Args("a.txt"))),
             "and a further change is a fresh instruction, tried again");
@@ -132,7 +132,7 @@ public class McpParameterSwitchTests
         var kept = Tool(scope, "read_file");
 
         connector.Tools = _ => ["read_file"];
-        scope.WithServers(Config("C:/second"));
+        scope.SetServers(Config("C:/second"));
         var before = scope.Version;
 
         await kept.InvokeAsync(Args("a.txt"));
@@ -159,7 +159,7 @@ public class McpParameterSwitchTests
         var tool = Tool(scope, "read_file");
 
         connector.Held = "C:/second";
-        scope.WithServers(Config("C:/second"));
+        scope.SetServers(Config("C:/second"));
 
         var calls = Enumerable.Range(0, 4)
             .Select(_ => tool.InvokeAsync(Args("a.txt")).AsTask())
@@ -187,7 +187,7 @@ public class McpParameterSwitchTests
 
         // Point server a at a configuration whose connect blocks, then start the call that must trigger it.
         connector.Held = "C:/a/held";
-        scope.WithServers(Named("a", "C:/a/held"));
+        scope.SetServers(Named("a", "C:/a/held"));
         var blocked = Tool(scope, "a_ping").InvokeAsync(Args("x")).AsTask();
 
         connector.WaitUntilConnecting("C:/a/held");
@@ -240,7 +240,7 @@ public class McpParameterSwitchTests
 
         Assert.AreSame(Tool(scope, "read_file"), childTool, "the view offers the parent's own proxy instance");
 
-        scope.WithServers(Config("C:/second"));
+        scope.SetServers(Config("C:/second"));
 
         Assert.AreEqual("C:/second:read_file:a.txt", Text(await childTool.InvokeAsync(Args("a.txt"))),
             "a call through the view reaches the connection the parent just built");
@@ -260,7 +260,7 @@ public class McpParameterSwitchTests
     public async Task ReconfiguringThroughTheAgentTool_ReleasesTheConnectionItReplaces()
     {
         var connector = new FakeConnector();
-        var scope = Scope(connector).WithConfirmationHandler((_, _) => Task.FromResult(true));
+        var scope = Scope(connector).SetConfirmationHandler((_, _) => Task.FromResult(true));
 
         await scope.AddAsync(Config("C:/first"));
 
@@ -423,7 +423,7 @@ public class McpParameterSwitchTests
     {
         var connector = new FakeConnector();
         var scope = Gated(connector);
-        scope.WithServers(Config("C:/first"));
+        scope.SetServers(Config("C:/first"));
 
         var result = JObject.Parse(SetArguments(scope, Server, """["C:/second"]"""));
 
@@ -468,7 +468,7 @@ public class McpParameterSwitchTests
 
     /// <summary>A scope whose user says yes — enough to reach the changing tools.</summary>
     private static McpScope Gated(FakeConnector connector)
-        => Scope(connector).WithConfirmationHandler((_, _) => Task.FromResult(true));
+        => Scope(connector).SetConfirmationHandler((_, _) => Task.FromResult(true));
 
     private static string List(McpScope scope)
         => Invoke(new McpAgentToolkit(scope, []).CreateTools().Single(t => t.Name == McpAgentToolkit.ListName));

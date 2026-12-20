@@ -24,7 +24,7 @@ public static class AgentSessionExtensions
     /// <param name="client">The provider client.</param>
     /// <param name="scope">The scope whose graph-registered services are used.</param>
     /// <returns>The wrapping client.</returns>
-    public static IChatClient WithAgentSession(this IChatClient client, WorkflowAgentScope scope)
+    public static IChatClient SetAgentSession(this IChatClient client, WorkflowAgentScope scope)
     {
         if (client is null) throw new ArgumentNullException(nameof(client));
         if (scope is null) throw new ArgumentNullException(nameof(scope));
@@ -46,7 +46,7 @@ public static class AgentSessionExtensions
         if (chatClient is null) throw new ArgumentNullException(nameof(chatClient));
 
         var factory = AgentServiceLookup.All<IAgentFactory>(scope.Tree);
-        var sessionClient = chatClient.WithAgentSession(scope);
+        var sessionClient = chatClient.SetAgentSession(scope);
 
         AIAgent agent;
         if (factory.Count > 0)
@@ -67,7 +67,7 @@ public static class AgentSessionExtensions
             agent = toolLoop.AsAIAgent(options ?? new ChatClientAgentOptions());
         }
 
-        return agent.WithPipeline(scope.Pipeline);
+        return agent.SetPipeline(scope.Pipeline);
     }
 }
 

@@ -45,19 +45,19 @@ public class SkillScopeTests
     [TestMethod]
     public void EmbeddedSource_DiscoversEveryShippedSkill()
     {
-        var descriptors = new EmbeddedSkillSource(System).Discover();
+        var descriptors = new TestSkillSource().Discover();
 
         // 7 skill documents, one descriptor each.
         Assert.HasCount(7, descriptors, "expected 7 English skill descriptors");
         Assert.HasCount(7, descriptors.Select(d => d.Name).Distinct().ToArray(),
-            "the corpus is one language, so the names are distinct");
+            "the source is one language, so the names are distinct");
         Assert.IsTrue(descriptors.All(d => d.Error is null), string.Join(" | ", descriptors.Select(d => d.Error)));
     }
 
     [TestMethod]
     public void EmbeddedSource_DerivesKebabCaseNamesFromFileNames()
     {
-        var names = new EmbeddedSkillSource(System).Discover().Select(d => d.Name).Distinct().ToArray();
+        var names = new TestSkillSource().Discover().Select(d => d.Name).Distinct().ToArray();
 
         CollectionAssert.Contains(names, "slot-enumerator");
         CollectionAssert.Contains(names, "compiler-usage");
@@ -67,7 +67,7 @@ public class SkillScopeTests
     [TestMethod]
     public void EmbeddedBlock_ContainsEveryEnabledSkillBody()
     {
-        var scope = new SkillScope().WithSource(new EmbeddedSkillSource(System));
+        var scope = new SkillScope().SetSource(new TestSkillSource());
         scope.Refresh();
 
         var block = scope.BuildEmbeddedBlock(AgentLanguages.English);
@@ -83,7 +83,7 @@ public class SkillScopeTests
     [TestMethod]
     public void EmbeddedBlock_OmitsADisabledSkillAndRestoresItOnReEnable()
     {
-        var scope = new SkillScope().WithSource(new EmbeddedSkillSource(System));
+        var scope = new SkillScope().SetSource(new TestSkillSource());
         scope.Refresh();
 
         var target = scope.Status.Skills.First(s => s.Name == "smart-layout");
@@ -105,82 +105,10 @@ public class SkillScopeTests
             "re-enabling must restore the original block exactly");
     }
 
-    // ── The corpus's difference, for a prompt that already carries it ─────────
-
-    [TestMethod]
-    public void WithdrawnBlock_IsEmptyWhileNothingIsWithdrawn()
-    {
-        // The ordinary state: the difference is nothing, so nothing is contributed.
-        var scope = new SkillScope().WithSource(new EmbeddedSkillSource(System));
-        scope.Refresh();
-
-        Assert.AreEqual(string.Empty, scope.BuildWithdrawnBlock(AgentLanguages.English));
-    }
-
-    [TestMethod]
-    public void WithdrawnBlock_NamesTheDisabledEmbeddedSkillAndNoOther()
-    {
-        var scope = new SkillScope().WithSource(new EmbeddedSkillSource(System));
-        scope.Refresh();
-
-        scope.Disable("smart-layout");
-
-        var block = scope.BuildWithdrawnBlock(AgentLanguages.English);
-
-        // The name is the handle the model has: the corpus in a frozen prompt keeps each document's
-        // frontmatter, so `name: smart-layout` sits directly above the text being withdrawn.
-        Assert.Contains("`smart-layout`", block);
-        Assert.DoesNotContain("`slot-enumerator`", block,
-            "a skill that is still enabled is not part of the difference");
-    }
-
-    [TestMethod]
-    public void WithdrawnBlock_NamesEverySkillThatIsOff()
-    {
-        // Two switches, two names — the block is a list, not a single replacement notice.
-        var scope = new SkillScope().WithSource(new EmbeddedSkillSource(System));
-        scope.Refresh();
-
-        scope.Disable("smart-layout");
-        scope.Disable("compiler-usage");
-
-        var block = scope.BuildWithdrawnBlock(AgentLanguages.English);
-
-        Assert.Contains("`smart-layout`", block);
-        Assert.Contains("`compiler-usage`", block);
-    }
-
-    [TestMethod]
-    public void WithdrawnBlock_IsEnglishWhateverTheRequestedLanguage()
-    {
-        // The embedded corpus ships in English, so the block that withdraws part of it does too.
-        var scope = new SkillScope().WithSource(new EmbeddedSkillSource(System));
-        scope.Refresh();
-        scope.Disable("smart-layout");
-
-        Assert.Contains("no longer enabled", scope.BuildWithdrawnBlock(AgentLanguages.Chinese));
-        Assert.Contains("no longer enabled", scope.BuildWithdrawnBlock(AgentLanguages.English));
-    }
-
-    [TestMethod]
-    public void WithdrawnBlock_NeverNamesAFileSkill()
-    {
-        // File skills are advertised rather than injected, so switching one off drops it from the
-        // advertisement. There is no text to withdraw, and naming it would name nothing.
-        var root = NewTempRoot();
-        WriteSkill(root, "disk-skill", "---\nname: disk-skill\ndescription: d\n---", "body");
-
-        var scope = new SkillScope().WithSource(new FileSkillSource(root));
-        scope.Refresh();
-        scope.Disable("disk-skill");
-
-        Assert.AreEqual(string.Empty, scope.BuildWithdrawnBlock(AgentLanguages.English));
-    }
-
     [TestMethod]
     public void Refresh_PreservesEnabledFlags()
     {
-        var scope = new SkillScope().WithSource(new EmbeddedSkillSource(System));
+        var scope = new SkillScope().SetSource(new TestSkillSource());
         scope.Refresh();
         scope.Disable("smart-layout");
 
@@ -193,7 +121,7 @@ public class SkillScopeTests
     [TestMethod]
     public void SetEnabled_UnknownSkill_ReturnsFalse()
     {
-        var scope = new SkillScope().WithSource(new EmbeddedSkillSource(System));
+        var scope = new SkillScope().SetSource(new TestSkillSource());
         scope.Refresh();
 
         Assert.IsFalse(scope.Enable("no-such-skill"));
@@ -327,7 +255,7 @@ public class SkillScopeTests
         var root = NewTempRoot();
         WriteSkill(root, "wrong-folder", "---\nname: actual-name\ndescription: d\n---", "body");
 
-        var scope = new SkillScope().WithSource(new FileSkillSource(root));
+        var scope = new SkillScope().SetSource(new FileSkillSource(root));
         scope.Refresh();
 
         var skill = scope.Status.Skills.Single();
@@ -344,8 +272,8 @@ public class SkillScopeTests
         WriteSkill(root, "disk-skill", "---\nname: disk-skill\ndescription: A disk skill.\n---", "body");
 
         var scope = new SkillScope()
-            .WithSource(new EmbeddedSkillSource(System))
-            .WithSource(new FileSkillSource(root));
+            .SetSource(new TestSkillSource())
+            .SetSource(new FileSkillSource(root));
         scope.Refresh();
 
         var advertisement = scope.BuildAdvertisement();
@@ -362,7 +290,7 @@ public class SkillScopeTests
     {
         // The snapshot is what a prompt render reads, off the bound thread. It has to follow both the
         // discovery set and every switch, or a turn could see a stale skill list.
-        var scope = new SkillScope().WithSource(new EmbeddedSkillSource(System));
+        var scope = new SkillScope().SetSource(new TestSkillSource());
         scope.Refresh();
 
         Assert.HasCount(7, scope.Status.Snapshot);
@@ -385,8 +313,8 @@ public class SkillScopeTests
         WriteSkill(root, "disk-skill", "---\nname: disk-skill\ndescription: A disk skill.\n---", "body");
 
         var scope = new SkillScope()
-            .WithSource(new EmbeddedSkillSource(System))
-            .WithSource(new FileSkillSource(root));
+            .SetSource(new TestSkillSource())
+            .SetSource(new FileSkillSource(root));
         scope.Refresh();
 
         var snapshot = scope.Status.Snapshot;
@@ -402,8 +330,8 @@ public class SkillScopeTests
         WriteSkill(root, "disk-skill", "---\nname: disk-skill\ndescription: A disk skill.\n---", "body");
 
         var scope = new SkillScope()
-            .WithSource(new EmbeddedSkillSource(System))
-            .WithSource(new FileSkillSource(root));
+            .SetSource(new TestSkillSource())
+            .SetSource(new FileSkillSource(root));
         scope.Refresh();
         scope.Disable("disk-skill");
 

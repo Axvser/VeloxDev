@@ -200,7 +200,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         return Error("No connection found between the specified slots.");
     }
 
-    [Description("Executes ReceiveCommand on a node and WAITS until the node actually completes. Returns 'ok' only after real completion; returns an error if the receive fails or exceeds timeoutMs. Disabled by default: the host must call WithAllowNodeExecution(true) on the scope.")]
+    [Description("Executes ReceiveCommand on a node and waits for completion. Returns an error if the receive fails or exceeds timeoutMs. Requires host node-execution enablement.")]
     private async Task<string> ExecuteNode(
         [Description("Node index.")] int nodeIndex,
         [Description("Optional parameter (becomes the node's single input arrival, nullable).")] string? parameter = null,
@@ -208,7 +208,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         CancellationToken cancellationToken = default)
     {
         if (!_scope.AllowNodeExecution)
-            return Error("ExecuteNode is disabled by host policy. The host must enable node execution via WithAllowNodeExecution(true).");
+            return Error("ExecuteNode is disabled by host policy. The host must enable node execution via SetAllowNodeExecution(true).");
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
         try
         {
@@ -230,7 +230,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }
     }
 
-    [Description("Executes BroadcastCommand on a node to forward data along connections, and waits until the broadcast command completes (downstream dispatch itself is fire-and-forget). Disabled by default: requires WithAllowNodeExecution(true).")]
+    [Description("Executes BroadcastCommand on a node and waits for completion; downstream dispatch is fire-and-forget. Requires host node-execution enablement.")]
     private async Task<string> BroadcastNode(
         [Description("Node index.")] int nodeIndex,
         [Description("Optional parameter.")] string? parameter = null,
@@ -238,7 +238,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         CancellationToken cancellationToken = default)
     {
         if (!_scope.AllowNodeExecution)
-            return Error("BroadcastNode is disabled by host policy. The host must enable node execution via WithAllowNodeExecution(true).");
+            return Error("BroadcastNode is disabled by host policy. The host must enable node execution via SetAllowNodeExecution(true).");
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
         try
         {

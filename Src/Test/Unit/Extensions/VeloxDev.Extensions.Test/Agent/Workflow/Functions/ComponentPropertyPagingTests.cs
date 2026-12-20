@@ -253,7 +253,7 @@ public class ComponentPropertyPagingTests
     public void ReadComponentProperty_IsChargedToTheReadBudget()
     {
         var scope = PythonScope("abc", out var node);
-        scope.WithMaxReadToolCalls(1);
+        scope.SetMaxReadToolCalls(1);
 
         var first = Read(scope, IdOf(node), "Script");
         Assert.AreEqual("ok", first["status"]?.Value<string>(), "the first read is inside the budget");

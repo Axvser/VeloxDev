@@ -360,7 +360,7 @@ public partial class WorkflowView : UserControl
     private void InitializeMcp()
     {
         if (_workflowViewModel.GetHelper() is not AgentHelper helper) return;
-        helper.Mcp.WithSynchronizationContext(SynchronizationContext.Current);
+        helper.Mcp.SetSynchronizationContext(SynchronizationContext.Current);
         McpStatusPanel.DataContext = helper.Mcp.Status;
         _ = helper.LoadMcpServersAsync();
     }

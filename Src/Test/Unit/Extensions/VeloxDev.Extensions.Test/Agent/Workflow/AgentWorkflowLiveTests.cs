@@ -77,13 +77,13 @@ public class AgentWorkflowLiveTests
 
         using var session = HeadlessDemo.Create(Scratch());
 
-        var scope = session.Tree.AsAgentScope().WithMaxToolCalls(40);
+        var scope = session.Tree.AsAgentScope().SetMaxToolCalls(40);
 
         // Recorded so the assertion can tell "the tool did the work" from "the model found another way" — and so
         // a future change that makes the tool unreachable again fails here with the tool list rather than with a
         // bare port mismatch.
         var calls = new List<string>();
-        scope.WithToolCallCallback(args =>
+        scope.SetToolCallCallback(args =>
         {
             var result = args.Result.Length > 400 ? args.Result[..400] + "…" : args.Result;
             lock (calls) calls.Add($"{args.ToolName} → {result}");

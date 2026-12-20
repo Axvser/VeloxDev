@@ -279,8 +279,7 @@ public class SubAgentDispatchTests
         var provider = fx.Scope.CreateContextProviders().OfType<SubAgentAgentContextProvider>().Single();
 
         var before = provider.BuildContext().Instructions ?? string.Empty;
-        StringAssert.Contains(before, "sub-agents", "the standing instructions are there from the start");
-        Assert.IsFalse(before.Contains("Your sub-agents"), "but the roster is not, because there is nothing in it");
+        Assert.IsFalse(before.Contains("Your sub-agents"), "there is no roster until a child exists");
 
         fx.Spawn("a named job", ("name", "scout"));
 
@@ -289,51 +288,4 @@ public class SubAgentDispatchTests
         StringAssert.Contains(after, "scout");
     }
 
-    [TestMethod]
-    public async Task TheStandingText_MakesDelegationARule_NotAPermission()
-    {
-        // The wording behind the mandate, pinned as a string so that a later round cannot soften it back. A
-        // "you may dispatch" sentence answers a question the model is not asking — it already assumes nothing
-        // forbids delegating — and the cost of not delegating is invisible to it, because doing the work
-        // itself costs one turn and is never wrong. So what has to survive here is the kind of work *and* the
-        // must. Whether a real model obeys it is the separate question SubAgentLiveTests exists for.
-        await using var fx = new SubAgentFixture();
-
-        var prompt = SubAgentFixture.PromptOf(fx.Scope);
-
-        StringAssert.Contains(prompt, "must be dispatched to a sub-agent",
-            "delegation is stated as required for a kind of work, not as something merely allowed");
-        StringAssert.Contains(prompt, "web search",
-            "and the kind of work is named, so the model does not have to infer which tasks qualify");
-        StringAssert.Contains(prompt, "Omit a capability argument to inherit it",
-            "what a spawn hands down is stated where the model reads it, not only in the tool schema");
-
-        // The escape clause is the part that has to stay narrow, and it used to be wide enough to swallow the
-        // rule: "only when it is one call you already know how to make" is satisfied by every read there is,
-        // because a model knows how to make all of them. Measured against a six-chapter corpus, that wording
-        // produced six calls in the model's own context and no child at all. The threshold is the *work* now —
-        // material gathered rather than a value read off — so this pins that it cannot drift back.
-        Assert.IsFalse(prompt.Contains("one call you already know how to make"),
-            "the exemption is about the work, not about how easy each step is");
-    }
-
-    [TestMethod]
-    public async Task TheStandingText_AsksForATitle_BecauseThePanelShowsOne()
-    {
-        // The same reasoning as the pin above, applied to the one argument whose consumer is neither the
-        // model nor the child but the person watching the panel. Nothing the model can observe would tell it
-        // that the title matters, or that "node-counter" is the wrong register for something a human reads —
-        // and an unfilled optional argument is silent rather than an error. So it is asked for in the standing
-        // text and not only in the parameter schema, which is the half a model filling arguments from memory
-        // may never read again. Whether a real model then fills it is the separate question
-        // SubAgentLiveTests exists for.
-        await using var fx = new SubAgentFixture();
-
-        var prompt = SubAgentFixture.PromptOf(fx.Scope);
-
-        StringAssert.Contains(prompt, "Title each one with `name`",
-            "the title is asked for where the model reads it every turn, not only in the parameter description");
-        StringAssert.Contains(prompt, "what the user reads on the panel",
-            "and the reason given is the one the model will act on: this string has a reader who is not it");
-    }
 }

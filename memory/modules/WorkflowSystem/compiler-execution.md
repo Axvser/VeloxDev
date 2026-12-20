@@ -89,7 +89,7 @@ Node 侧接口按方向分：
 
 - 引擎子集在 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/`：**全部用手写探针**（`ProbeNodeBase` 实现 `IEngineSignalHandler` 并提供拓扑/调用记录；`ProbeNode` 只记录 `NodeCompiled` 副本；`PlainNode` 不记录；`RedirectableNode : ProbeNode` 重写 `ResolveRedirect`），**从不针对真实的 `NodeDefaultViewModel`/`TreeDefaultViewModel`**。`CompileIdentityOwnershipTests` 用 `PlainNode` 钉住「不记录编译通知时汇合/重定向/状态码仍正确」。
 - 并发契约由 `ParallelExecutionTests` 钉住（其中 `FanOut_CompilesToAPlanWithTwoBranchesAndAJoin` 是前置确认）：时间窗相交、上限为 1 时串行、分支只看得到扇出源载荷、**日志按真实时序**（因果交错：A 先记一行、等 B 记完再记第二行 → 断言 `A1 < B1 < A2`，成块合并必然读成 `A1, A2, B1`）、重定向取分支序最先。其中有的在串行引擎下必然失败（时间窗不相交 / `s0.Calls == 2`）。
-- 日志 sink 与上限另由 `CompilerLogWriterTests`（`Core.Test`）钉住：writer 与 `Logs` 逐行同序、上限只裁内存（`0` = 只落 writer）、**writer 抛异常不改变运行**（吞掉并报 `LogWriteFailed`）、分支的 `Warn` 不置会话的 `RedirectRequested`；Agent 路径那条在 `Core.Extension.Test` 的 `WorkflowLifecycleFidelityTests.WithLogWriter_RoutesACompiledRunsLinesToTheHostsSink`。
+- 日志 sink 与上限另由 `CompilerLogWriterTests`（`Core.Test`）钉住：writer 与 `Logs` 逐行同序、上限只裁内存（`0` = 只落 writer）、**writer 抛异常不改变运行**（吞掉并报 `LogWriteFailed`）、分支的 `Warn` 不置会话的 `RedirectRequested`；Agent 路径那条在 `Core.Extension.Test` 的 `WorkflowLifecycleFidelityTests.SetLogWriter_RoutesACompiledRunsLinesToTheHostsSink`。
 - **没测**：`ControllerViewModel` 整个（`Examples/` 没有测试工程）；Agent 侧 `CompileWorkflow` / `InspectPlan` / `InspectEngineGraph` / `GetExecutionLog` 的输出形状。（重定向上限 50 次那条路由 `RuntimeRedirectTests.RedirectLoopsExceedingLimit_AbortWithException` 钉住。）
 
 ## 八、编译图作为可序列化文档
@@ -112,7 +112,7 @@ Node 侧接口按方向分：
 ## 九、日志 sink 与上限（`ILogWriter`）
 
 - `ILogWriter.Write(string)`（**同步** —— `Log/Error/Warn` 是 `void`，改签名是破坏性）+ `DelegateLogWriter` + `TextWriterLogWriter`（`For(path)`：append、UTF8 无 BOM、每行 flush；**谁开的文件谁 Dispose**，借来的 `TextWriter` 不动）。
-- 配置点：`RuntimeContext.LogWriter` / `MaxRetainedLogs`（**具体类成员，不进 `IRuntimeContext`** —— 加成员会破坏外部实现）；Agent 侧由 `WorkflowAgentScope.WithLogWriter` 承载（那个会话是工具内的局部变量，不经 scope 根本配不到）。
+- 配置点：`RuntimeContext.LogWriter` / `MaxRetainedLogs`（**具体类成员，不进 `IRuntimeContext`** —— 加成员会破坏外部实现）；Agent 侧由 `WorkflowAgentScope.SetLogWriter` 承载（那个会话是工具内的局部变量，不经 scope 根本配不到）。
 - **writer 抛异常不改变运行**：`AppendLog` 吞掉并报 `LogWriteFailed`。不吞的话异常会逃出节点帧、被引擎当成重定向请求 —— 诊断不得改变控制流（同 `AgentPipeline` 隔离 stage 的立场）。
 - 上限默认 `null` = 不限：唯一读者是 Agent 工具（整份进结果 JSON），默认裁剪会静默改变模型看到的内容；`0` + writer 即「只落文件」。
 
@@ -187,7 +187,7 @@ Node 侧接口按方向分：
 
 | 未做 | 说明 |
 |---|---|
-| 只编译的两个工具纳入闸门 | Agent 侧的 `CompileWorkflow`/`CompileNodeResult` 会写节点编译身份却不受 `WithAllowNodeExecution` 约束 —— 属 `VeloxDev.Extensions.Agent` 模块 |
+| 只编译的两个工具纳入闸门 | Agent 侧的 `CompileWorkflow`/`CompileNodeResult` 会写节点编译身份却不受 `SetAllowNodeExecution` 约束 —— 属 `VeloxDev.Extensions.Agent` 模块 |
 | 编译执行时补 `Sender`/`Receiver` | 第五节的不对称仍未消 |
 | `ExecuteCommandOnNode` 的完成语义 | Agent 侧它同步返回、不等完成，而同族的 `ExecuteNode` 会等 `Exited` —— 属 Extension 模块 |
 | 七家 demo 的运行控制**在像素层仍未验** | 七家的控件与处理器都已接上，但**点下去的样子**没人看过：除 Avalonia 外合成输入进不了输入管线（已实测），而且这七处是七种 UI 栈（两家还是命令式搭界面）⇒ 只能人眼验。**依据**：WinForms 的控制器按钮在节点卡 `Controls/WorkflowNodeCard.cs` 的 `BuildController`（Compile/Run/Stop/Close），**不在** `Form1.cs` 的 `ReloadExecutionLog`（日志刷新） |

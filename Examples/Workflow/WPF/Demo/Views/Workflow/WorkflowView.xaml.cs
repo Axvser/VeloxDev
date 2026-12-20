@@ -298,7 +298,7 @@ public partial class WorkflowView : UserControl
         if (_workflowViewModel.GetHelper() is not AgentHelper helper) return;
 
         // Marshal status updates to the UI thread (ObservableCollection bindings require the same thread).
-        helper.Mcp.WithSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher));
+        helper.Mcp.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher));
         McpStatusPanel.DataContext = helper.Mcp.Status;
         _ = helper.LoadMcpServersAsync();
     }

@@ -31,7 +31,7 @@ public partial class WorkflowAgentScope
     /// These tools run arbitrary node business code, so they are opt-in.
     /// Default: <c>false</c> (denied). Security is enforced here, not in prompt prose.
     /// </summary>
-    public WorkflowAgentScope WithAllowNodeExecution(bool enabled = false)
+    public WorkflowAgentScope SetAllowNodeExecution(bool enabled = false)
     {
         AllowNodeExecution = enabled;
         BumpVersion();
@@ -53,7 +53,7 @@ public partial class WorkflowAgentScope
     /// When this is never called, generic command execution is disabled entirely (secure default).
     /// Calling it once restricts those tools to exactly the listed commands.
     /// </summary>
-    public WorkflowAgentScope WithAllowedGenericCommands(params string[] commandNames)
+    public WorkflowAgentScope SetAllowedGenericCommands(params string[] commandNames)
     {
         lock (_genericCommandLock)
         {
@@ -95,7 +95,7 @@ public partial class WorkflowAgentScope
     // ── Per-tool switches ───────────────────────────────────────────────────
 
     /// <summary>
-    /// Names switched off via <see cref="WithToolEnabled"/>/<see cref="SetToolEnabled"/>. Everything is on
+    /// Names switched off via <see cref="SetToolEnabled"/>/<see cref="SetToolEnabled"/>. Everything is on
     /// by default, so an empty set is the unchanged behaviour.
     /// </summary>
     private readonly HashSet<string> _disabledTools = new(StringComparer.OrdinalIgnoreCase);
@@ -106,15 +106,15 @@ public partial class WorkflowAgentScope
     /// offered to the model at all from the next invocation on: the tool set is rendered per turn, so the
     /// change needs no agent rebuild.
     /// <para>
-    /// This is a narrower instrument than <see cref="WithAllowNodeExecution"/> or
-    /// <see cref="WithAllowedGenericCommands"/>, which gate a capability in code. Use it to trim the tool
+    /// This is a narrower instrument than <see cref="SetAllowNodeExecution"/> or
+    /// <see cref="SetAllowedGenericCommands"/>, which gate a capability in code. Use it to trim the tool
     /// surface for token cost or tool-selection accuracy, or to take one tool out of play while a
     /// subsystem stays wired up.
     /// </para>
     /// </summary>
     /// <param name="toolName">Tool name as it reaches the model, e.g. <c>ListNodes</c>.</param>
     /// <param name="enabled">Whether the tool should be offered.</param>
-    public WorkflowAgentScope WithToolEnabled(string toolName, bool enabled = true)
+    public WorkflowAgentScope SetToolEnabled(string toolName, bool enabled = true)
     {
         // Bump only on a real move, so Changed keeps meaning "something changed" — a dashboard following
         // this scope rebuilds on that event, and a no-op registration would be pure noise.
@@ -124,12 +124,12 @@ public partial class WorkflowAgentScope
 
     /// <summary>
     /// Switches one tool on or off after the scope was configured (the runtime counterpart of
-    /// <see cref="WithToolEnabled"/>), and advances <see cref="Version"/> so a context provider re-renders
+    /// <see cref="SetToolEnabled"/>), and advances <see cref="Version"/> so a context provider re-renders
     /// its cached tool set. Returns whether the switch actually moved.
     /// </summary>
     /// <param name="toolName">Tool name as it reaches the model, e.g. <c>ListNodes</c>.</param>
     /// <param name="enabled">Whether the tool should be offered.</param>
-    public bool SetToolEnabled(string toolName, bool enabled)
+    public bool TrySetToolEnabled(string toolName, bool enabled)
     {
         var changed = ApplyToolEnabled(toolName, enabled);
         if (changed) BumpVersion();
@@ -160,7 +160,7 @@ public partial class WorkflowAgentScope
     }
 
     /// <summary>
-    /// Raised whenever something the Agent is shown changes — a <c>With*</c> call, a
+    /// Raised whenever something the Agent is shown changes — a <c>Set*</c> call, a
     /// <see cref="SetToolEnabled"/> switch, an attached subsystem. Lets a bindable panel follow the scope
     /// instead of only its own edits.
     /// <para>

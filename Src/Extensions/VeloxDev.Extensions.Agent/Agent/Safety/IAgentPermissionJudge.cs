@@ -7,7 +7,7 @@ namespace VeloxDev.AI.Safety;
 /// </summary>
 /// <remarks>
 /// Register one through the tree's graph scope to supply the default judge for every scope over that tree.
-/// An explicit <c>WithPermissionJudge</c> call still wins, and a judge is never consulted in a mode other
+/// An explicit <c>SetPermissionJudge</c> call still wins, and a judge is never consulted in a mode other
 /// than <see cref="AgentPermissionMode.Auto"/>. A judge that throws is treated as a denial.
 /// </remarks>
 public interface IAgentPermissionJudge

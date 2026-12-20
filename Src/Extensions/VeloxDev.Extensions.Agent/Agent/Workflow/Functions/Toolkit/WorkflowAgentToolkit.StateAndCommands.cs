@@ -30,7 +30,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 {
     // ────────────────────────── State Tracking / Diff Functions ──────────────────────────
 
-    [Description("Returns a compact, versioned snapshot of the whole graph, or only what changed since the version you pass. First call (or any stale/missing sinceVersion) returns a full snapshot: nodeCols + nodes rows and linkCols + links rows, keyed by RuntimeId. Pass the returned version as sinceVersion to get only addedNodes/removedNodes/modifiedNodes and addedLinks/removedLinks. Property values longer than maxValueChars appear as {length,hash,readWith} instead of their text, so a large script is never dumped; read one back with ReadComponentProperty using its node id and property name. Prefer this over ListNodes + ListConnections when you need a state refresh. If your context was compacted and you no longer hold the previous snapshot, omit sinceVersion — a version alone cannot prove you still have the baseline. Pass maxNodes/nodeOffset to page the node rows (links are kept only when both endpoints are in the returned page). Set skeleton=true for a topology-only list of [id,type] rows and [id,sender,receiver] links. A paged or skeleton reply has resumable:false and no version: only an unpaged full reply can establish a baseline for a later delta.")]
+    [Description("Returns a compact, versioned snapshot of the whole graph, or the delta since the supplied version. A missing or stale sinceVersion returns a full snapshot: nodeCols + nodes and linkCols + links, keyed by RuntimeId. Pass the returned version as sinceVersion for added/removed/modified nodes and links. Values longer than maxValueChars appear as {length,hash,readWith} and can be read with ReadComponentProperty. maxNodes/nodeOffset page node rows (links are kept when both endpoints are in the page). skeleton=true returns [id,type] nodes and [id,sender,receiver] links. Paged or skeleton replies have resumable:false and no version.")]
     private string GetWorkflowState(
         [Description("The version a previous GetWorkflowState reply returned. Omit (or pass a stale value) for a full snapshot.")] long? sinceVersion = null,
         [Description("Longest property value to inline. Longer values become {length,hash,readWith}. 0 = no cap.")] int maxValueChars = 256,
@@ -42,7 +42,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         return _tracker.GetWorkflowState(sinceVersion, maxValueChars, compact, maxNodes, nodeOffset, skeleton);
     }
 
-    [Description("Marks the workflow tree as dirty so the view refreshes consistently. When the host has not enabled automatic dirty marking, call it exactly once at the end of a mutation task; when it has, the framework already does it.")]
+    [Description("Marks the workflow tree dirty so the view refreshes.")]
     private string MarkDirty()
     {
         Tree.GetHelper().MarkDirty();
@@ -51,7 +51,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 
     // ────────────────────────── Generic Command Execution ──────────────────────────
 
-    [Description("Executes any command on a node by index. Use ListComponentCommands to discover available commands. Disabled by default: the host must allowlist the command via WithAllowedGenericCommands.")]
+    [Description("Executes a command on a node by index. Available commands are listed by ListComponentCommands; execution requires the host's generic-command allowlist.")]
     private async Task<string> ExecuteCommandOnNode(
         [Description("Node index.")] int nodeIndex,
         [Description("Command name, e.g. 'ReceiveCommand'. 'Command' suffix optional.")] string commandName,
@@ -59,14 +59,14 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         CancellationToken cancellationToken = default)
     {
         if (!_scope.IsGenericCommandAllowed(commandName))
-            return Error($"Generic command execution is disabled by host policy. The host must allowlist '{commandName}' via WithAllowedGenericCommands.");
+            return Error($"Generic command execution is disabled by host policy. The host must allowlist '{commandName}' via SetAllowedGenericCommands.");
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
         var result = await AgentCommandExecutor.ExecuteAsync(node, commandName, jsonParameter, cancellationToken);
         RefreshSlotAnchorsIfEnumSlotNode(node);
         return Ok($"Command '{result.CommandName}' executed.");
     }
 
-    [Description("Executes any command on a component by runtime ID. Works for nodes, slots, links. Disabled by default: the host must allowlist the command via WithAllowedGenericCommands.")]
+    [Description("Executes a command on a component by runtime ID (node, slot or link); execution requires the host's generic-command allowlist.")]
     private async Task<string> ExecuteCommandById(
         [Description("Runtime ID.")] string runtimeId,
         [Description("Command name.")] string commandName,
@@ -74,7 +74,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         CancellationToken cancellationToken = default)
     {
         if (!_scope.IsGenericCommandAllowed(commandName))
-            return Error($"Generic command execution is disabled by host policy. The host must allowlist '{commandName}' via WithAllowedGenericCommands.");
+            return Error($"Generic command execution is disabled by host policy. The host must allowlist '{commandName}' via SetAllowedGenericCommands.");
         var component = FindComponentById(runtimeId);
         if (component == null)
             return Error($"Component '{runtimeId}' not found.");
@@ -84,7 +84,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         return Ok($"Command '{result.CommandName}' executed.");
     }
 
-    [Description("Creates a node (via CreateNodeCommand — never modify the Nodes collection directly). Width/height: 0 reads the type's default ([DefaultSize]) if declared, else 300×260. Position auto-offsets to avoid overlap. A node whose ports are selector-driven is created with NO ports — its slots exist only once a selector has been set — so configure them with SetEnumSlotCollection before connecting anything to it. ListSlotProperties reporting count:0 on a SlotEnumerator property means exactly that, not that the property is missing.")]
+    [Description("Creates a node through CreateNodeCommand. Width/height 0 uses the type's [DefaultSize] when declared, else 300×260. Position auto-offsets to avoid overlap. A selector-driven node has no slots until a selector is set with SetEnumSlotCollection.")]
     private async Task<string> CreateNode(
         [Description("Fully-qualified type name.")] string fullTypeName,
         [Description("Left px. Consider existing node positions to avoid overlap.")] double left = 0,

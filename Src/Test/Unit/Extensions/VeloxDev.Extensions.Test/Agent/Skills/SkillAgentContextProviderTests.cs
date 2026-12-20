@@ -25,7 +25,7 @@ public class SkillAgentContextProviderTests
 
     private static SkillScope ScopeWithEmbeddedSkills()
     {
-        var scope = new SkillScope().WithSource(new EmbeddedSkillSource("Workflow"));
+        var scope = new SkillScope().SetSource(new TestSkillSource());
         scope.Refresh();
         return scope;
     }
@@ -44,12 +44,12 @@ public class SkillAgentContextProviderTests
     }
 
     [TestMethod]
-    public void BuildContext_ContributesTheEnabledSkillCorpus()
+    public void BuildContext_ContributesTheEnabledSkillText()
     {
         var context = new SkillAgentContextProvider(ScopeWithEmbeddedSkills()).BuildContext();
 
         Assert.IsNotNull(context.Instructions);
-        Assert.Contains("Skill:", context.Instructions!, "the embedded corpus is injected in full");
+        Assert.Contains("Skill:", context.Instructions!, "an embedded source is injected in full");
     }
 
     [TestMethod]
@@ -96,15 +96,15 @@ public class SkillAgentContextProviderTests
     [TestMethod]
     public void BuildContext_UsesEnglishWhateverThePromptLanguage()
     {
-        // The embedded corpus ships in English; the prompt language does not translate it.
+        // The test source is English; the prompt language does not translate it.
         var scope = ScopeWithEmbeddedSkills();
         var provider = new SkillAgentContextProvider(scope);
 
         var english = provider.BuildContext().Instructions;
-        scope.WithPromptLanguage(AgentLanguages.Chinese);
+        scope.SetPromptLanguage(AgentLanguages.Chinese);
         var chineseRequest = provider.BuildContext().Instructions;
 
-        Assert.AreEqual(english, chineseRequest, "the corpus is English whichever language is requested");
+        Assert.AreEqual(english, chineseRequest, "the test source is English whichever language is requested");
     }
 
     [TestMethod]
@@ -129,8 +129,8 @@ public class SkillAgentContextProviderTests
     [TestMethod]
     public void Tools_ReadSkillTextInEnglish()
     {
-        // The embedded corpus ships in English, so the tools answer in English whatever the scope asks for.
-        var scope = ScopeWithEmbeddedSkills().WithPromptLanguage(AgentLanguages.Chinese);
+        // The test source is English, so the tools answer in English whatever the scope asks for.
+        var scope = ScopeWithEmbeddedSkills().SetPromptLanguage(AgentLanguages.Chinese);
         var provider = new SkillAgentContextProvider(scope);
 
         var load = provider.BuildContext().Tools!.Single(t => t.Name == "load_skill");
@@ -138,7 +138,7 @@ public class SkillAgentContextProviderTests
 
         Assert.IsFalse(string.IsNullOrWhiteSpace(content), "load_skill must return the skill's text");
         Assert.IsFalse(content!.Any(c => c >= '一' && c <= '鿿'),
-            "the corpus is English, so the text read back must be too");
+            "the test source is English, so the text read back must be too");
     }
 
     [TestMethod]

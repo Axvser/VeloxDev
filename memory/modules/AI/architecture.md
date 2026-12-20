@@ -20,7 +20,7 @@
 | 工具怎么变成 `AITool`、工具名/描述/JSON 参数长什么样 | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs`（`CreateTools`）、`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Main.cs`（`BuildToolRegistrations`） |
 | 调用上限、拒绝、埋点、事件流水线 | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Pipelines/`（`AgentPipeline`/`ToolPipeline`）。Core 的 `AgentToolCallEventArgs` 是**事后**通知，且不含结果成败字段 |
 | 弹窗、用户点「同意/拒绝」的 UI | 各 demo，例如 `Examples/Workflow/WPF/Demo/Views/Workflow/WorkflowView.xaml.cs`（`ShowConfirmationDialogAsync`）。Core 只给 `AgentConfirmationEventArgs`/`AgentSelectionEventArgs` 两个 DTO |
-| 「等用户点完」的异步握手 | **不在 Core**。`EventHandler` 是同步的；`IAgentConfirmationNotifier` / `IAgentSelectionNotifier` 未实现，并已标 `[Obsolete]`；实际做这件事的是消费方的 `Func<..., Task>` 形状（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的 `WithSelectionHandler` / `WithConfirmationHandler`） |
+| 「等用户点完」的异步握手 | **不在 Core**。`EventHandler` 是同步的；`IAgentConfirmationNotifier` / `IAgentSelectionNotifier` 未实现，并已标 `[Obsolete]`；实际做这件事的是消费方的 `Func<..., Task>` 形状（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的 `SetSelectionHandler` / `SetConfirmationHandler`） |
 | 线程编组 | **不在 Core**。目录读写与访问器调用都在**调用方线程**上跑；`AgentObjectToolkit` 明说它刻意不注册编组（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs` 的 `Tools` 注释「It registers no thread marshalling on purpose」） |
 | 语言包 / 翻译 | 只有 `AgentLanguages` 枚举与码表，**没有一条文案**。文案由作者写在 `[AgentContext]` 或 `*.agentcontext.xml` 上（§七·十四） |
 | 类型 schema（属性列表、枚举值、默认实例） | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Functions/TypeIntrospector.cs`（`GetTypeSchema`）；Core 的 `AgentTypeResolver` 只做「字符串 → `Type`」 |
@@ -160,7 +160,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
   …同上
 ```
 
-`Components` 下四分不是发明的：`WorkflowAgentScope` 的自动发现本来就按这几个接口分类。默认视图模型、框架枚举/接口/数据也都在 `Framework/` 里；`WithAutoDiscovery` 只按目录列举（`WorkflowAgentScope.WithAutoDiscovery`），没有手维护的 `Type[]`。
+`Components` 下四分不是发明的：`WorkflowAgentScope` 的自动发现本来就按这几个接口分类。默认视图模型、框架枚举/接口/数据也都在 `Framework/` 里；`SetAutoDiscovery` 只按目录列举（`WorkflowAgentScope.SetAutoDiscovery`），没有手维护的 `Type[]`。
 
 ### 惰性：一个目录一个 `Lazy`
 
@@ -205,7 +205,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 ### Extension 侧的对象面
 
-**`WithAutoDiscovery` 是目录列举**：读 `Customer/{Enums,Interfaces,Data}` 与 `Customer/Components/{Nodes,Slots,Links,Trees}`，每个名字经 `AgentTypeResolver.ResolveType` 换成 `typeof` 字面量再进既有的 `Customer*` 集合。**框架类型由只读 `Customer/` 排除**，不需要手写排除表；没有 `GetTypes()` + 成员深扫推断。
+**`SetAutoDiscovery` 是目录列举**：读 `Customer/{Enums,Interfaces,Data}` 与 `Customer/Components/{Nodes,Slots,Links,Trees}`，每个名字经 `AgentTypeResolver.ResolveType` 换成 `typeof` 字面量再进既有的 `Customer*` 集合。**框架类型由只读 `Customer/` 排除**，不需要手写排除表；没有 `GetTypes()` + 成员深扫推断。
 
 **泛型的两条路**（目录不收泛型类型，所以访问器够不着 `SlotEnumerator<TSlot>`）：
 
@@ -334,7 +334,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 第二趟（「可达的成员类型」）收录 `Enum | Struct | Class`。只走一遍、只认直接声明或泛型实参，所以是一跳、有界；`ListCreatableTypes` 只看 `Components/Nodes|Slots`，`Data` 条目不会被当成可创建类型报给模型。
 
-`VeloxDev.Extensions.Agent` 自己会因此多出 `VELOX_AI_TREE001`（`AgentPipeline.Use`、`WorkflowAgentScope.WithSkills`）—— 被成员类型捎带进来的宿主 API 也在目录里。于是 `DetectNotices` 收一个 `declared` 集合（第一趟填的），只对**作者自己声明进目录**的类型报；枚举/结构体那一趟本就产生不了诊断。
+`VeloxDev.Extensions.Agent` 自己会因此多出 `VELOX_AI_TREE001`（`AgentPipeline.Use`、`WorkflowAgentScope.SetSkills`）—— 被成员类型捎带进来的宿主 API 也在目录里。于是 `DetectNotices` 收一个 `declared` 集合（第一趟填的），只对**作者自己声明进目录**的类型报；枚举/结构体那一趟本就产生不了诊断。
 
 > 过滤里有个真空引用：`if (type.Symbol is not null && !declared.Contains(type.Symbol)) continue;` —— `Symbol` 为 null 时不 continue，下一句就用它取 `Locations`，CS8602 报出。
 
@@ -423,8 +423,8 @@ Customer/                           ← 每个消费者程序集一个分片（�
 - 存储是**每棵树一份**的 `ConditionalWeakTable<ITreeComponent, State>`（`WorkflowAgentSelection.cs`）。选中集在调用时取快照（稳定 `RuntimeId` + 类型名），渲染不读活模型，所以 agent 线程与 UI 线程不共享可变状态。
 - **移除靠反向表**：`ConditionalWeakTable<INodeComponent, NodeOwner>`（值是树的 `WeakReference`）。`ConditionalWeakTable` 在 netstandard2.0 上**不可枚举**，所以不能遍历所有树；反向表让节点删除后 `Parent` 已为 null 时仍能找到那棵树。`Set` 负责同步旧/新节点的归属，`Remove` 只清归属未变的那一项。
 - **选中即订阅，删除/重父自动移除**：`Observe` 订阅节点的 `PropertyChanged`（`Parent`）、父树的 `Nodes.CollectionChanged`（Remove/Replace/Reset）与 helper 的 `INodeEvents.Deleted` 三条；`Unobserve` 在节点移出选中集时对称摘除。三条在标准删除路径上都会触发，`Remove` 幂等；`Nodes.Clear()` 的 Reset 与整条 `Nodes` 属性被替换都直接清空该树选中集。**订阅只观察工作流，不写模型**；`TreeObserver` 只持树的弱引用，避免「树 → 集合 → 观察者 → 树」。
-- `WorkflowAgentScope.ContextKey` 把选中集 revision 与 `Version`、`UsageBand` 分开打包（24/24/3 位）；selection 改 → 上下文重渲染，但 `Version` 不变 → `BuildDynamicTools` 不重建工具。`GetAgentSelection` 是固定的只读工具（描述符 `PermissionCategory=Read`、`BudgetBucket=Read`），存在与否不随选中集变化。
-- `RenderEnvelope` 在闸门之前调 `AppendAgentSelection`；标题 `## Current Node Selection` / `## 当前选中的节点`，最多列 64 个身份，计数仍是全量。
+- `WorkflowAgentScope.ContextKey` 把选中集 revision 与 `Version` 打包（高/低 32 位）；selection 改 → 动态指令重渲染，但 `Version` 不变 → `BuildDynamicTools` 不重建工具。`GetAgentSelection` 是固定的只读工具（描述符 `PermissionCategory=Read`、`BudgetBucket=Read`），存在与否不随选中集变化。
+- `RenderDynamicInstructions` 调用 `WorkflowAgentSelection.Render(Tree)`；标题 `## Current Node Selection` / `## 当前选中的节点`，最多列 64 个身份，计数仍是全量。
 - **提示词是主路径，工具是兜底**：模型问「选中了谁」时，`GetAgentSelection` 返回 `{status,count,nodes:[{i,id,t}]}`；空表就是没选中，模型不该从 `ListNodes` 猜。宿主不产生选中集时（例如没有 Ctrl+click）两处都为空。
 - **demo 的加载路径与库契约不同**：库的 `LoadWorkflow` 换掉 scope 的 `Tree` 并要求宿主在 `TreeChanged` 上重绑；`Examples/Workflow/Common/Lib/DependencyInjection/DemoWorkflowLoader.cs` 带目标树时改用 `VeloxJsonSerializer.Populate` 原地读入，画布、scope 与选中集因此保持同一棵树。
 - 渲染仍然只读快照，不回头读 `tree.Nodes`（避免在 agent 线程遍历 UI 集合）；删除、重父、从 `Nodes` 移除、集合清空/替换由上面的订阅在 UI 线程上驱动。

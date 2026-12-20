@@ -74,7 +74,7 @@ public class McpSelfServiceTests
     public void Standalone_AsksBeforeAdding()
     {
         var asked = 0;
-        var scope = new McpScope().WithConfirmationHandler((_, _) => { asked++; return Task.FromResult(true); });
+        var scope = new McpScope().SetConfirmationHandler((_, _) => { asked++; return Task.FromResult(true); });
 
         var json = JObject.Parse(Invoke(AddTool(scope)!,
             ("name", "remote"), ("runMode", "Http"), ("endpoint", "https://mcp.example.invalid/mcp")));
@@ -103,8 +103,8 @@ public class McpSelfServiceTests
     public void Standalone_AsksBeforeReconfiguring()
     {
         var asked = 0;
-        var scope = new McpScope().WithConfirmationHandler((_, _) => { asked++; return Task.FromResult(false); });
-        scope.WithServers(new McpServerConfiguration
+        var scope = new McpScope().SetConfirmationHandler((_, _) => { asked++; return Task.FromResult(false); });
+        scope.SetServers(new McpServerConfiguration
         {
             Name = "filesystem",
             RunMode = McpServerRunMode.Npx,
@@ -128,7 +128,7 @@ public class McpSelfServiceTests
         var scope = new McpScope { PermissionCheck = call => call.Name == McpAgentToolkit.LocalKind
             ? PermissionDecision.Deny
             : PermissionDecision.Allow };
-        scope.WithConfirmationHandler((_, _) => { asked++; return Task.FromResult(true); });
+        scope.SetConfirmationHandler((_, _) => { asked++; return Task.FromResult(true); });
 
         var refused = JObject.Parse(Invoke(AddTool(scope)!,
             ("name", "local-thing"), ("runMode", "Npx"), ("package", "@modelcontextprotocol/server-filesystem")));

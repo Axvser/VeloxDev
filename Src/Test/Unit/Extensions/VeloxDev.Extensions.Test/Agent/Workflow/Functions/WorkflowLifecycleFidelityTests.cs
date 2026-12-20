@@ -88,7 +88,7 @@ public partial class WorkflowLifecycleFidelityTests
         var tree = new TreeDefaultViewModel();
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node); // synchronous mount
-        var scope = new WorkflowAgentScope(tree).WithAllowNodeExecution(true);
+        var scope = new WorkflowAgentScope(tree).SetAllowNodeExecution(true);
 
         var result = InvokeTool(scope, "ExecuteNode", ("nodeIndex", 0));
 
@@ -136,7 +136,7 @@ public partial class WorkflowLifecycleFidelityTests
         var tree = new TreeDefaultViewModel();
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
-        var scope = new WorkflowAgentScope(tree).WithAllowNodeExecution(true);
+        var scope = new WorkflowAgentScope(tree).SetAllowNodeExecution(true);
 
         var result = InvokeTool(scope, "GetNodeResult", ("nodeIndex", 0));
 
@@ -156,15 +156,15 @@ public partial class WorkflowLifecycleFidelityTests
     /// path.
     /// </summary>
     [TestMethod]
-    public void WithLogWriter_RoutesACompiledRunsLinesToTheHostsSink()
+    public void SetLogWriter_RoutesACompiledRunsLinesToTheHostsSink()
     {
         var tree = new TreeDefaultViewModel();
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
         var lines = new List<string>();
         var scope = new WorkflowAgentScope(tree)
-            .WithAllowNodeExecution(true)
-            .WithLogWriter(new DelegateLogWriter(lines.Add));
+            .SetAllowNodeExecution(true)
+            .SetLogWriter(new DelegateLogWriter(lines.Add));
 
         var result = InvokeTool(scope, "GetNodeResult", ("nodeIndex", 0));
 
@@ -231,13 +231,13 @@ public partial class WorkflowLifecycleFidelityTests
     }
 
     [TestMethod]
-    public void WithSynchronizationContext_MarshalsToolCallsToContext()
+    public void SetSynchronizationContext_MarshalsToolCallsToContext()
     {
         var tree = new TreeDefaultViewModel();
         var sync = new TestSynchronizationContext();
         var scope = new WorkflowAgentScope(tree)
-            .WithSynchronizationContext(sync)
-            .WithAutoMarkDirty(true);
+            .SetSynchronizationContext(sync)
+            .SetAutoMarkDirty(true);
         var tools = scope.ProvideTools();
         var markDirty = tools.First(t => string.Equals(t.Name, "MarkDirty", StringComparison.OrdinalIgnoreCase));
 

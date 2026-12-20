@@ -58,8 +58,8 @@ public class ToolApprovalTests
         // The tool-approval axis is now the mode's: Manual puts every non-read action to the user, and Auto
         // — the library default — runs graph work without asking. Same two behaviours, one knob.
         var scope = new WorkflowAgentScope(tree)
-            .WithPermissionMode(approval ? AgentPermissionMode.Manual : AgentPermissionMode.Auto);
-        if (confirm is not null) scope.WithConfirmationHandler(confirm);
+            .SetPermissionMode(approval ? AgentPermissionMode.Manual : AgentPermissionMode.Auto);
+        if (confirm is not null) scope.SetConfirmationHandler(confirm);
         return (tree, scope);
     }
 

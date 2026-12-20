@@ -70,18 +70,18 @@ public sealed class AgentPermissionPolicy
     /// <summary>This policy, in another mode.</summary>
     /// <param name="mode">The mode to move to.</param>
     /// <returns>The new policy; this one is unchanged.</returns>
-    public AgentPermissionPolicy WithMode(AgentPermissionMode mode) => new(mode, _rules, Judge);
+    public AgentPermissionPolicy SetMode(AgentPermissionMode mode) => new(mode, _rules, Judge);
 
     /// <summary>This policy, with one more rule. Rules are evaluated by decision, not by position.</summary>
     /// <param name="rule">The rule to add.</param>
     /// <returns>The new policy.</returns>
-    public AgentPermissionPolicy WithRule(AgentPermissionRule rule)
+    public AgentPermissionPolicy SetRule(AgentPermissionRule rule)
         => new(Mode, [.. _rules, rule], Judge);
 
     /// <summary>This policy, with more rules.</summary>
     /// <param name="rules">The rules to add.</param>
     /// <returns>The new policy.</returns>
-    public AgentPermissionPolicy WithRules(IEnumerable<AgentPermissionRule> rules)
+    public AgentPermissionPolicy SetRules(IEnumerable<AgentPermissionRule> rules)
         => new(Mode, [.. _rules, .. rules], Judge);
 
     /// <summary>This policy, with no rules. The mode is untouched.</summary>
@@ -91,7 +91,7 @@ public sealed class AgentPermissionPolicy
     /// <summary>This policy, with a judge for <see cref="AgentPermissionMode.Auto"/>.</summary>
     /// <param name="judge">The judge, or <see langword="null"/> to fall back to the manual default.</param>
     /// <returns>The new policy.</returns>
-    public AgentPermissionPolicy WithJudge(Func<ToolInvocation, PermissionDecision>? judge)
+    public AgentPermissionPolicy SetJudge(Func<ToolInvocation, PermissionDecision>? judge)
         => new(Mode, _rules, judge);
 
     /// <summary>Decides one call.</summary>

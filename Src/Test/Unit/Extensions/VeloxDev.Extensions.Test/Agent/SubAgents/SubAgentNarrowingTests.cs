@@ -31,7 +31,7 @@ public class SubAgentNarrowingTests
     public async Task ARequestTheParentCannotHonour_IsDroppedAndReported()
     {
         await using var fx = new SubAgentFixture();
-        fx.Scope.WithToolEnabled("DeleteNode", false);
+        fx.Scope.SetToolEnabled("DeleteNode", false);
 
         var id = fx.Spawn("count the nodes",
             ("allowedTools", new[] { "ListNodes", "DeleteNode", "NoSuchToolExists" }));
@@ -232,7 +232,7 @@ public class SubAgentNarrowingTests
         // Read and write caps are inherited silently when the request is silent and clamped when it is not;
         // a child can never end up with a wider cap than its parent, whatever it asks for.
         await using var fx = new SubAgentFixture(maxToolCalls: 30);
-        fx.Scope.WithMaxWriteToolCalls(2);
+        fx.Scope.SetMaxWriteToolCalls(2);
 
         var id = fx.Spawn("the thing", ("maxWriteToolCalls", 50));
         var row = fx.RowOf(id);
@@ -273,7 +273,7 @@ public class SubAgentNarrowingTests
         // tool, so it reaches the child only through the inherit path — and a child holding a capability its
         // parent had turned off is a widening, not a narrowing.
         await using var fx = new SubAgentFixture();
-        fx.Scope.WithToolEnabled("MarkDirty", false);
+        fx.Scope.SetToolEnabled("MarkDirty", false);
 
         var id = fx.Spawn("just look at it");
 

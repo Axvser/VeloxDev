@@ -43,14 +43,7 @@
 			<PackagePath>\</PackagePath>
 		</None>
 	</ItemGroup>
-
-	<ItemGroup>
-		<EmbeddedResource Include="Resources\**\*">
-			<WithCulture>false</WithCulture>
-		</EmbeddedResource>
-	</ItemGroup>
-
-	<ItemGroup>
+<ItemGroup>
 		<InternalsVisibleTo Include="VeloxDev.Extensions.Test" />
 	</ItemGroup>
 

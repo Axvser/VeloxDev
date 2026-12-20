@@ -23,24 +23,18 @@ public class WorkflowAgentContextProviderTests
 {
     private static WorkflowAgentScope ScopeWithSkills()
     {
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithSkills(new SkillScope());
-        scope.Skills!.WithSource(new EmbeddedSkillSource("Workflow"));
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetSkills(new SkillScope());
+        scope.Skills!.SetSource(new TestSkillSource());
         scope.Skills.Refresh();
         return scope;
     }
 
     [TestMethod]
-    public void BuildContext_ContributesTheLiveCapabilityEnvelope()
+    public void BuildContext_ContributesOnlyTheSelectionInstructions()
     {
-        // This slice used to contribute nothing, which meant the host froze the whole skeleton into
-        // ChatOptions.Instructions at construction and every later scope change reached the tools but never
-        // the prompt. The envelope closes that gap — a null here would put the model back on a stale
-        // self-description of what it is allowed to do right now.
         var context = new WorkflowAgentContextProvider(ScopeWithSkills()).BuildContext();
 
-        StringAssert.Contains(context.Instructions!, "Gates in force");
-        StringAssert.Contains(context.Instructions!, "Tools switched off by the host");
-        StringAssert.Contains(context.Instructions!, "Call budgets");
+        Assert.IsNull(context.Instructions, "a scope with no selected nodes contributes no instructions");
         Assert.IsNotEmpty(context.Tools!);
     }
 
@@ -128,13 +122,13 @@ public class WorkflowAgentContextProviderTests
     public void CreateContextProviders_ComposesWorkflowThenSkillThenMcp()
     {
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithMcps(new McpScope())          // deliberately attached before skills
-            .WithSkills(new SkillScope());
+            .SetMcps(new McpScope())          // deliberately attached before skills
+            .SetSkills(new SkillScope());
 
         var providers = scope.CreateContextProviders();
 
         // Fixed order, not attachment order: the framework concatenates what providers contribute, so the
-        // sequence the host happened to call the With* methods in must not decide how the prompt reads.
+        // sequence the host happened to call the Set* methods in must not decide how the prompt reads.
         Assert.HasCount(3, providers);
         Assert.IsInstanceOfType<WorkflowAgentContextProvider>(providers[0]);
         Assert.IsInstanceOfType<SkillAgentContextProvider>(providers[1]);
@@ -144,7 +138,7 @@ public class WorkflowAgentContextProviderTests
     [TestMethod]
     public void CreateContextProviders_AppendsHostFactoriesAfterTheSubsystems()
     {
-        var scope = ScopeWithSkills().WithContextProvider(s => new ExtraProvider());
+        var scope = ScopeWithSkills().SetContextProvider(s => new ExtraProvider());
 
         var providers = scope.CreateContextProviders();
 
@@ -202,29 +196,29 @@ public class WorkflowAgentContextProviderTests
     }
 
     [TestMethod]
-    public void WithSynchronizationContext_ReachesAnAlreadyAttachedSkillScope()
+    public void SetSynchronizationContext_ReachesAnAlreadyAttachedSkillScope()
     {
         // Status.Skills is an ObservableCollection meant to be bound; if the context never reaches the
         // skill scope, a refresh mutates it from whatever thread happened to call.
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithSkills(new SkillScope());
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetSkills(new SkillScope());
         var context = new CountingContext();
 
-        scope.WithSynchronizationContext(context);
-        scope.Skills!.WithSource(new EmbeddedSkillSource("Workflow"));
+        scope.SetSynchronizationContext(context);
+        scope.Skills!.SetSource(new TestSkillSource());
         scope.Skills.Refresh();
 
         Assert.IsTrue(context.Marshalled > 0, "a refresh must run through the scope's UI context");
     }
 
     [TestMethod]
-    public void WithSkills_AfterTheContext_IsBoundToo()
+    public void SetSkills_AfterTheContext_IsBoundToo()
     {
         // The fluent chain is the host's to order; attaching in either order must end up bound.
         var context = new CountingContext();
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithSynchronizationContext(context);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetSynchronizationContext(context);
 
-        scope.WithSkills(new SkillScope());
-        scope.Skills!.WithSource(new EmbeddedSkillSource("Workflow"));
+        scope.SetSkills(new SkillScope());
+        scope.Skills!.SetSource(new TestSkillSource());
         scope.Skills.Refresh();
 
         Assert.IsTrue(context.Marshalled > 0, "attaching after the context must still bind the skill list");
@@ -236,8 +230,8 @@ public class WorkflowAgentContextProviderTests
         // The tools read skill text while the prompt advertises it; if the two disagree, load_skill
         // answers in a language the conversation is not being held in.
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithPromptLanguage(AgentLanguages.Chinese)
-            .WithSkills(new SkillScope());
+            .SetPromptLanguage(AgentLanguages.Chinese)
+            .SetSkills(new SkillScope());
 
         Assert.AreEqual(AgentLanguages.Chinese, scope.CreateSkillToolkit().Language);
     }
@@ -248,18 +242,16 @@ public class WorkflowAgentContextProviderTests
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
 
         var ex = Assert.ThrowsExactly<InvalidOperationException>(() => scope.CreateSkillToolkit());
-        Assert.Contains("WithSkills", ex.Message);
+        Assert.Contains("SetSkills", ex.Message);
     }
 
     [TestMethod]
-    public void WithSkills_MissingRoot_StillExposesTheEmbeddedCorpus()
+    public void SetSkills_MissingRoot_ExposesNoBuiltInCorpus()
     {
-        // A host may point at a directory that does not exist yet (a skill folder it creates at runtime);
-        // the library's own documents must still be discoverable.
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithSkills(Path.Combine(TestPaths.Temp, "veloxdev-nonexistent-" + Guid.NewGuid().ToString("N")));
+            .SetSkills(Path.Combine(TestPaths.Temp, "veloxdev-nonexistent-" + Guid.NewGuid().ToString("N")));
 
-        Assert.HasCount(7, scope.Skills!.Status.Skills);
-        Assert.AreEqual(7, scope.Skills.Status.ActiveCount);
+        Assert.IsEmpty(scope.Skills!.Status.Skills);
+        Assert.AreEqual(0, scope.Skills.Status.ActiveCount);
     }
 }

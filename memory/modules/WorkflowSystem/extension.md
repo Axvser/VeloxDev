@@ -193,7 +193,7 @@
 public TreeHelper()                { useVirtualization = false; }   // 不开虚拟化，也不起 10fps tick
 public TreeHelper(double cellSize) { useVirtualization = true;  }   // 开，且启动 Tickable "TreeHelper"
 ```
-依据：`Templates/Helpers/TreeHelper.Generic.cs` 的 `TreeHelper()` / `TreeHelper(double cellSize)` 两个构造函数。自定义 Helper 若要虚拟化，**必须**自己选 `useVirtualization = true` 并调 `tree.EnableMap(CellSize, VisibleItems)`（参考 `Install`），未启用时 `Virtualize` 抛 `ArgumentNullException`（`GUI/Virtualization/WorkflowSpatialEx.cs` 的 `VirtualizeCore`）。每次 `Install` 都会把当时的 `SynchronizationContext.Current` 记成 tick 送回执行的目标（`Uninstall` 清掉），在 UI 线程装就是对的；在别的线程装时必须 `new TreeHelper<T>(cellSize).WithSynchronizationContext(ctx)`（`WithSynchronizationContext`）；没有显式上下文时可见集在 tick 线程上被修改。显式设过的值跨安装保留。
+依据：`Templates/Helpers/TreeHelper.Generic.cs` 的 `TreeHelper()` / `TreeHelper(double cellSize)` 两个构造函数。自定义 Helper 若要虚拟化，**必须**自己选 `useVirtualization = true` 并调 `tree.EnableMap(CellSize, VisibleItems)`（参考 `Install`），未启用时 `Virtualize` 抛 `ArgumentNullException`（`GUI/Virtualization/WorkflowSpatialEx.cs` 的 `VirtualizeCore`）。每次 `Install` 都会把当时的 `SynchronizationContext.Current` 记成 tick 送回执行的目标（`Uninstall` 清掉），在 UI 线程装就是对的；在别的线程装时必须 `new TreeHelper<T>(cellSize).SetSynchronizationContext(ctx)`（`SetSynchronizationContext`）；没有显式上下文时可见集在 tick 线程上被修改。显式设过的值跨安装保留。
 
 ### 3.6 加一个分支路由节点
 

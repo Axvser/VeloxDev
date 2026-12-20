@@ -9,9 +9,9 @@ namespace VeloxDev.AI.Workflow;
 
 /// <summary>
 /// Supplies the Agent's per-invocation context from a <see cref="WorkflowAgentScope"/>, so that
-/// everything the scope can be configured with — skills, the built-in tool set, developer-registered
-/// tools, and the tools of every connected MCP server — reflects its current state on every turn
-/// instead of being frozen when the agent was built.
+/// everything the scope can be configured with — its tool set, node selection, output language,
+/// custom-tool guidance, and the tools and prompt text of attached subsystems — reflects its current
+/// state on every turn instead of being frozen when the agent was built.
 /// <para>
 /// <b>This provider is the sole source of tools.</b> The Agent Framework unions the tools a provider
 /// contributes with whatever <c>ChatOptions.Tools</c> carries, and that union does not deduplicate by
@@ -111,7 +111,11 @@ public sealed class WorkflowAgentContextProvider : AIContextProvider
             Key = key,
             ToolsVersion = toolsVersion,
             Tools = tools,
-            Context = new AIContext { Instructions = instructions, Tools = tools },
+            Context = new AIContext
+            {
+                Instructions = string.IsNullOrEmpty(instructions) ? null : instructions,
+                Tools = tools,
+            },
         };
     }
 }

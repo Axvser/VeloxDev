@@ -58,7 +58,7 @@ public class WorkflowFileToolTests
     public void SaveAndLoadRoundTripInsideTheDirectory()
     {
         var directory = Scratch();
-        var scope = TreeWith(2).WithWorkflowDirectory(directory);
+        var scope = TreeWith(2).SetWorkflowDirectory(directory);
 
         var save = JObject.Parse(WorkflowToolInvoker.Invoke(
             scope, "SaveWorkflowToFile", ("path", "graph.json")));
@@ -69,7 +69,7 @@ public class WorkflowFileToolTests
         Assert.IsFalse(File.Exists(Path.Combine(directory, "graph.json.lock")),
             "the writer must remove its own lock file when it is done");
 
-        var target = new WorkflowAgentScope(new TreeDefaultViewModel()).WithWorkflowDirectory(directory);
+        var target = new WorkflowAgentScope(new TreeDefaultViewModel()).SetWorkflowDirectory(directory);
         var changed = 0;
         target.TreeChanged += (_, _) => changed++;
 
@@ -85,7 +85,7 @@ public class WorkflowFileToolTests
     public void PathsCannotEscapeTheDirectory()
     {
         var directory = Scratch();
-        var scope = TreeWith(1).WithWorkflowDirectory(directory);
+        var scope = TreeWith(1).SetWorkflowDirectory(directory);
 
         var relative = JObject.Parse(WorkflowToolInvoker.Invoke(
             scope, "SaveWorkflowToFile", ("path", "../escape.json")));
@@ -102,8 +102,8 @@ public class WorkflowFileToolTests
     public void FullDocumentOverTheCapPointsAtTheFileTool()
     {
         var scope = TreeWith(40)
-            .WithWorkflowDirectory(Scratch())
-            .WithMaxToolResultChars(400);
+            .SetWorkflowDirectory(Scratch())
+            .SetMaxToolResultChars(400);
 
         var answer = JObject.Parse(WorkflowToolInvoker.Invoke(
             scope, "SerializeWorkflow", ("mode", "full")));
@@ -118,7 +118,7 @@ public class WorkflowFileToolTests
     public async Task FileToolsBindAsAwaitableFunctions()
     {
         var directory = Scratch();
-        var scope = TreeWith(2).WithWorkflowDirectory(directory);
+        var scope = TreeWith(2).SetWorkflowDirectory(directory);
 
         var save = scope.ProvideTools().OfType<AIFunction>()
             .First(tool => tool.Name == "SaveWorkflowToFile");
@@ -126,7 +126,7 @@ public class WorkflowFileToolTests
             new AIFunctionArguments { ["path"] = "graph.json" }, CancellationToken.None)));
         Assert.AreEqual("ok", saved["status"]?.Value<string>(), saved.ToString());
 
-        var target = new WorkflowAgentScope(new TreeDefaultViewModel()).WithWorkflowDirectory(directory);
+        var target = new WorkflowAgentScope(new TreeDefaultViewModel()).SetWorkflowDirectory(directory);
         var load = target.ProvideTools().OfType<AIFunction>()
             .First(tool => tool.Name == "LoadWorkflowFromFile");
         var loaded = JObject.Parse(AsText(await load.InvokeAsync(
@@ -139,7 +139,7 @@ public class WorkflowFileToolTests
     public void SaveReportsAFileLockHeldByAnotherWriter()
     {
         var directory = Scratch();
-        var scope = TreeWith(1).WithWorkflowDirectory(directory);
+        var scope = TreeWith(1).SetWorkflowDirectory(directory);
         var lockPath = Path.Combine(directory, "graph.json.lock");
 
         using (new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
@@ -160,7 +160,7 @@ public class WorkflowFileToolTests
     public void LoadRefusesAFileOverTheConfiguredByteCap()
     {
         var directory = Scratch();
-        var source = TreeWith(2).WithWorkflowDirectory(directory);
+        var source = TreeWith(2).SetWorkflowDirectory(directory);
         var saved = JObject.Parse(WorkflowToolInvoker.Invoke(
             source, "SaveWorkflowToFile", ("path", "graph.json")));
         Assert.AreEqual("ok", saved["status"]?.Value<string>(), saved.ToString());
@@ -169,8 +169,8 @@ public class WorkflowFileToolTests
         Assert.IsTrue(length > 1);
 
         var target = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithWorkflowDirectory(directory)
-            .WithWorkflowFileMaxBytes((int)length - 1);
+            .SetWorkflowDirectory(directory)
+            .SetWorkflowFileMaxBytes((int)length - 1);
         var changed = 0;
         target.TreeChanged += (_, _) => changed++;
 
@@ -191,7 +191,7 @@ public class WorkflowFileToolTests
     {
         var directory = Scratch();
         var outside = Scratch();
-        var scope = TreeWith(1).WithWorkflowDirectory(directory);
+        var scope = TreeWith(1).SetWorkflowDirectory(directory);
 
         try
         {

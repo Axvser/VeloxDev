@@ -28,7 +28,7 @@ namespace VeloxDev.Extensions.Test.Agent.SubAgents;
 /// skill, by the <c>server/tool</c> key the source is actually switched on for an MCP tool.
 /// </para>
 /// <para>
-/// The third axis is the one that was already a list — custom tools registered through <c>WithTools</c> —
+/// The third axis is the one that was already a list — custom tools registered through <c>SetTools</c> —
 /// but which the toolkit's whitelist could not actually reach until the groups they were registered in
 /// became inheritable. A grant that named one used to be silently empty.
 /// </para>
@@ -38,10 +38,10 @@ public class SubAgentCapabilityGrantTests
 {
     private const string System = "Workflow";
 
-    /// <summary>A skill scope over the library's own embedded corpus — real, deterministic, and seven deep.</summary>
+    /// <summary>A skill scope over the seven-skill test source — deterministic and embedded-shaped.</summary>
     private static SkillScope EmbeddedSkills()
     {
-        var skills = new SkillScope().WithSource(new EmbeddedSkillSource(System));
+        var skills = new SkillScope().SetSource(new TestSkillSource());
         skills.Refresh();
         return skills;
     }
@@ -387,8 +387,8 @@ public class SubAgentCapabilityGrantTests
         using var ui = new CountingUIContext();
         await using var fx = new SubAgentFixture(ui: ui);
 
-        fx.Scope.WithTools("Alpha notes are filed under the customer's name.", AIFunctionFactory.Create(() => "a", "NoteAlpha"));
-        fx.Scope.WithTools("Beta notes are filed under the ticket id.", AIFunctionFactory.Create(() => "b", "NoteBeta"));
+        fx.Scope.SetTools("Alpha notes are filed under the customer's name.", AIFunctionFactory.Create(() => "a", "NoteAlpha"));
+        fx.Scope.SetTools("Beta notes are filed under the ticket id.", AIFunctionFactory.Create(() => "b", "NoteBeta"));
 
         var id = fx.Spawn("take a note", ("allowedTools", new[] { "NoteAlpha" }));
         var prompt = SubAgentFixture.PromptOf(fx.ChildScope(id));

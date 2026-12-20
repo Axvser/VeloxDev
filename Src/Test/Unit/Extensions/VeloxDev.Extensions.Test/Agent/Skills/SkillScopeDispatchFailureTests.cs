@@ -21,8 +21,8 @@ public class SkillScopeDispatchFailureTests
     public void RefreshingOnAShutdownDispatcher_DoesNotThrowOrCommit()
     {
         var scope = new SkillScope()
-            .WithSource(new OneSkillSource())
-            .WithSynchronizationContext(new ThrowingContext());
+            .SetSource(new OneSkillSource())
+            .SetSynchronizationContext(new ThrowingContext());
 
         var before = scope.Version;
         scope.Refresh();

@@ -27,7 +27,7 @@ public sealed class AgentSelectionEventArgs(string prompt, string[] options) : E
 
     /// <summary>
     /// Label shown above the free-text input field. Provided by the Agent in the
-    /// appropriate output language (configured via <c>WithOutputLanguage</c>).
+    /// appropriate output language (configured via <c>SetOutputLanguage</c>).
     /// </summary>
     public string FreeTextPrompt { get; set; } = "Custom input (optional)";
 
@@ -59,10 +59,10 @@ public sealed class AgentSelectionEventArgs(string prompt, string[] options) : E
 /// </summary>
 /// <remarks>
 /// No library type implements or raises this interface; hosts ask through
-/// <c>WorkflowAgentScope.WithSelectionHandler(Func&lt;AgentSelectionEventArgs, Task&gt;)</c> instead.
+/// <c>WorkflowAgentScope.SetSelectionHandler(Func&lt;AgentSelectionEventArgs, Task&gt;)</c> instead.
 /// It is kept only so existing source that names it still compiles.
 /// </remarks>
-[Obsolete("Hosts supply a handler through WorkflowAgentScope.WithSelectionHandler instead; nothing in the library implements or raises this event.")]
+[Obsolete("Hosts supply a handler through WorkflowAgentScope.SetSelectionHandler instead; nothing in the library implements or raises this event.")]
 public interface IAgentSelectionNotifier
 {
     /// <summary>

@@ -50,7 +50,7 @@ public class BudgetResetTests
         var tree = new TreeDefaultViewModel();
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
-        return new WorkflowAgentScope(tree).WithMaxToolCalls(limit);
+        return new WorkflowAgentScope(tree).SetMaxToolCalls(limit);
     }
 
     [TestMethod]
@@ -98,7 +98,7 @@ public class BudgetResetTests
     {
         var scope = SpendBudget(0);
         var asked = 0;
-        scope.WithConfirmationHandler(args =>
+        scope.SetConfirmationHandler(args =>
         {
             asked++;
             args.Result = AgentConfirmationResult.Deny;
@@ -115,7 +115,7 @@ public class BudgetResetTests
     public void WhenTheUserAgrees_TheBudgetReopens()
     {
         var scope = SpendBudget(1);
-        scope.WithConfirmationHandler(args =>
+        scope.SetConfirmationHandler(args =>
         {
             args.Result = AgentConfirmationResult.AllowOnce;
             return System.Threading.Tasks.Task.CompletedTask;
@@ -144,7 +144,7 @@ public class BudgetResetTests
         // time the same budget runs out.
         var scope = SpendBudget(0);
         var keys = new System.Collections.Generic.List<string>();
-        scope.WithConfirmationHandler(args =>
+        scope.SetConfirmationHandler(args =>
         {
             keys.Add(args.OperationKey);
             args.Result = AgentConfirmationResult.AllowAlways;
@@ -170,10 +170,10 @@ public class BudgetResetTests
         // keep moving, because sub-agent grants are computed from them.
         var tree = new TreeDefaultViewModel();
         var scope = new WorkflowAgentScope(tree)
-            .WithMaxToolCalls(0)
-            .WithMaxReadToolCalls(0)
-            .WithMaxWriteToolCalls(0)
-            .WithPermissionMode(AgentPermissionMode.Bypass);
+            .SetMaxToolCalls(0)
+            .SetMaxReadToolCalls(0)
+            .SetMaxWriteToolCalls(0)
+            .SetPermissionMode(AgentPermissionMode.Bypass);
 
         var query = JObject.Parse(Invoke(scope, "ValidateWorkflow"));
         Assert.AreEqual("ok", query["status"]?.Value<string>(),
@@ -192,9 +192,9 @@ public class BudgetResetTests
     {
         // The reset tool asks about a limit the gate is holding shut. In Bypass the count is not one, so
         // putting the question to the user would reopen nothing.
-        var scope = SpendBudget(0).WithPermissionMode(AgentPermissionMode.Bypass);
+        var scope = SpendBudget(0).SetPermissionMode(AgentPermissionMode.Bypass);
         var asked = 0;
-        scope.WithConfirmationHandler(args =>
+        scope.SetConfirmationHandler(args =>
         {
             asked++;
             args.Result = AgentConfirmationResult.AllowOnce;
@@ -214,8 +214,8 @@ public class BudgetResetTests
         // A token cap is a spend limit, not a call count: Bypass turns off the requests, not the ceiling the
         // host put on what the conversation may cost.
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithMaxTokens(100)
-            .WithPermissionMode(AgentPermissionMode.Bypass);
+            .SetMaxTokens(100)
+            .SetPermissionMode(AgentPermissionMode.Bypass);
         scope.AddUsage(new UsageDetails { InputTokenCount = 60, OutputTokenCount = 40, TotalTokenCount = 100 });
 
         var refused = JObject.Parse(Invoke(scope, "ValidateWorkflow"));
@@ -223,7 +223,7 @@ public class BudgetResetTests
         StringAssert.Contains(refused["message"]!.Value<string>()!, "Token budget");
 
         var asked = 0;
-        scope.WithConfirmationHandler(args =>
+        scope.SetConfirmationHandler(args =>
         {
             asked++;
             args.Result = AgentConfirmationResult.AllowOnce;
@@ -243,7 +243,7 @@ public class BudgetResetTests
         var tree = new TreeDefaultViewModel();
         var scope = new WorkflowAgentScope(tree);
         var asked = 0;
-        scope.WithConfirmationHandler(args =>
+        scope.SetConfirmationHandler(args =>
         {
             asked++;
             args.Result = AgentConfirmationResult.AllowOnce;
@@ -262,7 +262,7 @@ public class BudgetResetTests
         // InspectPlan / InspectEngineGraph read the last compiled graph and change nothing. With the write
         // budget already at zero they must still run: a read-only tool charged to the mutation budget is
         // refused precisely when the Agent is inspecting instead of editing.
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMaxWriteToolCalls(0);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMaxWriteToolCalls(0);
         var toolkit = scope.CreateToolkit();
 
         var plan = Invoke(scope, "InspectPlan");
@@ -282,8 +282,8 @@ public class BudgetResetTests
         // It touches the budget, not the workflow. Classified as a mutation it would spend a mutation slot
         // — and, with auto-dirty on, mark a graph it never touched.
         var tree = new TreeDefaultViewModel();
-        var scope = new WorkflowAgentScope(tree).WithMaxWriteToolCalls(1);
-        scope.WithConfirmationHandler(args =>
+        var scope = new WorkflowAgentScope(tree).SetMaxWriteToolCalls(1);
+        scope.SetConfirmationHandler(args =>
         {
             args.Result = AgentConfirmationResult.AllowOnce;
             return System.Threading.Tasks.Task.CompletedTask;
@@ -322,7 +322,7 @@ public class BudgetResetTests
     [TestMethod]
     public void TheTokenCap_RefusesCallsOnceTheReportedSpendReachesIt()
     {
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMaxTokens(100);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMaxTokens(100);
         scope.AddUsage(new UsageDetails { InputTokenCount = 60, OutputTokenCount = 40, TotalTokenCount = 100 });
 
         var refused = JObject.Parse(Invoke(scope, "ValidateWorkflow"));
@@ -334,7 +334,7 @@ public class BudgetResetTests
     [TestMethod]
     public void ResettingTokenUsage_ReopensTheTokenCap()
     {
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMaxTokens(100);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMaxTokens(100);
         scope.AddUsage(new UsageDetails { TotalTokenCount = 100 });
         Assert.AreEqual(100, scope.TotalTokens);
 
@@ -343,33 +343,5 @@ public class BudgetResetTests
         Assert.AreEqual(0, scope.TotalTokens);
         Assert.AreEqual("ok", JObject.Parse(Invoke(scope, "ValidateWorkflow"))["status"]?.Value<string>(),
             "with the ledger cleared, the next call is accepted again");
-    }
-
-    [TestMethod]
-    public void InBypass_ThePromptDoesNotStateCallCapsAsAWall()
-    {
-        // The envelope must agree with the gate. Printing "cap 10" in Bypass describes a wall the model
-        // cannot hit, and a model that believes it is one call from the end stops early for no reason.
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithMaxToolCalls(10)
-            .WithPermissionMode(AgentPermissionMode.Bypass);
-
-        // The budget block is in the per-turn capability envelope, not the frozen skeleton prompt.
-        var envelope = new WorkflowAgentContextProvider(scope).BuildContext().Instructions!;
-
-        StringAssert.Contains(envelope, "not enforced in Bypass mode");
-        Assert.IsFalse(envelope.Contains("Tool calls: cap 10"),
-            "the cap must not be described as active in the mode that does not enforce it");
-    }
-
-    [TestMethod]
-    public void ThePrompt_TellsTheAgentToAskRatherThanRetry()
-    {
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMaxToolCalls(10);
-        var prompt = scope.ProvideProgressiveContextPrompt();
-
-        StringAssert.Contains(prompt, WorkflowAgentToolkit.ResetBudgetToolName);
-        StringAssert.Contains(prompt, "Do not retry the refused tool");
-        StringAssert.Contains(prompt, "only their agreement reopens the budget");
     }
 }

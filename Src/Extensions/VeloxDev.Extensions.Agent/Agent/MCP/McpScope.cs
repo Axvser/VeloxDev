@@ -59,7 +59,7 @@ public class McpScope : IAsyncDisposable
     // ── Fluent configuration ───────────────────────────────────────────────
 
     /// <summary>Sets the root directory, relative to the application base, that MCP servers are resolved from.</summary>
-    public McpScope WithMcpRoot(string relativePath)
+    public McpScope SetMcpRoot(string relativePath)
     {
         McpRootRelative = relativePath;
         return this;
@@ -90,11 +90,11 @@ public class McpScope : IAsyncDisposable
     /// <summary>
     /// Asks the user to approve an operation the Agent requested. Returns <c>true</c> to proceed.
     /// Registered on this scope so MCP self-service can gate itself without depending on the workflow
-    /// layer; <c>WorkflowAgentScope.WithMcps</c> wires this to the scope's own confirmation handler.
+    /// layer; <c>WorkflowAgentScope.SetMcps</c> wires this to the scope's own confirmation handler.
     /// When no handler is registered the answer is <c>false</c> — an unanswerable prompt must deny, not
     /// silently allow.
     /// </summary>
-    public McpScope WithConfirmationHandler(Func<string, string, Task<bool>> handler)
+    public McpScope SetConfirmationHandler(Func<string, string, Task<bool>> handler)
     {
         _confirmationHandler = handler;
         return this;
@@ -112,7 +112,7 @@ public class McpScope : IAsyncDisposable
     /// (SDK 2.x internal timeouts may fail for some remote servers — see csharp-sdk#784).
     /// Per-server override via <see cref="McpServerConfiguration.Options"/> (the <c>connectionTimeout</c> key).
     /// </summary>
-    public McpScope WithConnectionTimeout(TimeSpan? timeout)
+    public McpScope SetConnectionTimeout(TimeSpan? timeout)
     {
         ConnectionTimeout = timeout;
         return this;
@@ -335,7 +335,7 @@ public class McpScope : IAsyncDisposable
     private readonly List<McpServerConfiguration> _registered = [];
 
     /// <summary>
-    /// The configurations the Agent may load by name. Populated by <see cref="WithServers"/>, and also by
+    /// The configurations the Agent may load by name. Populated by <see cref="SetServers"/>, and also by
     /// whatever <see cref="LoadAsync"/> or <see cref="AddAsync"/> was actually given — so a host that
     /// only loads directly still gets a reloadable set rather than an empty one.
     /// </summary>
@@ -352,7 +352,7 @@ public class McpScope : IAsyncDisposable
     /// Pre-registers configurations for the Agent to load by name. A later call with the same name
     /// replaces the earlier one.
     /// </summary>
-    public McpScope WithServers(params McpServerConfiguration[] servers)
+    public McpScope SetServers(params McpServerConfiguration[] servers)
     {
         var changed = false;
         foreach (var config in servers ?? [])
@@ -383,13 +383,13 @@ public class McpScope : IAsyncDisposable
     /// not connected — nothing is running to reconfigure, so it takes effect the next time it is loaded.
     /// </returns>
     /// <remarks>
-    /// The difference from <see cref="WithServers"/> is when the work happens: that one only marks the
+    /// The difference from <see cref="SetServers"/> is when the work happens: that one only marks the
     /// connection stale, because a host rewriting its list has no reason to reconnect a server nobody is
     /// using. A caller that has just been told to change something wants to know whether it worked.
     /// </remarks>
     internal async Task<bool?> ReconfigureAsync(McpServerConfiguration config, CancellationToken ct)
     {
-        WithServers(config);
+        SetServers(config);
         var host = FindHost(config.Name);
         return host is null ? null : await host.ReloadAsync(ct).ConfigureAwait(false);
     }
@@ -502,7 +502,7 @@ public class McpScope : IAsyncDisposable
     /// <b>Why the tool filter is here and not in the caller.</b> An MCP tool is switched on by the pair
     /// <c>server/tool</c> on this scope, not by its bare name on the workflow scope — so a caller that
     /// wanted to take one away by name would find that
-    /// <c>WorkflowAgentScope.WithToolEnabled(name, false)</c> looks like a removal and removes nothing. The
+    /// <c>WorkflowAgentScope.SetToolEnabled(name, false)</c> looks like a removal and removes nothing. The
     /// only place that switch can be honoured is where its key lives, which is this view.
     /// </para>
     /// </summary>
@@ -521,7 +521,7 @@ public class McpScope : IAsyncDisposable
             ? null
             : new HashSet<string>(grantedTools, StringComparer.OrdinalIgnoreCase);
         var view = new McpScope { IsGrantedView = true };
-        view.WithSynchronizationContext(parent.UIContext);
+        view.SetSynchronizationContext(parent.UIContext);
 
         // Rows come from the parent's thread-safe snapshot, not from its bound collection: a spawn runs on
         // whatever thread the spawning tool was marshalled to, and enumerating `Servers` there races the UI.
@@ -573,7 +573,7 @@ public class McpScope : IAsyncDisposable
     /// without the workflow layer.
     /// </summary>    /// <param name="policy">
     /// How the contributed tools behave. Omit for standalone use: the provider then builds a thread-only
-    /// policy from this scope's own <see cref="WithSynchronizationContext"/>. A composing host passes
+    /// policy from this scope's own <see cref="SetSynchronizationContext"/>. A composing host passes
     /// <i>its</i> policy instead, so its budgets, callbacks and side effects still apply — and must pass
     /// the same instance it gives every other source, or the call counts diverge.
     /// </param>
@@ -649,7 +649,7 @@ public class McpScope : IAsyncDisposable
     /// for hosts that bind on a UI thread (WPF/Avalonia, etc.); when not registered, updates run
     /// on the caller's thread.
     /// </summary>
-    public McpScope WithSynchronizationContext(SynchronizationContext? context)
+    public McpScope SetSynchronizationContext(SynchronizationContext? context)
     {
         UIContext = context;
         return this;
@@ -721,7 +721,7 @@ public class McpScope : IAsyncDisposable
     /// neither parameter was verified.
     /// </para>
     /// </remarks>
-    public McpScope WithOAuthAuthorizationRedirect(Func<Uri, Uri, CancellationToken, Task<string?>> handler)
+    public McpScope SetOAuthAuthorizationRedirect(Func<Uri, Uri, CancellationToken, Task<string?>> handler)
     {
         _oauthAuthorizationRedirect = handler;
         return this;
@@ -732,7 +732,7 @@ public class McpScope : IAsyncDisposable
     /// <para>
     /// The host keeps returning a URL; this pulls <c>code</c>, <c>state</c> and <c>iss</c> out of it. That split
     /// exists because the SDK's obsolete redirect delegate delivered only the code, so <c>state</c> and the
-    /// RFC 9207 issuer were skipped — see <see cref="WithOAuthAuthorizationRedirect"/>.
+    /// RFC 9207 issuer were skipped — see <see cref="SetOAuthAuthorizationRedirect"/>.
     /// </para>
     /// </summary>
     private static Func<AuthorizationCallbackContext, CancellationToken, Task<AuthorizationResult?>>
@@ -821,8 +821,8 @@ public class McpScope : IAsyncDisposable
     /// <returns>This scope, for chaining.</returns>
     /// <exception cref="FileNotFoundException">The file does not exist.</exception>
     /// <exception cref="InvalidDataException">The document is not a valid MCP server map.</exception>
-    public McpScope WithServersFromFile(string path)
-        => WithServers([.. McpConfigurationFile.Load(path)]);
+    public McpScope SetServersFromFile(string path)
+        => SetServers([.. McpConfigurationFile.Load(path)]);
 
     /// <summary>
     /// Loads the servers in an <c>.mcp.json</c> document, replacing whatever was loaded before — the same
@@ -1399,7 +1399,7 @@ public class McpScope : IAsyncDisposable
             };
         }
 
-        // Connection timeout: Options.connectionTimeout takes priority, otherwise the scope-wide WithConnectionTimeout.
+        // Connection timeout: Options.connectionTimeout takes priority, otherwise the scope-wide SetConnectionTimeout.
         if (TryGetOption(j, "connectionTimeout", out var ct))
             options.ConnectionTimeout = ParseTimeSpan(ct);
         else if (ConnectionTimeout is { } globalTimeout)

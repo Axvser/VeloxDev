@@ -54,7 +54,7 @@ public class AgentPipelineTests
     {
         var transcript = new AgentTranscript();
         var pipeline = new AgentPipeline().Use(new TextPipeline(() => transcript));
-        var agent = new ScriptedChatClient(stream).AsAIAgent([]).WithPipeline(pipeline);
+        var agent = new ScriptedChatClient(stream).AsAIAgent([]).SetPipeline(pipeline);
         return (agent, transcript);
     }
 

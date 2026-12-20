@@ -32,7 +32,7 @@ public partial class FieldPayloadHolderNode
 
 /// <summary>
 /// The two discovery tools that had no coverage at all: the creatable-type listing, and the per-type context
-/// block the skeleton's mandate sends the model to before it touches anything.
+/// block the model reads through <c>GetComponentContext</c> before it touches anything.
 /// </summary>
 /// <remarks>
 /// Both answer from the compiled context tree, so what they report is the whole of what the model can know about
@@ -98,7 +98,7 @@ public class ComponentContextDiscoveryTests
     /// </summary>
     /// <remarks>
     /// The module renders a type entry by its catalog <c>Kind</c> everywhere else
-    /// (<c>ProvideFrameworkDataContext</c>, <c>WithData</c>); this tool was the one place that picked the
+    /// (<c>ProvideFrameworkDataContext</c>, <c>SetData</c>); this tool was the one place that picked the
     /// rendering off the CLR shape and so gave a data entry the class table, including a command table no value
     /// object has. Both tables list <c>Anchor</c>'s members, so the heading is what tells the two apart.
     /// </remarks>

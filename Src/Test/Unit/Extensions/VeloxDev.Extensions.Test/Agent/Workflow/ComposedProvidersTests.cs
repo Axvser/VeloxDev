@@ -25,15 +25,15 @@ namespace VeloxDev.Extensions.Test.Agent.Workflow;
 [TestClass]
 public class ComposedProvidersTests
 {
-    /// <summary>A scope with both subsystems attached and the skill corpus actually discovered.</summary>
+    /// <summary>A scope with both subsystems attached and the test skills actually discovered.</summary>
     private static WorkflowAgentScope Composed()
         => new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithSkills(DiscoveredSkills())
-            .WithMcps(new McpScope());
+            .SetSkills(DiscoveredSkills())
+            .SetMcps(new McpScope());
 
     private static SkillScope DiscoveredSkills()
     {
-        var skills = new SkillScope().WithSource(new EmbeddedSkillSource("Workflow"));
+        var skills = new SkillScope().SetSource(new TestSkillSource());
         skills.Refresh();
         return skills;
     }
@@ -85,8 +85,8 @@ public class ComposedProvidersTests
         mcp.SeedLoadedTools("seeded", [ServerTool("server_tool_a"), ServerTool("server_tool_b")]);
 
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithSkills(DiscoveredSkills())
-            .WithMcps(mcp);
+            .SetSkills(DiscoveredSkills())
+            .SetMcps(mcp);
 
         var tools = AllTools(scope);
 
@@ -105,7 +105,7 @@ public class ComposedProvidersTests
         var mcp = new McpScope();
         mcp.SeedLoadedTools("seeded", [ServerTool("server_tool_a")]);
 
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMcps(mcp);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMcps(mcp);
         var workflowNames = Build(scope.CreateContextProvider()).Tools!.Select(t => t.Name).ToArray();
 
         CollectionAssert.DoesNotContain(workflowNames, "server_tool_a");
@@ -130,8 +130,8 @@ public class ComposedProvidersTests
         // into the workflow agent their tools must still count. This fails if a subsystem provider is
         // handed a policy of its own instead of the scope's.
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithSkills(DiscoveredSkills())
-            .WithMaxToolCalls(1);
+            .SetSkills(DiscoveredSkills())
+            .SetMaxToolCalls(1);
 
         var tools = AllTools(scope);
         var workflowTool = tools.First(t => t.Name == "GetWorkflowSummary");
@@ -167,11 +167,11 @@ public class ComposedProvidersTests
     {
         // The skill tools change what the model is shown, never the graph. They must therefore be charged
         // to the query budget and never the mutation one — this held while the host registered them via
-        // WithQueryTools, and has to keep holding now that the provider contributes them instead.
+        // SetQueryTools, and has to keep holding now that the provider contributes them instead.
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithSkills(DiscoveredSkills())
-            .WithMaxWriteToolCalls(0)      // no mutation budget at all
-            .WithMaxReadToolCalls(10);
+            .SetSkills(DiscoveredSkills())
+            .SetMaxWriteToolCalls(0)      // no mutation budget at all
+            .SetMaxReadToolCalls(10);
 
         var skillTool = AllTools(scope).First(t => t.Name == SkillAgentToolkit.ToolNames[0]);
         var json = JObject.Parse(Invoke(skillTool));
@@ -186,13 +186,18 @@ public class ComposedProvidersTests
         // Both subsystem providers contribute instructions and the framework concatenates them in provider
         // order, so the order is the prompt. Fixed rather than attachment order — this scope is built
         // skills-then-mcp, and the assertion is that it reads skills-then-mcp either way.
-        var text = AllInstructions(Composed());
+        var mcp = new McpScope();
+        mcp.SeedLoadedTools("seeded", [ServerTool("server_tool_a")]);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
+            .SetSkills(DiscoveredSkills())
+            .SetMcps(mcp);
+        var text = AllInstructions(scope);
 
         Assert.IsNotNull(text);
         var skillAt = text.IndexOf("Skill:", StringComparison.Ordinal);
-        var mcpAt = text.IndexOf("MCP server management tools", StringComparison.Ordinal);
+        var mcpAt = text.IndexOf("Connected MCP servers", StringComparison.Ordinal);
 
-        Assert.IsTrue(skillAt >= 0, "the skill corpus must be contributed");
+        Assert.IsTrue(skillAt >= 0, "the host skill text must be contributed");
         Assert.IsTrue(mcpAt >= 0, "the MCP description must be contributed");
         Assert.IsTrue(skillAt < mcpAt, "skills are contributed before MCP regardless of attachment order");
     }
@@ -216,16 +221,14 @@ public class ComposedProvidersTests
         }
     }
 
-    // ── The corpus has one owner, whichever order the host built things in ───
+    // ── The skill provider owns skill text, whichever order the host built things in ───
     //
-    // The skeleton and the skill subsystem can both render the embedded corpus, and the skeleton is
-    // frozen into the agent's own instructions the moment a host takes it. So the order decides who
-    // owns it: what the skeleton already says, the subsystem must not say again.
+    // The static architecture prompt carries no skill text; only the skill provider contributes it.
 
-    /// <summary>A heading that appears in exactly one embedded document, so occurrences can be counted.</summary>
+    /// <summary>A heading that appears in exactly one host skill, so occurrences can be counted.</summary>
     private const string CorpusMarker = "## Skill: SlotEnumerator";
 
-    /// <summary>What the model reads: the host's frozen skeleton, then each provider appended.</summary>
+    /// <summary>What the model reads: the host's static instructions, then each provider appended.</summary>
     private static string FullPrompt(string? skeleton, WorkflowAgentScope scope)
         => string.Join("\n", skeleton, AllInstructions(scope));
 
@@ -239,73 +242,36 @@ public class ComposedProvidersTests
     }
 
     [TestMethod]
-    public void SkeletonBuiltAfterSkills_LeavesTheCorpusToTheSkillSubsystem()
+    public void StaticPromptBuiltAfterSkills_LeavesSkillTextToTheSkillProvider()
     {
-        // The documented host order: configure everything, then build the skeleton.
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithSkills(DiscoveredSkills());
+        // The documented host order: configure everything, then build the static prompt.
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetSkills(DiscoveredSkills());
 
         var skeleton = scope.ProvideProgressiveContextPrompt();
 
         Assert.DoesNotContain(CorpusMarker, skeleton,
-            "with skills under dynamic management the skeleton must leave the corpus to the provider");
+            "the static architecture prompt carries no skill text");
         Assert.AreEqual(1, CountOccurrences(FullPrompt(skeleton, scope), CorpusMarker),
-            "the corpus must reach the model exactly once");
+            "the skill text must reach the model exactly once");
     }
 
     [TestMethod]
-    public void SkeletonBuiltBeforeSkills_KeepsTheCorpus_AndTheSubsystemStaysOffIt()
+    public void StaticPromptBuiltBeforeSkills_StillLeavesSkillTextToTheSkillProvider()
     {
-        // The reverse order. The skeleton already said it, so the subsystem must not say it again — the
-        // whole corpus duplicated is the failure this covers, and it costs nothing to reintroduce.
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
 
         var skeleton = scope.ProvideProgressiveContextPrompt();
-        scope.WithSkills(DiscoveredSkills());
+        scope.SetSkills(DiscoveredSkills());
 
-        Assert.Contains(CorpusMarker, skeleton, "no skills were attached when it was built");
+        Assert.DoesNotContain(CorpusMarker, skeleton, "the static architecture prompt carries no skill text");
         Assert.AreEqual(1, CountOccurrences(FullPrompt(skeleton, scope), CorpusMarker),
-            "attaching skills after the skeleton was built must not put the corpus in twice");
+            "the skill provider contributes the host skill text once");
     }
 
     [TestMethod]
-    public void SkeletonBuiltBeforeSkills_StillReportsASkillSwitchedOffAfterwards()
+    public void SkillSubsystem_Standalone_StillCarriesTheText()
     {
-        // The price of leaving the corpus to the skeleton: the text cannot be recalled, so the switch has
-        // to be stated instead. Silence here would make SetEnabled a no-op that reports success.
-        var skills = DiscoveredSkills();
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
-
-        scope.ProvideProgressiveContextPrompt();
-        scope.WithSkills(skills);
-
-        skills.Disable("slot-enumerator");
-
-        Assert.Contains("`slot-enumerator`", AllInstructions(scope) ?? string.Empty,
-            "a skill switched off after the skeleton was built must still reach the model as withdrawn");
-    }
-
-    [TestMethod]
-    public void SkeletonBuiltBeforeSkills_DeliversAnAlreadyDisabledSkillToo()
-    {
-        // The skeleton reads the documents off disk, not the switch state, so a skill switched off before
-        // it was built is in it all the same. Withdrawing only what changed since would leave the model
-        // following a document the host had already turned off.
-        var skills = DiscoveredSkills();
-        skills.Disable("slot-enumerator");
-
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
-        var skeleton = scope.ProvideProgressiveContextPrompt();
-        scope.WithSkills(skills);
-
-        Assert.Contains(CorpusMarker, skeleton, "the corpus is read off disk, not filtered by the switches");
-        Assert.Contains("`slot-enumerator`", AllInstructions(scope) ?? string.Empty);
-    }
-
-    [TestMethod]
-    public void SkillSubsystem_Standalone_StillCarriesTheCorpus()
-    {
-        // Only a skeleton that already said it makes the subsystem stand down. Used on its own — no
-        // workflow layer, no skeleton — it is the only owner there is.
+        // Used on its own — no workflow layer, no static prompt — the skill provider still contributes.
         var skills = DiscoveredSkills();
 
         var text = Build(skills.CreateContextProvider()).Instructions;

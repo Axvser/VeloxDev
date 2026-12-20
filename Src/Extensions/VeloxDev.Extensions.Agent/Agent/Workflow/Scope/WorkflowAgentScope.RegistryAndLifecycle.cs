@@ -110,44 +110,6 @@ public partial class WorkflowAgentScope
     }
 
     /// <summary>
-    /// Appends the library's embedded skill corpus to a statically built prompt — unless skills are under
-    /// dynamic management, where the skill subsystem's own provider renders them per turn and appending
-    /// them here as well would duplicate the whole corpus.
-    /// <para>
-    /// Which of the two happens is decided here, by whether a skill scope was attached <i>at this moment</i>
-    /// — but the string this went into is one a host freezes into the agent's instructions, so the decision
-    /// is not reversible by a later <c>WithSkills</c>. That case is recorded rather than ignored; see
-    /// <see cref="AttachSkillProvider"/>.
-    /// </para>
-    /// </summary>
-    private void AppendEmbeddedSkills(StringBuilder result)
-    {
-        if (Skills is not null) return;
-        _embeddedSkillsFrozenIntoPrompt = true;
-        result.AppendLine(AgentEmbeddedResources.ReadAllSkills(SystemName).TrimEnd());
-        result.AppendLine();
-    }
-
-    private void AppendPreloadedComponentSummaries(StringBuilder result)
-    {
-        void AppendSummary(Type t, AgentLanguages lang)
-        {
-            var classContexts = AgentContextCollector.GetAgentContext(t, lang);
-            var summary = classContexts.Length > 0 ? string.Join(" | ", classContexts) : "*no developer instructions*";
-            result.AppendLine($"- `{t.FullName}` — {summary}");
-        }
-
-        foreach (var kvp in CustomerEnums)
-            foreach (var t in kvp.Value) AppendSummary(t, kvp.Key);
-        foreach (var kvp in CustomerInterfaces)
-            foreach (var t in kvp.Value) AppendSummary(t, kvp.Key);
-        foreach (var kvp in CustomerComponents)
-            foreach (var t in kvp.Value) AppendSummary(t, kvp.Key);
-        foreach (var kvp in CustomerData)
-            foreach (var t in kvp.Value) AppendSummary(t, kvp.Key);
-    }
-
-    /// <summary>
     /// All mode: full context for framework-built-in data types (Anchor, Offset, Size).
     /// </summary>
     public string ProvideFrameworkDataContext(AgentLanguages language = AgentLanguages.English)

@@ -108,8 +108,8 @@ public class ToolThreadAffinityTests
         }, "ProbeTool");
 
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithSynchronizationContext(context)
-            .WithTools(null, probe);
+            .SetSynchronizationContext(context)
+            .SetTools(null, probe);
 
         var tool = scope.ProvideTools().Single(t => t.Name == "ProbeTool");
         Assert.AreEqual("ok", Invoke(tool));
@@ -132,7 +132,7 @@ public class ToolThreadAffinityTests
             return "ok";
         }, "ProbeTool");
 
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithTools(null, probe);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetTools(null, probe);
         var tool = scope.ProvideTools().Single(t => t.Name == "ProbeTool");
 
         Assert.AreEqual("ok", Invoke(tool));
@@ -144,7 +144,7 @@ public class ToolThreadAffinityTests
     {
         // Every built-in tool must go through the tracking wrapper; one registered raw would silently
         // lose marshalling, call accounting and the tool-call callback together.
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMaxToolCalls(5);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMaxToolCalls(5);
         var tools = scope.ProvideTools();
 
         Assert.IsNotEmpty(tools);
@@ -177,8 +177,8 @@ public class ToolThreadAffinityTests
         }
 
         var scope = new WorkflowAgentScope(tree)
-            .WithSynchronizationContext(context)
-            .WithAllowNodeExecution(true);
+            .SetSynchronizationContext(context)
+            .SetAllowNodeExecution(true);
 
         var tool = scope.ProvideTools().Single(t => t.Name == "ExecuteNodes");
         var json = JObject.Parse(Invoke(tool, ("nodeIndicesJson", "[0,1]")));
@@ -207,8 +207,8 @@ public class ToolThreadAffinityTests
         node.SetHelper(new ThreadRecordingHelper(() => { receiveThread = Environment.CurrentManagedThreadId; return Task.CompletedTask; }));
 
         var scope = new WorkflowAgentScope(tree)
-            .WithSynchronizationContext(context)
-            .WithAllowNodeExecution(true);
+            .SetSynchronizationContext(context)
+            .SetAllowNodeExecution(true);
 
         var tool = scope.ProvideTools().Single(t => t.Name == "RunCompiledWorkflow");
         var json = JObject.Parse(Invoke(tool, ("startNodeIndex", 0)));

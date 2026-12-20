@@ -55,7 +55,8 @@ public class AgentServiceInjectionTests
         var scope = tree.AsAgentScope();
 
         Assert.IsTrue(scope.ProvideTools().Any(tool => tool.Name == "ScopedProbe"));
-        StringAssert.Contains(scope.ProvideProgressiveContextPrompt(), "Use ScopedProbe.");
+        var instructions = new WorkflowAgentContextProvider(scope).BuildContext().Instructions;
+        StringAssert.Contains(instructions!, "Use ScopedProbe.");
     }
 
     [TestMethod]
@@ -121,7 +122,7 @@ public class AgentServiceInjectionTests
         using var provider = Build(workflow => workflow.GraphServices.AddSingleton<IAgentPermissionJudge>(
             new DelegateAgentPermissionJudge(_ => PermissionDecision.Deny)));
         using var tree = Bind(provider);
-        var scope = tree.AsAgentScope().WithPermissionJudge((Func<ToolInvocation, PermissionDecision>?)null);
+        var scope = tree.AsAgentScope().SetPermissionJudge((Func<ToolInvocation, PermissionDecision>?)null);
 
         Assert.IsNull(scope.PermissionPolicy.Judge);
     }
@@ -192,7 +193,7 @@ public class AgentServiceInjectionTests
     }
 
     [TestMethod]
-    public void GraphSubAgentFactory_IsUsedByTheParameterlessWithSubAgents()
+    public void GraphSubAgentFactory_IsUsedByTheParameterlessSetSubAgents()
     {
         using var provider = Build(workflow => workflow.GraphServices.AddSingleton<ISubAgentAgentFactory>(
             new DelegateSubAgentAgentFactory((scope, _) =>
@@ -200,19 +201,19 @@ public class AgentServiceInjectionTests
         using var tree = Bind(provider);
         var scope = tree.AsAgentScope();
 
-        scope.WithSubAgents();
+        scope.SetSubAgents();
 
         Assert.IsNotNull(scope.SubAgents);
     }
 
     [TestMethod]
-    public void GraphSkillSource_IsAttachedByWithSkills()
+    public void GraphSkillSource_IsAttachedBySetSkills()
     {
         var source = new ProbeSkillSource();
         using var provider = Build(workflow => workflow.GraphServices.AddSingleton<ISkillSource>(source));
         using var tree = Bind(provider);
 
-        var scope = tree.AsAgentScope().WithSkills();
+        var scope = tree.AsAgentScope().SetSkills();
         Assert.IsNotNull(scope.Skills);
         scope.Skills!.Refresh();
 

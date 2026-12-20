@@ -160,7 +160,7 @@ public partial class McpStatusViewModel
     /// <summary>
     /// Registers a server and subscribes to its status changes so the aggregate counts refresh
     /// when any server changes. Should be called on the UI thread (or marshalled via
-    /// <see cref="McpScope.WithSynchronizationContext"/>).
+    /// <see cref="McpScope.SetSynchronizationContext"/>).
     /// </summary>
     public void Track(McpServerStatusViewModel server)
     {

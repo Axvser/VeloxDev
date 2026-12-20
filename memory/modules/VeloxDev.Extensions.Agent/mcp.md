@@ -1,7 +1,7 @@
 ﻿# VeloxDev.Extensions.Agent — MCP 子系统
 
 > 代码：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/MCP/`（含 `HostedMcpServer.cs` 与 `McpToolProxy.cs`）。
-> 宿主样例：`Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs`（预注册服务器在 `DemoMcpServers`，注册点是 `helper.Mcp.WithServers([.. helper.McpServers])`）。
+> 宿主样例：`Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs`（预注册服务器在 `DemoMcpServers`，注册点是 `helper.Mcp.SetServers([.. helper.McpServers])`）。
 
 ---
 
@@ -11,7 +11,7 @@
 [`AgentPermissionMode`](architecture.md) 的 `Curate` 那一格（`Auto`/`AutoEdit`/`Manual` 下先问，`Bypass` 下不问）加宿主的规则决定，
 **拒绝文案点名模式或规则**。`McpAgentToolkit.CategoryOf` 把 `ReadToolNames` 里的读工具归 `Read`、其余归 `Curate`。
 
-**提问只发生一次。** 组合进工作流 scope 时由包装器问（`WorkflowAgentScope.WithMcps` 把策略接到 `McpScope.PermissionCheck`）；
+**提问只发生一次。** 组合进工作流 scope 时由包装器问（`WorkflowAgentScope.SetMcps` 把策略接到 `McpScope.PermissionCheck`）；
 **独立使用 `McpScope` 时没有包装器**，所以两个写工具自己问（`McpScope.IsComposed == false` 时）——
 没有这一段，独立使用时两个写工具无人过问。
 
@@ -22,7 +22,7 @@
 用一个合成调用名 `mcp-add:local` / `mcp-add:http`（`McpAgentToolkit.LocalKind` / `HttpKind`）：
 
 ```csharp
-scope.WithPermissionRule(PermissionDecision.Deny, "mcp-add:local");   // 这台机器上永远不许装
+scope.SetPermissionRule(PermissionDecision.Deny, "mcp-add:local");   // 这台机器上永远不许装
 ```
 
 `Ask("mcp-add:local")` 也有效：它在包装器**不会问**的模式下（`Bypass`）由工具自己问 ——
@@ -31,9 +31,9 @@ scope.WithPermissionRule(PermissionDecision.Deny, "mcp-add:local");   // 这台�
 **没注册确认处理器时一律「拒绝」，而不是「放行」。** 这条没变，在 `McpScope.ConfirmationResolver` 与
 `WorkflowAgentScope.ResolveConfirmationAsync` 两处都是同一个形状。
 
-**接进 `WorkflowAgentScope` 时，你在 `McpScope` 上设的确认处理器会被顶掉。** `WithMcps` 无条件执行
-`mcp.WithConfirmationHandler(ResolveConfirmationAsync)`，注释明说「A handler set directly on the MCP scope is replaced by this」。
-这是刻意的：审批**只配一次**。所以宿主只需要在 **scope** 上调 `WithConfirmationHandler`。同一个地方现在也接 `PermissionCheck`。
+**接进 `WorkflowAgentScope` 时，你在 `McpScope` 上设的确认处理器会被顶掉。** `SetMcps` 无条件执行
+`mcp.SetConfirmationHandler(ResolveConfirmationAsync)`，注释明说「A handler set directly on the MCP scope is replaced by this」。
+这是刻意的：审批**只配一次**。所以宿主只需要在 **scope** 上调 `SetConfirmationHandler`。同一个地方现在也接 `PermissionCheck`。
 
 ---
 
@@ -76,7 +76,7 @@ Agent 拿到的从来不是 `McpClientTool`，而是 scope 自己的 `McpToolPro
 
 ### 二·二、改参数：惰性 + 先建后换
 
-`McpScope.WithServers` 同名覆盖注册时，**只**把新配置交给已有的托管对象
+`McpScope.SetServers` 同名覆盖注册时，**只**把新配置交给已有的托管对象
 （`SetConfiguration`，只标脏）；`AddMcpServer` 传同一个名字走的是同一条路。真正的重建发生在
 **下一次调用**里（`HostedMcpServer.InvokeAsync`），在锁内：
 
@@ -100,7 +100,7 @@ Agent 拿到的从来不是 `McpClientTool`，而是 scope 自己的 `McpToolPro
 **`.mcp.json`**：`McpConfigurationFile.Load(path)` / `Parse(json)` 读通用 `{ "mcpServers": { … } }`；
 本地条目（`command` + `args`）映射为 `Normal`，`url` 映射为 `Http`，`env`/`cwd` 进 `Options`，
 `headers` 与 `type: "sse"` 进 Http 的 `Options`，`disabled: true` 的条目跳过；`${VAR}` / `${VAR:-default}` 从进程环境展开。宿主入口是
-`McpScope.WithServersFromFile(path)` 与 `LoadConfigurationFileAsync(path)`。**不要从命令名猜生态**：
+`McpScope.SetServersFromFile(path)` 与 `LoadConfigurationFileAsync(path)`。**不要从命令名猜生态**：
 `node`/`python`/`docker` 都是合法的 `Normal`，Npx/Dotnet 等仍留给愿意让库安装/落盘的宿主。
 
 **卸载**：`McpScope.UnloadServerAsync(name)` 把状态重置为 `NotStarted` 并把 `ToolCount` 清零；它可以从「没装载过」的服务器上安全调用。`McpScope.UnloadServer(name)` 是阻塞包装，注释明说异步代码该用 `*Async`。
@@ -118,23 +118,23 @@ Agent 拿到的从来不是 `McpClientTool`，而是 scope 自己的 `McpToolPro
 
 **写了别的键 ⇒ 抛异常**（`EnsureKnownKeys`），错误信息会把允许列表列出来。所以要加一个新的 option 键，必须同时改 `HttpOptionKeys` / `StdioOptionKeys` **以及** 消费它的 `BuildHttpTransportOptions` / `BuildStdioTransportOptions`。
 
-`connectionTimeout` 有两级来源：`Options.connectionTimeout`（秒数或 TimeSpan 字符串）**优先于**作用域级的 `WithConnectionTimeout`（`ParseTimeSpan`）。宿主样例两个值：Microsoft Learn 30 秒、一个故意不可达的示例服务器 8 秒（`AgentHelper.DemoMcpServers`）。
+`connectionTimeout` 有两级来源：`Options.connectionTimeout`（秒数或 TimeSpan 字符串）**优先于**作用域级的 `SetConnectionTimeout`（`ParseTimeSpan`）。宿主样例两个值：Microsoft Learn 30 秒、一个故意不可达的示例服务器 8 秒（`AgentHelper.DemoMcpServers`）。
 
 ---
 
 ## 四、`CreateContextProvider` 与工具
 
-`McpScope.CreateContextProvider(ToolPipeline? tools, AgentPipeline? pipeline, bool contributeTools = true)`。组合进 `WorkflowAgentScope.WithMcps` 时传 `contributeTools: false`，工具由工作流 provider 从共享 `ToolRegistry` 贡献；独立使用时由 MCP provider 贡献。
+`McpScope.CreateContextProvider(ToolPipeline? tools, AgentPipeline? pipeline, bool contributeTools = true)`。组合进 `WorkflowAgentScope.SetMcps` 时传 `contributeTools: false`，工具由工作流 provider 从共享 `ToolRegistry` 贡献；独立使用时由 MCP provider 贡献。
 
 - `McpAgentToolkit.BuildRegistrations()` / `BuildServerRegistrations()` / `BuildAllRegistrations()` 产出带 `AgentToolDescriptor` 的注册项；`CreateTools(ToolPipeline, AgentPipeline?)` 经 `AgentToolRegistry.SelectTools` 包装。服务器工具使用 canonical 名 `mcp__<encoded-server>__<encoded-tool>`（`AgentToolNameEncoding.ForMcp`），`RawName` 保留原名，`PermissionCategory = Execute`、`BudgetBucket = Write`。
 - `ManagementDescriptors` 是管理工具的唯一定义表：`List`/`Describe`/`ListResources`/`ReadResource`/`ListPrompts`/`GetPrompt` 为 `Read`/读桶；`Load`/`Unload`/`Add`/`SetArguments` 为 `Curate`/写桶。`ToolNames` / `ReadToolNames` / `CategoryOf` 都由它派生。授权视图只注册读工具。
 - `McpAgentContextProvider` 只按 **`scope.Version`** 缓存（**没有语言维度**）。`Version` 在装载 / 添加 / 卸载 / 新增预注册 / 服务器失败时自增（`McpScope.Version` 的写入点）。
 - `McpScope.BuildInventoryBlock()` 读 **`Status.Snapshot`** 而不是绑定的 `ObservableCollection` —— 注释写明理由：提示是在 **agent 调用线程**上渲染的，不是 UI 线程。
-- **独立 provider 只贡献 MCP 这一片**（管理工具 + 连接服务器的工具）；组合进工作流 scope 时不贡献 `Tools`，只贡献 instructions/状态，工作流 provider 从共享注册表贡献全部工具。
+- **独立 provider 只贡献 MCP 这一片**（管理工具 + 连接服务器的工具 + 服务器清单）；组合进工作流 scope 时不贡献 `Tools`，只贡献服务器清单 instructions，工作流 provider 从共享注册表贡献全部工具。
 - 服务器工具注册为 `AgentToolAliasFunction`（canonical 名）包裹原始 `AIFunction`，统一由 `TrackedAIFunction` 包装；不是 `AIFunction` 的服务器工具在 `BuildServerRegistrations` 中抛 `AgentToolRegistrationException`（fail-closed）。**`SeedLoadedTools` 塞进去的是裸 `AIFunction`**，没有托管对象、也就没有重建。
 - **参数是能读能写的**：`ListMcpServers` 每个服务器多返回 `description` / `package` / `version` / `arguments` / `endpoint`；
   `McpAgentToolkit.SetServerArguments` 只换 `Arguments`，**保留 runMode / package / Options**，
-  并立刻生效（`McpScope.ReconfigureAsync` —— `WithServers` 只标脏，它额外调一次 `ReloadAsync`）。
+  并立刻生效（`McpScope.ReconfigureAsync` —— `SetServers` 只标脏，它额外调一次 `ReloadAsync`）。
   所以模型改一个目录不必重述 package，写错也改不动别的字段。
   ⚠ **`Options` 永远不回给模型**：它装着 `headers.Authorization`、`oauth.clientSecret`、`env`。
   实测一行 `VeloxJsonValue.From(config.Options)` 就能把 `Bearer …` 与 client secret 原样序列化进提示词 ——
@@ -168,7 +168,7 @@ Agent 拿到的从来不是 `McpClientTool`，而是 scope 自己的 `McpToolPro
 1. 在 `McpAgentToolkit` 加一个 `private async Task<string> Xxx(...)`，用 `[Description]` 写清用途与前置条件。
 2. 在 `ManagementDescriptors` 加入描述符，并在 `BuildRegistrations()` 里 `AIFunctionFactory.Create(Xxx, 名字)` 绑定。**描述符同时决定权限分类、预算桶与只读集合**：所有管理工具在普通 scope 注册，`IsGrantedView` 只保留读工具。漏登记会让 `McpAgentContextProviderTests.BuildContext_ContributesTheManagementToolsAndTheirDescription` 失败。
 3. **如果它该算只读**：在 `ManagementDescriptors` 里给它 `AgentActionCategory.Read` 与 `AgentToolBudgetBucket.Read`；`ReadToolNames` 与工具描述符都由这张表派生。
-4. 若它的行为受权限模式影响，同步改 `BuildPromptContext()` 的措辞 —— 现在这段文本刻意与模式无关，拒绝文案由权限层给出。
+4. 工具描述与提示文本写事实，不枚举权限模式；拒绝文案由权限层给出。
 5. 读资源的工具要自己封顶：结果里放 `truncated` / `originalLength`，二进制只报大小 —— 全局的 `MaxToolResultChars` 是最后一道闸，它把整个结果换成一句提示，模型就此什么都拿不到。
 
 **加一个运行模式**
@@ -177,11 +177,11 @@ Agent 拿到的从来不是 `McpClientTool`，而是 scope 自己的 `McpToolPro
 2. `McpScope.GetRuntimeDir` 加分支。
 3. `McpScope` 里装载分支：需要装运行时的模式要在 `LoadOneAsync` 的 `Installing` 段里接上；需要自己的 transport 要接 `ConnectServerAsync`。
 4. `McpServerConfiguration` 的必填字段校验：`AddServer` 与 `EnsureKnownKeys` 的白名单。
-5. `McpAgentToolkit.BuildPromptContext` 的措辞、以及 `AddServer` 的 `[Description]`，里面逐条列了模式名。
+5. 同步 `AddServer` 的 `[Description]` 与相关事实描述。
 
-**静态 `[Description]` 与动态档位**
+**权限模式与提示词解耦**
 
-模式可以在运行期任意时刻改（`WithPermissionMode` 推 `Version`，而 `BuildPromptContext()` 在渲染时读它），**提示词与工具集永远同步**。但 `[Description]` 是**静态字符串**，跟不上 —— 凡是「哪一模式允许什么」这类事实，说明里只能**让位给提示词**（`AddServer` 现在写的是「which run modes the CURRENT level allows is stated in your prompt」），不要在说明里枚举被允许的模式：写死了就会在某几档上撒谎。
+模式可以在运行期任意时刻改（`TrySetPermissionMode`），但只影响调用包装器的 allow/ask/deny 判定；工具集、工具描述与提示词都不随模式变化。`[Description]` 只描述工具事实，不枚举某模式允许什么。
 
 **给重建/动态切换加测试**
 
@@ -207,6 +207,6 @@ Agent 拿到的从来不是 `McpClientTool`，而是 scope 自己的 `McpToolPro
 ## 七、死面 / 仓库内零真实使用者
 
 - **两个写工具的「模式 + 规则」路径没有真实宿主使用者。** 七家 demo **默认**在 `AgentPermissionMode.AutoEdit`（侧栏下拉可随时改，见 [architecture.md](architecture.md) §四之五）加几条 `Ask` 规则，**从不让模型自己加服务器**；`AutoHelper` 的 MCP 列表是一次性预注册。所以 `AddMcpServer` 的完整路径（含种类规则、含确认）**只有测试在跑**。
-- **改参数的两条路都没有真实宿主使用者**：demo 通过 `WithServers` 一次性预注册（`AgentHelper.DemoMcpServers`），之后从不改；`WithServers` 的「同名 = 重配」也是为这条新路径加的。所以**动态切换目前只有 `McpParameterSwitchTests` 在跑** —— 它是这条路径唯一的守卫。
+- **改参数的两条路都没有真实宿主使用者**：demo 通过 `SetServers` 一次性预注册（`AgentHelper.DemoMcpServers`），之后从不改；`SetServers` 的「同名 = 重配」也是为这条新路径加的。所以**动态切换目前只有 `McpParameterSwitchTests` 在跑** —— 它是这条路径唯一的守卫。
 - `McpServerRunMode.Pip` / `Uvx` / `Dotnet` / `Exe` 在 demo 里都没有实例 —— demo 只配了 `Http` 与 `Npx`（`AgentHelper.DemoMcpServers`）。
-- `McpScope.WithMcpRoot` 在仓库内无调用者；`.evn/mcp` 是唯一被用到的根。
+- `McpScope.SetMcpRoot` 在仓库内无调用者；`.evn/mcp` 是唯一被用到的根。

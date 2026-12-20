@@ -37,24 +37,24 @@ internal sealed class SubAgentFixture : IAsyncDisposable
         Tree.GetHelper().CreateNode(new NodeDefaultViewModel());
 
         Scope = new WorkflowAgentScope(Tree);
-        if (maxToolCalls is { } cap) Scope.WithMaxToolCalls(cap);
-        Scope.WithSynchronizationContext(ui);
-        Scope.WithPromptLanguage(language);
+        if (maxToolCalls is { } cap) Scope.SetMaxToolCalls(cap);
+        Scope.SetSynchronizationContext(ui);
+        Scope.SetPromptLanguage(language);
 
         // Attached before the sub-agent subsystem, in the order the README documents for a host: the
         // narrowing reads these off the parent at spawn time, so what the parent is configured with has to
         // be settled first.
-        if (skills is not null) Scope.WithSkills(skills);
-        if (mcp is not null) Scope.WithMcps(mcp);
-        if (customTools is not null) Scope.WithTools("Notes about the custom tools.", [.. customTools]);
+        if (skills is not null) Scope.SetSkills(skills);
+        if (mcp is not null) Scope.SetMcps(mcp);
+        if (customTools is not null) Scope.SetTools("Notes about the custom tools.", [.. customTools]);
 
         SubAgents = factory is not null
             ? new SubAgentScope(factory)
             : SubAgentScope.ForClient(client ?? new InstantChatClient());
-        if (maxDepth is { } depth) SubAgents.WithSubAgentDepth(depth);
-        if (spawnBudget is { } budget) SubAgents.WithSpawnBudget(budget);
+        if (maxDepth is { } depth) SubAgents.SetSubAgentDepth(depth);
+        if (spawnBudget is { } budget) SubAgents.SetSpawnBudget(budget);
 
-        Scope.WithSubAgents(SubAgents);
+        Scope.SetSubAgents(SubAgents);
     }
 
     public TreeDefaultViewModel Tree { get; }

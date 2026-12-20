@@ -25,7 +25,7 @@ public class ToolContractTests
         var scope = new WorkflowAgentScope(tree);
         var seen = new System.Collections.Generic.List<AgentToolCallEventArgs>();
         scope.ToolCalled += (_, e) => seen.Add(e);
-        scope.WithTools(null, AIFunctionFactory.Create((Func<string>)(() =>
+        scope.SetTools(null, AIFunctionFactory.Create((Func<string>)(() =>
             throw new AgentToolException(AgentToolErrorCodes.InvalidArgument, "bad input")), "FailTool"));
 
         var result = JObject.Parse(Invoke(scope, "FailTool"));
@@ -43,7 +43,7 @@ public class ToolContractTests
     {
         var tree = new TreeDefaultViewModel();
         tree.GetHelper().CreateNode(new NodeDefaultViewModel());
-        var scope = new WorkflowAgentScope(tree).WithToolEnabled("ListNodes", false);
+        var scope = new WorkflowAgentScope(tree).SetToolEnabled("ListNodes", false);
         var called = 0;
         scope.ToolCalled += (_, _) => called++;
 

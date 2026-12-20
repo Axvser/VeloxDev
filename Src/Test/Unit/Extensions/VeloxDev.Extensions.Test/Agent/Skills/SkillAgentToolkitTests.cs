@@ -40,7 +40,7 @@ public class SkillAgentToolkitTests
 
     private static SkillScope ScopeWithEmbeddedSkills()
     {
-        var scope = new SkillScope().WithSource(new EmbeddedSkillSource(System));
+        var scope = new SkillScope().SetSource(new TestSkillSource());
         scope.Refresh();
         return scope;
     }
@@ -145,7 +145,7 @@ public class SkillAgentToolkitTests
         File.WriteAllText(Path.Combine(skillDir, "references", "model.md"), "the model");
         File.WriteAllText(Path.Combine(root, "secret.md"), "must not be reachable");
 
-        var scope = new SkillScope().WithSource(new FileSkillSource(root));
+        var scope = new SkillScope().SetSource(new FileSkillSource(root));
         scope.Refresh();
         var read = Toolkit(scope).CreateTools().Single(t => t.Name == "read_skill_resource");
 
@@ -171,7 +171,7 @@ public class SkillAgentToolkitTests
             "---\nname: disk-skill\ndescription: A disk skill.\n---\n\n## Body");
         File.WriteAllText(Path.Combine(skillDir, "references", "model.md"), "the model");
 
-        var scope = new SkillScope().WithSource(new FileSkillSource(root));
+        var scope = new SkillScope().SetSource(new FileSkillSource(root));
         scope.Refresh();
         var list = Toolkit(scope).CreateTools().Single(t => t.Name == "ListSkills");
 

@@ -143,7 +143,7 @@ public class McpConfigurationFileTests
     }
 
     [TestMethod]
-    public void WithServersFromFile_RegistersEveryEnabledEntry()
+    public void SetServersFromFile_RegistersEveryEnabledEntry()
     {
         var path = Path.Combine(TestPaths.Temp, $"mcp-{Guid.NewGuid():N}.json");
         File.WriteAllText(path, Document);
@@ -151,7 +151,7 @@ public class McpConfigurationFileTests
         {
             var scope = new McpScope();
 
-            scope.WithServersFromFile(path);
+            scope.SetServersFromFile(path);
 
             Assert.AreEqual(3, scope.RegisteredServers.Count);
             Assert.IsTrue(scope.RegisteredServers.Any(config => config.Name == "fs"));

@@ -219,7 +219,7 @@ public static class AgentPipelineExtensions
             .Use(inner => new AgentPipelineAgent(inner, pipeline ?? throw new ArgumentNullException(nameof(pipeline))));
 
     /// <summary>Wraps <paramref name="agent"/> directly, for callers not already using a builder.</summary>
-    public static AIAgent WithPipeline(this AIAgent agent, AgentPipeline pipeline)
+    public static AIAgent SetPipeline(this AIAgent agent, AgentPipeline pipeline)
         => new AgentPipelineAgent(
             agent ?? throw new ArgumentNullException(nameof(agent)),
             pipeline ?? throw new ArgumentNullException(nameof(pipeline)));

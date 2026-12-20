@@ -11,7 +11,7 @@ namespace VeloxDev.AI;
 /// <para>
 /// Register one through the tree's graph scope (<c>GraphServices.AddSingleton&lt;IAgentToolProvider, ...&gt;</c>)
 /// and it is materialized into the scope's ordinary custom-tool groups the first time the scope needs a tool
-/// list or prompt. That keeps the contributed tools on the same path as <see cref="Workflow.WorkflowAgentScope.WithTools"/>:
+/// list or prompt. That keeps the contributed tools on the same path as <see cref="Workflow.WorkflowAgentScope.SetTools"/>:
 /// tracked wrapping, call accounting, UI-thread marshalling, dirty marking, sub-agent grants and prompt text
 /// all apply without a second mechanism.
 /// </para>

@@ -22,14 +22,13 @@ using VeloxDev.WorkflowSystem;
 namespace VeloxDev.AI.Workflow;
 
 /// <summary>
-/// One <see cref="WithTools"/> / <see cref="WithQueryTools"/> call: the tools it registered and the
+/// One <see cref="SetTools"/> / <see cref="SetQueryTools"/> call: the tools it registered and the
 /// guidance text that came with them.
 /// <para>
-/// Kept beside <see cref="_customToolPrompt"/> rather than instead of it, because that string builder
-/// is also a watermark — the capability envelope renders only the characters appended after the static
-/// skeleton was built, and the offsets it compares are positions in exactly this text. These groups are
-/// what lets a spawned child be given a <i>subset</i>: with the guidance belonging to the tools it
-/// actually got, and without the guidance for the ones it did not.
+/// Kept beside <see cref="_customToolPrompt"/> rather than instead of it: the string builder is what the
+/// dynamic instructions render on the scope itself, while these groups let a spawned child be given a
+/// <i>subset</i> — with the guidance belonging to the tools it actually got, and without the guidance for
+/// the ones it did not.
 /// </para>
 /// </summary>
 internal sealed class CustomToolGroup(string? prompt, AITool[] tools, bool queryOnly)

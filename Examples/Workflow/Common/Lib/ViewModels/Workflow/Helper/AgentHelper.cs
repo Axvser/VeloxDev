@@ -263,12 +263,11 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
     public Func<AgentConfirmationEventArgs, Task>? ConfirmationHandler { get; set; }
 
     /// <summary>
-    /// How far the Agent may go before it has to ask. The mode is enforced at call time, not only described
-    /// in the prompt, so the switch is the one to reach for when the Agent refuses something.
+    /// How far the Agent may go before it has to ask. The mode is enforced at call time, so the switch
+    /// is the one to reach for when the Agent refuses something.
     /// <para>
     /// This demo sits at <see cref="AgentPermissionMode.AutoEdit"/> — edits run, everything with a side
-    /// effect beyond the undo stack is put to the user — plus the <c>Ask</c> rules below, which is what its
-    /// old strict-prompt setting was trying to say.
+    /// effect beyond the undo stack is put to the user — plus the <c>Ask</c> rules below.
     /// </para>
     /// </summary>
     public AgentPermissionMode PermissionMode { get; set; } = AgentPermissionMode.AutoEdit;
@@ -278,8 +277,8 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
     /// </summary>
     /// <remarks>
     /// The mode is a <b>runtime</b> setting, not a construction-time one: the gate reads the policy per call,
-    /// so a switch here governs the very next tool call, and the prompt catches up on the next turn. Without
-    /// this the only way to change it would be to rebuild the agent — which is the shape this replaced.
+    /// so a switch here governs the very next tool call; prompt and tool surface stay unchanged. Without
+    /// this the only way to change it would be to rebuild the agent.
     /// Null until <see cref="ProvideAgent"/> has run.
     /// </remarks>
     public WorkflowAgentScope? Scope { get; private set; }
@@ -297,51 +296,47 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
         (PermissionDecision.Ask, "PatchNodeProperties"),
     ];
 
-    /// <summary>Optional custom prompt body text per mode, replacing the text the library ships for it.</summary>
-    public Dictionary<AgentPermissionMode, string> ModePrompts { get; } = [];
-
     public static async Task<AIAgent> ProvideAgent(ITreeComponent tree, AgentHelper helper)
     {
         // Create an isolated workspace
         var scope = tree.AsAgentScope()
-            .WithPromptLanguage(AgentLanguages.English)   // default prompt language
-            .WithOutputLanguage(AgentLanguages.Chinese)   // default output language
+            .SetPromptLanguage(AgentLanguages.English)   // default prompt language
+            .SetOutputLanguage(AgentLanguages.Chinese)   // default output language
             // Auto-discover every component the compiled agent context tree carries
-            .WithAutoDiscovery()
-            .WithMaxToolCalls(200)                  // maximum tool call count
-            .WithAllowNodeExecution(true)           // explicitly allow the Agent to run node business code (safely off by default; the demo needs it)
+            .SetAutoDiscovery()
+            .SetMaxToolCalls(200)                  // maximum tool call count
+            .SetAllowNodeExecution(true)           // explicitly allow the Agent to run node business code (safely off by default; the demo needs it)
             // Sample of the generic-command gate: one standard command, nothing else. The dedicated ExecuteNode
             // tool covers the same operation; this is here so ExecuteCommandOnNode/ById can be exercised.
-            .WithAllowedGenericCommands("ReceiveCommand")
-            .WithSynchronizationContext(SynchronizationContext.Current) // marshal tool calls to the UI thread (components are UI-bound)
-            .WithToolCallCallback(args =>           // tool-call callback
+            .SetAllowedGenericCommands("ReceiveCommand")
+            .SetSynchronizationContext(SynchronizationContext.Current) // marshal tool calls to the UI thread (components are UI-bound)
+            .SetToolCallCallback(args =>           // tool-call callback
             {
                 helper.ToolCalled?.Invoke();
                 helper.RecordToolCall(args);
                 return Task.CompletedTask;
             })
-            .WithSelectionHandler(async args => // the Agent asks the user which action to perform
+            .SetSelectionHandler(async args => // the Agent asks the user which action to perform
             {
                 if (helper.SelectionHandler is not null)
                     await helper.SelectionHandler(args);
             })
-            .WithConfirmationHandler(async args => // the Agent asks the user to confirm operation permissions
+            .SetConfirmationHandler(async args => // the Agent asks the user to confirm operation permissions
             {
                 if (helper.ConfirmationHandler is not null)
                     await helper.ConfirmationHandler(args);
             })
-            // Skills become individually switchable. The library's own prompt documents arrive with the
-            // scope as embedded skills; "skills" is a disk root (resolved against the app base directory)
-            // where an application drops its own Agent Skills folders — it is allowed not to exist yet.
-            .WithSkills("skills")
+            // Host skills become individually switchable. "skills" is a disk root (resolved against the app
+            // base directory) containing the application's Agent Skills folders — it may not exist yet.
+            .SetSkills("skills")
             // A full SerializeWorkflow of this graph is larger than the tool result cap; the file tools let the
             // Agent write it down and read it back instead of losing the tail to truncation.
-            .WithWorkflowDirectory(EnsureWorkflowDirectory())
+            .SetWorkflowDirectory(EnsureWorkflowDirectory())
             // LoadWorkflow must fill this very tree: replacing it would leave the canvas on the old graph and
             // put the Agent's selection where the host never looks.
-            .WithWorkflowLoader(new DemoWorkflowLoader(tree))
+            .SetWorkflowLoader(new DemoWorkflowLoader(tree))
             // MCP servers join the tool set per turn, so load/unload takes effect on the next turn.
-            .WithMcps(helper.Mcp)
+            .SetMcps(helper.Mcp)
             // The Agent Framework's own task tracking and operating modes. Nothing about these is this
             // repo's: the scope attaches the framework's providers, so their tools and prompt text arrive
             // exactly the way the skill and MCP subsystems' do.
@@ -349,21 +344,18 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
             // Context compaction is deliberately NOT attached here. It needs the model's real context
             // window and output cap as integers, and those are facts about the deployment this host does
             // not hold — a guessed value would compact at the wrong moment. A host that knows its model
-            // adds scope.WithContextCompaction(contextWindow, maxOutput).
-            .WithTodoTracking()
-            .WithAgentModes(helper.AgentModes);
+            // adds scope.SetContextCompaction(contextWindow, maxOutput).
+            .SetTodoTracking()
+            .SetAgentModes(helper.AgentModes);
 
         // The configurations the Agent may load by name. Registering them on the scope — rather than only
         // handing them to a toolkit — is what lets LoadMcpServers bring one back after it was unloaded.
-        helper.Mcp.WithServers([.. helper.McpServers]);
+        helper.Mcp.SetServers([.. helper.McpServers]);
 
         // The permission mode, then the rules that refine it.
-        scope.WithPermissionMode(helper.PermissionMode);
+        scope.SetPermissionMode(helper.PermissionMode);
         foreach (var (decision, pattern) in helper.PermissionRules)
-            scope.WithPermissionRule(decision, pattern);
-        // And any prompt text this host wants said in a mode's own words.
-        foreach (var kvp in helper.ModePrompts)
-            scope.WithModePrompt(kvp.Key, kvp.Value);
+            scope.SetPermissionRule(decision, pattern);
 
         // The MCP and skill management tools are no longer registered here. Each subsystem's context
         // provider contributes its own tools and its own prompt text on every turn, so a host attaches the
@@ -376,7 +368,7 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
 
         // The conversation is fed by the graph-scope IAgentSessionObserver (DemoSessionObserver), not by the
         // scope's transcript stages: the UI therefore consumes the same session messages a host would audit.
-        // Do not call WithTranscript here — the built-in TextPipeline/ToolPipeline would write it a second time.
+        // Do not call SetTranscript here — the built-in TextPipeline/ToolPipeline would write it a second time.
         helper.UiContext = SynchronizationContext.Current;
 
         var apiKey = Environment.GetEnvironmentVariable(EnvironmentVariableName);
@@ -404,28 +396,22 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
         // contribution, so attaching afterwards would leave the model with none of them and the subsystem
         // unreachable however it was configured.
         //
-        // The depth limit is not redundant with WithMaxToolCalls(200) above. The budget is what makes the
+        // The depth limit is not redundant with SetMaxToolCalls(200) above. The budget is what makes the
         // tree terminate; a root allowing 200 calls terminates a 199-deep chain, which is bounded and
         // useless. Three levels is what this demo wants: a child, its helper, and one level of oversight.
         //
         // The factory comes from the tree's graph scope when the host registered one (the full demo does,
         // through DemoWorkflowServices); the inline client is the fallback for hosts that did not.
-        helper.SubAgents = CreateSubAgents(tree, chatClient).WithSubAgentDepth(3);
-        scope.WithSubAgents(helper.SubAgents);
+        helper.SubAgents = CreateSubAgents(tree, chatClient).SetSubAgentDepth(3);
+        scope.SetSubAgents(helper.SubAgents);
 
-        // Progressive context: the static skeleton. Skills put the scope under dynamic management, so the
-        // provider renders them per turn instead — the two must not both carry the corpus. Attaching skills
-        // after this line still works (the subsystem then states only which skills have been switched off
-        // since), but the skeleton keeps the copy it takes here, so attaching first is the order that leaves
-        // the corpus under the subsystem's control.
+        // The static prompt carries only the workflow architecture rules. Everything that changes — node
+        // selection, output language, custom-tool guidance, host skills, the tool set, connected MCP servers
+        // and the sub-agent roster — is contributed per invocation by the context providers and appended
+        // after these instructions. Tools are deliberately NOT passed through ChatOptions: the framework
+        // unions that list with the providers' without deduplicating, so the same tool offered through both
+        // channels reaches the model twice.
         var contextPrompt = scope.ProvideProgressiveContextPrompt();
-
-        // The static skeleton is the agent's own instructions; everything that changes — the live capability
-        // envelope (the gates, the switched-off tools, the call budgets, and anything that has drifted since
-        // this skeleton was rendered), the skills, the tool set, the connected MCP servers — is contributed
-        // per invocation by the context providers and appended after these instructions. Tools are
-        // deliberately NOT passed through ChatOptions: the framework unions that list with the providers'
-        // without deduplicating, so the same tool offered through both channels reaches the model twice.
         // CreateAgent resolves the graph-scope IAgentFactory when present, otherwise builds through
         // AsAIAgent, wraps the client so chat interceptors / model selectors run, and attaches the pipeline.
         var agent = scope.CreateAgent(chatClient, new ChatClientAgentOptions
@@ -436,7 +422,7 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
 
         // Every run the Agent starts is configured through the host's hook. The delegate reads the property at
         // run time: the demo session that installs it is built after the tree, and a loaded tree swaps it.
-        scope.WithSessionConfiguration(context => helper.SessionConfigurator?.Invoke(context));
+        scope.SetSessionConfiguration(context => helper.SessionConfigurator?.Invoke(context));
 
         // Handed back so the host can move the permission mode later without rebuilding any of this.
         helper.Scope = scope;
