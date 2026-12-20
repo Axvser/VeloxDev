@@ -35,26 +35,21 @@ public partial class WorkflowAgentScope
     public long Version => Interlocked.Read(ref _version);
 
     /// <summary>
-    /// Attached skill scope, or <c>null</c> when skills are not under dynamic management. Set by
-    /// <see cref="WithSkills(string)"/> or <see cref="WithSkills(SkillScope)"/>.
-    /// <para>
-    /// Whichever side is attached second owns the embedded corpus: a skeleton rendered before this call
-    /// already carries it, so the subsystem contributes the difference instead of repeating it. The
-    /// documented host order — configure everything, <i>then</i> build the skeleton — puts the corpus here.
-    /// </para>
+    /// Attached skill scope, or <c>null</c> when no host skills are attached. Set by
+    /// <see cref="SetSkills(string)"/> or <see cref="SetSkills(SkillScope)"/>.
     /// </summary>
     public SkillScope? Skills { get; private set; }
 
     /// <summary>
     /// Attached MCP scope, or <c>null</c> when no MCP servers are wired. Set by
-    /// <see cref="WithMcps"/>. Its loaded tools join the Agent's tool set on every turn, wrapped like
+    /// <see cref="SetMcps"/>. Its loaded tools join the Agent's tool set on every turn, wrapped like
     /// the built-in tools so they take part in call accounting, UI-thread marshalling and dirty marking.
     /// </summary>
     public McpScope? Mcp { get; private set; }
 
     /// <summary>
     /// Attached sub-agent scope, or <c>null</c> when this Agent may not spawn sub-agents. Set by
-    /// <see cref="WithSubAgents"/>. When attached, five tools that dispatch, wait for, inspect and cancel
+    /// <see cref="SetSubAgents"/>. When attached, five tools that dispatch, wait for, inspect and cancel
     /// child agents join the Agent's tool set on every turn, wrapped like the built-in tools so each spawn
     /// they make is charged to this scope's ledger.
     /// </summary>
@@ -72,22 +67,17 @@ public partial class WorkflowAgentScope
             : Guid.NewGuid().ToString("N");
 
     /// <summary>
-    /// Brings skills under dynamic management: they are discovered from <paramref name="rootPath"/> — a
+    /// Brings host skills under dynamic management: they are discovered from <paramref name="rootPath"/> — a
     /// directory of Agent Skills folders, resolved against the application base directory when relative —
     /// and can be switched on or off at any point, by the host or by the Agent.
-    /// <para>
-    /// Calling this also moves the library's own embedded prompt documents into the same skill list, so
-    /// they become individually switchable too. They stay injected in full while enabled: the switchable
-    /// form does not thin them out.
-    /// </para>
     /// </summary>
     /// <param name="rootPath">Root directory containing the skill folders.</param>
-    public WorkflowAgentScope WithSkills(string rootPath)
+    public WorkflowAgentScope SetSkills(string rootPath)
     {
-        var skills = Skills ??= new SkillScope().WithSource(new EmbeddedSkillSource(SystemName));
+        var skills = Skills ??= new SkillScope();
         ApplySkillScopeSettings(skills);
         // 显式根目录先入，graph scope 里的源后入：同名技能仍由宿主的显式来源拥有。
-        skills.WithSkillRoot(rootPath);
+        skills.SetSkillRoot(rootPath);
         AttachScopedSkillSources(skills);
         skills.Refresh();
         return AttachSkillProvider();
@@ -95,12 +85,12 @@ public partial class WorkflowAgentScope
 
     /// <summary>
     /// Brings skills under dynamic management using only the <see cref="ISkillSource"/> instances registered
-    /// in the tree's graph scope, plus the library's embedded prompt documents.
+    /// in the tree's graph scope.
     /// </summary>
     /// <returns>This scope.</returns>
-    public WorkflowAgentScope WithSkills()
+    public WorkflowAgentScope SetSkills()
     {
-        var skills = Skills ??= new SkillScope().WithSource(new EmbeddedSkillSource(SystemName));
+        var skills = Skills ??= new SkillScope();
         ApplySkillScopeSettings(skills);
         AttachScopedSkillSources(skills);
         skills.Refresh();
@@ -111,7 +101,7 @@ public partial class WorkflowAgentScope
     /// Attaches an already-built <see cref="SkillScope"/>. Use it to share one skill data layer between
     /// scopes, or to supply custom <see cref="ISkillSource"/> instances only.
     /// </summary>
-    public WorkflowAgentScope WithSkills(SkillScope skills)
+    public WorkflowAgentScope SetSkills(SkillScope skills)
     {
         Skills = skills ?? throw new ArgumentNullException(nameof(skills));
         ApplySkillScopeSettings(Skills);
@@ -123,9 +113,9 @@ public partial class WorkflowAgentScope
     {
         // Bind the skill list to the same thread the components are bound to, so a host can bind
         // Status.Skills directly.
-        skills.WithSynchronizationContext(UIContext);
+        skills.SetSynchronizationContext(UIContext);
         // The skill subsystem renders in whatever language it is told, and the scope owns that choice.
-        skills.WithPromptLanguage(_defaultLanguage);
+        skills.SetPromptLanguage(_defaultLanguage);
     }
 
     private void AttachScopedSkillSources(SkillScope skills)
@@ -137,31 +127,16 @@ public partial class WorkflowAgentScope
 
         scopedSkillSourcesApplied = true;
         foreach (var source in sources)
-            skills.WithSource(source);
+            skills.SetSource(source);
     }
 
-    /// <summary>
-    /// Builds the skill subsystem's provider and wires the corpus's ownership.
-    /// <para>
-    /// A host may have rendered the static skeleton before calling <c>WithSkills</c>, in which case that
-    /// skeleton already carries the embedded corpus and the skill subsystem must not carry it again — the
-    /// model would read all seven documents twice. The skeleton is a string the host has already taken, so
-    /// there is nothing to re-render; the subsystem is told what the prompt already says and contributes
-    /// the difference instead (which skills have since been switched off).
-    /// </para>
-    /// </summary>
+    /// <summary>Builds the skill subsystem's provider.</summary>
     private WorkflowAgentScope AttachSkillProvider()
     {
-        _skillProvider = Skills!.CreateContextProvider(SharedTools, Pipeline, _embeddedSkillsFrozenIntoPrompt, contributeTools: false);
+        _skillProvider = Skills!.CreateContextProvider(SharedTools, Pipeline, contributeTools: false);
         BumpVersion();
         return this;
     }
-
-    /// <summary>
-    /// Whether any prompt this scope built has carried the embedded skill corpus. Sticky: the string was
-    /// handed to a host, and re-rendering cannot un-say it.
-    /// </summary>
-    private bool _embeddedSkillsFrozenIntoPrompt;
 
     private AIContextProvider? _skillProvider;
     private AIContextProvider? _mcpProvider;
@@ -172,7 +147,7 @@ public partial class WorkflowAgentScope
     /// counted and reported exactly like a built-in one.
     /// <para>
     /// One shared instance, not a copy per source: separate seams would mean separate call counters, and
-    /// the budgets would stop being budgets. It reads the scope live, so a <c>With*</c> call made after a
+    /// the budgets would stop being budgets. It reads the scope live, so a <c>Set*</c> call made after a
     /// subsystem was attached still governs that subsystem's tools.
     /// </para>
     /// </summary>
@@ -190,7 +165,7 @@ public partial class WorkflowAgentScope
         => _sessionRouter ??= VeloxDev.AI.Sessions.AgentSessionRouter.Create(this);
 
     /// <summary>
-    /// The conversation this scope reports into, once <see cref="WithTranscript"/> has attached one.
+    /// The conversation this scope reports into, once <see cref="SetTranscript"/> has attached one.
     /// A host binds this instead of writing its own run loop.
     /// </summary>
     public AgentTranscript? Transcript => _transcript;
@@ -254,7 +229,7 @@ public partial class WorkflowAgentScope
     /// beside its answers rather than folded into them.
     /// </para>
     /// </summary>
-    public WorkflowAgentScope WithTranscript(AgentTranscript transcript)
+    public WorkflowAgentScope SetTranscript(AgentTranscript transcript)
     {
         if (transcript is null) throw new ArgumentNullException(nameof(transcript));
         if (ReferenceEquals(_transcript, transcript)) return this;
@@ -269,18 +244,18 @@ public partial class WorkflowAgentScope
 
     /// <summary>
     /// The Agent-facing skill tools, bound to this scope's skill set and prompt language. The language
-    /// is taken from <see cref="WithPromptLanguage"/> so a skill's text is read in the same language the
+    /// is taken from <see cref="SetPromptLanguage"/> so a skill's text is read in the same language the
     /// rest of the prompt is written in.
     /// </summary>
-    /// <exception cref="InvalidOperationException">No skill scope is attached — call <see cref="WithSkills(string)"/> first.</exception>
+    /// <exception cref="InvalidOperationException">No skill scope is attached — call <see cref="SetSkills(string)"/> first.</exception>
     public SkillAgentToolkit CreateSkillToolkit()
     {
         if (Skills is null)
-            throw new InvalidOperationException($"{nameof(WithSkills)} must be called before {nameof(CreateSkillToolkit)}().");
+            throw new InvalidOperationException($"{nameof(SetSkills)} must be called before {nameof(CreateSkillToolkit)}().");
         return new SkillAgentToolkit(Skills) { Language = _defaultLanguage };
     }
 
-    /// <summary>The language the Agent's prompt is written in, set by <see cref="WithPromptLanguage"/>.</summary>
+    /// <summary>The language the Agent's prompt is written in, set by <see cref="SetPromptLanguage"/>.</summary>
     public AgentLanguages PromptLanguage => _defaultLanguage;
 
     /// <summary>
@@ -288,26 +263,26 @@ public partial class WorkflowAgentScope
     /// per-turn tool set, so loading or unloading a server takes effect on the next turn without
     /// rebuilding the agent.
     /// </summary>
-    public WorkflowAgentScope WithMcps(McpScope mcp)
+    public WorkflowAgentScope SetMcps(McpScope mcp)
     {
         Mcp = mcp ?? throw new ArgumentNullException(nameof(mcp));
 
         // MCP self-service gates itself against the same confirmation handler the workflow tools use, so
         // an approval is configured once. The delegate resolves lazily, which keeps registration order in
         // the fluent chain irrelevant. A handler set directly on the MCP scope is replaced by this.
-        mcp.WithConfirmationHandler(ResolveConfirmationAsync);
+        mcp.SetConfirmationHandler(ResolveConfirmationAsync);
         // And the same policy, for the one question a rule about a tool cannot answer: adding a server from a
         // local package installs software while an Http endpoint does not, and that difference lives in the
         // arguments rather than in the tool's name.
         mcp.PermissionCheck = invocation => EffectivePermission.Evaluate(invocation);
         // Same UI thread as the components: the MCP status list is meant to be bound by the host.
-        mcp.WithSynchronizationContext(UIContext);
+        mcp.SetSynchronizationContext(UIContext);
 
-        // graph scope 的服务器提供者先并入，再建 provider：MCP 的 provider 在创建时冻结注册表。
+        // graph scope 的服务器提供者先并入，再建 provider：它们与宿主预注册的服务器一起参与每轮渲染。
         var extraServers = new List<McpServerConfiguration>();
         foreach (var provider in AgentServiceLookup.All<IMcpServerProvider>(Tree))
             extraServers.AddRange(provider.GetServers());
-        if (extraServers.Count > 0) mcp.WithServers([.. extraServers]);
+        if (extraServers.Count > 0) mcp.SetServers([.. extraServers]);
 
         // Composed with this scope's policy, so MCP-sourced tools join the same budgets and callbacks.
         // Without it the subsystem would fall back to marshalling only, and its calls would go uncounted.
@@ -323,14 +298,14 @@ public partial class WorkflowAgentScope
     /// </summary>
     /// <returns>This scope.</returns>
     /// <exception cref="InvalidOperationException">No factory is registered.</exception>
-    public WorkflowAgentScope WithSubAgents()
+    public WorkflowAgentScope SetSubAgents()
     {
         var factory = AgentServiceLookup.Get<ISubAgentAgentFactory>(Tree)
             ?? throw new InvalidOperationException(
                 "No ISubAgentAgentFactory is registered in the tree's graph scope. " +
-                "Register one, or call WithSubAgents(SubAgentScope).");
+                "Register one, or call SetSubAgents(SubAgentScope).");
 
-        return WithSubAgents(SubAgentScope.FromFactory(factory));
+        return SetSubAgents(SubAgentScope.FromFactory(factory));
     }
 
     /// <summary>
@@ -349,7 +324,7 @@ public partial class WorkflowAgentScope
     /// client of its own; the host owns that.
     /// </para>
     /// </summary>
-    public WorkflowAgentScope WithSubAgents(SubAgentScope subAgents)
+    public WorkflowAgentScope SetSubAgents(SubAgentScope subAgents)
     {
         SubAgents = subAgents ?? throw new ArgumentNullException(nameof(subAgents));
 
@@ -357,7 +332,7 @@ public partial class WorkflowAgentScope
         // capabilities to narrow against, and the parent's ledger to charge to, and neither exists until
         // the scope it belongs to does.
         subAgents.Attach(this);
-        subAgents.WithSynchronizationContext(UIContext);
+        subAgents.SetSynchronizationContext(UIContext);
 
         // Composed with this scope's policy, so each spawn is counted, gated and reported exactly like a
         // built-in call. Without it the subsystem would be invisible to the budget it draws on.
@@ -376,13 +351,13 @@ public partial class WorkflowAgentScope
     private AIContextProvider? _compactionProvider;
 
     /// <summary>
-    /// The todo list the Agent keeps its own work in, once <see cref="WithTodoTracking"/> has attached it;
+    /// The todo list the Agent keeps its own work in, once <see cref="SetTodoTracking"/> has attached it;
     /// <c>null</c> otherwise. Bind it to show the plan the model is working to.
     /// </summary>
     public TodoProvider? Todo { get; private set; }
 
     /// <summary>
-    /// The operating mode the Agent is in, once <see cref="WithAgentModes"/> has attached it; <c>null</c>
+    /// The operating mode the Agent is in, once <see cref="SetAgentModes"/> has attached it; <c>null</c>
     /// otherwise. A host reads and sets the mode through this to build a mode switch the user can drive.
     /// </summary>
     public AgentModeProvider? AgentMode { get; private set; }
@@ -399,7 +374,7 @@ public partial class WorkflowAgentScope
     /// </summary>
     /// <param name="options">Framework options for the todo provider; defaults are used when <c>null</c>.</param>
     /// <seealso cref="Todo"/>
-    public WorkflowAgentScope WithTodoTracking(TodoProviderOptions? options = null)
+    public WorkflowAgentScope SetTodoTracking(TodoProviderOptions? options = null)
     {
         Todo = new TodoProvider(options ?? new TodoProviderOptions());
         _todoProvider = Todo;
@@ -415,7 +390,7 @@ public partial class WorkflowAgentScope
     /// <param name="options">The modes and their instructions. Required: there is no useful default set.</param>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <c>null</c>.</exception>
     /// <seealso cref="AgentMode"/>
-    public WorkflowAgentScope WithAgentModes(AgentModeProviderOptions options)
+    public WorkflowAgentScope SetAgentModes(AgentModeProviderOptions options)
     {
         if (options is null) throw new ArgumentNullException(nameof(options));
 
@@ -436,7 +411,7 @@ public partial class WorkflowAgentScope
     /// </summary>
     /// <param name="maxContextWindowTokens">The model's total context window, in tokens.</param>
     /// <param name="maxOutputTokens">The most the model may generate per response, in tokens.</param>
-    public WorkflowAgentScope WithContextCompaction(int maxContextWindowTokens, int maxOutputTokens)
+    public WorkflowAgentScope SetContextCompaction(int maxContextWindowTokens, int maxOutputTokens)
     {
         CreateCompactionProvider(maxContextWindowTokens, maxOutputTokens);
         BumpVersion();
@@ -445,7 +420,7 @@ public partial class WorkflowAgentScope
 
     private bool compactionPolicyResolved;
 
-    // 宿主没调 WithContextCompaction 时，图作用域的策略可以补上模型的两个预算。
+    // 宿主没调 SetContextCompaction 时，图作用域的策略可以补上模型的两个预算。
     private void EnsureCompactionFromPolicy()
     {
         if (_compactionProvider is not null || compactionPolicyResolved) return;
@@ -487,7 +462,7 @@ public partial class WorkflowAgentScope
     /// </para>
     /// </summary>
     /// <param name="factory">Receives this scope and returns a provider.</param>
-    public WorkflowAgentScope WithContextProvider(Func<WorkflowAgentScope, AIContextProvider> factory)
+    public WorkflowAgentScope SetContextProvider(Func<WorkflowAgentScope, AIContextProvider> factory)
     {
         if (factory is null) throw new ArgumentNullException(nameof(factory));
         _contextProviderFactories.Add(factory);
@@ -504,12 +479,12 @@ public partial class WorkflowAgentScope
     /// <summary>
     /// Creates every context provider to attach: compaction when the host asked for it, then this scope's
     /// own, then one per attached subsystem, then one per factory registered with
-    /// <see cref="WithContextProvider"/>. Pass the result to
+    /// <see cref="SetContextProvider"/>. Pass the result to
     /// <c>ChatClientAgentOptions.AIContextProviders</c>.
     /// <para>
     /// The order is fixed rather than the order the host attached things in, because the framework
-    /// concatenates what providers contribute — so the sequence of <c>WithSkills</c> and
-    /// <c>WithMcps</c> calls would otherwise decide how the prompt reads.
+    /// concatenates what providers contribute — so the sequence of <c>SetSkills</c> and
+    /// <c>SetMcps</c> calls would otherwise decide how the prompt reads.
     /// </para>
     /// </summary>
     public IReadOnlyList<AIContextProvider> CreateContextProviders()

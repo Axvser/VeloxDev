@@ -206,7 +206,7 @@ public class SubAgentTreeViewModelTests
         ui.Send(_ => tree = new SubAgentTreeViewModel(fx.SubAgents), null);
 
         var before = ui.RanOnThreads.Count;
-        fx.SubAgents.WithSpawnBudget(70);          // announced here, on the test's thread
+        fx.SubAgents.SetSpawnBudget(70);          // announced here, on the test's thread
         SubAgentFixture.WaitFor(() => ui.RanOnThreads.Count > before);
 
         Assert.IsTrue(ui.PostCount > 0, "it was posted rather than run where it was raised");
@@ -290,8 +290,8 @@ public class SubAgentTreeViewModelTests
         ui.Send(_ => tree!.Dispose(), null);
 
         var posted = ui.PostCount;
-        fx.SubAgents.WithSpawnBudget(70);
-        grandScope.WithSpawnBudget(71);
+        fx.SubAgents.SetSpawnBudget(70);
+        grandScope.SetSpawnBudget(71);
 
         Assert.AreEqual(posted, ui.PostCount,
             "neither change queued a rebuild — the handler on each of the two scopes was detached");

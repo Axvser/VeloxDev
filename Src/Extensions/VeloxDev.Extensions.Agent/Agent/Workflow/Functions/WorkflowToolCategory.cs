@@ -6,7 +6,7 @@ namespace VeloxDev.AI.Workflow.Functions;
 /// Bit flags selecting which groups of tools <see cref="WorkflowAgentToolkit.CreateTools"/>
 /// should register. Hosts can shrink the tool surface exposed to the LLM by passing a subset,
 /// which lowers per-request token cost and improves tool-selection accuracy.
-/// Developer-registered custom tools (via <see cref="WorkflowAgentScope.WithTools"/>) are always
+/// Developer-registered custom tools (via <see cref="WorkflowAgentScope.SetTools"/>) are always
 /// included regardless of these flags.
 /// </summary>
 [Flags]

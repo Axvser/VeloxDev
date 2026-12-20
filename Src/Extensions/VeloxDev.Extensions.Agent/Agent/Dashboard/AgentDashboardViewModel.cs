@@ -33,7 +33,7 @@ namespace VeloxDev.AI.Dashboard;
 /// </para>
 /// <para>
 /// <b>Rebuild coalescing.</b> <see cref="WorkflowAgentScope.Changed"/> is raised by every configuring
-/// <c>With*</c> call — <c>WithAutoDiscovery</c> alone raises it once per discovered type. Rebuilds are
+/// <c>Set*</c> call — <c>SetAutoDiscovery</c> alone raises it once per discovered type. Rebuilds are
 /// therefore coalesced into a single posted pass rather than run per event.
 /// </para>
 /// </summary>
@@ -69,7 +69,7 @@ public sealed partial class AgentDashboardViewModel : IDisposable
 
     /// <summary>
     /// Builds the panel over <paramref name="scope"/>. The scope is normally read directly, so it does not
-    /// have to be configured beforehand — a <c>With*</c> call afterwards arrives through
+    /// have to be configured beforehand — a <c>Set*</c> call afterwards arrives through
     /// <see cref="WorkflowAgentScope.Changed"/> and the panel follows.
     /// </summary>
     public static AgentDashboardViewModel Create(WorkflowAgentScope scope) => new(scope);
@@ -273,10 +273,10 @@ public sealed partial class AgentDashboardViewModel : IDisposable
             case "ReverseBroadcastNode":
             case "RunCompiledWorkflow":
             case "GetNodeResult":
-                return _scope.AllowNodeExecution ? string.Empty : "宿主未开启节点执行（WithAllowNodeExecution）";
+                return _scope.AllowNodeExecution ? string.Empty : "宿主未开启节点执行（SetAllowNodeExecution）";
             case "ExecuteCommandOnNode":
             case "ExecuteCommandById":
-                return _scope.HasAllowedGenericCommands ? string.Empty : "宿主未放行任何通用命令（WithAllowedGenericCommands）";
+                return _scope.HasAllowedGenericCommands ? string.Empty : "宿主未放行任何通用命令（SetAllowedGenericCommands）";
             default:
                 return string.Empty;
         }

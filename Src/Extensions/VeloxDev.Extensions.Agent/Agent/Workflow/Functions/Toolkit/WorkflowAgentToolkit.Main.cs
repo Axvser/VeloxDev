@@ -298,7 +298,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     /// <para>
     /// <b>One instance per scope, shared with everything the scope composes.</b> The subsystem context
     /// providers are handed this same reference, so a tool sourced from MCP or a skill is gated by the same
-    /// budgets as a built-in one. Its hooks read the scope live, so <c>With*</c> calls made <i>after</i>
+    /// budgets as a built-in one. Its hooks read the scope live, so <c>Set*</c> calls made <i>after</i>
     /// the subsystems were attached still reach their tools.
     /// </para>
     /// <para>
@@ -485,7 +485,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     /// </summary>
     internal const string ResetBudgetOperationKey = "extend-tool-call-budget";
 
-    [Description("Asks the user to extend this session's tool-call budget. This is the ONLY way to continue after a call is refused for reaching a limit. Call it as soon as a tool reports that a limit was reached — do not retry the refused tool first, and do not assume the answer is yes. The user must agree; until they do, no further tool calls are accepted. Answers with whether the budget was reopened.")]
+    [Description("Asks the user to extend the session's tool-call budget. Returns whether the budget was reopened.")]
     private async Task<string> ResetToolCallLimit(CancellationToken cancellationToken = default)
     {
         var exhausted = DescribeExhaustedLimit();
@@ -522,16 +522,14 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     /// <summary>
     /// How much of each call budget <i>this scope</i> has spent — its own share, not the whole tree's.
     /// <para>
-    /// Deliberately local even though a tree-wide count exists: this is what the scope's capability
-    /// envelope measures against its own caps, and a spawned scope reporting the session's total would
-    /// describe itself as exhausted the moment its parent had spent the cap that governs the two of them
-    /// differently. Read without a lock — the counters are only ever moved by <see cref="Interlocked"/>, so
-    /// a torn read is not possible and a stale one is harmless.
+    /// Deliberately local even though a tree-wide count exists: a spawned scope reporting the session's
+    /// total would describe itself as exhausted the moment its parent had spent the cap that governs the
+    /// two of them differently. Read without a lock — the counters are only ever moved by
+    /// <see cref="Interlocked"/>, so a torn read is not possible and a stale one is harmless.
     /// </para>
     /// <para>
-    /// A tuple rather than three properties so a reader gets one consistent-enough picture; the scope's
-    /// capability envelope and <see cref="DescribeExhaustedLimit"/> both read it, so the two cannot drift
-    /// into describing the same budget differently.
+    /// A tuple rather than three properties so a reader gets one consistent-enough picture;
+    /// <see cref="DescribeExhaustedLimit"/> reads it.
     /// </para>
     /// </summary>
     internal (int ToolCalls, int ReadCalls, int WriteCalls) CallUsage => _ledger.Usage;

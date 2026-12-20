@@ -209,7 +209,7 @@ public class AgentMessageTests
         });
         var agent = new MediaChatClient()
             .AsAIAgent(Array.Empty<AIContextProvider>())
-            .WithPipeline(pipeline);
+            .SetPipeline(pipeline);
 
         await foreach (var _ in agent.RunStreamingAsync("draw")) { }
 
@@ -226,7 +226,7 @@ public class AgentMessageTests
         var transcript = new AgentTranscript();
         var pipeline = new AgentPipeline().Use(new TextPipeline(() => transcript));
         var client = new CapturingChatClient();
-        var agent = client.AsAIAgent(Array.Empty<AIContextProvider>()).WithPipeline(pipeline);
+        var agent = client.AsAIAgent(Array.Empty<AIContextProvider>()).SetPipeline(pipeline);
 
         await agent.RunWithMediaAsync("check", new[] { Png("frame.png") });
 

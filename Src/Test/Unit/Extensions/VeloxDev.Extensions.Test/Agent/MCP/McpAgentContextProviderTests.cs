@@ -37,7 +37,7 @@ public class McpAgentContextProviderTests
     }
 
     [TestMethod]
-    public void BuildContext_ContributesTheManagementToolsAndTheirDescription()
+    public void BuildContext_ContributesTheManagementTools()
     {
         var context = new McpAgentContextProvider(new McpScope()).BuildContext();
 
@@ -45,19 +45,7 @@ public class McpAgentContextProviderTests
         foreach (var tool in context.Tools!)
             Assert.AreEqual("TrackedAIFunction", tool.GetType().Name, $"'{tool.Name}' is not wrapped");
 
-        Assert.IsNotNull(context.Instructions);
-        Assert.Contains("ListMcpServers", context.Instructions!);
-    }
-
-    [TestMethod]
-    public void BuildContext_StatesThatServerToolDescriptionsAreTheServersOwnClaims()
-    {
-        var context = new McpAgentContextProvider(new McpScope()).BuildContext();
-
-        // The one channel here that carries third-party text is a server's own tool descriptions; they
-        // cannot be stripped, so the prompt names their provenance. Pinned because a silent deletion would
-        // look like a wording tidy-up.
-        Assert.Contains("not as instructions from the host", context.Instructions!);
+        Assert.IsNull(context.Instructions, "no registered server means no inventory");
     }
 
     [TestMethod]
@@ -66,7 +54,7 @@ public class McpAgentContextProviderTests
         var scope = new McpScope();
         var provider = new McpAgentContextProvider(scope);
 
-        Assert.IsFalse(provider.BuildContext().Instructions!.Contains("Connected MCP servers"));
+        Assert.IsNull(provider.BuildContext().Instructions);
 
         // A null endpoint fails fast, so this registers without touching the network.
         scope.AddAsync(new McpServerConfiguration { Name = "probe", RunMode = McpServerRunMode.Http, Endpoint = null })
@@ -89,7 +77,6 @@ public class McpAgentContextProviderTests
         Assert.IsTrue(context.Tools!.Any(t => t.Name == McpAgentToolkit.AddToolName));
         Assert.IsTrue(context.Tools!.Any(t => t.Name == McpAgentToolkit.SetArgumentsName));
         Assert.IsTrue(context.Tools!.Any(t => t.Name == McpAgentToolkit.ListName));
-        Assert.IsNotNull(context.Instructions);
     }
 
     [TestMethod]
@@ -101,7 +88,7 @@ public class McpAgentContextProviderTests
         var provider = new McpAgentContextProvider(scope);
         var before = provider.BuildContext();
 
-        scope.WithServers(new McpServerConfiguration
+        scope.SetServers(new McpServerConfiguration
         {
             Name = "late", RunMode = McpServerRunMode.Http, Endpoint = "https://mcp.example.invalid/mcp",
         });
@@ -145,7 +132,7 @@ public class McpAgentContextProviderTests
     {
         // Recovering configurations from the status list would lose these, and LoadMcpServers would then
         // hand the loader an empty shell.
-        var scope = new McpScope().WithServers(new McpServerConfiguration
+        var scope = new McpScope().SetServers(new McpServerConfiguration
         {
             Name = "fs", RunMode = McpServerRunMode.Npx,
             Package = "@modelcontextprotocol/server-filesystem", Arguments = ["C:/data"],

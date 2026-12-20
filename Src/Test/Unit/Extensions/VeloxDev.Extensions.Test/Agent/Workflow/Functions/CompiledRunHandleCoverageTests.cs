@@ -93,7 +93,7 @@ public class CompiledRunHandleCoverageTests
     public async Task ListCompiledRuns_SeesAStartedRun_AndClearFinishedRuns_RetiresIt()
     {
         var session = Session();
-        var scope = session.Tree.AsAgentScope().WithAllowNodeExecution(true);
+        var scope = session.Tree.AsAgentScope().SetAllowNodeExecution(true);
         var handle = Start(scope, ControllerIndex(session));
 
         var finished = await WaitForFinishedHandleAsync(scope, handle);
@@ -113,7 +113,7 @@ public class CompiledRunHandleCoverageTests
     public async Task ClearFinishedRuns_LeavesARunningHandleAlone()
     {
         var session = Session(TimeSpan.FromSeconds(2));
-        var scope = session.Tree.AsAgentScope().WithAllowNodeExecution(true);
+        var scope = session.Tree.AsAgentScope().SetAllowNodeExecution(true);
         var handle = Start(scope, ControllerIndex(session));
 
         var running = Runs(scope);
@@ -145,7 +145,7 @@ public class CompiledRunHandleCoverageTests
         foreach (var node in session.Tree.Nodes.OfType<PythonScriptNodeViewModel>())
             node.SetHelper(new StubPythonHelper { CancelAtInvocation = 1 });
 
-        var scope = session.Tree.AsAgentScope().WithAllowNodeExecution(true);
+        var scope = session.Tree.AsAgentScope().SetAllowNodeExecution(true);
         var handle = Start(scope, ControllerIndex(session));
         await WaitForFinishedHandleAsync(scope, handle);
         return (scope, handle);

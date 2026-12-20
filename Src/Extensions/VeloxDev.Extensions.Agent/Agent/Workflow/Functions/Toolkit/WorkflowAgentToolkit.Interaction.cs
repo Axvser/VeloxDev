@@ -34,7 +34,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     private async Task<string> RequestSelection(
         [Description("A clear, concise prompt describing what the user needs to choose.")] string prompt,
         [Description("JSON array of option strings the user can pick from, e.g. [\"Option A\",\"Option B\"].")] string optionsJson,
-        [Description("Label shown above the free-text input field. Provide this in the user's configured output language.")] string freeTextPrompt,
+        [Description("Label shown above the free-text input field.")] string freeTextPrompt,
         [Description("When true, the user may select MULTIPLE options (checkboxes). When false (default), the user selects exactly one option (radio-buttons).")] bool allowMultiSelect = false)
     {
         string[] options;
@@ -75,7 +75,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }
     }
 
-    [Description("Requests explicit user confirmation before performing a dangerous or sensitive operation (e.g. deleting nodes, bulk mutations). The user can allow once, allow always for this session, or deny. Do NOT proceed with the operation if this tool returns denied.")]
+    [Description("Requests explicit user confirmation for an operation. Returns allow-once, allow-always-for-session, or deny.")]
     private async Task<string> RequestConfirmation(
         [Description("A stable, unique key identifying this operation type, e.g. 'delete-all-nodes'. Used to remember session-wide approvals.")] string operationKey,
         [Description("A human-readable description of what will happen if confirmed.")] string description)

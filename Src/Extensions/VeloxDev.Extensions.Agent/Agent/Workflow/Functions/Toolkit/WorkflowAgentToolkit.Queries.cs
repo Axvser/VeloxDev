@@ -30,7 +30,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 {
     // ────────────────────────── Query Functions ──────────────────────────
 
-    [Description("Lists all nodes. Returns compact JSON: [{i,id,t,x,y,l,w,h,slots,...props}]. x/y/w/h are WORLD coordinates — the same frame CreateNode and SetNodePosition take, unaffected by the canvas zoom. Use GetNodeDetail for full info. maxNodes keeps the first N nodes; with a cap the reply becomes {status,totalNodes,returnedNodes,truncated,nodes} — check 'truncated' before treating it as the whole graph.")]
+    [Description("Lists nodes as compact JSON: [{i,id,t,x,y,l,w,h,slots,...props}]. x/y/w/h are world coordinates. maxNodes keeps the first N nodes; a capped reply is {status,totalNodes,returnedNodes,truncated,nodes}.")]
     private string ListNodes(
         [Description("Maximum nodes to return, from the start of the node list. 0 = all (the reply is then a bare array).")] int maxNodes = 0)
     {
@@ -70,7 +70,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }.ToJson();
     }
 
-    [Description("Returns the nodes the user currently has selected for the Agent (Ctrl+click on a canvas node in the desktop demos). Use this when asked which node is selected, or when a request says 'the selected node'. An empty list means nothing is selected — do not infer a selection from ListNodes. The same selection is repeated in this turn's dynamic prompt under 'Current Node Selection'.")]
+    [Description("Returns the nodes the user currently has selected for the Agent. An empty list means nothing is selected. The same selection is included in this turn's dynamic instructions under 'Current Node Selection'.")]
     private string GetAgentSelection()
     {
         var selected = Tree.GetAgentSelection();
@@ -94,7 +94,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }.ToJson();
     }
 
-    [Description("Gets full detail of a node by index: properties, slots with connections. x/y/w/h are WORLD coordinates — the same frame CreateNode and SetNodePosition take, unaffected by the canvas zoom. Scalar/enum values longer than maxValueChars appear as {length,hash,readWith} instead of their text; read one back with ReadComponentProperty using this node's id and the property name. Use ListComponentCommands for commands.")]
+    [Description("Gets full detail of a node by index: properties, slots with connections. x/y/w/h are world coordinates. Scalar/enum values longer than maxValueChars appear as {length,hash,readWith} and can be read with ReadComponentProperty.")]
     private string GetNodeDetail(
         [Description("Zero-based index of the node.")] int nodeIndex,
         [Description("Longest scalar/enum value to inline. Longer values become {length,hash,readWith}. 0 = no cap.")] int maxValueChars = 256)

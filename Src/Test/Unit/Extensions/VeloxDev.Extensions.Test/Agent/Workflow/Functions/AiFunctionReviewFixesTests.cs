@@ -62,9 +62,9 @@ public class AiFunctionReviewFixesTests
     {
         var tree = new TreeDefaultViewModel();
         tree.GetHelper().CreateNode(new NodeDefaultViewModel());
-        var scope = new WorkflowAgentScope(tree).WithPermissionMode(AgentPermissionMode.Manual);
+        var scope = new WorkflowAgentScope(tree).SetPermissionMode(AgentPermissionMode.Manual);
         var keys = new List<string>();
-        scope.WithConfirmationHandler(args =>
+        scope.SetConfirmationHandler(args =>
         {
             keys.Add(args.OperationKey);
             args.Result = keys.Count == 1
@@ -90,8 +90,8 @@ public class AiFunctionReviewFixesTests
     {
         var tree = new TreeDefaultViewModel();
         tree.GetHelper().CreateNode(new NodeDefaultViewModel());
-        var scope = new WorkflowAgentScope(tree).WithPermissionMode(AgentPermissionMode.Manual);
-        scope.WithConfirmationHandler(args =>
+        var scope = new WorkflowAgentScope(tree).SetPermissionMode(AgentPermissionMode.Manual);
+        scope.SetConfirmationHandler(args =>
         {
             args.Result = (AgentConfirmationResult)99;
             return Task.CompletedTask;
@@ -113,14 +113,14 @@ public class AiFunctionReviewFixesTests
             new FixedModeProvider(AgentPermissionMode.Auto)));
         await using var provider = services.BuildServiceProvider();
         using var tree = new TreeDefaultViewModel().Services(provider);
-        await using var parent = tree.AsAgentScope().WithPermissionMode(AgentPermissionMode.Manual);
-        parent.WithConfirmationHandler(args =>
+        await using var parent = tree.AsAgentScope().SetPermissionMode(AgentPermissionMode.Manual);
+        parent.SetConfirmationHandler(args =>
         {
             args.Result = AgentConfirmationResult.AllowOnce;
             return Task.CompletedTask;
         });
         await using var subAgents = SubAgentScope.ForClient(new InstantChatClient());
-        parent.WithSubAgents(subAgents);
+        parent.SetSubAgents(subAgents);
 
         var tool = SubAgentFixture.ProviderToolOf(parent, "SpawnSubAgent");
         var spawn = Parse(SubAgentFixture.InvokeTool(tool, ("task", "do one thing")));
@@ -139,8 +139,8 @@ public class AiFunctionReviewFixesTests
     public void QueryOnlyCustomTool_RunsInPlanMode()
     {
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithPermissionMode(AgentPermissionMode.Plan);
-        scope.WithQueryTools(null, AIFunctionFactory.Create((Func<string>)(() => "ok"), "CustomQuery"));
+            .SetPermissionMode(AgentPermissionMode.Plan);
+        scope.SetQueryTools(null, AIFunctionFactory.Create((Func<string>)(() => "ok"), "CustomQuery"));
 
         var tool = (AIFunction)scope.ProvideTools().Single(t => t.Name == "CustomQuery");
         var result = SubAgentFixture.InvokeTool(tool);
@@ -152,8 +152,8 @@ public class AiFunctionReviewFixesTests
     public void SkillTools_RunInPlanMode()
     {
         var host = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithPermissionMode(AgentPermissionMode.Plan);
-        var skills = new SkillScope().WithSource(new EmbeddedSkillSource("Workflow"));
+            .SetPermissionMode(AgentPermissionMode.Plan);
+        var skills = new SkillScope().SetSource(new TestSkillSource());
         skills.Refresh();
         var tools = new SkillAgentToolkit(skills).CreateTools(host.CreateToolkit().Tools, host.Pipeline);
         var list = (AIFunction)tools.Single(t => t.Name == "ListSkills");
@@ -167,7 +167,7 @@ public class AiFunctionReviewFixesTests
     public void SubAgentList_RunsInPlanMode()
     {
         var host = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithPermissionMode(AgentPermissionMode.Plan);
+            .SetPermissionMode(AgentPermissionMode.Plan);
         var subAgents = new SubAgentScope((WorkflowAgentScope scope, string? model) =>
             throw new InvalidOperationException("not used"));
         var tools = new SubAgentAgentToolkit(subAgents, host).CreateTools(host.CreateToolkit().Tools, host.Pipeline);
@@ -183,8 +183,8 @@ public class AiFunctionReviewFixesTests
     {
         var asked = 0;
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithPermissionMode(AgentPermissionMode.Manual)
-            .WithConfirmationHandler(args =>
+            .SetPermissionMode(AgentPermissionMode.Manual)
+            .SetConfirmationHandler(args =>
             {
                 asked++;
                 args.Result = AgentConfirmationResult.AllowOnce;
@@ -264,7 +264,7 @@ public class AiFunctionReviewFixesTests
         var original = new TreeDefaultViewModel();
         original.GetHelper().CreateNode(new NodeDefaultViewModel());
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithWorkflowFileMaxBytes(16);
+            .SetWorkflowFileMaxBytes(16);
 
         var result = Parse(InvokeTool(scope, "LoadWorkflow", ("json", original.Serialize())));
 
@@ -279,7 +279,7 @@ public class AiFunctionReviewFixesTests
     public void ChildTokenUsage_SpendsAgainstTheParentsTokenCap()
     {
         var tree = new TreeDefaultViewModel();
-        var parent = new WorkflowAgentScope(tree).WithMaxTokens(100);
+        var parent = new WorkflowAgentScope(tree).SetMaxTokens(100);
         var child = new WorkflowAgentScope(tree);
         child.ShareTokenUsageWith(parent);
         child.AddUsage(new UsageDetails { InputTokenCount = 60, OutputTokenCount = 40, TotalTokenCount = 100 });
@@ -298,7 +298,7 @@ public class AiFunctionReviewFixesTests
     public async Task RootReadCap_BoundsAChildSubtree()
     {
         await using var fx = new SubAgentFixture(maxToolCalls: 20);
-        fx.Scope.WithMaxReadToolCalls(3);
+        fx.Scope.SetMaxReadToolCalls(3);
 
         var id = fx.Spawn("list the nodes", ("allowedTools", new[] { "ListNodes" }), ("maxToolCalls", 10));
         var child = fx.ChildScope(id);
@@ -316,7 +316,7 @@ public class AiFunctionReviewFixesTests
     {
         await using var fx = new SubAgentFixture(maxToolCalls: 4);
         var asked = 0;
-        fx.Scope.WithConfirmationHandler(args =>
+        fx.Scope.SetConfirmationHandler(args =>
         {
             asked++;
             args.Result = AgentConfirmationResult.AllowOnce;
@@ -420,7 +420,7 @@ public class AiFunctionReviewFixesTests
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("reserved device names are a Windows rule.");
         var directory = Scratch();
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithWorkflowDirectory(directory);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetWorkflowDirectory(directory);
 
         var result = Parse(InvokeTool(scope, "SaveWorkflowToFile", ("path", "NUL")));
 
@@ -444,7 +444,7 @@ public class AiFunctionReviewFixesTests
             Assert.Inconclusive("symbolic links are not available here: " + ex.Message);
         }
 
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithWorkflowDirectory(directory);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetWorkflowDirectory(directory);
         var result = Parse(InvokeTool(scope, "SaveWorkflowToFile", ("path", "graph.json")));
 
         Assert.AreEqual("error", result["status"]?.Value<string>(), result.ToString());
@@ -471,7 +471,7 @@ public class AiFunctionReviewFixesTests
             Assert.Inconclusive("symbolic links are not available here: " + ex.Message);
         }
 
-        var skills = new SkillScope().WithSource(new FileSkillSource(root));
+        var skills = new SkillScope().SetSource(new FileSkillSource(root));
         skills.Refresh();
         var read = new SkillAgentToolkit(skills)
             .CreateTools(new ToolPipeline(), null).OfType<AIFunction>()

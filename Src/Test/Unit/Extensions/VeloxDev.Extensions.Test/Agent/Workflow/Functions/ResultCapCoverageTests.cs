@@ -48,7 +48,7 @@ public class ResultCapCoverageTests
     [TestMethod]
     public void GlobalCap_ReplacesAnOverlongResult_WithABoundedEnvelope()
     {
-        var scope = TreeWith(60).WithMaxToolResultChars(200);
+        var scope = TreeWith(60).SetMaxToolResultChars(200);
 
         var answer = WorkflowToolInvoker.Invoke(scope, "ListNodes");
         var json = JObject.Parse(answer);
@@ -62,7 +62,7 @@ public class ResultCapCoverageTests
     [TestMethod]
     public void GlobalCap_LeavesASmallResultAlone()
     {
-        var scope = TreeWith(1).WithMaxToolResultChars(10_000);
+        var scope = TreeWith(1).SetMaxToolResultChars(10_000);
 
         var json = JToken.Parse(WorkflowToolInvoker.Invoke(scope, "ListNodes"));
 
@@ -72,7 +72,7 @@ public class ResultCapCoverageTests
     [TestMethod]
     public void SerializeWorkflow_OverTheGlobalCap_IsReplacedByTheEnvelope()
     {
-        var scope = TreeWith(40).WithMaxToolResultChars(400);
+        var scope = TreeWith(40).SetMaxToolResultChars(400);
 
         var answer = WorkflowToolInvoker.Invoke(scope, "SerializeWorkflow");
         var json = JObject.Parse(answer);

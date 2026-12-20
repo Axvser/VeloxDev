@@ -17,7 +17,7 @@ namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 
 /// <summary>
 /// A compiled run the Agent starts is a run scope like any other: the capabilities registered in
-/// <c>RuntimeServices</c> reach it without the host wiring <c>WithSessionConfiguration</c>.
+/// <c>RuntimeServices</c> reach it without the host wiring <c>SetSessionConfiguration</c>.
 /// </summary>
 [TestClass]
 public class AgentRunScopeInjectionTests
@@ -41,7 +41,7 @@ public class AgentRunScopeInjectionTests
             session.Tree.SetHelper(new ContainerTreeHelper());
             session.Tree.Services(provider);
 
-            await using var scope = session.Tree.AsAgentScope().WithAllowNodeExecution(true);
+            await using var scope = session.Tree.AsAgentScope().SetAllowNodeExecution(true);
             var controller = session.Tree.Nodes.ToList().FindIndex(node => node is ControllerViewModel);
 
             var started = JObject.Parse(WorkflowToolInvoker.Invoke(

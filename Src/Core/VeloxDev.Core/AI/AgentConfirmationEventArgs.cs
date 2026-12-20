@@ -36,10 +36,10 @@ public sealed class AgentConfirmationEventArgs(string operationKey, string descr
 /// </summary>
 /// <remarks>
 /// No library type implements or raises this interface; hosts ask through
-/// <c>WorkflowAgentScope.WithConfirmationHandler(Func&lt;AgentConfirmationEventArgs, Task&gt;)</c> instead.
+/// <c>WorkflowAgentScope.SetConfirmationHandler(Func&lt;AgentConfirmationEventArgs, Task&gt;)</c> instead.
 /// It is kept only so existing source that names it still compiles.
 /// </remarks>
-[Obsolete("Hosts supply a handler through WorkflowAgentScope.WithConfirmationHandler instead; nothing in the library implements or raises this event.")]
+[Obsolete("Hosts supply a handler through WorkflowAgentScope.SetConfirmationHandler instead; nothing in the library implements or raises this event.")]
 public interface IAgentConfirmationNotifier
 {
     /// <summary>

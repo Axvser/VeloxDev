@@ -38,7 +38,7 @@ public sealed partial class McpView : WorkbenchViewBase
         _helper = helper;
         if (_helper is not null)
         {
-            _helper.Mcp.WithSynchronizationContext(SynchronizationContext.Current);
+            _helper.Mcp.SetSynchronizationContext(SynchronizationContext.Current);
             _helper.Mcp.Status.PropertyChanged += OnStatusChanged;
             Refresh();
             _ = _helper.LoadMcpServersAsync();

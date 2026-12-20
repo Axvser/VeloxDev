@@ -11,7 +11,7 @@ namespace VeloxDev.AI;
 public static class AgentClientExtensions
 {
     /// <summary>
-    /// Creates an agent whose instructions are the given static skeleton and whose tools come entirely
+    /// Creates an agent whose instructions are the given host instructions and whose tools come entirely
     /// from <paramref name="providers"/>.
     /// <para>
     /// <b>There is deliberately no tools parameter.</b> The Agent Framework unions a provider's tools with
@@ -30,7 +30,7 @@ public static class AgentClientExtensions
     /// The providers to attach, in the order their contributions should be concatenated into the prompt.
     /// For a scope, that is <c>CreateContextProviders()</c>.
     /// </param>
-    /// <param name="instructions">The static skeleton, or <c>null</c> for none.</param>
+    /// <param name="instructions">The host instructions, or <c>null</c> for none.</param>
     /// <remarks>
     /// <b>Providers come first on purpose.</b> The Agent Framework already offers
     /// <c>AsAIAgent(this IChatClient, string instructions = null, …)</c> with every parameter optional. A

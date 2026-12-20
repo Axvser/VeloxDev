@@ -59,7 +59,7 @@ public class CompiledRunControlTests
         foreach (var node in session.Tree.Nodes.OfType<PythonScriptNodeViewModel>())
             node.SetHelper(new StubPythonHelper { PerCallDelay = perCall ?? TimeSpan.Zero });
 
-        var scope = session.Tree.AsAgentScope().WithAllowNodeExecution(true);
+        var scope = session.Tree.AsAgentScope().SetAllowNodeExecution(true);
         return (scope, session);
     }
 
@@ -132,7 +132,7 @@ public class CompiledRunControlTests
     public async Task AnAgentRun_ShowsUpInTheHostsRunManager()
     {
         var (scope, session) = Build(TimeSpan.FromMilliseconds(10));
-        scope.WithSessionConfiguration(context => session.ConfigureAgentSession(context));
+        scope.SetSessionConfiguration(context => session.ConfigureAgentSession(context));
 
         var handle = Start(scope, ControllerIndex(session));
         await WaitForEndAsync(scope, handle);
@@ -154,7 +154,7 @@ public class CompiledRunControlTests
     {
         var (scope, session) = Build(TimeSpan.FromMilliseconds(40));
         RuntimeContext? captured = null;
-        scope.WithSessionConfiguration(context => captured = context);
+        scope.SetSessionConfiguration(context => captured = context);
 
         var handle = Start(scope, ControllerIndex(session));
         Assert.IsNotNull(captured, "starting the run must configure the session the host is handed");
@@ -196,7 +196,7 @@ public class CompiledRunControlTests
     {
         var (scope, session) = Build(TimeSpan.FromMilliseconds(40));
         var store = new InMemoryCheckpointStore();
-        scope.WithSessionConfiguration(context => context.CheckpointStore = store);
+        scope.SetSessionConfiguration(context => context.CheckpointStore = store);
 
         var handle = Start(scope, ControllerIndex(session));
         var stopped = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "StopCompiledRun", ("handle", handle)));
@@ -238,8 +238,8 @@ public class CompiledRunControlTests
         // Two host settings in one line each: where the lines go, and the policy that makes the demo's publish
         // step try again after its first delivery fails. Neither is the Agent's business to guess — they are the
         // host's, and this is the hook that gets them into a run the Agent starts.
-        scope.WithLogWriter(_logWriter)
-             .WithSessionConfiguration(context => context.RetryPolicy = new ExponentialBackoffRetry(maxAttempts: 3, baseDelayMs: 10));
+        scope.SetLogWriter(_logWriter)
+             .SetSessionConfiguration(context => context.RetryPolicy = new ExponentialBackoffRetry(maxAttempts: 3, baseDelayMs: 10));
 
         var result = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "RunCompiledWorkflow",
             ("startNodeIndex", ControllerIndex(session))));
@@ -264,6 +264,6 @@ public class CompiledRunControlTests
 
         Assert.IsTrue(File.Exists(logFile), "and the lines really went there");
         StringAssert.Contains(File.ReadAllText(logFile), "[Retry 1]",
-            "the run retried the publish step — because the host's policy said so, through WithSessionConfiguration");
+            "the run retried the publish step — because the host's policy said so, through SetSessionConfiguration");
     }
 }

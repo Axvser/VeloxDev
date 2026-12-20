@@ -7,7 +7,7 @@ namespace VeloxDev.AI.SubAgents;
 /// <summary>Builds the agent a sub-agent scope runs for one child.</summary>
 /// <remarks>
 /// <para>
-/// Register one through the tree's graph scope and call <c>WorkflowAgentScope.WithSubAgents()</c> without an
+/// Register one through the tree's graph scope and call <c>WorkflowAgentScope.SetSubAgents()</c> without an
 /// argument; or pass one to <c>SubAgentScope.FromFactory</c>. The factory receives the child's own scope,
 /// which already carries that child's narrowed tools, skills and MCP servers.
 /// </para>

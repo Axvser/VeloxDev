@@ -10,7 +10,7 @@ namespace VeloxDev.AI.Workflow;
 /// <para>
 /// Register one through the tree's graph scope. The scope creates the provider from
 /// <c>CreateContextProviders</c>, after its own providers and after any explicitly registered
-/// <c>WithContextProvider</c> factories, in registration order.
+/// <c>SetContextProvider</c> factories, in registration order.
 /// </para>
 /// <para>
 /// Do not contribute tool names the scope already provides: the framework unions tool lists without

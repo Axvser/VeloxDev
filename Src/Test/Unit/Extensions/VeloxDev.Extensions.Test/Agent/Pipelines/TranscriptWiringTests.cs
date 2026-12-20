@@ -23,9 +23,9 @@ public class TranscriptWiringTests
         var transcript = new AgentTranscript();
 
         // A subsystem is attached first, and wiring it reads the pipeline.
-        _ = scope.WithMcps(new McpScope()).Pipeline;
+        _ = scope.SetMcps(new McpScope()).Pipeline;
 
-        scope.WithTranscript(transcript);
+        scope.SetTranscript(transcript);
 
         await scope.Pipeline.PublishAsync(new AgentTextDelta("写进去了"));
 
@@ -39,8 +39,8 @@ public class TranscriptWiringTests
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
         var transcript = new AgentTranscript();
 
-        scope.WithTranscript(transcript);
-        _ = scope.WithSkills(new AI.Skills.SkillScope());
+        scope.SetTranscript(transcript);
+        _ = scope.SetSkills(new AI.Skills.SkillScope());
 
         await scope.Pipeline.PublishAsync(new AgentTextDelta("也写进去了"));
 
@@ -54,7 +54,7 @@ public class TranscriptWiringTests
         var transcript = new AgentTranscript();
 
         _ = scope.Pipeline;                       // compose before the transcript exists
-        scope.WithTranscript(transcript);
+        scope.SetTranscript(transcript);
 
         await scope.Pipeline.PublishAsync(
             new AgentToolCallCompleted("ListNodes", "{}", AgentToolOutcome.Succeeded, System.TimeSpan.Zero, true));

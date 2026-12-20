@@ -19,7 +19,7 @@
 | 控制 Agent 能写哪些属性 | `rejected` 集合 | `AgentPropertyAccessor.SetProperties`；由消费方构造时传（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs` 的 `AgentObjectToolkit` 构造） |
 | 加一个语言 | `AgentLanguages` 枚举 + 码表 + 两处 switch | `AgentLanguages.cs` 的 `AgentLanguages`、`LanguageCodeMap`、`ToLanguageCode`、`GetDisplayName`；另有消费方第二张码表（见 §四·1） |
 | 把一个新的对象整体暴露成工具面 | `AsAgentToolkit()` / `AsAgentTools()` | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentObjectToolkit.cs` 的 `AsAgentToolkit` / `AsAgentTools` |
-| 给确认/选择接自己的交互 | `Func<..., Task>` handler | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的 `WithConfirmationHandler` / `WithSelectionHandler` |
+| 给确认/选择接自己的交互 | `Func<..., Task>` handler | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的 `SetConfirmationHandler` / `SetSelectionHandler` |
 | 让用户选中的节点进入 Agent 上下文（不新增工具） | `SelectForAgent` / `DeselectForAgent` / `ClearAgentSelection` / `GetAgentSelection` | `Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/WorkflowAgentSelectionExtensions.cs`；动态段在 `Workflow/Scope/WorkflowAgentScope.Envelope.cs` 的 `RenderEnvelope` → `AppendAgentSelection` |
 | 加一种新的「特性 + 反射读取」能力 | 特性类 + **一个读取助手** | 见 §二·6 —— 说明文字的语言选取规则收敛在 `AgentTextSelection.Select`，新助手照 `AgentContextReader`/`AIContextMembers.DescriptionsFor` 转调它，不复制过滤条件 |
 
@@ -205,11 +205,7 @@
 | 2 | `AgentLanguagesExtensions.ToLanguageCode` 的 switch | 该语言调 `ToLanguageCode()` **抛** `ArgumentOutOfRangeException` |
 | 3 | `AgentLanguagesExtensions.GetDisplayName` 的 switch | 同上，提示词渲染时抛 |
 | 4 | `LanguageCodeMap` | `TryParseLanguageCode` 永远认不出该语言，**静默返回 false** |
-| 5 | 嵌入式资源的语言码 `Src/Extensions/VeloxDev.Extensions.Agent/Agent/AgentEmbeddedResources.cs` 的 `ToLanguageCode` | 恒返回 `"en"`；内置提示词只有英文一份，新增语言不改变嵌入资源 |
-| 6 | 每个作者的 `[AgentContext]` | 该语言下这个成员的说明**退回英文**（只有在连英文都没写时才是空数组） |
-| 7 | 嵌入式资源目录（`Src/Extensions/VeloxDev.Extensions.Agent/Resources/Workflow/en/`） | 只有英文一份；新增语言不产生该语言的技能/参考文件，`Read*` 方法上的 `language` 参数不改变读取的目录。目录约定见 `.../Agent/AgentEmbeddedResources.cs` 的类注释，读法见 `.../Agent/Skills/EmbeddedSkillSource.cs` 的 `SkillDescriptor.Path` |
-
-**两张同名不同义的 `ToLanguageCode` 都在 `VeloxDev.AI` 命名空间里**：`AgentLanguagesExtensions.ToLanguageCode`（扩展方法，BCP-47 风格）与 `AgentEmbeddedResources.ToLanguageCode`（普通静态，恒 `en`）。前者是扩展方法，`lang.ToLanguageCode()` 永远解析到前者 —— **没有编译期歧义，也没有任何提示**告诉你这里有两套码。
+| 5 | 每个作者的 `[AgentContext]` | 该语言下这个成员的说明**退回英文**（只有在连英文都没写时才是空数组） |
 
 ### 4.2 加一个 `[AgentContext]` 的读取点（新助手 / 新发现器）
 
@@ -228,7 +224,7 @@
 
 ### 4.5 加一个事件负载字段
 
-`AgentConfirmationEventArgs` / `AgentSelectionEventArgs` / `AgentToolCallEventArgs` 是纯 DTO，Core 里**没有任何生产者** —— 全是消费方 `new` 出来的（`.../Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的 `WithSelectionHandler` / `ResolveConfirmationAsync` / tool-call 处理器；`.../Agent/AgentObjectToolkitCountingStage.cs` 的 `CountingStage`）。加字段要同步：各 demo 的对话框实现 + 消费方 handler 的包装层。
+`AgentConfirmationEventArgs` / `AgentSelectionEventArgs` / `AgentToolCallEventArgs` 是纯 DTO，Core 里**没有任何生产者** —— 全是消费方 `new` 出来的（`.../Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的 `SetSelectionHandler` / `ResolveConfirmationAsync` / tool-call 处理器；`.../Agent/AgentObjectToolkitCountingStage.cs` 的 `CountingStage`）。加字段要同步：各 demo 的对话框实现 + 消费方 handler 的包装层。
 
 ### 4.6 本模块**不需要**联动的东西
 

@@ -37,7 +37,7 @@ public sealed class SkillAgentToolkit(SkillScope scope)
     private readonly SkillScope _scope = scope ?? throw new ArgumentNullException(nameof(scope));
 
     /// <summary>
-    /// Prompt language recorded alongside the scope's. The embedded corpus ships in English, so this no
+    /// Prompt language recorded alongside the scope's, so this no
     /// longer changes which text a tool reads; it is retained for source compatibility. Defaults to English.
     /// </summary>
     public AgentLanguages Language { get; set; } = AgentLanguages.English;
@@ -91,7 +91,7 @@ public sealed class SkillAgentToolkit(SkillScope scope)
             .SelectTools(WorkflowToolCategory.All, _ => true, tools, pipeline)];
     }
 
-    [Description("Lists every discovered skill with its source (Embedded/File), state (NotStarted/Loading/Ready/Error), whether it is currently enabled, its bundled resources (count and the exact paths read_skill_resource accepts), and any error. Also returns aggregate counts. Pure query — call it first to see what is available and what is already switched on. Embedded skills are injected in full when enabled; file skills are advertised only, so use load_skill to read one.")]
+    [Description("Lists discovered skills with source, state, enabled flag, bundled resource paths, error and aggregate counts.")]
     private string ListSkills()
     {
         var arr = new VeloxJsonArray();
@@ -121,7 +121,7 @@ public sealed class SkillAgentToolkit(SkillScope scope)
         }.ToJson();
     }
 
-    [Description("Loads a skill's full text and switches it on, so its guidance applies from this point. Use ListSkills to see what is available. For a file skill this is the only way to read its body — only its name and description are advertised. For an embedded skill the text is already in your instructions, but loading returns it anyway. Read any referenced resource afterwards with read_skill_resource.")]
+    [Description("Loads a skill's full text and enables it. File skills expose their body only through this call.")]
     private string LoadSkill(
         [Description("Skill name exactly as reported by ListSkills.")] string skillName)
     {
@@ -148,7 +148,7 @@ public sealed class SkillAgentToolkit(SkillScope scope)
         }.ToJson();
     }
 
-    [Description("Switches a skill off: it stops contributing to your instructions from this point, without unloading or rediscovering anything. Use it to drop guidance that no longer applies and keep the context focused. The skill can be switched back on later with load_skill.")]
+    [Description("Switches a skill off without unloading or rediscovering it.")]
     private string UnloadSkill(
         [Description("Skill name exactly as reported by ListSkills.")] string skillName)
     {
@@ -165,7 +165,7 @@ public sealed class SkillAgentToolkit(SkillScope scope)
         }.ToJson();
     }
 
-    [Description("Reads a resource bundled with a skill — a reference document, schema or data file shipped beside the skill. Pass the skill name and one of the paths its `resourceNames` reports (e.g. \"references/model.md\"). Only meaningful for file skills; embedded skills ship no per-skill resources.")]
+    [Description("Reads a resource bundled with a file skill by skill name and relative path from its resourceNames.")]
     private string ReadSkillResource(
         [Description("Skill name exactly as reported by ListSkills.")] string skillName,
         [Description("Resource path inside the skill, e.g. \"references/model.md\".")] string relativePath)

@@ -23,8 +23,8 @@
 /// </para>
 /// <para>
 /// Two ways in, and neither widens the Agent's reach. The host sets the mode outright
-/// (<c>WithPermissionMode</c> / <c>SetPermissionMode</c>) and may do so at any moment — the gate reads it per
-/// call, so the very next call is judged by the new mode, and the prompt catches up on the next turn. The
+/// (<c>SetPermissionMode</c> / <c>TrySetPermissionMode</c>) and may do so at any moment — the gate reads it
+/// per call, so the very next call is judged by the new mode; prompt and tool surface do not change. The
 /// Agent has exactly two transitions of its own, both of which ask first: into <see cref="Plan"/> and back out
 /// to the mode it left. There is deliberately no tool that moves it to a wider mode.
 /// </para>

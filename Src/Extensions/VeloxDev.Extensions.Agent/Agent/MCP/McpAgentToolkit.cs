@@ -208,41 +208,6 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     }
 
     /// <summary>
-    /// The prompt text describing these tools.
-    /// <para>
-    /// Generated rather than fixed, because a granted view sees a different surface: it is told to use the
-    /// servers it has rather than named tools it does not hold. The text does not track a permission level
-    /// — a refusal names the mode or rule at call time — so it stays true while the session's mode changes.
-    /// </para>
-    /// </summary>
-    public string BuildPromptContext()
-    {
-        if (_scope.IsGrantedView)
-            return "MCP server tools: ListMcpServers shows each server's state, tool count and how it was launched; "
-                 + "DescribeMcpServer exports a connected server's tool-capability prompt (without activating the tools). "
-                 + "ListMcpResources/ReadMcpResource read a connected server's published resources, and "
-                 + "ListMcpPrompts/GetMcpPrompt discover and expand its prompt templates — use them instead of guessing what a server can offer. "
-                 + "The servers listed are the whole of your MCP surface — loading, unloading, adding and reconfiguring "
-                 + "servers are the host's decisions, and no tool to take any of them exists on this scope. "
-                 + "If the user asks for one of those, tell them it is a setting on the host's side. "
-                 + "Use the tools the servers offer.";
-
-        var sb = new StringBuilder();
-        sb.Append("MCP server management tools: ListMcpServers shows each server's alive/installing/connecting/error state, its tool count, and how it was launched (run mode, package, launch arguments, endpoint); ");
-        sb.Append("DescribeMcpServer exports a connected server's tool-capability prompt (without activating the tools) so you can tell the user what it can do; ");
-        sb.Append("ListMcpResources/ReadMcpResource read a connected server's published resources, and ListMcpPrompts/GetMcpPrompt discover and expand its prompt templates — a server's prompts say how it recommends being used, and its resources may hold documents none of its tools expose; ");
-        sb.Append("LoadMcpServers loads the servers the host pre-registered (installing and connecting when needed); ");
-        sb.Append("UnloadMcpServer removes a server mid-session — its tools leave the next turn's tool set, and it can be loaded again. ");
-        // Mode-independent, and deliberately so. What may run is decided at call time by the session's
-        // permission mode and the host's rules, and a refusal names them — so this text does not have to
-        // track a setting that can move mid-session, which is what the switch it replaces was doing.
-        sb.Append("Whether adding or reconfiguring one is allowed is decided by the session's permission mode and the host's rules; ");
-        sb.Append("a refused call says which mode or rule refused it. Adding a server that is launched locally installs and runs software on this machine, so it asks more often than a remote one. ");
-        sb.Append(" Loading a local server installs npm/pip runtimes and may take time.");
-        return sb.ToString();
-    }
-
-    /// <summary>
     /// Adds a server the host did not pre-register and connects it. Whether the call runs is decided by the
     /// session's permission mode and the host's rules; a refusal names which of them blocked it. Local run
     /// modes install and launch software on the user's machine, so they are the ones a host most often
@@ -250,7 +215,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     /// </summary>
     // 静态说明配动态档位：这里**只列有哪些模式**，不承诺这一档允许哪些 —— 那是提示词的活，
     // 而提示词按档位逐轮重渲染。写死了就会在某几档上撒谎。
-    [Description("Adds and connects an MCP server that the host did not pre-register, then makes its tools available for the rest of the session. Run modes: 'Http' for a remote server (give endpoint), or 'Normal' for a raw command (give the command as package; arguments are passed verbatim, nothing is installed), or 'Npx'/'Npm'/'Pip'/'Uvx'/'Dotnet'/'Exe' for a server VeloxDev should install or locate (give package), which may install software and start it on the user's machine. Reusing the name of a server that is already connected reconfigures it rather than adding a second one. To change only a local server's launch arguments, prefer SetMcpServerArguments.")]
+    [Description("Adds and connects an MCP server not pre-registered by the host. Run modes: Http (endpoint), Normal (raw command as package), or Npx/Npm/Pip/Uvx/Dotnet/Exe (managed package installation). Reusing a connected server's name reconfigures it.")]
     private async Task<string> AddServer(
         [Description("Server name. Reusing the name of a connected server reconfigures it rather than adding a second one.")] string name,
         [Description("Run mode: 'Http' for remote, 'Normal' for a raw command, or 'Npx','Npm','Pip','Uvx','Dotnet','Exe' for a managed local server.")] string runMode,
@@ -363,7 +328,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     /// something else. Everything else about the configuration — including the host's connection options,
     /// which the model never sees — is carried over untouched.
     /// </remarks>
-    [Description("Changes the launch arguments of an MCP server that is already configured — a filesystem server's allowed directory, for example — and leaves everything else about it alone. Pass the whole argument list as a JSON array of strings, e.g. [\"C:/data\",\"C:/work\"]; it REPLACES the current list, it does not append. Only servers launched locally take arguments; a remote (Http) server is launched by the host and has none. Call ListMcpServers first to see the current arguments. This restarts the server: its tools keep their names, and if the new arguments cannot be reached the connection that is serving now keeps serving.")]
+    [Description("Replaces the launch arguments of a locally launched MCP server with a JSON string array. Other configuration is unchanged. The server restarts; if the new arguments cannot be reached the current connection remains.")]
     private async Task<string> SetServerArguments(
         [Description("Server name, as ListMcpServers reports it.")] string name,
         [Description("The complete new argument list as a JSON array of strings, e.g. [\"C:/data\"]. Replaces the current list.")] string argumentsJson,
@@ -477,7 +442,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     /// before/after deciding to load or reconfigure it. The MCP tools are <see cref="AIFunction"/> /
     /// <see cref="AITool"/>, so each tool's <see cref="AITool.Description"/> is the standalone prompt.
     /// </summary>
-    [Description("Exports a connected MCP server's tool capabilities as prompts (each tool's name and description) WITHOUT invoking the tools — so you can describe to the user what the server can do before deciding to load or reconfigure it. Pass the server name. For a server not yet connected, use ListMcpServers for status and the server Description.")]
+    [Description("Exports a connected MCP server's tools as name/description records without invoking them.")]
     private string DescribeServer(
         [Description("Server name, e.g. \"Microsoft Learn\".")] string serverName)
     {
@@ -508,7 +473,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         return new VeloxJsonObject { ["status"] = "ok", ["server"] = serverName, ["toolCount"] = arr.Count, ["tools"] = arr }.ToJson();
     }
 
-    [Description("Lists a connected MCP server's resources — files, documents or data it publishes for reading. Returns each resource's URI, name, description and MIME type; call ReadMcpResource with a URI to read one. Pure query. An error means the server is unknown, not connected, switched off by the host, or exposes no resources.")]
+    [Description("Lists a connected MCP server's resources (URI, name, description, MIME type).")]
     private async Task<string> ListResources(
         [Description("Server name, as ListMcpServers reports it.")] string serverName,
         CancellationToken ct = default)
@@ -546,7 +511,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         }
     }
 
-    [Description("Reads one resource from a connected MCP server by URI and returns its text. Binary resources are reported by type and size instead of being pasted into the conversation. maxChars caps each text body; a capped body says so and reports its original length. Pure query.")]
+    [Description("Reads one MCP resource by URI. Returns text or, for binary content, type and size. maxChars caps each text body.")]
     private async Task<string> ReadResource(
         [Description("Server name, as ListMcpServers reports it.")] string serverName,
         [Description("Resource URI exactly as ListMcpResources reports it, or a URI template the server documents.")] string uri,
@@ -616,7 +581,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         }
     }
 
-    [Description("Lists a connected MCP server's prompt templates — reusable prompts the server defines, with their arguments. Call GetMcpPrompt with a name (and the arguments it asks for) to expand one. Pure query. Use this to discover what a server recommends asking it, rather than guessing from its tools.")]
+    [Description("Lists a connected MCP server's prompt templates and their declared arguments.")]
     private async Task<string> ListPrompts(
         [Description("Server name, as ListMcpServers reports it.")] string serverName,
         CancellationToken ct = default)
@@ -668,7 +633,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         }
     }
 
-    [Description("Expands one of a connected MCP server's prompt templates and returns the messages it produces, ready to use as the conversation's opening turns. Pass arguments as a JSON object, e.g. {\"topic\":\"routing\"}; use ListMcpPrompts to see which arguments a prompt declares. maxChars caps the total text returned. Pure query.")]
+    [Description("Expands an MCP prompt template with an optional JSON argument object. Returns the resulting messages; maxChars caps total text.")]
     private async Task<string> GetPrompt(
         [Description("Server name, as ListMcpServers reports it.")] string serverName,
         [Description("Prompt name exactly as ListMcpPrompts reports it.")] string promptName,
@@ -765,7 +730,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     /// (the next conversation call no longer sees them) and resets its status to NotStarted.
     /// The server can be loaded again later with <see cref="LoadServers"/>.
     /// </summary>
-    [Description("Unloads a connected MCP server mid-session: removes its tools from the Agent's tool set, resets its status to NotStarted, and tears down the connection (for a locally-launched server this terminates its process). Pass the server name. The server can be loaded again later via LoadMcpServers. Useful to free resources or drop a server no longer needed.")]
+    [Description("Unloads a connected MCP server: removes its tools, resets its state to NotStarted and tears down the connection (terminating a local server process).")]
     private async Task<string> UnloadServer(
         [Description("Server name to unload, e.g. \"Microsoft Learn\".")] string serverName)
     {
@@ -777,7 +742,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         }.ToJson();
     }
 
-    [Description("Lists the configured MCP servers: name, description, how it is launched (run mode, package, launch arguments, endpoint), current state (NotStarted/Installing/Connecting/Connected/Error), tool count, whether the host has switched it on, and error message. A server can be connected but switched off by the host — its tools are then NOT available to you even though it is alive. Also returns aggregate counts (connected/error). Pure query — call it first to see which servers are alive, still installing, connecting, or failed, and what they were launched with. Host-supplied connection options (credentials, headers, environment) are deliberately NOT included.")]
+    [Description("Lists configured MCP servers with name, launch configuration, state (NotStarted/Installing/Connecting/Connected/Error), offered tool count, enabled flag and error, plus aggregate counts. Host connection options are omitted.")]
     private string ListServers()
     {
         var status = _scope.Status;
@@ -828,7 +793,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     /// then launch the process; remote modes connect over HTTP. This can take a while for a fresh
     /// local install — inform the user and prefer loading only the servers you actually need.
     /// </summary>
-    [Description("Loads (installs if needed and connects) the host-registered MCP servers. By default loads ALL pre-registered servers; pass a JSON array of server names to load only those (e.g. [\"filesystem\"]). This REPLACES what is loaded — every server not named here is unloaded, so use it to change which servers are open, not to add one to what is already open. Local modes install npm/pip packages and launch the process; remote modes connect over HTTP. Can take a while for a fresh install. Returns the updated status. Only loads configurations the host pre-registered.")]
+    [Description("Loads the host-registered MCP servers; an optional JSON array of names limits the set. Replaces the currently loaded set: every server not named is unloaded. Returns the resulting status.")]
     private async Task<string> LoadServers(
         [Description("Optional JSON array of server names to load, e.g. [\"filesystem\"]. Empty or null loads all.")] string? namesJson = null,
         CancellationToken ct = default)

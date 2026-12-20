@@ -41,10 +41,10 @@ public class SubAgentTreeDispatchFailureTests
                     Interlocked.Increment(ref rebuilds);
             };
 
-            await Task.Run(() => fx.SubAgents.WithSpawnBudget(5));
+            await Task.Run(() => fx.SubAgents.SetSpawnBudget(5));
             Assert.AreEqual(0, Volatile.Read(ref rebuilds), "the rebuild never ran, so nothing was rebuilt");
 
-            await Task.Run(() => fx.SubAgents.WithSpawnBudget(7));
+            await Task.Run(() => fx.SubAgents.SetSpawnBudget(7));
             Assert.AreEqual(1, Volatile.Read(ref rebuilds), "a later change must still rebuild");
         }
     }

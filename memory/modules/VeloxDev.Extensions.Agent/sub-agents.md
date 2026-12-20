@@ -28,12 +28,12 @@
 子额度 < 1 ⇒ 拒绝这次 spawn（不是给 0）
 ```
 
-- `SpawnBudget`（默认 64，见 `SpawnBudget` / `WithSpawnBudget`）**顶替**未设 `WithMaxToolCalls` 的父。没有它，「父剩余」对不设上限的宿主根本没有定义，递减就不成立 —— 这一行是整个终止性质的落点。
-- **Bypass 的根 scope 不认宿主的 `WithMaxToolCalls`**（`RemainingAllowance` 里判 `ParentLedger is null && PermissionPolicy.Mode == Bypass`）：该模式既不执行也不记录调用数，一个设成 0 的上限否则会让根自己无限调用、却一个孩子都派不出去。`SpawnBudget` 直接顶替它；`InBypass_ConfiguredCapDoesNotBlockDelegation` 钉住这条。子 scope 不受影响：它的 `ParentLedger` 非空，用的是自己被授予的那个更小的数。
+- `SpawnBudget`（默认 64，见 `SpawnBudget` / `SetSpawnBudget`）**顶替**未设 `SetMaxToolCalls` 的父。没有它，「父剩余」对不设上限的宿主根本没有定义，递减就不成立 —— 这一行是整个终止性质的落点。
+- **Bypass 的根 scope 不认宿主的 `SetMaxToolCalls`**（`RemainingAllowance` 里判 `ParentLedger is null && PermissionPolicy.Mode == Bypass`）：该模式既不执行也不记录调用数，一个设成 0 的上限否则会让根自己无限调用、却一个孩子都派不出去。`SpawnBudget` 直接顶替它；`InBypass_ConfiguredCapDoesNotBlockDelegation` 钉住这条。子 scope 不受影响：它的 `ParentLedger` 非空，用的是自己被授予的那个更小的数。
 - `− 1` 本身就是界，与那口锅有没有被记账无关：普通模式下 `SpawnSubAgent` 被归为**只读**（§六）但会被 `AccountAsync` 记一次；Bypass 下根本不记。两种情况下 `− 1` 都保证额度逐级严格递减，所以终止不依赖计数。
 - `RemainingAllowance` 还额外夹一次**根锅**（方法内的根锅夹取）：否则授权会许诺一个孩子超出整棵树能交付的量，而真正的拒绝发生在调用期，离这次撒谎的 spawn 很远。
 - 推论：**深度 ≤ 根额度**，不是魔法常数，是算术。`TheRootsCap_BitesThroughASibling_NotThroughTheChildsOwnShare` 把这条写成算术断言。
-- **终止 ≠ 可用**：根设 200 且没花过，就允许一条 199 层深的链。`WithSubAgentDepth` 才是让它有用的东西，宿主该两个都设 —— 这句在 `SubAgentScope` 的类注释与 `WithSubAgentDepth` 的注释里各写了一遍。
+- **终止 ≠ 可用**：根设 200 且没花过，就允许一条 199 层深的链。`SetSubAgentDepth` 才是让它有用的东西，宿主该两个都设 —— 这句在 `SubAgentScope` 的类注释与 `SetSubAgentDepth` 的注释里各写了一遍。
 - `ResetChain` 能把计数清零，却动不了 spawn 时已经定下的 `granted`：孩子拿了重置工具，树也不会变得可以无限深（代价见 §四）。
 
 **账本的行为**（`ToolCallLedger.cs`）：`Spend` **向上**走（自增本层，再 `Outer?.Spend`），所以本层 `Usage` 是「本层 + 整个子树」；`Root` 就是 `Outer?.Root ?? this`；**根 scope 的账本 `Outer == null`，此时每个成员逐字退化成它替换掉的那三个计数器** —— 这条由 `WithoutAnySubAgents_TheAccountingIsTheScopesOwn` 钉住，是既有预算测试仍然有意义的前提。
@@ -61,7 +61,7 @@
 |---|---|---|
 | `CreateAllTools()` | 无 | 父自己的工体（`TrySpawn` 里的 `CreateAllTools`） |
 | `SkillAgentToolkit.ToolNames` | `parent.Skills is not null`（`TrySpawn` 里并入 `SkillAgentToolkit.ToolNames`） | 技能工具由**父**的技能源贡献，父没技能就不存在这条轴 |
-| `SubAgentAgentToolkit.ToolNames` | **无**（`TrySpawn` 里并入 `SubAgentAgentToolkit.ToolNames`） | 与上面恰好相反：`child.WithSubAgents(grand)`（`TrySpawn` 里）是**无条件**的，所以每个孩子都够得着这五个，**哪怕父自己没挂子系统**。守卫照抄技能那条是错的 |
+| `SubAgentAgentToolkit.ToolNames` | **无**（`TrySpawn` 里并入 `SubAgentAgentToolkit.ToolNames`） | 与上面恰好相反：`child.SetSubAgents(grand)`（`TrySpawn` 里）是**无条件**的，所以每个孩子都够得着这五个，**哪怕父自己没挂子系统**。守卫照抄技能那条是错的 |
 | `parent.Mcp.LoadedTools` 的**工具名** | 无（父没挂 MCP 时取空集（`TrySpawn` 里并入 `parent.Mcp.LoadedTools` 的工具名）） | 这一源的守卫又不同：MCP 工具由**孩子自己的** MCP provider 贡献（视图），与父挂没挂无关，而 `LoadedTools` 自身已经过滤掉被关掉的服务器与被关掉的单个工具 |
 
 **这五个名字漏在 `everyName` 之外时，整条轴是反的**（`SubAgentScope.TrySpawn` 里并入五个工具名那一行）：
@@ -86,7 +86,7 @@
 
 **`dropped` 必定回报**，而且理由文案按成因分叉，**每一条都指出是哪一堵墙**：超出父能力 / 父没开这个开关（`TrySpawn` 的 `dropped` 文案）/ 父的读或写档位不够（`ApplyCap`）/ 父不允许跑节点业务代码（`RequestableNodeExecution`）/ 父不在某个 `allowedGenericCommands` 的白名单里（`RequestableCommands`）/ 授予了零个技能因而连技能工具一起收走（授予零技能时收走技能工具那段）。**能给出的集合与报告出去的名字必须是同一个集合**：授权清单里出现一个孩子拿不到的名字，等于让模型围绕一个不存在的能力做计划 —— 这正是 MCP 那条缺陷（§3.1）的另一面。
 
-**没有「无 UI 上下文 ⇒ 变更类工具全被 drop」这道闸门**（`GetAvailableTools` 一带没有它）。**为什么不做这道闸**：图访问由树门（`WorkflowAgentScope.TreeGate`，见 `architecture.md` §四 第 2 条）串行化，但工体要跑在组件绑定的那个线程上 —— 后者才是转交 UI 上下文要解决的问题。**答案是**把宿主自己的 UI 上下文转交给孩子（`child.WithSynchronizationContext(parent.UIContext)`，`TrySpawn` 里的转交）**而不是收回权限** —— 于是孩子仍然编组到同一个泵上，这个事实由继承表达。**代价**：一个没有 UI 上下文的无头宿主，其孩子也能改图，而改动发生在不属于组件的线程上；`WithNoUIContext_TheSurfaceIsStillTheParentsOwn` 与 `TheUIContext_ChangesNothingAboutWhatIsGranted` 一起钉的就是「有没有上下文，授出面逐字相同」。
+**没有「无 UI 上下文 ⇒ 变更类工具全被 drop」这道闸门**（`GetAvailableTools` 一带没有它）。**为什么不做这道闸**：图访问由树门（`WorkflowAgentScope.TreeGate`，见 `architecture.md` §四 第 2 条）串行化，但工体要跑在组件绑定的那个线程上 —— 后者才是转交 UI 上下文要解决的问题。**答案是**把宿主自己的 UI 上下文转交给孩子（`child.SetSynchronizationContext(parent.UIContext)`，`TrySpawn` 里的转交）**而不是收回权限** —— 于是孩子仍然编组到同一个泵上，这个事实由继承表达。**代价**：一个没有 UI 上下文的无头宿主，其孩子也能改图，而改动发生在不属于组件的线程上；`WithNoUIContext_TheSurfaceIsStillTheParentsOwn` 与 `TheUIContext_ChangesNothingAboutWhatIsGranted` 一起钉的就是「有没有上下文，授出面逐字相同」。
 
 ### 3.2 技能与 MCP：名字表达不了，所以给的是**视图**
 
@@ -105,13 +105,13 @@
 
 **授予 MCP 服务器 ≠ 给它开关**：`McpAgentToolkit.CreateTools()` 对 `IsGrantedView` 分叉，视图只剩 `ListMcpServers` + `DescribeMcpServer`；`LoadMcpServers` / `UnloadMcpServer` / `AddMcpServer` 结构性不存在（`CreateTools` 的 `IsGrantedView` 分叉）。孩子的 MCP 面因此 = 「那两个 + 被授予服务器自己已开启的工具」。
 
-**MCP 这一轴的「取走」发生在视图里，不在关停循环里**（`SubAgentScope.TrySpawn` 末尾的关停循环）。这是「一个工具只有一个取走点」那条原则的必然结果：MCP 工具的开关键是 `server/tool`、落在 `McpScope` 上，把它的名字交给 `WorkflowAgentScope.WithToolEnabled(name, false)` 会**看起来像删除而实际什么都没删**。所以关停循环**跳过 MCP 名字**（只跳过它们），改由 `CreateGrantedView` 的第三个参数 `grantedTools` 在此源的键所在处过滤（`CreateGrantedView` 的 `grantedTools`）。省略参数 ⇒ `grantedTools` 为 null ⇒ 不过滤（继承）；点名 ⇒ 取走没被点名的那些。`AWhitelistThatOmitsAnMcpTool_TakesItOffTheChildsSurface` 钉的是这条。
+**MCP 这一轴的「取走」发生在视图里，不在关停循环里**（`SubAgentScope.TrySpawn` 末尾的关停循环）。这是「一个工具只有一个取走点」那条原则的必然结果：MCP 工具的开关键是 `server/tool`、落在 `McpScope` 上，把它的名字交给 `WorkflowAgentScope.SetToolEnabled(name, false)` 会**看起来像删除而实际什么都没删**。所以关停循环**跳过 MCP 名字**（只跳过它们），改由 `CreateGrantedView` 的第三个参数 `grantedTools` 在此源的键所在处过滤（`CreateGrantedView` 的 `grantedTools`）。省略参数 ⇒ `grantedTools` 为 null ⇒ 不过滤（继承）；点名 ⇒ 取走没被点名的那些。`AWhitelistThatOmitsAnMcpTool_TakesItOffTheChildsSurface` 钉的是这条。
 
 **一条容易漏的收尾**：一个被授予**零个**技能的孩子，必须连技能工具一起丢掉（授予零技能时收走技能工具那段），理由与 `dropped` 里那句话一致 —— 留着 `load_skill` 等于告诉模型它握着一个**必然失败**的工具（技能工具默认就在父的面上，所以它会从继承分支**回来**）。这就是为什么这段判定必须排在 `available` 计算**之后**。
 
 ### 3.3 自定义工具：名字够用，但**分组**才可以继承
 
-自定义工具本该由清单继承，但只靠 `WithTools(prompt, tools)`（`WorkflowAgentScope.WithTools`）继承不了：它除了注册工具，还把那段 `promptContext` 追加进一个私有的 `StringBuilder`（`AppendCustomToolPrompt`），而**只有**整份骨架读它（`AppendCustomToolsSection`）。孩子不读骨架，所以工具到了、用法说明没到。
+自定义工具直接按名字继承会丢掉那段 `promptContext`：`SetTools(prompt, tools)` 除了注册工具，还把提示追加进 `_customToolPrompt` 并登记一个 `CustomToolGroup`；只有带上匹配的组，孩子才能拿到工具对应的用法说明。
 
 修法是让**分组**成为继承单位：`_customToolGroups` 记下每一组的提示与工具，`GrantCustomToolsTo` 按被授予的工具**筛组建新组**给孩子 —— 于是孩子拿到的提示恰好覆盖它持有的工具。一个被完全拒绝的组，连提示一起消失（`TheGuidanceGoesWithTheTools_NotWithTheGroupTheParentRegistered` 两边都断言）。
 
@@ -129,13 +129,13 @@
 
 于是「把这两样原样交给孩子」若只取消减法，结果是：**授权清单里出现 `RequestConfirmation`，而孩子的 scope 上这把工具不存在也永远调不通** —— 正是 `SubAgentHierarchyTests` 里那句 `A tool the model can see but never use is a trap`，也正是要求 3 要消灭的症状（把它从 MCP 换成交互工具，是同一个病）。
 
-**所以 `TrySpawn` 里必须有一句 `parent.GrantInteractionTo(child)`**（`SubAgentScope.TrySpawn` 里的调用；实现见 `WorkflowAgentScope.GrantInteractionTo`），它转交三样：整套 `_permission` 策略（模式 + 规则 + judge）、`_modePromptOverrides` 覆盖表、以及 `SelectionHandler` / `ConfirmationHandler` 两个委托（后两个是**直接赋值**，不走公开的 `With…` 重载 —— 那些重载吃的是宿主面向的事件参数，再包一层只是给孩子的调用和宿主的对话框之间加一层转换）。策略必须跟着走：孩子拿到的是自己的默认模式；不转交的话，父在 `Plan` / `Manual`，孩子却按 `Auto` 行动。复制策略后同时置 `permissionRulesExplicitlySet` / `permissionJudgeExplicitlySet`：孩子持有的是父的运行时快照，不能再让 graph scope provider 重算一遍。
+**所以 `TrySpawn` 里必须有一句 `parent.GrantInteractionTo(child)`**（`SubAgentScope.TrySpawn` 里的调用；实现见 `WorkflowAgentScope.GrantInteractionTo`），它转交两样：整套 `_permission` 策略（模式 + 规则 + judge）以及 `SelectionHandler` / `ConfirmationHandler` 两个委托（后两个是**直接赋值**，不走公开的 `Set…` 重载 —— 那些重载吃的是宿主面向的事件参数，再包一层只是给孩子的调用和宿主的对话框之间加一层转换）。策略必须跟着走：孩子拿到的是自己的默认模式；不转交的话，父在 `Plan` / `Manual`，孩子却按 `Auto` 行动。复制策略后同时置 `permissionRulesExplicitlySet` / `permissionJudgeExplicitlySet`：孩子持有的是父的运行时快照，不能再让 graph scope provider 重算一遍。
 
-宿主的处理器就是宿主视图的对话框（Avalonia demo 在 `AgentHelper` 的 `WithSelectionHandler` / `WithConfirmationHandler` 注册，落到 `WorkflowView.axaml.cs`）。**接受这个后果**：一个后台孩子现在可以弹一个模态问题。父的回合不是阻塞的（派发 + 轮询），所以 UI 线程会响应；但那个弹窗在 UI 上**归属于无人的上下文**（它来自一个后台子代理）。
+宿主的处理器就是宿主视图的对话框（Avalonia demo 在 `AgentHelper` 的 `SetSelectionHandler` / `SetConfirmationHandler` 注册，落到 `WorkflowView.axaml.cs`）。**接受这个后果**：一个后台孩子现在可以弹一个模态问题。父的回合不是阻塞的（派发 + 轮询），所以 UI 线程会响应；但那个弹窗在 UI 上**归属于无人的上下文**（它来自一个后台子代理）。
 
 三条钉子：`AChild_InheritsTheHostsInteractionConfiguration`（等级与处理器都真的到了；等级 0 时 `RequestConfirmation` 不在孩子面上）、`AChildsReset_ReachesTheUser_AndReopensTheWholeTree`（孩子的重置走宿主的对话框，同意后整条链清零）、`NamingAnMcpTool_IsNotARefusal`（同一形状的另一条轴）。
 
-**文字那一半**：标准文本里有一句 `It cannot ask you questions`（`SpawnSubAgent` 的 `task` 参数描述、`BuildPromptContext` 的骨架句），而工具已经挂在孩子面上 —— 这是 §4.1 那个病的散文版。这类句子的危险在于**没有测试会红**（`TheStandingText_MakesDelegationARule_NotAPermission` 钉的是强制句与例外句，不是这一句），而模型会据此写出一条更短的指令。文本保留仍然成立、且对模型有行动意义的那一半：**它问不到「你」**（除了最终回复，它什么都不送到父那里），所以指令必须自足；顺带说明它**可以**直接问用户。
+**文字那一半**：`task` 参数描述只陈述任务本身；子代理能否向用户提问由它自己持有的交互工具表达，不在工具描述里另写禁止句。
 
 ### 4.2 孩子握着重置工具的代价：重置是**用户的**闸，不是孩子的免费续命
 
@@ -165,23 +165,15 @@
 - **每个孩子都无条件挂一个 `SubAgentScope`，即便已经到深度上限**（`TrySpawn` 里无条件挂）。拒绝来自 `CanSpawn`，不来自「没挂」—— 所以简报能诚实地对孩子说「你不能派发」，而不是对孩子存在一个它看不见的空洞。
 - **`ChildBriefing` 存在的理由**：孩子的事实（深度、额度、被丢弃的请求、还能不能派发、**被授予的技能与服务器**）**不能**写进孩子的 instructions，因为 instructions 是**宿主的** —— `ForClient` 写一份固定前言，宿主自定义一份就丢掉这些。所以改由 provider 每轮在孩子自己的名册旁边补。
 
-### 提示词有两半，各自要回答的是不同的问题
+### 提示词：名册与事实简报
 
-代码：`SubAgentAgentToolkit.BuildPromptContext()`（宿主与孩子都读）与 `AppendBriefing`（只给孩子）。
+代码：`SubAgentAgentToolkit.BuildRosterBlock()`（`SubAgentAgentContextProvider.BuildInstructions` 调用）。它只输出事实：
 
-**「你可能派发」只说明没有东西禁止派发，没给「什么时候派发更好」**；缺了这个，自己做永远是最优解（多花一轮、从不出错、也不需要被推理）。
+- 子代理自身的 `AppendBriefing`：深度、调用额度、宿主附加 `notes`、窄化时列出的技能/MCP 服务器、`dropped` 清单，以及「可否派发」和预算共享的一句事实。
+- 宿主代理的当前子代理名册：每行名字、短 id、状态、调用数、任务预览，以及已有结果的预览或错误。
 
-**判据是工作的目的，不是难度**（`BuildPromptContext` 里的强制句）：「耗时长但结论短的任务（如 web 搜索）**必须**发起子代理」。难度判据的例外会吞掉规则 —— 每一次读都是模型已经知道怎么发的调用；实测（`deepseek-v4-flash`、六章语料）它在自己的上下文里发了六次调用、一个孩子都没派（守卫 `SubAgentLiveTests.ARealModel_DelegatesAReadHeavyTask_WithoutBeingToldTo`）。
+不写强制委派规则、推销句或标题要求；`SpawnSubAgent` 的 `name` 参数描述说明它是宿主面板显示标题、可省略（省略时按父编号回退）。
 
-强制句正文：`Work whose purpose is to gather material rather than to act — a web search, reading a document, surveying several files, working through a library — … must be dispatched to a sub-agent rather than done by you`，例外收窄成 `only when the entire answer is one value read off a single call and quoted as it stands`。这条措辞有实测支撑：`TheStandingText_MakesDelegationARule_NotAPermission` 离线钉住「must be dispatched」「web search」两处锚点，并**反向**断言 `one call you already know how to make` 不再出现。
-
-（同一段还留着「派发之后不要自己再做一遍」，抄的是 Claude Code 自己的 `Agent` 工具描述：那里写着 "Once you've delegated a search, don't also run it yourself"。）
-
-**`name` 的读者是**人**。** 它的语义是**任务标题**（不是标识符），面板那一行只印它（§八）。它的特殊性在于**反馈回路断了**：模型观察到的任何东西都不会告诉它「`node-counter` 读起来不对」或「这是个句子」，而一个可省略参数被跳过是**静默**的、不是报错 —— 与上一段 `allowedMcpServers` 被静默省略是同一类失败。所以它按两处写：参数描述（`SpawnSubAgent` 的 `name` 参数描述）+ 标准文本里的一句（`BuildPromptContext` 的 `Title each one with \`name\`…` 那句）。**离线能证的只有两半**：回退是「按父编号」（`AChildWithNoTitle_FallsBackToANumberUnderItsOwnParent`）与那句话在场（`TheStandingText_AsksForATitle_BecauseThePanelShowsOne`）；「模型读了会不会真填」只有实测能答 —— `ARealModel_TitlesTheTaskItDelegates` **已通过**（`deepseek-v4-flash`，断言 `Name` 不以 `子代理 ` 开头且长度 ≤ 60）。
-
-**孩子那一半缺的是肯定句。** `AppendBriefing` 只写了否定的一半（到深度上限时说「你不能派发，自己做」，`AppendBriefing` 的否定句），从没有一句说「你可以派发」。于是模型**从没被告知它可以**，而工具在不在与模型会不会去够它是两件事。对称的两句（`AppendBriefing`）：上限 ⇒ 不能；否则若真握着 `SpawnSubAgent` ⇒ 可以，并同时说明「你派出去的从你上面那句额度里扣」。第二句的守卫是 `MayDispatch` = `_host.IsToolEnabled(ToolNames[0])`，与 `CreateTools()` 的过滤同一个开关，所以「不能派发的两种原因」（到顶 / 白名单没给它）不会读成同一件事 —— `AChildThatCannotDispatch_IsNotToldItCan` 与 `AChildDispatchedWithoutAWhitelist_IsToldItMayDispatchToo` 各钉一半。
-
-**「孩子会不会在没被点名的情况下真的派发」已证。** 离线替身仍然证明不了（`SubAgentHierarchyTests.AChildMayDispatchAChildOfItsOwn` 是被测试**直接调**孩子作用域上的 `SpawnSubAgent`，不是孩子自己想起来的），用 `DispatchInstruction` 的那几条门控实测也确实全是**被明确要求**才派的 —— `DispatchInstruction`（`SubAgentLiveTests.DispatchInstruction`）里写着 "by dispatching a background sub-agent to do the counting — do not count them yourself"，所以那几条证明的是「叫它派它就派」（新一轮的 `ARealModel_TitlesTheTaskItDelegates` 也走这条指令，它顺带证明的是同一趟派发里 `name` 被填了，不是「它想起来要派」）。补上的是 `ARealModel_DelegatesAReadHeavyTask_WithoutBeingToldTo` **通篇没有「派发」两个字**，只给了六章「答案埋在中间」的合成语料和一个「只要六个词」的请求，断言模型**自发**派了孩子。语料是自造的而不是借技能库的，因为**技能列表本身就带每个文档的描述**，「总结这个库」因此是一次调用就能答的题，测不出任何东西 —— 这个坑先前踩过一次。
 
 ---
 
@@ -189,10 +181,10 @@
 
 | 落点 | 位置 |
 |---|---|
-| `WorkflowAgentScope.SubAgents`（公开只读）/ `WithSubAgents` | `WorkflowAgentScope.SubAgents` / `WithSubAgents` |
+| `WorkflowAgentScope.SubAgents`（公开只读）/ `SetSubAgents` | `WorkflowAgentScope.SubAgents` / `SetSubAgents` |
 | `_subAgentProvider` 进 `CreateContextProviders()` | `CreateContextProviders` 里 `_subAgentProvider` 的插入点，在 MCP 与 Todo 之间 |
 | `ParentLedger`（`internal`）→ 根/子改走哪个 toolkit 构造器 | `ParentLedger`、`CreateToolkit()` |
-| `WithSynchronizationContext` 往下传给子系统 | `WithSynchronizationContext` |
+| `SetSynchronizationContext` 往下传给子系统 | `SetSynchronizationContext` |
 | 交互配置转交（等级 + 覆盖表 + 两个处理器） | `GrantInteractionTo` |
 | 账本字段 / 公开读法 | `WorkflowAgentToolkit._ledger`、`Ledger` |
 | 预算判定顺序 | `CheckInvocation` |
@@ -210,11 +202,11 @@
 
 ## 七、继承什么，以及故意不继承什么
 
-**每个孩子拿到**：自己的 `WorkflowAgentScope`（`parent.Tree.AsAgentScope()`，`TrySpawn` 里）、自己的 `AgentTranscript`（`WithTranscript` 每个 scope 只能设一次）、**父当前启用的全部能力**（除非请求点名收窄）、父的 UI 上下文（`TrySpawn` 里转交）、父的账本（`TrySpawn` 里接上）、**父的交互配置**（`GrantInteractionTo`）、以及无条件挂上的自己的 `SubAgentScope`（`TrySpawn` 里）。
+**每个孩子拿到**：自己的 `WorkflowAgentScope`（`parent.Tree.AsAgentScope()`，`TrySpawn` 里）、自己的 `AgentTranscript`（`SetTranscript` 每个 scope 只能设一次）、**父当前启用的全部能力**（除非请求点名收窄）、父的 UI 上下文（`TrySpawn` 里转交）、父的账本（`TrySpawn` 里接上）、**父的交互配置**（`GrantInteractionTo`）、以及无条件挂上的自己的 `SubAgentScope`（`TrySpawn` 里）。
 
-**按视图继承**：技能与 MCP（§3.2）。两条都走**新建一个源**而不是把父的源交出去，理由不是洁癖而是具体故障：`WithMcps` 会**无条件顶掉**宿主在共享 `McpScope` 上设的确认处理器（`WorkflowAgentScope.WithMcps` 的注释明说），N 个孩子各挂一次就各覆盖一次 —— 交给孩子的是 `CreateGrantedView` 造的新 `McpScope`，父的那个从头到尾没被 `WithMcps` 碰过。**视图 ≠ 收窄**：省略参数时视图承载的就是父的全部，收窄只是它按名字取走一部分之后的样子。
+**按视图继承**：技能与 MCP（§3.2）。两条都走**新建一个源**而不是把父的源交出去，理由不是洁癖而是具体故障：`SetMcps` 会**无条件顶掉**宿主在共享 `McpScope` 上设的确认处理器（`WorkflowAgentScope.SetMcps` 的注释明说），N 个孩子各挂一次就各覆盖一次 —— 交给孩子的是 `CreateGrantedView` 造的新 `McpScope`，父的那个从头到尾没被 `SetMcps` 碰过。**视图 ≠ 收窄**：省略参数时视图承载的就是父的全部，收窄只是它按名字取走一部分之后的样子。
 
-**一律不继承**：`WithTodoTracking` / `WithAgentModes` / `WithAutoDiscovery` —— 这些是宿主在工厂里决定的**静态形状**，不由模型每次 spawn 决定，也不属于「能力」。
+**一律不继承**：`SetTodoTracking` / `SetAgentModes` / `SetAutoDiscovery` —— 这些是宿主在工厂里决定的**静态形状**，不由模型每次 spawn 决定，也不属于「能力」。
 
 **`StateKeys` 用每个实例一个 `Guid`**（`SubAgentAgentContextProvider` 的 `_stateKeys`），不用 `StateDiscriminator`。后者派生自 `tree.RuntimeId`，而父与子**在同一棵树上** —— 那个派生值会在唯一一对绝对不能撞的 provider 上撞。
 
@@ -317,7 +309,7 @@ WorkflowView.axaml(253,22): Avalonia error AVLN2000: Unable to resolve property 
 
 ## 九、扩展点与捷径
 
-**加第六个管理工具**：`SubAgentAgentToolkit` 加方法 + 把名字加进 `ToolNames` + 在 `BuildRegistrations()` 里 `AIFunctionFactory.Create(Xxx, ToolNames[n])` 并配描述符（预算桶、权限分类、是否取树门）+ 在 `BuildPromptContext` 里按需说一句。
+**加第六个管理工具**：`SubAgentAgentToolkit` 加方法 + 把名字加进 `ToolNames` + 在 `BuildRegistrations()` 里 `AIFunctionFactory.Create(Xxx, ToolNames[n])` 并配描述符（预算桶、权限分类、是否取树门）+ 若需要在名册/简报里体现，改 `BuildRosterBlock` / `AppendBriefing` 的事实输出。
 
 **让每次 spawn 选模型**：`SubAgentScope.ForClientFactory(Func<string?, IChatClient>, instructions)`，或者用「两个参数」的构造函数 `SubAgentScope(Func<WorkflowAgentScope, string?, AIAgent>)`；`SpawnSubAgent` 的 `model` 参数原样交给工厂，`null` 表示宿主默认。库不校验模型名 —— 工厂抛出的异常会落到孩子的 `Failed` 行上，这正是「宿主没注册这个名字」该有的反馈。一个参数的构造函数继续存在，等价于忽略模型。
 
@@ -334,12 +326,12 @@ WorkflowView.axaml(253,22): Avalonia error AVLN2000: Unable to resolve property 
 | 用 `StateDiscriminator` 当 `StateKeys` | 父与子在同一棵树上，派生值相同 ⇒ 框架在构造 agent 时抛 |
 | 从别的线程枚举 `Children` | 那是绑到 UI 的集合；跨线程读 `Snapshot` |
 | 在 `Dispose` 里再 `Rebuild()` 一次 | `Rebuild` 在 `_disposed` 后早返回；清单要走 `NotifyCounts()` |
-| 把交互工具的名字放进授权清单，却不把宿主的交互配置转交过去 | `RequestSelection` / `RequestConfirmation` 只在**等级的** scope 上**有处理器**时才存在（`WorkflowAgentToolkit.CreateAllTools` 里按 handler 非空注册）。孩子是新 scope，所以清单里会多出两把**永远调不通**的工具 —— 要求 3 要消灭的正是这个症状。必须在 `TrySpawn` 里调 `parent.GrantInteractionTo(child)`（`SubAgentScope.TrySpawn` 里），把等级、覆盖表、两个处理器一起交下去（§4.1） |
+| 把交互工具的名字放进授权清单，却不把宿主的交互配置转交过去 | `RequestSelection` / `RequestConfirmation` 只在**等级的** scope 上**有处理器**时才存在（`WorkflowAgentToolkit.CreateAllTools` 里按 handler 非空注册）。孩子是新 scope，所以清单里会多出两把**永远调不通**的工具 —— 要求 3 要消灭的正是这个症状。必须在 `TrySpawn` 里调 `parent.GrantInteractionTo(child)`（`SubAgentScope.TrySpawn` 里），把策略与两个处理器一起交下去（§4.1） |
 | 指望 `ResetToolCallLimit` 把**父**已经花掉的份额还给孩子 | `ResetChain` 只向上走，父的重置清不到孩子那一层（`ToolCallLedger.ResetChain`）。重开的是会话，已发出的授权是既成事实，答案是新 spawn 一个 |
-| 以为孩子握着 `ResetToolCallLimit` 就等于「开销无界」 | 重置**仍然是用户闸**（等级 > 0 + 处理器在场 + 用户同意），走的和根是同一条出口。它给孩子的是一条通向用户的通道，不是一张免费续命券（§4.2） |
-| 把强制委派的判据写成「这次调用难不难」 | 那个例外会被规则吞掉：**每一次读都是模型已经知道怎么发的调用**。实测（六章语料）结果是模型在自己上下文里发了六次、一个孩子都没派，而离线套件全绿。判据必须是**工作的目的**（gather material vs. act），例外收窄到「整个答案是一次调用读出的一个值」（`BuildPromptContext` 的强制句，§五之末） |
+| 以为孩子握着 `ResetToolCallLimit` 就等于「开销无界」 | 重置**仍然是用户闸**（确认处理器在场 + 用户同意），走的和根是同一条出口。它给孩子的是一条通向用户的通道，不是一张免费续命券（§4.2） |
+| 在提示词里写强制委派规则或标题要求 | 这些是模型自我决策，不应由库灌输；工具描述与简报只写事实。新模型自己决定何时派发。 |
 | 用技能/MCP 的**工具名**去表达技能/MCP 的窄化 | 两个子系统都不在 `CreateAllTools()` 里，名字清单只能表达「工具在不在」，表达不了「它能读到哪几个」。要么给孩子一个窄化后的源，要么根本没窄化 |
-| 把父的 `SkillScope` / `McpScope` 直接交给孩子 | 技能会连父的授权开关一起给出去；MCP 更硬 —— `WithMcps` 会无条件顶掉宿主在共享 scope 上设的确认处理器，孩子挂一次就覆盖一次 |
+| 把父的 `SkillScope` / `McpScope` 直接交给孩子 | 技能会连父的授权开关一起给出去；MCP 更硬 —— `SetMcps` 会无条件顶掉宿主在共享 scope 上设的确认处理器，孩子挂一次就覆盖一次 |
 | 在 `Apply` 之后过滤技能列表（而不是最顶部） | 下一次 `Refresh()` 就把窄化长回来了。视图的过滤必须在 `Apply` 的**入口** |
 | 让 `McpScope.CreateGrantedView` 沿用父的 `_hosts` | 销毁视图会拆掉**父的**连接。视图故意一个托管对象都不持有 —— 它只复制父的 `AITool` 引用，所以一次调用触发的重建落在**父**那把锁上 |
 | 只在 `TrySpawn` 里按名关掉技能工具、不给窄化视图 | 关掉 `load_skill` 与「它能读到哪个技能」是两件事；而授予了零个技能时又**必须**把关掉做掉，否则模型握着一个必然失败的工具 |
@@ -349,7 +341,7 @@ WorkflowView.axaml(253,22): Avalonia error AVLN2000: Unable to resolve property 
 | 把孩子的**内容**（`Task` / `Result` / `Error`）印在树节点上 | 一个孩子的任务常常是一段、结果更长，扇出时每行退化成四个折行块 —— 恰好在它开始有意思的时候不可读。这些数据本来就从五个工具出去（§八）。面板是**状态视图**，失败也只留一行红灯 |
 | 拿 id 前缀当面板那一格的字 | 位置已经由树本身说清楚了，标识符在这里花掉一格宽度却什么也没告诉看的人；那一格该是 `name`（任务标题），省略时回退成按父编号的 `子代理 N` |
 | 只把 `CreateAllTools()` 的名字当 `everyName`，另外给 provider 贡献的工具名补一段「专用关停循环」 | 关停循环只关得掉它**看得见**的名字。看不见时那一段专用循环与它并存，两条路径对同一个名字给出不同答案，而这种不一致不会报错 —— 它表现为整条轴反过来：省略参数就留着、点名就全关掉（`SubAgentScope.TrySpawn` 里并入五个工具名那段注释记了完整症状）。**MCP 那一源是同一个病的另一个分支**，只是症状不同：它被漏掉时不进 `dropped` 的是「点名即失败」（`TrySpawn` 的 `dropped` 文案）—— 用户报的「MCP 子工具被判定为失败」就是它 |
-| 照抄技能那行的 `if (parent.Skills is not null)` 去守卫子代理工具名 | 两条轴的**所有关系**刚好相反：技能工具由**父的**技能源贡献（父没有就没有），子代理工具由 `child.WithSubAgents(grand)` 无条件地挂到**孩子**身上（`TrySpawn` 里）。守卫照抄 ⇒ 父没挂子系统的那些孩子的名字又掉出 `everyName`，缺陷原样回来 |
+| 照抄技能那行的 `if (parent.Skills is not null)` 去守卫子代理工具名 | 两条轴的**所有关系**刚好相反：技能工具由**父的**技能源贡献（父没有就没有），子代理工具由 `child.SetSubAgents(grand)` 无条件地挂到**孩子**身上（`TrySpawn` 里）。守卫照抄 ⇒ 父没挂子系统的那些孩子的名字又掉出 `everyName`，缺陷原样回来 |
 | 把孩子那半提示词只写成否定的（「到深度上限就不能派发」） | 模型**从没被告知它可以**派发，而「工具在不在」与「模型会不会去够它」是两件事。同一段里「不能派发的两种原因」（到顶 / 白名单没给）也必须分开写，否则孩子分不清那是限制还是自己的 bug |
 | 拿 `CallUsage` / `ToolCallLedger.Usage` 当 token 计量 | 那是**调用次数**（`(ToolCalls, ReadCalls, WriteCalls)`），与 token 没有关系。真正的 token 接缝只有 `SubAgentScope.RunAsync` 里那一处（见本表上方） |
 | 去 `AgentEvent` / `AgentPipeline` / `AgentTranscript` 上接 token，或给 `AgentTurnCompleted` 的公共构造器加参数 | 这三处都没有 token，接上去要动一个公共构造器。**接缝早就有了**：`SubAgentScope.RunAsync` 里那句 `var response = await agent.RunAsync(...)` 手上的就是 `AgentResponse`，`response.Usage` 直接可读 —— 改动因此完全关在 SubAgents 子系统里 |
@@ -366,15 +358,12 @@ WorkflowView.axaml(253,22): Avalonia error AVLN2000: Unable to resolve property 
 `SubAgentLiveTests.cs` 读 `API_KEY_DEEPSEEK`，缺失则 `Assert.Inconclusive`（MSTest 4.0.2 下报成**已跳过**，不是失败 —— 已实测）。几条问的是离线替身**证明不了**的事：
 
 1. `ARealModel_DispatchesAChildAtAll`—— **工具描述够不够清楚，模型会不会真的用 `SpawnSubAgent`**。离线套件已经证明「工具被调用时是对的」，所以这条红了只可能是描述的问题。
-   ⚠ **但它问的是「叫它派它就派吗」** —— 它喂的 `DispatchInstruction`（`SubAgentLiveTests.DispatchInstruction`）里写着 "by dispatching a background sub-agent to do the counting — do not count them yourself"。**自发派发由第 5 条回答**，见下。
+   ⚠ **它问的是「明确要求时会不会派」** —— 它喂的 `DispatchInstruction` 里明确要求派子代理计数。
 2. `ARealChild_DoesTheWork_AndReportsItBack`—— 被夹紧的孩子会不会**真的去调工具**再汇报。断言里带着 `callCount > 0`，因为「从零编一个答案」能通过任何「回复非空」的断言。
 3. `ARealModel_PassesTheNarrowingOnRatherThanIgnoringIt`—— 模型会不会**真的去填 `allowedSkills` / `allowedMcpServers`**。这是这两条轴唯一买不到离线答案的地方：描述在人看来通顺、模型却省略参数，而省略现在意味着**拿到父的全量**（旧口径下 MCP 那半是「拿到空集」），两种错法都静默且离线全绿。**已实测通过** —— 被明确要求「只让它读这一个技能」时，模型确实传了。
-4. `ARealModel_TitlesTheTaskItDelegates`—— 模型会不会**真的去填 `name`**。与上一条同一类静默失败，但它的读者是**人**（§八的面板那一行），所以连「填得对不对」都没有反馈回路可依。断言是 `Name` 不以 `子代理 ` 开头（即回退没被触发）且长度 ≤ 60。**已实测通过**（`deepseek-v4-flash`）。
-5. `ARealModel_DelegatesAReadHeavyTask_WithoutBeingToldTo`—— **要求 1 的唯一判据**：给一个「读一大堆、只要六个词」的任务，**通篇不提「派发」**，模型会不会自发地把材料读进一个孩子的上下文而不是自己的。语料是自造的六章（每章 300 行填充、中间埋一个核心词），因为技能库的列表自带描述、用它造不出这种任务。**这条是先失败后通过的**：第一版判据写成「难度」时它连跑三次都是六次调用 + 零孩子；把判据换成「工作的目的」后才过（§五之末，`BuildPromptContext` 的强制句）。失败时它会把「花了多少次调用、其中多少次是读、以及模型答了什么」一起打进消息里，这样下一个人不必重跑一遍才知道是哪种失败。
-6. `ARealChild_ReportsWhatItSpent` —— **token 计量的另一半**。`UsageChatClient` 证明的是本仓库自己那半：response 上的 `UsageDetails` 会变成行上的数字。**它证明不了另外半**：真实 provider 到底报不报用量、MAF 到底聚不聚合到 `AgentResponse.Usage`。这条红了就说明面板的 token 那一格会**静默变空**，而换 MAF 版本正是最可能的成因。**已实测通过**（`deepseek-v4-flash`），断言 `TokensUsed > 0` / `InputTokens > 0` / `Duration > 0`，并顺带断言同一组数字走到了树上（`node.TokensUsed == row.TokensUsed`、单孩子时 `tree.SubtreeTokens` 等于它、`ShowSubtreeTokens` 为假）。
+4. `ARealModel_TitlesTheTaskItDelegates`—— 模型会不会**真的去填 `name`**。与上一条同一类静默失败，但它的读者是**人**（§八的面板那一行）。断言是 `Name` 不以 `子代理 ` 开头（即回退没被触发）且长度 ≤ 60。**已实测通过**（`deepseek-v4-flash`）。
+5. `ARealChild_ReportsWhatItSpent` —— **token 计量的另一半**。`UsageChatClient` 证明的是本仓库自己那半：response 上的 `UsageDetails` 会变成行上的数字。**它证明不了另外半**：真实 provider 到底报不报用量、MAF 到底聚不聚合到 `AgentResponse.Usage`。这条红了就说明面板的 token 那一格会**静默变空**，而换 MAF 版本正是最可能的成因。**已实测通过**（`deepseek-v4-flash`），断言 `TokensUsed > 0` / `InputTokens > 0` / `Duration > 0`，并顺带断言同一组数字走到了树上（`node.TokensUsed == row.TokensUsed`、单孩子时 `tree.SubtreeTokens` 等于它、`ShowSubtreeTokens` 为假）。
 
 **仍然没被证明的一件事**：宿主 UI 线程在一棵树跑着的时候到底自不自由。整个轮询模型倚赖这一个假设（`TrackedAIFunction.RunOnContextAsync` 是 post + await TCS，理论上会让出），但离线替身**证明不了** —— `SingleThreadContext` 按构造是阻塞式 `Send` 的假货。要拿真 `DispatcherSynchronizationContext` 加真消息泵去验，本仓库目前没有这个环境。
-
-**同样没被证明的还有第 5 条的「泛化」**：它证明的是**一个**读重任务上模型自发派了，不证明它在这类任务上稳定如此。判据是三句话、语料是合成的一个形状，换一个模型或换一种「重」都会重新变成未知。这条测试的价值在于它是**唯一**能证伪那段措辞的东西，不在于它给出了措辞正确的一般证明。
 
 **门控与无 key**：`SubAgentLiveTests` 缺 key 时 `Assert.Inconclusive`；`AgentHelper.Install` 在缺 key 时直接跳过 agent 初始化，全量测试不再中止。

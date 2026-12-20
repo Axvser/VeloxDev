@@ -52,17 +52,17 @@ public partial class WorkflowAgentScope
     /// context) so every tool call is marshalled onto the UI thread. Workflow components are
     /// UI-bound (<c>ObservableCollection</c> + <c>INotifyPropertyChanged</c>), so mutations MUST
     /// happen on the thread that owns the binding. Call this during setup while on the UI thread:
-    /// <c>.WithSynchronizationContext(SynchronizationContext.Current)</c>. When <c>null</c> (default),
+    /// <c>.SetSynchronizationContext(SynchronizationContext.Current)</c>. When <c>null</c> (default),
     /// tools run on whatever thread the chat client invokes them on.
     /// </summary>
-    public WorkflowAgentScope WithSynchronizationContext(SynchronizationContext? context)
+    public WorkflowAgentScope SetSynchronizationContext(SynchronizationContext? context)
     {
         UIContext = context;
-        // Propagate to anything already attached: the order of WithSkills / WithMcps and this call is
+        // Propagate to anything already attached: the order of SetSkills / SetMcps and this call is
         // the host's business, and a skill list left unbound would throw when a UI binds it.
-        Skills?.WithSynchronizationContext(context);
-        Mcp?.WithSynchronizationContext(context);
-        SubAgents?.WithSynchronizationContext(context);
+        Skills?.SetSynchronizationContext(context);
+        Mcp?.SetSynchronizationContext(context);
+        SubAgents?.SetSynchronizationContext(context);
         return this;
     }
 
@@ -93,7 +93,7 @@ public partial class WorkflowAgentScope
     /// <see cref="VeloxDev.Core.WorkflowSystem.CompilerEx.TextWriterLogWriter.For"/> so a long session stops
     /// trading memory for history. Lines arrive in the order they happened, interleaved branches included.
     /// </remarks>
-    public WorkflowAgentScope WithLogWriter(VeloxDev.Core.WorkflowSystem.CompilerEx.ILogWriter? writer)
+    public WorkflowAgentScope SetLogWriter(VeloxDev.Core.WorkflowSystem.CompilerEx.ILogWriter? writer)
     {
         LogWriter = writer;
         return this;
@@ -122,7 +122,7 @@ public partial class WorkflowAgentScope
 
     /// <summary>Sets where compiled runs write their place down.</summary>
     /// <param name="store">The store, or <c>null</c> to go back to this scope's own in-memory one.</param>
-    public WorkflowAgentScope WithCheckpointStore(VeloxDev.Core.WorkflowSystem.CompilerEx.IExecutionCheckpointStore? store)
+    public WorkflowAgentScope SetCheckpointStore(VeloxDev.Core.WorkflowSystem.CompilerEx.IExecutionCheckpointStore? store)
     {
         CheckpointStore = store;
         return this;
@@ -143,13 +143,13 @@ public partial class WorkflowAgentScope
     /// gate and checkpoint store only fill in what is still <c>null</c>), and the failure records the Agent
     /// reports are collected alongside whatever sink the host installed.
     /// </remarks>
-    public WorkflowAgentScope WithSessionConfiguration(Action<VeloxDev.Core.WorkflowSystem.CompilerEx.RuntimeContext> configure)
+    public WorkflowAgentScope SetSessionConfiguration(Action<VeloxDev.Core.WorkflowSystem.CompilerEx.RuntimeContext> configure)
     {
         SessionConfiguration = configure;
         return this;
     }
 
-    /// <summary>What <see cref="WithSessionConfiguration"/> registered, if anything.</summary>
+    /// <summary>What <see cref="SetSessionConfiguration"/> registered, if anything.</summary>
     internal Action<VeloxDev.Core.WorkflowSystem.CompilerEx.RuntimeContext>? SessionConfiguration { get; private set; }
 
     private Func<AgentToolCallEventArgs, Task>? _toolCallHandler;
@@ -159,7 +159,7 @@ public partial class WorkflowAgentScope
     /// The handler receives an <see cref="AgentToolCallEventArgs"/> with the tool name,
     /// result, and cumulative call count. Replaces any previously registered handler.
     /// </summary>
-    public WorkflowAgentScope WithToolCallCallback(Func<AgentToolCallEventArgs, Task> handler)
+    public WorkflowAgentScope SetToolCallCallback(Func<AgentToolCallEventArgs, Task> handler)
     {
         _toolCallHandler = handler;
         return this;

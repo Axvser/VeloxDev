@@ -251,7 +251,7 @@ public class WorkflowStateToolTests
     {
         var tree = new TreeDefaultViewModel();
         tree.GetHelper().CreateNode(new NodeDefaultViewModel());
-        var scope = new WorkflowAgentScope(tree).WithMaxReadToolCalls(1);
+        var scope = new WorkflowAgentScope(tree).SetMaxReadToolCalls(1);
 
         Assert.AreEqual("full", JObject.Parse(Invoke(scope, "GetWorkflowState"))["status"]?.Value<string>(),
             "the first read is inside the budget");
@@ -274,7 +274,7 @@ public class WorkflowStateToolTests
         for (var i = 0; i < 30; i++)
             tree.GetHelper().CreateNode(new PythonScriptNodeViewModel { Title = $"Node {i}", Script = script });
 
-        var scope = new WorkflowAgentScope(tree).WithMaxToolResultChars(0);
+        var scope = new WorkflowAgentScope(tree).SetMaxToolResultChars(0);
 
         var listNodes = Invoke(scope, "ListNodes");
         var compact = Invoke(scope, "GetWorkflowState");

@@ -98,7 +98,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             return Error($"Type '{fullTypeName}' not found.");
 
         // 值对象（Anchor / Offset / CellKey 这类）在目录里是 Data 那一档：没有命令，也没有「权威默认值」可言。
-        // 按 Type 的形状猜会把它渲染成 Class，与 ProvideFrameworkDataContext / WithData 给同一条目的形状不一致，
+        // 按 Type 的形状猜会把它渲染成 Class，与 ProvideFrameworkDataContext / SetData 给同一条目的形状不一致，
         // 而 Fields 那一档只有 Data 会读 —— 一个声明成字段的成员在 Class 下根本不会出现。
         var context = type.IsEnum
             ? AgentContextCollector.GetEnumContext(type, lang)
@@ -111,7 +111,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         return CapText(context, maxChars, "component context");
     }
 
-    [Description("Switches this session to Plan mode: you may read and propose, but nothing that changes the graph, runs it, or changes what the session can reach will run until the mode moves. Use it when the user asks for a plan, or before a large change you want looked at first. The user has to agree. Switch back with ExitPlanMode once the plan is agreed.")]
+    [Description("Switches this session to Plan mode: non-read actions are refused until the mode changes. Requires confirmation.")]
     private async Task<string> EnterPlanMode()
     {
         if (_scope.PermissionMode == AgentPermissionMode.Plan)
@@ -137,7 +137,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }.ToJson();
     }
 
-    [Description("Leaves Plan mode, restoring the mode the session was in before it entered. Call it once the user has agreed to the plan and you are ready to make the changes. The user has to agree to this too.")]
+    [Description("Leaves Plan mode, restoring the mode the session was in before it entered. Requires confirmation.")]
     private async Task<string> ExitPlanMode()
     {
         if (_scope.PermissionMode != AgentPermissionMode.Plan)

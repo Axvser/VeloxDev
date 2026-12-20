@@ -79,7 +79,7 @@ public static class AgentTelemetryExtensions
     /// </param>
     /// <param name="enableSensitiveData">See <see cref="UseAgentTelemetry"/>.</param>
     /// <exception cref="ArgumentNullException"><paramref name="agent"/> is <c>null</c>.</exception>
-    public static AIAgent WithAgentTelemetry(
+    public static AIAgent SetAgentTelemetry(
         this AIAgent agent, string? sourceName = null, bool enableSensitiveData = false)
         => (agent ?? throw new ArgumentNullException(nameof(agent)))
             .AsBuilder()

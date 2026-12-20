@@ -99,7 +99,7 @@ public class SubAgentHierarchyTests
             .OfType<SubAgentAgentContextProvider>().Single().BuildContext().Instructions ?? string.Empty;
 
         StringAssert.Contains(briefing, "depth limit");
-        StringAssert.Contains(briefing, "yourself");
+        StringAssert.Contains(briefing, "unavailable");
     }
 
     [TestMethod]
@@ -124,7 +124,7 @@ public class SubAgentHierarchyTests
         StringAssert.Contains(briefing, "the graph is small", "the dispatcher's notes reach the child");
         StringAssert.Contains(briefing, "NoSuchToolExists",
             "the child is told what was asked for on its behalf and refused — it cannot ask why later");
-        StringAssert.Contains(briefing, "may dispatch", "and it knows it may delegate in turn");
+        StringAssert.Contains(briefing, "Sub-agent dispatch is available", "and it knows it may delegate in turn");
     }
 
     [TestMethod]
@@ -141,7 +141,7 @@ public class SubAgentHierarchyTests
         var briefing = InstructionsOf(fx.ChildScope(child));
 
         StringAssert.Contains(briefing, "sub-agent at depth 1", "it is still told what it is");
-        Assert.IsFalse(briefing.Contains("may dispatch"),
+        Assert.IsFalse(briefing.Contains("Sub-agent dispatch is available"),
             "but nothing invites it to delegate, because it holds no tool that could");
         Assert.IsFalse(SubAgentFixture.SubAgentSurfaceOf(fx.ChildScope(child)).Contains("SpawnSubAgent"));
     }
@@ -156,7 +156,7 @@ public class SubAgentHierarchyTests
 
         var child = fx.Spawn("count the nodes");
 
-        StringAssert.Contains(InstructionsOf(fx.ChildScope(child)), "may dispatch");
+        StringAssert.Contains(InstructionsOf(fx.ChildScope(child)), "Sub-agent dispatch is available");
         CollectionAssert.Contains(
             SubAgentFixture.SubAgentSurfaceOf(fx.ChildScope(child)).ToArray(), "SpawnSubAgent");
     }
@@ -267,7 +267,7 @@ public class SubAgentHierarchyTests
         Assert.AreEqual(0, bare.CreateContextProviders().OfType<SubAgentAgentContextProvider>().Count(),
             "a scope nobody attached the subsystem to contributes none of it");
 
-        bare.WithSubAgents(SubAgentScope.ForClient(new InstantChatClient()));
+        bare.SetSubAgents(SubAgentScope.ForClient(new InstantChatClient()));
 
         Assert.AreEqual(1, bare.CreateContextProviders().OfType<SubAgentAgentContextProvider>().Count());
 

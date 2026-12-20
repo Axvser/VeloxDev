@@ -21,7 +21,7 @@ public class SubAgentModelSelectionTests
     {
         var tree = new TreeDefaultViewModel();
         tree.GetHelper().CreateNode(new NodeDefaultViewModel());
-        return new WorkflowAgentScope(tree).WithSubAgents(subAgents);
+        return new WorkflowAgentScope(tree).SetSubAgents(subAgents);
     }
 
     private static string Spawn(WorkflowAgentScope scope, string? model)

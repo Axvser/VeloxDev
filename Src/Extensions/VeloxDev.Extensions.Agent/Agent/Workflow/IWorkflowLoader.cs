@@ -6,7 +6,7 @@ namespace VeloxDev.AI.Workflow;
 /// <summary>Restores a workflow tree from the document <c>LoadWorkflowFromFile</c> read.</summary>
 /// <remarks>
 /// Register one through the tree's graph scope to make every scope over that tree use it. An explicit
-/// <c>WithWorkflowLoader</c> delegate still wins; without either, the scope deserializes a
+/// <c>SetWorkflowLoader</c> delegate still wins; without either, the scope deserializes a
 /// <c>TreeDefaultViewModel</c>.
 /// </remarks>
 public interface IWorkflowLoader

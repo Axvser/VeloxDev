@@ -94,7 +94,7 @@
 
 同一个模式在 `TrackedAIFunction.RunOnContextAsync` 里复现，注释说明了为什么**不能**用阻塞式 `Send`：工具体自己可能在 UI 线程上，阻塞式投递会**死锁**。（对比：`Agent/Skills/SkillScope.cs` 的 `RunOnUI` 用的就是阻塞 `Send`，因为技能刷新是纯 UI 侧操作、不在工具体内。）
 
-**同步上下文解析是延迟的** —— `ToolPipeline.MarshalTo` 是 `Func<SynchronizationContext?>`（`WorkflowAgentToolkit.Tools` 传入 `() => _scope.UIContext`）。理由：宿主完全可能在 toolkit 已经建好**之后**才调 `WithSynchronizationContext`。
+**同步上下文解析是延迟的** —— `ToolPipeline.MarshalTo` 是 `Func<SynchronizationContext?>`（`WorkflowAgentToolkit.Tools` 传入 `() => _scope.UIContext`）。理由：宿主完全可能在 toolkit 已经建好**之后**才调 `SetSynchronizationContext`。
 
 ---
 
@@ -104,7 +104,7 @@
 
 1. 实现 `IAgentPipelineStage`（`AgentPipeline.cs`），或直接用 `DelegateAgentPipelineStage` / `Use(handler)` 重载。
 2. `pipeline.Use(stage)` 追加。顺序即执行顺序。
-3. 挂在 scope 的 pipeline 上：`WorkflowAgentScope.Pipeline`（首次读时组装并缓存进 `_pipeline`）返回的是**新建的组合**：`TextPipeline → SharedTools → CreateToolkit().CreateAccountingStage()`。**这个顺序是承重的**（TextPipeline 攒着尾巴，必须在工具 stage 关掉开着的那条之前落地，见 §五），不是「谁先被读到」的问题。想接在最后，就用 `WithPipeline(this AIAgent, …)` 或 `UseAgentPipeline(AIAgentBuilder, …)`。
+3. 挂在 scope 的 pipeline 上：`WorkflowAgentScope.Pipeline`（首次读时组装并缓存进 `_pipeline`）返回的是**新建的组合**：`TextPipeline → SharedTools → CreateToolkit().CreateAccountingStage()`。**这个顺序是承重的**（TextPipeline 攒着尾巴，必须在工具 stage 关掉开着的那条之前落地，见 §五），不是「谁先被读到」的问题。想接在最后，就用 `SetPipeline(this AIAgent, …)` 或 `UseAgentPipeline(AIAgentBuilder, …)`。
 
 **捷径（能编译，但是错的）**
 

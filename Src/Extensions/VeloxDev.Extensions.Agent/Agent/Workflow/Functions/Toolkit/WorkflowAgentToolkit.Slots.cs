@@ -210,7 +210,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         return Error($"Slot '{slotRuntimeId}' not found in '{propertyName}'.");
     }
 
-    [Description("Sets the selector of a SlotEnumerator on an EXISTING node. enum/bool: pass the type name in 'selectorTypeOrJson' (e.g. 'Demo.NetworkRequestMethod', 'System.Boolean'). Non-enum ISlotProvider: GetTypeSchema(type) first, then pass JSON in 'selectorTypeOrJson' and the type name in 'nonEnumTypeName'. Do NOT delete/recreate the node. New branches are auto re-wired onto the previous branches' downstream (by position); a reused type's connections are restored — do NOT manually rewire.")]
+    [Description("Sets the selector of a SlotEnumerator on an existing node. For enum/bool, pass the type name in selectorTypeOrJson. For a non-enum ISlotProvider, pass JSON in selectorTypeOrJson and the type name in nonEnumTypeName. Rebuilding branches re-wires new branches onto previous downstream positions by position and restores connections for a reused type.")]
     private string SetEnumSlotCollection(
         [Description("Node index.")] int nodeIndex,
         [Description("Name of the slot collection or SlotEnumerator property, e.g. 'OutputSlots'.")] string propertyName,

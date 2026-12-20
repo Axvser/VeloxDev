@@ -44,10 +44,10 @@ public class AgentTelemetryExtensionsTests
 
     private static AIAgent BuildAgent() =>
         new ChatClientAgent(new RecordingChatClient(), new ChatClientAgentOptions())
-            .WithAgentTelemetry(Source);
+            .SetAgentTelemetry(Source);
 
     [TestMethod]
-    public async Task WithAgentTelemetry_RecordsARunUnderTheGivenSource()
+    public async Task SetAgentTelemetry_RecordsARunUnderTheGivenSource()
     {
         var activities = new List<Activity>();
         using var listener = Listen(activities);
@@ -61,7 +61,7 @@ public class AgentTelemetryExtensionsTests
     }
 
     [TestMethod]
-    public async Task WithAgentTelemetry_KeepsPromptTextOutOfTheSpansByDefault()
+    public async Task SetAgentTelemetry_KeepsPromptTextOutOfTheSpansByDefault()
     {
         var activities = new List<Activity>();
         using var listener = Listen(activities);

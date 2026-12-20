@@ -370,15 +370,15 @@ internal sealed class WorkflowSession : IAsyncDisposable
         try
         {
             var scope = new WorkflowAgentScope(tree);
-            if (execution) scope.WithAllowNodeExecution(true);
-            if (allowedCommands.Length > 0) scope.WithAllowedGenericCommands(allowedCommands);
+            if (execution) scope.SetAllowNodeExecution(true);
+            if (allowedCommands.Length > 0) scope.SetAllowedGenericCommands(allowedCommands);
 
             // Loaded assemblies register their [AgentContext] types in their module initializers; this copies them
-            scope.WithAutoDiscovery(AgentLanguages.English);
+            scope.SetAutoDiscovery(AgentLanguages.English);
 
             // Every compiled run gets the same host policy object; the agent can change its target between runs.
             var redirect = new RedirectPolicy(() => scope.Tree);
-            scope.WithSessionConfiguration(context =>
+            scope.SetSessionConfiguration(context =>
             {
                 context.HostRedirect = redirect.Resolve;
                 // 不要用树的 graph scope 覆盖 context.Services：WorkflowRunContext.Create 已经建好以 graph
@@ -388,7 +388,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
             if (redirectOnError is { } redirectIndex) redirect.Set(redirectIndex);
 
             if (logWriter is not null)
-                scope.WithLogWriter(logWriter);
+                scope.SetLogWriter(logWriter);
 
             string? checkpointFile = null;
             if (!string.IsNullOrWhiteSpace(options.CheckpointFile))
@@ -396,7 +396,7 @@ internal sealed class WorkflowSession : IAsyncDisposable
                 checkpointFile = System.IO.Path.GetFullPath(options.CheckpointFile);
                 var directory = System.IO.Path.GetDirectoryName(checkpointFile);
                 if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-                scope.WithCheckpointStore(new FileCheckpointStore(checkpointFile));
+                scope.SetCheckpointStore(new FileCheckpointStore(checkpointFile));
             }
 
             return new WorkflowSession(

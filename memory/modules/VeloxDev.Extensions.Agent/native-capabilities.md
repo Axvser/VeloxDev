@@ -1,7 +1,7 @@
 ﻿# VeloxDev.Extensions.Agent — 框架原生能力
 
 > 代码：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的「框架自带的能力 provider」区。
-> 宿主接线：`Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs`（`WithTodoTracking` / `WithAgentModes`）。
+> 宿主接线：`Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs`（`SetTodoTracking` / `SetAgentModes`）。
 > 测试：`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Workflow/AgentCapabilityProvidersTests.cs`。
 
 **这三条不是本仓库实现的**。它们全是 `Microsoft.Agents.AI` 自带的 `AIContextProvider`，本科目只做「挂上去」这一件事；本文件记的是挂载时的行为约束。
@@ -12,9 +12,9 @@
 
 | 挂法 | 框架类型 | 模型因此多出来的工具 | 贡献的文本 |
 |---|---|---|---|
-| `WithTodoTracking()` | `TodoProvider` | `todos_add` / `todos_complete` / `todos_remove` / `todos_get_remaining` / `todos_get_all` | 1569 字符的 `## Todo Items` 块，**外加一条 message**（字符数不可复核） |
-| `WithAgentModes(options)` | `AgentModeProvider` | `mode_set` / `mode_get` | 636 字符的 `## Agent Mode` 块，逐条列出各模式的 instructions（字符数不可复核） |
-| `WithContextCompaction(cw, out)` | `Compaction.CompactionProvider` | 无 | 无（它只裁剪消息历史） |
+| `SetTodoTracking()` | `TodoProvider` | `todos_add` / `todos_complete` / `todos_remove` / `todos_get_remaining` / `todos_get_all` | 1569 字符的 `## Todo Items` 块，**外加一条 message**（字符数不可复核） |
+| `SetAgentModes(options)` | `AgentModeProvider` | `mode_set` / `mode_get` | 636 字符的 `## Agent Mode` 块，逐条列出各模式的 instructions（字符数不可复核） |
+| `SetContextCompaction(cw, out)` | `Compaction.CompactionProvider` | 无 | 无（它只裁剪消息历史） |
 
 上面两列的长度与工具名是在 1.22.0 上**实测**的（跑一次真 agent，记录 `ChatOptions.Tools` 与系统消息）。
 
@@ -28,10 +28,10 @@
 
 `Microsoft.Agents.AI.Compaction` 下的**每一个**类型都带 `[Experimental("MAAI001")]`：`CompactionProvider`、`CompactionStrategy`、全部六个策略、`CompactionTrigger(s)`。
 
-**本模块的处理方式是把引用圈进一个 `#pragma`**（`WithContextCompaction` 里 `#pragma warning disable MAAI001` 那段），于是：
+**本模块的处理方式是把引用圈进一个 `#pragma`**（`SetContextCompaction` 里 `#pragma warning disable MAAI001` 那段），于是：
 
 - 诊断只落在**本库编译时**，宿主不会因为引用 `VeloxDev.Extensions.Agent` 而吃到 `MAAI001`。
-- `WithContextCompaction(int, int)` 收两个整数、**不对外暴露 `CompactionStrategy`**。宿主因此永远不必写出那个实验类型名 —— 这是刻意的：若签名收 `CompactionStrategy`，每个调用方都得自己 `#pragma`。
+- `SetContextCompaction(int, int)` 收两个整数、**不对外暴露 `CompactionStrategy`**。宿主因此永远不必写出那个实验类型名 —— 这是刻意的：若签名收 `CompactionStrategy`，每个调用方都得自己 `#pragma`。
 
 **反面**：`TodoProvider`、`AgentModeProvider`、`TodoItem`、`ChatClientAgent` 全部是 **stable**。所以「MAF 的实验面」不能一概而论。
 
@@ -43,9 +43,9 @@
 |---|---|
 | **不用 `TrackedAIFunction` 包它们的工具** | 这些工具来自框架自带的 provider，不经过 `WorkflowAgentScope.BuildToolRegistry`，所以没有东西需要编组到宿主线程、没有东西计入调用预算、也没有东西该标脏。对比 `ResetToolCallLimit`：它的描述符 `BudgetBucket = None`，仍由注册表包装与闸门放行，`AccountAsync` 因 `BudgetBucket.None` 不调 `Spend`。 |
 | **不把 `TodoProvider` / `AgentModeProvider` 的 `StateKeys` 改成每 scope 一个** | 它们的 key 是框架写死的常量（实测就是 `TodoProvider` / `AgentModeProvider`）。框架在同一个 agent 上撞 key 时会抛，**那正是想要的失败**：一个 agent 不该挂两个待办 provider |
-| **不在 `CreateContextProviders()` 之外自己 new 一遍** | 同一个 provider 挂两次 = 同一套工具与文本各送两遍。框架的并集**不按名去重**（`WorkflowAgentContextProvider` 的类注释）。`WithTodoTracking` 把实例存在字段里，`CreateContextProviders()` 复用它 —— 所以 `scope.Todo` 与组合里那一个是**同一个对象** |
+| **不在 `CreateContextProviders()` 之外自己 new 一遍** | 同一个 provider 挂两次 = 同一套工具与文本各送两遍。框架的并集**不按名去重**（`WorkflowAgentContextProvider` 的类注释）。`SetTodoTracking` 把实例存在字段里，`CreateContextProviders()` 复用它 —— 所以 `scope.Todo` 与组合里那一个是**同一个对象** |
 
-`WithContextCompaction` 的 state key 反而是**每 scope 一个**（`$"{nameof(CompactionProvider)}:{StateDiscriminator}"`），因为框架允许不同 agent 用不同压缩策略在同一个 session 里共存，此时必须能分开存。
+`SetContextCompaction` 的 state key 反而是**每 scope 一个**（`$"{nameof(CompactionProvider)}:{StateDiscriminator}"`），因为框架允许不同 agent 用不同压缩策略在同一个 session 里共存，此时必须能分开存。
 
 ---
 
@@ -58,8 +58,8 @@
 ```
 
 - **`Compaction` 排最前**：它重写的是消息历史，排在它之后的切片应该看到**裁剪过的**版本而不是完整的。
-- **`Todo` / `AgentMode` 排在 `Skills` / `MCP` 之后**：前两者是框架的**行为脚手架**，后两者是**上下文来源**。这样提示读起来始终是「先上下文、后指令」，与宿主调用 `With*` 的先后无关 —— 这正是固定顺序这条规则存在的理由。
-- **宿主的 `WithContextProvider` 工厂仍然排最后**，宿主工厂顺序不变。
+- **`Todo` / `AgentMode` 排在 `Skills` / `MCP` 之后**：前两者是框架的**行为脚手架**，后两者是**上下文来源**。这样提示读起来始终是「先上下文、后指令」，与宿主调用 `Set*` 的先后无关 —— 这正是固定顺序这条规则存在的理由。
+- **宿主的 `SetContextProvider` 工厂仍然排最后**，宿主工厂顺序不变。
 
 **没挂任何一条时，组合仍然恰好是 `[self, Skills, MCP]`** —— 三个子系统那几条既有断言（`WorkflowAgentContextProviderTests.cs` 的 `ComposedProviders...`）依赖这一点。
 
@@ -67,7 +67,7 @@
 
 ## 五、加第四条原生能力时要动的地方
 
-1. `WorkflowAgentScope` 的「框架自带的能力 provider」区加一个 `private AIContextProvider? _xxx;` 字段 + 一个 `public WorkflowAgentScope WithXxx(...)` 方法，方法里**只 new 一次**并存进字段。
+1. `WorkflowAgentScope` 的「框架自带的能力 provider」区加一个 `private AIContextProvider? _xxx;` 字段 + 一个 `public WorkflowAgentScope SetXxx(...)` 方法，方法里**只 new 一次**并存进字段。
 2. 同一个文件 `CreateContextProviders()` 里按语义选位置插入（改历史的排最前，纯贡献文本/工具的排 `_mcpProvider` 之后）。
 3. `BumpVersion()` —— `Version` 的文档写的是「everything this scope can be configured with」，挂一个 provider 确实改变了模型看到的东西。
 4. **核它是不是 `[Experimental]`**：是的话把引用圈进 `#pragma warning disable MAAI001`，并且别让它出现在公开签名里。

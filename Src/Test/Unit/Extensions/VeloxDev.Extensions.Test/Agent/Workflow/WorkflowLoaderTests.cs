@@ -28,7 +28,7 @@ public class WorkflowLoaderTests
         replacement.GetHelper().CreateNode(new NodeDefaultViewModel());
 
         string? seen = null;
-        var scope = new WorkflowAgentScope(original).WithWorkflowLoader(json =>
+        var scope = new WorkflowAgentScope(original).SetWorkflowLoader(json =>
         {
             seen = json;
             return replacement;

@@ -36,7 +36,7 @@ internal sealed class ToolCallLedger(WorkflowAgentScope owner, ToolCallLedger? o
 
     /// <summary>
     /// The scope this ledger belongs to. Read for its caps, never for its state: a host is free to call
-    /// <c>WithMaxToolCalls</c> after the toolkit exists, and the refusal has to see the new value.
+    /// <c>SetMaxToolCalls</c> after the toolkit exists, and the refusal has to see the new value.
     /// </summary>
     public WorkflowAgentScope Owner { get; } = owner;
 

@@ -30,11 +30,11 @@ public class AgentCapabilityProvidersTests
     // ── Todo ────────────────────────────────────────────────────────────────
 
     [TestMethod]
-    public async Task WithTodoTracking_ReachesTheModelWithTheFrameworksTodoTools()
+    public async Task SetTodoTracking_ReachesTheModelWithTheFrameworksTodoTools()
     {
         // The whole point of attaching it: the tools are the framework's, and they arrive without this
         // repo listing them anywhere.
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithTodoTracking();
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetTodoTracking();
 
         var client = await OfflineAgent.RunOnce(scope);
 
@@ -48,7 +48,7 @@ public class AgentCapabilityProvidersTests
     }
 
     [TestMethod]
-    public void WithTodoTracking_ExposesTheProviderForAHostToBind()
+    public void SetTodoTracking_ExposesTheProviderForAHostToBind()
     {
         // The list lives in the framework's provider and there is no other way to reach it, so a host that
         // wants to show the plan the model is working to needs this handle.
@@ -56,7 +56,7 @@ public class AgentCapabilityProvidersTests
 
         Assert.IsNull(scope.Todo, "nothing is attached until asked for");
 
-        scope.WithTodoTracking();
+        scope.SetTodoTracking();
 
         Assert.IsNotNull(scope.Todo);
         CollectionAssert.Contains(scope.CreateContextProviders().ToArray(), scope.Todo,
@@ -64,7 +64,7 @@ public class AgentCapabilityProvidersTests
     }
 
     [TestMethod]
-    public void WithTodoTracking_IsOptIn()
+    public void SetTodoTracking_IsOptIn()
     {
         // A scope that was not asked for todos must not grow them: the composition is fixed, but what is
         // in it is not. A bare scope carries only its own provider.
@@ -80,7 +80,7 @@ public class AgentCapabilityProvidersTests
     // ── Modes ───────────────────────────────────────────────────────────────
 
     [TestMethod]
-    public async Task WithAgentModes_ReachesTheModelWithTheModeTools()
+    public async Task SetAgentModes_ReachesTheModelWithTheModeTools()
     {
         var options = new AgentModeProviderOptions
         {
@@ -92,7 +92,7 @@ public class AgentCapabilityProvidersTests
             DefaultMode = "build",
         };
 
-        var client = await OfflineAgent.RunOnce(new WorkflowAgentScope(new TreeDefaultViewModel()).WithAgentModes(options));
+        var client = await OfflineAgent.RunOnce(new WorkflowAgentScope(new TreeDefaultViewModel()).SetAgentModes(options));
 
         CollectionAssert.IsSubsetOf(new[] { "mode_set", "mode_get" }, client.ToolNames);
         Assert.IsTrue(client.Prose.Any(p => p.Contains("build") && p.Contains("plan")),
@@ -100,13 +100,13 @@ public class AgentCapabilityProvidersTests
     }
 
     [TestMethod]
-    public void WithAgentModes_ExposesTheProviderForAHostToBind()
+    public void SetAgentModes_ExposesTheProviderForAHostToBind()
     {
         // A mode switch in the host UI needs both directions: read the current mode, and set it.
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
         Assert.IsNull(scope.AgentMode);
 
-        scope.WithAgentModes(new AgentModeProviderOptions
+        scope.SetAgentModes(new AgentModeProviderOptions
         {
             Modes = [new AgentModeProviderOptions.AgentMode("build", "You edit the graph.")],
             DefaultMode = "build",
@@ -116,24 +116,24 @@ public class AgentCapabilityProvidersTests
     }
 
     [TestMethod]
-    public void WithAgentModes_RefusesANullOptionsBag()
+    public void SetAgentModes_RefusesANullOptionsBag()
     {
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
 
-        Assert.ThrowsExactly<ArgumentNullException>(() => scope.WithAgentModes(null!));
+        Assert.ThrowsExactly<ArgumentNullException>(() => scope.SetAgentModes(null!));
     }
 
     // ── Compaction ──────────────────────────────────────────────────────────
 
     [TestMethod]
-    public void WithContextCompaction_PutsCompactionAheadOfEverythingElse()
+    public void SetContextCompaction_PutsCompactionAheadOfEverythingElse()
     {
         // Compaction rewrites the message history, so every provider after it must see the bounded form.
         // Asserted through the state key rather than the type: the type lives in a namespace MAF marks
         // [Experimental], and a test has no business naming it any more than a host does.
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithContextCompaction(maxContextWindowTokens: 128_000, maxOutputTokens: 8_000)
-            .WithSkills(new SkillScope());
+            .SetContextCompaction(maxContextWindowTokens: 128_000, maxOutputTokens: 8_000)
+            .SetSkills(new SkillScope());
 
         var providers = scope.CreateContextProviders();
 
@@ -145,14 +145,14 @@ public class AgentCapabilityProvidersTests
     }
 
     [TestMethod]
-    public void WithContextCompaction_KeysItsStatePerScope()
+    public void SetContextCompaction_KeysItsStatePerScope()
     {
         // Two trees each carrying their own compaction must not share one state key, which is what the
         // framework rejects at agent construction.
         var first = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithContextCompaction(128_000, 8_000).CreateContextProviders()[0];
+            .SetContextCompaction(128_000, 8_000).CreateContextProviders()[0];
         var second = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithContextCompaction(128_000, 8_000).CreateContextProviders()[0];
+            .SetContextCompaction(128_000, 8_000).CreateContextProviders()[0];
 
         Assert.AreNotEqual(first.StateKeys[0], second.StateKeys[0]);
     }
@@ -164,10 +164,10 @@ public class AgentCapabilityProvidersTests
     {
         // Fixed order, not attachment order — attached here in the reverse of what is asserted.
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithContextProvider(_ => new MarkerProvider())
-            .WithTodoTracking()
-            .WithSkills(new SkillScope())
-            .WithMcps(new McpScope());
+            .SetContextProvider(_ => new MarkerProvider())
+            .SetTodoTracking()
+            .SetSkills(new SkillScope())
+            .SetMcps(new McpScope());
 
         var providers = scope.CreateContextProviders();
 
@@ -185,13 +185,13 @@ public class AgentCapabilityProvidersTests
         // The framework unions the providers' tool lists without deduplicating, so a name offered twice
         // reaches the model twice. Attaching everything at once is the arrangement that would expose it.
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithTodoTracking()
-            .WithAgentModes(new AgentModeProviderOptions
+            .SetTodoTracking()
+            .SetAgentModes(new AgentModeProviderOptions
             {
                 Modes = [new AgentModeProviderOptions.AgentMode("build", "You edit the graph.")],
                 DefaultMode = "build",
             })
-            .WithSkills(new SkillScope());
+            .SetSkills(new SkillScope());
 
         var client = await OfflineAgent.RunOnce(scope);
 
@@ -213,11 +213,11 @@ public class AgentCapabilityProvidersTests
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
         var before = scope.Version;
 
-        scope.WithTodoTracking();
+        scope.SetTodoTracking();
         Assert.IsGreaterThan(before, scope.Version);
 
         var afterTodo = scope.Version;
-        scope.WithAgentModes(new AgentModeProviderOptions
+        scope.SetAgentModes(new AgentModeProviderOptions
         {
             Modes = [new AgentModeProviderOptions.AgentMode("build", "You edit the graph.")],
             DefaultMode = "build",
@@ -225,7 +225,7 @@ public class AgentCapabilityProvidersTests
         Assert.IsGreaterThan(afterTodo, scope.Version);
 
         var afterModes = scope.Version;
-        scope.WithContextCompaction(128_000, 8_000);
+        scope.SetContextCompaction(128_000, 8_000);
         Assert.IsGreaterThan(afterModes, scope.Version);
     }
 

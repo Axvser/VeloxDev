@@ -49,17 +49,6 @@ public partial class WorkflowAgentScope
     /// </summary>
     private volatile AgentPermissionPolicy _permission = AgentPermissionPolicy.For(AgentPermissionPolicy.DefaultMode);
 
-    /// <summary>Custom prompt text per mode. Every mode can carry one — unlike the level-keyed dictionary this replaces.</summary>
-    private readonly Dictionary<AgentPermissionMode, string> _modePromptOverrides = [];
-
-    /// <summary>
-    /// Advances whenever the policy changes in any way the prompt states — the mode, a rule, the judge, or a
-    /// mode's text. The skeleton receipt records it so the envelope can tell that a frozen policy has moved on.
-    /// </summary>
-    internal long PermissionRevision => Interlocked.Read(ref _permissionRevision);
-
-    private long _permissionRevision;
-
     /// <summary>The mode the Agent was in before it entered <see cref="AgentPermissionMode.Plan"/>.</summary>
     /// <remarks>
     /// Leaving Plan restores this rather than picking a mode: the Agent restricted itself to plan something,
@@ -74,8 +63,7 @@ public partial class WorkflowAgentScope
         if (_permission.Mode == AgentPermissionMode.Plan) return;
 
         _modeBeforePlan = _permission.Mode;
-        _permission = _permission.WithMode(AgentPermissionMode.Plan);
-        Interlocked.Increment(ref _permissionRevision);
+        _permission = _permission.SetMode(AgentPermissionMode.Plan);
         BumpVersion();
     }
 
@@ -84,9 +72,8 @@ public partial class WorkflowAgentScope
     {
         if (_permission.Mode != AgentPermissionMode.Plan) return;
 
-        _permission = _permission.WithMode(_modeBeforePlan ?? AgentPermissionMode.Manual);
+        _permission = _permission.SetMode(_modeBeforePlan ?? AgentPermissionMode.Manual);
         _modeBeforePlan = null;
-        Interlocked.Increment(ref _permissionRevision);
         BumpVersion();
     }
 
@@ -98,7 +85,7 @@ public partial class WorkflowAgentScope
 
     /// <summary>
     /// The policy with the graph scope's judge filled in when the host set none. An explicit
-    /// <c>WithPermissionJudge</c> call — including one that removed the judge — wins.
+    /// <c>SetPermissionJudge</c> call — including one that removed the judge — wins.
     /// </summary>
     private AgentPermissionPolicy EffectivePermission
     {
@@ -116,7 +103,7 @@ public partial class WorkflowAgentScope
                 scopedPermissionJudgeResolved = scopedPermissionJudge is not null;
             }
 
-            return scopedPermissionJudge is null ? policy : policy.WithJudge(scopedPermissionJudge.Judge);
+            return scopedPermissionJudge is null ? policy : policy.SetJudge(scopedPermissionJudge.Judge);
         }
     }
 
@@ -129,7 +116,7 @@ public partial class WorkflowAgentScope
         if (AgentServiceLookup.Get<IAgentPermissionModeProvider>(Tree)?.GetMode() is { } mode
             && mode != _permission.Mode)
         {
-            _permission = _permission.WithMode(mode);
+            _permission = _permission.SetMode(mode);
             changed = true;
         }
 
@@ -138,48 +125,28 @@ public partial class WorkflowAgentScope
             rules.AddRange(provider.GetRules());
         if (rules.Count > 0)
         {
-            _permission = _permission.WithRules(rules);
+            _permission = _permission.SetRules(rules);
             changed = true;
         }
 
         scopedPermissionRulesResolved = changed;
         if (!changed) return;
 
-        Interlocked.Increment(ref _permissionRevision);
         BumpVersion();
-    }
-
-    /// <summary>Adds host rules for a mode, after the text the library ships for it.</summary>
-    /// <param name="mode">The mode.</param>
-    /// <param name="promptBody">The rules to append, or <see langword="null"/> to remove this mode's addition.</param>
-    /// <returns>This scope.</returns>
-    /// <remarks>
-    /// The shipped text is not replaced. The prompt renders the shared corpus and the mode's own corpus first,
-    /// then appends this text under a heading that tells the model it takes priority.
-    /// </remarks>
-    public WorkflowAgentScope WithModePrompt(AgentPermissionMode mode, string? promptBody)
-    {
-        if (string.IsNullOrWhiteSpace(promptBody)) _modePromptOverrides.Remove(mode);
-        else _modePromptOverrides[mode] = promptBody!;
-
-        Interlocked.Increment(ref _permissionRevision);
-        BumpVersion();
-        return this;
     }
 
     /// <summary>
     /// Moves the session to another mode. The coarse half of the permission system; see
-    /// <see cref="WithPermissionRule"/> for the fine half.
+    /// <see cref="SetPermissionRule"/> for the fine half.
     /// </summary>
     /// <param name="mode">The mode to move to.</param>
     /// <returns>This scope.</returns>
-    public WorkflowAgentScope WithPermissionMode(AgentPermissionMode mode)
+    public WorkflowAgentScope SetPermissionMode(AgentPermissionMode mode)
     {
         permissionRulesExplicitlySet = true;
         if (_permission.Mode == mode) return this;
 
-        _permission = _permission.WithMode(mode);
-        Interlocked.Increment(ref _permissionRevision);
+        _permission = _permission.SetMode(mode);
         BumpVersion();
         return this;
     }
@@ -187,11 +154,11 @@ public partial class WorkflowAgentScope
     /// <summary>Moves the session to another mode, for a host driving it from a binding.</summary>
     /// <param name="mode">The mode to move to.</param>
     /// <returns>Whether the mode actually moved.</returns>
-    public bool SetPermissionMode(AgentPermissionMode mode)
+    public bool TrySetPermissionMode(AgentPermissionMode mode)
     {
         if (_permission.Mode == mode) return false;
 
-        WithPermissionMode(mode);
+        SetPermissionMode(mode);
         return true;
     }
 
@@ -202,13 +169,12 @@ public partial class WorkflowAgentScope
     /// <param name="decision">What to do with a call the pattern matches.</param>
     /// <param name="patterns">Which calls it is about; see <see cref="AgentPermissionRule"/> for the shapes.</param>
     /// <returns>This scope.</returns>
-    public WorkflowAgentScope WithPermissionRule(PermissionDecision decision, params string[] patterns)
+    public WorkflowAgentScope SetPermissionRule(PermissionDecision decision, params string[] patterns)
     {
         permissionRulesExplicitlySet = true;
         if (patterns is null || patterns.Length == 0) return this;
 
-        _permission = _permission.WithRules([.. patterns.Select(p => new AgentPermissionRule(decision, p))]);
-        Interlocked.Increment(ref _permissionRevision);
+        _permission = _permission.SetRules([.. patterns.Select(p => new AgentPermissionRule(decision, p))]);
         BumpVersion();
         return this;
     }
@@ -219,7 +185,6 @@ public partial class WorkflowAgentScope
     {
         permissionRulesExplicitlySet = true;
         _permission = _permission.WithoutRules();
-        Interlocked.Increment(ref _permissionRevision);
         BumpVersion();
         return this;
     }
@@ -230,25 +195,24 @@ public partial class WorkflowAgentScope
     /// </summary>
     /// <param name="judge">The judge, or <see langword="null"/> to remove it.</param>
     /// <returns>This scope.</returns>
-    public WorkflowAgentScope WithPermissionJudge(Func<ToolInvocation, PermissionDecision>? judge)
+    public WorkflowAgentScope SetPermissionJudge(Func<ToolInvocation, PermissionDecision>? judge)
     {
         permissionJudgeExplicitlySet = true;
-        _permission = _permission.WithJudge(judge);
-        Interlocked.Increment(ref _permissionRevision);
+        _permission = _permission.SetJudge(judge);
         BumpVersion();
         return this;
     }
 
     /// <summary>
     /// Supplies the judge through its contract. An explicitly registered delegate — including
-    /// <see cref="WithPermissionJudge(Func{ToolInvocation, PermissionDecision}?)"/> with <c>null</c> — wins
+    /// <see cref="SetPermissionJudge(Func{ToolInvocation, PermissionDecision}?)"/> with <c>null</c> — wins
     /// over this and over one resolved from the tree's graph scope.
     /// </summary>
     /// <param name="judge">The judge.</param>
     /// <returns>This scope.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="judge"/> is <see langword="null"/>.</exception>
-    public WorkflowAgentScope WithPermissionJudge(IAgentPermissionJudge judge)
-        => WithPermissionJudge((judge ?? throw new ArgumentNullException(nameof(judge))).Judge);
+    public WorkflowAgentScope SetPermissionJudge(IAgentPermissionJudge judge)
+        => SetPermissionJudge((judge ?? throw new ArgumentNullException(nameof(judge))).Judge);
 
     /// <summary>
     /// The refusal a call gets when the policy denies it. It names the mode and what to change, because a
@@ -287,7 +251,7 @@ public partial class WorkflowAgentScope
     /// <see cref="AgentSelectionEventArgs.FreeTextResponse"/> before completing.
     /// When <c>null</c>, the <c>RequestSelection</c> tool is not registered.
     /// </summary>
-    public WorkflowAgentScope WithSelectionHandler(Func<AgentSelectionEventArgs, Task> handler)
+    public WorkflowAgentScope SetSelectionHandler(Func<AgentSelectionEventArgs, Task> handler)
     {
         selectionHandlerExplicitlySet = true;
         SelectionHandler = handler is null ? null : async (prompt, options, freeTextPrompt, allowMultiSelect) =>
@@ -316,8 +280,8 @@ public partial class WorkflowAgentScope
     /// <param name="handler">The handler.</param>
     /// <returns>This scope.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="handler"/> is <see langword="null"/>.</exception>
-    public WorkflowAgentScope WithSelectionHandler(IAgentSelectionHandler handler)
-        => WithSelectionHandler((handler ?? throw new ArgumentNullException(nameof(handler))).HandleAsync);
+    public WorkflowAgentScope SetSelectionHandler(IAgentSelectionHandler handler)
+        => SetSelectionHandler((handler ?? throw new ArgumentNullException(nameof(handler))).HandleAsync);
 
     /// <summary>
     /// Registers an asynchronous handler for the <c>RequestConfirmation</c> tool.
@@ -325,7 +289,7 @@ public partial class WorkflowAgentScope
     /// and must set <see cref="AgentConfirmationEventArgs.Result"/> before completing.
     /// When <c>null</c>, the <c>RequestConfirmation</c> tool is not registered.
     /// </summary>
-    public WorkflowAgentScope WithConfirmationHandler(Func<AgentConfirmationEventArgs, Task> handler)
+    public WorkflowAgentScope SetConfirmationHandler(Func<AgentConfirmationEventArgs, Task> handler)
     {
         confirmationHandlerExplicitlySet = true;
         ConfirmationHandler = handler is null ? null : async (key, desc) =>
@@ -345,8 +309,8 @@ public partial class WorkflowAgentScope
     /// <param name="handler">The handler.</param>
     /// <returns>This scope.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="handler"/> is <see langword="null"/>.</exception>
-    public WorkflowAgentScope WithConfirmationHandler(IAgentConfirmationHandler handler)
-        => WithConfirmationHandler((handler ?? throw new ArgumentNullException(nameof(handler))).HandleAsync);
+    public WorkflowAgentScope SetConfirmationHandler(IAgentConfirmationHandler handler)
+        => SetConfirmationHandler((handler ?? throw new ArgumentNullException(nameof(handler))).HandleAsync);
 
     /// <summary>The selection handler in force: the explicit one, then the graph scope's, or <c>null</c>.</summary>
     internal Func<string, string[], string, bool, Task<AgentSelectionResult?>>? EffectiveSelectionHandler

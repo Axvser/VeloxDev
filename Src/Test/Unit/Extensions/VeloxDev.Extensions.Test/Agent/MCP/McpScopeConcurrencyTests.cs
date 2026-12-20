@@ -56,7 +56,7 @@ public class McpScopeConcurrencyTests
     {
         var scope = new McpScope();
         scope.SeedLoadedTools("seeded", [AIFunctionFactory.Create(() => "ok", "seeded_tool")]);
-        scope.WithSynchronizationContext(new ThrowingContext());
+        scope.SetSynchronizationContext(new ThrowingContext());
 
         var before = scope.Version;
         Assert.IsTrue(scope.SetServerEnabled("seeded", false), "the switch itself must not throw");

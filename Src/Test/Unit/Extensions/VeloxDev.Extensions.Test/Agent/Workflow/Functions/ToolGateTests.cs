@@ -90,7 +90,7 @@ public class ToolGateTests
     {
         var (scope, helper) = NewScope();
         Func<string> body = () => throw new InvalidOperationException("boom");
-        scope.WithTools(null, AIFunctionFactory.Create(body, "Boom"));
+        scope.SetTools(null, AIFunctionFactory.Create(body, "Boom"));
 
         var result = WorkflowToolInvoker.Invoke(scope, "Boom");
 

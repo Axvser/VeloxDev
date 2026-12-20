@@ -41,7 +41,7 @@ namespace VeloxDev.AI.SubAgents;
 /// parent's remaining allowance, so along any root-to-leaf path the grants strictly decrease and each is at
 /// least one: the depth of the tree cannot exceed the root's allowance. Note that this buys termination and
 /// not practicality — a root allowing 200 calls permits a 199-deep chain. Set
-/// <see cref="WithSubAgentDepth"/> as well; the budget is the guarantee, the depth limit is what makes the
+/// <see cref="SetSubAgentDepth"/> as well; the budget is the guarantee, the depth limit is what makes the
 /// tree useful.
 /// </para>
 /// </summary>
@@ -61,7 +61,7 @@ public sealed class SubAgentScope : IAsyncDisposable
     /// Creates a subsystem that builds each child agent with <paramref name="agentFactory"/>.
     /// <para>
     /// The factory is handed the child's scope and must return a runnable agent over it — normally
-    /// <c>scope =&gt; client.AsAIAgent(scope.CreateContextProviders(), preamble).WithPipeline(scope.Pipeline)</c>,
+    /// <c>scope =&gt; client.AsAIAgent(scope.CreateContextProviders(), preamble).SetPipeline(scope.Pipeline)</c>,
     /// which is exactly what <see cref="ForClient"/> supplies. The library never holds a chat client of its
     /// own: which model a child runs on is the host's decision, and passing a factory is how that decision
     /// stays outside.
@@ -70,8 +70,7 @@ public sealed class SubAgentScope : IAsyncDisposable
     /// <param name="agentFactory">Builds the agent for one child scope.</param>
     /// <param name="instructions">
     /// The child's standing preamble. Omitted, a compact default is used — deliberately not the workflow
-    /// skeleton, which is a per-scope megabyte; a child learns what it can do from its own context provider
-    /// on every turn instead.
+    /// architecture prompt; a child learns what it can do from its own context provider on every turn.
     /// </param>
     public SubAgentScope(Func<WorkflowAgentScope, AIAgent> agentFactory, string? instructions = null)
         : this(IgnoringModel(agentFactory), instructions)
@@ -105,7 +104,7 @@ public sealed class SubAgentScope : IAsyncDisposable
         if (client is null) throw new ArgumentNullException(nameof(client));
         return new SubAgentScope(scope => client
             .AsAIAgent(scope.CreateContextProviders(), instructions ?? DefaultInstructions)
-            .WithPipeline(scope.Pipeline));
+            .SetPipeline(scope.Pipeline));
     }
 
     /// <summary>
@@ -130,7 +129,7 @@ public sealed class SubAgentScope : IAsyncDisposable
                     $"The host registered no chat client for model '{model ?? "(default)"}'.");
             return client
                 .AsAIAgent(scope.CreateContextProviders(), instructions ?? DefaultInstructions)
-                .WithPipeline(scope.Pipeline);
+                .SetPipeline(scope.Pipeline);
         });
     }
 
@@ -165,8 +164,7 @@ public sealed class SubAgentScope : IAsyncDisposable
     }
 
     /// <summary>
-    /// The preamble a spawned agent is given when the host supplies none. Sibling of the workflow
-    /// skeleton's opening, but a few hundred bytes rather than a few hundred kilobytes — a background
+    /// The preamble a spawned agent is given when the host supplies none. Compact by design — a background
     /// child's job is stated by its task, and its capabilities arrive from its own provider each turn.
     /// </summary>
     internal const string DefaultInstructions =
@@ -211,7 +209,7 @@ public sealed class SubAgentScope : IAsyncDisposable
     private int _spawnBudget = 64;
 
     /// <summary>
-    /// The allowance assumed for a spawn when the parent scope set no <c>WithMaxToolCalls</c>.
+    /// The allowance assumed for a spawn when the parent scope set no <c>SetMaxToolCalls</c>.
     /// <para>
     /// Without it, "the parent's remaining allowance" would be undefined for an uncapped parent and the
     /// descending grant that guarantees termination would not exist. With it the ceiling is always finite,
@@ -221,7 +219,7 @@ public sealed class SubAgentScope : IAsyncDisposable
     public int SpawnBudget => _spawnBudget;
 
     /// <summary>Sets <see cref="SpawnBudget"/>. Inherited by every scope spawned below this one.</summary>
-    public SubAgentScope WithSpawnBudget(int budget)
+    public SubAgentScope SetSpawnBudget(int budget)
     {
         _spawnBudget = Math.Max(1, budget);
         BumpVersion();
@@ -243,7 +241,7 @@ public sealed class SubAgentScope : IAsyncDisposable
     /// is bounded and useless, so a host that attaches this subsystem should normally set both.
     /// </para>
     /// </summary>
-    public SubAgentScope WithSubAgentDepth(int depth)
+    public SubAgentScope SetSubAgentDepth(int depth)
     {
         _maxDepth = Math.Max(0, depth);
         BumpVersion();
@@ -255,7 +253,7 @@ public sealed class SubAgentScope : IAsyncDisposable
 
     /// <summary>
     /// Copies the settings a spawned scope inherits from the one that spawned it. Deliberately not the
-    /// public <c>With*</c> calls: those clamp their argument and advance a version, and a brand-new scope
+    /// public <c>Set*</c> calls: those clamp their argument and advance a version, and a brand-new scope
     /// with no provider attached yet has nothing to invalidate.
     /// </summary>
     internal void InheritFrom(SubAgentScope parent)
@@ -285,18 +283,18 @@ public sealed class SubAgentScope : IAsyncDisposable
     /// The UI thread the roster is bound to, or <c>null</c> to write it on whatever thread a spawn or a
     /// completion happens to run on.
     /// </summary>
-    public SubAgentScope WithSynchronizationContext(SynchronizationContext? context)
+    public SubAgentScope SetSynchronizationContext(SynchronizationContext? context)
     {
         _ui = context;
         return this;
     }
 
-    /// <summary>The scope this subsystem serves, or <c>null</c> until <c>WithSubAgents</c> attaches it.</summary>
+    /// <summary>The scope this subsystem serves, or <c>null</c> until <c>SetSubAgents</c> attaches it.</summary>
     internal WorkflowAgentScope? Parent => _parent;
 
     /// <summary>
     /// Binds this subsystem to the scope whose capabilities it narrows against and whose ledger it charges
-    /// to. Called by <c>WorkflowAgentScope.WithSubAgents</c>; there is nothing for a host to do with it.
+    /// to. Called by <c>WorkflowAgentScope.SetSubAgents</c>; there is nothing for a host to do with it.
     /// </summary>
     internal void Attach(WorkflowAgentScope parent)
     {
@@ -388,7 +386,7 @@ public sealed class SubAgentScope : IAsyncDisposable
     {
         refusal = null;
         var parent = _parent ?? throw new InvalidOperationException(
-            $"This {nameof(SubAgentScope)} is not attached to a scope. Call {nameof(WorkflowAgentScope.WithSubAgents)} on the scope first.");
+            $"This {nameof(SubAgentScope)} is not attached to a scope. Call {nameof(WorkflowAgentScope.SetSubAgents)} on the scope first.");
 
         if (_disposed)
         {
@@ -434,7 +432,7 @@ public sealed class SubAgentScope : IAsyncDisposable
         if (parent.Skills is not null) everyName.AddRange(SkillAgentToolkit.ToolNames);
 
         // The five management tools, and unlike the skill line above this one is not behind a check on the
-        // parent: `child.WithSubAgents(grand)` below is unconditional, so every child reaches these five
+        // parent: `child.SetSubAgents(grand)` below is unconditional, so every child reaches these five
         // whether or not its parent had a subsystem attached. A name that is reachable has to be in this
         // list, or the switch-off loop further down cannot take it away — which is exactly what was wrong.
         // Absent from this list the axis ran inverted: a spawn that named its tools switched all five off,
@@ -496,25 +494,25 @@ public sealed class SubAgentScope : IAsyncDisposable
 
         // Token 预算同样是一棵树一口锅：共享计数，并沿父链检查各层 MaxTokens。
         child.ShareTokenUsageWith(parent);
-        child.WithMaxToolCalls(granted);
+        child.SetMaxToolCalls(granted);
         ApplyCap(child, request.MaxReadToolCalls, parent.MaxReadToolCalls, "maxReadToolCalls", dropped);
         ApplyCap(child, request.MaxWriteToolCalls, parent.MaxWriteToolCalls, "maxWriteToolCalls", dropped);
-        child.WithAllowNodeExecution(RequestableNodeExecution(request, parent, dropped));
+        child.SetAllowNodeExecution(RequestableNodeExecution(request, parent, dropped));
 
         var commands = RequestableCommands(request, parent, dropped);
-        if (commands.Count > 0) child.WithAllowedGenericCommands([.. commands]);
-        child.WithAutoMarkDirty(RequestableAutoMarkDirty(request, parent, dropped));
+        if (commands.Count > 0) child.SetAllowedGenericCommands([.. commands]);
+        child.SetAutoMarkDirty(RequestableAutoMarkDirty(request, parent, dropped));
 
         // Everything the child could otherwise reach but was not granted is switched off by name — over the
         // parent's whole surface, not over the part its own switches happen to allow. That whole surface
         // includes the names the child gets from its own providers, which is what lets this one loop be the
         // only place a workflow tool is taken away. MCP names are skipped here, and only they: an MCP tool's
         // switch is keyed `server/tool` on its own scope rather than by tool name on this one, so a name
-        // passed to `WithToolEnabled` here would look like a removal and take nothing away. That source is
+        // passed to `SetToolEnabled` here would look like a removal and take nothing away. That source is
         // narrowed where its key lives, in the granted view built below.
         foreach (var name in everyName)
             if (!mcpNames.Contains(name) && !grantedTools.Contains(name, StringComparer.OrdinalIgnoreCase))
-                child.WithToolEnabled(name, false);
+                child.SetToolEnabled(name, false);
 
         // ── the host's interaction configuration, handed down with the two tools that need it ──
         // RequestSelection and RequestConfirmation are offered only when the level is above zero AND a
@@ -536,13 +534,13 @@ public sealed class SubAgentScope : IAsyncDisposable
         // actually switches on.
         if (grantedSkills.Count > 0 && parent.Skills is { } parentSkills)
         {
-            // Before WithSkills, which re-applies the scope's default language to whatever it attaches.
-            // The embedded corpus is English; the prompt language still travels with the scope.
-            child.WithPromptLanguage(parent.PromptLanguage);
-            child.WithSkills(parentSkills.CreateNarrowed(grantedSkills));
+            // Before SetSkills, which re-applies the scope's default language to whatever it attaches.
+            // The prompt language travels with the scope so the skill provider renders in the same language.
+            child.SetPromptLanguage(parent.PromptLanguage);
+            child.SetSkills(parentSkills.CreateNarrowed(grantedSkills));
         }
         if (grantedServers.Count > 0 && parent.Mcp is { } parentMcp)
-            child.WithMcps(McpScope.CreateGrantedView(parentMcp, grantedServers, grantedTools));
+            child.SetMcps(McpScope.CreateGrantedView(parentMcp, grantedServers, grantedTools));
 
         // Custom tools, in the groups they were registered in — so the child gets the guidance belonging to
         // the tools it actually holds, and not the guidance for the ones it does not.
@@ -555,11 +553,11 @@ public sealed class SubAgentScope : IAsyncDisposable
         // The host's thread, not one of the child's own. A child's graph edits and its parent's are
         // serialized only by passing through the same context — and the child runs on a thread-pool thread,
         // so without this the permission to mutate granted above would be permission to race. Set before
-        // WithSubAgents, which forwards this scope's context down to the child's own subsystem.
-        child.WithSynchronizationContext(parent.UIContext);
+        // SetSubAgents, which forwards this scope's context down to the child's own subsystem.
+        child.SetSynchronizationContext(parent.UIContext);
 
         var transcript = new AgentTranscript();
-        child.WithTranscript(transcript);
+        child.SetTranscript(transcript);
 
         // ── the row, then the run ──
         var id = Guid.NewGuid().ToString("N");
@@ -589,7 +587,7 @@ public sealed class SubAgentScope : IAsyncDisposable
             },
         };
         grand.InheritFrom(this);
-        child.WithSubAgents(grand);
+        child.SetSubAgents(grand);
 
         var row = new SubAgentStatusViewModel(id, Describe(request, Children.Count + 1), SelfId, childDepth, request.Task)
         {
@@ -756,9 +754,9 @@ public sealed class SubAgentScope : IAsyncDisposable
     private static void SetCap(WorkflowAgentScope child, string label, int value)
     {
         if (string.Equals(label, "maxReadToolCalls", StringComparison.Ordinal))
-            child.WithMaxReadToolCalls(value);
+            child.SetMaxReadToolCalls(value);
         else
-            child.WithMaxWriteToolCalls(value);
+            child.SetMaxWriteToolCalls(value);
     }
 
     /// <summary>

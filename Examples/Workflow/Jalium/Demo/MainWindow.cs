@@ -1787,7 +1787,7 @@ internal sealed class MainWindow : Window
         UnsubscribeMcp();
         if (_tree.GetHelper() is not AgentHelper helper) return;
 
-        helper.Mcp.WithSynchronizationContext(SynchronizationContext.Current);
+        helper.Mcp.SetSynchronizationContext(SynchronizationContext.Current);
         _mcpStatus = helper.Mcp.Status;
         _mcpStatus.Servers.CollectionChanged += OnMcpServersChanged;
         RenderMcpStatus(_mcpStatus);

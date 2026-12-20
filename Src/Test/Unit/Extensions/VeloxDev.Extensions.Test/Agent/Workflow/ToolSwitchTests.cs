@@ -18,7 +18,7 @@ public class ToolSwitchTests
     {
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
 
-        Assert.IsTrue(scope.SetToolEnabled("ListNodes", false));
+        Assert.IsTrue(scope.TrySetToolEnabled("ListNodes", false));
 
         foreach (var name in new[] { "ListNodes" })
         {
@@ -28,19 +28,19 @@ public class ToolSwitchTests
             CollectionAssert.DoesNotContain(scope.BuildDynamicTools().Select(t => t.Name).ToArray(), name);
         }
 
-        Assert.IsTrue(scope.SetToolEnabled("ListNodes", true));
+        Assert.IsTrue(scope.TrySetToolEnabled("ListNodes", true));
         CollectionAssert.Contains(scope.ProvideTools().Select(t => t.Name).ToArray(), "ListNodes");
     }
 
     [TestMethod]
     public void SameValueSwitch_ReportsNoChange_AndRaisesNoEvent()
     {
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithToolEnabled("ListNodes", false);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetToolEnabled("ListNodes", false);
         var events = 0;
         scope.Changed += (_, _) => events++;
 
-        Assert.IsFalse(scope.SetToolEnabled("ListNodes", false), "the switch was already off");
-        Assert.AreSame(scope, scope.WithToolEnabled("ListNodes", false), "the fluent form stays chainable");
+        Assert.IsFalse(scope.TrySetToolEnabled("ListNodes", false), "the switch was already off");
+        Assert.AreSame(scope, scope.SetToolEnabled("ListNodes", false), "the fluent form stays chainable");
         Assert.IsFalse(scope.IsToolEnabled("ListNodes"));
 
         Assert.AreEqual(0, events, "a no-op switch must not look like a change");
@@ -67,7 +67,7 @@ public class ToolSwitchTests
     public void FluentForm_ConfiguresBeforeUse()
     {
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .WithToolEnabled("ListNodes", false);
+            .SetToolEnabled("ListNodes", false);
 
         Assert.IsFalse(scope.IsToolEnabled("ListNodes"));
         Assert.IsTrue(scope.IsToolEnabled("GetWorkflowSummary"), "only the named tool is affected");
@@ -94,10 +94,10 @@ public class ToolSwitchTests
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
         var before = scope.ProvideTools().Count;
 
-        Assert.IsTrue(scope.SetToolEnabled("no-such-tool", false), "the switch is recorded; nothing owns it yet");
+        Assert.IsTrue(scope.TrySetToolEnabled("no-such-tool", false), "the switch is recorded; nothing owns it yet");
         Assert.AreEqual(before, scope.ProvideTools().Count, "no tool was actually removed");
 
-        Assert.IsFalse(scope.SetToolEnabled("", false));
-        Assert.IsFalse(scope.SetToolEnabled(null!, false));
+        Assert.IsFalse(scope.TrySetToolEnabled("", false));
+        Assert.IsFalse(scope.TrySetToolEnabled(null!, false));
     }
 }

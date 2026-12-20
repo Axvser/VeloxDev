@@ -4,8 +4,8 @@ using VeloxDev.AI;
 namespace VeloxDev.AI.Skills;
 
 /// <summary>
-/// The seam that lets <see cref="SkillScope"/> treat embedded prompt documents and on-disk Agent Skills
-/// directories uniformly.
+/// The seam that lets <see cref="SkillScope"/> treat host-supplied prompt documents and on-disk Agent
+/// Skills directories uniformly.
 /// <para>
 /// Discovery is side-effect free, and the two sources differ in what it costs. A file skill's
 /// <c>SKILL.md</c> is read in full — the frontmatter cannot be parsed without it — while its bundled

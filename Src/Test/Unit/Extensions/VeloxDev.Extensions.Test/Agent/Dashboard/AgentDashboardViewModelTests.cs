@@ -44,13 +44,13 @@ public class AgentDashboardViewModelTests
 
     private static SkillScope EmbeddedSkills()
     {
-        var skills = new SkillScope().WithSource(new EmbeddedSkillSource("Workflow"));
+        var skills = new SkillScope().SetSource(new TestSkillSource());
         skills.Refresh();
         return skills;
     }
 
     private static WorkflowAgentScope ScopeWithSkills() => new WorkflowAgentScope(new TreeDefaultViewModel())
-        .WithSkills(EmbeddedSkills());
+        .SetSkills(EmbeddedSkills());
 
     /// <summary>A server with tools but no transport — the seam that covers everything downstream of a connect.</summary>
     private static McpScope McpWithSeededServer(string serverName = "seeded", params string[] toolNames)
@@ -98,7 +98,7 @@ public class AgentDashboardViewModelTests
         var execute = panel.SystemTools.Single(t => t.Name == "ExecuteNode");
         Assert.IsTrue(execute.IsEnabled, "the tool is offered; it is the policy behind it that refuses");
         Assert.IsFalse(execute.IsReachable);
-        Assert.Contains("WithAllowNodeExecution", execute.Note);
+        Assert.Contains("SetAllowNodeExecution", execute.Note);
 
         var listNodes = panel.SystemTools.Single(t => t.Name == "ListNodes");
         Assert.IsTrue(listNodes.IsReachable);
@@ -170,7 +170,7 @@ public class AgentDashboardViewModelTests
     public void ARefusedTool_IsReportedToTheModel_AndDoesNotCountAsACall()
     {
         // A refused call never reaches AfterCall, so it must not inflate the activity column either.
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMaxToolCalls(10);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMaxToolCalls(10);
         using var panel = AgentDashboardViewModel.Create(scope);
 
         var tool = (AIFunction)scope.ProvideTools().Single(t => t.Name == "ListNodes");
@@ -211,7 +211,7 @@ public class AgentDashboardViewModelTests
     public void CallCount_AlsoLandsOnAnMcpServerTool()
     {
         var mcp = McpWithSeededServer("seeded", "server_tool");
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMcps(mcp);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMcps(mcp);
         using var panel = AgentDashboardViewModel.Create(scope);
 
         var server = panel.McpServers.Single();
@@ -232,7 +232,7 @@ public class AgentDashboardViewModelTests
     public void UncheckingASkill_DisablesItInTheScope_AndDropsItsTextFromThePrompt()
     {
         var skills = EmbeddedSkills();
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithSkills(skills);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetSkills(skills);
         using var panel = AgentDashboardViewModel.Create(scope);
 
         Assert.Contains("Smart Layout", skills.BuildEmbeddedBlock(AgentLanguages.English));
@@ -247,7 +247,7 @@ public class AgentDashboardViewModelTests
     public void ASkillDisabledInTheScope_FlowsBackToTheCheckbox()
     {
         var skills = EmbeddedSkills();
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithSkills(skills);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetSkills(skills);
         using var panel = AgentDashboardViewModel.Create(scope);
 
         Assert.IsTrue(panel.Skills.Single(s => s.Name == "smart-layout").IsEnabled);
@@ -263,7 +263,7 @@ public class AgentDashboardViewModelTests
     public void ASkillAddedByARefresh_AppearsInThePanel()
     {
         var skills = EmbeddedSkills();
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithSkills(skills);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetSkills(skills);
         using var panel = AgentDashboardViewModel.Create(scope);
         var before = panel.Skills.Count;
 
@@ -281,7 +281,7 @@ public class AgentDashboardViewModelTests
     {
         // The standalone MCP panel used to own these counts; the merged panel has to keep reporting them.
         var mcp = McpWithSeededServer("seeded", "tool_a");
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMcps(mcp);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMcps(mcp);
         using var panel = AgentDashboardViewModel.Create(scope);
 
         Assert.AreEqual("存活 1 · 错误 0", panel.McpStatusText);
@@ -296,7 +296,7 @@ public class AgentDashboardViewModelTests
     [TestMethod]
     public async Task ReloadAllServersAsync_WithNothingRegistered_IsANoOp()
     {
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMcps(new McpScope());
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMcps(new McpScope());
         using var panel = AgentDashboardViewModel.Create(scope);
 
         await panel.ReloadAllServersAsync();
@@ -318,7 +318,7 @@ public class AgentDashboardViewModelTests
     public void McpServerRow_StartsWithItsToolsVisible_AndToggles()
     {
         var mcp = McpWithSeededServer("seeded", "tool_a");
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMcps(mcp);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMcps(mcp);
         using var panel = AgentDashboardViewModel.Create(scope);
 
         var server = panel.McpServers.Single();
@@ -338,7 +338,7 @@ public class AgentDashboardViewModelTests
     public void McpServerRow_ExposesItsSubTools()
     {
         var mcp = McpWithSeededServer("seeded", "server_tool_a", "server_tool_b");
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMcps(mcp);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMcps(mcp);
         using var panel = AgentDashboardViewModel.Create(scope);
 
         var server = panel.McpServers.Single();
@@ -354,7 +354,7 @@ public class AgentDashboardViewModelTests
     public void DisablingAServer_KeepsItConnected_ButDropsItsTools()
     {
         var mcp = McpWithSeededServer("seeded", "server_tool");
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMcps(mcp);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMcps(mcp);
         using var panel = AgentDashboardViewModel.Create(scope);
 
         var server = panel.McpServers.Single();
@@ -376,7 +376,7 @@ public class AgentDashboardViewModelTests
     public void DisablingOneServerTool_LeavesTheOtherExposed()
     {
         var mcp = McpWithSeededServer("seeded", "tool_a", "tool_b");
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMcps(mcp);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMcps(mcp);
         using var panel = AgentDashboardViewModel.Create(scope);
 
         var server = panel.McpServers.Single();
@@ -390,7 +390,7 @@ public class AgentDashboardViewModelTests
     public async Task UnloadingAServer_EmptiesItsToolsAndReportsZero()
     {
         var mcp = McpWithSeededServer("seeded", "server_tool");
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMcps(mcp);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMcps(mcp);
         using var panel = AgentDashboardViewModel.Create(scope);
 
         await panel.McpServers.Single().UnloadAsync();
@@ -406,7 +406,7 @@ public class AgentDashboardViewModelTests
     public void AServerDisabledBeforeItLoads_StaysDisabledOnceItAppears()
     {
         var mcp = new McpScope();
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithMcps(mcp);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMcps(mcp);
         using var panel = AgentDashboardViewModel.Create(scope);
 
         // No row exists yet — the switch has to be remembered anyway.
@@ -424,7 +424,7 @@ public class AgentDashboardViewModelTests
     public void SwitchingFromThePanel_PushesOnceAndDoesNotEchoBack()
     {
         var skills = EmbeddedSkills();
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithSkills(skills);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetSkills(skills);
         using var panel = AgentDashboardViewModel.Create(scope);
 
         var row = panel.Skills.Single(s => s.Name == "smart-layout");
@@ -462,7 +462,7 @@ public class AgentDashboardViewModelTests
     {
         using var context = new SingleThreadContext();
         var skills = EmbeddedSkills();
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).WithSkills(skills);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetSkills(skills);
 
         AgentDashboardViewModel panel = null!;
         var built = new ManualResetEventSlim();

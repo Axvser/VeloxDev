@@ -49,7 +49,7 @@ internal static class OfflineAgent
 {
     /// <summary>
     /// Runs one turn and returns what the model was offered. <paramref name="instructions"/> stands in for
-    /// whatever the host froze into <c>ChatOptions.Instructions</c> — pass a scope's static skeleton to see
+    /// whatever the host put in <c>ChatOptions.Instructions</c> — pass a scope's static prompt to see
     /// what the model reads once the provider's contribution is appended to it.
     /// </summary>
     internal static async Task<RecordingChatClient> RunOnce(WorkflowAgentScope scope, string instructions = "BASE")

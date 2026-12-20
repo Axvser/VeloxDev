@@ -12,27 +12,27 @@
 
 | seam | scope | 解析时机 | 显式调用优先 |
 | --- | --- | --- | --- |
-| `IAgentToolProvider` | Graph | 首次建 toolkit / 提示词 / context providers（`EnsureScopedTools`） | `WithTools` / `WithQueryTools` 先于 provider 物化 |
+| `IAgentToolProvider` | Graph | 首次建 toolkit / 提示词 / context providers（`EnsureScopedTools`） | `SetTools` / `SetQueryTools` 先于 provider 物化 |
 | `IWorkflowTreeValidator` | Graph | 每次 `ValidateWorkflow` | 与 `WorkflowValidation` 静态注册表取并集，静态在前 |
 | `IAgentPipelineStage` | Graph | `Pipeline` 首次组装 | 框架四个阶段之后追加 |
-| `ISkillSource` | Graph | `WithSkills(...)` 附加技能时 | 显式根目录 / 已建 `SkillScope` 的源先入 |
+| `ISkillSource` | Graph | `SetSkills(...)` 附加技能时 | 显式根目录 / 已建 `SkillScope` 的源先入 |
 | `IAgentMediaTranscoder` | Graph（可注册到 Application） | `CreateMediaOptions` | `AgentMediaOptions.Transcoder` 非空则不动 |
-| `IAgentPermissionJudge` | Graph | 首次需要 `AgentPermissionPolicy.Evaluate` | `WithPermissionJudge` 任一重载（含 `null`）视为显式设置，跳过回退 |
-| `IAgentSelectionHandler` / `IAgentConfirmationHandler` | Graph | 首次检查交互工具是否存在 | `WithSelectionHandler` / `WithConfirmationHandler` 任一重载 |
-| `IAgentContextProviderFactory` | Graph | `CreateContextProviders` | 显式 `WithContextProvider` 先执行 |
-| `IWorkflowLoader` | Graph（可注册到 Application） | `LoadWorkflow` | `WithWorkflowLoader` |
-| `ISubAgentAgentFactory` | Graph | `WithSubAgents()` 无参重载 | `WithSubAgents(SubAgentScope)` |
+| `IAgentPermissionJudge` | Graph | 首次需要 `AgentPermissionPolicy.Evaluate` | `SetPermissionJudge` 任一重载（含 `null`）视为显式设置，跳过回退 |
+| `IAgentSelectionHandler` / `IAgentConfirmationHandler` | Graph | 首次检查交互工具是否存在 | `SetSelectionHandler` / `SetConfirmationHandler` 任一重载 |
+| `IAgentContextProviderFactory` | Graph | `CreateContextProviders` | 显式 `SetContextProvider` 先执行 |
+| `IWorkflowLoader` | Graph（可注册到 Application） | `LoadWorkflow` | `SetWorkflowLoader` |
+| `ISubAgentAgentFactory` | Graph | `SetSubAgents()` 无参重载 | `SetSubAgents(SubAgentScope)` |
 | `IAgentSessionObserver` / `IAgentSessionInterceptor` / `IAgentMessageStore` / `IAgentAuditSink` | Graph | 首次 `Pipeline` / `Tools` 建 `AgentSessionRouter` | 无显式对应项；拦截器按注册顺序串行 |
 | `IAgentSessionAccessor` | Graph | `CreateContextAsync`（每轮） | — |
 | `IAgentToolInterceptor` / `IAgentToolResultTransformer` | Graph | 每次 tracked 工具调用前后 | — |
 | `IAgentPromptInterceptor` | Graph | `ProvideAllContexts` / `ProvideProgressiveContextPrompt` 返回前 | — |
 | `IAgentUserContextProvider` | Graph | `CreateContextProviders`（有 provider 才挂） | — |
-| `IAgentChatInterceptor` / `IAgentModelSelector` | Graph | 每次 `IChatClient` 调用（需 `WithAgentSession` / `CreateAgent`） | — |
-| `IAgentPermissionRuleProvider` / `IAgentPermissionModeProvider` | Graph | 首次 `EffectivePermission` | 任一 `WithPermissionMode` / `WithPermissionRule` / `WithoutPermissionRules` 视为显式 |
-| `IAgentContextCompactionPolicy` | Graph | `CreateContextProviders`（宿主未调 `WithContextCompaction`） | `WithContextCompaction` |
-| `IMcpServerProvider` | Graph | `WithMcps` 建 provider 前 | 已传 `McpScope` 的服务器 |
+| `IAgentChatInterceptor` / `IAgentModelSelector` | Graph | 每次 `IChatClient` 调用（需 `SetAgentSession` / `CreateAgent`） | — |
+| `IAgentPermissionRuleProvider` / `IAgentPermissionModeProvider` | Graph | 首次 `EffectivePermission` | 任一 `SetPermissionMode` / `SetPermissionRule` / `WithoutPermissionRules` 视为显式 |
+| `IAgentContextCompactionPolicy` | Graph | `CreateContextProviders`（宿主未调 `SetContextCompaction`） | `SetContextCompaction` |
+| `IMcpServerProvider` | Graph | `SetMcps` 建 provider 前 | 已传 `McpScope` 的服务器 |
 | `ISubAgentObserver` | Graph | 子代理 spawn / 完成 / 失败 / 取消 | — |
-| `IAgentSynchronizationContextProvider` | Graph | 首次读 `UIContext` | `WithSynchronizationContext` |
+| `IAgentSynchronizationContextProvider` | Graph | 首次读 `UIContext` | `SetSynchronizationContext` |
 | `IAgentFactory` | Graph | `CreateAgent` | 不调 `CreateAgent` 时不参与 |
 
 `WorkflowValidation` 静态注册表保留：模块初始化器的插件不依赖宿主接线；DI 注册的校验器叠加并按引用去重。
@@ -48,7 +48,7 @@
 
 ## 工具提供者的物化
 
-`EnsureScopedTools` 把 `IAgentToolProvider.CreateTools()` 的结果注册成普通 custom-tool 组，因此 tracked 包装、预算、MCP/技能共享的 `ToolPipeline`、子代理授权过滤与提示词段落全部照旧生效。`PromptContext` 进 `_customToolPrompt`，`QueryOnly` 走 `WithQueryTools`（不计写预算、不标脏）。
+`EnsureScopedTools` 把 `IAgentToolProvider.CreateTools()` 的结果注册成普通 custom-tool 组，因此 tracked 包装、预算、MCP/技能共享的 `ToolPipeline`、子代理授权过滤与提示词段落全部照旧生效。`PromptContext` 进 `_customToolPrompt`（由每轮动态指令渲染），`QueryOnly` 走 `SetQueryTools`（不计写预算、不标脏）。
 
 - 子代理 scope 不自行解析 provider：父 scope 已物化，`GrantCustomToolsTo` 按授权名单过滤后下发；`isSpawnedChild` 阻止子 scope 再解析一次。
 - 物化失败不置位，下一次调用重试；全部成功才置位。
@@ -57,7 +57,7 @@
 
 `WorkflowAgentToolkit.NewSession` 用 `WorkflowRunContext.Create(scope.Tree)` 建会话，`RuntimeServices` 里的门、观察者、重试、错误汇、补偿、检查点、`RuntimeOptions` 与 `IRuntimeContextConfigurator` 自动进入上下文。
 
-赋值顺序：run scope 的能力/选项 → scope 的 `LogWriter`（非空才覆盖）→ `WithSessionConfiguration` → Agent 自己的暂停门与检查点（只填 `null`）。`logFile` 从 `context.LogWriter` 读，DI 提供的 `TextWriterLogWriter` 也能报告路径。
+赋值顺序：run scope 的能力/选项 → scope 的 `LogWriter`（非空才覆盖）→ `SetSessionConfiguration` → Agent 自己的暂停门与检查点（只填 `null`）。`logFile` 从 `context.LogWriter` 读，DI 提供的 `TextWriterLogWriter` 也能报告路径。
 
 `CompiledRun` 持有 `WorkflowRunContext`：同步运行用 `using`；后台运行在 `GetCompiledRunStatus` 退休、`ClearFinishedRuns` 或 `WorkflowAgentScope.DisposeAsync` 时释放。`WorkflowAgentToolkit` 因此实现 `IDisposable` / `DisposeAsync`。
 
@@ -69,12 +69,12 @@
 
 **`TreeViewModel` 必须先 `Bind` graph scope，再 `InitializeWorkflow`。** 树直接安装 AgentHelper 后，`Install` 里的 `ProvideAgent` 会立即建 Agent 与 `AgentSessionRouter`；绑定晚一步，router 的 observer/interceptor 表就是空的，`DemoSessionObserver` 永远收不到消息，对话面板空白。
 
-**demo 的对话面板由 `DemoSessionObserver` 喂**：`AgentHelper` 不调 `scope.WithTranscript`，而是把 `AgentSessionMessage` 映射成 `AgentTranscript` 条目（TurnStarted→AddUser、AssistantText/Reasoning→带合并的 Append、ToolResult→AddToolCall、TurnCompleted/Faulted→CloseOpen/AddError），经 `AgentHelper.UiContext` 投递到 UI 线程。平台面板仍绑 `Transcript`，内容来自 DI 会话路径；**不要再加回 `WithTranscript`**：内置 `TextPipeline`/`ToolPipeline` 会写第二遍。
+**demo 的对话面板由 `DemoSessionObserver` 喂**：`AgentHelper` 不调 `scope.SetTranscript`，而是把 `AgentSessionMessage` 映射成 `AgentTranscript` 条目（TurnStarted→AddUser、AssistantText/Reasoning→带合并的 Append、ToolResult→AddToolCall、TurnCompleted/Faulted→CloseOpen/AddError），经 `AgentHelper.UiContext` 投递到 UI 线程。平台面板仍绑 `Transcript`，内容来自 DI 会话路径；**不要再加回 `SetTranscript`**：内置 `TextPipeline`/`ToolPipeline` 会写第二遍。
 
 ## 坑
 
 - **绑定必须在第一次建 toolkit / 提示词 / Pipeline 之前。** 这些产物各自缓存一次解析结果；之后再 `tree.Services(provider)` 不会补齐。
 - **演示树先换 Helper。** `TreeViewModel` 等生成树不是 `IGraphServiceHost`，`tree.Services(provider)` 要求 `tree.GetHelper()` 是 `ContainerTreeHelper`；`TreeDefaultViewModel` 自己就是 host。
-- **显式配置赢。** `WithPermissionJudge(null)` 是「显式移除」，不是「回退到 DI」；交互 handler 同理。
+- **显式配置赢。** `SetPermissionJudge(null)` 是「显式移除」，不是「回退到 DI」；交互 handler 同理。
 - **子代理复用自己的解析。** `GrantInteractionTo` 只复制显式 handler；DI handler 由子 scope 在同一个 graph scope 上自己取，不要在父 scope 上缓存后下传。
 - **没有容器就没有 Agent 侧 DI。** 未绑定树上的 scope 全部退回 fluent 配置；不要给 `AgentServiceLookup` 加进程级兜底。
