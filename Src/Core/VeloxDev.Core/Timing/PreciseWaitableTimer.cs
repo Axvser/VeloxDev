@@ -17,7 +17,11 @@ internal sealed class PreciseWaitableTimer : WaitHandle
 
     internal static PreciseWaitableTimer? TryCreate()
     {
-        if (Environment.OSVersion.Platform != PlatformID.Win32NT) return null;
+#if NET5_0_OR_GREATER
+        if (!CanCreate(OperatingSystem.IsWindows(), OperatingSystem.IsBrowser())) return null;
+#else
+        if (!CanCreate(Environment.OSVersion.Platform == PlatformID.Win32NT, isBrowser: false)) return null;
+#endif
 
         var handle = CreateWaitableTimerExW(
             IntPtr.Zero,
@@ -26,6 +30,9 @@ internal sealed class PreciseWaitableTimer : WaitHandle
             TIMER_ALL_ACCESS);
         return handle == IntPtr.Zero ? null : new PreciseWaitableTimer(handle);
     }
+
+    // 只有 Windows 且不是浏览器 WASM 才尝试建内核可等待定时器；移动端与 Unix 一律返回 null。
+    internal static bool CanCreate(bool isWindows, bool isBrowser) => isWindows && !isBrowser;
 
     // 从调用时刻起等待 duration；成功返回 true，调用方随后 WaitOne。
     internal bool Arm(TimeSpan duration)

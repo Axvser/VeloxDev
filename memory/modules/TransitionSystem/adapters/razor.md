@@ -49,7 +49,7 @@ the renderer's own thread.`（`Src/Adapters/VeloxDev.Razor/TransitionSystem/Tran
 **由此产生的做法（这是本篇最该记住的一条链）。** 基类 `CreateFramePacer` 默认返回 `null`
 （`Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionInterpreter.cs` 的 `CreateFramePacer`）→ `ArmNextFrame` 落到 `PreciseTimerWait`
 （同文件的 `ArmNextFrame`，`_pacer is null` 分支）→ 桌面 .NET 上走 `Timing` 的共享高分辨率调度器，WASM 等回退到 `System.Threading.Timer`
-（`Src/Core/VeloxDev.Core/Timing/PreciseTimerWait.cs`；`ReusableTimerWait.cs` 是它的别名子类），续体在**线程池线程**上跑。
+（`Src/Core/VeloxDev.Core/Timing/PreciseTimerWait.cs`；`ReusableTimerWait.cs` 是它的别名子类），续体在**线程池线程**上跑。浏览器 WASM 上 `PreciseTimerScheduler.Create` 因 `OperatingSystem.IsBrowser()` 返回 `null`，因此不会构造调度线程，走 `PreciseTimerWait` 的 `System.Threading.Timer` 回退。
 而 `FrameWait` 刻意**不**还原 `SynchronizationContext`（同文件 `FrameWait` 的 remarks 明写「a loop started on a UI thread
 therefore drifts to a pool thread after its first frame unless the host supplied a pacer」）。
 
