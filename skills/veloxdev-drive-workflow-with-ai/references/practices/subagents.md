@@ -1,11 +1,11 @@
 # Sub-agents
 
-`WithSubAgents(scope)` attaches the third subsystem (after skills and MCP). The model gains `SpawnSubAgent`, `WaitSubAgents`, `GetSubAgentResult`, `ListSubAgents` and `CancelSubAgent`, and uses them to dispatch background children, then collect their reports.
+`SetSubAgents(scope)` attaches the third subsystem (after skills and MCP). The model gains `SpawnSubAgent`, `WaitSubAgents`, `GetSubAgentResult`, `ListSubAgents` and `CancelSubAgent`, and uses them to dispatch background children, then collect their reports.
 
 ```csharp
 var subAgents = SubAgentScope.ForClient(chatClient)   // the host owns the chat client
-    .WithSubAgentDepth(3);                            // bound the tree depth; the budget alone only terminates it
-scope.WithSubAgents(subAgents);
+    .SetSubAgentDepth(3);                            // bound the tree depth; the budget alone only terminates it
+scope.SetSubAgents(subAgents);
 ```
 
 ⚙ **A spawn can pick a model when the host registers more than one.** Use `SubAgentScope.ForClientFactory(model => model switch { "cheap" => cheapClient, null => defaultClient, _ => throw new ArgumentException(...) })`; `SpawnSubAgent` takes an optional `model` name and hands it to the factory unchanged. The library never validates model names — the factory's exception becomes the child's `Failed` row. The constructor whose factory receives `(scope, model)` is the escape hatch when the agent itself is built per model.
@@ -22,13 +22,13 @@ scope.WithSubAgents(subAgents);
 
 ⚙ **One ledger for the whole tree.** Every grant is strictly smaller than what remains, which is what makes any spawn depth terminate.
 
-⚙ **`WithSubAgentDepth(n)` makes the tree usable.** Set both the budget and the depth; a single unlimited root is bounded only by the fallback `SpawnBudget` (default 64), not by the depth you intended.
+⚙ **`SetSubAgentDepth(n)` makes the tree usable.** Set both the budget and the depth; a single unlimited root is bounded only by the fallback `SpawnBudget` (default 64), not by the depth you intended.
 
 ⚙ **A child holds its own share.** A reset the child itself makes (`ResetToolCallLimit`) goes up through the tree and reaches the user, so a stuck child can reopen the budget; a parent's reset does not reach down into a child.
 
 ⚙ **Every granted child holds `ResetToolCallLimit`, even under an empty whitelist.** The tool is exempt from every tool switch, and the grant report includes it for that reason — "an empty whitelist" means no workflow tools beyond the budget escape hatch.
 
-⚙ **The interaction configuration is inherited** — the whole permission policy (mode, rules, judge), the per-mode prompt overrides and the two handlers — so `RequestSelection` / `RequestConfirmation` exist on the child rather than being listed and unreachable.
+⚙ **The interaction configuration is inherited** — the whole permission policy (mode, rules, judge) and the two handlers — so `RequestSelection` / `RequestConfirmation` exist on the child rather than being listed and unreachable.
 
 ## The status model
 

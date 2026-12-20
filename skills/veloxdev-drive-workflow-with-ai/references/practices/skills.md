@@ -1,44 +1,44 @@
 # Skills
 
-`WithSkills(rootPath)` puts skills under dynamic management: the library's own embedded prompt documents plus every skill folder found under `rootPath`. Each becomes a bindable row in `scope.Skills.Status.Skills` that the host **and the agent** can switch on and off, and the change reaches the model on the next turn.
+`SetSkills(rootPath)` puts host skills under dynamic management: every skill folder found under `rootPath`, plus any `ISkillSource` registered in the tree's graph scope. Each becomes a bindable row in `scope.Skills.Status.Skills` that the host **and the agent** can switch on and off, and the change reaches the model on the next turn. The library ships no built-in skill corpus.
 
 ```csharp
-scope.WithSkills("skills");    // relative paths resolve against AppContext.BaseDirectory
+scope.SetSkills("skills");    // relative paths resolve against AppContext.BaseDirectory
 ```
 
-That is the whole wiring: the skill context provider contributes the corpus *and* the skill tools.
+That is the whole wiring: in a workflow scope the workflow provider contributes the skill tools from the shared registry, and the skill provider contributes the enabled skill text and advertisement. A standalone `SkillScope` provider contributes both the text and the skill tools itself.
 
 ## The skill tools
 
 | Tool | Effect |
 |---|---|
-| `ListSkills` | every discovered skill with its source (`Embedded` / `File`), state, enabled flag, resource count and error |
+| `ListSkills` | every discovered skill with its source kind (`Embedded` / `File`), state, enabled flag, bundled resource paths and error |
 | `load_skill` | reads a skill's full text and switches it on |
 | `UnloadSkill` | switches a skill off without unloading or rediscovering |
 | `read_skill_resource` | reads one resource under the skill's `references/` tree |
 
-⚙ **They are classified as query tools for the budget wherever they come from** — contributed by the provider, they are charged to `MaxReadToolCalls`, never the write budget. Dirty marking is unconditional, so they mark the tree like every other call even though switching a skill changes what the model is shown, not the graph. The classification is taken from `SkillAgentToolkit.ToolNames`, so it holds whether the provider or a host registered them. For **permissions**, they carry the default `AgentActionCategory.Execute`, so `Plan` denies them and `AutoEdit` asks. The budget and the permission gate read different things.
+⚙ **Skill tools have `PermissionCategory = Read`, `BudgetBucket = Read` and source `skill`.** They are charged to `MaxReadToolCalls`, allowed in every permission mode, and match `source:skill` rules; dirty marking is still unconditional for executed calls. The descriptor comes from `SkillAgentToolkit.BuildRegistrations`, so it holds whether the workflow provider or a standalone skill provider contributes them.
 
 ## The provider
 
-A skill provider's render is keyed on the scope's version *and* its prompt language. `scope.WithPromptLanguage(...)` reaches `SkillScope` for a language change to take effect; the shipped corpus is English only, so the language key changes the cache identity, not the text. A standalone host sets it with `SkillScope.WithPromptLanguage`.
+A skill provider's render is keyed on the scope's version *and* its prompt language. `scope.SetPromptLanguage(...)` reaches `SkillScope` for a language change to take effect. A standalone host sets it with `SkillScope.SetPromptLanguage`.
 
 A standalone skill host needs no workflow tree:
 
 ```csharp
-var skills = new SkillScope().WithSkillRoot("skills");
+var skills = new SkillScope().SetSkillRoot("skills");
 skills.Refresh();
 var agent = chatClient.AsAIAgent([skills.CreateContextProvider()]);
 ```
 
 ## Two injection shapes
 
-| Origin | What the model sees |
+| Source kind | What the model sees |
 |---|---|
-| Embedded documents | Architectural prompt text: when enabled, the body is injected **in full**. |
-| Disk skills | The Agent Skills convention: only `name` and `description` are advertised; the body arrives through `load_skill`. |
+| `SkillSourceKind.Embedded` (host-supplied source) | Prompt text: when enabled, the body is injected **in full**. |
+| `SkillSourceKind.File` (disk root) | The Agent Skills convention: only `name` and `description` are advertised; the body arrives through `load_skill`. |
 
-⚙ **With skills attached before the skeleton renders, the static prompt omits the corpus.** `ProvideProgressiveContextPrompt()` leaves it to the provider; leaving it in both sends every document twice. Attaching skills *after* that string was built leaves the corpus frozen in: the provider sees it was already delivered and contributes only the documents withdrawn since.
+⚙ **The skill provider owns its text.** `ProvideProgressiveContextPrompt()` emits only workflow architecture rules and never includes skill bodies, so attaching skills before or after building that string does not duplicate anything.
 
 ## The disk format
 

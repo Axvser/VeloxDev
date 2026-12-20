@@ -212,19 +212,19 @@ A node reads it through `(context as ICompileServiceHost)?.Services`. The scope 
 | `IAgentToolProvider` | Graph | materialized into the scope's custom-tool groups on first toolkit/prompt build; tracked wrapping, budgets and sub-agent grants apply |
 | `IWorkflowTreeValidator` | Graph | unioned with the process-wide `WorkflowValidation` registry, after the structural checks |
 | `IAgentPipelineStage` | Graph | appended after the framework's four stages |
-| `ISkillSource` | Graph | added by `WithSkills(...)` after the explicit sources; `WithSkills()` with no argument attaches only the embedded corpus plus these |
+| `ISkillSource` | Graph | added by `SetSkills(...)` after the explicit sources; `SetSkills()` with no argument attaches only these host-supplied sources |
 | `IAgentMediaTranscoder` | Graph or Application | fills `AgentMediaOptions.Transcoder` when `CreateMediaOptions` is given options with none |
 | `IAgentPermissionJudge` | Graph | used in `Auto` mode when the host set no explicit judge |
 | `IAgentSelectionHandler` / `IAgentConfirmationHandler` | Graph | register `RequestSelection` / `RequestConfirmation` when no explicit handler was set |
 | `IAgentContextProviderFactory` | Graph | added by `CreateContextProviders` after explicit factories |
 | `IWorkflowLoader` | Graph or Application | used by `LoadWorkflow` when no explicit loader was set |
-| `ISubAgentAgentFactory` | Graph | used by the parameterless `WithSubAgents()` |
+| `ISubAgentAgentFactory` | Graph | used by the parameterless `SetSubAgents()` |
 
 ⚙ **Bind before the first toolkit, prompt or `Pipeline` access.** Those resolve and cache their seams once; binding the tree afterwards does not fill them in.
 
-⚙ **An explicit `With*` call wins.** `WithPermissionJudge(null)` and `WithSelectionHandler(null)` mean "remove", not "fall back to the graph scope".
+⚙ **An explicit `With*` call wins.** `SetPermissionJudge(null)` and `SetSelectionHandler(null)` mean "remove", not "fall back to the graph scope".
 
-⚙ **Agent-started compiled runs open a run scope.** `WorkflowRunContext.Create(tree)` supplies `RuntimeServices` capabilities to `RunCompiledWorkflow` / `StartCompiledWorkflow`; `WithLogWriter` and `WithSessionConfiguration` still run after it and win.
+⚙ **Agent-started compiled runs open a run scope.** `WorkflowRunContext.Create(tree)` supplies `RuntimeServices` capabilities to `RunCompiledWorkflow` / `StartCompiledWorkflow`; `SetLogWriter` and `SetSessionConfiguration` still run after it and win.
 
 ## Standalone composition
 

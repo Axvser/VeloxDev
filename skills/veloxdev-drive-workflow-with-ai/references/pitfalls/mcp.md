@@ -14,9 +14,9 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** the server reports `Connected`, but no tools appear.
 
-**Cause:** the server's tools are contributed by the MCP provider, which is attached with `WithMcps`; a standalone `McpScope` exposes them through `LoadedTools` / `GetServerTools`. The server may also have started with an empty tool set.
+**Cause:** in a workflow scope the server's tools are contributed by the workflow provider through the shared registry, which includes tools from `SetMcps`; a standalone `McpScope` exposes them through its provider or `LoadedTools` / `GetServerTools`. The server may also have started with an empty tool set.
 
-**Fix:** attach `WithMcps` on a workflow scope; on a standalone MCP host, take the tools from the provider. Check the server's own tool list in its status.
+**Fix:** attach `SetMcps` on a workflow scope; on a standalone MCP host, take the tools from the provider. Check the server's own tool list in its status.
 
 ## Every MCP tool appears twice
 
@@ -24,7 +24,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** `mcp.LoadedTools` was merged into `ChatOptions.Tools` while the provider also offers them. The framework unions tool lists without deduplicating.
 
-**Fix:** remove the manual merge. `WithMcps` is the only route that wraps and contributes them correctly.
+**Fix:** remove the manual merge. `SetMcps` is the only route that wraps and contributes them correctly.
 
 ## A typo in `Options` aborts startup
 
@@ -40,7 +40,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** `AddMcpServer` with a local run mode installs and runs software; the mode decides whether the call asks, and no `Deny` rule forbids the kind.
 
-**Fix:** write `WithPermissionRule(PermissionDecision.Deny, "mcp-add:local")`. It holds in every mode, `Bypass` included, while Http servers are unaffected. For a standalone `McpScope`, gate `AddMcpServer` / `SetMcpServerArguments` through the confirmation handler.
+**Fix:** write `SetPermissionRule(PermissionDecision.Deny, "mcp-add:local")`. It holds in every mode, `Bypass` included, while Http servers are unaffected. For a standalone `McpScope`, gate `AddMcpServer` / `SetMcpServerArguments` through the confirmation handler.
 
 ## A standalone `McpScope` runs management tools without asking
 
