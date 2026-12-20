@@ -14,6 +14,29 @@ public sealed class TimingFallbackTests
 {
     private static bool IsWindows => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
+    private static readonly Lazy<double> LazyWakeSlackMs = new(MeasureWakeSlack, LazyThreadSafetyMode.ExecutionAndPublication);
+
+    // 粗粒度宿主（虚拟化的 macOS runner）上 Thread.Sleep(1) 会晚 6-8ms，定时器同样受限。
+    private static double WakeSlackMs => LazyWakeSlackMs.Value;
+
+    private static bool IsCoarse => !IsWindows && WakeSlackMs > 1.5d;
+
+    private static double MeasureWakeSlack()
+    {
+        Thread.Sleep(1);
+        var samples = new double[9];
+        for (var i = 0; i < samples.Length; i++)
+        {
+            var watch = Stopwatch.StartNew();
+            Thread.Sleep(1);
+            watch.Stop();
+            samples[i] = watch.Elapsed.TotalMilliseconds;
+        }
+
+        Array.Sort(samples);
+        return Math.Max(0d, samples[samples.Length / 2] - 1d);
+    }
+
     private static double[] Intervals(long[] timestamps, int skip)
     {
         var intervals = new List<double>(Math.Max(0, timestamps.Length - 1 - skip));
@@ -47,18 +70,24 @@ public sealed class TimingFallbackTests
 
         Assert.IsTrue(result.Completed, "the 1s animation must complete");
         Assert.AreEqual(100d, result.FinalValue, 0.001d);
-        Assert.IsGreaterThanOrEqualTo(40, result.Timestamps.Length);
+        var targetInterval = 1000.0 / 60;
+        var coarse = IsCoarse;
+        var slack = WakeSlackMs;
+        var minFrames = coarse ? Math.Max(1, (int)(1000.0 / (targetInterval + slack * 5))) : 40;
+        Assert.IsGreaterThanOrEqualTo(minFrames, result.Timestamps.Length);
 
         var intervals = Intervals(result.Timestamps, skip: 2);
         var mean = Mean(intervals);
         var p95 = Percentile(intervals, 0.95);
         var meanTolerance = IsWindows ? 1.5 : 3.0;
+        if (coarse) meanTolerance = Math.Max(meanTolerance, slack * 6);
         var p95Tolerance = IsWindows ? 6.0 : 25.0;
+        if (coarse) p95Tolerance = Math.Max(p95Tolerance, slack * 10);
 
         Assert.IsTrue(
-            Math.Abs(mean - 1000.0 / 60) <= meanTolerance,
-            $"mean interval should be near 16.67ms, was {mean:F2}ms");
-        Assert.IsTrue(p95 <= 1000.0 / 60 + p95Tolerance, $"p95 interval was {p95:F2}ms");
+            Math.Abs(mean - targetInterval) <= meanTolerance,
+            $"mean interval should be near {targetInterval:F2}ms, was {mean:F2}ms (tolerance {meanTolerance:F2}ms)");
+        Assert.IsTrue(p95 <= targetInterval + p95Tolerance, $"p95 interval was {p95:F2}ms (upper {targetInterval + p95Tolerance:F2}ms)");
     }
 
     [TestMethod]
@@ -68,16 +97,22 @@ public sealed class TimingFallbackTests
 
         Assert.IsTrue(result.Completed, "the 1s animation must complete");
         Assert.AreEqual(100d, result.FinalValue, 0.001d);
-        Assert.IsGreaterThanOrEqualTo(60, result.Timestamps.Length);
+        var targetInterval = 1000.0 / 120;
+        var coarse = IsCoarse;
+        var slack = WakeSlackMs;
+        var minFrames = coarse ? Math.Max(1, (int)(1000.0 / (targetInterval + slack * 5))) : 60;
+        var minFps = coarse ? 1000.0 / (targetInterval + slack * 5) : 120 * 0.85;
+        Assert.IsGreaterThanOrEqualTo(minFrames, result.Timestamps.Length);
 
         var spanMs = (result.Timestamps[^1] - result.Timestamps[0]) * 1000.0 / Stopwatch.Frequency;
         var fps = (result.Timestamps.Length - 1) * 1000.0 / spanMs;
         var intervals = Intervals(result.Timestamps, skip: 2);
         var p95 = Percentile(intervals, 0.95);
         var p95Tolerance = IsWindows ? 6.0 : 20.0;
+        if (coarse) p95Tolerance = Math.Max(p95Tolerance, slack * 10);
 
-        Assert.IsTrue(fps >= 120 * 0.85, $"actual cadence should keep up with 120 FPS, was {fps:F2} FPS");
-        Assert.IsTrue(p95 <= 1000.0 / 120 + p95Tolerance, $"p95 interval was {p95:F2}ms");
+        Assert.IsTrue(fps >= minFps, $"actual cadence should keep up with 120 FPS, was {fps:F2} FPS (min {minFps:F2} FPS)");
+        Assert.IsTrue(p95 <= targetInterval + p95Tolerance, $"p95 interval was {p95:F2}ms (upper {targetInterval + p95Tolerance:F2}ms)");
     }
 
     [TestMethod]

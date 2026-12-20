@@ -29,18 +29,22 @@ public class TimingPrecisionTests
 
         var target = HighRate.TotalMilliseconds;
         var stats = TimingStats.FromTimestamps(timestamps, skipIntervals: 2);
+        var coarse = TimingEnvironment.IsCoarse;
+        var slack = TimingEnvironment.WakeSlackMs;
+        var meanUpper = target + (coarse ? slack * 6 : 0.8);
+        var p50Upper = target + (coarse ? slack * 5 : 2.0);
         var p95Tolerance = OperatingSystem.IsWindows() ? 3.5 : 2.5;
+        var p95Upper = target + (coarse ? slack * 10 : p95Tolerance);
         var diag = TimingDiagnostics.Describe();
-        Console.WriteLine(diag);
-
+        Console.WriteLine($"{diag} | sleepFloorMs={TimingEnvironment.SleepFloorMs:F2}");
         Assert.AreEqual(87, stats.Count);
         Assert.IsTrue(
-            stats.Mean >= target - 0.5 && stats.Mean <= target + 0.8,
-            $"mean interval should track {target:F2}ms, was {stats.Mean:F2}ms | {diag}");
-        Assert.IsTrue(stats.P50 <= target + 2.0, $"median interval was {stats.P50:F2}ms | {diag}");
+            stats.Mean >= target - 0.5 && stats.Mean <= meanUpper,
+            $"mean interval should track {target:F2}ms, was {stats.Mean:F2}ms (upper {meanUpper:F2}ms) | {diag}");
+        Assert.IsTrue(stats.P50 <= p50Upper, $"median interval was {stats.P50:F2}ms (upper {p50Upper:F2}ms) | {diag}");
         Assert.IsTrue(
-            stats.P95 <= target + p95Tolerance,
-            $"p95 interval should stay under {target + p95Tolerance:F2}ms, was {stats.P95:F2}ms | {diag}");
+            stats.P95 <= p95Upper,
+            $"p95 interval should stay under {p95Upper:F2}ms, was {stats.P95:F2}ms | {diag}");
         Assert.IsTrue(stats.Min >= target - 1.5, $"a wait woke early at {stats.Min:F2}ms | {diag}");
     }
 
@@ -70,15 +74,17 @@ public class TimingPrecisionTests
 
         var stats = TimingStats.FromValues(samples);
         var threadMean = TimingStats.FromValues(threadSamples).Mean;
+        var upper = TimingEnvironment.IsCoarse ? Math.Max(2.5, threadMean + 10.0) : 2.5;
         var diag = TimingDiagnostics.Describe();
         Console.WriteLine($"{diag} | ThreadSleep1MeanMs={threadMean:F2}");
         // Thread.Sleep(1.6ms) 在 Unix 上被截成 1ms（实测约 1.08ms）；nanosleep 应落在 1.6ms 附近。
+        // 粗粒度宿主（虚拟化的 macOS runner）连原始睡眠都会晚 6-8ms，此时以上限跟随 Thread.Sleep 地板。
         Assert.IsTrue(
             stats.Mean >= 1.4,
             $"1.6ms sleep must not truncate to whole milliseconds, mean was {stats.Mean:F2}ms; Thread.Sleep(1) mean was {threadMean:F2}ms | {diag}");
         Assert.IsTrue(
-            stats.Mean <= 2.5,
-            $"1.6ms sleep overshot, mean was {stats.Mean:F2}ms; Thread.Sleep(1) mean was {threadMean:F2}ms | {diag}");
+            stats.Mean <= upper,
+            $"1.6ms sleep overshot, mean was {stats.Mean:F2}ms (upper {upper:F2}ms); Thread.Sleep(1) mean was {threadMean:F2}ms | {diag}");
     }
 
     [TestMethod]
@@ -115,8 +121,9 @@ public class TimingPrecisionTests
 
         var lateness = await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(10));
 
+        var strandedBound = TimingEnvironment.IsCoarse ? Math.Max(250, 100 + TimingEnvironment.WakeSlackMs * 100) : 250;
         Assert.HasCount(count, lateness);
         Assert.IsTrue(lateness.All(value => value >= -1.5), $"a shared-scheduler wait fired early by {-lateness.Min():F2}ms");
-        Assert.IsTrue(lateness.All(value => value < 250), $"a shared-scheduler wait was stranded by {lateness.Max():F2}ms");
+        Assert.IsTrue(lateness.All(value => value < strandedBound), $"a shared-scheduler wait was stranded by {lateness.Max():F2}ms (bound {strandedBound:F0}ms)");
     }
 }

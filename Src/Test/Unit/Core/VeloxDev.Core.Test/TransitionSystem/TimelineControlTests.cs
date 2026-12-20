@@ -73,11 +73,13 @@ public class TimelineControlTests
         var timeline = new TimeSourceCore();
 
         await Task.Delay(150);
-        var beforePause = timeline.Position;
-        Assert.IsTrue(Ms(beforePause) >= 100d, $"the timeline must have advanced, was {beforePause}");
 
+        // Read the paused position after Pause, not before it: the gap between a read and the Pause call is
+        // real time the timeline was still running, and under a loaded runner it can exceed the tolerance.
         timeline.Pause();
         Assert.IsTrue(timeline.IsPaused);
+        var beforePause = timeline.Position;
+        Assert.IsTrue(Ms(beforePause) >= 100d, $"the timeline must have advanced, was {beforePause}");
 
         // Four times the elapsed so far: a paused timeline must not move through any of it.
         await Task.Delay(600);
