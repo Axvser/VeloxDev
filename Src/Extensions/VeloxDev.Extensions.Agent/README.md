@@ -34,7 +34,7 @@ var agent = chatClient.AsAIAgent(new ChatClientAgentOptions
 });
 
 // No run options: the tools arrive with the context, so a skill switched off or a server loaded
-// mid-session takes effect on the very next turn without rebuilding the agent.
+// mid-session takes effect on the next agent run without rebuilding the agent.
 var response = await agent.RunAsync(message, session);
 ```
 

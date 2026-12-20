@@ -135,8 +135,9 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 
         AppendScalarProperties(obj, node, maxValueChars);
 
-        // Build slot→property name mapping for richer context
+        // Build slot→property name and conditional-slot label mappings for richer context
         var slotPropertyMap = BuildSlotPropertyMap(node);
+        var conditionalSlotMap = BuildConditionalSlotMap(node);
 
         var slotsArr = new VeloxJsonArray();
         for (int s = 0; s < node.Slots.Count; s++)
@@ -151,6 +152,11 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             };
             if (slotPropertyMap.TryGetValue(slot, out var propName))
                 slotObj["prop"] = propName;
+            if (conditionalSlotMap.TryGetValue(slot, out var conditional))
+            {
+                slotObj["name"] = conditional.Name;
+                if (conditional.Value is not null) slotObj["value"] = conditional.Value.ToString();
+            }
 
             if (slot.Targets.Count > 0)
             {

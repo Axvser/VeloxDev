@@ -203,7 +203,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     [Description("Executes ReceiveCommand on a node and waits for completion. Returns an error if the receive fails or exceeds timeoutMs. Requires host node-execution enablement.")]
     private async Task<string> ExecuteNode(
         [Description("Node index.")] int nodeIndex,
-        [Description("Optional parameter (becomes the node's single input arrival, nullable).")] string? parameter = null,
+        [Description("Optional parameter (becomes the node's single input arrival, nullable). Valid JSON is parsed into a structured object/array/scalar; non-JSON text is passed as a string.")] string? parameter = null,
         [Description("Optional timeout in milliseconds. Omit to wait indefinitely (the tool call's own cancellation still applies).")] int? timeoutMs = null,
         CancellationToken cancellationToken = default)
     {
@@ -213,7 +213,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         try
         {
             await WaitForCommandAsync(node.ReceiveCommand,
-                new TaskContext(NodeInput.Single(new InputArrival(value: parameter))), cancellationToken, timeoutMs);
+                new TaskContext(NodeInput.Single(new InputArrival(value: ParseNodeParameter(parameter)))), cancellationToken, timeoutMs);
             return Ok($"Receive on node {nodeIndex} completed.");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

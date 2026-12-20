@@ -97,9 +97,11 @@ public class ExecutionTimeoutTests
         clock.Stop();
 
         var json = JObject.Parse(answer);
-        Assert.AreEqual("ok", json["status"]?.Value<string>(), answer);
-        Assert.AreEqual(0, json["completed"]?.Value<int>(), "neither node finished");
-        Assert.HasCount(2, (json["errors"] as JArray)!, "each timed-out node gets its own line");
+        Assert.AreEqual("error", json["status"]?.Value<string>(), answer);
+        Assert.AreEqual("failed", json["code"]?.Value<string>(), answer);
+        Assert.AreEqual(0, json["details"]?["completed"]?.Value<int>(), "neither node finished");
+        Assert.AreEqual(2, json["details"]?["failed"]?.Value<int>(), "both nodes failed");
+        Assert.HasCount(2, (json["details"]?["errors"] as JArray)!, "each timed-out node gets its own line");
         StringAssert.Contains(answer, "did not finish within 100 ms");
         Assert.IsTrue(clock.Elapsed < TimeSpan.FromSeconds(2),
             $"a per-node timeout must bound the whole batch; took {clock.Elapsed}");

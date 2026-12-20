@@ -1,5 +1,6 @@
 ﻿using System.ComponentModel;
 using System.Diagnostics;
+using System.Text;
 using System.Threading;
 using CliWrap;
 using CliWrap.Buffered;
@@ -187,10 +188,44 @@ public class PythonHelper : NodeHelper<PythonScriptNodeViewModel>
         var configured = Environment.GetEnvironmentVariable("VELOXDEV_PYTHON");
         if (!string.IsNullOrWhiteSpace(configured)) return configured;
 
-        foreach (var candidate in new[] { "python3.11", "python3", "python" })
+        foreach (var candidate in new[] { "python3.11", "python3", "python", "py" })
+            if (CanRun(candidate)) return candidate;
+
+        foreach (var candidate in InstalledInterpreterCandidates())
             if (CanRun(candidate)) return candidate;
 
         return "python";
+    }
+
+    private static IEnumerable<string> InstalledInterpreterCandidates()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(local)) yield break;
+
+        foreach (var root in new[]
+        {
+            Path.Combine(local, "Microsoft", "WindowsApps"),
+            Path.Combine(local, "Programs", "Python"),
+        })
+        {
+            string[] dirs;
+            try
+            {
+                if (!Directory.Exists(root)) continue;
+                dirs = Directory.GetDirectories(root);
+            }
+            catch
+            {
+                continue;
+            }
+
+            Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
+            for (var i = dirs.Length - 1; i >= 0; i--)
+            {
+                var exe = Path.Combine(dirs[i], "python.exe");
+                if (File.Exists(exe)) yield return exe;
+            }
+        }
     }
 
     private static bool CanRun(string executable)
@@ -242,7 +277,21 @@ public class PythonHelper : NodeHelper<PythonScriptNodeViewModel>
 
             var result = await Cli.Wrap(pythonExe)
                 .WithArguments(new[] { scriptPath, inputPath, outputPath })
-                .ExecuteBufferedAsync(timeout.Token);
+                .WithValidation(CommandResultValidation.None)
+                .WithEnvironmentVariables(env => env.Set("PYTHONIOENCODING", "utf-8"))
+                .ExecuteBufferedAsync(Encoding.UTF8, timeout.Token);
+
+            if (result.ExitCode != 0)
+            {
+                var detail = string.IsNullOrWhiteSpace(result.StandardError)
+                    ? result.StandardOutput
+                    : result.StandardError;
+                detail = detail.Trim();
+                if (string.IsNullOrEmpty(detail)) detail = "(no output)";
+                if (detail.Length > 4000) detail = detail.Substring(0, 4000) + "…";
+                throw new InvalidOperationException(
+                    $"Python process '{pythonExe}' exited with code {result.ExitCode}: {detail}");
+            }
 
             if (File.Exists(outputPath))
                 return File.ReadAllText(outputPath);

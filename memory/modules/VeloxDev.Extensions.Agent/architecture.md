@@ -114,7 +114,7 @@ WorkflowAgentScope                      Agent/Workflow/Scope/WorkflowAgentScope.
 
 ## 三点五、编译运行的控制面
 
-编译面工具围绕同一份 `GraphPlan`：`CompileWorkflow(nodeIndex, role, mode, maxLoopIterations, allowUnboundedCycles)` 编译 Root（或 `role=Terminal`）计划，`CompileNodeResult` 固定 Terminal 锥；`InspectPlan` 读最近一次计划的 node plans / edges / loops，`InspectEngineGraph` 读执行器用的稠密引擎 id 拓扑，`GetCompileStatus` 只读每个节点的 `Order`，未编译时返回错误。`RunCompiledWorkflow` / `GetNodeResult` 走同一条 `WorkflowEngine.CompileAsync`，`GetNodeResult` 在 `TargetReached == false` 时不返回任何分支的替代值。
+编译面工具围绕同一份 `GraphPlan`：`CompileWorkflow(nodeIndex, role, mode, maxLoopIterations, allowUnboundedCycles, summaryOnly)` 编译 Root（或 `role=Terminal`）计划，`CompileNodeResult` 固定 Terminal 锥；`summaryOnly` 返回 `graphs` 计数与 `nodeOrders` 而不返回完整 entries；`InspectPlan` 读最近一次计划的 node plans / edges / loops，`InspectEngineGraph` 读执行器用的稠密引擎 id 拓扑，`GetCompileStatus` 只读每个节点的 `Order`，未编译时返回错误。`RunCompiledWorkflow` / `GetNodeResult` 走同一条 `WorkflowEngine.CompileAsync`，`GetNodeResult` 在 `TargetReached == false` 时不返回任何分支的替代值。
 
 `RunCompiledWorkflow` 是**跑到完才返回**的，所以模型说什么都到不了"还在跑的那一轮"。新增一条后台入口 + 一组控制工具后，一组编译执行能力里"需要有人按一下"的那两件（暂停门、检查点）才真的能被 Agent 用：
 
@@ -138,6 +138,8 @@ WorkflowAgentScope                      Agent/Workflow/Scope/WorkflowAgentScope.
 **日志读取取决于宿主的配置，而结果会把答案带出来**：配了文件 `ILogWriter` ⇒ 结果里有 `logFile`（**绝对路径**）⇒ 模型用它自己的文件工具打开即可；默认的内存日志 ⇒ 结果里的 `logs` 就是记录，不需要任何文件工具。`TextWriterLogWriter.Path`（`Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Runtime/Model/LogWriters.cs`，`For(path)` 时填、包装外部 `TextWriter` 时为 null）就是为这一条加的。
 
 ### 三点六、结果的规模、并发与持久化
+
+**节点执行与槽枚举细节**：`ExecuteNode` / `ExecuteNodes` 的 `parameter` 是合法 JSON 时解析为结构化值，否则按字符串传给节点；`ExecuteNodes` 返回 `total/completed/failed/status`，部分失败为 `partial`，全部失败抛标准错误信封（`details` 带每节点错误）。`ListSlotProperties` 对 `SlotEnumerator` 输出 `items`（`name/value/id/ch`），hint 按 selector 类型区分 enum/bool 与非枚举 `ISlotProvider`；`GetNodeDetail` 的槽对象也带条件槽 `name/value`；`SetEnumSlotCollection` 可选 `channel` 统一设置生成槽通道。
 
 **结果封顶分三层，越靠内越好用**：工具自己带 `max*` 参数（`GetFullTopology.maxNodes`、`ListNodes.maxNodes`、`FindNodes.maxMatches`、`GetExecutionLog.maxEntries`、`GetCompiledRunStatus.maxDataChars`、`GetTypeSchema.maxChars`、`GetComponentContext.maxChars`、`ReadMcpResource.maxChars`、`GetSubAgentResult.maxChars`），被裁的回复带 `truncated` 与总数；`ListNodes`/`FindNodes` 只在给了上限时改成对象信封，不给仍是裸数组（既有解析不破）；最后一道是 `ToolPipeline.MaxResultChars`（scope 的 `SetMaxToolResultChars`，默认 64 KiB），它把**整个结果**换成截断信封 —— 所以能分页的工具要自己分页。
 
