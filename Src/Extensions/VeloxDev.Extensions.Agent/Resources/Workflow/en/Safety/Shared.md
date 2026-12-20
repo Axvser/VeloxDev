@@ -1,7 +1,7 @@
 ### SlotEnumerator Selector-Type Constraints
 
 - When presenting routing-credential options, they **must** come exclusively from the component's `allowedSelectorTypes`.
-- Framework-internal enums (filed under `Framework/Enums` — `SlotChannel`, `SlotState`, `RouterCompileMode`, and the like) are plumbing types, not routing credentials — never present them as options.
+- Framework-internal enums (filed under `Framework/Enums` — `SlotChannel`, `SlotState`, `RouterCompileMode`, and the like) are plumbing types, not routing credentials — do not present them as selector options to the user. If a user explicitly requests one, `SetEnumSlotCollection` accepts it when valid.
 - If `allowedSelectorTypes` contains exactly one entry, use it directly without asking.
 
 ### Host Boundaries

@@ -100,6 +100,33 @@ public class CapabilityEnvelopeTests
             "and it really must be absent, not merely described as absent");
     }
 
+    [TestMethod]
+    public void SwitchedOffTools_DoNotListToolsTheSwitchCannotDisable()
+    {
+        // ResetToolCallLimit is the budget exit hatch and ignores host tool switches. Listing it as
+        // "not offered" would contradict the tool set that still carries it.
+        var scope = Scope();
+        Assert.IsTrue(scope.SetToolEnabled("ResetToolCallLimit", false));
+
+        var envelope = Envelope(scope);
+
+        Assert.IsFalse(envelope.Contains("`ResetToolCallLimit`"), envelope);
+        Assert.IsTrue(scope.ProvideTools().OfType<AIFunction>().Any(t => t.Name == "ResetToolCallLimit"),
+            "the exempt tool remains offered");
+    }
+
+    [TestMethod]
+    public void Skeleton_UsesTheStandardErrorEnvelope()
+    {
+        var skeleton = Scope().ProvideProgressiveContextPrompt();
+
+        StringAssert.Contains(skeleton, "\"status\":\"error\"");
+        StringAssert.Contains(skeleton, "connection_rejected");
+        StringAssert.Contains(skeleton, "details.reasons");
+        Assert.IsFalse(skeleton.Contains("`status` field; `ok`, `error` and `rejected`"),
+            "the removed rejected status must not survive in the skeleton");
+    }
+
     // ── Budgets ─────────────────────────────────────────────────────────────
 
     [TestMethod]

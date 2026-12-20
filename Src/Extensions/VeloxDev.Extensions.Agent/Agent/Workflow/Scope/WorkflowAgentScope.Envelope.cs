@@ -211,7 +211,7 @@ public partial class WorkflowAgentScope
         sb.AppendLine();
         sb.AppendLine($"- Running node business code (`ExecuteNode` / `ExecuteNodes` / `BroadcastNode` / `ReverseBroadcastNode`): **{(AllowNodeExecution ? "ALLOWED" : "DENIED")}**");
 
-        sb.AppendLine("- Automatic dirty marking: **ON (unconditional) — the framework marks the tree dirty after every tool call; `MarkDirty` is optional and never required**");
+        sb.AppendLine("- Automatic dirty marking: **ON (unconditional) — the framework marks the tree dirty after every executed tool call; `MarkDirty` is optional and never required**");
 
         var commands = AllowedGenericCommands;
         var generic = "- Generic commands (`ExecuteCommandOnNode` / `ExecuteCommandById`): ";
@@ -223,18 +223,23 @@ public partial class WorkflowAgentScope
 
     private void AppendToolSwitches(StringBuilder sb)
     {
-        var disabled = DisabledToolNames;
+        var registry = ToolRegistry;
+        var disabled = DisabledToolNames
+            .Where(name => registry.TryGet(name, out var registration)
+                && !registration.Descriptor.IgnoreToolSwitch)
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 
         sb.AppendLine("### Tools switched off by the host");
         sb.AppendLine();
-        if (disabled.Count == 0)
+        if (disabled.Length == 0)
         {
             sb.AppendLine("None — every registered tool is available.");
         }
         else
         {
             sb.AppendLine("These are **not offered** to you. Do not attempt to call them, and do not treat their absence as temporary:");
-            foreach (var name in disabled.OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+            foreach (var name in disabled)
                 sb.AppendLine($"- `{name}`");
         }
         sb.AppendLine();

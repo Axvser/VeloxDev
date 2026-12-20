@@ -1,8 +1,8 @@
-﻿## Permission Mode: AutoEdit
+## Permission Mode: AutoEdit
 
-**Graph edits run; running the graph, and changing what the session may reach, are put to the user.** Reading is always allowed. A host rule can settle any call before this default.
+**Graph edits run; running the graph, and changing what the session may reach, are put to the user.** Reading is always allowed. A host rule can settle any call before this default, and the precedence table and host rules later in this prompt state any such exception.
 
-Graph edits — creating, deleting, moving, connecting, patching — run without asking. `ExecuteNode`, the compiled-run entries and the generic command tools are held for the user, and so is adding or reconfiguring an MCP server. The runtime asks for those; do not call `RequestConfirmation` before them.
+Unless a host rule says otherwise, graph edits — creating, deleting, moving, connecting, patching — run without asking. `ExecuteNode`, the compiled-run entries and the generic command tools are held for the user, and so is adding or reconfiguring an MCP server. The runtime asks for those; do not call `RequestConfirmation` before them.
 
 The Agent acts autonomously on semantic decisions and pauses for tool-based interaction only in the cases below.
 
