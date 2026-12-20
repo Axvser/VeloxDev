@@ -21,9 +21,10 @@ name: publish
 #   here.
 #
 # Flow:
-#   1. version: read every package's own <Version> and check NuGet. If no version is missing,
-#      publish=false and every later job is skipped.
-#   2. test: call the reusable test workflow (test.yml) and wait for it.
+#   1. test: call the reusable test workflow (test.yml) and wait for it. Push and manual runs
+#      always test first, independent of whether any package version is missing.
+#   2. version: after tests pass, read every package's own <Version> and check NuGet. If no
+#      version is missing, publish=false and the publish job is skipped.
 #   3. publish: install the packaging environment and publish the missing packages.
 #
 # Trigger:
@@ -35,9 +36,9 @@ name: publish
 #     --skip-duplicate).
 #
 # Auto vs manual:
-#   The push trigger is only acted on when the repository variable AUTO_PUBLISH is set to
-#   "true" (Settings -> Secrets and variables -> Actions -> Variables). Unset or "false"
-#   makes the workflow manual-only: a push starts a run that skips every job; use
+#   Push runs test and version check unconditionally. Publishing from a push additionally
+#   requires the repository variable AUTO_PUBLISH to be "true" (Settings -> Secrets and
+#   variables -> Actions -> Variables). Unset or "false" makes pushes test-only; use
 #   workflow_dispatch or `gh workflow run` to release.
 #
 # Patch cleanup:
@@ -82,9 +83,8 @@ concurrency:
 
 jobs:
   version:
-    # Manual runs always proceed. Push runs only proceed when the repository variable
-    # AUTO_PUBLISH is "true"; otherwise the version job is skipped and so is everything after it.
-    if: github.event_name == 'workflow_dispatch' || vars.AUTO_PUBLISH == 'true'
+    # Tests run first; the version check only runs after the test workflow succeeds.
+    needs: test
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.read.outputs.publish }}
@@ -182,14 +182,13 @@ jobs:
 
   test:
     name: Test workflow
-    needs: version
-    if: needs.version.result == 'success' && needs.version.outputs.publish == 'true'
     uses: ./.github/workflows/test.yml
 
   publish:
-    needs: [version, test]
-    # The release waits for the full test workflow. A failed or skipped test blocks publishing.
-    if: needs.version.outputs.publish == 'true' && needs.test.result == 'success'
+    needs: [test, version]
+    # Publishing waits for tests and the version check. A push releases only when AUTO_PUBLISH
+    # is "true"; manual runs always publish when a version is missing.
+    if: needs.test.result == 'success' && needs.version.result == 'success' && needs.version.outputs.publish == 'true' && (github.event_name == 'workflow_dispatch' || vars.AUTO_PUBLISH == 'true')
     runs-on: windows-latest
     # The NuGet waits are unbounded by design; this is the only backstop left. Core ingestion and
     # the tool check can each take tens of minutes, so 90 would cut a slow release short.
