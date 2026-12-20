@@ -165,6 +165,17 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }
     }
 
+    /// <summary>
+    /// A node-execution parameter arrives as text from JSON tool arguments. Structured JSON is materialized so
+    /// nodes receive the object/array/scalar they were written for; plain text stays a string.
+    /// </summary>
+    private static object? ParseNodeParameter(string? parameter)
+    {
+        if (string.IsNullOrWhiteSpace(parameter)) return parameter;
+        try { return VeloxJsonValue.Parse(parameter!).Materialize(); }
+        catch { return parameter; }
+    }
+
     // 文本型结果的同一条规矩：超限时留下预览与原始长度，而不是让全局兜底把整段换成一句提示。
     private static string CapText(string text, int maxChars, string what)
     {

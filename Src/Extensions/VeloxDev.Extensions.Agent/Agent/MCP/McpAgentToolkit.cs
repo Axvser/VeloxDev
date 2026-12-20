@@ -213,9 +213,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     /// modes install and launch software on the user's machine, so they are the ones a host most often
     /// restricts.
     /// </summary>
-    // 静态说明配动态档位：这里**只列有哪些模式**，不承诺这一档允许哪些 —— 那是提示词的活，
-    // 而提示词按档位逐轮重渲染。写死了就会在某几档上撒谎。
-    [Description("Adds and connects an MCP server not pre-registered by the host. Run modes: Http (endpoint), Normal (raw command as package), or Npx/Npm/Pip/Uvx/Dotnet/Exe (managed package installation). Reusing a connected server's name reconfigures it.")]
+    [Description("Adds and connects an MCP server not pre-registered by the host. Run modes: Http (endpoint), Normal (raw command as package), or Npx/Npm/Pip/Uvx/Dotnet/Exe (managed package installation). Reusing a connected server's name reconfigures it. Tools added by this call become callable on the next agent run; the current run's tool list is fixed.")]
     private async Task<string> AddServer(
         [Description("Server name. Reusing the name of a connected server reconfigures it rather than adding a second one.")] string name,
         [Description("Run mode: 'Http' for remote, 'Normal' for a raw command, or 'Npx','Npm','Pip','Uvx','Dotnet','Exe' for a managed local server.")] string runMode,
@@ -315,7 +313,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
             ["toolCount"] = tools.Length,
             ["state"] = status?.State.ToString(),
             ["error"] = status?.Error,
-            ["message"] = $"'{name}' connected — its {tools.Length} tool(s) are available now.",
+            ["message"] = $"'{name}' connected — its {tools.Length} tool(s) are registered and become callable on the next agent run (the current run's tool list is fixed).",
         }.ToJson();
     }
 
@@ -793,7 +791,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     /// then launch the process; remote modes connect over HTTP. This can take a while for a fresh
     /// local install — inform the user and prefer loading only the servers you actually need.
     /// </summary>
-    [Description("Loads the host-registered MCP servers; an optional JSON array of names limits the set. Replaces the currently loaded set: every server not named is unloaded. Returns the resulting status.")]
+    [Description("Loads the host-registered MCP servers; an optional JSON array of names limits the set. Replaces the currently loaded set: every server not named is unloaded. Returns the resulting status. Tool-list changes take effect on the next agent run; the current run's tool list is fixed.")]
     private async Task<string> LoadServers(
         [Description("Optional JSON array of server names to load, e.g. [\"filesystem\"]. Empty or null loads all.")] string? namesJson = null,
         CancellationToken ct = default)
@@ -845,6 +843,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
             ["status"] = "ok",
             ["loadedToolCount"] = tools.Length,
             ["servers"] = servers,
+            ["note"] = "MCP tool-list changes take effect on the next agent run; the current run's tool list is fixed.",
         }.ToJson();
     }
 }

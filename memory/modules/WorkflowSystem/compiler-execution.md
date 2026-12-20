@@ -79,7 +79,7 @@ Node 侧接口按方向分：
 - **级别是分支私有的**：门面自带一份（与 `Input`/`Result`/`CurrentNode` 同理）—— 写在会话上，交错的两个分支会互相覆盖。驱动读它走 `IRuntimeState.ReportedLevel`（门面自带一份）。
 - **请求回退的这一趟在请求点结束**：`ApplyAsync` 接受合法目标后把后缀复位，`_redirectPending` 让执行器在下一轮按重置后的状态重建就绪；不会继续驱动即将重跑的下游。
 - **`ResolveRedirect` 返回的是节点，不是 Order**：执行器用 `EngineComponentTable.NodeIdByComponent` 映射成引擎 id，再按目标区域与失败区域的关系决定重开范围（§十四）；合法目标可以是计划里的任意节点，只有在计划外或没有计划条目时以 `RedirectUnsupported` 拒绝。实现者不需要知道编译序号。
-- demo 的 [`PythonHelper.cs`](../../../Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/PythonHelper.cs) 的 `ReceiveAsync` 里，`WarnAsync("Python script is empty; nothing to run.")` 对应「这一支没东西可跑」，末尾 `catch (Exception ex)` 里的 `throw` 对应「没有任何下游能绕过它」。生产实现者是 demo 的 `PythonScriptNodeViewModel` 与 `TimerNodeViewModel`；没有 `ResolveRedirect` 答案的节点，Error 档的默认后果就是终止。
+- demo 的 [`PythonHelper.cs`](../../../Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/PythonHelper.cs) 的 `ReceiveAsync` 里，`WarnAsync("Python script is empty; nothing to run.")` 对应「这一支没东西可跑」，末尾 `catch (Exception ex)` 里的 `throw` 对应「没有任何下游能绕过它」。默认解释器 `python` 走 `VELOXDEV_PYTHON` → `python3.11` / `python3` / `python` / `py` → Store 包与 `Programs\Python` 目录探测；非零退出抛带 exit code 与 stderr 的消息，子进程 `PYTHONIOENCODING=utf-8` 且按 UTF-8 读取输出。生产实现者是 demo 的 `PythonScriptNodeViewModel` 与 `TimerNodeViewModel`；没有 `ResolveRedirect` 答案的节点，Error 档的默认后果就是终止。
 - **同步那对只写日志，异步那对才记录到宿主**：`ErrorAsync`/`WarnAsync` = 同步那对 + 把 `ExecutionError` 交给 `IExecutionErrorSink`（带 `ExecutionReportLevel`，见 §十），**档位语义完全继承**（`ErrorAsync` 一样停）。同步的 `Error`/`Warn` 必须保持 `void`（`ILogWriter.Write` 是同步的，节点帧里不能阻塞），所以它不碰 sink。
 - 节点自己报的记录里带 `CurrentNode`：**扇出里存在分支门面上**，与级别同一个理由。
 

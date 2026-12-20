@@ -30,29 +30,31 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 {
     // ────────────────────────── Compiler Functions ──────────────────────────
 
-    [Description("Compiles the workflow sub-graph from a node and returns the plan: mode, capabilities, nodes in drive order, edges, loop regions and per-node plans. role=Root (default) compiles downstream; role=Terminal compiles the node's ancestor cone. mode=Auto (default) analyzes the shape, or pass Pnfj, SeriesParallel, Dag or Cyclic. maxLoopIterations defaults to 8.")]
+    [Description("Compiles the workflow sub-graph from a node and returns the plan: mode, capabilities, nodes in drive order, edges, loop regions and per-node plans. role=Root (default) compiles downstream; role=Terminal compiles the node's ancestor cone. mode=Auto (default) analyzes the shape, or pass Pnfj, SeriesParallel, Dag or Cyclic. maxLoopIterations defaults to 8. summaryOnly=true returns only counts and nodeOrders; use InspectPlan for details.")]
     private Task<string> CompileWorkflow(
         [Description("Node index of the compile entry point (usually the controller/entry node).")] int startNodeIndex,
         [Description("Root (default) compiles downstream from the node; Terminal compiles the ancestor cone that computes this node.")] string role = "Root",
         [Description("Auto (default), Pnfj, SeriesParallel, Dag or Cyclic.")] string mode = "Auto",
         [Description("Iteration cap for loop regions that declare none. Default 8.")] int maxLoopIterations = 8,
         [Description("When true, a cycle with no finite bound compiles instead of failing.")] bool allowUnboundedCycles = false,
+        [Description("Return only mode/capabilities/counts and nodeOrders; omit full graph entries. Use InspectPlan or InspectEngineGraph for details.")] bool summaryOnly = false,
         CancellationToken cancellationToken = default)
-        => CompileRoleAsync(startNodeIndex, role, mode, maxLoopIterations, allowUnboundedCycles, cancellationToken);
+        => CompileRoleAsync(startNodeIndex, role, mode, maxLoopIterations, allowUnboundedCycles, summaryOnly, cancellationToken);
 
-    [Description("Reverse-compiles a node's ancestor cone (Terminal role, read-only): the upstream producers feeding the node, traced backward from its input slots; returns the plan that computes just that node's result — mode, capabilities, nodes, edges, loop regions and every compiled node's plan. No controller/start node is needed: the cone's entry frontier is derived automatically. Sibling branches that cannot reach the node are absent. A cyclic ancestor cone is rejected (no finite forward decomposition ends at the target).")]
+    [Description("Reverse-compiles a node's ancestor cone (Terminal role, read-only): the upstream producers feeding the node, traced backward from its input slots; returns the plan that computes just that node's result — mode, capabilities, nodes, edges, loop regions and every compiled node's plan. No controller/start node is needed: the cone's entry frontier is derived automatically. Sibling branches that cannot reach the node are absent. A cyclic ancestor cone is rejected (no finite forward decomposition ends at the target). summaryOnly=true returns only counts and nodeOrders.")]
     private Task<string> CompileNodeResult(
         [Description("Node index whose ancestor cone to compile (its output is what a terminal run would compute).")] int nodeIndex,
         [Description("Auto (default), Pnfj, SeriesParallel, Dag or Cyclic.")] string mode = "Auto",
         [Description("Iteration cap for loop regions that declare none. Default 8.")] int maxLoopIterations = 8,
         [Description("When true, a cycle with no finite bound compiles instead of failing.")] bool allowUnboundedCycles = false,
+        [Description("Return only mode/capabilities/counts and nodeOrders; omit full graph entries. Use InspectPlan or InspectEngineGraph for details.")] bool summaryOnly = false,
         CancellationToken cancellationToken = default)
-        => CompileRoleAsync(nodeIndex, "Terminal", mode, maxLoopIterations, allowUnboundedCycles, cancellationToken);
+        => CompileRoleAsync(nodeIndex, "Terminal", mode, maxLoopIterations, allowUnboundedCycles, summaryOnly, cancellationToken);
 
     /// <summary>Shared compile-plan body for both compile roles.</summary>
     private async Task<string> CompileRoleAsync(
         int nodeIndex, string roleText, string modeText, int maxLoopIterations, bool allowUnboundedCycles,
-        CancellationToken ct)
+        bool summaryOnly, CancellationToken ct)
     {
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
 
@@ -94,17 +96,29 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 
             var entries = new VeloxJsonArray();
             foreach (var g in graphs)
-                AppendGraphEntries(entries, g, 0);
+            {
+                if (summaryOnly) AppendGraphSummary(entries, g, 0);
+                else AppendGraphEntries(entries, g, 0);
+            }
 
-            return new VeloxJsonObject
+            var result = new VeloxJsonObject
             {
                 ["status"] = "ok",
                 ["role"] = role.Value.ToString(),
                 ["requestedMode"] = mode?.ToString() ?? "Auto",
                 ["graphCount"] = graphs.Count,
-                ["entries"] = entries,
                 ["nodeOrders"] = BuildCompileOrders(),
-            }.ToJson();
+            };
+            if (summaryOnly)
+            {
+                result["summaryOnly"] = true;
+                result["graphs"] = entries;
+            }
+            else
+            {
+                result["entries"] = entries;
+            }
+            return result.ToJson();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -615,6 +629,22 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     }
 
     // 计划是编译产物的唯一内容：一行给出模式、能力、节点、边、循环区域与节点计划。
+    private static void AppendGraphSummary(VeloxJsonArray entries, CompiledGraph graph, int depth)
+    {
+        if (graph.Plan is not { } plan) return;
+
+        entries.Add(new VeloxJsonObject
+        {
+            ["depth"] = depth,
+            ["type"] = "Plan",
+            ["mode"] = plan.Mode.ToString(),
+            ["capabilities"] = plan.Capabilities.ToString(),
+            ["nodeCount"] = plan.Nodes.Count,
+            ["edgeCount"] = plan.Edges.Count,
+            ["loopCount"] = plan.Loops.Count,
+        });
+    }
+
     private static void AppendGraphEntries(VeloxJsonArray entries, CompiledGraph graph, int depth)
     {
         if (graph.Plan is not { } plan) return;

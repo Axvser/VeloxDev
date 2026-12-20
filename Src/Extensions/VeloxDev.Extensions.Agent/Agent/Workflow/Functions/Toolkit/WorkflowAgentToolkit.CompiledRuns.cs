@@ -33,7 +33,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     [Description("Executes ReceiveCommand on multiple nodes, waiting for each to complete. Accepts a parameter shared by all nodes and a per-node timeout. Requires host node-execution enablement.")]
     private async Task<string> ExecuteNodes(
         [Description("JSON array of node indices, e.g. [0,1,2].")] string nodeIndicesJson,
-        [Description("Optional parameter passed to each ReceiveCommand (becomes the node's single input arrival).")] string? parameter = null,
+        [Description("Optional parameter passed to each ReceiveCommand (becomes the node's single input arrival). Valid JSON is parsed into a structured object/array/scalar; non-JSON text is passed as a string.")] string? parameter = null,
         [Description("Optional per-node timeout in milliseconds. Omit to wait indefinitely.")] int? timeoutMs = null,
         CancellationToken cancellationToken = default)
     {
@@ -55,7 +55,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             try
             {
                 await WaitForCommandAsync(Tree.Nodes[idx].ReceiveCommand,
-                    new TaskContext(NodeInput.Single(new InputArrival(value: parameter))), cancellationToken, timeoutMs);
+                    new TaskContext(NodeInput.Single(new InputArrival(value: ParseNodeParameter(parameter)))), cancellationToken, timeoutMs);
                 completed++;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -68,7 +68,25 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             }
         }
 
-        var result = new VeloxJsonObject { ["status"] = "ok", ["completed"] = completed };
+        if (errors.Count > 0 && completed == 0)
+            throw new AgentToolException(
+                AgentToolErrorCodes.Failed,
+                $"ExecuteNodes: none of the {indices.Length} node(s) completed.",
+                new Dictionary<string, object?>
+                {
+                    ["total"] = indices.Length,
+                    ["completed"] = 0,
+                    ["failed"] = errors.Count,
+                    ["errors"] = errors,
+                });
+
+        var result = new VeloxJsonObject
+        {
+            ["status"] = errors.Count == 0 ? "ok" : "partial",
+            ["total"] = indices.Length,
+            ["completed"] = completed,
+            ["failed"] = errors.Count,
+        };
         if (errors.Count > 0) result["errors"] = errors;
         return result.ToJson();
     }

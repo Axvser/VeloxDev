@@ -131,6 +131,7 @@ Agent 拿到的从来不是 `McpClientTool`，而是 scope 自己的 `McpToolPro
 - `McpAgentContextProvider` 只按 **`scope.Version`** 缓存（**没有语言维度**）。`Version` 在装载 / 添加 / 卸载 / 新增预注册 / 服务器失败时自增（`McpScope.Version` 的写入点）。
 - `McpScope.BuildInventoryBlock()` 读 **`Status.Snapshot`** 而不是绑定的 `ObservableCollection` —— 注释写明理由：提示是在 **agent 调用线程**上渲染的，不是 UI 线程。
 - **独立 provider 只贡献 MCP 这一片**（管理工具 + 连接服务器的工具 + 服务器清单）；组合进工作流 scope 时不贡献 `Tools`，只贡献服务器清单 instructions，工作流 provider 从共享注册表贡献全部工具。
+- **运行中新增的 MCP 工具不在当前 agent run 的工具表里**：工具表在 run 开始时固定，`AddMcpServer` / `LoadMcpServers` 改变的工具集合要到下一次 agent run 才对模型可见；返回文本和 `note` 已如实说明这一点，不要宣称“当前可用”。
 - 服务器工具注册为 `AgentToolAliasFunction`（canonical 名）包裹原始 `AIFunction`，统一由 `TrackedAIFunction` 包装；不是 `AIFunction` 的服务器工具在 `BuildServerRegistrations` 中抛 `AgentToolRegistrationException`（fail-closed）。**`SeedLoadedTools` 塞进去的是裸 `AIFunction`**，没有托管对象、也就没有重建。
 - **参数是能读能写的**：`ListMcpServers` 每个服务器多返回 `description` / `package` / `version` / `arguments` / `endpoint`；
   `McpAgentToolkit.SetServerArguments` 只换 `Arguments`，**保留 runMode / package / Options**，

@@ -30,7 +30,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 {
     // ────────────────────────── Slot Collection Functions ──────────────────────────
 
-    [Description("Lists slot properties on a node: named single slots, slot collection properties, and SlotEnumerator properties. Shows property name, whether it is a single slot, collection or SlotEnumerator, the current count and slot IDs.")]
+    [Description("Lists slot properties on a node: named single slots, slot collections, and SlotEnumerator properties. Each entry shows property name, kind, count, slot IDs and channel. SlotEnumerator entries also list each conditional slot's name, condition value, runtime ID and channel, plus currentSelectorType and allowedSelectorTypes.")]
     private string ListSlotProperties(
         [Description("Node index.")] int nodeIndex)
     {
@@ -47,9 +47,19 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
                 if (prop.Get(node) is not IConditionalSlotProvider enumerator) continue;
 
                 var ids = new VeloxJsonArray();
+                var items = new VeloxJsonArray();
                 foreach (var item in enumerator.Slots)
                 {
-                    if (item.Slot is { } s) ids.Add(GetComponentId(s));
+                    if (item.Slot is not { } s) continue;
+                    var id = GetComponentId(s);
+                    ids.Add(id);
+                    items.Add(new VeloxJsonObject
+                    {
+                        ["name"] = item.Name,
+                        ["value"] = item.Value?.ToString() ?? string.Empty,
+                        ["id"] = id,
+                        ["ch"] = s.Channel.ToString(),
+                    });
                 }
 
                 var entry = new VeloxJsonObject
@@ -59,8 +69,9 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
                     ["slotEnumerator"] = true,
                     ["count"] = ids.Count,
                     ["ids"] = ids,
+                    ["items"] = items,
                     ["currentSelectorType"] = enumerator.SelectorTypeName,
-                    ["hint"] = "Use SetEnumSlotCollection to set or change the enum/bool type.",
+                    ["hint"] = BuildSelectorHint(prop.Node, enumerator.SelectorType),
                 };
 
                 // Expose allowed selector types from [SlotSelectors] on the enumerator property itself.
@@ -210,16 +221,25 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         return Error($"Slot '{slotRuntimeId}' not found in '{propertyName}'.");
     }
 
-    [Description("Sets the selector of a SlotEnumerator on an existing node. For enum/bool, pass the type name in selectorTypeOrJson. For a non-enum ISlotProvider, pass JSON in selectorTypeOrJson and the type name in nonEnumTypeName. Rebuilding branches re-wires new branches onto previous downstream positions by position and restores connections for a reused type.")]
-    private string SetEnumSlotCollection(
+    [Description("Sets the selector of a SlotEnumerator on an existing node. For enum/bool, pass the type name in selectorTypeOrJson. For a non-enum ISlotProvider, pass JSON in selectorTypeOrJson and the type name in nonEnumTypeName. Rebuilding branches re-wires new branches onto previous downstream positions by position and restores connections for a reused type. Optional channel applies one SlotChannel to every generated slot.")]
+    private async Task<string> SetEnumSlotCollection(
         [Description("Node index.")] int nodeIndex,
         [Description("Name of the slot collection or SlotEnumerator property, e.g. 'OutputSlots'.")] string propertyName,
         [Description("For enum/bool: fully-qualified type name (e.g. 'Demo.ViewModels.NetworkRequestMethod'). For non-enum ISlotProvider: JSON constructed after calling GetTypeSchema to understand the type structure.")] string selectorTypeOrJson,
-        [Description("Only required for non-enum ISlotProvider selectors: the fully-qualified .NET type name. Call GetTypeSchema with this name first to inspect structure before constructing JSON. Leave empty for enum/bool selectors.")] string nonEnumTypeName = "")
+        [Description("Only required for non-enum ISlotProvider selectors: the fully-qualified .NET type name. Call GetTypeSchema with this name first to inspect structure before constructing JSON. Leave empty for enum/bool selectors.")] string nonEnumTypeName = "",
+        [Description("Optional channel to apply to every generated slot: 'None','OneTarget','OneSource','OneBoth','MultipleTargets','MultipleSources','MultipleBoth'. Empty leaves framework defaults.")] string channel = "",
+        CancellationToken cancellationToken = default)
     {
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
         var prop = FindProperty(node, propertyName);
         if (prop is null) return Error($"Property '{propertyName}' not found on {AgentTypeNames.SimpleOf(node)}.");
+        SlotChannel? forcedChannel = null;
+        if (!string.IsNullOrWhiteSpace(channel))
+        {
+            if (!TryParseDefinedEnum(channel, out SlotChannel ch))
+                return Error($"Invalid channel '{channel}'. Valid: {string.Join(", ", SelectorLabels(typeof(SlotChannel)))}.");
+            forcedChannel = ch;
+        }
 
         // SlotEnumerator<TSlot> path
         if (prop.Value.IsSlotEnumerator)
@@ -274,7 +294,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
                     return Error($"SetSelector failed: {ex.Message}");
                 }
 
-                return EnumeratorResult(targetType.FullName!, propertyName, enumerator);
+                return await FinishEnumeratorAsync(targetType.FullName!, propertyName, enumerator, forcedChannel, cancellationToken);
             }
 
             // Enum/bool path (original behaviour)
@@ -311,10 +331,25 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
                 return Error($"SetSelector failed: {ex.Message}");
             }
 
-            return EnumeratorResult(selectorType.FullName!, propertyName, enumerator);
+            return await FinishEnumeratorAsync(selectorType.FullName!, propertyName, enumerator, forcedChannel, cancellationToken);
         }
 
         return Error($"Property '{propertyName}' is not a SlotEnumerator.");
+    }
+
+    private static async Task<string> FinishEnumeratorAsync(
+        string selectorTypeName, string propertyName, IConditionalSlotProvider enumerator,
+        SlotChannel? forcedChannel, CancellationToken cancellationToken)
+    {
+        if (forcedChannel is { } ch)
+        {
+            foreach (var item in enumerator.Slots)
+            {
+                if (item.Slot is { } slot && slot.Channel != ch)
+                    await WaitForCommandAsync(slot.SetChannelCommand, ch, cancellationToken);
+            }
+        }
+        return EnumeratorResult(selectorTypeName, propertyName, enumerator);
     }
 
     /// <summary>
@@ -350,6 +385,34 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             ["count"] = slots.Count,
             ["slots"] = slots,
         }.ToJson();
+    }
+
+    private static string BuildSelectorHint(AIContextNode member, Type? currentSelectorType)
+    {
+        var allowed = member.References
+            .Where(static r => r.Kind == AIContextRefKind.SlotSelectorType)
+            .Select(static r => r.DeclaredName)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        static bool IsNonEnum(Type? type) => type is not null && !type.IsEnum && type != typeof(bool);
+        var nonEnum = IsNonEnum(currentSelectorType)
+            || allowed.Any(name => IsNonEnum(TypeIntrospector.ResolveType(name)));
+        return nonEnum
+            ? "Use SetEnumSlotCollection with selectorTypeOrJson holding the selector JSON and nonEnumTypeName set to the selector type (call GetTypeSchema first to inspect its structure)."
+            : "Use SetEnumSlotCollection to set or change the enum/bool type.";
+    }
+
+    private static Dictionary<ISlotComponent, (string Name, object? Value)> BuildConditionalSlotMap(INodeComponent node)
+    {
+        var map = new Dictionary<ISlotComponent, (string, object?)>();
+        foreach (var prop in PropertiesOf(node))
+        {
+            if (!prop.CanRead || !prop.IsSlotEnumerator) continue;
+            if (prop.Get(node) is not IConditionalSlotProvider enumerator) continue;
+            foreach (var item in enumerator.Slots)
+                if (item.Slot is { } slot) map[slot] = (item.Name, item.Value);
+        }
+        return map;
     }
 
     /// <summary>
