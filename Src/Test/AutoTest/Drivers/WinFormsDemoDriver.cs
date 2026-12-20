@@ -22,7 +22,7 @@ internal sealed class WinFormsDemoDriver : DemoDriverBase
     public override int PayloadVersion => 1;
 
     protected override string ExecutablePath => AtConfig.DemoExecutable(
-        @"Examples\Transition\WinForms\Demo\bin\Debug\net9.0-windows\Demo.exe");
+        @"Examples\Transition\WinForms\Demo\bin\Debug\net10.0-windows\Demo.exe");
 
     protected override string ReadyAutomationId => "over.state";
 
