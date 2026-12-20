@@ -1,11 +1,11 @@
----
+﻿---
 name: connection-validation
-description: Recover from a rejected ConnectSlots, ConnectByProperty or ConnectEnumSlot, not a retry — read the status rejected reasons array to tell apart channel incompatibility (SetSlotChannel), same-node endpoints and developer ValidateConnection rules, and know that same-direction dedup replaces a connection rather than rejecting it
+description: Recover from a rejected ConnectSlots, ConnectByProperty or ConnectEnumSlot, not a retry — read the connection_rejected error's details.reasons array to tell apart channel incompatibility (SetSlotChannel), same-node endpoints and developer ValidateConnection rules, and know that same-direction dedup replaces a connection rather than rejecting it
 ---
 
 ## ⚠️ Connection Validation
 
-The framework may reject a connection attempt. All Connect tools verify and report the outcome; on `status: "rejected"`, **do not retry the same connection** — rejection is deterministic.
+The framework may reject a connection attempt. All Connect tools verify and report the outcome; an error envelope with `code: "connection_rejected"` means **do not retry the same connection** — rejection is deterministic.
 
 ### Rejection Reasons
 
@@ -20,7 +20,7 @@ Connecting two nodes that already share a same-direction connection silently rem
 
 ### Recovery
 
-1. Read the `reasons` array.
+1. Read `details.reasons`.
 2. **Channel issue** → inspect `ch` and change it with `SetSlotChannel` when the channel is wrong for the intended role.
 3. **`ValidateConnection`** → tell the user; do not retry.
 4. After a successful `ConnectSlots`, its reply names `senderProperty` / `receiverProperty` — use `ConnectByProperty` next time.

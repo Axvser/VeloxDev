@@ -7,74 +7,38 @@ using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Safety;
+using VeloxDev.AI.Tools;
 
 namespace VeloxDev.AI;
 
 /// <summary>
-/// Wraps an <see cref="AIFunction"/> so that a call to it is subject to the owning layer's
-/// <see cref="ToolPipeline"/>: marshalled onto the host's thread, gated against the tree's tool gate, and reported
-/// into the pipeline.
-/// <para>
-/// <b>The tool bodies deliberately contain no <c>ConfigureAwait(false)</c>.</b> A posted callback runs
-/// with the dispatcher installed as <see cref="SynchronizationContext.Current"/>, so a bare
-/// <c>await</c> resumes back on the UI thread — which is what keeps the parts of a tool that run
-/// <i>after</i> an await (connection verification, the second iteration of a loop, the execution engine
-/// driving a compiled chain) on the thread the components are bound to. Adding
-/// <c>ConfigureAwait(false)</c> to a tool body silently moves exactly that work onto a thread-pool thread
-/// and breaks the contract this wrapper exists to provide. The only awaits that keep it are the enclosing
-/// waits on this wrapper's own task, which run on the caller's thread, not the UI's.
-/// </para>
-/// <para>
-/// The tree's gate is taken for <b>every</b> call: reads and interactions shared, edits and executions exclusive.
-/// A read that enumerates the live graph while an edit removes a node is as unsafe as two concurrent edits, but two
-/// reads have nothing to serialize — sharing the gate is what keeps sub-agent fan-out from running one query at a
-/// time. The gate is keyed by the tree and shared by every scope over it. The single exemption is the sub-agent wait
-/// tool, which must not hold the gate while the children it waits for need it.
-/// </para>
-/// <para>
-/// A tool that is not an <see cref="AIFunction"/> cannot be wrapped and is passed through unchanged; see
-/// the callers' factory methods.
-/// </para>
+/// Wraps an <see cref="AIFunction"/> so that its call is marshalled onto the host's thread, gated by
+/// <see cref="ToolPipeline"/>, classified into an <see cref="AgentToolOutcome"/>, and reported to the pipeline.
 /// </summary>
+/// <remarks>
+/// <para>
+/// The tool body deliberately contains no <c>ConfigureAwait(false)</c>: a posted callback runs with the
+/// dispatcher installed as <see cref="SynchronizationContext.Current"/>, and the work after an await must stay on
+/// the thread the components are bound to.
+/// </para>
+/// <para>
+/// Descriptor drives every gate: permission category, source, tree-gate participation and budget bucket come from
+/// <see cref="AgentToolDescriptor"/>, never from a name lookup.
+/// </para>
+/// </remarks>
 internal sealed class TrackedAIFunction(
     AIFunction inner,
-    ToolPipeline? tools = null,
-    AgentPipeline? pipeline = null,
-    AgentActionCategory category = AgentActionCategory.Execute,
-    string? source = null,
-    bool gated = true) : DelegatingAIFunction(inner)
+    ToolPipeline? tools,
+    AgentPipeline? pipeline,
+    AgentToolDescriptor descriptor) : DelegatingAIFunction(inner)
 {
     private readonly ToolPipeline _tools = tools ?? new ToolPipeline();
-
-    /// <summary>
-    /// Whether this call takes the tree's tool gate. Every tool does, reads included: a read that enumerates the
-    /// live graph while an edit removes a node fails the same way two concurrent edits do. The one exemption is the
-    /// sub-agent wait tool — it blocks until children finish, and the children need the same gate to make progress.
-    /// </summary>
-    private readonly bool _gated = gated;
-
-    /// <summary>
-    /// What this tool does, declared once — on the line that registers it — because the permission gate is a
-    /// policy about categories, and a category guessed at call time would be a second, drifting source of truth.
-    /// </summary>
-    private readonly AgentActionCategory _category = category;
-
-    /// <summary>
-    /// Where the tool came from, or <see langword="null"/> for the workflow's own. Two MCP servers can export a
-    /// tool of the same name, so a rule aimed at one of them has nothing else to go on.
-    /// </summary>
-    private readonly string? _source = source;
-
-    // Null when the owner composes no chain — a wrapped tool still marshals and still refuses, it just has
-    // nowhere to report to.
+    private readonly AgentToolDescriptor _descriptor = descriptor;
     private readonly AgentPipeline? _pipeline = pipeline;
 
     protected override async ValueTask<object?> InvokeCoreAsync(
         AIFunctionArguments arguments, CancellationToken cancellationToken)
     {
-        // Components are UI-bound, so when the host configured a UI SynchronizationContext and we are not
-        // already on it, marshal the entire call (body + reporting) onto it. Resolved per call, since the
-        // host may register the context after this wrapper was built.
         var uiContext = _tools.ResolveContext();
         if (uiContext is not null && !ReferenceEquals(uiContext, SynchronizationContext.Current))
         {
@@ -87,8 +51,7 @@ internal sealed class TrackedAIFunction(
     private async ValueTask<object?> InvokeCoreInnerAsync(
         AIFunctionArguments arguments, CancellationToken cancellationToken)
     {
-        // ── Pre-flight: the owner may refuse the call outright (budgets are enforced here) ──
-        var invocation = new ToolInvocation(Name, _category, _source, arguments);
+        var invocation = new ToolInvocation(_descriptor, arguments);
 
         if (_tools.SessionRouter is { } sessionRouter)
         {
@@ -99,88 +62,143 @@ internal sealed class TrackedAIFunction(
             }
             catch (Exception ex)
             {
-                var message = $"Tool '{Name}' interception failed: {ex.Message}";
+                var error = new AgentToolError(
+                    AgentToolErrorCodes.InterceptionFailed,
+                    $"Tool '{Name}' interception failed: {ex.Message}");
+                var message = Envelope(error);
                 await sessionRouter.ReportToolResultAsync(
-                    invocation, message, AgentToolOutcome.Failed, TimeSpan.Zero, ex, cancellationToken);
-                await ReportAsync(message, AgentToolOutcome.Failed, TimeSpan.Zero, cancellationToken);
-                return Error(message);
+                    invocation, message, AgentToolOutcome.Failed, TimeSpan.Zero, ex, cancellationToken).ConfigureAwait(false);
+                await ReportAsync(message, AgentToolOutcome.Failed, TimeSpan.Zero, false, cancellationToken).ConfigureAwait(false);
+                return message;
             }
         }
 
         if (_tools.CheckRefusal(invocation) is { } refusal)
         {
-            // Reported as completed-without-started: the call never ran, so announcing it first would make
-            // the pair a lie, and a host counting events would count something that did not happen.
+            var message = Envelope(refusal);
             if (_tools.SessionRouter is { } refusalRouter)
                 await refusalRouter.ReportToolResultAsync(
-                    invocation, refusal, AgentToolOutcome.Refused, TimeSpan.Zero, null, cancellationToken);
-            await ReportAsync(refusal, AgentToolOutcome.Refused, TimeSpan.Zero, cancellationToken);
-            return Error(refusal);
+                    invocation, message, AgentToolOutcome.Refused, TimeSpan.Zero, null, cancellationToken).ConfigureAwait(false);
+            await ReportAsync(message, AgentToolOutcome.Refused, TimeSpan.Zero, false, cancellationToken).ConfigureAwait(false);
+            return message;
         }
 
-        // ── Pre-flight: a call the owner wants a person to approve ──
-        // Awaited without ConfigureAwait(false) on purpose: this runs inside the block InvokeCoreAsync already
-        // marshalled onto the host's context, and the work after the await (reporting, and the tool body when
-        // it is approved) must stay on that same thread. A confirmation handler that shows a dialog depends
-        // on it. Reported as Refused, like the budget gate: the call never ran.
         if (await _tools.CheckConfirmationAsync(invocation, cancellationToken) is { } denial)
         {
+            var message = Envelope(denial);
             if (_tools.SessionRouter is { } denialRouter)
                 await denialRouter.ReportToolResultAsync(
-                    invocation, denial, AgentToolOutcome.Refused, TimeSpan.Zero, null, cancellationToken);
-            await ReportAsync(denial, AgentToolOutcome.Refused, TimeSpan.Zero, cancellationToken);
-            return Error(denial);
+                    invocation, message, AgentToolOutcome.Refused, TimeSpan.Zero, null, cancellationToken).ConfigureAwait(false);
+            await ReportAsync(message, AgentToolOutcome.Refused, TimeSpan.Zero, false, cancellationToken).ConfigureAwait(false);
+            return message;
         }
 
-        // Per tree: readers overlap, a writer runs alone. The shared path keeps a sub-agent fan-out from
-        // serializing its own queries; the exclusive path keeps every read out of a mutation.
         IDisposable? lease = null;
-        if (_gated)
+        try
         {
-            if (_tools.ToolGate?.Invoke() is { } treeGate)
-            {
-                lease = await treeGate.EnterAsync(Access, cancellationToken);
-            }
-            else if (_tools.MutationGate?.Invoke() is { } legacyGate)
-            {
-                // The old shape: one semaphore, every call alone. Hosts built against it keep its guarantee.
-                await legacyGate.WaitAsync(cancellationToken);
-                lease = new SemaphoreLease(legacyGate);
-            }
+            lease = await EnterGateAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await ReportAsync(
+                Envelope(new AgentToolError(AgentToolErrorCodes.Cancelled, "The tool call was cancelled before it started.")),
+                AgentToolOutcome.Cancelled, TimeSpan.Zero, false, CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var message = Envelope(new AgentToolError(
+                AgentToolErrorCodes.Unexpected, $"Tool '{Name}' could not enter the tree gate: {ex.Message}"));
+            if (_tools.SessionRouter is { } gateFailureRouter)
+                await gateFailureRouter.ReportToolResultAsync(
+                    invocation, message, AgentToolOutcome.Failed, TimeSpan.Zero, ex, cancellationToken).ConfigureAwait(false);
+            await ReportAsync(message, AgentToolOutcome.Failed, TimeSpan.Zero, false, CancellationToken.None).ConfigureAwait(false);
+            return message;
         }
 
         var elapsed = Stopwatch.StartNew();
         try
         {
-            // 取门在 Started 之前：取消在等门时抛出去，不会留下一个没有 Completed 的事件对。
-            if (_pipeline is not null)
-                await _pipeline.PublishAsync(new AgentToolCallStarted(Name), cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                var cancelled = Envelope(
+                    new AgentToolError(AgentToolErrorCodes.Cancelled, "The tool call was cancelled before it started."));
+                if (_tools.SessionRouter is { } cancelRouter)
+                    await cancelRouter.ReportToolResultAsync(
+                        invocation, cancelled, AgentToolOutcome.Cancelled, TimeSpan.Zero, null, cancellationToken).ConfigureAwait(false);
+                await ReportAsync(cancelled, AgentToolOutcome.Cancelled, TimeSpan.Zero, false, CancellationToken.None).ConfigureAwait(false);
+                throw new OperationCanceledException(cancellationToken);
+            }
 
-            var result = await base.InvokeCoreAsync(arguments, cancellationToken);
+            if (_pipeline is not null)
+                await _pipeline.PublishAsync(new AgentToolCallStarted(Name), cancellationToken).ConfigureAwait(false);
+
+            object? result;
+            try
+            {
+                result = await base.InvokeCoreAsync(arguments, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                elapsed.Stop();
+                var cancelled = Envelope(
+                    new AgentToolError(AgentToolErrorCodes.Cancelled, $"Tool '{Name}' was cancelled."));
+                if (_tools.SessionRouter is { } bodyCancelRouter)
+                    await bodyCancelRouter.ReportToolResultAsync(
+                        invocation, cancelled, AgentToolOutcome.Cancelled, elapsed.Elapsed, null, cancellationToken).ConfigureAwait(false);
+                await ReportAsync(cancelled, AgentToolOutcome.Cancelled, elapsed.Elapsed, true, CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
+            catch (AgentToolException ex)
+            {
+                elapsed.Stop();
+                var message = Envelope(ex.Error);
+                if (_tools.SessionRouter is { } expectedFailureRouter)
+                    await expectedFailureRouter.ReportToolResultAsync(
+                        invocation, message, AgentToolOutcome.Failed, elapsed.Elapsed, ex, cancellationToken).ConfigureAwait(false);
+                await ReportAsync(message, AgentToolOutcome.Failed, elapsed.Elapsed, true, cancellationToken).ConfigureAwait(false);
+                return message;
+            }
+            catch (Exception ex)
+            {
+                elapsed.Stop();
+                var message = Envelope(new AgentToolError(
+                    AgentToolErrorCodes.Unexpected, $"Tool '{Name}' threw an unhandled exception: {ex.Message}"));
+                if (_tools.SessionRouter is { } failureRouter)
+                    await failureRouter.ReportToolResultAsync(
+                        invocation, message, AgentToolOutcome.Failed, elapsed.Elapsed, ex, cancellationToken).ConfigureAwait(false);
+                await ReportAsync(message, AgentToolOutcome.Failed, elapsed.Elapsed, true, cancellationToken).ConfigureAwait(false);
+                return message;
+            }
+
             result = CapResult(result);
             elapsed.Stop();
             if (_tools.SessionRouter is { } successRouter)
                 result = await successRouter.AfterToolAsync(
-                    invocation, result, AgentToolOutcome.Succeeded, elapsed.Elapsed, null, cancellationToken);
-            await ReportAsync(result?.ToString() ?? string.Empty, AgentToolOutcome.Succeeded, elapsed.Elapsed, cancellationToken);
+                    invocation, result, AgentToolOutcome.Succeeded, elapsed.Elapsed, null, cancellationToken, executed: true).ConfigureAwait(false);
+            await ReportAsync(result?.ToString() ?? string.Empty, AgentToolOutcome.Succeeded, elapsed.Elapsed, true, cancellationToken).ConfigureAwait(false);
             return result;
-        }
-        catch (Exception ex)
-        {
-            elapsed.Stop();
-            var message = $"Tool '{Name}' threw an unhandled exception: {ex.Message}";
-            // The run continues: a tool that throws is reported, not fatal, which is why the outcome is
-            // carried on the event rather than left to be inferred from a missing one.
-            if (_tools.SessionRouter is { } failureRouter)
-                await failureRouter.ReportToolResultAsync(
-                    invocation, message, AgentToolOutcome.Failed, elapsed.Elapsed, ex, cancellationToken);
-            await ReportAsync(message, AgentToolOutcome.Failed, elapsed.Elapsed, cancellationToken);
-            return Error(message);
         }
         finally
         {
             lease?.Dispose();
         }
+    }
+
+    private async ValueTask<IDisposable?> EnterGateAsync(CancellationToken cancellationToken)
+    {
+        if (!_descriptor.TakesTreeGate) return null;
+
+        if (_tools.ToolGate?.Invoke() is { } treeGate)
+            return await treeGate.EnterAsync(Access, cancellationToken).ConfigureAwait(false);
+
+        if (_tools.MutationGate?.Invoke() is { } legacyGate)
+        {
+            await legacyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return new SemaphoreLease(legacyGate);
+        }
+
+        return null;
     }
 
     // 拦截器可以换参数字典；必须写回 wrapper 实际交给 function 的那一份。
@@ -193,30 +211,19 @@ internal sealed class TrackedAIFunction(
             arguments[pair.Key] = pair.Value;
     }
 
-    // 读与交互只读图，可以并行；编辑与执行改图，必须独占。
     private ToolAccess Access
-        => _category is AgentActionCategory.Edit or AgentActionCategory.Execute
+        => _descriptor.PermissionCategory is AgentActionCategory.Edit or AgentActionCategory.Execute
             ? ToolAccess.Exclusive
             : ToolAccess.Shared;
 
-    private sealed class SemaphoreLease(SemaphoreSlim gate) : IDisposable
-    {
-        private SemaphoreSlim? gate = gate;
-
-        public void Dispose() => Interlocked.Exchange(ref gate, null)?.Release();
-    }
-
     /// <summary>
-    /// Replaces an over-large text result with a short envelope. The model gets a usable answer ("too big,
-    /// narrow the query") instead of a context-sized payload; the original length tells it how far to narrow.
+    /// Replaces an over-large text result with a short envelope.
     /// </summary>
     private object? CapResult(object? result)
     {
         var limit = _tools.MaxResultChars?.Invoke();
         if (limit is not int cap || cap <= 0) return result;
 
-        // AIFunctionFactory returns a JsonElement for a string-returning tool, so checking only `string` left
-        // the global cap inert for every built-in tool: the cap was reported as a guarantee but never applied.
         var length = result switch
         {
             string text => text.Length,
@@ -235,21 +242,38 @@ internal sealed class TrackedAIFunction(
         }.ToJson();
     }
 
-    /// <summary>Publishes what this invocation produced, when the owner composed a chain.</summary>
-    private ValueTask ReportAsync(string result, AgentToolOutcome outcome, TimeSpan elapsed, CancellationToken cancellationToken)
+    private ValueTask ReportAsync(
+        string result, AgentToolOutcome outcome, TimeSpan elapsed, bool executed, CancellationToken cancellationToken)
         => _pipeline is null
             ? default
-            : _pipeline.PublishAsync(new AgentToolCallCompleted(Name, result, outcome, elapsed), cancellationToken);
+            : _pipeline.PublishAsync(new AgentToolCallCompleted(Name, result, outcome, elapsed, executed), cancellationToken);
 
-    /// <summary>
-    /// Runs <paramref name="body"/> on <paramref name="context"/> and awaits the outcome.
-    /// <para>
-    /// Awaiting rather than <c>Send</c>-ing is deliberate: the caller here is off the target thread and
-    /// that thread may itself be awaiting this call, so a blocking send would deadlock. Cancellation is
-    /// registered on the waiting side only — the posted body is not interrupted mid-flight, because a
-    /// tool half-way through mutating the graph must not be abandoned.
-    /// </para>
-    /// </summary>
+    private static string Envelope(AgentToolError error)
+    {
+        var obj = new VeloxJsonObject
+        {
+            ["status"] = "error",
+            ["code"] = error.Code,
+            ["message"] = error.Message,
+        };
+        if (error.Details is { Count: > 0 } details)
+        {
+            var detailObject = new VeloxJsonObject();
+            foreach (var pair in details)
+                detailObject[pair.Key] = ToJsonValue(pair.Value);
+            obj["details"] = detailObject;
+        }
+        return obj.ToJson();
+    }
+
+    private static VeloxJsonValue ToJsonValue(object? value)
+    {
+        if (value is null) return VeloxJsonValue.Null;
+        if (value is VeloxJsonValue json) return json;
+        try { return VeloxJsonValue.From(value); }
+        catch { return value.ToString() ?? string.Empty; }
+    }
+
     private static async ValueTask<T> RunOnContextAsync<T>(
         SynchronizationContext context, CancellationToken ct, Func<ValueTask<T>> body)
     {
@@ -258,7 +282,6 @@ internal sealed class TrackedAIFunction(
         {
             context.Post(async _ =>
             {
-                // 取消先于回调落地时不再开工：调用方已经看到取消，工具不能再悄悄改图。
                 if (ct.IsCancellationRequested)
                 {
                     tcs.TrySetCanceled(ct);
@@ -278,11 +301,4 @@ internal sealed class TrackedAIFunction(
             return await tcs.Task.ConfigureAwait(false);
         }
     }
-
-    /// <summary>
-    /// The error envelope every wrapped tool returns when it is refused or throws. Compact, and the same
-    /// shape the tool bodies use, so a caller cannot tell a wrapper failure from a tool failure by format.
-    /// </summary>
-    private static string Error(string message)
-        => new VeloxJsonObject { ["status"] = "error", ["message"] = message }.ToJson();
 }

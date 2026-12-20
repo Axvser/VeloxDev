@@ -6,8 +6,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using VeloxDev.AI;
 using VeloxDev.AI.MCP;
 using VeloxDev.AI.Safety;
+
+using VeloxDev.Extensions.Test.Agent;
 
 namespace VeloxDev.Extensions.Test.Agent.MCP;
 
@@ -31,11 +34,18 @@ public class McpSelfServiceTests
 {
     private static string Invoke(AITool tool, params (string Name, object? Value)[] args)
     {
-        var callArgs = new AIFunctionArguments();
-        foreach (var (n, v) in args)
-            callArgs[n] = v;
-        var result = ((AIFunction)tool).InvokeAsync(callArgs, CancellationToken.None).AsTask().GetAwaiter().GetResult();
-        return result?.ToString() ?? string.Empty;
+        try
+        {
+            var callArgs = new AIFunctionArguments();
+            foreach (var (n, v) in args)
+                callArgs[n] = v;
+            var result = ((AIFunction)tool).InvokeAsync(callArgs, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+            return result?.ToString() ?? string.Empty;
+        }
+        catch (AgentToolException ex)
+        {
+            return TestToolCalls.Envelope(ex);
+        }
     }
 
     private static AITool? AddTool(McpScope scope)
@@ -72,6 +82,7 @@ public class McpSelfServiceTests
         Assert.AreEqual(1, asked, "nothing else wraps these tools, so the tool is what puts the call to the user");
         Assert.AreEqual("error", json["status"]?.Value<string>(),
             "and what it reports afterwards is the connection's failure, not a refusal: " + json);
+        Assert.AreEqual(AgentToolErrorCodes.Failed, json["code"]?.Value<string>());
     }
 
     [TestMethod]

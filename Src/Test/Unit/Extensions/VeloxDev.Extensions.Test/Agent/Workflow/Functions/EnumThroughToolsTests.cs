@@ -1,8 +1,10 @@
-using Demo.ViewModels;
+﻿using Demo.ViewModels;
 using Newtonsoft.Json.Linq;
+using VeloxDev.AI;
 using VeloxDev.AI.Workflow;
 using VeloxDev.AI.Workflow.Functions;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
+using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
@@ -20,7 +22,7 @@ namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 /// error where the documentation promised a write.
 /// </para>
 /// <para>
-/// The conversion now happens in <see cref="AgentJsonValue"/>, where the target <see cref="System.Type"/> is in
+/// The conversion now happens in <see cref="AgentJsonConverter"/>, where the target <see cref="System.Type"/> is in
 /// hand: a member name or the underlying integer, either way. These tests pin both spellings, on both the
 /// property route and the command route.
 /// </para>
@@ -45,7 +47,8 @@ public class EnumThroughToolsTests
         var patch = JObject.Parse(Patch(new WorkflowAgentScope(tree), 0, """{"CompileMode":"Static"}"""));
 
         Assert.AreEqual("ok", patch["status"]?.Value<string>(), patch.ToString());
-        var detail = patch["details"]!.First(d => d["property"]!.Value<string>() == "CompileMode")!;
+        var detail = ((JArray)patch["details"]!)
+            .First(d => d["property"]!.Value<string>() == "CompileMode")!;
         Assert.AreEqual("ok", detail["status"]?.Value<string>(), detail.ToString());
         Assert.AreEqual(RouterCompileMode.Static, node.CompileMode,
             "the property must actually hold the member the model named");
@@ -93,7 +96,8 @@ public class EnumThroughToolsTests
 
         var patch = JObject.Parse(Patch(new WorkflowAgentScope(tree), 0, """{"CompileMode":"Sideways"}"""));
 
-        var detail = patch["details"]!.First(d => d["property"]!.Value<string>() == "CompileMode")!;
+        var detail = ((JArray)patch["details"]!["items"]!)
+            .First(d => d["property"]!.Value<string>() == "CompileMode")!;
         Assert.AreEqual("error", detail["status"]?.Value<string>(), patch.ToString());
         Assert.AreEqual("Dynamic", node.CompileMode.ToString(), "a refused write must not half-apply");
     }
@@ -136,8 +140,8 @@ public class EnumThroughToolsTests
 
         var slot = node.Slots[0];
 
-        var result = JObject.Parse(CommandInvoker.Invoke(slot, "SetChannel",
-            ((int)SlotChannel.MultipleTargets).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        var result = InvokeCommand(slot, "SetChannel",
+            ((int)SlotChannel.MultipleTargets).ToString(System.Globalization.CultureInfo.InvariantCulture));
 
         Assert.AreEqual("ok", result["status"]?.Value<string>(), result.ToString());
         Assert.AreEqual(SlotChannel.MultipleTargets, slot.Channel);
@@ -149,7 +153,7 @@ public class EnumThroughToolsTests
     {
         var slot = new SlotDefaultViewModel { Channel = SlotChannel.None };
 
-        var result = JObject.Parse(CommandInvoker.Invoke(slot, "SetChannel", "\"Sideways\""));
+        var result = InvokeCommand(slot, "SetChannel", "\"Sideways\"");
 
         Assert.AreEqual("error", result["status"]?.Value<string>(), result.ToString());
         StringAssert.Contains(result["message"]!.Value<string>()!, nameof(SlotChannel));
@@ -175,5 +179,22 @@ public class EnumThroughToolsTests
         Assert.IsNotNull(patch["details"], patch.ToString());
         Assert.AreEqual("Dynamic", node.CompileMode.ToString(),
             "a null for a non-nullable enum is a no-op, not a crash and not a silent zero");
+    }
+
+    private static JObject InvokeCommand(object target, string commandName, string? jsonParameter)
+    {
+        try
+        {
+            var result = AgentCommandExecutor.ExecuteAsync(target, commandName, jsonParameter).GetAwaiter().GetResult();
+            return JObject.Parse(new VeloxJsonObject
+            {
+                ["status"] = "ok",
+                ["message"] = $"Command '{result.CommandName}' executed.",
+            }.ToJson());
+        }
+        catch (AgentToolException ex)
+        {
+            return JObject.Parse(new VeloxJsonObject { ["status"] = "error", ["message"] = ex.Message }.ToJson());
+        }
     }
 }

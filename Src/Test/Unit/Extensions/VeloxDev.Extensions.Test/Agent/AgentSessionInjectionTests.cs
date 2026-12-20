@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -13,6 +13,7 @@ using VeloxDev.AI.MCP;
 using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Safety;
 using VeloxDev.AI.Sessions;
+using VeloxDev.AI.Tools;
 using VeloxDev.AI.Workflow;
 using VeloxDev.Extensions.DependencyInjection;
 using VeloxDev.WorkflowSystem;
@@ -147,7 +148,14 @@ public class AgentSessionInjectionTests
         var scope = tree.AsAgentScope();
 
         var invocation = new ToolInvocation(
-            "dangerous", AgentActionCategory.Edit, null, new Dictionary<string, object?>());
+            new AgentToolDescriptor
+            {
+                Name = "dangerous",
+                Source = new AgentToolSource(AgentToolSourceKind.Custom),
+                PermissionCategory = AgentActionCategory.Edit,
+                BudgetBucket = AgentToolBudgetBucket.Write,
+            },
+            new Dictionary<string, object?>());
 
         Assert.AreEqual(AgentPermissionMode.Manual, scope.PermissionPolicy.Mode);
         Assert.AreEqual(PermissionDecision.Deny, scope.PermissionPolicy.Evaluate(invocation));
@@ -342,171 +350,4 @@ public class AgentSessionInjectionTests
             AgentServiceLookup.All<IAgentAuditSink>(new TreeDefaultViewModel()).ToArray());
     }
 
-    private sealed class ProbeAuditSink : IAgentAuditSink
-    {
-        public ValueTask WriteAsync(
-            AgentSessionContext session, AgentSessionMessage message, CancellationToken cancellationToken)
-            => ValueTask.CompletedTask;
-    }
-
-    private sealed class ProbeSubAgentObserver : ISubAgentObserver
-    {
-        public ValueTask OnEventAsync(SubAgentObservation observation, CancellationToken cancellationToken)
-            => ValueTask.CompletedTask;
-    }
-
-    private sealed class ProbeObserver : IAgentSessionObserver
-    {
-        public List<AgentSessionMessage> Messages { get; } = [];
-
-        public ValueTask OnMessageAsync(
-            AgentSessionContext session, AgentSessionMessage message, CancellationToken cancellationToken)
-        {
-            Messages.Add(message);
-            return default;
-        }
-    }
-
-    private sealed class RewriteInterceptor : IAgentSessionInterceptor
-    {
-        public ValueTask<AgentSessionMessage?> InterceptAsync(
-            AgentSessionContext session, AgentSessionMessage message, CancellationToken cancellationToken)
-            => new(message with { Content = new ChatMessage(ChatRole.User, "after") });
-    }
-
-    private sealed class ProbeAccessor : IAgentSessionAccessor
-    {
-        public ValueTask<IReadOnlyDictionary<string, object?>?> GetMetadataAsync(
-            object? nativeSession, ITreeComponent tree, CancellationToken cancellationToken)
-            => new(new Dictionary<string, object?> { ["user"] = "user-1" });
-    }
-
-    private sealed class MemoryStore : IAgentMessageStore
-    {
-        private readonly List<AgentSessionMessage> _messages = [];
-
-        public ValueTask SaveAsync(
-            AgentSessionContext session, AgentSessionMessage message, CancellationToken cancellationToken)
-        {
-            _messages.Add(message);
-            return default;
-        }
-
-        public ValueTask<IReadOnlyList<AgentSessionMessage>> LoadAsync(
-            AgentSessionContext session, CancellationToken cancellationToken)
-            => new(_messages.ToArray());
-    }
-
-    private sealed class EchoToolInterceptor : IAgentToolInterceptor
-    {
-        public ValueTask<ToolInvocation> BeforeAsync(
-            AgentSessionContext session, ToolInvocation invocation, CancellationToken cancellationToken)
-            => new(invocation with
-            {
-                Arguments = new Dictionary<string, object?> { ["text"] = "changed" },
-            });
-
-        public ValueTask<object?> AfterAsync(
-            AgentSessionContext session, ToolInvocation invocation, AgentToolResult result, CancellationToken cancellationToken)
-            => new(result.Result + "!");
-    }
-
-    private sealed class SuffixPromptInterceptor(string suffix) : IAgentPromptInterceptor
-    {
-        public string Transform(AgentSessionContext? session, string prompt) => prompt + suffix;
-    }
-
-    private sealed class ModeProvider(AgentPermissionMode mode) : IAgentPermissionModeProvider
-    {
-        public AgentPermissionMode? GetMode() => mode;
-    }
-
-    private sealed class RuleProvider : IAgentPermissionRuleProvider
-    {
-        public IReadOnlyList<AgentPermissionRule> GetRules() => [new(PermissionDecision.Deny, "dangerous*")];
-    }
-
-    private sealed class ContextProvider(SynchronizationContext context) : IAgentSynchronizationContextProvider
-    {
-        public SynchronizationContext? GetContext() => context;
-    }
-
-    private sealed class CompactionPolicy : IAgentContextCompactionPolicy
-    {
-        public bool TryGetLimits(out int maxContextWindowTokens, out int maxOutputTokens)
-        {
-            maxContextWindowTokens = 4_096;
-            maxOutputTokens = 512;
-            return true;
-        }
-    }
-
-    private sealed class UserContext : IAgentUserContextProvider
-    {
-        public ValueTask<string?> GetContextAsync(
-            AgentSessionContext? session, CancellationToken cancellationToken)
-            => new("user: probe");
-    }
-
-    private sealed class ServerProvider(McpServerConfiguration server) : IMcpServerProvider
-    {
-        public IReadOnlyList<McpServerConfiguration> GetServers() => [server];
-    }
-
-    private sealed class ModelSelector(string model) : IAgentModelSelector
-    {
-        public string? SelectModel(AgentChatRequest request, AgentSessionContext? session) => model;
-    }
-
-    private sealed class ChatInterceptor : IAgentChatInterceptor
-    {
-        public ValueTask<AgentChatRequest> BeforeAsync(
-            AgentChatRequest request, AgentSessionContext? session, CancellationToken cancellationToken)
-            => new(request);
-
-        public ValueTask<ChatResponse> AfterAsync(
-            AgentChatRequest request, ChatResponse response, AgentSessionContext? session, CancellationToken cancellationToken)
-            => new(new ChatResponse([new ChatMessage(ChatRole.Assistant, "intercepted")]));
-
-        public ValueTask OnStreamingAsync(
-            AgentChatRequest request, ChatResponseUpdate update, AgentSessionContext? session,
-            CancellationToken cancellationToken)
-            => default;
-    }
-
-    private sealed class ProbeChatClient : IChatClient
-    {
-        public ChatOptions? LastOptions { get; private set; }
-
-        public Task<ChatResponse> GetResponseAsync(
-            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
-        {
-            LastOptions = options;
-            return Task.FromResult(new ChatResponse([new ChatMessage(ChatRole.Assistant, "base")]));
-        }
-
-        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
-            IEnumerable<ChatMessage> messages, ChatOptions? options = null,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
-        {
-            LastOptions = options;
-            await Task.CompletedTask;
-            yield break;
-        }
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-
-        public void Dispose() { }
-    }
-
-    private sealed class ChatAgentFactory : IAgentFactory
-    {
-        public int Calls { get; private set; }
-
-        public AIAgent Create(WorkflowAgentScope scope, IChatClient chatClient, ChatClientAgentOptions? options)
-        {
-            Calls++;
-            return chatClient.AsAIAgent(options ?? new ChatClientAgentOptions());
-        }
-    }
 }

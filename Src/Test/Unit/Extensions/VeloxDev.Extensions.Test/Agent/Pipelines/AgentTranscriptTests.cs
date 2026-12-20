@@ -1,3 +1,4 @@
+﻿using VeloxDev.AI;
 using VeloxDev.AI.Pipelines;
 
 namespace VeloxDev.Extensions.Test.Agent.Pipelines;

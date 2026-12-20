@@ -1,4 +1,4 @@
-using System.Linq;
+﻿using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Demo.ViewModels;
@@ -10,96 +10,6 @@ using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
-
-/// <summary>
-/// A component the author declared is a component the Agent can find.
-/// </summary>
-/// <remarks>
-/// A node written the documented way — <c>[WorkflowBuilder.Node&lt;T&gt;]</c> and nothing else — carries no
-/// <c>[AgentContext]</c> anywhere. The archive side already treats that attribute as "this is a workflow
-/// component"; the agent-context side knew only the interface, which the Workflow generator injects and the
-/// catalog generator therefore cannot see.
-/// </remarks>
-[WorkflowBuilder.Node<NodeHelper<UnannotatedNode>>(workSemaphore: 1)]
-public partial class UnannotatedNode
-{
-    public UnannotatedNode() => InitializeWorkflow();
-}
-
-/// <summary>A plain payload class — no <c>[AgentContext]</c>, not a component, not an enum or a struct.</summary>
-public sealed class PlainPayload
-{
-    /// <summary>Something the model would want described.</summary>
-    public string Note { get; set; } = string.Empty;
-}
-
-/// <summary>A component that exposes <see cref="PlainPayload"/> through an annotated member.</summary>
-[WorkflowBuilder.Node<NodeHelper<PayloadHolderNode>>(workSemaphore: 1)]
-public partial class PayloadHolderNode
-{
-    public PayloadHolderNode() => InitializeWorkflow();
-
-    [AgentContext(AgentLanguages.English, "The payload this node works on.")]
-    [VeloxProperty] private PlainPayload payload = new();
-}
-
-/// <summary>A slot component declared the documented way, and nothing else.</summary>
-/// <remarks>
-/// The four <c>[WorkflowBuilder.*]</c> attributes are the only component declaration a consuming project writes;
-/// the <c>I*Component</c> interface that would otherwise identify the component is injected by another
-/// generator in the same pass, so a generator that scans for the interface cannot see it. Only a
-/// <c>[WorkflowBuilder.Node]</c> fixture existed before this one, which left three of the four declaration
-/// routes unguarded.
-/// </remarks>
-[WorkflowBuilder.Slot<SlotHelper>]
-public partial class ProbeSlot
-{
-    public ProbeSlot() => InitializeWorkflow();
-}
-
-/// <summary>An enum nothing annotates — it is reachable only through the member that declares it.</summary>
-public enum ReachableGrade
-{
-    /// <summary>The lower grade.</summary>
-    Low,
-
-    /// <summary>The higher grade.</summary>
-    High,
-}
-
-/// <summary>A component that declares <see cref="ReachableGrade"/> as a member's type.</summary>
-/// <remarks>
-/// The catalog's second pass exists so the Agent never reads a type name it cannot then look up. An enum with no
-/// <c>[AgentContext]</c> anywhere is the case that depends on it entirely.
-/// </remarks>
-[WorkflowBuilder.Node<NodeHelper<ReachableEnumHolderNode>>(workSemaphore: 1)]
-public partial class ReachableEnumHolderNode
-{
-    public ReachableEnumHolderNode() => InitializeWorkflow();
-
-    [AgentContext(AgentLanguages.English, "The grade this holder selects.")]
-    [VeloxProperty] private ReachableGrade grade = ReachableGrade.Low;
-}
-
-/// <summary>The member shapes a component can declare, each of which has to be discovered its own way.</summary>
-[WorkflowBuilder.Node<NodeHelper<MemberShapeProbeNode>>(workSemaphore: 1)]
-public partial class MemberShapeProbeNode
-{
-    public MemberShapeProbeNode() => InitializeWorkflow();
-
-    /// <summary>A promoted field with no <c>[AgentContext]</c> — described by no table, present in the schema.</summary>
-    [VeloxProperty] private string bare = string.Empty;
-
-    /// <summary>The underscore-prefixed spelling of the same promotion rule.</summary>
-    [AgentContext(AgentLanguages.English, "An underscore-named field, annotated.")]
-    [VeloxProperty] private int _volume;
-
-    /// <summary>Renames this probe; the parameter type is what the Agent has to construct.</summary>
-    [VeloxCommand]
-    [AgentContext(AgentLanguages.English, "Renames the probe.")]
-    [AgentCommandParameter(typeof(string))]
-    public Task Rename(object? parameter, CancellationToken ct) => Task.CompletedTask;
-}
 
 [TestClass]
 public class DiscoveryCoverageTests
@@ -287,9 +197,9 @@ public class DiscoveryCoverageTests
         Assert.AreEqual(nameof(String), command!["p"]?.Value<string>(),
             "and the type [AgentCommandParameter] declared is the column it builds its JSON from");
 
-        var discovered = CommandInvoker.DiscoverCommands(node)
+        var discovered = AgentCommandDiscoverer.DiscoverCommands(node)
             .Single(c => c.Name == "RenameCommand");
-        Assert.AreEqual(typeof(string), discovered.ParameterType,
+        Assert.AreEqual(typeof(string), discovered.ParameterClrType,
             "the descriptor the toolkit runs from carries the same type as a literal");
     }
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -11,6 +11,7 @@ using Newtonsoft.Json.Linq;
 using VeloxDev.AI;
 using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Safety;
+using VeloxDev.AI.Tools;
 using VeloxDev.AI.Sessions;
 using VeloxDev.AI.Skills;
 using VeloxDev.AI.SubAgents;
@@ -103,11 +104,6 @@ public class AiFunctionReviewFixesTests
     }
 
     // ── sub-agent permission snapshot ──
-
-    private sealed class FixedModeProvider(AgentPermissionMode mode) : IAgentPermissionModeProvider
-    {
-        public AgentPermissionMode? GetMode() => mode;
-    }
 
     [TestMethod]
     public async Task ChildInheritsTheParentsNarrowedMode_WithoutReReadingTheGraphProvider()
@@ -203,11 +199,6 @@ public class AiFunctionReviewFixesTests
 
     // ── cancellation before the UI callback starts ──
 
-    private sealed class InlineContext : SynchronizationContext
-    {
-        public override void Post(SendOrPostCallback d, object? state) => d(state);
-    }
-
     [TestMethod]
     public void CancelledCall_DoesNotRunTheToolBodyAfterCancellation()
     {
@@ -218,7 +209,15 @@ public class AiFunctionReviewFixesTests
             return "ok";
         }), "ProbeTool");
         var pipeline = new ToolPipeline(marshalTo: () => new InlineContext());
-        var wrapped = new TrackedAIFunction(inner, pipeline);
+        var wrapped = new TrackedAIFunction(
+            inner, pipeline, null,
+            new AgentToolDescriptor
+            {
+                Name = "ProbeTool",
+                Source = new AgentToolSource(AgentToolSourceKind.Custom),
+                PermissionCategory = AgentActionCategory.Read,
+                BudgetBucket = AgentToolBudgetBucket.Read,
+            });
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -356,17 +355,17 @@ public class AiFunctionReviewFixesTests
     // ── patcher rejects slot enumerators without [SlotSelectors] ──
 
     [TestMethod]
-    public void ComponentPatcher_RejectsASlotEnumeratorWithoutSlotSelectors()
+    public void AgentPropertyPatcher_RejectsASlotEnumeratorWithoutSlotSelectors()
     {
         var tree = new TreeDefaultViewModel();
         var node = new TestPortProviderNode();
         tree.GetHelper().CreateNode(node);
 
-        var result = Parse(ComponentPatcher.ApplyPatch(node, """{"Any":{}}"""));
-        var detail = (result["details"] as JArray)!.Single()!;
+        var result = AgentPropertyPatcher.Apply(node, """{"Any":{}}""", WorkflowPropertyPatchPolicy.Instance);
+        var detail = result.Items.Single();
 
-        Assert.AreEqual("rejected", detail["status"]?.Value<string>(), result.ToString());
-        StringAssert.Contains(detail["reason"]?.Value<string>() ?? string.Empty, "SetEnumSlotCollection");
+        Assert.AreEqual("rejected", detail.Status, result.Message);
+        StringAssert.Contains(detail.Reason ?? string.Empty, "SetEnumSlotCollection");
     }
 
     // ── validation ──
@@ -474,9 +473,11 @@ public class AiFunctionReviewFixesTests
 
         var skills = new SkillScope().WithSource(new FileSkillSource(root));
         skills.Refresh();
-        var read = new SkillAgentToolkit(skills).CreateTools().Single(t => t.Name == "read_skill_resource");
+        var read = new SkillAgentToolkit(skills)
+            .CreateTools(new ToolPipeline(), null).OfType<AIFunction>()
+            .Single(t => t.Name == "read_skill_resource");
 
-        var result = Parse(SubAgentFixture.InvokeTool((AIFunction)read,
+        var result = Parse(SubAgentFixture.InvokeTool(read,
             ("skillName", "disk-skill"), ("relativePath", "references/leak.md")));
 
         Assert.AreEqual("error", result["status"]?.Value<string>(), result.ToString());

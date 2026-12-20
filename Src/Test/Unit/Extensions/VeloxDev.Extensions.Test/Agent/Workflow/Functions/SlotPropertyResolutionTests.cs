@@ -21,7 +21,7 @@ namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 /// The live consequence was a report from a real session: <c>EnumSelectorNodeViewModel.InputSlot</c> was missing
 /// from <c>ListSlotProperties</c>, absent from the property-to-slot map (<c>GetNodeDetail</c> showed the slot with
 /// no <c>prop</c>), and every name-based connect attempt on it failed — while the slot was sitting right there.
-/// The same missing flag also left <c>ComponentPatcher</c> willing to assign over a slot property, which is the
+/// The same missing flag also left <c>AgentPropertyPatcher</c> willing to assign over a slot property, which is the
 /// one path that bypasses <c>CreateSlotCommand</c>.
 /// </para>
 /// <para>
@@ -172,7 +172,8 @@ public class SlotPropertyResolutionTests
         var patch = Json(WorkflowToolInvoker.Invoke(scope, "PatchNodeProperties",
             ("nodeIndex", 0), ("jsonPatch", """{"InputSlot":null}""")));
 
-        var detail = ((JArray)patch["details"]!).Single(d => d!["property"]!.Value<string>() == "InputSlot");
+        var detail = ((JArray)((JObject)patch["details"]!)["items"]!)
+            .Single(d => d!["property"]!.Value<string>() == "InputSlot");
         Assert.AreEqual("rejected", detail!["status"]?.Value<string>(),
             "a slot is created by its command, never assigned: " + patch);
     }

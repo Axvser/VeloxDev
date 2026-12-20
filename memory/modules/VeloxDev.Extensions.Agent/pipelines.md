@@ -1,4 +1,4 @@
-# VeloxDev.Extensions.Agent — 事件管线与 transcript
+﻿# VeloxDev.Extensions.Agent — 事件管线与 transcript
 
 > 代码：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Pipelines/` + `Agent/TrackedAIFunction.cs`。
 
@@ -20,7 +20,7 @@
 
 ## 二、为什么「阶段抛异常不能让 run 失败」是硬约束
 
-**工具调用的 publish 发生在 `TrackedAIFunction` 的 `try` 里面**（`TrackedAIFunction.InvokeCoreInnerAsync`）。那个 `catch` 把任何异常变成**工具的 error 结果**（`TrackedAIFunction.Error` 的信封 `{"status":"error","message":…}`）。于是：一个**只是在画界面**的 stage 抛异常，会让模型收到「你的工具失败了」，而工具其实成功了。
+**工具调用的 publish 发生在 `TrackedAIFunction` 的 `try` 里面**（`TrackedAIFunction.InvokeCoreInnerAsync`）。那个 `catch` 把任何异常变成**工具的标准错误信封**（`TrackedAIFunction.Envelope` 输出 `{"status":"error","code":"unexpected","message":…}`）。于是：一个**只是在画界面**的 stage 抛异常，会让模型收到「你的工具失败了」，而工具其实成功了。
 
 所以每个 stage 被 `try/catch` 单独包住（`AgentPipeline.InvokeAsync` 的 try/catch），失败**跳过链的剩余部分**并走 `StageFailed` 上报。
 
@@ -78,7 +78,7 @@
 
 - **围栏长度按正文里最长的连续反引号串 + 1 算**（`FenceLength`），下限 3。CommonMark 在遇到第一行「反引号数 ≥ 开围栏」时就闭合 —— 模型思考里写 ` ``` ` 是常态，固定 3 个会被内容自己提前闭合，把**后续整个对话**吞进代码块。`chat` 面板的正文里还有工具载荷的代码围栏，所以外层同样按 `FenceLength(body)` 加长。
 - **info string 里的反引号被剔除**（`FenceInfo` 用于普通围栏，`ChatLabel` 用于面板标签）。它由宿主提供，一个反引号会并进开围栏、把开围栏拉得比闭围栏长，于是**永远闭合不了**。面板标签还不能含 `]` —— `chat` 围栏按 `]` 切分组，早闭合会让后面整段变成「组间有文本」的错误。
-- **工具的「结局」徽标取 `AgentToolOutcome`，不靠标签里的字推断**：`Succeeded` → `done`，`Failed` / `Refused` → `error`。标签写成 `工具 {ToolName} · {Outcome}`，类别、人名与结局各归各的。
+- **工具的「结局」徽标取 `AgentToolOutcome`，不靠标签里的字推断**：`Succeeded` → `done`，`Failed` / `Refused` / `Cancelled` → `error`。标签写成 `工具 {ToolName} · {Outcome}`，类别、人名与结局各归各的。
 
 **`ToPlainTextLines()` 一行不动，也不给它对称的 options**：它的「一个条目一行」是一份**契约**而非形状（`ToPlainTextLines` 的文档注释），宿主靠 `Count ==` + `SequenceEqual` 同步、再按前缀解析回角色；推理在那儿早就是 `[Thinking] …` 行。
 ---

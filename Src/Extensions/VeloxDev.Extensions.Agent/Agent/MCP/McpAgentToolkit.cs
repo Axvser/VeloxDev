@@ -3,6 +3,8 @@ using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Safety;
+using VeloxDev.AI.Tools;
+using VeloxDev.AI.Workflow.Functions;
 using VeloxDev.Serialization;
 using System;
 using System.Collections.Generic;
@@ -32,29 +34,38 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     private readonly IReadOnlyList<McpServerConfiguration> _servers = servers ?? [];
 
     /// <summary>
-    /// Names of the management tools, in registration order. Exposed so a host composing several tool
-    /// sources can classify them without repeating the literals.
-    /// <para>
-    /// Every scope registers all of these, granted view aside — a host can rely on the whole list without
-    /// asking. The two that change what software runs on this machine used to appear only on a rung of a
-    /// ladder of their own; what may run is now the session's permission mode and the host's rules, decided at
-    /// call time and named in the refusal. A granted view (see <see cref="McpScope.CreateGrantedView"/>)
-    /// registers only the reading tools — see <see cref="ReadToolNames"/>.
-    /// </para>
+    /// The management tools, in registration order, and the read-only subset derived from their descriptors.
     /// </summary>
-    public static readonly string[] ToolNames =
+    public static readonly AgentToolDescriptor[] ManagementDescriptors =
     [
-        ListName, LoadName, UnloadName, DescribeName, AddToolName, SetArgumentsName,
-        ListResourcesName, ReadResourceName, ListPromptsName, GetPromptName,
+        Management(ListName, AgentActionCategory.Read, AgentToolBudgetBucket.Read),
+        Management(LoadName, AgentActionCategory.Curate, AgentToolBudgetBucket.Write),
+        Management(UnloadName, AgentActionCategory.Curate, AgentToolBudgetBucket.Write),
+        Management(DescribeName, AgentActionCategory.Read, AgentToolBudgetBucket.Read),
+        Management(AddToolName, AgentActionCategory.Curate, AgentToolBudgetBucket.Write),
+        Management(SetArgumentsName, AgentActionCategory.Curate, AgentToolBudgetBucket.Write),
+        Management(ListResourcesName, AgentActionCategory.Read, AgentToolBudgetBucket.Read),
+        Management(ReadResourceName, AgentActionCategory.Read, AgentToolBudgetBucket.Read),
+        Management(ListPromptsName, AgentActionCategory.Read, AgentToolBudgetBucket.Read),
+        Management(GetPromptName, AgentActionCategory.Read, AgentToolBudgetBucket.Read),
     ];
 
-    /// <summary>
-    /// The management tools that only read: they ask a connected server a question and change nothing here or
-    /// on the server. A composing host classifies these as query calls, so they do not spend a mutation budget
-    /// and do not mark a workflow dirty.
-    /// </summary>
-    public static readonly string[] ReadToolNames =
-        [ListName, DescribeName, ListResourcesName, ReadResourceName, ListPromptsName, GetPromptName];
+    /// <summary>Names of the management tools, in registration order.</summary>
+    public static string[] ToolNames => [.. ManagementDescriptors.Select(d => d.Name)];
+
+    /// <summary>Names of the management tools that only read.</summary>
+    public static string[] ReadToolNames => [.. ManagementDescriptors
+        .Where(d => d.PermissionCategory == AgentActionCategory.Read)
+        .Select(d => d.Name)];
+
+    private static AgentToolDescriptor Management(string name, AgentActionCategory category, AgentToolBudgetBucket budget)
+        => new()
+        {
+            Name = name,
+            Source = new AgentToolSource(AgentToolSourceKind.McpManagement),
+            PermissionCategory = category,
+            BudgetBucket = budget,
+        };
 
     /// <summary>Loads the host's pre-registered servers by name.</summary>
     public const string LoadName = "LoadMcpServers";
@@ -75,9 +86,9 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     /// <param name="toolName">The name the tool is registered under.</param>
     /// <returns>The category.</returns>
     internal static AgentActionCategory CategoryOf(string toolName)
-        => Array.Exists(ReadToolNames, name => string.Equals(name, toolName, StringComparison.OrdinalIgnoreCase))
-            ? AgentActionCategory.Read
-            : AgentActionCategory.Curate;
+        => ManagementDescriptors.FirstOrDefault(
+               d => string.Equals(d.Name, toolName, StringComparison.OrdinalIgnoreCase))?.PermissionCategory
+           ?? AgentActionCategory.Curate;
 
     /// <summary>
     /// The names a host writes its rules against when the answer depends on the <i>arguments</i> rather than
@@ -128,51 +139,72 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     /// using. Neither is a decision a background child gets to make, so neither tool exists on its scope.
     /// </para>
     /// </summary>
-    public IList<AITool> CreateTools()
+    /// <summary>Builds the management registrations for the shared tool registry.</summary>
+    public IReadOnlyList<AgentToolRegistration> BuildRegistrations()
     {
-        var tools = new List<AITool> { AIFunctionFactory.Create(ListServers, ListName) };
-
+        var functions = new Dictionary<string, AIFunction>(StringComparer.OrdinalIgnoreCase)
+        {
+            [ListName] = AIFunctionFactory.Create(ListServers, ListName),
+            [DescribeName] = AIFunctionFactory.Create(DescribeServer, DescribeName),
+            [ListResourcesName] = AIFunctionFactory.Create(ListResources, ListResourcesName),
+            [ReadResourceName] = AIFunctionFactory.Create(ReadResource, ReadResourceName),
+            [ListPromptsName] = AIFunctionFactory.Create(ListPrompts, ListPromptsName),
+            [GetPromptName] = AIFunctionFactory.Create(GetPrompt, GetPromptName),
+        };
         if (!_scope.IsGrantedView)
         {
-            tools.Add(AIFunctionFactory.Create(LoadServers, LoadName));
-            tools.Add(AIFunctionFactory.Create(UnloadServer, UnloadName));
+            functions[LoadName] = AIFunctionFactory.Create(LoadServers, LoadName);
+            functions[UnloadName] = AIFunctionFactory.Create(UnloadServer, UnloadName);
+            functions[AddToolName] = AIFunctionFactory.Create(AddServer, AddToolName);
+            functions[SetArgumentsName] = AIFunctionFactory.Create(SetServerArguments, SetArgumentsName);
         }
 
-        tools.Add(AIFunctionFactory.Create(DescribeServer, DescribeName));
-
-        // Resources and prompts are reads of a connected server, so every scope gets them — including a
-        // granted view. They are not server tools: a server that exposes only resources has no tools to
-        // expose, and without these it would be invisible to the model.
-        tools.Add(AIFunctionFactory.Create(ListResources, ListResourcesName));
-        tools.Add(AIFunctionFactory.Create(ReadResource, ReadResourceName));
-        tools.Add(AIFunctionFactory.Create(ListPrompts, ListPromptsName));
-        tools.Add(AIFunctionFactory.Create(GetPrompt, GetPromptName));
-
-        // Both write tools are always registered, and what may run is decided at call time by the session's
-        // permission mode and the host's rules. They used to appear only on a host-opened rung of a ladder of
-        // their own, which meant a model that hit the ceiling could say nothing better than "the host must
-        // change a setting" — and the user had no setting in front of them.
-        if (!_scope.IsGrantedView)
-        {
-            tools.Add(AIFunctionFactory.Create(AddServer, AddToolName));
-            tools.Add(AIFunctionFactory.Create(SetServerArguments, SetArgumentsName));
-        }
-
-        return tools;
+        return [.. ManagementDescriptors
+            .Where(d => functions.ContainsKey(d.Name))
+            .Select(d => new AgentToolRegistration(d, functions[d.Name]))];
     }
 
+    /// <summary>Builds registrations for the tools exported by all connected MCP servers.</summary>
+    public IReadOnlyList<AgentToolRegistration> BuildServerRegistrations()
+    {
+        var registrations = new List<AgentToolRegistration>();
+        foreach (var (server, tool) in _scope.LoadedToolsByServer)
+        {
+            if (tool is not AIFunction function)
+                throw new AgentToolRegistrationException(
+                    $"MCP tool '{tool.Name}' from server '{server}' is not an AIFunction.", tool.Name, []);
+
+            var canonical = AgentToolNameEncoding.ForMcp(server, function.Name);
+            var descriptor = new AgentToolDescriptor
+            {
+                Name = canonical,
+                RawName = function.Name,
+                Source = new AgentToolSource(AgentToolSourceKind.McpServer, server),
+                PermissionCategory = AgentActionCategory.Execute,
+                BudgetBucket = AgentToolBudgetBucket.Write,
+            };
+            registrations.Add(new AgentToolRegistration(
+                descriptor, new AgentToolAliasFunction(function, canonical)));
+        }
+        return registrations;
+    }
+
+    /// <summary>Builds the management and connected-server registrations together.</summary>
+    public IReadOnlyList<AgentToolRegistration> BuildAllRegistrations()
+        => [.. BuildRegistrations(), .. BuildServerRegistrations()];
+
+    /// <summary>Creates the management tools, unwrapped.</summary>
+    public IList<AITool> CreateTools()
+        => [.. BuildRegistrations().Select(registration => (AITool)registration.Function)];
+
     /// <summary>
-    /// Creates the management tools wrapped so that every call obeys <paramref name="policy"/> —
-    /// marshalled onto the host's thread, gated, and reported afterwards. This is what a context provider
-    /// contributes; registering the unwrapped set by hand gets none of it.
+    /// Creates the management tools wrapped so that every call obeys <paramref name="tools"/>.
     /// </summary>
     public IList<AITool> CreateTools(ToolPipeline tools, AgentPipeline? pipeline = null)
     {
         if (tools is null) throw new ArgumentNullException(nameof(tools));
-        return [.. CreateTools().Select(tool =>
-            tool is AIFunction function
-                ? (AITool)new TrackedAIFunction(function, tools, pipeline, CategoryOf(tool.Name), ManagementSource)
-                : tool)];
+        return [.. new AgentToolRegistry(BuildRegistrations())
+            .SelectTools(WorkflowToolCategory.All, _ => true, tools, pipeline)];
     }
 
     /// <summary>
@@ -297,18 +329,28 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
 
         var tools = await _scope.AddAsync(config, ct);
         var status = _scope.Status.Servers.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (tools.Length == 0)
+            throw new AgentToolException(
+                AgentToolErrorCodes.Failed,
+                $"'{name}' could not be connected: {status?.Error ?? "unknown error"}.",
+                new Dictionary<string, object?>
+                {
+                    ["server"] = name,
+                    ["runMode"] = mode.ToString(),
+                    ["toolCount"] = 0,
+                    ["state"] = status?.State.ToString(),
+                    ["error"] = status?.Error,
+                });
 
         return new VeloxJsonObject
         {
-            ["status"] = tools.Length > 0 ? "ok" : "error",
+            ["status"] = "ok",
             ["server"] = name,
             ["runMode"] = mode.ToString(),
             ["toolCount"] = tools.Length,
             ["state"] = status?.State.ToString(),
             ["error"] = status?.Error,
-            ["message"] = tools.Length > 0
-                ? $"'{name}' connected — its {tools.Length} tool(s) are available now."
-                : $"'{name}' could not be connected. See 'error'.",
+            ["message"] = $"'{name}' connected — its {tools.Length} tool(s) are available now.",
         }.ToJson();
     }
 
@@ -387,22 +429,31 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         var applied = await _scope.ReconfigureAsync(reconfigured, ct);
         var status = _scope.Status.Servers.FirstOrDefault(
             s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (applied == false)
+            throw new AgentToolException(
+                AgentToolErrorCodes.Failed,
+                $"'{name}' could not be reached with the new arguments; the connection that was serving is still in use: {status?.Error ?? "unknown error"}.",
+                new Dictionary<string, object?>
+                {
+                    ["server"] = name,
+                    ["applied"] = false,
+                    ["state"] = status?.State.ToString(),
+                    ["error"] = status?.Error,
+                });
 
         return new VeloxJsonObject
         {
-            ["status"] = applied == false ? "error" : "ok",
+            ["status"] = "ok",
             ["server"] = name,
             ["arguments"] = VeloxJsonValue.From(arguments),
-            // Whether the new arguments are in force NOW — false both when the server is not connected and when
-            // the attempt failed. "An attempt was made" is a different question, and the message answers it.
+            // Whether the new arguments are in force NOW — false when the server is not connected.
             ["applied"] = applied == true,
             ["state"] = status?.State.ToString(),
             ["error"] = status?.Error,
             ["message"] = applied switch
             {
                 null => $"'{name}' is registered but not connected — the new arguments take effect when it is next loaded.",
-                true => $"'{name}' restarted with the new launch arguments.",
-                _ => $"'{name}' could not be reached with the new arguments; the connection that was serving is still in use. See 'error'.",
+                _ => $"'{name}' restarted with the new launch arguments.",
             },
         }.ToJson();
     }
@@ -418,7 +469,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
                c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
 
     private static string Error(string message)
-        => new VeloxJsonObject { ["status"] = "error", ["message"] = message }.ToJson();
+        => throw new AgentToolException(AgentToolErrorCodes.Failed, message);
 
     /// <summary>
     /// Exports a connected MCP server's tool capabilities as plain prompts — each tool's name and
@@ -433,19 +484,15 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         // A server switched off by the host still has its tools loaded, but they are not offered to the
         // model — describing them here would advertise a capability this turn does not carry.
         if (!_scope.IsServerEnabled(serverName))
-            return new VeloxJsonObject
-            {
-                ["status"] = "error",
-                ["message"] = $"Server '{serverName}' is switched off by host policy; its tools are not offered. The host can switch it back on.",
-            }.ToJson();
+            throw new AgentToolException(
+                AgentToolErrorCodes.PolicyDisabled,
+                $"Server '{serverName}' is switched off by host policy; its tools are not offered. The host can switch it back on.");
 
         var tools = _scope.GetServerTools(serverName);
         if (tools.Count == 0)
-            return new VeloxJsonObject
-            {
-                ["status"] = "error",
-                ["message"] = $"Server '{serverName}' has no loaded tools (not connected).",
-            }.ToJson();
+            throw new AgentToolException(
+                AgentToolErrorCodes.NotReady,
+                $"Server '{serverName}' has no loaded tools (not connected).");
 
         var arr = new VeloxJsonArray();
         foreach (var tool in tools)
@@ -795,23 +842,23 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
                 foreach (var element in (VeloxJsonArray)VeloxJsonValue.Parse(namesJson!))
                 {
                     if ((element as VeloxJsonScalar)?.AsString() is not { } name || string.IsNullOrWhiteSpace(name))
-                        return new VeloxJsonObject
-                        {
-                            ["status"] = "error",
-                            ["message"] = "Every element of 'namesJson' must be a server name string.",
-                        }.ToJson();
+                        throw new AgentToolException(
+                            AgentToolErrorCodes.InvalidArgument,
+                            "Every element of 'namesJson' must be a server name string.");
                     names.Add(name);
                 }
                 subset = _servers.Where(s => names.Contains(s.Name)).ToArray();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not AgentToolException)
             {
-                return new VeloxJsonObject { ["status"] = "error", ["message"] = $"Invalid names JSON: {ex.Message}" }.ToJson();
+                throw new AgentToolException(
+                    AgentToolErrorCodes.InvalidArgument, $"Invalid names JSON: {ex.Message}", null, ex);
             }
         }
 
         if (subset.Count == 0)
-            return new VeloxJsonObject { ["status"] = "error", ["message"] = "No matching server(s) to load." }.ToJson();
+            throw new AgentToolException(
+                AgentToolErrorCodes.NotFound, "No matching server(s) to load.");
 
         var tools = await _scope.LoadAsync(subset, ct);
         var servers = new VeloxJsonArray();

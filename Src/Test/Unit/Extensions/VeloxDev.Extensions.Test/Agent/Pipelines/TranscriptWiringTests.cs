@@ -1,5 +1,6 @@
 ﻿using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Threading.Tasks;
+using VeloxDev.AI;
 using VeloxDev.AI.MCP;
 using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Workflow;
@@ -56,7 +57,7 @@ public class TranscriptWiringTests
         scope.WithTranscript(transcript);
 
         await scope.Pipeline.PublishAsync(
-            new AgentToolCallCompleted("ListNodes", "{}", AgentToolOutcome.Succeeded, System.TimeSpan.Zero));
+            new AgentToolCallCompleted("ListNodes", "{}", AgentToolOutcome.Succeeded, System.TimeSpan.Zero, true));
 
         Assert.HasCount(1, transcript.Entries);
         Assert.AreEqual(System.Enum.Parse<AgentTranscriptRole>("ToolCall"), transcript.Entries[0].Role);

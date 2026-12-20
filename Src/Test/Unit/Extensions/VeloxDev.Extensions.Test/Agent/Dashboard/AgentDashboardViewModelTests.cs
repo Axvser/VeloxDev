@@ -8,6 +8,7 @@ using VeloxDev.AI.Dashboard;
 using VeloxDev.AI.MCP;
 using VeloxDev.AI.Skills;
 using VeloxDev.AI.SubAgents;
+using VeloxDev.AI.Tools;
 using VeloxDev.AI.Workflow;
 using VeloxDev.AI.Workflow.Functions;
 using VeloxDev.Extensions.Test.Agent.SubAgents;
@@ -218,7 +219,7 @@ public class AgentDashboardViewModelTests
 
         // Invoke it through the MCP provider's own tool list, which is what the model would call.
         var tool = new McpAgentContextProvider(mcp, scope.CreateToolkit().Tools, scope.Pipeline)
-            .BuildContext().Tools!.Single(t => t.Name == "server_tool");
+            .BuildContext().Tools!.Single(t => t.Name == AgentToolNameEncoding.ForMcp("seeded", "server_tool"));
         ((AIFunction)tool).InvokeAsync(new AIFunctionArguments(), CancellationToken.None)
             .AsTask().GetAwaiter().GetResult();
 
@@ -364,7 +365,7 @@ public class AgentDashboardViewModelTests
         Assert.IsEmpty(mcp.LoadedTools, "a switched-off server contributes nothing");
         Assert.IsEmpty(
             new McpAgentContextProvider(mcp, scope.CreateToolkit().Tools, scope.Pipeline).BuildContext().Tools!
-                .Where(t => t.Name.StartsWith("server_tool", StringComparison.Ordinal)).ToArray());
+                .Where(t => t.Name.StartsWith("mcp__seeded__", StringComparison.Ordinal)).ToArray());
         Assert.Contains("disabled by host", mcp.BuildInventoryBlock());
 
         server.IsEnabled = true;
@@ -455,28 +456,6 @@ public class AgentDashboardViewModelTests
     // ── Threading ───────────────────────────────────────────────────────────
 
     /// <summary>A context that owns one thread and installs itself there, like a dispatcher.</summary>
-    private sealed class SingleThreadContext : SynchronizationContext, IDisposable
-    {
-        private readonly System.Collections.Concurrent.BlockingCollection<(SendOrPostCallback, object?)> _queue = [];
-
-        public int ThreadId { get; private set; }
-
-        public SingleThreadContext()
-        {
-            var thread = new Thread(() =>
-            {
-                ThreadId = Environment.CurrentManagedThreadId;
-                SetSynchronizationContext(this);
-                foreach (var (callback, state) in _queue.GetConsumingEnumerable()) callback(state);
-            })
-            { IsBackground = true, Name = "dashboard-context" };
-            thread.Start();
-            SpinWait.SpinUntil(() => ThreadId != 0, TimeSpan.FromSeconds(5));
-        }
-
-        public override void Post(SendOrPostCallback d, object? state) => _queue.Add((d, state));
-        public void Dispose() => _queue.CompleteAdding();
-    }
 
     [TestMethod]
     public void ScopeChangesFromAnotherThread_ReachThePanelOnTheBoundThread()

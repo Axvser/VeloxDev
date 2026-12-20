@@ -1,4 +1,4 @@
-## ⚠️ Command-First Rule
+﻿## ⚠️ Command-First Rule
 
 **Structural mutations go through the framework's command/undo pipeline.** Do NOT call Helper methods directly or set command-backed properties via reflection. The pipeline dispatches on the UI thread and synchronizes the view; it feeds the undo stack only for operations that record history — position, size and channel writes do not. Bypassing the tools causes invisible changes. A custom property with no backing command is the one exception — `PatchNodeProperties` / `PatchComponentById` write it directly.
 
@@ -68,9 +68,9 @@ Node execution has one terminal path: **`INodeHelper.ReceiveAsync(ITaskContext, 
 
 ### Handling Connection Failure
 
-- When the response contains `"status":"rejected"`, **do NOT retry with the same arguments**.
-- Inspect the `reasons` field to diagnose channel incompatibility or `ValidateConnection` constraints.
-- If the response includes `senderProperty` / `receiverProperty`, switch to `ConnectByProperty` immediately.
+- When the error envelope has `code: "connection_rejected"`, **do NOT retry with the same arguments**.
+- Inspect `details.reasons` to diagnose channel incompatibility or `ValidateConnection` constraints.
+- If `details` includes `senderProperty` / `receiverProperty`, switch to `ConnectByProperty` immediately.
 
 ## AgentContext Property Rule
 

@@ -1,6 +1,6 @@
-# VeloxDev.Extensions.Agent — 框架原生能力
+﻿# VeloxDev.Extensions.Agent — 框架原生能力
 
-> 代码：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/WorkflowAgentScope.cs` 的「框架自带的能力 provider」区。
+> 代码：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的「框架自带的能力 provider」区。
 > 宿主接线：`Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs`（`WithTodoTracking` / `WithAgentModes`）。
 > 测试：`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Workflow/AgentCapabilityProvidersTests.cs`。
 
@@ -41,7 +41,7 @@
 
 | 没做的事 | 为什么 |
 |---|---|
-| **不用 `TrackedAIFunction` 包它们的工具** | 这些工具来自框架自带的 provider，根本不经过 `WorkflowAgentToolkit.CreateAllTools()`，所以没有东西需要编组到宿主线程、没有东西该计入调用预算、也没有东西该标脏。（对比 `ResetToolCallLimit`：它由 `CreateAllTools` 注册、**确实**被 `TrackedAIFunction` 包（`CreateAllTools` 里 `ResetToolCallLimit` 的注册、`T` 的包装），只是 `AccountAsync` 里用 `IsBudgetTool` 把它排除在记账之外（`AccountAsync` 的 `IsBudgetTool` 分支）—— 两者只是「不计入预算」这一点相同，包装方式不同。） |
+| **不用 `TrackedAIFunction` 包它们的工具** | 这些工具来自框架自带的 provider，不经过 `WorkflowAgentScope.BuildToolRegistry`，所以没有东西需要编组到宿主线程、没有东西计入调用预算、也没有东西该标脏。对比 `ResetToolCallLimit`：它的描述符 `BudgetBucket = None`，仍由注册表包装与闸门放行，`AccountAsync` 因 `BudgetBucket.None` 不调 `Spend`。 |
 | **不把 `TodoProvider` / `AgentModeProvider` 的 `StateKeys` 改成每 scope 一个** | 它们的 key 是框架写死的常量（实测就是 `TodoProvider` / `AgentModeProvider`）。框架在同一个 agent 上撞 key 时会抛，**那正是想要的失败**：一个 agent 不该挂两个待办 provider |
 | **不在 `CreateContextProviders()` 之外自己 new 一遍** | 同一个 provider 挂两次 = 同一套工具与文本各送两遍。框架的并集**不按名去重**（`WorkflowAgentContextProvider` 的类注释）。`WithTodoTracking` 把实例存在字段里，`CreateContextProviders()` 复用它 —— 所以 `scope.Todo` 与组合里那一个是**同一个对象** |
 
@@ -67,7 +67,7 @@
 
 ## 五、加第四条原生能力时要动的地方
 
-1. `WorkflowAgentScope.cs` 的「框架自带的能力 provider」区加一个 `private AIContextProvider? _xxx;` 字段 + 一个 `public WorkflowAgentScope WithXxx(...)` 方法，方法里**只 new 一次**并存进字段。
+1. `WorkflowAgentScope` 的「框架自带的能力 provider」区加一个 `private AIContextProvider? _xxx;` 字段 + 一个 `public WorkflowAgentScope WithXxx(...)` 方法，方法里**只 new 一次**并存进字段。
 2. 同一个文件 `CreateContextProviders()` 里按语义选位置插入（改历史的排最前，纯贡献文本/工具的排 `_mcpProvider` 之后）。
 3. `BumpVersion()` —— `Version` 的文档写的是「everything this scope can be configured with」，挂一个 provider 确实改变了模型看到的东西。
 4. **核它是不是 `[Experimental]`**：是的话把引用圈进 `#pragma warning disable MAAI001`，并且别让它出现在公开签名里。

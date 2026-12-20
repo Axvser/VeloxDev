@@ -39,7 +39,7 @@ public sealed class ToolPipeline(Func<AgentTranscript?>? transcript = null, Func
     /// message refuses it, and the tool is not invoked. What a tool is allowed to do at all is decided here,
     /// and so are call budgets.
     /// </summary>
-    public Func<ToolInvocation, string?>? Refuse { get; set; }
+    public Func<ToolInvocation, AgentToolError?>? Refuse { get; set; }
 
     /// <summary>
     /// Consulted after <see cref="Refuse"/> and before a tool runs, for calls the owner wants a human to
@@ -52,7 +52,7 @@ public sealed class ToolPipeline(Func<AgentTranscript?>? transcript = null, Func
     /// dialog is already on the thread the dialog belongs to.
     /// </para>
     /// </summary>
-    public Func<ToolInvocation, CancellationToken, ValueTask<string?>>? Confirm { get; set; }
+    public Func<ToolInvocation, CancellationToken, ValueTask<AgentToolError?>>? Confirm { get; set; }
 
     /// <summary>
     /// The cap on a tool result's text, resolved per call, or <c>null</c>/<c>0</c> for no cap. A result over
@@ -86,13 +86,13 @@ public sealed class ToolPipeline(Func<AgentTranscript?>? transcript = null, Func
     /// <summary>
     /// Asks the gate whether this call may run. Returns the refusal, or <c>null</c> to allow it.
     /// </summary>
-    internal string? CheckRefusal(ToolInvocation invocation) => Refuse?.Invoke(invocation);
+    internal AgentToolError? CheckRefusal(ToolInvocation invocation) => Refuse?.Invoke(invocation);
 
     /// <summary>
     /// Asks the human gate whether this call may run. Returns the refusal, or <c>null</c> to allow it.
     /// </summary>
-    internal ValueTask<string?> CheckConfirmationAsync(ToolInvocation invocation, CancellationToken cancellationToken)
-        => Confirm is null ? new ValueTask<string?>((string?)null) : Confirm(invocation, cancellationToken);
+    internal ValueTask<AgentToolError?> CheckConfirmationAsync(ToolInvocation invocation, CancellationToken cancellationToken)
+        => Confirm is null ? new ValueTask<AgentToolError?>((AgentToolError?)null) : Confirm(invocation, cancellationToken);
 
     /// <inheritdoc />
     public async ValueTask OnEventAsync(

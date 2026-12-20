@@ -1,4 +1,4 @@
-using Newtonsoft.Json.Linq;
+﻿using Newtonsoft.Json.Linq;
 using System;
 using System.Linq;
 using System.Threading.Tasks;
@@ -262,7 +262,7 @@ public class SubAgentNarrowingTests
 
         var reply = JObject.Parse(fx.Invoke("SpawnSubAgent", ("task", "   ")));
 
-        Assert.AreEqual("refused", (string?)reply["status"]);
+        Assert.AreEqual("error", (string?)reply["status"]);
         Assert.AreEqual(0, fx.Rows.Count, "a refused spawn leaves no row behind");
     }
 

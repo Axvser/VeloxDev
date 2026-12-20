@@ -1,4 +1,4 @@
-# VeloxDev.Extensions.Agent — 子代理子系统
+﻿# VeloxDev.Extensions.Agent — 子代理子系统
 
 > 代码：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/SubAgents/`（命名空间 `VeloxDev.AI.SubAgents`）。
 > 账本：`Agent/Workflow/Functions/ToolCallLedger.cs`（`internal` 类型，跨子代理与 Workflow 两侧）。
@@ -68,7 +68,7 @@
 ① 省略 `allowedTools` ⇒ 关停循环看不见它们 ⇒ 全部留开，孩子**能**派发；
 ② 点名 `allowedTools` ⇒ 那段 `foreach (SubAgentAgentToolkit.ToolNames)` 把它们全关掉，孩子**不能**派发；
 ③ 模型点名 `SpawnSubAgent` ⇒ 不在 `available` 里 ⇒ 被当成「本代理没有这个工具」丢进 `dropped`。
-合起来就是：**模型只有在「没想过自己授予了什么」时才派得动，而它一旦认真考虑并点名，就派不动了**，而且它问也问不出所以然 —— 这是「agent 不积极创建子代理 / 子代理不再创建子代理」的结构性成因，不是提示词写坏了。修法是把这五个并进 `everyName`（`TrySpawn` 里并入五个工具名那段），于是 `TrySpawn` 末尾那个循环成为**唯一**的关停点 —— 再加一段专用循环就是冗余。五个工具在 `BuildQueryToolNames` 里已归只读，因此走继承分支 ⇒ **孩子的默认面就含这五个**，孙代理默认成立。
+合起来就是：**模型只有在「没想过自己授予了什么」时才派得动，而它一旦认真考虑并点名，就派不动了**，而且它问也问不出所以然 —— 这是「agent 不积极创建子代理 / 子代理不再创建子代理」的结构性成因，不是提示词写坏了。修法是把这五个并进 `everyName`（`TrySpawn` 里并入五个工具名那段），于是 `TrySpawn` 末尾那个循环成为**唯一**的关停点 —— 再加一段专用循环就是冗余。五个工具在 `SubAgentAgentToolkit.BuildRegistrations` 里都标 `BudgetBucket.Read`，因此走继承分支 ⇒ **孩子的默认面就含这五个**，孙代理默认成立。
 
 **MCP 名字漏在 `everyName` 之外时，症状就是「MCP 子工具被判定为失败」**（`TrySpawn` 里并入 MCP 工具名那段）：模型点名一个父开着、孩子也够得着的 MCP 工具时，它不在 `available` 里，回报的是 `{name}: not available to this agent, or switched off by the host`（`TrySpawn` 的 `dropped` 文案）。这与上面五个名字是同一个病：**`everyName` 少收一个来源，那个来源就只能在「省略时留着、点名时被判不存在」之间二选一**。守卫是 `NamingAnMcpTool_IsNotARefusal`（点名不进 `dropped`、确实在孩子的 `McpSurfaceOf` 里、`IsToolEnabled` 为真）与 `AWhitelistThatOmitsAnMcpTool_TakesItOffTheChildsSurface`。
 
@@ -78,7 +78,7 @@
 
 省略 `allowedTools` = 继承父**当前启用的全部**（`TrySpawn` 的继承分支），**含变更类**：`CreateNode` / `DeleteNode` / `ExecuteNode` / `ExecuteCommandOnNode` 都在里面。传 `[]` = **一个工具都不给**，与省略不是一回事（`SubAgentRequest.AllowedTools` 的注释 `SubAgentRequest.AllowedTools` 与 `SubAgentNarrowingTests` 里那条断言）。
 
-`IsQueryOnlyTool` 不存在；底层的只读集合仍在：`BuildQueryToolNames()` 建出 `QueryToolNames`，`IsQueryTool` 读它。
+预算与权限由 `AgentToolDescriptor` 的 `BudgetBucket` / `PermissionCategory` 决定；不再有按名字查的只读集合。
 
 孩子拿到的每一个名字，都必须在**它自己的** scope 上存在且可调用。两条推论：
 ① 五个管理工具、技能工具、MCP 工具的名字都要进 `everyName`（上表），否则关停循环与授权清单对不上；
@@ -197,12 +197,12 @@
 | 账本字段 / 公开读法 | `WorkflowAgentToolkit._ledger`、`Ledger` |
 | 预算判定顺序 | `CheckInvocation` |
 | 记账 / 重置 / 用量 | `AccountAsync`、`ResetToolCallLimit`（`_ledger.ResetChain()`）、`CallUsage` |
-| 五个名字并入只读集合（与技能工具同一段） | `BuildQueryToolNames` |
+| 五个工具的描述符统一 `BudgetBucket.Read` | `SubAgentAgentToolkit.BuildRegistrations` |
 | 自定义工具分组（可继承的前提） | `_customToolGroups`、`AppendCustomToolPrompt`、`GrantCustomToolsTo` |
 
 **`CheckInvocation` 的顺序是有讲究的**：逃生舱（`ResetToolCallLimit` 无条件放行）→ 禁用 → 权限模式拒绝 → **根锅（总数与对应读/写档）→ 本层额度 → 读/写分档（`Bypass` 下整段跳过）** → token 上限。根锅排在**本层之前**，它更硬、且是模型唯一绕不过去的墙；报错时必须指名对的那堵墙，否则模型会围绕错误的限制做推理。根 scope 上这条**跳过**（`CheckInvocation` 里跳过根锅的那段），不然同一个计数器会对同一个上限报两次。`DescribeExhaustedLimit` 走同一套根/本层判定，根 ceiling 已耗尽时孩子调重置会把它报给用户。禁用判定排在最前，所以「被关掉的工具」永远赢 —— 这是宿主能对孩子单独关掉一把工具的唯一入口（`TrySpawn` 末尾那个循环），而**它不对任何一类工具做无条件关停**（没有 `NoChildMayHold`，§四）。token 计数经 `WorkflowAgentScope.ShareTokenUsageWith` 与父共用，`CheckInvocation` 沿 `TokenBudgetParent` 检查各层 `MaxTokens`。
 
-**五个工具在预算上全部计入只读**（`BuildQueryToolNames` 把 `SubAgentAgentToolkit.ToolNames` 并进 `QueryToolNames`）：spawn/wait/cancel 既不改图，也只该花读预算。`ASpawnIsAQuery_AndSoIsNotChargedToTheMutationBudget` 连「读预算花光时 spawn 会被拒」一起钉住。权限分类按动作分开：`SpawnSubAgent` 为 `Execute`，`WaitSubAgents` / `GetSubAgentResult` / `ListSubAgents` 为 `Read`，`CancelSubAgent` 为 `Interact`（`SubAgentAgentToolkit.CategoryOf`）。
+**五个工具在预算上全部计入只读**（`SubAgentAgentToolkit.BuildRegistrations` 给每个描述符设 `BudgetBucket.Read`）：spawn/wait/cancel 既不改图，也只该花读预算。`ASpawnIsAQuery_AndSoIsNotChargedToTheMutationBudget` 连「读预算花光时 spawn 会被拒」一起钉住。权限分类按动作分开：`SpawnSubAgent` 为 `Execute`，`WaitSubAgents` / `GetSubAgentResult` / `ListSubAgents` 为 `Read`，`CancelSubAgent` 为 `Interact`；`WaitSubAgents` 另设 `TakesTreeGate = false`。
 
 **唯一不取树门的是 `WaitSubAgents`**（`SubAgentAgentToolkit.CreateTools(ToolPipeline, AgentPipeline)` 里 `gated: !IsWaitTool(...)` 传给 `TrackedAIFunction`）：它要等孩子跑完，而孩子继续跑就要取同一道门（`ToolGate`）；持门等待只能等到超时。它不读写图，放行是安全的。同理，`SpawnSubAgent` 的 `autoMarkDirty` 参数不起作用（`Description` 写明「ignored」）。
 
@@ -317,7 +317,7 @@ WorkflowView.axaml(253,22): Avalonia error AVLN2000: Unable to resolve property 
 
 ## 九、扩展点与捷径
 
-**加第六个管理工具**：`SubAgentAgentToolkit` 加方法 + `CreateAllTools` 里 `AIFunctionFactory.Create(Xxx, ToolNames[n])` + 把名字加进 `ToolNames`（`BuildQueryToolNames` 会自动跟上，只读预算分类靠这一条）+ 在 `BuildPromptContext` 里按需说一句（它按 `CreateTools()` 的实际结果分叉，被宿主关掉的工具不会被广告）。
+**加第六个管理工具**：`SubAgentAgentToolkit` 加方法 + 把名字加进 `ToolNames` + 在 `BuildRegistrations()` 里 `AIFunctionFactory.Create(Xxx, ToolNames[n])` 并配描述符（预算桶、权限分类、是否取树门）+ 在 `BuildPromptContext` 里按需说一句。
 
 **让每次 spawn 选模型**：`SubAgentScope.ForClientFactory(Func<string?, IChatClient>, instructions)`，或者用「两个参数」的构造函数 `SubAgentScope(Func<WorkflowAgentScope, string?, AIAgent>)`；`SpawnSubAgent` 的 `model` 参数原样交给工厂，`null` 表示宿主默认。库不校验模型名 —— 工厂抛出的异常会落到孩子的 `Failed` 行上，这正是「宿主没注册这个名字」该有的反馈。一个参数的构造函数继续存在，等价于忽略模型。
 

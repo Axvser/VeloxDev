@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.AI;
 using System.Linq;
 using System.Threading;
+using VeloxDev.AI;
 using VeloxDev.AI.MCP;
 
 namespace VeloxDev.Extensions.Test.Agent.MCP;
@@ -126,8 +127,9 @@ public class McpServerSwitchTests
         scope.SetServerEnabled("seeded", false);
 
         var args = new AIFunctionArguments { ["serverName"] = "seeded" };
-        var result = describe.InvokeAsync(args, CancellationToken.None).AsTask().GetAwaiter().GetResult()?.ToString() ?? "";
-        StringAssert.Contains(result, "switched off by host policy");
+        var error = Assert.ThrowsExactly<AgentToolException>(
+            () => describe.InvokeAsync(args, CancellationToken.None).AsTask().GetAwaiter().GetResult());
+        StringAssert.Contains(error.Message, "switched off by host policy");
     }
 
     [TestMethod]

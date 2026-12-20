@@ -1,11 +1,14 @@
-using Microsoft.Extensions.AI;
+﻿using Microsoft.Extensions.AI;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json.Linq;
 using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using VeloxDev.AI;
 using VeloxDev.AI.MCP;
+
+using VeloxDev.Extensions.Test.Agent;
 
 namespace VeloxDev.Extensions.Test.Agent.MCP;
 
@@ -18,11 +21,18 @@ public class McpAgentToolkitTests
 {
     private static string Invoke(AITool tool, params (string Name, object? Value)[] args)
     {
-        var callArgs = new AIFunctionArguments();
-        foreach (var (n, v) in args)
-            callArgs[n] = v;
-        var result = ((AIFunction)tool).InvokeAsync(callArgs, CancellationToken.None).AsTask().GetAwaiter().GetResult();
-        return result?.ToString() ?? string.Empty;
+        try
+        {
+            var callArgs = new AIFunctionArguments();
+            foreach (var (n, v) in args)
+                callArgs[n] = v;
+            var result = ((AIFunction)tool).InvokeAsync(callArgs, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+            return result?.ToString() ?? string.Empty;
+        }
+        catch (AgentToolException ex)
+        {
+            return TestToolCalls.Envelope(ex);
+        }
     }
 
     /// <summary>

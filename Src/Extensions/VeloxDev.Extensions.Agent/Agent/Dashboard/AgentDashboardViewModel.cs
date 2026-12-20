@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using VeloxDev.AI.MCP;
+using VeloxDev.AI.Tools;
 using VeloxDev.AI.Skills;
 using VeloxDev.AI.SubAgents;
 using VeloxDev.AI.Workflow;
@@ -125,6 +126,15 @@ public sealed partial class AgentDashboardViewModel : IDisposable
     {
         var member = AllMembers().FirstOrDefault(
             m => string.Equals(m.Name, toolName, StringComparison.OrdinalIgnoreCase));
+        if (member is null && toolName.StartsWith("mcp__", StringComparison.Ordinal))
+        {
+            foreach (var server in McpServers)
+            {
+                member = server.Tools.FirstOrDefault(t => string.Equals(
+                    AgentToolNameEncoding.ForMcp(server.Name, t.Name), toolName, StringComparison.OrdinalIgnoreCase));
+                if (member is not null) break;
+            }
+        }
         member?.RecordCall(DateTime.Now);
         OnPropertyChanged(nameof(CallSummary));
     }

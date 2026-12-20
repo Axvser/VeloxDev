@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO.Pipelines;
 using System.Linq;
 using System.Threading;
@@ -8,7 +8,10 @@ using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Newtonsoft.Json.Linq;
+using VeloxDev.AI;
 using VeloxDev.AI.MCP;
+
+using VeloxDev.Extensions.Test.Agent;
 
 namespace VeloxDev.Extensions.Test.Agent.MCP;
 
@@ -114,15 +117,22 @@ public class McpReadSuccessTests
 
     private static string Invoke(McpScope scope, string toolName, params (string Name, object? Value)[] args)
     {
-        var tool = new McpAgentToolkit(scope, []).CreateTools()
-            .OfType<AIFunction>()
-            .Single(t => string.Equals(t.Name, toolName, StringComparison.OrdinalIgnoreCase));
-        var aiArgs = new AIFunctionArguments();
-        foreach (var (name, value) in args)
-            if (value is not null) aiArgs[name] = value;
+        try
+        {
+            var tool = new McpAgentToolkit(scope, []).CreateTools()
+                .OfType<AIFunction>()
+                .Single(t => string.Equals(t.Name, toolName, StringComparison.OrdinalIgnoreCase));
+            var aiArgs = new AIFunctionArguments();
+            foreach (var (name, value) in args)
+                if (value is not null) aiArgs[name] = value;
 
-        var result = tool.InvokeAsync(aiArgs, CancellationToken.None).AsTask().GetAwaiter().GetResult();
-        return result?.ToString() ?? string.Empty;
+            var result = tool.InvokeAsync(aiArgs, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+            return result?.ToString() ?? string.Empty;
+        }
+        catch (AgentToolException ex)
+        {
+            return TestToolCalls.Envelope(ex);
+        }
     }
 
     [TestMethod]

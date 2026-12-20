@@ -1,10 +1,12 @@
-using Microsoft.Extensions.AI;
+﻿using Microsoft.Extensions.AI;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.AI;
 using VeloxDev.AI.Pipelines;
+using VeloxDev.AI.Safety;
+using VeloxDev.AI.Tools;
 using VeloxDev.AI.Workflow;
 using VeloxDev.WorkflowSystem;
 
@@ -18,16 +20,6 @@ namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 public class ToolGateTests
 {
     /// <summary>Records the dirty marks the toolkit makes after a call.</summary>
-    private sealed class CountingHelper : TreeHelper<TreeDefaultViewModel>
-    {
-        public int DirtyMarks { get; private set; }
-
-        public override void MarkDirty()
-        {
-            DirtyMarks++;
-            base.MarkDirty();
-        }
-    }
 
     private static (WorkflowAgentScope Scope, CountingHelper Helper) NewScope()
     {
@@ -113,8 +105,8 @@ public class ToolGateTests
         var tools = new ToolPipeline { ToolGate = () => scope.TreeGate };
         Func<string> body = () => "ok";
         var probe = AIFunctionFactory.Create(body, "GateProbe");
-        var gated = new TrackedAIFunction(probe, tools);
-        var ungated = new TrackedAIFunction(probe, tools, gated: false);
+        var gated = new TrackedAIFunction(probe, tools, null, ReadDescriptor("GateProbe"));
+        var ungated = new TrackedAIFunction(probe, tools, null, ReadDescriptor("GateProbe") with { TakesTreeGate = false });
 
         var lease = await scope.TreeGate.EnterAsync(ToolAccess.Exclusive, CancellationToken.None);
         try
@@ -140,7 +132,7 @@ public class ToolGateTests
         using var legacy = new SemaphoreSlim(1, 1);
         var tools = new ToolPipeline { MutationGate = () => legacy };
         Func<string> body = () => "ok";
-        var gated = new TrackedAIFunction(AIFunctionFactory.Create(body, "LegacyProbe"), tools);
+        var gated = new TrackedAIFunction(AIFunctionFactory.Create(body, "LegacyProbe"), tools, null, ReadDescriptor("LegacyProbe"));
 
         await legacy.WaitAsync();
         try
@@ -154,4 +146,13 @@ public class ToolGateTests
             legacy.Release();
         }
     }
+
+    private static AgentToolDescriptor ReadDescriptor(string name)
+        => new()
+        {
+            Name = name,
+            Source = new AgentToolSource(AgentToolSourceKind.Custom),
+            PermissionCategory = AgentActionCategory.Read,
+            BudgetBucket = AgentToolBudgetBucket.Read,
+        };
 }

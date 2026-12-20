@@ -1,4 +1,4 @@
-# VeloxDev.Extensions.Agent — Skills 子系统
+﻿# VeloxDev.Extensions.Agent — Skills 子系统
 
 > 代码：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Skills/`。
 > 内置技能语料：`Resources/Workflow/en/Skills/*.md`（CompilerUsage / ConnectionValidation / DiscoveryFlow / NodeCreation / OperationOrdering / SlotEnumerator / SmartLayout 等）。
@@ -80,8 +80,8 @@
 `SkillAgentToolkit.ToolNames` = `["ListSkills","load_skill","UnloadSkill","read_skill_resource"]`。
 
 - 工具名故意用 Agent Skills 约定的 `load_skill` / `read_skill_resource`（下划线而非 Pascal），其余是 Pascal。
-- **这组名字必须被工作流工具包读到**：`WorkflowAgentToolkit.BuildQueryToolNames` 把它们整体并进「只读」集合，于是技能工具**无论从哪来**（宿主注册的 or provider 贡献的）都**计入读预算**。在这里加一个新工具名，只读分类会自动跟上。
-- `CreateTools()` 不包装，`CreateTools(ToolPipeline, AgentPipeline?)` 包装。provider 用的是**后者**（`SkillAgentContextProvider.BuildContext`），所以从 provider 走出来的技能工具同样受预算闸门管。
+- **工具元数据来自 `SkillAgentToolkit.BuildRegistrations()`**：四个描述符都是 `PermissionCategory = Read`、`BudgetBucket = Read`、`Source = Skill`。组合进工作流 scope 时由 `WorkflowAgentScope.BuildToolRegistry` 收录并拒绝重名；独立 `SkillScope` provider 在 `contributeTools = true` 时自带同一组描述符。
+- `CreateTools()` 不包装，`CreateTools(ToolPipeline, AgentPipeline?)` 经 `AgentToolRegistry.SelectTools` 包装。独立 provider 用后者贡献工具；组合时 provider 传 `contributeTools: false`，由工作流 provider 统一包装。
 
 ---
 
@@ -110,10 +110,10 @@
 | 在 `SetEnabled` 之外直接改 `Status.Skills[i].IsEnabled` | `Version` 不自增 ⇒ provider 不重渲染。注意 `SkillMemberViewModel`（Dashboard）就是**故意**不直写这个属性的，见 `dashboard.md` |
 | 用 `ConfigureAwait(false)` / 线程池线程切开关 | `Find` 读的是 `ObservableCollection`；`SetEnabled` 的查找被刻意放在编组块里（`SetEnabled` 的 `RunOnUI` 块） |
 | 让 provider **无条件**贡献 `BuildEmbeddedBlock` | 骨架已经带过语料时（宿主先取骨架后 `WithSkills`）每篇技能文档进两遍。要按 `embeddedCorpusDelivered` 分叉到 `BuildWithdrawnBlock` —— 见 §一末 |
-| 改 `SkillAgentToolkit.ToolNames` 之外另起一套技能工具名 | 那些名字不会被 `BuildQueryToolNames` 收进去 ⇒ 计成写操作 |
+| 改 `SkillAgentToolkit.ToolNames` 而不改 `BuildRegistrations()` | 工具名与描述符不一致会让 `AgentToolRegistry` 构造失败 |
 
 ---
 
 ## 七、死面
 
-本目录**没有零调用者的成员**。需要留意的是 `Agent/Skills/` 与 `Agent/Workflow/Functions/` 共享的一个约定：`WorkflowAgentToolkit.BuildQueryToolNames` 是把 `SkillAgentToolkit.ToolNames` 接进只读集合的唯一一处（`WorkflowAgentToolkit.BuildQueryToolNames` 里并入技能工具名的那段），它排在字面量集合之后 —— 重名时字面量赢；`SubAgentScope.TrySpawn` 也直接读 `SkillAgentToolkit.ToolNames` 建关停名单（见 `sub-agents.md` §3.1）。
+本目录**没有零调用者的成员**。`SkillAgentToolkit.ToolNames` 仍是四把技能工具名的唯一列表，`SubAgentScope.TrySpawn` 与授权逻辑会读它；分类和预算则来自 `BuildRegistrations()` 的描述符。

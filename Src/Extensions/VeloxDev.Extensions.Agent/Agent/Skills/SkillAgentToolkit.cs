@@ -1,6 +1,8 @@
 ﻿using Microsoft.Extensions.AI;
 using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Safety;
+using VeloxDev.AI.Tools;
+using VeloxDev.AI.Workflow.Functions;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -49,30 +51,44 @@ public sealed class SkillAgentToolkit(SkillScope scope)
     public static readonly string[] ToolNames =
         ["ListSkills", "load_skill", "UnloadSkill", "read_skill_resource"];
 
-    /// <summary>Creates the skill management tools, unwrapped.</summary>
-    public IList<AITool> CreateTools()
+    /// <summary>Builds the skill toolkit's registrations for the shared tool registry.</summary>
+    public IReadOnlyList<AgentToolRegistration> BuildRegistrations()
     {
-        return
-        [
+        var functions = new AIFunction[]
+        {
             AIFunctionFactory.Create(ListSkills, ToolNames[0]),
             AIFunctionFactory.Create(LoadSkill, ToolNames[1]),
             AIFunctionFactory.Create(UnloadSkill, ToolNames[2]),
             AIFunctionFactory.Create(ReadSkillResource, ToolNames[3]),
-        ];
+        };
+        var result = new AgentToolRegistration[ToolNames.Length];
+        for (var i = 0; i < ToolNames.Length; i++)
+        {
+            result[i] = new AgentToolRegistration(
+                new AgentToolDescriptor
+                {
+                    Name = ToolNames[i],
+                    Source = new AgentToolSource(AgentToolSourceKind.Skill),
+                    PermissionCategory = AgentActionCategory.Read,
+                    BudgetBucket = AgentToolBudgetBucket.Read,
+                },
+                functions[i]);
+        }
+        return result;
     }
 
+    /// <summary>Creates the skill management tools, unwrapped.</summary>
+    public IList<AITool> CreateTools()
+        => [.. BuildRegistrations().Select(registration => (AITool)registration.Function)];
+
     /// <summary>
-    /// Creates the skill management tools wrapped so that every call obeys <paramref name="policy"/> —
-    /// marshalled onto the host's thread, gated, and reported afterwards. This is what a context provider
-    /// contributes; registering the unwrapped set by hand gets none of it.
+    /// Creates the skill management tools wrapped so that every call obeys <paramref name="tools"/>.
     /// </summary>
     public IList<AITool> CreateTools(ToolPipeline tools, AgentPipeline? pipeline = null)
     {
         if (tools is null) throw new ArgumentNullException(nameof(tools));
-        return [.. CreateTools().Select(tool =>
-            tool is AIFunction function
-                ? (AITool)new TrackedAIFunction(function, tools, pipeline, AgentActionCategory.Read)
-                : tool)];
+        return [.. new AgentToolRegistry(BuildRegistrations())
+            .SelectTools(WorkflowToolCategory.All, _ => true, tools, pipeline)];
     }
 
     [Description("Lists every discovered skill with its source (Embedded/File), state (NotStarted/Loading/Ready/Error), whether it is currently enabled, its bundled resources (count and the exact paths read_skill_resource accepts), and any error. Also returns aggregate counts. Pure query — call it first to see what is available and what is already switched on. Embedded skills are injected in full when enabled; file skills are advertised only, so use load_skill to read one.")]
@@ -175,5 +191,5 @@ public sealed class SkillAgentToolkit(SkillScope scope)
 
     /// <summary>Shared error envelope: <c>{"status":"error","message":…}</c>.</summary>
     private static string Error(string message)
-        => new VeloxJsonObject { ["status"] = "error", ["message"] = message }.ToJson();
+        => throw new AgentToolException(AgentToolErrorCodes.Failed, message);
 }

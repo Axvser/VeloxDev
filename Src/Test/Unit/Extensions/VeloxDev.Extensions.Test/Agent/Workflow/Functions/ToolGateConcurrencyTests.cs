@@ -1,4 +1,4 @@
-using Microsoft.Extensions.AI;
+﻿using Microsoft.Extensions.AI;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Collections.Generic;
@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.AI;
+using VeloxDev.AI.Tools;
 using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Safety;
 
@@ -46,7 +47,7 @@ public class ToolGateConcurrencyTests
             }
         }, "SlowRead");
 
-        var function = new TrackedAIFunction(probe, tools, category: AgentActionCategory.Read);
+        var function = new TrackedAIFunction(probe, tools, null, ReadDescriptor("probe"));
         var stopwatch = Stopwatch.StartNew();
         await Task.WhenAll(Enumerable.Range(0, Readers).Select(_ => Task.Run(() => InvokeAsync(function))));
         return (stopwatch.ElapsedMilliseconds, max);
@@ -102,7 +103,7 @@ public class ToolGateConcurrencyTests
             return "ok";
         }, "RendezvousRead");
 
-        var function = new TrackedAIFunction(probe, tools, category: AgentActionCategory.Read);
+        var function = new TrackedAIFunction(probe, tools, null, ReadDescriptor("probe"));
         var calls = Enumerable.Range(0, Readers)
             .Select(_ => Task.Run(() => InvokeAsync(function)))
             .ToArray();
@@ -230,4 +231,13 @@ public class ToolGateConcurrencyTests
         var lease = await next.WaitAsync(TimeSpan.FromSeconds(15));
         lease.Dispose();
     }
+
+    private static AgentToolDescriptor ReadDescriptor(string name)
+        => new()
+        {
+            Name = name,
+            Source = new AgentToolSource(AgentToolSourceKind.Custom),
+            PermissionCategory = AgentActionCategory.Read,
+            BudgetBucket = AgentToolBudgetBucket.Read,
+        };
 }
