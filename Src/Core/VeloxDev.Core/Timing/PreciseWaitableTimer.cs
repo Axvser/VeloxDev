@@ -1,0 +1,74 @@
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace VeloxDev.Timing;
+
+// Windows 10 1803+ 的高分辨率可等待定时器：不抬高系统全局时钟粒度，唤醒精度也不受默认 ~15.6ms tick 约束。
+// 其它平台与旧系统上 TryCreate 返回 null，调用方回退到 Thread.Sleep / System.Threading.Timer。
+internal sealed class PreciseWaitableTimer : WaitHandle
+{
+    private const uint CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002;
+    private const uint TIMER_ALL_ACCESS = 0x001F0003;
+
+    private PreciseWaitableTimer(IntPtr handle)
+    {
+        SafeWaitHandle = new SafeWaitHandle(handle, ownsHandle: true);
+    }
+
+    internal static PreciseWaitableTimer? TryCreate()
+    {
+        if (Environment.OSVersion.Platform != PlatformID.Win32NT) return null;
+
+        var handle = CreateWaitableTimerExW(
+            IntPtr.Zero,
+            IntPtr.Zero,
+            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+            TIMER_ALL_ACCESS);
+        return handle == IntPtr.Zero ? null : new PreciseWaitableTimer(handle);
+    }
+
+    // 从调用时刻起等待 duration；成功返回 true，调用方随后 WaitOne。
+    internal bool Arm(TimeSpan duration)
+    {
+        if (SafeWaitHandle.IsClosed) return false;
+
+        var ticks = duration.Ticks;
+        if (ticks <= 0) ticks = 1;
+        var due = -ticks;
+        return SetWaitableTimer(
+            SafeWaitHandle.DangerousGetHandle(),
+            ref due,
+            0,
+            IntPtr.Zero,
+            IntPtr.Zero,
+            false);
+    }
+
+    // 取消尚未到期的定时；已释放时静默返回，线程池回调可能与 Dispose 竞争。
+    internal void Cancel()
+    {
+        if (SafeWaitHandle.IsClosed) return;
+        CancelWaitableTimer(SafeWaitHandle.DangerousGetHandle());
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateWaitableTimerExW(
+        IntPtr lpTimerAttributes,
+        IntPtr lpTimerName,
+        uint dwFlags,
+        uint dwDesiredAccess);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWaitableTimer(
+        IntPtr hTimer,
+        ref long lpDueTime,
+        int lPeriod,
+        IntPtr pfnCompletionRoutine,
+        IntPtr lpArgToCompletionRoutine,
+        [MarshalAs(UnmanagedType.Bool)] bool fResume);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CancelWaitableTimer(IntPtr hTimer);
+}

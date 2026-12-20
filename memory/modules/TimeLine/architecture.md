@@ -115,9 +115,11 @@ LoopChannel
 | 采样 | `_updateSampler.Sample()`，`Delta == TimeSpan.Zero` 就睡 1ms 重来 | `_fixedSampler.Advance(out sample)`，一次可能欠多步，**循环推完** |
 | 每步的 `TotalTime` | 采样器给的 | `(firstStep + i) * stepTicks`——**每步各自的步序号乘步长**，不是把最后一次读数重复 N 遍 |
 | 参数对象 | 一个 `frameArgs`，Update 与 LateUpdate 共用，用完还池 | 每步一个，`ExecuteBehaviorsFixedUpdateSync` 后**立刻**还池 |
-| 尾睡 | `FrameRateControlSync`（墙钟量） | `_fixedSampler.TimeToNextStep` |
+| 尾睡 | 绝对截止网格 `FrameRateControlSync`（墙钟量）：首拍 `frameStart + target`，之后每拍在上一拍截止点加一个周期；迟到超过一个周期才重锚；暂停/零增量时清网格 | 从 `_fixedSampler.TimeToNextStep` 里扣掉本拍回调耗时后睡到步边界 |
 
 **停摆时 park 而不是轮询**：专用线程不能 `await`，同步版直接 `GetAwaiter().GetResult()` 阻塞一条自有线程，换零唤醒；取消能穿透这个等待，因为总线会观察令牌（`FixedUpdateLoop` 里 `if (!_bus.IsAdvancing)` 上方的注释原文）。`Sleep` 按 `MAX_SLEEP_CHUNK_MS = 50` 分块睡（`TickManager.Sleep` 的分块循环）：一次停止在 50ms 内被察觉，而不是等完整个间隔 —— 最低目标帧率下一帧预算有一秒长。
+
+**睡眠原语分平台**：Windows 同步循环用 `PreciseWaitableTimer`（每循环一个高分辨率可等待定时器，不调 `timeBeginPeriod`）；Unix 回退 `PreciseSleep.Sleep`（libc `nanosleep`，因为 `Thread.Sleep(TimeSpan)` 会截成整毫秒）；异步循环两边都用 `PreciseTimerWait`（`Timing` 的共享调度器）。精度由 `TickManagerPrecisionTests` 钉住：60/30 FPS 的均值与 p95、16ms 固定步的 p99 不能出现跨两个 OS tick 的尖刺。
 
 **注册与生命周期全走队列，在更新循环的帧体里结算**（顺序即 `ProcessMainThreadOperations` 的四步）：
 
@@ -215,7 +217,8 @@ ExecuteBehaviorsUpdateSync / LateUpdateSync
 | 帧体顺序 / 生命周期落点 | `TimeLine/TickManager.cs` 的 `ProcessMainThreadOperations` 与 `UpdateLoop` |
 | Update 与 LateUpdate 的调用点、`Handled` 的检查 | `TickManager.cs` 的三个 `ExecuteBehaviors*Sync` |
 | 「本帧传出去什么」 | `TickManager.cs` 的 `CreateFrameEventArgs` |
-| 目标帧率怎么生效 | `TickManager.cs` 的 `ProcessConfigChanges` + `FrameRateControlSync`（墙钟） |
+| 目标帧率怎么生效 | `TickManager.cs` 的 `ProcessConfigChanges` + `FrameRateControlSync`（墙钟 + 绝对截止网格） |
+| 等待原语与精度（Windows / Unix） | `Timing/PreciseWaitableTimer.cs`、`Timing/PreciseSleep.cs`、`Timing/PreciseTimerWait.cs`；测试 `TickManagerPrecisionTests` |
 | FixedUpdate 的步长与补步 | `TickManager.cs` 的 `FixedUpdateLoop` + `Timing/CompensatingTimeSampler.cs` |
 | 暂停/倍速（channel 级） | `TickManager.cs` 的 `LoopChannel.Pause`/`Resume`/`SetTimeScale`，实现全在 `Timing/TimeSourceCore.cs` |
 | 线程名字/优先级/是否用线程 | `TickManager.cs` 的 `LoopChannel.Start`、`TickManager.UseAsyncLoop` |

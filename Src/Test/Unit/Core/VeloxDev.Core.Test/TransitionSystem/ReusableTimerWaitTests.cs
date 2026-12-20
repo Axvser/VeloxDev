@@ -201,8 +201,10 @@ public class ReusableTimerWaitTests
             $"{Iterations} waits: reusable={reusableBest}B ({reusableBest / (double)Iterations:F1}B/wait), " +
             $"Task.Delay={delayBest}B ({delayBest / (double)Iterations:F1}B/wait)");
 
+        // 整进程计数会被并行跑的其他用例噪声垫高（单独跑是 0B），所以钉的是量级：等待路径必须远低于
+        // Task.Delay 的每等待分配，掉回旧路径就会撞破这条界。
         Assert.IsTrue(
-            reusableBest < delayBest,
+            reusableBest * 8 <= delayBest,
             $"{Iterations} waits: reusable={reusableBest}B, Task.Delay={delayBest}B");
     }
 
