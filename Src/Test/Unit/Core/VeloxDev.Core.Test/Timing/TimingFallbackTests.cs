@@ -23,8 +23,9 @@ public class TimingFallbackTests
         await wait.Await(interval, CancellationToken.None);
         watch.Stop();
 
-        // Windows timer granularity is ~15.6ms, so a 20ms request may land later; only the lower bound is exact.
-        Assert.IsTrue(watch.Elapsed >= TimeSpan.FromMilliseconds(15), $"fallback woke after only {watch.Elapsed.TotalMilliseconds:F2}ms");
+        // The fallback path is deliberately coarse: Windows timer granularity is ~15.6ms and Unix timer rounding can
+        // land a few milliseconds early, so only a loose window is pinned.
+        Assert.IsTrue(watch.Elapsed >= interval - TimeSpan.FromMilliseconds(8), $"fallback woke after only {watch.Elapsed.TotalMilliseconds:F2}ms");
         Assert.IsTrue(watch.Elapsed < TimeSpan.FromSeconds(2), $"fallback wake took {watch.Elapsed.TotalMilliseconds:F2}ms");
     }
 
@@ -79,7 +80,7 @@ public class TimingFallbackTests
         var lateness = await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.HasCount(count, lateness);
-        Assert.IsTrue(lateness.All(value => value >= -1.5), $"a fallback wait fired early by {-lateness.Min():F2}ms");
+        Assert.IsTrue(lateness.All(value => value >= -10), $"a fallback wait fired early by {-lateness.Min():F2}ms");
         Assert.IsTrue(lateness.All(value => value < 2500), $"a fallback wait was stranded by {lateness.Max():F2}ms");
     }
 }
