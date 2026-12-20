@@ -7,6 +7,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -14,6 +15,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.AI.MCP;
 using VeloxDev.AI.Safety;
+using VeloxDev.AI.Sessions;
 using VeloxDev.AI.Skills;
 using VeloxDev.AI.SubAgents;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
@@ -31,7 +33,7 @@ namespace VeloxDev.AI.Workflow.Functions;
 public sealed class WorkflowAgentToolkit : IDisposable
 {
     private readonly WorkflowAgentScope _scope;
-    private readonly WorkflowStateTracker _tracker;
+    private WorkflowStateTracker _tracker;
     private readonly ToolCallLedger _ledger;
     private ITreeComponent Tree => _scope.Tree;
 
@@ -59,6 +61,22 @@ public sealed class WorkflowAgentToolkit : IDisposable
         _scope = scope ?? throw new ArgumentNullException(nameof(scope));
         _tracker = new WorkflowStateTracker(_scope.Tree);
         _ledger = new ToolCallLedger(_scope, outerLedger);
+    }
+
+    // 树被换掉后，绑定旧树的 tracker、编译产物、检查点位置与后台句柄都作废。
+    internal void OnTreeChanged(AgentSessionRouter sessionRouter)
+    {
+        _tracker = new WorkflowStateTracker(_scope.Tree);
+        _lastCompiledGraph = null;
+        _lastCheckpointStore = null;
+        if (_tools is not null) _tools.SessionRouter = sessionRouter;
+
+        var runs = TakeRuns();
+        foreach (var run in runs)
+        {
+            run.Cts.Cancel();
+            run.Dispose();
+        }
     }
 
     /// <summary>
@@ -170,7 +188,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
             T(Redo, nameof(Redo), AgentActionCategory.Edit),
             T(ClearHistory, nameof(ClearHistory), AgentActionCategory.Edit),
             T(LoadWorkflow, nameof(LoadWorkflow), AgentActionCategory.Edit),
-            T(ClearFinishedRuns, nameof(ClearFinishedRuns), AgentActionCategory.Edit));
+            T(ClearFinishedRuns, nameof(ClearFinishedRuns), AgentActionCategory.Read));
 
         // File-backed save/load exist only when the host names a directory. They take a relative path, so the
         // model cannot choose an arbitrary location; a scope without the directory keeps the old surface.
@@ -195,7 +213,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
             // The same run, but handed back as a handle so the Agent can hold / let go / stop / follow it.
             T(StartCompiledWorkflow, nameof(StartCompiledWorkflow), AgentActionCategory.Execute),
             T(ContinueCompiledWorkflow, nameof(ContinueCompiledWorkflow), AgentActionCategory.Execute),
-            T(GetCompiledRunStatus, nameof(GetCompiledRunStatus), AgentActionCategory.Execute),
+            T(GetCompiledRunStatus, nameof(GetCompiledRunStatus), AgentActionCategory.Read),
             T(PauseCompiledRun, nameof(PauseCompiledRun), AgentActionCategory.Execute),
             T(ResumeCompiledRun, nameof(ResumeCompiledRun), AgentActionCategory.Execute),
             T(StopCompiledRun, nameof(StopCompiledRun), AgentActionCategory.Execute));
@@ -255,9 +273,9 @@ public sealed class WorkflowAgentToolkit : IDisposable
         tools.Add(T(ResetToolCallLimit, ResetBudgetToolName, AgentActionCategory.Interact));
 
         foreach (var tool in _scope.CustomTools)
-            tools.Add(WrapTool(tool));
+            tools.Add(WrapTool(tool, AgentActionCategory.Execute));
         foreach (var tool in _scope.QueryOnlyCustomTools)
-            tools.Add(WrapTool(tool));
+            tools.Add(WrapTool(tool, AgentActionCategory.Read));
 
         // Deliberately unfiltered — the switches are applied by CreateTools, which is what the model is
         // shown. Filtering here as well would hide a switched-off tool from a host UI that needs to list it
@@ -271,8 +289,8 @@ public sealed class WorkflowAgentToolkit : IDisposable
     /// developer-registered tools and tools sourced from outside, such as a connected MCP server.
     /// Non-<c>AIFunction</c> tools are returned unchanged.
     /// </summary>
-    internal AITool WrapTool(AITool tool)
-        => tool is AIFunction fn ? new TrackedAIFunction(fn, Tools, _scope.Pipeline) : tool;
+    internal AITool WrapTool(AITool tool, AgentActionCategory category = AgentActionCategory.Execute)
+        => tool is AIFunction fn ? new TrackedAIFunction(fn, Tools, _scope.Pipeline, category) : tool;
 
     private ToolPipeline? _tools;
 
@@ -317,9 +335,38 @@ public sealed class WorkflowAgentToolkit : IDisposable
     /// Agent use this capability", not auditing a particular argument list.
     /// </para>
     /// </summary>
+    private sealed class DecisionBox(PermissionDecision value)
+    {
+        public PermissionDecision Value { get; } = value;
+    }
+
+    // 一次工具调用只评估一次策略：判断为 Ask/Allow 的同一结果同时供 Refuse 与 Confirm 两个钩子使用，
+    // 非幂等的宿主 judge 不会因为两道闸各调一次而给出不同答案。
+    private readonly ConditionalWeakTable<ToolInvocation, DecisionBox> _decisions = new();
+
+    private PermissionDecision EvaluateOnce(ToolInvocation invocation)
+    {
+        if (_decisions.TryGetValue(invocation, out var cached))
+            return cached.Value;
+
+        var decision = _scope.PermissionPolicy.Evaluate(invocation);
+        try
+        {
+            _decisions.Add(invocation, new DecisionBox(decision));
+        }
+        catch (ArgumentException)
+        {
+            // 并发重复评估同一实例时保留先到的那一份。
+            if (_decisions.TryGetValue(invocation, out var existing)) return existing.Value;
+        }
+
+        return decision;
+    }
+
     private async ValueTask<string?> ConfirmMutationAsync(ToolInvocation invocation, CancellationToken cancellationToken)
     {
-        var decision = _scope.PermissionPolicy.Evaluate(invocation);
+        var decision = EvaluateOnce(invocation);
+        _decisions.Remove(invocation);
 
         // Denied calls are already gone by the time this hook runs — this is the second gate, and the policy
         // is evaluated by both so that either hook is correct on its own. Allow is the common case: the mode
@@ -393,7 +440,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
         // ── What the session's mode allows at all ──
         // Before the budget, deliberately: a call the mode refuses must not be described as a budget problem,
         // or the model asks for a larger budget and retries something no budget would have allowed.
-        if (_scope.PermissionPolicy.Evaluate(invocation) == PermissionDecision.Deny)
+        if (EvaluateOnce(invocation) == PermissionDecision.Deny)
             return _scope.DescribePermissionRefusal(invocation);
 
         // ── The call-count budgets ──
@@ -412,18 +459,22 @@ public sealed class WorkflowAgentToolkit : IDisposable
             // where it would be the same counter measured against the same cap and would report one wall as
             // two.
             var root = _ledger.Root;
-            if (!ReferenceEquals(root, _ledger) && root.Owner.MaxToolCalls is { } ceiling)
+            bool isQueryTool = IsQueryTool(toolName);
+            if (!ReferenceEquals(root, _ledger))
             {
-                var (treeSpent, _, _) = root.Usage;
-                if (treeSpent >= ceiling)
+                var (treeSpent, rootRead, rootWrite) = root.Usage;
+                if (root.Owner.MaxToolCalls is { } ceiling && treeSpent >= ceiling)
                     return BudgetRefusal($"The session's tool-call budget ({ceiling}) is spent.");
+                if (isQueryTool && root.Owner.MaxReadToolCalls is { } readCeiling && rootRead >= readCeiling)
+                    return BudgetRefusal($"The session's query tool-call budget ({readCeiling}) is spent.");
+                if (!isQueryTool && root.Owner.MaxWriteToolCalls is { } writeCeiling && rootWrite >= writeCeiling)
+                    return BudgetRefusal($"The session's mutation tool-call budget ({writeCeiling}) is spent.");
             }
 
             var (spent, readCalls, writeCalls) = _ledger.Usage;
             if (_scope.MaxToolCalls.HasValue && spent >= _scope.MaxToolCalls.Value)
                 return BudgetRefusal($"Tool call limit ({_scope.MaxToolCalls.Value}) reached.");
 
-            bool isQueryTool = IsQueryTool(toolName);
             if (!isQueryTool && _scope.MaxWriteToolCalls.HasValue && writeCalls >= _scope.MaxWriteToolCalls.Value)
                 return BudgetRefusal($"Mutation tool call limit ({_scope.MaxWriteToolCalls.Value}) reached.");
             if (isQueryTool && _scope.MaxReadToolCalls.HasValue && readCalls >= _scope.MaxReadToolCalls.Value)
@@ -432,8 +483,12 @@ public sealed class WorkflowAgentToolkit : IDisposable
 
         // A token cap is a cap on the whole run, not on one kind of call. It is checked last because a
         // call-count refusal is more actionable, and the model should hear the narrower wall first.
-        if (_scope.MaxTokens.HasValue && _scope.TotalTokens >= _scope.MaxTokens.Value)
-            return BudgetRefusal($"Token budget ({_scope.MaxTokens.Value}) reached.");
+        // 子 scope 共享同一计数，并沿父链检查每一层设置的上限。
+        for (var current = _scope; current is not null; current = current.TokenBudgetParent)
+        {
+            if (current.MaxTokens.HasValue && _scope.TotalTokens >= current.MaxTokens.Value)
+                return BudgetRefusal($"Token budget ({current.MaxTokens.Value}) reached.");
+        }
 
         return null;
     }
@@ -464,11 +519,13 @@ public sealed class WorkflowAgentToolkit : IDisposable
             "GetWorkflowState",
             "GetEnumSlotByValue", "GetLinkDetail", "GetNodeStatistics", "ListCreatableTypes",
             "ValidateWorkflow", "SearchForward", "SearchReverse", "SearchAllRelative",
-            "IsConnected", "FindPath", "RequestSelection", "RequestConfirmation", "ResetToolCallLimit",
+            "IsConnected", "FindPath", "RequestSelection", "RequestConfirmation",
+            "EnterPlanMode", "ExitPlanMode", "ResetToolCallLimit",
             "CompileWorkflow", "CompileNodeResult", "InspectPlan", "InspectEngineGraph",
-            "GetCompileStatus", "GetExecutionLog",
+            "GetCompileStatus", "GetExecutionLog", "GetCompiledRunStatus",
             "GetLayoutInfo", "PreviewLayout", "SerializeWorkflow",
             "LocateNode", "LocateSlot", "LocateLink", "ListCompiledRuns",
+            "ClearFinishedRuns",
         };
 
         foreach (var name in SkillAgentToolkit.ToolNames)
@@ -595,6 +652,18 @@ public sealed class WorkflowAgentToolkit : IDisposable
         // shut. Only the token cap can still be reached in that mode.
         if (_scope.PermissionPolicy.Mode != AgentPermissionMode.Bypass)
         {
+            var root = _ledger.Root;
+            if (!ReferenceEquals(root, _ledger))
+            {
+                var (rootSpent, rootRead, rootWrite) = root.Usage;
+                if (root.Owner.MaxToolCalls is { } rootCeiling && rootSpent >= rootCeiling)
+                    parts.Add($"{rootSpent}/{rootCeiling} session tool calls");
+                if (root.Owner.MaxReadToolCalls is { } rootReadCeiling && rootRead >= rootReadCeiling)
+                    parts.Add($"{rootRead}/{rootReadCeiling} session read calls");
+                if (root.Owner.MaxWriteToolCalls is { } rootWriteCeiling && rootWrite >= rootWriteCeiling)
+                    parts.Add($"{rootWrite}/{rootWriteCeiling} session mutating calls");
+            }
+
             if (_scope.MaxToolCalls.HasValue && toolCalls >= _scope.MaxToolCalls.Value)
                 parts.Add($"{toolCalls}/{_scope.MaxToolCalls.Value} tool calls");
             if (_scope.MaxReadToolCalls.HasValue && readCalls >= _scope.MaxReadToolCalls.Value)
@@ -602,8 +671,15 @@ public sealed class WorkflowAgentToolkit : IDisposable
             if (_scope.MaxWriteToolCalls.HasValue && writeCalls >= _scope.MaxWriteToolCalls.Value)
                 parts.Add($"{writeCalls}/{_scope.MaxWriteToolCalls.Value} mutating calls");
         }
-        if (_scope.MaxTokens.HasValue && _scope.TotalTokens >= _scope.MaxTokens.Value)
-            parts.Add($"{_scope.TotalTokens}/{_scope.MaxTokens.Value} tokens");
+
+        for (var current = _scope; current is not null; current = current.TokenBudgetParent)
+        {
+            if (current.MaxTokens.HasValue && _scope.TotalTokens >= current.MaxTokens.Value)
+            {
+                parts.Add($"{_scope.TotalTokens}/{current.MaxTokens.Value} tokens");
+                break;
+            }
+        }
 
         return parts.Count == 0 ? null : string.Join(", ", parts);
     }
@@ -728,7 +804,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
         if (node == null)
             return Error(
                 $"Node '{runtimeId}' not found. Runtime IDs belong to the currently loaded tree; after " +
-                "LoadArchive or a tree replacement, call ListNodes or FindNodes to get the current ID.");
+                "LoadWorkflow / LoadWorkflowFromFile or a tree replacement, call ListNodes or FindNodes to get the current ID.");
         return BuildNodeDetailJson(node, index, maxValueChars);
     }
 
@@ -821,7 +897,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
             return PropertyReadError(
                 runtimeId, propertyName,
                 $"Component '{runtimeId}' was not found. Runtime IDs belong to the currently loaded tree; " +
-                "after LoadArchive or a tree replacement, call ListNodes or FindNodes to get the current ID.");
+                "after LoadWorkflow / LoadWorkflowFromFile or a tree replacement, call ListNodes or FindNodes to get the current ID.");
 
         object? raw = null;
         var found = false;
@@ -1072,7 +1148,8 @@ public sealed class WorkflowAgentToolkit : IDisposable
     {
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
         var n = node;
-        var oldSize = new Size(n.Size.Width, n.Size.Height);
+        var oldWorld = n.GetWorldSize();
+        var oldSize = new Size(oldWorld.Width, oldWorld.Height);
         var newSize = new Size(width, height);
         if (oldSize.Width == newSize.Width && oldSize.Height == newSize.Height)
             return Ok($"Resized {nodeIndex} → ({width},{height}).");
@@ -1211,6 +1288,10 @@ public sealed class WorkflowAgentToolkit : IDisposable
                 new TaskContext(NodeInput.Single(new InputArrival(value: parameter))), cancellationToken, timeoutMs);
             return Ok($"Receive on node {nodeIndex} completed.");
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (OperationCanceledException)
         {
             return Error($"Receive on node {nodeIndex} was cancelled.");
@@ -1236,6 +1317,10 @@ public sealed class WorkflowAgentToolkit : IDisposable
             await WaitForCommandAsync(node.BroadcastCommand, parameter, cancellationToken, timeoutMs);
             return Ok($"Broadcast on node {nodeIndex} completed.");
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             return Error($"Broadcast on node {nodeIndex} failed: {ex.Message}");
@@ -1243,16 +1328,16 @@ public sealed class WorkflowAgentToolkit : IDisposable
     }
 
     [Description("Undoes the last action.")]
-    private string Undo()
+    private async Task<string> Undo(CancellationToken cancellationToken = default)
     {
-        Tree.UndoCommand.Execute(null);
+        await WaitForCommandAsync(Tree.UndoCommand, null, cancellationToken);
         return Ok("Undo.");
     }
 
     [Description("Redoes the last undone action.")]
-    private string Redo()
+    private async Task<string> Redo(CancellationToken cancellationToken = default)
     {
-        Tree.RedoCommand.Execute(null);
+        await WaitForCommandAsync(Tree.RedoCommand, null, cancellationToken);
         return Ok("Redo.");
     }
 
@@ -1329,7 +1414,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
         [Description("A language name; 'Chinese' (or a name containing it) selects Chinese, anything else English.")] string language = "English",
         [Description("Maximum characters of the documentation. 0 = no cap.")] int maxChars = 32768)
     {
-        var lang = language.Contains("Chinese") || language.Contains("chinese")
+        var lang = language is not null && language.Contains("Chinese", StringComparison.OrdinalIgnoreCase)
             ? AgentLanguages.Chinese
             : AgentLanguages.English;
 
@@ -1469,43 +1554,46 @@ public sealed class WorkflowAgentToolkit : IDisposable
     // ────────────────────────── Generic Command Execution ──────────────────────────
 
     [Description("Executes any command on a node by index. Use ListComponentCommands to discover available commands. Disabled by default: the host must allowlist the command via WithAllowedGenericCommands.")]
-    private string ExecuteCommandOnNode(
+    private async Task<string> ExecuteCommandOnNode(
         [Description("Node index.")] int nodeIndex,
         [Description("Command name, e.g. 'ReceiveCommand'. 'Command' suffix optional.")] string commandName,
-        [Description("JSON parameter, or null.")] string? jsonParameter = null)
+        [Description("JSON parameter, or null.")] string? jsonParameter = null,
+        CancellationToken cancellationToken = default)
     {
         if (!_scope.IsGenericCommandAllowed(commandName))
             return Error($"Generic command execution is disabled by host policy. The host must allowlist '{commandName}' via WithAllowedGenericCommands.");
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
-        var result = CommandInvoker.Invoke(node, commandName, jsonParameter);
+        var result = await CommandInvoker.InvokeAsync(node, commandName, jsonParameter, cancellationToken);
         RefreshSlotAnchorsIfEnumSlotNode(node);
         return result;
     }
 
     [Description("Executes any command on a component by runtime ID. Works for nodes, slots, links. Disabled by default: the host must allowlist the command via WithAllowedGenericCommands.")]
-    private string ExecuteCommandById(
+    private async Task<string> ExecuteCommandById(
         [Description("Runtime ID.")] string runtimeId,
         [Description("Command name.")] string commandName,
-        [Description("JSON parameter, or null.")] string? jsonParameter = null)
+        [Description("JSON parameter, or null.")] string? jsonParameter = null,
+        CancellationToken cancellationToken = default)
     {
         if (!_scope.IsGenericCommandAllowed(commandName))
             return Error($"Generic command execution is disabled by host policy. The host must allowlist '{commandName}' via WithAllowedGenericCommands.");
         var component = FindComponentById(runtimeId);
         if (component == null)
             return Error($"Component '{runtimeId}' not found.");
-        var result = CommandInvoker.Invoke(component, commandName, jsonParameter);
+        var result = await CommandInvoker.InvokeAsync(component, commandName, jsonParameter, cancellationToken);
         if (component is INodeComponent cmdNode)
             RefreshSlotAnchorsIfEnumSlotNode(cmdNode);
         return result;
     }
 
     [Description("Creates a node (via CreateNodeCommand — never modify the Nodes collection directly). Width/height: 0 reads the type's default ([DefaultSize]) if declared, else 300×260. Position auto-offsets to avoid overlap. A node whose ports are selector-driven is created with NO ports — its slots exist only once a selector has been set — so configure them with SetEnumSlotCollection before connecting anything to it. ListSlotProperties reporting count:0 on a SlotEnumerator property means exactly that, not that the property is missing.")]
-    private string CreateNode(
+    private async Task<string> CreateNode(
         [Description("Fully-qualified type name.")] string fullTypeName,
         [Description("Left px. Consider existing node positions to avoid overlap.")] double left = 0,
         [Description("Top px. Consider existing node positions to avoid overlap.")] double top = 0,
         [Description("Width px. 0 = type's default size (fallback 300×260). Use GetComponentContext to discover the exact default.")] double width = 0,
-        [Description("Height px. 0 = type's default size (fallback 300×260). Use GetComponentContext to discover the exact default.")] double height = 0)
+        [Description("Height px. 0 = type's default size (fallback 300×260). Use GetComponentContext to discover the exact default.")] double height = 0,
+        CancellationToken cancellationToken = default)
     {
         var type = TypeIntrospector.ResolveType(fullTypeName);
         if (type == null)
@@ -1604,7 +1692,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
             // were set afterwards the node would enter the spatial index with zero-size
             // bounds and miss the viewport check, causing it to never enter VisibleItems.
             node.Size = new Size(width, height);
-            Tree.CreateNodeCommand.Execute(node);
+            await WaitForCommandAsync(Tree.CreateNodeCommand, node, cancellationToken);
             var result = new VeloxJsonObject
             {
                 ["status"] = "ok",
@@ -1619,6 +1707,10 @@ public sealed class WorkflowAgentToolkit : IDisposable
                 result["repositioned"] = true;
             return result.ToJson();
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             return Error($"Failed to create node: {ex.Message}");
@@ -1626,12 +1718,15 @@ public sealed class WorkflowAgentToolkit : IDisposable
     }
 
     [Description("Creates a dynamic slot on a node via CreateSlotCommand. Only use when the node does NOT already define typed slot properties (e.g. InputSlot/OutputSlot) — those are auto-created by source generator.")]
-    private string CreateSlotOnNode(
+    private async Task<string> CreateSlotOnNode(
         [Description("Node index.")] int nodeIndex,
         [Description("Fully-qualified slot type name.")] string fullSlotTypeName,
-        [Description("Channel: 'None','OneTarget','OneSource','OneBoth','MultipleTargets','MultipleSources','MultipleBoth'.")] string channel = "OneBoth")
+        [Description("Channel: 'None','OneTarget','OneSource','OneBoth','MultipleTargets','MultipleSources','MultipleBoth'.")] string channel = "OneBoth",
+        CancellationToken cancellationToken = default)
     {
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
+        if (!TryParseDefinedEnum(channel, out SlotChannel ch))
+            return Error($"Invalid channel '{channel}'. Valid: {string.Join(", ", SelectorLabels(typeof(SlotChannel)))}.");
 
         var type = TypeIntrospector.ResolveType(fullSlotTypeName);
         if (type == null)
@@ -1647,15 +1742,18 @@ public sealed class WorkflowAgentToolkit : IDisposable
         try
         {
             var slot = (ISlotComponent)slotAccessor.Create();
-            if (Enum.TryParse<SlotChannel>(channel, true, out var ch))
-                slot.Channel = ch;
-            node.CreateSlotCommand.Execute(slot);
+            slot.Channel = ch;
+            await WaitForCommandAsync(node.CreateSlotCommand, slot, cancellationToken);
             return new VeloxJsonObject
             {
                 ["status"] = "ok",
                 ["id"] = GetComponentId(slot),
                 ["si"] = node.Slots.IndexOf(slot),
             }.ToJson();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -1745,13 +1843,16 @@ public sealed class WorkflowAgentToolkit : IDisposable
     }
 
     [Description("Adds a new slot to a collection property on a node (e.g. OutputSlots). The slot is created via the node's CreateSlotComponent infrastructure and registered through the node's CreateSlotCommand (the native slot-mount path).")]
-    private string AddSlotToCollection(
+    private async Task<string> AddSlotToCollection(
         [Description("Node index.")] int nodeIndex,
         [Description("Name of the slot collection property, e.g. 'OutputSlots'.")] string propertyName,
         [Description("Fully-qualified slot type name.")] string fullSlotTypeName,
-        [Description("Channel: 'None','OneTarget','OneSource','OneBoth','MultipleTargets','MultipleSources','MultipleBoth'.")] string channel = "MultipleBoth")
+        [Description("Channel: 'None','OneTarget','OneSource','OneBoth','MultipleTargets','MultipleSources','MultipleBoth'.")] string channel = "MultipleBoth",
+        CancellationToken cancellationToken = default)
     {
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
+        if (!TryParseDefinedEnum(channel, out SlotChannel ch))
+            return Error($"Invalid channel '{channel}'. Valid: {string.Join(", ", SelectorLabels(typeof(SlotChannel)))}.");
         var prop = FindProperty(node, propertyName);
         if (prop is null) return Error($"Property '{propertyName}' not found on {AgentTypeNames.SimpleOf(node)}.");
         // 枚举器也带 IsSlotCollection 标志（它确实是槽的集合），但它的条目不落在 IList 里 —— 它的槽由选择器
@@ -1776,13 +1877,12 @@ public sealed class WorkflowAgentToolkit : IDisposable
         try
         {
             var slot = (ISlotComponent)slotAccessor.Create();
-            if (Enum.TryParse<SlotChannel>(channel, true, out var ch))
-                slot.Channel = ch;
+            slot.Channel = ch;
 
             // CreateSlotCommand mounts the slot into the node and its slot collections (the same
             // path a human triggers by adding a slot via the GUI). It produces the framework's
             // undo entry — the toolkit never Submit()s its own gesture.
-            node.CreateSlotCommand.Execute(slot);
+            await WaitForCommandAsync(node.CreateSlotCommand, slot, cancellationToken);
 
             return new VeloxJsonObject
             {
@@ -1791,6 +1891,10 @@ public sealed class WorkflowAgentToolkit : IDisposable
                 ["count"] = col.Count,
             }.ToJson();
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             return Error($"Failed to add slot: {ex.Message}");
@@ -1798,10 +1902,11 @@ public sealed class WorkflowAgentToolkit : IDisposable
     }
 
     [Description("Removes a slot from a collection property on a node by slot runtime ID. Triggers the slot's DeleteCommand (the native slot-removal path).")]
-    private string RemoveSlotFromCollection(
+    private async Task<string> RemoveSlotFromCollection(
         [Description("Node index.")] int nodeIndex,
         [Description("Name of the slot collection property, e.g. 'OutputSlots'.")] string propertyName,
-        [Description("Runtime ID of the slot to remove.")] string slotRuntimeId)
+        [Description("Runtime ID of the slot to remove.")] string slotRuntimeId,
+        CancellationToken cancellationToken = default)
     {
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
         var prop = FindProperty(node, propertyName);
@@ -1820,7 +1925,18 @@ public sealed class WorkflowAgentToolkit : IDisposable
             if (col[i] is ISlotComponent slot && GetComponentId(slot) == slotRuntimeId)
             {
                 var capturedSlot = slot;
-                capturedSlot.DeleteCommand.Execute(null);
+                try
+                {
+                    await WaitForCommandAsync(capturedSlot.DeleteCommand, null, cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    return Error($"Failed to remove slot '{slotRuntimeId}': {ex.Message}");
+                }
                 return Ok($"Removed slot '{slotRuntimeId}' from '{propertyName}'. Count={col.Count}.");
             }
         }
@@ -2061,20 +2177,17 @@ public sealed class WorkflowAgentToolkit : IDisposable
     {
         if (!TryGetNode(sourceNodeIndex, out var srcNode, out var error)) return error;
         if (!TryGetNode(targetNodeIndex, out var tgtNode, out error)) return error;
-        var srcId = GetComponentId(srcNode!);
-        var tgtId = GetComponentId(tgtNode!);
+        var normalized = (direction ?? string.Empty).Trim().ToLowerInvariant();
+        if (normalized is not ("forward" or "reverse" or "any"))
+            return Error("direction must be 'forward', 'reverse' or 'any'.");
 
         bool connected = false;
-        if (direction != "reverse")
-        {
+        if (normalized != "reverse")
             connected = srcNode!.SearchForwardNodes(n => ReferenceEquals(n, tgtNode)).Any();
-        }
-        if (!connected && direction != "forward")
-        {
+        if (!connected && normalized != "forward")
             connected = srcNode!.SearchReverseNodes(n => ReferenceEquals(n, tgtNode)).Any();
-        }
 
-        return new VeloxJsonObject { ["status"] = "ok", ["connected"] = connected, ["direction"] = direction }.ToJson();
+        return new VeloxJsonObject { ["status"] = "ok", ["connected"] = connected, ["direction"] = normalized }.ToJson();
     }
 
     [Description("Finds the shortest forward path between two nodes. Returns ordered list of node IDs/indices from source to target, or empty if no path exists.")]
@@ -2161,6 +2274,10 @@ public sealed class WorkflowAgentToolkit : IDisposable
             await WaitForCommandAsync(node.ReverseBroadcastCommand, parameter, cancellationToken, timeoutMs);
             return Ok($"Reverse broadcast on node {nodeIndex} completed.");
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             return Error($"Reverse broadcast on node {nodeIndex} failed: {ex.Message}");
@@ -2191,15 +2308,16 @@ public sealed class WorkflowAgentToolkit : IDisposable
     // ────────────────────────── Slot Channel ──────────────────────────
 
     [Description("Changes the channel type of a slot. Channels: 'None','OneTarget','OneSource','OneBoth','MultipleTargets','MultipleSources','MultipleBoth'. NOT undoable: this is a direct channel write, not a history entry.")]
-    private string SetSlotChannel(
+    private async Task<string> SetSlotChannel(
         [Description("Node index.")] int nodeIndex,
         [Description("Slot index.")] int slotIndex,
-        [Description("New channel type.")] string channel)
+        [Description("New channel type.")] string channel,
+        CancellationToken cancellationToken = default)
     {
         if (!TryGetSlot(nodeIndex, slotIndex, out var slot, out var error)) return error;
-        if (!Enum.TryParse<SlotChannel>(channel, true, out var ch))
+        if (!TryParseDefinedEnum(channel, out SlotChannel ch))
             return Error($"Invalid channel '{channel}'. Valid: {string.Join(", ", SelectorLabels(typeof(SlotChannel)))}.");
-        slot.SetChannelCommand.Execute(ch);
+        await WaitForCommandAsync(slot.SetChannelCommand, ch, cancellationToken);
         return Ok($"Slot [{nodeIndex}][{slotIndex}] channel → {ch}.");
     }
 
@@ -2247,11 +2365,12 @@ public sealed class WorkflowAgentToolkit : IDisposable
     }
 
     [Description("Sets SlotChannel of slot inside SlotEnumerator by condition value. NOT undoable: this is a direct channel write, not a history entry.")]
-    private string SetEnumSlotChannel(
+    private async Task<string> SetEnumSlotChannel(
         [Description("Node index")] int nodeIndex,
         [Description("SlotEnumerator property")] string propertyName,
         [Description("Condition value")] string conditionValue,
-        [Description("New channel")] string channel)
+        [Description("New channel")] string channel,
+        CancellationToken cancellationToken = default)
     {
         var getResult = GetEnumSlotByValue(nodeIndex, propertyName, conditionValue);
         var parsed = (VeloxJsonObject)VeloxJsonValue.Parse(getResult);
@@ -2260,10 +2379,10 @@ public sealed class WorkflowAgentToolkit : IDisposable
         var slotId = (parsed["slotId"] as VeloxJsonScalar)?.Text;
         if (string.IsNullOrEmpty(slotId)) return Error("No slotId returned");
         if (slotId is null || FindComponentById(slotId) is not ISlotComponent slot) return Error($"Slot '{slotId}' not found");
-        if (!Enum.TryParse<SlotChannel>(channel, true, out var ch))
+        if (!TryParseDefinedEnum(channel, out SlotChannel ch))
             return Error($"Invalid channel '{channel}'");
 
-        slot.SetChannelCommand.Execute(ch);
+        await WaitForCommandAsync(slot.SetChannelCommand, ch, cancellationToken);
         RefreshSlotAnchorsIfEnumSlotNode((INodeComponent)Tree.Nodes[nodeIndex]);
         return Ok($"Slot '{conditionValue}' in {propertyName}[{nodeIndex}] channel set to {ch}");
     }
@@ -2393,6 +2512,10 @@ public sealed class WorkflowAgentToolkit : IDisposable
                 await WaitForCommandAsync(Tree.Nodes[idx].ReceiveCommand,
                     new TaskContext(NodeInput.Single(new InputArrival(value: parameter))), cancellationToken, timeoutMs);
                 completed++;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -2936,6 +3059,10 @@ public sealed class WorkflowAgentToolkit : IDisposable
                 outcome["targetReached"] = context.TargetReached;
             return outcome.ToJson();
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (OperationCanceledException)
         {
             return Error("Run was cancelled.");
@@ -3050,7 +3177,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
 
         if (!string.IsNullOrWhiteSpace(traversal))
         {
-            if (!Enum.TryParse<WorkflowLayoutTraversal>(traversal, ignoreCase: true, out var parsed))
+            if (!TryParseDefinedEnum(traversal, out WorkflowLayoutTraversal parsed))
                 return Error("traversal must be Downstream, Upstream or Both.");
             options.Traversal = parsed;
         }
@@ -3444,7 +3571,7 @@ public sealed class WorkflowAgentToolkit : IDisposable
         if (!string.IsNullOrWhiteSpace(modeText) &&
             !string.Equals(modeText, "Auto", StringComparison.OrdinalIgnoreCase))
         {
-            if (!Enum.TryParse<GraphMode>(modeText.Trim(), ignoreCase: true, out var parsed))
+            if (!TryParseDefinedEnum(modeText.Trim(), out GraphMode parsed))
                 return Error($"Unknown graph mode '{modeText}'. Use Auto, Pnfj, SeriesParallel, Dag or Cyclic.");
             mode = parsed;
         }
@@ -3481,6 +3608,10 @@ public sealed class WorkflowAgentToolkit : IDisposable
                 ["entries"] = entries,
                 ["nodeOrders"] = BuildCompileOrders(),
             }.ToJson();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -3606,6 +3737,8 @@ public sealed class WorkflowAgentToolkit : IDisposable
     [Description("Returns the current compile identity (Order) of every compiled node WITHOUT recompiling. Call CompileWorkflow / CompileNodeResult first to populate it.")]
     private string GetCompileStatus()
     {
+        if (_lastCompiledGraph is null)
+            return Error("No compiled plan yet. Call CompileWorkflow / CompileNodeResult first.");
         var orders = BuildCompileOrders();
         return new VeloxJsonObject { ["status"] = "ok", ["compiledNodes"] = orders.Count, ["nodes"] = orders }.ToJson();
     }
@@ -3749,6 +3882,13 @@ public sealed class WorkflowAgentToolkit : IDisposable
     {
         if (string.IsNullOrWhiteSpace(json))
             return Error("A graph document is required.");
+        var maxBytes = _scope.WorkflowFileMaxBytes;
+        if (maxBytes > 0)
+        {
+            var byteCount = Encoding.UTF8.GetByteCount(json);
+            if (byteCount > maxBytes)
+                return Error($"The workflow document is {byteCount} bytes, over the {maxBytes}-byte limit (WorkflowFileMaxBytes). Raise it with WithWorkflowFileMaxBytes or use a smaller document.");
+        }
 
         try
         {
@@ -3781,13 +3921,14 @@ public sealed class WorkflowAgentToolkit : IDisposable
             return Error("format must be 'compact' or 'indented'.");
 
         // 树是 UI 线程的：序列化与计数都先在这里做完，Task.Run 里只碰文件。
+        var root = _scope.WorkflowDirectory!;
         var document = compact
             ? Tree.Serialize(SerializationOptions.Create().WithCompact())
             : Tree.Serialize(SerializationOptions.Create().WithIndented());
         var nodeCount = Tree.Nodes.Count;
         var linkCount = Tree.Links.Count;
 
-        var written = await Task.Run(() => WriteWorkflowDocument(full, document, backup));
+        var written = await Task.Run(() => WriteWorkflowDocument(root, full, document, backup));
         if (written.Error is not null) return Error(written.Error);
 
         return new VeloxJsonObject
@@ -3838,12 +3979,24 @@ public sealed class WorkflowAgentToolkit : IDisposable
     private static readonly TimeSpan WorkflowFileLockWait = TimeSpan.FromSeconds(5);
 
     private static (string? Error, long Bytes, string? BackupPath) WriteWorkflowDocument(
-        string full, string document, bool backup)
+        string root, string full, string document, bool backup)
     {
-        var temp = full + ".tmp";
-        var backupPath = full + ".bak";
-        var lockPath = full + ".lock";
         FileStream? lockStream = null;
+        string temp;
+        string backupPath;
+        string lockPath;
+        try
+        {
+            // 兄弟路径也过沙箱：目录里一个同名链接不能让 .tmp/.bak/.lock 写到外面。
+            temp = WorkflowFileSandbox.ResolveWithinRoot(root, full + ".tmp");
+            backupPath = WorkflowFileSandbox.ResolveWithinRoot(root, full + ".bak");
+            lockPath = WorkflowFileSandbox.ResolveWithinRoot(root, full + ".lock");
+        }
+        catch (Exception ex)
+        {
+            return ($"The workflow path could not be resolved safely: {ex.Message}", 0, null);
+        }
+
         try
         {
             var directory = Path.GetDirectoryName(full);
@@ -4118,7 +4271,8 @@ public sealed class WorkflowAgentToolkit : IDisposable
     {
         if (!_scope.HasConfirmationHandler) return Error("No ConfirmationHandler registered on WorkflowAgentScope.");
 
-        var allowed = await _scope.ResolveConfirmationAsync(operationKey, description);
+        // 与权限闸门的 key 命名空间隔离：模型选的 key 不能预批准某个工具或模式切换。
+        var allowed = await _scope.ResolveRequestConfirmationAsync(operationKey, description);
         if (!allowed)
             return new VeloxJsonObject { ["status"] = "denied", ["message"] = "User denied the operation. Do NOT proceed." }.ToJson();
 
@@ -4454,6 +4608,18 @@ public sealed class WorkflowAgentToolkit : IDisposable
 
         // 一条白名单都没有 = 不设限。
         return !constrained;
+    }
+
+    // Enum.TryParse 接受未定义数字（"999" 也能通过）；工具面只接受已定义的枚举成员名或值。
+    private static bool TryParseDefinedEnum<TEnum>(string? text, out TEnum value) where TEnum : struct, Enum
+    {
+        if (!string.IsNullOrWhiteSpace(text)
+            && Enum.TryParse(text, ignoreCase: true, out value)
+            && Enum.IsDefined(typeof(TEnum), value))
+            return true;
+
+        value = default;
+        return false;
     }
 
     /// <summary>The labels a selector type's slots carry, in the order the slots are created.</summary>

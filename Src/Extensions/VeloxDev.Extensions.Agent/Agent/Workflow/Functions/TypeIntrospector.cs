@@ -96,12 +96,13 @@ public static class TypeIntrospector
             obj["properties"] = props;
         }
 
-        // 每条语言各取一次 —— 说明文字按语言分开存，这里不做回退挑选，全部倒出来。
+        // 直接取目录里的原始说明并按文本去重：按语言循环会走英文回退，把同一条英文重复 N 份。
         var agentDescs = new VeloxJsonArray();
-        foreach (var lang in AgentLanguagesExtensions.AllLanguages)
+        var seenDescriptions = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var desc in entry.Descriptions)
         {
-            foreach (var desc in AgentContextCollector.GetAgentContext(type, lang))
-                agentDescs.Add(desc);
+            if (seenDescriptions.Add(desc.Text))
+                agentDescs.Add(desc.Text);
         }
         if (agentDescs.Count > 0)
             obj["developerInstructions"] = agentDescs;

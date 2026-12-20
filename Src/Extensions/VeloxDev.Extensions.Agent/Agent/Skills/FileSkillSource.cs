@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using VeloxDev.AI;
+using VeloxDev.AI.Workflow;
 
 namespace VeloxDev.AI.Skills;
 
@@ -146,22 +147,18 @@ public sealed class FileSkillSource : ISkillSource
         if (string.IsNullOrWhiteSpace(relativePath)) return null;
         if (!TryResolveSkillDir(skillName, out var directory)) return null;
 
-        // Containment check: a resource path comes from the model, so it must not be able to walk out of
-        // the skill directory with '..' or a rooted path.
+        // Containment check: a resource path comes from the model, so it must not walk out of the
+        // skill directory with '..', a rooted path or a symlink. Reuse the workflow sandbox so the
+        // link-resolution and reserved-name rules stay in one place.
         string full;
         try
         {
-            full = Path.GetFullPath(Path.Combine(directory, relativePath));
+            full = WorkflowFileSandbox.Resolve(directory, relativePath);
         }
         catch (Exception)
         {
             return null;
         }
-
-        var root = Path.GetFullPath(directory);
-        if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-            && !full.StartsWith(root + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            return null;
 
         return File.Exists(full) ? File.ReadAllText(full) : null;
     }

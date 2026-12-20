@@ -229,7 +229,8 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     {
         if (string.IsNullOrWhiteSpace(name))
             return Error("A server name is required.");
-        if (!Enum.TryParse<McpServerRunMode>(runMode, true, out var mode))
+        if (!Enum.TryParse<McpServerRunMode>(runMode, true, out var mode)
+            || !Enum.IsDefined(typeof(McpServerRunMode), mode))
             return Error($"Unknown run mode '{runMode}'. Valid: {string.Join(", ", Enum.GetNames(typeof(McpServerRunMode)))}.");
         // What may be added is a question about the *arguments*: a local package installs and runs software
         // while an Http endpoint only sends data out. So the same policy is asked about a synthesised call
@@ -278,7 +279,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         // tool's name and not the run mode inside the arguments.
         // Standalone, nothing else will ask; composed, the wrapper already has, unless the rule that asked
         // is about the kind — which the wrapper cannot see, because it knows the tool name and not the args.
-        var alreadyAsked = _scope.IsComposed && _scope.Judge(nameof(AddServer), kindArguments) == PermissionDecision.Ask;
+        var alreadyAsked = _scope.IsComposed && _scope.Judge(AddToolName, kindArguments) == PermissionDecision.Ask;
         if (!_scope.IsComposed || (verdict == PermissionDecision.Ask && !alreadyAsked))
         {
             var description = mode == McpServerRunMode.Http
@@ -293,8 +294,6 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
                     ["message"] = "The user declined to add this server. Do not retry without asking them.",
                 }.ToJson();
         }
-
-        if (verdict == PermissionDecision.Deny) return Error("refused");
 
         var tools = await _scope.AddAsync(config, ct);
         var status = _scope.Status.Servers.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -792,12 +791,17 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         {
             try
             {
-                var names = new HashSet<string>(
-                    ((VeloxJsonArray)VeloxJsonValue.Parse(namesJson!))
-                        .Select(t => (t as VeloxJsonScalar)?.AsString())
-                        .OfType<string>()
-                        .Where(n => !string.IsNullOrWhiteSpace(n)),
-                    StringComparer.OrdinalIgnoreCase);
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var element in (VeloxJsonArray)VeloxJsonValue.Parse(namesJson!))
+                {
+                    if ((element as VeloxJsonScalar)?.AsString() is not { } name || string.IsNullOrWhiteSpace(name))
+                        return new VeloxJsonObject
+                        {
+                            ["status"] = "error",
+                            ["message"] = "Every element of 'namesJson' must be a server name string.",
+                        }.ToJson();
+                    names.Add(name);
+                }
                 subset = _servers.Where(s => names.Contains(s.Name)).ToArray();
             }
             catch (Exception ex)

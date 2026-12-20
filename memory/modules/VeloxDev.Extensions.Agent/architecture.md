@@ -77,10 +77,10 @@ WorkflowAgentScope                      Agent/Workflow/WorkflowAgentScope.cs
 ## 三、一次工具调用的完整流向
 
 1. 模型调用工具。`WorkflowAgentToolkit.WrapTool` 保证**任何 `AIFunction` 型工具**（内置、`WithTools`、技能、MCP）都被 `Agent/TrackedAIFunction.cs` 的 `TrackedAIFunction` 包住。非 `AIFunction` 的工具（如 MCP 客户端原始工具）原样放行，**不受包装**。
-2. `TrackedAIFunction` 先把**整段调用**编组到宿主的 `SynchronizationContext`（`TrackedAIFunction.InvokeCoreAsync` → `RunOnContextAsync`）。**工具体里刻意没有 `ConfigureAwait(false)`** —— 加了会把 await 之后的工作挪到线程池，而那正是「连接校验 / `ExecuteNodes` 的第二个节点 / 执行引擎驱动编译链」发生的地方。
+2. `TrackedAIFunction` 先把**整段调用**编组到宿主的 `SynchronizationContext`（`TrackedAIFunction.InvokeCoreAsync` → `RunOnContextAsync`）。**工具体里刻意没有 `ConfigureAwait(false)`** —— 加了会把 await 之后的工作挪到线程池，而那正是「连接校验 / `ExecuteNodes` 的第二个节点 / 执行引擎驱动编译链」发生的地方。`AgentToolCallStarted` 在取得树门之后发布，取消等门不会留下没有配对的事件；posted body 开头复查 `ct.IsCancellationRequested`，调用方已看到取消时不进入工具体。
 3. 在编组块内、工具体之前，先跑 `ToolPipeline.CheckRefusal`（`TrackedAIFunction.InvokeCoreInnerAsync`）。拒绝 ⇒ 不跑工具体，直接发 `AgentToolCallCompleted{Refused}` 并返回 `{"status":"error",…}`（`TrackedAIFunction.Error`）。
 4. 若工具没被预算拒绝，再跑 `ToolPipeline.CheckConfirmationAsync`（`TrackedAIFunction.InvokeCoreInnerAsync`）—— 由权限策略判为 `Ask` 的调用才问人（只读 / `Allow` 不问）；拒绝同样按 `Refused` 上报。**这是 `CheckInvocation` 之后的第二道闸**（见 `maf-conformance.md` §三）。
-5. `WorkflowAgentToolkit.CheckInvocation` 按顺序判：**预算工具本身放行** → **被宿主关掉的工具** → **权限模式拒绝** → **`Bypass` 下跳过三道调用数上限** → **根账本上限（子 scope 才有）** → `MaxToolCalls` → 写/读分档上限 → `MaxTokens`（最后，因为次数上限更可操作）。命中就返回 `BudgetRefusal`。`ResetToolCallLimit` 的豁免在**最前**：宿主可以关掉任何工具，但关不掉预算的出口。**`Bypass` 连计数一起跳过**：`AccountAsync` 在该模式下不调 `ToolCallLedger.Spend`，计数器停在原地，所以宿主设的调用数不会被「这个模式说免费」的工作消耗掉。`MaxTokens` 不在跳过范围内（它管花费，不管次数），`DescribeExhaustedLimit` 因此在该模式下不再把次数报成「可续」的上限。子代理授权的连带规则见 `sub-agents.md`：根 scope 在 Bypass 下改用 `SpawnBudget`（`SubAgentScope.RemainingAllowance`），逐级减一的 grant 仍然保证深度终止。**两类 scope 现在都被指去 `ResetToolCallLimit`**（`LimitRefusal`）—— 因为两类都持有它；区别只在追加的职责：子 scope 另被要求「向上报告」，因为它有一个悬在结果上的派发者。见 `sub-agents.md` §四。
+5. `WorkflowAgentToolkit.CheckInvocation` 按顺序判：**预算工具本身放行** → **被宿主关掉的工具** → **权限模式拒绝** → **`Bypass` 下跳过三道调用数上限** → **根账本上限（子 scope 才有：总数与对应读/写档）** → `MaxToolCalls` → 写/读分档上限 → `MaxTokens`（最后；次数上限更可操作，沿 `TokenBudgetParent` 检查各层上限）。命中就返回 `BudgetRefusal`。`ResetToolCallLimit` 的豁免在**最前**：宿主可以关掉任何工具，但关不掉预算的出口。**`Bypass` 连计数一起跳过**：`AccountAsync` 在该模式下不调 `ToolCallLedger.Spend`，计数器停在原地，所以宿主设的调用数不会被「这个模式说免费」的工作消耗掉。`MaxTokens` 不在跳过范围内（它管花费，不管次数），`DescribeExhaustedLimit` 因此在该模式下不把次数报成「可续」的上限。子代理授权的连带规则见 `sub-agents.md`：根 scope 在 Bypass 下改用 `SpawnBudget`（`SubAgentScope.RemainingAllowance`），逐级减一的 grant 仍然保证深度终止。**两类 scope 现在都被指去 `ResetToolCallLimit`**（`LimitRefusal`）—— 因为两类都持有它；区别只在追加的职责：子 scope 另被要求「向上报告」，因为它有一个悬在结果上的派发者。见 `sub-agents.md` §四。
 6. 工具体跑完 ⇒ `TrackedAIFunction.ReportAsync` 发 `AgentToolCallCompleted{Succeeded|Failed}`，带耗时。
 7. `AccountingStage`（`WorkflowAgentToolkit.CreateAccountingStage`）只对 **`Succeeded`** 记账；`Failed` 不记账但**照样标脏**（半途抛出的编辑可能已经改了图）。`AccountAsync` 先跳过预算工具本身（记账它会把重置刚清零的计数加回去，等于重置撤销自己），再 `_ledger.Spend(IsQueryTool(toolName))`（沿账本链一路上行）、发 `RaiseToolCalledAsync`、最后**无条件** `MarkTreeDirty()`。
 8. 事件继续沿 `AgentPipeline` 走到 `TextPipeline` / `ToolPipeline`，写进 `AgentTranscript`。
@@ -110,7 +110,7 @@ WorkflowAgentScope                      Agent/Workflow/WorkflowAgentScope.cs
 
 ## 三点五、编译运行的控制面
 
-编译面工具围绕同一份 `GraphPlan`：`CompileWorkflow(nodeIndex, role, mode, maxLoopIterations, allowUnboundedCycles)` 编译 Root（或 `role=Terminal`）计划，`CompileNodeResult` 固定 Terminal 锥；`InspectPlan` 读最近一次计划的 node plans / edges / loops，`InspectEngineGraph` 读执行器用的稠密引擎 id 拓扑，`GetCompileStatus` 只读每个节点的 `Order`。`RunCompiledWorkflow` / `GetNodeResult` 走同一条 `WorkflowEngine.CompileAsync`，`GetNodeResult` 在 `TargetReached == false` 时不返回任何分支的替代值。
+编译面工具围绕同一份 `GraphPlan`：`CompileWorkflow(nodeIndex, role, mode, maxLoopIterations, allowUnboundedCycles)` 编译 Root（或 `role=Terminal`）计划，`CompileNodeResult` 固定 Terminal 锥；`InspectPlan` 读最近一次计划的 node plans / edges / loops，`InspectEngineGraph` 读执行器用的稠密引擎 id 拓扑，`GetCompileStatus` 只读每个节点的 `Order`，未编译时返回错误。`RunCompiledWorkflow` / `GetNodeResult` 走同一条 `WorkflowEngine.CompileAsync`，`GetNodeResult` 在 `TargetReached == false` 时不返回任何分支的替代值。
 
 `RunCompiledWorkflow` 是**跑到完才返回**的，所以模型说什么都到不了"还在跑的那一轮"。新增一条后台入口 + 一组控制工具后，一组编译执行能力里"需要有人按一下"的那两件（暂停门、检查点）才真的能被 Agent 用：
 
@@ -141,11 +141,11 @@ WorkflowAgentScope                      Agent/Workflow/WorkflowAgentScope.cs
 
 **一树一道读写门**：`WorkflowAgentScope.TreeGate` 是 `ConditionalWeakTable<ITreeComponent, ToolGate>` 里的每树一个 `ToolGate`（FIFO 异步读写门）。`TrackedAIFunction` 按类别取模式：`Read` / `Interact` 取 `ToolAccess.Shared`，`Edit` / `Execute` 取 `ToolAccess.Exclusive`；同一批读者可并发，写者与所有调用互斥。FIFO 保证连续读不饿死写者，取消的等待者不占槽。唯一豁免是 `SubAgentAgentToolkit` 的 `WaitSubAgents`（`TrackedAIFunction` 的 `gated: false`）：它要等孩子跑完，而孩子继续跑就要取同一把门。父 scope 与子 scope 共享同一把门；它防的是读写交错，不是 lost update（没有版本检查）。宿主若只给了旧的 `ToolPipeline.MutationGate`（`SemaphoreSlim`），退化为全互斥。
 
-**图的保存/恢复在工具面上**：`SerializeWorkflow(full)` 在 `MaxToolResultChars` 内返回 `Tree.Serialize()`；超过上限时返回截断信封，`suggestedTool` 指向 `SaveWorkflowToFile`（宿主配了 `WithWorkflowDirectory` 时）。`skeleton` / `summary` 走 `CapText(maxChars)`。`SaveWorkflowToFile` / `LoadWorkflowFromFile` 只在 `WithWorkflowDirectory` 非空时注册；路径相对，`WorkflowFileSandbox` 锁在目录内（net10 解析链接，netstandard2.0 拒绝重解析点）。两个工具是 `async Task<string>`：树访问留在调用线程，文件读写走 `Task.Run`；保存用 `<path>.lock`（`FileShare.None`，5 秒）互斥、temp + replace、默认留 `.bak`；读取受 `WorkflowFileMaxBytes`（默认 64 MiB）约束。`LoadWorkflow` / `LoadWorkflowFromFile` 走 `WorkflowAgentScope.WithWorkflowLoader`（默认 `TreeDefaultViewModel` 反序列化）**换掉 scope 的 `Tree`**，并触发 `TreeChanged` —— 宿主必须把画布重新绑到新树；不订阅事件就还在画旧树。
+**图的保存/恢复在工具面上**：`SerializeWorkflow(full)` 在 `MaxToolResultChars` 内返回 `Tree.Serialize()`；超过上限时返回截断信封，`suggestedTool` 指向 `SaveWorkflowToFile`（宿主配了 `WithWorkflowDirectory` 时）。`skeleton` / `summary` 走 `CapText(maxChars)`。`SaveWorkflowToFile` / `LoadWorkflowFromFile` 只在 `WithWorkflowDirectory` 非空时注册；路径相对，`WorkflowFileSandbox` 锁在目录内（net10 解析链接，解析失败按拒绝处理；netstandard2.0 拒绝重解析点；Windows 拒绝设备名、备用数据流与尾点/尾空格）。两个工具是 `async Task<string>`：树访问留在调用线程，文件读写走 `Task.Run`；保存用 `<path>.lock`（`FileShare.None`，5 秒）互斥、temp + replace、默认留 `.bak`，`.tmp`/`.lock`/`.bak` 兄弟路径同样过沙箱；读取与内联 `LoadWorkflow` 都受 `WorkflowFileMaxBytes`（默认 64 MiB）约束。`LoadWorkflow` / `LoadWorkflowFromFile` 走 `WorkflowAgentScope.WithWorkflowLoader`（默认 `TreeDefaultViewModel` 反序列化）**换掉 scope 的 `Tree`**，并触发 `TreeChanged` —— 宿主必须把画布重新绑到新树；不订阅事件就还在画旧树。换树经 `WorkflowAgentScope.OnTreeReplaced`：重建 toolkit 的 state tracker、session router 与管线头部阶段，取消旧树上的后台运行。
 
-**低成本读图在工具面上**：`GetWorkflowState(sinceVersion?, maxValueChars?, compact?, maxNodes?, nodeOffset?, skeleton?)` 返回列式 compact 全量快照（`nodeCols`/`nodes`、`linkCols`/`links`，身份一律 RuntimeId）或只含新增/删除/修改节点与连线的 delta。版本是进程内全局单调，`sinceVersion` 只有等于本 tracker 上一次发出的版本才给 diff；其余（null/过期/别的 tracker）返回 `full:true` 与 `reason`。`maxNodes`/`nodeOffset` 分页节点并只保留两端都在本页的连线（`linksOmitted`）；`skeleton` 只给 `[id,type]` 与连线端点，不带标题/几何/slot/props。分页与骨架是局部视图：不签发版本、清掉旧基线，`resumable:false`，下一次不带 `sinceVersion` 的完整读重新建立基线。属性值超过 `maxValueChars` 只给 `{length,hash,readWith}`；正文由 `ReadComponentProperty(runtimeId, propertyName, offset, maxChars, expectedHash?)` 按 UTF-16 字符分块取回，`expectedHash` 与快照/详情里的 FNV-1a-64 指纹同源，值变了返回 `stale`。`GetNodeDetail`/`GetNodeDetailById` 的 `maxValueChars` 默认 256，0 才不截断。delta 的 `from` 只给指纹，不塞旧全文。客户端上下文被压缩后必须省略 `sinceVersion`，版本号不能证明它还持有基线。旧 `TakeSnapshot`/`GetChangesSinceSnapshot` 保留自己的形状与计数器。
+**低成本读图在工具面上**：`GetWorkflowState(sinceVersion?, maxValueChars?, compact?, maxNodes?, nodeOffset?, skeleton?)` 返回列式 compact 全量快照（`nodeCols`/`nodes`、`linkCols`/`links`，身份一律 RuntimeId）或只含新增/删除/修改节点与连线的 delta。版本是进程内全局单调，`sinceVersion` 只有等于本 tracker 上一次发出的版本才给 diff；其余（null/过期/别的 tracker）返回 `full:true` 与 `reason`。`maxNodes`/`nodeOffset` 分页节点并只保留两端都在本页的连线（`linksOmitted`）；`skeleton` 只给 `[id,type]` 与连线端点，不带标题/几何/slot/props。分页与骨架是局部视图：不签发版本、清掉旧基线，`resumable:false`，下一次不带 `sinceVersion` 的完整读重新建立基线。属性值超过 `maxValueChars` 只给 `{length,hash,readWith}`；正文由 `ReadComponentProperty(runtimeId, propertyName, offset, maxChars, expectedHash?)` 按 UTF-16 字符分块取回，`expectedHash` 与快照/详情里的 FNV-1a-64 指纹同源，值变了返回 `stale`。`GetNodeDetail`/`GetNodeDetailById` 的 `maxValueChars` 默认 256，0 才不截断。delta 的 `from` 只给指纹，不塞旧全文。客户端上下文被压缩后必须省略 `sinceVersion`，版本号不能证明它还持有基线。旧 `TakeSnapshot`/`GetChangesSinceSnapshot` 保留自己的形状与计数器，坐标与 compact 快照同用 `GetWorldAnchor`/`GetWorldSize`。
 
-**token 预算**：`WithMaxTokens` + `WorkflowAgentScope.TokenUsageStage`（pipeline 阶段）把 `AgentTurnCompleted.Usage` 与 `AgentUsageReported` 都累加进 `Input/Output/TotalTokens`；`ResetTokenUsage` 清账。流式路径的用量是独立事件，不累加它就等于流式回合不花钱。
+**token 预算**：`WithMaxTokens` + `WorkflowAgentScope.TokenUsageStage`（pipeline 阶段）把 `AgentTurnCompleted.Usage` 与 `AgentUsageReported` 都累加进 `Input/Output/TotalTokens`；`ResetTokenUsage` 清账。流式路径的用量是独立事件，不累加它就等于流式回合不花钱。子 scope 经 `WorkflowAgentScope.ShareTokenUsageWith` 共用同一 `TokenCounter`，`CheckInvocation` 沿 `TokenBudgetParent` 检查每一层的 `MaxTokens`；`ResetTokenUsage` 清整棵树的账。
 
 **定位/居中**：`LocateNode` / `LocateSlot` / `LocateLink` 走 Core 的 `WorkflowNavigationEx`，只读、不改缩放；没有挂 surface navigator 时返回错误。它们和 `SerializeWorkflow`、`ListCompiledRuns` 一样在 `BuildQueryToolNames` 里。
 
@@ -153,7 +153,7 @@ WorkflowAgentScope                      Agent/Workflow/WorkflowAgentScope.cs
 
 **大结果的分页/摘要**：`ListConnections(nodeIndex, direction, offset, maxLinks)` 无参数时仍返回原来的裸数组；带筛选或分页时返回 `{total, returned, truncated, nextOffset, links}`。`PreviewLayout` / `ArrangeLayout` 新增 `summaryOnly`（省略 placements）、`changedOnly`（只回 `moved`）与 `maxPlacements`，结果额外带 `changedCount` / `totalPlacements` / `placementsReturned` / `placementsTruncated`；整图 `summaryOnly` 因此不再撞结果上限。
 
-**释放**：`WorkflowAgentScope : IAsyncDisposable` 取消并等待子代理、拆 MCP 连接；`McpScope` 现在明确声明 `IAsyncDisposable`（方法本来就有）。`AgentTranscript.ToJson/Restore` 持久化的是**显示记录**，不是模型的会话；要续对话仍需持久化框架的 AgentSession。
+**释放**：`WorkflowAgentScope : IAsyncDisposable` 取消并等待子代理、回收子 scope 并拆 MCP 连接；`McpScope` 现在明确声明 `IAsyncDisposable`（方法本来就有）。`AgentTranscript.ToJson/Restore` 持久化的是**显示记录**，不是模型的会话；要续对话仍需持久化框架的 AgentSession。
 
 ## 四、四条承重的不变量
 
@@ -184,7 +184,7 @@ WorkflowAgentScope                      Agent/Workflow/WorkflowAgentScope.cs
 
 只有 `ToolPipeline` 的两个钩子跑在**调用包装器**里，而它被每个切片共享 ——
 `AllowNodeExecution` / `IsGenericCommandAllowed` 是**工具体内的 if**，MCP 与技能来源的工具根本穿不过去。
-新的权限判定故意落在这两个钩子上（`Refuse` 判 Deny、`Confirm` 判 Ask），并且**两道各自都正确** —— 只拆一道，行为仍然对（实测过）。
+新的权限判定故意落在这两个钩子上（`Refuse` 判 Deny、`Confirm` 判 Ask），并且**两道各自都正确** —— 只拆一道，行为仍然对（实测过）。同一次调用只评估一次策略：`WorkflowAgentToolkit.EvaluateOnce` 以 `ToolInvocation` 引用缓存判定，两个钩子读到同一份结果；确认缓存按命名空间隔离，闸门用 `gate:<key>`，`RequestConfirmation` 工具用 `request:<key>`，模型选的 key 不能预批准闸门。
 
 三条不变量：
 

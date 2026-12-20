@@ -575,6 +575,8 @@ public sealed class SubAgentScope : IAsyncDisposable
         var child = parent.Tree.AsAgentScope();
         var childDepth = Depth + 1;
 
+        // Token 预算同样是一棵树一口锅：共享计数，并沿父链检查各层 MaxTokens。
+        child.ShareTokenUsageWith(parent);
         child.WithMaxToolCalls(granted);
         ApplyCap(child, request.MaxReadToolCalls, parent.MaxReadToolCalls, "maxReadToolCalls", dropped);
         ApplyCap(child, request.MaxWriteToolCalls, parent.MaxWriteToolCalls, "maxWriteToolCalls", dropped);
@@ -1071,12 +1073,14 @@ public sealed class SubAgentScope : IAsyncDisposable
     /// </summary>
     public async ValueTask DisposeAsync()
     {
+        SubAgentEntry[] all;
         SubAgentEntry[] running;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
-            running = [.. _entries.Where(e => e.Row.IsRunning)];
+            all = [.. _entries];
+            running = [.. all.Where(e => e.Row.IsRunning)];
         }
 
         foreach (var entry in running)
@@ -1092,6 +1096,15 @@ public sealed class SubAgentScope : IAsyncDisposable
                 try { await run.ConfigureAwait(false); }
                 catch { /* the run settles its own row; disposal does not need its outcome */ }
             }
+        }
+
+        // 子 scope 持有自己的 toolkit（可能还有后台编译运行）与嵌套子代理；只清行不清 scope 会泄漏它们。
+        foreach (var entry in all)
+        {
+            try { await entry.Scope.DisposeAsync().ConfigureAwait(false); }
+            catch { /* child teardown is best-effort */ }
+            try { await entry.SubAgents.DisposeAsync().ConfigureAwait(false); }
+            catch { /* nested teardown is best-effort */ }
         }
 
         lock (_gate)

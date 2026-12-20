@@ -36,10 +36,10 @@
 | 从当前位置 fork 一个独立会话 | `agent.ForkSessionAsync(session)`（MAF 序列化 → 反序列化） | `Agent/Sessions/AgentSessionFork.cs` | 原会话不动；载荷含对话内容，按敏感数据处理 |
 | 执行中收到的输入排队 | `AgentMessageQueue`：`EnqueueAsync` / `SendAsync` / `EnqueueOperationAsync` | `Agent/Sessions/AgentMessageQueue.cs`；demo 的 `TreeViewModel.AskAsync` | 一轮只跑一个；fork 与消息共用同一条队列；取消/失败清空待发 |
 | 宿主接对话记录 | `WithTranscript(AgentTranscript)` | `WorkflowAgentScope.WithTranscript` | **只能设一次**，重复抛 `InvalidOperationException` |
-| 让模型读写工作流文件 | `WithWorkflowDirectory(dir)` + `SaveWorkflowToFile` / `LoadWorkflowFromFile` | `WorkflowAgentScope`、`WorkflowAgentToolkit`、`Agent/Workflow/WorkflowFileSandbox.cs` | 是（未配置目录时两个工具不注册；相对路径锁在目录内；读取受 `WithWorkflowFileMaxBytes` 限制） |
-| 调整工作流文件读取上限 | `WithWorkflowFileMaxBytes(int)` | `WorkflowAgentScope.WithWorkflowFileMaxBytes` | 默认 64 MiB；`0` = 无上限 |
+| 让模型读写工作流文件 | `WithWorkflowDirectory(dir)` + `SaveWorkflowToFile` / `LoadWorkflowFromFile` | `WorkflowAgentScope`、`WorkflowAgentToolkit`、`Agent/Workflow/WorkflowFileSandbox.cs` | 是（未配置目录时两个工具不注册；相对路径锁在目录内，链接解析失败拒绝，兄弟文件同过沙箱；读取与内联 `LoadWorkflow` 受 `WithWorkflowFileMaxBytes` 限制） |
+| 调整工作流文件读取上限 | `WithWorkflowFileMaxBytes(int)` | `WorkflowAgentScope.WithWorkflowFileMaxBytes` | 默认 64 MiB；`0` = 无上限；同样约束 `LoadWorkflow` 的内联文档 |
 | 出 OpenTelemetry 埋点 | `UseAgentTelemetry(AIAgentBuilder, 源名?, 敏感数据?)` / `WithAgentTelemetry(AIAgent, …)` | `AgentTelemetryExtensions.cs` | 库自己**不产出任何埋点**，只是把框架的接线收成一次调用；宿主仍须自己 `AddSource(源名)` 与持有导出器。默认 `EnableSensitiveData = false` |
-| 写工具要人工批准 | 由权限模式决定：`Manual` 把每个非读动作都问人，`Auto` / `AutoEdit` 只问它们各自仍管的那几类 | `ToolPipeline.Confirm` → `WorkflowAgentToolkit.ConfirmMutationAsync` → `AgentPermissionPolicy.Evaluate` | **没有 handler 也拒绝**（fail-closed）。以**工具名**为键，`AllowAlways` 对该工具整会话生效 |
+| 写工具要人工批准 | 由权限模式决定：`Manual` 把每个非读动作都问人，`Auto` / `AutoEdit` 只问它们各自仍管的那几类 | `ToolPipeline.Confirm` → `WorkflowAgentToolkit.ConfirmMutationAsync` → `EvaluateOnce` / `AgentPermissionPolicy.Evaluate` | **没有 handler 也拒绝**（fail-closed）。确认缓存键带 `gate:` 前缀，`RequestConfirmation` 键带 `request:` 前缀；`AllowAlways` 只覆盖同一命名空间内的键 |
 
 本模块的立场是**代码挡**（`WorkflowAgentScope` 的「Capability gates (enforced in code, not just prompt)」小节标题就是这句话）：
 
@@ -52,7 +52,7 @@
 | `WithMaxToolCalls` / `WithMaxReadToolCalls` / `WithMaxWriteToolCalls` | 无上限 | `WorkflowAgentToolkit.CheckInvocation`。**`Bypass` 下三道次数上限都不生效，计数也不走**（`AccountAsync` 跳过 `Spend`）；根 scope 的派发授权改用 `SpawnBudget`，token 上限不受影响 |
 | `WithMaxToolIterationsPerRequest` | 128（MAF 原生 40） | `CreateAgent` 在没有宿主自带 `FunctionInvokingChatClient` 时用它构造循环；长流程应设到不小于 `WithMaxToolCalls`。到限时最后一批调用不执行，这一轮以空助手结束 |
 | `WithToolEnabled` / `SetToolEnabled` | 全开 | `CreateTools` 的 `.Where` **加** `CheckInvocation` 的第一条 |
-| **一个子代理的额度** | 从父那里取一份**份额**，不是独立预算 | 授权在 `SubAgentScope.TrySpawn` 就被夹紧，执行期由 `CheckInvocation` 的根账本分支兜底 |
+| **一个子代理的额度** | 从父那里取一份**份额**，不是独立预算 | 授权在 `SubAgentScope.TrySpawn` 就被夹紧，执行期由 `CheckInvocation` 的根账本分支兜底；根的总数、读/写档与 token 上限同样约束子树 |
 | 权限模式的确认闸 | `Manual` 问、`Auto` 不问（除变更可达范围那一类） | `ToolPipeline.Confirm` → `WorkflowAgentToolkit.ConfirmMutationAsync`，判定 `AgentPermissionPolicy.Evaluate`；**确认钩子本身不产生提示文本**，所以只有模式变更才 `BumpVersion()` |
 
 **「被关掉」是两层，不是一层**（`WorkflowAgentToolkit.CheckInvocation` 的注释）：过滤只到得了工作流内置工具；`CheckInvocation` 的钩子被所有切片共享，所以一个开关能到达 MCP 与技能的工具。**只做过滤会让 `WithToolEnabled("ListSkills")` 静默无效。**
@@ -75,7 +75,7 @@
 | 让技能、MCP 的工具受预算管 | 什么都不做：`CreateContextProviders()` 把**同一个** `ToolPipeline` 递给每个子系统 | 自己 `new ToolPipeline(...)` —— 会得到**另一本账本**，预算形同虚设 |
 | 关掉一个工具 | `SetToolEnabled(name, false)` | 只在宿主侧过滤 `ProvideTools()` 的结果。模型那一侧走的是 provider 渲染的集合，过滤不掉，而且不推进 `Version` ⇒ 缓存不失效 |
 | 关掉一个技能 | `SkillScope.SetEnabled(name, false)` —— 它会推 `Version`。**内置技能关掉后，提示词里会出现一份「已停用」清单**（`SkillScope.BuildWithdrawnBlock`）：骨架若已把语料冻进去，撤不回，只能告诉模型忽略那几篇 | 直写 `SkillStatusViewModel.IsEnabled` —— 绕过 `Version` 自增，缓存的提示继续送旧文本（`AgentMemberViewModel` 的类注释） |
-| 加一个「只读」工具 | 把名字加进 `BuildQueryToolNames`（`WorkflowAgentToolkit.BuildQueryToolNames`） | 不登记 —— 它会计入 `MaxWriteToolCalls` |
+| 加一个「只读」工具 | 注册时给 `AgentActionCategory.Read`（或 `Interact`），并把名字加进 `BuildQueryToolNames`（`WorkflowAgentToolkit.BuildQueryToolNames`） | 只登记一处 —— 权限分类与预算分类是两套：漏类别会在 `Plan`/`Manual` 被误拒或误问，漏名字会计入 `MaxWriteToolCalls` |
 | 加一个技能工具 | 加进 `SkillAgentToolkit.ToolNames` | 另起一个名字或另写一个常量集合 —— 只读分类只认 `ToolNames` 里那几个（自动并入点在 `BuildQueryToolNames` 里并入技能工具名的那段） |
 | 让子代理的工具也算只读 | 加进 `SubAgentAgentToolkit.ToolNames`（已并入 `BuildQueryToolNames`） | 在 `SubAgentAgentToolkit` 里另写一份名字清单 —— 迁移到别处时会漏掉只读分类 |
 | 给模型派子代理的能力 | `scope.WithSubAgents(SubAgentScope.ForClient(client))`，窄化由子系统按父的实时能力算 | 自己 `new WorkflowAgentScope(tree)` 当孩子 —— 它**不**继承父的账本、UI 上下文与开关，等于给了模型一个能力不受限的第二棵工作流（见 `sub-agents.md` §二、§三） |
