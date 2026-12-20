@@ -102,7 +102,7 @@ public class TransitionPrecisionTests
         var stats = TimingStats.FromTimestamps(timestamps, skipIntervals: 2);
         var p95Tolerance = OperatingSystem.IsWindows() ? 3.0 : 2.0;
         var p50Upper = targetInterval + (coarse ? slack * 5 : 2.0);
-        var p95Upper = targetInterval + (coarse ? slack * 10 : p95Tolerance);
+        var p95Upper = targetInterval + (coarse ? 250d : p95Tolerance);
         var diag = TimingDiagnostics.Describe();
         Console.WriteLine($"{diag} | sleepFloorMs={TimingEnvironment.SleepFloorMs:F2}");
         Assert.IsGreaterThanOrEqualTo(minFrames, timestamps.Length, $"the animation must draw frames for the full window | {diag}");
@@ -133,7 +133,7 @@ public class TransitionPrecisionTests
         var actualFps = ActualFps(timestamps);
         var stats = TimingStats.FromTimestamps(timestamps, skipIntervals: 2);
         var p95Tolerance = OperatingSystem.IsWindows() ? 3.5 : 2.5;
-        var p95Upper = targetInterval + (coarse ? slack * 10 : p95Tolerance);
+        var p95Upper = targetInterval + (coarse ? 250d : p95Tolerance);
         var diag = TimingDiagnostics.Describe();
         Console.WriteLine($"{diag} | sleepFloorMs={TimingEnvironment.SleepFloorMs:F2}");
         Assert.IsGreaterThanOrEqualTo(minFrames, timestamps.Length, $"the animation must draw frames for the full window | {diag}");

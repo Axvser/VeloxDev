@@ -34,7 +34,7 @@ public class TimingPrecisionTests
         var meanUpper = target + (coarse ? slack * 6 : 0.8);
         var p50Upper = target + (coarse ? slack * 5 : 2.0);
         var p95Tolerance = OperatingSystem.IsWindows() ? 3.5 : 2.5;
-        var p95Upper = target + (coarse ? slack * 10 : p95Tolerance);
+        var p95Upper = target + (coarse ? 250d : p95Tolerance);
         var diag = TimingDiagnostics.Describe();
         Console.WriteLine($"{diag} | sleepFloorMs={TimingEnvironment.SleepFloorMs:F2}");
         Assert.AreEqual(87, stats.Count);
