@@ -18,7 +18,7 @@
 | `UIThreadInspector` | `ThreadFor` 恒返回 `Dispatcher.UIThread`，**不看 target**（`UIThreadInspector.cs` 的 `ThreadFor`） | 平台所致，见 §二.2 |
 | `InternalPriority` | `DispatcherPriority.Send`（`UIThreadInspector.cs` 的 `InternalPriority`） | 必须覆写；不覆写在这家会落到 `Default`（=0），理由与 Core 注释说的不同，见 §二.1 |
 | 存活 | **完全不报**（`UIThreadInspector.cs` 没有 `IsAlive` / `Lifetime` 覆写） | 与 WPF 同属「不携带存活」的一类（`skills/veloxdev-create-animation/references/adapter.md` §1 的「Liveness is a state you have to keep」明写「WPF and Avalonia carry none」）。Avalonia 不是没法报，是没报，见 §三.1 |
-| pacer | 私有 `UiThreadFramePacer` 包一个 `DispatcherTimer`（`TransitionInterpreter.cs` 的 `UiThreadFramePacer`） | `DispatcherTimer` 是这家唯一的 UI 线程定时器；无参构造即绑定唯一 dispatcher，见 §二.4 |
+| pacer | 私有 `UiThreadFramePacer : DispatchedFramePacer`（`TransitionInterpreter.cs` 的 `UiThreadFramePacer`），`TryPost` 调 `dispatcher.Post(action, DispatcherPriority.Render)` | 等待在 Core 共享调度器上；`ThreadFor` 返回的 `ThreadRef` 里带唯一 `Dispatcher.UIThread`，见 §二.2 |
 | `TransitionEffect.Priority` | `DispatcherPriority.Render`（`TransitionEffect.cs` 的 `Priority`） | 与 WPF/Jalium 取值相同。注意 Avalonia 的 `Render` = 4 = `DataBind`（别名），`Normal` 是 5 —— 名字直觉在这家不成立，见 §二.1 |
 | `Transition<T>` | 泛型 `Property<TValue>`（`Transition.cs`）+ 一批显式重载（同文件的逐类型 `Property` 重载） | 泛型那一条覆盖大部分场景；显式重载是为了**保留值类型的装箱前形态**与 `Expression` 的重载解析，见 §三.4 |
 | `State` | 空实现（`State.cs`） | 同六家 |
@@ -56,20 +56,13 @@ Input -1 · Default 0 · Loaded 1 · UiThreadRender 2 · AfterRender 3 · Render
 - `IsCurrentThread` 因此也只能问那唯一的 dispatcher：`thread.TryGet<Dispatcher>(out var d) && d.CheckAccess()`（`UIThreadInspector.cs` 的 `IsCurrentThread`）。`CheckAccess()` 是平台的「我是不是这条线程」谓词，等价于 WPF 的 `Dispatcher.CheckAccess`。
 - 推论：**在这家无法区分「target 属于别的 dispatcher」**。如果 Avalonia 将来支持多 dispatcher，这两处是首先要改的。
 
-### 3. `DispatcherTimer` 在 11.1.0 **没有 `IsRepeating`** —— 它永远重复
+### 3. 帧源用 `DispatchedFramePacer`，不再用 `DispatcherTimer`
 
-11.1.0 实测成员只有 `Dispatcher` / `IsEnabled` / `Interval` / `Tag` 加 `Start` / `Stop`；**没有 `IsRepeating`**。两面影响：
+`TransitionInterpreter.cs` 的 `UiThreadFramePacer : DispatchedFramePacer`，`TryPost` 调 `dispatcher.Post(action, DispatcherPriority.Render)`；抛异常时返回 `false`（队列已关闭，基类就地放行续体）。`DispatcherTimer` 在 11.1.0 没有 `IsRepeating`、也无参构造即绑定唯一 UI dispatcher 的实测仍然成立，但 Transition 的 pacer 已不再使用它：到点等待交给 Core 的 `PreciseTimerWait` 共享调度器，避免平台定时器粒度。`Dispose` 由基类释放等待对象。
 
-- **好的一面**：这家天然没有 WinUI/MAUI 那条坑（`IsRepeating = false` 会让动画恒为两帧，`adapter.md` §1「The frame pacer」里「The timer must re-arm on every `Arm`」）。`extension.md` 要求的「`Arm` 的定时器必须可重复」在这家是默认满足的，代码里也就没有对应的赋值。
-- **要注意的一面**：可重复的表达能力不是七家通用 —— nuget 缓存里已有 11.3.x / 12.x，将来的版本可能补上 `IsRepeating`，届时这家会和 WinUI/MAUI 一样需要显式判断。
+### 4. 等待线程仍然取自 `affinity.ThreadFor(target)`
 
-### 4. `new DispatcherTimer()` 无参构造就绑到唯一的 UI dispatcher
-
-`TransitionInterpreter.cs` 的 `CreateTimer` 里那句注释明写这一点。所以这家的 pacer **不需要**先从 target 解析出 `Dispatcher` 再构造定时器 —— 与 WPF / WinUI / MAUI / Jalium 的 `ThreadFor(target).TryGet<TSpecific>(out var d)` 形态不同（那四家都必须把 dispatcher 传进 pacer）。Avalonia 的 `DispatcherTimer` 的构造函数注入路径仍然存在（能传 `Dispatcher`），但在这家没有第二个 dispatcher 可用，传了也是同一个。
-
-### 5. `DispatcherTimer` 持有平台定时器：`Stop()` 不够
-
-`TransitionInterpreter.cs` 的 `UiThreadFramePacer.Dispose`：`Dispose` 里除了 `base.Dispose()`（放行挂着的续体），还要 `Stop()` + `Tick -= OnTick` + 置 `_timer = null`，注释写明理由「Avalonia 的 DispatcherTimer 持有平台定时器，只停表不够」。这正是 `adapter.md` §1「The frame pacer」里「Release the timer in `Dispose`」说的那一类，与 WinForms 同级。
+`CreateFramePacer` 先 `affinity.ThreadFor(target).TryGet<Dispatcher>(out var d)`，拿到才建 pacer；Avalonia 的 `ThreadFor` 恒返回 `Dispatcher.UIThread`（见 §二.2），所以 pacer 与写路径仍落在同一个 dispatcher 上。
 
 ### 6. 同时目标 `netstandard2.0` 与 `net6.0`
 

@@ -16,8 +16,9 @@
 理由见 §二·L5 —— 它是 WinUI 拿不到全局 UI 队列时唯一的补救入口，别家（有 `Application.Current.Dispatcher` / `Dispatcher.UIThread`）不需要。
 
 `CreateFramePacer` 是**必须覆写**：不覆写就退回线程池定时器，采样写路径与等待线程不一致，
-即 `extension.md` §二·5 说的每帧一次 dispatch；本家用 `DispatcherQueue` 建 `DispatcherQueueTimer` 当 pacer
-（`TransitionSystem/TransitionInterpreter.cs` 的 `CreateFramePacer`）。
+即 `extension.md` §二·5 说的每帧一次 dispatch；本家用 `DispatcherQueueFramePacer : DispatchedFramePacer`
+（`TransitionSystem/TransitionInterpreter.cs` 的 `CreateFramePacer`），`TryPost` 经缓存的 `DispatcherQueueHandler`
+调 `queue.TryEnqueue(DispatcherQueuePriority.Normal, ...)`，返回值即是否接受。
 
 采样器（`TransitionSystem/Interpolator.cs` 的静态构造）：Brush / Thickness / Point / CornerRadius / Transform /
 Projection / Size / Rect / GridLength / Color。其中 Brush、Projection、Transform 的端点值是 WinRT
@@ -149,13 +150,8 @@ Avalonia 有同一道门禁（`Src/Adapters/VeloxDev.Avalonia/TransitionSystem/S
 别家是 `Send`。它让 `Prepare` 的阻塞读排在有优先级宿主里较低的档位上；改成 `High` 要顾及
 `extension.md` §二·6 那条（读阻塞的是发起动画的那个线程）。
 
-**P2 · pacer 的定时器刻意是 `IsRepeating = false`，但每次 `Arm` 都会重新 `Start()`。**
-`TransitionSystem/TransitionInterpreter.cs` 的 `CreateTimer` 与 `Arm`。这与 `adapter.md` §1「The frame pacer」里「The timer must re-arm on every `Arm`」的说法**不矛盾但极易误读**：
-那条规则针对 MAUI 的 `IDispatcherTimer`（`IsRepeating=false` 之后**不再**响应 `Start`）；
-WinUI 的 `DispatcherQueueTimer` 每次 `Start` 都会重新计时，所以「一次 `Arm` 恰好一次 `Fire`」成立。
-**把这一家的 `false` 抄到 MAUI，或把 MAUI 的用法当通则，都会得到恒为两帧的动画。**
-
-**P3 · `Dispose` 必须 `base.Dispose()` 之后再退订 `Tick` 并置空定时器**（`TransitionInterpreter.cs` 的 `DispatcherQueueFramePacer.Dispose`）。
+**P2 · pacer 已改为继承 `DispatchedFramePacer`，不再使用 `DispatcherQueueTimer`。**
+`TransitionSystem/TransitionInterpreter.cs` 的 `DispatcherQueueFramePacer` 只实现 `TryPost`（`TryEnqueue` + 缓存的 `DispatcherQueueHandler`）；等待在 Core 的 `PreciseTimerWait` 共享调度器上，`Dispose` 由基类释放。旧的 `IsRepeating = false` / 每次 `Arm` 重新 `Start()` 说明随定时器实现一起删除。
 顺序反了会让挂着的续体被搁死（`extension.md` §二·5）。
 
 **P4 · 端点身份见 §三·D6。** 改 `ProjectionSampler` 时补端点守卫要顺手确认 `PlaneProjection` 的嵌套路径是否被依赖

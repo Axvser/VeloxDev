@@ -115,6 +115,15 @@ internal class PreciseTimerWait : IDisposable, IThreadPoolWorkItem
         Interlocked.Exchange(ref _continuation, null)?.Invoke();
     }
 
+    // 取消尚未触发的等待并丢弃续体，不放行它；适配器 pacer 重新装表时用。
+    internal void CancelPending()
+    {
+        if (_disposed) return;
+        _scheduler?.Cancel(_entry!);
+        _timer?.Change(Timeout.Infinite, Timeout.Infinite);
+        Interlocked.Exchange(ref _continuation, null);
+    }
+
     // 等待中的续体被放行而不是丢弃：丢掉会让循环永远停在没有异常的那一次 await 上。
     public void Dispose()
     {
@@ -255,6 +264,15 @@ internal class PreciseTimerWait : IDisposable
         _timer?.Change(Timeout.Infinite, Timeout.Infinite);
         _fallbackTimer?.Change(Timeout.Infinite, Timeout.Infinite);
         Interlocked.Exchange(ref _continuation, null)?.Invoke();
+    }
+
+    internal void CancelPending()
+    {
+        if (_disposed) return;
+        if (_precise is not null) _precise.Cancel();
+        _timer?.Change(Timeout.Infinite, Timeout.Infinite);
+        _fallbackTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+        Interlocked.Exchange(ref _continuation, null);
     }
 
     public void Dispose()

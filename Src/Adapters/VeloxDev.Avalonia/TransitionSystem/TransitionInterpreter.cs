@@ -8,43 +8,25 @@ namespace VeloxDev.TransitionSystem
     {
         /// <inheritdoc />
         protected override FramePacerCore? CreateFramePacer(object target, IThreadAffinity affinity)
-            => affinity.ThreadFor(target).IsNone ? null : new UiThreadFramePacer();
+            => affinity.ThreadFor(target).TryGet<Dispatcher>(out var dispatcher)
+                ? new UiThreadFramePacer(dispatcher)
+                : null;
 
-        private sealed class UiThreadFramePacer : FramePacerCore
+        // 到点由 Core 的共享高分辨率调度器负责，这里只把续体投回 Avalonia UI 线程。
+        private sealed class UiThreadFramePacer(Dispatcher dispatcher) : DispatchedFramePacer
         {
-            private DispatcherTimer? _timer;
-
-            protected override void Arm(TimeSpan interval)
+            protected override bool TryPost(Action action)
             {
-                var timer = _timer ??= CreateTimer();
-                timer.Interval = interval;
-                timer.Start();
-            }
-
-            protected override void Disarm() => _timer?.Stop();
-
-            public override void Dispose()
-            {
-                base.Dispose();
-
-                // Avalonia 的 DispatcherTimer 持有平台定时器，只停表不够。
-                if (_timer is not null)
+                try
                 {
-                    _timer.Stop();
-                    _timer.Tick -= OnTick;
-                    _timer = null;
+                    dispatcher.Post(action, DispatcherPriority.Render);
+                    return true;
+                }
+                catch (Exception)
+                {
+                    return false;
                 }
             }
-
-            private DispatcherTimer CreateTimer()
-            {
-                // Avalonia 只有一个 UI dispatcher，无参构造就绑到它。
-                var timer = new DispatcherTimer();
-                timer.Tick += OnTick;
-                return timer;
-            }
-
-            private void OnTick(object? sender, EventArgs e) => Fire();
         }
     }
 }
