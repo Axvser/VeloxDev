@@ -98,15 +98,17 @@ public class TransitionPrecisionTests
         var actualFps = ActualFps(timestamps);
         var stats = TimingStats.FromTimestamps(timestamps, skipIntervals: 2);
         var p95Tolerance = OperatingSystem.IsWindows() ? 3.0 : 2.0;
+        var diag = TimingDiagnostics.Describe();
+        Console.WriteLine(diag);
 
         Assert.IsTrue(
             actualFps >= fps * 0.95 && actualFps <= fps * 1.05,
-            $"actual cadence should be near {fps} FPS, was {actualFps:F2} FPS");
-        Assert.IsTrue(stats.P50 <= targetInterval + 2.0, $"median interval was {stats.P50:F2}ms");
+            $"actual cadence should be near {fps} FPS, was {actualFps:F2} FPS | {diag}");
+        Assert.IsTrue(stats.P50 <= targetInterval + 2.0, $"median interval was {stats.P50:F2}ms | {diag}");
         Assert.IsTrue(
             stats.P95 <= targetInterval + p95Tolerance,
-            $"p95 interval should stay under {targetInterval + p95Tolerance:F2}ms, was {stats.P95:F2}ms");
-        Assert.IsTrue(elapsedMs <= 2000 + 150, $"2s animation took {elapsedMs:F1}ms");
+            $"p95 interval should stay under {targetInterval + p95Tolerance:F2}ms, was {stats.P95:F2}ms | {diag}");
+        Assert.IsTrue(elapsedMs <= 2000 + 150, $"2s animation took {elapsedMs:F1}ms | {diag}");
     }
 
     [TestMethod]
@@ -122,12 +124,14 @@ public class TransitionPrecisionTests
         var actualFps = ActualFps(timestamps);
         var stats = TimingStats.FromTimestamps(timestamps, skipIntervals: 2);
         var p95Tolerance = OperatingSystem.IsWindows() ? 3.5 : 2.5;
+        var diag = TimingDiagnostics.Describe();
+        Console.WriteLine(diag);
 
         Assert.IsTrue(
             actualFps >= fps * 0.95,
-            $"120 FPS must not collapse to the system timer floor, was {actualFps:F2} FPS");
+            $"120 FPS must not collapse to the system timer floor, was {actualFps:F2} FPS | {diag}");
         Assert.IsTrue(
             stats.P95 <= targetInterval + p95Tolerance,
-            $"p95 interval should stay under {targetInterval + p95Tolerance:F2}ms, was {stats.P95:F2}ms");
+            $"p95 interval should stay under {targetInterval + p95Tolerance:F2}ms, was {stats.P95:F2}ms | {diag}");
     }
 }

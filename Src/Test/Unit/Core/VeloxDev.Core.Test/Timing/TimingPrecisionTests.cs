@@ -30,16 +30,18 @@ public class TimingPrecisionTests
         var target = HighRate.TotalMilliseconds;
         var stats = TimingStats.FromTimestamps(timestamps, skipIntervals: 2);
         var p95Tolerance = OperatingSystem.IsWindows() ? 3.5 : 2.5;
+        var diag = TimingDiagnostics.Describe();
+        Console.WriteLine(diag);
 
         Assert.AreEqual(87, stats.Count);
         Assert.IsTrue(
             stats.Mean >= target - 0.5 && stats.Mean <= target + 0.8,
-            $"mean interval should track {target:F2}ms, was {stats.Mean:F2}ms");
-        Assert.IsTrue(stats.P50 <= target + 2.0, $"median interval was {stats.P50:F2}ms");
+            $"mean interval should track {target:F2}ms, was {stats.Mean:F2}ms | {diag}");
+        Assert.IsTrue(stats.P50 <= target + 2.0, $"median interval was {stats.P50:F2}ms | {diag}");
         Assert.IsTrue(
             stats.P95 <= target + p95Tolerance,
-            $"p95 interval should stay under {target + p95Tolerance:F2}ms, was {stats.P95:F2}ms");
-        Assert.IsTrue(stats.Min >= target - 1.5, $"a wait woke early at {stats.Min:F2}ms");
+            $"p95 interval should stay under {target + p95Tolerance:F2}ms, was {stats.P95:F2}ms | {diag}");
+        Assert.IsTrue(stats.Min >= target - 1.5, $"a wait woke early at {stats.Min:F2}ms | {diag}");
     }
 
     [TestMethod]
@@ -57,10 +59,26 @@ public class TimingPrecisionTests
             samples.Add(watch.Elapsed.TotalMilliseconds);
         }
 
+        var threadSamples = new List<double>(20);
+        for (var i = 0; i < 20; i++)
+        {
+            var watch = Stopwatch.StartNew();
+            Thread.Sleep(1);
+            watch.Stop();
+            threadSamples.Add(watch.Elapsed.TotalMilliseconds);
+        }
+
         var stats = TimingStats.FromValues(samples);
+        var threadMean = TimingStats.FromValues(threadSamples).Mean;
+        var diag = TimingDiagnostics.Describe();
+        Console.WriteLine($"{diag} | ThreadSleep1MeanMs={threadMean:F2}");
         // Thread.Sleep(1.6ms) 在 Unix 上被截成 1ms（实测约 1.08ms）；nanosleep 应落在 1.6ms 附近。
-        Assert.IsTrue(stats.Mean >= 1.4, $"1.6ms sleep must not truncate to whole milliseconds, mean was {stats.Mean:F2}ms");
-        Assert.IsTrue(stats.Mean <= 2.5, $"1.6ms sleep overshot, mean was {stats.Mean:F2}ms");
+        Assert.IsTrue(
+            stats.Mean >= 1.4,
+            $"1.6ms sleep must not truncate to whole milliseconds, mean was {stats.Mean:F2}ms; Thread.Sleep(1) mean was {threadMean:F2}ms | {diag}");
+        Assert.IsTrue(
+            stats.Mean <= 2.5,
+            $"1.6ms sleep overshot, mean was {stats.Mean:F2}ms; Thread.Sleep(1) mean was {threadMean:F2}ms | {diag}");
     }
 
     [TestMethod]
