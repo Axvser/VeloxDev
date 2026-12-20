@@ -9,7 +9,9 @@
   </PropertyGroup>
 
   <!-- 本机受限令牌下 VSTest testhost 打不开父进程句柄；需要 TestContext 注入或完整跑一遍时用
-       dotnet build -t:Rebuild -p:VeloxDevMtpRunner=true，再直接运行生成的 exe。CI 保持默认 VSTest。 -->
+       dotnet build -t:Rebuild -p:VeloxDevMtpRunner=true，再直接运行生成的 exe（Linux 上运行同一个 dll：
+       dotnet bin/Debug/net10.0/VeloxDev.Core.Test.dll）。切换模式必须带 -t:Rebuild，否则增量构建可能
+       留下旧的 deps/输出。CI 保持默认 VSTest。 -->
   <PropertyGroup Condition="'$(VeloxDevMtpRunner)' == 'true'">
     <OutputType>Exe</OutputType>
     <EnableMSTestRunner>true</EnableMSTestRunner>
