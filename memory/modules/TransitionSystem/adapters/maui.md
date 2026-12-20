@@ -53,6 +53,10 @@ Rect   : RectF    (Interpolator.cs:19,20)
 
 `TransitionInterpreter.cs` 的 `DispatcherFramePacer : DispatchedFramePacer` 只实现 `TryPost`：`dispatcher.Dispatch(action)`，返回值即有没有被接受。等待在 Core 的 `PreciseTimerWait` 共享调度器上（不再有 `IDispatcherTimer.IsRepeating` 那条坑；那仍是 ViewHosting 的 `ViewScheduler`/`WorkflowSlotLayoutBehavior` 里读表/排版定时器的注意事项）。队列拒绝时基类就地放行续体。
 
+### 2b. Android / iOS 走 Unix 调度器，尚无原生 VSync 帧源
+
+移动端 `OperatingSystem.IsWindows()` 为假、`IsBrowser()` 为假：`PreciseTimerScheduler` 走 Unix 路径（`Monitor.Wait` + `PreciseSleep`），若移动端 AOT/静态链接下 libc `nanosleep` 解析失败则 `PreciseSleep` 回退整毫秒 `Thread.Sleep` + 亚毫秒自旋；不会调用 kernel32。MAUI 适配器当前只编译 `net10.0` 与 `net10.0-windows10.0.19041.0` 两档，没有 Android/iOS TFM，未接 `Choreographer` / `CADisplayLink` 原生帧源（后台挂起与 VSync 对齐属于后续独立批次）。
+
 ### 3. 等待线程必须取自 `affinity.ThreadFor(target)`
 
 `CreateFramePacer`（`TransitionInterpreter.cs`）先 `affinity.ThreadFor(target).TryGet<IDispatcher>`，拿到才建 pacer，`TryPost` 也用同一个 dispatcher。这是 `../extension.md` §二·5「从平台派生等待线程 → 每帧一次 dispatch」那条陷阱的正解，照抄时别把 dispatcher 换成 `Application.Current.Dispatcher`。

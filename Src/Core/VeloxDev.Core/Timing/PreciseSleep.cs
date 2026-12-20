@@ -10,14 +10,17 @@ internal static class PreciseSleep
 {
     private const int EINTR = 4;
 
-    private static readonly bool IsWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
+    private static readonly bool IsWindows = OperatingSystem.IsWindows();
     private static int _nativeState; // 0 未探测，1 可用，-1 不可用
+
+    // 浏览器与 Windows 不走 libc nanosleep；移动端 AOT 或静态链接下 DllImport 可能失败，由调用方回退。
+    internal static bool CanUseNativeSleep(bool isWindows, bool isBrowser) => !isWindows && !isBrowser;
 
     internal static void Sleep(TimeSpan duration)
     {
         if (duration <= TimeSpan.Zero) return;
 
-        if (!IsWindows && PreciseNativeSleep(duration)) return;
+        if (CanUseNativeSleep(IsWindows, OperatingSystem.IsBrowser()) && PreciseNativeSleep(duration)) return;
         SleepFallback(duration);
     }
 
@@ -40,14 +43,19 @@ internal static class PreciseSleep
                     return true;
                 }
 
-                if (Marshal.GetLastWin32Error() != EINTR) return false;
+                if (Marshal.GetLastWin32Error() != EINTR)
+                {
+                    Volatile.Write(ref _nativeState, -1);
+                    return false;
+                }
+
                 remaining = FromTimespec(remainder);
             }
 
             Volatile.Write(ref _nativeState, 1);
             return true;
         }
-        catch (Exception exception) when (exception is DllNotFoundException || exception is EntryPointNotFoundException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             Volatile.Write(ref _nativeState, -1);
             return false;

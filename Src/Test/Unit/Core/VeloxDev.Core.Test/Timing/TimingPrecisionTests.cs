@@ -64,6 +64,19 @@ public class TimingPrecisionTests
     }
 
     [TestMethod]
+    public void PlatformGuards_ExcludeBrowserAndNonWindows()
+    {
+        Assert.IsTrue(PreciseWaitableTimer.CanCreate(isWindows: true, isBrowser: false));
+        Assert.IsFalse(PreciseWaitableTimer.CanCreate(isWindows: true, isBrowser: true));
+        Assert.IsFalse(PreciseWaitableTimer.CanCreate(isWindows: false, isBrowser: false));
+        Assert.IsFalse(PreciseTimerScheduler.ShouldCreate(isBrowser: true));
+        Assert.IsTrue(PreciseTimerScheduler.ShouldCreate(isBrowser: false));
+        Assert.IsTrue(PreciseSleep.CanUseNativeSleep(isWindows: false, isBrowser: false));
+        Assert.IsFalse(PreciseSleep.CanUseNativeSleep(isWindows: true, isBrowser: false));
+        Assert.IsFalse(PreciseSleep.CanUseNativeSleep(isWindows: false, isBrowser: true));
+    }
+
+    [TestMethod]
     public async Task PreciseTimerWait_ManyConcurrentWaits_AllFireOnce()
     {
         const int count = 64;

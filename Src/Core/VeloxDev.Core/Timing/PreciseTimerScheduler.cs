@@ -33,7 +33,9 @@ internal sealed class PreciseTimerScheduler
 
     private static PreciseTimerScheduler? Create()
     {
-        if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+        if (!ShouldCreate(OperatingSystem.IsBrowser())) return null;
+
+        if (OperatingSystem.IsWindows())
         {
             var timer = PreciseWaitableTimer.TryCreate();
             return timer is null ? null : new PreciseTimerScheduler(timer);
@@ -41,6 +43,9 @@ internal sealed class PreciseTimerScheduler
 
         return new PreciseTimerScheduler(null);
     }
+
+    // 浏览器 WASM 单线程没有 Thread：调度器不可用，PreciseTimerWait 退回 System.Threading.Timer。
+    internal static bool ShouldCreate(bool isBrowser) => !isBrowser;
 
     private PreciseTimerScheduler(PreciseWaitableTimer? winTimer)
     {
