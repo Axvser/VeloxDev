@@ -1,4 +1,4 @@
-## ⚙️ Framework Behaviors
+## Framework Behaviors
 
 - **Delete cascades**: Deleting a node automatically deletes all its child slots and their connections. No need to delete slots or links individually before deleting a node.
 - **Node size**: `CreateNode` with `width`/`height` of 0 uses the type's `[DefaultSize]`, else 300×260. Pass explicit values to override, or use **ResizeNode** later. A node must not have size (0, 0).

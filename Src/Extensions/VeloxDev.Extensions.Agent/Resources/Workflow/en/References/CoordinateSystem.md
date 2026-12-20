@@ -1,4 +1,4 @@
-## 📐 Coordinate System
+## Coordinate System
 
 The workflow canvas uses **standard computer graphics coordinates** (screen coordinates):
 
@@ -34,7 +34,7 @@ The workflow canvas uses **standard computer graphics coordinates** (screen coor
 | "move left" | **Decrease** X (negative offsetX) |
 | "move right" | **Increase** X (positive offsetX) |
 
-> ⚠️ **Common pitfall**: "up" means **smaller Y** (toward 0), not larger. "Down" means **larger Y** (away from 0).
+> **Common pitfall**: "up" means **smaller Y** (toward 0), not larger. "Down" means **larger Y** (away from 0).
 
 ### Quadrant Frame of Reference
 

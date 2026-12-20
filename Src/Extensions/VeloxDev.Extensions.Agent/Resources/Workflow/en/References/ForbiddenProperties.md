@@ -1,8 +1,8 @@
-## 🚫 Forbidden Properties and Operations
+## Forbidden Properties and Operations
 
-**Node creation MUST go through `CreateNode`.** NEVER add nodes by directly modifying the Nodes collection or any other means. The Tree's `CreateNodeCommand` performs essential initialization; bypassing it causes broken state.
+**Node creation must go through `CreateNode`.** Never add nodes by modifying the Nodes collection or by any other means. The Tree's `CreateNodeCommand` performs essential initialization; bypassing it causes broken state.
 
-The following properties are **framework-managed** and must NEVER be set or patched directly:
+The following properties are **framework-managed** and must never be set or patched directly:
 
 | Property | Reason | Correct Approach |
 |---|---|---|
@@ -18,18 +18,18 @@ The following properties are **framework-managed** and must NEVER be set or patc
 
 ### Source-Generator Managed Slot Properties
 
-Node types may declare **typed slot properties** (e.g. `InputSlot`, `OutputSlot`) using `[VeloxProperty]`. These slots are **auto-created by the source generator** via lazy initialization + `CreateSlotCommand`.
+Node types may declare **typed slot properties** (e.g. `InputSlot`, `OutputSlot`) using `[VeloxProperty]`. These slots are auto-created by the source generator through lazy initialization + `CreateSlotCommand`.
 
-- Do NOT assign, replace, or create these slots manually — they are fully lifecycle-managed.
-- Only create slots dynamically via **CreateSlotOnNode** when the node type does NOT define them as typed properties.
-- Accessing a typed slot property triggers auto-creation if needed — you never get "slot is null" errors.
+- Do not assign, replace, or create these slots manually — they are fully lifecycle-managed.
+- Create slots dynamically with `CreateSlotOnNode` only when the node type does not define them as typed properties.
+- Accessing a typed slot property triggers auto-creation if needed.
 
 ### Slot Collection Properties
 
-Node types may declare **slot collection properties** (e.g. `ObservableCollection<SlotViewModel> OutputSlots`). These are backed by source-generated `INotifyCollectionChanged` lifecycle hooks:
+Node types may declare **slot collection properties** (e.g. `ObservableCollection<SlotViewModel> OutputSlots`). They are backed by source-generated `INotifyCollectionChanged` lifecycle hooks:
 
-- Adding a slot triggers `OnSlotComponentAdded` → auto-registers with the node via `CreateSlotCommand`.
+- Adding a slot triggers `OnSlotComponentAdded` → auto-registers it with the node through `CreateSlotCommand`.
 - Removing a slot triggers `OnSlotComponentRemoved` → auto-deletes the slot and its connections.
-- **Use `AddSlotToCollection` / `RemoveSlotFromCollection`** — do NOT use `CreateSlotOnNode` for collection-managed slots.
-- Use **`ListSlotProperties`** to discover whether slots are single properties or collection properties.
-- **`GetNodeDetail`** output includes a `prop` field on each slot (e.g. `InputSlot`, `OutputSlots[2]`).
+- Use `AddSlotToCollection` / `RemoveSlotFromCollection` — do not use `CreateSlotOnNode` for collection-managed slots.
+- Use `ListSlotProperties` to discover whether slots are single properties or collection properties.
+- `GetNodeDetail` output includes a `prop` field on each slot (e.g. `InputSlot`, `OutputSlots[2]`).
