@@ -535,6 +535,7 @@ namespace VeloxDev.TimeLine
                 if (Volatile.Read(ref _generation) != generation) return;
                 _isFixedUpdateThreadActive = true;
                 Interlocked.Exchange(ref _fixedUpdateThreadLastActivityTimestamp, GetTimestamp());
+                using var precise = PreciseWaitableTimer.TryCreate();
 
                 try
                 {
@@ -561,6 +562,7 @@ namespace VeloxDev.TimeLine
 
                         // 一次调用可能欠好几步（一段停顿之后欠的），要全部推完。旧实现推完一次就把基准设成
                         // 当前时间，超出的余数直接消失——推送总数于是永久少于墙钟，相位也跟着漂。
+                        var sampleStart = GetTimestamp();
                         var count = _fixedSampler.Advance(out var sample);
                         if (count > 0)
                         {
@@ -582,9 +584,16 @@ namespace VeloxDev.TimeLine
                         }
 
                         // 睡到下一个步边界。采样器欠着步时这个值是零，于是立刻再推一批——限速的追赶就是这么展开的。
+                        // 采样器算的是 Advance 时刻的距离，回调耗时要从这份等待里扣掉，否则回调慢一点就整体后移。
                         var wait = _fixedSampler.TimeToNextStep;
+                        if (count > 0)
+                        {
+                            var spent = GetTimestamp() - sampleStart;
+                            if (spent > 0)
+                                wait -= TimeConversion.TicksToTimeSpan(spent, TimeConversion.DefaultTicksPerSecond);
+                        }
                         if (wait > TimeSpan.Zero)
-                            Sleep(wait, token);
+                            Sleep(wait, token, precise);
                     }
                 }
                 catch (OperationCanceledException) { }
@@ -600,15 +609,18 @@ namespace VeloxDev.TimeLine
                 if (Volatile.Read(ref _generation) != generation) return;
                 _isUpdateThreadActive = true;
                 Interlocked.Exchange(ref _updateThreadLastActivityTimestamp, GetTimestamp());
+                using var precise = PreciseWaitableTimer.TryCreate();
 
                 try
                 {
+                    long nextFrameDeadline = 0;
                     while (_isRunning && !token.IsCancellationRequested)
                     {
                         Interlocked.Exchange(ref _updateThreadLastActivityTimestamp, GetTimestamp());
 
                         if (!_bus.IsAdvancing)
                         {
+                            nextFrameDeadline = 0;
                             _bus.WaitWhileStalledAsync(token).GetAwaiter().GetResult();
                             continue;
                         }
@@ -620,7 +632,8 @@ namespace VeloxDev.TimeLine
                         var sample = _updateSampler.Sample();
                         if (sample.Delta == TimeSpan.Zero)
                         {
-                            Sleep(TimeSpan.FromMilliseconds(MIN_SLEEP_MS), token);
+                            nextFrameDeadline = 0;
+                            Sleep(TimeSpan.FromMilliseconds(MIN_SLEEP_MS), token, precise);
                             continue;
                         }
 
@@ -632,7 +645,7 @@ namespace VeloxDev.TimeLine
                         _frameEventArgsPool.Return(frameArgs);
 
                         UpdatePerformanceStats(frameStartTime, sample.Total);
-                        FrameRateControlSync(frameStartTime, token);
+                        nextFrameDeadline = FrameRateControlSync(nextFrameDeadline, frameStartTime, token, precise);
                         Interlocked.Increment(ref _totalFrames);
                     }
                 }
@@ -643,12 +656,13 @@ namespace VeloxDev.TimeLine
                 }
             }
 
-            // WASM-compatible path: replaces Thread + Thread.Sleep with async/await + Task.Delay
+            // WASM-compatible path: replaces Thread + Thread.Sleep with async/await + PreciseTimerWait
             private async Task FixedUpdateLoopAsync(CancellationToken token, int generation)
             {
                 if (Volatile.Read(ref _generation) != generation) return;
                 _isFixedUpdateThreadActive = true;
                 Interlocked.Exchange(ref _fixedUpdateThreadLastActivityTimestamp, GetTimestamp());
+                using var timerWait = new PreciseTimerWait();
 
                 try
                 {
@@ -671,6 +685,7 @@ namespace VeloxDev.TimeLine
                             continue;
                         }
 
+                        var sampleStart = GetTimestamp();
                         var count = _fixedSampler.Advance(out var sample);
                         if (count > 0)
                         {
@@ -691,11 +706,15 @@ namespace VeloxDev.TimeLine
                         }
 
                         var wait = _fixedSampler.TimeToNextStep;
+                        if (count > 0)
+                        {
+                            var spent = GetTimestamp() - sampleStart;
+                            if (spent > 0)
+                                wait -= TimeConversion.TicksToTimeSpan(spent, TimeConversion.DefaultTicksPerSecond);
+                        }
                         if (wait > TimeSpan.Zero)
                         {
-                            await Task.Delay(
-                                (int)Math.Max(1, wait.TotalMilliseconds),
-                                token).ConfigureAwait(false);
+                            await timerWait.Await(wait, token);
                         }
                         else
                         {
@@ -715,15 +734,18 @@ namespace VeloxDev.TimeLine
                 if (Volatile.Read(ref _generation) != generation) return;
                 _isUpdateThreadActive = true;
                 Interlocked.Exchange(ref _updateThreadLastActivityTimestamp, GetTimestamp());
+                using var timerWait = new PreciseTimerWait();
 
                 try
                 {
+                    long nextFrameDeadline = 0;
                     while (_isRunning && !token.IsCancellationRequested)
                     {
                         Interlocked.Exchange(ref _updateThreadLastActivityTimestamp, GetTimestamp());
 
                         if (!_bus.IsAdvancing)
                         {
+                            nextFrameDeadline = 0;
                             await _bus.WaitWhileStalledAsync(token).ConfigureAwait(false);
                             continue;
                         }
@@ -734,7 +756,8 @@ namespace VeloxDev.TimeLine
                         var sample = _updateSampler.Sample();
                         if (sample.Delta == TimeSpan.Zero)
                         {
-                            await Task.Delay(MIN_SLEEP_MS, token).ConfigureAwait(false);
+                            nextFrameDeadline = 0;
+                            await timerWait.Await(TimeSpan.FromMilliseconds(MIN_SLEEP_MS), token);
                             continue;
                         }
 
@@ -747,16 +770,26 @@ namespace VeloxDev.TimeLine
 
                         UpdatePerformanceStats(frameStartTime, sample.Total);
 
-                        var frameElapsed = GetTimestamp() - frameStartTime;
-                        var frameTarget = _cachedTargetFrameDurationTicks;
-                        if (frameElapsed < frameTarget)
+                        var frameTarget = (long)_cachedTargetFrameDurationTicks;
+                        if (frameTarget > 0)
                         {
-                            var waitMs = (int)Math.Max(
-                                1,
-                                TimeConversion.TicksToMilliseconds(
-                                    (long)(frameTarget - frameElapsed),
-                                    TimeConversion.DefaultTicksPerSecond));
-                            await Task.Delay(waitMs, token).ConfigureAwait(false);
+                            nextFrameDeadline = nextFrameDeadline == 0
+                                ? frameStartTime + frameTarget
+                                : nextFrameDeadline + frameTarget;
+                            var now = GetTimestamp();
+                            var waitTicks = nextFrameDeadline - now;
+                            if (waitTicks > 0)
+                            {
+                                var wait = TimeConversion.TicksToTimeSpan(
+                                    waitTicks,
+                                    TimeConversion.DefaultTicksPerSecond);
+                                await timerWait.Await(wait, token);
+                            }
+                            else
+                            {
+                                if (-waitTicks >= frameTarget) nextFrameDeadline = now;
+                                await Task.Yield();
+                            }
                         }
                         else
                         {
@@ -945,39 +978,51 @@ namespace VeloxDev.TimeLine
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private void FrameRateControlSync(long frameStartTime, CancellationToken token)
+            private long FrameRateControlSync(long nextFrameDeadline, long frameStartTime, CancellationToken token, PreciseWaitableTimer? precise)
             {
                 // 目标帧率约束的是采样节奏，不是虚拟时钟，所以这里量的是墙钟——rate 减半不应该让帧率也减半。
-                var elapsed = GetTimestamp() - frameStartTime;
-                var target = _cachedTargetFrameDurationTicks;
-                if (elapsed < target)
+                var target = (long)_cachedTargetFrameDurationTicks;
+                if (target <= 0) return 0;
+
+                // 绝对截止网格：在上一拍的截止点上加一个周期，而不是按「现在」重算等待。
+                // 固定唤醒延迟因此不会每帧累积成帧率偏低；第一拍从 frameStart 起算。
+                nextFrameDeadline = nextFrameDeadline == 0 ? frameStartTime + target : nextFrameDeadline + target;
+
+                var wait = nextFrameDeadline - GetTimestamp();
+                if (wait > 0)
                 {
-                    var sleepTime = (long)(target - elapsed);
-                    if (sleepTime > 0)
-                        Sleep(TimeConversion.TicksToTimeSpan(sleepTime, TimeConversion.DefaultTicksPerSecond), token);
+                    Sleep(TimeConversion.TicksToTimeSpan(wait, TimeConversion.DefaultTicksPerSecond), token, precise);
                 }
+                else if (-wait >= target)
+                {
+                    // 落后超过一个周期（卡顿 / 回调超时）：重锚到当前，避免下一轮连续补帧。
+                    nextFrameDeadline = GetTimestamp();
+                }
+
+                return nextFrameDeadline;
             }
 
-            /// <summary>
-            /// Waits out <paramref name="duration"/> without spinning.
-            /// </summary>
-            /// <remarks>
-            /// Nothing here needs sub-millisecond promptness. Correctness belongs to the samplers: FixedUpdate repays every
-            /// step it owes however late it is asked, and Update is not compensated at all, so a late wake means a frame or
-            /// a step arriving late — never one lost, and never a wrong interval. What the tail spin this replaced bought
-            /// was cadence precision, and it paid for it with a busy-wait on both loops on every frame.
-            /// <para>
-            /// Slept in chunks so a stop is noticed within <see cref="MAX_SLEEP_CHUNK_MS"/> instead of after a whole
-            /// interval: at the lowest target FPS a frame budget is a second long, and a stop would otherwise wait it out.
-            /// </para>
-            /// </remarks>
-            private static void Sleep(TimeSpan duration, CancellationToken token)
+            // 睡满 duration。分块是为了在 MAX_SLEEP_CHUNK_MS 内察觉取消；有高分辨率可等待定时器时走它，
+            // 否则退回 Thread.Sleep（Windows 默认~15.6ms tick 会把 16ms 抬成 31ms）。
+            private static void Sleep(TimeSpan duration, CancellationToken token, PreciseWaitableTimer? precise)
             {
                 var chunk = TimeSpan.FromMilliseconds(MAX_SLEEP_CHUNK_MS);
                 for (var remaining = duration; remaining > TimeSpan.Zero; remaining -= chunk)
                 {
                     if (token.IsCancellationRequested) return;
-                    Thread.Sleep(remaining < chunk ? remaining : chunk);
+                    var slice = remaining < chunk ? remaining : chunk;
+                    if (precise is not null && precise.Arm(slice))
+                    {
+                        precise.WaitOne();
+                    }
+                    else
+                    {
+#if NET5_0_OR_GREATER
+                        PreciseSleep.Sleep(slice);
+#else
+                        Thread.Sleep(slice);
+#endif
+                    }
                 }
             }
 

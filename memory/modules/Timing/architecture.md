@@ -2,7 +2,7 @@
 
 > 代码：`Src/Core/VeloxDev.Core/Timing/`、契约在 `Src/Core/VeloxDev.Core/Interfaces/Timing/`。
 > 这是**全仓库唯一的时间权威**。任何「现在几点、走了多远、还走不走」的问题，答案只在这里。
-> 帧节奏（每次唤醒隔多久、下一个续体怎么排队）归 `TransitionSystem`，见 `Src/Core/VeloxDev.Core/TransitionSystem/Runtime/FramePacerCore.cs`；本模块只回答「时间轴在哪」。
+> 帧节奏（每次唤醒隔多久、下一个续体怎么排队）归 `TransitionSystem`，见 `Src/Core/VeloxDev.Core/TransitionSystem/Runtime/FramePacerCore.cs`；本模块只回答「时间轴在哪」，另带一组**内部**等待原语（`PreciseTimerScheduler` / `PreciseSleep` / `PreciseWaitableTimer` / `PreciseTimerWait`）给 TimeLine 与 TransitionSystem 用。
 
 ---
 
@@ -24,8 +24,8 @@
 |---|---|
 | 「下一帧什么时候来」/ 帧栅格 / FPS 上限 | `TransitionSystem/Runtime/FramePacerCore.cs` + 各适配器的 `TransitionInterpreter.CreateFramePacer`（`TimerCore` 的类 remarks 划了这条界） |
 | 暂停时要不要记欠账、恢复后补不补帧 | `CompensatingTimeSampler.Advance` 里的 **epoch 丢弃**：暂停期间一步不欠，是构造性的 |
-| 睡眠/自旋/续体调度 | 消费者自己的循环（`TransitionSystem/Runtime/TransitionInterpreter.cs` 采样循环里的 `EmitFrame`-then-`WaitWhileStalledAsync`） |
-| 定时器（「N 毫秒后叫我」） | 没有这个能力。本模块**只报位置，不报事件**。`TimeSample` 刻意不带绝对位置（见 `Interfaces/Timing/` 的 `TimeSample`） |
+| 睡眠/自旋/续体调度 | 消费者自己的循环（`TransitionSystem/Runtime/TransitionInterpreter.cs` 采样循环里的 `EmitFrame`-then-`WaitWhileStalledAsync`）；实际等待走本模块的内部原语，见 §九 |
+| 定时器（「N 毫秒后叫我」） | 没有公开 API。本模块**只报位置，不报事件**；内部 `PreciseTimerWait` 只服务框架的采样循环（见 §九） |
 | 反向播放 | 不成立。时间只向前，`SetRate` 拒绝负数（`SetRate` 的 `rate < 0d` 守卫） |
 | 真实墙钟的单调性保证 | 靠 `Stopwatch.GetTimestamp()`（`TimeSourceCore.MachineStamp`）。注入源自己负责单调 |
 | GUI 线程安全 | 不保证、也不需要：读无锁、写串行，控制调用可从任意线程发（`SetHostFeeding` 的 remarks 明说 `callable from any thread`） |
@@ -186,7 +186,8 @@
 | 新增一种采样模式 | 契约 `Interfaces/Timing/ITimeSampler.cs` + 在 `TimerCore` 的静态构造注册 |
 | 换掉时钟（宿主自有钟） | `TimeSourceCore` 的 protected 构造 + `SetHostFeeding`；注册走 `TimerCore.RegisterTimeSource` |
 | tick ↔ TimeSpan 换算 | `TimeConversion`（住在 `TimeSourceCore.cs`） |
-| 「定时器」能力 | 不存在。往回看 `FramePacerCore`（TransitionSystem）或宿主定时器 |
+| 「定时器」能力 | 不存在公开 API。内部等待看 `Timing/PreciseTimerWait.cs` / `PreciseTimerScheduler.cs`；帧节奏看 `FramePacerCore`（TransitionSystem） |
+| 等待精度 / Unix 亚毫秒睡眠 | `Timing/PreciseWaitableTimer.cs`（Windows）、`PreciseSleep.cs`（Unix）、`PreciseTimerScheduler.cs`、`PreciseTimerWait.cs`，见 §九 |
 
 ---
 
@@ -199,3 +200,13 @@
 5. **`TimerCore` 的键是私有的、从不交出**（`TimerCore` 的 remarks `The keys are private and never handed out`）：子类或调用方整体替换字典会丢掉默认项，让所有查找变成不可解析。
 6. **`CreateTimeSource<TContract>` 的泛型参数写错**（写实现类型而不是契约）会在**运行时**抛 `InvalidOperationException`，编译期完全正常（`TimerCore.CreateTimeSource<TContract>`）。异常消息里刻意复述了这条。
 7. **`CompensatingTimeSampler` 的 `Epoch` 与 `Ticks` 必须一起读**：`ReadCoherentSample` 读 Epoch→Ticks→复核 Epoch，变了重试；分两次读会把夹在中间的 rebase 当作一次真实间隔，向前 seek 变 burst、向后 seek 变负账（`CompensatingTimeSamplerTests.ARebaseBetweenTheEpochAndTicksReadsIsNotPaidAsABurst`、`ResetDoesNotBankARebaseThatLandsBetweenItsReads`）。
+
+---
+
+## 九、等待原语（内部）
+
+- **`PreciseWaitableTimer`**：`CreateWaitableTimerExW(..., CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)` 的 `WaitHandle` 包装；`TryCreate()` 在非 Windows 或旧 Windows 上返回 `null`。不调用 `timeBeginPeriod`，不加全局副作用。
+- **`PreciseSleep`**（`#if NET5_0_OR_GREATER`）：非 Windows 直接 P/Invoke libc `nanosleep`；不可用时回退「整毫秒 `Thread.Sleep` + 剩余亚毫秒自旋」。**Unix 的 `Thread.Sleep(TimeSpan)` 会截成整毫秒**，所以不能直接拿它睡亚毫秒等待。
+- **`PreciseTimerScheduler`**（`#if NET5_0_OR_GREATER`）：进程级单例（`Lazy<PreciseTimerScheduler?>`）。一条后台线程 + 一个最小堆。Windows 是「一个高分辨率可等待定时器 + 一个 `AutoResetEvent`，`WaitForMultipleObjects`」；Unix 是「`Monitor.Wait` 按整毫秒粗等 + `PreciseSleep` 收尾」。到期的 `Entry` 通过 `IThreadPoolWorkItem` 投线程池（零分配），调度线程不跑业务回调。`Schedule` / `Cancel` 只在堆顶截止点变化时唤醒调度线程。
+- **`PreciseTimerWait`**（`#if NET5_0_OR_GREATER`）：`Schedule` 把截止点插进调度器；`OnSchedulerDue` 投递自身 `IThreadPoolWorkItem`；取消/释放只做一次 `Interlocked.Exchange` 放行续体。分配实测 0B/wait（`ReusableTimerWaitTests.CostsLessToWaitThanTaskDelay` 断言 `== 0`；`TimingPrecisionTests` 钉 120Hz 精度与并发等待）。老 TFM（`< NET5_0_OR_GREATER`）保留逐实例实现：Windows 高分辨率可等待定时器 + `RegisterWaitForSingleObject`，其它平台 `System.Threading.Timer`。
+- **消费者**：`TransitionSystem` 的默认 pacer 用 `PreciseTimerWait`（`ReusableTimerWait` 是它的别名子类）；`TimeLine` 的异步循环也用它，同步循环的 Windows 路径用 `PreciseWaitableTimer`（每线程一个 handle）、Unix 路径用 `PreciseSleep`。

@@ -111,7 +111,8 @@ TimeLine (TimeLineEventArgs) · WeakTypes (WeakDelegate) · Lifetime (Applicatio
 - `run.PassAnchor = timeline.Ticks` —— 锚点而非重置，所以多个动画能共用一条时间轴（`TransitionCore.Seek` 的 `SeekRun` 就是把 `PassAnchor` 换一个值）。
 - `!timeline.IsAdvancing` → **先画一帧**再 `await timeline.WaitWhileStalledAsync(cts.Token)` 停车。先画是为了让「暂停中的 seek」可见。用 `IsAdvancing` 而不是 `IsPaused`：rate 为 0 会冻结时间轴但不是暂停。
 - 否则 `elapsedTicks = timeline.Ticks - run.PassAnchor` → `EmitFrame` → 到达末端就 return。
-- `await new FrameWait(this, 1000/FPS ms, cts.Token)` —— yield；**时间轴才是权威**，FPS 是采样率上限不是帧栅格（`RunPassAsync` 里 `sampleIntervalMs` 的注释）。
+- `await new FrameWait(this, 剩余到下一截止点, cts.Token)` —— 绝对截止网格：首拍 `frameStart + 1000/FPS ms`，之后每拍在上一拍截止点加一个周期；等待时长是「截止点 − 当前」，迟到时重锚并仍以 1ms 经 `FrameWait` 等（宿主 pacer 与取消照常参与）。**时间轴才是权威**，FPS 是采样率上限不是帧栅格（`RunPassAsync` 里 `sampleIntervalMs` 的注释）。
+- 默认 pacer 走 `PreciseTimerWait`（`Timing` 的进程级高分辨率调度器，同文件见 `ReusableTimerWait.cs` 子类别名）；平台适配器提供的 `CreateFramePacer` 收到的也是扣掉本帧耗时后的剩余等待。精度与 120 FPS 不塌缩由 `TransitionPrecisionTests` 钉住。
 
 `EmitFrame`（`Runtime/TransitionInterpreter.cs`）：
 
@@ -241,5 +242,5 @@ TimeLine (TimeLineEventArgs) · WeakTypes (WeakDelegate) · Lifetime (Applicatio
 8. **索引越界是静默的**：`GuardIndexExceptions` 把 `IndexOutOfRangeException`/`ArgumentOutOfRangeException`/`KeyNotFoundException` 都吞成哨兵（`TransitionProperty.GuardIndexExceptions`）。写入不解析就什么都不做。
 9. **可访问性不参与判定**：`private set` / `internal` 成员照常动画（`TransitionProperty` 的类 remarks）。所以「加一条路径却什么都没发生」通常不是可见性问题，而是没有 sampler / 索引失效 / 被 `Repeat` 的语义绕过了。**注意「没有 sampler」在值类型上是完全不报错的**：`RejectUnsampleablePaths` 豁免一切值类型，而 `ISampleable` 只覆盖实现了它的 struct —— `decimal`（六家的重载表都有）、未注册的平台 struct（如 `Avalonia.Rect`）都从这道门漏过去，静默跳过。见 `extension.md` §二·2b。
 10. **`Repeat` 的环包到写它的那一段**，且按段嵌套，`RepeatTime` 是**额外**次数（`TransitionCore.RepeatTime` 的 remarks）。只有最后一段上的计数等于「整条链重复」。
-11. **`FramePacerCore` 的时间间隔是要重新读的**（`effect.FPS` 可以在动画中途改，`RunPassAsync` 每帧重算 `1000.0 / Max(1, FPS)`，见 `sampleIntervalMs`）。
+11. **`FramePacerCore` 的时间间隔是要重新读的**（`effect.FPS` 可以在动画中途改，`RunPassAsync` 每帧重算 `1000.0 / Max(1, FPS)`，见 `sampleIntervalMs`）——不过传给 pacer 的是扣掉本帧耗时后的剩余等待（绝对截止网格），不再是恒定的 `1000/FPS`。
 12. **`StateCore` 的写入是原子 last-writer-wins**：`SetInterpolator`/`SetValue`/`SetOptions` 走 `target[key] = value`，不是 TryGetValue→TryAdd（后者会让并发新增中的后写者静默落败）。`FramePacerCore` 有 `_disposed`：`Schedule` 发布续体后复核释放标志，Dispose 先置标志再交换，续体恰好被一方放行（`StateCoreTests.AConcurrentSetValueIsNotLostWhenItsAddLosesTheRace`、`FramePacerTests.AContinuationPublishedAfterDisposeIsStillReleased`）。

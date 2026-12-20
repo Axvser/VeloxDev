@@ -1,4 +1,5 @@
-﻿using VeloxDev.Threading;
+﻿using System.Diagnostics;
+using VeloxDev.Threading;
 using VeloxDev.Timing;
 
 namespace VeloxDev.TransitionSystem.Abstractions;
@@ -310,6 +311,7 @@ public abstract class TransitionInterpreterCore : IDisposable
         // is simply a different anchor.
         run.PassAnchor = timeline.Ticks;
 
+        long nextFrameDeadline = 0;
         while (true)
         {
             if (cts.IsCancellationRequested || Args.Handled) throw new OperationCanceledException();
@@ -322,11 +324,14 @@ public abstract class TransitionInterpreterCore : IDisposable
                 // IsAdvancing rather than IsPaused: a rate of zero freezes the timeline without pausing it, and this
                 // loop has to park for that too.
                 EmitFrame(target, effect, durationMs, forward, ToMilliseconds(timeline, timeline.Ticks - run.PassAnchor), apply, diagnostics);
+                nextFrameDeadline = 0;
 
                 // 不是 ConfigureAwait(false)：这里等的是一个 Task，所以把它投回捕获的上下文是有意义的。
                 await timeline.WaitWhileStalledAsync(cts.Token);
                 continue;
             }
+
+            var frameStart = Stopwatch.GetTimestamp();
 
             // A pass ends in exactly one place: at its far end. The timeline only ever moves forwards, so there is no
             // second bound to check.
@@ -337,7 +342,29 @@ public abstract class TransitionInterpreterCore : IDisposable
             // FPS is a *maximum* sample rate, not a frame grid: an animation slows down when it is lowered and
             // never runs faster than it, whatever the system timer resolution happens to be.
             var sampleIntervalMs = 1000.0 / Math.Max(1, effect.FPS);
-            await new FrameWait(this, TimeSpan.FromMilliseconds(sampleIntervalMs), cts.Token); // yield; the timeline is the timing authority
+            var intervalTicks = TimeConversion.SpanToTicks(
+                TimeSpan.FromMilliseconds(sampleIntervalMs),
+                TimeConversion.DefaultTicksPerSecond);
+            if (intervalTicks < 1) intervalTicks = 1;
+
+            // 绝对截止网格：在上一拍截止点上加一个周期；从上一拍截止点而不是本帧结束起算，
+            // 固定唤醒延迟不会累积成帧率偏低。
+            nextFrameDeadline = nextFrameDeadline == 0 ? frameStart + intervalTicks : nextFrameDeadline + intervalTicks;
+            var now = Stopwatch.GetTimestamp();
+            var waitTicks = nextFrameDeadline - now;
+            if (waitTicks > 0)
+            {
+                await new FrameWait(
+                    this,
+                    TimeConversion.TicksToTimeSpan(waitTicks, TimeConversion.DefaultTicksPerSecond),
+                    cts.Token); // yield; the timeline is the timing authority
+            }
+            else
+            {
+                // 落后于截止点：重锚到当前，避免卡顿后连续补帧；仍经 FrameWait 让宿主 pacer 与取消正常参与。
+                nextFrameDeadline = now;
+                await new FrameWait(this, TimeSpan.FromMilliseconds(1), cts.Token);
+            }
         }
     }
 

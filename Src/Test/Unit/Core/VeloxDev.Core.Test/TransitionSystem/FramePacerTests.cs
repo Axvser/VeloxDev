@@ -239,11 +239,17 @@ public class FramePacerTests
         StartAnimation(fps: 25);
         var pacer = PacerInterpreter.Pacer!;
 
-        // 帧间隔就是 FPS 上限的倒数，而且是每帧重新给的（effect 的 FPS 可以在动画中途变）。
-        Assert.AreEqual(TimeSpan.FromMilliseconds(40), pacer.LastInterval);
+        // 帧间隔上限是 FPS 的倒数；绝对截止时间会扣掉本帧已耗的时间，所以略小于 40ms 而不是精确等于。
+        // 每帧重新读 effect.FPS，所以动画中途改 FPS 会立刻反映到下一次等待。
+        Assert.IsTrue(
+            pacer.LastInterval > TimeSpan.Zero && pacer.LastInterval <= TimeSpan.FromMilliseconds(40),
+            $"first interval must not exceed the FPS cap, was {pacer.LastInterval.TotalMilliseconds}ms");
 
+        // 立即触发下一拍：绝对截止网格仍把下一拍放在原截止点之后（约 80ms 处），所以剩余等待长于一个周期。
         pacer.Tick();
-        Assert.AreEqual(TimeSpan.FromMilliseconds(40), pacer.LastInterval);
+        Assert.IsTrue(
+            pacer.LastInterval > TimeSpan.FromMilliseconds(40) && pacer.LastInterval <= TimeSpan.FromMilliseconds(80),
+            $"an early tick must keep the next deadline on the original grid, was {pacer.LastInterval.TotalMilliseconds}ms");
     }
 
     [TestMethod]
