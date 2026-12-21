@@ -43,7 +43,7 @@ public class ToolContractTests
     {
         var tree = new TreeDefaultViewModel();
         tree.GetHelper().CreateNode(new NodeDefaultViewModel());
-        var scope = new WorkflowAgentScope(tree).SetToolEnabled("ListNodes", false);
+        var scope = new WorkflowAgentScope(tree).ConfigureToolEnabled("ListNodes", false);
         var called = 0;
         scope.ToolCalled += (_, _) => called++;
 

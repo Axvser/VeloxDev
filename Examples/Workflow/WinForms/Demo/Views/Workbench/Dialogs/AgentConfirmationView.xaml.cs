@@ -24,7 +24,6 @@ public sealed partial class AgentConfirmationView : WorkbenchViewBase
         DescriptionLabel.Text = description;
     }
 
-    private void OnAlways(object? sender, EventArgs e) => Finish(AgentConfirmationResult.AllowAlways);
 
     private void OnOnce(object? sender, EventArgs e) => Finish(AgentConfirmationResult.AllowOnce);
 

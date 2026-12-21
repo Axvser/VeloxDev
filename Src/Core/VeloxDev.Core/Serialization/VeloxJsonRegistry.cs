@@ -112,7 +112,7 @@ public static class VeloxJsonRegistry
         internal readonly Dictionary<Type, string> Names;
         internal readonly Dictionary<string, Type> TypesByName;
 
-        private Snapshot(
+        internal Snapshot(
             Dictionary<Type, IVeloxJsonWriter> writers,
             Dictionary<Type, IVeloxJsonReader> readers,
             Dictionary<Type, Func<object>> containerFactories,
@@ -126,44 +126,6 @@ public static class VeloxJsonRegistry
             TypesByName = typesByName;
         }
 
-        // 复制一份再改。只有被换掉的那张表需要复制，其余三张原样带走 —— 它们本来就不会再变。
-        internal Snapshot WithWriter(Type type, IVeloxJsonWriter writer)
-            => new(new Dictionary<Type, IVeloxJsonWriter>(Writers) { [type] = writer }, Readers, ContainerFactories, Names, TypesByName);
-
-        internal Snapshot WithReader(Type type, IVeloxJsonReader reader)
-            => new(Writers, new Dictionary<Type, IVeloxJsonReader>(Readers) { [type] = reader }, ContainerFactories, Names, TypesByName);
-
-        internal Snapshot WithContainerFactory(Type type, Func<object> factory)
-            => new(Writers, Readers, new Dictionary<Type, Func<object>>(ContainerFactories) { [type] = factory }, Names, TypesByName);
-
-        // 类型名那张表是双向的：写用 Names，读用 TypesByName，所以两份都必须一起换。
-        internal Snapshot WithName(Type type, string name)
-        {
-            var names = new Dictionary<Type, string>(Names) { [type] = name };
-            var typesByName = new Dictionary<string, Type>(TypesByName, StringComparer.Ordinal) { [name] = type };
-            return new Snapshot(Writers, Readers, ContainerFactories, names, typesByName);
-        }
-
-    }
-
-    /// <summary>
-    /// Registers how to construct a container the document holds as a nested value.
-    /// </summary>
-    /// <param name="type">The container's declared type — <c>Dictionary&lt;K, V&gt;</c>, <c>List&lt;T&gt;</c>.</param>
-    /// <param name="factory">Creates an empty instance the value can be read into.</param>
-    /// <remarks>
-    /// A container at the top of a member is filled in place by that member's generated reader. One nested inside
-    /// another — the tree's <c>LinksMap</c> is a map of maps — has nowhere to be filled, and constructing a
-    /// generic container from a <see cref="Type"/> alone takes <c>Activator</c>, which the format exists to avoid.
-    /// So the generator, which met the closed combination, registers how to make one.
-    /// </remarks>
-    /// <exception cref="ArgumentNullException">Either argument is <see langword="null"/>.</exception>
-    public static void RegisterContainerFactory(Type type, Func<object> factory)
-    {
-        if (type is null) throw new ArgumentNullException(nameof(type));
-        if (factory is null) throw new ArgumentNullException(nameof(factory));
-
-        lock (Gate) _snapshot = _snapshot.WithContainerFactory(type, factory);
     }
 
     /// <summary>The factory for a nested container type, or <see langword="null"/> when it has none.</summary>
@@ -176,72 +138,59 @@ public static class VeloxJsonRegistry
     }
 
     /// <summary>
-    /// Registers one type's writer.
+    /// Registers one assembly's generated types and container factories in a single snapshot swap.
     /// </summary>
-    /// <param name="type">The type.</param>
-    /// <param name="writer">Its writer.</param>
-    /// <param name="declaresType">
-    /// Whether the calling assembly is the one that declares <paramref name="type"/>, which the generated
-    /// registration knows from the symbol it was compiled for.
-    /// </param>
-    /// <exception cref="ArgumentNullException">Either argument is <see langword="null"/>.</exception>
+    /// <param name="types">The type registrations.</param>
+    /// <param name="containers">The container factory registrations.</param>
     /// <remarks>
-    /// More than one assembly can offer an entry for the same type: the one that declares it, and a consumer that
-    /// met a closed generic form of it — <c>SlotEnumerator&lt;ThatConsumer'sSlot&gt;</c> is declared in one
-    /// assembly and can only be named in the other. So the declaring assembly's entry always lands, and a
-    /// consumer's only lands where there is none. A consumer sees the type through another assembly, so its writer
-    /// is the narrower one (no <c>internal</c> members and no <c>internal</c> callbacks); without this rule which
-    /// of the two won would depend on module-initializer order, which the language does not fix.
+    /// The declaring assembly's entry wins for each type writer/reader; a consumer entry only installs when the
+    /// table has no entry yet. Names and container factories are written unconditionally because repeated entries
+    /// carry the same value.
     /// </remarks>
-    public static void RegisterWriter(Type type, IVeloxJsonWriter writer, bool declaresType)
+    public static void Register(
+        IReadOnlyList<VeloxJsonTypeRegistration> types,
+        IReadOnlyList<VeloxJsonContainerRegistration> containers)
     {
-        if (type is null) throw new ArgumentNullException(nameof(type));
-        if (writer is null) throw new ArgumentNullException(nameof(writer));
+        if (types is null) throw new ArgumentNullException(nameof(types));
+        if (containers is null) throw new ArgumentNullException(nameof(containers));
+        if (types.Count == 0 && containers.Count == 0) return;
 
         lock (Gate)
         {
-            if (!declaresType && _snapshot.Writers.ContainsKey(type)) return;
-            _snapshot = _snapshot.WithWriter(type, writer);
+            var writers = new Dictionary<Type, IVeloxJsonWriter>(_snapshot.Writers);
+            var readers = new Dictionary<Type, IVeloxJsonReader>(_snapshot.Readers);
+            var factories = new Dictionary<Type, Func<object>>(_snapshot.ContainerFactories);
+            var names = new Dictionary<Type, string>(_snapshot.Names);
+            var typesByName = new Dictionary<string, Type>(_snapshot.TypesByName, StringComparer.Ordinal);
+
+            foreach (var item in types)
+            {
+                if (item.Type is null)
+                    throw new ArgumentException("A type registration has no type.", nameof(types));
+                if (item.Writer is null || item.Reader is null)
+                    throw new ArgumentException($"The registration for '{item.Type}' has no writer or reader.", nameof(types));
+                if (item.WrittenName is null)
+                    throw new ArgumentException($"The registration for '{item.Type}' has no written name.", nameof(types));
+
+                if (item.DeclaresType || !writers.ContainsKey(item.Type))
+                    writers[item.Type] = item.Writer;
+                if (item.DeclaresType || !readers.ContainsKey(item.Type))
+                    readers[item.Type] = item.Reader;
+
+                names[item.Type] = item.WrittenName;
+                typesByName[item.WrittenName] = item.Type;
+            }
+
+            foreach (var item in containers)
+            {
+                if (item.Type is null || item.Factory is null)
+                    throw new ArgumentException("A container registration has no type or factory.", nameof(containers));
+
+                factories[item.Type] = item.Factory;
+            }
+
+            _snapshot = new Snapshot(writers, readers, factories, names, typesByName);
         }
-    }
-
-    /// <summary>
-    /// Registers one type's reader.
-    /// </summary>
-    /// <param name="type">The type.</param>
-    /// <param name="reader">Its reader.</param>
-    /// <param name="declaresType">As for <see cref="RegisterWriter(Type, IVeloxJsonWriter, bool)"/>.</param>
-    /// <exception cref="ArgumentNullException">Either argument is <see langword="null"/>.</exception>
-    /// <inheritdoc cref="RegisterWriter(Type, IVeloxJsonWriter, bool)" path="/remarks"/>
-    public static void RegisterReader(Type type, IVeloxJsonReader reader, bool declaresType)
-    {
-        if (type is null) throw new ArgumentNullException(nameof(type));
-        if (reader is null) throw new ArgumentNullException(nameof(reader));
-
-        lock (Gate)
-        {
-            if (!declaresType && _snapshot.Readers.ContainsKey(type)) return;
-            _snapshot = _snapshot.WithReader(type, reader);
-        }
-    }
-
-    /// <summary>
-    /// Registers the name a type is written as.
-    /// </summary>
-    /// <param name="type">The type.</param>
-    /// <param name="name">
-    /// The name, in the form existing archives carry — <c>Namespace.Type, AssemblyName</c>, the assembly-qualified
-    /// name without its version and culture, and with each type argument written the same way for a generic type
-    /// (<c>SlotEnumerator&lt;A, AssemblyName&gt;, AssemblyName</c>). It is the wire format, not a label — and it is
-    /// the key this table is read by, so it has to identify exactly one type.
-    /// </param>
-    /// <exception cref="ArgumentNullException">Either argument is <see langword="null"/>.</exception>
-    public static void RegisterName(Type type, string name)
-    {
-        if (type is null) throw new ArgumentNullException(nameof(type));
-        if (name is null) throw new ArgumentNullException(nameof(name));
-
-        lock (Gate) _snapshot = _snapshot.WithName(type, name);
     }
 
     /// <summary>The name a type is written as, or <see langword="null"/> when it has none.</summary>

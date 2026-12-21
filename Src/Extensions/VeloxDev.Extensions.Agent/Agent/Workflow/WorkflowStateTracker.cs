@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Threading;
+using VeloxDev.AI.Safety;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
@@ -59,9 +60,11 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
     /// from a fresh unpaged full reply.
     /// </para>
     /// </remarks>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     public string GetWorkflowState(
         long? sinceVersion = null, int maxValueChars = 256, bool compact = true,
-        int maxNodes = 0, int nodeOffset = 0, bool skeleton = false)
+        int maxNodes = 0, int nodeOffset = 0, bool skeleton = false,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         if (nodeOffset < 0)
             throw new AgentToolException(
@@ -70,7 +73,7 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
         lock (_sync)
         {
             // 每次调用都按当前树重建，模型改完图直接再读即可。
-            var current = WorkflowStateProjector.Capture(_tree);
+            var current = WorkflowStateProjector.Capture(_tree, permissions);
             VeloxJsonObject result;
 
             // 分页与骨架都是局部视图：它们不签发版本，也不写入基线——模型只看到了一部分，
@@ -136,12 +139,14 @@ public sealed class WorkflowStateTracker(ITreeComponent tree)
     }
 
     // 紧凑投影与旧快照共用同一份属性抽取，保证两条读路径看到的成员集合一致。
-    internal static IEnumerable<KeyValuePair<string, object?>> ScalarProperties(object target)
+    internal static IEnumerable<KeyValuePair<string, object?>> ScalarProperties(
+        object target,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         var accessor = AIContextTreeRegistry.FindAccessor(target);
         if (accessor is null) yield break;
 
-        foreach (var member in AIContextDirectory.Shared.MembersAcross(accessor.TypeName, "Properties"))
+        foreach (var member in AIContextDirectory.Shared.MembersAcross(accessor.TypeName, "Properties", permissions))
         {
             if (!member.Has(AIContextFlags.CanRead)) continue;
             if (accessor.MemberType(member.Name) is not { } memberType) continue;

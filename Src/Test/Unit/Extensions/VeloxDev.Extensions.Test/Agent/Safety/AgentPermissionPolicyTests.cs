@@ -3,387 +3,219 @@ using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using VeloxDev.AI;
-using VeloxDev.AI.MCP;
 using VeloxDev.AI.Safety;
+using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Tools;
 using VeloxDev.AI.Workflow;
+using VeloxDev.AI.Workflow.Functions;
 using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.Extensions.Test.Agent.Safety;
 
 /// <summary>
-/// The permission matrix, the rules beneath it, and the one property that makes both worth having: a refusal
-/// that says which mode refused and what to switch to.
+/// The new composable permission model: bits combine, Observe is optional, None hides a tool, rules refine
+/// the result, and the gate reads the policy per call.
 /// </summary>
-/// <remarks>
-/// The matrix is asserted cell by cell rather than through a few representative calls. It is the whole
-/// contract of a mode — a hole in one cell is a category of action that silently runs unasked — and it is five
-/// values by five, so there is no reason to sample it.
-/// </remarks>
 [TestClass]
 public class AgentPermissionPolicyTests
 {
-    // ── The matrix ──────────────────────────────────────────────────────────
-
-    /// <summary>Every mode's answer for every category, written out.</summary>
-    [TestMethod]
-    public void TheMatrix_SaysWhatEachModeDoesWithEachKindOfAction()
-    {
-        var allow = PermissionDecision.Allow;
-        var ask = PermissionDecision.Ask;
-        var deny = PermissionDecision.Deny;
-
-        var expected = new Dictionary<AgentPermissionMode, PermissionDecision[]>
+    private static ToolInvocation Call(string name, AgentPermissions required, string source = "workflow")
+        => new(new AgentToolDescriptor
         {
-            //                             Read  Edit  Execute  Curate  Interact
-            [AgentPermissionMode.Plan] = [allow, deny, deny, deny, allow],
-            [AgentPermissionMode.Manual] = [allow, ask, ask, ask, allow],
-            [AgentPermissionMode.AutoEdit] = [allow, allow, ask, ask, allow],
-            [AgentPermissionMode.Auto] = [allow, allow, allow, ask, allow],
-            [AgentPermissionMode.Bypass] = [allow, allow, allow, allow, allow],
-        };
-
-        foreach (var (mode, row) in expected)
-        {
-            var categories = (AgentActionCategory[])Enum.GetValues(typeof(AgentActionCategory));
-            Assert.HasCount(row.Length, categories, "the table above has to cover every category");
-
-            for (var i = 0; i < categories.Length; i++)
+            Name = name,
+            Source = new AgentToolSource(source switch
             {
-                Assert.AreEqual(row[i], AgentPermissionPolicy.ModeDefault(mode, categories[i]),
-                    $"{mode} × {categories[i]}");
-            }
-        }
+                "custom" => AgentToolSourceKind.Custom,
+                "skill" => AgentToolSourceKind.Skill,
+                "subagent" => AgentToolSourceKind.SubAgent,
+                "mcp:management" => AgentToolSourceKind.McpManagement,
+                _ when source.StartsWith("mcp:", StringComparison.Ordinal) => AgentToolSourceKind.McpServer,
+                _ => AgentToolSourceKind.Workflow,
+            }, source.StartsWith("mcp:", StringComparison.Ordinal) && source != "mcp:management" ? source[4..] : null),
+            RequiredPermissions = required,
+        }, new Dictionary<string, object?>());
 
-        // Self-guard: the table is only a contract if every mode and every category is in it.
-        Assert.HasCount(5, expected, "a mode with no row would silently fall to the default");
-    }
-
-    /// <summary>Reading is never put to the user, in any mode. Asking about one trains the user to click through.</summary>
-    [TestMethod]
-    public void ReadingIsNeverAskedAbout()
+    private static JObject Invoke(WorkflowAgentScope scope, string name, params (string Name, object? Value)[] args)
     {
-        foreach (var mode in (AgentPermissionMode[])Enum.GetValues(typeof(AgentPermissionMode)))
+        var tool = scope.ProvideTools()
+            .FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase)) as AIFunction
+            ?? throw new InvalidOperationException($"Tool '{name}' was not registered.");
+        var arguments = new AIFunctionArguments();
+        foreach (var (key, value) in args)
+            if (value is not null) arguments[key] = value;
+        var result = tool.InvokeAsync(arguments, System.Threading.CancellationToken.None).AsTask().GetAwaiter().GetResult();
+        return JObject.Parse(result switch
         {
-            Assert.AreEqual(PermissionDecision.Allow, AgentPermissionPolicy.ModeDefault(mode, AgentActionCategory.Read), mode.ToString());
-            Assert.AreEqual(PermissionDecision.Allow, AgentPermissionPolicy.ModeDefault(mode, AgentActionCategory.Interact), mode.ToString());
-        }
+            string s => s,
+            System.Text.Json.JsonElement je => je.GetString() ?? "{}",
+            _ => result?.ToString() ?? "{}",
+        });
     }
 
-    // ── The rules beneath the matrix ────────────────────────────────────────
-
-    /// <summary>A deny rule holds in Bypass — that is the difference between "stop asking" and "stop caring".</summary>
     [TestMethod]
-    public void ADenyRule_HoldsInBypass()
+    public void Permissions_AreComposableFlags_AndObserveIsOptional()
     {
-        var policy = AgentPermissionPolicy.For(AgentPermissionMode.Bypass)
-            .SetRule(new AgentPermissionRule(PermissionDecision.Deny, "DeleteNode"));
+        var policy = AgentPermissionPolicy.For(AgentPermissions.Modify | AgentPermissions.Execute);
 
-        Assert.AreEqual(PermissionDecision.Deny, policy.Evaluate(Call("DeleteNode", AgentActionCategory.Edit)));
-        Assert.AreEqual(PermissionDecision.Allow, policy.Evaluate(Call("MoveNode", AgentActionCategory.Edit)),
-            "and it is the pattern that is denied, not the category");
+        Assert.AreEqual(PermissionDecision.Allow, policy.Evaluate(Call("CreateNode", AgentPermissions.Modify)));
+        Assert.AreEqual(PermissionDecision.Allow, policy.Evaluate(Call("ExecuteNode", AgentPermissions.Execute)));
+        Assert.AreEqual(PermissionDecision.Deny, policy.Evaluate(Call("ListNodes", AgentPermissions.Observe)),
+            "Observe is optional and must be granted explicitly");
+
+        var withObserve = policy.Grant(AgentPermissions.Observe);
+        Assert.AreEqual(PermissionDecision.Allow, withObserve.Evaluate(Call("ListNodes", AgentPermissions.Observe)));
+        Assert.AreEqual(PermissionDecision.Deny, withObserve.Revoke(AgentPermissions.Observe)
+            .Evaluate(Call("ListNodes", AgentPermissions.Observe)));
     }
 
-    /// <summary>A deny beats an allow for the same call, whatever order they were added in.</summary>
     [TestMethod]
-    public void ADenyRule_BeatsAnAllowRule()
+    public void HiddenRequirement_IsDeniedAndNeverExposed()
     {
-        var policy = AgentPermissionPolicy.For(AgentPermissionMode.Auto)
+        var policy = AgentPermissionPolicy.For(AgentPermissions.All);
+        Assert.AreEqual(PermissionDecision.Deny, policy.Evaluate(Call("Hidden", AgentPermissions.None)));
+
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
+        var registry = new AgentToolRegistry(
+        [
+            new AgentToolRegistration(
+                new AgentToolDescriptor
+                {
+                    Name = "HiddenTool",
+                    Source = new AgentToolSource(AgentToolSourceKind.Workflow),
+                    RequiredPermissions = AgentPermissions.None,
+                },
+                AIFunctionFactory.Create(() => "secret", "HiddenTool")),
+            new AgentToolRegistration(
+                new AgentToolDescriptor
+                {
+                    Name = "VisibleTool",
+                    Source = new AgentToolSource(AgentToolSourceKind.Workflow),
+                    RequiredPermissions = AgentPermissions.Observe,
+                },
+                AIFunctionFactory.Create(() => "ok", "VisibleTool")),
+        ]);
+        var names = registry.SelectTools(WorkflowToolCategory.All, _ => true, new ToolPipeline(), null)
+            .Select(t => t.Name).ToArray();
+        CollectionAssert.DoesNotContain(names, "HiddenTool");
+        CollectionAssert.Contains(names, "VisibleTool");
+    }
+
+    [TestMethod]
+    public void DenyRuleBeatsAllowAndHoldsForEveryPermissionSet()
+    {
+        var policy = AgentPermissionPolicy.For(AgentPermissions.All)
             .SetRule(new AgentPermissionRule(PermissionDecision.Allow, "DeleteNode"))
             .SetRule(new AgentPermissionRule(PermissionDecision.Deny, "DeleteNode"));
 
-        Assert.AreEqual(PermissionDecision.Deny, policy.Evaluate(Call("DeleteNode", AgentActionCategory.Edit)));
+        Assert.AreEqual(PermissionDecision.Deny, policy.Evaluate(Call("DeleteNode", AgentPermissions.Modify)));
     }
 
-    /// <summary>Plan's refusals are as unconditional as a deny rule: an allow cannot open a graph edit.</summary>
     [TestMethod]
-    public void PlansRefusal_IsNotOpenableByAnAllowRule()
+    public void PermissionAndSourceRules_SelectByGroupAndOrigin()
     {
-        var policy = AgentPermissionPolicy.For(AgentPermissionMode.Plan)
-            .SetRule(new AgentPermissionRule(PermissionDecision.Allow, "category:Edit"));
+        var policy = AgentPermissionPolicy.For(AgentPermissions.All)
+            .SetRule(new AgentPermissionRule(PermissionDecision.Ask, "permission:Configure"))
+            .SetRule(new AgentPermissionRule(PermissionDecision.Deny, "source:mcp:filesystem"));
 
-        Assert.AreEqual(PermissionDecision.Deny, policy.Evaluate(Call("MoveNode", AgentActionCategory.Edit)),
-            "'nothing changes while I plan' is the promise the mode makes, and a rule may not quietly break it");
-
-        // But an allow rule still wins where the mode was only asking: that is what the rule layer is for.
-        var manual = AgentPermissionPolicy.For(AgentPermissionMode.Manual)
-            .SetRule(new AgentPermissionRule(PermissionDecision.Allow, "CompileWorkflow"));
-        Assert.AreEqual(PermissionDecision.Allow, manual.Evaluate(Call("CompileWorkflow", AgentActionCategory.Execute)));
+        Assert.AreEqual(PermissionDecision.Ask, policy.Evaluate(Call("AddMcpServer", AgentPermissions.Configure)));
+        Assert.AreEqual(PermissionDecision.Deny,
+            policy.Evaluate(Call("read_file", AgentPermissions.Execute, "mcp:filesystem")));
+        Assert.AreEqual(PermissionDecision.Allow,
+            policy.Evaluate(Call("read_file", AgentPermissions.Execute, "mcp:other")));
     }
 
-    /// <summary>Patterns select on the axis their prefix names.</summary>
     [TestMethod]
-    public void Patterns_SelectByNameCategoryAndOrigin()
-    {
-        var policy = AgentPermissionPolicy.For(AgentPermissionMode.Auto)
-            .SetRule(new AgentPermissionRule(PermissionDecision.Ask, "Get*"))
-            .SetRule(new AgentPermissionRule(PermissionDecision.Deny, "category:Curate"))
-            .SetRule(new AgentPermissionRule(PermissionDecision.Ask, "source:mcp:filesystem"));
-
-        Assert.AreEqual(PermissionDecision.Ask, policy.Evaluate(Call("GetNodeDetail", AgentActionCategory.Read)),
-            "a bare pattern is the tool's name, with * as a wildcard");
-        Assert.AreEqual(PermissionDecision.Deny, policy.Evaluate(Call("AddMcpServer", AgentActionCategory.Curate)));
-        Assert.AreEqual(PermissionDecision.Ask, policy.Evaluate(Call("read_file", AgentActionCategory.Execute, "mcp:filesystem")),
-            "a name two servers can share needs the origin to be aimed at");
-        Assert.AreEqual(PermissionDecision.Allow, policy.Evaluate(Call("read_file", AgentActionCategory.Execute, "mcp:other")),
-            "and a rule about one server says nothing about another");
-    }
-
-    /// <summary>The judge decides what the mode would otherwise settle, and a judge that throws denies.</summary>
-    [TestMethod]
-    public void TheAutoJudge_IsConsulted_AndAFailureDenies()
+    public void JudgeIsConsultedAfterPermissionAndAFailureDenies()
     {
         var asked = 0;
-        var policy = AgentPermissionPolicy.For(AgentPermissionMode.Auto)
-            .SetJudge(call =>
-            {
-                asked++;
-                return call.Name == "RunCompiledWorkflow" ? PermissionDecision.Deny : PermissionDecision.Allow;
-            });
-
-        Assert.AreEqual(PermissionDecision.Deny, policy.Evaluate(Call("RunCompiledWorkflow", AgentActionCategory.Execute)));
-        Assert.AreEqual(PermissionDecision.Allow, policy.Evaluate(Call("MoveNode", AgentActionCategory.Edit)));
+        var policy = AgentPermissionPolicy.For(AgentPermissions.All).SetJudge(call =>
+        {
+            asked++;
+            return call.Name == "RunCompiledWorkflow" ? PermissionDecision.Deny : PermissionDecision.Allow;
+        });
+        Assert.AreEqual(PermissionDecision.Deny, policy.Evaluate(Call("RunCompiledWorkflow", AgentPermissions.Execute)));
+        Assert.AreEqual(PermissionDecision.Allow, policy.Evaluate(Call("MoveNode", AgentPermissions.Modify)));
         Assert.AreEqual(2, asked);
 
-        var broken = AgentPermissionPolicy.For(AgentPermissionMode.Auto)
-            .SetJudge(_ => throw new InvalidOperationException("no idea"));
-        Assert.AreEqual(PermissionDecision.Deny, broken.Evaluate(Call("MoveNode", AgentActionCategory.Edit)),
-            "a gate that cannot answer must not answer yes");
-
-        // And with no judge at all the mode's own answer stands, rather than falling back to asking.
-        Assert.AreEqual(PermissionDecision.Allow,
-            AgentPermissionPolicy.For(AgentPermissionMode.Auto).Evaluate(Call("MoveNode", AgentActionCategory.Edit)));
+        var broken = AgentPermissionPolicy.For(AgentPermissions.All).SetJudge(_ => throw new InvalidOperationException());
+        Assert.AreEqual(PermissionDecision.Deny, broken.Evaluate(Call("MoveNode", AgentPermissions.Modify)));
     }
 
-    // ── End to end: the gate is in the call, not in the prompt ──────────────
-
-    /// <summary>Plan refuses a write <i>at the gate</i> — the tool is still there, and the message says why.</summary>
-    /// <remarks>
-    /// The tool being present is the point. The version this replaces kept names off the surface, so the model
-    /// could only report that it had no such tool — a dead end for the user, who had nothing to switch.
-    /// </remarks>
     [TestMethod]
-    public void Plan_RefusesAWriteAtTheGate_AndNamesTheWayOut()
-    {
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetPermissionMode(AgentPermissionMode.Plan);
-
-        Assert.IsTrue(scope.ProvideTools().Any(t => t.Name == "CreateNode"),
-            "the tool is on the surface; the mode refuses the call, it does not hide the capability");
-
-        var refused = JObject.Parse(Invoke(scope, "CreateNode",
-            ("fullTypeName", typeof(NodeDefaultViewModel).FullName!), ("x", 0d), ("y", 0d)));
-
-        Assert.AreEqual("error", refused["status"]?.Value<string>(), refused.ToString());
-        var message = refused["message"]!.Value<string>()!;
-        StringAssert.Contains(message, "Plan", "the refusal has to name the mode that refused it");
-        StringAssert.Contains(message, "AutoEdit", "and what to switch to, or the user has nothing to press");
-        Assert.IsEmpty(scope.Tree.Nodes, "and nothing ran");
-    }
-
-    /// <summary>A read runs in Plan; an edit runs in AutoEdit; execution still asks there.</summary>
-    [TestMethod]
-    public void EachMode_StopsWhereTheMatrixSaysItStops()
-    {
-        var planned = new WorkflowAgentScope(new TreeDefaultViewModel()).SetPermissionMode(AgentPermissionMode.Plan);
-        Assert.IsEmpty(JArray.Parse(Invoke(planned, "ListNodes")),
-            "reading is how a plan gets made — ListNodes answers with the (empty) node list, not a refusal");
-
-        var editing = new WorkflowAgentScope(new TreeDefaultViewModel()).SetPermissionMode(AgentPermissionMode.AutoEdit);
-        Assert.AreEqual("ok", JObject.Parse(Invoke(editing, "CreateNode",
-            ("fullTypeName", typeof(NodeDefaultViewModel).FullName!), ("x", 0d), ("y", 0d)))["status"]?.Value<string>(),
-            "AutoEdit is the mode that trusts an edit and not an execution");
-
-        Assert.AreEqual("error", JObject.Parse(Invoke(editing, "ExecuteNode", ("nodeIndex", 0)))["status"]?.Value<string>(),
-            "execution is still put to a user this session does not have, and an unanswerable prompt denies");
-    }
-
-    /// <summary>A deny rule stops a write in AutoEdit, where the mode would otherwise run it.</summary>
-    [TestMethod]
-    public void ARule_StopsWhatTheModeWouldRun()
+    public void MissingPermission_RefusesAtTheGate_AndNamesThePermission()
     {
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .SetPermissionMode(AgentPermissionMode.AutoEdit)
-            .SetPermissionRule(PermissionDecision.Deny, "CreateNode");
+            .ConfigurePermissions(AgentPermissions.Observe);
 
-        var refused = JObject.Parse(Invoke(scope, "CreateNode",
-            ("fullTypeName", typeof(NodeDefaultViewModel).FullName!), ("x", 0d), ("y", 0d)));
+        var refused = Invoke(scope, "CreateNode",
+            ("fullTypeName", typeof(NodeDefaultViewModel).FullName!), ("x", 0d), ("y", 0d));
 
-        var message = refused["message"]!.Value<string>()!;
-        StringAssert.Contains(message, "deny rule",
-            "a rule's refusal names the rule, because that is what the host removes");
-        StringAssert.Contains(message, "CreateNode");
+        Assert.AreEqual("error", refused["status"]?.Value<string>(), refused.ToString());
+        StringAssert.Contains(refused["message"]!.Value<string>()!, "Modify");
         Assert.IsEmpty(scope.Tree.Nodes);
     }
 
-    /// <summary>
-    /// The framework's behavioural mode is not the permission mode, and switching it changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// The two are easy to confuse and they answer different questions: the framework's mode is instruction
-    /// text — build or plan — while this one is what may run. Nothing in the gate reads the former, so a model
-    /// that sets itself to "build" has not widened anything.
-    /// </remarks>
     [TestMethod]
-    public void TheBehaviouralMode_DoesNotChangeWhatIsPermitted()
-    {
-        var options = new Microsoft.Agents.AI.AgentModeProviderOptions
-        {
-            Modes =
-            [
-                new Microsoft.Agents.AI.AgentModeProviderOptions.AgentMode("build", "You edit the graph."),
-                new Microsoft.Agents.AI.AgentModeProviderOptions.AgentMode("plan", "You only describe."),
-            ],
-            DefaultMode = "build",
-        };
-
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .SetAgentModes(options)
-            .SetPermissionMode(AgentPermissionMode.Plan);
-
-        Assert.AreEqual("error", JObject.Parse(Invoke(scope, "CreateNode",
-            ("fullTypeName", typeof(NodeDefaultViewModel).FullName!), ("x", 0d), ("y", 0d)))["status"]?.Value<string>(),
-            "the behavioural mode cannot widen the permission mode");
-    }
-
-    // ── Switching, at any time ──────────────────────────────────────────────
-
-    /// <summary>
-    /// A mode switched mid-session is in force for the very next call — no rebuild, no new agent.
-    /// </summary>
-    /// <remarks>
-    /// This is the property a mode has that a construction-time setting does not, and the reason the gate reads
-    /// the policy per call rather than capturing it. Prompt and tool surface do not change; the enforcement
-    /// does not wait for a turn boundary.
-    /// </remarks>
-    [TestMethod]
-    public void AModeSwitchedMidSession_GovernsTheVeryNextCall()
+    public void PermissionsSwitchMidSession_GovernsTheVeryNextCall()
     {
         var tree = new TreeDefaultViewModel();
         var scope = new WorkflowAgentScope(tree);
-
         var create = new (string, object?)[]
         {
             ("fullTypeName", typeof(NodeDefaultViewModel).FullName!), ("x", 0d), ("y", 0d),
         };
 
-        Assert.AreEqual("ok", JObject.Parse(Invoke(scope, "CreateNode", create))["status"]?.Value<string>(),
-            "the default mode runs graph edits");
-
-        scope.SetPermissionMode(AgentPermissionMode.Plan);
-
-        Assert.AreEqual("error", JObject.Parse(Invoke(scope, "CreateNode", create))["status"]?.Value<string>(),
-            "and the same call is refused the moment the mode moves, with no re-render in between");
-
-        scope.SetPermissionMode(AgentPermissionMode.AutoEdit);
-        Assert.AreEqual("ok", JObject.Parse(Invoke(scope, "CreateNode", create))["status"]?.Value<string>(),
-            "switching back takes effect just as immediately");
+        Assert.AreEqual("ok", Invoke(scope, "CreateNode", create)["status"]?.Value<string>());
+        scope.ConfigurePermissions(AgentPermissions.Observe);
+        Assert.AreEqual("error", Invoke(scope, "CreateNode", create)["status"]?.Value<string>());
+        scope.ConfigurePermissions(AgentPermissions.All);
+        Assert.AreEqual("ok", Invoke(scope, "CreateNode", create)["status"]?.Value<string>());
     }
 
-    /// <summary>And the setter a host binds to reports whether it moved.</summary>
     [TestMethod]
-    public void TrySetPermissionMode_ReportsWhetherItMoved()
+    public void ConfigMutation_UpdatesTheEffectivePermissions()
     {
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
 
-        Assert.IsTrue(scope.TrySetPermissionMode(AgentPermissionMode.Manual));
-        Assert.IsFalse(scope.TrySetPermissionMode(AgentPermissionMode.Manual), "the second call moved nothing");
-        Assert.AreEqual(AgentPermissionMode.Manual, scope.PermissionMode);
+        scope.Config.Permissions = AgentPermissions.Observe;
+
+        Assert.AreEqual(AgentPermissions.Observe, scope.Permissions);
+        Assert.AreEqual(AgentPermissions.Observe, scope.GrantedPermissions);
     }
 
-    // ── The Agent's own two transitions ─────────────────────────────────────
-
-    /// <summary>The Agent may narrow itself into Plan, and the narrowing is real once the user agrees.</summary>
     [TestMethod]
-    public async Task TheAgent_CanEnterPlan_AndOutAgain()
+    public async Task RestrictAndRestorePermissions_AreGenericAndConfirmed()
     {
         var asked = new List<string>();
         var tree = new TreeDefaultViewModel();
         var scope = new WorkflowAgentScope(tree)
-            .SetPermissionMode(AgentPermissionMode.AutoEdit)
-            .SetConfirmationHandler(args => { asked.Add(args.OperationKey); args.Result = AgentConfirmationResult.AllowOnce; return Task.CompletedTask; });
+            .ConfigurePermissions(AgentPermissions.All)
+            .SetConfirmationHandler(args =>
+            {
+                asked.Add(args.OperationKey);
+                args.Result = AgentConfirmationResult.AllowOnce;
+                return Task.CompletedTask;
+            });
 
-        Assert.IsTrue(scope.ProvideTools().Any(t => t.Name == "EnterPlanMode"), "the tool is on the surface");
+        var got = Invoke(scope, "GetPermissions");
+        Assert.AreEqual("ok", got["status"]?.Value<string>(), got.ToString());
 
-        var entered = JObject.Parse(Invoke(scope, "EnterPlanMode"));
+        var entered = await Task.FromResult(Invoke(scope, "RestrictPermissions", ("permissions", "Observe, Configure")));
         Assert.AreEqual("ok", entered["status"]?.Value<string>(), entered.ToString());
-        Assert.AreEqual(AgentPermissionMode.Plan, scope.PermissionMode);
-        CollectionAssert.Contains(asked, "mode:plan", "entering is a change the user is shown");
+        Assert.IsTrue(scope.IsPermissionRestricted);
+        Assert.AreEqual(AgentPermissions.Observe | AgentPermissions.Configure, scope.Permissions);
+        CollectionAssert.Contains(asked, "permissions:restrict");
 
-        Assert.AreEqual("error", JObject.Parse(Invoke(scope, "CreateNode",
-            ("fullTypeName", typeof(NodeDefaultViewModel).FullName!), ("x", 0d), ("y", 0d)))["status"]?.Value<string>(),
-            "and it binds the Agent itself, not only the host's calls");
+        Assert.AreEqual("error", Invoke(scope, "CreateNode",
+            ("fullTypeName", typeof(NodeDefaultViewModel).FullName!), ("x", 0d), ("y", 0d))["status"]?.Value<string>());
         Assert.IsEmpty(tree.Nodes);
 
-        var exited = JObject.Parse(Invoke(scope, "ExitPlanMode"));
+        var exited = Invoke(scope, "RestorePermissions");
         Assert.AreEqual("ok", exited["status"]?.Value<string>(), exited.ToString());
-        Assert.AreEqual(AgentPermissionMode.AutoEdit, scope.PermissionMode,
-            "leaving restores where it was, rather than choosing a mode for the session");
-        Assert.AreEqual("ok", JObject.Parse(Invoke(scope, "CreateNode",
-            ("fullTypeName", typeof(NodeDefaultViewModel).FullName!), ("x", 0d), ("y", 0d)))["status"]?.Value<string>());
-    }
-
-    /// <summary>A declined switch changes nothing — in either direction.</summary>
-    [TestMethod]
-    public void ADeclinedSwitch_ChangesNothing()
-    {
-        var tree = new TreeDefaultViewModel();
-        var scope = new WorkflowAgentScope(tree)
-            .SetPermissionMode(AgentPermissionMode.AutoEdit)
-            .SetConfirmationHandler(args => { args.Result = AgentConfirmationResult.Deny; return Task.CompletedTask; });
-
-        Assert.AreEqual("denied", JObject.Parse(Invoke(scope, "EnterPlanMode"))["status"]?.Value<string>());
-        Assert.AreEqual(AgentPermissionMode.AutoEdit, scope.PermissionMode);
-    }
-
-    /// <summary>There is no tool that moves the Agent to a wider mode, in any session.</summary>
-    [TestMethod]
-    public void NoTool_MovesTheAgentToAWiderMode()
-    {
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .SetPermissionMode(AgentPermissionMode.Plan)
-            .SetConfirmationHandler(args => { args.Result = AgentConfirmationResult.AllowAlways; return Task.CompletedTask; });
-
-        var names = scope.ProvideTools().Select(t => t.Name).ToArray();
-
-        CollectionAssert.Contains(names, "ExitPlanMode", "leaving the restriction it put itself under is the one way out");
-        foreach (var forbidden in new[] { "SetPermissionMode", "EnterAutoEditMode", "EnterBypassMode" })
-            CollectionAssert.DoesNotContain(names, forbidden, "an Agent that can widen its own reach is the hole this design avoids");
-
-        // And the one way out does not widen anything: it restores, and the rules beneath still hold.
-        scope.SetPermissionRule(PermissionDecision.Deny, "CreateNode");
-        Invoke(scope, "ExitPlanMode");
-
-        Assert.AreEqual("error", JObject.Parse(Invoke(scope, "CreateNode",
-            ("fullTypeName", typeof(NodeDefaultViewModel).FullName!), ("x", 0d), ("y", 0d)))["status"]?.Value<string>(),
-            "a deny rule is not something a mode change can shake off");
-    }
-
-    // ── Fixtures ────────────────────────────────────────────────────────────
-
-    private static ToolInvocation Call(string name, AgentActionCategory category, string? source = null)
-        => new(
-            new AgentToolDescriptor
-            {
-                Name = name,
-                Source = source is null
-                    ? new AgentToolSource(AgentToolSourceKind.Custom)
-                    : new AgentToolSource(AgentToolSourceKind.McpServer, source.StartsWith("mcp:") ? source.Substring(4) : source),
-                PermissionCategory = category,
-                BudgetBucket = AgentToolBudgetBucket.Write,
-            },
-            new Dictionary<string, object?>());
-
-    private static string Invoke(WorkflowAgentScope scope, string toolName, params (string Name, object? Value)[] args)
-    {
-        var tool = scope.ProvideTools().OfType<AIFunction>()
-            .FirstOrDefault(t => string.Equals(t.Name, toolName, StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidOperationException($"Tool '{toolName}' was not registered.");
-
-        var aiArgs = new AIFunctionArguments();
-        foreach (var (name, value) in args) aiArgs[name] = value;
-
-        var result = tool.InvokeAsync(aiArgs, System.Threading.CancellationToken.None).AsTask().GetAwaiter().GetResult();
-        return result?.ToString() ?? string.Empty;
+        Assert.IsFalse(scope.IsPermissionRestricted);
+        Assert.AreEqual(AgentPermissions.All, scope.Permissions);
+        CollectionAssert.Contains(asked, "permissions:restore");
     }
 }

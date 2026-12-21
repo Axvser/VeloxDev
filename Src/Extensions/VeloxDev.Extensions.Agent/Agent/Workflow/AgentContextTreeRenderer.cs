@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using VeloxDev.AI.Safety;
 using VeloxDev.WorkflowSystem;
 
 namespace VeloxDev.AI.Workflow;
@@ -33,14 +34,17 @@ internal static class AgentContextTreeRenderer
     /// <param name="type">The type being rendered.</param>
     /// <param name="entry">Its entry, when the tree has one.</param>
     /// <returns><see langword="true"/> when the tree can render this type.</returns>
-    internal static bool TryEntry(Type type, out AIContextNode entry)
+    internal static bool TryEntry(
+        Type type,
+        out AIContextNode entry,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         entry = null!;
 
         var path = Directory.PathFor(type);
         if (path is null) return false;
 
-        var found = Directory.Entry(path);
+        var found = Directory.Entry(path, permissions);
         if (found is null) return false;
 
         entry = found;
@@ -49,7 +53,10 @@ internal static class AgentContextTreeRenderer
 
     // ── Enum ────────────────────────────────────────────────────────────────────────────────────────
 
-    internal static string Enum(AIContextNode entry, AgentLanguages language)
+    internal static string Enum(
+        AIContextNode entry,
+        AgentLanguages language,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         var result = new StringBuilder();
 
@@ -72,7 +79,7 @@ internal static class AgentContextTreeRenderer
         result.AppendLine();
         result.AppendLine("| Name | Value | Description |");
         result.AppendLine("| ---- | ----- | ----------- |");
-        foreach (var member in Sort(MembersOf(PathOf(entry), "Members")))
+        foreach (var member in Sort(MembersOf(PathOf(entry), "Members", permissions)))
         {
             // 枚举表用拼接，不用 "; " —— 与反射那条逐字一致。
             result.AppendLine($"| {member.Name} | {member.Ordinal} | {ConcatDescriptions(member, language)} |");
@@ -84,7 +91,10 @@ internal static class AgentContextTreeRenderer
 
     // ── Interface ───────────────────────────────────────────────────────────────────────────────────
 
-    internal static string Interface(AIContextNode entry, AgentLanguages language)
+    internal static string Interface(
+        AIContextNode entry,
+        AgentLanguages language,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         var result = new StringBuilder();
 
@@ -111,7 +121,7 @@ internal static class AgentContextTreeRenderer
 
         // 命令属性住在 Commands 目录里，不在 Properties —— 两个都要取。
         // 反射那边是一次 `GetProperties()` 再按类型分流的，所以相对顺序在两边都保住了。
-        var normalProps = MembersAcross(entry, "Properties").ToArray();
+        var normalProps = MembersAcross(entry, "Properties", permissions).ToArray();
         if (normalProps.Length > 0)
         {
             result.AppendLine("Properties:");
@@ -126,7 +136,7 @@ internal static class AgentContextTreeRenderer
             result.AppendLine();
         }
 
-        var commandProps = MembersAcross(entry, "Commands").ToArray();
+        var commandProps = MembersAcross(entry, "Commands", permissions).ToArray();
         if (commandProps.Length > 0)
         {
             result.AppendLine("Commands:");
@@ -146,7 +156,10 @@ internal static class AgentContextTreeRenderer
 
     // ── Class ───────────────────────────────────────────────────────────────────────────────────────
 
-    internal static string Class(AIContextNode entry, AgentLanguages language)
+    internal static string Class(
+        AIContextNode entry,
+        AgentLanguages language,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         var result = new StringBuilder();
 
@@ -175,7 +188,7 @@ internal static class AgentContextTreeRenderer
         result.AppendLine("| Type | Name | Description |");
         result.AppendLine("| ---- | ---- | ----------- |");
 
-        var properties = MembersAcross(entry, "Properties");
+        var properties = MembersAcross(entry, "Properties", permissions);
 
         // [VeloxProperty] 字段提升出来的属性 —— 反射那条把它们当「字段」列在这里。
         foreach (var field in properties.Where(static p => p.Has(AIContextFlags.IsPromotedField) && p.Descriptions.Length > 0))
@@ -201,7 +214,7 @@ internal static class AgentContextTreeRenderer
         result.AppendLine("| Name | ParameterType | Description |");
         result.AppendLine("| ---- | ------------- | ----------- |");
 
-        foreach (var method in MembersAcross(entry, "Methods")
+        foreach (var method in MembersAcross(entry, "Methods", permissions)
                      .Where(static m => m.Has(AIContextFlags.HasVeloxCommand) && m.Descriptions.Length > 0))
         {
             // 反射那条打的是方法名去掉 "Async"，不是命令属性名 —— 两者都要照着来。
@@ -215,7 +228,10 @@ internal static class AgentContextTreeRenderer
 
     // ── Data ────────────────────────────────────────────────────────────────────────────────────────
 
-    internal static string Data(AIContextNode entry, AgentLanguages language)
+    internal static string Data(
+        AIContextNode entry,
+        AgentLanguages language,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         var result = new StringBuilder();
 
@@ -239,7 +255,7 @@ internal static class AgentContextTreeRenderer
         result.AppendLine("| Type | Name | Description |");
         result.AppendLine("| ---- | ---- | ----------- |");
 
-        foreach (var field in MembersAcross(entry, "Fields").Concat(MembersAcross(entry, "Properties"))
+        foreach (var field in MembersAcross(entry, "Fields", permissions).Concat(MembersAcross(entry, "Properties", permissions))
                      .Where(static m => m.Descriptions.Length > 0))
         {
             result.AppendLine($"| {field.TypeName} | {field.Name} | {Descriptions(field, language)} |");
@@ -252,11 +268,17 @@ internal static class AgentContextTreeRenderer
     // ── Helpers ─────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A type entry's own members, plus those of every base type the tree can follow.</summary>
-    private static IReadOnlyList<AIContextNode> MembersAcross(AIContextNode entry, string memberDirectory)
-        => entry.TypeName is null ? [] : Directory.MembersAcross(entry.TypeName, memberDirectory);
+    private static IReadOnlyList<AIContextNode> MembersAcross(
+        AIContextNode entry,
+        string memberDirectory,
+        AgentPermissions permissions = AgentPermissions.All)
+        => entry.TypeName is null ? [] : Directory.MembersAcross(entry.TypeName, memberDirectory, permissions);
 
-    private static IReadOnlyList<AIContextNode> MembersOf(string entryPath, string memberDirectory)
-        => Directory.Members(entryPath, memberDirectory);
+    private static IReadOnlyList<AIContextNode> MembersOf(
+        string entryPath,
+        string memberDirectory,
+        AgentPermissions permissions = AgentPermissions.All)
+        => Directory.Members(entryPath, memberDirectory, permissions);
 
     /// <summary>A type entry's path — the registry owns paths, a node only carries its own name.</summary>
     private static string PathOf(AIContextNode entry)

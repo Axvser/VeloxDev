@@ -15,7 +15,7 @@ public class AgentToolRegistryTests
             {
                 Name = name,
                 Source = new AgentToolSource(kind, id),
-                PermissionCategory = AgentActionCategory.Read,
+                RequiredPermissions = AgentPermissions.Observe,
                 BudgetBucket = AgentToolBudgetBucket.Read,
             },
             AIFunctionFactory.Create((Func<string>)(() => "ok"), name));
@@ -31,7 +31,7 @@ public class AgentToolRegistryTests
                     Name = "mcp__filesystem__read",
                     RawName = "read",
                     Source = new AgentToolSource(AgentToolSourceKind.McpServer, "filesystem"),
-                    PermissionCategory = AgentActionCategory.Execute,
+                    RequiredPermissions = AgentPermissions.Execute,
                     BudgetBucket = AgentToolBudgetBucket.Write,
                 },
                 AIFunctionFactory.Create((Func<string>)(() => "ok"), "mcp__filesystem__read")),
@@ -41,7 +41,7 @@ public class AgentToolRegistryTests
                     Name = "mcp__filesystem__read",
                     RawName = "read",
                     Source = new AgentToolSource(AgentToolSourceKind.McpServer, "other"),
-                    PermissionCategory = AgentActionCategory.Execute,
+                    RequiredPermissions = AgentPermissions.Execute,
                     BudgetBucket = AgentToolBudgetBucket.Write,
                 },
                 AIFunctionFactory.Create((Func<string>)(() => "ok"), "mcp__filesystem__read")),

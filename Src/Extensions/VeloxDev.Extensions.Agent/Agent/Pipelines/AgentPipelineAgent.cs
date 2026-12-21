@@ -58,6 +58,8 @@ public sealed class AgentPipelineAgent(AIAgent innerAgent, AgentPipeline pipelin
         try
         {
             var response = await base.RunCoreAsync(request, session, options, cancellationToken).ConfigureAwait(false);
+            if (_pipeline.AsyncTasks is { } asyncTasks)
+                await asyncTasks.WaitForIdleAsync(cancellationToken).ConfigureAwait(false);
 
             // The non-streaming path hands back whole messages, so the reasoning is read from their content
             // rather than from updates.
@@ -132,6 +134,26 @@ public sealed class AgentPipelineAgent(AIAgent innerAgent, AgentPipeline pipelin
 
                 await PublishContentsAsync(current.Contents, cancellationToken).ConfigureAwait(false);
                 yield return current;
+            }
+
+            if (_pipeline.AsyncTasks is { } asyncTasks)
+            {
+                try
+                {
+                    await asyncTasks.WaitForIdleAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    failed = true;
+                    await PublishAsync(new AgentTurnFaulted(AgentRunKind.Streaming, null, cancelled: true), CancellationToken.None).ConfigureAwait(false);
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    failed = true;
+                    await PublishAsync(new AgentTurnFaulted(AgentRunKind.Streaming, ex, cancelled: false), CancellationToken.None).ConfigureAwait(false);
+                    throw;
+                }
             }
         }
         finally

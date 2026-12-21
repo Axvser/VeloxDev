@@ -29,8 +29,9 @@
 
 1. 引擎侧：在 `VeloxJsonReader` / `VeloxJsonWriter` / `VeloxJsonSerializer` 上加或改成员。
    **同步与异步两条链路都要改** —— 异步面在 `*.Async.cs` 里，生成器为每个类型产出 `X` 与 `XAsync` 一对。
-   **`VeloxJsonRegistry` 的注册方法也是这条调用面的一部分**：生成物在 `[ModuleInitializer]` 里调
-   `RegisterWriter` / `RegisterReader` / `RegisterName`，签名一改，**旧的 `.g.cs` 就编不过**（`declaresType` 的理由见 [architecture.md](architecture.md) §一）。
+   **`VeloxJsonRegistry` 的注册方法也是这条调用面的一部分**：生成物在 `[ModuleInitializer]` 里调批量
+   `Register(VeloxJsonTypeRegistration[], VeloxJsonContainerRegistration[])`，配套数据结构与声明方标记
+   `VeloxJsonGeneratedTypeAttribute` 同在 Core；签名一改，**旧的 `.g.cs` 就编不过**（归属与标记规则见 [architecture.md](architecture.md) §一）。
 2. 生成器侧：`Writers/VeloxJsonCodeWriter.cs` 里对应的 `AppendLine` 字符串，且两套都要发
    （`WriteWriterBody` / `WriteReaderBody` 各带一个 `async` 参数）。
 3. **两侧一起提交。** 只改一侧的后果是产物编不过，或者（更糟）编得过但行为与另一侧不一致。
@@ -52,7 +53,7 @@
 ## 三、想加一个新拼写/新成员类型（例如一种新的容器形状）
 
 1. `Base/VeloxJsonModel.cs` 的 `Classify` 决定成员算标量、集合还是字典 —— 新形状先在这里加。它的返回值是四元组 `(Kind, Element, Key, InterfaceKeyed)`：**`Key` 是字典的键类型，也是 `Reachable` 的入口之一**，新形状要么给它一个键，要么显式给 `null`。
-2. 若它需要**读回来**（不是只写得出去），还要 `CollectNestedContainers` 与 `IsContainerReadable` 认它。**只加写侧是一条已知的坑**：只加写侧会让嵌套容器写得出去、读不回来，见 `VeloxJsonRegistry.RegisterContainerFactory` 的 remarks。
+2. 若它需要**读回来**（不是只写得出去），还要 `CollectNestedContainers` 与 `IsContainerReadable` 认它。**只加写侧是一条已知的坑**：只加写侧会让嵌套容器写得出去、读不回来，见 `VeloxJsonRegistry.Register` 的容器注册说明。
 3. `Writers/VeloxJsonCodeWriter.cs` 的 `ReadMember` 发对应的读法。
 4. 跑 `Src/Test/Unit/Extensions/VeloxDev.Extensions.Test` —— 逐字节黄金与幂等测试会当场告诉你产物变了没有。
 

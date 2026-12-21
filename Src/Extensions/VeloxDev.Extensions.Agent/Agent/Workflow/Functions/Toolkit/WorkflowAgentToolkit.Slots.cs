@@ -402,7 +402,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             : "Use SetEnumSlotCollection to set or change the enum/bool type.";
     }
 
-    private static Dictionary<ISlotComponent, (string Name, object? Value)> BuildConditionalSlotMap(INodeComponent node)
+    private Dictionary<ISlotComponent, (string Name, object? Value)> BuildConditionalSlotMap(INodeComponent node)
     {
         var map = new Dictionary<ISlotComponent, (string, object?)>();
         foreach (var prop in PropertiesOf(node))
@@ -418,7 +418,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     /// <summary>
     /// Builds a reverse map
     /// </summary>
-    private static Dictionary<ISlotComponent, string> BuildSlotPropertyMap(INodeComponent node)
+    private Dictionary<ISlotComponent, string> BuildSlotPropertyMap(INodeComponent node)
     {
         var map = new Dictionary<ISlotComponent, string>();
 

@@ -81,11 +81,23 @@ public class McpScope : IAsyncDisposable
     /// </remarks>
     internal bool IsComposed => PermissionCheck is not null;
 
-    /// <summary>What the policy says about a synthesised call — or, when nothing is composed, what the
-    /// default mode would say, which is to ask.</summary>
+    /// <summary>Independent permission gate used when this scope runs without a workflow host.</summary>
+    public AgentPermissionGate PermissionGate { get; } = new();
+
+    /// <summary>What the policy says about a synthesised call.</summary>
     internal PermissionDecision Judge(string name, IReadOnlyDictionary<string, object?> arguments)
-        => PermissionCheck?.Invoke(new ToolInvocation(new AgentToolDescriptor { Name = name, Source = new AgentToolSource(AgentToolSourceKind.McpManagement), PermissionCategory = AgentActionCategory.Curate, BudgetBucket = AgentToolBudgetBucket.Write }, arguments))
-           ?? AgentPermissionPolicy.ModeDefault(AgentPermissionPolicy.DefaultMode, AgentActionCategory.Curate);
+    {
+        var invocation = new ToolInvocation(
+            new AgentToolDescriptor
+            {
+                Name = name,
+                Source = new AgentToolSource(AgentToolSourceKind.McpManagement),
+                RequiredPermissions = AgentPermissions.Configure,
+                BudgetBucket = AgentToolBudgetBucket.Write,
+            },
+            arguments);
+        return PermissionCheck?.Invoke(invocation) ?? PermissionGate.Evaluate(invocation);
+    }
 
     /// <summary>
     /// Asks the user to approve an operation the Agent requested. Returns <c>true</c> to proceed.
@@ -310,6 +322,11 @@ public class McpScope : IAsyncDisposable
     }
 
     private long _version;
+    private int _configurationChange;
+
+    internal bool TryBeginConfigurationChange() => Interlocked.Exchange(ref _configurationChange, 1) == 0;
+
+    internal void EndConfigurationChange() => Volatile.Write(ref _configurationChange, 0);
 
     /// <summary>
     /// Monotonic version of the loaded-server set. Advances whenever a server is loaded, added or

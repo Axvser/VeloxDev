@@ -45,7 +45,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         var handler = _scope.EffectiveSelectionHandler;
         if (handler is null) return Error("No SelectionHandler registered on WorkflowAgentScope.");
 
-        var result = await handler(prompt, options, freeTextPrompt, allowMultiSelect);
+        var result = await _scope.InvokeSelectionAsync(handler, prompt, options, freeTextPrompt, allowMultiSelect);
         if (result == null)
             return Error("User rejected the selection.");
 
@@ -75,7 +75,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }
     }
 
-    [Description("Requests explicit user confirmation for an operation. Returns allow-once, allow-always-for-session, or deny.")]
+    [Description("Requests explicit user confirmation for an operation. Returns allow-once or deny.")]
     private async Task<string> RequestConfirmation(
         [Description("A stable, unique key identifying this operation type, e.g. 'delete-all-nodes'. Used to remember session-wide approvals.")] string operationKey,
         [Description("A human-readable description of what will happen if confirmed.")] string description)

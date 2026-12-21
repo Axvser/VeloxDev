@@ -15,13 +15,14 @@ internal static class GeneratorProbe
         IIncrementalGenerator generator,
         string source,
         string assemblyName,
-        IEnumerable<(string Path, string Text)>? additionalFiles = null)
+        IEnumerable<(string Path, string Text)>? additionalFiles = null,
+        IEnumerable<MetadataReference>? extraReferences = null)
     {
         var result = CSharpGeneratorDriver.Create(
                 [generator.AsSourceGenerator()],
                 additionalFiles?.Select(static file =>
                     (AdditionalText)new InMemoryAdditionalText(file.Path, file.Text)))
-            .RunGenerators(Build(source, assemblyName))
+            .RunGenerators(Build(source, assemblyName, extraReferences))
             .GetRunResult();
 
         var generated = string.Join(
@@ -41,12 +42,16 @@ internal static class GeneratorProbe
         public override SourceText GetText(CancellationToken cancellationToken = default) => _text;
     }
 
-    internal static CSharpCompilation Build(string source, string assemblyName)
+    internal static CSharpCompilation Build(
+        string source,
+        string assemblyName,
+        IEnumerable<MetadataReference>? extraReferences = null)
     {
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator)
             .Select(static path => (MetadataReference)MetadataReference.CreateFromFile(path))
-            .Append(MetadataReference.CreateFromFile(typeof(VeloxCommand).Assembly.Location));
+            .Append(MetadataReference.CreateFromFile(typeof(VeloxCommand).Assembly.Location))
+            .Concat(extraReferences ?? []);
 
         return CSharpCompilation.Create(
             assemblyName,

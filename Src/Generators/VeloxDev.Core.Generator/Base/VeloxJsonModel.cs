@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -312,6 +313,7 @@ namespace VeloxDev.Generators.Base
     {
         private const string VeloxPropertyAttributeName = "VeloxDev.MVVM.VeloxPropertyAttribute";
         private const string ArchivableAttributeName = "VeloxDev.Serialization.ArchivableAttribute";
+        private const string GeneratedTypeAttributeName = "VeloxDev.Serialization.VeloxJsonGeneratedTypeAttribute";
         private const string ArchiveAttributeName = "VeloxDev.Serialization.ArchiveAttribute";
 
         // 与钩子同一条口径：认识 .NET 自带的那一个，使用方就不必为了同一件事把代码改一遍。
@@ -377,6 +379,7 @@ namespace VeloxDev.Generators.Base
         internal static VeloxJsonAssembly? Build(Compilation compilation, List<Diagnostic> notices)
         {
             var contracts = ResolveContracts(compilation);
+            var generatedElsewhere = ReadGeneratedTypes(compilation);
             var candidates = EnumerateTypes(compilation.Assembly.GlobalNamespace).ToList();
             var roots = candidates.Where(s => IsRoot(s, compilation.Assembly)).ToList();
 
@@ -421,6 +424,8 @@ namespace VeloxDev.Generators.Base
                 // 索引只装本程序集的类型，所以外程序集的封闭泛型要在这里自己拿一次机会。
                 if (included.Contains(reachable)) return;
                 if (!IsWritableType(reachable, compilation.Assembly)) return;
+                if (!DeclaredIn(reachable, compilation.Assembly)
+                    && generatedElsewhere.Contains(ClosedTypeIdentity(reachable))) return;
 
                 queue.Enqueue((reachable, $"it is {site}", false));
             }
@@ -483,6 +488,9 @@ namespace VeloxDev.Generators.Base
                             WhyNotWritable(named)));
                         continue;
                     }
+
+                    if (!DeclaredIn(named, compilation.Assembly)
+                        && generatedElsewhere.Contains(ClosedTypeIdentity(named))) continue;
 
                     queue.Enqueue((named, $"'{symbol.ToDisplayString()}' names it in [Archivable]", false));
                 }
@@ -718,6 +726,74 @@ namespace VeloxDev.Generators.Base
         // 注册那侧会把窄的那份产物当成权威。
         private static bool DeclaredIn(INamedTypeSymbol symbol, IAssemblySymbol assembly)
             => SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, assembly);
+
+        // 读引用程序集上的生成标记；声明方已为某个封闭泛型发过读写器时，消费方不再重复生成。
+        private static HashSet<string> ReadGeneratedTypes(Compilation compilation)
+        {
+            var generated = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (var reference in compilation.References)
+            {
+                IAssemblySymbol? assembly;
+                try
+                {
+                    assembly = compilation.GetAssemblyOrModuleSymbol(reference) as IAssemblySymbol;
+                }
+                catch
+                {
+                    continue;
+                }
+
+                if (assembly is null) continue;
+
+                foreach (var attribute in assembly.GetAttributes())
+                {
+                    var name = attribute.AttributeClass?.ToDisplayString() ?? string.Empty;
+                    if (name != GeneratedTypeAttributeName) continue;
+                    if (attribute.ConstructorArguments.Length == 0) continue;
+                    if (attribute.ConstructorArguments[0].Value is not ITypeSymbol type) continue;
+
+                    generated.Add(ClosedTypeIdentity(type));
+                }
+            }
+
+            return generated;
+        }
+
+        // 跨编译比较封闭泛型的身份：程序集名 + 元数据全名 + 递归实参；框架特殊类型用 SpecialType 固定。
+        private static string ClosedTypeIdentity(ITypeSymbol type)
+        {
+            if (type is IArrayTypeSymbol array)
+                return ClosedTypeIdentity(array.ElementType) + "[]";
+
+            if (type is INamedTypeSymbol named)
+            {
+                if (named.SpecialType != SpecialType.None)
+                    return "special:" + named.SpecialType;
+
+                var definition = named.OriginalDefinition;
+                var arguments = named.IsGenericType
+                    ? "<" + string.Join(",", named.TypeArguments.Select(ClosedTypeIdentity)) + ">"
+                    : string.Empty;
+
+                return (definition.ContainingAssembly?.Name ?? string.Empty)
+                       + ":" + MetadataFullName(definition) + arguments;
+            }
+
+            return type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        }
+
+        // 嵌套类型用 + 连接，泛型定义保留元数据名中的元数。
+        private static string MetadataFullName(INamedTypeSymbol symbol)
+        {
+            if (symbol.ContainingType is { } containing)
+                return MetadataFullName(containing) + "+" + symbol.MetadataName;
+
+            var ns = symbol.ContainingNamespace;
+            return ns is null || ns.IsGlobalNamespace
+                ? symbol.MetadataName
+                : ns.ToDisplayString() + "." + symbol.MetadataName;
+        }
 
         /// <summary>
         /// Whether the type is generic in a way the generator cannot write, because some type argument is still

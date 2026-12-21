@@ -157,7 +157,7 @@ public class SubAgentLiveTests
         var tree = new TreeDefaultViewModel();
         tree.GetHelper().CreateNode(new NodeDefaultViewModel());
 
-        var scope = tree.AsAgentScope().SetMaxToolCalls(60);
+        var scope = tree.AsAgentScope().ConfigureMaxToolCalls(60);
         scope.SetSkills(skills);
         var subAgents = SubAgentScope.ForClient(client!);
         scope.SetSubAgents(subAgents);
@@ -231,7 +231,7 @@ public class SubAgentLiveTests
             Tree = new TreeDefaultViewModel();
             Tree.GetHelper().CreateNode(new NodeDefaultViewModel());
 
-            Scope = Tree.AsAgentScope().SetMaxToolCalls(60);
+            Scope = Tree.AsAgentScope().ConfigureMaxToolCalls(60);
             SubAgents = SubAgentScope.ForClient(client);
             Scope.SetSubAgents(SubAgents);
 

@@ -233,8 +233,6 @@ internal static class AgentDialogs
         denyBtn.Click += (_, _) => { result = AgentConfirmationResult.Deny; win.Close(); };
         var onceBtn = MakeActionButton("仅同意一次", OptionBg, AccentBlue, AccentBlue);
         onceBtn.Click += (_, _) => { result = AgentConfirmationResult.AllowOnce; win.Close(); };
-        var alwaysBtn = MakeActionButton("本次会话始终同意", GreenBg, GreenFg, GreenFg);
-        alwaysBtn.Click += (_, _) => { result = AgentConfirmationResult.AllowAlways; win.Close(); };
 
         var btnRow = new StackPanel
         {
@@ -245,7 +243,6 @@ internal static class AgentDialogs
         };
         btnRow.Children.Add(denyBtn);
         btnRow.Children.Add(onceBtn);
-        btnRow.Children.Add(alwaysBtn);
         body.Children.Add(btnRow);
 
         var root = new StackPanel { Background = Bg };

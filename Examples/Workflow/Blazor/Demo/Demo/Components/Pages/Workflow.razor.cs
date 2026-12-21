@@ -107,7 +107,9 @@ public partial class Workflow : ComponentBase, IDisposable
 
     // 运行控制卡片对闸门状态的显示——空闲 / 已暂停 / …
     // Session-scoped: rebuilt on Reset / Load by SubscribeSession.
-    private AgentPermissionMode _permissionMode = AgentPermissionMode.AutoEdit;
+    private AgentPermissions _permissionMode = AgentPermissionGroups.Default;
+
+    private static IReadOnlyList<AgentPermissions> PermissionGroups => AgentPermissionGroups.All;
 
     // ── Link selection ─────────────────────────────────────────────────────
     // 菜单的接线整个在表面组件里（右键入口、定位、开合上报）；页面只读它选中的那条线，画选中态。
@@ -221,8 +223,8 @@ public partial class Workflow : ComponentBase, IDisposable
             helper.SelectionHandler = ShowSelectionAsync;
             helper.ConfirmationHandler = ShowConfirmationAsync;
             _ = helper.LoadMcpServersAsync();
-            // 下拉的初值：会话级设置，跟着刚挂上的这棵树的 helper 走。
-            _permissionMode = helper.PermissionMode;
+            // 勾选的初值：会话级设置，跟着刚挂上的这棵树的 helper 走。
+            _permissionMode = helper.Config.Permissions;
             AttachSubAgents(helper);
         }
         _useStreaming = _session.Tree.UseStreamingAgentResponse;
@@ -264,18 +266,17 @@ public partial class Workflow : ComponentBase, IDisposable
         }
     }
 
-    /// <summary>
-    /// Moves the session to the mode the user picked. There is nothing to rebuild: the gate reads the policy
-    /// per call, so the very next tool call obeys the new mode, and the prompt is re-rendered next turn.
-    /// </summary>
-    private void OnPermissionModeChanged(ChangeEventArgs e)
+    /// <summary>Recomposes the granted flags from the checked groups and applies them at runtime.</summary>
+    private void OnPermissionGroupChanged(AgentPermissions group, ChangeEventArgs e)
     {
         if (_session?.Tree.GetHelper() is not AgentHelper helper) return;
-        if (e.Value is null || !Enum.TryParse<AgentPermissionMode>(e.Value.ToString(), out var mode)) return;
 
-        _permissionMode = mode;
-        helper.PermissionMode = mode;
-        helper.Scope?.SetPermissionMode(mode);
+        var granted = helper.Config.Permissions;
+        if (e.Value is true) granted |= group;
+        else granted &= ~group;
+
+        _permissionMode = granted;
+        helper.Config.Permissions = granted;
     }
 
     private void OnLayoutPropertyChanged(object? sender, PropertyChangedEventArgs e)

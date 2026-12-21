@@ -64,12 +64,15 @@ public sealed class SkillAgentToolkit(SkillScope scope)
         var result = new AgentToolRegistration[ToolNames.Length];
         for (var i = 0; i < ToolNames.Length; i++)
         {
+            var name = ToolNames[i];
             result[i] = new AgentToolRegistration(
                 new AgentToolDescriptor
                 {
-                    Name = ToolNames[i],
+                    Name = name,
                     Source = new AgentToolSource(AgentToolSourceKind.Skill),
-                    PermissionCategory = AgentActionCategory.Read,
+                    RequiredPermissions = name is "load_skill" or "UnloadSkill"
+                        ? AgentPermissions.Configure
+                        : AgentPermissions.Observe,
                     BudgetBucket = AgentToolBudgetBucket.Read,
                 },
                 functions[i]);

@@ -99,7 +99,8 @@ internal sealed class MainWindow : Window
     // AI 助手页。
     private readonly ListBox _agentLog = new();
     private readonly TextBox _agentInput = new();
-    private ComboBox? _permissionModePicker;
+    private StackPanel? _permissionGroupPanel;
+    private readonly List<(CheckBox Box, AgentPermissions Group)> _permissionChecks = [];
     private CheckBox? _streamToggle;
     private FrameworkElement _subAgentPanel = null!;
     private readonly StackPanel _subAgentRows = new() { Spacing = 3 };
@@ -1341,16 +1342,14 @@ internal sealed class MainWindow : Window
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 
-        var label = NodeChrome.Text("权限模式", 11, CardPalette.ValueBrush, FontWeights.Normal);
-        label.VerticalAlignment = VerticalAlignment.Center;
-        label.Margin = new Thickness(0, 0, 6, 0);
+        var label = NodeChrome.Text("权限策略", 11, CardPalette.ValueBrush, FontWeights.Normal);
+        label.VerticalAlignment = VerticalAlignment.Top;
+        label.Margin = new Thickness(0, 2, 6, 0);
 
-        _permissionModePicker = NodeChrome.Picker();
-        _permissionModePicker.SelectionChanged += (_, _) => OnPermissionModeChanged();
-
+        _permissionGroupPanel = new StackPanel { Spacing = 1 };
         row.Children.Add(label);
-        Grid.SetColumn(_permissionModePicker, 1);
-        row.Children.Add(_permissionModePicker);
+        Grid.SetColumn(_permissionGroupPanel, 1);
+        row.Children.Add(_permissionGroupPanel);
         return row;
     }
 
@@ -1764,20 +1763,37 @@ internal sealed class MainWindow : Window
 
     private void InitializePermissionMode()
     {
-        if (_permissionModePicker is null) return;
+        if (_permissionGroupPanel is null) return;
         if (_tree.GetHelper() is not AgentHelper helper) return;
 
-        _permissionModePicker.ItemsSource = Enum.GetValues<AgentPermissionMode>();
-        _permissionModePicker.SelectedItem = helper.PermissionMode;
+        _permissionGroupPanel.Children.Clear();
+        _permissionChecks.Clear();
+        foreach (var group in AgentPermissionGroups.All)
+        {
+            var captured = group;
+            var check = new CheckBox
+            {
+                Content = group.ToString(),
+                IsChecked = helper.Config.Permissions.HasFlag(group),
+                Foreground = CardPalette.ValueBrush,
+                FontSize = 11,
+            };
+            check.Checked += (_, _) => OnPermissionGroupChanged();
+            check.Unchecked += (_, _) => OnPermissionGroupChanged();
+            _permissionChecks.Add((check, captured));
+            _permissionGroupPanel.Children.Add(check);
+        }
     }
 
-    private void OnPermissionModeChanged()
+    private void OnPermissionGroupChanged()
     {
-        if (_permissionModePicker?.SelectedItem is not AgentPermissionMode mode) return;
         if (_tree.GetHelper() is not AgentHelper helper) return;
 
-        helper.PermissionMode = mode;
-        helper.Scope?.SetPermissionMode(mode);
+        var granted = AgentPermissions.None;
+        foreach (var (box, group) in _permissionChecks)
+            if (box.IsChecked == true) granted |= group;
+
+        helper.Config.Permissions = granted;
     }
 
     // ── MCP status ──────────────────────────────────────────────────────────

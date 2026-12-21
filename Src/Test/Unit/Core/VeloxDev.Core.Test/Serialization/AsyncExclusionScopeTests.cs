@@ -42,11 +42,22 @@ public class AsyncExclusionScopeTests
         public void Open() => _gate.SetResult();
     }
 
+    private sealed class EmptyReader : IVeloxJsonReader
+    {
+        public object Create() => new object();
+
+        public void Read(VeloxJsonReader reader, object target) => reader.SkipValue();
+
+        public Task ReadAsync(VeloxJsonReader reader, object target) => reader.SkipValueAsync();
+    }
+
     [TestMethod]
     public async Task AnAwaitThatResumesOnAnotherThread_StillSeesTheExclusions()
     {
         var probe = new ProbeWriter();
-        VeloxJsonRegistry.RegisterWriter(typeof(ExclusionProbe), probe, declaresType: true);
+        VeloxJsonRegistry.Register(
+            [new VeloxJsonTypeRegistration(typeof(ExclusionProbe), probe, new EmptyReader(), "ExclusionProbe", declaresType: true)],
+            []);
 
         using var text = new StringWriter();
         var pending = VeloxJsonSerializer.WriteToAsync(

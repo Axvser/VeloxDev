@@ -39,7 +39,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         CancellationToken cancellationToken = default)
     {
         if (!_scope.AllowNodeExecution)
-            return Error("ExecuteNodes is disabled by host policy. The host must enable node execution via SetAllowNodeExecution(true).");
+            return Error("ExecuteNodes is disabled by host policy. The host must enable node execution via Config.AllowNodeExecution.");
         int[] indices;
         try { indices = [.. ((VeloxJsonArray)VeloxJsonValue.Parse(nodeIndicesJson)).Select(t => ((VeloxJsonScalar)t).AsInt32())]; }
         catch (Exception ex) { return Error($"Invalid JSON array: {ex.Message}"); }
@@ -197,6 +197,36 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             session.Dispose();
             throw;
         }
+    }
+
+    /// <summary>Compiled nodes this run did not drive, with whether they were pruned or skipped by a branch.</summary>
+    private VeloxJsonArray SkippedNodesJson(CompiledGraph graph, RuntimeContext context)
+    {
+        var driven = ((IRuntimeState)context).CompletedThisRun;
+        var skipped = new VeloxJsonArray();
+        for (var i = 0; i < Tree.Nodes.Count; i++)
+        {
+            var node = Tree.Nodes[i];
+            var wasDriven = false;
+            for (var j = 0; j < driven.Count; j++)
+            {
+                if (ReferenceEquals(driven[j].Node, node)) { wasDriven = true; break; }
+            }
+            if (wasDriven) continue;
+
+            var compiled = graph.TryGetNodePlan(node, out var plan);
+            var reason = compiled && plan is { Order: >= 0 }
+                ? "branch-not-selected"
+                : "pruned";
+            skipped.Add(new VeloxJsonObject
+            {
+                ["i"] = i,
+                ["id"] = GetComponentId(node),
+                ["t"] = node.GetType().Name,
+                ["reason"] = reason,
+            });
+        }
+        return skipped;
     }
 
     private static VeloxJsonObject FailureJson(ExecutionError failure) => new()

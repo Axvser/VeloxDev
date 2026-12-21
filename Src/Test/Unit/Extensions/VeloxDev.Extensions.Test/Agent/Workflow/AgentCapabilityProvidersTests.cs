@@ -59,8 +59,9 @@ public class AgentCapabilityProvidersTests
         scope.SetTodoTracking();
 
         Assert.IsNotNull(scope.Todo);
-        CollectionAssert.Contains(scope.CreateContextProviders().ToArray(), scope.Todo,
-            "the exposed instance must be the very one in the composition, not a second copy");
+        Assert.IsTrue(scope.CreateContextProviders().OfType<PermissionGatedContextProvider>()
+                .Any(p => ReferenceEquals(p.Inner, scope.Todo)),
+            "the exposed instance must be the very one wrapped in the composition, not a second copy");
     }
 
     [TestMethod]
@@ -175,7 +176,8 @@ public class AgentCapabilityProvidersTests
         Assert.IsInstanceOfType<WorkflowAgentContextProvider>(providers[0]);
         Assert.IsInstanceOfType<SkillAgentContextProvider>(providers[1]);
         Assert.IsInstanceOfType<McpAgentContextProvider>(providers[2]);
-        Assert.IsInstanceOfType<TodoProvider>(providers[3], "behavioural scaffolding follows the context sources");
+        Assert.IsInstanceOfType<PermissionGatedContextProvider>(providers[3], "behavioural scaffolding follows the context sources");
+        Assert.IsInstanceOfType<TodoProvider>(((PermissionGatedContextProvider)providers[3]).Inner);
         Assert.IsInstanceOfType<MarkerProvider>(providers[4], "a host's provider still goes last");
     }
 

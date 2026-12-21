@@ -59,6 +59,10 @@
 3. **`HasAgentContext` 不看语言**（`AgentContextReader.HasAgentContext`）：只要有任何语言的标注就为 true，与 `GetContexts` 的选取无关。
 4. **一个语言可写多条，全部返回且保序**（`AllowMultiple = true`，`AgentContextAttribute.cs` 的 `AttributeUsage`；测试 `.../AgentContextReaderTests.cs` 断言 English 命中多条）。`Context` 默认空串，所以 `[AgentContext(AgentLanguages.English)]` 合法但什么都不说明。
 
+### 权限标注与节点可见性
+
+`[AgentPermission(AgentPermissions.X)]` 与 `*.agentcontext.xml` 的 `<Type permission="...">` / `<Member permission="...">` 在生成期写入 `AIContextNode.RequiredPermissions`。未标记为 `All`，类型权限是成员默认值，成员标注覆盖；XML 覆盖特性；`AgentPermissions` 枚举在 Core 的 `VeloxDev.AI.Safety`。`None`（0）在 `AIContextModelBuilder` 阶段剔除类型/成员，节点与访问器都不生成；`AIContextNode.IsVisibleTo(granted)` 以 `(granted & required) == required` 且非 `None` 判定。`AIContextDirectory.List/Entry/Members/MembersAcross/MemberAcross/Member/Resolve`、`AgentContextReader`、`AgentPropertyAccessor`、`AgentCommandDiscoverer`、`AgentMethodInvoker`、`AgentCommandExecutor`、`AgentPropertyPatcher` 均接受可选 `AgentPermissions permissions = All` 过滤。XML `permission` 支持 `|`、`,`、空白组合、`All`、`None` 与 `AgentPermissions.` 前缀；非法值报 `VELOX_AI_TREE002`。
+
 **`ICommand` 是唯一「接口上的特性算数」的地方。** 运行期不扫描接口：`AgentCommandDiscoverer.DiscoverCommands` 直接遍历目录里的 `Commands` 节点，去重交给 `AIContextDirectory.MembersAcross` 的 `seen` 集合。「接口上的标注才算数」这条规则前移到了生成期 —— `AIContextModelBuilder.InterfaceCommandProperty`（`AIContextModel.cs`，在 `BuildProperty` 与 `BuildPromotedCommand` 里只对命令调用）按同名属性回查接口，把 `[AgentContext]`/`[AgentCommandParameter]` 复制到实现类的命令节点上。对**方法**与**普通属性**没有对应的接口回查，接口上的特性一律读不到。命令标注的范本仍是 `Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Components/ITreeComponent.cs` 的 `CreateNodeCommand` 那一族。
 
 ---
@@ -95,7 +99,7 @@ SetProperty(obj, "Name", v)     → 节点（CanWrite 标志）→ 访问器 Set
 2. **`CanExecute` 的实参恒为 `null`**（`AgentCommandDiscoverer.cs` 的 `DiscoverCommands` 与 `CanExecuteCommand`）—— 命令的 `ParameterType` 完全不参与。后果：需要非空参数才返回 `true` 的命令被报成 `canExecute: false`（假阴）。
 3. **命令名规范化单向且大小写敏感**：`name.EndsWith("Command") ? name : name + "Command"`（`AgentCommandDiscoverer.NormalizeCommandName`）。发现时给的是**原始属性名**（`"SaveCommand"`），执行时 `"Save"` 与 `"SaveCommand"` 都行，但 `"savecommand"` 会被拼成 `"savecommandCommand"` 然后找不到。
 4. **`[AgentContext]` 的语言参数占了位置参数第一位**（`AgentContextAttribute.cs` 的 `AgentContextAttribute` 构造），所以写不出 `[AgentContext("说明")]`（字符串撞 `AgentLanguages`，编译不过）。官方写法是 `[AgentContext(AgentLanguages.Chinese, "说明")]`，全仓一致，例 `Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Common/IWorkflowComponent.cs` 的接口级 `[AgentContext]`。
-5. **确认题的默认答案是「拒绝」**：`AgentConfirmationEventArgs.Result` 初值 `Deny`（`AgentConfirmationEventArgs.cs` 的 `Result` 属性）。处理器忘了赋值 = 拒绝，fail-closed。消费方在这之上做 `AllowAlways` 的会话级持久化（`.../Agent/Workflow/Scope/WorkflowAgentScope.Main.cs` 的 `ResolveConfirmationAsync`）。
+5. **确认题的默认答案是「拒绝」**：`AgentConfirmationEventArgs.Result` 初值 `Deny`（`AgentConfirmationEventArgs.cs` 的 `Result` 属性）。处理器忘了赋值 = 拒绝，fail-closed。结果只有 `Deny` / `AllowOnce`，无会话级批准缓存。
 6. **`AgentLanguages.Chinese` 与 `ChineseSimplified` 是同一个值**（`AgentLanguages.cs` 的 `Chinese = ChineseSimplified`，值 1）：枚举里有同值的别名。所以 `ToLanguageCode`/`GetDisplayName` 里 `Chinese or ChineseSimplified` 只覆盖一个值。**未定义值会抛** `ArgumentOutOfRangeException`（两处 switch 的 `_ => throw`）—— 例如反序列化来一个 `(AgentLanguages)99`。
 7. **码表方向不对称**（`AgentLanguages.cs` 的 `LanguageCodeMap`）：`no`/`nb`/`nn` 都 → `Norwegian`，但 `Norwegian.ToLanguageCode()` 只回 `no`；`zh`/`zh-hans`/`zh-cn`/`zh-sg` → `ChineseSimplified`，回程只有 `zh-Hans`。`TryParseLanguageCode` 额外做两件事：先把 `_` 换成 `-`（`normalizedCode`），失败后再按 `-` 切首段重试（`separatorIndex` 分支）—— 重试取的是**第一个 `-` 之前的那一段**，所以命中不了 `zh-hk` 这类两段码：`zh-HK-x-foo` 会退到 `zh`（→ `ChineseSimplified`），要命中 `zh-hk` 只有写成 `zh-HK` 本身。
 
@@ -407,7 +411,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 - 成员名同时比对目录里的名字与源码符号名：`SaveCommand` / `Save`、`Payload` / `_payload` 都行；都对不上报 `VELOX_AI_TREE004`。成员条目归**声明它的类型** —— 继承来的成员写在基类的 `<Type>` 下，写在派生类上会报 `TREE004`。
 - 文字是**追加**的：特性在前、资源在后；同一语言可写多条，顺序保留。
 - 类型/成员只靠资源描述也能进目录；私有字段只有资源点名时按描述-only 收录（同 `[AgentContext]`，读写都 false）。
-- 语法错误 `VELOX_AI_TREE002`（Error），未知元素/属性 `VELOX_AI_TREE006`（Warning）。
+- 语法错误与非法 `permission` 值报 `VELOX_AI_TREE002`（Error），未知元素/属性 `VELOX_AI_TREE006`（Warning）。`<Type>`/`<Member>` 可带 `permission`，值按 `AgentPermissions` 常量解析并写入节点。
 
 资源是**每个程序集各自**的：生成器只遍历当前编译，别家的类型解析不到。`VeloxDev.Core.Generator.targets`、`Src/Directory.Build.targets`、`Examples/Directory.Build.targets` 按 `**/*.agentcontext.xml` 收成 `AdditionalFiles`；同一路径被加两次时 `AIContextXml.Parse` 去重。框架自己的说明在 `Src/Core/VeloxDev.Core/Assets/VeloxDev.Core.agentcontext.xml`，由 `VeloxDev.Core.csproj` 显式收 —— 资源已在项目目录内，约定 glob 也能覆盖。
 
@@ -423,7 +427,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 - 存储是**每棵树一份**的 `ConditionalWeakTable<ITreeComponent, State>`（`WorkflowAgentSelection.cs`）。选中集在调用时取快照（稳定 `RuntimeId` + 类型名），渲染不读活模型，所以 agent 线程与 UI 线程不共享可变状态。
 - **移除靠反向表**：`ConditionalWeakTable<INodeComponent, NodeOwner>`（值是树的 `WeakReference`）。`ConditionalWeakTable` 在 netstandard2.0 上**不可枚举**，所以不能遍历所有树；反向表让节点删除后 `Parent` 已为 null 时仍能找到那棵树。`Set` 负责同步旧/新节点的归属，`Remove` 只清归属未变的那一项。
 - **选中即订阅，删除/重父自动移除**：`Observe` 订阅节点的 `PropertyChanged`（`Parent`）、父树的 `Nodes.CollectionChanged`（Remove/Replace/Reset）与 helper 的 `INodeEvents.Deleted` 三条；`Unobserve` 在节点移出选中集时对称摘除。三条在标准删除路径上都会触发，`Remove` 幂等；`Nodes.Clear()` 的 Reset 与整条 `Nodes` 属性被替换都直接清空该树选中集。**订阅只观察工作流，不写模型**；`TreeObserver` 只持树的弱引用，避免「树 → 集合 → 观察者 → 树」。
-- `WorkflowAgentScope.ContextKey` 把选中集 revision 与 `Version` 打包（高/低 32 位）；selection 改 → 动态指令重渲染，但 `Version` 不变 → `BuildDynamicTools` 不重建工具。`GetAgentSelection` 是固定的只读工具（描述符 `PermissionCategory=Read`、`BudgetBucket=Read`），存在与否不随选中集变化。
+- `WorkflowAgentScope.ContextKey` 把选中集 revision 与 `Version` 打包（高/低 32 位）；selection 改 → 动态指令重渲染，但 `Version` 不变 → `BuildDynamicTools` 不重建工具。`GetAgentSelection` 是固定的只读工具（描述符 `RequiredPermissions=Observe`、`BudgetBucket=Read`），存在与否不随选中集变化。
 - `RenderDynamicInstructions` 调用 `WorkflowAgentSelection.Render(Tree)`；标题 `## Current Node Selection` / `## 当前选中的节点`，最多列 64 个身份，计数仍是全量。
 - **提示词是主路径，工具是兜底**：模型问「选中了谁」时，`GetAgentSelection` 返回 `{status,count,nodes:[{i,id,t}]}`；空表就是没选中，模型不该从 `ListNodes` 猜。宿主不产生选中集时（例如没有 Ctrl+click）两处都为空。
 - **demo 的加载路径与库契约不同**：库的 `LoadWorkflow` 换掉 scope 的 `Tree` 并要求宿主在 `TreeChanged` 上重绑；`Examples/Workflow/Common/Lib/DependencyInjection/DemoWorkflowLoader.cs` 带目标树时改用 `VeloxJsonSerializer.Populate` 原地读入，画布、scope 与选中集因此保持同一棵树。

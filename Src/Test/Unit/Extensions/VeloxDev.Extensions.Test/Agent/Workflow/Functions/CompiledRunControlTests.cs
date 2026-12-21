@@ -9,6 +9,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using VeloxDev.AI.Workflow;
 using VeloxDev.Extensions.Test.Examples;
+using VeloxDev.WorkflowSystem;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.Testing;
 
@@ -59,7 +60,7 @@ public class CompiledRunControlTests
         foreach (var node in session.Tree.Nodes.OfType<PythonScriptNodeViewModel>())
             node.SetHelper(new StubPythonHelper { PerCallDelay = perCall ?? TimeSpan.Zero });
 
-        var scope = session.Tree.AsAgentScope().SetAllowNodeExecution(true);
+        var scope = session.Tree.AsAgentScope().ConfigureAllowNodeExecution(true);
         return (scope, session);
     }
 
@@ -224,6 +225,25 @@ public class CompiledRunControlTests
         Assert.AreEqual("error", refused["status"]?.Value<string>());
         StringAssert.Contains(refused["message"]!.Value<string>()!, "no checkpoint",
             "the answer must say what is missing rather than start a fresh run behind the Agent's back");
+    }
+
+    [TestMethod]
+    public void RunCompiledWorkflow_ReportsCompiledNodesThatWereNotDriven()
+    {
+        var (scope, session) = Build();
+        var extra = new NodeDefaultViewModel { Parent = session.Tree };
+        session.Tree.Nodes.Add(extra);
+        var index = session.Tree.Nodes.Count - 1;
+
+        var result = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "RunCompiledWorkflow",
+            ("startNodeIndex", ControllerIndex(session))));
+
+        Assert.AreEqual("ok", result["status"]?.Value<string>(), result.ToString());
+        var skipped = (JArray)result["skipped"]!;
+        var item = skipped.FirstOrDefault(entry => entry["i"]?.Value<int>() == index);
+        Assert.IsNotNull(item, $"an unreachable tree node must be listed as pruned: {skipped}");
+        Assert.AreEqual("pruned", item!["reason"]?.Value<string>());
+        Assert.AreEqual(skipped.Count, result["skippedCount"]?.Value<int>());
     }
 
     [TestMethod]

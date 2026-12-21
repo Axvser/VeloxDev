@@ -202,8 +202,12 @@ public class SerializerEdgeCaseTests
     {
         // 没有工厂就造不出泛型容器（那要反射），所以生成器为嵌套形状登记了构造方式 —— 这里登记两种：
         // 一个非泛型的列表（元素类型只能落到 object）与一个非泛型的字典（键与值同理）。
-        VeloxJsonRegistry.RegisterContainerFactory(typeof(CustomList), () => new CustomList());
-        VeloxJsonRegistry.RegisterContainerFactory(typeof(CustomMap), () => new CustomMap());
+        VeloxJsonRegistry.Register(
+            [],
+            [
+                new VeloxJsonContainerRegistration(typeof(CustomList), () => new CustomList()),
+                new VeloxJsonContainerRegistration(typeof(CustomMap), () => new CustomMap()),
+            ]);
 
         var list = (CustomList)Read("[1, 2, 3]", typeof(CustomList))!;
         CollectionAssert.AreEqual(new object?[] { 1L, 2L, 3L }, list);

@@ -29,30 +29,32 @@
 | 改写工具参数/结果 | `IAgentToolInterceptor`（完整 `ToolInvocation`，Before/After）与 `IAgentToolResultTransformer`（仅成功结果） | `Agent/Sessions/Messages/AgentSessionMessage.cs`、`Agent/TrackedAIFunction.cs`、`Agent/Pipelines/ToolPipeline.cs` | 参数写回 `AIFunctionArguments`；After 只改成功路径，拒绝/失败走 `ReportToolResultAsync` |
 | 改写系统提示 / 注入用户上下文 | `IAgentPromptInterceptor`（两个 prompt builder 的返回值）、`IAgentUserContextProvider`（自动挂 `UserContextAgentProvider`） | `WorkflowAgentScope.ProvideAllContexts` / `ProvideProgressiveContextPrompt` / `CreateContextProviders` | 没有 user provider 时不挂空 provider；自定义工具提示走动态指令 |
 | LLM 请求/响应 / 模型选择 | `IAgentChatInterceptor`、`IAgentModelSelector` | `Agent/Sessions/AgentChatClient.cs` | 只有 `SetAgentSession` 或 `CreateAgent` 包过的 client 才生效 |
-| 权限规则/模式、压缩策略、MCP 服务器、子代理观察、UI context | `IAgentPermissionRuleProvider`、`IAgentPermissionModeProvider`、`IAgentContextCompactionPolicy`、`IMcpServerProvider`、`ISubAgentObserver`、`IAgentSynchronizationContextProvider` | `WorkflowAgentScope.ApplyScopedPermissionRules` / `EnsureCompactionFromPolicy` / `SetMcps`、`SubAgentScope.NotifyObservers`、`UIContext` | 都只在宿主没显式 `Set*` 时生效；未绑定时留重试机会 |
+| 配置、压缩策略、MCP 服务器、子代理观察、UI context | `AgentConfigViewModel`、`IAgentConfigStore`、`IAgentContextCompactionPolicy`、`IMcpServerProvider`、`ISubAgentObserver`、`IAgentSynchronizationContextProvider`、`IAgentArtifactSink` | `WorkflowAgentScope.EnsureConfig` / `EnsureCompactionFromPolicy` / `SetMcps`、`SubAgentScope.NotifyObservers`、`UIContext`、`EffectiveArtifactSink` | 配置 VM 为 DI 单例（权限、规则、语言、预算、节点执行、通用命令、工具开关）；store 在加载 Agent 时 `Load()`、变更时 `Save()`；显式 `SetArtifactSink` 优先于 DI sink |
 | 宿主自定义 agent 构造 | `IAgentFactory` + `scope.CreateAgent(chatClient, options)` | `Agent/Sessions/AgentChatClient.cs` | 返回的 agent 统一挂 `scope.Pipeline`；不调 `CreateAgent` 的宿主需自己 `SetPipeline` |
 | 宿主 UI 从会话路径取对话 | 实现 `IAgentSessionObserver`，把消息映射到宿主自己的转录/面板；demo 的 `DemoSessionObserver` 写 `AgentTranscript` | `Examples/Workflow/Common/Lib/DependencyInjection/DemoSessionObserver.cs`、`AgentHelper.Transcript` | **不要同时调 `scope.SetTranscript`**：内置 TextPipeline/ToolPipeline 会写第二遍；UI 线程投递由宿主自己负责 |
 | 从当前位置 fork 一个独立会话 | `agent.ForkSessionAsync(session)`（MAF 序列化 → 反序列化） | `Agent/Sessions/AgentSessionFork.cs` | 原会话不动；载荷含对话内容，按敏感数据处理 |
 | 执行中收到的输入排队 | `AgentMessageQueue`：`EnqueueAsync` / `SendAsync` / `EnqueueOperationAsync` | `Agent/Sessions/AgentMessageQueue.cs`；demo 的 `TreeViewModel.AskAsync` | 一轮只跑一个；fork 与消息共用同一条队列；取消/失败清空待发 |
 | 宿主接对话记录 | `SetTranscript(AgentTranscript)` | `WorkflowAgentScope.SetTranscript` | **只能设一次**，重复抛 `InvalidOperationException` |
 | 让模型读写工作流文件 | `SetWorkflowDirectory(dir)` + `SaveWorkflowToFile` / `LoadWorkflowFromFile` | `WorkflowAgentScope`、`WorkflowAgentToolkit`、`Agent/Workflow/WorkflowFileSandbox.cs` | 是（未配置目录时两个工具不注册；相对路径锁在目录内，链接解析失败拒绝，兄弟文件同过沙箱；读取与内联 `LoadWorkflow` 受 `SetWorkflowFileMaxBytes` 限制） |
+| 让模型交付文本产物 | `SetArtifactDirectory(dir)`（或自定义 `SetArtifactSink`）+ `SaveArtifact` | `IAgentArtifactSink`、`DirectoryAgentArtifactSink`、`WorkflowAgentToolkit.Artifacts.cs` | 是（未配置 sink 时工具不注册；目录 sink 走 `WorkflowFileSandbox`；`overwrite` 默认 false；`Execute` / 写桶） |
 | 调整工作流文件读取上限 | `SetWorkflowFileMaxBytes(int)` | `WorkflowAgentScope.SetWorkflowFileMaxBytes` | 默认 64 MiB；`0` = 无上限；同样约束 `LoadWorkflow` 的内联文档 |
 | 出 OpenTelemetry 埋点 | `UseAgentTelemetry(AIAgentBuilder, 源名?, 敏感数据?)` / `SetAgentTelemetry(AIAgent, …)` | `AgentTelemetryExtensions.cs` | 库自己**不产出任何埋点**，只是把框架的接线收成一次调用；宿主仍须自己 `AddSource(源名)` 与持有导出器。默认 `EnableSensitiveData = false` |
-| 写工具要人工批准 | 由权限模式决定：`Manual` 把每个非读动作都问人，`Auto` / `AutoEdit` 只问它们各自仍管的那几类 | `ToolPipeline.Confirm` → `WorkflowAgentToolkit.ConfirmMutationAsync` → `EvaluateOnce` / `AgentPermissionPolicy.Evaluate` | **没有 handler 也拒绝**（fail-closed）。确认缓存键带 `gate:` 前缀，`RequestConfirmation` 键带 `request:` 前缀；`AllowAlways` 只覆盖同一命名空间内的键 |
+| 写工具要人工批准 | 由权限规则决定：在 `AgentConfigViewModel.PermissionRules` 添加 `Ask` 规则把对应调用问人 | `ToolPipeline.Confirm` → `WorkflowAgentToolkit.ConfirmMutationAsync` → `EvaluateOnce` / `AgentPermissionPolicy.Evaluate` | **没有 handler 也拒绝**（fail-closed）；无会话确认缓存，`AllowOnce` 只放行本次 |
 
 本模块的立场是**代码挡**（`WorkflowAgentScope` 的「Capability gates (enforced in code, not just prompt)」小节标题就是这句话）：
 
 | 闸门 | 默认 | 代码在哪拒 |
 |---|---|---|
-| `SetAllowNodeExecution(bool)` | **`false`（拒绝）** | `SetAllowNodeExecution`、内部标志 `AllowNodeExecution`。理由（`SetAllowNodeExecution` 的注释）：这些工具跑**节点的任意业务代码**，「Security is enforced here, not in prompt prose」 |
-| `SetAllowedGenericCommands(params string[])` | **从不调用 = 完全禁用** | `SetAllowedGenericCommands`、判定 `IsGenericCommandAllowed`。名字的 `"Command"` 后缀可省（`SetAllowedGenericCommands`） |
+| `Config.AllowNodeExecution` | **`false`（拒绝）** | `AgentConfigViewModel.AllowNodeExecution`、scope 代理 `AllowNodeExecution`。这些工具跑**节点的任意业务代码**，「Security is enforced here, not in prompt prose」 |
+| `Config.AllowedGenericCommands` | **空集合 = 完全禁用** | `AgentConfigViewModel.SetAllowedGenericCommands` / `AllowsGenericCommand`、scope 代理 `IsGenericCommandAllowed`。名字的 `"Command"` 后缀可省 |
 | `SetSelectionHandler` / `SetConfirmationHandler` | 未设对应处理器（显式或 graph scope）= 不注册 `RequestSelection` / `RequestConfirmation` | 注册处 `WorkflowAgentToolkit.BuildToolRegistrations` 按 `HasSelectionHandler` / `HasConfirmationHandler` 分叉；`Effective*Handler` 先显式、后 graph scope |
-| `McpScope` 的权限接线 | 两个写工具永远注册，能否执行由权限模式与规则决定 | `WorkflowAgentScope.SetMcps` 把 `PermissionCheck` 接到 `McpScope`；`McpAgentToolkit.CreateTools` 注册全部工具 |
-| `SetMaxToolCalls` / `SetMaxReadToolCalls` / `SetMaxWriteToolCalls` | 无上限 | `WorkflowAgentToolkit.CheckInvocation`。**`Bypass` 下三道次数上限都不生效，计数也不走**（`AccountAsync` 跳过 `Spend`）；根 scope 的派发授权改用 `SpawnBudget`，token 上限不受影响 |
-| `SetMaxToolIterationsPerRequest` | 128（MAF 原生 40） | `CreateAgent` 在没有宿主自带 `FunctionInvokingChatClient` 时用它构造循环；长流程应设到不小于 `SetMaxToolCalls`。到限时最后一批调用不执行，这一轮以空助手结束 |
-| `SetToolEnabled` / `TrySetToolEnabled` | 全开 | `SelectTools` 的 `.Where` **加** `CheckInvocation` 的第一条 |
+| `McpScope` 的权限接线 | 两个写工具永远注册，能否执行由 `Configure` 权限位与规则决定 | `WorkflowAgentScope.SetMcps` 把 `PermissionCheck` 接到 `McpScope`；独立时 `McpScope.PermissionGate` 管制；`McpAgentToolkit.CreateTools` 注册全部工具 |
+| 子代理交互转发到根队列 | 根 scope 共享 `AsyncTasks`，子交互经根队列串行并等待；根 Agent run 等队列空闲才收尾 | `WorkflowAgentScope.AsyncTasks` / `SubAgentScope.TrySpawn` 的 `Track` / `WorkflowAgentScope.InvokeSelectionAsync` 与 `ResolveConfirmationCoreAsync` |
+| `Config.MaxToolCalls` / `MaxReadToolCalls` / `MaxWriteToolCalls` | 无上限 | `WorkflowAgentToolkit.CheckInvocation`。调用数与记账始终生效；token 上限独立生效 |
+| `Config.MaxToolIterationsPerRequest` | 128（MAF 原生 40） | `CreateAgent` 在没有宿主自带 `FunctionInvokingChatClient` 时用它构造循环；长流程应设到不小于 `Config.MaxToolCalls`。到限时最后一批调用不执行，这一轮以空助手结束 |
+| `Config.SetToolEnabled` | 全开 | `SelectTools` 的 `.Where` **加** `CheckInvocation` 的第一条 |
 | **一个子代理的额度** | 从父那里取一份**份额**，不是独立预算 | 授权在 `SubAgentScope.TrySpawn` 就被夹紧，执行期由 `CheckInvocation` 的根账本分支兜底；根的总数、读/写档与 token 上限同样约束子树 |
-| 权限模式的确认闸 | `Manual` 问、`Auto` 不问（除变更可达范围那一类） | `ToolPipeline.Confirm` → `WorkflowAgentToolkit.ConfirmMutationAsync`，判定 `AgentPermissionPolicy.Evaluate`；**提示词不随模式变化** |
+| 权限的确认闸 | 规则命中直接决定 `Deny`/`Ask`/`Allow`；未命中时权限位缺失拒绝；judge 可选 | `ToolPipeline.Confirm` → `WorkflowAgentToolkit.ConfirmMutationAsync`，判定 `AgentPermissionPolicy.Evaluate`；提示词的 `## Authorized Permissions` 随 `AgentConfigViewModel` 变化 |
 
 **「被关掉」由描述符同时覆盖两层**：`AgentToolRegistry.SelectTools` 按 `AgentToolDescriptor.IgnoreToolSwitch` 与 `IsToolEnabled(Name)` 过滤可见工具，`WorkflowAgentToolkit.CheckInvocation` 对直接调用再拒一次；两个来源都是 `AgentToolDescriptor`，内置、技能、子代理与 MCP 工具一致生效。`ResetToolCallLimit` 的 `IgnoreToolSwitch=true`。
 
@@ -72,11 +74,11 @@
 | 给 Agent 加上下文压缩 | `SetContextCompaction(窗口, 输出上限)`，两个数必须是**宿主模型的真实值** | ① 猜一个窗口大小 —— 策略拿 `窗口 - 输出上限` 当输入预算，猜错就在错误的时刻压缩；② 让签名收 `CompactionStrategy` —— 那会把宿主拖进 `[Experimental]` 命名空间 |
 | 读 Agent 当前的待办 / 模式 | `scope.Todo` / `scope.AgentMode`（框架 provider 的公开访问器） | 自己再 new 一个 provider —— 拿到的是**第二本账**，与模型实际看到的那份无关 |
 | 让技能、MCP 的工具受预算管 | 什么都不做：`WorkflowAgentScope.BuildToolRegistry` 把内置、自定义、技能、子代理与 MCP 工具汇入同一目录，再由工作流 provider 用共享 `ToolPipeline` 包装 | 把子系统工具注册两次（注册表重名会抛 `AgentToolRegistrationException`），或自己 `new ToolPipeline(...)` |
-| 关掉一个工具 | `SetToolEnabled(name, false)` | 只在宿主侧过滤 `ProvideTools()` 的结果。模型那一侧走的是 provider 渲染的集合，过滤不掉，而且不推进 `Version` ⇒ 缓存不失效 |
+| 关掉一个工具 | `Config.SetToolEnabled(name, false)` | 只在宿主侧过滤 `ProvideTools()` 的结果。模型那一侧走的是 provider 渲染的集合，过滤不掉，而且不推进 `Version` ⇒ 缓存不失效 |
 | 关掉一个技能 | `SkillScope.SetEnabled(name, false)` —— 它会推 `Version`，provider 重渲染 | 直写 `SkillStatusViewModel.IsEnabled` —— 绕过 `Version` 自增，缓存的提示继续送旧文本（`AgentMemberViewModel` 的类注释） |
-| 加一个「只读」工具 | 注册时给 `AgentToolDescriptor` 设 `PermissionCategory = AgentActionCategory.Read`（或 `Interact`）与 `BudgetBucket = AgentToolBudgetBucket.Read` | 只改一个字段 —— 权限分类与预算桶是两个字段：漏权限分类会在 `Plan`/`Manual` 被误拒或误问，漏预算桶会计入 `MaxWriteToolCalls` |
+| 加一个「只读」工具 | 注册时给 `AgentToolDescriptor` 设 `RequiredPermissions = Observe`（或 `Interact`）与 `BudgetBucket = AgentToolBudgetBucket.Read` | 权限位决定是否可调用，预算桶决定读/写上限；RequiredPermissions 默认 None 会被视为隐藏，必须显式声明 |
 | 加一个技能工具 | 加进 `SkillAgentToolkit.ToolNames` 与 `SkillAgentToolkit.BuildRegistrations()` | 另起一套名字或漏掉描述符 —— 注册表与 `ToolNames` 必须一致 |
-| 加一个子代理工具 | 加进 `SubAgentAgentToolkit.ToolNames` 与 `BuildRegistrations()`（预算桶 `Read`，权限分类按动作给） | 只加方法不登记描述符 —— 不会被注册表选中 |
+| 加一个子代理工具 | 加进 `SubAgentAgentToolkit.ToolNames` 与 `BuildRegistrations()`（预算桶 `Read`，权限位按动作给） | 只加方法不登记描述符 —— 不会被注册表选中 |
 | 给模型派子代理的能力 | `scope.SetSubAgents(SubAgentScope.ForClient(client))`，窄化由子系统按父的实时能力算 | 自己 `new WorkflowAgentScope(tree)` 当孩子 —— 它**不**继承父的账本、UI 上下文与开关，等于给了模型一个能力不受限的第二棵工作流（见 `sub-agents.md` §二、§三） |
 | 写一个 pipeline 阶段 | 实现 `IAgentPipelineStage`，自己 `try/catch` | 靠抛异常中断 run。工具路径上它已经被 `TrackedAIFunction` 的 `catch` 变成**工具错误**，模型会以为工具失败（`AgentPipeline.PublishAsync`） |
 | 在工具体里 await | 什么都不写（不要加 `ConfigureAwait(false)`） | 加上它 —— 会把 await 之后的工作挪到线程池，而连接校验、`ExecuteNodes` 的第二个节点、执行引擎都在那里跑（`TrackedAIFunction.cs` 的注释） |
@@ -94,8 +96,8 @@
 ### A. 加一个工作流工具
 
 1. `Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Main.cs`：加一个 `private async Task<string> Xxx(...)`，参数上用 `[Description]` 写清每个参数；失败抛 `AgentToolException(code, message, details?)`，成功返回 `Ok(...)` 或文档化 JSON。
-2. 同一个文件，在 `BuildToolRegistrations` 里选一个 `WorkflowToolCategory`，用 `R(Xxx, nameof(Xxx), 权限类别, 预算桶)` 注册描述符与 `AIFunction`。**类别只影响 `ProvideTools(类别)` 的切片**；`Composite` 是保留位。`Layout` 已注册 `GetLayoutInfo` / `PreviewLayout` / `ArrangeLayout`，它们走 `Tree.Arrange`，不要在 toolkit 里另写一套布局算法。工具名必须是合法 canonical name（`[A-Za-z0-9_-]`，≤64，且不得占用 `mcp__` 前缀）。
-3. **若它是只读的**：`PermissionCategory` 用 `Edit`/`Read`/`Interact` 中合适者，`BudgetBucket` 用 `Read`（`ResetToolCallLimit` 才用 `None`）；不再有按名字查的只读集合。
+2. 同一个文件，在 `BuildToolRegistrations` 里选一个 `WorkflowToolCategory`，用 `R(Xxx, nameof(Xxx), 权限类别, 预算桶)` 注册描述符与 `AIFunction`。**类别只影响 `ProvideTools(类别)` 的切片**；`Composite` 是保留位。`Layout` 只注册 `ArrangeLayout()`，它直接走 Core `Tree.Arrange(new WorkflowLayoutOptions())`，不要在 toolkit 里另写布局算法或暴露求解器参数。工具名必须是合法 canonical name（`[A-Za-z0-9_-]`，≤64，且不得占用 `mcp__` 前缀）。
+3. **若它是只读的**：`RequiredPermissions` 用 `Observe`（或 `Interact`），`BudgetBucket` 用 `Read`（`ResetToolCallLimit` 才用 `None`）；`None` 表示对 Agent 隐藏。
 4. **若它改变工作流架构法则**：只把直接影响模型理解编辑操作的法则写进 `WorkflowAgentScope.AppendArchitectureRules`（当前六条）。权限、开关、预算不写进提示词。
 5. **若它属于某个能力闸门**：闸门判定在 `WorkflowAgentScope`（`AllowNodeExecution` / `IsGenericCommandAllowed`），注册条件在 `BuildToolRegistrations`（如按 `HasSelectionHandler` / `HasConfirmationHandler` 决定是否注册交互工具）。
 6. 文档同步：`skills/veloxdev-drive-workflow-with-ai/references/practices/tools.md` 与 `Src/Extensions/VeloxDev.Extensions.Agent/README.md`（README 里写着工具数量，`Description` 属性里也有）。
@@ -133,11 +135,11 @@
 6. `agent.SetPipeline(scope.Pipeline)`。
 7. **不要**再手动注册技能/MCP 的管理工具。`AgentHelper.ProvideAgent` 里「The MCP and skill management tools are no longer registered here」那段注释把这条写死了：provider 每轮贡献自己那套，再注册一遍就是每个工具两份。
 
-**第 3 步的文本只是架构法则。** 选中集、输出语言与自定义工具提示由 provider 每轮渲染；权限模式/规则、节点执行闸门与调用上限都是纯运行期策略，不进入提示词。技能、MCP 与子代理提示由各自 provider 每轮渲染。
+**第 3 步的文本只是架构法则。** 选中集、输出语言与自定义工具提示由 provider 每轮渲染；权限位/规则、节点执行闸门与调用上限都是纯运行期策略，不进入提示词。技能、MCP、子代理与原生工具提示由各自 provider 每轮渲染。
 
 **`SetSubAgents` 必须排在第 5 步之前**（`WorkflowAgentScope.SetSubAgents`）：子代理 provider 是在 `CreateContextProviders()` 里拼进列表的，之后挂只会得到一份没有它的 provider 列表 —— 子系统本身没坏，但模型一个派发工具都拿不到。`SetSubAgents` 自己会做三件事，宿主不用管：把子系统 `Attach` 到这个 scope（窄化要读父的**实时**能力）、把 scope 的 UI 上下文传下去（`SetSynchronizationContext` 的传播）、用 `SharedTools` 与 `Pipeline` 造 provider —— **所以每个 spawn 都像内置工具一样被计数、被闸门拦、被上报**。子系统本身**不持有聊天客户端**：`SubAgentScope.ForClient(client)` 只是把「孩子跑哪个模型」这件事包成一个工厂，自定义工厂就换模型。
 
-**宿主还要给的两件东西**（demo 这一份都给了）：`SetSubAgentDepth(3)` —— 预算只保证**终止**，`SetMaxToolCalls(200)` 允许一条 199 层深的链，深度上限才是让它有用的那一个（`sub-agents.md` §二）；以及 `Uninstall` 里的 `DisposeAsync()` —— 在跑的孩子被取消并**等待**，因为它们的工具调用编组在宿主的 dispatcher 上，拆了树再往上 post 就是往一个不存在的泵里投递（`AgentHelper.Uninstall`）。
+**宿主还要给的两件东西**（demo 这一份都给了）：`SetSubAgentDepth(3)` —— 预算只保证**终止**，`Config.MaxToolCalls = 200` 允许一条 199 层深的链，深度上限才是让它有用的那一个（`sub-agents.md` §二）；以及 `Uninstall` 里的 `DisposeAsync()` —— 在跑的孩子被取消并**等待**：工具调用编组在宿主的 dispatcher 上，拆了树再往上 post 就是往一个不存在的泵里投递（`AgentHelper.Uninstall`）。
 
 ---
 
@@ -168,10 +170,10 @@
 |---|---|---|
 | `WorkflowAgentScope.BuildDynamicInstructions()` | `BuildDynamicInstructions` | **活的钩子**：渲染选中集、输出语言和自定义工具提示。`WorkflowAgentContextProvider.BuildRender` 是唯一调用它 |
 | `WorkflowAgentScope.ProvideAllContexts` | `ProvideAllContexts` 的两个重载 | **仓库内无外部调用者**；是显式全量选项（架构法则 + 框架/客户类型说明），宿主样例走精简的渐进模式 |
-| `WorkflowAgentScope.SetPromptLanguage` | `SetPromptLanguage` | 影响客户类型说明与注册表键；架构法则恒英文 |
+| `AgentConfigViewModel.PromptLanguage` | `PromptLanguage` | 影响客户类型说明与注册表键；架构法则恒英文；scope 的 `Config` 订阅变化并同步技能源 |
 | `McpScope.SetMcpRoot` | `SetMcpRoot` | 仓库内无调用者；`.evn/mcp` 是唯一用到的根 |
 | `AddMcpServer` 的完整路径 | `McpScope` | 只有测试在跑 |
 | `AgentDashboardViewModel` | `Agent/Dashboard/AgentDashboardViewModel.cs` | 有测试、**无 UI 消费者**；三个 demo 绑的是 `McpScope.Status` |
-| `WorkflowToolCategory.Layout` | `Agent/Workflow/Functions/WorkflowToolCategory.cs` | 已注册 `GetLayoutInfo` / `PreviewLayout` / `ArrangeLayout`，使用树 helper 的 solver |
+| `WorkflowToolCategory.Layout` | `Agent/Workflow/Functions/WorkflowToolCategory.cs` | 已注册单工具 `ArrangeLayout`，使用树 helper 的 solver |
 | `WorkflowToolCategory.Composite` | 同上 | 保留位，无工具注册 |
-| `SubAgentScope.SetSubAgentDepth` | `Agent/SubAgents/SubAgentScope.cs` 的 `SetSubAgentDepth` | **不是死代码**；宿主应与 `SetMaxToolCalls` 一起设（见 §三.E） |
+| `SubAgentScope.SetSubAgentDepth` | `Agent/SubAgents/SubAgentScope.cs` 的 `SetSubAgentDepth` | **不是死代码**；宿主应与 `Config.MaxToolCalls` 一起设（见 §三.E） |

@@ -27,7 +27,7 @@ public enum WorkflowToolCategory
     /// <summary>Graph traversal &amp; path finding: SearchForward/Reverse/AllRelative, IsConnected, FindPath.</summary>
     Graph = 1 << 4,
 
-    /// <summary>Auto layout: inspect the tree's registered solver, preview a solution, or apply it.</summary>
+    /// <summary>Auto layout: apply the tree's registered solver.</summary>
     Layout = 1 << 5,
 
     /// <summary>Analytics: GetNodeStatistics.</summary>

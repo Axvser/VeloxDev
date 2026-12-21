@@ -31,6 +31,7 @@ namespace VeloxDev.Generators.Writers
             builder.AppendLine("#pragma warning disable");
             builder.AppendLine("#nullable enable");
             builder.AppendLine();
+            WriteGeneratedTypeMarkers(builder, assembly);
             WriteSurfaceComment(builder, assembly);
             builder.AppendLine($"namespace {SerializationNamespace}.Generated;");
             builder.AppendLine();
@@ -50,6 +51,31 @@ namespace VeloxDev.Generators.Writers
             WriteRegistration(builder, assembly, safeAssembly);
 
             return builder.ToString();
+        }
+
+        // 只标记声明方自己生成、且外部可见的封闭泛型；消费方据此跳过重复条目。
+        private static void WriteGeneratedTypeMarkers(StringBuilder builder, VeloxJsonAssembly assembly)
+        {
+            foreach (var type in assembly.Types)
+            {
+                if (!type.DeclaredHere || !type.Symbol.IsGenericType) continue;
+                if (!IsExternallyVisible(type.Symbol)) continue;
+                builder.AppendLine(
+                    $"[assembly: global::{SerializationNamespace}.VeloxJsonGeneratedTypeAttribute(typeof({FullTypeOf(type.Symbol)}))]");
+            }
+        }
+
+        // 跨程序集可见的类型才值得发标记；类型实参一并递归判定。
+        private static bool IsExternallyVisible(ITypeSymbol type)
+        {
+            if (type is IArrayTypeSymbol array) return IsExternallyVisible(array.ElementType);
+            if (type is not INamedTypeSymbol named) return true;
+            if (named.SpecialType != SpecialType.None) return true;
+            for (var current = named; current is not null; current = current.ContainingType)
+            {
+                if (current.DeclaredAccessibility != Accessibility.Public) return false;
+            }
+            return named.TypeArguments.All(IsExternallyVisible);
         }
 
         // 文件头列出这个程序集能被写进归档的全部类型 —— 这是「查全」的出口。
@@ -558,22 +584,35 @@ namespace VeloxDev.Generators.Writers
             // `declaresType` 是**说出来的事实**，不是 `VeloxJsonRegistry` 能自己看出来的东西：同一个封闭泛型
             // 可能被声明它的程序集与见过它的消费方各注册一次，那里只许声明方改写已有的条目。判据在
             // `VeloxJsonType.DeclaredHere`（`VeloxJsonModel.DeclaredIn` 一处算出来的）。
-            for (var i = 0; i < assembly.Types.Count; i++)
+            builder.AppendLine($"        global::{SerializationNamespace}.VeloxJsonRegistry.Register(");
+            builder.AppendLine($"            new global::{SerializationNamespace}.VeloxJsonTypeRegistration[]");
+            builder.AppendLine("            {");
+
+            foreach (var type in assembly.Types)
             {
-                var type = assembly.Types[i];
                 var target = FullTypeOf(type.Symbol);
                 var declaresType = type.DeclaredHere ? "true" : "false";
 
-                builder.AppendLine($"        global::{SerializationNamespace}.VeloxJsonRegistry.RegisterWriter(typeof({target}), new {type.WriterClassName}(), declaresType: {declaresType});");
-                builder.AppendLine($"        global::{SerializationNamespace}.VeloxJsonRegistry.RegisterReader(typeof({target}), new {type.ReaderClassName}(), declaresType: {declaresType});");
-                builder.AppendLine($"        global::{SerializationNamespace}.VeloxJsonRegistry.RegisterName(typeof({target}), \"{Escape(type.WrittenName)}\");");
+                builder.AppendLine($"                new(typeof({target}), new {type.WriterClassName}(), new {type.ReaderClassName}(), \"{Escape(type.WrittenName)}\", declaresType: {declaresType}),");
             }
+
+            builder.AppendLine("            },");
 
             // 嵌套容器没有生成条目 —— 它按形状读，缺的只是「谁来 new」。所以登记的是一句构造，
             // 而不是一个 IVeloxJsonReader：形状规则留在序列化器一处，和写侧同源。
-            foreach (var container in assembly.Containers)
+            if (assembly.Containers.Count == 0)
             {
-                builder.AppendLine($"        global::{SerializationNamespace}.VeloxJsonRegistry.RegisterContainerFactory(typeof({FullTypeOf(container.Symbol)}), {ContainerFactory(container)});");
+                builder.AppendLine($"            global::System.Array.Empty<global::{SerializationNamespace}.VeloxJsonContainerRegistration>());");
+            }
+            else
+            {
+                builder.AppendLine($"            new global::{SerializationNamespace}.VeloxJsonContainerRegistration[]");
+                builder.AppendLine("            {");
+                foreach (var container in assembly.Containers)
+                {
+                    builder.AppendLine($"                new(typeof({FullTypeOf(container.Symbol)}), {ContainerFactory(container)}),");
+                }
+                builder.AppendLine("            });");
             }
 
             builder.AppendLine("    }");

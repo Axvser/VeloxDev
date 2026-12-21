@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using Demo.DependencyInjection;
 using Demo.ViewModels;
 using VeloxDev.AI;
+using VeloxDev.AI.Configuration;
 using VeloxDev.AI.Safety;
 using VeloxDev.AI.Skills;
 using VeloxDev.AI.SubAgents;
@@ -58,8 +59,10 @@ public class FullDemoDependencyInjectionTests
         Assert.IsInstanceOfType<DemoWorkflowLoader>(loader);
         Assert.IsTrue(services.TryGet<ISubAgentAgentFactory>(out var subAgents));
         Assert.IsInstanceOfType<DemoSubAgentAgentFactory>(subAgents);
-        Assert.IsTrue(services.TryGet<IAgentPermissionJudge>(out var judge));
-        Assert.IsInstanceOfType<DemoPermissionJudge>(judge);
+        Assert.IsTrue(services.TryGet<AgentConfigViewModel>(out var agentConfig));
+        Assert.IsNotNull(agentConfig);
+        Assert.IsTrue(services.TryGet<IAgentConfigStore>(out var configStore));
+        Assert.IsInstanceOfType<FileAgentConfigStore>(configStore);
         Assert.IsTrue(services.TryGet<IAgentMediaTranscoder>(out var transcoder));
         Assert.IsInstanceOfType<DemoMediaTranscoder>(transcoder);
 

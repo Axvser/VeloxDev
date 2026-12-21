@@ -11,12 +11,21 @@ namespace VeloxDev.Core.Test.Serialization;
 /// <remarks>
 /// A closed generic can be named by a consumer that its declaring assembly cannot see
 /// (<c>SlotEnumerator&lt;ThatConsumer'sSlot&gt;</c>), so the same <see cref="Type"/> can reach
-/// <c>RegisterWriter</c> twice. The ownership is stated by the caller rather than inferred, so these tests pin the
+/// <c>Register</c> twice. The ownership is stated by the caller rather than inferred, so these tests pin the
 /// rule itself; that the generator states it correctly is pinned separately, on the generated text.
 /// </remarks>
 [TestClass]
 public class RegistryOwnershipTests
 {
+    private static void RegisterType(
+        Type type, IVeloxJsonWriter writer, IVeloxJsonReader reader, bool declaresType)
+    {
+        var writtenName = VeloxJsonRegistry.NameOf(type) ?? $"{type.FullName}, {type.Assembly.GetName().Name}";
+        VeloxJsonRegistry.Register(
+            [new VeloxJsonTypeRegistration(type, writer, reader, writtenName, declaresType)],
+            []);
+    }
+
     [TestMethod]
     public void AConsumerCannotReplaceTheDeclaringAssemblysEntry()
     {
@@ -26,8 +35,7 @@ public class RegistryOwnershipTests
         Assert.IsNotNull(coreWriter, "the declaring assembly's registration must have run");
         Assert.IsNotNull(coreReader);
 
-        VeloxJsonRegistry.RegisterWriter(typeof(Offset), new LocalWriter(), declaresType: false);
-        VeloxJsonRegistry.RegisterReader(typeof(Offset), new LocalReader(), declaresType: false);
+        RegisterType(typeof(Offset), new LocalWriter(), new LocalReader(), declaresType: false);
 
         Assert.AreSame(coreWriter, VeloxJsonRegistry.WriterFor(typeof(Offset)), "the narrower view must not win");
         Assert.AreSame(coreReader, VeloxJsonRegistry.ReaderFor(typeof(Offset)));
@@ -40,15 +48,13 @@ public class RegistryOwnershipTests
         var writer = new LocalWriter();
         var reader = new LocalReader();
 
-        VeloxJsonRegistry.RegisterWriter(typeof(UnclaimedType), writer, declaresType: false);
-        VeloxJsonRegistry.RegisterReader(typeof(UnclaimedType), reader, declaresType: false);
+        RegisterType(typeof(UnclaimedType), writer, reader, declaresType: false);
 
         Assert.AreSame(writer, VeloxJsonRegistry.WriterFor(typeof(UnclaimedType)));
         Assert.AreSame(reader, VeloxJsonRegistry.ReaderFor(typeof(UnclaimedType)));
 
         // 第二个消费方也改不动它 —— 谁先接上算谁的，之后只认那个。
-        VeloxJsonRegistry.RegisterWriter(typeof(UnclaimedType), new LocalWriter(), declaresType: false);
-        VeloxJsonRegistry.RegisterReader(typeof(UnclaimedType), new LocalReader(), declaresType: false);
+        RegisterType(typeof(UnclaimedType), new LocalWriter(), new LocalReader(), declaresType: false);
 
         Assert.AreSame(writer, VeloxJsonRegistry.WriterFor(typeof(UnclaimedType)));
         Assert.AreSame(reader, VeloxJsonRegistry.ReaderFor(typeof(UnclaimedType)));
@@ -59,22 +65,41 @@ public class RegistryOwnershipTests
     {
         // 声明方唯一，所以它写两次就是「换一份」，不存在两个声明方争同一个类型。
         var first = new LocalWriter();
-        VeloxJsonRegistry.RegisterWriter(typeof(LocalType), first, declaresType: true);
+        RegisterType(typeof(LocalType), first, new LocalReader(), declaresType: true);
         Assert.AreSame(first, VeloxJsonRegistry.WriterFor(typeof(LocalType)), "a first registration lands");
 
         var second = new LocalWriter();
-        VeloxJsonRegistry.RegisterWriter(typeof(LocalType), second, declaresType: true);
+        RegisterType(typeof(LocalType), second, new LocalReader(), declaresType: true);
         Assert.AreSame(second, VeloxJsonRegistry.WriterFor(typeof(LocalType)), "and the declaring assembly replaces it");
 
         // 声明方还压得住已经在那儿的消费方条目。
-        VeloxJsonRegistry.RegisterReader(typeof(LocalType), new LocalReader(), declaresType: false);
+        RegisterType(typeof(LocalType), new LocalWriter(), new LocalReader(), declaresType: false);
         var owning = new LocalReader();
-        VeloxJsonRegistry.RegisterReader(typeof(LocalType), owning, declaresType: true);
+        RegisterType(typeof(LocalType), new LocalWriter(), owning, declaresType: true);
         Assert.AreSame(owning, VeloxJsonRegistry.ReaderFor(typeof(LocalType)), "the wider view takes the entry");
+    }
+
+    [TestMethod]
+    public void ABatchRegistrationAppliesTheSameOwnershipRules()
+    {
+        var owning = new LocalWriter();
+        var consumer = new LocalWriter();
+
+        VeloxJsonRegistry.Register(
+            [new VeloxJsonTypeRegistration(typeof(BatchType), owning, new LocalReader(), "BatchType", declaresType: true)],
+            []);
+        VeloxJsonRegistry.Register(
+            [new VeloxJsonTypeRegistration(typeof(BatchType), consumer, new LocalReader(), "BatchType", declaresType: false)],
+            []);
+
+        Assert.AreSame(owning, VeloxJsonRegistry.WriterFor(typeof(BatchType)), "the declaring batch entry wins");
     }
 
     /// <summary>A type this assembly declares.</summary>
     private sealed class LocalType;
+
+    /// <summary>A separate type for batch registration ownership.</summary>
+    private sealed class BatchType;
 
     /// <summary>A type nobody's generated code registers — the state a first consumer meets.</summary>
     private sealed class UnclaimedType;

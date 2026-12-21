@@ -1079,8 +1079,8 @@
                                 <RowDefinition Height="*" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-                            <!-- 权限模式与会话放在一起：它决定模型能做什么。切换运行期生效：
-                                 门逐调用读策略，下一次工具调用就按新模式判，提示词下一轮跟上。 -->
+                            <!-- 权限策略与会话放在一起：它决定模型能做什么。勾选变化运行期生效：
+                                 门逐调用读策略，下一次工具调用就按新组合的权限位判，提示词下一轮跟上。 -->
                             <StackPanel Grid.Row="0">
                                 <TextBlock Text="会话" Style="{StaticResource SidebarSectionStyle}" />
                                 <Grid Margin="12,0,12,0">
@@ -1088,15 +1088,11 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="权限模式" FontSize="11"
+                                    <TextBlock Grid.Column="0" Text="权限策略" FontSize="11"
                                                Foreground="{StaticResource TextTertiaryBrush}"
-                                               VerticalAlignment="Center" Margin="0,0,6,0" />
-                                    <ComboBox Grid.Column="1"
-                                              x:Name="PermissionModePicker"
-                                              MinWidth="120"
-                                              HorizontalAlignment="Stretch"
-                                              ToolTipService.ToolTip="权限模式：决定哪些动作直接放行、哪些先问、哪些拒绝。宿主规则可以比模式更严，deny 规则在任何模式下都生效"
-                                              SelectionChanged="OnPermissionModeChanged" />
+                                               VerticalAlignment="Top" Margin="0,2,6,0" />
+                                    <StackPanel Grid.Column="1" x:Name="PermissionGroupPanel"
+                                                ToolTipService.ToolTip="勾选授予 Agent 的权限策略组；取消全部即隐藏全部工具面。人机交互默认不勾选" />
                                 </Grid>
                             </StackPanel>
 

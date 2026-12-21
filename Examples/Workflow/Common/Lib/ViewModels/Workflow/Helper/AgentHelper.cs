@@ -12,6 +12,7 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using VeloxDev.AI;
+using VeloxDev.AI.Configuration;
 using VeloxDev.AI.MCP;
 using VeloxDev.AI.Safety;
 using VeloxDev.AI.Sessions;
@@ -79,8 +80,8 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
     /// </remarks>
     public Action<RuntimeContext>? SessionConfigurator { get; set; }
 
-    /// <summary>MCP server configurations pre-registered by the host (the Agent may only load these, never construct arbitrary ones).
-    /// Security model: configuration is fixed once at load time and cannot change afterwards — the Agent can only load/unload/inspect, never reconfigure mid-session.</summary>
+    /// <summary>MCP server configurations pre-registered by the host for the Agent to load.
+    /// MCP management and configuration are governed by the session's <c>Configure</c> permission and rules.</summary>
     public IReadOnlyList<McpServerConfiguration> McpServers { get; set; } = DemoMcpServers;
 
     /// <summary>
@@ -174,6 +175,15 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
         return directory;
     }
 
+    private static string EnsureArtifactDirectory()
+    {
+        var directory = Environment.GetEnvironmentVariable("VELOXDEV_ARTIFACT_DIR");
+        if (string.IsNullOrWhiteSpace(directory))
+            directory = Path.Combine(AppContext.BaseDirectory, "artifacts");
+        Directory.CreateDirectory(directory);
+        return directory;
+    }
+
     // npx writes its cache under AppData by default, which a restricted token may not be able to create.
     private static string EnsureNpmCache()
     {
@@ -192,6 +202,7 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
     public async override void Install(ITreeComponent tree)
     {
         base.Install(tree);
+        Config = WorkflowAgentScope.ResolveConfiguration(tree);
 
         // The agent is optional: a demo must still load without a model key. Leaving Agent/Session null lets
         // every non-model surface run; the live-model tests set the key and VELOXDEV_LIVE explicitly.
@@ -263,52 +274,28 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
     public Func<AgentConfirmationEventArgs, Task>? ConfirmationHandler { get; set; }
 
     /// <summary>
-    /// How far the Agent may go before it has to ask. The mode is enforced at call time, so the switch
-    /// is the one to reach for when the Agent refuses something.
-    /// <para>
-    /// This demo sits at <see cref="AgentPermissionMode.AutoEdit"/> — edits run, everything with a side
-    /// effect beyond the undo stack is put to the user — plus the <c>Ask</c> rules below.
-    /// </para>
+    /// The DI-owned durable Agent configuration VM (permission groups and rules). The demo binds its UI
+    /// directly to this context; the config store persists every change.
     /// </summary>
-    public AgentPermissionMode PermissionMode { get; set; } = AgentPermissionMode.AutoEdit;
+    public AgentConfigViewModel Config { get; private set; } = new() { Permissions = AgentPermissionGroups.Default };
 
     /// <summary>
-    /// The scope the agent was built over, kept so the host can move the permission mode at any time.
+    /// The scope the agent was built over, kept so the host can change the permission policy at any time.
     /// </summary>
     /// <remarks>
-    /// The mode is a <b>runtime</b> setting, not a construction-time one: the gate reads the policy per call,
+    /// The permission set is a <b>runtime</b> setting, not a construction-time one: the gate reads the policy per call,
     /// so a switch here governs the very next tool call; prompt and tool surface stay unchanged. Without
     /// this the only way to change it would be to rebuild the agent.
     /// Null until <see cref="ProvideAgent"/> has run.
     /// </remarks>
     public WorkflowAgentScope? Scope { get; private set; }
 
-    /// <summary>
-    /// Operations this demo puts to the user even in a mode that would otherwise run them. A rule holds
-    /// beneath the mode; a <see cref="PermissionDecision.Deny"/> rule would hold in every mode.
-    /// </summary>
-    public (PermissionDecision Decision, string Pattern)[] PermissionRules { get; } =
-    [
-        (PermissionDecision.Ask, "DeleteNode"),
-        (PermissionDecision.Ask, "DeleteSlot"),
-        (PermissionDecision.Ask, "DisconnectSlots"),
-        (PermissionDecision.Ask, "DisconnectSlotsById"),
-        (PermissionDecision.Ask, "PatchNodeProperties"),
-    ];
-
     public static async Task<AIAgent> ProvideAgent(ITreeComponent tree, AgentHelper helper)
     {
         // Create an isolated workspace
         var scope = tree.AsAgentScope()
-            .SetPromptLanguage(AgentLanguages.English)   // default prompt language
-            .SetOutputLanguage(AgentLanguages.Chinese)   // default output language
             // Auto-discover every component the compiled agent context tree carries
             .SetAutoDiscovery()
-            .SetMaxToolCalls(200)                  // maximum tool call count
-            .SetAllowNodeExecution(true)           // explicitly allow the Agent to run node business code (safely off by default; the demo needs it)
-            // Sample of the generic-command gate: one standard command, nothing else. The dedicated ExecuteNode
-            // tool covers the same operation; this is here so ExecuteCommandOnNode/ById can be exercised.
-            .SetAllowedGenericCommands("ReceiveCommand")
             .SetSynchronizationContext(SynchronizationContext.Current) // marshal tool calls to the UI thread (components are UI-bound)
             .SetToolCallCallback(args =>           // tool-call callback
             {
@@ -332,6 +319,7 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
             // A full SerializeWorkflow of this graph is larger than the tool result cap; the file tools let the
             // Agent write it down and read it back instead of losing the tail to truncation.
             .SetWorkflowDirectory(EnsureWorkflowDirectory())
+            .SetArtifactDirectory(EnsureArtifactDirectory())
             // LoadWorkflow must fill this very tree: replacing it would leave the canvas on the old graph and
             // put the Agent's selection where the host never looks.
             .SetWorkflowLoader(new DemoWorkflowLoader(tree))
@@ -352,19 +340,13 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
         // handing them to a toolkit — is what lets LoadMcpServers bring one back after it was unloaded.
         helper.Mcp.SetServers([.. helper.McpServers]);
 
-        // The permission mode, then the rules that refine it.
-        scope.SetPermissionMode(helper.PermissionMode);
-        foreach (var (decision, pattern) in helper.PermissionRules)
-            scope.SetPermissionRule(decision, pattern);
-
         // The MCP and skill management tools are no longer registered here. Each subsystem's context
         // provider contributes its own tools and its own prompt text on every turn, so a host attaches the
         // subsystem and is done. Registering them here as well would duplicate every one of them — the
         // framework unions tool lists without deduplicating by name.
         //
-        // The MCP management tools are always registered. Adding or reconfiguring a server is a Curate
-        // action, and this demo runs at AutoEdit — which asks about Curate — so the call reaches the host's
-        // confirmation handler instead of being blocked by an absent tool.
+        // The MCP management tools are always registered; their Configure calls are gated by the
+        // permission groups and rules above, and the host confirmation handler answers Ask decisions.
 
         // The conversation is fed by the graph-scope IAgentSessionObserver (DemoSessionObserver), not by the
         // scope's transcript stages: the UI therefore consumes the same session messages a host would audit.
@@ -396,7 +378,7 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
         // contribution, so attaching afterwards would leave the model with none of them and the subsystem
         // unreachable however it was configured.
         //
-        // The depth limit is not redundant with SetMaxToolCalls(200) above. The budget is what makes the
+        // The depth limit is not redundant with Config.MaxToolCalls(200) above. The budget is what makes the
         // tree terminate; a root allowing 200 calls terminates a 199-deep chain, which is bounded and
         // useless. Three levels is what this demo wants: a child, its helper, and one level of oversight.
         //
@@ -424,8 +406,9 @@ public class AgentHelper() : TreeHelper<TreeViewModel>(200)
         // run time: the demo session that installs it is built after the tree, and a loaded tree swaps it.
         scope.SetSessionConfiguration(context => helper.SessionConfigurator?.Invoke(context));
 
-        // Handed back so the host can move the permission mode later without rebuilding any of this.
+        // Handed back so the host can change the permission groups later without rebuilding any of this.
         helper.Scope = scope;
+        helper.Config = scope.Config;
 
         // CreateAgent already attached the pipeline in the framework's middleware slot, so both RunAsync
         // and RunStreamingAsync are observed and every caller above keeps calling them unchanged.

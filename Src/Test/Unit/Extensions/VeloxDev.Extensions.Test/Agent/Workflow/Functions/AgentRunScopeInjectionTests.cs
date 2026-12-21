@@ -1,3 +1,4 @@
+﻿using VeloxDev.AI.Configuration;
 using System;
 using System.IO;
 using System.Linq;
@@ -35,13 +36,17 @@ public class AgentRunScopeInjectionTests
                 node.SetHelper(new StubPythonHelper());
 
             var services = new ServiceCollection();
-            services.AddVeloxDev(workflow => workflow.RuntimeServices.AddScoped<IExecutionObserver>(_ => observer));
+            services.AddVeloxDev(workflow =>
+        {
+            workflow.GraphServices.AddSingleton<IAgentConfigStore>(new VeloxDev.Extensions.Test.Agent.InMemoryAgentConfigStore());
+            workflow.RuntimeServices.AddScoped<IExecutionObserver>(_ => observer);
+        });
             using var provider = services.BuildServiceProvider();
             // 演示树默认的 Helper 不承载容器；换成 ContainerTreeHelper 才有 graph scope。
             session.Tree.SetHelper(new ContainerTreeHelper());
             session.Tree.Services(provider);
 
-            await using var scope = session.Tree.AsAgentScope().SetAllowNodeExecution(true);
+            await using var scope = session.Tree.AsAgentScope().ConfigureAllowNodeExecution(true);
             var controller = session.Tree.Nodes.ToList().FindIndex(node => node is ControllerViewModel);
 
             var started = JObject.Parse(WorkflowToolInvoker.Invoke(

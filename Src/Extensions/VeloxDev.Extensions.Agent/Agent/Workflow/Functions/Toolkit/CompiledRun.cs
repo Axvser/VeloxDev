@@ -41,6 +41,9 @@ internal sealed class CompiledRun(string handle, ManualExecutionGate gate) : IDi
     /// </summary>
     public ManualExecutionGate Gate { get; set; } = gate;
     public RuntimeContext? Context { get; set; }
+
+    /// <summary>The graph this run was compiled from, used to report compiled nodes that were not driven.</summary>
+    public CompiledGraph? Graph { get; set; }
     public CancellationTokenSource Cts { get; } = new();
     public Task Task { get; set; } = Task.CompletedTask;
 

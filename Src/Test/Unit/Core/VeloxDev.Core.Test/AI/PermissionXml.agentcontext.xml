@@ -1,0 +1,11 @@
+<AgentContext>
+  <Type name="VeloxDev.Core.Test.AI.PermissionXmlModel" permission="Observe">
+    <Text>XML permission model</Text>
+    <Member name="Hidden" permission="None">
+      <Text>Hidden member</Text>
+    </Member>
+    <Member name="Plain">
+      <Text>Plain member</Text>
+    </Member>
+  </Type>
+</AgentContext>

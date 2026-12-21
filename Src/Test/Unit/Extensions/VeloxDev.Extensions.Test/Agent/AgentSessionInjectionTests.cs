@@ -9,6 +9,7 @@ using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using VeloxDev.AI;
+using VeloxDev.AI.Configuration;
 using VeloxDev.AI.MCP;
 using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Safety;
@@ -26,7 +27,11 @@ public class AgentSessionInjectionTests
     private static ServiceProvider Build(Action<WorkflowServiceConfiguration>? configure = null)
     {
         var services = new ServiceCollection();
-        services.AddVeloxDev(configure);
+        services.AddVeloxDev(workflow =>
+        {
+            workflow.GraphServices.AddSingleton<IAgentConfigStore>(new InMemoryAgentConfigStore());
+            configure?.Invoke(workflow);
+        });
         return services.BuildServiceProvider();
     }
 
@@ -137,12 +142,15 @@ public class AgentSessionInjectionTests
     }
 
     [TestMethod]
-    public void PermissionProviders_ApplyWhenTheHostSetNone()
+    public void AgentConfiguration_IsResolvedFromDiAndApplied()
     {
+        var config = new AgentConfigViewModel { Permissions = AgentPermissions.Modify };
+        config.PermissionRules.Add(new AgentPermissionRule(PermissionDecision.Deny, "dangerous*"));
+        var store = new InMemoryAgentConfigStore();
         using var provider = Build(workflow =>
         {
-            workflow.GraphServices.AddSingleton<IAgentPermissionModeProvider>(new ModeProvider(AgentPermissionMode.Manual));
-            workflow.GraphServices.AddSingleton<IAgentPermissionRuleProvider>(new RuleProvider());
+            workflow.GraphServices.AddSingleton(config);
+            workflow.GraphServices.AddSingleton<IAgentConfigStore>(store);
         });
         using var tree = Bind(provider);
         var scope = tree.AsAgentScope();
@@ -152,12 +160,13 @@ public class AgentSessionInjectionTests
             {
                 Name = "dangerous",
                 Source = new AgentToolSource(AgentToolSourceKind.Custom),
-                PermissionCategory = AgentActionCategory.Edit,
+                RequiredPermissions = AgentPermissions.Modify,
                 BudgetBucket = AgentToolBudgetBucket.Write,
             },
             new Dictionary<string, object?>());
 
-        Assert.AreEqual(AgentPermissionMode.Manual, scope.PermissionPolicy.Mode);
+        Assert.AreSame(config, scope.Config);
+        Assert.AreEqual(AgentPermissions.Modify, scope.Permissions);
         Assert.AreEqual(PermissionDecision.Deny, scope.PermissionPolicy.Evaluate(invocation));
     }
 
@@ -309,9 +318,9 @@ public class AgentSessionInjectionTests
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
 
         Assert.AreEqual(128, scope.MaxToolIterationsPerRequest);
-        Assert.AreSame(scope, scope.SetMaxToolIterationsPerRequest(200));
+        Assert.AreSame(scope, scope.ConfigureMaxToolIterationsPerRequest(200));
         Assert.AreEqual(200, scope.MaxToolIterationsPerRequest);
-        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => scope.SetMaxToolIterationsPerRequest(0));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => scope.ConfigureMaxToolIterationsPerRequest(0));
     }
 
     [TestMethod]

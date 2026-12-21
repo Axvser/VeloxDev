@@ -1,4 +1,4 @@
-using Microsoft.Extensions.AI;
+﻿using Microsoft.Extensions.AI;
 using System.Linq;
 using VeloxDev.AI.Workflow;
 using VeloxDev.AI.Workflow.Functions;
@@ -18,7 +18,7 @@ public class ToolSwitchTests
     {
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
 
-        Assert.IsTrue(scope.TrySetToolEnabled("ListNodes", false));
+        Assert.IsTrue(scope.Config.SetToolEnabled("ListNodes", false));
 
         foreach (var name in new[] { "ListNodes" })
         {
@@ -28,19 +28,19 @@ public class ToolSwitchTests
             CollectionAssert.DoesNotContain(scope.BuildDynamicTools().Select(t => t.Name).ToArray(), name);
         }
 
-        Assert.IsTrue(scope.TrySetToolEnabled("ListNodes", true));
+        Assert.IsTrue(scope.Config.SetToolEnabled("ListNodes", true));
         CollectionAssert.Contains(scope.ProvideTools().Select(t => t.Name).ToArray(), "ListNodes");
     }
 
     [TestMethod]
     public void SameValueSwitch_ReportsNoChange_AndRaisesNoEvent()
     {
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetToolEnabled("ListNodes", false);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).ConfigureToolEnabled("ListNodes", false);
         var events = 0;
         scope.Changed += (_, _) => events++;
 
-        Assert.IsFalse(scope.TrySetToolEnabled("ListNodes", false), "the switch was already off");
-        Assert.AreSame(scope, scope.SetToolEnabled("ListNodes", false), "the fluent form stays chainable");
+        Assert.IsFalse(scope.Config.SetToolEnabled("ListNodes", false), "the switch was already off");
+        Assert.AreSame(scope, scope.ConfigureToolEnabled("ListNodes", false), "the fluent form stays chainable");
         Assert.IsFalse(scope.IsToolEnabled("ListNodes"));
 
         Assert.AreEqual(0, events, "a no-op switch must not look like a change");
@@ -54,10 +54,10 @@ public class ToolSwitchTests
         var events = 0;
         scope.Changed += (_, _) => events++;
 
-        scope.SetToolEnabled("ListNodes", false);
+        scope.Config.SetToolEnabled("ListNodes", false);
         Assert.AreEqual(1, events);
 
-        scope.SetToolEnabled("ListNodes", true);
+        scope.Config.SetToolEnabled("ListNodes", true);
         Assert.AreEqual(2, events);
 
         Assert.IsEmpty(scope.DisabledToolNames);
@@ -67,7 +67,7 @@ public class ToolSwitchTests
     public void FluentForm_ConfiguresBeforeUse()
     {
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .SetToolEnabled("ListNodes", false);
+            .ConfigureToolEnabled("ListNodes", false);
 
         Assert.IsFalse(scope.IsToolEnabled("ListNodes"));
         Assert.IsTrue(scope.IsToolEnabled("GetWorkflowSummary"), "only the named tool is affected");
@@ -81,7 +81,7 @@ public class ToolSwitchTests
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
         var tool = (AIFunction)scope.ProvideTools().Single(t => t.Name == "ListNodes");
 
-        scope.SetToolEnabled("ListNodes", false);
+        scope.Config.SetToolEnabled("ListNodes", false);
 
         var result = tool.InvokeAsync(new AIFunctionArguments(), System.Threading.CancellationToken.None)
             .AsTask().GetAwaiter().GetResult()?.ToString() ?? string.Empty;
@@ -94,10 +94,10 @@ public class ToolSwitchTests
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel());
         var before = scope.ProvideTools().Count;
 
-        Assert.IsTrue(scope.TrySetToolEnabled("no-such-tool", false), "the switch is recorded; nothing owns it yet");
+        Assert.IsTrue(scope.Config.SetToolEnabled("no-such-tool", false), "the switch is recorded; nothing owns it yet");
         Assert.AreEqual(before, scope.ProvideTools().Count, "no tool was actually removed");
 
-        Assert.IsFalse(scope.TrySetToolEnabled("", false));
-        Assert.IsFalse(scope.TrySetToolEnabled(null!, false));
+        Assert.IsFalse(scope.Config.SetToolEnabled("", false));
+        Assert.IsFalse(scope.Config.SetToolEnabled(null!, false));
     }
 }

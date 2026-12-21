@@ -64,7 +64,7 @@ public class ExecutionTimeoutTests
     public void ExecuteNode_ReportsATimeout_InsteadOfHanging()
     {
         var session = Hanging(TimeSpan.FromSeconds(5));
-        var scope = session.Tree.AsAgentScope().SetAllowNodeExecution(true);
+        var scope = session.Tree.AsAgentScope().ConfigureAllowNodeExecution(true);
         var index = PythonIndex(session);
 
         var clock = Stopwatch.StartNew();
@@ -82,7 +82,7 @@ public class ExecutionTimeoutTests
     public void ExecuteNodes_ReportsPerNodeTimeouts_AndKeepsGoing()
     {
         var session = Hanging(TimeSpan.FromSeconds(5));
-        var scope = session.Tree.AsAgentScope().SetAllowNodeExecution(true);
+        var scope = session.Tree.AsAgentScope().ConfigureAllowNodeExecution(true);
         var indices = session.Tree.Nodes
             .Select((node, index) => (node, index))
             .Where(pair => pair.node is PythonScriptNodeViewModel)
@@ -111,7 +111,7 @@ public class ExecutionTimeoutTests
     public void RunCompiledWorkflow_TimesOut_WithAnError()
     {
         var session = Hanging(TimeSpan.FromSeconds(5));
-        var scope = session.Tree.AsAgentScope().SetAllowNodeExecution(true);
+        var scope = session.Tree.AsAgentScope().ConfigureAllowNodeExecution(true);
         var start = ControllerIndex(session);
 
         var clock = Stopwatch.StartNew();

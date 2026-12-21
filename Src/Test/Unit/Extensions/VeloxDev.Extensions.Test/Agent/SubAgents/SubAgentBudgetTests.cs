@@ -51,34 +51,6 @@ public class SubAgentBudgetTests
     }
 
     [TestMethod]
-    public async Task InBypass_ConfiguredCapDoesNotBlockDelegation()
-    {
-        // The mode ignores the cap and records no spend, so a root capped at zero must still be able to
-        // delegate: the finite bound comes from SpawnBudget, and each level's grant is one less than its
-        // parent's, which is what keeps depth terminating without a shared pot.
-        await using var fx = new SubAgentFixture(maxToolCalls: 0, ui: new SerializingContext());
-        fx.Scope.SetPermissionMode(AgentPermissionMode.Bypass);
-
-        // The whole surface is inherited, so the child keeps the dispatch tool it needs for the check below.
-        var id = fx.Spawn("delegate one read");
-
-        Assert.AreEqual(fx.SubAgents.SpawnBudget - 1, fx.RowOf(id).MaxToolCalls,
-            "a cap the mode ignores must not govern the grant either");
-        Assert.AreEqual(0, Spent(fx.Scope), "Bypass records no spend");
-
-        // And the root's cap must not be re-imposed on a descendant either: the granted number is the only
-        // bound, and it keeps shrinking one per level.
-        var childSpawn = SubAgentFixture.SubAgentToolOf(fx.ChildScope(id), "SpawnSubAgent");
-        var reply = JObject.Parse(SubAgentFixture.InvokeTool(childSpawn, ("task", "delegate the same read")));
-        Assert.AreEqual("ok", (string?)reply["status"], $"a bypassed root must not clamp descendants: {reply}");
-
-        var grandId = (string)reply["id"]!;
-        var grandRow = fx.ChildSubAgents(id).Snapshot.Single(r => r.Id == grandId);
-        Assert.AreEqual(fx.SubAgents.SpawnBudget - 2, grandRow.MaxToolCalls,
-            "each level is one less than its parent's grant, which is what keeps depth finite");
-    }
-
-    [TestMethod]
     public async Task TheRootsCap_BitesThroughASibling_NotThroughTheChildsOwnShare()
     {
         // The mechanism, stated as arithmetic instead of prose. A grant is always at most one less than the
@@ -172,7 +144,7 @@ public class SubAgentBudgetTests
         fx.Scope.SetConfirmationHandler(args =>
         {
             asked++;
-            args.Result = AgentConfirmationResult.AllowAlways;
+            args.Result = AgentConfirmationResult.AllowOnce;
             return Task.CompletedTask;
         });
 
@@ -200,15 +172,15 @@ public class SubAgentBudgetTests
         on.Scope.SetConfirmationHandler(args =>
         {
             asked++;
-            args.Result = AgentConfirmationResult.AllowAlways;
+            args.Result = AgentConfirmationResult.AllowOnce;
             return Task.CompletedTask;
         });
 
         var child = on.ChildScope(on.Spawn("the thing",
             ("allowedTools", new[] { "ListNodes", "RequestConfirmation" })));
 
-        Assert.AreEqual(AgentPermissionMode.Auto, child.PermissionMode,
-            "the host's mode travels with the tool that needs it");
+        Assert.AreEqual(AgentPermissions.All, child.Permissions,
+            "the host's permission set travels to the child scope");
         Assert.IsTrue(SubAgentFixture.SurfaceOf(child).Contains("RequestConfirmation"),
             "and the tool is really on the child's surface, not merely in its grant list");
 
@@ -222,17 +194,18 @@ public class SubAgentBudgetTests
         // all — a spawn is an execution, so Plan refuses it before the child exists — which is itself the
         // point: the mode reaches the spawn, not only the spawned.
         await using var off = new SubAgentFixture(maxToolCalls: 10, ui: new SerializingContext());
-        off.Scope.SetPermissionMode(AgentPermissionMode.Bypass);
+        var narrow = AgentPermissions.Observe | AgentPermissions.Execute | AgentPermissions.Interact;
+        off.Scope.Config.Permissions = narrow;
         off.Scope.SetConfirmationHandler(args =>
         {
-            args.Result = AgentConfirmationResult.AllowAlways;
+            args.Result = AgentConfirmationResult.AllowOnce;
             return Task.CompletedTask;
         });
 
         var quiet = off.ChildScope(off.Spawn("the thing"));
 
-        Assert.AreEqual(AgentPermissionMode.Bypass, quiet.PermissionMode,
-            "a mode is a decision about the tree, not about one scope");
+        Assert.AreEqual(narrow, quiet.Permissions,
+            "a permission set is inherited by the spawned scope");
         Assert.IsTrue(SubAgentFixture.SurfaceOf(quiet).Contains("RequestConfirmation"),
             "and a read-only child can still ask — otherwise it could only refuse");
     }
@@ -245,7 +218,7 @@ public class SubAgentBudgetTests
         await using var fx = new SubAgentFixture(maxToolCalls: 4, ui: new SerializingContext());
         fx.Scope.SetConfirmationHandler(args =>
         {
-            args.Result = AgentConfirmationResult.AllowAlways;
+            args.Result = AgentConfirmationResult.AllowOnce;
             return Task.CompletedTask;
         });
 
@@ -310,7 +283,7 @@ public class SubAgentBudgetTests
         // Spawning changes no part of the graph, so classifying it as a mutation would burn a host's write
         // budget for a read-only act — and would mark the tree dirty for an agent that only delegated.
         await using var readBlocked = new SubAgentFixture(ui: new SerializingContext());
-        readBlocked.Scope.SetMaxReadToolCalls(0);
+        readBlocked.Scope.ConfigureMaxReadToolCalls(0);
 
         var refusal = readBlocked.Invoke("SpawnSubAgent", ("task", "the thing"));
 
@@ -319,7 +292,7 @@ public class SubAgentBudgetTests
         Assert.AreEqual(0, readBlocked.Rows.Count);
 
         await using var writeBlocked = new SubAgentFixture(ui: new SerializingContext());
-        writeBlocked.Scope.SetMaxWriteToolCalls(0);
+        writeBlocked.Scope.ConfigureMaxWriteToolCalls(0);
 
         var id = writeBlocked.Spawn("the thing");
 
@@ -337,7 +310,7 @@ public class SubAgentBudgetTests
         // reached by the new code path.
         var tree = new TreeDefaultViewModel();
         tree.GetHelper().CreateNode(new NodeDefaultViewModel());
-        var scope = new WorkflowAgentScope(tree).SetMaxToolCalls(3);
+        var scope = new WorkflowAgentScope(tree).ConfigureMaxToolCalls(3);
 
         Assert.AreEqual(0, Spent(scope));
         SubAgentFixture.InvokeOn(scope, "GetWorkflowSummary");

@@ -120,7 +120,11 @@ public class WriterEdgeCaseTests
     public void AnObjectWhoseTypeIsRegistered_WritesItsName()
     {
         // 声明类型与运行期类型不同，而运行期类型在注册表里有名字 —— `$type` 写的就是那个名字。
-        VeloxJsonRegistry.RegisterName(typeof(WriterEdgeCaseTests), "VeloxDev.Core.Test.WriterEdgeCaseTests, VeloxDev.Core.Test");
+        VeloxJsonRegistry.Register(
+            [new VeloxJsonTypeRegistration(
+                typeof(WriterEdgeCaseTests), new NullWriter(), new NullReader(),
+                "VeloxDev.Core.Test.WriterEdgeCaseTests, VeloxDev.Core.Test", declaresType: true)],
+            []);
 
         var text = new StringWriter();
         var writer = new VeloxJsonWriter(text, indented: false);
@@ -131,5 +135,21 @@ public class WriterEdgeCaseTests
         StringAssert.Contains(
             text.ToString(), "\"$type\":\"VeloxDev.Core.Test.WriterEdgeCaseTests, VeloxDev.Core.Test\"",
             "the registered name, not the reflection name");
+    }
+
+    private sealed class NullWriter : IVeloxJsonWriter
+    {
+        public void Write(VeloxJsonWriter writer, object value, Type? declaredType) => writer.WriteNull();
+
+        public Task WriteAsync(VeloxJsonWriter writer, object value, Type? declaredType) => writer.WriteNullAsync();
+    }
+
+    private sealed class NullReader : IVeloxJsonReader
+    {
+        public object Create() => new object();
+
+        public void Read(VeloxJsonReader reader, object target) => reader.SkipValue();
+
+        public Task ReadAsync(VeloxJsonReader reader, object target) => reader.SkipValueAsync();
     }
 }

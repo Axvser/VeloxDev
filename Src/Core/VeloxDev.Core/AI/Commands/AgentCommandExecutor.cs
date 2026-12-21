@@ -2,6 +2,7 @@
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
+using VeloxDev.AI.Safety;
 using VeloxDev.MVVM;
 
 namespace VeloxDev.AI;
@@ -20,12 +21,17 @@ public static class AgentCommandExecutor
     /// <param name="commandName">The command property name, with or without the <c>Command</c> suffix.</param>
     /// <param name="jsonParameter">The parameter as JSON, or null.</param>
     /// <param name="cancellationToken">Abandons the wait; the command body itself is not interrupted.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The normalized command name and the command result.</returns>
     /// <exception cref="AgentToolException">The command was not found or failed.</exception>
     public static Task<AgentCommandInvocationResult> ExecuteAsync(
-        object target, string commandName, string? jsonParameter = null, CancellationToken cancellationToken = default)
+        object target,
+        string commandName,
+        string? jsonParameter = null,
+        CancellationToken cancellationToken = default,
+        AgentPermissions permissions = AgentPermissions.All)
     {
-        Resolve(target, commandName, out var normalized, out var command, out var paramType);
+        Resolve(target, commandName, permissions, out var normalized, out var command, out var paramType);
         var parameter = ParseParameter(paramType, jsonParameter, normalized);
         return ExecuteResolvedAsync(normalized, command, parameter, cancellationToken);
     }
@@ -35,17 +41,22 @@ public static class AgentCommandExecutor
     /// <param name="commandName">The command property name, with or without the <c>Command</c> suffix.</param>
     /// <param name="parameter">The typed parameter, or null.</param>
     /// <param name="cancellationToken">Abandons the wait; the command body itself is not interrupted.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The normalized command name and the command result.</returns>
     /// <exception cref="AgentToolException">The command was not found or failed.</exception>
     public static Task<AgentCommandInvocationResult> ExecutePreparedAsync(
-        object target, string commandName, object? parameter, CancellationToken cancellationToken = default)
+        object target,
+        string commandName,
+        object? parameter,
+        CancellationToken cancellationToken = default,
+        AgentPermissions permissions = AgentPermissions.All)
     {
-        Resolve(target, commandName, out var normalized, out var command, out _);
+        Resolve(target, commandName, permissions, out var normalized, out var command, out _);
         return ExecuteResolvedAsync(normalized, command, parameter, cancellationToken);
     }
 
     private static void Resolve(
-        object target, string commandName,
+        object target, string commandName, AgentPermissions permissions,
         out string normalized, out ICommand command, out Type? parameterType)
     {
         if (target is null)
@@ -58,7 +69,7 @@ public static class AgentCommandExecutor
                 "Target is null, or its type is not in the agent context tree.");
 
         normalized = NormalizeCommandName(commandName);
-        var node = AIContextDirectory.Shared.MemberAcross(accessor.TypeName, "Commands", normalized);
+        var node = AIContextDirectory.Shared.MemberAcross(accessor.TypeName, "Commands", normalized, permissions);
         if (node is null)
             throw new AgentToolException(
                 AgentToolErrorCodes.NotFound,

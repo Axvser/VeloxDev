@@ -8,6 +8,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json.Linq;
 using VeloxDev.AI;
+using VeloxDev.AI.Configuration;
 using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Safety;
 using VeloxDev.AI.Skills;
@@ -32,7 +33,11 @@ public class AgentServiceInjectionTests
     private static ServiceProvider Build(Action<WorkflowServiceConfiguration>? configure = null)
     {
         var services = new ServiceCollection();
-        services.AddVeloxDev(configure);
+        services.AddVeloxDev(workflow =>
+        {
+            workflow.GraphServices.AddSingleton<IAgentConfigStore>(new InMemoryAgentConfigStore());
+            configure?.Invoke(workflow);
+        });
         return services.BuildServiceProvider();
     }
 
@@ -108,7 +113,7 @@ public class AgentServiceInjectionTests
             {
                 Name = "probe",
                 Source = new AgentToolSource(AgentToolSourceKind.Custom),
-                PermissionCategory = AgentActionCategory.Edit,
+                RequiredPermissions = AgentPermissions.Modify,
                 BudgetBucket = AgentToolBudgetBucket.Write,
             },
             new Dictionary<string, object?>());
@@ -117,14 +122,53 @@ public class AgentServiceInjectionTests
     }
 
     [TestMethod]
-    public void ExplicitPermissionJudge_WinsOverTheGraphScope()
+    public void GraphPermissionJudge_ReceivesTheConfigContextThroughDi()
     {
-        using var provider = Build(workflow => workflow.GraphServices.AddSingleton<IAgentPermissionJudge>(
-            new DelegateAgentPermissionJudge(_ => PermissionDecision.Deny)));
+        var config = new AgentConfigViewModel { Permissions = AgentPermissions.Modify };
+        using var provider = Build(workflow =>
+        {
+            workflow.GraphServices.AddSingleton(config);
+            workflow.GraphServices.AddSingleton<IAgentPermissionJudge, ConfigAwarePermissionJudge>();
+        });
         using var tree = Bind(provider);
-        var scope = tree.AsAgentScope().SetPermissionJudge((Func<ToolInvocation, PermissionDecision>?)null);
+        var scope = tree.AsAgentScope();
+        var judge = (ConfigAwarePermissionJudge)provider.GetRequiredService<IAgentPermissionJudge>();
 
-        Assert.IsNull(scope.PermissionPolicy.Judge);
+        var invocation = new ToolInvocation(
+            new AgentToolDescriptor
+            {
+                Name = "probe",
+                Source = new AgentToolSource(AgentToolSourceKind.Custom),
+                RequiredPermissions = AgentPermissions.Modify,
+            },
+            new Dictionary<string, object?>());
+        Assert.AreEqual(PermissionDecision.Deny, scope.PermissionPolicy.Evaluate(invocation));
+        Assert.AreSame(config, judge.Config);
+        Assert.AreSame(config, scope.Config);
+    }
+
+    [TestMethod]
+    public void AgentConfigStore_LoadsExistingConfiguration()
+    {
+        var saved = new AgentConfigViewModel { Permissions = AgentPermissions.Observe };
+        saved.PermissionRules.Add(new AgentPermissionRule(PermissionDecision.Deny, "dangerous*"));
+        var store = new InMemoryAgentConfigStore { Value = saved };
+        using var provider = Build(workflow => workflow.GraphServices.AddSingleton<IAgentConfigStore>(store));
+        using var tree = Bind(provider);
+        var scope = tree.AsAgentScope();
+
+        var invocation = new ToolInvocation(
+            new AgentToolDescriptor
+            {
+                Name = "dangerous",
+                Source = new AgentToolSource(AgentToolSourceKind.Custom),
+                RequiredPermissions = AgentPermissions.Modify,
+            },
+            new Dictionary<string, object?>());
+
+        Assert.AreEqual(AgentPermissions.Observe, scope.Permissions);
+        Assert.AreEqual(PermissionDecision.Deny, scope.PermissionPolicy.Evaluate(invocation));
+        Assert.AreEqual(1, store.LoadCount);
     }
 
     [TestMethod]

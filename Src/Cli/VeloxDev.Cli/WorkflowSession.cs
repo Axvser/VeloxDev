@@ -27,8 +27,8 @@ internal sealed class WorkflowSession : IAsyncDisposable
     /// Tools the CLI deliberately does not expose.
     /// <para>
     /// <c>LoadWorkflow</c> would replace the tree behind the state tracker the toolkit already built;
-    /// <c>MarkDirty</c> and <c>Locate*</c> exist for a GUI host; the interaction and plan tools need a human
-    /// dialog; and <c>ResetToolCallLimit</c> guards a budget the CLI never sets.
+    /// <c>MarkDirty</c> and <c>Locate*</c> exist for a GUI host; the interaction and self-permission tools
+    /// need a human dialog; and <c>ResetToolCallLimit</c> guards a budget the CLI never sets.
     /// </para>
     /// </summary>
     private static readonly HashSet<string> Excluded = new(StringComparer.OrdinalIgnoreCase)
@@ -41,8 +41,8 @@ internal sealed class WorkflowSession : IAsyncDisposable
         "LocateLink",
         "RequestSelection",
         "RequestConfirmation",
-        "EnterPlanMode",
-        "ExitPlanMode",
+        "RestrictPermissions",
+        "RestorePermissions",
     };
 
     private const WorkflowToolCategory BaseCategories =

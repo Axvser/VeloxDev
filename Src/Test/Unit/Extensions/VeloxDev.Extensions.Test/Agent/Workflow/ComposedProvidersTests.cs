@@ -131,7 +131,7 @@ public class ComposedProvidersTests
         // handed a policy of its own instead of the scope's.
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
             .SetSkills(DiscoveredSkills())
-            .SetMaxToolCalls(1);
+            .ConfigureMaxToolCalls(1);
 
         var tools = AllTools(scope);
         var workflowTool = tools.First(t => t.Name == "GetWorkflowSummary");
@@ -170,8 +170,8 @@ public class ComposedProvidersTests
         // SetQueryTools, and has to keep holding now that the provider contributes them instead.
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
             .SetSkills(DiscoveredSkills())
-            .SetMaxWriteToolCalls(0)      // no mutation budget at all
-            .SetMaxReadToolCalls(10);
+            .ConfigureMaxWriteToolCalls(0)      // no mutation budget at all
+            .ConfigureMaxReadToolCalls(10);
 
         var skillTool = AllTools(scope).First(t => t.Name == SkillAgentToolkit.ToolNames[0]);
         var json = JObject.Parse(Invoke(skillTool));

@@ -77,7 +77,7 @@ public class AgentWorkflowLiveTests
 
         using var session = HeadlessDemo.Create(Scratch());
 
-        var scope = session.Tree.AsAgentScope().SetMaxToolCalls(40);
+        var scope = session.Tree.AsAgentScope().ConfigureMaxToolCalls(40);
 
         // Recorded so the assertion can tell "the tool did the work" from "the model found another way" — and so
         // a future change that makes the tool unreachable again fails here with the tool list rather than with a

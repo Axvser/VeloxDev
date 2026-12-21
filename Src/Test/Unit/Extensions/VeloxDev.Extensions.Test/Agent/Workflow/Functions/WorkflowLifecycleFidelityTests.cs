@@ -88,7 +88,7 @@ public partial class WorkflowLifecycleFidelityTests
         var tree = new TreeDefaultViewModel();
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node); // synchronous mount
-        var scope = new WorkflowAgentScope(tree).SetAllowNodeExecution(true);
+        var scope = new WorkflowAgentScope(tree).ConfigureAllowNodeExecution(true);
 
         var result = InvokeTool(scope, "ExecuteNode", ("nodeIndex", 0));
 
@@ -136,7 +136,7 @@ public partial class WorkflowLifecycleFidelityTests
         var tree = new TreeDefaultViewModel();
         var node = new NodeDefaultViewModel();
         tree.GetHelper().CreateNode(node);
-        var scope = new WorkflowAgentScope(tree).SetAllowNodeExecution(true);
+        var scope = new WorkflowAgentScope(tree).ConfigureAllowNodeExecution(true);
 
         var result = InvokeTool(scope, "GetNodeResult", ("nodeIndex", 0));
 
@@ -163,7 +163,7 @@ public partial class WorkflowLifecycleFidelityTests
         tree.GetHelper().CreateNode(node);
         var lines = new List<string>();
         var scope = new WorkflowAgentScope(tree)
-            .SetAllowNodeExecution(true)
+            .ConfigureAllowNodeExecution(true)
             .SetLogWriter(new DelegateLogWriter(lines.Add));
 
         var result = InvokeTool(scope, "GetNodeResult", ("nodeIndex", 0));
@@ -236,8 +236,8 @@ public partial class WorkflowLifecycleFidelityTests
         var tree = new TreeDefaultViewModel();
         var sync = new TestSynchronizationContext();
         var scope = new WorkflowAgentScope(tree)
-            .SetSynchronizationContext(sync)
-            .SetAutoMarkDirty(true);
+            .SetSynchronizationContext(sync);
+
         var tools = scope.ProvideTools();
         var markDirty = tools.First(t => string.Equals(t.Name, "MarkDirty", StringComparison.OrdinalIgnoreCase));
 

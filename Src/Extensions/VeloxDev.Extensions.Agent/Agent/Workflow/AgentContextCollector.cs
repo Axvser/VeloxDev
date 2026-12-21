@@ -1,6 +1,7 @@
 using System;
 using System.Reflection;
 using VeloxDev.AI;
+using VeloxDev.AI.Safety;
 
 namespace VeloxDev.AI.Workflow;
 
@@ -29,9 +30,13 @@ public static class AgentContextCollector
     /// </summary>
     /// <param name="type">The type.</param>
     /// <param name="language">The language to read them in.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The descriptions, with the tree's language fallback applied.</returns>
-    public static string[] GetAgentContext(Type type, AgentLanguages language)
-        => AgentContextReader.GetContexts(type, language);
+    public static string[] GetAgentContext(
+        Type type,
+        AgentLanguages language,
+        AgentPermissions permissions = AgentPermissions.All)
+        => AgentContextReader.GetContexts(type, language, permissions);
 
     /// <summary>
     /// Gets the <c>[AgentContext]</c> descriptions of a member.
@@ -39,18 +44,25 @@ public static class AgentContextCollector
     /// <param name="member">The member.</param>
     /// <param name="language">The language to read them in.</param>
     /// <returns>The descriptions, with the tree's language fallback applied.</returns>
-    public static string[] GetAgentContext(MemberInfo member, AgentLanguages language)
-        => AgentContextReader.GetContexts(member, language);
+    public static string[] GetAgentContext(
+        MemberInfo member,
+        AgentLanguages language,
+        AgentPermissions permissions = AgentPermissions.All)
+        => AgentContextReader.GetContexts(member, language, permissions);
 
     /// <summary>
     /// Renders an enum's context.
     /// </summary>
     /// <param name="enumType">The enum.</param>
     /// <param name="language">The language to render descriptions in.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The Markdown block, or an empty string when the tree carries no entry for the type.</returns>
-    public static string GetEnumContext(Type enumType, AgentLanguages language)
-        => AgentContextTreeRenderer.TryEntry(enumType, out var entry)
-            ? AgentContextTreeRenderer.Enum(entry, language)
+    public static string GetEnumContext(
+        Type enumType,
+        AgentLanguages language,
+        AgentPermissions permissions = AgentPermissions.All)
+        => AgentContextTreeRenderer.TryEntry(enumType, out var entry, permissions)
+            ? AgentContextTreeRenderer.Enum(entry, language, permissions)
             : string.Empty;
 
     /// <summary>
@@ -58,15 +70,19 @@ public static class AgentContextCollector
     /// </summary>
     /// <param name="type">The interface.</param>
     /// <param name="language">The language to render descriptions in.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The Markdown block, or an empty string when the tree carries no entry for the type.</returns>
     /// <exception cref="ArgumentException"><paramref name="type"/> is not an interface.</exception>
-    public static string GetInterfaceContext(Type type, AgentLanguages language)
+    public static string GetInterfaceContext(
+        Type type,
+        AgentLanguages language,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         if (!type.IsInterface)
             throw new ArgumentException("Type must be an interface.", nameof(type));
 
-        return AgentContextTreeRenderer.TryEntry(type, out var entry)
-            ? AgentContextTreeRenderer.Interface(entry, language)
+        return AgentContextTreeRenderer.TryEntry(type, out var entry, permissions)
+            ? AgentContextTreeRenderer.Interface(entry, language, permissions)
             : string.Empty;
     }
 
@@ -75,10 +91,14 @@ public static class AgentContextCollector
     /// </summary>
     /// <param name="type">The component type.</param>
     /// <param name="language">The language to render descriptions in.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The Markdown block, or an empty string when the tree carries no entry for the type.</returns>
-    public static string GetClassContext(Type type, AgentLanguages language)
-        => AgentContextTreeRenderer.TryEntry(type, out var entry)
-            ? AgentContextTreeRenderer.Class(entry, language)
+    public static string GetClassContext(
+        Type type,
+        AgentLanguages language,
+        AgentPermissions permissions = AgentPermissions.All)
+        => AgentContextTreeRenderer.TryEntry(type, out var entry, permissions)
+            ? AgentContextTreeRenderer.Class(entry, language, permissions)
             : string.Empty;
 
     /// <summary>
@@ -89,9 +109,13 @@ public static class AgentContextCollector
     /// </summary>
     /// <param name="type">The data type.</param>
     /// <param name="language">The language to render descriptions in.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The Markdown block, or an empty string when the tree carries no entry for the type.</returns>
-    public static string GetDataContext(Type type, AgentLanguages language)
-        => AgentContextTreeRenderer.TryEntry(type, out var entry)
-            ? AgentContextTreeRenderer.Data(entry, language)
+    public static string GetDataContext(
+        Type type,
+        AgentLanguages language,
+        AgentPermissions permissions = AgentPermissions.All)
+        => AgentContextTreeRenderer.TryEntry(type, out var entry, permissions)
+            ? AgentContextTreeRenderer.Data(entry, language, permissions)
             : string.Empty;
 }

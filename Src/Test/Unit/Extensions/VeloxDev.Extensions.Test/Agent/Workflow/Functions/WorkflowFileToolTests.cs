@@ -103,7 +103,7 @@ public class WorkflowFileToolTests
     {
         var scope = TreeWith(40)
             .SetWorkflowDirectory(Scratch())
-            .SetMaxToolResultChars(400);
+            .ConfigureMaxToolResultChars(400);
 
         var answer = JObject.Parse(WorkflowToolInvoker.Invoke(
             scope, "SerializeWorkflow", ("mode", "full")));

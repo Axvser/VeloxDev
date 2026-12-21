@@ -46,7 +46,16 @@ public sealed class SkillAgentContextProvider : AIContextProvider
         bool contributeTools = true)
     {
         _scope = scope ?? throw new ArgumentNullException(nameof(scope));
-        _toolPipeline = tools ?? new ToolPipeline(marshalTo: () => scope.UIContext);
+        if (tools is null)
+        {
+            var standalone = new ToolPipeline(marshalTo: () => scope.UIContext);
+            scope.PermissionGate.AttachTo(standalone, scope.ConfirmationResolver);
+            _toolPipeline = standalone;
+        }
+        else
+        {
+            _toolPipeline = tools;
+        }
         _pipeline = pipeline;
         _toolkit = new SkillAgentToolkit(scope) { Language = scope.PromptLanguage };
         _contributeTools = contributeTools;

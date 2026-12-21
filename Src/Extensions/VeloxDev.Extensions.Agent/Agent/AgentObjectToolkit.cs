@@ -48,6 +48,18 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     /// </summary>
     public int? MaxToolCalls { get; set; }
 
+    /// <summary>Permission gate governing every tool this toolkit exposes.</summary>
+    public AgentPermissionGate PermissionGate { get; } = new();
+
+    private Func<string, string, Task<bool>>? _confirmationHandler;
+
+    /// <summary>Registers the confirmation handler used when a permission rule asks about a call.</summary>
+    public AgentObjectToolkit SetConfirmationHandler(Func<string, string, Task<bool>>? handler)
+    {
+        _confirmationHandler = handler;
+        return this;
+    }
+
     /// <summary>
     /// Creates all generic AI tools for the target object.
     /// Every tool is wrapped with <see cref="TrackedAIFunction"/> so that
@@ -56,32 +68,38 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     /// </summary>
     public IList<AITool> CreateTools()
     {
-        AITool T(Delegate method, string name, AgentActionCategory category)
-            => new TrackedAIFunction(
-                AIFunctionFactory.Create(method, name), Tools, Pipeline,
-                new AgentToolDescriptor
-                {
-                    Name = name,
-                    Source = new AgentToolSource(AgentToolSourceKind.Custom),
-                    PermissionCategory = category,
-                    BudgetBucket = category == AgentActionCategory.Read
-                        ? AgentToolBudgetBucket.Read
-                        : AgentToolBudgetBucket.Write,
-                });
+        AITool? T(Delegate method, string name, AgentPermissions permissions)
+        {
+            var descriptor = new AgentToolDescriptor
+            {
+                Name = name,
+                Source = new AgentToolSource(AgentToolSourceKind.Custom),
+                RequiredPermissions = permissions,
+                BudgetBucket = permissions == AgentPermissions.Observe
+                    ? AgentToolBudgetBucket.Read
+                    : AgentToolBudgetBucket.Write,
+            };
+            return descriptor.IsHiddenFromAgent
+                ? null
+                : new TrackedAIFunction(AIFunctionFactory.Create(method, name), Tools, Pipeline, descriptor);
+        }
 
-        return
-        [
-            T(GetComponentInfo, nameof(GetComponentInfo), AgentActionCategory.Read),
-            T(ListProperties, nameof(ListProperties), AgentActionCategory.Read),
-            T(GetProperty, nameof(GetProperty), AgentActionCategory.Read),
-            T(SetProperty, nameof(SetProperty), AgentActionCategory.Edit),
-            T(PatchProperties, nameof(PatchProperties), AgentActionCategory.Edit),
-            T(ListCommands, nameof(ListCommands), AgentActionCategory.Read),
-            T(ExecuteCommand, nameof(ExecuteCommand), AgentActionCategory.Execute),
-            T(ListMethods, nameof(ListMethods), AgentActionCategory.Read),
-            T(InvokeMethod, nameof(InvokeMethod), AgentActionCategory.Execute),
-            T(ResolveType, nameof(ResolveType), AgentActionCategory.Read),
-        ];
+        var tools = new List<AITool>();
+        void AddTool(Delegate method, string name, AgentPermissions permissions)
+        {
+            if (T(method, name, permissions) is { } tool) tools.Add(tool);
+        }
+        AddTool(GetComponentInfo, nameof(GetComponentInfo), AgentPermissions.Observe);
+        AddTool(ListProperties, nameof(ListProperties), AgentPermissions.Observe);
+        AddTool(GetProperty, nameof(GetProperty), AgentPermissions.Observe);
+        AddTool(SetProperty, nameof(SetProperty), AgentPermissions.Modify);
+        AddTool(PatchProperties, nameof(PatchProperties), AgentPermissions.Modify);
+        AddTool(ListCommands, nameof(ListCommands), AgentPermissions.Observe);
+        AddTool(ExecuteCommand, nameof(ExecuteCommand), AgentPermissions.Execute);
+        AddTool(ListMethods, nameof(ListMethods), AgentPermissions.Observe);
+        AddTool(InvokeMethod, nameof(InvokeMethod), AgentPermissions.Execute);
+        AddTool(ResolveType, nameof(ResolveType), AgentPermissions.Observe);
+        return tools;
     }
 
     // ────────────────────────── Tracking ──────────────────────────
@@ -112,14 +130,24 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     /// <see cref="ToolPipeline.MarshalTo"/> before creating the tools.
     /// </para>
     /// </summary>
-    public ToolPipeline Tools => _tools ??= new ToolPipeline()
+    public ToolPipeline Tools => _tools ??= CreateToolsPipeline();
+
+    private ToolPipeline CreateToolsPipeline()
     {
-        Refuse = _ => MaxToolCalls.HasValue && _toolCallCount >= MaxToolCalls.Value
-            ? new AgentToolError(
-                AgentToolErrorCodes.BudgetExhausted,
-                $"Tool call limit ({MaxToolCalls.Value}) exceeded. No further tool calls are allowed.")
-            : null,
-    };
+        var pipeline = new ToolPipeline();
+        PermissionGate.AttachTo(pipeline, (name, description) =>
+            _confirmationHandler is null ? Task.FromResult(false) : _confirmationHandler(name, description));
+        var permissionRefuse = pipeline.Refuse;
+        pipeline.Refuse = invocation =>
+        {
+            if (MaxToolCalls.HasValue && _toolCallCount >= MaxToolCalls.Value)
+                return new AgentToolError(
+                    AgentToolErrorCodes.BudgetExhausted,
+                    $"Tool call limit ({MaxToolCalls.Value}) exceeded. No further tool calls are allowed.");
+            return permissionRefuse?.Invoke(invocation);
+        };
+        return pipeline;
+    }
 
 
     // ────────────────────────── Context ──────────────────────────
@@ -128,7 +156,7 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     private string GetComponentInfo()
     {
         var type = _target.GetType();
-        var contexts = AgentContextReader.GetContexts(type, _language);
+        var contexts = AgentContextReader.GetContexts(type, _language, PermissionGate.Permissions);
         var obj = new VeloxJsonObject
         {
             ["type"] = type.FullName,
@@ -142,7 +170,7 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     [Description("Lists all public properties on the component with types, read/write status, and [AgentContext] descriptions.")]
     private string ListProperties()
     {
-        var props = AgentPropertyAccessor.DiscoverProperties(_target, _language, includeValues: true);
+        var props = AgentPropertyAccessor.DiscoverProperties(_target, _language, includeValues: true, permissions: PermissionGate.Permissions);
         var arr = new VeloxJsonArray();
         foreach (var p in props)
         {
@@ -169,7 +197,7 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     private string GetProperty(
         [Description("Property name.")] string propertyName)
     {
-        var value = AgentPropertyAccessor.GetPropertyValue(_target, propertyName);
+        var value = AgentPropertyAccessor.GetPropertyValue(_target, propertyName, PermissionGate.Permissions);
         if (value == null) return new VeloxJsonObject { ["status"] = "ok", ["value"] = VeloxJsonValue.Null }.ToJson();
         try
         {
@@ -187,7 +215,7 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
         [Description("Value to set (as JSON token).")] string jsonValue)
     {
         object? value = ParseJsonValue(jsonValue);
-        var result = AgentPropertyAccessor.SetPropertyValue(_target, propertyName, value);
+        var result = AgentPropertyAccessor.SetPropertyValue(_target, propertyName, value, PermissionGate.Permissions);
         if (!result.Success)
             throw new AgentToolException(AgentToolErrorCodes.Failed, result.Error ?? "Property could not be set.");
         return new VeloxJsonObject { ["status"] = "ok" }.ToJson();
@@ -208,7 +236,7 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
         foreach (var kv in patch)
             dict[kv.Key] = kv.Value.IsNull ? null : JsonToClrValue(kv.Value);
 
-        var results = AgentPropertyAccessor.SetProperties(_target, dict, _rejectedProperties);
+        var results = AgentPropertyAccessor.SetProperties(_target, dict, _rejectedProperties, PermissionGate.Permissions);
         var successCount = results.Count(r => r.Success);
         var details = new VeloxJsonArray();
         foreach (var r in results)
@@ -231,7 +259,7 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     [Description("Lists all ICommand properties on the component with parameter types and descriptions.")]
     private string ListCommands()
     {
-        var cmds = AgentCommandDiscoverer.DiscoverCommands(_target, _language);
+        var cmds = AgentCommandDiscoverer.DiscoverCommands(_target, _language, PermissionGate.Permissions);
         var arr = new VeloxJsonArray();
         foreach (var c in cmds)
         {
@@ -254,7 +282,7 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
         [Description("JSON parameter, or null.")] string? jsonParameter = null,
         CancellationToken cancellationToken = default)
     {
-        await AgentCommandExecutor.ExecuteAsync(_target, commandName, jsonParameter, cancellationToken).ConfigureAwait(false);
+        await AgentCommandExecutor.ExecuteAsync(_target, commandName, jsonParameter, cancellationToken, PermissionGate.Permissions).ConfigureAwait(false);
         return new VeloxJsonObject { ["status"] = "ok" }.ToJson();
     }
 
@@ -263,7 +291,7 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
     [Description("Lists all public methods on the component (excluding property accessors and object base methods).")]
     private string ListMethods()
     {
-        var methods = AgentMethodInvoker.DiscoverMethods(_target, _language);
+        var methods = AgentMethodInvoker.DiscoverMethods(_target, _language, permissions: PermissionGate.Permissions);
         var arr = new VeloxJsonArray();
         foreach (var m in methods)
         {
@@ -296,7 +324,7 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
             throw new AgentToolException(AgentToolErrorCodes.InvalidArgument, $"Invalid args JSON: {ex.Message}", null, ex);
         }
 
-        var result = AgentMethodInvoker.Invoke(_target, methodName, args);
+        var result = AgentMethodInvoker.Invoke(_target, methodName, PermissionGate.Permissions, args);
         if (!result.Success)
             throw new AgentToolException(AgentToolErrorCodes.Failed, result.Error ?? "Method invocation failed.");
 

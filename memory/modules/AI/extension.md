@@ -13,6 +13,7 @@
 | 我要扩展… | 扩展点 | 具体位置 |
 |---|---|---|
 | 给类型/属性/方法/命令补说明文字 | `[AgentContext]` | 声明 `AgentContextAttribute.cs` 的 `AgentContextAttribute`；**运行期没有读取点** —— 生成器在编译期把它渲染成 `AgentText` 存进目录；语言与回退规则只在 `AgentTextSelection.Select`（`AgentText.cs`），节点侧入口 `AIContextMembers.DescriptionsFor`，`Type`/`MemberInfo` 侧入口 `AgentContextReader`（`architecture.md` §二） |
+| 给类型/成员声明 Agent 权限 | `[AgentPermission(AgentPermissions.X)]` 或 `*.agentcontext.xml` 的 `permission="..."` | 生成器写入 `AIContextNode.RequiredPermissions`（未标记 `All`，类型默认、成员覆盖，XML 覆盖特性）；`None` 在生成阶段剔除；消费助手传 `permissions` 过滤，默认 `All`（`architecture.md` §二「权限标注与节点可见性」） |
 | 把说明从代码里搬进资源文件 | `*.agentcontext.xml` | 生成器读 `AdditionalFiles`（`Base/AIContextXml.cs`），`AIContextSupplement` 按符号解析后由 `ReadTexts` 接到特性文字后面；格式与匹配规则见 `architecture.md` §七·十四 |
 | 声明一个命令要吃什么参数 | `[AgentCommandParameter]` | 声明 `AgentCommandParameterAttribute.cs` 的 `AgentCommandParameterAttribute`；**只有生成器读**（`AIContextModelBuilder.ReadCommandParameterType`），存成节点上一条 `CommandParameterType` 引用 |
 | 限定 `SlotEnumerator<TSlot>` 允许哪些 selector 类型 | `[SlotSelectors]` | 声明 `SlotSelectorsAttribute.cs` 的 `SlotSelectorsAttribute`；**Core 零读取**（生成器读，存成 `SlotSelectorType` 引用），判断全在消费方 |

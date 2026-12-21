@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using VeloxDev.AI.Safety;
 using VeloxDev.Serialization;
 
 namespace VeloxDev.AI;
@@ -11,10 +12,14 @@ public static class AgentPropertyPatcher
     /// <param name="target">The object to patch.</param>
     /// <param name="jsonPatch">A JSON object string of property/value pairs.</param>
     /// <param name="policy">Optional target and per-property rejection policy.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The per-property patch result.</returns>
     /// <exception cref="AgentToolException">The target or patch is invalid, or the policy refuses the target.</exception>
     public static AgentPropertyPatchResult Apply(
-        object target, string jsonPatch, IAgentPropertyPatchPolicy? policy = null)
+        object target,
+        string jsonPatch,
+        IAgentPropertyPatchPolicy? policy = null,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         if (target is null)
             throw new AgentToolException(AgentToolErrorCodes.InvalidArgument, "Target is null.");
@@ -42,7 +47,7 @@ public static class AgentPropertyPatcher
             var propName = pair.Key;
             var prop = accessor is null
                 ? null
-                : AIContextDirectory.Shared.MemberAcross(accessor.TypeName, "Properties", propName);
+                : AIContextDirectory.Shared.MemberAcross(accessor.TypeName, "Properties", propName, permissions);
             if (prop is null || !prop.Has(AIContextFlags.CanWrite))
             {
                 items.Add(new AgentPropertyPatchItem(

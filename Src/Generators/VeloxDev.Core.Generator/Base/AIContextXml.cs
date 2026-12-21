@@ -18,6 +18,7 @@ namespace VeloxDev.Generators.Base
         private const string TypeElementName = "Type";
         private const string MemberElementName = "Member";
         private const string TextElementName = "Text";
+        private const string PermissionAttributeName = "permission";
         private const string DefaultLanguageName = "English";
 
         internal static readonly AIContextXml Empty = new([], []);
@@ -48,6 +49,7 @@ namespace VeloxDev.Generators.Base
             if (ordered.Count == 0) return Empty;
 
             var languages = BuildLanguageMap(compilation.GetTypeByMetadataName("VeloxDev.AI.AgentLanguages"));
+            var permissions = AIContextPermission.ReadConstants(compilation);
             var types = new List<AIContextXmlType>();
             var diagnostics = new List<Diagnostic>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -59,7 +61,7 @@ namespace VeloxDev.Generators.Base
                 // 包里的 targets 会按约定自动收文件，作者再显式加一次时同一个路径可能出现两遍。
                 if (!seen.Add(file.Path)) continue;
 
-                ParseFile(file, languages, types, diagnostics, cancellationToken);
+                ParseFile(file, languages, permissions, types, diagnostics, cancellationToken);
             }
 
             return new AIContextXml(types, diagnostics);
@@ -68,6 +70,7 @@ namespace VeloxDev.Generators.Base
         private static void ParseFile(
             AdditionalText file,
             IReadOnlyDictionary<string, int> languages,
+            IReadOnlyDictionary<string, int> permissions,
             List<AIContextXmlType> types,
             List<Diagnostic> diagnostics,
             System.Threading.CancellationToken cancellationToken)
@@ -122,7 +125,7 @@ namespace VeloxDev.Generators.Base
                     continue;
                 }
 
-                var type = ParseType(child, languages, text, file.Path, diagnostics);
+                var type = ParseType(child, languages, permissions, text, file.Path, diagnostics);
                 if (type is not null) types.Add(type);
             }
         }
@@ -130,11 +133,12 @@ namespace VeloxDev.Generators.Base
         private static AIContextXmlType? ParseType(
             XElement element,
             IReadOnlyDictionary<string, int> languages,
+            IReadOnlyDictionary<string, int> permissions,
             SourceText text,
             string path,
             List<Diagnostic> diagnostics)
         {
-            WarnUnknownAttributes(element, "name", text, path, diagnostics);
+            WarnUnknownAttributes(element, "name", text, path, diagnostics, PermissionAttributeName);
 
             var name = (string?)element.Attribute("name");
             if (string.IsNullOrWhiteSpace(name))
@@ -149,6 +153,7 @@ namespace VeloxDev.Generators.Base
 
             var texts = new List<AIContextText>();
             var members = new List<AIContextXmlMember>();
+            var permission = ParsePermission(element, permissions, text, path, diagnostics);
 
             foreach (var child in element.Elements())
             {
@@ -160,7 +165,7 @@ namespace VeloxDev.Generators.Base
                         break;
 
                     case MemberElementName:
-                        var member = ParseMember(child, languages, text, path, diagnostics);
+                        var member = ParseMember(child, languages, permissions, text, path, diagnostics);
                         if (member is not null) members.Add(member);
                         break;
 
@@ -170,17 +175,18 @@ namespace VeloxDev.Generators.Base
                 }
             }
 
-            return new AIContextXmlType(name!.Trim(), LocationOf(element, text, path), texts, members);
+            return new AIContextXmlType(name!.Trim(), LocationOf(element, text, path), texts, members, permission);
         }
 
         private static AIContextXmlMember? ParseMember(
             XElement element,
             IReadOnlyDictionary<string, int> languages,
+            IReadOnlyDictionary<string, int> permissions,
             SourceText text,
             string path,
             List<Diagnostic> diagnostics)
         {
-            WarnUnknownAttributes(element, "name", text, path, diagnostics);
+            WarnUnknownAttributes(element, "name", text, path, diagnostics, PermissionAttributeName);
 
             var name = (string?)element.Attribute("name");
             if (string.IsNullOrWhiteSpace(name))
@@ -194,6 +200,7 @@ namespace VeloxDev.Generators.Base
             }
 
             var texts = new List<AIContextText>();
+            var permission = ParsePermission(element, permissions, text, path, diagnostics);
 
             foreach (var child in element.Elements())
             {
@@ -207,7 +214,30 @@ namespace VeloxDev.Generators.Base
                 if (memberText is not null) texts.Add(memberText);
             }
 
-            return new AIContextXmlMember(name!.Trim(), LocationOf(element, text, path), texts);
+            return new AIContextXmlMember(name!.Trim(), LocationOf(element, text, path), texts, permission);
+        }
+
+        private static int? ParsePermission(
+            XElement element,
+            IReadOnlyDictionary<string, int> permissions,
+            SourceText text,
+            string path,
+            List<Diagnostic> diagnostics)
+        {
+            var attribute = element.Attribute(PermissionAttributeName);
+            if (attribute is null) return null;
+
+            if (!AIContextPermission.TryParse(attribute.Value, permissions, out var value, out var error))
+            {
+                diagnostics.Add(Diagnostic.Create(
+                    global::VeloxDev.Generators.Diagnostics.UnreadableAgentContextResource,
+                    LocationOf(attribute, text, path),
+                    path,
+                    error ?? $"invalid permission '{attribute.Value}'"));
+                return null;
+            }
+
+            return value;
         }
 
         private static AIContextText? ParseText(
@@ -239,12 +269,14 @@ namespace VeloxDev.Generators.Base
             string? allowed,
             SourceText text,
             string path,
-            List<Diagnostic> diagnostics)
+            List<Diagnostic> diagnostics,
+            string? secondAllowed = null)
         {
             foreach (var attribute in element.Attributes())
             {
                 if (attribute.IsNamespaceDeclaration) continue;
                 if (allowed is not null && attribute.Name.LocalName == allowed) continue;
+                if (secondAllowed is not null && attribute.Name.LocalName == secondAllowed) continue;
 
                 diagnostics.Add(Diagnostic.Create(
                     global::VeloxDev.Generators.Diagnostics.UnsupportedAgentContextResourceSyntax,
@@ -339,12 +371,14 @@ namespace VeloxDev.Generators.Base
             string name,
             Location location,
             IReadOnlyList<AIContextText> texts,
-            IReadOnlyList<AIContextXmlMember> members)
+            IReadOnlyList<AIContextXmlMember> members,
+            int? permission = null)
         {
             Name = name;
             Location = location;
             Texts = texts;
             Members = members;
+            Permission = permission;
         }
 
         internal string Name { get; }
@@ -355,6 +389,8 @@ namespace VeloxDev.Generators.Base
 
         internal IReadOnlyList<AIContextXmlMember> Members { get; }
 
+        internal int? Permission { get; }
+
         // 类型没进目录时，这条要报出来。
         internal bool Consumed { get; set; }
     }
@@ -362,11 +398,16 @@ namespace VeloxDev.Generators.Base
     // 一个 <Member> 条目。
     internal sealed class AIContextXmlMember
     {
-        internal AIContextXmlMember(string name, Location location, IReadOnlyList<AIContextText> texts)
+        internal AIContextXmlMember(
+            string name,
+            Location location,
+            IReadOnlyList<AIContextText> texts,
+            int? permission = null)
         {
             Name = name;
             Location = location;
             Texts = texts;
+            Permission = permission;
         }
 
         internal string Name { get; }
@@ -374,6 +415,8 @@ namespace VeloxDev.Generators.Base
         internal Location Location { get; }
 
         internal IReadOnlyList<AIContextText> Texts { get; }
+
+        internal int? Permission { get; }
 
         // 没有成员节点认领时，这条要报出来。
         internal bool Consumed { get; set; }

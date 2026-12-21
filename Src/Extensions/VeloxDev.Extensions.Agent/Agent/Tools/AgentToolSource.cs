@@ -16,6 +16,7 @@ public sealed record AgentToolSource(AgentToolSourceKind Kind, string? Id = null
         AgentToolSourceKind.SubAgent => "subagent",
         AgentToolSourceKind.McpManagement => "mcp:management",
         AgentToolSourceKind.McpServer => "mcp:" + (Id ?? throw new InvalidOperationException("An MCP server source requires an id.")),
+        AgentToolSourceKind.Framework => "framework",
         _ => throw new ArgumentOutOfRangeException(nameof(Kind)),
     };
 }

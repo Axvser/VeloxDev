@@ -157,35 +157,6 @@ public class InspectionPagingTests
         Assert.AreEqual(80, capped["limit"]!.Value<int>());
     }
 
-    [TestMethod]
-    public void PreviewLayoutSummaryOmitsPlacements()
-    {
-        var (_, scope) = Chain();
-
-        var answer = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "PreviewLayout",
-            ("summaryOnly", true)));
-
-        Assert.AreEqual("ok", answer["status"]?.Value<string>(), answer.ToString());
-        Assert.IsNull(answer["placements"], "summaryOnly omits the placement array");
-        Assert.IsNotNull(answer["changedCount"]);
-        Assert.IsNotNull(answer["cost"]);
-    }
-
-    [TestMethod]
-    public void PreviewLayoutChangedOnlyCapsPlacements()
-    {
-        var (_, scope) = Chain();
-
-        var answer = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "PreviewLayout",
-            ("changedOnly", true), ("maxPlacements", 1)));
-
-        Assert.AreEqual("ok", answer["status"]?.Value<string>(), answer.ToString());
-        var placements = answer["placements"]!.Children().ToList();
-        Assert.IsTrue(placements.Count <= 1);
-        Assert.IsTrue(placements.All(placement => placement["moved"]!.Value<bool>()));
-        Assert.IsTrue(answer["totalPlacements"]!.Value<int>() >= placements.Count);
-    }
-
     private sealed class StubValidator : IWorkflowTreeValidator
     {
         public string Name => "stub-domain";

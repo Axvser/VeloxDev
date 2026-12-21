@@ -166,7 +166,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         node.OnPropertyChanged(nameof(node.Size));
     }
 
-    private static bool HasSlotEnumerator(INodeComponent node)
+    private bool HasSlotEnumerator(INodeComponent node)
         => PropertiesOf(node).Any(static p => p.IsSlotEnumerator);
 
     /// <summary>
@@ -193,7 +193,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         provider.SetSelector(selector);
     }
 
-    private static void RefreshSlotAnchorsIfEnumSlotNode(INodeComponent node)
+    private void RefreshSlotAnchorsIfEnumSlotNode(INodeComponent node)
     {
         if (HasSlotEnumerator(node))
             RefreshSlotAnchors(node);

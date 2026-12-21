@@ -41,11 +41,11 @@ public partial class WorkflowAgentScope
         var selection = WorkflowAgentSelection.Render(Tree);
         if (!string.IsNullOrEmpty(selection)) sb.Append(selection);
 
-        if (_outputLanguage.HasValue)
+        if (Config.OutputLanguage is { } outputLanguage)
         {
             sb.AppendLine("## Output Language");
             sb.AppendLine();
-            sb.AppendLine($"Always use {_outputLanguage.Value.GetDisplayName()} ({_outputLanguage.Value.ToLanguageCode()}) for all output.");
+            sb.AppendLine($"Always use {outputLanguage.GetDisplayName()} ({outputLanguage.ToLanguageCode()}) for all output.");
             sb.AppendLine();
         }
 
@@ -57,6 +57,7 @@ public partial class WorkflowAgentScope
             sb.AppendLine();
         }
 
+        AppendPermissionAuthorization(sb);
         return sb.ToString();
     }
 }

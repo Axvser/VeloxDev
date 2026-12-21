@@ -61,16 +61,15 @@ public sealed class SubAgentAgentToolkit(SubAgentScope scope, WorkflowAgentScope
             var name = ToolNames[i];
             var category = name switch
             {
-                "WaitSubAgents" or "GetSubAgentResult" or "ListSubAgents" => AgentActionCategory.Read,
-                "CancelSubAgent" => AgentActionCategory.Interact,
-                _ => AgentActionCategory.Execute,
+                "WaitSubAgents" or "GetSubAgentResult" or "ListSubAgents" => AgentPermissions.Observe,
+                _ => AgentPermissions.Execute,
             };
             result[i] = new AgentToolRegistration(
                 new AgentToolDescriptor
                 {
                     Name = name,
                     Source = new AgentToolSource(AgentToolSourceKind.SubAgent),
-                    PermissionCategory = category,
+                    RequiredPermissions = category,
                     BudgetBucket = AgentToolBudgetBucket.Read,
                     TakesTreeGate = !IsWaitTool(name),
                 },

@@ -56,6 +56,7 @@ internal sealed class AgentSessionRouter
     internal async ValueTask<AgentSessionContext> CreateContextAsync(
         object? nativeSession, CancellationToken cancellationToken)
     {
+        _scope.BeginAgentRun();
         var metadata = await ReadMetadataAsync(nativeSession, cancellationToken).ConfigureAwait(false);
         var sessionId = nativeSession is null ? null : _sessionIds.GetValue(nativeSession, _ => Guid.NewGuid().ToString("N"));
         var context = new AgentSessionContext(sessionId, nativeSession, _tree, metadata) { Scope = _scope };

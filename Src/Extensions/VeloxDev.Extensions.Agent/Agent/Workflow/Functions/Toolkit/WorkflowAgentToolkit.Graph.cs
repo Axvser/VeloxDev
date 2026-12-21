@@ -170,7 +170,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         CancellationToken cancellationToken = default)
     {
         if (!_scope.AllowNodeExecution)
-            return Error("ReverseBroadcastNode is disabled by host policy. The host must enable node execution via SetAllowNodeExecution(true).");
+            return Error("ReverseBroadcastNode is disabled by host policy. The host must enable node execution via Config.AllowNodeExecution.");
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
         try
         {

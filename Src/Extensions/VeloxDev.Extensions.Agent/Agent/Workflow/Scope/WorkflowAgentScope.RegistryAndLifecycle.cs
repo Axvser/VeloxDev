@@ -65,7 +65,7 @@ public partial class WorkflowAgentScope
 
         if (Skills is not null)
         {
-            var skillToolkit = new SkillAgentToolkit(Skills) { Language = _defaultLanguage };
+            var skillToolkit = new SkillAgentToolkit(Skills) { Language = Config.PromptLanguage };
             registrations.AddRange(skillToolkit.BuildRegistrations());
         }
 
@@ -118,7 +118,7 @@ public partial class WorkflowAgentScope
         foreach (var name in TreeTypeNames($"{AIContextTreeRegistry.FrameworkRoot}/Data"))
         {
             if (AgentTypeResolver.ResolveType(name) is { } t)
-                result.AppendLine(AgentContextCollector.GetDataContext(t, language));
+                result.AppendLine(AgentContextCollector.GetDataContext(t, language, Permissions));
         }
         return result.ToString();
     }
@@ -131,7 +131,7 @@ public partial class WorkflowAgentScope
         var result = new StringBuilder();
         foreach (var kvp in CustomerData)
             foreach (var t in kvp.Value)
-                result.AppendLine(AgentContextCollector.GetDataContext(t, kvp.Key));
+                result.AppendLine(AgentContextCollector.GetDataContext(t, kvp.Key, Permissions));
         return result.ToString();
     }
 

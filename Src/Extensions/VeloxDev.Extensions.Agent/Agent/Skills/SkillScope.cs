@@ -8,7 +8,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using VeloxDev.AI;
+using VeloxDev.AI.Safety;
 
 namespace VeloxDev.AI.Skills;
 
@@ -114,6 +116,21 @@ public class SkillScope
     }
 
     internal SynchronizationContext? UIContext { get; private set; }
+
+    /// <summary>Permission gate used when the standalone skill provider wraps its own tools.</summary>
+    public AgentPermissionGate PermissionGate { get; } = new();
+
+    private Func<string, string, Task<bool>>? _confirmationHandler;
+
+    /// <summary>Registers the confirmation handler used when a permission rule asks about a standalone skill call.</summary>
+    public SkillScope SetConfirmationHandler(Func<string, string, Task<bool>>? handler)
+    {
+        _confirmationHandler = handler;
+        return this;
+    }
+
+    internal Func<string, string, Task<bool>> ConfirmationResolver
+        => _confirmationHandler ?? ((_, _) => Task.FromResult(false));
 
     /// <summary>
     /// Adds a disk-backed skill root. A relative path is resolved against

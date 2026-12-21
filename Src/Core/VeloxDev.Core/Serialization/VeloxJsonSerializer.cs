@@ -567,7 +567,7 @@ public static partial class VeloxJsonSerializer
         reader.FinishObject();
     }
 
-    // 读一个嵌在别的容器里的容器。实例只有生成代码造得出来（见 VeloxJsonRegistry.RegisterContainerFactory），
+    // 读一个嵌在别的容器里的容器。实例只有生成代码造得出来（见 VeloxJsonRegistry.Register），
     // 形状与写侧同源：字典写成对象、序列写成数组，键是不是接口决定这张图用引用 id 当成员名。
     private static object ReadContainer(
         VeloxJsonReader reader,

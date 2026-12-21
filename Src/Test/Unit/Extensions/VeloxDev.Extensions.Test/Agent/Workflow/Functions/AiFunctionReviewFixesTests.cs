@@ -62,13 +62,14 @@ public class AiFunctionReviewFixesTests
     {
         var tree = new TreeDefaultViewModel();
         tree.GetHelper().CreateNode(new NodeDefaultViewModel());
-        var scope = new WorkflowAgentScope(tree).SetPermissionMode(AgentPermissionMode.Manual);
+        var scope = new WorkflowAgentScope(tree)
+            .ConfigurePermissionRule(PermissionDecision.Ask, "permission:Modify");
         var keys = new List<string>();
         scope.SetConfirmationHandler(args =>
         {
             keys.Add(args.OperationKey);
             args.Result = keys.Count == 1
-                ? AgentConfirmationResult.AllowAlways
+                ? AgentConfirmationResult.AllowOnce
                 : AgentConfirmationResult.Deny;
             return Task.CompletedTask;
         });
@@ -90,7 +91,8 @@ public class AiFunctionReviewFixesTests
     {
         var tree = new TreeDefaultViewModel();
         tree.GetHelper().CreateNode(new NodeDefaultViewModel());
-        var scope = new WorkflowAgentScope(tree).SetPermissionMode(AgentPermissionMode.Manual);
+        var scope = new WorkflowAgentScope(tree)
+            .ConfigurePermissionRule(PermissionDecision.Ask, "permission:Modify");
         scope.SetConfirmationHandler(args =>
         {
             args.Result = (AgentConfirmationResult)99;
@@ -100,20 +102,17 @@ public class AiFunctionReviewFixesTests
         var result = Parse(InvokeTool(scope, "DeleteNode", ("nodeIndex", 0)));
 
         Assert.AreEqual("error", result["status"]?.Value<string>(), result.ToString());
-        Assert.HasCount(1, tree.Nodes, "only AllowOnce / AllowAlways may let a gated call through");
+        Assert.HasCount(1, tree.Nodes, "only AllowOnce may let a gated call through");
     }
 
     // ── sub-agent permission snapshot ──
 
     [TestMethod]
-    public async Task ChildInheritsTheParentsNarrowedMode_WithoutReReadingTheGraphProvider()
+    public async Task ChildInheritsTheParentsNarrowedPermissions_WithoutReReadingTheGraphProvider()
     {
-        var services = new ServiceCollection();
-        services.AddVeloxDev(workflow => workflow.GraphServices.AddSingleton<IAgentPermissionModeProvider>(
-            new FixedModeProvider(AgentPermissionMode.Auto)));
-        await using var provider = services.BuildServiceProvider();
-        using var tree = new TreeDefaultViewModel().Services(provider);
-        await using var parent = tree.AsAgentScope().SetPermissionMode(AgentPermissionMode.Manual);
+        using var tree = new TreeDefaultViewModel();
+        var narrow = AgentPermissions.Observe | AgentPermissions.Execute | AgentPermissions.Configure | AgentPermissions.Interact;
+        await using var parent = tree.AsAgentScope().ConfigurePermissions(narrow);
         parent.SetConfirmationHandler(args =>
         {
             args.Result = AgentConfirmationResult.AllowOnce;
@@ -129,30 +128,30 @@ public class AiFunctionReviewFixesTests
         var child = subAgents.SubAgentsOf(id)?.Parent;
 
         Assert.IsNotNull(child);
-        Assert.AreEqual(AgentPermissionMode.Manual, child!.PermissionMode,
-            "a child inherits the parent's runtime mode, not the old graph-scope provider value");
+        Assert.AreEqual(narrow, child!.Permissions,
+            "a child inherits the parent's runtime permission set, not the old graph-scope provider value");
     }
 
     // ── tool classification ──
 
     [TestMethod]
-    public void QueryOnlyCustomTool_RunsInPlanMode()
+    public void QueryOnlyCustomTool_RequiresOnlyObserve()
     {
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .SetPermissionMode(AgentPermissionMode.Plan);
+            .ConfigurePermissions(AgentPermissions.Observe);
         scope.SetQueryTools(null, AIFunctionFactory.Create((Func<string>)(() => "ok"), "CustomQuery"));
 
         var tool = (AIFunction)scope.ProvideTools().Single(t => t.Name == "CustomQuery");
         var result = SubAgentFixture.InvokeTool(tool);
 
-        Assert.AreEqual("ok", result, "a query-only custom tool is Read and must survive Plan mode");
+        Assert.AreEqual("ok", result, "a query-only custom tool requires Observe only");
     }
 
     [TestMethod]
-    public void SkillTools_RunInPlanMode()
+    public void SkillList_RunsWithObserve()
     {
         var host = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .SetPermissionMode(AgentPermissionMode.Plan);
+            .ConfigurePermissions(AgentPermissions.Observe);
         var skills = new SkillScope().SetSource(new TestSkillSource());
         skills.Refresh();
         var tools = new SkillAgentToolkit(skills).CreateTools(host.CreateToolkit().Tools, host.Pipeline);
@@ -164,10 +163,10 @@ public class AiFunctionReviewFixesTests
     }
 
     [TestMethod]
-    public void SubAgentList_RunsInPlanMode()
+    public void SubAgentList_RunsWithObserve()
     {
         var host = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .SetPermissionMode(AgentPermissionMode.Plan);
+            .ConfigurePermissions(AgentPermissions.Observe);
         var subAgents = new SubAgentScope((WorkflowAgentScope scope, string? model) =>
             throw new InvalidOperationException("not used"));
         var tools = new SubAgentAgentToolkit(subAgents, host).CreateTools(host.CreateToolkit().Tools, host.Pipeline);
@@ -179,11 +178,11 @@ public class AiFunctionReviewFixesTests
     }
 
     [TestMethod]
-    public void GetCompiledRunStatus_IsAReadTool_AndDoesNotAskInManualMode()
+    public void GetCompiledRunStatus_IsAReadTool_AndDoesNotAsk()
     {
         var asked = 0;
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .SetPermissionMode(AgentPermissionMode.Manual)
+            .ConfigurePermissionRule(PermissionDecision.Ask, "permission:Execute")
             .SetConfirmationHandler(args =>
             {
                 asked++;
@@ -215,7 +214,7 @@ public class AiFunctionReviewFixesTests
             {
                 Name = "ProbeTool",
                 Source = new AgentToolSource(AgentToolSourceKind.Custom),
-                PermissionCategory = AgentActionCategory.Read,
+                RequiredPermissions = AgentPermissions.Observe,
                 BudgetBucket = AgentToolBudgetBucket.Read,
             });
         using var cts = new CancellationTokenSource();
@@ -279,7 +278,7 @@ public class AiFunctionReviewFixesTests
     public void ChildTokenUsage_SpendsAgainstTheParentsTokenCap()
     {
         var tree = new TreeDefaultViewModel();
-        var parent = new WorkflowAgentScope(tree).SetMaxTokens(100);
+        var parent = new WorkflowAgentScope(tree).ConfigureMaxTokens(100);
         var child = new WorkflowAgentScope(tree);
         child.ShareTokenUsageWith(parent);
         child.AddUsage(new UsageDetails { InputTokenCount = 60, OutputTokenCount = 40, TotalTokenCount = 100 });
@@ -298,7 +297,7 @@ public class AiFunctionReviewFixesTests
     public async Task RootReadCap_BoundsAChildSubtree()
     {
         await using var fx = new SubAgentFixture(maxToolCalls: 20);
-        fx.Scope.SetMaxReadToolCalls(3);
+        fx.Scope.ConfigureMaxReadToolCalls(3);
 
         var id = fx.Spawn("list the nodes", ("allowedTools", new[] { "ListNodes" }), ("maxToolCalls", 10));
         var child = fx.ChildScope(id);

@@ -115,7 +115,7 @@ public partial class WorkflowAgentScope
         // Status.Skills directly.
         skills.SetSynchronizationContext(UIContext);
         // The skill subsystem renders in whatever language it is told, and the scope owns that choice.
-        skills.SetPromptLanguage(_defaultLanguage);
+        skills.SetPromptLanguage(Config.PromptLanguage);
     }
 
     private void AttachScopedSkillSources(SkillScope skills)
@@ -185,7 +185,11 @@ public partial class WorkflowAgentScope
         {
             if (_pipeline is not null) return _pipeline;
 
-            var pipeline = new AgentPipeline { SessionRouter = SessionRouter };
+            var pipeline = new AgentPipeline
+            {
+                SessionRouter = SessionRouter,
+                AsyncTasks = isSpawnedChild ? null : _asyncTasks,
+            };
             var treeBound = BuildTreeBoundStages();
             foreach (var stage in treeBound)
                 pipeline.Use(stage);
@@ -244,7 +248,7 @@ public partial class WorkflowAgentScope
 
     /// <summary>
     /// The Agent-facing skill tools, bound to this scope's skill set and prompt language. The language
-    /// is taken from <see cref="SetPromptLanguage"/> so a skill's text is read in the same language the
+    /// is taken from <c>Config.PromptLanguage</c> so a skill's text is read in the same language the
     /// rest of the prompt is written in.
     /// </summary>
     /// <exception cref="InvalidOperationException">No skill scope is attached — call <see cref="SetSkills(string)"/> first.</exception>
@@ -252,11 +256,11 @@ public partial class WorkflowAgentScope
     {
         if (Skills is null)
             throw new InvalidOperationException($"{nameof(SetSkills)} must be called before {nameof(CreateSkillToolkit)}().");
-        return new SkillAgentToolkit(Skills) { Language = _defaultLanguage };
+        return new SkillAgentToolkit(Skills) { Language = Config.PromptLanguage };
     }
 
-    /// <summary>The language the Agent's prompt is written in, set by <see cref="SetPromptLanguage"/>.</summary>
-    public AgentLanguages PromptLanguage => _defaultLanguage;
+    /// <summary>The language the Agent's prompt is written in, from <c>Config.PromptLanguage</c>.</summary>
+    public AgentLanguages PromptLanguage => Config.PromptLanguage;
 
     /// <summary>
     /// Attaches the MCP scope whose servers this Agent may use. Loaded server tools become part of the
@@ -502,8 +506,8 @@ public partial class WorkflowAgentScope
         // 子代理名册排在自我描述之后、todo 之前：它是上下文（现在有谁在跑），不是行为指令。
         if (_subAgentProvider is not null) providers.Add(_subAgentProvider);
         // 框架自带的行为脚手架排在上下文来源之后，与宿主挂载的先后无关：提示读起来始终是「先上下文、后指令」。
-        if (_todoProvider is not null) providers.Add(_todoProvider);
-        if (_agentModeProvider is not null) providers.Add(_agentModeProvider);
+        if (_todoProvider is not null) providers.Add(new PermissionGatedContextProvider(_todoProvider, this));
+        if (_agentModeProvider is not null) providers.Add(new PermissionGatedContextProvider(_agentModeProvider, this));
         foreach (var factory in _contextProviderFactories) providers.Add(factory(this));
 
         // graph scope 注册的工厂排最后：它们看到的是前面所有 provider 叠加后的上下文。

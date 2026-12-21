@@ -34,9 +34,11 @@ public class WorkflowAgentContextProviderTests
     [TestMethod]
     public void BuildContext_ContributesOnlyTheSelectionInstructions()
     {
-        var context = new WorkflowAgentContextProvider(ScopeWithSkills()).BuildContext();
+        var scope = ScopeWithSkills();
+        scope.ConfigurePermissions(VeloxDev.AI.Safety.AgentPermissions.None);
+        var context = new WorkflowAgentContextProvider(scope).BuildContext();
 
-        Assert.IsNull(context.Instructions, "a scope with no selected nodes contributes no instructions");
+        Assert.IsNull(context.Instructions, "a scope with no selected nodes and no permissions contributes no instructions");
         Assert.IsNotEmpty(context.Tools!);
     }
 
@@ -250,7 +252,7 @@ public class WorkflowAgentContextProviderTests
         // The tools read skill text while the prompt advertises it; if the two disagree, load_skill
         // answers in a language the conversation is not being held in.
         var scope = new WorkflowAgentScope(new TreeDefaultViewModel())
-            .SetPromptLanguage(AgentLanguages.Chinese)
+            .ConfigurePromptLanguage(AgentLanguages.Chinese)
             .SetSkills(new SkillScope());
 
         Assert.AreEqual(AgentLanguages.Chinese, scope.CreateSkillToolkit().Language);

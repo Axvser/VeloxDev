@@ -3,6 +3,7 @@ using Demo.ViewModels;
 using Demo.ViewModels.Workflow.Helper;
 using Microsoft.Extensions.DependencyInjection;
 using VeloxDev.AI;
+using VeloxDev.AI.Configuration;
 using VeloxDev.AI.Safety;
 using VeloxDev.AI.Sessions;
 using VeloxDev.AI.Skills;
@@ -85,7 +86,17 @@ public static class DemoWorkflowServices
                     workflow.GraphServices.AddSingleton<IAgentToolProvider>(new DemoToolProvider());
                     workflow.GraphServices.AddSingleton<IWorkflowLoader>(new DemoWorkflowLoader());
                     workflow.GraphServices.AddSingleton<ISubAgentAgentFactory>(new DemoSubAgentAgentFactory());
-                    workflow.GraphServices.AddSingleton<IAgentPermissionJudge>(new DemoPermissionJudge());
+                    var agentConfig = new AgentConfigViewModel
+                    {
+                        Permissions = AgentPermissionGroups.Default,
+                        PromptLanguage = AgentLanguages.English,
+                        OutputLanguage = AgentLanguages.Chinese,
+                        MaxToolCalls = 200,
+                        AllowNodeExecution = true,
+                    };
+                    agentConfig.SetAllowedGenericCommands(["ReceiveCommand"]);
+                    workflow.GraphServices.AddSingleton(agentConfig);
+                    workflow.GraphServices.AddSingleton<IAgentConfigStore>(new FileAgentConfigStore());
 
                     // Session forwarding: metadata, every turn/tool/LLM message, and sub-agent lifecycle.
                     // The demo taps them into Debug output; a host projects them into its own panel/store.

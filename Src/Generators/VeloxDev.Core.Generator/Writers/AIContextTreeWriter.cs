@@ -278,7 +278,8 @@ namespace VeloxDev.Generators.Writers
             return $"new global::VeloxDev.AI.AIContextNode(\"{Escape(type.FullName)}\", "
                  + $"global::VeloxDev.AI.AIContextNodeKind.{kind}, "
                  + $"\"{Escape(type.FullName)}\", null, {flags}, 0, "
-                 + $"{RenderTexts(type.Descriptions)}, {RenderTypeRefs(type)}, null)";
+                 + $"{RenderTexts(type.Descriptions)}, {RenderTypeRefs(type)}, null, "
+                 + RenderPermissions(type.RequiredPermissions) + ")";
         }
 
         /// <summary>
@@ -340,7 +341,8 @@ namespace VeloxDev.Generators.Writers
             return $"new global::VeloxDev.AI.AIContextNode(\"{Escape(member.Name)}\", "
                  + $"global::VeloxDev.AI.AIContextNodeKind.{kind}, "
                  + $"\"{Escape(member.DeclaredType)}\", \"{Escape(owner.FullName)}\", {flagText}, {member.Ordinal}, "
-                 + $"{RenderTexts(member.Descriptions)}, {RenderMemberRefs(member)}, {RenderParameterNodes(member)})";
+                 + $"{RenderTexts(member.Descriptions)}, {RenderMemberRefs(member)}, {RenderParameterNodes(member)}, "
+                 + RenderPermissions(member.RequiredPermissions) + ")";
         }
 
         /// <summary>The named types a member points at: its slot selectors, and a command's parameter type.</summary>
@@ -369,10 +371,14 @@ namespace VeloxDev.Generators.Writers
                 $"new global::VeloxDev.AI.AIContextNode(\"{Escape(p.Name)}\", global::VeloxDev.AI.AIContextNodeKind.Parameter, "
                 + $"\"{Escape(p.DeclaredType)}\", null, "
                 + (p.IsOptional ? "global::VeloxDev.AI.AIContextFlags.Optional" : "global::VeloxDev.AI.AIContextFlags.None")
-                + ", 0, null, null, null)");
+                + ", 0, null, null, null, "
+                + RenderPermissions(member.RequiredPermissions) + ")");
 
             return "[" + string.Join(", ", parts) + "]";
         }
+
+        private static string RenderPermissions(int permissions)
+            => $"(global::VeloxDev.AI.Safety.AgentPermissions){permissions.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
 
         private static string RenderTexts(IReadOnlyList<AIContextText> texts)
         {

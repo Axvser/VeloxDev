@@ -1,4 +1,4 @@
-using VeloxDev.AI.Safety;
+﻿using VeloxDev.AI.Safety;
 using VeloxDev.AI.Workflow.Functions;
 
 namespace VeloxDev.AI.Tools;
@@ -15,8 +15,14 @@ public sealed record AgentToolDescriptor
     /// <summary>Where the tool comes from.</summary>
     public AgentToolSource Source { get; init; } = new(AgentToolSourceKind.Workflow);
 
-    /// <summary>What category the permission policy judges the tool in.</summary>
-    public AgentActionCategory PermissionCategory { get; init; }
+    /// <summary>
+    /// Permission bits required to call this tool. <see cref="AgentPermissions.None"/> means hidden from the
+    /// Agent through every channel; every visible tool must declare a non-zero requirement.
+    /// </summary>
+    public AgentPermissions RequiredPermissions { get; init; } = AgentPermissions.None;
+
+    /// <summary>Whether this tool is hidden from the Agent surface.</summary>
+    public bool IsHiddenFromAgent => RequiredPermissions == AgentPermissions.None;
 
     /// <summary>Which call budget the tool spends.</summary>
     public AgentToolBudgetBucket BudgetBucket { get; init; }

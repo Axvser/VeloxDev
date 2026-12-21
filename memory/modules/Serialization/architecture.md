@@ -50,9 +50,9 @@
 跨程序集的条目**分两种，只有一种会重复**：
 
 - **非泛型类型只有声明方能发**（`Base/VeloxJsonModel.cs` 的 `IsWritableType`，判据是 `DeclaredIn`）—— 消费方走到它也只是运行期去注册表里查声明方已经登记好的那份，自己不注册。不会重复。
-- **封闭泛型两边都可能发**：`SlotEnumerator<>` 的定义在 Core，而 `SlotEnumerator<Demo.ViewModels.SlotViewModel>` 只有见过它的 Lib 命名得出来；反过来 Core 也发得出 `SlotEnumerator<SlotDefaultViewModel>`。当实参对两边都可见时，同一个 `Type` 就会两次到达注册处。
+- **封闭泛型两边都可能发**：`SlotEnumerator<>` 的定义在 Core，而 `SlotEnumerator<Demo.ViewModels.SlotViewModel>` 只有见过它的 Lib 命名得出来；反过来 Core 也发得出 `SlotEnumerator<SlotDefaultViewModel>`。当实参对两边都可见时，同一个 `Type` 就会两次到达注册处。**声明方先生成时**会在生成文件顶部写出 `[assembly: VeloxJsonGeneratedType(typeof(...))]`（只含声明在本程序集、外部可见的封闭泛型）；消费方生成器的 `ReadGeneratedTypes` 读取引用程序集的这组标记，`Take` 遇到已标记的外部封闭泛型时跳过条目。声明方未生成该实例（无标记）时，消费方仍生成；此时运行期归属规则保底。
 
-注册处因此有一条**归属规则**（`VeloxJsonRegistry.cs`）：**声明方的注册永远写得上；消费方只在还没有条目时写得上**。`RegisterWriter` / `RegisterReader` **收一个 `declaresType` 参数**，由生成的注册代码给出。
+注册处因此有一条**归属规则**（`VeloxJsonRegistry.cs`）：**声明方的注册永远写得上；消费方只在还没有条目时写得上**。`VeloxJsonRegistry.Register(VeloxJsonTypeRegistration[], VeloxJsonContainerRegistration[])` 是唯一注册入口，每个 `VeloxJsonTypeRegistration` 带 `DeclaresType` 标志；生成的 `[ModuleInitializer]` 整个程序集一次加锁、一次快照复制、一次发布。逐条套用归属规则，名称与容器工厂重复时写入同一值。
 
 **为什么必须说出来**：从 `implementation.GetType().Assembly == type.Assembly` 推断没有东西强制；读写器类一旦发到公共程序集，判断就静默反向，且没有测试会红。
 
@@ -60,11 +60,11 @@
 
 **这条事实在生成器里只算一处**：`VeloxJsonModel.DeclaredIn(symbol, assembly)` —— `IsWritableType`（够不够格进闭世界）与新加的 `VeloxJsonType.DeclaredHere`（谁是声明方）共用它，写两遍就会漂。`Writers/VeloxJsonCodeWriter.cs` 的注册块把它转成 `declaresType: true/false` 发出去。
 
-**两半各有守卫**：`RegistryOwnershipTests` 钉规则（声明方覆盖、消费方不覆盖、消费方在无人认领时能写上），`RegistrationOwnershipEmissionTests` 钉**产物里那个 flag** —— 走 `GeneratorProbe` 拿生成文本，断言探针自己声明的类型是 `true`、只是命名的封闭泛型是 `false`。
+**两半各有守卫**：`RegistryOwnershipTests` 钉规则（声明方覆盖、消费方不覆盖、消费方在无人认领时能写上、批量入口同规则），`RegistrationOwnershipEmissionTests` 钉**产物里的批量注册与归属 flag、声明方标记、消费方跳过已标记封闭泛型** —— 走 `GeneratorProbe` 拿生成文本与内存引用程序集验证。
 
-`RegisterName` / `RegisterContainerFactory` **没有**加同一条：名字由类型自身的程序集与实参拼出，工厂是同一个构造表达式，重复写的就是同一份。
+名称与容器工厂没有归属标志：名字由类型自身的程序集与实参拼出，工厂是同一个构造表达式，重复写的就是同一份。
 
-> ⚠ **生成物与 Core 必须同版本**：两个注册方法多了一个必填参数，旧的 `.g.cs` 调新的 Core 编不过。耦合在 [extension.md](extension.md) §二 的联动清单里。当前各程序集的注册集合两两不相交，规则只在真的重复时才动作。
+> ⚠ **生成物与 Core 必须同版本**：批量注册入口、注册类型与 `VeloxJsonGeneratedTypeAttribute` 在 Core 定义；旧 `.g.cs` 仍兼容单条注册方法，新 `.g.cs` 依赖新 Core。耦合在 [extension.md](extension.md) §二 的联动清单里。
 
 ### 闭世界里的第二个开关：成员不只有默认规则
 
