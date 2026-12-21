@@ -95,7 +95,7 @@
 同一个模式在 `PipelineDispatch.RunOnContextAsync` 里复现，注释说明了为什么**不能**用阻塞式 `Send`：工具体自己可能在 UI 线程上，阻塞式投递会**死锁**。（对比：`Agent/Skills/SkillScope.cs` 的 `RunOnUI` 用的就是阻塞 `Send`；技能刷新是纯 UI 侧操作，不在工具体内。）
 `TrackedAIFunction` 与 `PermissionGatedAIFunction` 都用它把整段调用投到宿主上下文。
 
-**同步上下文解析是延迟的** —— `ToolPipeline.MarshalTo` 是 `Func<SynchronizationContext?>`（`WorkflowAgentToolkit.Tools` 传入 `() => _scope.UIContext`）。理由：宿主完全可能在 toolkit 已经建好**之后**才调 `SetSynchronizationContext`。
+**同步上下文解析是延迟的** —— `ToolPipeline.MarshalTo` 是 `Func<SynchronizationContext?>`（`WorkflowAgentToolkit.Tools` 传入 `() => _scope.UIContext`），宿主在 toolkit 建好**之后**调 `SetSynchronizationContext` 仍生效。未显式设置时，首次解析依次取图作用域的 `IAgentSynchronizationContextProvider`、`IWorkflowHostContext.HostContext`（`TreeHelper<T>` 在 `Install` 捕获的安装上下文）、`WorkflowAgentScope` 构造时的 `SynchronizationContext.Current`；`SetSynchronizationContext(null)` 关闭自动解析。
 
 ---
 
