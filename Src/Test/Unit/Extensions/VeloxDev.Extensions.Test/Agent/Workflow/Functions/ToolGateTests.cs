@@ -99,6 +99,19 @@ public class ToolGateTests
     }
 
     [TestMethod]
+    public void DirtyMarking_RunsEvenWhenTheToolCallCallbackThrows()
+    {
+        var (scope, helper) = NewScope();
+        scope.SetToolCallCallback(_ => throw new InvalidOperationException("callback boom"));
+
+        var result = WorkflowToolInvoker.Invoke(scope, "ListNodes");
+
+        Assert.AreEqual("[]", result, "the throwing callback must not replace the tool's own result");
+        Assert.AreEqual(1, helper.DirtyMarks,
+            "dirty marking belongs to the tool wrapper, before and independent of reporting callbacks");
+    }
+
+    [TestMethod]
     public async Task UngatedTool_IsTheOnlyCallThatRunsWhileTheGateIsHeld()
     {
         var (scope, _) = NewScope();

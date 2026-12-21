@@ -153,7 +153,7 @@ public sealed class DefaultNodeDriver : INodeDriver
             IDisposable? ambient = null;
             if (useTransactions)
             {
-                scope = await coordinator!.BeginAsync(transactionCoordinates, ct).ConfigureAwait(false);
+                scope = await coordinator!.BeginAsync(transactionCoordinates, ct);
                 if (scope.IsReplay)
                 {
                     return new NodeDriveResult(scope.ReplayResult, null, false, null)
@@ -207,11 +207,11 @@ public sealed class DefaultNodeDriver : INodeDriver
                         if (clean)
                         {
                             scope.SetResult(result);
-                            await coordinator!.CommitAsync(scope, ct).ConfigureAwait(false);
+                            await coordinator!.CommitAsync(scope, ct);
                         }
                         else
                         {
-                            await coordinator!.RollbackAsync(scope, CancellationToken.None).ConfigureAwait(false);
+                            await coordinator!.RollbackAsync(scope, CancellationToken.None);
                         }
                     }
 
@@ -232,7 +232,7 @@ public sealed class DefaultNodeDriver : INodeDriver
                 }
                 catch (OperationCanceledException)
                 {
-                    if (scope is not null) await RollbackQuietlyAsync(coordinator!, scope).ConfigureAwait(false);
+                    if (scope is not null) await RollbackQuietlyAsync(coordinator!, scope);
                     RuntimeEngine.ObserveComponent(context, PipelineObservationKind.NodeCancelled, node);
                     throw;   // 取消从不重试
                 }
@@ -260,7 +260,7 @@ public sealed class DefaultNodeDriver : INodeDriver
                 catch (Exception ex)
                 {
                     // 节点失败 / 准备失败 / 超时：先回滚这次尝试，再走原有的重试与上报路径。
-                    if (scope is not null) await RollbackQuietlyAsync(coordinator!, scope).ConfigureAwait(false);
+                    if (scope is not null) await RollbackQuietlyAsync(coordinator!, scope);
 
                     failures++;
                     var elapsed = ElapsedSince(startedAt);
@@ -305,7 +305,7 @@ public sealed class DefaultNodeDriver : INodeDriver
     {
         try
         {
-            await coordinator.RollbackAsync(scope, CancellationToken.None).ConfigureAwait(false);
+            await coordinator.RollbackAsync(scope, CancellationToken.None);
         }
         catch (TransactionDecisionRecordedException)
         {
@@ -323,8 +323,7 @@ public sealed class DefaultNodeDriver : INodeDriver
         var response = await NodeFreeModeDispatch
             .ReceiveAsync(
                 node, signal, RuntimeEngine.RuntimeSignalContext(signal, node, context),
-                RuntimeEngine.SignalPortOf(context), ct)
-            .ConfigureAwait(false);
+                RuntimeEngine.SignalPortOf(context), ct);
 
         if (response.Handled) return response.Value;
 
@@ -355,10 +354,10 @@ public sealed class DefaultNodeDriver : INodeDriver
             ? ReceiveAsyncViaEngineAsync(node, context, nodeCts.Token)
             : scheduler.RunAsync(token => ReceiveAsyncViaEngineAsync(node, context, token), nodeCts.Token);
         var delay = Task.Delay(timeout, ct);
-        var completed = await Task.WhenAny(receive, delay).ConfigureAwait(false);
+        var completed = await Task.WhenAny(receive, delay);
 
         if (ReferenceEquals(completed, receive))
-            return await receive.ConfigureAwait(false);
+            return await receive;
 
         if (ct.IsCancellationRequested)
             throw new OperationCanceledException(ct);

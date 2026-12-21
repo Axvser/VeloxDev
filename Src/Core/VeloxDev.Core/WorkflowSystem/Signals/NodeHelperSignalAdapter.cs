@@ -45,12 +45,12 @@ public sealed class NodeHelperSignalAdapter : IEngineSignalHandler
         switch (context.Signal)
         {
             case PipelineObservedSignal observed:
-                return await ObserveAsync(observed.Observation, cancellationToken).ConfigureAwait(false);
+                return await ObserveAsync(observed.Observation, cancellationToken);
 
             // 接收即执行：返回 null 也是一次已完成的驱动，不能当作未处理。
             case ReceiveSignal receive:
                 return EngineSignalResult.Ok(
-                    await _helper.ReceiveAsync(receive.Context, cancellationToken).ConfigureAwait(false));
+                    await _helper.ReceiveAsync(receive.Context, cancellationToken));
         }
 
         if (_freeMode is null)
@@ -61,27 +61,27 @@ public sealed class NodeHelperSignalAdapter : IEngineSignalHandler
             case CompileValidateEdgeSignal compile:
                 return Handled(await _freeMode
                     .ValidateEdgeAsync(compile.Sender, compile.Receiver, compile.Value, cancellationToken)
-                    .ConfigureAwait(false));
+                    );
 
             case RuntimeValidateEdgeSignal runtime:
                 return Handled(await _freeMode
                     .ValidateEdgeAsync(runtime.Sender, runtime.Receiver, runtime.Value, cancellationToken)
-                    .ConfigureAwait(false));
+                    );
 
             case ResolveRedirectSignal redirect:
                 return Handled(await _freeMode
-                    .ResolveRedirectAsync(redirect.Context, cancellationToken).ConfigureAwait(false));
+                    .ResolveRedirectAsync(redirect.Context, cancellationToken));
 
             case ProvideRouterContextSignal:
-                return Handled(await _freeMode.GetRouteTableAsync(cancellationToken).ConfigureAwait(false));
+                return Handled(await _freeMode.GetRouteTableAsync(cancellationToken));
 
             case CompileResolveRouteKeySignal compileKey:
                 return Handled(await _freeMode
-                    .ResolveRouteKeyAsync(compileKey.Payload, cancellationToken).ConfigureAwait(false));
+                    .ResolveRouteKeyAsync(compileKey.Payload, cancellationToken));
 
             case RuntimeResolveRouteKeySignal runtimeKey:
                 return Handled(await _freeMode
-                    .ResolveRouteKeyAsync(runtimeKey.Payload, cancellationToken).ConfigureAwait(false));
+                    .ResolveRouteKeyAsync(runtimeKey.Payload, cancellationToken));
 
             case ProvideJoinPolicySignal:
                 return Handled(_freeMode.GetJoinPolicy());
@@ -100,7 +100,7 @@ public sealed class NodeHelperSignalAdapter : IEngineSignalHandler
     {
         if (_freeMode is null) return EngineSignalResult.NotHandled;
 
-        await _freeMode.OnPipelineObservedAsync(observation, cancellationToken).ConfigureAwait(false);
+        await _freeMode.OnPipelineObservedAsync(observation, cancellationToken);
         return EngineSignalResult.Ok();
     }
 

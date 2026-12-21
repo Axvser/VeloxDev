@@ -21,7 +21,7 @@ public sealed partial class CompilerViewModel : IPlanCompiler
             this, request.Node, routeKeyResolver, configureContext);
 
         var topology = await BuildPlanTopologyAsync(
-            request.Node, request.Role, routeKeyResolver, configureContext, ct).ConfigureAwait(false);
+            request.Node, request.Role, routeKeyResolver, configureContext, ct);
         var analysis = ResolveAnalyzer().Analyze(topology, options);
 
         var diagnostics = new List<PlanDiagnostic>(analysis.Diagnostics);
@@ -44,15 +44,14 @@ public sealed partial class CompilerViewModel : IPlanCompiler
 
         // 请求的模式永远胜过检测结果（分析器已把不可能的请求记成错误）；Auto 用检测到的模式。
         var mode = options.RequestedMode ?? analysis.Mode;
-        return await EmitPlanAsync(analysis, mode, options, ct).ConfigureAwait(false);
+        return await EmitPlanAsync(analysis, mode, options, ct);
     }
 
     private async Task<CompiledGraph> EmitPlanAsync(
         GraphAnalysis analysis, GraphMode mode, WorkflowCompileOptions options, CancellationToken ct)
     {
         var graph = await GraphPlanEmitter
-            .EmitAsync(analysis, mode, options, signalPort, ct)
-            .ConfigureAwait(false);
+            .EmitAsync(analysis, mode, options, signalPort, ct);
 
         NotifyPlanCompiled(graph);
         return graph;
@@ -79,13 +78,13 @@ public sealed partial class CompilerViewModel : IPlanCompiler
                     ConfigureContext: configureContext,
                     SignalPort: signalPort,
                     Services: compileServices),
-                ct).ConfigureAwait(false);
+                ct);
         }
 
         if (role != CompileRole.Terminal)
             throw new ArgumentOutOfRangeException(nameof(role), role, null);
 
-        var cone = await BuildAncestorConeAsync(node, ct).ConfigureAwait(false);
+        var cone = await BuildAncestorConeAsync(node, ct);
         var entries = cone.Nodes
             .Where(n => !cone.InConePredecessors.TryGetValue(n, out var predecessors) || predecessors.Count == 0)
             .ToList();
@@ -100,7 +99,7 @@ public sealed partial class CompilerViewModel : IPlanCompiler
                 ConfigureContext: configureContext,
                 SignalPort: signalPort,
                 Services: compileServices),
-            ct).ConfigureAwait(false);
+            ct);
     }
 
     // 通用计划也要给节点发一次 NodeCompiled / NodeJoinRegistered，旧读者（徽标、诊断）在每种模式下都能收到。

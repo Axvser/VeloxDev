@@ -110,11 +110,11 @@ public sealed class AgentPipeline
         // 会话转发先于 stages，且自身吞掉异常：一个坏 sink 不能改变事件的传递。
         if (SessionRouter is { } router)
         {
-            try { await router.PublishEventAsync(agentEvent, cancellationToken).ConfigureAwait(false); }
+            try { await router.PublishEventAsync(agentEvent, cancellationToken); }
             catch { /* session forwarding is best-effort */ }
         }
 
-        await InvokeAsync(0, agentEvent, cancellationToken).ConfigureAwait(false);
+        await InvokeAsync(0, agentEvent, cancellationToken);
     }
 
     // Index-passing rather than a mutable cursor in a closure: a stage that publishes a second event must
@@ -132,7 +132,7 @@ public sealed class AgentPipeline
             await stage.OnEventAsync(
                 agentEvent,
                 next => InvokeAsync(index + 1, next, cancellationToken),
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken);
         }
         catch (Exception ex)
         {

@@ -381,6 +381,47 @@ public class TreeHelperTickTests
         }
     }
 
+    [TestMethod]
+    public void AnOffThreadCollectionChange_DefersTheVisibleSetUpdateToTheHostContext()
+    {
+        using var ui = new PumpContext();
+        TreeDefaultViewModel tree = null!;
+        TreeHelper<TreeDefaultViewModel> helper = null!;
+
+        ui.Invoke(() =>
+        {
+            tree = new TreeDefaultViewModel();
+            helper = new TreeHelper<TreeDefaultViewModel>(cellSize: 100);
+            tree.SetHelper(helper);
+            helper.Viewport = new Viewport(0, 0, 400, 400);
+        });
+
+        var collectionChanges = new ConcurrentBag<int>();
+        helper.VisibleItems.CollectionChanged += (_, _) => collectionChanges.Add(Environment.CurrentManagedThreadId);
+
+        var node = NewNode(tree, 10, 10);
+        tree.Nodes.Add(node);   // 刻意从测试线程改集合
+
+        var timeout = Stopwatch.StartNew();
+        var visible = false;
+        while (!visible && timeout.Elapsed < TimeSpan.FromSeconds(3))
+        {
+            Thread.Sleep(20);
+            ui.Invoke(() => visible = helper.VisibleItems.Contains(node));
+        }
+
+        var threads = collectionChanges.ToArray();
+        ui.Invoke(() => helper.Uninstall(tree));
+
+        Assert.IsTrue(visible, "the tick must schedule the pass that adds the new node to the visible set");
+        Assert.IsNotEmpty(threads, "the visible set changed");
+        foreach (var threadId in threads)
+        {
+            Assert.AreEqual(ui.ThreadId, threadId,
+                "a collection change made off the host thread must not touch the bound visible set on the mutating thread");
+        }
+    }
+
     private static NodeDefaultViewModel NewNode(TreeDefaultViewModel tree, double left, double top)
         => new()
         {

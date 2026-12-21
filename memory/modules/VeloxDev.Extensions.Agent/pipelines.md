@@ -92,7 +92,8 @@
 
 **片段是攒够了才 post 的，不是逐片段 post**：`TextPipeline` 持有开着的那条条目的尾巴，每满 `FlushThreshold`（1024 字符）或遇到边界（新回合、工具调用、回合结束）才写一次。所以 dispatcher 往返从「每 token 一次」降到「每千字节一次」——实测 5,000 个 8 字节片段：post 5,000 → 39 次，该段分配 45 KB/片段 → 1.5 KB/片段。边界处**必须先落地再处理**：工具调用会在下游把开着的条目关掉，攒着的尾巴晚一步就会落进工具调用之后新开的那条。**这正是 `WorkflowAgentScope.Pipeline` 里 TextPipeline 必须排第一的原因**。
 
-同一个模式在 `TrackedAIFunction.RunOnContextAsync` 里复现，注释说明了为什么**不能**用阻塞式 `Send`：工具体自己可能在 UI 线程上，阻塞式投递会**死锁**。（对比：`Agent/Skills/SkillScope.cs` 的 `RunOnUI` 用的就是阻塞 `Send`，因为技能刷新是纯 UI 侧操作、不在工具体内。）
+同一个模式在 `PipelineDispatch.RunOnContextAsync` 里复现，注释说明了为什么**不能**用阻塞式 `Send`：工具体自己可能在 UI 线程上，阻塞式投递会**死锁**。（对比：`Agent/Skills/SkillScope.cs` 的 `RunOnUI` 用的就是阻塞 `Send`；技能刷新是纯 UI 侧操作，不在工具体内。）
+`TrackedAIFunction` 与 `PermissionGatedAIFunction` 都用它把整段调用投到宿主上下文。
 
 **同步上下文解析是延迟的** —— `ToolPipeline.MarshalTo` 是 `Func<SynchronizationContext?>`（`WorkflowAgentToolkit.Tools` 传入 `() => _scope.UIContext`）。理由：宿主完全可能在 toolkit 已经建好**之后**才调 `SetSynchronizationContext`。
 

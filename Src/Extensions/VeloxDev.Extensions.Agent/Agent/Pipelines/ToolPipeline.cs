@@ -94,6 +94,15 @@ public sealed class ToolPipeline(Func<AgentTranscript?>? transcript = null, Func
     internal ValueTask<AgentToolError?> CheckConfirmationAsync(ToolInvocation invocation, CancellationToken cancellationToken)
         => Confirm is null ? new ValueTask<AgentToolError?>((AgentToolError?)null) : Confirm(invocation, cancellationToken);
 
+    // 工具体已尝试执行（完成、失败或取消）后由包装层同步调用；标脏放在这里，不依赖管线事件与宿主回调是否成功。
+    internal Action? AfterExecution { get; set; }
+
+    internal void NotifyAfterExecution()
+    {
+        try { AfterExecution?.Invoke(); }
+        catch { /* 标脏失败不得覆盖这次工具调用的结果或异常 */ }
+    }
+
     /// <inheritdoc />
     public async ValueTask OnEventAsync(
         AgentEvent agentEvent, Func<AgentEvent, ValueTask> next, CancellationToken cancellationToken)
@@ -103,10 +112,9 @@ public sealed class ToolPipeline(Func<AgentTranscript?>? transcript = null, Func
             var context = MarshalTo?.Invoke();
             await PipelineDispatch.RunAsync(
                 context,
-                () => transcript.AddToolCall(completed.ToolName, completed.Result, completed.Outcome))
-                .ConfigureAwait(false);
+                () => transcript.AddToolCall(completed.ToolName, completed.Result, completed.Outcome));
         }
 
-        await next(agentEvent).ConfigureAwait(false);
+        await next(agentEvent);
     }
 }

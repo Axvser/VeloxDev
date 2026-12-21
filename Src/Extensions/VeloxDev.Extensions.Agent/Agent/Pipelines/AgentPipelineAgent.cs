@@ -46,38 +46,38 @@ public sealed class AgentPipelineAgent(AIAgent innerAgent, AgentPipeline pipelin
         IReadOnlyList<ChatMessage> request = messages as IReadOnlyList<ChatMessage> ?? [.. messages];
 
         using var sessionLease = _pipeline.SessionRouter is { } router
-            ? router.Push(await router.CreateContextAsync(session, cancellationToken).ConfigureAwait(false))
+            ? router.Push(await router.CreateContextAsync(session, cancellationToken))
             : null;
         if (_pipeline.SessionRouter is { } inbound)
-            request = await inbound.ProcessInboundAsync(request, cancellationToken).ConfigureAwait(false);
+            request = await inbound.ProcessInboundAsync(request, cancellationToken);
 
         var (prompt, attachments) = LastUserMessage(request);
         var started = Stopwatch.StartNew();
-        await PublishAsync(new AgentTurnStarted(AgentRunKind.Complete, prompt, attachments), cancellationToken).ConfigureAwait(false);
+        await PublishAsync(new AgentTurnStarted(AgentRunKind.Complete, prompt, attachments), cancellationToken);
 
         try
         {
-            var response = await base.RunCoreAsync(request, session, options, cancellationToken).ConfigureAwait(false);
+            var response = await base.RunCoreAsync(request, session, options, cancellationToken);
             if (_pipeline.AsyncTasks is { } asyncTasks)
-                await asyncTasks.WaitForIdleAsync(cancellationToken).ConfigureAwait(false);
+                await asyncTasks.WaitForIdleAsync(cancellationToken);
 
             // The non-streaming path hands back whole messages, so the reasoning is read from their content
             // rather than from updates.
             foreach (var message in response.Messages)
-                await PublishContentsAsync(message.Contents, cancellationToken).ConfigureAwait(false);
+                await PublishContentsAsync(message.Contents, cancellationToken);
 
             started.Stop();
-            await PublishAsync(new AgentTurnCompleted(AgentRunKind.Complete, response.Text, started.Elapsed, response.Usage), cancellationToken).ConfigureAwait(false);
+            await PublishAsync(new AgentTurnCompleted(AgentRunKind.Complete, response.Text, started.Elapsed, response.Usage), cancellationToken);
             return response;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            await PublishAsync(new AgentTurnFaulted(AgentRunKind.Complete, null, cancelled: true), CancellationToken.None).ConfigureAwait(false);
+            await PublishAsync(new AgentTurnFaulted(AgentRunKind.Complete, null, cancelled: true), CancellationToken.None);
             throw;
         }
         catch (Exception ex)
         {
-            await PublishAsync(new AgentTurnFaulted(AgentRunKind.Complete, ex, cancelled: false), CancellationToken.None).ConfigureAwait(false);
+            await PublishAsync(new AgentTurnFaulted(AgentRunKind.Complete, ex, cancelled: false), CancellationToken.None);
             throw;
         }
     }
@@ -93,14 +93,14 @@ public sealed class AgentPipelineAgent(AIAgent innerAgent, AgentPipeline pipelin
         IReadOnlyList<ChatMessage> request = messages as IReadOnlyList<ChatMessage> ?? [.. messages];
 
         using var sessionLease = _pipeline.SessionRouter is { } router
-            ? router.Push(await router.CreateContextAsync(session, cancellationToken).ConfigureAwait(false))
+            ? router.Push(await router.CreateContextAsync(session, cancellationToken))
             : null;
         if (_pipeline.SessionRouter is { } inbound)
-            request = await inbound.ProcessInboundAsync(request, cancellationToken).ConfigureAwait(false);
+            request = await inbound.ProcessInboundAsync(request, cancellationToken);
 
         var (prompt, attachments) = LastUserMessage(request);
         var started = Stopwatch.StartNew();
-        await PublishAsync(new AgentTurnStarted(AgentRunKind.Streaming, prompt, attachments), cancellationToken).ConfigureAwait(false);
+        await PublishAsync(new AgentTurnStarted(AgentRunKind.Streaming, prompt, attachments), cancellationToken);
 
         var failed = false;
 
@@ -117,22 +117,22 @@ public sealed class AgentPipelineAgent(AIAgent innerAgent, AgentPipeline pipelin
                 AgentResponseUpdate current;
                 try
                 {
-                    if (!await updates.MoveNextAsync().ConfigureAwait(false)) break;
+                    if (!await updates.MoveNextAsync()) break;
                     current = updates.Current;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
-                    await PublishAsync(new AgentTurnFaulted(AgentRunKind.Streaming, null, cancelled: true), CancellationToken.None).ConfigureAwait(false);
+                    await PublishAsync(new AgentTurnFaulted(AgentRunKind.Streaming, null, cancelled: true), CancellationToken.None);
                     throw;
                 }
                 catch (Exception ex)
                 {
                     failed = true;
-                    await PublishAsync(new AgentTurnFaulted(AgentRunKind.Streaming, ex, cancelled: false), CancellationToken.None).ConfigureAwait(false);
+                    await PublishAsync(new AgentTurnFaulted(AgentRunKind.Streaming, ex, cancelled: false), CancellationToken.None);
                     throw;
                 }
 
-                await PublishContentsAsync(current.Contents, cancellationToken).ConfigureAwait(false);
+                await PublishContentsAsync(current.Contents, cancellationToken);
                 yield return current;
             }
 
@@ -140,18 +140,18 @@ public sealed class AgentPipelineAgent(AIAgent innerAgent, AgentPipeline pipelin
             {
                 try
                 {
-                    await asyncTasks.WaitForIdleAsync(cancellationToken).ConfigureAwait(false);
+                    await asyncTasks.WaitForIdleAsync(cancellationToken);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     failed = true;
-                    await PublishAsync(new AgentTurnFaulted(AgentRunKind.Streaming, null, cancelled: true), CancellationToken.None).ConfigureAwait(false);
+                    await PublishAsync(new AgentTurnFaulted(AgentRunKind.Streaming, null, cancelled: true), CancellationToken.None);
                     throw;
                 }
                 catch (Exception ex)
                 {
                     failed = true;
-                    await PublishAsync(new AgentTurnFaulted(AgentRunKind.Streaming, ex, cancelled: false), CancellationToken.None).ConfigureAwait(false);
+                    await PublishAsync(new AgentTurnFaulted(AgentRunKind.Streaming, ex, cancelled: false), CancellationToken.None);
                     throw;
                 }
             }
@@ -163,7 +163,7 @@ public sealed class AgentPipelineAgent(AIAgent innerAgent, AgentPipeline pipelin
             // entry open — the next turn's first fragment would then be appended into the abandoned bubble.
             started.Stop();
             if (!failed)
-                await PublishAsync(new AgentTurnCompleted(AgentRunKind.Streaming, null, started.Elapsed), CancellationToken.None).ConfigureAwait(false);
+                await PublishAsync(new AgentTurnCompleted(AgentRunKind.Streaming, null, started.Elapsed), CancellationToken.None);
         }
     }
 
@@ -180,21 +180,21 @@ public sealed class AgentPipelineAgent(AIAgent innerAgent, AgentPipeline pipelin
             switch (content)
             {
                 case TextReasoningContent reasoning when !string.IsNullOrEmpty(reasoning.Text):
-                    await PublishAsync(new AgentReasoningDelta(reasoning.Text), cancellationToken).ConfigureAwait(false);
+                    await PublishAsync(new AgentReasoningDelta(reasoning.Text), cancellationToken);
                     break;
 
                 case TextContent text when !string.IsNullOrEmpty(text.Text):
-                    await PublishAsync(new AgentTextDelta(text.Text), cancellationToken).ConfigureAwait(false);
+                    await PublishAsync(new AgentTextDelta(text.Text), cancellationToken);
                     break;
 
                 case UsageContent usage when usage.Details is { } details:
-                    await PublishAsync(new AgentUsageReported(details), cancellationToken).ConfigureAwait(false);
+                    await PublishAsync(new AgentUsageReported(details), cancellationToken);
                     break;
 
                 case DataContent:
                 case UriContent:
                     if (AgentAttachment.TryFromContent(content, out var attachment))
-                        await PublishAsync(new AgentMediaReceived(attachment, content), cancellationToken).ConfigureAwait(false);
+                        await PublishAsync(new AgentMediaReceived(attachment, content), cancellationToken);
                     break;
             }
         }

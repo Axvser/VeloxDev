@@ -17,9 +17,9 @@ namespace VeloxDev.AI;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The tool body deliberately contains no <c>ConfigureAwait(false)</c>: a posted callback runs with the
-/// dispatcher installed as <see cref="SynchronizationContext.Current"/>, and the work after an await must stay on
-/// the thread the components are bound to.
+/// The whole marshalled call deliberately contains no <c>ConfigureAwait(false)</c>: a posted callback runs with the
+/// dispatcher installed as <see cref="SynchronizationContext.Current"/>, and the pre-body gates, the tool body and
+/// the post-body reporting must all stay on the thread the components are bound to.
 /// </para>
 /// <para>
 /// Descriptor drives every gate: permission category, source, tree-gate participation and budget bucket come from
@@ -42,10 +42,10 @@ internal sealed class TrackedAIFunction(
         var uiContext = _tools.ResolveContext();
         if (uiContext is not null && !ReferenceEquals(uiContext, SynchronizationContext.Current))
         {
-            return await RunOnContextAsync(uiContext, cancellationToken,
-                () => InvokeCoreInnerAsync(arguments, cancellationToken)).ConfigureAwait(false);
+            return await PipelineDispatch.RunOnContextAsync(uiContext, cancellationToken,
+                () => InvokeCoreInnerAsync(arguments, cancellationToken));
         }
-        return await InvokeCoreInnerAsync(arguments, cancellationToken).ConfigureAwait(false);
+        return await InvokeCoreInnerAsync(arguments, cancellationToken);
     }
 
     private async ValueTask<object?> InvokeCoreInnerAsync(
@@ -67,8 +67,8 @@ internal sealed class TrackedAIFunction(
                     $"Tool '{Name}' interception failed: {ex.Message}");
                 var message = Envelope(error);
                 await sessionRouter.ReportToolResultAsync(
-                    invocation, message, AgentToolOutcome.Failed, TimeSpan.Zero, ex, cancellationToken).ConfigureAwait(false);
-                await ReportAsync(message, AgentToolOutcome.Failed, TimeSpan.Zero, false, cancellationToken).ConfigureAwait(false);
+                    invocation, message, AgentToolOutcome.Failed, TimeSpan.Zero, ex, cancellationToken);
+                await ReportAsync(message, AgentToolOutcome.Failed, TimeSpan.Zero, false, cancellationToken);
                 return message;
             }
         }
@@ -78,8 +78,8 @@ internal sealed class TrackedAIFunction(
             var message = Envelope(refusal);
             if (_tools.SessionRouter is { } refusalRouter)
                 await refusalRouter.ReportToolResultAsync(
-                    invocation, message, AgentToolOutcome.Refused, TimeSpan.Zero, null, cancellationToken).ConfigureAwait(false);
-            await ReportAsync(message, AgentToolOutcome.Refused, TimeSpan.Zero, false, cancellationToken).ConfigureAwait(false);
+                    invocation, message, AgentToolOutcome.Refused, TimeSpan.Zero, null, cancellationToken);
+            await ReportAsync(message, AgentToolOutcome.Refused, TimeSpan.Zero, false, cancellationToken);
             return message;
         }
 
@@ -88,21 +88,21 @@ internal sealed class TrackedAIFunction(
             var message = Envelope(denial);
             if (_tools.SessionRouter is { } denialRouter)
                 await denialRouter.ReportToolResultAsync(
-                    invocation, message, AgentToolOutcome.Refused, TimeSpan.Zero, null, cancellationToken).ConfigureAwait(false);
-            await ReportAsync(message, AgentToolOutcome.Refused, TimeSpan.Zero, false, cancellationToken).ConfigureAwait(false);
+                    invocation, message, AgentToolOutcome.Refused, TimeSpan.Zero, null, cancellationToken);
+            await ReportAsync(message, AgentToolOutcome.Refused, TimeSpan.Zero, false, cancellationToken);
             return message;
         }
 
         IDisposable? lease = null;
         try
         {
-            lease = await EnterGateAsync(cancellationToken).ConfigureAwait(false);
+            lease = await EnterGateAsync(cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             await ReportAsync(
                 Envelope(new AgentToolError(AgentToolErrorCodes.Cancelled, "The tool call was cancelled before it started.")),
-                AgentToolOutcome.Cancelled, TimeSpan.Zero, false, CancellationToken.None).ConfigureAwait(false);
+                AgentToolOutcome.Cancelled, TimeSpan.Zero, false, CancellationToken.None);
             throw;
         }
         catch (Exception ex)
@@ -111,8 +111,8 @@ internal sealed class TrackedAIFunction(
                 AgentToolErrorCodes.Unexpected, $"Tool '{Name}' could not enter the tree gate: {ex.Message}"));
             if (_tools.SessionRouter is { } gateFailureRouter)
                 await gateFailureRouter.ReportToolResultAsync(
-                    invocation, message, AgentToolOutcome.Failed, TimeSpan.Zero, ex, cancellationToken).ConfigureAwait(false);
-            await ReportAsync(message, AgentToolOutcome.Failed, TimeSpan.Zero, false, CancellationToken.None).ConfigureAwait(false);
+                    invocation, message, AgentToolOutcome.Failed, TimeSpan.Zero, ex, cancellationToken);
+            await ReportAsync(message, AgentToolOutcome.Failed, TimeSpan.Zero, false, CancellationToken.None);
             return message;
         }
 
@@ -125,18 +125,25 @@ internal sealed class TrackedAIFunction(
                     new AgentToolError(AgentToolErrorCodes.Cancelled, "The tool call was cancelled before it started."));
                 if (_tools.SessionRouter is { } cancelRouter)
                     await cancelRouter.ReportToolResultAsync(
-                        invocation, cancelled, AgentToolOutcome.Cancelled, TimeSpan.Zero, null, cancellationToken).ConfigureAwait(false);
-                await ReportAsync(cancelled, AgentToolOutcome.Cancelled, TimeSpan.Zero, false, CancellationToken.None).ConfigureAwait(false);
+                        invocation, cancelled, AgentToolOutcome.Cancelled, TimeSpan.Zero, null, cancellationToken);
+                await ReportAsync(cancelled, AgentToolOutcome.Cancelled, TimeSpan.Zero, false, CancellationToken.None);
                 throw new OperationCanceledException(cancellationToken);
             }
 
             if (_pipeline is not null)
-                await _pipeline.PublishAsync(new AgentToolCallStarted(Name), cancellationToken).ConfigureAwait(false);
+                await _pipeline.PublishAsync(new AgentToolCallStarted(Name), cancellationToken);
 
             object? result;
             try
             {
-                result = await base.InvokeCoreAsync(arguments, cancellationToken);
+                try
+                {
+                    result = await base.InvokeCoreAsync(arguments, cancellationToken);
+                }
+                finally
+                {
+                    _tools.NotifyAfterExecution();
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -145,8 +152,8 @@ internal sealed class TrackedAIFunction(
                     new AgentToolError(AgentToolErrorCodes.Cancelled, $"Tool '{Name}' was cancelled."));
                 if (_tools.SessionRouter is { } bodyCancelRouter)
                     await bodyCancelRouter.ReportToolResultAsync(
-                        invocation, cancelled, AgentToolOutcome.Cancelled, elapsed.Elapsed, null, cancellationToken).ConfigureAwait(false);
-                await ReportAsync(cancelled, AgentToolOutcome.Cancelled, elapsed.Elapsed, true, CancellationToken.None).ConfigureAwait(false);
+                        invocation, cancelled, AgentToolOutcome.Cancelled, elapsed.Elapsed, null, cancellationToken);
+                await ReportAsync(cancelled, AgentToolOutcome.Cancelled, elapsed.Elapsed, true, CancellationToken.None);
                 throw;
             }
             catch (AgentToolException ex)
@@ -155,8 +162,8 @@ internal sealed class TrackedAIFunction(
                 var message = Envelope(ex.Error);
                 if (_tools.SessionRouter is { } expectedFailureRouter)
                     await expectedFailureRouter.ReportToolResultAsync(
-                        invocation, message, AgentToolOutcome.Failed, elapsed.Elapsed, ex, cancellationToken).ConfigureAwait(false);
-                await ReportAsync(message, AgentToolOutcome.Failed, elapsed.Elapsed, true, cancellationToken).ConfigureAwait(false);
+                        invocation, message, AgentToolOutcome.Failed, elapsed.Elapsed, ex, cancellationToken);
+                await ReportAsync(message, AgentToolOutcome.Failed, elapsed.Elapsed, true, cancellationToken);
                 return message;
             }
             catch (Exception ex)
@@ -166,8 +173,8 @@ internal sealed class TrackedAIFunction(
                     AgentToolErrorCodes.Unexpected, $"Tool '{Name}' threw an unhandled exception: {ex.Message}"));
                 if (_tools.SessionRouter is { } failureRouter)
                     await failureRouter.ReportToolResultAsync(
-                        invocation, message, AgentToolOutcome.Failed, elapsed.Elapsed, ex, cancellationToken).ConfigureAwait(false);
-                await ReportAsync(message, AgentToolOutcome.Failed, elapsed.Elapsed, true, cancellationToken).ConfigureAwait(false);
+                        invocation, message, AgentToolOutcome.Failed, elapsed.Elapsed, ex, cancellationToken);
+                await ReportAsync(message, AgentToolOutcome.Failed, elapsed.Elapsed, true, cancellationToken);
                 return message;
             }
 
@@ -175,8 +182,8 @@ internal sealed class TrackedAIFunction(
             elapsed.Stop();
             if (_tools.SessionRouter is { } successRouter)
                 result = await successRouter.AfterToolAsync(
-                    invocation, result, AgentToolOutcome.Succeeded, elapsed.Elapsed, null, cancellationToken, executed: true).ConfigureAwait(false);
-            await ReportAsync(result?.ToString() ?? string.Empty, AgentToolOutcome.Succeeded, elapsed.Elapsed, true, cancellationToken).ConfigureAwait(false);
+                    invocation, result, AgentToolOutcome.Succeeded, elapsed.Elapsed, null, cancellationToken, executed: true);
+            await ReportAsync(result?.ToString() ?? string.Empty, AgentToolOutcome.Succeeded, elapsed.Elapsed, true, cancellationToken);
             return result;
         }
         finally
@@ -190,11 +197,11 @@ internal sealed class TrackedAIFunction(
         if (!_descriptor.TakesTreeGate) return null;
 
         if (_tools.ToolGate?.Invoke() is { } treeGate)
-            return await treeGate.EnterAsync(Access, cancellationToken).ConfigureAwait(false);
+            return await treeGate.EnterAsync(Access, cancellationToken);
 
         if (_tools.MutationGate?.Invoke() is { } legacyGate)
         {
-            await legacyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await legacyGate.WaitAsync(cancellationToken);
             return new SemaphoreLease(legacyGate);
         }
 
@@ -274,31 +281,4 @@ internal sealed class TrackedAIFunction(
         catch { return value.ToString() ?? string.Empty; }
     }
 
-    private static async ValueTask<T> RunOnContextAsync<T>(
-        SynchronizationContext context, CancellationToken ct, Func<ValueTask<T>> body)
-    {
-        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using (ct.Register(() => tcs.TrySetCanceled(ct)))
-        {
-            context.Post(async _ =>
-            {
-                if (ct.IsCancellationRequested)
-                {
-                    tcs.TrySetCanceled(ct);
-                    return;
-                }
-
-                try
-                {
-                    var result = await body();
-                    tcs.TrySetResult(result);
-                }
-                catch (Exception ex)
-                {
-                    tcs.TrySetException(ex);
-                }
-            }, null);
-            return await tcs.Task.ConfigureAwait(false);
-        }
-    }
 }

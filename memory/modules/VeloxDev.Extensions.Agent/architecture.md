@@ -68,6 +68,7 @@ WorkflowAgentScope                      Agent/Workflow/Scope/WorkflowAgentScope.
                                    ▼
               TrackedAIFunction ──► ToolPipeline.Refuse(CheckInvocation)
                                  └─► 编组到 SynchronizationContext 上跑工具体
+                                       ├─► 工具体 finally ──► ToolPipeline.AfterExecution ──► MarkTreeDirty
                                        └─► AgentToolCallCompleted ──► AccountingStage ──► AccountAsync
                                                                    └─► TextPipeline / ToolPipeline ──► AgentTranscript
 ```
@@ -83,12 +84,12 @@ WorkflowAgentScope                      Agent/Workflow/Scope/WorkflowAgentScope.
 ## 三、一次工具调用的完整流向
 
 1. 模型调用工具。所有工具先由 `WorkflowAgentScope.BuildToolRegistry` 收进 `AgentToolRegistry`，再由 `AgentToolRegistry.SelectTools` 包成 `Agent/TrackedAIFunction.cs` 的 `TrackedAIFunction`；每条注册的 `Function.Name` 必须等于 `Descriptor.Name`，非 `AIFunction` 的自定义/服务器工具在注册阶段以 `AgentToolRegistrationException` 失败。MCP 服务器工具以 `mcp__<encoded-server>__<encoded-tool>` 的 canonical 名注册，`RawName` 保留服务器原名；非 MCP 工具不得占用 `mcp__` 前缀，重名/非法名一律 fail-closed。`ToolInvocation` 持有 `Descriptor` 与 `Arguments`，`Name` / `Category` / `Source` 只是描述符投影。
-2. `TrackedAIFunction` 先把**整段调用**编组到宿主的 `SynchronizationContext`（`TrackedAIFunction.InvokeCoreAsync` → `RunOnContextAsync`）。**工具体里刻意没有 `ConfigureAwait(false)`** —— 加了会把 await 之后的工作挪到线程池，而那正是「连接校验 / `ExecuteNodes` 的第二个节点 / 执行引擎驱动编译链」发生的地方。`AgentToolCallStarted` 在取得树门之后发布，取消等门不会留下没有配对的事件；posted body 开头复查 `ct.IsCancellationRequested`，调用方已看到取消时不进入工具体。
+2. `TrackedAIFunction` 先把**整段调用**编组到宿主的 `SynchronizationContext`（`TrackedAIFunction.InvokeCoreAsync` → `PipelineDispatch.RunOnContextAsync`）。包装层、工具体、工具内等待 helper 与事件管线都不带 `ConfigureAwait(false)`，前置闸门、工具体与后置上报都留在宿主上下文；共享的 `ToolPipeline` 与 `AgentPipeline` 阶段同样保留调用方上下文。`PermissionGatedAIFunction` 走同一个 `PipelineDispatch.RunOnContextAsync`。`AgentToolCallStarted` 在取得树门之后发布，取消等门不会留下没有配对的事件；posted body 开头复查 `ct.IsCancellationRequested`，调用方已看到取消时不进入工具体。
 3. 在编组块内、工具体之前，先跑 `ToolPipeline.CheckRefusal`（`TrackedAIFunction.InvokeCoreInnerAsync`）。拒绝 ⇒ 不跑工具体，直接发 `AgentToolCallCompleted{Refused, Executed=false}` 并返回标准错误信封 `{"status":"error","code":…,"message":…,"details":…}`（`TrackedAIFunction.Envelope`），不计预算、不触 `ToolCalled`。
 4. 若工具没被预算拒绝，再跑 `ToolPipeline.CheckConfirmationAsync`（`TrackedAIFunction.InvokeCoreInnerAsync`）—— 由权限策略判为 `Ask` 的调用才问人（只读 / `Allow` 不问）；拒绝同样按 `Refused` 上报。**这是 `CheckInvocation` 之后的第二道闸**（见 `maf-conformance.md` §三）。
 5. `WorkflowAgentToolkit.CheckInvocation` 按 `ToolInvocation.Descriptor` 判：**`BudgetBucket.None` 的工具只跳过预算（权限仍由 Confirm 钩子评估）** → **`IgnoreToolSwitch` 之外且被宿主关掉的工具** → **权限拒绝（`AgentPermissions` 位未持有或 Deny 规则）** → **根账本上限（子 scope 才有）** → `MaxToolCalls` → 写/读分档上限 → `MaxTokens`（最后；沿 `TokenBudgetParent` 检查各层上限）。预算判定读 `AgentToolDescriptor.BudgetBucket`（`Read` / `Write` / `None`）。`ResetToolCallLimit` 豁免来自自身描述符（`BudgetBucket.None`、`IgnoreToolSwitch`、`IgnoreCategoryFilter`）。调用数预算与记账始终生效（无 Bypass）。子代理授权规则见 `sub-agents.md`。
 6. 工具体跑完或抛错 ⇒ `TrackedAIFunction.ReportAsync` 发 `AgentToolCallCompleted` 带 `Outcome` 与 `Executed`。工具体抛 `AgentToolException` ⇒ `Failed`、`Executed=true`，返回该异常的标准错误信封；未处理异常 ⇒ `Failed`、`code="unexpected"`；工具体内取消（`OperationCanceledException` 且令牌已取消）⇒ `Cancelled`、`Executed=true`，上报后重新抛出；进工体前的取消/闸门拒绝 ⇒ `Executed=false`，不重新抛（工体前取消上报后仍抛 `OperationCanceledException`）。
-7. `AccountingStage`（`WorkflowAgentToolkit.CreateAccountingStage`）只处理 **`Executed: true`** 的 `AgentToolCallCompleted`：`Succeeded`、`Failed`、`Cancelled` 都记账并标脏；仅当 `Bucket != None` 才 `_ledger.Spend(bucket == Read)`（沿账本链上行），发 `RaiseToolCalledAsync(..., Outcome)`，最后 `MarkTreeDirty()`。
+7. 工具体返回或抛错后，`TrackedAIFunction` 的内层 `finally` 立即调用 `ToolPipeline.NotifyAfterExecution()` → `WorkflowAgentToolkit.MarkTreeDirty()`；这一步先于 `CapResult`、`AfterTool` 与 `AgentToolCallCompleted` 上报，宿主回调或阶段抛错都不影响标脏。`AccountingStage`（`WorkflowAgentToolkit.CreateAccountingStage`）只处理 **`Executed: true`** 的 `AgentToolCallCompleted`：`Succeeded`、`Failed`、`Cancelled` 都记账；仅当 `Bucket != None` 才 `_ledger.Spend(bucket == Read)`（沿账本链上行），并发 `RaiseToolCalledAsync(..., Outcome)`。
 8. 事件继续沿 `AgentPipeline` 走到 `TextPipeline` / `ToolPipeline`，写进 `AgentTranscript`。
 
 **为什么工具开关在注册表选择和闸门两处都看同一个描述符：** `SelectTools` 过滤掉被关掉的工具，避免模型看到不可用的图标；`CheckInvocation` 再按同一 `AgentToolDescriptor.IgnoreToolSwitch` / `IsToolEnabled` 拒绝直接调用，于是开关对内置、技能、子代理与 MCP 工具一致生效。`ResetToolCallLimit` 的描述符豁免开关、类别与预算桶，因为它是宿主设的预算的唯一出口。
@@ -132,6 +133,7 @@ WorkflowAgentScope                      Agent/Workflow/Scope/WorkflowAgentScope.
 **超时不能只靠 `catch (OperationCanceledException)`**：`RuntimeEngine` 把取消当作正常结果返回（`outcome = Cancelled`，不抛 OCE），命令层也可能把取消包成异常。等待式入口必须在 `await` 之后检查超时令牌，否则超时被答成 `ok`/`Cancelled`，调用方无法区分用户停止与超时。
 
 两条 `With*` 是宿主的口子：`SetCheckpointStore`（默认给每个 scope 一个内存 store，所以 Continue 开箱可用）与 `SetSessionConfiguration(Action<RuntimeContext>)`（重试策略 / 观察者 / sink / 补偿 / 门 / 检查点，一次配齐）。**填充顺序是契约**：scope 自己的设置 → 宿主钩子 → 工具需要的（门与 store 只在仍是 `null` 时补 ✗ 不覆盖宿主）✓（`WorkflowAgentToolkit.NewSession`）；失败记录与宿主的 sink **并存**（`RecordingErrorSink` 转发 ✓）。
+`NewSession` 还把宿主的 `Observer` 包进 `DirtyMarkingExecutionObserver`：节点成功、失败、重试与 `RunEnded` 时标脏，宿主的 observer 仍被转发。
 
 **宿主侧停止后台运行**：`WorkflowAgentScope.TryStopRun(IRuntimeContext)` 按会话引用在 `WorkflowAgentToolkit._runs` 里找后台运行并 `Cancel`。只有 `StartCompiledWorkflow` / `ContinueCompiledWorkflow` 注册进这张表；等待式 `RunCompiledWorkflow` / `GetNodeResult` 不在表里，返回 `false`（它们的生命周期属于那次工具调用）。宿主 UI 没拿到句柄也能停，靠的就是它自己配置过的那个 `RuntimeContext`。
 
@@ -215,7 +217,7 @@ Agent 的可选 seam 从树绑定的 graph scope 解析，入口是 `AgentServic
 | 想改的东西 | 先打开 |
 |---|---|
 | 工具清单 / 分类 / 某个工具的 JSON 形状 | `Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Main.cs` 的 `BuildToolRegistrations`；单一目录在 `Agent/Tools/AgentToolRegistry.cs`，名称编码在 `Agent/Tools/AgentToolNameEncoding.cs` |
-| 哪些工具算「只读」、脏标记怎么落 | 每个工具的 `AgentToolDescriptor.BudgetBucket`（在 `WorkflowAgentToolkit.BuildToolRegistrations` 等工厂里设置）+ `Agent/Tools/AgentToolRegistry.cs` + `AccountAsync` / `AccountingStage`（标脏见 §三 第 7 步） |
+| 哪些工具算「只读」、脏标记怎么落 | 每个工具的 `AgentToolDescriptor.BudgetBucket`（在 `WorkflowAgentToolkit.BuildToolRegistrations` 等工厂里设置）+ `Agent/Tools/AgentToolRegistry.cs` + `TrackedAIFunction` 内层 finally / `ToolPipeline.AfterExecution` / `MarkTreeDirty`（见 §三 第 7 步）；`AccountAsync` / `AccountingStage` 只记账与回调 |
 | 结果规模（分页、截断信封、全局字符上限、文件通道） | `WorkflowAgentToolkit` 各工具的 `max*` 参数 + `CappedJson`；全局那道在 `TrackedAIFunction.CapResult` / `ToolPipeline.MaxResultChars`（scope：`Config.MaxToolResultChars`）；大文档走 `SaveWorkflowToFile` / `LoadWorkflowFromFile` + `WorkflowFileSandbox` |
 | 低成本读图 / 差分状态 | `GetWorkflowState`（`WorkflowStateTracker.GetWorkflowState` + `Agent/Workflow/State/WorkflowStateProjector.cs`） |
 | 运行结果分页 | `GetCompiledRunStatus(handle, maxDataChars, dataOffset)`；`data` 截断信封里的 `chunk` 是 canonical JSON 文本 |

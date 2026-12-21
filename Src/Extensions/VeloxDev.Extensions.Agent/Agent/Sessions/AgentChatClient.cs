@@ -82,9 +82,9 @@ internal sealed class AgentInterceptingChatClient(
     {
         options = scope.RefreshRunContext(options);
         var request = await router.BeforeChatAsync(
-            messages as IReadOnlyList<ChatMessage> ?? [.. messages], options, cancellationToken).ConfigureAwait(false);
-        var response = await base.GetResponseAsync(request.Messages, request.Options, cancellationToken).ConfigureAwait(false);
-        return await router.AfterChatAsync(request, response, cancellationToken).ConfigureAwait(false);
+            messages as IReadOnlyList<ChatMessage> ?? [.. messages], options, cancellationToken);
+        var response = await base.GetResponseAsync(request.Messages, request.Options, cancellationToken);
+        return await router.AfterChatAsync(request, response, cancellationToken);
     }
 
     public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
@@ -93,13 +93,13 @@ internal sealed class AgentInterceptingChatClient(
     {
         options = scope.RefreshRunContext(options);
         var request = await router.BeforeChatAsync(
-            messages as IReadOnlyList<ChatMessage> ?? [.. messages], options, cancellationToken).ConfigureAwait(false);
+            messages as IReadOnlyList<ChatMessage> ?? [.. messages], options, cancellationToken);
 
         await foreach (var update in base
             .GetStreamingResponseAsync(request.Messages, request.Options, cancellationToken)
-            .WithCancellation(cancellationToken).ConfigureAwait(false))
+            .WithCancellation(cancellationToken))
         {
-            await router.ObserveStreamingAsync(request, update, cancellationToken).ConfigureAwait(false);
+            await router.ObserveStreamingAsync(request, update, cancellationToken);
             yield return update;
         }
     }

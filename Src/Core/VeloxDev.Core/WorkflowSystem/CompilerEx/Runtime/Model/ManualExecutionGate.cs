@@ -72,7 +72,7 @@ public sealed class ManualExecutionGate : IExecutionGate
         var stop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var registration = cancellationToken.Register(() => stop.TrySetResult(true));
 
-        if (await Task.WhenAny(gate.Task, stop.Task).ConfigureAwait(false) == stop.Task)
+        if (await Task.WhenAny(gate.Task, stop.Task) == stop.Task)
             throw new OperationCanceledException(cancellationToken);
     }
 

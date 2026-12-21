@@ -98,9 +98,8 @@ public partial class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNot
     public int MaxToolIterationsPerRequest => Config.MaxToolIterationsPerRequest;
 
     /// <summary>
-    /// Whether the framework marks the tree dirty after a tool call. Always <see langword="true"/>: the toolkit
-    /// marks after every successful call and after a failure, whatever the category. Retained so existing code and
-    /// prompt text that reads it stay valid.
+    /// Whether the framework marks the tree dirty after a tool call. Always <see langword="true"/>: the tool wrapper
+    /// marks as soon as a tool body returns or throws, whatever the category, before any reporting callback runs.
     /// </summary>
     public bool AutoMarkDirty => true;
 

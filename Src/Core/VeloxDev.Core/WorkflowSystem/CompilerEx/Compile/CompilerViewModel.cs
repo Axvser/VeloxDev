@@ -48,8 +48,7 @@ public sealed partial class CompilerViewModel
     {
         var signal = new CompileValidateEdgeSignal(sender, receiver);
         var response = await signalPort
-            .SendAsync(node, signal, CreateSignalContext(signal, node, compile), ct)
-            .ConfigureAwait(false);
+            .SendAsync(node, signal, CreateSignalContext(signal, node, compile), ct);
 
         // 没有 handler / NotHandled ⇒ 默认允许。
         return response.Handled ? response.Value : true;
@@ -96,8 +95,7 @@ public sealed partial class CompilerViewModel
             var context = new EngineSignalContext(
                 signal, node, compile, compile, null, observation, publisher);
             await port
-                .SendObservationAsync(node, observation, context, CancellationToken.None)
-                .ConfigureAwait(false);
+                .SendObservationAsync(node, observation, context, CancellationToken.None);
         }
         catch
         {
@@ -108,7 +106,7 @@ public sealed partial class CompilerViewModel
         {
             try
             {
-                await sink.OnObservedAsync(observation, CancellationToken.None).ConfigureAwait(false);
+                await sink.OnObservedAsync(observation, CancellationToken.None);
             }
             catch
             {

@@ -189,6 +189,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             context.CheckpointStore ??= _scope.EffectiveCheckpointStore;          // so ContinueCompiledWorkflow has a place to read
             _lastCheckpointStore = context.CheckpointStore;                      // the host may have replaced it above
             context.ErrorSink = new RecordingErrorSink(run, context.ErrorSink);
+            context.Observer = new DirtyMarkingExecutionObserver(context.Observer, MarkTreeDirty);
             return context;
         }
         catch

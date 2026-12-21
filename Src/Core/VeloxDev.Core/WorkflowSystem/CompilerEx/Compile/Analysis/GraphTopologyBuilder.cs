@@ -145,7 +145,7 @@ public sealed class GraphTopologyBuilder : IGraphTopologyBuilder
             var node = queue.Dequeue();
             var outgoing = await ReadOutgoingAsync(
                 node, nodeIndex, port, routeKeyResolver, configureContext, services, restrictTo,
-                options.IncludeSlotPairs, ct).ConfigureAwait(false);
+                options.IncludeSlotPairs, ct);
 
             foreach (var edge in outgoing)
             {
@@ -178,13 +178,12 @@ public sealed class GraphTopologyBuilder : IGraphTopologyBuilder
         // 路由器：路由表是条件边的权威来源；静态路由只保留编译期选中的键。
         var routerSignal = new ProvideRouterContextSignal();
         var routerResponse = await port
-            .SendAsync(node, routerSignal, Context(routerSignal, node, null), ct)
-            .ConfigureAwait(false);
+            .SendAsync(node, routerSignal, Context(routerSignal, node, null), ct);
         var table = routerResponse.Handled ? routerResponse.Value : null;
 
         if (table is not null)
         {
-            var routeKey = await ResolveRouteKeyAsync(node, port, routeKeyResolver, ct).ConfigureAwait(false);
+            var routeKey = await ResolveRouteKeyAsync(node, port, routeKeyResolver, ct);
             var isDynamic = routeKey is null;
 
             foreach (var entry in table)
@@ -235,7 +234,7 @@ public sealed class GraphTopologyBuilder : IGraphTopologyBuilder
                 };
                 configureContext?.Invoke(compile);
 
-                if (!await ValidateEdgeAsync(node, sender, receiver, compile, port, ct).ConfigureAwait(false))
+                if (!await ValidateEdgeAsync(node, sender, receiver, compile, port, ct))
                     continue;
 
                 result.Add(new TopologyEdge(
@@ -258,12 +257,11 @@ public sealed class GraphTopologyBuilder : IGraphTopologyBuilder
         CancellationToken ct)
     {
         if (routeKeyResolver is not null)
-            return await routeKeyResolver(node).ConfigureAwait(false);
+            return await routeKeyResolver(node);
 
         var signal = new CompileResolveRouteKeySignal(null);
         var response = await port
-            .SendAsync(node, signal, Context(signal, node, null), ct)
-            .ConfigureAwait(false);
+            .SendAsync(node, signal, Context(signal, node, null), ct);
         return response.Handled ? response.Value : null;
     }
 
@@ -277,8 +275,7 @@ public sealed class GraphTopologyBuilder : IGraphTopologyBuilder
     {
         var signal = new CompileValidateEdgeSignal(sender, receiver);
         var response = await port
-            .SendAsync(node, signal, Context(signal, node, compile), ct)
-            .ConfigureAwait(false);
+            .SendAsync(node, signal, Context(signal, node, compile), ct);
         return response.Handled ? response.Value : true;
     }
 

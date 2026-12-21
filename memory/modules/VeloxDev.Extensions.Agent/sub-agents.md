@@ -368,6 +368,6 @@ WorkflowView.axaml(253,22): Avalonia error AVLN2000: Unable to resolve property 
 4. `ARealModel_TitlesTheTaskItDelegates`—— 模型会不会**真的去填 `name`**。与上一条同一类静默失败，但它的读者是**人**（§八的面板那一行）。断言是 `Name` 不以 `子代理 ` 开头（即回退没被触发）且长度 ≤ 60。**已实测通过**（`deepseek-v4-flash`）。
 5. `ARealChild_ReportsWhatItSpent` —— **token 计量的另一半**。`UsageChatClient` 证明的是本仓库自己那半：response 上的 `UsageDetails` 会变成行上的数字。**它证明不了另外半**：真实 provider 到底报不报用量、MAF 到底聚不聚合到 `AgentResponse.Usage`。这条红了就说明面板的 token 那一格会**静默变空**，而换 MAF 版本正是最可能的成因。**已实测通过**（`deepseek-v4-flash`），断言 `TokensUsed > 0` / `InputTokens > 0` / `Duration > 0`，并顺带断言同一组数字走到了树上（`node.TokensUsed == row.TokensUsed`、单孩子时 `tree.SubtreeTokens` 等于它、`ShowSubtreeTokens` 为假）。
 
-**仍然没被证明的一件事**：宿主 UI 线程在一棵树跑着的时候到底自不自由。整个轮询模型倚赖这一个假设（`TrackedAIFunction.RunOnContextAsync` 是 post + await TCS，理论上会让出），但离线替身**证明不了** —— `SingleThreadContext` 按构造是阻塞式 `Send` 的假货。要拿真 `DispatcherSynchronizationContext` 加真消息泵去验，本仓库目前没有这个环境。
+**仍然没被证明的一件事**：宿主 UI 线程在一棵树跑着的时候到底自不自由。整个轮询模型倚赖这一个假设（`PipelineDispatch.RunOnContextAsync` 是 post + await TCS，理论上会让出），但离线替身**证明不了** —— `SingleThreadContext` 按构造是阻塞式 `Send` 的假货。要拿真 `DispatcherSynchronizationContext` 加真消息泵去验，本仓库目前没有这个环境。
 
 **门控与无 key**：`SubAgentLiveTests` 缺 key 时 `Assert.Inconclusive`；`AgentHelper.Install` 在缺 key 时直接跳过 agent 初始化，全量测试不再中止。

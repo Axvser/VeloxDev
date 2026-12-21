@@ -370,10 +370,10 @@ public partial class WorkflowAgentScope
     /// Puts the Agent Framework's todo list into play: the model gains its <c>todos_*</c> tools and is told
     /// on every turn what is still outstanding, so a task that outlives one context window keeps its plan.
     /// <para>
-    /// Those tools come from the framework's own provider and are deliberately <b>not</b> wrapped the way
-    /// the workflow tools are. They neither read nor write the tree, so there is nothing to marshal to the
-    /// host thread, nothing to charge to a call budget and nothing to mark dirty — the same treatment
-    /// <c>ResetToolCallLimit</c> gets, for the same reason.
+    /// Those tools come from the framework's own provider and are gated and marshalled onto the host's
+    /// <see cref="SynchronizationContext"/> by <see cref="PermissionGatedAIFunction"/>, but they are
+    /// deliberately not wrapped by <see cref="TrackedAIFunction"/>: they neither read nor write the tree, so
+    /// there is nothing to charge to a call budget and nothing to mark dirty.
     /// </para>
     /// </summary>
     /// <param name="options">Framework options for the todo provider; defaults are used when <c>null</c>.</param>

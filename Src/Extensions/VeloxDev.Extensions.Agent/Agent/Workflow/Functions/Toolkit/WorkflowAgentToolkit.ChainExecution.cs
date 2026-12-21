@@ -201,7 +201,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         {
             try
             {
-                await run.Task.ConfigureAwait(false);
+                await run.Task;
             }
             catch
             {
@@ -242,10 +242,11 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 
         // 只读一次：这一次调用回答的是「结束了吗」，退休的也是同一件事。分两次读会给出自相矛盾的答案
         // —— 「还在跑」的回答配上一具已经被退休的句柄，再问就成了未知句柄。
-        // 读任务而不是 context.IsRunning：后者是引擎在后台线程里才置起来的，抢在同一瞬会读到「没在跑」。
+        // 读任务而不是 context.IsRunning：后者与引擎收尾之间有一拍的时间差。
         var finished = run.Task.IsCompleted;
         var (data, dataComplete) = PagedRunData(context.Result, maxDataChars, dataOffset);
-        var logTail = LogTail(context.SnapshotLogs(), maxLogEntries, maxLogChars);
+        var logSnapshot = context.SnapshotLogs();
+        var logTail = LogTail(logSnapshot, maxLogEntries, maxLogChars);
         var status = new VeloxJsonObject
         {
             ["status"] = "ok",
@@ -259,7 +260,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             ["data"] = data,
             ["failureCount"] = run.FailureCount,
             ["failures"] = VeloxJsonValue.From(run.SnapshotFailures().Select(FailureJson)),
-            ["logCount"] = context.Logs.Count,
+            ["logCount"] = logSnapshot.Length,
             ["logs"] = logTail.Logs,
             ["logsTruncated"] = logTail.Truncated,
             ["logFile"] = (context.LogWriter as TextWriterLogWriter)?.Path is { } path ? path : VeloxJsonValue.Null,
@@ -371,7 +372,8 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
                     "No result was produced.");
             }
 
-            var logTail = LogTail(context.Logs, maxLogEntries, maxLogChars);
+            var logSnapshot = context.SnapshotLogs();
+            var logTail = LogTail(logSnapshot, maxLogEntries, maxLogChars);
             var outcome = new VeloxJsonObject
             {
                 ["status"] = "ok",
@@ -384,7 +386,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
                 ["data"] = DataJson(context.Result),
                 // The same failures the log carries, as records: phase / level / message / attempt / order.
                 ["failures"] = VeloxJsonValue.From(run.SnapshotFailures().Select(FailureJson)),
-                ["logCount"] = context.Logs.Count,
+                ["logCount"] = logSnapshot.Length,
                 ["logs"] = logTail.Logs,
                 ["logsTruncated"] = logTail.Truncated,
                 // Present only when the host sent the lines to a file; an absolute path the model can open itself.

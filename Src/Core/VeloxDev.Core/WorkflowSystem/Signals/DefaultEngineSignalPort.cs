@@ -39,8 +39,7 @@ public sealed class DefaultEngineSignalPort : IEngineSignalPort
         // 组件权威：组件处理了就到此为止，包括 handled null。
         if (node is IEngineSignalHandler component)
         {
-            var componentResponse = await component.HandleEngineSignalAsync(context, cancellationToken)
-                .ConfigureAwait(false);
+            var componentResponse = await component.HandleEngineSignalAsync(context, cancellationToken);
 
             if (componentResponse.Handled)
                 return Validate(componentResponse, node, signal, fromHelper: false);
@@ -52,8 +51,7 @@ public sealed class DefaultEngineSignalPort : IEngineSignalPort
             return new EngineSignalResponse<TResult>(false, default, null);
 
         var helperResponse = await AdapterFor(helper)
-            .HandleEngineSignalAsync(context, cancellationToken)
-            .ConfigureAwait(false);
+            .HandleEngineSignalAsync(context, cancellationToken);
 
         return helperResponse.Handled
             ? Validate(helperResponse, node, signal, fromHelper: true)
@@ -81,15 +79,14 @@ public sealed class DefaultEngineSignalPort : IEngineSignalPort
 
         if (node is IEngineSignalHandler component)
         {
-            var componentResponse = await component.HandleEngineSignalAsync(observed, cancellationToken)
-                .ConfigureAwait(false);
+            var componentResponse = await component.HandleEngineSignalAsync(observed, cancellationToken);
 
             if (componentResponse.Handled)
                 return;
         }
 
         if (node.GetHelper() is { } helper)
-            await AdapterFor(helper).HandleEngineSignalAsync(observed, cancellationToken).ConfigureAwait(false);
+            await AdapterFor(helper).HandleEngineSignalAsync(observed, cancellationToken);
     }
 
     private static NodeHelperSignalAdapter AdapterFor(INodeHelper helper)

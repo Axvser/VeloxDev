@@ -46,8 +46,7 @@ internal static class NodeFreeModeDispatch
             async (mode, token) =>
             {
                 var verdict = await mode
-                    .ValidateEdgeAsync(signal.Sender, signal.Receiver, signal.Value, token)
-                    .ConfigureAwait(false);
+                    .ValidateEdgeAsync(signal.Sender, signal.Receiver, signal.Value, token);
                 return verdict is { } value
                     ? FreeModeResult<bool>.Of(value)
                     : FreeModeResult<bool>.NotHandled;
@@ -66,8 +65,7 @@ internal static class NodeFreeModeDispatch
             async (mode, token) =>
             {
                 var verdict = await mode
-                    .ValidateEdgeAsync(signal.Sender, signal.Receiver, signal.Value, token)
-                    .ConfigureAwait(false);
+                    .ValidateEdgeAsync(signal.Sender, signal.Receiver, signal.Value, token);
                 return verdict is { } value
                     ? FreeModeResult<bool>.Of(value)
                     : FreeModeResult<bool>.NotHandled;
@@ -85,7 +83,7 @@ internal static class NodeFreeModeDispatch
             node, signal, context, port,
             async (mode, token) =>
             {
-                var target = await mode.ResolveRedirectAsync(signal.Context, token).ConfigureAwait(false);
+                var target = await mode.ResolveRedirectAsync(signal.Context, token);
                 return target is null
                     ? FreeModeResult<INodeComponent?>.NotHandled
                     : FreeModeResult<INodeComponent?>.Of(target);
@@ -103,7 +101,7 @@ internal static class NodeFreeModeDispatch
             node, signal, context, port,
             async (mode, token) =>
             {
-                var table = await mode.GetRouteTableAsync(token).ConfigureAwait(false);
+                var table = await mode.GetRouteTableAsync(token);
                 return table is null ? FreeModeResult<RouteTable?>.NotHandled : FreeModeResult<RouteTable?>.Of(table);
             },
             ct);
@@ -119,7 +117,7 @@ internal static class NodeFreeModeDispatch
             node, signal, context, port,
             async (mode, token) =>
             {
-                var key = await mode.ResolveRouteKeyAsync(signal.Payload, token).ConfigureAwait(false);
+                var key = await mode.ResolveRouteKeyAsync(signal.Payload, token);
                 return key is null ? FreeModeResult<object?>.NotHandled : FreeModeResult<object?>.Of(key);
             },
             ct);
@@ -135,7 +133,7 @@ internal static class NodeFreeModeDispatch
             node, signal, context, port,
             async (mode, token) =>
             {
-                var key = await mode.ResolveRouteKeyAsync(signal.Payload, token).ConfigureAwait(false);
+                var key = await mode.ResolveRouteKeyAsync(signal.Payload, token);
                 return key is null ? FreeModeResult<object?>.NotHandled : FreeModeResult<object?>.Of(key);
             },
             ct);
@@ -187,12 +185,12 @@ internal static class NodeFreeModeDispatch
         // 组件权威；端口在组件不是 handler / NotHandled 时经适配器交给 helper。
         if (IsHandler(node))
         {
-            await port.SendObservationAsync(node, observation, context, ct).ConfigureAwait(false);
+            await port.SendObservationAsync(node, observation, context, ct);
             return;
         }
 
         if (FreeModeOf(node) is { } mode)
-            await mode.OnPipelineObservedAsync(observation, ct).ConfigureAwait(false);
+            await mode.OnPipelineObservedAsync(observation, ct);
     }
 
     // 一次接收驱动。Receive 在 INodeHelper 上而不在 INodeFreeMode 上，所以只能经端口/适配器转发。
@@ -215,13 +213,13 @@ internal static class NodeFreeModeDispatch
         // 组件是 handler 时由端口完成组件→适配器的完整解析（协议校验也在端口里）。
         if (IsHandler(node))
         {
-            var response = await port.SendAsync(node, signal, context, ct).ConfigureAwait(false);
+            var response = await port.SendAsync(node, signal, context, ct);
             return response.Handled ? FreeModeResult<T>.Of(response.Value) : FreeModeResult<T>.NotHandled;
         }
 
         // 组件不是 handler：直接问 helper 的自由模式入口，不经端口二次解析，保证不会重复调用。
         if (FreeModeOf(node) is { } mode)
-            return await freeMode(mode, ct).ConfigureAwait(false);
+            return await freeMode(mode, ct);
 
         return FreeModeResult<T>.NotHandled;
     }

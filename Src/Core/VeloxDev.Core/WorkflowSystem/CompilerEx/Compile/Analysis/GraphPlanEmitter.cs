@@ -113,7 +113,7 @@ internal static class GraphPlanEmitter
             if (region.Kind == LoopRegionKind.Natural)
             {
                 var policy = await ResolveLoopPolicyAsync(
-                    region.Header, options, signalPort, ct).ConfigureAwait(false);
+                    region.Header, options, signalPort, ct);
                 var maxIterations = policy?.MaxIterations > 0
                     ? policy.MaxIterations
                     : options.MaxLoopIterations;
@@ -150,7 +150,7 @@ internal static class GraphPlanEmitter
             foreach (var entry in region.Entries)
             {
                 var policy = await ResolveLoopPolicyAsync(
-                    entry.Header, options, signalPort, ct).ConfigureAwait(false);
+                    entry.Header, options, signalPort, ct);
                 var maxIterations = policy?.MaxIterations > 0
                     ? policy.MaxIterations
                     : options.MaxLoopIterations;
@@ -262,7 +262,7 @@ internal static class GraphPlanEmitter
                 ? JoinPolicyKind.Single
                 : await ResolveJoinPolicyAsync(
                     node, incoming, inputNodes, options, signalPort, mayBeInactive,
-                    compOf, cyclicComponents, ct).ConfigureAwait(false);
+                    compOf, cyclicComponents, ct);
 
             var activation = new ActivationMask(incoming.Count);
             for (var i = 0; i < incoming.Count; i++)
@@ -481,8 +481,7 @@ internal static class GraphPlanEmitter
         // 节点的自由模式入口（组件 handler 优先，helper 次之）在推断之前回答问题。
         var signal = new ProvideLoopPolicySignal();
         var response = await NodeFreeModeDispatch
-            .GetLoopPolicyAsync(header, signal, SignalContext(signal, header), signalPort, ct)
-            .ConfigureAwait(false);
+            .GetLoopPolicyAsync(header, signal, SignalContext(signal, header), signalPort, ct);
         return response.Handled ? response.Value : null;
     }
 
@@ -502,8 +501,7 @@ internal static class GraphPlanEmitter
 
         var signal = new ProvideJoinPolicySignal();
         var response = await NodeFreeModeDispatch
-            .GetJoinPolicyAsync(node, signal, SignalContext(signal, node), signalPort, ct)
-            .ConfigureAwait(false);
+            .GetJoinPolicyAsync(node, signal, SignalContext(signal, node), signalPort, ct);
         if (response.Handled && response.Value is { } supplied) return supplied;
 
         foreach (var edge in incoming)

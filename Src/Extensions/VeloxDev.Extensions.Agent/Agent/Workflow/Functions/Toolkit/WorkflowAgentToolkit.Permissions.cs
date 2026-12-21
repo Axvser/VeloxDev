@@ -35,7 +35,7 @@ public sealed partial class WorkflowAgentToolkit
 
         if (!await _scope.ResolveConfirmationAsync(
                 "permissions:restrict",
-                $"The Agent wants to restrict its own permissions to {requested}.").ConfigureAwait(false))
+                $"The Agent wants to restrict its own permissions to {requested}."))
         {
             return new VeloxJsonObject
             {
@@ -60,7 +60,7 @@ public sealed partial class WorkflowAgentToolkit
     {
         if (!await _scope.ResolveConfirmationAsync(
                 "permissions:restore",
-                "The Agent wants to restore its host-granted permissions.").ConfigureAwait(false))
+                "The Agent wants to restore its host-granted permissions."))
         {
             return new VeloxJsonObject
             {

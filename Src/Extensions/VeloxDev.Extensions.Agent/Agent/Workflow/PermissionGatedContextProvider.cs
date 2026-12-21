@@ -35,7 +35,7 @@ internal sealed class PermissionGatedContextProvider : AIContextProvider
 #pragma warning disable MAAI001
         var isolated = new InvokingContext(context.Agent, context.Session, new AIContext());
 #pragma warning restore MAAI001
-        var inner = await _inner.InvokingAsync(isolated, cancellationToken).ConfigureAwait(false);
+        var inner = await _inner.InvokingAsync(isolated, cancellationToken);
         if (inner.Tools is null)
             return new AIContext { Instructions = inner.Instructions, Messages = inner.Messages };
 

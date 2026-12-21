@@ -135,8 +135,7 @@ public sealed class RuntimeEngine
         // 合成/补入的检查点指纹取自同一计划，形状必然匹配；已有检查点只追加记录，不改 Shape/EdgeShape。
         if (context is ITransactionHost { TransactionsEnabled: true, Transactions: { } coordinator })
         {
-            var report = await coordinator.RecoverAsync(context.RunId ?? string.Empty, CancellationToken.None)
-                .ConfigureAwait(false);
+            var report = await coordinator.RecoverAsync(context.RunId ?? string.Empty, CancellationToken.None);
             if (report.Committed.Count > 0)
             {
                 var recoveryEpoch = resumeFrom is not null
@@ -180,7 +179,7 @@ public sealed class RuntimeEngine
             await ObserveAsync(capabilities, state, context, ExecutionObservationKind.RunStarted, null, null, TimeSpan.Zero, runToken);
             try
             {
-                await executor.ExecuteAsync(plan, context, runToken, resumeFrom).ConfigureAwait(false);
+                await executor.ExecuteAsync(plan, context, runToken, resumeFrom);
             }
             finally
             {
@@ -280,7 +279,7 @@ public sealed class RuntimeEngine
         var record = new ExecutionError(phase, node, message, error, context.Attempt, order);
         try
         {
-            // 运行级失败可能在线程池上收尾（执行器内部 ConfigureAwait(false)）；记录仍回宿主上下文。
+            // ThreadPool 运行时里的失败报告仍回宿主上下文。
             await (ThreadPoolScheduler.Current is { } scheduler
                 ? scheduler.DispatchIfNotOnCaptured(() => sink.OnErrorAsync(record, ct))
                 : sink.OnErrorAsync(record, ct));
@@ -387,7 +386,7 @@ public sealed class RuntimeEngine
             elapsed,
             detail);
 
-        await PublishObservationAsync(context, observation, node, ct).ConfigureAwait(false);
+        await PublishObservationAsync(context, observation, node, ct);
     }
 
     private static async Task PublishObservationAsync(
@@ -415,8 +414,7 @@ public sealed class RuntimeEngine
                     host?.SignalPublisher ?? NoOpEngineSignalPublisher.Instance);
 
                 await NodeFreeModeDispatch
-                    .ObserveAsync(node, observation, signalContext, SignalPortOf(context), ct)
-                    .ConfigureAwait(false);
+                    .ObserveAsync(node, observation, signalContext, SignalPortOf(context), ct);
             }
             catch
             {
@@ -430,7 +428,7 @@ public sealed class RuntimeEngine
             {
                 try
                 {
-                    await sink.OnObservedAsync(observation, ct).ConfigureAwait(false);
+                    await sink.OnObservedAsync(observation, ct);
                 }
                 catch
                 {

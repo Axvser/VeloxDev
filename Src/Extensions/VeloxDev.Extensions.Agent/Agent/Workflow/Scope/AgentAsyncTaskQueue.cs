@@ -42,7 +42,7 @@ public sealed class AgentAsyncTaskQueue
     {
         try
         {
-            await work().ConfigureAwait(false);
+            await work();
         }
         finally
         {
@@ -96,7 +96,7 @@ public sealed class AgentAsyncTaskQueue
                 : default;
             try
             {
-                await waiter.Task.ConfigureAwait(false);
+                await waiter.Task;
             }
             finally
             {

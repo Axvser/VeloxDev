@@ -370,8 +370,8 @@ internal sealed class WorkflowSession : IAsyncDisposable
         try
         {
             var scope = new WorkflowAgentScope(tree);
-            if (execution) scope.SetAllowNodeExecution(true);
-            if (allowedCommands.Length > 0) scope.SetAllowedGenericCommands(allowedCommands);
+            if (execution) scope.Config.AllowNodeExecution = true;
+            if (allowedCommands.Length > 0) scope.Config.SetAllowedGenericCommands(allowedCommands);
 
             // Loaded assemblies register their [AgentContext] types in their module initializers; this copies them
             scope.SetAutoDiscovery(AgentLanguages.English);
