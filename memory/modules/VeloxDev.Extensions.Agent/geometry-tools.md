@@ -57,11 +57,9 @@
 
 ## 四、布局工具与布局引擎
 
-`WorkflowAgentToolkit` 在 `WorkflowToolCategory.Layout` 下注册三件：`GetLayoutInfo`（读：树上的 solver 与默认 options）、
-`PreviewLayout`（读：`DryRun`，返回每个落点、cost、诊断）、`ArrangeLayout`（写：走 `Tree.Arrange`，一次 undoable action 写回全部锚点）。
-宿主没注册 solver 时 `GetLayoutInfo` 报 `DefaultWorkflowLayoutSolver (fallback)`。
+`WorkflowAgentToolkit` 在 `WorkflowToolCategory.Layout` 下只注册 `ArrangeLayout()` 一件（`Modify`）：直接调用 `Tree.Arrange(new WorkflowLayoutOptions())`，一次 undoable action 写回全部锚点，并返回 `applied/appliedCount/skipped/changedCount/totalPlacements/cost/bounds/diagnostics`。布局算法、默认选项与结果模型归 Core，AI 面不提供求解器探针或调参入口。
 
 布局引擎在 `Src/Core/VeloxDev.Core/WorkflowSystem/Layout/`：`HierarchyAlignmentStage` + `TileSeparationStage`，
 经 `IWorkflowLayoutSolver` 注入；数据流与扩展点见 `memory/modules/WorkflowSystem/layout.md`。
 
-库不携带内置布局技能文档；模型通过 `GetLayoutInfo` / `PreviewLayout` / `ArrangeLayout` 使用宿主注册的 solver。
+库不携带内置布局技能文档；模型通过唯一的 `ArrangeLayout` 使用宿主注册的 solver。

@@ -471,37 +471,55 @@ namespace Demo.Views
             vm.Runs.PropertyChanged -= OnRunsPropertyChanged;
         }
 
+        private bool _suppressPermission;
+
         /// <summary>
-        /// Fills the permission-mode picker with every mode, and starts it on the one the helper was built with.
+        /// Rebuilds the permission-group checkboxes from the helper's current grant. Run on every tree swap
+        /// because a loaded tree arrives with its own helper and must not show the previous session's grant.
         /// </summary>
-        /// <remarks>
-        /// Selecting the current mode fires the change handler, which sets the same mode again —
-        /// <c>SetPermissionMode</c> reports that nothing moved and does nothing. Cheaper than arranging not to.
-        /// <para>
-        /// Re-run on every tree swap rather than once at construction: a tree loaded from a file arrives with its
-        /// own helper at that helper's default mode, and a picker still showing the previous one would be a lie
-        /// about the session on screen.
-        /// </para>
-        /// </remarks>
         private void InitializePermissionMode()
         {
             if (ViewModel.GetHelper() is not AgentHelper helper) return;
 
-            PermissionModePicker.ItemsSource = Enum.GetValues<AgentPermissionMode>();
-            PermissionModePicker.SelectedItem = helper.PermissionMode;
+            _suppressPermission = true;
+            try
+            {
+                PermissionGroupPanel.Children.Clear();
+                foreach (var group in AgentPermissionGroups.All)
+                {
+                    var check = new CheckBox
+                    {
+                        Content = group.ToString(),
+                        IsChecked = helper.Config.Permissions.HasFlag(group),
+                        Tag = group,
+                        FontSize = 10,
+                        MinWidth = 0,
+                        Margin = new Thickness(0),
+                    };
+                    check.Checked += OnPermissionGroupChanged;
+                    check.Unchecked += OnPermissionGroupChanged;
+                    PermissionGroupPanel.Children.Add(check);
+                }
+            }
+            finally
+            {
+                _suppressPermission = false;
+            }
         }
 
-        /// <summary>
-        /// Moves the session to the mode the user picked. There is nothing to rebuild: the gate reads the policy
-        /// per call, so the very next tool call obeys the new mode, and the prompt is re-rendered next turn.
-        /// </summary>
-        private void OnPermissionModeChanged(object sender, SelectionChangedEventArgs e)
+        /// <summary>Recomposes the granted flags from the checked groups and applies them at runtime.</summary>
+        private void OnPermissionGroupChanged(object sender, RoutedEventArgs e)
         {
-            if (PermissionModePicker.SelectedItem is not AgentPermissionMode mode) return;
-            if (ViewModel.GetHelper() is not AgentHelper helper) return;
+            if (_suppressPermission || ViewModel.GetHelper() is not AgentHelper helper) return;
 
-            helper.PermissionMode = mode;
-            helper.Scope?.SetPermissionMode(mode);
+            var granted = AgentPermissions.None;
+            foreach (UIElement child in PermissionGroupPanel.Children)
+            {
+                if (child is CheckBox { IsChecked: true, Tag: AgentPermissions group })
+                    granted |= group;
+            }
+
+            helper.Config.Permissions = granted;
         }
 
         private async void SaveWorkflow(object sender, RoutedEventArgs e)
@@ -937,7 +955,6 @@ namespace Demo.Views
                 result = outcome switch
                 {
                     ContentDialogResult.Primary   => AgentConfirmationResult.AllowOnce,
-                    ContentDialogResult.Secondary => AgentConfirmationResult.AllowAlways,
                     _                             => AgentConfirmationResult.Deny,
                 };
 

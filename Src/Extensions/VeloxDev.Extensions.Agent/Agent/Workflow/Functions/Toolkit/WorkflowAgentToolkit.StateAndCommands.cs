@@ -39,7 +39,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         [Description("Zero-based node row to start from. Must be 0 or greater. Paging makes the reply non-resumable (no version).")] int nodeOffset = 0,
         [Description("true = cheap topology only: node rows are [id,type] and links are [id,sender,receiver], with no geometry, slots or properties. Not a baseline for a delta.")] bool skeleton = false)
     {
-        return _tracker.GetWorkflowState(sinceVersion, maxValueChars, compact, maxNodes, nodeOffset, skeleton);
+        return _tracker.GetWorkflowState(sinceVersion, maxValueChars, compact, maxNodes, nodeOffset, skeleton, _scope.Permissions);
     }
 
     [Description("Marks the workflow tree dirty so the view refreshes.")]
@@ -59,7 +59,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         CancellationToken cancellationToken = default)
     {
         if (!_scope.IsGenericCommandAllowed(commandName))
-            return Error($"Generic command execution is disabled by host policy. The host must allowlist '{commandName}' via SetAllowedGenericCommands.");
+            return Error($"Generic command execution is disabled by host policy. The host must allowlist '{commandName}' via Config.AllowedGenericCommands.");
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
         var result = await AgentCommandExecutor.ExecuteAsync(node, commandName, jsonParameter, cancellationToken);
         RefreshSlotAnchorsIfEnumSlotNode(node);
@@ -74,7 +74,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         CancellationToken cancellationToken = default)
     {
         if (!_scope.IsGenericCommandAllowed(commandName))
-            return Error($"Generic command execution is disabled by host policy. The host must allowlist '{commandName}' via SetAllowedGenericCommands.");
+            return Error($"Generic command execution is disabled by host policy. The host must allowlist '{commandName}' via Config.AllowedGenericCommands.");
         var component = FindComponentById(runtimeId);
         if (component == null)
             return Error($"Component '{runtimeId}' not found.");

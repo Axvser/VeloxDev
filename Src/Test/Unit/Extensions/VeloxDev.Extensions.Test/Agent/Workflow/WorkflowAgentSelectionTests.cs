@@ -235,7 +235,7 @@ public class WorkflowAgentSelectionTests
     public void ThePromptIsEnglishWhateverThePromptLanguage()
     {
         var (tree, first, _) = TreeWithTwoNodes();
-        var scope = new WorkflowAgentScope(tree).SetPromptLanguage(AgentLanguages.Chinese);
+        var scope = new WorkflowAgentScope(tree).ConfigurePromptLanguage(AgentLanguages.Chinese);
 
         first.SelectForAgent();
 

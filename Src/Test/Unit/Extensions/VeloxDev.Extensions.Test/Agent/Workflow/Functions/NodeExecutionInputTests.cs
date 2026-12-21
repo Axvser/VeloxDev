@@ -23,7 +23,7 @@ public class NodeExecutionInputTests
         tree.GetHelper().CreateNode(node);
         var stub = new StubPythonHelper();
         node.SetHelper(stub);
-        var scope = new WorkflowAgentScope(tree).SetAllowNodeExecution(true);
+        var scope = new WorkflowAgentScope(tree).ConfigureAllowNodeExecution(true);
 
         var result = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "ExecuteNode",
             ("nodeIndex", 0),
@@ -42,7 +42,7 @@ public class NodeExecutionInputTests
         tree.GetHelper().CreateNode(node);
         var stub = new StubPythonHelper();
         node.SetHelper(stub);
-        var scope = new WorkflowAgentScope(tree).SetAllowNodeExecution(true);
+        var scope = new WorkflowAgentScope(tree).ConfigureAllowNodeExecution(true);
 
         var result = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "ExecuteNode",
             ("nodeIndex", 0),
@@ -62,7 +62,7 @@ public class NodeExecutionInputTests
         tree.GetHelper().CreateNode(fast);
         hanging.SetHelper(new StubPythonHelper { PerCallDelay = TimeSpan.FromSeconds(30) });
         fast.SetHelper(new StubPythonHelper());
-        var scope = new WorkflowAgentScope(tree).SetAllowNodeExecution(true);
+        var scope = new WorkflowAgentScope(tree).ConfigureAllowNodeExecution(true);
 
         // 足够宽松的单节点超时：慢 runner 上 100ms 连立即返回的节点都可能来不及完成。
         var result = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "ExecuteNodes",
@@ -83,7 +83,7 @@ public class NodeExecutionInputTests
         tree.GetHelper().CreateNode(node);
         var stub = new StubPythonHelper();
         node.SetHelper(stub);
-        var scope = new WorkflowAgentScope(tree).SetAllowNodeExecution(true);
+        var scope = new WorkflowAgentScope(tree).ConfigureAllowNodeExecution(true);
 
         var result = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "ExecuteNode",
             ("nodeIndex", 0),
@@ -101,7 +101,7 @@ public class NodeExecutionInputTests
         var node = new PythonScriptNodeViewModel();
         tree.GetHelper().CreateNode(node);
         node.SetHelper(new StubPythonHelper());
-        var scope = new WorkflowAgentScope(tree).SetAllowNodeExecution(true);
+        var scope = new WorkflowAgentScope(tree).ConfigureAllowNodeExecution(true);
 
         var result = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "ExecuteNode",
             ("nodeIndex", 0),

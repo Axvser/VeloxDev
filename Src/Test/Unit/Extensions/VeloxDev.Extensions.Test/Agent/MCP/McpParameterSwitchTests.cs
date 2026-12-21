@@ -10,6 +10,9 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using VeloxDev.AI;
 using VeloxDev.AI.MCP;
+using VeloxDev.AI.Tools;
+using VeloxDev.AI.Workflow;
+using VeloxDev.WorkflowSystem;
 
 using VeloxDev.Extensions.Test.Agent;
 
@@ -301,6 +304,16 @@ public class McpParameterSwitchTests
         Assert.AreEqual("Filesystem access for the workspace.", server["description"]?.Value<string>());
         Assert.IsNull(server["endpoint"]?.Value<string>(),
             "a locally launched server has no endpoint, and the shape stays the same rather than dropping fields");
+
+        var configJson = server["config"];
+        Assert.IsNotNull(configJson, "the complete launch configuration JSON is exposed under config");
+        Assert.AreEqual(Server, configJson!["name"]?.Value<string>());
+        Assert.AreEqual("Npx", configJson["runMode"]?.Value<string>());
+        Assert.AreEqual(Package, configJson["package"]?.Value<string>());
+        Assert.AreEqual("C:/data", ((JArray)configJson["arguments"]!).Single().Value<string>());
+        Assert.IsNull(configJson["endpoint"]?.Value<string>());
+        Assert.IsNull(configJson["options"]?.Value<string>(),
+            "host connection options stay omitted from the config object");
     }
 
     /// <summary>
@@ -330,6 +343,52 @@ public class McpParameterSwitchTests
 
         foreach (var secret in new[] { "super-secret-token", "super-secret-client", "super-secret-env", "Authorization", "oauth" })
             Assert.IsFalse(json.Contains(secret, StringComparison.Ordinal), $"the option bag leaked '{secret}': {json}");
+    }
+
+    /// <summary>Incremental argument changes restart the same server instead of adding another one.</summary>
+    [TestMethod]
+    public async Task SetMcpServerArguments_AppendsAndRemovesIncrementally()
+    {
+        var connector = new FakeConnector();
+        var scope = Gated(connector);
+        await scope.AddAsync(Config("C:/bin"));
+
+        var added = JObject.Parse(await SetArgumentsAsync(scope, Server, addArgumentsJson: """["C:/Desktop"]"""));
+
+        Assert.AreEqual("ok", added["status"]?.Value<string>(), added.ToString());
+        CollectionAssert.AreEqual(new[] { "C:/bin", "C:/Desktop" },
+            ((JArray)added["arguments"]!).Select(v => v.Value<string>()).ToArray());
+        Assert.AreEqual(2, connector.Clients.Count, "the existing server restarted once");
+        CollectionAssert.AreEqual(new[] { "C:/bin", "C:/Desktop" }, connector.LastAttempt!.Arguments);
+
+        var duplicate = JObject.Parse(await SetArgumentsAsync(scope, Server, addArgumentsJson: """["C:/Desktop","C:/More"]"""));
+        CollectionAssert.AreEqual(new[] { "C:/bin", "C:/Desktop", "C:/More" },
+            ((JArray)duplicate["arguments"]!).Select(v => v.Value<string>()).ToArray());
+
+        var removed = JObject.Parse(await SetArgumentsAsync(scope, Server, removeArgumentsJson: """["C:/bin"]"""));
+        Assert.AreEqual("ok", removed["status"]?.Value<string>(), removed.ToString());
+        CollectionAssert.AreEqual(new[] { "C:/Desktop", "C:/More" },
+            ((JArray)removed["arguments"]!).Select(v => v.Value<string>()).ToArray());
+
+        var listed = JObject.Parse(List(scope));
+        var config = ((JArray)listed["servers"]!).Single()["config"]!;
+        CollectionAssert.AreEqual(new[] { "C:/Desktop", "C:/More" },
+            ((JArray)config["arguments"]!).Select(v => v.Value<string>()).ToArray(),
+            "ListMcpServers shows the incremental result in the config JSON");
+    }
+
+    [TestMethod]
+    public async Task SetMcpServerArguments_RejectsCombiningReplaceAndIncrementalArguments()
+    {
+        var connector = new FakeConnector();
+        var scope = Gated(connector);
+        await scope.AddAsync(Config("C:/bin"));
+
+        var result = JObject.Parse(await SetArgumentsAsync(scope, Server,
+            argumentsJson: """["C:/replacement"]""", addArgumentsJson: """["C:/extra"]"""));
+
+        Assert.AreEqual("error", result["status"]?.Value<string>(), result.ToString());
+        Assert.AreEqual("C:/bin", connector.LastAttempt!.Arguments.Single());
     }
 
     /// <summary>Changing the arguments keeps everything else about the server, and applies now.</summary>
@@ -379,6 +438,73 @@ public class McpParameterSwitchTests
         Assert.AreEqual(0, connector.Clients[0].Disposals, "the connection that works is not torn down");
         Assert.AreEqual("C:/first:read_file:a.txt", Text(await Tool(scope, "read_file").InvokeAsync(Args("a.txt"))),
             "and calls keep being served by it");
+    }
+
+    [TestMethod]
+    public async Task SetMcpServerArguments_DoesNotRestartWhenUnchanged()
+    {
+        var connector = new FakeConnector();
+        var scope = Gated(connector);
+        await scope.AddAsync(Config("C:/first"));
+
+        var result = JObject.Parse(SetArguments(scope, Server, """["C:/first"]"""));
+
+        Assert.AreEqual("ok", result["status"]?.Value<string>(), result.ToString());
+        Assert.AreEqual("C:/first", ((JArray)result["arguments"]!).Single().Value<string>());
+        Assert.AreEqual(1, connector.Clients.Count, "an unchanged argument list must not restart the connection");
+    }
+
+    /// <summary>A concurrent argument replacement is rejected while the first one is still in flight.</summary>
+    [TestMethod]
+    public async Task SetMcpServerArguments_RejectsAConcurrentChange()
+    {
+        var connector = new FakeConnector { Held = "C:/second" };
+        var scope = Gated(connector);
+        await scope.AddAsync(Config("C:/first"));
+
+        var first = SetArgumentsAsync(scope, Server, """["C:/second"]""");
+        connector.WaitUntilConnecting("C:/second");
+
+        var second = JObject.Parse(await SetArgumentsAsync(scope, Server, """["C:/third"]"""));
+
+        Assert.AreEqual("error", second["status"]?.Value<string>(), second.ToString());
+        Assert.AreEqual(AgentToolErrorCodes.InvalidState, second["code"]?.Value<string>());
+
+        connector.Release("C:/second");
+        var firstResult = JObject.Parse(await first);
+        Assert.AreEqual("ok", firstResult["status"]?.Value<string>(), firstResult.ToString());
+    }
+
+    /// <summary>An argument replacement is visible on the next model request of the same run.</summary>
+    [TestMethod]
+    public async Task Reconfigure_RefreshesToolsAndMcpInventoryWithinTheCurrentRun()
+    {
+        var connector = new FakeConnector();
+        connector.Tools = cfg => cfg.Arguments[0] == "C:/second" ? ["write_file", "second"] : ["read_file"];
+        var mcp = Scope(connector);
+        await mcp.AddAsync(Config("C:/first"));
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMcps(mcp);
+        scope.BeginAgentRun();
+        var initialInstructions = "BASE" + Environment.NewLine
+            + new WorkflowAgentContextProvider(scope).BuildContext().Instructions + Environment.NewLine
+            + scope.CreateContextProviders().OfType<McpAgentContextProvider>().Single().BuildContext().Instructions;
+        var options = new ChatOptions { Instructions = initialInstructions };
+
+        var readTool = AgentToolNameEncoding.ForMcp(Server, "read_file");
+        var writeTool = AgentToolNameEncoding.ForMcp(Server, "write_file");
+        scope.RefreshRunContext(options);
+        Assert.IsTrue(options.Tools!.Any(t => t.Name == readTool));
+        StringAssert.Contains(options.Instructions!, "## Connected MCP servers");
+
+        await mcp.ReconfigureAsync(Config("C:/second"), CancellationToken.None);
+        scope.RefreshRunContext(options);
+
+        Assert.IsTrue(options.Tools!.Any(t => t.Name == writeTool),
+            "the new server tools must replace the old list before the next model request");
+        Assert.IsFalse(options.Tools!.Any(t => t.Name == readTool));
+        StringAssert.Contains(options.Instructions!, "| 2 |");
+        Assert.AreEqual(1, options.Instructions!.Split("## Connected MCP servers").Length - 1,
+            "the inventory block must be replaced, not duplicated");
     }
 
     /// <summary>A remote server is launched by the host; it takes no launch arguments.</summary>
@@ -474,10 +600,27 @@ public class McpParameterSwitchTests
         => Invoke(new McpAgentToolkit(scope, []).CreateTools().Single(t => t.Name == McpAgentToolkit.ListName));
 
     private static string SetArguments(McpScope scope, string name, string argumentsJson)
-        => Invoke(
-            new McpAgentToolkit(scope, []).CreateTools().Single(t => t.Name == McpAgentToolkit.SetArgumentsName),
-            ("name", name),
-            ("argumentsJson", argumentsJson));
+        => SetArgumentsAsync(scope, name, argumentsJson).GetAwaiter().GetResult();
+
+    private static async Task<string> SetArgumentsAsync(
+        McpScope scope, string name, string? argumentsJson = null,
+        string? addArgumentsJson = null, string? removeArgumentsJson = null)
+    {
+        var tool = new McpAgentToolkit(scope, []).CreateTools().Single(t => t.Name == McpAgentToolkit.SetArgumentsName);
+        try
+        {
+            var callArgs = new AIFunctionArguments { ["name"] = name };
+            if (argumentsJson is not null) callArgs["argumentsJson"] = argumentsJson;
+            if (addArgumentsJson is not null) callArgs["addArgumentsJson"] = addArgumentsJson;
+            if (removeArgumentsJson is not null) callArgs["removeArgumentsJson"] = removeArgumentsJson;
+            var result = await ((AIFunction)tool).InvokeAsync(callArgs, CancellationToken.None).ConfigureAwait(false);
+            return Text(result);
+        }
+        catch (AgentToolException ex)
+        {
+            return TestToolCalls.Envelope(ex);
+        }
+    }
 
     private static McpScope Scope(FakeConnector connector)
     {

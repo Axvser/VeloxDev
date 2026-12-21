@@ -261,36 +261,43 @@ public partial class WorkflowView : UserControl
             : WindowState.Maximized;
 
     /// <summary>
-    /// Fills the permission-mode picker with every mode, and starts it on the one the helper was built with.
+    /// Rebuilds the permission-group checkboxes from the helper's current grant. Run on every tree swap
+    /// because a loaded tree arrives with its own helper and must not show the previous session's grant.
     /// </summary>
-    /// <remarks>
-    /// Selecting the current mode fires the change handler, which sets the same mode again —
-    /// <c>SetPermissionMode</c> reports that nothing moved and does nothing. Cheaper than arranging not to.
-    /// <para>
-    /// Re-run on every tree swap rather than once at construction: a tree loaded from a file arrives with its
-    /// own helper at that helper's default mode, and a picker still showing the previous one would be a lie
-    /// about the session on screen.
-    /// </para>
-    /// </remarks>
     private void InitializePermissionMode()
     {
         if (_workflowViewModel.GetHelper() is not AgentHelper helper) return;
 
-        PermissionModePicker.ItemsSource = Enum.GetValues<AgentPermissionMode>();
-        PermissionModePicker.SelectedItem = helper.PermissionMode;
+        PermissionGroupPanel.Children.Clear();
+        foreach (var group in AgentPermissionGroups.All)
+        {
+            var check = new CheckBox
+            {
+                Content = group.ToString(),
+                IsChecked = helper.Config.Permissions.HasFlag(group),
+                Tag = group,
+                FontSize = 11,
+                Margin = new Thickness(0, 0, 8, 0),
+            };
+            check.Checked += OnPermissionGroupChanged;
+            check.Unchecked += OnPermissionGroupChanged;
+            PermissionGroupPanel.Children.Add(check);
+        }
     }
 
-    /// <summary>
-    /// Moves the session to the mode the user picked. There is nothing to rebuild: the gate reads the policy
-    /// per call, so the very next tool call obeys the new mode, and the prompt is re-rendered next turn.
-    /// </summary>
-    private void OnPermissionModeChanged(object sender, SelectionChangedEventArgs e)
+    /// <summary>Recomposes the granted permission flags from the checked groups and applies them at runtime.</summary>
+    private void OnPermissionGroupChanged(object sender, RoutedEventArgs e)
     {
-        if (PermissionModePicker.SelectedItem is not AgentPermissionMode mode) return;
         if (_workflowViewModel.GetHelper() is not AgentHelper helper) return;
 
-        helper.PermissionMode = mode;
-        helper.Scope?.SetPermissionMode(mode);
+        var granted = AgentPermissions.None;
+        foreach (UIElement child in PermissionGroupPanel.Children)
+        {
+            if (child is CheckBox { IsChecked: true, Tag: AgentPermissions group })
+                granted |= group;
+        }
+
+        helper.Config.Permissions = granted;
     }
 
     private void InitializeMcp()
@@ -909,11 +916,9 @@ public partial class WorkflowView : UserControl
 
             var denyBtn   = MakeBtn("拒绝",            "#3b0000", "#ff6b6b", "#ff6b6b");
             var onceBtn   = MakeBtn("仅同意一次",       "#0f3460", "#7ec8ff", "#7ec8ff");
-            var alwaysBtn = MakeBtn("本次会话始终同意", "#0d3b1a", "#6bffb8", "#6bffb8");
 
             denyBtn.Click   += (_, _) => { result = AgentConfirmationResult.Deny;        win.Close(); };
             onceBtn.Click   += (_, _) => { result = AgentConfirmationResult.AllowOnce;   win.Close(); };
-            alwaysBtn.Click += (_, _) => { result = AgentConfirmationResult.AllowAlways; win.Close(); };
 
             var btnRow = new StackPanel
             {
@@ -923,7 +928,6 @@ public partial class WorkflowView : UserControl
             };
             btnRow.Children.Add(denyBtn);
             btnRow.Children.Add(onceBtn);
-            btnRow.Children.Add(alwaysBtn);
             bodyStack.Children.Add(btnRow);
 
             var root = new StackPanel

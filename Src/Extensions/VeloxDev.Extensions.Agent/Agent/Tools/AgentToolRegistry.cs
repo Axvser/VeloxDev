@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Extensions.AI;
 using VeloxDev.AI.Pipelines;
+using VeloxDev.AI.Safety;
 using VeloxDev.AI.Workflow.Functions;
 
 namespace VeloxDev.AI.Tools;
@@ -106,6 +107,8 @@ public sealed class AgentToolRegistry
         foreach (var entry in Entries)
         {
             var descriptor = entry.Descriptor;
+            if (descriptor.RequiredPermissions == AgentPermissions.None)
+                continue;
             if (!descriptor.IgnoreCategoryFilter && descriptor.WorkflowCategory is { } category
                 && (categories & category) != category)
                 continue;

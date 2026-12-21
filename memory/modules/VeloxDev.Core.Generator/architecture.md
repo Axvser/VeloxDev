@@ -81,7 +81,7 @@ context.RegisterSourceOutput(
 
 两条守卫：`AIContextModelBuilder.Applies` 要求编译单元里有 `VeloxDev.AI.AgentContextAttribute`，否则连遍历都不做；MSBuild 属性 `VeloxAgentContextTree=false` 可整体关闭。**根由 `VeloxAgentContextTreeRoot` 决定**（Core 自己设成 `Framework`，其余默认 `Customer`）—— 这个属性必须在消费工程的 `<ItemGroup>` 里用 **`<CompilerVisibleProperty Include="…" />`** 声明，否则分析器读到的永远是默认值（MSBuild 属性默认不透给分析器）。
 
-它还订阅 `AdditionalTextsProvider`，只收后缀 `.agentcontext.xml`（`Base/AIContextXml.cs` 解析，`Base/AIContextSupplement.cs` 按符号解析），把文字并进目录 —— 资源是**编译期输入**，产物里没有 XML。`.targets` 按 `**/*.agentcontext.xml` 自动收 `AdditionalFiles`；`Src/` 与 `Examples/` 的 `Directory.Build.targets` 为 ProjectReference 构建重复同一条约定。资源诊断 `VELOX_AI_TREE002..006` 与其余诊断同一个出口（`Diagnostics.cs` → `AIContextTree.Generate` 的 `notices`）。
+它还订阅 `AdditionalTextsProvider`，只收后缀 `.agentcontext.xml`（`Base/AIContextXml.cs` 解析，`Base/AIContextSupplement.cs` 按符号解析），把文字并进目录 —— 资源是**编译期输入**，产物里没有 XML。`.targets` 按 `**/*.agentcontext.xml` 自动收 `AdditionalFiles`；`Src/` 与 `Examples/` 的 `Directory.Build.targets` 为 ProjectReference 构建重复同一条约定。`Base/AIContextPermission.cs` 从编译的 `VeloxDev.AI.Safety.AgentPermissions` 常量解析特性与 XML 的 `permission`；`AIContextModel` 给每个类型/成员计算 `RequiredPermissions`（未标记 `All`，类型默认、成员覆盖，XML 覆盖特性），`None` 的类型/成员在建模阶段剔除，其余写入 `AIContextNode`。资源诊断 `VELOX_AI_TREE002..006` 与其余诊断同一个出口（`Diagnostics.cs` → `AIContextTree.Generate` 的 `notices`）。
 
 产物一份文件里两半：一个 `{程序集名}_AIContextFragment`（只含数据的目录，逐目录一个 `Lazy`）与每组 `{程序集名}_Accessor{i}`（`switch` 加转型，无反射），末尾一个 `[ModuleInitializer]` 自注册（`Writers/AIContextTreeWriter.cs` 的 `[ModuleInitializer]`）。**它复现 `MVVMWriter` 与 `CommandWriter` 的命名规则**（见 `Base/AIContextNaming.cs`）—— 生成器之间看不见彼此的产物，只能复现规则。
 

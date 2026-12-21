@@ -209,7 +209,7 @@ public sealed class SubAgentScope : IAsyncDisposable
     private int _spawnBudget = 64;
 
     /// <summary>
-    /// The allowance assumed for a spawn when the parent scope set no <c>SetMaxToolCalls</c>.
+    /// The allowance assumed for a spawn when the parent scope set no <c>Config.MaxToolCalls</c>.
     /// <para>
     /// Without it, "the parent's remaining allowance" would be undefined for an uncapped parent and the
     /// descending grant that guarantees termination would not exist. With it the ceiling is always finite,
@@ -288,6 +288,21 @@ public sealed class SubAgentScope : IAsyncDisposable
         _ui = context;
         return this;
     }
+
+    /// <summary>Permission gate used when the standalone sub-agent provider wraps its own tools.</summary>
+    public AgentPermissionGate PermissionGate { get; } = new();
+
+    private Func<string, string, Task<bool>>? _confirmationHandler;
+
+    /// <summary>Registers the confirmation handler used when a permission rule asks about a standalone sub-agent call.</summary>
+    public SubAgentScope SetConfirmationHandler(Func<string, string, Task<bool>>? handler)
+    {
+        _confirmationHandler = handler;
+        return this;
+    }
+
+    internal Func<string, string, Task<bool>> ConfirmationResolver
+        => _confirmationHandler ?? ((_, _) => Task.FromResult(false));
 
     /// <summary>The scope this subsystem serves, or <c>null</c> until <c>SetSubAgents</c> attaches it.</summary>
     internal WorkflowAgentScope? Parent => _parent;
@@ -490,29 +505,34 @@ public sealed class SubAgentScope : IAsyncDisposable
         }
 
         var child = parent.Tree.AsAgentScope();
+        // Mark before SetSkills / SetMcps below: both touch SharedTools, which would otherwise materialize
+        // the graph-scope tool providers on the child and duplicate the custom tools copied from the parent.
+        child.MarkSpawnedChild();
+        parent.ShareAsyncTasksWith(child);
+        child.InheritConfigurationFrom(parent);
         var childDepth = Depth + 1;
 
         // Token 预算同样是一棵树一口锅：共享计数，并沿父链检查各层 MaxTokens。
         child.ShareTokenUsageWith(parent);
-        child.SetMaxToolCalls(granted);
+        child.Config.MaxToolCalls = granted;
         ApplyCap(child, request.MaxReadToolCalls, parent.MaxReadToolCalls, "maxReadToolCalls", dropped);
         ApplyCap(child, request.MaxWriteToolCalls, parent.MaxWriteToolCalls, "maxWriteToolCalls", dropped);
-        child.SetAllowNodeExecution(RequestableNodeExecution(request, parent, dropped));
+        child.Config.AllowNodeExecution = RequestableNodeExecution(request, parent, dropped);
 
         var commands = RequestableCommands(request, parent, dropped);
-        if (commands.Count > 0) child.SetAllowedGenericCommands([.. commands]);
-        child.SetAutoMarkDirty(RequestableAutoMarkDirty(request, parent, dropped));
+        child.Config.SetAllowedGenericCommands(commands);
+        _ = RequestableAutoMarkDirty(request, parent, dropped);
 
         // Everything the child could otherwise reach but was not granted is switched off by name — over the
         // parent's whole surface, not over the part its own switches happen to allow. That whole surface
         // includes the names the child gets from its own providers, which is what lets this one loop be the
         // only place a workflow tool is taken away. MCP names are skipped here, and only they: an MCP tool's
         // switch is keyed `server/tool` on its own scope rather than by tool name on this one, so a name
-        // passed to `SetToolEnabled` here would look like a removal and take nothing away. That source is
+        // passed to `Config.SetToolEnabled` here would look like a removal and take nothing away. That source is
         // narrowed where its key lives, in the granted view built below.
         foreach (var name in everyName)
             if (!mcpNames.Contains(name) && !grantedTools.Contains(name, StringComparer.OrdinalIgnoreCase))
-                child.SetToolEnabled(name, false);
+                child.Config.SetToolEnabled(name, false);
 
         // ── the host's interaction configuration, handed down with the two tools that need it ──
         // RequestSelection and RequestConfirmation are offered only when the level is above zero AND a
@@ -534,9 +554,6 @@ public sealed class SubAgentScope : IAsyncDisposable
         // actually switches on.
         if (grantedSkills.Count > 0 && parent.Skills is { } parentSkills)
         {
-            // Before SetSkills, which re-applies the scope's default language to whatever it attaches.
-            // The prompt language travels with the scope so the skill provider renders in the same language.
-            child.SetPromptLanguage(parent.PromptLanguage);
             child.SetSkills(parentSkills.CreateNarrowed(grantedSkills));
         }
         if (grantedServers.Count > 0 && parent.Mcp is { } parentMcp)
@@ -608,7 +625,7 @@ public sealed class SubAgentScope : IAsyncDisposable
         Republish();
         NotifyObservers(new SubAgentObservation(id, SelfId, request.Task, SubAgentObservationState.Spawned, childDepth));
 
-        entry.Run = Task.Run(() => RunAsync(entry, request));
+        entry.Run = parent.AsyncTasks.Track(() => Task.Run(() => RunAsync(entry, request)));
         return id;
     }
 
@@ -697,32 +714,13 @@ public sealed class SubAgentScope : IAsyncDisposable
     /// smaller remainder. When the parent set no cap, <see cref="SpawnBudget"/> stands in for it, which is
     /// what keeps the answer finite and the descent that guarantees termination intact.
     /// </para>
-    /// <para>
-    /// <b>Bypass at the root.</b> That mode neither enforces the host's call-count caps nor records spend,
-    /// so a configured number cannot have a say in delegation either — a root capped at zero would otherwise
-    /// refuse every spawn while allowing its own calls. <see cref="SpawnBudget"/> takes the cap's place,
-    /// which is still finite. A spawned scope is unaffected: its <see cref="WorkflowAgentScope.ParentLedger"/>
-    /// is set and its own granted number is already one less than its parent's, so each level keeps shrinking.
-    /// </para>
-    /// </summary>
     private int RemainingAllowance(WorkflowAgentScope parent, ToolCallLedger ledger)
     {
-        var bypassedRoot = parent.ParentLedger is null
-            && parent.PermissionPolicy.Mode == AgentPermissionMode.Bypass;
-        var allowance = bypassedRoot ? SpawnBudget : parent.MaxToolCalls ?? SpawnBudget;
+        var allowance = parent.MaxToolCalls ?? SpawnBudget;
+        var remaining = allowance - ledger.Usage.ToolCalls;
 
-        // No usage is subtracted at a bypassed root: that mode records nothing, and spend accrued before
-        // the host switched modes must not throttle a budget the mode says does not exist.
-        var remaining = bypassedRoot ? allowance : allowance - ledger.Usage.ToolCalls;
-
-        // The root's pot is the session's, and a grant that ignored it would promise a child more than the
-        // tree can actually deliver — the call-time gate would refuse it later, far from the spawn that
-        // lied about it. A bypassed root has no pot: clamping to its configured cap would resurrect exactly
-        // the number the mode stopped enforcing (a cap of zero would refuse every descendant).
         var root = ledger.Root;
-        if (!ReferenceEquals(root, ledger)
-            && root.Owner.PermissionPolicy.Mode != AgentPermissionMode.Bypass
-            && root.Owner.MaxToolCalls is { } rootCap)
+        if (!ReferenceEquals(root, ledger) && root.Owner.MaxToolCalls is { } rootCap)
             remaining = Math.Min(remaining, rootCap - root.Usage.ToolCalls);
 
         return remaining;
@@ -754,9 +752,9 @@ public sealed class SubAgentScope : IAsyncDisposable
     private static void SetCap(WorkflowAgentScope child, string label, int value)
     {
         if (string.Equals(label, "maxReadToolCalls", StringComparison.Ordinal))
-            child.SetMaxReadToolCalls(value);
+            child.Config.MaxReadToolCalls = value;
         else
-            child.SetMaxWriteToolCalls(value);
+            child.Config.MaxWriteToolCalls = value;
     }
 
     /// <summary>

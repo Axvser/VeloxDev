@@ -87,7 +87,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     /// <see cref="TrackedAIFunction"/> so that tracking is invoked after each call.
     /// Developer-registered custom tools are always included regardless of <paramref name="categories"/>.
     /// <para>
-    /// Tools switched off via <see cref="WorkflowAgentScope.SetToolEnabled"/> are omitted, whichever
+    /// Tools switched off via <c>WorkflowAgentScope.Config.SetToolEnabled</c> are omitted, whichever
     /// category is asked for — this method is the single point that decides what reaches the model, so a
     /// switch cannot be honoured in one path and ignored in another.
     /// </para>
@@ -116,9 +116,9 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         var registrations = new List<AgentToolRegistration>();
 
         AgentToolRegistration R(
-            Delegate method, string name, AgentActionCategory action, AgentToolBudgetBucket? bucket = null)
+            Delegate method, string name, AgentPermissions permissions, AgentToolBudgetBucket? bucket = null)
         {
-            var budget = bucket ?? (action is AgentActionCategory.Read or AgentActionCategory.Interact
+            var budget = bucket ?? ((permissions == AgentPermissions.Observe || permissions == AgentPermissions.Interact)
                 ? AgentToolBudgetBucket.Read
                 : AgentToolBudgetBucket.Write);
             return new AgentToolRegistration(
@@ -126,7 +126,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
                 {
                     Name = name,
                     Source = new AgentToolSource(AgentToolSourceKind.Workflow),
-                    PermissionCategory = action,
+                    RequiredPermissions = permissions,
                     BudgetBucket = budget,
                 },
                 AIFunctionFactory.Create(method, name));
@@ -142,121 +142,124 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }
 
         Add(WorkflowToolCategory.Query,
-            R(ListNodes, nameof(ListNodes), AgentActionCategory.Read),
-            R(GetAgentSelection, nameof(GetAgentSelection), AgentActionCategory.Read),
-            R(GetNodeDetail, nameof(GetNodeDetail), AgentActionCategory.Read),
-            R(GetNodeDetailById, nameof(GetNodeDetailById), AgentActionCategory.Read),
-            R(ReadComponentProperty, nameof(ReadComponentProperty), AgentActionCategory.Read),
-            R(ListConnections, nameof(ListConnections), AgentActionCategory.Read),
-            R(GetTypeSchema, nameof(GetTypeSchema), AgentActionCategory.Read),
-            R(GetWorkflowSummary, nameof(GetWorkflowSummary), AgentActionCategory.Read),
-            R(GetComponentContext, nameof(GetComponentContext), AgentActionCategory.Read),
-            R(ListComponentCommands, nameof(ListComponentCommands), AgentActionCategory.Read),
-            R(FindNodes, nameof(FindNodes), AgentActionCategory.Read),
-            R(ResolveSlotId, nameof(ResolveSlotId), AgentActionCategory.Read),
-            R(ListSlotProperties, nameof(ListSlotProperties), AgentActionCategory.Read),
-            R(GetEnumSlotByValue, nameof(GetEnumSlotByValue), AgentActionCategory.Read),
-            R(GetLinkDetail, nameof(GetLinkDetail), AgentActionCategory.Read),
-            R(ListCreatableTypes, nameof(ListCreatableTypes), AgentActionCategory.Read),
-            R(ValidateWorkflow, nameof(ValidateWorkflow), AgentActionCategory.Read),
-            R(GetFullTopology, nameof(GetFullTopology), AgentActionCategory.Read),
-            R(GetWorkflowState, nameof(GetWorkflowState), AgentActionCategory.Read),
-            R(CompileWorkflow, nameof(CompileWorkflow), AgentActionCategory.Read),
-            R(CompileNodeResult, nameof(CompileNodeResult), AgentActionCategory.Read),
-            R(InspectPlan, nameof(InspectPlan), AgentActionCategory.Read),
-            R(InspectEngineGraph, nameof(InspectEngineGraph), AgentActionCategory.Read),
-            R(GetCompileStatus, nameof(GetCompileStatus), AgentActionCategory.Read),
-            R(GetExecutionLog, nameof(GetExecutionLog), AgentActionCategory.Read),
-            R(SerializeWorkflow, nameof(SerializeWorkflow), AgentActionCategory.Read),
-            R(LocateNode, nameof(LocateNode), AgentActionCategory.Read),
-            R(LocateSlot, nameof(LocateSlot), AgentActionCategory.Read),
-            R(LocateLink, nameof(LocateLink), AgentActionCategory.Read),
-            R(ListCompiledRuns, nameof(ListCompiledRuns), AgentActionCategory.Read));
+            R(ListNodes, nameof(ListNodes), AgentPermissions.Observe),
+            R(GetAgentSelection, nameof(GetAgentSelection), AgentPermissions.Observe),
+            R(GetNodeDetail, nameof(GetNodeDetail), AgentPermissions.Observe),
+            R(GetNodeDetailById, nameof(GetNodeDetailById), AgentPermissions.Observe),
+            R(ReadComponentProperty, nameof(ReadComponentProperty), AgentPermissions.Observe),
+            R(ListConnections, nameof(ListConnections), AgentPermissions.Observe),
+            R(GetTypeSchema, nameof(GetTypeSchema), AgentPermissions.Observe),
+            R(GetWorkflowSummary, nameof(GetWorkflowSummary), AgentPermissions.Observe),
+            R(GetComponentContext, nameof(GetComponentContext), AgentPermissions.Observe),
+            R(ListComponentCommands, nameof(ListComponentCommands), AgentPermissions.Observe),
+            R(FindNodes, nameof(FindNodes), AgentPermissions.Observe),
+            R(ResolveSlotId, nameof(ResolveSlotId), AgentPermissions.Observe),
+            R(ListSlotProperties, nameof(ListSlotProperties), AgentPermissions.Observe),
+            R(GetEnumSlotByValue, nameof(GetEnumSlotByValue), AgentPermissions.Observe),
+            R(GetLinkDetail, nameof(GetLinkDetail), AgentPermissions.Observe),
+            R(ListCreatableTypes, nameof(ListCreatableTypes), AgentPermissions.Observe),
+            R(ValidateWorkflow, nameof(ValidateWorkflow), AgentPermissions.Observe),
+            R(GetFullTopology, nameof(GetFullTopology), AgentPermissions.Observe),
+            R(GetWorkflowState, nameof(GetWorkflowState), AgentPermissions.Observe),
+            R(CompileWorkflow, nameof(CompileWorkflow), AgentPermissions.Observe),
+            R(CompileNodeResult, nameof(CompileNodeResult), AgentPermissions.Observe),
+            R(InspectPlan, nameof(InspectPlan), AgentPermissions.Observe),
+            R(InspectEngineGraph, nameof(InspectEngineGraph), AgentPermissions.Observe),
+            R(GetCompileStatus, nameof(GetCompileStatus), AgentPermissions.Observe),
+            R(GetExecutionLog, nameof(GetExecutionLog), AgentPermissions.Observe),
+            R(SerializeWorkflow, nameof(SerializeWorkflow), AgentPermissions.Observe),
+            R(LocateNode, nameof(LocateNode), AgentPermissions.Observe),
+            R(LocateSlot, nameof(LocateSlot), AgentPermissions.Observe),
+            R(LocateLink, nameof(LocateLink), AgentPermissions.Observe),
+            R(ListCompiledRuns, nameof(ListCompiledRuns), AgentPermissions.Observe));
 
         Add(WorkflowToolCategory.State,
-            R(MarkDirty, nameof(MarkDirty), AgentActionCategory.Edit));
+            R(MarkDirty, nameof(MarkDirty), AgentPermissions.Modify));
 
         Add(WorkflowToolCategory.Mutation,
-            R(MoveNode, nameof(MoveNode), AgentActionCategory.Edit),
-            R(SetNodePosition, nameof(SetNodePosition), AgentActionCategory.Edit),
-            R(ResizeNode, nameof(ResizeNode), AgentActionCategory.Edit),
-            R(DeleteNode, nameof(DeleteNode), AgentActionCategory.Edit),
-            R(DeleteSlot, nameof(DeleteSlot), AgentActionCategory.Edit),
-            R(ConnectSlots, nameof(ConnectSlots), AgentActionCategory.Edit),
-            R(ConnectSlotsById, nameof(ConnectSlotsById), AgentActionCategory.Edit),
-            R(ConnectByProperty, nameof(ConnectByProperty), AgentActionCategory.Edit),
-            R(DisconnectSlots, nameof(DisconnectSlots), AgentActionCategory.Edit),
-            R(DisconnectSlotsById, nameof(DisconnectSlotsById), AgentActionCategory.Edit),
-            R(SetSlotChannel, nameof(SetSlotChannel), AgentActionCategory.Edit),
-            R(SetEnumSlotChannel, nameof(SetEnumSlotChannel), AgentActionCategory.Edit),
-            R(ConnectEnumSlot, nameof(ConnectEnumSlot), AgentActionCategory.Edit),
-            R(PatchNodeProperties, nameof(PatchNodeProperties), AgentActionCategory.Edit),
-            R(PatchComponentById, nameof(PatchComponentById), AgentActionCategory.Edit),
-            R(CreateNode, nameof(CreateNode), AgentActionCategory.Edit),
-            R(CreateSlotOnNode, nameof(CreateSlotOnNode), AgentActionCategory.Edit),
-            R(AddSlotToCollection, nameof(AddSlotToCollection), AgentActionCategory.Edit),
-            R(RemoveSlotFromCollection, nameof(RemoveSlotFromCollection), AgentActionCategory.Edit),
-            R(SetEnumSlotCollection, nameof(SetEnumSlotCollection), AgentActionCategory.Edit),
-            R(Undo, nameof(Undo), AgentActionCategory.Edit),
-            R(Redo, nameof(Redo), AgentActionCategory.Edit),
-            R(ClearHistory, nameof(ClearHistory), AgentActionCategory.Edit),
-            R(LoadWorkflow, nameof(LoadWorkflow), AgentActionCategory.Edit),
-            R(ClearFinishedRuns, nameof(ClearFinishedRuns), AgentActionCategory.Read));
+            R(MoveNode, nameof(MoveNode), AgentPermissions.Modify),
+            R(SetNodePosition, nameof(SetNodePosition), AgentPermissions.Modify),
+            R(ResizeNode, nameof(ResizeNode), AgentPermissions.Modify),
+            R(DeleteNode, nameof(DeleteNode), AgentPermissions.Modify),
+            R(DeleteSlot, nameof(DeleteSlot), AgentPermissions.Modify),
+            R(ConnectSlots, nameof(ConnectSlots), AgentPermissions.Modify),
+            R(ConnectSlotsById, nameof(ConnectSlotsById), AgentPermissions.Modify),
+            R(ConnectByProperty, nameof(ConnectByProperty), AgentPermissions.Modify),
+            R(DisconnectSlots, nameof(DisconnectSlots), AgentPermissions.Modify),
+            R(DisconnectSlotsById, nameof(DisconnectSlotsById), AgentPermissions.Modify),
+            R(SetSlotChannel, nameof(SetSlotChannel), AgentPermissions.Modify),
+            R(SetEnumSlotChannel, nameof(SetEnumSlotChannel), AgentPermissions.Modify),
+            R(ConnectEnumSlot, nameof(ConnectEnumSlot), AgentPermissions.Modify),
+            R(PatchNodeProperties, nameof(PatchNodeProperties), AgentPermissions.Modify),
+            R(PatchComponentById, nameof(PatchComponentById), AgentPermissions.Modify),
+            R(CreateNode, nameof(CreateNode), AgentPermissions.Modify),
+            R(CreateSlotOnNode, nameof(CreateSlotOnNode), AgentPermissions.Modify),
+            R(AddSlotToCollection, nameof(AddSlotToCollection), AgentPermissions.Modify),
+            R(RemoveSlotFromCollection, nameof(RemoveSlotFromCollection), AgentPermissions.Modify),
+            R(SetEnumSlotCollection, nameof(SetEnumSlotCollection), AgentPermissions.Modify),
+            R(Undo, nameof(Undo), AgentPermissions.Modify),
+            R(Redo, nameof(Redo), AgentPermissions.Modify),
+            R(ClearHistory, nameof(ClearHistory), AgentPermissions.Modify),
+            R(LoadWorkflow, nameof(LoadWorkflow), AgentPermissions.Modify),
+            R(ClearFinishedRuns, nameof(ClearFinishedRuns), AgentPermissions.Execute));
 
         if (_scope.WorkflowDirectory is not null)
         {
             Add(WorkflowToolCategory.Mutation,
-                R(SaveWorkflowToFile, nameof(SaveWorkflowToFile), AgentActionCategory.Edit),
-                R(LoadWorkflowFromFile, nameof(LoadWorkflowFromFile), AgentActionCategory.Edit));
+                R(SaveWorkflowToFile, nameof(SaveWorkflowToFile), AgentPermissions.Modify),
+                R(LoadWorkflowFromFile, nameof(LoadWorkflowFromFile), AgentPermissions.Modify));
         }
 
         Add(WorkflowToolCategory.Execution,
-            R(ExecuteNode, nameof(ExecuteNode), AgentActionCategory.Execute),
-            R(ExecuteNodes, nameof(ExecuteNodes), AgentActionCategory.Execute),
-            R(BroadcastNode, nameof(BroadcastNode), AgentActionCategory.Execute),
-            R(ReverseBroadcastNode, nameof(ReverseBroadcastNode), AgentActionCategory.Execute),
-            R(RunCompiledWorkflow, nameof(RunCompiledWorkflow), AgentActionCategory.Execute),
-            R(GetNodeResult, nameof(GetNodeResult), AgentActionCategory.Execute),
-            R(StartCompiledWorkflow, nameof(StartCompiledWorkflow), AgentActionCategory.Execute),
-            R(ContinueCompiledWorkflow, nameof(ContinueCompiledWorkflow), AgentActionCategory.Execute),
-            R(GetCompiledRunStatus, nameof(GetCompiledRunStatus), AgentActionCategory.Read),
-            R(PauseCompiledRun, nameof(PauseCompiledRun), AgentActionCategory.Execute),
-            R(ResumeCompiledRun, nameof(ResumeCompiledRun), AgentActionCategory.Execute),
-            R(StopCompiledRun, nameof(StopCompiledRun), AgentActionCategory.Execute));
+            R(ExecuteNode, nameof(ExecuteNode), AgentPermissions.Execute),
+            R(ExecuteNodes, nameof(ExecuteNodes), AgentPermissions.Execute),
+            R(BroadcastNode, nameof(BroadcastNode), AgentPermissions.Execute),
+            R(ReverseBroadcastNode, nameof(ReverseBroadcastNode), AgentPermissions.Execute),
+            R(RunCompiledWorkflow, nameof(RunCompiledWorkflow), AgentPermissions.Execute),
+            R(GetNodeResult, nameof(GetNodeResult), AgentPermissions.Execute),
+            R(StartCompiledWorkflow, nameof(StartCompiledWorkflow), AgentPermissions.Execute),
+            R(ContinueCompiledWorkflow, nameof(ContinueCompiledWorkflow), AgentPermissions.Execute),
+            R(GetCompiledRunStatus, nameof(GetCompiledRunStatus), AgentPermissions.Observe),
+            R(PauseCompiledRun, nameof(PauseCompiledRun), AgentPermissions.Execute),
+            R(ResumeCompiledRun, nameof(ResumeCompiledRun), AgentPermissions.Execute),
+            R(StopCompiledRun, nameof(StopCompiledRun), AgentPermissions.Execute));
 
         Add(WorkflowToolCategory.Command,
-            R(ExecuteCommandOnNode, nameof(ExecuteCommandOnNode), AgentActionCategory.Execute),
-            R(ExecuteCommandById, nameof(ExecuteCommandById), AgentActionCategory.Execute));
+            R(ExecuteCommandOnNode, nameof(ExecuteCommandOnNode), AgentPermissions.Execute),
+            R(ExecuteCommandById, nameof(ExecuteCommandById), AgentPermissions.Execute));
 
         Add(WorkflowToolCategory.Graph,
-            R(SearchForward, nameof(SearchForward), AgentActionCategory.Read),
-            R(SearchReverse, nameof(SearchReverse), AgentActionCategory.Read),
-            R(SearchAllRelative, nameof(SearchAllRelative), AgentActionCategory.Read),
-            R(IsConnected, nameof(IsConnected), AgentActionCategory.Read),
-            R(FindPath, nameof(FindPath), AgentActionCategory.Read));
+            R(SearchForward, nameof(SearchForward), AgentPermissions.Observe),
+            R(SearchReverse, nameof(SearchReverse), AgentPermissions.Observe),
+            R(SearchAllRelative, nameof(SearchAllRelative), AgentPermissions.Observe),
+            R(IsConnected, nameof(IsConnected), AgentPermissions.Observe),
+            R(FindPath, nameof(FindPath), AgentPermissions.Observe));
 
         Add(WorkflowToolCategory.Layout,
-            R(GetLayoutInfo, nameof(GetLayoutInfo), AgentActionCategory.Read),
-            R(PreviewLayout, nameof(PreviewLayout), AgentActionCategory.Read),
-            R(ArrangeLayout, nameof(ArrangeLayout), AgentActionCategory.Edit));
+            R(ArrangeLayout, nameof(ArrangeLayout), AgentPermissions.Modify));
 
         Add(WorkflowToolCategory.Analytics,
-            R(GetNodeStatistics, nameof(GetNodeStatistics), AgentActionCategory.Read));
+            R(GetNodeStatistics, nameof(GetNodeStatistics), AgentPermissions.Observe));
 
         if (_scope.HasSelectionHandler)
             Add(WorkflowToolCategory.Interaction,
-                R(RequestSelection, nameof(RequestSelection), AgentActionCategory.Interact));
+                R(RequestSelection, nameof(RequestSelection), AgentPermissions.Interact));
         if (_scope.HasConfirmationHandler)
             Add(WorkflowToolCategory.Interaction,
-                R(RequestConfirmation, nameof(RequestConfirmation), AgentActionCategory.Interact));
+                R(RequestConfirmation, nameof(RequestConfirmation), AgentPermissions.Interact));
 
         if (_scope.HasConfirmationHandler)
         {
-            registrations.Add(R(EnterPlanMode, nameof(EnterPlanMode), AgentActionCategory.Interact));
-            registrations.Add(R(ExitPlanMode, nameof(ExitPlanMode), AgentActionCategory.Interact));
+            registrations.Add(R(RestrictPermissions, nameof(RestrictPermissions), AgentPermissions.Configure));
+            registrations.Add(R(RestorePermissions, nameof(RestorePermissions), AgentPermissions.Configure));
         }
 
-        var reset = R(ResetToolCallLimit, ResetBudgetToolName, AgentActionCategory.Interact, AgentToolBudgetBucket.None);
+        registrations.Add(R(GetPermissions, nameof(GetPermissions), AgentPermissions.Observe));
+
+        if (_scope.EffectiveArtifactSink is not null)
+            registrations.Add(R(SaveArtifact, nameof(SaveArtifact), AgentPermissions.Execute));
+
+        var reset = R(ResetToolCallLimit, ResetBudgetToolName, AgentPermissions.Configure, AgentToolBudgetBucket.None);
         registrations.Add(reset with
         {
             Descriptor = reset.Descriptor with
@@ -284,7 +287,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         {
             Name = function.Name,
             Source = new AgentToolSource(AgentToolSourceKind.Custom),
-            PermissionCategory = queryOnly ? AgentActionCategory.Read : AgentActionCategory.Execute,
+            RequiredPermissions = queryOnly ? AgentPermissions.Observe : AgentPermissions.Execute,
             BudgetBucket = queryOnly ? AgentToolBudgetBucket.Read : AgentToolBudgetBucket.Write,
         };
         return new AgentToolRegistration(descriptor, function);
@@ -351,7 +354,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 
         var toolName = invocation.Name;
         var description = $"The Agent wants to call the tool '{toolName}'. "
-                        + $"{_scope.PermissionMode} mode puts {invocation.Category} actions to you.";
+                        + $"Required permission: {invocation.RequiredPermissions}.";
         if (await _scope.ResolveConfirmationAsync(toolName, description))
             return null;
 
@@ -402,20 +405,8 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             return new AgentToolError(AgentToolErrorCodes.NotAllowed, _scope.DescribePermissionRefusal(invocation));
 
         // ── The call-count budgets ──
-        // Bypass does not enforce them. The mode's promise is that nothing is put to the user, and a count
-        // the model could only get past by asking is exactly that — the mode would be a dialog it cannot
-        // reach. Nothing is charged either (AccountAsync skips Spend), so a configured number cannot be
-        // consumed by work the mode calls free; a sub-agent's grant is still one less than its parent's,
-        // which is what keeps depth bounded without the shared pot. The token cap below still applies: it
-        // is a spend limit, not a call count.
-        if (_scope.PermissionPolicy.Mode != AgentPermissionMode.Bypass)
         {
             // ── The session's shared allowance, when this scope is spending somebody else's ──
-            // Asked before this scope's own share, because it is the harder wall and the only one the model
-            // cannot reason its way around: when the tree is out, no call of any kind is accepted, so naming
-            // a per-kind limit here would explain the refusal with the wrong limit. Skipped at the root,
-            // where it would be the same counter measured against the same cap and would report one wall as
-            // two.
             var root = _ledger.Root;
             bool isQueryTool = descriptor.BudgetBucket == AgentToolBudgetBucket.Read;
             if (!ReferenceEquals(root, _ledger))
@@ -465,8 +456,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         if (_scope.TryGetToolDescriptor(toolName, out var descriptor))
             budget = descriptor.BudgetBucket;
 
-        if (budget != AgentToolBudgetBucket.None
-            && _scope.PermissionPolicy.Mode != AgentPermissionMode.Bypass)
+        if (budget != AgentToolBudgetBucket.None)
             _ledger.Spend(budget == AgentToolBudgetBucket.Read);
 
         await _scope.RaiseToolCalledAsync(toolName, result, _ledger.Usage.ToolCalls, outcome).ConfigureAwait(false);
@@ -492,13 +482,8 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         if (exhausted is null)
             return Ok("No tool-call limit is currently reached; there is nothing to extend.");
 
-        // No mode reopens a budget this gate is enforcing on its own, Bypass included: what is enforced is
-        // the host's number, so the only way past it is the user's answer. With no handler there is no
-        // answer, and no answer denies. (In Bypass the three call counts never reach here — the gate skips
-        // them, and DescribeExhaustedLimit no longer reports them — so this path is the token cap.)
         // Asking is the whole safety property: the Agent cannot widen its own budget, it can only put the
-        // question to the user. With no confirmation handler registered the answer is no — an unanswerable
-        // prompt must deny, never silently allow.
+        // question to the user. With no confirmation handler registered the answer is no.
         var allowed = await _scope.ResolveConfirmationAsync(
             ResetBudgetOperationKey,
             $"The Agent has reached its tool-call limit ({exhausted}). Allow the budget to be reset so it can continue?").ConfigureAwait(false);
@@ -543,10 +528,6 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         var (toolCalls, readCalls, writeCalls) = CallUsage;
         var parts = new List<string>();
 
-        // Bypass does not enforce the three call counts (CheckInvocation), so a spent count is not a limit
-        // the user could meaningfully extend — asking about it would reopen nothing the gate was holding
-        // shut. Only the token cap can still be reached in that mode.
-        if (_scope.PermissionPolicy.Mode != AgentPermissionMode.Bypass)
         {
             var root = _ledger.Root;
             if (!ReferenceEquals(root, _ledger))

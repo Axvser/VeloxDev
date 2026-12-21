@@ -98,7 +98,7 @@ public class AgentDashboardViewModelTests
         var execute = panel.SystemTools.Single(t => t.Name == "ExecuteNode");
         Assert.IsTrue(execute.IsEnabled, "the tool is offered; it is the policy behind it that refuses");
         Assert.IsFalse(execute.IsReachable);
-        Assert.Contains("SetAllowNodeExecution", execute.Note);
+        Assert.Contains("Config.AllowNodeExecution", execute.Note);
 
         var listNodes = panel.SystemTools.Single(t => t.Name == "ListNodes");
         Assert.IsTrue(listNodes.IsReachable);
@@ -170,7 +170,7 @@ public class AgentDashboardViewModelTests
     public void ARefusedTool_IsReportedToTheModel_AndDoesNotCountAsACall()
     {
         // A refused call never reaches AfterCall, so it must not inflate the activity column either.
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMaxToolCalls(10);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).ConfigureMaxToolCalls(10);
         using var panel = AgentDashboardViewModel.Create(scope);
 
         var tool = (AIFunction)scope.ProvideTools().Single(t => t.Name == "ListNodes");

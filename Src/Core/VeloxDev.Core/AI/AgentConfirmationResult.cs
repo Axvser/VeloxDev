@@ -1,4 +1,4 @@
-namespace VeloxDev.AI;
+﻿namespace VeloxDev.AI;
 
 /// <summary>
 /// Represents the result of a user-facing confirmation dialog raised by an Agent
@@ -15,11 +15,5 @@ public enum AgentConfirmationResult
     /// The user allows the operation this one time only.
     /// The next identical request will trigger the dialog again.
     /// </summary>
-    AllowOnce,
-
-    /// <summary>
-    /// The user allows the operation for the rest of the current session.
-    /// Subsequent requests with the same <c>operationKey</c> are silently approved.
-    /// </summary>
-    AllowAlways,
+    AllowOnce
 }

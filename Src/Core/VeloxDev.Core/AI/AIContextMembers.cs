@@ -1,3 +1,5 @@
+using VeloxDev.AI.Safety;
+
 namespace VeloxDev.AI;
 
 /// <summary>
@@ -35,8 +37,12 @@ internal static class AIContextMembers
     /// <param name="memberDirectory">The member directory to search.</param>
     /// <param name="memberName">The member's name.</param>
     /// <returns>The node, or <see langword="null"/> when the type has no such member.</returns>
-    internal static AIContextNode? Find(string typeFullName, string memberDirectory, string memberName)
-        => AIContextDirectory.Shared.MemberAcross(typeFullName, memberDirectory, memberName);
+    internal static AIContextNode? Find(
+        string typeFullName,
+        string memberDirectory,
+        string memberName,
+        AgentPermissions permissions = AgentPermissions.All)
+        => AIContextDirectory.Shared.MemberAcross(typeFullName, memberDirectory, memberName, permissions);
 
     /// <summary>
     /// The accessor that acts on a member node.

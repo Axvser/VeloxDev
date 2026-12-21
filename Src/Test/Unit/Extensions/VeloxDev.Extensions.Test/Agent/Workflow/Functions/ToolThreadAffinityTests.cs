@@ -144,7 +144,7 @@ public class ToolThreadAffinityTests
     {
         // Every built-in tool must go through the tracking wrapper; one registered raw would silently
         // lose marshalling, call accounting and the tool-call callback together.
-        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).SetMaxToolCalls(5);
+        var scope = new WorkflowAgentScope(new TreeDefaultViewModel()).ConfigureMaxToolCalls(5);
         var tools = scope.ProvideTools();
 
         Assert.IsNotEmpty(tools);
@@ -178,7 +178,7 @@ public class ToolThreadAffinityTests
 
         var scope = new WorkflowAgentScope(tree)
             .SetSynchronizationContext(context)
-            .SetAllowNodeExecution(true);
+            .ConfigureAllowNodeExecution(true);
 
         var tool = scope.ProvideTools().Single(t => t.Name == "ExecuteNodes");
         var json = JObject.Parse(Invoke(tool, ("nodeIndicesJson", "[0,1]")));
@@ -208,7 +208,7 @@ public class ToolThreadAffinityTests
 
         var scope = new WorkflowAgentScope(tree)
             .SetSynchronizationContext(context)
-            .SetAllowNodeExecution(true);
+            .ConfigureAllowNodeExecution(true);
 
         var tool = scope.ProvideTools().Single(t => t.Name == "RunCompiledWorkflow");
         var json = JObject.Parse(Invoke(tool, ("startNodeIndex", 0)));

@@ -213,8 +213,12 @@ public class AsyncSerializerEdgeCaseTests
     [TestMethod]
     public async Task ANestedContainer_IsCreatedWhenThereIsNothingToFill()
     {
-        VeloxJsonRegistry.RegisterContainerFactory(typeof(CustomList), () => new CustomList());
-        VeloxJsonRegistry.RegisterContainerFactory(typeof(CustomMap), () => new CustomMap());
+        VeloxJsonRegistry.Register(
+            [],
+            [
+                new VeloxJsonContainerRegistration(typeof(CustomList), () => new CustomList()),
+                new VeloxJsonContainerRegistration(typeof(CustomMap), () => new CustomMap()),
+            ]);
 
         var list = (CustomList)(await ReadAsync("[1, 2, 3]", typeof(CustomList)))!;
         CollectionAssert.AreEqual(new object?[] { 1L, 2L, 3L }, list);

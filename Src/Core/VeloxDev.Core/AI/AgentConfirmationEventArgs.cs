@@ -1,4 +1,4 @@
-namespace VeloxDev.AI;
+﻿namespace VeloxDev.AI;
 
 /// <summary>
 /// Provides data for the <see cref="IAgentConfirmationNotifier.ConfirmationRequested"/> event,
@@ -11,7 +11,6 @@ public sealed class AgentConfirmationEventArgs(string operationKey, string descr
     /// <summary>
     /// A stable, machine-readable key that uniquely identifies the type of operation
     /// being confirmed (e.g. <c>"DeleteNode"</c>, <c>"ClearWorkflow"</c>).
-    /// Used to persist session-wide approvals via <see cref="AgentConfirmationResult.AllowAlways"/>.
     /// </summary>
     public string OperationKey { get; } = operationKey ?? throw new ArgumentNullException(nameof(operationKey));
 

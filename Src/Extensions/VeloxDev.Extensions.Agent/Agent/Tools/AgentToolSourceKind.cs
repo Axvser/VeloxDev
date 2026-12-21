@@ -20,4 +20,7 @@ public enum AgentToolSourceKind
 
     /// <summary>A tool exported by a connected MCP server.</summary>
     McpServer,
+
+    /// <summary>A tool supplied by a framework-native capability provider (todos, agent modes).</summary>
+    Framework,
 }

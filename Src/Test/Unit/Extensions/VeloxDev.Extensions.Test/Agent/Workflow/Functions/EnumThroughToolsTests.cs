@@ -121,7 +121,7 @@ public class EnumThroughToolsTests
         var slot = node.Slots[0];
         var slotId = ((IRuntimeIdentifiable)slot).RuntimeId;
 
-        var scope = new WorkflowAgentScope(tree).SetAllowedGenericCommands("SetChannel");
+        var scope = new WorkflowAgentScope(tree).ConfigureAllowedGenericCommands("SetChannel");
         var result = JObject.Parse(WorkflowToolInvoker.Invoke(scope, "ExecuteCommandById",
             ("runtimeId", slotId), ("commandName", "SetChannel"), ("jsonParameter", "\"OneSource\"")));
 

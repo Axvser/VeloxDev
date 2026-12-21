@@ -16,13 +16,13 @@
 
 ```csharp
 var scope = tree.AsAgentScope()                       // tree: ITreeComponent
-    .SetPromptLanguage(AgentLanguages.English)
-    .SetOutputLanguage(AgentLanguages.Chinese)
     .SetAutoDiscovery(assemblyName: "MyLib")         // auto-discover components/enums/interfaces
-    .SetAllowNodeExecution(true)                     // explicitly allow node business code
     .SetSynchronizationContext(SynchronizationContext.Current) // marshal tools to the UI thread
     .SetSkills("skills")                             // switchable host skills from a disk root
     .SetMcps(mcp);                                   // MCP servers join the tool set per turn
+scope.Config.PromptLanguage = AgentLanguages.English;
+scope.Config.OutputLanguage = AgentLanguages.Chinese;
+scope.Config.AllowNodeExecution = true;              // explicitly allow node business code
 
 // The static prompt carries only the workflow architecture rules. Everything that changes — the
 // selection, output language, custom-tool instructions, skill list, tool set, connected MCP servers —
@@ -34,7 +34,7 @@ var agent = chatClient.AsAIAgent(new ChatClientAgentOptions
 });
 
 // No run options: the tools arrive with the context, so a skill switched off or a server loaded
-// mid-session takes effect on the next agent run without rebuilding the agent.
+// mid-session takes effect on the next model request without rebuilding the agent.
 var response = await agent.RunAsync(message, session);
 ```
 
@@ -347,7 +347,7 @@ block the UI. The save holds `<path>.lock` (5-second wait), is atomic (temporary
 `<path>.bak` by default. The load is capped by `SetWorkflowFileMaxBytes` (default 64 MiB, `0` = no cap) and replaces
 the scope's tree through the host's `SetWorkflowLoader`, so the host must rebind on `TreeChanged`.
 
-`SerializeWorkflow(mode: "full")` returns the document when it fits `SetMaxToolResultChars`; over the cap it returns a
+`SerializeWorkflow(mode: "full")` returns the document when it fits `Config.MaxToolResultChars`; over the cap it returns a
 truncation envelope whose `suggestedTool` is `SaveWorkflowToFile`. Use the file tools for large graphs instead of
 asking the model to retype the document into `LoadWorkflow(json)`.
 
@@ -527,15 +527,15 @@ services.AddVeloxDev(workflow =>
     workflow.GraphServices.AddSingleton<IAgentModelSelector, MyModelSelector>();
     workflow.GraphServices.AddSingleton<IAgentContextCompactionPolicy, MyCompactionPolicy>();
     workflow.GraphServices.AddSingleton<IMcpServerProvider, MyMcpServers>();
-    workflow.GraphServices.AddSingleton<IAgentPermissionRuleProvider, MyRules>();
-    workflow.GraphServices.AddSingleton<IAgentPermissionModeProvider, MyMode>();
+    workflow.GraphServices.AddSingleton<AgentConfigViewModel, MyAgentConfig>();
+    workflow.GraphServices.AddSingleton<IAgentConfigStore, MyConfigStore>();
     workflow.GraphServices.AddSingleton<ISubAgentObserver, MySubAgents>();
     workflow.GraphServices.AddSingleton<IAgentSynchronizationContextProvider, MyUiContext>();
     workflow.GraphServices.AddSingleton<IAgentFactory, MyAgentFactory>();
 });
 ```
 
-An explicit `Set*` call wins, and an unbound tree keeps the standard behaviour. Agent-started compiled runs open a normal run scope, so `RuntimeServices` capabilities (gate, observer, retry, error sink, compensation, checkpoint store, `RuntimeOptions`) reach them without `SetSessionConfiguration`.
+The durable configuration lives in the DI `AgentConfigViewModel` (permissions, rules, languages, budgets, node execution, generic commands, tool switches); `IAgentConfigStore` loads it when the agent is created and saves every change (default file: `./veloxdev/workflow/config.agent.json`). An unbound tree keeps the default configuration. Agent-started compiled runs open a normal run scope, so `RuntimeServices` capabilities (gate, observer, retry, error sink, compensation, checkpoint store, `RuntimeOptions`) reach them without `SetSessionConfiguration`.
 
 ### Session messages
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -28,7 +28,7 @@ public static class AgentSessionExtensions
     {
         if (client is null) throw new ArgumentNullException(nameof(client));
         if (scope is null) throw new ArgumentNullException(nameof(scope));
-        return new AgentInterceptingChatClient(client, scope.SessionRouter);
+        return new AgentInterceptingChatClient(client, scope.SessionRouter, scope);
     }
 
     /// <summary>
@@ -45,6 +45,8 @@ public static class AgentSessionExtensions
         if (scope is null) throw new ArgumentNullException(nameof(scope));
         if (chatClient is null) throw new ArgumentNullException(nameof(chatClient));
 
+        // Loading an Agent resolves the durable configuration through the DI store first.
+        _ = scope.Config;
         var factory = AgentServiceLookup.All<IAgentFactory>(scope.Tree);
         var sessionClient = chatClient.SetAgentSession(scope);
 
@@ -72,11 +74,13 @@ public static class AgentSessionExtensions
 }
 
 // 每次调用都先过模型选择器与 chat 拦截器；流式更新只观察，不替换。
-internal sealed class AgentInterceptingChatClient(IChatClient inner, AgentSessionRouter router) : DelegatingChatClient(inner)
+internal sealed class AgentInterceptingChatClient(
+    IChatClient inner, AgentSessionRouter router, WorkflowAgentScope scope) : DelegatingChatClient(inner)
 {
     public override async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
+        options = scope.RefreshRunContext(options);
         var request = await router.BeforeChatAsync(
             messages as IReadOnlyList<ChatMessage> ?? [.. messages], options, cancellationToken).ConfigureAwait(false);
         var response = await base.GetResponseAsync(request.Messages, request.Options, cancellationToken).ConfigureAwait(false);
@@ -87,6 +91,7 @@ internal sealed class AgentInterceptingChatClient(IChatClient inner, AgentSessio
         IEnumerable<ChatMessage> messages, ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        options = scope.RefreshRunContext(options);
         var request = await router.BeforeChatAsync(
             messages as IReadOnlyList<ChatMessage> ?? [.. messages], options, cancellationToken).ConfigureAwait(false);
 

@@ -18,7 +18,7 @@
 | MCP 用官方 SDK | 只用 `ModelContextProtocol.Client`，无手写协议 | `McpScope.cs` 的 `using ModelContextProtocol.Client`、`ConnectServerAsync` 里的 `McpClient.CreateAsync` |
 | **单源工具**（比文档更严） | 工具只从 provider 出，`ChatOptions.Tools` 恒空 —— 框架把两者并集且**不按名去重** | `AgentClientExtensions.AsAIAgent` 及 `<remarks>` |
 | 资源上限 | `ToolCallLedger` 四层预算 + 子代理额度是父的**份额** | `ToolCallLedger`、`WorkflowAgentToolkit.CheckInvocation` |
-| fail-closed 默认 | 各闸默认关；确认默认 `Deny` | `WorkflowAgentScope.SetAllowNodeExecution`、`McpScope.ConfirmationResolver`、`AgentConfirmationEventArgs.Result` |
+| fail-closed 默认 | 各闸默认关；确认默认 `Deny` | `AgentConfigViewModel.AllowNodeExecution`、`McpScope.ConfirmationResolver`、`AgentConfirmationEventArgs.Result` |
 | 实验 API 隔离 | `MAAI001` 只在本文件 pragma，不进公开签名 | `WorkflowAgentScope` 的 Compaction 处、`AgentTelemetryExtensions.cs` 的源名处 |
 
 **框架版本坐标**：MAF 1.22.0 里有一批类型带 `[Experimental("MAAI001")]`，整个 `Microsoft.Agents.AI.Compaction` 命名空间都在内；但 `TodoProvider`/`AgentModeProvider`/`ChatClientAgent` 是稳定的 —— **「MAF 的实验面」不能一概而论**。另有一条只能实测的结论：MAF 1.22.0 会把 `ChatResponse.Usage` 聚合进 `AgentResponse.Usage`（文档查不到、树内复核不到，由 `SubAgentMetricsTests.TokenUsage_FromTheProvider_ReachesTheRowAndTheSummary` 守卫），**换 MAF 版本时要重跑这条**。
@@ -29,7 +29,7 @@
 
 | # | MAF 要求 | 差距 | 处置 |
 |---|---|---|---|
-| 1 | 高风险工具需人工批准 | `RequestConfirmation` 是**模型自己调用的工具**，不调就没有闸 | **已补**：确认钩子 `ToolPipeline.Confirm`，由权限模式驱动（`Manual` 问、`Auto` 不问），见 §三 |
+| 1 | 高风险工具需人工批准 | `RequestConfirmation` 是**模型自己调用的工具**，不调就没有闸 | **已补**：确认钩子 `ToolPipeline.Confirm`，由权限位与规则驱动（`Ask` 规则触发），见 §三 |
 | 2 | 可观测性（OpenTelemetry / GenAI 语义约定） | —— | **已补**：`AgentTelemetryExtensions.UseAgentTelemetry`/`SetAgentTelemetry`，默认 `EnableSensitiveData = false`，见 §四 |
 | 3 | 会话与历史用 `ChatHistoryProvider` | 无实现、无 session 序列化；`AgentTranscript` 只是 UI 转录（架构文档已声明它不是会话状态） | **未做**，见 §六 |
 | 4 | 校验函数入参（allow-list / 长度 / 路径穿越） | 部分已有：`FileSkillSource` 的 `..` 包含检查、MCP `Options` 未知键抛错、`AgentPropertyPatcher` + `WorkflowPropertyPatchPolicy` 拒绝直接 patch、registry 拒绝非法/重复工具名 | **未做**：工具字符串参数普遍无长度上限 |
@@ -39,13 +39,13 @@
 
 ---
 
-## 三、工具批准闸（权限模式的 `Confirm` 钩子）
+## 三、工具批准闸（权限的 `Confirm` 钩子）
 
 - **钩子位置**：`ToolPipeline.Confirm`（与 `Refuse` 分开：一个问预算、一个问人），由 `TrackedAIFunction` 在预算闸之后、工具体之前调用；答不上来按 `Refused` 上报并返回错误信封。
 - **为什么放在共享的 `ToolPipeline` 上**：一个开关同时覆盖工作流内置工具、宿主自注册工具、技能工具与 **MCP 工具** —— 与 `CheckInvocation` 同一条路径。
-- **判定语义**：权限分类来自 `AgentToolDescriptor.PermissionCategory`；`Read`/`Interact` 不进门，`Edit`/`Execute` 按模式问或拒。MCP 服务器工具是 `Execute`（第三方代码），技能工具是 `Read`，子代理工具按动作分 `Read`/`Execute`/`Interact`。
-- **批准粒度**：以**工具名**为键（`ResolveConfirmationAsync` 的既有语义），宿主答 `AllowOnce`/`AllowAlways`/`Deny`；`AllowAlways` 对该工具整个会话生效。比框架按参数的批准粗：宿主回答的是「这个能力能不能用」。
-- **它不改提示词**：`Confirm` 钩子本身不产生按轮渲染的文本；会进提示词的是权限模式，而模式变更自己 `BumpVersion()`。
+- **判定语义**：所需权限位来自 `AgentToolDescriptor.RequiredPermissions`；缺失权限位直接拒绝，`Ask` 规则触发确认。MCP 服务器工具是 `Execute`（第三方代码），技能列表/读取是 `Observe`、加载/停用是 `Configure`，子代理工具按动作分 `Observe`/`Execute`。
+- **批准粒度**：以**工具名**为键（`ResolveConfirmationAsync` 的既有语义），宿主答 `AllowOnce`/`Deny`；每次 `Ask` 都重新询问，无会话缓存。比框架按参数的批准粗：宿主回答的是「这个能力能不能用」。
+- **它不改提示词**：`Confirm` 钩子不产生按轮渲染的文本；权限位/规则切换逐调用生效。
 - **与框架的关系**：MAF 自带的 `ToolApprovalAgent` 是「把批准请求浮给宿主 + 记住标准批准」，闭环要求宿主回 `ToolApprovalResponseContent` 再重入 —— 它**无法表达「去问宿主的回调」**，所以默认那条建在本模块自己的闸上。宿主若要框架那套（含「不要再次询问」的规则记忆），是**独立的一步，尚未实现**。
 
 ---

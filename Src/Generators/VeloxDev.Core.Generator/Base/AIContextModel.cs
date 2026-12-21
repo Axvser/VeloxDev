@@ -138,6 +138,12 @@ namespace VeloxDev.Generators.Base
 
         /// <summary>Declared parameters, for a method.</summary>
         internal IReadOnlyList<AIContextParameter> Parameters { get; }
+
+        /// <summary>The permission bits required to observe or act on this member.</summary>
+        internal int RequiredPermissions { get; set; }
+
+        /// <summary>Whether the member or its type explicitly declared its permission.</summary>
+        internal bool PermissionExplicit { get; set; }
     }
 
     /// <summary>A method parameter.</summary>
@@ -197,7 +203,8 @@ namespace VeloxDev.Generators.Base
             IReadOnlyList<AIContextText> descriptions,
             IReadOnlyList<AIContextMember> members,
             IReadOnlyList<string> baseInterfaceNames,
-            string? enumUnderlyingType)
+            string? enumUnderlyingType,
+            int requiredPermissions)
         {
             Symbol = symbol;
             FullName = fullName;
@@ -208,6 +215,7 @@ namespace VeloxDev.Generators.Base
             Members = members;
             BaseInterfaceNames = baseInterfaceNames;
             EnumUnderlyingType = enumUnderlyingType;
+            RequiredPermissions = requiredPermissions;
         }
 
         internal INamedTypeSymbol Symbol { get; }
@@ -231,6 +239,9 @@ namespace VeloxDev.Generators.Base
 
         /// <summary>For an enum, the display name of its underlying integral type; null otherwise.</summary>
         internal string? EnumUnderlyingType { get; }
+
+        /// <summary>The permission bits required to observe or act on this type entry.</summary>
+        internal int RequiredPermissions { get; }
 
         /// <summary>The base type's full name, or null when it is <see cref="object"/> or there is none.</summary>
         internal string? BaseTypeName { get; set; }
@@ -287,11 +298,12 @@ namespace VeloxDev.Generators.Base
             var types = new List<AIContextType>();
 
             var supplement = AIContextSupplement.Resolve(xml, candidates, notices);
+            var allPermissions = AIContextPermission.ReadAllMask(AIContextPermission.ReadConstants(compilation));
 
             // 第一趟：直接参与的 —— 组件、被标注的类型、带标注成员的类型。
             foreach (var symbol in candidates)
             {
-                var type = BuildType(symbol, root, supplement);
+                var type = BuildType(symbol, root, supplement, allPermissions);
                 if (type is null) continue;
 
                 included.Add(symbol);
@@ -312,7 +324,7 @@ namespace VeloxDev.Generators.Base
                 if (symbol.TypeKind is not (TypeKind.Enum or TypeKind.Struct or TypeKind.Class)) continue;
                 if (!IsReachableFromMembers(symbol, compiledTypes: candidates)) continue;
 
-                var type = BuildType(symbol, root, supplement, force: true);
+                var type = BuildType(symbol, root, supplement, allPermissions, force: true);
                 if (type is null) continue;
 
                 included.Add(symbol);
@@ -438,6 +450,7 @@ namespace VeloxDev.Generators.Base
             INamedTypeSymbol symbol,
             string root,
             AIContextSupplement? supplement,
+            int allPermissions,
             bool force = false)
         {
             // 编译器生成的类型（闭包、迭代器、匿名类型）没有稳定的名字，也不该出现在给模型的目录里。
@@ -457,14 +470,26 @@ namespace VeloxDev.Generators.Base
             // 静态类没有实例面：`(Static)target` 编不过（CS0716），访问器对它无事可做。
             if (symbol.IsStatic) return null;
 
+            var typePermission = ResolveTypePermission(symbol, supplement, allPermissions, out var typePermissionExplicit);
+            if (typePermission == 0)
+            {
+                supplement?.ConsumeType(symbol);
+                return null;
+            }
+
+            var memberFallback = typePermissionExplicit ? typePermission : allPermissions;
             var componentKind = ComponentKindOf(symbol);
             var typeTexts = ReadTexts(symbol, null, symbol.Name, supplement);
-            var members = symbol.TypeKind == TypeKind.Enum ? ReadEnumMembers(symbol, supplement) : ReadMembers(symbol, supplement);
+            var members = symbol.TypeKind == TypeKind.Enum
+                ? ReadEnumMembers(symbol, supplement, memberFallback)
+                : ReadMembers(symbol, supplement, memberFallback);
 
             // 只有「被标注过」的类型才主动进目录。仅因为它有公开成员就收录会把整个程序集倒进去 ——
             // 真正需要的是：它是个组件，或它（或它的某个成员）带着 Agent 相关的标注。
             var annotated = typeTexts.Count > 0
+                            || typePermissionExplicit
                             || members.Any(static m => m.Descriptions.Count > 0
+                                                       || m.PermissionExplicit
                                                        || m.HasVeloxProperty
                                                        || m.HasVeloxCommand
                                                        || m.HasSlotSelectors
@@ -529,7 +554,8 @@ namespace VeloxDev.Generators.Base
                 typeTexts,
                 members,
                 baseInterfaceNames,
-                enumUnderlyingType)
+                enumUnderlyingType,
+                typePermission)
             { BaseTypeName = baseTypeName };
         }
 
@@ -700,6 +726,78 @@ namespace VeloxDev.Generators.Base
             return texts;
         }
 
+        private static int ResolveTypePermission(
+            INamedTypeSymbol symbol,
+            AIContextSupplement? supplement,
+            int allPermissions,
+            out bool explicitPermission)
+        {
+            if (supplement is not null && supplement.TryGetTypePermission(symbol, out var xmlPermission))
+            {
+                explicitPermission = true;
+                return xmlPermission;
+            }
+
+            if (AIContextPermission.TryReadAttribute(symbol, out var attributePermission))
+            {
+                explicitPermission = true;
+                return attributePermission;
+            }
+
+            explicitPermission = false;
+            return allPermissions;
+        }
+
+        private static AIContextMember WithPermission(
+            AIContextMember member,
+            ISymbol source,
+            ISymbol? also,
+            string treeName,
+            AIContextSupplement? supplement,
+            int fallback)
+        {
+            var explicitPermission = false;
+            var permission = fallback;
+
+            if (supplement is not null)
+            {
+                var found = false;
+                var xmlPermission = 0;
+                if (source.ContainingType is { } sourceType)
+                {
+                    found = supplement.TryGetMemberPermission(sourceType, treeName, source.Name, out xmlPermission);
+                    supplement.MarkMemberConsumed(sourceType, treeName, source.Name);
+                }
+
+                if (!found && also is not null && also.ContainingType is { } alsoType
+                    && !SymbolEqualityComparer.Default.Equals(also.ContainingType, source.ContainingType))
+                {
+                    found = supplement.TryGetMemberPermission(alsoType, treeName, also.Name, out xmlPermission);
+                    supplement.MarkMemberConsumed(alsoType, treeName, also.Name);
+                }
+
+                if (found)
+                {
+                    permission = xmlPermission;
+                    explicitPermission = true;
+                }
+            }
+
+            if (!explicitPermission)
+            {
+                if (AIContextPermission.TryReadAttribute(source, out var attributePermission)
+                    || (also is not null && AIContextPermission.TryReadAttribute(also, out attributePermission)))
+                {
+                    permission = attributePermission;
+                    explicitPermission = true;
+                }
+            }
+
+            member.RequiredPermissions = permission;
+            member.PermissionExplicit = explicitPermission;
+            return member;
+        }
+
         /// <summary>
         /// The four members every type inherits from <see cref="object"/>.
         /// </summary>
@@ -715,7 +813,10 @@ namespace VeloxDev.Generators.Base
         /// Enum members, which are const fields — the property/field walk deliberately skips consts, so an enum
         /// needs its own pass or it would come out with no members at all.
         /// </summary>
-        private static IReadOnlyList<AIContextMember> ReadEnumMembers(INamedTypeSymbol symbol, AIContextSupplement? supplement)
+        private static IReadOnlyList<AIContextMember> ReadEnumMembers(
+            INamedTypeSymbol symbol,
+            AIContextSupplement? supplement,
+            int fallbackPermission)
         {
             var members = new List<AIContextMember>();
 
@@ -745,15 +846,24 @@ namespace VeloxDev.Generators.Base
                     Symbol = field,
                 };
 
-                members.Add(member);
+                WithPermission(member, field, null, field.Name, supplement, fallbackPermission);
+                if (member.RequiredPermissions != 0) members.Add(member);
             }
 
             return members;
         }
 
-        private static IReadOnlyList<AIContextMember> ReadMembers(INamedTypeSymbol symbol, AIContextSupplement? supplement)
+        private static IReadOnlyList<AIContextMember> ReadMembers(
+            INamedTypeSymbol symbol,
+            AIContextSupplement? supplement,
+            int fallbackPermission)
         {
             var members = new List<AIContextMember>();
+
+            void Add(AIContextMember member)
+            {
+                if (member.RequiredPermissions != 0) members.Add(member);
+            }
 
             // MVVM 生成器产出的属性就在同一个编译里，所以 `symbol.GetMembers()` 里既有那个私有字段、
             // 又有它提升出来的公开属性。提升字段已经代表了这个成员 —— 不把生成的那份再收一遍，
@@ -775,14 +885,14 @@ namespace VeloxDev.Generators.Base
                 switch (member)
                 {
                     case IPropertySymbol property when property.DeclaredAccessibility == Accessibility.Public && !property.IsIndexer:
-                        members.Add(BuildProperty(property, supplement));
+                        Add(BuildProperty(property, supplement, fallbackPermission));
                         break;
 
                     // [VeloxProperty] 字段由 MVVM 生成器提升成属性，Agent 面看到的是那个属性，不是字段。
                     // 自己写的字段（public 且没标注）才按字段收录。
                     case IFieldSymbol field when AIContextNaming.HasAttribute(field, VeloxPropertyAttributeName):
                         var promoted = AIContextNaming.PromotedPropertyName(field.Name);
-                        if (promoted.Length > 0) members.Add(BuildPromotedProperty(field, promoted, supplement));
+                        if (promoted.Length > 0) Add(BuildPromotedProperty(field, promoted, supplement, fallbackPermission));
                         break;
 
                     // 只带 [AgentContext] 的私有/受保护字段：会出现在描述表格里，但**没有生成属性**，
@@ -793,14 +903,14 @@ namespace VeloxDev.Generators.Base
                                                  && field.AssociatedSymbol is null
                                                  && IsDescribedOnlyField(field, supplement):
                         var described = AIContextNaming.PromotedPropertyName(field.Name);
-                        if (described.Length > 0) members.Add(BuildDescribedOnlyField(field, described, supplement));
+                        if (described.Length > 0) Add(BuildDescribedOnlyField(field, described, supplement, fallbackPermission));
                         break;
 
                     case IFieldSymbol field when field.DeclaredAccessibility == Accessibility.Public
                                                  && !field.IsConst
                                                  && field.AssociatedSymbol is null
                                                  && field.Name != "value__":
-                        members.Add(BuildField(field, supplement));
+                        Add(BuildField(field, supplement, fallbackPermission));
                         break;
 
                     // 泛型方法跳过：自己的类型参数在生成的调用里没有绑定（`T byref0` 编不过），
@@ -813,11 +923,11 @@ namespace VeloxDev.Generators.Base
                         // [VeloxCommand] 提升出的命令属性是公开的，哪怕方法自己是 private ——
                         // 实现类里的命令体普遍写成 private，按方法可见性过滤会把整个命令面漏掉。
                         if (AIContextNaming.HasAttribute(method, VeloxCommandAttributeName))
-                            members.Add(BuildPromotedCommand(method, supplement));
+                            Add(BuildPromotedCommand(method, supplement, fallbackPermission));
 
                         // 方法本身只有公开时才对 Agent 可调；私有方法只经由上面那个命令暴露。
                         if (method.DeclaredAccessibility == Accessibility.Public)
-                            members.Add(BuildMethod(method, supplement));
+                            Add(BuildMethod(method, supplement, fallbackPermission));
                         break;
                 }
             }
@@ -825,7 +935,10 @@ namespace VeloxDev.Generators.Base
             return members;
         }
 
-        private static AIContextMember BuildProperty(IPropertySymbol property, AIContextSupplement? supplement)
+        private static AIContextMember BuildProperty(
+            IPropertySymbol property,
+            AIContextSupplement? supplement,
+            int fallbackPermission)
         {
             var isCommand = IsCommandType(property.Type);
 
@@ -834,7 +947,7 @@ namespace VeloxDev.Generators.Base
             var annotations = (ISymbol?)contract ?? property;
             var commandParameter = ReadCommandParameterType(annotations);
 
-            return new AIContextMember(
+            var member = new AIContextMember(
                 property.Name,
                 property.Type,
                 TableType(property.Type),
@@ -862,6 +975,8 @@ namespace VeloxDev.Generators.Base
                 CommandParameterTypeName = commandParameter.Name,
                 CommandParameterTypeSymbol = commandParameter.Symbol,
             };
+
+            return WithPermission(member, property, annotations, property.Name, supplement, fallbackPermission);
         }
 
         /// <summary>
@@ -983,8 +1098,12 @@ namespace VeloxDev.Generators.Base
                 : (null, null);
         }
 
-        private static AIContextMember BuildField(IFieldSymbol field, AIContextSupplement? supplement)
-            => new(
+        private static AIContextMember BuildField(
+            IFieldSymbol field,
+            AIContextSupplement? supplement,
+            int fallbackPermission)
+        {
+            var member = new AIContextMember(
                 field.Name,
                 field.Type,
                 TableType(field.Type),
@@ -1001,12 +1120,16 @@ namespace VeloxDev.Generators.Base
                 slotSelectorNames: ReadSlotSelectorNames(field),
                 parameters: [])
             { IsField = true, Symbol = field };
+            return WithPermission(member, field, null, field.Name, supplement, fallbackPermission);
+        }
 
         // 私有字段只带 [AgentContext]、或资源点名了它，都按「描述-only」收进目录。
         private static bool IsDescribedOnlyField(IFieldSymbol field, AIContextSupplement? supplement)
             => AIContextNaming.HasAttribute(field, AgentContextAttributeName)
+               || AIContextPermission.TryReadAttribute(field, out _)
                || (supplement is not null
-                   && supplement.HasMemberTexts(field, AIContextNaming.PromotedPropertyName(field.Name)));
+                   && (supplement.HasMemberTexts(field, AIContextNaming.PromotedPropertyName(field.Name))
+                       || supplement.HasMemberPermission(field, AIContextNaming.PromotedPropertyName(field.Name))));
 
         /// <summary>
         /// A <c>[VeloxProperty]</c> field as the Agent meets it: the property the MVVM generator promotes it to.
@@ -1016,8 +1139,13 @@ namespace VeloxDev.Generators.Base
         /// itself is private, and a private member of another type is not reachable from generated code even
         /// inside the same assembly.
         /// </remarks>
-        private static AIContextMember BuildPromotedProperty(IFieldSymbol field, string promotedName, AIContextSupplement? supplement)
-            => new(
+        private static AIContextMember BuildPromotedProperty(
+            IFieldSymbol field,
+            string promotedName,
+            AIContextSupplement? supplement,
+            int fallbackPermission)
+        {
+            var member = new AIContextMember(
                 promotedName,
                 field.Type,
                 TableType(field.Type),
@@ -1039,6 +1167,8 @@ namespace VeloxDev.Generators.Base
                 IsSingleSlot = IsSingleSlotType(field.Type),
                 IsSlotCollection = IsSlotCollectionType(field.Type),
             };
+            return WithPermission(member, field, null, promotedName, supplement, fallbackPermission);
+        }
 
         /// <summary>
         /// A non-public field that carries only <c>[AgentContext]</c>.
@@ -1047,8 +1177,13 @@ namespace VeloxDev.Generators.Base
         /// Describable but not reachable: no generator promotes it to a property, so there is nothing for an
         /// accessor to read or write. Recorded so the rendered tables keep the row they print today.
         /// </remarks>
-        private static AIContextMember BuildDescribedOnlyField(IFieldSymbol field, string describedName, AIContextSupplement? supplement)
-            => new(
+        private static AIContextMember BuildDescribedOnlyField(
+            IFieldSymbol field,
+            string describedName,
+            AIContextSupplement? supplement,
+            int fallbackPermission)
+        {
+            var member = new AIContextMember(
                 describedName,
                 field.Type,
                 TableType(field.Type),
@@ -1065,6 +1200,8 @@ namespace VeloxDev.Generators.Base
                 slotSelectorNames: [],
                 parameters: [])
             { IsField = true, Symbol = field };
+            return WithPermission(member, field, null, describedName, supplement, fallbackPermission);
+        }
 
         /// <summary>
         /// A <c>[VeloxCommand]</c> method as the Agent meets it: the command property the writer emits.
@@ -1073,7 +1210,10 @@ namespace VeloxDev.Generators.Base
         /// The declared type is the framework command interface rather than the writer's own generated type —
         /// this generator cannot see that type, but every command property implements this one.
         /// </remarks>
-        private static AIContextMember BuildPromotedCommand(IMethodSymbol method, AIContextSupplement? supplement)
+        private static AIContextMember BuildPromotedCommand(
+            IMethodSymbol method,
+            AIContextSupplement? supplement,
+            int fallbackPermission)
         {
             // 命令属性由 CommandWriter 产出，它实现的那个接口属性才带着标注 —— 接口上写了就用接口的。
             var name = AIContextNaming.CommandPropertyName(method);
@@ -1081,7 +1221,7 @@ namespace VeloxDev.Generators.Base
             var annotations = (ISymbol?)contract ?? method;
             var commandParameter = ReadCommandParameterType(annotations);
 
-            return new AIContextMember(
+            var member = new AIContextMember(
                 name,
                 method.ReturnType,
                 "VeloxDev.MVVM.IVeloxCommand",
@@ -1102,13 +1242,17 @@ namespace VeloxDev.Generators.Base
                 CommandParameterTypeName = commandParameter.Name,
                 CommandParameterTypeSymbol = commandParameter.Symbol,
             };
+            return WithPermission(member, method, annotations, name, supplement, fallbackPermission);
         }
 
-        private static AIContextMember BuildMethod(IMethodSymbol method, AIContextSupplement? supplement)
+        private static AIContextMember BuildMethod(
+            IMethodSymbol method,
+            AIContextSupplement? supplement,
+            int fallbackPermission)
         {
             var commandParameter = ReadCommandParameterType(method);
 
-            return new AIContextMember(
+            var member = new AIContextMember(
                 method.Name,
                 method.ReturnType,
                 TableType(method.ReturnType),
@@ -1135,6 +1279,7 @@ namespace VeloxDev.Generators.Base
                 CommandParameterTypeName = commandParameter.Name,
                 CommandParameterTypeSymbol = commandParameter.Symbol,
             };
+            return WithPermission(member, method, null, method.Name, supplement, fallbackPermission);
         }
 
         private static IReadOnlyList<string> ReadSlotSelectorNames(ISymbol symbol)

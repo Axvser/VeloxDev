@@ -152,7 +152,7 @@ public class ToolGateTests
         {
             Name = name,
             Source = new AgentToolSource(AgentToolSourceKind.Custom),
-            PermissionCategory = AgentActionCategory.Read,
+            RequiredPermissions = AgentPermissions.Observe,
             BudgetBucket = AgentToolBudgetBucket.Read,
         };
 }

@@ -56,6 +56,9 @@ public sealed class AgentPipeline
     // WorkflowScope 在组合链时挂上；事件仍按原顺序经过 stages。
     internal VeloxDev.AI.Sessions.AgentSessionRouter? SessionRouter { get; set; }
 
+    // Root scope's total async queue; root agent runs wait for it before completing.
+    internal VeloxDev.AI.Workflow.AgentAsyncTaskQueue? AsyncTasks { get; set; }
+
     /// <summary>Appends a stage. Returns this, so stages read as a chain.</summary>
     public AgentPipeline Use(IAgentPipelineStage stage)
     {

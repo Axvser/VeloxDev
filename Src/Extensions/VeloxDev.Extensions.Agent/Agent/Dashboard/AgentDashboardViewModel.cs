@@ -273,10 +273,10 @@ public sealed partial class AgentDashboardViewModel : IDisposable
             case "ReverseBroadcastNode":
             case "RunCompiledWorkflow":
             case "GetNodeResult":
-                return _scope.AllowNodeExecution ? string.Empty : "宿主未开启节点执行（SetAllowNodeExecution）";
+                return _scope.AllowNodeExecution ? string.Empty : "宿主未开启节点执行（Config.AllowNodeExecution）";
             case "ExecuteCommandOnNode":
             case "ExecuteCommandById":
-                return _scope.HasAllowedGenericCommands ? string.Empty : "宿主未放行任何通用命令（SetAllowedGenericCommands）";
+                return _scope.HasAllowedGenericCommands ? string.Empty : "宿主未放行任何通用命令（Config.AllowedGenericCommands）";
             default:
                 return string.Empty;
         }

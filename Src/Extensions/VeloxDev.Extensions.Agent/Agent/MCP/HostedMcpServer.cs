@@ -200,14 +200,18 @@ internal sealed class HostedMcpServer
     internal async Task<bool> ReloadAsync(CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
+        bool rebuilt;
         try
         {
-            return await EnsureCurrentAsync(ct, force: true).ConfigureAwait(false);
+            rebuilt = await EnsureCurrentAsync(ct, force: true).ConfigureAwait(false);
         }
         finally
         {
             _gate.Release();
         }
+
+        if (rebuilt) _report(Phase.Refreshed, Configuration, null);
+        return rebuilt;
     }
 
     /// <summary>Invokes one tool by name, rebuilding first when the configuration has moved on.</summary>

@@ -1,3 +1,5 @@
+﻿using VeloxDev.AI.Safety;
+
 namespace VeloxDev.AI;
 
 /// <summary>
@@ -192,6 +194,7 @@ public sealed class AIContextNode
     /// <param name="descriptions">The <c>[AgentContext]</c> texts, or <see langword="null"/> for none.</param>
     /// <param name="references">Cross-links to other nodes, or <see langword="null"/> for none.</param>
     /// <param name="children">Child nodes, or <see langword="null"/> for none.</param>
+    /// <param name="requiredPermissions">Permission bits required to see or act on this node.</param>
     public AIContextNode(
         string name,
         AIContextNodeKind kind,
@@ -201,7 +204,8 @@ public sealed class AIContextNode
         long ordinal = 0,
         AgentText[]? descriptions = null,
         AIContextRef[]? references = null,
-        AIContextNode[]? children = null)
+        AIContextNode[]? children = null,
+        AgentPermissions requiredPermissions = AgentPermissions.All)
     {
         Name = name;
         Kind = kind;
@@ -212,6 +216,7 @@ public sealed class AIContextNode
         Descriptions = descriptions ?? [];
         References = references ?? [];
         Children = children ?? [];
+        RequiredPermissions = requiredPermissions;
     }
 
     /// <summary>This node's own path segment.</summary>
@@ -240,6 +245,23 @@ public sealed class AIContextNode
 
     /// <summary>Child nodes. Empty for leaves.</summary>
     public AIContextNode[] Children { get; }
+
+    /// <summary>The permission bits required to observe or act on this node.</summary>
+    public AgentPermissions RequiredPermissions { get; }
+
+    /// <summary>Whether a caller holding <paramref name="granted"/> may see this node.</summary>
+    /// <param name="granted">The caller's granted permission bits.</param>
+    /// <returns>
+    /// <see langword="true"/> when the node is not hidden and every required bit is granted.
+    /// </returns>
+    public bool IsVisibleTo(AgentPermissions granted)
+    {
+        if (RequiredPermissions == AgentPermissions.None || granted == AgentPermissions.None)
+            return false;
+        // Unmarked members carry All as "no explicit restriction", not "every bit must be granted".
+        return RequiredPermissions == AgentPermissions.All
+            || (granted & RequiredPermissions) == RequiredPermissions;
+    }
 
     /// <summary>Whether <paramref name="flag"/> is set.</summary>
     /// <param name="flag">The flag to test — pass a single flag, not a mask.</param>

@@ -22,7 +22,7 @@ public sealed class DemoToolInterceptor : IAgentToolInterceptor
         AgentSessionContext session, ToolInvocation invocation, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref calls);
-        Debug.WriteLine($"[demo-tool] {invocation.Category} {invocation.Name} {invocation.Arguments.Count} arg(s)");
+        Debug.WriteLine($"[demo-tool] {invocation.RequiredPermissions} {invocation.Name} {invocation.Arguments.Count} arg(s)");
         return new(invocation);
     }
 

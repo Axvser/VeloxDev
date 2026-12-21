@@ -27,11 +27,9 @@ public partial class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNot
     public ITreeComponent Tree { get; private set; } = tree;
 
     /// <summary>
-    /// The cap on a single tool result's text, in characters. A result over it is replaced by a short
-    /// truncation envelope. Defaults to 64 KiB; <c>0</c> disables the cap. Set with
-    /// <see cref="SetMaxToolResultChars"/>.
+    /// The cap on a single tool result's text, in characters, from <see cref="Config"/>.
     /// </summary>
-    public int MaxToolResultChars { get; private set; } = 64 * 1024;
+    public int MaxToolResultChars => Config.MaxToolResultChars;
 
     /// <summary>
     /// The directory the file-backed workflow tools operate under, or <see langword="null"/> when those tools
@@ -40,18 +38,24 @@ public partial class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNot
     public string? WorkflowDirectory { get; private set; }
 
     /// <summary>
+    /// The host-owned artifact sink used by <c>SaveArtifact</c>, or <see langword="null"/> when artifact output
+    /// is not configured. Set with <see cref="SetArtifactSink"/> or <see cref="SetArtifactDirectory"/>.
+    /// </summary>
+    public IAgentArtifactSink? ArtifactSink { get; private set; }
+
+    /// <summary>The explicit artifact sink or the graph-scope DI service.</summary>
+    internal IAgentArtifactSink? EffectiveArtifactSink
+        => ArtifactSink ?? AgentServiceLookup.Get<IAgentArtifactSink>(Tree);
+
+    /// <summary>
     /// The cap, in bytes, on a workflow file <c>LoadWorkflowFromFile</c> will read. Defaults to 64 MiB;
     /// <c>0</c> disables the cap. A larger file is refused without being read. Set with
     /// <see cref="SetWorkflowFileMaxBytes"/>.
     /// </summary>
     public int WorkflowFileMaxBytes { get; private set; } = 64 * 1024 * 1024;
 
-    /// <summary>
-    /// The session's token cap, or <c>null</c> for no cap. Once the reported spend reaches it, tool calls
-    /// are refused (the model can still answer). Set with <see cref="SetMaxTokens"/>. Unlike the call-count
-    /// caps, this one is still enforced in <see cref="AgentPermissionMode.Bypass"/>.
-    /// </summary>
-    public int? MaxTokens { get; private set; }
+    /// <summary>The session's token cap, or <see langword="null"/> for no cap, from <see cref="Config"/>.</summary>
+    public int? MaxTokens => Config.MaxTokens;
 
     private TokenCounter _tokens = new();
 
@@ -75,11 +79,12 @@ public partial class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNot
         TokenBudgetParent = parent;
     }
 
-    /// <summary>
-    /// The cap on total tool calls, or <c>null</c> for no cap. Set by <see cref="SetMaxToolCalls"/>.
-    /// Neither enforced nor counted while the session is in <see cref="AgentPermissionMode.Bypass"/>.
-    /// </summary>
-    public int? MaxToolCalls { get; private set; }
+    /// <summary>The cap on total tool calls, or <see langword="null"/> for no cap, from <see cref="Config"/>.</summary>
+    public int? MaxToolCalls => Config.MaxToolCalls;
+
+    internal int? MaxReadToolCalls => Config.MaxReadToolCalls;
+
+    internal int? MaxWriteToolCalls => Config.MaxWriteToolCalls;
 
     /// <summary>
     /// The maximum model-to-tool round trips inside one model request. Defaults to 128.
@@ -90,7 +95,7 @@ public partial class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNot
     /// answer; keep this at least as high as <see cref="MaxToolCalls"/> so the call budget is the wall.
     /// The framework's own default is 40; this scope deliberately runs higher.
     /// </remarks>
-    public int MaxToolIterationsPerRequest { get; private set; } = 128;
+    public int MaxToolIterationsPerRequest => Config.MaxToolIterationsPerRequest;
 
     /// <summary>
     /// Whether the framework marks the tree dirty after a tool call. Always <see langword="true"/>: the toolkit
@@ -150,27 +155,37 @@ public partial class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNot
     private readonly StringBuilder _customToolPrompt = new();
     private readonly List<CustomToolGroup> _customToolGroups = [];
 
-    // graph scope 贡献的 tool provider 只物化一次；子代理 scope 由父 scope 的 GrantCustomToolsTo 过滤后下发。
+    // Root scope owns the total async task queue; child scopes share it through ShareAsyncTasksWith.
+    private AgentAsyncTaskQueue _asyncTasks = new();
     private bool scopedToolsMaterialized;
+    private bool scopedToolsMaterializing;
     private bool isSpawnedChild;
 
     /// <summary>Whether this scope was created for a dispatched sub-agent rather than by the host.</summary>
     public bool IsSpawnedChild => isSpawnedChild;
 
+    /// <summary>
+    /// The asynchronous task queue owned by the root scope: running child agents and human interactions
+    /// forwarded from any scope in the tree.
+    /// </summary>
+    public AgentAsyncTaskQueue AsyncTasks => _asyncTasks;
+
+    internal void ShareAsyncTasksWith(WorkflowAgentScope child)
+    {
+        if (child is null) throw new ArgumentNullException(nameof(child));
+        child._asyncTasks = _asyncTasks;
+    }
+
+    // 必须在子 scope 的任何 SharedTools/CreateToolkit 访问之前标记：SetSkills / SetMcps 会触发
+    // EnsureScopedTools，若等到 GrantCustomToolsTo 才置位，graph provider 的工具会再物化一份并与父下发重复。
+    internal void MarkSpawnedChild() => isSpawnedChild = true;
+
     private bool scopedSkillSourcesApplied;
     private bool scopedInteractionResolved;
     private IAgentSelectionHandler? scopedSelectionHandler;
     private IAgentConfirmationHandler? scopedConfirmationHandler;
-    private bool permissionJudgeExplicitlySet;
-    private bool permissionRulesExplicitlySet;
-    private bool scopedPermissionRulesResolved;
     private bool confirmationHandlerExplicitlySet;
     private bool selectionHandlerExplicitlySet;
-    private bool scopedPermissionJudgeResolved;
-    private IAgentPermissionJudge? scopedPermissionJudge;
-
-    private AgentLanguages _defaultLanguage = AgentLanguages.English;
-    private AgentLanguages? _outputLanguage;
 
     /// <summary>
     /// Mutation-capable tools registered by the developer via <see cref="SetTools"/>.
@@ -183,121 +198,11 @@ public partial class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNot
     /// </summary>
     internal IReadOnlyList<AITool> QueryOnlyCustomTools => _queryOnlyCustomTools;
 
-    /// <summary>
-    /// Whether a tool name was registered as read-only via <see cref="SetQueryTools"/>.
-    /// </summary>
+    /// <summary>Whether a tool name was registered as read-only via <see cref="SetQueryTools"/>.</summary>
     internal bool IsQueryOnlyCustomTool(string toolName)
         => _queryOnlyCustomToolNames.Contains(toolName);
 
-    /// <summary>
-    /// Sets the global default language used when a per-call <c>language</c> argument is <c>null</c>, and
-    /// the language customer type descriptions are rendered in. The framework's own prompt text ships in
-    /// English only, so this does not change it.
-    /// Call this once at the start of the fluent chain before any <c>Set*</c> registration.
-    /// </summary>
-    public WorkflowAgentScope SetPromptLanguage(AgentLanguages language)
-    {
-        _defaultLanguage = language;
-        // Propagate to anything already attached: the skill scope records the language for its providers,
-        // and the order of SetSkills and this call is the host's business.
-        Skills?.SetPromptLanguage(language);
-        BumpVersion();
-        return this;
-    }
-
-    private AgentLanguages Resolve(AgentLanguages? language) => language ?? _defaultLanguage;
-
-    /// <summary>
-    /// Sets the language the LLM should use when generating its responses.
-    /// This is independent of the prompt/documentation language set by <see cref="SetPromptLanguage"/>.
-    /// When not configured the LLM will respond in whatever language it deems appropriate.
-    /// </summary>
-    public WorkflowAgentScope SetOutputLanguage(AgentLanguages language)
-    {
-        _outputLanguage = language;
-        BumpVersion();
-        return this;
-    }
-
-    /// <summary>
-    /// Caps the total number of tool calls the scope may make, counted across its lifetime until
-    /// <c>ResetToolCallLimit</c> clears the ledger.
-    /// </summary>
-    /// <param name="maxCalls">The cap.</param>
-    /// <remarks>
-    /// Not enforced while the session is in <see cref="AgentPermissionMode.Bypass"/>: that mode's promise is
-    /// that nothing is put to the user, and a count the model could only get past by asking is exactly that.
-    /// The counter does not move either — the ledger is the budget, and there is none in that mode — so a
-    /// sub-agent's allowance is bounded by its granted number rather than by the tree's shared spend.
-    /// </remarks>
-    public WorkflowAgentScope SetMaxToolCalls(int maxCalls)
-    {
-        MaxToolCalls = maxCalls;
-        BumpVersion();
-        return this;
-    }
-
-    /// <summary>Raises the per-request model-to-tool round-trip cap above the default 128.</summary>
-    /// <param name="maxIterations">The cap; must be at least 1.</param>
-    /// <returns>This scope.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxIterations"/> is less than 1.</exception>
-    public WorkflowAgentScope SetMaxToolIterationsPerRequest(int maxIterations)
-    {
-        if (maxIterations < 1) throw new ArgumentOutOfRangeException(nameof(maxIterations));
-        MaxToolIterationsPerRequest = maxIterations;
-        BumpVersion();
-        return this;
-    }
-
-    internal int? MaxReadToolCalls { get; private set; }
-    internal int? MaxWriteToolCalls { get; private set; }
-
-    /// <summary>
-    /// Sets a separate cap on read-only (query) tool calls. Independent of <see cref="SetMaxToolCalls"/>
-    /// and <see cref="SetMaxWriteToolCalls"/>. Use to stop token-heavy queries (ListNodes, GetFullTopology, …)
-    /// from consuming the mutation budget. Not enforced in <see cref="AgentPermissionMode.Bypass"/>.
-    /// </summary>
-    public WorkflowAgentScope SetMaxReadToolCalls(int maxCalls)
-    {
-        MaxReadToolCalls = maxCalls;
-        BumpVersion();
-        return this;
-    }
-
-    /// <summary>
-    /// Sets a separate cap on mutation (non-query) tool calls. Independent of <see cref="SetMaxToolCalls"/>
-    /// and <see cref="SetMaxReadToolCalls"/>. Use to bound how many graph edits an Agent may make in a turn.
-    /// Not enforced in <see cref="AgentPermissionMode.Bypass"/>.
-    /// </summary>
-    public WorkflowAgentScope SetMaxWriteToolCalls(int maxCalls)
-    {
-        MaxWriteToolCalls = maxCalls;
-        BumpVersion();
-        return this;
-    }
-
-    /// <summary>
-    /// Caps the text of any single tool result. A result over the cap is replaced by a short truncation
-    /// envelope rather than sent to the model whole; <c>0</c> disables the cap.
-    /// </summary>
-    public WorkflowAgentScope SetMaxToolResultChars(int maxChars)
-    {
-        MaxToolResultChars = Math.Max(0, maxChars);
-        BumpVersion();
-        return this;
-    }
-
-    /// <summary>
-    /// Caps the total tokens this scope's runs may spend. Once the provider-reported total reaches it, tool
-    /// calls are refused until <see cref="ResetTokenUsage"/> (or a new scope) resets the ledger; the model can
-    /// still produce a final answer without tools.
-    /// </summary>
-    public WorkflowAgentScope SetMaxTokens(int maxTokens)
-    {
-        MaxTokens = Math.Max(1, maxTokens);
-        BumpVersion();
-        return this;
-    }
+    private AgentLanguages Resolve(AgentLanguages? language) => language ?? Config.PromptLanguage;
 
     /// <summary>Clears the reported token counters, so a later switch can spend the budget again.</summary>
     public void ResetTokenUsage() => _tokens.Reset();
@@ -375,6 +280,34 @@ public partial class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNot
     }
 
     /// <summary>
+    /// Sets the host-owned sink that handles <c>SaveArtifact</c>, or disables it when <paramref name="sink"/>
+    /// is <see langword="null"/>.
+    /// </summary>
+    /// <param name="sink">The artifact sink, or <see langword="null"/>.</param>
+    /// <returns>This scope.</returns>
+    public WorkflowAgentScope SetArtifactSink(IAgentArtifactSink? sink)
+    {
+        ArtifactSink = sink;
+        BumpVersion();
+        return this;
+    }
+
+    /// <summary>
+    /// Enables <c>SaveArtifact</c> under an existing host directory, or disables it when
+    /// <paramref name="directory"/> is <see langword="null"/> or empty.
+    /// </summary>
+    /// <param name="directory">An existing directory. Artifact paths are relative to it.</param>
+    /// <returns>This scope.</returns>
+    /// <remarks>
+    /// Relative paths are resolved through the same sandbox as workflow files: absolute paths and escapes are
+    /// refused. The default refuses overwriting an existing artifact unless the tool call asks for it.
+    /// </remarks>
+    public WorkflowAgentScope SetArtifactDirectory(string? directory)
+        => SetArtifactSink(directory is null || string.IsNullOrWhiteSpace(directory)
+            ? null
+            : new DirectoryAgentArtifactSink(directory));
+
+    /// <summary>
     /// Replaces this scope's tree with a graph deserialized from <paramref name="json"/>. The loader is the
     /// host's (see <see cref="SetWorkflowLoader"/>), falling back to <see cref="TreeDefaultViewModel"/>.
     /// The old tree is left untouched; the host owns closing it.
@@ -414,16 +347,14 @@ public partial class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNot
         scopedInteractionResolved = false;
         scopedSelectionHandler = null;
         scopedConfirmationHandler = null;
-        scopedPermissionRulesResolved = false;
-        scopedPermissionJudgeResolved = false;
-        scopedPermissionJudge = null;
+        ResetConfiguration();
     }
 
     /// <summary>
     /// Registers mutation-capable custom <see cref="AITool"/> instances merged into the tool list
     /// returned by <see cref="ProvideTools"/>. Each tool is wrapped with the same tracked wrapper as the
     /// built-in tools, so it receives UI-thread marshalling (<see cref="SetSynchronizationContext"/>),
-    /// <see cref="SetMaxToolCalls"/> accounting, the <see cref="SetToolCallCallback"/> notification, the
+    /// <c>Config.MaxToolCalls</c> accounting, the <see cref="SetToolCallCallback"/> notification, the
     /// tree's tool gate, and automatic dirty marking. A tool that is not an
     /// <c>AIFunction</c> is added as-is and gets none of that — wrap it with the SDK's
     /// <c>ToAIFunction()</c>/<c>AsAIFunction()</c> to opt in. MCP client tools are <c>AIFunction</c>s and
@@ -487,7 +418,7 @@ public partial class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNot
     internal void GrantCustomToolsTo(WorkflowAgentScope child, IReadOnlyCollection<string> granted)
     {
         // 子 scope 不再自行解析工具提供者：父 scope 已经把物化后的组按下发名单过滤好了。
-        child.isSpawnedChild = true;
+        child.MarkSpawnedChild();
 
         foreach (var group in _customToolGroups)
         {
@@ -523,14 +454,14 @@ public partial class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNot
     {
         if (child is null) throw new ArgumentNullException(nameof(child));
 
-        // The policy travels whole — mode, every rule and the judge. A missed rule is a security hole rather
-        // than a cosmetic slip: a child that inherited the parent's Bypass without its Deny rules would allow
-        // what the parent forbids.
+        // The total async queue belongs to the root scope; child interactions and descendants share it.
+        child._asyncTasks = _asyncTasks;
+
+        // The policy snapshot travels whole; the child gets a cloned config VM it may narrow independently.
+        if (child._config is null) child.InheritConfigurationFrom(this);
         child._permission = _permission;
-        // 子 scope 继承的是完整策略快照，不是「让树上的 provider 再算一遍」：否则宿主在派生后
-        // 用 SetPermissionMode 收窄父 scope 时，子代理首次调用会被旧 provider 放宽回去。
-        child.permissionRulesExplicitlySet = true;
-        child.permissionJudgeExplicitlySet = true;
+        child._grantedPermissions = _grantedPermissions;
+        child._restrictedPermissions = _restrictedPermissions;
 
         // Assigned rather than routed through the public `With…` overloads, which take the host-facing event
         // args: these are the delegates the toolkit actually calls, and re-wrapping them would put a second
@@ -543,17 +474,4 @@ public partial class WorkflowAgentScope(ITreeComponent tree) : IAgentToolCallNot
         // pin the parent's resolution even when the host later rebinds.
     }
 
-    /// <summary>
-    /// Retained for source compatibility. Dirty marking is unconditional now: the framework marks the tree dirty
-    /// after every successful tool call (and after a failure, which may have mutated the graph halfway), so there is
-    /// nothing left for a host to switch. The parameter is ignored.
-    /// </summary>
-    /// <param name="enabled">Ignored.</param>
-    public WorkflowAgentScope SetAutoMarkDirty(bool enabled = true)
-    {
-        // 参数刻意忽略：标脏已改为无条件，保留这个方法只为不让既有宿主代码编译失败。
-        _ = enabled;
-        BumpVersion();
-        return this;
-    }
 }

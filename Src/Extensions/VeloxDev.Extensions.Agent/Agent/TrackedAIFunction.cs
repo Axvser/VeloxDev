@@ -212,9 +212,9 @@ internal sealed class TrackedAIFunction(
     }
 
     private ToolAccess Access
-        => _descriptor.PermissionCategory is AgentActionCategory.Edit or AgentActionCategory.Execute
-            ? ToolAccess.Exclusive
-            : ToolAccess.Shared;
+        => (_descriptor.RequiredPermissions & ~(AgentPermissions.Observe | AgentPermissions.Interact)) == 0
+            ? ToolAccess.Shared
+            : ToolAccess.Exclusive;
 
     /// <summary>
     /// Replaces an over-large text result with a short envelope.

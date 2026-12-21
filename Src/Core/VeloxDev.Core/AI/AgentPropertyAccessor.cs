@@ -1,3 +1,5 @@
+using VeloxDev.AI.Safety;
+
 namespace VeloxDev.AI;
 
 /// <summary>
@@ -62,18 +64,20 @@ public static class AgentPropertyAccessor
     /// <param name="language">Language for <c>[AgentContext]</c> lookup.</param>
     /// <param name="filter">Optional predicate over the property name (return <c>false</c> to skip).</param>
     /// <param name="includeValues">If <c>true</c>, reads current property values.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The descriptors; empty when the target is <c>null</c> or its type has no entry in the tree.</returns>
     public static IReadOnlyList<PropertyDescriptor> DiscoverProperties(
         object target,
         AgentLanguages language = AgentLanguages.English,
         Func<string, bool>? filter = null,
-        bool includeValues = false)
+        bool includeValues = false,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         if (AIContextMembers.TypeNameOf(target) is not { } typeName) return [];
 
         var result = new List<PropertyDescriptor>();
 
-        foreach (var node in AIContextDirectory.Shared.MembersAcross(typeName, "Properties"))
+        foreach (var node in AIContextDirectory.Shared.MembersAcross(typeName, "Properties", permissions))
         {
             if (filter != null && !filter(node.Name)) continue;
 
@@ -101,12 +105,16 @@ public static class AgentPropertyAccessor
     /// <summary>
     /// Gets the value of a named property.
     /// </summary>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The value, or <c>null</c> when the property is not in the tree or is not readable.</returns>
-    public static object? GetPropertyValue(object target, string propertyName)
+    public static object? GetPropertyValue(
+        object target,
+        string propertyName,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         if (AIContextMembers.TypeNameOf(target) is not { } typeName) return null;
 
-        var node = AIContextMembers.Find(typeName, "Properties", propertyName);
+        var node = AIContextMembers.Find(typeName, "Properties", propertyName, permissions);
         if (node == null || !node.Has(AIContextFlags.CanRead)) return null;
 
         var accessor = AIContextMembers.AccessorFor(node);
@@ -119,8 +127,13 @@ public static class AgentPropertyAccessor
     /// <param name="target">The object to write to.</param>
     /// <param name="propertyName">The property's name.</param>
     /// <param name="value">The value to write.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>A result carrying the reason when the write was refused.</returns>
-    public static SetResult SetPropertyValue(object target, string propertyName, object? value)
+    public static SetResult SetPropertyValue(
+        object target,
+        string propertyName,
+        object? value,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         var result = new SetResult { PropertyName = propertyName };
 
@@ -130,7 +143,7 @@ public static class AgentPropertyAccessor
             return result;
         }
 
-        var node = AIContextMembers.Find(typeName, "Properties", propertyName);
+        var node = AIContextMembers.Find(typeName, "Properties", propertyName, permissions);
         if (node == null)
         {
             result.Error = $"Property '{propertyName}' is not in the agent context tree for type '{typeName}'.";
@@ -161,10 +174,12 @@ public static class AgentPropertyAccessor
     /// <param name="target">The object to patch.</param>
     /// <param name="properties">Property name to value mappings.</param>
     /// <param name="rejected">Optional set of property names to reject (framework-managed, etc.).</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     public static IReadOnlyList<SetResult> SetProperties(
         object target,
         IReadOnlyDictionary<string, object?> properties,
-        ISet<string>? rejected = null)
+        ISet<string>? rejected = null,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         if (target == null) return [];
 
@@ -182,7 +197,7 @@ public static class AgentPropertyAccessor
                 continue;
             }
 
-            results.Add(SetPropertyValue(target, kv.Key, kv.Value));
+            results.Add(SetPropertyValue(target, kv.Key, kv.Value, permissions));
         }
 
         return results;

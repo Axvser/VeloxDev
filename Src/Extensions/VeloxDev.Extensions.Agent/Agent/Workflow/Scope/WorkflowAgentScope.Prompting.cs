@@ -35,7 +35,7 @@ public partial class WorkflowAgentScope
         result.AppendLine("- Operations that change topology can shift node indices and invalidate cached slot indices and some slot runtime IDs. `RuntimeId` stays stable for a component except for rebuilt `SlotEnumerator` slots.");
     }
 
-    public string ProvideProgressiveContextPrompt() => ProvideProgressiveContextPrompt(_defaultLanguage);
+    public string ProvideProgressiveContextPrompt() => ProvideProgressiveContextPrompt(Config.PromptLanguage);
 
     public string ProvideProgressiveContextPrompt(AgentLanguages language)
     {
@@ -48,7 +48,7 @@ public partial class WorkflowAgentScope
         return SessionRouter.TransformPrompt(result.ToString());
     }
 
-    public string ProvideAllContexts() => ProvideAllContexts(_defaultLanguage);
+    public string ProvideAllContexts() => ProvideAllContexts(Config.PromptLanguage);
 
     public string ProvideAllContexts(AgentLanguages language)
     {
@@ -154,7 +154,7 @@ public partial class WorkflowAgentScope
     /// Registers every type the compiled agent context tree carries under the customer root: its components
     /// (filed by the four component interfaces), its enums, its interfaces and its data types.
     /// </summary>
-    /// <param name="language">Override language for this call; if <c>null</c> the global default set by <see cref="SetPromptLanguage"/> is used.</param>
+    /// <param name="language">Override language for this call; if <c>null</c> the global default from <c>Config.PromptLanguage</c> is used.</param>
     /// <remarks>
     /// <para>
     /// Discovery used to mean scanning an assembly's types and then walking their members to infer the enums,
@@ -221,12 +221,12 @@ public partial class WorkflowAgentScope
         foreach (var name in TreeTypeNames($"{root}/Enums"))
         {
             if (AgentTypeResolver.ResolveType(name) is { } t)
-                result.AppendLine(AgentContextCollector.GetEnumContext(t, language));
+                result.AppendLine(AgentContextCollector.GetEnumContext(t, language, Permissions));
         }
         foreach (var name in TreeTypeNames($"{root}/Interfaces"))
         {
             if (AgentTypeResolver.ResolveType(name) is { } t)
-                result.AppendLine(AgentContextCollector.GetInterfaceContext(t, language));
+                result.AppendLine(AgentContextCollector.GetInterfaceContext(t, language, Permissions));
         }
         foreach (var kind in AIContextDirectory.Shared.List($"{root}/Components"))
         {
@@ -235,7 +235,7 @@ public partial class WorkflowAgentScope
             foreach (var name in TreeTypeNames($"{root}/Components/{kind.Name}"))
             {
                 if (AgentTypeResolver.ResolveType(name) is { } t)
-                    result.AppendLine(AgentContextCollector.GetClassContext(t, language));
+                    result.AppendLine(AgentContextCollector.GetClassContext(t, language, Permissions));
             }
         }
 
@@ -251,21 +251,21 @@ public partial class WorkflowAgentScope
         {
             foreach (var framework in kvp.Value)
             {
-                result.AppendLine(AgentContextCollector.GetEnumContext(framework, kvp.Key));
+                result.AppendLine(AgentContextCollector.GetEnumContext(framework, kvp.Key, Permissions));
             }
         }
         foreach (var kvp in CustomerInterfaces)
         {
             foreach (var framework in kvp.Value)
             {
-                result.AppendLine(AgentContextCollector.GetInterfaceContext(framework, kvp.Key));
+                result.AppendLine(AgentContextCollector.GetInterfaceContext(framework, kvp.Key, Permissions));
             }
         }
         foreach (var kvp in CustomerComponents)
         {
             foreach (var framework in kvp.Value)
             {
-                result.AppendLine(AgentContextCollector.GetClassContext(framework, kvp.Key));
+                result.AppendLine(AgentContextCollector.GetClassContext(framework, kvp.Key, Permissions));
             }
         }
 
@@ -313,22 +313,31 @@ public partial class WorkflowAgentScope
     /// </summary>
     internal void EnsureScopedTools()
     {
-        if (scopedToolsMaterialized || isSpawnedChild) return;
+        if (scopedToolsMaterialized || isSpawnedChild || scopedToolsMaterializing) return;
 
-        var providers = AgentServiceLookup.All<IAgentToolProvider>(Tree);
-        if (providers.Count == 0) return;
-
-        foreach (var provider in providers)
+        // BumpVersion 在 SetTools/SetQueryTools 内触发 Changed；宿主回调若重入工具面，不能再物化一轮。
+        scopedToolsMaterializing = true;
+        try
         {
-            var tools = provider.CreateTools();
-            if (tools is null || tools.Count == 0) continue;
+            var providers = AgentServiceLookup.All<IAgentToolProvider>(Tree);
+            if (providers.Count == 0) return;
 
-            if (provider.QueryOnly) SetQueryTools(provider.PromptContext, [.. tools]);
-            else SetTools(provider.PromptContext, [.. tools]);
+            foreach (var provider in providers)
+            {
+                var tools = provider.CreateTools();
+                if (tools is null || tools.Count == 0) continue;
+
+                if (provider.QueryOnly) SetQueryTools(provider.PromptContext, [.. tools]);
+                else SetTools(provider.PromptContext, [.. tools]);
+            }
+
+            // 任一 provider 抛错时不置位：下一次调用还会重试，而不是把半份工具面当成完整结果。
+            scopedToolsMaterialized = true;
         }
-
-        // 任一 provider 抛错时不置位：下一次调用还会重试，而不是把半份工具面当成完整结果。
-        scopedToolsMaterialized = true;
+        finally
+        {
+            scopedToolsMaterializing = false;
+        }
     }
 
     /// <summary>

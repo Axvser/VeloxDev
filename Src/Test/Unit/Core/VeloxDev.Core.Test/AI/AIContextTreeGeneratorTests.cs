@@ -383,4 +383,130 @@ public class AIContextTreeGeneratorTests
 
         StringAssert.Contains(generated, "First line\\n  indented second");
     }
+
+    // ── 权限标注 ──
+
+    [TestMethod]
+    public void AnUnannotatedMemberGetsAllPermissions_AndAMarkedMemberGetsItsBits()
+    {
+        var (diagnostics, generated) = GeneratorProbe.Run(
+            new AIContextTree(),
+            """
+            namespace Probe;
+
+            [VeloxDev.AI.AgentContext(VeloxDev.AI.AgentLanguages.English, "A node")]
+            public class Node
+            {
+                public int Plain { get; set; }
+
+                [VeloxDev.AI.AgentPermission(VeloxDev.AI.Safety.AgentPermissions.Observe)]
+                public int Readable { get; set; }
+            }
+            """,
+            "Probe");
+
+        Assert.IsEmpty(diagnostics, GeneratorProbe.Describe(diagnostics));
+        StringAssert.Contains(generated, "(global::VeloxDev.AI.Safety.AgentPermissions)1", "'Readable' carries its explicit permission");
+        StringAssert.Contains(generated, "(global::VeloxDev.AI.Safety.AgentPermissions)31", "'Plain' defaults to All");
+    }
+
+    [TestMethod]
+    public void ATypesPermissionIsTheDefaultForItsMembers()
+    {
+        var (_, generated) = GeneratorProbe.Run(
+            new AIContextTree(),
+            """
+            namespace Probe;
+
+            [VeloxDev.AI.AgentContext(VeloxDev.AI.AgentLanguages.English, "A node")]
+            [VeloxDev.AI.AgentPermission(VeloxDev.AI.Safety.AgentPermissions.Observe)]
+            public class Node
+            {
+                public int Inherited { get; set; }
+            }
+            """,
+            "Probe");
+
+        StringAssert.Contains(generated, "(global::VeloxDev.AI.Safety.AgentPermissions)1", "the member inherits the type permission");
+    }
+
+    [TestMethod]
+    public void ANoneMemberIsAbsentFromTheTreeAndTheAccessor()
+    {
+        var (_, generated) = GeneratorProbe.Run(
+            new AIContextTree(),
+            """
+            namespace Probe;
+
+            [VeloxDev.AI.AgentContext(VeloxDev.AI.AgentLanguages.English, "A node")]
+            public class Node
+            {
+                public int Visible { get; set; }
+
+                [VeloxDev.AI.AgentPermission(VeloxDev.AI.Safety.AgentPermissions.None)]
+                public int Secret { get; set; }
+
+                [VeloxDev.AI.AgentPermission(VeloxDev.AI.Safety.AgentPermissions.None)]
+                public void HiddenRun() { }
+            }
+            """,
+            "Probe");
+
+        StringAssert.Contains(generated, "\"Visible\"");
+        Assert.DoesNotContain("Secret", generated, "a None member must not leak into the fragment or accessor");
+        Assert.DoesNotContain("HiddenRun", generated, "a None method must not leak into the fragment or accessor");
+    }
+
+    [TestMethod]
+    public void ANoneTypeIsAbsentFromTheTreeAndTheAccessor()
+    {
+        var (_, generated) = GeneratorProbe.Run(
+            new AIContextTree(),
+            """
+            namespace Probe;
+
+            [VeloxDev.AI.AgentContext(VeloxDev.AI.AgentLanguages.English, "Hidden")]
+            [VeloxDev.AI.AgentPermission(VeloxDev.AI.Safety.AgentPermissions.None)]
+            public class HiddenNode
+            {
+                public int Value { get; set; }
+            }
+            """,
+            "Probe");
+
+        Assert.DoesNotContain("HiddenNode", generated, "a None type must not leak into the fragment or accessor");
+    }
+
+    [TestMethod]
+    public void AResourceCanDeclarePermissionAndNoneHidesTheMember()
+    {
+        var (diagnostics, generated) = GeneratorProbe.Run(
+            new AIContextTree(),
+            "namespace Probe; public class Node { public int Plain { get; set; } public int Secret { get; set; } public int Readable { get; set; } }",
+            "Probe",
+            [
+                Resource("""
+                    <AgentContext>
+                      <Type name="Probe.Node" permission="Observe">
+                        <Text language="English">A node</Text>
+                        <Member name="Secret" permission="None">
+                          <Text language="English">Hidden detail</Text>
+                        </Member>
+                        <Member name="Readable">
+                          <Text language="English">Readable field</Text>
+                        </Member>
+                        <Member name="Plain" permission="Modify">
+                          <Text language="English">Editable field</Text>
+                        </Member>
+                      </Type>
+                    </AgentContext>
+                    """),
+            ]);
+
+        Assert.IsEmpty(diagnostics, GeneratorProbe.Describe(diagnostics));
+        StringAssert.Contains(generated, "(global::VeloxDev.AI.Safety.AgentPermissions)1", "Observe type permission");
+        StringAssert.Contains(generated, "(global::VeloxDev.AI.Safety.AgentPermissions)2", "Modify member permission");
+        Assert.DoesNotContain("Secret", generated, "a None XML member must be absent");
+        Assert.DoesNotContain("Hidden detail", generated, "a None XML member text must be absent");
+    }
 }

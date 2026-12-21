@@ -1,4 +1,4 @@
-using System.Threading;
+﻿using System.Threading;
 
 namespace VeloxDev.AI.Workflow.Functions;
 
@@ -14,7 +14,7 @@ namespace VeloxDev.AI.Workflow.Functions;
 /// and the tree's total spend unbounded.
 /// </para>
 /// <para>
-/// <b>Bypass spends nothing.</b> No <see cref="Spend"/> call is made in that mode, so this ledger stays at
+/// <b>Hidden tools never reach the ledger.</b> Only executed visible tools spend call budget.
 /// zero; the tree is still finite because each spawn is granted one less than its parent holds. The
 /// termination argument above is the enforced-budget one, not the only one.
 /// </para>
@@ -36,7 +36,7 @@ internal sealed class ToolCallLedger(WorkflowAgentScope owner, ToolCallLedger? o
 
     /// <summary>
     /// The scope this ledger belongs to. Read for its caps, never for its state: a host is free to call
-    /// <c>SetMaxToolCalls</c> after the toolkit exists, and the refusal has to see the new value.
+    /// <c>Config.MaxToolCalls</c> after the toolkit exists, and the refusal has to see the new value.
     /// </summary>
     public WorkflowAgentScope Owner { get; } = owner;
 

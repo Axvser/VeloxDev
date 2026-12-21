@@ -24,5 +24,5 @@ public sealed partial class ToolMemberViewModel : AgentMemberViewModel
     }
 
     /// <inheritdoc />
-    protected override void ApplyToScope(bool enabled) => _scope.SetToolEnabled(Name, enabled);
+    protected override void ApplyToScope(bool enabled) => _scope.Config.SetToolEnabled(Name, enabled);
 }

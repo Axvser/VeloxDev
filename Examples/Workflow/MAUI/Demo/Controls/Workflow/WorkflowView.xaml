@@ -783,13 +783,11 @@
                             <VerticalStackLayout Grid.Row="0">
                                 <Label Text="会话" Style="{StaticResource WorkbenchSectionLabel}" />
                                 <Grid Margin="12,0,12,0" ColumnDefinitions="Auto,*" ColumnSpacing="6">
-                                    <Label Text="权限模式" Style="{StaticResource WorkbenchMuted}"
-                                           VerticalOptions="Center" />
-                                    <Picker Grid.Column="1" x:Name="PermissionModePicker"
-                                            Style="{StaticResource WorkbenchPicker}"
-                                            HorizontalOptions="Fill"
-                                            ToolTipProperties.Text="权限模式：决定哪些动作直接放行、哪些先问、哪些拒绝。宿主规则可以比模式更严，deny 规则在任何模式下都生效"
-                                            SelectedIndexChanged="OnPermissionModeChanged" />
+                                    <Label Text="权限策略" Style="{StaticResource WorkbenchMuted}"
+                                           VerticalOptions="Start" />
+                                    <FlexLayout Grid.Column="1" x:Name="PermissionGroupPanel" Wrap="Wrap" Direction="Row"
+                                                AlignItems="Center"
+                                                ToolTipProperties.Text="勾选授予 Agent 的权限策略组；取消全部即隐藏全部工具面。人机交互默认不勾选" />
                                 </Grid>
                             </VerticalStackLayout>
 

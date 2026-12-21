@@ -37,9 +37,9 @@ internal sealed class SubAgentFixture : IAsyncDisposable
         Tree.GetHelper().CreateNode(new NodeDefaultViewModel());
 
         Scope = new WorkflowAgentScope(Tree);
-        if (maxToolCalls is { } cap) Scope.SetMaxToolCalls(cap);
+        if (maxToolCalls is { } cap) Scope.ConfigureMaxToolCalls(cap);
         Scope.SetSynchronizationContext(ui);
-        Scope.SetPromptLanguage(language);
+        Scope.ConfigurePromptLanguage(language);
 
         // Attached before the sub-agent subsystem, in the order the README documents for a host: the
         // narrowing reads these off the parent at spawn time, so what the parent is configured with has to

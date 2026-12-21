@@ -1,4 +1,5 @@
-﻿using Microsoft.Agents.AI;
+﻿using VeloxDev.AI.Configuration;
+using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Compaction;
 using VeloxDev.AI.Pipelines;
 using VeloxDev.AI.Sessions;
@@ -33,215 +34,205 @@ public partial class WorkflowAgentScope
     internal Func<string, string, Task<AgentConfirmationResult>>? ConfirmationHandler { get; private set; }
 
     /// <summary>
-    /// Backing set for "always allow in this session" confirmations.
-    /// Keyed by the <c>operationKey</c> the Agent supplies.
+    /// The scope's permission policy: granted permission set, rules and an optional judge.
+    /// Immutable and swapped as a whole; read per call.
     /// </summary>
-    private readonly HashSet<string> _sessionAllowedOperations = new(StringComparer.OrdinalIgnoreCase);
-    private readonly object _sessionAllowedOperationsLock = new();
+    private volatile AgentPermissionPolicy _permission = AgentPermissionPolicy.For(AgentPermissionPolicy.DefaultPermissions);
+    private AgentPermissions _grantedPermissions = AgentPermissionPolicy.DefaultPermissions;
+    private AgentPermissions? _restrictedPermissions;
+    private readonly object _configLock = new();
+    private AgentConfigViewModel? _config;
+    private bool _scopedPermissionJudgeResolved;
+    private IAgentPermissionJudge? _scopedPermissionJudge;
 
-    /// <summary>
-    /// The session's permission policy: one mode, the host's rules, and an optional judge for
-    /// <see cref="AgentPermissionMode.Auto"/>.
-    /// <para>
-    /// Immutable, and swapped as a whole, so a call being evaluated reads one consistent policy and needs no
-    /// lock. Read it per call rather than caching it: the mode and the rules are both runtime settings.
-    /// </para>
-    /// </summary>
-    private volatile AgentPermissionPolicy _permission = AgentPermissionPolicy.For(AgentPermissionPolicy.DefaultMode);
+    /// <summary>The durable permission configuration shared through the tree's graph scope.</summary>
+    public AgentConfigViewModel Config => EnsureConfig();
 
-    /// <summary>The mode the Agent was in before it entered <see cref="AgentPermissionMode.Plan"/>.</summary>
-    /// <remarks>
-    /// Leaving Plan restores this rather than picking a mode: the Agent restricted itself to plan something,
-    /// and when the user agrees to the plan the session should be where it was, not somewhere chosen for it.
-    /// </remarks>
-    private AgentPermissionMode? _modeBeforePlan;
+    /// <summary>Resolves the DI configuration VM and store for a tree, loading existing config once.</summary>
+    public static AgentConfigViewModel ResolveConfiguration(ITreeComponent tree)
+        => AgentConfigResolver.Resolve(tree);
 
-    /// <summary>Moves the session to <see cref="AgentPermissionMode.Plan"/>, remembering where to come back to.</summary>
-    /// <remarks>The Agent's own transition, and a narrowing one. The host is free to use it too.</remarks>
-    internal void EnterPlan()
+    internal AgentConfigViewModel EnsureConfig()
     {
-        if (_permission.Mode == AgentPermissionMode.Plan) return;
+        var existing = _config;
+        if (existing is not null) return existing;
 
-        _modeBeforePlan = _permission.Mode;
-        _permission = _permission.SetMode(AgentPermissionMode.Plan);
+        lock (_configLock)
+        {
+            if (_config is not null) return _config;
+            var config = AgentConfigResolver.Resolve(Tree);
+            ApplyConfig(config, clearRestriction: false);
+            config.Changed += OnConfigChanged;
+            _config = config;
+            return config;
+        }
+    }
+
+    internal void InheritConfigurationFrom(WorkflowAgentScope parent)
+    {
+        var clone = parent.EnsureConfig().Clone();
+        lock (_configLock)
+        {
+            if (_config is not null) _config.Changed -= OnConfigChanged;
+            _config = clone;
+            clone.Changed += OnConfigChanged;
+            ApplyConfig(clone, clearRestriction: false);
+        }
+    }
+
+    private void ApplyConfig(AgentConfigViewModel config, bool clearRestriction)
+    {
+        if (clearRestriction) _restrictedPermissions = null;
+        _grantedPermissions = config.Permissions;
+        var effective = _restrictedPermissions ?? _grantedPermissions;
+        _permission = AgentPermissionPolicy.For(effective).SetRules(config.PermissionRules);
+        Skills?.SetPromptLanguage(config.PromptLanguage);
+    }
+
+    private void OnConfigChanged(object? sender, EventArgs e)
+    {
+        lock (_configLock)
+        {
+            if (_config is null) return;
+            ApplyConfig(_config, clearRestriction: true);
+        }
         BumpVersion();
     }
 
-    /// <summary>Leaves <see cref="AgentPermissionMode.Plan"/>, restoring the mode the session was in before.</summary>
-    internal void ExitPlan()
+    internal void ResetConfiguration()
     {
-        if (_permission.Mode != AgentPermissionMode.Plan) return;
-
-        _permission = _permission.SetMode(_modeBeforePlan ?? AgentPermissionMode.Manual);
-        _modeBeforePlan = null;
-        BumpVersion();
+        lock (_configLock)
+        {
+            if (_config is not null)
+                _config.Changed -= OnConfigChanged;
+            _config = null;
+            _scopedPermissionJudgeResolved = false;
+            _scopedPermissionJudge = null;
+        }
     }
+
+    /// <summary>The host-granted permission set, before any Agent self-restriction.</summary>
+    public AgentPermissions GrantedPermissions => _grantedPermissions;
+
+    /// <summary>The permission set currently in force (host grant narrowed by any active restriction).</summary>
+    public AgentPermissions Permissions => EffectivePermission.Permissions;
+
+    /// <summary>Whether the Agent currently runs under a self-imposed restriction.</summary>
+    public bool IsPermissionRestricted => _restrictedPermissions.HasValue;
+
+    /// <summary>Snapshot of host grant, effective permissions and restriction state.</summary>
+    internal (AgentPermissions Granted, AgentPermissions Effective, bool Restricted) PermissionSnapshot
+        => (_grantedPermissions, EffectivePermission.Permissions, _restrictedPermissions.HasValue);
 
     /// <summary>The policy in force. Never null.</summary>
     public AgentPermissionPolicy PermissionPolicy => EffectivePermission;
 
-    /// <summary>The mode in force.</summary>
-    public AgentPermissionMode PermissionMode => EffectivePermission.Mode;
-
-    /// <summary>
-    /// The policy with the graph scope's judge filled in when the host set none. An explicit
-    /// <c>SetPermissionJudge</c> call — including one that removed the judge — wins.
-    /// </summary>
     private AgentPermissionPolicy EffectivePermission
     {
         get
         {
-            if (!permissionRulesExplicitlySet) ApplyScopedPermissionRules();
+            EnsureConfig();
 
             var policy = _permission;
-            if (policy.Judge is not null || permissionJudgeExplicitlySet) return policy;
-
-            if (!scopedPermissionJudgeResolved)
+            if (policy.Judge is not null) return policy;
+            if (!_scopedPermissionJudgeResolved)
             {
-                scopedPermissionJudge = AgentServiceLookup.Get<IAgentPermissionJudge>(Tree);
-                // 未绑定时留一个重试机会：宿主可能先建 scope 再绑树。
-                scopedPermissionJudgeResolved = scopedPermissionJudge is not null;
+                _scopedPermissionJudge = AgentServiceLookup.Get<IAgentPermissionJudge>(Tree);
+                _scopedPermissionJudgeResolved = true;
             }
 
-            return scopedPermissionJudge is null ? policy : policy.SetJudge(scopedPermissionJudge.Judge);
+            return _scopedPermissionJudge is null ? policy : policy.SetJudge(_scopedPermissionJudge.Judge);
         }
     }
 
-    // 宿主没显式配置模式/规则时，图作用域的 provider 只应用一次；未绑定时留重试机会。
-    private void ApplyScopedPermissionRules()
-    {
-        if (scopedPermissionRulesResolved) return;
-
-        var changed = false;
-        if (AgentServiceLookup.Get<IAgentPermissionModeProvider>(Tree)?.GetMode() is { } mode
-            && mode != _permission.Mode)
-        {
-            _permission = _permission.SetMode(mode);
-            changed = true;
-        }
-
-        var rules = new List<AgentPermissionRule>();
-        foreach (var provider in AgentServiceLookup.All<IAgentPermissionRuleProvider>(Tree))
-            rules.AddRange(provider.GetRules());
-        if (rules.Count > 0)
-        {
-            _permission = _permission.SetRules(rules);
-            changed = true;
-        }
-
-        scopedPermissionRulesResolved = changed;
-        if (!changed) return;
-
-        BumpVersion();
-    }
+    /// <summary>Whether all bits of <paramref name="required"/> are currently granted.</summary>
+    public bool HasPermission(AgentPermissions required) => EffectivePermission.HasPermission(required);
 
     /// <summary>
-    /// Moves the session to another mode. The coarse half of the permission system; see
-    /// <see cref="SetPermissionRule"/> for the fine half.
+    /// Narrows the effective permissions to a subset of the current set. The target must keep
+    /// <see cref="AgentPermissions.Configure"/> so the Agent can restore itself, and must not add bits.
     /// </summary>
-    /// <param name="mode">The mode to move to.</param>
-    /// <returns>This scope.</returns>
-    public WorkflowAgentScope SetPermissionMode(AgentPermissionMode mode)
+    internal bool TryRestrictPermissions(AgentPermissions target, out string error)
     {
-        permissionRulesExplicitlySet = true;
-        if (_permission.Mode == mode) return this;
+        error = string.Empty;
+        var current = EffectivePermission.Permissions;
+        if (target == AgentPermissions.None)
+        {
+            error = "RestrictPermissions requires at least one permission bit; None is reserved for hidden policy.";
+            return false;
+        }
+        if ((target & ~current) != 0)
+        {
+            error = $"Cannot widen permissions: '{target & ~current}' is not granted by the current set '{current}'.";
+            return false;
+        }
+        if ((target & AgentPermissions.Configure) == 0)
+        {
+            error = "RestrictPermissions must keep 'Configure' so the Agent can restore its permissions.";
+            return false;
+        }
 
-        _permission = _permission.SetMode(mode);
+        _restrictedPermissions = target;
+        _permission = _permission.SetPermissions(target);
         BumpVersion();
-        return this;
+        return true;
     }
 
-    /// <summary>Moves the session to another mode, for a host driving it from a binding.</summary>
-    /// <param name="mode">The mode to move to.</param>
-    /// <returns>Whether the mode actually moved.</returns>
-    public bool TrySetPermissionMode(AgentPermissionMode mode)
+    /// <summary>Restores the host-granted permission set after <see cref="TryRestrictPermissions"/>.</summary>
+    internal bool TryRestorePermissions(out string error)
     {
-        if (_permission.Mode == mode) return false;
+        error = string.Empty;
+        if (_restrictedPermissions is null)
+        {
+            error = "This session is not restricted; there is nothing to restore.";
+            return false;
+        }
 
-        SetPermissionMode(mode);
+        _restrictedPermissions = null;
+        _permission = _permission.SetPermissions(_grantedPermissions);
+        BumpVersion();
         return true;
     }
 
     /// <summary>
-    /// Adds a rule beneath the mode. A <see cref="PermissionDecision.Deny"/> rule holds in every mode,
-    /// including <see cref="AgentPermissionMode.Bypass"/>.
+    /// The refusal a call gets when the policy denies it. It names the rule or missing permission bit so the
+    /// model and user can act on it.
     /// </summary>
-    /// <param name="decision">What to do with a call the pattern matches.</param>
-    /// <param name="patterns">Which calls it is about; see <see cref="AgentPermissionRule"/> for the shapes.</param>
-    /// <returns>This scope.</returns>
-    public WorkflowAgentScope SetPermissionRule(PermissionDecision decision, params string[] patterns)
-    {
-        permissionRulesExplicitlySet = true;
-        if (patterns is null || patterns.Length == 0) return this;
-
-        _permission = _permission.SetRules([.. patterns.Select(p => new AgentPermissionRule(decision, p))]);
-        BumpVersion();
-        return this;
-    }
-
-    /// <summary>Removes every rule. The mode is untouched.</summary>
-    /// <returns>This scope.</returns>
-    public WorkflowAgentScope WithoutPermissionRules()
-    {
-        permissionRulesExplicitlySet = true;
-        _permission = _permission.WithoutRules();
-        BumpVersion();
-        return this;
-    }
-
-    /// <summary>
-    /// Supplies the judge that decides calls in <see cref="AgentPermissionMode.Auto"/> that no rule settled.
-    /// Without one, the mode's own answer stands.
-    /// </summary>
-    /// <param name="judge">The judge, or <see langword="null"/> to remove it.</param>
-    /// <returns>This scope.</returns>
-    public WorkflowAgentScope SetPermissionJudge(Func<ToolInvocation, PermissionDecision>? judge)
-    {
-        permissionJudgeExplicitlySet = true;
-        _permission = _permission.SetJudge(judge);
-        BumpVersion();
-        return this;
-    }
-
-    /// <summary>
-    /// Supplies the judge through its contract. An explicitly registered delegate — including
-    /// <see cref="SetPermissionJudge(Func{ToolInvocation, PermissionDecision}?)"/> with <c>null</c> — wins
-    /// over this and over one resolved from the tree's graph scope.
-    /// </summary>
-    /// <param name="judge">The judge.</param>
-    /// <returns>This scope.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="judge"/> is <see langword="null"/>.</exception>
-    public WorkflowAgentScope SetPermissionJudge(IAgentPermissionJudge judge)
-        => SetPermissionJudge((judge ?? throw new ArgumentNullException(nameof(judge))).Judge);
-
-    /// <summary>
-    /// The refusal a call gets when the policy denies it. It names the mode and what to change, because a
-    /// model that can only say "the host must change a setting" leaves the user with nothing to press.
-    /// </summary>
-    /// <param name="invocation">The call that was denied.</param>
-    /// <returns>The message, in English.</returns>
     internal string DescribePermissionRefusal(ToolInvocation invocation)
     {
-        var mode = _permission.Mode;
-        var rule = _permission.Rules.FirstOrDefault(
+        var policy = EffectivePermission;
+        var rule = policy.Rules.FirstOrDefault(
             r => r.Decision == PermissionDecision.Deny && r.Matches(invocation));
+        if (rule is not null)
+            return $"'{invocation.Name}' was refused by a host deny rule ('{rule.Pattern}'). "
+                + "The call did not run. Tell the user which rule blocked it — the host can remove it.";
 
-        return rule is not null
-            ? $"'{invocation.Name}' was refused by a host deny rule ('{rule.Pattern}'), which holds in every mode. "
-              + "The call did not run. Tell the user which rule blocked it — the host can remove it."
-            : $"'{invocation.Name}' was refused by permission mode '{mode}': {invocation.Category} actions are not "
-              + "allowed in it. The call did not run. Do not retry it and do not look for another tool that makes "
-              + "the same change. If the user wants this done, tell them to switch the session to Manual or "
-              + $"AutoEdit — either permits {invocation.Category} actions.";
+        return $"'{invocation.Name}' requires permission '{invocation.RequiredPermissions}', "
+            + $"which the current permission set ('{policy.Permissions}') does not grant. "
+            + "The call did not run. Do not retry it and do not look for another tool that makes the same change. "
+            + $"If the user wants this done, tell them to grant '{invocation.RequiredPermissions}' to the session.";
     }
 
     /// <summary>
-    /// Whether a call of this category is put to the user before it runs, under the current mode.
+    /// Evaluates one framework-native tool call against the same policy and returns the permission error, if any.
     /// </summary>
-    /// <param name="category">What the tool does.</param>
-    /// <returns>Whether the mode asks about it.</returns>
-    internal bool RequiresApproval(AgentActionCategory category)
-        => AgentPermissionPolicy.ModeDefault(_permission.Mode, category) == PermissionDecision.Ask;
+    internal async ValueTask<AgentToolError?> CheckPermissionAsync(
+        ToolInvocation invocation, CancellationToken cancellationToken)
+    {
+        var policy = EffectivePermission;
+        var decision = policy.Evaluate(invocation);
+        if (decision == PermissionDecision.Deny)
+            return new AgentToolError(AgentToolErrorCodes.NotAllowed, DescribePermissionRefusal(invocation));
+        if (decision == PermissionDecision.Allow) return null;
+
+        var description = $"The Agent wants to call the tool '{invocation.Name}'. Required permission: {invocation.RequiredPermissions}.";
+        var allowed = await ResolveConfirmationAsync(invocation.Name, description).ConfigureAwait(false);
+        return allowed
+            ? null
+            : new AgentToolError(
+                AgentToolErrorCodes.NotApproved,
+                $"'{invocation.Name}' was not approved by the user. The call did not run.");
+    }
 
     /// <summary>
     /// Registers an asynchronous handler for the <c>RequestSelection</c> tool.
@@ -378,36 +369,28 @@ public partial class WorkflowAgentScope
         return (scopedSelectionHandler, scopedConfirmationHandler);
     }
 
-    // 权限闸门的确认缓存用 gate: 前缀隔离，模型在 RequestConfirmation 里选的 key 不能预批准任何闸门。
     internal Task<bool> ResolveConfirmationAsync(string operationKey, string description)
-        => ResolveConfirmationCoreAsync("gate:" + operationKey, operationKey, description);
+        => ResolveConfirmationCoreAsync(operationKey, description);
 
-    // RequestConfirmation 工具自己的会话级缓存；与权限闸门互不相通。
     internal Task<bool> ResolveRequestConfirmationAsync(string operationKey, string description)
-        => ResolveConfirmationCoreAsync("request:" + operationKey, operationKey, description);
+        => ResolveConfirmationCoreAsync(operationKey, description);
 
-    private async Task<bool> ResolveConfirmationCoreAsync(
-        string cacheKey, string operationKey, string description)
+    private async Task<bool> ResolveConfirmationCoreAsync(string operationKey, string description)
     {
-        lock (_sessionAllowedOperationsLock)
-        {
-            if (_sessionAllowedOperations.Contains(cacheKey))
-                return true;
-        }
-
         var handler = EffectiveConfirmationHandler;
         if (handler is null)
             return false;
 
-        var result = await handler(operationKey, description);
-        if (result == AgentConfirmationResult.AllowAlways)
-        {
-            lock (_sessionAllowedOperationsLock)
-                _sessionAllowedOperations.Add(cacheKey);
-        }
-
-        return result is AgentConfirmationResult.AllowOnce or AgentConfirmationResult.AllowAlways;
+        var result = await AsyncTasks.EnqueueInteractionAsync(
+            _ => handler(operationKey, description), CancellationToken.None).ConfigureAwait(false);
+        return result == AgentConfirmationResult.AllowOnce;
     }
+
+    internal Task<AgentSelectionResult?> InvokeSelectionAsync(
+        Func<string, string[], string, bool, Task<AgentSelectionResult?>> handler,
+        string prompt, string[] options, string freeTextPrompt, bool allowMultiSelect)
+        => AsyncTasks.EnqueueInteractionAsync(
+            _ => handler(prompt, options, freeTextPrompt, allowMultiSelect), CancellationToken.None);
 
     internal async Task RaiseToolCalledAsync(string toolName, string result, int callCount, AgentToolOutcome outcome)
     {

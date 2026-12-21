@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
+using VeloxDev.AI.Safety;
 using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.StandardEx;
@@ -24,12 +25,14 @@ internal static class WorkflowStateProjector
         "id", "type", "title", "x", "y", "w", "h", "l", "slots", "props",
     };
 
-    internal static CompactGraph Capture(ITreeComponent tree)
+    internal static CompactGraph Capture(
+        ITreeComponent tree,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         var graph = new CompactGraph();
 
         for (var i = 0; i < tree.Nodes.Count; i++)
-            graph.Nodes.Add(CaptureNode(tree.Nodes[i]));
+            graph.Nodes.Add(CaptureNode(tree.Nodes[i], permissions));
 
         foreach (var link in tree.Links)
         {
@@ -198,7 +201,7 @@ internal static class WorkflowStateProjector
         return result;
     }
 
-    private static CompactNode CaptureNode(INodeComponent node)
+    private static CompactNode CaptureNode(INodeComponent node, AgentPermissions permissions)
     {
         var world = node.GetWorldAnchor();
         var size = node.GetWorldSize();
@@ -217,7 +220,7 @@ internal static class WorkflowStateProjector
         foreach (var slot in node.Slots)
             captured.SlotIds.Add(WorkflowStateTracker.GetRuntimeId(slot));
 
-        foreach (var property in WorkflowStateTracker.ScalarProperties(node))
+        foreach (var property in WorkflowStateTracker.ScalarProperties(node, permissions))
         {
             var value = CompactValue.Of(property.Value);
             if (string.Equals(property.Key, "Title", StringComparison.OrdinalIgnoreCase))

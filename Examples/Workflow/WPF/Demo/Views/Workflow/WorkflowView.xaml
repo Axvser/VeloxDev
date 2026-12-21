@@ -718,12 +718,10 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="权限模式" Style="{StaticResource MutedTextStyle}"
-                                               VerticalAlignment="Center" Margin="0,0,6,0" />
-                                    <ComboBox Grid.Column="1" x:Name="PermissionModePicker" MinWidth="120"
-                                              HorizontalAlignment="Stretch"
-                                              ToolTip="权限模式：决定哪些动作直接放行、哪些先问、哪些拒绝。宿主规则可以比模式更严，deny 规则在任何模式下都生效"
-                                              SelectionChanged="OnPermissionModeChanged" />
+                                    <TextBlock Grid.Column="0" Text="权限策略" Style="{StaticResource MutedTextStyle}"
+                                               VerticalAlignment="Top" Margin="0,2,6,0" />
+                                    <WrapPanel Grid.Column="1" x:Name="PermissionGroupPanel" Orientation="Horizontal"
+                                               ToolTip="勾选授予 Agent 的权限策略组；取消全部即隐藏全部工具面。人机交互默认不勾选" />
                                 </Grid>
                             </StackPanel>
                             <Grid Grid.Row="1" Margin="12,8,12,6">

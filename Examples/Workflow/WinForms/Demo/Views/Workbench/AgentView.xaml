@@ -21,8 +21,8 @@
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <TextBlock Grid.Column="0" Text="权限模式：" Style="{StaticResource WbMeta}" VerticalAlignment="Center" Margin="0,0,8,0" />
-        <ComboBox x:Name="PermissionPicker" Grid.Column="1" Style="{StaticResource WbCombo}" SelectionChanged="OnPermissionChanged" />
+        <TextBlock Grid.Column="0" Text="权限策略：" Style="{StaticResource WbMeta}" VerticalAlignment="Top" Margin="0,2,8,0" />
+        <WrapPanel Grid.Column="1" x:Name="PermissionGroupPanel" Orientation="Horizontal" Spacing="4" />
       </Grid>
     </StackPanel>
 

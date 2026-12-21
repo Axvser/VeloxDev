@@ -18,7 +18,7 @@
 ## 二、缓存与版本
 
 - `SkillScope.Version` 在**发现集合**或**任一启用标志**变化时自增。
-- `PromptLanguage` 是**独立维度**：`SetPromptLanguage` 也自增 `Version`，provider 仍按 **`(Version, Language)` 元组**缓存。
+- `PromptLanguage` 是**独立维度**：`Config.PromptLanguage` 变化也自增 `Version`，provider 仍按 **`(Version, Language)` 元组**缓存。
 - `SkillAgentContextProvider` 的 `_stateKeys` 用 **`scope.InstanceId`**（每个 scope 一个 `Guid`，`SkillScope.InstanceId`）而不是像工作流那样用 `StateDiscriminator`。理由：一个 agent 上挂两个 scope 是正常布置，框架在**两个 provider 共用 state key** 时会抛。
 - `Refresh()` **是宿主动作，不是每轮动作** —— `SkillScope.Refresh` 的注释明说：它总是自增 `Version`，在 prompt provider 里每轮调它会直接废掉缓存。
 
@@ -61,7 +61,7 @@
 `SkillAgentToolkit.ToolNames` = `["ListSkills","load_skill","UnloadSkill","read_skill_resource"]`。
 
 - 工具名故意用 Agent Skills 约定的 `load_skill` / `read_skill_resource`（下划线而非 Pascal），其余是 Pascal。
-- **工具元数据来自 `SkillAgentToolkit.BuildRegistrations()`**：四个描述符都是 `PermissionCategory = Read`、`BudgetBucket = Read`、`Source = Skill`。组合进工作流 scope 时由 `WorkflowAgentScope.BuildToolRegistry` 收录并拒绝重名；独立 `SkillScope` provider 在 `contributeTools = true` 时自带同一组描述符。
+- **工具元数据来自 `SkillAgentToolkit.BuildRegistrations()`**：`ListSkills` / `read_skill_resource` 为 `RequiredPermissions = Observe`，`load_skill` / `UnloadSkill` 为 `Configure`；四者均 `BudgetBucket = Read`、`Source = Skill`。组合进工作流 scope 时由 `WorkflowAgentScope.BuildToolRegistry` 收录并拒绝重名；独立 `SkillScope` provider 在 `contributeTools = true` 时自带同一组描述符。
 - `CreateTools()` 不包装，`CreateTools(ToolPipeline, AgentPipeline?)` 经 `AgentToolRegistry.SelectTools` 包装。独立 provider 用后者贡献工具；组合时 provider 传 `contributeTools: false`，由工作流 provider 统一包装。
 
 ---

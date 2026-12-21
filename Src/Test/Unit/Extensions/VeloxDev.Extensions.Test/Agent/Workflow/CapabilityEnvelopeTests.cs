@@ -44,7 +44,7 @@ public class CapabilityEnvelopeTests
     [TestMethod]
     public void OutputLanguage_RendersWhenConfiguredWithoutInteractionToolText()
     {
-        var instructions = Envelope(Scope().SetOutputLanguage(AgentLanguages.Chinese));
+        var instructions = Envelope(Scope().ConfigureOutputLanguage(AgentLanguages.Chinese));
 
         StringAssert.Contains(instructions, "## Output Language");
         StringAssert.Contains(instructions, "Chinese (Simplified)");
@@ -64,25 +64,46 @@ public class CapabilityEnvelopeTests
     }
 
     [TestMethod]
-    public void PermissionModeChanges_DoNotChangePromptOrToolNames()
+    public void PermissionChanges_DoNotChangePromptOrToolNames()
     {
         var scope = Scope();
         var beforePrompt = scope.ProvideProgressiveContextPrompt();
         var beforeTools = scope.ProvideTools().Select(t => t.Name).OrderBy(n => n).ToArray();
 
-        scope.SetPermissionMode(AgentPermissionMode.Bypass);
+        scope.ConfigurePermissions(AgentPermissions.Observe);
         var afterPrompt = scope.ProvideProgressiveContextPrompt();
         var afterTools = scope.ProvideTools().Select(t => t.Name).OrderBy(n => n).ToArray();
 
         Assert.AreEqual(beforePrompt, afterPrompt);
         CollectionAssert.AreEqual(beforeTools, afterTools);
-        Assert.IsFalse(afterPrompt.Contains("Bypass", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(afterPrompt.Contains("Observe", StringComparison.OrdinalIgnoreCase));
     }
 
     [TestMethod]
-    public void DynamicInstructions_AreEmptyWithoutSelection()
+    public void DynamicInstructions_CarryAuthorizedPermissionsWithoutSelection()
     {
-        Assert.AreEqual(string.Empty, Scope().BuildDynamicInstructions());
+        var text = Scope().BuildDynamicInstructions();
+
+        StringAssert.Contains(text, "## Authorized Permissions");
+        StringAssert.Contains(text, "**Configure**");
+        StringAssert.Contains(text, "SetMcpServerArguments");
+        Assert.IsFalse(text.Contains("Current Node Selection", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void DynamicInstructions_AuthorizationFollowsPermissionChanges()
+    {
+        var scope = Scope();
+
+        scope.ConfigurePermissions(AgentPermissions.Observe | AgentPermissions.Modify | AgentPermissions.Execute | AgentPermissions.Configure);
+        var restricted = scope.BuildDynamicInstructions();
+        StringAssert.Contains(restricted, "**Configure**");
+        Assert.IsFalse(restricted.Contains("**Interact**", StringComparison.Ordinal));
+
+        scope.ConfigurePermissions(AgentPermissions.Observe);
+        var observeOnly = scope.BuildDynamicInstructions();
+        StringAssert.Contains(observeOnly, "**Observe**");
+        Assert.IsFalse(observeOnly.Contains("**Configure**", StringComparison.Ordinal));
     }
 
     [TestMethod]

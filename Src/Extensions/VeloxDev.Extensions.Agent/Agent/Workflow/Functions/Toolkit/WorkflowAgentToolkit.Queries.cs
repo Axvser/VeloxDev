@@ -215,7 +215,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 
         object? raw = null;
         var found = false;
-        foreach (var property in WorkflowStateTracker.ScalarProperties(component))
+        foreach (var property in WorkflowStateTracker.ScalarProperties(component, _scope.Permissions))
         {
             if (!string.Equals(property.Key, propertyName, StringComparison.Ordinal)) continue;
             raw = property.Value;

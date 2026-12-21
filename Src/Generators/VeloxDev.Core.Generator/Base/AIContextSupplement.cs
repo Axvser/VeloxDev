@@ -99,6 +99,81 @@ namespace VeloxDev.Generators.Base
             return false;
         }
 
+        internal bool HasMemberPermission(ISymbol member, string treeName)
+        {
+            if (member.ContainingType is null) return false;
+            if (!TryEntries(member.ContainingType, out var entries)) return false;
+
+            foreach (var entry in entries)
+            {
+                foreach (var candidate in entry.Members)
+                {
+                    if (candidate.Permission.HasValue && Matches(candidate.Name, treeName, member.Name))
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        internal bool TryGetTypePermission(INamedTypeSymbol type, out int permission)
+        {
+            permission = 0;
+            if (!TryEntries(type, out var entries)) return false;
+
+            foreach (var entry in entries)
+            {
+                if (entry.Permission is not int value) continue;
+                permission = value;
+                return true;
+            }
+
+            return false;
+        }
+
+        internal bool TryGetMemberPermission(INamedTypeSymbol type, string treeName, string sourceName, out int permission)
+        {
+            permission = 0;
+            if (!TryEntries(type, out var entries)) return false;
+
+            foreach (var entry in entries)
+            {
+                foreach (var candidate in entry.Members)
+                {
+                    if (candidate.Permission is not int value) continue;
+                    if (!Matches(candidate.Name, treeName, sourceName)) continue;
+                    permission = value;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        internal void MarkMemberConsumed(INamedTypeSymbol type, string treeName, string sourceName)
+        {
+            if (!TryEntries(type, out var entries)) return;
+
+            foreach (var entry in entries)
+            {
+                foreach (var candidate in entry.Members)
+                {
+                    if (Matches(candidate.Name, treeName, sourceName)) candidate.Consumed = true;
+                }
+            }
+        }
+
+        internal void ConsumeType(INamedTypeSymbol type)
+        {
+            if (!TryEntries(type, out var entries)) return;
+
+            foreach (var entry in entries)
+            {
+                entry.Consumed = true;
+                foreach (var member in entry.Members) member.Consumed = true;
+            }
+        }
+
         // 只有确实进了目录的类型才认领条目；空 <Type> 不该因为被读了一次就算对上。
         internal void MarkConsumed(INamedTypeSymbol type)
         {

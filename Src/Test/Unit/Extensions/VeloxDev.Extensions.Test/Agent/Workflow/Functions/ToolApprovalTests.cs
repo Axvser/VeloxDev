@@ -13,9 +13,8 @@ using VeloxDev.WorkflowSystem;
 namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 
 /// <summary>
-/// Covers the human gate on mutating tool calls: with the session in <see cref="AgentPermissionMode.Manual"/>,
-/// a non-query call must go to the host's confirmation handler, a query must pass untouched, and with no
-/// handler the call must be denied.
+/// Covers the human gate on mutating tool calls: an Ask rule puts a matching call to the host's confirmation
+/// handler, a query passes untouched, and with no handler the call is denied.
 /// </summary>
 [TestClass]
 public class ToolApprovalTests
@@ -55,10 +54,8 @@ public class ToolApprovalTests
         var tree = new TreeDefaultViewModel();
         tree.GetHelper().CreateNode(new NodeDefaultViewModel());
 
-        // The tool-approval axis is now the mode's: Manual puts every non-read action to the user, and Auto
-        // — the library default — runs graph work without asking. Same two behaviours, one knob.
-        var scope = new WorkflowAgentScope(tree)
-            .SetPermissionMode(approval ? AgentPermissionMode.Manual : AgentPermissionMode.Auto);
+        var scope = new WorkflowAgentScope(tree);
+        if (approval) scope.ConfigurePermissionRule(PermissionDecision.Ask, "permission:Modify");
         if (confirm is not null) scope.SetConfirmationHandler(confirm);
         return (tree, scope);
     }
@@ -155,5 +152,80 @@ public class ToolApprovalTests
 
         Assert.AreEqual("error", JObject.Parse(result)["status"]?.Value<string>());
         Assert.HasCount(1, tree.Nodes, "an unanswerable prompt denies");
+    }
+
+    [TestMethod]
+    public void ARuleDecidesBeforeThePermissionGroups()
+    {
+        var tree = new TreeDefaultViewModel();
+        tree.GetHelper().CreateNode(new NodeDefaultViewModel());
+        var asked = 0;
+        var scope = new WorkflowAgentScope(tree)
+            .ConfigurePermissions(AgentPermissions.Observe)
+            .ConfigurePermissionRule(PermissionDecision.Ask, "permission:Modify")
+            .ConfigurePermissionRule(PermissionDecision.Allow, "Gated*")
+            .SetConfirmationHandler(args =>
+            {
+                asked++;
+                args.Result = AgentConfirmationResult.AllowOnce;
+                return Task.CompletedTask;
+            });
+
+        var askedResult = InvokeTool(scope, "DeleteNode", ("nodeIndex", 0));
+        Assert.AreEqual("ok", JObject.Parse(askedResult)["status"]?.Value<string>(), askedResult);
+        Assert.AreEqual(1, asked, "a matching Ask rule prompts even when Modify is not granted");
+        Assert.HasCount(0, tree.Nodes, "the rule decision runs the tool regardless of the missing group bit");
+    }
+
+    [TestMethod]
+    public void AllowRule_OverridesADisabledGroup_AndDenyRuleOverridesEnabledGroups()
+    {
+        var tree = new TreeDefaultViewModel();
+        tree.GetHelper().CreateNode(new NodeDefaultViewModel());
+        var scope = new WorkflowAgentScope(tree)
+            .ConfigurePermissions(AgentPermissions.Observe)
+            .ConfigurePermissionRule(PermissionDecision.Allow, "DeleteNode");
+
+        var allowed = InvokeTool(scope, "DeleteNode", ("nodeIndex", 0));
+        Assert.AreEqual("ok", JObject.Parse(allowed)["status"]?.Value<string>(), allowed);
+        Assert.HasCount(0, tree.Nodes);
+
+        var deniedScope = new WorkflowAgentScope(new TreeDefaultViewModel())
+            .ConfigurePermissions(AgentPermissions.All)
+            .ConfigurePermissionRule(PermissionDecision.Deny, "ListNodes");
+        var denied = InvokeTool(deniedScope, "ListNodes");
+
+        Assert.AreEqual("error", JObject.Parse(denied)["status"]?.Value<string>(), denied);
+    }
+
+    [TestMethod]
+    public void WithoutInteractPermission_InteractionToolsAreDeniedWithoutPrompting()
+    {
+        var tree = new TreeDefaultViewModel();
+        var confirmations = 0;
+        var selections = 0;
+        var scope = new WorkflowAgentScope(tree)
+            .ConfigurePermissions(AgentPermissions.Observe | AgentPermissions.Modify | AgentPermissions.Execute | AgentPermissions.Configure)
+            .SetConfirmationHandler(args =>
+            {
+                confirmations++;
+                args.Result = AgentConfirmationResult.AllowOnce;
+                return Task.CompletedTask;
+            })
+            .SetSelectionHandler(args =>
+            {
+                selections++;
+                return Task.CompletedTask;
+            });
+
+        var confirmation = JObject.Parse(InvokeTool(scope, "RequestConfirmation",
+            ("operationKey", "probe"), ("description", "Probe.")));
+        var selection = JObject.Parse(InvokeTool(scope, "RequestSelection",
+            ("prompt", "Pick one."), ("optionsJson", "[\"A\"]"), ("freeTextPrompt", "Other")));
+
+        Assert.AreEqual("error", confirmation["status"]?.Value<string>(), confirmation.ToString());
+        Assert.AreEqual("error", selection["status"]?.Value<string>(), selection.ToString());
+        Assert.AreEqual(0, confirmations);
+        Assert.AreEqual(0, selections);
     }
 }

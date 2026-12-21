@@ -39,7 +39,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     /// NOT auto-broadcast (the engine owns downstream dispatch). This is the chain-level entry,
     /// distinct from <see cref="ExecuteNode"/> (node-level EXEC via ReceiveCommand).
     /// </summary>
-    [Description("Runs the compiled workflow from a start node. Compiles the reachable sub-graph, creates an IRuntimeContext session, and drives the chain via the execution engine (no auto-broadcast). Returns runStatus, outcome, logs, final data, attempts, endedWithError, failures and logFile. Requires host node-execution enablement.")]
+    [Description("Runs the compiled workflow from a start node. Compiles the reachable sub-graph, creates an IRuntimeContext session, and drives the chain via the execution engine (no auto-broadcast). Returns runStatus, outcome, logs, final data, attempts, endedWithError, failures, skipped nodes and logFile. Requires host node-execution enablement.")]
     private Task<string> RunCompiledWorkflow(
         [Description("Node index of the compile entry point (usually a controller).")] int startNodeIndex,
         [Description("Optional seed payload injected into the runtime session (becomes the run's entry seed).")] string? seed = null,
@@ -75,7 +75,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     private async Task<string> StartCompiledAsync(int nodeIndex, string? seed, bool resume, string toolName)
     {
         if (!_scope.AllowNodeExecution)
-            return Error($"{toolName} is disabled by host policy. The host must enable node execution via SetAllowNodeExecution(true).");
+            return Error($"{toolName} is disabled by host policy. The host must enable node execution via Config.AllowNodeExecution.");
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
 
         try
@@ -96,6 +96,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             var run = new CompiledRun(NextHandle(), new ManualExecutionGate());
             try
             {
+                run.Graph = graphs[0];
                 run.Context = NewSession(seed, target: null, run);
             }
             catch
@@ -222,7 +223,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         }
     }
 
-    [Description("Reports on a compiled run from StartCompiledWorkflow or ContinueCompiledWorkflow: isRunning, runStatus, outcome (Completed/Cancelled/Failed), isPaused, attempts, endedWithError, data, failures, log tail and logFile. Data over maxDataChars is split into {status:'truncated', dataOffset, maxChars, totalLength, hash, chunk, nextOffset}; pass nextOffset as dataOffset and concatenate chunk. Logs are bounded by maxLogEntries and maxLogChars. A finished run is retired after its final chunk is delivered.")]
+    [Description("Reports on a compiled run from StartCompiledWorkflow or ContinueCompiledWorkflow: isRunning, runStatus, outcome (Completed/Cancelled/Failed), isPaused, attempts, endedWithError, data, failures, skipped nodes, log tail and logFile. Data over maxDataChars is split into {status:'truncated', dataOffset, maxChars, totalLength, hash, chunk, nextOffset}; pass nextOffset as dataOffset and concatenate chunk. Logs are bounded by maxLogEntries and maxLogChars. A finished run is retired after its final chunk is delivered.")]
     private string GetCompiledRunStatus(
         [Description("The handle returned when the run was started.")] string handle,
         [Description("Maximum characters of the final data payload per reply. 0 = no cap.")] int maxDataChars = 16384,
@@ -263,6 +264,12 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             ["logsTruncated"] = logTail.Truncated,
             ["logFile"] = (context.LogWriter as TextWriterLogWriter)?.Path is { } path ? path : VeloxJsonValue.Null,
         };
+        if (finished && run.Graph is not null)
+        {
+            var skipped = SkippedNodesJson(run.Graph, context);
+            status["skippedCount"] = skipped.Count;
+            status["skipped"] = skipped;
+        }
         if (run.Escaped is { } escaped)
             status["escaped"] = escaped.Message;
 
@@ -314,7 +321,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         int maxLogEntries, int maxLogChars, CancellationToken ct)
     {
         if (!_scope.AllowNodeExecution)
-            return Error($"{toolName} is disabled by host policy. The host must enable node execution via SetAllowNodeExecution(true).");
+            return Error($"{toolName} is disabled by host policy. The host must enable node execution via Config.AllowNodeExecution.");
         if (maxLogEntries < 0) return Error("maxLogEntries must be 0 or greater (0 = all).");
         if (maxLogChars < 0) return Error("maxLogChars must be 0 or greater (0 = no cap).");
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
@@ -332,6 +339,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             // checkpoint place, the failure records — apart from a gate, which this entry has no use for: it waits
             // for the end, so there is nothing to hold.
             using var run = new CompiledRun(NextHandle(), new ManualExecutionGate());
+            run.Graph = graphs[0];
             var context = NewSession(seed, role == CompileRole.Terminal ? node : null, run);
             using var timeoutCts = timeoutMs is int ms && ms > 0
                 ? CancellationTokenSource.CreateLinkedTokenSource(ct)
@@ -385,6 +393,9 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
             // targetReached is meaningful only for Terminal (result) runs; a Root chain run has no target.
             if (role == CompileRole.Terminal)
                 outcome["targetReached"] = context.TargetReached;
+            var skipped = SkippedNodesJson(graphs[0], context);
+            outcome["skippedCount"] = skipped.Count;
+            outcome["skipped"] = skipped;
             return outcome.ToJson();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

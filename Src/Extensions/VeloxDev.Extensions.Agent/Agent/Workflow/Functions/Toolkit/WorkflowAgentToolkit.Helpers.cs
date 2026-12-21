@@ -117,12 +117,12 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 
 
     /// <summary>Every property the tree records for an object, including the ones it inherits.</summary>
-    private static IEnumerable<TreeProperty> PropertiesOf(object target)
+    private IEnumerable<TreeProperty> PropertiesOf(object target)
     {
         var accessor = AIContextTreeRegistry.FindAccessor(target);
         if (accessor is null) yield break;
 
-        foreach (var node in AIContextDirectory.Shared.MembersAcross(accessor.TypeName, "Properties"))
+        foreach (var node in AIContextDirectory.Shared.MembersAcross(accessor.TypeName, "Properties", _scope.Permissions))
         {
             var declaring = node.OwnerTypeName is { Length: > 0 } owner
                 ? AIContextTreeRegistry.FindAccessor(owner) ?? accessor
@@ -133,7 +133,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     }
 
     /// <summary>One property by name, or <see langword="null"/> when the tree records none.</summary>
-    private static TreeProperty? FindProperty(object target, string name)
+    private TreeProperty? FindProperty(object target, string name)
     {
         foreach (var property in PropertiesOf(target))
         {
@@ -312,7 +312,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     /// Multiplying back by the live scale answers in the frame the caller is already working in.
     /// </para>
     /// </remarks>
-    private static void AppendScalarProperties(VeloxJsonObject obj, object target, int maxValueChars = 0)
+    private void AppendScalarProperties(VeloxJsonObject obj, object target, int maxValueChars = 0)
     {
         foreach (var prop in PropertiesOf(target))
         {

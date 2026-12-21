@@ -6,6 +6,9 @@ using Demo.Workflow;
 using Easel.Visuals;
 using VeloxDev.AI.Safety;
 using VeloxDev.AI.SubAgents;
+using CheckBox = Easel.Visuals.Controls.CheckBox;
+using StackPanel = Easel.Visuals.Controls.StackPanel;
+using TextBlock = Easel.Visuals.Controls.TextBlock;
 
 namespace Demo.Views.Workbench;
 
@@ -18,7 +21,6 @@ public sealed partial class AgentView : WorkbenchViewBase
     private WorkflowDemoSession? _demo;
     private SubAgentScope? _scope;
     private ObservableCollection<string>? _log;
-    private bool _suppressPermission;
 
     // Same constraint as the output pane: this ListBox rebuilds every row on a collection change.
     private const int ChatWindow = 400;
@@ -34,24 +36,37 @@ public sealed partial class AgentView : WorkbenchViewBase
     public void SetSession(WorkflowDemoSession? demo)
     {
         _demo = demo;
-        _suppressPermission = true;
-        try
+        PermissionGroupPanel.Children.Clear();
+        if (demo?.Tree.GetHelper() is AgentHelper helper)
         {
-            PermissionPicker.Items.Clear();
-            PermissionPicker.SelectedItem = null;
-            if (demo?.Tree.GetHelper() is AgentHelper helper)
+            foreach (var group in AgentPermissionGroups.All)
             {
-                foreach (var mode in Enum.GetValues<AgentPermissionMode>())
+                var row = new StackPanel
                 {
-                    PermissionPicker.Items.Add(mode);
-                }
-
-                PermissionPicker.SelectedItem = helper.PermissionMode;
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 2,
+                    VerticalAlignment = Easel.Controls.VerticalAlignment.Center,
+                };
+                var check = new CheckBox
+                {
+                    IsChecked = helper.Config.Permissions.HasFlag(group),
+                    VerticalAlignment = Easel.Controls.VerticalAlignment.Center,
+                    Command = new AgentPermissionGroupCommand(
+                        group,
+                        () => helper.Config.Permissions,
+                        granted => helper.Config.Permissions = granted),
+                };
+                var label = new TextBlock
+                {
+                    Text = group.ToString(),
+                    FontSize = 10,
+                    Foreground = WorkbenchPalette.TextPrimary,
+                    VerticalAlignment = Easel.Controls.VerticalAlignment.Center,
+                };
+                row.Add(check);
+                row.Add(label);
+                PermissionGroupPanel.Add(row);
             }
-        }
-        finally
-        {
-            _suppressPermission = false;
         }
 
         if (_log is not null)
@@ -111,22 +126,6 @@ public sealed partial class AgentView : WorkbenchViewBase
 
         _scope = scope;
         SubAgents.SetScope(scope);
-    }
-
-    private void OnPermissionChanged(object? sender, EventArgs e)
-    {
-        if (_suppressPermission || PermissionPicker.SelectedItem is not AgentPermissionMode mode)
-        {
-            return;
-        }
-
-        if (_demo?.Tree.GetHelper() is not AgentHelper helper)
-        {
-            return;
-        }
-
-        helper.PermissionMode = mode;
-        helper.Scope?.SetPermissionMode(mode);
     }
 
     private void OnSend(object? sender, EventArgs e)

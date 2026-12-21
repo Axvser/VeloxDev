@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using Microsoft.CodeAnalysis;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using VeloxDev.Core.Test.MVVM;
 using VeloxDev.Generators;
@@ -41,29 +43,26 @@ public class RegistrationOwnershipEmissionTests
     private static string Generated()
         => GeneratorProbe.Run(new VeloxJson(), ItsOwnTypeAndAForeignClosedGeneric, "Probe").Generated;
 
-    private static string WriterLineFor(string typePrefix)
-        => Line(generated: Generated(), registration: "RegisterWriter", typePrefix: typePrefix);
+    private static string RegistrationLineFor(string typePrefix)
+        => Line(Generated(), typePrefix);
 
-    private static string Line(string generated, string registration, string typePrefix)
+    private static string Line(string generated, string typePrefix)
     {
         var line = generated
             .Split('\n')
-            .FirstOrDefault(l => l.Contains(registration + "(typeof(" + typePrefix, StringComparison.Ordinal));
+            .FirstOrDefault(l => l.Contains("new(typeof(" + typePrefix, StringComparison.Ordinal));
 
-        Assert.IsNotNull(line, $"no {registration} was emitted for {typePrefix}");
+        Assert.IsNotNull(line, $"no type registration was emitted for {typePrefix}");
         return line;
     }
 
     [TestMethod]
     public void ATypeTheAssemblyDeclares_IsRegisteredAsItsOwn()
     {
-        var writer = WriterLineFor("global::Probe.Model)");
-        StringAssert.Contains(writer, "declaresType: true", "the type the probe declares is its own to register");
-
-        StringAssert.Contains(
-            Line(Generated(), "RegisterReader", "global::Probe.Model)"),
-            "declaresType: true",
-            "and its reader agrees");
+        var registration = RegistrationLineFor("global::Probe.Model)");
+        StringAssert.Contains(registration, "declaresType: true", "the type the probe declares is its own to register");
+        StringAssert.Contains(registration, "_JsonWriter", "the writer is registered in the same batch entry");
+        StringAssert.Contains(registration, "_JsonReader", "and its reader agrees");
     }
 
     [TestMethod]
@@ -71,12 +70,75 @@ public class RegistrationOwnershipEmissionTests
     {
         // `SlotEnumerator<>` 与 `SlotDefaultViewModel` 都声明在 Core，探针只是**命名**了这个封闭实例 ——
         // 声明它们的那一侧命名不出 `Probe.*`，所以这一条只能由消费方发，而消费方不是声明方。
-        var writer = WriterLineFor("global::VeloxDev.WorkflowSystem.SlotEnumerator<");
-        StringAssert.Contains(writer, "declaresType: false", "a closed generic named from elsewhere is not this assembly's own");
+        var registration = RegistrationLineFor("global::VeloxDev.WorkflowSystem.SlotEnumerator<");
+        StringAssert.Contains(registration, "declaresType: false", "a closed generic named from elsewhere is not this assembly's own");
+        StringAssert.Contains(registration, "_JsonWriter", "the writer is registered in the same batch entry");
+        StringAssert.Contains(registration, "_JsonReader", "and its reader agrees");
+    }
+
+    [TestMethod]
+    public void ADeclaredClosedGenericEmitsAMarkerForConsumers()
+    {
+        var (_, generated) = GeneratorProbe.Run(
+            new VeloxJson(),
+            """
+            using VeloxDev.MVVM;
+
+            namespace Probe;
+
+            public class Box<T> { public int Value { get; set; } }
+
+            public partial class Model
+            {
+                [VeloxProperty] private int count;
+
+                public Box<int>? Box { get; set; }
+            }
+            """,
+            "Probe");
 
         StringAssert.Contains(
-            Line(Generated(), "RegisterReader", "global::VeloxDev.WorkflowSystem.SlotEnumerator<"),
-            "declaresType: false",
-            "and its reader agrees");
+            generated,
+            "[assembly: global::VeloxDev.Serialization.VeloxJsonGeneratedTypeAttribute(typeof(global::Probe.Box<int>))]");
+    }
+
+    [TestMethod]
+    public void AConsumerSkipsAClosedGenericTheDeclaringAssemblyMarked()
+    {
+        var declaring = GeneratorProbe.Build(
+            """
+            using VeloxDev.Serialization;
+
+            [assembly: VeloxJsonGeneratedTypeAttribute(typeof(Ref.Box<int>))]
+
+            namespace Ref;
+
+            public class Box<T> { public int Value { get; set; } }
+            """,
+            "Ref");
+        using var stream = new MemoryStream();
+        var emitted = declaring.Emit(stream);
+        Assert.IsTrue(emitted.Success, string.Join(" | ", emitted.Diagnostics.Select(static d => d.ToString())));
+        var reference = MetadataReference.CreateFromImage(stream.ToArray());
+
+        var (_, generated) = GeneratorProbe.Run(
+            new VeloxJson(),
+            """
+            using VeloxDev.MVVM;
+
+            namespace Probe;
+
+            public partial class Model
+            {
+                [VeloxProperty] private int count;
+
+                public Ref.Box<int>? Box { get; set; }
+            }
+            """,
+            "Probe",
+            extraReferences: [reference]);
+
+        Assert.DoesNotContain("Writes <c>Ref.Box<int>", generated, "the declaring assembly already owns that serializer");
+        Assert.DoesNotContain("new(typeof(global::Ref.Box<int>),", generated);
     }
 }

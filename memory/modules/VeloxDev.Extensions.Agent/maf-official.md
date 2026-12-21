@@ -25,12 +25,12 @@
 | `AgentMessageQueue` | 官方只有 `ToolApprovalAgent` 的审批请求队列；这里排队的是执行中收到的用户消息 |
 | `ToolPipeline` / `TrackedAIFunction` | 在官方 `DelegatingAIFunction` 之上加 UI 线程编组、树闸门、预算与事件上报 |
 | `SubAgentScope` | 后台派发 / 轮询 / 树共享预算 / 名册，和 MAF 的 workflow / handoff 编排不是同一形状；核心包也不包含 workflows |
-| `IAgentPermissionJudge` + 确认 handler | 同步的宿主策略门（Allow/Ask/Deny、模式与规则）；官方 `ToolApprovalAgent` 是面向 `ApprovalRequiredAIFunction` 的异步审批协议，二者可以并存，不应冒充对方 |
+| `IAgentPermissionJudge` + 确认 handler | 同步的宿主策略门（Allow/Ask/Deny、权限位与规则）；官方 `ToolApprovalAgent` 是面向 `ApprovalRequiredAIFunction` 的异步审批协议，二者可以并存，不应冒充对方 |
 | `IAgentMessageStore` | 转发消息的审计 / 历史日志；**不是** `AgentSessionStore`，不保存 agent 会话状态 |
 
 ## 工具循环预算
 
-`FunctionInvokingChatClient.MaximumIterationsPerRequest` 的框架默认是 **40**；本库默认 **128**。到限时最后一批 `tool_calls` 不执行，这一轮以空的 assistant 消息结束；下一轮历史里留下孤儿调用（DeepSeek 会 400，见下面的修复层）。`WorkflowAgentScope.SetMaxToolIterationsPerRequest(n)` 可继续抬高；demo 走默认值。`CreateAgent` 只在宿主没有自带 `FunctionInvokingChatClient` 时构造这个循环，自带的宿主自己负责。
+`FunctionInvokingChatClient.MaximumIterationsPerRequest` 的框架默认是 **40**；本库默认 **128**。到限时最后一批 `tool_calls` 不执行，这一轮以空的 assistant 消息结束；下一轮历史里留下孤儿调用（DeepSeek 会 400，见下面的修复层）。`AgentConfigViewModel.MaxToolIterationsPerRequest` 可继续抬高；demo 走默认值。`CreateAgent` 只在宿主没有自带 `FunctionInvokingChatClient` 时构造这个循环，自带的宿主自己负责。
 
 判据：`AgentSessionInjectionTests.MaxToolIterations_DefaultsTo128AndCanBeRaised`；长流程实测：40 轮时助手空行，200 轮时 147 次工具调用正常收尾。
 

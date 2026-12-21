@@ -1,3 +1,5 @@
+using VeloxDev.AI.Safety;
+
 namespace VeloxDev.AI;
 
 /// <summary>
@@ -10,7 +12,7 @@ namespace VeloxDev.AI;
 /// compiled, and the call goes through that type's generated <see cref="IAIContextAccessor"/>.
 /// </para>
 /// <para>
-/// <see cref="Invoke"/> matches an overload by argument count. A call that omits trailing optional parameters is
+/// <see cref="Invoke(object, string, object?[])"/> matches an overload by argument count. A call that omits trailing optional parameters is
 /// completed by the generated call site, which leaves them out and lets the compiler supply the declared defaults.
 /// </para>
 /// </remarks>
@@ -68,21 +70,23 @@ public static class AgentMethodInvoker
     /// <param name="target">The object to inspect.</param>
     /// <param name="language">Language for <c>[AgentContext]</c> lookup.</param>
     /// <param name="filter">Optional predicate over the method name (return <c>false</c> to skip).</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The descriptors; empty when the target is <c>null</c> or its type has no entry in the tree.</returns>
     /// <remarks>
     /// One descriptor per method name. The tree keys a member by name, so two overloads of one name cannot both
-    /// appear; <see cref="Invoke"/> still reaches every one of them by argument count.
+    /// appear; <see cref="Invoke(object, string, object?[])"/> still reaches every one of them by argument count.
     /// </remarks>
     public static IReadOnlyList<MethodDescriptor> DiscoverMethods(
         object target,
         AgentLanguages language = AgentLanguages.English,
-        Func<string, bool>? filter = null)
+        Func<string, bool>? filter = null,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         if (AIContextMembers.TypeNameOf(target) is not { } typeName) return [];
 
         var result = new List<MethodDescriptor>();
 
-        foreach (var node in AIContextDirectory.Shared.MembersAcross(typeName, "Methods"))
+        foreach (var node in AIContextDirectory.Shared.MembersAcross(typeName, "Methods", permissions))
         {
             if (filter != null && !filter(node.Name)) continue;
 
@@ -111,6 +115,21 @@ public static class AgentMethodInvoker
     /// <param name="args">Arguments to pass. If <c>null</c>, invokes with no arguments.</param>
     /// <returns>The result, carrying the reason when the call did not run.</returns>
     public static InvokeResult Invoke(object target, string methodName, params object?[]? args)
+        => Invoke(target, methodName, AgentPermissions.All, args);
+
+    /// <summary>
+    /// Invokes a named method on the target object with the granted permission set.
+    /// </summary>
+    /// <param name="target">The object on which to invoke the method.</param>
+    /// <param name="methodName">The name of the method.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
+    /// <param name="args">Arguments to pass. If <c>null</c>, invokes with no arguments.</param>
+    /// <returns>The result, carrying the reason when the call did not run.</returns>
+    public static InvokeResult Invoke(
+        object target,
+        string methodName,
+        AgentPermissions permissions,
+        params object?[]? args)
     {
         if (target == null)
             return new InvokeResult { Error = "Target is null." };
@@ -118,7 +137,7 @@ public static class AgentMethodInvoker
         if (AIContextMembers.TypeNameOf(target) is not { } typeName)
             return new InvokeResult { Error = $"Type of '{methodName}' target is not in the agent context tree." };
 
-        var node = AIContextMembers.Find(typeName, "Methods", methodName);
+        var node = AIContextMembers.Find(typeName, "Methods", methodName, permissions);
         if (node == null)
             return new InvokeResult { Error = $"Method '{methodName}' is not in the agent context tree for type '{typeName}'." };
 

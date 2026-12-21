@@ -49,10 +49,10 @@ public class DispatchFailureTests
                     Interlocked.Increment(ref rebuilds);
             };
 
-            await Task.Run(() => scope.SetMaxToolCalls(5));
+            await Task.Run(() => scope.ConfigureMaxToolCalls(5));
             Assert.AreEqual(0, Volatile.Read(ref rebuilds), "the rebuild never ran, so nothing was rebuilt");
 
-            await Task.Run(() => scope.SetMaxToolCalls(7));
+            await Task.Run(() => scope.ConfigureMaxToolCalls(7));
             Assert.AreEqual(1, Volatile.Read(ref rebuilds), "a later change must still rebuild");
         }
     }

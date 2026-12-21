@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using VeloxDev.AI.Safety;
 using VeloxDev.Serialization;
 
 namespace VeloxDev.AI.Workflow.Functions;
@@ -35,8 +36,9 @@ public static class TypeIntrospector
     /// and (for enums) its values.
     /// </summary>
     /// <param name="type">The type to describe.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The schema as indented JSON.</returns>
-    public static string GetTypeSchema(Type type)
+    public static string GetTypeSchema(Type type, AgentPermissions permissions = AgentPermissions.All)
     {
         var fullName = type.FullName ?? type.Name;
         var obj = new VeloxJsonObject
@@ -49,7 +51,7 @@ public static class TypeIntrospector
         };
 
         var path = AIContextDirectory.Shared.PathFor(fullName);
-        var entry = path is null ? null : AIContextDirectory.Shared.Entry(path);
+        var entry = path is null ? null : AIContextDirectory.Shared.Entry(path, permissions);
         if (entry is null) return obj.ToJson(VeloxJsonFormat.Compact);
 
         obj["kind"] = entry.Kind switch
@@ -71,7 +73,7 @@ public static class TypeIntrospector
         if (entry.Kind == AIContextNodeKind.EnumType)
         {
             var values = new VeloxJsonObject();
-            foreach (var member in AIContextDirectory.Shared.Members(path!, "Members"))
+            foreach (var member in AIContextDirectory.Shared.Members(path!, "Members", permissions))
             {
                 values[member.Name] = member.Ordinal;
             }
@@ -82,7 +84,7 @@ public static class TypeIntrospector
             var accessor = AIContextTreeRegistry.FindAccessor(fullName);
             var props = new VeloxJsonArray();
 
-            foreach (var member in AIContextDirectory.Shared.MembersAcross(fullName, "Properties"))
+            foreach (var member in AIContextDirectory.Shared.MembersAcross(fullName, "Properties", permissions))
             {
                 props.Add(new VeloxJsonObject
                 {

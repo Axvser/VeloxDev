@@ -1,4 +1,4 @@
-# VeloxDev.Extensions.Agent — 服务注入
+﻿# VeloxDev.Extensions.Agent — 服务注入
 
 > 代码：`Agent/AgentServiceLookup.cs` 与各 seam 的解析点。容器实现在 `VeloxDev.Extensions.DependencyInjection`。
 
@@ -17,7 +17,8 @@
 | `IAgentPipelineStage` | Graph | `Pipeline` 首次组装 | 框架四个阶段之后追加 |
 | `ISkillSource` | Graph | `SetSkills(...)` 附加技能时 | 显式根目录 / 已建 `SkillScope` 的源先入 |
 | `IAgentMediaTranscoder` | Graph（可注册到 Application） | `CreateMediaOptions` | `AgentMediaOptions.Transcoder` 非空则不动 |
-| `IAgentPermissionJudge` | Graph | 首次需要 `AgentPermissionPolicy.Evaluate` | `SetPermissionJudge` 任一重载（含 `null`）视为显式设置，跳过回退 |
+| `IAgentPermissionJudge` | Graph | 首次需要 `AgentPermissionPolicy.Evaluate` | 无显式覆盖入口；从 graph scope 解析 |
+| `AgentConfigViewModel` / `IAgentConfigStore` | Graph | 首次 `scope.Config` / `EffectivePermission` / `CreateAgent` | `AgentConfigViewModel` 是共享配置上下文；`IAgentConfigStore` 缺省时在 DI 绑定树上使用 `FileAgentConfigStore` |
 | `IAgentSelectionHandler` / `IAgentConfirmationHandler` | Graph | 首次检查交互工具是否存在 | `SetSelectionHandler` / `SetConfirmationHandler` 任一重载 |
 | `IAgentContextProviderFactory` | Graph | `CreateContextProviders` | 显式 `SetContextProvider` 先执行 |
 | `IWorkflowLoader` | Graph（可注册到 Application） | `LoadWorkflow` | `SetWorkflowLoader` |
@@ -28,7 +29,6 @@
 | `IAgentPromptInterceptor` | Graph | `ProvideAllContexts` / `ProvideProgressiveContextPrompt` 返回前 | — |
 | `IAgentUserContextProvider` | Graph | `CreateContextProviders`（有 provider 才挂） | — |
 | `IAgentChatInterceptor` / `IAgentModelSelector` | Graph | 每次 `IChatClient` 调用（需 `SetAgentSession` / `CreateAgent`） | — |
-| `IAgentPermissionRuleProvider` / `IAgentPermissionModeProvider` | Graph | 首次 `EffectivePermission` | 任一 `SetPermissionMode` / `SetPermissionRule` / `WithoutPermissionRules` 视为显式 |
 | `IAgentContextCompactionPolicy` | Graph | `CreateContextProviders`（宿主未调 `SetContextCompaction`） | `SetContextCompaction` |
 | `IMcpServerProvider` | Graph | `SetMcps` 建 provider 前 | 已传 `McpScope` 的服务器 |
 | `ISubAgentObserver` | Graph | 子代理 spawn / 完成 / 失败 / 取消 | — |
@@ -75,6 +75,6 @@
 
 - **绑定必须在第一次建 toolkit / 提示词 / Pipeline 之前。** 这些产物各自缓存一次解析结果；之后再 `tree.Services(provider)` 不会补齐。
 - **演示树先换 Helper。** `TreeViewModel` 等生成树不是 `IGraphServiceHost`，`tree.Services(provider)` 要求 `tree.GetHelper()` 是 `ContainerTreeHelper`；`TreeDefaultViewModel` 自己就是 host。
-- **显式配置赢。** `SetPermissionJudge(null)` 是「显式移除」，不是「回退到 DI」；交互 handler 同理。
+- **配置是 DI 上下文对象。** `AgentConfigViewModel` 为 graph scope 单例，保存权限、规则、语言、预算、节点执行、通用命令与工具开关；DI 服务可通过构造函数直接取得。`IAgentConfigStore.Load()` 在加载 Agent 时调用，配置变更触发 `Save()`，默认文件位于应用根目录的 veloxdev/workflow/config.agent.json。交互 handler 的显式 `SetSelectionHandler(null)` / `SetConfirmationHandler(null)` 表示移除。
 - **子代理复用自己的解析。** `GrantInteractionTo` 只复制显式 handler；DI handler 由子 scope 在同一个 graph scope 上自己取，不要在父 scope 上缓存后下传。
 - **没有容器就没有 Agent 侧 DI。** 未绑定树上的 scope 全部退回 fluent 配置；不要给 `AgentServiceLookup` 加进程级兜底。

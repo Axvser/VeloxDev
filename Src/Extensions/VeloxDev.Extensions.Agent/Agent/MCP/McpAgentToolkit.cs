@@ -38,16 +38,16 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     /// </summary>
     public static readonly AgentToolDescriptor[] ManagementDescriptors =
     [
-        Management(ListName, AgentActionCategory.Read, AgentToolBudgetBucket.Read),
-        Management(LoadName, AgentActionCategory.Curate, AgentToolBudgetBucket.Write),
-        Management(UnloadName, AgentActionCategory.Curate, AgentToolBudgetBucket.Write),
-        Management(DescribeName, AgentActionCategory.Read, AgentToolBudgetBucket.Read),
-        Management(AddToolName, AgentActionCategory.Curate, AgentToolBudgetBucket.Write),
-        Management(SetArgumentsName, AgentActionCategory.Curate, AgentToolBudgetBucket.Write),
-        Management(ListResourcesName, AgentActionCategory.Read, AgentToolBudgetBucket.Read),
-        Management(ReadResourceName, AgentActionCategory.Read, AgentToolBudgetBucket.Read),
-        Management(ListPromptsName, AgentActionCategory.Read, AgentToolBudgetBucket.Read),
-        Management(GetPromptName, AgentActionCategory.Read, AgentToolBudgetBucket.Read),
+        Management(ListName, AgentPermissions.Observe, AgentToolBudgetBucket.Read),
+        Management(LoadName, AgentPermissions.Configure, AgentToolBudgetBucket.Write),
+        Management(UnloadName, AgentPermissions.Configure, AgentToolBudgetBucket.Write),
+        Management(DescribeName, AgentPermissions.Observe, AgentToolBudgetBucket.Read),
+        Management(AddToolName, AgentPermissions.Configure, AgentToolBudgetBucket.Write),
+        Management(SetArgumentsName, AgentPermissions.Configure, AgentToolBudgetBucket.Write),
+        Management(ListResourcesName, AgentPermissions.Observe, AgentToolBudgetBucket.Read),
+        Management(ReadResourceName, AgentPermissions.Observe, AgentToolBudgetBucket.Read),
+        Management(ListPromptsName, AgentPermissions.Observe, AgentToolBudgetBucket.Read),
+        Management(GetPromptName, AgentPermissions.Observe, AgentToolBudgetBucket.Read),
     ];
 
     /// <summary>Names of the management tools, in registration order.</summary>
@@ -55,15 +55,15 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
 
     /// <summary>Names of the management tools that only read.</summary>
     public static string[] ReadToolNames => [.. ManagementDescriptors
-        .Where(d => d.PermissionCategory == AgentActionCategory.Read)
+        .Where(d => d.RequiredPermissions == AgentPermissions.Observe)
         .Select(d => d.Name)];
 
-    private static AgentToolDescriptor Management(string name, AgentActionCategory category, AgentToolBudgetBucket budget)
+    private static AgentToolDescriptor Management(string name, AgentPermissions permissions, AgentToolBudgetBucket budget)
         => new()
         {
             Name = name,
             Source = new AgentToolSource(AgentToolSourceKind.McpManagement),
-            PermissionCategory = category,
+            RequiredPermissions = permissions,
             BudgetBucket = budget,
         };
 
@@ -80,15 +80,14 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     internal const string ManagementSource = "mcp:management";
 
     /// <summary>
-    /// What a management tool does: the two that read answer questions, and the rest change what the session
-    /// can reach — which is the category that still asks in every mode but Bypass.
+    /// What permission a management tool requires: read tools need Observe; capability changes need Configure.
     /// </summary>
     /// <param name="toolName">The name the tool is registered under.</param>
-    /// <returns>The category.</returns>
-    internal static AgentActionCategory CategoryOf(string toolName)
+    /// <returns>The required permission bits.</returns>
+    internal static AgentPermissions RequiredPermissionsOf(string toolName)
         => ManagementDescriptors.FirstOrDefault(
-               d => string.Equals(d.Name, toolName, StringComparison.OrdinalIgnoreCase))?.PermissionCategory
-           ?? AgentActionCategory.Curate;
+               d => string.Equals(d.Name, toolName, StringComparison.OrdinalIgnoreCase))?.RequiredPermissions
+           ?? AgentPermissions.Configure;
 
     /// <summary>
     /// The names a host writes its rules against when the answer depends on the <i>arguments</i> rather than
@@ -116,7 +115,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
 
     /// <summary>
     /// Name of the tool that lets the model add a server of its own. Always registered; whether a call runs
-    /// is decided by the session's permission mode and the host's rules.
+    /// is decided by the session's Configure permission and the host's rules.
     /// </summary>
     public const string AddToolName = "AddMcpServer";
 
@@ -131,7 +130,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     /// <summary>
     /// Creates the MCP management tools: query / load / unload / describe capabilities. Adding or
     /// reconfiguring a server is always offered; whether such a call runs is decided at call time by the
-    /// session's permission mode and the host's rules.
+    /// session's Configure permission and the host's rules.
     /// <para>
     /// A granted view registers the reading tools only (<see cref="ReadToolNames"/>). It is the MCP
     /// surface handed to a spawned child, and a child runs while its parent's turn is suspended: loading
@@ -180,7 +179,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
                 Name = canonical,
                 RawName = function.Name,
                 Source = new AgentToolSource(AgentToolSourceKind.McpServer, server),
-                PermissionCategory = AgentActionCategory.Execute,
+                RequiredPermissions = AgentPermissions.Execute,
                 BudgetBucket = AgentToolBudgetBucket.Write,
             };
             registrations.Add(new AgentToolRegistration(
@@ -208,12 +207,10 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     }
 
     /// <summary>
-    /// Adds a server the host did not pre-register and connects it. Whether the call runs is decided by the
-    /// session's permission mode and the host's rules; a refusal names which of them blocked it. Local run
-    /// modes install and launch software on the user's machine, so they are the ones a host most often
-    /// restricts.
+    /// Adds a server the host did not pre-register and connects it. The call is governed by the session's
+    /// permission set and rules. Local run modes install and launch software on the user's machine.
     /// </summary>
-    [Description("Adds and connects an MCP server not pre-registered by the host. Run modes: Http (endpoint), Normal (raw command as package), or Npx/Npm/Pip/Uvx/Dotnet/Exe (managed package installation). Reusing a connected server's name reconfigures it. Tools added by this call become callable on the next agent run; the current run's tool list is fixed.")]
+    [Description("Adds and connects an MCP server not pre-registered by the host. Run modes: Http (endpoint), Normal (raw command as package), or Npx/Npm/Pip/Uvx/Dotnet/Exe (managed package installation). Reusing a connected server's name reconfigures it.")]
     private async Task<string> AddServer(
         [Description("Server name. Reusing the name of a connected server reconfigures it rather than adding a second one.")] string name,
         [Description("Run mode: 'Http' for remote, 'Normal' for a raw command, or 'Npx','Npm','Pip','Uvx','Dotnet','Exe' for a managed local server.")] string runMode,
@@ -236,8 +233,8 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         if (verdict == PermissionDecision.Deny)
         {
             return Error(mode == McpServerRunMode.Http
-                ? "Adding remote MCP servers is refused by host policy (a deny rule naming 'mcp-add:http')."
-                : $"Adding a locally launched '{mode}' server is refused by host policy (a deny rule naming '{LocalKind}'): it would install and run software on this machine.");
+                ? "Adding remote MCP servers is refused by host policy (a deny rule naming 'mcp-add:http' or a missing Configure permission)."
+                : $"Adding a locally launched '{mode}' server is refused by host policy (a deny rule naming '{LocalKind}' or a missing Configure permission): it would install and run software on this machine.");
         }
 
         if (mode == McpServerRunMode.Http && string.IsNullOrWhiteSpace(endpoint))
@@ -268,12 +265,8 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
             Arguments = arguments,
         };
 
-        // Asking happens once, in the wrapper, which puts every non-read call to the user under Manual and
-        // AutoEdit. The exception is a rule that asks about this *kind* in a mode that would otherwise let the
-        // call run — Bypass plus `Ask("mcp-add:local")` — which the wrapper cannot see, because it knows the
-        // tool's name and not the run mode inside the arguments.
-        // Standalone, nothing else will ask; composed, the wrapper already has, unless the rule that asked
-        // is about the kind — which the wrapper cannot see, because it knows the tool name and not the args.
+        // Asking happens once in the wrapper; the kind-specific check covers rules about the run mode,
+        // which the wrapper cannot see from the tool name alone. Standalone, the tool asks itself.
         var alreadyAsked = _scope.IsComposed && _scope.Judge(AddToolName, kindArguments) == PermissionDecision.Ask;
         if (!_scope.IsComposed || (verdict == PermissionDecision.Ask && !alreadyAsked))
         {
@@ -286,7 +279,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
                 return new VeloxJsonObject
                 {
                     ["status"] = "denied",
-                    ["message"] = "The user declined to add this server. Do not retry without asking them.",
+                    ["message"] = "The user declined to add this server.",
                 }.ToJson();
         }
 
@@ -313,7 +306,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
             ["toolCount"] = tools.Length,
             ["state"] = status?.State.ToString(),
             ["error"] = status?.Error,
-            ["message"] = $"'{name}' connected — its {tools.Length} tool(s) are registered and become callable on the next agent run (the current run's tool list is fixed).",
+            ["message"] = $"'{name}' connected — its {tools.Length} tool(s) are available on the next model request.",
         }.ToJson();
     }
 
@@ -326,10 +319,12 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     /// something else. Everything else about the configuration — including the host's connection options,
     /// which the model never sees — is carried over untouched.
     /// </remarks>
-    [Description("Replaces the launch arguments of a locally launched MCP server with a JSON string array. Other configuration is unchanged. The server restarts; if the new arguments cannot be reached the current connection remains.")]
+    [Description("Updates the launch arguments of a locally launched MCP server and restarts that same server when the resulting list changes. Pass argumentsJson to replace the complete list, or addArgumentsJson / removeArgumentsJson to change it incrementally. Other configuration is unchanged; if the new arguments cannot be reached the current connection remains.")]
     private async Task<string> SetServerArguments(
         [Description("Server name, as ListMcpServers reports it.")] string name,
-        [Description("The complete new argument list as a JSON array of strings, e.g. [\"C:/data\"]. Replaces the current list.")] string argumentsJson,
+        [Description("Optional complete new argument list as a JSON array of strings, e.g. [\"C:/data\"]. Replaces the current list; do not combine with addArgumentsJson / removeArgumentsJson.")] string? argumentsJson = null,
+        [Description("Optional JSON array of strings to append to the current launch arguments; duplicates are skipped.")] string? addArgumentsJson = null,
+        [Description("Optional JSON array of strings to remove from the current launch arguments.")] string? removeArgumentsJson = null,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -341,84 +336,154 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         if (current.RunMode == McpServerRunMode.Http)
             return Error($"'{name}' is a remote (Http) server — the host launches it, so it takes no launch arguments.");
 
+        var hasReplace = !string.IsNullOrWhiteSpace(argumentsJson);
+        var hasAdd = !string.IsNullOrWhiteSpace(addArgumentsJson);
+        var hasRemove = !string.IsNullOrWhiteSpace(removeArgumentsJson);
+        if (!hasReplace && !hasAdd && !hasRemove)
+            return Error("Specify 'argumentsJson' to replace the list, or 'addArgumentsJson'/'removeArgumentsJson' to change it incrementally.");
+        if (hasReplace && (hasAdd || hasRemove))
+            return Error("Use 'argumentsJson' alone, or 'addArgumentsJson'/'removeArgumentsJson'; do not combine replace and incremental changes.");
+
+        var previousArguments = current.Arguments ?? [];
         string[] arguments;
         try
         {
-            var parsed = (VeloxJsonArray)VeloxJsonValue.Parse(argumentsJson);
+            if (hasReplace)
+            {
+                arguments = ParseArgumentArray(argumentsJson!, "argumentsJson");
+            }
+            else
+            {
+                var values = new List<string>(previousArguments);
+                if (hasRemove)
+                {
+                    var remove = new HashSet<string>(
+                        ParseArgumentArray(removeArgumentsJson!, "removeArgumentsJson"), StringComparer.Ordinal);
+                    values.RemoveAll(remove.Contains);
+                }
+                if (hasAdd)
+                {
+                    foreach (var value in ParseArgumentArray(addArgumentsJson!, "addArgumentsJson"))
+                        if (!values.Contains(value, StringComparer.Ordinal))
+                            values.Add(value);
+                }
+                arguments = [.. values];
+            }
+        }
+        catch (FormatException ex)
+        {
+            return Error(ex.Message);
+        }
+
+        if (previousArguments.SequenceEqual(arguments, StringComparer.Ordinal))
+        {
+            var currentStatus = _scope.Status.Servers.FirstOrDefault(
+                s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+            return new VeloxJsonObject
+            {
+                ["status"] = "ok",
+                ["server"] = name,
+                ["arguments"] = VeloxJsonValue.From(arguments),
+                ["applied"] = currentStatus?.State == McpServerStatus.Connected,
+                ["state"] = currentStatus?.State.ToString(),
+                ["message"] = $"'{name}' already uses these launch arguments.",
+            }.ToJson();
+        }
+
+        if (!_scope.TryBeginConfigurationChange())
+            throw new AgentToolException(
+                AgentToolErrorCodes.InvalidState, "Another MCP configuration change is in progress.");
+
+        try
+        {
+            if (!_scope.IsComposed
+                && !await _scope.ConfirmationResolver(
+                    $"mcp-args:{name}",
+                    $"Restart the MCP server '{name}' with launch arguments [{string.Join(", ", arguments)}]. "
+                    + "Its tools keep their names, and the current connection keeps serving if the new arguments cannot be reached."))
+            {
+                return new VeloxJsonObject
+                {
+                    ["status"] = "denied",
+                    ["message"] = "The user declined to change this server's launch arguments.",
+                }.ToJson();
+            }
+
+            var reconfigured = new McpServerConfiguration
+            {
+                Name = current.Name,
+                Description = current.Description,
+                RunMode = current.RunMode,
+                Package = current.Package,
+                Version = current.Version,
+                Arguments = arguments,
+                Endpoint = current.Endpoint,
+                // Carried over by reference: the host configured these, the model never sees them, and a
+                // reconfigure must not quietly drop an authorization header or an environment variable.
+                Options = current.Options,
+            };
+
+            var applied = await _scope.ReconfigureAsync(reconfigured, ct);
+            var status = _scope.Status.Servers.FirstOrDefault(
+                s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (applied == false)
+                throw new AgentToolException(
+                    AgentToolErrorCodes.Failed,
+                    $"'{name}' could not be reached with the new arguments; the connection that was serving is still in use: {status?.Error ?? "unknown error"}.",
+                    new Dictionary<string, object?>
+                    {
+                        ["server"] = name,
+                        ["applied"] = false,
+                        ["state"] = status?.State.ToString(),
+                        ["error"] = status?.Error,
+                    });
+
+            return new VeloxJsonObject
+            {
+                ["status"] = "ok",
+                ["server"] = name,
+                ["arguments"] = VeloxJsonValue.From(arguments),
+                // Whether the new arguments are in force NOW — false when the server is not connected.
+                ["applied"] = applied == true,
+                ["state"] = status?.State.ToString(),
+                ["error"] = status?.Error,
+                ["message"] = applied switch
+                {
+                    null => $"'{name}' is registered but not connected — the new arguments take effect when it is next loaded.",
+                    _ => $"'{name}' restarted with the new launch arguments.",
+                },
+            }.ToJson();
+        }
+        finally
+        {
+            _scope.EndConfigurationChange();
+        }
+    }
+
+    private static string[] ParseArgumentArray(string text, string parameterName)
+    {
+        try
+        {
+            var parsed = (VeloxJsonArray)VeloxJsonValue.Parse(text);
             var values = new List<string>(parsed.Count);
             foreach (var element in parsed)
             {
                 // Strict rather than silently dropping what it cannot read: an argument list the model got
                 // wrong must not quietly become a shorter one.
-                if ((element as VeloxJsonScalar)?.AsString() is not { } text)
-                    return Error("Every element of 'argumentsJson' must be a string.");
-                values.Add(text);
+                if ((element as VeloxJsonScalar)?.AsString() is not { } value)
+                    throw new FormatException($"Every element of '{parameterName}' must be a string.");
+                values.Add(value);
             }
-
-            arguments = [.. values];
+            return [.. values];
+        }
+        catch (FormatException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
-            return Error($"Invalid arguments JSON: {ex.Message}");
+            throw new FormatException($"Invalid {parameterName} JSON: {ex.Message}", ex);
         }
-
-        if (!_scope.IsComposed
-            && !await _scope.ConfirmationResolver(
-                $"mcp-args:{name}",
-                $"Restart the MCP server '{name}' with launch arguments [{string.Join(", ", arguments)}]. "
-                + "Its tools keep their names, and the current connection keeps serving if the new arguments cannot be reached."))
-        {
-            return new VeloxJsonObject
-            {
-                ["status"] = "denied",
-                ["message"] = "The user declined to change this server's launch arguments. Do not retry without asking them.",
-            }.ToJson();
-        }
-
-        var reconfigured = new McpServerConfiguration
-        {
-            Name = current.Name,
-            Description = current.Description,
-            RunMode = current.RunMode,
-            Package = current.Package,
-            Version = current.Version,
-            Arguments = arguments,
-            Endpoint = current.Endpoint,
-            // Carried over by reference: the host configured these, the model never sees them, and a
-            // reconfigure must not quietly drop an authorization header or an environment variable.
-            Options = current.Options,
-        };
-
-        var applied = await _scope.ReconfigureAsync(reconfigured, ct);
-        var status = _scope.Status.Servers.FirstOrDefault(
-            s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
-        if (applied == false)
-            throw new AgentToolException(
-                AgentToolErrorCodes.Failed,
-                $"'{name}' could not be reached with the new arguments; the connection that was serving is still in use: {status?.Error ?? "unknown error"}.",
-                new Dictionary<string, object?>
-                {
-                    ["server"] = name,
-                    ["applied"] = false,
-                    ["state"] = status?.State.ToString(),
-                    ["error"] = status?.Error,
-                });
-
-        return new VeloxJsonObject
-        {
-            ["status"] = "ok",
-            ["server"] = name,
-            ["arguments"] = VeloxJsonValue.From(arguments),
-            // Whether the new arguments are in force NOW — false when the server is not connected.
-            ["applied"] = applied == true,
-            ["state"] = status?.State.ToString(),
-            ["error"] = status?.Error,
-            ["message"] = applied switch
-            {
-                null => $"'{name}' is registered but not connected — the new arguments take effect when it is next loaded.",
-                _ => $"'{name}' restarted with the new launch arguments.",
-            },
-        }.ToJson();
     }
 
     /// <summary>
@@ -740,7 +805,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         }.ToJson();
     }
 
-    [Description("Lists configured MCP servers with name, launch configuration, state (NotStarted/Installing/Connecting/Connected/Error), offered tool count, enabled flag and error, plus aggregate counts. Host connection options are omitted.")]
+    [Description("Lists configured MCP servers with state, enabled flag, tool counts, error, launch configuration fields and a complete launch configuration JSON object under config (name, description, runMode, package, version, arguments, endpoint). Host connection options are omitted because they may carry credentials.")]
     private string ListServers()
     {
         var status = _scope.Status;
@@ -772,6 +837,16 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
             entry["version"] = config?.Version;
             entry["arguments"] = config is null ? null : VeloxJsonValue.From(config.Arguments);
             entry["endpoint"] = config?.Endpoint;
+            entry["config"] = config is null ? null : new VeloxJsonObject
+            {
+                ["name"] = config.Name,
+                ["description"] = config.Description,
+                ["runMode"] = config.RunMode.ToString(),
+                ["package"] = config.Package,
+                ["version"] = config.Version,
+                ["arguments"] = VeloxJsonValue.From(config.Arguments),
+                ["endpoint"] = config.Endpoint,
+            };
 
             arr.Add(entry);
         }
@@ -788,10 +863,9 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
 
     /// <summary>
     /// Loads the host-registered MCP servers: local modes install their npm/pip runtime if needed
-    /// then launch the process; remote modes connect over HTTP. This can take a while for a fresh
-    /// local install — inform the user and prefer loading only the servers you actually need.
+    /// then launch the process; remote modes connect over HTTP.
     /// </summary>
-    [Description("Loads the host-registered MCP servers; an optional JSON array of names limits the set. Replaces the currently loaded set: every server not named is unloaded. Returns the resulting status. Tool-list changes take effect on the next agent run; the current run's tool list is fixed.")]
+    [Description("Loads the host-registered MCP servers; an optional JSON array of names limits the set. Replaces the currently loaded set: every server not named is unloaded. Returns the resulting status.")]
     private async Task<string> LoadServers(
         [Description("Optional JSON array of server names to load, e.g. [\"filesystem\"]. Empty or null loads all.")] string? namesJson = null,
         CancellationToken ct = default)
@@ -843,7 +917,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
             ["status"] = "ok",
             ["loadedToolCount"] = tools.Length,
             ["servers"] = servers,
-            ["note"] = "MCP tool-list changes take effect on the next agent run; the current run's tool list is fixed.",
+            ["note"] = "MCP server changes are available on the next model request.",
         }.ToJson();
     }
 }

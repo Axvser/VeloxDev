@@ -1,3 +1,5 @@
+using VeloxDev.AI.Safety;
+
 namespace VeloxDev.AI;
 
 /// <summary>
@@ -25,18 +27,42 @@ public sealed class AIContextDirectory
     /// Lists one directory's children.
     /// </summary>
     /// <param name="directoryPath">A slash-separated path; an empty string lists the roots.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The children, ordered by name.</returns>
-    public IReadOnlyList<AIContextNode> List(string directoryPath)
-        => AIContextTreeRegistry.List(directoryPath);
+    public IReadOnlyList<AIContextNode> List(
+        string directoryPath,
+        AgentPermissions permissions = AgentPermissions.All)
+    {
+        var children = AIContextTreeRegistry.List(directoryPath);
+        if (permissions == AgentPermissions.All)
+        {
+            var filtered = true;
+            foreach (var child in children)
+            {
+                if (!child.IsVisibleTo(permissions)) { filtered = false; break; }
+            }
+            if (filtered) return children;
+        }
+
+        var visible = new List<AIContextNode>(children.Count);
+        foreach (var child in children)
+        {
+            if (child.IsVisibleTo(permissions)) visible.Add(child);
+        }
+        return visible;
+    }
 
     /// <summary>
     /// Lists one directory's children's names.
     /// </summary>
     /// <param name="directoryPath">A slash-separated path; an empty string lists the roots.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The names, ordered.</returns>
-    public IReadOnlyList<string> ListNames(string directoryPath)
+    public IReadOnlyList<string> ListNames(
+        string directoryPath,
+        AgentPermissions permissions = AgentPermissions.All)
     {
-        var children = List(directoryPath);
+        var children = List(directoryPath, permissions);
         var names = new string[children.Count];
         for (var i = 0; i < children.Count; i++) names[i] = children[i].Name;
         return names;
@@ -46,9 +72,15 @@ public sealed class AIContextDirectory
     /// Finds one node by path.
     /// </summary>
     /// <param name="entryPath">A slash-separated path to a directory, type entry or member.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The node, or <see langword="null"/> when no fragment has that path.</returns>
-    public AIContextNode? Entry(string entryPath)
-        => AIContextTreeRegistry.FindEntry(entryPath);
+    public AIContextNode? Entry(
+        string entryPath,
+        AgentPermissions permissions = AgentPermissions.All)
+    {
+        var found = AIContextTreeRegistry.FindEntry(entryPath);
+        return found is not null && found.IsVisibleTo(permissions) ? found : null;
+    }
 
     /// <summary>
     /// Finds the tree path of a type entry.
@@ -72,9 +104,13 @@ public sealed class AIContextDirectory
     /// </summary>
     /// <param name="entryPath">The type entry's path.</param>
     /// <param name="memberDirectory">The member directory's name.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The members, ordered by name. Empty when the entry has no such directory.</returns>
-    public IReadOnlyList<AIContextNode> Members(string entryPath, string memberDirectory)
-        => List(entryPath + "/" + memberDirectory);
+    public IReadOnlyList<AIContextNode> Members(
+        string entryPath,
+        string memberDirectory,
+        AgentPermissions permissions = AgentPermissions.All)
+        => List(entryPath + "/" + memberDirectory, permissions);
 
     /// <summary>
     /// Lists one of a type's member directories including everything it inherits, walking the base-type chain
@@ -82,6 +118,7 @@ public sealed class AIContextDirectory
     /// </summary>
     /// <param name="typeFullName">The type's full name.</param>
     /// <param name="memberDirectory">The member directory's name.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>
     /// The members, most-derived first. A name declared more than once in the chain appears once — the derived
     /// declaration hides the base one, which is what a caller enumerating the type's members would see.
@@ -90,7 +127,10 @@ public sealed class AIContextDirectory
     /// The walk stops at the first base type the tree does not carry: a base outside the compiled tree contributes
     /// nothing, since nothing downstream could act on it either.
     /// </remarks>
-    public IReadOnlyList<AIContextNode> MembersAcross(string typeFullName, string memberDirectory)
+    public IReadOnlyList<AIContextNode> MembersAcross(
+        string typeFullName,
+        string memberDirectory,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         if (typeFullName is null) throw new ArgumentNullException(nameof(typeFullName));
         if (memberDirectory is null) throw new ArgumentNullException(nameof(memberDirectory));
@@ -105,7 +145,7 @@ public sealed class AIContextDirectory
             var path = PathFor(current);
             if (path is null) break;
 
-            foreach (var member in List(path + "/" + memberDirectory))
+            foreach (var member in List(path + "/" + memberDirectory, permissions))
             {
                 if (seen.Add(member.Name)) members.Add(member);
             }
@@ -122,10 +162,15 @@ public sealed class AIContextDirectory
     /// <param name="typeFullName">The type's full name.</param>
     /// <param name="memberDirectory">The member directory to search — <c>Properties</c>, <c>Commands</c>, …</param>
     /// <param name="memberName">The member's name.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The node, or <see langword="null"/> when the type has no such member.</returns>
-    public AIContextNode? MemberAcross(string typeFullName, string memberDirectory, string memberName)
+    public AIContextNode? MemberAcross(
+        string typeFullName,
+        string memberDirectory,
+        string memberName,
+        AgentPermissions permissions = AgentPermissions.All)
     {
-        foreach (var member in MembersAcross(typeFullName, memberDirectory))
+        foreach (var member in MembersAcross(typeFullName, memberDirectory, permissions))
         {
             if (string.Equals(member.Name, memberName, StringComparison.Ordinal)) return member;
         }
@@ -154,6 +199,7 @@ public sealed class AIContextDirectory
     /// </summary>
     /// <param name="typeFullName">The declaring type's full name.</param>
     /// <param name="memberName">The member's name.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>The member node, or <see langword="null"/> when the tree has no such member.</returns>
     /// <remarks>
     /// Searches the member directories rather than taking one, because a caller holding a
@@ -161,7 +207,10 @@ public sealed class AIContextDirectory
     /// the renderer would have put it in. A command property is the case that matters: it lives under
     /// <c>Commands</c>, not <c>Properties</c>.
     /// </remarks>
-    public AIContextNode? Member(string typeFullName, string memberName)
+    public AIContextNode? Member(
+        string typeFullName,
+        string memberName,
+        AgentPermissions permissions = AgentPermissions.All)
     {
         if (typeFullName is null || memberName is null) return null;
 
@@ -170,7 +219,7 @@ public sealed class AIContextDirectory
 
         foreach (var directory in MemberDirectories)
         {
-            foreach (var member in List(path + "/" + directory))
+            foreach (var member in List(path + "/" + directory, permissions))
             {
                 if (string.Equals(member.Name, memberName, StringComparison.Ordinal)) return member;
             }
@@ -186,17 +235,20 @@ public sealed class AIContextDirectory
     /// Resolves a cross-link to the node it names.
     /// </summary>
     /// <param name="reference">The reference, taken from a node's <see cref="AIContextNode.References"/>.</param>
+    /// <param name="permissions">The caller's granted permission bits.</param>
     /// <returns>
     /// The node it points at, or <see langword="null"/> when the target is not in the tree — which is the
     /// documented case for a <c>[SlotSelectors]</c> name that matches no type in the compilation.
     /// </returns>
-    public AIContextNode? Resolve(AIContextRef reference)
+    public AIContextNode? Resolve(
+        AIContextRef reference,
+        AgentPermissions permissions = AgentPermissions.All)
     {
-        if (reference.Path.Length > 0) return Entry(reference.Path);
+        if (reference.Path.Length > 0) return Entry(reference.Path, permissions);
 
         // 只带名字的引用按类型全名反查一次：基类型与 typeof 形式的 [SlotSelectors] 都是这样 ——
         // 它们的条目可能落在另一个程序集的分片里，生成期算不出路径，只能在这里查。
         var path = PathFor(reference.DeclaredName);
-        return path is null ? null : Entry(path);
+        return path is null ? null : Entry(path, permissions);
     }
 }

@@ -31,7 +31,6 @@
                Margin="18,14,18,6" />
 
     <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6" Margin="18,10,18,16">
-      <Button x:Name="AlwaysButton" Text="本次会话始终同意" Height="34" Style="{StaticResource WbGhost}" Click="OnAlways" />
       <Button x:Name="OnceButton" Text="仅同意一次" Height="34" Style="{StaticResource WbPrimary}" Click="OnOnce" />
       <Button x:Name="DenyButton" Text="拒绝" Height="34" Style="{StaticResource WbGhost}" Click="OnDeny" />
     </StackPanel>

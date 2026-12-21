@@ -639,17 +639,20 @@
                         <div class="wf-section-label">会话</div>
                         <div class="wf-card-panel" style="margin-top:0;">
                             <div class="wf-row-between">
-                                <span class="wf-muted">权限模式</span>
+                                <span class="wf-muted">权限策略</span>
                             </div>
-                            @* 权限模式：会话级设置，与 Agent 对话放在同一页。切换运行期生效：门逐调用读策略，
-                               下一次工具调用就按新模式判，提示词下一轮跟上。 *@
-                            <select class="wf-field" @onchange="OnPermissionModeChanged"
-                                    title="权限模式：决定哪些动作直接放行、哪些先问、哪些拒绝。宿主规则可以比模式更严，deny 规则在任何模式下都生效">
-                                @foreach (var mode in Enum.GetValues<AgentPermissionMode>())
+                            @* 权限策略：会话级设置，与 Agent 对话放在同一页。勾选变化后重新组合枚举值并立即生效。 *@
+                            <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;"
+                                 title="勾选授予 Agent 的权限策略组；取消全部即隐藏全部工具面。人机交互默认不勾选">
+                                @foreach (var group in PermissionGroups)
                                 {
-                                    <option value="@mode" selected="@(mode == _permissionMode)">@mode</option>
+                                    <label style="display:flex;align-items:center;gap:4px;font-size:12px;">
+                                        <input type="checkbox" checked="@_permissionMode.HasFlag(group)"
+                                               @onchange="e => OnPermissionGroupChanged(group, e)" />
+                                        @group
+                                    </label>
                                 }
-                            </select>
+                            </div>
                         </div>
 
                         <div class="wf-agent-head">
@@ -797,7 +800,6 @@
                 <div class="wf-modal-actions">
                     <button class="wf-btn-deny" @onclick="() => CompleteConfirmation(AgentConfirmationResult.Deny)">拒绝</button>
                     <button class="wf-btn-once" @onclick="() => CompleteConfirmation(AgentConfirmationResult.AllowOnce)">仅同意一次</button>
-                    <button class="wf-btn-always" @onclick="() => CompleteConfirmation(AgentConfirmationResult.AllowAlways)">本次会话始终同意</button>
                 </div>
             </div>
         </div>

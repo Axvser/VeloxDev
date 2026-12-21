@@ -39,7 +39,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         if (type == null)
             return Error($"Type '{fullTypeName}' not found.");
 
-        return CapText(TypeIntrospector.GetTypeSchema(type), maxChars, "type schema");
+        return CapText(TypeIntrospector.GetTypeSchema(type, _scope.Permissions), maxChars, "type schema");
     }
 
     [Description("Patches custom properties on a node. Rejects: command-backed props (Anchor,Size), framework-managed props (Parent,Slots,RuntimeId,Helper), and source-gen slot props (InputSlot,OutputSlot etc). Use dedicated tools for those. NOT undoable: direct property writes are not history entries.")]
@@ -48,7 +48,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         [Description("JSON patch object, e.g. '{\"Title\":\"New\"}'.")] string jsonPatch)
     {
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
-        var result = AgentPropertyPatcher.Apply(node, jsonPatch, WorkflowPropertyPatchPolicy.Instance);
+        var result = AgentPropertyPatcher.Apply(node, jsonPatch, WorkflowPropertyPatchPolicy.Instance, _scope.Permissions);
         RefreshSlotAnchorsIfEnumSlotNode(node);
         return FormatPatchResult(result);
     }
@@ -60,7 +60,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     {
         var component = FindComponentById(runtimeId);
         if (component == null) return Error($"Component '{runtimeId}' not found.");
-        var result = AgentPropertyPatcher.Apply(component, jsonPatch, WorkflowPropertyPatchPolicy.Instance);
+        var result = AgentPropertyPatcher.Apply(component, jsonPatch, WorkflowPropertyPatchPolicy.Instance, _scope.Permissions);
         if (component is INodeComponent patchedNode)
             RefreshSlotAnchorsIfEnumSlotNode(patchedNode);
         return FormatPatchResult(result);
@@ -101,68 +101,14 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         // 按 Type 的形状猜会把它渲染成 Class，与 ProvideFrameworkDataContext / SetData 给同一条目的形状不一致，
         // 而 Fields 那一档只有 Data 会读 —— 一个声明成字段的成员在 Class 下根本不会出现。
         var context = type.IsEnum
-            ? AgentContextCollector.GetEnumContext(type, lang)
+            ? AgentContextCollector.GetEnumContext(type, lang, _scope.Permissions)
             : type.IsInterface
-                ? AgentContextCollector.GetInterfaceContext(type, lang)
-                : AgentContextTreeRenderer.TryEntry(type, out var entry) && entry.Kind == AIContextNodeKind.DataType
-                    ? AgentContextCollector.GetDataContext(type, lang)
-                    : AgentContextCollector.GetClassContext(type, lang);
+                ? AgentContextCollector.GetInterfaceContext(type, lang, _scope.Permissions)
+                : AgentContextTreeRenderer.TryEntry(type, out var entry, _scope.Permissions) && entry.Kind == AIContextNodeKind.DataType
+                    ? AgentContextCollector.GetDataContext(type, lang, _scope.Permissions)
+                    : AgentContextCollector.GetClassContext(type, lang, _scope.Permissions);
 
         return CapText(context, maxChars, "component context");
-    }
-
-    [Description("Switches this session to Plan mode: non-read actions are refused until the mode changes. Requires confirmation.")]
-    private async Task<string> EnterPlanMode()
-    {
-        if (_scope.PermissionMode == AgentPermissionMode.Plan)
-            return new VeloxJsonObject { ["status"] = "ok", ["mode"] = "Plan", ["message"] = "Already planning." }.ToJson();
-
-        if (!await _scope.ResolveConfirmationAsync(
-                "mode:plan",
-                "The Agent wants to switch this session to Plan mode \u2014 it may read and propose, but nothing that changes the graph will run until you agree to change something."))
-        {
-            return new VeloxJsonObject
-            {
-                ["status"] = "denied",
-                ["message"] = "The user declined to switch to Plan mode. Carry on in the current mode, or ask what they want.",
-            }.ToJson();
-        }
-
-        _scope.EnterPlan();
-        return new VeloxJsonObject
-        {
-            ["status"] = "ok",
-            ["mode"] = "Plan",
-            ["message"] = "Planning. Survey what you need, say what you would change and why, and put the choice to the user. Nothing that changes the graph will run until they agree and you call ExitPlanMode.",
-        }.ToJson();
-    }
-
-    [Description("Leaves Plan mode, restoring the mode the session was in before it entered. Requires confirmation.")]
-    private async Task<string> ExitPlanMode()
-    {
-        if (_scope.PermissionMode != AgentPermissionMode.Plan)
-            throw new AgentToolException(
-                AgentToolErrorCodes.InvalidState,
-                $"This session is in {_scope.PermissionMode} mode, not Plan. Nothing to leave.");
-
-        if (!await _scope.ResolveConfirmationAsync(
-                "mode:build",
-                "The Agent wants to leave Plan mode and start making the changes the two of you agreed on."))
-        {
-            return new VeloxJsonObject
-            {
-                ["status"] = "denied",
-                ["message"] = "The user declined to leave Plan mode. Keep planning, or ask what they want.",
-            }.ToJson();
-        }
-
-        _scope.ExitPlan();
-        return new VeloxJsonObject
-        {
-            ["status"] = "ok",
-            ["mode"] = _scope.PermissionMode.ToString(),
-            ["message"] = $"Back in {_scope.PermissionMode} mode. Carry out the plan.",
-        }.ToJson();
     }
 
     [Description("Lists commands on a node: name and parameter type.")]
@@ -171,7 +117,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     {
         if (!TryGetNode(nodeIndex, out var node, out var error)) return error;
 
-        var cmds = AgentCommandDiscoverer.DiscoverCommands(node);
+        var cmds = AgentCommandDiscoverer.DiscoverCommands(node, permissions: _scope.Permissions);
         var arr = new VeloxJsonArray();
         foreach (var cmd in cmds)
         {

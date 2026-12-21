@@ -1,4 +1,4 @@
-using Demo.ViewModels;
+﻿using Demo.ViewModels;
 using Demo.ViewModels.Workflow.Helper;
 using Demo.Workflow;
 using Microsoft.Maui.Dispatching;
@@ -477,7 +477,7 @@ public partial class WorkflowView : ContentView
                 helper.Mcp.SetSynchronizationContext(SynchronizationContext.Current);
                 _ = helper.LoadMcpServersAsync();
             }
-            // 会话在这里才到，所以权限模式的初值也得在这里取 —— 构造函数里还没有 helper 可读。
+            // 会话在这里才到，所以权限策略勾选的初值也得在这里取 —— 构造函数里还没有 helper 可读。
             InitializePermissionMode();
             newSession.Tree.Layout.UpdateCommand.Execute(null);
         }
@@ -561,37 +561,59 @@ public partial class WorkflowView : ContentView
             "演示宿主：工作流画布、运行门、Agent 与 MCP 面板都在这一套外壳里。",
             "OK");
 
+    private bool _suppressPermission;
+
     /// <summary>
-    /// Fills the permission-mode picker with every mode, and starts it on the one the helper was built with.
+    /// Rebuilds the permission-group checkboxes from the helper's current grant. Run on every tree swap
+    /// because a loaded tree arrives with its own helper and must not show the previous session's grant.
     /// </summary>
-    /// <remarks>
-    /// Selecting the current mode fires the change handler, which sets the same mode again —
-    /// <c>SetPermissionMode</c> reports that nothing moved and does nothing. Cheaper than arranging not to.
-    /// <para>
-    /// Re-run on every tree swap rather than once at construction: a tree loaded from a file arrives with its
-    /// own helper at that helper's default mode, and a picker still showing the previous one would be a lie
-    /// about the session on screen.
-    /// </para>
-    /// </remarks>
     private void InitializePermissionMode()
     {
         if (_workflowViewModel.GetHelper() is not AgentHelper helper) return;
 
-        PermissionModePicker.ItemsSource = Enum.GetValues<AgentPermissionMode>();
-        PermissionModePicker.SelectedItem = helper.PermissionMode;
+        _suppressPermission = true;
+        try
+        {
+            PermissionGroupPanel.Children.Clear();
+            foreach (var group in AgentPermissionGroups.All)
+            {
+                var box = new CheckBox
+                {
+                    IsChecked = helper.Config.Permissions.HasFlag(group),
+                    Color = Color.FromArgb("#7ec8ff"),
+                    VerticalOptions = LayoutOptions.Center,
+                };
+                var label = new Label
+                {
+                    Text = group.ToString(),
+                    TextColor = Color.FromArgb("#e0e0e0"),
+                    FontSize = 11,
+                    VerticalOptions = LayoutOptions.Center,
+                };
+                var cell = new HorizontalStackLayout { Spacing = 2, Margin = new Thickness(0, 0, 8, 0) };
+                box.CheckedChanged += (_, e) => OnPermissionGroupChanged(group, e.Value);
+                cell.Children.Add(box);
+                cell.Children.Add(label);
+                PermissionGroupPanel.Children.Add(cell);
+            }
+        }
+        finally
+        {
+            _suppressPermission = false;
+        }
     }
 
-    /// <summary>
-    /// Moves the session to the mode the user picked. There is nothing to rebuild: the gate reads the policy
-    /// per call, so the very next tool call obeys the new mode, and the prompt is re-rendered next turn.
-    /// </summary>
-    private void OnPermissionModeChanged(object? sender, EventArgs e)
+    /// <summary>Recomposes the granted flags from the checked groups and applies them at runtime.</summary>
+    private void OnPermissionGroupChanged(AgentPermissions group, bool enabled)
     {
-        if (PermissionModePicker.SelectedItem is not AgentPermissionMode mode) return;
+        if (_suppressPermission) return;
         if (_workflowViewModel.GetHelper() is not AgentHelper helper) return;
 
-        helper.PermissionMode = mode;
-        helper.Scope?.SetPermissionMode(mode);
+        var granted = helper.Config.Permissions;
+        if (enabled) granted |= group;
+        else granted &= ~group;
+
+        helper.Config.Permissions = granted;
     }
 
     private void SubscribeAutoScroll(TreeViewModel vm)
@@ -877,9 +899,7 @@ public partial class WorkflowView : ContentView
 
             if (!allow) { args.Result = AgentConfirmationResult.Deny; return; }
 
-            args.Result = await MainPage.DisplayAlertAsync(
-                "Agent · 授权范围", "是否在本次会话中始终允许该操作？", "始终允许", "仅同意一次")
-                ? AgentConfirmationResult.AllowAlways : AgentConfirmationResult.AllowOnce;
+            args.Result = AgentConfirmationResult.AllowOnce;
         });
 
     private void OnAgentToolCalled() => ScheduleRefresh();
