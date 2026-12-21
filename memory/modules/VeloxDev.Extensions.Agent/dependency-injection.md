@@ -32,7 +32,7 @@
 | `IAgentContextCompactionPolicy` | Graph | `CreateContextProviders`（宿主未调 `SetContextCompaction`） | `SetContextCompaction` |
 | `IMcpServerProvider` | Graph | `SetMcps` 建 provider 前 | 已传 `McpScope` 的服务器 |
 | `ISubAgentObserver` | Graph | 子代理 spawn / 完成 / 失败 / 取消 | — |
-| `IAgentSynchronizationContextProvider` | Graph | 首次读 `UIContext` | `SetSynchronizationContext` |
+| `IAgentSynchronizationContextProvider` | Graph | 首次读 `UIContext` | `SetSynchronizationContext`；未注册时取 `IWorkflowHostContext.HostContext` 或构造期上下文 |
 | `IAgentFactory` | Graph | `CreateAgent` | 不调 `CreateAgent` 时不参与 |
 
 `WorkflowValidation` 静态注册表保留：模块初始化器的插件不依赖宿主接线；DI 注册的校验器叠加并按引用去重。

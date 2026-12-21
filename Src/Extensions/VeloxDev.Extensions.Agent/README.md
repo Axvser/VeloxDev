@@ -42,8 +42,10 @@ var response = await agent.RunAsync(message, session);
 the providers contribute and does **not** deduplicate by name, so a tool offered through both channels
 reaches the model twice. The provider is the single source of tools.
 
-⚙ **`SetSynchronizationContext` puts the entire tool call on that context — including work after an
-await.** Register it while on the UI thread. The prompt, by contrast, is rendered on the agent's own
+⚙ **Tool calls run on the tree's host context — including work after an await.** Creating the tree
+captures its install `SynchronizationContext`, and `WorkflowAgentScope` also captures
+`SynchronizationContext.Current` at construction; `SetSynchronizationContext` overrides that choice.
+The prompt, by contrast, is rendered on the agent's own
 thread: bind `Mcp.Status.Servers` / `Skills.Status.Skills` from your UI, and read their `Snapshot`
 counterparts from anywhere else.
 

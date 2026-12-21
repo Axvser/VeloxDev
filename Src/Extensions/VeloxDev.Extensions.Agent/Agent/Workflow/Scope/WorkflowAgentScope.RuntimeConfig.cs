@@ -25,6 +25,7 @@ public partial class WorkflowAgentScope
 {
     // ── UI-thread marshalling ───────────────────────────────────────────────
 
+    private readonly SynchronizationContext? _constructionContext = SynchronizationContext.Current;
     private SynchronizationContext? _uiContext;
     private bool _uiContextResolved;
 
@@ -35,7 +36,10 @@ public partial class WorkflowAgentScope
             if (!_uiContextResolved)
             {
                 _uiContextResolved = true;
-                _uiContext = AgentServiceLookup.Get<IAgentSynchronizationContextProvider>(Tree)?.GetContext();
+                var provider = AgentServiceLookup.Get<IAgentSynchronizationContextProvider>(Tree);
+                _uiContext = provider is not null
+                    ? provider.GetContext()
+                    : (Tree.GetHelper() as IWorkflowHostContext)?.HostContext ?? _constructionContext;
             }
 
             return _uiContext;
@@ -48,12 +52,13 @@ public partial class WorkflowAgentScope
     }
 
     /// <summary>
-    /// Registers the UI <see cref="SynchronizationContext"/> (e.g. the WPF/Avalonia dispatcher
-    /// context) so every tool call is marshalled onto the UI thread. Workflow components are
-    /// UI-bound (<c>ObservableCollection</c> + <c>INotifyPropertyChanged</c>), so mutations MUST
-    /// happen on the thread that owns the binding. Call this during setup while on the UI thread:
-    /// <c>.SetSynchronizationContext(SynchronizationContext.Current)</c>. When <c>null</c> (default),
-    /// tools run on whatever thread the chat client invokes them on.
+    /// Overrides the context every tool call is marshalled onto. When this method is not called, the scope
+    /// resolves it lazily: an <see cref="IAgentSynchronizationContextProvider"/> registered in the tree's graph
+    /// scope wins; otherwise it uses the context the tree helper captured on installation, then the
+    /// <see cref="SynchronizationContext.Current"/> captured when the scope was constructed. Workflow components
+    /// are UI-bound (<c>ObservableCollection</c> + <c>INotifyPropertyChanged</c>), so mutations must run on the
+    /// thread that owns the binding. Pass <see langword="null"/> to disable automatic capture explicitly and let
+    /// tools run on whichever thread invokes them.
     /// </summary>
     public WorkflowAgentScope SetSynchronizationContext(SynchronizationContext? context)
     {

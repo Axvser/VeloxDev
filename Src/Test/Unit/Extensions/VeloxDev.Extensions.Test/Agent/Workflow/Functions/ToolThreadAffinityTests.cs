@@ -125,6 +125,56 @@ public class ToolThreadAffinityTests
     }
 
     [TestMethod]
+    public void Scope_CapturesTheConstructionContextWithoutSetSynchronizationContext()
+    {
+        using var context = new SingleThreadContext();
+        var tree = new TreeDefaultViewModel();   // installed on this test thread, with no host context
+        int atEntry = 0, afterAwait = 0;
+
+        var probe = AIFunctionFactory.Create(async (CancellationToken ct) =>
+        {
+            atEntry = Environment.CurrentManagedThreadId;
+            await Task.Yield();
+            afterAwait = Environment.CurrentManagedThreadId;
+            return "ok";
+        }, "AutoProbe");
+
+        WorkflowAgentScope scope = null!;
+        context.Send(_ =>
+        {
+            scope = new WorkflowAgentScope(tree).SetTools(null, probe);
+        }, null);
+
+        Assert.AreSame(context, scope.UIContext, "scope construction on a host thread captures its context");
+        var tool = scope.ProvideTools().Single(t => t.Name == "AutoProbe");
+        Assert.AreEqual("ok", Invoke(tool));
+        Assert.AreEqual(context.ThreadId, atEntry);
+        Assert.AreEqual(context.ThreadId, afterAwait);
+    }
+
+    [TestMethod]
+    public void Scope_UsesTheTreeInstallContextWhenConstructedElsewhere()
+    {
+        using var context = new SingleThreadContext();
+        TreeDefaultViewModel tree = null!;
+        context.Send(_ => tree = new TreeDefaultViewModel(), null);
+
+        int thread = 0;
+        var probe = AIFunctionFactory.Create((CancellationToken _) =>
+        {
+            thread = Environment.CurrentManagedThreadId;
+            return "ok";
+        }, "TreeContextProbe");
+
+        var scope = new WorkflowAgentScope(tree).SetTools(null, probe);
+        Assert.AreSame(context, scope.UIContext, "the context captured by the tree helper wins over scope construction");
+
+        var tool = scope.ProvideTools().Single(t => t.Name == "TreeContextProbe");
+        Assert.AreEqual("ok", Invoke(tool));
+        Assert.AreEqual(context.ThreadId, thread);
+    }
+
+    [TestMethod]
     public void RegisteredTool_StaysOnContextAcrossASuspendingConfirmationGate()
     {
         using var context = new SingleThreadContext();

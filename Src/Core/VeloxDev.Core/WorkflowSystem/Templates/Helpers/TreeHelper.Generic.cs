@@ -14,7 +14,7 @@ namespace VeloxDev.WorkflowSystem;
 /// </summary>
 /// <typeparam name="T">The type of the Tree ViewModel that this helper is designed for.</typeparam>
 [Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]
-public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITreePointerTarget, IWorkflowLayoutHost
+public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEvents, IInputEvents, ITreePointerTarget, IWorkflowLayoutHost
     where T : class, ITreeComponent
 {
     private IWorkflowLayoutSolver? layoutSolver;
@@ -42,6 +42,9 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
 
     /// <summary>The tree this helper is installed on, when it matches <typeparamref name="T"/>.</summary>
     public T? Component { get; protected set; }
+
+    /// <inheritdoc />
+    public SynchronizationContext? HostContext => hostContext;
     private IReadOnlyCollection<IVeloxCommand> commands = [];
     private double CellSize { get; } = 200;
 
@@ -198,10 +201,12 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
         tree.Nodes.CollectionChanged += OnNodesChanged;
         tree.Links.CollectionChanged += OnLinksChanged;
 
+        // 上下文跟着这一次安装走：每次安装都重新取安装线程的上下文（宿主显式指定的除外）。
+        // 虚拟化关闭的 Helper 也记录，供上层读取树所在线程。
+        if (!hostContextSet) hostContext = SynchronizationContext.Current;
+
         if (!useVirtualization) return;
 
-        // 上下文跟着这一次安装走：每次安装都重新取安装线程的上下文（宿主显式指定的除外）。
-        if (!hostContextSet) hostContext = SynchronizationContext.Current;
         warnedMissingHostContext = false;
         Interlocked.Increment(ref installVersion);
         // 上一次安装可能留下没被消费的投递；新安装必须能重新排队，否则这一树永远等不到虚拟化。
@@ -222,6 +227,9 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
         tree.Nodes.CollectionChanged -= OnNodesChanged;
         tree.Links.CollectionChanged -= OnLinksChanged;
 
+        // 自动捕获的上下文属于这一次安装；卸载后不再持有，免得移除 tickable 生效前还往旧 UI 投递。
+        if (!hostContextSet) hostContext = null;
+
         if (!useVirtualization) return;
 
         if (tree.ClearMap() != 5)
@@ -229,8 +237,6 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
             Debug.WriteLine("ClearMap did not return 5 as expected. Please check the implementation of ClearMap in the ITreeComponent.");
         }
         VisibleItems.Clear();
-        // 自动捕获的上下文属于这一次安装；卸载后不再持有，免得移除 tickable 生效前还往旧 UI 投递。
-        if (!hostContextSet) hostContext = null;
         // 卸载也是一代结束：没被消费的投递必须在版本检查处被丢掉，不能拿 Component == null 再跑一趟。
         Interlocked.Increment(ref installVersion);
         Interlocked.Exchange(ref uiPassQueued, 0);
@@ -389,7 +395,7 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
     private void VirtualizeAfterCollectionChange()
     {
         var context = hostContext;
-        if (context is null || ReferenceEquals(context, SynchronizationContext.Current))
+        if (!useVirtualization || context is null || ReferenceEquals(context, SynchronizationContext.Current))
         {
             Component?.Virtualize(Viewport);
             return;
