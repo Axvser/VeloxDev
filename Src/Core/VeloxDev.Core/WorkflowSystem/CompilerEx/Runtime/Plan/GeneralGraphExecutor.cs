@@ -165,29 +165,29 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         {
             if (_chain is { } chain)
             {
-                if (await RunChainAsync(chain, ct).ConfigureAwait(false) == ChainOutcome.Fallback)
+                if (await RunChainAsync(chain, ct) == ChainOutcome.Fallback)
                 {
                     // 重定向已把后缀复位成非纯链状态：剩下的交给完整调度器，语义与一直走完整路径相同。
-                    await RunSchedulerAsync(ct).ConfigureAwait(false);
+                    await RunSchedulerAsync(ct);
                 }
             }
             else
             {
-                await RunSchedulerAsync(ct).ConfigureAwait(false);
+                await RunSchedulerAsync(ct);
             }
         }
         catch (OperationCanceledException)
         {
             // 运行令牌已经取消；补偿必须用新令牌，否则清理永远不会发生。
-            await FlushCompensationAsync(CompensationScope.RunCancelled, CancellationToken.None).ConfigureAwait(false);
-            await SavePostCompensationCheckpointAsync(CancellationToken.None).ConfigureAwait(false);
+            await FlushCompensationAsync(CompensationScope.RunCancelled, CancellationToken.None);
+            await SavePostCompensationCheckpointAsync(CancellationToken.None);
             throw;   // the facade distinguishes cancellation from timeout
         }
 
         if (_context.EndedWithError)
         {
-            await FlushCompensationAsync(CompensationScope.RunFailure, CancellationToken.None).ConfigureAwait(false);
-            await SavePostCompensationCheckpointAsync(CancellationToken.None).ConfigureAwait(false);
+            await FlushCompensationAsync(CompensationScope.RunFailure, CancellationToken.None);
+            await SavePostCompensationCheckpointAsync(CancellationToken.None);
         }
 
         return _context.EndedWithError ? RunOutcome.Failed : RunOutcome.Completed;
@@ -742,7 +742,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             // 恢复出来的 Completed/Skipped 不重驱；未投递的产物补投一次。
             if (IsSettledExecution(nodeId))
             {
-                await ReplaySettledExecutionAsync(nodeId, inRegion: false, ct).ConfigureAwait(false);
+                await ReplaySettledExecutionAsync(nodeId, inRegion: false, ct);
                 if (IsTerminal(_states[nodeId])) continue;
             }
 
@@ -763,15 +763,13 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             _states[nodeId] = NodeActivationState.Running;
             SetViewState(nodeId, NodeActivationState.Running);
             await RuntimeEngine.ObserveComponentAsync(
-                _context, PipelineObservationKind.DagNodeReady, drive.Component, engineNode.Order)
-                .ConfigureAwait(false);
+                _context, PipelineObservationKind.DagNodeReady, drive.Component, engineNode.Order);
 
             SetSequentialDrive(drive);
             var result = await _driver
-                .DriveAsync(drive.Component, null, _context, drive.DriverPlan, ct)
-                .ConfigureAwait(false);
+                .DriveAsync(drive.Component, null, _context, drive.DriverPlan, ct);
 
-            var applied = await ApplyAsync(drive, result, inRegion: false, ct).ConfigureAwait(false);
+            var applied = await ApplyAsync(drive, result, inRegion: false, ct);
             FinishExecution(drive, result);
 
             if (!applied)
@@ -789,8 +787,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             }
 
             if (_services?.CheckpointStore is not null)
-                await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct)
-                    .ConfigureAwait(false);
+                await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct);
         }
 
         return ChainOutcome.Completed;
@@ -802,7 +799,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
     {
         // 恢复出来的顶层记录先补投：Completed 未投递的产物重新落到出边，Skipped 节点补标死边，
         // 否则下游汇合会等一条永远不来的边。区域里的记录由各自区域帧处理。
-        await ReplayRestoredTopLevelAsync(ct).ConfigureAwait(false);
+        await ReplayRestoredTopLevelAsync(ct);
 
         var ready = new List<ReadyItem>();
         var skips = new List<int>();
@@ -867,7 +864,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                     PlanDiagnosticCodes.DagDeadlock,
                     $"DagDeadlock: no progress is possible while '{ComponentOf(deadlocked)}' waits for an input that can never arrive.",
                     deadlocked,
-                    ct).ConfigureAwait(false);
+                    ct);
                 return;
             }
 
@@ -879,8 +876,8 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                 if (regionOrder <= minReady)
                 {
                     var outcome = state.Region.Kind == LoopRegionKind.Natural
-                        ? await RunRegionAsync(state, ct).ConfigureAwait(false)
-                        : await RunMultiEntryRegionAsync(state, ct).ConfigureAwait(false);
+                        ? await RunRegionAsync(state, ct)
+                        : await RunMultiEntryRegionAsync(state, ct);
                     if (outcome == RegionOutcome.Failed) return;
                     continue;
                 }
@@ -889,21 +886,21 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             if (ready.Count > 0)
             {
                 ready.Sort(ReadyComparer);
-                if (!await DriveBatchAsync(ready, ct).ConfigureAwait(false)) return;
+                if (!await DriveBatchAsync(ready, ct)) return;
                 continue;
             }
 
             if (skips.Count > 0 || regionSkips.Count > 0)
             {
                 foreach (var nodeId in skips.OrderBy(id => _engine.NodeOf(id).Order))
-                    await SkipNodeAsync(nodeId, "inactive input", ct).ConfigureAwait(false);
+                    await SkipNodeAsync(nodeId, "inactive input", ct);
 
                 foreach (var state in regionSkips.OrderBy(RegionOrder))
-                    await SkipRegionAsync(state, ct).ConfigureAwait(false);
+                    await SkipRegionAsync(state, ct);
 
                 if (_limitFailure is { } limit)
                 {
-                    await FailRunAsync(LimitCode(limit), limit, null, ct).ConfigureAwait(false);
+                    await FailRunAsync(LimitCode(limit), limit, null, ct);
                     return;
                 }
                 continue;
@@ -915,7 +912,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                     PlanDiagnosticCodes.DagDeadlock,
                     "DagDeadlock: the ready queue is empty while nodes are still waiting for inputs.",
                     null,
-                    ct).ConfigureAwait(false);
+                    ct);
                 return;
             }
 
@@ -947,7 +944,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                 continue;
             }
 
-            await ReplaySettledExecutionAsync(item.NodeId, inRegion: false, ct).ConfigureAwait(false);
+            await ReplaySettledExecutionAsync(item.NodeId, inRegion: false, ct);
         }
 
         if (filtered.Count == 0) return true;
@@ -988,10 +985,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                 var drive = prepared[0];
                 SetSequentialDrive(drive);
                 var result = await _driver
-                    .DriveAsync(drive.Component, null, _context, drive.DriverPlan, ct)
-                    .ConfigureAwait(false);
+                    .DriveAsync(drive.Component, null, _context, drive.DriverPlan, ct);
 
-                var applied = await ApplyAsync(drive, result, inRegion: false, ct).ConfigureAwait(false);
+                var applied = await ApplyAsync(drive, result, inRegion: false, ct);
                 FinishExecution(drive, result);
                 if (!applied) return false;
             }
@@ -1005,13 +1001,11 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                     var started = Stopwatch.GetTimestamp();
                     await RuntimeEngine.ObserveAsync(
                         branches[i] as IRuntimeServices, branches[i] as IRuntimeState, branches[i],
-                        ExecutionObservationKind.BranchStarted, null, $"branch {i}", TimeSpan.Zero, ct)
-                        .ConfigureAwait(false);
+                        ExecutionObservationKind.BranchStarted, null, $"branch {i}", TimeSpan.Zero, ct);
                     try
                     {
                         return await _driver.DriveAsync(
-                            prepared[i].Component, null, branches[i], prepared[i].DriverPlan, ct)
-                            .ConfigureAwait(false);
+                            prepared[i].Component, null, branches[i], prepared[i].DriverPlan, ct);
                     }
                     finally
                     {
@@ -1019,8 +1013,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                             branches[i] as IRuntimeServices, branches[i] as IRuntimeState, branches[i],
                             ExecutionObservationKind.BranchEnded, null, $"branch {i}",
                             TimeSpan.FromSeconds((Stopwatch.GetTimestamp() - started) / (double)Stopwatch.Frequency),
-                            CancellationToken.None)
-                            .ConfigureAwait(false);
+                            CancellationToken.None);
                     }
                 }
 
@@ -1038,14 +1031,14 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                     tasks[i] = DriveBranchAsync(i);
                 }
 
-                var results = await Task.WhenAll(tasks).ConfigureAwait(false);
+                var results = await Task.WhenAll(tasks);
 
                 var winner = -1;
                 for (var i = 0; i < prepared.Count; i++)
                 {
                     // 确定性应用：按启动顺序，不按完成顺序。
                     _context.RegisterOutput(prepared[i].Component, results[i].Value);
-                    var applied = await ApplyAsync(prepared[i], results[i], inRegion: false, ct).ConfigureAwait(false);
+                    var applied = await ApplyAsync(prepared[i], results[i], inRegion: false, ct);
                     FinishExecution(prepared[i], results[i]);
                     if (!applied) return false;
                     if (_redirectPending)
@@ -1076,7 +1069,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
 
             if (_limitFailure is { } limit)
             {
-                await FailRunAsync(LimitCode(limit), limit, null, ct).ConfigureAwait(false);
+                await FailRunAsync(LimitCode(limit), limit, null, ct);
                 return false;
             }
 
@@ -1087,8 +1080,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             }
 
             if (_services?.CheckpointStore is not null)
-                await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
-                    .ConfigureAwait(false);
+                await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true);
         }
 
         return true;
@@ -1216,13 +1208,13 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         {
             _states[drive.NodeId] = NodeActivationState.Failed;
             SetViewState(drive.NodeId, NodeActivationState.Failed);
-            await FailRunAsync(null, result.Error.Message, drive.NodeId, ct, ExecutionFailurePhase.Node).ConfigureAwait(false);
+            await FailRunAsync(null, result.Error.Message, drive.NodeId, ct, ExecutionFailurePhase.Node);
             return false;
         }
 
         if (!clean)
         {
-            var outcome = await ResolveRedirectAsync(drive, result, inRegion, ct).ConfigureAwait(false);
+            var outcome = await ResolveRedirectAsync(drive, result, inRegion, ct);
             if (inRegion && outcome != RedirectOutcome.Accepted) outcome = RedirectOutcome.EndFlow;
 
             switch (outcome)
@@ -1267,7 +1259,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                         "Node reported an error and no redirect contract placed the run; the flow ends.",
                         drive.NodeId,
                         ct,
-                        ExecutionFailurePhase.Node).ConfigureAwait(false);
+                        ExecutionFailurePhase.Node);
                     return false;
 
                 default:
@@ -1285,9 +1277,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         _context.RegisterOutput(drive.Component, value);
 
         if (inRegion)
-            await PublishRegionNodeAsync(drive.Node, drive.Component, value, drive.Token, ct).ConfigureAwait(false);
+            await PublishRegionNodeAsync(drive.Node, drive.Component, value, drive.Token, ct);
         else
-            await PublishAsync(drive.Node, drive.Component, value, drive.Token, ct).ConfigureAwait(false);
+            await PublishAsync(drive.Node, drive.Component, value, drive.Token, ct);
 
         return !_redirectPending;
     }
@@ -1299,14 +1291,14 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
     {
         if (node.Outgoing.Count == 0) return;
 
-        var (hasRouter, routeKey, routeFailed) = await ResolveRouteKeyAsync(node, component, value, ct).ConfigureAwait(false);
+        var (hasRouter, routeKey, routeFailed) = await ResolveRouteKeyAsync(node, component, value, ct);
         if (routeFailed) return;
         if (hasRouter) _context.BranchKey = routeKey;
 
         foreach (var edgeId in node.Outgoing)
         {
             var edge = _engine.EdgeOf(edgeId);
-            var active = await IsEdgeActiveAsync(edge, value, hasRouter, routeKey, ct).ConfigureAwait(false);
+            var active = await IsEdgeActiveAsync(edge, value, hasRouter, routeKey, ct);
             var buffer = _buffers[edgeId];
             if (!active)
             {
@@ -1322,14 +1314,14 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
     private async Task PublishRegionNodeAsync(
         EngineNode node, INodeComponent component, object? value, WorkflowToken token, CancellationToken ct)
     {
-        var (hasRouter, routeKey, routeFailed) = await ResolveRouteKeyAsync(node, component, value, ct).ConfigureAwait(false);
+        var (hasRouter, routeKey, routeFailed) = await ResolveRouteKeyAsync(node, component, value, ct);
         if (routeFailed) return;
         if (hasRouter) _context.BranchKey = routeKey;
 
         foreach (var edgeId in node.Outgoing)
         {
             var edge = _engine.EdgeOf(edgeId);
-            var active = await IsEdgeActiveAsync(edge, value, hasRouter, routeKey, ct).ConfigureAwait(false);
+            var active = await IsEdgeActiveAsync(edge, value, hasRouter, routeKey, ct);
 
             // 回边只喂它所属区域：自然区域是整区下一轮，多入口/环簇是该 entry 自己的下一轮。
             if (edge.IsBackEdge)
@@ -1415,8 +1407,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             var response = await NodeFreeModeDispatch
                 .ResolveRouteKeyAsync(
                     component, signal, RuntimeEngine.RuntimeSignalContext(signal, component, _context),
-                    RuntimeEngine.SignalPortOf(_context), ct)
-                .ConfigureAwait(false);
+                    RuntimeEngine.SignalPortOf(_context), ct);
             return (true, response.Handled ? response.Value : null, false);
         }
         catch (OperationCanceledException)
@@ -1431,7 +1422,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                 "The router contract threw: " + ex.Message,
                 node.Id,
                 ct,
-                ExecutionFailurePhase.Router).ConfigureAwait(false);
+                ExecutionFailurePhase.Router);
             return (true, null, true);
         }
     }
@@ -1468,8 +1459,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             {
                 var response = await NodeFreeModeDispatch
                     .ValidateEdgeAsync(
-                        component, signal, engineContext, RuntimeEngine.SignalPortOf(_context), ct)
-                    .ConfigureAwait(false);
+                        component, signal, engineContext, RuntimeEngine.SignalPortOf(_context), ct);
                 return !response.Handled || response.Value;
             }
             catch (OperationCanceledException)
@@ -1546,8 +1536,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             _buffers[edgeId].MarkDead();
 
         if (_services?.CheckpointStore is not null)
-            await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
-                .ConfigureAwait(false);
+            await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true);
     }
 
     private async Task SkipRegionAsync(RegionRunState state, CancellationToken ct)
@@ -1581,8 +1570,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
 
         _view.SetLoopIteration(region.Id, 0);
         if (_services?.CheckpointStore is not null)
-            await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
-                .ConfigureAwait(false);
+            await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true);
     }
 
     // ── 循环区域 ──────────────────────────────────────────────────────────
@@ -1632,10 +1620,10 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             if (!state.Prepared)
             {
                 var start = state.Resumed && state.Iteration >= 0 ? state.Iteration : 0;
-                await PrepareRegionIterationAsync(state, start, seed: null, ct).ConfigureAwait(false);
+                await PrepareRegionIterationAsync(state, start, seed: null, ct);
                 if (_limitFailure is { } prepareLimit)
                 {
-                    await FailRunAsync(LimitCode(prepareLimit), prepareLimit, state.Region.HeaderNodeId, ct).ConfigureAwait(false);
+                    await FailRunAsync(LimitCode(prepareLimit), prepareLimit, state.Region.HeaderNodeId, ct);
                     return RegionOutcome.Failed;
                 }
 
@@ -1652,7 +1640,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                     _context, PipelineObservationKind.DagLoopIterationStarted,
                     ComponentOf(state.Region.HeaderNodeId), state.Iteration);
 
-                if (!await DriveRegionIterationAsync(state, ct).ConfigureAwait(false))
+                if (!await DriveRegionIterationAsync(state, ct))
                 {
                     // 循环内跳到循环外：本帧与所有活动祖先逐层退回顶层调度器。
                     if (state.Aborted)
@@ -1669,10 +1657,10 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                             _restartRegion = null;
                             state.Iteration = 0;
                             state.Prepared = false;
-                            await PrepareRegionIterationAsync(state, 0, seed: null, ct).ConfigureAwait(false);
+                            await PrepareRegionIterationAsync(state, 0, seed: null, ct);
                             if (_limitFailure is { } restartLimit)
                             {
-                                await FailRunAsync(LimitCode(restartLimit), restartLimit, state.Region.HeaderNodeId, ct).ConfigureAwait(false);
+                                await FailRunAsync(LimitCode(restartLimit), restartLimit, state.Region.HeaderNodeId, ct);
                                 return RegionOutcome.Failed;
                             }
                             state.Prepared = true;
@@ -1690,7 +1678,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                                 : PlanDiagnosticCodes.GraphIterationLimitExceeded,
                             limit,
                             state.Region.HeaderNodeId,
-                            ct).ConfigureAwait(false);
+                            ct);
                     return RegionOutcome.Failed;
                 }
 
@@ -1720,14 +1708,14 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                         PlanDiagnosticCodes.GraphIterationLimitExceeded,
                         "GraphIterationLimitExceeded: " + (decision.Reason ?? "the loop iteration cap was reached."),
                         state.Region.HeaderNodeId,
-                        ct).ConfigureAwait(false);
+                        ct);
                     return RegionOutcome.Failed;
                 }
 
                 if (decision.Kind == LoopDecisionKind.Exit)
                 {
                     state.BackArrivals.Clear();
-                    await PublishRegionExitAsync(state, state.Iteration, ct).ConfigureAwait(false);
+                    await PublishRegionExitAsync(state, state.Iteration, ct);
                     foreach (var nodeId in state.Region.Body)
                     {
                         if (IsTerminal(_states[nodeId])) continue;
@@ -1739,8 +1727,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                     state.Prepared = true;
                     _view.SetLoopIteration(state.Region.Id, state.Iteration);
                     if (_services?.CheckpointStore is not null)
-                        await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
-                            .ConfigureAwait(false);
+                        await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true);
                     return RegionOutcome.Exited;
                 }
 
@@ -1748,17 +1735,16 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                 var seed = new List<EdgeArrival>(state.BackArrivals);
                 state.BackArrivals.Clear();
                 state.Iteration++;
-                await PrepareRegionIterationAsync(state, state.Iteration, seed, ct).ConfigureAwait(false);
+                await PrepareRegionIterationAsync(state, state.Iteration, seed, ct);
                 if (_limitFailure is { } overflow)
                 {
-                    await FailRunAsync(PlanDiagnosticCodes.TokenOverflow, overflow, state.Region.HeaderNodeId, ct).ConfigureAwait(false);
+                    await FailRunAsync(PlanDiagnosticCodes.TokenOverflow, overflow, state.Region.HeaderNodeId, ct);
                     return RegionOutcome.Failed;
                 }
 
                 _view.SetLoopIteration(state.Region.Id, state.Iteration);
                 if (_services?.CheckpointStore is not null)
-                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
-                        .ConfigureAwait(false);
+                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true);
 
                 state.Prepared = true;
                 state.Resumed = false;
@@ -1834,7 +1820,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         }
 
         state.ExternalOutputs.Clear();
-        await Task.CompletedTask.ConfigureAwait(false);
+        await Task.CompletedTask;
     }
 
     private async Task<bool> DriveRegionIterationAsync(RegionRunState state, CancellationToken ct)
@@ -1858,7 +1844,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             var replayed = false;
             foreach (var nodeId in direct)
             {
-                if (await ReplaySettledExecutionIfChangedAsync(nodeId, inRegion: true, ct).ConfigureAwait(false))
+                if (await ReplaySettledExecutionIfChangedAsync(nodeId, inRegion: true, ct))
                     replayed = true;
             }
 
@@ -1927,24 +1913,22 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
 
                 SetSequentialDrive(drive);
                 var result = await _driver
-                    .DriveAsync(drive.Component, null, _context, drive.DriverPlan, ct)
-                    .ConfigureAwait(false);
+                    .DriveAsync(drive.Component, null, _context, drive.DriverPlan, ct);
 
-                var applied = await ApplyAsync(drive, result, inRegion: true, ct).ConfigureAwait(false);
+                var applied = await ApplyAsync(drive, result, inRegion: true, ct);
                 FinishExecution(drive, result);
                 if (!applied) return false;
 
                 // 迭代内的保存点：Completed 记录与边缓冲已一致，恢复能从这里接上。
                 if (_services?.CheckpointStore is not null)
-                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct)
-                        .ConfigureAwait(false);
+                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct);
                 continue;
             }
 
             if (skips.Count > 0)
             {
                 foreach (var nodeId in skips.OrderBy(id => _engine.NodeOf(id).Order))
-                    await SkipRegionBodyNodeAsync(state, nodeId, ct).ConfigureAwait(false);
+                    await SkipRegionBodyNodeAsync(state, nodeId, ct);
                 continue;
             }
 
@@ -1959,7 +1943,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                     var status = EvaluateRegionReadiness(child);
                     if (child.Resumed || status == RegionReadiness.Ready)
                     {
-                        var outcome = await RunRegionAsync(child, ct).ConfigureAwait(false);
+                        var outcome = await RunRegionAsync(child, ct);
                         if (outcome == RegionOutcome.Failed) return false;
                         // 重定向目标是祖先：子帧只负责把控制权往上传，由祖先帧重置并重开。
                         if (outcome == RegionOutcome.RestartAncestor) return false;
@@ -1971,7 +1955,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
 
                     if (status == RegionReadiness.Skip)
                     {
-                        await SkipRegionAsync(child, ct).ConfigureAwait(false);
+                        await SkipRegionAsync(child, ct);
                         progressed = true;
                         break;
                     }
@@ -1985,7 +1969,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             foreach (var node in direct)
             {
                 if (IsTerminal(_states[node])) continue;
-                await SkipRegionBodyNodeAsync(state, node, ct).ConfigureAwait(false);
+                await SkipRegionBodyNodeAsync(state, node, ct);
                 skippedAny = true;
             }
 
@@ -2007,10 +1991,10 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         {
             if (!state.Prepared)
             {
-                await PrepareClusterStartAsync(state, ct).ConfigureAwait(false);
+                await PrepareClusterStartAsync(state, ct);
                 if (_limitFailure is { } prepareLimit)
                 {
-                    await FailRunAsync(LimitCode(prepareLimit), prepareLimit, state.Region.HeaderNodeId, ct).ConfigureAwait(false);
+                    await FailRunAsync(LimitCode(prepareLimit), prepareLimit, state.Region.HeaderNodeId, ct);
                     return RegionOutcome.Failed;
                 }
 
@@ -2022,7 +2006,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             {
                 ct.ThrowIfCancellationRequested();
 
-                if (!await DriveClusterAsync(state, ct).ConfigureAwait(false))
+                if (!await DriveClusterAsync(state, ct))
                 {
                     if (state.Aborted)
                     {
@@ -2037,10 +2021,10 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                             // 目标就是这个区域：重置已在接受时完成，这里只重新铺开 entry 的第 0 轮。
                             _restartRegion = null;
                             state.Prepared = false;
-                            await PrepareClusterStartAsync(state, ct).ConfigureAwait(false);
+                            await PrepareClusterStartAsync(state, ct);
                             if (_limitFailure is { } restartLimit)
                             {
-                                await FailRunAsync(LimitCode(restartLimit), restartLimit, state.Region.HeaderNodeId, ct).ConfigureAwait(false);
+                                await FailRunAsync(LimitCode(restartLimit), restartLimit, state.Region.HeaderNodeId, ct);
                                 return RegionOutcome.Failed;
                             }
 
@@ -2053,14 +2037,14 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
 
                     if (_limitFailure is { } limit)
                     {
-                        await FailRunAsync(LimitCode(limit), limit, state.Region.HeaderNodeId, ct).ConfigureAwait(false);
+                        await FailRunAsync(LimitCode(limit), limit, state.Region.HeaderNodeId, ct);
                         return RegionOutcome.Failed;
                     }
 
                     return RegionOutcome.Failed;
                 }
 
-                await PublishRegionExitAsync(state, state.Iteration, ct).ConfigureAwait(false);
+                await PublishRegionExitAsync(state, state.Iteration, ct);
                 foreach (var nodeId in state.Region.Body)
                 {
                     if (IsTerminal(_states[nodeId])) continue;
@@ -2075,15 +2059,14 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                     entryState.BackArrivals.Clear();
                     await RuntimeEngine.ObserveComponentAsync(
                         _context, PipelineObservationKind.DagLoopIterationCompleted,
-                        ComponentOf(entryState.Entry.HeaderNodeId), entryState.Iteration).ConfigureAwait(false);
+                        ComponentOf(entryState.Entry.HeaderNodeId), entryState.Iteration);
                 }
 
                 SyncRegionIteration(state);
                 state.Finished = true;
                 state.Prepared = true;
                 if (_services?.CheckpointStore is not null)
-                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
-                        .ConfigureAwait(false);
+                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true);
                 return RegionOutcome.Exited;
             }
         }
@@ -2130,9 +2113,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         foreach (var entryState in OrderedEntries(state))
             await RuntimeEngine.ObserveComponentAsync(
                 _context, PipelineObservationKind.DagLoopIterationStarted,
-                ComponentOf(entryState.Entry.HeaderNodeId), entryState.Iteration).ConfigureAwait(false);
+                ComponentOf(entryState.Entry.HeaderNodeId), entryState.Iteration);
 
-        await Task.CompletedTask.ConfigureAwait(false);
+        await Task.CompletedTask;
     }
 
     // 不动点主体。true = 所有 entry 静止可退出；false = 被重定向/失败/上限打断，由调用方解释。
@@ -2151,7 +2134,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             var replayed = false;
             foreach (var nodeId in direct)
             {
-                if (await ReplaySettledExecutionIfChangedAsync(nodeId, inRegion: true, ct).ConfigureAwait(false))
+                if (await ReplaySettledExecutionIfChangedAsync(nodeId, inRegion: true, ct))
                     replayed = true;
             }
 
@@ -2225,10 +2208,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
 
                 SetSequentialDrive(drive);
                 var result = await _driver
-                    .DriveAsync(drive.Component, null, _context, drive.DriverPlan, ct)
-                    .ConfigureAwait(false);
+                    .DriveAsync(drive.Component, null, _context, drive.DriverPlan, ct);
 
-                var applied = await ApplyAsync(drive, result, inRegion: true, ct).ConfigureAwait(false);
+                var applied = await ApplyAsync(drive, result, inRegion: true, ct);
                 FinishExecution(drive, result);
                 if (!applied) return false;
 
@@ -2236,15 +2218,14 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
 
                 // 迭代内的保存点：Completed 记录与边缓冲已一致，恢复能从这里接上。
                 if (_services?.CheckpointStore is not null)
-                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct)
-                        .ConfigureAwait(false);
+                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct);
                 continue;
             }
 
             if (skips.Count > 0)
             {
                 foreach (var nodeId in skips.OrderBy(id => _engine.NodeOf(id).Order))
-                    await SkipRegionBodyNodeAsync(state, nodeId, ct).ConfigureAwait(false);
+                    await SkipRegionBodyNodeAsync(state, nodeId, ct);
                 continue;
             }
 
@@ -2270,7 +2251,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
 
                 await RuntimeEngine.ObserveComponentAsync(
                     _context, PipelineObservationKind.DagLoopIterationCompleted,
-                    ComponentOf(entryState.Entry.HeaderNodeId), entryState.Iteration).ConfigureAwait(false);
+                    ComponentOf(entryState.Entry.HeaderNodeId), entryState.Iteration);
 
                 if (decision.Kind == LoopDecisionKind.Fail)
                 {
@@ -2278,7 +2259,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                         PlanDiagnosticCodes.GraphIterationLimitExceeded,
                         "GraphIterationLimitExceeded: " + (decision.Reason ?? "the loop iteration cap was reached."),
                         entryState.Entry.HeaderNodeId,
-                        ct).ConfigureAwait(false);
+                        ct);
                     return false;
                 }
 
@@ -2298,11 +2279,10 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
 
                 await RuntimeEngine.ObserveComponentAsync(
                     _context, PipelineObservationKind.DagLoopIterationStarted,
-                    ComponentOf(entryState.Entry.HeaderNodeId), entryState.Iteration).ConfigureAwait(false);
+                    ComponentOf(entryState.Entry.HeaderNodeId), entryState.Iteration);
 
                 if (_services?.CheckpointStore is not null)
-                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true)
-                        .ConfigureAwait(false);
+                    await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true);
 
                 refired = true;
                 break;
@@ -2325,7 +2305,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                 entryState.Exited = true;
                 await RuntimeEngine.ObserveComponentAsync(
                     _context, PipelineObservationKind.DagLoopIterationCompleted,
-                    ComponentOf(entryState.Entry.HeaderNodeId), entryState.Iteration).ConfigureAwait(false);
+                    ComponentOf(entryState.Entry.HeaderNodeId), entryState.Iteration);
             }
 
             if (!pending) return true;
@@ -2335,7 +2315,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             foreach (var nodeId in direct)
             {
                 if (IsTerminal(_states[nodeId])) continue;
-                await SkipRegionBodyNodeAsync(state, nodeId, ct).ConfigureAwait(false);
+                await SkipRegionBodyNodeAsync(state, nodeId, ct);
                 skippedAny = true;
             }
 
@@ -2345,7 +2325,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                 PlanDiagnosticCodes.DagDeadlock,
                 "DagDeadlock: a multi-entry region cannot make progress while an entry still has pending nodes.",
                 state.Region.HeaderNodeId,
-                ct).ConfigureAwait(false);
+                ct);
             return false;
         }
     }
@@ -2458,7 +2438,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                 StashExternal(edgeId, false, null, default);
         }
 
-        await Task.CompletedTask.ConfigureAwait(false);
+        await Task.CompletedTask;
     }
 
     private async Task PublishRegionExitAsync(RegionRunState state, int iteration, CancellationToken ct)
@@ -2483,7 +2463,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         }
 
         state.ExternalOutputs.Clear();
-        await Task.CompletedTask.ConfigureAwait(false);
+        await Task.CompletedTask;
     }
 
     private bool HasArrival(int nodeId)
@@ -2605,8 +2585,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             response = await NodeFreeModeDispatch
                 .ResolveRedirectAsync(
                     drive.Component, signal, RuntimeEngine.RuntimeSignalContext(signal, drive.Component, _context),
-                    RuntimeEngine.SignalPortOf(_context), ct)
-                .ConfigureAwait(false);
+                    RuntimeEngine.SignalPortOf(_context), ct);
         }
         catch (OperationCanceledException)
         {
@@ -2620,7 +2599,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                 "The redirect contract threw: " + ex.Message,
                 drive.NodeId,
                 ct,
-                ExecutionFailurePhase.Redirect).ConfigureAwait(false);
+                ExecutionFailurePhase.Redirect);
             return RedirectOutcome.Failed;
         }
 
@@ -2628,7 +2607,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         {
             var target = response.Value;
             if (target is null) return RedirectOutcome.Continue;
-            return await TryAcceptRedirectAsync(drive, target, inRegion, ct).ConfigureAwait(false)
+            return await TryAcceptRedirectAsync(drive, target, inRegion, ct)
                 ? RedirectOutcome.Accepted
                 : RedirectOutcome.Continue;
         }
@@ -2651,12 +2630,12 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                 "The host redirect policy threw: " + ex.Message,
                 drive.NodeId,
                 ct,
-                ExecutionFailurePhase.Redirect).ConfigureAwait(false);
+                ExecutionFailurePhase.Redirect);
             return RedirectOutcome.Failed;
         }
 
         if (hostTarget is null) return RedirectOutcome.EndFlow;
-        if (!await TryAcceptRedirectAsync(drive, hostTarget, inRegion, ct).ConfigureAwait(false))
+        if (!await TryAcceptRedirectAsync(drive, hostTarget, inRegion, ct))
             return RedirectOutcome.EndFlow;
         return RedirectOutcome.Accepted;
     }
@@ -2670,7 +2649,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             _context.Log($"Redirect target '{target.GetType().Name}' is not part of this plan; ignored.");
             await RuntimeEngine.ObserveComponentAsync(
                 _context, PipelineObservationKind.RedirectRejected, drive.Component, target,
-                PlanDiagnosticCodes.RedirectUnsupported + ": the target has no compiled plan entry.").ConfigureAwait(false);
+                PlanDiagnosticCodes.RedirectUnsupported + ": the target has no compiled plan entry.");
             return false;
         }
 
@@ -2679,13 +2658,13 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         {
             await RuntimeEngine.ObserveComponentAsync(
                 _context, PipelineObservationKind.RedirectRejected, drive.Component, target,
-                PlanDiagnosticCodes.RedirectUnsupported + ": the target has no plan entry.").ConfigureAwait(false);
+                PlanDiagnosticCodes.RedirectUnsupported + ": the target has no plan entry.");
             return false;
         }
 
-        if (!await TryConsumeRedirectCapAsync(drive, plan.EntryNodeId).ConfigureAwait(false)) return false;
+        if (!await TryConsumeRedirectCapAsync(drive, plan.EntryNodeId)) return false;
 
-        await ApplyRedirectAsync(drive, plan, ct).ConfigureAwait(false);
+        await ApplyRedirectAsync(drive, plan, ct);
         return true;
     }
 
@@ -2877,7 +2856,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         PreparedDrive drive, RedirectPlan plan, CancellationToken ct)
     {
         // 重置之前、epoch 递增之前：产物表还在，补偿器读到的是这一趟的产物与旧 PassEpoch。
-        await CompensateScopeAsync(plan.ResetNodeIds, CompensationScope.RedirectReset, ct).ConfigureAwait(false);
+        await CompensateScopeAsync(plan.ResetNodeIds, CompensationScope.RedirectReset, ct);
 
         _context.Attempt++;
         _context.ActiveRedirectTarget = _engine.NodeOf(plan.EntryNodeId).Order;
@@ -2891,8 +2870,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                 "the whole cluster restarts and the effects registered in the reset scope are compensated.";
             _context.Log(message);
             await RuntimeEngine.ObserveComponentAsync(
-                _context, PipelineObservationKind.DiagnosticReported, ComponentOf(plan.EntryNodeId), null, message)
-                .ConfigureAwait(false);
+                _context, PipelineObservationKind.DiagnosticReported, ComponentOf(plan.EntryNodeId), null, message);
         }
 
         var outermost = _regionStack.Count > 0 ? _regionStack[0] : null;
@@ -3036,7 +3014,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
 
         await RuntimeEngine.ObserveComponentAsync(
             _context, PipelineObservationKind.RedirectAccepted, drive.Component,
-            ComponentOf(plan.EntryNodeId)).ConfigureAwait(false);
+            ComponentOf(plan.EntryNodeId));
     }
 
     // 重置范围内节点的执行记录：epoch 已变，旧键本就失配；显式删除只是给检查点减负。
@@ -3068,7 +3046,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         _context.Log($"Redirected more than {MaxRedirects} times. Aborting.");
         await RuntimeEngine.ObserveComponentAsync(
             _context, PipelineObservationKind.RedirectLimitExceeded, drive.Component,
-            ComponentOf(targetNodeId)).ConfigureAwait(false);
+            ComponentOf(targetNodeId));
         _limitFailure ??= $"Redirected more than {MaxRedirects} times. Aborting.";
         return false;
     }
@@ -3266,7 +3244,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         {
             var record = _ledger.Records[i];
             if (record.Handled || !orders.Contains(record.Order)) continue;
-            await CompensateRecordAsync(record, scope, ct).ConfigureAwait(false);
+            await CompensateRecordAsync(record, scope, ct);
         }
     }
 
@@ -3278,7 +3256,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         {
             var record = _ledger.Records[i];
             if (record.Handled) continue;
-            await CompensateRecordAsync(record, scope, ct).ConfigureAwait(false);
+            await CompensateRecordAsync(record, scope, ct);
         }
     }
 
@@ -3316,8 +3294,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             }
 
             await compensator
-                .CompensateAsync(new CompensationContext(record, node, _context), token)
-                .ConfigureAwait(false);
+                .CompensateAsync(new CompensationContext(record, node, _context), token);
             record.Succeeded = true;
         }
         catch (OperationCanceledException)
@@ -3349,8 +3326,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         if (_services?.CheckpointStore is null || _state is null) return;
         // 没有可补偿的节点效果时，失败/取消不覆盖上一份正常检查点：那份可能正好是完整的线性前缀。
         if (_ledger.Count == 0) return;
-        await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true, ignoreDedupe: true)
-            .ConfigureAwait(false);
+        await RuntimeEngine.SaveCheckpointAsync(_services, _state, _context, ct, force: true, ignoreDedupe: true);
     }
 
     private void RestoreCompensations(ExecutionCheckpoint checkpoint)
@@ -3412,7 +3388,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             if (!_table.NodeIdByKey.TryGetValue(record.NodeKey, out var nodeId)) continue;
             if (_engine.NodeOf(nodeId).LoopPath.Count > 0) continue;
 
-            await ReplaySettledExecutionAsync(nodeId, inRegion: false, ct).ConfigureAwait(false);
+            await ReplaySettledExecutionAsync(nodeId, inRegion: false, ct);
         }
     }
 
@@ -3426,7 +3402,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         var beforePublished = record.Published;
         var beforeState = _states[nodeId];
 
-        await ReplaySettledExecutionAsync(nodeId, inRegion, ct).ConfigureAwait(false);
+        await ReplaySettledExecutionAsync(nodeId, inRegion, ct);
 
         return beforeState != _states[nodeId] || beforePublished != record.Published;
     }
@@ -3441,9 +3417,9 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
             if (!record.Published)
             {
                 if (inRegion)
-                    await RepublishRegionNodeAsync(nodeId, record, ct).ConfigureAwait(false);
+                    await RepublishRegionNodeAsync(nodeId, record, ct);
                 else
-                    await RepublishTopLevelAsync(nodeId, record, ct).ConfigureAwait(false);
+                    await RepublishTopLevelAsync(nodeId, record, ct);
                 record.Published = true;
             }
 
@@ -3462,7 +3438,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         }
 
         if (inRegion)
-            await ReplaySkippedRegionNodeAsync(nodeId).ConfigureAwait(false);
+            await ReplaySkippedRegionNodeAsync(nodeId);
         else
             MarkTopLevelSkipEdges(nodeId);
     }
@@ -3473,7 +3449,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         var component = ComponentOf(nodeId);
         var token = new WorkflowToken(
             ++_nextTokenId, _nextTokenId, record.Iteration, record.PassEpoch, -1, component);
-        await PublishAsync(_engine.NodeOf(nodeId), component, record.Output, token, ct).ConfigureAwait(false);
+        await PublishAsync(_engine.NodeOf(nodeId), component, record.Output, token, ct);
     }
 
     private async Task RepublishRegionNodeAsync(
@@ -3482,7 +3458,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         var component = ComponentOf(nodeId);
         var token = new WorkflowToken(
             ++_nextTokenId, _nextTokenId, record.Iteration, record.PassEpoch, -1, component);
-        await PublishRegionNodeAsync(_engine.NodeOf(nodeId), component, record.Output, token, ct).ConfigureAwait(false);
+        await PublishRegionNodeAsync(_engine.NodeOf(nodeId), component, record.Output, token, ct);
     }
 
     // 与 SkipRegionBodyNodeAsync 的边处理一致，但不发观察、不重复记录。
@@ -3498,7 +3474,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
                 StashExternal(edgeId, false, null, default);
         }
 
-        await Task.CompletedTask.ConfigureAwait(false);
+        await Task.CompletedTask;
     }
 
     private void MarkTopLevelSkipEdges(int nodeId)
@@ -3594,8 +3570,7 @@ public sealed class GeneralGraphExecutor : IPlanExecutor, IRunOptionsAware
         var text = string.IsNullOrEmpty(code) ? message : code + ": " + message;
         await RuntimeEngine.ReportErrorAsync(
             _services, _state, _context, _state?.CompileBindings,
-            phase, node, text, null, CancellationToken.None)
-            .ConfigureAwait(false);
+            phase, node, text, null, CancellationToken.None);
     }
 
     // ── 小工具 ────────────────────────────────────────────────────────────

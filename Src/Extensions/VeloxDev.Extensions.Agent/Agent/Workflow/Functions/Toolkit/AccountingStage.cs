@@ -33,9 +33,9 @@ internal sealed class AccountingStage(WorkflowAgentToolkit owner) : IAgentPipeli
     {
         if (agentEvent is AgentToolCallCompleted { Executed: true } completed)
         {
-            await owner.AccountAsync(completed.ToolName, completed.Result, completed.Outcome).ConfigureAwait(false);
+            await owner.AccountAsync(completed.ToolName, completed.Result, completed.Outcome);
         }
 
-        await next(agentEvent).ConfigureAwait(false);
+        await next(agentEvent);
     }
 }

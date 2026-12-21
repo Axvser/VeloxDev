@@ -25,8 +25,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 
         try
         {
-            var location = await sink.WriteAsync(path, content ?? string.Empty, overwrite, cancellationToken)
-                .ConfigureAwait(false);
+            var location = await sink.WriteAsync(path, content ?? string.Empty, overwrite, cancellationToken);
             return new VeloxJsonObject
             {
                 ["status"] = "ok",

@@ -86,23 +86,23 @@ public sealed class TextPipeline(Func<AgentTranscript?> transcript, Func<Synchro
         {
             // 没有对话可喂：与不带转录时一样，片段流过就算了，不攒 —— 攒下来也没有第二个回合来落地它。
             DiscardPending();
-            await next(agentEvent).ConfigureAwait(false);
+            await next(agentEvent);
             return;
         }
 
         switch (agentEvent)
         {
             case AgentTextDelta text:
-                await BufferAsync(context, transcript, text.Text, reasoning: false).ConfigureAwait(false);
+                await BufferAsync(context, transcript, text.Text, reasoning: false);
                 break;
 
             case AgentReasoningDelta reasoning:
-                await BufferAsync(context, transcript, reasoning.Text, reasoning: true).ConfigureAwait(false);
+                await BufferAsync(context, transcript, reasoning.Text, reasoning: true);
                 break;
 
             default:
                 // 边界：先落地再处理。顺序是必须的 —— 工具调用会在下游把开着的条目关掉。
-                await DeliverAsync(context, transcript).ConfigureAwait(false);
+                await DeliverAsync(context, transcript);
                 _deliveredSinceBoundary = false;
 
                 switch (agentEvent)
@@ -110,26 +110,25 @@ public sealed class TextPipeline(Func<AgentTranscript?> transcript, Func<Synchro
                     case AgentTurnStarted started
                         when !string.IsNullOrEmpty(started.Prompt) || started.Attachments.Count > 0:
                         await PipelineDispatch.RunAsync(context,
-                            () => transcript.AddUser(started.Prompt ?? string.Empty, started.Attachments))
-                            .ConfigureAwait(false);
+                            () => transcript.AddUser(started.Prompt ?? string.Empty, started.Attachments));
                         break;
 
                     case AgentTurnCompleted:
                     case AgentTurnFaulted:
                         // The turn is over, whatever happened in it: close the open entry so the next one starts
                         // fresh. Done before the fault case below so a cancelled turn closes too.
-                        await PipelineDispatch.RunAsync(context, transcript.CloseOpen).ConfigureAwait(false);
+                        await PipelineDispatch.RunAsync(context, transcript.CloseOpen);
                         break;
                 }
 
                 // A cancelled run is not an error: the host asked for it, and rendering it as a failure
                 // would put a red line under something that worked.
                 if (agentEvent is AgentTurnFaulted { Cancelled: false } faulted)
-                    await PipelineDispatch.RunAsync(context, () => transcript.AddError(Describe(faulted))).ConfigureAwait(false);
+                    await PipelineDispatch.RunAsync(context, () => transcript.AddError(Describe(faulted)));
                 break;
         }
 
-        await next(agentEvent).ConfigureAwait(false);
+        await next(agentEvent);
     }
 
     private async ValueTask BufferAsync(
@@ -140,7 +139,7 @@ public sealed class TextPipeline(Func<AgentTranscript?> transcript, Func<Synchro
         if (_hasPending && _pendingIsReasoning != reasoning)
         {
             // 换了角色（推理 ↔ 回答）：转录会另开一条，所以边界与「新回合」同级 —— 落地，且下一个片段直写。
-            await DeliverAsync(context, transcript).ConfigureAwait(false);
+            await DeliverAsync(context, transcript);
             _deliveredSinceBoundary = false;
         }
 
@@ -149,7 +148,7 @@ public sealed class TextPipeline(Func<AgentTranscript?> transcript, Func<Synchro
         _pending.Append(fragment);
 
         if (!_deliveredSinceBoundary || _pending.Length >= FlushThreshold)
-            await DeliverAsync(context, transcript).ConfigureAwait(false);
+            await DeliverAsync(context, transcript);
     }
 
     /// <summary>Writes the held tail into the open entry, if there is one.</summary>
@@ -166,7 +165,7 @@ public sealed class TextPipeline(Func<AgentTranscript?> transcript, Func<Synchro
         {
             if (reasoning) transcript.AppendReasoning(text);
             else transcript.AppendAnswer(text);
-        }).ConfigureAwait(false);
+        });
 
         _pending.Clear();
         _hasPending = false;

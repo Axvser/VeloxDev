@@ -78,6 +78,33 @@ public class ThreadingTests
     }
 
     [TestMethod]
+    public void Threading_Inline_SuspendingNodesStayOnHostContext()
+    {
+        var spec = GraphFixtures.Linear();
+        var contexts = new List<SynchronizationContext?>();
+        foreach (var probe in spec.Nodes)
+        {
+            var label = probe.ToString();
+            probe.AsyncHandler = async (_, ct) =>
+            {
+                contexts.Add(SynchronizationContext.Current);
+                await Task.Delay(15, ct);
+                contexts.Add(SynchronizationContext.Current);
+                return label;
+            };
+        }
+
+        var graph = PlanRuntimeHarness.Compile(spec, GraphMode.Dag);
+        using var pump = new PumpSynchronizationContext();
+        var context = RunOnHostContext(graph, new RuntimeContext { Seed = "S" }, options: null, pump);
+
+        Assert.AreEqual(RunOutcome.Completed, context.Outcome);
+        Assert.HasCount(spec.Nodes.Count * 2, contexts);
+        Assert.IsTrue(contexts.All(value => ReferenceEquals(value, pump)),
+            "Inline keeps every continuation of a suspending node body — and every later node — on the host context");
+    }
+
+    [TestMethod]
     public void Threading_ThreadPool_RunsNodeBodyOnPoolThread()
     {
         var spec = GraphFixtures.Linear();

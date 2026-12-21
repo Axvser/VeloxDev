@@ -296,8 +296,8 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     private ToolPipeline? _tools;
 
     /// <summary>
-    /// This toolkit's tool seam: marshal onto the scope's UI context, and enforce the three call budgets
-    /// before a call runs.
+    /// This toolkit's tool seam: marshal onto the scope's UI context, enforce the three call budgets
+    /// before a call runs, and mark the tree dirty as soon as a tool body finishes or throws.
     /// <para>
     /// <b>One instance per scope, shared with everything the scope composes.</b> The subsystem context
     /// providers are handed this same reference, so a tool sourced from MCP or a skill is gated by the same
@@ -317,6 +317,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         MaxResultChars = () => _scope.MaxToolResultChars,
         ToolGate = () => _scope.TreeGate,
         SessionRouter = _scope.SessionRouter,
+        AfterExecution = MarkTreeDirty,
     };
 
 
@@ -367,7 +368,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 
     /// <summary>
     /// The stage that turns a completed call into conversation state: it counts the call against the three
-    /// budgets' counters, raises the scope's callback, and marks the tree dirty.
+    /// budgets' counters and raises the scope's callback.
     /// <para>
     /// This used to be the policy's <c>AfterCall</c> delegate, which could only ever feed one observer and
     /// never saw a refusal or a failure. Registered by the scope on its pipeline.
@@ -443,13 +444,8 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     }
 
     /// <summary>
-    /// Counts a completed call, raises the scope's callback, and marks the tree dirty.
+    /// Counts a completed call and raises the scope's callback.
     /// </summary>
-    /// <remarks>
-    /// Marking is unconditional — every call, every category. The workflow's frame driver coalesces repeated marks
-    /// into one layout/virtualization pass, so the cost of marking after a query is a flag exchange, and the cost of
-    /// <i>not</i> marking after an edit is a canvas that silently shows the old graph.
-    /// </remarks>
     internal async Task AccountAsync(string toolName, string result, AgentToolOutcome outcome)
     {
         var budget = AgentToolBudgetBucket.Write;
@@ -459,8 +455,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         if (budget != AgentToolBudgetBucket.None)
             _ledger.Spend(budget == AgentToolBudgetBucket.Read);
 
-        await _scope.RaiseToolCalledAsync(toolName, result, _ledger.Usage.ToolCalls, outcome).ConfigureAwait(false);
-        MarkTreeDirty();
+        await _scope.RaiseToolCalledAsync(toolName, result, _ledger.Usage.ToolCalls, outcome);
     }
 
     /// <summary>Marks the scope's tree dirty so the host's frame driver recomputes the canvas.</summary>
@@ -470,8 +465,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     internal const string ResetBudgetToolName = "ResetToolCallLimit";
 
     /// <summary>
-    /// The operation key the reset asks its confirmation under, so a host UI can present it as one decision
-    /// and the user's "always" covers the rest of the session.
+    /// The operation key the reset asks its confirmation under, so a host UI can present it as one decision.
     /// </summary>
     internal const string ResetBudgetOperationKey = "extend-tool-call-budget";
 
@@ -486,7 +480,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         // question to the user. With no confirmation handler registered the answer is no.
         var allowed = await _scope.ResolveConfirmationAsync(
             ResetBudgetOperationKey,
-            $"The Agent has reached its tool-call limit ({exhausted}). Allow the budget to be reset so it can continue?").ConfigureAwait(false);
+            $"The Agent has reached its tool-call limit ({exhausted}). Allow the budget to be reset so it can continue?");
 
         if (!allowed)
             return new VeloxJsonObject

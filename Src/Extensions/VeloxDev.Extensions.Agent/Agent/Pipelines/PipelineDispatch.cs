@@ -41,4 +41,36 @@ internal static class PipelineDispatch
 
         await completion.Task.ConfigureAwait(false);
     }
+
+    // 编组一个完整调用到宿主上下文；投递体里的每个 await 都捕获该上下文，整个调用不会漂回线程池。
+    public static async ValueTask<T> RunOnContextAsync<T>(
+        SynchronizationContext? context, CancellationToken ct, Func<ValueTask<T>> body)
+    {
+        if (context is null || ReferenceEquals(context, SynchronizationContext.Current))
+            return await body();
+
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (ct.Register(() => completion.TrySetCanceled(ct)))
+        {
+            context.Post(async _ =>
+            {
+                if (ct.IsCancellationRequested)
+                {
+                    completion.TrySetCanceled(ct);
+                    return;
+                }
+
+                try
+                {
+                    completion.TrySetResult(await body());
+                }
+                catch (Exception ex)
+                {
+                    completion.TrySetException(ex);
+                }
+            }, null);
+
+            return await completion.Task.ConfigureAwait(false);
+        }
+    }
 }

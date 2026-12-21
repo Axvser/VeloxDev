@@ -54,7 +54,7 @@ public sealed partial class CompilerViewModel
                     if (sender.GetHelper() is null) continue;   // mirrors the forward walk: no helper ⇒ treated as unconnected
                     var accessCtx = new CompileContext { Sender = source, Receiver = slot, Services = compileServices };
                     compileContextConfigurator?.Invoke(accessCtx);
-                    if (!await ValidateEdgeAsync(sender, source, slot, accessCtx, ct).ConfigureAwait(false))
+                    if (!await ValidateEdgeAsync(sender, source, slot, accessCtx, ct))
                         continue;                   // rejected edge ⇒ not an ancestor dependency
 
                     if (!predSets.TryGetValue(node, out var list))

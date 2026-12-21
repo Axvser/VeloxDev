@@ -89,7 +89,7 @@ public static class AgentCommandExecutor
         {
             if (command is IVeloxCommandCompletion completable)
             {
-                var completion = await completable.ExecuteAndWaitAsync(parameter, cancellationToken).ConfigureAwait(false);
+                var completion = await completable.ExecuteAndWaitAsync(parameter, cancellationToken);
                 if (completion.Exception is not null)
                     throw new AgentToolException(
                         AgentToolErrorCodes.InvalidState,

@@ -256,7 +256,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     {
         if (timeoutMs is not int ms || ms <= 0)
         {
-            var plain = await command.ExecuteAndWaitAsync(parameter, ct).ConfigureAwait(false);
+            var plain = await command.ExecuteAndWaitAsync(parameter, ct);
             ThrowIfBad(plain);
             return;
         }
@@ -265,7 +265,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
         timeoutCts.CancelAfter(ms);
         try
         {
-            var completion = await command.ExecuteAndWaitAsync(parameter, timeoutCts.Token).ConfigureAwait(false);
+            var completion = await command.ExecuteAndWaitAsync(parameter, timeoutCts.Token);
 
             if (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
                 throw new TimeoutException($"The command did not finish within {ms} ms.");
@@ -305,7 +305,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     private async Task SendReceiveAsync(ISlotComponent sender, ISlotComponent receiver, CancellationToken ct)
         => await Task.WhenAll(
             Tree.SendConnectionCommand.ExecuteAndWaitAsync(sender, ct),
-            Tree.ReceiveConnectionCommand.ExecuteAndWaitAsync(receiver, ct)).ConfigureAwait(false);
+            Tree.ReceiveConnectionCommand.ExecuteAndWaitAsync(receiver, ct));
 
     /// <summary>
     /// Applies a set of anchor changes as a SINGLE undoable action and waits until the anchors are

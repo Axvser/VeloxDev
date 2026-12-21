@@ -37,7 +37,7 @@ public static class WorkflowEngine
 
         var options = request.Options ?? new WorkflowCompileOptions();
 
-        var entries = await ResolveEntriesAsync(request, ct).ConfigureAwait(false);
+        var entries = await ResolveEntriesAsync(request, ct);
         var missingEntryMessage = request.Tree is not null
             ? "No entry point is currently valid on this tree; implement ICompileEntryPoint and call OpenEntryPoint when it becomes valid."
             : "None of the supplied nodes is an open entry point for this compilation; implement ICompileEntryPoint and call OpenEntryPoint before compiling.";
@@ -62,7 +62,7 @@ public static class WorkflowEngine
                 var compiler = ResolvePlanCompiler(compileScope);
                 var graph = await compiler.CompileAsync(
                     new CompilePlanRequest(entry, request.Role, options),
-                    ct).ConfigureAwait(false);
+                    ct);
                 graphs.Add(graph);
             }
             catch (WorkflowCompilationException)
@@ -264,7 +264,7 @@ public static class WorkflowEngine
 
         if (request.Tree is { } tree)
         {
-            var valid = await CompileEntryPointRegistry.SnapshotAsync(tree, ct).ConfigureAwait(false);
+            var valid = await CompileEntryPointRegistry.SnapshotAsync(tree, ct);
             return valid.OfType<INodeComponent>().ToArray();
         }
 

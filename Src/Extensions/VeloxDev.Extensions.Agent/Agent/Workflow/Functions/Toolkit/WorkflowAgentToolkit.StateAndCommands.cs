@@ -45,7 +45,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
     [Description("Marks the workflow tree dirty so the view refreshes.")]
     private string MarkDirty()
     {
-        Tree.GetHelper().MarkDirty();
+        // 标脏由包装层在工具体返回后统一执行。
         return Ok("Tree marked dirty.");
     }
 

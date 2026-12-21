@@ -6,6 +6,10 @@ using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using VeloxDev.AI;
+using VeloxDev.AI.Pipelines;
+using VeloxDev.AI.Safety;
+using VeloxDev.AI.Tools;
 using VeloxDev.AI.Workflow;
 using VeloxDev.WorkflowSystem;
 
@@ -119,6 +123,87 @@ public class ToolThreadAffinityTests
         Assert.AreEqual(context.ThreadId, atReturn, "nor must a second await");
         Assert.AreNotEqual(0, atEntry);
     }
+
+    [TestMethod]
+    public void RegisteredTool_StaysOnContextAcrossASuspendingConfirmationGate()
+    {
+        using var context = new SingleThreadContext();
+        var threads = new ConcurrentQueue<int>();
+
+        var pipeline = new ToolPipeline
+        {
+            MarshalTo = () => context,
+            Confirm = async (_, ct) =>
+            {
+                await Task.Delay(20, ct).ConfigureAwait(false);
+                return null;
+            },
+        };
+
+        var probe = AIFunctionFactory.Create(async (CancellationToken ct) =>
+        {
+            threads.Enqueue(Environment.CurrentManagedThreadId);
+            await Task.Delay(1, ct);
+            threads.Enqueue(Environment.CurrentManagedThreadId);
+            return "ok";
+        }, "ConfirmProbe");
+
+        var tool = new TrackedAIFunction(probe, pipeline, null, WriteDescriptor("ConfirmProbe"));
+
+        Assert.AreEqual("ok", Invoke(tool));
+        Assert.HasCount(2, threads);
+        foreach (var thread in threads)
+            Assert.AreEqual(context.ThreadId, thread,
+                "a gate that suspends before the body must not move the body off the registered context");
+    }
+
+    [TestMethod]
+    public async Task RegisteredTool_StaysOnContextAcrossATreeGateWait()
+    {
+        using var context = new SingleThreadContext();
+        using var gate = new ToolGate();
+        var threads = new ConcurrentQueue<int>();
+
+        var pipeline = new ToolPipeline
+        {
+            MarshalTo = () => context,
+            ToolGate = () => gate,
+        };
+
+        var probe = AIFunctionFactory.Create((CancellationToken _) =>
+        {
+            threads.Enqueue(Environment.CurrentManagedThreadId);
+            return "ok";
+        }, "GateProbe");
+
+        var tool = new TrackedAIFunction(probe, pipeline, null, WriteDescriptor("GateProbe"));
+
+        var lease = await gate.EnterAsync(ToolAccess.Exclusive, CancellationToken.None);
+        var call = Task.Run(() => Invoke(tool));
+        try
+        {
+            await Task.Delay(50);
+            Assert.IsFalse(call.IsCompleted, "precondition: the call is waiting on the tree gate");
+        }
+        finally
+        {
+            lease.Dispose();
+        }
+
+        Assert.AreEqual("ok", await call.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.HasCount(1, threads);
+        Assert.AreEqual(context.ThreadId, threads.Single(),
+            "the wait for the tree gate must resume on the registered context");
+    }
+
+    private static AgentToolDescriptor WriteDescriptor(string name)
+        => new()
+        {
+            Name = name,
+            Source = new AgentToolSource(AgentToolSourceKind.Custom),
+            RequiredPermissions = AgentPermissions.Modify,
+            BudgetBucket = AgentToolBudgetBucket.Write,
+        };
 
     [TestMethod]
     public void RegisteredTool_WithoutAContext_RunsWhereverItIsCalled()

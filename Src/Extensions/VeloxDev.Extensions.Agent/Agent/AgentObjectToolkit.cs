@@ -282,7 +282,7 @@ public sealed class AgentObjectToolkit(object target, AgentLanguages language = 
         [Description("JSON parameter, or null.")] string? jsonParameter = null,
         CancellationToken cancellationToken = default)
     {
-        await AgentCommandExecutor.ExecuteAsync(_target, commandName, jsonParameter, cancellationToken, PermissionGate.Permissions).ConfigureAwait(false);
+        await AgentCommandExecutor.ExecuteAsync(_target, commandName, jsonParameter, cancellationToken, PermissionGate.Permissions);
         return new VeloxJsonObject { ["status"] = "ok" }.ToJson();
     }
 

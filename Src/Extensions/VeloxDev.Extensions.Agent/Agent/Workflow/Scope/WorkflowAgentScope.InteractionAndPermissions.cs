@@ -226,7 +226,7 @@ public partial class WorkflowAgentScope
         if (decision == PermissionDecision.Allow) return null;
 
         var description = $"The Agent wants to call the tool '{invocation.Name}'. Required permission: {invocation.RequiredPermissions}.";
-        var allowed = await ResolveConfirmationAsync(invocation.Name, description).ConfigureAwait(false);
+        var allowed = await ResolveConfirmationAsync(invocation.Name, description);
         return allowed
             ? null
             : new AgentToolError(
@@ -382,7 +382,7 @@ public partial class WorkflowAgentScope
             return false;
 
         var result = await AsyncTasks.EnqueueInteractionAsync(
-            _ => handler(operationKey, description), CancellationToken.None).ConfigureAwait(false);
+            _ => handler(operationKey, description), CancellationToken.None);
         return result == AgentConfirmationResult.AllowOnce;
     }
 

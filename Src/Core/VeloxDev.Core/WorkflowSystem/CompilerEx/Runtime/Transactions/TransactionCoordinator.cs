@@ -51,7 +51,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
     {
         var runId = coordinates.RunId ?? string.Empty;
         var key = coordinates.IdempotencyKey ?? string.Empty;
-        var existing = await _store.LoadOpenAsync(runId, ct).ConfigureAwait(false);
+        var existing = await _store.LoadOpenAsync(runId, ct);
 
         TransactionRecord? replay = null;
         var attempt = 1;
@@ -70,7 +70,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
             {
                 // 决策已写但资源没提交完：能取回已登记的资源时把它推完再回放；
                 // 取不回就无法安全推进，仍按「决策已记录」拒绝，交给恢复。
-                if (await TryFinishCommitAsync(record).ConfigureAwait(false))
+                if (await TryFinishCommitAsync(record))
                 {
                     replay = record;
                     break;
@@ -85,7 +85,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
             record.State = TransactionState.RolledBack;
             record.Diagnostic = "Superseded by a new attempt before the commit decision.";
             record.UpdatedUtc = DateTime.UtcNow;
-            await _store.SaveAsync(record, ct).ConfigureAwait(false);
+            await _store.SaveAsync(record, ct);
         }
 
         if (replay is not null) return new TransactionScope(replay, null, isReplay: true);
@@ -108,7 +108,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
             Attempt = attempt,
         };
 
-        await _store.SaveAsync(fresh, ct).ConfigureAwait(false);
+        await _store.SaveAsync(fresh, ct);
         return new TransactionScope(fresh, [], isReplay: false);
     }
 
@@ -126,7 +126,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
 
             case TransactionState.Committing:
                 // 恢复路径：决策已写，重试资源提交，绝不回滚。
-                await CommitResourcesAsync(transaction, isRecovery: true, CancellationToken.None).ConfigureAwait(false);
+                await CommitResourcesAsync(transaction, isRecovery: true, CancellationToken.None);
                 return;
 
             case TransactionState.RolledBack:
@@ -138,15 +138,14 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
 
         record.State = TransactionState.Preparing;
         record.UpdatedUtc = DateTime.UtcNow;
-        await _store.SaveAsync(record, ct).ConfigureAwait(false);
+        await _store.SaveAsync(record, ct);
 
         var prepared = new List<IEnlistableResource>(transaction.Resources.Count);
         try
         {
             foreach (var resource in transaction.Resources)
             {
-                await CallAsync(token => resource.PrepareAsync(ContextOf(transaction, isRecovery: false), token), ct)
-                    .ConfigureAwait(false);
+                await CallAsync(token => resource.PrepareAsync(ContextOf(transaction, isRecovery: false), token), ct);
                 prepared.Add(resource);
             }
 
@@ -155,20 +154,20 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            await RollbackResourcesAsync(record, prepared, CancellationToken.None).ConfigureAwait(false);
+            await RollbackResourcesAsync(record, prepared, CancellationToken.None);
             record.State = TransactionState.RolledBack;
             record.Diagnostic = "The caller cancelled before the commit decision.";
             record.UpdatedUtc = DateTime.UtcNow;
-            await _store.SaveAsync(record, CancellationToken.None).ConfigureAwait(false);
+            await _store.SaveAsync(record, CancellationToken.None);
             throw;
         }
         catch (Exception ex)
         {
-            await RollbackResourcesAsync(record, prepared, CancellationToken.None).ConfigureAwait(false);
+            await RollbackResourcesAsync(record, prepared, CancellationToken.None);
             record.State = TransactionState.RolledBack;
             record.Diagnostic = ex.Message;
             record.UpdatedUtc = DateTime.UtcNow;
-            await _store.SaveAsync(record, CancellationToken.None).ConfigureAwait(false);
+            await _store.SaveAsync(record, CancellationToken.None);
             throw new TransactionPrepareException(
                 $"Preparing transaction '{record.TransactionId}' failed; its prepared resources were rolled back. {ex.Message}",
                 ex);
@@ -183,13 +182,13 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
         // Prepared 与 Committing 用 None 落盘：决策一旦开始写，调用方的取消不该把它写一半。
         record.State = TransactionState.Prepared;
         record.UpdatedUtc = DateTime.UtcNow;
-        await _store.SaveAsync(record, CancellationToken.None).ConfigureAwait(false);
+        await _store.SaveAsync(record, CancellationToken.None);
 
         record.State = TransactionState.Committing;
         record.UpdatedUtc = DateTime.UtcNow;
-        await _store.SaveAsync(record, CancellationToken.None).ConfigureAwait(false);
+        await _store.SaveAsync(record, CancellationToken.None);
 
-        await CommitResourcesAsync(transaction, isRecovery: false, CancellationToken.None).ConfigureAwait(false);
+        await CommitResourcesAsync(transaction, isRecovery: false, CancellationToken.None);
     }
 
     /// <inheritdoc />
@@ -209,14 +208,14 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
 
         record.State = TransactionState.RollbackRequested;
         record.UpdatedUtc = DateTime.UtcNow;
-        await _store.SaveAsync(record, ct).ConfigureAwait(false);
+        await _store.SaveAsync(record, ct);
 
         var resources = new List<IEnlistableResource>(transaction.Resources);
-        await RollbackResourcesAsync(record, resources, CancellationToken.None).ConfigureAwait(false);
+        await RollbackResourcesAsync(record, resources, CancellationToken.None);
 
         record.State = TransactionState.RolledBack;
         record.UpdatedUtc = DateTime.UtcNow;
-        await _store.SaveAsync(record, CancellationToken.None).ConfigureAwait(false);
+        await _store.SaveAsync(record, CancellationToken.None);
     }
 
     /// <inheritdoc />
@@ -225,7 +224,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
         var key = runId ?? string.Empty;
 
         // 同一个 run 只能有一个恢复者：第二个进程若也来推资源，会把同一笔外部效果提交两次。
-        if (!await _store.TryAcquireRecoveryLeaseAsync(key, _options.RecoveryLease, ct).ConfigureAwait(false))
+        if (!await _store.TryAcquireRecoveryLeaseAsync(key, _options.RecoveryLease, ct))
         {
             throw new TransactionRecoveryLeaseException(
                 $"Run '{key}' is already being recovered by another caller; refusing to start a second recovery.");
@@ -233,7 +232,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
 
         try
         {
-            var records = await _store.LoadOpenAsync(key, ct).ConfigureAwait(false);
+            var records = await _store.LoadOpenAsync(key, ct);
             var committed = new List<TransactionRecord>();
             var rolledBack = new List<TransactionRecord>();
 
@@ -248,7 +247,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
 
                     case TransactionState.Committing:
                         // 决策已写：推完提交，绝不回滚。
-                        await RecoverCommitAsync(record).ConfigureAwait(false);
+                        await RecoverCommitAsync(record);
                         committed.Add(record);
                         break;
 
@@ -257,7 +256,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
                     case TransactionState.Preparing:
                     case TransactionState.Open:
                         // 决策之前：逆序回滚；资源契约要求容忍「还没 prepare」。
-                        await RecoverRollbackAsync(record, ct).ConfigureAwait(false);
+                        await RecoverRollbackAsync(record, ct);
                         rolledBack.Add(record);
                         break;
 
@@ -272,7 +271,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
         {
             // 租约只护住恢复本身；不释放会让本进程下一次启动在同一 TTL 内被自己挡住。
             if (_store is ITransactionRecoveryLease lease)
-                await lease.ReleaseRecoveryLeaseAsync(key, CancellationToken.None).ConfigureAwait(false);
+                await lease.ReleaseRecoveryLeaseAsync(key, CancellationToken.None);
         }
     }
 
@@ -280,7 +279,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
     private async Task RecoverCommitAsync(TransactionRecord record)
     {
         var resources = ResolveResources(record);
-        await CommitRecordAsync(record, resources, isRecovery: true, CancellationToken.None).ConfigureAwait(false);
+        await CommitRecordAsync(record, resources, isRecovery: true, CancellationToken.None);
     }
 
     // 恢复路径的回滚：先落 RollbackRequested，再逆序调用；任一资源撤不回来就保留状态并拒绝继续。
@@ -290,7 +289,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
 
         record.State = TransactionState.RollbackRequested;
         record.UpdatedUtc = DateTime.UtcNow;
-        await _store.SaveAsync(record, ct).ConfigureAwait(false);
+        await _store.SaveAsync(record, ct);
 
         var failed = false;
         string? diagnostic = null;
@@ -299,8 +298,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
             var resource = resources[i];
             try
             {
-                await CallAsync(token => resource.RollbackAsync(ContextOf(record, isRecovery: true), token), CancellationToken.None)
-                    .ConfigureAwait(false);
+                await CallAsync(token => resource.RollbackAsync(ContextOf(record, isRecovery: true), token), CancellationToken.None);
             }
             catch (Exception ex)
             {
@@ -313,14 +311,14 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
         {
             record.Diagnostic = diagnostic;
             record.UpdatedUtc = DateTime.UtcNow;
-            await _store.SaveAsync(record, CancellationToken.None).ConfigureAwait(false);
+            await _store.SaveAsync(record, CancellationToken.None);
             throw new TransactionRecoveryException(
                 $"Rolling back transaction '{record.TransactionId}' failed; the record stays RollbackRequested. {diagnostic}");
         }
 
         record.State = TransactionState.RolledBack;
         record.UpdatedUtc = DateTime.UtcNow;
-        await _store.SaveAsync(record, CancellationToken.None).ConfigureAwait(false);
+        await _store.SaveAsync(record, CancellationToken.None);
     }
 
     // 已记录的决策能否在本进程里推完：只有资源都可取回才安全，否则交给下一次恢复。
@@ -339,7 +337,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
         try
         {
             // 决策已经落盘：这次推完不能用调用方的取消令牌中途打断。
-            await CommitRecordAsync(record, resources, isRecovery: true, CancellationToken.None).ConfigureAwait(false);
+            await CommitRecordAsync(record, resources, isRecovery: true, CancellationToken.None);
             return true;
         }
         catch (TransactionCommitException)
@@ -382,7 +380,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
 
     // 提交阶段：决策已经写入，资源调用一律用 None；失败留给恢复重试。
     private async Task CommitResourcesAsync(TransactionScope transaction, bool isRecovery, CancellationToken ct)
-        => await CommitRecordAsync(transaction.Record, transaction.Resources, isRecovery, ct).ConfigureAwait(false);
+        => await CommitRecordAsync(transaction.Record, transaction.Resources, isRecovery, ct);
 
     private async Task CommitRecordAsync(
         TransactionRecord record, IReadOnlyList<IEnlistableResource> resources, bool isRecovery, CancellationToken ct)
@@ -391,15 +389,14 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
         {
             foreach (var resource in resources)
             {
-                await CallAsync(token => resource.CommitAsync(ContextOf(record, isRecovery), token), ct)
-                    .ConfigureAwait(false);
+                await CallAsync(token => resource.CommitAsync(ContextOf(record, isRecovery), token), ct);
             }
         }
         catch (Exception ex)
         {
             record.Diagnostic = ex.Message;
             record.UpdatedUtc = DateTime.UtcNow;
-            await _store.SaveAsync(record, CancellationToken.None).ConfigureAwait(false);
+            await _store.SaveAsync(record, CancellationToken.None);
             throw new TransactionCommitException(
                 true,
                 $"Committing transaction '{record.TransactionId}' failed after the decision; recovery will finish it. {ex.Message}",
@@ -408,7 +405,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
 
         record.State = TransactionState.Committed;
         record.UpdatedUtc = DateTime.UtcNow;
-        await _store.SaveAsync(record, CancellationToken.None).ConfigureAwait(false);
+        await _store.SaveAsync(record, CancellationToken.None);
     }
 
     // 逆序回滚；单个资源撤不回来不让其余资源停下，也不盖住最初那次失败。
@@ -420,8 +417,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
             var resource = resources[i];
             try
             {
-                await CallAsync(token => resource.RollbackAsync(ContextOf(record, isRecovery: false), token), ct)
-                    .ConfigureAwait(false);
+                await CallAsync(token => resource.RollbackAsync(ContextOf(record, isRecovery: false), token), ct);
             }
             catch (Exception ex)
             {
@@ -436,7 +432,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
         var timeout = _options.CallTimeout;
         if (timeout <= TimeSpan.Zero)
         {
-            await call(ct).ConfigureAwait(false);
+            await call(ct);
             return;
         }
 
@@ -444,7 +440,7 @@ public sealed class TransactionCoordinator : ITransactionCoordinator
         cts.CancelAfter(timeout);
         try
         {
-            await call(cts.Token).ConfigureAwait(false);
+            await call(cts.Token);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested && !ct.IsCancellationRequested)
         {

@@ -77,7 +77,7 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 
     [Description("Requests explicit user confirmation for an operation. Returns allow-once or deny.")]
     private async Task<string> RequestConfirmation(
-        [Description("A stable, unique key identifying this operation type, e.g. 'delete-all-nodes'. Used to remember session-wide approvals.")] string operationKey,
+        [Description("A stable, unique key identifying this operation type, e.g. 'delete-all-nodes'.")] string operationKey,
         [Description("A human-readable description of what will happen if confirmed.")] string description)
     {
         if (!_scope.HasConfirmationHandler) return Error("No ConfirmationHandler registered on WorkflowAgentScope.");

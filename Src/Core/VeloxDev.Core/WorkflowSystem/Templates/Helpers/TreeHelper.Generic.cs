@@ -382,7 +382,20 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
                 }
                 break;
         }
-        Component?.Virtualize(Viewport);
+        VirtualizeAfterCollectionChange();
+    }
+
+    // 可见集只能由宿主上下文写；变更来自别的线程时只标脏，等 tick 把这一趟投递回宿主上下文。
+    private void VirtualizeAfterCollectionChange()
+    {
+        var context = hostContext;
+        if (context is null || ReferenceEquals(context, SynchronizationContext.Current))
+        {
+            Component?.Virtualize(Viewport);
+            return;
+        }
+
+        Interlocked.Exchange(ref isDirty, 1);
     }
     /// <summary>Raises <see cref="NodeAdded"/>.</summary>
     protected virtual void OnNodeAdded(INodeComponent node) => NodeAdded?.Invoke(Component, node);
@@ -416,7 +429,7 @@ public partial class TreeHelper<T> : ITreeHelper, ITreeEvents, IInputEvents, ITr
                 }
                 break;
         }
-        Component?.Virtualize(Viewport);
+        VirtualizeAfterCollectionChange();
     }
     /// <summary>Raises <see cref="LinkAdded"/>.</summary>
     protected virtual void OnLinkAdded(ILinkComponent link) => LinkAdded?.Invoke(Component, link);

@@ -57,7 +57,7 @@ internal sealed class AgentSessionRouter
         object? nativeSession, CancellationToken cancellationToken)
     {
         _scope.BeginAgentRun();
-        var metadata = await ReadMetadataAsync(nativeSession, cancellationToken).ConfigureAwait(false);
+        var metadata = await ReadMetadataAsync(nativeSession, cancellationToken);
         var sessionId = nativeSession is null ? null : _sessionIds.GetValue(nativeSession, _ => Guid.NewGuid().ToString("N"));
         var context = new AgentSessionContext(sessionId, nativeSession, _tree, metadata) { Scope = _scope };
 
@@ -68,7 +68,7 @@ internal sealed class AgentSessionRouter
         {
             try
             {
-                foreach (var message in await store.LoadAsync(context, cancellationToken).ConfigureAwait(false))
+                foreach (var message in await store.LoadAsync(context, cancellationToken))
                     history.Add(message);
             }
             catch
@@ -109,7 +109,7 @@ internal sealed class AgentSessionRouter
 
         await InterceptAndDispatchAsync(
             new AgentSessionMessage(value.Kind, value.Direction, Current?.SessionId, agentEvent),
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken);
     }
 
     // 入站消息先过拦截器，被丢弃的不会交给 inner agent。
@@ -125,11 +125,11 @@ internal sealed class AgentSessionRouter
                 : message.Role == ChatRole.Tool ? AgentMessageKind.ToolResult
                 : AgentMessageKind.SystemContext;
             var forwarded = new AgentSessionMessage(kind, AgentMessageDirection.Inbound, Current?.SessionId, message);
-            var intercepted = await InterceptAsync(forwarded, cancellationToken).ConfigureAwait(false);
+            var intercepted = await InterceptAsync(forwarded, cancellationToken);
             if (intercepted is null) continue;
 
             result.Add(intercepted.Content as ChatMessage ?? message);
-            await DispatchAsync(intercepted, cancellationToken).ConfigureAwait(false);
+            await DispatchAsync(intercepted, cancellationToken);
         }
 
         return result;
@@ -141,10 +141,10 @@ internal sealed class AgentSessionRouter
             new AgentSessionMessage(
                 AgentMessageKind.ToolCall, AgentMessageDirection.Outbound,
                 Current?.SessionId, invocation, invocation.Name),
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken);
 
         foreach (var interceptor in _toolInterceptors)
-            invocation = await interceptor.BeforeAsync(Context, invocation, cancellationToken).ConfigureAwait(false);
+            invocation = await interceptor.BeforeAsync(Context, invocation, cancellationToken);
         return invocation;
     }
 
@@ -177,11 +177,11 @@ internal sealed class AgentSessionRouter
         if (outcome == AgentToolOutcome.Succeeded)
         {
             foreach (var transformer in _resultTransformers)
-                result = await transformer.TransformAsync(Context, invocation, result, cancellationToken).ConfigureAwait(false);
+                result = await transformer.TransformAsync(Context, invocation, result, cancellationToken);
 
             var completed = new AgentToolResult(invocation, result?.ToString() ?? string.Empty, outcome, elapsed, null, executed);
             foreach (var interceptor in _toolInterceptors)
-                result = await interceptor.AfterAsync(Context, invocation, completed, cancellationToken).ConfigureAwait(false);
+                result = await interceptor.AfterAsync(Context, invocation, completed, cancellationToken);
 
             await InterceptAndDispatchAsync(
                 new AgentSessionMessage(
@@ -189,19 +189,19 @@ internal sealed class AgentSessionRouter
                     Current?.SessionId,
                     new AgentToolResult(invocation, result?.ToString() ?? string.Empty, outcome, elapsed, null, executed),
                     invocation.Name),
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken);
             return result;
         }
 
         var failed = new AgentToolResult(invocation, result?.ToString() ?? string.Empty, outcome, elapsed, error, executed);
         foreach (var interceptor in _toolInterceptors)
-            await interceptor.AfterAsync(Context, invocation, failed, cancellationToken).ConfigureAwait(false);
+            await interceptor.AfterAsync(Context, invocation, failed, cancellationToken);
 
         await InterceptAndDispatchAsync(
             new AgentSessionMessage(
                 AgentMessageKind.ToolResult, AgentMessageDirection.Outbound,
                 Current?.SessionId, failed, invocation.Name),
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken);
         return result;
     }
 
@@ -218,7 +218,7 @@ internal sealed class AgentSessionRouter
                 new AgentSessionMessage(
                     AgentMessageKind.SystemContext, AgentMessageDirection.Inbound,
                     Current?.SessionId, instructions),
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken);
         }
 
         foreach (var selector in _modelSelectors)
@@ -233,7 +233,7 @@ internal sealed class AgentSessionRouter
         {
             try
             {
-                request = await interceptor.BeforeAsync(request, Current, cancellationToken).ConfigureAwait(false);
+                request = await interceptor.BeforeAsync(request, Current, cancellationToken);
             }
             catch
             {
@@ -251,7 +251,7 @@ internal sealed class AgentSessionRouter
         {
             try
             {
-                response = await interceptor.AfterAsync(request, response, Current, cancellationToken).ConfigureAwait(false);
+                response = await interceptor.AfterAsync(request, response, Current, cancellationToken);
             }
             catch
             {
@@ -269,7 +269,7 @@ internal sealed class AgentSessionRouter
         {
             try
             {
-                await interceptor.OnStreamingAsync(request, update, Current, cancellationToken).ConfigureAwait(false);
+                await interceptor.OnStreamingAsync(request, update, Current, cancellationToken);
             }
             catch
             {
@@ -305,7 +305,7 @@ internal sealed class AgentSessionRouter
         {
             try
             {
-                if (await accessor.GetMetadataAsync(nativeSession, _tree, cancellationToken).ConfigureAwait(false) is not { } metadata)
+                if (await accessor.GetMetadataAsync(nativeSession, _tree, cancellationToken) is not { } metadata)
                     continue;
 
                 merged ??= [];
@@ -329,7 +329,7 @@ internal sealed class AgentSessionRouter
             if (current is null) return null;
             try
             {
-                current = await interceptor.InterceptAsync(Context, current, cancellationToken).ConfigureAwait(false);
+                current = await interceptor.InterceptAsync(Context, current, cancellationToken);
             }
             catch
             {
@@ -342,9 +342,9 @@ internal sealed class AgentSessionRouter
 
     private async ValueTask InterceptAndDispatchAsync(AgentSessionMessage message, CancellationToken cancellationToken)
     {
-        var intercepted = await InterceptAsync(message, cancellationToken).ConfigureAwait(false);
+        var intercepted = await InterceptAsync(message, cancellationToken);
         if (intercepted is not null)
-            await DispatchAsync(intercepted, cancellationToken).ConfigureAwait(false);
+            await DispatchAsync(intercepted, cancellationToken);
     }
 
     // Observation, audit and persistence are best-effort: a broken sink must not break the run.
@@ -359,19 +359,19 @@ internal sealed class AgentSessionRouter
 
         foreach (var observer in _observers)
         {
-            try { await observer.OnMessageAsync(session, stamped, cancellationToken).ConfigureAwait(false); }
+            try { await observer.OnMessageAsync(session, stamped, cancellationToken); }
             catch { /* observation only */ }
         }
 
         foreach (var audit in _audits)
         {
-            try { await audit.WriteAsync(session, stamped, cancellationToken).ConfigureAwait(false); }
+            try { await audit.WriteAsync(session, stamped, cancellationToken); }
             catch { /* audit only */ }
         }
 
         foreach (var store in _stores)
         {
-            try { await store.SaveAsync(session, stamped, cancellationToken).ConfigureAwait(false); }
+            try { await store.SaveAsync(session, stamped, cancellationToken); }
             catch { /* persistence only */ }
         }
     }

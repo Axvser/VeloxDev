@@ -170,7 +170,7 @@ public sealed class SubAgentAgentToolkit(SubAgentScope scope, WorkflowAgentScope
         [Description("Maximum wait in milliseconds. Default 60000.")] int? timeoutMs = null)
     {
         var timeout = Math.Max(0, timeoutMs ?? 60_000);
-        var (rows, timedOut) = await _scope.WaitAsync(ids, timeout).ConfigureAwait(false);
+        var (rows, timedOut) = await _scope.WaitAsync(ids, timeout);
 
         var agents = new VeloxJsonArray();
         foreach (var row in rows)
