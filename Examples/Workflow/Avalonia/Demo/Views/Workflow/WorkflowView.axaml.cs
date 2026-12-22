@@ -793,7 +793,7 @@ public partial class WorkflowView : UserControl
             };
 
             var denyBtn   = MakeBtn("拒绝",            "#3b0000", "#ff6b6b", "#ff6b6b");
-            var onceBtn   = MakeBtn("仅同意一次",       "#0f3460", "#7ec8ff", "#7ec8ff");
+            var onceBtn   = MakeBtn("允许",       "#0f3460", "#7ec8ff", "#7ec8ff");
 
             denyBtn.Click   += (_, _) => { result = AgentConfirmationResult.Deny;        dialog.Close(); };
             onceBtn.Click   += (_, _) => { result = AgentConfirmationResult.AllowOnce;   dialog.Close(); };
