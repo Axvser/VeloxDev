@@ -22,7 +22,7 @@
 | node-view | `Viewbox` + 固定设计尺寸卡片 | `workflow-node-view/TemplateClass.xaml` 的 `Viewbox` 与 `Grid Width="260" Height="180"` |
 | slot-view | `Viewbox` + 一个 `Path` | `workflow-slot-view/TemplateClass.xaml` 的 `Viewbox` 与 `Path` |
 | tree-view | 五层嵌套外壳（`Border` → `GridDecorator` → `ScrollViewer` → `Canvas` + 平级 `MinimapOverlay`） | `workflow-tree-view/TemplateClass.xaml` |
-| grid-decorator | `RulerThickness` 默认 **28**，`RulerBand => RulerThickness`，实现 `IWorkflowGridDecoratorOverlay`（`RulerOverlay => _rulerLayer`） | `workflow-grid-decorator/TemplateClass.cs` 的 `RulerThicknessProperty` / `RulerBand` / `RulerOverlay` |
+| grid-decorator | `RulerThickness` 默认 **28**，`RulerBand => RulerThickness`，刻度层 `Name = "PART_RulerOverlay"` | `workflow-grid-decorator/TemplateClass.cs` 的 `RulerThicknessProperty` / `RulerBand` / `_rulerLayer` 的 `Name` |
 | minimap-overlay | **薄壳**：继承适配器的 `WorkflowMinimapOverlay`，构造器里只设四个画刷 | `workflow-minimap-overlay/TemplateClass.cs` 的构造器 |
 | template-selector | `DataTemplateSelector` 子类 | `workflow-template-selector/TemplateClass.cs` |
 

@@ -24,7 +24,7 @@
 | 节点拖拽 | `WorkflowNodeDragBehavior`（`sealed class : AvaloniaObject`） | 只认左键；位移在**坐标宿主空间**里算，不是 Canvas 空间 |
 | 插槽连接 | `WorkflowSlotConnectionBehavior`（`sealed class : AvaloniaObject`） | 按下发送、同元素上松开接收；按下后**主动释放指针捕获**，见 §三.3 |
 | 插槽布局 | `WorkflowSlotLayoutBehavior`（`sealed class : AvaloniaObject`） | **三条写回路径**，见 §三.5 |
-| 网格装饰器 / 小地图 | `WorkflowMinimapOverlay`（`class Control, IWorkflowMinimapOverlay`）；**网格装饰器适配器不自带** | 自绘走 `public override void Render(DrawingContext)`；`RulerBand => 0`（`WorkflowMinimapOverlay.cs` 的 `RulerBand`，小地图不占标尺带）；装饰器由 demo 提供（`Examples/Workflow/Avalonia Trimmed/Demo/Demo/Views/Workflow/WorkflowGridDecorator.cs`，`sealed class : Panel, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay`，`RulerBand => RulerThickness`），与 WPF 同形；`EnsureRulerOverlayHosted` 按模板 ScrollBar 名把刻度层插进 ScrollViewer 模板根 Grid |
+| 网格装饰器 / 小地图 | `WorkflowMinimapOverlay`（`class Control, IWorkflowMinimapOverlay`）；**网格装饰器适配器不自带** | 自绘走 `public override void Render(DrawingContext)`；`RulerBand => 0`（`WorkflowMinimapOverlay.cs` 的 `RulerBand`，小地图不占标尺带）；装饰器由 demo 提供（`Examples/Workflow/Avalonia Trimmed/Demo/Demo/Views/Workflow/WorkflowGridDecorator.cs`，`sealed class : Panel, IWorkflowGridDecorator`，`RulerBand => RulerThickness`），与 WPF 同形；刻度层 `Name = "PART_RulerOverlay"`，`EnsureRulerOverlayHosted` 按模板 ScrollBar 名把它插进 ScrollViewer 模板根 Grid，找不到槽位时裁剪刻度层/装饰器兜底 |
 
 ---
 

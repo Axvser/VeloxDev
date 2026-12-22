@@ -68,7 +68,7 @@
 | 视图池 | `ViewPool`（挂点）+ `ViewHosting/` 九个层 | 挂点建 `ViewSourcePipeline`（Core 泛型组合根）；`ViewFactory` 走选择器 → 资源回退 + `DataTemplate.LoadContent()`，其余层见 §四 |
 
 **网格装饰器不在这里**：与 WPF / Avalonia / WinUI / MAUI / Razor 五家一致，它归**模板**
-（`workflow-grid-decorator`，`sealed class : Grid, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay`），适配器只留接口。Jalium 的 `ScrollViewer` 没有模板根（视觉子级只有内容和两根 `ScrollBar`），刻度层由 `TryHostRulerOverlayInsideContent` 放进 `ScrollViewer.Content` 的包装 Grid，按 `ScrollViewer` 尺寸排布并随滚动偏移反向平移。
+（`workflow-grid-decorator`，`sealed class : Grid, IWorkflowGridDecorator`），适配器只留接口。刻度层 `Name = "PART_RulerOverlay"`；Jalium 的 `ScrollViewer` 没有模板根（视觉子级只有内容和两根 `ScrollBar`），刻度层由 `TryHostRulerOverlayInsideContent` 放进 `ScrollViewer.Content` 的包装 Grid，按 `ScrollViewer` 尺寸排布并随滚动偏移反向平移；都失败时裁剪刻度层/装饰器兜底。
 
 ---
 

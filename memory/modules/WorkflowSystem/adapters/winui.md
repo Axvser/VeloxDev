@@ -162,7 +162,7 @@ Razor 与 WinForms 则把它放进了适配器
 （`Src/Adapters/VeloxDev.Razor/WorkflowSystem/AttachedBehaviors/WorkflowGridDecorator.razor.cs`、`Src/Adapters/VeloxDev.WinForms/WorkflowSystem/AttachedBehaviors/WorkflowGridDecorator.cs`）。
 但契约要求的 `RulerBand → SetVirtualizeInset` 转发**由适配器做**
 （`WorkflowSurfaceBehavior.UpdateGridDecorator`：`SetVirtualizeInset(left: decorator.RulerBand, top: decorator.RulerBand)`）。
-装饰器实现 `IWorkflowGridDecoratorOverlay` 时，`EnsureRulerOverlayHosted` 把 `RulerOverlay`（`_rulerHost`）插进 ScrollViewer 模板根的 Grid：`ScrollContentPresenter` 之后、两根 `ScrollBar` 容器之前，并清 `Canvas.ZIndex=0`；模板根结构是 `Border#Root > Grid > { ScrollContentPresenter, 空 Grid, VerticalScrollBar 容器, HorizontalScrollBar 容器, ScrollBarSeparator }`。
+`EnsureRulerOverlayHosted` 在装饰器视觉树里按 `Name`/`Tag` 找 `PART_RulerOverlay`（`_rulerHost`），插进 ScrollViewer 模板根的 Grid：`ScrollContentPresenter` 之后、两根 `ScrollBar` 容器之前，并清 `Canvas.ZIndex=0`；模板根结构是 `Border#Root > Grid > { ScrollContentPresenter, 空 Grid, VerticalScrollBar 容器, HorizontalScrollBar 容器, ScrollBarSeparator }`；找不到槽位时裁剪刻度层/装饰器兜底。
 **这里的做法和其他家不一样，因为**这一家按名字找装饰器、拿不到就不装 inset；
 新接平台时不要因为「装饰器不归我」而把 inset 那两行一起搬出去。
 

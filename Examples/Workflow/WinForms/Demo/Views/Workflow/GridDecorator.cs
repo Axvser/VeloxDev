@@ -16,7 +16,7 @@ namespace Demo.Views.Workflow;
 /// content itself, and the ruler bands (the surface behavior hosts them inside the scroll viewer, below its
 /// scroll bars).
 /// </summary>
-public sealed class GridDecorator : VisualElement, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay
+public sealed class GridDecorator : VisualElement, IWorkflowGridDecorator
 {
     private const double MajorLineEpsilon = 0.001;
 
@@ -62,7 +62,7 @@ public sealed class GridDecorator : VisualElement, IWorkflowGridDecorator, IWork
     public GridDecorator()
     {
         _gridLayer = new Layer(this, grid: true) { IsHitTestVisible = false };
-        _rulerLayer = new Layer(this, grid: false) { IsHitTestVisible = false };
+        _rulerLayer = new Layer(this, grid: false) { IsHitTestVisible = false, Name = "PART_RulerOverlay" };
         base.Add(_gridLayer);
         base.Add(_rulerLayer);
     }
@@ -161,9 +161,6 @@ public sealed class GridDecorator : VisualElement, IWorkflowGridDecorator, IWork
 
     /// <inheritdoc />
     public double RulerBand => Math.Max(0d, RulerThickness);
-
-    /// <inheritdoc />
-    public object? RulerOverlay => _rulerLayer;
 
     /// <inheritdoc />
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)

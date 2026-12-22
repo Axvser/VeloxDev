@@ -18,7 +18,7 @@ namespace Demo.Views.Workflow;
 /// and the ruler overlay (hit-test transparent; the surface behavior hosts it inside
 /// the scroll viewer, below its scroll bars).
 /// </summary>
-public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay
+public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator
 {
     private const double MajorLineEpsilon = 0.001;
 
@@ -76,7 +76,7 @@ public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator, IWorkf
         SnapsToDevicePixels = true;
 
         _gridLayer = new GridLayer(this) { IsHitTestVisible = false };
-        _rulerLayer = new RulerLayer(this) { IsHitTestVisible = false };
+        _rulerLayer = new RulerLayer(this) { IsHitTestVisible = false, Name = "PART_RulerOverlay" };
         Panel.SetZIndex(_rulerLayer, 100);
 
         Children.Add(_gridLayer);
@@ -133,9 +133,6 @@ public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator, IWorkf
 
     /// <inheritdoc />
     public double RulerBand => RulerThickness;
-
-    /// <inheritdoc />
-    public object? RulerOverlay => _rulerLayer;
 
     private static void OnVisualPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {

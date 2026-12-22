@@ -793,22 +793,109 @@ public sealed class WorkflowSurfaceBehavior
         EnsureRulerOverlayHosted(state);
     }
 
-    // 刻度层挂进 ScrollViewer 模板根：排在内容呈现器之后、两根滚动条之前，尺寸随 ScrollViewer 而不是画布。
-    // 模板里找不到预期槽位时退回装饰器自己的子级，保持原来的外挂形态。
+    private const string RulerOverlayPartName = "PART_RulerOverlay";
+
+    // 刻度层由适配器按视觉树里的约定名找出，挂进 ScrollViewer 模板根（内容呈现器之后、滚动条之前）；
+    // 找不到槽位时裁剪到滚动条以外的视口区域兜底；连约定名都没有时裁剪装饰器本身兜底。
     private static void EnsureRulerOverlayHosted(SurfaceState state)
     {
-        if (state.Grid is not IWorkflowGridDecoratorOverlay { RulerOverlay: VisualElement ruler }
-            || state.Scroll is not VisualScrollViewer viewer)
+        var viewer = state.Scroll as VisualScrollViewer;
+        var decorator = state.Grid;
+        var ruler = viewer is not null && decorator is not null ? FindRulerOverlay(decorator) : null;
+        if (!ReferenceEquals(state.RulerOverlay, ruler))
         {
+            RestoreRulerClip(state);
+            state.RulerOverlay = ruler;
+        }
+
+        if (viewer is null || decorator is null)
+        {
+            RestoreRulerClip(state);
+            return;
+        }
+
+        if (ruler is null)
+        {
+            ApplyRulerFallbackClip(state, viewer, decorator);
             return;
         }
 
         if (TryHostRulerOverlay(viewer, ruler))
         {
+            RestoreRulerClip(state);
             return;
         }
 
-        RestoreRulerOverlay(state.Grid, ruler);
+        RestoreRulerOverlay(decorator, ruler);
+        ApplyRulerFallbackClip(state, viewer, ruler);
+    }
+
+    private static VisualElement? FindRulerOverlay(VisualElement decorator)
+        => FindRulerOverlayIn(decorator);
+
+    private static VisualElement? FindRulerOverlayIn(VisualElement node)
+    {
+        foreach (var child in node.Children)
+        {
+            if (child is not VisualElement element)
+            {
+                continue;
+            }
+
+            if (element is VisualScrollContentPresenter)
+            {
+                continue;
+            }
+
+            if (string.Equals(element.Name, RulerOverlayPartName, StringComparison.Ordinal))
+            {
+                return element;
+            }
+
+            if (FindRulerOverlayIn(element) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
+    private static void ApplyRulerFallbackClip(SurfaceState state, VisualScrollViewer viewer, VisualElement target)
+    {
+        if (!ReferenceEquals(state.ClippedRulerFallback, target))
+        {
+            RestoreRulerClip(state);
+            state.ClippedRulerFallback = target;
+            state.SavedRulerClip = target.Clip;
+        }
+
+        if (viewer.Bounds.Width <= 0f || viewer.Bounds.Height <= 0f)
+        {
+            return;
+        }
+
+        var (vertical, horizontal) = MeasureScrollBars(state);
+        var width = MathF.Max(0f, viewer.Bounds.Width - (float)vertical);
+        var height = MathF.Max(0f, viewer.Bounds.Height - (float)horizontal);
+        if (width <= 0f || height <= 0f)
+        {
+            return;
+        }
+
+        var origin = target.PointFromSurface(viewer.PointToSurface(new DrawingPointF(0f, 0f)));
+        target.Clip = new System.Drawing.RectangleF(origin.X, origin.Y, width, height);
+    }
+
+    private static void RestoreRulerClip(SurfaceState state)
+    {
+        if (state.ClippedRulerFallback is { } target)
+        {
+            target.Clip = state.SavedRulerClip;
+        }
+
+        state.ClippedRulerFallback = null;
+        state.SavedRulerClip = null;
     }
 
     private static bool TryHostRulerOverlay(VisualScrollViewer viewer, VisualElement ruler)
@@ -2334,6 +2421,11 @@ public sealed class WorkflowSurfaceBehavior
         public WorkflowInfoOverlay? Info { get; set; }
 
         public VisualElement? PressSource => Parts.Get<VisualElement>(WorkflowSurfacePart.PointerPressSource);
+
+        // 刻度层由适配器在装饰器视觉树里按约定名找出来托管；找不到模板槽位时退回裁剪兜底。
+        public VisualElement? RulerOverlay { get; set; }
+        public VisualElement? ClippedRulerFallback { get; set; }
+        public System.Drawing.RectangleF? SavedRulerClip { get; set; }
 
         public Wf.ITreeComponent? Tree { get; set; }
 

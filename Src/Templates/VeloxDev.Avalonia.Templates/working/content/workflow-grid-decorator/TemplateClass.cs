@@ -19,7 +19,7 @@ namespace TemplateNamespace;
 /// and the ruler overlay (hit-test transparent; the surface behavior hosts it inside
 /// the scroll viewer, below its scroll bars).
 /// </summary>
-public sealed class TemplateClass : Panel, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay
+public sealed class TemplateClass : Panel, IWorkflowGridDecorator
 {
     private const double MajorLineEpsilon = 0.001;
 
@@ -72,7 +72,7 @@ public sealed class TemplateClass : Panel, IWorkflowGridDecorator, IWorkflowGrid
         ClipToBounds = true;
 
         _gridLayer = new GridLayer(this) { IsHitTestVisible = false };
-        _rulerLayer = new RulerLayer(this) { IsHitTestVisible = false, ZIndex = 100 };
+        _rulerLayer = new RulerLayer(this) { IsHitTestVisible = false, ZIndex = 100, Name = "PART_RulerOverlay" };
 
         Children.Add(_gridLayer);
         Children.Add(_rulerLayer);
@@ -122,9 +122,6 @@ public sealed class TemplateClass : Panel, IWorkflowGridDecorator, IWorkflowGrid
 
     /// <inheritdoc />
     public double RulerBand => RulerThickness;
-
-    /// <inheritdoc />
-    public object? RulerOverlay => _rulerLayer;
 
     private static void OnVisualPropertyChanged(TemplateClass decorator, AvaloniaPropertyChangedEventArgs e)
     {
