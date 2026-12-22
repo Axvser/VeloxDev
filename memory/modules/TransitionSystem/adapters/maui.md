@@ -55,7 +55,7 @@ Rect   : RectF    (Interpolator.cs:19,20)
 
 ### 2b. Android / iOS 走 Unix 调度器，尚无原生 VSync 帧源
 
-移动端 `OperatingSystem.IsWindows()` 为假、`IsBrowser()` 为假：`PreciseTimerScheduler` 走 Unix 路径（`Monitor.Wait` + `PreciseSleep`），若移动端 AOT/静态链接下 libc `nanosleep` 解析失败则 `PreciseSleep` 回退整毫秒 `Thread.Sleep` + 亚毫秒自旋；不会调用 kernel32。MAUI 适配器当前只编译 `net10.0` 与 `net10.0-windows10.0.19041.0` 两档，没有 Android/iOS TFM，未接 `Choreographer` / `CADisplayLink` 原生帧源（后台挂起与 VSync 对齐属于后续独立批次）。
+移动端 `OperatingSystem.IsWindows()` 为假、`IsBrowser()` 为假：`PreciseTimerScheduler` 走 Unix 路径（`Monitor.Wait` + `PreciseSleep`），若移动端 AOT/静态链接下 libc `nanosleep` 解析失败则 `PreciseSleep` 回退高分辨率可等待定时器或整毫秒 `Thread.Sleep`；不会调用 kernel32。MAUI 适配器当前只编译 `net10.0` 与 `net10.0-windows10.0.19041.0` 两档，没有 Android/iOS TFM，未接 `Choreographer` / `CADisplayLink` 原生帧源（后台挂起与 VSync 对齐属于后续独立批次）。
 
 ### 3. 等待线程必须取自 `affinity.ThreadFor(target)`
 

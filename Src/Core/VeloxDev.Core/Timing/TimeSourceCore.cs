@@ -41,6 +41,11 @@ public static class TimeConversion
         => (long)(milliseconds * ticksPerSecond / 1000.0);
 }
 
+internal interface ICoherentTimeSource
+{
+    (long Epoch, long Ticks) ReadCoherentSample();
+}
+
 /// <summary>
 /// The default time source: an absolute virtual timeline — where it is, how fast it is moving, and the gate that
 /// parks its consumers while it is paused.
@@ -64,12 +69,11 @@ public static class TimeConversion
 /// starting a pass on one consumer cannot move any other.
 /// </para>
 /// <para>
-/// Reading the position is lock-free: the coherent fields are published under a sequence counter, and because the
-/// only writers are control calls — pause, resume, rate, seek, and a host's feed report — a reader effectively never
-/// retries. Writing takes the write gate, which no reader ever touches.
+/// Reading the position takes the same short write gate as control calls: the anchor fields are published together
+/// under it, so a reader never observes a half-applied rebase and never spins to retry.
 /// </para>
 /// </remarks>
-public class TimeSourceCore : ITimeSourceControl
+public class TimeSourceCore : ITimeSourceControl, ICoherentTimeSource
 {
     /// <summary>
     /// Playback rates are held as integers scaled by this, so the clock's state is integral throughout. Four
@@ -84,9 +88,6 @@ public class TimeSourceCore : ITimeSourceControl
     private readonly object _writeGate = new();
 
     private readonly long _origin;
-
-    /// <summary>Even when stable, odd while a writer is halfway through publishing.</summary>
-    private long _version;
 
     /// <summary>
     /// Bumped once per rebase. The sequence counter above is bumped twice per write to bracket it, so it cannot
@@ -434,28 +435,18 @@ public class TimeSourceCore : ITimeSourceControl
     {
         get
         {
-            var spin = new SpinWait();
-            while (true)
+            lock (_writeGate)
             {
-                var before = Volatile.Read(ref _version);
-                if ((before & 1) != 0)
-                {
-                    spin.SpinOnce(); // a writer is halfway through publishing
-                    continue;
-                }
-
-                var virtualTicks = Volatile.Read(ref _anchorVirtual);
-                var anchorReal = Volatile.Read(ref _anchorReal);
-                var speed = Volatile.Read(ref _speed);
-
-                if (Volatile.Read(ref _version) != before)
-                {
-                    spin.SpinOnce(); // torn: the fields came from either side of a write
-                    continue;
-                }
-
-                return Advance(virtualTicks, _nowStamp() - anchorReal, speed);
+                return Advance(_anchorVirtual, _nowStamp() - _anchorReal, _speed);
             }
+        }
+    }
+
+    (long Epoch, long Ticks) ICoherentTimeSource.ReadCoherentSample()
+    {
+        lock (_writeGate)
+        {
+            return (_epoch, Advance(_anchorVirtual, _nowStamp() - _anchorReal, _speed));
         }
     }
 
@@ -528,15 +519,13 @@ public class TimeSourceCore : ITimeSourceControl
             position = Advance(virtualTicks, realNow - anchorReal, current);
         }
 
-        Interlocked.Increment(ref _version); // odd: readers retry
         Volatile.Write(ref _anchorVirtual, position);
         Volatile.Write(ref _anchorReal, realNow);
         if (speed is not null) Volatile.Write(ref _speed, speed.Value);
         if (rate is not null) Volatile.Write(ref _rate, rate.Value);
 
-        // Inside the brackets, and under the write gate: a consumer must never observe a new epoch alongside the
+        // Under the write gate, together with the fields above: a consumer never observes a new epoch alongside the
         // fields of the previous one.
         Interlocked.Increment(ref _epoch);
-        Interlocked.Increment(ref _version); // even: stable
     }
 }

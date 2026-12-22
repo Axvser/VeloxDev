@@ -126,6 +126,7 @@ public class CommandEventArgs(
     private const int TerminalCanceled = 3;
     private const int CancelEmittedFlag = 4;
     private const int TypedParameterFlag = 8;
+    private const int CancelWaiterFlag = 16;
     private int _terminalState;
 
     // 泛型子类是否有类型化参数：塞进终态字的常量位，避免为布尔字段多占一个对齐槽。
@@ -156,16 +157,48 @@ public class CommandEventArgs(
 
     internal void MarkCancelEmitted()
     {
+        var previous = OrTerminalState(CancelEmittedFlag);
+        if ((previous & CancelWaiterFlag) != 0)
+        {
+            lock (this)
+            {
+                Monitor.PulseAll(this);
+            }
+        }
+    }
+
+    internal bool IsCancelEmitted => (Volatile.Read(ref _terminalState) & CancelEmittedFlag) != 0;
+
+    // 等待 Canceled 投递标记置位：用 Monitor 阻塞等待，不自旋。
+    internal void WaitForCancelEmitted()
+    {
+        if (!IsCancelClaimed || IsCancelEmitted)
+            return;
+
+        OrTerminalState(CancelWaiterFlag);
+        if (IsCancelEmitted)
+            return;
+
+        lock (this)
+        {
+            while (!IsCancelEmitted)
+            {
+                Monitor.Wait(this);
+            }
+        }
+    }
+
+    private int OrTerminalState(int flags)
+    {
         int current, updated;
         do
         {
             current = Volatile.Read(ref _terminalState);
-            updated = current | CancelEmittedFlag;
+            updated = current | flags;
         }
         while (Interlocked.CompareExchange(ref _terminalState, updated, current) != current);
+        return current;
     }
-
-    internal bool IsCancelEmitted => (Volatile.Read(ref _terminalState) & CancelEmittedFlag) != 0;
 
     // 恰好收尾一次。没有等的人在时是空操作。
     internal void Complete(CommandOutcome outcome, Exception? exception, object? result = null)

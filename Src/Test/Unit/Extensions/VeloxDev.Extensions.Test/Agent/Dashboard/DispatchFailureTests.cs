@@ -102,6 +102,7 @@ public class DispatchFailureTests
     private sealed class SingleThreadContext : SynchronizationContext, IDisposable
     {
         private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = [];
+        private readonly ManualResetEventSlim _started = new(false);
 
         public int ThreadId { get; private set; }
 
@@ -116,7 +117,7 @@ public class DispatchFailureTests
             })
             { IsBackground = true, Name = "dispatch-failure-context" };
             thread.Start();
-            SpinWait.SpinUntil(() => ThreadId != 0, TimeSpan.FromSeconds(5));
+            _started.Wait(TimeSpan.FromSeconds(5));
         }
 
         public override void Post(SendOrPostCallback d, object? state) => _queue.Add((d, state));
