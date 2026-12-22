@@ -85,13 +85,16 @@ public abstract class CommandPipeline<TParam, TResult> :
     private readonly Queue<CommandEventArgs<TParam, TResult>> _pendingQueue = new();
     // HashSet 而非 List：OnExecutionCompleted 按项摘除，是热路径；顺序无关紧要。
     private readonly HashSet<CommandEventArgs<TParam, TResult>> _active = [];
+    // 外部取消（Interrupt/Clear）与执行体竞争时，为该次执行建立的串行事件 lane；
+    // 只在取消冷路径出现，由 _stateLock 保护，正常完成路径不分配也不查表。
+    private Dictionary<CommandEventArgs<TParam, TResult>, ExecutionEventLane>? _eventLanes;
 
     private int _maxConcurrency;
     // 已接受但未结束的执行数（含排队与在跑）。IsBusy 只读它，避免两个 Count 之间出现「都不忙」的假窗口。
     private int _busyCount;
     // 测试用：在「出队 → 进 active」之间停顿，锁定交接窗口。仅 Debug 构建调用（见 OnPendingActivation）。
     internal Action? PendingActivationBarrier;
-    // CanExecuteCore 在锁外读它，LockCoreAsync/UnlockAsync 在锁内写：volatile 是这两条路径的配对。
+    // CanExecuteCore 在锁外读它，LockAsync/UnlockAsync/InterruptAsync/ClearAsync 在锁内写。
     private volatile bool _isForceLocked = false;
     // 串行化队列排空的所有权：持锁读写；排空期间同步完成会重入，外层循环负责继续推进。
     private bool _drainingPending;
@@ -220,6 +223,18 @@ public abstract class CommandPipeline<TParam, TResult> :
         CommandEventType.Failed => _failedTyped,
         CommandEventType.Canceled => _canceledTyped,
         _ => _exitedTyped,
+    };
+
+    private CommandEventHandler? UntypedHandlerFor(CommandEventType type) => type switch
+    {
+        CommandEventType.Created => Created,
+        CommandEventType.Enqueued => Enqueued,
+        CommandEventType.Dequeued => Dequeued,
+        CommandEventType.Started => Started,
+        CommandEventType.Completed => Completed,
+        CommandEventType.Failed => Failed,
+        CommandEventType.Canceled => Canceled,
+        _ => Exited,
     };
 
     private void InvokeTyped(CommandEventHandler<TParam, TResult> handler, CommandEventArgs<TParam, TResult> args)
@@ -363,6 +378,84 @@ public abstract class CommandPipeline<TParam, TResult> :
             public void UnsafeOnCompleted(Action continuation) => OnCompleted(continuation);
 
             public T GetResult() => _task.GetAwaiter().GetResult();
+        }
+    }
+
+    private readonly struct LaneEvent
+    {
+        public readonly CommandEventHandler? Handler;
+        public readonly CommandEventHandler<TParam, TResult>? TypedHandler;
+        public readonly CommandEventArgs<TParam, TResult> Args;
+
+        public LaneEvent(
+            CommandEventHandler? handler,
+            CommandEventHandler<TParam, TResult>? typedHandler,
+            CommandEventArgs<TParam, TResult> args)
+        {
+            Handler = handler;
+            TypedHandler = typedHandler;
+            Args = args;
+        }
+    }
+
+    // 单次执行的事件串行投递器：FIFO、一次只调一个事件、handler 阻塞只挡住本次执行的后续事件。
+    // 仅在外部取消与执行体竞争时创建，冷路径。
+    private sealed class ExecutionEventLane
+    {
+        private readonly CommandPipeline<TParam, TResult> _owner;
+        private readonly CommandEventArgs<TParam, TResult> _item;
+        private readonly object _gate = new();
+        private readonly Queue<LaneEvent> _queue = new();
+        private bool _scheduled;
+
+        public ExecutionEventLane(CommandPipeline<TParam, TResult> owner, CommandEventArgs<TParam, TResult> item)
+        {
+            _owner = owner;
+            _item = item;
+        }
+
+        public void Enqueue(LaneEvent laneEvent)
+        {
+            var schedule = false;
+            lock (_gate)
+            {
+                _queue.Enqueue(laneEvent);
+                if (!_scheduled)
+                {
+                    _scheduled = true;
+                    schedule = true;
+                }
+            }
+
+            if (schedule)
+                ThreadPool.QueueUserWorkItem(static state => ((ExecutionEventLane)state!).Pump(), this);
+        }
+
+        private void Pump()
+        {
+            while (true)
+            {
+                LaneEvent laneEvent;
+                lock (_gate)
+                {
+                    if (_queue.Count == 0)
+                    {
+                        _scheduled = false;
+                        return;
+                    }
+
+                    laneEvent = _queue.Dequeue();
+                }
+
+                try
+                {
+                    _owner.DispatchLaneEvent(_item, laneEvent);
+                }
+                catch (Exception ex)
+                {
+                    ReportHandlerException(ex);
+                }
+            }
         }
     }
 
@@ -524,20 +617,80 @@ public abstract class CommandPipeline<TParam, TResult> :
     }
 
     // 终态事件（Completed/Failed/Canceled）唯一：谁先经 TryClaimTerminal 抢到谁投递，
-    // 后到的静默放弃。Interrupt/Clear 先在锁内抢终态再在锁外走 EmitCanceled。
+    // 后到的静默放弃。Interrupt/Clear 走 TryClaimExternalCancel + 串行事件 lane。
     private void RaiseCanceled(CommandEventArgs<TParam, TResult> item)
     {
         if (item.TryClaimTerminal(CommandEventType.Canceled))
+            RaiseCommandEventAs(Canceled, item, CommandEventType.Canceled);
+    }
+
+    // 预终态事件（Enqueued/Dequeued/Started）：与外部取消的 lane 竞争时，要么在 lane 启动前
+    // 完整跑完，要么看到终态已声明后被抑制，绝不被排到 Canceled 之后。
+    private bool RaisePreTerminalEvent(
+        CommandEventArgs<TParam, TResult> item,
+        CommandEventType type,
+        Exception? ex = null)
+    {
+        var typedHandler = TypedHandlerFor(type);
+        var handler = UntypedHandlerFor(type);
+        if (handler is null && typedHandler is null)
+            return !item.IsFinished;
+
+        while (true)
         {
-            EmitCanceled(item);
+            if (item.IsFinished)
+                return false;
+
+            if (item.TryBeginEventDispatch())
+            {
+                try
+                {
+                    if (item.IsFinished)
+                        return false;
+
+                    RaiseCommandEventAs(handler, item, type, ex);
+                }
+                finally
+                {
+                    item.EndEventDispatch();
+                }
+
+                return true;
+            }
+
+            if (item.IsFinished)
+                return false;
+
+            item.WaitForEventDispatch();
         }
     }
 
-    private void EmitCanceled(CommandEventArgs<TParam, TResult> item)
+    private ExecutionEventLane RegisterEventLaneLocked(CommandEventArgs<TParam, TResult> item)
     {
-        // 先置已投递标记再调用 handler：Canceled 处理器阻塞时，Exited 仍能从另一线程继续。
-        item.MarkCancelEmitted();
-        RaiseCommandEventAs(Canceled, item, CommandEventType.Canceled);
+        var lane = new ExecutionEventLane(this, item);
+        (_eventLanes ??= new()).Add(item, lane);
+        return lane;
+    }
+
+    private void EnqueueLaneEvent(
+        ExecutionEventLane lane,
+        CommandEventArgs<TParam, TResult> item,
+        CommandEventType type,
+        Exception? ex = null)
+    {
+        var typedHandler = TypedHandlerFor(type);
+        var handler = UntypedHandlerFor(type);
+        if (handler is null && typedHandler is null)
+            return;
+
+        lane.Enqueue(new LaneEvent(handler, typedHandler, item.With(type, ex)));
+    }
+
+    private void DispatchLaneEvent(CommandEventArgs<TParam, TResult> item, LaneEvent laneEvent)
+    {
+        // 该次执行若还有预终态事件内联执行中，等它结束后再投递 lane 的下一个事件。
+        item.WaitForEventDispatch();
+        RaiseCommandEvent(laneEvent.Handler, laneEvent.TypedHandler, laneEvent.Args);
     }
 
     /// <summary>Whether an execution with <paramref name="parameter"/> would be accepted right now.</summary>
@@ -946,7 +1099,7 @@ public abstract class CommandPipeline<TParam, TResult> :
         }
         else if (decision == AcceptDecision.Enqueued)
         {
-            RaiseCommandEventAs(Enqueued, item, CommandEventType.Enqueued);
+            RaisePreTerminalEvent(item, CommandEventType.Enqueued);
         }
         else
         {
@@ -959,7 +1112,15 @@ public abstract class CommandPipeline<TParam, TResult> :
     private Task ExecuteCoreAsync(CommandEventArgs<TParam, TResult> item)
     {
         Volatile.Write(ref _startingInProgress, 0);
-        RaiseCommandEventAs(Started, item, CommandEventType.Started);
+        if (item.IsFinished)
+            return FinishExecution(item, CommandOutcome.Canceled, null, default!);
+
+        if (!RaisePreTerminalEvent(item, CommandEventType.Started))
+            return FinishExecution(item, CommandOutcome.Canceled, null, default!);
+
+        item.MarkStartedReached();
+        if (item.IsFinished)
+            return FinishExecution(item, CommandOutcome.Canceled, null, default!);
 
         // 命令体同步完成是最常见路径：非 async 调用、非 async 收尾，热路径零状态机分配。
         if (_resultCommand is not null)
@@ -1092,12 +1253,18 @@ public abstract class CommandPipeline<TParam, TResult> :
         Exception? failure,
         TResult result)
     {
+        var finalOutcome = outcome;
         if (outcome == CommandOutcome.Completed)
         {
             item.SetTypedResult(result);
             if (item.TryClaimTerminal(CommandEventType.Completed))
             {
                 RaiseCommandEventAs(Completed, item, CommandEventType.Completed);
+            }
+            else if (item.IsExternalCancel)
+            {
+                finalOutcome = CommandOutcome.Canceled;
+                result = default!;
             }
         }
         else if (outcome == CommandOutcome.Canceled)
@@ -1110,9 +1277,15 @@ public abstract class CommandPipeline<TParam, TResult> :
             {
                 RaiseCommandEventAs(Failed, item, CommandEventType.Failed, failure);
             }
+            else if (item.IsExternalCancel)
+            {
+                finalOutcome = CommandOutcome.Canceled;
+                failure = null;
+                result = default!;
+            }
         }
 
-        return FinishExecution(item, outcome, failure, result);
+        return FinishExecution(item, finalOutcome, failure, result);
     }
 
     private Task FinishExecution(
@@ -1180,20 +1353,31 @@ public abstract class CommandPipeline<TParam, TResult> :
 
         bool hasPending;
         bool locked;
+        ExecutionEventLane? exitLane = null;
         try
         {
             _active.Remove(item);
             Interlocked.Decrement(ref _busyCount);
             hasPending = _pendingQueue.Count > 0;
             locked = _isForceLocked;
+            if (_eventLanes is not null && _eventLanes.TryGetValue(item, out var lane))
+            {
+                _eventLanes.Remove(item);
+                exitLane = lane;
+            }
         }
         finally
         {
             _stateLock.Release();
         }
 
-        item.WaitForCancelEmitted();
-        RaiseCommandEventAs(Exited, item, CommandEventType.Exited);
+        if (item.HasStartedReached)
+        {
+            if (exitLane is not null)
+                EnqueueLaneEvent(exitLane, item, CommandEventType.Exited);
+            else
+                RaiseCommandEventAs(Exited, item, CommandEventType.Exited);
+        }
 
         if (hasPending && !locked)
         {
@@ -1212,6 +1396,7 @@ public abstract class CommandPipeline<TParam, TResult> :
             try
             {
                 _active.Remove(item);
+                _eventLanes?.Remove(item);
             }
             finally
             {
@@ -1228,6 +1413,7 @@ public abstract class CommandPipeline<TParam, TResult> :
             try
             {
                 _active.Remove(item);
+                _eventLanes?.Remove(item);
             }
             finally
             {
@@ -1329,8 +1515,12 @@ public abstract class CommandPipeline<TParam, TResult> :
 
             foreach (var it in _active)
             {
-                if (it.TryClaimTerminal(CommandEventType.Canceled))
+                if (it.TryClaimExternalCancel())
+                {
+                    var lane = RegisterEventLaneLocked(it);
+                    EnqueueLaneEvent(lane, it, CommandEventType.Canceled);
                     (activeToCancel ??= []).Add(it);
+                }
             }
             _active.Clear();
         }
@@ -1343,7 +1533,6 @@ public abstract class CommandPipeline<TParam, TResult> :
         {
             foreach (var it in activeToCancel)
             {
-                EmitCanceled(it);
                 try
                 {
                     it.Cts?.Cancel();
@@ -1387,8 +1576,12 @@ public abstract class CommandPipeline<TParam, TResult> :
 
             foreach (var it in _active)
             {
-                if (it.TryClaimTerminal(CommandEventType.Canceled))
+                if (it.TryClaimExternalCancel())
+                {
+                    var lane = RegisterEventLaneLocked(it);
+                    EnqueueLaneEvent(lane, it, CommandEventType.Canceled);
                     (activeToCancel ??= []).Add(it);
+                }
             }
             _active.Clear();
 
@@ -1396,7 +1589,12 @@ public abstract class CommandPipeline<TParam, TResult> :
             {
                 var item = _pendingQueue.Dequeue();
                 Interlocked.Decrement(ref _busyCount);
-                item.TryClaimTerminal(CommandEventType.Canceled);
+                if (item.TryClaimExternalCancel())
+                {
+                    var lane = new ExecutionEventLane(this, item);
+                    EnqueueLaneEvent(lane, item, CommandEventType.Dequeued);
+                    EnqueueLaneEvent(lane, item, CommandEventType.Canceled);
+                }
                 (pendingToCancel ??= []).Add(item);
             }
         }
@@ -1409,12 +1607,6 @@ public abstract class CommandPipeline<TParam, TResult> :
         {
             foreach (var it in pendingToCancel)
             {
-                RaiseCommandEventAs(Dequeued, it, CommandEventType.Dequeued);
-            }
-
-            foreach (var it in pendingToCancel)
-            {
-                EmitCanceled(it);
                 it.Cts?.Cancel();
                 it.TakeCts()?.Dispose();
                 it.CompleteTyped(CommandOutcome.Canceled, null, default!);
@@ -1425,7 +1617,6 @@ public abstract class CommandPipeline<TParam, TResult> :
         {
             foreach (var it in activeToCancel)
             {
-                EmitCanceled(it);
                 try
                 {
                     it.Cts?.Cancel();
@@ -1520,7 +1711,7 @@ public abstract class CommandPipeline<TParam, TResult> :
             return;
         }
 
-        RaiseCommandEventAs(Dequeued, item, CommandEventType.Dequeued);
+        RaisePreTerminalEvent(item, CommandEventType.Dequeued);
 
         if (item.IsFinished)
         {
@@ -1647,6 +1838,7 @@ public abstract class CommandPipeline<TParam, TResult> :
     private void DrainPendingOnDispose()
     {
         var disposed = new ObjectDisposedException(GetType().FullName);
+        _eventLanes?.Clear();
         while (_pendingQueue.Count > 0)
         {
             var item = _pendingQueue.Dequeue();

@@ -153,9 +153,11 @@ public class VeloxCommandControlTests
 
         await command.ClearAsync();
 
+        // Clear 不再内联调用 handler：事件由各自执行的串行 lane 异步投递。
+        await CommandTestKit.WaitUntilAsync(() => recorder.Of(CommandEventType.Dequeued).Length == 2);
         Assert.HasCount(2, recorder.Of(CommandEventType.Dequeued), "each cleared queued call is dequeued before it is cancelled");
 
-        // 等到正在跑的那个真正收尾：它的第二次 Canceled 也在那之前发完，这样计数就没有竞态。
+        await CommandTestKit.WaitUntilAsync(() => recorder.Of(CommandEventType.Canceled).Length >= 3);
         await CommandTestKit.WaitUntilAsync(() => recorder.ExitCount >= 1);
         Assert.HasCount(3, recorder.Of(CommandEventType.Canceled),
             "one cancel per queued call, plus one for the running one - Clear and its body both want to report it, the first wins");

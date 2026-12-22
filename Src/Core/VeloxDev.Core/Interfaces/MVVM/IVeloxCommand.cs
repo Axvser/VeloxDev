@@ -20,7 +20,7 @@ namespace VeloxDev.MVVM
         /// <summary>Raised when an execution fails with an exception.</summary>
         public event CommandEventHandler? Failed;
 
-        /// <summary>Raised when an execution leaves the pipeline, however it ended.</summary>
+        /// <summary>Raised after a started execution leaves the pipeline, however it ended.</summary>
         public event CommandEventHandler? Exited;
 
         /// <summary>Raised when an execution is queued waiting for a free slot.</summary>
@@ -39,9 +39,17 @@ namespace VeloxDev.MVVM
         public void Notify();
 
         /// <summary>Cancels every running execution and drops every queued one.</summary>
+        /// <remarks>
+        /// Events of one execution are delivered in strict order on its own dispatch lane. This call returns after
+        /// committing cancellation and scheduling events, without waiting for handlers.
+        /// </remarks>
         public void Clear();
 
         /// <summary>Cancels the running executions, leaving the queue in place.</summary>
+        /// <remarks>
+        /// Events of one execution are delivered in strict order on its own dispatch lane. This call returns after
+        /// committing cancellation and scheduling events, without waiting for handlers.
+        /// </remarks>
         public void Interrupt();
 
         /// <summary>Starts any queued work when the command is not locked.</summary>

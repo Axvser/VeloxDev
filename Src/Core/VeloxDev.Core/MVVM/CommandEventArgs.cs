@@ -120,13 +120,15 @@ public class CommandEventArgs(
         return Interlocked.CompareExchange(ref _completionSlot, value, CompletionWaiting) == CompletionWaiting;
     }
 
-    // 终态所有权：低两位记唯一的终态事件（0=未定），高位记 Canceled 是否已经投递。
+    // 终态所有权：低两位记唯一的终态事件（0=未定）。
     // 终态只能有一个声明者，杜绝 Canceled 晚于 Completed 或在终态事件上互相覆盖。
     private const int TerminalMask = 3;
     private const int TerminalCanceled = 3;
-    private const int CancelEmittedFlag = 4;
+    private const int EventBusyFlag = 4;
     private const int TypedParameterFlag = 8;
-    private const int CancelWaiterFlag = 16;
+    private const int EventBusyWaiterFlag = 16;
+    private const int ExternalCancelFlag = 32;
+    private const int StartedReachedFlag = 64;
     private int _terminalState;
 
     // 泛型子类是否有类型化参数：塞进终态字的常量位，避免为布尔字段多占一个对齐槽。
@@ -147,18 +149,56 @@ public class CommandEventArgs(
         if (terminal == 0)
             return false;
 
-        var expected = Volatile.Read(ref _terminalState) & TypedParameterFlag;
-        return Interlocked.CompareExchange(ref _terminalState, expected | terminal, expected) == expected;
+        var current = Volatile.Read(ref _terminalState);
+        if ((current & TerminalMask) != 0)
+            return false;
+
+        var updated = (current & ~TerminalMask) | terminal;
+        return Interlocked.CompareExchange(ref _terminalState, updated, current) == current;
+    }
+
+    // Interrupt/Clear 抢占取消终态时同时立起外部取消标记，收尾线程据此把 Exited 排进对应事件 lane。
+    internal bool TryClaimExternalCancel()
+    {
+        var current = Volatile.Read(ref _terminalState);
+        if ((current & TerminalMask) != 0)
+            return false;
+
+        var updated = (current & ~TerminalMask) | TerminalCanceled | ExternalCancelFlag;
+        return Interlocked.CompareExchange(ref _terminalState, updated, current) == current;
     }
 
     internal bool IsFinished => (Volatile.Read(ref _terminalState) & TerminalMask) != 0;
 
-    internal bool IsCancelClaimed => (Volatile.Read(ref _terminalState) & TerminalMask) == TerminalCanceled;
+    internal bool IsExternalCancel => (Volatile.Read(ref _terminalState) & ExternalCancelFlag) != 0;
 
-    internal void MarkCancelEmitted()
+    internal void MarkStartedReached() => OrTerminalState(StartedReachedFlag);
+
+    internal bool HasStartedReached => (Volatile.Read(ref _terminalState) & StartedReachedFlag) != 0;
+
+    // 预终态事件（Enqueued/Dequeued/Started）与外部取消竞争时用 EventBusy 串行化：
+    // 事件要么在 Canceled lane 启动前完整跑完，要么看到终态已抢先声明而被抑制。
+    internal bool TryBeginEventDispatch()
     {
-        var previous = OrTerminalState(CancelEmittedFlag);
-        if ((previous & CancelWaiterFlag) != 0)
+        var current = Volatile.Read(ref _terminalState);
+        if ((current & (TerminalMask | EventBusyFlag)) != 0)
+            return false;
+
+        var updated = current | EventBusyFlag;
+        return Interlocked.CompareExchange(ref _terminalState, updated, current) == current;
+    }
+
+    internal void EndEventDispatch()
+    {
+        int current, updated;
+        do
+        {
+            current = Volatile.Read(ref _terminalState);
+            updated = current & ~EventBusyFlag;
+        }
+        while (Interlocked.CompareExchange(ref _terminalState, updated, current) != current);
+
+        if ((current & EventBusyWaiterFlag) != 0)
         {
             lock (this)
             {
@@ -167,21 +207,18 @@ public class CommandEventArgs(
         }
     }
 
-    internal bool IsCancelEmitted => (Volatile.Read(ref _terminalState) & CancelEmittedFlag) != 0;
-
-    // 等待 Canceled 投递标记置位：用 Monitor 阻塞等待，不自旋。
-    internal void WaitForCancelEmitted()
+    internal void WaitForEventDispatch()
     {
-        if (!IsCancelClaimed || IsCancelEmitted)
+        if ((Volatile.Read(ref _terminalState) & EventBusyFlag) == 0)
             return;
 
-        OrTerminalState(CancelWaiterFlag);
-        if (IsCancelEmitted)
+        OrTerminalState(EventBusyWaiterFlag);
+        if ((Volatile.Read(ref _terminalState) & EventBusyFlag) == 0)
             return;
 
         lock (this)
         {
-            while (!IsCancelEmitted)
+            while ((Volatile.Read(ref _terminalState) & EventBusyFlag) != 0)
             {
                 Monitor.Wait(this);
             }

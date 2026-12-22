@@ -131,11 +131,11 @@
 | 1 | `CommandEventType.cs` 的 `CommandEventType` | 没有值可用 |
 | 2 | `CommandPipeline{TParam,TResult}.cs` 的 `event CommandEventHandler?`（另有强类型那些显式实现） | 无处发 |
 | 3 | `Src/Core/VeloxDev.Core/Interfaces/MVVM/IVeloxCommand.cs` 的事件声明 | **绑定侧永远看不到** —— 生成的属性类型是 `IVeloxCommand`（`CommandWriter.AppendProperty`） |
-| 4 | 实际的 `RaiseCommandEvent(...)` 调用点（`ExecuteCore`、`CompleteAccept`、`AfterBody`、`OnExecutionCompleted`、`InterruptAsyncSlow`、`ClearAsyncSlow`、`TryStartPendingAsync` 等） | 事件声明了但永不触发 |
+| 4 | 实际的 `RaiseCommandEvent(...)` / `RaisePreTerminalEvent(...)` / `EnqueueLaneEvent(...)` 调用点（`ExecuteCore`、`CompleteAccept`、`ExecuteCoreAsync`、`AfterBody`、`OnExecutionCompleted`、`InterruptAsync`、`ClearAsync`、`StartPending` 等） | 事件声明了但永不触发 |
 
-注意**同一个 `CommandEventType` 有多个发射点**：`Canceled` 有**多处** —— `ExecuteCore` 的被锁挡下分支、`ExecuteCoreAsync` 的 catch、`InterruptAsync`、`ClearAsync` 的排队项、`ClearAsync` 的在跑项；`Dequeued` 也有多处 —— `ClearAsync` 排空与 `TryStartPendingAsync` 正常出队。加事件时要决定**所有**语义上该发的点，漏一个就是「某些路径上不发」。
+注意**同一个 `CommandEventType` 有多个发射点**：`Canceled` 有**多处** —— `ExecuteCore` 的被锁挡下分支、`ExecuteCoreAsync` 的 catch、`InterruptAsync`、`ClearAsync` 的排队项、`ClearAsync` 的在跑项；`Dequeued` 也有多处 —— `ClearAsync` 排队项入 lane 与 `StartPending` 正常出队。加事件时要决定**所有**语义上该发的点，漏一个就是「某些路径上不发」。
 
-**但 `Canceled` 的多处发射点不等于一次执行会发多条**：`CommandEventArgs.TryClaimTerminal(CommandEventType.Canceled)` 先占唯一终态，抢到才允许投递；`Interrupt`/`Clear` 在 `_stateLock` 内抢并走 `EmitCanceled`（投递后 `MarkCancelEmitted`），命令体侧用 `RaiseCanceled`。加新终态发射点必须经 `TryClaimTerminal`，且投递 Canceled 后调用 `MarkCancelEmitted`。
+**但 `Canceled` 的多处发射点不等于一次执行会发多条**：命令体侧用 `TryClaimTerminal(Canceled)` + `RaiseCanceled` 内联投递；`Interrupt`/`Clear` 在 `_stateLock` 内用 `TryClaimExternalCancel` 抢占终态、登记 `ExecutionEventLane` 并把取消事件入 lane，释放锁后才 `Cts.Cancel()`。加新终态发射点必须经对应 CAS 抢占，并走 `RaisePreTerminalEvent` 或 lane 保持同一次执行严格有序。
 
 **发事件点必须落在锁外**，否则会重新引入死锁（见 [architecture.md](architecture.md) §三）。照 `TryStartPendingAsync` 的写法：锁内只收集，`Release()` 之后才发。
 
@@ -156,7 +156,7 @@
 
 ### 改 `_stateLock` 的持锁范围
 
-见 [architecture.md](architecture.md) §三。规则：**任何用户回调都不许在锁内**。新增一个 `XxxAsync` 控制方法时，照 `InterruptAsync` 与 `ClearAsync`（`CommandPipeline{TParam,TResult}.cs`）的写法：`LockAsync` → 锁内只摘列表 → 出锁后才 `Cancel` + 发事件 → `UnlockAsync`。
+见 [architecture.md](architecture.md) §三。规则：**任何用户回调都不许在锁内**。新增一个 `XxxAsync` 控制方法时，照 `InterruptAsync` 与 `ClearAsync`（`CommandPipeline{TParam,TResult}.cs`）的写法：锁内只改状态、摘列表、登记 lane 并入队事件副本 → 出锁后才 `Cancel` 事件或等待 lane 投递 → 归还借用锁。
 
 ### 与别的模块的联动
 
