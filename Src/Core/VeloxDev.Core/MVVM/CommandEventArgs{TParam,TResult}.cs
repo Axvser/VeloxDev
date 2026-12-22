@@ -80,8 +80,6 @@ public interface IVeloxCommandEvents<TParam, TResult>
 public sealed class CommandEventArgs<TParam, TResult> : CommandEventArgs
 {
     private readonly TParam _typedParameter;
-    private readonly object? _boxedParameter;
-    private readonly bool _hasTypedParameter;
 
     /// <summary>
     /// Creates the stage of an execution that entered through a typed entry point.
@@ -98,7 +96,7 @@ public sealed class CommandEventArgs<TParam, TResult> : CommandEventArgs
         : base(type, ex, cts)
     {
         _typedParameter = parameter;
-        _hasTypedParameter = true;
+        MarkTypedParameter();
     }
 
     private CommandEventArgs(
@@ -108,11 +106,13 @@ public sealed class CommandEventArgs<TParam, TResult> : CommandEventArgs
         CommandEventType type,
         Exception? ex,
         CancellationTokenSource? cts)
-        : base(type, ex, cts)
+        : base(hasTypedParameter ? null : boxedParameter, type, ex, cts)
     {
         _typedParameter = typedParameter;
-        _boxedParameter = boxedParameter;
-        _hasTypedParameter = hasTypedParameter;
+        if (hasTypedParameter)
+        {
+            MarkTypedParameter();
+        }
     }
 
     /// <summary>
@@ -134,7 +134,7 @@ public sealed class CommandEventArgs<TParam, TResult> : CommandEventArgs
     /// <see cref="CommandOutcome.Failed"/> execution rather than an exception at the call site.
     /// </remarks>
     /// <exception cref="System.InvalidCastException">The argument is not a <typeparamref name="TParam"/>.</exception>
-    internal TParam ResolveParameter() => _hasTypedParameter ? _typedParameter : (TParam)_boxedParameter!;
+    internal TParam ResolveParameter() => HasTypedParameter ? _typedParameter : (TParam)base.Parameter!;
 
     /// <summary>The argument the body received, in its own type.</summary>
     /// <inheritdoc cref="ResolveParameter()" path="/exception"/>
@@ -159,7 +159,7 @@ public sealed class CommandEventArgs<TParam, TResult> : CommandEventArgs
     /// <c>object?</c>-shaped entry point, because nothing has established that the boxed value is a
     /// <typeparamref name="TParam"/> yet.
     /// </remarks>
-    public override object? Parameter => _hasTypedParameter ? _typedParameter : _boxedParameter;
+    public override object? Parameter => HasTypedParameter ? (object?)_typedParameter : base.Parameter;
 
     /// <summary>
     /// Projects this instance onto another lifecycle stage, staying in the typed domain.
@@ -176,11 +176,15 @@ public sealed class CommandEventArgs<TParam, TResult> : CommandEventArgs
     /// <c>object?</c>-shaped type, which is the right answer for a handler that arrived through the fallback face.
     /// </remarks>
     public new CommandEventArgs<TParam, TResult> With(CommandEventType newType, Exception? ex = null)
-        => new(_typedParameter, _boxedParameter, _hasTypedParameter, newType, ex ?? Exception, Cts);
+        => new(_typedParameter, HasTypedParameter ? null : base.Parameter, HasTypedParameter, newType, ex ?? Exception, Cts);
 
     // 强类型结果槽。与基类的装箱槽并存：走兜底接口（IVeloxCommandCompletion / IVeloxCommandResult）的调用方
     // 读基类那个，走强类型入口的读这个。With() 的副本同样不带 —— 副本不该能收尾。
-    internal TaskCompletionSource<TypedCompletion<TResult>>? TypedCompletion { get; set; }
+    internal TaskCompletionSource<TypedCompletion<TResult>>? TypedCompletion
+    {
+        get => CompletionSlot as TaskCompletionSource<TypedCompletion<TResult>>;
+        set => CompletionSlot = value;
+    }
 
     // 恰好收尾一次；没有等的人在时是空操作。名字刻意与基类的 Complete 区分 ——
     // TResult = object? 时两者签名会撞，而那是强类型命令最常见的闭合。

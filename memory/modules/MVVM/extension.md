@@ -70,6 +70,8 @@
 
 **错的捷径**：以为「不继承基类就一定编译不过」而手写一套 `OnPropertyChanged` 桩 —— 生成器本就会自举，多写一份反而可能与自举产物撞签名。
 
+**并发写**：生成属性的 setter 是「比较 → 赋值 → 通知」且不加锁，跨线程并发写会出现重复或乱序通知；属性与集合按 UI 线程归属使用，跨线程更新由调用方编组。
+
 ### 3. 「用 `[VeloxProperty]` 的字段初始化器订阅集合」
 
 `_items = []` 直接写字段，绕过 setter，**setter 里的订阅不跑**。补洞的是 getter 侧每次访问都调的 `EnsureSubscribed`（`Analizer.GenerateGetter`）—— 这是官方设计。由此推出一条反直觉结论：
@@ -127,11 +129,11 @@
 | 1 | `CommandEventType.cs` 的 `CommandEventType` | 没有值可用 |
 | 2 | `CommandPipeline{TParam,TResult}.cs` 的 `event CommandEventHandler?`（另有强类型那些显式实现） | 无处发 |
 | 3 | `Src/Core/VeloxDev.Core/Interfaces/MVVM/IVeloxCommand.cs` 的事件声明 | **绑定侧永远看不到** —— 生成的属性类型是 `IVeloxCommand`（`CommandWriter.AppendProperty`） |
-| 4 | 实际的 `RaiseCommandEvent(...)` 调用点（`ExecuteCore`、`ExecuteCoreAsync`、`OnExecutionCompletedAsync`、`InterruptAsync`、`ClearAsync`、`TryStartPendingAsync`） | 事件声明了但永不触发 |
+| 4 | 实际的 `RaiseCommandEvent(...)` 调用点（`ExecuteCore`、`CompleteAccept`、`AfterBody`、`OnExecutionCompleted`、`InterruptAsyncSlow`、`ClearAsyncSlow`、`TryStartPendingAsync` 等） | 事件声明了但永不触发 |
 
 注意**同一个 `CommandEventType` 有多个发射点**：`Canceled` 有**多处** —— `ExecuteCore` 的被锁挡下分支、`ExecuteCoreAsync` 的 catch、`InterruptAsync`、`ClearAsync` 的排队项、`ClearAsync` 的在跑项；`Dequeued` 也有多处 —— `ClearAsync` 排空与 `TryStartPendingAsync` 正常出队。加事件时要决定**所有**语义上该发的点，漏一个就是「某些路径上不发」。
 
-**但 `Canceled` 的多处发射点不等于一次执行会发多条**：`RaiseCanceled` 经 `CommandEventArgs.TryMarkCancelReported()` 去重，**一次执行只发一条，先到的那条胜出**。加新发射点时走 `RaiseCanceled` 而不是直接 `RaiseCommandEventAs(Canceled, …)`。
+**但 `Canceled` 的多处发射点不等于一次执行会发多条**：`CommandEventArgs.TryClaimTerminal(CommandEventType.Canceled)` 先占唯一终态，抢到才允许投递；`Interrupt`/`Clear` 在 `_stateLock` 内抢并走 `EmitCanceled`（投递后 `MarkCancelEmitted`），命令体侧用 `RaiseCanceled`。加新终态发射点必须经 `TryClaimTerminal`，且投递 Canceled 后调用 `MarkCancelEmitted`。
 
 **发事件点必须落在锁外**，否则会重新引入死锁（见 [architecture.md](architecture.md) §三）。照 `TryStartPendingAsync` 的写法：锁内只收集，`Release()` 之后才发。
 
@@ -167,6 +169,5 @@
 
 1. **get-only 的集合 partial 属性**：`GenerateGetter`（`Analizer.GenerateGetter`）只按 `IsNotifyCollectionChanged` 就发 `EnsureSubscribed(_, On{名}CollectionChanged)`，而 `GenerateCollectionMembers` 在 `!HasSetter` 时返回空 —— 于是 handler 有引用无声明。**推断**会编译失败，但未实际编译过该形态。
 2. **`[VeloxCommand]` 标在 `static` 方法上**：`CommandWriter` 不过滤 `IsStatic`（`ReadCommandConfig` 取 `GetMembers().OfType<IMethodSymbol>()`，随后只按特性过滤），生成的是 `command: {方法名}` 方法组赋值。**推断**能编译且行为与实例方法一致，未验证。
-3. **`XxxAsync` 与同步孪生的线程语义**：同步版全是 `_ = XxxAsync()`（`CommandPipeline{TParam,TResult}.cs` 的同步控制方法），会**吞掉**这些控制方法可能抛出的异常。命令体异常被 `ExecuteCoreAsync` 收口，`_stateLock` 相关的失败没有出口 —— 未实测。
-   例：`ChangeSemaphore` 的校验同时放在同步入口与 `ChangeSemaphoreAsync` 两处 —— 只在 async 方法里校验、同步版丢掉 task 的话，越界参数会变成未观察异常、**静默失效**。凡是同步孪生能触达的失败，都不能只写在 async 方法里。
-4. **`ObservableCollectionTracker` 的线程安全**：类注释称「Thread-safe for concurrent getter/setter access」（`ObservableCollectionTracker` 的类注释），`Entry` 内部确实用 `lock (_handlers)`（`Entry.TryAdd` / `Remove`），但 `ConditionalWeakTable.GetOrCreateValue` 与 `CollectionChanged += / -=` 都**不在锁内**（`EnsureSubscribed` / `Unsubscribe`）。**注释与实现之间存在未覆盖的窗口**，未能判定是否有意。
+3. **`XxxAsync` 与同步孪生的线程语义**：同步版经 `ObserveFault` 投递并观察故障，避免未观察异常；调用方仍看不到异常；`ChangeSemaphore` 的越界校验同时留在同步入口与 `ChangeSemaphoreAsync`，两条路径各自抛。
+4. **`ObservableCollectionTracker` 的并发写**：快路径读不可变委托数组快照不取锁；同一 handler 的慢订阅等待在途订阅结束，`Unsubscribe` 与它在 `Entry._gate` 上串行并由版本号撤销过期的订阅，`Unsubscribe` 会移除空闲 `HandlerState`、不持有已卸载的 handler 目标。

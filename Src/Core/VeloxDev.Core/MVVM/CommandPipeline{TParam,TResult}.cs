@@ -27,6 +27,12 @@ using System.Runtime.ExceptionServices;
 /// for you. A subscriber that throws does not disturb the command; subscribe to <see cref="HandlerException"/>
 /// to observe such failures.
 /// </para>
+/// <para>
+/// An execution reports at most one terminal stage among <see cref="Completed"/>,
+/// <see cref="Failed"/> and <see cref="Canceled"/>. When an interruption wins that race, the execution
+/// reports <see cref="Canceled"/> and then <see cref="Exited"/> once the body has actually ended, even if
+/// the body could not observe the cancellation.
+/// </para>
 /// </remarks>
 public abstract class CommandPipeline<TParam, TResult> :
     IVeloxCommand, IVeloxCommandCompletion, IVeloxCommandStatus, IVeloxCommandResult,
@@ -77,7 +83,7 @@ public abstract class CommandPipeline<TParam, TResult> :
     private readonly CancellationTokenSource _disposeCts = new();
     private int _disposed;
     private readonly Queue<CommandEventArgs<TParam, TResult>> _pendingQueue = new();
-    // HashSet 而非 List：OnExecutionCompletedAsync 按项摘除，是热路径；顺序无关紧要。
+    // HashSet 而非 List：OnExecutionCompleted 按项摘除，是热路径；顺序无关紧要。
     private readonly HashSet<CommandEventArgs<TParam, TResult>> _active = [];
 
     private int _maxConcurrency;
@@ -295,6 +301,27 @@ public abstract class CommandPipeline<TParam, TResult> :
     /// </remarks>
     public int PendingCount => _pendingQueue.Count;
 
+    // 只用来把当前线程让回线程池，避免异步任务已完成时 await 在当前线程同步续跑。
+    private readonly struct ThreadPoolHop
+    {
+        public Awaiter GetAwaiter() => default;
+
+        public struct Awaiter : System.Runtime.CompilerServices.ICriticalNotifyCompletion
+        {
+            public bool IsCompleted => false;
+
+            public void OnCompleted(Action continuation)
+                => ThreadPool.UnsafeQueueUserWorkItem(static state => ((Action)state!)(), continuation);
+
+            public void UnsafeOnCompleted(Action continuation)
+                => ThreadPool.UnsafeQueueUserWorkItem(static state => ((Action)state!)(), continuation);
+
+            public void GetResult()
+            {
+            }
+        }
+    }
+
     private static void ReportHandlerException(Exception exception) => CommandDiagnostics.Report(exception);
 
     // 事件默认在管线所在线程上直接发（零额外分配）；只有显式设了 EventContext
@@ -452,15 +479,20 @@ public abstract class CommandPipeline<TParam, TResult> :
         }
     }
 
-    // 一次执行最多报一条 Canceled。Interrupt/Clear 会主动报（及时），命令体随后自己抛出的
-    // OperationCanceledException 还会想再报一条（晚到）—— 后到的被 TryMarkCancelReported 挡掉，
-    // 于是「先到的那条胜出」。不挡的话，按 CommandEventType 计数的 handler 会多数一次。
+    // 终态事件（Completed/Failed/Canceled）唯一：谁先经 TryClaimTerminal 抢到谁投递，
+    // 后到的静默放弃。Interrupt/Clear 先在锁内抢终态再在锁外走 EmitCanceled。
     private void RaiseCanceled(CommandEventArgs<TParam, TResult> item)
     {
-        if (item.TryMarkCancelReported())
+        if (item.TryClaimTerminal(CommandEventType.Canceled))
         {
-            RaiseCommandEventAs(Canceled, item, CommandEventType.Canceled);
+            EmitCanceled(item);
         }
+    }
+
+    private void EmitCanceled(CommandEventArgs<TParam, TResult> item)
+    {
+        RaiseCommandEventAs(Canceled, item, CommandEventType.Canceled);
+        item.MarkCancelEmitted();
     }
 
     /// <summary>Whether an execution with <paramref name="parameter"/> would be accepted right now.</summary>
@@ -489,21 +521,21 @@ public abstract class CommandPipeline<TParam, TResult> :
         => (_canExecute?.Invoke(parameter) ?? true) && !_isForceLocked;
 
     /// <inheritdoc />
-    public void Execute(object? parameter) => _ = ExecuteAsync(parameter);
+    public void Execute(object? parameter) => ObserveFault(ExecuteAsync(parameter));
 
     /// <inheritdoc />
     public void Notify() => RaiseCanExecuteChanged();
 
     /// <inheritdoc />
-    public void Lock() => _ = LockAsync();
+    public void Lock() => ObserveFault(LockAsync());
     /// <inheritdoc />
-    public void Unlock() => _ = UnlockAsync();
+    public void Unlock() => ObserveFault(UnlockAsync());
     /// <inheritdoc />
-    public void Interrupt() => _ = InterruptAsync();
+    public void Interrupt() => ObserveFault(InterruptAsync());
     /// <inheritdoc />
-    public void Clear() => _ = ClearAsync();
+    public void Clear() => ObserveFault(ClearAsync());
     /// <inheritdoc />
-    public void Continue() => _ = ContinueAsync();
+    public void Continue() => ObserveFault(ContinueAsync());
 
     /// <inheritdoc />
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="s"/> is less than 1.</exception>
@@ -516,7 +548,23 @@ public abstract class CommandPipeline<TParam, TResult> :
             throw new ArgumentOutOfRangeException(nameof(s), s, "Semaphore must be >= 1.");
         }
 
-        _ = ChangeSemaphoreAsync(s);
+        ObserveFault(ChangeSemaphoreAsync(s));
+    }
+
+    // 同步门面丢弃任务时不能让故障变成未观察异常；同步完成的路径零分配。
+    private static void ObserveFault(Task task)
+    {
+        if (task.IsCompleted)
+        {
+            if (task.IsFaulted) _ = task.Exception;
+            return;
+        }
+
+        _ = task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     /// <inheritdoc />
@@ -555,25 +603,81 @@ public abstract class CommandPipeline<TParam, TResult> :
     /// The strongly typed counterpart of <see cref="ExecuteAndWaitAsync(object?, CancellationToken)"/>: the
     /// argument and the value both stay in their own types, and neither is boxed on the way through.
     /// </remarks>
-    protected async Task<TResult> ExecuteAndWaitTypedAsync(TParam parameter, CancellationToken cancellationToken)
+    protected Task<TResult> ExecuteAndWaitTypedAsync(TParam parameter, CancellationToken cancellationToken)
+    {
+        if (!cancellationToken.CanBeCanceled)
+            return ExecuteAndWaitTypedWithoutTokenAsync(parameter);
+
+        return ExecuteAndWaitTypedWithTokenAsync(parameter, cancellationToken);
+    }
+
+    private Task<TResult> ExecuteAndWaitTypedWithoutTokenAsync(TParam parameter)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return Task.FromException<TResult>(new ObjectDisposedException(GetType().FullName));
+
+        var sink = new TaskCompletionSource<TypedCompletion<TResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var item = new CommandEventArgs<TParam, TResult>(parameter, CommandEventType.Created) { TypedCompletion = sink };
+        var accepted = ExecuteCore(item);
+
+        if (accepted.IsFaulted)
+            return Task.FromException<TResult>(accepted.Exception!.InnerException ?? accepted.Exception);
+
+        if (accepted.Status != TaskStatus.RanToCompletion)
+            return AwaitAcceptanceThenTypedSinkAsync(accepted, sink);
+
+        if (sink.Task.Status == TaskStatus.RanToCompletion)
+            return UnwrapToTask(sink.Task.Result);
+
+        return AwaitTypedSinkAsync(sink);
+    }
+
+    private async Task<TResult> ExecuteAndWaitTypedWithTokenAsync(TParam parameter, CancellationToken cancellationToken)
     {
         var sink = new TaskCompletionSource<TypedCompletion<TResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // 这个 token 只放弃等待，不取消执行 —— 与装箱那条同一条规矩。
-        using var registration = cancellationToken.CanBeCanceled
-            ? cancellationToken.Register(
-                static state =>
-                {
-                    var (source, token) = ((TaskCompletionSource<TypedCompletion<TResult>>, CancellationToken))state!;
-                    source.TrySetCanceled(token);
-                },
-                (sink, cancellationToken))
-            : default;
+        using var registration = cancellationToken.Register(
+            static state =>
+            {
+                var (source, token) = ((TaskCompletionSource<TypedCompletion<TResult>>, CancellationToken))state!;
+                source.TrySetCanceled(token);
+            },
+            (sink, cancellationToken));
 
         var item = new CommandEventArgs<TParam, TResult>(parameter, CommandEventType.Created) { TypedCompletion = sink };
         await ExecuteCore(item).ConfigureAwait(false);
 
         return Unwrap(await sink.Task.ConfigureAwait(false));
+    }
+
+    private static async Task<TResult> AwaitAcceptanceThenTypedSinkAsync(
+        Task accepted, TaskCompletionSource<TypedCompletion<TResult>> sink)
+    {
+        await accepted.ConfigureAwait(false);
+        return Unwrap(await sink.Task.ConfigureAwait(false));
+    }
+
+    private static async Task<TResult> AwaitTypedSinkAsync(TaskCompletionSource<TypedCompletion<TResult>> sink)
+        => Unwrap(await sink.Task.ConfigureAwait(false));
+
+    private static Task<TResult> UnwrapToTask(in TypedCompletion<TResult> completion)
+    {
+        switch (completion.Outcome)
+        {
+            case CommandOutcome.Completed:
+                return Task.FromResult(completion.Result);
+
+            case CommandOutcome.Failed:
+                return Task.FromException<TResult>(completion.Exception ?? new InvalidOperationException("The execution failed."));
+
+            case CommandOutcome.Canceled:
+                return Task.FromException<TResult>(
+                    new OperationCanceledException("The execution was cancelled before it produced a value."));
+
+            default:
+                return Task.FromException<TResult>(new InvalidOperationException("The command was locked, so the call never ran."));
+        }
     }
 
     /// <summary>
@@ -618,22 +722,55 @@ public abstract class CommandPipeline<TParam, TResult> :
     /// <see cref="Exited"/>, so neither is observable through the events at all.
     /// </remarks>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> fired first.</exception>
-    public async Task<CommandCompletion> ExecuteAndWaitAsync(
+    public Task<CommandCompletion> ExecuteAndWaitAsync(
         object? parameter, CancellationToken cancellationToken = default)
+    {
+        // 默认无 token 的调用不需要注册表，也不需要 async 状态机：直接返回 sink 的任务。
+        if (!cancellationToken.CanBeCanceled)
+            return ExecuteAndWaitWithoutTokenAsync(parameter);
+
+        return ExecuteAndWaitWithTokenAsync(parameter, cancellationToken);
+    }
+
+    private Task<CommandCompletion> ExecuteAndWaitWithoutTokenAsync(object? parameter)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return Task.FromException<CommandCompletion>(new ObjectDisposedException(GetType().FullName));
+
+        var sink = new TaskCompletionSource<CommandCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var item = CommandEventArgs<TParam, TResult>.FromBoxed(parameter, CommandEventType.Created);
+        item.Completion = sink;
+        var accepted = ExecuteCore(item);
+
+        if (accepted.Status == TaskStatus.RanToCompletion)
+            return sink.Task;
+        if (accepted.IsFaulted)
+            return Task.FromException<CommandCompletion>(accepted.Exception!.InnerException ?? accepted.Exception);
+
+        return AwaitAcceptanceThenSinkAsync(accepted, sink);
+    }
+
+    private static async Task<CommandCompletion> AwaitAcceptanceThenSinkAsync(
+        Task accepted, TaskCompletionSource<CommandCompletion> sink)
+    {
+        await accepted.ConfigureAwait(false);
+        return await sink.Task.ConfigureAwait(false);
+    }
+
+    private async Task<CommandCompletion> ExecuteAndWaitWithTokenAsync(
+        object? parameter, CancellationToken cancellationToken)
     {
         var sink = new TaskCompletionSource<CommandCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // 这个 token 只放弃等待，不取消执行 —— 取消执行是 Interrupt / Clear 的职责，
         // 它们会连带清空整个命令，不该由一次调用的 token 触发。
-        using var registration = cancellationToken.CanBeCanceled
-            ? cancellationToken.Register(
-                static state =>
-                {
-                    var (source, token) = ((TaskCompletionSource<CommandCompletion>, CancellationToken))state!;
-                    source.TrySetCanceled(token);
-                },
-                (sink, cancellationToken))
-            : default;
+        using var registration = cancellationToken.Register(
+            static state =>
+            {
+                var (source, token) = ((TaskCompletionSource<CommandCompletion>, CancellationToken))state!;
+                source.TrySetCanceled(token);
+            },
+            (sink, cancellationToken));
 
         var item = CommandEventArgs<TParam, TResult>.FromBoxed(parameter, CommandEventType.Created);
         item.Completion = sink;
@@ -665,11 +802,10 @@ public abstract class CommandPipeline<TParam, TResult> :
     }
 
     // ExecuteAsync 与 ExecuteAndWaitAsync 的唯一差别，就是有没有一个在等结果的 sink.
-    private async Task ExecuteCore(CommandEventArgs<TParam, TResult> item)
+    private Task ExecuteCore(CommandEventArgs<TParam, TResult> item)
     {
-        // 先于 Created 与 Cts 分配：Dispose 之后的调用不该留下一个没人释放的取消源。
         if (Volatile.Read(ref _disposed) != 0)
-            throw new ObjectDisposedException(GetType().FullName);
+            return Task.FromException(new ObjectDisposedException(GetType().FullName));
 
         if (_isCtsNeeded)
         {
@@ -678,42 +814,90 @@ public abstract class CommandPipeline<TParam, TResult> :
 
         RaiseCommandEvent(Created, _createdTyped, item);
 
-        // 锁内只推进状态；事件与命令体的启动一律挪到 Release() 之后。
-        // 尤其不能让 ExecuteCoreAsync 在锁内起跑 —— 它在第一个 await 之前就会同步发出 Started。
-        var forceLocked = false;
-        var enqueued = false;
-        var startNow = false;
+        // 无竞争路径同步拿锁：避免 async 状态机（Debug 构建下是堆分配）并缩短热路径。
+        if (Volatile.Read(ref _disposed) == 0 && _stateLock.Wait(0))
+        {
+            AcceptDecision decision;
+            try
+            {
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    _stateLock.Release();
+                    item.TakeCts()?.Dispose();
+                    return Task.FromException(new ObjectDisposedException(GetType().FullName));
+                }
 
-        await WaitStateLockAsync().ConfigureAwait(false);
+                decision = AcceptUnderLock(item);
+            }
+            catch
+            {
+                _stateLock.Release();
+                item.TakeCts()?.Dispose();
+                throw;
+            }
+
+            _stateLock.Release();
+            CompleteAccept(item, decision);
+            return Task.CompletedTask;
+        }
+
+        return ExecuteCoreSlow(item);
+    }
+
+    private async Task ExecuteCoreSlow(CommandEventArgs<TParam, TResult> item)
+    {
+        AcceptDecision decision;
         try
         {
-            forceLocked = _isForceLocked;
-            if (!forceLocked)
+            await WaitStateLockAsync().ConfigureAwait(false);
+            try
             {
-                if (_active.Count < _maxConcurrency)
-                {
-                    _active.Add(item);
-                    Interlocked.Increment(ref _busyCount);
-                    startNow = true;
-                }
-                else
-                {
-                    _pendingQueue.Enqueue(item);
-                    Interlocked.Increment(ref _busyCount);
-                    enqueued = true;
-                }
+                decision = AcceptUnderLock(item);
+            }
+            finally
+            {
+                _stateLock.Release();
             }
         }
-        finally
+        catch
         {
-            _stateLock.Release();
+            item.TakeCts()?.Dispose();
+            throw;
         }
 
-        if (forceLocked)
+        CompleteAccept(item, decision);
+    }
+
+    private enum AcceptDecision
+    {
+        Refused,
+        Enqueued,
+        StartNow,
+    }
+
+    private AcceptDecision AcceptUnderLock(CommandEventArgs<TParam, TResult> item)
+    {
+        if (_isForceLocked)
+            return AcceptDecision.Refused;
+
+        if (_active.Count < _maxConcurrency)
+        {
+            _active.Add(item);
+            Interlocked.Increment(ref _busyCount);
+            return AcceptDecision.StartNow;
+        }
+
+        _pendingQueue.Enqueue(item);
+        Interlocked.Increment(ref _busyCount);
+        return AcceptDecision.Enqueued;
+    }
+
+    private void CompleteAccept(CommandEventArgs<TParam, TResult> item, AcceptDecision decision)
+    {
+        if (decision == AcceptDecision.Refused)
         {
             item.Cts?.Cancel();
             RaiseCanceled(item);
-            // 这条路径不经过 ExecuteCoreAsync，所以由这里负责释放与收尾。
             item.TakeCts()?.Dispose();
             if (item.Completion is not null)
             {
@@ -722,11 +906,11 @@ public abstract class CommandPipeline<TParam, TResult> :
 
             item.CompleteTyped(CommandOutcome.Refused, null, default!);
         }
-        else if (enqueued)
+        else if (decision == AcceptDecision.Enqueued)
         {
             RaiseCommandEventAs(Enqueued, item, CommandEventType.Enqueued);
         }
-        else if (startNow)
+        else
         {
             _ = ExecuteCoreAsync(item);
         }
@@ -734,109 +918,408 @@ public abstract class CommandPipeline<TParam, TResult> :
         Notify();
     }
 
-    private async Task ExecuteCoreAsync(CommandEventArgs<TParam, TResult> item)
+    private Task ExecuteCoreAsync(CommandEventArgs<TParam, TResult> item)
     {
         RaiseCommandEventAs(Started, item, CommandEventType.Started);
 
-        // 结局在这里算出来，而不是从事件或 item 上读回来：等结果的 sink 不能依赖「有人订阅了 Failed」。
+        // 命令体同步完成是最常见路径：非 async 调用、非 async 收尾，热路径零状态机分配。
+        if (_resultCommand is not null)
+        {
+            Task<TResult> task;
+            try
+            {
+                task = _resultCommand(item.ResolveParameter(), TokenFor(item));
+            }
+            catch (OperationCanceledException)
+            {
+                return AfterBody(item, CommandOutcome.Canceled, null, default!);
+            }
+            catch (Exception ex)
+            {
+                return AfterBody(item, CommandOutcome.Failed, ex, default!);
+            }
+
+            if (task.IsCompleted)
+            {
+                TResult result;
+                try
+                {
+                    result = task.GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException)
+                {
+                    return AfterBody(item, CommandOutcome.Canceled, null, default!);
+                }
+                catch (Exception ex)
+                {
+                    return AfterBody(item, CommandOutcome.Failed, ex, default!);
+                }
+
+                return AfterBody(item, CommandOutcome.Completed, null, result);
+            }
+
+            return AwaitResultBodyAsync(item, task);
+        }
+        else
+        {
+            Task task;
+            try
+            {
+                task = _command(item.ResolveParameter(), TokenFor(item));
+            }
+            catch (OperationCanceledException)
+            {
+                return AfterBody(item, CommandOutcome.Canceled, null, default!);
+            }
+            catch (Exception ex)
+            {
+                return AfterBody(item, CommandOutcome.Failed, ex, default!);
+            }
+
+            if (task.IsCompleted)
+            {
+                try
+                {
+                    task.GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException)
+                {
+                    return AfterBody(item, CommandOutcome.Canceled, null, default!);
+                }
+                catch (Exception ex)
+                {
+                    return AfterBody(item, CommandOutcome.Failed, ex, default!);
+                }
+
+                return AfterBody(item, CommandOutcome.Completed, null, default!);
+            }
+
+            return AwaitVoidBodyAsync(item, task);
+        }
+    }
+
+    private static CancellationToken TokenFor(CommandEventArgs<TParam, TResult> item)
+        => item.Cts?.Token ?? _defct;
+
+    private async Task AwaitResultBodyAsync(CommandEventArgs<TParam, TResult> item, Task<TResult> task)
+    {
+        // 任务在调用方检查之后已经完成时，把续跑交给线程池，避免在同一线程同步重入 Completed/Exited。
+        if (task.IsCompleted)
+        {
+            await default(ThreadPoolHop);
+        }
+
         var outcome = CommandOutcome.Completed;
         Exception? failure = null;
-
-        // 命令体的返回值。这里只读一次 —— 管道调用命令体也只有这一处，所以它天然属于本次执行。
-        // 类型是 TResult 而不是 object?：这一格一旦是 object?，赋值时就装箱了，泛型化就白做了。
         TResult result = default!;
 
         try
         {
-            if (_resultCommand is not null)
-            {
-                result = _isCtsNeeded
-                    ? await _resultCommand(item.ResolveParameter(), (item.Cts ?? new()).Token).ConfigureAwait(false)
-                    : await _resultCommand(item.ResolveParameter(), _defct).ConfigureAwait(false);
-            }
-            else if (_isCtsNeeded)
-            {
-                await _command(item.ResolveParameter(), (item.Cts ?? new()).Token).ConfigureAwait(false);
-            }
-            else
-            {
-                await _command(item.ResolveParameter(), _defct).ConfigureAwait(false);
-            }
-            // 终态事件之前写入：捕获了 Created 那个原件的处理器在 Completed/Exited 里读到的是结果，不是默认值。
-            item.SetTypedResult(result);
-            item.TryMarkFinished();
-            RaiseCommandEventAs(Completed, item, CommandEventType.Completed);
+            result = await task.ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             outcome = CommandOutcome.Canceled;
-            item.TryMarkFinished();
-            RaiseCanceled(item);
         }
         catch (Exception ex)
         {
             outcome = CommandOutcome.Failed;
             failure = ex;
-            item.TryMarkFinished();
-            RaiseCommandEventAs(Failed, item, CommandEventType.Failed, ex);
+        }
+
+        await AfterBody(item, outcome, failure, result).ConfigureAwait(false);
+    }
+
+    private async Task AwaitVoidBodyAsync(CommandEventArgs<TParam, TResult> item, Task task)
+    {
+        if (task.IsCompleted)
+        {
+            await default(ThreadPoolHop);
+        }
+
+        var outcome = CommandOutcome.Completed;
+        Exception? failure = null;
+
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = CommandOutcome.Canceled;
+        }
+        catch (Exception ex)
+        {
+            outcome = CommandOutcome.Failed;
+            failure = ex;
+        }
+
+        await AfterBody(item, outcome, failure, default!).ConfigureAwait(false);
+    }
+
+    private Task AfterBody(
+        CommandEventArgs<TParam, TResult> item,
+        CommandOutcome outcome,
+        Exception? failure,
+        TResult result)
+    {
+        if (outcome == CommandOutcome.Completed)
+        {
+            item.SetTypedResult(result);
+            if (item.TryClaimTerminal(CommandEventType.Completed))
+            {
+                RaiseCommandEventAs(Completed, item, CommandEventType.Completed);
+            }
+        }
+        else if (outcome == CommandOutcome.Canceled)
+        {
+            RaiseCanceled(item);
+        }
+        else
+        {
+            if (item.TryClaimTerminal(CommandEventType.Failed))
+            {
+                RaiseCommandEventAs(Failed, item, CommandEventType.Failed, failure);
+            }
+        }
+
+        return FinishExecution(item, outcome, failure, result);
+    }
+
+    private Task FinishExecution(
+        CommandEventArgs<TParam, TResult> item,
+        CommandOutcome outcome,
+        Exception? failure,
+        TResult result)
+    {
+        Task completedTask;
+        try
+        {
+            completedTask = OnExecutionCompleted(item);
+        }
+        catch (Exception ex)
+        {
+            CompleteSinks(item, outcome, failure, result);
+            return Task.FromException(ex);
+        }
+
+        if (completedTask.IsCompleted)
+        {
+            CompleteSinks(item, outcome, failure, result);
+            return completedTask.IsFaulted
+                ? Task.FromException(completedTask.Exception!.InnerException ?? completedTask.Exception)
+                : Task.CompletedTask;
+        }
+
+        return FinishExecutionSlow(completedTask, item, outcome, failure, result);
+    }
+
+    private static async Task FinishExecutionSlow(
+        Task completedTask,
+        CommandEventArgs<TParam, TResult> item,
+        CommandOutcome outcome,
+        Exception? failure,
+        TResult result)
+    {
+        try
+        {
+            await completedTask.ConfigureAwait(false);
         }
         finally
         {
-            // 走到这里命令体一定已经结束 —— 无论成功、失败还是被取消，也无论它是否已被
-            // Interrupt/Clear 从 _active 摘走。这是唯一一个「跑过的」执行都必经的收尾点，
-            // 所以既在这里释放 token 源，也在这里给 sink 收尾。
-            try
-            {
-                await OnExecutionCompletedAsync(item).ConfigureAwait(false);
-            }
-            finally
-            {
-                // 嵌一层 finally：OnExecutionCompletedAsync 抛异常时，收尾与释放一步都不能被跳过。
-                                // 兜底 sink 只有经 object? 入口的调用方才挂得上；没挂就不必为它装箱。
-                if (item.Completion is not null)
-                {
-                    item.Complete(outcome, failure, result);
-                }
-
-                item.CompleteTyped(outcome, failure, result);
-                item.TakeCts()?.Dispose();
-            }
+            CompleteSinks(item, outcome, failure, result);
         }
     }
 
-    private async Task OnExecutionCompletedAsync(CommandEventArgs<TParam, TResult> completed)
+    private static void CompleteSinks(
+        CommandEventArgs<TParam, TResult> item,
+        CommandOutcome outcome,
+        Exception? failure,
+        TResult result)
     {
-        // 已 Dispose：门不再接受获取，但把这一项从 _active 与忙碌计数里摘掉，别让读数永久说谎。
+        if (item.Completion is not null)
+        {
+            item.Complete(outcome, failure, result);
+        }
+
+        item.CompleteTyped(outcome, failure, result);
+        item.TakeCts()?.Dispose();
+    }
+
+    private Task OnExecutionCompleted(CommandEventArgs<TParam, TResult> item)
+    {
         if (Volatile.Read(ref _disposed) != 0)
         {
-            if (_stateLock.Wait(TimeSpan.FromMilliseconds(100)))
+            CompleteDisposed(item);
+            return Task.CompletedTask;
+        }
+
+        if (_stateLock.Wait(0))
+        {
+            if (Volatile.Read(ref _disposed) != 0)
             {
-                try { _active.Remove(completed); }
-                finally { _stateLock.Release(); }
+                _stateLock.Release();
+                CompleteDisposed(item);
+                return Task.CompletedTask;
             }
-            Interlocked.Decrement(ref _busyCount);
+
+            bool hasPending;
+            bool locked;
+            try
+            {
+                _active.Remove(item);
+                Interlocked.Decrement(ref _busyCount);
+                hasPending = _pendingQueue.Count > 0;
+                locked = _isForceLocked;
+            }
+            finally
+            {
+                _stateLock.Release();
+            }
+
+            WaitCancelEmitted(item);
+            RaiseCommandEventAs(Exited, item, CommandEventType.Exited);
+
+            if (hasPending && !locked)
+            {
+                return TryStartPendingAsync();
+            }
+
+            RaiseCanExecuteChanged();
+            return Task.CompletedTask;
+        }
+
+        return OnExecutionCompletedSlow(item);
+    }
+
+    private async Task OnExecutionCompletedSlow(CommandEventArgs<TParam, TResult> item)
+    {
+        try
+        {
+            await WaitStateLockAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            CompleteDisposed(item);
             return;
         }
 
-        await WaitStateLockAsync().ConfigureAwait(false);
+        bool hasPending;
+        bool locked;
         try
         {
-            _active.Remove(completed);
+            _active.Remove(item);
             Interlocked.Decrement(ref _busyCount);
+            hasPending = _pendingQueue.Count > 0;
+            locked = _isForceLocked;
         }
         finally
         {
             _stateLock.Release();
         }
 
-        RaiseCommandEventAs(Exited, completed, CommandEventType.Exited);
+        WaitCancelEmitted(item);
+        RaiseCommandEventAs(Exited, item, CommandEventType.Exited);
 
-        // 不在这里 RaiseCanExecuteChanged：紧接着的 TryStartPendingAsync 结尾一定会发一次。
-        await TryStartPendingAsync().ConfigureAwait(false);
+        if (hasPending && !locked)
+        {
+            await TryStartPendingAsync().ConfigureAwait(false);
+        }
+        else
+        {
+            RaiseCanExecuteChanged();
+        }
     }
 
+    // Interrupt/Clear 已经拿走 Canceled 的投递权但还没投出去时，Exited 必须排在它之后。
+    private static void WaitCancelEmitted(CommandEventArgs<TParam, TResult> item)
+    {
+        if (!item.IsCancelClaimed || item.IsCancelEmitted)
+            return;
+
+        var spin = new SpinWait();
+        while (!item.IsCancelEmitted)
+        {
+            spin.SpinOnce();
+        }
+    }
+
+    // Dispose 与收尾竞争时仍要摘掉活跃项并给忙碌计数收尾，否则 IsBusy 永久为真。
+    private void CompleteDisposed(CommandEventArgs<TParam, TResult> item)
+    {
+        if (_stateLock.Wait(TimeSpan.FromMilliseconds(100)))
+        {
+            try
+            {
+                _active.Remove(item);
+            }
+            finally
+            {
+                _stateLock.Release();
+            }
+
+            Interlocked.Decrement(ref _busyCount);
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _stateLock.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    _active.Remove(item);
+                }
+                finally
+                {
+                    _stateLock.Release();
+                }
+
+                Interlocked.Decrement(ref _busyCount);
+            }
+            catch (Exception)
+            {
+                Interlocked.Decrement(ref _busyCount);
+            }
+        });
+    }
+
+    private Task FaultedDisposed()
+        => Task.FromException(new ObjectDisposedException(GetType().FullName));
+
     /// <inheritdoc />
-    public async Task LockAsync()
+    public Task LockAsync()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return FaultedDisposed();
+
+        if (_stateLock.Wait(0))
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                _stateLock.Release();
+                return FaultedDisposed();
+            }
+
+            try
+            {
+                _userLocked = true;
+                RecomputeForceLocked();
+            }
+            finally
+            {
+                _stateLock.Release();
+            }
+
+            Notify();
+            return Task.CompletedTask;
+        }
+
+        return LockAsyncSlow();
+    }
+
+    private async Task LockAsyncSlow()
     {
         await LockCoreAsync(user: true).ConfigureAwait(false);
         Notify();
@@ -862,7 +1345,37 @@ public abstract class CommandPipeline<TParam, TResult> :
         => _isForceLocked = _userLocked || _borrowCount > 0;
 
     /// <inheritdoc />
-    public async Task UnlockAsync()
+    public Task UnlockAsync()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return FaultedDisposed();
+
+        if (_stateLock.Wait(0))
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                _stateLock.Release();
+                return FaultedDisposed();
+            }
+
+            try
+            {
+                _userLocked = false;
+                RecomputeForceLocked();
+            }
+            finally
+            {
+                _stateLock.Release();
+            }
+
+            Notify();
+            return TryStartPendingAsync();
+        }
+
+        return UnlockAsyncSlow();
+    }
+
+    private async Task UnlockAsyncSlow()
     {
         await WaitStateLockAsync().ConfigureAwait(false);
         try
@@ -898,9 +1411,43 @@ public abstract class CommandPipeline<TParam, TResult> :
     }
 
     /// <inheritdoc />
-    public async Task InterruptAsync()
+    public Task InterruptAsync()
     {
-        List<CommandEventArgs<TParam, TResult>> activeToCancel = [];
+        if (Volatile.Read(ref _disposed) != 0)
+            return FaultedDisposed();
+
+        if (_stateLock.Wait(0))
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                _stateLock.Release();
+                return FaultedDisposed();
+            }
+
+            bool idle;
+            try
+            {
+                idle = _active.Count == 0 && _pendingQueue.Count == 0;
+            }
+            finally
+            {
+                _stateLock.Release();
+            }
+
+            if (idle)
+            {
+                Notify();
+                RaiseCanExecuteChanged();
+                return Task.CompletedTask;
+            }
+        }
+
+        return InterruptAsyncSlow();
+    }
+
+    private async Task InterruptAsyncSlow()
+    {
+        List<CommandEventArgs<TParam, TResult>>? activeToCancel = null;
 
         await LockCoreAsync(user: false).ConfigureAwait(false);
 
@@ -909,8 +1456,8 @@ public abstract class CommandPipeline<TParam, TResult> :
         {
             foreach (var it in _active)
             {
-                // 体已结束、终态已经报过的那条不算在跑：再取消它只会在 Completed 之后再补一条 Canceled。
-                if (!it.IsFinished) activeToCancel.Add(it);
+                if (it.TryClaimTerminal(CommandEventType.Canceled))
+                    (activeToCancel ??= []).Add(it);
             }
             _active.Clear();
         }
@@ -919,34 +1466,69 @@ public abstract class CommandPipeline<TParam, TResult> :
             _stateLock.Release();
         }
 
-        foreach (var it in activeToCancel)
+        if (activeToCancel is not null)
         {
-            try
+            foreach (var it in activeToCancel)
             {
-                it.Cts?.Cancel();
+                // 先报 Canceled 再取消：取消回调可能同步续跑命令体，先报才能保证 Canceled 一定早于 Exited。
+                EmitCanceled(it);
+                try
+                {
+                    it.Cts?.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // 命令体可能已经自行跑完并释放了源 —— 那就不用取消了。
+                }
+                catch (AggregateException)
+                {
+                    // 命令体在 token 上注册的取消回调抛了异常；不能让它跳过还锁。
+                }
             }
-            catch (ObjectDisposedException)
-            {
-                // 命令体可能已经自行跑完并释放了源 —— 那就不用取消了。
-            }
-            catch (AggregateException)
-            {
-                // 命令体在 token 上注册的取消回调抛了异常。这里必须吞掉：让它逃逸会跳过下面的
-                // 还锁，命令就永久锁死，此后每个排队项都再也跑不起来。
-            }
-
-            // 不给 sink 收尾：这一项的命令体还会自己走完 ExecuteCoreAsync 的 finally。
-            RaiseCanceled(it);
         }
 
         await RestoreBorrowedLockAsync().ConfigureAwait(false);
     }
 
     /// <inheritdoc />
-    public async Task ClearAsync()
+    public Task ClearAsync()
     {
-        List<CommandEventArgs<TParam, TResult>> activeToCancel = [];
-        List<CommandEventArgs<TParam, TResult>> pendingToCancel = [];
+        if (Volatile.Read(ref _disposed) != 0)
+            return FaultedDisposed();
+
+        if (_stateLock.Wait(0))
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                _stateLock.Release();
+                return FaultedDisposed();
+            }
+
+            bool idle;
+            try
+            {
+                idle = _active.Count == 0 && _pendingQueue.Count == 0;
+            }
+            finally
+            {
+                _stateLock.Release();
+            }
+
+            if (idle)
+            {
+                Notify();
+                RaiseCanExecuteChanged();
+                return Task.CompletedTask;
+            }
+        }
+
+        return ClearAsyncSlow();
+    }
+
+    private async Task ClearAsyncSlow()
+    {
+        List<CommandEventArgs<TParam, TResult>>? activeToCancel = null;
+        List<CommandEventArgs<TParam, TResult>>? pendingToCancel = null;
 
         await LockCoreAsync(user: false).ConfigureAwait(false);
 
@@ -955,15 +1537,17 @@ public abstract class CommandPipeline<TParam, TResult> :
         {
             foreach (var it in _active)
             {
-                // 体已结束、终态已经报过的那条不算在跑：再取消它只会在 Completed 之后再补一条 Canceled。
-                if (!it.IsFinished) activeToCancel.Add(it);
+                if (it.TryClaimTerminal(CommandEventType.Canceled))
+                    (activeToCancel ??= []).Add(it);
             }
             _active.Clear();
 
             while (_pendingQueue.Count > 0)
             {
-                pendingToCancel.Add(_pendingQueue.Dequeue());
+                var item = _pendingQueue.Dequeue();
                 Interlocked.Decrement(ref _busyCount);
+                item.TryClaimTerminal(CommandEventType.Canceled);
+                (pendingToCancel ??= []).Add(item);
             }
         }
         finally
@@ -971,50 +1555,84 @@ public abstract class CommandPipeline<TParam, TResult> :
             _stateLock.Release();
         }
 
-        // 保持与排空一致的顺序：先给每个排队项发 Dequeued，再统一发 Canceled。
-        foreach (var it in pendingToCancel)
+        if (pendingToCancel is not null)
         {
-            RaiseCommandEventAs(Dequeued, it, CommandEventType.Dequeued);
-        }
-
-        foreach (var it in pendingToCancel)
-        {
-            // 排队项从未进入 ExecuteCoreAsync，所以源、收尾、信号三者都只能在这里做。
-            // 它们的 token 没交给过任何命令体，所以 Cancel() 上没有用户回调，不会抛。
-            it.Cts?.Cancel();
-            RaiseCanceled(it);
-            it.TakeCts()?.Dispose();
-            it.CompleteTyped(CommandOutcome.Canceled, null, default!);
-
-            if (it.Completion is not null)
+            foreach (var it in pendingToCancel)
             {
-                it.Complete(CommandOutcome.Canceled, null);
+                RaiseCommandEventAs(Dequeued, it, CommandEventType.Dequeued);
             }
-        }
 
-        foreach (var it in activeToCancel)
-        {
-            try
+            foreach (var it in pendingToCancel)
             {
+                EmitCanceled(it);
                 it.Cts?.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-                // 同上：命令体已经跑完并释放过源。
-            }
-            catch (AggregateException)
-            {
-                // 与 InterruptAsync 同理：回调抛异常不能逃逸，否则 UnlockAsync 被跳过、命令永久锁死。
-            }
+                it.TakeCts()?.Dispose();
+                it.CompleteTyped(CommandOutcome.Canceled, null, default!);
 
-            RaiseCanceled(it);
+                if (it.Completion is not null)
+                {
+                    it.Complete(CommandOutcome.Canceled, null);
+                }
+            }
+        }
+
+        if (activeToCancel is not null)
+        {
+            foreach (var it in activeToCancel)
+            {
+                EmitCanceled(it);
+                try
+                {
+                    it.Cts?.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                catch (AggregateException)
+                {
+                }
+            }
         }
 
         await RestoreBorrowedLockAsync().ConfigureAwait(false);
     }
 
     /// <inheritdoc />
-    public async Task ContinueAsync()
+    public Task ContinueAsync()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return FaultedDisposed();
+
+        if (_stateLock.Wait(0))
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                _stateLock.Release();
+                return FaultedDisposed();
+            }
+
+            bool locked;
+            try
+            {
+                locked = _isForceLocked;
+            }
+            finally
+            {
+                _stateLock.Release();
+            }
+
+            if (locked)
+            {
+                return Task.CompletedTask;
+            }
+
+            return TryStartPendingAsync();
+        }
+
+        return ContinueAsyncSlow();
+    }
+
+    private async Task ContinueAsyncSlow()
     {
         var locked = false;
 
@@ -1038,13 +1656,39 @@ public abstract class CommandPipeline<TParam, TResult> :
 
     /// <inheritdoc />
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="semaphore"/> is less than 1.</exception>
-    public async Task ChangeSemaphoreAsync(int semaphore)
+    public Task ChangeSemaphoreAsync(int semaphore)
     {
         if (semaphore < 1)
+            return Task.FromException(new ArgumentOutOfRangeException(nameof(semaphore), semaphore, "Semaphore must be >= 1."));
+
+        if (Volatile.Read(ref _disposed) != 0)
+            return FaultedDisposed();
+
+        if (_stateLock.Wait(0))
         {
-            throw new ArgumentOutOfRangeException(nameof(semaphore), semaphore, "Semaphore must be >= 1.");
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                _stateLock.Release();
+                return FaultedDisposed();
+            }
+
+            try
+            {
+                _maxConcurrency = semaphore;
+            }
+            finally
+            {
+                _stateLock.Release();
+            }
+
+            return TryStartPendingAsync();
         }
 
+        return ChangeSemaphoreAsyncSlow(semaphore);
+    }
+
+    private async Task ChangeSemaphoreAsyncSlow(int semaphore)
+    {
         await WaitStateLockAsync().ConfigureAwait(false);
         try
         {
@@ -1058,13 +1702,89 @@ public abstract class CommandPipeline<TParam, TResult> :
         await TryStartPendingAsync().ConfigureAwait(false);
     }
 
-    private async Task TryStartPendingAsync()
+    private Task TryStartPendingAsync()
+    {
+        if (Volatile.Read(ref _disposed) != 0) return Task.CompletedTask;
+
+        if (_stateLock.Wait(0))
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                _stateLock.Release();
+                return Task.CompletedTask;
+            }
+
+            CommandEventArgs<TParam, TResult>? single = null;
+            List<CommandEventArgs<TParam, TResult>>? many = null;
+            try
+            {
+                while (_pendingQueue.Count > 0 &&
+                       _active.Count < _maxConcurrency &&
+                       !_isForceLocked)
+                {
+                    var next = _pendingQueue.Dequeue();
+                    OnPendingActivation();
+                    _active.Add(next);
+                    if (single is null)
+                    {
+                        single = next;
+                    }
+                    else
+                    {
+                        many ??= [single];
+                        many.Add(next);
+                    }
+                }
+            }
+            finally
+            {
+                _stateLock.Release();
+            }
+
+            if (single is not null)
+            {
+                if (many is null)
+                {
+                    StartPending(single);
+                }
+                else
+                {
+                    for (var i = 0; i < many.Count; i++)
+                    {
+                        StartPending(many[i]);
+                    }
+                }
+            }
+
+            RaiseCanExecuteChanged();
+            return Task.CompletedTask;
+        }
+
+        return TryStartPendingAsyncSlow();
+    }
+
+    private void StartPending(CommandEventArgs<TParam, TResult> item)
+    {
+        RaiseCommandEventAs(Dequeued, item, CommandEventType.Dequeued);
+        _ = ExecuteCoreAsync(item);
+    }
+
+    private async Task TryStartPendingAsyncSlow()
     {
         if (Volatile.Read(ref _disposed) != 0) return;
 
-        List<CommandEventArgs<TParam, TResult>> toStart = [];
+        CommandEventArgs<TParam, TResult>? single = null;
+        List<CommandEventArgs<TParam, TResult>>? many = null;
 
-        await WaitStateLockAsync().ConfigureAwait(false);
+        try
+        {
+            await WaitStateLockAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
         try
         {
             while (_pendingQueue.Count > 0 &&
@@ -1074,7 +1794,15 @@ public abstract class CommandPipeline<TParam, TResult> :
                 var next = _pendingQueue.Dequeue();
                 OnPendingActivation();
                 _active.Add(next);
-                toStart.Add(next);
+                if (single is null)
+                {
+                    single = next;
+                }
+                else
+                {
+                    many ??= [single];
+                    many.Add(next);
+                }
             }
         }
         finally
@@ -1082,10 +1810,19 @@ public abstract class CommandPipeline<TParam, TResult> :
             _stateLock.Release();
         }
 
-        foreach (var next in toStart)
+        if (single is not null)
         {
-            RaiseCommandEventAs(Dequeued, next, CommandEventType.Dequeued);
-            _ = ExecuteCoreAsync(next);
+            if (many is null)
+            {
+                StartPending(single);
+            }
+            else
+            {
+                for (var i = 0; i < many.Count; i++)
+                {
+                    StartPending(many[i]);
+                }
+            }
         }
 
         RaiseCanExecuteChanged();

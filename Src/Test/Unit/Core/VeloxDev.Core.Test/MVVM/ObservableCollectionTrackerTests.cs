@@ -5,10 +5,9 @@ using VeloxDev.MVVM;
 namespace VeloxDev.Core.Test.MVVM;
 
 /// <summary>
-/// The tracker exists for exactly one reason: the generated property getters pass a method group, which creates
-/// a FRESH delegate every time they are read. Dedupe therefore cannot be by delegate reference, and these tests
-/// pin that down — along with the counter-intuitive consequence that <c>Unsubscribe</c> does not blacklist the
-/// pair, so a later getter subscribes again.
+/// The tracker accepts handlers that may arrive as fresh method-group delegates, so dedupe is by
+/// (method, target) identity rather than by delegate reference. These tests pin that down — along with the
+/// consequence that <c>Unsubscribe</c> does not blacklist the pair, so a later subscribe reattaches it.
 /// </summary>
 [TestClass]
 public class ObservableCollectionTrackerTests
@@ -71,7 +70,7 @@ public class ObservableCollectionTrackerTests
         collection.Add(1);
 
         Assert.AreEqual(1, target.Calls,
-            "Unsubscribe removes the subscription, not the record of it - a later getter re-subscribes");
+            "Unsubscribe removes the subscription - a later EnsureSubscribed re-subscribes");
     }
 
     [TestMethod]
