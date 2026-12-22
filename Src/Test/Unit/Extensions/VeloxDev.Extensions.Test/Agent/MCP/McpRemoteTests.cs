@@ -141,18 +141,34 @@ public class McpRemoteTests
     }
 
     [TestMethod]
-    public void UnloadServer_ResetsStatus_AndReportsNoToolsWhenNoneLoaded()
+    public void UnloadServer_OnAKnownErrorServer_ResetsStatusAndReportsKnown()
     {
         var scope = new McpScope();
         var config = new McpServerConfiguration { Name = "bad", RunMode = McpServerRunMode.Http, Endpoint = null };
         _ = scope.LoadAsync([config]).GetAwaiter().GetResult();
         Assert.AreEqual(McpServerStatus.Error, scope.Status.Servers.Single().State);
 
-        var removed = scope.UnloadServer("bad");
+        var handled = scope.UnloadServer("bad");
 
-        Assert.IsFalse(removed, "no tools were loaded, so UnloadServer reports nothing removed");
-        Assert.AreEqual(McpServerStatus.NotStarted, scope.Status.Servers.Single().State,
+        Assert.IsTrue(handled, "a tracked server is known even when it never loaded tools");
+        var row = scope.Status.Servers.Single();
+        Assert.AreEqual(McpServerStatus.NotStarted, row.State,
             "UnloadServer must reset the server status to NotStarted");
+        Assert.AreEqual(0, row.ToolCount);
+        Assert.IsNull(row.Error, "NotStarted must not keep advertising a stale error");
+    }
+
+    [TestMethod]
+    public void UnloadServer_OnAnUnknownServer_ChangesNothing()
+    {
+        var scope = new McpScope();
+        var before = scope.Version;
+
+        Assert.IsFalse(scope.UnloadServer("ghost"));
+
+        Assert.AreEqual(before, scope.Version, "an unknown name must not invalidate cached renders");
+        Assert.IsEmpty(scope.Status.Servers);
+        Assert.IsEmpty(scope.RegisteredServers);
     }
 
     // ── Timeout & transport semantics ──

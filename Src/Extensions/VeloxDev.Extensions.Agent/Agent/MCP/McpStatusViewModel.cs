@@ -170,6 +170,26 @@ public partial class McpStatusViewModel
         NotifyAggregates();
     }
 
+    /// <summary>
+    /// Removes the tracked row named <paramref name="name"/> when present, unsubscribes its change
+    /// notifications and refreshes the aggregates. Should be called on the UI thread (or marshalled via
+    /// <see cref="McpScope.SetSynchronizationContext"/>).
+    /// </summary>
+    /// <param name="name">Server name to remove, compared case-insensitively.</param>
+    /// <returns><see langword="true"/> when a tracked row was removed.</returns>
+    public bool Remove(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        var existing = Servers.FirstOrDefault(
+            s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (existing is null) return false;
+
+        existing.PropertyChanged -= OnServerPropertyChanged;
+        Servers.Remove(existing);
+        NotifyAggregates();
+        return true;
+    }
+
     /// <summary>Sets the batch-loading flag and refreshes the aggregates.</summary>
     public void SetLoading(bool loading)
     {
