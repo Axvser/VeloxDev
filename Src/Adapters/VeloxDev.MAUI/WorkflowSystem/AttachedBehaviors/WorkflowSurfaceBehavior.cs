@@ -1807,6 +1807,13 @@ public sealed class WorkflowSurfaceBehavior
             return;
         }
 
+        // 拖动原生滚动条：句柄用 handledEventsToo 挂上，滚动条按下也会冒泡到这里；捕获指针会把它从拇指上抢走。
+        if (IsScrollBarPress(e.OriginalSource as Microsoft.UI.Xaml.DependencyObject))
+        {
+            state.PointerPanActive = false;
+            return;
+        }
+
         // 节点/插槽拖拽优先：按下落在它们身上时画布不动
         if (WorkflowNodeDragBehavior.IsDraggingNode || WorkflowSlotConnectionBehavior.IsDraggingConnection)
         {
@@ -1942,6 +1949,23 @@ public sealed class WorkflowSurfaceBehavior
 
         var point = e.GetCurrentPoint(canvasElement).Position;
         return (tree, canvas, new Point(point.X, point.Y));
+    }
+
+    private static bool IsScrollBarPress(Microsoft.UI.Xaml.DependencyObject? source)
+    {
+        for (var current = source; current is not null;)
+        {
+            if (current is Microsoft.UI.Xaml.Controls.Primitives.ScrollBar)
+            {
+                return true;
+            }
+
+            current = current is Microsoft.UI.Xaml.UIElement
+                ? Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(current)
+                : null;
+        }
+
+        return false;
     }
 
     // 表面自己那一笔按下的转发。订阅者在画布或它命中的连线上置 PreventDefault 就是「这一次别平移」。
