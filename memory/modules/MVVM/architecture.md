@@ -33,7 +33,7 @@
 **多出来的四件事**（都不在 `ICommand` 里）：
 
 1. **并发上限**：构造时给 `semaphore`（默认 1）。超过上限的调用**不丢弃**，而是进 `_pendingQueue` 排队。
-2. **队列控制**：`Lock` / `Unlock` / `Interrupt` / `Clear` / `Continue` / `ChangeSemaphore`（各带一个 async 孪生，`CommandPipeline` 的同步版经 `ObserveFault` 投递并观察异常，不让离散任务产生未观察异常）。
+2. **队列控制**：`Lock` / `Unlock` / `Interrupt` / `Clear` / `Continue` / `ChangeSemaphore`（各带一个 async 孪生，同步版经 `ObserveFault` 投递并观察异常；`Execute` 走 `ExecuteCore(item, throwOnDisposed: false)` 的丢弃路径，已 Dispose 时静默返回，不在竞争路径挂故障观察续体）。
 3. **取消**：内部给每个 item 配 `CancellationTokenSource`，`Interrupt` / `Clear` 靠它打断正在跑的命令。
 4. **一组生命周期事件**（`CommandEventType`），每个带 `CommandEventArgs`。
 
@@ -42,9 +42,9 @@
 ```
 Execute(p)
   └ Created                                   ← 无论后面发生什么, 这个先发
-     └ _stateLock.Wait(0)（失败转 ExecuteCoreSlow 的 WaitStateLockAsync）
+     └ TryWaitStateLock()（Wait(0) + 有界自旋；失败转 ExecuteCoreSlow 的 WaitStateLockAsync）
         ├ 被 Lock 挡下                     → Refused
-        ├ _active.Count < _maxConcurrency  → 进 _active, 记 StartNow
+        ├ pending 为空且 active 有空位      → 进 _active, 记 StartNow
         └ 否则                             → 进 _pendingQueue, 记 Enqueued
         Release()
      ── 以下全在锁外 ──                            ← RaiseCommandEvent 调的是用户 handler,
@@ -58,14 +58,14 @@ ExecuteCoreAsync(item)   (fire-and-forget, `_ = ...`)
   ├ Completed / Canceled（OCE）/ Failed ← 用 item.TryClaimTerminal(...) 抢占唯一终态
   └ FinishExecution → OnExecutionCompleted（锁空闲同步路径 / 锁竞争 OnExecutionCompletedSlow）
        ├ _active.Remove(item) + _busyCount--
-       ├ Exited
-       ├ 有排队项且未锁 → TryStartPendingAsync（无 List 分配；有出队才建 List）
+       ├ Exited（等待 Canceled 标记只做短自旋，标记在投递 Canceled 之前置位）
+       ├ 有排队项且未锁 → TryStartPendingAsync：每次只出队一个（Dequeued/Started）→ 循环继续排空
        └ 无排队项 → RaiseCanExecuteChanged；最后 CompleteSinks + item.TakeCts()?.Dispose()
 ```
 
 - **`CanExecute` 与节流无关**。它只读谓词与 `_isForceLocked`（`CanExecuteCore`），**不看 `_active.Count`**。所以「队列满了」不会让按钮变灰 —— 想把「忙」反映到 UI，只能自己调 `Lock()`（它才写 `_isForceLocked`），或者读 §十一 的忙碌读模型。
 - **`Notify()` 在 `ExecuteCore` 的末尾**：`Execute` 返回前 `CanExecuteChanged` 一定发过一次，**哪怕这条命令只是进了队列**。
-- **同一次执行最多只有一个终态事件**（`Completed` / `Failed` / `Canceled` 三选一）。`CommandEventArgs` 的 `_terminalState`（低两位存终态，高位存 Canceled 已投递标记与 typed 参数标记）用 `TryClaimTerminal` 做 CAS：`Interrupt`/`Clear` 在 `_stateLock` 内抢到 Canceled 的项才进取消列表，命令体随后走完自己的终态声明会失败并被抑制；命中取消的 `Exited` 要等 `MarkCancelEmitted` 置位后才发，保证 Canceled 早于 Exited。`Interrupt`/`Clear` 先投递 Canceled 再 `Cts.Cancel()`，避免取消回调同步续跑命令体时 `Exited` 抢在 Canceled 前。
+- **同一次执行最多只有一个终态事件**（`Completed` / `Failed` / `Canceled` 三选一）。`CommandEventArgs` 的 `_terminalState`（低两位存终态，高位存 Canceled 已投递标记与 typed 参数标记）用 `TryClaimTerminal` 做 CAS：`Interrupt`/`Clear` 在 `_stateLock` 内抢到 Canceled 的项才进取消列表，命令体随后走完自己的终态声明会失败并被抑制；命中取消的 `Exited` 要等 `MarkCancelEmitted` 置位后才发，保证 Canceled 早于 Exited。`EmitCanceled` 在调用 handler **之前**置位，Canceled handler 阻塞不会卡住 Exited。`Interrupt`/`Clear` 先投递 Canceled 再 `Cts.Cancel()`，避免取消回调同步续跑命令体时 `Exited` 抢在 Canceled 前。
 - **`ExecuteCoreAsync` 是 fire-and-forget**（`ExecuteCore` 与 `TryStartPendingAsync` 里的 `_ = ExecuteCoreAsync(...)`）：`Execute`/`ExecuteAsync` 返回时命令**可能还没跑**（排队中）或**刚跑完**。要等结果不要用 `Completed` / `Exited` 自己配对（那两条「不进 `ExecuteCoreAsync`」的路径不发 `Exited`，会永久挂起）—— 用 `ExecuteAndWaitAsync`，见 §九。
 
 ---
@@ -75,14 +75,14 @@ ExecuteCoreAsync(item)   (fire-and-forget, `_ = ...`)
 | 状态 | 门 | 唯一写者 |
 |---|---|---|
 | `_active`（正在跑的） | `_stateLock` | `ExecuteCore`/`ExecuteCoreSlow` 加、`OnExecutionCompleted`/`OnExecutionCompletedSlow` 减、`InterruptAsyncSlow` / `ClearAsyncSlow` 清空 |
-| `_pendingQueue` | `_stateLock` | `ExecuteCore` 入队、`TryStartPendingAsync` 出队、`ClearAsync` 全部出队 |
+| `_pendingQueue` | `_stateLock` | `ExecuteCore`/`ExecuteCoreSlow` 入队、`OnExecutionCompleted` 与 `RunDrainOwnedLocked` / `ContinueDrainSlowAsync` 出队、`ClearAsync` 全部出队 |
 | `_isForceLocked` | `_stateLock` | `LockCoreAsync`（`Interrupt`/`Clear` 慢路径经它）/ `LockAsync` / `UnlockAsync` / `RestoreBorrowedLockAsync` |
 | `_maxConcurrency` | `_stateLock` | `ChangeSemaphoreAsync`；构造时校验 `semaphore >= 1`，否则抛 |
 | `item.Cts` | `TakeCts()` 的 `Interlocked.Exchange` | `ExecuteCore` 构造时（**整个 `internal`**，`CommandEventArgs.Cts`）；取出即置 null |
 | `_isCtsNeeded` | **不可变** | 只在管道构造里写一次（`CommandPipeline{TParam,TResult}` 的构造），各形状经 `isCtsNeeded:` 参数传入（`VeloxCommand.cs` 的各构造/工厂） |
 | 代理/订阅表 | 各自锁 | 见 §五 |
 
-**`_stateLock` 是 `SemaphoreSlim(1,1)`（`CommandPipeline` 的 `_stateLock` 字段）；热路径先用 `Wait(0)` 同步拿锁，竞争时才回退异步等待，两路都遵守「持锁期间绝不调用用户代码」** —— **锁内只收集，出锁后才发事件、才启动 `ExecuteCoreAsync`**（`ExecuteCore`/`ClearAsync` 都走 `TryStartPendingAsync` 那套）。四种典型违反（都要避免）：`ExecuteCore` 的 `Canceled`/`Enqueued`；`_ = ExecuteCoreAsync(item)` 在第一个 `await` 前同步发出的 `Started`；`ClearAsync` 排空循环里的 `Dequeued` —— 它们都在锁内触达用户代码。
+**`_stateLock` 是 `SemaphoreSlim(1,1)`（`CommandPipeline` 的 `_stateLock` 字段）；热路径先用 `TryWaitStateLock`（`Wait(0)` + 有界自旋）同步拿锁，竞争时才回退异步等待，两路都遵守「持锁期间绝不调用用户代码」** —— **锁内只收集，出锁后才发事件、才启动 `ExecuteCoreAsync`**（`ExecuteCore`/`ClearAsync` 都走 `TryStartPendingAsync` 那套）。四种典型违反（都要避免）：`ExecuteCore` 的 `Canceled`/`Enqueued`；`_ = ExecuteCoreAsync(item)` 在第一个 `await` 前同步发出的 `Started`；`ClearAsync` 排空循环里的 `Dequeued` —— 它们都在锁内触达用户代码。
 
 **为什么必须拆**：`RaiseCommandEvent` 调的是**用户 handler**。handler 里同步再取同一把锁（`LockAsync().GetAwaiter().GetResult()`）**必死锁** —— `SemaphoreSlim` 不可重入，而锁的持有者正是当前线程。`VeloxCommandLockInvariantTests` 钉住了这个场景。
 
@@ -151,7 +151,10 @@ ExecuteCoreAsync(item)   (fire-and-forget, `_ = ...`)
 **属性与集合生成产物当前形态**：
 - setter 的「没变」判据按类型分支：浮点仍比位模式；原始类型/枚举/`decimal`/`string` 直接 `==`；其余走 `EqualityComparer<T>.Default.Equals`（IEquatable 结构体不装箱）。避免 `Object.Equals(a, value)` 在值类型上产生两个 `box`。
 - 自举的通知方法（`MVVMWriter.BuildNotificationMethodDeclaration`）把已知属性名编译成静态只读 `PropertyChangedEventArgs` / `PropertyChangingEventArgs` 并按名字 `switch`；只有未知名字（手工调用 `OnPropertyChanged("...")`）才 `new`。
-- 集合 handler 在「本类自举 `OnCollectionChanged` 且没有真实基类基础设施」时：sealed 类直接只走 partial 钩子，非 sealed 类对 `GetType() != typeof(本类)` 的派生类型走完整路径（保留 `oldItems/newItems`），本类实例只执行 partial 钩子——没有钩子实现时编译器会删掉调用及其参数，`Add/Remove` 不产生数组。基类已提供真实 `OnCollectionChanged`（如测试观察基类）时仍走完整旧路径。
+- 集合 handler 在「本类自举 `OnCollectionChanged` 且没有真实基类基础设施」时：sealed 类直接只走 partial 钩子，非 sealed 类对 `GetType() != typeof(本类)` 的派生类型走完整路径（保留 `oldItems/newItems`），本类实例只执行 partial 钩子——没有钩子实现时编译器会删掉调用及其参数，`Add/Remove` 不产生数组。基类已提供真实 `OnCollectionChanged`（如测试观察基类）时，`oldItems`/`newItems` 每事件只枚举一次并在 `OnCollectionChanged` 与 partial 钩子/槽位循环间共享。
+- get-only 集合 partial 属性也生成完整 tracker 订阅、handler 与 partial 钩子（只省略 setter 相关调用）。
+- sealed 且无基类观察、无用户 partial 钩子实现的集合属性自动省略 tracker（getter 直接读字段、setter 不订阅）；`HasUserCollectionHooks` 按用户源码里有方法体的 partial 钩子声明判断。
+- 字段或 partial 属性复用的 backing 字段为 `volatile` 时，生成器给类发一个共享私有锁字段（`ResolveVolatileSyncGateFieldName`）并把 setter 整体包进 `lock`；getter 保持直接字段读。非 volatile 属性不生成锁字段。
 
 **`[VeloxCommand]` 的方法签名决定它可不可取消**：判定在 `CommandWriter.BuildSpec`，返回类型决定「值怎么变成 Task」，形参决定「走哪个构造入口」与「属性强不强类型」。入口枚举 `CommandConstruction`：
 
@@ -212,7 +215,7 @@ ExecuteCoreAsync(item)   (fire-and-forget, `_ = ...`)
 **命令体的返回值交得出来**。`_command` 若写成 `Func<object?, CancellationToken, Task>`，`Task<T>` 会靠**返回类型协变**绑定进来、`T` 在委托绑定那一刻就没了 —— 生成器每个 `Task<T>` 形态发的都是丢值的表达式。
 
 - **不改 `_command`**，另加第二条内部委托 `private readonly Func<TParam, CancellationToken, Task<TResult>>? _resultCommand`（`CommandPipeline{TParam,TResult}.cs` 的 `_resultCommand` 字段），**默认 null**；兜底面各构造/工厂经 `resultCommand: null` 一律不碰它，所以既有路径的行为与分配逐字节不变（`CommandAllocationTests` 是护栏）。带结果的入口（`CreateTaskWithResult`、`VeloxCommand<TP,TR>` 的构造）把它填上。
-- **捕获点只有一处**：`ExecuteCoreAsync` 里调用 `_resultCommand`/`_command` 的那两处；返回值顺着 `item.Complete(outcome, failure, result)` 流进 sink。所以值天然属于**本次执行**，从不上命令字段。
+- **捕获点只有一处**：`ExecuteCoreAsync` 里调用 `_resultCommand`/`_command` 的那两处；返回值顺着 `item.CompleteTyped(outcome, failure, result)` 流进 sink。所以值天然属于**本次执行**，从不上命令字段。
 - `CommandCompletion` 加 `object? Result` + `GetResultOrThrow()` / `GetResultOrThrow<TR>()`。它是 `public readonly struct` —— **加字段会改尺寸，对已编译的消费者是二进制破坏**。
 - **接口**：`IVeloxCommandResult`（装箱通道：`Task<object?> ExecuteAsync(object?, ct)` + `void Execute(object?, out object?)`，由 `CommandPipeline<TParam,TResult>` 实现，所以每条命令都有）；`IVeloxCommand<TP,TR> : IVeloxCommand`（参数与结果都不装箱；继承的是**非泛型** `IVeloxCommand`，没有 1-arity 接口）。
 - **2-arity 不继承 `IVeloxCommandResult`**：两者都声明双参 `ExecuteAsync`，同时实现时除 `TP = object` 外都合法，而那正是不会生成强类型命令的组合。
@@ -291,9 +294,10 @@ ExecuteCoreAsync(item)   (fire-and-forget, `_ = ...`)
 
 - **`InterruptAsync`/`ClearAsync` 对正在跑的项不发信号** —— 它们的命令体会自己走完 `finally`。若那里也发，一次「体不理会 token 的中断」会先被记成 `Canceled`，等体真跑完时正确的 `Completed` 已经输给 `TrySetResult`，**报出错的结局**。
 - **`Failed` 的异常在 `catch` 里算出来往下传**，不从 `item` 或事件上读回来：等结果不能依赖「恰好有人订阅了 `Failed`」。`CommandEventArgs.Exception` 恒为 null（§八·5）。
+- **无 token 等待同步完成时不建 TCS**：入口先把 `_completionSlot` 置为 `CommandEventArgs.CompletionWaiting`；同步完成时 `CompleteTyped` 只用 CAS 把槽换成 `CompletionCompleted`/`CompletionCanceled`/`CompletionRefused` 或失败异常，`FinishTypedWait`/`FinishBoxedWait` 直接构造已完成 Task；只有仍未完成才创建 `TypedCompletionSource<TResult>`/`TaskCompletionSource<CommandCompletion>` 并用 CAS 安装。`TypedCompletionSource<TResult>` 派生自 `TaskCompletionSource<TResult>`，与装箱等待的 `TaskCompletionSource<CommandCompletion>` 区分，`TResult == CommandCompletion` 时也不会误判通道。超时/取消的 caller token 走 `TrySetCanceled(token)`。
 - **信号在 `finally` 里，且嵌一层** —— `OnExecutionCompleted` 抛异常时收尾与释放都不能被跳过。
 
-`With(...)` 产生的副本**不带**信号槽，这是有意的：副本不该能收尾。`CommandEventArgs.Completion` 是 `internal`，公开面不变。
+`With(...)` 产生的副本**不带**信号槽，这是有意的：副本不该能收尾。`CommandEventArgs.Completion` / `CompletionSlot` 是 `internal`，公开面不变。
 
 ---
 
@@ -324,6 +328,8 @@ ExecuteCoreAsync(item)   (fire-and-forget, `_ = ...`)
 
 **`_isForceLocked` 是 `volatile`**：`CanExecuteCore` 在锁外读它，`LockCoreAsync` / `UnlockAsync` 在 `_stateLock` 内写，volatile 是这两条路径唯一的配对。忙碌读模型的两个 `Count` 仍是单个 `int` 字段的无锁读 —— 不撕裂，只过期。
 
+**队列排空是单所有者 trampoline**：`_drainingPending`（`_stateLock` 保护）标记有一个调用者正在循环出队/启动；`RunDrainOwnedLocked` / `ContinueDrainSlowAsync` 每次只出队一个，释放锁后发 `Dequeued`/`Started` 并启动，同步体完成重入 `TryStartPendingAsync` 只看到标志已占用并返回，外层循环继续取下一个，栈深度恒定。`StartPending` 在发 `Dequeued` 前后检查 terminal/disposed：若在窗口中被 `Clear`/`Interrupt` 取消或 `Dispose`，直接走 `FinishExecution` 收尾而不启动命令体。`AcceptUnderLock` 在 `_pendingQueue` 非空或 `_startingInProgress` 为 1（已出队未进入 Started）时一律入队，防止新调用越过正在启动的项；`ExecuteCoreAsync` 进入 Started 前清掉该保留位，避免排空线程同步阻塞命令体时挡住空余容量。
+
 **事件投递的两处防线**：显式强类型事件访问器经 `AddTypedHandler` / `RemoveTypedHandler` 的 `Interlocked.CompareExchange` 增删（`+=` 在显式访问器里不是编译器的 CAS 版本）；`SynchronizationContext.Post` 自身的异常在 `PostEvent` / `PostEventTyped` / `RaiseCanExecuteChanged` 里被 `ReportHandlerException` 吞掉 —— 处理器异常与调度异常同一种后果，不能让 `Started` 的投递在 try 之前穿出去占住槽位。
 
-**终态标志 `_terminalState`**：`CommandEventArgs.TryClaimTerminal` 用 CAS 抢占唯一的终态阶段（`Completed`/`Failed`/`Canceled`）；`Interrupt`/`Clear` 在 `_stateLock` 内抢到 Canceled 才建立取消列表，命令体收尾时抢不到终态就只走 `Exited`。`MarkCancelEmitted` 在 Canceled 投递返回后置位，`WaitCancelEmitted` 把 `Exited` 排在它之后。
+**终态标志 `_terminalState`**：`CommandEventArgs.TryClaimTerminal` 用 CAS 抢占唯一的终态阶段（`Completed`/`Failed`/`Canceled`）；`Interrupt`/`Clear` 在 `_stateLock` 内抢到 Canceled 才建立取消列表，命令体收尾时抢不到终态就只走 `Exited`。`MarkCancelEmitted` 在投递 Canceled 前由 `EmitCanceled` 置位；`WaitCancelEmitted` 只等这个标记，不等待 handler 返回。

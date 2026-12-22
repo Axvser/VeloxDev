@@ -178,35 +178,78 @@ public sealed class CommandEventArgs<TParam, TResult> : CommandEventArgs
     public new CommandEventArgs<TParam, TResult> With(CommandEventType newType, Exception? ex = null)
         => new(_typedParameter, HasTypedParameter ? null : base.Parameter, HasTypedParameter, newType, ex ?? Exception, Cts);
 
-    // 强类型结果槽。与基类的装箱槽并存：走兜底接口（IVeloxCommandCompletion / IVeloxCommandResult）的调用方
-    // 读基类那个，走强类型入口的读这个。With() 的副本同样不带 —— 副本不该能收尾。
-    internal TaskCompletionSource<TypedCompletion<TResult>>? TypedCompletion
+    // 强类型结果槽。与基类的装箱槽共用同一个 _completionSlot：等待入口按自身形状安装
+    // TypedCompletionSource<TResult>、TCS<CommandCompletion> 或同步等待标记，避免 TResult == CommandCompletion 时撞类型。
+    // With() 的副本同样不带 —— 副本不该能收尾。
+    internal TypedCompletionSource<TResult>? TypedCompletion
     {
-        get => CompletionSlot as TaskCompletionSource<TypedCompletion<TResult>>;
+        get => ReadCompletionSlot() as TypedCompletionSource<TResult>;
         set => CompletionSlot = value;
     }
 
-    // 恰好收尾一次；没有等的人在时是空操作。名字刻意与基类的 Complete 区分 ——
-    // TResult = object? 时两者签名会撞，而那是强类型命令最常见的闭合。
+    // 恰好收尾一次；没有等的人时是空操作，同步等待标记则直接落终态。
+    // 名字刻意与基类的 Complete 区分 —— TResult = object? 时两者签名会撞。
     internal void CompleteTyped(CommandOutcome outcome, Exception? exception, TResult result)
     {
         TypedResult = result;
-        TypedCompletion?.TrySetResult(new TypedCompletion<TResult>(outcome, exception, result));
+
+        while (true)
+        {
+            var slot = ReadCompletionSlot();
+
+            if (slot is TypedCompletionSource<TResult> typedSink)
+            {
+                CompleteTypedSink(typedSink, outcome, exception, result);
+                return;
+            }
+
+            if (slot is TaskCompletionSource<CommandCompletion> boxedSink)
+            {
+                boxedSink.TrySetResult(new CommandCompletion(outcome, exception, result));
+                return;
+            }
+
+            if (ReferenceEquals(slot, CompletionWaiting))
+            {
+                if (TrySetSyncCompletion(outcome, exception))
+                    return;
+                continue;
+            }
+
+            return;
+        }
+    }
+
+    private static void CompleteTypedSink(
+        TaskCompletionSource<TResult> sink,
+        CommandOutcome outcome,
+        Exception? exception,
+        TResult result)
+    {
+        switch (outcome)
+        {
+            case CommandOutcome.Completed:
+                sink.TrySetResult(result);
+                break;
+            case CommandOutcome.Failed:
+                sink.TrySetException(exception ?? new InvalidOperationException("The execution failed."));
+                break;
+            case CommandOutcome.Canceled:
+                sink.TrySetException(
+                    new OperationCanceledException("The execution was cancelled before it produced a value."));
+                break;
+            default:
+                sink.TrySetException(new InvalidOperationException("The command was locked, so the call never ran."));
+                break;
+        }
     }
 }
 
-/// <summary>
-/// How one typed execution ended, with the body's value in its own type.
-/// </summary>
-/// <typeparam name="TResult">The type the command body returns.</typeparam>
-/// <param name="outcome">How the execution ended.</param>
-/// <param name="exception">The failure, on <see cref="CommandOutcome.Failed"/> only.</param>
-/// <param name="result">The body's value.</param>
-internal readonly struct TypedCompletion<TResult>(CommandOutcome outcome, Exception? exception, TResult result)
+// 强类型等待专用的 sink 类型：与装箱等待的 TaskCompletionSource<CommandCompletion> 区分开，
+// 即使 TResult 恰好也是 CommandCompletion 也不会被误判为装箱通道。
+internal sealed class TypedCompletionSource<TResult> : TaskCompletionSource<TResult>
 {
-    internal CommandOutcome Outcome { get; } = outcome;
-
-    internal Exception? Exception { get; } = exception;
-
-    internal TResult Result { get; } = result;
+    public TypedCompletionSource() : base(TaskCreationOptions.RunContinuationsAsynchronously)
+    {
+    }
 }

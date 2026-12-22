@@ -94,6 +94,32 @@ public class CommandEventArgs(
         set => _completionSlot = value;
     }
 
+    // 无 sink 的同步等待标记：完成方把终态写进槽，等待方再决定返回 Task 还是补挂 TCS。
+    internal static readonly object CompletionWaiting = new();
+    internal static readonly object CompletionCompleted = new();
+    internal static readonly object CompletionCanceled = new();
+    internal static readonly object CompletionRefused = new();
+
+    internal object? ReadCompletionSlot() => Volatile.Read(ref _completionSlot);
+
+    internal void MarkCompletionWaiting() => Volatile.Write(ref _completionSlot, CompletionWaiting);
+
+    internal bool TryReplaceCompletionSlot(object expected, object? value)
+        => Interlocked.CompareExchange(ref _completionSlot, value, expected) == expected;
+
+    internal bool TrySetSyncCompletion(CommandOutcome outcome, Exception? exception)
+    {
+        var value = outcome switch
+        {
+            CommandOutcome.Completed => CompletionCompleted,
+            CommandOutcome.Failed => (object?)exception ?? new InvalidOperationException("The execution failed."),
+            CommandOutcome.Canceled => CompletionCanceled,
+            _ => CompletionRefused,
+        };
+
+        return Interlocked.CompareExchange(ref _completionSlot, value, CompletionWaiting) == CompletionWaiting;
+    }
+
     // 终态所有权：低两位记唯一的终态事件（0=未定），高位记 Canceled 是否已经投递。
     // 终态只能有一个声明者，杜绝 Canceled 晚于 Completed 或在终态事件上互相覆盖。
     private const int TerminalMask = 3;
