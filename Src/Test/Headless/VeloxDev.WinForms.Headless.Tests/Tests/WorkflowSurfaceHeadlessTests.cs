@@ -408,6 +408,25 @@ public sealed class WorkflowSurfaceHeadlessTests
     }
 
     [TestMethod]
+    public void ScrollBars_AppearOnlyOnTheAxisWhoseWorldOverflows()
+    {
+        var graph = TestGraph.CreateLoad(4, 1);
+        graph.Tree.Layout.ActualSize = new VeloxDev.WorkflowSystem.Size(200, 100);
+        graph.Tree.Layout.OriginSize = new VeloxDev.WorkflowSystem.Size(200, 100);
+        graph.Left.Anchor = new Anchor(1000, 40, 0);
+
+        using var surface = new WinFormsHeadlessSurface(graph);
+        surface.Render();
+
+        var viewer = surface.View.ScrollViewer;
+        Assert.AreEqual(Visibility.Visible, viewer.HorizontalScrollBar!.Visibility,
+            "the world is wider than the viewport");
+        Assert.AreEqual(Visibility.Collapsed, viewer.VerticalScrollBar!.Visibility,
+            "the world fits vertically; only the horizontal bar takes its 8 px strip");
+        Assert.AreEqual(0d, viewer.MaxVerticalOffset, 0.5d);
+    }
+
+    [TestMethod]
     public void ScrollBarDrag_ReleasedOutsideThroughHostMouseUp_EndsTheDrag()
     {
         var graph = TestGraph.Create();

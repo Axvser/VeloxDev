@@ -1076,9 +1076,11 @@ public sealed class WorkflowSurfaceBehavior
         var content = VisualContentOffset(state);
         state.Content = new DrawingPointF((float)content.Horizontal, (float)content.Vertical);
         var bounds = ScrollWorldBounds(state);
-        var surfaceSize = SurfaceSize(state);
-        var extentWidth = (float)Math.Max(surfaceSize.Width, (bounds.MaxX - bounds.MinX) * cameraZoom);
-        var extentHeight = (float)Math.Max(surfaceSize.Height, (bounds.MaxY - bounds.MinY) * cameraZoom);
+        // 下限取 presenter 视口（已扣掉两条滚动条占位），不是整个表面：按整个表面算会让
+        // 另一条滚动条永远多出恰好一条占位宽的滚动范围，两条都停不下来。
+        var contentViewport = SurfaceViewport(state);
+        var extentWidth = (float)Math.Max(contentViewport.Width, (bounds.MaxX - bounds.MinX) * cameraZoom);
+        var extentHeight = (float)Math.Max(contentViewport.Height, (bounds.MaxY - bounds.MinY) * cameraZoom);
         if (double.IsNaN(canvas.Width) || Math.Abs(canvas.Width - extentWidth) > 0.01)
         {
             canvas.Width = extentWidth;
@@ -1307,17 +1309,30 @@ public sealed class WorkflowSurfaceBehavior
 
         // 相机拖出内容边缘时，把可见的内容区也纳入范围：Canvas/ScrollViewer 的 extent 随拖动长大，
         // 条不会在内容边缘之外固定住（WPF 的画布也是靠 Negative/PositiveOffset 这样长出去的）。
-        // 左上先扣掉标尺带，初始视口不算作越界。
+        // 左上先扣掉标尺带，初始视口不算作越界；原点处的基准视口也不能写进世界范围，否则视口缩小
+        // （滚动条出现占位）时旧视口高度会留下来，另一条滚动条被凭空撑出来。
         if (state.VisualHost is not null)
         {
             var zoom = state.Zoom <= 0d ? 1d : state.Zoom;
             var viewport = SurfaceViewport(state);
-            var viewLeft = -state.Pan.X / zoom;
-            var viewTop = -state.Pan.Y / zoom;
-            state.WorldMinX = Math.Min(state.WorldMinX, viewLeft);
-            state.WorldMinY = Math.Min(state.WorldMinY, viewTop);
-            state.WorldMaxX = Math.Max(state.WorldMaxX, viewLeft + (viewport.Width / zoom));
-            state.WorldMaxY = Math.Max(state.WorldMaxY, viewTop + (viewport.Height / zoom));
+            var layoutOffset = state.Tree?.Layout?.ActualOffset ?? new Wf.Offset();
+            var contentMinX = state.WorldMinX;
+            var contentMinY = state.WorldMinY;
+            var viewLeft = -(state.Pan.X + (double)layoutOffset.Horizontal) / zoom;
+            var viewTop = -(state.Pan.Y + (double)layoutOffset.Vertical) / zoom;
+            var viewRight = viewLeft + (viewport.Width / zoom);
+            var viewBottom = viewTop + (viewport.Height / zoom);
+            state.WorldMinX = Math.Min(contentMinX, viewLeft);
+            state.WorldMinY = Math.Min(contentMinY, viewTop);
+            if (viewLeft > contentMinX + 0.5)
+            {
+                state.WorldMaxX = Math.Max(state.WorldMaxX, viewRight);
+            }
+
+            if (viewTop > contentMinY + 0.5)
+            {
+                state.WorldMaxY = Math.Max(state.WorldMaxY, viewBottom);
+            }
         }
 
         return (state.WorldMinX, state.WorldMinY, state.WorldMaxX, state.WorldMaxY);
