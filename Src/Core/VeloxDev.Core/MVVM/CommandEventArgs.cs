@@ -129,6 +129,7 @@ public class CommandEventArgs(
     private const int EventBusyWaiterFlag = 16;
     private const int ExternalCancelFlag = 32;
     private const int StartedReachedFlag = 64;
+    private const int EnqueuedPendingFlag = 128;
     private int _terminalState;
 
     // 泛型子类是否有类型化参数：塞进终态字的常量位，避免为布尔字段多占一个对齐槽。
@@ -175,6 +176,21 @@ public class CommandEventArgs(
     internal void MarkStartedReached() => OrTerminalState(StartedReachedFlag);
 
     internal bool HasStartedReached => (Volatile.Read(ref _terminalState) & StartedReachedFlag) != 0;
+
+    internal void MarkEnqueuedPending() => OrTerminalState(EnqueuedPendingFlag);
+
+    internal bool IsEnqueuedPending => (Volatile.Read(ref _terminalState) & EnqueuedPendingFlag) != 0;
+
+    internal void ClearEnqueuedPending()
+    {
+        int current, updated;
+        do
+        {
+            current = Volatile.Read(ref _terminalState);
+            updated = current & ~EnqueuedPendingFlag;
+        }
+        while (Interlocked.CompareExchange(ref _terminalState, updated, current) != current);
+    }
 
     // 预终态事件（Enqueued/Dequeued/Started）与外部取消竞争时用 EventBusy 串行化：
     // 事件要么在 Canceled lane 启动前完整跑完，要么看到终态已抢先声明而被抑制。

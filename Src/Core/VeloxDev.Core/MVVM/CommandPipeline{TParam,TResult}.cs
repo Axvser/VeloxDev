@@ -1083,6 +1083,7 @@ public abstract class CommandPipeline<TParam, TResult> :
             return AcceptDecision.StartNow;
         }
 
+        item.MarkEnqueuedPending();
         _pendingQueue.Enqueue(item);
         Interlocked.Increment(ref _busyCount);
         return AcceptDecision.Enqueued;
@@ -1099,7 +1100,16 @@ public abstract class CommandPipeline<TParam, TResult> :
         }
         else if (decision == AcceptDecision.Enqueued)
         {
-            RaisePreTerminalEvent(item, CommandEventType.Enqueued);
+            try
+            {
+                RaisePreTerminalEvent(item, CommandEventType.Enqueued);
+            }
+            finally
+            {
+                item.ClearEnqueuedPending();
+            }
+
+            _ = TryStartPendingAsync();
         }
         else
         {
@@ -1684,6 +1694,9 @@ public abstract class CommandPipeline<TParam, TResult> :
             return null;
         }
 
+        if (_pendingQueue.Peek().IsEnqueuedPending)
+            return null;
+
         var next = _pendingQueue.Dequeue();
         OnPendingActivation();
         _active.Add(next);
@@ -1843,6 +1856,7 @@ public abstract class CommandPipeline<TParam, TResult> :
         {
             var item = _pendingQueue.Dequeue();
             Interlocked.Decrement(ref _busyCount);
+            item.TryClaimTerminal(CommandEventType.Failed);
             item.Cts?.Cancel();
             item.TakeCts()?.Dispose();
             item.CompleteTyped(CommandOutcome.Failed, disposed, default!);
