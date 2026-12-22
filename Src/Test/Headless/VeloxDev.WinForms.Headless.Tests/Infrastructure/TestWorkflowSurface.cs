@@ -138,8 +138,8 @@ internal sealed class TestVisualGridDecorator : VisualElement, IWorkflowGridDeco
 
     public double ContentOffsetY { get; set; }
 
-    // No ruler band, so the camera content offset is exactly the layout's ActualOffset.
-    public double RulerBand => 0d;
+    // Defaults to no ruler band, so the camera content offset starts at the layout's ActualOffset.
+    public double RulerBand { get; set; }
 
     public VisualElement? Content
     {
