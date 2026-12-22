@@ -7,6 +7,8 @@ namespace VeloxDev.Cli;
 /// <summary>HTTPS material and the small amount of HTTP state the hardened endpoint surface needs.</summary>
 internal static class HttpHosting
 {
+    public const string PrincipalItemKey = "veloxdev.principal";
+
     /// <summary>The two paths served without a bearer token; both are read-only and bound to the configured host.</summary>
     public static bool IsPublicPath(PathString path)
         => string.Equals(path.Value, "/health", StringComparison.OrdinalIgnoreCase)
@@ -20,6 +22,17 @@ internal static class HttpHosting
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
         return address.ToString();
     }
+
+    // 受信任代理的 X-Forwarded-For 优先，其余情况取 TCP 对端地址。
+    public static IPAddress ClientIp(HttpContext context, TrustedProxySet trustedProxies)
+    {
+        var address = trustedProxies.ResolveClientIp(context);
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        return address;
+    }
+
+    public static bool IsSecure(HttpContext context, TrustedProxySet trustedProxies)
+        => trustedProxies.IsSecure(context);
 
     /// <summary>Loads the configured PKCS#12 or PEM certificate, or <c>null</c> for plain HTTP.</summary>
     /// <exception cref="FileNotFoundException">A configured certificate or key file does not exist.</exception>

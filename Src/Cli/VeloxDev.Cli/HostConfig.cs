@@ -20,9 +20,13 @@ internal sealed class HostConfig
         "allowExecution", "allowedCommands", "readOnly", "allowedTools", "deniedTools",
         "metrics", "maxResultChars", "strictSecurity", "strictPluginVersions",
         "pluginAllowlist", "pluginSigners",
-        "http", "httpHost", "httpPort", "httpTokenFile",
-        "httpMaxBodyBytes", "httpRateLimit",
-        "httpCert", "httpCertPassword", "httpCertPem", "httpKeyPem",
+        "http", "httpHost", "httpPort", "httpTokenFile", "httpTokenSubject",
+        "httpCredentialsFile", "httpMaxBodyBytes", "httpRateLimit",
+        "httpAuthMaxFailures", "httpAuthFailureWindowSeconds", "httpTrustedProxies",
+        "httpCert", "httpCertPassword", "httpCertPasswordFile", "httpCertPem", "httpKeyPem",
+        "httpTlsMinVersion", "httpClientCa", "httpClientCertThumbprints", "httpClientScopes",
+        "oidcIssuer", "oidcAudience", "oidcJwks", "oidcScopePrefix",
+        "auditFile", "auditOtlpEndpoint",
         "logLevel", "logFormat",
     };
 
@@ -55,12 +59,28 @@ internal sealed class HostConfig
     public string? HttpHost { get; private init; }
     public int? HttpPort { get; private init; }
     public string? HttpTokenFile { get; private init; }
+    public string? HttpTokenSubject { get; private init; }
+    public string? HttpCredentialsFile { get; private init; }
     public int? HttpMaxBodyBytes { get; private init; }
     public int? HttpRateLimit { get; private init; }
+    public int? HttpAuthMaxFailures { get; private init; }
+    public int? HttpAuthFailureWindowSeconds { get; private init; }
+    public IReadOnlyList<string> HttpTrustedProxies { get; private init; } = [];
     public string? HttpCert { get; private init; }
     public string? HttpCertPassword { get; private init; }
+    public string? HttpCertPasswordFile { get; private init; }
     public string? HttpCertPem { get; private init; }
     public string? HttpKeyPem { get; private init; }
+    public string? HttpTlsMinVersion { get; private init; }
+    public string? HttpClientCa { get; private init; }
+    public IReadOnlyList<string> HttpClientCertThumbprints { get; private init; } = [];
+    public string? HttpClientScopes { get; private init; }
+    public string? OidcIssuer { get; private init; }
+    public string? OidcAudience { get; private init; }
+    public string? OidcJwks { get; private init; }
+    public string? OidcScopePrefix { get; private init; }
+    public string? AuditFile { get; private init; }
+    public string? AuditOtlpEndpoint { get; private init; }
     public string? LogLevel { get; private init; }
     public string? LogFormat { get; private init; }
 
@@ -136,12 +156,28 @@ internal sealed class HostConfig
                 HttpHost = ReadString(root, "httpHost"),
                 HttpPort = ReadInt(root, "httpPort", 1, 65535),
                 HttpTokenFile = ResolvePath(directory, ReadString(root, "httpTokenFile")),
+                HttpTokenSubject = ReadString(root, "httpTokenSubject"),
+                HttpCredentialsFile = ResolvePath(directory, ReadString(root, "httpCredentialsFile")),
                 HttpMaxBodyBytes = ReadInt(root, "httpMaxBodyBytes", minimum: 1),
                 HttpRateLimit = ReadInt(root, "httpRateLimit", minimum: 0),
+                HttpAuthMaxFailures = ReadInt(root, "httpAuthMaxFailures", minimum: 1),
+                HttpAuthFailureWindowSeconds = ReadInt(root, "httpAuthFailureWindowSeconds", minimum: 1),
+                HttpTrustedProxies = ReadStrings(root, "httpTrustedProxies"),
                 HttpCert = ResolvePath(directory, ReadString(root, "httpCert")),
                 HttpCertPassword = ReadString(root, "httpCertPassword"),
+                HttpCertPasswordFile = ResolvePath(directory, ReadString(root, "httpCertPasswordFile")),
                 HttpCertPem = ResolvePath(directory, ReadString(root, "httpCertPem")),
                 HttpKeyPem = ResolvePath(directory, ReadString(root, "httpKeyPem")),
+                HttpTlsMinVersion = ReadString(root, "httpTlsMinVersion"),
+                HttpClientCa = ResolvePath(directory, ReadString(root, "httpClientCa")),
+                HttpClientCertThumbprints = ReadStrings(root, "httpClientCertThumbprints"),
+                HttpClientScopes = ReadString(root, "httpClientScopes"),
+                OidcIssuer = ReadString(root, "oidcIssuer"),
+                OidcAudience = ReadString(root, "oidcAudience"),
+                OidcJwks = ReadString(root, "oidcJwks"),
+                OidcScopePrefix = ReadString(root, "oidcScopePrefix"),
+                AuditFile = ResolvePath(directory, ReadString(root, "auditFile")),
+                AuditOtlpEndpoint = ReadString(root, "auditOtlpEndpoint"),
                 LogLevel = ReadString(root, "logLevel"),
                 LogFormat = ReadString(root, "logFormat"),
             };

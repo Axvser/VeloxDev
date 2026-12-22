@@ -234,16 +234,54 @@ veloxdev mcp --workspace C:/work --http --http-token-file C:/work/token.txt --al
 ```
 
 Streamable HTTP is served at `/`; `/health` and `/ready` are unauthenticated; `/metrics` and the MCP endpoint
-require `Authorization: Bearer <token>`. The token precedence is `--http-token-file` > `VELOXDEV_MCP_TOKEN` >
-`--http-token`. TLS is `--http-cert` or `--http-cert-pem` + `--http-key-pem`.
+require authentication. The legacy single token precedence is `--http-token-file` > `VELOXDEV_MCP_TOKEN` >
+`--http-token`; a file token is re-read when the file changes, so rotation does not need a restart.
+
+### Authentication and authorization
+
+- **Static tokens**: `--http-credentials-file <json>` supplies `tokens` with per-principal `subject`, `scopes`
+  (`read`, `write`, `execute`, `admin`) and optional `expiresAt`, plus `clientCertificates` mappings. The legacy
+  single token grants all scopes and the subject from `--http-token-subject` (default `default`).
+- **OIDC/JWT**: `--oidc-issuer`, `--oidc-audience` and optional `--oidc-jwks` validate asymmetric JWT bearer
+  tokens (RS/PS/ES families). Scopes are read from `scope`/`scp`, with `--oidc-scope-prefix` (default
+  `veloxdev:`) stripped when present; issuer/jwks URLs must be HTTPS outside loopback.
+- **mTLS**: `--http-client-ca <pem>` and/or repeated `--http-client-cert <sha256>` require a client certificate
+  on every TLS connection; CA-only certificates receive `--http-client-scopes`.
+- Tool scope mapping: read-only tools need `read`; graph edits, `CreateTask` and `CloseTask` need `write`;
+  execution tools need `execute`; `RenameTask`, `DeleteTask`, `ResetTask` and `ImportTaskResources` need `admin`.
+  Tasks record the creating principal as `owner`; non-admin principals only see and change their own tasks.
+- Failed logins are throttled per IP (`--http-auth-max-failures`, `--http-auth-failure-window-seconds`) and
+  audited.
+
+### Transport and operations
+
+- TLS is `--http-cert` (PKCS#12) or `--http-cert-pem` + `--http-key-pem`; certificate files reload on change.
+  `--http-cert-password` should come from `--http-cert-password-file` or `VELOXDEV_HTTP_CERT_PASSWORD`.
+  `--http-tls-min-version` accepts `1.2` (default) or `1.3`.
+- Post-quantum transport: TLS 1.3 hybrid key exchange (`X25519MLKEM768`, RFC 10024) follows the host TLS stack —
+  OpenSSL 3.5+ on Linux (use a newer base image) or Windows Schannel with the hybrid curve enabled. Certificates
+  and JWTs remain RSA/ECDSA; PQC signatures are not yet part of mainstream public PKI. Encryption at rest stays
+  with the platform (encrypted volumes, Kubernetes Secrets).
+- A non-loopback bind over plain HTTP is refused unless HTTPS is configured or `--http-trusted-proxy <ip|cidr>`
+  declares the TLS-terminating ingress peers. Only those peers may supply `X-Forwarded-For`/`X-Forwarded-Proto`;
+  `--strict-security` additionally requires the forwarded scheme to be HTTPS outside loopback.
+- Security headers (`X-Content-Type-Options`, `Cache-Control: no-store`, `Referrer-Policy`, HSTS on HTTPS) are set;
+  the `Server` header is suppressed.
+- `--http-rate-limit` (default 600 requests/minute, `0` disables) applies to every endpoint, partitioned by
+  principal when authenticated and by client IP otherwise. `--http-max-body-bytes` caps request bodies.
+- `--audit-file` writes append-only JSON Lines; HTTP mode defaults to `<workspace>/audit/audit.jsonl`. It records
+  tool calls (principal, tool, task, scope, outcome, duration, result size, truncated arguments) and access
+  failures. `--audit-otlp-endpoint` mirrors records as OTLP/HTTP JSON logs. A failed audit write fails the tool
+  call explicitly instead of silently dropping the record.
+- Deploying as a container/Kubernetes service: see `Src/Cli/Dockerfile.router` and `Src/Cli/deploy/kubernetes/`.
 
 ## Trust
 
 - Imported assemblies are verified by `--plugin-allowlist` (SHA-256) and/or `--plugin-signer` (Authenticode) before
   they are copied into a task. The worker loads only the verified, hash-pinned snapshot.
 - A task manifest carries assemblies, packages and `rootType`; it does not grant execution or commands.
-- Loading an assembly is code execution. The workspace is one trust domain; use separate workspaces/servers for
-  different tenants.
+- Loading an assembly is code execution. Each task records its creating principal; the workspace files remain one
+  trust domain, so use separate workspaces/servers for stronger tenant isolation.
 - Docker mode strips host-side allowlist/signer paths from the container command; verification happens in the
   router before the copy.
 

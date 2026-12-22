@@ -30,12 +30,14 @@ internal sealed class TaskAdminTools(
     public string WorkspaceInfo()
     {
         var scan = store.List();
+        var principal = CliPrincipalContext.Effective;
+        var visible = scan.Tasks.Where(task => CanSee(principal, task)).ToArray();
         return JsonSerializer.Serialize(new
         {
             status = "ok",
             workspace = store.Workspace,
             tasksDirectory = store.TasksRoot,
-            taskCount = scan.Tasks.Count,
+            taskCount = visible.Length,
             warnings = scan.Warnings,
             toolSurfaceHash = registry.Surface.Hash,
             maxTasks = settings.MaxTasks,
@@ -55,7 +57,8 @@ internal sealed class TaskAdminTools(
         [Description("Maximum tasks to return. Default 50; maximum 200.")] int limit = 50)
     {
         var scan = store.List();
-        IEnumerable<TaskSummary> tasks = scan.Tasks;
+        var principal = CliPrincipalContext.Effective;
+        IEnumerable<TaskSummary> tasks = scan.Tasks.Where(task => CanSee(principal, task));
         if (!string.IsNullOrWhiteSpace(query))
         {
             tasks = tasks.Where(task =>
@@ -88,9 +91,16 @@ internal sealed class TaskAdminTools(
     {
         try
         {
+            var principal = CliPrincipalContext.Effective;
+            var owner = CliPrincipalContext.Current is null ? null : principal.Subject;
             if (!string.IsNullOrWhiteSpace(requestId) &&
                 store.FindByRequestId(requestId.Trim()) is { } existing)
             {
+                if (!string.IsNullOrEmpty(existing.Owner)
+                    && !string.Equals(existing.Owner, principal.Subject, StringComparison.Ordinal)
+                    && !principal.HasScope(ToolScopes.Admin))
+                    return Error($"Principal '{principal.Subject}' cannot reuse requestId of another task.");
+
                 return JsonSerializer.Serialize(new
                 {
                     status = "ok",
@@ -119,7 +129,7 @@ internal sealed class TaskAdminTools(
             }, Json);
 
             var (metadata, created) = store.CreateOrGet(
-                description, requestId, archiveJson, skeletonManifest, effectiveRootType);
+                description, requestId, archiveJson, skeletonManifest, effectiveRootType, owner);
             if (!created)
             {
                 return JsonSerializer.Serialize(new
@@ -344,6 +354,11 @@ internal sealed class TaskAdminTools(
 
     private string? ResolveOptional(string? path)
         => string.IsNullOrWhiteSpace(path) ? null : ResolveSource(path);
+
+    private static bool CanSee(CliPrincipal principal, TaskSummary task)
+        => string.IsNullOrEmpty(task.Owner)
+           || string.Equals(task.Owner, principal.Subject, StringComparison.Ordinal)
+           || principal.HasScope(ToolScopes.Admin);
 
     private static string Error(string message)
         => JsonSerializer.Serialize(new { status = "error", message }, Json);

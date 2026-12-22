@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: veloxdev-cli-config
+  labels:
+    app.kubernetes.io/name: veloxdev-cli
+data:
+  # Host-level configuration only; secrets stay in the mounted token/OIDC material.
+  # Mode A (default): ingress terminates TLS and the pod trusts the ingress pod CIDR.
+  # Replace 10.244.0.0/16 with the cluster pod CIDR (or the ingress controller CIDR).
+  host.json: |
+    {
+      "workspace": "/workspace",
+      "sandbox": "native",
+      "http": true,
+      "httpHost": "0.0.0.0",
+      "httpPort": 8787,
+      "httpTokenFile": "/var/run/veloxdev/token",
+      "httpTrustedProxies": ["10.244.0.0/16"],
+      "strictSecurity": true,
+      "httpRateLimit": 600,
+      "httpAuthMaxFailures": 10,
+      "httpAuthFailureWindowSeconds": 60,
+      "auditFile": "/workspace/audit/audit.jsonl",
+      "logLevel": "info",
+      "logFormat": "json"
+    }

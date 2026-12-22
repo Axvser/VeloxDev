@@ -19,13 +19,15 @@ internal sealed class TaskResources(TaskStore store, TaskRegistry registry)
     public string Workspace()
     {
         var scan = store.List();
+        var principal = CliPrincipalContext.Effective;
+        var visible = scan.Tasks.Where(task => CanSee(principal, task)).ToArray();
         return JsonSerializer.Serialize(new
         {
             status = "ok",
             workspace = store.Workspace,
             tasksDirectory = store.TasksRoot,
             toolSurfaceHash = registry.Surface.Hash,
-            taskCount = scan.Tasks.Count,
+            taskCount = visible.Length,
             warnings = scan.Warnings,
         }, Json);
     }
@@ -38,13 +40,19 @@ internal sealed class TaskResources(TaskStore store, TaskRegistry registry)
     public string Tasks()
     {
         var scan = store.List();
+        var principal = CliPrincipalContext.Effective;
         return JsonSerializer.Serialize(new
         {
             status = "ok",
-            tasks = scan.Tasks,
+            tasks = scan.Tasks.Where(task => CanSee(principal, task)).ToArray(),
             warnings = scan.Warnings,
         }, Json);
     }
+
+    private static bool CanSee(CliPrincipal principal, TaskSummary task)
+        => string.IsNullOrEmpty(task.Owner)
+           || string.Equals(task.Owner, principal.Subject, StringComparison.Ordinal)
+           || principal.HasScope(ToolScopes.Admin);
 }
 
 /// <summary>The operator prompt carrying the task workflow rules.</summary>

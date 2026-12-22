@@ -1,0 +1,25 @@
+# Build the HTTP/MCP router image (the long-running service form of VeloxDev.Cli).
+#
+#   docker build -f Src/Cli/Dockerfile.router -t veloxdev-cli:local .
+#   docker run --rm -p 8787:8787 -v veloxdev-workspace:/workspace \
+#     -v /secure/token:/run/secrets/veloxdev-token:ro \
+#     veloxdev-cli:local mcp --workspace /workspace --http --http-host 0.0.0.0 \
+#       --http-token-file /run/secrets/veloxdev-token --strict-security
+#
+# Bind 0.0.0.0 only behind TLS or a trusted reverse proxy; --strict-security refuses plaintext
+# non-loopback binds unless --http-trusted-proxy names the ingress peer.
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY . .
+RUN dotnet publish Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj -c Release -o /out \
+    -p:VeloxDevLocalCore=true
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
+WORKDIR /app
+COPY --from=build /out .
+ENV DOTNET_EnableDiagnostics=0 \
+    DOTNET_EnableEventPipe=0 \
+    DOTNET_EnableWriteXorExecute=0
+USER app
+EXPOSE 8787
+ENTRYPOINT ["dotnet", "/app/veloxdev.dll"]
