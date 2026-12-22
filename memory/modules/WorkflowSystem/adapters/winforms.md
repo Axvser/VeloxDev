@@ -53,7 +53,7 @@
 ### 2.4 平移、滚动与视口持久化
 
 - `SetPan` / 指针处理改 `state.Pan`；`ApplyCamera` 把 content offset、相机、网格/小地图偏移一次推完。滚动条按**屏幕像素**走：`scroll = -pan`，不减 `ActualOffset`。
-- **`PART_ScrollViewer` 是外部滚动模式**：`ApplyCamera` 调 `ScrollViewer.SetExternalOffset`，范围取「`Layout.ActualSize` ∪ 所有节点的世界包围盒 ∪ 当前可见内容区」乘 zoom；可见内容区是 presenter 视口（扣掉两条占位 ScrollBar 的 8px），不是整个客户区。相机拖出内容边缘时这个并集会跟着长大；同一棵树里只长不回，拖回内容区条的长度保持扩展后的状态，换树才重置。`ScrollOffsetRequested` 用 `pan = -(offset + content + 世界原点×zoom)` 反推；按在拇指/轨道上的手势由 `IsOverScrollBar` 判给 ScrollViewer，不启动相机平移。
+- **`PART_ScrollViewer` 是外部滚动模式**：`ApplyCamera` 调 `ScrollViewer.SetExternalOffset`，范围取「`Layout.ActualSize` ∪ 所有节点的世界包围盒 ∪ 当前可见内容区」乘 zoom；可见内容区是 presenter 视口（扣掉两条占位 ScrollBar 的 8px），不是整个客户区；原点处 `Pan=0` 的基准视口不并入 `SurfaceState.World*`，相机离开原点后才并入，同一棵树里只长不回，换树才重置。`PART_Canvas.Width/Height` 的下限是 presenter 视口而不是整个表面，视口缩掉一条滚动条占位后非溢出轴不会多出一条 8px 滚动范围。`ScrollOffsetRequested` 用 `pan = -(offset + content + 世界原点×zoom)` 反推；按在拇指/轨道上的手势由 `IsOverScrollBar` 判给 ScrollViewer，不启动相机平移。回归：`WorkflowSurfaceHeadlessTests.ScrollBars_AppearOnlyOnTheAxisWhoseWorldOverflows`。
 - 小地图：`ScrollOffset = -(pan+content)/zoom`、`Viewport = presenter 视口/zoom`（`SurfaceViewport`，扣掉条占位）。
 - 视口持久化：视觉路径保存**世界坐标左上角**（`GetWorldViewport`），与当时 zoom 无关；`DetachTree` 把它写回 `Layout.ViewportOffset`，`EnsureTree` 从它恢复 pan。
 - **新树挂载时相机从零开始**：`EnsureTree` 在发现一棵新树时先清 `Pan`/`Content`，再按 `Layout.ViewportOffset` 恢复；无树期间布局推过的 content 不能带进新树；带过去会让首次 DataContext 绑定（Full Workbench 的 `WorkflowSurface.DataContext = tree`）把节点整体偏掉。
@@ -82,7 +82,7 @@
 - **流光由 demo 的 LinkView 自己驱动**：`LinkView` 静态构造函数向 `WorkflowFlowClock.RegisterDriver` 注册一个**线程池 `System.Threading.Timer`** 驱动（`Examples/Workflow/Common/Lib/.../WorkflowFlowClock.cs`），按树共享 30fps；tick 投递到 UI 线程后调 `WorkflowFlowClock.Sample()`。时钟按真实时间算相位，每次绘制都会采样并把 `BandHead/BandIntensity` 抄到视图，所以拖动/平移的重绘本身就让彗星前进。流光只重画旧/新彗星尾段的包围盒，不再每帧刷整面；定时帧用 `VisualHost.PaintCount`/`LastPaintWasClockDriven` 区分拖动重绘与定时重绘：上一拍是拖动重绘就让位，没有新重绘时照常推进，按住不动仍走 30fps。**不用 `Transition`**：它的 `await` 续体会把帧 Post 回 `WindowsFormsSynchronizationContext`，句柄状态变化时会在线程池上抛未处理异常；投递失败要吞掉（关闭中）。
 - 视图被池释放后绑定仍可能迟到一次锚点更新；`LinkView` 用 `_disposed` 或 `IsRenderReady`/`double.IsFinite` 拦住，否则 GDI+ `GraphicsPath` 进入无效状态后连 `Reset` 都会抛 `ArgumentException`。
 - **拖动时每帧重画是主要成本**：`InvalidateArrange` 不失效测量；`Arrange` 在尺寸不变且子树未失效时跳过 `ArrangeOverride`，`Canvas.Left/Top` 只让父级重排，节点拖动因此不再重排每张卡的内部。节点拖动按约 60Hz 合并位移，画布平移/小地图/外部条拖动按 60Hz 合并（`ApplyCameraThrottled`，松手 `FlushCamera`）；`OnLayoutUpdated` 只推相机，行为检查与连线样式在 `ViewPool.Changed` 后合并到一拍，不再每个视图扫一遍整树。
-- **滚动范围跟着内容走**：`ApplyCamera` 把 `PART_Canvas.Width/Height` 设成「（原点 ∪ 节点 ∪ 可见内容区）× zoom，至少视口大小」；`ScrollViewer` 的默认模板是 `ScrollContentPresenter` + 两条占 Auto 轨道的 `ScrollBar`，extent 由 presenter 测量内容得到，偏移仍由相机推（`SetExternalOffset`）。可见内容区并进来后，相机拖出原点/节点范围时 Canvas 会真实长大，条随之变长；扩展范围保存在 `SurfaceState.World*`，拖回不缩回，换树重置。拖动/缩放改变内容尺寸时也一样。
+- **滚动范围跟着内容走**：`ApplyCamera` 把 `PART_Canvas.Width/Height` 设成「（原点 ∪ 节点 ∪ 可见内容区）× zoom，至少 presenter 视口大小」；`ScrollViewer` 的默认模板是 `ScrollContentPresenter` + 两条占 Auto 轨道的 `ScrollBar`，extent 由 presenter 测量内容得到，偏移仍由相机推（`SetExternalOffset`）。模板里的 `ScrollViewer` 显式写 `HorizontalScrollBarVisibility="Auto"`、`VerticalScrollBarVisibility="Auto"`（`ScrollViewer` 默认横向 Disabled）。可见内容区并进来后，相机拖出原点/节点范围时 Canvas 会真实长大，条随之变长；扩展范围保存在 `SurfaceState.World*`，拖回不缩回，换树重置。拖动/缩放改变内容尺寸时也一样。
 - 右侧菜单：tree 根上 `LinkMenuKey="LinkContextMenu"`；**模板只声明空 `VisualContextMenu`**，Demo 在资源里加 `VisualMenuItem` 条目；`SetLinkMenuBuilder` 只用于动态/纯代码菜单（给 `ContextMenuStrip` 加项）。**不挂 `Control.ContextMenuStrip`**。
 
 ### 2.7 插槽锚点写在坐标宿主的局部坐标里
