@@ -462,6 +462,13 @@ public static class WorkflowSurfaceBehavior
     // 按 ScrollViewer 尺寸排布并按滚动偏移反向平移，滚动条在内容之后绘制所以仍压在它上面。
     private static bool TryHostRulerOverlayInsideContent(ScrollViewer viewer, FrameworkElement ruler)
     {
+        // 经典滚动条槽会把内容裁到视口（不含槽），刻度层填不满槽；滚动条收起成细线时槽里会露出一条笔画缺块。
+        // 改用覆盖式滚动条：内容铺满整幅视口，滚动条在内容之后绘制，刻度层因此完整且仍在滚动条之下。
+        if (!viewer.IsOverlayScrollBarEnabled)
+        {
+            viewer.IsOverlayScrollBarEnabled = true;
+        }
+
         if (viewer.Content is Grid existingHost && existingHost.Children.Contains(ruler))
         {
             PinRulerInsideContent(viewer, ruler);
