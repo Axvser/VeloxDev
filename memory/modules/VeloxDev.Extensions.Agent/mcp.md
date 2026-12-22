@@ -101,7 +101,9 @@ Agent 拿到的从来不是 `McpClientTool`，而是 scope 自己的 `McpToolPro
 `McpScope.SetServersFromFile(path)` 与 `LoadConfigurationFileAsync(path)`。**不要从命令名猜生态**：
 `node`/`python`/`docker` 都是合法的 `Normal`，Npx/Dotnet 等仍留给愿意让库安装/落盘的宿主。
 
-**卸载**：`McpScope.UnloadServerAsync(name)` 把状态重置为 `NotStarted` 并把 `ToolCount` 清零；它可以从「没装载过」的服务器上安全调用。`McpScope.UnloadServer(name)` 是阻塞包装，注释明说异步代码该用 `*Async`。
+**卸载**：`McpScope.UnloadServerAsync(name)` 对已知服务器（注册配置 / 状态行 / 托管连接 / 已装载工具任一存在）返回 `true`，把状态重置为 `NotStarted`、`ToolCount` 清零、`Error` 清空，保留注册配置供再次装载；未知名字返回 `false` 且不改动状态或 `Version`。`UnloadServer(name)` 是阻塞包装，注释明说异步代码该用 `*Async`。
+
+**移除**：`McpScope.RemoveServerAsync(name)`（同步 `RemoveServer`、工具 `RemoveMcpServer`）注销配置、移除状态行、清掉该服务器的服务器级与工具级禁用开关、释放托管连接并丢弃工具，随后推进 `Version`。`AddAsync` 在连接前就 `Remember` 配置；失败的添加留下 `Error` 状态行与注册配置，可重试或由 `RemoveServerAsync` 彻底清除。
 
 ---
 
@@ -140,7 +142,7 @@ Agent 拿到的从来不是 `McpClientTool`，而是 scope 自己的 `McpToolPro
   实测一行 `VeloxJsonValue.From(config.Options)` 就能把 `Bearer …` 与 client secret 原样序列化进提示词 ——
   守卫是 `McpParameterSwitchTests.ListMcpServers_NeverCarriesTheHostsOptionBag`（按**原始 JSON 串**断言，
   所以对将来新加的字段也成立）。
-- **只读集合由 `ManagementDescriptors` 决定**：`ListMcpServers` / `DescribeMcpServer` / `ListMcpResources` / `ReadMcpResource` / `ListMcpPrompts` / `GetMcpPrompt` 是 `Observe`/`BudgetBucket.Read`；`Load` / `Unload` / `Add` / `SetArguments` 是 `Configure`/`BudgetBucket.Write`。新增管理工具时在 `ManagementDescriptors` 里同时填权限位与预算桶，`ReadToolNames` 自动派生。
+- **只读集合由 `ManagementDescriptors` 决定**：`ListMcpServers` / `DescribeMcpServer` / `ListMcpResources` / `ReadMcpResource` / `ListMcpPrompts` / `GetMcpPrompt` 是 `Observe`/`BudgetBucket.Read`；`Load` / `Unload` / `Remove` / `Add` / `SetArguments` 是 `Configure`/`BudgetBucket.Write`。新增管理工具时在 `ManagementDescriptors` 里同时填权限位与预算桶，`ReadToolNames` 自动派生。
 - **resources / prompts 也有工具面**：`ListMcpResources` / `ReadMcpResource` / `ListMcpPrompts` / `GetMcpPrompt` 调 `McpScope.ListResourcesAsync` / `ReadResourceAsync` / `ListPromptsAsync` / `GetPromptAsync`，后者经 `HostedMcpServer.WithClientAsync` 在**重建门**内读当前 client。资源正文按 `maxChars` 截断；二进制内容只报 `byteLength`，不把 base64 塞进上下文。提示词用 `GetPromptResult.ToChatMessages()` 展开，`maxChars` 是**整段消息文本**的预算。四个读工具在授权视图里也注册（它们是读），写工具不在。
 **sampling 不支持**：服务器不能反过来借宿主的模型；它需要宿主提供采样回调，而不是一组工具。
 
@@ -206,7 +208,7 @@ Agent 拿到的从来不是 `McpClientTool`，而是 scope 自己的 `McpToolPro
 
 ## 七、死面 / 仓库内零真实使用者
 
-- **两个写工具的自管路径没有真实宿主使用者。** 七家 demo 默认把权限位设为 `All` 并用 `Ask` 规则约束执行/配置，**从不让模型自己加服务器**；`AutoHelper` 的 MCP 列表是一次性预注册。`AddMcpServer` 的完整路径（含种类规则、含确认）**只有测试覆盖**。
+- **两个写工具的自管路径没有真实宿主使用者。** 七家 demo 默认把权限位设为 `All` 并用 `Ask` 规则约束执行/配置，**从不让模型自己加服务器**；`AutoHelper` 的 MCP 列表是一次性预注册。`AddMcpServer` 的完整路径（含种类规则、含确认）与 `RemoveMcpServer` **只有测试覆盖**。
 - **改参数的两条路都没有真实宿主使用者**：demo 通过 `SetServers` 一次性预注册（`AgentHelper.DemoMcpServers`），之后从不改；`SetServers` 的「同名 = 重配」也是为这条新路径加的。**动态切换由 `McpParameterSwitchTests` 与 `McpToolRefreshTests` 覆盖**，包含并发拒绝与同 run 工具刷新。
 - `McpServerRunMode.Pip` / `Uvx` / `Dotnet` / `Exe` 在 demo 里都没有实例 —— demo 只配了 `Http` 与 `Npx`（`AgentHelper.DemoMcpServers`）。
 - `McpScope.SetMcpRoot` 在仓库内无调用者；`.evn/mcp` 是唯一被用到的根。

@@ -329,8 +329,9 @@ public class McpScope : IAsyncDisposable
     internal void EndConfigurationChange() => Volatile.Write(ref _configurationChange, 0);
 
     /// <summary>
-    /// Monotonic version of the loaded-server set. Advances whenever a server is loaded, added or
-    /// unloaded, so a prompt provider caching on it knows when its tool list went stale.
+    /// Monotonic version of the loaded-server set. Advances whenever a server is loaded, added, unloaded
+    /// or removed, or when its status changes, so a prompt provider caching on it knows when its tool
+    /// list went stale.
     /// </summary>
     public long Version => Interlocked.Read(ref _version);
 
@@ -481,7 +482,7 @@ public class McpScope : IAsyncDisposable
     /// Whether this scope is a view granted to a spawned child rather than a host's own MCP surface.
     /// <para>
     /// A granted view is read-only: it holds the tools of the servers it was given and nothing else, it
-    /// owns no client, and it refuses to load, unload or add a server. See <see cref="CreateGrantedView"/>.
+    /// owns no client, and it refuses to load, unload, remove or add a server. See <see cref="CreateGrantedView"/>.
     /// </para>
     /// </summary>
     internal bool IsGrantedView { get; private set; }
@@ -499,7 +500,7 @@ public class McpScope : IAsyncDisposable
     /// for a spawned child.
     /// <para>
     /// <b>Why a view rather than the scope itself.</b> Handing the child the parent's scope would hand it
-    /// <c>LoadMcpServers</c> and <c>UnloadMcpServer</c> too — power over processes that the parent's own
+    /// <c>LoadMcpServers</c>, <c>UnloadMcpServer</c> and <c>RemoveMcpServer</c> too — power over processes that the parent's own
     /// turn is suspended behind. A view is a different object with a different tool set, so the child's
     /// boundary is a fact about what it holds rather than a rule it is asked to respect.
     /// </para>
@@ -599,9 +600,13 @@ public class McpScope : IAsyncDisposable
         => new McpAgentContextProvider(this, tools, pipeline, contributeTools);
 
     /// <summary>
-    /// Unloads a server (mid-session removal): removes its tool set, resets its status to
-    /// <see cref="McpServerStatus.NotStarted"/>, and disposes the underlying client (terminating the
-    /// child process for stdio modes). Returns whether any loaded tools were present.
+    /// Unloads a server (mid-session teardown): removes its tool set, resets its status row to
+    /// <see cref="McpServerStatus.NotStarted"/> and disposes the underlying client (terminating the
+    /// child process for stdio modes). The server stays registered so it can be loaded again.
+    /// <para>
+    /// Returns whether <paramref name="name"/> was known to this scope — registered, tracked in status,
+    /// hosted, or carrying loaded tools. An unknown name changes nothing and returns <see langword="false"/>.
+    /// </para>
     /// <para>
     /// Blocks until disposal completes. Prefer <see cref="UnloadServerAsync"/> in async code — this
     /// overload exists for the synchronous callers the public surface already had.
@@ -611,39 +616,124 @@ public class McpScope : IAsyncDisposable
         => UnloadServerAsync(name).GetAwaiter().GetResult();
 
     /// <summary>
-    /// Unloads a server (mid-session removal): removes its tool set, resets its status to
-    /// <see cref="McpServerStatus.NotStarted"/>, and disposes the underlying client. Returns whether any
-    /// loaded tools were present. The server can be loaded again later via
-    /// <see cref="LoadAsync"/> or <see cref="AddAsync"/>.
+    /// Unloads a server (mid-session teardown): removes its tool set, resets its status row to
+    /// <see cref="McpServerStatus.NotStarted"/> (clearing any error and tool count) and disposes the
+    /// underlying client. The server stays registered so it can be loaded again later via
+    /// <see cref="LoadAsync"/>, <see cref="AddAsync"/> or <c>LoadMcpServers</c>.
+    /// <para>
+    /// Returns whether <paramref name="name"/> was known to this scope — registered, tracked in status,
+    /// hosted, or carrying loaded tools. An unknown name changes nothing and returns <see langword="false"/>.
+    /// </para>
     /// </summary>
     public async Task<bool> UnloadServerAsync(string name)
     {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+
         HostedMcpServer? host;
-        bool removed;
+        bool hadTools;
+        bool hadHost;
         lock (_loadedToolsLock)
         {
-            removed = _loadedToolSets.Remove(name);
-            if (!_hosts.TryGetValue(name, out host)) host = null;
-            _hosts.Remove(name);
+            hadTools = _loadedToolSets.Remove(name);
+            hadHost = _hosts.TryGetValue(name, out host);
+            if (hadHost) _hosts.Remove(name);
         }
 
+        var hadRow = false;
+        var rowChanged = false;
         await RunOnUIAsync(() =>
         {
-            var status = Status.Servers.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
-            if (status is not null)
+            var status = Status.Servers.FirstOrDefault(
+                s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (status is null) return;
+
+            hadRow = true;
+            if (status.State != McpServerStatus.NotStarted || status.ToolCount != 0 || status.Error is not null)
             {
                 status.State = McpServerStatus.NotStarted;
                 // The tools went with the client. Leaving the old count behind made the row claim
-                // "3 tools" for a server that now has none.
+                // "3 tools" for a server that now has none; a stale error would contradict NotStarted.
                 status.ToolCount = 0;
+                status.Error = null;
+                rowChanged = true;
             }
         }).ConfigureAwait(false);
+
+        bool hadConfig;
+        lock (_registeredLock)
+            hadConfig = _registered.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+
+        // 未知名前不做任何状态改动，也不推进版本；已知但当前无连接/工具时仍算处理成功。
+        if (!hadTools && !hadHost && !hadRow && !hadConfig)
+            return false;
+
+        if (host is not null)
+            await host.DisposeAsync().ConfigureAwait(false);
+
+        if (hadTools || hadHost || rowChanged)
+            Interlocked.Increment(ref _version);
+        return true;
+    }
+
+    /// <summary>
+    /// Removes a server from this scope entirely: unregisters its configuration, drops its tools and
+    /// host, removes its status row and clears every switch remembered for it. Returns whether anything
+    /// was known for that name.
+    /// <para>
+    /// Unlike <see cref="UnloadServerAsync"/>, which tears the connection down but keeps the
+    /// configuration so the server can be loaded again, removal forgets the server. A failed
+    /// <see cref="AddAsync"/> leaves its configuration registered with status
+    /// <see cref="McpServerStatus.Error"/>; remove it here.
+    /// </para>
+    /// <para>
+    /// Blocks until disposal completes. Prefer <see cref="RemoveServerAsync"/> in async code.
+    /// </para>
+    /// </summary>
+    public bool RemoveServer(string name)
+        => RemoveServerAsync(name).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// Removes a server from this scope entirely: unregisters its configuration, drops its tools and
+    /// host, removes its status row and clears every switch remembered for it.
+    /// <para>
+    /// Returns whether anything was known for <paramref name="name"/>; an unknown name changes nothing
+    /// and returns <see langword="false"/>.
+    /// </para>
+    /// </summary>
+    public async Task<bool> RemoveServerAsync(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+
+        HostedMcpServer? host;
+        bool hadTools;
+        bool hadHost;
+        bool hadSwitches;
+        lock (_loadedToolsLock)
+        {
+            hadTools = _loadedToolSets.Remove(name);
+            hadHost = _hosts.TryGetValue(name, out host);
+            if (hadHost) _hosts.Remove(name);
+            hadSwitches = _disabledServers.Remove(name);
+            hadSwitches |= _disabledServerTools.RemoveWhere(
+                key => key.StartsWith(name + "/", StringComparison.OrdinalIgnoreCase)) > 0;
+        }
+
+        bool hadConfig;
+        lock (_registeredLock)
+            hadConfig = _registered.RemoveAll(
+                c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) > 0;
+
+        var hadRow = false;
+        await RunOnUIAsync(() => hadRow = Status.Remove(name)).ConfigureAwait(false);
+
+        if (!hadTools && !hadHost && !hadConfig && !hadSwitches && !hadRow)
+            return false;
 
         if (host is not null)
             await host.DisposeAsync().ConfigureAwait(false);
 
         Interlocked.Increment(ref _version);
-        return removed;
+        return true;
     }
 
     /// <summary>
@@ -859,6 +949,11 @@ public class McpScope : IAsyncDisposable
     /// the destructive <see cref="LoadAsync"/>, and the entry point for adding a server mid-session.
     /// Returns the server's tools (empty when it failed — the failure is recorded on its status and
     /// raised through <see cref="ServerError"/>).
+    /// <para>
+    /// The configuration is registered before connecting. A failed connect therefore leaves it registered
+    /// with a status row in <see cref="McpServerStatus.Error"/>, so it can be retried with
+    /// <see cref="LoadAsync"/> or cleaned up with <see cref="RemoveServerAsync"/>.
+    /// </para>
     /// </summary>
     public async Task<AITool[]> AddAsync(McpServerConfiguration config, CancellationToken ct = default)
     {

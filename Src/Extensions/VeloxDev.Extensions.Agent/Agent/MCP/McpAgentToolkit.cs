@@ -41,6 +41,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         Management(ListName, AgentPermissions.Observe, AgentToolBudgetBucket.Read),
         Management(LoadName, AgentPermissions.Configure, AgentToolBudgetBucket.Write),
         Management(UnloadName, AgentPermissions.Configure, AgentToolBudgetBucket.Write),
+        Management(RemoveToolName, AgentPermissions.Configure, AgentToolBudgetBucket.Write),
         Management(DescribeName, AgentPermissions.Observe, AgentToolBudgetBucket.Read),
         Management(AddToolName, AgentPermissions.Configure, AgentToolBudgetBucket.Write),
         Management(SetArgumentsName, AgentPermissions.Configure, AgentToolBudgetBucket.Write),
@@ -72,6 +73,9 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
 
     /// <summary>Unloads one server mid-session.</summary>
     public const string UnloadName = "UnloadMcpServer";
+
+    /// <summary>Removes one server and its configuration from the session.</summary>
+    public const string RemoveToolName = "RemoveMcpServer";
 
     /// <summary>Read-only: lists server state.</summary>
     public const string ListName = "ListMcpServers";
@@ -128,14 +132,15 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     public const string SetArgumentsName = "SetMcpServerArguments";
 
     /// <summary>
-    /// Creates the MCP management tools: query / load / unload / describe capabilities. Adding or
-    /// reconfiguring a server is always offered; whether such a call runs is decided at call time by the
-    /// session's Configure permission and the host's rules.
+    /// Creates the MCP management tools: query / load / unload / remove / describe capabilities. Adding
+    /// or reconfiguring a server is always offered; whether such a call runs is decided at call time by
+    /// the session's Configure permission and the host's rules.
     /// <para>
     /// A granted view registers the reading tools only (<see cref="ReadToolNames"/>). It is the MCP
     /// surface handed to a spawned child, and a child runs while its parent's turn is suspended: loading
-    /// installs and launches software, and unloading tears down a connection the parent may still be
-    /// using. Neither is a decision a background child gets to make, so neither tool exists on its scope.
+    /// installs and launches software, and unloading or removing tears down a connection the parent may
+    /// still be using. None of these is a decision a background child gets to make, so those tools do not
+    /// exist on its scope.
     /// </para>
     /// </summary>
     /// <summary>Builds the management registrations for the shared tool registry.</summary>
@@ -154,6 +159,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         {
             functions[LoadName] = AIFunctionFactory.Create(LoadServers, LoadName);
             functions[UnloadName] = AIFunctionFactory.Create(UnloadServer, UnloadName);
+            functions[RemoveToolName] = AIFunctionFactory.Create(RemoveServer, RemoveToolName);
             functions[AddToolName] = AIFunctionFactory.Create(AddServer, AddToolName);
             functions[SetArgumentsName] = AIFunctionFactory.Create(SetServerArguments, SetArgumentsName);
         }
@@ -210,7 +216,7 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
     /// Adds a server the host did not pre-register and connects it. The call is governed by the session's
     /// permission set and rules. Local run modes install and launch software on the user's machine.
     /// </summary>
-    [Description("Adds and connects an MCP server not pre-registered by the host. Run modes: Http (endpoint), Normal (raw command as package), or Npx/Npm/Pip/Uvx/Dotnet/Exe (managed package installation). Reusing a connected server's name reconfigures it.")]
+    [Description("Adds and connects an MCP server not pre-registered by the host. Run modes: Http (endpoint), Normal (raw command as package), or Npx/Npm/Pip/Uvx/Dotnet/Exe (managed package installation). Reusing a connected server's name reconfigures it. A server that fails to connect stays registered in Error state for retry or removal.")]
     private async Task<string> AddServer(
         [Description("Server name. Reusing the name of a connected server reconfigures it rather than adding a second one.")] string name,
         [Description("Run mode: 'Http' for remote, 'Normal' for a raw command, or 'Npx','Npm','Pip','Uvx','Dotnet','Exe' for a managed local server.")] string runMode,
@@ -288,7 +294,8 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         if (tools.Length == 0)
             throw new AgentToolException(
                 AgentToolErrorCodes.Failed,
-                $"'{name}' could not be connected: {status?.Error ?? "unknown error"}.",
+                $"'{name}' could not be connected: {status?.Error ?? "unknown error"}. "
+                + "It remains registered in Error state; retry with LoadMcpServers or remove it with RemoveMcpServer.",
                 new Dictionary<string, object?>
                 {
                     ["server"] = name,
@@ -788,20 +795,38 @@ public sealed class McpAgentToolkit(McpScope scope, IReadOnlyList<McpServerConfi
         return null;
     }
 
-    /// <summary>
-    /// Unloads a connected MCP server mid-session: removes its tools from the Agent's tool set
-    /// (the next conversation call no longer sees them) and resets its status to NotStarted.
-    /// The server can be loaded again later with <see cref="LoadServers"/>.
-    /// </summary>
-    [Description("Unloads a connected MCP server: removes its tools, resets its state to NotStarted and tears down the connection (terminating a local server process).")]
+    // 卸载已知服务器：移除工具、状态归零并断开连接；注册配置保留，供之后重新装载。
+    [Description("Unloads a known MCP server (registered, tracked, or connected): removes its tools, resets its state to NotStarted and tears down the connection (terminating a local server process); the configuration stays registered. Use RemoveMcpServer to forget it entirely.")]
     private async Task<string> UnloadServer(
         [Description("Server name to unload, e.g. \"Microsoft Learn\".")] string serverName)
     {
-        var removed = await _scope.UnloadServerAsync(serverName);
+        var known = await _scope.UnloadServerAsync(serverName);
+        return new VeloxJsonObject
+        {
+            ["status"] = known ? "ok" : "not-found",
+            ["server"] = serverName,
+            ["message"] = known
+                ? $"Unloaded '{serverName}' — its tools are removed from the Agent tool set; the configuration stays registered."
+                : $"Unknown MCP server '{serverName}'.",
+        }.ToJson();
+    }
+
+    // 彻底移除服务器：注销配置、移除状态行与开关、释放连接并丢弃工具。
+    [Description("Removes an MCP server from the session entirely: unregisters its configuration, removes its status row, switches and tools, and tears down any connection. Useful for cleaning up a server whose connection failed or is no longer wanted; UnloadMcpServer only disconnects while keeping it registered.")]
+    private async Task<string> RemoveServer(
+        [Description("Server name as ListMcpServers reports it.")] string serverName)
+    {
+        if (string.IsNullOrWhiteSpace(serverName))
+            return Error("A server name is required.");
+
+        var removed = await _scope.RemoveServerAsync(serverName);
         return new VeloxJsonObject
         {
             ["status"] = removed ? "ok" : "not-found",
-            ["message"] = removed ? $"Unloaded '{serverName}' — its tools are removed from the Agent tool set." : $"No loaded tools found for '{serverName}'.",
+            ["server"] = serverName,
+            ["message"] = removed
+                ? $"Removed '{serverName}' — its configuration, status, switches and tools are gone."
+                : $"Unknown MCP server '{serverName}'.",
         }.ToJson();
     }
 

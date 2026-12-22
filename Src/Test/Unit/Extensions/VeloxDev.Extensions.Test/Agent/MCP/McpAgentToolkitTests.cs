@@ -141,6 +141,22 @@ public class McpAgentToolkitTests
             "UnloadMcpServer must be available for mid-session removal");
     }
 
+    [TestMethod]
+    public void McpAgentToolkit_ExposesRemoveTool_AsConfigureAndNotRead()
+    {
+        var toolkit = new McpAgentToolkit(new McpScope(), []);
+
+        Assert.IsTrue(toolkit.CreateTools().Any(t => t.Name == McpAgentToolkit.RemoveToolName),
+            "RemoveMcpServer must be available to forget a server");
+        Assert.AreEqual(VeloxDev.AI.Safety.AgentPermissions.Configure,
+            McpAgentToolkit.RequiredPermissionsOf(McpAgentToolkit.RemoveToolName));
+        Assert.IsFalse(McpAgentToolkit.ReadToolNames.Contains(McpAgentToolkit.RemoveToolName));
+        Assert.IsFalse(
+            new McpAgentToolkit(McpScope.CreateGrantedView(new McpScope(), []), []).CreateTools()
+                .Any(t => t.Name == McpAgentToolkit.RemoveToolName),
+            "a granted child view must not be able to remove the parent's server");
+    }
+
     // ── DescribeMcpServer ──
 
     [TestMethod]

@@ -26,7 +26,7 @@ public partial class WorkflowAgentScope
                 + "`ListMcpServers` reports each server's complete launch configuration JSON, and "
                 + "`SetMcpServerArguments` updates an existing local server (restarting that server; replace with "
                 + "`argumentsJson` or incrementally append/remove with `addArgumentsJson` / `removeArgumentsJson`), "
-                + "alongside `AddMcpServer`, `LoadMcpServers`, `UnloadMcpServer`, `DescribeMcpServer`, skill "
+                + "alongside `AddMcpServer`, `LoadMcpServers`, `UnloadMcpServer`, `RemoveMcpServer`, `DescribeMcpServer`, skill "
                 + "configuration, session permission changes (`RestrictPermissions`, `RestorePermissions`) and "
                 + "budget reset (`ResetToolCallLimit`).");
         if ((permissions & AgentPermissions.Interact) != 0)
