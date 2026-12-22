@@ -260,6 +260,69 @@ public class CommandNativePathTests
 
 
     [TestMethod]
+    public async Task BlockingEnqueuedHandler_HoldsDequeuedUntilAnnouncementReturns()
+    {
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var enqueuedEntered = new ManualResetEventSlim();
+        using var releaseEnqueued = new ManualResetEventSlim();
+        var order = new ConcurrentQueue<string>();
+
+        var command = new VeloxCommand(async (parameter, _) =>
+        {
+            if ((int)parameter! == 1)
+            {
+                firstStarted.TrySetResult();
+                await releaseFirst.Task.ConfigureAwait(false);
+            }
+            else
+            {
+                secondStarted.TrySetResult();
+            }
+        }, semaphore: 1);
+
+        command.Enqueued += e =>
+        {
+            if ((int)e.Parameter! == 2)
+            {
+                order.Enqueue("enqueued-enter");
+                enqueuedEntered.Set();
+                releaseEnqueued.Wait();
+                order.Enqueue("enqueued-exit");
+            }
+        };
+        command.Dequeued += e =>
+        {
+            if ((int)e.Parameter! == 2) order.Enqueue("dequeued");
+        };
+        command.Started += e =>
+        {
+            if ((int)e.Parameter! == 2) order.Enqueue("started");
+        };
+
+        command.Execute(1);
+        await firstStarted.Task.WaitAsync(CommandTestKit.Timeout);
+
+        var secondExecute = Task.Run(() => command.Execute(2));
+        Assert.IsTrue(enqueuedEntered.Wait(TimeSpan.FromSeconds(2)), "Enqueued handler never entered");
+
+        // 第一个执行结束腾出槽位；2 的 Enqueued 还没返回，Dequeued/Started 必须等它。
+        releaseFirst.TrySetResult();
+        await CommandTestKit.WaitUntilAsync(() => command.ActiveCount == 0);
+        Assert.IsFalse(secondStarted.Task.IsCompleted, "2 must not start before its Enqueued handler returns");
+        CollectionAssert.AreEqual(new[] { "enqueued-enter" }, order.ToArray());
+
+        releaseEnqueued.Set();
+        await secondStarted.Task.WaitAsync(CommandTestKit.Timeout);
+        await secondExecute.WaitAsync(CommandTestKit.Timeout);
+        await CommandTestKit.WaitUntilAsync(() => !command.IsBusy);
+        CollectionAssert.AreEqual(
+            new[] { "enqueued-enter", "enqueued-exit", "dequeued", "started" },
+            order.ToArray());
+    }
+
+    [TestMethod]
     public async Task LargeSynchronousQueue_DrainsWithoutRecursion()
     {
         const int queued = 20_000;
