@@ -422,7 +422,7 @@ public sealed class WorkflowSurfaceHeadlessTests
         Assert.AreEqual(Visibility.Visible, viewer.HorizontalScrollBar!.Visibility,
             "the world is wider than the viewport");
         Assert.AreEqual(Visibility.Collapsed, viewer.VerticalScrollBar!.Visibility,
-            "the world fits vertically; only the horizontal bar takes its 8 px strip");
+            "the world fits vertically; only the horizontal bar takes its 12 px strip");
         Assert.AreEqual(0d, viewer.MaxVerticalOffset, 0.5d);
     }
 
@@ -489,6 +489,51 @@ public sealed class WorkflowSurfaceHeadlessTests
     }
 
     [TestMethod]
+    public void ScrollBarTrackPress_JumpsToThePointerAndStaysPutWhileHeld()
+    {
+        var graph = TestGraph.CreateLoad(4, 1);
+        graph.Tree.Layout.ActualSize = new VeloxDev.WorkflowSystem.Size(1920, 1080);
+        graph.Tree.Layout.OriginSize = new VeloxDev.WorkflowSystem.Size(1920, 1080);
+
+        using var surface = new WinFormsHeadlessSurface(graph);
+        surface.View.GridDecorator.RulerBand = 28d;
+        WorkflowSurfaceBehavior.Refresh(surface.View.SurfaceView);
+        surface.Render();
+
+        var viewer = surface.View.ScrollViewer;
+        var bar = viewer.VerticalScrollBar!;
+        const float ArrowLength = 12f;
+        var trackLength = bar.Bounds.Height - (2f * ArrowLength);
+        var thumbLength = (float)(trackLength * viewer.ViewportHeight / (bar.Maximum + viewer.ViewportHeight));
+        var travel = trackLength - thumbLength;
+        var pressY = ArrowLength + thumbLength + 10f;
+        Assert.IsTrue(pressY < bar.Bounds.Height - ArrowLength, "the test point is on the track below the thumb");
+        var expected = Math.Clamp(((pressY - ArrowLength) - (thumbLength / 2f)) / travel * bar.Maximum, 0d, bar.Maximum);
+        var canvasHeight = surface.View.Canvas.Height;
+
+        var press = bar.PointToSurface(new DrawingPointF(bar.Bounds.Width - 5f, pressY));
+        Assert.IsTrue(surface.Press(press), "the press lands on the track");
+        surface.Render();
+
+        Assert.AreEqual(expected, (double)viewer.VerticalOffset, Math.Max(1.5d, bar.Maximum * 0.02),
+            "the press centers the thumb on the pointer");
+        Assert.AreEqual(canvasHeight, surface.View.Canvas.Height, 0.5f, "the press does not grow the content");
+
+        var held = bar.Value;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 450)
+        {
+            Application.DoEvents();
+            Thread.Sleep(10);
+        }
+
+        surface.Render();
+        Assert.AreEqual(held, bar.Value, 0.01d, "holding still does not repeat the jump");
+        Assert.AreEqual(expected, (double)viewer.VerticalOffset, Math.Max(1.5d, bar.Maximum * 0.02));
+        surface.Release(bar.PointToSurface(new DrawingPointF(-40f, -40f)));
+    }
+
+    [TestMethod]
     public void ScrollBarThumbDrag_FollowsThePointerWithTheRulerBand()
     {
         var graph = TestGraph.CreateLoad(4, 1);
@@ -502,13 +547,14 @@ public sealed class WorkflowSurfaceHeadlessTests
 
         var viewer = surface.View.ScrollViewer;
         var bar = viewer.VerticalScrollBar!;
-        var trackLength = bar.Bounds.Height;
+        const float ArrowLength = 12f;
+        var trackLength = bar.Bounds.Height - (2f * ArrowLength);
         var thumbLength = (float)(trackLength * viewer.ViewportHeight / (bar.Maximum + viewer.ViewportHeight));
         var travel = trackLength - thumbLength;
         Assert.IsGreaterThan(0f, travel, "the thumb leaves travel room");
         var canvasHeight = surface.View.Canvas.Height;
         var maximum = bar.Maximum;
-        var startY = thumbLength / 2f;
+        var startY = ArrowLength + (thumbLength / 2f);
 
         surface.Press(bar.PointToSurface(new DrawingPointF(bar.Bounds.Width - 4f, startY)));
         surface.MoveTo(bar.PointToSurface(new DrawingPointF(bar.Bounds.Width - 4f, startY + (travel / 2f))));
@@ -540,15 +586,15 @@ public sealed class WorkflowSurfaceHeadlessTests
         Assert.IsNotNull(bar, "the default chrome must expose the vertical scrollbar");
         Assert.AreEqual(Visibility.Visible, bar.Visibility);
 
-        // 拇指顶部按下再沿条带拖动：值开始跟随，拖动已经建立。
-        var press = bar.PointToSurface(new DrawingPointF(bar.Bounds.Width - 5f, 8f));
+        // 拇指顶部按下再沿条带拖动：值开始跟随，拖动已经建立（顶端 12px 是箭头区）。
+        var press = bar.PointToSurface(new DrawingPointF(bar.Bounds.Width - 5f, 20f));
         Assert.IsTrue(surface.Press(press), "the press must land on the thumb");
         surface.MoveTo(new DrawingPointF(press.X, press.Y + 24f));
         var dragged = bar.Value;
         Assert.IsTrue(dragged > 0d, "dragging the thumb must scroll");
 
         // 条带外松开：宿主的 MouseUp 订阅先于 ProcessPointerUp 运行。
-        var outside = bar.PointToSurface(new DrawingPointF(-40f, 24f));
+        var outside = bar.PointToSurface(new DrawingPointF(-40f, 20f));
         surface.View.RaiseHostMouseUp((int)outside.X, (int)outside.Y);
 
         // 松开后只剩悬停；值不能再被后续移动事件带着走。
