@@ -24,7 +24,7 @@
 | 视图模型之外的「命令参数校验」 | 只有 `canValidate: true` 时才生成 `private partial bool CanExecute{名}Command(<参数类型> <源形参名>);`。**参数类型跟随命令**：非 `object?` 的参数生成 `P`，`object?` 的仍生成 `object?` —— 所以校验钩子改强类型只影响「具体类型形参 + canValidate」这种组合，库外是实现者要改签名的破坏性变更。该声明带 `private` 修饰符且返回非 `void` ⇒ **必须写实现体，不写就是 CS8795**（最小复现验证过）。`canValidate: false` 时传的是按形参个数生成的恒真谓词（单参形如 `_ => true`、多参形如 `(_, _) => true`，`CommandWriter.BuildSpec` 的 `alwaysTruePredicate`），**不是 `null`** |
 | 集合变更的**语义**（谁加了谁） | `ObservableCollectionTracker` 只负责「订上」；语义在生成器发的 `OnItemAddedTo{名}` 等 `partial void` 里（`Analizer.GenerateCollectionMembers` 的两份模板） |
 | 平台适配 | **零适配器**。`VeloxCommand` 实现的是 `System.Windows.Input.ICommand`，XAML 绑定不需要任何平台代码 —— 这是它跟 `TransitionSystem` / `WorkflowSystem` 最大的结构差异（那两个有各家 `adapters/`） |
-| 跨线程编组 | 默认不解决。管道全用 `ConfigureAwait(false)`（`CommandPipeline{TParam,TResult}.cs` 的 `ExecuteCoreSlow`、`AwaitResultBodyAsync`、`OnExecutionCompletedSlow` 等），**不还原同步上下文**；事件回调在哪个线程发就看你从哪调 `Execute` |
+| 跨线程编组 | 默认不解决。管道全用 `ConfigureAwait(false)`（`CommandPipeline{TParam,TResult}.cs` 的 `AwaitResultBodyAsync`、`AwaitVoidBodyAsync`、`ExecuteAndWaitWithTokenAsync` 等），**不还原同步上下文**；事件回调在哪个线程发就看你从哪调 `Execute` |
 
 ---
 
@@ -37,12 +37,12 @@
 3. **取消**：内部给每个 item 配 `CancellationTokenSource`，`Interrupt` / `Clear` 靠它打断正在跑的命令。
 4. **一组生命周期事件**（`CommandEventType`），每个带 `CommandEventArgs`。
 
-**一次 `Execute` 的完整状态机**（`ExecuteCore` / `ExecuteCoreSlow` → `ExecuteCoreAsync` → `FinishExecution` / `OnExecutionCompleted`；均指 `CommandPipeline{TParam,TResult}.cs`）：
+**一次 `Execute` 的完整状态机**（`ExecuteCore` → `ExecuteCoreAsync` → `FinishExecution` / `OnExecutionCompleted`；均指 `CommandPipeline{TParam,TResult}.cs`）：
 
 ```
 Execute(p)
   └ Created                                   ← 无论后面发生什么, 这个先发
-     └ TryWaitStateLock()（单次 Wait(0)；失败转 ExecuteCoreSlow 的 WaitStateLockAsync）
+     └ TryEnterStateLock()（先 Wait(0)，竞争时阻塞 Wait(_disposeCts.Token)；不建 async 状态机）
         ├ 被 Lock 挡下                     → Refused
         ├ pending 为空且 active 有空位      → 进 _active, 记 StartNow
         └ 否则                             → 进 _pendingQueue, 记 Enqueued
@@ -56,7 +56,7 @@ ExecuteCoreAsync(item)   (fire-and-forget, `_ = ...`)
   ├ Started
   ├ 同步完成的命令体直接走 GetAwaiter().GetResult()；未完成的走 AwaitResultBodyAsync / AwaitVoidBodyAsync
   ├ Completed / Canceled（OCE）/ Failed ← 用 item.TryClaimTerminal(...) 抢占唯一终态
-  └ FinishExecution → OnExecutionCompleted（锁空闲同步路径 / 锁竞争 OnExecutionCompletedSlow）
+  └ FinishExecution → OnExecutionCompleted（状态门同步进入，无 async 慢路径）
        ├ _active.Remove(item) + _busyCount--
        ├ Exited（Canceled 标记未置位时用 Monitor 阻塞等待；标记在投递 Canceled 之前置位）
        ├ 有排队项且未锁 → TryStartPendingAsync：每次只出队一个（Dequeued/Started）→ 循环继续排空
@@ -66,6 +66,7 @@ ExecuteCoreAsync(item)   (fire-and-forget, `_ = ...`)
 - **`CanExecute` 与节流无关**。它只读谓词与 `_isForceLocked`（`CanExecuteCore`），**不看 `_active.Count`**。所以「队列满了」不会让按钮变灰 —— 想把「忙」反映到 UI，只能自己调 `Lock()`（它才写 `_isForceLocked`），或者读 §十一 的忙碌读模型。
 - **`Notify()` 在 `ExecuteCore` 的末尾**：`Execute` 返回前 `CanExecuteChanged` 一定发过一次，**哪怕这条命令只是进了队列**。
 - **同一次执行最多只有一个终态事件**（`Completed` / `Failed` / `Canceled` 三选一）。`CommandEventArgs` 的 `_terminalState`（低两位存终态，高位存 Canceled 已投递标记与 typed 参数标记）用 `TryClaimTerminal` 做 CAS：`Interrupt`/`Clear` 在 `_stateLock` 内抢到 Canceled 的项才进取消列表，命令体随后走完自己的终态声明会失败并被抑制；命中取消的 `Exited` 要等 `MarkCancelEmitted` 置位后才发，保证 Canceled 早于 Exited。`EmitCanceled` 在调用 handler **之前**置位，Canceled handler 阻塞不会卡住 Exited。`Interrupt`/`Clear` 先投递 Canceled 再 `Cts.Cancel()`，避免取消回调同步续跑命令体时 `Exited` 抢在 Canceled 前。
+- **异步命令体的续跑总在线程池**：`AwaitResultBodyAsync`/`AwaitVoidBodyAsync` 通过 `AsyncContinuationTask`（`Task.ContinueWith` + `TaskScheduler.Default`）等待任务，任务已完成也不在调用线程同步重入事件。
 - **`ExecuteCoreAsync` 是 fire-and-forget**（`ExecuteCore` 与 `TryStartPendingAsync` 里的 `_ = ExecuteCoreAsync(...)`）：`Execute`/`ExecuteAsync` 返回时命令**可能还没跑**（排队中）或**刚跑完**。要等结果不要用 `Completed` / `Exited` 自己配对（那两条「不进 `ExecuteCoreAsync`」的路径不发 `Exited`，会永久挂起）—— 用 `ExecuteAndWaitAsync`，见 §九。
 
 ---
@@ -74,15 +75,15 @@ ExecuteCoreAsync(item)   (fire-and-forget, `_ = ...`)
 
 | 状态 | 门 | 唯一写者 |
 |---|---|---|
-| `_active`（正在跑的） | `_stateLock` | `ExecuteCore`/`ExecuteCoreSlow` 加、`OnExecutionCompleted`/`OnExecutionCompletedSlow` 减、`InterruptAsyncSlow` / `ClearAsyncSlow` 清空 |
-| `_pendingQueue` | `_stateLock` | `ExecuteCore`/`ExecuteCoreSlow` 入队、`OnExecutionCompleted` 与 `RunDrainOwnedLocked` / `ContinueDrainSlowAsync` 出队、`ClearAsync` 全部出队 |
+| `_active`（正在跑的） | `_stateLock` | `ExecuteCore` 加、`OnExecutionCompleted` 减、`InterruptAsync` / `ClearAsync` 清空 |
+| `_pendingQueue` | `_stateLock` | `ExecuteCore` 入队、`OnExecutionCompleted` 与 `RunDrainOwnedLocked` 出队、`ClearAsync` 全部出队 |
 | `_isForceLocked` | `_stateLock` | `LockCoreAsync`（`Interrupt`/`Clear` 慢路径经它）/ `LockAsync` / `UnlockAsync` / `RestoreBorrowedLockAsync` |
 | `_maxConcurrency` | `_stateLock` | `ChangeSemaphoreAsync`；构造时校验 `semaphore >= 1`，否则抛 |
 | `item.Cts` | `TakeCts()` 的 `Interlocked.Exchange` | `ExecuteCore` 构造时（**整个 `internal`**，`CommandEventArgs.Cts`）；取出即置 null |
 | `_isCtsNeeded` | **不可变** | 只在管道构造里写一次（`CommandPipeline{TParam,TResult}` 的构造），各形状经 `isCtsNeeded:` 参数传入（`VeloxCommand.cs` 的各构造/工厂） |
 | 代理/订阅表 | 各自锁 | 见 §五 |
 
-**`_stateLock` 是 `SemaphoreSlim(1,1)`（`CommandPipeline` 的 `_stateLock` 字段）；热路径先用 `TryWaitStateLock`（单次 `Wait(0)`，不自旋）同步拿锁，竞争时才回退异步等待，两路都遵守「持锁期间绝不调用用户代码」** —— **锁内只收集，出锁后才发事件、才启动 `ExecuteCoreAsync`**（`ExecuteCore`/`ClearAsync` 都走 `TryStartPendingAsync` 那套）。四种典型违反（都要避免）：`ExecuteCore` 的 `Canceled`/`Enqueued`；`_ = ExecuteCoreAsync(item)` 在第一个 `await` 前同步发出的 `Started`；`ClearAsync` 排空循环里的 `Dequeued` —— 它们都在锁内触达用户代码。
+**`_stateLock` 是 `SemaphoreSlim(1,1)`（`CommandPipeline` 的 `_stateLock` 字段）；所有状态修改经 `TryEnterStateLock`：单次 `Wait(0)` 后竞争时阻塞等待 `Wait(_disposeCts.Token)`，不自旋、不建异步状态机；异步入口只保留等待命令体的 await，并遵守「持锁期间绝不调用用户代码」** —— **锁内只收集，出锁后才发事件、才启动 `ExecuteCoreAsync`**（`ExecuteCore`/`ClearAsync` 都走 `TryStartPendingAsync` 那套）。四种典型违反（都要避免）：`ExecuteCore` 的 `Canceled`/`Enqueued`；`_ = ExecuteCoreAsync(item)` 在第一个 `await` 前同步发出的 `Started`；`ClearAsync` 排空循环里的 `Dequeued` —— 它们都在锁内触达用户代码。
 
 **为什么必须拆**：`RaiseCommandEvent` 调的是**用户 handler**。handler 里同步再取同一把锁（`LockAsync().GetAwaiter().GetResult()`）**必死锁** —— `SemaphoreSlim` 不可重入，而锁的持有者正是当前线程。`VeloxCommandLockInvariantTests` 钉住了这个场景。
 

@@ -69,8 +69,8 @@ internal interface ICoherentTimeSource
 /// starting a pass on one consumer cannot move any other.
 /// </para>
 /// <para>
-/// Reading the position takes the same short write gate as control calls: the anchor fields are published together
-/// under it, so a reader never observes a half-applied rebase and never spins to retry.
+/// Reading the position is lock-free: every rebase publishes an immutable snapshot with one volatile write, so a
+/// reader never observes a half-applied update and never retries or spins.
 /// </para>
 /// </remarks>
 public class TimeSourceCore : ITimeSourceControl, ICoherentTimeSource
@@ -99,6 +99,25 @@ public class TimeSourceCore : ITimeSourceControl, ICoherentTimeSource
     private long _anchorVirtual;
     private long _speed;
     private long _rate;
+    private volatile Snapshot _snapshot = null!;
+
+    private sealed class Snapshot
+    {
+        public readonly long Epoch;
+        public readonly long AnchorReal;
+        public readonly long AnchorVirtual;
+        public readonly long Speed;
+        public readonly long Rate;
+
+        public Snapshot(long epoch, long anchorReal, long anchorVirtual, long speed, long rate)
+        {
+            Epoch = epoch;
+            AnchorReal = anchorReal;
+            AnchorVirtual = anchorVirtual;
+            Speed = speed;
+            Rate = rate;
+        }
+    }
 
     /// <summary>True while <see cref="Pause"/> was called and no <see cref="Resume"/> has followed.</summary>
     private bool _paused;
@@ -193,6 +212,7 @@ public class TimeSourceCore : ITimeSourceControl, ICoherentTimeSource
         _anchorVirtual = stamp;
         _speed = OneRate;
         _rate = OneRate;
+        _snapshot = new Snapshot(0L, stamp, stamp, OneRate, OneRate);
     }
 
     /// <inheritdoc />
@@ -218,10 +238,10 @@ public class TimeSourceCore : ITimeSourceControl, ICoherentTimeSource
     /// The one place the three flags are combined, so the property and the park signal cannot disagree.
     /// </summary>
     private bool Advances
-        => Volatile.Read(ref _hostFeeding) && !Volatile.Read(ref _paused) && Volatile.Read(ref _rate) > 0L;
+        => Volatile.Read(ref _hostFeeding) && !Volatile.Read(ref _paused) && _snapshot.Rate > 0L;
 
     /// <inheritdoc />
-    public long Epoch => Volatile.Read(ref _epoch);
+    public long Epoch => _snapshot.Epoch;
 
     /// <summary>
     /// How fast the timeline runs. Never negative; zero freezes it without pausing it, and a non-zero rate starts
@@ -229,7 +249,7 @@ public class TimeSourceCore : ITimeSourceControl, ICoherentTimeSource
     /// </summary>
     public double Rate
     {
-        get => Volatile.Read(ref _rate) / (double)OneRate;
+        get => _snapshot.Rate / (double)OneRate;
         set => SetRate(value);
     }
 
@@ -435,19 +455,15 @@ public class TimeSourceCore : ITimeSourceControl, ICoherentTimeSource
     {
         get
         {
-            lock (_writeGate)
-            {
-                return Advance(_anchorVirtual, _nowStamp() - _anchorReal, _speed);
-            }
+            var snapshot = _snapshot;
+            return Advance(snapshot.AnchorVirtual, _nowStamp() - snapshot.AnchorReal, snapshot.Speed);
         }
     }
 
     (long Epoch, long Ticks) ICoherentTimeSource.ReadCoherentSample()
     {
-        lock (_writeGate)
-        {
-            return (_epoch, Advance(_anchorVirtual, _nowStamp() - _anchorReal, _speed));
-        }
+        var snapshot = _snapshot;
+        return (snapshot.Epoch, Advance(snapshot.AnchorVirtual, _nowStamp() - snapshot.AnchorReal, snapshot.Speed));
     }
 
     private static async Task WaitOnGateAsync(Task gate, CancellationToken cancellationToken)
@@ -504,8 +520,7 @@ public class TimeSourceCore : ITimeSourceControl, ICoherentTimeSource
     {
         var realNow = _nowStamp();
 
-        // The new position before the rebase is where the timeline is at this instant. Holding the write gate means
-        // no other writer can be between its two version bumps, so the sequence protocol below holds.
+        // The new position before the rebase is where the timeline is at this instant; holding the write gate serialises writers.
         long position;
         if (virtualTarget is not null)
         {
@@ -513,19 +528,18 @@ public class TimeSourceCore : ITimeSourceControl, ICoherentTimeSource
         }
         else
         {
-            var virtualTicks = Volatile.Read(ref _anchorVirtual);
-            var anchorReal = Volatile.Read(ref _anchorReal);
-            var current = Volatile.Read(ref _speed);
+            var virtualTicks = _anchorVirtual;
+            var anchorReal = _anchorReal;
+            var current = _speed;
             position = Advance(virtualTicks, realNow - anchorReal, current);
         }
 
-        Volatile.Write(ref _anchorVirtual, position);
-        Volatile.Write(ref _anchorReal, realNow);
-        if (speed is not null) Volatile.Write(ref _speed, speed.Value);
-        if (rate is not null) Volatile.Write(ref _rate, rate.Value);
-
-        // Under the write gate, together with the fields above: a consumer never observes a new epoch alongside the
-        // fields of the previous one.
-        Interlocked.Increment(ref _epoch);
+        if (speed is not null) _speed = speed.Value;
+        if (rate is not null) _rate = rate.Value;
+        _anchorVirtual = position;
+        _anchorReal = realNow;
+        _epoch++;
+        // 一次 volatile 写发布完整快照：读者无需加锁或重试，也不会看到新旧字段混搭。
+        _snapshot = new Snapshot(_epoch, realNow, position, _speed, _rate);
     }
 }
