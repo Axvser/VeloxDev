@@ -348,6 +348,10 @@ MAUI 没有跨平台的键盘状态 API：`Microsoft.Maui.Controls.PointerEventA
     Windows 的 Ctrl+滚轮**否决后要不要退回平台自己的滚动**，全仓七家还没拉平。
     另一条：Windows 的 `RouteSurfacePress` 必须在 `element.CapturePointer` **之前**读句柄（`WorkflowSurfaceBehavior.cs`
     的 `OnPlatformPanPressed`）—— 否决了还去捕获，那一笔要走的宿主定制就拿不到指针。
+16. **滚动条按下不进平移。** `OnPlatformPanPressed` 先沿 `e.OriginalSource` 找
+    `Microsoft.UI.Xaml.Controls.Primitives.ScrollBar`（`IsScrollBarPress`），命中就直接返回：
+    平移句柄带 `handledEventsToo` 挂在表面元素上，滚动条的 `PointerPressed` 也会冒泡到这里，
+    `CapturePointer` 一旦执行就把指针从滑块拇指抢走，滚动条拖不动。
 
 ---
 
