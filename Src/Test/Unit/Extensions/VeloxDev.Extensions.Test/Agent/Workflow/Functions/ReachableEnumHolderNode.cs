@@ -16,7 +16,7 @@ namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 /// The catalog's second pass exists so the Agent never reads a type name it cannot then look up. An enum with no
 /// <c>[AgentContext]</c> anywhere is the case that depends on it entirely.
 /// </remarks>
-[WorkflowBuilder.Node<NodeHelper<ReachableEnumHolderNode>>(workSemaphore: 1)]
+[WorkflowBuilder.Node<NodeHelper<ReachableEnumHolderNode>>]
 public partial class ReachableEnumHolderNode
 {
     public ReachableEnumHolderNode() => InitializeWorkflow();

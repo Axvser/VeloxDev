@@ -396,6 +396,7 @@ Src/Adapters/VeloxDev.*/       七家 GUI 适配器
 | 节点收到数据时算什么 | `Templates/Helpers/NodeHelper.Generic.cs` 的 `ReceiveAsync`（`Interfaces/WorkflowSystem/Components/Helpers/INodeHelper.cs` 的 `ReceiveAsync` 是契约）。默认返回 `null` = 静默不往下传 |
 | 一条边能不能连 | `Templates/Helpers/TreeHelper.Generic.cs` 的 `ValidateConnection`（`TreeHelper<T>.ValidateConnection`，默认 `true`）。协议见 §3.2 |
 | 用户拖出的连线用什么类型 | `TreeHelper<T>.CreateLink`（`Templates/Helpers/TreeHelper.Generic.cs` 的 `CreateLink`，默认 `LinkDefaultViewModel`） |
+| 拖拽中的预览连线用什么类型 | `TreeHelper<T>.CreateVirtualLink`（同文件，默认 `LinkDefaultViewModel` + 两个 `SlotDefaultViewModel`；容器树经 `ITreeScopeHandler.CreateVirtualLink`）；`TreeHelper.Install` 每次安装都重设 `tree.VirtualLink`，容器树在 graph root 变化时重建 |
 | 连接的容量/自动清理规则 | `Interfaces/WorkflowSystem/Enums/SlotChannel.cs` 的 `SlotChannel` + `StandardEx/WorkflowTreeEx.cs` 的 `ShouldCleanupConnections` |
 | slot 的状态位怎么算 | `StandardEx/WorkflowSlotEx.cs` 的 `StandardUpdateState`（由 `Targets.Count`/`Sources.Count` 推导） |
 | 改通道时旧连接怎么清 | `StandardEx/WorkflowSlotEx.cs` 的 `StandardSetChannel`（按**旧**通道的位决定删哪些） |

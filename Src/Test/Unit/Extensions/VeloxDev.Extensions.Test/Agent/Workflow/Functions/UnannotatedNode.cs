@@ -20,7 +20,7 @@ namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 /// component"; the agent-context side knew only the interface, which the Workflow generator injects and the
 /// catalog generator therefore cannot see.
 /// </remarks>
-[WorkflowBuilder.Node<NodeHelper<UnannotatedNode>>(workSemaphore: 1)]
+[WorkflowBuilder.Node<NodeHelper<UnannotatedNode>>]
 public partial class UnannotatedNode
 {
     public UnannotatedNode() => InitializeWorkflow();

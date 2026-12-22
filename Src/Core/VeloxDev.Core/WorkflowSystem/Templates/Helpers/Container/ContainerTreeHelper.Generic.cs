@@ -34,6 +34,7 @@ public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper, I
     private IWorkflowLayoutSolver? scopedLayoutSolver;
 
     private TreeCreateLinkNext? createLinkChain;
+    private TreeVirtualLinkNext? createVirtualLinkChain;
     private TreeNodeNext? createNodeChain;
     private TreeAnchorNext? setPointerChain;
     private TreePointerPositionNext? setPointerPositionChain;
@@ -181,6 +182,7 @@ public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper, I
 
         ResetForwarding();
         RebindChildren(tree);
+        if (Handlers.Tree.Count > 0) RefreshVirtualLink();
     }
 
     /// <inheritdoc />
@@ -251,6 +253,19 @@ public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper, I
 
         var chain = createLinkChain ??= WorkflowScopeChains.Compose(treeHandlers, CreateLinkCore);
         return chain(installedTree!, sender, receiver);
+    }
+
+    /// <inheritdoc />
+    public override ILinkComponent CreateVirtualLink()
+    {
+        if (installedTree is null) return base.CreateVirtualLink();
+
+        var treeHandlers = Handlers.Tree;
+        if (treeHandlers.Count == 0) return base.CreateVirtualLink();
+
+        var chain = createVirtualLinkChain ??=
+            WorkflowScopeChains.Compose(treeHandlers, CreateVirtualLinkCore);
+        return chain(installedTree);
     }
 
     /// <inheritdoc />
@@ -437,6 +452,8 @@ public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper, I
         ITreeComponent tree, ISlotComponent sender, ISlotComponent receiver)
         => base.CreateLink(sender, receiver);
 
+    private ILinkComponent CreateVirtualLinkCore(ITreeComponent tree) => base.CreateVirtualLink();
+
     private void CreateNodeCore(ITreeComponent tree, INodeComponent node) => base.CreateNode(node);
 
     private void SetPointerCore(ITreeComponent tree, Anchor anchor) => base.SetPointer(anchor);
@@ -518,6 +535,7 @@ public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper, I
     private void ClearChains()
     {
         createLinkChain = null;
+        createVirtualLinkChain = null;
         createNodeChain = null;
         setPointerChain = null;
         setPointerPositionChain = null;
@@ -750,6 +768,18 @@ public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper, I
         ResetForwarding();
         RaiseChanged();
         ApplyBinding(bindingHost?.Binding);
+        RefreshVirtualLink();
+    }
+
+    // 根 scope 换掉后按新 scope 的处理器重建虚拟链接；新链接的 Binding 挂到本 helper 这个 graph host。
+    private void RefreshVirtualLink()
+    {
+        if (installedTree is not { } tree) return;
+
+        var link = CreateVirtualLink();
+        tree.VirtualLink = link;
+        if (link is IWorkflowBindingHost host && host.Binding is IGraphBindingControl control)
+            control.SetGraphHost(this);
     }
 
     private void OnScopeHostChanged(object? sender, EventArgs args) => ResetForwarding();

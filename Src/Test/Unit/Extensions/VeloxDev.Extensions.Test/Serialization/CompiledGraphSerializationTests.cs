@@ -22,7 +22,7 @@ public enum ProbeGrade { Low, High }
 /// time</b>. That is the case a degraded key breaks: the run-time key is a real enum and a restored <c>long</c> matches
 /// no option.
 /// </summary>
-[WorkflowBuilder.Node<NodeHelper<ProbeRouterNode>>(workSemaphore: 1)]
+[WorkflowBuilder.Node<NodeHelper<ProbeRouterNode>>]
 public partial class ProbeRouterNode
 {
     public ProbeRouterNode() => InitializeWorkflow();

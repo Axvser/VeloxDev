@@ -44,6 +44,9 @@ public interface ITreeHelper : IWorkflowHelper
     /// <summary>Creates the link between <paramref name="sender"/> and <paramref name="receiver"/>.</summary>
     public ILinkComponent CreateLink(ISlotComponent sender, ISlotComponent receiver);
 
+    /// <summary>Creates the provisional link shown while a connection is being built, with both endpoint slots unparented.</summary>
+    public ILinkComponent CreateVirtualLink();
+
     /// <summary>Moves the connection pointer to <paramref name="anchor"/>.</summary>
     public void SetPointer(Anchor anchor);
 

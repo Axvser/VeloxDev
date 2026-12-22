@@ -14,7 +14,7 @@ namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 public enum UnsetRouteKind { Alpha, Beta }
 
 /// <summary>Mirrors the demo's EnumSelector node, minus the constructor call that sets the selector.</summary>
-[WorkflowBuilder.Node<NodeHelper<UnsetSelectorNode>>(workSemaphore: 1)]
+[WorkflowBuilder.Node<NodeHelper<UnsetSelectorNode>>]
 public partial class UnsetSelectorNode
 {
     public UnsetSelectorNode() => InitializeWorkflow();

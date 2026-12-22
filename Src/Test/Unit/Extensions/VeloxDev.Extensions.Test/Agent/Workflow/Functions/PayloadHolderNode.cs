@@ -12,7 +12,7 @@ using VeloxDev.WorkflowSystem;
 namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 
 /// <summary>A component that exposes <see cref="PlainPayload"/> through an annotated member.</summary>
-[WorkflowBuilder.Node<NodeHelper<PayloadHolderNode>>(workSemaphore: 1)]
+[WorkflowBuilder.Node<NodeHelper<PayloadHolderNode>>]
 public partial class PayloadHolderNode
 {
     public PayloadHolderNode() => InitializeWorkflow();

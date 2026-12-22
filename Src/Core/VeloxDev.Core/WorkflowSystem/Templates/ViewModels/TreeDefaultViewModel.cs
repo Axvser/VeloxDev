@@ -116,7 +116,7 @@ public sealed partial class TreeDefaultViewModel : ITreeComponent, IRuntimeIdent
     }
 
     [VeloxProperty] private CanvasLayout layout = new();
-    [VeloxProperty] private ILinkComponent virtualLink = new LinkDefaultViewModel() { Sender = new SlotDefaultViewModel(), Receiver = new SlotDefaultViewModel() };
+    [VeloxProperty] private ILinkComponent virtualLink = null!;
     [VeloxProperty] private ObservableCollection<INodeComponent> nodes = [];
     [VeloxProperty] private ObservableCollection<ILinkComponent> links = [];
     [VeloxProperty] private Dictionary<ISlotComponent, Dictionary<ISlotComponent, ILinkComponent>> linksMap = [];
@@ -223,5 +223,7 @@ public sealed partial class TreeDefaultViewModel : ITreeComponent, IRuntimeIdent
         Helper.Uninstall(this);
         Helper = helper;
         helper.Install(this);
+        if (virtualLink is IWorkflowBindingHost linkBinding)
+            (linkBinding.Binding as IGraphBindingControl)?.SetGraphHost(this);
     }
 }

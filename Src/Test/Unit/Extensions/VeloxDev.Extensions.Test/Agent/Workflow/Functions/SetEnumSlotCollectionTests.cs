@@ -49,7 +49,7 @@ public enum TestPortKind
 /// <summary>
 /// The four <c>SlotEnumerator</c> shapes <c>SetEnumSlotCollection</c> can be pointed at.
 /// </summary>
-[WorkflowBuilder.Node<NodeHelper<TestPortProviderNode>>(workSemaphore: 1)]
+[WorkflowBuilder.Node<NodeHelper<TestPortProviderNode>>]
 public partial class TestPortProviderNode
 {
     public TestPortProviderNode() => InitializeWorkflow();

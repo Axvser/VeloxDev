@@ -195,12 +195,6 @@ namespace VeloxDev.Generators.Writers
                 model.HelperType = GetDefaultHelperType("Tree") ?? throw new InvalidOperationException("Cannot resolve default Tree helper type.");
             }
 
-            var virtualLinkType = GetConstructorArgumentAsType(attribute, "virtualLinkType", 0);
-            model.VirtualLinkType = virtualLinkType ?? GetConcreteDefaultVirtualLinkType() ?? throw new InvalidOperationException("Cannot resolve default VirtualLink type.");
-
-            var virtualSlotType = GetConstructorArgumentAsType(attribute, "virtualSlotType", 1);
-            model.VirtualSlotType = virtualSlotType ?? GetConcreteDefaultVirtualSlotType() ?? throw new InvalidOperationException("Cannot resolve default VirtualSlot type.");
-
             return model;
         }
 
@@ -221,8 +215,6 @@ namespace VeloxDev.Generators.Writers
             {
                 model.HelperType = GetDefaultHelperType("Node") ?? throw new InvalidOperationException("Cannot resolve default Node helper type.");
             }
-
-            model.Semaphore = GetConstructorArgumentAsInt(attribute, "workSemaphore", 0) ?? 1;
 
             return model;
         }
@@ -266,58 +258,7 @@ namespace VeloxDev.Generators.Writers
                 model.HelperType = GetDefaultHelperType("Link") ?? throw new InvalidOperationException("Cannot resolve default Link helper type.");
             }
 
-            var slotType = GetConstructorArgumentAsType(attribute, "slotType", 0);
-            model.SlotType = slotType ?? GetConcreteDefaultSlotType() ?? throw new InvalidOperationException("Cannot resolve default Slot type.");
-
             return model;
-        }
-
-        private INamedTypeSymbol? GetConstructorArgumentAsType(AttributeData attribute, string parameterName, int position)
-        {
-            foreach (var namedArg in attribute.NamedArguments)
-            {
-                if (namedArg.Key == parameterName &&
-                    namedArg.Value.Kind == TypedConstantKind.Type &&
-                    namedArg.Value.Value is INamedTypeSymbol typeSymbol)
-                {
-                    return typeSymbol;
-                }
-            }
-
-            if (position < attribute.ConstructorArguments.Length)
-            {
-                var arg = attribute.ConstructorArguments[position];
-                if (arg.Kind == TypedConstantKind.Type && arg.Value is INamedTypeSymbol typeSymbol)
-                {
-                    return typeSymbol;
-                }
-            }
-
-            return null;
-        }
-
-        private int? GetConstructorArgumentAsInt(AttributeData attribute, string parameterName, int position)
-        {
-            foreach (var namedArg in attribute.NamedArguments)
-            {
-                if (namedArg.Key == parameterName &&
-                    namedArg.Value.Kind == TypedConstantKind.Primitive &&
-                    namedArg.Value.Value is int intValue)
-                {
-                    return intValue;
-                }
-            }
-
-            if (position < attribute.ConstructorArguments.Length)
-            {
-                var arg = attribute.ConstructorArguments[position];
-                if (arg.Kind == TypedConstantKind.Primitive && arg.Value is int intValue)
-                {
-                    return intValue;
-                }
-            }
-
-            return null;
         }
 
         private ITypeSymbol? GetDefaultHelperType(string workflowType)
@@ -339,24 +280,6 @@ namespace VeloxDev.Generators.Writers
             var defaultHelperName = $"WorkflowHelper.ViewModel.{workflowType}";
             return GetTypeSymbolFromReferencedAssemblies(defaultHelperName) ??
                    GetTypeSymbolFromReferencedAssemblies($"VeloxDev.WorkflowSystem.{workflowType}Helper");
-        }
-
-        private INamedTypeSymbol? GetConcreteDefaultVirtualLinkType()
-        {
-            return GetTypeSymbolFromReferencedAssemblies("VeloxDev.WorkflowSystem.LinkDefaultViewModel")
-                   ?? GetTypeSymbolFromReferencedAssemblies("VeloxDev.WorkflowSystem.LinkDefaultViewModel");
-        }
-
-        private INamedTypeSymbol? GetConcreteDefaultVirtualSlotType()
-        {
-            return GetTypeSymbolFromReferencedAssemblies("VeloxDev.WorkflowSystem.SlotDefaultViewModel")
-                   ?? GetTypeSymbolFromReferencedAssemblies("VeloxDev.WorkflowSystem.SlotDefaultViewModel");
-        }
-
-        private INamedTypeSymbol? GetConcreteDefaultSlotType()
-        {
-            return GetTypeSymbolFromReferencedAssemblies("VeloxDev.WorkflowSystem.SlotDefaultViewModel")
-                   ?? GetTypeSymbolFromReferencedAssemblies("VeloxDev.WorkflowSystem.SlotDefaultViewModel");
         }
 
         private INamedTypeSymbol? GetTypeSymbolFromReferencedAssemblies(string fullyQualifiedName)
@@ -748,7 +671,7 @@ namespace VeloxDev.Generators.Writers
          {{GenerateHelperProperty(model)}}
          {{GenerateIdentifiableMember()}}
 
-         private {{NAMESPACE_VELOX_IWORKFLOW}}.ILinkComponent virtualLink = new {{model.VirtualLinkType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}}() { Sender = new {{model.VirtualSlotType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}}(), Receiver = new {{model.VirtualSlotType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}}() };
+         private {{NAMESPACE_VELOX_IWORKFLOW}}.ILinkComponent virtualLink = null!;
          private {{NAMESPACE_VELOX_WORKFLOW}}.CanvasLayout layout = new();
          private {{ObservableCollectionFullName}}<{{NAMESPACE_VELOX_IWORKFLOW}}.INodeComponent> nodes = [];
          private {{ObservableCollectionFullName}}<{{NAMESPACE_VELOX_IWORKFLOW}}.ILinkComponent> links = [];
@@ -1213,7 +1136,7 @@ namespace VeloxDev.Generators.Writers
                           _buffer_ReceiveCommand ??= new {{NAMESPACE_VELOX_MVVM}}.VeloxCommand(
                               command: Receive,
                               canExecute: _ => true,
-                              semaphore: {{model.Semaphore}});
+                              semaphore: 1);
                           return _buffer_ReceiveCommand;
                        }
                     }
@@ -1460,8 +1383,8 @@ namespace VeloxDev.Generators.Writers
         {{GenerateHelperProperty(model)}}
         {{GenerateIdentifiableMember()}}
 
-        private {{NAMESPACE_VELOX_IWORKFLOW}}.ISlotComponent sender = new {{model.SlotType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}}();
-        private {{NAMESPACE_VELOX_IWORKFLOW}}.ISlotComponent receiver = new {{model.SlotType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}}();
+        private {{NAMESPACE_VELOX_IWORKFLOW}}.ISlotComponent sender = new {{NAMESPACE_VELOX_WORKFLOW}}.SlotDefaultViewModel();
+        private {{NAMESPACE_VELOX_IWORKFLOW}}.ISlotComponent receiver = new {{NAMESPACE_VELOX_WORKFLOW}}.SlotDefaultViewModel();
         private bool isVisible = false;
 
         protected virtual {{TaskFullName}} Delete({{ObjectFullName}}? parameter, {{CancellationTokenFullName}} ct)
@@ -1916,14 +1839,11 @@ namespace VeloxDev.Generators.Writers
 
         private class TreeAttributeModel : WorkflowAttributeModel
         {
-            public INamedTypeSymbol VirtualLinkType { get; set; } = null!;
-            public INamedTypeSymbol VirtualSlotType { get; set; } = null!;
             public override int WorkflowType => 1;
         }
 
         private class NodeAttributeModel : WorkflowAttributeModel
         {
-            public int Semaphore { get; set; } = 1;
             public override int WorkflowType => 2;
         }
 
@@ -1934,7 +1854,6 @@ namespace VeloxDev.Generators.Writers
 
         private class LinkAttributeModel : WorkflowAttributeModel
         {
-            public INamedTypeSymbol SlotType { get; set; } = null!;
             public override int WorkflowType => 4;
         }
 

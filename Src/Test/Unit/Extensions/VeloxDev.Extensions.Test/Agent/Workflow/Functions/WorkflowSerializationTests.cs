@@ -16,7 +16,7 @@ public enum TestRouteKind { Alpha, Beta, Gamma }
 /// Mirrors the Demo EnumSelector node: a node owning a SlotEnumerator whose SelectorType is set
 /// in the constructor (so after load it must be re-resolved from the serialized SelectorTypeName).
 /// </summary>
-[WorkflowBuilder.Node<NodeHelper<TestEnumNode>>(workSemaphore: 1)]
+[WorkflowBuilder.Node<NodeHelper<TestEnumNode>>]
 public partial class TestEnumNode
 {
     public TestEnumNode()
