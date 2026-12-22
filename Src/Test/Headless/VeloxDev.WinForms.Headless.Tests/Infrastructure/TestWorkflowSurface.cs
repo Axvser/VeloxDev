@@ -8,6 +8,7 @@ using VeloxDev.WorkflowSystem.AttachedBehaviors;
 using VisualCanvas = Easel.Visuals.Controls.Canvas;
 using VisualGrid = Easel.Visuals.Controls.Grid;
 using VisualPanel = Easel.Visuals.Controls.Panel;
+using VisualScrollBarVisibility = Easel.Visuals.Controls.ScrollBarVisibility;
 using VisualScrollViewer = Easel.Visuals.Controls.ScrollViewer;
 using VisualUserControl = Easel.Visuals.Controls.UserControl;
 using XamlBinding = Easel.Binding;
@@ -101,6 +102,8 @@ internal sealed class TestWorkflowSurfaceView : VisualUserControl
         ScrollViewer = new VisualScrollViewer
         {
             Name = "PART_ScrollViewer",
+            HorizontalScrollBarVisibility = VisualScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = VisualScrollBarVisibility.Auto,
             IsScrollInputEnabled = false,
         };
         Canvas = new VisualCanvas
