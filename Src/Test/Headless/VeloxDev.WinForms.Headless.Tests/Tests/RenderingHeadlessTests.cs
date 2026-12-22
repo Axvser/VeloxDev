@@ -82,9 +82,9 @@ public sealed class RenderingHeadlessTests
         Assert.AreSame(graph.Tree, minimap.WorkflowTree);
         Assert.AreEqual(60d, minimap.ScrollOffsetX, 1d);
         Assert.AreEqual(40d, minimap.ScrollOffsetY, 1d);
-        // 纵向/横向条各占 8px 后，presenter 的内容区是 792×592；相机视口跟随内容区而不是整个客户区。
-        Assert.AreEqual(792d, minimap.ViewportWidth, 1d);
-        Assert.AreEqual(592d, minimap.ViewportHeight, 1d);
+        // 纵向/横向条各占 12px 后，presenter 的内容区是 788×588；相机视口跟随内容区而不是整个客户区。
+        Assert.AreEqual(788d, minimap.ViewportWidth, 1d);
+        Assert.AreEqual(588d, minimap.ViewportHeight, 1d);
 
         using var host = new VisualHost { Size = new DrawingSize(200, 140), DpiScaleOverride = 1f };
         host.Root = minimap;
