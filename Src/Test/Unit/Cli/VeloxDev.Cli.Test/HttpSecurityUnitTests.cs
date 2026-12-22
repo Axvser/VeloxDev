@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
@@ -314,6 +315,65 @@ public class HttpSecurityUnitTests
         Assert.IsTrue(threw, "a failed audit append must surface as an exception");
     }
 
+
+    [TestMethod]
+    public void CertificateProviderLoadsPemChainAndPkcs12Chain()
+    {
+        using var workspace = new TempCliWorkspace();
+        using var root = CliTestCertificates.CreateCa();
+        using var intermediate = CliTestCertificates.CreateIntermediateCa(root);
+        using var leaf = CliTestCertificates.CreateServerCertificate(intermediate);
+        var certPath = workspace.File("fullchain.pem");
+        var keyPath = workspace.File("server.key");
+        CliTestCertificates.WriteFullchainPem(leaf, [intermediate], certPath, keyPath);
+        var options = CliOptions.Parse([
+            "mcp", "--workspace", workspace.Path, "--archive", "a.json", "--http",
+            "--http-token", "secret-token-0123456789", "--http-cert-pem", certPath, "--http-key-pem", keyPath,
+        ]);
+        using (var chain = new X509Chain())
+        {
+            chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+            chain.ChainPolicy.CustomTrustStore.Add(root);
+            chain.ChainPolicy.ExtraStore.Add(intermediate);
+            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+            Assert.IsTrue(chain.Build(leaf), string.Join(",", chain.ChainStatus.Select(status => status.Status)));
+        }
+        var provider = new ReloadingCertificateProvider(options);
+        Assert.AreEqual(leaf.Thumbprint, provider.Current.Thumbprint);
+        Assert.AreEqual(1, provider.Chain.Count, "the PEM intermediate should be loaded into the chain");
+        Assert.AreEqual(intermediate.Thumbprint, provider.Chain[0].Thumbprint);
+
+        var pfxPath = workspace.File("server.pfx");
+        CliTestCertificates.ExportPfx(leaf, [intermediate], "pass", pfxPath);
+        var pfxOptions = CliOptions.Parse([
+            "mcp", "--workspace", workspace.Path, "--archive", "a.json", "--http",
+            "--http-token", "secret-token-0123456789", "--http-cert", pfxPath,
+            "--http-cert-password", "pass",
+        ]);
+        var pfxProvider = new ReloadingCertificateProvider(pfxOptions);
+        Assert.AreEqual(leaf.Thumbprint, pfxProvider.Current.Thumbprint);
+        Assert.AreEqual(1, pfxProvider.Chain.Count, "the PKCS#12 intermediate should be loaded into the chain");
+        Assert.AreEqual(intermediate.Thumbprint, pfxProvider.Chain[0].Thumbprint);
+    }
+
+    [TestMethod]
+    public void CertPasswordComesFromEnvironmentWhenNoFileIsGiven()
+    {
+        var previous = Environment.GetEnvironmentVariable("VELOXDEV_HTTP_CERT_PASSWORD");
+        try
+        {
+            Environment.SetEnvironmentVariable("VELOXDEV_HTTP_CERT_PASSWORD", "env-cert-pass");
+            var options = CliOptions.Parse([
+                "mcp", "--workspace", "w", "--archive", "a.json", "--http",
+                "--http-token", "secret-token-0123456789", "--http-cert", "server.pfx",
+            ]);
+            Assert.AreEqual("env-cert-pass", options.HttpCertPassword);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("VELOXDEV_HTTP_CERT_PASSWORD", previous);
+        }
+    }
 
     [TestMethod]
     public void UnixSecretPermissionsRejectGroupOrOtherAccess()

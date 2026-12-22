@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
@@ -237,7 +238,86 @@ internal static class TaskMcpHost
             ? new ReloadingCertificateProvider(options.HostOptions)
             : null;
         var scheme = certificateProvider is null ? "http" : "https";
+        var readiness = new ReadinessState();
+        var failureLimiter = new AuthFailureLimiter(
+            options.HostOptions.HttpAuthMaxFailures,
+            TimeSpan.FromSeconds(options.HostOptions.HttpAuthFailureWindowSeconds));
 
+        if (options.HostOptions.HttpTokenArgumentSupplied)
+        {
+            CliLog.Warn(
+                "http.token-on-command-line",
+                "--http-token is visible in the process list; prefer --http-token-file or VELOXDEV_MCP_TOKEN.");
+        }
+
+        if (options.HostOptions.HttpCertPasswordArgumentSupplied)
+        {
+            CliLog.Warn(
+                "http.cert-password-on-command-line",
+                "--http-cert-password is visible in the process list; prefer --http-cert-password-file or VELOXDEV_HTTP_CERT_PASSWORD.");
+        }
+
+        Console.Error.WriteLine(
+            $"VeloxDev.Cli task MCP: {scheme}://{FormatHost(options.HostOptions.HttpHost)}:{options.HostOptions.HttpPort}/");
+
+        if (certificateProvider is null)
+        {
+            await using var app = BuildHttpApplication(
+                options, management, taskTools, metrics, store, registry, audit,
+                credentials, trustedProxies, readiness, failureLimiter, certificate: null);
+            app.Lifetime.ApplicationStopping.Register(() => readiness.Ready = false);
+            await app.RunAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        // Kestrel 的 ServerCertificateSelector 不携带 ServerCertificateChain；证书链需要静态证书，
+        // 证书轮换时重建监听器并保留进程内的任务与审计状态。
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var bundle = certificateProvider.Snapshot();
+            await using var app = BuildHttpApplication(
+                options, management, taskTools, metrics, store, registry, audit,
+                credentials, trustedProxies, readiness, failureLimiter, bundle);
+            await app.StartAsync(cancellationToken).ConfigureAwait(false);
+            readiness.Ready = true;
+            app.Lifetime.ApplicationStopping.Register(() => readiness.Ready = false);
+
+            using var iteration = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var shutdown = app.WaitForShutdownAsync(iteration.Token);
+            var changed = certificateProvider.WaitForChangeAsync(bundle.Stamp, iteration.Token);
+            var completed = await Task.WhenAny(shutdown, changed).ConfigureAwait(false);
+            if (completed == changed && !cancellationToken.IsCancellationRequested)
+            {
+                CliLog.Info("http.certificate-reloaded", "The HTTP server certificate was reloaded; restarting the HTTPS listener.");
+                iteration.Cancel();
+                await app.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                try { await shutdown.ConfigureAwait(false); }
+                catch (OperationCanceledException) { }
+                continue;
+            }
+
+            iteration.Cancel();
+            try { await shutdown.ConfigureAwait(false); }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+            break;
+        }
+    }
+
+    private static WebApplication BuildHttpApplication(
+        TaskRuntimeOptions options,
+        IReadOnlyList<McpServerTool> management,
+        IReadOnlyList<McpServerTool> taskTools,
+        CliMetrics metrics,
+        TaskStore store,
+        TaskRegistry registry,
+        CliAudit? audit,
+        CredentialStore credentials,
+        TrustedProxySet trustedProxies,
+        ReadinessState readiness,
+        AuthFailureLimiter failureLimiter,
+        CertificateBundle? certificate)
+    {
+        var scheme = certificate is null ? "http" : "https";
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls(
             $"{scheme}://{FormatHost(options.HostOptions.HttpHost)}:{options.HostOptions.HttpPort}");
@@ -245,11 +325,13 @@ internal static class TaskMcpHost
         {
             kestrel.AddServerHeader = false;
             kestrel.Limits.MaxRequestBodySize = options.HostOptions.HttpMaxBodyBytes;
-            if (certificateProvider is not null)
+            if (certificate is not null)
             {
                 kestrel.ConfigureHttpsDefaults(https =>
                 {
-                    https.ServerCertificateSelector = (_, _) => certificateProvider.Current;
+                    https.ServerCertificate = certificate.Leaf;
+                    if (certificate.Chain.Count > 0)
+                        https.ServerCertificateChain = certificate.Chain;
                     https.SslProtocols = options.HostOptions.HttpTlsMinVersion == "1.3"
                         ? SslProtocols.Tls13
                         : SslProtocols.Tls12 | SslProtocols.Tls13;
@@ -303,11 +385,6 @@ internal static class TaskMcpHost
             .WithPrompts(new TaskPrompts());
 
         var app = builder.Build();
-        var readiness = new ReadinessState();
-        app.Lifetime.ApplicationStopping.Register(() => readiness.Ready = false);
-        var failureLimiter = new AuthFailureLimiter(
-            options.HostOptions.HttpAuthMaxFailures,
-            TimeSpan.FromSeconds(options.HostOptions.HttpAuthFailureWindowSeconds));
 
         app.Use(async (context, next) =>
         {
@@ -397,24 +474,7 @@ internal static class TaskMcpHost
             metrics.RenderPrometheus(), "text/plain; version=0.0.4; charset=utf-8"));
 
         app.MapMcp();
-
-        if (options.HostOptions.HttpTokenArgumentSupplied)
-        {
-            CliLog.Warn(
-                "http.token-on-command-line",
-                "--http-token is visible in the process list; prefer --http-token-file or VELOXDEV_MCP_TOKEN.");
-        }
-
-        if (options.HostOptions.HttpCertPasswordArgumentSupplied)
-        {
-            CliLog.Warn(
-                "http.cert-password-on-command-line",
-                "--http-cert-password is visible in the process list; prefer --http-cert-password-file or VELOXDEV_HTTP_CERT_PASSWORD.");
-        }
-
-        Console.Error.WriteLine(
-            $"VeloxDev.Cli task MCP: {scheme}://{FormatHost(options.HostOptions.HttpHost)}:{options.HostOptions.HttpPort}/");
-        await app.RunAsync(cancellationToken).ConfigureAwait(false);
+        return app;
     }
 
     private static bool IsLoopbackHost(string host)
