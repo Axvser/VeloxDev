@@ -178,14 +178,17 @@ public sealed class CompensatingTimeSampler : TimeSamplerCore, ICompensatingTime
     // 向前跳被结算成一大段欠账，向后跳被结算成负账。
     private (long Epoch, long Ticks) ReadCoherentSample()
     {
+        if (Source is ICoherentTimeSource coherent)
+            return coherent.ReadCoherentSample();
+
         while (true)
         {
             var epoch = Source.Epoch;
             var ticks = Source.Ticks;
             if (epoch == Source.Epoch)
-            {
                 return (epoch, ticks);
-            }
+
+            Thread.Sleep(1);
         }
     }
 }

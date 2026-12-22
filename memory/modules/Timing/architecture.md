@@ -24,7 +24,7 @@
 |---|---|
 | 「下一帧什么时候来」/ 帧栅格 / FPS 上限 | `TransitionSystem/Runtime/FramePacerCore.cs` + 各适配器的 `TransitionInterpreter.CreateFramePacer`（`TimerCore` 的类 remarks 划了这条界） |
 | 暂停时要不要记欠账、恢复后补不补帧 | `CompensatingTimeSampler.Advance` 里的 **epoch 丢弃**：暂停期间一步不欠，是构造性的 |
-| 睡眠/自旋/续体调度 | 消费者自己的循环（`TransitionSystem/Runtime/TransitionInterpreter.cs` 采样循环里的 `EmitFrame`-then-`WaitWhileStalledAsync`）；实际等待走本模块的内部原语，见 §九 |
+| 睡眠/等待/续体调度 | 消费者自己的循环（`TransitionSystem/Runtime/TransitionInterpreter.cs` 采样循环里的 `EmitFrame`-then-`WaitWhileStalledAsync`）；实际等待走本模块的内部原语，见 §九 |
 | 定时器（「N 毫秒后叫我」） | 没有公开 API。本模块**只报位置，不报事件**；内部 `PreciseTimerWait` 只服务框架的采样循环（见 §九） |
 | 反向播放 | 不成立。时间只向前，`SetRate` 拒绝负数（`SetRate` 的 `rate < 0d` 守卫） |
 | 真实墙钟的单调性保证 | 靠 `Stopwatch.GetTimestamp()`（`TimeSourceCore.MachineStamp`）。注入源自己负责单调 |
@@ -37,7 +37,7 @@
 `TimeSourceCore` 的状态是一组 `long`（`_version`/`_epoch`/`_anchorReal`/`_anchorVirtual`/`_speed`/`_rate`，见 `TimeSourceCore` 的这些字段）+ 一组 `bool`/`TaskCompletionSource`（`_paused`/`_hostFeeding`/`_parkGate`）。两套协议分开管：
 
 - **写**：`lock (_writeGate)`（`TimeSourceCore._writeGate`）。所有控制调用都在里面改状态。
-- **读**：`Now` 走 sequence counter（seqlock）：读前读后各看一次 `_version`，奇数或变了就 `SpinOnce` 重来（`TimeSourceCore.Now`）。读者**从不碰锁**。
+- **读**：`Now` 在 `_writeGate` 内读取锚点字段并计算位置，与写者共享短临界区；不自旋、不重试。`Epoch` 为单字段原子读。
 
 读发生在每一帧、每个消费者上，写只发生在控制调用。`_version` 每次 publish **被撞两次**（奇数 → 偶数，`Rebase` 里的两次 `Interlocked.Increment(ref _version)`），不能当身份标识；`_epoch` 每次 rebase 只 +1，在括号**内**自增（`Rebase` 里 `Interlocked.Increment(ref _epoch)`）——消费者不会看到「新 epoch + 旧字段」（`_epoch` 字段的注释）。
 
@@ -206,7 +206,7 @@
 ## 九、等待原语（内部）
 
 - **`PreciseWaitableTimer`**：`CreateWaitableTimerExW(..., CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)` 的 `WaitHandle` 包装；`TryCreate()` 在非 Windows、浏览器 WASM（`NET5+` 用 `OperatingSystem.IsWindows()/IsBrowser()` 判；老 TFM 用 `PlatformID.Win32NT`）以及旧 Windows 上返回 `null`，移动端不会碰 kernel32。不调用 `timeBeginPeriod`，不加全局副作用。
-- **`PreciseSleep`**（`#if NET5_0_OR_GREATER`）：非 Windows 且非浏览器时 P/Invoke libc `nanosleep`；浏览器跳过 P/Invoke，Windows/浏览器/移动端失败回退「整毫秒 `Thread.Sleep` + 剩余亚毫秒自旋」。P/Invoke 抛任何非 OOM 异常或返回非 EINTR 错误都会把 native 状态置为不可用，不再重试。**Unix 的 `Thread.Sleep(TimeSpan)` 会截成整毫秒**，所以不能直接拿它睡亚毫秒等待。
+- **`PreciseSleep`**（`#if NET5_0_OR_GREATER`）：非 Windows 且非浏览器时 P/Invoke libc `nanosleep`；浏览器跳过 P/Invoke，Windows/浏览器/移动端失败回退线程级 `PreciseWaitableTimer`（高分辨率可等待定时器，阻塞等待），再不可用才回退整毫秒 `Thread.Sleep`；不使用自旋。P/Invoke 抛任何非 OOM 异常或返回非 EINTR 错误都会把 native 状态置为不可用，不再重试。**Unix 的 `Thread.Sleep(TimeSpan)` 会截成整毫秒**，所以不能直接拿它睡亚毫秒等待。
 - **`PreciseTimerScheduler`**（`#if NET5_0_OR_GREATER`）：进程级单例（`Lazy<PreciseTimerScheduler?>`）。`OperatingSystem.IsBrowser()` 时 `Create` 返回 `null`（WASM 单线程没有 `Thread`，`PreciseTimerWait` 退回 `System.Threading.Timer`）。一条后台线程 + 一个最小堆。Windows 是「一个高分辨率可等待定时器 + 一个 `AutoResetEvent`，`WaitForMultipleObjects`」；其它（Linux/macOS/Android/iOS）是「`Monitor.Wait` 按整毫秒粗等 + `PreciseSleep` 收尾」。到期的 `Entry` 通过 `IThreadPoolWorkItem` 投线程池（零分配），调度线程不跑业务回调。`Schedule` / `Cancel` 只在堆顶截止点变化时唤醒调度线程。
 - **`PreciseTimerWait`**（`#if NET5_0_OR_GREATER`）：`Schedule` 把截止点插进调度器；`OnSchedulerDue` 投递自身 `IThreadPoolWorkItem`；取消/释放只做一次 `Interlocked.Exchange` 放行续体。分配实测单独运行 0B/wait（`ReusableTimerWaitTests.CostsLessToWaitThanTaskDelay` 全套并行时噪声下用 `reusableBest * 8 <= delayBest` 量级断言；`TimingPrecisionTests` 钉 120Hz 精度、并发等待与平台守卫）。老 TFM（`< NET5_0_OR_GREATER`）保留逐实例实现：Windows 高分辨率可等待定时器 + `RegisterWaitForSingleObject`，其它平台 `System.Threading.Timer`。
 - **回退测试**：`PreciseTimerWait` 的 `NET5+` 类有 `internal PreciseTimerWait(PreciseTimerScheduler?)` 重载，传 `null` 强制走 `System.Threading.Timer` 回退；`Core.Test` 的 `Timing/TimingFallbackTests.cs` 钉它的唤醒区间、取消唤醒与并发。旧 TFM 的逐实例分支由 `Src/Test/Compatibility/Shared/TimingFallbackTests.cs` 链接进 NetStandard/NetCoreApp30/Net5 三个兼容套件（同一份 `TimingFallbackProbe` 也编进 net461 smoke），钉 60/120 FPS 的均值与平台相关尾界、无每帧分配、Exit 后停止推帧；Windows 与 Linux 容器均跑过。

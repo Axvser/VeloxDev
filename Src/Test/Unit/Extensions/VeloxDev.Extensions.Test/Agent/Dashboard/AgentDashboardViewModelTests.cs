@@ -483,16 +483,18 @@ public class AgentDashboardViewModelTests
         // Drive the scope from this thread — a background load does exactly this.
         skills.Disable("smart-layout");
 
-        var settled = SpinWait.SpinUntil(
-            () =>
-            {
-                var off = false;
-                var read = new ManualResetEventSlim();
-                context.Post(_ => { off = panel.Skills.Single(s => s.Name == "smart-layout").IsEnabled == false; read.Set(); }, null);
-                read.Wait(TimeSpan.FromSeconds(1));
-                return off;
-            },
-            TimeSpan.FromSeconds(5));
+        var settled = false;
+        var deadline = Environment.TickCount64 + 5000;
+        while (!settled && Environment.TickCount64 < deadline)
+        {
+            var off = false;
+            using var read = new ManualResetEventSlim();
+            context.Post(_ => { off = panel.Skills.Single(s => s.Name == "smart-layout").IsEnabled == false; read.Set(); }, null);
+            if (!read.Wait(TimeSpan.FromSeconds(1)))
+                continue;
+            settled = off;
+            if (!settled) Thread.Sleep(10);
+        }
 
         Assert.IsTrue(settled, "the switch made off-thread never reached the panel");
         Assert.AreEqual(0, offThreadMutations, "the panel's bound collection was mutated from the wrong thread");

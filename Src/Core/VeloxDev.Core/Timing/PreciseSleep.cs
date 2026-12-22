@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace VeloxDev.Timing;
 
 // Unix 上 Thread.Sleep(TimeSpan) 的粒度是整毫秒；这里直接调 libc nanosleep 拿到纳秒级相对睡眠。
-// P/Invoke 不可用时退回「整毫秒 Thread.Sleep + 亚毫秒自旋」，只睡最后不足 1ms 的部分。
+// P/Invoke 不可用时退回高分辨率可等待定时器，再不可用才退到整毫秒 Thread.Sleep；不使用自旋。
 internal static class PreciseSleep
 {
     private const int EINTR = 4;
@@ -70,17 +70,28 @@ internal static class PreciseSleep
         }
     }
 
+    [ThreadStatic]
+    private static PreciseWaitableTimer? t_fallbackTimer;
+
     private static void SleepFallback(TimeSpan duration)
     {
-        var deadline = Stopwatch.GetTimestamp() +
-                       TimeConversion.SpanToTicks(duration, TimeConversion.DefaultTicksPerSecond);
-        var wholeMs = (int)duration.TotalMilliseconds;
-        if (wholeMs > 0) Thread.Sleep(wholeMs);
-
-        while (Stopwatch.GetTimestamp() < deadline)
+        var timer = t_fallbackTimer;
+        if (timer is null)
         {
-            Thread.SpinWait(32);
+            timer = PreciseWaitableTimer.TryCreate();
+            if (timer is not null)
+                t_fallbackTimer = timer;
         }
+
+        if (timer is not null && timer.Arm(duration))
+        {
+            timer.WaitOne();
+            return;
+        }
+
+        var milliseconds = (int)Math.Ceiling(duration.TotalMilliseconds);
+        if (milliseconds < 1) milliseconds = 1;
+        Thread.Sleep(milliseconds);
     }
 
     private static Timespec ToTimespec(TimeSpan duration)

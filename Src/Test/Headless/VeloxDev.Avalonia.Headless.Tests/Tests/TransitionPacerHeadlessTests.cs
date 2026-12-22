@@ -70,7 +70,7 @@ public sealed class TransitionPacerHeadlessTests
                 while (!completed && Stopwatch.GetTimestamp() < deadline)
                 {
                     Dispatcher.UIThread.RunJobs();
-                    Thread.Yield();
+                    Thread.Sleep(1);
                 }
             }
             finally

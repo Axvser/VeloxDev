@@ -802,19 +802,8 @@ public abstract class CommandPipeline<TParam, TResult> :
         return await sink.Task.ConfigureAwait(false);
     }
 
-    // 短临界区先自旋尝试，避免竞争时落入 async 状态机分配。
-    private bool TryWaitStateLock()
-    {
-        if (_stateLock.Wait(0)) return true;
-        for (var i = 0; i < 96; i++)
-        {
-            Thread.SpinWait(4 + ((i & 7) << 2));
-            if (_stateLock.Wait(0)) return true;
-        }
-
-        Thread.Yield();
-        return _stateLock.Wait(0);
-    }
+    // 短临界区只做一次零等待尝试；竞争时直接走异步等待，不自旋也不占着调用线程。
+    private bool TryWaitStateLock() => _stateLock.Wait(0);
 
     // 状态门的唯一入口：Dispose 之后拒绝新的获取，并唤醒已经挂起的等待者（SemaphoreSlim 自身不做这件事）。
     private async Task WaitStateLockAsync()
@@ -1214,7 +1203,7 @@ public abstract class CommandPipeline<TParam, TResult> :
                 _stateLock.Release();
             }
 
-            WaitCancelEmitted(item);
+            item.WaitForCancelEmitted();
             RaiseCommandEventAs(Exited, item, CommandEventType.Exited);
 
             if (hasPending && !locked)
@@ -1255,7 +1244,7 @@ public abstract class CommandPipeline<TParam, TResult> :
             _stateLock.Release();
         }
 
-        WaitCancelEmitted(item);
+        item.WaitForCancelEmitted();
         RaiseCommandEventAs(Exited, item, CommandEventType.Exited);
 
         if (hasPending && !locked)
@@ -1265,19 +1254,6 @@ public abstract class CommandPipeline<TParam, TResult> :
         else
         {
             RaiseCanExecuteChanged();
-        }
-    }
-
-    // Interrupt/Clear 已经拿走 Canceled 的投递权但还没投出去时，Exited 必须排在它之后。
-    private static void WaitCancelEmitted(CommandEventArgs<TParam, TResult> item)
-    {
-        if (!item.IsCancelClaimed || item.IsCancelEmitted)
-            return;
-
-        var spin = new SpinWait();
-        while (!item.IsCancelEmitted)
-        {
-            spin.SpinOnce();
         }
     }
 
