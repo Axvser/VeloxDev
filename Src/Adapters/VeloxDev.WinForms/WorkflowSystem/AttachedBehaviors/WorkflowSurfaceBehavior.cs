@@ -723,6 +723,7 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         state.Attached = false;
+        state.ResetCameraThrottle();
         Application.RemoveMessageFilter(state);
         host.HandleCreated -= state.OnHandleCreated;
         host.Disposed -= state.OnDisposed;
@@ -1315,23 +1316,24 @@ public sealed class WorkflowSurfaceBehavior
         {
             var zoom = state.Zoom <= 0d ? 1d : state.Zoom;
             var viewport = SurfaceViewport(state);
-            var layoutOffset = state.Tree?.Layout?.ActualOffset ?? new Wf.Offset();
             var contentMinX = state.WorldMinX;
             var contentMinY = state.WorldMinY;
-            var viewLeft = -(state.Pan.X + (double)layoutOffset.Horizontal) / zoom;
-            var viewTop = -(state.Pan.Y + (double)layoutOffset.Vertical) / zoom;
+            // 可见世界区按 Canvas 的相机平移含标尺带（Content）反算；丢掉的标尺带会在每页末尾被当成
+            // 新的越界内容，范围每次长 28 px，按住轨道连发就停不下来。
+            var viewLeft = -(state.Pan.X + state.Content.X) / zoom;
+            var viewTop = -(state.Pan.Y + state.Content.Y) / zoom;
             var viewRight = viewLeft + (viewport.Width / zoom);
             var viewBottom = viewTop + (viewport.Height / zoom);
             state.WorldMinX = Math.Min(contentMinX, viewLeft);
             state.WorldMinY = Math.Min(contentMinY, viewTop);
-            if (viewLeft > contentMinX + 0.5)
+            if (viewLeft > contentMinX + 0.5 && viewRight > state.WorldMaxX + 0.5)
             {
-                state.WorldMaxX = Math.Max(state.WorldMaxX, viewRight);
+                state.WorldMaxX = viewRight;
             }
 
-            if (viewTop > contentMinY + 0.5)
+            if (viewTop > contentMinY + 0.5 && viewBottom > state.WorldMaxY + 0.5)
             {
-                state.WorldMaxY = Math.Max(state.WorldMaxY, viewBottom);
+                state.WorldMaxY = viewBottom;
             }
         }
 
@@ -2646,15 +2648,18 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         // 指针拖动可以到 100+Hz；相机每帧重绘整面，按 60Hz 合并位移，松手时再补最后一帧。
+        private const double CameraFrameMilliseconds = 1000d / 60d;
         private readonly System.Diagnostics.Stopwatch _cameraClock = new();
         private bool _cameraPending;
+        private System.Threading.Timer? _cameraFlushTimer;
 
         private void ApplyCameraThrottled()
         {
             // 首次拖拽时 Stopwatch 还没启动，Elapsed 恒为 0；若只比较帧间隔，首个手势会一直 pending，
             // 直到 MouseUp 的 FlushCamera 才跳一下。首次调用必须立即应用并把时钟启动起来。
-            if (!_cameraClock.IsRunning || _cameraClock.Elapsed.TotalMilliseconds >= 1000d / 60d)
+            if (!_cameraClock.IsRunning || _cameraClock.Elapsed.TotalMilliseconds >= CameraFrameMilliseconds)
             {
+                StopCameraFlushTimer();
                 _cameraClock.Restart();
                 _cameraPending = false;
                 ApplyCamera(this);
@@ -2662,10 +2667,36 @@ public sealed class WorkflowSurfaceBehavior
             }
 
             _cameraPending = true;
+            // 指针停在原地时没有人再调进来；补一拍定时器，把最后一格位移按帧间隔送达，不等松手。
+            if (_cameraFlushTimer is not null || VisualHost is not { IsHandleCreated: true, IsDisposed: false } host)
+            {
+                return;
+            }
+
+            var delay = Math.Max(1, (int)Math.Ceiling(CameraFrameMilliseconds - _cameraClock.Elapsed.TotalMilliseconds));
+            _cameraFlushTimer = new System.Threading.Timer(
+                _ =>
+                {
+                    try
+                    {
+                        if (!host.IsDisposed && host.IsHandleCreated)
+                        {
+                            host.BeginInvoke((Action)FlushCamera);
+                        }
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // 窗口在排队的这一拍里关闭。
+                    }
+                },
+                null,
+                delay,
+                System.Threading.Timeout.Infinite);
         }
 
         private void FlushCamera()
         {
+            StopCameraFlushTimer();
             if (!_cameraPending)
             {
                 return;
@@ -2674,6 +2705,19 @@ public sealed class WorkflowSurfaceBehavior
             _cameraPending = false;
             _cameraClock.Restart();
             ApplyCamera(this);
+        }
+
+        public void ResetCameraThrottle()
+        {
+            StopCameraFlushTimer();
+            _cameraPending = false;
+        }
+
+        private void StopCameraFlushTimer()
+        {
+            var timer = _cameraFlushTimer;
+            _cameraFlushTimer = null;
+            timer?.Dispose();
         }
     }
 }

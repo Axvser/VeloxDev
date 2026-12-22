@@ -427,6 +427,109 @@ public sealed class WorkflowSurfaceHeadlessTests
     }
 
     [TestMethod]
+    public void ScrollBars_IncludeTheRulerBandAndStopAtTheContentEdge()
+    {
+        var graph = TestGraph.CreateLoad(4, 1);
+        graph.Tree.Layout.ActualSize = new VeloxDev.WorkflowSystem.Size(1920, 1080);
+        graph.Tree.Layout.OriginSize = new VeloxDev.WorkflowSystem.Size(1920, 1080);
+
+        using var surface = new WinFormsHeadlessSurface(graph);
+        surface.View.GridDecorator.RulerBand = 28d;
+        WorkflowSurfaceBehavior.Refresh(surface.View.SurfaceView);
+        surface.Render();
+
+        var viewer = surface.View.ScrollViewer;
+        var vertical = viewer.VerticalScrollBar!;
+        var horizontal = viewer.HorizontalScrollBar!;
+        Assert.AreEqual(1920f + 28f, viewer.ExtentWidth, 0.5f, "the ruler band is part of the scrollable extent");
+        Assert.AreEqual(1080f + 28f, viewer.ExtentHeight, 0.5f);
+        Assert.AreEqual(0f, viewer.HorizontalOffset, 0.1f, "the initial offset matches the bar at zero");
+        Assert.AreEqual(0f, viewer.VerticalOffset, 0.1f);
+        var verticalMaximum = vertical.Maximum;
+        var horizontalMaximum = horizontal.Maximum;
+        var canvasHeight = surface.View.Canvas.Height;
+        var canvasWidth = surface.View.Canvas.Width;
+
+        // 轨道按下跳到条尾后，按住连发不能把内容范围再撑大。
+        var verticalPress = vertical.PointToSurface(
+            new DrawingPointF(vertical.Bounds.Width - 4f, vertical.Bounds.Height - 20f));
+        surface.Press(verticalPress);
+        surface.Render();
+        var repeat = typeof(Easel.Visuals.Controls.ScrollBar).GetMethod(
+            "RepeatPageForTest",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        for (var tick = 0; tick < 3; tick++)
+        {
+            repeat.Invoke(vertical, null);
+            surface.Render();
+        }
+
+        Assert.AreEqual(verticalMaximum, viewer.MaxVerticalOffset, 0.5d,
+            "the page press reaches the content end instead of growing the world bounds");
+        Assert.AreEqual(verticalMaximum, vertical.Maximum, 0.5d);
+        Assert.AreEqual(verticalMaximum, vertical.Value, 0.5d);
+        Assert.AreEqual(canvasHeight, surface.View.Canvas.Height, 0.5d);
+        surface.Release(vertical.PointToSurface(new DrawingPointF(-40f, -40f)));
+
+        var horizontalPress = horizontal.PointToSurface(
+            new DrawingPointF(horizontal.Bounds.Width - 20f, horizontal.Bounds.Height - 4f));
+        surface.Press(horizontalPress);
+        surface.Render();
+        for (var tick = 0; tick < 3; tick++)
+        {
+            repeat.Invoke(horizontal, null);
+            surface.Render();
+        }
+
+        Assert.AreEqual(horizontalMaximum, viewer.MaxHorizontalOffset, 0.5d);
+        Assert.AreEqual(horizontalMaximum, horizontal.Maximum, 0.5d);
+        Assert.AreEqual(horizontalMaximum, horizontal.Value, 0.5d);
+        Assert.AreEqual(canvasWidth, surface.View.Canvas.Width, 0.5d);
+        surface.Release(horizontal.PointToSurface(new DrawingPointF(-40f, -40f)));
+    }
+
+    [TestMethod]
+    public void ScrollBarThumbDrag_FollowsThePointerWithTheRulerBand()
+    {
+        var graph = TestGraph.CreateLoad(4, 1);
+        graph.Tree.Layout.ActualSize = new VeloxDev.WorkflowSystem.Size(1920, 1080);
+        graph.Tree.Layout.OriginSize = new VeloxDev.WorkflowSystem.Size(1920, 1080);
+
+        using var surface = new WinFormsHeadlessSurface(graph);
+        surface.View.GridDecorator.RulerBand = 28d;
+        WorkflowSurfaceBehavior.Refresh(surface.View.SurfaceView);
+        surface.Render();
+
+        var viewer = surface.View.ScrollViewer;
+        var bar = viewer.VerticalScrollBar!;
+        var trackLength = bar.Bounds.Height;
+        var thumbLength = (float)(trackLength * viewer.ViewportHeight / (bar.Maximum + viewer.ViewportHeight));
+        var travel = trackLength - thumbLength;
+        Assert.IsGreaterThan(0f, travel, "the thumb leaves travel room");
+        var canvasHeight = surface.View.Canvas.Height;
+        var maximum = bar.Maximum;
+        var startY = thumbLength / 2f;
+
+        surface.Press(bar.PointToSurface(new DrawingPointF(bar.Bounds.Width - 4f, startY)));
+        surface.MoveTo(bar.PointToSurface(new DrawingPointF(bar.Bounds.Width - 4f, startY + (travel / 2f))));
+        surface.Render();
+
+        Assert.AreEqual(maximum / 2d, (double)viewer.VerticalOffset, Math.Max(2d, maximum * 0.03),
+            "dragging half of the thumb travel scrolls half of the range");
+        Assert.AreEqual(canvasHeight, surface.View.Canvas.Height, 0.5f,
+            "dragging inside the range does not grow the content");
+
+        Thread.Sleep(25);
+        surface.MoveTo(bar.PointToSurface(new DrawingPointF(bar.Bounds.Width - 4f, startY + travel)));
+        surface.Render();
+        Assert.AreEqual(maximum, (double)viewer.VerticalOffset, Math.Max(2d, maximum * 0.03),
+            "the drag reaches the content end");
+        Assert.AreEqual(canvasHeight, surface.View.Canvas.Height, 0.5f,
+            "reaching the content end does not extend the world bounds");
+        surface.Release(bar.PointToSurface(new DrawingPointF(-40f, -40f)));
+    }
+
+    [TestMethod]
     public void ScrollBarDrag_ReleasedOutsideThroughHostMouseUp_EndsTheDrag()
     {
         var graph = TestGraph.Create();
