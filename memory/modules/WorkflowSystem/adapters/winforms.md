@@ -19,7 +19,7 @@
 | 画布宿主 | `WorkflowSurfaceBehavior`（视觉根 `RegisterAttached` + `IVisualHostBehavior` 控制器；内部 `ConditionalWeakTable<Control, SurfaceState>`） | Easel 注入 `VisualHost` 后按 `VisualElement.Name` 解析 `PART_*`；相机矩阵、Core 输入路由、布局、视口持久化、小地图接线；DataContext 是树唯一来源 |
 | 视觉画布 | `ViewPool`（同目录）+ `WorkflowSystem/ViewHosting/` | `PART_Canvas` 上按 `Helper.VisibleItems` 经 Core 池建视觉子元素；节点/插槽/连线由 `DataTemplate` 定位与绘制 |
 | 小地图 / HUD | 模板派生 `WorkflowMinimapOverlay`（`VisualElement`）/ 直接用 `WorkflowInfoOverlay` | 与 `PART_SurfaceBorder` 同级进 tree 根 `Grid`；表面推 scroll/content/viewport，拖小地图经 `IWorkflowMinimapScrollSource` 反推；`WorkflowInfoOverlay.Lines` 把 HUD 文本交给宿主（宿主自己做复制按钮，适配器不含剪贴板 UI） |
-| 网格装饰器 | 模板条目实现 `IWorkflowGridDecorator`（有刻度层时连同 `IWorkflowGridDecoratorOverlay`） | 视觉 `VisualElement`；标尺带 `RulerBand` 同时喂虚拟化 inset 与内容偏移；`EnsureParts` 末尾调用 `EnsureRulerOverlayHosted` 把刻度层插进 ScrollViewer 默认 chrome 的 Grid |
+| 网格装饰器 | 模板条目实现 `IWorkflowGridDecorator`；刻度层 `Name = "PART_RulerOverlay"` | 视觉 `VisualElement`；标尺带 `RulerBand` 同时喂虚拟化 inset 与内容偏移；`EnsureParts` 末尾调用 `EnsureRulerOverlayHosted` 按名字找到刻度层并插进 ScrollViewer 默认 chrome 的 Grid，找不到槽位时裁剪刻度层/装饰器兜底 |
 | item → 视图 | `VisualTemplateSelector` | 返回 `NodeView`/`SlotView`/`LinkView` 视觉元素 |
 | 槽/拖动/连接 | `WorkflowSlotLayoutBehavior` / `WorkflowNodeDragBehavior` / `WorkflowSlotConnectionBehavior` | `VisualElement` 附着行为，由 `WorkflowSurfaceBehavior` 在每个视觉元素上 `Ensure`；自己测量槽、拖动节点、完成连接 |
 

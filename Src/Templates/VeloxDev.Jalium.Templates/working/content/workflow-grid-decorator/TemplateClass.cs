@@ -15,7 +15,7 @@ namespace TemplateNamespace;
 /// two floating ruler bands (the surface behavior hosts them below the scroll bars), and exposes the
 /// scroll/content offsets the surface pushes every pass.
 /// </summary>
-public sealed class TemplateClass : Grid, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay
+public sealed class TemplateClass : Grid, IWorkflowGridDecorator
 {
     /// <summary>Raised after one of the four scroll/content offsets changes, so a host HUD can mirror it.</summary>
     public event EventHandler? OffsetsChanged;
@@ -83,7 +83,7 @@ public sealed class TemplateClass : Grid, IWorkflowGridDecorator, IWorkflowGridD
         SnapsToDevicePixels = true;
 
         _gridLayer = new GridLayer(this) { IsHitTestVisible = false };
-        _rulerLayer = new RulerLayer(this) { IsHitTestVisible = false };
+        _rulerLayer = new RulerLayer(this) { IsHitTestVisible = false, Name = "PART_RulerOverlay" };
         Panel.SetZIndex(_rulerLayer, 100);
         Children.Add(_gridLayer);
         Children.Add(_rulerLayer);
@@ -122,9 +122,6 @@ public sealed class TemplateClass : Grid, IWorkflowGridDecorator, IWorkflowGridD
 
     /// <inheritdoc />
     public double RulerBand => RulerThickness;
-
-    /// <inheritdoc />
-    public object? RulerOverlay => _rulerLayer;
 
     private double LayerOriginX => ContentOffsetX + RulerThickness - ScrollOffsetX;
 

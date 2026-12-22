@@ -14,7 +14,7 @@ namespace Demo.Controls;
 /// the content child, and the ruler overlay (<see cref="_rulerGraphicsView"/>, input-transparent;
 /// the surface behavior hosts it inside the scroll view content, below the native scroll bars).
 /// </summary>
-public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay
+public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator
 {
     private const double MajorLineEpsilon = 0.001;
     private readonly GraphicsView _gridGraphicsView;
@@ -52,6 +52,7 @@ public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator, IWorkf
         {
             Drawable = new RulerDrawable(this),
             InputTransparent = true,
+            ClassId = "PART_RulerOverlay",
             // Above the content child (scroll viewer), so content scrolling under the
             // translucent bands stays visibly dimmed.
             ZIndex = 10
@@ -104,9 +105,6 @@ public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator, IWorkf
 
     /// <inheritdoc />
     public double RulerBand => RulerThickness;
-
-    /// <inheritdoc />
-    public object? RulerOverlay => _rulerGraphicsView;
 
     private static void OnVisualPropertyChanged(BindableObject bindable, object? oldValue, object? newValue)
     {

@@ -1636,23 +1636,30 @@ public sealed class WorkflowSurfaceBehavior
 #endif
     }
 
-    // 刻度层挂进 ScrollView 内容层：MAUI 各平台的原生滚动条都画在滚动内容之上，
-    // 内容里的一块视口大小、按滚动偏移反向平移的图层因此位于画布内容之上、滚动条之下。
-    // 不依赖平台原生滚动条节点（Android/iOS 的滚动条不是可视树节点），对四个 MAUI 目标通用。
+    private const string RulerOverlayPartName = "PART_RulerOverlay";
+
+    // 刻度层由适配器在装饰器视觉树里按约定 ClassId 找出，挂进 ScrollViewer 内容层：
+    // MAUI 各平台的原生滚动条都画在滚动内容之上，内容里的一块视口大小、按滚动偏移反向平移的图层
+    // 因此位于画布内容之上、滚动条之下。不依赖平台原生滚动条节点（Android/iOS 的滚动条不是可视树节点）。
     private static void EnsureRulerOverlayHosted(SurfaceState state)
     {
         var viewer = state.ScrollViewer;
         var decorator = state.GridDecorator;
-        var overlay = decorator is IWorkflowGridDecoratorOverlay { RulerOverlay: View view } ? view : null;
+        var overlay = state.RulerOverlay;
 
         if (state.RulerOverlayHost is { } activeHost
             && (overlay is null
                 || !ReferenceEquals(state.RulerOverlayViewer, viewer)
                 || !ReferenceEquals(state.RulerOverlayDecorator, decorator)
-                || !ReferenceEquals(state.RulerOverlay, overlay)
                 || !ReferenceEquals(viewer?.Content, activeHost)))
         {
             DetachRulerOverlay(state);
+            overlay = null;
+        }
+
+        if (overlay is null && viewer is not null && decorator is not null)
+        {
+            overlay = FindRulerOverlay(state, decorator);
         }
 
         if (viewer is null || overlay is null)
@@ -1700,6 +1707,34 @@ public sealed class WorkflowSurfaceBehavior
         overlay.VerticalOptions = LayoutOptions.Start;
         overlay.ZIndex = 1;
         PinRulerOverlay(state, viewer, overlay);
+    }
+
+    private static View? FindRulerOverlay(SurfaceState state, View decorator)
+        => FindRulerOverlayIn(state, decorator);
+
+    private static View? FindRulerOverlayIn(SurfaceState state, IVisualTreeElement node)
+    {
+        foreach (var child in node.GetVisualChildren())
+        {
+            if (child is Element element && ReferenceEquals(element, state.Canvas))
+            {
+                continue;
+            }
+
+            if (child is Element marked
+                && string.Equals(marked.ClassId, RulerOverlayPartName, StringComparison.Ordinal)
+                && marked is View view)
+            {
+                return view;
+            }
+
+            if (child is IVisualTreeElement visual && FindRulerOverlayIn(state, visual) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 
     // 视口尺寸取 ScrollView 自身（不取画布），位置按滚动偏移在内容坐标系里反向平移。

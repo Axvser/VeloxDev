@@ -85,6 +85,11 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
         // 画布变换只保留一个，改 X/Y 而不是每步 new；同时记下已写入的偏移，没变就不重驱动绑定。
         public TranslateTransform? CanvasTransform { get; set; }
+
+        // 刻度层由适配器从装饰器视觉树里按约定名找出来托管；找不到模板槽位时退回裁剪兜底。
+        public FrameworkElement? RulerOverlay { get; set; }
+        public FrameworkElement? ClippedRulerFallback { get; set; }
+        public Geometry? SavedRulerClip { get; set; }
         public double AppliedOffsetX { get; set; }
         public double AppliedOffsetY { get; set; }
         public bool HasAppliedTransform { get; set; }
@@ -1442,22 +1447,133 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         SurfaceMetricsPush.PushViewport(metrics, viewModel);
     }
 
-    // 刻度层挂进 ScrollViewer 模板根：排在内容呈现器之后、两根滚动条之前，尺寸随 ScrollViewer 而不是画布。
-    // 模板里找不到预期槽位时退回装饰器自己的子级，保持原来的外挂形态。
+    private const string RulerOverlayPartName = "PART_RulerOverlay";
+
+    // 刻度层由适配器按视觉树里的约定名找出，挂进 ScrollViewer 模板根（内容呈现器之后、滚动条之前）；
+    // 找不到槽位时裁剪到滚动条以外的视口区域兜底；连约定名都没有时裁剪装饰器本身兜底。
     private static void EnsureRulerOverlayHosted(SurfaceState state)
     {
-        if (state.GridDecorator is not IWorkflowGridDecoratorOverlay { RulerOverlay: FrameworkElement ruler }
-            || state.ScrollViewer is not { } viewer)
+        var viewer = state.ScrollViewer;
+        var decorator = state.GridDecorator;
+        var ruler = viewer is not null && decorator is not null ? FindRulerOverlay(decorator) : null;
+        if (!ReferenceEquals(state.RulerOverlay, ruler))
         {
+            RestoreRulerClip(state);
+            state.RulerOverlay = ruler;
+        }
+
+        if (viewer is null || decorator is null)
+        {
+            RestoreRulerClip(state);
+            return;
+        }
+
+        if (ruler is null)
+        {
+            ApplyRulerFallbackClip(state, viewer, decorator);
             return;
         }
 
         if (TryHostRulerOverlay(viewer, ruler))
         {
+            RestoreRulerClip(state);
             return;
         }
 
-        RestoreRulerOverlay(state.GridDecorator, ruler);
+        RestoreRulerOverlay(decorator, ruler);
+        ApplyRulerFallbackClip(state, viewer, ruler);
+    }
+
+    private static FrameworkElement? FindRulerOverlay(FrameworkElement decorator)
+        => FindRulerOverlayIn(decorator);
+
+    private static FrameworkElement? FindRulerOverlayIn(DependencyObject node)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(node);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(node, i);
+            if (child is ScrollContentPresenter)
+            {
+                continue;
+            }
+
+            if (child is FrameworkElement element
+                && (string.Equals(element.Name, RulerOverlayPartName, StringComparison.Ordinal)
+                    || string.Equals(element.Tag as string, RulerOverlayPartName, StringComparison.Ordinal)))
+            {
+                return element;
+            }
+
+            if (FindRulerOverlayIn(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
+    private static void ApplyRulerFallbackClip(SurfaceState state, ScrollViewer viewer, FrameworkElement target)
+    {
+        if (!ReferenceEquals(state.ClippedRulerFallback, target))
+        {
+            RestoreRulerClip(state);
+            state.ClippedRulerFallback = target;
+            state.SavedRulerClip = target.Clip;
+        }
+
+        if (viewer.ActualWidth <= 0 || viewer.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        var width = Math.Max(0, viewer.ActualWidth - GetVisibleScrollBarThickness(viewer, Orientation.Vertical));
+        var height = Math.Max(0, viewer.ActualHeight - GetVisibleScrollBarThickness(viewer, Orientation.Horizontal));
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        Point origin;
+        try
+        {
+            origin = viewer.TranslatePoint(new Point(0, 0), target);
+        }
+        catch (InvalidOperationException)
+        {
+            return;
+        }
+
+        target.Clip = new RectangleGeometry(new Rect(origin.X, origin.Y, width, height));
+    }
+
+    private static void RestoreRulerClip(SurfaceState state)
+    {
+        if (state.ClippedRulerFallback is { } target)
+        {
+            target.Clip = state.SavedRulerClip;
+        }
+
+        state.ClippedRulerFallback = null;
+        state.SavedRulerClip = null;
+    }
+
+    private static double GetVisibleScrollBarThickness(ScrollViewer viewer, Orientation orientation)
+    {
+        var bar = FindTemplateScrollBar(viewer, viewer, orientation);
+        if (bar is not null && bar.Visibility == Visibility.Visible)
+        {
+            var thickness = orientation == Orientation.Vertical ? bar.ActualWidth : bar.ActualHeight;
+            if (thickness > 0)
+            {
+                return thickness;
+            }
+        }
+
+        return orientation == Orientation.Vertical
+            ? (viewer.ComputedVerticalScrollBarVisibility == Visibility.Visible ? SystemParameters.VerticalScrollBarWidth : 0d)
+            : (viewer.ComputedHorizontalScrollBarVisibility == Visibility.Visible ? SystemParameters.HorizontalScrollBarHeight : 0d);
     }
 
     private static bool TryHostRulerOverlay(ScrollViewer viewer, FrameworkElement ruler)

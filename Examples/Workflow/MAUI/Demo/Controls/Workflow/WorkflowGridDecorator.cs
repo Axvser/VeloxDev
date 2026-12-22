@@ -13,7 +13,7 @@ namespace Demo.Controls;
 /// the content child, and the ruler overlay (<see cref="_rulerGraphicsView"/>, input-transparent;
 /// the surface behavior hosts it inside the scroll view content, below the native scroll bars).
 /// </summary>
-public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay
+public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator
 {
     private const double MajorLineEpsilon = 0.001;
 
@@ -53,6 +53,7 @@ public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator, IWorkf
         {
             Drawable = new RulerDrawable(this),
             InputTransparent = true,
+            ClassId = "PART_RulerOverlay",
             // Above the content child (scroll viewer), so content scrolling under the
             // translucent bands stays visibly dimmed.
             ZIndex = 10
@@ -70,9 +71,6 @@ public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator, IWorkf
     public double ContentOffsetY { get => (double)GetValue(ContentOffsetYProperty); set => SetValue(ContentOffsetYProperty, value); }
     /// <inheritdoc />
     public double RulerBand => RulerThickness;
-
-    /// <inheritdoc />
-    public object? RulerOverlay => _rulerGraphicsView;
 
     /// <summary>
     /// A single pan frame can write several decorator DPs back-to-back (ApplyVisibleRegion

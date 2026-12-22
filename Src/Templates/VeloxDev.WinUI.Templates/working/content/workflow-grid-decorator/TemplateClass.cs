@@ -26,7 +26,7 @@ namespace TemplateNamespace;
 /// a drag frame only rewrites coordinates on existing elements instead of re-creating
 /// ~100 XAML Line/TextBlock objects each frame (the pre-pooling cause of drag jank).
 /// </summary>
-public sealed class TemplateClass : Grid, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay
+public sealed class TemplateClass : Grid, IWorkflowGridDecorator
 {
     private const double MajorLineEpsilon = 0.001;
 
@@ -146,7 +146,8 @@ public sealed class TemplateClass : Grid, IWorkflowGridDecorator, IWorkflowGridD
         };
         _rulerHost = new Grid
         {
-            IsHitTestVisible = false
+            IsHitTestVisible = false,
+            Name = "PART_RulerOverlay"
         };
 
         _rulerHost.Children.Add(_topRulerBackground);
@@ -215,9 +216,6 @@ public sealed class TemplateClass : Grid, IWorkflowGridDecorator, IWorkflowGridD
 
     /// <inheritdoc />
     public double RulerBand => RulerThickness;
-
-    /// <inheritdoc />
-    public object? RulerOverlay => _rulerHost;
 
     private static void OnLayoutPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
