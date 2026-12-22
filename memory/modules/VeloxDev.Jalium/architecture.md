@@ -201,7 +201,7 @@ RegisterInterpolator(typeof(SolidColorBrush), new BrushSampler());  // 同一个
 | 模型事件转接（node / slot / tree sink） | `WorkflowSystem/AttachedBehaviors/WorkflowEvents.cs`（转发在 Core `WorkflowEventRelay`） |
 | 网格线与标尺的数学 / 刻度 / 标签 | **模板** `Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-grid-decorator/TemplateClass.cs`（`sealed class : Grid, IWorkflowGridDecorator`，整个渲染器都在里面） |
 | 卡片长什么样 | **模板** `workflow-node-view/TemplateClass.cs`（`UserControl` + `WorkflowSlotLayoutBehavior` / `WorkflowNodeDragBehavior`） |
-| 连线的几何与自盒化 | 自盒化助手 `WorkflowSystem/AttachedBehaviors/WorkflowLinkBounds.cs` + **模板** `workflow-link-view/TemplateClass.cs`（`Refresh` 摆盒、`BuildCurve` 烘焙、`OnRender` 画） |
+| 连线的几何与自盒化 | 自盒化助手 `WorkflowSystem/AttachedBehaviors/WorkflowLinkBounds.cs` + **模板** `workflow-link-view/TemplateClass.cs`（`Refresh` 摆盒、`UpdateGeometry` 烘焙、`OnRender` 画） |
 | 端口在哪、怎么命中 | 适配器 `WorkflowSlotLayoutBehavior.cs`（量测写回 `slot.Anchor`）+ Core `WorkflowSurfaceMath` |
 | 视图池、每元素视图的创建/复用/回收 | `WorkflowSystem/ViewHosting/`（`ViewSourcePipeline.cs` 闭合 Core 池，各层一文件；挂点 `ViewPool.cs`；`DataTemplate` 由模板产出） |
 | 「item 类型 → 视图」的模板分派 | **模板** `workflow-template-selector/TemplateClass.cs`（`sealed class : DataTemplateSelector`）+ `ViewPool.TemplateSelector` |

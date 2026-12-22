@@ -13,11 +13,6 @@ namespace TemplateNamespace;
 /// A workflow surface built in code: a scrollable canvas whose pooled node and link views are created
 /// from <see cref="DataTemplate"/>s, with the grid decorator and minimap supplied by the other item templates.
 /// </summary>
-/// <remarks>
-/// The attached properties on <see cref="WorkflowSurfaceBehavior"/> carry the surface wiring; this class only
-/// builds the element tree, registers the named parts the behavior resolves, and hands the pool its source
-/// and selector. Customize the layout or the color symbols here.
-/// </remarks>
 public class TemplateClass : UserControl
 {
     /// <summary>The world-to-view translation the pooled node and link views follow.</summary>
@@ -27,9 +22,6 @@ public class TemplateClass : UserControl
     public Transform? CanvasTransform => GetValue(CanvasTransformProperty) as Transform;
 
     private readonly Canvas _canvas;
-    private readonly DataTemplate _nodeTemplate;
-    private readonly DataTemplate _linkTemplate;
-    private readonly TemplateSelector _selector;
 
     public TemplateClass()
     {
@@ -42,11 +34,7 @@ public class TemplateClass : UserControl
         };
 
         var gridDecorator = new GridDecorator();
-
-        _canvas = new Canvas
-        {
-            Background = new SolidColorBrush(Colors.Transparent),
-        };
+        _canvas = new Canvas { Background = new SolidColorBrush(Colors.Transparent) };
 
         var scrollViewer = new ScrollViewer
         {
@@ -98,24 +86,23 @@ public class TemplateClass : UserControl
         WorkflowSurfaceBehavior.SetLinkMenuKey(this, "LinkContextMenu");
 #endif
 
-        _nodeTemplate = new DataTemplate();
-        _nodeTemplate.SetVisualTree(() => new NodeView());
-        _linkTemplate = new DataTemplate();
-        _linkTemplate.SetVisualTree(() => new LinkView());
-        _selector = new TemplateSelector
+        var nodeTemplate = new DataTemplate();
+        nodeTemplate.SetVisualTree(() => new NodeView());
+        var linkTemplate = new DataTemplate();
+        linkTemplate.SetVisualTree(() => new LinkView());
+        var selector = new TemplateSelector
         {
-            NodeTemplate = _nodeTemplate,
-            LinkTemplate = _linkTemplate,
+            NodeTemplate = nodeTemplate,
+            LinkTemplate = linkTemplate,
         };
 #if (includeSlotTemplate)
         var slotTemplate = new DataTemplate();
         slotTemplate.SetVisualTree(() => new SlotView());
-        _selector.SlotTemplate = slotTemplate;
+        selector.SlotTemplate = slotTemplate;
 #endif
-        ViewPool.SetTemplateSelector(_canvas, _selector);
+        ViewPool.SetTemplateSelector(_canvas, selector);
 
-        // The surface behavior resolves its selector from this fixed resource key as well.
-        Resources[WorkflowSurfaceBehavior.TemplateSelectorKey] = _selector;
+        Resources[WorkflowSurfaceBehavior.TemplateSelectorKey] = selector;
 
         // The template ships an empty menu; add entries to this instance in your own project.
 #if (includeLinkMenu)
@@ -143,13 +130,9 @@ public class TemplateClass : UserControl
         }
     }
 
-    // The pooled views are children of the canvas, so the surface pushes one shared transform to them.
     private void PushCanvasTransform()
     {
-        if (_canvas is null)
-        {
-            return;
-        }
+        if (_canvas is null) return;
 
         var transform = CanvasTransform;
         foreach (var child in _canvas.Children)

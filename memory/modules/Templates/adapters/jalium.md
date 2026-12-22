@@ -21,8 +21,8 @@
 | --- | --- |---|---|
 | tree-view | `UserControl` + 构造函数 | 表面：建 Border / GridDecorator / ScrollViewer / Canvas / Minimap；`RegisterName` 注册 `PART_*`；根上设 `WorkflowSurfaceBehavior.*`；代码构造 node/link `DataTemplate` 与 selector | `RegisterName`、`WorkflowSurfaceBehavior.*`、`ViewPool.SetTemplateSelector`、`Resources[WorkflowSurfaceBehavior.TemplateSelectorKey]`、空 `LinkContextMenu` |
 | node-view | `UserControl` + 构造函数 | 卡片：`Viewbox` + 设计尺寸 `Grid(260×180)`；`PART_InputSlot` / `PART_OutputSlots` 注册后交给 `WorkflowSlotLayoutBehavior`；标题栏挂 `WorkflowNodeDragBehavior` | `RegisterName`、`WorkflowSlotLayoutBehavior.*`、`Viewbox` / 设计尺寸 `Grid`、`WorkflowNodeDragBehavior` |
-| link-view | `UserControl` + 绘制 | 连线：端点 DP + `MinimumPull`；`Refresh` 从模型同步端点、`WorkflowLinkBounds.Apply` 自盒化、`BuildCurve` 烘焙、`OnRender` 画 | 端点 DP、`SyncEndpoints`、`Refresh`、`OnRender` / `BuildCurve` |
-| grid-decorator | `sealed class TemplateClass : Grid, IWorkflowGridDecorator` | 网格/标尺：两面自绘子层、笔刷缓存、`GridStep` / `MajorLineEvery` / 七色；`OffsetsChanged` 供宿主 HUD 镜像四个偏移 | 类声明、`DefaultRulerThickness = 36`、`ScrollOffsetX/Y` / `ContentOffsetX/Y`、`DrawGrid` / `DrawRulers` |
+| link-view | `UserControl` + 绘制 | 连线：端点 DP + `MinimumPull`；`Refresh` 从模型同步端点、`WorkflowLinkBounds.Apply` 自盒化、`UpdateGeometry` 烘焙、`OnRender` 画 | 端点 DP、`SyncEndpoints`、`Refresh`、`OnRender` / `UpdateGeometry` |
+| grid-decorator | `sealed class TemplateClass : Grid, IWorkflowGridDecorator` | 网格/标尺：两面自绘子层、静态调色笔刷、`GridSpacing` / `MajorLineEvery`；`OffsetsChanged` 供宿主 HUD 镜像四个偏移 | 类声明、`DefaultRulerThickness = 36`、`ScrollOffsetX/Y` / `ContentOffsetX/Y`、`DrawGrid` / `DrawRulers` |
 | slot-view | `UserControl` + 构造函数 | 端口图形：一个 `Ellipse`，颜色来自模板符号；`WorkflowSlotConnectionBehavior` | `Ellipse`、`WorkflowSlotConnectionBehavior` |
 | minimap-overlay | `class TemplateClass : WorkflowMinimapOverlay` | 薄派生：构造器设四色（**不是空构造器**） | 类声明、构造器里的四色 |
 | template-selector | `sealed class TemplateClass : DataTemplateSelector` | 分派：三个 `DataTemplate?` 属性 + `SelectTemplate`，缺了抛 | 类声明、属性、`SelectTemplate` |
@@ -71,8 +71,8 @@ tree 直接引用 `NodeView` / `LinkView` / `TemplateSelector` / `GridDecorator`
 | 写法 | 含义 |
 | --- | --- |
 | `new Thickness(TemplateNodeBorderThickness)` / `new CornerRadius(TemplateNodeCornerRadius)` | 默认 `1` / `6`，必须是合法 C# |
-| `ColorConverter.ConvertFromString("Template…Color")` | 颜色一律是字符串 |
-| `GridStep = TemplateGridSpacing` / `MajorLineEvery = TemplateMajorLineEvery` | 默认 `40d` / `5` |
+| `ParseColor("Template…Color")`（转到 `ColorConverter.ConvertFromString`） | 颜色一律是字符串；调色板是静态字段，不是 DP |
+| `GridSpacing` / `MajorLineEvery` 的 DP 默认值 | `TemplateGridSpacing` / `TemplateMajorLineEvery`，默认 `40d` / `5` |
 
 给数值符号传非数值（如 `40px`）会在构建时失败，`dotnet new` 只做文本替换。
 

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using System.Reflection;
 using Jalium.UI;
 using Jalium.UI.Controls;
@@ -12,15 +13,7 @@ using VeloxDev.WorkflowSystem.AttachedBehaviors;
 
 namespace Demo.Views.Workflow;
 
-/// <summary>
-/// A workflow node card built in code: a design-size card scaled by a <see cref="Viewbox"/>, with the input
-/// port on the left and the conditional output ports listed on the right.
-/// </summary>
-/// <remarks>
-/// The view reads its model from <see cref="FrameworkElement.DataContext"/> and updates the controls directly;
-/// no markup binding is involved. The slot-layout behavior measures the named port controls and writes
-/// <c>slot.Anchor</c>, so their names must stay in step with its attached properties.
-/// </remarks>
+/// <summary>A workflow node card built in code: a design-size card scaled by a <see cref="Viewbox"/>.</summary>
 [UnconditionalSuppressMessage("Trimming", "IL2111", Justification = "ILLink.Descriptors.xml preserves Jalium.UI.Controls.VirtualizingStackPanel's public parameterless constructor.")]
 [UnconditionalSuppressMessage("Trimming", "IL2110", Justification = "The only ItemsPanelTemplate.PanelType is VirtualizingStackPanel, preserved by ILLink.Descriptors.xml and the constructor's DynamicDependency.")]
 public class NodeView : UserControl
@@ -29,7 +22,6 @@ public class NodeView : UserControl
     private readonly SlotView _inputSlot;
     private readonly ItemsControl _outputSlots;
     private INodeComponent? _node;
-    private PropertyChangedEventHandler? _modelChanged;
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(VirtualizingStackPanel))]
     public NodeView()
@@ -51,10 +43,7 @@ public class NodeView : UserControl
             Margin = new Thickness(12d, 0d, 12d, 0d),
         };
 
-        var titleBar = new Grid
-        {
-            Background = new SolidColorBrush(Colors.Transparent),
-        };
+        var titleBar = new Grid { Background = new SolidColorBrush(Colors.Transparent) };
         Grid.SetRow(titleBar, 0);
         titleBar.Children.Add(_title);
         WorkflowNodeDragBehavior.SetCoordinateHostName(titleBar, "PART_Canvas");
@@ -102,13 +91,7 @@ public class NodeView : UserControl
         design.Children.Add(inputHost);
         design.Children.Add(_outputSlots);
 
-        var viewbox = new Viewbox
-        {
-            Stretch = Stretch.Uniform,
-            ClipToBounds = false,
-            Child = design,
-        };
-        Content = viewbox;
+        Content = new Viewbox { Stretch = Stretch.Uniform, ClipToBounds = false, Child = design };
         ClipToBounds = false;
 
         var scope = new NameScope();
@@ -127,7 +110,8 @@ public class NodeView : UserControl
 
     private void OnDataContextChanged(object? sender, DependencyPropertyChangedEventArgs e)
     {
-        Unhook();
+        if (_node is not null) _node.PropertyChanged -= OnNodeChanged;
+        _node = null;
 
         if (e.NewValue is not INodeComponent node)
         {
@@ -138,24 +122,12 @@ public class NodeView : UserControl
         }
 
         _node = node;
-        _modelChanged = OnNodeChanged;
-        node.PropertyChanged += _modelChanged;
+        node.PropertyChanged += OnNodeChanged;
 
         _title.Text = ReadMember(node, "Name") as string ?? string.Empty;
         UpdateSlots();
         ApplyGeometry();
         ApplyCanvasTransform();
-    }
-
-    private void Unhook()
-    {
-        if (_node is not null && _modelChanged is not null)
-        {
-            _node.PropertyChanged -= _modelChanged;
-        }
-
-        _node = null;
-        _modelChanged = null;
     }
 
     private void OnNodeChanged(object? sender, PropertyChangedEventArgs e)
@@ -178,9 +150,8 @@ public class NodeView : UserControl
         ApplyCanvasTransform();
     }
 
-    // The standard node exposes one non-conditional input and any number of conditional output
-    // enumerators. Read both through Core's interfaces: reflection over the ViewModel loses its
-    // metadata under trimming, which leaves the input port unbound and the drop cannot connect.
+    // Read the input and conditional output slots through Core's interfaces: reflection over the
+    // ViewModel loses its metadata under trimming, which leaves the input port unbound.
     private void UpdateSlots()
     {
         if (_node is not { } node)
@@ -206,26 +177,12 @@ public class NodeView : UserControl
         }
 
         _outputSlots.ItemsSource = outputs.Count == 0 ? null : outputs;
-
-        ISlotComponent? input = null;
-        foreach (var slot in node.Slots)
-        {
-            if (!conditional.Contains(slot))
-            {
-                input = slot;
-                break;
-            }
-        }
-
-        _inputSlot.DataContext = input;
+        _inputSlot.DataContext = node.Slots.FirstOrDefault(slot => !conditional.Contains(slot));
     }
 
     private void ApplyGeometry()
     {
-        if (_node is not { } node)
-        {
-            return;
-        }
+        if (_node is not { } node) return;
 
         Width = node.Size.Width;
         Height = node.Size.Height;
@@ -274,18 +231,9 @@ public class NodeView : UserControl
                 VerticalAlignment = VerticalAlignment.Center,
             };
 
-            _slot = new SlotView
-            {
-                Width = 14d,
-                Height = 14d,
-                Margin = new Thickness(0d),
-            };
+            _slot = new SlotView { Width = 14d, Height = 14d, Margin = new Thickness(0d) };
 
-            var row = new Grid
-            {
-                Margin = new Thickness(0d, 3d, 0d, 3d),
-                ClipToBounds = false,
-            };
+            var row = new Grid { Margin = new Thickness(0d, 3d, 0d, 3d), ClipToBounds = false };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.Children.Add(_label);

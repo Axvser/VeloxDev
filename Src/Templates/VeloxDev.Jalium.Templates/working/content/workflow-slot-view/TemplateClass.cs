@@ -7,10 +7,7 @@ using VeloxDev.WorkflowSystem.AttachedBehaviors;
 
 namespace TemplateNamespace;
 
-/// <summary>
-/// A workflow port glyph built in code: one filled ellipse whose colors come from the template symbols,
-/// with the connection gesture supplied by <see cref="WorkflowSlotConnectionBehavior"/>.
-/// </summary>
+/// <summary>A workflow port glyph with the connection gesture supplied by <see cref="WorkflowSlotConnectionBehavior"/>.</summary>
 public class TemplateClass : UserControl
 {
     public TemplateClass()
