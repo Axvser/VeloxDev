@@ -78,13 +78,14 @@ public class CommandNativePathTests
     }
 
     [TestMethod]
-    public async Task BlockingCanceledHandler_DoesNotStallExited()
+    public async Task BlockingCanceledHandler_StallsOnlyItsOwnExited_AndInterruptReturnsBeforeHandler()
     {
         var bodyStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseBody = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var canceledEntered = new ManualResetEventSlim();
         using var releaseCanceled = new ManualResetEventSlim();
+        var order = new ConcurrentQueue<string>();
         var canceledOnce = 0;
 
         var command = new VeloxCommand(async (_, _) =>
@@ -96,24 +97,165 @@ public class CommandNativePathTests
         {
             if (Interlocked.Increment(ref canceledOnce) == 1)
             {
+                order.Enqueue("canceled-enter");
                 canceledEntered.Set();
                 releaseCanceled.Wait();
+                order.Enqueue("canceled-exit");
             }
         };
-        command.Exited += _ => exited.TrySetResult();
+        command.Exited += _ =>
+        {
+            order.Enqueue("exited");
+            exited.TrySetResult();
+        };
 
         command.Execute(null);
         await bodyStarted.Task.WaitAsync(CommandTestKit.Timeout);
 
-        var interrupting = Task.Run(() => command.InterruptAsync());
+        await command.InterruptAsync().WaitAsync(CommandTestKit.Timeout);
         Assert.IsTrue(canceledEntered.Wait(TimeSpan.FromSeconds(2)), "Canceled handler never entered");
 
         releaseBody.TrySetResult();
-        await exited.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await CommandTestKit.WaitUntilAsync(() => command.ActiveCount == 0);
+
+        // 严格的事件顺序要求 Exited 等同一次执行的 Canceled handler 返回；等待时不自旋。
+        Assert.IsFalse(exited.Task.IsCompleted, "Exited must wait for the Canceled handler of the same execution");
 
         releaseCanceled.Set();
-        await interrupting.WaitAsync(CommandTestKit.Timeout);
+        await exited.Task.WaitAsync(CommandTestKit.Timeout);
         Assert.AreEqual(1, Volatile.Read(ref canceledOnce));
+        CollectionAssert.AreEqual(
+            new[] { "canceled-enter", "canceled-exit", "exited" },
+            order.ToArray());
+    }
+
+    [TestMethod]
+    public async Task BlockingCanceledHandler_DoesNotStallAnotherExecution()
+    {
+        var started1 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseBody1 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseBody2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var canceled1Entered = new ManualResetEventSlim();
+        using var releaseCanceled1 = new ManualResetEventSlim();
+        var canceled2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exited1 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exited2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var order = new ConcurrentQueue<string>();
+
+        var command = new VeloxCommand(async (parameter, _) =>
+        {
+            if ((int)parameter! == 1)
+            {
+                started1.TrySetResult();
+                await releaseBody1.Task.ConfigureAwait(false);
+            }
+            else
+            {
+                started2.TrySetResult();
+                await releaseBody2.Task.ConfigureAwait(false);
+            }
+        }, semaphore: 2);
+
+        command.Canceled += e =>
+        {
+            var id = (int)e.Parameter!;
+            order.Enqueue($"canceled-{id}-enter");
+            if (id == 1)
+            {
+                canceled1Entered.Set();
+                releaseCanceled1.Wait();
+                order.Enqueue($"canceled-{id}-exit");
+            }
+            else
+            {
+                canceled2.TrySetResult();
+            }
+        };
+        command.Exited += e =>
+        {
+            var id = (int)e.Parameter!;
+            order.Enqueue($"exited-{id}");
+            if (id == 1) exited1.TrySetResult();
+            else exited2.TrySetResult();
+        };
+
+        command.Execute(1);
+        command.Execute(2);
+        await started1.Task.WaitAsync(CommandTestKit.Timeout);
+        await started2.Task.WaitAsync(CommandTestKit.Timeout);
+
+        // Clear 只负责声明取消、把事件排进各自 lane、取消 token；不等任何 handler。
+        await command.ClearAsync().WaitAsync(CommandTestKit.Timeout);
+        Assert.IsTrue(canceled1Entered.Wait(TimeSpan.FromSeconds(2)), "first Canceled handler never entered");
+        await canceled2.Task.WaitAsync(CommandTestKit.Timeout);
+
+        releaseBody2.TrySetResult();
+        await exited2.Task.WaitAsync(CommandTestKit.Timeout);
+        Assert.IsFalse(exited1.Task.IsCompleted, "1 is blocked in its own Canceled handler");
+
+        releaseBody1.TrySetResult();
+        await CommandTestKit.WaitUntilAsync(() => command.ActiveCount == 0);
+        Assert.IsFalse(exited1.Task.IsCompleted);
+
+        releaseCanceled1.Set();
+        await exited1.Task.WaitAsync(CommandTestKit.Timeout);
+        await CommandTestKit.WaitUntilAsync(() => !command.IsBusy);
+
+        var recorded = order.ToArray();
+        var enter1 = Array.IndexOf(recorded, "canceled-1-enter");
+        var exit1 = Array.IndexOf(recorded, "exited-1");
+        var enter2 = Array.IndexOf(recorded, "canceled-2-enter");
+        var exit2 = Array.IndexOf(recorded, "exited-2");
+        Assert.IsTrue(enter1 >= 0 && enter1 < exit1, $"execution 1 order: [{string.Join(", ", recorded)}]");
+        Assert.IsTrue(enter2 >= 0 && enter2 < exit2, $"execution 2 order: [{string.Join(", ", recorded)}]");
+    }
+
+    [TestMethod]
+    public async Task ExternalCancel_CanceledLaneWaitsForInFlightStartedHandler_AndSkipsBody()
+    {
+        using var startedEntered = new ManualResetEventSlim();
+        using var releaseStarted = new ManualResetEventSlim();
+        using var canceledEntered = new ManualResetEventSlim();
+        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var order = new ConcurrentQueue<string>();
+
+        var command = new VeloxCommand(() =>
+        {
+            order.Enqueue("body");
+            return Task.CompletedTask;
+        });
+        command.Started += _ =>
+        {
+            order.Enqueue("started-enter");
+            startedEntered.Set();
+            releaseStarted.Wait();
+            order.Enqueue("started-exit");
+        };
+        command.Canceled += _ =>
+        {
+            order.Enqueue("canceled");
+            canceledEntered.Set();
+        };
+        command.Exited += _ =>
+        {
+            order.Enqueue("exited");
+            exited.TrySetResult();
+        };
+
+        var executing = Task.Run(() => command.Execute(null));
+        Assert.IsTrue(startedEntered.Wait(TimeSpan.FromSeconds(2)), "Started handler never entered");
+
+        await command.InterruptAsync().WaitAsync(CommandTestKit.Timeout);
+        Assert.IsFalse(canceledEntered.Wait(100), "Canceled must wait for the in-flight Started handler to finish");
+
+        releaseStarted.Set();
+        await exited.Task.WaitAsync(CommandTestKit.Timeout);
+        await executing.WaitAsync(CommandTestKit.Timeout);
+
+        CollectionAssert.AreEqual(
+            new[] { "started-enter", "started-exit", "canceled", "exited" },
+            order.ToArray());
     }
 
 

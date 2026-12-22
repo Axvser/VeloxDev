@@ -49,9 +49,14 @@ public interface IVeloxCommandEvents<TParam, TResult>
     event CommandEventHandler<TParam, TResult>? Failed;
 
     /// <summary>The execution was cancelled.</summary>
+    /// <remarks>
+    /// Per execution, all lifecycle events are delivered strictly in order: a blocking handler delays only later
+    /// events of that same execution. Externally cancelled executions dispatch Canceled and Exited on their own
+    /// ordered lane asynchronously from the control call.
+    /// </remarks>
     event CommandEventHandler<TParam, TResult>? Canceled;
 
-    /// <summary>The execution left the pipeline, whatever its outcome.</summary>
+    /// <summary>The started execution left the pipeline, whatever its outcome.</summary>
     event CommandEventHandler<TParam, TResult>? Exited;
 }
 
