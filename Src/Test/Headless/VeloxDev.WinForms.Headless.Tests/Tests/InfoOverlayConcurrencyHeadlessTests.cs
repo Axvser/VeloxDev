@@ -104,6 +104,7 @@ public sealed class InfoOverlayConcurrencyHeadlessTests
         public void Uninstall(ITreeComponent tree) { }
         public void CreateNode(INodeComponent node) { }
         public ILinkComponent CreateLink(ISlotComponent sender, ISlotComponent receiver) => throw new NotSupportedException();
+        public ILinkComponent CreateVirtualLink() => throw new NotSupportedException();
         public void SetPointer(Anchor anchor) { }
         public bool ValidateConnection(ISlotComponent sender, ISlotComponent receiver) => false;
         public void SendConnection(ISlotComponent slot) { }

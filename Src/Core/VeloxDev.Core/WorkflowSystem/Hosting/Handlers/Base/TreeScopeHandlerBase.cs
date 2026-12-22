@@ -14,6 +14,10 @@ public abstract class TreeScopeHandlerBase : ITreeScopeHandler
         => next(tree, sender, receiver);
 
     /// <inheritdoc />
+    public virtual ILinkComponent CreateVirtualLink(ITreeComponent tree, TreeVirtualLinkNext next)
+        => next(tree);
+
+    /// <inheritdoc />
     public virtual void CreateNode(ITreeComponent tree, INodeComponent node, TreeNodeNext next)
         => next(tree, node);
 

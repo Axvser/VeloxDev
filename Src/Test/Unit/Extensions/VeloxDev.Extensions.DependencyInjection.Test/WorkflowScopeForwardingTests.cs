@@ -306,11 +306,13 @@ public sealed class WorkflowScopeForwardingTests
 
         using var tree = new TreeDefaultViewModel();
         tree.Services(provider);
+        handler.Calls.Clear();
         var helper = tree.GetHelper();
         var sender = new SlotDefaultViewModel();
         var receiver = new SlotDefaultViewModel();
 
         helper.CreateLink(sender, receiver);
+        helper.CreateVirtualLink();
         helper.CreateNode(new NodeDefaultViewModel());
         helper.SetPointer(new Anchor(1, 2, 0));
         ((TreeHelper<ITreeComponent>)helper).SetPointerPosition(3, 4);
@@ -329,6 +331,7 @@ public sealed class WorkflowScopeForwardingTests
             new[]
             {
                 nameof(ITreeScopeHandler.CreateLink),
+                nameof(ITreeScopeHandler.CreateVirtualLink),
                 nameof(ITreeScopeHandler.CreateNode),
                 nameof(ITreeScopeHandler.SetPointer),
                 nameof(ITreeScopeHandler.SetPointerPosition),
@@ -344,6 +347,37 @@ public sealed class WorkflowScopeForwardingTests
                 nameof(ITreeScopeHandler.MarkDirty),
             },
             handler.Calls);
+    }
+
+    [TestMethod]
+    public void TreeHandler_SuppliesTheVirtualLink()
+    {
+        var created = new LinkDefaultViewModel();
+        var handler = new VirtualLinkProbe(created);
+        using var provider = Build(configuration =>
+            configuration.GraphServices.AddSingleton<ITreeScopeHandler>(handler));
+
+        using var tree = new TreeDefaultViewModel();
+        tree.Services(provider);
+
+        Assert.AreSame(created, tree.VirtualLink);
+        Assert.AreEqual(1, handler.Calls);
+    }
+
+    [TestMethod]
+    public void GeneratedTree_ReceivesTheVirtualLinkFromItsContainerHandler()
+    {
+        var created = new LinkDefaultViewModel();
+        var handler = new VirtualLinkProbe(created);
+        using var provider = Build(configuration =>
+            configuration.GraphServices.AddSingleton<ITreeScopeHandler>(handler));
+
+        var tree = new DiTree();
+        tree.Services(provider);
+
+        Assert.AreSame(created, tree.VirtualLink);
+        Assert.AreEqual(1, handler.Calls);
+        tree.GetHelper().CloseAsync().GetAwaiter().GetResult();
     }
 
     [TestMethod]
@@ -663,6 +697,17 @@ public sealed class WorkflowScopeForwardingTests
 
     }
 
+    private sealed class VirtualLinkProbe(ILinkComponent link) : TreeScopeHandlerBase
+    {
+        public int Calls { get; private set; }
+
+        public override ILinkComponent CreateVirtualLink(ITreeComponent tree, TreeVirtualLinkNext next)
+        {
+            Calls++;
+            return link;
+        }
+    }
+
     private sealed class TreeProbe : TreeScopeHandlerBase
     {
         public int ValidationCalls { get; private set; }
@@ -694,6 +739,12 @@ public sealed class WorkflowScopeForwardingTests
         {
             Calls.Add(nameof(CreateLink));
             return next(tree, sender, receiver);
+        }
+
+        public override ILinkComponent CreateVirtualLink(ITreeComponent tree, TreeVirtualLinkNext next)
+        {
+            Calls.Add(nameof(CreateVirtualLink));
+            return next(tree);
         }
 
         public override void CreateNode(ITreeComponent tree, INodeComponent node, TreeNodeNext next)

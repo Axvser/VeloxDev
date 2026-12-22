@@ -10,7 +10,7 @@ namespace Demo.ViewModels;
 /// downstream target through a single route key ("tick") — the plan compiler emits the conditional
 /// fan-out edges, and the executor drives the ready branches concurrently, joining their outputs downstream.
 /// </summary>
-[WorkflowBuilder.Node(workSemaphore: 1)]
+[WorkflowBuilder.Node]
 [DefaultSize(200, 140)]
 public partial class TimerNodeViewModel : ICompileContextSnapshot
 {

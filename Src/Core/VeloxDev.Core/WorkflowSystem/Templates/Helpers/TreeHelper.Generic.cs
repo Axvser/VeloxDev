@@ -196,6 +196,7 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
     public virtual void Install(ITreeComponent tree)
     {
         Component = tree as T;
+        tree.VirtualLink = CreateVirtualLink();
         commands = tree.GetStandardCommands();
         VisibleItems = [];
         tree.Nodes.CollectionChanged += OnNodesChanged;
@@ -261,6 +262,14 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
         {
             Sender = sender,
             Receiver = receiver,
+        };
+
+    /// <inheritdoc />
+    public virtual ILinkComponent CreateVirtualLink()
+        => new LinkDefaultViewModel()
+        {
+            Sender = new SlotDefaultViewModel(),
+            Receiver = new SlotDefaultViewModel(),
         };
 
     /// <inheritdoc />

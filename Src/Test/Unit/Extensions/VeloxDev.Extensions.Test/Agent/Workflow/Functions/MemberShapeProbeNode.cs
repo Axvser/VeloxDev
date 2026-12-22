@@ -12,7 +12,7 @@ using VeloxDev.WorkflowSystem;
 namespace VeloxDev.Extensions.Test.Agent.Workflow.Functions;
 
 /// <summary>The member shapes a component can declare, each of which has to be discovered its own way.</summary>
-[WorkflowBuilder.Node<NodeHelper<MemberShapeProbeNode>>(workSemaphore: 1)]
+[WorkflowBuilder.Node<NodeHelper<MemberShapeProbeNode>>]
 public partial class MemberShapeProbeNode
 {
     public MemberShapeProbeNode() => InitializeWorkflow();

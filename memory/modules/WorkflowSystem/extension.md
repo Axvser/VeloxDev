@@ -11,8 +11,8 @@
 |---|---|---|
 | 一种新节点 | `[WorkflowBuilder.NodeAttribute<THelper>]` + 重写 `THelper.ReceiveAsync` | `Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.NodeAttribute<T>`；`Interfaces/WorkflowSystem/Components/Helpers/INodeHelper.cs` 的 `ReceiveAsync` |
 | 一种新插槽 | `[WorkflowBuilder.SlotAttribute<THelper>]` | `Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.SlotAttribute<T>` |
-| 一种新连线 | `[WorkflowBuilder.LinkAttribute<THelper>(Type? slotType)]`；或在 TreeHelper 重写 `CreateLink` 统一换 | `Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.LinkAttribute<T>`；`Templates/Helpers/TreeHelper.Generic.cs` 的 `CreateLink` |
-| 自定义整棵树 | `[WorkflowBuilder.TreeAttribute<THelper>(Type? virtualLinkType, Type? virtualSlotType)]` | `Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.TreeAttribute<T>` |
+| 一种新连线 | `[WorkflowBuilder.LinkAttribute<THelper>]`；或在 TreeHelper 重写 `CreateLink` 统一换 | `Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.LinkAttribute<T>`；`Templates/Helpers/TreeHelper.Generic.cs` 的 `CreateLink` |
+| 自定义整棵树 | `[WorkflowBuilder.TreeAttribute<THelper>]`（拖拽预览连线走 `TreeHelper<T>.CreateVirtualLink()`） | `Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.TreeAttribute<T>`；`Templates/Helpers/TreeHelper.Generic.cs` 的 `CreateVirtualLink` |
 | 连接规则 | 重写 `TreeHelper<T>.ValidateConnection(sender, receiver)`（默认 `true`） | `Templates/Helpers/TreeHelper.Generic.cs` 的 `TreeHelper<T>.ValidateConnection` |
 | 领域校验（`ValidateWorkflow` 的结构检查之外） | 实现 `IWorkflowTreeValidator`（`Name` + `Validate`），在程序集的模块初始化器里 `WorkflowValidation.Register(instance)`；每次调用取快照合并，单条记录带 `validator` 与可选 `code`。校验器只读树；抛错只记一条 `warn` | Core.Extension 的 `Agent/Workflow/Validation/WorkflowValidation.cs` |
 | 节点默认坐标/尺寸 | `[DefaultAnchor(h, v, layer)]` / `[DefaultSize(w, h)]`，可加在不带 `[WorkflowBuilder.*]` 的子类上 | `Templates/NodeLayoutAttributes.cs` 的 `DefaultAnchorAttribute` / `DefaultSizeAttribute` |
@@ -144,7 +144,7 @@
 
 1. **建文件**：任意 `.cs`，类必须 `partial`，加特性：
    ```csharp
-   [WorkflowBuilder.NodeAttribute<MyNodeHelper>(workSemaphore: 1)]
+   [WorkflowBuilder.NodeAttribute<MyNodeHelper>]
    public partial class MyNodeViewModel { ... }
    ```
    `THelper` 约束是 `where T : INodeHelper, new()`（`Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.NodeAttribute<T>` 上那条 `where`）—— **必须有公开无参构造**。
@@ -182,12 +182,12 @@
 ### 3.4 加一个自定义 Link 类型
 
 - **全局替换**（所有连接都用它）：重写 `TreeHelper<T>.CreateLink(sender, receiver)`（`Templates/Helpers/TreeHelper.Generic.cs` 的 `CreateLink`）。
-- **按 Tree 声明**：`[WorkflowBuilder.TreeAttribute<THelper>(virtualLinkType: typeof(MyLink), virtualSlotType: typeof(MySlot))]` —— 这两个参数同时决定 `VirtualLink` 双端插槽的类型（`Templates/WorkflowBuilder.cs` 的 `WorkflowBuilder.TreeAttribute<T>`）。
+- **拖拽预览连线**：重写 `TreeHelper<T>.CreateVirtualLink()`（`Templates/Helpers/TreeHelper.Generic.cs`）；容器树注册 `ITreeScopeHandler.CreateVirtualLink` 即可接管（`Hosting/Handlers/Tree/ITreeScopeHandler.cs`）。默认返回 `LinkDefaultViewModel` 与两个无父节点的 `SlotDefaultViewModel`。
 - 新 Link 的视图首行必须过门：`if (DataContext is ILinkComponent link && !link.IsRenderReady()) return;`（`GUI/Rendering/WorkflowLinkRenderEx.cs` 的 `IsRenderReady`）。
 
 ### 3.5 加一个自定义 Tree
 
-`[WorkflowBuilder.TreeAttribute<MyTreeHelper>(...)]`，Helper 继承 `TreeHelper<MyTreeViewModel>`。**注意选哪个构造**：
+`[WorkflowBuilder.TreeAttribute<MyTreeHelper>]`，Helper 继承 `TreeHelper<MyTreeViewModel>`。**注意选哪个构造**：
 
 ```csharp
 public TreeHelper()                { useVirtualization = false; }   // 不开虚拟化，也不起 10fps tick

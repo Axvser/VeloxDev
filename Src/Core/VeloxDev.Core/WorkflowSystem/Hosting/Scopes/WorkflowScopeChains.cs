@@ -139,6 +139,19 @@ internal static class WorkflowScopeChains
         return next;
     }
 
+    internal static TreeVirtualLinkNext Compose(
+        IReadOnlyList<ITreeScopeHandler> handlers, TreeVirtualLinkNext terminal)
+    {
+        var next = terminal;
+        for (var i = handlers.Count - 1; i >= 0; i--)
+        {
+            var handler = handlers[i];
+            var inner = next;
+            next = tree => handler.CreateVirtualLink(tree, inner);
+        }
+        return next;
+    }
+
     internal static TreeNodeNext Compose(
         IReadOnlyList<ITreeScopeHandler> handlers, TreeNodeNext terminal)
     {

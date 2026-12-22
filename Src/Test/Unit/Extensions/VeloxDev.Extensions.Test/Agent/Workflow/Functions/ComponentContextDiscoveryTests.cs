@@ -21,7 +21,7 @@ public sealed class FieldPayload
 }
 
 /// <summary>A node that exposes <see cref="FieldPayload"/> through an annotated member.</summary>
-[WorkflowBuilder.Node<NodeHelper<FieldPayloadHolderNode>>(workSemaphore: 1)]
+[WorkflowBuilder.Node<NodeHelper<FieldPayloadHolderNode>>]
 public partial class FieldPayloadHolderNode
 {
     public FieldPayloadHolderNode() => InitializeWorkflow();

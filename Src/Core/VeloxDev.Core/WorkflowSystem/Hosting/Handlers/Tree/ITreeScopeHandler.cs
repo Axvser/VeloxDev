@@ -12,6 +12,9 @@ public interface ITreeScopeHandler
     ILinkComponent CreateLink(
         ITreeComponent tree, ISlotComponent sender, ISlotComponent receiver, TreeCreateLinkNext next);
 
+    /// <summary>Creates the provisional link shown while a connection is being built.</summary>
+    ILinkComponent CreateVirtualLink(ITreeComponent tree, TreeVirtualLinkNext next);
+
     /// <summary>Adds a node to the tree.</summary>
     void CreateNode(ITreeComponent tree, INodeComponent node, TreeNodeNext next);
 
