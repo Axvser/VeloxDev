@@ -5,9 +5,7 @@ using VeloxDev.WorkflowSystem.AttachedBehaviors;
 
 namespace Demo.Views.Workflow;
 
-/// <summary>Minimap overlay for the node-editor surface. Delegates data subscription and drag/click
-/// navigation to the canonical <see cref="WorkflowMinimapOverlay"/>, applying this project's colours
-/// for the style.</summary>
+/// <summary>Minimap overlay that delegates data subscription and navigation to <see cref="WorkflowMinimapOverlay"/>.</summary>
 public class MinimapOverlay : WorkflowMinimapOverlay
 {
     public MinimapOverlay()

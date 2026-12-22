@@ -5,9 +5,7 @@ using VeloxDev.WorkflowSystem.AttachedBehaviors;
 
 namespace TemplateNamespace;
 
-/// <summary>Minimap overlay for the node-editor surface. Delegates data subscription and drag/click
-/// navigation to the canonical <see cref="WorkflowMinimapOverlay"/>, applying the template colour symbols
-/// for the style.</summary>
+/// <summary>Minimap overlay that delegates data subscription and navigation to <see cref="WorkflowMinimapOverlay"/>.</summary>
 public class TemplateClass : WorkflowMinimapOverlay
 {
     public TemplateClass()
