@@ -219,7 +219,7 @@ public TreeHelper(double cellSize) { useVirtualization = true;  }   // 开，且
 ### 3.8 加一个网格装饰器 / 小地图
 
 实现 `IWorkflowGridDecorator`（`ScrollOffsetX/Y`、`ContentOffsetX/Y`、只读 `RulerBand`）或 `IWorkflowMinimapOverlay`（额外 `ViewportWidth/Height`、`WorkflowTree`、`IsMinimapVisible`，以及 `AvailableRight/Top/Bottom` 与 `MinimapMargin`）。
-- 有独立刻度层时同时实现 `IWorkflowGridDecoratorOverlay`（`object? RulerOverlay`）：表面行为把它挂进 `ScrollViewer` 的 **内容呈现器之后、滚动条之前**（Jalium 无模板根，放进 `ScrollViewer` 内容并按滚动偏移反向平移；Razor 的刻度 DOM 放进 `.veloxdev-wf-scroll` 由 JS 钉在视口）；找不到槽位时退回装饰器子级。MAUI 未实现此契约。
+- 有独立刻度层时同时实现 `IWorkflowGridDecoratorOverlay`（`object? RulerOverlay`）：表面行为把它挂进 `ScrollViewer` 的 **内容呈现器之后、滚动条之前**（Jalium 无模板根、MAUI 原生滚动条不是可视树节点，两者都放进 `ScrollViewer` 内容并按滚动偏移反向平移；Razor 的刻度 DOM 放进 `.veloxdev-wf-scroll` 由 JS 钉在视口）；找不到槽位时退回装饰器子级。
 - `WorkflowSurfaceMath` 里已备好小地图数学：`MinimapFit` / `MinimapLocal` / `MinimapViewportRect` / `MinimapToCanvasLocal` / `MinimapToScroll`（`GUI/Math/WorkflowSurfaceMath.cs` 的这五个同名方法）—— 别自己推。
 - 小地图的绘制钩子：适配器类暴露 `protected virtual DrawMinimap(...)`，参数带 Core 的 `MinimapDrawContext`（树、内容/视口包围盒、节点与预映射矩形、拟合变换、圆角、可用右上角）；模板只覆写并默认 `base`。默认绘制必须用 `context.GetMinimapRect(minSize)` 定位，命中/拖拽也用它的小地图矩形。七家签名见 `memory/modules/Templates/architecture.md` §六·轴 3。
 - `RulerBand` 要转发给 `WorkflowSpatialEx.SetVirtualizeInset`，否则有标尺的那条边上的节点看不见。

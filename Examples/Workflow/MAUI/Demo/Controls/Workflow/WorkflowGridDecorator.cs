@@ -10,10 +10,10 @@ namespace Demo.Controls;
 /// translated by <see cref="RulerThickness"/> so the world origin stays at the ruler-band
 /// edge while content can still scroll under the translucent bands (the Jalium floating
 /// ruler model). The decorator layers, bottom to top: surface + grid (<see cref="_gridGraphicsView"/>),
-/// the content child, and the ruler overlay (<see cref="_rulerGraphicsView"/>, topmost,
-/// input-transparent).
+/// the content child, and the ruler overlay (<see cref="_rulerGraphicsView"/>, input-transparent;
+/// the surface behavior hosts it inside the scroll view content, below the native scroll bars).
 /// </summary>
-public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator
+public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay
 {
     private const double MajorLineEpsilon = 0.001;
 
@@ -70,6 +70,9 @@ public sealed class WorkflowGridDecorator : Grid, IWorkflowGridDecorator
     public double ContentOffsetY { get => (double)GetValue(ContentOffsetYProperty); set => SetValue(ContentOffsetYProperty, value); }
     /// <inheritdoc />
     public double RulerBand => RulerThickness;
+
+    /// <inheritdoc />
+    public object? RulerOverlay => _rulerGraphicsView;
 
     /// <summary>
     /// A single pan frame can write several decorator DPs back-to-back (ApplyVisibleRegion
