@@ -19,13 +19,14 @@ namespace TemplateNamespace;
 /// translated by <see cref="RulerThickness"/> so the world origin stays at the ruler-band
 /// edge while content can still scroll under the translucent bands (the Jalium floating
 /// ruler model). The decorator layers, bottom to top: surface + grid, the content child,
-/// and the ruler overlay (topmost, hit-test transparent).
+/// and the ruler overlay (hit-test transparent; the surface behavior hosts it inside
+/// the scroll viewer, below its scroll bars).
 ///
 /// Grid/ruler elements are POOLED and updated in place on scroll rather than rebuilt:
 /// a drag frame only rewrites coordinates on existing elements instead of re-creating
 /// ~100 XAML Line/TextBlock objects each frame (the pre-pooling cause of drag jank).
 /// </summary>
-public sealed class TemplateClass : Grid, IWorkflowGridDecorator
+public sealed class TemplateClass : Grid, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay
 {
     private const double MajorLineEpsilon = 0.001;
 
@@ -44,6 +45,7 @@ public sealed class TemplateClass : Grid, IWorkflowGridDecorator
     private readonly Border _contentBackground;
     private readonly Border _topRulerBackground;
     private readonly Border _leftRulerBackground;
+    private readonly Grid _rulerHost;
 
     // Pooled visuals: created once, coordinates rewritten in place during pan.
     private readonly List<Line> _gridVertical = [];
@@ -142,20 +144,23 @@ public sealed class TemplateClass : Grid, IWorkflowGridDecorator
             IsHitTestVisible = false,
             HorizontalAlignment = HorizontalAlignment.Left
         };
+        _rulerHost = new Grid
+        {
+            IsHitTestVisible = false
+        };
+
+        _rulerHost.Children.Add(_topRulerBackground);
+        _rulerHost.Children.Add(_leftRulerBackground);
+        _rulerHost.Children.Add(_topRulerLayer);
+        _rulerHost.Children.Add(_leftRulerLayer);
 
         Children.Add(_contentBackground);
         Children.Add(_contentLayer);
-        Children.Add(_topRulerBackground);
-        Children.Add(_leftRulerBackground);
-        Children.Add(_topRulerLayer);
-        Children.Add(_leftRulerLayer);
+        Children.Add(_rulerHost);
 
         // Ruler overlays render above the content child (scroll viewer), so content
         // scrolling under the translucent bands stays visibly dimmed.
-        Canvas.SetZIndex(_topRulerBackground, 100);
-        Canvas.SetZIndex(_leftRulerBackground, 100);
-        Canvas.SetZIndex(_topRulerLayer, 100);
-        Canvas.SetZIndex(_leftRulerLayer, 100);
+        Canvas.SetZIndex(_rulerHost, 100);
 
         // Static dividers sit under the pooled ticks/labels (same add-order as before).
         _topRulerLayer.Children.Add(_topDivider);
@@ -210,6 +215,9 @@ public sealed class TemplateClass : Grid, IWorkflowGridDecorator
 
     /// <inheritdoc />
     public double RulerBand => RulerThickness;
+
+    /// <inheritdoc />
+    public object? RulerOverlay => _rulerHost;
 
     private static void OnLayoutPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {

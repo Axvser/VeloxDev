@@ -248,8 +248,8 @@ z 序、连线、测量分别由 CSS / 各自的 `.razor` 组件 / 浏览器负�
 
 **标尺 / 小地图在注册层之外：**
 
-- DOM 归属实测 `element.contains` 皆为 **false**，两者 parent 都是 `veloxdev-wf-surface` ⇒ 是滚动 div 的**兄弟**。
-- **标尺**：滚轮**照常工作**（外层 0→120→240）—— `.veloxdev-wf-ruler` 的 CSS 是 **`pointer-events:none`**，事件直接穿透到画布滚动 div 上。
+- 小地图的 DOM 父级是 `veloxdev-wf-surface`（滚动 div 的兄弟）；**标尺**在 `.veloxdev-wf-scroll` 内部、`canvas-host` 之后，由 `applyRulerPosition` 按 `scrollLeft/scrollTop` 反向平移钉在视口，浏览器原生滚动条在它上面。
+- **标尺**滚轮**照常工作**（外层 0→120→240）—— `.veloxdev-wf-ruler` 的 CSS 是 **`pointer-events:none`**，事件直接穿透到画布滚动 div 上。
 
 ### 三点七、滚轮挂点、闸门与单轴写入
 

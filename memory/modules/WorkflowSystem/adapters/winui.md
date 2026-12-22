@@ -155,13 +155,14 @@ WPF/Avalonia 的做法是「适配器设一个附着属性，节点与连线视�
 **这里的做法和其他家不一样，因为**本家池化视图的几何更新排在低优先级（L6 的表），
 不强制重排就会「池化视图滞后缩放约 100 ms」—— 那句现象写在 `skills/.../gui/winui.md` 的「Pooled views can lag a zoom by ~100 ms」那条。
 
-**D5 · 网格装饰器**不在适配器里**，但它的虚拟化接线**在适配器里**。**
+**D5 · 网格装饰器不在适配器里，但它的虚拟化与刻度托管接线在适配器里。**
 适配器目录里没有 `WorkflowGridDecorator`，装饰器是示例/模板产物
 （`Examples/Workflow/WinUI/Demo/Views/Workflow/WorkflowGridDecorator.cs` 的 `WorkflowGridDecorator`）；
 Razor 与 WinForms 则把它放进了适配器
 （`Src/Adapters/VeloxDev.Razor/WorkflowSystem/AttachedBehaviors/WorkflowGridDecorator.razor.cs`、`Src/Adapters/VeloxDev.WinForms/WorkflowSystem/AttachedBehaviors/WorkflowGridDecorator.cs`）。
 但契约要求的 `RulerBand → SetVirtualizeInset` 转发**由适配器做**
 （`WorkflowSurfaceBehavior.UpdateGridDecorator`：`SetVirtualizeInset(left: decorator.RulerBand, top: decorator.RulerBand)`）。
+装饰器实现 `IWorkflowGridDecoratorOverlay` 时，`EnsureRulerOverlayHosted` 把 `RulerOverlay`（`_rulerHost`）插进 ScrollViewer 模板根的 Grid：`ScrollContentPresenter` 之后、两根 `ScrollBar` 容器之前，并清 `Canvas.ZIndex=0`；模板根结构是 `Border#Root > Grid > { ScrollContentPresenter, 空 Grid, VerticalScrollBar 容器, HorizontalScrollBar 容器, ScrollBarSeparator }`。
 **这里的做法和其他家不一样，因为**这一家按名字找装饰器、拿不到就不装 inset；
 新接平台时不要因为「装饰器不归我」而把 inset 那两行一起搬出去。
 

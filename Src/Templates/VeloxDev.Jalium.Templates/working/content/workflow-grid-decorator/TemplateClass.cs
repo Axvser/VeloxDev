@@ -11,10 +11,11 @@ using VeloxDev.WorkflowSystem;
 namespace TemplateNamespace;
 
 /// <summary>
-/// A workflow-surface decorator that fills the surface, paints the world grid behind its content and the two
-/// floating ruler bands above it, and exposes the scroll/content offsets the surface pushes every pass.
+/// A workflow-surface decorator that fills the surface, paints the world grid behind its content, exposes the
+/// two floating ruler bands (the surface behavior hosts them below the scroll bars), and exposes the
+/// scroll/content offsets the surface pushes every pass.
 /// </summary>
-public sealed class TemplateClass : Grid, IWorkflowGridDecorator
+public sealed class TemplateClass : Grid, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay
 {
     /// <summary>Raised after one of the four scroll/content offsets changes, so a host HUD can mirror it.</summary>
     public event EventHandler? OffsetsChanged;
@@ -121,6 +122,9 @@ public sealed class TemplateClass : Grid, IWorkflowGridDecorator
 
     /// <inheritdoc />
     public double RulerBand => RulerThickness;
+
+    /// <inheritdoc />
+    public object? RulerOverlay => _rulerLayer;
 
     private double LayerOriginX => ContentOffsetX + RulerThickness - ScrollOffsetX;
 

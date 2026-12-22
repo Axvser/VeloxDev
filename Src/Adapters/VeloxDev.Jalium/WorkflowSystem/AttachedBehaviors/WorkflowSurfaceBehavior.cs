@@ -291,6 +291,7 @@ public static class WorkflowSurfaceBehavior
         }
 
         ResolveNamedParts(host, state);
+        EnsureRulerOverlayHosted(state);
         UpdateCanvasSize(state);
         ApplyLayout(state);
         // 捕获必须早于 UpdateViewport —— 那一步会拿控件当前（还没滚过去的）位置覆盖 ViewportOffset。
@@ -303,6 +304,239 @@ public static class WorkflowSurfaceBehavior
 
     // 滚动/缩放不产生 pointer move，但 VirtualLink 的端点必须跟着视口重算：
     // Sender 端取发起槽当前实测的 Anchor，Receiver 端用最后一次指针世界坐标重喂。
+    // 刻度层挂进 ScrollViewer 模板根：排在内容呈现器之后、两根滚动条之前，尺寸随 ScrollViewer 而不是画布。
+    // 模板里找不到预期槽位时退回装饰器自己的子级，保持原来的外挂形态。
+    private static void EnsureRulerOverlayHosted(SurfaceState state)
+    {
+        if (state.GridDecoratorElement is not IWorkflowGridDecoratorOverlay { RulerOverlay: FrameworkElement ruler }
+            || state.ScrollViewer is not { } viewer)
+        {
+            return;
+        }
+
+        if (TryHostRulerOverlay(viewer, ruler))
+        {
+            return;
+        }
+
+        if (TryHostRulerOverlayInsideContent(viewer, ruler))
+        {
+            return;
+        }
+
+        RestoreRulerOverlay(state.GridDecoratorElement, ruler);
+    }
+
+    // Jalium 的 ScrollViewer 没有模板根：视觉子级只有内容和两根滚动条。刻度层因此放进内容里，
+    // 按 ScrollViewer 尺寸排布并按滚动偏移反向平移，滚动条在内容之后绘制所以仍压在它上面。
+    private static bool TryHostRulerOverlayInsideContent(ScrollViewer viewer, FrameworkElement ruler)
+    {
+        if (viewer.Content is Grid existingHost && existingHost.Children.Contains(ruler))
+        {
+            PinRulerInsideContent(viewer, ruler);
+            return true;
+        }
+
+        if (viewer.Content is not FrameworkElement content || ReferenceEquals(content, ruler))
+        {
+            return false;
+        }
+
+        if (VisualTreeHelper.GetParent(ruler) is Panel oldParent)
+        {
+            oldParent.Children.Remove(ruler);
+        }
+
+        viewer.Content = null;
+        var host = new Grid();
+        host.Children.Add(content);
+        host.Children.Add(ruler);
+        ruler.HorizontalAlignment = HorizontalAlignment.Left;
+        ruler.VerticalAlignment = VerticalAlignment.Top;
+        ruler.IsHitTestVisible = false;
+        Panel.SetZIndex(ruler, 1);
+        viewer.Content = host;
+        PinRulerInsideContent(viewer, ruler);
+        return true;
+    }
+
+    private static void PinRulerInsideContent(ScrollViewer viewer, FrameworkElement ruler)
+    {
+        var width = Math.Max(0d, viewer.ActualWidth);
+        var height = Math.Max(0d, viewer.ActualHeight);
+        if (double.IsNaN(ruler.Width) || Math.Abs(ruler.Width - width) > 0.5d)
+        {
+            ruler.Width = width;
+        }
+
+        if (double.IsNaN(ruler.Height) || Math.Abs(ruler.Height - height) > 0.5d)
+        {
+            ruler.Height = height;
+        }
+
+        var x = viewer.HorizontalOffset;
+        var y = viewer.VerticalOffset;
+        if (ruler.RenderTransform is TranslateTransform transform)
+        {
+            if (Math.Abs(transform.X - x) > 0.25d)
+            {
+                transform.X = x;
+            }
+
+            if (Math.Abs(transform.Y - y) > 0.25d)
+            {
+                transform.Y = y;
+            }
+
+            return;
+        }
+
+        ruler.RenderTransform = new TranslateTransform(x, y);
+    }
+
+    private static bool TryHostRulerOverlay(ScrollViewer viewer, FrameworkElement ruler)
+    {
+        var presenter = FindTemplatePresenter(viewer);
+        if (presenter is null || VisualTreeHelper.GetParent(presenter) is not Grid panel)
+        {
+            return false;
+        }
+
+        var verticalBar = FindTemplateScrollBar(viewer, 0);
+        var horizontalBar = FindTemplateScrollBar(viewer, 1);
+        if (verticalBar is null || horizontalBar is null || ReferenceEquals(verticalBar, horizontalBar))
+        {
+            return false;
+        }
+
+        var presenterChild = GetDirectChild(panel, presenter);
+        var verticalChild = GetDirectChild(panel, verticalBar);
+        var horizontalChild = GetDirectChild(panel, horizontalBar);
+        if (presenterChild is null || verticalChild is null || horizontalChild is null)
+        {
+            return false;
+        }
+
+        var presenterIndex = panel.Children.IndexOf(presenterChild);
+        var firstBarIndex = Math.Min(panel.Children.IndexOf(verticalChild), panel.Children.IndexOf(horizontalChild));
+        if (presenterIndex < 0 || firstBarIndex <= presenterIndex)
+        {
+            return false;
+        }
+
+        var existingIndex = VisualTreeHelper.GetParent(ruler) is Panel existingParent && ReferenceEquals(existingParent, panel)
+            ? panel.Children.IndexOf(ruler)
+            : -1;
+        if (existingIndex > presenterIndex && existingIndex < firstBarIndex)
+        {
+            return true;
+        }
+
+        if (VisualTreeHelper.GetParent(ruler) is Panel oldParent)
+        {
+            oldParent.Children.Remove(ruler);
+        }
+
+        firstBarIndex = Math.Min(panel.Children.IndexOf(verticalChild), panel.Children.IndexOf(horizontalChild));
+        Grid.SetRow(ruler, 0);
+        Grid.SetColumn(ruler, 0);
+        Grid.SetRowSpan(ruler, Math.Max(1, panel.RowDefinitions.Count));
+        Grid.SetColumnSpan(ruler, Math.Max(1, panel.ColumnDefinitions.Count));
+        ruler.HorizontalAlignment = HorizontalAlignment.Stretch;
+        ruler.VerticalAlignment = VerticalAlignment.Stretch;
+        ruler.IsHitTestVisible = false;
+        Panel.SetZIndex(ruler, 0);
+        panel.Children.Insert(Math.Clamp(firstBarIndex, 0, panel.Children.Count), ruler);
+        return true;
+    }
+
+    private static void RestoreRulerOverlay(FrameworkElement? decorator, FrameworkElement ruler)
+    {
+        if (decorator is not Panel panel || ReferenceEquals(VisualTreeHelper.GetParent(ruler), panel))
+        {
+            return;
+        }
+
+        if (VisualTreeHelper.GetParent(ruler) is Panel oldParent)
+        {
+            oldParent.Children.Remove(ruler);
+        }
+
+        Panel.SetZIndex(ruler, 100);
+        panel.Children.Add(ruler);
+    }
+
+    // 只走模板壳：遇到内容呈现器就不再向下，画布里节点自带的 ScrollViewer 不参与解析。
+    private static ScrollContentPresenter? FindTemplatePresenter(DependencyObject root)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is null)
+            {
+                continue;
+            }
+
+            if (child is ScrollContentPresenter presenter)
+            {
+                return presenter;
+            }
+
+            if (FindTemplatePresenter(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
+    // 模板壳里前两根 ScrollBar 就是两台滚动条；只收不重复的实例。
+    private static ScrollBar? FindTemplateScrollBar(DependencyObject root, int ordinal)
+    {
+        var found = new List<ScrollBar>();
+        CollectTemplateScrollBars(root, found);
+        return ordinal < found.Count ? found[ordinal] : null;
+    }
+
+    private static void CollectTemplateScrollBars(DependencyObject root, List<ScrollBar> found)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is null || child is ScrollContentPresenter)
+            {
+                continue;
+            }
+
+            if (child is ScrollBar bar && !found.Contains(bar))
+            {
+                found.Add(bar);
+            }
+
+            CollectTemplateScrollBars(child, found);
+        }
+    }
+
+    private static UIElement? GetDirectChild(Panel panel, DependencyObject descendant)
+    {
+        DependencyObject? current = descendant;
+        while (current is not null && !ReferenceEquals(current, panel))
+        {
+            var parent = VisualTreeHelper.GetParent(current);
+            if (ReferenceEquals(parent, panel))
+            {
+                return current as UIElement;
+            }
+
+            current = parent;
+        }
+
+        return null;
+    }
+
     private static void SyncVirtualLink(SurfaceState state)
     {
         if (state.Tree is not { } tree || !state.HasPointerWorld || !tree.VirtualLink.IsVisible)

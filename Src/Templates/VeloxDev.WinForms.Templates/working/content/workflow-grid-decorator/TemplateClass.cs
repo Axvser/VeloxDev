@@ -13,9 +13,10 @@ namespace TemplateNamespace;
 
 /// <summary>
 /// A workflow surface decorator with three explicit visual layers: the world grid behind the content, the
-/// content itself, and the ruler bands above it.
+/// content itself, and the ruler bands (the surface behavior hosts them inside the scroll viewer, below its
+/// scroll bars).
 /// </summary>
-public sealed class TemplateClass : VisualElement, IWorkflowGridDecorator
+public sealed class TemplateClass : VisualElement, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay
 {
     private const double MajorLineEpsilon = 0.001;
 
@@ -160,6 +161,9 @@ public sealed class TemplateClass : VisualElement, IWorkflowGridDecorator
 
     /// <inheritdoc />
     public double RulerBand => Math.Max(0d, RulerThickness);
+
+    /// <inheritdoc />
+    public object? RulerOverlay => _rulerLayer;
 
     /// <inheritdoc />
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)

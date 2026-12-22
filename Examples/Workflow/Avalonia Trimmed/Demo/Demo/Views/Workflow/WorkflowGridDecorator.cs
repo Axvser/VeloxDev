@@ -16,9 +16,10 @@ namespace Demo;
 /// translated by <see cref="RulerThickness"/> so the world origin stays at the ruler-band
 /// edge while content can still scroll under the translucent bands (the Jalium floating
 /// ruler model). The decorator layers, bottom to top: surface + grid, the content child,
-/// and the ruler overlay (topmost, hit-test transparent).
+/// and the ruler overlay (hit-test transparent; the surface behavior hosts it inside
+/// the scroll viewer, below its scroll bars).
 /// </summary>
-public sealed class WorkflowGridDecorator : Panel, IWorkflowGridDecorator
+public sealed class WorkflowGridDecorator : Panel, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay
 {
     private const double MajorLineEpsilon = 0.001;
 
@@ -121,6 +122,9 @@ public sealed class WorkflowGridDecorator : Panel, IWorkflowGridDecorator
 
     /// <inheritdoc />
     public double RulerBand => RulerThickness;
+
+    /// <inheritdoc />
+    public object? RulerOverlay => _rulerLayer;
 
     private static void OnVisualPropertyChanged(WorkflowGridDecorator decorator, AvaloniaPropertyChangedEventArgs e)
     {

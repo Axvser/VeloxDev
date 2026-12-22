@@ -89,7 +89,7 @@
     z-index: 1;
 }
 
-/* Ruler overlay (grid decorator) — anchored top-left of the surface.
+/* Ruler overlay (grid decorator) — inside the scroller, pinned to its scroll port by JS.
    height:100% so the left band (top:0/bottom:0) actually spans the full height;
    previously height:0 collapsed the left ruler completely. */
 .veloxdev-wf-ruler {

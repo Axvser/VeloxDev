@@ -18,6 +18,8 @@ using VisualCanvas = Easel.Visuals.Controls.Canvas;
 using VisualContextMenu = Easel.Visuals.Controls.VisualContextMenu;
 using VisualScrollViewer = Easel.Visuals.Controls.ScrollViewer;
 using VisualScrollBar = Easel.Visuals.Controls.ScrollBar;
+using VisualScrollContentPresenter = Easel.Visuals.Controls.ScrollContentPresenter;
+using VisualGrid = Easel.Visuals.Controls.Grid;
 using VisualScrollOffsetEventArgs = Easel.Visuals.Controls.ScrollOffsetRequestedEventArgs;
 using XamlVisibility = Easel.Controls.Visibility;
 using DrawingPointF = System.Drawing.PointF;
@@ -788,6 +790,162 @@ public sealed class WorkflowSurfaceBehavior
         state.Parts.Set(WorkflowSurfacePart.PointerPressSource, scope is null ? null : FindVisualNamed(scope, config.PointerPressSourceName));
         state.Parts.Set(WorkflowSurfacePart.MinimapOverlay, scope is null ? null : FindVisualNamed(scope, config.MinimapOverlayName));
         state.Info = scope is null ? null : FindVisualNamed(scope, "PART_InfoOverlay") as WorkflowInfoOverlay;
+        EnsureRulerOverlayHosted(state);
+    }
+
+    // 刻度层挂进 ScrollViewer 模板根：排在内容呈现器之后、两根滚动条之前，尺寸随 ScrollViewer 而不是画布。
+    // 模板里找不到预期槽位时退回装饰器自己的子级，保持原来的外挂形态。
+    private static void EnsureRulerOverlayHosted(SurfaceState state)
+    {
+        if (state.Grid is not IWorkflowGridDecoratorOverlay { RulerOverlay: VisualElement ruler }
+            || state.Scroll is not VisualScrollViewer viewer)
+        {
+            return;
+        }
+
+        if (TryHostRulerOverlay(viewer, ruler))
+        {
+            return;
+        }
+
+        RestoreRulerOverlay(state.Grid, ruler);
+    }
+
+    private static bool TryHostRulerOverlay(VisualScrollViewer viewer, VisualElement ruler)
+    {
+        var presenter = FindTemplatePresenter(viewer);
+        if (presenter is null || presenter.ParentElement is not VisualGrid panel)
+        {
+            return false;
+        }
+
+        var verticalBar = FindTemplateScrollBar(viewer, "PART_VerticalScrollBar");
+        var horizontalBar = FindTemplateScrollBar(viewer, "PART_HorizontalScrollBar");
+        if (verticalBar is null || horizontalBar is null)
+        {
+            return false;
+        }
+
+        var presenterChild = GetDirectChild(panel, presenter);
+        var verticalChild = GetDirectChild(panel, verticalBar);
+        var horizontalChild = GetDirectChild(panel, horizontalBar);
+        if (presenterChild is null || verticalChild is null || horizontalChild is null)
+        {
+            return false;
+        }
+
+        var presenterIndex = panel.Children.IndexOf(presenterChild);
+        var firstBarIndex = Math.Min(panel.Children.IndexOf(verticalChild), panel.Children.IndexOf(horizontalChild));
+        if (presenterIndex < 0 || firstBarIndex <= presenterIndex)
+        {
+            return false;
+        }
+
+        var existingIndex = ReferenceEquals(ruler.ParentElement, panel)
+            ? panel.Children.IndexOf(ruler)
+            : -1;
+        if (existingIndex > presenterIndex && existingIndex < firstBarIndex)
+        {
+            return true;
+        }
+
+        if (ruler.ParentElement is { } oldParent)
+        {
+            oldParent.RemoveChild(ruler);
+        }
+
+        firstBarIndex = Math.Min(panel.Children.IndexOf(verticalChild), panel.Children.IndexOf(horizontalChild));
+        VisualGrid.SetRow(ruler, 0);
+        VisualGrid.SetColumn(ruler, 0);
+        VisualGrid.SetRowSpan(ruler, Math.Max(1, panel.RowDefinitions.Count));
+        VisualGrid.SetColumnSpan(ruler, Math.Max(1, panel.ColumnDefinitions.Count));
+        ruler.HorizontalAlignment = Easel.Controls.HorizontalAlignment.Stretch;
+        ruler.VerticalAlignment = Easel.Controls.VerticalAlignment.Stretch;
+        ruler.IsHitTestVisible = false;
+        Easel.Visuals.Controls.Panel.SetZIndex(ruler, 0);
+        panel.Children.Insert(Math.Clamp(firstBarIndex, 0, panel.Children.Count), ruler);
+        ruler.RefreshStyle();
+        panel.InvalidateMeasure();
+        return true;
+    }
+
+    private static void RestoreRulerOverlay(VisualElement? decorator, VisualElement ruler)
+    {
+        if (decorator is null || ReferenceEquals(ruler.ParentElement, decorator))
+        {
+            return;
+        }
+
+        if (ruler.ParentElement is { } oldParent)
+        {
+            oldParent.RemoveChild(ruler);
+        }
+
+        decorator.AddChild(ruler);
+    }
+
+    // 只走模板壳：遇到内容呈现器就不再向下，画布里节点自带的 ScrollViewer 不参与解析。
+    private static VisualScrollContentPresenter? FindTemplatePresenter(VisualElement root)
+    {
+        foreach (var child in root.Children)
+        {
+            if (child is not VisualElement element)
+            {
+                continue;
+            }
+
+            if (element is VisualScrollContentPresenter presenter)
+            {
+                return presenter;
+            }
+
+            if (FindTemplatePresenter(element) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
+    private static VisualScrollBar? FindTemplateScrollBar(VisualElement root, string name)
+    {
+        foreach (var child in root.Children)
+        {
+            if (child is not VisualElement element || element is VisualScrollContentPresenter)
+            {
+                continue;
+            }
+
+            if (element is VisualScrollBar bar && string.Equals(bar.Name, name, StringComparison.Ordinal))
+            {
+                return bar;
+            }
+
+            if (FindTemplateScrollBar(element, name) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
+    private static VisualElement? GetDirectChild(Easel.Visuals.Controls.Panel panel, VisualElement descendant)
+    {
+        VisualElement? current = descendant;
+        while (current is not null && !ReferenceEquals(current, panel))
+        {
+            var parent = current.ParentElement;
+            if (ReferenceEquals(parent, panel))
+            {
+                return current;
+            }
+
+            current = parent;
+        }
+
+        return null;
     }
 
     // 订阅随部件走：绑定负责「先退旧、再进新」，并把每个部件持有的处理器收在一条订阅里。
