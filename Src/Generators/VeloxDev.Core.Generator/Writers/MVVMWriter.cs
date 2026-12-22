@@ -56,7 +56,72 @@ namespace VeloxDev.Generators.Writers
                 factory.HasBaseCollectionNotificationInfrastructure = _hasBaseCollectionNotificationInfrastructure;
                 factory.OwnerIsSealed = namedTypeSymbol.IsSealed;
                 factory.OwnerTypeDisplay = ownerTypeDisplay;
+                factory.HasUserCollectionHooks = HasUserImplementedCollectionHook(namedTypeSymbol, factory.PropertyName);
             }
+        }
+
+        // 只认用户源码里有方法体的 partial 钩子实现；生成器自己写出的无体声明不在用户源码里。
+        private static bool HasUserImplementedCollectionHook(INamedTypeSymbol symbol, string propertyName)
+        {
+            var hookNames = new[]
+            {
+                $"OnItemAddedTo{propertyName}",
+                $"OnItemRemovedFrom{propertyName}",
+                $"OnItemMovedIn{propertyName}",
+                $"OnItemsResetIn{propertyName}",
+            };
+
+            foreach (var reference in symbol.DeclaringSyntaxReferences)
+            {
+                if (reference.GetSyntax() is not ClassDeclarationSyntax declaration)
+                    continue;
+
+                foreach (var method in declaration.Members.OfType<MethodDeclarationSyntax>())
+                {
+                    if (method.Body is null && method.ExpressionBody is null)
+                        continue;
+
+                    if (!method.Modifiers.Any(modifier =>
+                            modifier.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PartialKeyword)))
+                        continue;
+
+                    if (hookNames.Any(name => method.Identifier.Text == name))
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string ResolveVolatileSyncGateFieldName(
+            INamedTypeSymbol symbol,
+            IEnumerable<string> reservedNames)
+        {
+            const string baseName = "__veloxGeneratedPropertySyncGate";
+            var reserved = new HashSet<string>(reservedNames, System.StringComparer.Ordinal);
+            var candidate = baseName;
+            var suffix = 0;
+            while (MemberNameExistsInHierarchy(symbol, candidate) || reserved.Contains(candidate))
+            {
+                suffix++;
+                candidate = $"{baseName}_{suffix}";
+            }
+
+            return candidate;
+        }
+
+        private static bool MemberNameExistsInHierarchy(INamedTypeSymbol symbol, string name)
+        {
+            var current = symbol;
+            while (current != null && current.SpecialType != SpecialType.System_Object)
+            {
+                if (current.GetMembers(name).Length > 0)
+                    return true;
+
+                current = current.BaseType;
+            }
+
+            return false;
         }
 
         // ── 框架感知检测 ──
@@ -154,6 +219,7 @@ namespace VeloxDev.Generators.Writers
                     FrameworkSetterMode = setterMode,
                     SetteringBody = [$"OnPropertyChanging(nameof({analizer.PropertyName}));"],
                     SetteredBody = [$"OnPropertyChanged(nameof({analizer.PropertyName}));"],
+                    IsVolatileBackingStorage = field.IsVolatile,
                 };
                 ConfigureWorkflowSlotProperty(factory, field, field.Type);
                 MVVMProperties.Add(factory);
@@ -262,6 +328,7 @@ namespace VeloxDev.Generators.Writers
             }
 
             factory.ShouldEmitField = false;
+            factory.IsVolatileBackingStorage = existing.IsVolatile;
             return true;
         }
 
@@ -1093,7 +1160,23 @@ namespace VeloxDev.Generators.Writers
             if (!string.IsNullOrWhiteSpace(_propertyChangedMethodDeclaration))
                 builder.AppendLine(_propertyChangedMethodDeclaration);
 
-            if (!_hasBaseCollectionNotificationInfrastructure && MVVMProperties.Concat(AutoProperties).Any(property => property.IsNotifyCollectionChanged))
+            var volatileSynchronizedProperties = MVVMProperties.Concat(AutoProperties)
+                .Where(property => property.IsVolatileSynchronized)
+                .ToList();
+            if (volatileSynchronizedProperties.Count > 0)
+            {
+                var syncGateName = ResolveVolatileSyncGateFieldName(
+                    Symbol,
+                    AutoProperties.Where(property => property.ShouldEmitField).Select(property => property.SourceName));
+                foreach (var property in volatileSynchronizedProperties)
+                {
+                    property.VolatileSyncGateFieldName = syncGateName;
+                }
+
+                builder.AppendLine($"private readonly object {syncGateName} = new object();");
+            }
+
+            if (!_hasBaseCollectionNotificationInfrastructure && MVVMProperties.Concat(AutoProperties).Any(property => property.IsCollectionTracked))
             {
                 bool isSealed = Symbol.IsSealed;
                 string methodModifier = isSealed ? "" : "virtual ";

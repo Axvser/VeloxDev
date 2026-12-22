@@ -574,6 +574,18 @@ namespace VeloxDev.Generators.Base
             public bool OwnerIsSealed { get; set; }
             /// <summary>Gets or sets the fully qualified owning type used by the handler's exact-type check.</summary>
             public string OwnerTypeDisplay { get; set; } = string.Empty;
+            /// <summary>Gets or sets whether a user source declaration implements any collection item hook for this property.</summary>
+            internal bool HasUserCollectionHooks { get; set; }
+            /// <summary>Gets or sets whether the property's backing storage is declared <c>volatile</c>.</summary>
+            internal bool IsVolatileBackingStorage { get; set; }
+            /// <summary>Gets or sets the owning type's shared lock field name used to serialize this property's setter.</summary>
+            internal string VolatileSyncGateFieldName { get; set; } = string.Empty;
+            /// <summary>Gets whether collection subscriptions, handlers, and item hooks are generated for this property.</summary>
+            internal bool IsCollectionTracked =>
+                IsNotifyCollectionChanged &&
+                (!OwnerIsSealed || HasBaseCollectionNotificationInfrastructure || HasUserCollectionHooks || UseWorkflowSlotCollectionLifecycle);
+            /// <summary>Gets whether the generated setter is wrapped in the shared volatile sync gate.</summary>
+            internal bool IsVolatileSynchronized => HasSetter && IsVolatileBackingStorage;
 
             /// <summary>Gets or sets the body lines emitted while the property value is changing.</summary>
             public List<string> SetteringBody { get; set; } = [];
@@ -718,6 +730,16 @@ namespace VeloxDev.Generators.Base
                 {
                     var setterAccessModifier = !string.IsNullOrEmpty(SetterAccessModifier) ? SetterAccessModifier + " " : "";
                     var setterLines = GetSetterBodyLines();
+                    if (IsVolatileSynchronized && !string.IsNullOrEmpty(VolatileSyncGateFieldName))
+                    {
+                        setterLines =
+                        [
+                            $"lock (this.{VolatileSyncGateFieldName})",
+                            "{",
+                            .. setterLines.Select(line => string.IsNullOrWhiteSpace(line) ? line : $"    {line}"),
+                            "}",
+                        ];
+                    }
                     var setterBody = BuildMethodBody(setterLines);
                     setter = $$"""
                         {{RETRACT}}    {{setterAccessModifier}}set
@@ -759,7 +781,7 @@ namespace VeloxDev.Generators.Base
             {
                 var getterAccessModifier = !string.IsNullOrEmpty(GetterAccessModifier) ? GetterAccessModifier + " " : string.Empty;
 
-                if (!IsNotifyCollectionChanged)
+                if (!IsCollectionTracked)
                 {
                     return $"{RETRACT}    {getterAccessModifier}get => {SourceName};";
                 }
@@ -798,7 +820,7 @@ namespace VeloxDev.Generators.Base
 
             private IEnumerable<string> GetCollectionBeforeAssignmentLines()
             {
-                if (!HasSetter || !IsNotifyCollectionChanged)
+                if (!HasSetter || !IsCollectionTracked)
                 {
                     yield break;
                 }
@@ -819,7 +841,7 @@ namespace VeloxDev.Generators.Base
 
             private IEnumerable<string> GetCollectionAfterAssignmentLines()
             {
-                if (!HasSetter || !IsNotifyCollectionChanged)
+                if (!HasSetter || !IsCollectionTracked)
                 {
                     yield break;
                 }
@@ -887,7 +909,7 @@ namespace VeloxDev.Generators.Base
 
             private string GenerateCollectionMembers()
             {
-                if (!IsNotifyCollectionChanged)
+                if (!IsCollectionTracked)
                 {
                     return string.Empty;
                 }
@@ -898,11 +920,6 @@ namespace VeloxDev.Generators.Base
                     {{RETRACT}}private global::System.Collections.Specialized.NotifyCollectionChangedEventHandler {{PropertyName}}CollectionChangedHandler
                     {{RETRACT}}    => _on{{PropertyName}}CollectionChangedHandler ??= On{{PropertyName}}CollectionChanged;
                     """;
-
-                if (!HasSetter)
-                {
-                    return handlerCache;
-                }
 
                 var itemParameterType = string.IsNullOrWhiteSpace(CollectionItemTypeName)
                     ? "global::System.Collections.IEnumerable"
@@ -958,19 +975,19 @@ namespace VeloxDev.Generators.Base
                 }
 
                 var slotLifecycleAdd = UseWorkflowSlotCollectionLifecycle
-                    ? $"{RETRACT}        foreach (var _slotItem in Enumerate{PropertyName}Items(e.NewItems))\n{RETRACT}        {{\n{RETRACT}            OnSlotComponentAdded(_slotItem);\n{RETRACT}        }}"
+                    ? $"{RETRACT}        foreach (var _slotItem in newItems!)\n{RETRACT}        {{\n{RETRACT}            OnSlotComponentAdded(_slotItem);\n{RETRACT}        }}"
                     : string.Empty;
 
                 var slotLifecycleRemove = UseWorkflowSlotCollectionLifecycle
-                    ? $"{RETRACT}        foreach (var _slotItem in Enumerate{PropertyName}Items(e.OldItems))\n{RETRACT}        {{\n{RETRACT}            OnSlotComponentRemoved(_slotItem);\n{RETRACT}        }}"
+                    ? $"{RETRACT}        foreach (var _slotItem in oldItems!)\n{RETRACT}        {{\n{RETRACT}            OnSlotComponentRemoved(_slotItem);\n{RETRACT}        }}"
                     : string.Empty;
 
                 var slotLifecycleReplaceRemove = UseWorkflowSlotCollectionLifecycle
-                    ? $"{RETRACT}            foreach (var _slotItem in Enumerate{PropertyName}Items(e.OldItems))\n{RETRACT}            {{\n{RETRACT}                OnSlotComponentRemoved(_slotItem);\n{RETRACT}            }}"
+                    ? $"{RETRACT}            foreach (var _slotItem in oldItems!)\n{RETRACT}            {{\n{RETRACT}                OnSlotComponentRemoved(_slotItem);\n{RETRACT}            }}"
                     : string.Empty;
 
                 var slotLifecycleReplaceAdd = UseWorkflowSlotCollectionLifecycle
-                    ? $"{RETRACT}            foreach (var _slotItem in Enumerate{PropertyName}Items(e.NewItems))\n{RETRACT}            {{\n{RETRACT}                OnSlotComponentAdded(_slotItem);\n{RETRACT}            }}"
+                    ? $"{RETRACT}            foreach (var _slotItem in newItems!)\n{RETRACT}            {{\n{RETRACT}                OnSlotComponentAdded(_slotItem);\n{RETRACT}            }}"
                     : string.Empty;
 
                                 var exactBody = $$"""
@@ -1008,26 +1025,26 @@ namespace VeloxDev.Generators.Base
                     {
                         case global::System.Collections.Specialized.NotifyCollectionChangedAction.Add when e.NewItems is not null:
                             {{slotLifecycleAdd}}
-                            OnItemAddedTo{{PropertyName}}(Enumerate{{PropertyName}}Items(e.NewItems));
+                            OnItemAddedTo{{PropertyName}}(newItems!);
                             break;
                         case global::System.Collections.Specialized.NotifyCollectionChangedAction.Remove when e.OldItems is not null:
                             {{slotLifecycleRemove}}
-                            OnItemRemovedFrom{{PropertyName}}(Enumerate{{PropertyName}}Items(e.OldItems));
+                            OnItemRemovedFrom{{PropertyName}}(oldItems!);
                             break;
                         case global::System.Collections.Specialized.NotifyCollectionChangedAction.Replace:
                             if (e.OldItems is not null)
                             {
                                 {{slotLifecycleReplaceRemove}}
-                                OnItemRemovedFrom{{PropertyName}}(Enumerate{{PropertyName}}Items(e.OldItems));
+                                OnItemRemovedFrom{{PropertyName}}(oldItems!);
                             }
                             if (e.NewItems is not null)
                             {
                                 {{slotLifecycleReplaceAdd}}
-                                OnItemAddedTo{{PropertyName}}(Enumerate{{PropertyName}}Items(e.NewItems));
+                                OnItemAddedTo{{PropertyName}}(newItems!);
                             }
                             break;
                         case global::System.Collections.Specialized.NotifyCollectionChangedAction.Move when e.NewItems is not null:
-                            OnItemMovedIn{{PropertyName}}(Enumerate{{PropertyName}}Items(e.NewItems));
+                            OnItemMovedIn{{PropertyName}}(newItems!);
                             break;
                         case global::System.Collections.Specialized.NotifyCollectionChangedAction.Reset:
                             OnItemsResetIn{{PropertyName}}();

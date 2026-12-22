@@ -72,6 +72,8 @@
 
 **并发写**：生成属性的 setter 是「比较 → 赋值 → 通知」且不加锁，跨线程并发写会出现重复或乱序通知；属性与集合按 UI 线程归属使用，跨线程更新由调用方编组。
 
+**线程安全 opt-in 用 `volatile` 字段**：`[VeloxProperty] private volatile int _x;`（或 partial 属性复用 `volatile` backing 字段）会让生成器为类发一个共享私有锁字段并把整个 setter（比较/钩子/赋值/通知）包进 `lock`；getter 直接读 volatile 字段。未标 `volatile` 的属性保持无锁热路径。
+
 ### 3. 「用 `[VeloxProperty]` 的字段初始化器订阅集合」
 
 `_items = []` 直接写字段，绕过 setter，**setter 里的订阅不跑**。补洞的是 getter 侧每次访问都调的 `EnsureSubscribed`（`Analizer.GenerateGetter`）—— 这是官方设计。由此推出一条反直觉结论：
@@ -101,7 +103,7 @@
    **两半可以同时写**：`[VeloxProperty] private string _name = "默认值";` + `[VeloxProperty] public partial string Name { get; protected set; }` ⇒ 默认值取字段、访问器取属性、字段不重复声明。属性路**只按约定名**（`_camelCase(属性名)`）找字段，找到可访问的就复用 —— **字段标不标 `[VeloxProperty]` 都算**。名字不合约定（`m_id` 之类）不会被复用，会另声明一个 `_name`，与手写的 `m_id` 并存，互不干扰。
    名称的检查是**功能性**的：`name` → `Name` 良构、不报警；只有推不出合法标识符（`_`、`_1x`）才报 `VELOX_MVVM_PROP002`。冲突（类型不一致 / 两字段撞同一属性名 / 字段是 `readonly`·`const`·`static` 却要支撑可写属性）报 `VELOX_MVVM_PROP001` 并**不生成**。
    **属性必须写 `partial`**，否则报 `VELOX_MVVM_PROP003`（Warning）—— 属性体已经写死，生成器只能新增代码、改不进已有访问器，没有任何补救手段。例外：属性另有 `[ObservableProperty]` / `[Reactive]` 这类竞争生成器特性时是**合法让渡**，静默跳过不报。索引器同理报 PROP003（索引器无法 partial）。
-3. 集合类型（实现 `INotifyCollectionChanged`）**必须**有 setter，否则生成器不发集合成员（`Analizer.GenerateCollectionMembers` 的 `!HasSetter || !IsNotifyCollectionChanged` 早退）—— 但 getter 侧仍会发 `EnsureSubscribed(...)`（`Analizer.GenerateGetter` 只看 `IsNotifyCollectionChanged`）⇒ **get-only 的集合 partial 属性会让生成代码引用一个没声明的 `On{名}CollectionChanged`**。这一步**未能编译验证**，见 §五。
+3. 集合类型（实现 `INotifyCollectionChanged`）有无 setter 都生成完整成员：getter 发 `EnsureSubscribed(...)`，`GenerateCollectionMembers` 发 handler、枚举器与项级 partial 钩子；有 setter 时额外生成 setter 前后的 `Unsubscribe`/`EnsureSubscribed` 与替换钩子。
 4. 需要集合项级反应就实现 `partial void OnItemAddedTo{名}(IEnumerable<T> items)` 等四个（签名里的元素类型由生成器从类型的泛型 `IEnumerable<T>` 推出，`Analizer.GetCollectionItemTypeName`）。
 5. 构建，产物 `<类>_<命名空间>_MVVM.g.cs`。
 
@@ -165,9 +167,6 @@
 
 ## 五、只能存疑的地方
 
-以下几条**只由静态阅读得出**，没有编译或运行验证，也没有测试覆盖：
+以下条目只由静态阅读得出，没有编译或运行验证：
 
-1. **get-only 的集合 partial 属性**：`GenerateGetter`（`Analizer.GenerateGetter`）只按 `IsNotifyCollectionChanged` 就发 `EnsureSubscribed(_, On{名}CollectionChanged)`，而 `GenerateCollectionMembers` 在 `!HasSetter` 时返回空 —— 于是 handler 有引用无声明。**推断**会编译失败，但未实际编译过该形态。
-2. **`[VeloxCommand]` 标在 `static` 方法上**：`CommandWriter` 不过滤 `IsStatic`（`ReadCommandConfig` 取 `GetMembers().OfType<IMethodSymbol>()`，随后只按特性过滤），生成的是 `command: {方法名}` 方法组赋值。**推断**能编译且行为与实例方法一致，未验证。
-3. **`XxxAsync` 与同步孪生的线程语义**：同步版经 `ObserveFault` 投递并观察故障，避免未观察异常；调用方仍看不到异常；`ChangeSemaphore` 的越界校验同时留在同步入口与 `ChangeSemaphoreAsync`，两条路径各自抛。
-4. **`ObservableCollectionTracker` 的并发写**：快路径读不可变委托数组快照不取锁；同一 handler 的慢订阅等待在途订阅结束，`Unsubscribe` 与它在 `Entry._gate` 上串行并由版本号撤销过期的订阅，`Unsubscribe` 会移除空闲 `HandlerState`、不持有已卸载的 handler 目标。
+1. **`[VeloxCommand]` 标在 `static` 方法上**：`CommandWriter` 不过滤 `IsStatic`（`ReadCommandConfig` 取 `GetMembers().OfType<IMethodSymbol>()`，随后只按特性过滤），生成的是 `command: {方法名}` 方法组赋值。推断能编译且行为与实例方法一致，未验证。

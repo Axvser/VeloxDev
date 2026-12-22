@@ -93,6 +93,10 @@ public abstract class CommandPipeline<TParam, TResult> :
     internal Action? PendingActivationBarrier;
     // CanExecuteCore 在锁外读它，LockCoreAsync/UnlockAsync 在锁内写：volatile 是这两条路径的配对。
     private volatile bool _isForceLocked = false;
+    // 串行化队列排空的所有权：持锁读写；排空期间同步完成会重入，外层循环负责继续推进。
+    private bool _drainingPending;
+    // 已出队但尚未进入 Started 的保留项；为 1 时新调用只能入队，避免越过正在启动的项。
+    private int _startingInProgress;
     // 强制锁由两部分组成：用户显式 Lock 与 Interrupt/Clear 临时借用的次数。分开计数，
     // 取消回调里用户的 Lock 才不会被借锁方在收尾时替他解开；并发的 Interrupt 也不会把锁泄漏成永久锁定。
     private bool _userLocked;
@@ -491,8 +495,9 @@ public abstract class CommandPipeline<TParam, TResult> :
 
     private void EmitCanceled(CommandEventArgs<TParam, TResult> item)
     {
-        RaiseCommandEventAs(Canceled, item, CommandEventType.Canceled);
+        // 先置已投递标记再调用 handler：Canceled 处理器阻塞时，Exited 仍能从另一线程继续。
         item.MarkCancelEmitted();
+        RaiseCommandEventAs(Canceled, item, CommandEventType.Canceled);
     }
 
     /// <summary>Whether an execution with <paramref name="parameter"/> would be accepted right now.</summary>
@@ -521,7 +526,14 @@ public abstract class CommandPipeline<TParam, TResult> :
         => (_canExecute?.Invoke(parameter) ?? true) && !_isForceLocked;
 
     /// <inheritdoc />
-    public void Execute(object? parameter) => ObserveFault(ExecuteAsync(parameter));
+    public void Execute(object? parameter)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
+        var item = CommandEventArgs<TParam, TResult>.FromBoxed(parameter, CommandEventType.Created);
+        _ = ExecuteCore(item, throwOnDisposed: false);
+    }
 
     /// <inheritdoc />
     public void Notify() => RaiseCanExecuteChanged();
@@ -569,13 +581,13 @@ public abstract class CommandPipeline<TParam, TResult> :
 
     /// <inheritdoc />
     public Task ExecuteAsync(object? parameter)
-        => ExecuteCore(CommandEventArgs<TParam, TResult>.FromBoxed(parameter, CommandEventType.Created));
+        => ExecuteCore(CommandEventArgs<TParam, TResult>.FromBoxed(parameter, CommandEventType.Created), throwOnDisposed: true);
 
     /// <summary>Starts an execution and returns once the call has been accepted.</summary>
     /// <param name="parameter">The argument for the body, in its own type.</param>
     /// <returns>A task that completes when the call has been queued or started.</returns>
     protected Task ExecuteAsyncCore(TParam parameter)
-        => ExecuteCore(new CommandEventArgs<TParam, TResult>(parameter, CommandEventType.Created));
+        => ExecuteCore(new CommandEventArgs<TParam, TResult>(parameter, CommandEventType.Created), throwOnDisposed: true);
 
     /// <inheritdoc cref="IVeloxCommandResult.ExecuteAsync(object?, CancellationToken)"/>
     public async Task<object?> ExecuteAsync(object? parameter, CancellationToken cancellationToken)
@@ -616,31 +628,63 @@ public abstract class CommandPipeline<TParam, TResult> :
         if (Volatile.Read(ref _disposed) != 0)
             return Task.FromException<TResult>(new ObjectDisposedException(GetType().FullName));
 
-        var sink = new TaskCompletionSource<TypedCompletion<TResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var item = new CommandEventArgs<TParam, TResult>(parameter, CommandEventType.Created) { TypedCompletion = sink };
+        var item = new CommandEventArgs<TParam, TResult>(parameter, CommandEventType.Created);
+        item.MarkCompletionWaiting();
         var accepted = ExecuteCore(item);
 
         if (accepted.IsFaulted)
             return Task.FromException<TResult>(accepted.Exception!.InnerException ?? accepted.Exception);
 
         if (accepted.Status != TaskStatus.RanToCompletion)
-            return AwaitAcceptanceThenTypedSinkAsync(accepted, sink);
+            return AwaitAcceptanceThenTypedWaitAsync(accepted, item);
 
-        if (sink.Task.Status == TaskStatus.RanToCompletion)
-            return UnwrapToTask(sink.Task.Result);
+        return FinishTypedWait(item);
+    }
 
-        return AwaitTypedSinkAsync(sink);
+    private static Task<TResult> FinishTypedWait(CommandEventArgs<TParam, TResult> item)
+    {
+        while (true)
+        {
+            var slot = item.ReadCompletionSlot();
+
+            if (ReferenceEquals(slot, CommandEventArgs.CompletionWaiting))
+            {
+                var sink = new TypedCompletionSource<TResult>();
+                if (item.TryReplaceCompletionSlot(CommandEventArgs.CompletionWaiting, sink))
+                    return sink.Task;
+                continue;
+            }
+
+            if (ReferenceEquals(slot, CommandEventArgs.CompletionCompleted))
+                return Task.FromResult(item.TypedResult);
+
+            if (slot is Exception failure)
+                return Task.FromException<TResult>(failure);
+
+            if (ReferenceEquals(slot, CommandEventArgs.CompletionCanceled))
+                return Task.FromException<TResult>(
+                    new OperationCanceledException("The execution was cancelled before it produced a value."));
+
+            return Task.FromException<TResult>(new InvalidOperationException("The command was locked, so the call never ran."));
+        }
+    }
+
+    private static async Task<TResult> AwaitAcceptanceThenTypedWaitAsync(
+        Task accepted, CommandEventArgs<TParam, TResult> item)
+    {
+        await accepted.ConfigureAwait(false);
+        return await FinishTypedWait(item).ConfigureAwait(false);
     }
 
     private async Task<TResult> ExecuteAndWaitTypedWithTokenAsync(TParam parameter, CancellationToken cancellationToken)
     {
-        var sink = new TaskCompletionSource<TypedCompletion<TResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sink = new TypedCompletionSource<TResult>();
 
         // 这个 token 只放弃等待，不取消执行 —— 与装箱那条同一条规矩。
         using var registration = cancellationToken.Register(
             static state =>
             {
-                var (source, token) = ((TaskCompletionSource<TypedCompletion<TResult>>, CancellationToken))state!;
+                var (source, token) = ((TypedCompletionSource<TResult>, CancellationToken))state!;
                 source.TrySetCanceled(token);
             },
             (sink, cancellationToken));
@@ -648,36 +692,7 @@ public abstract class CommandPipeline<TParam, TResult> :
         var item = new CommandEventArgs<TParam, TResult>(parameter, CommandEventType.Created) { TypedCompletion = sink };
         await ExecuteCore(item).ConfigureAwait(false);
 
-        return Unwrap(await sink.Task.ConfigureAwait(false));
-    }
-
-    private static async Task<TResult> AwaitAcceptanceThenTypedSinkAsync(
-        Task accepted, TaskCompletionSource<TypedCompletion<TResult>> sink)
-    {
-        await accepted.ConfigureAwait(false);
-        return Unwrap(await sink.Task.ConfigureAwait(false));
-    }
-
-    private static async Task<TResult> AwaitTypedSinkAsync(TaskCompletionSource<TypedCompletion<TResult>> sink)
-        => Unwrap(await sink.Task.ConfigureAwait(false));
-
-    private static Task<TResult> UnwrapToTask(in TypedCompletion<TResult> completion)
-    {
-        switch (completion.Outcome)
-        {
-            case CommandOutcome.Completed:
-                return Task.FromResult(completion.Result);
-
-            case CommandOutcome.Failed:
-                return Task.FromException<TResult>(completion.Exception ?? new InvalidOperationException("The execution failed."));
-
-            case CommandOutcome.Canceled:
-                return Task.FromException<TResult>(
-                    new OperationCanceledException("The execution was cancelled before it produced a value."));
-
-            default:
-                return Task.FromException<TResult>(new InvalidOperationException("The command was locked, so the call never ran."));
-        }
+        return await sink.Task.ConfigureAwait(false);
     }
 
     /// <summary>
@@ -694,25 +709,6 @@ public abstract class CommandPipeline<TParam, TResult> :
     /// </remarks>
     protected TResult ExecuteAndWaitTyped(TParam parameter)
         => ExecuteAndWaitTypedAsync(parameter, CancellationToken.None).GetAwaiter().GetResult();
-
-    private static TResult Unwrap(in TypedCompletion<TResult> completion)
-    {
-        switch (completion.Outcome)
-        {
-            case CommandOutcome.Completed:
-                return completion.Result;
-
-            case CommandOutcome.Failed:
-                ExceptionDispatchInfo.Capture(completion.Exception ?? new InvalidOperationException("The execution failed.")).Throw();
-                return default!;   // Throw() 永不返回；这一行只为让编译器看到所有路径都有返回值。
-
-            case CommandOutcome.Canceled:
-                throw new OperationCanceledException("The execution was cancelled before it produced a value.");
-
-            default:
-                throw new InvalidOperationException("The command was locked, so the call never ran.");
-        }
-    }
 
     /// <inheritdoc />
     /// <remarks>
@@ -737,24 +733,51 @@ public abstract class CommandPipeline<TParam, TResult> :
         if (Volatile.Read(ref _disposed) != 0)
             return Task.FromException<CommandCompletion>(new ObjectDisposedException(GetType().FullName));
 
-        var sink = new TaskCompletionSource<CommandCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
         var item = CommandEventArgs<TParam, TResult>.FromBoxed(parameter, CommandEventType.Created);
-        item.Completion = sink;
+        item.MarkCompletionWaiting();
         var accepted = ExecuteCore(item);
 
-        if (accepted.Status == TaskStatus.RanToCompletion)
-            return sink.Task;
         if (accepted.IsFaulted)
             return Task.FromException<CommandCompletion>(accepted.Exception!.InnerException ?? accepted.Exception);
 
-        return AwaitAcceptanceThenSinkAsync(accepted, sink);
+        if (accepted.Status != TaskStatus.RanToCompletion)
+            return AwaitAcceptanceThenBoxedWaitAsync(accepted, item);
+
+        return FinishBoxedWait(item);
     }
 
-    private static async Task<CommandCompletion> AwaitAcceptanceThenSinkAsync(
-        Task accepted, TaskCompletionSource<CommandCompletion> sink)
+    private static Task<CommandCompletion> FinishBoxedWait(CommandEventArgs<TParam, TResult> item)
+    {
+        while (true)
+        {
+            var slot = item.ReadCompletionSlot();
+
+            if (ReferenceEquals(slot, CommandEventArgs.CompletionWaiting))
+            {
+                var sink = new TaskCompletionSource<CommandCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (item.TryReplaceCompletionSlot(CommandEventArgs.CompletionWaiting, sink))
+                    return sink.Task;
+                continue;
+            }
+
+            if (ReferenceEquals(slot, CommandEventArgs.CompletionCompleted))
+                return Task.FromResult(new CommandCompletion(CommandOutcome.Completed, null, (object?)item.TypedResult));
+
+            if (slot is Exception failure)
+                return Task.FromResult(new CommandCompletion(CommandOutcome.Failed, failure, (object?)item.TypedResult));
+
+            if (ReferenceEquals(slot, CommandEventArgs.CompletionCanceled))
+                return Task.FromResult(new CommandCompletion(CommandOutcome.Canceled, null));
+
+            return Task.FromResult(new CommandCompletion(CommandOutcome.Refused, null));
+        }
+    }
+
+    private static async Task<CommandCompletion> AwaitAcceptanceThenBoxedWaitAsync(
+        Task accepted, CommandEventArgs<TParam, TResult> item)
     {
         await accepted.ConfigureAwait(false);
-        return await sink.Task.ConfigureAwait(false);
+        return await FinishBoxedWait(item).ConfigureAwait(false);
     }
 
     private async Task<CommandCompletion> ExecuteAndWaitWithTokenAsync(
@@ -777,6 +800,20 @@ public abstract class CommandPipeline<TParam, TResult> :
         await ExecuteCore(item).ConfigureAwait(false);
 
         return await sink.Task.ConfigureAwait(false);
+    }
+
+    // 短临界区先自旋尝试，避免竞争时落入 async 状态机分配。
+    private bool TryWaitStateLock()
+    {
+        if (_stateLock.Wait(0)) return true;
+        for (var i = 0; i < 96; i++)
+        {
+            Thread.SpinWait(4 + ((i & 7) << 2));
+            if (_stateLock.Wait(0)) return true;
+        }
+
+        Thread.Yield();
+        return _stateLock.Wait(0);
     }
 
     // 状态门的唯一入口：Dispose 之后拒绝新的获取，并唤醒已经挂起的等待者（SemaphoreSlim 自身不做这件事）。
@@ -803,9 +840,16 @@ public abstract class CommandPipeline<TParam, TResult> :
 
     // ExecuteAsync 与 ExecuteAndWaitAsync 的唯一差别，就是有没有一个在等结果的 sink.
     private Task ExecuteCore(CommandEventArgs<TParam, TResult> item)
+        => ExecuteCore(item, throwOnDisposed: true);
+
+    private Task ExecuteCore(CommandEventArgs<TParam, TResult> item, bool throwOnDisposed)
     {
         if (Volatile.Read(ref _disposed) != 0)
-            return Task.FromException(new ObjectDisposedException(GetType().FullName));
+        {
+            return throwOnDisposed
+                ? Task.FromException(new ObjectDisposedException(GetType().FullName))
+                : Task.CompletedTask;
+        }
 
         if (_isCtsNeeded)
         {
@@ -815,7 +859,7 @@ public abstract class CommandPipeline<TParam, TResult> :
         RaiseCommandEvent(Created, _createdTyped, item);
 
         // 无竞争路径同步拿锁：避免 async 状态机（Debug 构建下是堆分配）并缩短热路径。
-        if (Volatile.Read(ref _disposed) == 0 && _stateLock.Wait(0))
+        if (Volatile.Read(ref _disposed) == 0 && TryWaitStateLock())
         {
             AcceptDecision decision;
             try
@@ -824,7 +868,9 @@ public abstract class CommandPipeline<TParam, TResult> :
                 {
                     _stateLock.Release();
                     item.TakeCts()?.Dispose();
-                    return Task.FromException(new ObjectDisposedException(GetType().FullName));
+                    return throwOnDisposed
+                        ? Task.FromException(new ObjectDisposedException(GetType().FullName))
+                        : Task.CompletedTask;
                 }
 
                 decision = AcceptUnderLock(item);
@@ -841,10 +887,10 @@ public abstract class CommandPipeline<TParam, TResult> :
             return Task.CompletedTask;
         }
 
-        return ExecuteCoreSlow(item);
+        return ExecuteCoreSlow(item, throwOnDisposed);
     }
 
-    private async Task ExecuteCoreSlow(CommandEventArgs<TParam, TResult> item)
+    private async Task ExecuteCoreSlow(CommandEventArgs<TParam, TResult> item, bool throwOnDisposed)
     {
         AcceptDecision decision;
         try
@@ -858,6 +904,11 @@ public abstract class CommandPipeline<TParam, TResult> :
             {
                 _stateLock.Release();
             }
+        }
+        catch when (!throwOnDisposed)
+        {
+            item.TakeCts()?.Dispose();
+            return;
         }
         catch
         {
@@ -880,7 +931,8 @@ public abstract class CommandPipeline<TParam, TResult> :
         if (_isForceLocked)
             return AcceptDecision.Refused;
 
-        if (_active.Count < _maxConcurrency)
+        // 队列非空或有已出队待启动项时新调用只能排到队尾，不能越过尚未进入 Started 的项。
+        if (_pendingQueue.Count == 0 && Volatile.Read(ref _startingInProgress) == 0 && _active.Count < _maxConcurrency)
         {
             _active.Add(item);
             Interlocked.Increment(ref _busyCount);
@@ -899,11 +951,6 @@ public abstract class CommandPipeline<TParam, TResult> :
             item.Cts?.Cancel();
             RaiseCanceled(item);
             item.TakeCts()?.Dispose();
-            if (item.Completion is not null)
-            {
-                item.Complete(CommandOutcome.Refused, null);
-            }
-
             item.CompleteTyped(CommandOutcome.Refused, null, default!);
         }
         else if (decision == AcceptDecision.Enqueued)
@@ -920,6 +967,7 @@ public abstract class CommandPipeline<TParam, TResult> :
 
     private Task ExecuteCoreAsync(CommandEventArgs<TParam, TResult> item)
     {
+        Volatile.Write(ref _startingInProgress, 0);
         RaiseCommandEventAs(Started, item, CommandEventType.Started);
 
         // 命令体同步完成是最常见路径：非 async 调用、非 async 收尾，热路径零状态机分配。
@@ -1003,11 +1051,8 @@ public abstract class CommandPipeline<TParam, TResult> :
 
     private async Task AwaitResultBodyAsync(CommandEventArgs<TParam, TResult> item, Task<TResult> task)
     {
-        // 任务在调用方检查之后已经完成时，把续跑交给线程池，避免在同一线程同步重入 Completed/Exited。
-        if (task.IsCompleted)
-        {
-            await default(ThreadPoolHop);
-        }
+        // 慢路径先让回线程池，避免任务在检查后已完成而在调用线程同步重入事件。
+        await default(ThreadPoolHop);
 
         var outcome = CommandOutcome.Completed;
         Exception? failure = null;
@@ -1032,10 +1077,7 @@ public abstract class CommandPipeline<TParam, TResult> :
 
     private async Task AwaitVoidBodyAsync(CommandEventArgs<TParam, TResult> item, Task task)
     {
-        if (task.IsCompleted)
-        {
-            await default(ThreadPoolHop);
-        }
+        await default(ThreadPoolHop);
 
         var outcome = CommandOutcome.Completed;
         Exception? failure = null;
@@ -1137,11 +1179,6 @@ public abstract class CommandPipeline<TParam, TResult> :
         Exception? failure,
         TResult result)
     {
-        if (item.Completion is not null)
-        {
-            item.Complete(outcome, failure, result);
-        }
-
         item.CompleteTyped(outcome, failure, result);
         item.TakeCts()?.Dispose();
     }
@@ -1154,7 +1191,7 @@ public abstract class CommandPipeline<TParam, TResult> :
             return Task.CompletedTask;
         }
 
-        if (_stateLock.Wait(0))
+        if (TryWaitStateLock())
         {
             if (Volatile.Read(ref _disposed) != 0)
             {
@@ -1294,7 +1331,7 @@ public abstract class CommandPipeline<TParam, TResult> :
         if (Volatile.Read(ref _disposed) != 0)
             return FaultedDisposed();
 
-        if (_stateLock.Wait(0))
+        if (TryWaitStateLock())
         {
             if (Volatile.Read(ref _disposed) != 0)
             {
@@ -1350,7 +1387,7 @@ public abstract class CommandPipeline<TParam, TResult> :
         if (Volatile.Read(ref _disposed) != 0)
             return FaultedDisposed();
 
-        if (_stateLock.Wait(0))
+        if (TryWaitStateLock())
         {
             if (Volatile.Read(ref _disposed) != 0)
             {
@@ -1416,7 +1453,7 @@ public abstract class CommandPipeline<TParam, TResult> :
         if (Volatile.Read(ref _disposed) != 0)
             return FaultedDisposed();
 
-        if (_stateLock.Wait(0))
+        if (TryWaitStateLock())
         {
             if (Volatile.Read(ref _disposed) != 0)
             {
@@ -1496,7 +1533,7 @@ public abstract class CommandPipeline<TParam, TResult> :
         if (Volatile.Read(ref _disposed) != 0)
             return FaultedDisposed();
 
-        if (_stateLock.Wait(0))
+        if (TryWaitStateLock())
         {
             if (Volatile.Read(ref _disposed) != 0)
             {
@@ -1568,11 +1605,6 @@ public abstract class CommandPipeline<TParam, TResult> :
                 it.Cts?.Cancel();
                 it.TakeCts()?.Dispose();
                 it.CompleteTyped(CommandOutcome.Canceled, null, default!);
-
-                if (it.Completion is not null)
-                {
-                    it.Complete(CommandOutcome.Canceled, null);
-                }
             }
         }
 
@@ -1603,7 +1635,7 @@ public abstract class CommandPipeline<TParam, TResult> :
         if (Volatile.Read(ref _disposed) != 0)
             return FaultedDisposed();
 
-        if (_stateLock.Wait(0))
+        if (TryWaitStateLock())
         {
             if (Volatile.Read(ref _disposed) != 0)
             {
@@ -1664,7 +1696,7 @@ public abstract class CommandPipeline<TParam, TResult> :
         if (Volatile.Read(ref _disposed) != 0)
             return FaultedDisposed();
 
-        if (_stateLock.Wait(0))
+        if (TryWaitStateLock())
         {
             if (Volatile.Read(ref _disposed) != 0)
             {
@@ -1702,11 +1734,70 @@ public abstract class CommandPipeline<TParam, TResult> :
         await TryStartPendingAsync().ConfigureAwait(false);
     }
 
+    private CommandEventArgs<TParam, TResult>? DequeuePendingUnderLock()
+    {
+        if (_pendingQueue.Count == 0 ||
+            _active.Count >= _maxConcurrency ||
+            _isForceLocked)
+        {
+            return null;
+        }
+
+        var next = _pendingQueue.Dequeue();
+        OnPendingActivation();
+        _active.Add(next);
+        Volatile.Write(ref _startingInProgress, 1);
+        return next;
+    }
+
+    private void StartPending(CommandEventArgs<TParam, TResult> item)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            Volatile.Write(ref _startingInProgress, 0);
+            _ = FinishExecution(
+                item,
+                CommandOutcome.Failed,
+                new ObjectDisposedException(GetType().FullName),
+                default!);
+            return;
+        }
+
+        if (item.IsFinished)
+        {
+            Volatile.Write(ref _startingInProgress, 0);
+            _ = FinishExecution(item, CommandOutcome.Canceled, null, default!);
+            return;
+        }
+
+        RaiseCommandEventAs(Dequeued, item, CommandEventType.Dequeued);
+
+        if (item.IsFinished)
+        {
+            Volatile.Write(ref _startingInProgress, 0);
+            _ = FinishExecution(item, CommandOutcome.Canceled, null, default!);
+            return;
+        }
+
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            Volatile.Write(ref _startingInProgress, 0);
+            _ = FinishExecution(
+                item,
+                CommandOutcome.Failed,
+                new ObjectDisposedException(GetType().FullName),
+                default!);
+            return;
+        }
+
+        _ = ExecuteCoreAsync(item);
+    }
+
     private Task TryStartPendingAsync()
     {
         if (Volatile.Read(ref _disposed) != 0) return Task.CompletedTask;
 
-        if (_stateLock.Wait(0))
+        if (TryWaitStateLock())
         {
             if (Volatile.Read(ref _disposed) != 0)
             {
@@ -1714,67 +1805,60 @@ public abstract class CommandPipeline<TParam, TResult> :
                 return Task.CompletedTask;
             }
 
-            CommandEventArgs<TParam, TResult>? single = null;
-            List<CommandEventArgs<TParam, TResult>>? many = null;
-            try
-            {
-                while (_pendingQueue.Count > 0 &&
-                       _active.Count < _maxConcurrency &&
-                       !_isForceLocked)
-                {
-                    var next = _pendingQueue.Dequeue();
-                    OnPendingActivation();
-                    _active.Add(next);
-                    if (single is null)
-                    {
-                        single = next;
-                    }
-                    else
-                    {
-                        many ??= [single];
-                        many.Add(next);
-                    }
-                }
-            }
-            finally
+            if (_drainingPending)
             {
                 _stateLock.Release();
+                RaiseCanExecuteChanged();
+                return Task.CompletedTask;
             }
 
-            if (single is not null)
-            {
-                if (many is null)
-                {
-                    StartPending(single);
-                }
-                else
-                {
-                    for (var i = 0; i < many.Count; i++)
-                    {
-                        StartPending(many[i]);
-                    }
-                }
-            }
-
-            RaiseCanExecuteChanged();
-            return Task.CompletedTask;
+            return RunDrainOwnedLocked();
         }
 
         return TryStartPendingAsyncSlow();
     }
 
-    private void StartPending(CommandEventArgs<TParam, TResult> item)
+    // 进入时持锁且未持有排空权；每次只出队一个再释放锁执行事件与启动，避免同步体递归和批量预留窗口。
+    private Task RunDrainOwnedLocked()
     {
-        RaiseCommandEventAs(Dequeued, item, CommandEventType.Dequeued);
-        _ = ExecuteCoreAsync(item);
+        while (true)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                _drainingPending = false;
+                _stateLock.Release();
+                return Task.CompletedTask;
+            }
+
+            var next = DequeuePendingUnderLock();
+            if (next is null)
+            {
+                _drainingPending = false;
+                _stateLock.Release();
+                RaiseCanExecuteChanged();
+                return Task.CompletedTask;
+            }
+
+            _drainingPending = true;
+            _stateLock.Release();
+            StartPending(next);
+            RaiseCanExecuteChanged();
+
+            if (!TryWaitStateLock())
+                return ContinueDrainSlowAsync();
+
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                _drainingPending = false;
+                _stateLock.Release();
+                return Task.CompletedTask;
+            }
+        }
     }
 
     private async Task TryStartPendingAsyncSlow()
     {
         if (Volatile.Read(ref _disposed) != 0) return;
-
-        CommandEventArgs<TParam, TResult>? single = null;
-        List<CommandEventArgs<TParam, TResult>>? many = null;
 
         try
         {
@@ -1785,47 +1869,55 @@ public abstract class CommandPipeline<TParam, TResult> :
             return;
         }
 
-        try
-        {
-            while (_pendingQueue.Count > 0 &&
-                   _active.Count < _maxConcurrency &&
-                   !_isForceLocked)
-            {
-                var next = _pendingQueue.Dequeue();
-                OnPendingActivation();
-                _active.Add(next);
-                if (single is null)
-                {
-                    single = next;
-                }
-                else
-                {
-                    many ??= [single];
-                    many.Add(next);
-                }
-            }
-        }
-        finally
+        if (Volatile.Read(ref _disposed) != 0)
         {
             _stateLock.Release();
+            return;
         }
 
-        if (single is not null)
+        if (_drainingPending)
         {
-            if (many is null)
-            {
-                StartPending(single);
-            }
-            else
-            {
-                for (var i = 0; i < many.Count; i++)
-                {
-                    StartPending(many[i]);
-                }
-            }
+            _stateLock.Release();
+            RaiseCanExecuteChanged();
+            return;
         }
 
-        RaiseCanExecuteChanged();
+        await RunDrainOwnedLocked().ConfigureAwait(false);
+    }
+
+    private async Task ContinueDrainSlowAsync()
+    {
+        while (true)
+        {
+            try
+            {
+                await WaitStateLockAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                _drainingPending = false;
+                _stateLock.Release();
+                return;
+            }
+
+            var next = DequeuePendingUnderLock();
+            if (next is null)
+            {
+                _drainingPending = false;
+                _stateLock.Release();
+                RaiseCanExecuteChanged();
+                return;
+            }
+
+            _stateLock.Release();
+            StartPending(next);
+            RaiseCanExecuteChanged();
+        }
     }
 
     /// <summary>
@@ -1886,7 +1978,6 @@ public abstract class CommandPipeline<TParam, TResult> :
             item.Cts?.Cancel();
             item.TakeCts()?.Dispose();
             item.CompleteTyped(CommandOutcome.Failed, disposed, default!);
-            if (item.Completion is not null) item.Complete(CommandOutcome.Failed, disposed);
         }
     }
 }
