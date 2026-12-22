@@ -211,6 +211,9 @@ internal static class CliTestCertificates
             X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, true));
         var eku = new OidCollection { new("1.3.6.1.5.5.7.3.1") };
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(eku, false));
+        request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+        request.CertificateExtensions.Add(
+            X509AuthorityKeyIdentifierExtension.CreateFromCertificate(ca, includeKeyIdentifier: true, includeIssuerAndSerial: false));
         var san = new SubjectAlternativeNameBuilder();
         san.AddDnsName("localhost");
         san.AddIpAddress(IPAddress.Loopback);
@@ -233,12 +236,180 @@ internal static class CliTestCertificates
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
         var eku = new OidCollection { new("1.3.6.1.5.5.7.3.2") };
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(eku, false));
+        request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+        request.CertificateExtensions.Add(
+            X509AuthorityKeyIdentifierExtension.CreateFromCertificate(ca, includeKeyIdentifier: true, includeIssuerAndSerial: false));
         var serial = RandomSerial();
         using var issued = request.Create(ca, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), serial);
         using var withKey = issued.CopyWithPrivateKey(rsa);
         return X509CertificateLoader.LoadPkcs12(
             withKey.Export(X509ContentType.Pkcs12), null,
             X509KeyStorageFlags.Exportable | X509KeyStorageFlags.EphemeralKeySet);
+    }
+
+    public static X509Certificate2 CreateIntermediateCa(X509Certificate2 root, string name = "VeloxDev Intermediate CA")
+    {
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest($"CN={name}", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(
+            X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+        request.CertificateExtensions.Add(
+            X509AuthorityKeyIdentifierExtension.CreateFromCertificate(root, includeKeyIdentifier: true, includeIssuerAndSerial: false));
+        using var issued = request.Create(root, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(50), RandomSerial());
+        using var withKey = issued.CopyWithPrivateKey(rsa);
+        return X509CertificateLoader.LoadPkcs12(
+            withKey.Export(X509ContentType.Pkcs12), null,
+            X509KeyStorageFlags.Exportable | X509KeyStorageFlags.EphemeralKeySet);
+    }
+
+    public static void WriteFullchainPem(
+        X509Certificate2 leaf, IReadOnlyList<X509Certificate2> intermediates, string certificatePath, string keyPath)
+    {
+        var builder = new StringBuilder(leaf.ExportCertificatePem());
+        foreach (var intermediate in intermediates)
+            builder.Append('\n').Append(intermediate.ExportCertificatePem());
+        File.WriteAllText(certificatePath, builder.ToString());
+        using var rsa = leaf.GetRSAPrivateKey()!;
+        File.WriteAllText(keyPath, rsa.ExportPkcs8PrivateKeyPem());
+    }
+
+    public static void ExportPfx(
+        X509Certificate2 leaf, IReadOnlyList<X509Certificate2> intermediates, string password, string path)
+    {
+        var collection = new X509Certificate2Collection(leaf);
+        foreach (var intermediate in intermediates) collection.Add(intermediate);
+        File.WriteAllBytes(path, collection.Export(X509ContentType.Pkcs12, password));
+    }
+
+    // 用 OpenSSL/Python 校验服务端实际发送的证书链：只给根证书，缺少中间证书时握手失败。
+    public static async Task<(bool Ok, string Output)> VerifyTlsChainAsync(
+        int port, string rootCertificatePath, string host = "localhost")
+    {
+        var openssl = FindExecutable("openssl", "version",
+            OperatingSystem.IsWindows()
+                ? [
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "usr", "bin", "openssl.exe"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "mingw64", "bin", "openssl.exe"),
+                ]
+                : ["/usr/bin/openssl", "/usr/local/bin/openssl", "/opt/homebrew/bin/openssl", "/opt/local/bin/openssl"]);
+        if (openssl is not null)
+        {
+            var info = new ProcessStartInfo
+            {
+                FileName = openssl,
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            foreach (var argument in new[]
+                     {
+                         "s_client", "-connect", $"127.0.0.1:{port}", "-servername", host,
+                         "-CAfile", rootCertificatePath, "-verify_return_error", "-showcerts",
+                     })
+                info.ArgumentList.Add(argument);
+            using var process = Process.Start(info)!;
+            process.StandardInput.Close();
+            var outputTask = process.StandardOutput.ReadToEndAsync();
+            var errorTask = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            try { await process.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return (false, "openssl TLS probe timed out");
+            }
+
+            var output = await outputTask;
+            var error = await errorTask;
+            return (process.ExitCode == 0, output + error);
+        }
+
+        var python = FindExecutable("python3.11", "--version", ["python3", "python"]);
+        if (python is not null)
+            return await VerifyTlsChainWithPythonAsync(python, port, rootCertificatePath, host);
+
+        Assert.Inconclusive("No openssl or python interpreter is available for the TLS chain probe.");
+        return (false, "");
+    }
+
+    private static async Task<(bool Ok, string Output)> VerifyTlsChainWithPythonAsync(
+        string python, int port, string rootCertificatePath, string host)
+    {
+        var scriptPath = TestPaths.CreateFile("veloxdev-tls-probe", ".py");
+        const string script = """
+import socket, ssl, sys
+port = int(sys.argv[1])
+cafile = sys.argv[2]
+host = sys.argv[3]
+ctx = ssl.create_default_context(cafile=cafile)
+ctx.check_hostname = True
+with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+    with ctx.wrap_socket(sock, server_hostname=host) as ss:
+        cert = ss.getpeercert()
+        subject = dict(x[0] for x in cert["subject"])
+        print("OK", subject.get("commonName", ""), ss.version())
+""";
+        File.WriteAllText(scriptPath, script);
+        try
+        {
+            var info = new ProcessStartInfo
+            {
+                FileName = python,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            info.ArgumentList.Add(scriptPath);
+            info.ArgumentList.Add(port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            info.ArgumentList.Add(rootCertificatePath);
+            info.ArgumentList.Add(host);
+            using var process = Process.Start(info)!;
+            var outputTask = process.StandardOutput.ReadToEndAsync();
+            var errorTask = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            try { await process.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return (false, "python TLS probe timed out");
+            }
+
+            var output = await outputTask;
+            var error = await errorTask;
+            return (process.ExitCode == 0, output + error);
+        }
+        finally
+        {
+            try { File.Delete(scriptPath); } catch { }
+        }
+    }
+
+    private static string? FindExecutable(string name, string probeArgument, IReadOnlyList<string> alternates)
+    {
+        var candidates = new List<string> { name };
+        foreach (var alternate in alternates) candidates.Add(alternate);
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                using var probe = Process.Start(new ProcessStartInfo(candidate, probeArgument)
+                {
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
+                });
+                if (probe is not null && probe.WaitForExit(5000) && probe.ExitCode == 0) return candidate;
+            }
+            catch { /* try the next candidate */ }
+        }
+
+        return null;
     }
 
     public static void WritePemPair(X509Certificate2 certificate, string certificatePath, string keyPath)

@@ -67,3 +67,7 @@ worker 退出时 `TaskWorkerClient` 的读取可能抛 `IOException`。`TaskRegi
 ## mTLS 客户端证书在握手阶段校验
 
 `CredentialStore.ValidateClientCertificate` 由 Kestrel 的 `ClientCertificateValidation` 调用：有显式证书列表时要求指纹命中，链校验用 `--http-client-ca` 作为自定义信任根并强制 clientAuth EKU，`RevocationMode` 为 `NoCheck`。认证阶段只按已验证证书映射主体与作用域，不重复链校验。
+
+## PEM 全链与证书热加载
+
+`ReloadingCertificateProvider` 读取 PEM 中所有 `CERTIFICATE` 块（叶证书在前）与 PKCS#12 集合，把非叶、非自签证书放进链。Kestrel 的 `ServerCertificateSelector` 不携带 `ServerCertificateChain`，所以 `TaskMcpHost` 使用静态 `ServerCertificate`/`ServerCertificateChain`，证书文件变化时重建 `WebApplication` 重启 HTTPS 监听器；`TaskStore`、`TaskRegistry` 与审计对象在循环外保留，MCP 会话断开重连。测试证书缺 SKI/AKI 时 Windows 的 `SslStream` 不发送中间证书。

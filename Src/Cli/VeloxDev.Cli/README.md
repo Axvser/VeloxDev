@@ -255,9 +255,12 @@ require authentication. The legacy single token precedence is `--http-token-file
 
 ### Transport and operations
 
-- TLS is `--http-cert` (PKCS#12) or `--http-cert-pem` + `--http-key-pem`; certificate files reload on change.
-  `--http-cert-password` should come from `--http-cert-password-file` or `VELOXDEV_HTTP_CERT_PASSWORD`.
-  `--http-tls-min-version` accepts `1.2` (default) or `1.3`.
+- TLS is `--http-cert` (PKCS#12) or `--http-cert-pem` + `--http-key-pem`; PEM files may carry the full chain
+  (leaf first, intermediates after) and PKCS#12 files may carry intermediate certificates in the same collection.
+  Certificate or key file changes reload the certificate and restart the HTTPS listener briefly (tasks and audit
+  state stay in the process; MCP clients reconnect). `--http-cert-password` should come from
+  `--http-cert-password-file` or `VELOXDEV_HTTP_CERT_PASSWORD`. `--http-tls-min-version` accepts `1.2` (default)
+  or `1.3`.
 - Post-quantum transport: TLS 1.3 hybrid key exchange (`X25519MLKEM768`, RFC 10024) follows the host TLS stack —
   OpenSSL 3.5+ on Linux (use a newer base image) or Windows Schannel with the hybrid curve enabled. Certificates
   and JWTs remain RSA/ECDSA; PQC signatures are not yet part of mainstream public PKI. Encryption at rest stays

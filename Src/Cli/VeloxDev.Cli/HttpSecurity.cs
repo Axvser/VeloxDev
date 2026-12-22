@@ -1169,14 +1169,21 @@ internal sealed class CliAudit : IDisposable
     public void Dispose() => _http?.Dispose();
 }
 
-// TLS 证书热加载：按文件时间戳检测替换，加载失败时保留上一份有效证书。
+// 一次握手使用的叶证书与中间证书链快照；证书轮换时由 Kestrel 重建监听器。
+internal sealed record CertificateBundle(
+    X509Certificate2 Leaf,
+    X509Certificate2Collection Chain,
+    string Stamp);
+
+// TLS 证书热加载：按文件时间戳检测替换，加载失败时保留上一份有效证书；同时携带 PEM/PFX 里的中间证书链。
 internal sealed class ReloadingCertificateProvider
 {
     private readonly string _certPath;
     private readonly string? _keyPath;
     private readonly string? _password;
     private readonly object _gate = new();
-    private X509Certificate2 _current;
+    private X509Certificate2 _current = null!;
+    private readonly X509Certificate2Collection _chain = new();
     private string _stamp;
 
     public ReloadingCertificateProvider(CliOptions options)
@@ -1189,7 +1196,9 @@ internal sealed class ReloadingCertificateProvider
         if (_keyPath is not null && !File.Exists(_keyPath))
             throw new FileNotFoundException($"The HTTP certificate key was not found: {_keyPath}", _keyPath);
         _stamp = ComputeStamp();
-        _current = Load();
+        var (leaf, chain) = Load();
+        _current = leaf;
+        foreach (var certificate in chain) _chain.Add(certificate);
     }
 
     public X509Certificate2 Current
@@ -1198,6 +1207,47 @@ internal sealed class ReloadingCertificateProvider
         {
             Refresh();
             lock (_gate) return _current;
+        }
+    }
+
+    // Kestrel 每个握手读取同一集合实例；热加载时原地替换内容，中间证书随叶证书一起更新。
+    public X509Certificate2Collection Chain
+    {
+        get
+        {
+            Refresh();
+            return _chain;
+        }
+    }
+
+    public CertificateBundle Snapshot()
+    {
+        Refresh();
+        lock (_gate)
+        {
+            var chain = new X509Certificate2Collection();
+            chain.AddRange(_chain);
+            return new CertificateBundle(_current, chain, _stamp);
+        }
+    }
+
+    // 轮询文件时间戳，检测到证书或密钥文件变化后返回；取消时静默结束。
+    public async Task WaitForChangeAsync(string stamp, CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(200, cancellationToken).ConfigureAwait(false);
+                string current;
+                try { current = ComputeStamp(); }
+                catch { continue; }
+                if (current != stamp) return;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 监听器停止或测试结束。
         }
     }
 
@@ -1211,8 +1261,10 @@ internal sealed class ReloadingCertificateProvider
             if (stamp == _stamp) return;
             try
             {
-                var loaded = Load();
-                _current = loaded;
+                var (leaf, chain) = Load();
+                _current = leaf;
+                _chain.Clear();
+                foreach (var certificate in chain) _chain.Add(certificate);
                 _stamp = stamp;
                 CliLog.Info("http.certificate-reloaded", "The HTTP server certificate was reloaded.");
             }
@@ -1230,13 +1282,76 @@ internal sealed class ReloadingCertificateProvider
         return $"{certInfo.LastWriteTimeUtc.Ticks}:{certInfo.Length}:{keyInfo?.LastWriteTimeUtc.Ticks}:{keyInfo?.Length}";
     }
 
-    private X509Certificate2 Load()
+    private (X509Certificate2 Leaf, X509Certificate2Collection Chain) Load()
     {
         if (_keyPath is null)
-            return X509CertificateLoader.LoadPkcs12FromFile(_certPath, _password);
+        {
+            var collection = X509CertificateLoader.LoadPkcs12CollectionFromFile(_certPath, _password);
+            var leaf = collection.Cast<X509Certificate2>().FirstOrDefault(certificate => certificate.HasPrivateKey)
+                ?? collection.Cast<X509Certificate2>().FirstOrDefault()
+                ?? throw new InvalidDataException($"The PKCS#12 file '{_certPath}' contains no certificate.");
+            var chain = IntermediateCertificates(collection, leaf);
+            return (leaf, chain);
+        }
 
         using var pemCertificate = X509Certificate2.CreateFromPemFile(_certPath, _keyPath);
         // Windows 的 Kestrel 不能直接使用 PEM 产生的临时私钥句柄，重新导入成 PKCS#12 才可用。
-        return X509CertificateLoader.LoadPkcs12(pemCertificate.Export(X509ContentType.Pkcs12), null);
+        var leafWithKey = X509CertificateLoader.LoadPkcs12(
+            pemCertificate.Export(X509ContentType.Pkcs12), null);
+
+        var all = ReadPemCertificates(_certPath);
+        var chainFromPem = new X509Certificate2Collection();
+        var leafThumbprint = leafWithKey.Thumbprint;
+        foreach (var certificate in all)
+        {
+            if (string.Equals(certificate.Thumbprint, leafThumbprint, StringComparison.OrdinalIgnoreCase)) continue;
+            if (IsSelfSigned(certificate)) continue;
+            if (chainFromPem.Cast<X509Certificate2>().Any(existing =>
+                    string.Equals(existing.Thumbprint, certificate.Thumbprint, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            chainFromPem.Add(certificate);
+        }
+
+        return (leafWithKey, chainFromPem);
     }
+
+    private static X509Certificate2Collection IntermediateCertificates(
+        X509Certificate2Collection source, X509Certificate2 leaf)
+    {
+        var chain = new X509Certificate2Collection();
+        foreach (var certificate in source.Cast<X509Certificate2>())
+        {
+            if (ReferenceEquals(certificate, leaf)) continue;
+            if (string.Equals(certificate.Thumbprint, leaf.Thumbprint, StringComparison.OrdinalIgnoreCase)) continue;
+            if (IsSelfSigned(certificate)) continue;
+            if (chain.Cast<X509Certificate2>().Any(existing =>
+                    string.Equals(existing.Thumbprint, certificate.Thumbprint, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            chain.Add(certificate);
+        }
+
+        return chain;
+    }
+
+    private static List<X509Certificate2> ReadPemCertificates(string path)
+    {
+        var text = File.ReadAllText(path);
+        var remaining = text.AsSpan();
+        var certificates = new List<X509Certificate2>();
+        while (PemEncoding.TryFind(remaining, out var fields))
+        {
+            var isCertificate = remaining[fields.Label].SequenceEqual("CERTIFICATE".AsSpan());
+            var start = fields.Location.Start.GetOffset(remaining.Length);
+            var end = fields.Location.End.GetOffset(remaining.Length);
+            var block = remaining[start..end].ToString();
+            remaining = remaining[end..];
+            if (isCertificate)
+                certificates.Add(X509Certificate2.CreateFromPem(block));
+        }
+
+        return certificates;
+    }
+
+    private static bool IsSelfSigned(X509Certificate2 certificate)
+        => certificate.SubjectName.RawData.AsSpan().SequenceEqual(certificate.IssuerName.RawData);
 }

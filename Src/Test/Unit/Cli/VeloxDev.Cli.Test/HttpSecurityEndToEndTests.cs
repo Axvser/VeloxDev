@@ -1,4 +1,7 @@
 using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -646,6 +649,170 @@ public class HttpSecurityEndToEndTests
             using var badResponse = await http.SendAsync(bad);
             Assert.AreEqual(HttpStatusCode.Unauthorized, badResponse.StatusCode);
             StringAssert.Contains(File.ReadAllText(auditPath), "\"event\":\"auth.failure\"");
+        }
+        finally
+        {
+            await CliTestProcess.StopAsync(process);
+        }
+    }
+
+    [TestMethod]
+    public async Task HttpsPresentsIntermediateChainAndReloadsItFromFullchainPem()
+    {
+        using var workspace = new TempCliWorkspace();
+        using var root = CliTestCertificates.CreateCa();
+        using var intermediate = CliTestCertificates.CreateIntermediateCa(root, "VeloxDev Intermediate 1");
+        using var leaf = CliTestCertificates.CreateServerCertificate(intermediate, "chain-a");
+        var certPath = workspace.File("fullchain.pem");
+        var keyPath = workspace.File("server.key");
+        var rootPath = workspace.File("root.pem");
+        CliTestCertificates.WriteFullchainPem(leaf, [intermediate], certPath, keyPath);
+        CliTestCertificates.WriteCertificatePem(root, rootPath);
+        var tokenFile = workspace.File("token.txt");
+        const string token = "chain-token-0123456789abcdef";
+        File.WriteAllText(tokenFile, token);
+        var port = CliTestProcess.FreePort();
+        var baseUrl = $"https://127.0.0.1:{port}";
+        using var process = CliTestProcess.Start(workspace.Path, [
+            "--http", "--http-port", port.ToString(), "--http-token-file", tokenFile,
+            "--http-cert-pem", certPath, "--http-key-pem", keyPath,
+        ]);
+        try
+        {
+            using (var handler = CliTestCertificates.HandlerAccepting(leaf))
+            using (var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) })
+            {
+                await CliTestProcess.WaitHealthyAsync(baseUrl, http);
+                using var request = new HttpRequestMessage(HttpMethod.Get, baseUrl + "/metrics");
+                request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+                using var response = await http.SendAsync(request);
+                Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            }
+
+            var (ok, output) = await CliTestCertificates.VerifyTlsChainAsync(port, rootPath, "localhost");
+            Assert.IsTrue(ok, "chain verification against the root alone must succeed: " + output);
+            StringAssert.Contains(output, "chain-a");
+
+            using var intermediate2 = CliTestCertificates.CreateIntermediateCa(root, "VeloxDev Intermediate 2");
+            using var leaf2 = CliTestCertificates.CreateServerCertificate(intermediate2, "chain-b");
+            Thread.Sleep(150);
+            CliTestCertificates.WriteFullchainPem(leaf2, [intermediate2], certPath, keyPath);
+
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+            (bool Ok, string Output) reloaded = (false, "");
+            while (DateTimeOffset.UtcNow < deadline)
+            {
+                reloaded = await CliTestCertificates.VerifyTlsChainAsync(port, rootPath, "localhost");
+                if (reloaded.Ok && reloaded.Output.Contains("chain-b", StringComparison.Ordinal)) break;
+                await Task.Delay(150);
+            }
+
+            Assert.IsTrue(reloaded.Ok, "the reloaded leaf and intermediate must verify against the root: " + reloaded.Output);
+            StringAssert.Contains(reloaded.Output, "chain-b");
+        }
+        finally
+        {
+            await CliTestProcess.StopAsync(process);
+        }
+    }
+
+    [TestMethod]
+    public async Task HttpsSupportsPkcs12WithPasswordFile()
+    {
+        using var workspace = new TempCliWorkspace();
+        using var root = CliTestCertificates.CreateCa();
+        using var intermediate = CliTestCertificates.CreateIntermediateCa(root, "VeloxDev PFX Intermediate");
+        using var leaf = CliTestCertificates.CreateServerCertificate(intermediate, "pfx-server");
+        var pfxPath = workspace.File("server.pfx");
+        const string password = "pfx-secret-password";
+        CliTestCertificates.ExportPfx(leaf, [intermediate], password, pfxPath);
+        var passwordFile = workspace.File("pfx.pass");
+        File.WriteAllText(passwordFile, password + "\n");
+        var rootPath = workspace.File("root.pem");
+        CliTestCertificates.WriteCertificatePem(root, rootPath);
+        var tokenFile = workspace.File("token.txt");
+        const string token = "pfx-token-0123456789abcdef";
+        File.WriteAllText(tokenFile, token);
+        var port = CliTestProcess.FreePort();
+        var baseUrl = $"https://127.0.0.1:{port}";
+        using var process = CliTestProcess.Start(workspace.Path, [
+            "--http", "--http-port", port.ToString(), "--http-token-file", tokenFile,
+            "--http-cert", pfxPath, "--http-cert-password-file", passwordFile,
+        ]);
+        try
+        {
+            using var handler = CliTestCertificates.HandlerAccepting(leaf);
+            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
+            await CliTestProcess.WaitHealthyAsync(baseUrl, http);
+            var (ok, output) = await CliTestCertificates.VerifyTlsChainAsync(port, rootPath, "localhost");
+            Assert.IsTrue(ok, "a PKCS#12 certificate collection should include its intermediate: " + output);
+            StringAssert.Contains(output, "pfx-server");
+            using var request = new HttpRequestMessage(HttpMethod.Get, baseUrl + "/metrics");
+            request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+            using var response = await http.SendAsync(request);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            Assert.IsTrue(response.Headers.Contains("Strict-Transport-Security"));
+        }
+        finally
+        {
+            await CliTestProcess.StopAsync(process);
+        }
+    }
+
+    [TestMethod]
+    public async Task TlsMinimumVersionRejectsOlderProtocols()
+    {
+        using var workspace = new TempCliWorkspace();
+        using var ca = CliTestCertificates.CreateCa();
+        using var cert = CliTestCertificates.CreateServerCertificate(ca);
+        var certPath = workspace.File("server.pem");
+        var keyPath = workspace.File("server.key");
+        CliTestCertificates.WritePemPair(cert, certPath, keyPath);
+        var tokenFile = workspace.File("token.txt");
+        const string token = "tls13-token-0123456789abcdef";
+        File.WriteAllText(tokenFile, token);
+        var port = CliTestProcess.FreePort();
+        var baseUrl = $"https://127.0.0.1:{port}";
+        using var process = CliTestProcess.Start(workspace.Path, [
+            "--http", "--http-port", port.ToString(), "--http-token-file", tokenFile,
+            "--http-cert-pem", certPath, "--http-key-pem", keyPath, "--http-tls-min-version", "1.3",
+        ]);
+        try
+        {
+            using (var handler = CliTestCertificates.HandlerAccepting(cert))
+            using (var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) })
+            {
+                await CliTestProcess.WaitHealthyAsync(baseUrl, http);
+            }
+
+            var tls12Failed = false;
+            try
+            {
+                using var tcp = new TcpClient();
+                await tcp.ConnectAsync(IPAddress.Loopback, port);
+                using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
+                await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                {
+                    TargetHost = "localhost",
+                    EnabledSslProtocols = SslProtocols.Tls12,
+                });
+            }
+            catch (Exception)
+            {
+                tls12Failed = true;
+            }
+
+            Assert.IsTrue(tls12Failed, "a TLS 1.3 minimum server must reject TLS 1.2");
+
+            using var tcp13 = new TcpClient();
+            await tcp13.ConnectAsync(IPAddress.Loopback, port);
+            using var ssl13 = new SslStream(tcp13.GetStream(), false, (_, _, _, _) => true);
+            await ssl13.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+            {
+                TargetHost = "localhost",
+                EnabledSslProtocols = SslProtocols.Tls13,
+            });
+            Assert.AreEqual(SslProtocols.Tls13, ssl13.SslProtocol);
         }
         finally
         {

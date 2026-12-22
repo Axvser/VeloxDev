@@ -28,7 +28,7 @@ veloxdev mcp --workspace C:/work
 | 任务存储 | `VeloxDev.Cli.Tasks` | UUIDv7、`.task.json`、目录扫描、创建去重、原子写、导入/快照、`.lock`。 |
 | 沙箱 | `VeloxDev.Cli.Sandbox` | Windows Job Object、Linux cgroup v2/rlimit、macOS rlimit、Docker 容器、best-effort；统一启动/杀进程树。 |
 | 传输 | `HttpHosting` / `ReadinessState` | HTTP 协议入口、`/health`、`/ready`、`/metrics`；stdio 默认。 |
-| 安全 | `HttpSecurity.cs` / `HttpHosting` | `CredentialStore` 校验静态令牌、凭据文件、OIDC JWT 与 mTLS 客户端证书；`CliPrincipalContext` 把主体作用域（`read`/`write`/`execute`/`admin`）传给工具包装；`TrustedProxySet` 解析受信任代理头；`AuthFailureLimiter` 做认证失败限流；`ReloadingCertificateProvider` 热加载 TLS 证书；`CliAudit` 写 JSONL 与可选 OTLP。 |
+| 安全 | `HttpSecurity.cs` / `HttpHosting` | `CredentialStore` 校验静态令牌、凭据文件、OIDC JWT 与 mTLS 客户端证书；`CliPrincipalContext` 把主体作用域（`read`/`write`/`execute`/`admin`）传给工具包装；`TrustedProxySet` 解析受信任代理头；`AuthFailureLimiter` 做认证失败限流；`ReloadingCertificateProvider` 热加载 TLS 证书与中间证书链；`CliAudit` 写 JSONL 与可选 OTLP。 |
 | 策略 | `ToolPolicy` / `ToolRegistrar` | `--read-only` / `--allow-tool` / `--deny-tool` 过滤管理工具与任务工具；调用时再检查一次。 |
 | 结果上限 | `CappedMcpServerTool` | 包在任务工具外层，按 `--max-result-chars` 截断。 |
 | 信任 | `PluginTrustPolicy` / `AuthenticodeVerifier` | 在导入时校验程序集；worker 只接收任务目录，不接收 allowlist/signer 路径。 |
