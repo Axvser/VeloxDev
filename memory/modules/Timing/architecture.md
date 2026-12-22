@@ -37,7 +37,7 @@
 `TimeSourceCore` 的状态是一组 `long`（`_version`/`_epoch`/`_anchorReal`/`_anchorVirtual`/`_speed`/`_rate`，见 `TimeSourceCore` 的这些字段）+ 一组 `bool`/`TaskCompletionSource`（`_paused`/`_hostFeeding`/`_parkGate`）。两套协议分开管：
 
 - **写**：`lock (_writeGate)`（`TimeSourceCore._writeGate`）。所有控制调用都在里面改状态。
-- **读**：`Now` 在 `_writeGate` 内读取锚点字段并计算位置，与写者共享短临界区；不自旋、不重试。`Epoch` 为单字段原子读。
+- **读**：`Rebase` 每次在 `_writeGate` 内更新字段后一次性发布不可变 `Snapshot` 引用；`Now`、`Epoch`、`Rate` 和 `ICoherentTimeSource.ReadCoherentSample` 只读该快照，无锁、不自旋、不重试。
 
 读发生在每一帧、每个消费者上，写只发生在控制调用。`_version` 每次 publish **被撞两次**（奇数 → 偶数，`Rebase` 里的两次 `Interlocked.Increment(ref _version)`），不能当身份标识；`_epoch` 每次 rebase 只 +1，在括号**内**自增（`Rebase` 里 `Interlocked.Increment(ref _epoch)`）——消费者不会看到「新 epoch + 旧字段」（`_epoch` 字段的注释）。
 
@@ -148,7 +148,7 @@
 **A. 顺序/成对类**
 
 1. **`_version` 必须成对撞。** 每次 publish 撞两次（奇数 → 偶数，`Rebase` 里的两次 `Interlocked.Increment(ref _version)`），且 `_epoch` 在两次之间（`Rebase` 里 `_epoch` 自增）。漏撞一次，读者会永久看到奇数 version 而热转。
-2. **控制调用改状态必须在 `_writeGate` 内。** 这是 `_version` 协议成立的前提：锁保证没有另一个写者卡在两次撞之间（`Rebase` 里 `Holding the write gate` 那段注释）。
+2. **控制调用改状态必须在 `_writeGate` 内。** 锁串行化写者，并在 `Rebase` 结尾原子替换 `_snapshot`；读者只读快照，因此不会看到新旧字段混搭。
 3. **gate 只能由「清掉它的那次调用」complete。** 统一形式：`RefreshParkGate` 返回被清的那个，调用方在**锁外**完成。这条规矩四次控制调用完全一致，`Pause`/`Seek` 里 `woken` 恒为 null 也照写（`Pause` 与 `Seek` 里 `woken` 的注释）。
 4. **`Wake` 必须替换而非就地完成**（`Wake` 的 remarks）。
 5. **`Advance` 必须先取整再相乘**（`Advance` 的取整分支）。
