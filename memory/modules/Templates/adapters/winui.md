@@ -20,7 +20,7 @@
 | node-view | `Viewbox` + 固定设计尺寸卡片，三处 `Clip="{x:Null}"`；两侧槽视图的 DataContext 分别是 `InputSlot` / `Slot` | `workflow-node-view/TemplateClass.xaml` 的根、设计尺寸 `Grid`、插槽宿主 `Grid` 与输出槽 `SlotView` |
 | slot-view | `Viewbox` + 一个 `Path`，`Fill` / `Stroke` 用模板颜色符号 | `workflow-slot-view/TemplateClass.xaml` 的 `Viewbox` / `Path` |
 | tree-view | 外壳 + 两个 `DataTemplate` 资源 + 一个 `TemplateSelector` 资源 + `LinkContextMenu` | `workflow-tree-view/TemplateClass.xaml` 的 `UserControl.Resources` |
-| grid-decorator | `sealed class : Grid, IWorkflowGridDecorator`，**池化** `Line`/`TextBlock`，八个静态画刷 | `workflow-grid-decorator/TemplateClass.cs` 的类声明与八个 `SolidColorBrush` 字段 |
+| grid-decorator | `sealed class : Grid, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay`，**池化** `Line`/`TextBlock`，八个静态画刷；刻度视觉收在一个 `_rulerHost` Grid 里交出 | `workflow-grid-decorator/TemplateClass.cs` 的类声明、`_rulerHost` 与八个 `SolidColorBrush` 字段 |
 | minimap-overlay | **薄壳**：继承适配器的 `WorkflowMinimapOverlay`，只设四个画刷 | `workflow-minimap-overlay/TemplateClass.cs` 的构造器 |
 | template-selector | `DataTemplateSelector` 子类，四个 `DataTemplate?` 属性 | `workflow-template-selector/TemplateClass.cs` 的四个 `DataTemplate?` 属性 |
 

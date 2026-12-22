@@ -20,7 +20,7 @@
 | node-view | `Viewbox` + 固定设计尺寸卡片，**`x:CompileBindings="False"`** | `workflow-node-view/TemplateClass.axaml` 的 `x:CompileBindings`、`Viewbox` 与设计尺寸 `Grid` |
 | slot-view | `Viewbox` + 一个 `Path`，**没有状态属性** | `workflow-slot-view/TemplateClass.axaml` 的 `Viewbox` / `Path` |
 | tree-view | 外壳 + 两个 **keyed** `DataTemplate`（`NodeTemplate` / `LinkTemplate`）+ 一个声明出来的 `TemplateSelector` 资源 | `workflow-tree-view/TemplateClass.axaml` 的 `NodeTemplate` / `LinkTemplate` / `TemplateSelector` |
-| grid-decorator | `sealed class : Panel, IWorkflowGridDecorator` + 两个私有嵌套 `Control` 覆写 `public override void Render(DrawingContext)` | `workflow-grid-decorator/TemplateClass.cs` 的类声明、`GridLayer.Render`、`RulerLayer.Render` |
+| grid-decorator | `sealed class : Panel, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay` + 两个私有嵌套 `Control` 覆写 `public override void Render(DrawingContext)` | `workflow-grid-decorator/TemplateClass.cs` 的类声明、`GridLayer.Render`、`RulerLayer.Render` |
 | minimap-overlay | **薄壳**：继承适配器的 `WorkflowMinimapOverlay`，只设四个画刷 | `workflow-minimap-overlay/TemplateClass.cs` 的构造器 |
 | template-selector | `IDataTemplate` 子类（**不是** `DataTemplateSelector`） | `workflow-template-selector/TemplateClass.cs` 的 `IDataTemplate` 实现 |
 

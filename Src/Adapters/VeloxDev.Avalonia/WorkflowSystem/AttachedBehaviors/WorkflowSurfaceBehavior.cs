@@ -183,6 +183,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         host.SetValue(StateProperty, state);
         if (ResolveNamedControls(host, state))
             state.ForceRefresh = true;
+        EnsureRulerOverlayHosted(state);
         WireLinkMenu(host, state);
 
         // 部件或树还没就绪：恢复排队要保留，等控件挂上或上下文到位后下一次刷新再来。
@@ -1362,6 +1363,132 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
 
         if (state.MinimapOverlay is IWorkflowMinimapOverlay minimap)
             SurfaceMetricsPush.PushMinimap(metrics, minimap, viewModel);
+    }
+
+    // 刻度层挂进 ScrollViewer 模板根：排在内容呈现器之后、两根滚动条之前，尺寸随 ScrollViewer 而不是画布。
+    // 模板里找不到预期槽位时退回装饰器自己的子级，保持原来的外挂形态。
+    private static void EnsureRulerOverlayHosted(SurfaceState state)
+    {
+        if (state.GridDecorator is not IWorkflowGridDecoratorOverlay { RulerOverlay: Control ruler }
+            || state.ScrollViewer is not { } viewer)
+        {
+            return;
+        }
+
+        if (TryHostRulerOverlay(viewer, ruler))
+        {
+            return;
+        }
+
+        RestoreRulerOverlay(state.GridDecorator, ruler);
+    }
+
+    private static bool TryHostRulerOverlay(ScrollViewer viewer, Control ruler)
+    {
+        var presenter = FindTemplatePresenter(viewer);
+        if (presenter is null || presenter.GetVisualParent() is not Grid panel)
+        {
+            return false;
+        }
+
+        var verticalBar = FindTemplateScrollBar(viewer, viewer, "PART_VerticalScrollBar");
+        var horizontalBar = FindTemplateScrollBar(viewer, viewer, "PART_HorizontalScrollBar");
+        if (verticalBar is null || horizontalBar is null)
+        {
+            return false;
+        }
+
+        var presenterChild = GetDirectChild(panel, presenter);
+        var verticalChild = GetDirectChild(panel, verticalBar);
+        var horizontalChild = GetDirectChild(panel, horizontalBar);
+        if (presenterChild is null || verticalChild is null || horizontalChild is null)
+        {
+            return false;
+        }
+
+        var presenterIndex = panel.Children.IndexOf(presenterChild);
+        var firstBarIndex = Math.Min(panel.Children.IndexOf(verticalChild), panel.Children.IndexOf(horizontalChild));
+        if (presenterIndex < 0 || firstBarIndex <= presenterIndex)
+        {
+            return false;
+        }
+
+        var existingIndex = ruler.GetVisualParent() is Panel existingParent && ReferenceEquals(existingParent, panel)
+            ? panel.Children.IndexOf(ruler)
+            : -1;
+        if (existingIndex > presenterIndex && existingIndex < firstBarIndex)
+        {
+            return true;
+        }
+
+        if (ruler.GetVisualParent() is Panel oldParent)
+        {
+            oldParent.Children.Remove(ruler);
+        }
+
+        firstBarIndex = Math.Min(panel.Children.IndexOf(verticalChild), panel.Children.IndexOf(horizontalChild));
+        Grid.SetRow(ruler, 0);
+        Grid.SetColumn(ruler, 0);
+        Grid.SetRowSpan(ruler, Math.Max(1, panel.RowDefinitions.Count));
+        Grid.SetColumnSpan(ruler, Math.Max(1, panel.ColumnDefinitions.Count));
+        ruler.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+        ruler.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch;
+        ruler.IsHitTestVisible = false;
+        ruler.ZIndex = 0;
+        panel.Children.Insert(Math.Clamp(firstBarIndex, 0, panel.Children.Count), ruler);
+        return true;
+    }
+
+    private static void RestoreRulerOverlay(Control? decorator, Control ruler)
+    {
+        if (decorator is not Panel panel || ReferenceEquals(ruler.GetVisualParent(), panel))
+        {
+            return;
+        }
+
+        if (ruler.GetVisualParent() is Panel oldParent)
+        {
+            oldParent.Children.Remove(ruler);
+        }
+
+        ruler.ZIndex = 100;
+        panel.Children.Add(ruler);
+    }
+
+    // 只走模板壳：遇到内容呈现器就不再向下，画布里节点自带的 ScrollViewer 不参与解析。
+    private static ScrollContentPresenter? FindTemplatePresenter(Visual root)
+    {
+        foreach (var child in root.GetVisualChildren())
+        {
+            if (child is ScrollContentPresenter presenter)
+            {
+                return presenter;
+            }
+
+            if (FindTemplatePresenter(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
+    private static Control? GetDirectChild(Panel panel, Visual descendant)
+    {
+        Visual? current = descendant;
+        while (current is not null && !ReferenceEquals(current, panel))
+        {
+            var parent = current.GetVisualParent();
+            if (ReferenceEquals(parent, panel))
+            {
+                return current as Control;
+            }
+
+            current = parent;
+        }
+
+        return null;
     }
 
     private static void UpdateVisibleRegion(UserControl host, SurfaceState state)

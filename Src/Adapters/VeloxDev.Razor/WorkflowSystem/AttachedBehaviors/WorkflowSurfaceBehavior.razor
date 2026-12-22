@@ -32,11 +32,12 @@
                     </div>
                 </div>
             </div>
+            @* Lives inside the scroller so native scroll bars paint above it; JS pins it to the scroll port. *@
+            @if (GridDecorator is not null && _viewport is not null)
+            {
+                @GridDecorator(_viewport)
+            }
         </div>
-        @if (GridDecorator is not null && _viewport is not null)
-        {
-            @GridDecorator(_viewport)
-        }
         @if (Minimap is not null && _viewport is not null)
         {
             @Minimap(_viewport)

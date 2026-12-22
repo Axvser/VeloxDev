@@ -860,11 +860,12 @@ window.veloxdevWorkflow = (() => {
             layoutX: layoutOffsets.x, layoutY: layoutOffsets.y
         };
 
-        // The ruler bands live next to the scroller (outside it), so scrolling cannot move them by
-        // itself. Their tick layers are translated here — per scroll frame — instead of waiting for
-        // the current viewport to round-trip through .NET and come back in a re-render, which is the
-        // ruler trailing the canvas during a pan. Blazor still renders the ticks (with a margin) and
-        // may write a now-older transform; the observer below puts this one back before paint.
+        // The ruler bands live inside the scroller so native scroll bars paint above them; scrolling
+        // moves children by itself, so the band root is pinned to the scroll port here — per scroll
+        // frame. Their tick layers are translated here instead of waiting for the current viewport to
+        // round-trip through .NET and come back in a re-render, which is the ruler trailing the canvas
+        // during a pan. Blazor still renders the ticks (with a margin) and may write a now-older
+        // transform; the observer below puts this one back before paint.
         const surfaceRoot = scrollerEl.parentElement;
         const rulerRoot = surfaceRoot ? surfaceRoot.querySelector('.veloxdev-wf-ruler') : null;
         const rulerBandX = surfaceRoot ? surfaceRoot.querySelector('.veloxdev-wf-ruler-top') : null;
@@ -877,6 +878,10 @@ window.veloxdevWorkflow = (() => {
             : 28;
 
         function applyRulerPosition() {
+            if (rulerRoot) {
+                const pin = 'translate(' + scrollerEl.scrollLeft + 'px,' + scrollerEl.scrollTop + 'px)';
+                if (rulerRoot.style.transform !== pin) rulerRoot.style.transform = pin;
+            }
             if (!rulerInnerX && !rulerInnerY) return;
             const st = surfaceLayouts[scrollerEl.id];
             const edgeX = st ? st.edgeX : offsets.x;
