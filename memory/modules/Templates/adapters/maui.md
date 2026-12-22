@@ -20,11 +20,11 @@
 | node-view | `ContentView` 自己挂 `WorkflowSlotLayoutBehavior` 的三个名字 | `workflow-node-view/TemplateClass.xaml` 根上的 `WorkflowSlotLayoutBehavior.*` |
 | slot-view | 圆点由 `IDrawable` **按几何画**，不是 SVG | `workflow-slot-view/TemplateClass.xaml.cs` 的 `SlotDrawable.Draw` |
 | tree-view | `ContentView`（`x:Name="Root"`）+ 池数据源直绑 `Helper.VisibleItems`（连线由适配器的入队过滤跳过） | `workflow-tree-view/TemplateClass.xaml` 的根 `x:Name` 与 `PART_Canvas`、`workflow-tree-view/TemplateClass.xaml.cs` |
-| grid-decorator | `sealed class : Grid, IWorkflowGridDecorator`，两个 `GraphicsView` + `IDrawable` | `workflow-grid-decorator/TemplateClass.cs` 的类声明、两个 `GraphicsView` 字段与构造器 |
+| grid-decorator | `sealed class : Grid, IWorkflowGridDecorator, IWorkflowGridDecoratorOverlay`，两个 `GraphicsView` + `IDrawable`；`RulerOverlay => _rulerGraphicsView` | `workflow-grid-decorator/TemplateClass.cs` 的类声明、两个 `GraphicsView` 字段与构造器、`RulerOverlay` |
 | minimap-overlay | **薄壳**：继承适配器的 `WorkflowMinimapOverlay`，只设四个颜色 | `workflow-minimap-overlay/TemplateClass.cs` 的构造器 |
 | template-selector | `DataTemplateSelector` 子类，四个 `DataTemplate?`，`OnSelectTemplate` 抛 `"Xxx is not set."` | `workflow-template-selector/TemplateClass.cs` 的 `OnSelectTemplate` 与四处抛出 |
 
-三层 z 序写在 tree-view 的注释里：`grid < links < nodes < rulers`（`workflow-tree-view/TemplateClass.xaml` 的 `LinkView` 上方注释）。
+静态模板里 `grid < links < nodes < rulers`（`workflow-tree-view/TemplateClass.xaml` 的 `LinkView` 上方注释）；运行时表面行为把刻度层移进 `ScrollView.Content` 的包装 Grid，实际绘制顺序是 `grid < links < canvas nodes < ruler < native scroll bars`。
 
 ---
 

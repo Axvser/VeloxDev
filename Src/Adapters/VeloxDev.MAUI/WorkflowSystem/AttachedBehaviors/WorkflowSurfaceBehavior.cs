@@ -22,6 +22,22 @@ public sealed class WorkflowSurfaceBehavior
         public AbsoluteLayout? Canvas => Parts.Get<AbsoluteLayout>(WorkflowSurfacePart.Canvas);
         public View? GridDecorator => Parts.Get<View>(WorkflowSurfacePart.GridDecorator);
         public View? MinimapOverlay => Parts.Get<View>(WorkflowSurfacePart.MinimapOverlay);
+
+        // 刻度层托管：ScrollView 的内容被包进一层 Grid，刻度层随内容视口反向平移，
+        // 平台原生滚动条画在 ScrollView 内容之上，因此刻度天然低于两根滚动条。
+        public View? RulerOverlay { get; set; }
+        public Grid? RulerOverlayHost { get; set; }
+        public View? RulerOverlayContent { get; set; }
+        public ScrollView? RulerOverlayViewer { get; set; }
+        public View? RulerOverlayDecorator { get; set; }
+        public double RulerOverlaySavedWidth { get; set; }
+        public double RulerOverlaySavedHeight { get; set; }
+        public double RulerOverlaySavedTranslationX { get; set; }
+        public double RulerOverlaySavedTranslationY { get; set; }
+        public LayoutOptions RulerOverlaySavedHorizontal { get; set; }
+        public LayoutOptions RulerOverlaySavedVertical { get; set; }
+        public int RulerOverlaySavedZIndex { get; set; }
+        public bool RulerOverlaySavedInputTransparent { get; set; }
         public View? PointerPressSource => Parts.Get<View>(WorkflowSurfacePart.PointerPressSource);
 
         public PanGestureRecognizer? PanGesture { get; set; }
@@ -227,6 +243,7 @@ public sealed class WorkflowSurfaceBehavior
         state.IsRefreshing = true;
         try
         {
+            EnsureRulerOverlayHosted(state);
             // 捕获必须在 UpdateVisibleRegion 之前：那一步会拿控件当前（还没滚过去的）位置覆盖 ViewportOffset。
             CaptureViewportRestore(host, state);
             ApplyLayout(host, state);
@@ -901,6 +918,7 @@ public sealed class WorkflowSurfaceBehavior
 
     private static void ReleaseParts(SurfaceState state)
     {
+        DetachRulerOverlay(state);
         // 先释放绑定（各自退订当前部件），再清空注册表：Clear 时已经没人订阅，不会重复退订。
         foreach (var binding in state.PartBindings)
         {
@@ -1616,6 +1634,194 @@ public sealed class WorkflowSurfaceBehavior
             sv.ManipulationMode = Microsoft.UI.Xaml.Input.ManipulationModes.None;
         }
 #endif
+    }
+
+    // 刻度层挂进 ScrollView 内容层：MAUI 各平台的原生滚动条都画在滚动内容之上，
+    // 内容里的一块视口大小、按滚动偏移反向平移的图层因此位于画布内容之上、滚动条之下。
+    // 不依赖平台原生滚动条节点（Android/iOS 的滚动条不是可视树节点），对四个 MAUI 目标通用。
+    private static void EnsureRulerOverlayHosted(SurfaceState state)
+    {
+        var viewer = state.ScrollViewer;
+        var decorator = state.GridDecorator;
+        var overlay = decorator is IWorkflowGridDecoratorOverlay { RulerOverlay: View view } ? view : null;
+
+        if (state.RulerOverlayHost is { } activeHost
+            && (overlay is null
+                || !ReferenceEquals(state.RulerOverlayViewer, viewer)
+                || !ReferenceEquals(state.RulerOverlayDecorator, decorator)
+                || !ReferenceEquals(state.RulerOverlay, overlay)
+                || !ReferenceEquals(viewer?.Content, activeHost)))
+        {
+            DetachRulerOverlay(state);
+        }
+
+        if (viewer is null || overlay is null)
+        {
+            return;
+        }
+
+        if (state.RulerOverlayHost is not null)
+        {
+            PinRulerOverlay(state, viewer, overlay);
+            return;
+        }
+
+        if (viewer.Content is not View content || ReferenceEquals(content, overlay))
+        {
+            return;
+        }
+
+        if (!TryDetachViewFromParent(overlay))
+        {
+            return;
+        }
+
+        var host = new Grid();
+        viewer.Content = null;
+        host.Children.Add(content);
+        host.Children.Add(overlay);
+        viewer.Content = host;
+
+        state.RulerOverlay = overlay;
+        state.RulerOverlayHost = host;
+        state.RulerOverlayContent = content;
+        state.RulerOverlayViewer = viewer;
+        state.RulerOverlayDecorator = decorator;
+        state.RulerOverlaySavedWidth = overlay.WidthRequest;
+        state.RulerOverlaySavedHeight = overlay.HeightRequest;
+        state.RulerOverlaySavedTranslationX = overlay.TranslationX;
+        state.RulerOverlaySavedTranslationY = overlay.TranslationY;
+        state.RulerOverlaySavedHorizontal = overlay.HorizontalOptions;
+        state.RulerOverlaySavedVertical = overlay.VerticalOptions;
+        state.RulerOverlaySavedZIndex = overlay.ZIndex;
+        state.RulerOverlaySavedInputTransparent = overlay.InputTransparent;
+        overlay.InputTransparent = true;
+        overlay.HorizontalOptions = LayoutOptions.Start;
+        overlay.VerticalOptions = LayoutOptions.Start;
+        overlay.ZIndex = 1;
+        PinRulerOverlay(state, viewer, overlay);
+    }
+
+    // 视口尺寸取 ScrollView 自身（不取画布），位置按滚动偏移在内容坐标系里反向平移。
+    private static void PinRulerOverlay(SurfaceState state, ScrollView viewer, View ruler)
+    {
+        var width = viewer.Width;
+        var height = viewer.Height;
+        if (!double.IsFinite(width) || width <= 0d || !double.IsFinite(height) || height <= 0d)
+        {
+            return;
+        }
+
+        if (Math.Abs(ruler.WidthRequest - width) > 0.5d)
+        {
+            ruler.WidthRequest = width;
+        }
+
+        if (Math.Abs(ruler.HeightRequest - height) > 0.5d)
+        {
+            ruler.HeightRequest = height;
+        }
+
+        var (scrollX, scrollY) = ActualScroll(state);
+        if (Math.Abs(ruler.TranslationX - scrollX) > 0.25d)
+        {
+            ruler.TranslationX = scrollX;
+        }
+
+        if (Math.Abs(ruler.TranslationY - scrollY) > 0.25d)
+        {
+            ruler.TranslationY = scrollY;
+        }
+    }
+
+    private static void DetachRulerOverlay(SurfaceState state)
+    {
+        var host = state.RulerOverlayHost;
+        if (host is null)
+        {
+            return;
+        }
+
+        var viewer = state.RulerOverlayViewer;
+        var content = state.RulerOverlayContent;
+        var ruler = state.RulerOverlay;
+        var decorator = state.RulerOverlayDecorator;
+
+        if (viewer is not null && ReferenceEquals(viewer.Content, host))
+        {
+            if (content is not null)
+            {
+                host.Children.Remove(content);
+                viewer.Content = content;
+            }
+            else
+            {
+                viewer.Content = null;
+            }
+        }
+        else if (viewer is not null && viewer.Content is null
+                 && content is not null && ReferenceEquals(content.Parent, host))
+        {
+            // 宿主布局被外部替换后内容仍扣在包装 Grid 里：至少把原内容还回 ScrollView。
+            host.Children.Remove(content);
+            viewer.Content = content;
+        }
+
+        if (ruler is not null)
+        {
+            if (ReferenceEquals(ruler.Parent, host))
+            {
+                host.Children.Remove(ruler);
+            }
+
+            ruler.WidthRequest = state.RulerOverlaySavedWidth;
+            ruler.HeightRequest = state.RulerOverlaySavedHeight;
+            ruler.TranslationX = state.RulerOverlaySavedTranslationX;
+            ruler.TranslationY = state.RulerOverlaySavedTranslationY;
+            ruler.HorizontalOptions = state.RulerOverlaySavedHorizontal;
+            ruler.VerticalOptions = state.RulerOverlaySavedVertical;
+            ruler.ZIndex = state.RulerOverlaySavedZIndex;
+            ruler.InputTransparent = state.RulerOverlaySavedInputTransparent;
+
+            if (decorator is Layout layout)
+            {
+                if (!ReferenceEquals(ruler.Parent, layout))
+                {
+                    TryDetachViewFromParent(ruler);
+                    layout.Children.Add(ruler);
+                }
+            }
+            else if (decorator is ContentView contentView && contentView.Content is null)
+            {
+                TryDetachViewFromParent(ruler);
+                contentView.Content = ruler;
+            }
+        }
+
+        state.RulerOverlayHost = null;
+        state.RulerOverlayContent = null;
+        state.RulerOverlayViewer = null;
+        state.RulerOverlayDecorator = null;
+        state.RulerOverlay = null;
+    }
+
+    private static bool TryDetachViewFromParent(View view)
+    {
+        switch (view.Parent)
+        {
+            case null:
+                return true;
+            case Layout layout:
+                return layout.Children.Remove(view);
+            case ContentView contentView when ReferenceEquals(contentView.Content, view):
+                contentView.Content = null;
+                return true;
+            case ContentPage page when ReferenceEquals(page.Content, view):
+                page.Content = null;
+                return true;
+            default:
+                return false;
+        }
     }
 
     private static void ApplyLayout(ContentView host, SurfaceState state)
