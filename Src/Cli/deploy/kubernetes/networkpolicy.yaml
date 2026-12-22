@@ -1,0 +1,37 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: veloxdev-cli
+  labels:
+    app.kubernetes.io/name: veloxdev-cli
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: veloxdev-cli
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Allow platform probes from the node CIDR and traffic from the ingress controller namespace.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8787
+  egress:
+    # DNS plus HTTPS to the OIDC provider / plugin NuGet feed. Tighten to the exact endpoints.
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - ports:
+        - protocol: TCP
+          port: 443

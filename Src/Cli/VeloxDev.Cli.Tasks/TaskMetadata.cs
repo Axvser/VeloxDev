@@ -46,6 +46,11 @@ public sealed record TaskMetadata
     [JsonPropertyName("requestId")]
     public string? RequestId { get; init; }
 
+    /// <summary>Authenticated principal that created the task, or <c>null</c> for workspace-owned tasks.</summary>
+    [JsonPropertyName("owner")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Owner { get; init; }
+
     /// <summary>Creation time in UTC.</summary>
     [JsonPropertyName("createdAt")]
     public DateTimeOffset CreatedAt { get; init; }
@@ -83,7 +88,8 @@ public sealed record TaskSummary(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
     long Revision,
-    string Directory);
+    string Directory,
+    string? Owner = null);
 
 /// <summary>Static JSON settings shared by every metadata read and write.</summary>
 public static class TaskJson

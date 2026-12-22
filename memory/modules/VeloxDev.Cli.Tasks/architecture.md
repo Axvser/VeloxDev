@@ -21,7 +21,7 @@
 | 类型 | 职责 |
 |---|---|
 | `TaskId` | UUIDv7 生成/校验；小写、路径安全。 |
-| `TaskMetadata` / `TaskJson` | 持久字段与 JSON 选项；`TaskPackage` / `TaskResources`。 |
+| `TaskMetadata` / `TaskJson` | 持久字段与 JSON 选项；`TaskPackage` / `TaskResources`；可选 `Owner`（null 时不写入 `.task.json`）。`TaskSummary` 带 `Owner` 供列表过滤。 |
 | `TaskLayout` | 固定目录/文件名。 |
 | `TaskPaths` | 相对路径解析、真实路径前缀检查、链接拒绝。 |
 | `AtomicFile` | 同目录临时文件 + `File.Move(overwrite)`。 |
@@ -39,6 +39,7 @@
 5. 写者必须持 `.lock`；删除/移动前必须先释放自己的锁。
 6. `source/` 不加载；`TaskImporter.CreateSnapshot` 复制并核对 `.task.json.hashes`。
 7. 任务 manifest 生成时省略 `null` 根类型；`rootType: null` 会让读取器拒绝。
+8. `owner` 是可选字段，最长 256 字符；`TaskStore.CreateOrGet(..., owner:)` 记录创建主体，`Update`/`TaskImporter.Import` 用 `with` 保留原值。
 
 ## 四、入口
 

@@ -1,0 +1,95 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: veloxdev-cli
+  labels:
+    app.kubernetes.io/name: veloxdev-cli
+spec:
+  # One writer per workspace: task metadata uses local file locks and MCP sessions live in memory.
+  # Scale by giving each tenant its own Deployment + PVC, or enable sticky sessions downstream.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: veloxdev-cli
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: veloxdev-cli
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1654
+        runAsGroup: 1654
+        fsGroup: 1654
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: veloxdev-cli
+          image: registry.example.com/veloxdev-cli:16.0.0
+          imagePullPolicy: IfNotPresent
+          args: ["mcp", "--config", "/etc/veloxdev/host.json"]
+          ports:
+            - name: http
+              containerPort: 8787
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+          volumeMounts:
+            - name: config
+              mountPath: /etc/veloxdev
+              readOnly: true
+            - name: auth
+              mountPath: /var/run/veloxdev
+              readOnly: true
+            - name: workspace
+              mountPath: /workspace
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: veloxdev-cli-config
+        - name: auth
+          secret:
+            secretName: veloxdev-cli-auth
+            defaultMode: 0400
+            items:
+              - key: token
+                path: token
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: veloxdev-cli-workspace
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi

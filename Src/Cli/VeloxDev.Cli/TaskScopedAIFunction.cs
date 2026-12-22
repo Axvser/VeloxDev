@@ -13,15 +13,24 @@ internal sealed class TaskScopedAIFunction : DelegatingAIFunction
 {
     private readonly TaskRegistry _registry;
     private readonly JsonElement _schema;
+    private readonly string _requiredScope;
     private readonly CliMetrics? _metrics;
+    private readonly CliAudit? _audit;
 
     public TaskScopedAIFunction(
-        AIFunction template, TaskRegistry registry, JsonElement schema, CliMetrics? metrics = null)
+        AIFunction template,
+        TaskRegistry registry,
+        JsonElement schema,
+        string requiredScope,
+        CliMetrics? metrics = null,
+        CliAudit? audit = null)
         : base(template)
     {
         _registry = registry;
         _schema = schema;
+        _requiredScope = requiredScope;
         _metrics = metrics;
+        _audit = audit;
     }
 
     public override JsonElement JsonSchema => _schema;
@@ -30,10 +39,15 @@ internal sealed class TaskScopedAIFunction : DelegatingAIFunction
         AIFunctionArguments arguments, CancellationToken cancellationToken)
     {
         var started = Stopwatch.GetTimestamp();
+        var principal = CliPrincipalContext.Effective;
         var ok = false;
+        string? taskId = null;
+        string? forwardedSummary = null;
+        string? error = null;
+        string response;
+
         try
         {
-            string? taskId = null;
             var forwarded = new AIFunctionArguments();
             foreach (var pair in arguments)
             {
@@ -46,18 +60,73 @@ internal sealed class TaskScopedAIFunction : DelegatingAIFunction
                 forwarded[pair.Key] = pair.Value;
             }
 
+            forwardedSummary = Summarize(forwarded);
             if (string.IsNullOrWhiteSpace(taskId))
                 throw new ArgumentException("taskId is required on every task-scoped call.");
 
-            var result = await _registry.InvokeAsync(taskId, Name, forwarded, cancellationToken)
-                .ConfigureAwait(false);
-            ok = true;
-            return result;
+            var scopeError = TaskAccess.CheckScope(principal, _requiredScope, Name);
+            if (scopeError is not null)
+            {
+                error = scopeError;
+                response = TaskAccess.Denied(scopeError);
+            }
+            else
+            {
+                var ownerError = TaskAccess.CheckTaskOwner(_registry.Store, principal, taskId);
+                if (ownerError is not null)
+                {
+                    error = ownerError;
+                    response = TaskAccess.Denied(ownerError);
+                }
+                else
+                {
+                    response = await _registry.InvokeAsync(taskId, Name, forwarded, cancellationToken)
+                        .ConfigureAwait(false);
+                    ok = true;
+                }
+            }
         }
-        finally
+        catch (Exception ex)
         {
-            _metrics?.ToolCalled(Name, Stopwatch.GetElapsedTime(started).TotalMilliseconds, ok);
+            error = ex.Message;
+            var failure = Complete(ok: false, resultChars: 0, error, taskId, forwardedSummary, principal, started);
+            if (failure is not null) throw new AuditWriteException(failure, ex);
+            throw;
         }
+
+        var auditFailure = Complete(ok, response.Length, error, taskId, forwardedSummary, principal, started);
+        return auditFailure is null
+            ? response
+            : TaskAccess.Denied("Audit log write failed: " + auditFailure);
+    }
+
+    private string? Complete(
+        bool ok, int resultChars, string? error, string? taskId, string? forwardedSummary,
+        CliPrincipal principal, long started)
+    {
+        var elapsed = Stopwatch.GetElapsedTime(started);
+        _metrics?.ToolCalled(Name, elapsed.TotalMilliseconds, ok);
+        if (_audit is null) return null;
+        try
+        {
+            _audit.ToolCall(
+                principal, Name, taskId, _requiredScope, ok, elapsed.TotalMilliseconds,
+                resultChars, forwardedSummary, error);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            CliLog.Error("audit.write-failed", ex.Message);
+            return ex.Message;
+        }
+    }
+
+    private static string? Summarize(AIFunctionArguments arguments)
+    {
+        var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var pair in arguments)
+            values[pair.Key] = ExtractString(pair.Value);
+        return JsonSerializer.Serialize(values);
     }
 
     private static string? ExtractString(object? value)
@@ -70,3 +139,6 @@ internal sealed class TaskScopedAIFunction : DelegatingAIFunction
             _ => value.ToString(),
         };
 }
+
+// 审计写入失败时的显式异常；工具调用不能静默绕过审计。
+internal sealed class AuditWriteException(string message, Exception inner) : Exception(message, inner);

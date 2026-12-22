@@ -47,3 +47,23 @@ worker 退出时 `TaskWorkerClient` 的读取可能抛 `IOException`。`TaskRegi
 ## host config 的路径相对配置文件
 
 `HostConfig.Load` 用 `Path.GetFullPath(value, directory)` 解析 `workspace`、`importRoots`、`httpTokenFile`、证书和 plugin allowlist；命令行路径仍相对 cwd。不要把配置里的相对路径按进程 cwd 解释。
+
+## 新增管理工具默认落 admin 作用域
+
+`TaskMcpHost.AdminRequiredScope` 只对 read-only 工具给 `read`、对 `CreateTask`/`CloseTask` 给 `write`，其余名称一律 `admin`。新管理工具未补映射时，只持 `read`/`write` 的令牌调用会得到 `denied`。
+
+## HTTP 模式审计默认开启且失败会让调用失败
+
+`TaskMcpHost.CreateAudit` 在 HTTP 模式默认写 `<workspace>/audit/audit.jsonl`，stdio 仅在显式 `--audit-file` 时启用。追加失败抛错，任务工具包装返回 `Audit log write failed` 结果，管理工具包装或异常路径抛 `AuditWriteException`；目标路径不可写时每个调用都会显式失败。
+
+## 非 loopback 明文 HTTP 需要 TLS 或声明受信任代理
+
+`CliOptions.Parse` 拒绝非 loopback 且无 `--http-cert`/`--http-cert-pem` 的明文绑定，除非给了 `--http-trusted-proxy`；`X-Forwarded-Proto`/`X-Forwarded-For` 只对 `TrustedProxySet` 里的 TCP 对端生效，`--strict-security` 还要求转发协议是 https。`/health`、`/ready` 跳过严格协议检查以兼容探针。
+
+## 任务列表与资源都要按属主过滤
+
+`TaskAdminTools.ListTasks`/`WorkspaceInfo` 与 `TaskResources.Tasks`/`Workspace` 各自用 `CanSee` 按 `CliPrincipalContext.Effective` 过滤；新增任务列表出口漏过滤会让非 admin 主体看到他人任务。属主检查用 `TaskAccess.CheckTaskOwner`，缺属主的任务对所有主体可见。
+
+## mTLS 客户端证书在握手阶段校验
+
+`CredentialStore.ValidateClientCertificate` 由 Kestrel 的 `ClientCertificateValidation` 调用：有显式证书列表时要求指纹命中，链校验用 `--http-client-ca` 作为自定义信任根并强制 clientAuth EKU，`RevocationMode` 为 `NoCheck`。认证阶段只按已验证证书映射主体与作用域，不重复链校验。

@@ -1,11 +1,13 @@
-using System.Diagnostics;
-using System.Net;
-using System.Security.Cryptography;
-using System.Text;
+using System.Globalization;
+using System.Reflection;
+using System.Security.Authentication;
+using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -43,14 +45,16 @@ internal static class TaskMcpHost
         var trust = PluginTrustPolicy.Create(
             options.HostOptions.PluginAllowlist, options.HostOptions.PluginSigners, options.Workspace);
         var admin = new TaskAdminTools(store, registry, options.Settings, trust);
+        using var audit = CreateAudit(options);
 
-        var management = ToolRegistrar.Create(admin, policy);
-        var taskTools = CreateTaskTools(surface, registry, policy, options.HostOptions.MaxResultChars, metrics)
+        var management = CreateAdminTools(admin, policy, store, metrics, audit);
+        var taskTools = CreateTaskTools(
+                surface, registry, policy, options.HostOptions.MaxResultChars, metrics, audit)
             .ToArray();
 
         if (options.HostOptions.Http)
         {
-            await RunHttpAsync(options, management, taskTools, metrics, store, registry, cancellationToken)
+            await RunHttpAsync(options, management, taskTools, metrics, store, registry, audit, cancellationToken)
                 .ConfigureAwait(false);
             return;
         }
@@ -73,6 +77,16 @@ internal static class TaskMcpHost
             .WithResources(new TaskResources(store, registry))
             .WithPrompts(new TaskPrompts());
         await builder.Build().RunAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static CliAudit? CreateAudit(TaskRuntimeOptions options)
+    {
+        var path = options.HostOptions.AuditFile;
+        if (string.IsNullOrWhiteSpace(path) && options.HostOptions.Http)
+            path = System.IO.Path.Combine(options.Workspace, "audit", "audit.jsonl");
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        var full = System.IO.Path.GetFullPath(path);
+        return new CliAudit(full, options.HostOptions.AuditOtlpEndpoint);
     }
 
     // 启动时只清理能拿到锁的任务：另一个 router 正打开的任务不能被删快照。
@@ -105,19 +119,59 @@ internal static class TaskMcpHost
         }
     }
 
+    private static IReadOnlyList<McpServerTool> CreateAdminTools(
+        TaskAdminTools admin,
+        ToolPolicy policy,
+        TaskStore store,
+        CliMetrics metrics,
+        CliAudit? audit)
+    {
+        var tools = new List<McpServerTool>();
+        foreach (var method in typeof(TaskAdminTools).GetMethods(BindingFlags.Public | BindingFlags.Instance))
+        {
+            var attribute = method.GetCustomAttribute<McpServerToolAttribute>();
+            if (attribute?.Name is not { Length: > 0 } name) continue;
+            if (!policy.IsAllowed(name, attribute.ReadOnly)) continue;
+            var function = AIFunctionFactory.Create(method, admin, name);
+            var wrapped = new AuthorizedAIFunction(
+                function, name, AdminRequiredScope(name, attribute.ReadOnly), store, metrics, audit);
+            tools.Add(McpServerTool.Create(wrapped, new McpServerToolCreateOptions
+            {
+                ReadOnly = attribute.ReadOnly,
+                Destructive = attribute.Destructive,
+                OpenWorld = attribute.OpenWorld,
+                Idempotent = attribute.Idempotent,
+            }));
+        }
+
+        return tools;
+    }
+
+    private static string AdminRequiredScope(string name, bool readOnly)
+    {
+        if (readOnly) return ToolScopes.Read;
+        return name switch
+        {
+            "CreateTask" or "CloseTask" => ToolScopes.Write,
+            _ => ToolScopes.Admin,
+        };
+    }
+
     private static IEnumerable<McpServerTool> CreateTaskTools(
         TaskToolSurface surface,
         TaskRegistry registry,
         ToolPolicy policy,
         int maxResultChars,
-        CliMetrics metrics)
+        CliMetrics metrics,
+        CliAudit? audit)
     {
         foreach (var descriptor in surface.Tools)
         {
             if (!policy.IsAllowed(descriptor.Name, descriptor.PolicyReadOnly)) continue;
 
             var function = new TaskScopedAIFunction(
-                descriptor.Function, registry, TaskToolCatalog.AddTaskId(descriptor.InputSchema), metrics);
+                descriptor.Function, registry, TaskToolCatalog.AddTaskId(descriptor.InputSchema),
+                TaskAccess.RequiredScope(descriptor.ReadOnly, descriptor.OpenWorld), metrics, audit);
             McpServerTool tool = McpServerTool.Create(function, new McpServerToolCreateOptions
             {
                 ReadOnly = descriptor.ReadOnly,
@@ -173,43 +227,67 @@ internal static class TaskMcpHost
         CliMetrics metrics,
         TaskStore store,
         TaskRegistry registry,
+        CliAudit? audit,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(options.HostOptions.HttpToken))
-            throw new CliUsageException("--http requires a bearer token.");
-
-        var certificate = HttpHosting.LoadCertificate(options.HostOptions);
-        var scheme = certificate is null ? "http" : "https";
+        using var credentials = await CredentialStore.CreateAsync(options.HostOptions, cancellationToken)
+            .ConfigureAwait(false);
+        var trustedProxies = TrustedProxySet.Parse(options.HostOptions.HttpTrustedProxies);
+        var certificateProvider = options.HostOptions.HttpUsesHttps
+            ? new ReloadingCertificateProvider(options.HostOptions)
+            : null;
+        var scheme = certificateProvider is null ? "http" : "https";
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls(
             $"{scheme}://{FormatHost(options.HostOptions.HttpHost)}:{options.HostOptions.HttpPort}");
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
+            kestrel.AddServerHeader = false;
             kestrel.Limits.MaxRequestBodySize = options.HostOptions.HttpMaxBodyBytes;
-            if (certificate is not null)
-                kestrel.ConfigureHttpsDefaults(https => https.ServerCertificate = certificate);
+            if (certificateProvider is not null)
+            {
+                kestrel.ConfigureHttpsDefaults(https =>
+                {
+                    https.ServerCertificateSelector = (_, _) => certificateProvider.Current;
+                    https.SslProtocols = options.HostOptions.HttpTlsMinVersion == "1.3"
+                        ? SslProtocols.Tls13
+                        : SslProtocols.Tls12 | SslProtocols.Tls13;
+                    if (credentials.RequiresClientCertificate)
+                    {
+                        https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
+                        https.ClientCertificateValidation = (cert, chain, errors) =>
+                            cert is not null && credentials.ValidateClientCertificate(cert, chain, errors);
+                    }
+                });
+            }
         });
         builder.Logging.ClearProviders();
         builder.Logging.SetMinimumLevel(ToMicrosoftLevel(options.HostOptions.LogLevel));
         builder.Logging.AddConsole(console => console.LogToStandardErrorThreshold = LogLevel.Trace);
 
-        if (options.HostOptions.HttpRateLimit > 0)
+        builder.Services.AddRateLimiter(rateLimiter =>
         {
-            builder.Services.AddRateLimiter(rateLimiter =>
+            rateLimiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            if (options.HostOptions.HttpRateLimit > 0)
             {
-                rateLimiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-                rateLimiter.AddPolicy("mcp", context => RateLimitPartition.GetFixedWindowLimiter(
-                    HttpHosting.RemoteIp(context),
-                    _ => new FixedWindowRateLimiterOptions
-                    {
-                        PermitLimit = options.HostOptions.HttpRateLimit,
-                        Window = TimeSpan.FromMinutes(1),
-                        QueueLimit = 0,
-                        AutoReplenishment = true,
-                    }));
-            });
-        }
+                rateLimiter.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+                {
+                    var key = context.Items[HttpHosting.PrincipalItemKey] is CliPrincipal principal
+                        ? "p:" + principal.Subject
+                        : "ip:" + HttpHosting.ClientIp(context, trustedProxies);
+                    return RateLimitPartition.GetFixedWindowLimiter(
+                        "mcp:" + key,
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = options.HostOptions.HttpRateLimit,
+                            Window = TimeSpan.FromMinutes(1),
+                            QueueLimit = 0,
+                            AutoReplenishment = true,
+                        });
+                });
+            }
+        });
 
         var version = typeof(TaskMcpHost).Assembly.GetName().Version?.ToString() ?? "0.0.0";
         var mcp = builder.Services
@@ -227,11 +305,32 @@ internal static class TaskMcpHost
         var app = builder.Build();
         var readiness = new ReadinessState();
         app.Lifetime.ApplicationStopping.Register(() => readiness.Ready = false);
+        var failureLimiter = new AuthFailureLimiter(
+            options.HostOptions.HttpAuthMaxFailures,
+            TimeSpan.FromSeconds(options.HostOptions.HttpAuthFailureWindowSeconds));
 
-        if (options.HostOptions.HttpRateLimit > 0)
-            app.UseRateLimiter();
+        app.Use(async (context, next) =>
+        {
+            var secure = HttpHosting.IsSecure(context, trustedProxies);
+            context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            context.Response.Headers["Cache-Control"] = "no-store";
+            context.Response.Headers["Referrer-Policy"] = "no-referrer";
+            if (secure)
+                context.Response.Headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
 
-        var expected = Encoding.UTF8.GetBytes("Bearer " + options.HostOptions.HttpToken);
+            if (options.HostOptions.StrictSecurity
+                && !IsLoopbackHost(options.HostOptions.HttpHost)
+                && !HttpHosting.IsPublicPath(context.Request.Path)
+                && !secure)
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                await context.Response.WriteAsJsonAsync(new { error = "https_required" });
+                return;
+            }
+
+            await next();
+        });
+
         app.Use(async (context, next) =>
         {
             if (HttpHosting.IsPublicPath(context.Request.Path))
@@ -240,18 +339,55 @@ internal static class TaskMcpHost
                 return;
             }
 
-            var actual = Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString());
-            if (actual.Length != expected.Length ||
-                !CryptographicOperations.FixedTimeEquals(actual, expected))
+            var ip = HttpHosting.ClientIp(context, trustedProxies).ToString();
+            if (failureLimiter.IsBlocked(ip, out var retryAfter))
             {
+                context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                context.Response.Headers.RetryAfter =
+                    Math.Ceiling(retryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+                await context.Response.WriteAsJsonAsync(new { error = "too_many_authentication_failures" });
+                return;
+            }
+
+            var principal = credentials.Authenticate(context, out var reason);
+            if (principal is null)
+            {
+                failureLimiter.Record(ip);
+                if (audit is not null)
+                {
+                    try { audit.AuthFailure(reason, ip, context.Request.Path, context.Request.Method); }
+                    catch (Exception ex) { CliLog.Error("audit.write-failed", ex.Message); }
+                }
+
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                context.Response.Headers.WWWAuthenticate = "Bearer";
+                context.Response.Headers.WWWAuthenticate = "Bearer realm=\"veloxdev\", error=\"invalid_token\"";
                 await context.Response.WriteAsync("Unauthorized. Send Authorization: Bearer <token>.");
                 return;
             }
 
-            await next();
+            if (context.Request.Path.Equals("/metrics", StringComparison.OrdinalIgnoreCase)
+                && !principal.HasScope(ToolScopes.Read))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsJsonAsync(new { error = "insufficient_scope", required = ToolScopes.Read });
+                return;
+            }
+
+            failureLimiter.Reset(ip);
+            context.Items[HttpHosting.PrincipalItemKey] = principal;
+            CliPrincipalContext.Current = principal;
+            try
+            {
+                await next();
+            }
+            finally
+            {
+                CliPrincipalContext.Current = null;
+            }
         });
+
+        if (options.HostOptions.HttpRateLimit > 0)
+            app.UseRateLimiter();
 
         app.MapGet("/health", () => Results.Json(new { status = "ok" }));
         app.MapGet("/ready", () => readiness.Ready
@@ -260,9 +396,7 @@ internal static class TaskMcpHost
         app.MapGet("/metrics", () => Results.Text(
             metrics.RenderPrometheus(), "text/plain; version=0.0.4; charset=utf-8"));
 
-        var mcpEndpoint = app.MapMcp();
-        if (options.HostOptions.HttpRateLimit > 0)
-            mcpEndpoint.RequireRateLimiting("mcp");
+        app.MapMcp();
 
         if (options.HostOptions.HttpTokenArgumentSupplied)
         {
@@ -271,10 +405,21 @@ internal static class TaskMcpHost
                 "--http-token is visible in the process list; prefer --http-token-file or VELOXDEV_MCP_TOKEN.");
         }
 
+        if (options.HostOptions.HttpCertPasswordArgumentSupplied)
+        {
+            CliLog.Warn(
+                "http.cert-password-on-command-line",
+                "--http-cert-password is visible in the process list; prefer --http-cert-password-file or VELOXDEV_HTTP_CERT_PASSWORD.");
+        }
+
         Console.Error.WriteLine(
             $"VeloxDev.Cli task MCP: {scheme}://{FormatHost(options.HostOptions.HttpHost)}:{options.HostOptions.HttpPort}/");
         await app.RunAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    private static bool IsLoopbackHost(string host)
+        => host is "127.0.0.1" or "::1" or "[::1]"
+           || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase);
 
     private static string FormatHost(string host)
         => host.Contains(':') && !host.StartsWith('[') ? $"[{host}]" : host;

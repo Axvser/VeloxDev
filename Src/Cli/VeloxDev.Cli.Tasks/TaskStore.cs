@@ -71,7 +71,8 @@ public sealed class TaskStore
                     metadata.CreatedAt,
                     metadata.UpdatedAt,
                     metadata.Revision,
-                    directory));
+                    directory,
+                    metadata.Owner));
             }
             catch (TaskStoreException ex)
             {
@@ -120,13 +121,15 @@ public sealed class TaskStore
     /// <param name="archiveJson">Initial archive document.</param>
     /// <param name="manifestJson">Initial sidecar manifest document.</param>
     /// <param name="rootType">Optional concrete tree type.</param>
+    /// <param name="owner">Authenticated principal that owns the task, or <c>null</c> for a workspace-owned task.</param>
     public TaskMetadata Create(
         string description,
         string? requestId,
         string archiveJson,
         string manifestJson,
-        string? rootType = null)
-        => CreateOrGet(description, requestId, archiveJson, manifestJson, rootType).Metadata;
+        string? rootType = null,
+        string? owner = null)
+        => CreateOrGet(description, requestId, archiveJson, manifestJson, rootType, owner).Metadata;
 
     /// <summary>Creates a task, or returns the existing one when <paramref name="requestId"/> already exists.</summary>
     public (TaskMetadata Metadata, bool Created) CreateOrGet(
@@ -134,7 +137,8 @@ public sealed class TaskStore
         string? requestId,
         string archiveJson,
         string manifestJson,
-        string? rootType = null)
+        string? rootType = null,
+        string? owner = null)
     {
         var trimmed = NormalizeDescription(description);
         using var createLock = TaskLock.Acquire(
@@ -176,6 +180,7 @@ public sealed class TaskStore
                     UpdatedAt = now,
                     Revision = 0,
                     RootType = rootType,
+                    Owner = string.IsNullOrWhiteSpace(owner) ? null : owner.Trim(),
                     Hashes = new Dictionary<string, string>(StringComparer.Ordinal)
                     {
                         [TaskLayout.ArchiveRelativePath] = HashFile(archivePath),
@@ -315,6 +320,8 @@ public sealed class TaskStore
             throw new TaskMetadataException(path, $"id '{metadata.Id}' does not match its directory.");
         if (string.IsNullOrWhiteSpace(metadata.Description) || metadata.Description.Length > MaxDescriptionLength)
             throw new TaskMetadataException(path, "the description is empty or too long.");
+        if (metadata.Owner is { Length: > 256 } or { Length: 0 })
+            throw new TaskMetadataException(path, "the owner is empty or too long.");
 
         TaskPaths.ResolveInside(directory, metadata.Archive, "Archive");
         foreach (var assembly in metadata.Resources.Assemblies)

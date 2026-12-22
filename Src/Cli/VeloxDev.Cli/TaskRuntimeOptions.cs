@@ -219,6 +219,36 @@ internal sealed record TaskRuntimeOptions(
             arguments.Add(tokenFile);
         }
 
+        if (config.HttpTokenSubject is { } tokenSubject)
+        {
+            arguments.Add("--http-token-subject");
+            arguments.Add(tokenSubject);
+        }
+
+        if (config.HttpCredentialsFile is { } credentialsFile)
+        {
+            arguments.Add("--http-credentials-file");
+            arguments.Add(credentialsFile);
+        }
+
+        if (config.HttpAuthMaxFailures is { } maxFailures)
+        {
+            arguments.Add("--http-auth-max-failures");
+            arguments.Add(maxFailures.ToString(CultureInfo.InvariantCulture));
+        }
+
+        if (config.HttpAuthFailureWindowSeconds is { } failureWindow)
+        {
+            arguments.Add("--http-auth-failure-window-seconds");
+            arguments.Add(failureWindow.ToString(CultureInfo.InvariantCulture));
+        }
+
+        foreach (var proxy in config.HttpTrustedProxies)
+        {
+            arguments.Add("--http-trusted-proxy");
+            arguments.Add(proxy);
+        }
+
         if (config.HttpMaxBodyBytes is { } maxBody)
         {
             arguments.Add("--http-max-body-bytes");
@@ -243,6 +273,12 @@ internal sealed record TaskRuntimeOptions(
             arguments.Add(certPassword);
         }
 
+        if (config.HttpCertPasswordFile is { } certPasswordFile)
+        {
+            arguments.Add("--http-cert-password-file");
+            arguments.Add(certPasswordFile);
+        }
+
         if (config.HttpCertPem is { } certPem)
         {
             arguments.Add("--http-cert-pem");
@@ -253,6 +289,66 @@ internal sealed record TaskRuntimeOptions(
         {
             arguments.Add("--http-key-pem");
             arguments.Add(keyPem);
+        }
+
+        if (config.HttpTlsMinVersion is { } tlsMin)
+        {
+            arguments.Add("--http-tls-min-version");
+            arguments.Add(tlsMin);
+        }
+
+        if (config.HttpClientCa is { } clientCa)
+        {
+            arguments.Add("--http-client-ca");
+            arguments.Add(clientCa);
+        }
+
+        foreach (var thumbprint in config.HttpClientCertThumbprints)
+        {
+            arguments.Add("--http-client-cert");
+            arguments.Add(thumbprint);
+        }
+
+        if (config.HttpClientScopes is { } clientScopes)
+        {
+            arguments.Add("--http-client-scopes");
+            arguments.Add(clientScopes);
+        }
+
+        if (config.OidcIssuer is { } oidcIssuer)
+        {
+            arguments.Add("--oidc-issuer");
+            arguments.Add(oidcIssuer);
+        }
+
+        if (config.OidcAudience is { } oidcAudience)
+        {
+            arguments.Add("--oidc-audience");
+            arguments.Add(oidcAudience);
+        }
+
+        if (config.OidcJwks is { } oidcJwks)
+        {
+            arguments.Add("--oidc-jwks");
+            arguments.Add(oidcJwks);
+        }
+
+        if (config.OidcScopePrefix is { } oidcScopePrefix)
+        {
+            arguments.Add("--oidc-scope-prefix");
+            arguments.Add(oidcScopePrefix);
+        }
+
+        if (config.AuditFile is { } auditFile)
+        {
+            arguments.Add("--audit-file");
+            arguments.Add(auditFile);
+        }
+
+        if (config.AuditOtlpEndpoint is { } auditOtlp)
+        {
+            arguments.Add("--audit-otlp-endpoint");
+            arguments.Add(auditOtlp);
         }
 
         if (config.LogLevel is { } logLevel)

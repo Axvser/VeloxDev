@@ -52,13 +52,29 @@ internal sealed class CliOptions
           --http-host <host>             Default 127.0.0.1.
           --http-port <n>                Default 8787.
           --http-token <token>           Bearer token; prefer --http-token-file.
-          --http-token-file <path>       First non-empty line is the token.
+          --http-token-file <path>       First non-empty line is the token (reloaded when it changes).
+          --http-token-subject <name>    Subject recorded for the legacy single token (default "default").
+          --http-credentials-file <path> JSON with scoped tokens and/or client-certificate identities.
           --http-max-body-bytes <n>      Default 4194304.
-          --http-rate-limit <n>          Requests per minute per IP; 0 = off.
-          --http-cert <pfx>              PKCS#12 certificate; enables HTTPS.
-          --http-cert-password <pwd>
+          --http-rate-limit <n>          Requests per minute per principal/IP (default 600; 0 = off).
+          --http-auth-max-failures <n>   Failed logins per IP before temporary refusal (default 10).
+          --http-auth-failure-window-seconds <n>  Failure window (default 60).
+          --http-trusted-proxy <ip|cidr> Repeatable; peer trusted for X-Forwarded-For/Proto.
+          --http-cert <pfx>              PKCS#12 certificate; enables HTTPS (reloaded on change).
+          --http-cert-password <pwd>     Prefer --http-cert-password-file or VELOXDEV_HTTP_CERT_PASSWORD.
+          --http-cert-password-file <path> First non-empty line is the PFX password.
           --http-cert-pem <pem>          PEM chain; requires --http-key-pem.
           --http-key-pem <key>
+          --http-tls-min-version <1.2|1.3>  Minimum TLS version (default 1.2).
+          --http-client-ca <pem>         Require client certificates chained to this CA (mTLS).
+          --http-client-cert <sha256>    Repeatable; allowed client certificate SHA-256 thumbprint.
+          --http-client-scopes <list>    Scopes granted to CA-only client certificates.
+          --oidc-issuer <url>            OIDC issuer for JWT bearer authentication.
+          --oidc-audience <aud>          Required JWT audience.
+          --oidc-jwks <url>              Optional explicit JWKS URL (else discovery).
+          --oidc-scope-prefix <prefix>   Scope claim prefix (default "veloxdev:").
+          --audit-file <path>            Append-only JSON Lines audit log (HTTP default <workspace>/audit/audit.jsonl).
+          --audit-otlp-endpoint <url>    Optional OTLP/HTTP JSON logs endpoint (for example .../v1/logs).
           --log-level <level>            trace | debug | info | warn | error (default warn).
           --log-format <format>          text | json (default text).
 
@@ -130,12 +146,35 @@ internal sealed class CliOptions
     /// <summary>Whether <c>--http-token</c> appeared on the command line, even if a file or env var won precedence.</summary>
     public bool HttpTokenArgumentSupplied { get; private set; }
     public int HttpMaxBodyBytes { get; private set; } = 4 * 1024 * 1024;
-    public int HttpRateLimit { get; private set; }
+    public int HttpRateLimit { get; private set; } = 600;
     public string? HttpCert { get; private set; }
     public string? HttpCertPassword { get; private set; }
+    public string? HttpCertPasswordFile { get; private set; }
+    public bool HttpCertPasswordArgumentSupplied { get; private set; }
     public string? HttpCertPem { get; private set; }
     public string? HttpKeyPem { get; private set; }
+    public string HttpTlsMinVersion { get; private set; } = "1.2";
     public bool HttpUsesHttps => HttpCert is not null || HttpCertPem is not null;
+    public string? HttpCredentialsFile { get; private set; }
+    public string HttpTokenSubject { get; private set; } = "default";
+    public string? HttpClientCa { get; private set; }
+    public List<string> HttpClientCertThumbprints { get; } = [];
+    public string HttpClientScopes { get; private set; } = "read,write,execute,admin";
+    public List<string> HttpTrustedProxies { get; } = [];
+    public int HttpAuthMaxFailures { get; private set; } = 10;
+    public int HttpAuthFailureWindowSeconds { get; private set; } = 60;
+    public string? OidcIssuer { get; private set; }
+    public string? OidcAudience { get; private set; }
+    public string? OidcJwks { get; private set; }
+    public string? OidcScopePrefix { get; private set; } = "veloxdev:";
+    public string? AuditOtlpEndpoint { get; private set; }
+
+    public bool HasHttpAuthentication =>
+        !string.IsNullOrWhiteSpace(HttpToken)
+        || !string.IsNullOrWhiteSpace(HttpCredentialsFile)
+        || !string.IsNullOrWhiteSpace(OidcIssuer)
+        || !string.IsNullOrWhiteSpace(HttpClientCa)
+        || HttpClientCertThumbprints.Count > 0;
     public bool Force { get; private set; }
     public bool NodeResult { get; private set; }
     public string? OutputTree { get; private set; }
@@ -302,12 +341,70 @@ internal sealed class CliOptions
                     break;
                 case "--http-cert-password":
                     options.HttpCertPassword = Value();
+                    options.HttpCertPasswordArgumentSupplied = true;
+                    break;
+                case "--http-cert-password-file":
+                    options.HttpCertPasswordFile = Value();
                     break;
                 case "--http-cert-pem":
                     options.HttpCertPem = Value();
                     break;
                 case "--http-key-pem":
                     options.HttpKeyPem = Value();
+                    break;
+                case "--http-tls-min-version":
+                    var tlsMin = Value();
+                    if (tlsMin is not ("1.2" or "1.3"))
+                        throw new CliUsageException("--http-tls-min-version expects 1.2 or 1.3.");
+                    options.HttpTlsMinVersion = tlsMin;
+                    break;
+                case "--http-credentials-file":
+                    options.HttpCredentialsFile = Value();
+                    break;
+                case "--http-token-subject":
+                    var tokenSubject = Value();
+                    if (string.IsNullOrWhiteSpace(tokenSubject))
+                        throw new CliUsageException("--http-token-subject cannot be empty.");
+                    options.HttpTokenSubject = tokenSubject.Trim();
+                    break;
+                case "--http-client-ca":
+                    options.HttpClientCa = Value();
+                    break;
+                case "--http-client-cert":
+                    options.HttpClientCertThumbprints.Add(CredentialFile.NormalizeThumbprint(Value()));
+                    break;
+                case "--http-client-scopes":
+                    var clientScopes = Value();
+                    ToolScopes.ParseList(clientScopes, emptyMeansAll: true); // 提前校验名称。
+                    options.HttpClientScopes = clientScopes;
+                    break;
+                case "--http-trusted-proxy":
+                    options.HttpTrustedProxies.Add(Value());
+                    break;
+                case "--http-auth-max-failures":
+                    options.HttpAuthMaxFailures = ParseInt(Value(), name);
+                    if (options.HttpAuthMaxFailures < 1)
+                        throw new CliUsageException("--http-auth-max-failures must be at least 1.");
+                    break;
+                case "--http-auth-failure-window-seconds":
+                    options.HttpAuthFailureWindowSeconds = ParseInt(Value(), name);
+                    if (options.HttpAuthFailureWindowSeconds < 1)
+                        throw new CliUsageException("--http-auth-failure-window-seconds must be at least 1.");
+                    break;
+                case "--oidc-issuer":
+                    options.OidcIssuer = Value();
+                    break;
+                case "--oidc-audience":
+                    options.OidcAudience = Value();
+                    break;
+                case "--oidc-jwks":
+                    options.OidcJwks = Value();
+                    break;
+                case "--oidc-scope-prefix":
+                    options.OidcScopePrefix = Value();
+                    break;
+                case "--audit-otlp-endpoint":
+                    options.AuditOtlpEndpoint = Value();
                     break;
                 case "--force":
                     options.Force = true;
@@ -438,14 +535,33 @@ internal sealed class CliOptions
             options.HttpTokenSource = options.HttpTokenFromConfig ? HttpTokenSource.Config : HttpTokenSource.Argument;
         }
 
-        if (options.Http && string.IsNullOrWhiteSpace(options.HttpToken) && options.Mode != "doctor")
+        if (!string.IsNullOrWhiteSpace(options.HttpCertPasswordFile))
+        {
+            var passwordFile = Path.GetFullPath(options.HttpCertPasswordFile);
+            if (!File.Exists(passwordFile))
+                throw new CliUsageException($"--http-cert-password-file was not found: {passwordFile}");
+            options.HttpCertPassword = SecretFiles.ReadFirstNonEmptyLine(passwordFile)
+                ?? throw new CliUsageException($"--http-cert-password-file contains no non-empty line: {passwordFile}");
+        }
+        else if (string.IsNullOrWhiteSpace(options.HttpCertPassword)
+                 && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("VELOXDEV_HTTP_CERT_PASSWORD")))
+        {
+            options.HttpCertPassword = Environment.GetEnvironmentVariable("VELOXDEV_HTTP_CERT_PASSWORD");
+        }
+
+        if (options.Http && !options.HasHttpAuthentication && options.Mode != "doctor")
             throw new CliUsageException(
-                "--http requires a bearer token: pass --http-token-file or --http-token, or set VELOXDEV_MCP_TOKEN.");
+                "--http requires an authentication mechanism: --http-token-file, --http-token, VELOXDEV_MCP_TOKEN, --http-credentials-file, OIDC (--oidc-issuer/--oidc-audience) or a client certificate.");
 
         // Only an explicit --restore has anything to verify, so the implied flag cannot trip the
         // "--verify-package-signatures requires --restore" rule above.
         if (options.StrictSecurity && options.Restore)
             options.VerifyPackageSignatures = true;
+
+        // 非 loopback 明文 HTTP 一律拒绝；TLS 终止由受信任代理承担时必须显式声明代理地址。
+        if (options.Http && !options.HttpUsesHttps && !IsLoopbackHost(options.HttpHost) && options.HttpTrustedProxies.Count == 0)
+            throw new CliUsageException(
+                "Binding a non-loopback address over plain HTTP requires HTTPS (--http-cert/--http-cert-pem) or --http-trusted-proxy for a TLS-terminating proxy.");
 
         if (options.StrictSecurity)
         {
@@ -453,7 +569,11 @@ internal sealed class CliOptions
                 throw new CliUsageException(
                     "--strict-security refuses --http-token on the command line; use --http-token-file or VELOXDEV_MCP_TOKEN.");
 
-            if (options.Http && !options.HttpUsesHttps && !IsLoopbackHost(options.HttpHost))
+            if (options.Http && options.HttpCertPasswordArgumentSupplied)
+                throw new CliUsageException(
+                    "--strict-security refuses --http-cert-password on the command line; use --http-cert-password-file or VELOXDEV_HTTP_CERT_PASSWORD.");
+
+            if (options.Http && !options.HttpUsesHttps && !IsLoopbackHost(options.HttpHost) && options.HttpTrustedProxies.Count == 0)
                 throw new CliUsageException(
                     "--strict-security requires HTTPS (--http-cert or --http-cert-pem/--http-key-pem) when binding a non-loopback host.");
         }
@@ -475,10 +595,13 @@ internal sealed class CliOptions
     {
         var hasHttpOptions = options.HttpCert is not null || options.HttpCertPem is not null
             || options.HttpKeyPem is not null || options.HttpCertPassword is not null
-            || options.HttpTokenFile is not null;
+            || options.HttpCertPasswordFile is not null
+            || options.HttpTokenFile is not null || options.HttpCredentialsFile is not null
+            || options.HttpClientCa is not null || options.HttpClientCertThumbprints.Count > 0
+            || options.HttpTrustedProxies.Count > 0;
         if (!options.Http && hasHttpOptions)
             throw new CliUsageException(
-                "--http-cert, --http-cert-pem, --http-key-pem, --http-cert-password and --http-token-file require --http.");
+                "--http-cert, --http-cert-pem, --http-key-pem, --http-cert-password, --http-cert-password-file, --http-credentials-file, --http-client-ca, --http-client-cert, --http-trusted-proxy and --http-token-file require --http.");
 
         if (options.HttpCert is not null && options.HttpCertPem is not null)
             throw new CliUsageException("Pass either --http-cert (PKCS#12) or --http-cert-pem/--http-key-pem, not both.");
@@ -489,8 +612,42 @@ internal sealed class CliOptions
         if (options.HttpKeyPem is not null && options.HttpCertPem is null)
             throw new CliUsageException("--http-key-pem requires --http-cert-pem.");
 
-        if (options.HttpCertPassword is not null && options.HttpCert is null)
-            throw new CliUsageException("--http-cert-password requires --http-cert.");
+        if ((options.HttpCertPassword is not null || options.HttpCertPasswordFile is not null) && options.HttpCert is null)
+            throw new CliUsageException("--http-cert-password and --http-cert-password-file require --http-cert.");
+
+        if (options.HttpTrustedProxies.Count > 0)
+            TrustedProxySet.Parse(options.HttpTrustedProxies);
+
+        var hasOidc = options.OidcIssuer is not null || options.OidcAudience is not null || options.OidcJwks is not null;
+        if (hasOidc)
+        {
+            if (!options.Http)
+                throw new CliUsageException("OIDC options require --http.");
+            if (string.IsNullOrWhiteSpace(options.OidcIssuer) || string.IsNullOrWhiteSpace(options.OidcAudience))
+                throw new CliUsageException("OIDC authentication requires both --oidc-issuer and --oidc-audience.");
+            JwtAuthenticator.ValidateSecureUri(options.OidcIssuer, "OIDC issuer");
+            if (!string.IsNullOrWhiteSpace(options.OidcJwks))
+                JwtAuthenticator.ValidateSecureUri(options.OidcJwks, "OIDC JWKS");
+        }
+
+        if (options.HttpCredentialsFile is not null)
+        {
+            var credentialPath = Path.GetFullPath(options.HttpCredentialsFile);
+            if (!File.Exists(credentialPath))
+                throw new CliUsageException($"--http-credentials-file was not found: {credentialPath}");
+        }
+
+        if (options.HttpClientCa is not null)
+        {
+            var caPath = Path.GetFullPath(options.HttpClientCa);
+            if (!File.Exists(caPath))
+                throw new CliUsageException($"--http-client-ca was not found: {caPath}");
+        }
+
+        if (options.AuditOtlpEndpoint is not null
+            && (!Uri.TryCreate(options.AuditOtlpEndpoint, UriKind.Absolute, out var otlp)
+                || (otlp.Scheme != Uri.UriSchemeHttp && otlp.Scheme != Uri.UriSchemeHttps)))
+            throw new CliUsageException("--audit-otlp-endpoint must be an absolute http(s) URL.");
     }
 
     private static void AddToolName(List<string> target, string value, string option)
