@@ -25,10 +25,10 @@ namespace VeloxDev.Generators.Base
         /// equality — true for the two floating-point types, unwrapping <see cref="Nullable{T}"/>.
         /// </summary>
         /// <remarks>
-        /// 浮点的相等对字节一无所知：`(-0.0).Equals(0.0)` 与 `NaN.Equals(NaN)` 都为真。生成器原来用
-        /// `Object.Equals` 判「没变」，于是字段已经握着 `+0.0` 时赋 `-0.0` 会被当成没变、直接 return —— 符号
-        /// 永远进不去，回写出来就差一个字节（`-0.0` 变 `0.0`）。两个类型都用
-        /// <c>BitConverter.DoubleToInt64Bits</c> 比：它接 `float` 时按值拓宽，符号保得住，不同 NaN 也仍然不同。
+        /// 浮点的相等对字节一无所知：`(-0.0).Equals(0.0)` 与 `NaN.Equals(NaN)` 都为真。若用值相等判「没变」，
+        /// 字段已经握着 `+0.0` 时赋 `-0.0` 会被当成没变、直接 return —— 符号永远进不去，回写出来就差一个字节
+        /// （`-0.0` 变 `0.0`）。两个类型都用 <c>BitConverter.DoubleToInt64Bits</c> 比：它接 `float` 时按值拓宽，
+        /// 符号保得住，不同 NaN 也仍然不同。
         /// </remarks>
         internal static bool IsFloatingPointType(ITypeSymbol typeSymbol)
         {
@@ -39,6 +39,43 @@ namespace VeloxDev.Generators.Base
             }
 
             return type.SpecialType is SpecialType.System_Double or SpecialType.System_Single;
+        }
+
+        /// <summary>
+        /// Whether the setter's "unchanged" test can use the language's <c>==</c> operator directly.
+        /// </summary>
+        /// <remarks>
+        /// Primitives, enums, decimals and strings compare with the same equality contract as
+        /// <see cref="object.Equals(object?, object?)"/> without boxing either operand. Anything else goes through
+        /// <see cref="System.Collections.Generic.EqualityComparer{T}.Default"/> so an <c>IEquatable&lt;T&gt;</c>
+        /// implementation is reached without boxing.
+        /// </remarks>
+        internal static bool UsesDirectValueEquality(ITypeSymbol typeSymbol)
+        {
+            var type = typeSymbol;
+            if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } named)
+            {
+                type = named.TypeArguments[0];
+            }
+
+            if (type.TypeKind == TypeKind.Enum)
+            {
+                return true;
+            }
+
+            return type.SpecialType is
+                SpecialType.System_Boolean or
+                SpecialType.System_Char or
+                SpecialType.System_SByte or
+                SpecialType.System_Byte or
+                SpecialType.System_Int16 or
+                SpecialType.System_UInt16 or
+                SpecialType.System_Int32 or
+                SpecialType.System_UInt32 or
+                SpecialType.System_Int64 or
+                SpecialType.System_UInt64 or
+                SpecialType.System_Decimal or
+                SpecialType.System_String;
         }
 
         public static class Filters
@@ -440,6 +477,7 @@ namespace VeloxDev.Generators.Base
                 PropertyName = fieldAnalizer.PropertyName;
                 IsNullable = fieldAnalizer.IsNullable;
                 IsFloatingPoint = Analizer.IsFloatingPointType(fieldAnalizer.Symbol.Type);
+                UseDirectEquality = Analizer.UsesDirectValueEquality(fieldAnalizer.Symbol.Type);
                 IsFromField = true;
                 ShouldEmitField = false;
                 HasGetter = true;
@@ -461,6 +499,7 @@ namespace VeloxDev.Generators.Base
                 PropertyName = propertyAnalizer.PropertyName;
                 IsNullable = propertyAnalizer.IsNullable;
                 IsFloatingPoint = Analizer.IsFloatingPointType(propertyAnalizer.Symbol.Type);
+                UseDirectEquality = Analizer.UsesDirectValueEquality(propertyAnalizer.Symbol.Type);
                 IsFromField = false;
                 ShouldEmitField = true;
                 HasGetter = propertyAnalizer.HasGetter;
@@ -483,6 +522,8 @@ namespace VeloxDev.Generators.Base
             public bool IsNullable { get; private set; }
             /// <summary>Gets whether the setter's "unchanged" test must compare bit patterns; see <see cref="Analizer.IsFloatingPointType"/>.</summary>
             public bool IsFloatingPoint { get; private set; }
+            /// <summary>Gets whether the setter's "unchanged" test uses the language <c>==</c> operator.</summary>
+            public bool UseDirectEquality { get; private set; }
             /// <summary>Gets whether this factory was built from a field rather than a partial property.</summary>
             public bool IsFromField { get; private set; }
             /// <summary>
@@ -521,11 +562,18 @@ namespace VeloxDev.Generators.Base
 
             /// <summary>
             /// Controls how the setter body is generated:
-            /// <see cref="SetterMode.Default"/> — direct field set with Object.Equals check.
+            /// <see cref="SetterMode.Default"/> — direct field set with a value-equality check.
             /// <see cref="SetterMode.FrameworkSetProperty"/> — delegates to <c>SetProperty(ref T, T, string)</c>.
             /// <see cref="SetterMode.FrameworkRaiseAndSet"/> — ReactiveUI's <c>RaiseAndSetIfChanged(ref T, T, string)</c>.
             /// </summary>
             public SetterMode FrameworkSetterMode { get; set; } = SetterMode.Default;
+
+            /// <summary>Gets or sets whether a base type supplies the real <c>OnCollectionChanged</c> observer.</summary>
+            public bool HasBaseCollectionNotificationInfrastructure { get; set; }
+            /// <summary>Gets or sets whether the owning type is sealed, allowing the handler's exact-type path to skip the runtime type check.</summary>
+            public bool OwnerIsSealed { get; set; }
+            /// <summary>Gets or sets the fully qualified owning type used by the handler's exact-type check.</summary>
+            public string OwnerTypeDisplay { get; set; } = string.Empty;
 
             /// <summary>Gets or sets the body lines emitted while the property value is changing.</summary>
             public List<string> SetteringBody { get; set; } = [];
@@ -535,16 +583,21 @@ namespace VeloxDev.Generators.Base
             /// <summary>
         /// The full setter body lines, resolved according to <see cref="FrameworkSetterMode"/>.
         /// </summary>
-        // "值没变" 的判据。浮点必须比位模式（理由见 Analizer.IsFloatingPointType）—— 用 Object.Equals 时
-        // `-0.0` 会被当成「和 +0.0 一样」而丢掉符号。可空的那种两头都要有值才算相等。
+        // "值没变" 的判据。浮点必须比位模式（理由见 Analizer.IsFloatingPointType）—— 常规值相等会把
+        // `-0.0` 当成「和 +0.0 一样」而丢掉符号。可空的那种两头都要有值才算相等。
         private string EqualityComparison()
         {
-            if (!IsFloatingPoint) return $"global::System.Object.Equals({SourceName}, value)";
+            if (IsFloatingPoint)
+            {
+                const string bits = "global::System.BitConverter.DoubleToInt64Bits";
+                return IsNullable
+                    ? $"{SourceName}.HasValue == value.HasValue && (!{SourceName}.HasValue || {bits}({SourceName}.Value) == {bits}(value.Value))"
+                    : $"{bits}({SourceName}) == {bits}(value)";
+            }
 
-            const string bits = "global::System.BitConverter.DoubleToInt64Bits";
-            return IsNullable
-                ? $"{SourceName}.HasValue == value.HasValue && (!{SourceName}.HasValue || {bits}({SourceName}.Value) == {bits}(value.Value))"
-                : $"{bits}({SourceName}) == {bits}(value)";
+            if (UseDirectEquality) return $"{SourceName} == value";
+
+            return $"global::System.Collections.Generic.EqualityComparer<{FullTypeName}>.Default.Equals({SourceName}, value)";
         }
 
         public List<string> GetSetterBodyLines()
@@ -920,6 +973,94 @@ namespace VeloxDev.Generators.Base
                     ? $"{RETRACT}            foreach (var _slotItem in Enumerate{PropertyName}Items(e.NewItems))\n{RETRACT}            {{\n{RETRACT}                OnSlotComponentAdded(_slotItem);\n{RETRACT}            }}"
                     : string.Empty;
 
+                                var exactBody = $$"""
+                    switch (e.Action)
+                    {
+                        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Add when e.NewItems is not null:
+                            OnItemAddedTo{{PropertyName}}(Enumerate{{PropertyName}}Items(e.NewItems));
+                            break;
+                        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Remove when e.OldItems is not null:
+                            OnItemRemovedFrom{{PropertyName}}(Enumerate{{PropertyName}}Items(e.OldItems));
+                            break;
+                        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Replace:
+                            if (e.OldItems is not null)
+                            {
+                                OnItemRemovedFrom{{PropertyName}}(Enumerate{{PropertyName}}Items(e.OldItems));
+                            }
+                            if (e.NewItems is not null)
+                            {
+                                OnItemAddedTo{{PropertyName}}(Enumerate{{PropertyName}}Items(e.NewItems));
+                            }
+                            break;
+                        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Move when e.NewItems is not null:
+                            OnItemMovedIn{{PropertyName}}(Enumerate{{PropertyName}}Items(e.NewItems));
+                            break;
+                        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Reset:
+                            OnItemsResetIn{{PropertyName}}();
+                            break;
+                    }
+                    """;
+                var originalBody = $$"""
+                    var oldItems = e.OldItems is null ? null : Enumerate{{PropertyName}}Items(e.OldItems);
+                    var newItems = e.NewItems is null ? null : Enumerate{{PropertyName}}Items(e.NewItems);
+                    OnCollectionChanged(nameof({{PropertyName}}), e, oldItems, newItems);
+                    switch (e.Action)
+                    {
+                        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Add when e.NewItems is not null:
+                            {{slotLifecycleAdd}}
+                            OnItemAddedTo{{PropertyName}}(Enumerate{{PropertyName}}Items(e.NewItems));
+                            break;
+                        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Remove when e.OldItems is not null:
+                            {{slotLifecycleRemove}}
+                            OnItemRemovedFrom{{PropertyName}}(Enumerate{{PropertyName}}Items(e.OldItems));
+                            break;
+                        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Replace:
+                            if (e.OldItems is not null)
+                            {
+                                {{slotLifecycleReplaceRemove}}
+                                OnItemRemovedFrom{{PropertyName}}(Enumerate{{PropertyName}}Items(e.OldItems));
+                            }
+                            if (e.NewItems is not null)
+                            {
+                                {{slotLifecycleReplaceAdd}}
+                                OnItemAddedTo{{PropertyName}}(Enumerate{{PropertyName}}Items(e.NewItems));
+                            }
+                            break;
+                        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Move when e.NewItems is not null:
+                            OnItemMovedIn{{PropertyName}}(Enumerate{{PropertyName}}Items(e.NewItems));
+                            break;
+                        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Reset:
+                            OnItemsResetIn{{PropertyName}}();
+                            break;
+                    }
+                    """;
+                var canUseExactTypePath = !HasBaseCollectionNotificationInfrastructure
+                    && string.IsNullOrEmpty(slotLifecycleAdd)
+                    && string.IsNullOrEmpty(slotLifecycleRemove)
+                    && string.IsNullOrEmpty(slotLifecycleReplaceRemove)
+                    && string.IsNullOrEmpty(slotLifecycleReplaceAdd);
+                string collectionBody;
+                if (!canUseExactTypePath)
+                {
+                    collectionBody = originalBody;
+                }
+                else if (OwnerIsSealed)
+                {
+                    collectionBody = exactBody;
+                }
+                else
+                {
+                    collectionBody = $$"""
+                        if (this.GetType() != typeof({{OwnerTypeDisplay}}))
+                        {
+                            {{originalBody}}
+                            return;
+                        }
+
+                        {{exactBody}}
+                        """;
+                }
+
                 return handlerCache + "\n" + $$"""
                     {{RETRACT}}private static {{itemParameterType}} Enumerate{{PropertyName}}Items({{NonNullableFullTypeName}} collection)
                     {{RETRACT}}{
@@ -931,38 +1072,7 @@ namespace VeloxDev.Generators.Base
                     {{RETRACT}}}
                     {{RETRACT}}private void On{{PropertyName}}CollectionChanged(object? sender, global::System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
                     {{RETRACT}}{
-                    {{RETRACT}}    var oldItems = e.OldItems is null ? null : Enumerate{{PropertyName}}Items(e.OldItems);
-                    {{RETRACT}}    var newItems = e.NewItems is null ? null : Enumerate{{PropertyName}}Items(e.NewItems);
-                    {{RETRACT}}    OnCollectionChanged(nameof({{PropertyName}}), e, oldItems, newItems);
-                    {{RETRACT}}    switch (e.Action)
-                    {{RETRACT}}    {
-                    {{RETRACT}}        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Add when e.NewItems is not null:
-                    {{slotLifecycleAdd}}
-                    {{RETRACT}}            OnItemAddedTo{{PropertyName}}(Enumerate{{PropertyName}}Items(e.NewItems));
-                    {{RETRACT}}            break;
-                    {{RETRACT}}        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Remove when e.OldItems is not null:
-                    {{slotLifecycleRemove}}
-                    {{RETRACT}}            OnItemRemovedFrom{{PropertyName}}(Enumerate{{PropertyName}}Items(e.OldItems));
-                    {{RETRACT}}            break;
-                    {{RETRACT}}        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Replace:
-                    {{RETRACT}}            if (e.OldItems is not null)
-                    {{RETRACT}}            {
-                    {{slotLifecycleReplaceRemove}}
-                    {{RETRACT}}                OnItemRemovedFrom{{PropertyName}}(Enumerate{{PropertyName}}Items(e.OldItems));
-                    {{RETRACT}}            }
-                    {{RETRACT}}            if (e.NewItems is not null)
-                    {{RETRACT}}            {
-                    {{slotLifecycleReplaceAdd}}
-                    {{RETRACT}}                OnItemAddedTo{{PropertyName}}(Enumerate{{PropertyName}}Items(e.NewItems));
-                    {{RETRACT}}            }
-                    {{RETRACT}}            break;
-                    {{RETRACT}}        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Move when e.NewItems is not null:
-                    {{RETRACT}}            OnItemMovedIn{{PropertyName}}(Enumerate{{PropertyName}}Items(e.NewItems));
-                    {{RETRACT}}            break;
-                    {{RETRACT}}        case global::System.Collections.Specialized.NotifyCollectionChangedAction.Reset:
-                    {{RETRACT}}            OnItemsResetIn{{PropertyName}}();
-                    {{RETRACT}}            break;
-                    {{RETRACT}}    }
+                    {{collectionBody}}
                     {{RETRACT}}}
                     {{RETRACT}}partial void OnItemAddedTo{{PropertyName}}({{itemParameterType}} items);
                     {{RETRACT}}partial void OnItemRemovedFrom{{PropertyName}}({{itemParameterType}} items);
@@ -1029,7 +1139,7 @@ namespace VeloxDev.Generators.Base
     /// </summary>
     public enum SetterMode
     {
-        /// <summary>Direct field assignment with <c>Object.Equals</c> equality check.</summary>
+        /// <summary>Direct field assignment with a value-equality check.</summary>
         Default,
         /// <summary>Delegates to <c>SetProperty&lt;T&gt;(ref T, T, string)</c> (CommunityToolkit.Mvvm, Prism).</summary>
         FrameworkSetProperty,

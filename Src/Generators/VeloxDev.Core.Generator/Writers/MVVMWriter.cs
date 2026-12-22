@@ -44,11 +44,19 @@ namespace VeloxDev.Generators.Writers
             _isWorkflowComponentOrBase = HasWorkflowAttributeInHierarchy(namedTypeSymbol);
             _isWorkflowNodeComponentOrBase = HasWorkflowNodeAttributeInHierarchy(namedTypeSymbol);
             IsWorkflowComponent = HasWorkflowAttribute(namedTypeSymbol);
+            ReadMVVMConfig(namedTypeSymbol);
+            ReadAutoProperties(namedTypeSymbol);
             ConfigurePropertyNotificationInfrastructure(namedTypeSymbol);
             _hasBaseCollectionNotificationInfrastructure = CheckBaseClassForCollectionInfrastructure(namedTypeSymbol);
             _hasBaseWorkflowSlotInfrastructure = CheckBaseClassForWorkflowSlotInfrastructure(namedTypeSymbol);
-            ReadMVVMConfig(namedTypeSymbol);
-            ReadAutoProperties(namedTypeSymbol);
+
+            var ownerTypeDisplay = namedTypeSymbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            foreach (var factory in MVVMProperties.Concat(AutoProperties))
+            {
+                factory.HasBaseCollectionNotificationInfrastructure = _hasBaseCollectionNotificationInfrastructure;
+                factory.OwnerIsSealed = namedTypeSymbol.IsSealed;
+                factory.OwnerTypeDisplay = ownerTypeDisplay;
+            }
         }
 
         // ── 框架感知检测 ──
@@ -446,14 +454,18 @@ namespace VeloxDev.Generators.Writers
                 eventArgsType,
                 eventSymbol,
                 generateEvent);
+            var cacheFields = ShouldCacheNotificationArguments(isChanging, eventSymbol, generateEvent)
+                ? BuildNotificationCacheFields(isChanging)
+                : string.Empty;
             var methodModifier = symbol.IsSealed ? string.Empty : "virtual ";
-
-            return $$"""
+            var method = $$"""
                 public {{methodModifier}}void {{methodName}}(string propertyName)
                 {
                     {{body}}
                 }
                 """;
+
+            return string.IsNullOrEmpty(cacheFields) ? method : cacheFields + "\n" + method;
         }
 
         private string BuildNotificationMethodBody(
@@ -468,7 +480,26 @@ namespace VeloxDev.Generators.Writers
                 (eventSymbol != null &&
                  SymbolEqualityComparer.Default.Equals(eventSymbol.ContainingType, symbol)))
             {
-                return $"{eventName}?.Invoke(this, new {eventArgsType}(propertyName));";
+                if (!ShouldCacheNotificationArguments(isChanging, eventSymbol, generateEvent))
+                {
+                    return $"{eventName}?.Invoke(this, new {eventArgsType}(propertyName));";
+                }
+
+                var fieldPrefix = isChanging ? "__veloxPropertyChangingArgs" : "__veloxPropertyChangedArgs";
+                var builder = new StringBuilder();
+                builder.AppendLine($"var handler = {eventName};");
+                builder.AppendLine("if (handler is null) return;");
+                builder.AppendLine("switch (propertyName)");
+                builder.AppendLine("{");
+                var index = 0;
+                foreach (var propertyName in NotificationPropertyNames())
+                {
+                    builder.AppendLine($"    case \"{propertyName}\": handler.Invoke(this, {fieldPrefix}{index}); break;");
+                    index++;
+                }
+                builder.AppendLine($"    default: handler.Invoke(this, new {eventArgsType}(propertyName)); break;");
+                builder.Append("}");
+                return builder.ToString();
             }
 
             var methodName = isChanging ? "OnPropertyChanging" : "OnPropertyChanged";
@@ -496,6 +527,43 @@ namespace VeloxDev.Generators.Writers
             }
 
             return string.Empty;
+        }
+
+        private List<string> NotificationPropertyNames()
+        {
+            var names = new List<string>();
+            var seen = new HashSet<string>(System.StringComparer.Ordinal);
+            foreach (var property in MVVMProperties.Concat(AutoProperties))
+            {
+                if (seen.Add(property.PropertyName))
+                {
+                    names.Add(property.PropertyName);
+                }
+            }
+            return names;
+        }
+
+        private bool ShouldCacheNotificationArguments(bool isChanging, IEventSymbol? eventSymbol, bool generateEvent)
+            => NotificationPropertyNames().Count > 0 &&
+               (generateEvent ||
+                (eventSymbol != null &&
+                 SymbolEqualityComparer.Default.Equals(eventSymbol.ContainingType, Symbol)));
+
+        private string BuildNotificationCacheFields(bool isChanging)
+        {
+            var fieldPrefix = isChanging ? "__veloxPropertyChangingArgs" : "__veloxPropertyChangedArgs";
+            var eventArgsType = isChanging
+                ? "global::System.ComponentModel.PropertyChangingEventArgs"
+                : "global::System.ComponentModel.PropertyChangedEventArgs";
+            var builder = new StringBuilder();
+            var index = 0;
+            foreach (var propertyName in NotificationPropertyNames())
+            {
+                builder.AppendLine(
+                    $"private static readonly {eventArgsType} {fieldPrefix}{index} = new {eventArgsType}(\"{propertyName}\");");
+                index++;
+            }
+            return builder.ToString().TrimEnd();
         }
 
         private static bool HasAttributeInHierarchy(INamedTypeSymbol symbol, string fullyQualifiedName)

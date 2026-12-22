@@ -52,7 +52,7 @@ public class CommandEventArgs(
     /// Virtual so that <see cref="CommandEventArgs{TParam, TResult}"/> can hand back its own typed argument.
     /// Reading it through this member boxes a value type; reading the subclass's typed member does not.
     /// </remarks>
-    public virtual object? Parameter { get; } = parameter;
+    public virtual object? Parameter => parameter;
 
     /// <summary>The failure that ended the execution, on <see cref="CommandEventType.Failed"/> only.</summary>
     public Exception? Exception { get; } = ex;
@@ -78,20 +78,68 @@ public class CommandEventArgs(
     /// </remarks>
     internal CancellationTokenSource? TakeCts() => Interlocked.Exchange(ref _cts, null);
 
-    // 等结果的槽，只有 ExecuteAndWaitAsync 会挂上它。With() 产生的副本不带 —— 副本不该能收尾。
-    internal TaskCompletionSource<CommandCompletion>? Completion { get; set; }
+    // 等结果的槽，只有等待型入口会挂上它；泛型子类与这里共用同一个槽，省一个引用字段。
+    // With() 产生的副本不带 —— 副本不该能收尾。
+    private object? _completionSlot;
 
-    private int _cancelReported;
+    internal TaskCompletionSource<CommandCompletion>? Completion
+    {
+        get => _completionSlot as TaskCompletionSource<CommandCompletion>;
+        set => _completionSlot = value;
+    }
 
-    // 首次声明者胜，用来让一次执行只报一条 Canceled。理由见 VeloxCommand.RaiseCanceled。
-    internal bool TryMarkCancelReported() => Interlocked.Exchange(ref _cancelReported, 1) == 0;
+    internal object? CompletionSlot
+    {
+        get => _completionSlot;
+        set => _completionSlot = value;
+    }
 
-    private int _finished;
+    // 终态所有权：低两位记唯一的终态事件（0=未定），高位记 Canceled 是否已经投递。
+    // 终态只能有一个声明者，杜绝 Canceled 晚于 Completed 或在终态事件上互相覆盖。
+    private const int TerminalMask = 3;
+    private const int TerminalCanceled = 3;
+    private const int CancelEmittedFlag = 4;
+    private const int TypedParameterFlag = 8;
+    private int _terminalState;
 
-    // 体已结束、终态事件就要发出：此刻的 Interrupt/Clear 不该再给这次执行补一条 Canceled。
-    internal bool TryMarkFinished() => Interlocked.Exchange(ref _finished, 1) == 0;
+    // 泛型子类是否有类型化参数：塞进终态字的常量位，避免为布尔字段多占一个对齐槽。
+    internal void MarkTypedParameter() => _terminalState |= TypedParameterFlag;
 
-    internal bool IsFinished => Volatile.Read(ref _finished) == 1;
+    internal bool HasTypedParameter => (Volatile.Read(ref _terminalState) & TypedParameterFlag) != 0;
+
+    internal bool TryClaimTerminal(CommandEventType type)
+    {
+        var terminal = type switch
+        {
+            CommandEventType.Completed => 1,
+            CommandEventType.Failed => 2,
+            CommandEventType.Canceled => TerminalCanceled,
+            _ => 0,
+        };
+
+        if (terminal == 0)
+            return false;
+
+        var expected = Volatile.Read(ref _terminalState) & TypedParameterFlag;
+        return Interlocked.CompareExchange(ref _terminalState, expected | terminal, expected) == expected;
+    }
+
+    internal bool IsFinished => (Volatile.Read(ref _terminalState) & TerminalMask) != 0;
+
+    internal bool IsCancelClaimed => (Volatile.Read(ref _terminalState) & TerminalMask) == TerminalCanceled;
+
+    internal void MarkCancelEmitted()
+    {
+        int current, updated;
+        do
+        {
+            current = Volatile.Read(ref _terminalState);
+            updated = current | CancelEmittedFlag;
+        }
+        while (Interlocked.CompareExchange(ref _terminalState, updated, current) != current);
+    }
+
+    internal bool IsCancelEmitted => (Volatile.Read(ref _terminalState) & CancelEmittedFlag) != 0;
 
     // 恰好收尾一次。没有等的人在时是空操作。
     internal void Complete(CommandOutcome outcome, Exception? exception, object? result = null)
