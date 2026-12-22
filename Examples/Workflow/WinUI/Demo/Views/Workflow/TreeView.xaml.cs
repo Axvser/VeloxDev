@@ -944,8 +944,7 @@ namespace Demo.Views
                 {
                     Title = "Agent · 操作确认",
                     Content = bodyPanel,
-                    PrimaryButtonText = "仅同意一次",
-                    SecondaryButtonText = "本次会话始终同意",
+                    PrimaryButtonText = "允许",
                     CloseButtonText = "拒绝",
                     DefaultButton = ContentDialogButton.Close,
                     XamlRoot = this.XamlRoot,

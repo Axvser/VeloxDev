@@ -231,7 +231,7 @@ internal static class AgentDialogs
         var result = AgentConfirmationResult.Deny;
         var denyBtn = MakeActionButton("拒绝", DenyBg, DenyFg, DenyFg);
         denyBtn.Click += (_, _) => { result = AgentConfirmationResult.Deny; win.Close(); };
-        var onceBtn = MakeActionButton("仅同意一次", OptionBg, AccentBlue, AccentBlue);
+        var onceBtn = MakeActionButton("允许", OptionBg, AccentBlue, AccentBlue);
         onceBtn.Click += (_, _) => { result = AgentConfirmationResult.AllowOnce; win.Close(); };
 
         var btnRow = new StackPanel
