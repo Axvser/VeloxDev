@@ -2845,9 +2845,8 @@ public sealed class WorkflowSurfaceBehavior
         private bool IsMinimapPoint(DrawingPointF point)
         {
             if (Minimap is not { IsVisible: true } minimap) return false;
-            var local = minimap.PointFromSurface(new PointF(point.X, point.Y));
-            return local.X >= 0f && local.Y >= 0f
-                && local.X <= minimap.Bounds.Width && local.Y <= minimap.Bounds.Height;
+            return minimap is WorkflowMinimapOverlay overlay
+                && overlay.ContainsSurfacePoint(new PointF(point.X, point.Y));
         }
 
         public void OnPreviewPressed(object? sender, VisualPointerEventArgs args)

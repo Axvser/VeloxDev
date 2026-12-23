@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using Easel;
@@ -237,6 +237,13 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
 
         RefreshPipelineSettings();
         return _pipeline.HitTest(point.X, point.Y);
+    }
+
+    /// <summary>Whether the minimap's drawn rectangle contains a point given in surface coordinates.</summary>
+    internal bool ContainsSurfacePoint(PointF surfacePoint)
+    {
+        var local = PointFromSurface(surfacePoint);
+        return HitTestContent(local);
     }
 
     /// <inheritdoc />
