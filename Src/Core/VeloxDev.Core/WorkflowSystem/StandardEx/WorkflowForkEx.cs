@@ -80,65 +80,115 @@ public static class WorkflowForkEx
     }
 
     /// <summary>
-    /// Forks an explicit set of nodes into the region described by <paramref name="destination"/>.
+    /// Forks the nodes in <paramref name="group"/> translated by <paramref name="offset"/> in the canvas-local frame.
     /// </summary>
-    /// <param name="tree">The tree to copy from and into.</param>
-    /// <param name="nodes">The nodes to copy; nodes outside this set are ignored even when they lie inside its bounds.</param>
-    /// <param name="destination">The destination region; its origin minus the selected nodes' bounds origin is the translation.</param>
+    /// <param name="group">The node group to copy.</param>
+    /// <param name="offset">The canvas-local translation applied to every copied node.</param>
     /// <param name="factory">
     /// The factory used to create the cloned nodes, slots and links; <see langword="null"/> uses
     /// <see cref="DefaultComponentFactory"/>.
     /// </param>
     /// <returns>The cloned nodes and the internal links copied between them.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="tree"/> or <paramref name="nodes"/> is <see langword="null"/>.</exception>
+    /// <remarks>
+    /// Only nodes in the group that are still attached to its tree and have finite geometry are copied. Links are
+    /// copied only when both endpoints are copied. Each copy keeps its relative position and source layer. The
+    /// group margin is part of the group bounding box on both sides of the translation, so the copied content moves
+    /// by exactly <paramref name="offset"/> and the margin does not add spacing. One fork is one undoable step.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="group"/> or <paramref name="offset"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="offset"/> has a NaN or infinite component.</exception>
     /// <exception cref="WorkflowSnapshotException">
     /// A selected component has no archive writer, cannot be serialized, or the fragment cannot be restored.
     /// </exception>
     public static WorkflowForkResult Fork(
-        this ITreeComponent tree,
-        IReadOnlyList<INodeComponent> nodes,
-        Viewport destination,
+        this NodeGroup group,
+        Offset offset,
         IComponentFactory? factory = null)
     {
-        if (tree is null) throw new ArgumentNullException(nameof(tree));
-        if (nodes is null) throw new ArgumentNullException(nameof(nodes));
-
-        var wanted = new HashSet<INodeComponent>(WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
-        for (var i = 0; i < nodes.Count; i++)
+        if (group is null) throw new ArgumentNullException(nameof(group));
+        if (offset is null) throw new ArgumentNullException(nameof(offset));
+        if (!IsFinite(offset.Horizontal) || !IsFinite(offset.Vertical))
         {
-            var node = nodes[i];
-            if (node is not null) wanted.Add(node);
+            throw new ArgumentOutOfRangeException(nameof(offset), offset, "Offset components must be finite.");
         }
 
-        var sourceNodes = new List<INodeComponent>();
-        var seen = new HashSet<INodeComponent>(WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
-        double minX = double.PositiveInfinity;
-        double minY = double.PositiveInfinity;
-        double maxX = double.NegativeInfinity;
-        double maxY = double.NegativeInfinity;
-        foreach (var node in tree.Nodes)
+        if (!TryCreateGroupSource(group, out var sourceNodes, out var source))
         {
-            if (node is null || !wanted.Contains(node) || !seen.Add(node)) continue;
-
-            var anchor = node.Anchor;
-            var size = node.Size;
-            if (!IsFinite(anchor.Horizontal) || !IsFinite(anchor.Vertical)
-                || !IsFinite(size.Width) || !IsFinite(size.Height))
-            {
-                continue;
-            }
-
-            sourceNodes.Add(node);
-            minX = Math.Min(minX, anchor.Horizontal);
-            minY = Math.Min(minY, anchor.Vertical);
-            maxX = Math.Max(maxX, anchor.Horizontal + size.Width);
-            maxY = Math.Max(maxY, anchor.Vertical + size.Height);
+            return new WorkflowForkResult([], []);
         }
 
-        if (sourceNodes.Count == 0) return new WorkflowForkResult([], []);
+        var destination = new Viewport(
+            source.Horizontal + offset.Horizontal,
+            source.Vertical + offset.Vertical,
+            source.Width,
+            source.Height);
+        return ForkNodes(group.Tree, sourceNodes, source, destination, factory);
+    }
 
-        var source = new Viewport(minX, minY, maxX - minX, maxY - minY);
-        return ForkNodes(tree, sourceNodes, source, destination, factory);
+    /// <summary>
+    /// Forks the nodes in <paramref name="group"/> with the group bounding box top-left corner at <paramref name="topLeft"/>.
+    /// </summary>
+    /// <param name="group">The node group to copy.</param>
+    /// <param name="topLeft">
+    /// The canvas-local top-left corner of the copied group's bounds including its margin; <see cref="Anchor.Layer"/> is
+    /// ignored.
+    /// </param>
+    /// <param name="factory">
+    /// The factory used to create the cloned nodes, slots and links; <see langword="null"/> uses
+    /// <see cref="DefaultComponentFactory"/>.
+    /// </param>
+    /// <returns>The cloned nodes and the internal links copied between them.</returns>
+    /// <remarks>
+    /// The top-left corner is the expanded group bounding box, so copied content starts <see cref="NodeGroup.Margin"/>
+    /// to the right and below <paramref name="topLeft"/> in canvas-local units. Copied nodes keep their source
+    /// layers; <paramref name="topLeft"/> contributes coordinates only. One fork is one undoable step.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="group"/> or <paramref name="topLeft"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="topLeft"/> has a NaN or infinite coordinate.</exception>
+    /// <exception cref="WorkflowSnapshotException">
+    /// A selected component has no archive writer, cannot be serialized, or the fragment cannot be restored.
+    /// </exception>
+    public static WorkflowForkResult Fork(
+        this NodeGroup group,
+        Anchor topLeft,
+        IComponentFactory? factory = null)
+    {
+        if (group is null) throw new ArgumentNullException(nameof(group));
+        if (topLeft is null) throw new ArgumentNullException(nameof(topLeft));
+        if (!IsFinite(topLeft.Horizontal) || !IsFinite(topLeft.Vertical))
+        {
+            throw new ArgumentOutOfRangeException(nameof(topLeft), topLeft, "Anchor coordinates must be finite.");
+        }
+
+        if (!TryCreateGroupSource(group, out var sourceNodes, out var source))
+        {
+            return new WorkflowForkResult([], []);
+        }
+
+        var destination = new Viewport(topLeft.Horizontal, topLeft.Vertical, source.Width, source.Height);
+        return ForkNodes(group.Tree, sourceNodes, source, destination, factory);
+    }
+
+    private static bool TryCreateGroupSource(
+        NodeGroup group,
+        out List<INodeComponent> sourceNodes,
+        out Viewport source)
+    {
+        sourceNodes = group.CollectAttachedWithGeometry();
+        source = Viewport.Empty;
+        if (sourceNodes.Count == 0) return false;
+        if (!NodeGroup.TryGetContentBounds(sourceNodes, out var minX, out var minY, out var maxX, out var maxY))
+        {
+            sourceNodes.Clear();
+            return false;
+        }
+
+        source = new Viewport(
+            minX - group.Margin,
+            minY - group.Margin,
+            maxX - minX + group.Margin * 2d,
+            maxY - minY + group.Margin * 2d);
+        return true;
     }
 
     private static WorkflowForkResult ForkNodes(

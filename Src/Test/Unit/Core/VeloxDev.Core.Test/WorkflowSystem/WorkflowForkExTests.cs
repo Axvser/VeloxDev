@@ -55,7 +55,8 @@ public class WorkflowForkExTests
         c.Anchor = new Anchor(60, 30, 0);
         c.Size = new Size(40, 30);
 
-        var result = tree.Fork(new INodeComponent[] { a, b }, new Viewport(1000, 500, 0, 0));
+        var group = tree.SelectGroup(new INodeComponent[] { a, b });
+        var result = group.Fork(new Anchor(1000, 500));
 
         Assert.AreEqual(2, result.Nodes.Count);
         Assert.AreEqual(1, result.Links.Count);
