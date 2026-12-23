@@ -28,8 +28,8 @@ public partial class WorkflowView : ContentView
     private bool _layoutRefreshPending;
     private NodeSelectionViewModel? _boundNodeSelection;
 #if WINDOWS
-    private Microsoft.UI.Xaml.UIElement? _nativeCanvas;
-    private Microsoft.UI.Xaml.Input.RightTappedEventHandler? _nativeCanvasRightTapped;
+    private Microsoft.UI.Xaml.UIElement? _nativeRightTapHost;
+    private Microsoft.UI.Xaml.Input.RightTappedEventHandler? _nativeRightTapHandler;
 #endif
 
     // ── Node tool tree (drag a tool onto the canvas to create a node) ─────
@@ -86,7 +86,7 @@ public partial class WorkflowView : ContentView
         AbsoluteLayout.SetLayoutFlags(NodeSelectionFrame, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
         AbsoluteLayout.SetLayoutFlags(NodeSelectionMarquee, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
 #if WINDOWS
-        PART_Canvas.HandlerChanged += OnCanvasHandlerChanged;
+        PART_SurfaceBorder.HandlerChanged += OnRightTapHostHandlerChanged;
         _nativePressedHandler = OnNativePointerPressed;
         _nativeMovedHandler = OnNativePointerMoved;
         _nativeReleasedHandler = OnNativePointerReleased;
@@ -707,24 +707,26 @@ public partial class WorkflowView : ContentView
     }
 
 #if WINDOWS
-    private void OnCanvasHandlerChanged(object? sender, EventArgs e)
+    private void OnRightTapHostHandlerChanged(object? sender, EventArgs e)
     {
-        var next = PART_Canvas.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement;
-        if (ReferenceEquals(next, _nativeCanvas)) return;
+        var next = PART_SurfaceBorder.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement;
+        if (ReferenceEquals(next, _nativeRightTapHost)) return;
 
-        if (_nativeCanvas is not null && _nativeCanvasRightTapped is not null)
-            _nativeCanvas.RemoveHandler(Microsoft.UI.Xaml.UIElement.RightTappedEvent, _nativeCanvasRightTapped);
+        if (_nativeRightTapHost is not null && _nativeRightTapHandler is not null)
+            _nativeRightTapHost.RemoveHandler(Microsoft.UI.Xaml.UIElement.RightTappedEvent, _nativeRightTapHandler);
 
-        _nativeCanvas = next;
-        if (_nativeCanvas is null) return;
+        _nativeRightTapHost = next;
+        if (_nativeRightTapHost is null) return;
 
-        _nativeCanvasRightTapped ??= OnNativeCanvasRightTapped;
-        _nativeCanvas.AddHandler(Microsoft.UI.Xaml.UIElement.RightTappedEvent, _nativeCanvasRightTapped, true);
+        // 画布随负象限内容平移，负的画布局部坐标落在画布自身 bounds 之外；右键要挂在覆盖整个视口的表面边框上才收得到。
+        _nativeRightTapHandler ??= OnNativeCanvasRightTapped;
+        _nativeRightTapHost.AddHandler(Microsoft.UI.Xaml.UIElement.RightTappedEvent, _nativeRightTapHandler, true);
     }
 
     private void OnNativeCanvasRightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
     {
         if (PART_Canvas.Handler?.PlatformView is not Microsoft.UI.Xaml.UIElement canvas) return;
+        if (Handler?.PlatformView is not Microsoft.UI.Xaml.FrameworkElement host) return;
         var point = e.GetPosition(canvas);
         var tree = _workflowViewModel;
 
@@ -761,7 +763,8 @@ public partial class WorkflowView : ContentView
         };
         menu.Items.Add(fork);
 
-        menu.ShowAt(canvas, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point });
+        // 画布随滚动与负象限内容平移，画布局部坐标可能为负；以根视图为锚点才能把菜单放到指针处。
+        menu.ShowAt(host, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = e.GetPosition(host) });
         e.Handled = true;
     }
 #endif
