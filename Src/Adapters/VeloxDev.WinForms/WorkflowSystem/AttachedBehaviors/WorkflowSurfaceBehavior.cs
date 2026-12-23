@@ -624,6 +624,45 @@ public sealed class WorkflowSurfaceBehavior
         return true;
     }
 
+    /// <summary>
+    /// Routes a host-level pointer press into the tree's input route. Use it when the host forwards a press
+    /// that started outside the surface subtree (for example on a tool palette in the same workbench).
+    /// </summary>
+    public static void RouteHostPointerPressed(VisualElement root, VisualPointerEventArgs args)
+    {
+        if (ResolveState(root) is not { } state)
+        {
+            return;
+        }
+
+        state.PointerPosition = args.Position;
+        RoutePressed(state, args.Position, args);
+    }
+
+    /// <summary>Routes a host-level pointer move into the tree's input route at the host's client coordinates.</summary>
+    public static void RouteHostPointerMoved(VisualElement root, VisualPointerEventArgs args)
+    {
+        if (ResolveState(root) is not { } state)
+        {
+            return;
+        }
+
+        state.PointerPosition = args.Position;
+        RouteMoved(state, args.Position, args);
+    }
+
+    /// <summary>Routes a host-level pointer release into the tree's input route at the host's client coordinates.</summary>
+    public static void RouteHostPointerReleased(VisualElement root, VisualPointerEventArgs args)
+    {
+        if (ResolveState(root) is not { } state)
+        {
+            return;
+        }
+
+        state.PointerPosition = args.Position;
+        RouteReleased(state, args.Position, args);
+    }
+
     // 根级重载按「视觉根 -> 控制器 -> 宿主 -> 状态」解析；没有附着时调用方走各自的默认值。
     private static VisualHost? ResolveHost(VisualElement root)
         => root is not null && Controllers.TryGetValue(root, out var controller) ? controller.Host : null;

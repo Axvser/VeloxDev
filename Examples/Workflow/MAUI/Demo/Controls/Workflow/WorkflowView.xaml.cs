@@ -1,4 +1,4 @@
-﻿using Demo.ViewModels;
+using Demo.ViewModels;
 using Demo.ViewModels.Workflow.Helper;
 using Demo.Workflow;
 using Microsoft.Maui.Dispatching;
@@ -26,6 +26,23 @@ public partial class WorkflowView : ContentView
     private TreeViewModel _workflowViewModel = new();
     private readonly WorkflowElementCatalog _elements = new();
     private bool _layoutRefreshPending;
+
+    // ── Node tool tree (drag a tool onto the canvas to create a node) ─────
+    private NodeToolboxViewModel? _hookedToolbox;
+    private bool _toolboxPointerActive;
+    private readonly List<(Border Row, NodeToolItem Item)> _toolRows = [];
+#if WINDOWS
+    private Microsoft.UI.Xaml.UIElement? _nativeRoot;
+    private Microsoft.UI.Xaml.Input.PointerEventHandler? _nativePressedHandler;
+    private Microsoft.UI.Xaml.Input.PointerEventHandler? _nativeMovedHandler;
+    private Microsoft.UI.Xaml.Input.PointerEventHandler? _nativeReleasedHandler;
+    private Microsoft.UI.Xaml.Input.PointerEventHandler? _nativeCanceledHandler;
+    private Microsoft.UI.Xaml.Input.PointerEventHandler? _nativeCaptureLostHandler;
+    private Microsoft.UI.Xaml.Input.PointerEventHandler? _nativeExitedHandler;
+    private readonly Dictionary<object, NodeToolItem> _toolRowByPlatform =
+        new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Border, object> _toolRowPlatform = [];
+#endif
 
     private bool _syncingElementSelection;
     private WorkflowElementKind _elementKind = WorkflowElementKind.Node;
@@ -58,6 +75,23 @@ public partial class WorkflowView : ContentView
         ShowInspectorPage("properties");
         SelectMainTab("canvas");
         MinimapToggle.IsToggled = PART_MinimapOverlay.IsMinimapVisible;
+
+        AbsoluteLayout.SetLayoutFlags(ToolDropGhost, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
+#if WINDOWS
+        _nativePressedHandler = OnNativePointerPressed;
+        _nativeMovedHandler = OnNativePointerMoved;
+        _nativeReleasedHandler = OnNativePointerReleased;
+        _nativeCanceledHandler = OnNativePointerCanceled;
+        _nativeCaptureLostHandler = OnNativePointerCaptureLost;
+        _nativeExitedHandler = OnNativePointerExited;
+        HandlerChanged += OnRootHandlerChanged;
+#else
+        var rootPointer = new PointerGestureRecognizer();
+        rootPointer.PointerMoved += OnFallbackPointerMoved;
+        rootPointer.PointerReleased += OnFallbackPointerReleased;
+        rootPointer.PointerExited += OnFallbackPointerExited;
+        GestureRecognizers.Add(rootPointer);
+#endif
     }
 
     // ── Shell: panels, tabs, activity bar ───────────────────────────────────
@@ -451,8 +485,12 @@ public partial class WorkflowView : ContentView
             UnsubscribeAutoScroll(oldSession.Tree);
         }
 
+        _toolboxPointerActive = false;
+        _hookedToolbox?.Cancel();
+
         _workflowViewModel = newSession?.Tree ?? new TreeViewModel();
         _elements.SetTree(_workflowViewModel);
+        BuildToolbox(_workflowViewModel);
         HookLinkKeys(_workflowViewModel);
         VetoFrameworkGestures(_workflowViewModel);
 
@@ -1026,4 +1064,328 @@ public partial class WorkflowView : ContentView
             }
         };
     }
+
+    // ── Node tool tree (drag a tool onto the canvas to create a node) ─────
+
+    private void BuildToolbox(TreeViewModel tree)
+    {
+        if (_hookedToolbox is not null)
+        {
+            _hookedToolbox.PropertyChanged -= OnToolboxPropertyChanged;
+            _hookedToolbox.NodeCreated -= OnToolboxNodeCreated;
+        }
+
+        ToolTreePanel.Children.Clear();
+        _toolRows.Clear();
+#if WINDOWS
+        _toolRowByPlatform.Clear();
+        _toolRowPlatform.Clear();
+#endif
+
+        var toolbox = tree.Toolbox;
+        _hookedToolbox = toolbox;
+        toolbox.PropertyChanged += OnToolboxPropertyChanged;
+        toolbox.NodeCreated += OnToolboxNodeCreated;
+
+        foreach (var group in toolbox.Groups)
+        {
+            ToolTreePanel.Children.Add(new Label
+            {
+                Text = $"{group.Title}  {group.CountText}",
+                TextColor = Color.FromArgb("#A0A0A0"),
+                FontSize = 11,
+                FontAttributes = FontAttributes.Bold,
+                Margin = new Thickness(4, 4, 4, 2),
+            });
+
+            foreach (var item in group.Items)
+            {
+                var row = BuildToolRow(item);
+                _toolRows.Add((row, item));
+                ToolTreePanel.Children.Add(row);
+            }
+        }
+
+        ApplyToolboxVisuals(toolbox);
+    }
+
+    private Border BuildToolRow(NodeToolItem item)
+    {
+        var grid = new Grid
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(GridLength.Auto),
+                new ColumnDefinition(GridLength.Star),
+                new ColumnDefinition(GridLength.Auto),
+            },
+            ColumnSpacing = 8,
+        };
+
+        var accent = new BoxView
+        {
+            Color = ParseColor(item.Accent, Color.FromArgb("#94A3B8")),
+            WidthRequest = 3,
+            CornerRadius = 2,
+            VerticalOptions = LayoutOptions.Fill,
+        };
+
+        var text = new VerticalStackLayout { Spacing = 1 };
+        text.Add(new Label
+        {
+            Text = item.Title,
+            TextColor = Color.FromArgb("#E7E7E7"),
+            FontSize = 12,
+            LineBreakMode = LineBreakMode.TailTruncation,
+        });
+        text.Add(new Label
+        {
+            Text = item.Description,
+            TextColor = Color.FromArgb("#6E7681"),
+            FontSize = 10,
+            LineBreakMode = LineBreakMode.TailTruncation,
+        });
+
+        var size = new Label
+        {
+            Text = item.SizeText,
+            TextColor = Color.FromArgb("#6E7681"),
+            FontSize = 9.5,
+            VerticalOptions = LayoutOptions.Center,
+        };
+
+        Grid.SetColumn(text, 1);
+        Grid.SetColumn(size, 2);
+        grid.Add(accent);
+        grid.Add(text);
+        grid.Add(size);
+
+        var row = new Border
+        {
+            BackgroundColor = Colors.Transparent,
+            StrokeThickness = 0,
+            Padding = new Thickness(6, 5),
+            Margin = new Thickness(0, 1),
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 5 },
+            Content = grid,
+        };
+
+#if WINDOWS
+        row.HandlerChanged += (_, _) => TrackToolRow(row, item);
+#else
+        var recognizer = new PointerGestureRecognizer();
+        recognizer.PointerPressed += (_, e) => OnFallbackToolRowPressed(item, e);
+        row.GestureRecognizers.Add(recognizer);
+#endif
+        return row;
+    }
+
+    private void OnToolboxPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is not NodeToolboxViewModel toolbox) return;
+        if (Microsoft.Maui.ApplicationModel.MainThread.IsMainThread)
+            ApplyToolboxVisuals(toolbox);
+        else
+            Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(() => ApplyToolboxVisuals(toolbox));
+    }
+
+    private void OnToolboxNodeCreated(INodeComponent node) => ScheduleRefresh();
+
+    private void ApplyToolboxVisuals(NodeToolboxViewModel toolbox)
+    {
+        ToolStatus.Text = toolbox.StatusText;
+
+        var selection = Color.FromArgb("#1AFFFFFF");
+        foreach (var (row, item) in _toolRows)
+            row.BackgroundColor = item.IsSelected ? selection : Colors.Transparent;
+
+        ToolDropGhost.IsVisible = toolbox.IsGhostVisible;
+        if (!toolbox.IsGhostVisible) return;
+
+        var accent = ParseColor(toolbox.ActiveAccent, Color.FromArgb("#94A3B8"));
+        ToolDropGhost.Stroke = new SolidColorBrush(accent);
+        GhostAccent.Color = accent;
+        GhostChip.Stroke = new SolidColorBrush(accent);
+        GhostTitle.Text = toolbox.ActiveTitle;
+        GhostDesc.Text = toolbox.ActiveDescription;
+
+        var designWidth = Math.Max(1d, toolbox.ActiveWidth);
+        var designHeight = Math.Max(1d, toolbox.ActiveHeight);
+        GhostContent.WidthRequest = designWidth;
+        GhostContent.HeightRequest = designHeight;
+        GhostContent.Scale = toolbox.ActiveWidth > 0d ? toolbox.GhostWidth / toolbox.ActiveWidth : 1d;
+
+        AbsoluteLayout.SetLayoutBounds(ToolDropGhost, new Microsoft.Maui.Graphics.Rect(
+            toolbox.GhostLeft, toolbox.GhostTop,
+            Math.Max(1d, toolbox.GhostWidth), Math.Max(1d, toolbox.GhostHeight)));
+    }
+
+    private static Color ParseColor(string value, Color fallback)
+    {
+        try { return Color.FromArgb(value); }
+        catch { return fallback; }
+    }
+
+    private static void SelectToolItem(TreeViewModel tree, NodeToolItem item)
+    {
+        foreach (var group in tree.Toolbox.Groups)
+        {
+            foreach (var tool in group.Items)
+                tool.IsSelected = ReferenceEquals(tool, item);
+        }
+    }
+
+    private enum ToolboxPointerKind { Pressed, Moved, Released, Exited }
+
+    // Routes the toolbox drag through the tree's standard input relay (the shared toolbox view model
+    // listens there), converting the pointer to canvas-local coordinates the same way the surface does.
+    private void RouteToolboxPointer(ITreeComponent tree, ToolboxPointerKind kind, double x, double y)
+    {
+        var input = WorkflowInput.For(tree);
+        var target = tree.HitTestVisibleLinks(x, y, input.HitRadius);
+        var modifiers = InputModifiers.None;
+        VeloxDev.WorkflowSystem.Input.PointerEventArgs args = kind switch
+        {
+            ToolboxPointerKind.Pressed => PointerEventPool.RentPressed(
+                x, y, 0, modifiers, this, target,
+                VeloxDev.WorkflowSystem.Input.MouseButton.Left, 1),
+            ToolboxPointerKind.Moved => PointerEventPool.RentMoved(x, y, 0, modifiers, this, target),
+            ToolboxPointerKind.Released => PointerEventPool.RentReleased(
+                x, y, 0, modifiers, this, target,
+                VeloxDev.WorkflowSystem.Input.MouseButton.Left, 1),
+            _ => PointerEventPool.RentExited(0, 0, 0, modifiers, this, null),
+        };
+        input.Route(args);
+    }
+
+    private void EndToolboxGesture()
+    {
+        if (!_toolboxPointerActive) return;
+        _toolboxPointerActive = false;
+        RouteToolboxPointer(_workflowViewModel, ToolboxPointerKind.Exited, 0, 0);
+    }
+
+#if WINDOWS
+    private void OnRootHandlerChanged(object? sender, EventArgs e)
+    {
+        var next = Handler?.PlatformView as Microsoft.UI.Xaml.UIElement;
+        if (ReferenceEquals(next, _nativeRoot)) return;
+
+        if (_nativeRoot is not null)
+        {
+            _nativeRoot.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, _nativePressedHandler);
+            _nativeRoot.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, _nativeMovedHandler);
+            _nativeRoot.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, _nativeReleasedHandler);
+            _nativeRoot.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent, _nativeCanceledHandler);
+            _nativeRoot.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerCaptureLostEvent, _nativeCaptureLostHandler);
+            _nativeRoot.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerExitedEvent, _nativeExitedHandler);
+        }
+
+        _nativeRoot = next;
+        if (_nativeRoot is null) return;
+
+        _nativeRoot.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, _nativePressedHandler!, true);
+        _nativeRoot.AddHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, _nativeMovedHandler!, true);
+        _nativeRoot.AddHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, _nativeReleasedHandler!, true);
+        _nativeRoot.AddHandler(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent, _nativeCanceledHandler!, true);
+        _nativeRoot.AddHandler(Microsoft.UI.Xaml.UIElement.PointerCaptureLostEvent, _nativeCaptureLostHandler!, true);
+        _nativeRoot.AddHandler(Microsoft.UI.Xaml.UIElement.PointerExitedEvent, _nativeExitedHandler!, true);
+    }
+
+    private void TrackToolRow(Border row, NodeToolItem item)
+    {
+        if (_toolRowPlatform.TryGetValue(row, out var previous))
+        {
+            _toolRowByPlatform.Remove(previous);
+            _toolRowPlatform.Remove(row);
+        }
+
+        if (row.Handler?.PlatformView is not { } platformView) return;
+        _toolRowByPlatform[platformView] = item;
+        _toolRowPlatform[row] = platformView;
+    }
+
+    private NodeToolItem? FindToolRowItem(Microsoft.UI.Xaml.DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (_toolRowByPlatform.TryGetValue(source, out var item)) return item;
+            source = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(source);
+        }
+        return null;
+    }
+
+    private void OnNativePointerPressed(object? sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (e.OriginalSource is not Microsoft.UI.Xaml.DependencyObject source) return;
+        if (FindToolRowItem(source) is not { } item) return;
+        if (PART_Canvas.Handler?.PlatformView is not Microsoft.UI.Xaml.UIElement canvas) return;
+
+        if (_toolboxPointerActive) EndToolboxGesture();
+
+        var point = e.GetCurrentPoint(canvas).Position;
+        RouteToolboxPointer(_workflowViewModel, ToolboxPointerKind.Pressed, point.X, point.Y);
+        SelectToolItem(_workflowViewModel, item);
+        _toolboxPointerActive = true;
+    }
+
+    private void OnNativePointerMoved(object? sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (!_toolboxPointerActive) return;
+        if (PART_Canvas.Handler?.PlatformView is not Microsoft.UI.Xaml.UIElement canvas) return;
+
+        var point = e.GetCurrentPoint(canvas).Position;
+        RouteToolboxPointer(_workflowViewModel, ToolboxPointerKind.Moved, point.X, point.Y);
+    }
+
+    private void OnNativePointerReleased(object? sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (!_toolboxPointerActive) return;
+        var tree = _workflowViewModel;
+        _toolboxPointerActive = false;
+
+        if (PART_Canvas.Handler?.PlatformView is Microsoft.UI.Xaml.UIElement canvas)
+        {
+            var point = e.GetCurrentPoint(canvas).Position;
+            RouteToolboxPointer(tree, ToolboxPointerKind.Moved, point.X, point.Y);
+            RouteToolboxPointer(tree, ToolboxPointerKind.Released, point.X, point.Y);
+        }
+    }
+
+    private void OnNativePointerCanceled(object? sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+        => EndToolboxGesture();
+
+    private void OnNativePointerCaptureLost(object? sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+        => EndToolboxGesture();
+
+    private void OnNativePointerExited(object? sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+        => EndToolboxGesture();
+#else
+    private void OnFallbackToolRowPressed(NodeToolItem item, Microsoft.Maui.Controls.PointerEventArgs e)
+    {
+        if (e.GetPosition(PART_Canvas) is not { } point) return;
+        if (_toolboxPointerActive) EndToolboxGesture();
+        _toolboxPointerActive = true;
+        RouteToolboxPointer(_workflowViewModel, ToolboxPointerKind.Pressed, point.X, point.Y);
+        SelectToolItem(_workflowViewModel, item);
+    }
+
+    private void OnFallbackPointerMoved(object? sender, Microsoft.Maui.Controls.PointerEventArgs e)
+    {
+        if (!_toolboxPointerActive || e.GetPosition(PART_Canvas) is not { } point) return;
+        RouteToolboxPointer(_workflowViewModel, ToolboxPointerKind.Moved, point.X, point.Y);
+    }
+
+    private void OnFallbackPointerReleased(object? sender, Microsoft.Maui.Controls.PointerEventArgs e)
+    {
+        if (!_toolboxPointerActive || e.GetPosition(PART_Canvas) is not { } point) return;
+        _toolboxPointerActive = false;
+        RouteToolboxPointer(_workflowViewModel, ToolboxPointerKind.Moved, point.X, point.Y);
+        RouteToolboxPointer(_workflowViewModel, ToolboxPointerKind.Released, point.X, point.Y);
+    }
+
+    private void OnFallbackPointerExited(object? sender, Microsoft.Maui.Controls.PointerEventArgs e)
+        => EndToolboxGesture();
+#endif
+
 }

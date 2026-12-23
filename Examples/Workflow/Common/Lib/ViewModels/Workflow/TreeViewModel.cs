@@ -30,6 +30,7 @@ public partial class TreeViewModel
         // 并在此刻组装 AgentPipeline 的 SessionRouter。绑定晚于这一步，observer/interceptor 表就永远为空。
         DemoWorkflowServices.Bind(this);
         InitializeWorkflow();
+        Toolbox = new NodeToolboxViewModel(this);
         SubscribeTranscript();
         _agentMessages.Changed += () => OnPropertyChanged(nameof(PendingAgentMessages));
 
@@ -61,6 +62,9 @@ public partial class TreeViewModel
     /// selected row's lines are mirrored into <see cref="ExecutionLog"/>, which every output pane already binds.
     /// </summary>
     public WorkflowRunCatalog Runs { get; }
+
+    /// <summary>The node tool tree and its drag-to-create session over this tree.</summary>
+    public NodeToolboxViewModel Toolbox { get; }
 
     /// <summary>Whether the inspector has an element to describe.</summary>
     public bool HasSelectedElement => selectedElement is not null;

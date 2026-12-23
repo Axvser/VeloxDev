@@ -28,6 +28,7 @@
 		<SolidColorBrush x:Key="TreeViewItemBackgroundPointerOver" Color="Transparent" />
 		<local:DepthIndentConverter x:Key="DepthIndent" />
 		<local:ZoomPercentConverter x:Key="ZoomPercent" />
+		<local:HexColorToBrushConverter x:Key="HexColorToBrush" />
 		<!-- Link context menu: entries are added here, and the menu's DataContext is set to the link before it opens. -->
 		<ContextMenu x:Key="WorkflowTreeMenu">
 			<MenuItem Header="Delete" Command="{ReflectionBinding DeleteCommand}" />
@@ -62,6 +63,9 @@
 			<Setter Property="FontSize" Value="11" />
 			<Setter Property="FontWeight" Value="SemiBold" />
 			<Setter Property="Margin" Value="12,14,12,6" />
+		</Style>
+		<Style Selector="Border.tool-row:pointerover">
+			<Setter Property="Background" Value="{DynamicResource RowHoverBrush}" />
 		</Style>
 	</UserControl.Styles>
 
@@ -293,7 +297,55 @@
 						<!-- Explorer -->
 						<ScrollViewer x:Name="ExplorerPanel" Classes="page">
 							<StackPanel>
-								<Grid Margin="12,10,12,0" ColumnDefinitions="*,Auto">
+								<TextBlock Text="节点工具" Classes="section-label" Margin="12,10,12,4" />
+								<TextBlock Margin="12,0,12,4" Classes="micro" TextWrapping="Wrap"
+										   Text="按住工具项拖到画布，松手在指针处创建节点。缩放后的落点会随预览实时更新。" />
+								<Border Margin="12,0,12,0" Padding="4"
+										Background="{DynamicResource SurfaceBrush}"
+										BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6">
+									<ItemsControl ItemsSource="{Binding Toolbox.Groups}" HorizontalAlignment="Stretch">
+											<ItemsControl.ItemTemplate>
+												<DataTemplate x:DataType="vm:NodeToolGroup">
+													<StackPanel Margin="0,0,0,4" HorizontalAlignment="Stretch">
+														<StackPanel Orientation="Horizontal" Spacing="5" Margin="4,4,4,2">
+															<TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextSecondaryBrush}"
+																	   FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+															<TextBlock Text="{Binding CountText}" Classes="micro" VerticalAlignment="Center" />
+														</StackPanel>
+														<ItemsControl ItemsSource="{Binding Items}" Margin="6,0,0,0"
+																	  HorizontalAlignment="Stretch">
+															<ItemsControl.ItemTemplate>
+																<DataTemplate x:DataType="vm:NodeToolItem">
+																	<Border Classes="tool-row" Background="Transparent" CornerRadius="5"
+																			Padding="6,5" Margin="0,1" Cursor="SizeAll"
+																			HorizontalAlignment="Stretch"
+																			ToolTip.Tip="{Binding ToolTipText}"
+																			PointerPressed="OnToolPointerPressed">
+																		<Grid ColumnDefinitions="Auto,*,Auto">
+																			<Border Grid.Column="0" Width="3" CornerRadius="2" Margin="0,1,7,1"
+																					Background="{Binding Accent, Converter={StaticResource HexColorToBrush}}" />
+																			<StackPanel Grid.Column="1">
+																				<TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextPrimaryBrush}"
+																						   FontSize="12" TextTrimming="CharacterEllipsis" />
+																				<TextBlock Text="{Binding Description}" Foreground="{DynamicResource TextTertiaryBrush}"
+																						   FontSize="10" TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
+																			</StackPanel>
+																			<TextBlock Grid.Column="2" Text="{Binding SizeText}"
+																					   Foreground="{DynamicResource TextTertiaryBrush}"
+																					   FontSize="9.5" VerticalAlignment="Center" Margin="5,0,0,0" />
+																		</Grid>
+																	</Border>
+																</DataTemplate>
+															</ItemsControl.ItemTemplate>
+														</ItemsControl>
+													</StackPanel>
+												</DataTemplate>
+											</ItemsControl.ItemTemplate>
+										</ItemsControl>
+								</Border>
+								<TextBlock Margin="12,5,12,2" Classes="micro" TextWrapping="Wrap"
+										   Text="{Binding Toolbox.StatusText}" />
+								<Grid Margin="12,8,12,0" ColumnDefinitions="*,Auto">
 									<TextBlock Text="小地图" Classes="muted" VerticalAlignment="Center" />
 									<ToggleSwitch Grid.Column="1"
 												  IsChecked="{Binding IsMinimapVisible, ElementName=PART_MinimapOverlay}" OnContent="" OffContent="" />
@@ -499,6 +551,46 @@
 											<TranslateTransform X="{Binding RulerThickness, ElementName=PART_GridDecorator}"
 																Y="{Binding RulerThickness, ElementName=PART_GridDecorator}" />
 										</Canvas.RenderTransform>
+										<!-- Drop ghost: canvas-local position and scale-collapsed size, the same frame
+										     and transform the node views use, so it lands exactly where the node will. -->
+										<Border Canvas.Left="{Binding Toolbox.GhostLeft}"
+												Canvas.Top="{Binding Toolbox.GhostTop}"
+												Width="{Binding Toolbox.GhostWidth}"
+												Height="{Binding Toolbox.GhostHeight}"
+												ZIndex="500"
+												IsHitTestVisible="False"
+												Opacity="0.9"
+												IsVisible="{Binding Toolbox.IsGhostVisible}"
+												RenderTransform="{Binding $parent[local:WorkflowView].(behaviors:WorkflowCanvasTransformBehavior.Transform)}">
+											<Viewbox Stretch="Uniform">
+												<Border Width="{Binding Toolbox.ActiveWidth}"
+														Height="{Binding Toolbox.ActiveHeight}"
+														Background="#E6252526"
+														BorderBrush="{Binding Toolbox.ActiveAccent, Converter={StaticResource HexColorToBrush}}"
+														BorderThickness="1.5"
+														CornerRadius="8">
+													<Grid ColumnDefinitions="3,*">
+														<Border Grid.Column="0" Margin="6,8,0,8" CornerRadius="2"
+																Background="{Binding Toolbox.ActiveAccent, Converter={StaticResource HexColorToBrush}}" />
+														<StackPanel Grid.Column="1" Margin="12,10">
+															<TextBlock Text="{Binding Toolbox.ActiveTitle}"
+																	   Foreground="{DynamicResource TextPrimaryBrush}"
+																	   FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+															<TextBlock Text="{Binding Toolbox.ActiveDescription}"
+																	   Foreground="{DynamicResource TextSecondaryBrush}"
+																	   FontSize="10.5" TextWrapping="Wrap" Margin="0,4,0,0" />
+															<Border Background="#330078D4" CornerRadius="9" Padding="8,2"
+																	HorizontalAlignment="Left" Margin="0,8,0,0"
+																	BorderThickness="1"
+																	BorderBrush="{Binding Toolbox.ActiveAccent, Converter={StaticResource HexColorToBrush}}">
+																<TextBlock Text="松手创建" FontSize="10.5"
+																		   Foreground="{DynamicResource TextPrimaryBrush}" />
+															</Border>
+														</StackPanel>
+													</Grid>
+												</Border>
+											</Viewbox>
+										</Border>
 										<Canvas.DataTemplates>
 											<!-- Resolve the data template by priority: Self > Parent > App -->
 										</Canvas.DataTemplates>

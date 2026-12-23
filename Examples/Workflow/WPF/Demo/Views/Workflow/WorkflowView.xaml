@@ -24,6 +24,112 @@
         <local:ZoomPercentConverter x:Key="ZoomPercent"/>
         <local:DepthIndentConverter x:Key="DepthIndent"/>
         <local:ZeroToVisibilityConverter x:Key="ZeroToVisibility"/>
+        <local:HexColorToBrushConverter x:Key="HexColorToBrush"/>
+
+        <!-- Node tool tree: chevron expander and header-only item template (no system selection chrome). -->
+        <Style x:Key="NodeToolExpanderStyle" TargetType="ToggleButton">
+            <Setter Property="Width" Value="14" />
+            <Setter Property="Height" Value="14" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Grid Background="Transparent">
+                            <Path x:Name="Arrow"
+                                  Data="M 0,0 L 4,4 L 0,8"
+                                  RenderTransformOrigin="0.5,0.5"
+                                  Stroke="{DynamicResource TextTertiaryBrush}"
+                                  StrokeThickness="1.2"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center">
+                                <Path.RenderTransform>
+                                    <RotateTransform Angle="0" />
+                                </Path.RenderTransform>
+                            </Path>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Arrow" Property="RenderTransform">
+                                    <Setter.Value>
+                                        <RotateTransform Angle="90" />
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Arrow" Property="Stroke" Value="{DynamicResource TextPrimaryBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="NodeToolTreeItemStyle" TargetType="TreeViewItem">
+            <Setter Property="IsExpanded" Value="True" />
+            <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TreeViewItem">
+                        <StackPanel>
+                            <ContentPresenter ContentSource="Header" />
+                            <ItemsPresenter x:Name="ItemsHost" Margin="12,0,0,2" />
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsExpanded" Value="False">
+                                <Setter TargetName="ItemsHost" Property="Visibility" Value="Collapsed" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <HierarchicalDataTemplate DataType="{x:Type vm:NodeToolGroup}" ItemsSource="{Binding Items}">
+            <Border Padding="2,4" CornerRadius="4" Background="Transparent">
+                <StackPanel Orientation="Horizontal">
+                    <ToggleButton Style="{StaticResource NodeToolExpanderStyle}"
+                                  IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource AncestorType=TreeViewItem}, Mode=TwoWay}" />
+                    <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextSecondaryBrush}"
+                               FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Margin="2,0,0,0" />
+                    <TextBlock Text="{Binding CountText}" Style="{StaticResource MicroTextStyle}"
+                               VerticalAlignment="Center" Margin="6,0,0,0" />
+                </StackPanel>
+            </Border>
+        </HierarchicalDataTemplate>
+
+        <DataTemplate DataType="{x:Type vm:NodeToolItem}">
+            <Border x:Name="Row" Background="Transparent" CornerRadius="5" Padding="7,5" Margin="0,1"
+                    Cursor="SizeAll" ToolTip="{Binding ToolTipText}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" Width="3" CornerRadius="2" Margin="0,1,8,1"
+                            Background="{Binding Accent, Converter={StaticResource HexColorToBrush}}" />
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextPrimaryBrush}"
+                                   FontSize="12" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Description}" Foreground="{DynamicResource TextTertiaryBrush}"
+                                   FontSize="10" TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="2" Text="{Binding SizeText}" Foreground="{DynamicResource TextTertiaryBrush}"
+                               FontSize="9.5" VerticalAlignment="Center" Margin="6,0,0,0" />
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=TreeViewItem}}" Value="True">
+                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource RowHoverBrush}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
 
         <DataTemplate x:Key="NodeTemplate">
             <local:NodeView Width="{Binding Size.Width}"
@@ -288,7 +394,21 @@
                         <!-- Explorer -->
                         <ScrollViewer x:Name="ExplorerPanel" VerticalScrollBarVisibility="Auto">
                             <StackPanel>
-                                <Grid Margin="12,10,12,0">
+                                <TextBlock Text="节点工具" Style="{StaticResource SectionTextStyle}" Margin="12,10,12,4" />
+                                <TextBlock Margin="12,0,12,4" Style="{StaticResource MicroTextStyle}" TextWrapping="Wrap"
+                                           Text="按住工具项拖到画布，松手在指针处创建节点。缩放后的落点会随预览实时更新。" />
+                                <Border Margin="12,0,12,0" Style="{StaticResource PropertyCardStyle}" Padding="4">
+                                    <TreeView ItemsSource="{Binding Toolbox.Groups}"
+                                              ItemContainerStyle="{StaticResource NodeToolTreeItemStyle}"
+                                              Background="Transparent"
+                                              BorderThickness="0"
+                                              MaxHeight="280"
+                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                              ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                                </Border>
+                                <TextBlock Margin="12,5,12,2" Style="{StaticResource MicroTextStyle}" TextWrapping="Wrap"
+                                           Text="{Binding Toolbox.StatusText}" />
+                                <Grid Margin="12,8,12,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -499,9 +619,18 @@
                     <!-- Canvas host. -->
                     <Grid x:Name="WorkflowContainer">
                         <Border x:Name="PART_SurfaceBorder"
-                                BorderBrush="{DynamicResource CanvasBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="3">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="BorderBrush" Value="{DynamicResource CanvasBorderBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Toolbox.IsGhostVisible}" Value="True">
+                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
                             <local:WorkflowGridDecorator x:Name="PART_GridDecorator">
                                 <ScrollViewer x:Name="PART_ScrollViewer"
                                               HorizontalScrollBarVisibility="Auto"
@@ -517,6 +646,51 @@
                                             <TranslateTransform X="{Binding RulerThickness, ElementName=PART_GridDecorator}"
                                                                 Y="{Binding RulerThickness, ElementName=PART_GridDecorator}" />
                                         </Canvas.RenderTransform>
+
+                                        <!-- Drop ghost: canvas-local position and scale-collapsed size, the same frame
+                                             and transform the node views use, so it lands exactly where the node will. -->
+                                        <Border x:Name="NodeToolGhost"
+                                                Canvas.Left="{Binding Toolbox.GhostLeft}"
+                                                Canvas.Top="{Binding Toolbox.GhostTop}"
+                                                Width="{Binding Toolbox.GhostWidth}"
+                                                Height="{Binding Toolbox.GhostHeight}"
+                                                Panel.ZIndex="500"
+                                                IsHitTestVisible="False"
+                                                Opacity="0.9"
+                                                Visibility="{Binding Toolbox.IsGhostVisible, Converter={StaticResource BoolToVisibility}}"
+                                                RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:WorkflowView}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}">
+                                            <Viewbox Stretch="Uniform">
+                                                <Border Width="{Binding Toolbox.ActiveWidth}"
+                                                        Height="{Binding Toolbox.ActiveHeight}"
+                                                        Background="#E6252526"
+                                                        BorderBrush="{Binding Toolbox.ActiveAccent, Converter={StaticResource HexColorToBrush}}"
+                                                        BorderThickness="1.5"
+                                                        CornerRadius="8">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="3" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border Grid.Column="0" Margin="6,8,0,8" CornerRadius="2"
+                                                                Background="{Binding Toolbox.ActiveAccent, Converter={StaticResource HexColorToBrush}}" />
+                                                        <StackPanel Grid.Column="1" Margin="12,10">
+                                                            <TextBlock Text="{Binding Toolbox.ActiveTitle}"
+                                                                       Style="{StaticResource CardTitleTextStyle}" />
+                                                            <TextBlock Text="{Binding Toolbox.ActiveDescription}"
+                                                                       Style="{StaticResource CardLabelTextStyle}"
+                                                                       TextWrapping="Wrap" Margin="0,4,0,0" />
+                                                            <Border Background="#330078D4" CornerRadius="9" Padding="8,2"
+                                                                    HorizontalAlignment="Left" Margin="0,8,0,0"
+                                                                    BorderThickness="1"
+                                                                    BorderBrush="{Binding Toolbox.ActiveAccent, Converter={StaticResource HexColorToBrush}}">
+                                                                <TextBlock Text="松手创建" FontSize="10.5"
+                                                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                            </Border>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </Viewbox>
+                                        </Border>
                                     </Canvas>
                                 </ScrollViewer>
                             </local:WorkflowGridDecorator>

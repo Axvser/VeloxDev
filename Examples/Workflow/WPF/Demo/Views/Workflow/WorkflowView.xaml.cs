@@ -29,6 +29,7 @@ public partial class WorkflowView : UserControl
     // 当前树背后的会话：持有日志文件句柄与控制器上的会话配置。换树时先释放，
     // 否则下一棵树第一次运行会去开同一个 log 文件（FileShare.Read）而失败。
     private WorkflowDemoSession? _session;
+    private NodeToolboxViewModel? _hookedToolbox;
     private double _nodeLayoutTolerance = 8d;
 
     public WorkflowView()
@@ -346,6 +347,7 @@ public partial class WorkflowView : UserControl
                 _workflowViewModel = result;
                 DataContext = _workflowViewModel;
                 ElementList.Tree = _workflowViewModel;
+                BindToolbox(_workflowViewModel);
                 SubscribeAutoScroll(_workflowViewModel);
         VetoFrameworkGestures(_workflowViewModel);
                 WorkflowBehaviors.WorkflowSurfaceBehavior.Refresh(this);
@@ -389,6 +391,7 @@ public partial class WorkflowView : UserControl
         HookLinkKeys(_workflowViewModel);
         DataContext = _workflowViewModel;
         ElementList.Tree = _workflowViewModel;
+        BindToolbox(_workflowViewModel);
         SubscribeAutoScroll(_workflowViewModel);
         VetoFrameworkGestures(_workflowViewModel);
         _workflowViewModel.Layout.UpdateCommand.Execute(null);
@@ -965,6 +968,17 @@ public partial class WorkflowView : UserControl
         if (list is not { Items.Count: > 0 }) return;
         list.ScrollIntoView(list.Items[list.Items.Count - 1]);
     }
+
+    private void BindToolbox(TreeViewModel tree)
+    {
+        if (_hookedToolbox is not null) _hookedToolbox.NodeCreated -= OnToolboxNodeCreated;
+        _hookedToolbox = tree.Toolbox;
+        _hookedToolbox.NodeCreated += OnToolboxNodeCreated;
+    }
+
+    // 新节点走的是模型命令；表面按同一棵树重算一次可见区，新节点视图立刻物化。
+    private void OnToolboxNodeCreated(INodeComponent node)
+        => WorkflowBehaviors.WorkflowSurfaceBehavior.Refresh(this);
 
     // VeloxDev customization: Delete 归宿主 —— 库只把按键路由过来（target 就是指针停着的那条线），
     // 删不删由这里写（与悬停高亮同一条路）。

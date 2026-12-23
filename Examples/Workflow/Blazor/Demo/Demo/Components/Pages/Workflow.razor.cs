@@ -121,6 +121,7 @@ public partial class Workflow : ComponentBase, IDisposable
     private WorkflowElementCatalog? _elements;
     private WorkflowElementKind _elementTab;
     private string _elementStatus = "";
+    private DotNetObjectReference<Workflow>? _toolboxReference;
 
     /// <summary>The list backing the selected tab of the element panel.</summary>
     private IReadOnlyList<WorkflowElementEntry> ElementRows => _elements is not { } elements
@@ -230,6 +231,8 @@ public partial class Workflow : ComponentBase, IDisposable
         _useStreaming = _session.Tree.UseStreamingAgentResponse;
         // 跟着会话一起订：OnInitialized / Reset / Load 三处换树都走这里，探针因此总落在屏幕上那棵树。
         VetoFrameworkGestures(_session.Tree);
+        if (_session.Tree.Toolbox is INotifyPropertyChanged toolbox)
+            toolbox.PropertyChanged += OnToolboxPropertyChanged;
     }
 
     private void UnsubscribeSession()
@@ -252,10 +255,86 @@ public partial class Workflow : ComponentBase, IDisposable
             helper.ConfirmationHandler = null;
             helper.Mcp.Status.PropertyChanged -= OnMcpStatusChanged;
         }
+        if (_session.Tree.Toolbox is INotifyPropertyChanged toolbox)
+            toolbox.PropertyChanged -= OnToolboxPropertyChanged;
         DetachSubAgents();
     }
 
     private void OnMcpStatusChanged(object? sender, PropertyChangedEventArgs e) => QueueRender();
+
+    // ── Node tool tree (drag a tool onto the canvas to create a node) ─────
+    private void OnToolboxPropertyChanged(object? sender, PropertyChangedEventArgs e) => QueueRender();
+
+    private static string Num(double value)
+        => value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+
+    private async Task OnToolPointerDown(NodeToolItem item, Microsoft.AspNetCore.Components.Web.PointerEventArgs e)
+    {
+        if (_session is null || e.Button != 0) return;
+
+        foreach (var group in _session.Tree.Toolbox.Groups)
+        {
+            foreach (var tool in group.Items)
+                tool.IsSelected = ReferenceEquals(tool, item);
+        }
+
+        _toolboxReference ??= DotNetObjectReference.Create(this);
+        try
+        {
+            await JS.InvokeVoidAsync("veloxToolbox.start", _toolboxReference, e.PointerId);
+        }
+        catch
+        {
+            // Pointer capture is an enhancement; the routed press below still arms the drag.
+        }
+
+        if (_surface is not null)
+        {
+            await _surface.RoutePointerAsync(
+                SurfacePointerKind.Pressed, e.ClientX, e.ClientY,
+                VeloxDev.WorkflowSystem.Input.MouseButton.Left,
+                modifiers: ToInputModifiers(e));
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnToolboxPointerMove(double clientX, double clientY)
+    {
+        if (_surface is not null)
+            await _surface.RoutePointerAsync(SurfacePointerKind.Moved, clientX, clientY);
+    }
+
+    [JSInvokable]
+    public async Task OnToolboxPointerUp(double clientX, double clientY)
+    {
+        if (_surface is not null)
+        {
+            // Land the preview on the release point before the drop is decided: the rAF-coalesced
+            // moves may lag one frame behind pointerup.
+            await _surface.RoutePointerAsync(SurfacePointerKind.Moved, clientX, clientY);
+            await _surface.RoutePointerAsync(
+                SurfacePointerKind.Released, clientX, clientY,
+                VeloxDev.WorkflowSystem.Input.MouseButton.Left);
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnToolboxPointerCancel()
+    {
+        _session?.Tree.Toolbox.Cancel();
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private static InputModifiers ToInputModifiers(Microsoft.AspNetCore.Components.Web.PointerEventArgs e)
+    {
+        var modifiers = InputModifiers.None;
+        if (e.CtrlKey) modifiers |= InputModifiers.Control;
+        if (e.ShiftKey) modifiers |= InputModifiers.Shift;
+        if (e.AltKey) modifiers |= InputModifiers.Alt;
+        if (e.MetaKey) modifiers |= InputModifiers.Meta;
+        return modifiers;
+    }
 
     private async Task ReloadMcpAsync()
     {
@@ -708,6 +787,9 @@ public partial class Workflow : ComponentBase, IDisposable
     public void Dispose()
     {
         _disposed = true;
+        try { _ = JS.InvokeVoidAsync("veloxToolbox.stop"); } catch { }
+        _toolboxReference?.Dispose();
+        _toolboxReference = null;
         // 目录没有 Dispose：先摘 Changed（页面此后不再重渲染），再把树连同它的集合订阅一起放掉。
         if (_elements is not null)
         {

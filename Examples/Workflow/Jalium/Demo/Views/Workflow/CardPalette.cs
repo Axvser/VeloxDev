@@ -1,3 +1,4 @@
+using System.Globalization;
 using Jalium.UI.Media;
 
 namespace Demo.Views.Workflow;
@@ -102,6 +103,22 @@ internal static class CardPalette
 
     // 按语义色取一支画刷。动作按钮与端口名用得上。
     public static SolidColorBrush Of(Color color) => new(color);
+
+    /// <summary>Parses a #RRGGBB / #AARRGGBB string, falling back to the neutral tool accent.</summary>
+    public static Color Parse(string? hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return AccentFallback;
+        var value = hex!.Trim().TrimStart('#');
+        if (value.Length == 6
+            && byte.TryParse(value[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r)
+            && byte.TryParse(value[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g)
+            && byte.TryParse(value[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+        {
+            return Color.FromArgb(0xFF, r, g, b);
+        }
+
+        return AccentFallback;
+    }
 
     // 半透明的一支。Jalium 的 SolidColorBrush 没有带 alpha 的构造函数（只有 #ctor(Color)），所以透明度落在
     // Brush.Opacity 上 —— 自绘的波纹与彗星每帧都要按相位算一个 alpha，走的就是这条。

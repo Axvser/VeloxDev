@@ -228,8 +228,19 @@
 
                     <Grid Grid.Row="1">
                         <!-- Explorer -->
-                        <Grid x:Name="ExplorerPanel" RowDefinitions="Auto,Auto,*,Auto">
-                            <Grid Grid.Row="0" Margin="12,10,12,0" ColumnDefinitions="*,Auto">
+                        <Grid x:Name="ExplorerPanel" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto">
+                            <Label Grid.Row="0" Text="节点工具" Style="{StaticResource WorkbenchSectionLabel}" />
+                            <Border Grid.Row="1" Margin="12,0,12,0" Style="{StaticResource WorkbenchCard}"
+                                    Padding="4">
+                                <ScrollView MaximumHeightRequest="230" Orientation="Vertical"
+                                            VerticalScrollBarVisibility="Default">
+                                    <VerticalStackLayout x:Name="ToolTreePanel" Spacing="0" />
+                                </ScrollView>
+                            </Border>
+                            <Label x:Name="ToolStatus" Grid.Row="2" Margin="12,5,12,0"
+                                   Style="{StaticResource WorkbenchMicro}" LineBreakMode="WordWrap" />
+
+                            <Grid Grid.Row="3" Margin="12,10,12,0" ColumnDefinitions="*,Auto">
                                 <Label Text="小地图" Style="{StaticResource WorkbenchMuted}"
                                        VerticalOptions="Center" />
                                 <Switch x:Name="MinimapToggle" Grid.Column="1"
@@ -238,9 +249,9 @@
                                         Toggled="OnMinimapToggled" />
                             </Grid>
 
-                            <Label Grid.Row="1" Text="元素" Style="{StaticResource WorkbenchSectionLabel}" />
+                            <Label Grid.Row="4" Text="元素" Style="{StaticResource WorkbenchSectionLabel}" />
 
-                            <Border Grid.Row="2" Margin="12,0,12,0" Style="{StaticResource WorkbenchCard}"
+                            <Border Grid.Row="5" Margin="12,0,12,0" Style="{StaticResource WorkbenchCard}"
                                     Padding="4">
                                 <Grid RowDefinitions="30,1,*">
                                     <Grid Grid.Row="0" ColumnDefinitions="*,*,*">
@@ -329,7 +340,7 @@
                                 </Grid>
                             </Border>
 
-                            <Label x:Name="ElementStatus" Grid.Row="3" Margin="12,8,12,12"
+                            <Label x:Name="ElementStatus" Grid.Row="6" Margin="12,8,12,12"
                                    Style="{StaticResource WorkbenchMicro}" LineBreakMode="WordWrap" />
                         </Grid>
 
@@ -589,7 +600,33 @@
                                         <AbsoluteLayout x:Name="PART_Canvas"
                                                         BackgroundColor="Transparent"
                                                         behaviors:ViewPool.ItemsSource="{Binding BindingContext.Helper.VisibleItems, Source={x:Reference Root}}"
-                                                        behaviors:ViewPool.TemplateSelector="{StaticResource NodeSelector}" />
+                                                        behaviors:ViewPool.TemplateSelector="{StaticResource NodeSelector}">
+                                            <!-- Drop ghost: canvas-local collapsed bounds (same frame as node views). -->
+                                            <Border x:Name="ToolDropGhost" IsVisible="False" InputTransparent="True"
+                                                    ZIndex="500" Padding="0" StrokeThickness="1.5"
+                                                    StrokeShape="RoundRectangle 8" BackgroundColor="#E6252526">
+                                                <Grid x:Name="GhostContent" AnchorX="0" AnchorY="0"
+                                                      HorizontalOptions="Start" VerticalOptions="Start"
+                                                      ColumnDefinitions="4,*" InputTransparent="True">
+                                                    <BoxView x:Name="GhostAccent" Grid.Column="0" Color="#94A3B8"
+                                                             WidthRequest="3" Margin="6,8,0,8" CornerRadius="2" />
+                                                    <VerticalStackLayout Grid.Column="1" Margin="12,10" Spacing="4"
+                                                                         InputTransparent="True">
+                                                        <Label x:Name="GhostTitle" TextColor="{StaticResource CardTitleText}"
+                                                               FontSize="15" FontAttributes="Bold"
+                                                               LineBreakMode="TailTruncation" />
+                                                        <Label x:Name="GhostDesc" TextColor="{StaticResource WorkTextTertiary}"
+                                                               FontSize="10.5" LineBreakMode="WordWrap" />
+                                                        <Border x:Name="GhostChip" Stroke="#94A3B8" StrokeThickness="1"
+                                                                StrokeShape="RoundRectangle 9" BackgroundColor="#330078D4"
+                                                                Padding="8,2" HorizontalOptions="Start">
+                                                            <Label Text="松手创建" TextColor="{StaticResource CardTitleText}"
+                                                                   FontSize="10.5" />
+                                                        </Border>
+                                                    </VerticalStackLayout>
+                                                </Grid>
+                                            </Border>
+                                        </AbsoluteLayout>
                                     </AbsoluteLayout>
                                 </ScrollView>
                             </controls:WorkflowGridDecorator>

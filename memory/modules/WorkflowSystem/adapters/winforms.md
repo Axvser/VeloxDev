@@ -42,6 +42,7 @@
 - **滚轮**：`VisualHost.OnMouseWheel` → `ProcessPointerWheel` → 根视觉元素的 `PointerWheel` → `WorkflowSurfaceBehavior.HandleWheel`。`HandleWheel` 先路由 Core 并读 `PreventDefault`，再按 Ctrl 缩放（`ZoomAt`）、Shift 横滚、默认竖滚。**画布上不挂 `MouseWheel`**。
 - **路由出去的 `DeltaX`/`DeltaY` 是原始轮刻度（一格 120）**，与 `IWorkflowSurfaceScroller.ScrollBy` 同一单位 —— 不要在这里再除 120，宿主的 `ScrollBy(-e.DeltaY, 0)` 会因此再缩一次而几乎不动。**Shift+竖向滚轮仍按竖向事件路由**（带 Shift 修饰键），不要改写成 `ProcessPointerHWheel`：那样 `DeltaY` 会变成 0，宿主拦下默认动作后横滚量为 0。
 - ⚠ 实测：`WM_MOUSEWHEEL` 在 `HKCU\Control Panel\Desktop\MouseWheelRouting = 2`（「悬停时滚动非活动窗口」开着）下按指针派发；关掉时是否退化为按焦点派发未验证。
+- **表面子树外的指针进同一棵树的路由**：`WorkflowSurfaceBehavior.RouteHostPointerPressed` / `RouteHostPointerMoved` / `RouteHostPointerReleased`（三个 public static，参数 `VisualElement root` + `VisualPointerEventArgs args`）经 `ResolveState(root)` 定位表面状态，再调表面自己的 `RoutePressed` / `RouteMoved` / `RouteReleased`；侧栏工具树拖入画布这类起点在表面外的宿主手势由宿主在根部转发进来。
 
 ### 2.3 相机：一条矩阵，世界坐标，输入走逆矩阵
 

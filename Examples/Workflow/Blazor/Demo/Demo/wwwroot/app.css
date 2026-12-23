@@ -2104,3 +2104,137 @@ html, body {
     .wf-status-hint { display: none; }
     .wf-output-header { flex-wrap: wrap; }
 }
+
+/* ── Node tool tree (drag a tool onto the canvas to create a node) ───── */
+.wf-tool-panel {
+    margin: 0 12px;
+    padding: 4px;
+    background: var(--wf-surface);
+    border: 1px solid var(--wf-border-strong);
+    border-radius: 6px;
+    box-sizing: border-box;
+    user-select: none;
+}
+.wf-tool-group-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 6px 2px;
+    color: var(--wf-text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+}
+.wf-tool-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px;
+    margin: 1px 0;
+    border-radius: 5px;
+    cursor: grab;
+    touch-action: none;
+}
+.wf-tool-row:hover { background: var(--wf-row-hover); }
+.wf-tool-row.selected { background: var(--wf-row-selected); }
+.wf-tool-accent {
+    flex: none;
+    width: 3px;
+    align-self: stretch;
+    border-radius: 2px;
+}
+.wf-tool-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+.wf-tool-title {
+    color: var(--wf-text-primary);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wf-tool-desc {
+    color: var(--wf-text-tertiary);
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wf-tool-size {
+    flex: none;
+    color: var(--wf-text-tertiary);
+    font-size: 9.5px;
+    white-space: nowrap;
+}
+.wf-tool-status {
+    margin: 5px 6px 2px;
+    color: var(--wf-text-tertiary);
+    font-size: 10px;
+    line-height: 1.4;
+    word-break: break-word;
+}
+
+/* Drop ghost inside .veloxdev-wf-canvas-content — same collapsed frame as node wrappers. */
+.wf-tool-ghost {
+    position: absolute;
+    z-index: 60;
+    pointer-events: none;
+    border: 1.5px solid var(--wf-accent);
+    border-radius: 8px;
+    box-sizing: border-box;
+    opacity: 0.9;
+}
+.wf-tool-ghost-card {
+    position: relative;
+    display: flex;
+    transform-origin: top left;
+    background: rgba(37, 37, 38, 0.9);
+    border: 1px solid var(--wf-border-strong);
+    border-radius: 8px;
+    box-sizing: border-box;
+    overflow: hidden;
+}
+.wf-tool-ghost-accent {
+    flex: none;
+    width: 3px;
+    margin: 8px 0 8px 6px;
+    border-radius: 2px;
+}
+.wf-tool-ghost-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 10px 12px;
+}
+.wf-tool-ghost-title {
+    color: var(--wf-title);
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
+.wf-tool-ghost-desc {
+    color: var(--wf-value);
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.35;
+    max-width: 100%;
+}
+.wf-tool-ghost-chip {
+    margin-top: 2px;
+    padding: 2px 8px;
+    border: 1px solid var(--wf-accent);
+    border-radius: 9px;
+    background: rgba(0, 120, 212, 0.2);
+    color: var(--wf-text-primary);
+    font-size: 10.5px;
+    white-space: nowrap;
+}

@@ -43,6 +43,7 @@ public partial class WorkflowView : UserControl
     // 当前树背后的会话：它持有日志文件的句柄与控制器上的会话配置。换树时先释放它，
     // 否则第二棵树第一次运行会去开同一个 log 文件（FileShare.Read）而失败。
     private WorkflowDemoSession? _session;
+    private NodeToolboxViewModel? _hookedToolbox;
     private double _nodeLayoutTolerance = 8d;
 
     // 面板的树，建立在当前显示的 helper 子系统上。留成字段是因为它要被从建它时的作用域上摘下来：
@@ -487,6 +488,7 @@ public partial class WorkflowView : UserControl
             _workflowViewModel = result;
             DataContext = _workflowViewModel;
             _elements.SetTree(_workflowViewModel);
+            BindToolbox(_workflowViewModel);
             SubscribeAutoScroll(_workflowViewModel);
             VetoFrameworkGestures(_workflowViewModel);
             WorkflowBehaviors.WorkflowSurfaceBehavior.Refresh(this);
@@ -510,6 +512,7 @@ public partial class WorkflowView : UserControl
         HookLinkKeys(_workflowViewModel);
         DataContext = _workflowViewModel;
         _elements.SetTree(_workflowViewModel);
+        BindToolbox(_workflowViewModel);
         SubscribeAutoScroll(_workflowViewModel);
         VetoFrameworkGestures(_workflowViewModel);
         _workflowViewModel.Layout.UpdateCommand.Execute(null);
@@ -875,6 +878,32 @@ public partial class WorkflowView : UserControl
             _workflowViewModel.SelectedElement = null;
         ElementStatus.Text = $"已删除 {entry.Label}";
     }
+
+    // 工具行的按下经隧道相先到树输入路由，这里只把被点的工具行标为选中；移动、落点与松手创建
+    // 都由 TreeViewModel.Toolbox 订的 VeloxDev 抽象输入驱动。
+    private void OnToolPointerPressed(object? sender, PlatformInput.PointerPressedEventArgs e)
+    {
+        if (sender is Control { DataContext: NodeToolItem item }
+            && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            item.IsSelected = true;
+            e.Handled = true;
+            // Avalonia 的 MouseDevice 在按下时给命中的控件加隐式 capture；不放开的话，指针一离开工具行，
+            // PointerOver 变空，宿主会收到一次假的 PointerExited 把拖动取消。
+            e.Pointer.Capture(null);
+        }
+    }
+
+    private void BindToolbox(TreeViewModel tree)
+    {
+        if (_hookedToolbox is not null) _hookedToolbox.NodeCreated -= OnToolboxNodeCreated;
+        _hookedToolbox = tree.Toolbox;
+        _hookedToolbox.NodeCreated += OnToolboxNodeCreated;
+    }
+
+    // 新节点走的是模型命令；表面按同一棵树重算一次可见区，新节点视图立刻物化。
+    private void OnToolboxNodeCreated(INodeComponent node)
+        => WorkflowBehaviors.WorkflowSurfaceBehavior.Refresh(this);
 
     // VeloxDev customization: Delete 归宿主 —— 库只把按键路由过来（target 就是指针停着的那条线），
     // 删不删由这里写（与悬停高亮同一条路）。

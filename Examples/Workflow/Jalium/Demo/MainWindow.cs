@@ -46,6 +46,10 @@ internal sealed class MainWindow : Window
 
     // 资源管理器：元素表与「定位 / 删除」都走共享的 WorkflowElementCatalog。
     private readonly WorkflowElementCatalog _elementCatalog = new();
+    private readonly StackPanel _toolboxRows = new() { Spacing = 1 };
+    private readonly TextBlock _toolboxStatus = new();
+    private NodeToolboxViewModel? _toolbox;
+    private bool _toolPointerActive;
     private readonly List<ListBox> _elementLists = [];
     private readonly TextBlock _elementStatus = new();
     private CheckBox? _minimapToggle;
@@ -189,6 +193,9 @@ internal sealed class MainWindow : Window
         outer.Children.Add(body);
         outer.Children.Add(statusBar);
         Content = outer;
+
+        outer.AddHandler(UIElement.PreviewMouseMoveEvent, new MouseEventHandler(OnToolPointerMove));
+        outer.AddHandler(UIElement.PreviewMouseUpEvent, new MouseButtonEventHandler(OnToolPointerUp));
 
         LoadNetworkDemo();
     }
@@ -553,6 +560,30 @@ internal sealed class MainWindow : Window
         actions.Children.Add(reload);
         body.Children.Add(actions);
 
+        body.Children.Add(SectionLabel("节点工具"));
+        var toolboxHost = new Border
+        {
+            Margin = new Thickness(12, 0, 12, 0),
+            Padding = new Thickness(4),
+            Background = CardPalette.FieldBrush,
+            BorderBrush = CardPalette.BorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(CardPalette.FieldRadius),
+            Child = new ScrollViewer
+            {
+                Height = 252,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = _toolboxRows,
+            },
+        };
+        body.Children.Add(toolboxHost);
+        _toolboxStatus.FontSize = 10;
+        _toolboxStatus.Foreground = CardPalette.LabelBrush;
+        _toolboxStatus.TextWrapping = TextWrapping.Wrap;
+        _toolboxStatus.Margin = new Thickness(12, 4, 12, 0);
+        body.Children.Add(_toolboxStatus);
+
         var minimapRow = new Grid { Margin = new Thickness(12, 12, 12, 0) };
         minimapRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
         minimapRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -601,6 +632,148 @@ internal sealed class MainWindow : Window
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = body,
         };
+    }
+
+    private void BindToolbox(NodeToolboxViewModel toolbox)
+    {
+        if (_toolbox is not null)
+        {
+            _toolbox.PropertyChanged -= OnToolboxPropertyChanged;
+            _toolbox.NodeCreated -= OnToolboxNodeCreated;
+        }
+
+        _toolbox = toolbox;
+        _toolbox.PropertyChanged += OnToolboxPropertyChanged;
+        _toolbox.NodeCreated += OnToolboxNodeCreated;
+        _toolPointerActive = false;
+        _surface.ToolboxPointerActive = false;
+        BuildToolboxRows();
+    }
+
+    private void UnbindToolbox()
+    {
+        if (_toolbox is not null)
+        {
+            _toolbox.PropertyChanged -= OnToolboxPropertyChanged;
+            _toolbox.NodeCreated -= OnToolboxNodeCreated;
+            _toolbox = null;
+        }
+
+        _toolboxRows.Children.Clear();
+        _toolboxStatus.Text = string.Empty;
+        _toolPointerActive = false;
+        _surface.ToolboxPointerActive = false;
+    }
+
+    private void OnToolboxPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(NodeToolboxViewModel.StatusText))
+        {
+            _toolboxStatus.Text = _toolbox?.StatusText ?? string.Empty;
+        }
+    }
+
+    private void OnToolboxNodeCreated(INodeComponent node) => RefreshSurface();
+
+    private void BuildToolboxRows()
+    {
+        _toolboxRows.Children.Clear();
+        if (_toolbox is null) return;
+
+        foreach (var group in _toolbox.Groups)
+        {
+            var header = NodeChrome.Text($"{group.Title} · {group.CountText}", 10, CardPalette.LabelBrush, FontWeights.SemiBold);
+            header.Margin = new Thickness(6, 4, 6, 2);
+            _toolboxRows.Children.Add(header);
+
+            foreach (var item in group.Items)
+            {
+                _toolboxRows.Children.Add(CreateToolRow(item));
+            }
+        }
+
+        _toolboxStatus.Text = _toolbox.StatusText;
+    }
+
+    private FrameworkElement CreateToolRow(NodeToolItem item)
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.FromPixels(3) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var accent = new Border
+        {
+            Background = new SolidColorBrush(CardPalette.Parse(item.Accent)),
+            CornerRadius = new CornerRadius(2),
+            Margin = new Thickness(0, 8, 0, 8),
+        };
+        Grid.SetColumn(accent, 0);
+
+        var texts = new StackPanel { Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        texts.Children.Add(NodeChrome.Text(item.Title, 11.5, CardPalette.TitleBrush, FontWeights.Normal));
+        var description = NodeChrome.Text(item.Description, 9.5, CardPalette.LabelBrush, FontWeights.Normal);
+        description.TextTrimming = TextTrimming.CharacterEllipsis;
+        texts.Children.Add(description);
+        Grid.SetColumn(texts, 1);
+
+        var size = NodeChrome.Text(item.SizeText, 8.5, CardPalette.LabelBrush, FontWeights.Normal);
+        size.VerticalAlignment = VerticalAlignment.Center;
+        size.Margin = new Thickness(6, 0, 0, 0);
+        Grid.SetColumn(size, 2);
+
+        grid.Children.Add(accent);
+        grid.Children.Add(texts);
+        grid.Children.Add(size);
+
+        var row = new Border
+        {
+            Height = 38,
+            Padding = new Thickness(6, 0, 4, 0),
+            CornerRadius = new CornerRadius(4),
+            Background = CardPalette.Transparent,
+            Cursor = Cursors.Hand,
+            Child = grid,
+            ToolTip = item.ToolTipText,
+        };
+
+        row.MouseEnter += (_, _) => row.Background = CardPalette.HoverBrush;
+        row.MouseLeave += (_, _) => row.Background = CardPalette.Transparent;
+        row.PreviewMouseDown += (_, e) => OnToolRowMouseDown(item, e);
+        return row;
+    }
+
+    private void OnToolRowMouseDown(NodeToolItem item, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left || _boundTree is null) return;
+
+        _toolPointerActive = true;
+        _surface.ToolboxPointerActive = true;
+        var local = e.GetPosition(_surface);
+        _surface.RouteToolPointerPressed(local.X - _surface.OriginX, local.Y - _surface.OriginY);
+        item.IsSelected = true;
+        e.Handled = true;
+    }
+
+    private void OnToolPointerMove(object? sender, MouseEventArgs e)
+    {
+        if (!_toolPointerActive || _boundTree is null) return;
+
+        var local = e.GetPosition(_surface);
+        _surface.RouteToolPointerMoved(local.X - _surface.OriginX, local.Y - _surface.OriginY);
+        e.Handled = true;
+    }
+
+    private void OnToolPointerUp(object? sender, MouseButtonEventArgs e)
+    {
+        if (!_toolPointerActive || _boundTree is null) return;
+        if (e.ChangedButton != MouseButton.Left) return;
+
+        var local = e.GetPosition(_surface);
+        _surface.RouteToolPointerReleased(local.X - _surface.OriginX, local.Y - _surface.OriginY);
+        _toolPointerActive = false;
+        _surface.ToolboxPointerActive = false;
+        e.Handled = true;
     }
 
     private FrameworkElement BuildElementListPanel()
@@ -1581,6 +1754,7 @@ internal sealed class MainWindow : Window
 
         _surface.SetTree(tree);
         _elementCatalog.SetTree(tree);
+        BindToolbox(tree.Toolbox);
         _executionLog.ItemsSource = Tail(tree.ExecutionLog, ExecutionLogWindow);
         _agentLog.ItemsSource = Tail(tree.AgentLog, AgentLogWindow);
 
@@ -1621,6 +1795,7 @@ internal sealed class MainWindow : Window
 
     private void UnbindTree(TreeViewModel? tree)
     {
+        UnbindToolbox();
         if (tree is null) return;
 
         tree.ExecutionLog.CollectionChanged -= OnExecutionLogChanged;

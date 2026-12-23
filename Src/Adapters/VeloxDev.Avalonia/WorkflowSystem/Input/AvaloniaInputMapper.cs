@@ -47,7 +47,7 @@ internal static class AvaloniaInputMapper
     {
         var args = WfInput.PointerEventPool.RentReleased(
             horizontal, vertical, layer, Modifiers(e.KeyModifiers), source, target,
-            ToButton(e, relativeTo), 1);
+            ToReleasedButton(e, relativeTo), 1);
         input.Route(args);
         return args.Handle;
     }
@@ -114,6 +114,13 @@ internal static class AvaloniaInputMapper
         if (properties.IsXButton1Pressed) return WfInput.MouseButton.XButton1;
         if (properties.IsXButton2Pressed) return WfInput.MouseButton.XButton2;
         return WfInput.MouseButton.None;
+    }
+
+    // 松开时按下位（IsLeftButtonPressed 等）可能已经清掉，和 WinUI 同一套收尾：三键都不亮时按左键。
+    private static WfInput.MouseButton ToReleasedButton(PlatformInput.PointerEventArgs e, Visual? relativeTo)
+    {
+        var released = ToButton(e, relativeTo);
+        return released == WfInput.MouseButton.None ? WfInput.MouseButton.Left : released;
     }
 
     private static WfInput.InputModifiers Modifiers(PlatformInput.KeyModifiers keys)

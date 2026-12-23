@@ -33,6 +33,8 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
     private readonly System.Windows.Forms.Timer _uiTimer;
 
     private WorkflowDemoSession? _demo;
+    private NodeToolboxViewModel? _hookedToolbox;
+    private bool _hostPointerActive;
     private CoalescedRefresh? _surfaceRefresh;
     private Wf.WorkflowInput? _surfaceInput;
     private VisualContextMenu? _nodeMenu;
@@ -47,6 +49,10 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
     public WorkbenchView()
     {
         InitializeComponent();
+
+        PreviewPointerPressed += OnHostPreviewPointerPressed;
+        PointerMoved += OnHostPointerMoved;
+        PointerReleased += OnHostPointerReleased;
 
         BuildMenu();
         BuildActivityBar();
@@ -322,6 +328,7 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
         }
 
         _demo = session;
+        _hostPointerActive = false;
         _demo.Controller.PropertyChanged += OnControllerPropertyChanged;
         _demo.Tree.Nodes.CollectionChanged += OnNodesCollectionChanged;
         _demo.Tree.CompiledStructure.CollectionChanged += OnCompiledStructureChanged;
@@ -331,6 +338,7 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
         SubscribeHelper(_demo);
 
         ExplorerPage.SetTree(_demo.Tree);
+        BindToolbox(_demo.Tree.Toolbox);
         ExplorerPage.SetSelectedElement(_demo.Tree.SelectedElement);
         PropertiesPage.Tree = _demo.Tree;
         RunPage.Catalog = _demo.Tree.Runs;
@@ -344,6 +352,63 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
 
         UpdateWorkbenchStatus();
     }
+
+    // ── Node tool drag (host pointer bridge) ────────────────────────────────
+
+    // 工具行在表面子树之外：表面自己的输入只包住表面，侧栏上的按下/移动/松开由这里转进同一棵树的输入路由。
+    private void OnHostPreviewPointerPressed(object? sender, VisualPointerEventArgs args)
+    {
+        if (_demo is null) return;
+        if (IsOverWorkflowSurface(args.Position))
+        {
+            _hostPointerActive = false;
+            return;
+        }
+
+        if (!IsInsideExplorer(args.Position)) return;
+        _hostPointerActive = true;
+        WorkflowBehaviors.WorkflowSurfaceBehavior.RouteHostPointerPressed(WorkflowSurface, args);
+    }
+
+    private void OnHostPointerMoved(object? sender, VisualPointerEventArgs args)
+    {
+        if (!_hostPointerActive || _demo is null) return;
+        // 按下发生在侧栏时，Easel 的指针捕获把移动/松开都留在侧栏那一路；表面自己收不到，统一由根部转进去。
+        WorkflowBehaviors.WorkflowSurfaceBehavior.RouteHostPointerMoved(WorkflowSurface, args);
+    }
+
+    private void OnHostPointerReleased(object? sender, VisualPointerEventArgs args)
+    {
+        if (!_hostPointerActive) return;
+        _hostPointerActive = false;
+        if (_demo is null) return;
+        WorkflowBehaviors.WorkflowSurfaceBehavior.RouteHostPointerReleased(WorkflowSurface, args);
+    }
+
+    private bool IsOverWorkflowSurface(PointF point)
+    {
+        var bounds = WorkflowSurface.AbsoluteBounds;
+        return point.X >= bounds.Left && point.X <= bounds.Right
+            && point.Y >= bounds.Top && point.Y <= bounds.Bottom;
+    }
+
+    private bool IsInsideExplorer(PointF point)
+    {
+        if (_sidebarActivity != "explorer") return false;
+        var bounds = ExplorerPage.AbsoluteBounds;
+        return point.X >= bounds.Left && point.X <= bounds.Right
+            && point.Y >= bounds.Top && point.Y <= bounds.Bottom;
+    }
+
+    private void BindToolbox(NodeToolboxViewModel toolbox)
+    {
+        if (_hookedToolbox is not null) _hookedToolbox.NodeCreated -= OnToolboxNodeCreated;
+        _hookedToolbox = toolbox;
+        _hookedToolbox.NodeCreated += OnToolboxNodeCreated;
+    }
+
+    private void OnToolboxNodeCreated(INodeComponent node)
+        => WorkflowBehaviors.WorkflowSurfaceBehavior.Refresh(WorkflowSurface);
 
     private void SubscribeHelper(WorkflowDemoSession session)
     {

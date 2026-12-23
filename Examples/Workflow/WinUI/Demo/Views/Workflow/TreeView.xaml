@@ -24,6 +24,7 @@
         <local:ZoomPercentConverter x:Key="ZoomPercent" />
         <local:DepthIndentConverter x:Key="DepthIndent" />
         <local:ZeroToVisibilityConverter x:Key="ZeroToVisibility" />
+        <local:HexColorToBrushConverter x:Key="HexColorToBrush" />
         <!-- 元素行的两个动作按钮：与 WPF / Avalonia 的 ElementListView 同一套暗色。 -->
         <Style x:Key="ElementActionButton" TargetType="Button">
             <Setter Property="Background" Value="#0F3460" />
@@ -554,7 +555,75 @@
                                       HorizontalScrollMode="Disabled"
                                       HorizontalScrollBarVisibility="Disabled">
                             <StackPanel>
-                                <Grid Margin="12,10,12,0">
+                                <TextBlock Text="节点工具" Style="{StaticResource SidebarSectionStyle}" Margin="12,10,12,4" />
+                                <TextBlock Margin="12,0,12,4" FontSize="10"
+                                           Foreground="{StaticResource TextTertiaryBrush}" TextWrapping="Wrap"
+                                           Text="按住工具项拖到画布，松手在指针处创建节点。缩放后的落点会随预览实时更新。" />
+                                <Border Margin="12,0,12,0" Padding="4"
+                                        Background="{StaticResource SurfaceBrush}"
+                                        BorderBrush="{StaticResource BorderBrush}"
+                                        BorderThickness="1" CornerRadius="6">
+                                    <ScrollViewer MaxHeight="280"
+                                                  HorizontalScrollBarVisibility="Disabled"
+                                                  VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl ItemsSource="{Binding Toolbox.Groups}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Expander IsExpanded="True" Padding="0" Background="Transparent"
+                                                              BorderThickness="0" HorizontalAlignment="Stretch">
+                                                        <Expander.Header>
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" Margin="2,2">
+                                                                <TextBlock Text="{Binding Title}"
+                                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                                           FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                                <TextBlock Text="{Binding CountText}" FontSize="10"
+                                                                           Foreground="{StaticResource TextTertiaryBrush}"
+                                                                           VerticalAlignment="Center" />
+                                                            </StackPanel>
+                                                        </Expander.Header>
+                                                        <ItemsControl ItemsSource="{Binding Items}" Margin="6,0,0,2">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <Border Background="Transparent" CornerRadius="5"
+                                                                            Padding="7,5" Margin="0,1"
+                                                                            HorizontalAlignment="Stretch"
+                                                                            ToolTipService.ToolTip="{Binding ToolTipText}"
+                                                                            PointerPressed="OnToolPointerPressed">
+                                                                        <Grid>
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="Auto" />
+                                                                                <ColumnDefinition Width="*" />
+                                                                                <ColumnDefinition Width="Auto" />
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <Border Grid.Column="0" Width="3" CornerRadius="2"
+                                                                                    Margin="0,1,8,1"
+                                                                                    Background="{Binding Accent, Converter={StaticResource HexColorToBrush}}" />
+                                                                            <StackPanel Grid.Column="1">
+                                                                                <TextBlock Text="{Binding Title}"
+                                                                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                                                                           FontSize="12" TextTrimming="CharacterEllipsis" />
+                                                                                <TextBlock Text="{Binding Description}"
+                                                                                           Foreground="{StaticResource TextTertiaryBrush}"
+                                                                                           FontSize="10" TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
+                                                                            </StackPanel>
+                                                                            <TextBlock Grid.Column="2" Text="{Binding SizeText}"
+                                                                                       Foreground="{StaticResource TextTertiaryBrush}"
+                                                                                       FontSize="9.5" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                                                        </Grid>
+                                                                    </Border>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </Expander>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </Border>
+                                <TextBlock Margin="12,5,12,2" FontSize="10"
+                                           Foreground="{StaticResource TextTertiaryBrush}" TextWrapping="Wrap"
+                                           Text="{Binding Toolbox.StatusText}" />
+                                <Grid Margin="12,8,12,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -845,6 +914,50 @@
                                             <TranslateTransform X="{Binding RulerThickness, ElementName=PART_GridDecorator}"
                                                                 Y="{Binding RulerThickness, ElementName=PART_GridDecorator}" />
                                         </Canvas.RenderTransform>
+
+                                        <!-- Drop ghost: canvas-local position and scale-collapsed size; the canvas
+                                             transform applied by the surface moves it with the node views. -->
+                                        <Border Canvas.Left="{Binding Toolbox.GhostLeft}"
+                                                Canvas.Top="{Binding Toolbox.GhostTop}"
+                                                Width="{Binding Toolbox.GhostWidth}"
+                                                Height="{Binding Toolbox.GhostHeight}"
+                                                Canvas.ZIndex="500"
+                                                IsHitTestVisible="False"
+                                                Opacity="0.9"
+                                                Visibility="{Binding Toolbox.IsGhostVisible, Converter={StaticResource BoolToVisibility}}">
+                                            <Viewbox Stretch="Uniform">
+                                                <Border Width="{Binding Toolbox.ActiveWidth}"
+                                                        Height="{Binding Toolbox.ActiveHeight}"
+                                                        Background="#E6252526"
+                                                        BorderBrush="{Binding Toolbox.ActiveAccent, Converter={StaticResource HexColorToBrush}}"
+                                                        BorderThickness="1.5"
+                                                        CornerRadius="8">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="3" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border Grid.Column="0" Margin="6,8,0,8" CornerRadius="2"
+                                                                Background="{Binding Toolbox.ActiveAccent, Converter={StaticResource HexColorToBrush}}" />
+                                                        <StackPanel Grid.Column="1" Margin="12,10">
+                                                            <TextBlock Text="{Binding Toolbox.ActiveTitle}"
+                                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                                       FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding Toolbox.ActiveDescription}"
+                                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                                       FontSize="10.5" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                                            <Border Background="#330078D4" CornerRadius="9" Padding="8,2"
+                                                                    HorizontalAlignment="Left" Margin="0,8,0,0"
+                                                                    BorderThickness="1"
+                                                                    BorderBrush="{Binding Toolbox.ActiveAccent, Converter={StaticResource HexColorToBrush}}">
+                                                                <TextBlock Text="松手创建" FontSize="10.5"
+                                                                           Foreground="{StaticResource TextPrimaryBrush}" />
+                                                            </Border>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </Viewbox>
+                                        </Border>
 
                                         <Grid Canvas.ZIndex="-1"
                                               DataContext="{Binding VirtualLink}">
