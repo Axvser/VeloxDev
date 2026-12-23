@@ -12,15 +12,15 @@
 
 | 扩展点 | 在哪 | 谁该用 |
 |---|---|---|
-| `[Tickable(channel, fps)]` | `TimeLine/TickableAttribute.cs` 的 `TickableAttribute` | **首选**：声明一个行为 |
+| `[Tickable(channel, fps, Weak)]` | `TimeLine/TickableAttribute.cs` 的 `TickableAttribute` | **首选**：声明一个行为；`Weak = true` 走弱注册（channel 不 root 该对象） |
 | 生成的 `InitializeTickable()` / `CloseTickable()` | `TickWriter.cs` 的 `GenerateBody` 模板 | 与上一条配对，**必须由你调** |
 | 生成的 `partial void` 钩子：`Awake`/`Start`/`Update`/`LateUpdate`/`FixedUpdate` | `TickWriter.cs` 的 `GenerateBody` 里五个 `partial void` 声明 | 上面那条的实现位置 |
-| `TickManager.RegisterBehaviour/UnregisterBehaviour`（实例版） | `TickManager.cs` 的 `LoopChannel.RegisterBehaviour` / `UnregisterBehaviour` | 手写 `ITickable` 实现时用（**不推荐**，见 §二·2） |
+| `TickManager.RegisterBehaviour` / `RegisterBehaviourWeak` / `UnregisterBehaviour`（实例版） | `TickManager.cs` 的 `LoopChannel.RegisterBehaviour` / `RegisterBehaviourWeak` / `UnregisterBehaviour` | 手写 `ITickable` 实现、或需要弱注册时用（手写 **不推荐**，见 §二·2） |
 | `TickManager.Bus(channel)`（实例版） | `TickManager.cs` 的 `TickManager.Bus` 静态门面 | 让一条动画与 channel 共用时间轴 |
 | 全局 channel 事件 `OnChannelStarted/Paused/Resumed/Stopped` | `TickManager.cs` 的 `OnChannel*` 静态事件 | 观察 channel 生命周期 |
 | `TickChannelEventArgs`（含 `ChannelName`） | `TickManager.cs` 的 `TickChannelEventArgs` | 上一条的参数 |
 | 全局错误事件 `OnBehaviorError` + `TickBehaviorErrorEventArgs`（`ChannelName`/`Stage`/`Exception`） | `TickManager.cs` 的 `OnBehaviorError` 与 `ReportBehaviorError` | 观察钩子与主线程队列里的异常；在循环线程上触发，处理器里不要做重活 |
-| `TimeLineEventArgs` | `TimeLineEventArgs.cs` | 只给 `TransitionSystem` 那侧用；不要在这里加派生类型 |
+| `TimeLineEventArgs` | `TimeLineEventArgs.cs` | `TransitionSystem` 的 `TransitionEventArgs` 的基类（`Handled` / `DeltaTime` / `TotalTime`） |
 | `ExecuteOnMainThread` | `TickManager.cs` 的 `LoopChannel.ExecuteOnMainThread` 与静态转发 | **死扩展点**，见 §五 |
 
 **不需要扩展的**：`ITickable` 本身（实现全由生成器产出）。
@@ -85,14 +85,14 @@
 
 1. **确认你要的是这条循环**：需要一条与 UI 渲染无关、能独立调速、暂停时不占 CPU 的帧泵。若你要的是「UI 线程上出帧的动画」，用 `TransitionSystem`，别用这里。
 2. **建类，标 `partial`**（不 partial 生成器静默跳过，`Analizer.cs` 的 `IsCandidateClass`）。
-3. **贴特性**：`[Tickable("通道名")]`；要帧率就写 `fps: 正数`（`-1` 不生成 `SetTargetFPS`）。通道名建议用 `nameof(你的类)`（参照 `TreeHelper.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10)]`），或 `TickManager.DEFAULT_CHANNEL`。
+3. **贴特性**：`[Tickable("通道名")]`；要帧率就写 `fps: 正数`（`-1` 不生成 `SetTargetFPS`）；由别的对象拥有生命周期时加 `Weak = true`（生成 `RegisterBehaviourWeak`）。通道名建议用 `nameof(你的类)`（参照 `TreeHelper.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]`），或 `TickManager.DEFAULT_CHANNEL`。
 4. **实现需要的 `partial void` 钩子**（可以一个都不实现——钩子是 `partial void`，不实现就是空体，`TickWriter` 的 `GenerateBody`）。
 5. **在合适的时机调 `InitializeTickable()`**。参考顺序（`Examples/Tickable/WPF/Demo/MainWindow.xaml.cs` 的 `Loaded` 处理器）：注册 → 配帧率 → 启动 channel。注释写死了理由：注册只入队，由更新泵在其第一帧体里取走并触发 `Awake`/`Start`，所以这个顺序不影响「生命周期先于第一帧」。
 6. **启动 channel**：`TickManager.Start(通道名)`。**这一步不可省**——入队不等于有人排空队列。
 7. **在同一时机成对调 `CloseTickable()`**（通常在窗口/控件关闭处），并 `StopAsync`（不 await 是合理的：两条泵都是后台线程，`MainWindow.xaml.cs` 的 `StopAsync` 调用）。
 8. **钩子里的数据只往外发，不往回编组**：写 `Interlocked`/`Volatile` 字段 + 队列，UI 侧轮询。
 9. **若要动画共享这条时间轴**，把 `TickManager.Bus(通道名)` 传给 `Execute(target, timeline)`。
-10. **加测试**：参照 `Src/Test/Unit/Core/VeloxDev.Core.Test/TimeLine/TickManagerTests.cs`（channel 生命周期）、`TickableBusTests.cs`（总线与动画共享）、`TickableAttributeTests.cs`、`TimeLineEventArgsTests.cs`。
+10. **加测试**：参照 `Src/Test/Unit/Core/VeloxDev.Core.Test/TimeLine/TickManagerTests.cs`（channel 生命周期）、`TickableBusTests.cs`（总线与动画共享）、`TickableAttributeTests.cs`、`WeakTickableTests.cs`（弱注册可回收）、`TimeLineEventArgsTests.cs`。
 
 ---
 
@@ -103,7 +103,7 @@
 | 改动 | 联动 |
 |---|---|
 | 加/改 `ITickable` 的成员 | ① 契约文件 `Interfaces/Tickable/ITickable.cs` ② `TickWriter` 的 `GenerateBody` 模板与 `GenerateBaseInterfaces` ③ 各个 `partial void` 声明 ④ `Src/Test/Unit/Core/VeloxDev.Core.Test/TimeLine/` ⑤ `Examples/Tickable/WPF/Demo/` |
-| 加/改 `[Tickable]` 的参数 | ① `TickableAttribute.cs` ② `TickWriter.ReadTickableConfig`（位置参数 + 命名参数两条读取路径，**命名参数覆盖位置参数**）③ `TickableAttributeTests.cs` |
+| 加/改 `[Tickable]` 的参数 | ① `TickableAttribute.cs` ② `TickWriter.ReadTickableConfig`（位置参数 + 命名参数两条读取路径，**命名参数覆盖位置参数**；`Weak` 决定 `GenerateBody` 用 `RegisterBehaviour` 还是 `RegisterBehaviourWeak`）③ `TickableAttributeTests.cs`；改 `Weak` 时加 `WeakTickableTests.cs` |
 | 改 `TriggerAttributes` 的组合方式 | `Src/Generators/VeloxDev.Core.Generator/Base/Analizer.cs` 的 `TriggerAttributes`；`"VeloxDev.TimeLine.TickableAttribute"` 是其中一项。**它同时决定了「哪些类会进入生成器」**，删掉它等于整个特性失效 |
 | 改事件参数族的形状 | `TransitionSystem`（`Runtime/TransitionDiagnostics.cs` 的 `Raise`、`Runtime/TransitionInterpreter.cs` 三处 `Args.Handled` 检查、`Effects/Transition.cs` 的 `InvokeError`）+ `Events/TransitionEventArgs{TStage,TValue}.cs`、`Interfaces/TransitionSystem/Enums/{Warn,Error}Stage.cs` + `TimeLineEventArgsTests.cs` |
 | 改 channel 的静态 API 面 | `TickManager.cs` 的静态命令面与查询面；注意**命令面走 `GetOrCreateChannel`、查询面走 `TryGetValue`**（`TickManager.Bus` 的注释写死了这条不对称） |
@@ -111,7 +111,7 @@
 | 改暂停/倍速语义 | 实现全在 `Src/Core/VeloxDev.Core/Timing/TimeSourceCore.cs`；本模块只转发（`LoopChannel.SetTimeScale` / `Pause` / `Resume`） |
 | 改固定步长 | `Timing/CompensatingTimeSampler.cs`（`Step` 的 setter 会清 `_acc`） |
 
-> `Docs/` 站点里的公开文档不在本仓库（`.gitignore` 排除，`git ls-files Docs/` 为空）；本文依据只取本仓库。
+> 本仓库没有 `Docs/`（`git ls-files Docs/` 为空）；依据只取本仓库。
 
 **示例工程**：`Examples/Tickable/WPF/Demo/`（TFM `net10.0-windows`），本模块的**可执行规格**：两球同权重力学、`Drift = Σdt²`、`EffectiveDt = Σdt²/Σdt`，把两条泵的节奏做成可测量的量（`MainWindow.Hooks.cs` 的头部注释是全部设计意图）。
 
@@ -123,7 +123,7 @@
 |---|---|---|
 | `ExecuteOnMainThread` | **零调用者**。`Src/` + `Examples/` 下只有 `LoopChannel.ExecuteOnMainThread` 的定义与 `TickManager.ExecuteOnMainThread` 的静态转发。且它的「Main」是 channel 的**更新线程**，不是 UI 线程 | grep `ExecuteOnMainThread` |
 | `TimeLineEventArgs.Handled` 是 `virtual` | **全仓库零 `override`**；删它是 API 变更 | grep `override bool Handled` 无命中 |
-| `ITickable.Invoke*` 系列 | **只能由泵调**，手写实现在仓库内不存在。不要把它们当公开 API 用 | `ExecuteBehaviors*Sync` 是唯一的调用点 |
+| `ITickable.Invoke*` 系列 | **只能由泵调**，手写实现在仓库内不存在。不要把它们当公开 API 用 | 调用点只有 `ExecuteBehaviors*Sync` |
 | 通道级 `_useAsyncLoopOverride` | 活的，但**只在 channel 未运行时能设**（`SetUseAsyncLoop` / `ClearUseAsyncLoopOverride` 的 `if (_isRunning) throw`） | — |
 
-本模块活的扩展面只有「生成器 + 五个 `partial void` + `InitializeTickable`」这一条。`ExecuteOnMainThread` 是建好了但没接上的路——遇到「从钩子回到 UI 线程」时，先看它能不能接上。
+本模块活的扩展面只有「生成器 + 五个 `partial void` + `InitializeTickable`」这一条。从钩子回到 UI 线程没有现成通道；`ExecuteOnMainThread` 的「Main」是 channel 自己的更新线程。

@@ -8,12 +8,12 @@
 
 ## 一、这个目录其实是两个不相干的东西
 
-`TimeLine/` 装了两样东西，唯一的交集是 `FrameEventArgs : TimeLineEventArgs` 这一条继承：
+`TimeLine/` 装了两样东西，交集只有 `FrameEventArgs : TimeLineEventArgs` 这一条继承：
 
 | | 是什么 | 谁在用 | 依据 |
 |---|---|---|---|
 | **A. 事件参数族** | 两个 `EventArgs` 类型（抽象基类 `TimeLineEventArgs` + `FrameEventArgs`），跨模块共用的「回调参数」形状 | `TickManager`（`FrameEventArgs`）；`TransitionSystem` 的 `TransitionEventArgs` 继承本模块基类 | `TimeLineEventArgs.cs`、`FrameEventArgs.cs`、`TransitionSystem/Events/TransitionEventArgs.cs` 的 `TransitionEventArgs : TimeLineEventArgs` |
-| **B. Tickable 式帧循环** | 命名 channel、两条后台泵、生命周期钩子 | Unity 式宿主；Core 内唯一消费者是 `WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` | `TickManager.cs`、`TreeHelper.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10)]` 与 `partial void Update` |
+| **B. Tickable 式帧循环** | 命名 channel、两条后台泵、生命周期钩子 | Unity 式宿主；Core 内消费者是 `WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` | `TickManager.cs`、`TreeHelper.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]` 与 `partial void Update` |
 
 **不解决什么：**
 
@@ -159,21 +159,21 @@ ExecuteBehaviorsUpdateSync / LateUpdateSync
 | `MAX_CONFIG_CACHE_DURATION_MS` | `1000` |
 | 每帧主线程动作上限（`ProcessMainThreadOperations`） | `64`（字面量，非具名常量） |
 
-**线程约定：** 名字 `VeloxDev.Update[{Name}]` / `VeloxDev.FixedUpdate[{Name}]`，`IsBackground = true`，`Priority = AboveNormal`（`LoopChannel.Start` 里 `new Thread` 的那段）。**两条都是专起的后台线程，不是线程池、不是 UI 线程、也不是 `SynchronizationContext` 上的。** 异步版（`UseAsyncLoop`）把「线程」换成 `Task`，其余语义不变（`FixedUpdateLoopAsync` / `UpdateLoopAsync`）。⇒ **`Update` / `FixedUpdate` 里要碰 UI 绑定的状态，必须自己编组回宿主上下文**：`ExecuteOnMainThread` 不行（它排的还是这条线程，见下）。目前做这件事的是 `TreeHelper` 的虚拟化趟（装 helper 时记下 `SynchronizationContext.Current` 再 post 回去，见 [`WorkflowSystem` 记忆 §3.5](../WorkflowSystem/architecture.md)）。
+**线程约定：** 名字 `VeloxDev.Update[{Name}]` / `VeloxDev.FixedUpdate[{Name}]`，`IsBackground = true`，`Priority = AboveNormal`（`LoopChannel.Start` 里 `new Thread` 的那段）。**两条都是专起的后台线程，不是线程池、不是 UI 线程、也不是 `SynchronizationContext` 上的。** 异步版（`UseAsyncLoop`）把「线程」换成 `Task`，其余语义不变（`FixedUpdateLoopAsync` / `UpdateLoopAsync`）。⇒ **`Update` / `FixedUpdate` 里要碰 UI 绑定的状态，必须自己编组回宿主上下文**：`ExecuteOnMainThread` 不行（它排的还是这条线程，见下）。做这件事的是 `TreeHelper` 的虚拟化趟（`Install` 记下 `SynchronizationContext.Current` 或宿主显式设的上下文，再把趟 post 回去，见 [`WorkflowSystem` 记忆 §3.5](../WorkflowSystem/architecture.md)）。
 
 ---
 
 ## 五、边界：这不是 GUI 适配器的东西
 
-**`Src/Adapters/VeloxDev.*/` 下没有任何一行引用 `TickManager`**，只有两处**注释**在解释「为什么这段代码会被非 UI 线程碰到」：`Src/Adapters/VeloxDev.Avalonia/WorkflowSystem/AttachedBehaviors/WorkflowMinimapOverlay.cs` 与 `Src/Adapters/VeloxDev.WPF/WorkflowSystem/AttachedBehaviors/WorkflowMinimapOverlay.cs` 中的相关注释（后者点明了「经 `BroadcastVisibleItemLayout`」）。各家的帧循环各自由 `TransitionInterpreter.CreateFramePacer` 建立。
+**`Src/Adapters/VeloxDev.*/` 下没有任何一行引用 `TickManager`**，只有三处**注释**在解释「为什么这段代码会被非 UI 线程碰到」：`Src/Adapters/VeloxDev.Avalonia/WorkflowSystem/AttachedBehaviors/WorkflowMinimapOverlay.cs`、`Src/Adapters/VeloxDev.WPF/.../WorkflowMinimapOverlay.cs` 与 `Src/Adapters/VeloxDev.Jalium/.../WorkflowMinimapOverlay.cs` 的相关注释，三处都点明「经 `BroadcastVisibleItemLayout`」。各家的帧循环各自由 `TransitionInterpreter.CreateFramePacer` 建立。
 
-它给的是 **Unity 式宿主** —— 游戏循环、Unity 的 MonoBehaviour 集成、或任何想跑一条**独立于 UI 的帧循环**的非 UI 代码。判据很简单：你要的是「一条与渲染无关、能自己调速、暂停时不占 CPU 的帧泵」，就用它；你要的是「让动画在 UI 线程上出帧」，那是 `TransitionSystem` + 适配器的事。
+它给的是 **Unity 式宿主** —— 游戏循环、Unity 的 MonoBehaviour 集成、或任何想跑一条**独立于 UI 的帧循环**的非 UI 代码：需要「与渲染无关、能自己调速、暂停时不占 CPU 的帧泵」就用它；需要「让动画在 UI 线程上出帧」用 `TransitionSystem` + 适配器。
 
 **Core 内部有一个消费者：**
 
-`Src/Core/VeloxDev.Core/WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10)]`，channel 在带 `cellSize` 的构造里 `TickManager.Start`，`Install` 里 `InitializeTickable()`，`Uninstall` 里 `CloseTickable()`，`partial void Update` 判脏后执行 `Virtualize` + `BroadcastVisibleItemLayout`。
+`Src/Core/VeloxDev.Core/WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]`（弱注册 → 生成器调 `RegisterBehaviourWeak`），channel 在带 `cellSize` 的构造里 `TickManager.Start`，`Install` 里 `InitializeTickable()`，`Uninstall` 里 `CloseTickable()`，`partial void Update` 判脏后执行 `Virtualize` + `BroadcastVisibleItemLayout`。
 
-**tick 线程只判脏，不碰可见集。** 装了虚拟化的 helper 在 `Install` 时记下 `SynchronizationContext.Current`，`Update` 把 `Virtualize` + `BroadcastVisibleItemLayout` 整趟 post 回该上下文（`TreeHelper.cs` 的 `partial void Update`）；没有上下文时退回同线程执行。编组是消费方自己的责任，本模块不提供（对照：`TransitionSystem` 有一条完整的 `IThreadDispatcher` 通路）。在 `VeloxDev.Update[TreeHelper]` 上改 UI 绑定集合会随机丢连线。`[Tickable]` 只装在泛型类 `TreeHelper<T>` 上（`TreeHelper.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10)]`），`nameof(TreeHelper)` 在泛型内解析为不带参数个数的 `"TreeHelper"`。
+**tick 线程只判脏，不碰可见集。** 装了虚拟化的 helper 在 `Install` 时记下 `SynchronizationContext.Current`（或宿主显式设的上下文），`Update` 把 `Virtualize` + `BroadcastVisibleItemLayout` 整趟 post 回该上下文（`TreeHelper.cs` 的 `partial void Update`），UI 忙时用 `uiPassQueued` 合并，安装版本 `installVersion` 丢弃旧安装的回投；没有上下文时退回同线程执行。编组是消费方自己的责任，本模块不提供（对照：`TransitionSystem` 有一条完整的 `IThreadDispatcher` 通路）；在 `VeloxDev.Update[TreeHelper]` 上改 UI 绑定集合会与 Core 的 `ViewPool` 并发。`[Tickable]` 只装在泛型类 `TreeHelper<T>` 上，`nameof(TreeHelper)` 在泛型内解析为不带参数个数的 `"TreeHelper"`。
 
 ---
 
@@ -191,13 +191,13 @@ ExecuteBehaviorsUpdateSync / LateUpdateSync
 
 6. `InitializeTickable()` ↔ `CloseTickable()`。`TreeHelper` 在 `Install`/`Uninstall` 里成对调，demo 用一对按钮演示（`MainWindow.xaml.cs` 的重新注册/停止重启一对）。
 7. `_frameEventArgsPool.Get()` ↔ `Return`，**三条路径都要还**：Update 循环、FixedUpdate 循环每一步、异步版同构（各自的 `_frameEventArgsPool.Return`）。漏还只是少一个复用对象，不报错。
-8. `_isUpdateThreadActive = true` 在循环体首行 / `finally` 里置 false（`UpdateLoop` 与固定泵 `FixedUpdateLoop` 各自的置位与 `finally`），async 版同构（`UpdateLoopAsync` / `FixedUpdateLoopAsync`）。
+8. `_isUpdateThreadActive` / `_isFixedUpdateThreadActive` 在各自循环体首行置 true、`finally` 里置 false（`UpdateLoop` 与 `FixedUpdateLoop`；async 版 `UpdateLoopAsync` / `FixedUpdateLoopAsync` 同构），且只在当前 `_generation` 才清。
 9. **`Start()` 与 `StopAsync()` 各自调 `_bus.Resume()`**（两个方法里的 `_bus.Resume()`）：启动要清掉上一个生命周期留下的暂停，否则「暂停中被停掉的 channel 重启后会立刻 park，再也跑不起来」（`Start` 里的注释）；停止也不把暂停状态留给下一个生命周期（`StopAsync` 里的注释）。**注意这不解除 rate 为 0 的冻结**——那不是一个暂停。
 
 **C. 反直觉/生命周期类**
 
 10. **重新注册同一个行为会让 `Awake`/`Start` 再跑一遍。** `ProcessAddedBehaviors` 对新来的行为无条件 `InvokeAwake` + `InvokeStart`，并 `_behaviors[hash] = wrapper` **覆盖**旧 wrapper——旧的那个还在泵的缓存数组里活着，直到下一次 `RebuildCachedWrappers`。所以「注册两次」= `Awake` 两次，而「停 channel 再启」**不重跑**（`RestartAsync` 只是 `StopAsync` → `Start`）。demo 专门做了这对按钮（`MainWindow.xaml.cs` 的重新注册/停止重启一对）。
-11. **`ExecutionOrder` 只是注册计数器。** `wrapper.Reset(behavior, Interlocked.Increment(ref _instanceCounter))`，插入排序按它排（`RebuildCachedWrappers`）。**用户无法指定行为执行顺序**，唯一的顺序就是注册顺序。
+11. **`ExecutionOrder` 只是注册计数器。** `wrapper.Reset(behavior, Interlocked.Increment(ref _instanceCounter))`，插入排序按它排（`RebuildCachedWrappers`）。**用户无法指定行为执行顺序**，顺序只有注册顺序。
 12. **`FrameEventArgs` 是池化对象，绝不能缓存跨帧使用。** 下一帧同一个对象会被改写成新值；FixedUpdate 的那份更激进，当场还池（`FixedUpdateLoop` 里 `_frameEventArgsPool.Return(fixedFrameArgs)`）。
 13. **`ExecuteOnMainThread` 的「Main」是 channel 自己的更新线程。** 它入 `_mainThreadQueue`（`LoopChannel.ExecuteOnMainThread`），由 `ProcessMainThreadOperations` 在更新泵里排空。名字容易读成 UI 线程 —— 不是。且仓库内**零调用者**（grep `Src/`+`Examples/` 只有定义与静态转发两处）。
 14. **`Bus(channel)` 对从未创建的 channel 返回 `null`，不创建。** 注释写死：「查询不该有副作用地创建 channel」（`TickManager.Bus` 的注释）。而 `Start`/`Pause`/`SetTargetFPS` 等**全部走 `GetOrCreateChannel`**（静态命令面的每个转发）——所以「读状态」与「下命令」对 channel 存在性的影响不对称。
@@ -206,7 +206,7 @@ ExecuteBehaviorsUpdateSync / LateUpdateSync
 17. **`SetTargetFPS` 越界静默丢弃**（`LoopChannel.SetTargetFPS` 的 `if (fps < MIN_FPS || fps > MAX_FPS) return;`），不抛也不日志。合法值也只是**入队**，由更新泵在下一帧应用。
 18. **`Start` / `StopAsync` 在 `_lifecycleGate` 内翻转状态。** `_isRunning`、`_cts` 与线程/任务句柄的换代号都由这把门串起来；`StopAsync` 捕获自己那一代的 `cts` 与句柄，Join 完只在 `ReferenceEquals(_cts, cts)` 时清理字段/统计/队列 —— 并发的 `Start` 已经起的新一代不会被抹掉。每个循环带 `_generation`，旧一代的 `finally` 不会清掉新一代的活跃标志。`ForceCleanup` 也在同一把门下且只在未运行时动手；它**不 Dispose** 旧 CTS（未退出的循环可能还会在令牌上 Register）。
 19. **固定步长交接是原子的。** `FixedUpdateLoop` 用 `Interlocked.Exchange(ref _pendingFixedIntervalMs, 0)` 取出，`SetFixedUpdateInterval` 用 `Volatile.Write` 发布。FPS 侧：`_currentFPS` 是 `volatile`，`_fpsLastUpdateTimestamp` 走 `Interlocked.Read`/`Exchange`。
-20. **缓存重建只在更新线程（或 `Start`）做，且过 `_wrappersGate`。** `ProcessAddedBehaviors` / `ProcessRemovedBehaviors` 改 `_behaviors` 与 `_wrappersNeedSort` 也在这把门下；固定泵只读发布的 `_cachedWrappers` 数组，不再调用 `GetCachedWrappers()` 触发重建。
+20. **缓存重建只在更新线程（或 `Start`）做，且过 `_wrappersGate`。** `ProcessAddedBehaviors` / `ProcessRemovedBehaviors` 改 `_behaviors` 与 `_wrappersNeedSort` 也在这把门下；固定泵只读发布的 `_cachedWrappers` 数组，不调用 `GetCachedWrappers()` 触发重建。
 
 ---
 
@@ -233,13 +233,13 @@ ExecuteBehaviorsUpdateSync / LateUpdateSync
 ## 八、陷阱（带依据）
 
 1. **改 `ITickable` 这类名字时当心不可见字符** —— 成因与后果见 `memory/modules/Interfaces/architecture.md` §六·9。
-2. **只贴 `[Tickable]` 什么都不会发生。** 特性只被**生成器**读（`TickWriter.ReadTickableConfig`），运行时的 `TickManager` **从不反射**这个特性。要真正跑起来，必须调生成的 `InitializeTickable()`。仓库内唯一的运行期读法是**没有**——对照组：`Analizer.cs` 的 `TriggerAttributes` 里 `"VeloxDev.TimeLine.TickableAttribute"` 那一项只决定生成器是否介入。
-3. **`[Tickable]` 上的 `fps` 只在第一次注册时入队一次。** 生成器把它展开成 `TickManager.SetTargetFPS({fps}, "{Channel}")` **放在 `RegisterBehaviour` 之前**（`TickWriter` 的 `GenerateBody` 里 `setFpsLine`），`fps >= 1` 时才发这句。而 `fps = -1`（默认）时**整句不生成**。所以「特性里写了 fps 却没生效」先看这个值是不是 `-1`；`TreeHelper` 用的是 `fps: 10`（`TreeHelper.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10)]`）。
+2. **只贴 `[Tickable]` 什么都不会发生。** 特性只被**生成器**读（`TickWriter.ReadTickableConfig`），运行时的 `TickManager` 从不反射这个特性。要跑起来必须调生成的 `InitializeTickable()`。仓库内没有运行期读法——`Analizer.cs` 的 `TriggerAttributes` 里 `"VeloxDev.TimeLine.TickableAttribute"` 那一项只决定生成器是否介入。
+3. **`[Tickable]` 上的 `fps` 在每次 `InitializeTickable()` 时都会再入队一次。** 生成器把它展开成 `TickManager.SetTargetFPS({fps}, "{Channel}")` **放在注册调用之前**（`TickWriter.GenerateBody` 的 `setFpsLine`；`Weak = true` 时注册调用是 `RegisterBehaviourWeak`），`fps >= 1` 时才发这句；`fps = -1`（默认）时**整句不生成**。特性里写了 fps 却没生效时先看这个值是不是 `-1`；`TreeHelper` 用的是 `fps: 10`。
 4. **对一条从未被创建（或从未被启动）的 channel 调 `SetTargetFPS` 是静默无效的**：它会**创建** channel（`GetOrCreateChannel`）并把请求**入队**，但队列只有更新泵会排空，没启动就没有读者。（例子见 `Examples/Tickable/WPF/Demo/SimState.cs` 里那段注释：三个组件注册在 default channel，却调 `SetTargetFPS(30, "game")`。）
-5. **`Handled` 在 Update 里置上 = 本帧没有 LateUpdate。** 见 §三·1。这不是推断，是 `ExecuteBehaviorsLateUpdateSync` 的循环体第一句 + 同一个 `frameArgs` 对象造成的确定结果。
-6. **钩子异常只报给 `TickManager.OnBehaviorError`**（`TickManager.ReportBehaviorError`；覆盖 `Awake`/`Start`/`Update`/`LateUpdate`/`FixedUpdate` 与 `ExecuteOnMainThread` 队列，`TickBehaviorErrorEventArgs.Stage` 是这六个字符串之一）。事件在**循环线程**上触发，处理器自己抛的异常会被再捕一次并只写 `Debug`。不订阅它，在钩子里做 `Dispatcher.Invoke` 之类的跨线程动作一旦抛，症状仍是「循环还在跑但界面停止更新，且哪儿都没有日志」。WPF demo 的钩子侧头部注释把这条写成了它的整体设计理由（`Examples/Tickable/WPF/Demo/MainWindow.Hooks.cs` 的头部注释）。
+5. **`Handled` 在 Update 里置上 = 本帧没有 LateUpdate。** 见 §三·1；由 `ExecuteBehaviorsLateUpdateSync` 的循环体第一句 + 同一个 `frameArgs` 对象确定。
+6. **钩子异常只报给 `TickManager.OnBehaviorError`**（`TickManager.ReportBehaviorError`；`TickBehaviorErrorEventArgs.Stage` 取 `Awake`/`Start`/`Update`/`LateUpdate`/`FixedUpdate`/`MainThread`，最后一个是 `ExecuteOnMainThread` 队列）。事件在**循环线程**上触发，处理器自己抛的异常会被再捕一次并只写 `Debug`。不订阅它，钩子里跨线程调用一旦抛，症状是「循环还在跑但界面停止更新，且哪儿都没有日志」。WPF demo 的钩子侧头部注释把这条写成了整体设计理由（`Examples/Tickable/WPF/Demo/MainWindow.Hooks.cs` 的头部注释）。
 7. **`GetCachedWrappers` 有最长 1000ms 的陈旧窗口。** `_wrappersNeedSort` 为假且距上次检查不到 `MAX_CONFIG_CACHE_DURATION_MS` 时直接用旧数组（`GetCachedWrappers`）。注册与注销都会置脏（`ProcessAddedBehaviors` / `ProcessRemovedBehaviors`），所以正常路径上是即时的；但如果有人在别处直接改了 `_behaviors`，最坏要等 1 秒。
 8. **池是有上限的。** `ObjectPool.Return` 在 `Interlocked.Increment(ref _count) > maxSize` 时不入栈（`TickManager` 里 `ObjectPool<T>` 的 `Return`）。上限 `DEFAULT_OBJECT_POOL_SIZE = 50`。所以「池」不是无限缓存 —— 超出就丢给 GC。
-9. **`StopAsync` 的关闭预算只有 1000ms，超时后不报错。** 线程用 `Join(1000)`，异步路径用 `Task.WhenAny(..., Task.Delay(1000))`，两条都在 `catch (Exception) { }` 里（`LoopChannel.StopAsync`）——**放弃等待后照常置空线程字段、清统计、清队列，并发 `Stopped` 事件**。所以 `Stopped` 的意思是「我停止等了」，不是「它们都停了」。
-10. **`RestartAsync` 里有两级超时，且第一级失败会 `ForceCleanup`。** 等关闭确认 1000ms，失败就 `ForceCleanup()` —— 它会 `Dispose` 掉 `_cts` 并**新建一个**（`LoopChannel.ForceCleanup`）。第二级等队列排空 500ms，失败**不**报错，直接 `Start()`（`LoopChannel.RestartAsync`）。
-11. **`_channels` 是进程级静态字典，从不移除条目。** `GetOrCreateChannel` 只有 `GetOrAdd`，没有任何移除路径；`ChannelNames` 直接把键暴露出去（`TickManager.ChannelNames`）。所以「这个 channel 曾经存在过」是永真的，`UnregisterBehaviour` 之后 channel 仍在。
+9. **`StopAsync` 的关闭预算只有 1000ms，超时后不报错。** 线程用 `Join(1000)`，异步路径用 `Task.WhenAny(..., Task.Delay(1000))`，两条都在 `catch (Exception) { }` 里（`LoopChannel.StopAsync`）——**放弃等待后照常置空线程字段、清统计、清队列，并触发 `Stopped` 事件**。所以 `Stopped` 的意思是「我停止等了」，不是「它们都停了」。
+10. **`RestartAsync` 里有两级超时，且第一级失败会 `ForceCleanup`。** 等关闭确认 1000ms，失败就 `ForceCleanup()` —— 它取消当前 `_cts` 并**新建一个**，**不 Dispose** 被取消的那个（见 §六·18）。第二级等队列排空 500ms，失败**不**报错，直接 `Start()`（`LoopChannel.RestartAsync`）。
+11. **`_channels` 是进程级静态字典，从不移除条目。** `GetOrCreateChannel` 只有 `GetOrAdd`，没有任何移除路径；`ChannelNames` 直接把键暴露出去（`TickManager.ChannelNames`）。所以「这个 channel 存在过」是永真的，`UnregisterBehaviour` 之后 channel 仍在。

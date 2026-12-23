@@ -1,166 +1,125 @@
-# VeloxDev.Core.Test — 架构
-
-> 代码：`Src/Test/Unit/Core/VeloxDev.Core.Test/`（不含 `bin/`、`obj/`、`TestResults/`）。
-> `WorkflowSystem/Layout` 下有独立的布局测试与 `LayoutTestKit`；布局的规范与坑见 [WorkflowSystem/layout.md](../WorkflowSystem/layout.md)。
-> 被测：`Src/Core/VeloxDev.Core/`（`Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的 `TargetFrameworks` 是六目标 `netstandard2.0;netframework4.6.1;netcoreapp3.0;net5.0;net10.0;net11.0`）
-> 姊妹模块：`memory/modules/VeloxDev.Extensions.Test/`（那个引 `Lib`、测 AI 工具面）。两者的共享面只有「同样一行并行设置」。
-
----
-
-## 一、这是什么、不解决什么
-
-**是什么。** 一个**零 GUI** 的契约测试宿主：项目引 `VeloxDev.Core`（`VeloxDev.Core.Test.csproj` 的 `ProjectReference`）与生成器本身（同文件的生成器 `ProjectReference`，`OutputItemType="Analyzer"`，**不分 Debug/Release**，见 §三），所有平台能力都用手写的**替身**顶替。
-
-**不是什么** —— 这几条决定了「我要验的东西不在这」时该往哪走：
-
-| 你以为在这里 | 其实在哪 |
-|---|---|
-| 验 GUI / 渲染 / 命中测试 | **哪儿也没有**。两个测试项目都不引用任何 `Src/Adapters/VeloxDev.*`；测试源码里没出现过 `VeloxDev.WPF`/`Avalonia`/`MAUI`/`WinUI`/`WinForms`/`Razor`/`Jalium` 命名空间。要验渲染只能靠 `Examples/<模块>/<GUI>/Demo` 手工跑 |
-| 验适配器采样器的覆盖面 | `Src/Test/AutoTest/`（独立 csproj，不在 `VeloxDev.slnx`） |
-| 验 AOT / 裁剪 | **仓库外**。仓库里没有探针源码或工程文件（`git ls-files` 零命中，`VeloxDev.slnx` 无 `TrimProbe`）—— 它不跑这里的测试，这里的测试也覆盖不到它（它有自己的验证线） |
-| 验 CLI 入口 | `Src/Cli/`，独立模块 |
-| 跨 TFM 行为一致 | Core.Test 只执行 **net10.0** 资产（§二）；netstandard2.0 另由 `VeloxDev.Core.NetStandard.Tests` 绑定执行；net461 / net5.0 / netcoreapp3.0 仍只编译 |
-
----
-
-## 二、多目标与「测的是哪一份 Core」
-
-Core 是六目标项目；**测试项目是单目标 `net10.0`**（`VeloxDev.Core.Test.csproj` 的 `TargetFramework`），所以 ProjectReference 从 Core 的六份资产里挑出**最近兼容的那一份 = `net10.0`**（`net11.0` 高于 `net10.0`，不可引用）。
-
-实测：`Src/Core/VeloxDev.Core/bin/Debug/net10.0/VeloxDev.Core.dll` 与 `Src/Test/Unit/Core/VeloxDev.Core.Test/bin/Debug/net10.0/VeloxDev.Core.dll` 的 md5 相同（读数随每次重建变化，不可复核）。
-
-旁证：`ProjectReference 的资产解析结果` 里 `VeloxDev.Core` 资产的 `"framework": ".NETCoreApp,Version=v10.0"`。
-
-| TFM | 被测试执行? | 后果 |
-|---|---|---|
-| `net10.0` | ✅ 唯一被跑的 | `#if !NETSTANDARD2_0` 的采样器真的被测（`Src/Core/VeloxDev.Core/TransitionSystem/NativeSamplers/Vector2Sampler.cs` 里 `#if !NETSTANDARD2_0` 一类）；`#if NET` 的 `AspectOriented/` 被编译进来**且有测试**（`AspectOriented/` 目录） |
-| `net5.0` | ❌ | 只有 Debug 构建产物存在，测试不加载它 |
-| `netstandard2.0` | ❌ | 该分支的 `#if` 代码路径永远不被执行 |
-| `netcoreapp3.0` | ❌ | 同上 |
-| `netframework4.6.1` | ❌ | 同上；polyfill 分支（如 `#if !NET5_0_OR_GREATER` 的 `IsExternalInit`）在此永不进入 |
-
-想把后四档补上，只能给测试 csproj 加 TFM —— 但那会立刻撞上 MSTest 4.0.2 的可用目标集。
-
----
-
-## 三、框架与测试替身
-
-| 项 | 值 | 依据 |
-|---|---|---|
-| 测试框架 | **MSTest 4.0.2**（单包 = 框架 + 断言 + 适配器） | `VeloxDev.Core.Test.csproj` 的 `PackageReference Include="MSTest"` |
-| mock 库 | **没有** → 手写替身是替代品（下表） | csproj 无一 mock 包 |
-| 断言命名空间 | 全局注入 `Microsoft.VisualStudio.TestTools.UnitTesting` | `VeloxDev.Core.Test.csproj` 的 `<Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />` |
-| 全局 using | 只有 `VeloxDev.Threading`、`VeloxDev.TimeLine` 两条 | `GlobalUsings.cs` |
-| 源生成器 | **已引用** → 可以 `new VeloxDev.Generators.MVVM()` / `new Command()` 直驱生成器；项目同时以 `OutputItemType="Analyzer"` 与普通 `Reference` 引入，并钉 `Microsoft.CodeAnalysis.CSharp` 4.8.0 | `VeloxDev.Core.Test.csproj` 的生成器 `ProjectReference` 与 `Microsoft.CodeAnalysis.CSharp` 引用 |
-
-**手写替身才是本模块的基础设施**（没有 mock 库的替代品）：
-
-| 替身 | 在哪 | 顶替什么 |
-|---|---|---|
-| `ImmediateHost` | `TestHosts.cs` 的 `ImmediateHost` | 「永远在对的线程上」的宿主：`PostCore` 直接 `action()` |
-| `InlinePostHost<TPriority>` | `TestHosts.cs` 的 `InlinePostHost<TPriority>` | 永远**不在**目标线程 → 逼所有写入走 post 通道、逼断言去看 priority 参数 |
-| `DeferredHost` | `TestHosts.cs` 的 `DeferredHost` | 即发即弃的适配器：写入排队，`Pump()` 才落地（模拟「动画已取消但消息还在队列里」） |
-| `FakeTimeSource` | `Timing/FakeTimeSource.cs` 的 `FakeTimeSource` | 手驱动的 `ITimeSourceControl`。`Advance`/`AdvanceSteps` 移时钟**不做 rebase**；`Pause()`/`Resume()`、`Stall()`/`Feed()` 控制 `IsAdvancing` |
-| `StubCommand` / `StubSlot` / `StubNode` / `StubTree` | `WorkflowSystem/Support/WorkflowTestKit.cs` 的同名类 | 工作流四组件的空实现（集中在 `WorkflowTestKit`，不在三个测试文件里各抄一份） |
-| `TestCommand` / `TestSlot` / `ProbeNode` | `WorkflowSystem/CompilerEx/ProbeNodes.cs` 的同名类 | 编译 / 运行测试的图件：不需要树、不需要撤销栈 |
-
-`InternalsVisibleTo` 有两处，**形式不同**：Core 用特性（`Src/Core/VeloxDev.Core/Properties/AssemblyInfo.cs` 的 `[assembly: InternalsVisibleTo("VeloxDev.Core.Test")]`），Core.Extension 用 csproj 项（`Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj` 的 `InternalsVisibleTo` 项）。所以本模块可以直接测 `internal` 类型（`TransitionRun` 就是 internal）。
-
----
-
-## 四、跑起来
-
-| 命令 | 说明 |
-|---|---|
-| `dotnet test Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj` | 单项目 |
-| `dotnet test Src/Test/Unit/Core/VeloxDev.Core.Test --filter "FullyQualifiedName~CompilerEx"` | 按命名空间定位一个目录 |
-
-测试方法的分布见 §五。`TestResults/` 被 `.gitignore` 的 `[Tt]est[Rr]esult*/` 排除 —— 里面 `.trx` 是本地产物，**不可作为依据**。连跑偶发失败的结构性原因见 §六。
-
----
-
-## 五、组织方式
-
-**目录镜像被测目录**；命名空间 = `VeloxDev.Core.Test.<目录路径>`（`Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/` → `VeloxDev.Core.Test.WorkflowSystem.CompilerEx`）；类名一律 `<被测类型>Tests`。参数化用 `[DataRow]`，没有别的参数化机制。
-
-| 测试目录 | 测什么 |
-|---|---|
-| `TransitionSystem/` | 采样循环、调度器、帧集、pacer、链与 `Repeat`、内建采样器、缓动 |
-| `WorkflowSystem/` | 树 / 节点 / slot 枚举 / 虚拟化数学 / 编译运行；`CompilerEx/` 与 `Support/` 下另有测试基类与非测试文件 |
-| `AI/` | 工具调用与上下文拼装 |
-| `Timing/` | 时钟、两类采样器 |
-| `TimeLine/` | Tickable 总线与管理器 |
-| `WeakTypes/` | 弱引用集合 |
-| `DynamicTheme/` | 主题切换 |
-| `AspectOriented/` | AOP 代理与钩子 |
-| `MVVM/` | `VeloxCommand` 全语义（并发/排队/锁/中断/取消/事件时序/异常路径/CTS 释放/完成等待/忙碌状态/事件编组/分配回归）+ 生成器签名覆盖 + `ObservableCollectionTracker` + `CommandEventArgs`；`CommandTestKit.cs`、各 `*ViewModel.cs`、`GeneratorProbe.cs` 等是共享替身/夹具 |
-| `Serialization/` | 归档序列化：金样本、读写器 / 序列化器的边界与文本拼写、注册表所有权、`[Archive]` 诊断 |
-| 根目录 | `GlobalUsings.cs`、`MSTestSettings.cs`、`TestHosts.cs`（三者都不是测试） |
-
-**哪些 Core 主题目录没有对应测试目录**：
-
-| Core 目录 | 情况 |
-|---|---|
-| `Src/Core/VeloxDev.Core/Interfaces/` | 只有接口与少量数据（`TimeSample` 等），没有专属测试目录；行为由各实现侧的测试覆盖 |
-| `Src/Core/VeloxDev.Core/Lifetime/`（`IApplicationState.cs`） | 零测试目录 |
-| `Src/Core/VeloxDev.Core/Threading/` | 零直接测试，只经由 `TestHosts.cs` 的宿主间接走到 |
-
-（`AspectOriented/` 与 `Serialization/` 都有自己的测试目录，不在上表。`Properties/` 只有一个 `AssemblyInfo.cs`，不算主题目录。）
-
-**已知无测试的入口（结构性缺口，不是疏漏）：**
-
-| 符号 | 为什么测不到 |
-|---|---|
-| `RotationDirection`（`Src/Core/VeloxDev.Core/TransitionSystem/`） | 两个测试项目里**零引用**；只有适配器采样器（如 `Src/Adapters/VeloxDev.Avalonia/TransitionSystem/Samplers/TransformSampler.cs`）与 `Examples/` 演示消费它 —— 测它等于测适配器，而适配器不在引用图里 |
-| `TransitionCoreEx.AwaitThen` / `.Await`（`Src/Core/VeloxDev.Core/TransitionSystem/Effects/TransitionEx.cs` 的同名成员） | 两个测试项目里零调用；只出现在七家 `Examples/` 演示里。`Repeat` / `Then` 是唯一被间接走到的（经 `ChainRepeatTests` 的 `ChainNode`） |
-| `MVVM/` 的 `VeloxCommandAttribute.cs`、`VeloxPropertyAttribute.cs` | 两个纯声明特性，没有行为可测 —— 它们的效果全在生成器产物里 |
-| `AI/` 的相当一部分源文件 | 只有一部分源文件有对应测试 |
-
----
-
-## 六、并行与真实时钟（本模块最要紧的一条）
-
-**并行设置只有一行，全仓没有 `.runsettings`**：
-
-```
-Src/Test/Unit/Core/VeloxDev.Core.Test/MSTestSettings.cs
-[assembly: Parallelize(Scope = ExecutionScope.MethodLevel)]
-```
-
-方法级 = **同一个类的两个方法可以同时在跑**。全仓没有 `.runsettings`，这一行就是并行设置的事实源。
-
-**若干类用 `[DoNotParallelize]` 把自己摘出去**，理由分几档（档内按文件）：
-
-| 档 | 类（`文件`） | 为什么 |
-|---|---|---|
-| 进程级静态状态 | `TimeLine/TickableBusTests.cs`、`TimeLine/TickManagerTests.cs`、`DynamicTheme/ThemeTransitionTests.cs`、`Timing/TimerCoreRegistryTests.cs`、`MVVM/VeloxCommandDiagnosticsTests.cs`、`AI/AIContextTreeLockingTests.cs` | 静态注册表 / 总线 / 进程级静态事件（诊断钩子）。`TimerCoreRegistryTests` 自己写明：覆盖 `ITimeSourceControl` 会把「时钟永不动」的源交给每个并发动画，而停在冻结时钟上的动画**不报错，它挂起**。`AIContextTreeLockingTests` 是另一回事：它注册探针分片、**作废 `AIContextTreeRegistry` 的类型索引**并等另一线程在重建途中完成一次查找；若别的方例同时调 `PathFor` 就会抢先消费掉探针 —— 那时自证守卫会红，所以是「吵」不是「假绿」。**它不留下副作用**：结束时用 `internal` 的 `UnregisterFragment` 收回探针，并断言分片集合与顺序与开始时逐条相同（见 [`AI/architecture.md`](../AI/architecture.md) §七·十二） |
-| 进程级测量 | `TransitionSystem/ReusableTimerWaitTests.cs`、`MVVM/CommandAllocationTests.cs`、`MVVM/CommandBoxingTests.cs` | 分配断言量的是 `GC.GetTotalAllocatedBytes`（进程级），并行时别的方法的分配会落进测量窗口，best-of-2 只是缓解 |
-| 实时动画 / 时钟 | `Timing/TimeSourceContractTests.cs`、`TransitionSystem/FramePacerTests.cs`、`TransitionSystem/TimelineControlTests.cs`、`TransitionSystem/TransitionRunThreadAffinityTests.cs`、`TransitionSystem/TransitionSchedulerAwakeTests.cs`、`TransitionSystem/TransitionSchedulerPrepareTests.cs` | `TimelineControlTests` 类备注写明：观察的是实时运行的动画，断言是比值不是绝对时间 |
-| 纵深防御 | `TransitionSystem/InterpolatorCoreTests.cs` | 注释自己写明：这些断言与并行无关，保留 `[DoNotParallelize]` 纯粹是防御 |
-| 未注明理由 | `MVVM/CommandArityTests.cs` | 只有裸 `[DoNotParallelize]`，类注释里没写为什么串行 |
-
-**「用真实时钟但没摘出去」的类（偶发失败的来源）**：
-
-| 类 | 真实时钟用法 | `[DoNotParallelize]` |
-|---|---|---|
-| `Timing/CompensatingTimeSamplerTests.cs` | `AgainstTheDefaultSourceTheStepsTrackItsOwnClock` 里的 `Thread.Sleep(60)`；同一方法断言余数 `< 11ms` | ✗ |
-| `Timing/UncompensatedTimeSamplerTests.cs` | `ResumingDoesNotHandOverThePausedInterval` 里的 `Thread.Sleep(60)`（暂停区间）、`AgainstTheDefaultSourceTheDeltaTracksItsOwnClock` 里的 `Thread.Sleep(30)`；后者断言落在 20–200ms | ✗ |
-| `TransitionSystem/ChainRepeatTests.cs` | `Repeat_LoopsNestByWhereTheyEnd`、`Repeat_OnTheFirstSegment_LoopsOnlyIt`、`Repeat_OnTheLastSegment_LoopsTheWholeChain`、`Repeat_Zero_RunsTheChainOnce`、`Repeat_ReplaysTheEndpointsTheFirstIterationCaptured`、`Repeat_OnASingleSegment_MatchesTheSegmentsOwnLoop` 里的固定 `Task.Delay(80)` 稳定窗；`Repeat_Forever_RunsUntilExit` 里 `Task.Delay(40)` 与 `Task.Delay(150)` 再稳定、并断言精确顺序 | ✗ |
-
-（`TransitionSystem/EaseOvershootTests.SampleAsync` 用了真实 120ms 时长，但断言走 `FixedEase`，与帧时序无关 —— 不是风险源。）
-
-**代码与注释不一致（以代码为准）**：`CompensatingTimeSamplerTests` 的类备注声称每个断言都是对手驱时钟的精确整数比较，但 `AgainstTheDefaultSourceTheStepsTrackItsOwnClock` 用 `Thread.Sleep(60)` 与 11ms 容差测量真实时间，且没有 `[DoNotParallelize]`。`UncompensatedTimeSamplerTests` 的类备注与代码一致（讲的是暂停后不出现尖峰）。
-
----
-
-## 七、入口：我要改 X，先打开哪个文件
-
-| 我想改 | 打开 |
-|---|---|
-| 并行度 / 让某个类串行 | `MSTestSettings.cs` 的 `Parallelize`（全局）；`[DoNotParallelize]`（局部） |
-| 加一个宿主替身（新的编组时序） | `TestHosts.cs` |
-| 加一个手驱时钟 | `Timing/FakeTimeSource.cs` |
-| 工作流四组件的空实现 | `WorkflowSystem/Support/WorkflowTestKit.cs` |
-| 编译 / 运行的最小图件 | `WorkflowSystem/CompilerEx/ProbeNodes.cs`、`WorkflowSystem/CompilerEx/ProbeGraph.cs` |
-| 全局 using | `GlobalUsings.cs`（只加在这里，别每个文件写一遍） |
-| 让 netstandard2.0 也进测试 | `VeloxDev.Core.Test.csproj` 的 `TargetFramework` —— 先确认 MSTest 4.0.2 在该 TFM 上可用 |
+# VeloxDev.Core.Test — 架构
+
+> 代码：`Src/Test/Unit/Core/VeloxDev.Core.Test/`（不含 `bin/`、`obj/`、`TestResults/`）。`WorkflowSystem/Layout` 下有独立的布局测试与 `LayoutTestKit`；布局规范与坑见 [WorkflowSystem/layout.md](../WorkflowSystem/layout.md)。
+> 被测：`Src/Core/VeloxDev.Core/`（`VeloxDev.Core.csproj` 的 `TargetFrameworks` 是 `netstandard2.0;netframework4.6.1;netcoreapp3.0;net5.0;net10.0;net11.0`）。
+> 姊妹模块：`memory/modules/VeloxDev.Extensions.Test/`（引 `Lib`、测 AI 工具面）。两者共享的只有并行设置。
+
+---
+
+## 一、是什么、不解决什么
+
+**零 GUI 契约测试宿主**：`VeloxDev.Core.Test.csproj` 引 `VeloxDev.Core`、`VeloxDev.Extensions.Execution`（持久事务存储/租约测试）、`VeloxDev.Extensions.DependencyInjection`（快照编辑经 DI 绑定测试）与生成器本身（`OutputItemType="Analyzer"` 同时保留程序集引用，不分 Debug/Release，并引 `Microsoft.CodeAnalysis.CSharp` / `.Workspaces` 4.8.0）；所有平台能力用下面的手写替身顶替。
+
+| 你以为在这里 | 其实在哪 |
+|---|---|
+| 验 GUI / 渲染 / 命中测试 | 不在这里：Core.Test 与 `VeloxDev.Extensions.Test` 都不引用任何 `Src/Adapters/VeloxDev.*`；渲染靠 `Examples/<模块>/<GUI>/Demo` |
+| 验适配器采样器覆盖 | `Src/Test/AutoTest/Samplers`（独立工程，不在 `VeloxDev.slnx`） |
+| 验 AOT / 裁剪 | 仓库内无 AOT/裁剪测试工程；`Src/Test/Compatibility` 只覆盖 TFM 资产 |
+| 验 CLI 入口 | `Src/Cli/`，独立模块 |
+| 跨 TFM 行为 | Core.Test 只执行 `net10.0` 资产；其余 TFM 由 `Src/Test/Compatibility/*` 绑定（§二） |
+
+## 二、多目标与「测的是哪一份 Core」
+
+Core 是六目标项目，测试项目单目标 `net10.0`；ProjectReference 从六份资产里挑最近兼容的一份 = `net10.0`。`VeloxDev.Core.Test` 里的 `AspectOriented/`（`#if NET`）被编译进来并有测试，`#if !NETSTANDARD2_0` 的采样器路径也被执行；其余 `#if` 分支由兼容测试绑定对应资产：
+
+| Core 资产 | 谁在测 | 绑定方式 |
+|---|---|---|
+| `net10.0` | Core.Test 本身 | 普通 `ProjectReference` |
+| `netstandard2.0` | `Src/Test/Compatibility/VeloxDev.Core.NetStandard.Tests` | `ProjectReference SetTargetFramework="TargetFramework=netstandard2.0"` |
+| `net5.0` / `netcoreapp3.0` | `Src/Test/Compatibility/VeloxDev.Core.Net5.Tests` / `VeloxDev.Core.NetCoreApp30.Tests`（net10 宿主进程加载旧资产） | `SetTargetFramework` + `NET5_ASSET`/`NETCOREAPP30_ASSET` |
+| `netframework4.6.1` | `Src/Test/Compatibility/VeloxDev.Core.Net461.Smoke`（.NET Framework 4.8 上运行的 exe） | `SetTargetFramework="TargetFramework=netframework4.6.1"` |
+
+兼容测试共享 `Src/Test/Compatibility/Shared/CoreTfmSmokeTests.cs`、`TimingFallbackTests.cs`、`TimingFallbackProbe.cs`（`TfmMSTestSettings.cs` 关闭并行）与 Core.Test 里的 `ProbeNodes.cs`/`ProbeGraph.cs`。
+
+## 三、框架与测试替身
+
+| 项 | 值 | 依据 |
+|---|---|---|
+| 测试框架 | MSTest 4.0.2（framework + assertions + adapter 单包） | `VeloxDev.Core.Test.csproj` 的 `PackageReference Include="MSTest"` |
+| mock 库 | 没有；手写替身即基础设施 | csproj 无 mock 包 |
+| 断言命名空间 | 全局注入 `Microsoft.VisualStudio.TestTools.UnitTesting` | csproj `<Using Include=…>` |
+| 全局 using | `VeloxDev.Threading`、`VeloxDev.TimeLine` | `GlobalUsings.cs` |
+| 生成器 | `OutputItemType="Analyzer"` + 程序集引用；`VeloxDev.Generators.MVVM()` / `new Command()` 可直驱 | csproj 生成器 `ProjectReference` 与 Roslyn 引用 |
+
+| 替身 | 在哪 | 顶替什么 |
+|---|---|---|
+| `ImmediateHost` | `TestHosts.cs` | 「永远在对的线程上」：`PostCore` 直接 `action()` |
+| `InlinePostHost<TPriority>` | `TestHosts.cs` | 永远不在目标线程 → 逼写入走 post 通道、逼断言看 priority |
+| `DeferredHost` | `TestHosts.cs` | 写入排队，`Pump()` 才落地（模拟动画已取消但消息还在队列） |
+| `FakeTimeSource` | `Timing/FakeTimeSource.cs` | 手驱 `ITimeSourceControl`：`Advance`/`AdvanceSteps` 不移 epoch；`Pause`/`Resume`、`Stall`/`Feed` 控 `IsAdvancing`；模拟宿主停止供时的停摆 |
+| `StubCommand` / `StubSlot` / `StubNode` / `StubTree` | `WorkflowSystem/Support/WorkflowTestKit.cs` | 工作流四组件空实现（跨文件共享；`SlotEnumeratorTests` 有自己的特化局部桩） |
+| `TestCommand` / `TestSlot` / `ProbeNode` / `ProbeGraph` | `WorkflowSystem/CompilerEx/ProbeNodes.cs`、`ProbeGraph.cs` | 编译/运行最小图件，不需要树/撤销栈 |
+
+`InternalsVisibleTo`：Core 用特性（`Src/Core/VeloxDev.Core/Properties/AssemblyInfo.cs` 的 `[assembly: InternalsVisibleTo("VeloxDev.Core.Test")]`）；Extensions 各项目用 csproj 项（Agent/Execution → `VeloxDev.Extensions.Test`，DependencyInjection → `VeloxDev.Extensions.DependencyInjection.Test`，Telemetry → `VeloxDev.Extensions.Telemetry.Test`）。本模块可直接测 `internal` 类型（如 `TransitionRun`）。
+
+## 四、跑起来
+
+| 命令 | 说明 |
+|---|---|
+| `dotnet test Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj` | 单项目 |
+| `dotnet test Src/Test/Unit/Core/VeloxDev.Core.Test --filter "FullyQualifiedName~CompilerEx"` | 按命名空间定位目录 |
+
+`TestResults/` 被 `.gitignore` 的 `[Tt]est[Rr]esult*/` 排除，其下的测试结果文件是本地产物，不可作为依据。受限令牌下 testhost 打不开父进程句柄的绕法见 csproj 注释（`VeloxDevMtpRunner=true` 切 MTP 需 `-t:Rebuild`）。
+
+## 五、组织方式
+
+目录镜像被测目录；命名空间 = `VeloxDev.Core.Test.<目录路径>`（`Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/` → `VeloxDev.Core.Test.WorkflowSystem.CompilerEx`）；类名 `<被测类型>Tests`；参数化只用 `[DataRow]`。
+
+| 测试目录 | 覆盖 |
+|---|---|
+| `TransitionSystem/` | 采样循环、调度器、帧集、pacer、链与 `Repeat`、内建采样器、缓动、路径/状态 |
+| `WorkflowSystem/` | 树/节点/slot 枚举/虚拟化/输入模型/布局/信号/编译运行/快照；`CompilerEx/` 与 `Support/` 另有蓝图与共享桩 |
+| `AI/` | 工具调用、上下文拼装、AIContextTree 生成与锁定 |
+| `Timing/` | 时钟、两类采样器、回退 |
+| `TimeLine/` | Tickable 总线、TickManager |
+| `WeakTypes/` | WeakCache/Delegate/Queue/Stack |
+| `DynamicTheme/` | 主题切换与缓存隔离 |
+| `AspectOriented/` | AOP 代理与钩子 |
+| `MVVM/` | `VeloxCommand` 全语义（并发/排队/锁/中断/取消/事件时序/异常/CTS/忙碌/编组/分配）+ 生成器签名与诊断 + `ObservableCollectionTracker` + `CommandEventArgs`；`CommandTestKit.cs`、各 `*ViewModel.cs`、`GeneratorProbe.cs` 是共享夹具 |
+| `Serialization/` | 归档序列化：金样本、读写器/序列化器边界、注册表所有权、`[Archive]` 诊断与 code fix |
+
+**没有对应测试目录的 Core 目录**：`Interfaces/`（行为由实现侧测试覆盖）、`Lifetime/`（零测试目录）、`Threading/`（零直接测试，经 `TestHosts.cs` 间接走到）、`Assets/`（资源）。`Properties/` 只有一个 `AssemblyInfo.cs`。
+
+**已知无直接测试的入口**：
+
+| 符号 | 情况 |
+|---|---|
+| `RotationDirection`（`Interfaces/TransitionSystem/Enums/`） | Core 的 `DoubleSampler`/`QuaternionSampler` 消费它，但两个测试工程零引用；适配器采样器与 `Examples/` 也消费 |
+| `TransitionCoreEx.AwaitThen` / `.Await`（`Src/Core/VeloxDev.Core/TransitionSystem/Effects/TransitionEx.cs`） | 测试零调用；`Then`/`Repeat` 经 `ChainRepeatTests` 间接覆盖 |
+| `VeloxCommandAttribute`、`VeloxPropertyAttribute` | 纯声明特性，效果全在生成器产物里 |
+| `AI/` 的部分源文件 | 只有一部分源文件有对应测试文件 |
+
+## 六、并行与真实时钟
+
+并行设置只有一行，全仓没有 `.runsettings`：
+
+```
+Src/Test/Unit/Core/VeloxDev.Core.Test/MSTestSettings.cs
+[assembly: Parallelize(Scope = ExecutionScope.MethodLevel)]
+```
+
+方法级 = 同一个类的两个方法可以同时跑。用 `[DoNotParallelize]` 摘出去的类分几档：进程级静态状态/注册表/总线/事件（`TimeLine/*`、`DynamicTheme/ThemeTransitionTests`、`Timing/TimerCoreRegistryTests`、`MVVM/VeloxCommandDiagnosticsTests`、`AI/AIContextTreeLockingTests`、`AI/AIContextTreePathForTests` 等）、进程级分配测量（`MVVM/{CommandAllocation,CommandBoxing,CommandPipelineAllocation,CommandLaneStress}Tests`）、实时动画/时钟（`Timing/TimeSourceContractTests`、`TransitionSystem/{FramePacer,TimelineControl,TransitionPrecision,TransitionScheduler*,TransitionRunThreadAffinity,DispatchedFramePacer,ReusableTimerWait}Tests` 等）、纵深防御（`TransitionSystem/InterpolatorCoreTests` 注释写明断言与并行无关）、未注明理由（`MVVM/CommandArityTests`）。
+
+`TimerCoreRegistryTests` 的类 remarks：覆盖 `ITimeSourceControl` 会把「时钟永不动」的源交给每个并发动画，而停在冻结时钟上的动画**挂起不报错**。`AIContextTreeLockingTests`/`AIContextTreePathForTests` 注册探针分片并探测 `AIContextTreeRegistry` 索引重建，结束时收回探针并断言分片集合恢复。
+
+**用真实时钟但没摘出去的类（偶发失败来源）**：
+
+| 类 | 真实时钟用法 | `[DoNotParallelize]` |
+|---|---|---|
+| `Timing/CompensatingTimeSamplerTests.cs` | `AgainstTheDefaultSourceTheStepsTrackItsOwnClock` 里 `Thread.Sleep(60)`，断言余数 `< 11ms` | ✗ |
+| `Timing/UncompensatedTimeSamplerTests.cs` | `ResumingDoesNotHandOverThePausedInterval` 的 `Thread.Sleep(60)`、`AgainstTheDefaultSourceTheDeltaTracksItsOwnClock` 的 `Thread.Sleep(30)`（断言 20–200ms） | ✗ |
+| `TransitionSystem/ChainRepeatTests.cs` | `Repeat_*` 的 `Task.Delay(80)` 稳定窗；`Repeat_Forever_RunsUntilExit` 的 `Task.Delay(40)` 与 `Task.Delay(150)` 并断言精确顺序 | ✗ |
+
+`CompensatingTimeSamplerTests` 类备注声称断言全是对手驱时钟的精确整数比较，与上面那条真实时钟测试不符；`UncompensatedTimeSamplerTests` 备注与代码一致。
+
+## 七、入口：我要改 X，先打开哪个文件
+
+| 我想改 | 打开 |
+|---|---|
+| 并行度 / 让某个类串行 | `MSTestSettings.cs` 的 `Parallelize`；类的 `[DoNotParallelize]` |
+| 加宿主替身（新编组时序） | `TestHosts.cs` |
+| 加手驱时钟 | `Timing/FakeTimeSource.cs` |
+| 工作流四组件空实现 | `WorkflowSystem/Support/WorkflowTestKit.cs` |
+| 编译/运行的最小图件 | `WorkflowSystem/CompilerEx/ProbeNodes.cs`、`ProbeGraph.cs` |
+| 全局 using | `GlobalUsings.cs` |
+| 跨 TFM 兼容测试 | `Src/Test/Compatibility/`（§二） |

@@ -1,134 +1,124 @@
 ﻿# Interfaces — 扩展
 
-> 契约分层与归属规则在 `architecture.md`，本文只回答「我要加一个新契约，照哪套来」。
-> 写法提醒：文件名与命名空间**不同步**（`Interfaces/Timing/ITimeSource.cs` 的命名空间是 `VeloxDev.Timing`），所以本文里凡是说「放哪个目录」都指**路径**，不是命名空间。
+> 契约分层与归属规则在 [architecture.md](architecture.md)。
+> 文件名与命名空间不同步（`Interfaces/Timing/ITimeSource.cs` 的命名空间是 `VeloxDev.Timing`），下文说「放哪个目录」都指**路径**。
 
 ---
 
-## 一、先做三问，决定它该不该进 `Interfaces/`
+## 一、先做三问：它该不该进 `Interfaces/`
 
 | 问题 | 走出去 | 留在原地 |
 |---|---|---|
-| 1. 有几个「实现方家族」？ | ≥2（Core 一份 + 应用/适配器/生成器各自一份） | 只有 1 个 → 跟实现同住（`Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/*/Contracts/` 那一批就是这样） |
-| 2. 它是不是某份 EventArgs / 某个具体类型的附属？ | 不是，可独立命名 | 是 → 与宿主同文件（`Src/Core/VeloxDev.Core/AI/AgentConfirmationEventArgs.cs` 的 `IAgentConfirmationNotifier`） |
-| 3. 它的实现方里有没有**生成器**？ | 有 → 必须进 `Interfaces/`，因为生成器按**字符串全名**引用（`Src/Generators/VeloxDev.Core.Generator/Theme.cs` 的 `IThemeFullName` 等常量、`Writers/TickWriter.cs` 的 `GenerateBaseInterfaces`），放哪儿都得是稳定路径 | 没有 → 按 1、2 判断 |
+| 1. 有几个实现方家族？ | ≥2（Core 一份 + 应用/适配器/生成器各自一份） | 只有 1 个 → 跟实现同住（如 `WorkflowSystem/CompilerEx/*/Contracts/`、`WorkflowSystem/Hosting/`） |
+| 2. 它是不是某份 EventArgs / 某具体类型的附属？ | 否，可独立命名 | 是 → 与宿主同文件（如 `Src/Core/VeloxDev.Core/AI/AgentConfirmationEventArgs.cs` 的 `IAgentConfirmationNotifier`） |
+| 3. 生成器会按**字符串全名**引用它吗？ | 会 → 必须放稳定路径 | 否 → 按 1、2 判断 |
 
-三问都过，再选子目录：**子目录 = 它服务的模块**（`AspectOriented`/`DynamicTheme`/`MVVM`/`Tickable`/`Timing`/`TransitionSystem`/`WorkflowSystem`），不是按「契约种类」分。一个新模块的契约就新开一个子目录。
+三问都过再选子目录：**子目录 = 它服务的模块**（`AspectOriented`/`DynamicTheme`/`MVVM`/`Tickable`/`Timing`/`TransitionSystem`/`WorkflowSystem`），不按契约种类分。新模块的契约新开子目录。
 
-**判据的可执行版本**：`grep -rn "public interface" Src/Core/VeloxDev.Core/Interfaces/` 得到一批接口 —— 每一条都能指名它的 ≥2 个实现方家族；做不到的那些都在 `Interfaces/` 外（清单见 `architecture.md` §二）。
+**自检**：`grep -rn "public interface" Src/Core/VeloxDev.Core/Interfaces/` 列出的契约，每条都应能指出 ≥2 个实现方家族或 ≥2 个依赖它的子系统；做不到的应在 `Interfaces/` 外（清单见 architecture.md §二）。
 
 ---
 
-## 二、名字怎么起
-
-从现有契约归纳出来的取名规矩，按「你在造什么」查：
+## 二、命名
 
 | 你在造什么 | 名字形状 | 仓内实例 |
 |---|---|---|
-| 一个普通契约 | `I<名词>`，不加 `Core`/`Base`/`Abstract` | `ITheme`、`IFrameState`、`IEaseCalculator` |
-| 带优先级的泛型契约（窄） | `I<名词><TPriorityCore>`，第一个（往往也是唯一一个）泛型参数**一定**叫 `TPriorityCore` | `ISampler<TPriorityCore>`、`ITransitionEffect<TPriorityCore>` |
-| 上面那个的非泛型宽版 | **`I<名词>Core`**（`Core` 是后缀，不是前缀） | `ITransitionEffectCore`（`ITransitionEffect.cs`）、`ITransitionSchedulerCore`（`ITransitionScheduler.cs`） |
-| 只做继承收窄、不加成员的空接口 | `I<名词>` 或 `I<名词>Core`，**成员一个都不加** | `ITransitionScheduler : ITransitionSchedulerCore`（`ITransitionScheduler.cs`）、`ITaskContext : IAccessContext`（`ITaskContext.cs`） |
-| 约束载体（不关心成员，只用于 `where`） | `I<名词>`，空体 | `IAspectOriented`、`ITheme` |
-| 组件 | `I<名词>Component`，**继承 `IWorkflowComponent`**（属性通知由基接口带） | 4 族：`I{Tree,Node,Slot,Link}Component` |
-| 组件的配套工具 | `I<名词>Helper` | `IWorkflowHelper`（基）与 `I{Tree,Node,Slot,Link}Helper`（`ITreeComponent` 的 `GetHelper()` 返回 `ITreeHelper`） |
-| 提供者（给一个集合/映射） | `I<名词>Provider` | `ISlotProvider`、`IConditionalSlotProvider<TSlot>`、`ISpatialBoundsProvider` |
-| 按类型键创建对象 | `I<名词>Factory` | `IComponentFactory`（快照还原；`DefaultComponentFactory` 查归档登记表、容器、生成 reader） |
-| 可登记进 2PC 的外部资源 | `I<名词>Resource` | `IEnlistableResource`（`ResourceId` + `PrepareAsync` / `CommitAsync` / `RollbackAsync`） |
-| 快照文档 | **不是接口**：`[Archivable]` 的纯数据类 | `WorkflowSnapshot` 与 `Snapshot*` 描述符在 `Interfaces/WorkflowSystem/Snapshots/`；版本常量在 `WorkflowSnapshot.CurrentVersion` |
-| 平台要实现的「数据交换」契约 | `I<名词>Decorator` / `I<名词>Overlay` | `IWorkflowGridDecorator`、`IWorkflowMinimapOverlay` |
-| 异步通知/回执 | 接口 `I<名词>Notifier`，**与 `Agent<名词>EventArgs` 同文件** | `Src/Core/VeloxDev.Core/AI/AgentSelectionEventArgs.cs` 的 `IAgentSelectionNotifier` |
-| 事件参数 | `<名词>EventArgs`（`XXX` 不带 `I`） | `FrameEventArgs`、`TransitionEventArgs` |
+| 普通契约 | `I<名词>`，不加 `Core`/`Base`/`Abstract` | `ITheme`、`IFrameState`、`IEaseCalculator` |
+| 带优先级参数的窄契约 | `I<名词><TPriorityCore>`，优先级参数固定叫 `TPriorityCore` | `ITransitionHost<TPriorityCore>`、`ITransitionEffect<TPriorityCore>`、`ITransitionScheduler<TPriorityCore>` |
+| 上面的非泛型宽版 | `I<名词>Core`（`Core` 是后缀） | `ITransitionEffectCore`、`ITransitionSchedulerCore` |
+| 只做继承收窄的空接口 | `I<名词>` 或 `I<名词>Core`，成员一个都不加 | `ITransitionScheduler : ITransitionSchedulerCore`（`ITransitionScheduler.cs`） |
+| 约束载体（只用于 `where`） | `I<名词>`，空体 | `IAspectOriented`、`ITheme` |
+| 组件 | `I<名词>Component`，继承 `IWorkflowComponent` | `I{Tree,Node,Slot,Link}Component` |
+| 组件配套 helper | `I<名词>Helper` | `IWorkflowHelper`（基）与 `I{Tree,Node,Slot,Link}Helper` |
+| 提供者（集合/映射） | `I<名词>Provider` | `ISlotProvider`、`IConditionalSlotProvider<TSlot>`、`ISpatialBoundsProvider` |
+| 按类型键创建对象 | `I<名词>Factory` | `IComponentFactory`（`Src/Core/VeloxDev.Core/WorkflowSystem/CompilerEx/Snapshots/DefaultComponentFactory.cs` 的 `DefaultComponentFactory`） |
+| 可登记进 2PC 的外部资源 | `I<名词>Resource` | `IEnlistableResource`（`ResourceId` + `PrepareAsync`/`CommitAsync`/`RollbackAsync`） |
+| 快照文档 | 不是接口：`[Archivable]` 纯数据类 | `WorkflowSnapshot` 与 `Snapshot*` 在 `Interfaces/WorkflowSystem/Snapshots/`；版本常量 `WorkflowSnapshot.CurrentVersion` |
+| 平台交换契约 | `I<名词>Decorator` / `I<名词>Overlay` | `IWorkflowGridDecorator`、`IWorkflowMinimapOverlay` |
+| 组合多个角色契约 | `I<名词>` 继承多个角色接口 | `IWorkflowSurface : IWorkflowSurfaceScroller, IWorkflowSurfaceNavigator, ISurfaceMetricsSource, ISurfaceViewportRestoreHost` |
+| 异步通知 | `I<名词>Notifier`，与宿主 EventArgs / 独立文件 | `Src/Core/VeloxDev.Core/AI/AgentSelectionEventArgs.cs` 的 `IAgentSelectionNotifier`、`AI/IAgentToolCallNotifier.cs` 的 `IAgentToolCallNotifier` |
+| 事件参数 | `<名词>EventArgs`（不带 `I`） | `FrameEventArgs`、`TransitionEventArgs` |
 
-**反例（都是仓内的，照抄会出事）**：
+**反例（照抄会出事）**：
 
-| 反例 | 为什么别照抄 |
+| 反例 | 为什么不照抄 |
 |---|---|
-| `ITransitionEffect.cs` 的 `InvokeCancled` | 拼写错（`Canceled` 事件是对的，`InvokeCancled` 少一个 `c`）。**改名是破坏性变更**：`Src/Core/VeloxDev.Core/TransitionSystem/Effects/TransitionEffect.cs` 的私有字段也叫 `_cancled`。新契约别复制这个拼写 |
-| `IVeloxCommand`（`IVeloxCommand.cs`） | 它 `: System.Windows.Input.ICommand` —— 契约直接继承了一个 BCL 接口，于是实现方必须同时满足两边。只在「所有实现方本来就都要实现 BCL 接口」时才这么做 |
-| `Interfaces/Tickable/ITickable.cs` | **当心不可见字符**：Cf 类字符能让编译器忽略，所以能编译，但裸路径打不开、`grep -l` 漏、文档生成器可能崩 —— 代码评审看不出来（见 architecture.md §六·9） |
-| `ITreeComponent.cs` | `WorkflowSystem` 的四族组件/Helper 接口已按一文件一接口拆分（`ITreeHelper.cs`、`INodeHelper.cs` 等）；`ITransitionScheduler.cs` 这类旧文件仍是多接口同文件。新契约一律一文件一接口 —— 按文件名找接口才不会失效 |
+| `ITransitionEffect.cs` 的 `InvokeCancled` | 拼写错（`Canceled` 事件、`InvokeCancled` 方法、`TransitionEffect` 的 `_cancled` 字段）。改名是破坏性变更；新契约不要复制这个拼写 |
+| `IVeloxCommand`（`Interfaces/MVVM/IVeloxCommand.cs`） | 继承 `System.Windows.Input.ICommand`，实现方必须同时满足两边；只有「实现方本来就要实现 `ICommand`」时才这样做 |
+| `ITransitionScheduler.cs` | 一个文件里三个接口（`ITransitionScheduler<TPriorityCore>` / `ITransitionScheduler` / `ITransitionSchedulerCore`）；新契约一文件一接口，按文件名找接口才可靠 |
 
 ---
 
-## 三、形状怎么给：属性袋 / 方法 / 泛型
+## 三、形状：属性袋 / 方法 / 泛型
 
-| 你的契约要表达 | 用 | 别用 | 仓内依据 |
+| 要表达 | 用 | 别用 | 仓内依据 |
 |---|---|---|---|
-| 一组可读（可能可写）的状态 | **属性袋**（`{ get; set; }` 一批） | 一个个 `GetX()`/`SetX()` | `ITreeComponent`（画布状态、集合、连接映射全是属性） |
-| 有前置条件/可能失败的数据访问 | **方法 + 返回值**（`bool`、`TryX(out …)`） | 抛异常的属性 | `ITransitionProperty`：`SetValue(object target, object? value)` 返回 `bool`，注释明说读不到时返回 `null` |
-| 需要由**外部**触发的状态迁移 | **方法**（`InitializeWorkflow()`、`OnPropertyChanged(string)`） | 可写属性 | `IWorkflowComponent` 的 `InitializeWorkflow()`/`OnPropertyChanging(string)`/`OnPropertyChanged(string)` |
-| 由提供方主动通知使用方 | **事件**（`event …EventHandler`） | 轮询属性 | `ITransitionEffectCore` 的 `Canceled` 事件、`IVeloxCommand`（一组 `CommandEventHandler` 事件） |
-| 嵌套/开放的配置数据 | **嵌套字典属性袋** | 强类型 DTO | `IThemeObject` 的 `GetStaticThemeCache()`/`GetActiveThemeCache()`：`Dictionary<string, Dictionary<PropertyInfo, Dictionary<Type, object?>>>` 三层嵌套缓存 |
-| 一份契约的输入输出**类型已知且稳定** | 具体类型入参 | `object` | `IWorkflowGridDecorator` / `IWorkflowMinimapOverlay` 全用具体类型 |
-| 泛型参数 | 只在「同一个契约要服务 N 个平台的 N 套类型」时加，且参数名 `TPriorityCore` | 「以后可能有用」 | 7 家 `ISampler<TPriorityCore>` 是真需要：每家的 `TPriorityCore` 是自家的 UI 类型 |
+| 一组可读（可能可写）的状态 | 属性袋（`{ get; set; }`） | 成对 `GetX()`/`SetX()` | `ITreeComponent`（画布状态、集合、连接映射） |
+| 有前置条件/可能失败的数据访问 | 方法 + 返回值（`bool`、`TryX(out …)`） | 抛异常的属性 | `ITransitionProperty.SetValue(object target, object? value)` 返回 `bool` |
+| 由外部触发的状态迁移 | 方法 | 可写属性 | `IWorkflowComponent.InitializeWorkflow()`/`OnPropertyChanging(string)`/`OnPropertyChanged(string)` |
+| 提供方主动通知使用方 | `event …EventHandler` | 轮询属性 | `ITransitionEffectCore.Canceled`、`IVeloxCommand` 的 `CommandEventHandler` 事件 |
+| 嵌套/开放配置数据 | 嵌套字典属性袋 | 强类型 DTO | `IThemeObject.GetStaticThemeCache()`/`GetActiveThemeCache()` 的三层嵌套缓存 |
+| 输入输出类型已知且稳定 | 具体类型入参 | `object` | `IWorkflowGridDecorator`、`IWorkflowMinimapOverlay`（含 `RulerBand`） |
+| 泛型参数 | 仅当契约要服务 N 套平台类型时加；参数按角色命名（`TPriorityCore`/`THost`/`TView`/`TItem`） | 预留「以后可能有用」 | `ITransitionEffect<TPriorityCore>`、`IViewHost<THost,TView,TItem,TPriorityCore>`、`IConditionalSlotProvider<TSlot>`、`ISpatialMap<T>` |
 
-**要从 Core 之外的命名空间取类型时**：先看 `architecture.md` §五的耦合表。当前允许的只有这几个仓内模块（`AI`/`MVVM`/`TimeLine`/`Threading`/`Lifetime`/`TransitionSystem.Abstractions`），且 `TransitionSystem.Abstractions` 那条（`ITransitionScheduler.cs` 与 `ITransitionInterpreter.cs` 的 `using VeloxDev.TransitionSystem.Abstractions` 分别引 `InterpolatorCore` 与 `SamplerSet<TPriorityCore>`）是**契约引用具体类**，属于已存在的不洁处，别再加新的。
+**跨模块取类型**：先看 architecture.md §五。`Interfaces/` 允许引用 `AI`/`MVVM`/`TimeLine`/`Threading`/`Lifetime`/`Serialization`/`TransitionSystem.Abstractions`/`CompilerEx`；其中 `ITransitionScheduler.cs` 与 `ITransitionInterpreter.cs` 引用 `Abstractions` 里的具体类（`InterpolatorCore`、`SamplerSet<TPriorityCore>`），属于既有不洁处，不要再加新的。
 
-**要和 Agent 框架对话的契约**：只在 `WorkflowSystem/` 下有先例（若干文件）。规则是**成对**标注（`AgentLanguages.Chinese` / `AgentLanguages.English`，一一对应）：
-
-```csharp
-[AgentContext(AgentLanguages.Chinese, "画布布局上下文，记录画布尺寸与偏移信息")]
-[AgentContext(AgentLanguages.English, "Canvas layout context, recording canvas size and offset information")]
-```
-
-方法入参另标 `[AgentCommandParameter(typeof(Offset))]`（`INodeComponent` 的 `MoveCommand`），参数类型不明显时可以裸写 `[AgentCommandParameter]`（`ILinkComponent` 的 `DeleteCommand`）。语义与读取规则在 `memory/modules/AI/`。
+**Agent 可见性**：类型/成员说明放在 `Src/Core/VeloxDev.Core/Assets/VeloxDev.Core.agentcontext.xml`（`<AgentContext><Type name="…"><Text language="Chinese">…</Text></Type></AgentContext>`）或 `[AgentContext(language, text)]` 特性上，生成器编译进 `AIContextTree`。命令参数标 `[AgentCommandParameter(typeof(...))]`；无参数命令可裸标 `[AgentCommandParameter]`（`ITreeComponent.ResetVirtualLinkCommand`、`ILinkComponent.DeleteCommand`）。语义与读取规则见 `memory/modules/AI/architecture.md`。
 
 ---
 
 ## 四、要不要做 `ITimeSourceControl` 式的读写拆分
 
-**全仓只有一处**这么拆：`ITimeSource`（读）/ `ITimeSourceControl : ITimeSource`（写，`ITimeSourceControl.cs` 的声明）。理由写在它的 `<remarks>`。所以这不是默认姿势，是**有条件的**：
+全仓只有 `ITimeSource`（读）/ `ITimeSourceControl : ITimeSource`（写）这一处拆分，理由在 `ITimeSourceControl.cs` 的 `<remarks>`。满足以下条件才拆：
 
-| 条件（都成立才拆） | `ITimeSourceControl` 的实况 |
+| 条件 | 实况 |
 |---|---|
-| 同一个对象会**被交给不该写它的那一方**（订阅者、采样器、消费者） | 动画管线自己拿写侧（`Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionRun.cs` 的 `Timeline`），sampler 拿读侧（`ITimeSource` 的 remarks `This is the read-only face`） |
-| 写操作是**少数几个**、可以穷举 | 写侧只加少数几个成员的规模（`Pause`/`Resume`/`SetRate`/`Seek`/`Wake`） |
-| 拆开能让「只读方」的签名自证其意图 | `ITimeSampler` 拿的是只读面（`ITimeSource` 的 remarks `This is the read-only face`） |
+| 同一个对象会交给不该写它的那一方 | 动画管线拿写侧（`Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionRun.cs` 的 `Timeline`）；采样器构造只收读侧 `ITimeSource`（`TimeSamplerCore` 的 `Source` 属性） |
+| 写操作是少数几个、可穷举 | 写侧只有 `Pause`/`Resume`/`SetRate`/`Seek`/`Wake` |
+| 拆开后只读方签名能自证意图 | `ITimeSource.cs` 的 remarks：`This is the read-only face` |
 
-**不成立就别拆**，仓内其余契约都没拆。判断口诀：**看有没有一个"永远不该 `Wake`/`Seek`"的接收方**；没有就一个接口到底。
-
-不要为了「以后可能要只读」把每个契约都配一个 `Control` 双胞胎：`Control` 后缀在全仓**只出现过一次**，是强信号，滥用会让「哪个是该实现的」变成猜谜。
+不满足就不要拆。判断口诀：有没有一个「永远不该 `Wake`/`Seek`」的接收方；没有就一个接口到底。`Control` 后缀只在 `ITimeSourceControl` 出现；滥用会让「哪个是该实现的」变成猜谜。
 
 ---
 
-## 五、官方做法 vs 看着能编译、但是错的捷径
+## 五、官方做法 vs 看着能编译、但错的捷径
 
-### 1. 新增平台能力：官方是改契约 + 七家补齐，不是让某一家 `dynamic`/反射绕开
+### 1. 新增平台能力：契约进 `Interfaces/` + 七家实现，不要在 Core 写跳过回退
 
-- **官方**：契约进 `Interfaces/`，七家各自实现（规模不必相同：`ISampler` 七家都有，但 Razor 与 WinForms 只有极少数采样器文件，Avalonia 则有很多）。
-- **错的捷径**：在 Core 里写「如果实现类型没实现 X 成员就跳过」的回退。**本仓明文拒绝**这种做法：`TimerCore.CreateTimeSource<TContract>()`（`Src/Core/VeloxDev.Core/Timing/TimerCore.cs` 的 `CreateTimeSource<TContract>`）按**精确契约类型**查注册表，XML 同方法 remarks 明说不做宽/窄回退 —— 拿不到就抛，而不是回退到别的契约。
+- **官方**：契约定义在 `Interfaces/`，七家各自实现（规模可不同，如 `ISampler` 在 Razor/WinForms 很少、XAML 四家一组）。
+- **错的捷径**：按「实现类型有没有某成员」做运行期回退。`TimerCore.CreateTimeSource<TContract>()`（`Src/Core/VeloxDev.Core/Timing/TimerCore.cs`）按**精确契约类型**查注册表，查不到抛异常并提示 `RegisterTimeSource<…>(...)`，不回退到别的契约。
 
-### 2. 平台差异：官方是七家各写一份，不是 Core 里 `#if` 平台宏
+### 2. 平台差异：七家各写一份，不在 Core 里 `#if` 平台宏
 
-`Interfaces/` 里唯一的条件编译是 `IAspectOriented.cs` 的 `#if NET`/`#endif`，那是**框架**差异（该接口与整个 AOP 运行期绑在一起，`netstandard2.0`/`net461` 上这个命名空间不存在），不是**平台 GUI** 差异。GUI 差异一律落在 `Src/Adapters/<平台>/`，所以契约里**不该**出现任何平台枚举、`RuntimeInformation`、`#if WINDOWS` 之类。
+`Interfaces/` 里的条件编译只有一处：`Interfaces/AspectOriented/IAspectOriented.cs` 的 `#if NET`，那是**框架**差异（AOP 运行期只在 `NET` 上有）。GUI 差异一律落 `Src/Adapters/<平台>/`；契约里不该出现平台枚举、`RuntimeInformation`、`#if WINDOWS`。
 
-### 3. 别在契约里放「哪些平台支持」的知识
+### 3. 契约里不写「哪些平台支持」
 
-`IThemeValueConverter` 六家实现（Jalium 不接 DynamicTheme），`IWorkflowGridDecorator` 只有 Razor 与 WinForms 2 家把实现放进适配器本体，Avalonia/MAUI/WinUI/WPF/Jalium 5 家在模板/demo 里（Jalium 的模板直接实现接口，没有可继承基类）。契约不记录这些 —— 想确认某契约某平台到底有没有，只能按 `architecture.md` §三·B 的表去各家目录数。
+`IThemeValueConverter` 六家实现（Jalium 无 DynamicTheme）；`IWorkflowGridDecorator` 只有 Razor 把实现放适配器本体，其余六家在模板/demo；`IWorkflowMinimapOverlay` 七家都在适配器本体；`ViewHosting/*` 六家闭合视图管线，Razor 的 `ViewPool` 是 Blazor 原生组件。要确认某平台现状按 architecture.md §三·B 查各家目录。
 
-### 4. 改契约名/挪命名空间 = 改一个**字符串常量**，编译器不会提醒你
+### 4. 改契约名/挪命名空间 = 改字符串常量，编译器不提醒
 
-生成器侧按硬编码全名匹配（`Theme.cs` 的 `IThemeFullName` 三条常量、`Writers/TickWriter.cs` 的 `GenerateBaseInterfaces`、`AopSurface.cs` 的 `interfaceDeclaration`、`Writers/CommandWriter.cs` 的 `CanUpcastTo`、`Writers/WorkflowWriter.cs` 的 `GetWorkflowInterfaceName`）。改名后 Core 编译通过、**生成器静默不生成**，症状是「类型上少了个属性/方法」，报错点离病因很远。所以：改名必须同时 `grep -n "<旧全名>" Src/Generators/`。
+生成器侧硬编码全名匹配：`Src/Generators/VeloxDev.Core.Generator/Theme.cs` 的 `*FullName` 常量、`AopSurface.cs`、`Writers/{TickWriter,CommandWriter,WorkflowWriter}.cs`。改名后 Core 编译通过而生成器静默产出不同结果（少属性/少接口），报错点远离病因。改名必须同时 `grep -n "<旧全名>" Src/Generators/`，并同步 §六 联动清单。
 
-### 5. 异步成员：官方是「换行 + 取消参数放最后」，别自己造 `AsyncResult`
+### 5. 异步成员：取消参数放最后，默认值跟接口邻居
 
-`IVeloxCommand` 的 `ExecuteAsync`/`LockAsync`/`UnlockAsync`/`ClearAsync`/`InterruptAsync`/`ContinueAsync`/`ChangeSemaphoreAsync` 等多个 `Task` 成员，取消参数的习惯是**放最后、有默认值就写 `= default`**（`ITimeSource.WaitWhileStalledAsync`、`ITransitionScheduler` 两个 `Execute` 重载的 `externCts`），也有明确不给默认值、要求调用方显式传的（WorkflowSystem 的 `ReceiveAsync`/`BroadcastAsync`/`ReverseBroadcastAsync`，`INodeHelper`）。新增时**跟同子目录的邻居保持一致**，别发明第三种。
+`ITimeSource.WaitWhileStalledAsync(CancellationToken cancellationToken = default)`、`ITransitionScheduler` 两个 `Execute` 重载的 `externCts = default`、`IVeloxCommandCompletion.ExecuteAndWaitAsync(..., CancellationToken cancellationToken = default)` 给默认值；`IVeloxCommandResult.ExecuteAsync(object? parameter, CancellationToken cancellationToken)`、`INodeHelper.ReceiveAsync`/`BroadcastAsync`/`ReverseBroadcastAsync` 不给，调用方显式传。新增时照同子目录邻居，不发明第三种；不自己造 `AsyncResult` 之类的返回壳，结果接口用 `IVeloxCommandResult`/`IVeloxCommandCompletion` 那样可选附加接口。
 
-### 6. 别把实现细节写进契约的 XML
+### 6. 契约 XML 只写契约方约定
 
-契约的 XML 注释应当只写「契约方约定」；本仓有反例（`ITransitionProperty` 的方法注释里描述具体实现的取值路径），照抄会把实现约束冻结成 API 文档。判断法：这条注释在**换一个实现方之后还成立吗**。
+实现细节不写进接口 XML（如存储格式、某个具体实现怎么取值）。判断法：换一个实现方之后这条注释还成立吗；不成立就移到实现侧。
 
 ---
 
-## 六、新增/改名/移动一个契约的联动清单
+## 六、新增 / 改名 / 移动契约的联动清单
 
 | # | 联动点 | 漏了会怎样 |
 |---|---|---|
-| 1 | `Src/Generators/VeloxDev.Core.Generator/` 里的**字符串全名**（`Theme.cs`、`AopSurface.cs`、`Writers/{TickWriter,CommandWriter,WorkflowWriter}.cs`） | 改名后静默不生成，症状远离病因 |
-| 2 | 七家适配器 `Src/Adapters/<平台>/TransitionSystem/`（`UIThreadInspector` / `Samplers/` / `ThemeValueConverters` / `WorkflowSystem/AttachedBehaviors/*`） | 编译失败（好情况）或漏一家（见 §五·1 的规模差异） |
-| 3 | Core 侧的**默认实现**：`Src/Core/VeloxDev.Core/WorkflowSystem/Templates/ViewModels/*DefaultComponent.cs`、`TransitionSystem/{Runtime/TransitionInterpreter,Runtime/TransitionScheduler,Effects/TransitionEffect,Binding/TransitionProperty}.cs` | 编译失败 |
-| 4 | `Src/Templates/*/working/content/<契约名>/` 与 `Examples/`（`IWorkflowGridDecorator` 不在适配器本体的那几家在这里补；`IWorkflowMinimapOverlay` 现已七家全在适配器本体） | 该平台的示例/模板缺能力 |
-| 5 | 若是注册表键：`TimerCore.RegisterTimeSource<…>` 的所有调用点（`Src/Core/VeloxDev.Core/Timing/TimerCore.cs` 定义，`TransitionSystem/Sampling/SamplerSet.cs` 的 `Run`、`TransitionSystem/Effects/Transition.cs` 的 `TimerCore.CreateTimeSource<ITimeSourceControl>()` 调用） | 运行期抛「未注册」，编译期无感 |
-| 6 | `Tests`：`Src/Test/Unit/Core/VeloxDev.Core.Test/` 下的手写实现（`DynamicTheme/ThemeTransitionTests.cs` 的 `Subject`、`TimeLine/TickableBusTests.cs` 的 `PushCounter` 是 `IThemeObject`/`ITickable` 仅存的手写实现） | 测试编译失败 |
-| 7 | **不必**动：`Interfaces/` 内的目录结构（挪文件不改命名空间，见 `architecture.md` §一），也不影响任何 `using` | — |
+| 1 | `Src/Generators/VeloxDev.Core.Generator/` 的字符串全名与生成逻辑（`Theme.cs`、`AopSurface.cs`、`Writers/{TickWriter,CommandWriter,WorkflowWriter}.cs`） | 改名后静默不生成或生成错类型，症状远离病因 |
+| 2 | 七家适配器 `Src/Adapters/<平台>/`：`TransitionSystem/`、`DynamicTheme/ThemeValueConverters.cs`、`WorkflowSystem/AttachedBehaviors/`、`WorkflowSystem/ViewHosting/` | 编译失败（好情况）或漏一家导致运行时静默缺能力 |
+| 3 | Core 默认实现：`Src/Core/VeloxDev.Core/WorkflowSystem/Templates/ViewModels/*DefaultViewModel.cs`、`Src/Core/VeloxDev.Core/TransitionSystem/{Runtime/TransitionInterpreter,Runtime/TransitionScheduler,Effects/TransitionEffect,Binding/TransitionProperty}.cs` | 编译失败 |
+| 4 | `Src/Templates/*/working/content/<契约名>/` 与 `Examples/`（`IWorkflowGridDecorator` 在六家模板/demo 里实现） | 该平台示例/模板缺能力 |
+| 5 | 注册表键：`Src/Core/VeloxDev.Core/Timing/TimerCore.cs` 的 `RegisterTimeSource<…>` 调用点；`TransitionSystem/Sampling/SamplerSet.cs` 的 `Run`、`TransitionSystem/Effects/Transition.cs` 的 `TimerCore.CreateTimeSource<ITimeSourceControl>()` | 运行期抛「未注册」，编译期无感 |
+| 6 | `Src/Test/Unit/Core/VeloxDev.Core.Test/` 的手写实现（`DynamicTheme/ThemeTransitionTests.cs` 的 `Subject`、`TimeLine/TickableBusTests.cs` 的 `PushCounter`） | 测试编译失败 |
+| 7 | `Src/Core/VeloxDev.Core/Assets/VeloxDev.Core.agentcontext.xml` 与命令上的 `[AgentCommandParameter]` | Agent 查不到类型/说明或参数类型错 |
+| 8 | 在 `Interfaces/` 内挪目录只改路径，不改命名空间与 `using`；改命名空间则等同改名（走 #1、#2、#6） | 按 #1 的静默症状出现 |

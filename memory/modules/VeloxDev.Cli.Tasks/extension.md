@@ -13,14 +13,14 @@
 ## 加一个任务操作
 
 1. 只读写任务目录的操作放 `TaskStore`；需要「先证明无 writer」的操作先 `Acquire`；
-2. 删除/移动前释放自己的 `.lock`（见 pitfalls.md）；
+2. 删除/移动前释放自己的 `.lock`：`TaskStore.Delete` 的形状就是 `Acquire` → `Dispose` → 删除/移动（Windows 不允许删除本进程仍持有的 `.lock`）；
 3. 任务管理 MCP 工具放 `TaskAdminTools`，终端等价放 `TaskCli`；
 4. 两者共用同一 `TaskStore`/`TaskImporter`，不要各写一份。
 
 ## 加一个导入来源
 
 1. `TaskImportRequest.SourceRoots` 必须包含所有允许的源根；
-2. `ValidateSource` 拒绝链接、超大文件与根外路径；
+2. `ValidateSource` 拒绝链接、超大文件（`MaxResourceBytes`）与根外路径；
 3. 复制到 `source/` 后计算哈希，生成 manifest 时使用 `lib/` 相对路径；
 4. 程序集信任在复制前由 CLI 的 `PluginTrustPolicy` 完成，本模块不读 allowlist。
 

@@ -1,105 +1,69 @@
 ﻿# TransitionSystem — WPF
 
-> **读法**：契约与注册位置在 `memory/modules/TransitionSystem/extension.md`；
-> 人面向的「怎么写一个适配器」在 `skills/veloxdev-create-animation/references/adapter.md`。
-> 代码在 `Src/Adapters/VeloxDev.WPF/TransitionSystem/`。
-> **路径写法**：下文的裸文件名（`Interpolator.cs`、`Samplers/TransformSampler.cs` 等）都相对 `Src/Adapters/VeloxDev.WPF/TransitionSystem/`；引用 Core 或别家时一律写全路径。
+> 契约、注册位置与共性在 [`../extension.md`](../extension.md)；逐平台写法见
+> `skills/veloxdev-create-animation/references/practices/adapter.md`。
+> 代码：`Src/Adapters/VeloxDev.WPF/TransitionSystem/`；下文裸文件名相对该目录，引用 Core 或别家写全路径。
 
 ---
 
-## 一、这家要写什么，为什么是这些
+## 一、这家必须实现什么，为什么是这些
 
-契约要求的类一个不少（表见 extension.md §三·C），但**七个型参里第七个填 `DispatcherPriority`** 这一个决定，牵动了这家所有的「有内容」的类：
+`TPriorityCore` 填 `DispatcherPriority`（`TransitionScheduler.cs`、`TransitionEffect.cs`、`Interpolator.cs`、`Transition.cs`）。这一个决定牵动四处：`Interpolator.CreateScheduler` 测试 `effect is ITransitionEffect<DispatcherPriority>`；`UIThreadInspector` 覆写 `InternalPriority`；解释器用带优先级的 pacer；`TransitionEffect.Priority` 默认 `DispatcherPriority.Render`。
 
-| 因为填了 `DispatcherPriority` | 后果 |
+| 类 | 这家的内容 |
 |---|---|
-| `Interpolator.CreateScheduler` 必须测 `effect is ITransitionEffect<DispatcherPriority>` | `Interpolator.cs` 的 `CreateScheduler`；写错 ⇒ 主题切换静默变瞬切 |
-| 宿主**必须**覆写 `InternalPriority` | `UIThreadInspector.cs` 的 `InternalPriority` 给 `DispatcherPriority.Send`；不写 ⇒ `default(DispatcherPriority)` 是 `Inactive`，`Prepare` 的阻塞读要等消息泵完全空闲（依据 `Src/Core/VeloxDev.Core/Threading/ThreadDispatcherBase.cs` 的 `InternalPriority` remark） |
-| `TransitionInterpreter` 的 pacer 有「按优先级排队」语义可用 | `TransitionInterpreter.cs` 的 `CreateFramePacer` |
-| `TransitionEffect` 只需给一个默认优先级 | `TransitionEffect.cs` 的 `Priority` 默认 `DispatcherPriority.Render` |
+| `UIThreadInspector` | `ThreadFor`、`IsCurrentThread`、`InternalPriority`、`PostCore`（`UIThreadInspector.cs`）；不覆写 `IsAlive` |
+| `TransitionInterpreter` | `CreateFramePacer` 建私有的 `DispatcherFramePacer : DispatchedFramePacer`（`TransitionInterpreter.cs`） |
+| `Interpolator` | 静态构造注册采样器（`Interpolator.cs`） + `CreateScheduler` 走 `FindOrCreate` |
+| `Transition<T>` | 泛型 `Property<TValue>` + 一批逐类型重载（`Transition.cs`） |
+| `TransitionEffect` / `State` / `TransitionScheduler` | `Priority = Render` / 空壳 / 非泛型空壳 |
 
-其余类是空壳：`TransitionScheduler` 是非泛型空壳（`TransitionScheduler.cs` 的类声明）、`State : StateCore` 空（`State.cs`）。
+采样面：`Interpolator.cs` 的静态构造注册 `Brush`、`Transform`、`Thickness`、`Point`、`CornerRadius`、`Size`、`Rect`、`Vector`、`Color`、`Effect`、`Point3D`、`Vector3D`。`Matrix`、`Matrix3D`、`GradientStop` 没有注册 —— 这些类型的属性不可动画。
 
-**`Transition<T>` 的 `Property` 是一组重载：一个泛型 + 一批逐类型手写**（泛型是 `Transition.cs` 的 `Property<TValue>`，手写从同文件的 `Property(Expression<Func<T, Brush?>>…)` 起）。这不是 WPF 类型多 —— **手写的那批里只有 `Transform` 那一个（`Transition.cs` 的 `Property(Expression<Func<T, Transform?>>, ICollection<Transform>)`）有泛型版本表达不了的语义**：单个 transform 必须**直接赋值**而不能包进 `TransformGroup`，否则运行时类型变了，`((TranslateTransform)x.RenderTransform).X` 这类嵌套路径就断（注释在同段 `// 单个 transform 直接赋值…`）。其余都是「照抄泛型体、只换签名」的等价物。
+`Transition<T>` 的手写重载里只有 `Property(Expression<Func<T, Transform?>>, ICollection<Transform>)` 有泛型版表达不了的语义：单个 transform 必须直接赋值而不能包进 `TransformGroup`，否则运行时类型被换掉，`((TranslateTransform)x.RenderTransform).X` 这类嵌套路径断掉（同段 `// 单个 transform 直接赋值…`）。其余手写重载是泛型 `Property<TValue>` 的等价别名。
 
-### 为什么这家的采样器面比 WinForms / Razor 宽
-
-**采样器条数度量「这家框架自带的、且 Core 还没覆盖的可动画值类型有多少个」，不度量工作量。**
-
-- Core 已把**无 GUI 依赖**的一整族注册完（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的静态构造）：基元类型 + `System.Drawing` 的 `Point/PointF/Size/SizeF/Color/Rectangle/RectangleF` + `System.Numerics` 的向量/四元数。
-- **WinForms 的整个值类型面就是 `System.Drawing` 那一族**，Core 已经全注册了，只剩 `Padding` 没覆盖 ⇒ 所以只有 `PaddingSampler`（`Src/Adapters/VeloxDev.WinForms/TransitionSystem/Interpolator.cs` 的 `RegisterInterpolator(typeof(Padding), …)`）。
-- **Razor 没有任何带类型的 UI 值类型**，它的动画面是内联 CSS 字符串 ⇒ 只有 `StringSampler`（`Src/Adapters/VeloxDev.Razor/TransitionSystem/Interpolator.cs` 的 `RegisterInterpolator(typeof(string), …)`）。
-- WPF 则自带一整族 `System.Windows.*` 可动画类型：`Point/Size/Rect/Vector/Thickness/CornerRadius` + Freezable 家族（`Brush`/`Transform`）+ `Effect`（服务整个效果家族，实作是 `DropShadowEffectSampler`）+ `Media3D` 的 `Point3D`/`Vector3D` + `Media.Color`（`Src/Adapters/VeloxDev.WPF/TransitionSystem/Interpolator.cs` 的静态构造）。
-
-**这条的副作用（最容易漏的一点）**：`System.Windows.Point/Size/Color` 与 Core 用 `System.Drawing` 注册的那几个**同名不同型**（Core 侧同名文件在 `Src/Core/VeloxDev.Core/TransitionSystem/NativeSamplers/PointSampler.cs`、`SizeSampler.cs`、`ColorSampler.cs`），所以 WPF 必须**再写一份**采样器，放在 `VeloxDev.Adapters.NativeSamplers` 命名空间里（`Src/Adapters/VeloxDev.WPF/TransitionSystem/Samplers/PointSampler.cs` 的 namespace）才能与 Core 的 `VeloxDev.TransitionSystem.NativeSamplers` 共存。⇒ **改 WPF 采样器时不要 `using VeloxDev.TransitionSystem.NativeSamplers;`**，那几个名字立刻歧义。这不是 WPF 独有：Avalonia 的 `PointSampler` 同形同namespace（`Src/Adapters/VeloxDev.Avalonia/TransitionSystem/Samplers/PointSampler.cs` 的 namespace）。
-
-**没被覆盖的类型（要动它们就得自己写采样器）**：`System.Windows.Media.Matrix` 只被 `TransformSampler` 内部用（`Src/Adapters/VeloxDev.WPF/TransitionSystem/Samplers/TransformSampler.cs` 的 `LerpMatrix`），**注册表里没有 `typeof(Matrix)`** ⇒ `Matrix` 类型的属性不可动画；`Media3D.Matrix3D`、`GradientStop` 同理。
+`System.Windows.Point/Size/Color` 与 Core 注册的 `System.Drawing.Point/Size/Color` 同名不同型，WPF 采样器因此放在 `VeloxDev.Adapters.NativeSamplers` 命名空间（`Samplers/PointSampler.cs` 的 namespace），避免与 `VeloxDev.TransitionSystem.NativeSamplers` 撞名；改 WPF 采样器时不要 `using VeloxDev.TransitionSystem.NativeSamplers;`。
 
 ---
 
-## 二、平台硬限制，与由此产生的做法
+## 二、平台硬限制与由此产生的做法
 
-### 2.1 有 dispatcher ⇒ 可以「问它」，不必自己记存活状态
+### 2.1 有 dispatcher：存活问它，不自己记
 
-`PostCore` 先 `TryGet<Dispatcher>` 失败返 `false`，**再看 `dispatcher.HasShutdownStarted` 返 `false`**，然后 `InvokeAsync(action, priority); return true;`（`UIThreadInspector.cs` 的 `PostCore`）。
+`PostCore` 拿不到 `Dispatcher` 或 `dispatcher.HasShutdownStarted` 时返回 `false`，否则 `InvokeAsync(action, priority)` 并返回 `true`（`UIThreadInspector.cs` 的 `PostCore`）。这不是"记一个存活标志"而是问平台；`IsAlive` 保持基类默认（恒真）。`ThreadFor` 依次取 `target is DispatcherObject` 的 `Dispatcher`、`Application.Current?.Dispatcher`、`Dispatcher.FromThread(Thread.CurrentThread)`；整段 `try/catch` 异常时返回 `ThreadRef.None`（`ThreadFor`），`None` 只让这个目标失去 pacer。`IsCurrentThread` 用 `dispatcher.CheckAccess()`。
 
-这家**不覆写 `IsAlive`** —— 关停后由 dispatcher 自己说。七家里同类写法的只有 WPF 与 Jalium（`Src/Adapters/VeloxDev.Jalium/TransitionSystem/UIThreadInspector.cs` 的 `PostCore` 是同一份守卫）；**Avalonia 同样有 dispatcher 却没有这道守卫**（`Src/Adapters/VeloxDev.Avalonia/TransitionSystem/UIThreadInspector.cs` 的 `PostCore` 里搜不到 `HasShutdownStarted`），代码里没写理由。
+### 2.2 pacer：继承 `DispatchedFramePacer`，到点投 `Render`
 
-`NonPriority` 三家反过来**必须自己造存活状态**，因为没东西可问：MAUI 看 `Application.Current?.Windows?.Count`（`Src/Adapters/VeloxDev.MAUI/TransitionSystem/UIThreadInspector.cs` 的 `IsAlive`）、WinForms 持一个 `_isAppAlive`（`Src/Adapters/VeloxDev.WinForms/TransitionSystem/UIThreadInspector.cs` 的 `IsAlive`）、Razor 有个手动 `NotifyShutdown` 的 `_isAppRunning`（`Src/Adapters/VeloxDev.Razor/TransitionSystem/UIThreadInspector.cs` 的 `IsAlive`）。
+`CreateFramePacer` 写成 `affinity.ThreadFor(target).TryGet<Dispatcher>(out var dispatcher) ? new DispatcherFramePacer(dispatcher) : null`（`TransitionInterpreter.cs` 的 `CreateFramePacer`）——等待线程必须来自 `affinity.ThreadFor(target)`，不要用 `Application.Current.Dispatcher` 代替。`DispatcherFramePacer` 只实现 `TryPost`：`HasShutdownStarted || HasShutdownFinished` 时返回 `false`，否则 `dispatcher.InvokeAsync(action, DispatcherPriority.Render)` 后返回 `true`。等待与过期投递过滤在 Core 的 `DispatchedFramePacer` 里，不用 `DispatcherTimer`（受 Windows 约 15.6ms 调度粒度限制）。
 
-### 2.2 pacer：继承 `DispatchedFramePacer`，到点后 `InvokeAsync(..., Render)` 投回 dispatcher
+### 2.3 声明面
 
-- 等待线程必须从 `affinity.ThreadFor(target)` 派生，拿不到就返回 `null`（退回 `ArmNextFrame` 兜底）：`CreateFramePacer` 写成 `affinity.ThreadFor(target).TryGet<Dispatcher>(out var d) ? new DispatcherFramePacer(d) : null`（`TransitionInterpreter.cs` 的 `CreateFramePacer`）。**不要用 `Application.Current.Dispatcher` 代替** —— 那正是 extension.md §二·5「从平台而不是从 affinity 派生等待线程」的错法。
-- `DispatcherFramePacer : DispatchedFramePacer`（Core `Runtime/DispatchedFramePacer.cs`）只实现 `TryPost`：`HasShutdownStarted || HasShutdownFinished` 时返回 `false`，否则 `dispatcher.InvokeAsync(action, DispatcherPriority.Render)` 后返回 `true`。定时等待与过期投递过滤在基类里，不再用 `DispatcherTimer`（后者受 Windows 约 15.6ms 定时器粒度限制）。
-- `Dispose` 由基类统一处理等待对象；WPF 侧不再创建可重复定时器，因此没有旧的 `DispatcherTimer` 清理代码。
-
-### 2.3 一切以 `UserControl` 为界，不是就静默无效
-
-宿主行为直接 cast（`Src/Adapters/VeloxDev.WPF/WorkflowSystem/AttachedBehaviors/WorkflowSurfaceBehavior.cs` 的 `CaptureViewportRestore(UserControl host, …)`、`Src/Adapters/VeloxDev.WPF/WorkflowSystem/AttachedBehaviors/WorkflowSlotLayoutBehavior.cs` 的 `OnIsEnabledChanged`），或从事件源往上找最近的 UserControl（`WorkflowSurfaceBehavior.cs` 里 `EnumerateVisualAncestors(source).OfType<UserControl>().FirstOrDefault(GetIsEnabled)` 那几处）。根元素换成 `Border`/`Grid` ⇒ 全部 no-op，**不抛异常**。demo 里因此 Surface/NodeView/SlotView 全是 UserControl。
-
-（这条在 WorkflowSystem 那半边更要命，见 `memory/modules/WorkflowSystem/adapters/wpf.md`。放在这里是因为同一个 cast 形状贯穿两个模块。）
-
-### 2.4 别家该抄的、抄不动的，分界在哪
-
-| 这家的做法 | 别家能不能抄 | 为什么 |
-|---|---|---|
-| `FindOrCreate` 三行式 `CreateScheduler` | **能** | 纯契约，与平台无关（`Interpolator.cs` 的 `CreateScheduler`） |
-| pacer 继承 `DispatchedFramePacer` + `TryPost` 投回 dispatcher | **能**，只换 `TryPost` 的投递 API | 等待与过期过滤共用 Core；不要让平台定时器做帧源 |
-| `HasShutdownStarted` 守卫 | **只有有 dispatcher 的家能** | 它问的是 dispatcher |
-| 采样器「无状态单例 + scratch」 | **能**，且必须 | `Samplers/TransformSampler.cs`（端点短路、scratch 类型守卫、`CloneTransform` 穷举、`LerpAngle` 读 `RotationDirection`、类型不匹配时退矩阵插值）是这家最完整的范本 |
-| 那批手写 `Property` 重载 | **不要抄数量** | 只有 `Transform` 那一个不是冗余；泛型 `Property<TValue>` 已经覆盖其余全部 |
+泛型 `Property<TValue>` 覆盖绝大多数声明；只有上面的 `ICollection<Transform>` 与 `DropShadowEffect?` 有专门签名。`DropShadowEffect?` 重载是「编译期已知是阴影」的最短写法，但**不是**动画声明为 `Effect` 的属性所必需的路径 —— 声明成 `Effect` 时由注册的 `typeof(Effect)` 键服务（见 §四·5）。
 
 ---
 
-## 三、与其它六家的差异
+## 三、与其它六家的刻意背离
 
-1. **这里的 Ctrl 判定是精确相等，不是 `HasFlag`** —— 见 2.3 同源的 `Src/Adapters/VeloxDev.WPF/WorkflowSystem/AttachedBehaviors/WorkflowSurfaceBehavior.cs` 里 `Keyboard.Modifiers != ModifierKeys.Control`（WinForms 同形：`Src/Adapters/VeloxDev.WinForms/WorkflowSystem/AttachedBehaviors/WorkflowSurfaceBehavior.cs` 的 `Control.ModifierKeys == Keys.Control`）；另外三家用 `HasFlag`：`Src/Adapters/VeloxDev.Avalonia/WorkflowSystem/AttachedBehaviors/WorkflowSurfaceBehavior.cs` 的 `e.KeyModifiers.HasFlag(KeyModifiers.Control)`、`Src/Adapters/VeloxDev.WinUI/WorkflowSystem/AttachedBehaviors/WorkflowSurfaceBehavior.cs` 的 `e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control)`、`Src/Adapters/VeloxDev.MAUI/WorkflowSystem/AttachedBehaviors/WorkflowSurfaceBehavior.cs` 的 `OnZoomWheelChanged` 里 `e.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Control)`。可观察后果：**Ctrl+Shift+滚轮在 WPF 与 WinForms 上不缩放，在这三家上缩放**（Jalium 同在这组：它的缩放挂在 `WorkflowSurfaceBehavior` 的 `ScrollViewer.PreviewMouseWheel` 上，Ctrl 也判精确相等 —— `Src/Adapters/VeloxDev.Jalium/WorkflowSystem/AttachedBehaviors/WorkflowSurfaceBehavior.cs`）。代码与注释里**没有**记录这是刻意还是遗漏。
-
-2. **这家与 Avalonia 是七家里唯二会与 Core 撞名的** —— `System.Windows.Point/Size/Color`（Avalonia 则是 `Avalonia.Point/Size/Color`）与 Core 注册的 `System.Drawing` 三兄弟同名，只能靠第二命名空间分开（两家的采样器都放在 `VeloxDev.Adapters.NativeSamplers`）。WinUI/Jalium/MAUI 的平台类型与 `System.Drawing` 不同名，不需要这一层。理由见第一节。
-
-3. **`TransitionScheduler` 是非泛型空壳（`TransitionScheduler.cs`）** —— 只有 Avalonia 与 WinUI 用 `TransitionScheduler<TTarget>`；泛型那两家为什么这么做，代码里没写理由。
-
-4. **`TransitionEffect.Priority` 给 `Render`（`TransitionEffect.cs` 的 `Priority`）** —— 与 Avalonia/Jalium 同值，而 WinUI 给 `DispatcherQueuePriority.High`。这是三家里的一致，不是 WPF 单独的背离。
+1. **`TransitionScheduler` 是非泛型空壳（`TransitionScheduler.cs`）** —— 只有 Avalonia 与 WinUI 用 `TransitionScheduler<TTarget>`；泛型那两家代码里没写理由。
+2. **与 Avalonia 是仅有的两家会与 Core 撞名的适配器** —— `System.Windows.Point/Size/Color`（Avalonia 为 `Avalonia.Point/Size/Color`）与 Core 的 `System.Drawing` 三兄弟同名，两家都把采样器放在 `VeloxDev.Adapters.NativeSamplers`；其它平台的平台类型与 `System.Drawing` 不同名（理由见 §一）。
 
 ---
 
 ## 四、坑（带依据）
 
-1. **每个采样器的端点都必须返回调用方给的 `start`/`end` 本身，不能返回 scratch。** `Samplers/TransformSampler.cs` 的 `t == 0d` / `t == 1d` 短路是标准形态；scratch 复用前有一道 `wt.GetType() != startT.GetType()` 的类型守卫（`InsertFrame` 里）。这条容易在「顺手优化」时被删掉，删掉后嵌套路径（`((TranslateTransform)x.RenderTransform).X`）会拿到换过类型的对象而**不报错**。
+1. **每个采样器的端点必须返回调用方给的 `start`/`end` 本身，不能返回 scratch。** `Samplers/TransformSampler.cs` 的 `t == 0d` / `t == 1d` 短路是标准形态；scratch 复用前有 `wt.GetType() != startT.GetType()` 类型守卫（`InsertFrame`）。删掉后嵌套路径（`((TranslateTransform)x.RenderTransform).X`）会拿到换过类型的对象而不报错。
 
-2. **`Samplers/BrushSampler.cs` 的交叉淡化路径会把 `blend` 夹到 `[0,1]`**（`BlendScratch.Redraw` 里的 `t <= 0d ? 0d : (t >= 1d ? 1d : t)`）—— 因为它把两个端点各画一次到同一张复用的 `RenderTargetBitmap` 上再叠不透明度（`BlendScratch._target`、`_visual` 与两次 `PushOpacity`），交叉淡化表达不了 overshoot。⇒ 这家上给 `Brush` 配 overshoot 缓动**不会**过冲。这是采样器自己的限制，不是缓动的。
+2. **`Samplers/BrushSampler.cs` 的交叉淡化路径把 `blend` 夹到 `[0,1]`**（`BlendScratch.Redraw` 里的 `t <= 0d ? 0d : (t >= 1d ? 1d : t)`）—— 它把两个端点各画一次到同一张复用的 `RenderTargetBitmap` 上再叠不透明度（`BlendScratch._target`、`_visual` 与两次 `PushOpacity`），交叉淡化表达不了 overshoot。⇒ 这家上给 `Brush` 配 overshoot 缓动不会过冲。位图/`DrawingVisual`/`ImageBrush` 都按属性复用。
 
-3. **`CornerRadius` 用原始 `t` 逐角插值，没有共享的 `BoundedProgress`**（`Samplers/CornerRadiusSampler.cs` 的 `InsertFrame`）；`Size`/`Rect` 反过来对 W/H 用**同一个** `BoundedProgress(t, 0d, double.PositiveInfinity)`（`Samplers/SizeSampler.cs`、`Samplers/RectSampler.cs`），而位置不夹。⇒ 同一批采样器里「夹不夹」不一致，是按各自语义定的。
+3. **`CornerRadius` 用原始 `t` 逐角插值，没有共享的 `BoundedProgress`**（`Samplers/CornerRadiusSampler.cs` 的 `InsertFrame`）；`Size`/`Rect` 反过来对 W/H 用**同一个** `BoundedProgress(t, 0d, double.PositiveInfinity)`（`Samplers/SizeSampler.cs`、`Samplers/RectSampler.cs`），位置不夹。按各类型语义定，不是统一规则。
 
-4. **`Interpolator` 的注册是静态构造，注册顺序不影响查找**（查找按精确 → 基类由近及远 → 接口按名字序，`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的 `TryGetInterpolator`）。WPF 注册的是 `typeof(Brush)`/`typeof(Transform)` 这种**基类型**（`Interpolator.cs` 的静态构造），所以它**承诺处理整个家族** —— 梯度 Brush、`TransformGroup` 都会进来，`TransformSampler` 里那一大段 `CloneTransform` 的穷举 switch 就是为这个付出的代价。在这家加一个 `typeof(SolidColorBrush)` 之类的具体注册只会让查找更早命中，不会更晚。
+4. **注册基类型就是承诺整个家族。** WPF 注册的是 `typeof(Brush)` / `typeof(Transform)` 这种基类型（`Interpolator.cs` 的静态构造），梯度 Brush、`TransformGroup` 都会进来；`TransformSampler` 里 `CloneTransform`/`MutateInPlace` 的穷举 switch 与 `TransformGroup` 分支是为此付的代价。再注册 `typeof(SolidColorBrush)` 之类的具体类型只是让精确命中更早，不改变语义。
 
-5. **改采样器后必须补测试表。** WPF 的采样器**全部**能在 `Src/Test/AutoTest/Samplers/WpfEntries.cs` 那个纯数据进程里构造出端点值 —— 一个都不在 `Src/Test/AutoTest/Samplers/UnreachableSamplers.cs`（那份只有 WinUI 与 MAUI 的条目，理由写在该文件顶部：要真 XAML/MAUI 运行时）。⇒ **WPF 上没有 `Unreachable` 这个逃逸口**，漏了 `WpfEntries.cs` 一行就是 `SamplerCoverageTests.EveryShippedSampler_IsAccountedFor` 直接红。
+5. **声明成 `Effect`（抽象基类）的属性要注册基类型 `typeof(Effect)`。** 查找只向上走（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的 `TryGetInterpolator`）；只注册 `DropShadowEffect` 时，`Effect` 的基类链上没有键，引用类型路径在 `Execute` 被 `RejectUnsampleablePaths` 拒绝（直接驱动 `Prepare` 时 `Unsampled` 跳过）。注册 `typeof(Effect)` 后必须服务整个家族：
+   - 真 demo 的 DP 是 `ShadowProperty` 注册为 `typeof(Effect)`、属性是 `public Effect? Shadow`（`Examples/Transition/WPF/Demo/SamplerSubject.cs`）；纯数据表的 `Target.Shadow` 同样是 `Effect`（`Src/Test/AutoTest/Samplers/WpfEntries.cs`）。
+   - `Samplers/DropShadowEffectSampler.cs` 的兜底分支是 `property.SetValue(target, t >= 0.5d ? end : start)` —— 两端不是同一类具体效果（例如 `BlurEffect`）时交出调用方给的实例，不凭空造替身。
+   - `SamplerKeyTests.ASamplerRegisteredForABaseType_HandsBackTheFamilyItWasGiven` 用 `Assert.AreSame` 证明交出的不是替身；`WpfEntries.cs` 的 `EffectEquivalent` 条目由 `SamplerKeyTests.EveryEntry_ValueTypeResolvesToTheSamplerItNames` 核。
 
-6. **`WpfEntries.cs` 记录了一个坑：七家采样器共享同一个命名空间 `VeloxDev.Adapters.NativeSamplers` 且类名相同** ⇒ 同一个测试项目里引用两家就是 CS0433/CS0104。那份文件里的解法是显式 using 别名 + 程序集限定名反射（`VeloxDev.Adapters.NativeSamplers.{name}`）。**这条不是测试的怪癖，是适配器的形状**：新接一家沿用同名同namespace 时，任何同时引用两家的项目都要付这份成本。
+6. **WPF 的 `TransformSampler` 没有 `IsKnownTransform` 门禁，但未知子类在快路径上会静默不动。** `CloneTransform` 对名单外类型回退 `(Transform)source.Clone()`（`Samplers/TransformSampler.cs`），`MutateInPlace` 的 `switch` 没有对应分支 —— 同类型的自定义 `Transform` 子类进入快路径后，每帧写回一个未改动的克隆。
 
-7. **声明成 `Effect`（抽象基类）的属性要注册基类型 `typeof(Effect)`。** 查找只**向上**走（精确 → 基类 → 接口，`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的 `TryGetInterpolator`），所以只注册具体类型 `DropShadowEffect` 时，`Effect` 的基类链（`Animatable` → `Freezable` → `DependencyObject` → `object`）上没有键 ⇒ `Prepare` 报一次 `Unsampled` 并把该属性**整个跳过**（`InterpolatorCore.Prepare` 里 `sampler == null` 的分支），**不抛、不降级、不提示**。注册的是 `typeof(Effect)`（`Src/Adapters/VeloxDev.WPF/TransitionSystem/Interpolator.cs` 的静态构造），**这条键的代价是必须服务整个家族**（Core 注册表那条通则的实例）：
-   - **两处独立地照 `Effect` 声明**，所以这不是测试的臆造：真 demo 的 DP 是 `ShadowProperty` 注册为 `typeof(Effect)`、属性是 `public Effect? Shadow`（`Examples/Transition/WPF/Demo/SamplerSubject.cs`）；纯数据表的 `Target.Shadow` 同样是 `Effect`（`Src/Test/AutoTest/Samplers/WpfEntries.cs` 的 `Target` 类）。
-   - **两处都绕开注册表**：demo 用 `SetInterpolator` 逐条覆盖（`Examples/Transition/WPF/Demo/MainWindow.xaml.cs` 的 `SetInterpolator(property, SamplerProbe.Create(sampler))`），纯数据表直接拿采样器实例。⇒ 只按具体类型注册时，「`Effect` 属性能动画」在仓库里**没有任何一条经注册表的证据**；注册成基类型之后才有。
-   - **公开 API 暴露的是具体类型**：`Transition.cs` 的重载签名是 `Expression<Func<T, DropShadowEffect?>>`。这条重载仍是「编译期就知道是阴影」时的最短写法，但**它不是走通 `Effect` 声明的前提** —— 泛型 `Property<TValue>` 配 `typeof(Effect)` 那条键即可，demo 与纯数据表用的都是后者。
-   - **兜底分支如实交出端点**：`Samplers/DropShadowEffectSampler.cs` 是 `property.SetValue(target, t >= 0.5d ? end : start)` —— 两端不是同一类具体效果时（例如 `BlurEffect`）**交出调用方给的实例**，而不是凭空造一个 `DropShadowEffect` 顶替。这正是 `adapter.md` §3 里「A more general registration must handle the whole family」那句的落地：改注把 `BlurEffect` 引进来，兜底决定它被静默画成阴影还是被原样交出。
-   - **这一条现在由测试钉着**：`SamplerKeyTests` 的 `ASamplerRegisteredForABaseType_HandsBackTheFamilyItWasGiven` 用 `Assert.AreSame` 证明交出的不是替身对象；`WpfEntries.cs` 里以 `EffectEquivalent` 为期望值的那条条目由 `SamplerKeyTests` 的 `EveryEntry_ValueTypeResolvesToTheSamplerItNames` 核。
+7. **测试表没有逃逸口，且同名采样器要按程序集反射取。** WPF 采样器全部能在 `Src/Test/AutoTest/Samplers/WpfEntries.cs` 的纯数据进程里造出端点，没有条目在 `Src/Test/AutoTest/Samplers/UnreachableSamplers.cs`；漏一行 `WpfEntries.cs` 就是 `SamplerCoverageTests.EveryShippedSampler_IsAccountedFor` 红。`WpfEntries.cs` 对同名采样器用 `SamplerAssembly.GetType("VeloxDev.Adapters.NativeSamplers." + name)`（`CrossAdapter`），因为七个适配器把同名采样器放在同一命名空间，直接写类型名在同引两家的测试工程里会 CS0433；同时用显式 `using X = System.Windows...` 把 `Brush`/`Point`/`Rect` 等钉在 WPF 一侧。新接一家的同名同命名空间采样器要付这份成本。

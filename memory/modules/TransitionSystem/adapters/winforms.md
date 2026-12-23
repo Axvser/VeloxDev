@@ -1,69 +1,59 @@
 # TransitionSystem — WinForms
 
-> **读法**：契约（每个类各自要提供什么）、注册位置、`NonPriority` 的选型通则都在
-> `memory/modules/TransitionSystem/extension.md`；
-> 人面向的「怎么写一个适配器」在 `skills/veloxdev-create-animation/references/adapter.md`。
-> 下文 `Xxx.cs` 一律相对 `Src/Adapters/VeloxDev.WinForms/TransitionSystem/`，Core 侧写全路径。
+> 契约、注册位置与共性在 [`../extension.md`](../extension.md)；逐平台写法见
+> `skills/veloxdev-create-animation/references/practices/adapter.md` 与 `references/practices/winforms-xaml.md`。
+> 代码：`Src/Adapters/VeloxDev.WinForms/TransitionSystem/`；下文裸文件名相对该目录，引用 Core 或别家时写全路径。
+> 适配器跑在 Easel 视觉运行时上（`VeloxDev.WinForms.csproj` 引用 `SubRepos/Easel` 或 `WinForms.Easel`），平台类型是 `Easel.*` 而非 WPF/XAML 类型。
 
 ---
 
-## 一、这家要写什么，为什么是这些
+## 一、这家必须实现什么，为什么是这些
 
-契约要求的类一个不少（表见 `extension.md` §三·C），但**这家只有少数几个类有内容**：
+`TPriorityCore` 填 `NonPriority`（`Transition.cs` 的第七型参、`Interpolator.CreateScheduler` 的 cast、`TransitionScheduler.cs`、`TransitionEffect.cs`）。这家只有少数类有内容：
 
 | 类 | 这家的内容 |
 |---|---|
-| `Interpolator` | 一行 `RegisterInterpolator` + `CreateScheduler`（`Interpolator.cs` 的静态构造、`CreateScheduler`） |
-| `UIThreadInspector` | **覆写全都要**：`IsAlive`/`ThreadFor`/`IsCurrentFor`/`IsCurrentThread`/`PostCore`（`UIThreadInspector.cs` 的覆写）—— 这家是七家里唯一覆写 `IsCurrentFor` 的 |
-| `TransitionInterpreter` | 一个 `CreateFramePacer`（`TransitionInterpreter.cs` 的 `CreateFramePacer`）+ 私有的 `PostedFramePacer : DispatchedFramePacer`（只实现 `TryPost`，见 §2.2） |
-| `State` / `TransitionScheduler` / `TransitionEffect` / `TransitionEffects` / 非泛型 `Transition` | 空壳（`State`、`TransitionScheduler`、`TransitionEffect` 是空壳、`TransitionEffects` 只给少量样本、非泛型 `Transition` 连体都没有） |
+| `UIThreadInspector` | 覆写 `IsAlive`/`ThreadFor`/`IsCurrentFor`/`IsCurrentThread`/`PostCore`（`UIThreadInspector.cs`）—— 七家里只有这家覆写 `IsCurrentFor` |
+| `TransitionInterpreter` | `CreateFramePacer`（有条件下返回）+ 私有 `PostedFramePacer : DispatchedFramePacer`（只实现 `TryPost`，`TransitionInterpreter.cs`） |
+| `Interpolator` | 静态构造注册六个采样器 + `CreateScheduler`（`Interpolator.cs`） |
+| `State` / `TransitionScheduler` / `TransitionEffect` / `TransitionEffects` / 非泛型 `Transition` | 空壳 / 空壳 / 空壳 / `Empty`/`Theme`/`Hover` 预置 / 空壳 |
 
-`TPriorityCore` 填 `NonPriority`（`Transition.cs` 的 `NonPriority` 型参）。这一个决定牵动两处：`Transition<T>` 的第七个型参，与 `CreateScheduler` 里的 cast（`Interpolator.cs` 的 `CreateScheduler` 里那个 cast）。第二处写错 ⇒ 主题切换静默变瞬切（`extension.md` §二·3）。
+`TransitionEffect` 不必给 `Priority`：`TransitionEffectCore`（非泛型）的 `NonPriority` 就是 `default!`（`TransitionEffect.cs`）。`Transition<T>` 有一个泛型 `Property<TValue>` + 一批逐类型手写重载（`Transition.cs`）；这些手写重载在 WinForms 上功能上冗余（参数表被泛型版覆盖、方法体相同），逐类型手写只对 Razor 是必须的（`../extension.md` §三·A·3）。`decimal` 重载存在但无采样器，见 `../extension.md` §二·2b。
 
-**`Transition<T>` 有一个泛型 `Property` + 一批手写重载**（泛型 `Transition.cs` 的 `Property<TValue>`，其余是手写重载）。与 WPF 不同 —— 那家手写重载里有泛型表达不了的语义 —— 这批手写重载在 WinForms 上**功能上是冗余的**：参数表被泛型版完全覆盖，方法体逐字相同（对照泛型版与第一个手写重载）。逐类型手写**必须**的只有 Razor（它没有泛型版，`extension.md` §三·A·3）。⇒ 改这些重载不会改变任何行为，**除了 `decimal` 那一个**（见 §4.1）。
+### 采样面
 
-### 这家有哪些采样器
+`Interpolator.cs` 静态构造注册六个类型：`Padding`、`Thickness`（`Easel.Controls.Thickness`）、`Easel.Brush`、`System.Drawing.Drawing2D.Matrix`、`Easel.Transform3D`、`System.Drawing.RectangleF?`（渲染 DP 的 `Clip`）。实现分别在 `Samplers/PaddingSampler.cs`、`ThicknessSampler.cs`、`BrushSampler.cs`、`MatrixSampler.cs`、`Transform3DSampler.cs`、`NullableRectangleFSampler.cs`。
 
-**采样器条数度量「这家框架自带的、Core 还没覆盖的可动画值类型有几个」，不度量实现完整度。**
-
-- WinForms 的属性面**就是 `System.Drawing` 那一族**：`Control.Location`=Point、`Control.Size`=Size、`BackColor`/`ForeColor`=Color、`Bounds`/`ClientRectangle`=Rectangle/`RectangleF`、`Font` 是引用类型。Core 的静态构造（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的静态构造）已注册数值类型 + `System.Drawing` 的几何/颜色类型 + `#if !NETSTANDARD2_0` 的 `Vector2/3/4`/`Quaternion`。
-- 排掉这些后，WinForms 专有（或 XAML 层新引入）的可动画类型是 `System.Windows.Forms.Padding`、XAML `Thickness` 和 XAML `Brush`。注册表在 `Interpolator.cs` 静态构造里各有一行；实现分别在 `Samplers/PaddingSampler.cs`、`ThicknessSampler.cs`、`BrushSampler.cs`。
-- `BrushSampler` 把两个端点压到 `ApproximateColor` 后逐通道插值，写回 `SolidColorBrush`；渐变会被拍平成代表色。`Transform`/`CornerRadius`/`GridLength`/`DropShadow`/`Projection`/`Point3D` 仍没有等价物；坐标变换是 GDI+ 的 `Graphics.Transform` 而不是视图模型上的属性。
-- **副作用（容易手贱的一点）**：`Point`/`Size`/`Color` 在 Core 里已经注册过，**不要**在这家再注册一遍。`RegisterInterpolator` 是进程级 last-writer-wins 的原子 `AddOrUpdate`（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的 `RegisterInterpolator`），而 `Interpolator` 与 `InterpolatorCore` 两个静态构造谁先跑不确定；重注册会无声地把 Core 的实现换掉。WPF/Avalonia 那种「同名不同型的 `Point`」在这家**不存在**（它俩用的就是同一个 `System.Drawing.Point`），所以那条理由不适用。
+- Core 已注册 `System.Drawing` 的几何/颜色等类型与基元类型（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的静态构造）；**不要在这家再注册 `Point`/`Size`/`Color`**，`RegisterInterpolator` 是进程级 last-writer-wins 的原子 `AddOrUpdate`，重复注册会无声换掉 Core 的实现。WPF/Avalonia 那种「同名不同型的 `Point`」在这家不存在（两端用同一个 `System.Drawing.Point`）。
+- `BrushSampler` 的算法在 Easel（`Easel.BrushInterpolation`）：实心→实心用两块自有 `SolidColorBrush` 轮换写回（依赖属性按引用比较，写回同一实例不通知），其余组合调 `BrushInterpolation.Interpolate`，梯度保留形状、无公共结构时返回合成交叉淡化。
+- `Transform3DSampler` 委托 `Easel.Transform3DInterpolation.Interpolate`；`MatrixSampler` 每帧新建 `Matrix` 并释放被替换的旧矩阵（不释放归调用方的 start/end）；`NullableRectangleFSampler` 把 `null` 端点按 `RectangleF.Empty` 参与插值，并用 `property.WriteTyped<RectangleF?>` 写回可空类型以命中编译好的 setter。
+- `PaddingSampler` 用 `(int)` 截断、忽略 `options`、四条边各自线性外推（`Samplers/PaddingSampler.cs`，验收表判 `SamplerRule.Extrapolate`）；`ThicknessSampler` 四条边各自线性外推（`ThicknessSampler.cs`）。
 
 ---
 
-## 二、平台硬限制，与由此产生的做法
+## 二、平台硬限制与由此产生的做法
 
-### 2.1 没有 dispatcher、也没有可问的存活源 ⇒ 只能自己记
+### 2.1 没有 dispatcher 可问：存活只能自己记
 
-`_isAppAlive` 是静态字段，捕获成功时订阅一次 `ApplicationExit` 置 false（`UIThreadInspector.cs` 的 `SubscribeExit`/`OnApplicationExit`），`IsAlive => _isAppAlive`。同一个 UI 线程在新消息循环里再次被捕获时（同一线程、上下文变了或 `Application.MessageLoop` 已起）会把它复活。`PostCore` 在 `_isAppAlive == false` 时直接拒收，避免把动作排进一个不会再被泵的队列。对照有 dispatcher 的家：WPF/Jalium 直接问 `dispatcher.HasShutdownStarted`、WinUI 问 `queue.TryEnqueue` 的返回值（见 `wpf.md` §2.1）。**没有东西可问，所以必须自己记**。同一形状的还有 MAUI 与 Razor。
+`_isAppAlive` 是静态字段；首次在 UI 线程捕获时订阅一次 `Application.ApplicationExit` 置 false（`UIThreadInspector.cs` 的 `SubscribeExit`/`OnApplicationExit`），`IsAlive => _isAppAlive`。同一 UI 线程在新消息循环里再次被捕获时（同一线程、上下文变了或 `Application.MessageLoop` 已起）会复活。`PostCore` 在 `_isAppAlive == false` 时直接拒收，避免把动作排进一个不会再被泵的队列。没有东西可问，所以必须自己记。
 
-### 2.2 帧源不能是 WM_TIMER ⇒ 这家的 pacer 继承 `DispatchedFramePacer`，`TryPost` 走 `Control.BeginInvoke`
+`EnsureCaptured` 判据是 `SynchronizationContext.Current?.GetType().Name == "WindowsFormsSynchronizationContext"`（字符串比较，不引用该类型）并跳过线程池线程（`Thread.CurrentThread.IsThreadPoolThread`）——池线程可能从 ExecutionContext 流回同一个上下文。同一 UI 线程换新上下文（新消息循环）会改绑；另一条仍活着的 UI 线程不改绑；已退出那条允许被替换。`CaptureUIThread()` 是显式入口，必须在 `Application.Run` 之前调。`PostCore` 对捕获到的上下文投递失败时调用 `InvalidateCapture` 清空捕获，允许下一次从 UI 线程重新捕获。
 
-**`WM_TIMER` 是这个平台上唯一不能用来当帧时钟的机制。** Windows 只在消息队列空无一物时才合成它，而那一刻只有一个「空闲时刻」——哪个到期定时器先被问到就归谁。队列里持续有输入/重绘消息时它会饿死。视觉表面的重绘是异步 `VisualHost.InvalidateSurface()`，不再有逐笔 `WM_MOUSEMOVE` 的同步 `Update()`，但 pacer 仍不能退回 `WM_TIMER`：定时器到期时队列是否空由平台决定，不由本框架决定。
+### 2.2 线程判定与投递
 
-所以 `CreateFramePacer` 是 `affinity.IsCurrent(target) ? new PostedFramePacer(UIThreadInspector.DispatcherFor(target)) : null`（`TransitionInterpreter.cs` 的 `CreateFramePacer`）：`PostedFramePacer : DispatchedFramePacer` 只实现 `TryPost`——目标 `Control` 还有句柄时 `control.BeginInvoke(action)` 返回 `true`，目标不是 `Control`、句柄没建或 `BeginInvoke` 抛 `InvalidOperationException` 时返回 `false`（基类就地放行续体，即回到默认的线程池等待语义）。**目标不是 `Control` 时（POCO 时钟、`VisualElement`）借 `DispatcherFor` 找它的 `VisualHost` 或 `Application.OpenForms` 里仍活着的窗体**，否则 pacer 拿到 null、按默认线程池路径放行。投递出去的消息按 FIFO 送达，不等队列空；续体仍在控件线程上恢复 ⇒ 属性写入照旧直写、`Update`/`LateUpdate` 仍在该线程（pacer 存在的理由不变）。
+- `ThreadFor` 返回捕获到的 `SynchronizationContext`（`ThreadRef.From(Volatile.Read(ref _uiSyncContext))`）；没捕获过就是 `From(null)`。对照 Razor 的 `SynchronizationContext.Current ?? _uiSyncContext`，两家对「调用方不在 UI 线程时给什么」是相反选择。
+- `IsCurrentFor` 覆写：先问目标 `Control.InvokeRequired`（经 `ControlDispatcher`），拿不到控件才回落基类 `IsCurrentFor`。`ThreadDispatcherBase.Post`（`Src/Core/VeloxDev.Core/Threading/ThreadDispatcherBase.cs`）在 `IsCurrentFor` 为真时直接 `RunInline`，所以覆写它让 UI 线程上的写完全绕开消息泵。
+- `IsCurrentThread` 要求上下文引用相等**且**当前托管线程 id 等于捕获到的 UI 线程 id（`Volatile.Read(ref _uiThreadId)`）。
+- `PostCore` 优先目标自己的 `Control`：`ControlDispatcher(target)` 匹配 `Control` 或 `Easel.Visuals.VisualElement { Surface: { } surface }`。目标有自有控件时只在 `IsHandleCreated && !IsDisposed` 时返回它，否则返回 `null`（**不改投**别的窗体：那条 UI 线程已消失）；只有目标不是控件（`own is null`）才走 `LiveOpenForm()`（缓存 `_fallbackControl`，否则枚举 `Application.OpenForms` 找仍活着的窗体；`Application.OpenForms` 的访问在工作线程上可能抛，异常吞成 null）。否则依次尝试 `thread` 里的 `SynchronizationContext`、捕获的 `_uiSyncContext`。
+- `Control.BeginInvoke` / `PostToContext` 对 `ObjectDisposedException`、`InvalidOperationException`、`InvalidAsynchronousStateException` 返回 `false`；`PostToContext` 用 `PostState.Invoked` 区分「上下文拒绝投递」与「动作自己抛异常」——后者照常外传。
 
-- 其它五家（WPF / Avalonia / WinUI / MAUI / Jalium）也都继承同一个 `DispatchedFramePacer`，只换 `TryPost` 的投递 API（WPF/Avalonia/Jalium `DispatcherPriority.Render`、WinUI `DispatcherQueue.TryEnqueue`、MAUI `IDispatcher.Dispatch`）；等待都在 Core 的共享高分辨率调度器上。Razor 不覆写，走 Core 默认等待路径。
-- **仍然「有条件地」取**（七家里唯一，见 §三·4）：判据是「续体要投到哪个控件的窗口上，只有已经在它线程上时才认这个前提」。
-- `IsCurrent(target)` 走基类的 `IsCurrentFor(target, ThreadFor(target))`（`Src/Core/VeloxDev.Core/Threading/ThreadDispatcherBase.cs` 的 `IsCurrent`），而这家覆写了 `IsCurrentFor`（见 §三·1）。
-- **后果（要记住）**：从非 UI 线程**首次**发起一段动画 ⇒ 没有 pacer ⇒ 回落到 `ArmNextFrame` 的默认实现（`Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionInterpreter.cs` 的 `ArmNextFrame`），而 `FrameWait` **不还原 `SynchronizationContext`**（`extension.md` §F 已写）⇒ `Update`/`LateUpdate` 会漂到线程池线程上跑。所以「确保第一次触碰发生在 UI 线程」在这家不是优化，是前提。
-- **代价**：每帧多一次 `BeginInvoke`（一次小对象分配 + 一条投递消息）。CPU 全忙时帧会排队变慢而不是停止：`SamplerSet.Apply` 在执行时读的是最新时刻，所以积压的帧落地时画的是当前位置。
+### 2.3 帧源不能是 `WM_TIMER` ⇒ `DispatchedFramePacer` + `Control.BeginInvoke`
 
-### 2.3 目标无句柄 / 非控件时的退路
+**`WM_TIMER` 在这个平台上不能当帧时钟。** Windows 只在消息队列空无一物时合成它，队列里有持续输入/重绘消息时它会饿死。`CreateFramePacer` 是 `affinity.IsCurrent(target) ? new PostedFramePacer(UIThreadInspector.DispatcherFor(target)) : null`（`TransitionInterpreter.cs` 的 `CreateFramePacer`）——七家里只有这家「有条件地」取 pacer。`PostedFramePacer : DispatchedFramePacer` 只实现 `TryPost`：目标 `Control` 仍有句柄时 `control.BeginInvoke(action)` 返回 `true`；目标不是 `Control`、句柄没建、已释放或 `BeginInvoke` 抛 `InvalidOperationException` 时返回 `false`（基类就地放行续体，退回默认线程池等待语义）。`UIThreadInspector.DispatcherFor(target)` 对非控件目标借 `VisualElement.Surface` 或 `Application.OpenForms` 里仍活着的窗体，否则 pacer 拿到 null。投递出去的消息按 FIFO 送达，不等队列空；续体仍在控件线程上恢复，属性写入直写、`Update`/`LateUpdate` 仍在该线程。
 
-`PostedFramePacer.TryPost` 返回 `false` 时，基类 `DispatchedFramePacer` 就地放行续体——**退回到默认的线程池等待语义**：续体在工作线程上恢复，`Update`/`LateUpdate` 也就漂到那里，属性写入各自编组（`Post` → `PostCore` → `BeginInvoke`）。这不是缺陷而是刻意的：pacer 只在「有窗口可投」时才值得存在。
+**后果**：从非 UI 线程**首次**发起一段动画 ⇒ `affinity.IsCurrent(target)` 为假 ⇒ 没有 pacer ⇒ 回落 `ArmNextFrame` 默认实现（`Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionInterpreter.cs` 的 `ArmNextFrame`），而 `FrameWait` 不还原 `SynchronizationContext`（`../extension.md` §三·F）⇒ `Update`/`LateUpdate` 漂到线程池线程。所以「第一次触碰发生在 UI 线程」在这家是前提。代价是每帧多一次 `BeginInvoke`（一次小对象分配 + 一条投递消息）；CPU 全忙时帧会排队变慢而不是停止（`SamplerSet.Apply` 执行时读最新时刻）。
 
-### 2.4 等待资源由基类释放
-
-`DispatchedFramePacer.Dispose` 置 `_disposed`、调 `base.Dispose()`（`Disarm` 取消等待并放行续体）再 `_wait.Dispose()`；`PostedFramePacer` 不再持有 `System.Threading.Timer`，无需自己的 `Dispose`。
-
-### 2.5 捕获是惰性的，而且「按类型名认亲」
-
-- 捕获发生在首次从 UI 线程碰到这个类时（`EnsureCaptured`，`UIThreadInspector.cs`），判据是 `SynchronizationContext.Current?.GetType().Name != "WindowsFormsSynchronizationContext"`，并且**跳过线程池线程**（`Thread.CurrentThread.IsThreadPoolThread`）——池线程可能从 ExecutionContext 流回同一个上下文，引用相等不代表线程相同。同一 UI 线程换了新上下文（新的消息循环）会改绑；另一条还活着的 UI 线程不改绑；字符串比较仍是为了不引用那个类型。
-- 唯一的显式入口是 `CaptureUIThread()`（`UIThreadInspector.CaptureUIThread`），且必须在 `Application.Run` 之前调。
-- `IsCurrentThread` 同时要求上下文引用相等**和**当前托管线程 id 等于捕获到的 UI 线程 id；`PostCore` 对 `Control.BeginInvoke`/`SynchronizationContext.Post` 的 `InvalidOperationException`、`ObjectDisposedException`、`InvalidAsynchronousStateException` 一律返回 false，绝不把异常抛给异步续体（线程池上的未处理异常会终止进程）。`PostToContext` 用 `PostState.Invoked` 区分「上下文拒绝投递」与「动作自己抛异常」——后者照常外传。
+等待资源由基类 `DispatchedFramePacer.Dispose` 释放；`PostedFramePacer` 不持有定时器，无需自己的 `Dispose`。
 
 ---
 
@@ -71,13 +61,10 @@
 
 | # | 这里的做法和其他家不一样，因为… | 依据 |
 |---|---|---|
-| 1 | **`IsCurrentFor` 被覆写（七家里唯一）**：先问目标 `Control.InvokeRequired`，拿不到控件才回落到基类。WinForms 没有任何 API 能「查一个 `Control` 属于哪个线程」，但 `Control` 自己答得出「调用方在不在我的线程上」——**同一个问题的对偶问法**。这不只是查询优化：`ThreadDispatcherBase.Post`（`Src/Core/VeloxDev.Core/Threading/ThreadDispatcherBase.cs` 的 `Post`）在 `IsCurrentFor` 为真时直接 `RunInline`，所以覆写它等于让 UI 线程上的写完全绕开消息泵。 | `UIThreadInspector.cs` 的 `IsCurrentFor` |
-| 2 | **`PostCore` 优先走目标 `Control.BeginInvoke`（七家里唯一）**：别家一律从 `thread` 里 `TryGet<TDispatcher/TSyncContext>`。这家先看目标本身是不是一个已建句柄的 `Control`（`ControlDispatcher`），是就直接投。所以**即使从未捕获过 UI 上下文、即使首次调用来自后台线程**，只要 `target` 是 `Control`，写也落对线程（`ControlDispatcher` 的 XML 注释明写这一点）。基类专门声明这是被允许的自由（`ThreadDispatcherBase` 的 `PostCore` remarks：需要 target 而不是 thread 的宿主可以忽略 `thread`）。 | `UIThreadInspector.cs` 的 `PostCore` |
-| 3 | **`ThreadFor` 返回「已捕获的上下文」，不为调用方造一个**：`ThreadRef.From(_uiSyncContext)`（`ThreadFor`）。没捕获过就是 `From(null)`。Razor 那家给的是「当下看到的」`SynchronizationContext.Current ?? 捕获值`——**两家在「调用方不在 UI 线程时给什么」上是相反的选择**。基类契约禁止「造一个」（`extension.md` §二·6），这家与 Razor 的分歧在于「拿什么当兜底」。 | `UIThreadInspector.cs` 的 `ThreadFor` |
-| 4 | **pacer 在七家里唯一「有条件地」取得**（见 §2.2）：别家要么给、要么不给，这家先问线程再决定；`TryPost` 仍走 `Control.BeginInvoke`（因为 WM_TIMER 会被输入饿死），等待在 Core 的 `DispatchedFramePacer` 共享调度器上。非控件目标通过 `UIThreadInspector.DispatcherFor` 借活窗体。 | `TransitionInterpreter.cs` 的 `CreateFramePacer`、`PostedFramePacer.TryPost` |
-| 5 | **`TransitionEffect` 连 `Priority` 默认值都不用给**：`TransitionEffect : TransitionEffectCore` 是纯空壳（`TransitionEffect.cs` 的空壳），因为 `NonPriority` 是空结构体，`default!` 就是全部答案（`ThreadDispatcherBase` 的 `InternalPriority` remarks）。WPF 那家必须在这里给一个 `DispatcherPriority`。 | `TransitionEffect.cs` |
-
-（**不改的**：`State : StateCore` 空壳、`TransitionScheduler` 非泛型空壳（非泛型 `TransitionScheduler`）、`ThemeValueConverters.cs` —— 六家都有这一份，Jalium 才没有，所以它不构成背离。）
+| 1 | **`IsCurrentFor` 被覆写（七家里只有这家）**：先问目标 `Control.InvokeRequired`，拿不到控件才回落基类。WinForms 没有 API 能「查一个 `Control` 属于哪个线程」，但 `Control` 自己答得出「调用方在不在我的线程上」——同一个问题的对偶问法；`Post` 在 `IsCurrentFor` 为真时直接 `RunInline`。 | `UIThreadInspector.cs` 的 `IsCurrentFor` |
+| 2 | **`PostCore` 优先走目标 `Control.BeginInvoke`（七家里只有这家）**：别家一律从 `thread` 里 `TryGet<...>`。这家先看目标本身是不是一个已建句柄的 `Control`（或 `VisualElement.Surface`），是就直接投——即使从未捕获过 UI 上下文、首次调用来自后台线程，只要 `target` 是 `Control`，写也落对线程（`ControlDispatcher` 的注释）。基类 `PostCore` 的 remarks 允许需要 target 而非 thread 的宿主忽略 `thread`。 | `UIThreadInspector.cs` 的 `PostCore`、`ControlDispatcher` |
+| 3 | **pacer 有条件地取得（七家里只有这家）**：别家要么给、要么不给，这家先问 `affinity.IsCurrent(target)`；目标不是控件时借活窗体。 | `TransitionInterpreter.cs` 的 `CreateFramePacer`、`PostedFramePacer.TryPost` |
+| 4 | **`TransitionEffect` 连 `Priority` 默认值都不用给**：`TransitionEffect : TransitionEffectCore` 是空壳，因为 `NonPriority` 是空结构体。 | `TransitionEffect.cs` |
 
 ---
 
@@ -85,40 +72,34 @@
 
 ### 4.1 `decimal` 重载能声明、能编译、动画静默不动
 
-`Transition<T>.Property(Expression<Func<T, decimal>>, decimal, ...)` 存在（`Transition.cs` 的 `decimal` 重载），但**全仓库没有任何地方为 `decimal` 注册采样器**：Core 的注册表里没有（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的静态构造），本家的注册表里只有 `Padding`（`Interpolator.cs` 静态构造）。全仓库 `typeof(decimal)` 的命中全部在 AI 工具面（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/...`），与动画无关。
+`Transition<T>.Property(Expression<Func<T, decimal>>, decimal, ...)` 存在（`Transition.cs` 的 `decimal` 重载），但本家注册表只有六个采样器、Core 也不注册 `decimal`：`InterpolatorCore.Prepare` 找不到采样器，发一次 `Warn(WarnStage.Unsampled, …)` 后 `continue`（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的 `Prepare` 里 `sampler == null` 分支）。动画不报错、不画、直接跑完；要动画 `decimal` 必须自己写采样器并注册。六家共有缺口见 `../extension.md` §二·2b。
 
-运行后果**不是抛异常**：`InterpolatorCore.Prepare` 走到最后一步找不到采样器，只发一次 `Warn(WarnStage.Unsampled, …)` 然后 `continue`（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的 `Prepare` 里 `sampler == null` 分支）。于是一段「只动 `decimal` 属性」的动画会不报错、不画、直接跑完。**要动画 `decimal` 必须自己写采样器并注册。**
+### 4.2 `SetPlatformInterpolator` 在仓库里没有为 WinForms 调用过 ⇒ `CreateScheduler` 无执行路径
 
-### 4.2 `Brush` 类型的主题属性会「全程保持旧值、最后跳变」
+`ThemeManager.SetPlatformInterpolator(new Interpolator())` 只出现在 `Examples/Theme/Avalonia*/Demo` 与 `Examples/Theme/WPF*/Demo`，`Examples/Theme/` 下没有 WinForms 目录；而 `CreateScheduler` 的唯一调用者是 `ThemeManager.RunSwitch` 的 `interpolator.CreateScheduler(...)`。本家 `Interpolator.CreateScheduler` 是给下游用的接口，不是现成能力；要用主题动画，得自己在 `Application.Run` 之前调一次 `ThemeManager.SetPlatformInterpolator(new Interpolator())`。
 
-`ThemeValueConverters.cs` 的 `ObjectConverter` 会为目标类型是 `Brush` 的属性造 `SolidBrush`（`ObjectConverter` 里那条 `SolidBrush` 分支），但本家没有 `Brush` 采样器。于是 `Brush` 类型的主题属性走的是 `ThemeManager` 记录在案的降级路径：整场动画不写它，等整场结束后统一写终值（`Src/Core/VeloxDev.Core/DynamicTheme/ThemeManager.cs` 的 `RunSwitch` 里 `ApplyHeldValues(groups)` 前的注释 + `ApplyHeldValues`）。**这不是 bug**，但要做「刷子渐变」类的主题过渡就得自己补采样器。
+### 4.3 `PaddingSampler` 用截断，Core 的同族用舍入
 
-### 4.3 `SetPlatformInterpolator` 从没为 WinForms 调用过 ⇒ `CreateScheduler` 在仓库内没有执行路径
+`(int)(t * delta)`（`Samplers/PaddingSampler.cs` 的 `InsertFrame`）是截断；Core 的 `SizeSampler`/`PointSampler`/`RectangleSampler` 用 `(int)Math.Round(...)`（`Src/Core/VeloxDev.Core/TransitionSystem/NativeSamplers/SizeSampler.cs` 等）。每帧像素落点最多差 1px，且不累积（每帧从 `start` 重算）。`PaddingSampler` 忽略 `options`，`interpolationOptions` 对 `Padding` 无效；`Padding` 四条边各算各的（四个 int 接受负值），而 Core `SizeSampler` 让宽高共享 `BoundedProgress` 并在 0 处停住 —— 所以验收表把 `Padding` 判成 `SamplerRule.Extrapolate` 而不是饱和（`Src/Test/AutoTest/Samplers/WinFormsEntries.cs` 的 `Expected` 上方注释）。`ThicknessSampler` 与 `PaddingSampler` 同形；`BrushSampler` 在验收表里按 `Saturate` 校验（`WinFormsEntries.cs` 的 `BrushExpected` 每通道 `Math.Clamp(Math.Round(...), 0, 255)`）。
 
-`SetPlatformInterpolator(new Interpolator())` 只出现在 Avalonia / WPF 的 theme demo（`Examples/Theme/Avalonia/Demo/App.axaml.cs`、`Examples/Theme/WPF/Demo/App.xaml.cs` 等）——`Examples/Theme/` 下**没有** WinForms 目录。而 `CreateScheduler` 的唯一调用者是 `ThemeManager.RunSwitch` 里的 `interpolator.CreateScheduler(...)`。
+### 4.4 静态构造的触发时机
 
-⇒ 本家 `Interpolator.CreateScheduler`（`Interpolator.cs` 的 `CreateScheduler`）是**给下游消费者的接口，不是现成能力**：没有主题动画的 demo 覆盖它。要用主题动画，得自己在 `Application.Run` 之前调一次 `ThemeManager.SetPlatformInterpolator(new Interpolator())`。
+`Interpolator` 的静态构造（`Interpolator.cs`）只在 `Interpolator` 类型第一次被触碰时跑。`TransitionCore<...>` 有 `protected TInterpolatorCore interpolator = new();`（`Src/Core/VeloxDev.Core/TransitionSystem/Effects/Transition.cs` 的 `TransitionCore` 的 `interpolator` 字段），在 WinForms 上就是 `new Interpolator()` ⇒ 只要 `new Transition<T>()` 过一次，六条注册就发生，不需要显式注册调用。绕开 `Transition<T>` 直接调 `InterpolatorCore.Prepare` 时这些类型没注册。
 
-### 4.4 `PaddingSampler` 用截断，Core 的同族用舍入
+### 4.5 失效的 `WindowsFormsSynchronizationContext` 能把进程打死
 
-`(int)(t * delta)`（`Samplers/PaddingSampler.cs` 的 `InsertFrame`）是**截断**；Core 的 `SizeSampler`/`PointSampler` 用 `(int)Math.Round(...)`（`Src/Core/VeloxDev.Core/TransitionSystem/NativeSamplers/SizeSampler.cs` 的 `InsertFrame`）。后果有限但确实有：每帧像素落点最多差 1px，且**不累积**（每帧都从 `start` 重算）。想让 `Padding` 与同屏的 `Size`/`Point` 落点一致，就改成 `Math.Round`。
+直接把帧投回一个编组窗口已经没有句柄的 `WindowsFormsSynchronizationContext` 时，`Control.MarshaledInvoke` 抛 `InvalidOperationException`（「在创建窗口句柄之前，不能在控件上调用 Invoke 或 BeginInvoke」）；`AwaitTaskContinuation` 若在线程池上 `Task.ThrowAsync` 再投一次同一死上下文，第二次异常到达 `ThreadPoolWorkQueue.Dispatch` 会终止进程（Windows 事件日志 .NET Runtime 1026 的栈）。当前约束：`PostCore`/`PostToContext` 对三类失效异常返回 false 且只在动作未启动时（`PostState.Invoked`）；`ControlDispatcher` 优先目标活 `Control`/`VisualElement.Surface`，非控件目标退到 `Application.OpenForms` 的活窗体；`EnsureCaptured` 跳过线程池线程、同一 UI 线程换上下文时改绑、退出后允许复活、投递失败时 `InvalidateCapture`；`IsCurrentThread` 额外比托管线程 id；`CreateFramePacer` 对非控件目标用 `DispatcherFor` 借活窗体。pacer 节奏由 `Src/Test/Headless/VeloxDev.WinForms.Headless.Tests/Tests/TransitionPacerHeadlessTests.cs` 钉住。
 
-另外两点（都是与 Core 同族的有意对照，不是缺陷）：
-- `PaddingSampler` 忽略 `options`（签名收了 `object? options` 但 `InsertFrame` 体里没用）⇒ `interpolationOptions` 对 `Padding` 无效。
-- `SizeSampler` 特意让宽高共享一个 `BoundedProgress` 并在 0 处停住（`SizeSampler.cs` 里 `BoundedProgress` 那段注释：负尺寸不可表示）；`Padding` 的四条边各算各的，因为四个 int 接受负值 —— **这就是验收表把这条判成 `SamplerRule.Extrapolate` 而不是饱和的原因**（`Src/Test/AutoTest/Samplers/WinFormsEntries.cs` 的 `Expected` 上方注释与实现，写明了「收缩的一侧在 t > 1 处会算出负的 Padding，而 Padding 只是四个 int，接受负值」）。`ThicknessSampler` 与 `PaddingSampler` 同形；`BrushSampler` 逐通道 `Math.Round` 后夹到 0..255，所以判成 `Saturate`。
+### 4.6 新采样器的实现约束
 
-### 4.5 静态构造的触发时机：这家的注册只有一个，漏掉等于「全部不动画」
-
-`Interpolator` 的静态构造（`Interpolator.cs`）只在 `Interpolator` 这个类型被第一次触碰时跑。`TransitionCore<...>` 有 `protected TInterpolatorCore interpolator = new();`（`Src/Core/VeloxDev.Core/TransitionSystem/Effects/Transition.cs` 的 `TransitionCore<...>` 里 `interpolator` 字段），在 WinForms 上就是 `new Interpolator()` ⇒ 只要 `new Transition<T>()` 过一次，注册就发生了，**不需要任何显式注册调用**。反过来：绕开 `Transition<T>` 直接调 `InterpolatorCore.Prepare` 时 `Padding` 没注册。别家漏一个注册只是少一个类型，这家漏掉就是全部（整张注册表就靠这一行）。
-
-### 4.6 失效的 `WindowsFormsSynchronizationContext` 能把进程打死
-
-旧的 `UIThreadInspector.PostCore` 直接 `control.BeginInvoke` / `context.Post`，没有兜底；`EnsureCaptured` 还会接受线程池线程从 ExecutionContext 流回来的 WinForms 上下文。于是 `Transition` 的 `await` 续体在池线程上把帧 Post 回一个编组窗口没有句柄的上下文时，`Control.MarshaledInvoke` 抛 `InvalidOperationException`（「在创建窗口句柄之前，不能在控件上调用 Invoke 或 BeginInvoke」）；`AwaitTaskContinuation` 在池线程上 `Task.ThrowAsync` 再投一次同一死上下文，第二次异常到达 `ThreadPoolWorkQueue.Dispatch` ⇒ 未处理异常终止进程（Windows 事件日志 .NET Runtime 1026 的栈可作为依据）。
-
-现在的约束：`PostCore`/`PostToContext` 对 `InvalidOperationException`/`ObjectDisposedException`/`InvalidAsynchronousStateException` 一律返回 false；`ControlDispatcher` 优先目标的活 `Control`/`VisualHost`，非控件目标退到 `Application.OpenForms` 的活窗体；`EnsureCaptured` 跳过线程池线程、同一 UI 线程换上下文时改绑、退出后允许复活；`IsCurrentThread` 额外要求托管线程 id 等于捕获的 UI 线程 id；`CreateFramePacer` 对非控件目标用 `UIThreadInspector.DispatcherFor` 借活窗体，不再让采样停在池线程上。回归：`UIThreadInspectorTests` 的 `PostCore_ReturnsFalse_WhenThePinnedContextCannotPost`、`PostCore_UsesALiveOpenForm_ForATargetWithoutItsOwnWindow`、`PostCore_RefusesOnceTheApplicationHasExited`、`PostAsyncAndRun_CompleteWhenTheHostRefuses`。
+- **`BrushSampler` 的两块纯色缓冲**：依赖属性按引用比较，写回同一 `SolidColorBrush` 实例不会通知元素；所以 `SolidBuffers` 持有两块画刷交替写入（`Next` / `MarkStored`），且只在 `property.SetValue` 返回 true 时认定新块是已存值，写失败时下一次仍写同一块以免原地改到 DP 持有的那块（`Samplers/BrushSampler.cs` 的 `SolidBuffers`）。
+- **`MatrixSampler` 每帧新建 `Matrix`**：引用型 DP 同样按引用比较，原地改不会通知；被替换的旧矩阵要 `Dispose`，但不能释放归调用方的 `start`/`end`（`Samplers/MatrixSampler.cs` 的 `InsertFrame`）。
+- **`NullableRectangleFSampler` 的可空写入**：路径属性类型是 `RectangleF?`，必须 `property.WriteTyped<RectangleF?>` 才拿到同类型编译 setter；`null` 端点按 Empty 参与插值，写回的是 `RectangleF?` 值（`Samplers/NullableRectangleFSampler.cs`）。
 
 ---
 
 ## 五、验收覆盖面
 
-- WinForms 的验收表（`Src/Test/AutoTest/Samplers/WinFormsEntries.cs` 的 `All`）覆盖 `PaddingSampler`、`ThicknessSampler`、`BrushSampler`；`BrushSampler`/`ThicknessSampler` 因与其它适配器同名，用反射从 WinForms 程序集取类型。`Src/Test/AutoTest/Samplers/SamplerCoverageTests.cs` 的 `ExpectedAdapterAssemblies` 里那个 `"VeloxDev.WinForms"` 字符串是「这家还在名单上」的唯一依据。
+`Src/Test/AutoTest/Samplers/WinFormsEntries.cs` 的 `All` 覆盖六个采样器：`PaddingSampler`、`BrushSampler`、`ThicknessSampler`、`MatrixSampler`、`NullableRectangleFSampler`、`Transform3DSampler`。除 `PaddingSampler` 外同名采样器（`BrushSampler`/`ThicknessSampler`/`MatrixSampler`/`Transform3DSampler` 等，与 Jalium 同名）均从 WinForms 程序集反射取类型；`NullableRectangleFSampler` 也是反射取。没有任何 WinForms 条目在 `UnreachableSamplers.cs`。`SamplerCoverageTests.ExpectedAdapterAssemblies` 里的 `"VeloxDev.WinForms"` 是「这家还在名单上」的依据。
+
+`Examples/Transition/WinForms/Demo/SamplerProbe.cs` 当前只列了 `PaddingSampler` 与两条索引器 `Color` 用例；其余采样器的 demo 行缺失。

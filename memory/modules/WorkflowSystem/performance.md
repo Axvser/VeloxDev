@@ -1,33 +1,33 @@
 # 性能不变量与热路径
 
-> 池、布局、小地图、表面刷新、typed/pointer 的性能约束；改这些路径之前先读。
+> 池、布局、小地图、表面刷新、typed/pointer 的性能约束。
 
 ## 池
 
-- `ViewPoolCore.Dispose()` 必须经 `IViewContainer.Destroy` 销毁 active 与 `pools` 里的视图；直接 `pools.Clear()` 会把隐藏视图留在宿主画布上（五家的 `Detach` 是空实现）。回归测试：`ViewPoolTests.DisposeDestroysActiveAndRecycledViews`。
+- `ViewPoolCore.Dispose()` 必须经 `IViewContainer.Destroy` 销毁 active 与 `pools` 里的视图；直接 `pools.Clear()` 会把隐藏视图留在宿主画布上（各家的 `Detach` 是空实现）。回归测试：`ViewPoolTests.DisposeDestroysActiveAndRecycledViews`。
 - `ViewPoolOptions.MaxRecycledViewsPerType` 默认 256；0 表示不限。全量可见后回收池最多保留 256/类型，其余视图经 `Destroy` 释放。
-- 2000 视图回原点再重进：上限 0 保留约 8 MB 堆、零重建；256 保留约 1.6 MB、重建 1744 个；512 保留约 2.6 MB、重建 1488 个。256 是保留堆与重建次数的折中。
+- 2000 视图回原点再重进：上限 0 保留约 8 MB 堆、零重建；256 保留约 1.6 MB、重建 1744 个；512 保留约 2.6 MB、重建 1488 个。
 - `IViewLinkLayerRenderMode.RendersOnCollectionChange=false` 让池跳过每次集合变更的 `RenderLinks` 全量扫描；MAUI 的 overlay 用它。
-- `IViewPoolPolicy.MaxActiveViews` 默认 0（不限）；cap 只推迟物化，`VisibleItems` 永不截断；移除会重新排批，pending 受可见集约束。该成员是抽象接口成员，版本按 x1 处理。
+- `IViewPoolPolicy.MaxActiveViews` 默认 0（不限）；cap 只推迟物化，`VisibleItems` 永不截断；移除会重新排批，pending 受可见集约束。
 
 ## 布局
 
-- `SlotLayoutPipelineCore` 用缓存的 `Func<bool>` 把 `expected` 传进批次；不要改回每个节点每趟布局新建闭包。指纹抑制路径 256 B → 160 B → 0。
-- `WorkflowLayoutBatch.PendingEntry` 直接保存 `Action` 或 `Func<bool>`；不要再把 `Action` 包成 `Func<bool>` 闭包。
-- 生成器为每个 tracked collection 属性缓存 `NotifyCollectionChangedEventHandler`；`Node.Slots` 读取不再分配（`GeneratedCollectionSubscriptionTests`）。
+- `SlotLayoutPipelineCore` 用缓存的 `Func<bool>` 把 `expected` 传进批次，每节点每趟布局零闭包分配；指纹抑制路径零分配。
+- `WorkflowLayoutBatch.PendingEntry` 直接保存 `Action` 或 `Func<bool>`，不把 `Action` 包成 `Func<bool>` 闭包。
+- 生成器为每个 tracked collection 属性缓存 `NotifyCollectionChangedEventHandler`；`Node.Slots` 读取不分配（`GeneratedCollectionSubscriptionTests`）。
 - `ISlotPartGenerationLocator` 让 `RequestMeasure(Layout)` 先用 `(children-generation, slot-signature)` 复用 control identity；`WorkflowCanvasArrangeHook` 让 WinUI coordinate host 每 pass 只订阅一次。
 
 ## 小地图
 
-- 只有节点几何、指标或树变化才 `Invalidate()`；滚动偏移与视口尺寸用 `InvalidateViewport()`，就地改写同一个 `MinimapDrawContext`（每帧零分配）。60 帧刷新 13 920 B → 0。
+- 只有节点几何、指标或树变化才 `Invalidate()`；滚动偏移与视口尺寸用 `InvalidateViewport()`，就地改写同一个 `MinimapDrawContext`（每帧零分配；60 帧刷新零分配）。
 - 单个节点的 `Anchor`/`Size` 变化用 `InvalidateNode(node)`：只重算该节点的缓存项；内容包围盒变了才退化完整重建。回归测试：`MinimapPipelineTests.SingleNodeChangeUpdatesOneEntryWithoutRebuildingTheContext`。
-- 适配器把 `ScrollOffsetX/Y`、`ContentOffsetX/Y`、`ViewportWidth/Height` 路由到 `InvalidateViewport()`；节点属性变化走 `InvalidateNode`，不要整张 `Invalidate()`。
-- `InvalidateNode`/`InvalidateViewport` 就地改写映射数组；按 `MappedNodes` 列表引用缓存图层的适配器必须改用几何指纹（WPF/WinUI 这样做）。
-- Razor 的 `MinimapNodeLayer` 按 node id 一次渲染，位置走 `setMinimapNodeRect`/`applyMinimapNodeRects`；不要在 16 ms throttle 里 foreach `MappedNodes`。
+- 适配器把 `ScrollOffsetX/Y`、`ContentOffsetX/Y`、`ViewportWidth/Height` 路由到 `InvalidateViewport()`；节点属性变化走 `InvalidateNode`，不整张 `Invalidate()`。
+- `InvalidateNode`/`InvalidateViewport` 就地改写映射数组；按 `MappedNodes` 列表引用缓存图层的适配器改用几何指纹（WPF/WinUI 这样做）。
+- Razor 的 `MinimapNodeLayer` 按 node id 一次渲染，位置走 `setMinimapNodeRect`/`applyMinimapNodeRects`；不在 16 ms throttle 里 foreach `MappedNodes`。
 
 ## 表面刷新
 
-- 五家的 `WorkflowSurfaceBehavior.Refresh` 跑在滚动 tick 上：缓存具名部件、复用 Transform/restore host/回调、偏移未变就早退。实测见 `results/after/*`。
+- 各家的 `WorkflowSurfaceBehavior.Refresh` 跑在滚动 tick 上：缓存具名部件、复用 Transform/restore host/回调、偏移未变就早退。
 - headed pipeline 只驱动 `ViewPool`，不挂 surface / minimap / overlay；这些路径用专门 probe 测，不能拿 pipeline 数字判断。
 
 ## 过渡 / 输入
@@ -52,10 +52,10 @@
 
 ## 运行时状态
 
-- `RuntimeContext.RegisterOutput` 用 `_outputs` 的成员关系判首次登记：首次只追加 `_completed`，重定向/重试重登记才 `RemoveAll`。改回每节点扫描 `_completed` 会让 10 万节点链从约 0.5 s 退化到约 12 s（本机 16 逻辑核、Debug；`EngineCeilingTests` 钉住）。10 万次注册约 25 ms / 16.7 MB。
+- `RuntimeContext.RegisterOutput` 用 `_outputs` 的成员关系判首次登记：首次只追加 `_completed`，重定向/重试重登记才 `RemoveAll`；每节点扫描 `_completed` 会让 10 万节点链约 0.5 s 变成约 12 s（本机 16 逻辑核、Debug；`EngineCeilingTests` 钉住）。10 万次注册约 25 ms / 16.7 MB。
 - `MaxRetainedLogs=0` 且无 `LogWriter` 时，`AppendLog` 只推进序号；观察者或检查点 store 为空时走非 async 快路径；没有检查点 store/恢复时不构建整图键表。10 万节点链约 0.5 s，2000 节点每节点约 756 B（探针图，含记录）。
-- `RuntimeContext.CheckpointInterval` 默认 1（每节点保存）。`Snapshot` 用 `CheckpointKeys` 做 O(1) 键查找，并缓存 shape/types；没有索引时每份快照按节点线性扫描，1500 节点 N=1 从约 2.2 s 降到约 98 ms（内存 store，本机）。N=100 约 3 ms；文件 store 另有每写一次 fsync。
-- `FileCheckpointStore` 的保存/读取都走流：10k 条目写约 37 B/entry（此前先拼 string + byte[] 约 608 B/entry），读约 415 B/entry（此前先读整份 string 约 876 B/entry）。`offloadWrites: true` 用 store 自有的池化缓冲，稳态同样约 37 B/entry，但写盘与 fsync 在线程池。
+- `RuntimeContext.CheckpointInterval` 默认 1（每节点保存）。`Snapshot` 用 `CheckpointKeys` 做 O(1) 键查找，并缓存 shape/types；没有索引时每份快照按节点线性扫描，1500 节点 N=1 约 98 ms（内存 store，本机），N=100 约 3 ms；文件 store 另有每写一次 fsync。
+- `FileCheckpointStore` 的保存/读取都走流：10k 条目写约 37 B/entry、读约 415 B/entry。`offloadWrites: true` 用 store 自有的池化缓冲，稳态同样约 37 B/entry，但写盘与 fsync 在线程池。
 
 ## 计时
 
@@ -66,6 +66,3 @@
 ## 未解
 
 - `Anchor`/`Offset` 仍是类；`Offset` 不池化。
-- `StructAssembler` 只对全 double 结构走 `IDoubleSampleable` typed lane；其它结构仍按 `object?[]` 装箱。
-- Jalium 的枚举 OutputSlots：`WorkflowSlotLayoutBehavior` 先 `ContainerFromIndex`，null 时回退 items-host 视觉子元素；模板 `PART_OutputSlots` 用 `VirtualizingStackPanel`，SlotView 由 `ContentControl Content="{Binding Slot}"` 传入（该 Jalium 版本不解析 item template 内的 `DataContext` 绑定）。裸 `ItemsControl` 与虚拟化模板都在 headless 19/19 下测到非 NaN 锚点。
-- `dotnet test` 的 vstest testhost 在本机因父进程句柄 `Win32Exception (5)` 中止；用直接/STA runner。

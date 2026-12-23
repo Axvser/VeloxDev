@@ -1,204 +1,198 @@
 ﻿# VeloxDev.WinUI — 架构
 
-> 代码：`Src/Adapters/VeloxDev.WinUI/`（`WorkflowSystem/AttachedBehaviors/`、`TransitionSystem/` 及其采样器、`DynamicTheme/ThemeValueConverters.cs`、顶层 `GlobalUsings.cs`）。
->
-> **本模块没有 `adapters/` 子目录，也不该有**：模块名本身就是一个平台，不存在平台轴。三条轴的平台差异分别记在
-> `memory/modules/WorkflowSystem/adapters/winui.md`、`memory/modules/TransitionSystem/adapters/winui.md`、
-> `memory/modules/DynamicTheme/architecture.md`。
+> 代码：`Src/Adapters/VeloxDev.WinUI/`（`WorkflowSystem/AttachedBehaviors/`、`WorkflowSystem/ViewHosting/`、`WorkflowSystem/Input/WinUiInputMapper.cs`、`TransitionSystem/` 含 `Samplers/`、`DynamicTheme/ThemeValueConverters.cs`、顶层 `GlobalUsings.cs`）。
+> **本模块没有 `adapters/` 子目录**：模块名本身是一个平台。平台差异见 `memory/modules/WorkflowSystem/adapters/winui.md`、`memory/modules/TransitionSystem/adapters/winui.md`、`memory/modules/DynamicTheme/architecture.md`。
 
 ---
 
-## 一、一个项目、三条轴、四份命名空间
+## 一、一个项目、三条轴、命名空间
 
-这个项目叫「WinUI 适配器」，但它实际同时实现了三个 Core 模块的平台侧契约，彼此**在程序集内互不引用**（实测：`AttachedBehaviors/` 下零 `Transition`/`Interpolator`/`ThemeManager`/`ISampler` 符号，`TransitionSystem/` 下零 `Workflow` 符号）：
+项目同时实现三个 Core 模块的平台侧契约；三条轴在程序集内互不引用（`AttachedBehaviors/` 无 `Transition`/`Interpolator`/`ThemeManager`/`ISampler` 符号，`TransitionSystem/` 无 `Workflow` 符号）：
 
 | 轴 | Core 契约 | 本项目落点 | 平台差异记在哪 |
 |---|---|---|---|
-| WorkflowSystem | 七个视图角色 + 模型事件桥 | `WorkflowSystem/AttachedBehaviors/` | `memory/modules/WorkflowSystem/adapters/winui.md` |
-| TransitionSystem | 宿主 / 解释器 / 调度器 / 帧 pacer / 采样器 | `TransitionSystem/`（平台类型 + 一组采样器） | `memory/modules/TransitionSystem/adapters/winui.md` |
+| WorkflowSystem | 七个视图角色 + 模型事件桥 | `WorkflowSystem/AttachedBehaviors/`、`WorkflowSystem/ViewHosting/`、`WorkflowSystem/Input/` | `memory/modules/WorkflowSystem/adapters/winui.md` |
+| TransitionSystem | 宿主 / 解释器 / 调度器 / 帧 pacer / 采样器 | `TransitionSystem/`（平台类型 + 采样器） | `memory/modules/TransitionSystem/adapters/winui.md` |
 | DynamicTheme | `IThemeValueConverter` | `DynamicTheme/ThemeValueConverters.cs` | `memory/modules/DynamicTheme/architecture.md` |
 
-**目录名与轴不对齐**：`AttachedBehaviors/` 只有 WorkflowSystem 一条轴；TransitionSystem 与 DynamicTheme 两条轴混在 `TransitionSystem/` 里。
+**目录名与轴**：`AttachedBehaviors/` 是 WorkflowSystem 的挂载层；`ViewHosting/` 与 `Input/` 也属 WorkflowSystem；`TransitionSystem/` 是第二条轴；`DynamicTheme/` 是第三条轴。
 
-**四条命名空间全部寄生在 Core 上**（`grep -h '^namespace'` 可见分布：`VeloxDev.WorkflowSystem.AttachedBehaviors`、`VeloxDev.TransitionSystem`、`VeloxDev.Adapters.NativeSamplers`、`VeloxDev.DynamicTheme`；`GlobalUsings.cs` 没有命名空间）：
+**命名空间**：
 
 | 命名空间 | 谁是主人 |
 |---|---|
-| `VeloxDev.WorkflowSystem.AttachedBehaviors` | **Core 里不存在这份命名空间** —— 七家适配器各自声明一份同名（`grep -l` 命中七家、Core 没有命中） |
-| `VeloxDev.TransitionSystem` | 与 Core 同带，是「续写」不是「新增」 |
-| `VeloxDev.DynamicTheme` | 同上 |
-| `VeloxDev.Adapters.NativeSamplers` | **与 Core 的采样器不是同一个命名空间**：Core 在 `VeloxDev.TransitionSystem.NativeSamplers`（`Src/Core/VeloxDev.Core/TransitionSystem/NativeSamplers/PointSampler.cs` 的 `namespace VeloxDev.TransitionSystem.NativeSamplers`），本模块在 `VeloxDev.Adapters.NativeSamplers`（`Samplers/PointSampler.cs` 的 `namespace VeloxDev.Adapters.NativeSamplers`）。两边各有 `PointSampler`/`SizeSampler`/`ColorSampler` 这些**同名不同型**（本模块的是 `Windows.Foundation.Point`/`Windows.UI.Color`，Core 的是 `System.Drawing.Point`/`Color`）。为什么分开两个命名空间见 `TransitionSystem/adapters/winui.md` §一 |
+| `VeloxDev.WorkflowSystem.AttachedBehaviors` | Core 没有；七家适配器各声明一份同名命名空间 |
+| `VeloxDev.TransitionSystem` | 与 Core 同带，续写 Core 类型 |
+| `VeloxDev.DynamicTheme` | 与 Core 同带 |
+| `VeloxDev.Adapters.NativeSamplers` | 与 Core 的 `VeloxDev.TransitionSystem.NativeSamplers` 分开；两边各有同名 `PointSampler` / `SizeSampler` / `ColorSampler` 等不同类型（这里用 `Windows.Foundation.Point` / `Windows.UI.Color`，Core 用 `System.Drawing.*`）。原因与契约差异见 `memory/modules/TransitionSystem/adapters/winui.md` §一 |
 
-**宿主 XAML 引行为类型写 `using:`，不写 `clr-namespace:…;assembly=…`。**
-`Examples/Workflow/WinUI Trimmed/Demo/Views/Workflow/TreeView.xaml`（`xmlns:behaviors` 那一行）与 `NodeView.xaml` 都是 `xmlns:behaviors="using:VeloxDev.WorkflowSystem.AttachedBehaviors"`（各 WinUI demo 与 `Src/Templates/VeloxDev.WinUI.Templates/` 全仓 `grep clr-namespace` **零命中**）。
-对照 WPF 必须在同一处写 `clr-namespace:…;assembly=VeloxDev.WPF`（`memory/modules/VeloxDev.WPF/architecture.md` §一）。⇒ **把 WPF 那一行抄过来会解析不到类型**，反过来把 `using:` 抄去 WPF 同样不行。
+**宿主 XAML 用 `using:` 引行为**：`xmlns:behaviors="using:VeloxDev.WorkflowSystem.AttachedBehaviors"`（`Examples/Workflow/WinUI Trimmed/Demo/Views/Workflow/TreeView.xaml`、`NodeView.xaml`，所有 WinUI demo 与模板同理）；写成 WPF 的 `clr-namespace:…;assembly=…` 解析不到类型。
 
-**不解决什么（常被误以为在这里）：**
+**不解决什么：**
 
 | 不在模块内 | 实际归谁 |
 |---|---|
-| 七个角色的职责、附着属性名、`PART_*` 约定、注册位置 | `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3 |
-| 缩放/平移/虚拟化/槽位锚点的**数学** | Core `WorkflowSurfaceMath`、`WorkflowSlotUpdateGate` 等 |
-| 契约需要哪些成员、`FindOrCreate` 为什么必须用 | `memory/modules/TransitionSystem/extension.md` |
-| 「主题是什么」「切换什么时候发生」、转换器怎么被激活 | DynamicTheme 模块（激活由**生成器**做，见 `extension.md`） |
-| 生成器 / 分析器 | **本项目不引用分析器包**，自己一行 `[VeloxProperty]` 都没有 |
-| `dotnet new` 模板包 | `Src/Templates/VeloxDev.WinUI.Templates/` 是**纯内容包**（`IncludeBuildOutput=false`、`EnableDefaultCompileItems=false`、无任何 `ProjectReference`）⇒ 装模板**不会**带来 `VeloxDev.WinUI` 依赖，宿主必须自己引。**另外它有一条恒不匹配的 glob**：模板包把 `..\..\skills\...\references\**\*` 打进 `references/`，而相对路径算下来不是仓库根的 `skills/` ⇒ 这一条**静默什么都不打**；同样的 glob 在 Avalonia / MAUI / Razor / WPF / WinForms 五个包里逐字重复（Jalium 的 csproj 没有这一条）—— 整族模板包的同一个静默缺陷 |
-| 网格装饰器本体 | **七家适配器都没有** `WorkflowGridDecorator` 的实现（`grep -rn "class WorkflowGridDecorator" Src/Adapters/` 零命中；契约 `IWorkflowGridDecorator` 只被当接口用），它是**示例产物**，`Examples/Workflow/` 下几个平台各有一份（WinUI 那份在 `Examples/Workflow/WinUI Trimmed/Demo/Views/Workflow/WorkflowGridDecorator.cs`，`sealed class : Grid, IWorkflowGridDecorator`）。但契约要求的 `RulerBand → SetVirtualizeInset` 转发**在适配器里**（见 §三·5） |
+| 七角色职责、附着属性名、`PART_*` 约定、注册位置 | `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3 |
+| 缩放/平移/虚拟化/槽位锚点数学与共享状态机 | Core `WorkflowSurfaceMath`、`WorkflowSlotUpdateGate`、`SurfaceScrollerCore`、`SurfaceMetricsPush`、`SurfaceViewportRestoreCore`、`SlotLayoutPipelineCore`、`MinimapPipelineCore`、`ViewPoolCore` |
+| 契约成员、`FindOrCreate` 的用法 | `memory/modules/TransitionSystem/extension.md` |
+| 主题定义、切换时机、转换器激活 | DynamicTheme 模块（转换器激活在生成器，见其 `extension.md`） |
+| 生成器 / 分析器 | 本项目不引用分析器包，自身没有 `[VeloxProperty]` |
+| 模板包 | `Src/Templates/VeloxDev.WinUI.Templates/` 是纯内容包（`IncludeBuildOutput=false`、`EnableDefaultCompileItems=false`、无 `ProjectReference`）；装模板不带来 `VeloxDev.WinUI` 依赖，宿主需自己引 |
+| 网格装饰器本体 | WinUI 适配器没有 `WorkflowGridDecorator` 实现；demo 有 `Examples/Workflow/WinUI Trimmed/Demo/Views/Workflow/WorkflowGridDecorator.cs`（`sealed class : Grid, IWorkflowGridDecorator`）；Razor 在适配器里另有一份；七家模板包都有 `workflow-grid-decorator` 内容项。契约 `RulerBand` 经 `SurfaceMetricsPush.PushGrid` 转给 `SetVirtualizeInset` |
 
 ---
 
-## 二、`TransitionSystem/`：注册与工厂
+## 二、`TransitionSystem/`：注册、工厂与线程
 
 ### 2.1 三条注册路径，只有一条需要宿主动手
 
-| 要注册的东西 | 注册点 | 什么时候真的发生 |
+| 要注册的东西 | 注册点 | 发生时机 |
 |---|---|---|
-| 全部采样器 | `Interpolator` 的**静态构造**（`Interpolator.cs` 的静态构造函数；`RegisterInterpolator` 登记都在其中） | 第一次**构造** `Transition<T>` 时：Core 的字段初始化 `protected TInterpolatorCore interpolator = new();`（`Src/Core/VeloxDev.Core/TransitionSystem/Effects/Transition.cs`），`new()` 约束在 `TransitionCore<…>` 的 `where TInterpolatorCore` 行 |
-| 采样器所在的宿主/解释器/优先级 | `TransitionScheduler<TTarget>` 的类型实参（`TransitionScheduler.cs` 的类声明） | 同上，全部编译期写死 |
-| DynamicTheme 的调度器工厂 | `Interpolator.CreateScheduler`（`Interpolator.cs` 的 `CreateScheduler`） | **宿主必须显式调** `ThemeManager.SetPlatformInterpolator(new Interpolator())` |
+| 全部采样器 | `Interpolator` 的静态构造（`TransitionSystem/Interpolator.cs`） | 第一次构造 `Transition<T>` 时：Core 字段 `protected TInterpolatorCore interpolator = new();`（`Src/Core/VeloxDev.Core/TransitionSystem/Effects/Transition.cs`） |
+| 采样器所在的宿主/解释器/优先级 | `TransitionScheduler<TTarget>` 的基类类型实参（`TransitionSystem/TransitionScheduler.cs`） | 编译期写死 |
+| DynamicTheme 的调度器工厂 | `Interpolator.CreateScheduler` | 宿主显式调 `ThemeManager.SetPlatformInterpolator(new Interpolator())` |
 
-**没有程序集级入口，也没有 `Initialize()`**：全模块 `grep ModuleInitializer` / `[assembly:` 零命中，唯一的静态构造就是 `Interpolator.cs` 的静态构造函数。⇒ 只用 `Transition<T>` 的宿主什么都不用做；只走 DynamicTheme 的宿主漏掉 `SetPlatformInterpolator` 会**静默瞬切**（与 WPF 同形；差异见 DynamicTheme 与 TransitionSystem 的记忆）。
+没有程序集级入口，也没有 `Initialize()`；静态构造只有 `Interpolator` 的一处。只用 `Transition<T>` 的宿主无需额外操作；只走 DynamicTheme 的宿主漏掉 `SetPlatformInterpolator` 会静默瞬切。
 
-`CreateScheduler` 里的类型实参是三处的**第三份**抄写（另两处是 `TransitionScheduler.cs` 的类声明与 `Transition<T>` 的基类列表）。`effect is ITransitionEffect<DispatcherQueuePriority>` 这个判断**只认 `DispatcherQueuePriority`**（这里是唯一与别家不同的类型实参：WPF/Avalonia/Jalium 是 `DispatcherPriority`，MAUI/WinForms/Razor 是 `NonPriority`）⇒ 传一个别家的 `TransitionEffect` 进来会**静默返回 `null`**（没有调度器、也没有异常）。
+`CreateScheduler` 里的类型实参在 `Transition.cs` 的 `Transition<T>` 基类列表、`TransitionScheduler.cs` 的类声明、`Interpolator.cs` 的 `CreateScheduler` 三处出现。`effect is ITransitionEffect<DispatcherQueuePriority>` 只认这个优先级类型，传别家的 `TransitionEffect` 会静默返回 `null`（没有调度器、没有动画、没有异常）。实际用于创建调度器的是 Core `TransitionSchedulerCore<UIThreadInspector, TransitionInterpreter, DispatcherQueuePriority>.FindOrCreate(target)`；`TransitionScheduler<TTarget>` 的 `TTarget` 未被使用、全仓无构造点，`new TransitionScheduler<T>()` 不进 `MutualSchedulers`，`TransitionCore.Exit` / `Pause` / `Seek` 通过 `CollectSchedulers` 找回 run 时找不到它（`Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionScheduler.cs` 的 `FindOrCreate`，`Effects/Transition.cs` 的 `CollectSchedulers`）。
 
-### 2.2 这家的线程判定：先问 target，再问「缓存的 UI 线程」，而且会**自己报死**
+### 2.2 线程判定：先问 target，再问缓存的 UI 线程，并自己报存活
 
-`UIThreadInspector`（`UIThreadInspector.cs`）分三层：
+`UIThreadInspector`（`UIThreadInspector.cs`）：
 
-1. `QueueFor(target)`：target 是 `DependencyObject` 且有 `DispatcherQueue` 就取**它自己的**；
-2. 否则走 `EnsureQueue()`：**懒捕获**当前线程的队列并用 `Interlocked.CompareExchange` 存进静态字段（首次非空者胜，之后不再覆盖）；
-3. `public static CaptureUIThread()` 是**给宿主主动调**的入口，在非 UI 线程上会抛 —— 但**全仓没有 WinUI 侧调用点**（唯一调用点在 Razor 的 Blazor demo）。这条 API 在本模块里是**为「target 不是 `DependencyObject`」的宿主留的**。
+1. `QueueFor(target)`：target 是 `DependencyObject` 且有 `DispatcherQueue` 就取它自己的；没有时由 `EnsureQueue()` 懒捕获当前线程队列，用 `Interlocked.CompareExchange` 存进静态字段（首次非空者胜）。
+2. `CaptureUIThread()` 是给「target 不是 `DependencyObject`」宿主主动交队列的入口；非 UI 线程抛 `InvalidOperationException`；WinUI 侧文件内无调用。
+3. `ThreadFor` 返回 `ThreadRef.From(QueueFor(target))`；`IsCurrentThread` 用 `thread.TryGet<DispatcherQueue>(out var queue) && queue.HasThreadAccess`。
+4. `InternalPriority` 是 `DispatcherQueuePriority.Normal`；`TransitionEffect.Priority` 默认 `DispatcherQueuePriority.High`（`TransitionEffect.cs` 注释：以 High 排队帧写入，让它们在渲染前处理以减少卡顿）。适配器的 `DispatcherQueueFramePacer` 继承 Core `DispatchedFramePacer`，续体以 `Normal` 投回 `DispatcherQueue`。
 
-**真正的这一家独有处在 `PostCore`：**
+`PostCore`：
 
 ```csharp
+if (!thread.TryGet<DispatcherQueue>(out var queue)) return false;
 var accepted = queue.TryEnqueue(priority, () => action());
 Lifetime.SetAlive(accepted);
 return accepted;
 ```
 
-`Lifetime` 定义在 Core `Runtime/TransitionHostBase.cs` 的 `protected ApplicationState Lifetime { get; } = new();`，`IsAlive` 转发它，消费方是 `SamplerSet.CanSetValue()`（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/SamplerSet.cs`，`=> _host.IsAlive`）—— 也就是**每一次属性写入的闸门**。
+`Lifetime` 定义在 Core `TransitionSystem/Runtime/TransitionHostBase.cs`（`protected ApplicationState Lifetime`），`IsAlive` 转发它，消费方是 Core `TransitionSystem/Sampling/SamplerSet.cs` 的 `CanSetValue() => _host.IsAlive`（每次写属性的闸门）。队列拒绝一次 `TryEnqueue` 会把宿主标记为不存活、属性写入停止；下一次接纳会恢复。`ApplicationState.SetAlive` 明确双向（`Src/Core/VeloxDev.Core/Lifetime/IApplicationState.cs` remarks 点名 WinUI）。
 
-⇒ 这条链的语义是：**队列拒绝一次 `TryEnqueue`，整个宿主就被标记为「应用已死」，所有属性写入立刻停；再有一次被接纳就复活。** 七家里**只有这一家**写了 `SetAlive`（`grep -rc SetAlive Src/Adapters/VeloxDev.<家>/` 只有 `VeloxDev.WinUI/TransitionSystem/UIThreadInspector.cs` 命中源码，其余全是 `bin/obj` 里 `VeloxDev.Core.dll` 的二进制命中）；Core 侧那句 remarks 直接点名了这一家（`Src/Core/VeloxDev.Core/Lifetime/IApplicationState.cs` 的 `ApplicationState.SetAlive` remarks：「WinUI clears its flag when a single enqueue is refused … has to be able to take it back」）。⇒ `SetAlive` 是刻意双向的。
+### 2.3 类型形状
 
-`InternalPriority => DispatcherQueuePriority.Normal` 与 `TransitionEffect.Priority` 默认 `High`（`TransitionEffect.cs` 的 `Priority` 属性，理由写在它上方的注释里：以 High 优先级排队动画帧写入、让它们在渲染前处理以减少卡顿）是两个不同的档位来源，不要混。全模块只用过 `High`/`Low`/`Normal` 这几档（**没有任何 `Render`**）—— 这一家的档位表见 `memory/modules/TransitionSystem/adapters/winui.md`。
-
-### 2.3 空壳、默认值与两个「读过才知道」的形状
-
-- `State : StateCore`（`State.cs`）、`Transition : TransitionCore`（`Transition.cs` 的 `Transition` 类）是空壳。
-- `TransitionEffects` 的三个预设（`TransitionEffects.cs` 的 `Empty` 0s / `Theme` 0.46s / `Hover` 0.32s）**七家逐字相同**（含 `{ get; set; }` 的可写形态），不是这家特有的；唯一的差别是这里写成 `class` 而非 `static class`（七家里只有这一家不带 `static`，逐家 grep 实测确认）。三个成员在任何一家都是可写静态属性，宿主可以全局改掉 `TransitionEffects.Hover` 的时长，之后所有新动画跟着变。
-- **`TransitionScheduler<TTarget>` 的 `TTarget` 是个没人用的类型参数**（`TransitionScheduler.cs` 的类声明，类体空）：全仓 `grep 'new TransitionScheduler<'` **零命中**（没有任何构造点）；带 `<TTarget>` 这个形状的只有本家与 Avalonia 两家，另外五家是**非泛型**的 `TransitionScheduler`。真正被 `CreateScheduler` 用来建调度器的是 Core 的 `TransitionSchedulerCore<THost, TInterpreter, TPriority>.FindOrCreate(target)`（`Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionScheduler.cs` 的 `FindOrCreate`，`GetValue` 原子安装 + `TargetRef` 弱引用）。**别拿 `new TransitionScheduler<T>()` 当 `Transition<T>` 的调度器**：它不参与 `MutualSchedulers` 归档，而按 target 找回 run 的操作（`TransitionCore.Pause`/`Seek` 那条链）走的正是那张字典，`Src/Core/VeloxDev.Core/TransitionSystem/Effects/Transition.cs` 的 `CollectSchedulers` 就是它的读者。
-- `TransitionInterpreter` 声明成 `partial`（`TransitionInterpreter.cs` 的类声明）但**全项目没有第二半**（grep `partial class TransitionInterpreter` 各只有它自己那一行）。MAUI 同形，看不出理由，**只能存疑**。
-- 帧 pacer 用 `DispatcherQueueTimer` 且 `IsRepeating = false`（`TransitionInterpreter.cs` 的 `CreateTimer`），靠 `Arm` 里再 `Start()` 续帧 —— 「一次性定时器 = 帧时钟」这个形状是这一家的。`CreateFramePacer` 方法里 `TryGet<DispatcherQueue>` 失败就返回 `null`（拿不到队列就没有 pacer，动画照跑）。
-- `Transition.cs` 的 `ICollection<Transform>` 重载是采集多重变换的唯一入口，注释讲清了为什么单 `Transform` 要保住运行时类型。
+- `State : StateCore`（`State.cs`）、`Transition : TransitionCore`（`Transition.cs` 的 `Transition` 类）是空壳；状态字段加在这里，不改 Core。
+- `TransitionEffects` 是非 `static` 类，含三个可写静态预设（`Empty` / `Theme` / `Hover`，进程级）；`Transition<T>` 的 `Property(...)` 重载组覆盖平台类型（`ICollection<Transform>` 重载在单元素时保留其运行时类型，不包成 `TransformGroup`；多元素才包）。
+- `TransitionInterpreter` 声明为 `partial`，当前只有一份声明；`CreateFramePacer(object target, IThreadAffinity affinity)` 在 `affinity.ThreadFor(target).TryGet<DispatcherQueue>` 失败时返回 `null`（没有 pacer，动画照跑）。`Transition.cs` 的 `#if !NETSTANDARD2_0` 块包 `System.Numerics` 重载，在本 TFM 恒为真（§四）。
 
 ---
 
-## 三、`WorkflowSystem/AttachedBehaviors/`：每个角色的入口与挂载方式
+## 三、`WorkflowSystem/`：挂载、驱动与视图
 
-> 契约要哪些成员、`PART_*` 怎么命名、七角色各自负责什么，在 `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3 与本家轴文档 §一。
+### 3.1 八种挂法与宿主门槛
 
-### 3.1 八种挂法，五种宿主门槛
-
-| 角色 | 怎么挂上去 | 宿主类型门槛 | 每元素状态存哪 | 需要谁的 `DataContext` |
+| 角色 | 怎么挂 | 宿主类型门槛 | 每元素状态 | 需要谁的 `DataContext` |
 |---|---|---|---|---|
-| 画布宿主 `WorkflowSurfaceBehavior` | `IsEnabled="True"` + `ZoomEnabled` + 若干 `*Name` + `LinkMenuKey` | **`UserControl`**（`OnIsEnabledChanged` 里 `d is not UserControl` 即返回） | 私有附着 DP `StateProperty`，装 `SurfaceState` | **宿主自己**的 DC 必须是 `ITreeComponent`（各处都是 `host.DataContext is not ITreeComponent` 即返回） |
-| 插槽布局 `WorkflowSlotLayoutBehavior` | `IsEnabled="True"` + `SlotNames`/`SlotEnumeratorNames`/`CoordinateHost*` | **`UserControl`**（`OnIsEnabledChanged` 里 `d is not UserControl` 即返回） | 私有附着 DP `StateProperty` | 被挂的那个 `UserControl` 自己的 DC 是 node VM |
-| 节点拖拽 `WorkflowNodeDragBehavior` | `IsEnabled="True"` + `CoordinateHostName/Type` | **`UIElement`**（`OnIsEnabledChanged` 里 `d is not UIElement` 即返回）——最宽 | 私有附着 DP `StateProperty` | 自己或**任一祖先**（`ResolveNode`） |
-| 插槽连接 `WorkflowSlotConnectionBehavior` | `IsEnabled="True"` | **`Control`**（`OnIsEnabledChanged` 里 `d is not Control` 即返回） | 无 | **必须是自己**，不找祖先 |
-| 视图池 `ViewPool` | 赋 `ItemsSource` + 可选 `TemplateSelector` | **`Panel`** | `ConditionalWeakTable<Panel, ViewSourcePipeline>`（`ViewPool.cs` 的 `Systems`） | 不读；它是**写** DC 的那一方（`ViewHosting/ViewContainer.cs` 的 `Activate`） |
-| 画布变换 `WorkflowCanvasTransformBehavior` | 不用挂：它是**被写**的通道（`WorkflowSurfaceBehavior.ApplyLayout` 写它，落点是 `WorkflowCanvasTransformBehavior.Apply`）。⚠ WinUI 侧**没有任何 XAML 读它**，画布平移走 `Canvas.Translation` —— 见 §五·5 | `UIElement`（值载体） | 无 | 不读 |
-| 小地图 `WorkflowMinimapOverlay` | 不用挂：**继承它** + 赋 `WorkflowTree`/`ScrollViewerName` | 继承（`Canvas` 子类、实现 `IWorkflowMinimapOverlay`，全模块唯一非静态的公开可继承元素类，`WorkflowMinimapOverlay` 的类声明） | 实例字段（它本身就是元素） | 不读 |
-| 模型事件桥 `WorkflowEvents` | 绑 `Node`/`Slot`/`Tree` 到 sink | `FrameworkElement` | `ConditionalWeakTable<FrameworkElement, Attachment>` | 订阅跟随元素自己的 DC（转发在 Core `WorkflowEventRelay`） |
+| 画布宿主 `WorkflowSurfaceBehavior` | `IsEnabled="True"` + `ZoomEnabled` + `*Name` + `LinkMenuKey` | `UserControl`（`OnIsEnabledChanged` 的 `d is not UserControl`） | 私有附着 DP `State`，装 `SurfaceState` | 宿主自己的 DC 是 `ITreeComponent` |
+| 插槽布局 `WorkflowSlotLayoutBehavior` | `IsEnabled="True"` + `SlotNames` / `SlotEnumeratorNames` / `CoordinateHost*` | `UserControl` | 私有附着 DP `State`，装 `LayoutState` | 被挂的 `UserControl` 的 DC 是 node VM |
+| 节点拖拽 `WorkflowNodeDragBehavior` | `IsEnabled="True"` + `CoordinateHostName/Type` | `UIElement`（最宽） | 私有附着 DP `State`，装 `DragState` | 自己或任一祖先（`ResolveNode`） |
+| 插槽连接 `WorkflowSlotConnectionBehavior` | `IsEnabled="True"` | `Control` | 无 | 必须是自己；`sender is Control { DataContext: ISlotComponent }` |
+| 视图池 `ViewPool` | 赋 `ItemsSource` + 可选 `TemplateSelector` | `Panel` | `ConditionalWeakTable<Panel, ViewSourcePipeline>`（`ViewPool.Systems`） | 不读；它是写 DC 的一方（`ViewContainer.Activate`） |
+| 画布变换 `WorkflowCanvasTransformBehavior` | 不用挂：被写值的通道（`ApplyLayout` 调 `WorkflowCanvasTransformBehavior.Apply`） | `UIElement` | 无 | 不读 |
+| 小地图 `WorkflowMinimapOverlay` | 继承它 + 赋 `WorkflowTree` / `ScrollViewerName` | 继承（`public class : Canvas, IWorkflowMinimapOverlay`，模块内可继承元素类） | 实例字段 | 不读 |
+| 模型事件桥 `WorkflowEvents` | 绑 `Node` / `Slot` / `Tree` 到 sink | `FrameworkElement` | `ConditionalWeakTable<FrameworkElement, Attachment>`（`WorkflowEvents.Attachments`） | 订阅跟随元素 DC 与 `DataContextChanged` |
 
-三条容易踩的：**各 `IsEnabled` 与 `ZoomEnabled` 默认全是 false**（`PropertyMetadata(false, …)`，见 `WorkflowSurfaceBehavior` 的 DP 注册），必须显式打开；`ViewPool` 与 `WorkflowCanvasTransformBehavior` **没有** `IsEnabled`；插槽连接挂在插槽的**外层容器**上会因为 DC 不在自己身上而静默失效（节点拖拽反而会沿祖先找到，别拿它推）。
+`IsEnabled` 与 `ZoomEnabled` 默认 false（`PropertyMetadata(false, …)`）；`ViewPool` 与 `WorkflowCanvasTransformBehavior` 没有 `IsEnabled`。`WorkflowSurfaceBehavior` / `WorkflowSlotLayoutBehavior` / `WorkflowNodeDragBehavior` 的 `Attach` 首行先 `Detach`，`Detach` 末尾 `ClearValue(StateProperty)`；`WorkflowSlotConnectionBehavior` 直接在 `OnIsEnabledChanged` 里退订/重订（无 `State`）；重复置 `True` 不叠加订阅。插槽连接挂到插槽外层容器在 DC 不在自己身上时静默不生效；节点拖拽会沿祖先找 DC。
 
-每个 `OnIsEnabledChanged` 都是**先 `Detach` 再 `Attach`**（`Attach` 第一行就是 `Detach(control)`；`OnIsEnabledChanged` 只负责调用这两个）⇒ 重复置 `True` 不会叠加订阅；`Detach` 里 `control.ClearValue(StateProperty)`（`Detach` 末尾）顺带丢状态。`Attach` 里 `ResolveNamedControls` 与 `Refresh` 连着调，而 `Refresh` 第一件事又是 `ResolveNamedControls` ⇒ 挂载时解析跑两遍。
+### 3.2 `Refresh` 与滚动热路径
 
-### 3.2 `Refresh` 是唯一的重驱动入口，而**这条自愈路径会先把自己退订**
+`Refresh(UserControl)` = `RefreshCore(host, resolveParts: true)`：
 
-`WorkflowSurfaceBehavior.Refresh(UserControl)` ＝ 重解析各命名部件 → `WireLinkMenu` → `CaptureViewportRestore` → `ApplyLayout` → `UpdateVisibleRegion`；判断在第一行：`if (!GetIsEnabled(host)) return;` ⇒ 没打开开关时调它**什么也不做、不抛**。
+1. `if (!GetIsEnabled(host)) return;`
+2. 取/建 `SurfaceState`，`Restore ??= new SurfaceViewportRestoreCore()`，`Host = host`；
+3. `ResolveNamedControls(host, state, force: resolveParts)` → `EnsureRulerOverlayHosted` → `WireLinkMenu` → `CaptureViewportRestore` → `ApplyLayout` → `UpdateVisibleRegion` → `QueueViewportRestore` → `RefreshWheelBinding`。
 
-除 §3.1 说的 `Attach` 里那次之外，它还被三处自动调用：`OnLoaded`、`OnDataContextChanged`、以及 **`ScrollViewer.ViewChanged`（`OnViewChanged`）**。最后一条是本家独有的行为差异：
+**触发**：`Attach` 里先 `ResolveNamedControls(force:true)` 再 `Refresh`；`OnLoaded`、`OnDataContextChanged` 调 `Refresh`（force 路径）；`OnViewChanged` 在中间帧调 `RefreshScrollFeedback`（只 `ApplyLayout(pushParts:false)` + `UpdateVisibleRegion`），落地帧调 `RefreshCore(resolveParts: false)`；宿主显式调用。
 
-- `OnViewChanged` 先沿视觉树从 `ScrollViewer` 往上找**第一个 `GetIsEnabled` 为真的 `UserControl`**（`EnumerateVisualAncestors(viewer).OfType<UserControl>().FirstOrDefault(GetIsEnabled)`），找到就调**全量** `Refresh(host)`；
-- 于是**滚动/缩放期间每一帧**都会跑一遍 `ResolveNamedControls`；
-- 而 `ResolveNamedControls` 第一行是 `UnsubscribeResolvedControls(state)`，它会 `state.ScrollViewer.ViewChanged -= OnViewChanged`，**把 `PointerPressSource`/`ScrollViewer`/`Canvas`/`GridDecorator`/`MinimapOverlay` 全部置 null 并 `UnhookWheel`**，然后由下面的解析循环重新赋值（`ViewChanged` 与 `HookWheel` 的新订阅在同一次解析里）。**也就是说：这条「自愈」路径在每次被调用时先把自己的订阅拆掉、再按名字挂回去。**
-- **推论（改这里必须先想清楚的一条）**：只要有一次重解析没找到 `ScrollViewer`（模板被换掉、名字域丢了、宿主正在离树），`ViewChanged` 订阅就**永久丢失**，而它正是那个「自己会回来」的机制 ⇒ 之后只剩 `Loaded` / `DataContextChanged` / 宿主显式调 `Refresh` 三条路。名字解析失败本身是静默的（`FindName` 返回 null，不抛）。
+**部件解析与订阅**：`SurfaceState.Parts` 是 Core `SurfacePartRegistry`，`SurfaceState.PartBindings` 是一组 `SurfacePartBinding`。`ResolveNamedControls` 比较五个名字；`force=false` 且 `NamesResolved` 且五个名字都没变时直接返回（不跑 `FindName`）；不满足时用 `control.FindName(name)` 解析 `ScrollViewer` / `Canvas` / `GridDecorator` / `MinimapOverlay` / `PointerPressSource` 并 `Parts.Set`（同引用不重订，换实例先退旧订新）。`ScrollViewer` 绑定负责 `ViewChanged`、`SizeChanged`、`RehookWheel`；`Canvas` 绑定负责翻译标记复位与 `RehookWheel`；`PointerPressSource` 订阅 `PointerPressed`。`ReleaseParts` 释放绑定、清空注册表并 `UnhookWheel`。名字解析失败静默（`FindName` 返回 null）；模板换掉后靠 `Loaded` / `DataContextChanged` / 公开 `Refresh`（force）重新解析。
 
-**参考实现里一次 `Refresh` 都没有**：`Examples/Workflow/WinUI Trimmed/Demo/Views/Workflow/TreeView.xaml.cs` 全文 `grep Refresh` 零命中。
+**滚轮宿主**：`HookWheel` 挂在下代 `ScrollContentPresenter`（缺省退回 `Canvas`）并用 `AddHandler(..., handledEventsToo: true)`；`RefreshWheelBinding` 只在宿主引用变化时重挂；`ReleaseParts` 末尾 `UnhookWheel`。普通滚轮与 Ctrl+滚轮都经 `OnSurfaceWheel` 路由到输入面或 `SurfaceScrollerCore`。
 
-### 3.3 同一个 `UserControl` 上，名字解析有两套机制
+**在途滚动补偿**：`RequestScroll` 记录 `PendingScrollX/Y` 并调 `ApplyLayout` 把内容按目标位置摆放后再 `ChangeView`；`TryClearPendingScroll` 在 `OnViewChanged` 落地或超出可滚范围时清目标；150 ms 一次性 `DispatcherQueueTimer` 兜底清掉被夹取/忽略的目标。`TryRequestScroll(source, x, y)` 是共享写入口，小地图的 `ApplyScrollOffsets` 也走它（找不到表面才退回 `ChangeView`）。
 
-两种机制**在同一份 XAML 声明里相邻出现**：
+### 3.3 名字解析：模板域、祖先链、插槽枚举
 
-| 附着属性 | 谁来解析 | 机制 | 失败条件 |
-|---|---|---|---|
-| `SlotNames` / `SlotEnumeratorNames` | `SyncNamedSlot` → `parentHost.FindName(controlName)`（`WorkflowSlotLayoutBehavior.cs` 的 `SyncNamedSlot`）；枚举名走 `SyncSlotEnumerator` | **名称域查找**（`FindName`） | 名字不在那个 `UserControl` 的 `x:Name` 域里就找不到 —— 哪怕它在视觉树上、哪怕它的 `.Name` 就是那个字符串 |
-| `CoordinateHostName` | `ResolveNamedHost`（`WorkflowSlotLayoutBehavior.cs` 的 `ResolveNamedHost`；`WorkflowNodeDragBehavior.cs` 的同名方法同形） | **自己 + 祖先逐个比 `.Name`** | 目标必须是**祖先**（后代/兄弟不行） |
+| 找什么 | 机制 | 成员 / 路径 |
+|---|---|---|
+| 插槽 / 坐标宿在**当前 node 模板**的 `x:Name` 域 | `owner.FindName(name)` | `WinUiSlotPartLocator.FindNamedSlot`（`WorkflowSlotLayoutBehavior.cs` 的嵌套类；Core `ISlotPartResolver`） |
+| `ItemsControl` 枚举出来的插槽 | 先 `owner.FindName(name)` 拿 `ItemsControl`，再 `ContainerFromIndex(i)` 沿视觉树找 `DataContext is ISlotComponent` 的后代 | `WinUiSlotPartLocator.FindEnumeratedSlots`；容器/尺寸未就绪触发 `ScheduleRetry`（Low）。枚举项在 item template 里，宿主名称域不可达 |
+| `CoordinateHostName` 指向的控件 | 从自身沿视觉祖先逐个比 `.Name` | `ResolveNamedHost`（`WorkflowSlotLayoutBehavior` 与 `WorkflowNodeDragBehavior` 各自一份）；名字没配或找不到时按 `CoordinateHostType` 或 `typeof(Canvas)` 往上找 |
+| 表面五个 `*Name` 部件 | `ResolveNamed<T>(control, name)` = `control.FindName(name) as T` | `WorkflowSurfaceBehavior.ResolveNamedControls` |
 
-⇒ 三条推论：槽位名必须写在该模板**自己的名称域**里（`x:Name="PART_InputSlot"` 在 `NodeView.xaml` —— 这是 NodeView 自己的域，不是宿主 TreeView 的）；坐标宿主名必须指向**祖先**（`CoordinateHostName="PART_Canvas"` 指向 `TreeView.xaml` 里的画布）；**同一个名字在两种机制下的可见范围不同**，把两者互换会静默退化。
+`WorkflowSlotLayoutBehavior` 通过 Core `SlotLayoutPipelineCore` 驱动：`RebuildPipeline` 用 `SlotLayoutConfiguration(SlotNames, SlotEnumeratorNames, CoordinateHostName, CoordinateHostType)` 建流水线；`WinUiSlotPart` 用 `TransformToVisual` 给 `CanvasLocal` 坐标，`WinUiSlotMeasurementHost` 读写 node size / slot Anchor；`OnNodePropertyChanged` 只看 `pipeline.WatchedPropertyNames`；`OnConfigurationChanged` 重建流水线重测。`OnLayoutUpdated` 在配置了坐标宿时让位给宿主级 hook；`OnSizeChanged` 直接重测。
 
-`ResolveCoordinateHost` 还有一条默认（`WorkflowSlotLayoutBehavior.cs` 与 `WorkflowNodeDragBehavior.cs` 各自的 `ResolveCoordinateHost`）：名字没配或找不到时按**类型**往上找，节点拖拽的兜底类型是 `typeof(Canvas)` —— 也就是说没配 `CoordinateHost` 时不报错、而是悄悄换成「最近的 Canvas」。
+### 3.4 ViewHosting：几何、模板、分批
 
-### 3.4 `ViewArranger` 对**连线**视图一个属性都不写
+- `ViewArranger.ApplyGeometry`：`INodeComponent` 写 `Canvas.SetLeft/SetTop/SetZIndex`，`Size > 0` 写 Width/Height，`Size <= 0` 时写 `double.NaN`（未测量让平台按内容定尺寸）；`ILinkComponent` 分支**什么都不写**（Trimmed offset frame 与完整版自身包围盒都自己定位）。`ViewContainer` 不摘池化视图（`Detach` 空），`Deactivate` 先 `Release` 布局订阅再清 DC、Collapsed；`Activate` 设 DC 与 Visible；`SetZOrder` 不写（节点 z 由 `ViewArranger` 按 `Anchor.Layer` 写）。
+- `ViewLayoutTracker` 是 `ViewArranger` 与 `ViewContainer` 共用订阅表：`Track` 只认 `Anchor` / `Size` / `Sender` / `Receiver` / `Slot.Anchor`；UI 线程直接重摆；跨线程时每个视图只排一个 `DispatcherQueuePriority.Low` 闭包，落地时确认 `_entries[view].Source` 仍为该 item；入队被拒复位 `queued`。
+- `ViewFactory` 按运行时 `Type` 缓存 `DataTemplate`；先问 `DataTemplateSelector`，再沿 `_panel` 父链找资源，再 `Application.Current.Resources`；键匹配支持字符串名 / `FullName` / 去 `ViewModel` 后缀的 `…Template` / 类型键。`ViewPool` 的 `ItemsSource` 或 `TemplateSelector` 任一变化都走 `Rebuild`（`Cleanup` 旧 system，再按新配置建 `ViewSourcePipeline`）；`panel.DispatcherQueue` 为 null 时挂 `Loaded` 等就绪再建；`panel.Unloaded` 触发 `Cleanup`。
+- `ViewScheduler` 用 Core `ViewBatchPump<DispatcherQueuePriority>`：`BatchPriority = Normal`，批内继续执行；连续批超出预算后以 `Low` 让出给渲染/输入；`Schedule` 前 `ResolvePump`，`DispatcherQueue` 暂未取得时保持未解析并在下一次重试；`ViewSourcePipeline` 的批大小/预算来自 `AdaptiveViewPoolPolicy`。`ViewLayerPolicy` 返回常量 0（节点模板自己绑 z）；`ViewLinkLayer` 不接管连线；`ViewMeasureHost` 不显式测量。`ViewDiagnostics` 是空诊断层。
 
-`ViewArranger.ApplyGeometry` 分两支：
+### 3.5 小地图：Core 管线 + 形状池
 
-- 节点视图：写 `Canvas.SetLeft/SetTop/SetZIndex`，并按 `Size` 是否 > 0 决定写 `Width`/`Height` 还是 `double.NaN`（`INodeComponent` 分支，注释：`(0,0)` 是「还没测量」，NaN 让平台自己定尺寸 —— WinUI 里 `Width = 0` 是**真的宽 0**）；
-- 连线视图：**什么都不写**（`ILinkComponent` 分支的空 `break`）。注释给出的理由是：Trimmed 的 `LinkView` 自己定位到 `−ActualOffset` 并把 `+ActualOffset` 烘进几何（offset frame），在 `Sender`/`Receiver`/`Anchor` 变更时把它钉回 `(0,0)` 会**抹掉这个自定位**、让整条线平移一个 cover 的量；而**不自定位的视图保持默认 `(0,0)`，与旧的钉法等价**。
+`WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay` 构造 `MinimapPipeline`（Core `MinimapPipelineCore<WorkflowMinimapOverlay, IMinimapRenderer<…>, IMinimapViewportHost, IMinimapInputHost>`，由 `MinimapRenderer` / `MinimapViewportHost` / `MinimapInputHost` 组成）：
 
-⇒ 换上一套「不自定位、指望池化器摆位置」的连线模板时，行为**恰好**退化成旧的钉 `(0,0)`，不报错。对照 WPF / Avalonia 的 `ViewContainer` 只写可见性与绑定态，几何全交模板。
+- `pipeline.RenderRequested` → `MarkDirty()`；跨线程时先 `TryEnqueue` 回 UI 线程；`ScheduleRebuild` 在 16 ms `DispatcherQueueTimer` 空闲时启动（节流不是去抖）；`RebuildShapes` 停表、`RefreshPipelineSettings`、`pipeline.Refresh()`、`pipeline.Render(this)`。
+- 默认绘制是 `protected virtual DrawMinimap(MinimapDrawContext)`：保留节点 / 视口 / 背景 / 边框矩形池，节点按内容指纹（`ComputeNodeFingerprint`）变化才重写形状；`DrawEmptyFrame` 在无内容时清成空框。`Clip` 裁到缩略图矩形。核心映射/放置/树订阅/拖拽换算在 Core `MinimapPipelineCore`。
+- 指针：`MinimapInputHost` 交 `PointerPosition` / `IsPressed` / `CurrentPointer` 与 `Capture`/`Release`；`pipeline.PointerPressed()` 在命中 `MinimapRect` 时把视口中心导航到按下点、置 dragging、捕获指针；移动/释放/失捕获转发。`RefreshPipelineSettings` 把 `MinimapWidth/Height`、`MinimapMinSize`、`ContentPadding`、圆角、`AvailableRight/Top/Bottom`、`MinimapMargin`、`IsMinimapVisible`、`ClampRect` 灌进 pipeline。
+- `ScrollViewer`：`ScrollViewerName` 是无回调普通 DP；`Loaded` 时 `ResolveScrollViewer` 沿视觉树上溯到最近 `UserControl` 再 `FindName`；`ScrollViewer.SizeChanged`（Low 延后）用 `ActualWidth/Height` 更新 `ViewportWidth/Height` 并 `MarkDirty`；`Loaded` 重设 `pipeline.Tree`；`Unloaded` 清树、退订 `SizeChanged`、停表、释放指针状态。`ApplyScrollOffsets` 先 `WorkflowSurfaceBehavior.TryRequestScroll`，失败才 `ChangeView`。
+- `RulerBand` 与 `GridDecoratorName` / inset 的坑见 §五·8。
 
-另外三条：分批物化是 `Low` 优先级，批大小与预算由 Core 的 `AdaptiveViewPoolPolicy` 决定（`ViewScheduler.cs` 与 `ViewPoolCore.ProcessNextBatch`），入队被拒时池复位 `scheduled`；`ViewLayoutTracker.Track` 只认 `Anchor`/`Size`/`Sender`/`Receiver`/`Slot.Anchor` 这些属性名，跨线程时排一个 `Low` 闭包并在落地前重校验（见 §五·2）。
+### 3.6 输入与连线交互
 
-### 3.5 小地图：`RulerBand` 恒为 0，而虚拟化 inset 读的**不是**它
-
-- `WorkflowMinimapOverlay` 是**基类**，宿主写子类（demo 的空壳子类只设画刷）；它继承 `Canvas` 并实现 `IWorkflowMinimapOverlay`（`WorkflowMinimapOverlay` 的类声明），因此**同时满足 `IWorkflowGridDecorator`**（契约 `Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Surface/IWorkflowMinimapOverlay.cs` 的 `IWorkflowMinimapOverlay : IWorkflowGridDecorator`）。
-- 它的 `public double RulerBand => 0;`（带 `/// <inheritdoc />`），而 `RulerThicknessProperty` 与它的 CLR 访问器（`RulerThickness`）**全模块从不被读**（grep 只有声明与访问器命中）—— 与 WPF 逐条同形（那条坑在 `WorkflowSystem/adapters/wpf.md` 坑 2，本条是它在 WinUI 侧的**推论**）。
-- 而虚拟化 inset 的真实来源是**宿主配在 `GridDecoratorName` 上的那个装饰器**：`WorkflowSurfaceBehavior.UpdateGridDecorator` 里的 `viewModel.SetVirtualizeInset(left: decorator.RulerBand, top: decorator.RulerBand)`。demo 的 `WorkflowGridDecorator.RulerBand` 返回它的 `RulerThickness`。
-  ⇒ **把 `GridDecoratorName` 指到小地图上会编译通过、跑起来也不抛**，但 inset 静默变成 0（浮标尺带下面的节点会被提前裁掉一整个尺宽）。`MinimapOverlayName` 与 `GridDecoratorName` 各自独立解析（`ResolveNamedControls`），不要混用。
-- 它自己找 `ScrollViewer` 只靠自己那一侧：`Loaded` 时 `ResolveScrollViewer` 沿视觉树上溯到最近的 `UserControl` 再 `FindName`，**不问**同宿主上的 `WorkflowSurfaceBehavior`。顺带在 `ScrollViewer.SizeChanged` 上读 `ActualWidth/Height` 重推视口（`OnScrollViewerResized`）。`ScrollViewerName` 是无回调的普通 DP ⇒ 晚设就永远没有 `_scrollViewer`，小地图变成只看不动的图（WPF 同形，见其架构记忆 §五·6）。
-- 重绘是**节流不是去抖**（`ScheduleRebuild`，注释就在方法里），配 ctor 里建的 16 ms `DispatcherQueueTimer`（构造函数里的 `_refreshTimer`，Tick 里的 `catch (COMException)`）。指针按下**总是重新居中**、没有抓取锚点（`OnPointerPressedHandler` 里的注释）。
+- `WinUiInputMapper` 是平台输入的翻译点：键码（含左右修饰键与无侧键码映射）、修饰键（`InputKeyboardSource.GetKeyStateForCurrentThread`）、鼠标键；事件参数从池租借并归还。`WorkflowSurfaceBehavior` 的 `RoutePointer` 把位置按 `ToCanvasLocalCoordinates` 转为画布局部坐标，`ResolveTarget` 先看 DataContext 的 `INodeComponent`/`ISlotComponent`，再 `tree.HitTestVisibleLinks`。
+- 右键菜单：`LinkMenuKey` 是资源键（`LinkMenuKeyProperty` 注释解释不能用 `{StaticResource}`）；`WireLinkMenu` 在每次 `Refresh` 重查资源，配置菜单开合挂起 `WorkflowInput.IsSuspended`，`LinkRemoved` 事件隐藏菜单；`ShowLinkMenu` 只认右键且 Target 是 `ILinkComponent`，经 `Canvas.TransformToVisual(anchor)` 得 Flyout 位置，把 `link` 赋给每个 `FrameworkElement` 条目。
+- 焦点：`RoutePointer` 在 `input.HoveredLink is not null` 时把焦点交给 `state.ScrollViewer`（`Focus(FocusState.Pointer)`），不放 host；`Attach` 注释解释 host 会抢节点卡输入框。`OnLinkKeyDown` 用 `input.PointerTarget` 把任意键经 `WinUiInputMapper.KeyDown` 路由，只吞 `VirtualKey.Delete`；`OnLinkKeyUp` 同理。表面按下处理器带 `handledEventsToo:true`，`state.PressRouted` 防止同一物理按下被组件与表面重复路由。`RouteComponentPress` 由节点拖拽与插槽连接行为调用，返回句柄供 `PreventDefault`。
+- `IsSurfaceBlankInteraction`：节点/插槽用 `DataContext is INodeComponent or ISlotComponent`，连线用 `DataContext is ILinkComponent`；只有 `ScrollContentPresenter` 靠类型名判断。平移在 `OnPointerPressed` 判空白后捕获并更新 `Canvas.Translation` 的偏移补偿（`OnCanvasPanMoved`）。
 
 ---
 
 ## 四、`GlobalUsings.cs` 与 `VeloxDev.WinUI.csproj`
 
-**`GlobalUsings.cs` 内容七个适配器逐字相同**（`VeloxDev.TransitionSystem` / `VeloxDev.TransitionSystem.Abstractions` / `VeloxDev.Threading`）：
+**`GlobalUsings.cs` 三行，七个适配器逐字相同**：`global using VeloxDev.TransitionSystem` / `VeloxDev.TransitionSystem.Abstractions` / `VeloxDev.Threading`。
 
-- 这就是为什么本模块的 `TransitionSystem` 文件都不写 `using VeloxDev.TransitionSystem;` 却能用 `InterpolatorCore`、`ISampler`、`DispatcherQueuePriority`。
-- **它不含 `VeloxDev.WorkflowSystem`** ⇒ `WorkflowSystem/AttachedBehaviors/` 里需要的文件各自写 `using VeloxDev.WorkflowSystem;`。
-- **`global using` 是编译期的，不随包/`ProjectReference` 传给消费者**：宿主要用 `Transition<T>` 仍得自己写 `using VeloxDev.TransitionSystem;`。
+- TransitionSystem 文件不写 `using VeloxDev.TransitionSystem;` 仍能用 `InterpolatorCore`、`ISampler`。
+- 不含 `VeloxDev.WorkflowSystem`；`AttachedBehaviors/` 与 `ViewHosting/` 需要 WorkflowSystem 的文件各自写 `using`。
+- `global using` 是编译期的，不随包或 `ProjectReference` 传给消费者；宿主要用 `Transition<T>` 仍需自己 `using VeloxDev.TransitionSystem;`。
 
-**csproj 里影响代码本身的条件**（`VeloxDev.WinUI.csproj`）：
+**`VeloxDev.WinUI.csproj`**：
 
 | 事实 | 锚点 | 后果 |
 |---|---|---|
-| `<TargetFrameworks>net10.0-windows10.0.19041.0</TargetFrameworks>` | `TargetFrameworks` | 单 TFM；它与 `TargetPlatformMinVersion 10.0.17763.0` 是两个不同的数 |
-| `RuntimeIdentifier` 默认 `win-x64`、`RuntimeIdentifiers` 多档（`RuntimeIdentifier`/`RuntimeIdentifiers`，都带 `Condition="'$(X)' == ''"`） | | 所以**输出路径带 rid**（`bin/Debug/net10.0-windows10.0.19041.0/win-x64/`）；找产物时按 TFM 直接搜会少一层 |
-| `<UseWinUI>true` + `WinUISDKReferences false` + `EnableCoreMrtTooling false`（`UseWinUI`/`WinUISDKReferences`/`EnableCoreMrtTooling`） | | 后两条是**关掉**默认注入（XAML 引用与 MRT 资源工具）—— 这一家不产出 WinUI 资源索引，`Examples/Workflow/WinUI Trimmed/Demo/Demo.csproj` 的 `WinUISDKReferences` 也是 `false` 同款 |
-| `<Nullable>enable`（`Nullable`）、`LangVersion latest`（`LangVersion`）、`AllowUnsafeBlocks`（`AllowUnsafeBlocks`） | | csproj 已开可空，但模块里仍有若干文件在**文件头**重复写 `#nullable enable`（`DynamicTheme/ThemeValueConverters.cs`、`TransitionSystem/UIThreadInspector.cs`）—— 冗余而非必需 |
-| **没有** `GenerateDocumentationFile`、**没有** `NoWarn` | — | 与 WPF 不同（WPF 两个都有）。⇒ 这一家不产 XML 文档、也没有 WPF §五·2 那类静默覆盖 |
-| Debug → `ProjectReference`／非 Debug → `PackageReference VeloxDev.Core 11.0.0`（`Configuration` 条件） | | 与生成器那套双轨同形 |
-| `GeneratePackageOnBuild`（`GeneratePackageOnBuild`）+ `Version 11.0.0`（`Version`）+ 图标（`PackageIcon`） | | 与本仓库其它非 Core 项目同款 |
+| `<TargetFrameworks>net10.0-windows10.0.19041.0</TargetFrameworks>` | `TargetFrameworks` | 单 TFM；`TargetPlatformMinVersion` 是 `10.0.17763.0`，与它不同 |
+| `RuntimeIdentifier` 默认 `win-x64`；`RuntimeIdentifiers` 默认 `win-x64;win-arm64;win-x86`（都带空值条件） | `RuntimeIdentifier` / `RuntimeIdentifiers` | 输出路径带 rid（`bin/Debug/net10.0-windows10.0.19041.0/win-x64/`） |
+| `UseWinUI=true`、`WinUISDKReferences=false`、`EnableCoreMrtTooling=false` | 对应属性 | 关闭默认注入的 XAML 引用与 MRT 资源工具；demo 的 `WinUISDKReferences` 同为 false |
+| `Nullable=enable`、`LangVersion 15.0`、`AllowUnsafeBlocks=true`、`EnableTrimAnalyzer`/`EnableAotAnalyzer`（net10 兼容） | 对应属性 | 模块里部分文件重复 `#nullable enable`（`ThemeValueConverters.cs`、`UIThreadInspector.cs`）是冗余 |
+| 没有 `GenerateDocumentationFile`、没有 `NoWarn` | — | 不产 XML 文档；与 WPF 的 `NoWarn` 情形不同 |
+| Debug `ProjectReference` / 非 Debug `PackageReference VeloxDev.Core` | `ProjectReference`/`PackageReference` | 双轨互斥，Release 用 csproj 的 `Version` |
+| `GeneratePackageOnBuild=true`、`PackageIcon`、`PackageReadmeFile` | 对应属性 | 打包；版本以 csproj 为准 |
 
-**条件编译只有一处，而且在这家恒为真**：`TransitionSystem/Transition.cs` 的 `#if !NETSTANDARD2_0` 块包着 `System.Numerics` 那组重载（`Vector2`/`Vector3`/`Vector4`/`Quaternion`）—— 本模块两个 TFM 都不带 netstandard，所以这些重载**永远编进去**。（全模块只有这一处 `#if`。）这与 WPF 那条坑同形（WPF 的守卫同样恒为真），但**同样的守卫在 Avalonia 那边是真的有用**（它有 netstandard2.0）。同文件的 `RectangleF` 重载用的是 `System.Drawing.RectangleF`（来自 `System.Drawing.Primitives`，与 Windows 无关），**没有**被任何守卫包住。
+**条件编译**：`TransitionSystem/Transition.cs` 的 `#if !NETSTANDARD2_0` 包 `System.Numerics` 重载（`Vector2`/`Vector3`/`Vector4`/`Quaternion`）；当前 TFM 不带 netstandard，这组重载恒编入。同文件 `RectangleF` 重载用 `System.Drawing.RectangleF`（`System.Drawing.Primitives`），无守卫。加 `netstandard2.0` 会让 `System.Numerics` 组消失（Avalonia 的 TFM 含 netstandard2.0，其守卫有实际作用）。
 
-**demo 侧的耦合**：各 WinUI demo 都用 `SetTargetFramework` 锁到自己的 TFM 再引用本模块（`Examples/Workflow/WinUI Trimmed/Demo/Demo.csproj`、`Examples/Transition/WinUI/Demo/Demo.csproj` 与 `Examples/Workflow/WinUI/Demo/Demo.csproj` 都是 `net10.0-…`），且 demo 自己引的 `Microsoft.WindowsAppSDK` 是 **1.8.x**，比本模块的 **1.6.241114003**（`Microsoft.WindowsAppSDK` 的 `PackageReference`）新 —— 两个版本号在同一个进程里并存。
+**demo 耦合**：`Examples/Workflow/WinUI Trimmed/Demo/Demo.csproj`、`Examples/Transition/WinUI/Demo/Demo.csproj`、`Examples/Workflow/WinUI/Demo/Demo.csproj` 都用 `SetTargetFramework` 锁到 `net10.0-windows10.0.19041.0` 再引用本项目；demo 的 `Microsoft.WindowsAppSDK` 版本高于本项目的版本，两个版本在同一个进程里并存，升一侧前核对另一侧。
 
 ---
 
 ## 五、陷阱（带依据）
 
-1. **参考实现的 code-behind 是宿主接线，不是探针。** `Examples/Workflow/WinUI Trimmed/Demo/Views/Workflow/TreeView.xaml.cs` 在 `OnDataContextChanged` 里把树的 `IInputEvents` 接到宿主的 KeyDown / PointerWheelChanged（树一级的撤销/重做与 Shift 横滚，见文件里的 `VeloxDev customization` 注释）；`GetTempPath` / `DispatcherTimer` / `File.AppendAllText` 在整个 `WinUI Trimmed` 项目下**零命中**。没有漂移探针，`.xaml` 与 `.xaml.cs` **整体可照抄**。
-2. **池化视图的几何订阅由 `ViewLayoutTracker` 持有并重校验。** `ViewArranger.Arrange` 每次按新 item 重订，`ViewContainer.Deactivate`/`Destroy` 释放；跨线程那条 `TryEnqueue(Low, …)` 落地时先确认 `_entries[view].Source` 仍是该 item（`ViewLayoutTracker.Track`）。**后果**：一帧内视图被回收并复用给另一个 ViewModel 时，旧几何不会写到新宿主上。
-3. **`Refresh` 挂在 `ViewChanged` 上 ⇒ 每帧一次全量重解析，且成功是「自己把自己重挂一次」**（§三·2）。改 `ResolveNamedControls` 或 `UnsubscribeResolvedControls` 时记住：**这两段的副作用是热路径**，在滚动期间每帧执行。
-4. **模板缓存按 `Type` 键、永不失效**（`ViewHosting/ViewFactory.cs` 的 `_templates`，读取短路在 `FindTemplate` 的 `TryGetValue`）—— `DataTemplateSelector` 对同一类型的第二次返回不会被再问一遍；换 selector 会走 `ViewPool.Rebuild` 重建整个 system（新工厂 = 空缓存），没有单独的清缓存 API（WPF 同形，见其架构记忆 §五·7）。
-5. **`WorkflowCanvasTransformBehavior.OnTransformChanged` 的注释与代码不符**（见 `memory/modules/WorkflowSystem/adapters/winui.md` §四·P1）——它就在本模块的 `WorkflowSystem/AttachedBehaviors/` 里，且 `ApplyLayout` 现在**同时**把偏移写进 `Canvas.Translation`（`WorkflowSurfaceBehavior.ApplyLayout`）。
-6. **`IsSurfaceBlankInteraction` 认类型靠字符串**（`IsSurfaceBlankInteraction` 里 `string.Equals(x.GetType().Name, "ScrollContentPresenter")` 那一处）—— 同轴文档 §二·L8 已记；补充一条本模块侧的事实：**契约类型那一半用的是 `IsWorkflowNodeOrSlotVisual` 的 `source is FrameworkElement { DataContext: INodeComponent or ISlotComponent }`，可靠**；不可靠的只有 WinUI 内部类型与 demo 类型。
-7. **`ViewPool` 的生命周期只在 `Panel` 上**：`ConditionalWeakTable<Panel, ViewSourcePipeline>`（`ViewPool.cs` 的 `Systems`）+ `panel.Unloaded`（`Rebuild` 里订阅）⇒ 换 `ItemsSource` 或 `TemplateSelector` 都走 `Rebuild`（先 `Cleanup` 停掉旧 system 再建新的），**没有**显式的「拆下」API；`Panel` 活着但已被移出可视树时，system 仍持有它。
-8. **模块里若干文件带 UTF-8 BOM，而 `State.cs` 的 `namespace` 正好在第 1 行** ⇒ 按行首锚定的统计（`grep -c '^namespace'`、`sed -n '1p'`）会**静默少算**，把 `VeloxDev.TransitionSystem` 数成比实际少一个。要数就用 `sed -e '1s/^\xef\xbb\xbf//'` 先削 BOM 再数。
+1. **参考实现 Trimmed 的 code-behind 是宿主接线**。`Examples/Workflow/WinUI Trimmed/Demo/Views/Workflow/TreeView.xaml.cs` 在 `DataContextChanged` 把树 `IInputEvents` 的 `KeyDown` / `PointerWheelChanged` 接到宿主（树级撤销/重做与 Shift 横滚）；`GetTempPath` / `DispatcherTimer` / `File.AppendAllText` 在该项目下无命中。`.xaml` 与 `.xaml.cs` 可按当前形状照抄。
+2. **池化视图的几何订阅由 `ViewLayoutTracker` 持有并重校验**。`ViewArranger.Arrange` 每次按新 item 退旧订、摆几何、重订；`ViewContainer.Deactivate` / `Destroy` 释放。跨线程闭包落地先确认 `_entries[view].Source` 仍是该 item；回收复用后旧几何不会写到新宿主。入队被拒复位 `queued`。
+3. **滚动热路径不是全量刷新**。`OnViewChanged` 中间帧走 `RefreshScrollFeedback`（`ApplyLayout(pushParts:false)` + `UpdateVisibleRegion`），落地帧走 `RefreshCore(resolveParts:false)`；`ResolveNamedControls` 在 `force:false` 且五个名字未变时短路；`SurfacePartBinding` 只在部件实例变化时退订/重挂。要加成本，先看 `RefreshCore` / `ApplyLayout` / `UpdateVisibleRegion`（每滚动帧都会跑）。`RefreshWheelBinding` 在滚动落地帧也会运行，但宿主引用不变时直接返回。
+4. **模板缓存按 `Type` 键、跟随 system 生命周期**。`ViewFactory.FindTemplate` 读取短路在 `_templates.TryGetValue`；`DataTemplateSelector` 对同一类型的第二次不会被再次询问。换 selector 或 `ItemsSource` 走 `ViewPool.Rebuild` 建新 `ViewSourcePipeline`，新 `ViewFactory` 缓存为空；没有单独清缓存的 API。
+5. **`WorkflowCanvasTransformBehavior.OnTransformChanged` 的注释与代码不符**。注释说节点/连线视图把 `RenderTransform` 绑到该属性，`WorkflowSurfaceBehavior.ApplyLayout` 实际把偏移同时写进 `Canvas.Translation`（注释：WinUI 子元素不把 RenderTransform 绑到 `CanvasTransformBehavior.Transform`），并把同一枚 `TranslateTransform` 写到宿主附着属性供参考/绑定。照注释去补 `RenderTransform` 绑定会和 `Canvas.Translation` 叠加成双倍位移；对应 `memory/modules/WorkflowSystem/adapters/winui.md` §四·P1。
+6. **`IsSurfaceBlankInteraction` 的命中判定**：节点/插槽/连线都用 `DataContext` 契约类型（`IsWorkflowNodeOrSlotVisual` / `IsWorkflowLinkVisual`），只有 `ScrollContentPresenter` 用类型名字符串；新增 WinUI 内部类名不应进入硬编码字符串命中。
+7. **`ViewPool` 的生命周期挂在 `Panel` 上**：`ConditionalWeakTable<Panel, ViewSourcePipeline>`（`ViewPool.Systems`）+ `panel.Unloaded`（`Rebuild` 订阅）；`Unloaded` 时 `Cleanup` 释放旧 system 并 `Systems.Remove`；`Rebuild` 在 `panel.DispatcherQueue` 为 null 时挂 `Loaded` 等就绪再建。`ItemsSource=null` 会走 `Rebuild` 清理；没有单独「拆下」API。
+8. **小地图的 `RulerBand` 恒为 0，虚拟化 inset 读的是 `GridDecoratorName` 上的装饰器**。`WorkflowSurfaceBehavior.UpdateGridDecorator` → `SurfaceMetricsPush.PushGrid` → `tree.SetVirtualizeInset(left/top: decorator.RulerBand)`；把 `GridDecoratorName` 指到小地图会编译通过、不抛，inset 静默为 0（标尺带下节点被提前裁掉）。`MinimapOverlayName` 与 `GridDecoratorName` 独立解析。`ScrollViewerName` 无回调，晚设/重建后只有下一次 `Loaded` 或重载才重新解析。
+9. **`ViewArranger` 对连线不写几何**。`ILinkComponent` 分支为空；Trimmed 用 offset frame，完整版用自身包围盒，两者自定位。往连线分支补 `Canvas.SetLeft/SetTop` 会抹掉自定位，整条线平移一个覆盖量；节点分支 `Size <= 0` 写 `NaN` 是刻意的（`Width=0` 在 WinUI 是真的 0 宽）。
+10. **`WorkflowMinimapOverlay` 形状池 + 指纹**：`MappedNodes` 会被原地改写，不能用列表引用当版本；`DrawMinimap` 按内容指纹跳过形状写入；`DrawMinimap` 是 `protected virtual`，子类覆写并调 `base` 才能保留默认绘制。
+11. **`RoutePointer` 的焦点目标**：悬停连线时 `ScrollViewer.Focus(FocusState.Pointer)`，不是 `host.Focus()`；`OnLinkKeyDown` 只吞 `Delete`、其余键转发给 `input.PointerTarget`；`state.PressRouted` 防止表面与组件行为对同一物理按下重复路由。
 
 ---
 
@@ -206,33 +200,36 @@ return accepted;
 
 | 想改的东西 | 先打开 |
 |---|---|
-| 画布平移 / 缩放 / Ctrl+滚轮 / 空白判定 / 平移到边时的扩张 | `WorkflowSystem/AttachedBehaviors/WorkflowSurfaceBehavior.cs`（数学在 Core `WorkflowSurfaceMath`） |
-| 连线右键菜单 / 悬停焦点 / Delete / 视口恢复 | 同上（`WireLinkMenu`、`ShowLinkMenu`、`OnLinkKeyDown`、`CaptureViewportRestore`） |
-| 「模型改完了让视图重算」的入口 | 同上 `Refresh(UserControl)`；先看 §三·2 再决定要不要调 |
-| 节点拖拽的落点与坐标宿主 | `WorkflowSystem/AttachedBehaviors/WorkflowNodeDragBehavior.cs` |
-| 插槽锚点写回、刷新时机 | `WorkflowSystem/AttachedBehaviors/WorkflowSlotLayoutBehavior.cs`（注意 `SyncNamedSlot` 的 `FindName` 与 `ResolveNamedHost` 是两种名字解析） |
+| 画布平移 / 缩放 / Ctrl+滚轮 / 空白判定 / 平移到边扩张 | `WorkflowSystem/AttachedBehaviors/WorkflowSurfaceBehavior.cs`（数学在 Core `WorkflowSurfaceMath`） |
+| 连线右键菜单 / 悬停焦点 / Delete / 视口恢复 | 同上（`WireLinkMenu`、`ShowLinkMenu`、`OnLinkKeyDown`、`RoutePointer`、`CaptureViewportRestore`、`QueueViewportRestore`） |
+| 模型改完让视图重算 | 同上 `Refresh(UserControl)`；先看 §3.2 的滚动路径 |
+| 节点拖拽落点与坐标宿主 | `WorkflowSystem/AttachedBehaviors/WorkflowNodeDragBehavior.cs` |
+| 插槽锚点写回、刷新时机 | `WorkflowSystem/AttachedBehaviors/WorkflowSlotLayoutBehavior.cs` + Core `SlotLayoutPipelineCore`（`WinUiSlotPartLocator`） |
 | 插槽两阶段连接命令 | `WorkflowSystem/AttachedBehaviors/WorkflowSlotConnectionBehavior.cs` |
-| 视图池、`DataTemplate` 查找、分批 | `WorkflowSystem/ViewHosting/`（入口 `ViewSourcePipeline.cs`；附着属性挂点 `ViewPool.cs`；查找 `ViewFactory.cs`） |
-| 小地图外观与导航 | `WorkflowSystem/AttachedBehaviors/WorkflowMinimapOverlay.cs` |
-| 把模型事件接给宿主的 sink | `WorkflowSystem/AttachedBehaviors/WorkflowEvents.cs`（转发在 Core `WorkflowEventRelay`） |
-| 画布变换的值（写值处） | `WorkflowSystem/AttachedBehaviors/WorkflowSurfaceBehavior.cs` 的 `ApplyLayout`（**不是** `WorkflowCanvasTransformBehavior.cs`，后者只有一个 DP 加一个故意空的回调） |
-| 线程、优先级、pacer、调度器、`Lifetime` | `TransitionSystem/` 那组类型 —— 差异与坑见 `memory/modules/TransitionSystem/adapters/winui.md` |
-| 让某个 WinUI 类型可动画 | `TransitionSystem/Samplers/` + `TransitionSystem/Interpolator.cs` 静态构造函数里的注册表 |
-| 主题字符串 → 值 | `DynamicTheme/ThemeValueConverters.cs`（含 `ThemeResourceLookup`，会递归 `ThemeDictionaries` 与 `MergedDictionaries`） |
+| 视图池、`DataTemplate` 查找、分批 | `WorkflowSystem/ViewHosting/`（`ViewSourcePipeline`、`ViewFactory`、`ViewContainer`、`ViewScheduler`、`ViewArranger`、`ViewLayoutTracker`）+ `AttachedBehaviors/ViewPool.cs` |
+| 小地图外观与导航 | `WorkflowSystem/AttachedBehaviors/WorkflowMinimapOverlay.cs` + Core `MinimapPipelineCore` + `ViewHosting/Minimap*.cs` |
+| 模型事件接给宿主 sink | `WorkflowSystem/AttachedBehaviors/WorkflowEvents.cs`（转发在 Core `WorkflowEventRelay`） |
+| 画布变换的值（写值处） | `WorkflowSurfaceBehavior.ApplyLayout`（不是 `WorkflowCanvasTransformBehavior.cs`，后者只有 DP + 空回调） |
+| 输入键码/修饰键/鼠标键翻译 | `WorkflowSystem/Input/WinUiInputMapper.cs` |
+| 线程、优先级、pacer、调度器、`Lifetime` | `TransitionSystem/`；差异见 `memory/modules/TransitionSystem/adapters/winui.md` |
+| 让某个 WinUI 类型可动画 | `TransitionSystem/Samplers/` + `TransitionSystem/Interpolator.cs` 静态构造 |
+| 主题字符串 → 值 | `DynamicTheme/ThemeValueConverters.cs`（`ThemeResourceLookup` 递归 `ThemeDictionaries` 与 `MergedDictionaries`） |
 | 包结构、TFM、rid、双轨引用 | `VeloxDev.WinUI.csproj` |
-| **宿主怎么把这些接起来（最小可读样本）** | `Examples/Workflow/WinUI Trimmed/Demo/Views/Workflow/` 下的一组 `.xaml`：`TreeView.xaml`（画布宿主 + 装饰器 + 视图池 + 小地图）、`NodeView.xaml`（节点模板 + 插槽布局 + 节点拖拽）、`SlotView.xaml`（插槽连接）、`LinkView.xaml`（连线视图）、`InfoOverlay.xaml`（浮层）。**只看 `.xaml`；`.xaml.cs` 见 §五·1** |
+| 宿主最小样本 | `Examples/Workflow/WinUI Trimmed/Demo/Views/Workflow/` 的 `TreeView.xaml`（画布宿主/装饰器/视图池/小地图）、`NodeView.xaml`（节点/插槽布局/拖拽）、`SlotView.xaml`、`LinkView.xaml`、`InfoOverlay.xaml`；code-behind 见 §五·1 |
 
 ---
 
 ## 七、这份文件没写的东西
 
-- 七个角色各自要暴露什么成员、`PART_*` 命名约定、七角色职责表 —— `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3 与 `skills/veloxdev-create-workflow/references/view-layer.md`。
-- 这家的平台硬限制、与别家的刻意背离、逐条坑（L1–L8、D1–D7、P1–P7：无 Preview 阶段、无公共 `OnRender`、`LayoutUpdated` 挂两级、名称域只有 `FindName`、合成平移与 offset frame、优先级只有三档、WinRT 激活、类型名字符串命中测试）—— `memory/modules/WorkflowSystem/adapters/winui.md`。
-- TransitionSystem 侧的采样器逐一分析、`DispatcherQueueTimer` 帧 pacer、`Lifetime.SetAlive` 的取舍 —— `memory/modules/TransitionSystem/adapters/winui.md`。
-- 主题切换的完整流向、两级缓存、转换器如何被**生成器**激活 —— `memory/modules/DynamicTheme/architecture.md`。
-- 工作流宿主怎么写（`using:` 命名空间、`Clip="{x:Null}"`、offset frame 的模板写法、`NodeView` 的 Viewbox 与 `PART_*` 摆位）—— `skills/veloxdev-create-workflow/references/gui/winui.md`。
-- 本模块的验证线在 `Src/Test/AutoTest/`（`Samplers/VeloxDev.SamplerTest.csproj` 直接引本模块，`Samplers/WinUiEntries.cs`、`Conformance/WinUiConformance.cs`、`LoadMode/WinUiLoadMode.cs`、`Drivers/WinUIDemoDriver.cs` 是这家的几个入口）；工作流侧可跑的宿主就是 §六 表末那一组 `.xaml` 所在的 demo。
+- 七角色成员、`PART_*` 命名约定、角色职责表：`memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3 与 `skills/veloxdev-create-workflow/references/practices/view-layer.md`。
+- 本家平台硬限制、刻意背离、逐条坑（无 Preview、无公共 `OnRender`、`LayoutUpdated`、名称域只有 `FindName`、合成平移与 offset frame、优先级三档、WinRT 激活、类型名字符串命中测试）：`memory/modules/WorkflowSystem/adapters/winui.md`。
+- 采样器逐项分析、`DispatcherQueueTimer` 帧 pacer、`Lifetime.SetAlive` 取舍：`memory/modules/TransitionSystem/adapters/winui.md`。
+- 主题切换完整流向、两级缓存、生成器激活：`memory/modules/DynamicTheme/architecture.md`。
+- 工作流宿主写法（`using:` 命名空间、`Clip="{x:Null}"`、offset frame 模板、`NodeView` 的 Viewbox 与 `PART_*` 摆位）：`skills/veloxdev-create-workflow/references/practices/gui/winui.md`。
+- 验证线入口：`Src/Test/AutoTest/Samplers/VeloxDev.SamplerTest.csproj`、`Conformance/WinUiConformance.cs`、`LoadMode/WinUiLoadMode.cs`、`Drivers/WinUIDemoDriver.cs`。
 
-6. **WinUI 的 demo 工作台现在是完整四区外壳**：32px 标题条 + 48 活动栏 + 272 侧栏 + 主区（`流程图`/`输出` 两个标签）+ 348 检查器（`属性`/`AI 助手`）+ 24 状态栏。`Views/Workflow/TreeView.xaml` 是整壳，`TreeView.xaml.cs` 绑定 `TreeViewModel.Runs`/`SelectedElement`/`CompiledStructure`/`ExecutionLog`；`Themes/Tokens.xaml` 提供色板，`WorkbenchConverters.cs` 提供 Bool/Null/Zero 可见性转换。运行管理器直接绑 `Runs.Tasks`，`Runs.PropertyChanged` 只在 `Selected` 变化时把选中行同步给 ListView（`_syncingRunSelection` 门）；元素列表与运行列表的选择同步都有 `_syncing...` 门。
-   - **整份替换外壳会让 XAML 编译器静默失败**（`MSB3073`，退出码 1，`output.json` 没有 error、stderr 为空）。改大结构时逐块加、清 obj、先验 XML。
-   - **卡死的验证实例**：反复启动/重建的实例会在 WER 里留下 `combase.dll` 的 `0x802b000a`（`RO_E_CLOSED`）崩溃与 `RADAR_PRE_LEAK_64` 泄漏告警。做长验证时只留一个实例，结束就关，卡住先抓 dump 再 kill。
+---
+
+## 八、Demo 工作台（示例侧，不是适配器）
+
+`Examples/Workflow/WinUI/Demo/` 是完整四区外壳：活动栏（资源管理器 / 运行 / MCP 服务器）+ 侧栏 + 主区（流程图 / 输出两个标签）+ 右侧检查器（属性 / AI 助手）+ 状态栏。`Views/Workflow/TreeView.xaml` 是整壳；`TreeView.xaml.cs` 负责页签切换、运行列表与元素列表的选择同步（`_syncingRunSelection` / `_syncingElementSelection` 门），`RunTaskList` 绑 `Runs.Tasks`，运行状态变化经 `OnRunsPropertyChanged` 同步 `Selected`。`Themes/Tokens.xaml` 提供色板，`Views/Workflow/WorkbenchConverters.cs` 提供 `ZoomPercentConverter` / `DepthIndentConverter` / `ZeroToVisibilityConverter` / `HexColorToBrushConverter`，`Views/Workflow/BooleanToVisibilityConverter.cs` 提供 Bool 可见性转换，`WorkflowGridDecorator.cs` 绘制网格/标尺。`Examples/Workflow/WinUI Trimmed/` 是适配器最小参考实现；完整 demo 的页面与面板状态见上述文件。

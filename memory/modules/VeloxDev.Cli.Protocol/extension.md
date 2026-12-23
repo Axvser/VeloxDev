@@ -39,13 +39,13 @@
 | 实现 `IAsyncCliPlugin` 还依赖同步 `Initialize` / `Dispose` | 同步成员不会被调用 |
 | 把插件状态写进 `source/` 或 `runtime/` | 前者改变 `source/` 的内容，后者随快照删除；只写 `StateDirectory` |
 | 在 worker 运行后直接改 `source/lib` | worker 只加载 `runtime/<openId>/` 快照；关闭后重新导入才生效 |
-| 在 worker 节点级执行后期望活树更新 | worker 用独立 `nodeSession`，结果只有 `stateFile` |
+| 在 router 侧期望看到 worker 的未保存编辑 | 编辑只改 worker 的内存图；`SaveArchive`（或 `CloseTask(save: true)`）才写回 `source/workflow.vxwf` |
 
 ## 三、加一个服务作用域
 
 1. `CliServiceScope` 加枚举值；
 2. `CliServiceRegistry.Builder` 的 `switch` 加映射到 `WorkflowServiceConfiguration` 的对应 builder；
-3. `extension.md` 的表格与 `ICliServiceRegistry` 文档同步；
+3. 本文件与 `ICliServiceRegistry` 文档同步；
 4. 测试至少覆盖「注册后能解析」与「重复注册报错」。
 
 不需要改 Core：作用域映射只在 CLI 侧。
@@ -54,11 +54,10 @@
 
 | 位置 | 为什么 |
 |---|---|
-| `WorkflowSession.Create` | root 必须在反序列化之前 attach |
-| `WorkflowSession.DisposeAsync` | 插件与会话同生命周期 |
-| `TaskWorkerHost` | 每个任务 worker 在反序列化前建 root；插件实例每任务一份 |
+| `WorkflowSession.Create` | 插件 provider 与 `Initialize` 在反序列化之前；树反序列化后 `tree.Services(services)` 绑定 |
+| `WorkflowSession.DisposeAsync` | 插件与会话同生命周期；`StateDirectory` 与 `Capabilities` 在 `Create` 里传入插件宿主 |
+| `TaskWorkerHost` | 每个任务 worker 在反序列化前建 root；插件实例每任务一份，`ICliTaskContext` 传入 |
 | `PluginLoader.CheckVersionsUnsafe` | `VeloxDev.Cli.Protocol` 版本漂移要说出来 |
-| `CliPluginHost.BuildDescriptors` / `OrderDescriptors` | 协议门、能力门、名字唯一与依赖排序都在这两处 |
+| `CliPluginHost.BuildDescriptors` / `OrderDescriptors` | 协议门、能力门、名字去重与依赖排序都在这两处 |
 | `CliPluginHost.InitializeAll` / `Dispose` | 同步/异步只走一条；`Stopping` 在 Dispose 时取消 |
-| `WorkflowSession.Create` / `TaskWorkerHost` | 把 `Capabilities` 与 `ICliTaskContext` 传进插件宿主 |
 | `ArchiveInfo` / `GetCapabilities` / `GetHostDiagnostics` | 插件元数据、能力、诊断与 helper 的可观测面 |

@@ -1,176 +1,83 @@
 ﻿# TransitionSystem — Razor (Blazor) 适配器
 
 > 代码：`Src/Adapters/VeloxDev.Razor/TransitionSystem/`（项目名 `VeloxDev.Razor`，demo 目录叫
-> `Examples/Transition/Blazor/` —— 找东西时两边都要看）。
-> 契约与共性见 `../extension.md`、`../architecture.md`（帧与编组）。
-> **逐平台怎么写一个适配器**见 `skills/veloxdev-create-animation/references/adapter.md`。
+> `Examples/Transition/Blazor/`）。
+> 契约、注册位置与共性在 [`../extension.md`](../extension.md)；逐平台写法见
+> `skills/veloxdev-create-animation/references/practices/adapter.md`。
 
 ---
 
-## 一、契约成员里哪些在这家有实质内容，为什么
+## 一、这家必须实现什么，为什么是这些
 
-契约要求的类一个不少，只有少数几个承载这家的答案，其余是契约默认行为。
-
-| 成员 | 这里的实质内容 | 为什么只有它有事做 |
+| 成员 | 这家的实质内容 | 为什么 |
 |---|---|---|
-| `Interpolator` | 注册 `string` 采样器 + `CreateScheduler` 的选择依据 | 唯一要回答「这家平台上什么东西可动画」的地方；答案与别家完全不同（§二·3） |
-| `UIThreadInspector` | 线程归属 = **circuit 的** `SynchronizationContext` | 唯一要回答「UI 线程是谁」的地方，而在这家这个答案不是进程级的（§二·4） |
-| `Transition<T>` | 逐类型手写的 `Property` 重载表 | 唯一要回答「用户能声明出什么」的地方，而这张表是手写的、因此有缺口（§二·3 末） |
-| `State` / `TransitionEffect` / `TransitionEffects` / `TransitionScheduler` / `TransitionInterpreter` | —— | `TransitionScheduler` 只是把三个型参绑好；**`TransitionEffect` 类体为空、连 `Priority` 都不声明**，靠 Core 非泛型基类已经实现好的 `ITransitionEffect<NonPriority>`（`Src/Core/VeloxDev.Core/TransitionSystem/Effects/TransitionEffect.cs` 的 `TransitionEffectCore`）—— 这是「这家的 `TPriorityCore` = `NonPriority`」的必然结果；`TransitionInterpreter` 的类体为空**本身就是这家的核心决定**，见 §二·2 |
+| `Interpolator` | 静态构造只注册 `string` 采样器 + `CreateScheduler` 判 `ITransitionEffect<NonPriority>` 后 `FindOrCreate`（`Interpolator.cs`） | 平台上可动画的载体是 CSS/属性字符串 |
+| `UIThreadInspector` | 线程归属 = **circuit 的** `SynchronizationContext`；存活 = 手动 `_isAppRunning`（`UIThreadInspector.cs`） | 一个进程多个 circuit，答案不是进程级的 |
+| `Transition<T>` | 逐类型手写的 `Property` 重载表，无泛型 `Property<TValue>`（`Transition.cs`） | 用户能声明什么由这张表决定 |
+| `State` / `TransitionEffect` / `TransitionEffects` / `TransitionScheduler` / `TransitionInterpreter` | 空壳 / 空壳 / 预置三例 / 绑三型参 / **类体为空** | `NonPriority` 无优先级；`TransitionInterpreter` 的空类体就是核心决定（§二.2） |
 
-`Transition<T>` 的 `where T : class`（`Src/Adapters/VeloxDev.Razor/TransitionSystem/Transition.cs` 的 `Transition<T>` 声明）是这家的动画目标形状（§二·1）。
+`Transition<T>` 带 `where T : class`（`Transition.cs` 的声明）。`Transition.cs` 的手写重载表含 `int`、`string?`、`double`、`float`、`decimal`、`System.Drawing.*` 与 `System.Numerics.*`，**没有 `long`**，也没有泛型版。
 
 ---
 
 ## 二、平台硬限制与由此产生的做法
 
-### 1. 服务端进程里没有元素对象
+### 2.1 服务端进程里没有元素对象：目标是 POCO + `PropertyChanged`
 
-**限制。** Blazor Server 的 UI 元素是**浏览器**里的 DOM，服务端进程里没有它的任何对象；中间隔着 SignalR。
-所以「动画一个控件」在这家不存在，能做的是：**动画一个服务端的普通对象（POCO ViewModel），再由渲染把它的值变成 CSS**。
+Blazor Server 的 UI 元素是浏览器里的 DOM，服务端没有它的对象，中间隔着 SignalR。动画目标是用户自己的 POCO：demo 的 `Examples/Transition/Blazor/Demo/Demo/Models/BoxModel.cs` 是 `INotifyPropertyChanged` 对象，`Style` 属性把字段拼成 CSS 串（`transform:translateX(..) translateY(..) rotate(..) scale(..)`）。适配器侧没有元素可挂，「什么时候重绘」变成用户责任：demo 在 `Home.razor.cs` 的 `OnInitialized` 调 `UIThreadInspector.CaptureUIThread()`（`Examples/Transition/Blazor/Demo/Demo/Components/Pages/Home.razor.cs`），并给 `LoadTargets` / `OvershootTargets` 每个对象挂 `PropertyChanged += (_, _) => InvokeAsync(StateHasChanged)`。
 
-**做法。** 动画目标是用户自己的 POCO —— demo 的 `BoxModel` 就是这样：它是一个 `INotifyPropertyChanged` 对象
-（`Examples/Transition/Blazor/Demo/Demo/Models/BoxModel.cs` 的 `BoxModel` 类），其中 `Style` 属性负责把若干字段拼成一段 CSS 串
-（同文件的 `Style` 属性，`transform:translateX(..) translateY(..) rotate(..) scale(..)`）。
-适配器侧没有任何元素可挂，于是**「什么时候重绘」变成用户的责任**：demo 在 `Home.razor.cs` 里显式调
-`UIThreadInspector.CaptureUIThread()`（`Examples/Transition/Blazor/Demo/Demo/Components/Pages/Home.razor.cs` 的 `OnInitialized`），
-并逐个对象挂 `PropertyChanged += (_, _) => InvokeAsync(StateHasChanged)`（同处 `LoadTargets`/`OvershootTargets` 两个循环）。
+`CaptureUIThread` 的显式调用只用于「第一次动画从后台线程（无 `SynchronizationContext`）启动」；`ThreadFor` 和它都会调 `EnsureCaptured`，首次在带 `SynchronizationContext` 的线程上触碰时自动记录 context 与线程 id。`NotifyShutdown()` 把 `_isAppRunning` 置 false。
 
-**推论。** 别家的 `LateUpdate += InvalidateVisual` / `effect.LateUpdate += (_,_) => 重绘` 成立，是因为动画目标**就是**渲染对象；这里隔着一层用户写的 `PropertyChanged` 桥，`Transition<T>` 的 `T` 是 POCO，接不到渲染回调。
+### 2.2 没有「渲染线程上的定时器」→ 全模块里只有这家没有 pacer
 
-### 2. 没有「渲染线程上的定时器」→ 全模块唯一没有 pacer 的一家
+Blazor 没有在渲染器自己线程上 tick 的定时器：服务端没有渲染器线程，渲染发生在浏览器。`TransitionInterpreter` 的类 XML 写死结论：`Deliberately without a frame pacer: Blazor has no timer that fires on the renderer's own thread.`（`TransitionInterpreter.cs`，类体为空）。其余六家都覆写 `CreateFramePacer`，只有 Razor 不覆写。
 
-**限制。** Blazor 没有一个在「渲染器自己的线程」上 tick 的定时器 —— 服务端根本没有渲染器线程，渲染发生在浏览器。
-`TransitionInterpreter` 的 XML 把这句写成了结论：`Deliberately without a frame pacer: Blazor has no timer that fires on
-the renderer's own thread.`（`Src/Adapters/VeloxDev.Razor/TransitionSystem/TransitionInterpreter.cs` 的类 XML，类体为空）。
+由此得到的链：基类 `CreateFramePacer` 默认返回 `null`（`Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionInterpreter.cs`）→ `ArmNextFrame` 走到 `(_wait ??= new ReusableTimerWait())`（同文件；`ReusableTimerWait : PreciseTimerWait`，实现见 `Timing/PreciseTimerWait.cs`）→ 桌面 .NET 走 `Timing` 的共享高分辨率调度器，WASM 上 `PreciseTimerScheduler.Create` 因 `OperatingSystem.IsBrowser()` 返回 `null`，走 `PreciseTimerWait` 的回退。而 `FrameWait` 刻意**不**还原 `SynchronizationContext`（同文件 `FrameWait` 的 remarks：「a loop started on a UI thread therefore drifts to a pool thread after its first frame unless the host supplied a pacer」）。
 
-其余六家的 `TransitionSystem/TransitionInterpreter.cs` 都覆写了 `CreateFramePacer`，只有 Razor 的那个文件里只有类声明。
+结论：**这家第一帧之后 `Update` / `LateUpdate` 在线程池线程上跑。** 在这两个回调里碰渲染必须自己 `InvokeAsync`；属性写入经 `SamplerSet.Apply` → `UIThreadInspector.PostCore` → `context.Post`，一帧一次 dispatch —— 在这家这是默认路径，不是退化。
 
-**由此产生的做法（这是本篇最该记住的一条链）。** 基类 `CreateFramePacer` 默认返回 `null`
-（`Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionInterpreter.cs` 的 `CreateFramePacer`）→ `ArmNextFrame` 落到 `PreciseTimerWait`
-（同文件的 `ArmNextFrame`，`_pacer is null` 分支）→ 桌面 .NET 上走 `Timing` 的共享高分辨率调度器，WASM 等回退到 `System.Threading.Timer`
-（`Src/Core/VeloxDev.Core/Timing/PreciseTimerWait.cs`；`ReusableTimerWait.cs` 是它的别名子类），续体在**线程池线程**上跑。浏览器 WASM 上 `PreciseTimerScheduler.Create` 因 `OperatingSystem.IsBrowser()` 返回 `null`，因此不会构造调度线程，走 `PreciseTimerWait` 的 `System.Threading.Timer` 回退。
-而 `FrameWait` 刻意**不**还原 `SynchronizationContext`（同文件 `FrameWait` 的 remarks 明写「a loop started on a UI thread
-therefore drifts to a pool thread after its first frame unless the host supplied a pacer」）。
+### 2.3 只有 `string` 采样器
 
-结论：**在这家，第一帧之后 `Update` / `LateUpdate` 就在线程池线程上跑了。**
-- 想在这两个回调里碰渲染 → 必须自己 `InvokeAsync`，否则死在 `SynchronizationContext` 上。
-- 「每帧一次 dispatch」这件在别家是要避免的事（`../extension.md` §二·5 的捷径表里写着「pacer 与写路径不一致 → **每帧一次 dispatch**，正是采样路径要避免的那件事」），
-  在这家是**默认且唯一**的路径：属性写入经 `SamplerSet.Apply` → `UIThreadInspector.PostCore` → `context.Post`，一帧一次。
+`Interpolator.cs` 的静态构造只有 `RegisterInterpolator(typeof(string), new StringSampler());`，`Samplers/` 下只有 `StringSampler`。`string` 不是 Blazor 的类型而是服务端把值送到浏览器的载体；其余可动画数值由 Core 的静态构造注册（数值、`System.Drawing` 几何/颜色、`System.Numerics` 向量/四元数），查找还按「精确类型 → 基类由近及远 → 接口按名字序」向上走（`Sampling/Interpolator.cs` 的 `TryGetInterpolator`）。
 
-### 3. 浏览器里没有那些 CLR 类型 → 所以只注册 `string` 采样器（Q1）
+`StringSampler` 的数学（`Samplers/StringSampler.cs`）：颜色要按 R/G/B 共用一条 `BoundedProgress(t, 0d, 255d)`、alpha 自成一界并饱和；两端颜色解析结果缓存在 `working`（`ColorRange`，每动画一次）；非颜色串退化成离散标记（`DiscreteMarker`），保持起始值到 `t >= 1` 才换终点。端点 `t == 0` / `t == 1` 写回调用方给的 `start` / `end` 原文，中间帧才格式化成 `rgba(...)`。只一端能解析为颜色时，另一端按同 RGB 的透明色参与（`TryResolveColorRange`）。
 
-**事实。** 这家的静态构造只注册 `string` 采样器：`RegisterInterpolator(typeof(string), new StringSampler());`
-（`Src/Adapters/VeloxDev.Razor/TransitionSystem/Interpolator.cs` 的静态构造里 `RegisterInterpolator(typeof(string), new StringSampler());`），`TransitionSystem/Samplers/` 下也只有 `StringSampler`。
+### 2.4 `SynchronizationContext` 属于 circuit，不属于进程
 
-别家注册的都是自己 GUI 框架里的一族类型：**WinForms 只注册 `Padding`，Razor 只注册 `string`**（各家 `TransitionSystem/Interpolator.cs` 静态构造里 `RegisterInterpolator` 的条数）。两者性质不同：
-- WinForms 注册的是 `RegisterInterpolator(typeof(Padding), new PaddingSampler());`
-  （`Src/Adapters/VeloxDev.WinForms/TransitionSystem/Interpolator.cs` 的 `RegisterInterpolator(typeof(Padding), new PaddingSampler());`）—— `System.Windows.Forms.Padding`
-  是**那个框架自己拥有的 CLR 类型**，只是 WinForms 的可动画面只剩它。
-- Razor 注册的是 `string` —— `string` **不是 Blazor 的类型**，它是**服务端把值送到浏览器去的唯一载体**。
+一个 Blazor Server 进程同时跑多个 circuit，每个有自己的同步上下文；「UI 线程」不是进程级答案，而是「哪个 circuit 在问」（`UIThreadInspector.cs` 的 `ThreadFor` remarks）。
 
-**原因。** Core 的静态构造**已经把每一个可动画的 CLR 值类型装好了** ——
-`double`/`float`/`int`/`long`/`Point`/`PointF`/`Size`/`SizeF`/`Color`/`Rectangle`/`RectangleF`
-以及 `Vector2/3/4`/`Quaternion`（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的静态构造），
-查找还会向上走「精确类型 → 基类由近及远 → 接口按名字序」（同文件的 `TryGetInterpolator`）。
-别家注册的采样器**全都是自己 GUI 框架里的类型**（WPF 的 `Brush`/`Transform`/`Thickness`/…，Avalonia 的 `IBrush`/`ITransform`/…），
-注册它们是因为**那些 CLR 类型只存在于那个框架的进程里**。
+`ThreadFor` 返回**当前线程的 context 优先、首次捕获的兜底**（`SynchronizationContext.Current ?? _uiSyncContext`）；`IsCurrentThread` 是 `SynchronizationContext` 引用相等；调度器在启动这趟动画的线程上把答案钉进 `TransitionRun.Thread`（`../architecture.md` §三），两个同时活着的 circuit 才不会互相投递。`_uiSyncContext` / `_uiThreadId` 是 static，记住第一个触碰它的 circuit 的 context，所以兜底只在「动画从后台线程启动」时有意义——`CaptureUIThread` 的 remarks 正是这种用法。`IsAlive` 只由 `NotifyShutdown()` 翻牌（首次自动捕获会把 `_isAppRunning` 置回 true），没有框架生命周期可依赖。
 
-Blazor 这一侧没有这样的类型：**没有任何「可写的元素属性」是 CLR 对象**，动画的产物是一段**字符串**（CSS / SVG 属性）。
-于是 `string` 是这家唯一有意义的平台类型，而字符串插值恰恰需要自己的数学 ——
-颜色要按 R/G/B 通道共用一条 `BoundedProgress` 进度、alpha 走自己的区间
-（`Src/Adapters/VeloxDev.Razor/TransitionSystem/Samplers/StringSampler.cs` 的 `InterpolateColor`；
-`BoundedProgress` 本身在 Core：`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/BoundedProgress.cs`），
-非颜色串只能退化成**离散标记**：先判两端能不能解析成颜色，不能就挂 `DiscreteMarker`，起点保持到进度到 1 才换终点
-（同文件 `InsertFrame` 的离散分支与 `DiscreteMarker`）。
+### 2.5 编组的失败没有信号
 
-这家 demo 的动画面就是「几个 double + 一个 CSS 颜色串」（`Examples/Transition/Blazor/Demo/Demo/Models/BoxModel.cs` 的 `Style` 属性），
-Core 注册的那一族本来就够。
+`SynchronizationContext.Post` 返回 `void`：队列已消失（circuit 断了）不抛也不报。`PostCore` 因此：`ThreadRef` 里没有 context 时返回 `false`；`context.Post` 抛异常时（`OutOfMemoryException` 除外）返回 `false`；`Post` 正常返回后返回 `true`，即使动作后来被静默丢弃（`UIThreadInspector.cs` 的 `PostCore` 注释：「Post 没有失败信号…静默丢弃仍只能由帧侧的取消标记兜住」）。这与「`PostCore` 必须诚实报告是否入队」的表面冲突是平台做不到：能报的半句（没有 context / 投递抛错）已报。
 
-**由此得出的联动陷阱。** 这张表是**手写**的（`TransitionSystem/Transition.cs` 里 `Transition<T>` 的逐类型 `Property` 重载），
-而不是别家那种泛型 `Property<TValue>`，于是它的两个边缘各有一个坑（`../extension.md` §三·C 已记 `long`）：
-- **`long` 声明不出来**：Core 注册了 `LongSampler`（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的静态构造），
-  但这张手写表里没有 `long` 重载 → 在 Razor 上**根本写不出**这条路径，不是「写了不生效」而是「写不了」。
-- **`decimal` 声明得出来但不会动**：表里有 `decimal` 重载（`TransitionSystem/Transition.cs` 的 `Property(Expression<Func<T, decimal>>…)`），
-  但 Core **从没注册过** decimal 采样器 → `Prepare` 走 `Warn(WarnStage.Unsampled, …)` 静默跳过。
-  这一格在**六家都存在**（WPF/Avalonia/WinUI/MAUI/WinForms/Razor 的重载表都有 `decimal`；**只有 Jalium 没有**，它的 `Transition.cs` 里搜不到 `decimal`）；手写表没有编译器帮着对账。
-
-**加一个类型的完整动作**：写采样器 → 在该家 `Interpolator` 静态构造里注册 → **顺手在这张手写表里补一个重载**
-→ 补 `Src/Test/AutoTest/Samplers/RazorEntries.cs` 的一行（现行只有 `SamplerRule.Saturate`）
-→ 跑 `SamplerCoverageTests`。漏第三步的后果与其他家不同：别家漏了是运行期静默，这里是**声明期就写不出来**。
-
-### 4. `SynchronizationContext` 属于 circuit，不属于进程
-
-**限制。** 一个 Blazor Server 进程同时跑很多 circuit，每个 circuit 有自己的同步上下文。
-「UI 线程」在这家**不是一个进程级答案，而是「哪个 circuit 在问」**（`Src/Adapters/VeloxDev.Razor/TransitionSystem/UIThreadInspector.cs` 的 `ThreadFor` remarks
-把这句写死了）。
-
-**做法。** `ThreadFor` 返回**当前线程的 context 优先、首次捕获的兜底**（`ThreadFor`）；
-`IsCurrentThread` 是 `SynchronizationContext` 的**引用相等**（`IsCurrentThread`）；
-调度器在启动这趟动画的线程上把答案钉进 `TransitionRun.Thread`（`../architecture.md` §三），
-这才让两个同时活着的 circuit 不会互相投递。
-
-**陷阱。** `_uiSyncContext` / `_uiThreadId` 是 **static**（`UIThreadInspector` 顶部的静态字段），所以它记住的是**第一个**触碰它的 circuit 的 context。
-因此 `ThreadFor` 的兜底只在「动画从后台线程启动」这一种情形下有意义 —— 这正是 `CaptureUIThread` 的 XML 说的用法
-（`CaptureUIThread` 的 remarks）；那个 static 不是「本进程的 UI 线程」。同理 `IsAlive` 只由 `NotifyShutdown()` 翻牌（`IsAlive`），
-没有框架生命周期可依赖。
-
-### 5. 编组的失败没有信号
-
-**限制。** `SynchronizationContext.Post` 返回 `void`，队列已经消失（circuit 断了）也不抛、也不报。
-`PostCore` 因此**无条件返回 `true`**，代码里原文承认了这一点：
-`// Post 没有失败信号,只能按"已接受"记;真正的丢弃由帧侧的取消标记兜住。`（`UIThreadInspector.cs` 的 `PostCore`）。
-
-**与契约的表面冲突。** `../extension.md` §三·C 写着「`PostCore` 必须诚实报告是否入队」，这里返回的却是一个恒真的乐观值 —— **是平台做不到，不是没做**。能做的半句做到了 —— `if (!thread.TryGet<SynchronizationContext>(out var context)) return false;`（`PostCore`），
-即「这个 `ThreadRef` 里没有 context」时报 `false`。
-
-**实践结论。** 「这趟动画还在不在」的唯一可靠判据是 `run.Cts`（与宿主自己的 `Dispose`），
-不要指望从 `Post` 的返回值上读到东西；兜住迟到帧的是 `SamplerSet.Apply` 里那两道 stale-frame 守卫。
+可靠判据是 `run.Cts`（与宿主自己的 `Dispose`）；兜住迟到帧的是 `SamplerSet.Apply` 的两道 stale-frame 守卫。
 
 ---
 
 ## 三、与其它六家的刻意背离
 
-1. **这里的动画目标天然是 POCO，别家天然是 UI 元素。** 别家的 `InvalidateVisual` / `Invalidate()` 能直接挂在
-   `Transition` 的 `LateUpdate` 上，是因为目标就是被渲染的那个对象；这家必须由**用户代码**把
-   `PropertyChanged` 桥接成重绘（§二·1），适配器给不了这个桥 —— 服务端进程里没有元素可读。
-2. **这里的做法是「接入契约的默认路径」而不是「覆写它」。** 别家覆写 `CreateFramePacer` 把循环钉在 UI 线程上；
-   这家**不覆写**（`Src/Adapters/VeloxDev.Razor/TransitionSystem/TransitionInterpreter.cs` 类体为空），
-   让循环按 Core 的默认落到线程池定时器
-   （`Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionInterpreter.cs` 的 `ArmNextFrame` 与 `FrameWait` 的漂移说明），
-   再靠 `UIThreadInspector` 把每一帧编组回去。理由：Blazor 没有渲染线程定时器可用（§二·2）。
-   **每帧一次 dispatch 是设计，不是退化**。
-3. **这里的 `Property` 是手写重载表，别家是泛型。** 后果是「Core 有采样器的类型在这家可能声明不出来」
-   （`long`）；反过来别家也不会遇到「声明得出来却没有采样器」这一格被放大（§二·3）。
-4. **只有这家必须把 `double` 格式化进 CSS/SVG 属性串。** 别家的动画产物是 CLR 值（画刷、变换、数值）
-   —— 动画侧的实例见 §四·1，视图侧的全量清单在 `WorkflowSystem/adapters/razor.md`。
+1. **动画目标天然是 POCO，别家天然是 UI 元素。** 别家的 `InvalidateVisual` / `Invalidate()` 能直接挂在 `Transition` 的 `LateUpdate` 上；这家必须由用户代码把 `PropertyChanged` 桥接成重绘（§二.1），适配器给不了这个桥。
+2. **接入契约默认路径而不是覆写它。** 别家覆写 `CreateFramePacer` 把循环钉在 UI 线程；这家不覆写（`TransitionInterpreter.cs` 类体为空），让循环按 Core 默认落到线程池定时器，再靠 `UIThreadInspector` 把每一帧编组回去。理由：Blazor 没有渲染线程定时器可用（§二.2）；每帧一次 dispatch 是设计。
+3. **`Property` 是手写重载表，别家是泛型。** 后果是「Core 有采样器的类型在这家可能声明不出来」（`long`）；反过来，声明得出来却没有采样器的格子在这家同样存在（`decimal`，六家共有，见 `../extension.md` §二·2b）。
+4. **只有这家必须把 `double` 格式化进 CSS/SVG 属性串。** 别家的动画产物是 CLR 值；完整格式化清单见 `WorkflowSystem/adapters/razor.md`。
 
 ---
 
-## 四、改这里时最容易踩的坑（带依据）
+## 四、坑（带依据）
 
-1. **Culture：把 `double` 格式化进 CSS。** 采样器侧是干净的：
-   `StringSampler` 输出颜色用 `string.Create(CultureInfo.InvariantCulture, ...)`（`Samplers/StringSampler.cs` 的 `ToCssColor`），
-   解析百分比用 `float.TryParse(..., NumberStyles.Float, CultureInfo.InvariantCulture, ...)`（`TryParseRgbComponent`）。
-   **采样器侧是干净的；坑全在采样器之外** —— 也就是用户/demo 把动画值拼进样式串的地方。
-   两个范本在 demo 里：`Examples/Workflow/Blazor/Demo/Demo/Components/Workflow/TemplateLinkView.razor.cs` 的 `CanvasWidthCss`
-   上方那句把规则写成了显式约定（「数值一律走不变文化：Razor 按当前区域写裸 `double`，逗号小数点会让浏览器读不出这个属性」），
-   `N(double)` 用 `ToString("0.####", CultureInfo.InvariantCulture)`，
-   `ToCss` 用 `FormattableString.Invariant`（`ToCss` 的函数、以及里面用 `FormattableString.Invariant` 写入的分支）。
-   被动画的是 `Phase`（`double`，`.Property(v => v.Phase, 1d)`），
-   它经这些 helper 被拼进 CSS 串 —— 动画产物一旦是串，格式化写法就从「显示问题」升级成「正确性问题」，
-   浏览器认不认那个小数点决定动画有没有发生。适配器侧仍有活体，全量清单见 `WorkflowSystem/adapters/razor.md`。
-   凡是要在 Razor 上写「把 double 变进字符串」的新代码，先确认 `CultureInfo.InvariantCulture`。
-2. **`Transition<T>.Execute` 是 `async void`，而 circuit 会在导航时销毁。** 别家的窗口通常活到进程结束，这家的 circuit 一导航就没了，动画却还在线程池线程上跑、还在往一个已死的 `SynchronizationContext` 上投帧
-   （§二·5 的乐观 `true` 意味着**你不会收到任何抱怨**）。写用例时要在 `Dispose` 路径上退出动画，
-   并在 `InvokeAsync` 之前检查自己的 `_disposed` 标记 —— demo 的读表定时器就是这么写的：
-   `if (_disposed) return;` 在回调第一行（`Examples/Transition/Blazor/Demo/Demo/Components/Pages/Home.razor.cs` 的读表定时器回调，
-   标记声明在同文件的 `_disposed` 字段），注释写明「定时器线程可能在 Dispose 之后才轮到」。
-3. **静态状态在 Blazor Server 下的语义被放大了。** 一个进程多个 circuit，任何 `static` 字段都是**跨用户共享**的。
-   这家的适配器里确实有 `static` 字段（`UIThreadInspector` 的 context/线程号），它们能成立是因为语义恰好是
-   「首个 circuit 的兜底」；**新增任何 `static` 之前先想清楚它是进程级还是 circuit 级** —— 视图侧为同一件事
-   专门用了 `AsyncLocal`（`WorkflowSystem/adapters/razor.md` 有依据）。
-4. **`StringSampler` 的端点语义依赖「写回调用方给的字符串本身」。** 它的 XML 明写端点精确靠 `t == 0` 写 start 原文、
-   `t == 1` 写 end 原文（`Samplers/StringSampler.cs` 的 `InsertFrame` XML 与函数开头的 `if (t == 0d)` / `if (t == 1d)`）；中间帧才解析颜色。所以
-   **不要试图在端点做归一化**（例如统一成 `rgba(...)`）—— 那会改掉调用方声明的字面文本，
-   在回放/快照路径上是可观察的行为变化。这条对「非颜色串」更硬：它们直接退化成离散标记（§二·3）。
+1. **Culture：把 `double` 格式化进 CSS。** 采样器侧是净的：`StringSampler` 输出颜色用 `string.Create(CultureInfo.InvariantCulture, ...)`（`Samplers/StringSampler.cs` 的 `ToCssColor`），解析百分比/数值用 `float.TryParse(..., NumberStyles.Float, CultureInfo.InvariantCulture, ...)`（`TryParseRgbComponent`）。**坑在用户/demo 把动画值拼进样式串的地方**：
+   - demo 范本在 `Examples/Workflow/Blazor/Demo/Demo/Components/Workflow/TemplateLinkView.razor.cs`：`CanvasWidthCss` 上方约定「数值一律走不变文化：Razor 按当前区域写裸 `double`，逗号小数点会让浏览器读不出这个属性」；`N(double)` 用 `ToString("0.####", CultureInfo.InvariantCulture)`；`ToCss` 用 `FormattableString.Invariant`。
+   - 被动画的是 `Phase`（`double`，`.Property(v => v.Phase, 1d)`），经这些 helper 拼进 CSS 串。动画产物一旦是串，格式化写法就是正确性问题而不是显示问题。
+   - `WorkflowSystem/adapters/razor.md` 有适配器侧与视图侧的全量清单。
+
+2. **动画由 `CoreExecute`（`async void`）驱动，而 circuit 会在导航时销毁。** 这家 circuit 一导航就没了，动画却还在线程池线程上跑、还在往已死的 `SynchronizationContext` 上投帧，且 `PostCore` 的静默丢弃让你收不到任何抱怨。demo 在 `Home.razor.cs` 的 `OnAfterRenderAsync` 建读表定时器，回调第一行 `if (_disposed) return;`（`_disposed` 字段在同文件），`Dispose` 里置 `_disposed = true` 并对每个目标调用 `Transition.Exit(...)`（`Home.razor.cs` 的 `Dispose`）。
+
+3. **静态状态在 Blazor Server 下跨 circuit 共享。** 一个进程多个用户，`UIThreadInspector` 的 `_uiSyncContext` / `_uiThreadId` 是 static，能成立是因为语义恰好是「首个 circuit 的兜底」；新增 static 之前先分清它是进程级还是 circuit 级（视图侧为同一件事专门用了 `AsyncLocal`，见 `WorkflowSystem/adapters/razor.md`）。
+
+4. **`StringSampler` 的端点语义依赖「写回调用方给的字符串本身」。** 端点精确靠 `t == 0` 写 start 原文、`t == 1` 写 end 原文（`Samplers/StringSampler.cs` 的 `InsertFrame` 开头两个短路）；中间帧才解析颜色。不要在端点做归一化（例如统一成 `rgba(...)`），那会改掉调用方声明的字面文本，在回放/快照路径上可观察。非颜色串直接退化成离散标记（§二.3）。
+
+### 加一个类型的动作（Razor 特有）
+
+写采样器 → 在该家 `Interpolator` 静态构造里注册 → **在这张手写表里补一个重载**（`Transition.cs`）→ 在 `Src/Test/AutoTest/Samplers/RazorEntries.cs` 补一行（现有条目按 `SamplerRule.Saturate`）→ 跑 `SamplerCoverageTests`。漏第三步的后果与其他家不同：别家漏了是运行期静默，这里是声明期写不出来。

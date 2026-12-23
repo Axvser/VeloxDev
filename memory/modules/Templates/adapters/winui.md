@@ -16,75 +16,75 @@
 
 | 条目 | 形状 | 关键锚点 |
 |---|---|---|
-| link-view | **空壳**（XAML 的全部内容是根元素上的 `Clip="{x:Null}"`），几何在代码里构造 | `workflow-link-view/TemplateClass.xaml` 的根元素、`workflow-link-view/TemplateClass.xaml.cs` 的三个 `Path` 字段与构造器 |
+| link-view | 空壳（XAML 全部内容是根元素上的 `Clip="{x:Null}"`），几何在代码里构造 | `workflow-link-view/TemplateClass.xaml` 的根元素、`workflow-link-view/TemplateClass.xaml.cs` 的 `_path` / `_pathGeometry` / `_pathFigure` 与构造器 |
 | node-view | `Viewbox` + 固定设计尺寸卡片，三处 `Clip="{x:Null}"`；两侧槽视图的 DataContext 分别是 `InputSlot` / `Slot` | `workflow-node-view/TemplateClass.xaml` 的根、设计尺寸 `Grid`、插槽宿主 `Grid` 与输出槽 `SlotView` |
-| slot-view | `Viewbox` + 一个 `Path`，`Fill` / `Stroke` 用模板颜色符号 | `workflow-slot-view/TemplateClass.xaml` 的 `Viewbox` / `Path` |
-| tree-view | 外壳 + 两个 `DataTemplate` 资源 + 一个 `TemplateSelector` 资源 + `LinkContextMenu` | `workflow-tree-view/TemplateClass.xaml` 的 `UserControl.Resources` |
-| grid-decorator | `sealed class : Grid, IWorkflowGridDecorator`，**池化** `Line`/`TextBlock`，八个静态画刷；刻度视觉收在一个 `Name = "PART_RulerOverlay"` 的 `_rulerHost` Grid 里 | `workflow-grid-decorator/TemplateClass.cs` 的类声明、`_rulerHost` 与八个 `SolidColorBrush` 字段 |
-| minimap-overlay | **薄壳**：继承适配器的 `WorkflowMinimapOverlay`，只设四个画刷 | `workflow-minimap-overlay/TemplateClass.cs` 的构造器 |
-| template-selector | `DataTemplateSelector` 子类，四个 `DataTemplate?` 属性 | `workflow-template-selector/TemplateClass.cs` 的四个 `DataTemplate?` 属性 |
+| slot-view | `Grid` 里一个 `Ellipse`，`Fill` / `Stroke` 用模板颜色符号 | `workflow-slot-view/TemplateClass.xaml` 的 `Ellipse` |
+| tree-view | 外壳 + 两个 `DataTemplate` 资源 + 一个 `TemplateSelector` 资源 + `LinkContextMenu`（条件） | `workflow-tree-view/TemplateClass.xaml` 的 `UserControl.Resources` |
+| grid-decorator | `sealed class : Grid, IWorkflowGridDecorator`，池化 `Line`/`TextBlock`，八个静态画刷；刻度层收在 `Name = "PART_RulerOverlay"` 的 `_rulerHost` Grid 里 | `workflow-grid-decorator/TemplateClass.cs` 的类声明、`_rulerHost` 与八个 `SolidColorBrush` 字段 |
+| minimap-overlay | 薄派生：继承适配器的 `WorkflowMinimapOverlay`，只设四个画刷 | `workflow-minimap-overlay/TemplateClass.cs` 的构造器 |
+| template-selector | `DataTemplateSelector` 子类，Node / Slot / Link 三个 `DataTemplate?` 属性 | `workflow-template-selector/TemplateClass.cs` 的三个属性与两个 `SelectTemplateCore` 重载 |
 
-三个不出 XAML 的条目仍有 XAML 之外的形状差：template-selector
-**同时覆写两个重载**（`SelectTemplateCore(object)` 与 `SelectTemplateCore(object, DependencyObject)`，
-后者转发给前者，`workflow-template-selector/TemplateClass.cs` 的两个 `SelectTemplateCore`）。
+template-selector 同时覆写两个重载：`SelectTemplateCore(object)` 与
+`SelectTemplateCore(object, DependencyObject)`（后者转发给前者）。
 
 ---
 
 ## 二、模板里必须手写、委派不掉的接线
 
 1. **节点模板不绑 `RenderTransform`**。`workflow-tree-view/TemplateClass.xaml` 的 `NodeTemplate` 只绑
-   `Width` / `Height` / `Canvas.Left` / `Canvas.Top` / `Canvas.ZIndex` 五项，**没有**第四项变换绑定 ——
-   对比 WPF/Avalonia 两家都在模板根上绑了 `WorkflowCanvasTransformBehavior.Transform`。
-   原因（画布平移走合成变换、不镜像到子元素）在 `memory/modules/WorkflowSystem/adapters/winui.md` §三·D1，
-   本文只指路。⇒ **"少了一个绑定"是这一家的正确形态，不是漏写。**
+   `Width` / `Height` / `Canvas.Left` / `Canvas.Top` / `Canvas.ZIndex` 五项，没有变换绑定——
+   WPF/Avalonia 在模板根上绑了 `WorkflowCanvasTransformBehavior.Transform`。原因（画布平移走合成变换、不镜像到子元素）
+   在 `memory/modules/WorkflowSystem/adapters/winui.md` §三·D1。少这个绑定是这一家的正确形态。
 2. **连线模板故意不绑 `Width`/`Height`**，理由写在 `workflow-tree-view/TemplateClass.xaml` 的 `LinkTemplate` 注释里：
    `Do not bind Width/Height here; LinkView sizes its own box.`
-   ⇒ 与 WPF 的 `Width="{Binding ElementName=PART_Canvas, Path=ActualWidth}"` **正好相反**。
+   ⇒ 与 WPF 的 `Width="{Binding ElementName=PART_Canvas, Path=ActualWidth}"` 相反。
 3. **`PART_Canvas` 的几何走 `Layout.ActualSize`**，不是 `ElementName=PART_Canvas` 自引用：
-   `workflow-tree-view/TemplateClass.xaml` 的 `PART_Canvas`。而 `Background="Transparent"` 与
-   `ViewPool` 两个属性（`behaviors:ViewPool.ItemsSource` / `TemplateSelector`）也与其他家一致。
+   `workflow-tree-view/TemplateClass.xaml` 的 `PART_Canvas`。`Background="Transparent"` 与 `ViewPool` 两个属性
+   （`behaviors:ViewPool.ItemsSource` / `TemplateSelector`）也与其他家一致。
 4. **`ScrollViewer` 要显式 `ZoomMode="Disabled"`**（`workflow-tree-view/TemplateClass.xaml` 的 `PART_ScrollViewer`）——
-   WinUI 的 `ScrollViewer` 自带缩放，不关掉会与适配器的 Ctrl+滚轮打架。
-   ⚠ WPF/Avalonia/MAUI/Razor 的 tree-view 没有这个属性，抄这段时容易一起漏。
+   WinUI 的 `ScrollViewer` 自带缩放，会与适配器的 Ctrl+滚轮打架。WPF/Avalonia/MAUI/Razor 的 tree-view 没有这个属性。
 5. **标尺避让由模板自己做**：`Canvas.RenderTransform` 里的 `TranslateTransform` 绑
    `ElementName=PART_GridDecorator` 的 `RulerThickness`（`workflow-tree-view/TemplateClass.xaml` 的 `Canvas.RenderTransform`）。
-6. **`Clip="{x:Null}"` 是一条链，不是一处**。link-view 的根（`workflow-link-view/TemplateClass.xaml`）
-   与 node-view 的三处（`workflow-node-view/TemplateClass.xaml` 的根、设计尺寸 `Grid`、插槽宿主 `Grid`）都要写。
-   理由（这一家的保留式几何会被元素盒裁掉）在 `memory/modules/WorkflowSystem/adapters/winui.md` §二·L2
-   与 §三·D1，本文只指路。
+6. **`Clip="{x:Null}"` 是一条链，不是一处**：link-view 的根（`workflow-link-view/TemplateClass.xaml`）
+   与 node-view 的三处（根、设计尺寸 `Grid`、插槽宿主 `Grid`）都要写。理由（保留式几何会被元素盒裁掉）在
+   `memory/modules/WorkflowSystem/adapters/winui.md` §二·L2 与 §三·D1。
 
 ---
 
 ## 三、这一家模板特有的坑
 
-### P1 · link-view 的 `Path` 是**代码构造的保留式几何**，不是 `OnRender`
+### P1 · link-view 的 `Path` 是代码构造的保留式几何，不是 `OnRender`
 
-`TemplateClass.xaml.cs` 文件头有一句别名注释：`using System.IO.Path` 的隐式 using 会撞名，
-所以 `using Path = Microsoft.UI.Xaml.Shapes.Path;`。几何是三个字段
-`_path` / `_pathGeometry` / `_pathFigure`，在构造函数里 new 出来并 `container.Children.Add(_path)`，
-DP 变更回调调 `UpdatePath()`，`UpdatePath` 里 `EnsureGeometry()` 后写 `_path.Data`。
-构造函数上方的注释点明了动机：**WPF 的连线是 `OnRender` 画的、永不被裁，这里用整条 `Clip = null` 链复现那个"不被裁"的效果**。
+`TemplateClass.xaml.cs` 文件头有别名注释：`using System.IO.Path` 的隐式 using 会撞名，
+文件用 `using Path = Microsoft.UI.Xaml.Shapes.Path;`。几何是三个字段 `_path` / `_pathGeometry` / `_pathFigure`，
+在构造函数里 new 出来并 `container.Children.Add(_path)`，DP 变更回调调 `UpdatePath()`，
+`UpdatePath` 里 `EnsureGeometry()` 后写 `_path.Data`。构造函数上方注释说明动机：
+WPF 的连线是 `OnRender` 画的、永不被裁，这里用整条 `Clip = null` 链复现那个效果。
 
-⇒ 改这一家的连线时，**不要去找 `OnRender`**；要改的是三个字段的生命周期与 `UpdatePath` 的触发点。
+`UpdatePath` 还实现 offset-frame：几何烘焙 `+(_offsetX, _offsetY)`、元素放到 `Canvas.SetLeft/Top(-ox, -oy)`、
+`Width/Height` 取 `_layout.ActualSize`，使深缩放时负半象限的曲线仍在本元素盒内；`OffsetFrameX/Y` 暴露该值。
 
-### P2 · grid-decorator 是**池化 + 结构值守卫**，不是每帧重画
+连线不走 `OnRender`；改动落在三个字段的生命周期与 `UpdatePath` 的触发点。
+
+### P2 · grid-decorator 是池化 + 结构值守卫
 
 八个静态画刷在 `workflow-grid-decorator/TemplateClass.cs` 的八个 `CreateBrush` 字段里各从一个 `TemplateXxx` 占位符解析；
 `Loaded` / `SizeChanged` 都挂 `RebuildSurface()`，`LayoutUpdated` 挂 `ApplyChildLayout()`。
-`ApplyChildLayout` 有一个**结构值守卫**：`_lastWidth` 初值 `-1`，宽度/高度/标尺厚度三个值
-**都**在 `0.5` 以内才早退，否则重排并把三个值写回。
+`ApplyChildLayout` 有一个结构值守卫：`_lastWidth` / `_lastHeight` / `_lastRuler` 初值 `-1`，宽度/高度/标尺厚度三个值
+都在 `0.5` 以内才早退；不满足就重排并把三个值写回。
 
-⇒ **改这里的第 2 步是"要不要多一个守卫量"**：新增一个会影响子元素布局的输入（比如新的边距常量）时，
-必须把它一起纳入那个 `0.5` 判断，否则要么每次 `LayoutUpdated` 都重排（卡），
-要么改了值却不重排（静默不更新）。
+新增一个会影响子元素布局的输入（比如新的边距常量）时，必须把它一起纳入那个 `0.5` 判断：漏纳入的后果是每次 `LayoutUpdated` 都重排，或改了值却不重排。
 
 ### P3 · `slotBorderColor` 是活参数
 
-`slotBorderColor` 在 `template.json` 里有 `replaces`，`workflow-slot-view/TemplateClass.xaml` 的 `Path.Stroke` 直接用 `TemplateSlotBorderColor`；改这个参数就会生效。
+`slotBorderColor` 在 `template.json` 里有 `replaces`，`workflow-slot-view/TemplateClass.xaml` 的
+`Ellipse.Stroke` 直接用 `TemplateSlotBorderColor`；改这个参数就会生效。
 
-### P4 · `ParseColor` 只在 minimap 里
+### P4 · `ParseColor` 在 minimap 与 link-view 各一份
 
-`workflow-minimap-overlay/TemplateClass.cs` 有一份 `ParseColor(string hex)`（8 位 `#AARRGGBB` 与 6 位 `#RRGGBB` 两种长度）；slot-view 的 code-behind 只有 `InitializeComponent()`，没有第二份。
+`workflow-minimap-overlay/TemplateClass.cs` 与 `workflow-link-view/TemplateClass.xaml.cs` 各有一份
+`ParseColor(string hex)`（8 位 `#AARRGGBB` 与 6 位 `#RRGGBB` 两种长度）；
+slot-view 的 code-behind 只有 `InitializeComponent()`。
 
 ---
 
@@ -98,4 +98,4 @@ DP 变更回调调 `UpdatePath()`，`UpdatePath` 里 `EnsureGeometry()` 后写 `
 | 名称解析只有 `FindName` 一条路、解析失败静默；改模板布局后要 `Refresh(UserControl)` | 同上 §二·L4 与 §四·P5 |
 | 缩放的 `DispatcherQueuePriority` 档位表与"落地前重校验" | 同上 §二·L6（模板不实现，只在模板里被消费） |
 | 滚轮方向与缩放提交顺序 | `memory/modules/WorkflowSystem/extension.md` §3.9 |
-| 人面向的"怎么用这套模板" | `skills/veloxdev-create-workflow/references/gui/winui.md` 的 `## Item templates` |
+| 人面向的"怎么用这套模板" | `skills/veloxdev-create-workflow/references/practices/gui/winui.md` 的 `## Item templates` |

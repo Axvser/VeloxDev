@@ -1,65 +1,39 @@
-﻿# 几何工具：移动/定位/缩放与绘图不一致的那些坑
+﻿# 几何工具：移动/定位/缩放与绘图不一致
 
-> 锚点/缩放/槽位测量的**机制**在
-> [`WorkflowSystem/architecture.md`](../WorkflowSystem/architecture.md) §关于 Anchor 与
-> [`WorkflowSystem/extension.md`](../WorkflowSystem/extension.md)（第 5/7 条）。
+> 锚点/缩放/槽位测量机制见 [`WorkflowSystem/architecture.md`](../WorkflowSystem/architecture.md) 与 [`WorkflowSystem/extension.md`](../WorkflowSystem/extension.md)。
 
 ---
 
-## 一、两条移动路径，与「不要读回来再写回去」这条铁律
+## 一、移动路径与「不要读回来再写回去」
 
 | | 人类拖拽 | Agent 工具 |
 |---|---|---|
-| 派发的命令 | **`MoveCommand` + `Offset` 增量**（七家适配器的 `WorkflowNodeDragBehavior`，如 WPF `WorkflowSystem/AttachedBehaviors/WorkflowNodeDragBehavior.cs` 的 `OnMouseMove`） | `MoveNode` 也派发 `MoveCommand`（世界位移），**不**用 `SetAnchorCommand` + 自算绝对锚点 |
-| 增量语义 | 视图空间增量，由 `StandardMove` 按 `Scale` 换算 | 无 |
+| 派发命令 | `MoveCommand` + `Offset` 增量（七家适配器的 `WorkflowNodeDragBehavior`，如 WPF `WorkflowSystem/AttachedBehaviors/WorkflowNodeDragBehavior.cs` 的 `OnMouseMove`） | `WorkflowAgentToolkit.MoveNode` 同样派发 `MoveCommand`（世界位移），不用 `SetAnchorCommand` + 自算绝对锚点 |
+| 增量语义 | 视图空间增量，由 `StandardMove` 按 `Scale` 换算 | 同左 |
 
-**铁律：`node.Anchor` 的 getter 返回的是被画布 `Scale` 坍缩过的值**（`NodeDefaultViewModel.Anchor` 的 getter
-→ `Anchor.Collapse`），而 setter 把入参**当世界坐标直接存**。所以
-`new Anchor(node.Anchor.H + dx, …)` 再交给 `SetAnchorCommand` 是一个**读-改-写陷阱**：
-画布不是 1:1 时落点就错，越移越偏。**缩放越大错得越多，而这正是 agent 摆几十个节点时的状态**（要看全图必然缩小）。
-`Anchor.Collapse` 只缩 H/V、**保留 `Layer`**，所以读 `Layer` 是安全的。
+**`node.Anchor` getter 返回被画布 `Scale` 坍缩过的值**（`NodeDefaultViewModel.Anchor` getter → `Anchor.Collapse`），setter 把入参当世界坐标直接存。`new Anchor(node.Anchor.H + dx, …)` 再交给 `SetAnchorCommand` 是读-改-写陷阱：画布非 1:1 时落点偏移，缩放越小偏差越大。`Anchor.Collapse` 只缩 H/V、保留 `Layer`，读 `Layer` 安全。
 
-⇒ **相对移动一律用 `MoveCommand(new Offset(dx,dy))`**：它与拖拽是同一条代码路径，缩放换算、`Layer` 保留、
-`MarkDirty()` 全部自动继承。这条已由
-`Agent/Workflow/Functions/Toolkit/WorkflowAgentToolkit.Main.cs` 的 `MoveNode` 落实，
-回归测试是 `NodeGeometryToolTests.MoveNode_LandsWhereADragWould_AtANonUnitScale`（两个节点、`Scale = 0.5`、
-一个用工具移、一个直接 `MoveCommand`，断言**世界位移相等**）。
-
-> ⚠ 工具的 `[Description]` 若写「Mirrors GUI node-drag: dispatches `SetAnchorCommand`」就与事实不符
->（拖拽从不派发 `SetAnchorCommand`）；模型是照着描述做决策的。
+⇒ 相对移动用 `MoveCommand(new Offset(dx,dy))`：与拖拽同一代码路径，缩放换算、`Layer` 保留、`MarkDirty()` 自动继承。回归测试 `NodeGeometryToolTests.MoveNode_LandsWhereADragWould_AtANonUnitScale`（两个节点、`Scale = 0.5`、一个用工具移、一个直接 `MoveCommand`，断言世界位移相等）。
 
 ## 二、`SetNodePosition` 的层：省略 ≠ 置零
 
-`layer` 参数是 `int? layer = null`（不是 `int layer = 0`），省略即**保留当前层**。默认 0 会把
-`Panel.ZIndex`（模板绑 `Anchor.Layer`）每次绝对定位都清零 —— 节点堆叠顺序被静默打乱，看起来像渲染故障。
+`layer` 参数是 `int? layer = null`（不是 `int layer = 0`），省略保留当前层（`n.Anchor.Layer`）。回归 `NodeGeometryToolTests.SetNodePosition_WithoutALayerKeepsTheExistingOne`。
 
-## 三、连线画在**槽位锚点**之间，而槽位锚点由视图层测量
+## 三、连线画在槽位锚点之间，槽位锚点由视图层测量
 
-- 连线模板直接绑 `Sender.Anchor.Horizontal` / `Receiver.Anchor.Horizontal`（
-  `Src/Templates/VeloxDev.WPF.Templates/working/content/workflow-tree-view/TemplateClass.xaml` 的 `LinkTemplate`）——
-  **link 自己不存坐标、不缓存**，端点就是两个 slot 的锚点。
-- slot 锚点**不是 Core 算的**：标记类适配器由 `WorkflowSlotLayoutBehavior` 量出来（用
-  `WorkflowSurfaceMath` 的三个函数之一）；WinForms 的 `WorkflowSlotLayoutBehavior` 把命名部件中心换算到坐标宿主（默认最近的视觉 `Canvas`）后写 `Anchor`。所以**任何程序化的几何改动都必须让平台重算**，否则节点卡片动了、线还停在旧端点。
-- 重算的触发是**反应式**的：节点 `Anchor`/`Size` 的 `PropertyChanged` + 框架布局事件（WPF
-  `WorkflowSlotLayoutBehavior` 的 `OnLayoutUpdated` / `OnSizeChanged` / `OnNodePropertyChanged`，监听的属性名集合由 `SlotPropertyNames` 维护，含 `"Anchor"`/`"Size"`）。
-- **`RefreshSlotAnchors(node)` 就是那个「重新发一次通知」的推手**（非变更、不产生 undo，`WorkflowAgentToolkit.RefreshSlotAnchors`）。
-  调用点是**槽位形状类**工具（`PatchNodeProperties` / `PatchComponentById` / `ExecuteCommandOnNode` / `ExecuteCommandById` / `SetEnumSlotChannel`）与 `MoveNode` / `SetNodePosition` / `ResizeNode`。
-  **新加几何工具时也要调它** —— 漏调就是「卡片动了、线还停在旧端点」。
+- 连线模板直接绑 `Sender.Anchor.Horizontal` / `Vertical` 与 `Receiver.Anchor.Horizontal` / `Vertical`（`Src/Templates/VeloxDev.WPF.Templates/working/content/workflow-tree-view/TemplateClass.xaml` 的 `LinkTemplate`）；link 不存坐标、不缓存，端点是两个 slot 的锚点。
+- slot 锚点不是 Core 算的：标记类适配器由 `WorkflowSlotLayoutBehavior` 量出（用 `WorkflowSurfaceMath` 的函数）；WinForms 的 `WorkflowSlotLayoutBehavior` 把命名部件中心换算到坐标宿主（默认最近的视觉 `Canvas`）后写 `Anchor`。任何程序化几何改动都要让平台重算；漏调表现为节点卡片动了、线停在旧端点。
+- 重算触发是反应式：节点 `Anchor` / `Size` 的 `PropertyChanged` 与框架布局事件（WPF `WorkflowSlotLayoutBehavior` 的 `OnLayoutUpdated` / `OnSizeChanged` / `OnNodePropertyChanged`，监听属性集由 `WatchedPropertyNames` 维护，含 `"Anchor"` / `"Size"`）。
+- `RefreshSlotAnchors(node)` 重新触发 `Anchor` / `Size` 的 `PropertyChanged`（非变更、不产生 undo，`WorkflowAgentToolkit.Composite.cs`）。调用点：`MoveNode` / `SetNodePosition` / `ResizeNode` 直接调；槽位形状类工具（`PatchNodeProperties` / `PatchComponentById` / `ExecuteCommandOnNode` / `ExecuteCommandById` / `SetEnumSlotChannel`）走 `RefreshSlotAnchorsIfEnumSlotNode`（仅 `HasSlotEnumerator(node)` 时触发）。
 
-### 已知的洞里还剩什么（未证实）
+### 仍存在的限制（未证实）
 
-- **MAUI 与 Razor 的重测是从指针事件里驱动的**（MAUI `WorkflowNodeDragBehavior` 的 `OnPlatformPointerMoved` / `OnPanUpdated` 调
-  `WorkflowSlotLayoutBehavior.Refresh`；Razor 由 JS 的 `veloxdev-node-drag-move` 事件驱动），
-  **程序化写入结构上到不了那条路**。Razor 另有 `MutationObserver` 兜底。
-- 「被虚拟化掉的节点重新实体化时会不会重测」**没有找到证据**（WPF 侧有 `Loaded`/`DataContextChanged` 触发，
-  看上去覆盖，但未实测）。
-- 复现时先确认使用者用的是哪一家适配器 —— 不同家结论不同。
+- **MAUI 与 Razor 的重测由指针事件驱动**（MAUI `WorkflowNodeDragBehavior` 的 `OnPlatformPointerMoved` / `OnPanUpdated` 调 `WorkflowSlotLayoutBehavior.Refresh`；Razor 由 JS 的 `veloxdev-node-drag-move` 事件驱动），程序化写入到不了那条路。Razor 另有 `MutationObserver` 兜底。
+- 「被虚拟化掉的节点重新实体化时是否重测」没有证据；WPF 侧由 `Loaded` / `DataContextChanged` 触发，未实测。
+- 复现时先确认使用者用的是哪一家适配器。
 
 ## 四、布局工具与布局引擎
 
-`WorkflowAgentToolkit` 在 `WorkflowToolCategory.Layout` 下只注册 `ArrangeLayout()` 一件（`Modify`）：直接调用 `Tree.Arrange(new WorkflowLayoutOptions())`，一次 undoable action 写回全部锚点，并返回 `applied/appliedCount/skipped/changedCount/totalPlacements/cost/bounds/diagnostics`。布局算法、默认选项与结果模型归 Core，AI 面不提供求解器探针或调参入口。
+`WorkflowAgentToolkit` 在 `WorkflowToolCategory.Layout` 下只注册 `ArrangeLayout()`（`Modify`）：调用 `Tree.Arrange(new WorkflowLayoutOptions())`，一次 undoable action 写回全部锚点，返回 `applied/appliedCount/skipped/changedCount/totalPlacements/cost/bounds/diagnostics`。布局算法、默认选项与结果模型归 Core，AI 面不提供求解器探针或调参入口。
 
-布局引擎在 `Src/Core/VeloxDev.Core/WorkflowSystem/Layout/`：`HierarchyAlignmentStage` + `TileSeparationStage`，
-经 `IWorkflowLayoutSolver` 注入；数据流与扩展点见 `memory/modules/WorkflowSystem/layout.md`。
-
-库不携带内置布局技能文档；模型通过唯一的 `ArrangeLayout` 使用宿主注册的 solver。
+布局引擎在 `Src/Core/VeloxDev.Core/WorkflowSystem/Layout/`：`HierarchyAlignmentStage` + `TileSeparationStage`，经 `IWorkflowLayoutSolver` 注入；数据流与扩展点见 `memory/modules/WorkflowSystem/layout.md`。模型通过 `ArrangeLayout` 使用宿主注册的 solver。

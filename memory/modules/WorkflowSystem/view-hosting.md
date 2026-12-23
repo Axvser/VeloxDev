@@ -28,8 +28,8 @@
 
 | 文件 | 类型 | 职责 |
 |---|---|---|
-| `ViewHostCore.cs` | `ViewHostCore<THost,TView,TItem,TPriorityCore>`（abstract） | 只组合全部契约、提供默认策略（3/批、不限回收、z=0、无测量、主池管连线、无诊断）；平台差异全在层里 |
-| `ViewPool.cs` | `ViewPoolCore<...>`（abstract）+ `ViewPool<...>`（sealed） | 池、active、pending、批循环、Reset/Replace、unsupported 类型缓存、失败隔离 |
+| `ViewHostCore.Generic.cs` | `ViewHostCore<THost,TView,TItem,TPriorityCore>`（abstract） | 只组合全部契约、提供默认策略（3/批、不限回收、z=0、无测量、主池管连线、无诊断）；平台差异全在层里 |
+| `ViewPoolCore.Generic.cs` / `ViewPool.Generic.cs` | `ViewPoolCore<...>`（abstract）+ `ViewPool<...>`（sealed） | 池、active、pending、批循环、Reset/Replace、unsupported 类型缓存、失败隔离 |
 | `ViewSourcePipelineCore.cs` | `ViewSourcePipelineCore<THost,TView,TItem,TPriorityCore,TFactory,TContainer,TArranger,TScheduler,TDiagnostics>` | **泛型组合根**：闭合全部层与策略实例，创建 pool；适配器继承它给出自己的 `ViewSourcePipeline` |
 | `AdaptiveViewPoolPolicy.cs` | `AdaptiveViewPoolPolicy`（实现 `IViewPoolPolicy` + `IViewBatchFeedback`） | 用平滑吞吐估算每批能物化多少；pending 按 256 / 1024 两档取 8 / 12 / 16ms 预算；批大小有 1.25× / 0.8× 迟滞；参数来自 `Options`，`FromOptions` 可替换整套策略 |
 | `ViewPoolOptions.cs` | `ViewPoolOptions`（`[Serializable]`） | 描述/存储/替换自适应策略：初始批大小与预算、上下限、吞吐初值、pending 两档阈值与三档预算、平滑权重、增长/收缩迟滞、回收上限；`Normalize()` 夹取非法值 |
@@ -49,7 +49,7 @@
 | `ViewMeasureHost.cs` | `ViewMeasureHost` | no-op（布局 pass 自己量） |
 | `ViewSourcePipeline.cs` | `ViewSourcePipeline` | 继承 `ViewSourcePipelineCore<Panel,Control,IWorkflowComponent,DispatcherPriority,...>`，组合全部层 |
 
-入口是 `Src/Adapters/VeloxDev.WinForms/WorkflowSystem/AttachedBehaviors/ViewPool.cs` 的附着属性 `ViewPool.ItemsSource` / `ViewPool.TemplateSelector`；它只创建/销毁 `ViewSourcePipeline`。
+适配器入口是 `Src/Adapters/VeloxDev.<平台>/WorkflowSystem/AttachedBehaviors/ViewPool.cs` 的附着属性 `ViewPool.ItemsSource` / `ViewPool.TemplateSelector`；它只创建/销毁 `ViewSourcePipeline`。
 
 **其余五家**（WPF / WinUI / MAUI / Jalium / WinForms；路径均为 `Src/Adapters/VeloxDev.<GUI>/WorkflowSystem/ViewHosting/`，同样是那组层与 `ViewSourcePipeline`，默认 `AdaptiveViewPoolPolicy`）：
 
@@ -113,7 +113,7 @@ Scheduler.Schedule(batch, BatchPriority)     ← 必须排队，不能 inline
 
 - 默认策略是 Core 的 `AdaptiveViewPoolPolicy`（参数见 §一）；`BatchPriority = DispatcherPriority.Background`。
 - 容器回收不摘树：`Deactivate` 清 `DataContext` 并 `IsVisible=false`；`Detach` 为空。
-- 引擎处理 `Replace`。
+- `ViewPoolCore` 处理 `Replace`。
 - `ViewPool` 在 `DetachedFromVisualTree` 时 `Dispose` system；换源/换模板时先摘旧处理器再重建。
 
 ---
@@ -141,19 +141,7 @@ Scheduler.Schedule(batch, BatchPriority)     ← 必须排队，不能 inline
 - 一次只跑一家，别并行驱动多个 UI 进程；WinUI / MAUI 独立宿主直接运行产物，不经过 `dotnet run`。
 - Razor 的 2000 节点 / 3000 连线 / 20 步场景（`HtmlRenderer`，`InProcessEmitToolchain`，依赖图 `-p:Optimize=true`）：Initial 约 0.36 ms / 0.04 MB；每个视口步约 0.88 ms / 0.15 MB。`ViewPool` 的 `OnCollectionChanged` 只排队一次 `Task.Yield` 后的快照 + `StateHasChanged`，不为虚拟化发出的每个 Add/Remove 重渲染。它量的是 renderer 构造渲染树 + 静态 HTML，不含 Blazor 的 DOM patch/JS transport，也不是窗口布局；节点模板比 demo 轻；只能同 Razor 自身前后比。BDN optimizer validator 保持开启，依赖未优化时拒绝运行。`--probe` 验证 renderer 重渲染了真实 `ViewPool`。
 
-**Avalonia 的测量口径**（16 核 Windows、.NET 10.0.12、2000 节点 / 3000 条本地连线、视口 1200×800、20 步、5 轮、自适应策略；节点=Border+Text，连线=1×1 占位，因此是**管线下限**，不是完整 demo 视图的性能）：正常视口约 180–280 个可见项；全量是一次性物化 5001 个视图的最坏情况。
-
-**五家完整矩阵**（同一台 16 核 Windows、.NET 10.0.12、2000/3000、1200×800、20 步、5 轮、自适应；中位 ms，Full 分配 MB）。WinForms 也走这条 Core 管线，但它的视觉后端由 `WinFormsViewPoolBenchmarks` 单独度量，未并入本表：
-
-| 适配器 | Initial | Scroll step | Full | Full 分配 |
-|---|---:|---:|---:|---:|
-| Avalonia | 12.28 | 11.98 | 232.52 | 61.8 |
-| WPF | 9.38 | 4.22 | 262.26 | 43.9 |
-| Jalium | 3.38 | 1.00 | 302.70 | 66.3 |
-| WinUI | 29379 | 107.2 | 226270 | 2453 |
-| MAUI | 286.46 | 37.54 | 5070.75 | 357.0 |
-
-MAUI 的 Active 只到 2000/5001，是 overlay 把连线挡在主池外；它的 Full 不能与另外四家按视图数直接横比。WinUI 行量的是发布模板（demo NodeView / SlotView），Initial 含每轮 reset 后从 5001 视图回落的代价；其余四家仍是最小模板的管线下限，不可横比。Jalium 行是 26.10.x + 迁移前适配器的数字；26.11.1 的 Full 退化见 [adapters/jalium.md](adapters/jalium.md) §4.y。
+**度量口径**（16 核 Windows、.NET 10.0.12、2000 节点 / 3000 连线、视口 1200×800、20 步、5 轮、自适应策略）：节点=Border+Text、连线=1×1 占位时量到的是**管线下限**，正常视口约 180–280 个可见项，Full 是一次性物化 5001 个视图的最坏情况。MAUI 的 overlay 把连线挡在主池外（Active 只到 2000/5001），Full 不能与另外几家按视图数直接横比；WinUI 宿主量的是发布模板，Initial 含每轮 reset 后从 5001 视图回落的代价；WinForms 的视觉后端由 `WinFormsViewPoolBenchmarks` 单独度量。
 
 当前管线的关键成本控制：pending 用 `Queue + HashSet`（增删查 O(1)，移除后留下 tombstone 由出队时跳过）；Avalonia `ViewContainer` 用引用比较 `HashSet<Control>`（`_attached`）做挂载去重；`LinkLayer.IsActive=false` 时完全跳过整集枚举；每批受池策略的批上限与时间预算双重限制。
 
@@ -169,5 +157,4 @@ Razor 的 `ViewPool` 组件**不接** `ViewSourcePipelineCore`：
 
 ## 八、测试锚点
 
-- `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/ViewPoolTests.cs`：用 `FakeScene` 组合全部层，覆盖分批、按类型复用、Reset、缺模板缓存、单项失败隔离、Dispose、调度被拒与重试；另覆盖 `LinkLayer.IsActive` / `Handles` 跳过主池、`LayerPolicy`/`MeasureHost` 被调用、回收上限生效。
-- `Src/Test/Headless/VeloxDev.Avalonia.Headless.Tests/Tests/ViewPoolHeadlessTests.cs`：`ViewPool` 把可见项变成子视图、移除后保留并隐藏；无选择器走面板 `DataTemplates`；换 TemplateSelector 不重复挂 Detach 处理器。
+`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/ViewPoolTests.cs`（用 `FakeScene` 组合全部层）、`Src/Test/Headless/VeloxDev.Avalonia.Headless.Tests/Tests/ViewPoolHeadlessTests.cs`（Avalonia `ViewPool`）。

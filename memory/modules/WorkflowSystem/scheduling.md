@@ -5,7 +5,7 @@
 
 ## 一、它解决的问题
 
-插槽锚点的写回触发点分散在多个平台事件里（整树布局 pass、尺寸变化、模型属性变化、绑定上下文变化）。Core 按树合并这些请求：同一棵树的节点共用一个批次，适配器只提供「把 `Flush` 投递到本平台 UI 线程」这一个委托。
+插槽锚点的写回触发点分散在整树布局 pass、尺寸变化、模型属性变化、绑定上下文变化里。Core 按树合并这些请求；适配器只提供一个投递委托。
 
 ## 二、API 与不变量
 
@@ -51,7 +51,7 @@
 - **`Flush` 先清队再执行**：不要改成「执行完再清」。同步过程中写 `slot.Anchor` 会触发下游属性通知，执行完再清会把那一轮新请求一起吞掉。
 - **指纹里的插槽数必须和测量同一口径**：枚举项要数**已实例化的容器**（`ContainerFromIndex` 非空），不是 `ItemCount`。数逻辑项会得到一个「看着完整、实际一个容器都没生成」的指纹，那一趟被当成测过就再也不会重试，锚点停在 `NaN`，连线整条不画。七家的具体数法与认证规则见 [pipelines.md](pipelines.md) §槽位测量。
 - **指纹里还要带槽位签名**（`WorkflowLayoutStamp.Capture` 的 `slotSignature`，由两部分组成）：`Node.Slots` 的引用身份哈希，覆盖选择器换一套数量相同的槽位；以及 `ISlotPartIdentityLocator.ComputeSlotIdentity` 的已实现控件身份哈希，覆盖同一模型槽位换一批容器。缺前者，新槽位停在 `NaN`、连线隐藏到下一次拖动（`SlotContainerSwap_WithTheSameCount_ReMeasuresTheNewSlots`）；缺后者，旧锚点有限、连线画在旧位置（`SlotContainerRebuild_ForTheSameSlots_ReMeasuresTheSentinels`）。两者都按引用身份、无分配；未实现可选接口的适配器退回只数数量。
-- **泵的重投失败必须就地兜底**：`ViewBatchPump` 在低优先级让帧的重投被拒（调度器关闭）时同步跑完剩余批再复位；丢下 `pending` 会让池的 `scheduled` 旗标悬挂，剩余视图永远不物化。`ViewBatchPumpTests` 钉住「拒绝即内联」与复位后可再排。
+- **泵的重投失败必须就地兜底**：`ViewBatchPump` 在低优先级让帧的重投被拒（调度器关闭）时同步跑完剩余批再复位，否则 `pending` 让池的 `scheduled` 旗标悬挂，剩余视图永远不物化。`ViewBatchPumpTests` 钉住「拒绝即内联」与复位后可再排。
 - **`ISlotPartVisibility` 是可选能力接口**：七家的 slot part 都实现它（Razor 的 JS 只送已排版部件，`IsVisible` 恒 true）；未实现该接口的部件按可见处理。认证规则见 §二。
 - **`CountSlots` 只数「找没找到」**（命名端口看 `FindName`、枚举项看已实例化的容器），不看 `IsMeasured`；`IsMeasured` 由 `MeasureParts` 单独用于认证。
 - **测试锚点**：`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/WorkflowLayoutBatchTests.cs`（合并、指纹、认证、投递失败、执行中再请求、空趟不锁死）、`SlotLayoutPipelineCoreTests.cs`（未实例化必须重试、稳态不空转）与 `ViewBatchPumpTests.cs`（重投拒绝内联、复位）；七家无头套件的 `SlotLayout*` / `SurfaceContract*` 用例验证锚点能写回。

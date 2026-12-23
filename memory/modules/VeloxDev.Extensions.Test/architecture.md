@@ -1,76 +1,58 @@
 ﻿# VeloxDev.Extensions.Test — 架构
 
 > 代码：`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/`（不含 `bin/`、`obj/`、`TestResults/`）。
-> 被测：`Src/Extensions/VeloxDev.Extensions.Agent/`（AI 工具面，命名空间 `VeloxDev.AI.*`）
-> 姊妹模块：`memory/modules/VeloxDev.Core.Test/`。两者只共享「逐字相同的一行并行设置」，其余差异很大 —— 见 §六那张对照表。
+> 被测：`Src/Extensions/VeloxDev.Extensions.Agent/`（AI 工具面）、`VeloxDev.Extensions.Execution`、`VeloxDev.Extensions.DependencyInjection`、`VeloxDev.Core` 与 `Examples/Workflow/Common/Lib/`。项目不引用任何 GUI 适配器。
+> 姊妹模块：`memory/modules/VeloxDev.Core.Test/`。两者都引生成器、都用 MSTest 方法级并行；差异见 §六。
 
 ---
 
 ## 一、这是什么、不解决什么
 
-**是什么。** `VeloxDev.Extensions.Agent`（Agent / MCP / Skills / 管线 / 工作流工具函数）的**纯逻辑**测试宿主。它同时是**整个仓库里唯一引用 `Examples/Workflow/Common/Lib/Lib.csproj` 的测试项目**（`VeloxDev.Extensions.Test.csproj` 的 `ProjectReference`）。
+**是什么。** 扩展层与 demo 共享层的纯逻辑测试宿主：Agent / MCP / Skills / 子代理 / 管线 / 工作流工具函数 / 序列化 / demo 无头会话。不连真模型、不连真 MCP 服务器（网络只用于构造选项对象，URL 用 `example.com` / `.invalid` / `localhost`）。测试项目的 `Examples/` 目录下 `AgentTranscriptTests.cs` 在这里（本项目引 `Examples/Workflow/Common/Lib/Lib.csproj`；`VeloxDev.Cli.Test` 也引用 `Lib`，但这里守的是 `TreeViewModel` 的面板契约）。
 
-**不是什么：**
+**它守的契约**：结构化模型（`AgentMessageViewModel` / `AgentMessageRole`）与 `TreeViewModel.AgentLog` / `ConversationMarkdown` 的映射。当前面板绑定的是 `TreeViewModel.AgentLog`（`ObservableCollection<string>`，来自 `AgentTranscript.ToPlainTextLines()`），Avalonia 绑 `ConversationMarkdown`（来自 `ToMarkdown()`）；没有面板绑定 `AgentMessageViewModel`，也没有地方按 `AgentMessageRole` 分支。`AgentMessages` 是保留给逐角色宿主的第三条形状，`AgentMessageRole` 加成员不会改变任何现有界面。
 
-| 你以为在这里 | 其实在哪 |
-|---|---|
-| 真调模型 / 真连 MCP 服务器 | **没有**。网络只用于**构造选项对象**：URL 只用 `example.com` / `.invalid` / `localhost` |
-| 验七家面板的渲染 | `Examples/*/Agent/*` 的 demo 面板。本模块守住的是**共享层自己的契约**（`AgentLog` 的行数/前缀、`ConversationMarkdown` 的形状、结构化模型映射），**不是面板渲染** —— 没有面板绑 `AgentMessageViewModel`，见 §一 |
-| 验 Workflow 的 GUI / 缩放 | 姊妹模块 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/` |
-| 验 Core 的过渡 / 时钟 / 主题 | 姊妹模块 |
+**不是**：平台面板渲染、Workflow 的 GUI 缩放、MCP 真握手、模型行为稳定性；这些归 demo / 适配器无头套件 / 端点。
 
-`Examples/AgentTranscriptTests.cs` 只能放在这里：只有本项目引了 `Lib`，守 `Lib` 契约的测试别无去处。（它的 `using` 是 `Demo.ViewModels` —— 命名空间来自 `Lib`，不是本模块的。）
-
-**它守的是**结构化模型（`AgentMessageViewModel` / `AgentMessageRole`）与 `TreeViewModel` 的 `AgentLog` / `ConversationMarkdown` 之间的契约，**不是「七个平台面板的渲染」**。全仓核对（`.axaml` / `.xaml` / `.razor` / `.cs` 逐类搜）：**没有任何面板绑定 `AgentMessageViewModel`，也没有任何地方按 `AgentMessageRole` 分支**。七个面板实际绑的是 `TreeViewModel.AgentLog`（`ObservableCollection<string>`，来自 `AgentTranscript.ToPlainTextLines()`），Avalonia 例外，绑 `ConversationMarkdown`（来自 `ToMarkdown()`）。
-
-后果两面：
-
-- `AgentMessages` 这条结构化列表在实跑路径上近乎空集 —— 它是**第三条形状**，为「想要逐角色渲染的宿主」保留着。往 `AgentMessageRole` 加成员（如 `Reasoning`）**不会改变任何界面**。
-- 因此这里的断言是**唯一的守卫**：静默改动会打断面板与共享层的契约，**而不会打断构建**，且没有任何像素能替你发现它。
+**它守的其余行为**：
+- 工作流模型与序列化：生成类型往返、世界坐标 Anchor/Size、LinksMap 嵌套容器、编译图/检查点、归档特性与诊断、目录/全局名解析；`Serialization/Golden/` 有 `tree.json` / `slot-enumerator.json` / `canvas-layout.json` / `compiled-graph.json`，其中 `tree.json` 没有连接，`LinksMap` 读法由 `DemoTreeRoundTripTests` 与 `WorkflowSerializationTests.TreeWithAConnection_RoundTripsItsLinksMap` 守。
+- Agent 工具面：`ArrangeLayout` 走 `Tree.Arrange` 与注册的 `IWorkflowLayoutSolver`（`LayoutToolTests`）；工具经公共 `scope.ProvideTools()` → `AIFunction.InvokeAsync` 调用（`WorkflowToolInvoker`；`WorkflowLifecycleFidelityTests` 注释点明不走私有反射）。
+- 子代理：派发、预算、能力授予、名册隔离、树面板、离线与门控实时用例。
+- MCP：参数切换、host-managed 拒绝、并发、生命周期（`McpParameterSwitchTests`、`McpSelfServiceTests`、`McpScopeConcurrencyTests` 等）。
 
 ---
 
-## 二、最大的一条不对称：本模块引了源生成器
+## 二、生成器引用与生成类型
 
-`VeloxDev.Extensions.Test.csproj` 的生成器引用组是「生成器不随 ProjectReference 传递」这条仓库通则的**唯一一处测试项目级复现**，且注释就写在旁边：
-
-```xml
-<!-- 本项目自己也用生成器特性，而 analyzer 不随 ProjectReference 传递。 -->
-<ProjectReference Include="...Generator.csproj" OutputItemType="Analyzer"
-                  ReferenceOutputAssembly="false" Condition="'$(Configuration)' == 'Debug'" />
-<PackageReference Include="VeloxDev.Core.Generator" Version="…"
-                  Condition="'$(Configuration)' != 'Debug'" />
-```
+`VeloxDev.Extensions.Test.csproj` 把分析器按配置分轨：Debug 走 `ProjectReference`（`OutputItemType="Analyzer"`、`ReferenceOutputAssembly="false"`），非 Debug 走 `PackageReference VeloxDev.Core.Generator`。项目引用 `VeloxDev.Extensions.Execution`、`VeloxDev.Extensions.Agent`、`VeloxDev.Extensions.DependencyInjection`、`VeloxDev.Core`、`Lib`。
 
 | | Debug | Release |
 |---|---|---|
-| 生成器来源 | 本地 `ProjectReference` | NuGet 包（csproj 的 `PackageReference`，不是本地版本） |
-| 本模块能用生成器 | ✅ | ✅，但用的是**已发布版** |
+| 生成器来源 | 本地 `VeloxDev.Core.Generator.csproj` | NuGet 包（版本以 csproj 为准） |
+| 本模块可用生成器 | ✅ | ✅，用已发布版 |
 
-后果分两层：
+`VeloxDev.Core.Test` 也引生成器（始终引本地源码并保留程序集引用，供直接驱动生成器诊断；两个测试项目都能声明生成类型。本模块的典型生成类型是 `Agent/Workflow/Functions/WorkflowSerializationTests.cs` 的 `TestEnumNode`（`[WorkflowBuilder.Node<NodeHelper<TestEnumNode>>]`、`[VeloxProperty]`、`OutputSlots.SetSelector(typeof(TestRouteKind))`）；`Agent/Workflow/Functions/` 下还有 `ComponentContextDiscoveryTests`、`MemberShapeProbeNode`、`PayloadHolderNode`、`ReachableEnumHolderNode`、`UnannotatedNode`、`ValidateWorkflowTests`、`SetEnumSlotCollectionTests` 等夹具，`Serialization/ArchiveAttributeTests.cs` 等也声明 `[VeloxProperty]` 字段。
 
-1. 姊妹模块 `VeloxDev.Core.Test` **没有**这组引用 → 那边写不出任何生成器类型。
-2. 本模块是**两个测试项目中唯一能声明生成类型的**：`Agent/Workflow/Functions/WorkflowSerializationTests.cs` 的 `TestEnumNode`（`enum TestRouteKind`、`[WorkflowBuilder.Node<NodeHelper<TestEnumNode>>]`、`[VeloxProperty] partial` 属性 + 构造函数里的 `OutputSlots.SetSelector(typeof(TestRouteKind))`）是全仓库测试项目里**唯一**一处生成类型。
-
-同一文件里的 `TreeZoomedBeforeSave_NodesVisibleAfterRoundTrip` 和 `TreeZoomedBeforeSave_NodeDefaultViewModel_KeepsAnchorAndSize` 是这条通道唯一的价值证明：断言保存进 JSON 的是**世界**坐标 Anchor，且 getter 在加载后恰好折叠一次。
+`WorkflowSerializationTests` 覆盖：枚举选择器类型往返（`TreeWithEnumNode_RoundTripsSelectorType`）、视口偏移不被 `Layout.UpdateCommand` 清掉（`TreeWithAViewport_RoundTripsItsViewportOffset`）、`LinksMap` 嵌套容器（`TreeWithAConnection_RoundTripsItsLinksMap`）、缩放后保存的世界坐标 Anchor/Size（`TreeZoomedBeforeSave_NodesVisibleAfterRoundTrip` 与 `TreeZoomedBeforeSave_NodeDefaultViewModel_KeepsAnchorAndSize`）、以及 `SerializeWorkflow` → `LoadWorkflow` 的 Agent 工具往返（`AgentTools_RoundTripTheWholeTree`）。
 
 ---
 
-## 三、测试替身（同样没有 mock 库）
+## 三、测试替身与辅助
 
-csproj 的 `PackageReference` 只有 MSTest / Newtonsoft.Json / coverlet 这几项，外加生成器那条（Debug 走 `ProjectReference`、Release 走 `PackageReference`）。
-
-| 替身 | 在哪 | 顶替什么 |
+| 替身 / 辅助 | 在哪 | 顶替 / 作用 |
 |---|---|---|
-| `ScriptedChatClient` | `Agent/Pipelines/AgentPipelineTests.cs` 的 `ScriptedChatClient` | 手写的 `IChatClient`，重放固定流。类注释写明它证明的是「管线怎么处理模型输出」，**不是**「某个模型会不会产出推理」—— 后者的所有者是端点，不是这里 |
-| `SingleThreadContext : SynchronizationContext, IDisposable` | `Agent/Workflow/Functions/ToolThreadAffinityTests.cs` 的 `SingleThreadContext` | 专用线程 + 真 `BlockingCollection` 队列；断言线程 id 在进入 / await 后 / 返回时不变 |
-| 手写 skill 目录 | `Agent/Skills/SkillScopeTests.cs` 的临时目录夹具 | `%TEMP%\veloxdev-skill-tests\<guid>` 下写 `SKILL.md` |
-| `RecordingChatClient` / `OfflineAgent.RunOnce` | `Agent/Workflow/RecordingChatClient.cs` 的 `RecordingChatClient` / `RunOnce` | 记录型 `IChatClient`：跑一次真 agent，把 `ChatOptions.Tools` 的名字与所有系统文本录下来。用来断言**模型实际被喂了什么**，而不是「provider 说自己会喂什么」。**共享替身文件之一**（另一个是下面那个）—— 见 §六 |
-| `InstantChatClient` / `GateChatClient` / `ToolCallingChatClient` / `FaultingChatClient` / `CountingUIContext` / `SubAgentFixture` | `Agent/SubAgents/` 下各自的 `.cs` 文件 | 子代理专用的整套离线替身，一文件一个类型：立即答完 / 卡在 `TaskCompletionSource` 上等测试放行（并发、超时、取消全靠它）/ 第二轮往返时回一个指定名字的工具调用（于是轮询路径能离线穿过真 agent）/ 抛异常 / 记录线程 id 的 `SynchronizationContext` / 组装 `WorkflowAgentScope` + 父 `SubAgentScope` + 按名调工具的入口。**`GateChatClient.WaitForCalls` 与 `SubAgentFixture.WaitFor` 都是 `Thread.Sleep(5)` 轮询、超时 5000 ms**，所以在无 key 的机器上跑全量时它们会成为本模块唯一的真实等待（见 §四） |
+| `ScriptedChatClient` | `Agent/Pipelines/AgentPipelineTests.cs` 的私有类 | 手写 `IChatClient`，重放固定流；断言管线如何处理模型输出 |
+| `RecordingChatClient` / `OfflineAgent.RunOnce` | `Agent/Workflow/RecordingChatClient.cs` | 记录型 `IChatClient`：跑一轮真 agent，录下 `ChatOptions.Tools` 与所有系统文本；`RunOnce` 返回它 |
+| `SingleThreadContext` | `Agent/Workflow/Functions/ToolThreadAffinityTests.cs`；另有 `Agent/Dashboard/`、`Agent/MCP/`、`Agent/Skills/` 各自一份 | 专用线程 + 真队列，断言线程 id 跨 await 不变 |
+| `InstantChatClient` | `Agent/SubAgents/SubAgentDoubles.cs` | 立即答完的 `IChatClient` |
+| `GateChatClient` / `ToolCallingChatClient` / `FaultingChatClient` / `UsageChatClient` | `Agent/SubAgents/` 下各自 `.cs` | 阻塞到测试放行（并发/超时/取消） / 第一轮调工具 / 每轮失败 / 汇报 token 用量 |
+| `CountingUIContext` | `Agent/SubAgents/CountingUIContext.cs` | 带泵线程的 `SynchronizationContext`，记录回调在哪个线程跑 |
+| `SubAgentFixture` | `Agent/SubAgents/SubAgentFixture.cs` | 组装 `WorkflowAgentScope` + `SubAgentScope`；按 `SetSkills` → `SetMcps` → `SetTools` 的顺序装父配置，再挂子代理；`WaitFor` 以 `Thread.Sleep(5)` 轮询（默认 5000 ms） |
+| 探针组 | `Agent/SubAgents/SubAgentFixture.cs` 的静态方法 `SurfaceOf` / `FullSurfaceOf` / `SubAgentSurfaceOf` / `SkillSurfaceOf` / `McpSurfaceOf` / `CustomSurfaceOf` / `PromptOf` / `ProviderToolOf` / `SubAgentToolOf`，以及 `Invoke` / `InvokeOn` / `InvokeTool` / `Spawn` / `DescendantSubAgents` | 问「scope 实际提供哪些工具名 / 提示词 / provider 工具」，按具体 provider 类型分叉（`BuildContext()` 是各 provider 的 `internal`，基类没有） |
+| `SerializingContext` | `Agent/SubAgents/SubAgentBudgetTests.cs`、`Agent/SubAgents/SubAgentScopedToolTests.cs` 等私有类 | 给子代理后台运行提供串行 `SynchronizationContext` |
+| `TestSkillSource` | `Agent/TestSkillSource.cs` | 内嵌技能源，供 `SkillScopeTests` / `SubAgentLiveTests` 等使用 |
 
-`SubAgentFixture` 的构造器收 `client` / `factory` / `ui` / `maxToolCalls` / `maxDepth` / `spawnBudget` / `skills` / `mcp` / `customTools`，并在挂子代理**之前**按 `SetSkills` → `SetMcps` → `SetTools` 的顺序装到父 scope 上 —— 顺序是契约，窄化在 spawn 时读的是父**当时**的配置。同一文件里还有一组**探针**（不是替身，但只有这里能写）：`SurfaceOf` / `SubAgentSurfaceOf` / `SkillSurfaceOf` / `McpSurfaceOf` / `CustomSurfaceOf` / `PromptOf` / `ProviderToolOf` / `SubAgentToolOf`。前几个问的是「这个 scope **真正**提供哪些工具名」，后几个取出具体的 provider 工具与实际拼出的提示词 —— 于是「窄化」可以被断言在**孩子的真实能力面**上，而不是视图自己的记账上。**它们都是按具体 provider 类型分叉的 `switch`，不是对 `AIContextProvider` 的多态调用** —— `BuildContext()` 是各子系统 provider 自己的 `internal`，基类上没有。
-
-**工具是按公共注册路径调的，不是反射**：`Agent/Workflow/Functions/WorkflowLifecycleFidelityTests.cs` 的辅助方法注释写明走 `scope.ProvideTools()` → `AIFunction.InvokeAsync`，「the same route an AI host uses — not by reflecting into private methods」。
+`SubAgentFixture` 的构造参数：`client` / `factory` / `ui` / `maxToolCalls` / `maxDepth` / `spawnBudget` / `skills` / `mcp` / `customTools` / `language`。父配置必须早于子代理挂接；窄化在 spawn 时读父当时的配置。
 
 ---
 
@@ -78,160 +60,61 @@ csproj 的 `PackageReference` 只有 MSTest / Newtonsoft.Json / coverlet 这几�
 
 | 项 | 值 |
 |---|---|
-| 命令 | `dotnet test Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj` |
-| 门控用例 | 真模型用例集中在 `Agent/Workflow/AgentWorkflowLiveTests.cs` 与 `Agent/SubAgents/SubAgentLiveTests.cs`，由 `Agent/LiveModelGate.cs` 的 `VELOXDEV_LIVE` 决定是否执行；不设开关时全部 `Inconclusive` |
-| 布局集成 | `Agent/Workflow/Functions/LayoutToolTests.cs` 与 `Examples/DemoGraphTests.cs` 的 `Layout_FanInMergeSitsOnTheAnalyserGroupCentre` 覆盖单工具转发；`ArtifactToolTests.cs` 覆盖宿主产物目录/自定义 sink；`McpParameterSwitchTests.cs` / `McpSelfServiceTests.cs` 覆盖 host-managed 拒绝与差异返回 |
-| 布局工具 | `Agent/Workflow/Functions/LayoutToolTests.cs`：单工具 `ArrangeLayout` 走 `Tree.Arrange`、自定义 `IWorkflowLayoutSolver` 被调用且收到默认 options、Layout 类别只含 `ArrangeLayout` |
-| 覆盖率门槛 | `DevTools/core_coverage.ps1` 的 `Get-LineHits` 跳过 `obj/` 与 `*.g.cs` 源生成文件；源生成的 `AIContextTree` 访问器在上万行编译产物里大多未命中，与手写代码同算会把 Extensions 的读数压低十几个百分点 |
+| 命令 | `dotnet test Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj -c Debug` |
+| 门控用例 | `Agent/Workflow/AgentWorkflowLiveTests.cs` 与 `Agent/SubAgents/SubAgentLiveTests.cs`；`Agent/LiveModelGate.cs` 决定 |
+| 真模型开关 | `VELOXDEV_LIVE` 非空且非 `0` 才启用；凭据仍取 `API_KEY_DEEPSEEK`；不设开关时用例 `Assert.Inconclusive(LiveModelGate.Skipped)` |
+| 跑真模型用例 | `VELOXDEV_LIVE=1 dotnet test … --filter "FullyQualifiedName~LiveTests"` |
+| 默认套件 | 离线、确定、免费；`Src/Test/README.md` 记录这类不在默认套件里的验证 |
+| 覆盖率 | `DevTools/core_coverage.ps1` 的 `Get-LineHits` 跳过 `obj/` 与 `*.g.cs`；脚本把 `VeloxDev.Extensions.Agent` 与 `VeloxDev.Extensions.Execution` 的命中合并进 Extensions 读数 |
 
-### 真模型用例由 `VELOXDEV_LIVE` 开关决定
+**实时用例内容**：`AgentWorkflowLiveTests.ARealModel_ExtendsTheMergeNodesPorts` 验证模型从请求走到 `SetEnumSlotCollection` 并重塑端口；`SubAgentLiveTests` 覆盖模型是否会派发子代理、子代理执行并回传、能力窄化参数、任务标题与 token 计量。实时用例只在 `LiveModelGate.ClientOrNull()` 非 null 时运行。
 
-闸门统一在 `Agent/LiveModelGate.cs`：`VELOXDEV_LIVE` 非空且非 `0` 才跑，凭据仍取 `API_KEY_DEEPSEEK`，
-跳过文案一处。**不设开关 ⇒ 门控用例全部 `Inconclusive`**，默认套件因此确定、免费。
+**无 key 的机器**：`Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs` 的 `Install` 在 `API_KEY_DEEPSEEK` 缺失时直接返回，`Agent` / `Session` 保持 `null`；构造 `TreeViewModel` + `AgentHelper` 的测试照常跑。`SubAgentLiveTests` 等仍由 `VELOXDEV_LIVE` 门控。
 
-```bash
-VELOXDEV_LIVE=1 dotnet test … --filter "FullyQualifiedName~LiveTests"
-```
-
-跑法也记在 `Src/Test/README.md` 开篇（那一处列的是所有「不在默认测试里跑」的验证）。
-
-**为什么离线部分比姊妹模块快得多**：这里几乎没有真实时钟。全部真实等待只有三处：
-
-| 文件 | 用法 |
-|---|---|
-| `Agent/Workflow/Functions/ToolThreadAffinityTests.cs` | `RegisteredTool_StaysOnTheContextAcrossAnAwait` 里的 `await Task.Delay(1, ct)` |
-| `Agent/Workflow/Functions/WorkflowLifecycleFidelityTests.cs` | `WaitUntilAsync`：`Stopwatch` + `Task.Delay(5)` 轮询，`timeoutMs = 3000` |
-| `Agent/SubAgents/SubAgentDoubles.cs` | `WaitForCalls` / `WaitFor`：`Environment.TickCount64` + `Thread.Sleep(5)` 轮询，`timeoutMs = 5000` |
-
-前两处是「等一个后台线程把它做完」；子代理那两处是**「等一个孩子跑到某一步」**，形态更接近并发测试 —— 有 key 时门控用例真调模型，与它们并行的子代理测试各自在轮询自己的 `Thread.Sleep(5)`，整轮因此变慢。这直接决定了 §五。
-
-### 无 key 的机器
-
-`AgentHelper.Install` 在 `API_KEY_DEEPSEEK` 缺失时直接返回，`Agent`/`Session` 保持 `null`；构造 `TreeViewModel` + `AgentHelper` 的测试不再崩测试宿主。`SubAgentLiveTests` 等真模型用例仍由 `VELOXDEV_LIVE` 门控，缺 key 时 `Assert.Inconclusive`（MSTest 4.0.2 下报成**已跳过**）。
-**子代理那批测试集中在 `Agent/SubAgents/*.cs`**（含门控用例）。
+**并行**：`MSTestSettings.cs` 是 `[assembly: Parallelize(Scope = ExecutionScope.MethodLevel)]`。标记 `[DoNotParallelize]` 的当前有 `Agent/AgentTelemetryExtensionsTests.cs`、`Agent/Workflow/Functions/InspectionPagingTests.cs`、测试项目的 `Examples/` 目录下 `FullDemoDependencyInjectionTests.cs`、`Serialization/CompiledGraphModeSerializationTests.cs`。`AgentTelemetryExtensionsTests` 的类是进程级静态事件槽；`FullDemoDependencyInjectionTests` 影响 `WorkflowScopeDiagnostics`；`CompiledGraphModeSerializationTests` 与 `InspectionPagingTests` 也各自声明为不可并行。
 
 ---
 
-## 五、并行
+## 五、当前实现里的并发与边界
 
-与姊妹模块**逐字相同**的一行：
+### 子代理树：`SubAgentTreeViewModel`
 
-```
-Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/MSTestSettings.cs
-[assembly: Parallelize(Scope = ExecutionScope.MethodLevel)]
-```
+`SubAgentTreeViewModel.Rebuild`、`QueueRebuild`、`Drain`、`Dispose` 共用 `_rebuildGate`；`QueueRebuild` 在同一把锁下检查并置位 `_rebuildQueued`；`_ui` 为 null 或就是当前 `SynchronizationContext` 时直接 `Drain`，其余情况 `Post` 到 UI；`Fill` 产出新的 `ObservableCollection` 交给调用方，不原地修改已交给模板的集合。没有 UI 上下文时，父同时派发多个孩子仍串行化。回归用例 `SubAgentTreeViewModelTests.AStoppedChild_IsNotCountedAsAFailedOne`。
 
-但**全项目只有极少数 `[DoNotParallelize]`**（`Agent/AgentTelemetryExtensionsTests.cs` 是唯一先例；姊妹模块则多得多）。这个差异不是风格，是**结果**：本模块既没有进程级静态写入，也没有真实时钟断言，所以基本不需要摘出去。
+### `AIContextTreeRegistry.PathFor`
 
-子代理那一批把边界推近了一格：`SubAgentDoubles.cs` 的两处 `Thread.Sleep(5)` 轮询（`GateChatClient.WaitForCalls` / `SubAgentFixture.WaitFor`）带着 5000 ms 的墙钟超时，在满载的 CI 上是「真实时钟断言」的雏形。它今天仍然安全，因为超时只用来**把死锁变成失败**而不是断言性能 —— 一个卡住的 `GateChatClient` 会让测试红，而不会让它假绿。加到 `[DoNotParallelize]` 的门槛是「超时值本身成为断言对象」，不是「存在超时」。
+`PathFor` 先在 `_lock` 内取 `_fragments` 快照与 `_fragmentVersion`，在**锁外**调 `BuildTypeIndex`（读分片的 `TypeNames` 会触发目标程序集模块初始化器，初始化器里的 `RegisterFragment` / `RegisterAccessor` 要拿同一把 `_lock`；持锁构建会形成 ABBA），随后在 `_lock` 内按 `_fragmentVersion` 校验并发布；版本变化就重来。`AIContextTreePathForTests` / `AIContextTreeLockingTests` 以 `[DoNotParallelize]` 独占这次索引重建。
 
-### ⚠ 抖动：`SubAgentTreeViewModel` 的 `_ui == null`
+### 编译运行控制：`RuntimeContext` 与 `WorkflowAgentToolkit`
 
-`SubAgentTreeViewModelTests.AStoppedChild_IsNotCountedAsAFailedOne` 在方法级并行下会红：`tree.CompletedCount == 0` 而 `TotalCount == 2`（一个孩子无辜变红）；**隔离单跑全绿**，所以它是负载敏感的、只在方法级并行下出现。
-
-根因不在断言，在 `SubAgentTreeViewModel`：`_ui == null`（每个测试、任何无头宿主）时那条「一切都在绑定的线程上」的假设**静默退化成了「完全没有串行化」**，而一次扇出（父同时开两个孩子）按构造就是两个线程同时进 `Fill` 改同一个 `ObservableCollection`。更阴的是它**不在这里被观察** —— 抛出的异常来自 `Finish` 内部的 `PropertyChanged` 处理器，而 `Finish` 活在 `RunAsync` 的 `try` 里，于是被**当成那个孩子自己的失败原因**记账。所以它表现为「孩子失败」，而不是「面板坏了」。
-
-修法是给 `Rebuild` / `QueueRebuild` / `Drain` / `Dispose` 四处加同一把 `_rebuildGate`（`QueueRebuild` 在**同一把锁下**检查并置位 `_rebuildQueued`，否则两个线程会同时看到未排队、同时排队，合并就什么也没保证）。细节写在 `memory/modules/VeloxDev.Extensions.Agent/sub-agents.md` §八。
-
-这条抖动**不是**并行度太大造成的：摘掉并行只是掩盖，共享状态已加锁。
-
-### ⚠ `AIContextTreeRegistry.PathFor` 的 ABBA 死锁
-
-**症状**：**测试主机挂起**（不是断言失败、也不是崩溃），只在两个**只读**用例同时跑时出现。最小复现是一对：
-
-```
-dotnet vstest <test dll> --TestCaseFilter:"FullyQualifiedName~EveryWorkflowBuilder|FullyQualifiedName~APromotedField_IsNamed"
-```
-
-两个都是一次目录/注册表读取，各自单跑必绿，换成别的配对也常常绿 —— 所以「哪两条会挂」看着像随机的。
-
-**根因不在测试里**，在 `Src/Core/VeloxDev.Core/AI/AIContextTreeRegistry.cs` 的 `PathFor`：它**在 `_lock` 内**调 `BuildTypeIndex()`，而后者要读 `fragment.TypeNames` —— 那是**另一个程序集**的静态类，首次读取会把那个程序集的**模块初始化器**拉起来；而生成出来的初始化器（`{程序集名}_AIContextRegistration.Register()`）里调的 `RegisterFragment` / `RegisterAccessor`**要的就是同一把 `_lock`**。于是：
-
-| 线程 | 持有什么 | 等什么 |
-|---|---|---|
-| A（正在跑用例，顺手触发了 Lib 的模块初始化器） | 模块初始化器 | `_lock` |
-| B（`MembersAcross` → `PathFor` → `BuildTypeIndex`） | `_lock` | 分片类型的静态初始化 |
-
-**单线程下不会发生**（Monitor 可重入，同一线程重入 `_lock` 直接过），所以它只在方法级并行下露头。
-
-**修法**：锁内取分片快照、**锁外**建索引，再按 `_fragmentVersion` 校验后发布（快照之后有分片注册过就重来，次数自然很小）。同一文件里的 `List` 就是「锁内取快照、锁外碰分片」的写法 —— 只有 `PathFor` 破了例，这是判据。
-
-**排查手法**：`--Blame` 能直接给出挂起转储与涉事用例名 ——
-`dotnet vstest <dll> --TestCaseFilter:"…" --Blame:"CollectHangDump;TestTimeout=30000"`，
-再用 `dotnet-dump analyze <dump> -c "clrstack -all"` 看两个线程的栈，一次就定位。
-`dotnet-dump` 是全局工具（`dotnet tool install -g dotnet-dump`）。
-
-**推论**：往这里加一条测试时，如果引入了「进程级静态状态」或「毫秒级真实时钟断言」，`[DoNotParallelize]` 得**由你自己加** —— 本项目仅 `Agent/AgentTelemetryExtensionsTests.cs` 一处先例，要看更多理由去姊妹模块抄（`memory/modules/VeloxDev.Core.Test/architecture.md` §六 列了各个类的理由）。
-
-### ⚠ `CompiledRunControlTests` 的「抖动」是**产品挂起**，不是测试问题
-
-**根因不在测试里**：
-
-`GetCompiledRunStatus` 报告 `isRunning: true / runStatus: "Running"` 整整 30 秒不结束，而日志里最后**四个 `PythonScriptNodeViewModel` 全部只记了「开始」没有「finished」** —— `run.Task` 永不完成，即 `RuntimeEngine.RunAsync` 卡在某次 `await` 上不返回。
-
-触发点在**审计重定向之后的重试路径**上（`RuntimeEngine` 里那条 `Redirecting to compile state #…` 日志之后）。重定向本身是有界的（`MaxRedirects` 守着），日志里也只出现一次，所以**不是重定向死循环**，是那一轮里卡住。
-
-**测试侧的那半**：`WaitForEndAsync` 只认 `isRunning == false` 才返回，非 ok 继续轮询，超时才失败并带上最后一份状态 —— 否则它会把中途的 `outcome: "Unknown"` 当终点，用「outcome 不对」盖住挂起。
-
-#### 根因是**日志集合被并发读写**
-
-**根因**：`RuntimeContext._logs` 是 `ObservableCollection<string>`（**不是线程安全的**），引擎在跑的同时 `GetCompiledRunStatus` 会读它。`LogTail` 的 `lines.ToList()` 先读 `Count` 再 `CopyTo`，中间只要有一次写入，目标数组就不够大：
-
-```
-ArgumentOutOfRangeException: Source array was not long enough.
-Check the source index, length, and the array's lower bounds. (Parameter 'sourceArray')
-```
-
-工具把它包成一次调用失败，于是**运行结束了却永远报不出来**。观察通道显示引擎其实已经 **`RunEnded`** 了 —— **「挂起」从来不在引擎里**，是工具读不出结束。
-
-`MaxRetainedLogs` 的裁剪（`RemoveAt(0)`）让集合**收缩**，这是让 `CopyTo` 必然炸的那一半；只追加不删除会掩盖一半的竞态，所以回归测试特意开了裁剪。
-
-**修法**：`RuntimeContext` 加 `_logsGate`，读写都从它过；新增 `SnapshotLogs()` 供跨线程读取。`WorkflowAgentToolkit` 那一侧同样处理了 `CompiledRun.Failures`（`List<ExecutionError>`，同样的读写并发，只是会抛 `Collection was modified` 而不是数组越界）。**没有改任何接口** —— `SnapshotLogs()` 挂在具体类型上，`IRuntimeContext` 不动。
-
-**回归守卫**：`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/RuntimeContextLogConcurrencyTests.cs`。去掉锁重跑，它以 `System.Array.Copy` 失败 —— 与真实故障同一个异常。
-
-**另一处独立缺陷（仍未修）**：`WorkflowAgentToolkit` 用 `context.ExecutionGate ??= run.Gate;` 挂门，而 `WorkflowDemoSession` 已在自己的配置里写过 `context.ExecutionGate = Gate;`。配置顺序是「宿主自己的设置在先」，所以 `??=` **永远不生效** —— `PauseCompiledRun`/`ResumeCompiledRun` 作用的是 `run.Gate`，引擎等的却是会话那把门。两个工具都报 ok、`isPaused` 也如实反映 `run.Gate`，**但运行根本没被停住**。
-
-`SubAgentLiveTests` 走**真实模型**（从环境变量 `API_KEY_DEEPSEEK` 取 key），覆盖明确要求时的派发、子代理执行与回传、参数窄化、任务标题与 token 计量；不覆盖未被指示时的自发派发。
+- `RuntimeContext` 的日志由 `_logsGate` 保护：`AppendLog` 追加并裁剪 `MaxRetainedLogs`，`SnapshotLogs()` 返回副本，`WorkflowAgentToolkit` 的 `LogTail` 读副本；`CompiledRunControlTests.WaitForEndAsync` 只在 `status == "ok"` 且 `isRunning == false` 时返回；非 ok 继续轮询，超时带上最后一份 ok 快照。`RuntimeContextLogConcurrencyTests` 在 Core.Test 守日志并发。
+- `WorkflowAgentToolkit.NewSession` 如果宿主配了 `ManualExecutionGate`，把它接到 `run.Gate` 上；宿主配了别的（如 `DelegateExecutionGate`）时 `RunsOnOurGate`（`ReferenceEquals(run.Context?.ExecutionGate, run.Gate)`）为假，`PauseCompiledRun` / `ResumeCompiledRun` 返回 `GateNotOurs` 错误，不静默报告已暂停。
 
 ---
 
 ## 六、组织与覆盖
 
-命名空间 = `VeloxDev.Extensions.Test.<目录路径>`（`Agent/Workflow/Functions/` → `VeloxDev.Extensions.Test.Agent.Workflow.Functions`）；类名 = `<被测类型>Tests`。
+命名空间 = `VeloxDev.Extensions.Test.<目录路径>`（`Agent/Workflow/Functions/` → `VeloxDev.Extensions.Test.Agent.Workflow.Functions`）；类名 `<被测类型>Tests`。
 
-| 目录 | 备注 |
+| 目录 | 内容 |
 |---|---|
-| `Agent/` | 含 `Workflow/`（直接测试与 `Functions/`）、`SubAgents/`（测试与替身文件）、`MCP/`、`Skills/`、`Pipelines/`、`Dashboard/`，以及直接放在 `Agent/` 下的测试 |
-| `Examples/` | 测试与 `StubPythonHelper.cs` 替身；`AgentTranscriptTests.cs` 守 demo 面板的契约（见 §一）**也是 §四那个无 key 崩溃的触发者** |
-| `Serialization/` | 守归档序列化全族：`ComponentModelEx` 一族、生成式引擎的往返 / 闭包 / 枚举名 / 泛型名 / 数字与文本拼写、`[Archive]` 诊断、`JsonIgnore` 兼容、注册表并发与所有权、`CompiledGraph`/`ExecutionCheckpoint`/demo 树的往返。含 `Golden/` 下的冻结文档 —— **`tree.json` 没有连接**，容器的嵌套读法只能靠 `DemoTreeRoundTripTests` 与 `Agent/…/WorkflowSerializationTests` 守，见 [`VeloxDev.Extensions.Agent/architecture.md`](../VeloxDev.Extensions.Agent/architecture.md) §八·四 |
-| 根 | `MSTestSettings.cs` |
+| `Agent/` | `Workflow/`（测试与 `Functions/`）、`SubAgents/`、`MCP/`、`Skills/`、`Safety/`、`Tools/`、`Media/`、`Pipelines/`、`Dashboard/` 与直接放在 `Agent/` 下的配置/探针/服务注入测试 |
+| `Examples/` | `AgentTranscriptTests.cs`（面板契约）、`DemoGraphTests.cs`、`DemoAgentToolTests.cs`、`DemoScriptTests.cs`、`DsmlToolCallRepairTests.cs`、`FullDemoDependencyInjectionTests.cs`、`PythonHelperUiDispatchTests.cs`、`WorkflowForkDemoTests.cs`、`CoalescedRefreshTests.cs`、`CompiledStructurePanelTests.cs`、`StubPythonHelper.cs` |
+| `Serialization/` | 归档序列化全族：`ComponentModelEx`、往返/闭包/枚举名/泛型名/数字与文本拼写、`[Archive]` 诊断、`JsonIgnore` 兼容、注册表并发、`CompiledGraph`/`ExecutionCheckpoint`/demo 树往返；`Golden/` 下四份冻结文档 |
+| 根 | `MSTestSettings.cs`、`HeadlessDemo.cs` |
 
-**与姊妹模块的结构性差异**（加测试时的四个反直觉点）：
+**与 `VeloxDev.Core.Test` 的结构性差异：**
 
 | | `VeloxDev.Core.Test` | `VeloxDev.Extensions.Test` |
 |---|---|---|
-| `GlobalUsings.cs` | 有（少数几条） | **没有** → 每个文件自己写全 using（连 `System.Threading` 都显式写） |
-| 共享替身文件（如 `TestHosts.cs`） | 有 | **有且仅有以下几处**：`Agent/Workflow/RecordingChatClient.cs`（+ 同文件的 `OfflineAgent.RunOnce`）与 `Agent/SubAgents/SubAgentDoubles.cs`（一组类型 + 一组静态探针，见 §三）。`SubAgentDoubles.cs` 的替身互相咬着（`SubAgentFixture` 造 scope，scope 要 client，`GateChatClient` 要 `CountingUIContext`）；探针是静态方法，消费者（`SubAgentCapabilityGrantTests`）与替身同命名空间。其余仍是每类各持私有辅助，第一个消费者出现时不要急着上提 |
-| 源生成器引用 | 无 | **有**（§二），Debug 走本地 / Release 走包 |
-| `[DoNotParallelize]` | 多个类，各自有理由 | **仅有 `Agent/AgentTelemetryExtensionsTests.cs` 这一处先例** |
+| `GlobalUsings.cs` | 有（`VeloxDev.Threading` / `VeloxDev.TimeLine`） | 无；每个文件自己写全 using（csproj 只 `<Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />`） |
+| 共享替身 | `TestHosts.cs` 等 | `Agent/Workflow/RecordingChatClient.cs`、`Agent/SubAgents/SubAgentFixture.cs`、`Agent/SubAgents/SubAgentDoubles.cs`；其余多为每类私有辅助 |
+| 生成器引用 | 始终引本地生成器源码（保留程序集引用，供生成器诊断测试直接驱动） | Debug 本地 `ProjectReference` / Release `PackageReference` 双轨 |
+| `[DoNotParallelize]` | 多处（Timing、MVVM、TimeLine、AI 锁、Serialization 等） | 4 处（§四） |
 
-**未覆盖的类型**（`Src/Extensions/VeloxDev.Extensions.Agent/` 里有源文件、本模块**零引用**，逐个核过）：
+`Src/Test/TestPaths.cs` 的 `TestPaths.Temp` 是 `AppContext.BaseDirectory/test-temp`；多点测试通过 `TestPaths.Temp` / `CreateDirectory` 取临时目录。`Agent/Skills/SkillScopeTests.cs` 的 `NewTempRoot` 在 `TestPaths.Temp/veloxdev-skill-tests/<guid>` 建目录且没有 `[TestCleanup]` 删除。
 
-| 类型 | 源文件 |
-|---|---|
-| `AgentMemberViewModel` / `McpMemberViewModel` / `SkillMemberViewModel` / `ToolMemberViewModel` | `Agent/Dashboard/` 下对应的同名文件 |
-| `AgentEvent` | `Agent/Pipelines/Events/AgentEvent.cs` |
-| `PipelineDispatch` | `Agent/Pipelines/PipelineDispatch.cs` |
-| `AgentEx` | `AgentEx.cs` |
-| `SkillFrontmatter` | `Agent/Skills/SkillFrontmatter.cs` |
-
-`Dashboard/` 有一个测试文件（`AgentDashboardViewModelTests.cs`）却零引用那四个 Member ViewModel —— Dashboard 的覆盖面是**部分**的，不是全缺。
-
-**子代理那一批的边界**：`Agent/SubAgents/` 里**没有**任何类型落进上表 —— 包括内部的 `SubAgentScope` / `SubAgentAgentToolkit` / `SubAgentAgentContextProvider`，它们因 `InternalsVisibleTo` 被直接构造。真正按名零引用的是几个 `internal`：`ChildBriefing`、`SubAgentEntry`、`ToolCallLedger`。前两个是纯粹的载体（没有行为可断言，它们的字段经由 `SubAgentSummary` 与面板行被检查），**`ToolCallLedger` 不是缺口而是刻意的** —— 它的每一条性质都由 `SubAgentBudgetTests` 从 `SubAgentScope` 那一侧钉住（一口锅、沿路径递减、`ResetChain` 只向上）。它不该有单独的测试类：那会变成「账本自己说自己」，而既有断言的价值正在于从不直接读账本。
-
-**不能离线证明的事集中在 `SubAgentLiveTests`**（类注释在 `Agent/SubAgents/SubAgentLiveTests.cs`），覆盖：工具描述够不够清楚、模型被明确要求时会不会调用 `SpawnSubAgent`；被夹紧的孩子会不会**真的去调工具**再汇报（断言里带 `callCount > 0`）；模型会不会**真的去填** `allowedSkills` / `allowedMcpServers`；模型会不会**真的去填** `name`；以及 **token 计量**（`ARealChild_ReportsWhatItSpent`）—— 真实 provider 到底报不报用量、MAF 到底聚不聚合到 `AgentResponse.Usage`。能力轴的默认值都是**父的全量**，模型省略参数时离线测试仍全绿；`name` 的读者是**人**（面板那一行，见 [`VeloxDev.Extensions.Agent/sub-agents.md`](../VeloxDev.Extensions.Agent/sub-agents.md) §八）。
-
+**未直接覆盖的产物**：`Agent/Dashboard/` 的 `AgentMemberViewModel` 是抽象基类，`SkillMemberViewModel` / `ToolMemberViewModel` / `McpToolMemberViewModel` / `McpServerMemberViewModel` 由 `AgentDashboardViewModelTests` 经面板集合覆盖，`McpServerMemberViewModel` 还由 `Agent/Dashboard/DispatchFailureTests.cs` 直接构造。`Agent/Pipelines/Events/AgentEvent.cs` 在 `Agent/Media/AgentMessageTests.cs` 与 `Agent/ProbeStage.cs` 被使用。`ToolCallLedger` 没有独立测试类，其行为由 `SubAgentBudgetTests` 从 `SubAgentScope` 侧断言。`PipelineDispatch`、`AgentEx`、`SkillFrontmatter`、`ChildBriefing`、`SubAgentEntry` 当前在测试代码中按类型名零引用。
 
 ---
 
@@ -240,16 +123,16 @@ Check the source index, length, and the array's lower bounds. (Parameter 'source
 | 我想改 | 打开 |
 |---|---|
 | 并行度 | `MSTestSettings.cs` 的 `Parallelize` |
-| 加一个模型替身 | `Agent/Pipelines/AgentPipelineTests.cs` 的 `ScriptedChatClient`（目前私有） |
-| 加一个同步上下文替身 | `Agent/Workflow/Functions/ToolThreadAffinityTests.cs` 的 `SingleThreadContext` |
-| 加一个「卡住 / 放行」的模型替身 | `Agent/SubAgents/SubAgentDoubles.cs` 的 `GateChatClient`（并发、超时、取消全靠它；`WaitForCalls` 同文件） |
-| 造一个父子 scope 现场 | `Agent/SubAgents/SubAgentDoubles.cs` 的 `SubAgentFixture`（`WaitFor` 同文件；`DescendantSubAgents(path)` 拿任意一层孙代理的名册；`skills` / `mcp` / `customTools` 三个可选参数把父装成带能力的宿主） |
-| 断言「窄化真的落到了能力上」 | `Agent/SubAgents/SubAgentDoubles.cs` 的探针组：`SkillSurfaceOf` / `McpSurfaceOf` / `CustomSurfaceOf` / `PromptOf` / `ProviderToolOf` |
-| 加一个带真实语料的能力源 | `Agent/SubAgents/SubAgentCapabilityGrantTests.cs` 的 `EmbeddedSkills()`（`TestSkillSource` 七个测试技能）与 `TwoServers()`（`SeedLoadedTools` 假的两个 MCP 服务器） |
-| 让测试能用生成器类型 | `VeloxDev.Extensions.Test.csproj` 那组生成器引用 |
-| 声明一个生成类型 | `Agent/Workflow/Functions/WorkflowSerializationTests.cs` 的 `TestEnumNode` / `TestRouteKind`（唯一先例） |
-| 等后台线程做完 | `Agent/Workflow/Functions/WorkflowLifecycleFidelityTests.cs` 的 `WaitUntilAsync` |
-| 改 `AgentTranscript` 的渲染形状 | **两个** `AgentTranscriptTests`：库侧形状在 `Agent/Pipelines/AgentTranscriptTests.cs`，`Lib` 契约转发在 `Examples/AgentTranscriptTests.cs` |
-| 加一条「某个标注机制能被发现」的用例 | `Agent/Workflow/Functions/DiscoveryCoverageTests.cs`（声明 → 归类 → 可列举，夹具声明在本文件顶部）与 `Agent/Workflow/Functions/ComponentContextDiscoveryTests.cs`（`GetComponentContext` / `ListCreatableTypes` 两个工具的形状契约），见 `VeloxDev.Extensions.Agent/architecture.md` §六 |
+| 模型替身（分段流） | `Agent/Pipelines/AgentPipelineTests.cs` 的 `ScriptedChatClient` |
+| 模型替身（录工具与提示词） | `Agent/Workflow/RecordingChatClient.cs` 的 `RecordingChatClient` / `OfflineAgent.RunOnce` |
+| 子代理离线替身 | `Agent/SubAgents/SubAgentDoubles.cs`、`GateChatClient.cs`、`ToolCallingChatClient.cs`、`FaultingChatClient.cs`、`UsageChatClient.cs`、`CountingUIContext.cs` |
+| 父子 scope 现场 | `Agent/SubAgents/SubAgentFixture.cs` 的 `SubAgentFixture`（含 `DescendantSubAgents`、`RowOf`、`Spawn`、`Invoke`） |
+| 能力面 / 提示词探针 | `Agent/SubAgents/SubAgentFixture.cs` 的 `SurfaceOf` / `FullSurfaceOf` / `SkillSurfaceOf` / `McpSurfaceOf` / `CustomSurfaceOf` / `PromptOf` / `ProviderToolOf` / `SubAgentToolOf` |
+| 同步上下文替身 | `Agent/Workflow/Functions/ToolThreadAffinityTests.cs` 的 `SingleThreadContext`；`Agent/SubAgents/CountingUIContext.cs`；各测试文件内的私有 `SerializingContext` |
+| 生成器类型声明 | 先看 `VeloxDev.Extensions.Test.csproj` 的生成器引用，再抄 `Agent/Workflow/Functions/WorkflowSerializationTests.cs` 的 `TestEnumNode` / `TestRouteKind` |
+| 等后台线程 / 子代理 | `WorkflowLifecycleFidelityTests.cs` 的 `WaitUntilAsync`（`timeoutMs = 3000`）；`SubAgentFixture.WaitFor`（默认 5000 ms）；`GateChatClient.WaitForCalls`（默认 5000 ms） |
+| `AgentTranscript` 渲染形状 | `Agent/Pipelines/AgentTranscriptTests.cs`（库形状）与 测试项目的 `Examples/` 目录下 `AgentTranscriptTests.cs`（经 `TreeViewModel` 转发到面板字符串） |
+| 发现/上下文工具的测试夹具 | `Agent/Workflow/Functions/DiscoveryCoverageTests.cs`、`ComponentContextDiscoveryTests.cs` |
+| demo 面板与无头会话 | `HeadlessDemo.cs`、测试项目的 `Examples/` 目录下 `AgentTranscriptTests.cs`、测试项目的 `Examples/` 目录下 `DemoGraphTests.cs`、测试项目的 `Examples/` 目录下 `FullDemoDependencyInjectionTests.cs` |
 
-**同名类 `AgentTranscriptTests` 出现两次**（`Agent/Pipelines/` 与 `Examples/`，命名空间不同所以合法）。搜类名会拿到两个结果，这不是重复文件 —— 前者守库的输出形状，后者守它经过 `TreeViewModel` 转发到面板绑定字符串的那一跳。改动渲染时必须同时想到两边。
+**同名类 `AgentTranscriptTests` 出现两次**（`Agent/Pipelines/` 与 `Examples/`，命名空间不同）；前者守库输出形状，后者守经 `TreeViewModel` 转发的面板字符串。

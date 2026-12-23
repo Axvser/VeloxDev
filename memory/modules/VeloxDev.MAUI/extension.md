@@ -14,10 +14,11 @@
 | 一个可动画类型 | `TransitionSystem/Samplers/` 一个新类 + `Interpolator` 静态构造一行注册 | §三·1 |
 | 表达式形式的 `Property(...)` 重载 | `TransitionSystem/Transition.cs` 的 `Transition<T>.Property` 重载组（Core 没有这张表，各家自写） | §三·1 |
 | 一个附着行为（第 8 个角色之类） | `WorkflowSystem/AttachedBehaviors/` 新文件，`namespace VeloxDev.WorkflowSystem.AttachedBehaviors` | §三·2 |
-| 链接层的视觉/几何 | `WorkflowSystem/AttachedBehaviors/WorkflowLinkOverlay.cs` | §三·3 |
-| 小地图的外观 | `WorkflowSystem/AttachedBehaviors/WorkflowMinimapOverlay.cs`（**继承它**，别改它） | §三·3 |
+| 平台输入 → Core 输入 | `WorkflowSystem/Input/MauiInputMapper.cs` | — |
+| 链接层的视觉/几何/命中 | `WorkflowSystem/AttachedBehaviors/WorkflowLinkOverlay.cs` | §三·3 |
+| 小地图的外观、绘制与输入 | `WorkflowSystem/AttachedBehaviors/WorkflowMinimapOverlay.cs`（继承它，别改基类）；管线层在 `WorkflowSystem/ViewHosting/Minimap*.cs` | §三·3 |
 | 模型事件 → 宿主 | 绑 `WorkflowEvents.Node`/`.Slot`/`.Tree` | §三·2 |
-| 主题字符串 → 值 | `DynamicTheme/ThemeValueConverters.cs` | §三·4（**仓库内无消费者**） |
+| 主题字符串 → 值 | `DynamicTheme/ThemeValueConverters.cs` | §三·4（仓库内无消费者） |
 | 视图池的模板选择 | 宿主侧 `ViewPool.TemplateSelector`（本模块只提供挂点） | §三·2 |
 | Windows 专属的一条能力 | `WorkflowSystem/AttachedBehaviors/*` 里的 `#if WINDOWS` 块 | §四·4 |
 
@@ -27,69 +28,59 @@
 
 ### 2.1 「给 `Interpolator.cs` 加一行 `using System.Drawing;`」
 
-**看着**：`Transition.cs` 那组 `System.Drawing.*` 重载要写一长串全限定名，加个 using 就短了。
+**错在哪**：`Interpolator` 静态构造里所有裸名 `PointF`、`SizeF` 会静默改指 `System.Drawing`（两个简单名在 MAUI 与 `System.Drawing` 里都有）。于是 `RegisterInterpolator(typeof(PointF), new PointFSampler())` 等的键变成 `System.Drawing` 侧，而采样器调的是 `Microsoft.Maui.Graphics` 的一侧（`PointFSampler` 解 `Microsoft.Maui.Graphics.PointF`）。两件事同时发生，都是 `architecture.md` §五·1 那个 bug 的翻版：
 
-**错在哪**：`Interpolator` 静态构造里所有裸名 `PointF`、`SizeF` 会**静默改指** `System.Drawing` —— 这两个简单名在 MAUI 与 `System.Drawing` 里**都有**。于是 `RegisterInterpolator(typeof(PointF), new PointFSampler())` 与 `RegisterInterpolator(typeof(SizeF), new SizeFSampler())` 的键变成 `System.Drawing` 侧，而右边那个 `PointFSampler` 是**本家**的（`using VeloxDev.Adapters.NativeSamplers`，解 `Microsoft.Maui.Graphics.PointF`）。两件事同时发生，**都是 §五·1 那个 bug 的翻版**：
+- 它经 `AddOrUpdate` 顶掉 Core 早已注册对的 `System.Drawing.PointF/SizeF`（Core 的 `Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 静态构造用的是 `using System.Drawing` 的一份实现）⇒ 这两个类型的属性开始抛 `InvalidCastException`、整条 run 被取消；
+- `Microsoft.Maui.Graphics.PointF/SizeF` 从此没有任何键指向。
 
-- 它经 `AddOrUpdate` **顶掉 Core 早已注册对的** `System.Drawing.PointF/SizeF`（Core 的 `Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 静态构造用的是 `using System.Drawing` 的一份实现）⇒ 这两个类型的属性开始抛 `InvalidCastException`、整条 run 被取消；
-- `Microsoft.Maui.Graphics.PointF/SizeF` 从此**没有任何键指向**。
+编译期不报错。`RectF` 不会跟着变（`System.Drawing` 里没有这个名字），修复它更不能靠这一行。
 
-编译期一声不响。`RectF` 不会跟着变（`System.Drawing` 里没有这个名字），修复它更不能靠这一行。
-
-**官方做法**：需要两套同名类型共存时，**逐字全限定**，并在文件头一句话说明「同名类型一律显式取 MAUI 的那一侧」。
+**官方做法**：需要两套同名类型共存时，逐字全限定，并在文件头一句话说明「同名类型一律显式取 MAUI 的那一侧」。
 
 ### 2.2 「`RectF` 那条注册是坏的，我把它注册对了就行」
 
 **判据**：`Interpolator` 静态构造注册 `typeof(RectF)`（= `Microsoft.Maui.Graphics.RectF`），采样器侧就得解同一个类型 —— `Samplers/RectFSampler.cs` 一旦 `using System.Drawing;` 就解成 `System.Drawing.RectangleF`，与键不符。
 
-**做法是改体，不是改键**：`RectFSampler` 现在解 Maui `RectF`，与自己的注册键一致。`System.Drawing.RectangleF` 的覆盖本来就**不归它** —— 那是 Core 的 `RectangleFSampler`（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的 `InterpolatorCore` 静态构造），纯数据套件里也一直有自己的表项。
+**做法是改体，不是改键**：`RectFSampler` 解 Maui `RectF`，与自己的注册键一致。`System.Drawing.RectangleF` 的覆盖不归它 —— 那是 Core 的 `RectangleFSampler`（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 的 `InterpolatorCore` 静态构造）。
 
-**为什么不能反过来改键**：`RegisterInterpolator` 是 `AddOrUpdate`、**last-writer-wins**（Core `InterpolatorCore.RegisterInterpolator`），把键写成 `typeof(System.Drawing.RectangleF)` 会**顶掉 Core 的 `RectangleFSampler`** —— 一个适配器版本静默替换 Core 的实现，之后两家各自演化。**同名不冲突**（注册键就是 `Type`），**同一个 `Type`** 才冲突。
+**为什么不能反过来改键**：`RegisterInterpolator` 是 `AddOrUpdate`、last-writer-wins（Core `InterpolatorCore.RegisterInterpolator`），把键写成 `typeof(System.Drawing.RectangleF)` 会顶掉 Core 的 `RectangleFSampler` —— 一个适配器版本静默替换 Core 的实现。同名不冲突（注册键就是 `Type`），同一个 `Type` 才冲突。
 
-**下次遇到同形状的错**（注册键的 `Type` 与采样器解箱的类型不是同一个）：`dotnet build` **不会报错** —— 但**采样器套件会红**：`Src/Test/AutoTest/Samplers/SamplerKeyTests.cs` 把本家 `Interpolator` 的静态构造真跑起来，再拿**真实注册表**问「条目声明的类型解析到谁」，与条目写的采样器逐字比（`EveryEntry_ValueTypeResolvesToTheSamplerItNames`）。依据是条目里的 `ValueType` 字段（= 属性的**声明类型**，也就是注册键）。**新加采样器时不用额外写什么** —— 那个字段由 `EntryFactory.Create` / 各家 `Entry(...)` 从 `property.PropertyType` 自动填。
+**同形状的错**（注册键的 `Type` 与采样器解箱的类型不是同一个）：`dotnet build` 不报错，但 `Src/Test/AutoTest/Samplers/SamplerKeyTests.cs` 会把本家 `Interpolator` 的静态构造真跑起来，再拿真实注册表问「条目声明的类型解析到谁」，与条目写的采样器逐字比（`EveryEntry_ValueTypeResolvesToTheSamplerItNames`）。依据是条目里的 `ValueType` 字段（= 属性的声明类型，也就是注册键），由 `EntryFactory.Create` / 各家 `Entry(...)` 从 `property.PropertyType` 自动填。
 
-完整的后果链在 `architecture.md` §五·1。
+完整后果链在 `architecture.md` §五·1。
 
 ### 2.3 「`WorkflowSlotConnectionBehavior` 也要 `CoordinateHostName`」
 
-**看着**：另两个行为都有 `CoordinateHostName` + `CoordinateHostType`，插槽连接没有，像是漏了。
-
-**错在哪**：`WorkflowSlotConnectionBehavior` 的 DP 只有 `IsEnabled` 和私有的 `State`。它在 XAML 里**没有这两个附着属性可绑**，所以给它加上 `CoordinateHostName="PART_Canvas"` 是**静默无效**（XAML 不报错、不解析）。它的坐标宿主是**写死**的规则：最近的祖先 `AbsoluteLayout`（`FindCoordinateHost`），画布是最靠近的、`WorkflowSurfaceBehavior.GetIsEnabled` 为真的祖先 `ContentView`（`FindSurface`）。
+**错在哪**：`WorkflowSlotConnectionBehavior` 的 DP 只有 `IsEnabled` 和私有的 `State`。它在 XAML 里没有这两个附着属性可绑，加 `CoordinateHostName="PART_Canvas"` 静默无效（XAML 不报错、不解析）。它的坐标宿主是写死的规则：最近的祖先 `AbsoluteLayout`（`FindCoordinateHost`），画布是最靠近的、`WorkflowSurfaceBehavior.GetIsEnabled` 为真的祖先 `ContentView`（`FindSurface`）。
 
 **官方做法**：连接行为的宿主约定是「把插槽放进 `AbsoluteLayout` 里，且它上溯到的那块画布真的开了 `IsEnabled`」。要改这条约定，改的是 `FindCoordinateHost` / `FindSurface` 两个方法，不是加附着属性。
 
 ### 2.4 「把 `DataTemplate` 放进 `Resources`，让视图池按资源键找」
 
-**看着**：`ViewFactory.FindTemplate` 看起来支持按资源键找模板（会遍历 `_layout` 祖先与 `Application.Current.Resources`），所以「按 key 放模板」应该能用。
+**错在哪**：那条路不存在。`ViewFactory.SelectTemplate` 只调 `_selector.SelectTemplate(item, _host)`，没有遍历资源树的回退（与 `ViewPool.Ensure` 要求 `GetTemplateSelector(layout) is not null` 正好互证）。选择器抛异常或返回 null 时该类型记入 `_unsupportedTypes` 并静默跳过。
 
-**错在哪**：那条路**不存在**。视图池的模板**只能**来自 `TemplateSelector`（这与 `ViewPool.EnsureManager` 要求 `GetTemplateSelector(layout) is not null` 正好互证）。
-
-**官方做法**：写一个 `DataTemplateSelector` 子类并赋给 `ViewPool.TemplateSelector`（`Src/Templates/VeloxDev.MAUI.Templates/working/content/workflow-template-selector/` 就是这件事的模板）。按资源键找模板没有这条路：`resourceKey` 从哪来本身没有答案。
+**官方做法**：写一个 `DataTemplateSelector` 子类并赋给 `ViewPool.TemplateSelector`（`Src/Templates/VeloxDev.MAUI.Templates/working/content/workflow-template-selector/` 就是这件事的模板）。
 
 ### 2.5 「给 `ViewPool` 补个 `IsEnabled` 开关，和其它行为统一」
 
-**错在哪**：`ViewPool` 的挂载语义是**赋值即生效**：`OnTemplateSelectorChanged` 无条件 `CleanupManager` → `EnsureManager`，且 `EnsureManager` 在「集合不是 `INotifyCollectionChanged`」或「没有 `TemplateSelector`」时**直接返回**—— 开关就是这两个前提。再加一个 `IsEnabled` 会变成第三个前提，而**模板包与 demo 都不会设它**，于是所有人看到的都是「没反应」。
+**错在哪**：`ViewPool` 的挂载语义是赋值即生效：`OnTemplateSelectorChanged` 无条件 `Cleanup` → `Ensure`，`OnItemsSourceChanged` 在旧源非空时 `Cleanup`、新源非空时 `Ensure`，且 `Ensure` 在「集合不是 `INotifyCollectionChanged`」或「没有 `TemplateSelector`」或「没有 `ItemsSource`」时直接返回。开关就是这些前提；再加一个 `IsEnabled` 会变成又一前提，而模板包与 demo 都不会设它，于是所有人看到的都是「没反应」。
 
 ### 2.6 「把 Attached 文件挪出 `VeloxDev.WorkflowSystem.AttachedBehaviors`」
 
-**看着**：为了躲开跨适配器的 CS0433，给本家换一个命名空间就好了。
-
 **错在哪（两层）**：
 
-1. 那些文件**靠命名空间嵌套**白拿 Core 的类型（`architecture.md` §1.1）。挪走会一次性打断对 `ITreeComponent`、`Viewport`、`WorkflowSurfaceMath` 的全部引用，报错是一整串「找不到类型」，看不出是命名空间的事。
-2. 宿主的 XAML `assembly=VeloxDev.MAUI` 与这个命名空间是**一对**约定，七家共享。只改一家 = 七家不再同形。
+1. 那些文件靠命名空间嵌套白拿 Core 类型（`architecture.md` §1.1）。挪走会一次性打断对 `ITreeComponent`、`Viewport`、`WorkflowSurfaceMath` 的全部引用，报错是一整串「找不到类型」。
+2. 宿主的 XAML `assembly=VeloxDev.MAUI` 与这个命名空间是一对约定，七家共享。只改一家 = 七家不同形。
 
-**官方做法**：CS0433 是**已知代价**，用别名/反射绕（`Src/Test/AutoTest/Samplers/MauiEntries.cs` 的 `Entry<TValue>`）。
+**官方做法**：CS0433 是已知代价，用别名/反射绕（`Src/Test/AutoTest/Samplers/MauiEntries.cs` 的 `Entry<TValue>`）。
 
 ### 2.7 「给 `WorkflowNodeDragBehavior` 补一个 `PointerGestureRecognizer`」
 
-**看着**：MAUI 的拖拽惯例是 `PointerGestureRecognizer` + `PanGestureRecognizer` 一起加。
-
-**错在哪**：本家在**非 Windows** 上**刻意只加 `PanGestureRecognizer`**（`WorkflowNodeDragBehavior.Attach` 里的注释：`PointerGestureRecognizer` 的 `PointerMoved/Released` 与 Pan 的生命周期打架、没有增益）。加了不会报错，只会让拖拽在非 Windows 上出现两次起停与丢帧。**Windows 上走的是第三条路**：原生 `PointerRoutedEventArgs`（`WorkflowNodeDragBehavior` 的 `OnPlatformPointerPressed`…`OnPlatformPointerCaptureLost`，Windows 挂/摘在 `Attach`/`Detach` 的 `#if WINDOWS` 分支），两套实现必须都维护。
+**错在哪**：本家在非 Windows 上刻意只加 `PanGestureRecognizer`（`WorkflowNodeDragBehavior.Attach` 里的注释：`PointerGestureRecognizer` 的 `PointerMoved/Released` 与 Pan 的生命周期打架、没有增益）。加了不会报错，只会让拖拽在非 Windows 上出现两次起停与丢帧。**Windows 上走的是第三条路**：原生 `PointerRoutedEventArgs`（`WorkflowNodeDragBehavior` 的 `OnPlatformPointerPressed`…`OnPlatformPointerCaptureLost`，Windows 挂/摘在 `Attach`/`Detach` 的 `#if WINDOWS` 分支），两套实现必须都维护。
 
 ### 2.8 「`ApplyVisibleRegion` 里写请求的目标偏移不也一样吗」
 
-**错在哪**：必须写 `ScrollViewer.ScrollX/ScrollY`（**已发生的原生偏移**），不能写 `ScrollToAsync` 的**请求值** —— 请求值可能落不到（`architecture.md` §三·5 与 `WorkflowSystem/adapters/maui.md` §二·6）。这里最容易「优化」错的一步是把两个来源合并成「目标值」，症状是松手一格跳。
+**错在哪**：必须写 `ScrollViewer.ScrollX/ScrollY`（已发生的原生偏移），不能写 `ScrollToAsync` 的请求值 —— 请求值可能落不到（`architecture.md` §三·5 与 `WorkflowSystem/adapters/maui.md` §二·6）。这里最容易「优化」错的一步是把两个来源合并成「目标值」，症状是松手一格跳。
 
 ### 2.9 「`GlobalUsings.cs` 是给宿主的便利」
 
@@ -101,56 +92,55 @@
 
 ### 3.1 新增一个「MAUI 类型可动画」
 
-1. **写采样器**：`TransitionSystem/Samplers/XxxSampler.cs`，照 `PointFSampler.cs` 的形状 —— `NormalizeStart`/`NormalizeEnd` 原样返回，`InsertFrame` 里解**MAUI**的类型。值类型是引用型或带内部结构时，草稿放 `ref object? working`（`ShadowSampler.cs` 的复用形状），**不要把状态挂到采样器字段上**（注册表是进程级的）。
-2. **注册**：`TransitionSystem/Interpolator.cs` 的静态构造加一行。**这一步唯一要核的是「键的类型 == 采样器里解的类型」** —— 本文件没有 `using System.Drawing`，所以短名天然取 MAUI 那一侧；要用 `System.Drawing` 的类型就**逐字全限定**（见 §2.1、`architecture.md` §五·1）。
-3. **（可选）表达式重载**：需要 `anim.Property(x => x.Xxx, value)` 有编译期类型约束时，在 `TransitionSystem/Transition.cs` 加一段；不需要就靠第一个泛型 `Property<TValue>` 兜底。除 `Transform` 外，体都是「`state.SetValue` + 可选 `state.SetOptions`」两行。
-4. **验收登记**：`Src/Test/AutoTest/Samplers/MauiEntries.cs` 里 `Entry<...>("XxxSampler", rule, start, end, selector, expected)` 补一条闭式解，并在私有 `Target` 类上补一条同类型属性。**不登记会红**：`SamplerCoverageTests.EveryShippedSampler_IsAccountedFor` 反射产品程序集里所有 `ISampler` 类，要求每个都在 `SamplerRegistry.Entries` 或 `UnreachableSamplers.All` 里。
-5. **驱动不起来的**（端点值要真 MAUI 运行时）：登记到 `Samplers/UnreachableSamplers.cs`（`SamplerType` + `RepresentativeValue` + `Reason` 的形状），再到 `Src/Test/AutoTest/Conformance/MauiConformance.cs` 补一条。**这条名册是可证伪的**：`EveryUnreachableSampler_NeedsAValueThatCannotBeBuiltHere` 会真去造那个值，造得出来测试就失败。
-6. **只在 MAUI 有的类型**（`PointF`/`SizeF`/`RectF`/`Shadow` 这一族）：只有本家要加这几步，别家不动。判据是**键的类型**，不是类名。
+1. **写采样器**：`TransitionSystem/Samplers/XxxSampler.cs`，照 `PointFSampler.cs` 的形状 —— `NormalizeStart`/`NormalizeEnd` 原样返回，`InsertFrame` 里解**MAUI**的类型。值类型是引用型或带内部结构时，草稿放 `ref object? working`（`ShadowSampler.cs` 的复用形状），不要把状态挂到采样器字段上（注册表是进程级的）。
+2. **注册**：`TransitionSystem/Interpolator.cs` 的静态构造加一行。**这一步只核「键的类型 == 采样器里解的类型」** —— 本文件没有 `using System.Drawing`，短名取 MAUI 那一侧；要用 `System.Drawing` 的类型就逐字全限定（见 §2.1、`architecture.md` §五·1）。
+3. **（可选）表达式重载**：需要 `anim.Property(x => x.Xxx, value)` 有编译期类型约束时，在 `TransitionSystem/Transition.cs` 加一段；不需要就靠泛型 `Property<TValue>` 兜底。除 `Transform` 外，体都是「`state.SetValue` + 可选 `state.SetOptions`」两行。
+4. **验收登记**：`Src/Test/AutoTest/Samplers/MauiEntries.cs` 里按 `Entry<TValue>(...)` 形状补一条闭式解，并在私有 `Target` 类上补一条同类型属性。不登记会红：`SamplerCoverageTests.EveryShippedSampler_IsAccountedFor` 反射产品程序集里所有 `ISampler` 类，要求每个都在 `SamplerRegistry.Entries` 或 `UnreachableSamplers.All` 里。
+5. **驱动不起来的**（端点值要真 MAUI 运行时）：登记到 `Samplers/UnreachableSamplers.cs`（`SamplerType` + `RepresentativeValue` + `Reason` 的形状），再到 `Src/Test/AutoTest/Conformance/MauiConformance.cs` 补一条。这条名册是可证伪的：`EveryUnreachableSampler_NeedsAValueThatCannotBeBuiltHere` 会真去造那个值，造得出来测试就失败。
+6. **只在 MAUI 有的类型**（`PointF`/`SizeF`/`RectF`/`Shadow` 这一族）：只有本家要加这几步，别家不动。判据是键的类型，不是类名。
 
 ### 3.2 新增一个附着行为
 
-1. `WorkflowSystem/AttachedBehaviors/` 新文件，`namespace VeloxDev.WorkflowSystem.AttachedBehaviors;`（**不要**写 `using VeloxDev.WorkflowSystem;` —— 见 `architecture.md` §1.1）。
-2. 声明 `IsEnabledProperty`（`typeof(bool)`、默认 **`false`**、`propertyChanged: OnIsEnabledChanged`）+ 一个**私有** `StateProperty`（放这个行为的每元素状态）。
+1. `WorkflowSystem/AttachedBehaviors/` 新文件，`namespace VeloxDev.WorkflowSystem.AttachedBehaviors;`（不要写 `using VeloxDev.WorkflowSystem;` —— 见 `architecture.md` §1.1）。
+2. 声明 `IsEnabledProperty`（`typeof(bool)`、默认 `false`、`propertyChanged: OnIsEnabledChanged`）+ 一个私有 `StateProperty`（放这个行为的每元素状态）。
 3. `OnIsEnabledChanged` 的门槛：`if (bindable is not <宿主类型> control) return;`，然后 `true → Attach` / 否则 `Detach`。宿主类型按需要选最窄的：`ContentView`（要给子树做坐标/尺寸的）、`View`（只碰自己的）、`Layout`（容器）。
-4. `Attach` 的第一行 **`Detach(control)`**（`WorkflowSurfaceBehavior.Attach`）；`Detach` 必须幂等（先 `-=` 所有事件，再清 `State`，最后 `ClearValue(StateProperty)`）。
-5. 坐标宿主的两种约定**二选一，不要新发明第三种**：`CoordinateHostName` + `CoordinateHostType` 附着属性（`WorkflowSlotLayoutBehavior`、`WorkflowNodeDragBehavior`），解析照 `WorkflowNodeDragBehavior.ResolveCoordinateHost`；或者「最近的祖先 `AbsoluteLayout`」（`WorkflowSlotConnectionBehavior.FindCoordinateHost`）。后者**没有附着属性**，别给它的使用者留一个不存在的开关。
+4. `Attach` 的第一行 `Detach(control)`（`WorkflowSurfaceBehavior.Attach`）；`Detach` 必须幂等（先 `-=` 所有事件，再清 `State`，最后 `ClearValue(StateProperty)`）。
+5. 坐标宿主的两种约定二选一，不要新发明第三种：`CoordinateHostName` + `CoordinateHostType` 附着属性（`WorkflowSlotLayoutBehavior`、`WorkflowNodeDragBehavior`），解析照 `WorkflowNodeDragBehavior.ResolveCoordinateHost`；或者「最近的祖先 `AbsoluteLayout`」（`WorkflowSlotConnectionBehavior.FindCoordinateHost`）。后者没有附着属性，别给它的使用者留一个不存在的开关。
 6. 需要从控件名找部件时用 `FindByName<T>(name)`（`WorkflowSurfaceBehavior.ResolveNamedControls`），并考虑 `Loaded` 时重跑一次 —— 数据绑定晚到或换模板重建后名字作用域会重来。
-7. **要动画/要重绘的属性必须带 `propertyChanged` 并把一帧内的多次写入合并**（`WorkflowLinkOverlay` 的 `ScheduleInvalidate`、小地图 `MarkDirty`/`FlushInvalidate`）：`ApplyVisibleRegion` 一帧就连写多个 DP，不合并就是一帧多次 `Invalidate`。
-8. **要在 Windows 上做原生的事**：`#if WINDOWS` + `control.Handler?.PlatformView`，并遵守三条时序纪律（平台元素没有 `BindingContext`；`HandlerChanged` 早于平台视图创建，所以延后重试**必须有界**；换 handler 必须在 `OnHandlerChanging` 里摘钩子）—— 见 `WorkflowSystem/adapters/maui.md` §二·8。
-9. **宿主/模板联动**：`Src/Templates/VeloxDev.MAUI.Templates/working/content/` 下各模板、以及它要挂的那个 demo 页面，都要跟着加附着属性；第 3 步的宿主类型门槛决定了它挂在哪个元素上（弄错 = 静默不生效）。
+7. 要动画/要重绘的属性必须带 `propertyChanged` 并把一帧内的多次写入合并（`WorkflowLinkOverlay` 的 `ScheduleInvalidate`、小地图 `MarkDirty`/`FlushInvalidate`）：`ApplyVisibleRegion` 一帧就连写多个 DP，不合并就是一帧多次 `Invalidate`。
+8. 要在 Windows 上做原生的事：`#if WINDOWS` + `control.Handler?.PlatformView`，并遵守三条时序纪律（平台元素没有 `BindingContext`；`HandlerChanged` 早于平台视图创建，所以延后重试必须有界；换 handler 必须在 `OnHandlerChanging` 里摘钩子）—— 见 `WorkflowSystem/adapters/maui.md` §二·8。
+9. 宿主/模板联动：`Src/Templates/VeloxDev.MAUI.Templates/working/content/` 下各模板、以及它要挂的那个 demo 页面，都要跟着加附着属性；第 3 步的宿主类型门槛决定了它挂在哪个元素上（弄错 = 静默不生效）。
 
 ### 3.3 换掉链接层的绘制 / 加一条视觉 DP
 
 1. 加 DP：`WorkflowLinkOverlay` 的视觉 DP 统一 `propertyChanged: OnVisualPropertyChanged`，由 `ScheduleInvalidate` 合流；小地图用 `MarkDirty()`。
-2. 画法：`WorkflowLinkOverlay` 的绘制在它内嵌的 drawable 里。**这一层是满屏尺寸、内容是整图**，所以裁剪不能省（`CullMargin = 24`；判定在 `TryGetEndpoints` 出口还要判 NaN）。
-3. 本版 `ICanvas` **没有描边渐变**（stroked gradient，类文档与 `TailSegments` 的注释分别为英文与中文两处）：描边上的渐变不可表达，光带因此是按链上里程**逐段切几何、逐段给色**（`StrokeSegment`）。想换画法先确认新画法不需要描边渐变。
-4. 光带动画：链是 `static readonly Transition<WorkflowLinkOverlay> Flow`，三段 450/700/450ms（`EnterDuration` / `TravelDuration` / `ExitDuration`）结尾 `Repeat(int.MaxValue)`；宿主侧的开关是 `LinkFlowEnabled`，**默认 false**，`StartFlow` 在它为 false 时提前返回。**仓库里只有完整版 demo 打开它**（`Examples/Workflow/MAUI/Demo/Controls/Workflow/WorkflowView.xaml`），参考实现 Trimmed demo 没设 ⇒ 光带在 Trimmed demo 里不跑。
-5. 小地图**要继承、不要改基类**：`WorkflowMinimapOverlay` 是全模块唯一非 `sealed` 的类（`GraphicsView, IDrawable, IWorkflowMinimapOverlay`），模板 `workflow-minimap-overlay` 就是它的空壳子类。它自己订阅 Core 模型（`OnTreeChanged`），别再订阅一遍。
+2. 画法：`WorkflowLinkOverlay` 的绘制在它内嵌的 drawable 里。**这一层是视口尺寸、内容是整图坐标**（不放进会随缩放长大的滚动画布，深度缩放会超过 Win2D 的约 16k 设备像素纹理上限）；裁剪不能省（`CullMargin = 24`；`TryGetEndpoints` 出口还要判 NaN）。
+3. 本版 `ICanvas` 没有描边渐变：描边上的渐变不可表达，光带因此是按链上里程逐段切几何、逐段给色（`StrokeSegment`）。想换画法先确认新画法不需要描边渐变。
+4. 光带动画：链是 `static readonly Transition<WorkflowLinkOverlay> Flow`，三段 450/700/450ms（`EnterDuration` / `TravelDuration` / `ExitDuration`）结尾 `Repeat(int.MaxValue)`；宿主侧开关是 `LinkFlowEnabled`，默认 false，`StartFlow` 在它为 false 时提前返回。仓库里只有完整版 demo 打开它（`Examples/Workflow/MAUI/Demo/Controls/Workflow/WorkflowView.xaml`），Trimmed demo 没设 ⇒ 光带在 Trimmed demo 里不跑。
+5. 小地图要继承、不要改基类：`WorkflowMinimapOverlay` 是非 `sealed` 的类（`Grid, IDrawable, IWorkflowMinimapOverlay`），模板 `workflow-minimap-overlay` 就是它的子类。它经 `MinimapPipeline` 订阅 Core 模型（`OnTreeChanged`），别再订阅一遍。交互只落在输入层 `_inputView`；整个 `Grid` 的 `InputTransparent = true`、`CascadeInputTransparent = false` 让矩形外命中落回画布，别改这两个组合。
 
 ### 3.4 新增一个主题转换器
 
-在 `DynamicTheme/ThemeValueConverters.cs` 里实现 `IThemeValueConverter`（照 `DoubleConverter` 的形状），并记住：**本仓库没有任何消费者**（`architecture.md` §八）—— 加它、改它都跑不出症状，也没有 MAUI 主题 demo 可以验。
+在 `DynamicTheme/ThemeValueConverters.cs` 里实现 `IThemeValueConverter`（照 `DoubleConverter` 的形状），并记住：本仓库没有任何消费者（`architecture.md` §八）—— 加它、改它都跑不出症状，也没有 MAUI 主题 demo 可以验。
 
 ---
 
 ## 四、联动清单（漏一处通常不报错）
 
-1. **改任何一个公开类型名**（`ViewPool`、`ViewSourcePipeline`、`ViewFactory`、`ViewContainer`、`WorkflowSurfaceBehavior`、`WorkflowMinimapOverlay`、`WorkflowLinkOverlay`、`WorkflowSlotLayoutBehavior`、`WorkflowNodeDragBehavior`、`WorkflowSlotConnectionBehavior`、`WorkflowEvents`）→ **七家各有一份同名类型，同在一个命名空间**（`architecture.md` §1.2）。漏改的症状只在「同时引用两家」的项目里出现（CS0433）。至少检查：`Src/Templates/VeloxDev.MAUI.Templates/working/content/` 下带 `assembly=VeloxDev.MAUI` 的 XAML、`Examples/Workflow/MAUI*/` 的 XAML、`skills/veloxdev-create-workflow/references/gui/maui.md`。
+1. **改任何一个公开类型名**（`ViewPool`、`ViewSourcePipeline`、`ViewFactory`、`ViewContainer`、`WorkflowSurfaceBehavior`、`WorkflowMinimapOverlay`、`WorkflowLinkOverlay`、`WorkflowSlotLayoutBehavior`、`WorkflowNodeDragBehavior`、`WorkflowSlotConnectionBehavior`、`WorkflowEvents`）→ 七家各有一份同名类型，同在一个命名空间（`architecture.md` §1.2）。漏改的症状只在「同时引用两家」的项目里出现（CS0433）。至少检查：`Src/Templates/VeloxDev.MAUI.Templates/working/content/` 下带 `assembly=VeloxDev.MAUI` 的 XAML、`Examples/Workflow/MAUI*/` 的 XAML、`skills/veloxdev-create-workflow/references/practices/gui/maui.md`。
 2. **改公开附着属性名** → 同上：模板包（各模板）、MAUI workflow demo 的 XAML、`ViewPool` 的 `ItemsSource`/`TemplateSelector` 用法，以及其它六家的同名属性。
-3. **加/删一个采样器类** → `Src/Test/AutoTest/Samplers/MauiEntries.cs`（闭式解）或 `UnreachableSamplers.cs`（造不出端点值）+ `Conformance/MauiConformance.cs`（真 app 侧）。**覆盖率测试读的是产品程序集里的 `ISampler` 类型集合**，所以新类不被登记就一定红；反过来，登记表按**类名**取类型（`MauiEntries.Entry<TValue>` 的程序集限定反射）。
-4. **动 `#if WINDOWS`** → 记住本家有两个 TFM（中立 + windows），多处分支会编出**两份不同的实现**；而 demo 的 Windows TFM 是**条件的**（`Examples/Workflow/MAUI Trimmed/Demo/Demo.csproj` 的 `IsOSPlatform('windows')`），非 Windows 机器上这些分支根本不参与编译。改完至少在一台 Windows 上编一次。
+3. **加/删一个采样器类** → `Src/Test/AutoTest/Samplers/MauiEntries.cs`（闭式解）或 `UnreachableSamplers.cs`（造不出端点值）+ `Conformance/MauiConformance.cs`（真 app 侧）。覆盖率测试读产品程序集里的 `ISampler` 类型集合，新类不被登记就一定红；登记表按类名取类型（`MauiEntries.Entry<TValue>` 的程序集限定反射）。
+4. **动 `#if WINDOWS`** → 本家有两个 TFM（中立 + windows），多处分支会编出两份不同的实现；而 Trimmed demo 的 Windows TFM 是条件的（`Examples/Workflow/MAUI Trimmed/Demo/Demo.csproj` 的 `IsOSPlatform('windows')`），非 Windows 机器上这些分支根本不参与编译。改完至少在一台 Windows 上编一次。
 5. **动 `MauiVersion` 或 Windows TFM 的下限** → 决定「`#if WINDOWS` 的代码能不能编进库」，且必须等于工作负载的 `$(MauiVersion)`：低于它时消费 app 的 `pri.resfiles` 同时列出两个版本的 `Microsoft.Maui.pri`，报 `PRI175` / `PRI277`。`Microsoft.WindowsAppSDK` 要取消费 app 里 MAUI 要求的那个版本，低于它报 NU1605。
-6. **不需要联动的**：生成器/分析器（本项目不引用它，`VeloxDev.MAUI.csproj` 的引用项）；`Docs/`（那套文档站点**不在本仓库**）。
+6. **不需要联动的**：生成器/分析器（本项目不引用它，`VeloxDev.MAUI.csproj` 的引用项）；`Docs/`（那套文档站点不在本仓库）。
 
 ---
 
 ## 五、几个「以为能改、其实不该改」
 
-1. **`WorkflowNodeDragBehavior.IsDraggingNode` 与 `WorkflowSlotConnectionBehavior._activeConnection` / `IsDraggingConnection` 是刻意的进程级静态**。前者被**平移逻辑**读（`WorkflowSurfaceBehavior` 的多处平移锚点计算），删它会连累平移的锚点策略；后者保证「同一时刻只有一次连线拖拽」，`TryBeginConnection` 的第一件事就是取消活跃连接。
-   `WorkflowSlotConnectionBehavior.SetIsDraggingConnection`（`public`）在**全仓库没有外部调用点**，由内部置真/置假。
-2. **两个 overlay 的不对称是有意的**：小地图**被推**（实现 `IWorkflowMinimapOverlay`，由 `UpdateMinimapOverlay` 写一组值），链接层**自己拉**（不实现任何 Core 接口，偏移从装饰器实例上绑）。给链接层加 Core 接口实现会牵动宿主 XAML 的绑定形态；把装饰器的值改成推给链接层则要新增一条写路径（`architecture.md` §三·3）。
-3. **`WorkflowLinkOverlay.InputTransparent = true` 与它在 XAML 里的位置都是承重的**：这一层满屏盖在节点上，去掉 `InputTransparent` 会吞掉全部节点交互；z 序靠 XAML 位置。挪位置等于改层序。
-4. **`ViewContainer` 把隐藏视图留在 `_layout.Children` 里**（只 `IsVisible=false` + `ZIndex=-100`，理由：移除会触发昂贵的 MAUI 重排）。想「清理一下」把它们 `Remove` 掉是在改性能特征，不是在整理。
-5. **`Refresh` 的两道闸不能为了「让它一定生效」拆掉**：`IsEnabled` 那道保证没开开关时静默；`IsRefreshing` 那道记着「每次画布扩张级联多次 Refresh，正反馈减速螺旋」。
-6. **`ApplyVisibleRegion` 的 NaN 提前返回**是必需的 —— 放进去会让整批 `VisibleItems` 被清空。任何一处 NaN 守卫都不要删。
+1. **`WorkflowNodeDragBehavior.IsDraggingNode` 与 `WorkflowSlotConnectionBehavior._activeConnection` / `IsDraggingConnection` 是刻意的进程级静态**。前者被平移逻辑读（`WorkflowSurfaceBehavior` 的多处平移锚点计算），删它会连累平移的锚点策略；后者保证「同一时刻只有一次连线拖拽」，`TryBeginConnection` 的第一件事就是取消活跃连接。`WorkflowSlotConnectionBehavior.SetIsDraggingConnection`（`public`）在仓库没有外部调用点，由内部置真/置假。
+2. **两个 overlay 的不对称是有意的**：小地图实现 `IWorkflowMinimapOverlay`，由 `SurfaceMetricsPush.PushMinimap` 推一组偏移/视口/可用区；链接层不实现任何 Core 接口，偏移从装饰器实例上绑。给链接层加 Core 接口实现会牵动宿主 XAML 的绑定形态；把装饰器的值改成推给链接层则要新增一条写路径（`architecture.md` §3.3）。
+3. **`WorkflowLinkOverlay.InputTransparent = true` 与它在 XAML 里的位置都是承重的**：这一层满屏盖在节点上，去掉 `InputTransparent` 会吞掉全部节点交互；z 序靠 XAML 位置。交互由 `InteractionSource` 代收，不靠这层直接吃指针。
+4. **`ViewContainer` 把隐藏视图留在 `_layout.Children` 里**（只 `IsVisible=false` + `ZIndex=-100` + `BindingContext=null`，并释放 `ViewArranger` 订阅；移除会触发昂贵的 MAUI 重排）。想「清理一下」把它们 `Remove` 掉是在改性能特征，不是整理。
+5. **`Refresh` 的两道闸不能拆**：`IsEnabled` 那道保证没开开关时静默；`IsRefreshing` 那道记着「每次画布扩张级联多次 Refresh，正反馈减速螺旋」。
+6. **`ApplyVisibleRegion` 的 NaN 提前返回是必需的** —— 放进去会让整批 `VisibleItems` 被清空。任何一处 NaN 守卫都不要删。

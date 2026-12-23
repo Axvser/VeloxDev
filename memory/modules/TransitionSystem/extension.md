@@ -12,6 +12,7 @@
 |---|---|---|
 | 让某个类型可以动画 | `ISampler` | `Src/Core/VeloxDev.Core/Interfaces/TransitionSystem/ISampler.cs` 的 `ISampler` + `InterpolatorCore.RegisterInterpolator`（`TransitionSystem/Sampling/Interpolator.cs`） |
 | 让一个**值类型**整体动画（不写新采样器） | `ISampleable` | `Interfaces/TransitionSystem/ISampleable.cs` 的 `ISampleable`；由 `StructAssembler.Create` 在 `Sampling/Interpolator.cs` 的 `InterpolatorCore.Prepare` 里装配 |
+| 让全员 `double` 的 `ISampleable` 走不装箱通路 | `IDoubleSampleable` | `Interfaces/TransitionSystem/IDoubleSampleable.cs` 的 `IDoubleSampleable`（`DoubleMemberCount` + `WriteDoubleFrame`）；`Sampling/StructAssembler.cs` 的 `StructAssemblerSampler` 在成员全为 `double` 时走 typed lane |
 | 只给某条路径换采样器（不动全局注册表） | `State.SetInterpolator` | `TransitionSystem/State/State.cs` 的 `StateCore.SetInterpolator`；`Prepare` 里 override 优先于注册表（`Sampling/Interpolator.cs` 的 `InterpolatorCore.Prepare`） |
 | 缓动曲线 | `IEaseCalculator` | `Interfaces/TransitionSystem/IEaseCalculator.cs` 的 `IEaseCalculator`（`double Ease(double t)`）+ `TransitionSystem/Effects/Eases.cs` 的静态成员 + `TransitionEffect.Ease` |
 | 帧的等待方式（宿主定时器/中央帧循环） | `TransitionInterpreterCore.CreateFramePacer` | `TransitionSystem/Runtime/TransitionInterpreter.cs` 的 `CreateFramePacer` + `FramePacerCore` 的 `Arm`/`Disarm`（`TransitionSystem/Runtime/FramePacerCore.cs`） |
@@ -24,7 +25,7 @@
 | 索引实参的求值时机 | `PathIndex.Frozen<T>` | `TransitionSystem/Binding/PathIndex.cs` 的 `Frozen<T>`；身份在 `Binding/PathSegment.cs` 的 `identity`（`frozen|{key}` / `live|{key}`） |
 | 新平台适配器 | 见 §三·C | 要写的类 + 联动清单 §四 |
 
-**本模块的枚举**：`RotationDirection`（唯一跨 Core 与适配器都被消费的，详见 §4.6）、`WarnStage` 与 `ErrorStage`（效果 `Warn`/`Error` 事件的 stage，定义在 `Interfaces/TransitionSystem/Enums/`）。stage 只能取枚举成员，写一个不存在的 stage 名**编译不过**；新增一个 stage = 给对应枚举加一个成员（`Interfaces/TransitionSystem/Enums/WarnStage.cs` / `Interfaces/TransitionSystem/Enums/ErrorStage.cs`）并在某个 `diagnostics.Warn/Error` 调用点用它（调用点逐个列在 `memory/modules/TimeLine/architecture.md` §二）。联动见 §4.7。
+**本模块的枚举**：`RotationDirection`（跨 Core 与适配器都被消费，详见 §4.6）、`WarnStage` 与 `ErrorStage`（效果 `Warn`/`Error` 事件的 stage，定义在 `Interfaces/TransitionSystem/Enums/`）。stage 只能取枚举成员，写一个不存在的 stage 名**编译不过**；新增一个 stage = 给对应枚举加一个成员（`Interfaces/TransitionSystem/Enums/WarnStage.cs` / `Interfaces/TransitionSystem/Enums/ErrorStage.cs`）并在某个 `diagnostics.Warn/Error` 调用点用它（调用点逐个列在 `memory/modules/TimeLine/architecture.md` §二）。联动见 §4.7。
 
 ---
 
@@ -38,15 +39,15 @@
 |---|---|---|
 | 把「本次动画」的状态放进采样器字段 | 注册表是**进程级**的（`ConcurrentDictionary<Type, ISampler>`，`Sampling/Interpolator.cs` 的 `Interpolators`），同一个实例服务所有 target、所有动画，直接串台 | `ISampler.cs` 的 `InsertFrame` 文档明写「per-animation reusable scratch」 |
 | `InsertFrame` 里就地改 `start`/`end`（例如拿 start 当 scratch） | 它们与快照**共享**，改了污染快照，下一次迭代/另一个目标读到被改过的端点 | `ISampler.cs` 的 `ISampler` 类型注释明写（「never mutate the `start` / `end`」） |
-| `t <= 0` / `t >= 1` 返回 scratch，而不是调用方给的 start/end 本身 | 嵌套路径（`((TranslateTransform)x.RenderTransform).X`）依赖端点声明时的**运行时类型**，scratch 会把类型换掉 | `skills/veloxdev-create-animation/references/adapter.md` §2 的「When the product feeds a nested path…」一条 |
-| 只注册具体类型，却希望基类型属性也走它 | 查找**只向上走**：精确 → 基类由近及远 → 接口按名字序。注册 `SolidColorBrush` 不会命中 `LinearGradientBrush`；而**声明类型本身就是抽象基类**时更彻底 —— 一条键都没有，`Prepare` 报一次 `Unsampled` 把该属性整个跳过。WPF 走过这个形状（注册 `DropShadowEffect`，而它自己的 `UIElement.Effect` DP 声明成 `Effect`），现在注册基类型（见 `adapters/wpf.md` 坑 7） | `Sampling/Interpolator.cs` 的 `TryGetInterpolator`、`Sampling/Interpolator.cs` 的 `Prepare` 里 `sampler == null` 分支 |
-| 注册了基类型却只处理具体类型 | 反过来同样成立：注册 `Brush` 就承诺处理整个家族，梯度也会进来。**改注成基类型是这条义务的开始，不是结束** —— 注册 `Effect` 后，兜底分支必须如实交出端点（凭空造一个 `DropShadowEffect` 顶替就会让 `BlurEffect` 被静默画成阴影） | `adapter.md` §3 的「A more general registration must handle the whole family」一条、`Src/Adapters/VeloxDev.WPF/TransitionSystem/Samplers/DropShadowEffectSampler.cs` 的 `InsertFrame`（非 `DropShadowEffect` 端点走 `t >= 0.5d ? end : start`） |
+| `t <= 0` / `t >= 1` 返回 scratch，而不是调用方给的 start/end 本身 | 嵌套路径（`((TranslateTransform)x.RenderTransform).X`）依赖端点声明时的**运行时类型**，scratch 会把类型换掉 | `skills/veloxdev-create-animation/references/practices/control-and-samplers.md`「When the product feeds a nested path…」 |
+| 只注册具体类型，却希望基类型属性也走它 | 查找**只向上走**：精确 → 基类由近及远 → 接口按名字序。注册 `SolidColorBrush` 不会命中 `LinearGradientBrush`；**声明类型本身就是抽象基类**时更彻底 —— 一条键都没有，引用类型路径在 `Execute` 被 `RejectUnsampleablePaths` 拒绝（直接驱动 `Prepare` 时 `Unsampled` 跳过该属性）。WPF 的 `UIElement.Effect` DP 声明成 `Effect`，所以注册 `typeof(Effect)`（见 `adapters/wpf.md` 坑 5） | `Sampling/Interpolator.cs` 的 `TryGetInterpolator`、`Effects/Transition.cs` 的 `RejectUnsampleablePaths`、`Sampling/Interpolator.cs` 的 `Prepare` 里 `sampler == null` 分支 |
+| 注册了基类型却只处理具体类型 | 注册 `Brush` 就承诺处理整个家族，梯度也会进来；注册 `Effect` 后，兜底分支必须如实交出端点（凭空造一个 `DropShadowEffect` 顶替会让 `BlurEffect` 被静默画成阴影） | `skills/veloxdev-create-animation/references/practices/adapter.md` §4「A more general registration must handle the whole family」、`Src/Adapters/VeloxDev.WPF/TransitionSystem/Samplers/DropShadowEffectSampler.cs` 的 `InsertFrame`（非 `DropShadowEffect` 端点走 `t >= 0.5d ? end : start`） |
 | 用 `UnregisterInterpolator` 做「临时替换，用完恢复」 | 安装是 **last-writer-wins 的原子 AddOrUpdate**（`Sampling/Interpolator.cs` 的 `RegisterInterpolator`），并发下先后顺序不由你定，恢复可能盖掉别人的注册 | `Sampling/Interpolator.cs` 的 `RegisterInterpolator` |
 | 在 `Prepare` 之后才注册，以为能生效 | 采样器**每个 property 每趟动画只解析一次**，且在首趟的 `Prepare` 里 | `Sampling/Interpolator.cs` 的 `InterpolatorCore.Prepare` |
 
 ### 2. `ISampleable`（值类型整体动画）
 
-**官方**：`readonly struct` + `GetAnimatableMembers()` 用 `TransitionProperty.ReadableMembers<T>(...)` 声明 + `CreateFrameValue` 按同一顺序在**构造函数**里重建（零反射）。
+**官方**：`readonly struct` + `GetAnimatableMembers()` 用 `TransitionProperty.ReadableMembers<T>(...)` 声明 + `CreateFrameValue` 按同一顺序在**构造函数**里重建（零反射）。全员 `double` 的 struct 可再实现 `IDoubleSampleable`（`DoubleMemberCount` 与成员个数一致 + `WriteDoubleFrame` 经 `property.WriteTyped` 写回），走不装箱的 typed lane；不实现或数量/类型不符时退回装箱路径（`Sampling/StructAssembler.cs` 的 `StructAssemblerSampler`）。
 
 | 捷径 | 为什么错 | 依据 |
 |---|---|---|
@@ -56,6 +57,7 @@
 | 想给**成员**配自定义插座（`State.SetInterpolator`） | 装配器解析成员**只查注册表**，不查 per-path override —— 成员的自定义插座无效 | `Sampling/StructAssembler.cs` 的 `StructAssembler.Create`（只调 `InterpolatorCore.TryGetInterpolator`） |
 | `CreateFrameValue` 顺序与 `GetAnimatableMembers` 不一致 | 值会装到别的成员上，且**不报错** | `ISampleable.cs` 的 `CreateFrameValue` 文档（顺序是契约） |
 | 让 `GetAnimatableMembers()` 返回空 | 同样静默跳过 | `Sampling/StructAssembler.cs` 的 `StructAssembler.Create`（`members.Count == 0`） |
+| 实现 `IDoubleSampleable` 但 `DoubleMemberCount` / 成员类型与 `GetAnimatableMembers` 不符 | 退回装箱路径，功能不变但没有 typed lane；`WriteDoubleFrame` 也不会被调用 | `Sampling/StructAssembler.cs` 的 `StructAssemblerSampler` 构造函数（`_typed` 校验） |
 
 ### 2b. 值类型没有采样器时：`RejectUnsampleablePaths` **不会拦住你**
 
@@ -65,13 +67,11 @@
 
 | 捷径 | 为什么错 | 依据 |
 |---|---|---|
-| 用 `Property(x => x.SomeDecimal, 1.5m)` 期望它动起来 | **六家的 `decimal` 重载都是空头支票**：全仓库没有任何 `DecimalSampler`，Core 也不注册 `decimal`（`Sampling/Interpolator.cs` 的静态构造）⇒ 该属性每趟只报一次 `Warn(WarnStage.Unsampled, …)` 然后被跳过，**什么都不动**。`decimal` 是值类型，所以连声明期的 `TransitionPathUnsampleableException` 都不会抛 | `Sampling/Interpolator.cs` 的 `Prepare`（`sampler == null` 分支）、`Effects/Transition.cs` 的 `RejectUnsampleablePaths`；`decimal` 重载位置：Avalonia `Effects/Transition.cs` 的 `Property(Expression<Func<T, decimal>>, …)`、MAUI 同名重载、Razor 同名重载、WPF 同名重载、WinForms 同名重载、WinUI 同名重载（**只有 Jalium 没有 `decimal` 重载**，在它那里是编译错误 —— 反而更安全） |
+| 用 `Property(x => x.SomeDecimal, 1.5m)` 期望它动起来 | **六家的 `decimal` 重载都是空头支票**：全仓库没有任何 `DecimalSampler`，Core 也不注册 `decimal`（`Sampling/Interpolator.cs` 的静态构造）⇒ 该属性每趟只报一次 `Warn(WarnStage.Unsampled, …)` 然后被跳过，**什么都不动**。`decimal` 是值类型，所以连声明期的 `TransitionPathUnsampleableException` 都不会抛 | `Sampling/Interpolator.cs` 的 `Prepare`（`sampler == null` 分支）、`Effects/Transition.cs` 的 `RejectUnsampleablePaths`；`decimal` 重载位置：六家 `Src/Adapters/VeloxDev.<GUI>/TransitionSystem/Transition.cs` 的 `Property(Expression<Func<T, decimal>>, …)`（**Jalium 没有 `decimal` 重载**，在它那里是编译错误） |
 | 以为「用了平台自带的值类型就没问题」 | 平台类型同样受这条支配：Avalonia 有 `Avalonia.Rect` / `Avalonia.Vector` 却没注册，于是这两个类型的属性动画一律静默跳过（WPF/WinUI/MAUI 三家都注册了 `Rect`，所以这是 Avalonia 的缺口而非平台限制） | `Src/Adapters/VeloxDev.Avalonia/TransitionSystem/Interpolator.cs` 的静态构造；见 `adapters/avalonia.md` |
 | 想靠「值类型成员可写」绕过去 | 值类型的中间态是**装箱副本**，逐成员写回不到原属性 —— 这正是 `StructAssembler` 要用 `CaptureProperty` 假路径收集成员的原因（`Sampling/StructAssembler.cs` 的 `CaptureProperty`）。没实现 `ISampleable` 就没有这个装配器可用 | `Sampling/StructAssembler.cs` 的 `CaptureProperty` |
 
-**样本的判据是「这条路径动了没有」，不是「有没有报错」** —— 排查「某条路径不生效」时，先确认它的类型在不在该家 `Interpolator` 静态构造的注册表里。
-
-**「采样器条数」度量的是「这家框架自带的、Core 未覆盖的可动画值类型有多少个」，不是实现完整度**。Core 已把无 GUI 依赖的一整族注册完（基元类型 + `System.Drawing` 的几何/颜色类型 + `System.Numerics` 的向量与四元数，`Sampling/Interpolator.cs` 的静态构造）。
+**样本的判据是「这条路径动了没有」，不是「有没有报错」** —— 排查「某条路径不生效」时，先确认它的类型在不在该家 `Interpolator` 静态构造的注册表里。各家适配器自带的采样器只补该框架自有（或 Core 未注册）的类型，Core 的静态构造已覆盖基元、`System.Drawing` 几何/颜色与 `System.Numerics` 向量/四元数（`Sampling/Interpolator.cs` 的静态构造）。
 
 ### 3. `CreateScheduler`（平台接缝）
 
@@ -87,16 +87,16 @@
 
 **官方**：必须**调用基类**。
 
-- 捷径：覆写 `Prepare` 却不调 base → **冻结索引静默失效**。未绑定的属性自己也会解析实参，所以在一个含 `PathIndex.Frozen<T>` 的属性出现之前，行为**完全一样**，没有任何迹象（`Binding/TransitionProperty.cs` 的 `BindTo` remarks 明写）。
-- 观察所得（不是注释说明的有意行为）：`Prepare` 里自己 new 的 `TransitionDiagnostics` **没有传 run**（`Sampling/Interpolator.cs` 的 `Prepare` 里 `new TransitionDiagnostics(effect, target)`），而 `TransitionDiagnostics.Raise` 只在 `run is not null` 时才把 `args.Handled` 落到 run 上（`Runtime/TransitionDiagnostics.cs` 的 `Raise`）。所以**逐属性的 `Warn(WarnStage.Unsampled/WarnStage.Unreadable, …)` 里置 `Handled` 不会终止动画**，而 `Awake`/`Prepare`/`Dropped`（调度器创建的那份带了 run）里置会。想在 `Prepare` 阶段否决，走调度器那条路。
+- 捷径：覆写 `Prepare` 却不调 base → **冻结索引静默失效**：未绑定的属性自己也会解析实参，行为在含 `PathIndex.Frozen<T>` 的属性出现之前完全一样（`Binding/TransitionProperty.cs` 的 `BindTo` remarks 明写）。
+- 观察所得（不是注释说明的有意行为）：`Prepare` 里自己 new 的 `TransitionDiagnostics` **没有传 run**（`Sampling/Interpolator.cs` 的 `Prepare` 里 `new TransitionDiagnostics(effect, target)`），而 `TransitionDiagnostics.Raise` 只在 `run is not null` 时才把 `args.Handled` 落到 run 上（`Runtime/TransitionDiagnostics.cs` 的 `Raise`）。所以**逐属性的 `Warn(WarnStage.Unsampled/WarnStage.Unreadable, …)` 里置 `Handled` 不会终止动画**；调度器创建的那份传了 `newInterpreter.Args`，其 `Awake`/`Prepare`/`Dropped` 事件里置 `Handled` 会落到 `Args`，而 `ExecuteCore` 在 `Prepare` 之后读 `Args.Handled`。想在 `Prepare` 阶段否决，走调度器那条路。
 
 ### 5. 帧 pacer
 
-**官方**：优先继承 `Runtime/DispatchedFramePacer.cs`，只实现 `TryPost(Action)` 把续体投回 `affinity.ThreadFor(target)` 得到的 dispatcher；共享高分辨率等待、截止点比较与过期投递过滤都在基类里。只有确实需要平台渲染帧源时才直接继承 `FramePacerCore` —— 那时 `Arm` 每次挂上「一枚**可重复**的定时器 + 一个 pending 续体」，定时器 tick → `Disarm()` → `Fire()`；`Dispose` 里 `Disarm` 并**放行**续体。平台 `DispatcherTimer`/`DispatcherQueueTimer`/`IDispatcherTimer` 受 OS 定时器粒度限制（Windows 默认约 15.6ms，会把 60 FPS 量化到约 32/38 FPS），不要再用它们当帧源。
+**官方**：优先继承 `Runtime/DispatchedFramePacer.cs`，只实现 `TryPost(Action)` 把续体投回 `affinity.ThreadFor(target)` 得到的 dispatcher；共享高分辨率等待、截止点比较与过期投递过滤都在基类里。只有确实需要平台渲染帧源时才直接继承 `FramePacerCore` —— 那时 `Arm` 每次挂上「一枚**可重复**的定时器 + 一个 pending 续体」，定时器 tick → `Disarm()` → `Fire()`；`Dispose` 里 `Disarm` 并**放行**续体。平台 `DispatcherTimer`/`DispatcherQueueTimer`/`IDispatcherTimer` 受 OS 定时器粒度限制（Windows 默认约 15.6ms，会把 60 FPS 量化到约 32/38 FPS），不要用它们当帧源。
 
 | 捷径 | 为什么错 | 依据 |
 |---|---|---|
-| 用 `IsRepeating = false` 的定时器 | 只 tick 一次 → **动画恒为两帧**：值冻在起点、闭式解那半仍然通过、不抛任何异常 | `adapter.md` 的「The timer must re-arm on every `Arm`」一条 |
+| 用 `IsRepeating = false` 的定时器 | 只 tick 一次 → **动画恒为两帧**：值冻在起点、闭式解那半仍然通过、不抛任何异常 | `skills/veloxdev-create-animation/references/practices/adapter.md` §1「The frame pacer」 |
 | `Arm` 不挂定时器 / 永不 `Fire` | loop **永久停车**：无异常、无帧，宿主侧看不到任何迹象 | `Runtime/FramePacerCore.cs` 的 `FramePacerCore` remarks（「one that never invoked it would park the loop for good」） |
 | 一次 `Arm` 里 `Fire` 两次 | 双采样（同一帧写两次，FPS 上限失效） | 同上 |
 | 从**平台**而不是 `affinity.ThreadFor(target)` 派生等待线程 | pacer 与写路径不一致 → **每帧一次 dispatch**，正是采样路径要避免的那件事 | `Runtime/TransitionInterpreter.cs` 的 `CreateFramePacer` 里 `affinity` 参数文档 |
@@ -107,10 +107,10 @@
 
 | 捷径 | 为什么错 | 依据 |
 |---|---|---|
-| `PostCore` 在队列已消失时乐观返回 `true` | `PostAsync` **只在动作被真正接受时才等**完成源 → 消费者挂到进程结束 | `adapter.md` 的「`PostCore` must report acceptance honestly」一条、`ThreadDispatcherBase.cs` 的 `PostAsync` |
+| `PostCore` 在队列已消失时乐观返回 `true` | `PostAsync` **只在动作被接受时才等**完成源 → 消费者挂到进程结束 | `skills/veloxdev-create-animation/references/practices/adapter.md` §1「`PostCore` reports acceptance」、`ThreadDispatcherBase.cs` 的 `PostAsync` |
 | `ThreadFor` 里为调用方**造**一个 dispatcher | 宿主契约明令不许：这会把「不知道」变成「假装知道」，让写落到错的线程 | `Threading/IThreadDispatcher.cs` 的 `ThreadFor` remarks |
-| 在写路径再加一层 `catch { }` | 失败已被 `SamplerSet.ApplyCore` 收口并终止这一趟；第二层吞掉只会掩盖是哪一层看到的失败 | `adapter.md` 的「Exception behaviour is uniform」一条、`Sampling/SamplerSet.cs` 的 `ApplyCore` 里 `catch` |
-| `IsCurrentThread` 用「当前线程 == 我记的那个」之外的花招 | 基类握的是不透明句柄、无法与调用线程比较，所以这是**基类无法提供**的那个谓词；默认从 target 推（任何 GUI 都成立：视图只能在 UI 线程创建） | `adapter.md` 的「`IsCurrentThread` is the one predicate the base cannot supply」一条 |
+| 在写路径再加一层 `catch { }` | 失败已被 `SamplerSet.ApplyCore` 收口并终止这一趟；第二层吞掉只会掩盖是哪一层看到的失败 | `skills/veloxdev-create-animation/references/practices/adapter.md` §1「Run-time exception behaviour is uniform」、`Sampling/SamplerSet.cs` 的 `ApplyCore` 里 `catch` |
+| `IsCurrentThread` 用「当前线程 == 我记的那个」之外的花招 | 基类握的是不透明句柄、无法与调用线程比较，所以这是**基类无法提供**的那个谓词；默认从 target 推（任何 GUI 都成立：视图只能在 UI 线程创建） | `skills/veloxdev-create-animation/references/practices/adapter.md` §1「`IsCurrentThread` is the one predicate the base cannot supply」 |
 | **有优先级的宿主不覆写 `InternalPriority`**（默认 `default!`） | `Prepare` 读起点用的是**阻塞读** `Run<T>`（`Sampling/Interpolator.cs` 的 `Prepare` 里 `host.Run<object?>`），跨线程时它按 `InternalPriority` 排队；`default(DispatcherPriority)` 是 `Inactive`，这条读要等消息泵**完全空闲**才跑 —— 表现为动画启动前的一次停顿，而读阻塞的是发起动画的那个线程 | `ThreadDispatcherBase.cs` 的 `InternalPriority` remarks、`ThreadDispatcherBase.cs` 的 `Run<T>` |
 
 ### 7. 写路径
@@ -136,7 +136,7 @@
 | 捷径 | 为什么错 | 依据 |
 |---|---|---|
 | 给平台的 `TransitionEffect` 子类**加字段/状态** | 运行时跑的是每段 `Clone()` 出来的对象，而 `TransitionEffectCore<TPriorityCore>.Clone()` 构造的是**基类型**（且不是 `virtual`，是 `new`）→ 子类的任何额外状态**在运行体里不存在** | `Effects/TransitionEffect.cs` 的 `TransitionEffectCore<TPriorityCore>.Clone`（`new`，构造基类型）、`Effects/Transition.cs` 的 `CoreExecute` 里 `currentNode.effect.Clone()` |
-| 往共享 `static readonly` 的 effect 上加 handler / 用 `.Effect(共享实例)` 直接赋值 | 运行体虽是克隆，但克隆自同一个实例；声明又是共享的 → 所有使用者共享处理器。第二个后果**方向与直觉相反**：`WeakDelegate` 的组合委托是 `volatile` **强**字段（`Src/Core/VeloxDev.Core/WeakTypes/WeakDelegate.cs` 的 `_combinedDelegate` 与 `RebuildCache`，类型 remarks 明说 Handlers are kept alive），所以在共享 owner 上订阅者不会被 GC，而是**反过来被保活**（视图/局部对象回收不掉）；"订阅者可能被回收"不成立 | `Effects/Transition.cs` 的 `CoreEffect`；`skills/veloxdev-create-animation/SKILL.md` 的「When the platform needs a frame hook…」一条（"...on a `static readonly` one it would keep the view alive"）；`memory/modules/WeakTypes/architecture.md` §二 |
+| 往共享 `static readonly` 的 effect 上加 handler / 用 `.Effect(共享实例)` 直接赋值 | 运行体虽克隆，但克隆自同一个实例；声明共享 → 所有使用者共享处理器。第二个后果方向与直觉相反：`WeakDelegate` 的组合委托是 `volatile` **强**字段（`Src/Core/VeloxDev.Core/WeakTypes/WeakDelegate.cs` 的 `_combinedDelegate` 与 `RebuildCache`，类型 remarks 明说 Handlers are kept alive），在共享 owner 上订阅者不会被 GC，而是**反过来被保活**（视图/局部对象回收不掉） | `Effects/Transition.cs` 的 `CoreEffect`；`skills/veloxdev-create-animation/references/practices/segments-and-effects.md` §Frame hooks 与 `skills/veloxdev-create-animation/references/pitfalls/segments.md`「A `static readonly` declaration keeps a view alive」；`memory/modules/WeakTypes/architecture.md` §五·1 |
 | 指望 `Start`/`Update`/`LateUpdate` 里置 `Args.Handled` 之外的事件也能否决 | `Handled` 只在循环的两个检查点被读：每趟开头与每帧开头 | `Runtime/TransitionInterpreter.cs` 的 `ExecuteSamplingLoopAsync` 与 `RunPassAsync` 里 `Args.Handled` 检查 |
 | 在 `Awake` 之外的 stage 里做「把 target 摆成起点」 | 只有 `Awake` 在 `Prepare` **之前**、且被 `await`；`Prepare` 在那之前不得读 target | `Runtime/TransitionScheduler.cs` 的 `ExecuteCore` 里 `await host.PostAsync(… InvokeAwake …)` |
 
@@ -172,11 +172,11 @@
 2. **注册**：在该家的 `Interpolator` 静态构造里 `RegisterInterpolator(typeof(X), new XSampler());`
    - Core 类型 → `TransitionSystem/Sampling/Interpolator.cs` 的静态构造。
    - 平台类型 → `Src/Adapters/VeloxDev.<GUI>/TransitionSystem/Interpolator.cs` 的静态构造。
-3. **声明入口**（只有 Razor 一定需要）：六家的 `Transition<T>` 有泛型 `Property<TValue>`（Avalonia、WinForms、WinUI、MAUI、WPF、Jalium 各自 `TransitionSystem/Transition.cs` 里的 `Property<TValue>`），**Razor 没有**，它是逐类型手写重载（`Razor/TransitionSystem/Transition.cs` 的逐类型 `Property` 重载）——**Razor 上 Core 有采样器但没重载的类型就是声明不出来**（例如 `long`：`Sampling/Interpolator.cs` 的静态构造注册了 `LongSampler`，Razor 的重载表里没有 `long`）。在 Razor 上加一个类型必须顺手补重载。
+3. **声明入口**（只有 Razor 一定需要）：六家的 `Transition<T>` 有泛型 `Property<TValue>`（Avalonia、WinForms、WinUI、MAUI、WPF、Jalium 各自 `TransitionSystem/Transition.cs` 里的 `Property<TValue>`），**Razor 没有**，它是逐类型手写重载（`Src/Adapters/VeloxDev.Razor/TransitionSystem/Transition.cs` 的逐类型 `Property` 重载）——**Razor 上 Core 有采样器但没重载的类型就是声明不出来**（例如 `long`：`Sampling/Interpolator.cs` 的静态构造注册了 `LongSampler`，Razor 的重载表里没有 `long`）。在 Razor 上加一个类型必须顺手补重载。
 4. **测试表**：`Src/Test/AutoTest/Samplers/` 下该家的 `<平台>Entries.cs` 加一条。
    - 端点值在这个纯数据进程里造不出来时（要真 XAML/MAUI 运行时）→ 改加进 `UnreachableSamplers.cs`，并在 `Src/Test/AutoTest/Conformance/*Conformance.cs` 里补同名条目（见 §四）。
-5. **demo**：`Examples/Transition/<GUI>/Demo` 的 probe/subject 加一行（照着现有行抄）。
-6. **跑测试**：`SamplerCoverageTests`（`Samplers/SamplerCoverageTests.cs`）。
+5. **demo**：`Examples/Transition/<GUI>/Demo` 的 probe/subject 加一行。
+6. **跑测试**：`SamplerCoverageTests`（`Src/Test/AutoTest/Samplers/SamplerCoverageTests.cs`）。
 
 ### B. 新增一个 `ISampleable` 值类型
 
@@ -184,8 +184,9 @@
 2. `GetAnimatableMembers()` 用 `TransitionProperty.ReadableMembers<T>(...)`（**不要** `Members<T>`），顺序就是 `CreateFrameValue` 的参数顺序。
 3. `CreateFrameValue(memberValues)` 用构造函数按该顺序重建（零反射）。
 4. **逐个确认成员类型都已经有采样器** —— 缺一个整值静默跳过。
-5. 测试 entry：`Samplers/CoreSamplerEntries.cs` 的 `SampleablePair` 是最小范本（两个成员类型不同，正好覆盖「每个成员走自己的采样器」）。
-6. 参考实现：`Src/Core/VeloxDev.Core/WorkflowSystem/GUI/GeometryModels/Viewport.cs`（仓库内已落地的第二个例子）。
+5. 全员 `double` 且想要不装箱时，另实现 `IDoubleSampleable`（`DoubleMemberCount` = 成员个数，`WriteDoubleFrame` 用 `property.WriteTyped` 写回）；不实现也工作，只是走装箱路径。
+6. 测试 entry：`Src/Test/AutoTest/Samplers/CoreSamplerEntries.cs` 的 `SampleablePair` 是最小范本（两个成员类型不同，覆盖「每个成员走自己的采样器」）。
+7. 参考实现：`Src/Core/VeloxDev.Core/WorkflowSystem/GUI/GeometryModels/Viewport.cs`（`ISampleable` + `IDoubleSampleable`）。
 
 ### C. 新增一个平台适配器
 
@@ -197,7 +198,7 @@
 | `TransitionInterpreter` | `TransitionInterpreterCore<TEffect[, TPriorityCore]>` | 无（`CreateFramePacer` 可选覆写） |
 | `TransitionScheduler` | `TransitionSchedulerCore<THost, TInterpreter, TPriorityCore>` | 无（构造即够） |
 | `Transition<T>` / `Transition` | `TransitionCore<T, State, TransitionEffect, Interpolator, UIThreadInspector, TransitionInterpreter, TPriorityCore>`（**七型参**） | `Create()`、`Effect(...)`、逐类型或泛型 `Property(...)` |
-| `TransitionEffect` | `TransitionEffectCore<TPriorityCore>` 或 `TransitionEffectCore` | `Priority` 默认值 |
+| `TransitionEffect` | `TransitionEffectCore<TPriorityCore>` 或 `TransitionEffectCore` | 有优先级的宿主给 `Priority` 默认值；`NonPriority` 宿主可为空壳 |
 | `State` | `StateCore` | 无 |
 | `Interpolator` | `InterpolatorCore` | 静态构造里的采样器注册 + **`CreateScheduler` 覆写** |
 
@@ -209,11 +210,9 @@
 - `ThreadFor` 不能为调用方造 dispatcher。
 - 采样器一律无状态单例，端点不回写。
 
-**`TPriorityCore` 选型**：框架有 dispatcher 优先级就用它，没有就用 `NonPriority`（`Threading/NonPriority.cs`）。当前七家：WPF/Avalonia/Jalium = `DispatcherPriority`，WinUI = `DispatcherQueuePriority`，MAUI/WinForms/Razor = `NonPriority`（`Src/Adapters/VeloxDev.<GUI>/TransitionSystem/TransitionScheduler.cs` 等各家声明；`adapter.md` §4「Priority」的表）。优先级出现在**两处**：`Transition<T>` 的第七个型参，与 `CreateScheduler` 里测试 effect 的那个 cast —— 第二处写错会让主题切换静默降级为瞬切。
+**`TPriorityCore` 选型**：框架有 dispatcher 优先级就用它，没有就用 `NonPriority`（`Threading/NonPriority.cs`）。当前七家：WPF/Avalonia/Jalium = `DispatcherPriority`，WinUI = `DispatcherQueuePriority`，MAUI/WinForms/Razor = `NonPriority`（各家 `TransitionSystem/TransitionScheduler.cs` 声明；`skills/veloxdev-create-animation/references/practices/adapter.md` §5 的表）。优先级出现在**两处**：`Transition<T>` 的第七个型参，与 `CreateScheduler` 里测试 effect 的那个 cast —— 第二处写错会让主题切换静默降级为瞬切。
 
-**注册位置**：只在自己家注册采样器（`Interpolator` 静态构造）、只在自己家返回 scheduler（`CreateScheduler`）。**Core 里没有任何一处需要改**。
-
-**本文件不写**这家的硬限制、与别家的刻意背离、该家特有的坑 —— 写 `adapters/<平台>.md`（判据与四件事的清单见 `memory/specifications/memory-maintenance-specifications.md` 第四节）。
+**注册位置**：只在自己家注册采样器（`Interpolator` 静态构造）、只在自己家返回 scheduler（`CreateScheduler`）；Core 源码无需改动，联动只在测试与 demo 清单（§4.3）。平台硬限制、刻意背离与该家特有的坑写 `adapters/<平台>.md`。
 
 ### D. 新增一个时间源（宿主拥有时间：播放器循环、媒体位置、音频回调）
 
@@ -251,9 +250,9 @@
 | 2 | 该家 `TransitionSystem/Interpolator.cs` 静态构造里的 `RegisterInterpolator` | 该类型全程不可动画，`Warn(WarnStage.Unsampled, …)` 每趟一次 |
 | 3 | 该家 `TransitionSystem/Transition.cs` 的 `Property` 重载 | 只有 Razor 会漏到「声明不出来」（它逐类型手写）；六家泛型 `Property<TValue>` 自动覆盖 |
 | 4 | `Src/Test/AutoTest/Samplers/<平台>Entries.cs` | `SamplerCoverageTests.EveryShippedSampler_IsAccountedFor`（`SamplerCoverageTests.cs`）**红** |
-| 5 | `Samplers/AdapterSamplerEntries.cs` 的 `All` 聚合数组 | 只有新增**平台**时才要；漏了则该家整张表不进注册表 → 同 4 红 |
-| 6 | 若端点值造不出来：`Samplers/UnreachableSamplers.cs` + `Src/Test/AutoTest/Conformance/<平台>Conformance.cs` | `EveryUnreachableSampler_IsCoveredByTheAcceptanceTables`（`SamplerCoverageTests.cs`）按**名字**对账，两边都漏就红；一边漏也红 |
-| 7 | `Examples/Transition/<GUI>/Demo` 的 probe/subject 一行 | 无自动失败；人工验收时这个类型没被真正画出来过 |
+| 5 | `Src/Test/AutoTest/Samplers/AdapterSamplerEntries.cs` 的 `All` 聚合数组 | 只有新增**平台**时才要；漏了则该家整张表不进注册表 → 同 4 红 |
+| 6 | 若端点值造不出来：`Src/Test/AutoTest/Samplers/UnreachableSamplers.cs` + `Src/Test/AutoTest/Conformance/<平台>Conformance.cs` | `EveryUnreachableSampler_IsCoveredByTheAcceptanceTables`（`SamplerCoverageTests.cs`）按**名字**对账，两边都漏就红；一边漏也红 |
+| 7 | `Examples/Transition/<GUI>/Demo` 的 probe/subject 一行 | 无自动失败；人工验收时这个类型没有被画出来过 |
 
 ### 4.2 加一个 **Core** 采样器（无 GUI 依赖）
 
@@ -261,7 +260,7 @@
 |---|---|---|
 | 1 | `TransitionSystem/NativeSamplers/XSampler.cs` | —— |
 | 2 | `TransitionSystem/Sampling/Interpolator.cs` 的静态构造 | 不可动画 |
-| 3 | `Examples/.../Samplers/CoreSamplerEntries.cs` | 同 4.1-4 红 |
+| 3 | `Src/Test/AutoTest/Samplers/CoreSamplerEntries.cs` | 同 4.1-4 红 |
 | 4 | Razor 的 `Property` 重载（若该类型在 Razor 的重载表里不存在） | Razor 上声明不出来（六家不用） |
 
 ### 4.3 加一个**平台适配器**
@@ -269,15 +268,15 @@
 | # | 位置 | 漏了会怎样 |
 |---|---|---|
 | 1 | 要写的类（§三·C 的表） | 编译不过或画不出来 |
-| 2 | `Examples/.../Samplers/<平台>Entries.cs` | 覆盖校验少一批 |
-| 3 | `Samplers/AdapterSamplerEntries.cs` 聚合 | 同上 |
-| 4 | `Samplers/SamplerCoverageTests.cs` 的 `ExpectedAdapterAssemblies` | 程序集没被反射到 → 覆盖校验**在少验一批的情况下显示绿色**（该测试就是为此存在的） |
-| 5 | `Src/Test/AutoTest/.../VeloxDev.SamplerTest.csproj` 的引用 | 程序集根本不加载 → 同 4 |
+| 2 | `Src/Test/AutoTest/Samplers/<平台>Entries.cs` | 覆盖校验少一批 |
+| 3 | `Src/Test/AutoTest/Samplers/AdapterSamplerEntries.cs` 聚合 | 同上 |
+| 4 | `Src/Test/AutoTest/Samplers/SamplerCoverageTests.cs` 的 `ExpectedAdapterAssemblies` | 程序集没被反射到 → 覆盖校验**在少验一批的情况下显示绿色**（该测试就是为此存在的） |
+| 5 | `Src/Test/AutoTest/Samplers/VeloxDev.SamplerTest.csproj` 的引用 | 程序集根本不加载 → 同 4 |
 | 6 | `Src/Test/AutoTest/Drivers/DemoCatalog.cs`（一行） | 该家的 demo 不进验收套件 |
 | 7 | `Src/Test/AutoTest/Suites/PlatformSuites.cs`（一个类，负责开/关 demo） | 同上 |
 | 8 | 跑不起来的采样器：`UnreachableSamplers` + `Conformance/<平台>Conformance.cs` | 见 4.1-6 |
 
-（6/7 的操作指南在 `Src/Test/AutoTest/AGENTS.md`，见 `adapter.md` 的「Verifying an adapter」小节最后一条。）
+（6/7 的操作指南在 `Src/Test/AutoTest/AGENTS.md`，见 `skills/veloxdev-create-animation/references/practices/adapter.md` 的「Verifying an adapter」小节）。
 
 ### 4.4 加一条链式动词
 
@@ -291,7 +290,7 @@
 
 ### 4.6 加一个 `RotationDirection` 方向值
 
-`RotationDirection` 是**唯一一个跨 Core 与适配器都被消费的枚举**（`Interfaces/TransitionSystem/Enums/RotationDirection.cs` 的 `RotationDirection`，`[Flags]`，作为 `Property(..., interpolationOptions)` 透传）。加一个值要同步的消费者：
+`RotationDirection` 跨 Core 与适配器都被消费（`Interfaces/TransitionSystem/Enums/RotationDirection.cs` 的 `RotationDirection`，`[Flags]`，作为 `Property(..., interpolationOptions)` 透传）。加一个值要同步的消费者：
 
 | # | 位置 | 说明 |
 |---|---|---|
@@ -304,13 +303,13 @@
 
 ### 4.7 本模块**不需要**联动的东西（省掉无谓的搜索）
 
-- **事件 stage 现在是枚举，但加一个 stage 仍不需要跨模块联动**：给 `WarnStage`/`ErrorStage` 加一个成员（`Interfaces/TransitionSystem/Enums/`）并在某个 `diagnostics.Warn/Error` 调用点用它即可，没有生成器、适配器、模板要同步。消费方 `switch` 该枚举时新增成员会被编译器指出（`switch` 表达式无 `default` 时 CS8509）。注意引擎侧没有覆盖全部成员的中央 `switch`，所以**不会有编译器提醒你「新成员没有调用点」**。
+- **事件 stage 是枚举，但加一个 stage 不需要跨模块联动**：给 `WarnStage`/`ErrorStage` 加一个成员（`Interfaces/TransitionSystem/Enums/`）并在某个 `diagnostics.Warn/Error` 调用点用它即可，没有生成器、适配器、模板要同步。消费方 `switch` 该枚举时新增成员会被编译器指出（`switch` 表达式无 `default` 时 CS8509）；引擎侧没有覆盖全部成员的中央 `switch`，所以**不会有编译器提醒你「新成员没有调用点」**。
 - **没有生成器**：`VeloxDev.Core.Generator` 不参与 TransitionSystem（对比 `WorkflowSystem` 有生成器联动）。
 - **Core 不为新平台改任何一行**：采样器注册与 `CreateScheduler` 都在适配器侧。Core 侧要动的只有测试与 demo 清单（§4.3）。
 
 ---
 
-## 五、死扩展点与已失效的钩子
+## 五、死扩展点
 
 - **`StateSnapshotCore.CoreRecordState()`（`State/StateSnapshot.cs` 的 `StateSnapshotCore.CoreRecordState`，实现于 `Effects/Transition.cs` 的 `CoreRecordState`）没有任何调用者**：`Src/`、`Examples/` 里搜不到。覆写它不会产生任何效果。
-- **`TransitionSchedulerCore` 没有 `RemoveMutualScheduler`。** 判断「还在跑」要读**数组长度**，不要读 `TryGetMutualScheduler` 的 bool（互斥 scheduler 每 target 缓存一生；`Examples/Transition/Avalonia/Demo/Views/MainWindow.axaml.cs` 的 `NoMutualCount()`）。并发那一侧的可移除入口是 `RemoveNoMutualScheduler`（`Runtime/TransitionScheduler.cs` 的 `RemoveNoMutualScheduler`）。
+- **`TransitionSchedulerCore` 没有 `RemoveMutualScheduler`。** 判断「还在跑」要读**数组长度**，不要读 `TryGetMutualScheduler` 的 bool（互斥 scheduler 每 target 缓存到 target 被 GC；`Examples/Transition/Avalonia/Demo/Views/MainWindow.axaml.cs` 的 `NoMutualCount()`）。并发那一侧的可移除入口是 `RemoveNoMutualScheduler`（`Runtime/TransitionScheduler.cs` 的 `RemoveNoMutualScheduler`）。
