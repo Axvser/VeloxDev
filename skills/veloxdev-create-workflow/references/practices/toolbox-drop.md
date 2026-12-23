@@ -1,6 +1,6 @@
 # Toolbox drop — drag a tool onto the canvas to create a node
 
-A node toolbox is host UI, not a workflow component: the tool list is ordinary platform UI, and the result is `tree.CreateNodeCommand`. The gesture still runs on the tree's standard input relay so it uses the same routed `PointerEventArgs` coordinates as every other canvas interaction. Keep the session in a view model obtained from the tree.
+A node toolbox is host UI, not a workflow component: the tool list is ordinary platform UI, and the result is `tree.CreateNodeCommand`. The gesture still runs on the tree's standard input relay so it uses the same routed `PointerEventArgs` coordinates as every other canvas interaction. Keep the session in a view model obtained from the tree. `Anchor`, `Size`, `Viewport` and `Offset` are in `VeloxDev.WorkflowSystem`; the routed input types are in `VeloxDev.WorkflowSystem.Input`.
 
 ## The gesture
 

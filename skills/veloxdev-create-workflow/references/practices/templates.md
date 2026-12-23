@@ -51,9 +51,9 @@ dotnet new wpf-v-minimap   -n MinimapOverlay   -ns MyApp.Views -o Views
 dotnet build
 ```
 
-⚙ **Generate the whole suite.** The tree resolves its selector, decorator and minimap siblings through the namespace alias; leaving one out means editing the tree by hand. `preferNameDirectory` is `false` on every item, so `-o Views` puts the files directly in `Views/` with no per-name subfolder.
+⚙ **Generate the whole suite.** The tree resolves its selector, decorator and minimap siblings through the generated type names; leaving one out means editing the tree by hand. `preferNameDirectory` is `false` on every item, so `-o Views` puts the files directly in `Views/` with no per-name subfolder.
 
-⚙ **`-n` is load-bearing.** The tree view references its siblings by the default class names through a namespace alias, so renaming one means editing the tree by hand. Generate with the defaults unless you are prepared to do that. On WinForms the selector's default name is **`CustomTemplateSelector`** — its base is `Easel.Visuals.VisualTemplateSelector` — and the tree template already references `local:CustomTemplateSelector`.
+⚙ **`-n` is load-bearing.** The tree view references its siblings by the default class names, so renaming one means editing the tree by hand. Generate with the defaults unless you are prepared to do that. On WinForms the selector's default name is **`CustomTemplateSelector`** — its base is `Easel.Visuals.VisualTemplateSelector` — and the tree template already references `local:CustomTemplateSelector`.
 
 ⚙ **All seven items go into one namespace.** That is how the tree resolves its siblings. Splitting them across two namespaces gives you a tree that cannot find its node view.
 
@@ -116,8 +116,6 @@ Beyond `namespace`, the parameters affect colours, geometry and which optional s
 
 ⚙ **A colour symbol is a contract even where the framework has no consumer.** Where a framework draws no border or no separate glyph surface, the pack still declares the symbol for CLI parity and says so in its own `template.json`. The command line stays uniform; the generated file documents the inert value. When a colour refuses to appear, edit the generated file directly rather than the command line.
 
-⚙ **A colour symbol can also appear inside a doc comment in a generated file** (Razor's do), so a substitution rewrites that text as well. That is cosmetic.
-
 ## The template's defaults
 
 The generated files are defaults, not fixtures. The node view's `InputSlot` / `OutputSlots` pair is the template's two default implementations; the link menu resource is empty; the selector maps the three template kinds. Edit the generated files for your node types, your menu entries and your template selection.
@@ -128,13 +126,29 @@ The generated files are defaults, not fixtures. The node view's `InputSlot` / `O
 
 ⚙ **The wiring is yours.** Add the `VeloxDev.<GUI>` package, set the tree's `DataContext` (or `Tree` parameter) to your `ITreeComponent`, and make sure your node view's `DataContext` is your node ViewModel.
 
+⚙ **The surface binds `Helper.VisibleItems`, so the tree helper must virtualize.** Declare the tree with a helper constructed with a `cellSize` — `ContainerTreeHelper<MyTree>(200)` to keep the container seams, or `TreeHelper<MyTree>(200)` for plain OOP with DI seams off:
+
+```csharp
+using VeloxDev.WorkflowSystem;
+
+[WorkflowBuilder.Tree<MyTreeHelper>]
+public partial class MyTree
+{
+    public MyTree() => InitializeWorkflow();
+}
+
+public class MyTreeHelper() : ContainerTreeHelper<MyTree>(200) { }
+```
+
+The non-generic `[WorkflowBuilder.Tree]` uses the parameterless helper, leaving `VisibleItems` empty and the canvas blank. See [the tree](model.md#the-tree).
+
 ⚙ **The link menu is declared and empty.** The tree item declares the menu and wires the right-press to it — `LinkMenuKey` plus an **empty** resource on the markup platforms (WPF/Avalonia/WinUI/MAUI), in the C# tree on Jalium, and in the WinForms tree resource; a `<LinkMenu>` fragment on Razor — and every entry is yours. Add the entries there rather than writing right-press code; each entry is bound to the pressed link, so `Command="{Binding DeleteCommand}"` (or the GUI's equivalent) is the whole entry. WinForms entries are `VisualMenuItem CommandPath="DeleteCommand"`; `SetLinkMenuBuilder` is only for dynamic/code-only menus. See [view-layer.md](view-layer.md#the-link-context-menu).
 
 ⚙ **The debug HUD is not part of the packs.** The demos carry an `InfoOverlay` read-only diagnostics panel; it is a debugging aid supplied by the host.
 
 ## Checking the generated suite
 
-⚙ **The build is the check** — generation succeeding proves nothing, because `dotnet new` substitutes strings without understanding them. Generate, then `dotnet build`.
+⚙ **The build is the check.** `dotnet new` substitutes strings without understanding them; generate, then `dotnet build`.
 
 ⚙ **A pack may ship a placeholder `x:DataType` that fails the build until you repoint it.** Avalonia's tree view is the documented case: it points at a `TreeViewModel` in `MyApp.Views`, and that compile failure is intentional — a clear error beats a canvas that silently renders nothing. Point `xmlns:vm` at your ViewModels namespace and rename the type. See [gui/avalonia.md](gui/avalonia.md).
 

@@ -83,7 +83,7 @@ Retained views override `Render(DrawingContext)`. **The template convention is t
 
 ## Focus
 
-⚙ Avalonia's focus API is not WPF's: `IFocusManager.ClearFocus()` exists, but there is no `IsKeyboardFocused` — use `IsFocused` or `IsKeyboardFocusWithin`. A control that takes focus can make the surrounding `ScrollViewer` jump. The Trimmed demo suppresses this on the link view by eating the request at its source — `AddHandler(RequestBringIntoViewEvent, (_, e) => e.Handled = true);` — which leaves a focused text box inside a node card free to scroll itself into view. Turning off `ScrollViewer.BringIntoViewOnFocusChange` is the property-level equivalent. The adapter compiles against 11.1.0 and the Workflow demos reference 12.0.x, so keep focus code valid on both.
+⚙ Avalonia's focus API is not WPF's: `IFocusManager.ClearFocus()` exists, but there is no `IsKeyboardFocused` — use `IsFocused` or `IsKeyboardFocusWithin`. A control that takes focus can make the surrounding `ScrollViewer` jump. The Trimmed demo suppresses this on the link view by eating the request at its source — `AddHandler(RequestBringIntoViewEvent, (_, e) => e.Handled = true);` — which leaves a focused text box inside a node card free to scroll itself into view. Turning off `ScrollViewer.BringIntoViewOnFocusChange` is the property-level equivalent. The adapter compiles against Avalonia 11 while the Workflow demos reference Avalonia 12, so keep focus code valid on both.
 
 ## Item templates — `VeloxDev.Avalonia.Templates`
 

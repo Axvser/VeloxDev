@@ -2,14 +2,6 @@
 
 Failures the repository has actually hit. Each entry names the symptom, the rule it violates, and the fix. The correct rules are in [input.md](../practices/input.md), [view-layer.md](../practices/view-layer.md) and [canvas-math.md](../practices/canvas-math.md).
 
-## The canvas does not pan
-
-**Symptom:** node positions change in the model; the rendered items stay still.
-
-**Cause:** the pan `RenderTransform` binding is on an element inside the item, not on the `DataTemplate` root. The ancestor lookup resolves against the item's own tree and finds nothing.
-
-**Fix:** move the binding to the `DataTemplate` root. On Avalonia, also check that the ancestor type in the binding path is assembly-qualified.
-
 ## A click near a link misses
 
 **Symptom:** the pointer is next to a painted line, but the link does not answer.
@@ -17,14 +9,6 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 **Cause:** the curve was never published, was retracted, or the point is outside the hit radius; a node card may also be covering the point; the coordinates may be in a different space than the published curve.
 
 **Fix:** publish the curve you draw, retract only on the paths that draw nothing, and pass `WorkflowInput.HitRadius` when resolving. Check that the curve and the query are in the same coordinate space; check the node-occlusion rule and the link's own ports.
-
-## A link answers over its whole canvas-sized box
-
-**Symptom:** clicking anywhere selects the link; panning stops near it.
-
-**Cause:** the view's hit region is the whole box, not the stroke.
-
-**Fix:** keep the hit region on the painted geometry (no background fill, `pointer-events: stroke`) and publish the curve for hit-testing.
 
 ## The wheel scrolls the wrong surface, or does not scroll at all
 
@@ -120,7 +104,31 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** host surface input that forwards every press from the whole workbench (needed for sidebar/toolbox input) also forwards presses on overlays and scroll bars into the tree's selection handler, where they look like blank-canvas presses.
 
-**Fix:** treat only canvas-content presses as selection input. At the host or adapter, check that the platform press's original source is inside the surface's scroll viewer / canvas (or exclude overlays and scroll bars) before clearing the selection or starting a marquee or group drag. Overlay presses must leave the selection and its frame untouched. See [node-selection.md](../practices/node-selection.md#when-the-selection-clears).
+**Fix:** adapters exclude pointer events whose source is inside the resolved `MinimapOverlay` part (`WorkflowSurfaceBehavior` on WPF/Avalonia/WinUI/WinForms, `WorkflowMinimapOverlay.IsMinimapSource` on MAUI) before routing; a host that forwards overlay presses must do the same before clearing the selection or starting a marquee or group drag. The minimap layer fills the whole surface, so test its real drawn hit area (`HitTestContent` / `MinimapPipeline.HitTest`), not the element's `Bounds`; comparing `Bounds` treats every canvas press as a minimap press and kills panning and marquee selection too. See [node-selection.md](../practices/node-selection.md#when-the-selection-clears).
+
+## Picker / ComboBox never opens inside a MAUI node card
+
+**Symptom:** clicking a `Picker` (WinUI `ComboBox`) inside a node card flashes or does nothing; the dropdown never stays open.
+
+**Cause:** the MAUI surface's platform pan handler captures the pointer on every press over the surface, and the link overlay's press handler moves focus to the surface root; neither skips presses whose original source is an interactive control.
+
+**Fix:** skip interactive controls (`ButtonBase`, `TextBox`, `ComboBox`/Picker, `ToggleSwitch`, `RangeBase`, date/time pickers) before capturing the pointer for panning and before focusing the surface root on press. See [new-adapter.md](../practices/new-adapter.md#writing-the-adapter).
+
+## A marquee cancels when the pointer crosses a node or link
+
+**Symptom:** an Alt-drag marquee stops or clears as soon as the pointer passes over a node card or link, and elements under the marquee still highlight or receive clicks.
+
+**Cause:** the pointer route still targets the component under the pointer while the gesture is active, and an adapter exit reported for a child boundary looks like the pointer leaving the surface.
+
+**Fix:** claim the route with `WorkflowInput.CapturePointer(owner, scope)` on the Alt press (including the press itself while it lands in the viewport), add a host hit-test blocker while `IsMarqueeActive`, release the capture on release/cancel/exit, and make adapter pointer-exit checks ignore transitions that remain inside the host bounds. See [node-selection.md](../practices/node-selection.md#gestures).
+
+## The group menu does not open over negative canvas coordinates on MAUI
+
+**Symptom:** right-clicking blank canvas inside the selection frame does nothing when the pointer's canvas-local X or Y is zero or negative (the frame lies at or before the canvas origin).
+
+**Cause:** two canvas-local traps compound. The translated canvas's layout bounds start at zero, so `RightTapped` attached to the canvas never receives pointer events over its negative-coordinate overflow (nodes still hit-test because they are children; blank canvas falls through to the surface border). A flyout anchored to the canvas also receives a non-positive local point as `FlyoutShowOptions.Position`.
+
+**Fix:** attach `RightTapped` to the surface-border platform view that covers the whole viewport (with `handledEventsToo: true`), not to the canvas. Keep `e.GetPosition(canvas)` for node and frame hit testing, but anchor the flyout to the root view and pass `e.GetPosition(root)` as `FlyoutShowOptions.Position`. Root coordinates inside the window stay non-negative; other demos attach to the root or anchor to the pointer / screen and do not share this failure. See `Examples/Workflow/MAUI/Demo/Controls/Workflow/WorkflowView.xaml.cs` (`OnRightTapHostHandlerChanged`, `OnNativeCanvasRightTapped`).
 
 ## A link menu acts on the wrong link
 

@@ -1,6 +1,6 @@
 # Pitfalls — themes
 
-Failures the repository has actually hit. Each entry names the symptom, the rule it violates, and the fix. The correct rules are in [declaring.md](../practices/declaring.md) and [switching.md](../practices/switching.md).
+The correct rules are in [declaring.md](../practices/declaring.md) and [switching.md](../practices/switching.md).
 
 ## A themeable property never changes
 

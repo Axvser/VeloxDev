@@ -8,7 +8,7 @@ Adapters translate their platform's pointer and keys into Core's standard argume
 |---|---|
 | `IInputEvents` | A helper's input surface: `InputRelay Input { get; }`. `TreeHelper`, `NodeHelper`, `SlotHelper` and `LinkHelper` implement it, so a component's own events are reached through `((IInputEvents)component.GetHelper()).Input`. |
 | `InputRelay` | The per-component event hub. It exposes the pointer and key events for that one component; subscribing here hears the events the route delivers to this component and no others. |
-| `WorkflowInput` | The per-tree route and drag state: `For(tree)`, `Route(...)`, `PointerTarget`, the connection-preview fields, `Scroller` / `Navigator`, `HitRadius`, `IsSuspended`. |
+| `WorkflowInput` | The per-tree route and drag state: `For(tree)`, `Route(...)`, `PointerTarget`, the connection-preview fields, `Scroller` / `Navigator`, `HitRadius`, `IsSuspended`, `IsPointerCaptured`, `CapturePointer`, `ReleasePointerCapture`. |
 | `WorkflowEventHandle` | The per-action decision pair: `PreventDefault` and `StopPropagation`. One handle is shared by every subscriber of the same routed action. |
 
 ⚙ **Namespace.** The input family (`IInputEvents`, `InputRelay`, the pointer/key arguments, `InputKey`, `InputModifiers`, `MouseButton`) lives in `VeloxDev.WorkflowSystem.Input`; `WorkflowInput` and `WorkflowEventHandle` stay in `VeloxDev.WorkflowSystem`. Add `using VeloxDev.WorkflowSystem.Input;` in a file that subscribes or writes a handler signature.
@@ -81,9 +81,23 @@ Every `PointerEventArgs` carries:
 | `Scroller` | the surface's `IWorkflowSurfaceScroller`, or `null` until an adapter registers one |
 | `Navigator` | the surface's `IWorkflowSurfaceNavigator`, or `null` until an adapter registers one; `Locate()` asks it to center a canvas-local point |
 | `IsSuspended` | while set, pointer movement stops updating `PointerTarget` — the route still delivers events |
+| `IsPointerCaptured` | `true` while a host owns the pointer capture |
+| `CapturePointer(owner, scope?)` | claims matching pointer events for a host-owned gesture; `scope` returning `false` leaves that event on the normal route |
+| `ReleasePointerCapture(owner)` | releases the capture only when `owner` holds it; returns whether this call released it |
 | `HitRadius` | the reach passed to link hit-testing; `LinkHitTestEx.DefaultHitRadius` (6) by default |
 
 ⚙ **`IsSuspended` serves popups.** Set it while a popup is open; events still route and the hover bookkeeping pauses, so moving onto the popup does not clear the link the popup is about. If a platform still routes pointer events into the surface while suspended, the synthetic enter/leave notifications can still fire.
+
+## Host pointer capture
+
+A host gesture that must keep the pointer away from components underneath claims the route with `CapturePointer(owner, scope?)` and releases it with `ReleasePointerCapture(owner)`. While a capture is held and `scope` accepts the event (`null` accepts every pointer event), `Route` skips the component target and hover diff, clears `PointerTarget`, raises one `PointerExited` on the previous target, and delivers the event to the tree with `Target == null`. The same owner may capture again; another owner throws `InvalidOperationException`. Capture is route-level only — when native platform controls under an overlay must also stop receiving input, add a hit-test layer or take those controls out of platform hit testing for the gesture.
+
+```csharp
+var route = WorkflowInput.For(tree);
+route.CapturePointer(this, e => _marqueeActive || _groupDragActive);
+// while capturing, tree handlers see Target == null and components see nothing
+route.ReleasePointerCapture(this);
+```
 
 ⚙ **The preview tightens the framework's verdict.** `PreviewValidating` fires once per candidate — call `StandardRefreshConnectionPreview` after an async check to ask again. The release-time `ITreeEvents.Connecting` and `ValidateConnection` remain the verdict.
 
@@ -193,7 +207,7 @@ private void OnKeyDown(object? sender, KeyDownEventArgs e)
 
 ⚙ **Held keys auto-repeat.** `IsRepeat` is best effort; return on `e.IsRepeat` when one press should be one undo.
 
-⚙ **Text editors inside a node keep their own Ctrl+Z.** The adapter routes what reaches the surface; WPF's surface does not steal focus from a `TextBoxBase` on press, and a key the editor already handled never reaches the surface handler. For a locally owned chord, set `StopPropagation` in a subscriber nearer the target.
+⚙ **Text editors and native controls inside a node keep their own input.** The adapter routes what reaches the surface; a surface must not steal focus or capture the pointer on a press that lands inside a button, text editor, combo box/picker, toggle or range control. WPF's surface does not steal focus from a `TextBoxBase` on press, and a key the editor already handled never reaches the surface handler. For a locally owned chord, set `StopPropagation` in a subscriber nearer the target.
 
 ⚙ **Dragging is runtime state.** `Move` / `SetAnchor` / `SetSize` are high-frequency geometry and do not push. `Ctrl+Z` undoes the last structural change (create, connect, delete, `SetSelector`); to make a drag undoable, submit your own `ActionPair` through `tree.GetHelper().Submit`.
 

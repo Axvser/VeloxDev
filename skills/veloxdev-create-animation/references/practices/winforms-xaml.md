@@ -26,7 +26,7 @@ entry instead releases the animation layer when it ends, so the trigger/style va
 application is suppressed. See the companion `easel-build-winforms-xaml-ui` skill's animation reference, section
 "element transitions".
 
-The adapter's `Transition<T>` builder does **not** join Easel's animation layer, trigger system or binding precedence; it writes CLR wrappers at local-value precedence. Use `VisualTransition` and the trigger actions above for XAML-driven animation.
+The adapter's `Transition<T>` builder does **not** join Easel's animation layer, trigger system or binding precedence; it writes CLR wrappers at local-value precedence, so `Transition<VisualElement>` is not a replacement for trigger animation. Use `VisualTransition` and the trigger actions above for XAML-driven animation.
 
 ## Workflow-view specifics
 

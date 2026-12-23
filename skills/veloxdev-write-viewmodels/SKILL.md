@@ -5,23 +5,36 @@ description: Write ViewModels with VeloxDev's source generators — observable p
 
 ## Responsibility
 
-Write a class that the compile-time generators turn into a full ViewModel — properties that notify, commands with cancellation, a result channel and a semaphore, collection hooks — without hand-writing `INotifyPropertyChanged` plumbing or a `RelayCommand`.
+Compile-time generators turn a `partial class` into a ViewModel: notifying properties, commands with cancellation, a result channel and a semaphore, and collection hooks.
 
-Package: **`VeloxDev.Core`** (runtime, namespace `VeloxDev.MVVM`). The source generator ships as the analyzer-only package **`VeloxDev.Core.Generator`** and comes with Core through NuGet. A `ProjectReference` to a checkout does not carry analyzers, so reference the generator explicitly in the project that declares generated members — as a package, or as a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`. No GUI adapter is needed.
+Package: **`VeloxDev.Core`** (runtime, namespace `VeloxDev.MVVM`). The source generator is the analyzer-only package **`VeloxDev.Core.Generator`**, a transitive dependency of `VeloxDev.Core` on NuGet. No GUI adapter is needed.
 
 ```powershell
 dotnet add package VeloxDev.Core
 ```
 
+⚙ **Consuming Core as a `ProjectReference`.** The project that declares generated members also references the generator, split by configuration the way the repository does: Debug uses a `ProjectReference` with `OutputItemType="Analyzer"` and `ReferenceOutputAssembly="false"`; Release uses the `VeloxDev.Core.Generator` package at Core's version (same-version package references dedupe with the one Core brings). Do not use an unconditional analyzer `ProjectReference`: in Release it can load two generator instances and emit duplicate members (`CS0101` / `CS0111` / `CS0102` / `CS0756`).
+
+```powershell
+dotnet add package VeloxDev.Core.Generator   # Release, or any configuration when not using the local generator
+```
+
+```xml
+<!-- Debug, when using the local generator source -->
+<ProjectReference Include="path/to/VeloxDev.Core.Generator/VeloxDev.Core.Generator.csproj"
+                  OutputItemType="Analyzer" ReferenceOutputAssembly="false"
+                  Condition="'$(Configuration)' == 'Debug'" />
+```
+
 ⚙ **Verify generation with one member.** `[VeloxProperty] private string _name = "";` plus a read of `Name` compiles only when the generator ran. `dotnet msbuild -getItem:Analyzer` lists the analyzer; `<EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>` writes the generated sources for inspection.
 
-⚙ **The class is `partial`.** The MVVM, command, tick and workflow generators match on the `partial` modifier; the theme generator has its own predicate. A non-partial class produces no file, no warning and no error. A `partial record` or `partial struct` is not a target at all: the MVVM/command pipeline requires a `ClassDeclarationSyntax`, and the theme generator has its own `ClassDeclarationSyntax`-only predicate.
+⚙ **The class is `partial`.** The MVVM, command, tick and workflow generators target `partial class` declarations; the theme generator has its own predicate. A non-partial class, `partial record` or `partial struct` produces no file, warning or error: the target predicate requires a `ClassDeclarationSyntax` with the `partial` modifier.
 
-⚙ **A non-partial `[VeloxProperty]` property cannot be completed.** Mark the property `partial` or drop the attribute; this reports `VELOX_MVVM_PROP003`.
+⚙ **A non-partial `[VeloxProperty]` property is not completed.** Its accessors cannot be generated; unless it carries a competing `[ObservableProperty]` or `[Reactive]` attribute, the generator reports `VELOX_MVVM_PROP003` (also reported for an indexer).
 
-⚙ **The generator sees a class only while its file compiles as syntax.** A file excluded from the compilation, or a class behind a false preprocessor branch, is skipped.
+⚙ **Only classes in the compilation are seen.** A file excluded from the compilation, or a class behind a false preprocessor branch, is skipped.
 
-⚙ **Language level.** Generated code needs C# 12 (collection expressions); a lower `LangVersion` reports `VELOX_LANGVERSION001`. The `partial`-property form needs C# 13 on top of that.
+⚙ **Language level and compiler.** Generated code needs C# 12 (collection expressions; .NET Framework targets default to C# 7.3); a lower `LangVersion` reports `VELOX_LANGVERSION001`. A `partial` property needs C# 13. The generator package is built against Roslyn 4.8.0 (the compiler .NET 8 ships): an older compiler fails with `CS1705`, and its MSBuild targets report `VELOXCFG0001` when the host Roslyn major version is below 4.
 
 ## Which member to write
 
@@ -54,9 +67,10 @@ A complete ViewModel puts all three in one `partial class`; [properties.md](refe
 | A `[VeloxProperty]` declaration is skipped with `VELOX_MVVM_PROP001` / `PROP002` / `PROP003` | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
 | A command cannot be bound | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
 | The validator does not compile, or throws on a null parameter | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
-| A collection hook is missing, or a get-only collection fails to compile | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
+| A collection hook never fires on a `sealed` class | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
 | The generated setter raises `PropertyChanged` twice | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
 | Two commands collapse to one name, or a generated file collides with another class | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
+| Duplicate generated members (`CS0101` / `CS0111` / `CS0102` / `CS0756`) | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
 | A low `LangVersion` reports `VELOX_LANGVERSION001` | [references/pitfalls/mvvm.md](references/pitfalls/mvvm.md) |
 
 ## Reference
@@ -65,10 +79,8 @@ A complete ViewModel puts all three in one `partial class`; [properties.md](refe
 
 ⚙ `Examples/MVVM/Common/Lib/CommandGalleryViewModel.cs` — one method per accepted `[VeloxCommand]` signature: typed, single-parameter (including a tuple), generic-method and `ValueTask` forms. `Examples/MVVM/WPF/Demo/MainWindowViewModel.cs` and `Examples/MVVM/Avalonia/Demo/ViewModels/MainWindowViewModel.cs` add properties, collection hooks, validators and the lock / interrupt / clear lifecycle.
 
-⚙ `Src/Generators/VeloxDev.Core.Generator/Writers/` — `MVVMWriter.cs`, `CommandWriter.cs`.
-
-⚙ `Src/Generators/VeloxDev.Core.Generator/Base/` — `Analizer.cs` (the property/setter factory) and `AIContextNaming.cs`; `Diagnostics.cs` sits in the generator root.
+⚙ `Src/Generators/VeloxDev.Core.Generator/` — `Writers/MVVMWriter.cs`, `Writers/CommandWriter.cs`, `Base/Analizer.cs` (the property/setter factory), `Base/AIContextNaming.cs` and `Diagnostics.cs`.
 
 ⚙ `Src/Core/VeloxDev.Core/MVVM/` and `Src/Core/VeloxDev.Core/Interfaces/MVVM/` — the runtime types, including `CommandArities.cs` and `ObservableCollectionTracker.cs`.
 
-⚙ `Src/Test/Unit/Core/VeloxDev.Core.Test/MVVM/` — the behavioural contract, including `CommandSignatureTests`, `CommandArityTests`, `TypedCommandEventTests`, `VeloxCommandLifecycleTests`, `VeloxCommandCompletionTests`, `CommandSignatureDiagnosticsTests` and `CommandAllocationTests`.
+⚙ `Src/Test/Unit/Core/VeloxDev.Core.Test/MVVM/` — the behavioural contract for properties, collections and commands.

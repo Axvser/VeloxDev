@@ -1,6 +1,6 @@
 # Adapter pitfalls
 
-Symptom → cause → fix. Every entry is a failure observed against the shared pipelines. This file keeps the workflow-side failures; the transition-side ones — instant theme switch, one property snapping, a two-frame stop, a cross-thread dispatch — are in [the animation skill's adapter pitfalls](../../../veloxdev-create-animation/references/pitfalls/adapter.md).
+Symptom → cause → fix. Every entry is a failure observed against the shared pipelines. This file keeps the workflow-side failures; the transition-side ones — instant theme switch, one property snapping, a hung run, a cross-thread dispatch — are in [the animation skill's adapter pitfalls](../../../veloxdev-create-animation/references/pitfalls/adapter.md).
 
 ## Every link is offset by a constant; ports sit away from their visuals
 
@@ -80,7 +80,7 @@ Symptom → cause → fix. Every entry is a failure observed against the shared 
 
 **Cause.** The adapter crossed the layer boundary and shipped workflow controls instead of platform mechanisms.
 
-**Fix.** Delete the view classes. Keep attached behaviors, attachments and platform services; let templates compose the platform's primitives (`Grid`, `Border`, `ScrollViewer`, `Canvas`, `UserControl`) with the attached properties. The one exception is the minimap: `WorkflowMinimapOverlay` is a drawing base class (the template overrides only `DrawMinimap` and the colours). The adapter may own a surface that must be one object (a single link overlay) but must not expose a subclassable workflow view hierarchy, and must not draw interaction feedback by default.
+**Fix.** Delete the view classes. Keep attached behaviors, attachments and platform services; let templates compose the platform's primitives (`Grid`, `Border`, `ScrollViewer`, `Canvas`, `UserControl`) with the attached properties. The minimap is the one drawing base class: `WorkflowMinimapOverlay` (the template overrides only `DrawMinimap` and the colours); on Razor, `WorkflowMinimapOverlay` and `WorkflowGridDecorator` are components templates compose. The adapter may own a surface that must be one object (a single link overlay) but must not expose a subclassable workflow view hierarchy, and must not draw interaction feedback by default.
 
 ## Native-island hosts materialize one heavy handle per link
 

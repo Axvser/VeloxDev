@@ -13,13 +13,15 @@
 })
 ```
 
-⚙ Ten curve families ship under `Eases`, each as `In` / `Out` / `InOut` — `Sine`, `Quad`, `Cubic`, `Quart`, `Quint`, `Expo`, `Circ`, `Back`, `Elastic`, `Bounce` — plus `Eases.Default` for a straight line.
+Defaults: `Duration` 0, `IsAutoReverse` false, `LoopTime` 0, `FPS` 60, `Ease` `Eases.Default`.
 
-⚙ **Easing is not clamped.** `Back` and `Elastic` are meant to leave `[0,1]` and overshoot the end value. What an overshoot *means* is per-sampler: numeric samplers extrapolate past the endpoint, while the remaining ones pin to it.
+⚙ The `Eases` families are `Sine`, `Quad`, `Cubic`, `Quart`, `Quint`, `Expo`, `Circ`, `Back`, `Elastic` and `Bounce`, each as `In` / `Out` / `InOut`, plus `Eases.Default` for a straight line.
 
-⚙ Adapters also ship ready-made effects: `TransitionEffects.Empty` is a zero-duration one for "land here now", `TransitionEffects.Theme` is the effect the theme switch uses, and `TransitionEffects.Hover` is a starting point.
+⚙ **Easing is not clamped.** `Back` and `Elastic` leave `[0,1]` and overshoot the end value. What an overshoot *means* is per-sampler: numeric samplers extrapolate past the endpoint, while the remaining ones pin to it.
 
-⚙ **The event args carry position, not an outcome triple.** The seven lifecycle events (`Awaked`, `Start`, `Update`, `LateUpdate`, `Canceled`, `Completed`, `Finally`) are `EventHandler<TransitionEventArgs>`. `TransitionEventArgs` has `Loop` (`int`, the pass of the running segment, `0` on its first) and `Cycle` (`long`, the target's pass count), plus `Handled` / `DeltaTime` / `TotalTime` inherited from `TimeLineEventArgs`; setting `Handled = true` ends the run.
+⚙ Adapters also ship ready-made effects: `TransitionEffects.Empty` (duration 0, "land here now"), `TransitionEffects.Theme` (0.46 s, the theme-switch effect the demos pass to `ThemeManager.Transition`) and `TransitionEffects.Hover` (0.32 s).
+
+⚙ **The lifecycle args carry timeline position.** The seven lifecycle events (`Awaked`, `Start`, `Update`, `LateUpdate`, `Canceled`, `Completed`, `Finally`) are `EventHandler<TransitionEventArgs>`. `TransitionEventArgs` has `Loop` (`int`, the pass of the running segment, `0` on its first) and `Cycle` (`long`, the pass index of the run, spanning the chain's segments), plus `Handled` / `DeltaTime` / `TotalTime` inherited from `TimeLineEventArgs` (`VeloxDev.TimeLine`); setting `Handled = true` ends the run.
 
 ⚙ The two diagnostic events are typed: `Warn` is `EventHandler<TransitionEventArgs<WarnStage, string>>` and `Error` is `EventHandler<TransitionEventArgs<ErrorStage, Exception>>`; each argument exposes `Stage` and `Value`. `WarnStage` is `Unreadable` / `Unsampled` / `Dropped`; `ErrorStage` names the failed step — `Sampling`, `Run`, `Marshaling`, `Awake`, `Prepare`, then the lifecycle event when a subscriber threw. Deduplication is per diagnostics instance.
 
@@ -53,55 +55,15 @@ Transition<StepTarget>.Create()
 
 ⚙ Time spent paused inside a wait is not consumed — a pause of any length leaves the remaining delay unchanged.
 
-⚙ **A chain runs every segment, and `Repeat(n)` loops it.** `Repeat` configures the segment it is written after, and that segment's loop wraps the chain *from its first segment through that one*, n further iterations — a count on the last segment repeats the whole chain, and counts on several segments nest by where they end:
-
-```csharp
-// The tree's two phase scalars: how far the band has travelled, and how lit it is.
-// The demo's WorkflowFlowClock owns the transition; the link view only subscribes and copies these.
-private const double BandFormed = 0.30;
-private const double BandLeaving = 0.78;
-
-private static readonly Transition<WorkflowFlowClock> Flow =
-    Transition<WorkflowFlowClock>.Create()
-        // phase one: leave the sender, lighting up as it goes
-        .Property(c => c.BandHead, BandFormed)
-        .Property(c => c.BandIntensity, 1d)
-        .Effect(new TransitionEffect()
-        {
-            Duration = TimeSpan.FromMilliseconds(450),
-            Ease = Eases.Default,
-        })
-        .Then()
-        // phase two: fully lit, travelling
-        .Property(c => c.BandHead, BandLeaving)
-        .Effect(new TransitionEffect()
-        {
-            Duration = TimeSpan.FromMilliseconds(700),
-            Ease = Eases.Default,
-        })
-        .Then()
-        // phase three: arrive and go dark. Both ends are the "no light" state, so the loop seam is invisible.
-        .Property(c => c.BandHead, 1d)
-        .Property(c => c.BandIntensity, 0d)
-        .Effect(new TransitionEffect()
-        {
-            Duration = TimeSpan.FromMilliseconds(450),
-            Ease = Eases.Default,
-        })
-        .Repeat(int.MaxValue);
-```
-
-⚙ `WorkflowFlowClock` is a demo type, not a package type; [flow.md](flow.md) gives its minimal shape and the point at which each platform installs the driver.
+⚙ **`Repeat(n)` configures the segment it is written after.** Its loop wraps the chain *from the first segment through that one*, for `n` **additional** iterations: `Repeat(0)` — the default — runs the segment once, `Repeat(2)` runs a chain three times, and `int.MaxValue` runs it forever. A count on an earlier segment wraps only the prefix through it, so counts on several segments nest; put the whole-chain count — and any forever count — on the last segment. `Transition.Exit` stops a forever loop between iterations. The three-phase chain in [flow.md](flow.md) is a worked example with `Repeat(int.MaxValue)` on its last segment.
 
 ⚙ **Every iteration after a segment's first replays the endpoints that first iteration captured**, the same rule a single segment's `LoopTime` follows. Make the end of a loop land in the same state as its start, so the seam is invisible.
-
-⚙ A count on the last segment spans the whole chain. A count on an earlier segment wraps only the chain from its first segment through that one, so counts on several segments nest. `Repeat(0)` — the default — runs the segment's loop once; the count is *additional* iterations, so `Repeat(2)` runs the chain three times and `int.MaxValue` runs it forever. `Transition.Exit` stops a forever loop between iterations. Put a forever count on the last segment.
 
 ⚙ **A looping pass takes time.** Give every looping segment a non-zero `Duration`; a "land here now" effect belongs in a non-looping chain.
 
 ## Frame hooks
 
-⚙ **When the platform needs a frame hook, attach it with the setter overload.** A renderer that keeps retained drawing — WPF, or Blazor's component tree — sees the change when told, so such a view can end each segment with:
+⚙ **When the platform needs a frame hook, attach it with the setter overload.** A renderer that keeps retained drawing — WPF, or Blazor's component tree — needs a notice to repaint, so such a view ends each segment with:
 
 ```csharp
 .Effect(e =>
@@ -116,6 +78,6 @@ private static readonly Transition<WorkflowFlowClock> Flow =
 
 ⚙ **Prefer the platform's own change notification where one exists.** A WPF dependency property registered with `AffectsRender`, or a `PropertyMetadata` callback into `InvalidateVisual`, needs no per-frame handler.
 
-⚙ **A declaration whose endpoints come from the caller is built per caller, not cached.** A declaration that reads only constants can be `static readonly`; a view whose phase endpoints come from its own colours builds the declaration once per view and rebuilds it when that colour changes.
+⚙ A declaration whose endpoints come from the caller is built per caller, not cached: a view whose phase endpoints come from its own colours builds it once per view and rebuilds it when that colour changes. Only constant-endpoint declarations are `static readonly`.
 
 When a loop stops early, a forever loop cannot be stopped, or a frame hook fires late, read [pitfalls/segments.md](../pitfalls/segments.md).

@@ -5,19 +5,19 @@ description: Build a workflow editor in your own project with VeloxDev — refer
 
 ## Responsibility
 
-Write **application code** against VeloxDev — from the NuGet packages, or against a checkout of this repository. Two things have to be right in whatever you produce, and they are what this skill is for:
+Write **application code** against VeloxDev — from the NuGet packages, or against a checkout of this repository:
 
 **1. The API is used the way it is meant to be used.** VeloxDev is generated code plus a component model; a few rules decide whether your code works at all, and they are listed below.
 
-**2. Customization happens at the intended seam.** The library is designed to be extended, and every extension point has one right place. The generated members, the components the generator owns, and the adapter's behaviours each have a designated extension path.
-
-Everything else about this repository (how the adapters are built, how the demos are maintained, how a release is cut) is out of scope here.
+**2. Customization happens at the intended seam.** The generated members, the components the generator owns, and the adapter's behaviours each have a designated extension path.
 
 ## Default: the whole item-template suite, elastic nodes
 
-⚙ **Start every canvas from the adapter's item-template pack and generate all seven roles: tree, node, slot, link, selector, decorator and minimap.** The decorator draws the grid and, on the attached-property packs, marks its floating top/left ruler layer `PART_RulerOverlay`; the adapter hosts the ruler below the scroll bars. The minimap is the canvas's thumbnail and navigation. The commands are in [references/practices/templates.md](references/practices/templates.md); all seven items go into one namespace. The file shape is the pack's business — most packs emit markup plus a thin code-behind, while Jalium emits one C# view class per item.
+⚙ **Start every canvas from the adapter's item-template pack and generate all seven roles: tree, node, slot, link, selector, decorator and minimap.** The decorator draws the grid and, on the attached-property packs, marks its floating top/left ruler layer `PART_RulerOverlay`; the adapter hosts the ruler below the scroll bars. The minimap is the canvas's thumbnail and navigation. The commands are in [references/practices/templates.md](references/practices/templates.md); all seven items go into one namespace. Most packs emit markup plus a thin code-behind, while Jalium emits one C# view class per item.
 
-⚙ **The generated node view is elastic.** It is a `<Viewbox Stretch="Uniform">` over a grid pinned to the node's design size (260 × 180) on the XAML platforms, WinForms and Jalium; MAUI resizes its content in code and Razor applies a CSS transform. On the markup adapters and Jalium the outer view is sized to the node's collapsed `Size` and the inner design scales by `1/Scale`; WinForms scales the whole graph with a camera matrix instead. Put added content on the design-size grid and let the container handle zoom. Each [gui reference](references/practices/gui/) carries the exact code for its framework.
+⚙ **The generated node view is elastic.** It is a `<Viewbox Stretch="Uniform">` over a grid pinned to the node's design size (260 × 180) on WPF, Avalonia, WinUI, WinForms and Jalium; MAUI resizes its content in code and Razor applies a CSS transform. On WPF, Avalonia, WinUI and Jalium the outer view is sized to the node's collapsed `Size` and the inner design scales by `1/Scale`; WinForms scales the whole graph with a camera matrix instead. Put added content on the design-size grid and let the container handle zoom. Each [gui reference](references/practices/gui/) carries the exact code for its framework.
+
+⚙ **The item-template views bind `Helper.VisibleItems`, which is populated only when the tree helper was constructed with a `cellSize`.** Declare the tree with a virtualizing helper — `ContainerTreeHelper<MyTree>(200)` keeps the container seams; `TreeHelper<MyTree>(200)` replaces them — and see [the tree](references/practices/model.md#the-tree). A parameterless `[WorkflowBuilder.Tree]` helper renders an empty surface.
 
 ⚙ **`InputSlot` and `OutputSlots` are the item template's two default implementations, not a contract.** Remove them, rename them, or add your own slot properties; every slot the model exposes still has to be measured through a named control — see [Ports: the model ↔ view correspondence](references/practices/view-layer.md#ports-the-model--view-correspondence).
 
@@ -49,21 +49,21 @@ dotnet add package VeloxDev.Extensions.Telemetry       # optional: OTLP telemetr
 dotnet new install VeloxDev.WPF.Templates              # the seven-role view suite
 ```
 
-Versions are deliberately not stated: take the latest published. An adapter and its template pack are released together, so install the same version of both.
+Install the same version of an adapter and its template pack; they are released together.
 
 | Package | Targets |
 |---|---|
-| `VeloxDev.Core` | `netstandard2.0` · `netframework4.6.1` · `net5.0` · `netcoreapp3.0` · `net8.0` |
-| `VeloxDev.WPF` | `netframework4.6.1` · `net5.0-windows` · `netcoreapp3.0` · `net8.0-windows` |
-| `VeloxDev.Avalonia` | `netstandard2.0` · `net6.0` · `net8.0` |
-| `VeloxDev.WinUI` | `net8.0-windows10.0.19041.0` · `net10.0-windows10.0.19041.0` |
+| `VeloxDev.Core` | `netstandard2.0` · `netframework4.6.1` · `netcoreapp3.0` · `net5.0` · `net10.0` · `net11.0` |
+| `VeloxDev.WPF` | `netframework4.6.1` · `net5.0-windows` · `netcoreapp3.0` · `net10.0-windows` |
+| `VeloxDev.Avalonia` | `netstandard2.0` · `net6.0` · `net10.0` |
+| `VeloxDev.WinUI` | `net10.0-windows10.0.19041.0` |
 | `VeloxDev.MAUI` | `net10.0` · `net10.0-windows10.0.19041.0` |
-| `VeloxDev.WinForms` | `netframework4.6.1` · `net5.0-windows` · `netcoreapp3.0` · `net8.0-windows` |
-| `VeloxDev.Razor` | `net6.0` · `net8.0` |
+| `VeloxDev.WinForms` | `netframework4.6.1` · `net5.0-windows` · `netcoreapp3.0` · `net10.0-windows` |
+| `VeloxDev.Razor` | `net6.0` · `net10.0` |
 | `VeloxDev.Jalium` | `net10.0` |
-| `VeloxDev.Extensions.*` | `netstandard2.0` · `net8.0` |
+| `VeloxDev.Extensions.*` | `netstandard2.0` · `net10.0` · `net11.0` |
 
-⚙ **The project's target must be compatible with the package's.** A plain `net8.0` project cannot consume `VeloxDev.WPF`'s `net8.0-windows` asset; target `net8.0-windows`, or use the framework version the package lists.
+⚙ **The project's target must be compatible with the package's.** A plain `net8.0` project cannot consume a `-windows` asset such as `VeloxDev.WPF`'s `net10.0-windows`; target a Windows TFM (for WPF also `net5.0-windows`, `netcoreapp3.0` or `netframework4.6.1` are available), or use the framework version the package lists.
 
 ## Code generation and language level
 
@@ -75,15 +75,15 @@ Versions are deliberately not stated: take the latest published. An adapter and 
 
 ## The model in sixty seconds
 
-⚙ **Namespaces:** `VeloxDev.WorkflowSystem` (model, `WorkflowBuilder`, helpers), `VeloxDev.WorkflowSystem.StandardEx` (standard operations), `VeloxDev.WorkflowSystem.Transactions` (`WorkflowTransaction`, `ITransactionStore`, `ITransactionResourceResolver`), `VeloxDev.WorkflowSystem.Snapshots` (`WorkflowSnapshot`, `SnapshotRestoreOptions`, `DefaultComponentFactory`), `VeloxDev.Core.WorkflowSystem.CompilerEx` (compiler and runtime), `VeloxDev.Serialization` (`Serialize()` / `Deserialize()`, `WorkflowSnapshotEx`, `FileCheckpointStore`, `FileTransactionStore`), `VeloxDev.MVVM` (`[VeloxProperty]` / `[VeloxCommand]`).
+⚙ **Namespaces:** `VeloxDev.WorkflowSystem` (model, `WorkflowBuilder`, helpers, `WorkflowEngine`, `WorkflowCompileRequest`, `WorkflowCompileOptions`, `ICompileEntryPoint`, `WorkflowRunOptions`, `ExecutionThreading`, `WorkflowRunContext`, `RuntimeOptions`), `VeloxDev.WorkflowSystem.StandardEx` (`Standard*` operations, `tree.Fork`, `node.GetWorldAnchor()` / `GetWorldSize()`, `Locate()`), `VeloxDev.WorkflowSystem.Input` (the input family), `VeloxDev.WorkflowSystem.Transactions` (`WorkflowTransaction`, `ITransactionStore`, `ITransactionResourceResolver`), `VeloxDev.WorkflowSystem.Snapshots` (`WorkflowSnapshot`, `SnapshotRestoreOptions`, `DefaultComponentFactory`), `VeloxDev.Core.WorkflowSystem.CompilerEx` (`CompileRole`, `CompiledGraph`, `GraphPlan`, `RuntimeContext`, `ExecutionCheckpoint`, `IExecutionCheckpointStore`, `IIdempotentTaskContext`, `IdempotencyLedger`), `VeloxDev.Serialization` (`Serialize()` / `Deserialize()`, `WorkflowSnapshotEx`, `FileCheckpointStore`, `FileTransactionStore`, `[Archivable]` / `[Archive]`), `VeloxDev.MVVM` (`[VeloxProperty]` / `[VeloxCommand]`), `VeloxDev.AI` (`[SlotSelectors]`, `[AgentContext]`).
 
 - A **Tree** owns `Nodes`, `Links`, `LinksMap` and a `CanvasLayout`. Nodes own **Slots**; a slot is a sender or a receiver; two slots wired together are a **Link**.
 - Every component is a `partial` class split in two: a **ViewModel** holding identity, state and geometry, and a **Helper** holding behaviour. `[WorkflowBuilder.Node<MyNodeHelper>]` generates the ViewModel half; you write the helper.
 - **A slot channel says how many connections it accepts** — `OneTarget` / `OneSource` / `MultipleBoth` / … The sender is checked when the drag starts; receiver capability and `ValidateConnection` are checked when the pointer is released, and `StandardCheckConnection` checks both ends.
 - **A connection drag has a live preview.** `WorkflowInput.For(tree)` carries `ConnectionSender`, `PreviewReceiver`, `PreviewState` and `PreviewCheck`; the adapters feed the candidate slot on every pointer move, and the tree's `VirtualLink` (as `IConnectionPreviewLink`) publishes the stage a link view paints. `StandardCheckConnection(sender, receiver)` is the pure rule set behind it.
-- **Every structural mutation is an undoable command** — create, connect, disconnect, delete and `SetSelector` build a `ActionPair` and go through `Submit`. That is how the undo stack and the GUI stay in step, and how an AI agent sees the same changes a mouse does.
-- **Anchor and Size getters return `Scale`-collapsed coordinates.** The fields store world coordinates; the getters return `world ÷ Scale`. This single fact explains most of the geometry traps in [references/pitfalls/geometry-and-viewport.md](references/pitfalls/geometry-and-viewport.md).
-- **A compiled fan-out runs concurrently.** One ready batch drives its branches with interleaved async operations, each with its own `BranchRuntimeContext`; the branch-isolation rule and the `MaxParallelBranches` cap are under [the rules that decide whether your code works](#the-rules-that-decide-whether-your-code-works), and [execution.md](references/practices/execution.md#fan-out) carries the full model.
+- **Every structural mutation is an undoable command** — create, connect, disconnect, delete and `SetSelector` build an `ActionPair` and go through `Submit`.
+- **Anchor and Size getters return `Scale`-collapsed coordinates.** The fields store world coordinates; the getters return `world ÷ Scale`.
+- **A compiled fan-out runs concurrently.** One ready batch drives its branches with interleaved async operations, each with its own `BranchRuntimeContext`; [execution.md](references/practices/execution.md#fan-out) carries the branch-isolation rule and the `MaxParallelBranches` cap.
 
 ## Where to read next
 
@@ -132,19 +132,19 @@ Open your GUI's reference alongside whichever of the above you are reading — i
 
 ⚙ **Call `InitializeWorkflow()` from your own constructor.** The generator emits the method but no constructor.
 
-⚙ **Write geometry through the property setter.** `node.Anchor = new Anchor(x, y, layer)` and `node.Size = new Size(w, h)` notify the spatial index and the views. The getters return collapsed copies at any zoom other than 1.
+⚙ **Write geometry through the property setter.** `node.Anchor = new Anchor(x, y, layer)` and `node.Size = new Size(w, h)` notify the spatial index and the views; call `MarkDirty()` (or use `SetAnchorCommand` / `MoveCommand`) when the deferred pass must re-virtualize. The getters return collapsed copies at any zoom other than 1.
 
 ⚙ **Change a slot's channel with `slot.SetChannelCommand.Execute(channel)`.** The generated slot property owns its slot instance; the setter installs and uninstalls the slot's lifecycle.
 
-⚙ **A slot's `Anchor` begins as `(NaN, NaN, 0)`.** Core never computes it. A GUI measures the named port control and writes the anchor, and a link whose endpoints are unmeasured draws nothing until that measurement lands. The render-ready gate is working when that happens. See [Ports: the model ↔ view correspondence](references/practices/view-layer.md#ports-the-model--view-correspondence).
+⚙ **A slot's `Anchor` begins as `(NaN, NaN, 0)`.** Core never computes it. A GUI measures the named port control and writes the anchor, and a link whose endpoints are unmeasured draws nothing until that measurement lands. See [Ports: the model ↔ view correspondence](references/practices/view-layer.md#ports-the-model--view-correspondence).
 
 ⚙ **Send structural mutations through `Submit`.** `tree.SubmitCommand.Execute(pair)` or `tree.GetHelper().Submit(pair)` is what records an undo entry and notifies the tree's observers.
 
 ⚙ **Treat `PreviewValidating` as advisory.** It runs for candidates the framework already accepts; `e.Reject(message)` reddens that candidate for this drag. The release-time `ITreeEvents.Connecting` veto and `ValidateConnection` are the final decision.
 
-⚙ **Turn virtualization on with `TreeHelper(cellSize)`.** The parameterless `TreeHelper` keeps virtualization off; the `cellSize` overload enables the spatial map and starts the `"TreeHelper"` tick loop.
+⚙ **Turn virtualization on with a `cellSize` constructor** — `TreeHelper<T>(cellSize)` or `ContainerTreeHelper<T>(cellSize)`. The parameterless helper keeps virtualization off (`VisibleItems` stays empty); the `cellSize` overload enables the spatial map and starts the `"TreeHelper"` tick loop.
 
-⚙ **A compiled fan-out is concurrent and branch-isolated.** Each branch receives its own `BranchRuntimeContext`: `Input`, `Result`, `Seed`, redirect state and report level are branch-private; identity, logs, the blackboard and the output table are shared. Branches interleave at await points; the engine does not use thread parallelism. Use `RuntimeContext.MaxParallelBranches` to cap a batch.
+⚙ **A compiled fan-out is concurrent and branch-isolated.** Each branch receives its own `BranchRuntimeContext`: `Input`, `Result`, `Seed`, redirect state and report level are branch-private; identity, logs, the blackboard and the output table are shared. Branches interleave at await points; in the default `Inline` threading they do not run in parallel on pool threads. Use `RuntimeContext.MaxParallelBranches` or `WorkflowRunOptions.MaxParallelBranches` to cap a batch; `ExecutionThreading.ThreadPool` opts node bodies onto the thread pool ([execution.md](references/practices/execution.md#fan-out)).
 
 ## Customizing on top of VeloxDev
 
@@ -172,20 +172,17 @@ VeloxDev is meant to be extended, and each of these is the seam the library expe
 
 The behaviour that matters is visual and interactive, so check it in a running app:
 
-⚙ Drag a node, drag a slot onto another slot, pan and zoom until the pointer stays under what you grabbed, then save and reload the graph. Those cover most of the model, the canvas and the serialization at once. During the slot drag, the candidate under the pointer shows the preview state and the rubber band carries its `ValidTarget` / `InvalidTarget` stage; a candidate your `PreviewValidating` rejects turns red without cancelling the drag.
+⚙ Drag a node, drag a slot onto another slot, pan and zoom until the pointer stays under what you grabbed, then save and reload the graph. During the slot drag, the candidate under the pointer shows the preview state and the rubber band carries its `ValidTarget` / `InvalidTarget` stage; a candidate your `PreviewValidating` rejects turns red without cancelling the drag.
 
 ⚙ **Test at a deep zoom, not at 100%.** The checklist is in [Checking your views](references/practices/view-layer.md#checking-your-views).
 
 ⚙ **Check the port correspondence before calling a view done.** Every slot the node model can connect is measured through a named control on that node's view. The item template fills the standard pair; a node type with more slots establishes the same correspondence for each. An unmeasured slot usually draws nothing (the render-ready gate rejects `NaN`); only a view that skips the gate draws a link at the wrong place.
 
-⚙ When something does not work, check in this order: `partial` on the class → `InitializeWorkflow()` called → the slot's channel permits the connection → the slot has been measured (is the anchor still `NaN`?) → the view is bound to the right property.
+⚙ When something does not work, check in this order: `partial` on the class → `InitializeWorkflow()` called → the tree helper was constructed with a `cellSize` (is `VisibleItems` empty?) → the slot's channel permits the connection → the slot has been measured (is the anchor still `NaN`?) → the view is bound to the right property.
 
 ⚙ If you are working against a checkout rather than NuGet, `Examples/Workflow/Common/Lib` is a working node library to compare against — a controller, a dynamic router, a python worker, a timer and an agent message node — and `Examples/Workflow/<GUI> Trimmed/Demo` is a complete, minimal editor on your GUI. (Blazor's folder is `Examples/Workflow/Blazor Trimmed/Demo` — named after the platform, not the adapter — and Avalonia's demo is nested one level deeper: `Examples/Workflow/Avalonia Trimmed/Demo/Demo`.) `Src/Core/VeloxDev.Core/WorkflowSystem/` holds the model and `Src/Adapters/VeloxDev.<GUI>/` the view layer.
 
-⚙ **The `"Trimmed"` in those folder names means *minimal demo*.** It is a demo-size choice, not a publish setting. `VeloxDev.Core`'s `net8.0` target sets `IsAotCompatible=true` and its agent surface is reflection-free.
-
-⚙ **Undo coverage is structural.** Node and slot create/delete, connect/disconnect, selector changes and their cascades are undoable. Position, size, direct property patches and slot-channel writes are runtime state, not history entries.
-
+⚙ **The `"Trimmed"` in those folder names means *minimal demo*** — the minimal feature set, not the publish setting (the Jalium demo also enables `PublishTrimmed` and `TrimMode=full`). `VeloxDev.Core`'s `net10.0` and `net11.0` targets set `IsAotCompatible=true` and its agent surface is reflection-free.
 
 ## When something goes wrong
 
@@ -207,7 +204,7 @@ Read the symptom first, then the pitfall file. Each file records a failure the r
 | A thread-pooled node touches the UI from the wrong thread | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
 | A timed-out node keeps running | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
 | Two workers overwrite a checkpoint | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
-| The canvas does not pan, or a link swallows every gesture | [references/pitfalls/view-and-input.md](references/pitfalls/view-and-input.md) |
+| The canvas does not pan, or a link swallows every gesture | [references/pitfalls/geometry-and-viewport.md](references/pitfalls/geometry-and-viewport.md) |
 | A palette drag cancels over a node, or a WPF tool row does not start a drag | [references/pitfalls/view-and-input.md](references/pitfalls/view-and-input.md) |
 | Dragging the minimap clears a node multi-selection | [references/pitfalls/view-and-input.md](references/pitfalls/view-and-input.md) |
 | The wheel scrolls the wrong thing, or a key chord does not reach the tree | [references/pitfalls/view-and-input.md](references/pitfalls/view-and-input.md) |

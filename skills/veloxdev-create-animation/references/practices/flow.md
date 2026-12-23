@@ -1,6 +1,6 @@
 # Flow — the travelling highlight on a link
 
-A settled link can carry a travelling highlight, so its direction is read from motion rather than from a small arrowhead. The animation belongs to the **tree**: every link travels the same three phases, so the motion is owned once and the views only sample it.
+A settled link can carry a travelling highlight whose direction is read from motion. The animation belongs to the **tree**: every link travels the same three phases; the motion is owned once and the views only sample it.
 
 ## The shared clock
 
@@ -89,15 +89,13 @@ private sealed class FlowDriver : IWorkflowFlowDriver
 ## Per platform
 
 | Platform | Who owns the motion | What the view does |
-|---|---|---|
+| --- | --- | --- |
 | WPF / Avalonia / WinUI | the tree's `WorkflowFlowClock`, driven by one `Transition<WorkflowFlowClock>` | subscribes when attached and on rebind (`Loaded` / `Unloaded` on WPF and WinUI, `OnAttachedToVisualTree` / `OnDetachedFromVisualTree` on Avalonia), copies `BandHead` / `BandIntensity`, repaints; unsubscribes on detach/rebind |
 | WinForms | the tree's `WorkflowFlowClock`, driven by one shared `System.Threading.Timer` (`BeginSampling` / `Sample`) | subscribes on first draw (the visual tree has no `Loaded` event), copies `BandHead` / `BandIntensity`, invalidates the comet's bounds; unsubscribes on detach/rebind |
 | Jalium | the surface (`NodeEditorSurface`) — one `Transition<NodeEditorSurface>` | the surface draws every link itself and derives each one's arc-length position and intensity from a single `FlowPhase` |
 | Blazor | `flow.js` — one `requestAnimationFrame` loop for every link | the component registers/updates geometry only when it changes; the JS owns per-frame geometry and alpha |
 
-⚙ **The Blazor link has no `Phase` property.** Its per-frame work is in `flow.js` (30fps throttle, `IntersectionObserver` pause for off-screen links). The `Phase` scalar in the Blazor demo belongs to `TemplateSlotView`, where it drives the port ripple. Keep the two separate.
-
-⚙ **The Jalium flow is surface-level.** One transition per surface, not per link; the surface redraws its links from the scalar.
+⚙ **The Blazor link has no `Phase` property.** Its per-frame work is in `flow.js` (30fps throttle, `IntersectionObserver` pause for off-screen links). The `Phase` scalar in the Blazor demo belongs to `TemplateSlotView`, where it drives the port ripple.
 
 ## The shape of the phase
 
@@ -105,7 +103,7 @@ private sealed class FlowDriver : IWorkflowFlowDriver
 
 ⚙ **The band comes up from the resting colour over the first 30% of its travel, stays fully lit to 78%, and settles back over the rest.**
 
-⚙ **The line rests dim and the band is the same colour at full strength.** Dim the resting line by alpha (about three fifths) and keep the hue. Pushing the link colour towards white changes one channel of three on a 2px line and is invisible.
+⚙ **The line rests dim and the band is the same colour at full strength.** Dim the resting line by alpha (0.55 in the demos; 0.85 highlighted) and keep the hue. Pushing the link colour towards white changes one channel of three on a 2px line and is invisible.
 
 ⚙ **A virtual link (the rubber band under the pointer) keeps a flat pen.** It is not a settled connection.
 
@@ -115,21 +113,10 @@ private sealed class FlowDriver : IWorkflowFlowDriver
 
 ⚙ **Give the scalar a change notification that triggers a repaint.** A dependency/styled/bindable property with `AffectsRender`, or a `LateUpdate` that calls `InvalidateVisual` / `StateHasChanged`, is the platform's mechanism.
 
-⚙ **Drive a scalar and derive the drawing from it.** Use an indexed brush path only in a one-off sampler probe, never as the moving light.
-
-⚙ **The flow cycle owns the phase; a link move only re-derives the curve and re-colours the shoulders.** Endpoint changes happen every frame of a zoom or a node drag; the phase keeps its captured endpoints.
+⚙ **The flow cycle owns the phase; a link move only re-derives the curve and re-colours the shoulders.** Endpoint changes happen every frame of a zoom or a node drag; the phase keeps its captured endpoints. An indexed brush path belongs only in a one-off sampler probe, never as the moving light.
 
 ⚙ **Subscribe on attach and unsubscribe on detach.** A view rebound to another link unsubscribes from the old clock and subscribes to the new one. The shared clock starts on its first subscriber and stops on its last.
 
 When a graph drops frames, a band does not move, or a recycled link shows the old flow, read [pitfalls/flow.md](../pitfalls/flow.md).
 
 ⚙ **The flow is decoration.** The Trimmed demo suites and the MAUI demo leave it out; the full WPF, Avalonia, WinUI, WinForms, Jalium and Blazor demos include it. A minimal editor can omit it entirely.
-
-## Writing your own flow
-
-1. Decide whether the motion is per tree (shared) or per surface. Per tree is the default for a link flow; per surface is right for an immediate-mode canvas that draws every link anyway.
-2. Declare the three phases over a scalar on the owner (`BandHead` / `BandIntensity`, or a single `FlowPhase`).
-3. Expose the scalar to the link views, or let them subscribe to the owner.
-4. Compute geometry and colour from the scalar in the draw pass.
-5. Make the loop's start and end states identical.
-6. Unsubscribe or stop on detach.

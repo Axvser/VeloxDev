@@ -1,6 +1,6 @@
 # Pitfalls — aspects
 
-Failures the repository has actually hit. Each entry names the symptom, the rule it violates, and the fix. The correct rules are in [marking-and-proxies.md](../practices/marking-and-proxies.md) and [hooks.md](../practices/hooks.md).
+The correct rules are in [marking-and-proxies.md](../practices/marking-and-proxies.md) and [hooks.md](../practices/hooks.md).
 
 ## The attribute is applied but `Aop()` does not exist
 
@@ -24,7 +24,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** a property needs its getter and setter hooked separately (`ProxyMembers.Getter` / `ProxyMembers.Setter`). A field-backed property is exposed as the generated property.
 
-**Fix:** install both stages you need. Confirm the field carries both the MVVM attribute and `[AspectOriented]`.
+**Fix:** install the getter and the setter hooks separately. Confirm the field carries both the MVVM attribute and `[AspectOriented]`.
 
 ## Installing a hook throws `ArgumentOutOfRangeException`
 
@@ -40,7 +40,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** an unsupported member shape — a generic method, `ref` / `out` parameters, an expression-bodied property (`CS0548`), a write-only property with no getter (`CS0154`), or a public static method (`CS0176`).
 
-**Fix:** remove the attribute from the unsupported member or change its shape. The generator's error names the collision but points into generated code; check the member you just marked.
+**Fix:** remove the attribute from the unsupported member or change its shape. The error points into generated code; check the member you just marked.
 
 ## `end` cannot change what the caller receives
 

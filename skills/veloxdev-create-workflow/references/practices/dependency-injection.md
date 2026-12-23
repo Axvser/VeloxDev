@@ -2,7 +2,7 @@
 
 `VeloxDev.Extensions.DependencyInjection` places the workflow's four service scopes on Microsoft DI. Core owns the provider interfaces, the tree binder and the compile/run facade; the extension package supplies the container implementation and the registration facade. A container is optional: every component falls back to its standard behaviour when none is bound.
 
-`ContainerTreeHelper` is the graph scope's host and the single forwarding entry. A tree component does not need to implement `IGraphServiceHost`; the resolver falls back to `tree.GetHelper()`. Only `Container*Helper` forward — explicit `<THelper>` / `SetHelper` remain pure OOP.
+`ContainerTreeHelper` is the graph scope's host and the single forwarding entry. A tree component does not need to implement `IGraphServiceHost`; the resolver falls back to `tree.GetHelper()`. Only `Container*Helper` forward — an explicit plain helper (or `SetHelper` with one) remains pure OOP.
 
 ## Packages and entry points
 
@@ -23,7 +23,9 @@
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
+using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.Extensions.DependencyInjection;
+using VeloxDev.Serialization;
 using VeloxDev.WorkflowSystem;
 
 var services = new ServiceCollection();
@@ -31,7 +33,7 @@ services.AddVeloxDev(workflow =>
 {
     workflow.ApplicationServices.AddSingleton<MyClock, MySystemClock>();
 
-    workflow.GraphServices.AddScoped<MyUserSession>();
+    workflow.GraphServices.AddScoped<MyUserSession, MyUserSession>();
     workflow.GraphServices.AddSingleton<ITreeScopeHandler, MyTreeRules>();
     workflow.GraphServices.AddSingleton<INodeScopeEvents, AuditEvents>();
     workflow.GraphServices.AddSingleton<IHelperLocator, MyHelperLocator>();
@@ -41,7 +43,7 @@ services.AddVeloxDev(workflow =>
     workflow.RuntimeServices.AddScoped<IExecutionCheckpointStore>(
         _ => new FileCheckpointStore("run.checkpoint.json"));
 
-    workflow.CompileTimeServices.AddTransient<MyCompilePolicy>();
+    workflow.CompileTimeServices.AddTransient<MyCompilePolicy, MyCompilePolicy>();
 });
 
 using var provider = services.BuildServiceProvider();
@@ -50,7 +52,7 @@ using var tree = new TreeDefaultViewModel();
 tree.Services(provider);
 ```
 
-`AddVeloxDev` registers a singleton `WorkflowServiceKindMap` and a singleton `IWorkflowServiceRoot`. `tree.Services(provider)` resolves that root and calls `IWorkflowServiceBinder` on the tree or its helper. Bind every tree: there is no process-wide root, so an unbound tree has no container context. Different trees may bind different providers, and rebinding a tree replaces its graph scope.
+`AddVeloxDev` registers a singleton kind map and a singleton `IWorkflowServiceRoot`. `tree.Services(provider)` resolves that root and calls `IWorkflowServiceBinder` on the tree or its helper. Bind every tree: there is no process-wide root, so an unbound tree has no container context. Different trees may bind different providers, and rebinding a tree replaces its graph scope.
 
 | Entry | Kind map | Notes |
 |---|---|---|
@@ -98,7 +100,7 @@ Resolution is gated by the kind's chain:
 | Runtime | `WorkflowRunContext.Create(tree)` (child of the tree's graph scope) | `WorkflowRunContext.Dispose` / `DisposeAsync`, exactly once |
 | Compile | `CompilerViewModel.CompileAsync`, from the start node's graph scope | the `finally` of that same call |
 
-⚙ **The graph parent comes from the tree helper, then the tree component.** `WorkflowRunContext.Create`, `CompilerViewModel.CompileAsync` and `WorkflowBindingResolver.HostOf` read `tree as IGraphServiceHost ?? tree.GetHelper() as IGraphServiceHost`. A generated `[WorkflowBuilder.Tree]` needs no interface; `TreeDefaultViewModel` still owns its scope directly.
+⚙ **The graph parent comes from the tree component, then the tree helper.** `WorkflowRunContext.Create`, `CompilerViewModel.CompileAsync` and `WorkflowBindingResolver.HostOf` read `tree as IGraphServiceHost ?? tree.GetHelper() as IGraphServiceHost`. A generated `[WorkflowBuilder.Tree]` needs no interface — its helper is the container-aware host — while `TreeDefaultViewModel` owns its scope directly.
 
 ⚙ **The graph scope is lazy, cached and thread-safe.** Binding a tree that already has components notifies them through `Changed`; the scope itself is created on the next access. Rebinding disposes the old scope and clears handler caches before the new root is used.
 
@@ -114,7 +116,7 @@ Method surfaces use a continuation; event surfaces use a dispatcher subscription
 
 | Component | Method handlers | Event handlers |
 |---|---|---|
-| Tree | `ITreeScopeHandler` (`CreateLink`, `CreateNode`, `SetPointer`, `SetPointerPosition`, `Virtualize`, `ValidateConnection`, `SendConnection`, `ReceiveConnection`, `ResetVirtualLink`, `Submit`, `Redo`, `Undo`, `ClearHistory`, `MarkDirty`) | `ITreeScopeEvents` (node/link/visible-set changes, `Connecting`, `Connected`) |
+| Tree | `ITreeScopeHandler` (`CreateLink`, `CreateVirtualLink`, `CreateNode`, `SetPointer`, `SetPointerPosition`, `Virtualize`, `ValidateConnection`, `SendConnection`, `ReceiveConnection`, `ResetVirtualLink`, `Submit`, `Redo`, `Undo`, `ClearHistory`, `MarkDirty`) | `ITreeScopeEvents` (node/link/visible-set changes, `Connecting`, `Connected`) |
 | Node | `INodeScopeHandler` (`ReceiveAsync`, `BroadcastAsync`, `ReverseBroadcastAsync`, `CreateSlot`, `Move`, `MoveBy`, `SetAnchor`, `SetSize`, `Delete`) | `INodeScopeEvents` (slot changes, moving/resizing/deleting phases) |
 | Slot | `ISlotScopeHandler` (`SetChannel`, `UpdateState`, `SendConnection`, `ReceiveConnection`, `Delete`) | `ISlotScopeEvents` (target/source changes, channel phases) |
 | Link | `ILinkScopeHandler` (`SetCurve`, `Contains`, `Delete`) | `ILinkScopeEvents` (`CurveChanged`) |
@@ -142,6 +144,20 @@ var outcome = await WorkflowEngine.RunAsync(graphs[0], run.Context, ct);
 
 - `CompileAsync(tree)` compiles every registered entry mounted on the tree and returns `IReadOnlyList<CompiledGraph>`.
 - Entry nodes implement the empty `ICompileEntryPoint` marker. The generated `InitializeWorkflow` registers them with `CompileEntryPointRegistry`; the state defaults to closed and is controlled by `OpenEntryPoint()` / `CloseEntryPoint()`.
+
+```csharp
+using VeloxDev.WorkflowSystem;
+
+[WorkflowBuilder.Node]
+public partial class StartNode : ICompileEntryPoint
+{
+    public StartNode() => InitializeWorkflow();
+}
+
+// After the node is mounted in the tree:
+startNode.OpenEntryPoint();
+var graphs = await WorkflowEngine.CompileAsync(tree);
+```
 - A `Parent` change moves the entry to the new tree's open table without changing its open state.
 - `CompileAsync(IReadOnlyList<INodeComponent>)` compiles the entry points among an explicit batch instead of reading the tree's registry.
 - `WorkflowEngine.RunAsync` drives one graph in the run scope owned by `WorkflowRunContext`.
@@ -163,7 +179,7 @@ var outcome = await WorkflowEngine.RunAsync(graphs[0], run.Context, ct);
 | `CheckpointStore` | `IExecutionCheckpointStore` |
 | `Transactions` / `TransactionsEnabled` | `TransactionOptions` + `ITransactionStore` (coordinator created only when both are present and enabled; `ITransactionResourceResolver` is passed into it for recovery) |
 
-It then reads `RuntimeOptions` from the same scope and assigns every non-null field: `MaxParallelBranches`, `RunTimeout`, `NodeTimeout`, `NodeTimeoutPolicy`, `LogWriter`, `MaxRetainedLogs`, `HostRedirect`. These are the same capabilities the engine reads from `IRuntimeServices`; their run semantics are in [execution.md](execution.md#run-controls).
+It then reads `RuntimeOptions` from the same scope and assigns every non-null field: `MaxParallelBranches`, `RunTimeout`, `NodeTimeout`, `NodeTimeoutPolicy`, `CompensationTimeout`, `LogWriter`, `MaxRetainedLogs`, `HostRedirect`. These are the same capabilities the engine reads from `IRuntimeServices`; their run semantics are in [execution.md](execution.md#run-controls).
 
 ⚙ **Options only fill values that are non-null.** A null option leaves the context's own value alone, and the host may overwrite any copied value after `Create` returns — an explicitly assigned context member wins.
 
@@ -195,7 +211,7 @@ A node reads it through `(context as ICompileServiceHost)?.Services`. The scope 
 | `IBindingLocator` | Graph | when a component's `Binding` getter runs, until a located binding is cached | supplies `IGraphBindingControl`; without one the component keeps its `GraphBinding` |
 | legacy `INodeReceiveBehavior` / `ITreeBehavior` / `ISlotBehavior` / `ILinkBehavior` | Graph | on helper install / rebind | kept as compatibility paths; the new interfaces win |
 
-⚙ **An explicit helper wins over every seam.** `[WorkflowBuilder.Node<THelper>]` or `SetHelper` installs the helper directly; the container-aware helper is not wrapped around it, so no handler is resolved.
+⚙ **An explicit plain helper bypasses the container seams.** `[WorkflowBuilder.Node<THelper>]` with a non-container helper, or `SetHelper` with one, installs that helper directly; the container-aware helper is not wrapped around it, so no handler is resolved. Derive from `ContainerNodeHelper` (or the other `Container*Helper` types) to keep forwarding.
 
 ⚙ **Resolution is graph scope only.** Components without a mounted tree have no container context; application-scoped locators are visible through a bound tree's graph scope, not as a global fallback.
 
@@ -234,21 +250,24 @@ A node reads it through `(context as ICompileServiceHost)?.Services`. The scope 
 For tests, tools and hosts without an `IServiceCollection` lifecycle:
 
 ```csharp
+using System;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
 using VeloxDev.Extensions.DependencyInjection;
 using VeloxDev.WorkflowSystem;
 
 WorkflowApp.GraphServices.AddSingleton<INodeScopeHandler>(new MyNodeHandler());
-using var provider = WorkflowApp.Build();
+var provider = WorkflowApp.Build();          // returns IServiceProvider; cast to IDisposable to dispose
 
 using var tree = new TreeDefaultViewModel();
 tree.Services(provider);
 
 using var run = WorkflowRunContext.Create(tree);
 await WorkflowEngine.RunAsync(graph, run.Context, ct);
+
+if (provider is IDisposable disposable) disposable.Dispose();
 ```
 
-⚙ **`WorkflowApp.Build()` returns the provider; it does not bind any tree.** Bind each tree with `tree.Services(provider)`, and dispose the provider yourself.
+⚙ **`WorkflowApp.Build()` returns the provider; it does not bind any tree.** Bind each tree with `tree.Services(provider)`, and dispose the provider yourself. The returned static type is `IServiceProvider`, so dispose it through `as IDisposable` rather than `using`.
 
 ## Choosing a scope
 

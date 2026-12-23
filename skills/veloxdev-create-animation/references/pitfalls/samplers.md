@@ -1,6 +1,6 @@
 # Pitfalls — custom samplers and registrations
 
-Failures the repository has actually hit. Each entry names the symptom, the rule it violates, and the fix. The correct rules are in [control-and-samplers.md](../practices/control-and-samplers.md).
+Symptom → cause → fix. The correct rules are in [control-and-samplers.md](../practices/control-and-samplers.md).
 
 ## A custom type never animates
 

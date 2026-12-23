@@ -1,6 +1,6 @@
 # Pitfalls — tick loops
 
-Failures the repository has actually hit. Each entry names the symptom, the rule it violates, and the fix. The correct rules are in [lifecycle.md](../practices/lifecycle.md) and [channels-and-manager.md](../practices/channels-and-manager.md).
+The correct rules are in [lifecycle.md](../practices/lifecycle.md) and [channels-and-manager.md](../practices/channels-and-manager.md).
 
 ## The attribute is applied but no hook runs
 

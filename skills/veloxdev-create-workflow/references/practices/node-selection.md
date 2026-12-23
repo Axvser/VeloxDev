@@ -2,6 +2,8 @@
 
 Multi-selection is host policy, not a workflow component: Core owns the nodes, geometry and undoable commands; the host owns which nodes are selected, how the frame is drawn, and which gestures act on the set. Keep the selection in a host view model built on the tree's standard input relay, so every GUI uses the same coordinates and event semantics.
 
+`tree.SelectGroup(...)`, `tree.Fork(...)` and `node.GetWorldAnchor()` / `GetWorldSize()` are extension methods in `VeloxDev.WorkflowSystem.StandardEx`; `NodeGroup` (the selection snapshot type) is in the same namespace. `Anchor`, `Size`, `Viewport`, `Offset` and the input types are in `VeloxDev.WorkflowSystem` / `VeloxDev.WorkflowSystem.Input`.
+
 ## The selection model
 
 Keep a separate selected-node set; do not add selection fields to the node model. Track nodes by reference and keep the set in step with the tree:
@@ -11,7 +13,7 @@ Keep a separate selected-node set; do not add selection fields to the node model
 - subscribe the layout's `PropertyChanged` for `Scale` to re-map both the frame and the marquee;
 - unsubscribe everything on dispose / tree swap.
 
-Expose the collapsed-frame bounds (`FrameLeft` / `FrameTop` / `FrameWidth` / `FrameHeight` and the marquee bounds) as bindable properties, plus `IsSelected(node)` for node views and `ContainsFramePoint(x, y)` for the group menu and frame drag. The frame is rendered in the same collapsed canvas-local frame as node views; the world bounds are only for hit testing and Fork.
+Expose the collapsed-frame bounds (`FrameLeft` / `FrameTop` / `FrameWidth` / `FrameHeight` and the marquee bounds) as bindable properties, plus `IsSelected(node)` for node views, `ContainsFramePoint(x, y)` for the group menu and frame drag, and `IsMarqueeActive` so the host can enable its native hit-test layer for the active marquee. The frame is rendered in the same collapsed canvas-local frame as node views; the world bounds are only for hit testing and Fork.
 
 ## Gestures
 
@@ -19,45 +21,48 @@ Subscribe on `((IInputEvents)tree.GetHelper()).Input` and keep the gesture state
 
 | Event | Do |
 | --- | --- |
-| `PointerPressed`, left, `Alt` | Clear the old selection, set `PreventDefault`, start a marquee at the collapsed point, and wait for the drag threshold. |
+| `PointerPressed`, left, `Alt` | Clear the old selection, set `PreventDefault`, start a marquee at the collapsed point, wait for the drag threshold, and claim pointer input through `WorkflowInput.CapturePointer(owner, scope)` for the whole gesture (scope covers the Alt press itself while it lands in the canvas viewport). |
 | `PointerPressed`, left, on a selected node or its slot | Do not clear: the surface keeps its normal single-node drag or connection drag. |
-| `PointerPressed`, left, `Target is null` inside the group frame | Set `PreventDefault`, keep the selection, and start a group drag from the press point. |
-| `PointerPressed`, left, outside the selection | Clear the selection. |
+| `PointerPressed`, left, inside the group frame on blank canvas or a non-selected element (the capture maps it to `Target is null`) | Set `PreventDefault`, keep the selection, and start a group drag from the press point. |
+| `PointerPressed`, left, outside the group frame on a non-selected node / link or blank canvas | Clear the selection. |
 | `PointerPressed`, right | Never cancel the selection; open the node's layout menu or the group menu. |
 | `PointerMoved` | Update the marquee bounds after the move exceeds a small threshold, or move every selected node by the collapsed delta while a group drag is active. |
-| `PointerReleased`, left | Finish the marquee: select every node whose world bounds intersect the marquee; otherwise end the group drag. |
-| `PointerExited` | Ignore exits with a non-null `Target` (a synthetic component change); cancel an active marquee/group drag only when `e.Target is null`. |
+| `PointerReleased`, left | Finish the marquee: select every node whose world bounds intersect the marquee; otherwise end the group drag; release the pointer capture. |
+| `PointerExited` | Ignore exits with a non-null `Target` (a synthetic component change); cancel an active marquee/group drag only when `e.Target is null`, and release the capture. |
 
-⚙ **Select by world bounds, draw in the collapsed frame.** Pointer positions arrive in collapsed canvas-local coordinates. Expand them with `new Anchor(x, y, 0).Expand(tree.Layout.Scale)` for marquee hit testing against `node.GetWorldAnchor()` / `node.GetWorldSize()`. Collapse the resulting bounds with `Anchor.Collapse` / `Size.Collapse` before writing the frame properties, because the node views bind their `Canvas.Left` / `Top` / `Width` / `Height` (or camera-space geometry) to the collapsed getters.
+⚙ **Select by world bounds, draw in the collapsed frame.** Pointer positions arrive in collapsed canvas-local coordinates. Expand them with `new Anchor(x, y, 0).Expand(tree.Layout.Scale)` for marquee hit testing against `node.GetWorldAnchor()` / `node.GetWorldSize()`. Build the selection frame from a `NodeGroup` with the padding configured once as its margin; `NodeGroup.Bounds` is already in the collapsed canvas-local frame, so assign its left/top/width/height directly to the frame properties bound by the node views.
 
 ```csharp
+using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.StandardEx;
+
 var scale = tree.Layout.Scale;
 var world = new Anchor(e.Position.Horizontal, e.Position.Vertical, 0).Expand(scale);
 
-// Frame bounds: world extent → collapsed coordinates
-var anchor = new Anchor(minX, minY, 0).Collapse(scale);
-var size = new Size(maxX - minX, maxY - minY).Collapse(scale);
-FrameLeft = anchor.Horizontal - FramePadding;
-FrameTop = anchor.Vertical - FramePadding;
-FrameWidth = size.Width + FramePadding * 2d;
-FrameHeight = size.Height + FramePadding * 2d;
+var group = tree.SelectGroup(selected, margin: FramePadding);
+var bounds = group.Bounds;
+FrameLeft = bounds.Horizontal;
+FrameTop = bounds.Vertical;
+FrameWidth = bounds.Width;
+FrameHeight = bounds.Height;
 ```
+
+`NodeGroup` is a snapshot of node references. `tree.SelectGroup(IReadOnlyList<INodeComponent> nodes, double margin = 0)` includes exactly the attached nodes from the list, in tree order, and ignores other nodes inside their bounds; use it for an existing host selection. `tree.SelectGroup(Viewport viewport, double margin = 0)` selects every node whose collapsed canvas-local bounds intersect the viewport. Both overloads store a finite non-negative margin in canvas-local units; `group.Margin` never changes membership, and `group.Bounds` recomputes the attached nodes' current content bounds expanded by that margin. `group.Nodes`, `group.Tree` and `group.Count` expose the snapshot.
 
 ⚙ **Check the press against the visible viewport first.** Test `tree.GetHelper().Viewport` in collapsed coordinates as [toolbox-drop.md](toolbox-drop.md) does; a press outside it is not a canvas gesture.
 
-⚙ **Group drag uses view-space deltas.** The frame drag delta is already collapsed, which is what `INodeDeltaMove.MoveBy(dx, dy)` and `node.MoveCommand.Execute(new Offset(dx, dy))` expect. Do not expand the delta before moving: `StandardMove` scales it to world itself. Prefer `INodeDeltaMove.MoveBy` when the helper implements it, and fall back to `MoveCommand.Execute(new Offset(dx, dy))` otherwise.
+⚙ **Group drag uses `NodeGroup.Move` with view-space deltas.** The frame drag delta is already collapsed; `group.Move(new Offset(dx, dy))` passes it through each node's helper so it is scaled to world coordinates, respects per-node moving vetoes and marks the tree dirty. Do not expand the delta before moving. Moving is not undoable, matching node drags. `Move` returns the number of nodes whose position changed.
 
 ```csharp
-foreach (var node in selected)
-{
-    if (node.GetHelper() is INodeDeltaMove delta) delta.MoveBy(dx, dy);
-    else node.MoveCommand.Execute(new Offset(dx, dy));
-}
+var group = tree.SelectGroup(selected, FramePadding);
+var moved = group.Move(new Offset(dx, dy));
 ```
 
 ⚙ **Set `PreventDefault` only on the presses you own.** Setting it on the Alt marquee press and on the frame-body press keeps the adapter from starting its blank-canvas pan; leaving it unset on a selected node keeps the framework's node drag intact. Do not set it on a right press, or the adapter cannot open its own link menu / the host's menu cannot run.
 
-⚙ **The frame body is not a button.** A persistent transparent frame drawn with `IsHitTestVisible="False"` (or `InputTransparent="True"` on MAUI) lets blank-canvas presses inside the frame reach `Target == null`; test `ContainsFramePoint` there. Presses on selected node views keep their own target and are handled by the selected-node branch.
+⚙ **The frame is a background plate, not a button.** Draw the persistent frame passively (`IsHitTestVisible="False"` / `InputTransparent="True"`), but block everything beneath it that is not in the selection: keep non-selected node views out of platform hit testing while `IsFrameVisible` is true, and let the pointer-capture scope treat every pointer event inside the frame whose target is not a selected node or selected slot as a frame event. Presses, hover and right-clicks on non-selected nodes or links under the translucent plate then never reach them and cannot clear the selection; a press inside the frame starts the group drag (or opens the group menu), while selected node views and their slots keep their own target and stay interactive.
+
+⚙ **The marquee background owns the pointer while the drag is active.** While `CapturePointer` holds the route, `Route` delivers pointer events only to the tree — the component under the pointer receives nothing, no enter/leave is synthesized, and the previous hover target is cleared once — so crossing nodes or links cannot cancel the marquee or trigger hover/drag. Pair it with a transparent hit-test layer over the canvas (or the surface host) bound to `IsMarqueeActive`, so platform controls underneath do not receive native pointer input either; keep the layer inactive when no marquee is running. Adapter-level pointer exit must ignore exits that only leave a child element and keep the position inside the host (bounds guard), otherwise crossing a node sends a fake exit.
 
 ⚙ **A marquee needs a drag threshold.** Do not select on the press itself; require a few pixels of movement before showing the marquee, and treat a press without movement as a plain canvas press.
 
@@ -70,13 +75,13 @@ Cancellation is a host policy; decide it in one place instead of scattering `Cle
 | Press / event | Selection |
 | --- | --- |
 | left on a selected node or slot | keep |
-| left on the frame body | keep (start group drag) |
-| left on blank canvas or an unselected node / link | clear |
+| left in the frame body on a non-selected element | keep (treated as frame body; start group drag) |
+| left on blank canvas or an unselected node / link outside the frame | clear |
 | Alt + left | start a new marquee; clear the previous set |
 | right press | keep |
 | minimap, HUD, scroll bars, sidebars and other chrome | keep; do not start a selection gesture |
 
-⚙ **Chrome is not canvas.** Surface behaviors may forward presses from the whole host — that is how a sidebar toolbox receives routed input — so a selection listener can also see presses on the minimap, HUD, scroll bars or sidebar. If the host forwards another platform surface's press, check that the original press source belongs to the canvas/scroll content (or explicitly exclude overlays and scroll bars) before treating it as a canvas press. A minimap drag must not clear the selection and must not start marquee or group drag; the same applies to any floating HUD above the canvas.
+⚙ **Chrome is not canvas.** Surface behaviors may forward presses from the whole host — that is how a sidebar toolbox receives routed input — so a selection listener can also see presses on the minimap, HUD, scroll bars or sidebar. Adapters exclude pointer events whose source is inside the resolved `MinimapOverlay` part (the MAUI link overlay checks `WorkflowMinimapOverlay.IsMinimapSource`) so a minimap drag never clears the selection or starts a marquee/group drag; hosts that forward platform overlays must exclude them the same way, and any floating HUD above the canvas needs the same exclusion.
 
 ⚙ **A right press is a menu press.** `OnPointerPressed` should return before any clear when `e.Button != MouseButton.Left`; otherwise right-clicking a selected node clears the group before the group menu can act on it.
 
@@ -86,44 +91,37 @@ Cancellation is a host policy; decide it in one place instead of scattering `Cle
 
 ### Delete the selection
 
-Snapshot the selected nodes before mutating the collection, clear the selection, then delete each node through its standard helper:
+Create the group once from the selected nodes with the frame padding as its margin, clear the selection, then delete through the group so it is one undoable step:
 
 ```csharp
-var nodes = selected.ToArray();
+using VeloxDev.WorkflowSystem.StandardEx;
+
+var group = tree.SelectGroup(selected, margin: FramePadding);
 ClearSelection();
-foreach (var node in nodes)
-{
-    if (node.Parent is null) continue;
-    node.GetHelper().Delete();
-}
+var deleted = group.Delete();
 ```
 
-The node helper's `Delete()` is the standard node-deletion path, so connections are removed and the tree's lifecycle hooks run. Remove the selection first: deleting a node raises `Nodes.CollectionChanged`, and a set still containing it would try to refresh removed views.
+`group.Delete()` removes every still-attached group node and all links touching them in one `ActionPair`; undo restores the nodes in their original tree order together with slots and links. Duplicate, foreign and detached nodes are skipped, and a node whose helper raises `Deleting` with `PreventDefault` is skipped while the rest still delete. Clear the selection first: deleting nodes raises `Nodes.CollectionChanged`, and a set still containing them would try to refresh removed views.
 
 ### Fork the selection
 
-`tree.Fork(source, destination)` copies every node intersecting `source` and every link with both endpoints inside the selection, offsets the copies by `destination − source`, clones through the archive serializer, and returns the created nodes and internal links. Cross-boundary links stay behind. Pass both regions in the **collapsed canvas-local frame** that `node.Anchor` / `node.Size` read; the extension converts the translation to world anchors.
+`group.Fork(Offset)` and `group.Fork(Anchor)` copy exactly the still-attached group nodes and every link with both endpoints in the group, clone through the archive serializer, and return the created nodes and internal links. Cross-boundary links stay behind. The group is a snapshot, so a node dragged into the bounds after marquee selection is not copied; the lower-level region overload `tree.Fork(source, destination)` still selects every node intersecting `source`.
 
 ```csharp
-double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
-double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
-foreach (var node in selected)
-{
-    var anchor = node.Anchor;          // collapsed getter, the frame Fork reads
-    var size = node.Size;
-    minX = Math.Min(minX, anchor.Horizontal);
-    minY = Math.Min(minY, anchor.Vertical);
-    maxX = Math.Max(maxX, anchor.Horizontal + size.Width);
-    maxY = Math.Max(maxY, anchor.Vertical + size.Height);
-}
+using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.StandardEx;
 
-var source = new Viewport(minX, minY, maxX - minX, maxY - minY);
-var destination = new Viewport(
-    source.Horizontal + offsetX, source.Vertical + offsetY,
-    source.Width, source.Height);
-var result = tree.Fork(source, destination);
-SetSelection(result.Nodes);            // select the copies
+var group = tree.SelectGroup(selected, margin: FramePadding);
+var result = group.Fork(new Offset(offsetX, offsetY)); // relative copy
+// var result = group.Fork(new Anchor(left, top));     // place group bounds at a top-left corner
+SetSelection(result.Nodes);                            // select the copies
 ```
+
+⚙ **Use the `Offset` overload for relative copies.** `Offset` is a canvas-local delta; every copied node moves by exactly that delta. The group margin expands both the source and destination bounds, so it cancels in an offset fork and does not add spacing.
+
+⚙ **The `Anchor` overload places the expanded group bounds.** `Anchor.Horizontal` / `Anchor.Vertical` are the canvas-local top-left corner of the bounds **including `Margin`**, so copied content starts `Margin` to the right and below the anchor. `Anchor.Layer` is ignored; copied nodes keep their source layers. Use it when the host knows the destination corner, such as tiling a copied group beside another region.
+
+⚙ **All inputs are collapsed canvas-local coordinates.** `Viewport` selection, `group.Margin`, `group.Bounds`, `Offset` and `Anchor.Horizontal`/`Anchor.Vertical` use the same frame as the `node.Anchor` / `node.Size` getters. The extensions convert the collapsed translation to world coordinates once with `tree.Layout.Scale` before writing copied node anchors; do not pre-expand `Offset` or `Anchor`, and do not assign collapsed values directly to node setters.
 
 ⚙ **Fork is one undoable step.** The copied nodes and their internal links arrive together; undo removes them together and redo restores them. Select `result.Nodes`, not the original set.
 
@@ -142,6 +140,10 @@ SetSelection(result.Nodes);            // select the copies
 ## Checking your work
 
 ⚙ At a zoom other than 100%, Alt-drag over part of a node and drag the frame: the marquee and frame must stay glued to the pointer and the nodes must move by the displayed distance.
+
+⚙ Alt-drag starting on empty canvas and sweep across nodes, links and buttons: the marquee must stay active to release, and nothing under the marquee may highlight, drag or click.
+
+⚙ With nodes selected, drag the minimap viewport and click a link or a non-selected node under the translucent frame: the selection frame and highlights must survive; pressing a selected node must still start that node's own drag.
 
 ⚙ Drag the minimap viewport, scroll with the wheel, and click the HUD while nodes are selected: the viewport moves, but the selection frame stays and no nodes move.
 

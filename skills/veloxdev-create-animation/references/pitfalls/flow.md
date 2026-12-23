@@ -1,6 +1,6 @@
 # Pitfalls — flow and travelling highlights
 
-Failures the repository has actually hit. Each entry names the symptom, the rule it violates, and the fix. The correct rules are in [flow.md](../practices/flow.md).
+Symptom → cause → fix. The correct rules are in [flow.md](../practices/flow.md).
 
 ## A graph with many links drops frames
 

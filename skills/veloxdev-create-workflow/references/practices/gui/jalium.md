@@ -150,6 +150,4 @@ foreach (var child in canvas.Children)
 
 ⚙ **`slotColor`, `slotBorderColor` and `slotBackground` are live; `slotPath` is not.** `slotColor` is the glyph fill, `slotBorderColor` the glyph outline and `slotBackground` the control's backdrop. `slotPath` is declared for CLI parity only — the template does not consume it. The colours are static template colours.
 
-⚙ Colours are substituted into `ColorConverter.ConvertFromString("Template…")` calls, not into literals — which is why the mirror comparison normalises colour spelling before diffing.
-
-⚙ Verification is one script for all seven platforms: `Src/Test/Harness/verify-workflow-item-templates-all.ps1 -Platform Jalium -Strict`. It packs, installs, generates all seven, compiles them together against the adapter, compares each against its `Examples/Workflow/Jalium Trimmed/` mirror (normalising the colour spelling first), and **fails any generated file that still contains a `replaces` placeholder token**.
+⚙ Colours are substituted into `ColorConverter.ConvertFromString("Template…")` calls, not into literals.

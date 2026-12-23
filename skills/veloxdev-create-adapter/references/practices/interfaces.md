@@ -42,9 +42,9 @@ Geometry the adapter reads and writes:
 | `ISurfaceViewportRestoreHost` | `IsRestoreEnabled`, `Horizontal/VerticalMaximum`, `ApplyOffset(x, y)`, `DeferRestore(Action)`. |
 | `SurfaceViewportRestoreCore` | `Capture(tree)`, `Schedule(host, afterRestore)`, `HasPendingRestore`. Keyed on the tree reference; one restore per tree. |
 | `SurfaceViewport` | Immutable snapshot used by Razor/MAUI-style overlay feeds: tree, scroll, viewport, content offsets. |
-| `SurfaceViewportFeed` | `Publish(SurfaceViewport)` + `Changed`; lets a lightweight overlay re-render without the content subtree. |
-| `SurfacePartRegistry` / `SurfacePartBinding<T>` | Five `WorkflowSurfacePart` roles (`ScrollViewer`, `Canvas`, `GridDecorator`, `MinimapOverlay`, `PointerPressSource`). `Set` compares by reference and reports `(old, new)` once; `Clear` releases each role once. A binding attaches one role, detaches the old before attaching the new, and releases the current part on `Dispose`. |
-| `WorkflowSurfaceMath` | The single arithmetic copy: `ToCanvasLocal`, `ToCanvasLocalAnchor`, `ToScroll`, `HasViewportRestore`, `ViewportRestoreScroll`, `ViewportOffsetFromScroll`, `ClampScrollOffset`, `ScrollMax`, `ClampValue`, the `Grid*` helpers, the three `SlotAnchorFrom*` forms, the minimap helpers, `CenterScroll`, `PivotCenterScroll`, `ScaleCollapse`, `ScaleVisualBounds`, `EnsureNegativeCover`. `DefaultPanExtendRatio` is 0.15. |
+| `SurfaceViewportFeed` | `Publish(SurfaceViewport)`, `Changed`, `Current`; overlay feeds that re-render without the content subtree. |
+| `SurfacePartRegistry` / `SurfacePartBinding<T>` | `WorkflowSurfacePart` roles: `ScrollViewer`, `Canvas`, `GridDecorator`, `MinimapOverlay`, `PointerPressSource`. `Set` compares by reference and reports `(old, new)` once; `Clear` releases each role once. A binding attaches one role, detaches the old before attaching the new, and releases the current part on `Dispose`. |
+| `WorkflowSurfaceMath` | Shared arithmetic: `ToCanvasLocal`, `ToCanvasLocalAnchor`, `ToScroll`, `HasViewportRestore`, `ViewportRestoreScroll`, `ViewportOffsetFromScroll`, `ClampScrollOffset`, `ScrollMax`, `ClampValue`, the `Grid*` helpers, the three `SlotAnchorFrom*` forms, the minimap helpers, `CenterScroll`, `PivotCenterScroll`, `ScaleCollapse`, `ScaleVisualBounds`, `EnsureNegativeCover`. `DefaultPanExtendRatio` is 0.15. |
 
 ⚙ **The surface hosts the decorator's floating ruler layer.** The decorator marks that layer `PART_RulerOverlay` (or the platform's element identifier, such as MAUI's `ClassId`), or the surface renders the ruler itself; place it below the platform scroll bars — in the scroll template between content presenter and scroll bars, or pinned to the viewport in the content layer — and fall back to clipping the ruler layer, or the whole decorator when unmarked, to the viewport less the visible scrollbar thickness.
 
@@ -67,7 +67,7 @@ input.Navigator = surface;
 | `SlotLayoutPipelineCore` | Owns which parts to measure, declaration order, duplicate suppression, write-back tolerance and the shared re-measure schedule. Constructor `(INodeComponent node, object view, ISlotPartResolver locator, ISlotMeasurementHost host, SlotLayoutConfiguration configuration)`. |
 | `SlotLayoutPipelineCore` members | `RequestMeasure(SlotLayoutTrigger)`, `Measure()`, `CancelPending()`, `Stop()`, `WatchedPropertyNames`, `Node`, `Configuration`. |
 | `SlotLayoutTrigger` | `Layout` (stamp-filtered, flushed inside the layout pass), `Model`, `Configuration`, `Viewport`, `Attachment` (unconditional, deferred). |
-| `SlotLayoutConfiguration` | Parses `SlotNames`, `EnumeratorNames` (comma-separated, de-duplicated, order preserved) and `CoordinateHostName` / `CoordinateHostType`. |
+| `SlotLayoutConfiguration` | Constructor `(string? slotNames, string? enumeratorNames, string? coordinateHostName, Type? coordinateHostType)`; `Empty` preset. Parses `SlotNames` / `EnumeratorNames` (comma-separated, de-duplicated, order preserved) plus `CoordinateHostName` / `CoordinateHostType`. |
 | `ISlotPartResolver` | The locator the pipeline takes: `ISlotPartLocator` + `ISlotPartIdentityLocator` + `ISlotPartGenerationLocator`. Only a `SlotLayoutTrigger.Layout` measure reads the identity members: `GetChildrenGeneration` on every pass, `ComputeSlotIdentity` only when the generation or the model slot signature changed, or the previous pass was incomplete. A resolver whose `GetChildrenGeneration()` returns `null` re-hashes identity on every layout pass. |
 | `ISlotPartLocator` | `CoordinateSpace`, `FindNamedSlot(name)`, `FindEnumeratedSlots(name)`, `ResolveCoordinateHost(name, type)`, `CountSlots(slotNames, enumeratorNames)`. |
 | `ISlotPartVisibility` | Optional extension for an adapter that realizes parts asynchronously: `IsVisible` lets the pipeline skip a part that is not shown yet. |
@@ -94,15 +94,17 @@ The family below (`IInputEvents`, `InputRelay`, the args, `InputKey`, `InputModi
 
 | Type | Role |
 | --- | --- |
-| `WorkflowInput` | One instance per tree via `For(tree)`. `Route(PointerEventArgs)`, `Route(KeyEventArgs)`, `Tree`, `PointerTarget`, `HoveredLink`, `ConnectionSender`, `PreviewReceiver`, `PreviewState`, `PreviewCheck`, `PreviewChanged`, `PreviewValidating`, `HitRadius`, `IsSuspended`, `Scroller`, `Navigator`. |
+| `WorkflowInput` | One instance per tree via `For(tree)`. `Route(PointerEventArgs)`, `Route(KeyEventArgs)`, `Tree`, `PointerTarget`, `HoveredLink`, `ConnectionSender`, `PreviewReceiver`, `PreviewState`, `PreviewCheck`, `PreviewChanged`, `PreviewValidating`, `HitRadius`, `IsSuspended`, `IsPointerCaptured`, `CapturePointer(owner, scope?)`, `ReleasePointerCapture(owner)`, `Scroller`, `Surface` (`Scroller as IWorkflowSurface`), `Navigator`. |
 | `IInputEvents` | `InputRelay Input { get; }`. |
 | `InputRelay` | `PointerEntered` / `PointerExited` / `PointerMoved` / `PointerPressed` / `PointerReleased` / `PointerWheelChanged`, `KeyDown` / `KeyUp`. |
 | `PointerEventArgs` | `Position` (`Anchor`, `Layer` from the source view), `Modifiers`, `Source`, `Target`, `Handle`. |
 | Pointer args | `PointerEntered/Exited/MovedEventArgs` add nothing; `PointerPressed/ReleasedEventArgs` add `Button` (`MouseButton`) and `ClickCount`; `PointerWheelEventArgs` adds `DeltaX` / `DeltaY`. |
-| `KeyEventArgs` | `Key` (`InputKey`), `RawKeyCode`, `IsRepeat`, `Source`, `Target`, `Handle`; `KeyDownEventArgs` / `KeyUpEventArgs`. |
+| `KeyEventArgs` | `Key` (`InputKey`), `RawKeyCode`, `Modifiers`, `IsRepeat`, `Source`, `Target`, `Handle`; `KeyDownEventArgs` / `KeyUpEventArgs`. |
 | `WorkflowEventHandle` | `PreventDefault` and `StopPropagation`. One handle per logical action, shared along the route. |
 
 The route's chain is target → ancestors → tree; the tree passed to `For` is always last. On a pointer target change the route raises `Exited` on the old component and `Entered` on the new one before the original event. Its only default action is updating `PointerTarget` unless `IsSuspended`.
+
+While a host-owned pointer capture matches an event, the route skips component targets and the enter/leave diff, raises one `Exited` on the previous target, clears `PointerTarget`, and delivers the event to the tree with `Target == null`.
 
 ## Minimap
 
@@ -110,11 +112,11 @@ The route's chain is target → ancestors → tree; the tree passed to `For` is 
 | --- | --- |
 | `MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>` | Platform-neutral state machine: tree subscription, dirty-flag debounce, content/viewport mapping, placement, drag math, renderer call. Derive once per adapter. |
 | `MinimapHostCore<…>` | Groups the three layers: `Renderer`, `Viewport`, `Input`. |
-| Pipeline members | `Tree`, `Metrics`, `IsVisible`, `Invalidate()`, `Refresh()`, `Render(surface)`, `HitTest(x, y)`, `PointerPressed()`, `PointerMoved()`, `PointerReleased()`, `PointerCaptureLost()`, `RenderRequested`, `DrawContext`, `MinimapRect`, `ContentBounds`, `ViewportBounds`, `IsDirty`, `IsDragging`, `SubscribedNodeCount`, `SubscribedLinkCount`. |
+| Pipeline members | Constructor `(renderer, viewport, input, MinimapMetrics? metrics = null)`; `Tree`, `Metrics`, `IsVisible`, `Invalidate()`, `InvalidateViewport()`, `InvalidateNode(node)`, `Refresh()`, `Render(surface)`, `HitTest(x, y)`, `PointerPressed()`, `PointerMoved()`, `PointerReleased()`, `PointerCaptureLost()`, `RenderRequested`, `DrawContext`, `MinimapRect`, `ContentBounds`, `ViewportBounds`, `IsDirty`, `IsDragging`, `SubscribedNodeCount`, `SubscribedLinkCount`, `Dispose()`. |
 | `IMinimapRenderer<TSurface>` | `Render(surface, MinimapDrawContext)` — draw the frame, mapped nodes and mapped viewport. |
 | `IMinimapViewportHost` | `ScrollOffsetX/Y`, `ContentOffsetX/Y`, `ViewportWidth/Height`, `ScrollableWidth/Height`, `ApplyScroll(x, y)`. |
 | `IMinimapInputHost` | `PointerPosition`, `IsPressed`, `IsCaptured`, `ClampRect`, `Capture()`, `Release()`. |
-| `MinimapDrawContext` | Canvas-local `ContentBounds` / `ViewportBounds` / `Nodes`, minimap-local `MappedNodes` / `MappedViewport`, placement and radii, `GetMinimapRect(minimumSize)`. |
+| `MinimapDrawContext` | `Tree`, canvas-local `ContentBounds` / `ViewportBounds` / `Nodes`, minimap-local `MappedNodes` / `MappedViewport`, placement and radii (`MinimapWidth/Height`, `Padding`, `OriginX/Y`, `Scale`, `NodeCornerRadius`, `MinimapCornerRadius`, `AvailableRight/Top/Bottom`, `MinimapMargin`), `HasContent`, `HasViewport`, `GetMinimapRect(minimumSize)`. |
 | `MinimapMetrics` | `Width`, `Height`, `Available`, `MinSize`, `Padding`, `NodeCornerRadius`, `MinimapCornerRadius`, `MinimumThumbSize`; `Default` is 200 × 140. |
 | `SurfaceAvailableArea` | `Right`, `Top`, `Bottom`, `Margin`, `GetRect(desiredWidth, desiredHeight, minimumSize)`. |
 | `WorkflowBounds` | `Left`, `Top`, `Width`, `Height`, `Right`, `Bottom`, `IsEmpty`, `FromNode(s)`, `Union`. |
@@ -128,13 +130,16 @@ The pipeline is not thread-safe. Tree notifications can arrive from the tick thr
 | `ViewPool<THost, TView, TItem, TPriorityCore>` / `ViewPoolCore<…>` | Keeps one host element in sync with a `VisibleItems` collection, materializes each item at most once, recycles by runtime type, batches creation. |
 | `ViewHostCore<…>` / `IViewHost<…>` | Groups the layers: `Factory`, `Container`, `Arranger`, `Scheduler`, `Diagnostics`, `PoolPolicy`, `LayerPolicy`, `LinkLayer`, `MeasureHost`. |
 | `IViewFactory<TItem, TView>` | `WantsItem`, `CreateView`. Returning `null` means "no view here" and is remembered per runtime type. |
-| `IViewContainer`, `IViewArranger`, `IViewScheduler` | Visual-tree membership/binding, geometry, and the hop to the host thread. |
-| `IViewPoolPolicy` | `BatchSize`, `FrameBudgetMilliseconds`, `MaxRecycledViewsPerType`, `MaxActiveViews` (a non-positive maximum is unlimited). |
-| `IViewLayerPolicy` | `GetZOrder(item)`. |
+| `IViewContainer<THost, TView, TItem>` | `Attach(host, view)`, `Detach(host, view)`, `Activate(view, item)`, `Deactivate(view)`, `SetZOrder(view, zIndex)`, `Destroy(host, view)`. |
+| `IViewArranger<TItem, TView>` | `Arrange(view, item)`. |
+| `IViewScheduler<TPriorityCore>` | `BatchPriority`, `Schedule(batch, priority)`. |
+| `IViewPoolPolicy` | `BatchSize` (below 1 treated as 1), `FrameBudgetMilliseconds` (zero/negative = no time limit), `MaxRecycledViewsPerType` and `MaxActiveViews` (non-positive = unlimited). |
+| `IViewLayerPolicy<TItem>` | `GetZOrder(item)`. |
 | `IViewLinkLayer<THost, TItem>` | `IsActive`, `Handles(item)`, `Render(host, items)` — a single-pass link overlay instead of one view per link. |
-| `IViewMeasureHost`, `IViewDiagnostics` | Optional post-arrange measure hook and failure sink. |
+| `IViewMeasureHost<THost, TView, TItem>` | Optional post-arrange `Measure(host, view, item)`. |
+| `IViewDiagnostics<TItem>` | Optional failure sink `Failed(item, stage, exception)`. |
 
-Collection notifications and the pool's public members must be used on the host thread; the pool does not marshal by itself.
+`DefaultViewPoolPolicy` (batch size 3, no budget or caps) and `AdaptiveViewPoolPolicy` (built from `ViewPoolOptions`) ship in Core. Collection notifications and the pool's public members must be used on the host thread; the pool does not marshal by itself.
 
 ## Transition system
 
@@ -146,14 +151,14 @@ Namespace `VeloxDev.TransitionSystem` (users' types) and `VeloxDev.TransitionSys
 | `ISampler` | `NormalizeStart`, `NormalizeEnd` (once per segment), `InsertFrame(target, property, ref working, start, end, options, t)` (once per frame). Stateless singleton. |
 | `ITransitionHost<TPriorityCore>` | `IThreadDispatcher<TPriorityCore>` + `IApplicationState`; `TransitionHostBase<TPriorityCore>` is the base an adapter derives. |
 | `ITransitionInterpreter<TPriorityCore>` / `TransitionInterpreterCore` | Runs one transition, one frame at a time. `Execute(target, samplerSet, effect, cts)`, `Args`, `Exit`. The base exposes `CreateFramePacer` to override. |
-| `FramePacerCore` | `Schedule(continuation, interval, token)`; subclass `Arm` / `Disarm` and call `Fire()` from the host's frame/tick. |
+| `FramePacerCore` | `Schedule(continuation, interval, token)`; a host-timer subclass implements `Arm` / `Disarm` and calls `Fire()`. `DispatchedFramePacer` (Core) waits on the shared high-resolution timer and posts through `protected abstract bool TryPost(Action)`; every shipped adapter that has a pacer subclasses it. |
 | `TransitionSchedulerCore<THost, TInterpreter, TPriorityCore>` | `Execute(…, externCts)`, `Exit()`, static `FindOrCreate(target, canMutualTask)`. Only `FindOrCreate` files the scheduler under the target, which is what later `Transition.Pause` / `Seek` / `Exit(target)` read. |
 | `ITransitionEffect<TPriorityCore>` / `ITransitionEffectCore` | `Priority`, `FPS`, `Duration`, `IsAutoReverse`, `LoopTime`, `Ease`, the lifecycle events (`Awaked`, `Start`, `Update`, `LateUpdate`, `Canceled`, `Completed`, `Finally`, `Warn`, `Error`) and their `Invoke*` methods. |
 | `IFrameState` | Values, samplers and options keyed by `ITransitionProperty`; `SetValue` / `SetInterpolator` / `SetOptions` in expression, property and `PropertyInfo` forms. |
 | `SamplerSet<TPriorityCore>` | Normalized endpoints plus `Apply(target, t, priority)`; marshals writes through the host. |
 | `VeloxDev.Threading` | `NonPriority`, `ThreadRef`, `IThreadDispatcher<TPriorityCore>`. |
 
-The adapter's own closure of these bases — `State`, `TransitionEffect`, `TransitionInterpreter`, `TransitionScheduler` and `Transition<T>` with its generic arguments — is in [the animation skill's adapter reference, §3](../../../veloxdev-create-animation/references/practices/adapter.md#3-the-public-type-closure).
+The adapter's own closure of these bases — `Transition` (non-generic static control plane), `State`, `TransitionEffect`, `TransitionInterpreter`, `TransitionScheduler` and `Transition<T>` with its generic arguments — is in [the animation skill's adapter reference, §3](../../../veloxdev-create-animation/references/practices/adapter.md#3-the-public-type-closure).
 
 ## Theme
 
@@ -167,10 +172,12 @@ Namespace `VeloxDev.DynamicTheme`.
 | `ThemeConfigAttribute<TConverter, TTheme…>` | Declares a property's theme contexts; the generator emits the cache and `InitializeTheme`. |
 | `ThemeManager` | `SetPlatformInterpolator<T>(T)`, `SetCurrent<T>()`, `Current`, `StartModel`, `Jump<T>()` / `Jump(Type)`, `Transition<T>(ITransitionEffectCore)` / `Transition(Type, effect)`, `Register` / `Unregister`. |
 
-`SetPlatformInterpolator` runs the adapter's sampler registrations and supplies the `CreateScheduler` answer Core cannot name. A switch anchors every target on one shared `ITimeSourceControl`; `Pause` / `Resume` / `SetRate` move the whole switch, while `Seek` / `Exit` act on one target.
+`SetPlatformInterpolator` stores the adapter's `Interpolator`; its `CreateScheduler` supplies the scheduler Core cannot name. A switch anchors every target on one shared `ITimeSourceControl`; `Pause` / `Resume` / `SetRate` move the whole switch, while `Seek` / `Exit` act on one target.
 
 ## Tick
 
-`VeloxDev.TimeLine` provides `[Tickable]`, `InitializeTickable()`, the `Awake` / `Start` / `Update` / `LateUpdate` / `FixedUpdate` hooks, channels and `TickManager`. It is the general per-frame loop for a view concern, **not** the transition frame clock: animations are paced by the interpreter's `FramePacerCore`, and a custom adapter should not drive both from one timer by accident.
+`VeloxDev.TimeLine` provides `[Tickable]`, `InitializeTickable()`, the `Awake` / `Start` / `Update` / `LateUpdate` / `FixedUpdate` hooks, channels and `TickManager`. It is the general per-frame loop for a view concern, **not** the transition frame clock: animations are paced by the interpreter's `FramePacerCore`; do not drive both from one timer.
 
-| `IHelperLocator` | Optional graph/application service: `LocateTree/Node/Slot/Link` returns a concrete helper or null. A non-null, non-`Container*Helper` result replaces the component helper; null falls through to behavior contracts and the standard helper. Explicit `<THelper>` / `SetHelper` bypasses it. |
+## Helper resolution
+
+`IHelperLocator` is an optional graph/application service consulted on helper install and on every graph-binding change: `LocateTree/Node/Slot/Link` returns a replacement helper. A non-null result other than the helper itself and any `IWorkflowContainerHelper` replaces the component helper; `null` keeps the behavior contract and the standard helper.

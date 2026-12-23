@@ -1,6 +1,6 @@
 # Pitfalls — permissions and budget
 
-Failures the repository has actually hit. Each entry names the symptom, the rule it violates, and the fix. The correct rules are in [wiring-and-policy.md](../practices/wiring-and-policy.md) and [tools.md](../practices/tools.md).
+The correct rules are in [wiring-and-policy.md](../practices/wiring-and-policy.md) and [tools.md](../practices/tools.md).
 
 ## A tool is refused and the reason is unclear
 
@@ -8,7 +8,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** the refusal can come from a hidden (`None`) requirement, a `Deny` rule, a missing permission bit, a judge, or a budget cap. Evaluation is: hidden `None` denied → `Deny`/`Ask`/`Allow` rule → required permission bits → optional DI judge → allow.
 
-**Fix:** read the refusal text — it names the required permission or rule. Check `AgentConfigViewModel.Permissions`, `AgentConfigViewModel.PermissionRules`, the DI judge, and the three call caps in that order.
+**Fix:** read the refusal text — it names the required permission or rule. Check `AgentConfigViewModel.Permissions`, `AgentConfigViewModel.PermissionRules`, the DI judge, and the configured caps (`MaxToolCalls`, `MaxReadToolCalls`, `MaxWriteToolCalls`, `MaxTokens`) in that order.
 
 ## A `Deny` rule seems to be ignored
 
@@ -16,7 +16,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** the rule's pattern does not match the call. Patterns match a tool name (`DeleteNode`, `Get*`), a permission group (`permission:Modify`), or a source (`source:mcp:*`). Source keys are `workflow`, `custom`, `skill`, `subagent`, `mcp:management`, `mcp:<server>` and `framework`.
 
-**Fix:** match on the tool name or permission group, or point the rule at the tool's source.
+**Fix:** match on the tool name or permission group, or point the rule at the tool's source. Matching is case-insensitive.
 
 ## An `Ask` becomes a silent denial
 
@@ -46,7 +46,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** every call returns a limit refusal.
 
-**Cause:** a cap was reached. The model may not realise `ResetToolCallLimit` exists.
+**Cause:** a cap was reached.
 
 **Fix:** the refusal text points at `ResetToolCallLimit`; the tool asks the user through the confirmation handler and reopens the budget on agreement. With no confirmation handler, the reset cannot be granted.
 

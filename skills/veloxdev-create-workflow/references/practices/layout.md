@@ -1,6 +1,6 @@
 # Automatic layout
 
-The layout solution belongs to the **tree**, not to the Agent and not to a demo. A tree helper that implements `IWorkflowLayoutHost` exposes `LayoutSolver`; register one solution there and every entry point uses it — a host button, the node's context menu, and the Agent's `ArrangeLayout` tool.
+The layout solution belongs to the **tree**, not to the Agent and not to a demo. A tree helper that implements `IWorkflowLayoutHost` exposes `LayoutSolver`; register one solution there and every entry point uses it — a host button, the node's context menu, and the Agent's `ArrangeLayout` tool. All layout types are in `VeloxDev.WorkflowSystem`.
 
 ```csharp
 // The tree helper is the owner.
@@ -80,6 +80,8 @@ The problem stores **directed edges without slot identity**. Every link is a par
 | `MeasureCost` | Whether to compute the cost. |
 | `DryRun` | Solve and report without applying anchors. |
 
+Defaults: `ColumnGap = 64`, `RowGap = 32`, `PositionTolerance = 8`, `MaxSweeps = 8`, `TileSize = 256`, `ParallelThreshold = 64`, `Traversal = Downstream`, `MaxDepth = 0`, `PinStartNode = true`, `MeasureCost = false`, `DryRun = false`, `StartNode = null`, `Pinned = null`.
+
 ## Extension points
 
 ### A planner
@@ -115,6 +117,20 @@ The shipped stages are `HierarchyAlignmentStage` (ranks nodes by hierarchy and a
 ### A cost
 
 An `IWorkflowLayoutCost` measures the immutable problem and the solved arrays. It does not read the live model, the view, or a curve the view published before the solve.
+
+### A position policy
+
+`TileSeparationStage` asks an `IWorkflowLayoutPositionPolicy` whether a soft alignment move may be applied; `TolerancePositionPolicy` is the default. Hard overlaps and minimum gaps are repaired regardless of the answer.
+
+```csharp
+sealed class MyPolicy : IWorkflowLayoutPositionPolicy
+{
+    public bool ShouldApply(WorkflowLayoutPositionDecision decision) => /* your rule */ true;
+}
+
+// Pass it to the stage or planner:
+new DefaultWorkflowLayoutPlanner(new MyPolicy());
+```
 
 ### A complete solver
 

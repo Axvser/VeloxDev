@@ -14,13 +14,13 @@ An adapter is the **platform-mechanism layer**. Write one when the GUI is not co
 | **Item template** | Passive visuals: draw the model, publish the curve, declare the named parts. No interaction styling. |
 | **Demo** | Effects and policy: hover, selection, glow, link menu entries, HUD. |
 
-⚙ **An adapter ships attached behaviors, attachments and platform services — not workflow view controls.** There is no adapter-provided `Surface`, `NodeView`, `SlotView`, `LinkLayer` or `GridDecorator` to inherit. The one exception is the minimap: the adapter provides `WorkflowMinimapOverlay` as a drawing base class (mapping and drag live in `MinimapPipelineCore`; the template overrides only the drawing hook and colours). Templates and demos compose the platform's basic elements (`Grid`, `Border`, `ScrollViewer`, `Canvas`, `UserControl`, …) plus the adapter's attached properties. The reference shape is WPF's `AttachedBehaviors/` + `ViewHosting/`.
+⚙ **An adapter ships attached behaviors, attachments and platform services — not workflow view controls.** There is no adapter-provided `Surface`, `NodeView`, `SlotView`, `LinkLayer` or `GridDecorator` to inherit. The minimap is the one drawing base class: `WorkflowMinimapOverlay` (mapping and drag live in `MinimapPipelineCore`; a template overrides only the drawing hook and colours). On Razor, `WorkflowMinimapOverlay` and `WorkflowGridDecorator` are components templates compose. Templates and demos compose the platform's basic elements (`Grid`, `Border`, `ScrollViewer`, `Canvas`, `UserControl`, …) plus the adapter's attached properties. The reference shape is WPF's `AttachedBehaviors/` + `ViewHosting/`.
 
-⚙ **The seven official adapters are reference implementations.** Read the one whose host most resembles yours before writing code. For each pipeline, implement the narrow platform interfaces below; the arithmetic and state machines stay in Core.
+⚙ **The seven official adapters are reference implementations.** Read the one whose host most resembles yours.
 
 ## The pipelines you are plugging into
 
-A new adapter does not re-derive the arithmetic. For each pipeline, implement the narrow platform interfaces and let Core hold the state machine.
+A new adapter does not re-derive the arithmetic: for each pipeline, implement the narrow platform interfaces and let Core hold the state machine.
 
 | Pipeline | Core entry point | Adapter supplies |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ The contract types are in [references/practices/interfaces.md](references/practi
 
 ⚙ **A slot anchor begins as `(NaN, NaN, 0)`.** Only a named, measured port gets an anchor. Pick the `SlotCoordinateSpace` that matches what your measurement actually returns; the wrong choice offsets every link by a constant with no error.
 
-⚙ **Never hand a renderer an unbounded absolute coordinate or a whole-world canvas size.** Platforms with a size cap need an overlay, an offset frame, or self-bounding geometry. This is the difference between links that survive deep zoom and links that vanish at 40%.
+⚙ **Never hand a renderer an unbounded absolute coordinate or a whole-world canvas size.** Platforms with a size cap need an overlay, an offset frame, or self-bounding geometry; links vanish at 40% without them.
 
 ⚙ **The wheel belongs to the adapter.** The platform scroll container must not scroll the workflow canvas. Intercept the non-Ctrl wheel, route it, and apply the default scroll through `WorkflowInput.Scroller` unless a subscriber set `PreventDefault`.
 
@@ -67,15 +67,13 @@ The contract types are in [references/practices/interfaces.md](references/practi
 
 ⚙ **The priority type appears in two places and they must agree:** the `TPriorityCore` argument the adapter's `Transition<T>` / scheduler closure is built with, and the type `CreateScheduler` tests the effect against. A disagreement makes an animated theme switch fall back to instant, silently.
 
-⚙ **Call `ThemeManager.SetPlatformInterpolator(new Interpolator())` once at startup.** Without it Core never reaches `CreateScheduler`, and every theme switch is instant even when `Transition` was requested.
+⚙ **Call `ThemeManager.SetPlatformInterpolator(new Interpolator())` once at startup.** Without it Core never reaches `CreateScheduler`, and every theme switch is instant.
 
 ⚙ **The frame pacer must run on the same thread the write path resolves.** Derive it from `affinity.ThreadFor(target)`; a pacer that disagrees turns every frame into a dispatch. `PostCore` must return `false` when the platform could not accept the work.
 
-⚙ **Ship behaviors, not view base classes.** Templates stay on platform primitives; a generated view should need little more than `InitializeComponent()`.
-
 ## Build order
 
-Start with `UIThreadInspector`, samplers, `Interpolator` and `CreateScheduler`, then the surface metrics and scroll host, the surface behavior, slot layout, node drag and connection, link views, grid decorator and minimap, theme converters, and finally the tree/view-pool wiring. The ordered list, the package layout, the TFM choices, Debug/Release references and the validation commands are in [references/practices/build-and-package.md](references/practices/build-and-package.md#build-order-for-the-adapter-itself).
+Start with `UIThreadInspector`, samplers, `Interpolator` and `CreateScheduler`, and end with the tree/view-pool wiring. The ordered list, the package layout, the TFM choices, Debug/Release references and the validation commands are in [references/practices/build-and-package.md](references/practices/build-and-package.md#build-order-for-the-adapter-itself).
 
 ## Checking your work
 
@@ -88,7 +86,7 @@ Start with `UIThreadInspector`, samplers, `Interpolator` and `CreateScheduler`, 
 | Symptom | Read |
 | --- | --- |
 | Every link is offset by a constant, or ports sit away from their visuals | [references/pitfalls/adapter.md](references/pitfalls/adapter.md) — coordinate space |
-| The theme switch is instant, one property snaps, or a scheduler animates at two frames and hangs | [../veloxdev-create-animation/references/pitfalls/adapter.md](../veloxdev-create-animation/references/pitfalls/adapter.md) — priority, sampler, pacer, thread affinity |
+| The theme switch is instant, one property snaps, an animation hangs, or every frame is a separate dispatch | [../veloxdev-create-animation/references/pitfalls/adapter.md](../veloxdev-create-animation/references/pitfalls/adapter.md) — priority, sampler, pacer, thread affinity |
 | The wheel scrolls the page instead of the canvas, or scrolls twice | [references/pitfalls/adapter.md](references/pitfalls/adapter.md) — wheel ownership |
 | A saved graph opens at the origin, or the camera drifts near an edge | [references/pitfalls/adapter.md](references/pitfalls/adapter.md) — viewport persist/restore |
 | Links vanish or detach at deep zoom | [references/pitfalls/adapter.md](references/pitfalls/adapter.md) — renderer bounds |

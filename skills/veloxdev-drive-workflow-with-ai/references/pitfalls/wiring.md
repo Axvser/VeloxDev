@@ -1,6 +1,6 @@
 # Pitfalls — wiring
 
-Failures the repository has actually hit. Each entry names the symptom, the rule it violates, and the fix. The correct rules are in [wiring-and-policy.md](../practices/wiring-and-policy.md).
+The correct rules are in [wiring-and-policy.md](../practices/wiring-and-policy.md).
 
 ## Tool calls touch the graph from a background thread
 
@@ -10,13 +10,13 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** create the tree and scope on the UI thread so the install/construction context is captured, or call `SetSynchronizationContext(SynchronizationContext.Current)` on the UI thread before the agent runs. Keep `ConfigureAwait(false)` out of tool bodies and their helpers; the wrapper, its gates and the workflow pipeline resume on the context after each await.
 
-## A tool appears twice in the prompt
+## A tool appears twice in the prompt, or agent construction rejects a duplicate name
 
-**Symptom:** the model calls one tool and the host sees two identical entries, or token usage is higher than expected.
+**Symptom:** the model sees two identical entries, or building the tool registry throws `AgentToolRegistrationException` naming a duplicate tool.
 
-**Cause:** the tool was offered through both `ChatOptions.Tools` and a context provider (the framework unions lists without deduplicating), or a subsystem's tools were registered manually even though the workflow provider already contributes them from the shared registry.
+**Cause:** the tool was offered through both `ChatOptions.Tools` and a context provider (the framework unions lists without deduplicating), or a tool name was registered twice in the scope's registry — for example by adding MCP, skill or sub-agent tools with `SetTools` even though the subsystems already contribute them.
 
-**Fix:** let the workflow provider be the single source. Remove the tool from `ChatOptions.Tools`; remove manual registration of MCP / skill / sub-agent tools.
+**Fix:** let the workflow provider be the single source. Leave `ChatOptions.Tools` empty; do not register MCP / skill / sub-agent tools with `SetTools`; keep the scope's custom-tool names distinct from every built-in and subsystem name.
 
 ## The agent cannot reach later registrations
 
@@ -32,7 +32,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** the host did not attach `scope.CreateContextProviders()`, so dynamic instructions (selection, output language, custom-tool prompt, authorized permissions) and subsystem provider text never reach the model.
 
-**Fix:** build the agent with `CreateContextProviders()`. `ProvideProgressiveContextPrompt()` is static architecture rules only; it never changes after a runtime configuration change. If you build the agent by hand, call the providers' build methods or rebuild the agent inputs yourself.
+**Fix:** build the agent with `CreateContextProviders()`. `ProvideProgressiveContextPrompt()` is static architecture rules only; it does not change after a runtime configuration change.
 
 ## Two providers built from one scope are rejected
 
@@ -48,7 +48,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** the tool reached a custom code path or a direct write instead of the library's command. Some tools are runtime state by design (move/resize, direct patches, slot-channel writes).
 
-**Fix:** confirm the tool is the built-in one; for your own tools, call the generated commands or `Submit`. Check the classification in [tools.md](../practices/tools.md).
+**Fix:** confirm the tool is the built-in one; for your own tools, call the generated commands or `tree.GetHelper().Submit(...)`. Check the classification in [tools.md](../practices/tools.md).
 
 ## The Agent uses a node index that now points at another node
 

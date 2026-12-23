@@ -20,7 +20,7 @@ WorkflowSurfaceBehavior.Refresh(host);                 // after a mutation
 
 ## Adding your own content to a node
 
-⚙ **MAUI has no `Viewbox`, and the adapter deliberately does not use a render transform.** It scales by resizing every layout metric in code — the header row height, the title and label fonts, the slot glyphs, and the slot stack's margins and spacing — because a render transform would break the coordinates the slot-layout behaviour reads.
+⚙ **MAUI has no `Viewbox` and does not use a render transform.** It scales by resizing every layout metric in code — the header row height, the title and label fonts, the slot glyphs, and the slot stack's margins and spacing — because a render transform would change the coordinates the slot-layout behaviour reads.
 
 ⚙ **Scale positions as well as sizes.** The generated view multiplies every design metric by `k = collapsedWidth / 260`; a spacing or margin left at its design value pushes the ports outside the collapsed card — see [ports outside the collapsed card](../../pitfalls/templates.md#maui-ports-land-outside-the-collapsed-card).
 

@@ -9,6 +9,8 @@ Two audiences in one file:
 
 Everything in Core's `WorkflowSystem/GUI/`, reachable through `tree.Layout` and the node properties. The adapter calls most of it. What follows is what surfaces in *your* code.
 
+`Anchor`, `Size`, `CanvasLayout`, `WorkflowSurfaceMath` and `LinkCurve` are in `VeloxDev.WorkflowSystem`; `StandardSetAnchor` / `StandardMove` / `GetWorldAnchor` / `GetWorldSize` are in `VeloxDev.WorkflowSystem.StandardEx`.
+
 ### Two coordinate spaces
 
 | Frame | What it is | Where it lives |
@@ -28,7 +30,7 @@ collapsed = world / Scale          (per axis)
 
 `tree.Layout.Scale` is a **collapse factor**, so it runs backwards from an ordinary zoom level: zoom-in is `Scale < 1`, and the on-screen size of the content is `1 / Scale`. An adapter clamps it to `[0.1, 10]`.
 
-⚙ **Wheel-up is zoom-in: `Scale *= 1 / 1.1`.** The inverse factor is the one place the inversion bites.
+⚙ **Wheel-up is zoom-in: `Scale *= 1 / 1.1`.**
 
 ⚙ **Changing `Scale` leaves node positions where they are.** The getters recompute and the tree re-virtualizes on its own. Keeping the point under the pointer from jumping is the zoom commit chain's job — see [the zoom commit chain](#zoom--the-commit-chain).
 
@@ -60,7 +62,7 @@ If you build your own, `WorkflowSurfaceMath` has the whole mapping: `MinimapFit`
 
 ## The full model
 
-The rest of this file is for writing an adapter, or for drawing your own content on the canvas. It is the same math the shipped adapters call. Razor keeps one mirrored `PortOutward` in its adapter JS for same-frame wheel zoom; change the shape in both.
+The rest of this file is for writing an adapter, or for drawing your own content on the canvas. It is the same math the shipped adapters call.
 
 ### Who supplies each number
 
@@ -100,7 +102,7 @@ private void Update()
 | `ActualOffset` | `(0, 0)` | **Core only** | — |
 | `ViewportOffset` | `(0, 0)` | you | no |
 | `ZoomCenter` | `ViewportCenter` | design time only | no |
-| `CollapsePivot` | `(0, 0, 0)` | you, immediately before `Scale` | no (deliberately) |
+| `CollapsePivot` | `(0, 0, 0)` | you, immediately before `Scale` | no |
 
 ⚙ `ActualSize` is mutated in place and needs its explicit re-raise; `ActualOffset` is replaced, so its generated setter raises on its own. Both happen in the same `Update()`.
 
@@ -168,7 +170,7 @@ All three return a **collapsed** value. WPF, Avalonia and Jalium declare the fir
 
 ⚙ The ScrollSpace hosts (WPF, Avalonia, Jalium) use `SlotAnchorFromVisualCenter`; the CanvasLocal hosts (WinUI, MAUI, WinForms) use `SlotAnchorFromCanvasLocal`. See [the geometry pitfalls](../pitfalls/geometry-and-viewport.md) for the symptom of a mismatched call.
 
-⚙ Grouped slot sets re-notify one frame late on purpose — after the binding engine has generated the containers. That ordering lets adapters measure containers that exist.
+⚙ Grouped slot sets re-notify one frame late — after the binding engine has generated the containers — so adapters measure containers that exist.
 
 ### Links
 
@@ -188,7 +190,7 @@ var curve = LinkCurve.BuildLinkCubic(link, s.X, s.Y, e.X, e.Y, pullMinimum);
 
 ⚙ **The horizontal rule is the fallback for an end with no node** — the drag preview, whose ends are placeholder slots, and an unbound pooled view. It equals the outward-normal result whenever the sender is on its node's right edge and the receiver on the other's left. `LinkCurve.BuildCubic` exposes that horizontal house curve for a caller with no link.
 
-⚙ **The fallback formula is duplicated wherever a platform needs the geometry outside its render pass.** Razor's adapter mirrors `LinkCurve.PortOutward` in `wwwroot/veloxdev.workflow.js` (it only touches elements marked `data-veloxdev-link-curve`) so a wheel zoom can rewrite link curves in the same frame. Its .NET link view uses `LinkCurve.LinkCurvePoints`; the two paths implement the same normal rule. WinForms' visual `LinkView` calls the same `LinkCurve.LinkCurvePoints` in `OnRender` and publishes that curve. Change the shape and all of them change with it.
+⚙ **The fallback formula is mirrored wherever a platform needs the geometry outside its render pass.** Razor's adapter mirrors `LinkCurve.PortOutward` in `wwwroot/veloxdev.workflow.js` (it only touches elements marked `data-veloxdev-link-curve`) so a wheel zoom can rewrite link curves in the same frame; its .NET link view uses `LinkCurve.LinkCurvePoints`. WinForms' visual `LinkView` calls `LinkCurve.LinkCurvePoints` in `OnRender` and publishes that curve. Change the shape in every copy.
 
 ⚙ **Keep every coordinate bounded and local.** A host with a size or coordinate limit needs one of: a viewport-sized overlay outside the growing canvas (MAUI), an offset frame that bakes the pan into the geometry (WinUI), or self-bounding geometry (Jalium).
 
@@ -237,9 +239,9 @@ Plus `WorkflowBounds` — a struct with `FromNode`, `FromNodes`, `Union`, `IsEmp
 
 ⚙ `Scale == 0` is treated as `1` everywhere. It is a guard, not a supported zoom level.
 
-⚙ None of this is thread-safe, and the tree is UI-bound — zoom, pan and virtualization all run on the UI thread.
+⚙ The layout math is not thread-safe; zoom and pan run on the UI thread. `Viewport` writes from another thread are retained: the pass already running finishes, then the latest viewport is applied, and a dirty tick posts back to the `SynchronizationContext` captured at `Install` (or runs on the tick thread when there is none).
 
-⚙ **`ViewportOffset` and `ActualOffset` are different numbers.** `ViewportOffset` is the canvas-local position of the visible region (used to restore scroll); `ActualOffset` is the canvas translation. WinForms falls back to `ViewportOffset` when it cannot read a pan translate because it has no scroll host — that is the only place the two are conflated, and it is deliberate.
+⚙ **`ViewportOffset` and `ActualOffset` are different numbers.** `ViewportOffset` is the canvas-local position of the visible region (used to restore scroll); `ActualOffset` is the canvas translation. WinForms falls back to `ViewportOffset` when it cannot read a pan translate because it has no scroll host — the only place the two are conflated.
 
 ⚙ **Both ends of the round trip belong to the surface.** The adapter persists `ViewportOffset` on every measured scroll and puts the host back on it when a tree arrives, so a load path scrolls nothing. The conversions are `ViewportOffsetFromScroll` (canvas-local) and `ViewportRestoreScroll` (scroll) — the pair exists to make the direction impossible to get wrong at a call site.
 

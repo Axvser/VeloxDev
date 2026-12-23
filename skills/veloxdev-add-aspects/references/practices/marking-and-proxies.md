@@ -2,7 +2,7 @@
 
 ## What gets generated
 
-For a `partial` class with at least one marked member, two generators (`AopSurface`, and `AopProxy` via `AopWriter`) emit three artifacts into your assembly. For `Demo.TeamViewModel`:
+For a `partial` class with at least one marked member, the generators emit three artifacts into your assembly. For `Demo.TeamViewModel`:
 
 | Artifact | Shape |
 |---|---|
@@ -12,13 +12,15 @@ For a `partial` class with at least one marked member, two generators (`AopSurfa
 
 ⚙ The name segment is the containing namespace with `.` replaced by `_`; a class in the global namespace uses `Global`.
 
-⚙ The proxy is `internal sealed`, holds the target, and is the only implementation of the interface. `Aop()` constructs it once per instance and caches it. **Nothing is injected into your class** — it does not implement the interface.
+⚙ The proxy is `internal sealed`, holds the target, and is the only implementation of the interface. **Nothing is injected into your class** — it does not implement the interface.
 
 ⚙ A member with no hooks installed calls the target directly: no argument array, no boxing, no delegate invocation.
 
 ⚙ `IAopHookTarget` is the proxy's installation surface: `void SetHooks(string memberKey, AspectHooks? hooks)`. `ProxyEx.SetProxy` calls it; a host does not.
 
 ## Marking members
+
+The examples use `using VeloxDev.AspectOriented;` for `[AspectOriented]`, `Aop()` and `SetProxy`, and `using VeloxDev.MVVM;` for `[VeloxProperty]`.
 
 Three kinds of member can be marked.
 
@@ -72,7 +74,7 @@ data.Name = "New Team Name";         // the proxy is bypassed
 
 ⚙ **Calls made through the proxy are intercepted.** The aspect is on the proxy, not on the class.
 
-⚙ **A call the class makes on itself goes straight to the real member.** Route it through the proxy to make it interceptable — the shipped demo does exactly this:
+⚙ **A call the class makes on itself goes straight to the real member.** Route it through the proxy to make it interceptable:
 
 ```csharp
 private void OnMemberAdded(object? sender, NotifyCollectionChangedEventArgs e)
@@ -98,7 +100,5 @@ public MainWindow()
     ConfigureAOP(_teamData);
 }
 ```
-
-⚙ The hooks live on the proxy instance and the proxy is per-instance and cached, so setting them once is enough for the object's whole life.
 
 ⚙ `SetProxy` on the same member again **replaces** the previous triplet.

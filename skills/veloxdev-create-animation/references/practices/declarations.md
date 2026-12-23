@@ -20,14 +20,16 @@ Property(t => ((TranslateTransform)t.RenderTransform).X, 40d)
 Property(t => t.Items[i].Width, 120d)
 ```
 
-⚙ **A path is a member chain rooted at the target.** The compiler reads it when the declaration is built; the write goes through the same path on every frame.
+⚙ **A path is a member chain rooted at the target.** The declaration parses it once into a property path with lazily compiled accessors; every frame reads and writes through the same path.
 
 ⚙ **An index in a path is part of the path's identity.** `Items[0].Opacity` and `Items[1].Opacity` are two different paths that never overwrite each other.
+
+⚙ **One segment cannot carry a path and its own descendant.** Adding both `Foo` and `Foo.Bar` to the same segment throws `TransitionPathConflictException` at declaration time; re-adding the same path overwrites it. Put the conflicting paths on separate segments. Only value paths (`.Property(...)`) are checked; paths registered through `.Interpolator(...)` or options are not.
 
 ## Indices
 
 | Written as | Evaluated | Behaviour |
-|---|---|---|
+| --- | --- | --- |
 | `Items[0]` | compile time | pinned to slot 0 |
 | `Items[i]` — `i` captured | **every frame** | follows `i` |
 | `Items[t.Selected]` — read from the target | **every frame** | follows the target |
@@ -35,11 +37,9 @@ Property(t => t.Items[i].Width, 120d)
 
 ⚙ **Every frame is the default.** Reach for `PathIndex.Frozen` when the end value must land where it was read from.
 
-⚙ **The deciding question is where the end value must land.** Each segment prepares its own endpoints: the start value is read when that segment starts, the index re-resolves every frame in the live form, and `Frozen` binds it once per segment. The end value itself is the one written in the declaration. When the end value must land where it was read from, freeze. See [pitfalls/declarations.md](../pitfalls/declarations.md#an-index-follows-a-slot-that-changed-mid-flight).
+⚙ **The deciding question is where the end value must land.** The start value is read when the segment starts and the end value is the one written in the declaration. The live form re-resolves the index every frame; `Frozen` binds it once per segment, including each segment of a multi-segment chain, when that segment starts. See [pitfalls/declarations.md](../pitfalls/declarations.md#an-index-follows-a-slot-that-changed-mid-flight).
 
-⚙ **The index is readable from the target.** `t.Selected` works because `t` is the object being animated. An index that lives somewhere else is reachable from the target — which is why the target is sometimes a small model.
-
-⚙ `Frozen` binds **once per segment**, so in a multi-segment chain each segment reads the index when that segment starts.
+⚙ **The index is readable from the target.** `t.Selected` works: `t` is the animated object. An index that lives elsewhere must be reachable from the target, hence the small-model target.
 
 ⚙ Arguments are not limited to integers: `Map["player"]`, `Cells[row, column]`, multi-dimensional arrays and custom key types all work the same way.
 
@@ -55,7 +55,7 @@ When an indexed write appears to do nothing, read [pitfalls/declarations.md](../
 
 ## Execution
 
-⚙ `Execute(target)` is the only step with a side effect, and it returns immediately (the pipeline is `async void`). To know a run finished, read the target's value, or sequence on it with `AwaitThen`.
+⚙ `Execute(target)` is the only step with a side effect, and it returns immediately (the pipeline is `async void`). To run code after a run, subscribe to the effect's `Completed` **before** `Execute`; to sequence the next segment of the same declaration, use `AwaitThen`.
 
 ⚙ **Mutual by default.** `Execute(target)` supersedes the target's running mutual animation. `Execute(target, CanMutualTask: false)` runs alongside instead; concurrent runs are tracked separately and are not cancelled by a later mutual `Execute`.
 

@@ -31,6 +31,14 @@ xmlns:local="clr-namespace:MyApp.Views"
 xmlns:behaviors="clr-namespace:VeloxDev.WorkflowSystem.AttachedBehaviors;assembly=VeloxDev.WinForms"
 ```
 
+A visual view's code-behind names the base with its full namespace:
+
+```csharp
+public sealed partial class TreeView : Easel.Visuals.Controls.UserControl
+```
+
+Unprefixed XAML types resolve to Easel (`Easel.Visuals.Controls`, `.Controls.Shapes`, `.Visuals`, then the shared primitives); `local:` is your namespace. Native WinForms content is always an HWND island: declare it with `<native:Foo>` or `NativeControlHost.Child` and see the Easel skill's controls reference for layout, snapshot and `CornerRadius` behavior.
+
 The item-template pack generates the tree, node, slot and link views plus the code-only selector/decorator/
 minimap. See [templates.md](../templates.md) for the commands; this page explains how the markup connects to
 the model.
@@ -64,8 +72,8 @@ To declare the window itself in XAML, derive it from `Easel.Visuals.Window` and 
 
 `DataContext` is the sole source of the tree: set it on the visual root or on the `VisualHost` (a local value
 on the root wins). There is no `WorkflowTree` property or setter; assign `element.DataContext = tree`.
-Changing `DataContext` after attach rebinds the surface,
-coalesced through `VisualHost.Post`. There are no host-level `Set*` calls.
+Changing `DataContext` after attach rebinds the surface;
+`VisualHost` forwards `DataContextChanged` directly to the visual root. There is no host-level setter for the tree; the `WorkflowSurfaceBehavior.Set*` calls configure the attached behavior on a visual element, not the `VisualHost`.
 
 When the root also carries a visual workbench shell, attach the behavior to the surface subtree itself; the
 connected controller derives the part scope from that element, and that view sets its own `DataContext` to the
@@ -243,15 +251,3 @@ WorkflowSurfaceBehavior.SetLinkMenuBuilder(treeView, static (menu, link) =>
 ```
 
 The surface opens the strip on a right-press on a link; the visual menu handles its own input while it is open.
-
-## Verification
-
-```bash
-dotnet test Src/Test/Headless/VeloxDev.WinForms.Headless.Tests/VeloxDev.WinForms.Headless.Tests.csproj
-powershell -NoProfile -ExecutionPolicy Bypass -File Src/Test/Harness/verify-workflow-item-templates-all.ps1 -Platform WinForms -Strict
-dotnet build "Examples/Workflow/WinForms Trimmed/Demo/Demo.csproj"
-```
-
-The template harness proves the seven item templates generate and build, not that they draw; run the Trimmed
-demo for the visual path. For the runtime's own tests and the feature catalogue, use
-`SubRepos/Easel/Src/Test/Unit/Easel.Test` and `SubRepos/Easel/Examples/XamlGallery` as described in the Easel skill.
