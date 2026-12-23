@@ -100,6 +100,32 @@ public class WorkflowForkDemoTests
     }
 
     [TestMethod]
+    public void NodeSelection_PublishesFrameGeometryBeforeSelectionChanged()
+    {
+        using var session = HeadlessDemo.Create();
+        var tree = session.Tree;
+        tree.GetHelper().Viewport = new Viewport(0, 0, 1000, 1000);
+        var input = WorkflowInput.For(tree);
+        var frameVisible = false;
+        var frameWidth = 0d;
+        tree.NodeSelection.SelectionChanged += () =>
+        {
+            frameVisible = tree.NodeSelection.IsFrameVisible;
+            frameWidth = tree.NodeSelection.FrameWidth;
+        };
+
+        input.Route(PointerEventPool.RentPressed(
+            50, 50, 0, InputModifiers.Alt, null, null, MouseButton.Left, 1));
+        input.Route(PointerEventPool.RentMoved(
+            600, 300, 0, InputModifiers.Alt, null, null));
+        input.Route(PointerEventPool.RentReleased(
+            600, 300, 0, InputModifiers.None, null, null, MouseButton.Left, 1));
+
+        Assert.IsTrue(frameVisible, "SelectionChanged subscribers must see the updated frame");
+        Assert.IsTrue(frameWidth > 0d);
+    }
+
+    [TestMethod]
     public void Fork_ClonesEnumSelector_WithSelectorTypeValueAndMode()
     {
         using var session = HeadlessDemo.Create();

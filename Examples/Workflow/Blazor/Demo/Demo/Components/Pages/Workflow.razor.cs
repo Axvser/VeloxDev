@@ -141,6 +141,7 @@ public partial class Workflow : ComponentBase, IDisposable
 
     // ── Rendering / auto-scroll ────────────────────────────────────────────
     private bool _renderPending;
+    private bool _renderAgain;
     private bool _scrollExecPending;
     private bool _scrollAgentPending;
     private bool _disposed;
@@ -464,7 +465,13 @@ public partial class Workflow : ComponentBase, IDisposable
     /// <summary>Coalesces a burst of model changes into one render.</summary>
     private void QueueRender()
     {
-        if (_renderPending || _disposed) return;
+        if (_disposed) return;
+        if (_renderPending)
+        {
+            _renderAgain = true;
+            return;
+        }
+
         _renderPending = true;
         _ = InvokeAsync(StateHasChanged);
     }
@@ -472,6 +479,12 @@ public partial class Workflow : ComponentBase, IDisposable
     protected override void OnAfterRender(bool firstRender)
     {
         _renderPending = false;
+        if (_renderAgain)
+        {
+            // 渲染启动后又有模型变化：当前批次读到的可能是旧值，补一轮把最新几何送上 DOM。
+            _renderAgain = false;
+            QueueRender();
+        }
 
         if (_scrollExecPending)
         {

@@ -443,8 +443,9 @@ public sealed partial class NodeSelectionViewModel : IDisposable
             node.PropertyChanged += OnSelectedNodePropertyChanged;
         }
 
-        SelectionChanged?.Invoke();
+        // 先落框体再通知：SelectionChanged 的订阅者（如 Blazor 页面）会在回调里直接渲染 Frame 属性。
         RefreshFrame();
+        SelectionChanged?.Invoke();
     }
 
     private void RefreshFrame()
