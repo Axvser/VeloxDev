@@ -214,7 +214,10 @@ A node reads it through `(context as ICompileServiceHost)?.Services`. The scope 
 | `IAgentPipelineStage` | Graph | appended after the framework's four stages |
 | `ISkillSource` | Graph | added by `SetSkills(...)` after the explicit sources; `SetSkills()` with no argument attaches only these host-supplied sources |
 | `IAgentMediaTranscoder` | Graph or Application | fills `AgentMediaOptions.Transcoder` when `CreateMediaOptions` is given options with none |
-| `IAgentPermissionJudge` | Graph | used in `Auto` mode when the host set no explicit judge |
+| `IAgentPermissionJudge` | Graph | consulted only when no rule matched and the required permission bits are held |
+| `IAgentSynchronizationContextProvider` | Graph | supplies the context tool calls marshal onto when `SetSynchronizationContext` was not called; wins over the tree and scope captured contexts |
+| `IAgentArtifactSink` | Graph | handles `SaveArtifact` when no explicit sink was set with `SetArtifactSink` / `SetArtifactDirectory` |
+| `AgentConfigViewModel` / `IAgentConfigStore` | Graph | host-registered config instance or scope-owned default, plus its load/save strategy; loaded once when the scope resolves `Config` (`CreateAgent` does this eagerly) |
 | `IAgentSelectionHandler` / `IAgentConfirmationHandler` | Graph | register `RequestSelection` / `RequestConfirmation` when no explicit handler was set |
 | `IAgentContextProviderFactory` | Graph | added by `CreateContextProviders` after explicit factories |
 | `IWorkflowLoader` | Graph or Application | used by `LoadWorkflow` when no explicit loader was set |
@@ -222,7 +225,7 @@ A node reads it through `(context as ICompileServiceHost)?.Services`. The scope 
 
 ⚙ **Bind before the first toolkit, prompt or `Pipeline` access.** Those resolve and cache their seams once; binding the tree afterwards does not fill them in.
 
-⚙ **An explicit `With*` call wins.** `SetPermissionJudge(null)` and `SetSelectionHandler(null)` mean "remove", not "fall back to the graph scope".
+⚙ **Config resolves from the graph scope.** A host that registers an `AgentConfigViewModel` shares that same object with DI services; otherwise the scope creates one. `IAgentConfigStore.Load()` runs once when the scope resolves `Config` and `Save()` runs on every configuration mutation; when a graph scope is bound and no store is registered, `FileAgentConfigStore` writes `./veloxdev/workflow/config.agent.json` under the application base directory. Explicit `SetSelectionHandler(null)` / `SetConfirmationHandler(null)` mean "remove", not "fall back to the graph scope".
 
 ⚙ **Agent-started compiled runs open a run scope.** `WorkflowRunContext.Create(tree)` supplies `RuntimeServices` capabilities to `RunCompiledWorkflow` / `StartCompiledWorkflow`; `SetLogWriter` and `SetSessionConfiguration` still run after it and win.
 

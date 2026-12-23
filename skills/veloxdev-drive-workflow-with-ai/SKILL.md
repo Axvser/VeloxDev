@@ -13,21 +13,21 @@ Package: **`VeloxDev.Extensions.Agent`**. It depends on `VeloxDev.Extensions.Exe
 dotnet add package VeloxDev.Extensions.Agent
 ```
 
-⚙ Namespaces: `VeloxDev.AI.Workflow` (`AsAgentScope`, `WorkflowAgentScope`), `VeloxDev.AI` (`AgentLanguages`, `[AgentContext]`).
+⚙ Namespaces: `VeloxDev.AI.Workflow` (`AsAgentScope`, `WorkflowAgentScope`), `VeloxDev.AI.Sessions` (`CreateAgent`, `SetAgentSession`), `VeloxDev.AI` (`AgentLanguages`, `[AgentContext]`).
 
 ## The wiring
 
 ```csharp
 var scope = tree.AsAgentScope()                       // tree : ITreeComponent
-    .SetPromptLanguage(AgentLanguages.English)
-    .SetOutputLanguage(AgentLanguages.Chinese)
     .SetAutoDiscovery()                              // register the concrete node/slot types
     .SetSynchronizationContext(SynchronizationContext.Current)
-    .SetAllowNodeExecution(true)
     .SetSkills("skills")                             // switchable host skills from a disk root
-    .SetMcps(mcp);                                   // MCP servers join the tool set per turn
+    .SetMcps(mcp);                                   // MCP servers join the shared tool set
+scope.Config.PromptLanguage = AgentLanguages.English;
+scope.Config.OutputLanguage = AgentLanguages.Chinese;
+scope.Config.AllowNodeExecution = true;
 
-var agent = chatClient.AsAIAgent(new ChatClientAgentOptions
+var agent = scope.CreateAgent(chatClient, new ChatClientAgentOptions
 {
     ChatOptions = new ChatOptions { Instructions = scope.ProvideProgressiveContextPrompt() },
     AIContextProviders = scope.CreateContextProviders(),
@@ -36,15 +36,17 @@ var agent = chatClient.AsAIAgent(new ChatClientAgentOptions
 var response = await agent.RunAsync(message, session);
 ```
 
+⚙ **Build the agent through `scope.CreateAgent(chatClient, options)`.** It resolves a graph-scope `IAgentFactory` when registered, wraps the chat client for interceptors, model selectors and the per-model-request tool refresh, and attaches `scope.Pipeline`. A hand-built agent must install both `SetAgentSession(scope)` and the pipeline.
+
 ⚙ **The scope owns its subsystems, not the tree.** `WorkflowAgentScope` is `IAsyncDisposable`: `await using var scope = tree.AsAgentScope()...` cancels and awaits running sub-agents, then tears down every MCP connection (a locally launched server process ends). Disposal is safe to call more than once; it never disposes the workflow tree or its canvas, which the host closes after the scope. `SubAgentScope` and `McpScope` are `IAsyncDisposable` on their own and follow the same rule for what they own.
 
 ⚙ **MAF types come from two packages, both transitive through `VeloxDev.Extensions.Agent`.** `IChatClient`, `ChatOptions` and the content types are in `Microsoft.Extensions.AI` (`using Microsoft.Extensions.AI;`); `ChatClientAgentOptions`, `AIAgent` and the `chatClient.AsAIAgent(...)` extension are in `Microsoft.Agents.AI` (`using Microsoft.Agents.AI;`).
 
-⚙ **`SetSynchronizationContext` is part of the contract.** Workflow components are UI-bound and every tool call is marshalled through it. Call it while on the UI thread; without it, tool calls touch the graph from a thread pool thread. The whole call stays on that context — including work after an `await` — and a custom `AIFunction` gets the same wrapper, while any other `AITool` passes through untouched. See [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md).
+⚙ **Tool calls marshal onto the tree's host context automatically.** Building the tree captures its install `SynchronizationContext`; `WorkflowAgentScope` also captures `SynchronizationContext.Current` at construction. `SetSynchronizationContext` overrides that choice, and an `IAgentSynchronizationContextProvider` in the tree's graph scope takes precedence while registered. Create the tree and scope on the UI thread, or pass the context explicitly when they are built elsewhere; `SetSynchronizationContext(null)` disables marshalling. The whole call stays on that context — including work after an `await` — and a custom `AIFunction` gets the same wrapper, while any other `AITool` passes through untouched. See [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md).
 
 ⚙ **The prompt is built on the agent invocation thread, not on that context.** Anything read there must be thread-safe; the snapshot rules are in [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md).
 
-⚙ **The workflow provider is the single source of tools and re-renders per turn.** In a workflow scope, `WorkflowAgentContextProvider` contributes every tool from one registry — built-in, custom, skill, sub-agent and MCP — on each invocation; the attached subsystem providers contribute only prompt text and session state. A skill switched off, a tool registered late, or a server loaded mid-session reaches the model on the next turn without rebuilding the agent. Standalone `SkillScope` / `McpScope` providers still contribute their own tools.
+⚙ **The workflow provider is the single source of tools and re-renders on each invocation.** In a workflow scope, `WorkflowAgentContextProvider` contributes every tool from one registry — built-in, custom, skill, sub-agent and MCP — on each invocation; with `CreateAgent` / `SetAgentSession`, `RefreshRunContext` also rebuilds the scope-owned tools before every model request. The attached subsystem providers contribute only prompt text and session state. A skill switched off, a tool registered late, or a server loaded mid-session reaches the model on the next turn without rebuilding the agent. Standalone `SkillScope` / `McpScope` providers still contribute their own tools.
 
 ⚙ **Pass tools through the provider, not `ChatOptions.Tools`.** MAF unions that list with the providers' contribution and does not deduplicate by name, so a tool offered through both channels is sent to the model twice.
 
@@ -56,19 +58,19 @@ var response = await agent.RunAsync(message, session);
 
 ⚙ **Customer context and framework context take their language differently.** `ProvideCustomerContext()` and `ProvideCustomerDataContext()` take no argument — they render each registered type in the language it was registered under. `ProvideFrameworkContext(language)` and `ProvideFrameworkDataContext(language)` take one.
 
-## Policy — off by default
+## Policy and gates
 
-The gate table, the mode matrix, rule syntax and `ToolInvocation` shape are in [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md). Two consequences decide the host's wiring: the policy is read per call, so a mid-session change applies to the next call, and node execution is off until `SetAllowNodeExecution(true)`.
+The permission bit table, rule syntax and `ToolInvocation` shape are in [references/practices/wiring-and-policy.md](references/practices/wiring-and-policy.md). Two consequences decide the host's wiring: the policy is read per call, so a mid-session change applies to the next call, and node execution is off until `Config.AllowNodeExecution = true`.
 
 ## What the model gets
 
-**The built-in tools** are every tool in the unconditional category groups, all documented in [references/practices/tools.md](references/practices/tools.md), plus `ResetToolCallLimit` and the handler-gated interaction and plan-mode tools.
+**The built-in tools** are every tool in the unconditional category groups, all documented in [references/practices/tools.md](references/practices/tools.md), plus `ResetToolCallLimit`, `GetPermissions`, `SaveArtifact` when an artifact sink is configured, and the handler-gated interaction and permission-management tools.
 
 - **Query** (read-only) — `GetWorkflowSummary`, `GetWorkflowState`, `GetFullTopology`, `ListNodes`, `GetAgentSelection`, `GetNodeDetail`, `ReadComponentProperty`, `FindNodes`, `ResolveSlotId`, `ListSlotProperties`, `GetTypeSchema`, `GetComponentContext`, `ValidateWorkflow`, `CompileWorkflow`, `CompileNodeResult`, `InspectPlan`, `InspectEngineGraph`, …
 - **Mutation** — `CreateNode`, `DeleteNode`, `ConnectSlots` / `ConnectByProperty`, `DisconnectSlots`, `SetSlotChannel`, `PatchNodeProperties`, `SetEnumSlotCollection`, `Undo` / `Redo`, …
 - **Execution** — node-level (`ExecuteNode`, `ExecuteNodes`, `BroadcastNode`, `ReverseBroadcastNode`), chain-level (`RunCompiledWorkflow`, plus the handle form `StartCompiledWorkflow` / `ContinueCompiledWorkflow` with `GetCompiledRunStatus` / `PauseCompiledRun` / `ResumeCompiledRun` / `StopCompiledRun`) and result-level (`GetNodeResult`).
-- **Layout** — `GetLayoutInfo`, `PreviewLayout` (read-only dry run) and `ArrangeLayout` (one undoable action). They run the `IWorkflowLayoutSolver` registered on the tree's helper; `nodeIndex` scopes the run to that node's reachable subgraph.
-- **Interaction** — `RequestSelection`, `RequestConfirmation`, plus `EnterPlanMode` / `ExitPlanMode`, registered only when the matching handler is wired.
+- **Layout** — `ArrangeLayout` (one undoable action), a thin call into Core's default `Tree.Arrange` using the `IWorkflowLayoutSolver` registered on the tree's helper.
+- **Interaction** — `RequestSelection`, `RequestConfirmation`, registered only when the matching handler is wired; `GetPermissions` is always offered, and `RestrictPermissions` / `RestorePermissions` appear with a confirmation handler.
 - **Budget** — `ResetToolCallLimit`, always offered.
 
 ⚙ **Indices are unstable; ids are not.** Creating or deleting shifts node indices, and a selector change rebuilds a slot enumerator's slots. The built-in prompt states this architecture rule; prefer `GetFullTopology`, `ResolveSlotId` and `ConnectByProperty` across mutations.
@@ -109,12 +111,12 @@ Read the symptom first, then the pitfall file.
 
 ## Checking your wiring
 
-⚙ **Ask the agent to orient itself** — `GetWorkflowSummary`, then `GetFullTopology`. If those error, or `treeId`/counts do not match the host's tree, the scope is not bound; if they work but mutations do not, check `SetSynchronizationContext`, the permission mode, or a refusal rule.
+⚙ **Ask the agent to orient itself** — `GetWorkflowSummary`, then `GetFullTopology`. If those error, or `treeId`/counts do not match the host's tree, the scope is not bound; if they work but mutations do not, check `SetSynchronizationContext`, `Config.Permissions` / `Config.PermissionRules`, or a refused call.
 
 ⚙ **Try a mutation the agent should be allowed to make and one it should not.** With node execution off, asking it to run a chain comes back `disabled by host policy` — that reply confirms the gates are wired.
 
 ⚙ **Watch the undo stack.** Every structural tool call the agent makes appears as one entry, unless it is one of the runtime-state writes listed above. A missing entry means the agent reached a code path you added rather than the library's commands.
 
-⚙ In a source checkout, `Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs` is a complete working host — scope setup, an MCP panel, a sub-agent panel (`SubAgentScope.ForClient(chatClient).SetSubAgentDepth(3)`), per-conversation tool assembly and the permission-mode wiring.
+⚙ In a source checkout, `Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs` is a complete working host — scope setup, an MCP panel, a sub-agent panel (`SubAgentScope.ForClient(chatClient).SetSubAgentDepth(3)`), per-conversation tool assembly and the permission wiring.
 
-⚙ In a source checkout, `ProvideProgressiveContextPrompt()` emits only the workflow architecture rules (`AppendArchitectureRules`). Dynamic instructions — the current selection, output language and host custom-tool prompt — are contributed per turn by the workflow provider; host skills, MCP server inventory and sub-agent roster are contributed by their own providers. Read those sources to know what the model has already been told before adding host-specific guidance.
+⚙ In a source checkout, `ProvideProgressiveContextPrompt()` emits only the workflow architecture rules (`AppendArchitectureRules`). Dynamic instructions — the current selection, output language, host custom-tool prompt and authorized permissions — are contributed per invocation by the workflow provider; host skills, MCP server inventory and sub-agent roster are contributed by their own providers. Read those sources to know what the model has already been told before adding host-specific guidance.

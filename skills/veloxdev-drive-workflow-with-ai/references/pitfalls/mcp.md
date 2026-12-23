@@ -40,15 +40,15 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** `AddMcpServer` with a local run mode installs and runs software; the mode decides whether the call asks, and no `Deny` rule forbids the kind.
 
-**Fix:** write `SetPermissionRule(PermissionDecision.Deny, "mcp-add:local")`. It holds in every mode, `Bypass` included, while Http servers are unaffected. For a standalone `McpScope`, gate `AddMcpServer` / `SetMcpServerArguments` through the confirmation handler.
+**Fix:** add `new AgentPermissionRule(PermissionDecision.Deny, "mcp-add:local")` to the scope's `AgentConfigViewModel.PermissionRules`. It refuses local adds while Http servers stay unaffected. Standalone `McpScope` tools are also gated through `McpScope.PermissionGate` and its confirmation handler.
 
 ## A standalone `McpScope` runs management tools without asking
 
 **Symptom:** `LoadMcpServers` / `UnloadMcpServer` run without a prompt.
 
-**Cause:** a standalone scope has no wrapper around its tools; only `AddMcpServer` and `SetMcpServerArguments` ask for themselves.
+**Cause:** a standalone scope has no permission rules asking for management tools; `AddMcpServer` and `SetMcpServerArguments` ask for themselves, while load/unload use the standalone gate's policy.
 
-**Fix:** gate the load/unload calls in the host, or compose the scope into a workflow agent so the policy wrapper applies.
+**Fix:** configure `McpScope.PermissionGate.Config.Permissions` / `.PermissionRules` or compose the scope into a workflow agent.
 
 ## A reconfigured server drops its old tools
 
@@ -56,7 +56,15 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** the old connection was released before the new one answered, or the new configuration offers a different tool set.
 
-**Fix:** reconfiguration connects first and releases the old connection only after the new one answers. Tool objects are `McpToolProxy` instances, so names stay stable while the client underneath is replaced; the provider re-renders on the next turn when `McpScope.Version` advances.
+**Fix:** reconfiguration connects first and releases the old connection only after the new one answers. Tool objects are `McpToolProxy` instances, so names stay stable while the client underneath is replaced; the provider re-renders on the next model request when `McpScope.Version` advances.
+
+## A failed add leaves a server behind
+
+**Symptom:** `AddMcpServer` reports failure, but the name remains in `ListMcpServers` / `RegisteredServers` with state `Error`.
+
+**Cause:** `AddAsync` registers the configuration before connecting; a failed connect intentionally keeps it registered so it can be retried.
+
+**Fix:** retry with `LoadMcpServers` (or `SetMcpServerArguments`), or call `RemoveMcpServer` / `McpScope.RemoveServerAsync` to unregister the configuration, remove the status row, clear its switches and dispose any connection. `UnloadMcpServer` / `UnloadServerAsync` only disconnects a known server and keeps it registered.
 
 ## Unloading does not terminate a stdio server
 

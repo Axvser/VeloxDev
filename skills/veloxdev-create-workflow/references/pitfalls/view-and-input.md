@@ -90,6 +90,38 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** keep `x:Name="Root"` and bind `InteractionSource="{x:Reference Root}"` (or the tree view) on the link view. See [gui/maui.md](../practices/gui/maui.md#item-templates--veloxdevmauitemplates).
 
+## Dragging a palette tool cancels when the pointer crosses a node
+
+**Symptom:** a drag from a toolbox arms and shows its preview, then stops or disappears as soon as the pointer passes over a node or a link; the drop works only along paths that cross nothing.
+
+**Cause:** the gesture cancelled on the tree helper's `PointerExited`. The route synthesizes `PointerExited` (with `Target` set to the component left) whenever the pointer changes target, in addition to the surface adapter reporting the pointer leaving the host.
+
+**Fix:** cancel the session only when `e.Target is null`; ignore exits with a non-null `Target`. See [toolbox-drop.md](../practices/toolbox-drop.md).
+
+## A toolbox drag never reaches the canvas route
+
+**Symptom:** dragging a tool from the sidebar to the canvas shows no preview and creates nothing, although the row highlights; or the drag only works on adapters whose input is attached to the whole host.
+
+**Cause:** the adapter's pointer listeners cover only the surface subtree (the canvas/scroller). Presses and moves over the sidebar never enter `WorkflowInput.For(tree)`.
+
+**Fix:** forward the host's press, move and release into the same tree route using `IInputEvents`/`WorkflowInput` with canvas-local coordinates (the pointer position the canvas's own frame produces), or expose a small host-pointer route on the adapter and call it from the demo; see [toolbox-drop.md](../practices/toolbox-drop.md).
+
+## A WPF toolbox row never starts the drag
+
+**Symptom:** pressing a row in a WPF tool tree does not arm the drag; moving to the canvas does nothing.
+
+**Cause:** the `TreeViewItem` style set `Focusable="False"`, so mouse-down selection never fired the selection change the drop session listens to.
+
+**Fix:** leave the row focusable and hide the focus chrome with `FocusVisualStyle="{x:Null}"`; bind `TreeViewItem.IsSelected` two-way to the tool item's generated `IsSelected` property. See [toolbox-drop.md](../practices/toolbox-drop.md).
+
+## Dragging the minimap clears a node multi-selection
+
+**Symptom:** Alt-drag selects a group of nodes; dragging the minimap (or touching the HUD) clears the selection, and pressing inside the frame under the minimap can start a group drag instead of navigating.
+
+**Cause:** host surface input that forwards every press from the whole workbench (needed for sidebar/toolbox input) also forwards presses on overlays and scroll bars into the tree's selection handler, where they look like blank-canvas presses.
+
+**Fix:** treat only canvas-content presses as selection input. At the host or adapter, check that the platform press's original source is inside the surface's scroll viewer / canvas (or exclude overlays and scroll bars) before clearing the selection or starting a marquee or group drag. Overlay presses must leave the selection and its frame untouched. See [node-selection.md](../practices/node-selection.md#when-the-selection-clears).
+
 ## A link menu acts on the wrong link
 
 **Symptom:** the menu opens for one link, but its command runs against another or none.

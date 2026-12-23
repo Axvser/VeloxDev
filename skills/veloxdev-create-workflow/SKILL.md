@@ -15,7 +15,7 @@ Everything else about this repository (how the adapters are built, how the demos
 
 ## Default: the whole item-template suite, elastic nodes
 
-⚙ **Start every canvas from the adapter's item-template pack and generate all seven roles: tree, node, slot, link, selector, decorator and minimap.** The decorator draws the floating top/left ruler bands; the minimap is the canvas's thumbnail and navigation. The commands are in [references/practices/templates.md](references/practices/templates.md); all seven items go into one namespace. The file shape is the pack's business — most packs emit markup plus a thin code-behind, while Jalium emits one C# view class per item.
+⚙ **Start every canvas from the adapter's item-template pack and generate all seven roles: tree, node, slot, link, selector, decorator and minimap.** The decorator draws the grid and, on the attached-property packs, marks its floating top/left ruler layer `PART_RulerOverlay`; the adapter hosts the ruler below the scroll bars. The minimap is the canvas's thumbnail and navigation. The commands are in [references/practices/templates.md](references/practices/templates.md); all seven items go into one namespace. The file shape is the pack's business — most packs emit markup plus a thin code-behind, while Jalium emits one C# view class per item.
 
 ⚙ **The generated node view is elastic.** It is a `<Viewbox Stretch="Uniform">` over a grid pinned to the node's design size (260 × 180) on the XAML platforms, WinForms and Jalium; MAUI resizes its content in code and Razor applies a CSS transform. On the markup adapters and Jalium the outer view is sized to the node's collapsed `Size` and the inner design scales by `1/Scale`; WinForms scales the whole graph with a camera matrix instead. Put added content on the design-size grid and let the container handle zoom. Each [gui reference](references/practices/gui/) carries the exact code for its framework.
 
@@ -107,6 +107,8 @@ Versions are deliberately not stated: take the latest published. An adapter and 
 | Paint a red/green connection preview while a drag is in progress | [references/practices/model.md](references/practices/model.md#the-connection-preview) |
 | Take over the wheel, or scroll the surface from your own handler | [references/practices/view-layer.md](references/practices/view-layer.md#wheel-and-scrolling) |
 | Hear pointer/key input, or resolve the component under the pointer | [references/practices/input.md](references/practices/input.md), [references/practices/view-layer.md](references/practices/view-layer.md#how-the-surface-picks-a-link) |
+| Create a node by dragging a tool from a toolbox onto the canvas | [references/practices/toolbox-drop.md](references/practices/toolbox-drop.md) |
+| Select several nodes with Alt-drag, drag the group frame, or delete / fork the selection | [references/practices/node-selection.md](references/practices/node-selection.md) |
 | Write or debug the WinForms XAML **workflow surface** (behaviors, parts, `ViewPool`, previews) | [references/practices/gui/winforms-xaml.md](references/practices/gui/winforms-xaml.md) |
 | Write WinForms XAML UI, styles, triggers, resources, themes, visuals or animations | the companion `easel-build-winforms-xaml-ui` skill (distributed with Easel) |
 | Support a GUI that has no adapter | [references/practices/new-adapter.md](references/practices/new-adapter.md) |
@@ -193,6 +195,7 @@ Read the symptom first, then the pitfall file. Each file records a failure the r
 | --- | --- |
 | Links are invisible, or attach to the wrong point | [references/pitfalls/geometry-and-viewport.md](references/pitfalls/geometry-and-viewport.md) |
 | A node drag or a zoom writes to the wrong place, or the camera drifts | [references/pitfalls/geometry-and-viewport.md](references/pitfalls/geometry-and-viewport.md) |
+| A toolbox drop or its preview is offset at zoom | [references/pitfalls/geometry-and-viewport.md](references/pitfalls/geometry-and-viewport.md) |
 | A connection succeeds but no link appears, or the channel rejects unexpectedly | [references/pitfalls/model-and-connections.md](references/pitfalls/model-and-connections.md) |
 | Undo misses a change, or the AI and the GUI disagree about the graph | [references/pitfalls/model-and-connections.md](references/pitfalls/model-and-connections.md) |
 | A node produces nothing during a compiled run | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
@@ -205,5 +208,7 @@ Read the symptom first, then the pitfall file. Each file records a failure the r
 | A timed-out node keeps running | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
 | Two workers overwrite a checkpoint | [references/pitfalls/execution.md](references/pitfalls/execution.md) |
 | The canvas does not pan, or a link swallows every gesture | [references/pitfalls/view-and-input.md](references/pitfalls/view-and-input.md) |
+| A palette drag cancels over a node, or a WPF tool row does not start a drag | [references/pitfalls/view-and-input.md](references/pitfalls/view-and-input.md) |
+| Dragging the minimap clears a node multi-selection | [references/pitfalls/view-and-input.md](references/pitfalls/view-and-input.md) |
 | The wheel scrolls the wrong thing, or a key chord does not reach the tree | [references/pitfalls/view-and-input.md](references/pitfalls/view-and-input.md) |
 | A generated view does not build, or its siblings cannot be found | [references/pitfalls/templates.md](references/pitfalls/templates.md) |

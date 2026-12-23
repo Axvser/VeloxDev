@@ -6,9 +6,9 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** an `InvalidOperationException` about the wrong thread, a dispatcher exception, or an intermittent graph corruption.
 
-**Cause:** `SetSynchronizationContext` was not called, or it was called off the UI thread.
+**Cause:** the tree and scope were created off the UI thread without a captured context, or `SetSynchronizationContext` was called off the UI thread.
 
-**Fix:** call `SetSynchronizationContext(SynchronizationContext.Current)` on the UI thread before the agent runs. Keep `ConfigureAwait(false)` out of tool bodies; the wrapper resumes on the context after each await.
+**Fix:** create the tree and scope on the UI thread so the install/construction context is captured, or call `SetSynchronizationContext(SynchronizationContext.Current)` on the UI thread before the agent runs. Keep `ConfigureAwait(false)` out of tool bodies and their helpers; the wrapper, its gates and the workflow pipeline resume on the context after each await.
 
 ## A tool appears twice in the prompt
 
@@ -24,13 +24,13 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** the host used `ProvideTools()` (a one-shot snapshot) or built the agent with `ChatOptions.Tools` instead of `CreateContextProviders()`.
 
-**Fix:** attach `scope.CreateContextProviders()` so the provider re-renders per turn. Keep `ProvideTools()` for a host that builds the agent by hand and accepts the snapshot.
+**Fix:** attach `scope.CreateContextProviders()` and build through `scope.CreateAgent(...)` so the provider re-renders per invocation and the per-model-request refresh is installed. Keep `ProvideTools()` for a host that builds the agent by hand and accepts the snapshot.
 
 ## The prompt is stale after a configuration change
 
-**Symptom:** the model still describes an old permission mode, an old tool list or an old skill set.
+**Symptom:** the model still describes an old permission set, an old tool list or an old skill set.
 
-**Cause:** the host did not attach `scope.CreateContextProviders()`, so per-turn dynamic instructions (selection, output language, custom-tool prompt) and subsystem provider text never reach the model.
+**Cause:** the host did not attach `scope.CreateContextProviders()`, so dynamic instructions (selection, output language, custom-tool prompt, authorized permissions) and subsystem provider text never reach the model.
 
 **Fix:** build the agent with `CreateContextProviders()`. `ProvideProgressiveContextPrompt()` is static architecture rules only; it never changes after a runtime configuration change. If you build the agent by hand, call the providers' build methods or rebuild the agent inputs yourself.
 

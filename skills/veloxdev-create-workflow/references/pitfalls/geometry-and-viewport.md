@@ -58,6 +58,14 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** convert with `StandardMove` for a view-space delta, `StandardSetAnchor` for an anchor that is already world (`world = (screen − ActualOffset) * Scale`, or read `GetWorldAnchor()`), and assign through the property setter.
 
+## A toolbox drop or its preview is offset at zoom
+
+**Symptom:** a tool dragged from a palette lands displaced from the pointer, or the preview changes size differently from the node at a zoom other than 100%, or a drop fails near the canvas edge.
+
+**Cause:** the drop treated `PointerEventArgs.Position` as world or screen coordinates, the preview was sized from the design size without collapsing, the created node wrote a collapsed anchor into world storage, or the drop area was tested against `Layout.ActualSize` / window bounds instead of `Viewport`.
+
+**Fix:** treat `Position` as collapsed canvas-local — `new Anchor(x, y, 0).Expand(tree.Layout.Scale)` for the world point, `new Size(w, h).Collapse(scale)` for the preview size, `x - width / 2` / `y - height / 2` for its left/top — and test the drop against `tree.GetHelper().Viewport`. See [toolbox-drop.md](../practices/toolbox-drop.md).
+
 ## Every link is offset by a constant
 
 **Symptom:** all links are shifted by the same amount, at every zoom.

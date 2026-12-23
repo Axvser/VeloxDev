@@ -17,7 +17,7 @@ Each adapter ships a `dotnet new` item-template pack that generates the seven vi
 | link | `LinkView` | one connection's visual — on MAUI the default surface draws links in one layer; on WinForms the visual path instantiates one per link |
 | tree | `TreeView` | the surface: scroll viewer, canvas, items host, decorators |
 | selector | `TemplateSelector` (`CustomTemplateSelector` on WinForms) | picks the node / slot / link template; WinForms derives from `Easel.Visuals.VisualTemplateSelector` and returns visual UserControl instances |
-| decorator | `GridDecorator` | the grid and the ruler |
+| decorator | `GridDecorator` | the grid and the floating ruler layer (marked `PART_RulerOverlay` on the attached-property packs; Razor uses the adapter-hosted ruler DOM) |
 | minimap | `MinimapOverlay` | thumbnail plus a draggable viewport indicator; override `DrawMinimap` to add your own drawing |
 
 ⚙ **The minimap fills the surface; the context places it.** `MinimapDrawContext.AvailableRight/Top/Bottom` describe the content viewport's free top-right corner (clear of the ruler band and both scrollbars) and `MinimapMargin` is the gap; the default drawing uses `GetMinimapRect`. Do not add a top-right `Margin`/alignment to the minimap element — it must stretch.

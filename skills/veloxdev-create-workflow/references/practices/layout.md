@@ -1,6 +1,6 @@
 # Automatic layout
 
-The layout solution belongs to the **tree**, not to the Agent and not to a demo. A tree helper that implements `IWorkflowLayoutHost` exposes `LayoutSolver`; register one solution there and every entry point uses it — a host button, the node's context menu, and the Agent's `GetLayoutInfo` / `PreviewLayout` / `ArrangeLayout` tools.
+The layout solution belongs to the **tree**, not to the Agent and not to a demo. A tree helper that implements `IWorkflowLayoutHost` exposes `LayoutSolver`; register one solution there and every entry point uses it — a host button, the node's context menu, and the Agent's `ArrangeLayout` tool.
 
 ```csharp
 // The tree helper is the owner.
@@ -46,7 +46,7 @@ The default solver is a fixed composition:
 4. **Measure.** An `IWorkflowLayoutCost` scores the solved arrays.
 5. **Apply.** `WorkflowLayoutApplier` writes the changed anchors through `StandardSetAnchor` as one `ActionPair`. One Undo restores every original position.
 
-`DryRun` stops after measurement: no anchor changes. `PreviewLayout` sets it; `ArrangeLayout` leaves it off.
+`DryRun` stops after measurement: no anchor changes. Hosts can set it on direct solver calls; the Agent's `ArrangeLayout` runs with defaults (apply).
 
 ## The problem and the state
 
@@ -122,4 +122,4 @@ A full `IWorkflowLayoutSolver` owns the whole composition: snapshot → solve �
 
 ## Host and Agent
 
-The host-facing call is `node.Arrange(...)` / `tree.Arrange(...)`. The Agent-facing tools are `GetLayoutInfo` (the registered solver and whether it is custom), `PreviewLayout` (a dry run) and `ArrangeLayout` (one undoable application). The Agent tools accept an optional `nodeIndex`; a scoped run is the normal shape for a mixed-semantics graph. See [the AI skill's layout notes](../../../veloxdev-drive-workflow-with-ai/references/practices/layout-agent.md).
+The host-facing call is `node.Arrange(...)` / `tree.Arrange(...)`. The Agent-facing tool is the single `ArrangeLayout`, a thin call into `Tree.Arrange(new WorkflowLayoutOptions())` that writes in one undoable action. Scoped options remain host-side. See [the AI skill's layout notes](../../../veloxdev-drive-workflow-with-ai/references/practices/layout-agent.md).

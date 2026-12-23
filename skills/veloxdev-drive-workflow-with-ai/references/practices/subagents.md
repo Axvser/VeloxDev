@@ -12,6 +12,8 @@ scope.SetSubAgents(subAgents);
 
 ⚙ **The pair is dispatch-and-poll.** `SpawnSubAgent` returns at once, and the child runs on a background task while the host's UI thread stays free. The model collects the report with `WaitSubAgents` / `GetSubAgentResult`; the latter caps the report at 64 KiB by default (`maxChars`, 0 = no cap).
 
+⚙ **The root scope owns the total async task queue.** `WorkflowAgentScope.AsyncTasks` is created on the root scope and shared by every child. Each child run is tracked in it until completion; a child's `RequestSelection` / `RequestConfirmation` (and permission confirmations) are enqueued into the same root queue, serialized one at a time, and awaited by the child. A root agent run waits for the queue to drain before completing, so the root turn stays active while any child task or forwarded interaction is unfinished.
+
 ## The grant
 
 `allowedTools`, `allowedSkills` and `allowedMcpServers` each default to the parent's currently-enabled set; an empty array grants none. The grant is a **whitelist**, and a child is never shown a capability it does not hold. A request it cannot satisfy is reported in `dropped` with the wall named.
@@ -28,7 +30,7 @@ scope.SetSubAgents(subAgents);
 
 ⚙ **Every granted child holds `ResetToolCallLimit`, even under an empty whitelist.** The tool is exempt from every tool switch, and the grant report includes it for that reason — "an empty whitelist" means no workflow tools beyond the budget escape hatch.
 
-⚙ **The interaction configuration is inherited** — the whole permission policy (mode, rules, judge) and the two handlers — so `RequestSelection` / `RequestConfirmation` exist on the child rather than being listed and unreachable.
+⚙ **The interaction configuration is inherited** — the whole permission policy (permissions, rules, judge) and the two handlers — so `RequestSelection` / `RequestConfirmation` exist on the child rather than being listed and unreachable.
 
 ## The status model
 

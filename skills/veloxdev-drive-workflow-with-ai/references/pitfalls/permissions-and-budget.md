@@ -6,33 +6,33 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** a call comes back with a refusal string instead of a result.
 
-**Cause:** the refusal can come from the mode matrix, a permission rule, a judge, or a budget cap. The order is: mode/rule/judge first, then the shared allowance, then this scope's own caps.
+**Cause:** the refusal can come from a hidden (`None`) requirement, a `Deny` rule, a missing permission bit, a judge, or a budget cap. Evaluation is: hidden `None` denied → `Deny`/`Ask`/`Allow` rule → required permission bits → optional DI judge → allow.
 
-**Fix:** read the refusal text — it names the mode or rule. Check `SetPermissionMode`, `SetPermissionRule`, `SetPermissionJudge`, and the three call caps in that order.
+**Fix:** read the refusal text — it names the required permission or rule. Check `AgentConfigViewModel.Permissions`, `AgentConfigViewModel.PermissionRules`, the DI judge, and the three call caps in that order.
 
-## A `Deny` rule seems to be ignored under `Bypass`
+## A `Deny` rule seems to be ignored
 
-**Symptom:** a tool runs in `Bypass` although a `Deny` rule exists.
+**Symptom:** a tool runs although a `Deny` rule exists.
 
-**Cause:** the rule's pattern does not match the call. Patterns match a tool name (`DeleteNode`, `Get*`), a category (`category:Edit`), or a source (`source:mcp:*`). Source keys are `workflow`, `custom`, `skill`, `subagent`, `mcp:management` and `mcp:<server>`.
+**Cause:** the rule's pattern does not match the call. Patterns match a tool name (`DeleteNode`, `Get*`), a permission group (`permission:Modify`), or a source (`source:mcp:*`). Source keys are `workflow`, `custom`, `skill`, `subagent`, `mcp:management`, `mcp:<server>` and `framework`.
 
-**Fix:** match on the tool name or category, or wrap the call in a tool that carries the source you want to gate.
+**Fix:** match on the tool name or permission group, or point the rule at the tool's source.
 
 ## An `Ask` becomes a silent denial
 
 **Symptom:** a call is refused with no prompt.
 
-**Cause:** the mode says `Ask` and no confirmation handler is registered. An unanswerable prompt denies.
+**Cause:** a permission rule says `Ask` and no confirmation handler is registered. An unanswerable prompt denies.
 
-**Fix:** register `SetConfirmationHandler`; or choose a mode that allows the category; or add an `Allow` rule for that call.
+**Fix:** register `SetConfirmationHandler`; or add an `Allow` rule for that call; or grant the missing permission bit.
 
 ## The model believes execution is enabled but the tool refuses
 
 **Symptom:** the model calls `ExecuteNode` and gets `disabled by host policy`.
 
-**Cause:** `SetAllowNodeExecution` defaults to off. The tool is registered but the body gate refuses.
+**Cause:** `Config.AllowNodeExecution` defaults to false. The tool is registered but the body gate refuses.
 
-**Fix:** call `SetAllowNodeExecution(true)` when the host permits running node code. The refusal is the intended confirmation that the gate is wired.
+**Fix:** set `scope.Config.AllowNodeExecution = true` when the host permits running node code. The refusal is the intended confirmation that the gate is wired.
 
 ## A read-only tool is charged to the write budget
 
@@ -40,7 +40,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** the tool's descriptor uses `BudgetBucket.Write`. `Analytics` is a separate category flag; a query-only custom tool must be registered with `SetQueryTools` to get `BudgetBucket.Read`.
 
-**Fix:** name `Analytics` alongside `Query` when filtering; register read-only customs with `SetQueryTools`. `GetCompiledRunStatus` and `ClearFinishedRuns` are read-budgeted.
+**Fix:** name `Analytics` alongside `Query` when filtering; register read-only customs with `SetQueryTools`. `GetCompiledRunStatus` is read-budgeted; `ClearFinishedRuns` is an execute/write tool.
 
 ## The budget is spent and the model stops
 
@@ -58,13 +58,13 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** make the judge total — return a decision for every invocation — and log instead of throwing.
 
-## A tool is offered but cannot run in `Plan`
+## A tool is offered but every call is refused
 
-**Symptom:** the model sees a mutation tool in Plan mode but every call is refused.
+**Symptom:** the model sees a tool but calls return a permission refusal.
 
-**Cause:** the tools are registered regardless of mode; the mode matrix denies `Edit` / `Execute` / `Curate` in `Plan`.
+**Cause:** non-hidden tools are still offered when their permission bit is not granted.
 
-**Fix:** that is the intended shape — the model can survey and propose. Use `ExitPlanMode` (with a confirmation handler) to move to a working mode.
+**Fix:** grant the missing bit in `AgentConfigViewModel.Permissions` (persisted through `IAgentConfigStore`); an Agent that restricted itself can call `RestorePermissions` (with a confirmation handler).
 
 ## The session's shared allowance is exhausted before this scope's own
 

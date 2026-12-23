@@ -90,7 +90,7 @@ A skill may ship a `references/` directory beside its `SKILL.md`. Those files ar
 
 | Skill | Practices | Pitfalls |
 | --- | --- | --- |
-| `veloxdev-create-workflow` | model, canvas math, execution, general graphs, dependency injection, view layer, input, templates, auto-layout, new adapter, `gui/<gui>` × 8 (seven platforms plus `winforms-xaml`) | model/connections, geometry/viewport, execution, view/input, templates |
+| `veloxdev-create-workflow` | model, canvas math, execution, general graphs, dependency injection, view layer, input, toolbox drop, node selection, templates, auto-layout, new adapter, `gui/<gui>` × 8 (seven platforms plus `winforms-xaml`) | model/connections, geometry/viewport, execution, view/input, templates |
 | `veloxdev-drive-workflow-with-ai` | wiring/policy, tools, agent context, skills, MCP, sub-agents, framework providers, Agent layout, media, dashboard/streaming, pipelines/toolkit | wiring, permissions/budget, MCP, skills/sub-agents |
 | `veloxdev-create-animation` | declarations, segments/effects, control/samplers, flow, adapter, winforms XAML | declarations, segments, samplers, flow, adapter |
 | `veloxdev-create-adapter` | interfaces, pipelines, build and package | adapter |
