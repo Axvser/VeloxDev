@@ -80,9 +80,12 @@ NotStarted → Installing (local modes only) → Connecting → Connected | Erro
 |---|---|
 | `LoadAsync(configs, ct)` | clears the previously loaded tool sets, then loads each server |
 | `GetServerTools(name)` | one server's tools |
-| `UnloadServer(name)` / `UnloadServerAsync(name)` | removes that server's tools and resets it to `NotStarted`; the async overload is the one to prefer |
+| `UnloadServer(name)` / `UnloadServerAsync(name)` | tears down a known server's connection and tools, resets its row to `NotStarted` (clearing any error) and keeps the configuration; returns whether the server was known; the async overload is the one to prefer |
+| `RemoveServer(name)` / `RemoveServerAsync(name)` | unregisters the configuration, removes its status row, tools and remembered switches, and disposes any connection; returns whether anything was known |
 | `LoadedTools` | the aggregate tool set |
 | `DisposeAsync()` | disposes every connected server's client |
+
+⚙ **Unload keeps the configuration; removal forgets the server.** `UnloadServerAsync` returns `true` for any known server — registered, tracked in status, hosted or carrying loaded tools — and `false` without mutating state for an unknown name. `RemoveServerAsync` clears the configuration, status row, server/tool switches and connection, then advances `Version`; its Agent tool is `RemoveMcpServer`. A failed `AddMcpServer` stays registered with an `Error` status row so it can be retried with `LoadMcpServers` or removed with `RemoveMcpServer`.
 
 ⚙ **`McpScope` implements `IAsyncDisposable`.** `await using var mcp = new McpScope()` disposes every connected client, and assigning the scope to `IAsyncDisposable` is valid.
 
@@ -102,7 +105,7 @@ scope.SetMcps(mcp);
 
 That contributes a factual prompt block listing connected MCP servers and their tools — each turn, from the scope's current state. In a workflow scope the workflow provider contributes the tools themselves from the shared registry; the MCP provider contributes no tool list. A standalone `McpScope` provider contributes both the inventory text and its tools.
 
-Management tools, all registered on a normal scope: `ListMcpServers`, `LoadMcpServers`, `UnloadMcpServer`, `DescribeMcpServer`, `AddMcpServer`, `SetMcpServerArguments`, plus the four resource/prompt reads `ListMcpResources`, `ReadMcpResource`, `ListMcpPrompts`, `GetMcpPrompt`. Six are `Read` (`McpAgentToolkit.ReadToolNames`); the other four are `Curate`. A granted view (the MCP surface handed to a spawned child) registers only the reading tools.
+Management tools, all registered on a normal scope: `ListMcpServers`, `LoadMcpServers`, `UnloadMcpServer`, `RemoveMcpServer`, `DescribeMcpServer`, `AddMcpServer`, `SetMcpServerArguments`, plus the four resource/prompt reads `ListMcpResources`, `ReadMcpResource`, `ListMcpPrompts`, `GetMcpPrompt`. The reading tools require `Observe`; `LoadMcpServers`, `UnloadMcpServer`, `RemoveMcpServer`, `AddMcpServer` and `SetMcpServerArguments` require `Configure`. A granted view (the MCP surface handed to a spawned child) registers only the reading tools.
 
 ⚙ **Resources and prompts are part of the surface, not an afterthought.** A server that exposes only resources has no tools to export; without `ListMcpResources` / `ReadMcpResource` it would be invisible to the model. `ReadMcpResource` returns text (binary content is reported by size, not pasted) and caps each body by `maxChars`; `GetMcpPrompt` expands a template with a JSON argument object and caps the total message text. Both call the protocol through `HostedMcpServer`, under the same per-server rebuild gate as a tool call.
 
@@ -112,37 +115,39 @@ Management tools, all registered on a normal scope: `ListMcpServers`, `LoadMcpSe
 
 ⚙ **Registering configurations on the scope is what makes them reloadable.** `mcp.SetServers(...)` pre-registers the ones the Agent may load by name; `LoadAsync` and `AddAsync` also record whatever they are given, so a host that only loads directly still ends up with a reloadable set.
 
-⚙ **`SetMcps` makes a connected server's tools first-class.** They join the per-turn tool set through the workflow provider's registry, wrapped like every other tool, so they are counted against `MaxToolCalls` / `MaxReadToolCalls` / `MaxWriteToolCalls`, marshalled onto your synchronization context, and raise `ToolCalled` for executed calls. It also wires the MCP management tools to the scope's own confirmation handler and hands them the scope's permission policy.
+⚙ **`SetMcps` makes a connected server's tools first-class.** They join the tool set through the workflow provider's registry, wrapped like every other tool, so they are counted against `MaxToolCalls` / `MaxReadToolCalls` / `MaxWriteToolCalls`, marshalled onto your synchronization context, and raise `ToolCalled` for executed calls. It also wires the MCP management tools to the scope's own confirmation handler and hands them the scope's permission policy.
 
 ⚙ **Merging `mcp.LoadedTools` into `ChatOptions.Tools` by hand bypasses the wrapper and duplicates every tool**, because the provider already offers them.
 
-⚙ **A server loaded mid-conversation becomes available on the next agent run** without rebuilding the agent: the workflow provider re-renders whenever the tool catalog version (scope version and `McpScope.Version`) advances. The tool list for an in-progress run is fixed at its start, so tools added by `AddMcpServer` / `LoadMcpServers` cannot be called in the same run; `AddMcpServer` reports this and they are callable on the next run.
+⚙ **MCP tool and inventory changes apply to the next model request in the same run** when the agent uses the refresh installed by `CreateAgent` / `SetAgentSession`: after `AddMcpServer`, `LoadMcpServers`, `UnloadMcpServer`, `RemoveMcpServer` or `SetMcpServerArguments`, VeloxDev refreshes the scope-owned tools in the ChatOptions tool list and the MCP inventory before the next model call; tools contributed by other context providers stay; no new agent run is needed.
 
 ## Two classifications, one per origin
 
-⚙ A connected server's own tools are third-party code: `PermissionCategory = Execute`, `BudgetBucket = Write`, source `mcp:<server>`, canonical name `mcp__<encoded-server>__<encoded-tool>`. A host rule such as `SetPermissionRule(PermissionDecision.Ask, "source:mcp:*")` gates them.
+⚙ A connected server's own tools are third-party code: `RequiredPermissions = Execute`, `BudgetBucket = Write`, source `mcp:<server>`, canonical name `mcp__<encoded-server>__<encoded-tool>`. A host rule such as `scope.Config.PermissionRules.Add(new AgentPermissionRule(PermissionDecision.Ask, "source:mcp:*"))` gates them.
 
-⚙ The management tools are `Curate` and write-budgeted — except those in `McpAgentToolkit.ReadToolNames` (`ListMcpServers`, `DescribeMcpServer`, and the resource/prompt reads), which are `Read` / read-budgeted, with source `mcp:management`.
+⚙ The management tools require `Configure` and are write-budgeted — except those in `McpAgentToolkit.ReadToolNames` (`ListMcpServers`, `DescribeMcpServer`, and the resource/prompt reads), which require `Observe` and are read-budgeted, with source `mcp:management`.
 
-⚙ **The session's permission mode decides, and on a normal scope all management tools are always registered.** `LoadMcpServers`, `UnloadMcpServer`, `AddMcpServer` and `SetMcpServerArguments` are `Curate`: `Auto` asks for them, `Manual` and `AutoEdit` ask too, `Plan` refuses them, and `Bypass` runs them unless a `Deny` rule matches. A refusal names the mode or the rule. A **standalone** `McpScope` has no permission policy: its provider wraps the tools for the synchronization context only. Only `AddMcpServer` and `SetMcpServerArguments` ask for themselves, through `SetConfirmationHandler`; with no handler an unanswerable prompt denies. `LoadMcpServers` and `UnloadMcpServer` have no gate of their own, so a standalone host gates those two itself.
+⚙ **The session's permission set decides, and on a normal scope all management tools are always registered.** Management read tools require `Observe`; `LoadMcpServers`, `UnloadMcpServer`, `RemoveMcpServer`, `AddMcpServer` and `SetMcpServerArguments` require `Configure`; server tools require `Execute`. Rules can add `Ask`/`Deny`/`Allow`. A refusal names the required permission or rule. A **standalone** `McpScope` provider attaches `McpScope.PermissionGate` to its own pipeline; `AddMcpServer` and `SetMcpServerArguments` keep their own confirmation step.
 
 ## Adding and reconfiguring at runtime
 
-⚙ **`AddMcpServer` asks about the kind, not only the name.** A local run mode installs and launches software; an Http endpoint only sends data out. The tool puts a synthesised `mcp-add:local` / `mcp-add:http` call to the same policy, which is what lets the host write `SetPermissionRule(Deny, "mcp-add:local")` and leave Http servers alone.
+⚙ **`AddMcpServer` asks about the kind, not only the name.** A local run mode installs and launches software; an Http endpoint only sends data out. The tool puts a synthesised `mcp-add:local` / `mcp-add:http` call to the same policy, which is what lets the host add a `Deny` rule for `mcp-add:local` and leave Http servers alone.
 
-⚙ **The mode is a runtime policy setting.** `TrySetPermissionMode` changes only what the call wrapper allows, asks or denies; it does not change tool descriptions, tool availability or prompt text.
+⚙ **Permissions are a runtime policy setting.** Mutating `AgentConfigViewModel.Permissions` changes what the call wrapper grants, asks or denies and updates the `## Authorized Permissions` prompt block; tool availability and tool descriptions stay unchanged. Mutations persist through the DI `IAgentConfigStore`.
 
-⚙ **A configuration is not fixed when it is loaded.** `SetServers` re-registers by name at any time, and a server that is already connected follows the new configuration on its next call — connecting first and releasing the old connection only once the new one answers, so a configuration that cannot be reached leaves the working connection serving. `SetMcpServerArguments` does the same for one local server's launch arguments.
+⚙ **Management is governed by permissions only.** `AddMcpServer`, `LoadMcpServers`, `UnloadMcpServer`, `RemoveMcpServer` and `SetMcpServerArguments` require `Configure` (plus host rules); once granted, the tools are not blocked internally. `SetMcpServerArguments` can replace launch arguments with `argumentsJson` or incrementally append/remove with `addArgumentsJson` / `removeArgumentsJson`, restarting the same server; a concurrent argument change is rejected with `invalid_state`.
 
-⚙ **A server's tools keep their identity across that.** The model holds `McpToolProxy` instances owned by the scope, not the connection's own tools: a rebuild replaces the client underneath, and the tool names and objects do not move; the provider re-renders on the next turn when `McpScope.Version` advances.
+⚙ **A configuration change follows on the next model request.** `SetServers` re-registers by name at any time; an already-connected server follows the new configuration on reload — connecting first and releasing the old connection only once the new one answers, so a configuration that cannot be reached leaves the working connection serving. `SetMcpServerArguments` returns `arguments`; an unchanged list does not restart the server.
 
-⚙ **`ListMcpServers` reports how each server was launched** — run mode, package, version, launch arguments, endpoint. The host's connection `Options` are deliberately **not** projected: they carry authorization headers, an OAuth client secret and environment variables.
+⚙ **A server's tools keep their identity across that.** The model holds `McpToolProxy` instances owned by the scope, not the connection's own tools: a rebuild replaces the client underneath, and the tool names and objects do not move; the next model request receives the update when `McpScope.Version` advances.
+
+⚙ **`ListMcpServers` reports how each server was launched** — the flat fields and a complete launch configuration JSON object under `config` (name, description, runMode, package, version, arguments, endpoint). The host connection `Options` are deliberately **not** projected: they carry authorization headers, an OAuth client secret and environment variables.
 
 ⚙ **Unloading tears the connection down.** `UnloadServerAsync` disposes the client, which for stdio modes terminates the child process. The synchronous `UnloadServer` does the same, blocking; prefer the async overload. The clients are retained for as long as their tools are offered — an `McpClientTool` holds a reference to its client.
 
 ## Prompting
 
-`ProvideProgressiveContextPrompt(language)` builds a minimal prompt containing only the workflow architecture rules. Dynamic instructions — selection, output language and custom-tool prompt — are contributed per turn by the workflow provider. MCP contributes only the factual server/tool inventory.
+`ProvideProgressiveContextPrompt(language)` builds a minimal prompt containing only the workflow architecture rules. Dynamic instructions — selection, output language, custom-tool prompt and authorized permissions — are contributed per invocation by the workflow provider. MCP contributes only the factual server/tool inventory.
 
 ⚙ `GetComponentContext(fullTypeName, language)` maps a name containing `Chinese` or `chinese` to `AgentLanguages.Chinese` and every other value to English, then reads the per-type AgentContext descriptions in that language; `AgentLanguages` declares many more members than that mapping distinguishes.
 

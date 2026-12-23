@@ -106,7 +106,7 @@ foreach (var child in canvas.Children)
 
 ⚙ **Nothing enumerates `node.Slots`, so a slot the card shows must be named.** Rename a `PART_` and register it under the new name. The enumerator branch reads containers through `ItemContainerGenerator` because the slot inside an `ItemsControl` item template is out of the host's name scope.
 
-⚙ **The whole grid renderer lives in the template.** `GridDecorator.cs` is `sealed class GridDecorator : Grid, IWorkflowGridDecorator` — the world-coordinate maths, the ruler tick layout and label formatting, and two self-drawn, hit-test-transparent layers: a bottom one filling the surface and drawing the grid, and a top one (`Panel.ZIndex = 100`) drawing the viewport-fixed ruler bands. The adapter ships no such class.
+⚙ **The whole grid renderer lives in the template.** `GridDecorator.cs` is `sealed class GridDecorator : Grid, IWorkflowGridDecorator` — the world-coordinate maths, the ruler tick layout and label formatting, and two self-drawn, hit-test-transparent layers: a bottom one filling the surface and drawing the grid, and a top one named `PART_RulerOverlay` drawing the viewport-fixed ruler bands. `WorkflowSurfaceBehavior` hosts the ruler layer in a wrapper Grid inside `ScrollViewer.Content`, pins it to the viewport and translates it by the scroll offset, and sets `ScrollViewer.IsOverlayScrollBarEnabled = true` so the scroll bars stay above the ruler when they collapse to slim. The adapter ships no such class.
 
 ## Zoom and pan
 

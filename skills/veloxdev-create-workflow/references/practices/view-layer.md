@@ -22,7 +22,7 @@ Open your GUI's reference alongside this one — it carries that framework's att
 
 ⚙ **On WinForms the node drag, slot connection and slot layout roles are three separate `VisualElement` attached behaviors** (`WorkflowNodeDragBehavior` / `WorkflowSlotConnectionBehavior` / `WorkflowSlotLayoutBehavior`), each called by the surface's `Ensure` walk. The grid decorator and minimap are still template roles; the surface is `WorkflowSurfaceBehavior` on the surface's visual root inside a `VisualHost`.
 
-⚙ **A grid decorator draws the floating ruler bands as part of the surface chrome.** Draw them in a hit-test-transparent top layer (WPF, Avalonia, WinUI and Jalium templates use `ZIndex="100"`; MAUI uses `10`; WinForms and Razor use their own layering), return the band thickness from `RulerBand`, and offset the world canvas by that band. The XAML adapters do it with `Canvas.RenderTransform`; the grid maths use the same band as their content offset.
+⚙ **A grid decorator draws the floating ruler bands as part of the surface chrome.** Draw them in a hit-test-transparent layer named `PART_RulerOverlay` (MAUI: `ClassId = "PART_RulerOverlay"`), return the band thickness from `RulerBand`, and offset the world canvas by that band. The XAML adapters do it with `Canvas.RenderTransform`; the grid maths use the same band as their content offset. The surface hosts the ruler layer below the ScrollViewer's two scroll bars and keeps it pinned to the viewport: desktop XAML templates insert it into the ScrollViewer template between the content presenter and the scroll bars; Jalium and MAUI wrap the scroll content and translate the ruler by the scroll offset; Razor keeps the ruler DOM inside `.veloxdev-wf-scroll` and pins it in JS. When the template exposes no slot, the surface clips the ruler layer — or the whole decorator when no `PART_RulerOverlay` layer exists — to the viewport less the visible scroll bars.
 
 ## Wiring the surface
 
@@ -51,7 +51,7 @@ The surface is the control that owns the scroll viewer and the canvas. It resolv
 | `ZoomEnabled` | Enables the Ctrl+wheel zoom gesture. | `false` |
 | `LinkMenuKey` | Resource key of the link context menu, resolved after the resource dictionary exists. | `null` |
 
-⚙ **The names are the contract.** Rename a `PART_` element and update the attached property in the same edit; the surface performs a name lookup and a missing name disables that part silently. The templates emit `PART_ScrollViewer`, `PART_Canvas`, `PART_SurfaceBorder`, `PART_GridDecorator` and `PART_MinimapOverlay`; keep them unless you have a reason not to.
+⚙ **The names are the contract.** Rename a `PART_` element and update the attached property in the same edit; the surface performs a name lookup and a missing name disables that part silently. The templates emit `PART_ScrollViewer`, `PART_Canvas`, `PART_SurfaceBorder`, `PART_GridDecorator`, `PART_MinimapOverlay` and the decorator's `PART_RulerOverlay` layer; keep them unless you have a reason not to.
 
 ⚙ **Use the attached-property API the platform gives you.** WinForms attaches `WorkflowSurfaceBehavior` to the surface's visual root and uses `SetIsEnabled(treeView, true)` and friends (Easel injects the `VisualHost`); Blazor uses component parameters. Your GUI's reference has the exact spelling.
 

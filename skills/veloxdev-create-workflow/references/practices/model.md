@@ -12,7 +12,7 @@ Everything here is in `VeloxDev.Core`, namespace `VeloxDev.WorkflowSystem` (plus
 | Link | `[WorkflowBuilder.Link<THelper>]` | `Sender`, `Receiver`, `IsVisible` | `LinkHelper<T>` |
 
 ```csharp
-[WorkflowBuilder.Node<TickerHelper>(workSemaphore: 1)]
+[WorkflowBuilder.Node<TickerHelper>]
 public partial class TickerNode
 {
     public TickerNode() => InitializeWorkflow();
@@ -27,13 +27,11 @@ public class TickerHelper : NodeHelper<TickerNode>
 }
 ```
 
-`workSemaphore` is the concurrency capacity of the node's receive command; `1` matches the demo nodes.
-
 ⚙ **Every generic parameter is the Helper type, constrained `where T : I<Kind>Helper, new()`.** The generic form names your Helper; the non-generic form exists and uses the container-aware default helper.
 
 ⚙ **The class is `partial`, carries the attribute, and calls `InitializeWorkflow()` from its own constructor.** The generator emits no constructor.
 
-Optional attribute arguments: `Tree(…, virtualLinkType, virtualSlotType)` overrides the transient drag link and its slots — both default to Core's `LinkDefaultViewModel` / `SlotDefaultViewModel`. `Link(slotType)` overrides the type of the `Sender`/`Receiver` the link creates.
+⚙ **The attributes take no arguments.** The transient drag link is created by `TreeHelper<T>.CreateVirtualLink()`; override it or register an `ITreeScopeHandler` that overrides `CreateVirtualLink`. Both endpoints default to `SlotDefaultViewModel`.
 
 Geometry defaults for a node come from `[DefaultAnchor(h, v, layer)]` / `[DefaultSize(w, h)]` on the class.
 

@@ -1,6 +1,6 @@
 # Skills
 
-`SetSkills(rootPath)` puts host skills under dynamic management: every skill folder found under `rootPath`, plus any `ISkillSource` registered in the tree's graph scope. Each becomes a bindable row in `scope.Skills.Status.Skills` that the host **and the agent** can switch on and off, and the change reaches the model on the next turn. The library ships no built-in skill corpus.
+`SetSkills(rootPath)` puts host skills under dynamic management: every skill folder found under `rootPath`, plus any `ISkillSource` registered in the tree's graph scope. Each becomes a bindable row in `scope.Skills.Status.Skills` that the host **and the agent** can switch on and off, and the change reaches the model on the next turn. The library ships no built-in skill corpus. Standalone `SkillScope` gates its provider tools through `PermissionGate` (`Observe` for listing/reading, `Configure` for loading/unloading).
 
 ```csharp
 scope.SetSkills("skills");    // relative paths resolve against AppContext.BaseDirectory
@@ -17,11 +17,11 @@ That is the whole wiring: in a workflow scope the workflow provider contributes 
 | `UnloadSkill` | switches a skill off without unloading or rediscovering |
 | `read_skill_resource` | reads one resource under the skill's `references/` tree |
 
-⚙ **Skill tools have `PermissionCategory = Read`, `BudgetBucket = Read` and source `skill`.** They are charged to `MaxReadToolCalls`, allowed in every permission mode, and match `source:skill` rules; dirty marking is still unconditional for executed calls. The descriptor comes from `SkillAgentToolkit.BuildRegistrations`, so it holds whether the workflow provider or a standalone skill provider contributes them.
+⚙ **Skill tools are `Observe` (`ListSkills`, `read_skill_resource`) or `Configure` (`load_skill`, `UnloadSkill`), all `BudgetBucket = Read` with source `skill`.** They are charged to `MaxReadToolCalls` and match `source:skill` / `permission:` rules; dirty marking is still unconditional for executed calls. The descriptor comes from `SkillAgentToolkit.BuildRegistrations`, so it holds whether the workflow provider or a standalone skill provider contributes them.
 
 ## The provider
 
-A skill provider's render is keyed on the scope's version *and* its prompt language. `scope.SetPromptLanguage(...)` reaches `SkillScope` for a language change to take effect. A standalone host sets it with `SkillScope.SetPromptLanguage`.
+A skill provider's render is keyed on the scope's version *and* its prompt language. Mutating `scope.Config.PromptLanguage` propagates to the attached `SkillScope` and advances the scope version. A standalone host sets it with `SkillScope.SetPromptLanguage`.
 
 A standalone skill host needs no workflow tree:
 

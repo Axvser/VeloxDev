@@ -78,6 +78,22 @@ Rules:
 - A private field named by the resource becomes a description-only entry — it has no read/write accessor, the
   same as a field carrying `[AgentContext]` without `[VeloxProperty]`.
 
+## Permissions
+
+Source-generated permission ownership uses the same two forms: `[AgentPermission(AgentPermissions.Observe)]` on a
+type or member, or `permission="Observe"` on `<Type>` / `<Member>` in the XML resource. Flag values combine with
+`|`, `,` or whitespace; `All` and `None` are accepted; XML wins when both forms set the same target.
+
+- An unmarked type or member requires `AgentPermissions.All`. A type's permission is the default for its members;
+  a member's own annotation overrides it.
+- `AgentPermissions.None` removes the type or member during source generation: it is absent from the context tree,
+  every generated accessor, prompt table, schema, property/command/method tool and workflow state snapshot.
+- Every tool pass carries the caller's granted permission bits; members whose required bits are not granted are
+  filtered from lists, schemas, patches and commands for that caller. `AgentContextCollector`,
+  `AgentContextReader`, `AgentPropertyAccessor`, `AgentCommandDiscoverer`, `AgentMethodInvoker`,
+  `TypeIntrospector` and `AgentPropertyPatcher` accept an optional `permissions` argument.
+- The default `permissions` is `All`, so direct host calls without an argument see every non-`None` member.
+
 ### Placement
 
 - A resource under the project directory is picked up by the generator package's convention. The repository's

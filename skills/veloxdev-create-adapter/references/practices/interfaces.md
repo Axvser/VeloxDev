@@ -46,6 +46,8 @@ Geometry the adapter reads and writes:
 | `SurfacePartRegistry` / `SurfacePartBinding<T>` | Five `WorkflowSurfacePart` roles (`ScrollViewer`, `Canvas`, `GridDecorator`, `MinimapOverlay`, `PointerPressSource`). `Set` compares by reference and reports `(old, new)` once; `Clear` releases each role once. A binding attaches one role, detaches the old before attaching the new, and releases the current part on `Dispose`. |
 | `WorkflowSurfaceMath` | The single arithmetic copy: `ToCanvasLocal`, `ToCanvasLocalAnchor`, `ToScroll`, `HasViewportRestore`, `ViewportRestoreScroll`, `ViewportOffsetFromScroll`, `ClampScrollOffset`, `ScrollMax`, `ClampValue`, the `Grid*` helpers, the three `SlotAnchorFrom*` forms, the minimap helpers, `CenterScroll`, `PivotCenterScroll`, `ScaleCollapse`, `ScaleVisualBounds`, `EnsureNegativeCover`. `DefaultPanExtendRatio` is 0.15. |
 
+⚙ **The surface hosts the decorator's floating ruler layer.** The decorator marks that layer `PART_RulerOverlay` (or the platform's element identifier, such as MAUI's `ClassId`), or the surface renders the ruler itself; place it below the platform scroll bars — in the scroll template between content presenter and scroll bars, or pinned to the viewport in the content layer — and fall back to clipping the ruler layer, or the whole decorator when unmarked, to the viewport less the visible scrollbar thickness.
+
 Build the composition once per attached tree. One `SurfaceScrollerCore` fills both the scroll and the navigate role:
 
 ```csharp

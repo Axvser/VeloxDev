@@ -34,13 +34,13 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** call `Refresh()` when a root's contents change, not per turn.
 
-## A skill tool is refused in `Plan`
+## A skill tool is refused
 
-**Symptom:** `ListSkills` / `load_skill` are denied in Plan mode.
+**Symptom:** `ListSkills` / `load_skill` are denied without a prompt.
 
-**Cause:** a host rule rejects the skill tool. Skill tools carry `PermissionCategory = Read`, `BudgetBucket = Read` and source `skill`, so the mode matrix allows them in every mode; only an explicit `Deny` rule can refuse them.
+**Cause:** a host rule rejects the skill tool, or the required permission bit is not granted. `ListSkills` / `read_skill_resource` require `Observe`; `load_skill` / `UnloadSkill` require `Configure`; all are read-budgeted with source `skill`.
 
-**Fix:** check the host's `Deny` rules for `source:skill` or a matching skill tool name.
+**Fix:** check the host's `Deny` / `Ask` rules for `source:skill` or a matching skill tool name, and make sure the granted bits include `Observe` for listing/reading or `Configure` for loading/unloading.
 
 ## A sub-agent cannot reach a skill or MCP server
 

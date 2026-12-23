@@ -1,6 +1,6 @@
 # The tool surface
 
-The **built-in tools** are every member of the unconditional `WorkflowToolCategory` groups (`Composite` is reserved and empty; `Layout` carries the three solution tools; the `Execution` / `Command` gates are checked inside each tool body). On top of them: `ResetToolCallLimit`, always; `RequestSelection` / `RequestConfirmation`, each when its handler exists; `EnterPlanMode` / `ExitPlanMode`, both when a confirmation handler exists. The mode does not decide whether they exist: asking, and the Agent's own move into and out of Plan, are `Interact`, allowed in every mode.
+The **built-in tools** are every member of the unconditional `WorkflowToolCategory` groups (`Composite` is reserved and empty; `Layout` carries `ArrangeLayout`; the `Execution` / `Command` gates are checked inside each tool body). On top of them: `ResetToolCallLimit`, always; `GetPermissions`, always; `SaveArtifact` when the host configured an artifact sink; `RequestSelection` / `RequestConfirmation`, each when its handler exists; `RestrictPermissions` / `RestorePermissions`, both when a confirmation handler exists. Permission bits do not decide whether a non-hidden tool exists; they gate calls.
 
 `ResetToolCallLimit` is registered in every configuration, whatever the categories — it is the only way out of a spent budget. It asks the user through the confirmation handler and reopens the tree's budget on agreement.
 
@@ -92,7 +92,7 @@ most 5 seconds and a timeout is an error naming the lock.
 
 ⚙ **`PatchNodeProperties` refuses `[SlotSelectors]` properties** with an explicit pointer at `SetEnumSlotCollection`.
 
-## Execution — gated by `SetAllowNodeExecution(true)`
+## Execution — gated by `Config.AllowNodeExecution`
 
 The tools that start or drive node code re-check the policy at call time and return `disabled by host policy` when it is off. The handle operations act on a handle an earlier `StartCompiledWorkflow` / `ContinueCompiledWorkflow` produced and do **not** consult the gate.
 
@@ -101,11 +101,11 @@ The tools that start or drive node code re-check the policy at call time and ret
 | `ExecuteNode(nodeIndex, parameter?, timeoutMs?, parameterMode?)` | node-level EXEC/RECV; **waits for completion**, or returns an error after `timeoutMs`. `parameterMode`: `auto` (default) parses valid JSON into a structured value and keeps non-JSON as a string; `json` requires valid JSON; `text` always passes the raw string |
 | `ExecuteNodes(nodeIndicesJson, parameter?, timeoutMs?, parameterMode?)` | the same over a set; the timeout is per node; `parameterMode` has the same three modes. Returns `status: "ok"` with `total` / `completed` / `failed`; partial failure returns `status: "partial"` with `errors`; if nothing completed it returns the standard error envelope with `details` |
 | `BroadcastNode` / `ReverseBroadcastNode(..., timeoutMs?)` | the node's broadcast channels |
-| `RunCompiledWorkflow(startNodeIndex, seed?, timeoutMs?, maxLogEntries?, maxLogChars?)` | chain-level: compile as `Root` and drive the whole reachable sub-graph; returns when the run ends. `maxLogEntries` defaults to 40 (0 = all); `maxLogChars` caps total returned log characters (0 = no cap) |
+| `RunCompiledWorkflow(startNodeIndex, seed?, timeoutMs?, maxLogEntries?, maxLogChars?)` | chain-level: compile as `Root` and drive the whole reachable sub-graph; returns when the run ends. `maxLogEntries` defaults to 40 (0 = all); `maxLogChars` caps total returned log characters (0 = no cap). `skipped` lists compiled-but-undriven nodes with `reason` (`branch-not-selected` or `pruned`) |
 | `GetNodeResult(nodeIndex, seed?, timeoutMs?, maxLogEntries?, maxLogChars?)` | result-level: compile the ancestor cone as `Terminal` and return that node's output; same log caps |
 | `StartCompiledWorkflow(startNodeIndex, seed?)` | the same chain-level path as `RunCompiledWorkflow`, but **returns a handle at once** while the run keeps going |
 | `ContinueCompiledWorkflow(startNodeIndex, seed?)` | starts a run that carries on from the scope's checkpoint store instead of starting over |
-| `GetCompiledRunStatus(handle, maxDataChars?, dataOffset?, maxLogEntries?, maxLogChars?)` | a run's `isRunning` / `outcome` / `isPaused` / `failures` / log tail / `logFile`; `data` over `maxDataChars` (default 16 KiB) becomes `{status:"truncated", dataOffset, totalLength, hash, chunk, nextOffset}` — pass `nextOffset` back as `dataOffset` and concatenate chunks. `logs` is bounded by `maxLogEntries` (default 40, 0 = all) and `maxLogChars` (0 = no cap); `logsTruncated` reports whether it was cut. A finished run retires only after the final data chunk is delivered; `ClearFinishedRuns` releases an abandoned one. **Not gated.** |
+| `GetCompiledRunStatus(handle, maxDataChars?, dataOffset?, maxLogEntries?, maxLogChars?)` | a run's `isRunning` / `outcome` / `isPaused` / `failures` / log tail / `logFile`; finished runs also carry `skippedCount` and `skipped` (compiled-but-undriven nodes with `i/id/t/reason`); `data` over `maxDataChars` (default 16 KiB) becomes `{status:"truncated", dataOffset, totalLength, hash, chunk, nextOffset}` — pass `nextOffset` back as `dataOffset` and concatenate chunks. `logs` is bounded by `maxLogEntries` (default 40, 0 = all) and `maxLogChars` (0 = no cap); `logsTruncated` reports whether it was cut. A finished run retires only after the final data chunk is delivered; `ClearFinishedRuns` releases an abandoned one. **Not gated.** |
 | `PauseCompiledRun(handle)` / `ResumeCompiledRun(handle)` | hold a run at its next node boundary, and release it. **Not gated.** |
 | `StopCompiledRun(handle)` | ends the run at the next boundary with `outcome = Cancelled`, leaving its checkpoint behind for `ContinueCompiledWorkflow`. **Not gated.** |
 
@@ -115,27 +115,29 @@ The tools that start or drive node code re-check the policy at call time and ret
 
 ⚙ `ExecuteNode` **blocks until the node completes**, unlike the GUI's fire-and-forget `ReceiveCommand`.
 
-⚙ **`RunCompiledWorkflow` waits for the whole run to end**, which is why the handle form exists: use `StartCompiledWorkflow` when the run may be long or need holding, poll `GetCompiledRunStatus` for its outcome, and drive it with the pause / resume / stop tools. `GetCompiledRunStatus` is a `Read` tool charged to `MaxReadToolCalls`; `ClearFinishedRuns` is also `Read`. `SetCheckpointStore` and `SetLogWriter` are the host's hooks behind `ContinueCompiledWorkflow` and `logFile`.
+⚙ **`RunCompiledWorkflow` waits for the whole run to end**, which is why the handle form exists: use `StartCompiledWorkflow` when the run may be long or need holding, poll `GetCompiledRunStatus` for its outcome, and drive it with the pause / resume / stop tools. `GetCompiledRunStatus` is a read tool charged to `MaxReadToolCalls`; `ClearFinishedRuns` is an execute/write tool. `SetCheckpointStore` and `SetLogWriter` are the host's hooks behind `ContinueCompiledWorkflow` and `logFile`.
 
 ⚙ **Execution is at-least-once.** Retries, redirects and resumptions can drive the same logical node again. A node that must apply an external effect once reads `IIdempotentTaskContext.CurrentIdempotencyKey` and records it in `IdempotencyLedger` — namespace `VeloxDev.Core.WorkflowSystem.CompilerEx`, shipped by `VeloxDev.Extensions.Execution` — with `TryBegin` → effect → `MarkCompleted`, `Abandon` on failure. Run-level and node-level deadlines come from `IRuntimeServices` (`RunTimeout` / `NodeTimeout` / `NodeTimeoutPolicy`); a run that hits its deadline ends `TimedOut`, not `Cancelled`. Checkpoint files carry the `RunId` and have a `.run` sidecar; `FileCheckpointStore` owns the cross-process `.lock`. Hosts using `VeloxDev.Extensions.DependencyInjection` register checkpoint/observer/timeout once; `WorkflowRunContext.Create(tree)` binds them to the run context.
 
-## Command — gated by `SetAllowedGenericCommands(...)`
+## Command — gated by `Config.AllowedGenericCommands`
 
 `ExecuteCommandOnNode(nodeIndex, commandName, jsonParameter?)`, `ExecuteCommandById(runtimeId, commandName, jsonParameter?)`.
 
-⚙ Calling `SetAllowedGenericCommands("Receive", "Delete")` **restricts** these two tools to that set. The `"Command"` suffix is added when the name does not already end with it, and matching is case-insensitive.
+⚙ Setting `Config.AllowedGenericCommands` to `["Receive", "Delete"]` **restricts** these two tools to that set. The `"Command"` suffix is added when the name does not already end with it, and matching is case-insensitive.
 
 ## Layout — the tree's registered solution
 
-Registered under `WorkflowToolCategory.Layout`. `PreviewLayout` and `ArrangeLayout` go through `Tree.Arrange`, so they use the `IWorkflowLayoutSolver` registered on the tree's helper (or the default solver when the helper is not a host); `GetLayoutInfo` reads that registered solver. A custom solution is what the Agent sees. See [layout-agent.md](layout-agent.md).
+Registered under `WorkflowToolCategory.Layout`. The single `ArrangeLayout` tool calls `Tree.Arrange(new WorkflowLayoutOptions())`, so it uses the `IWorkflowLayoutSolver` registered on the tree's helper (or the default solver when the helper is not a host). Options and defaults stay in Core. See [layout-agent.md](layout-agent.md).
 
 | Tool | Effect |
 |---|---|
-| `GetLayoutInfo()` **R** | solver type, whether the helper hosts a custom solver, node count, and the default option values |
-| `PreviewLayout(...)` **R** | solves with `DryRun` and returns every placement, cost and diagnostic without writing anchors |
-| `ArrangeLayout(...)` **M** | solves and applies in one undoable `ActionPair`; returns the same shape plus applied/skipped counts |
+| `ArrangeLayout()` **M** | solves with Core defaults and writes the anchors in one undoable `ActionPair`; returns `{status, applied, appliedCount, skipped, changedCount, totalPlacements, cost, bounds, diagnostics}` |
 
-Shared parameters: `nodeIndex?` (omit for the whole tree; when set, only the reachable subgraph moves and the start node is pinned by default), `traversal` (`Downstream` / `Upstream` / `Both`), `maxDepth` (0 = unlimited), `pinStartNode`, `positionTolerance` (0 = strict canonical), `columnGap`, `rowGap`, `maxSweeps`, `tileSize`, `measureCost`, `pinnedNodeIndicesJson` (a JSON array such as `"[0,2]"`), `summaryOnly` (counts, cost and bounds only), `changedOnly` (only placements that moved) and `maxPlacements`. The result is `{status, mode, applied, dryRun, appliedCount, skipped, changedCount, totalPlacements, placementsReturned, placementsTruncated, cost, bounds, diagnostics, placements}`; `summaryOnly` omits `placements`.
+`cost` carries `measured`, `overlaps`, `overlapArea`, `crossings`, `crossingsApproximate`, `displacement` and `maxDisplacement`. There are no Agent-side preview or solver-option parameters.
+
+## Artifact output — host-configured sink
+
+`SaveArtifact(path, content, overwrite?)` is registered only when an artifact sink is effective — `SetArtifactSink`, `SetArtifactDirectory`, or a graph-scope `IAgentArtifactSink`; it requires `Execute` and is write-budgeted. Paths are relative to the host boundary. The directory sink uses the same sandbox as workflow files (escapes and absolute paths refused); `overwrite` defaults to `false`. Returns `{status, path, bytes, overwritten}`. A custom `IAgentArtifactSink` lets the host route artifacts to any destination it owns.
 
 ## Composite — reserved, no tools
 
@@ -145,7 +147,7 @@ Shared parameters: `nodeIndex?` (omit for the whole tree; when set, only the rea
 
 `RequestSelection` only when `SetSelectionHandler` was set; `RequestConfirmation` only when `SetConfirmationHandler` was set. Registering one requires the handler, because the tool is useless without something to ask.
 
-`EnterPlanMode` / `ExitPlanMode` are added outside the `Interaction` flag whenever a confirmation handler exists — both ask through it (`mode:plan` / `mode:build`) before moving the mode. `ResetToolCallLimit` is always registered and asks under `extend-tool-call-budget`.
+`RestrictPermissions` / `RestorePermissions` are added outside the `Interaction` flag whenever a confirmation handler exists — both require permission `Configure` and ask through it before changing the effective permission set. `ResetToolCallLimit` is always registered, requires `Configure`, and asks under `extend-tool-call-budget`.
 
 ## Adding your own tools
 
@@ -156,6 +158,6 @@ scope.SetQueryTools("<prompt text>", myReadOnlyTools);   // classified as read-o
 
 ⚙ Tools added this way are always included regardless of category, and get the tracking wrapper — budget accounting, UI-thread marshalling, `ToolCalled`, auto-dirty. A connected MCP server's tools get the same wrapper when they reach the model through a provider (`SetMcps`); merging `mcp.LoadedTools` into `ChatOptions.Tools` by hand gets none of it.
 
-⚙ Only `AIFunction` instances are accepted as custom tools; registering any other `AITool` fails with `AgentToolRegistrationException`. Tools registered with `SetTools` use source `custom`, category `Execute` and the write budget; `SetQueryTools` uses `Read` and the read budget.
+⚙ Only `AIFunction` instances are accepted as custom tools; registering any other `AITool` fails with `AgentToolRegistrationException`. Tools registered with `SetTools` use source `custom`, require `Execute` and use the write budget; `SetQueryTools` require `Observe` and use the read budget.
 
 ⚙ **Tool failures share one envelope.** A tool body throws `AgentToolException` with a stable `code`, a `message` and optional `details`; the wrapper returns `{"status":"error","code":...,"message":...,"details":{...}}`. Success payloads use `status:"ok"` or their documented shape; a semantic outcome such as a declined permission prompt can still be a successful result with `status:"denied"`.
