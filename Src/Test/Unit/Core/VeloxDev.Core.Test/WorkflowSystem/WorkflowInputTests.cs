@@ -255,6 +255,76 @@ public class WorkflowInputTests : WorkflowInputTestBase
         Assert.AreEqual(1, heard);
     }
 
+    // ── 宿主指针捕获 ────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public void CapturePointer_RoutesMatchedEventsToTheTreeOnly()
+    {
+        var link = ReadyLink(0, 0, 100, 0);
+        var tree = TreeWith(link);
+        var input = WorkflowInput.For(tree);
+        var owner = new object();
+        var linkHeard = 0;
+        var treeHeard = 0;
+        Events(link).Input.PointerPressed += (_, _) => linkHeard++;
+        Events(tree).Input.PointerPressed += (_, e) => { if (e.Target is null) treeHeard++; };
+
+        input.CapturePointer(owner);
+        input.Route(Press(50, 0, MouseButton.Left, link));
+
+        Assert.IsTrue(input.IsPointerCaptured);
+        Assert.AreEqual(0, linkHeard);
+        Assert.AreEqual(1, treeHeard);
+        Assert.IsNull(input.PointerTarget);
+        Assert.IsTrue(input.ReleasePointerCapture(owner));
+        Assert.IsFalse(input.IsPointerCaptured);
+    }
+
+    [TestMethod]
+    public void CapturePointer_ScopeFalse_LeavesNormalRoutingInPlace()
+    {
+        var link = ReadyLink(0, 0, 100, 0);
+        var input = new WorkflowInput(TreeWith(link));
+        var owner = new object();
+        var linkHeard = 0;
+        Events(link).Input.PointerMoved += (_, _) => linkHeard++;
+
+        input.CapturePointer(owner, e => e.Position.Horizontal >= 200);
+        input.Route(Move(50, 0, link));
+
+        Assert.AreEqual(1, linkHeard);
+        Assert.AreSame(link, input.PointerTarget);
+    }
+
+    [TestMethod]
+    public void CapturePointer_OnlyTheOwnerCanReleaseIt()
+    {
+        var input = new WorkflowInput(TreeWith());
+        var owner = new object();
+        input.CapturePointer(owner);
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => input.CapturePointer(new object()));
+        Assert.IsFalse(input.ReleasePointerCapture(new object()));
+        Assert.IsTrue(input.IsPointerCaptured);
+        Assert.IsTrue(input.ReleasePointerCapture(owner));
+    }
+
+    [TestMethod]
+    public void CapturePointer_LeavesThePreviousHoveredTargetOnce()
+    {
+        var link = ReadyLink(0, 0, 100, 0);
+        var input = new WorkflowInput(TreeWith(link));
+        input.Route(Enter(50, 0, link));
+        var exited = 0;
+        Events(link).Input.PointerExited += (_, _) => exited++;
+
+        input.CapturePointer(new object());
+        input.Route(Move(50, 0, link));
+
+        Assert.AreEqual(1, exited);
+        Assert.IsNull(input.PointerTarget);
+    }
+
     private sealed class StubScroller : IWorkflowSurfaceScroller
     {
         public (double X, double Y) Last { get; private set; }

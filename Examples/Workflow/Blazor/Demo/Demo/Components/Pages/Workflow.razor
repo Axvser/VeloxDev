@@ -503,6 +503,13 @@
                                         <div class="wf-selection-marquee"
                                              style="left:@Num(tree.NodeSelection.MarqueeLeft)px;top:@Num(tree.NodeSelection.MarqueeTop)px;width:@Num(tree.NodeSelection.MarqueeWidth)px;height:@Num(tree.NodeSelection.MarqueeHeight)px;"></div>
                                     }
+                                    @if (tree.NodeSelection.IsMarqueeActive)
+                                    {
+                                        @* While the Alt marquee is active, the whole canvas belongs to the marquee:
+                                           no node view, link or control underneath receives pointer input. *@
+                                        <div class="wf-selection-blocker"
+                                             style="left:0;top:0;width:@Num(sc.Width)px;height:@Num(sc.Height)px;"></div>
+                                    }
 
                                     <ViewPool ItemsSource="tree.Nodes" KeySelector="n => n">
                                         <ItemTemplate Context="node">

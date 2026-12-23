@@ -68,6 +68,13 @@ window.workflowCanvasContext = function (canvasId, clientX, clientY, frameLeft, 
             return;
         }
 
+        if (e.shiftKey && key === 'z' && !editable) {
+            e.preventDefault();
+            var redoShift = document.getElementById('wf-shortcut-redo');
+            if (redoShift) redoShift.click();
+            return;
+        }
+
         if (e.shiftKey || editable) return;
 
         var id = key === 's' ? 'wf-shortcut-save'

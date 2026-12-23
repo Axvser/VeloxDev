@@ -652,6 +652,12 @@
                                               HorizontalOptions="Start"
                                               VerticalOptions="End"
                                               Margin="44,0,0,12" />
+                        <!-- While the Alt marquee is active, the whole canvas belongs to the marquee:
+                             no node view, link or control underneath receives pointer input. -->
+                        <Border x:Name="NodeSelectionMarqueeBlocker"
+                                ZIndex="600"
+                                BackgroundColor="Transparent"
+                                InputTransparent="{Binding NodeSelection.IsMarqueeActive, Converter={StaticResource InverseBool}}" />
                     </Grid>
 
                     <!-- Output -->

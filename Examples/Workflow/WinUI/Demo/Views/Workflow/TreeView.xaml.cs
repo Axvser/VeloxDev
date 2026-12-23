@@ -138,6 +138,9 @@ namespace Demo.Views
                 () => ExecuteHistory(undo: true));
             AddAccelerator(Windows.System.VirtualKey.Y, Windows.System.VirtualKeyModifiers.Control,
                 () => ExecuteHistory(undo: false));
+            AddAccelerator(Windows.System.VirtualKey.Z,
+                Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift,
+                () => ExecuteHistory(undo: false));
             AddAccelerator(Windows.System.VirtualKey.P,
                 Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift,
                 () => OnOpenCommandCenter(this, new RoutedEventArgs()));
@@ -761,6 +764,16 @@ namespace Demo.Views
                 {
                     e.Handle.PreventDefault = true;
                 }
+            };
+
+            // Shift+wheel scrolls the canvas horizontally; the adapter otherwise applies the default vertical
+            // scroll, so this subscription is the only place that can redirect the notch.
+            ((IInputEvents)tree.GetHelper()).Input.PointerWheelChanged += (_, e) =>
+            {
+                if (!e.Modifiers.HasFlag(InputModifiers.Shift)) return;
+
+                e.Handle.PreventDefault = true;
+                WorkflowInput.For(tree).Scroller?.ScrollBy(-e.DeltaY, 0d);
             };
         }
 

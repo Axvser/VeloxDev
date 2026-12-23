@@ -35,6 +35,8 @@ public sealed class WorkflowInput
 
     private readonly ITreeComponent tree;
     private IWorkflowComponent? pointerTarget;
+    private object? pointerCaptureOwner;
+    private Func<PointerEventArgs, bool>? pointerCaptureScope;
     private ISlotComponent? connectionSender;
     private ISlotComponent? previewReceiver;
     private ConnectionPreviewState previewState;
@@ -226,6 +228,46 @@ public sealed class WorkflowInput
     public bool IsSuspended { get; set; }
 
     /// <summary>
+    /// Whether a host currently holds the pointer capture on this route.
+    /// </summary>
+    public bool IsPointerCaptured => pointerCaptureOwner is not null;
+
+    /// <summary>
+    /// Claims pointer events for a host-owned gesture. While the capture is held and
+    /// <paramref name="scope"/> accepts the event, the event reaches only the tree: the component under the
+    /// pointer and its ancestors do not receive it, no component enter/leave is synthesized, and
+    /// <see cref="PointerTarget"/> clears.
+    /// </summary>
+    /// <param name="owner">The capture owner; pass the same object to <see cref="ReleasePointerCapture"/>.</param>
+    /// <param name="scope">Which pointer events belong to the capture, or <see langword="null"/> to capture all of them.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="owner"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">Another owner already holds the capture.</exception>
+    public void CapturePointer(object owner, Func<PointerEventArgs, bool>? scope = null)
+    {
+        if (owner is null) throw new ArgumentNullException(nameof(owner));
+        if (pointerCaptureOwner is not null && !ReferenceEquals(pointerCaptureOwner, owner))
+            throw new InvalidOperationException("Another host already holds the pointer capture.");
+
+        pointerCaptureOwner = owner;
+        pointerCaptureScope = scope;
+    }
+
+    /// <summary>
+    /// Releases the pointer capture when <paramref name="owner"/> is the current owner.
+    /// </summary>
+    /// <param name="owner">The capture owner.</param>
+    /// <returns><see langword="true"/> when this owner held the capture.</returns>
+    public bool ReleasePointerCapture(object owner)
+    {
+        if (owner is null) return false;
+        if (!ReferenceEquals(pointerCaptureOwner, owner)) return false;
+
+        pointerCaptureOwner = null;
+        pointerCaptureScope = null;
+        return true;
+    }
+
+    /// <summary>
     /// How a subscriber scrolls this surface after taking a wheel over, or <see langword="null"/> until an adapter
     /// registers one.
     /// </summary>
@@ -273,6 +315,8 @@ public sealed class WorkflowInput
 
         try
         {
+            if (TryRouteCaptured(e)) return;
+
             EnterAndLeaveTargets(e);
 
             if (Bubble(e)) return;
@@ -311,6 +355,36 @@ public sealed class WorkflowInput
                 KeyEventPool.Return(e);
             }
         }
+    }
+
+    // 宿主捕获期间：事件以「空白画布」身份落到树上，目标组件收不到，也不合成换目标的 Enter/Exit；
+    // 原来悬停着的目标只补一次退出，避免高亮留在别人身上。
+    private bool TryRouteCaptured(PointerEventArgs e)
+    {
+        if (pointerCaptureOwner is null) return false;
+        if (pointerCaptureScope is not null && !pointerCaptureScope(e)) return false;
+
+        if (pointerTarget is not null)
+        {
+            var previous = pointerTarget;
+            pointerTarget = null;
+            Bubble(new PointerExitedEventArgs(
+                e is IPooledPointerEventArgs ? (Anchor)e.Position.Clone() : e.Position,
+                e.Modifiers, e.Source, previous, new WorkflowEventHandle()));
+        }
+
+        var target = e.Target;
+        e.Target = null;
+        try
+        {
+            Bubble(e);
+        }
+        finally
+        {
+            e.Target = target;
+        }
+
+        return true;
     }
 
     // 指针换了目标：先给留下那个发一次 Exited，再给新那个发一次 Entered，然后才是这一条本身。

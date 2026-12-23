@@ -922,7 +922,17 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         OnHoverMoved(point);
     }
 
-    private void OnGesturePointerExited(object? sender, PlatformInput.PointerEventArgs e) => OnHoverExited();
+    private void OnGesturePointerExited(object? sender, PlatformInput.PointerEventArgs e)
+    {
+        if (_interactionSource is { } source && e.GetPosition(source) is { } position
+            && position.X >= 0 && position.Y >= 0
+            && position.X <= source.Width && position.Y <= source.Height)
+        {
+            return;
+        }
+
+        OnHoverExited();
+    }
 
     private void OnGesturePointerPressed(object? sender, PlatformInput.PointerEventArgs e)
     {
@@ -1019,7 +1029,19 @@ public sealed class WorkflowLinkOverlay : GraphicsView
                 OnHoverMoved(point);
             }
         };
-        _hoverExitedHandler = (_, _) => OnHoverExited();
+        _hoverExitedHandler = (_, e) =>
+        {
+            // 子元素之间移动也会冒泡 PointerExited；位置仍在源元素内时不算离开表面。
+            var position = e.GetCurrentPoint(element).Position;
+            if (element is Microsoft.UI.Xaml.FrameworkElement framework
+                && position.X >= 0 && position.Y >= 0
+                && position.X <= framework.ActualWidth && position.Y <= framework.ActualHeight)
+            {
+                return;
+            }
+
+            OnHoverExited();
+        };
         _hoverEnteredHandler = (_, e) =>
         {
             if (ToOverlayPoint(e) is { } point)

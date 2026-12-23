@@ -1177,6 +1177,14 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         if (sender is not UserControl host || host.GetValue(StateProperty) is not SurfaceState state)
             return;
 
+        // 子元素之间移动也会把 PointerExited 冒泡到这里；只有指针真的离开宿主边界才算退出。
+        var position = e.GetPosition(host);
+        if (position.X >= 0 && position.Y >= 0
+            && position.X <= host.Bounds.Width && position.Y <= host.Bounds.Height)
+        {
+            return;
+        }
+
         RoutePointer(host, state, e, PointerRouteKind.Exited);
     }
 
