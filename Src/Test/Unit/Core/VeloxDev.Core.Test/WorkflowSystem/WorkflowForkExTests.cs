@@ -49,6 +49,26 @@ public class WorkflowForkExTests
     }
 
     [TestMethod]
+    public void Fork_ExplicitNodes_IgnoresOtherNodesInsideTheirBounds()
+    {
+        var (tree, a, b, c, _, _, _, _, _, _) = BuildThreeNodeTree();
+        c.Anchor = new Anchor(60, 30, 0);
+        c.Size = new Size(40, 30);
+
+        var result = tree.Fork(new INodeComponent[] { a, b }, new Viewport(1000, 500, 0, 0));
+
+        Assert.AreEqual(2, result.Nodes.Count);
+        Assert.AreEqual(1, result.Links.Count);
+        Assert.AreEqual("a", ((SnapshotNode)result.Nodes[0]).Tag);
+        Assert.AreEqual("b", ((SnapshotNode)result.Nodes[1]).Tag);
+        Assert.AreEqual(1000, result.Nodes[0].Anchor.Horizontal);
+        Assert.AreEqual(500, result.Nodes[0].Anchor.Vertical);
+        Assert.AreEqual(1140, result.Nodes[1].Anchor.Horizontal);
+        Assert.AreEqual(510, result.Nodes[1].Anchor.Vertical);
+        Assert.IsFalse(result.Nodes.Contains(c));
+    }
+
+    [TestMethod]
     public void Fork_IsOneUndoableStep()
     {
         var (tree, _, _, _, _, _, _, _, _, _) = BuildThreeNodeTree();

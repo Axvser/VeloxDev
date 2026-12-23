@@ -55,10 +55,6 @@ public static class WorkflowForkEx
         if (tree is null) throw new ArgumentNullException(nameof(tree));
         if (source.IsEmpty) return new WorkflowForkResult([], []);
 
-        var scale = tree.Layout?.Scale;
-        var scaleX = scale?.Horizontal ?? 1d;
-        var scaleY = scale?.Vertical ?? 1d;
-
         var sourceNodes = new List<INodeComponent>();
         var nodeIndices = new Dictionary<INodeComponent, int>(WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
         foreach (var node in tree.Nodes)
@@ -80,7 +76,83 @@ public static class WorkflowForkEx
             sourceNodes.Add(node);
         }
 
+        return ForkNodes(tree, sourceNodes, source, destination, factory);
+    }
+
+    /// <summary>
+    /// Forks an explicit set of nodes into the region described by <paramref name="destination"/>.
+    /// </summary>
+    /// <param name="tree">The tree to copy from and into.</param>
+    /// <param name="nodes">The nodes to copy; nodes outside this set are ignored even when they lie inside its bounds.</param>
+    /// <param name="destination">The destination region; its origin minus the selected nodes' bounds origin is the translation.</param>
+    /// <param name="factory">
+    /// The factory used to create the cloned nodes, slots and links; <see langword="null"/> uses
+    /// <see cref="DefaultComponentFactory"/>.
+    /// </param>
+    /// <returns>The cloned nodes and the internal links copied between them.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="tree"/> or <paramref name="nodes"/> is <see langword="null"/>.</exception>
+    /// <exception cref="WorkflowSnapshotException">
+    /// A selected component has no archive writer, cannot be serialized, or the fragment cannot be restored.
+    /// </exception>
+    public static WorkflowForkResult Fork(
+        this ITreeComponent tree,
+        IReadOnlyList<INodeComponent> nodes,
+        Viewport destination,
+        IComponentFactory? factory = null)
+    {
+        if (tree is null) throw new ArgumentNullException(nameof(tree));
+        if (nodes is null) throw new ArgumentNullException(nameof(nodes));
+
+        var wanted = new HashSet<INodeComponent>(WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (node is not null) wanted.Add(node);
+        }
+
+        var sourceNodes = new List<INodeComponent>();
+        var seen = new HashSet<INodeComponent>(WorkflowReferenceEqualityComparer<INodeComponent>.Instance);
+        double minX = double.PositiveInfinity;
+        double minY = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity;
+        double maxY = double.NegativeInfinity;
+        foreach (var node in tree.Nodes)
+        {
+            if (node is null || !wanted.Contains(node) || !seen.Add(node)) continue;
+
+            var anchor = node.Anchor;
+            var size = node.Size;
+            if (!IsFinite(anchor.Horizontal) || !IsFinite(anchor.Vertical)
+                || !IsFinite(size.Width) || !IsFinite(size.Height))
+            {
+                continue;
+            }
+
+            sourceNodes.Add(node);
+            minX = Math.Min(minX, anchor.Horizontal);
+            minY = Math.Min(minY, anchor.Vertical);
+            maxX = Math.Max(maxX, anchor.Horizontal + size.Width);
+            maxY = Math.Max(maxY, anchor.Vertical + size.Height);
+        }
+
         if (sourceNodes.Count == 0) return new WorkflowForkResult([], []);
+
+        var source = new Viewport(minX, minY, maxX - minX, maxY - minY);
+        return ForkNodes(tree, sourceNodes, source, destination, factory);
+    }
+
+    private static WorkflowForkResult ForkNodes(
+        ITreeComponent tree,
+        List<INodeComponent> sourceNodes,
+        Viewport source,
+        Viewport destination,
+        IComponentFactory? factory)
+    {
+        if (sourceNodes.Count == 0) return new WorkflowForkResult([], []);
+
+        var scale = tree.Layout?.Scale;
+        var scaleX = scale?.Horizontal ?? 1d;
+        var scaleY = scale?.Vertical ?? 1d;
 
         var document = new WorkflowForkDocument();
         var slotLocations = new Dictionary<ISlotComponent, SlotLocation>(

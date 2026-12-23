@@ -100,6 +100,35 @@ public class WorkflowForkDemoTests
     }
 
     [TestMethod]
+    public void NodeSelection_ForkSelected_IgnoresUnselectedNodeInsideTheFrame()
+    {
+        using var session = HeadlessDemo.Create();
+        var tree = session.Tree;
+        tree.GetHelper().Viewport = new Viewport(0, 0, 1000, 1000);
+        var input = WorkflowInput.For(tree);
+        input.Route(PointerEventPool.RentPressed(
+            50, 50, 0, InputModifiers.Alt, null, null, MouseButton.Left, 1));
+        input.Route(PointerEventPool.RentMoved(
+            600, 300, 0, InputModifiers.Alt, null, null));
+        input.Route(PointerEventPool.RentReleased(
+            600, 300, 0, InputModifiers.None, null, null, MouseButton.Left, 1));
+        Assert.AreEqual(2, tree.NodeSelection.SelectedNodes.Count);
+
+        var intruder = tree.Nodes.First(n => !tree.NodeSelection.IsSelected(n));
+        intruder.MoveCommand.Execute(new Offset(
+            200 - intruder.Anchor.Horizontal,
+            100 - intruder.Anchor.Vertical));
+        var before = tree.Nodes.Count;
+
+        var (nodes, links) = tree.NodeSelection.ForkSelected();
+
+        Assert.AreEqual(2, nodes);
+        Assert.AreEqual(1, links);
+        Assert.AreEqual(before + 2, tree.Nodes.Count);
+        Assert.IsTrue(tree.NodeSelection.SelectedNodes.All(n => !ReferenceEquals(n, intruder)));
+    }
+
+    [TestMethod]
     public void NodeSelection_PublishesFrameGeometryBeforeSelectionChanged()
     {
         using var session = HeadlessDemo.Create();
