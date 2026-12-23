@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Reflection;
 using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
@@ -93,10 +94,15 @@ public sealed partial class NodeToolGroup
 public sealed partial class NodeToolboxViewModel : IDisposable
 {
     private const double DragThreshold = 4d;
+    private const double GhostApplyIntervalMs = 1000d / 60d;
     private const string ReadyStatus = "按住工具项拖到画布，松手创建";
 
     private readonly ITreeComponent _tree;
     private readonly IInputEvents? _input;
+    private readonly Stopwatch _ghostClock = new();
+    private bool _hasPendingGhost;
+    private double _pendingGhostX;
+    private double _pendingGhostY;
     private NodeToolItem? _picked;
     private bool _leftPressed;
     private bool _hasAnchor;
@@ -196,6 +202,8 @@ public sealed partial class NodeToolboxViewModel : IDisposable
         _picked = null;
         _hasAnchor = false;
         _dragStarted = false;
+        _hasPendingGhost = false;
+        _ghostClock.Reset();
         IsDragging = false;
         IsOverDropTarget = false;
         IsGhostVisible = false;
@@ -306,9 +314,26 @@ public sealed partial class NodeToolboxViewModel : IDisposable
             ActiveTitle = _picked.Title;
             ActiveDescription = _picked.Description;
             ActiveAccent = _picked.Accent;
+            _ghostClock.Restart();
+            _pendingGhostX = x;
+            _pendingGhostY = y;
+            _hasPendingGhost = true;
+            FlushGhost();
+            return;
         }
 
-        UpdateGhost(_picked, x, y);
+        _pendingGhostX = x;
+        _pendingGhostY = y;
+        _hasPendingGhost = true;
+        if (_ghostClock.Elapsed.TotalMilliseconds >= GhostApplyIntervalMs) FlushGhost();
+    }
+
+    private void FlushGhost()
+    {
+        if (!_hasPendingGhost || _picked is null) return;
+        _hasPendingGhost = false;
+        _ghostClock.Restart();
+        UpdateGhost(_picked, _pendingGhostX, _pendingGhostY);
     }
 
     private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
@@ -317,6 +342,14 @@ public sealed partial class NodeToolboxViewModel : IDisposable
 
         _leftPressed = false;
         if (_picked is null) return;
+
+        if (_dragStarted)
+        {
+            _pendingGhostX = e.Position.Horizontal;
+            _pendingGhostY = e.Position.Vertical;
+            _hasPendingGhost = true;
+            FlushGhost();
+        }
 
         var tool = _picked;
         bool drop = _dragStarted && IsOverDropTarget;

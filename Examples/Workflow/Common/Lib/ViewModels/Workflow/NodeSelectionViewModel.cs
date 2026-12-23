@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Diagnostics;
 using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.Input;
@@ -23,10 +24,18 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     private const double MarqueeThreshold = 3d;
     private const double FramePadding = 12d;
     private const double ForkOffset = 80d;
+    private const double DragApplyIntervalMs = 1000d / 60d;
 
     private readonly ITreeComponent _tree;
     private readonly IInputEvents? _input;
     private readonly List<INodeComponent> _selected = [];
+    private readonly Stopwatch _marqueeClock = new();
+    private readonly Stopwatch _groupClock = new();
+    private bool _hasPendingMarquee;
+    private double _pendingMarqueeX;
+    private double _pendingMarqueeY;
+    private double _pendingGroupDx;
+    private double _pendingGroupDy;
     private bool _marqueeActive;
     private bool _marqueeDragging;
     private double _marqueeStartLocalX;
@@ -210,6 +219,8 @@ public sealed partial class NodeSelectionViewModel : IDisposable
             _marqueeStartWorldY = world.Vertical;
             _marqueeCurrentWorldX = world.Horizontal;
             _marqueeCurrentWorldY = world.Vertical;
+            _hasPendingMarquee = false;
+            _marqueeClock.Reset();
             IsMarqueeVisible = false;
             return;
         }
@@ -224,6 +235,9 @@ public sealed partial class NodeSelectionViewModel : IDisposable
             _groupDragActive = true;
             _lastDragX = e.Position.Horizontal;
             _lastDragY = e.Position.Vertical;
+            _pendingGroupDx = 0d;
+            _pendingGroupDy = 0d;
+            _groupClock.Restart();
             return;
         }
 
@@ -246,7 +260,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
             return;
         }
 
-        if (_groupDragActive) MoveGroup(e.Position.Horizontal, e.Position.Vertical);
+        if (_groupDragActive) AccumulateGroupMove(e.Position.Horizontal, e.Position.Vertical);
     }
 
     private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
@@ -258,6 +272,8 @@ public sealed partial class NodeSelectionViewModel : IDisposable
             bool select = _marqueeDragging;
             _marqueeActive = false;
             _marqueeDragging = false;
+            _hasPendingMarquee = false;
+            _marqueeClock.Reset();
             IsMarqueeVisible = false;
 
             if (select)
@@ -271,7 +287,14 @@ public sealed partial class NodeSelectionViewModel : IDisposable
             return;
         }
 
-        _groupDragActive = false;
+        if (_groupDragActive)
+        {
+            WritePendingGroupDelta(e.Position.Horizontal - _lastDragX, e.Position.Vertical - _lastDragY);
+            _lastDragX = e.Position.Horizontal;
+            _lastDragY = e.Position.Vertical;
+            FlushGroupMove();
+            _groupDragActive = false;
+        }
     }
 
     private void OnPointerExited(object? sender, PointerExitedEventArgs e)
@@ -280,6 +303,8 @@ public sealed partial class NodeSelectionViewModel : IDisposable
 
         if (_marqueeActive) CancelMarquee();
         _groupDragActive = false;
+        _pendingGroupDx = 0d;
+        _pendingGroupDy = 0d;
     }
 
     private void UpdateMarquee(double localX, double localY)
@@ -294,9 +319,27 @@ public sealed partial class NodeSelectionViewModel : IDisposable
 
             _marqueeDragging = true;
             IsMarqueeVisible = true;
+            _pendingMarqueeX = localX;
+            _pendingMarqueeY = localY;
+            _hasPendingMarquee = true;
+            _marqueeClock.Restart();
+            FlushMarquee();
+            return;
         }
 
-        var world = new Anchor(localX, localY, 0).Expand(_tree.Layout.Scale);
+        _pendingMarqueeX = localX;
+        _pendingMarqueeY = localY;
+        _hasPendingMarquee = true;
+        if (_marqueeClock.Elapsed.TotalMilliseconds >= DragApplyIntervalMs) FlushMarquee();
+    }
+
+    private void FlushMarquee()
+    {
+        if (!_hasPendingMarquee) return;
+        _hasPendingMarquee = false;
+        _marqueeClock.Restart();
+
+        var world = new Anchor(_pendingMarqueeX, _pendingMarqueeY, 0).Expand(_tree.Layout.Scale);
         _marqueeCurrentWorldX = world.Horizontal;
         _marqueeCurrentWorldY = world.Vertical;
         RefreshMarqueeBounds();
@@ -340,15 +383,33 @@ public sealed partial class NodeSelectionViewModel : IDisposable
         return selected;
     }
 
-    private void MoveGroup(double localX, double localY)
+    private void AccumulateGroupMove(double localX, double localY)
     {
-        double dx = localX - _lastDragX;
-        double dy = localY - _lastDragY;
-        if (dx == 0d && dy == 0d) return;
-
+        var dx = localX - _lastDragX;
+        var dy = localY - _lastDragY;
         _lastDragX = localX;
         _lastDragY = localY;
+        if (dx == 0d && dy == 0d) return;
 
+        WritePendingGroupDelta(dx, dy);
+        if (_groupClock.Elapsed.TotalMilliseconds >= DragApplyIntervalMs) FlushGroupMove();
+    }
+
+    private void WritePendingGroupDelta(double dx, double dy)
+    {
+        if (dx != 0d) _pendingGroupDx += dx;
+        if (dy != 0d) _pendingGroupDy += dy;
+    }
+
+    private void FlushGroupMove()
+    {
+        double dx = _pendingGroupDx;
+        double dy = _pendingGroupDy;
+        _pendingGroupDx = 0d;
+        _pendingGroupDy = 0d;
+        if (dx == 0d && dy == 0d) return;
+
+        _groupClock.Restart();
         _suppressFrameRefresh = true;
         try
         {
@@ -446,6 +507,8 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     {
         _marqueeActive = false;
         _marqueeDragging = false;
+        _hasPendingMarquee = false;
+        _marqueeClock.Reset();
         IsMarqueeVisible = false;
     }
 
