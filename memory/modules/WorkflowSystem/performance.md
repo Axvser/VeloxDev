@@ -37,6 +37,8 @@
 - `KeyEventPool` + `KeyEventArgs.Snapshot()` 是键盘侧同类契约；`StandardMove(dx,dy)` 用一份共享 `NodeMoveEventArgs`；隐藏的 `VirtualLink` 下 `StandardSetPointer` 不写状态。
 - `IDoubleSampleable` 让全 double 结构走 typed lane；其它结构仍走 `object?[]` 装箱。
 - `LinkHitIndex` 对可见 link 建 AABB 网格；命中仍按原曲线、遮挡与最上层规则。
+- 共享 Demo 的 `NodeToolboxViewModel`（拖入预览）与 `NodeSelectionViewModel`（Alt 框选、选择组拖动）按约 60Hz 合并指针更新，松手刷新最后位置；逐 `PointerMoved` 改模型会每帧触发整体布局与整面重绘（WinForms Full Demo 单次约 35ms），高频指针下积压卡顿。
+- WinForms Demo 的 `NodeSelectionOverlay` 把选框/分组框画在 `PART_Canvas` 局部坐标里，缩放小于 100% 时坐标可落到 overlay `Bounds` 之外；必须用 `_drawnBounds` 记录已画矩形并 `InvalidateVisual(old ∪ new)`，否则旧选框笔画不会被清掉，显示成叠在一起的「异形」。
 
 ## 适配器特有点
 
