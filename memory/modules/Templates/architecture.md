@@ -2,61 +2,56 @@
 
 > **路径约定**：本文的路径都相对 `Src/Templates/`。`workflow-<角色>/` 指某个条目目录，完整形式是
 > `VeloxDev.<平台>.Templates/working/content/workflow-<角色>/`。引用 Core、适配器、demo、skill 时写全路径。
-> 契约（七个视图角色、附着属性、注册位置）在 `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3，本文不重复。
+> 契约（七个视图角色、附着属性、注册位置）在 `memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3。
 
 ---
 
 ## 一、这是什么，不解决什么
 
-`Src/Templates/` 下是**七个 NuGet 包项目**，每个打包一套 `dotnet new` 的 **item template**（条目模板）。四件事一起看：
+`Src/Templates/` 下是七个 NuGet 包项目，每个打包一套 `dotnet new` 的 item template（条目模板）。
 
 | 事实 | 依据 |
 |---|---|
-| 是模板包，不是类库 | 七份 csproj 都有 `<PackageType>Template</PackageType>`（WPF `VeloxDev.WPF.Templates/working/VeloxDev.WPF.Templates.csproj`） |
-| 内部一行 C# 都不编译 | 同文件的 `EnableDefaultCompileItems`、`IncludeBuildOutput` 两个属性都是 `false` |
-| 与被模板化的代码**没有编译期联系** | 七份 csproj 的 `ItemGroup` 里**零** `PackageReference` / `ProjectReference`，只有 `<None Include=… Pack="true">` |
-| 但仍然进解决方案 | `VeloxDev.slnx` 的 `/Templates/` 文件夹列了七个项目，路径统一为 `Src/Templates/VeloxDev.<平台>.Templates/working/VeloxDev.<平台>.Templates.csproj` |
+| 是模板包，不是类库 | 七份 csproj 的 `<PackageType>Template</PackageType>` |
+| 不编译 C# | 同文件的 `EnableDefaultCompileItems=false`、`IncludeBuildOutput=false` |
+| 与被模板化的代码没有编译期联系 | 七份 csproj 没有任何 `PackageReference` / `ProjectReference`，只有 `<None Include=… Pack="true">` |
+| 仍在解决方案里 | `VeloxDev.slnx` 的 `/Templates/` 文件夹列出七个项目 |
 
-⇒ **模板产物编译不过，本仓库的任何构建都不会发现**。七家共用 `Src/Test/Harness/verify-workflow-item-templates-all.ps1`
+模板产物编译不过不会被本仓库任何构建发现。七家共用
+`Src/Test/Harness/verify-workflow-item-templates-all.ps1`
 （装包 → 生成七个条目 → 一起编译 → 与镜像比对，并对残留的 `replaces` 占位符报错）；
-`verify-workflow-item-templates.ps1` / `verify-jalium-item-templates.ps1` 分别转发到它的 `-Platform WinForms` / `-Platform Jalium`。见 `extension.md` §一。
+`verify-workflow-item-templates.ps1` / `verify-jalium-item-templates.ps1` 分别转发到它的
+`-Platform WinForms` / `-Platform Jalium`。见 `extension.md` §一。
 
-生成的 `workflow-tree-view/TemplateClass.xaml` 的 `xmlns:behaviors` 声明写着
-`xmlns:behaviors="clr-namespace:VeloxDev.WorkflowSystem.AttachedBehaviors;assembly=VeloxDev.WPF"` ——
-这个程序集模板项目**自己从没引用过**，是**用户**必须自己装的那一个。模板里所有的
-`behaviors:` 前缀、`VeloxDev.WorkflowSystem` 命名空间引用，都只在**用户的项目里**才可能解析。
+生成文件的 `xmlns:behaviors` 指向用户必须自己安装的适配器程序集
+（如 WPF `workflow-tree-view/TemplateClass.xaml` 的 `assembly=VeloxDev.WPF`）；模板项目自己不引用它。
 
 **不解决什么**：
 
-- **不是 demo**。`Examples/Workflow/<GUI>*/` 才是能跑的；模板里没有树 ViewModel、没有窗口、没有入口。
-- **不是适配器**。七个角色的实现全在 `Src/Adapters/VeloxDev.<GUI>/WorkflowSystem/AttachedBehaviors/`。
-- **不是"一套模板七家共享"**。同一角色在七家**结构不同**（§六），不是同一份文件换个后缀。
-- **不是新设计**。每个条目文件都是该平台 `Examples/Workflow/<GUI> Trimmed/` 里同名文件的一份改名副本
-  （改名后逐行差异很小 —— MAUI tree-view 那处是刻意的 demo/模板分叉，见 §五），
+- **不是 demo**。`Examples/Workflow/<GUI>*/` 才是能跑的；模板里没有树 ViewModel、窗口、入口。
+- **不是适配器**。角色机制与平台行为在 `Src/Adapters/VeloxDev.<GUI>/WorkflowSystem/AttachedBehaviors/`；Jalium 的网格装饰器等视觉策略仍在模板。
+- **不是一套模板七家共享**。同一角色在七家结构不同（§六）。
+- **不是新设计**。每个条目文件是该平台 `Examples/Workflow/<GUI> Trimmed/` 同名文件的改名副本，
   源头与五类机械改动见 `extension.md` §1.1。
 
 ---
 
 ## 二、七份包共有的形状
 
-| 事实 | 值 | 覆盖 |
-|---|---|---|
-| `TargetFramework` | `netstandard2.0` | 七家全部 |
-| `PackageId` | `VeloxDev.<平台>.Templates` | 七家全部 |
-| `sourceName` | `TemplateClass` | 全部条目 |
-| `preferNameDirectory` | `false` | 全部条目 |
-| `tags.type` | `item` | 全部条目 |
-| `.template.config/` 内容 | **恰好两个文件**：`template.json` + `dotnetcli.host.json` | 每个条目各两个 |
-| 条目目录名 | 七个平台**同名同集** | 全部条目 |
-
-七家的 csproj 位置、`Pack` 的 content glob、logo 相对路径与元数据**完全同形**：
-
-| 项 | 值（七家一致） |
+| 事实 | 值 |
 |---|---|
-| csproj 位置 | `working/VeloxDev.<平台>.Templates.csproj`（与 `content/` 同级） |
-| `Pack` 的 content glob | `content\**\*` |
-| logo 相对路径 | `..\..\..\..\Assets\veloxdev-logo.png` |
-| 元数据 | `PackageTags` / `PackageLicenseExpression` / `RepositoryUrl` / `PackageReadmeFile` 齐全 |
+| `TargetFramework` | `netstandard2.0` |
+| `PackageId` | `VeloxDev.<平台>.Templates` |
+| `sourceName` | `TemplateClass` |
+| `preferNameDirectory` | `false` |
+| `tags.type` | `item` |
+| `.template.config/` | 每个条目恰好 `template.json` + `dotnetcli.host.json` 两个文件 |
+| 条目目录名 | 七个平台同名同集 |
+
+七家的 csproj 位置、content glob、logo 路径与元数据同形：csproj 在
+`working/VeloxDev.<平台>.Templates.csproj`（与 `content/` 同级），
+`Pack` 的 content glob 为 `content\**\*`，logo 为 `..\..\..\..\Assets\veloxdev-logo.png`，
+并带 `PackageReadmeFile`（共用 `Src/Templates/README.md`）。
 
 ---
 
@@ -69,170 +64,169 @@
 | `workflow-minimap-overlay` | `MinimapOverlay` | `-minimap` |
 | `workflow-node-view` | `NodeView` | `-node` |
 | `workflow-slot-view` | `SlotView` | `-slot` |
-| `workflow-template-selector` | `TemplateSelector` | `-selector` |
+| `workflow-template-selector` | `TemplateSelector`（WinForms 为 `CustomTemplateSelector`） | `-selector` |
 | `workflow-tree-view` | `TreeView` | `-tree` |
 
 - `shortName` 完整形式是 `<平台小写>-v-<后缀>`（`wpf-v-tree`、`jalium-v-decorator`、`winforms-v-minimap`…）。
-- `workflow-template-selector` 只暴露 Node / Slot / Link 三个模板属性；**没有 `TreeTemplate`**（树不进 `ViewPool`）。
+- `workflow-template-selector` 只暴露 Node / Slot / Link 三个模板属性，没有 `TreeTemplate`。
 - `identity` 是 `VeloxDev.<平台>.<角色名>`（如 `VeloxDev.Jalium.WorkflowNodeView`）。
-- **`primaryOutputs` 列出的路径恰好等于条目目录里除 `.template.config/` 外的全部文件**：有标记语言的一家两个
-  （`TemplateClass.xaml` + `TemplateClass.xaml.cs`；Razor 是 `.razor` + `.razor.cs`），纯代码的一家一个
-  （`TemplateClass.cs`）。⇒ **"这个平台有没有标记语言"在包元数据里就能读出来**。
+- `primaryOutputs` 列出的路径恰好等于条目目录里除 `.template.config/` 外的全部文件：
+  XAML 平台是 `TemplateClass.xaml` + `TemplateClass.xaml.cs`（Avalonia 用 `.axaml`；Razor 是 `.razor` + `.razor.cs`），
+  纯代码平台是一个 `TemplateClass.cs`。
 
 ---
 
 ## 四、用户拿到之后怎么用
 
-**人面向的用户手册在 `skills/veloxdev-create-workflow/references/templates.md`**（安装、七条命令的完整命令行、
-每个条目的全部 CLI 别名与默认值、生成之后还要自己写什么）。
-本节只写从 `template.json` 与模板源码能核到、而那一份文档没写（或写得比代码乐观）的部分。
+**人面向的用户手册在 `skills/veloxdev-create-workflow/references/practices/templates.md`**（安装、七条命令、每个条目的 CLI 别名与默认值、生成后还要写什么）。
 
 | 从代码能核到的事 | 依据 |
 |---|---|
-| 用户**必须自己装适配器包**（模板项目零 `PackageReference`） | 见 §一；`workflow-tree-view/TemplateClass.xaml` 里 `xmlns:behaviors` 的 `assembly=VeloxDev.WPF` |
-| 七个条目**必须落进同一个命名空间**，机制是 tree-view 用 `xmlns:local` 与 `xmlns:workflowViews` **两个前缀指向同一个** `clr-namespace:TemplateNamespace` | `workflow-tree-view/TemplateClass.xaml` 的这两个 `xmlns`，随后 `NodeTemplate` / `LinkTemplate` / `TemplateSelector` / `GridDecorator` / `MinimapOverlay` 都用 `workflowViews:` 取兄弟 |
-| `sourceName: "TemplateClass"` 是**全局文本替换的锚**：`-n` 同时改文件名、类名、`x:Class` 和别处的引用 | 所有条目的 `template.json` 的 `sourceName` 都是这个值 |
+| 用户必须自己装适配器包 | §一；`workflow-tree-view/TemplateClass.xaml` 里 `xmlns:behaviors` 的 `assembly=VeloxDev.WPF` |
+| 七个条目必须落进同一个命名空间（WPF 的做法是 tree-view 用两个前缀指向同一个 `clr-namespace:TemplateNamespace`） | `workflow-tree-view/TemplateClass.xaml` 的 `xmlns:local` 与 `xmlns:workflowViews`；兄弟类型都用 `workflowViews:` 取 |
+| `sourceName: "TemplateClass"` 是全局文本替换的锚：`-n` 同时改文件名、类名、`x:Class` 和别处的引用 | 所有条目的 `template.json` |
 | `preferNameDirectory: false` ⇒ 产物不建子目录 | 所有条目 |
-| 替换是**纯文本**的：颜色占位符也会被替换进生成文件的**注释**里 | 见 `skills/veloxdev-create-workflow/references/practices/templates.md` 的同一条 |
 
 ---
 
 ## 五、跨条目契约：tree-view 按 `defaultName` 引用兄弟
 
-七个条目是一个宿主加六个部件；tree-view 的产物里**写死了另外六条的 `defaultName`**，七家各自用自己语言的写法引用同一批名字：
+七个条目是一个宿主加六个部件；tree-view 的产物写死了另外六条的 `defaultName`，七家各自用自己语言的写法引用：
 
 | 平台 | 引用写法 | 依据 |
 |---|---|---|
-| WPF | `workflowViews:NodeView` / `LinkView` / `TemplateSelector` / `GridDecorator` / `MinimapOverlay`；前缀指向本命名空间 | `workflow-tree-view/TemplateClass.xaml` 的 `NodeTemplate` / `LinkTemplate` / `TemplateSelector` / `GridDecorator` / `MinimapOverlay` |
-| WinUI | `local:NodeView` / `LinkView` / `TemplateSelector` / `GridDecorator` / `MinimapOverlay` | `workflow-tree-view/TemplateClass.xaml` 的 `NodeTemplate` / `LinkTemplate` / `TemplateSelector` / `GridDecorator` / `MinimapOverlay` |
-| Avalonia | `local:NodeView` / `LinkView` / `TemplateSelector` / `GridDecorator` / `MinimapOverlay`（视图模板是 keyed 资源 + 声明选择器，不是隐式 `DataTemplate`） | `workflow-tree-view/TemplateClass.axaml` 的 `NodeTemplate` / `LinkTemplate` / `TemplateSelector` / `GridDecorator` / `MinimapOverlay` |
-| MAUI | `local:NodeView` / `TemplateSelector` / `GridDecorator` / `LinkView` | `workflow-tree-view/TemplateClass.xaml` 的 `NodeTemplate` / `TemplateSelector` / `GridDecorator` / `LinkView` |
-| Razor | 组件标签 `<GridDecorator>` / `<LinkView>` / `<MinimapOverlay>` / `<TemplateSelector>` / `<NodeView>` | `workflow-tree-view/TemplateClass.razor` 的 `GridDecorator` / `Minimap` / `TemplateSelector` / `LinkView` / `NodeView` 组件标签 |
-| WinForms | `local:GridDecorator` / `CustomTemplateSelector` / `MinimapOverlay`；`NodeView` / `SlotView` / `LinkView` 包在 tree 资源的 `DataTemplate` 里，由 `ViewPool` 物化；tree 的 code-behind 只有 `InitializeComponent()` | `workflow-tree-view/TemplateClass.xaml` 的视觉部件与 `ViewPool` 绑定；`workflow-template-selector/TemplateClass.cs` 的工厂 |
-| Jalium | 代码里按 `defaultName` 引用兄弟：`new NodeView()` / `new LinkView()` / `new TemplateSelector()` / `new GridDecorator()` / `new MinimapOverlay()`，同一个命名空间；选择器同时交给 `ViewPool` 与 `Resources[WorkflowSurfaceBehavior.TemplateSelectorKey]` | `workflow-tree-view/TemplateClass.cs` |
+| WPF | `workflowViews:NodeView` / `LinkView` / `TemplateSelector` / `GridDecorator` / `MinimapOverlay`（条件：`SlotView`） | `workflow-tree-view/TemplateClass.xaml` 的 `NodeTemplate` / `LinkTemplate` / `TemplateSelector` / `GridDecorator` / `MinimapOverlayName` |
+| WinUI | `local:NodeView` / `LinkView` / `TemplateSelector` / `GridDecorator` / `MinimapOverlay`（条件：`SlotView`） | `workflow-tree-view/TemplateClass.xaml` |
+| Avalonia | `local:NodeView` / `LinkView` / `TemplateSelector` / `GridDecorator` / `MinimapOverlay`（条件：`SlotView`）；视图模板是 keyed 资源 + 声明选择器，不是隐式 `DataTemplate` | `workflow-tree-view/TemplateClass.axaml` |
+| MAUI | `local:NodeView` / `TemplateSelector` / `GridDecorator` / `LinkView` / `MinimapOverlay`（条件：`SlotView`） | `workflow-tree-view/TemplateClass.xaml` 的 `NodeTemplate` / `LinkView` / `PART_MinimapOverlay` |
+| Razor | 组件标签 `<GridDecorator>` / `<LinkView>` / `<MinimapOverlay>` / `<TemplateSelector>` / `<NodeView>`（条件：`<SlotView>`） | `workflow-tree-view/TemplateClass.razor` 的 `GridDecorator` / `Minimap` / `TemplateSelector` / `RenderGenericLink` / `RenderGenericNode` / `RenderGenericSlot` |
+| WinForms | `local:GridDecorator` / `CustomTemplateSelector` / `MinimapOverlay`；`NodeView` / `SlotView` / `LinkView` 包在 tree 资源的 `DataTemplate` 里由 `ViewPool` 物化；tree code-behind 只有 `InitializeComponent()` | `workflow-tree-view/TemplateClass.xaml` 的资源与 `VisualElement.Name` |
+| Jalium | 代码里按 `defaultName` 引用兄弟：`new NodeView()` / `new LinkView()` / `new TemplateSelector()` / `new GridDecorator()` / `new MinimapOverlay()`（条件：`SlotView`），同一个命名空间；选择器同时交给 `ViewPool` 与 `Resources[WorkflowSurfaceBehavior.TemplateSelectorKey]` | `workflow-tree-view/TemplateClass.cs` |
 
-⇒ 用户给某一条传了非默认 `-n`，必须回 tree-view 手写照改；没有工具、测试或编译器提示漏改。
+条件项由 `includeMinimap`（`MinimapOverlay`）、`includeSlotTemplate`（`SlotView` / `SlotTemplate`）开关控制；
+`includeLinkMenu` 只加菜单资源/片段（见下）。
 
-这一家在"引用兄弟"上还有三种别家没有的形态：
+用户给某一条传了非默认 `-n`，必须回 tree-view 手写照改引用；没有工具会自动改，缺失类型会在编译时报错。
 
-- **WinForms 的 tree-view 在 XAML 里引用全部兄弟**：tree 的 XAML 实例化
-  `local:GridDecorator`，资源 `DataTemplate` 里引用 `local:NodeView` / `local:SlotView` / `local:LinkView`，
-  并实例化 `local:CustomTemplateSelector`；minimap 按名字另挂，与 tree 没有类型耦合。⇒ **只生成 tree
-  会因缺少这些兄弟类型编译失败**；harness 一次生成七个（`verify-workflow-item-templates-all.ps1` 的
-  `Assert-NoPlaceholders` + build）。
-- **WinForms 的 tree-view 与 minimap 之间没有类型级耦合**：
-  `IWorkflowMinimapScrollSource` 声明在适配器（`Src/Adapters/VeloxDev.WinForms/WorkflowSystem/Platform/IWorkflowMinimapScrollSource.cs`），
-  由 `WorkflowSurfaceBehavior` 与 `WorkflowMinimapOverlay` 类声明引用，**模板侧零命中**。
-- 对照：**WinForms 的可见集也在标记里绑**（tree 的 `PART_Canvas` 设 `behaviors:ViewPool.ItemsSource="{Binding Helper.VisibleItems}"`；适配器的 `EnsurePool` 只在未绑时补），与 WPF/WinUI/Avalonia/Razor 同形。MAUI 由适配器的 `ViewLinkLayer`（`IsActive=true`、`Handles` 判连线）在入队前挡在主池外，交给共享 overlay 画（见 `adapters/maui.md` §2.2 与 `WorkflowSystem/adapters/maui.md` §二·1）；
-  Jalium 在 tree 的 `DataContextChanged` 里 `ViewPool.SetItemsSource(canvas, tree.GetHelper().VisibleItems)`（`workflow-tree-view/TemplateClass.cs`）—— 给的是可见集，**不要**改成全量 `Nodes`。
-  Razor 的 `Items="Tree.GetHelper().VisibleItems"` 在 `workflow-tree-view/TemplateClass.razor` 的 `TemplateSelector` 上。
-  ⚠ **`workflow-tree-view` 条目带「连线的右键菜单」**：**条目**声明在模板里（WPF/Avalonia/WinUI/MAUI/Jalium
-  是资源里的 `ContextMenu`，Razor 是 `.razor` 里的按钮，WinForms 是 tree 根上的 `LinkMenuKey="LinkContextMenu"` + 资源里的 `VisualContextMenu`（模板保持为空，Demo 加条目）），
-  而**接线在适配层**：WPF/Avalonia/WinUI/MAUI/Jalium 五家只多一行附着属性
-  `behaviors:WorkflowSurfaceBehavior.LinkMenuKey="<资源键>"`，适配器按这个键取菜单、包办订阅 / 定位 / 弹出 /
-  开合上报，**模板 code-behind 因此只剩 `InitializeComponent()`**（WPF/Avalonia/WinUI/MAUI 四家 tree-view code-behind 都只剩薄薄一层；Jalium 的 tree 类另有那个 `CanvasTransform` 镜像属性，见 `WorkflowSystem/adapters/jalium.md` §2.4）。
-  Razor 没有附着属性这一层：菜单是 `.razor` 里带内联 `@onclick` 的 `<LinkMenu>` 按钮（见下）。
-  传键不传菜单本身：`{StaticResource}` 会在定义它的资源字典之前求值（见 [item-template-specifications.md](../../specifications/item-template-specifications.md) §五）。
-  菜单落在 tree-view 而不是 link-view（连线视图不吃指针，弹出需要屏幕坐标）。
-  ⚠ **条目是「声明 + 绑定」，不是「声明 + 处理器」**：弹出前把**菜单自己的上下文设成那条连线**
-  （WPF/Avalonia 是 `DataContext`；MAUI 是 `BindingContext`；WinUI 是逐条给 `MenuFlyoutItem.DataContext` ——
-  `MenuFlyout : FlyoutBase : DependencyObject` **没有 `DataContext`**），条目写 `Command="{Binding DeleteCommand}"`
-  即成一个新动作。Avalonia 的资源里没有 `x:DataType`、而 demo 开了编译绑定，必须写 `{ReflectionBinding …}`，不能退回 `Click`。
-  Razor 没有绑定那一套，保留内联 `@onclick`；WinForms 的条目在 tree 资源的 `VisualContextMenu` 上增删，Jalium 的条目在资源里的 `ContextMenu` 上增删。
-  ⚠ **MAUI 的一份菜单有两副面孔**：Windows 上把声明的 `MenuFlyout` 翻成原生 flyout；非 Windows **没有任意点弹出**，
-  翻成一层**由适配器搭的浮层**（`WorkflowSurfaceBehavior.EnsureLinkMenuLayer`；不翻转、不出窗口、
-  不是 OS 菜单、嵌套项会拍平）。非 Windows 的「请求菜单」手势是**长按**（`LongPressDelay = 500` ms，
-  位移超过 `LongPressMoveSlop = 8` 设备无关单位即取消），由链接层翻译成一次合成右键，交给输入路由。
-  ⚠ **菜单不会活得比它指着的那条线久**：判据是树既有的事件 —— 「菜单开着、那条线却离开树」时
-  树发 `LinkRemoved`，适配器据此收自己那份菜单；**接线在适配层，模板不参与**（`WorkflowSystem/architecture.md`）。
-  ⚠ **模板里的注释一律英文**（见 [code-comment-specifications.md](../../specifications/code-comment-specifications.md) §五）：
-  只标扩展点、一行说清，函数体注释也算在内。
-  ⚠ **MAUI 的 Trimmed demo 与模板故意分叉**：demo 是**每线一视图**
-  （`Demo/Controls/Workflow/LinkView.xaml(.cs)`，节点与连线共用一个池、选择器给 `LinkTemplate`），
-  而 `workflow-link-view` / `workflow-tree-view` 两个模板用 overlay 形态。
-- **Jalium 的 tree-view 在代码里引用五个兄弟条目**：`NodeView` / `LinkView` / `TemplateSelector` /
-  `GridDecorator` / `MinimapOverlay`（`workflow-tree-view/TemplateClass.cs` 的构造与资源）；
-  ⇒ 少生成这五条中的任一条就编译不过。见 `adapters/jalium.md`。
+**WinForms 的 tree-view 直接引用全部兄弟类型**：XAML 实例化 `local:GridDecorator`、`local:MinimapOverlay`（`includeMinimap` 时），
+资源 `DataTemplate` 引用 `local:NodeView` / `local:SlotView` / `local:LinkView`，并实例化
+`local:CustomTemplateSelector`。只生成 tree 会因缺这些兄弟类型编译失败；harness 一次生成七个。
+
+**WinForms 与 minimap 的类型耦合来自 tree 的 `local:MinimapOverlay` 引用（`includeMinimap` 默认 true）**；
+`IWorkflowMinimapScrollSource` 声明在适配器
+（`Src/Adapters/VeloxDev.WinForms/WorkflowSystem/Platform/IWorkflowMinimapScrollSource.cs`），
+由 `WorkflowSurfaceBehavior` 与 `WorkflowMinimapOverlay` 引用，模板侧不出现该接口名。
+
+**可见集在标记/代码里绑**：WinForms、WPF、WinUI、Avalonia、MAUI 的 `PART_Canvas` 都把
+`behaviors:ViewPool.ItemsSource` 绑到 `Helper.VisibleItems`（MAUI 走 `BindingContext.Helper.VisibleItems`），
+WinForms/WPF/WinUI/Avalonia/MAUI 也都设 `ViewPool.TemplateSelector`；
+MAUI 由适配器的 `ViewLinkLayer`（`IsActive=true`、`Handles` 判连线）在入队前挡掉连线，交给共享 overlay 画；
+Jalium 在 tree 的 `DataContextChanged` 里 `ViewPool.SetItemsSource(canvas, tree.GetHelper().VisibleItems)`
+（`workflow-tree-view/TemplateClass.cs`）——给的是可见集，不是全量 `Nodes`；
+Razor 的 `Items="Tree.GetHelper().VisibleItems"` 在 `workflow-tree-view/TemplateClass.razor` 的 `TemplateSelector` 上。
+
+**`workflow-tree-view` 带连线的右键菜单**：
+
+- 条目声明在模板里：WPF / Avalonia / WinUI / MAUI 是 tree 资源里的空 `ContextMenu` / `MenuFlyout`（键 `LinkContextMenu` 或 `WorkflowTreeMenu`）；
+  WinForms 是根上的 `LinkMenuKey="LinkContextMenu"` + 资源里的空 `VisualContextMenu`；
+  Jalium 在构造函数里 `Resources["LinkContextMenu"] = new ContextMenu()`；
+  Razor 是 `<WorkflowSurfaceBehavior>` 下的空 `<LinkMenu Context="link">` 片段，条目是其中的带 `@onclick` 按钮（Trimmed demo 的
+  `Examples/Workflow/Blazor Trimmed/Demo/Components/Workflow/TreeView.razor` 给出示例）。
+- 接线在适配层：WPF / Avalonia / WinUI / MAUI / WinForms 只多一行附着属性
+  `behaviors:WorkflowSurfaceBehavior.LinkMenuKey="…"`，Jalium 在代码里 `SetLinkMenuKey(this, "…")`，
+  适配器按这个键/片段取菜单并包办订阅、定位、弹出、开合上报。XAML 五家的 tree code-behind 因此只剩 `InitializeComponent()`；
+  Razor 的 tree 只声明参数；Jalium tree 类另有 `CanvasTransform` 镜像属性（`adapters/jalium.md`）。
+- 菜单挂在 tree-view 而不是 link-view：弹出需要屏幕坐标与树的交互源。
+- 弹出前菜单上下文是那条连线：WPF / Avalonia 设 `DataContext`，MAUI 设 `BindingContext`；
+  WinUI 逐条设 `MenuFlyoutItem.DataContext`（`MenuFlyout` 没有 `DataContext`）；
+  条目写 `Command="{Binding DeleteCommand}"` 即成一个新动作。Avalonia 的资源里没有 `x:DataType`，
+  而模板项目默认开编译绑定，新增条目要写 `{ReflectionBinding …}`，不能退回 `Click`。
+  WinForms 的条目在 tree 资源的 `VisualContextMenu` 上增删（`VisualMenuItem` / `CommandPath`）；
+  Jalium 的条目在资源里的 `ContextMenu` 上增删；Razor 条目保留内联 `@onclick`。
+- **MAUI 的一份菜单有两副面孔**：Windows 上把声明的 `MenuFlyout` 翻成原生 flyout；非 Windows 没有任意点弹出，
+  翻成由适配器搭的浮层（`WorkflowSurfaceBehavior.EnsureLinkMenuLayer`）。非 Windows 的「请求菜单」手势是长按
+  （`LongPressDelay = 500` ms，位移超过 `LongPressMoveSlop = 8` 设备无关单位即取消），由链接层翻译成一次合成右键。
+- 菜单不会活得比它指着的那条线久：树发 `LinkRemoved` 时适配器收自己那份菜单（接线在适配层，模板不参与）。
+- 模板里的注释一律英文，只标扩展点、一行说清（见 `code-comment-specifications.md` §五）。
+
+Jalium tree 还在构造函数里引用 `NodeView` / `LinkView` / `TemplateSelector` / `GridDecorator` / `MinimapOverlay`（及条件的 `SlotView`），
+少生成对应条目就编译不过；见 `adapters/jalium.md`。
 
 ---
 
 ## 六、平台族：同一条目在七家的结构差异
 
-三条轴各自分族 —— **跨平台抄模板前先确认两边同族**。
+跨平台抄模板前先确认两边同族。
 
 ### 轴 1 · 标尺默认厚度：28 与 36
 
 | 值 | 平台 | 依据 |
 |---|---|---|
-| **28** | WPF、Avalonia、WinUI、MAUI、Razor、WinForms | WPF / Avalonia / WinUI / MAUI 各自 `workflow-grid-decorator/TemplateClass.cs` 的 `RulerThicknessProperty`；Razor 是 `workflow-grid-decorator/TemplateClass.razor.cs` 的 `RulerThickness`，tree-view 里又写死一份 `workflow-tree-view/TemplateClass.razor` 的 `RulerThickness="28"`；WinForms 在模板的 `workflow-grid-decorator/TemplateClass.cs` 的 `DefaultRulerThickness`，tree-view 也可显式覆盖 |
-| **36** | Jalium | 在模板自己的 grid-decorator 里（模板只写「默认标尺带厚度」，没有说明与 28 的取舍） |
+| **28** | WPF、Avalonia、WinUI、MAUI、Razor、WinForms | WPF/Avalonia/WinUI/MAUI `workflow-grid-decorator/TemplateClass.cs` 的 `RulerThicknessProperty`（MAUI 为 `BindableProperty`）；Razor `workflow-grid-decorator/TemplateClass.razor.cs` 的 `RulerThickness`，tree-view 又写死 `RulerThickness="28"`（`workflow-tree-view/TemplateClass.razor`）；WinForms `workflow-grid-decorator/TemplateClass.cs` 的 `RulerThicknessProperty`（默认 `28d`），tree-view 也显式传 `RulerThickness="28"` |
+| **36** | Jalium | `workflow-grid-decorator/TemplateClass.cs` 的 `DefaultRulerThickness = 36`（同时是 `RulerThickness` DP 默认值） |
 
-⇒ **这个数字在别处被引用，且引用方式分两派**：
+这个数字在别处的引用方式分三种：
 
-- **绑定式**（改厚度自动跟随）：WPF / Avalonia / WinUI / MAUI 在 tree-view 里把 `TranslateTransform` 的 X/Y
-  绑到 `PART_GridDecorator` 的 `RulerThickness`（WPF `workflow-tree-view/TemplateClass.xaml`、Avalonia `workflow-tree-view/TemplateClass.axaml`、WinUI `workflow-tree-view/TemplateClass.xaml`、MAUI `workflow-tree-view/TemplateClass.xaml` 的 `Canvas.RenderTransform`）。
-- **复制式**（改厚度必须手改）：只剩 **Razor** —— tree-view 里写死 `RulerThickness="28"`
-  （`workflow-tree-view/TemplateClass.razor`）。
-- **单一来源**：**WinForms** 的 28 定义在模板的 `workflow-grid-decorator/TemplateClass.cs`（`RulerBand => RulerThickness`，标尺由该视觉元素的视口固定层自己画），**模板其余文件零副本**；**Jalium** 的 36 只定义在
-  模板的 grid-decorator 一处（`RulerBand => RulerThickness`），模板其余文件零副本。
+- **绑定式**（改厚度自动跟随）：WPF / Avalonia / WinUI 在 tree-view 里把 `TranslateTransform` 的 X/Y 绑到
+  `PART_GridDecorator` 的 `RulerThickness`；MAUI 把 `PART_RulerOffsetHost` 的 `TranslationX/Y` 绑到它。
+- **复制式**（改厚度必须手改）：Razor 的 tree-view 写死 `RulerThickness="28"`，与 grid-decorator 的默认值分开；
+  WinForms tree-view 写死 `RulerThickness="28"`，覆盖 grid-decorator 的 `28d` 默认值。
+- **单一来源**：Jalium 的 36 只在模板的 grid-decorator 一处。
 
 ### 轴 2 · 连线用什么方式画：四族
 
-七家的 `workflow-link-view` 多数 XAML 是空壳，几何在代码里。
-
 | 族 | 平台 | 依据 |
 |---|---|---|
-| **立即模式**：继承一个能覆写绘制入口的元素，XAML 只是空壳 | WPF、Avalonia、Jalium、WinForms | WPF `workflow-link-view/TemplateClass.xaml` 全文是一个空 `<UserControl>`，几何全在 `.xaml.cs` 的 `OnRender`；Avalonia 同理（`TemplateClass.axaml` 是空 `<Control>`，`Render` 在 code-behind）；Jalium 的模板是一个纯代码 `UserControl`，几何在 `.cs` 里算、自盒化（`WorkflowLinkBounds.Apply`）并 `PublishCurve`；WinForms 的 link-view 是视觉 `UserControl` + `.xaml.cs`，`OnRender` 画 cubic 并 `PublishCurve`，`LinkTemplate` 为每条 link 建一个 |
-| **保留式几何在代码里构造**：XAML 是空壳，`Path` + `PathGeometry` 在构造函数里 new 出来 | WinUI | `workflow-link-view/TemplateClass.xaml` 几乎为空（`Clip="{x:Null}"` 是全部内容）；`TemplateClass.xaml.cs` 的 `_path` / `_pathGeometry` / `_pathFigure` 是 `Path` / `PathGeometry` / `PathFigure` 字段，构造函数里 new 并 `Children.Add`。原因是这一家**没有公共 `OnRender`**，理由见 `memory/modules/WorkflowSystem/adapters/winui.md` §二·L2，此处不抄 |
-| **标记语言里的元素 + 代码给几何字符串** | Razor | `workflow-link-view/TemplateClass.razor` 的 `<path d=…>`（虚线的 `stroke-dasharray="@dash"`，`dash` 在 code-behind 里按 `IsVirtual` 取 `"6 4"`）；`data-veloxdev-link-curve="1"` 是给适配器缩放 JS 认的标记，不是样式 —— 见 `adapters/razor.md` §2 |
-| **复用适配器的视口级图层** | MAUI | `Src/Templates/VeloxDev.MAUI.Templates/working/content/workflow-link-view/TemplateClass.xaml` 直接放 `behaviors:WorkflowLinkOverlay`；文件头的注释写明取舍：**每条线一个 `GraphicsView` 会在深缩放下超出 Win2D 纹理上限并静默消失**，一个表面只放**一个** link 层 |
+| **立即模式**：继承可覆写绘制入口的元素，XAML 只是空壳 | WPF、Avalonia、Jalium、WinForms | WPF `workflow-link-view/TemplateClass.xaml` 是空 `<UserControl>`，几何在 `.xaml.cs` 的 `OnRender`；Avalonia 是空 `<Control>`，`Render` 在 code-behind；Jalium 是纯代码 `UserControl`，几何在 `.cs` 里算、自盒化（`WorkflowLinkBounds.Apply`）并 `PublishCurve`；WinForms 是视觉 `UserControl` + `.xaml.cs`，`OnRender` 画 cubic 并 `PublishCurve` |
+| **保留式几何在代码里构造**：XAML 空壳，`Path` + `PathGeometry` 在构造函数里 new | WinUI | `workflow-link-view/TemplateClass.xaml` 的 `Clip="{x:Null}"`；`TemplateClass.xaml.cs` 的 `_path` / `_pathGeometry` / `_pathFigure` 字段在构造里创建并 `Children.Add`。平台原因见 `memory/modules/WorkflowSystem/adapters/winui.md` §二·L2 |
+| **标记语言里的元素 + 代码给几何字符串** | Razor | `workflow-link-view/TemplateClass.razor` 的 `<svg>` + `<path d=…>`；虚线 `stroke-dasharray="@dash"`（`EffectiveIsVirtual` 为 true 时 `"6 4"`，false 时 `none`）；`data-veloxdev-link-curve="1"` 是给适配器缩放 JS 认的标记 |
+| **复用适配器的视口级图层** | MAUI | `workflow-link-view/TemplateClass.xaml` 直接放 `behaviors:WorkflowLinkOverlay`；一个表面只放一个 link 层（每条线一个 `GraphicsView` 会在深缩放下超出 Win2D 纹理上限并静默消失） |
 
-**连线的绑定属性七家统一**：`StartLeft` / `StartTop` / `EndLeft` / `EndTop` / `CanRender` / `IsVirtual` /
+**连线的绑定属性七家统一**（DP / BindableProperty）：`StartLeft` / `StartTop` / `EndLeft` / `EndTop` / `CanRender` / `IsVirtual` /
 `LineColor` / `LineThickness`。MAUI 是显式例外（单 overlay，改用 overlay 级属性，见
-[item-template-specifications.md](../../specifications/item-template-specifications.md) §6.1）；Razor 的端点属性是可选覆盖，
-默认从模型读。
+`item-template-specifications.md` §6.1）；Razor 的端点属性是可选覆盖，默认从模型读。
 
-⇒ **WPF / WinUI 那一对容易看错**：WPF 的 tree-view 给 `LinkView` 绑了 `Width/Height` 到
-`PART_Canvas` 的 `ActualWidth/ActualHeight`（`workflow-tree-view/TemplateClass.xaml` 的 `LinkTemplate`），
-WinUI 的 tree-view **故意不绑**并在注释里写明理由（`workflow-tree-view/TemplateClass.xaml` 的 `LinkTemplate` 注释：
-`Do not bind Width/Height here; LinkView sizes its own box.`）。
-两者最终都在代码里画，但"盒子谁给"是相反的。
+WPF 的 tree-view 给 `LinkView` 绑了 `Width/Height` 到 `PART_Canvas` 的 `ActualWidth/ActualHeight`；
+WinUI 的 tree-view 故意不绑，注释写明 `Do not bind Width/Height here; LinkView sizes its own box.`
+（`workflow-tree-view/TemplateClass.xaml` 的 `LinkTemplate`）。两者最终都在代码里画，盒子来源相反。
 
 ### 轴 3 · minimap：适配器画，模板给可重写钩子
 
-七家都是薄壳调色板，并各自留一个**空的绘制覆写**（默认只调 `base`），底层绘制全在适配器：
+七家都是薄壳调色板，并各自留一个空的绘制覆写（默认只调 `base`），底层绘制全在适配器：
 
 | 平台 | 覆写入口 |
 |---|---|
 | WPF / Avalonia / Jalium | `protected virtual void DrawMinimap(DrawingContext, MinimapDrawContext)` |
-| WinUI | `protected virtual void DrawMinimap(MinimapDrawContext)`（池化 `Rectangle`） |
+| WinUI | `protected virtual void DrawMinimap(MinimapDrawContext)` |
 | WinForms | `protected virtual void DrawMinimap(Graphics, MinimapDrawContext)` |
 | MAUI | `protected virtual void DrawMinimap(ICanvas, MinimapDrawContext)` |
 | Razor | 适配器组件的 `DrawMinimap` render fragment（组件不能覆写渲染树） |
 
-`MinimapDrawContext`（Core `Interfaces/WorkflowSystem/Surface/MinimapDrawContext.cs`）带树、内容/视口包围盒、
-节点世界矩形、预映射的节点/视口矩形、拟合原点与比例、圆角 —— 覆写方不需要自己推这些。
+`MinimapDrawContext`（`Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Surface/MinimapDrawContext.cs`）带树、
+内容/视口包围盒、节点世界矩形、预映射的节点/视口矩形、拟合原点与比例、圆角；
+小地图元素铺满表面，`AvailableRight/Top/Bottom` 与 `MinimapMargin` 一起进 context，
+默认绘制用 `GetMinimapRect(min)` 放小地图，命中/拖拽只认这个矩形。
 
-小地图元素**铺满表面**；`AvailableRight/Top/Bottom`（内容区右上角：让开竖滚动条与水平刻度、底部让开横滚动条）
-与 `MinimapMargin` 一起进 context，默认绘制用 `GetMinimapRect(min)` 把小地图放在该角，命中/拖拽也只认这个矩形。
+**WinForms 除 minimap 外不是「基类 + 派生」**：tree / node / slot / link 是视觉 `UserControl`（基类 `Easel.Visuals.Controls.UserControl`），
+由 `ViewPool` 物化、`DataTemplate` 定位，`WorkflowSlotLayoutBehavior` 写锚点，`LinkView` 自己发布曲线；
+grid / selector 是纯 `.cs`，minimap 是适配器 `WorkflowMinimapOverlay` 的薄派生。
+颜色解析统一走 `XamlRuntime.ParseColor`（minimap 经基类 `ParseColor`）。
 
-**WinForms 的七项不是「基类 + 派生」**：tree 是视觉 `UserControl` + `WorkflowSurfaceBehavior`；node / slot / link 都是视觉 `UserControl`，由 `ViewPool` 物化、`DataTemplate` 定位，`WorkflowSlotLayoutBehavior` 写锚点，`LinkView` 自己发布曲线；grid / minimap / selector 是纯 `.cs`。调度与平台机制在适配器，调色板、卡片样子与选择器策略在模板。颜色解析统一走 `XamlRuntime.ParseColor`。
+`node-view` 收掉的只有机制（绑定/定位/折叠/反射读名字），卡片视觉是用户的设计。
 
-`node-view` 收掉的只有机制（绑定/定位/折叠/反射读名字），**卡片长什么样是用户的设计** —— Full demo 的卡片视觉仍留在模板/宿主。
-
-**Jalium 是代码优先（单文件 C# 视图类）。** 适配器不提供可继承基类，角色落成附着行为
-（见 [WorkflowSystem/adapters/jalium.md](../../WorkflowSystem/adapters/jalium.md) §一），模板是四个 `.cs` 视图类
-（tree / node / slot / link）+ 三个纯 `.cs`（grid-decorator / minimap-overlay / template-selector）。
+**Jalium 是代码优先（单文件 C# 视图类）**：适配器不提供可继承基类（minimap 除外），角色落成附着行为
+（见 `memory/modules/WorkflowSystem/adapters/jalium.md` §一），模板是四个 `.cs` 视图类（tree / node / slot / link）
++ 三个纯 `.cs`（grid-decorator / minimap-overlay / template-selector）。
 校验：`Src/Test/Harness/verify-workflow-item-templates-all.ps1 -Platform Jalium -Strict`。见 `extension.md` §4.1。
 
 ---
 
 ## 七、静默失败清单
 
-### 7.1 一批"命令行收得下、什么也不替换"的 symbol
+### 7.1 一批「命令行收得下、什么也不替换」的 symbol
 
-`template.json` 里的 symbol 若 `type: parameter` 而**没有 `replaces`**，`dotnet new --help` 会把它列出来、
-命令行能传、**不报错、也不替换任何文本**。分布见下表；`slotPath` 七家都有，其余按家。
+`template.json` 里的 symbol 若 `type: parameter` 而没有 `replaces`，`dotnet new --help` 会列出、命令行能传、不报错、也不替换任何文本。
+分布如下；`slotPath` 七家都有，其余按家：
 
 | 平台 | 条目 | 空转的 symbol |
 |---|---|---|
@@ -241,48 +235,44 @@ WinUI 的 tree-view **故意不绑**并在注释里写明理由（`workflow-tree
 | Razor | `workflow-grid-decorator` | `gridBackground`、`minorGridColor`、`majorGridColor` |
 | Razor | `workflow-tree-view` | `surfaceBorderBrush`、`surfaceBorderThickness`、`surfaceCornerRadius` |
 
-**这批参数都在自己的 `description` 里自陈**：`Accepted for cross-GUI CLI parity; <这家为什么没有消费者>`。
-⚠ **这是刻意的跨 GUI 契约，不是漏接**（[skills/veloxdev-create-workflow/references/templates.md](../../../skills/veloxdev-create-workflow/references/templates.md)
-「Style parameters」一节）：七家接受**同一套参数名、同一套默认值**，命令行因此能在 GUI 之间原样搬。
-删参数会让 `dotnet new` 报未知参数；补的是**说明**，不是删参数，也不是硬造一个样式点。
+这批参数的 `description` 自陈 `Accepted for cross-GUI CLI parity; <这家为什么没有消费者>`，是刻意的跨 GUI 契约
+（`skills/veloxdev-create-workflow/references/practices/templates.md` 的 "The style contract" 一节）：
+七家接受同一套参数名、同一套默认值，命令行因此能在 GUI 之间原样搬。删参数会让 `dotnet new` 报未知参数。
 
 `slotColor` / `slotBorderColor` 七家都有 `replaces`；`slotPath` 七家都没有，模板不解析 SVG 路径。
 
-⚠ **人面向文档只举了子集**（Razor 的树边框/圆角）；上表是跨平台的完整枚举。
-
 ### 7.2 条件指令按文件类型换注释符
 
-模板引擎按扩展名识别条件语法：`.xaml` / `.axaml` 用 `<!--#if (symbol) -->`，`.razor` 用 `@*#if (symbol)*@`，`.cs` 用 `#if (symbol)`。写成 `//#if` 的 XAML/Avalonia/Razor 不会被处理，指令原样留在生成文件里并让编译失败。
-
+模板引擎按扩展名识别条件语法：`.xaml` / `.axaml` 用 `<!--#if (symbol) -->`，`.razor` 用 `@*#if (symbol)*@`，
+`.cs` 用 `#if (symbol)`。写成 `//#if` 的 XAML / Avalonia / Razor 不会被处理，指令原样留在生成文件里并让编译失败。
 `.xaml` 的指令可以放在开始标签的属性之间——引擎先剥指令，XML 解析器看不到它们。
 
-### 7.3 15.0.0 加的可选面
+### 7.3 可选 symbol：设计尺寸与树的附加部件
 
 | 条目 | symbol | 默认 | 说明 |
 |---|---|---|---|
 | `workflow-node-view` | `designWidth` / `designHeight` | 260 / 180 | 卡片设计尺寸与缩放除数；MAUI 只按宽度缩放，只有 `designWidth` |
-| `workflow-tree-view` | `includeMinimap` / `includeLinkMenu` | true | `false` 时删掉元素与对应的 `MinimapOverlayName` / `LinkMenuKey` |
+| `workflow-tree-view` | `includeMinimap` / `includeLinkMenu` | true | `false` 时删掉对应元素/资源/键（Razor 删片段子项） |
 | `workflow-tree-view` | `includeSlotTemplate` | false | `true` 时给树资源与 selector 加 `SlotTemplate`；WinForms 已自带，不提供该参数 |
 
 默认值必须让生成结果与 `Examples/Workflow/<GUI> Trimmed` 的镜像逐字一致；只有非默认组合才改变生成物。
 
-### 7.4 Avalonia 的 tree-view 生成出来就编译不过 —— 而它自己写明了
+### 7.4 Avalonia 的 tree-view 生成出来就编译不过
 
-`workflow-tree-view/TemplateClass.axaml` 文件头的注释：
-`compiled bindings need a concrete x:DataType as their starting type … until you do, the build fails HERE on vm:TreeViewModel`；
-`xmlns:vm="using:TemplateNamespace"` 也在文件头，正文里是 `x:DataType="vm:TreeViewModel"`。
-`vm:TreeViewModel` **不是**模板生成的任何一个类型，它是**用户自己的树 ViewModel**。
+`workflow-tree-view/TemplateClass.axaml` 设置 `x:DataType="vm:TreeViewModel"`，`xmlns:vm="using:TemplateNamespace"`，
+文件头注释写着 `generate the sibling views, then set x:DataType to your tree VM and update the local type names.`。
+`vm:TreeViewModel` 不是模板生成的类型，是用户自己的树 ViewModel；生成即编译失败是设计（逼用户填对类型），不是缺陷。node-view 则用 `x:CompileBindings="False"` 并附 TODO，让用户换成具体 `x:DataType`。
 
-⇒ 七家里只有这一家把「生成即失败」写进产物。这是**设计**（逼用户填对类型），不是缺陷。
+### 7.5 插槽状态着色：框架与模板都不做
 
-### 7.3 插槽状态着色：框架与模板都不做
+槽模板是一个 `Ellipse`（Razor 是 `<circle>`），`Fill` / `Stroke` 直接用 `slotColor` / `slotBorderColor`，不读 `State`。
+`ISlotComponent.State` 是普通可观察属性；要按状态改外观的宿主自己订 `PropertyChanged`，框架不提供配色转换器、palette，
+也没有 `StateChanged` 事件。
 
-槽模板是一个 `Ellipse`（Razor 是 `<circle>`），`Fill` / `Stroke` 直接用 `slotColor` / `slotBorderColor`，不读 `State`。`ISlotComponent.State` 是普通可观察属性；要按状态改外观的
-宿主自己订 `PropertyChanged`，框架不提供配色转换器、palette，也没有 `StateChanged` 事件。
+WPF / Avalonia / WinUI / MAUI / WinForms 的 slot-view code-behind 只有 `InitializeComponent()`；
+Razor 只声明参数（`IconSize = 20`、`SlotSize`），不订 `PropertyChanged`；Jalium 构造函数自建 `Ellipse` 并启用连接行为。
 
-⇒ 六家 slot-view code-behind 只有 `InitializeComponent()`；Razor 只剩参数，不订 `PropertyChanged`。
-
-### 7.4 渲染就绪门：各家的落点
+### 7.6 渲染就绪门：各家的落点
 
 契约是 `WorkflowSystem/extension.md` 那条「连线视图首行过渲染就绪门，不画的路径要 `PublishCurve(null)` 收回」。
 
@@ -290,93 +280,87 @@ WinUI 的 tree-view **故意不绑**并在注释里写明理由（`workflow-tree
 |---|---|---|
 | WPF | `link.IsRenderReady()`；两个早退分支先 `PublishCurve(null)` | `Src/Templates/VeloxDev.WPF.Templates/working/content/workflow-link-view/TemplateClass.xaml.cs` 的 `OnRender` |
 | Avalonia | `link.IsRenderReady()`；未就绪时 `PublishCurve(null)` | `workflow-link-view/TemplateClass.axaml.cs` 的 `Render` / `RefreshGeometry` |
-| Jalium | `!link.IsRenderReady()` | `Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-link-view/TemplateClass.cs`（`Refresh`） |
-| Razor | `WorkflowSlotUpdateGate.IsLinkRenderReady(link)` | `workflow-link-view/TemplateClass.razor.cs` 的 `BuildCurve` |
+| Jalium | `!link.IsRenderReady()` 早退；`Refresh` 里另有 `double.IsNaN` 守卫 | `Src/Templates/VeloxDev.Jalium.Templates/working/content/workflow-link-view/TemplateClass.cs` 的 `Refresh` |
+| Razor | `WorkflowSlotUpdateGate.IsLinkRenderReady(link)`；另有 `double.IsNaN` 守卫 | `workflow-link-view/TemplateClass.razor.cs` 的 `BuildCurve` |
 | WinForms | `!CanRender` 或 `!link.IsRenderReady()`；不满足时 `PublishCurve(null)` | `Src/Templates/VeloxDev.WinForms.Templates/working/content/workflow-link-view/TemplateClass.xaml.cs` 的 `OnRender`；`CanRender` 由 `LinkTemplate` 绑到 `IsVisible` |
 | WinUI | `CanRender && 四个端点非 NaN`，不满足时发布 `null` | `Src/Templates/VeloxDev.WinUI.Templates/working/content/workflow-link-view/TemplateClass.xaml.cs` 的 `UpdatePath` / `PublishCurve` |
 | MAUI | 无 per-link 视图；overlay 的 `TryGetEndpoints` 失败时跳过绘制 | 适配器 `WorkflowLinkOverlay` |
 
-另有两条 `double.IsNaN` 守卫：Razor（`workflow-link-view/TemplateClass.razor.cs` 的 `BuildCurve`）与 Jalium 的模板
-（`workflow-link-view/TemplateClass.cs` 的 `Refresh`，不加会抛 `ArgumentException` 退出）。
+### 7.7 WinForms 少生成一条兄弟条目 ⇒ 编译不过
 
-### 7.5 WinForms 少生成一条兄弟条目 ⇒ 编译不过（且没有任何地方写明）
-
-**WinForms 的 tree-view 没有这条耦合**：`IWorkflowMinimapScrollSource` 在适配器里
-（`Src/Adapters/VeloxDev.WinForms/WorkflowSystem/Platform/IWorkflowMinimapScrollSource.cs`），模板的
-`workflow-minimap-overlay/TemplateClass.cs` 是薄壳，tree-view 不模式匹配它
-⇒ `winforms-v-tree` 的编译期兄弟是 `GridDecorator`、`CustomTemplateSelector`、`NodeView`、`SlotView`、`LinkView`；minimap 不在其中。
-⚠ 与 §7.2 的 Avalonia 那处不同（那条注释自己写明了 "build fails HERE"）：**WinForms 这类「少一条兄弟就 CS0246」的耦合没有任何文件写明**，只能读代码发现。
+WinForms tree-view 的编译期兄弟包括 `GridDecorator`、`CustomTemplateSelector`、`NodeView`、`SlotView`、`LinkView`
+（后三者包在 tree 资源的 `DataTemplate` 里），以及 `includeMinimap` 默认打开时的 `MinimapOverlay`
+（`workflow-tree-view/TemplateClass.xaml` 的 `local:MinimapOverlay`）。`includeMinimap=false` 会移除这条引用。
+与 §7.4 不同，这个耦合没有注释标明，只能读代码发现。
 
 ---
 
-## 八、调色板与连线：模板的默认值 = Trimmed 那一套，非 Trimmed 的 demo 分四套
+## 八、调色板与连线：模板默认值
 
-**模板默认配色是 `template.json` symbol 的 `defaultValue`**，七家同名 symbol 取值一致：
+模板默认配色是 `template.json` symbol 的 `defaultValue`，七家同名 symbol 取值一致（例外见下）：
 
 | 用途 | 值 |
 |---|---|
-| 画布底 / 边框 | `#1E1E1E` / `#33FFFFFF`（1px，圆角 3） |
+| 画布底 / 边框 | `#1E1E1E` / `#33FFFFFF`（1px；圆角默认 3，WinForms 为 0） |
 | 次网格 / 主网格 / 轴 / 刻度 / 分隔 | `#2A2D2E` / `#3A3D40` / `#4D4D4D` / `#555555` / `#3A3D40` |
 | 标尺底 / 标尺字 | `#C8252526` / `#888888` |
 | 节点卡 底 / 字 / 边 | `#DDFFFFFF` / `#DD1E1E1E` / `#331E1E1E` |
-| 槽位 待机 / 描边 / 三态 | `#DD1E1E1E` / `#FFFFFFFF` / `#FF6347`·`#32CD32`·`#EE82EE` |
+| 槽位 填充 / 描边 | `#DD1E1E1E` / `#FFFFFFFF` |
 | 连线 | `#DDFFFFFF`，粗 2 |
 | 小地图四色 | `#331E1E1E` / `#DC94A3B8` / `#DC38BDF8` / `#F0FFFFFF` |
 
-**七家 Trimmed demo 逐项等于上表**，只有一处刻意偏差：Jalium 标尺四色自成一档。
+WinForms tree-view 的 `surfaceCornerRadius` 默认是 `0`；node-view 另有 `surfaceBackground`（默认 `#FF1E1E1E`）。
 
-**七家非 Trimmed demo 却是四套**：Avalonia / WPF / WinUI / MAUI 共用一套「青蓝 v1」（画布 `#141922`、轴 `#38BDF8`、连线 `Colors.Cyan` 或 `#22D3EE`、节点卡逐类型配色），WinForms、Blazor、Jalium 各又一套。
+改配色的落点：网格与标尺集中在各家的 `WorkflowGridDecorator`（WinForms 在模板的 `workflow-grid-decorator/TemplateClass.cs`，
+标尺由它的视口固定层画；Razor 在适配器 `WorkflowGridDecorator.razor.cs` 加 surface）；连线默认色一般在各家自己的连线视图里；
+MAUI 模板没有本地连线视图，用的是适配器的 `WorkflowLinkOverlay.cs`；WinForms 的默认色在 `workflow-link-view` 的视觉视图
+与 tree 的 `LinkTemplate` / `WorkflowSurfaceBehavior.SetVisualLinkColor` 里。
 
-对齐的只是画布层：那四家的画布底 / 网格 / 标尺 / 连线 / 边框已换成上表的值（各家 `WorkflowGridDecorator` 的八个静态字段 + 连线默认色 + `PART_SurfaceBorder`）。**节点卡的逐类型配色刻意保留** —— Controller 深灰、Timer/Python 蓝、Enum 紫是 feature demo 要展示的东西。
-
-**改配色的落点**：网格与标尺集中在各家的 `WorkflowGridDecorator`（WinForms 在模板的 `workflow-grid-decorator/TemplateClass.cs`，标尺由它的视口固定层画；Razor 在适配器 `WorkflowGridDecorator.razor.cs` 加 surface）。连线的默认色一般在各家自己的连线视图里；**MAUI 是例外：模板没有本地连线视图，用的是适配器**（`WorkflowLinkOverlay.cs`）。WinForms 的默认色在 `workflow-link-view` 的视觉视图与 tree 的 `LinkTemplate`/`WorkflowSurfaceBehavior.SetVisualLinkColor` 里。
-
-**连线：七家都没有箭头。** 那套箭头（长 12、宽 8，`!IsVirtual` 时画）七家都不画。
-模板与各家 Trimmed demo 都是**一条平线 + 悬停高亮**：高亮时绕线画一圈白色 halo
-（如 Avalonia Trimmed `Demo/Demo/Views/Workflow/LinkView.axaml.cs` 里 `OnPointerEntered`/`OnPointerExited` 画的那圈 halo：`(color, 0.25)`、`thickness + 6`）。
-**动的光带只在部分非 Trimmed demo 里**，例如 Avalonia 的
-`Examples/Workflow/Avalonia/Demo/Views/Workflow/PolylineCurveView.axaml.cs`（沿曲线裁剪几何做「彗星拖尾」，
-中文注释在 `TailFraction` 声明处）—— 它**不在模板、也不在 Trimmed demo 里**。
-
-**`BezierCurveView` 全仓只剩 Avalonia 非 Trimmed demo 的一个**（被 `WorkflowView.axaml` 引用，不是死代码）。
+**模板与 Trimmed demo 的连线不画箭头**：一条平线 + 悬停高亮。Avalonia Trimmed 的
+`Examples/Workflow/Avalonia Trimmed/Demo/Demo/Views/Workflow/LinkView.axaml.cs` 在 `OnPointerEntered` / `OnPointerExited`
+画一圈白色 halo（`(color, 0.25)`、`thickness + 6`）；WPF Trimmed 的 `LinkView` 由 `HighlightColor` / `IsHighlighted` 做同类效果。
+动的光带只在部分非 Trimmed demo 里，例如 Avalonia 的
+`Examples/Workflow/Avalonia/Demo/Views/Workflow/PolylineCurveView.axaml.cs`（沿曲线裁剪几何做「彗星拖尾」，`TailFraction = 0.30`）——
+不在模板、也不在 Trimmed demo 里。`BezierCurveView` 仓内只有 Avalonia 非 Trimmed demo 的
+`BezierCurveView.axaml(.cs)`，被 `WorkflowView.axaml` 引用。
 
 ---
 
-## 九、视图层的三个坑：端口被裁一半、删 axaml 会连带删掉交互、`Slot.State` 静默失败
-
-这三个坑都不报错：编译通过、端口照样画出来，只是**半边不见了**、**再也拖不动**、或**状态永远不变**。
+## 九、视图层的三个坑：端口被裁一半、命中面缺失、`Slot.State` 静默失败
 
 ### 9.1 端口有一半骑在卡外，上方不能有裁剪面
 
-端口宽 32 设计单位（枚举列表里 24）、外溢一半骑在卡边上。任何一个 `ClipToBounds="True"` 的祖先都会把它切掉外侧那一半。
+端口宽 32 设计单位（EnumSelector 的输出列表里 24），外溢一半骑在卡边上。任何 `ClipToBounds="True"` 的祖先都会切掉外侧那一半。
 
-踩到的两处，**成因不同、修法也不同**：
+当前 Avalonia demo 的做法（`Examples/Workflow/Avalonia/Demo/Views/Workflow/`）：
 
-| 卡 | 成因 | 修法 |
-|---|---|---|
-| `Examples/Workflow/Avalonia/Demo/Views/Workflow/ControllerView.axaml` | 端口**没有 `ZIndex`**，被卡面盖掉内侧一半。`TimerNodeView.axaml` 一直把端口包在 `ZIndex="6"` 的层里，Controller 漏了 | 补 `ZIndex="6"` |
-| `…/EnumSelectorNodeView.axaml` | 输入端口若放在 `<Border Grid.Row="1" ClipToBounds="True">` **里面**就会被裁 —— 那个 Border 的裁剪是为「滚动内容不溢出圆角」而设的，**不能去掉** | 端口要挪成该 Border 的**兄弟**，直接挂根 Grid（与 Controller 同形） |
+- 三处端口都带 `ZIndex="6"`：`ControllerView.axaml` 的 `SlotView` 自己带；`TimerNodeView.axaml` 与 `EnumSelectorNodeView.axaml` 用根 `Grid` 作宿主层。端口因此不被卡面盖住。
+- `EnumSelectorNodeView.axaml` 的 `Border Grid.Row="1" ClipToBounds="True"` 只包滚动内容（输出列表的 `StackPanel` Margin 14），
+  输入端口宿主是与它同级的根 `Grid`；输出列表里的 24 宽端口外溢 12，仍在 `Border` 内 2 单位，够用。
+- `PythonNodeView.axaml` 用三个相等的 N 把端口留在滚动视口内：`ScrollViewer` Margin `-12`、`ItemsControl` Margin `12`、
+  端口 Margin `-12`（左右各一份，当前端口 24 ⇒ N = 12）。N 必须等于端口尺寸的一半。
 
-**Python 走的是第三条路**：它用「ScrollViewer 视口外扩 N / ItemsControl 内容内缩 N / 端口外溢 N」把端口留在滚动视口内。**三个 N 必须相等，且等于端口尺寸的一半** —— 端口从 16 换到 24 时 N 必须从 8 一起改到 12。这条约束在 `…/PythonNodeView.axaml` 的两条端口带里各有一份（左输入、右输出），改一处不改另一处就是对不齐。
+**核查方法**：沿端口往上数祖先，只要有一个 `ClipToBounds="True"` 就是错的。
 
-**核查方法**：沿端口往上数祖先，只要有一个 `ClipToBounds="True"` 就是错的。`EnumSelectorNodeView.axaml` 的输出列表行仍在那层裁剪里，但行内容内缩 14、端口只外溢 12 → 还剩 2 单位在卡内，**够用**。
+### 9.2 删掉 `SlotView` 的命中面会静默丢掉交互
 
-### 9.2 删掉 `SlotView.axaml` 会连带删掉交互，而且不报错
+`Examples/Workflow/Avalonia/Demo/Views/Workflow/SlotView.cs` 是纯代码视觉类（没有 `.axaml`），构造函数里做了两件不报错的事：
 
-`Avalonia/Demo/Views/Workflow/` 下的 `SlotView` 原是一个 `UserControl` + 一个 `.axaml`，那个 axaml 的根上挂着**两样性命攸关的东西**：
+- `WorkflowSlotConnectionBehavior.SetIsEnabled(this, true)` —— 给控件挂连接手势（`Src/Adapters/VeloxDev.Avalonia/WorkflowSystem/AttachedBehaviors/WorkflowSlotConnectionBehavior.cs` 的 `OnIsEnabledChanged`）；没有它端口拖不出连线。
+- 把控件自己的 `Background` 与子 `Border` 都填成 `Color.FromArgb(1, 0, 0, 0)` —— 端口的命中测试面；没有它指针事件到不了控件。
 
-- `behaviors:WorkflowSlotConnectionBehavior.IsEnabled="True"` —— 它给控件挂 `PointerPressed` / `PointerReleased`（`Src/Adapters/VeloxDev.Avalonia/WorkflowSystem/AttachedBehaviors/WorkflowSlotConnectionBehavior.cs` 的 `OnIsEnabledChanged`）。没有它，**端口拖不出连线**。
-- `Background="#01000000"` —— 那是端口的**命中测试面**。全部改自绘、删掉 axaml 之后它一起没了，指针事件到不了控件。
-
-两样都不报错：端口照样画得好好的，只是静默失去交互。两者都写在 `SlotView` 的**构造函数**里（外加一个近透明的子 `Border` 作命中面）；卡片忘了也不会丢。
-
-⇒ 标记语言控件改成自绘会连带丢掉根元素上挂的附着属性、`Background` 与 `x:Name`（`x:Name` 会被别处按名字找）。
+两样都在构造函数里，卡片不必重复。类注释说明：标记语言控件的根附着属性与 `Background` 若随 axaml 一起去掉，端口就收不到指针事件；
+标记语言控件改自绘时会连带丢掉根元素上的附着属性、`Background` 与 `x:Name`。
 
 ### 9.3 输出槽的 `State` 只能从槽自己的 DataContext 读
 
-输出槽在 `DataTemplate` 里（`ItemsSource="{Binding OutputSlots.Items}"`），那个 `DataTemplate` 的 DataContext 是**包装项**（成员是 `Slot` 与 `Name`）。槽视图元素上写 `DataContext="{Binding Slot}"` / `BindingContext="{Binding Slot}"`，此后它的上下文就是槽自己 —— 槽内部统一写 `{Binding State}`。
+输出槽在 `DataTemplate` 里（`ItemsSource="{Binding OutputSlots.Items}"`），那个 `DataTemplate` 的 DataContext 是包装项
+（成员是 `Slot` 与 `Name`）。槽视图元素上写 `DataContext="{Binding Slot}"` / `BindingContext="{Binding Slot}"`，
+此后它的上下文就是槽自己——槽内部统一写 `{Binding State}`。
 
-不要在同一元素上再写 `SlotState="{Binding Slot.State}"`：DataContext 已被改成槽 VM，这一行改在槽 VM 里求值，而 `ISlotComponent` 没有 `Slot` 成员 ⇒ 绑定失败、槽永远拿不到状态，且不报错。七家模板的 node-view 都不传 `SlotState`；槽视图用的是模板固定色（§7.3）。
+在同一元素上再写 `SlotState="{Binding Slot.State}"` 会失败：DataContext 已被改成槽 VM，这一行改在槽 VM 里求值，
+而 `ISlotComponent` 没有 `Slot` 成员 ⇒ 绑定失败、槽永远拿不到状态，且不报错。七家模板的 node-view 都不传 `SlotState`；
+槽视图用的是模板固定色（§7.5）。
 
 ---
 
@@ -386,7 +370,7 @@ WinUI 的 tree-view **故意不绑**并在注释里写明理由（`workflow-tree
 |---|---|
 | 某平台某个部件生成后长什么样 | 那一条目目录下的 `TemplateClass.*` |
 | 外壳结构（`PART_*` 嵌套、绑定关系） | 该平台的 `workflow-tree-view/TemplateClass.*` |
-| 标尺厚度 | 该平台 `workflow-grid-decorator` 的 `RulerThickness`（WinForms 与 Jalium 都在模板里：WinForms 为 `DefaultRulerThickness = 28`，Jalium 为 36）。**加** Razor `workflow-tree-view/TemplateClass.razor` 的 `RulerThickness="28"` |
+| 标尺厚度 | 该平台 `workflow-grid-decorator` 的 `RulerThickness`（WinForms 还要改 `workflow-tree-view/TemplateClass.xaml` 的 `RulerThickness="28"`；Razor 还要改 `workflow-tree-view/TemplateClass.razor` 的 `RulerThickness="28"`） |
 | 条目对外的 CLI 参数 | 该条目 `Src/Templates/*/working/content/*/.template.config/template.json` 的 `symbols`（没有 `replaces` 就是 §7.1）+ `dotnetcli.host.json` 的 `symbolInfo` |
-| 条目名 / 命令名 / 默认类名 | `.template.config/template.json` 的 `identity` / `shortName` / `defaultName`，**并回头查 tree-view 里对它的引用**（§五） |
+| 条目名 / 命令名 / 默认类名 | `.template.config/template.json` 的 `identity` / `shortName` / `defaultName`，并回头查 tree-view 里对它的引用（§五） |
 | 新增一个平台 | `extension.md` §三 |

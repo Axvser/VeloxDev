@@ -4,7 +4,7 @@
 
 ## Scope 归属
 
-`ContainerTreeHelper` 是默认的 graph scope 宿主（`IWorkflowScopeHost` / `IGraphServiceHost`），也是所有转发管线的入口；`TreeDefaultViewModel` 与自实现 `IGraphServiceHost` 的树也可以持有 scope。树组件不必实现 `IGraphServiceHost`；`WorkflowBindingResolver.HostOf`、`WorkflowRunContext.Create`、`WorkflowEngine.CompileAsync` 都会回退到 `tree.GetHelper() as IGraphServiceHost`。
+`TreeDefaultViewModel` 与 `ContainerTreeHelper` 都实现 `IWorkflowServiceBinder` / `IGraphServiceHost`：默认树自己持有 graph scope；安装在树上的 `ContainerTreeHelper` 把 `Services` 转发给树，并作为所有转发管线的入口。自实现 `IGraphServiceHost` 并实现 `IWorkflowServiceBinder` 的树也可以持有 scope。树组件不必实现 `IGraphServiceHost`；`WorkflowBindingResolver.HostOf`、`WorkflowRunContext.Create`、`WorkflowEngine.CompileAsync` 都会回退到 `tree.GetHelper() as IGraphServiceHost`。
 
 | 作用域 | 创建者 | 生命周期 |
 | --- | --- | --- |
@@ -13,23 +13,23 @@
 | Runtime | `WorkflowRunContext.Create(tree)` | `WorkflowRunContext` 释放一次 |
 | Compile | `WorkflowEngine.CompileAsync`（计划编译环境） | 同一次编译入口的 `finally` |
 
-容器跟着树走：没有进程级 root，也没有静态 attach。`tree.Services(provider)` 解析 provider 里的 `IWorkflowServiceRoot` 单例并交给 `IWorkflowServiceBinder`；不同树可绑不同 provider。同一棵树重绑会丢弃旧 graph scope、重解析 handler 与 helper，旧 provider 的 scope 不迁移。
+容器跟着树走：没有自动绑定到树的进程级 root。`tree.Services(provider)` 解析 provider 里的 `IWorkflowServiceRoot` 单例并交给 `IWorkflowServiceBinder`；不同树可绑不同 provider。同一棵树重绑会丢弃旧 graph scope、重解析 handler 与 helper，旧 provider 的 scope 不迁移。
 
 ## 树绑定
 
-- `AddVeloxDev` 只注册四组 builder 的配置入口、`WorkflowServiceKindMap` 与 `IWorkflowServiceRoot` 单例；重复调用共用同一张 kind map 与同一个 root 注册。
+- `AddVeloxDev` 注册四组 builder 的配置入口、默认计划/运行时/图实现（`IGraphTopologyBuilder`、`IGraphAnalyzer`、`IPlanCompilerFactory`、`INodeDriver`、`IPlanExecutorFactory`、`IComponentFactory`、`IEngineSignalPort`）、`WorkflowServiceKindMap` 与 `IWorkflowServiceRoot` 单例；重复调用共用同一张 kind map 与同一个 root 注册。
 - `TreeDefaultViewModel` 与 `ContainerTreeHelper` 实现 `IWorkflowServiceBinder`；绑定目标是树或 Helper，`IWorkflowServiceRootSink` 丢弃旧 handler 缓存并通知子组件。
 - `WorkflowApp.Build()` 返回默认 provider；用 `tree.Services(provider)` 绑定。
-- 自实现 `IGraphServiceHost` 的树用 `WorkflowScopeFactory.Create(Graph, root)` 建 scope，`WorkflowScopeDiagnostics` 才统计得到。
+- 自实现 `IGraphServiceHost` 的树用 `WorkflowScopeFactory.Create(WorkflowScopeKind.Graph, root)` 建 scope，`WorkflowScopeDiagnostics` 才统计得到。
 - 显式 `SetHelper` 换成普通 Helper 后，节点找不到 scope host，转发停止；换成 `ContainerTreeHelper` 会重新从树绑定的 root 取 graph scope。
 
-`VeloxDev.Extensions.Agent` 从同一个 graph scope 取 Agent 侧 seam（工具提供者、校验器、管线阶段、交互 handler、权限 judge、技能来源等），入口 `AgentServiceLookup`；它不新增 scope 种类，会话轮次也不建 run scope。解析表与优先级见 [`VeloxDev.Extensions.Agent/dependency-injection.md`](../VeloxDev.Extensions.Agent/dependency-injection.md)。
+`VeloxDev.Extensions.Agent` 从同一个 graph scope 取 Agent 侧 seam（工具提供者、校验器、管线阶段、交互 handler、权限 judge、技能来源等），入口 `AgentServiceLookup`；它不新增 scope 种类，会话轮次不建 run scope（Agent 启动的编译运行走 `WorkflowRunContext.Create`）。解析表与优先级见 [`VeloxDev.Extensions.Agent/dependency-injection.md`](../VeloxDev.Extensions.Agent/dependency-injection.md)。
 
 ## 快照与 2PC 的默认注册
 
 - `WorkflowApp.GraphServices` / `AddVeloxDev` 的 Graph 默认注册 `IComponentFactory → DefaultComponentFactory`。宿主在 configure 里注册同名契约即覆盖；默认工厂自己再用容器解析组件/helper，也可以只注册类型本身（建议 transient，描述符会多次请求同一类型）。
 - `WorkflowRunContext.Create` 在 run scope 同时解析 `TransactionOptions` 与 `ITransactionStore`。`TransactionOptions.Enabled = true` 且 store 存在才创建 `TransactionCoordinator`；缺一项时 `RuntimeContext.Transactions` 为空、运行保持默认的至少一次。落盘用 `FileTransactionStore`（Execution 包）；测试用 `InMemoryTransactionStore`。
-- 快照 API 收显式 `IComponentFactory`（`WorkflowSnapshotEx.Restore`），不要求容器；容器只是默认工厂的优先来源。
+- 快照还原 API 收显式 `IComponentFactory`（`WorkflowSnapshotRestorer.Restore`），不要求容器；容器只是默认工厂的优先来源。
 
 ## Compile 门面
 
@@ -39,8 +39,8 @@
 
 只有 `Container*Helper` 参与；`TreeHelper<T>` / `NodeHelper<T>` / `SlotHelper<T>` / `LinkHelper<T>` 及其普通子类完全不受影响。
 
-- **事件面**：`ITreeScopeEvents` / `INodeScopeEvents` / `ISlotScopeEvents` / `ILinkScopeEvents` / `IInputScopeHandler`。每个组件只在该家族有 handler 时订阅一个 dispatcher；dispatcher 循环 handler 数组，handler 数增加不增加订阅内存。`Closing` 先解绑，scope 释放后没有回调。
-- **环绕面**：`ITreeScopeHandler` / `INodeScopeHandler` / `ISlotScopeHandler` / `ILinkScopeHandler`。`ReceiveAsync` 用 continuation（`next` 可短路或装饰），其余方法由 `WorkflowScopeChains` 预组合；链在 helper 首次使用时构建，每次调用不做 DI 解析。
+- **事件面**：`ITreeScopeEvents` / `INodeScopeEvents` / `ISlotScopeEvents` / `ILinkScopeEvents` / `IInputScopeHandler`。每个组件只在该家族有 handler 时订阅；dispatcher 循环 handler 数组，handler 数增加不增加订阅内存。`Closing` 先解绑，scope 释放后没有回调。
+- **环绕面**：`ITreeScopeHandler` / `INodeScopeHandler` / `ISlotScopeHandler` / `ILinkScopeHandler`。`ReceiveAsync` 用 continuation（`next` 可短路或装饰），其余方法由 `WorkflowScopeChains` 预组合；链在首次调用时构建，handler 集变化时清空，每次调用不做 DI 解析。
 - **生命周期**：`IWorkflowScopeLifecycleHandler` 的 `Installed` / `Uninstalling` / `Closing` / `CloseAsync` / `Closed` 由四类容器 Helper 调用。scope 变化时旧 handler 先 `Uninstalling`，新 handler 再 `Installed`。
 - **布局**：`IWorkflowLayoutSolver` 从 graph scope 解析，显式 `LayoutSolver` 优先。
 
@@ -51,7 +51,7 @@
 - 一个服务类型只属于一个 scope kind；跨 kind 注册在 `AddVeloxDev` 阶段抛 `InvalidOperationException`。同一 kind 的多次注册 = 一条 handler 链。
 - `IEnumerable<T>` 按元素类型门禁；不可见时返回空数组而不是漏出全部实例。graph-owned 的元素继续向父 graph scope 延迟，run/compile 与树共享同一份。
 - 直接注册到宿主 `IServiceCollection` 的类型不受限，在所有 scope 可见。
-- 容器 Helper 的查找捕获门禁异常并视为未注册，退回标准路径。
+- 容器 Helper 解析 handler 时捕获门禁异常并视为未注册，退回标准路径（`WorkflowScopeHandlers.ResolveList`）。
 
 ## 生命周期不变量
 
@@ -59,15 +59,15 @@
 - scope 释放恰好一次：`CloseAsync` 在子组件 `Closing/CloseAsync/Closed` 结束后释放；`Dispose`/`CloseAsync`/`Uninstall` 幂等。
 - 重绑树时旧 graph scope 先释放，再按新 root 懒建；组件在 `Changed` 后重解析 handler 与 helper。
 - 组件的事件订阅在 `Closing` 解绑；scope 释放后 handler 不会被调用。
-- 树 Helper 替换是 scope 边界：旧 Helper 的 `Uninstall` 把 `IsAttached` 置 false，子组件经 `IContainerScopeParticipant.RebindScope` 解绑；新容器 Helper 的 `Install` 重新绑定全部已挂载组件。换成普通 Helper 则转发停止。
+- 树 Helper 替换是 scope 边界：旧 Helper 的 `Uninstall` 把 `IsAttached` 置 false，scope 变更让子组件解绑；新容器 Helper 的 `Install` 经 `IContainerScopeParticipant.RebindScope` 重新绑定全部已挂载组件。换成普通 Helper 则转发停止。
 - 树在绑定前安装组件：绑定触发的 `Changed` 让组件补解析 handler 与 helper；关闭后再绑定抛 `ObjectDisposedException`。
 
 ## 性能
 
-- 默认 `NodeHelper.ReceiveAsync` 返回缓存的已完成 Task；无 DI 且无 handler 的热路径零分配。
+- 默认 `NodeHelper.ReceiveAsync` 返回缓存的已完成 Task；无 handler 的热路径零分配（DI 绑定树、无 handler 测试）。
 - 有同步 handler 时，链只在首次使用构建；`ReceiveAsync` 1000 次实测 0 字节分配（`RuntimeContext` 类上下文）。
-- `ContainerNodeHelper` 只用引用比较判断 run/compile provider 是否变化；`WorkflowScopeHandlers` 的 run 解析结果按 provider 弱缓存。
-- 每个组件每家族最多一个 dispatcher；无 handler 的家族不订阅。输入路由仍是组件级 relay，订阅内存随组件数增长。
+- `ContainerNodeHelper` 只用引用比较判断 run/compile provider 是否变化；`ContainerTreeHelper.resolvedHandlers` 按 provider 身份弱缓存解析结果。
+- 每个组件每家族最多一组事件订阅；无 handler 的家族不订阅。输入路由仍是组件级 relay，订阅内存随组件数增长。
 
 ## 已知边界
 

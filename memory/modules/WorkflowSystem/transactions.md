@@ -27,7 +27,7 @@ Open → Preparing → Prepared → Committing → Committed
 
 ## 驱动顺序
 
-`DefaultNodeDriver.DriveCoreAsync`：算幂等键 → `BeginAsync`（已提交则 `IsReplay` 直接返回存储产物，不驱节点）→ 压入环境作用域 → gate/节点体 → 干净驱动先 `SetResult` + `CommitAsync`，再 `RegisterOutput` / 观察 / 检查点；失败驱动 `RollbackAsync`。commit 在 `RegisterOutput` 之前，「已提交但检查点未写」的驱动不会留下 `Completed` 记录。
+`DefaultNodeDriver.DriveCoreAsync`：先过 `ExecutionGate`，再算幂等键并进入重试循环；每次尝试 `BeginAsync`（已提交则 `IsReplay` 直接返回存储产物，不驱节点）→ 压入环境作用域 → 节点体；干净驱动先 `SetResult` + `CommitAsync`，再 `RegisterOutput` / 观察 / 检查点；决定点前失败走 `RollbackAsync`。commit 在 `RegisterOutput` 之前，「已提交但检查点未写」的驱动不会留下 `Completed` 记录。
 
 `ITransactionHost` 由 `RuntimeContext` 实现、`BranchRuntimeContext` 转发；`CurrentTransactionId` 是分支本地。
 
@@ -65,4 +65,4 @@ Open → Preparing → Prepared → Committing → Committed
 
 ## 测试
 
-`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/Plan/Transactions/`：契约、driver 顺序、prepare/commit 失败、决定点前后取消、崩溃恢复、replay、重试 id 稳定性、重定向前后、文件 store 原子性与租约、检查点 `TransactionId` 往返、分支上下文转发、无 store 无作用域。Part 3 的 checkpoint/recovery 测试同时钉住 `Published = false` 记录的保留。
+`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/Plan/Transactions/`。

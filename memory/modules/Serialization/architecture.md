@@ -4,20 +4,20 @@
 > 读写器各有同步 / 异步两份：`VeloxJsonReader(.Async).cs`、`VeloxJsonWriter(.Async).cs`、`VeloxJsonSerializer(.Async).cs`。
 > 生成器：`Src/Generators/VeloxDev.Core.Generator/`（`VeloxJson.cs` / `Base/VeloxJsonModel.cs` / `Writers/VeloxJsonCodeWriter.cs`）。
 > 通用 VM 序列化面：`Src/Core/VeloxDev.Core/Serialization/ViewModelSerializer.cs`（命名空间 `VeloxDev.Serialization`）。
-> 工作流领域的两个封装仍在 Extension：`CheckpointEx.cs`、`CompiledGraphEx.cs`。
+> 工作流领域的两个封装在 `Src/Extensions/VeloxDev.Extensions.Execution/`：`CheckpointEx.cs`、`CompiledGraphEx.cs`。
 
 ---
 
-## 一、三层，别记成两层
+## 一、分层与闭世界
 
 | 层 | 在哪 | 是什么 |
 | --- | --- | --- |
-| **引擎** | `Src/Core/VeloxDev.Core/Serialization/` | 手写、**零反射**的 JSON 读写。`VeloxJsonSerializer` 是门面，`VeloxJsonReader` / `VeloxJsonWriter` 是游标 |
-| **代码生成** | `Src/Generators/VeloxDev.Core.Generator/` | 为每个类型编出直写的 reader/writer，产物是**消费者项目里的 C# 文本** |
-| **通用序列化面** | `Src/Core/VeloxDev.Core/Serialization/ViewModelSerializer.cs` | VM 的 `Serialize` / `TryDeserialize` / `Deserialize` / 流 / 字节。**没有引擎逻辑** |
-| **领域封装** | `Src/Extensions/VeloxDev.Extensions.Agent/` | `CheckpointEx`（检查点 + 文件存储）、`CompiledGraphEx`（编译图快照）。它们留在 Extension 是因为它们是**工作流领域**对通用面的预设（与「Core 有没有序列化器」无关） |
+| **引擎** | `Src/Core/VeloxDev.Core/Serialization/` | 手写、零反射的 JSON 读写。`VeloxJsonSerializer` 是门面，`VeloxJsonReader` / `VeloxJsonWriter` 是游标 |
+| **代码生成** | `Src/Generators/VeloxDev.Core.Generator/` | 为每个类型编出直写的 reader/writer，产物是消费者项目里的 C# 文本 |
+| **通用序列化面** | `Src/Core/VeloxDev.Core/Serialization/ViewModelSerializer.cs` | VM 的 `Serialize` / `TryDeserialize` / `Deserialize` / 流 / 字节；没有引擎逻辑 |
+| **领域封装** | `Src/Extensions/VeloxDev.Extensions.Execution/` | `CheckpointEx`（检查点 + 文件存储）、`CompiledGraphEx`（编译图快照） |
 
-引擎**不在生成器里**——生成器只产出调用它的代码。要改行为先判断改的是哪一层；改错层的后果是 Debug 通过、Release 不变（见 §五）。
+生成器只产出**调用引擎**的代码；改行为先判断改的是哪一层。
 
 ### 闭世界：什么类型进得了文档
 
@@ -25,302 +25,152 @@
 
 `[Archivable(typeof(A), typeof(B))]` 把点名到的类型直接当根收进来（可链式；去重靠 `included`；发不出条目的报 `VELOX_JSON_ARCH001` 而不是静默丢掉）。
 
-引擎里**没有反射、也没有兜底**（`VeloxJsonSerializer` 的 remarks 写着这句）。进不了闭世界的类型写它会抛 `MissingWriter`，错误信息自己说明原因。
+引擎里**没有反射、也没有兜底**（`VeloxJsonSerializer` 的 remarks）。进不了闭世界的类型写它会抛 `MissingWriter`，错误信息说明原因。
 
-⚠ **这个闭世界与 AI 的 `AIContextTree` 闭世界不是同一个，条件互不蕴含。** 工具面有若干处是「模型给 JSON、宿主按类型名读回来」，那些地方**两个闭世界都得成立**：类型要能被 `AgentTypeResolver` 解开（AI 侧），也要有生成的 reader（本侧）。`ISlotProvider` 这类普通类**必须自己带 `[Archivable]`** —— 它不是组件、也不是 `[VeloxProperty]` 持有者，别处提到它不算。清单与守卫见 [`AI/architecture.md`](../AI/architecture.md) §七·五。
+⚠ **这个闭世界与 AI 的 `AIContextTree` 闭世界不是同一个，条件互不蕴含。** 工具面有若干处是「模型给 JSON、宿主按类型名读回来」，那些地方两个闭世界都得成立：类型要能被 `AgentTypeResolver` 解开，也要有生成的 reader。实现 `ISlotProvider` 的普通类（如 `Examples/Workflow/Common/Lib/ViewModels/Workflow/PythonPortProvider.cs`）**必须自己带 `[Archivable]`**；清单与守卫见 [`AI/architecture.md`](../AI/architecture.md) §七·五。
 
 ### 收录面比「沿成员声明类型」宽三条
 
 三条都在 `Base/VeloxJsonModel.cs` 的 `Build` 里：
 
-1. **派生类向下展开。** 收一个类型时，本程序集里派生 / 实现它的类型一并收：声明成基类、装的却是派生类时，`$type` 写的是**派生类**（`WriteStartObject` 只在运行期类型 ≠ 声明类型时才写 `$type`）。实现是一张预建的祖先索引 `BuildFamilyIndex`（键是「自己 + 基类链 + 全部接口」，跳过 `object`），查一次就拿到**传递**的派生类，不必 BFS。具体基类也展开，接口键的字典同样由此修好。
-2. **字典的键与值同等。** `Reachable` 现在交出 `KeyType`（`Classify` 的第四个返回值，`VeloxJsonMember.KeyType`）。非接口键写成字符串、**不经读写器**，所以这一步对它没有影响；**接口键**写成键对象的引用 id，那个对象得在文档里别处以完整对象出现过 —— 实现类没有条目，引用就是死的。
-3. **根形状开放泛型上的约束。** 开放泛型宿主自己发不出条目（条目只发给封闭实例），但 `where T : X` 里的 X 就是「T 能装什么」的答案，所以 X 及其一族被收进来。只认**带根标记**的宿主（`RootReason`），免得把无关泛型工具类的约束也拉进闭世界。**封闭实例不需要这一条**：Roslyn 在 `Foo<Dog>` 上取成员时 T 已经被替换成 `Dog`，闭包本来就收得到。
+1. **派生类向下展开。** 收一个类型时，本程序集里派生 / 实现它的类型一并收。声明成基类、装的却是派生类时，`$type` 写的是派生类（`WriteStartObject` 只在运行期类型 ≠ 声明类型时写 `$type`）。实现是预建的祖先索引 `BuildFamilyIndex`（键是「自己 + 基类链 + 全部接口」，跳过 `object`），查一次就拿到传递的派生类。具体基类也展开。
+2. **字典的键与值同等。** `Reachable` 交出 `KeyType`（`Classify` 的第四个返回值，`VeloxJsonMember.KeyType`）。非接口键写成字符串、不经读写器；接口键写成键对象的引用 id，键对象必须在文档里别处以完整对象出现过。
+3. **根形状开放泛型上的约束。** 开放泛型宿主自己发不出条目，但 `where T : X` 里的 X 及其一族被收进来。只认带根标记的宿主（`RootReason`）。封闭实例不需要这一条：Roslyn 在 `Foo<Dog>` 上取成员时 T 已被替换成 `Dog`，闭包本来就收得到。
 
-两条新诊断。`VELOX_JSON_GENERIC001`（Warning）报「类型参数没有能落成类 / 接口的约束」（无约束，或只有 `class` / `struct` / `new()` / `object` / `ValueType`）。
+两条诊断都在 `Diagnostics.cs`、都进了 `AnalyzerReleases.Unshipped.md`：
 
-`VELOX_JSON_INCLUDE001`（**Info**）只报**没有声明点名过、由向下展开带进来的**那一类：根、成员的直接声明类型、`[Archivable]` 点名的、类型参数的约束，全都写在源码上，逐条报出来只是复述。**这个窄口径的理由**：生成器按 TFM 各跑一次，逐条报会变成 `TFM 数 × 类型数` 条重复信息。**全量清单**（含 `$type` 名）写在生成文件的**文件头注释**里，那是「查全」的出口。
-
-两者都在 `Diagnostics.cs`，都进了 `AnalyzerReleases.Unshipped.md`。
+- `VELOX_JSON_GENERIC001`（Warning）报类型参数没有能落成类 / 接口的约束（无约束，或只有 `class` / `struct` / `new()` / `object` / `ValueType`）。
+- `VELOX_JSON_INCLUDE001`（Info）只报没有声明点名过、由向下展开带进来的类型：根、成员的直接声明类型、`[Archivable]` 点名的、类型参数的约束都不逐一报。全量清单（含 `$type` 名）写在生成文件的文件头注释里。
 
 **没有公开无参构造的类型**：`SelectActivation` 选一个 public 构造器（多个时优先纯赋值，否则第一个）或一个非 public 无参构造；`Create()` 用 `Activator` 以构造参数默认值（或 `nonPublic: true`）激活。读侧两段式：各成员先读进局部变量，再按构造器赋值顺序优先回填它初始化过的可写成员，其余成员随后。构造器不是纯赋值时报 `VELOX_JSON_CTOR003`（Warning），多个 public 构造器报 `VELOX_JSON_CTOR002`；没有可用构造路径才保持 `NotSupportedException`（`VELOX_JSON_CTOR001` Info）。见 [pitfalls.md](pitfalls.md) §四·一。
 
-### 同一个封闭泛型，可能被两个程序集各注册一次（归属由调用方**说出**）
+### 同一个封闭泛型，可能被两个程序集各注册一次（归属由调用方说出）
 
-跨程序集的条目**分两种，只有一种会重复**：
+跨程序集的条目分两种，只有一种会重复：
 
-- **非泛型类型只有声明方能发**（`Base/VeloxJsonModel.cs` 的 `IsWritableType`，判据是 `DeclaredIn`）—— 消费方走到它也只是运行期去注册表里查声明方已经登记好的那份，自己不注册。不会重复。
-- **封闭泛型两边都可能发**：`SlotEnumerator<>` 的定义在 Core，而 `SlotEnumerator<Demo.ViewModels.SlotViewModel>` 只有见过它的 Lib 命名得出来；反过来 Core 也发得出 `SlotEnumerator<SlotDefaultViewModel>`。当实参对两边都可见时，同一个 `Type` 就会两次到达注册处。**声明方先生成时**会在生成文件顶部写出 `[assembly: VeloxJsonGeneratedType(typeof(...))]`（只含声明在本程序集、外部可见的封闭泛型）；消费方生成器的 `ReadGeneratedTypes` 读取引用程序集的这组标记，`Take` 遇到已标记的外部封闭泛型时跳过条目。声明方未生成该实例（无标记）时，消费方仍生成；此时运行期归属规则保底。
+- **非泛型类型只有声明方能发**（`Base/VeloxJsonModel.cs` 的 `IsWritableType`，判据是 `DeclaredIn`）—— 消费方走到它时只运行期去注册表查声明方已登记的那份，不自己注册。
+- **封闭泛型两边都可能发**：`SlotEnumerator<>` 定义在 Core，`SlotEnumerator<Demo.ViewModels.SlotViewModel>` 只有见过它的 Lib 命名得出来；`SlotEnumerator<SlotDefaultViewModel>` Core 也发得出。当实参对两边都可见时，同一个 `Type` 会两次到达注册处。声明方先生成时在生成文件顶部写出 `[assembly: VeloxJsonGeneratedType(typeof(...))]`（只含声明在本程序集、外部可见的封闭泛型）；消费方的 `ReadGeneratedTypes` 读取引用程序集的标记，`Take` 遇到已标记的外部封闭泛型时跳过条目。
 
-注册处因此有一条**归属规则**（`VeloxJsonRegistry.cs`）：**声明方的注册永远写得上；消费方只在还没有条目时写得上**。`VeloxJsonRegistry.Register(VeloxJsonTypeRegistration[], VeloxJsonContainerRegistration[])` 是唯一注册入口，每个 `VeloxJsonTypeRegistration` 带 `DeclaresType` 标志；生成的 `[ModuleInitializer]` 整个程序集一次加锁、一次快照复制、一次发布。逐条套用归属规则，名称与容器工厂重复时写入同一值。
+注册处（`VeloxJsonRegistry.cs`）的归属规则：**声明方的注册永远写得上；消费方只在还没有条目时写得上**。`VeloxJsonRegistry.Register(VeloxJsonTypeRegistration[], VeloxJsonContainerRegistration[])` 是公共注册入口，每个 `VeloxJsonTypeRegistration` 带 `DeclaresType` 标志；生成的 `[ModuleInitializer]` 整个程序集一次加锁、一次快照复制、一次发布。逐条套用归属规则，名称与容器工厂重复时写入同一值（它们没有归属标志）。
 
-**为什么必须说出来**：从 `implementation.GetType().Assembly == type.Assembly` 推断没有东西强制；读写器类一旦发到公共程序集，判断就静默反向，且没有测试会红。
-
-**为什么不是「先到先得」**：消费方通过别的程序集看这个类型，产物是**窄的那一份** —— `IsReachableFromGeneratedCode` 排除外程序集的 `internal` 成员与回调；而 `[ModuleInitializer]` 跨程序集的执行顺序不保证，先到先得会随机选中窄的那份，症状是**静默少成员、少回调**。
-
-**这条事实在生成器里只算一处**：`VeloxJsonModel.DeclaredIn(symbol, assembly)` —— `IsWritableType`（够不够格进闭世界）与新加的 `VeloxJsonType.DeclaredHere`（谁是声明方）共用它，写两遍就会漂。`Writers/VeloxJsonCodeWriter.cs` 的注册块把它转成 `declaresType: true/false` 发出去。
-
-**两半各有守卫**：`RegistryOwnershipTests` 钉规则（声明方覆盖、消费方不覆盖、消费方在无人认领时能写上、批量入口同规则），`RegistrationOwnershipEmissionTests` 钉**产物里的批量注册与归属 flag、声明方标记、消费方跳过已标记封闭泛型** —— 走 `GeneratorProbe` 拿生成文本与内存引用程序集验证。
-
-名称与容器工厂没有归属标志：名字由类型自身的程序集与实参拼出，工厂是同一个构造表达式，重复写的就是同一份。
+- 不能「先到先得」：消费方看到的是窄的那一份（`IsReachableFromGeneratedCode` 排除外程序集的 `internal` 成员与回调），而 `[ModuleInitializer]` 跨程序集顺序不保证，先到先得会随机选中窄的产物，症状是静默少成员、少回调。
+- `VeloxJsonModel.DeclaredIn(symbol, assembly)` 同时供 `IsWritableType` 与 `VeloxJsonType.DeclaredHere` 使用；`Writers/VeloxJsonCodeWriter.cs` 的注册块把它变成 `declaresType: true/false`。
+- 守卫：`RegistryOwnershipTests`（声明方覆盖、消费方不覆盖、无人认领时可写、批量入口同规则），`RegistrationOwnershipEmissionTests`（走 `GeneratorProbe` 验证批量注册、归属 flag、声明方标记、消费方跳过已标记封闭泛型）。
 
 > ⚠ **生成物与 Core 必须同版本**：批量注册入口、注册类型与 `VeloxJsonGeneratedTypeAttribute` 在 Core 定义；旧 `.g.cs` 仍兼容单条注册方法，新 `.g.cs` 依赖新 Core。耦合在 [extension.md](extension.md) §二 的联动清单里。
 
-### 闭世界里的第二个开关：成员不只有默认规则
+### 成员规则
 
 类型进了闭世界之后，「哪些成员进文档」由三条规则决定：默认规则（public 且 public setter 的属性、按声明顺序、加上 `[VeloxProperty]` 提升出来的）、成员级 `[Archive(ArchiveOptions, object?)]`、以及 .NET 自带的 `[JsonIgnore]`。
 
-五个选项 `KeepProperty` / `KeepField` / `IgnoreField` / `ReName` / `EnumName` 都**只动它标的那一个成员**，不重排、不改其余成员的取舍 —— 顺序是逐字节契约。生成器把「文档里的名字」与「CLR 成员名」拆成 `VeloxJsonMember.DocumentName` 与 `.Name`，`ReName` 与只写得出去的成员都靠这两个字段区分；`WriteCondition`（条件写出）、`IsRequired`（必填）、`IsEnumName`（枚举写名字）是同一条路上的另外三个开关。**`IgnoreField` 对属性与字段都生效**（不只是字段）：`RuntimeContext` 的宿主能力属性（`Transactions` / `LogWriter` / `RetryPolicy` 等）和 `SubAgentTree` 的 UI 字段都用它排除 —— 它们不是文档状态；没有成员的根类型也不会再生成条目，构造器分析随之跳过。
+`ArchiveOptions` 的 `KeepProperty` / `KeepField` / `IgnoreField` / `ReName` / `EnumName` 都只动它标的那一个成员，不重排、不改其余成员的取舍 —— 顺序是逐字节契约。生成器把「文档里的名字」与「CLR 成员名」拆成 `VeloxJsonMember.DocumentName` 与 `.Name`；`WriteCondition`（条件写出）、`IsRequired`（必填）、`IsEnumName`（枚举写名字）是同一路上的另外三个开关。`IgnoreField` 对属性与字段都生效：`RuntimeContext` 的宿主能力属性（`Transactions` / `LogWriter` / `RetryPolicy` 等）和 `SubAgentTreeNodeViewModel`（`Src/Extensions/VeloxDev.Extensions.Agent/Agent/SubAgents/SubAgentTreeViewModel.cs`）的 UI 字段都用它排除；没有成员的根类型不生成条目，构造器分析随之跳过。
 
-**必填**有两个同义的口子：C# 的 `required` 与 STJ 的 `[JsonRequired]`。生成的工厂因此要为它们写对象初始化器（`new T() { X = default! }` —— 只写 `new T()` 编不过），而生成的 reader 读完会核对每个必填成员到没到，缺了就抛。判定与初始化器在 `Base/RequiredMembers.cs`，AIContextTree 生成器共用同一份。
+**必填**有两个口子：C# 的 `required` 与 STJ 的 `[JsonRequired]`。生成的工厂为必填成员写对象初始化器（`new T() { X = default! }`），生成的 reader 读完核对每个必填成员到没到，缺了就抛。判定与初始化器在 `Base/RequiredMembers.cs`，AIContextTree 生成器共用同一份。必填与「排除」「条件写出」互斥，组合时生成器报错。
 
-`[JsonIgnore]` 按它本来的意思被认下来：`Always` = 排除该成员，`Never` = 显式放行，`WhenWritingNull` / `WhenWritingDefault` = **条件写出**（`VeloxJsonMember.WriteCondition`，写侧发一条守卫，读侧不必配合）。它的 `Condition` **按名字判、不按数值** —— 理由见 [pitfalls.md](pitfalls.md) §七。
+`[JsonIgnore]` 按原本语义被认下来：`Always` = 排除，`Never` = 显式放行，`WhenWritingNull` / `WhenWritingDefault` = 条件写出（`VeloxJsonMember.WriteCondition`，写侧发守卫，读侧不配合）。它的 `Condition` 按名字判、不按数值 —— 见 [pitfalls.md](pitfalls.md) §六。
 
 **生命周期钩子是 BCL 那四个特性**（`[OnSerializing]` / `[OnSerialized]` / `[OnDeserializing]` / `[OnDeserialized]`），生成器沿基类链先基后派生地调，带 `StreamingContext` 的传 `default`。
 
 ---
 
-## 二、热路径上的三个结构事实
+## 二、热路径与同步 / 异步两条链
 
-1. **注册表读取无锁。** 五张表收在一个不可变 `Snapshot` 里，用 `private static volatile Snapshot _snapshot`（`VeloxJsonRegistry.cs`）发布；注册在 `Gate` 内造新快照再换，**五个查询方法一把锁都不拿**。查询在每一步都发生（写：`WriterFor` 每个值一次、`NameOf` 每个类型不符一次；读：`TypeOf` + `ReaderFor` 每个对象各一次）—— 用全局锁就是每节点的固定开销。
-2. **成员名不落成字符串。** 生成器发出的是 `while (reader.NextMember())` + `reader.MemberNameEquals("字面量")` 的 `if/else if` 链（`Writers/VeloxJsonCodeWriter.cs` 的 `NextMember` 派发），名字在原文上就地比对（`VeloxJsonReader.NextMember` 的 `_memberHeld = true`、`VeloxJsonReader.MemberNameEquals`）。3. **转义拼法只有一份。** 在 `VeloxJsonText.EscapeSequence`（`VeloxJsonText.cs`）—— 归档写入器与 JSON 树都从它取。**没有转义字符的字符串整串一次写出**。
+三个结构事实：
 
----
+1. **注册表读取无锁。** 五张表收在一个不可变 `Snapshot` 里，用 `private static volatile Snapshot _snapshot`（`VeloxJsonRegistry.cs`）发布；注册在 `Gate` 内造新快照再换，查询方法一把锁都不拿。
+2. **成员名不落成字符串。** 生成器发出 `while (reader.NextMember())` + `reader.MemberNameEquals("字面量")` 的 `if/else if` 链（`Writers/VeloxJsonCodeWriter.cs` 的 `NextMember` 派发），名字在原文上就地比对（`VeloxJsonReader.NextMember` 的 `_memberHeld = true`、`VeloxJsonReader.MemberNameEquals`）。
+3. **转义拼法只有一份。** 在 `VeloxJsonText.EscapeSequence`（`VeloxJsonText.cs`）—— 归档写入器与 JSON 树都从它取。没有转义字符的字符串整串一次写出。
 
-## 二·五、同步面与异步面是**两套**，不是一套加了 await
+读写两侧各有两条完整链路：同步的（`VeloxJsonReader.cs` / `VeloxJsonWriter.cs`）与异步的（`VeloxJsonReader.Async.cs` / `VeloxJsonWriter.Async.cs`）。生成器为每个类型同时产出 `Read`/`ReadAsync` 与 `Write`/`WriteAsync`；内存内那条路（`Serialize()` / `Deserialize<T>(string)`）不发生 I/O。两条路必须同义，守卫是 `VeloxJsonStreamingTests`：同一批语料在两条路各跑一遍。读写各有一对「手写抄的」标量表（`TryWriteScalar(.Async)` / `TryReadScalar(.Async)`），没有东西强制同步，守卫是 `ShapeRoundTripTests.TheTwoChains_SpellEveryScalarTheSameWay` 与 `ElementScalarRoundTripTests`（集合元素才走得到读表）—— 见 [pitfalls.md](pitfalls.md) §八。
 
-读写两侧各有两条完整链路：同步的（`VeloxJsonReader.cs` / `VeloxJsonWriter.cs`）与异步的
-（`VeloxJsonReader.Async.cs` / `VeloxJsonWriter.Async.cs`）。生成器为每个类型**同时产出**
-`Read`/`ReadAsync` 与 `Write`/`WriteAsync`。
-
-**为什么不合并**：合并要让每个 token 都穿过一层状态机，而内存内那条路（`Serialize()` / `Deserialize<T>(string)`，7 个平台 demo 走的那条）**永远不发生 I/O**，穿状态机是纯亏。
-
-**代价与纪律**：产物大约翻倍，而且两条路**必须同义**。守卫是 `VeloxJsonStreamingTests` ——
-同一批语料（四份黄金文件、分块 1..64、缓冲区 1..16）在**两条路各跑一遍**。改一条链路就得改另一条。
-
-**读写各有一对「手写抄的」标量表**（`TryWriteScalar(.Async)` / `TryReadScalar(.Async)`），没有任何东西强制同步那份与异步那份一致。写侧的守卫是 `ShapeRoundTripTests.TheTwoChains_SpellEveryScalarTheSameWay`，读侧是 `ElementScalarRoundTripTests`（集合元素才走得到读表）—— 见 [pitfalls.md](pitfalls.md) §八。
-
-⚠ **语料跑两条路 ≠ 两条路对称**：`VeloxJsonStreamingTests` 只保证两边对**语料里有的形状**给同一个答案。语料没有的东西（字符串转义、容器套容器、`object` 成员、接口键的 map），两边可以悄悄不同，见 [pitfalls.md](pitfalls.md) §十。
+⚠ **语料跑两条路 ≠ 两条路对称**：`VeloxJsonStreamingTests` 只保证两边对语料里有的形状给同一个答案。语料没有的东西（字符串转义、容器套容器、`object` 成员、接口键的 map）两边可以悄悄不同，见 [pitfalls.md](pitfalls.md) §十。
 
 四条不显眼但必须守的规矩：
 
-- **异步方法不能有 `out`**（CS1988）。`BeginObjectAsync` 因此返回 `(bool Opened, int ReferenceId,
-  string? TypeName)`，`PeekCodeAsync` 用 `-1` 表示文档结束。同步面保留 `out`。
-- **写侧缓冲只给异步面。** 同步写入器**不**缓冲，仍然直接写进 `TextWriter`。给同步面加缓冲会改变字符到达输出的**时机**，而那是对直接使用 `VeloxJsonWriter` 的调用方可见的行为。异步面有内部缓冲，收尾必须 `CompleteAsync()`。
-- **`Task` 而不是 `ValueTask`**：`ValueTask` 在 netstandard2.0/net461 上不在框架里，用它就得让生成产物
-  随 TFM 变化 —— 而生成器跑在消费者的编译里，判断不了 TFM。
-- **`FileCheckpointStore` 的落盘是流式的**：同目录临时文件直接接收 `VeloxJsonSerializer.WriteTo(stream, …)`，
-  不先拼整份 string/byte[]，`Flush(true)` 后替换目标；读取同样从 `FileStream` 流式反序列化，读者以
-  `FileShare.ReadWrite | FileShare.Delete` 打开并重试替换窗口。损坏的非空文件抛 `InvalidDataException`，
-  缺失/空文件才返回 `null`；缺失但 `.lock` 已存在时先等锁复查同一窗口（`CheckpointEx.cs`）。
-- **保存默认同步、可 opt-in 线程池**：默认在调用线程上流式同步写（最低分配）；`new FileCheckpointStore(path, offloadWrites: true)`
-  在门下用 store 自有的 `ArrayPool<byte>` 缓冲同步序列化，再 `Task.Run` 写盘；UI 线程不被序列化/fsync 堵住，
-  缓冲跨保存复用，10k 条目稳态约 37 B/entry（与同步流式同量级）。`VeloxJsonSerializer.WriteToAsync`
-  本身是异步的，但 async 写对每 token 分配，10k 条目约 21.6 MB，未采用。
-- **`ExecutionCheckpoint.FormatVersion` 当前为 1**：缺失（旧文档读成 `0`）按当前格式接受并在读入时归一化；
-  `> 1` 或 `< 0` 抛 `InvalidDataException`（`CheckpointEx.EnsureSupported`）。新增成员先判断能否在不提版本的前提下读旧文档。
-- **run 归属与跨进程锁**：`ExecutionCheckpoint.RunId` 由引擎赋值；store 可带 expected run id，首次保存原子写
-  `<path>.run` sidecar，`<path>.lock` 在每次 Save/Load 期间以 `FileShare.None` 持有（默认 5 s 可配置超时）。
-  同一路径上不同 run 的保存/加载被拒绝；同一 run 的并发由锁串行。expected-id store 接受无 `RunId` 的旧检查点并归一化。
+- **异步方法不能有 `out`**（CS1988）。`BeginObjectAsync` 因此返回 `(bool Opened, int ReferenceId, string? TypeName)`，`PeekCodeAsync` 用 `-1` 表示文档结束。同步面保留 `out`。
+- **写侧缓冲只给异步面。** 同步写入器不缓冲，直接写进 `TextWriter`；异步面有内部缓冲，收尾必须 `CompleteAsync()`。
+- **`Task` 而不是 `ValueTask`**：`ValueTask` 在 netstandard2.0/net461 上不在框架里，用它就得让生成产物随 TFM 变化，而生成器判断不了消费者的 TFM。
+- **`FileCheckpointStore` 的落盘是流式的**（`CheckpointEx.cs`）：同目录临时文件直接接收 `VeloxJsonSerializer.WriteTo(stream, …)`，不先拼整份 string/byte[]，`Flush(true)` 后替换目标；读取同样从 `FileStream` 流式反序列化，读者以 `FileShare.ReadWrite | FileShare.Delete` 打开并重试替换窗口。损坏的非空文件抛 `InvalidDataException`，缺失/空文件才返回 `null`；缺失但 `.lock` 已存在时先等锁复查同一窗口。
+- **保存默认同步、可 opt-in 线程池**：默认在调用线程上流式同步写；`new FileCheckpointStore(path, offloadWrites: true)` 在门下用 store 自有的 `ArrayPool<byte>` 缓冲（`PooledBufferStream`）同步序列化，再 `Task.Run` 写盘；缓冲跨保存复用。`VeloxJsonSerializer.WriteToAsync` 对每 token 分配，未采用为 store 的默认写路径。
+- **`ExecutionCheckpoint.CurrentFormatVersion` 为 3**：`FormatVersion < 0` 或 `> CurrentFormatVersion` 抛 `InvalidDataException`（`CheckpointEx.EnsureSupported`）；缺失（旧文档读成 `0`）按当前格式接受，`CheckpointEx` 读入时把 `FormatVersion` 归一化为当前值。v1 文档只对 PNFJ 接受；`ExecutionCheckpoint.UpgradeToV3` 迁移扁平 `LoopIterations` → `RegionIterations`，并在 `NodeExecutions` 为空时按 `ActivationStates` + `Outputs` 合成（`GeneralGraphExecutor.Restore` / `TransactionRecovery`）。
+- **run 归属与跨进程锁**：`ExecutionCheckpoint.RunId` 由引擎赋值；store 可带 expected run id，首次保存原子写 `<path>.run` sidecar，`<path>.lock` 在每次 Save/Load 期间以 `FileShare.None` 持有（默认 5 s 可配置超时，`DefaultLockTimeout`）。同一路径上不同 run 的保存/加载被拒绝；同一 run 的并发由 `_gate` 串行；expected-id store 接受无 `RunId` 的旧检查点并归一化。
 
 ---
 
-## 三、逐字节契约（以及两道闸强度不同）
+## 三、逐字节契约
 
-**写入口默认 compact**：`VeloxJsonSerializer.Serialize` / `WriteTo*` 与 `ViewModelSerializer.Serialize*` 的 `indented` 默认是 `false`；`SerializationOptions.Create().WithIndented()` / `indented: true` 才排版。黄金文件仍是排版版，逐字节测试显式请求排版输出。
+**写入口默认 compact**：`VeloxJsonSerializer.Serialize` / `WriteTo*` 与 `ViewModelSerializer.Serialize*` 的 `indented` 默认是 `false`；`SerializationOptions.Create().WithIndented()` / `indented: true` 才排版。`CheckpointEx.SerializeCheckpoint` 固定 `indented: true`。黄金文件仍是排版版，逐字节测试显式请求排版输出。
 
 冻结文档在 `Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Serialization/Golden/*.json`。**任何改动都不得让它们差一个字节。**
 
-两道闸，**强度不一样**，这是最容易误判的地方：
-
 | 闸 | 位置 | 比法 |
 | --- | --- | --- |
-| **强** | `SerializationGoldenTests.cs` 的 `Assert.AreEqual(File.ReadAllText(...))` | `File.ReadAllText` **精确**比较，不归一化 |
+| **强** | `SerializationGoldenTests.cs` 的 `Assert.AreEqual(File.ReadAllText(...))` | `File.ReadAllText` 精确比较，不归一化 |
 | 弱 | `VeloxJsonSerializerTests.cs` 的 `Replace("\r\n", "\n")` 归一化 | 先把 `\r\n` 归一化成 `\n` 再比 |
 
-> ⚠ **换行必须写 `Environment.NewLine`**（`VeloxJsonWriter.NewLine`）。
-> 黄金文件在**索引里是 LF、工作区里是 CRLF**（`.gitattributes` 为 `* text=auto`），所以「写 `Environment.NewLine`」是**唯一**能同时过两道闸的写法。
-> **把 `Environment.NewLine` 硬编码成 `"\n"` 会在弱闸上通过、在强闸上失败。**
+> ⚠ **换行必须写 `Environment.NewLine`**（`VeloxJsonWriter.NewLine`）。黄金文件在索引里是 LF、工作区里是 CRLF（`.gitattributes` 为 `* text=auto`），这是能同时过两道闸的写法。把 `Environment.NewLine` 硬编码成 `"\n"` 会在弱闸通过、强闸失败。
 
-同一族里另外几条：`$id`/`$type` 必须是对象的**前两个成员**；`$type` 的值是注册表的**键**（`Namespace.Type, AssemblyName`，泛型再带上每个类型实参 —— 见 [pitfalls.md](pitfalls.md) §五·五）；重复对象写 `{"$ref":"n"}`；double 用最短往返且整数值补 `.0`；NaN/±Infinity 写成字符串；枚举写底层整数；非 ASCII **不转义**；空容器写 `{}`/`[]`。
+同一族里另外几条：`$id`/`$type` 必须是对象的前两个成员；`$type` 的值是注册表的键（`Namespace.Type, AssemblyName`，泛型再带上每个类型实参 —— 见 [pitfalls.md](pitfalls.md) §五·五）；重复对象写 `{"$ref":"n"}`；double 用最短往返且整数值补 `.0`；NaN/±Infinity 写成字符串；枚举写底层整数；非 ASCII 不转义；空容器写 `{}`/`[]`。
 
-### 陷阱：`$id` 的值是**带引号的字符串**
+### `$id` 的值是带引号的字符串
 
-`VeloxJsonWriter.WriteStartObject` 用 `WriteString(...)` 写 `$id`（`VeloxJsonWriter.cs`），所以文档里是 `"$id": "1"` 而不是 `"$id": 1`。
-读侧 `ReadReferenceId`（`VeloxJsonReader.ReadReferenceId`）两种都认。
+`VeloxJsonWriter.WriteStartObject` 用 `WriteString(...)` 写 `$id`（`VeloxJsonWriter.cs`）；文档里是 `"$id": "1"` 而不是 `"$id": 1`。读侧 `ReadReferenceId`（`VeloxJsonReader.ReadReferenceId`）两种都认。
 
-### 幂等测试
-
-`SerializationIdempotenceTests.cs` 断言 `write(read(golden)) == golden`。
-黄金测试只钉 `write(read model)`；**读回来对象图变了**这类回归只有幂等测试看得见。它读**原文**（不归一化），所以顺带钉住了换行。
+`SerializationIdempotenceTests.cs` 断言 `write(read(golden)) == golden`，读原文、不归一化。黄金测试只钉 `write(read model)`；读回来对象图变了这类回归只有幂等测试看得见。
 
 ---
 
-## 四、性能
+## 四、性能基准
 
 基准在 `Src/Test/Benchmarks/VeloxDev.Serialization.Benchmarks/`（跑法见 `Src/Test/README.md`）。
 
-**工具的形状**：两个基准类共享 `Scales.cs` 里的四档当量 —— 小 100 / 中 1 000 / 大 10 000 / 超大 30 000 个节点。**默认四档全跑**，`--scale N` 收窄到一档；档位走 `[ParamsSource]` 而不是 `[Params]`，因为后者是编译期常量，会让每次改动都为最慢的一档付钱。`SerializationBenchmarks` 只量归档自己（回归用），`ComparisonBenchmarks` 让**同一个对象图**过归档 / System.Text.Json / Newtonsoft（三家都开引用保留）。**一条命令跑完并留一份 Markdown 报告**到 OS 临时目录 `%TEMP%/VeloxDev.Benchmarks/serialization/serialization-performance.md`。**报告 = 每个当量一张表 + 一处自校 + 一章行为说明**：环境一张；每个当量的表**一行一个序列化器**，**耗时与存储同表**（写/读各自的耗时与分配，加文档字符数），**本仓库那行加粗**，括号里是相对本仓库同方向的倍数；表后是**自校**（同一个归档写被两个类各量一次，两者之差就是这一档的噪声，结论见 §四·二）。
+**工具的形状**：两个基准类共享 `Scales.cs` 的四档当量 —— 小 100 / 中 1 000 / 大 10 000 / 超大 30 000 个节点；默认四档全跑，`--scale N` 收窄到一档。档位走 `[ParamsSource]`，不用 `[Params]`。`SerializationBenchmarks` 只量归档自己（回归用），`ComparisonBenchmarks` 让同一个对象图过归档 / System.Text.Json / Newtonsoft（三家都开引用保留）。一条命令跑完并留 Markdown 报告到 `%TEMP%/VeloxDev.Benchmarks/serialization/serialization-performance.md`。报告由 `PerformanceReport.cs` 从 BenchmarkDotNet 的结构化结果生成，不解析控制台输出；分配指标键是 `Allocated Memory`。
 
-**尾章是《归档序列化 · 行为与支持》**：分节讲这套序列化本身 —— 收录条件（含 §一·一 那三条扩展）、写读 API、选项、成员规则、`[Archive]` 五个选项、`[JsonIgnore]` / 必填、生命周期钩子、容器与键、泛型、拼写契约、失败形态、诊断、领域封装，**以用例代码为主、每节只讲关键结论**。它写在 `PerformanceReport.cs` 的常量 `Surface` 里，与某一次测量的数字无关；换行要做归一化（raw string 带的是源文件的换行符，其余行走 `AppendLine`）。
+报告里每个当量一行一个序列化器，耗时与存储同表；表后是自校（同一个归档写被两个类各量一次，两者之差就是这一档的噪声），并给出每一侧的 IQR。**耗时取中位数**，不取均值；每格按本档噪声标「噪声内」。噪声是当次读数精度，不能沿用上一次运行；换一次运行比加迭代次数更能缩小漂移。完整结论在 `PerformanceReport.Surface` 常量（§十二「与别家序列化器的边界」是 [pitfalls.md](pitfalls.md) §九同批事实的读者版）。
 
-**读数精度是报告的一部分**，三条一起才成立：
+- **产物必须落在 OS 临时目录**：`BenchmarkArtifacts` 解析到 `%TEMP%/VeloxDev.Benchmarks/<工程>/`，`BenchmarkConfig` 用 `WithArtifactsPath` 钉住；报告写同一处。
+- **`超大` 停在 30 000 是有意的**：Newtonsoft 在 1 000 节点上单次操作就分配约 50 MB，再上一个数量级量到的是 GC。
+- **入口不能把空参数交给 `BenchmarkSwitcher`**：它会进交互式选择，无人应答就什么也不跑、还不报错（报告为空）。空参数走 `BenchmarkRunner.Run([两个类])`。
+- **一次全量跑是分钟级**：BDN 每用例 jitting + pilot + warmup + actual 约 10 次真实操作；调参用 `--scale N --filter`。语料按档缓存（`Corpus.Shared`）。
+- **基准以 `-c Debug -p:Optimize=true` 构建、用 `InProcessEmitToolchain` 运行**（`BenchmarkConfig.cs`，`3 warmup + 15 iterations`）；`-t:Rebuild` 是必需的，增量构建会留下 `dotnet test` 构出的未优化 DLL，BDN 拒绝且只把原因写进 `%TEMP%/VeloxDev.Benchmarks/<工程>/BenchmarkRun-*.log`，命令行不报错，报告照常生成但结果为空。`dotnet run` 会再构建一次把优化冲掉，直接执行 `bin/Debug/net10.0/` 下的产物。
+- **量基准时不要在机器上做别的事**（同跑 demo 或重建会污染读数）。
+- **语料 `Corpus.BuildTree` 不覆盖新特性**（条件写出、`EnumName`、必填、数组）；它量的是既有文档那条路。它也**不覆盖接口键字典 `LinksMap`**：树用的是 `NodeDefaultViewModel` / `SlotDefaultViewModel`，只有 `SlotEnumerator.ConnectSlots` 会填 `LinksMap`，黄金文件 `tree.json` 同样写着 `"LinksMap": {}`。要补这一维会让 STJ 需要转换器（它的字典键必须是属性名），比较就不对等。
+- 在同一份 Core 修订、同一语料的同机同会话下，归档文档约为 STJ 的 1/5.95、Newtonsoft 的 1/4.87；换成不开引用保留的简单 POCO，结论不成立。跨序列化器比文档大小只能在同一份 Core 修订之间比。
 
-1. **耗时取中位数，不取均值。** 这套测量天然右偏 —— GC 与 LOH 只会往**上**加时间、不会往下减，均值会被
-   尖峰拉高。BDN 已经先丢掉上侧离群点（实测 `IterationCount=15` 时仍有 1 个被丢），中位数再把剩下的抖动
-   挡在外面。
-2. **每一档的噪声印在那一档的表下面**，并且**写进每一格**：小于它的倍率标「噪声内」。它是这张表的读数
-   精度，不是事后附注 —— 一个 1.17× 标在 ±30% 的档上，说出口的不是「Newtonsoft 慢 17%」，而是「这两个
-   在这个运行能分辨的范围内没有差别」。
-3. **自校同时给出每一侧自己的 IQR**，好分辨那个差从哪来。实测（小档）：**差 25.8%，而两侧 IQR 只有
-   7.0% / 4.7%** —— 差远大于 IQR，说明**主导误差是两次测量之间的整体漂移**（谁先跑、当时堆什么样、
-   JIT 到了哪一层），**不是某几次迭代的尖峰**。推论有两条，都很反直觉：
-   - **加迭代次数治不了它。** 15 次迭代下这一项照样在 20% 以上。
-   - 所以「换一次运行 / 换个会话再量一遍」比「多跑几次」更管用；报告里那句「永远看当次这一节给的数、
-     别记上一次的」就是这个意思。
+**STJ 在这张图上的配置**（`StjSerializationBridge.cs`，全部实测）：
 
-报告由 `PerformanceReport.cs` 从 BenchmarkDotNet 的**结构化结果**生成，不解析控制台输出 —— 分配那一项
-尤其要注意：指标键是 `Allocated Memory`，取错不会报错、只会让整列变成「—」。
+- **写**：默认对 NaN/±Infinity 抛 `ArgumentException`，要 `AllowNamedFloatingPointLiterals` 才写得出去 —— 与 §三「非有限值写成字符串」是同一个分歧。
+- **读，构造器绑定报错**：主构造器类的提升属性名（`Horizontal`）与构造器形参名（`left`）不同；修法是 `TypeInfoResolver` 修饰器把 `CreateObject` 换成 `GetUninitializedObject`（只对没有公开无参构造的类型生效，与生成器 `Create()` 同源）。
+- **读，接口 / 抽象类型**：修法是 `JsonPolymorphismOptions` 加枚举出来的派生表，写侧也要配；派生表要排掉泛型 —— STJ 拒绝泛型派生类型，实测对着 `VeloxCommand\`1[T1…T9,TResult]` 抛 `must not be generic`。
+- 这些都是配置，不是替它手写转换器；一旦手写转换器，那一行就不是「System.Text.Json」的比较。
 
-> ⚠ **产物必须落在 OS 临时目录，不是工作目录或工程目录。** BenchmarkDotNet 默认 `BenchmarkDotNet.Artifacts` 相对**当前
-> 工作目录**；`BenchmarkArtifacts` 统一解析到 `%TEMP%/VeloxDev.Benchmarks/<工程>/`，`BenchmarkConfig` 用 `WithArtifactsPath` 钉住它 —— 报告也写同一处。
-> ⚠ **`超大` 停在 30 000 是有意的**：Newtonsoft 在 1 000 节点上单次操作就分配约 50 MB，再上一个数量级
-> 量到的会是 GC 而不是序列化器。
-> ⚠ **入口不能把空参数交给 `BenchmarkSwitcher`**：它会进交互式选择，无人应答就什么也不跑、**还不报错**
-> （报告里会是空的）。空参数走 `BenchmarkRunner.Run([两个类])`。
-> ⚠ **一次全量跑是分钟级**：BenchmarkDotNet 每个用例要 jitting + pilot + warmup + actual，合计约 **10 次真实操作**，而大档的一次操作是 0.1–1.2 秒。**它是一次测量，不是一次测试**，不要挂在每次改动上跑；调参时用 `--scale N --filter`。语料按档缓存（`Corpus.Shared`），否则每个用例都重建一遍同样的树。
+### 可续读窗口
 
-**读侧分配降四成**，是最稳的一维。写侧分配基本持平（写入器分配的是文档本身）。
+没有采纳「内部游标从 UTF-16 换成 UTF-8 字节」：`ReadString`/`ReadText` 与属性赋值要 `string`；公开的 `VeloxJsonReader` 是 class，`Utf8JsonReader` 是 `ref struct` 不能当字段；`string` 入口改字节要先转码一次。
 
-**可续读窗口有代价**：`CharAt`/`Require` 的间接层让 10 000 节点两个用例各**慢 3%**。三个最热的循环（`SkipWhitespace`、`ReadQuoted` 的扫描、`ReadBareToken`）与 `MemberNameEquals` 各留一条 **string 直连快路径**后没有回归。改这几条快路径之前先量。
+省 UTF-16 常驻走可续读窗口：
 
-### 四·一、归档特性集落地之后的复测
+- `VeloxJsonReader` 有 `TextReader` / `Stream` 入口。`_position` 是文档绝对偏移，窗口压缩时改 `_origin` 而不动偏移；`Require(floorAbs, count)` 负责压缩、增长、续读。**一个 token 在窗口里始终连续**靠 `floorAbs` 保证 —— 扫描不定长 token 的循环把起点传下去。
+- 两个钉住下限的字段：`_checkpointFloor`（`$ref`/`$id`/`$type` 探测回退期间必须 `try/finally`）与 `_memberHeld`（`NextMember()` 记下名字后置位，任何取值方法都要清掉，否则长字符串值会把下限钉在名字上）。`PrepareSpace` 要把 `_memberHeld` 保到 `_memberStart - 1`（开引号），见 `VeloxJsonReader.cs`。
+- 写侧提供 `WriteTo(TextWriter, …)` 与 `WriteTo(Stream, …)`。`$ref` 只向后指，单遍前向读就够。峰值为「缓冲区 + 对象图」；缓冲区会为一个超长 token 增长到那个 token 的大小。`CharAt`/`Require` 的间接层曾让 10 000 节点两用例各慢 3%；`SkipWhitespace`、`ReadQuoted` 扫描、`ReadBareToken` 与 `MemberNameEquals` 各有 string 直连快路径。
 
-`[Archivable]` / `[Archive(ArchiveOptions)]` / `[JsonIgnore]` 的四种 Condition / `required` 与
-`[JsonRequired]` / 集合与数组的四种读法 / `byte[]` 走 base64（同一台机器、同一会话，`Debug -p:Optimize=true`、进程内；语料是节点+槽位+链路的工作流树）：
+### 四处「长度感知」的比较
 
-| 用例 | Mean | StdDev | Allocated |
-| --- | --- | --- | --- |
-| Serialize 2 | 17.09 µs | 0.65 | 34.16 KB |
-| Deserialize 2 | 38.80 µs | 0.55 | 53.72 KB |
-| Serialize 1000 | 7 872.38 µs | 151.08 | 7 726.12 KB |
-| Deserialize 1000 | 33 373.15 µs | 738.45 | 14 604.16 KB |
-| Serialize 10000 | 92 093.94 µs | 1 572.21 | 77 172.83 KB |
-| Deserialize 10000 | 387 622.61 µs | 17 764.68 | 146 632.69 KB |
-
-**这一整套在默认路径上零代价**（分配量逐字节相同）：条件写出、枚举名字、必填核对、数组与只读集合都**只在文档真的用到它们时**才多走一步，而 `ObservableCollection` 这种本来就能就地填的集合仍走原来那条。
-
-**测量环境** —— 数字要跨会话比就必须带上它：
-
-| | |
-| --- | --- |
-| CPU | 11th Gen Intel Core i7-11800H @ 2.30 GHz，8 物理核 / 16 逻辑核 |
-| 内存 | 15.7 GB（2 × 8 GB DDR4-3200，Micron） |
-| 系统 | Windows 11 家庭中文版，build 26200，64 位 |
-| 运行时 | .NET 10.0.12，X64 RyuJIT x86-64-v4（SDK 10.0.401） |
-| 工具链 | `InProcessEmitToolchain`，3 warmup + 15 iterations，LaunchCount 1，`MemoryDiagnoser`（耗时取**中位数**，理由见 §四） |
-
-**语料**（`Corpus.BuildTree`）**不覆盖新特性**：没有条件写出、没有 `EnumName`、没有必填成员、没有数组。它量的是**既有文档那条路**；新特性的开销只由用到它们的文档付。要量新特性，得先给 `Corpus` 加形状。
-
-⚠ **它也不覆盖这套格式最贵的那个形状**：树的 `LinksMap`（接口键套接口键的嵌套字典）在这张语料里是**空的**。只有 `SlotEnumerator` 会往它里面写（`SlotEnumerator.ConnectSlots`），而这棵树用的是 `NodeDefaultViewModel` / `SlotDefaultViewModel`；黄金文件 `tree.json` 同样写着 `"LinksMap": {}`，所以不是语料造错了。文档大小与耗时的对比里**没有「接口键字典」这一维**；要补上得让树带上 `SlotEnumerator`，而那会让 STJ 需要转换器（它的字典键必须是属性名），比较就不再是「配置对配置」了。
-
-### 四·二、与 STJ / Newtonsoft 的同图对比
-
-`ComparisonBenchmarks` 让**同一个对象图**过四行（本仓库 / STJ 反射 / STJ 源生成 / Newtonsoft）。四行都开着引用保留（`ReferenceHandler.Preserve` / `PreserveReferencesHandling.Objects`），多态也各自对齐（归档对多态成员写 `$type`，Newtonsoft 用 `TypeNameHandling.Auto`，STJ 靠 `StjSerializationBridge.cs` 的派生表）。
-
-**全量重跑**（同机同会话，15 次迭代取中位数）：
-
-| 当量 · 节点 | 归档写 | STJ 写 | NST 写 | 归档读 | STJ 读 | NST 读 | 本档噪声 | 文档（归档 / STJ / NST） |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 小 · 100 | 0.810 ms | 2.227 ms | 5.711 ms | 3.494 ms | 5.430 ms | 8.730 ms | ±9% | 133 K / 795 K / 650 K |
-| 中 · 1 000 | 12.108 ms | 34.138 ms | 60.709 ms | 51.891 ms | 89.448 ms | 99.472 ms | ±31% | 1.33 M / 7.92 M / 6.45 M |
-| 大 · 10 000 | 116.836 ms | 280.062 ms | 628.570 ms | 351.519 ms | 652.453 ms | 804.300 ms | ±13% | 13.3 M / 79.6 M / 64.5 M |
-| 超大 · 30 000 | 384.524 ms | 833.859 ms | 2 077.340 ms | 1 033.437 ms | 2 403.929 ms | 3 517.780 ms | ±11% | 40.2 M / 239 M / 194 M |
-
-**超大档 384.5 ms 相对「大」档的 116.8 是 3.29×（3× 数据），线性**；自校 ±11%。⇒ **一个当量的自校炸掉时，先怀疑统计量，再怀疑机器。**
-
-**文档大小仍是唯一逐档稳定的结论**（确定性量）：归档比 STJ 小 **5.95×**、比 Newtonsoft 小 **4.87×**。
-
-**小在哪，量过**（小档 133 K / 795 K / 650 K；三个原因按大小排）：
-
-1. **成员写得少 5.2×**（4,070 vs 20,982 个成员）。归档写**生成契约** —— 一份策展过的成员集；另外两家
-   反射**整个公开面**，于是把命令、Helper、Input、`EventContext`、`IsBusy` / `PendingCount` 这类 UI 管道
-   也写进文档（后两个在 STJ 的文档里各出现 **1,922 次**，在归档里 **0 次**）。**这一项占大头。**
-2. **`$type` 只在运行期类型 ≠ 声明类型时写**（303 vs 2,529）：另外两家对每个多态位置都盖一个。
-   字符开销 STJ **139 K**、NST **170 K**、归档 **24 K**。
-3. **`$id` 只盖对象，不盖集合**（归档 715 / NST 717 vs STJ **3,753**）：归档给**每个对象无条件**写 `$id`
-   （`VeloxJsonWriter.WriteStartObject` 在还不知道会不会被引用时就写；`WriteStartObjectWithoutReference` 只给接口键 map 用），
-   而**集合写裸数组、从不带 `$id`**。STJ 给每个对象**和每个集合**都发
-   （所以还多出 507 个 `$values`），这一项它花 **105 K**，归档 **17 K**。
-   判据：黄金文件 `tree.json` 是 **25 个 `$id` 对 4 个 `$ref`** —— 绝大多数 `$id` 从没被引用。
-
-**缩进不是原因**：把空白全部删掉，归档仍是 **69 K** vs STJ **395 K** —— 差的是内容，不是排版
-（缩进只是把上面三条各放大一遍：5,486 行 vs 25,741 行）。
-
-分配（中档）归档写/读 **7.54 / 15.36 MB**，STJ 写 21.79 MB，NST 写/读 49.53 / 24.88 MB。
-延时倍率这一次**全部大于本档噪声**（写 2.17–7.05×、读 1.55–3.40×），但「中」档噪声 §31%，
-那一档的倍率只能当量级看。
-
-**跨序列化器比文档大小，只能在同一份 Core 修订之间比**：另外两家写公开面，Core 加两个公开成员文档就变长；归档写生成契约，生成的成员集没变就不变。
-
-**噪声由报告自带的自校给出，大小每次都不一样**：同一个归档写被两个类各量一次，两者之差就是这一档的噪声（一次实测：`9.1 / 31.1 / 13.4 / 11.1%`，小 → 超大，**最差落在「中」档**），所以「哪一档最可信」取决于当次自校。它印在每张表下面并**写进每一格** —— 小于它的倍率标「噪声内」，那不是结论、是抖动。自校同时给出每一侧自己的 IQR（那次是 4.0–6.3%），**远小于「差」** —— 主导误差是两次测量之间的整体漂移，不是迭代尖峰。完整结论见 §四。
-
-> ⚠ **量基准时不要在机器上做别的事**：同跑 demo 与重建时，归档读在大档到超大档量到「3× 数据换 6.8× 时间」（污染值）；干净跑是 3.24×（线性）。
-
-**STJ 在这张图上的失败，以及用配置补上它们**（全部实测）。补在 `Src/Test/Benchmarks/VeloxDev.Serialization.Benchmarks/StjSerializationBridge.cs`：
-
-- **写**：默认设置对 NaN/±Infinity 抛 `ArgumentException`，要 `AllowNamedFloatingPointLiterals` 才写得出去 —— 与 §三 那条「非有限值写成字符串」正是同一个分歧。
-- **读，第一处**：`Each parameter in the deserialization constructor on type 'Offset' must bind to an object property or field`。这些 ViewModel 是**主构造器类**，提升出来的属性名（`Horizontal`）与构造器形参名（`left`）不同；`IncludeFields` 也救不了（字段是 `_horizontal`）。修法是 `TypeInfoResolver` 的修饰器把 `CreateObject` 换成 `GetUninitializedObject` —— 跳过构造器建实例，与生成器 `Create()` 同源。**只对没有公开无参构造的类型生效**，所以落在 `Offset` 这类叶子上，不是每个对象都多一笔。
-- **读，第二处**：`Deserialization of interface or abstract types is not supported. Type 'ILinkComponent'. Path: $.VirtualLink`。修法是给接口 / 抽象类型配 `JsonPolymorphismOptions` 加一张**枚举出来的派生表**。**必须同时配在写这一侧**（判别符是写进去的）；派生表要排掉泛型 —— STJ 拒绝泛型派生类型，实测对着 `VeloxCommand\`1[T1…T9,TResult]` 抛 `must not be generic`。
-
-**这两条是配置，不是替它写的序列化代码**：一旦手写转换器，那一行就不再是「System.Text.Json」，表就在声称一个它撑不住的比较。
-
-**这些数字不能推广**：语料是一棵**带引用保留与多态**的工作流树，那正是这套格式存在的理由；换成「五个属性、不开引用保留的 POCO」，STJ 会近得多，源生成也会开始有收益。
-
-### 没有采纳：内部游标从 UTF-16 换成 UTF-8 字节
-
-**证据不支持**：
-
-- `ReadString`/`ReadText` 与所有属性赋值都要 `string`，成员名也要（生成器那条链虽已改成就地比对，但值仍然要字符串），所以字节化省不掉字符串物化；
-- 公开的 `VeloxJsonReader` 是 **class**，而 `Utf8JsonReader` 是 `ref struct`，**不能当它的字段**——想借 STJ 的分词器就得把公开类型改成 ref struct；
-- `string` 入口改字节要**先转码一次**，对 `string` 这条主路径是净亏。
-
-省那份 UTF-16 常驻走的是**可续读窗口**：
-
-- 读侧：`VeloxJsonReader` 多了一个 `TextReader`/`Stream` 入口。`_position` 改成**文档绝对偏移**，窗口压缩时改 `_origin` 而不动任何偏移字段；一个 `Require(floorAbs, count)` 原语负责压缩、增长、续读。**一个 token 在窗口里始终连续**这条不变量靠 `floorAbs` 保证 —— 扫描不定长 token 的循环把它的起点传下去。
-- 两个「钉住下限」的字段容易忘：`_checkpointFloor`（`$ref`/`$id`/`$type` 探测回退期间，必须 `try/finally`）与 `_memberHeld`（`NextMember()` 记下名字后置位，**任何取值方法都要清掉**，否则一个长字符串值会把下限钉在名字上，内存又变回 O(整份文档)）。
-- 写侧本来就在流式写（`WriteTo(TextWriter, …)`），只是补了 `WriteTo(Stream, …)`。
-- **`$ref` 只向后指**（写侧先分配 id 再写对象，重复出现才写引用），所以**单遍前向读就够了**，不需要两遍式重设计。
-
-峰值的实际形态：`缓冲区 + 对象图`，而不是 `整份文档 + 对象图`。缓冲区会为一个超长 token 增长到那个 token 的大小。
-
-### 四处「长度感知」的比较，是这套东西最容易静默错的地方
-
-窗口截断时**不能拿前缀去比**：`NextIsNull`、`ReadLiteral`、`StartsWithQuoted`、`MemberNameEquals` 四个都必须先 `Require` 足长度再比。漏掉任何一处，症状是「只在分块边界上、只在恰好截断时」解析出错，普通测试**抓不住**。
-
-守卫在 `VeloxJsonStreamingTests`：把黄金文件按 **1 字符一段**喂进去（每个 token 都跨越一次续读），缓冲区小到 1（逼出增长路径），断言 `write(read(golden)) == golden`。
+窗口截断时不能拿前缀去比：`NextIsNull`、`ReadLiteral`、`StartsWithQuoted`、`MemberNameEquals` 四个都必须先 `Require` 足长度再比。漏掉任一处，症状是「只在分块边界上、只在恰好截断时」解析出错，普通测试抓不住。守卫在 `VeloxJsonStreamingTests`：黄金文件按 1 字符一段喂入（缓冲区小到 1 逼出增长路径），断言 `write(read(golden)) == golden`。
 
 ---
 
 ## 五、生成器包缺席时 Release 通道跑不起来
 
-`VeloxDev.Core.csproj` 在非 Debug 下引用 `VeloxDev.Core.Generator` **包**。重新验证 Release 前先确认包里有 `analyzers/dotnet/cs/VeloxDev.Core.Generator.dll`，否则 Core 会以「不实现接口成员」错误失败。
-
-**两条推论：**
-
-- 生成器包缺席时，本仓库**只有 Debug 可构建**。
-- 基准以 `-c Debug -p:Optimize=true` 构建、用 `InProcessEmitToolchain` 运行（`BenchmarkConfig.cs`）。**`-t:Rebuild` 是必需的**：增量构建会认为 Core 已最新而跳过它，留下 `dotnet test` 构出的未优化 DLL，BenchmarkDotNet 会直接拒绝。
-  **拒绝是安静的**：它只在 `%TEMP%/VeloxDev.Benchmarks/<工程>/BenchmarkRun-*.log` 里写两行 `Validating benchmarks`，命令行不报错，**报告照样生成、只是「结果」那一节是「本次运行没有产出可用的数据。」** 同理 `dotnet run` 会再构建一次、把优化冲掉，要跑就直接执行 `bin/Debug/net10.0/` 下的产物。
+`VeloxDev.Core.csproj` 在非 Debug 下引用 `VeloxDev.Core.Generator` 包；Debug 用本地生成器源码。重新验证 Release 前先确认包里有 `analyzers/dotnet/cs/VeloxDev.Core.Generator.dll`，否则 Core 会以「不实现接口成员」错误失败。生成器包缺席时本仓库只有 Debug 可构建。基准的 `-c Debug -p:Optimize=true` 与 `-t:Rebuild` 条件见 §四。
 
 ---
 
-## 六、生成器产物**不会**落到 `obj/` 下，除非显式打开
+## 六、生成器产物不会落到 `obj/` 下，除非显式打开
 
-`obj/Debug/*/generated/...` 里那份 `*_VeloxJson.g.cs` 可能是**上一次显式开启 `EmitCompilerGeneratedFiles` 时的遗留**。Roslyn 默认只在内存里持有生成结果；要落盘得加 `-p:EmitCompilerGeneratedFiles=true`。
+`obj/Debug/*/generated/...` 里的 `*_VeloxJson.g.cs` 可能是上一次显式开启 `EmitCompilerGeneratedFiles` 时的遗留。Roslyn 默认只在内存里持有生成结果；要落盘得加 `-p:EmitCompilerGeneratedFiles=true`。**别用文件时间戳判断生成器跑没跑。**
 
-**别用文件时间戳判断生成器跑没跑** —— 会把一次真实的产物改动误判成没生效。
-
-**`CompilerGeneratedFilesOutputPath` 不要指进工程目录。** 指到 `generated/` 这类工程内路径时，下一次构建的默认 `**/*.cs` glob 会把上一轮产物当源码再编一遍，报 `CS0102` 一堆重复定义（2026-11-04 在仓库外的无 UI 验证工程里实测）。落点留在 `obj/` 下，或对该目录加 `<Compile Remove>`。
+**`CompilerGeneratedFilesOutputPath` 不要指进工程目录。** 指到 `generated/` 这类工程内路径时，下一次构建的默认 `**/*.cs` glob 会把上一轮产物当源码再编一遍，报 `CS0102` 一堆重复定义（仓库外无 UI 验证工程实测）。落点留在 `obj/` 下，或对该目录加 `<Compile Remove>`。
 
 ---
 
@@ -328,9 +178,8 @@
 
 `Src/Core/VeloxDev.Core/Serialization/` 的覆盖率报告里只有 `Annotations/ArchiveOptions.cs` 不在（它只有枚举定义，没有可测语句）。
 
-**两个测试程序集各出一份读数**（`VeloxDev.Core.Test` 与 `VeloxDev.Extensions.Test`），而覆盖率是**按项目**出报告的，所以必须合并：两个项目各跑一次 `dotnet test --collect:"XPlat Code Coverage"`，再 `dotnet-coverage merge -f cobertura -o 合并.xml <所有 coverage.cobertura.xml>`。
+**两个测试程序集各出一份读数**（`VeloxDev.Core.Test` 与 `VeloxDev.Extensions.Test`），覆盖率按项目出报告，必须合并：两个项目各跑一次 `dotnet test --collect:"XPlat Code Coverage"`，再 `dotnet-coverage merge -f cobertura -o 合并.xml <所有 coverage.cobertura.xml>`。
 
-- **不要手工按「每个文件取较大的 covered」合并** —— 会低估。同一条 `&&` 的两条臂可能各落在不同的一份报告里，取最大值等于丢掉一半；`&&` / `||` 的臂被拆分记录，正是最容易被这一步抹掉的东西。
-- **`dotnet vstest <两个 dll> --Collect:"XPlat Code Coverage"` 找不到收集器**（coverlet 的收集器不在输出目录里），别走那条路。
-- **edge-case 测试大多写在 `VeloxDev.Core.Test/Serialization/`**：`VeloxJsonText`、`VeloxJsonWriter` 的内部构造器与 `FlushBuffer`、`SerializationOptions.ExcludedPropertyTypes` 都是 `internal`，而 `InternalsVisibleTo` 只给了 `VeloxDev.Core.Test`（`Properties/AssemblyInfo.cs`）。`VeloxDev.Extensions.Test` 看不到它们，所以那边只放需要生成类型的往返测试。
-- 有一处臂是靠**另一条路**覆盖的，别再为它编测试：`WriteValueAsync` 的 `if (value is IEnumerable sequence && value is not string)`，其中「`value` 是字符串」这一臂**永远走不到**（字符串在 `TryWriteScalarAsync` 就被接走），但 coverlet 把「左操作数为假」记成短路后的右臂，所以补一条 `MissingWriter` 的用例就够。
+- **不要手工按「每个文件取较大的 covered」合并** —— 同一条 `&&` 的两条臂可能各落在不同报告里，取最大值等于丢掉一半。
+- **`dotnet vstest <两个 dll> --Collect:"XPlat Code Coverage"` 找不到收集器**（coverlet 的收集器不在输出目录里）。
+- **edge-case 测试大多写在 `VeloxDev.Core.Test/Serialization/`**：`VeloxJsonText`、`VeloxJsonWriter` 的内部构造器与 `FlushBuffer`、`SerializationOptions.ExcludedPropertyTypes` 都是 `internal`，而 `InternalsVisibleTo` 只给了 `VeloxDev.Core.Test`（`Src/Core/VeloxDev.Core/Properties/AssemblyInfo.cs`）。`VeloxDev.Extensions.Test` 看不到它们，那边只放需要生成类型的往返测试。

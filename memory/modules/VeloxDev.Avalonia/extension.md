@@ -1,48 +1,46 @@
 # VeloxDev.Avalonia — 扩展
 
-> 契约在哪：`memory/modules/TransitionSystem/extension.md`（过渡/主题/采样器）、`memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3（七角色与附着属性注册位置）；平台形态与硬限制在两篇 `adapters/avalonia.md`。
-> 在这家动手时改哪几个文件、按什么顺序，以及哪些路能编译但是错的。
+> 契约在 `memory/modules/TransitionSystem/extension.md`（过渡/主题/采样器）、`memory/modules/WorkflowSystem/extension.md` §3.9 / §4.3（七角色与附着属性）；平台硬限制在两篇 `adapters/avalonia.md`。
 
 ---
 
-## 一、加一个采样器（这家的高频改动）
+## 一、加一个采样器（本家高频改动）
 
-**先判该不该加。** Core 已经覆盖的是 `System.Drawing` / `System.Numerics` 那一组（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 静态构造函数里的 `RegisterInterpolator`）；Avalonia 的 `Point`/`Size`/`Color` 是**另外的类型**，所以本家必须各注册一份。判断式：这个类型是不是 Core 那张表里的类型？是 → 不要加；不是 → 加（见 `architecture.md` §六）。
+**先判该不该加。** Core 已覆盖 `System.Drawing` / `System.Numerics` 那一组（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/Interpolator.cs` 静态构造函数的 `RegisterInterpolator`）；Avalonia 的 `Point`/`Size`/`Color` 等是另一些类型，本家各注册一份（见 architecture.md §六）。判断式：这个类型是不是 Core 表里的类型？是 → 不加；不是 → 加。
 
 步骤：
 
-1. `TransitionSystem/Samplers/XxxSampler.cs`：`public class XxxSampler : ISampler`，**命名空间必须写 `VeloxDev.Adapters.NativeSamplers`**（`Interpolator.cs` 的 `using VeloxDev.Adapters.NativeSamplers;`）。**必须是 public 且无参构造**：测试侧两条路都靠它 —— 独有类型直接 `typeof(X)`，撞名的走 `SamplerAssembly.GetType("VeloxDev.Adapters.NativeSamplers." + name)`（`AvaloniaEntries.cs` 的 `CrossAdapter`，`SamplerAssembly` 是该文件的静态字段），两条路最后都落到 `Activator.CreateInstance(samplerType)`。
-2. `TransitionSystem/Interpolator.cs` 静态 ctor 加一行 `RegisterInterpolator(typeof(你的类型), new XxxSampler());`（登记都在其中）。注册接口（`IBrush`/`ITransform` 那种）也合法，且比注册基类覆盖面更大。
-3. **可选**：想让它出现在 `Transition<T>` 的强类型重载表里，就在 `TransitionSystem/Transition.cs` 的 `Property(...)` 重载组里加一条。`Property<TValue>(…)` 泛型重载已经能走通，所以「不加」不是遗漏。
-4. **测试联动（硬闸）**：`Src/Test/AutoTest/Samplers/AvaloniaEntries.cs` 加一条 `Entry(...)`（`All` 成员）。**与别家撞名的用 `CrossAdapter("XxxSampler")` 反射取，独有类型直接 `typeof(XxxSampler)`**（判别法：`architecture.md` §五）。
-5. 不做第 4 步**测试必红**（是测试期硬闸，不是编译错）：`SamplerCoverageTests.EveryShippedSampler_IsAccountedFor`（`Src/Test/AutoTest/Samplers/SamplerCoverageTests.cs`）反射产品程序集里每个 `ISampler`，与注册表 + `UnreachableSamplers` 对账。注册表本身在那里（`SamplerRegistry.Entries`）。
-6. 只有在**纯数据进程里造不出端点值**时才进 `UnreachableSamplers`：`SamplerCoverageTests.cs` 会真的去构造那个值来证伪理由，且条目必须以类型名出现在 `Src/Test/AutoTest/Conformance/*Conformance.cs` 表里。**这家的采样器全部可在纯数据进程构造，名单里没有 Avalonia 条目。**
-7. 接一家新平台时的额外联动：新 `<家>Entries.cs` → 挂进 `AdapterSamplerEntries.All` → 程序集名加进 `SamplerCoverageTests` 的 `ExpectedAdapterAssemblies`。**这一处的机制容易反过来理解**：采样器是「反射所有**已加载**的 `VeloxDev.*` 程序集」数出来的（`SamplerCoverageTests.ProductAssemblies`），所以只要引用在，忘了加表**照样数得到、套件照样绿**；`ExpectedAdapterAssemblies` 唯一的作用是在**引用被摘掉**（程序集根本没加载）时把「安静变瞎」变成红。⇒ 漏了它不会当场暴露，是等到有人摘引用时才发现这个家从来没被验过。
-8. **不要动 Core 的注册表**去补缺口。反过来说：`Avalonia.Rect` / `Avalonia.Vector` 的缺口只能在**本家**补（Core 不可能注册 Avalonia 的类型），补不补是个决定，见 `TransitionSystem/adapters/avalonia.md` §二.7。
+1. `TransitionSystem/Samplers/XxxSampler.cs`：`public class XxxSampler : ISampler`，命名空间必须写 `VeloxDev.Adapters.NativeSamplers`（`Interpolator.cs` 的 `using VeloxDev.Adapters.NativeSamplers;`）；必须是 `public` 且有无参构造（测试与注册都靠它）。
+2. `TransitionSystem/Interpolator.cs` 静态 ctor 加 `RegisterInterpolator(typeof(你的类型), new XxxSampler());`。接口类型（`IBrush`/`ITransform` 那种）也可注册，覆盖面大于基类。
+3. **可选**：要在 `Transition<T>` 有强类型 `Property(...)` 重载就加在 `TransitionSystem/Transition.cs`；泛型 `Property<TValue>(…)` 已能覆盖，不加不算遗漏。
+4. **测试联动（硬闸）**：`Src/Test/AutoTest/Samplers/AvaloniaEntries.cs` 在 `All` 加一条 `Entry(...)`。与别家撞名的类型用 `CrossAdapter("XxxSampler")` 反射取（`SamplerAssembly.GetType("VeloxDev.Adapters.NativeSamplers." + name)`），本家独有的类型直接 `typeof(XxxSampler)`；判别见 architecture.md §五。
+5. 漏第 4 步是测试期失败而不是编译错：`SamplerCoverageTests.EveryShippedSampler_IsAccountedFor`（`Src/Test/AutoTest/Samplers/SamplerCoverageTests.cs`）反射所有已加载 `VeloxDev.*` 程序集里的 `ISampler`，与 `SamplerRegistry.Entries`（由 `AdapterSamplerEntries.All` 聚合）+ `UnreachableSamplers.All` 对账。
+6. 只有纯数据进程里造不出端点值时才进 `UnreachableSamplers`；`SamplerCoverageTests` 会实际构造该值证伪「造不出」的理由，且条目须在 `Src/Test/AutoTest/Conformance/*Conformance.cs` 有对应表。本家采样器全部可在纯数据进程构造，没有 Avalonia 条目。
+7. 接新平台时的额外联动：新 `<家>Entries.cs` → 挂进 `AdapterSamplerEntries.All` → 程序集名加进 `SamplerCoverageTests.ExpectedAdapterAssemblies`。`ExpectedAdapterAssemblies` 只在引用被摘掉（程序集未加载，反射看不见采样器）时把「静默全绿」变红；`ProductAssemblies` 反射的是已加载的 `VeloxDev.*`。
+8. **不要改 Core 注册表**补本家缺口。`Avalonia.Rect` / `Avalonia.Vector` 的缺口只能在本家补（Core 不注册 Avalonia 类型）；补不补见 `TransitionSystem/adapters/avalonia.md` §二.7。
 
 ---
 
 ## 二、加一个主题值转换器
 
-1. 类放 `DynamicTheme/ThemeValueConverters.cs`（现有的一组实现都在这个文件里），命名空间 `VeloxDev.DynamicTheme`（与 `IThemeValueConverter` 同命名空间，所以文件里一条 `using VeloxDev.*` 都不需要）。
-2. **必须 public + 无参构造**：生成器发的是 `Activator.CreateInstance(typeof(global::…))`（`Src/Generators/VeloxDev.Core.Generator/Theme.cs` 的 `Activator.CreateInstance`）。给它加构造函数**不会编译报错**，只在真的切到那个主题的那一次炸。
-3. 接入方式是**特性的第一个类型参数**，没有名字约定也没有注册表：`[ThemeConfig<ObjectConverter, Dark, Light>(nameof(Background), ["#1e1e1e"], ["#ffffff"])]`（`Examples/Theme/Avalonia/Demo/ThemeTile.cs` 的两个 `[ThemeConfig<...>]`）。
-4. **不要用 `ThemeCache.RegisterConverter` / `GetConverter`**（`Src/Core/VeloxDev.Core/DynamicTheme/ThemeCache.cs`）。这两个 API 在当前源码里都不存在：`grep -rn "RegisterConverter\|GetConverter(" Src Examples --include=*.cs`（排除 `obj/`）**只命中无关的 `TypeDescriptor.GetConverter`** —— 生成器不走它们，七家适配器也不调。看着像「官方的注册入口」，实际是没有这个入口。
-5. 内部实现照现有几个的样子：**没有一条统一优先级链**，三条既有路是 —— 工具自己的解析 API（`PointConverter` 的 `Point.Parse`、`ThicknessConverter` 的 `Thickness.Parse`、`CornerRadiusConverter` 的 `CornerRadius.Parse`、`ColorConverter`/`BrushConverter` 的 `Color.TryParse`）、资源查找（`BrushConverter`/`ObjectConverter` 走 `Application.Current.TryFindResource`），以及纯字符串的兜底（`DoubleConverter` 的 `double.TryParse`、`ColorConverter` 的 `Color.TryParse`；`ObjectConverter` 另有一张 `targetType` 显式转换表）。**本文件既不调 `TypeUtilities.TryConvert` 也不调 `TypeDescriptor.GetConverter`**（两者 `grep` 零命中 —— `ObjectConverter` 里的注释解释了前者的 `RequiresUnreferencedCode` 代价），别按别家的记忆去找。挑哪条取决于「这个值在 XAML 里写成什么」，抄相邻那条最省事。
-6. **存疑**：生成器把 `converterType.ToDisplayString()` 写进 `typeof(global::{…})`（`Theme.cs` 的 `Activator.CreateInstance`），但仓库里**没有任何生成产物**（未开 `EmitCompilerGeneratedFiles`，`find` 全仓无 `*_ThemeConfig.g.cs`）⇒ 这个名字最终限定到什么形式、为什么能编译，我核不到。要改这一块，先真跑一次 Theme demo 并打开 `EmitCompilerGeneratedFiles` 看产物。
+1. 类放 `DynamicTheme/ThemeValueConverters.cs`，命名空间 `VeloxDev.DynamicTheme`（与 `IThemeValueConverter` 同命名空间，不需要 `using VeloxDev.*`）。
+2. **必须 public + 无参构造**：生成器发 `Activator.CreateInstance(typeof(global::…))`（`Src/Generators/VeloxDev.Core.Generator/Theme.cs` 的 `GenerateThemeConfigClass`）。带参构造编译能过，只在切到该主题时炸。
+3. 接入方式是 `[ThemeConfig<TConverter, TTheme1, TTheme2>]` 的第一个类型参数（`Examples/Theme/Avalonia/Demo/ThemeTile.cs` 的 `[ThemeConfig<ObjectConverter, Dark, Light>(nameof(Background), ["#1e1e1e"], ["#ffffff"])]`），没有名字约定或注册表。
+4. **没有 `ThemeCache.RegisterConverter` / `GetConverter` 入口**（`Src/Core/VeloxDev.Core/DynamicTheme/ThemeCache.cs` 只有缓存存取）；生成器按特性类型参数直接实例化，适配器不注册转换器。
+5. 内部实现照现有几条风格：工具自己的解析 API（`Point.Parse`、`Thickness.Parse`、`CornerRadius.Parse`、`Color.TryParse`）、资源查找（`BrushConverter`/`ObjectConverter` 走 `Application.Current.TryFindResource`）、字符串兜底（`DoubleConverter` 的 `double.TryParse`、`ColorConverter` 的 `Color.TryParse`）；`ObjectConverter` 另有 `targetType` 显式转换表（`string`/`bool`/数值/`TimeSpan`/`Color`/`Thickness`/`CornerRadius`/`Point`/`Size`/`Rect`/`FontFamily`/枚举/`IBrush`）。本文件不调 `TypeUtilities.TryConvert`、不调 `TypeDescriptor.GetConverter`（注释写明其 `RequiresUnreferencedCode` 代价）。
 
 ---
 
 ## 三、加一个工作流附着行为 / 一个被解析的具名控件
 
-契约与注册位置**不在这里**（`WorkflowSystem/extension.md` §3.9 / §4.3）；「为什么必须 `public sealed class X : AvaloniaObject`、回调第一参是宿主控件」在 `WorkflowSystem/adapters/avalonia.md` §二.1 / §二.2。这家只剩**挂载**这一步要守：
+契约与注册位置在 `WorkflowSystem/extension.md` §3.9 / §4.3；平台回调形态在 `WorkflowSystem/adapters/avalonia.md` §二.1 / §二.2。本家要守的挂载步骤：
 
-1. 新行为 = `RegisterAttached<X, THost, TValue>` + 静态 ctor 里 `AddClassHandler<THost>`。`THost` 取**最小够用的控件类型**（现状只有 `UserControl` / `Control` / `InputElement` / `Panel` 几种）。
-2. 开关一律是附着属性 `IsEnabled`，回调里**先 `Detach` 再 `Attach`**（`WorkflowSurfaceBehavior.OnIsEnabledChanged`，`Attach` 的第一句就是 `Detach`）。重挂不先解绑，事件会翻倍 —— 不报错。
-3. 需要宿主「推数据进来」的具名控件（小地图那种）走 `…NameProperty` + `FindNamed<T>`（`WorkflowSurfaceBehavior.ResolveNamedControls`）。**加一个名字属性 = 一组配套改动**：`RegisterAttached` 声明、`Get`/`Set`、`ResolveNamedControls` 里解析、`UnsubscribeResolvedControls` 里解绑。漏解绑那一处的症状是：把控件换掉后旧订阅还挂着，刷新重复执行。
-4. **模型事件不要自己接订阅**：把宿主的 sink 绑到 `WorkflowEvents.Node` / `.Slot` / `.Tree`（`WorkflowEvents.cs` 的三个 `AttachedProperty`），转发由 Core 的 `WorkflowEventRelay` 做，订阅跟随 `DataContext`（池化视图因此安全），`DetachedFromVisualTree` 时自解。
-5. demo 与模板同步：`Examples/Workflow/Avalonia Trimmed/Demo/Demo/Views/Workflow/*.axaml`（以及其他 demo）要写上属性；**另一个模块** `Src/Templates/VeloxDev.Avalonia.Templates/working/content/` 下对应的 item 模板（`workflow-tree-view/` / `workflow-node-view/` / `workflow-slot-view/` … 的 `TemplateClass.axaml`）也要跟着改，否则新项目生成出来的视图缺这一段。
-6. 数据/尺寸变化后要重解析时，用公开的 `WorkflowSurfaceBehavior.Refresh(host)`，不要自己再走一遍名字解析，也不要自己写 `viewModel.Layout.ViewportOffset` / `ScrollViewer.Offset`（那两处在 `Refresh` 路径上，见 `architecture.md` §八.3）。
+1. 新行为 = `AvaloniaProperty.RegisterAttached<X, THost, TValue>` + 静态 ctor `AddClassHandler<THost>`；`THost` 取最小够用类型（现用 `UserControl` / `Control` / `InputElement` / `Panel` / `AvaloniaObject`）。
+2. 开关一律是附着属性 `IsEnabled`；回调里先 `Detach` 再 `Attach`（`WorkflowSurfaceBehavior.OnIsEnabledChanged` → `Attach` 第一句 `Detach`）。重挂不解绑会让事件/订阅翻倍且不报错。
+3. 需要宿主推数据的具名控件（小地图/画布/滚动条/网格/指针源）走表面部件机制：`WorkflowSurfacePart` 枚举（`Src/Core/VeloxDev.Core/WorkflowSystem/GUI/Surface/WorkflowSurfacePart.cs`）加成员 → `WorkflowSurfaceBehavior.ResolveNamedControls` 的 `SetPart(...)` + 缓存的名字字段 → `BindParts` 里加 `SurfacePartBinding<T>`（attach/detach 成对）→ 增对应附着属性（`RegisterAttached` + `Get`/`Set`）。`ReleaseParts` 在 `Detach` 时统一释放；订阅挂在 `SurfaceState.PartBindings` 的 binding 里，重挂/换件不会留旧订阅。
+4. **模型事件不自己接订阅**：把 sink 绑到 `WorkflowEvents.Node` / `.Slot` / `.Tree`（`WorkflowEvents.cs` 的三个附着属性），转发由 Core `WorkflowEventRelay` 做，订阅跟随 `DataContext`（池化视图因此安全），`DetachedFromVisualTree` 自解。
+5. demo 与模板同步：`Examples/Workflow/Avalonia/Demo/Views/Workflow/*.axaml`（以及其他 demo）要写属性；`Src/Templates/VeloxDev.Avalonia.Templates/working/content/` 下对应条目（`workflow-tree-view/` / `workflow-node-view/` / `workflow-slot-view/` / `workflow-link-view/` 的 `TemplateClass.axaml`）也要改；漏改会让新项目生成的视图缺这一段。
+6. 数据/尺寸变化后重解析走公开 `WorkflowSurfaceBehavior.Refresh(host)`，不要自己再解析名字，也不要自己写 `viewModel.Layout.ViewportOffset` / `ScrollViewer.Offset`（都在 `Refresh` 路径上，见 architecture.md §八.3）；缩放后节点视图重测走 internal `RefreshSlotLayouts` 同样的路径。
 
 ---
 
@@ -50,14 +48,15 @@
 
 | 捷径 | 会怎样 | 正解 |
 |---|---|---|
-| 测试工程里直接写 `new PointSampler()` | CS0433（WPF/WinUI/Jalium 也有同名同命名空间的类型） | `CrossAdapter("PointSampler")`（`AvaloniaEntries.cs` 的 `CrossAdapter`） |
-| 采样器放进自建命名空间 | 注册能过，但覆盖校验取不到、`VeloxDev.Adapters.NativeSamplers.X` 反射路径也断 | 命名空间照 §一.1 |
-| 给主题转换器加带参构造 | 编译通过，切主题那一次才炸（`Activator.CreateInstance`） | 无参构造；要在内部建状态就懒建 |
-| 用不存在的 `ThemeCache.RegisterConverter` 注册转换器 | 编译不过（该 API 在当前源码里没有）；即使有，生成器也不走它 | 转换器由消费方在 `[ThemeConfig<>]` 里点名 |
-| 只在 `Attach` 里加订阅、`Detach` 里忘解绑 | 重挂后事件翻倍，静默 | 每个订阅在 `Detach` 里配对（§三.2） |
-| 以为 `ThemeValueConverters.cs` 里有 `TypeDescriptor.GetConverter` 兜底 | 本文件没有这条（grep 零命中），照别家的记忆补会重复一遍已有分支 | 按 §二.5 的三条既有路挑 |
-| 看到 `Rect` 就以为「Avalonia 有采样器」 | Core 注册的是 `System.Drawing.Rectangle`，与 `Avalonia.Rect` 是两个不同的类型，两个都不覆盖 `Avalonia.Rect` | 见 `architecture.md` §六的缺口 |
-| 在 `AttachedBehaviors/` 里引一次 `VeloxDev.TransitionSystem`（或反过来） | 能编译，三条轴再也不能独立演进 | 现在零交叉引用（`architecture.md` §一），保持 |
+| 测试工程里直接写 `new PointSampler()` | CS0433（与 WPF/WinUI/Jalium 同名同命名空间） | `CrossAdapter("PointSampler")`（`AvaloniaEntries.cs`） |
+| 采样器放进自建命名空间 | 注册能过，但覆盖校验/反射路径 `VeloxDev.Adapters.NativeSamplers.*` 断 | 命名空间照 §一.1 |
+| 给主题转换器加带参构造 | 编译通过，切主题那次才抛 | 无参构造；内部状态懒建 |
+| 找 `ThemeCache.RegisterConverter` 注册转换器 | API 不存在；生成器按 `[ThemeConfig<>]` 类型参数实例化 | 消费方在 `[ThemeConfig<TConverter, …>]` 点名 |
+| 只在 `Attach` 加订阅、不解绑 | 重挂/换件后订阅翻倍，静默 | 进 `BindParts` 的 `SurfacePartBinding<T>`（§三.3） |
+| 以为 `ThemeValueConverters.cs` 有 `TypeDescriptor.GetConverter` 兜底 | 本文件没有；`ObjectConverter` 用显式 `targetType` 表 | 按 §二.5 的既有路挑 |
+| 看到 `Rect` 就以为有采样器 | Core 注册 `System.Drawing.Rectangle`，本家没注册 `Avalonia.Rect`/`Vector` | 见 architecture.md §六缺口 |
+| 在 `AttachedBehaviors/` 引 `VeloxDev.TransitionSystem` 类型（或反过来） | 能编译，破坏三条轴独立演进 | 保持零类型交叉引用（architecture.md §一） |
+| `ViewPool.TemplateSelector` 当别的类型用 | 属性类型是 `IDataTemplate?`；`ItemsSource` 必须是 `INotifyCollectionChanged` | 按 `ViewPool.cs` 的属性类型接入 |
 
 ---
 
@@ -65,18 +64,18 @@
 
 | 你加/改什么 | 必须同步的位置 |
 |---|---|
-| 一个采样器 | `TransitionSystem/Samplers/XxxSampler.cs` + `TransitionSystem/Interpolator.cs` 静态 ctor +（可选）`TransitionSystem/Transition.cs` 的 `Property(...)` 重载 + `Src/Test/AutoTest/Samplers/AvaloniaEntries.cs`（+ `AdapterSamplerEntries.All` 若新增聚合） |
-| 一个主题转换器 | `DynamicTheme/ThemeValueConverters.cs` + **消费方**的 `[ThemeConfig<>]`（适配器侧无需登记） |
+| 一个采样器 | `TransitionSystem/Samplers/XxxSampler.cs` + `TransitionSystem/Interpolator.cs` 静态 ctor +（可选）`TransitionSystem/Transition.cs` 的 `Property(...)` 重载 + `Src/Test/AutoTest/Samplers/AvaloniaEntries.cs`（以及 `AdapterSamplerEntries.All` 若新增聚合） |
+| 一个主题转换器 | `DynamicTheme/ThemeValueConverters.cs` + 消费方的 `[ThemeConfig<>]`（适配器侧无需登记） |
 | 一个附着行为 | 本模块新类 + demo XAML + `Src/Templates/VeloxDev.Avalonia.Templates/` 的 item 模板 |
-| 一个被解析的具名控件 | §三.3 那组配套改动 + demo XAML |
+| 一个被解析的具名控件 | §三.3 的 Core 部件枚举/解析/绑定 + 附着属性 + demo 与模板 XAML |
 | 接一家新平台 | `Src/Adapters/VeloxDev.<家>/` + `VeloxDev.slnx` + `Src/Test/AutoTest/Samplers/<家>Entries.cs` + `AdapterSamplerEntries.All` + `SamplerCoverageTests` 的 `ExpectedAdapterAssemblies` |
-| Avalonia 版本升级 | `VeloxDev.Avalonia.csproj` 的 `AvaloniaVersion` 一处（各处 `PackageReference` 共用）；升完要重判两篇 `adapters/avalonia.md` 里标了「11.1.0 实测」的结论 |
+| Avalonia 版本升级 | `VeloxDev.Avalonia.csproj` 的 `AvaloniaVersion` 一处（三条 `PackageReference` 共用）；同时看 demo 自己的 `PackageReference Avalonia`（architecture/pitfalls 的版本差）并重判两篇 `adapters/avalonia.md` 里标了实测版本的结论 |
 
 ---
 
-## 六、什么时候**不**该在这家动手
+## 六、什么时候不该在这家动手
 
-- 「生成的属性长什么样」「`[ThemeConfig]` 支持几个主题」→ 生成器（`VeloxDev.Core.Generator/architecture.md`）。
+- 「生成的属性长什么样」「`[ThemeConfig]` 支持几个主题」→ 生成器（`memory/modules/VeloxDev.Core.Generator/architecture.md`）。
 - 三条轴的通则、契约、七角色职责 → `TransitionSystem/extension.md` / `WorkflowSystem/extension.md`。
-- 「这家在缩放/连线/插槽时序上的偏差」→ `TransitionSystem/adapters/avalonia.md` §三 / `WorkflowSystem/adapters/avalonia.md` §三。
-- Avalonia 版本行为（`DispatcherPriority` 是 struct、`DispatcherTimer` 没有 `IsRepeating`、`LayoutUpdated` 是整棵树一次）→ 那些是那两篇里的实测结论，改代码前先读它们，不要在这里重新推断。
+- 本家在缩放/连线/插槽时序上的偏差 → `TransitionSystem/adapters/avalonia.md` §三 / `WorkflowSystem/adapters/avalonia.md` §三。
+- Avalonia 版本行为（`DispatcherPriority` 是 struct、`DispatcherTimer` 没有 `IsRepeating`、`LayoutUpdated` 是整树一次）→ 那两篇平台文件的实测结论。
