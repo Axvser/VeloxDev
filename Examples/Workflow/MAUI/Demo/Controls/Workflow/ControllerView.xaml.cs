@@ -9,7 +9,7 @@ public partial class ControllerView : ContentView
     public ControllerView()
     {
         InitializeComponent();
-        AgentSelectionVisual.Attach(this);
+        NodeSelectionVisual.Attach(this);
         LayoutMenu.Attach(this);
     }
 

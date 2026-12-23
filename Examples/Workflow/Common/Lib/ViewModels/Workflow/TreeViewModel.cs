@@ -31,6 +31,7 @@ public partial class TreeViewModel
         DemoWorkflowServices.Bind(this);
         InitializeWorkflow();
         Toolbox = new NodeToolboxViewModel(this);
+        NodeSelection = new NodeSelectionViewModel(this);
         SubscribeTranscript();
         _agentMessages.Changed += () => OnPropertyChanged(nameof(PendingAgentMessages));
 
@@ -65,6 +66,9 @@ public partial class TreeViewModel
 
     /// <summary>The node tool tree and its drag-to-create session over this tree.</summary>
     public NodeToolboxViewModel Toolbox { get; }
+
+    /// <summary>The host-side node multi-selection and its marquee/group-frame gesture over this tree.</summary>
+    public NodeSelectionViewModel NodeSelection { get; }
 
     /// <summary>Whether the inspector has an element to describe.</summary>
     public bool HasSelectedElement => selectedElement is not null;

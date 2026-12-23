@@ -103,9 +103,13 @@ public partial class TemplateNodeView : ComponentBase, IDisposable
     private TreeViewModel? _tree;
     private string _title = "";
     private bool _layoutMenuOpen;
+    private bool _groupMenuOpen;
     private double _layoutMenuX;
     private double _layoutMenuY;
     private double _layoutTolerance = 8d;
+    private NodeSelectionViewModel? _nodeSelection;
+
+    private bool IsNodeSelected => (Node?.Parent as TreeViewModel)?.NodeSelection.IsSelected(Node) == true;
 
     // Execution feedback. The order badge and the status capsule come off the node view-model
     // (looked up reflectively, same as the title); "running" does NOT — it comes off the tree,
@@ -265,8 +269,20 @@ public partial class TemplateNodeView : ComponentBase, IDisposable
             n.PropertyChanged += OnNodeChanged;
         }
 
+        SyncNodeSelection();
         AgentSelection.Changed += OnAgentSelectionChanged;
     }
+
+    private void SyncNodeSelection()
+    {
+        var next = (Node?.Parent as TreeViewModel)?.NodeSelection;
+        if (ReferenceEquals(_nodeSelection, next)) return;
+        if (_nodeSelection is not null) _nodeSelection.SelectionChanged -= OnNodeSelectionChanged;
+        _nodeSelection = next;
+        if (_nodeSelection is not null) _nodeSelection.SelectionChanged += OnNodeSelectionChanged;
+    }
+
+    private void OnNodeSelectionChanged() => _ = InvokeAsync(StateHasChanged);
 
     private void OnAgentSelectionChanged(INodeComponent node)
     {
@@ -318,6 +334,7 @@ public partial class TemplateNodeView : ComponentBase, IDisposable
         }
 
         _isRunning = tree?.IsWorkflowRunning == true;
+        SyncNodeSelection();
         _hasOrderBadge = ReadBool("HasExecutionOrder");
         _orderText = ReadString("ExecutionOrderText");
         _statusText = StatusProperty is null ? "" : ReadString(StatusProperty);
@@ -357,17 +374,41 @@ public partial class TemplateNodeView : ComponentBase, IDisposable
         _title = property?.GetValue(Node)?.ToString() ?? "";
     }
 
-    /// <summary>Demo-only: opens the layout menu at the pointer and keeps the browser menu away.</summary>
+    /// <summary>Demo-only: opens the group or layout menu at the pointer and keeps the browser menu away.</summary>
     private void OnContextMenu(MouseEventArgs e)
     {
         if (Node is null) return;
 
         _layoutMenuX = e.ClientX;
         _layoutMenuY = e.ClientY;
-        _layoutMenuOpen = true;
+        var tree = Node.Parent as TreeViewModel;
+        _groupMenuOpen = tree?.NodeSelection.IsSelected(Node) == true;
+        _layoutMenuOpen = !_groupMenuOpen;
     }
 
-    private void CloseLayoutMenu() => _layoutMenuOpen = false;
+    private void CloseLayoutMenu()
+    {
+        _layoutMenuOpen = false;
+        _groupMenuOpen = false;
+    }
+
+    private void CloseGroupMenu() => _groupMenuOpen = false;
+
+    private async Task DeleteGroupAsync()
+    {
+        _groupMenuOpen = false;
+        if ((Node?.Parent as TreeViewModel)?.NodeSelection is not { } selection) return;
+        var count = selection.DeleteSelected();
+        await StatusChanged.InvokeAsync($"已删除 {count} 个选中节点");
+    }
+
+    private async Task ForkGroupAsync()
+    {
+        _groupMenuOpen = false;
+        if ((Node?.Parent as TreeViewModel)?.NodeSelection is not { } selection) return;
+        var (nodes, links) = selection.ForkSelected();
+        await StatusChanged.InvokeAsync($"已 Fork {nodes} 个节点 · {links} 条连接");
+    }
 
     private void SetLayoutTolerance(double tolerance) => _layoutTolerance = tolerance;
 
@@ -399,6 +440,11 @@ public partial class TemplateNodeView : ComponentBase, IDisposable
         }
 
         AgentSelection.Changed -= OnAgentSelectionChanged;
+        if (_nodeSelection is not null)
+        {
+            _nodeSelection.SelectionChanged -= OnNodeSelectionChanged;
+            _nodeSelection = null;
+        }
 
         if (_tree is not null)
         {

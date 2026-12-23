@@ -8,7 +8,7 @@ public partial class TimerNodeView : ContentView
     public TimerNodeView()
     {
         InitializeComponent();
-        AgentSelectionVisual.Attach(this);
+        NodeSelectionVisual.Attach(this);
         LayoutMenu.Attach(this);
     }
 

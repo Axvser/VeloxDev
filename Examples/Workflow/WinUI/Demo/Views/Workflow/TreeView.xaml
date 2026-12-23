@@ -959,6 +959,31 @@
                                             </Viewbox>
                                         </Border>
 
+                                        <!-- Group selection frame and Alt marquee: canvas-local (collapsed) bounds,
+                                             moved by the canvas translation applied by the surface. -->
+                                        <Border Canvas.Left="{Binding NodeSelection.FrameLeft}"
+                                                Canvas.Top="{Binding NodeSelection.FrameTop}"
+                                                Width="{Binding NodeSelection.FrameWidth}"
+                                                Height="{Binding NodeSelection.FrameHeight}"
+                                                Canvas.ZIndex="400"
+                                                IsHitTestVisible="False"
+                                                Background="#144FC1FF"
+                                                BorderBrush="#CC4FC1FF"
+                                                BorderThickness="1.5"
+                                                CornerRadius="8"
+                                                Visibility="{Binding NodeSelection.IsFrameVisible, Converter={StaticResource BoolToVisibility}}" />
+                                        <Border Canvas.Left="{Binding NodeSelection.MarqueeLeft}"
+                                                Canvas.Top="{Binding NodeSelection.MarqueeTop}"
+                                                Width="{Binding NodeSelection.MarqueeWidth}"
+                                                Height="{Binding NodeSelection.MarqueeHeight}"
+                                                Canvas.ZIndex="450"
+                                                IsHitTestVisible="False"
+                                                Background="#264FC1FF"
+                                                BorderBrush="#CC4FC1FF"
+                                                BorderThickness="1"
+                                                CornerRadius="2"
+                                                Visibility="{Binding NodeSelection.IsMarqueeVisible, Converter={StaticResource BoolToVisibility}}" />
+
                                         <Grid Canvas.ZIndex="-1"
                                               DataContext="{Binding VirtualLink}">
                                             <local:PolylineCurveView StartLeft="{Binding Sender.Anchor.Horizontal}"

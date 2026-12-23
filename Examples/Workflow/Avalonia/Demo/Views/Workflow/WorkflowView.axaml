@@ -591,6 +591,33 @@
 												</Border>
 											</Viewbox>
 										</Border>
+
+										<!-- Group selection frame and Alt marquee: canvas-local (collapsed) bounds,
+										     translated with the same canvas transform as the node views. -->
+										<Border Canvas.Left="{Binding NodeSelection.FrameLeft}"
+												Canvas.Top="{Binding NodeSelection.FrameTop}"
+												Width="{Binding NodeSelection.FrameWidth}"
+												Height="{Binding NodeSelection.FrameHeight}"
+												ZIndex="400"
+												IsHitTestVisible="False"
+												Background="#144FC1FF"
+												BorderBrush="#CC4FC1FF"
+												BorderThickness="1.5"
+												CornerRadius="8"
+												IsVisible="{Binding NodeSelection.IsFrameVisible}"
+												RenderTransform="{Binding $parent[local:WorkflowView].(behaviors:WorkflowCanvasTransformBehavior.Transform)}" />
+										<Border Canvas.Left="{Binding NodeSelection.MarqueeLeft}"
+												Canvas.Top="{Binding NodeSelection.MarqueeTop}"
+												Width="{Binding NodeSelection.MarqueeWidth}"
+												Height="{Binding NodeSelection.MarqueeHeight}"
+												ZIndex="450"
+												IsHitTestVisible="False"
+												Background="#264FC1FF"
+												BorderBrush="#CC4FC1FF"
+												BorderThickness="1"
+												CornerRadius="2"
+												IsVisible="{Binding NodeSelection.IsMarqueeVisible}"
+												RenderTransform="{Binding $parent[local:WorkflowView].(behaviors:WorkflowCanvasTransformBehavior.Transform)}" />
 										<Canvas.DataTemplates>
 											<!-- Resolve the data template by priority: Self > Parent > App -->
 										</Canvas.DataTemplates>

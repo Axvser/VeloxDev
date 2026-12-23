@@ -66,6 +66,17 @@
                     </Setter.Value>
                 </Setter>
             </DataTrigger>
+            <!-- Host-side multi-selection: blue outline, independent from the Agent working set above. -->
+            <DataTrigger Binding="{Binding Path=(views:NodeSelectionVisual.IsSelected), RelativeSource={RelativeSource AncestorType=UserControl}}"
+                         Value="True">
+                <Setter Property="BorderBrush" Value="#4FC1FF" />
+                <Setter Property="BorderThickness" Value="2" />
+                <Setter Property="Effect">
+                    <Setter.Value>
+                        <DropShadowEffect Color="#4FC1FF" BlurRadius="16" ShadowDepth="0" Opacity="0.65" />
+                    </Setter.Value>
+                </Setter>
+            </DataTrigger>
         </Style.Triggers>
     </Style>
 

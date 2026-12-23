@@ -8,5 +8,6 @@ public partial class TimerNodeView : UserControl
     {
         InitializeComponent();
         AgentSelectionVisual.Attach(this);
+        NodeSelectionVisual.Attach(this);
     }
 }

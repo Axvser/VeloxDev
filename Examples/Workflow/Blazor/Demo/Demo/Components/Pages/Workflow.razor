@@ -83,6 +83,16 @@
         <button id="wf-shortcut-redo" class="wf-hidden-shortcut" @onclick="Redo"></button>
     </header>
 
+    @if (_groupMenuOpen && tree is not null)
+    {
+        <div class="wf-layout-menu-backdrop" @onclick="CloseGroupMenu"></div>
+        <div class="wf-layout-menu" @onclick:stopPropagation
+             style="left:@_groupMenuX.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)px;top:@_groupMenuY.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)px;">
+            <button type="button" @onclick="DeleteGroupAsync">删除组内所有成员</button>
+            <button type="button" @onclick="ForkGroupAsync">Fork 组内成员（含一样的连接关系）</button>
+        </div>
+    }
+
     <div class="wf-workbench">
         @* A narrow viewport turns both side panels into overlays; this dismisses them. *@
         @if (_mobileSidebarOpen || _mobileInspectorOpen)
@@ -419,7 +429,7 @@
                 <div class="wf-view @(_mainTab != "canvas" ? "wf-hidden" : null)">
                     @if (tree is not null)
                     {
-                        <div class="wf-canvas-wrapper">
+                        <div class="wf-canvas-wrapper" @oncontextmenu="OnCanvasContextMenu">
                             <WorkflowSurfaceBehavior @ref="_surface"
                                                      Tree="tree"
                                                      IsEnabled="true"
@@ -483,6 +493,17 @@
                                        (template product). Each card wires slot-layout + node-drag behaviors itself,
                                        and each card states only what is its own: its type accent (the 2px bar at the
                                        head of the title row) and, when it has one, the status capsule it reads live. *@
+                                    @if (tree.NodeSelection.IsFrameVisible)
+                                    {
+                                        <div class="wf-selection-frame"
+                                             style="left:@Num(tree.NodeSelection.FrameLeft)px;top:@Num(tree.NodeSelection.FrameTop)px;width:@Num(tree.NodeSelection.FrameWidth)px;height:@Num(tree.NodeSelection.FrameHeight)px;"></div>
+                                    }
+                                    @if (tree.NodeSelection.IsMarqueeVisible)
+                                    {
+                                        <div class="wf-selection-marquee"
+                                             style="left:@Num(tree.NodeSelection.MarqueeLeft)px;top:@Num(tree.NodeSelection.MarqueeTop)px;width:@Num(tree.NodeSelection.MarqueeWidth)px;height:@Num(tree.NodeSelection.MarqueeHeight)px;"></div>
+                                    }
+
                                     <ViewPool ItemsSource="tree.Nodes" KeySelector="n => n">
                                         <ItemTemplate Context="node">
                                             @switch (node)

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Demo.ViewModels;
 using Demo.Workflow;
 using Jalium.UI;
 using Jalium.UI.Controls;
@@ -17,6 +18,8 @@ internal abstract class NodeViewBase : Canvas
     private Viewbox? _viewbox;
     private Border? _pill;
     private Border? _agentRing;
+    private Border? _selectionRing;
+    private NodeSelectionViewModel? _nodeSelection;
 
     // 绑定到这张卡的节点视图模型。
     protected INodeComponent Node { get; private set; } = null!;
@@ -108,9 +111,21 @@ internal abstract class NodeViewBase : Canvas
             Visibility = Visibility.Collapsed,
         };
 
+        _selectionRing = new Border
+        {
+            Width = DesignWidth,
+            Height = DesignHeight,
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(2),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0x4F, 0xC1, 0xFF)),
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+
         var frame = new Grid { Width = DesignWidth, Height = DesignHeight };
         frame.Children.Add(card);
         frame.Children.Add(_agentRing);
+        frame.Children.Add(_selectionRing);
 
         _viewbox = new Viewbox { Child = frame, Stretch = Stretch.Uniform };
         Canvas.SetLeft(_viewbox, 0);
@@ -120,6 +135,11 @@ internal abstract class NodeViewBase : Canvas
         AgentSelection.Changed -= OnAgentSelectionChanged;
         AgentSelection.Changed += OnAgentSelectionChanged;
         RefreshAgentSelection();
+
+        if (_nodeSelection is not null) _nodeSelection.SelectionChanged -= OnNodeSelectionChanged;
+        _nodeSelection = (node.Parent as TreeViewModel)?.NodeSelection;
+        if (_nodeSelection is not null) _nodeSelection.SelectionChanged += OnNodeSelectionChanged;
+        RefreshNodeSelection();
 
         if (node is INotifyPropertyChanged notify)
         {
@@ -188,6 +208,18 @@ internal abstract class NodeViewBase : Canvas
         if (_agentRing is not null)
         {
             _agentRing.Visibility = AgentSelection.IsSelected(Node) ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void OnNodeSelectionChanged() => RefreshNodeSelection();
+
+    private void RefreshNodeSelection()
+    {
+        if (_selectionRing is not null)
+        {
+            _selectionRing.Visibility = _nodeSelection?.IsSelected(Node) == true
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
     }
 

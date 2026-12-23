@@ -626,6 +626,15 @@
                                                     </VerticalStackLayout>
                                                 </Grid>
                                             </Border>
+                                            <!-- Group selection frame and Alt marquee: canvas-local collapsed bounds. -->
+                                            <Border x:Name="NodeSelectionFrame" IsVisible="False" InputTransparent="True"
+                                                    ZIndex="400" Padding="0" StrokeThickness="1.5"
+                                                    StrokeShape="RoundRectangle 8" BackgroundColor="#144FC1FF"
+                                                    Stroke="#CC4FC1FF" />
+                                            <Border x:Name="NodeSelectionMarquee" IsVisible="False" InputTransparent="True"
+                                                    ZIndex="450" Padding="0" StrokeThickness="1"
+                                                    StrokeShape="RoundRectangle 2" BackgroundColor="#264FC1FF"
+                                                    Stroke="#CC4FC1FF" />
                                         </AbsoluteLayout>
                                     </AbsoluteLayout>
                                 </ScrollView>

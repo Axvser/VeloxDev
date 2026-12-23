@@ -8,7 +8,7 @@ public partial class EnumSelectorNodeView : ContentView
     public EnumSelectorNodeView()
     {
         InitializeComponent();
-        AgentSelectionVisual.Attach(this);
+        NodeSelectionVisual.Attach(this);
         LayoutMenu.Attach(this);
     }
 

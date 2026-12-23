@@ -26,6 +26,11 @@ public partial class WorkflowView : ContentView
     private TreeViewModel _workflowViewModel = new();
     private readonly WorkflowElementCatalog _elements = new();
     private bool _layoutRefreshPending;
+    private NodeSelectionViewModel? _boundNodeSelection;
+#if WINDOWS
+    private Microsoft.UI.Xaml.UIElement? _nativeCanvas;
+    private Microsoft.UI.Xaml.Input.RightTappedEventHandler? _nativeCanvasRightTapped;
+#endif
 
     // ── Node tool tree (drag a tool onto the canvas to create a node) ─────
     private NodeToolboxViewModel? _hookedToolbox;
@@ -77,7 +82,10 @@ public partial class WorkflowView : ContentView
         MinimapToggle.IsToggled = PART_MinimapOverlay.IsMinimapVisible;
 
         AbsoluteLayout.SetLayoutFlags(ToolDropGhost, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
+        AbsoluteLayout.SetLayoutFlags(NodeSelectionFrame, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
+        AbsoluteLayout.SetLayoutFlags(NodeSelectionMarquee, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
 #if WINDOWS
+        PART_Canvas.HandlerChanged += OnCanvasHandlerChanged;
         _nativePressedHandler = OnNativePointerPressed;
         _nativeMovedHandler = OnNativePointerMoved;
         _nativeReleasedHandler = OnNativePointerReleased;
@@ -490,6 +498,7 @@ public partial class WorkflowView : ContentView
 
         _workflowViewModel = newSession?.Tree ?? new TreeViewModel();
         _elements.SetTree(_workflowViewModel);
+        BindNodeSelection(_workflowViewModel.NodeSelection);
         BuildToolbox(_workflowViewModel);
         HookLinkKeys(_workflowViewModel);
         VetoFrameworkGestures(_workflowViewModel);
@@ -653,6 +662,104 @@ public partial class WorkflowView : ContentView
 
         helper.Config.Permissions = granted;
     }
+
+    // ── Host multi-selection overlay ────────────────────────────────────────
+
+    private void BindNodeSelection(NodeSelectionViewModel selection)
+    {
+        if (!ReferenceEquals(_boundNodeSelection, selection))
+        {
+            if (_boundNodeSelection is not null)
+                _boundNodeSelection.PropertyChanged -= OnNodeSelectionPropertyChanged;
+            _boundNodeSelection = selection;
+            _boundNodeSelection.PropertyChanged += OnNodeSelectionPropertyChanged;
+        }
+
+        UpdateNodeSelectionOverlay();
+    }
+
+    private void OnNodeSelectionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        => UpdateNodeSelectionOverlay();
+
+    private void UpdateNodeSelectionOverlay()
+    {
+        if (_boundNodeSelection is not { } selection)
+        {
+            NodeSelectionFrame.IsVisible = false;
+            NodeSelectionMarquee.IsVisible = false;
+            return;
+        }
+
+        NodeSelectionFrame.IsVisible = selection.IsFrameVisible;
+        AbsoluteLayout.SetLayoutBounds(NodeSelectionFrame, new Microsoft.Maui.Graphics.Rect(
+            selection.FrameLeft, selection.FrameTop,
+            Math.Max(0d, selection.FrameWidth), Math.Max(0d, selection.FrameHeight)));
+
+        NodeSelectionMarquee.IsVisible = selection.IsMarqueeVisible;
+        AbsoluteLayout.SetLayoutBounds(NodeSelectionMarquee, new Microsoft.Maui.Graphics.Rect(
+            selection.MarqueeLeft, selection.MarqueeTop,
+            Math.Max(0d, selection.MarqueeWidth), Math.Max(0d, selection.MarqueeHeight)));
+    }
+
+#if WINDOWS
+    private void OnCanvasHandlerChanged(object? sender, EventArgs e)
+    {
+        var next = PART_Canvas.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement;
+        if (ReferenceEquals(next, _nativeCanvas)) return;
+
+        if (_nativeCanvas is not null && _nativeCanvasRightTapped is not null)
+            _nativeCanvas.RemoveHandler(Microsoft.UI.Xaml.UIElement.RightTappedEvent, _nativeCanvasRightTapped);
+
+        _nativeCanvas = next;
+        if (_nativeCanvas is null) return;
+
+        _nativeCanvasRightTapped ??= OnNativeCanvasRightTapped;
+        _nativeCanvas.AddHandler(Microsoft.UI.Xaml.UIElement.RightTappedEvent, _nativeCanvasRightTapped, true);
+    }
+
+    private void OnNativeCanvasRightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
+    {
+        if (PART_Canvas.Handler?.PlatformView is not Microsoft.UI.Xaml.UIElement canvas) return;
+        var point = e.GetPosition(canvas);
+        var tree = _workflowViewModel;
+
+        // Cards own their own context flyout; only blank space inside the persistent frame opens the group menu.
+        foreach (var node in tree.Nodes)
+        {
+            var anchor = node.Anchor;
+            var size = node.Size;
+            if (point.X >= anchor.Horizontal && point.X <= anchor.Horizontal + size.Width
+                && point.Y >= anchor.Vertical && point.Y <= anchor.Vertical + size.Height)
+            {
+                return;
+            }
+        }
+
+        if (!tree.NodeSelection.ContainsFramePoint(point.X, point.Y)) return;
+
+        var menu = new Microsoft.UI.Xaml.Controls.MenuFlyout();
+        var delete = new Microsoft.UI.Xaml.Controls.MenuFlyoutItem { Text = "删除组内所有成员" };
+        delete.Click += (_, _) =>
+        {
+            var count = tree.NodeSelection.DeleteSelected();
+            ElementStatus.Text = $"已删除 {count} 个选中节点";
+            ScheduleRefresh();
+        };
+        menu.Items.Add(delete);
+
+        var fork = new Microsoft.UI.Xaml.Controls.MenuFlyoutItem { Text = "Fork 组内成员（含一样的连接关系）" };
+        fork.Click += (_, _) =>
+        {
+            var (nodes, links) = tree.NodeSelection.ForkSelected();
+            ElementStatus.Text = $"已 Fork {nodes} 个节点 · {links} 条连接";
+            ScheduleRefresh();
+        };
+        menu.Items.Add(fork);
+
+        menu.ShowAt(canvas, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point });
+        e.Handled = true;
+    }
+#endif
 
     private void SubscribeAutoScroll(TreeViewModel vm)
     {

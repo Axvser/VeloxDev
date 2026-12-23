@@ -421,6 +421,33 @@ html, body {
     box-shadow: 0 0 20px 3px rgba(167, 139, 250, 0.55);
 }
 
+/* Host-side multi-selection: blue outline + glow, independent from the Agent working set above. */
+.wf-card.node-selected {
+    outline: 2px solid #4FC1FF;
+    outline-offset: 0;
+    box-shadow: 0 0 18px 3px rgba(79, 193, 255, 0.55);
+}
+
+.wf-selection-frame {
+    position: absolute;
+    z-index: 50;
+    box-sizing: border-box;
+    pointer-events: none;
+    background: rgba(79, 193, 255, 0.08);
+    border: 1.5px solid rgba(79, 193, 255, 0.8);
+    border-radius: 8px;
+}
+
+.wf-selection-marquee {
+    position: absolute;
+    z-index: 55;
+    box-sizing: border-box;
+    pointer-events: none;
+    background: rgba(79, 193, 255, 0.15);
+    border: 1px solid rgba(79, 193, 255, 0.8);
+    border-radius: 2px;
+}
+
 .wf-card-header {
     position: relative;
     display: flex;

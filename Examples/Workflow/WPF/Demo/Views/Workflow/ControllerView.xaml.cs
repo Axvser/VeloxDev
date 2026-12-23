@@ -8,6 +8,7 @@ namespace Demo.Views.Workflow
         {
             InitializeComponent();
             AgentSelectionVisual.Attach(this);
+            NodeSelectionVisual.Attach(this);
         }
     }
 }

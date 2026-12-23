@@ -122,6 +122,9 @@ public partial class Workflow : ComponentBase, IDisposable
     private WorkflowElementKind _elementTab;
     private string _elementStatus = "";
     private DotNetObjectReference<Workflow>? _toolboxReference;
+    private bool _groupMenuOpen;
+    private double _groupMenuX;
+    private double _groupMenuY;
 
     /// <summary>The list backing the selected tab of the element panel.</summary>
     private IReadOnlyList<WorkflowElementEntry> ElementRows => _elements is not { } elements
@@ -208,6 +211,9 @@ public partial class Workflow : ComponentBase, IDisposable
         _session.Controller.PropertyChanged += OnControllerPropertyChanged;
         // The workbench status bar reads IsWorkflowRunning, and both panels read SelectedElement.
         _session.Tree.PropertyChanged += OnTreePropertyChanged;
+        _session.Tree.NodeSelection.SelectionChanged += OnNodeSelectionChanged;
+        if (_session.Tree.NodeSelection is INotifyPropertyChanged selectionNotify)
+            selectionNotify.PropertyChanged += OnNodeSelectionPropertyChanged;
         // The run manager and the output header follow the shared run catalog.
         _session.Tree.Runs.Changed += OnRunsChanged;
         _session.Tree.ExecutionLog.CollectionChanged += OnExecutionLogChanged;
@@ -243,6 +249,9 @@ public partial class Workflow : ComponentBase, IDisposable
         _session.Tree.GetHelper().VisibleItems.CollectionChanged -= OnVisibleItemsChanged;
         _session.Controller.PropertyChanged -= OnControllerPropertyChanged;
         _session.Tree.PropertyChanged -= OnTreePropertyChanged;
+        _session.Tree.NodeSelection.SelectionChanged -= OnNodeSelectionChanged;
+        if (_session.Tree.NodeSelection is INotifyPropertyChanged selectionNotify)
+            selectionNotify.PropertyChanged -= OnNodeSelectionPropertyChanged;
         _session.Tree.Runs.Changed -= OnRunsChanged;
         _session.Tree.ExecutionLog.CollectionChanged -= OnExecutionLogChanged;
         _session.Tree.AgentLog.CollectionChanged -= OnAgentLogChanged;
@@ -376,6 +385,48 @@ public partial class Workflow : ComponentBase, IDisposable
 
     private void OnControllerPropertyChanged(object? sender, PropertyChangedEventArgs e)
         => QueueRender();
+
+    private void OnNodeSelectionChanged() => QueueRender();
+
+    private void OnNodeSelectionPropertyChanged(object? sender, PropertyChangedEventArgs e) => QueueRender();
+
+    private async Task OnCanvasContextMenu(MouseEventArgs e)
+    {
+        if (_session is null) return;
+        var selection = _session.Tree.NodeSelection;
+        if (!selection.IsFrameVisible) return;
+
+        var inside = await JS.InvokeAsync<bool>(
+            "workflowCanvasContext",
+            "wf-canvas", e.ClientX, e.ClientY,
+            selection.FrameLeft, selection.FrameTop, selection.FrameWidth, selection.FrameHeight);
+        if (!inside) return;
+
+        _groupMenuX = e.ClientX;
+        _groupMenuY = e.ClientY;
+        _groupMenuOpen = true;
+        StateHasChanged();
+    }
+
+    private void CloseGroupMenu() => _groupMenuOpen = false;
+
+    private async Task DeleteGroupAsync()
+    {
+        _groupMenuOpen = false;
+        if (_session is null) return;
+        var count = _session.Tree.NodeSelection.DeleteSelected();
+        _elementStatus = $"已删除 {count} 个选中节点";
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ForkGroupAsync()
+    {
+        _groupMenuOpen = false;
+        if (_session is null) return;
+        var (nodes, links) = _session.Tree.NodeSelection.ForkSelected();
+        _elementStatus = $"已 Fork {nodes} 个节点 · {links} 条连接";
+        await InvokeAsync(StateHasChanged);
+    }
 
     private void OnTreePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

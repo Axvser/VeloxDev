@@ -3,6 +3,7 @@ using Demo.ViewModels.Workflow.Helper;
 using Demo.Workflow;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using System;
@@ -1096,11 +1097,63 @@ namespace Demo.Views
             if (IsInsideTextInput(source)) return;
 
             var element = FindNodeElement(source);
-            if (element?.DataContext is not INodeComponent node) return;
+            if (element?.DataContext is INodeComponent node)
+            {
+                if (ViewModel.NodeSelection.IsSelected(node))
+                {
+                    ShowGroupContextMenu(e.GetPosition(this));
+                    e.Handled = true;
+                    return;
+                }
 
-            _nodeLayoutTarget = node;
-            _nodeLayoutMenu.ShowAt(element);
+                _nodeLayoutTarget = node;
+                _nodeLayoutMenu.ShowAt(element);
+                e.Handled = true;
+                return;
+            }
+
+            // Blank canvas inside the persistent selection frame opens the group menu too.
+            var point = e.GetPosition(PART_ScrollViewer);
+            var canvasTranslateX = 0d;
+            var canvasTranslateY = 0d;
+            if (PART_Canvas.RenderTransform is TranslateTransform transform)
+            {
+                canvasTranslateX = transform.X;
+                canvasTranslateY = transform.Y;
+            }
+
+            var layout = ViewModel.Layout;
+            var localX = PART_ScrollViewer.HorizontalOffset + point.X - canvasTranslateX - layout.ActualOffset.Horizontal;
+            var localY = PART_ScrollViewer.VerticalOffset + point.Y - canvasTranslateY - layout.ActualOffset.Vertical;
+            if (!ViewModel.NodeSelection.ContainsFramePoint(localX, localY)) return;
+
+            ShowGroupContextMenu(e.GetPosition(this));
             e.Handled = true;
+        }
+
+        private void ShowGroupContextMenu(Windows.Foundation.Point position)
+        {
+            var menu = new MenuFlyout();
+
+            var delete = new MenuFlyoutItem { Text = "删除组内所有成员" };
+            delete.Click += (_, _) =>
+            {
+                var count = ViewModel.NodeSelection.DeleteSelected();
+                ElementStatus.Text = $"已删除 {count} 个选中节点";
+                WorkflowBehaviors.WorkflowSurfaceBehavior.Refresh(this);
+            };
+            menu.Items.Add(delete);
+
+            var fork = new MenuFlyoutItem { Text = "Fork 组内成员（含一样的连接关系）" };
+            fork.Click += (_, _) =>
+            {
+                var (nodes, links) = ViewModel.NodeSelection.ForkSelected();
+                ElementStatus.Text = $"已 Fork {nodes} 个节点 · {links} 条连接";
+                WorkflowBehaviors.WorkflowSurfaceBehavior.Refresh(this);
+            };
+            menu.Items.Add(fork);
+
+            menu.ShowAt(this, new FlyoutShowOptions { Position = position });
         }
 
         private static bool IsInsideTextInput(DependencyObject? source)

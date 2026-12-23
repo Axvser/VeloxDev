@@ -614,16 +614,61 @@ public partial class WorkflowView : UserControl
                 if (e.Target is INodeComponent node) AgentSelection.Toggle(node);
                 e.Handle.PreventDefault = true;
             }
-            else if (e.Button == MouseButton.Right && e.Target is INodeComponent node)
+            else if (e.Button == MouseButton.Right)
             {
-                ShowNodeLayoutMenu(node, e.Source as Control);
-                e.Handle.PreventDefault = true;
+                if (e.Target is INodeComponent node)
+                {
+                    if (tree.NodeSelection.IsSelected(node))
+                        ShowGroupContextMenu(e.Source as Control);
+                    else
+                        ShowNodeLayoutMenu(node, e.Source as Control);
+                    e.Handle.PreventDefault = true;
+                }
+                else if (e.Target is ISlotComponent slot
+                         && slot.Parent is INodeComponent owner
+                         && tree.NodeSelection.IsSelected(owner))
+                {
+                    ShowGroupContextMenu(e.Source as Control);
+                    e.Handle.PreventDefault = true;
+                }
+                else if (tree.NodeSelection.ContainsFramePoint(e.Position.Horizontal, e.Position.Vertical))
+                {
+                    ShowGroupContextMenu(e.Source as Control);
+                    e.Handle.PreventDefault = true;
+                }
             }
             else if (e.Target is null && e.Modifiers.HasFlag(InputModifiers.Shift))
             {
                 e.Handle.PreventDefault = true;
             }
         };
+    }
+
+    /// <summary>Demo-only: actions for the current multi-node selection.</summary>
+    private void ShowGroupContextMenu(Control? source)
+    {
+        var tree = _workflowViewModel;
+        var menu = new ContextMenu { Placement = PlacementMode.Pointer };
+
+        var delete = new MenuItem { Header = "删除组内所有成员" };
+        delete.Click += (_, _) =>
+        {
+            var count = tree.NodeSelection.DeleteSelected();
+            ElementStatus.Text = $"已删除 {count} 个选中节点";
+            WorkflowBehaviors.WorkflowSurfaceBehavior.Refresh(this);
+        };
+        menu.Items.Add(delete);
+
+        var fork = new MenuItem { Header = "Fork 组内成员（含一样的连接关系）" };
+        fork.Click += (_, _) =>
+        {
+            var (nodes, links) = tree.NodeSelection.ForkSelected();
+            ElementStatus.Text = $"已 Fork {nodes} 个节点 · {links} 条连接";
+            WorkflowBehaviors.WorkflowSurfaceBehavior.Refresh(this);
+        };
+        menu.Items.Add(fork);
+
+        menu.Open(source ?? this);
     }
 
     /// <summary>Demo-only: the node's own right-click menu, built from the shared layout presets.</summary>
