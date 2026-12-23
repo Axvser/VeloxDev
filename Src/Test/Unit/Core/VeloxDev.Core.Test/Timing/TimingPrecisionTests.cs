@@ -101,6 +101,17 @@ public class TimingPrecisionTests
     }
 
     [TestMethod]
+    public void UnsupportedWindowsWarning_StatesPrecisionAndNeverRaisesTimerResolution()
+    {
+        var message = PreciseWaitableTimer.UnavailableWarning(87);
+        StringAssert.Contains(message, "Windows 10 version 1803");
+        StringAssert.Contains(message, "frame loop precision", StringComparison.OrdinalIgnoreCase);
+        StringAssert.Contains(message, "insufficient", StringComparison.OrdinalIgnoreCase);
+        StringAssert.Contains(message, "timeBeginPeriod(1)");
+        StringAssert.Contains(message, "never perform this action", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [TestMethod]
     public async Task PreciseTimerWait_ManyConcurrentWaits_AllFireOnce()
     {
         const int count = 64;
