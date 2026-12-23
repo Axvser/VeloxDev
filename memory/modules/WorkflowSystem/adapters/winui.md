@@ -163,6 +163,7 @@ Razor 与 WinForms 则把它放进了适配器
 但契约要求的 `RulerBand → SetVirtualizeInset` 转发**由适配器做**
 （`WorkflowSurfaceBehavior.UpdateGridDecorator`：`SetVirtualizeInset(left: decorator.RulerBand, top: decorator.RulerBand)`）。
 `EnsureRulerOverlayHosted` 在装饰器视觉树里按 `Name`/`Tag` 找 `PART_RulerOverlay`（`_rulerHost`），插进 ScrollViewer 模板根的 Grid：`ScrollContentPresenter` 之后、两根 `ScrollBar` 容器之前，并清 `Canvas.ZIndex=0`；模板根结构是 `Border#Root > Grid > { ScrollContentPresenter, 空 Grid, VerticalScrollBar 容器, HorizontalScrollBar 容器, ScrollBarSeparator }`；找不到槽位时裁剪刻度层/装饰器兜底。
+启动早期 `Refresh`（窗口尚未挂载）时 `_rulerHost` 已在装饰器 `Children` 里，但 `VisualTreeHelper.GetParent(ruler)` 与 `ruler.Parent` 都是 `null`；判重与摘旧父以 `panel.Children.Contains/IndexOf(ruler)` 为准，不依赖视觉/逻辑父级引用，避免 `RestoreRulerOverlay` 重复 `Add` 同一元素、抛 `0x800F1000`「Element is already the child of another element」并表现为 WinUI 启动崩溃。
 **这里的做法和其他家不一样，因为**这一家按名字找装饰器、拿不到就不装 inset；
 新接平台时不要因为「装饰器不归我」而把 inset 那两行一起搬出去。
 
