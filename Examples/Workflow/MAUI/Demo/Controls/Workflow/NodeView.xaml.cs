@@ -10,7 +10,7 @@ public partial class NodeView : ContentView
     public NodeView()
     {
         InitializeComponent();
-        AgentSelectionVisual.Attach(this);
+        NodeSelectionVisual.Attach(this);
         LayoutMenu.Attach(this);
     }
 }

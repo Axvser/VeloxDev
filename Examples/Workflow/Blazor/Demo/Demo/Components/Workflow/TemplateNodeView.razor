@@ -15,7 +15,7 @@
                design coordinates inside the body (overflow-y auto). Edge slot hosts are SIBLINGS of the
                scrollable body box, so a half-outside glyph is never clipped by the body's own overflow. *@
             @{ var design = Design; }
-            <div class="wf-card @(IsRunning ? "veloxdev-wf-node-running" : null) @(AgentSelection.IsSelected(Node) ? "agent-selected" : null)"
+            <div class="wf-card @(IsRunning ? "veloxdev-wf-node-running" : null) @(AgentSelection.IsSelected(Node) ? "agent-selected" : null) @(IsNodeSelected ? "node-selected" : null)"
                  style="position:relative;width:@(design.Width.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))px;height:@(design.Height.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))px;
                         transform:scale(@ScaleCss);transform-origin:top left;
                         overflow:@OverflowCss;@SurfaceOverrideCss">
@@ -24,7 +24,7 @@
                    rule at the head of the row, which leaves the title the whole width to be read in.
                    The layout menu hangs off the header only: right-clicking a body input must keep the
                    browser's own text menu. *@
-                <div class="wf-card-header" @oncontextmenu="OnContextMenu" @oncontextmenu:preventDefault>
+                <div class="wf-card-header" @oncontextmenu="OnContextMenu" @oncontextmenu:preventDefault @oncontextmenu:stopPropagation>
                     <span class="wf-card-accent" style="background:@AccentCss;"></span>
                     <span class="wf-card-title">@(Title ?? FallbackTitle)</span>
                     @if (HasOrderBadge)
@@ -83,6 +83,15 @@
                 <button type="button" class="@(_layoutTolerance == tolerance ? "selected" : null)"
                         @onclick="() => SetLayoutTolerance(tolerance)">@label</button>
             }
+        </div>
+    }
+    @if (_groupMenuOpen)
+    {
+        <div class="wf-layout-menu-backdrop" @onclick="CloseGroupMenu"></div>
+        <div class="wf-layout-menu" @onclick:stopPropagation
+             style="left:@(_layoutMenuX.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))px;top:@(_layoutMenuY.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))px;">
+            <button type="button" @onclick="DeleteGroupAsync">删除组内所有成员</button>
+            <button type="button" @onclick="ForkGroupAsync">Fork 组内成员（含一样的连接关系）</button>
         </div>
     }
 }

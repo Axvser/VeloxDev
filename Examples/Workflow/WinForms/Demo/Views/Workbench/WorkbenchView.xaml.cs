@@ -38,6 +38,7 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
     private CoalescedRefresh? _surfaceRefresh;
     private Wf.WorkflowInput? _surfaceInput;
     private VisualContextMenu? _nodeMenu;
+    private VisualContextMenu? _groupMenu;
     private Wf.INodeComponent? _nodeMenuTarget;
     private readonly List<(VisualMenuItem Item, double Tolerance)> _toleranceItems = [];
     private double _nodeLayoutTolerance = 8d;
@@ -93,6 +94,9 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
         _nodeMenu?.Close();
         _nodeMenu?.Dispose();
         _nodeMenu = null;
+        _groupMenu?.Close();
+        _groupMenu?.Dispose();
+        _groupMenu = null;
         WorkflowBehaviors.WorkflowSurfaceBehavior.SetIsEnabled(WorkflowSurface, false);
 
         if (_demo is not null)
@@ -666,12 +670,37 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
             return;
         }
 
-        if (e.Button == MouseButton.Right
-            && e.Target is Wf.INodeComponent node
-            && ShowNodeLayoutMenu(node, e.Position))
+        if (e.Button == MouseButton.Right)
         {
-            e.Handle.PreventDefault = true;
-            return;
+            if (e.Target is Wf.INodeComponent node)
+            {
+                if (_demo?.Tree.NodeSelection.IsSelected(node) == true)
+                {
+                    ShowGroupContextMenu(e.Position);
+                    e.Handle.PreventDefault = true;
+                    return;
+                }
+
+                if (ShowNodeLayoutMenu(node, e.Position))
+                {
+                    e.Handle.PreventDefault = true;
+                    return;
+                }
+            }
+            else if (e.Target is Wf.ISlotComponent slot
+                     && slot.Parent is Wf.INodeComponent owner
+                     && _demo?.Tree.NodeSelection.IsSelected(owner) == true)
+            {
+                ShowGroupContextMenu(e.Position);
+                e.Handle.PreventDefault = true;
+                return;
+            }
+            else if (_demo?.Tree.NodeSelection.ContainsFramePoint(e.Position.Horizontal, e.Position.Vertical) == true)
+            {
+                ShowGroupContextMenu(e.Position);
+                e.Handle.PreventDefault = true;
+                return;
+            }
         }
 
         if (e.Modifiers.HasFlag(InputModifiers.Control))
@@ -747,6 +776,50 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
     }
 
     // ── Node right-click layout menu ─────────────────────────────────────────
+
+    private void ShowGroupContextMenu(Wf.Anchor position)
+    {
+        var surfacePoint = WorkflowBehaviors.WorkflowSurfaceBehavior.WorldToSurface(
+            WorkflowSurface,
+            new PointF((float)position.Horizontal, (float)position.Vertical));
+
+        var menu = EnsureGroupMenu();
+        menu.Refresh();
+        menu.OpenAt((VisualElement)WorkflowSurface, surfacePoint);
+    }
+
+    private VisualContextMenu EnsureGroupMenu()
+    {
+        if (_groupMenu is not null)
+        {
+            return _groupMenu;
+        }
+
+        var menu = new VisualContextMenu();
+
+        var delete = new VisualMenuItem { Header = "删除组内所有成员" };
+        delete.Command = () =>
+        {
+            if (_demo is null) return;
+            var count = _demo.Tree.NodeSelection.DeleteSelected();
+            StatusBar.HintLabel.Text = $"已删除 {count} 个选中节点";
+            WorkflowBehaviors.WorkflowSurfaceBehavior.Refresh(WorkflowSurface);
+        };
+        menu.Items.Add(delete);
+
+        var fork = new VisualMenuItem { Header = "Fork 组内成员（含一样的连接关系）" };
+        fork.Command = () =>
+        {
+            if (_demo is null) return;
+            var (nodes, links) = _demo.Tree.NodeSelection.ForkSelected();
+            StatusBar.HintLabel.Text = $"已 Fork {nodes} 个节点 · {links} 条连接";
+            WorkflowBehaviors.WorkflowSurfaceBehavior.Refresh(WorkflowSurface);
+        };
+        menu.Items.Add(fork);
+
+        _groupMenu = menu;
+        return menu;
+    }
 
     private bool ShowNodeLayoutMenu(Wf.INodeComponent node, Wf.Anchor position)
     {

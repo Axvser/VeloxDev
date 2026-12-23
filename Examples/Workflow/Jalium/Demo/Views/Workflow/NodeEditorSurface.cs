@@ -109,6 +109,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
 
     private enum DragKind { None, Node, Link, Pan }
     private DragKind _dragKind;
+    private bool _selectionGesture;
     private INodeComponent? _dragNode;
     private double _dragOffsetX, _dragOffsetY;
     private (INodeComponent Node, int OutputIndex)? _dragFrom;
@@ -149,6 +150,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         // 菜单开着时那一发不会清掉选中 —— 输入路由自己认挂起
         MouseLeave += (_, _) =>
         {
+            if (_selectionGesture) return;
             _hoverSlot = null;
             ForwardPointer(default);
             InvalidateVisual();
@@ -280,6 +282,8 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
             // 菜单归表面：宿主在更靠前的一级（连线自己）订同一个事件并置 PreventDefault 就能否决这一次。
             events.Input.PointerPressed += OnLinkPointerPressed;
         }
+        if (_tree is TreeViewModel treeViewModel)
+            treeViewModel.NodeSelection.PropertyChanged += OnNodeSelectionPropertyChanged;
 
         _tree.GetHelper().LinkRemoved += OnLinkRemoved;
         // 完整 Demo 用自己的 NodeEditorSurface（不是适配器的 WorkflowSurfaceBehavior），
@@ -297,6 +301,8 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
 
         var helper = input.Tree.GetHelper();
         if (helper is IInputEvents events) events.Input.PointerPressed -= OnLinkPointerPressed;
+        if (input.Tree is TreeViewModel treeViewModel)
+            treeViewModel.NodeSelection.PropertyChanged -= OnNodeSelectionPropertyChanged;
         helper.LinkRemoved -= OnLinkRemoved;
         // 换树/解绑时菜单还开着就先收：Closed 会顺手把挂起放开
         _linkMenu?.Close();
@@ -410,6 +416,70 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
             Key.Delete => InputKey.Delete,
             _ => InputKey.Unknown,
         };
+    }
+
+    private void ShowGroupContextMenu(Wf.Anchor surfacePosition)
+    {
+        if (_tree is not TreeViewModel tree) return;
+        var menu = new ContextMenu();
+
+        var delete = new MenuItem { Header = "删除组内所有成员" };
+        delete.Click += (_, _) =>
+        {
+            tree.NodeSelection.DeleteSelected();
+            menu.Close();
+            InvalidateVisual();
+            Changed?.Invoke();
+        };
+        menu.Items.Add(delete);
+
+        var fork = new MenuItem { Header = "Fork 组内成员（含一样的连接关系）" };
+        fork.Click += (_, _) =>
+        {
+            tree.NodeSelection.ForkSelected();
+            menu.Close();
+            InvalidateVisual();
+            Changed?.Invoke();
+        };
+        menu.Items.Add(fork);
+
+        menu.Open(ToMenuPosition(surfacePosition));
+    }
+
+    private void OnNodeSelectionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        InvalidateVisual();
+    }
+
+    private void DrawNodeSelection(DrawingContext dc)
+    {
+        if (_tree is not TreeViewModel tree || tree.NodeSelection is not { } selection) return;
+
+        if (selection.IsFrameVisible)
+        {
+            var rect = new Rect(
+                selection.FrameLeft + OriginX,
+                selection.FrameTop + OriginY,
+                selection.FrameWidth,
+                selection.FrameHeight);
+            dc.DrawRectangle(
+                new SolidColorBrush(Color.FromArgb(0x14, 0x4F, 0xC1, 0xFF)),
+                new Pen(new SolidColorBrush(Color.FromArgb(0xCC, 0x4F, 0xC1, 0xFF)), 1.5),
+                rect);
+        }
+
+        if (selection.IsMarqueeVisible)
+        {
+            var rect = new Rect(
+                selection.MarqueeLeft + OriginX,
+                selection.MarqueeTop + OriginY,
+                selection.MarqueeWidth,
+                selection.MarqueeHeight);
+            dc.DrawRectangle(
+                new SolidColorBrush(Color.FromArgb(0x26, 0x4F, 0xC1, 0xFF)),
+                new Pen(new SolidColorBrush(Color.FromArgb(0xCC, 0x4F, 0xC1, 0xFF)), 1),
+                rect);
+        }
     }
 
     /// <summary>Demo-only: the node's own right-click menu, built from the shared layout presets.</summary>
@@ -765,7 +835,10 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         {
             if (e.ChangedButton != PlatformInput.MouseButton.Right) return;
             var local = e.GetPosition(this);
-            ShowNodeLayoutMenu(node, new Wf.Anchor(local.X, local.Y, 0));
+            if (_tree is TreeViewModel tree && tree.NodeSelection.IsSelected(node))
+                ShowGroupContextMenu(new Wf.Anchor(local.X, local.Y, 0));
+            else
+                ShowNodeLayoutMenu(node, new Wf.Anchor(local.X, local.Y, 0));
             e.Handled = true;
         };
         _cards[node] = card;
@@ -1058,6 +1131,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
             dc.DrawGeometry(null, previewPen, LinkSegment(preview, 0, preview.Length));
         }
 
+        DrawNodeSelection(dc);
         DrawToolboxGhost(dc);
 
         // 标尺带视口固定（绝对浮贴），排在最后：滚动时它永远贴着视口，也永远在最上面
@@ -1818,9 +1892,18 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         // 命中了它才进菜单（见 OnLinkPointerPressed）；空白处右键不置 Handled
         if (e.ChangedButton == PlatformInput.MouseButton.Right)
         {
-            ForwardPointer(e.GetPosition(this));
+            var rightPos = e.GetPosition(this);
+            ForwardPointer(rightPos);
             if (_input?.HoveredLink is not null)
             {
+                e.Handled = true;
+                return;
+            }
+
+            if (_tree is TreeViewModel rightTree
+                && rightTree.NodeSelection.ContainsFramePoint(rightPos.X - OriginX, rightPos.Y - OriginY))
+            {
+                ShowGroupContextMenu(new Wf.Anchor(rightPos.X, rightPos.Y, 0));
                 e.Handled = true;
             }
 
@@ -1848,15 +1931,21 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
             return;
         }
 
+        var pos = e.GetPosition(this);
+        var world = new Point(pos.X - OriginX, pos.Y - OriginY);
+
+        if (RouteSelectionPress(world))
+        {
+            e.Handled = true;
+            return;
+        }
+
         // Let interactive controls inside node cards (buttons, text boxes, check boxes) handle their
         // own press instead of starting a drag/pan.
         if (IsInteractiveSource(e.OriginalSource))
         {
             return;
         }
-
-        var pos = e.GetPosition(this);
-        var world = new Point(pos.X - OriginX, pos.Y - OriginY);
 
         if (HitTestOutputPort(world) is { } output)
         {
@@ -1907,6 +1996,14 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
     {
         if (_tree is null)
         {
+            return;
+        }
+
+        if (_selectionGesture)
+        {
+            var selectionPos = e.GetPosition(this);
+            RouteSelectionMove(new Point(selectionPos.X - OriginX, selectionPos.Y - OriginY));
+            e.Handled = true;
             return;
         }
 
@@ -2034,6 +2131,17 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
             return;
         }
 
+        if (_selectionGesture)
+        {
+            var selectionPos = e.GetPosition(this);
+            var world = new Point(selectionPos.X - OriginX, selectionPos.Y - OriginY);
+            _selectionGesture = false;
+            RouteSelectionRelease(world);
+            ReleaseMouseCapture();
+            e.Handled = true;
+            return;
+        }
+
         switch (_dragKind)
         {
             case DragKind.Node:
@@ -2076,6 +2184,12 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
 
     private void OnLostMouseCapture(object? sender, MouseEventArgs e)
     {
+        if (_selectionGesture)
+        {
+            _selectionGesture = false;
+            RouteSelectionCancel();
+        }
+
         if (_dragKind == DragKind.None)
         {
             return;
@@ -2088,6 +2202,59 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         _tree?.ResetVirtualLinkCommand.Execute(null);
         InvalidateVisual();
         Changed?.Invoke();
+    }
+
+    private bool RouteSelectionPress(Point world)
+    {
+        if (_input is not { } input) return false;
+
+        IWorkflowComponent? target = null;
+        if (HitTestOutputPort(world) is { } output)
+            target = NodePorts.Outputs(output.Node)[output.OutputIndex].Slot;
+        else if (HitTestInputPort(world) is { } inputHit)
+            target = NodePorts.Inputs(inputHit.Node)[inputHit.InputIndex].Slot;
+        else
+            target = HitTestNode(world);
+
+        var handle = new WorkflowEventHandle();
+        input.Route(new WfInput.PointerPressedEventArgs(
+            new Anchor(world.X, world.Y, 0), CurrentModifiers(), this, target,
+            WfInput.MouseButton.Left, 1, handle));
+        if (!handle.PreventDefault) return false;
+
+        _selectionGesture = true;
+        CaptureMouse();
+        return true;
+    }
+
+    private void RouteSelectionMove(Point world)
+    {
+        _input?.Route(new WfInput.PointerMovedEventArgs(
+            new Anchor(world.X, world.Y, 0), CurrentModifiers(), this, null, new WorkflowEventHandle()));
+    }
+
+    private void RouteSelectionRelease(Point world)
+    {
+        _input?.Route(new WfInput.PointerReleasedEventArgs(
+            new Anchor(world.X, world.Y, 0), CurrentModifiers(), this, null,
+            WfInput.MouseButton.Left, 1, new WorkflowEventHandle()));
+    }
+
+    private void RouteSelectionCancel()
+    {
+        _input?.Route(new WfInput.PointerExitedEventArgs(
+            new Anchor(0, 0, 0), InputModifiers.None, this, null, new WorkflowEventHandle()));
+    }
+
+    private static InputModifiers CurrentModifiers()
+    {
+        var keys = Keyboard.Modifiers;
+        var modifiers = InputModifiers.None;
+        if ((keys & PlatformInput.ModifierKeys.Alt) != 0) modifiers |= InputModifiers.Alt;
+        if ((keys & PlatformInput.ModifierKeys.Control) != 0) modifiers |= InputModifiers.Control;
+        if ((keys & PlatformInput.ModifierKeys.Shift) != 0) modifiers |= InputModifiers.Shift;
+        if ((keys & PlatformInput.ModifierKeys.Windows) != 0) modifiers |= InputModifiers.Meta;
+        return modifiers;
     }
 
     // ── Interactive-control guard ───────────────────────────────────────────

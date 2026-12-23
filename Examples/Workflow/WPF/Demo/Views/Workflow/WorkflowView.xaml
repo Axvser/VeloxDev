@@ -208,6 +208,57 @@
             <MenuItem Header="Delete" Command="{Binding DeleteCommand}" />
         </ContextMenu>
 
+        <!-- Flat dark context menu for code-built menus: the default template paints a light icon
+             gutter inside popups, which reads as a white strip on the dark workbench. -->
+        <Style x:Key="GroupContextMenuStyle" TargetType="ContextMenu">
+            <Setter Property="Background" Value="{DynamicResource PanelBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6" Padding="4">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+                            </ScrollViewer>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="GroupMenuItemStyle" TargetType="MenuItem">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Padding" Value="12,7" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="Bd" Background="Transparent"
+                                Padding="{TemplateBinding Padding}" CornerRadius="3">
+                            <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background"
+                                        Value="{DynamicResource SelectionBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource TextDisabledBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Command-center menu. The button opens it on left click; entries use the same handlers as the
              title-strip menus, so there is one implementation per command. -->
         <ContextMenu x:Key="CommandMenu" Placement="Bottom">
@@ -691,6 +742,36 @@
                                                 </Border>
                                             </Viewbox>
                                         </Border>
+
+                                        <!-- Group selection frame and Alt marquee: canvas-local (collapsed) bounds,
+                                             translated with the same canvas transform as the node views. -->
+                                        <Border x:Name="NodeSelectionFrame"
+                                                Canvas.Left="{Binding NodeSelection.FrameLeft}"
+                                                Canvas.Top="{Binding NodeSelection.FrameTop}"
+                                                Width="{Binding NodeSelection.FrameWidth}"
+                                                Height="{Binding NodeSelection.FrameHeight}"
+                                                Panel.ZIndex="400"
+                                                IsHitTestVisible="False"
+                                                Background="#144FC1FF"
+                                                BorderBrush="#CC4FC1FF"
+                                                BorderThickness="1.5"
+                                                CornerRadius="8"
+                                                Visibility="{Binding NodeSelection.IsFrameVisible, Converter={StaticResource BoolToVisibility}}"
+                                                RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:WorkflowView}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}" />
+
+                                        <Border x:Name="NodeSelectionMarquee"
+                                                Canvas.Left="{Binding NodeSelection.MarqueeLeft}"
+                                                Canvas.Top="{Binding NodeSelection.MarqueeTop}"
+                                                Width="{Binding NodeSelection.MarqueeWidth}"
+                                                Height="{Binding NodeSelection.MarqueeHeight}"
+                                                Panel.ZIndex="450"
+                                                IsHitTestVisible="False"
+                                                Background="#264FC1FF"
+                                                BorderBrush="#CC4FC1FF"
+                                                BorderThickness="1"
+                                                CornerRadius="2"
+                                                Visibility="{Binding NodeSelection.IsMarqueeVisible, Converter={StaticResource BoolToVisibility}}"
+                                                RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:WorkflowView}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}" />
                                     </Canvas>
                                 </ScrollViewer>
                             </local:WorkflowGridDecorator>

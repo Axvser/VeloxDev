@@ -29,6 +29,13 @@
 		<Setter Property="BoxShadow" Value="0 0 18 2 #A78BFA" />
 	</Style>
 
+	<!-- Host-side multi-selection: blue outline + glow, independent from the Agent working set above. -->
+	<Style Selector=".node-selected Border.card">
+		<Setter Property="BorderBrush" Value="#4FC1FF" />
+		<Setter Property="BorderThickness" Value="2" />
+		<Setter Property="BoxShadow" Value="0 0 16 2 #4FC1FF" />
+	</Style>
+
 	<Style Selector="Border.card-divider">
 		<Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
 		<Setter Property="BorderThickness" Value="0,0,0,1" />

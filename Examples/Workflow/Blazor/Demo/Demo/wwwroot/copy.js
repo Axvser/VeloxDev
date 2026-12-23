@@ -25,6 +25,19 @@ window.scrollElementToEnd = function (id) {
     if (el) el.scrollTop = el.scrollHeight;
 };
 
+// Reports whether a context-menu click landed on blank canvas inside the persistent selection frame.
+window.workflowCanvasContext = function (canvasId, clientX, clientY, frameLeft, frameTop, frameWidth, frameHeight) {
+    var canvasEl = document.getElementById(canvasId);
+    if (!canvasEl) return false;
+    var hit = document.elementFromPoint(clientX, clientY);
+    if (hit && hit.closest && hit.closest('.wf-card, .veloxdev-wf-links')) return false;
+    var rect = canvasEl.getBoundingClientRect();
+    var content = canvasEl.querySelector('.veloxdev-wf-canvas-content');
+    var x = clientX - rect.left - (content ? content.offsetLeft : 0);
+    var y = clientY - rect.top - (content ? content.offsetTop : 0);
+    return x >= frameLeft && x <= frameLeft + frameWidth && y >= frameTop && y <= frameTop + frameHeight;
+};
+
 // Title-strip menus close on an outside click, and the Avalonia-style global shortcuts click the
 // hidden command targets the workflow page renders. Kept here rather than in a component so the
 // listeners exist exactly once per browser document.

@@ -495,10 +495,58 @@ public partial class WorkflowView : UserControl
         if (IsInsideTextInput(e.OriginalSource as DependencyObject)) return;
 
         var element = FindNodeElement(e.OriginalSource as DependencyObject);
-        if (element?.DataContext is not INodeComponent node) return;
+        if (element?.DataContext is INodeComponent node)
+        {
+            if (_workflowViewModel.NodeSelection.IsSelected(node))
+                ShowGroupContextMenu(element);
+            else
+                ShowNodeLayoutMenu(node, element);
+            e.Handled = true;
+            return;
+        }
 
-        ShowNodeLayoutMenu(node, element);
+        // Blank canvas (or a link, which the surface draws without hit-testable views) inside the persistent
+        // group frame also opens the group menu. Convert the WPF point to the same canvas-local space the
+        // Core input pipeline reports to the view model.
+        var point = e.GetPosition(PART_Canvas);
+        var layout = _workflowViewModel.Layout;
+        var localX = WorkflowSurfaceMath.ToCanvasLocal(point.X, layout.ActualOffset.Horizontal);
+        var localY = WorkflowSurfaceMath.ToCanvasLocal(point.Y, layout.ActualOffset.Vertical);
+        if (!_workflowViewModel.NodeSelection.ContainsFramePoint(localX, localY)) return;
+
+        ShowGroupContextMenu(this);
         e.Handled = true;
+    }
+
+    /// <summary>Demo-only: actions for the current multi-node selection.</summary>
+    private void ShowGroupContextMenu(UIElement target)
+    {
+        var menu = new ContextMenu();
+        if (TryFindResource("GroupContextMenuStyle") is Style menuStyle) menu.Style = menuStyle;
+        if (TryFindResource("GroupMenuItemStyle") is Style itemStyle)
+            menu.ItemContainerStyle = itemStyle;
+
+        var delete = new MenuItem { Header = "删除组内所有成员" };
+        delete.Click += (_, _) =>
+        {
+            var count = _workflowViewModel.NodeSelection.DeleteSelected();
+            ElementStatus.Text = $"已删除 {count} 个选中节点";
+            WorkflowBehaviors.WorkflowSurfaceBehavior.Refresh(this);
+        };
+        menu.Items.Add(delete);
+
+        var fork = new MenuItem { Header = "Fork 组内成员（含一样的连接关系）" };
+        fork.Click += (_, _) =>
+        {
+            var (nodes, links) = _workflowViewModel.NodeSelection.ForkSelected();
+            ElementStatus.Text = $"已 Fork {nodes} 个节点 · {links} 条连接";
+            WorkflowBehaviors.WorkflowSurfaceBehavior.Refresh(this);
+        };
+        menu.Items.Add(fork);
+
+        menu.PlacementTarget = target;
+        menu.Placement = PlacementMode.MousePoint;
+        menu.IsOpen = true;
     }
 
     private static bool IsInsideTextInput(DependencyObject? source)
