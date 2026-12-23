@@ -79,6 +79,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
     public Action? Changed;
 
     private ITreeComponent? _tree;
+    private NodeToolboxViewModel? Toolbox => (_tree as TreeViewModel)?.Toolbox;
     private INotifyPropertyChanged? _virtualNotifier;
     private double _nodeLayoutTolerance = 8d;
     private readonly Dictionary<INodeComponent, NodeViewBase> _cards = new();
@@ -152,6 +153,36 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
             ForwardPointer(default);
             InvalidateVisual();
         };
+    }
+
+    // 工具树在侧栏（表面之外）：宿主把按下/移动/松开送到这里，由表面按与其它输入相同的方式转进树输入路由。
+    public bool ToolboxPointerActive { get; set; }
+
+    /// <summary>Sends a tool-drop press in collapsed canvas coordinates into the tree's input route.</summary>
+    public void RouteToolPointerPressed(double x, double y)
+        => RouteToolPointer(() => new WfInput.PointerPressedEventArgs(
+            new Anchor(x, y, 0), InputModifiers.None, this, null, WfInput.MouseButton.Left, 1, new WorkflowEventHandle()));
+
+    /// <summary>Sends a tool-drop move in collapsed canvas coordinates into the tree's input route.</summary>
+    public void RouteToolPointerMoved(double x, double y)
+        => RouteToolPointer(() => new WfInput.PointerMovedEventArgs(
+            new Anchor(x, y, 0), InputModifiers.None, this, null, new WorkflowEventHandle()));
+
+    /// <summary>Sends a tool-drop release in collapsed canvas coordinates into the tree's input route.</summary>
+    public void RouteToolPointerReleased(double x, double y)
+        => RouteToolPointer(() => new WfInput.PointerReleasedEventArgs(
+            new Anchor(x, y, 0), InputModifiers.None, this, null, WfInput.MouseButton.Left, 1, new WorkflowEventHandle()));
+
+    /// <summary>Cancels a tool drag by reporting that the pointer left the surface.</summary>
+    public void RouteToolPointerExited()
+        => RouteToolPointer(() => new WfInput.PointerExitedEventArgs(
+            new Anchor(0, 0, 0), InputModifiers.None, this, null, new WorkflowEventHandle()));
+
+    private void RouteToolPointer(Func<WfInput.PointerEventArgs> create)
+    {
+        if (_tree is null) return;
+        var input = _input ?? WorkflowInput.For(_tree);
+        input.Route(create());
     }
 
     // ── Link selection: hover highlight, the Delete key, the right-click menu ──
@@ -522,6 +553,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         }
 
         AttachInteraction();
+        if (Toolbox is { } toolbox) toolbox.PropertyChanged += OnToolboxPropertyChanged;
         _tree.Nodes.CollectionChanged += OnNodesChanged;
         _tree.Links.CollectionChanged += OnLinksChanged;
         SubscribeLayout();
@@ -574,6 +606,23 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         {
             InvalidateVisual();
             Changed?.Invoke();
+        }
+    }
+
+    private void OnToolboxPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(NodeToolboxViewModel.IsGhostVisible)
+            or nameof(NodeToolboxViewModel.GhostLeft)
+            or nameof(NodeToolboxViewModel.GhostTop)
+            or nameof(NodeToolboxViewModel.GhostWidth)
+            or nameof(NodeToolboxViewModel.GhostHeight)
+            or nameof(NodeToolboxViewModel.ActiveTitle)
+            or nameof(NodeToolboxViewModel.ActiveDescription)
+            or nameof(NodeToolboxViewModel.ActiveAccent)
+            or nameof(NodeToolboxViewModel.ActiveWidth)
+            or nameof(NodeToolboxViewModel.ActiveHeight))
+        {
+            InvalidateVisual();
         }
     }
 
@@ -632,6 +681,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         }
 
         DetachInteraction();
+        if (Toolbox is { } toolbox) toolbox.PropertyChanged -= OnToolboxPropertyChanged;
         UnsubscribeLayout();
         UnsubscribeVirtualLink();
         _tree.Nodes.CollectionChanged -= OnNodesChanged;
@@ -1008,8 +1058,55 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
             dc.DrawGeometry(null, previewPen, LinkSegment(preview, 0, preview.Length));
         }
 
+        DrawToolboxGhost(dc);
+
         // 标尺带视口固定（绝对浮贴），排在最后：滚动时它永远贴着视口，也永远在最上面
         DrawRulers(dc);
+    }
+
+    // 工具拖入的落点预览：画在卡片与端口之上、标尺之下；坐标与卡片同帧（坍缩值 + Origin）。
+    private void DrawToolboxGhost(DrawingContext dc)
+    {
+        if (Toolbox is not { IsGhostVisible: true } toolbox) return;
+        double w = toolbox.GhostWidth;
+        double h = toolbox.GhostHeight;
+        if (w <= 0 || h <= 0 || toolbox.ActiveWidth <= 0 || toolbox.ActiveHeight <= 0) return;
+
+        double x = toolbox.GhostLeft + OriginX;
+        double y = toolbox.GhostTop + OriginY;
+        double k = w / toolbox.ActiveWidth;
+        var accent = CardPalette.Parse(toolbox.ActiveAccent);
+        var accentBrush = new SolidColorBrush(accent);
+        var fill = new SolidColorBrush(Color.FromArgb(0xE6, 0x25, 0x25, 0x26));
+        var border = new Pen(accentBrush, Math.Max(1.0, 1.5 * k));
+        dc.DrawRectangle(fill, border, new Rect(x, y, w, h));
+        dc.DrawRectangle(accentBrush, null, new Rect(x + 6 * k, y + 8 * k, Math.Max(1.5, 3 * k), Math.Max(1.5, h - 16 * k)));
+
+        if (!string.IsNullOrEmpty(toolbox.ActiveTitle))
+        {
+            var title = new FormattedText(toolbox.ActiveTitle, "Segoe UI", 15 * k)
+            {
+                Foreground = new SolidColorBrush(CardPalette.TitleText),
+            };
+            dc.DrawText(title, new Point(x + 18 * k, y + 10 * k));
+        }
+
+        if (!string.IsNullOrEmpty(toolbox.ActiveDescription))
+        {
+            var description = new FormattedText(toolbox.ActiveDescription, "Segoe UI", 10.5 * k)
+            {
+                Foreground = new SolidColorBrush(CardPalette.LabelText),
+            };
+            dc.DrawText(description, new Point(x + 18 * k, y + 34 * k));
+        }
+
+        var badge = new Rect(x + 18 * k, y + 62 * k, 64 * k, 22 * k);
+        dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(0x33, 0x00, 0x78, 0xD4)), new Pen(accentBrush, Math.Max(1.0, k)), badge);
+        var badgeText = new FormattedText("松手创建", "Segoe UI", 10.5 * k)
+        {
+            Foreground = new SolidColorBrush(CardPalette.TitleText),
+        };
+        dc.DrawText(badgeText, new Point(badge.X + 8 * k, badge.Y + 5 * k));
     }
 
     // ── Ports (the ring + its ripples) ─────────────────────────────────────
@@ -1891,6 +1988,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
             // 没在拖任何东西：更新端口与连线的悬停。端口是表面自己画的，就地更新；连线的悬停转发给输入路由，
             // 由它裁决后写回 _selectedLink（悬停即选中）
             default:
+                if (ToolboxPointerActive) break;
                 var canvasPos = e.GetPosition(this);
                 UpdatePortHover(canvasPos);
                 ForwardPointer(canvasPos);

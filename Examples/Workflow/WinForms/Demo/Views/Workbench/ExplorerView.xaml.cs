@@ -1,5 +1,11 @@
+using System.ComponentModel;
 using System.Drawing;
+using System.Windows.Forms;
 using Demo.ViewModels;
+using Demo.Views.Workflow;
+using Easel;
+using Easel.Controls;
+using Easel.Visuals.Controls;
 using VeloxDev.WorkflowSystem;
 
 namespace Demo.Views.Workbench;
@@ -10,6 +16,8 @@ namespace Demo.Views.Workbench;
 /// </summary>
 public sealed partial class ExplorerView : WorkbenchViewBase
 {
+    private NodeToolboxViewModel? _toolbox;
+
     /// <summary>Creates the page from XAML.</summary>
     public ExplorerView()
     {
@@ -38,8 +46,127 @@ public sealed partial class ExplorerView : WorkbenchViewBase
     /// <summary>Raised when an element row is picked.</summary>
     public event EventHandler<WorkflowElementEntry?>? SelectedElementChanged;
 
-    /// <summary>Binds the element lists to a tree.</summary>
-    public void SetTree(ITreeComponent? tree) => Elements.SetTree(tree);
+    /// <summary>Binds the element lists and the node tool tree to a tree.</summary>
+    public void SetTree(ITreeComponent? tree)
+    {
+        Elements.SetTree(tree);
+
+        if (_toolbox is not null) _toolbox.PropertyChanged -= OnToolboxPropertyChanged;
+        _toolbox = (tree as TreeViewModel)?.Toolbox;
+        if (_toolbox is not null)
+        {
+            _toolbox.PropertyChanged += OnToolboxPropertyChanged;
+            ToolboxStatus.Text = _toolbox.StatusText;
+        }
+        else
+        {
+            ToolboxStatus.Text = string.Empty;
+        }
+
+        BuildToolboxRows();
+    }
+
+    private void OnToolboxPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(NodeToolboxViewModel.StatusText))
+        {
+            ToolboxStatus.Text = _toolbox?.StatusText ?? string.Empty;
+        }
+    }
+
+    private void BuildToolboxRows()
+    {
+        ToolboxStack.Children.Clear();
+        if (_toolbox is null) return;
+
+        foreach (var group in _toolbox.Groups)
+        {
+            var header = new TextBlock
+            {
+                Text = $"{group.Title} · {group.CountText}",
+                Font = CardTheme.Font(10f, FontStyle.Bold),
+                Foreground = WorkbenchPalette.TextSecondary,
+                Margin = new Thickness(6, 4, 6, 2),
+            };
+            ToolboxStack.Add(header);
+
+            foreach (var item in group.Items)
+            {
+                ToolboxStack.Add(CreateToolRow(item));
+            }
+        }
+    }
+
+    private Border CreateToolRow(NodeToolItem item)
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var accent = new Border
+        {
+            Background = new SolidColorBrush(CardTheme.FromHex(item.Accent)),
+            CornerRadius = 2,
+            Margin = new Thickness(0, 8, 0, 8),
+        };
+        Grid.SetColumn(accent, 0);
+
+        var texts = new StackPanel
+        {
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = Easel.Controls.VerticalAlignment.Center,
+        };
+        texts.Add(new TextBlock
+        {
+            Text = item.Title,
+            Font = CardTheme.Font(11.5f),
+            Foreground = WorkbenchPalette.TextPrimary,
+        });
+        texts.Add(new TextBlock
+        {
+            Text = item.Description,
+            Font = CardTheme.Font(9.5f),
+            Foreground = WorkbenchPalette.TextTertiary,
+        });
+        Grid.SetColumn(texts, 1);
+
+        var size = new TextBlock
+        {
+            Text = item.SizeText,
+            Font = CardTheme.Font(8.5f),
+            Foreground = WorkbenchPalette.TextTertiary,
+            VerticalAlignment = Easel.Controls.VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 0, 0),
+        };
+        Grid.SetColumn(size, 2);
+
+        grid.Add(accent);
+        grid.Add(texts);
+        grid.Add(size);
+
+        var row = new Border
+        {
+            Height = 38,
+            Background = new SolidColorBrush(Color.Transparent),
+            Padding = new Thickness(6, 0, 4, 0),
+            CornerRadius = 4,
+            Cursor = Cursors.Hand,
+            IsHitTestVisible = true,
+            Child = grid,
+        };
+
+        row.PointerEntered += (_, _) => row.Background = new SolidColorBrush(WorkbenchPalette.Hover);
+        row.PointerExited += (_, _) => row.Background = new SolidColorBrush(Color.Transparent);
+        row.PointerPressed += (_, args) =>
+        {
+            if (args.Button != MouseButtons.Left) return;
+            item.IsSelected = true;
+            args.Handled = true;
+        };
+
+        return row;
+    }
 
     /// <summary>Highlights the tree's selected element.</summary>
     public void SetSelectedElement(WorkflowElementEntry? entry) => Elements.SetSelectedElement(entry);

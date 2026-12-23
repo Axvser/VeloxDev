@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Data;
+using Microsoft.UI.Xaml.Media;
 
 namespace Demo.Views;
 
@@ -53,4 +54,33 @@ public sealed class ZeroToVisibilityConverter : IValueConverter
     /// <inheritdoc />
     public object ConvertBack(object value, Type targetType, object parameter, string language)
         => throw new NotSupportedException("The empty-state hint is read-only.");
+}
+
+/// <summary>Turns a hex colour string from the view model into a brush.</summary>
+public sealed class HexColorToBrushConverter : IValueConverter
+{
+    /// <inheritdoc />
+    public object Convert(object value, Type targetType, object parameter, string language)
+    {
+        if (value is string text)
+        {
+            text = text.TrimStart('#');
+            if (text.Length == 6) text = "FF" + text;
+            if (text.Length == 8 &&
+                uint.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var argb))
+            {
+                return new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(
+                    (byte)(argb >> 24),
+                    (byte)(argb >> 16),
+                    (byte)(argb >> 8),
+                    (byte)argb));
+            }
+        }
+
+        return new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    }
+
+    /// <inheritdoc />
+    public object ConvertBack(object value, Type targetType, object parameter, string language)
+        => throw new NotSupportedException("The tool accent is read-only.");
 }

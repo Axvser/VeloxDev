@@ -30,6 +30,7 @@ namespace Demo.Views
         private readonly WorkflowElementCatalog _elements;
         private readonly MenuFlyout _nodeLayoutMenu = new();
         private INodeComponent? _nodeLayoutTarget;
+        private NodeToolboxViewModel? _hookedToolbox;
         private double _nodeLayoutTolerance = 8d;
 
         // 一次只同步一侧：用户点列表 -> 写 ViewModel，ViewModel 变化 -> 选列表。
@@ -456,6 +457,36 @@ namespace Demo.Views
             }
         }
 
+        // 宿主的按下路由只在画布滚动区内转发（侧栏按钮要保持自己的点击）；工具行的按下由这里
+        // 补一条标准输入：标成选中，再把按下以画布外坐标送进同一棵树的输入路由，VM 的 preselected 分支接手。
+        private void OnToolPointerPressed(object sender, PointerRoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement element
+                || element.DataContext is not NodeToolItem item
+                || !e.GetCurrentPoint(element).Properties.IsLeftButtonPressed)
+            {
+                return;
+            }
+
+            item.IsSelected = true;
+            var args = new PointerPressedEventArgs(
+                new Anchor(-1e6, -1e6, 0), InputModifiers.None, this, null,
+                MouseButton.Left, 1, new WorkflowEventHandle());
+            WorkflowInput.For(ViewModel).Route(args);
+            e.Handled = true;
+        }
+
+        private void BindToolbox(TreeViewModel tree)
+        {
+            if (_hookedToolbox is not null) _hookedToolbox.NodeCreated -= OnToolboxNodeCreated;
+            _hookedToolbox = tree.Toolbox;
+            _hookedToolbox.NodeCreated += OnToolboxNodeCreated;
+        }
+
+        // 新节点走的是模型命令；表面按同一棵树重算一次可见区，新节点视图立刻物化。
+        private void OnToolboxNodeCreated(INodeComponent node)
+            => WorkflowBehaviors.WorkflowSurfaceBehavior.Refresh(this);
+
         // ── Tree lifetime ────────────────────────────────────────────────────
 
         private void AttachViewModel(TreeViewModel vm)
@@ -586,6 +617,7 @@ namespace Demo.Views
                 ViewModel = result;
                 DataContext = ViewModel;
                 _elements.SetTree(ViewModel);
+                BindToolbox(ViewModel);
                 AttachViewModel(ViewModel);
                 SubscribeAutoScroll(ViewModel);
                 VetoFrameworkGestures(ViewModel);
@@ -615,6 +647,7 @@ namespace Demo.Views
             HookLinkKeys(ViewModel);
             DataContext = ViewModel;
             _elements.SetTree(ViewModel);
+            BindToolbox(ViewModel);
             AttachViewModel(ViewModel);
             SubscribeAutoScroll(ViewModel);
             VetoFrameworkGestures(ViewModel);

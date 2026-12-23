@@ -1,4 +1,4 @@
-﻿@page "/"
+@page "/"
 @page "/workflow"
 @rendermode RenderMode.InteractiveServer
 @using System.Collections.Specialized
@@ -199,6 +199,35 @@
                 @if (_sidebarView == "explorer")
                 {
                     <div class="wf-page">
+                        @if (tree is not null)
+                        {
+                            <div class="wf-section-label">节点工具</div>
+                            <div class="wf-tool-panel">
+                                @foreach (var group in tree.Toolbox.Groups)
+                                {
+                                    <div class="wf-tool-group-title">
+                                        <span>@group.Title</span>
+                                        <span class="wf-micro">@group.CountText</span>
+                                    </div>
+                                    @foreach (var toolItem in group.Items)
+                                    {
+                                        <div class="wf-tool-row @(toolItem.IsSelected ? "selected" : null)"
+                                             title="@toolItem.ToolTipText"
+                                             @onpointerdown="e => OnToolPointerDown(toolItem, e)"
+                                             @onpointerdown:preventDefault="true">
+                                            <span class="wf-tool-accent" style="background:@toolItem.Accent;"></span>
+                                            <span class="wf-tool-text">
+                                                <span class="wf-tool-title">@toolItem.Title</span>
+                                                <span class="wf-tool-desc">@toolItem.Description</span>
+                                            </span>
+                                            <span class="wf-tool-size">@toolItem.SizeText</span>
+                                        </div>
+                                    }
+                                }
+                                <div class="wf-tool-status">@tree.Toolbox.StatusText</div>
+                            </div>
+                        }
+
                         <div class="wf-minimap-row">
                             <span class="wf-muted">小地图</span>
                             <label class="wf-switch">
@@ -524,6 +553,26 @@
                                             }
                                         </ItemTemplate>
                                     </ViewPool>
+
+                                    @* Drop ghost: same collapsed frame and content wrapper as the node wrappers. *@
+                                    @if (tree.Toolbox.IsGhostVisible)
+                                    {
+                                        var ghostScale = tree.Toolbox.ActiveWidth > 0d
+                                            ? tree.Toolbox.GhostWidth / tree.Toolbox.ActiveWidth
+                                            : 1d;
+                                        <div class="wf-tool-ghost"
+                                             style="left:@Num(tree.Toolbox.GhostLeft)px;top:@Num(tree.Toolbox.GhostTop)px;width:@Num(tree.Toolbox.GhostWidth)px;height:@Num(tree.Toolbox.GhostHeight)px;border-color:@tree.Toolbox.ActiveAccent;">
+                                            <div class="wf-tool-ghost-card"
+                                                 style="width:@Num(tree.Toolbox.ActiveWidth)px;height:@Num(tree.Toolbox.ActiveHeight)px;transform:scale(@Num(ghostScale));border-color:@tree.Toolbox.ActiveAccent;">
+                                                <span class="wf-tool-ghost-accent" style="background:@tree.Toolbox.ActiveAccent;"></span>
+                                                <div class="wf-tool-ghost-body">
+                                                    <span class="wf-tool-ghost-title">@tree.Toolbox.ActiveTitle</span>
+                                                    <span class="wf-tool-ghost-desc">@tree.Toolbox.ActiveDescription</span>
+                                                    <span class="wf-tool-ghost-chip" style="border-color:@tree.Toolbox.ActiveAccent;">松手创建</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    }
                                 </ChildContent>
                                 <LinkMenu Context="link">
                                     @* VeloxDev customization: add or remove the item buttons here. The menu chrome,

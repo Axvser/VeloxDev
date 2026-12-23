@@ -2,6 +2,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Data;
+using System.Windows.Media;
 
 namespace Demo.Views.Workflow;
 
@@ -65,4 +66,25 @@ public sealed class ZeroToVisibilityConverter : IValueConverter
     /// <inheritdoc />
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
         => throw new NotSupportedException("The compiled structure is read-only.");
+}
+
+/// <summary>Turns a hex colour string from the view model into a frozen brush.</summary>
+public sealed class HexColorToBrushConverter : IValueConverter
+{
+    /// <inheritdoc />
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (value is string text && ColorConverter.ConvertFromString(text) is Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
+
+        return Brushes.Transparent;
+    }
+
+    /// <inheritdoc />
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+        => throw new NotSupportedException("The tool accent is read-only.");
 }

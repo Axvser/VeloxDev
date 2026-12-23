@@ -90,3 +90,15 @@ public sealed class BoolToVisibilityConverter : IValueConverter
     public object? ConvertBack(object? value, Type sourceType)
         => value is XamlVisibility.Visible;
 }
+
+/// <summary>Maps a hex colour string to a brush for the tool preview bindings.</summary>
+public sealed class HexColorToBrushConverter : IValueConverter
+{
+    /// <inheritdoc />
+    public object? Convert(object? value, Type targetType)
+        => value is string hex && hex.Length > 0 ? new SolidColorBrush(CardTheme.FromHex(hex)) : null;
+
+    /// <inheritdoc />
+    public object? ConvertBack(object? value, Type sourceType)
+        => throw new NotSupportedException("The tool accent is read-only.");
+}

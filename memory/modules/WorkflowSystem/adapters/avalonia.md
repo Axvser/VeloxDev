@@ -103,6 +103,10 @@ Avalonia 与 WPF 同族 → **同步写在 Avalonia 上成立的理由是 WPF �
 `Attach` 里挂一个隧道处理器 `OnPressRoute`（`WorkflowSurfaceBehavior.cs` 的 `Attach` / `OnPressRoute`），按下无论落在哪都只在这里路由一次，句柄存进 `SurfaceState.PressHandle`。节点拖动（`WorkflowNodeDragBehavior.cs` 的 `OnPointerPressed`）与插槽连接（`WorkflowSlotConnectionBehavior.cs` 的 `OnPointerPressed`）用 `WorkflowSurfaceBehavior.GetPressHandle` 读它，平移（`OnPointerPressed`）与 Ctrl+滚轮（`OnZoomPointerWheelChanged`）读同一份 —— 订阅者在组件自己的 `InputRelay` 上置 `PreventDefault`，这四个手势就都不起。
 **坑**：隧道处理器比节点/插槽处理器更早跑，所以它们读得到；而冒泡相的 `OnPointerPressed`（管平移）**不自己路由**，只读 `PressHandle` —— 在那里再路由一次会让订阅者收到两笔、并重写指针目标（`RoutePointer` 把句柄交回调用方，见 `RoutePointer` 与 `ResolveTarget`：`Target` 已不只连线，节点/插槽也从 DataContext 解析）。
 
+### 11. 松开时按下位可能已清空 —— 按钮映射要兜底左键
+
+`AvaloniaInputMapper.cs` 的 `Released` 用 `ToReleasedButton`，不直接用 `ToButton`：`ToButton` 读 `PointerPointProperties.Is*ButtonPressed`，松开那一刻按下位可能全为 false；`ToReleasedButton` 在 `ToButton` 返回 `None` 时按 `MouseButton.Left` 收尾，与 WinUI `WinUIInputMapper.ToReleasedButton` 同形。直接用 `ToButton` 会让订阅方收到的 `PointerReleasedEventArgs.Button` 是 `None`，判左键松手的逻辑不触发。
+
 ---
 
 ## 三、与其它家的刻意背离

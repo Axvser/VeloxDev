@@ -21,6 +21,8 @@
     ClipToBounds="True">
 
   <local:WorkflowSurfaceView.Resources>
+    <local:BoolToVisibilityConverter x:Key="BoolVisibility" />
+    <local:HexColorToBrushConverter x:Key="HexColorToBrush" />
     <DataTemplate x:Key="ControllerTemplate">
       <local:ControllerView Width="{Binding Size.Width}"
                             Height="{Binding Size.Height}"
@@ -106,7 +108,52 @@
                   UnboundedHitTest="True"
                   ClipToBounds="False"
                   behaviors:ViewPool.ItemsSource="{Binding Helper.VisibleItems}"
-                  behaviors:ViewPool.TemplateSelector="{StaticResource WorkflowTemplateSelector}" />
+                  behaviors:ViewPool.TemplateSelector="{StaticResource WorkflowTemplateSelector}">
+            <Border x:Name="ToolDropGhost"
+                    Canvas.Left="{Binding Toolbox.GhostLeft}"
+                    Canvas.Top="{Binding Toolbox.GhostTop}"
+                    Width="{Binding Toolbox.GhostWidth}"
+                    Height="{Binding Toolbox.GhostHeight}"
+                    Panel.ZIndex="500"
+                    IsHitTestVisible="False"
+                    Opacity="0.9"
+                    Visibility="{Binding Toolbox.IsGhostVisible, Converter={StaticResource BoolVisibility}}"
+                    Background="#E6252526"
+                    BorderBrush="{Binding Toolbox.ActiveAccent, Converter={StaticResource HexColorToBrush}}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="0">
+              <Grid ClipToBounds="False">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="3" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Grid.Column="0"
+                        Margin="0,8,0,8"
+                        CornerRadius="2"
+                        Background="{Binding Toolbox.ActiveAccent, Converter={StaticResource HexColorToBrush}}" />
+                <StackPanel Grid.Column="1" Margin="12,10,12,10" Spacing="4">
+                  <TextBlock Text="{Binding Toolbox.ActiveTitle}"
+                             Foreground="#FFE7E7E7"
+                             FontSize="15" />
+                  <TextBlock Text="{Binding Toolbox.ActiveDescription}"
+                             Foreground="#FF6E7681"
+                             FontSize="10.5"
+                             Wrap="True" />
+                  <Border Background="#330078D4"
+                          BorderBrush="{Binding Toolbox.ActiveAccent, Converter={StaticResource HexColorToBrush}}"
+                          BorderThickness="1"
+                          CornerRadius="9"
+                          Padding="8,2"
+                          HorizontalAlignment="Left">
+                    <TextBlock Text="松手创建"
+                               Foreground="#FFE7E7E7"
+                               FontSize="10.5" />
+                  </Border>
+                </StackPanel>
+              </Grid>
+            </Border>
+          </Canvas>
         </ScrollViewer>
       </local:GridDecorator>
     </Border>

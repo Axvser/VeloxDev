@@ -141,6 +141,7 @@ public sealed class WorkflowElementEntry : INotifyPropertyChanged
 public sealed class WorkflowElementCatalog : INotifyPropertyChanged
 {
     private readonly SynchronizationContext? _ui = SynchronizationContext.Current;
+    private readonly int _uiThreadId = Environment.CurrentManagedThreadId;
     private readonly HashSet<INodeComponent> _trackedNodes = [];
     private ITreeComponent? _tree;
 
@@ -230,7 +231,9 @@ public sealed class WorkflowElementCatalog : INotifyPropertyChanged
     private void Rebuild()
     {
         // Agent edits may arrive off the UI thread; the bound collections must not be touched there.
-        if (_ui is not null && !ReferenceEquals(_ui, SynchronizationContext.Current))
+        // 按线程判断而不是比 SynchronizationContext 实例：WPF 每次调度给 Current 的都是新的
+        // DispatcherSynchronizationContext，比引用会把 UI 线程上的重建当成跨线程投递，形成自投递死循环。
+        if (_ui is not null && Environment.CurrentManagedThreadId != _uiThreadId)
         {
             _ui.Post(_ => Rebuild(), null);
             return;
@@ -300,7 +303,7 @@ public sealed class WorkflowElementCatalog : INotifyPropertyChanged
     // 后者会在启动布局期把每一行都打成脏的，WPF 的 CollectionView 会因此反复重整列表。
     private void OnElementDetailsInvalidated(INodeComponent? node)
     {
-        if (_ui is not null && !ReferenceEquals(_ui, SynchronizationContext.Current))
+        if (_ui is not null && Environment.CurrentManagedThreadId != _uiThreadId)
         {
             _ui.Post(_ => OnElementDetailsInvalidated(node), null);
             return;
