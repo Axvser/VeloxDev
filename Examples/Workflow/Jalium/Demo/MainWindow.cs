@@ -2054,6 +2054,24 @@ internal sealed class MainWindow : Window
             return _surface.DeleteSelectedLink();
         }
 
+        if (modifiers == ModifierKeys.Control && key == Key.Z)
+        {
+            ExecuteHistory(undo: true);
+            return true;
+        }
+
+        if (modifiers == ModifierKeys.Control && key == Key.Y)
+        {
+            ExecuteHistory(undo: false);
+            return true;
+        }
+
+        if (modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.Z)
+        {
+            ExecuteHistory(undo: false);
+            return true;
+        }
+
         // Scale 是塌缩系数：放大是除、缩小是乘。
         if (modifiers == ModifierKeys.Control)
         {
@@ -2071,6 +2089,12 @@ internal sealed class MainWindow : Window
         }
 
         return base.OnPreviewWindowKeyDown(key, modifiers, isRepeat);
+    }
+
+    private void ExecuteHistory(bool undo)
+    {
+        var command = undo ? _tree.UndoCommand : _tree.RedoCommand;
+        if (command.CanExecute(null)) command.Execute(null);
     }
 
     /// <summary>Window-level preview wheel: Ctrl + wheel zooms about the viewport center.</summary>

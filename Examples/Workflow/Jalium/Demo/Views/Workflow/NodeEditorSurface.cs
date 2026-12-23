@@ -83,6 +83,11 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
     private INotifyPropertyChanged? _virtualNotifier;
     private double _nodeLayoutTolerance = 8d;
     private readonly Dictionary<INodeComponent, NodeViewBase> _cards = new();
+    private readonly Border _marqueeBlocker = new()
+    {
+        Background = new SolidColorBrush(Colors.Transparent),
+        IsHitTestVisible = false,
+    };
     private readonly HashSet<INodeComponent> _nodeSubs = new();
     private readonly HashSet<ISlotComponent> _slotSubs = new();
     private ScrollViewer? _scrollViewer;
@@ -145,6 +150,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         Loaded += (_, _) => StartFlow();
 
         Unloaded += (_, _) => StopFlow();
+        Children.Add(_marqueeBlocker);
 
         // 指针离开表面：端口的悬停反馈是表面画的（这里直接清），连线的悬停转成 Core 的 PointerExited。
         // 菜单开着时那一发不会清掉选中 —— 输入路由自己认挂起
@@ -448,7 +454,25 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
 
     private void OnNodeSelectionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        UpdateMarqueeBlocker();
         InvalidateVisual();
+    }
+
+    private void UpdateMarqueeBlocker()
+    {
+        if (_tree is not TreeViewModel tree || tree.NodeSelection is not { } selection || !selection.IsMarqueeActive)
+        {
+            _marqueeBlocker.IsHitTestVisible = false;
+            return;
+        }
+
+        Canvas.SetLeft(_marqueeBlocker, 0);
+        Canvas.SetTop(_marqueeBlocker, 0);
+        _marqueeBlocker.Width = Width;
+        _marqueeBlocker.Height = Height;
+        _marqueeBlocker.IsHitTestVisible = true;
+        Children.Remove(_marqueeBlocker);
+        Children.Add(_marqueeBlocker);
     }
 
     private void DrawNodeSelection(DrawingContext dc)
@@ -545,17 +569,31 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
     /// by 1/scale (the Core Anchor/Size getters); the surface re-renders on Layout.Scale change.</summary>
     private void OnZoomMouseWheel(object? sender, MouseWheelEventArgs e)
     {
-        if (_tree is null || !e.KeyboardModifiers.HasFlag(ModifierKeys.Control))
+        if (_tree is null)
         {
             return;
         }
 
-        // Wheel up (positive delta) zooms in: Scale is a collapse factor, so zoom-in divides it by 1/1.1.
-        var factor = e.Delta > 0 ? 1 / 1.1 : 1.1;
-        var next = System.Math.Max(0.1, System.Math.Min(10, _tree.Layout.Scale.Horizontal * factor));
-        _tree.Layout.Scale = new Scale(next, next);
+        if (e.KeyboardModifiers.HasFlag(ModifierKeys.Control))
+        {
+            // Wheel up (positive delta) zooms in: Scale is a collapse factor, so zoom-in divides it by 1/1.1.
+            var factor = e.Delta > 0 ? 1 / 1.1 : 1.1;
+            var next = System.Math.Max(0.1, System.Math.Min(10, _tree.Layout.Scale.Horizontal * factor));
+            _tree.Layout.Scale = new Scale(next, next);
+            e.Handled = true;
+            System.Diagnostics.Debug.WriteLine($"[NodeEditorSurface] zoom wheel -> Scale {next}");
+            return;
+        }
+
+        if (!e.KeyboardModifiers.HasFlag(ModifierKeys.Shift) || _scrollViewer is not { } viewer)
+        {
+            return;
+        }
+
+        // Wheel up (positive delta) moves left; one notch scrolls 48 px like Jalium's own wheel step.
+        var step = e.Delta / 120d * 48d;
+        viewer.ScrollToHorizontalOffset(viewer.HorizontalOffset - step);
         e.Handled = true;
-        System.Diagnostics.Debug.WriteLine($"[NodeEditorSurface] zoom wheel -> Scale {next}");
     }
 
     public void AttachScrollViewer(ScrollViewer viewer)

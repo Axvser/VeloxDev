@@ -907,9 +907,15 @@ public partial class Workflow : ComponentBase, IDisposable
             }
         };
 
-        // No wheel subscription here, and that is this adapter's shape rather than an omission: the gesture runs in
-        // the browser, whose zoom handler returns before asking .NET unless Ctrl is held — Ctrl+wheel is the only
-        // wheel that reaches the verdict, and this demo wants it to zoom. A host that wants Ctrl+wheel for itself
-        // instead refuses it on <c>PointerWheelChanged</c>, exactly as the press clause above does.
+        // Shift+wheel scrolls the canvas horizontally; the adapter otherwise applies the default vertical
+        // scroll, so this subscription is the only place that can redirect the notch. Ctrl+wheel reaches the
+        // zoom handler and never arrives here.
+        input.PointerWheelChanged += (_, e) =>
+        {
+            if (!e.Modifiers.HasFlag(InputModifiers.Shift)) return;
+
+            e.Handle.PreventDefault = true;
+            WorkflowInput.For(tree).Scroller?.ScrollBy(-e.DeltaY, 0d);
+        };
     }
 }

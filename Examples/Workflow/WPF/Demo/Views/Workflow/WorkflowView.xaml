@@ -772,6 +772,17 @@
                                                 CornerRadius="2"
                                                 Visibility="{Binding NodeSelection.IsMarqueeVisible, Converter={StaticResource BoolToVisibility}}"
                                                 RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:WorkflowView}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}" />
+
+                                        <!-- While the Alt marquee is active, the whole canvas belongs to the marquee:
+                                             no node view, link or control underneath receives pointer input. -->
+                                        <Border x:Name="NodeSelectionMarqueeBlocker"
+                                                Canvas.Left="0"
+                                                Canvas.Top="0"
+                                                Width="{Binding Layout.ActualSize.Width}"
+                                                Height="{Binding Layout.ActualSize.Height}"
+                                                Panel.ZIndex="460"
+                                                Background="Transparent"
+                                                IsHitTestVisible="{Binding NodeSelection.IsMarqueeActive}" />
                                     </Canvas>
                                 </ScrollViewer>
                             </local:WorkflowGridDecorator>

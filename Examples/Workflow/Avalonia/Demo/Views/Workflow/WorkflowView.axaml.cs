@@ -267,7 +267,7 @@ public partial class WorkflowView : UserControl
                 e.Handled = true;
                 break;
             case PlatformInput.Key.Z:
-                ExecuteHistory(undo: true);
+                ExecuteHistory(undo: !shift);
                 e.Handled = true;
                 break;
             case PlatformInput.Key.Y:
@@ -641,6 +641,16 @@ public partial class WorkflowView : UserControl
             {
                 e.Handle.PreventDefault = true;
             }
+        };
+
+        // Shift+wheel scrolls the canvas horizontally; the adapter otherwise applies the default vertical
+        // scroll, so this subscription is the only place that can redirect the notch.
+        ((IInputEvents)tree.GetHelper()).Input.PointerWheelChanged += (_, e) =>
+        {
+            if (!e.Modifiers.HasFlag(InputModifiers.Shift)) return;
+
+            e.Handle.PreventDefault = true;
+            WorkflowInput.For(tree).Scroller?.ScrollBy(-e.DeltaY, 0d);
         };
     }
 

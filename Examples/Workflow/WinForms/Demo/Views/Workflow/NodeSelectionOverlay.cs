@@ -42,6 +42,14 @@ public sealed class NodeSelectionOverlay : VisualElement
     }
 
     /// <inheritdoc />
+    protected override bool HitTestContent(PointF point)
+    {
+        if (_selection is null) return false;
+        if (_selection.IsMarqueeActive) return true;
+        return false;
+    }
+
+    /// <inheritdoc />
     protected override void OnRender(Graphics graphics)
     {
         if (_selection is null) return;

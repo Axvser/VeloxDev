@@ -984,6 +984,16 @@
                                                 CornerRadius="2"
                                                 Visibility="{Binding NodeSelection.IsMarqueeVisible, Converter={StaticResource BoolToVisibility}}" />
 
+                                        <!-- While the Alt marquee is active, the whole canvas belongs to the marquee:
+                                             no node view, link or control underneath receives pointer input. -->
+                                        <Border Canvas.Left="0"
+                                                Canvas.Top="0"
+                                                Width="{Binding Layout.ActualSize.Width}"
+                                                Height="{Binding Layout.ActualSize.Height}"
+                                                Canvas.ZIndex="460"
+                                                Background="Transparent"
+                                                IsHitTestVisible="{Binding NodeSelection.IsMarqueeActive}" />
+
                                         <Grid Canvas.ZIndex="-1"
                                               DataContext="{Binding VirtualLink}">
                                             <local:PolylineCurveView StartLeft="{Binding Sender.Anchor.Horizontal}"

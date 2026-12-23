@@ -28,6 +28,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
 
     private readonly ITreeComponent _tree;
     private readonly IInputEvents? _input;
+    private readonly WorkflowInput _route;
     private readonly List<INodeComponent> _selected = [];
     private readonly Stopwatch _marqueeClock = new();
     private readonly Stopwatch _groupClock = new();
@@ -64,6 +65,8 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     public NodeSelectionViewModel(ITreeComponent tree)
     {
         _tree = tree ?? throw new ArgumentNullException(nameof(tree));
+        _route = WorkflowInput.For(_tree);
+        _route.CapturePointer(this, CapturesPointer);
         _tree.Nodes.CollectionChanged += OnNodesChanged;
         if (_tree.Layout is INotifyPropertyChanged layout) layout.PropertyChanged += OnLayoutPropertyChanged;
 
@@ -82,6 +85,9 @@ public sealed partial class NodeSelectionViewModel : IDisposable
 
     /// <summary>The nodes currently selected on the canvas.</summary>
     public IReadOnlyList<INodeComponent> SelectedNodes => _selected;
+
+    /// <summary>Whether an Alt-drag marquee gesture is active and capturing pointer input.</summary>
+    [VeloxProperty] public partial bool IsMarqueeActive { get; private set; }
 
     /// <summary>Whether the Alt-drag marquee rectangle is visible.</summary>
     [VeloxProperty] public partial bool IsMarqueeVisible { get; private set; }
@@ -186,6 +192,8 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
+        _route.ReleasePointerCapture(this);
+        IsMarqueeActive = false;
         _tree.Nodes.CollectionChanged -= OnNodesChanged;
         if (_tree.Layout is INotifyPropertyChanged layout) layout.PropertyChanged -= OnLayoutPropertyChanged;
         foreach (var node in _selected) node.PropertyChanged -= OnSelectedNodePropertyChanged;
@@ -212,6 +220,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
 
             var world = new Anchor(e.Position.Horizontal, e.Position.Vertical, 0).Expand(_tree.Layout.Scale);
             _marqueeActive = true;
+            IsMarqueeActive = true;
             _marqueeDragging = false;
             _marqueeStartLocalX = e.Position.Horizontal;
             _marqueeStartLocalY = e.Position.Vertical;
@@ -271,6 +280,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
         {
             bool select = _marqueeDragging;
             _marqueeActive = false;
+            IsMarqueeActive = false;
             _marqueeDragging = false;
             _hasPendingMarquee = false;
             _marqueeClock.Reset();
@@ -493,6 +503,14 @@ public sealed partial class NodeSelectionViewModel : IDisposable
         IsFrameVisible = true;
     }
 
+    private bool CapturesPointer(PointerEventArgs e)
+        => _marqueeActive
+           || _groupDragActive
+           || (e is PointerPressedEventArgs pressed
+               && pressed.Button == MouseButton.Left
+               && pressed.Modifiers.HasFlag(InputModifiers.Alt)
+               && IsPointOverCanvas(pressed.Position.Horizontal, pressed.Position.Vertical));
+
     private bool IsPointOverCanvas(double x, double y)
     {
         var viewport = _tree.GetHelper().Viewport;
@@ -507,6 +525,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     private void CancelMarquee()
     {
         _marqueeActive = false;
+        IsMarqueeActive = false;
         _marqueeDragging = false;
         _hasPendingMarquee = false;
         _marqueeClock.Reset();

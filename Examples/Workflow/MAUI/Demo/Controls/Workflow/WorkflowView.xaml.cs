@@ -1175,6 +1175,16 @@ public partial class WorkflowView : ContentView
                 e.Handle.PreventDefault = true;
             }
         };
+
+        // Shift+wheel scrolls the canvas horizontally; the adapter otherwise applies the default vertical
+        // scroll, so this subscription is the only place that can redirect the notch.
+        ((IInputEvents)tree.GetHelper()).Input.PointerWheelChanged += (_, e) =>
+        {
+            if (!e.Modifiers.HasFlag(InputModifiers.Shift)) return;
+
+            e.Handle.PreventDefault = true;
+            WorkflowInput.For(tree).Scroller?.ScrollBy(-e.DeltaY, 0d);
+        };
     }
 
     // ── Node tool tree (drag a tool onto the canvas to create a node) ─────
@@ -1402,6 +1412,9 @@ public partial class WorkflowView : ContentView
         AddNativeAccelerator(Windows.System.VirtualKey.Z, Windows.System.VirtualKeyModifiers.Control,
             () => ExecuteHistory(undo: true));
         AddNativeAccelerator(Windows.System.VirtualKey.Y, Windows.System.VirtualKeyModifiers.Control,
+            () => ExecuteHistory(undo: false));
+        AddNativeAccelerator(Windows.System.VirtualKey.Z,
+            Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift,
             () => ExecuteHistory(undo: false));
 
         _nativeRoot.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, _nativePressedHandler!, true);

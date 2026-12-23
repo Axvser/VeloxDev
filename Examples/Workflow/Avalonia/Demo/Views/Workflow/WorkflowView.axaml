@@ -618,6 +618,15 @@
 												CornerRadius="2"
 												IsVisible="{Binding NodeSelection.IsMarqueeVisible}"
 												RenderTransform="{Binding $parent[local:WorkflowView].(behaviors:WorkflowCanvasTransformBehavior.Transform)}" />
+										<!-- While the Alt marquee is active, the whole canvas belongs to the marquee:
+										     no node view, link or control underneath receives pointer input. -->
+										<Border Canvas.Left="0"
+												Canvas.Top="0"
+												Width="{Binding Layout.ActualSize.Width}"
+												Height="{Binding Layout.ActualSize.Height}"
+												ZIndex="460"
+												Background="Transparent"
+												IsHitTestVisible="{Binding NodeSelection.IsMarqueeActive}" />
 										<Canvas.DataTemplates>
 											<!-- Resolve the data template by priority: Self > Parent > App -->
 										</Canvas.DataTemplates>
