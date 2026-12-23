@@ -56,13 +56,20 @@ public static class NodeSelectionVisual
                 if (_selection is not null) _selection.SelectionChanged += OnSelectionChanged;
             }
 
-            SetIsSelected(view, _selection?.IsSelected(_node) == true);
+            Apply();
         }
 
         internal void Detach()
         {
             DetachNode();
-            SetIsSelected(view, false);
+            Apply();
+        }
+
+        private void Apply()
+        {
+            var selected = _selection?.IsSelected(_node) == true;
+            SetIsSelected(view, selected);
+            view.IsHitTestVisible = !(_selection?.IsFrameVisible == true && !selected);
         }
 
         internal void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e) => Bind();
@@ -78,7 +85,6 @@ public static class NodeSelectionVisual
             _node = null;
         }
 
-        private void OnSelectionChanged()
-            => SetIsSelected(view, _selection?.IsSelected(_node) == true);
+        private void OnSelectionChanged() => Apply();
     }
 }

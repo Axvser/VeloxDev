@@ -46,7 +46,20 @@ public sealed class NodeSelectionOverlay : VisualElement
     {
         if (_selection is null) return false;
         if (_selection.IsMarqueeActive) return true;
-        return false;
+        if (!_selection.IsFrameVisible || !_selection.ContainsFramePoint(point.X, point.Y)) return false;
+
+        foreach (var node in _selection.SelectedNodes)
+        {
+            var anchor = node.Anchor;
+            var size = node.Size;
+            if (point.X >= anchor.Horizontal && point.X <= anchor.Horizontal + size.Width
+                && point.Y >= anchor.Vertical && point.Y <= anchor.Vertical + size.Height)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <inheritdoc />

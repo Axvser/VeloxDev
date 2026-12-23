@@ -899,7 +899,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         if (sender is not UserControl host || host.GetValue(StateProperty) is not SurfaceState state)
             return;
 
-        if (host.DataContext is not ITreeComponent || state.Canvas is null)
+        if (host.DataContext is not ITreeComponent || state.Canvas is null || IsMinimapSource(state, e.Source))
             return;
 
         // Source 仍是「输入来自哪个视图」：原来那个冒泡处理器收到的 sender 就是按下源，这里保持同一个值。
@@ -945,6 +945,9 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         if (host is null || host.GetValue(StateProperty) is not SurfaceState state || state.ScrollViewer is null)
             return;
 
+        if (IsMinimapSource(state, e.Source))
+            return;
+
         // 按下先进输入路由：按在哪条连线上由共享的曲线命中裁。左键落在连线上时下面照样会起一次平移
         // （连线算空白），两者互不冲突 —— 路由只报「按到了哪条」，平移是这层的另一件事。
         // 这一笔按下已经由 OnPressRoute 在隧道相里路由过 —— 那时句柄就建好了，存在 state 里。
@@ -966,6 +969,9 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
     private static void OnPointerEntered(object? sender, PlatformInput.PointerEventArgs e)
     {
         if (sender is not UserControl host || host.GetValue(StateProperty) is not SurfaceState state)
+            return;
+
+        if (IsMinimapSource(state, e.Source))
             return;
 
         RoutePointer(host, state, e, PointerRouteKind.Entered);
@@ -1135,6 +1141,18 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         return state.Canvas is { } canvas && canvas.GetVisualAncestors().Contains(candidate);
     }
 
+    private static bool IsMinimapSource(SurfaceState state, object? source)
+    {
+        if (source is not Visual visual || state.MinimapOverlay is not { } minimap)
+            return false;
+
+        foreach (var candidate in visual.GetSelfAndVisualAncestors())
+            if (ReferenceEquals(candidate, minimap))
+                return true;
+
+        return false;
+    }
+
     private static void OnPointerMoved(object? sender, PlatformInput.PointerEventArgs e)
     {
         if (sender is not UserControl host || host.GetValue(StateProperty) is not SurfaceState state)
@@ -1142,6 +1160,9 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
 
         OnCanvasPanMoved(host, state, e);
         if (state.IsPanning)
+            return;
+
+        if (IsMinimapSource(state, e.Source))
             return;
 
         if (host.DataContext is not ITreeComponent viewModel || state.Canvas is null)
@@ -1227,6 +1248,9 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
     private static void OnPointerReleased(object? sender, PlatformInput.PointerReleasedEventArgs e)
     {
         if (sender is not UserControl host || host.GetValue(StateProperty) is not SurfaceState state)
+            return;
+
+        if (IsMinimapSource(state, e.Source))
             return;
 
         if (state.IsPanning)

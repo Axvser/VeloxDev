@@ -2842,15 +2842,28 @@ public sealed class WorkflowSurfaceBehavior
             UpdateHover(this);
         }
 
+        private bool IsMinimapPoint(DrawingPointF point)
+        {
+            if (Minimap is not { IsVisible: true } minimap) return false;
+            var local = minimap.PointFromSurface(new PointF(point.X, point.Y));
+            return local.X >= 0f && local.Y >= 0f
+                && local.X <= minimap.Bounds.Width && local.Y <= minimap.Bounds.Height;
+        }
+
         public void OnPreviewPressed(object? sender, VisualPointerEventArgs args)
         {
+            if (IsMinimapPoint(args.Position))
+            {
+                return;
+            }
+
             PointerPosition = args.Position;
             RoutePressed(this, args.Position, args);
         }
 
         public void OnPointerMoved(object? sender, VisualPointerEventArgs args)
         {
-            if (Panning)
+            if (Panning || IsMinimapPoint(args.Position))
             {
                 return;
             }
@@ -2861,6 +2874,11 @@ public sealed class WorkflowSurfaceBehavior
 
         public void OnPointerReleased(object? sender, VisualPointerEventArgs args)
         {
+            if (IsMinimapPoint(args.Position))
+            {
+                return;
+            }
+
             PointerPosition = args.Position;
             Panning = false;
             RouteReleased(this, args.Position, args);

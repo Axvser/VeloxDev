@@ -111,6 +111,9 @@ public partial class TemplateNodeView : ComponentBase, IDisposable
 
     private bool IsNodeSelected => (Node?.Parent as TreeViewModel)?.NodeSelection.IsSelected(Node) == true;
 
+    private bool IsNodeSelectionBlocked
+        => !IsNodeSelected && (Node?.Parent as TreeViewModel)?.NodeSelection.IsFrameVisible == true;
+
     // Execution feedback. The order badge and the status capsule come off the node view-model
     // (looked up reflectively, same as the title); "running" does NOT — it comes off the tree,
     // because that is where the flag lives and where it is written. See SyncExecutionState.

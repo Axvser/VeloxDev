@@ -863,7 +863,15 @@ public sealed class WorkflowLinkOverlay : GraphicsView
     {
         for (var current = source; current is not null; current = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(current))
         {
-            if (current is Microsoft.UI.Xaml.Controls.TextBox or Microsoft.UI.Xaml.Controls.RichEditBox or Microsoft.UI.Xaml.Controls.PasswordBox)
+            if (current is Microsoft.UI.Xaml.Controls.TextBox
+                or Microsoft.UI.Xaml.Controls.RichEditBox
+                or Microsoft.UI.Xaml.Controls.PasswordBox
+                or Microsoft.UI.Xaml.Controls.ComboBox
+                or Microsoft.UI.Xaml.Controls.Primitives.ButtonBase
+                or Microsoft.UI.Xaml.Controls.ToggleSwitch
+                or Microsoft.UI.Xaml.Controls.Primitives.RangeBase
+                or Microsoft.UI.Xaml.Controls.DatePicker
+                or Microsoft.UI.Xaml.Controls.TimePicker)
             {
                 return true;
             }
@@ -1024,6 +1032,11 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         DetachPlatformHooks();
         _hoverMovedHandler = (_, e) =>
         {
+            if (WorkflowMinimapOverlay.IsMinimapSource(e.OriginalSource as Microsoft.UI.Xaml.DependencyObject))
+            {
+                return;
+            }
+
             if (ToOverlayPoint(e) is { } point)
             {
                 OnHoverMoved(point);
@@ -1031,6 +1044,11 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         };
         _hoverExitedHandler = (_, e) =>
         {
+            if (WorkflowMinimapOverlay.IsMinimapSource(e.OriginalSource as Microsoft.UI.Xaml.DependencyObject))
+            {
+                return;
+            }
+
             // 子元素之间移动也会冒泡 PointerExited；位置仍在源元素内时不算离开表面。
             var position = e.GetCurrentPoint(element).Position;
             if (element is Microsoft.UI.Xaml.FrameworkElement framework
@@ -1044,6 +1062,11 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         };
         _hoverEnteredHandler = (_, e) =>
         {
+            if (WorkflowMinimapOverlay.IsMinimapSource(e.OriginalSource as Microsoft.UI.Xaml.DependencyObject))
+            {
+                return;
+            }
+
             if (ToOverlayPoint(e) is { } point)
             {
                 OnHoverEntered(point);
@@ -1051,6 +1074,11 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         };
         _pressedHandler = (_, e) =>
         {
+            if (WorkflowMinimapOverlay.IsMinimapSource(e.OriginalSource as Microsoft.UI.Xaml.DependencyObject))
+            {
+                return;
+            }
+
             // 同上：指针进得来就说明窗口早就就绪了，顺手把键盘钩子升到窗口根。
             TryUpgradeKeyHook();
 
@@ -1069,6 +1097,11 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         };
         _releasedHandler = (_, e) =>
         {
+            if (WorkflowMinimapOverlay.IsMinimapSource(e.OriginalSource as Microsoft.UI.Xaml.DependencyObject))
+            {
+                return;
+            }
+
             var properties = e.GetCurrentPoint(element).Properties;
             if (ToOverlayPoint(e) is { } onOverlay)
             {
@@ -1077,6 +1110,11 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         };
         _wheelHandler = (_, e) =>
         {
+            if (WorkflowMinimapOverlay.IsMinimapSource(e.OriginalSource as Microsoft.UI.Xaml.DependencyObject))
+            {
+                return;
+            }
+
             // 指针进得来就说明窗口早就就绪了：这里再补一次升级（XamlRoot 那时一定在）。
             TryUpgradeKeyHook();
 

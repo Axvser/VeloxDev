@@ -7,7 +7,7 @@
 {
     <WorkflowSlotLayoutBehavior Node="Node" IsEnabled="true">
         <WorkflowNodeDragBehavior Node="Node" IsEnabled="true"
-                                  Style="@($"width:{Node.Size.Width.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}px;height:{Node.Size.Height.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}px;")">
+                                  Style="@($"width:{Node.Size.Width.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}px;height:{Node.Size.Height.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}px;{(IsNodeSelectionBlocked ? "pointer-events:none;" : null)}")">
             @* The card is authored at its DESIGN size (the type's [DefaultSize]) and uniformly scaled
                into the collapsed Node.Size host by a CSS transform (the Blazor equivalent of the XAML
                Viewbox). Header text, body content, scrollbars and slot glyphs shrink together, so the

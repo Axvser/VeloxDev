@@ -760,6 +760,11 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
+        if (IsMinimapSource(state, e.OriginalSource as DependencyObject))
+        {
+            return;
+        }
+
         if (e.ChangedButton != PlatformInput.MouseButton.Left)
         {
             return;
@@ -799,6 +804,11 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
+        if (IsMinimapSource(state, e.OriginalSource as DependencyObject))
+        {
+            return;
+        }
+
         if (host.DataContext is not ITreeComponent viewModel || !viewModel.VirtualLink.IsVisible)
         {
             return;
@@ -827,6 +837,11 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
         OnCanvasPanMoved(host, state, e);
         if (state.IsPanning)
+        {
+            return;
+        }
+
+        if (IsMinimapSource(state, e.OriginalSource as DependencyObject))
         {
             return;
         }
@@ -870,7 +885,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
         if (state.Canvas is null
             || host.DataContext is not ITreeComponent viewModel
-            || viewModel.VirtualLink.IsVisible)
+            || viewModel.VirtualLink.IsVisible
+            || IsMinimapSource(state, e.OriginalSource as DependencyObject))
         {
             return;
         }
@@ -913,7 +929,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
-        if (!WpfInputMapper.IsSupportedButton(e.ChangedButton))
+        if (!WpfInputMapper.IsSupportedButton(e.ChangedButton)
+            || IsMinimapSource(state, e.OriginalSource as DependencyObject))
         {
             return;
         }
@@ -963,7 +980,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
-        if (!WpfInputMapper.IsSupportedButton(e.ChangedButton))
+        if (!WpfInputMapper.IsSupportedButton(e.ChangedButton)
+            || IsMinimapSource(state, e.OriginalSource as DependencyObject))
         {
             return;
         }
@@ -1178,6 +1196,14 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         {
             yield return ancestor;
         }
+    }
+
+    private static bool IsMinimapSource(SurfaceState state, DependencyObject? source)
+    {
+        if (source is null || state.MinimapOverlay is not { } minimap) return false;
+        foreach (var candidate in SelfThenAncestors(source))
+            if (ReferenceEquals(candidate, minimap)) return true;
+        return false;
     }
 
     private static IWorkflowComponent? ResolveTarget(

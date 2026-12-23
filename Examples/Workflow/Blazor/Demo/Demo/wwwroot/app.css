@@ -448,6 +448,13 @@ html, body {
     border-radius: 2px;
 }
 
+.wf-selection-frame-blocker {
+    position: absolute;
+    z-index: 1;
+    background: transparent;
+    pointer-events: auto;
+}
+
 .wf-selection-blocker {
     position: absolute;
     z-index: 200;

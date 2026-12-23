@@ -215,12 +215,15 @@ internal abstract class NodeViewBase : Canvas
 
     private void RefreshNodeSelection()
     {
+        var selected = _nodeSelection?.IsSelected(Node) == true;
         if (_selectionRing is not null)
         {
-            _selectionRing.Visibility = _nodeSelection?.IsSelected(Node) == true
+            _selectionRing.Visibility = selected
                 ? Visibility.Visible
                 : Visibility.Collapsed;
         }
+
+        IsHitTestVisible = !(_nodeSelection?.IsFrameVisible == true && !selected);
     }
 
     // 把整张卡（外壳、字）缩到当前（折叠）尺寸：工作区缩放时把 Viewbox 调小 1/scale，与 WPF 那家的节点 Viewbox 一致。

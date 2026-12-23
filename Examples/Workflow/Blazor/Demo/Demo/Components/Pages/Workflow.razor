@@ -497,6 +497,10 @@
                                     {
                                         <div class="wf-selection-frame"
                                              style="left:@Num(tree.NodeSelection.FrameLeft)px;top:@Num(tree.NodeSelection.FrameTop)px;width:@Num(tree.NodeSelection.FrameWidth)px;height:@Num(tree.NodeSelection.FrameHeight)px;"></div>
+                                        @* Blocks links and empty canvas under the persistent frame; node cards stay
+                                           above this layer and non-selected ones are pointer-events:none. *@
+                                        <div class="wf-selection-frame-blocker"
+                                             style="left:@Num(tree.NodeSelection.FrameLeft)px;top:@Num(tree.NodeSelection.FrameTop)px;width:@Num(tree.NodeSelection.FrameWidth)px;height:@Num(tree.NodeSelection.FrameHeight)px;"></div>
                                     }
                                     @if (tree.NodeSelection.IsMarqueeVisible)
                                     {

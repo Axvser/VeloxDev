@@ -504,12 +504,28 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     }
 
     private bool CapturesPointer(PointerEventArgs e)
-        => _marqueeActive
-           || _groupDragActive
-           || (e is PointerPressedEventArgs pressed
-               && pressed.Button == MouseButton.Left
-               && pressed.Modifiers.HasFlag(InputModifiers.Alt)
-               && IsPointOverCanvas(pressed.Position.Horizontal, pressed.Position.Vertical));
+    {
+        if (_marqueeActive || _groupDragActive) return true;
+
+        if (e is PointerPressedEventArgs pressed
+            && pressed.Button == MouseButton.Left
+            && pressed.Modifiers.HasFlag(InputModifiers.Alt)
+            && IsPointOverCanvas(pressed.Position.Horizontal, pressed.Position.Vertical))
+        {
+            return true;
+        }
+
+        return IsFrameVisible
+               && ContainsFramePoint(e.Position.Horizontal, e.Position.Vertical)
+               && !IsSelectedTarget(e.Target);
+    }
+
+    private bool IsSelectedTarget(IWorkflowComponent? target)
+        => target is INodeComponent node
+            ? IsSelected(node)
+            : target is ISlotComponent slot
+              && slot.Parent is INodeComponent owner
+              && IsSelected(owner);
 
     private bool IsPointOverCanvas(double x, double y)
     {
