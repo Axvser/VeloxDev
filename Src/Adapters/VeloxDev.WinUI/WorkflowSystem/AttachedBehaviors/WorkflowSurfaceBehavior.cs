@@ -1836,7 +1836,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
-        if (TryHostRulerOverlay(viewer, ruler))
+        if (TryHostRulerOverlay(viewer, ruler, decorator))
         {
             RestoreRulerClip(state);
             return;
@@ -1915,7 +1915,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         state.SavedRulerClip = null;
     }
 
-    private static bool TryHostRulerOverlay(ScrollViewer viewer, FrameworkElement ruler)
+    private static bool TryHostRulerOverlay(ScrollViewer viewer, FrameworkElement ruler, FrameworkElement? decorator)
     {
         var presenter = FindTemplatePresenter(viewer);
         if (presenter is null || VisualTreeHelper.GetParent(presenter) is not Grid panel)
@@ -1945,9 +1945,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return false;
         }
 
-        var existingIndex = VisualTreeHelper.GetParent(ruler) is Panel existingParent && ReferenceEquals(existingParent, panel)
-            ? panel.Children.IndexOf(ruler)
-            : -1;
+        var existingIndex = panel.Children.IndexOf(ruler);
         if (existingIndex > presenterIndex && existingIndex < firstBarIndex)
         {
             return true;
@@ -1956,6 +1954,14 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         if (VisualTreeHelper.GetParent(ruler) is Panel oldParent)
         {
             oldParent.Children.Remove(ruler);
+        }
+        else if (ruler.Parent is Panel logicalParent)
+        {
+            logicalParent.Children.Remove(ruler);
+        }
+        else if (decorator is Panel decoratorPanel && decoratorPanel.Children.Contains(ruler))
+        {
+            decoratorPanel.Children.Remove(ruler);
         }
 
         firstBarIndex = Math.Min(panel.Children.IndexOf(verticalChild), panel.Children.IndexOf(horizontalChild));
@@ -1973,7 +1979,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
     private static void RestoreRulerOverlay(FrameworkElement? decorator, FrameworkElement ruler)
     {
-        if (decorator is not Panel panel || ReferenceEquals(VisualTreeHelper.GetParent(ruler), panel))
+        if (decorator is not Panel panel || panel.Children.Contains(ruler))
         {
             return;
         }
@@ -1981,6 +1987,10 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         if (VisualTreeHelper.GetParent(ruler) is Panel oldParent)
         {
             oldParent.Children.Remove(ruler);
+        }
+        else if (ruler.Parent is Panel logicalParent)
+        {
+            logicalParent.Children.Remove(ruler);
         }
 
         Canvas.SetZIndex(ruler, 100);
