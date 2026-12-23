@@ -2055,6 +2055,13 @@ public sealed class WorkflowSurfaceBehavior
             return;
         }
 
+        // 按钮、输入框、下拉框自己处理按下；再捕获指针会把 Picker/ComboBox 的弹层抢没了。
+        if (IsInteractiveSource(e.OriginalSource as Microsoft.UI.Xaml.DependencyObject))
+        {
+            state.PointerPanActive = false;
+            return;
+        }
+
         // 节点/插槽拖拽优先：按下落在它们身上时画布不动
         if (WorkflowNodeDragBehavior.IsDraggingNode || WorkflowSlotConnectionBehavior.IsDraggingConnection)
         {
@@ -2190,6 +2197,31 @@ public sealed class WorkflowSurfaceBehavior
 
         var point = e.GetCurrentPoint(canvasElement).Position;
         return (tree, canvas, new Point(point.X, point.Y));
+    }
+
+    private static bool IsInteractiveSource(Microsoft.UI.Xaml.DependencyObject? source)
+    {
+        for (var current = source; current is not null;)
+        {
+            if (current is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase
+                or Microsoft.UI.Xaml.Controls.TextBox
+                or Microsoft.UI.Xaml.Controls.RichEditBox
+                or Microsoft.UI.Xaml.Controls.PasswordBox
+                or Microsoft.UI.Xaml.Controls.ComboBox
+                or Microsoft.UI.Xaml.Controls.ToggleSwitch
+                or Microsoft.UI.Xaml.Controls.Primitives.RangeBase
+                or Microsoft.UI.Xaml.Controls.DatePicker
+                or Microsoft.UI.Xaml.Controls.TimePicker)
+            {
+                return true;
+            }
+
+            current = current is Microsoft.UI.Xaml.UIElement
+                ? Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(current)
+                : null;
+        }
+
+        return false;
     }
 
     private static bool IsScrollBarPress(Microsoft.UI.Xaml.DependencyObject? source)

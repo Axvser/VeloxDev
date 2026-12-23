@@ -1044,6 +1044,17 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             => host.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => restore());
     }
 
+    private static bool IsMinimapSource(SurfaceState state, object? source)
+    {
+        if (source is not DependencyObject current || state.MinimapOverlay is not { } minimap) return false;
+        while (current is not null)
+        {
+            if (ReferenceEquals(current, minimap)) return true;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return false;
+    }
+
     private static void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         if (sender is not FrameworkElement source)
@@ -1053,6 +1064,11 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
         var host = EnumerateVisualAncestors(source).OfType<UserControl>().FirstOrDefault(GetIsEnabled);
         if (host is null || host.GetValue(StateProperty) is not SurfaceState state || state.ScrollViewer is null)
+        {
+            return;
+        }
+
+        if (IsMinimapSource(state, e.OriginalSource))
         {
             return;
         }
@@ -1108,6 +1124,11 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
+        if (IsMinimapSource(state, e.OriginalSource))
+        {
+            return;
+        }
+
         if (host.DataContext is not ITreeComponent viewModel || state.ScrollViewer is null)
         {
             return;
@@ -1144,7 +1165,9 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
-        if (host.DataContext is not ITreeComponent viewModel || state.ScrollViewer is null)
+        if (IsMinimapSource(state, e.OriginalSource)
+            || host.DataContext is not ITreeComponent viewModel
+            || state.ScrollViewer is null)
         {
             return;
         }
@@ -1405,6 +1428,11 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
     private static void OnPointerReleased(object sender, PointerRoutedEventArgs e)
     {
         if (sender is not UserControl host || host.GetValue(StateProperty) is not SurfaceState state)
+        {
+            return;
+        }
+
+        if (IsMinimapSource(state, e.OriginalSource))
         {
             return;
         }

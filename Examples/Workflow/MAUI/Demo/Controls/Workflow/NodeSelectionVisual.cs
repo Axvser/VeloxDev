@@ -82,10 +82,13 @@ public static class NodeSelectionVisual
 
         private void Apply()
         {
+            var nodeSelected = _selection?.IsSelected(_node) == true;
+            view.InputTransparent = _selection?.IsFrameVisible == true && !nodeSelected;
+            view.CascadeInputTransparent = true;
+
             var card = _card ??= FindCard(view);
             if (card is null) return;
 
-            var nodeSelected = _selection?.IsSelected(_node) == true;
             var agentSelected = _node is not null && AgentSelection.IsSelected(_node);
             if (!nodeSelected && !agentSelected)
             {

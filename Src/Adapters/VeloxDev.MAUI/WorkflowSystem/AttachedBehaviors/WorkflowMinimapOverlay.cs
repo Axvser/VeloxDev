@@ -265,6 +265,21 @@ public class WorkflowMinimapOverlay : Grid, IDrawable, IWorkflowMinimapOverlay
     }
 
 #if WINDOWS
+    private static readonly HashSet<UIElement> InputElements = [];
+
+    internal static bool IsMinimapSource(Microsoft.UI.Xaml.DependencyObject? source)
+    {
+        for (var current = source; current is not null; current = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(current))
+        {
+            if (current is UIElement element && InputElements.Contains(element))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Hooks the minimap input surface's own platform element. The press always originates there, so
     /// these handlers fire even when the pan gesture claims the manipulation and suppresses MAUI's
@@ -320,6 +335,7 @@ public class WorkflowMinimapOverlay : Grid, IDrawable, IWorkflowMinimapOverlay
             _nativePointerActive = false;
             ReleaseDrag();
         };
+        InputElements.Add(mmEl);
         mmEl.AddHandler(UIElement.PointerPressedEvent, _nativePressedHandler, true);
         mmEl.AddHandler(UIElement.PointerMovedEvent, _nativeMovedHandler, true);
         mmEl.AddHandler(UIElement.PointerReleasedEvent, _nativeReleasedHandler, true);
@@ -329,6 +345,7 @@ public class WorkflowMinimapOverlay : Grid, IDrawable, IWorkflowMinimapOverlay
 
     private void DetachPlatformPressedHandler(UIElement mmEl)
     {
+        InputElements.Remove(mmEl);
         if (_nativePressedHandler is not null)
         {
             mmEl.RemoveHandler(UIElement.PointerPressedEvent, _nativePressedHandler);
