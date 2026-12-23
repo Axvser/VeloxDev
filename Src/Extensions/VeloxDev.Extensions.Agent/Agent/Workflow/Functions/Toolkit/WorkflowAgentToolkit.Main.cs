@@ -178,9 +178,12 @@ public sealed partial class WorkflowAgentToolkit : IDisposable
 
         Add(WorkflowToolCategory.Mutation,
             R(MoveNode, nameof(MoveNode), AgentPermissions.Modify),
+            R(MoveNodes, nameof(MoveNodes), AgentPermissions.Modify),
             R(SetNodePosition, nameof(SetNodePosition), AgentPermissions.Modify),
             R(ResizeNode, nameof(ResizeNode), AgentPermissions.Modify),
             R(DeleteNode, nameof(DeleteNode), AgentPermissions.Modify),
+            R(DeleteNodes, nameof(DeleteNodes), AgentPermissions.Modify),
+            R(ForkNodes, nameof(ForkNodes), AgentPermissions.Modify),
             R(DeleteSlot, nameof(DeleteSlot), AgentPermissions.Modify),
             R(ConnectSlots, nameof(ConnectSlots), AgentPermissions.Modify),
             R(ConnectSlotsById, nameof(ConnectSlotsById), AgentPermissions.Modify),

@@ -135,24 +135,15 @@ public sealed partial class NodeSelectionViewModel : IDisposable
         SetSelection([]);
     }
 
-    /// <summary>Deletes every selected node through the standard node delete path.</summary>
+    /// <summary>Deletes every selected node as one undoable group step.</summary>
     /// <returns>The number of nodes deleted.</returns>
     public int DeleteSelected()
     {
         if (_selected.Count == 0) return 0;
 
-        var nodes = _selected.ToArray();
+        var group = _tree.SelectGroup(_selected, FramePadding);
         ClearSelection();
-
-        int deleted = 0;
-        foreach (var node in nodes)
-        {
-            if (node.Parent is null) continue;
-            node.GetHelper().Delete();
-            deleted++;
-        }
-
-        return deleted;
+        return group.Delete();
     }
 
     /// <summary>
@@ -164,26 +155,8 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     {
         if (_selected.Count == 0) return (0, 0);
 
-        double minX = double.PositiveInfinity;
-        double minY = double.PositiveInfinity;
-        double maxX = double.NegativeInfinity;
-        double maxY = double.NegativeInfinity;
-        foreach (var node in _selected)
-        {
-            var anchor = node.Anchor;
-            var size = node.Size;
-            if (anchor.Horizontal < minX) minX = anchor.Horizontal;
-            if (anchor.Vertical < minY) minY = anchor.Vertical;
-            if (anchor.Horizontal + size.Width > maxX) maxX = anchor.Horizontal + size.Width;
-            if (anchor.Vertical + size.Height > maxY) maxY = anchor.Vertical + size.Height;
-        }
-
-        var destination = new Viewport(
-            minX + ForkOffset,
-            minY + ForkOffset,
-            maxX - minX,
-            maxY - minY);
-        var result = _tree.Fork(_selected, destination);
+        var group = _tree.SelectGroup(_selected, FramePadding);
+        var result = group.Fork(new Offset(ForkOffset, ForkOffset));
         SetSelection(result.Nodes);
         return (result.Nodes.Count, result.Links.Count);
     }
@@ -422,11 +395,8 @@ public sealed partial class NodeSelectionViewModel : IDisposable
         _suppressFrameRefresh = true;
         try
         {
-            foreach (var node in _selected)
-            {
-                if (node.GetHelper() is INodeDeltaMove delta) delta.MoveBy(dx, dy);
-                else node.MoveCommand.Execute(new Offset(dx, dy));
-            }
+            var group = _tree.SelectGroup(_selected, FramePadding);
+            group.Move(new Offset(dx, dy));
         }
         finally
         {
@@ -467,38 +437,17 @@ public sealed partial class NodeSelectionViewModel : IDisposable
             return;
         }
 
-        double minX = double.PositiveInfinity;
-        double minY = double.PositiveInfinity;
-        double maxX = double.NegativeInfinity;
-        double maxY = double.NegativeInfinity;
-        foreach (var node in _selected)
-        {
-            var anchor = node.GetWorldAnchor();
-            var size = node.GetWorldSize();
-            double right = anchor.Horizontal + size.Width;
-            double bottom = anchor.Vertical + size.Height;
-            if (anchor.Horizontal < minX) minX = anchor.Horizontal;
-            if (anchor.Vertical < minY) minY = anchor.Vertical;
-            if (right > maxX) maxX = right;
-            if (bottom > maxY) maxY = bottom;
-        }
-
-        if (double.IsNaN(minX) || double.IsInfinity(minX)
-            || double.IsNaN(minY) || double.IsInfinity(minY)
-            || double.IsNaN(maxX) || double.IsInfinity(maxX)
-            || double.IsNaN(maxY) || double.IsInfinity(maxY))
+        var bounds = _tree.SelectGroup(_selected, FramePadding).Bounds;
+        if (bounds.IsEmpty)
         {
             IsFrameVisible = false;
             return;
         }
 
-        var scale = _tree.Layout.Scale;
-        var collapsed = new Anchor(minX, minY, 0).Collapse(scale);
-        var collapsedSize = new Size(maxX - minX, maxY - minY).Collapse(scale);
-        FrameLeft = collapsed.Horizontal - FramePadding;
-        FrameTop = collapsed.Vertical - FramePadding;
-        FrameWidth = collapsedSize.Width + FramePadding * 2d;
-        FrameHeight = collapsedSize.Height + FramePadding * 2d;
+        FrameLeft = bounds.Horizontal;
+        FrameTop = bounds.Vertical;
+        FrameWidth = bounds.Width;
+        FrameHeight = bounds.Height;
         IsFrameVisible = true;
     }
 
