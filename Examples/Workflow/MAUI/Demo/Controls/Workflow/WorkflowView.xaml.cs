@@ -38,6 +38,7 @@ public partial class WorkflowView : ContentView
     private readonly List<(Border Row, NodeToolItem Item)> _toolRows = [];
 #if WINDOWS
     private Microsoft.UI.Xaml.UIElement? _nativeRoot;
+    private readonly List<Microsoft.UI.Xaml.Input.KeyboardAccelerator> _nativeAccelerators = [];
     private Microsoft.UI.Xaml.Input.PointerEventHandler? _nativePressedHandler;
     private Microsoft.UI.Xaml.Input.PointerEventHandler? _nativeMovedHandler;
     private Microsoft.UI.Xaml.Input.PointerEventHandler? _nativeReleasedHandler;
@@ -593,11 +594,15 @@ public partial class WorkflowView : ContentView
 
     private void OnLoadNetworkDemoClicked(object? sender, EventArgs e) => LoadNetworkDemo();
 
-    private void OnUndoClicked(object? sender, EventArgs e)
-        => _workflowViewModel.UndoCommand.Execute(null);
+    private void OnUndoClicked(object? sender, EventArgs e) => ExecuteHistory(undo: true);
 
-    private void OnRedoClicked(object? sender, EventArgs e)
-        => _workflowViewModel.RedoCommand.Execute(null);
+    private void OnRedoClicked(object? sender, EventArgs e) => ExecuteHistory(undo: false);
+
+    private void ExecuteHistory(bool undo)
+    {
+        var command = undo ? _workflowViewModel.UndoCommand : _workflowViewModel.RedoCommand;
+        if (command.CanExecute(null)) command.Execute(null);
+    }
 
     private void OnExitClicked(object? sender, EventArgs e)
         => Application.Current?.Quit();
@@ -1386,10 +1391,18 @@ public partial class WorkflowView : ContentView
             _nativeRoot.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent, _nativeCanceledHandler);
             _nativeRoot.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerCaptureLostEvent, _nativeCaptureLostHandler);
             _nativeRoot.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerExitedEvent, _nativeExitedHandler);
+            foreach (var accelerator in _nativeAccelerators)
+                _nativeRoot.KeyboardAccelerators.Remove(accelerator);
+            _nativeAccelerators.Clear();
         }
 
         _nativeRoot = next;
         if (_nativeRoot is null) return;
+
+        AddNativeAccelerator(Windows.System.VirtualKey.Z, Windows.System.VirtualKeyModifiers.Control,
+            () => ExecuteHistory(undo: true));
+        AddNativeAccelerator(Windows.System.VirtualKey.Y, Windows.System.VirtualKeyModifiers.Control,
+            () => ExecuteHistory(undo: false));
 
         _nativeRoot.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, _nativePressedHandler!, true);
         _nativeRoot.AddHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, _nativeMovedHandler!, true);
@@ -1397,6 +1410,27 @@ public partial class WorkflowView : ContentView
         _nativeRoot.AddHandler(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent, _nativeCanceledHandler!, true);
         _nativeRoot.AddHandler(Microsoft.UI.Xaml.UIElement.PointerCaptureLostEvent, _nativeCaptureLostHandler!, true);
         _nativeRoot.AddHandler(Microsoft.UI.Xaml.UIElement.PointerExitedEvent, _nativeExitedHandler!, true);
+    }
+
+    private void AddNativeAccelerator(
+        Windows.System.VirtualKey key,
+        Windows.System.VirtualKeyModifiers modifiers,
+        Action action)
+    {
+        if (_nativeRoot is null) return;
+
+        var accelerator = new Microsoft.UI.Xaml.Input.KeyboardAccelerator
+        {
+            Key = key,
+            Modifiers = modifiers,
+        };
+        accelerator.Invoked += (_, args) =>
+        {
+            action();
+            args.Handled = true;
+        };
+        _nativeAccelerators.Add(accelerator);
+        _nativeRoot.KeyboardAccelerators.Add(accelerator);
     }
 
     private void TrackToolRow(Border row, NodeToolItem item)
