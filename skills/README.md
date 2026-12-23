@@ -13,9 +13,11 @@ The operator skill answers a different one: **how do I drive a workflow that is 
 In every skill:
 
 - **the API is used as it is meant to be used** — the rules that decide whether the code works at all, rather than an inventory of what exists;
-- **customization happens at the intended seam** — where each extension point is, and the shortcut to avoid.
+- **customization happens at the intended seam** — where each extension point is, and the shortcut to avoid;
+- **the skill alone is enough** — an agent that knows nothing about VeloxDev source can still use the complete feature: every package ID, install command, namespace, type, member, required parameter, setup step and minimal runnable example lives in the skill. References to `Src/`, `Examples/` and `Src/Test/` are optional reading only.
+- **every sentence earns its place** — the general principle is "if in doubt, leave it out": delete a sentence when the reader would not make a different mistake without it. The eleven verbosity types are forbidden — causal explanation, history, copies, tautology, preaching/setup, rhetorical emphasis, count reports, cross-file duplication, stale claims, future speculation and maintenance suggestions. Current facts, `file: symbol` anchors and measured behaviour numbers (with their conditions) stay.
 
-They are written for a developer consuming the published packages, not for someone maintaining the repository itself. The directory is self-contained: each skill states the packages it needs and how to add them in its `SKILL.md` or first reference, and no skill's normal path requires the repository sources. References to `Src/`, `Examples/` and `Src/Test/` point at source files that do not exist in a skills-only install; they are optional reading.
+They are written for a developer consuming the published packages, not for someone maintaining the repository itself. A skill's normal path requires no repository sources; `Src/`, `Examples/` and `Src/Test/` do not exist in a skills-only install, so those references are optional reading.
 
 The `veloxdev-create-workflow` skill's default canvas is the **whole item-template suite** — all seven roles, including the decorator (floating rulers) and the minimap. Its generated node view is the elastic `Viewbox`/layout-only container; extend that container rather than replacing it with a fixed or clipped layout. The file shape is platform-specific — most packs emit markup plus a thin code-behind, while Jalium emits one C# view class per item — so do not read the pack's file layout as a cross-platform contract.
 

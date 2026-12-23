@@ -1,6 +1,6 @@
 # Blazor / Razor
 
-⚙ **This GUI goes by two names, and the mismatch is only in the folder.** The package is `VeloxDev.Razor`, the template prefix is `razor`, and the demos live under **`Examples/Workflow/Blazor Trimmed/Demo`**. Everywhere else the three agree.
+⚙ **Naming:** the package is `VeloxDev.Razor`, the template prefix is `razor`, and the demos live under **`Examples/Workflow/Blazor Trimmed/Demo`**.
 
 ⚙ **Reference implementation:** `Examples/Workflow/Blazor Trimmed/Demo/Components/Workflow/` — note `Components/`, the Blazor convention. Every role is a `.razor` + `.razor.cs` pair, including the selector, decorator and minimap. The JS half of the adapter ships in the package, not the demo.
 
@@ -10,18 +10,18 @@ The adapter's API surface is the components themselves: the surface, behavior, d
 
 There is no canvas control and no attached properties — the surface is a **Blazor component**, and what the other adapters express as attached properties are its parameters:
 
-| Parameter | Meaning |
-|---|---|
-| `Tree` | the tree to host |
-| `IsEnabled` | master switch; the surface reads the other parameters only while it is `true` |
-| `ZoomEnabled` | enables wheel zoom |
-| `ScrollViewerId` | `id` of the scroll element |
-| `CanvasId` | `id` of the canvas element |
-| `GridDecorator` / `Minimap` | `RenderFragment<SurfaceViewport>` for the two decorator roles |
-| `ChildContent` | `RenderFragment<SurfaceCanvas>` — the node/slot content |
-| `LinkMenu` | `RenderFragment<ILinkComponent>` — the link context menu's entries; the surface renders the chrome and wires it |
-| `Background` / `GridColor` / `MajorGridColor` / `AxisColor` | surface visuals |
-| `GridSpacing` / `MajorLineEvery` / `RulerThickness` | grid and ruler geometry |
+| Parameter | Default | Meaning |
+|---|---|---|
+| `Tree` | `null` | the tree to host |
+| `IsEnabled` | `false` | master switch; the surface reads the other parameters only while it is `true` |
+| `ZoomEnabled` | `false` | enables wheel zoom |
+| `ScrollViewerId` | `"veloxdev-wf-scroll"` | `id` of the scroll element |
+| `CanvasId` | `"veloxdev-wf-canvas"` | `id` of the canvas element |
+| `GridDecorator` / `Minimap` | `null` | `RenderFragment<SurfaceViewport>` for the two decorator roles |
+| `ChildContent` | `null` | `RenderFragment<SurfaceCanvas>` — the node/slot content |
+| `LinkMenu` | `null` | `RenderFragment<ILinkComponent>` — the link context menu's entries; the surface renders the chrome and wires it |
+| `Background` / `GridColor` / `MajorGridColor` / `AxisColor` | `#0B1120` / `#2A2D2E` / `#3A3D40` / `#4D4D4D` | surface visuals |
+| `GridSpacing` / `MajorLineEvery` / `RulerThickness` | `40` / `5` / `28` | grid and ruler geometry |
 
 The ids are the DOM contract: the JS half resolves the scroll and canvas elements by these ids. The render fragments are the extension points for the decorator, minimap and menu.
 

@@ -10,7 +10,7 @@
 | You want the canvas inside a control you already own | Still a full adapter; the surface is not separable from the coordinate host. |
 | You will build this GUI more than once | Add an item-template pack after the demo works. |
 
-An adapter is a real cost. The seven official adapters cover most .NET GUIs; derive a new one only when they do not. Build with the .NET 8 SDK or later; `LangVersion` must be C# 12 or later.
+An adapter is a real cost. The seven official adapters cover most .NET GUIs; derive a new one only when they do not. Build with an SDK that targets your host framework; the shipped projects set `LangVersion` 15.0.
 
 ## Package layout
 
@@ -34,32 +34,35 @@ Src/Templates/VeloxDev.<GUI>.Templates/
   working/content/<role>/.template.config/{template.json,dotnetcli.host.json}
 ```
 
-⚙ **The template pack is a separate package and a separate build.** It is a `netstandard2.0` project with `IncludeBuildOutput=false`, `IncludeContentInPack=true`, `EnableDefaultCompileItems=false` and `None Include="content\**\*"`. It carries no runtime assembly; it ships the seven role templates. `dotnet new install VeloxDev.<GUI>.Templates` makes the short names (`wpf-v-tree` style) available.
+⚙ **The template pack is a separate package and a separate build.** It is a `netstandard2.0` project with `IncludeBuildOutput=false`, `IncludeContentInPack=true`, `EnableDefaultCompileItems=false` and `None Include="content\**\*"`. It carries no runtime assembly; it ships the seven role templates — tree view, node view, slot view, link view, grid decorator, minimap overlay and template selector. `dotnet new install VeloxDev.<GUI>.Templates` makes the short names (`wpf-v-tree` style: `wpf-v-tree`, `wpf-v-node`, `wpf-v-slot`, `wpf-v-link`, `wpf-v-decorator`, `wpf-v-minimap`, `wpf-v-selector`) available.
 
-⚙ **Match the adapter's TFMs to the host.** A WPF adapter, for example, targets `netframework4.6.1;net5.0-windows;netcoreapp3.0;net8.0-windows`; Core targets `netstandard2.0;netframework4.6.1;net5.0;netcoreapp3.0;net8.0`. Choose the intersection your framework supports and keep the oldest target the users need.
+⚙ **Match the adapter's TFMs to the host.** A WPF adapter, for example, targets `netframework4.6.1;net5.0-windows;netcoreapp3.0;net10.0-windows`; Core targets `netstandard2.0;netframework4.6.1;netcoreapp3.0;net5.0;net10.0;net11.0`. Choose the intersection your framework supports and keep the oldest target the users need.
 
-⚙ **A package reference for Core in Release, a project reference in Debug.** The shipped adapters use:
+⚙ **WinForms targets Easel rather than plain HWNDs.** `VeloxDev.WinForms` references `WinForms.Easel` in Release and `SubRepos/Easel/Src/Easel/Easel.csproj` in Debug; its transition samplers cover `Easel.Brush`, `Easel.Transform3D` and `Easel.Controls.Thickness`.
+
+⚙ **A package reference for Core in Release, a project reference in Debug.** The shipped adapters pin the matching Core version:
 
 ```xml
 <ProjectReference Include="../../Core/VeloxDev.Core/VeloxDev.Core.csproj"
                   Condition="'$(Configuration)' == 'Debug'" />
-<PackageReference Include="VeloxDev.Core" Version="*"
+<PackageReference Include="VeloxDev.Core" Version="16.0.1"
                   Condition="'$(Configuration)' != 'Debug'" />
 ```
 
-The analyzer does not flow through a `ProjectReference`; a project that uses `[VeloxProperty]` / `[VeloxCommand]` / `[WorkflowBuilder.*]` needs its own analyzer reference. The shipped adapters use a Debug project reference and a Release package reference pair, exactly as Core does. Through NuGet, the generator arrives as a dependency of Core.
+The analyzer does not flow through a `ProjectReference`; a project that uses `[VeloxProperty]` / `[VeloxCommand]` / `[WorkflowBuilder.*]` needs its own analyzer reference. Through NuGet, the generator arrives as a dependency of Core.
 
-⚙ **`VeloxDevLocalCore=true` swaps package references for the working tree.** It is a build-only release aid defined in `Src/Directory.Build.targets`; it applies to projects that actually consume `VeloxDev.Core` or `VeloxDev.Core.Generator`. Do not depend on it for a normal local build.
+⚙ **`VeloxDevLocalCore=true` swaps package references for the working tree.** It is a build-only release aid defined in `Src/Directory.Build.targets`; it applies only to projects that consume `VeloxDev.Core` or `VeloxDev.Core.Generator`.
 
 ## Namespaces
 
 | Namespace | Contains |
 | --- | --- |
 | `VeloxDev.WorkflowSystem` | model, geometry, input route, pipelines, minimap contracts, surface math |
+| `VeloxDev.WorkflowSystem.Input` | `IInputEvents`, `InputRelay`, `Pointer*EventArgs`, `Key*EventArgs`, `InputKey`, `InputModifiers`, `MouseButton` |
 | `VeloxDev.WorkflowSystem.StandardEx` | `WorkflowTreeEx`, `WorkflowNavigationEx`, standard operations |
 | `VeloxDev.WorkflowSystem.AttachedBehaviors` | adapter's attached behaviors (WPF naming; other adapters follow the same idea) |
 | `VeloxDev.WorkflowSystem.ViewHosting` | adapter's view-pool and minimap layer implementations |
-| `VeloxDev.TransitionSystem` | transition API users name: `Transition<T>`, `TransitionEffect`, `Eases`, `PathIndex`, effects |
+| `VeloxDev.TransitionSystem` | transition API users name: `Transition`, `Transition<T>`, `TransitionEffect`, `TransitionEffects`, `Eases`, `PathIndex`, `ISampler`, `ISampleable` |
 | `VeloxDev.TransitionSystem.Abstractions` | `InterpolatorCore`, `TransitionHostBase`, `TransitionInterpreterCore`, `TransitionSchedulerCore`, `SamplerSet` |
 | `VeloxDev.Threading` | `NonPriority`, `ThreadRef`, `IThreadDispatcher<TPriorityCore>` |
 | `VeloxDev.DynamicTheme` | `ThemeManager`, `ITheme`, `IThemeObject`, `IThemeValueConverter`, `[ThemeConfig]` |
@@ -98,6 +101,44 @@ The node view turns on slot measurement and drag:
 
 and names the same coordinate host on `WorkflowNodeDragBehavior`. A slot view turns on `WorkflowSlotConnectionBehavior`; a component view optionally binds `WorkflowEvents.Node` / `.Slot` / `.Tree` to an event sink.
 
+The same lifecycle in code, for any GUI — the platform supplies `host` (`ISurfaceScrollHost`), `metrics` (`ISurfaceMetricsSource`), `restoreHost` (`ISurfaceViewportRestoreHost`) and the part elements:
+
+```csharp
+using VeloxDev.WorkflowSystem;
+
+void OnAttached(ITreeComponent tree, ISurfaceScrollHost host,
+                ISurfaceMetricsSource metrics, ISurfaceViewportRestoreHost restoreHost)
+{
+    var scroller = new SurfaceScrollerCore(host);
+    var surface = new WorkflowSurfaceComposition(scroller, scroller, metrics, restoreHost);
+    var input = WorkflowInput.For(tree);
+    input.Scroller = surface;
+    input.Navigator = surface;
+
+    var restore = new SurfaceViewportRestoreCore();
+    restore.Capture(tree);                       // must precede the first PushViewport
+    restore.Schedule(restoreHost, () => SurfaceMetricsPush.PushViewport(metrics.ReadMetrics(), tree));
+}
+
+void OnSurfacePass(ITreeComponent tree, ISurfaceMetricsSource metrics,
+                   IWorkflowGridDecorator grid, IWorkflowMinimapOverlay minimap)
+{
+    var m = metrics.ReadMetrics();
+    SurfaceMetricsPush.PushGrid(m, grid, tree);
+    SurfaceMetricsPush.PushMinimap(m, minimap, tree);
+    SurfaceMetricsPush.PushViewport(m, tree);
+}
+
+void OnDetached(ITreeComponent tree, WorkflowSurfaceComposition surface)
+{
+    var input = WorkflowInput.For(tree);
+    if (ReferenceEquals(input.Scroller, surface)) input.Scroller = null;
+    if (ReferenceEquals(input.Navigator, surface)) input.Navigator = null;
+}
+```
+
+Bind resolved part elements through `SurfacePartRegistry` / `SurfacePartBinding<T>` (see [pipelines.md](pipelines.md) §3).
+
 ⚙ **The names are the contract.** Every `PART_` name the surface, slot and node behaviors read must exist in the markup; a rename updates the attached property in the same edit.
 
 ⚙ **The surface must be focusable.** On WPF/`UserControl`, set `Focusable` to `true`; keyboard input routes to the focused element, so make the host — or the hovered link view — focusable.
@@ -107,6 +148,8 @@ and names the same coordinate host on `WorkflowNodeDragBehavior`. A slot view tu
 ## Registration at startup
 
 ```csharp
+// using VeloxDev.DynamicTheme;
+// using VeloxDev.TransitionSystem;   // the adapter's Interpolator
 protected override void OnStartup(StartupEventArgs e)
 {
     base.OnStartup(e);
@@ -119,7 +162,7 @@ protected override void OnStartup(StartupEventArgs e)
 }
 ```
 
-⚙ **`SetPlatformInterpolator` once, before any element registers or any switch starts.** It runs the adapter's sampler registrations and is what makes `CreateScheduler` reachable. Without it, a switch still happens — instantly.
+⚙ **`SetPlatformInterpolator` once, before any element registers or any switch starts.** `Interpolator`'s static constructor registers the adapter's samplers; `CreateScheduler` is reachable only through this call. Without it, a switch still happens — instantly.
 
 ⚙ **`SetCurrent` before elements initialize.** It decides which theme their initial values come from.
 
@@ -142,11 +185,10 @@ The platform-specific decisions this order depends on — coordinate host, scale
 
 ## Validation
 
-Build the demo before the template pack. The demo is where the behavior settles; the pack is a transcription of it. The demo paths and the test scripts below are in the VeloxDev source checkout; in your own repository, keep the same checks against your own demo and test projects.
+Build the demo before the template pack. The demo paths and test scripts below are in the VeloxDev source checkout; in your own repository, keep the same checks against your own demo and test projects.
 
 ```bash
-# the demo for the GUI (names follow the platform, not always the adapter;
-# Avalonia's Trimmed demo is one level deeper: Examples/Workflow/Avalonia Trimmed/Demo/Demo/Demo.csproj)
+# names follow the platform, not always the adapter
 dotnet build "Examples/Workflow/<GUI> Trimmed/Demo/Demo.csproj" -c Debug
 ```
 
@@ -156,7 +198,7 @@ Minimum end-to-end proof:
 - drag a slot onto another slot and get a link;
 - pan and zoom with the point under the pointer staying put;
 - the ruler and minimap track;
-- a graph round trip through `Serialize()` / `Deserialize()` restores positions and the viewport.
+- a graph round trip through `Serialize()` / `Deserialize()` (`using VeloxDev.Serialization;`) restores positions and the viewport.
 
 ⚙ **Test at 40%, not 100%.** Vanished links, detached ports and drifting cameras are invisible at 100%.
 
@@ -181,8 +223,8 @@ Adding a platform to the acceptance suite is one class in `Suites/PlatformSuites
 
 ## Package checklist
 
-- [ ] Adapter and template package versions tracked independently from Core.
-- [ ] Debug uses `ProjectReference`; Release uses `PackageReference` for Core and the generator.
+- [ ] The adapter and template packages each carry their own `<PackageId>` and `<Version>`.
+- [ ] Debug uses `ProjectReference`; Release uses `PackageReference` for Core (which brings the generator).
 - [ ] The generator analyzer reference is repeated in every project that uses its attributes.
 - [ ] `ThemeManager.SetPlatformInterpolator` is called once at startup.
 - [ ] Every `PART_` name used by the surface/slot/node behavior exists in the generated markup.

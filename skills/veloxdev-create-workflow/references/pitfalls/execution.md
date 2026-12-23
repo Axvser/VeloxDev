@@ -30,25 +30,25 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** a branch reads state written by a later branch, or a test that passed sequentially now races.
 
-**Cause:** fan-out is concurrent. The executor drives one ready batch with interleaved asynchronous branches; they interleave at await points. It is not thread-parallel (no `Task.Run`), but it is not sequential either.
+**Cause:** fan-out is concurrent. The executor drives one ready batch with interleaved asynchronous branches; they interleave at await points. In the default `Inline` threading it is not thread-parallel (no `Task.Run`), but it is not sequential either; with `ExecutionThreading.ThreadPool` the node bodies additionally run on pool threads.
 
-**Fix:** do not depend on cross-branch ordering. For a join, wait for the group; for determinism, rely on the documented policies — logs in real time, redirect winner by branch order, final `Result` from the last branch. `IRuntimeServices.MaxParallelBranches` caps a group.
+**Fix:** do not depend on cross-branch ordering. For a join, wait for the group; for determinism, rely on the documented policies — logs in real time, redirect winner by branch order, final `Result` from the last branch. `IRuntimeServices.MaxParallelBranches` (or `WorkflowRunOptions.MaxParallelBranches`) caps a group.
 
 ## A fan-out saturates the UI thread
 
 **Symptom:** many branches make the host unresponsive.
 
-**Cause:** asynchronous concurrency does not create threads. CPU-bound branches time-share the caller's synchronization context; a large group can monopolize it.
+**Cause:** in the default `Inline` threading, asynchronous concurrency does not create threads. CPU-bound branches time-share the caller's synchronization context; a large group can monopolize it.
 
-**Fix:** keep branch bodies I/O-shaped and await; cap the group with `MaxParallelBranches`; move CPU work out of the branch body when the host cannot afford it.
+**Fix:** keep branch bodies I/O-shaped and await; cap the group with `MaxParallelBranches`; move CPU work out of the branch body, or opt the run into `ExecutionThreading.ThreadPool` (`WorkflowRunOptions.Threading`) so node bodies leave the UI thread.
 
 ## A join receives a single value instead of a join input
 
 **Symptom:** `context.Input.IsJoin` is false and `Input.Value` is one branch's output, or `Input.TryGetNode` finds no arrival for a source.
 
-**Cause:** the compiled `InputNodes` for the node has at most one entry, so the engine built `NodeInput.Single`. A join boundary is detected from distinct upstream *nodes* across the input slots; two slots fed by the same upstream node are not a join.
+**Cause:** the node has at most one incoming edge in the compiled plan, so the executor built `NodeInput.Single`; when `INodeDriver.DriveAsync` is called directly with a `NodePlan`, a `NodePlan.InputNodes` list of at most one entry gives the same shape.
 
-**Fix:** confirm the inputs come from distinct source nodes, then recompile so the node's `InputNodes` holds more than one entry. A declared join keeps `IsJoin == true` even when only one source delivered; read `Arrivals` / `Count` instead of assuming `Value`.
+**Fix:** wire a second incoming edge (or a second distinct source) and recompile. A declared join keeps `IsJoin == true` even when only one source delivered; read `Arrivals` / `Count` instead of assuming `Value`.
 
 ## A reverse query reports a value but `TargetReached` is false
 
@@ -88,7 +88,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** the engine is at-least-once for effects; a retry, redirect, or resumed run can drive the same logical node again. A plan resume does not redrive a `Completed` record, but an effect performed before the checkpoint write is not covered by that guarantee.
 
-**Fix:** read `IIdempotentTaskContext.CurrentIdempotencyKey` and pass it through an `IdempotencyLedger` (`TryBegin` / `MarkCompleted` / `Abandon`). The compiled pipeline assigns `RunId:Order:Iteration:PassEpoch`; the two-part `RunId:Order` form is only what a direct `INodeDriver.DriveAsync(..., plan: null)` call uses. The key is stable across retries and resume. Only effects that use it get effect-level exactly-once.
+**Fix:** read `IIdempotentTaskContext.CurrentIdempotencyKey` and pass it through an `IdempotencyLedger` (`TryBegin` / `MarkCompleted` / `Abandon`; both types in `VeloxDev.Core.WorkflowSystem.CompilerEx`). The compiled pipeline assigns `RunId:Order:Iteration:PassEpoch`; the two-part `RunId:Order` form is only what a direct `INodeDriver.DriveAsync(..., plan: null)` call uses. The key is stable across retries and resume. Only effects that use it get effect-level exactly-once.
 
 ## A timed-out node keeps running
 
@@ -104,7 +104,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** two stores without a shared run identity or lock.
 
-**Fix:** construct `FileCheckpointStore` with the same `runId` on every worker and let its `.lock` serialize access; a checkpoint from another run is refused, and the sidecar records the owner.
+**Fix:** construct `FileCheckpointStore` (in `VeloxDev.Serialization`) with the same `runId` on every worker and let its `.lock` serialize access; a checkpoint from another run is refused, and the sidecar records the owner.
 
 ## A terminal compile throws `UnsupportedCompileRole`
 

@@ -1,6 +1,6 @@
 # Pitfalls — MCP
 
-Failures the repository has actually hit. Each entry names the symptom, the rule it violates, and the fix. The correct rules are in [mcp.md](../practices/mcp.md).
+The correct rules are in [mcp.md](../practices/mcp.md).
 
 ## A server fails but the others load
 
@@ -14,15 +14,15 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** the server reports `Connected`, but no tools appear.
 
-**Cause:** in a workflow scope the server's tools are contributed by the workflow provider through the shared registry, which includes tools from `SetMcps`; a standalone `McpScope` exposes them through its provider or `LoadedTools` / `GetServerTools`. The server may also have started with an empty tool set.
+**Cause:** in a workflow scope the server's tools are contributed by the workflow provider through the shared registry, which includes tools from `SetMcps`; a standalone `McpScope` exposes them through its provider or `LoadedTools` / `GetServerTools`. The server may also have started with an empty tool set, or its tools may be switched off with `SetServerEnabled` / `SetToolEnabled`.
 
-**Fix:** attach `SetMcps` on a workflow scope; on a standalone MCP host, take the tools from the provider. Check the server's own tool list in its status.
+**Fix:** attach `SetMcps` on a workflow scope; on a standalone MCP host, take the tools from the provider. Check the server's status row and its own switches.
 
 ## Every MCP tool appears twice
 
 **Symptom:** the model sees duplicate tool names.
 
-**Cause:** `mcp.LoadedTools` was merged into `ChatOptions.Tools` while the provider also offers them. The framework unions tool lists without deduplicating.
+**Cause:** `mcp.LoadedTools` was merged into `ChatOptions.Tools` while the provider also offers them; the framework unions tool lists without deduplicating.
 
 **Fix:** remove the manual merge. `SetMcps` is the only route that wraps and contributes them correctly.
 
@@ -54,7 +54,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** after changing a server's configuration, the model's tool names change or disappear.
 
-**Cause:** the old connection was released before the new one answered, or the new configuration offers a different tool set.
+**Cause:** the new configuration offers a different tool set, or an old connection was released before the new one answered.
 
 **Fix:** reconfiguration connects first and releases the old connection only after the new one answers. Tool objects are `McpToolProxy` instances, so names stay stable while the client underneath is replaced; the provider re-renders on the next model request when `McpScope.Version` advances.
 
@@ -70,6 +70,6 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** the child process keeps running.
 
-**Cause:** the synchronous `UnloadServer` was used and the host did not wait, or the scope was not disposed.
+**Cause:** the host did not wait for asynchronous teardown, or the scope was never disposed.
 
-**Fix:** prefer `UnloadServerAsync`; dispose the scope when the session ends. The synchronous overload blocks until the client is disposed.
+**Fix:** prefer `UnloadServerAsync`; dispose the scope when the session ends. The synchronous `UnloadServer` blocks until the client is disposed.

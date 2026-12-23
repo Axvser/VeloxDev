@@ -1,36 +1,36 @@
 # Pitfalls — skills and sub-agents
 
-Failures the repository has actually hit. Each entry names the symptom, the rule it violates, and the fix. The correct rules are in [skills.md](../practices/skills.md) and [subagents.md](../practices/subagents.md).
+The correct rules are in [skills.md](../practices/skills.md) and [subagents.md](../practices/subagents.md).
 
 ## A disk skill is not discovered
 
 **Symptom:** the skill is absent from `ListSkills`; no error in the host.
 
-**Cause:** the folder layout is wrong, the frontmatter is missing, or the directory name does not equal the frontmatter `name`.
+**Cause:** the root was not attached (`SetSkills(rootPath)` or a graph-scope `ISkillSource`), `Refresh()` was not called after the folder appeared, or the layout is neither `<root>/<name>/SKILL.md` nor a single `SKILL.md` in the root (the disk source scans the root and one level of child directories).
 
-**Fix:** use `<root>/<name>/SKILL.md`, with `---` frontmatter carrying `name` and `description`. Keep the directory name lowercase kebab-case and identical to `name`; keep `name` ≤ 64 characters and `description` ≤ 1024.
+**Fix:** attach the root, use `<root>/<name>/SKILL.md` (or a root `SKILL.md`), call `scope.Skills.Refresh()`, then check `scope.Skills.Status.Skills` and `ErrorCount`.
 
-## A malformed skill disappears from the list
+## A malformed skill shows Error
 
-**Symptom:** the folder exists but the skill is not listed.
+**Symptom:** the skill row exists but `State == Error`, `IsActive == false`, and its text never reaches the prompt.
 
-**Cause:** a malformed skill is reported, not silently dropped — but only if the root was scanned.
+**Cause:** missing or unclosed `---` frontmatter, a missing `name` or `description`, a name that is not lowercase kebab-case or exceeds 64 characters, a description over 1024 characters, an unreadable `SKILL.md`, or a directory name that does not equal the frontmatter `name`.
 
-**Fix:** call `Refresh()` after adding the root or changing its contents, then inspect `scope.Skills.Status.ErrorCount` and the row's `State == Error` / `Error` message.
+**Fix:** correct the file; a malformed skill is reported on its row (`State == Error` and `Error`) and does not take the other skills down. Remember every skill starts enabled, so a broken file is excluded from the prompt because it is not ready, not because it is switched off.
 
 ## A skill stays active after the host turned it off
 
-**Symptom:** the model still receives a skill's text.
+**Symptom:** the model still receives a skill's text after the host switched it off.
 
-**Cause:** the model's tools and the host's UI share the same rows, but the toggle is applied per turn; a cached prompt was built before the change.
+**Cause:** the host assigned `SkillStatusViewModel.IsEnabled = false` directly. Only `SkillScope.SetEnabled` / `Enable` / `Disable` (and the agent's `UnloadSkill`) advances `SkillScope.Version`, which invalidates the provider's cached render.
 
-**Fix:** read the change through the provider on the next turn. Do not rebuild the agent; the provider re-renders when the skill set changes.
+**Fix:** call `scope.Skills.Disable(name)` / `SetEnabled(name, false)`; do not rebuild the agent. The provider re-renders on the next turn when the scope version moves.
 
 ## `Refresh()` makes the prompt re-render every turn
 
 **Symptom:** token usage or prompt build cost rises unexpectedly.
 
-**Cause:** `Refresh()` always advances `Skills.Version`, invalidating the provider's render.
+**Cause:** `Refresh()` always advances `SkillScope.Version`, invalidating the provider's render.
 
 **Fix:** call `Refresh()` when a root's contents change, not per turn.
 

@@ -14,9 +14,9 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** the field is set, but no `PropertyChanged`.
 
-**Cause:** the property form was expected to complete accessors that already exist, or the property is not `partial`.
+**Cause:** the `[VeloxProperty]` property is not `partial`; the generator only completes accessors of partial properties and reports `VELOX_MVVM_PROP003`.
 
-**Fix:** write `[VeloxProperty] public partial T X { get; set; }`; the generator adds the accessors. A non-partial property reports `VELOX_MVVM_PROP003`.
+**Fix:** write `[VeloxProperty] public partial T X { get; set; }`; the generator adds the accessors.
 
 ## A `[VeloxProperty]` field is silently skipped because the property name already exists
 
@@ -42,13 +42,13 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** rename the field.
 
-## A collection hook is missing, or the class fails with `CS0103`
+## A collection hook never fires on a `sealed` class
 
-**Symptom:** `OnItemAddedTo…` is absent; a get-only collection property does not compile.
+**Symptom:** on a `sealed` class, a collection property is not tracked — the getter returns the field directly, no `OnItem…` hooks are emitted, and a defining-only `partial void OnItemAddedTo…(...)` declaration compiles but never runs.
 
-**Cause:** the collection hooks and their private handler are emitted only when the property has a setter, but the getter still installs the subscription.
+**Cause:** collection tracking is elided when the class is `sealed`, declares no hook implementation with a body in any partial declaration, and has no matching `OnCollectionChanged<T>` on the class or a base.
 
-**Fix:** give the collection property a setter. A get-only collection is not supported.
+**Fix:** implement at least one hook with a body (an empty `{ }` body counts), declare a matching `OnCollectionChanged<T>` on the class or a base, or make the class non-sealed.
 
 ## A command cannot be bound
 
@@ -60,9 +60,9 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 ## The validator does not compile
 
-**Symptom:** `CS8826`, or a missing implementation.
+**Symptom:** `CS8826` for a signature mismatch, or `CS8795` for a missing implementation.
 
-**Cause:** the `private partial bool CanExecute{Name}Command(...)` signature does not match the generated declaration, or `canValidate: true` was set without implementing it.
+**Cause:** the `private partial bool CanExecute{Name}Command(...)` declaration does not match the generated signature, or `canValidate: true` was set without implementing it.
 
 **Fix:** copy the generated signature exactly — parameter types and names follow the source method; a method with no leading parameter gets `object? parameter`. A generic method's validator repeats its type parameters and constraints.
 
@@ -105,6 +105,14 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 **Cause:** the member carries `[ObservableProperty]` or `[Reactive]` from another MVVM framework.
 
 **Fix:** remove one of the two attributes. The two generators are not designed to share a property.
+
+## Generated members are duplicated (`CS0101` / `CS0111` / `CS0102` / `CS0756`)
+
+**Symptom:** the compiler reports duplicate type or member definitions in generated files, or the generator runs twice.
+
+**Cause:** an analyzer `ProjectReference` to `VeloxDev.Core.Generator` is active in a Release build where Core already brings the generator package, or both a package and a project reference are active.
+
+**Fix:** make the two mutually exclusive by configuration: `ProjectReference` analyzer in Debug, `PackageReference` in Release. Same-version package references dedupe with the transitive one.
 
 ## Two workflow classes with the same name collide
 

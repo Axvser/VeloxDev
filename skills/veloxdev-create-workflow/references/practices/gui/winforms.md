@@ -17,42 +17,9 @@ companion `easel-build-winforms-xaml-ui` skill (distributed with Easel; in a sou
 The workflow-specific markup (behaviors, node/slot/link parts, `ViewPool`, connection previews) is in
 [winforms-xaml.md](winforms-xaml.md). This page summarizes the workflow surface.
 
-## Project shape
-
-The consuming project needs Easel's XAML generator and every `.xaml` registered as an `AdditionalFiles` item.
-`VeloxDev.WinForms` brings the `WinForms.Easel` runtime; the generator is a separate analyzer package:
-
-```xml
-<ItemGroup>
-  <AdditionalFiles Include="**/*.xaml" />
-</ItemGroup>
-<ItemGroup>
-  <PackageReference Include="WinForms.Easel.Generator" Version="*" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-</ItemGroup>
-```
-
-The full Easel runtime guide is the companion `easel-build-winforms-xaml-ui` skill; this page and
-[winforms-xaml.md](winforms-xaml.md) carry what the workflow surface needs. The workflow markup also needs this namespace:
-
-```xml
-xmlns:local="clr-namespace:MyApp.Views"
-xmlns:behaviors="clr-namespace:VeloxDev.WorkflowSystem.AttachedBehaviors;assembly=VeloxDev.WinForms"
-```
-
-A visual view's code-behind names the base with its full namespace:
-
-```csharp
-public sealed partial class TreeView : Easel.Visuals.Controls.UserControl
-```
-
-Unprefixed XAML types resolve to Easel (`Easel.Visuals.Controls`, `.Controls.Shapes`, `.Visuals`, then the
-shared primitives); `local:` is your namespace. Native WinForms content is always an HWND island: declare it
-with `<native:Foo>` or `NativeControlHost.Child` and see the Easel skill's controls reference for layout,
-snapshot and `CornerRadius` behavior.
-
 ## Writing the surface
 
-The attached properties, the `VisualHost` creation, the `DataContext` rule, the `PART_*` tree markup and the generated view roles are documented once in [winforms-xaml.md](winforms-xaml.md#surface). The visual root and `DataContext` contract is summarised there; do not keep a second copy here.
+Project setup (the Easel generator, `AdditionalFiles`, the markup namespace and base class) and the surface contract are in [winforms-xaml.md — Required project shape](winforms-xaml.md#required-project-shape) and [winforms-xaml.md — Surface](winforms-xaml.md#surface).
 
 ## Links — one LinkView per link
 

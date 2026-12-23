@@ -1,14 +1,6 @@
 # Pitfalls — platform adapters
 
-Failures the repository has actually hit. Each entry names the symptom, the rule it violates, and the fix. The correct rules are in [adapter.md](../practices/adapter.md).
-
-## Every animation runs at two frames and stops
-
-**Symptom:** values freeze at the start; no exception; the closed-form half of the test suite still passes.
-
-**Cause:** the frame timer is non-repeating. `Arm` is called once per frame and `Disarm` stops the timer on every tick, so the pacer expects each tick to re-arm. MAUI's `IDispatcherTimer` fires once when `IsRepeating = false`; WinUI's `DispatcherQueueTimer` re-arms correctly.
-
-**Fix:** create the timer with the repeating behavior the host needs (`IsRepeating = true` on MAUI) and verify one animation end to end.
+Symptom → cause → fix. The correct rules are in [adapter.md](../practices/adapter.md).
 
 ## The animation hangs forever
 
@@ -22,7 +14,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Symptom:** animation cost is much higher than expected; samplers run on the UI thread for every property.
 
-**Cause:** the frame pacer resolves on a different thread than the write path.
+**Cause:** the frame pacer resolves on a different thread than the write path — a null pacer falls back to the thread-pool timer, and a pacer whose `TryPost` targets another dispatcher posts every frame.
 
 **Fix:** derive the pacer from `affinity.ThreadFor(target)`, never from the platform. Return null from `CreateFramePacer` when the target is not current, so each write marshals itself.
 
@@ -56,7 +48,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** no sampler is registered for that property's declared type. `InterpolatorCore.Prepare` reports `Unsampled` and skips it; `ThemeManager` then writes the held end value.
 
-**Fix:** register the type the user *declares*, not only a concrete subclass — the lookup walks exact type, base classes, then interfaces, never down. WPF registers `typeof(Effect)` because `UIElement.Effect` is declared as `Effect`.
+**Fix:** register the type the user *declares*, not only a concrete subclass — the lookup walks exact type, base classes, then interfaces, never down. WPF registers `typeof(Effect)`; `UIElement.Effect` is declared as `Effect`.
 
 ## A pause/seek/exit cannot find a running animation
 

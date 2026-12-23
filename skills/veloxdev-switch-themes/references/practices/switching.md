@@ -16,9 +16,9 @@ var current = ThemeManager.Current;                      // a Type; defaults to 
 
 ⚙ **`Current` is a `Type`, not an instance.** Compare with `ThemeManager.Current == typeof(Dark)`. `SetCurrent<T>` changes only that property; it seeds the starting theme before elements register.
 
-⚙ **`Transition<T>` is a plain `void` wrapper around the `async void` `Transition(Type, ITransitionEffectCore)`.** It returns after preparing the switch, and `Current` plus `OnThemeChanged` move when the animation lands. There is nothing to await.
+⚙ **`Transition<T>` is `void`; the underlying `Transition(Type, ITransitionEffectCore)` is `async void`.** It returns once the switch has started; `Current` and `OnThemeChanged` move when the animation lands. There is nothing to await.
 
-⚙ **Transitions and jumps to the theme already current are ignored**, with a `Debug.WriteLine`.
+⚙ **Transitions and jumps to the current theme or to a type that is not an `ITheme` are ignored**, with a `Debug.WriteLine`.
 
 ⚙ **An overlapping switch cancels the one before it, cleanly.** The superseded switch stops at its next await and does not advance `Current` or fire `OnThemeChanged`. It leaves behind whatever intermediate value the properties reached; the new switch writes its configured start values back onto the targets first.
 
@@ -28,17 +28,17 @@ var current = ThemeManager.Current;                      // a Type; defaults to 
 
 ## Animated switching
 
-⚙ **`SetPlatformInterpolator` is mandatory for animated switching.** It is what lets the switch run on the adapter's `TransitionSchedulerCore` — the same one a `Transition<T>` run uses. Without it the switch is not animated: every value is written at once, the same as `Jump`.
+⚙ **`SetPlatformInterpolator` is mandatory for animated switching; call it once at start-up.** It is what lets the switch run on the adapter's `TransitionSchedulerCore` — the same one a `Transition<T>` run uses. Without it the switch is not animated: every value is written at once, the same as `Jump`.
 
 ⚙ **A property whose type has no sampler** keeps its old value for the whole switch and jumps at the end; the sampler rules are in [converters-and-platforms.md](converters-and-platforms.md).
 
-⚙ **`StartModel` picks where an animated switch starts from:** `Cache` (the cached value for the current theme — the instance override first, then the declared value) or `Reflect` (read the live property). Both settings are global.
+⚙ **`StartModel` picks where an animated switch starts from:** `Cache` (the default — the cached value for the current theme, the instance override first, then the declared value) or `Reflect` (read the live property). Both settings are global.
 
 ⚙ **Use one `StartModel` value.** `StartModel.Reflect | StartModel.Cache` is a legal `[Flags]` value but not a usable mode: `PrepareSamplers` switches on the exact values, matches neither arm, and skips every property.
 
-⚙ **`TransitionEffects.Theme` is the adapter's ready-made effect.** Reach for it rather than building one, and swap in your own `TransitionEffect` only for a different duration or curve. The scheduler accepts any `ITransitionEffect<TPriority>` for its framework — `DispatcherPriority` for WPF, Avalonia and Jalium, `DispatcherQueuePriority` for WinUI, `NonPriority` for MAUI, WinForms and Razor. A foreign effect makes `CreateScheduler` return null and the whole switch falls back to an instant apply.
+⚙ **`TransitionEffects.Theme` is the adapter's ready-made effect.** Reach for it rather than building one, and swap in your own `TransitionEffect` only for a different duration or curve. The scheduler accepts the platform's own `ITransitionEffect<TPriority>` — a foreign effect makes `CreateScheduler` return null and the whole switch falls back to an instant apply. The priority type per platform is in [converters-and-platforms.md](converters-and-platforms.md#the-platform-seam).
 
-⚙ **The effect's other settings are honoured**, not just `Duration` and `Ease`: `FPS` caps the sample rate, `IsAutoReverse` adds a reverse pass, and `LoopTime` adds that many extra iterations (0 is one iteration). A switch with `LoopTime = 1` and `IsAutoReverse = true` settles back on the **start** value — that is the flags working.
+⚙ **The effect's other settings are honoured**, not just `Duration` and `Ease`: `FPS` caps the sample rate, `IsAutoReverse` adds a reverse pass, and `LoopTime` adds that many extra iterations (0 is one iteration). A switch with `LoopTime = 1` and `IsAutoReverse = true` settles back on the **start** value.
 
 ⚙ **The effect is read by every target, every frame, for the whole switch.** Pass `TransitionEffects.Theme` or a fresh `TransitionEffect`, and keep it immutable while a switch that uses it is in flight.
 
@@ -85,9 +85,12 @@ RestoreThemeValue<Light>(nameof(Foreground));                                // 
 
 var declared = GetStaticThemeCache();   // what the attributes declared
 var overrides = GetActiveThemeCache();  // what has been changed at runtime
+
+UpdatePropertyToCurrentTheme(nameof(Background));  // re-apply one property for the current theme
+UpdateAllPropertiesToCurrentTheme();               // re-apply every declared property
 ```
 
-⚙ **The value is stored verbatim — no converter runs.** `SetThemeValue<T>` is generic only to name the theme; its `newValue` is `object?`. Pass the type the property itself expects — for a WPF `Background`, a `Brush`, not a raw `[ThemeConfig]` context array.
+⚙ **The value is stored verbatim — no converter runs.** `SetThemeValue<T>` is generic only to name the theme; its `newValue` is `object?`. Pass the type the property itself expects — for a WPF `Background`, a `Brush`, not a raw `[ThemeConfig]` context array. `SetThemeValue`, `RestoreThemeValue`, `GetStaticThemeCache`, `GetActiveThemeCache` and the two `Update…ToCurrentTheme` methods are generated instance methods on the theme class.
 
 ⚙ `RestoreThemeValue<T>` removes the property's whole override entry — every theme, not only `T` — then re-applies the value for the current theme.
 

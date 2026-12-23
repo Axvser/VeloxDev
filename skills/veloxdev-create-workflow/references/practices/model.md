@@ -1,6 +1,6 @@
 # The model side — Tree, Node, Slot, Link
 
-Everything here is in `VeloxDev.Core`, namespace `VeloxDev.WorkflowSystem` (plus `VeloxDev.WorkflowSystem.StandardEx` for the standard operations — `StandardSendConnection`, `StandardCheckConnection`, the undo helpers — and `VeloxDev.Core.WorkflowSystem.CompilerEx` for the engine contracts). No UI framework is involved.
+Everything here is in `VeloxDev.Core`, namespace `VeloxDev.WorkflowSystem` (plus `VeloxDev.WorkflowSystem.StandardEx` for the standard operations — `StandardSendConnection`, `StandardCheckConnection`, `GetWorldAnchor` / `GetWorldSize`, the undo helpers). `WorkflowEngine`, `WorkflowCompileRequest` and `WorkflowCompileOptions` are also in `VeloxDev.WorkflowSystem`; the plan and runtime types (`CompileRole`, `CompiledGraph`, `RuntimeContext`) are in `VeloxDev.Core.WorkflowSystem.CompilerEx`. No UI framework is involved.
 
 ## The four components
 
@@ -40,8 +40,17 @@ Geometry defaults for a node come from `[DefaultAnchor(h, v, layer)]` / `[Defaul
 Two nodes, one connection, one compile, one run. The node's `[VeloxProperty]` slot properties are created by the generator, so mounting the node is what puts its slots in the tree.
 
 ```csharp
+using System.Threading;
+using System.Threading.Tasks;
 using VeloxDev.Core.WorkflowSystem.CompilerEx;
+using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
+
+[WorkflowBuilder.Tree]
+public partial class MyTree
+{
+    public MyTree() => InitializeWorkflow();
+}
 
 [WorkflowBuilder.Node<MyNodeHelper>]
 public partial class MyNode
@@ -58,26 +67,34 @@ public class MyNodeHelper : NodeHelper<MyNode>
         => Task.FromResult<object?>(context.Input.Value);
 }
 
-// 1. Tree and nodes. CreateNode mounts each node; the tree owns it from then on.
-var tree = new MyTree();
-var source = new MyNode { Anchor = new Anchor(60, 60, 0) };
-var sink = new MyNode { Anchor = new Anchor(420, 60, 0) };
-tree.GetHelper().CreateNode(source);
-tree.GetHelper().CreateNode(sink);
+public static class Program
+{
+    public static async Task Main()
+    {
+        // 1. Tree and nodes. CreateNode mounts each node; the tree owns it from then on.
+        var tree = new MyTree();
+        var source = new MyNode { Anchor = new Anchor(60, 60, 0) };
+        var sink = new MyNode { Anchor = new Anchor(420, 60, 0) };
+        tree.GetHelper().CreateNode(source);
+        tree.GetHelper().CreateNode(sink);
 
-// 2. Channels. OneTarget / OneSource is the pair the demo graphs use.
-source.OutputSlot.SetChannelCommand.Execute(SlotChannel.OneTarget);
-sink.InputSlot.SetChannelCommand.Execute(SlotChannel.OneSource);
+        // 2. Channels. OneTarget / OneSource is the pair the demo graphs use.
+        source.OutputSlot.SetChannelCommand.Execute(SlotChannel.OneTarget);
+        sink.InputSlot.SetChannelCommand.Execute(SlotChannel.OneSource);
 
-// 3. Connect: send from the sender, receive at the receiver.
-tree.GetHelper().SendConnection(source.OutputSlot);
-tree.GetHelper().ReceiveConnection(sink.InputSlot);
+        // 3. Connect: send from the sender, receive at the receiver.
+        tree.GetHelper().SendConnection(source.OutputSlot);
+        tree.GetHelper().ReceiveConnection(sink.InputSlot);
 
-// 4. Compile from the node the run starts at, then drive the plan.
-var graph = (await WorkflowEngine.CompileAsync(source, CompileRole.Root))[0];
-var session = new RuntimeContext { Seed = "seed" };
-await WorkflowEngine.RunAsync(graph, session, CancellationToken.None);
+        // 4. Compile from the node the run starts at, then drive the plan.
+        var graph = (await WorkflowEngine.CompileAsync(source, CompileRole.Root))[0];
+        var session = new RuntimeContext { Seed = "seed" };
+        await WorkflowEngine.RunAsync(graph, session, CancellationToken.None);
+    }
+}
 ```
+
+This graph-only tree uses the non-generic `[WorkflowBuilder.Tree]` helper (virtualization off). A tree that puts the item-template views on screen needs the virtualizing helper described under [The tree](#the-tree).
 
 ⚙ **Mount every node before connecting it.** `CreateNode` sets the node's `Parent`, and a slot whose node is not in a tree cannot send or receive.
 
@@ -85,15 +102,9 @@ await WorkflowEngine.RunAsync(graph, session, CancellationToken.None);
 
 ⚙ **A node reads `context.Input`.** One declared input arrives as `Input.Value`; a join is a `NodeInput` whose `Arrivals` (and `TryGetNode` / `TryGetEdge`) cover the active sources. The run seed goes in `RuntimeContext.Seed`, and the final payload comes out in `RuntimeContext.Result`.
 
-The tree, slot and link declarations are equally small — the non-generic attributes use the container-aware default helper:
+The slot and link declarations are equally small — the non-generic attributes use the container-aware default helper:
 
 ```csharp
-[WorkflowBuilder.Tree]
-public partial class MyTree
-{
-    public MyTree() => InitializeWorkflow();
-}
-
 [WorkflowBuilder.Slot]
 public partial class MySlot
 {
@@ -107,7 +118,7 @@ public partial class MyLink
 }
 ```
 
-A `[WorkflowBuilder.Tree]` ViewModel that needs graph-scoped dependency-injection services also implements `IGraphServiceHost` — see [scope lifetimes](dependency-injection.md#scope-lifetimes).
+The container-aware default tree helper hosts the graph scope itself. A tree whose helper is a plain non-container helper (explicit or replaced) and still needs graph-scoped dependency-injection services implements `IGraphServiceHost` itself — see [scope lifetimes](dependency-injection.md#scope-lifetimes).
 
 ## What the generator emits
 
@@ -125,11 +136,11 @@ public virtual void InitializeWorkflow() { … }          // idempotent; three g
 public virtual void SetHelper(I<Kind>Helper helper) { … }  // uninstalls the old helper
 ```
 
-⚙ The generated class implements `INodeComponent` (or the Tree/Slot/Link interface) and `IRuntimeIdentifiable`. Those members are generated.
+⚙ The generated class implements `INodeComponent` (or the Tree/Slot/Link interface), `IWorkflowBindingHost`, and `IRuntimeIdentifiable`; a node also implements `IEngineSignalHandler`. Each generated component exposes `Binding` (`IGraphBinding`), `BindingResolved`, and the `OnBindingCreated` / `OnGraphBindingChanged` partial hooks.
 
 ⚙ **`InitializeWorkflow()` is idempotent** — calling it from both a base and a derived constructor is safe.
 
-⚙ **`RuntimeId` has a `protected` setter on purpose.** Serialization keeps only writable properties, so a protected setter makes it a computed member that never reaches JSON; it is regenerated on load.
+⚙ **`RuntimeId` has a `protected` setter**, so serialization treats it as a computed member that never reaches JSON; it is regenerated on load.
 
 Commands are generated lazily, one cached field per command:
 
@@ -284,7 +295,7 @@ For a node with a variable number of ports (a python worker whose ports depend o
 public partial SlotEnumerator<SlotDefaultViewModel> InputSlots { get; set; }
 ```
 
-`SlotEnumerator<TSlot>` holds `Items` (`ConditionalSlot<TSlot>` — a name, a value and a slot), a `SelectorType` and a `CurrentValue`. `SetSelector` (the model-side method; the Agent tool that reaches it is `SetEnumSlotCollection`) accepts three shapes: an `enum` or `bool` `Type`, a fully-qualified type-name `string`, or an `ISlotProvider` returning named `SlotDefinition`s.
+`SlotEnumerator<TSlot>` holds `Items` (`ConditionalSlot<TSlot>` — a name, a value and a slot), a `SelectorType` and a `CurrentValue`. `SetSelector` (the model-side method; the Agent tool that reaches it is `SetEnumSlotCollection`) accepts three shapes: an `enum` or `bool` `Type`, a fully-qualified type-name `string`, or an `ISlotProvider` returning named `SlotDefinition`s. `[SlotSelectors]` and `[AgentContext]` are in `VeloxDev.AI`; `[Archivable]` is in `VeloxDev.Serialization`.
 
 ⚙ **One undo entry per `SetSelector`; changing the value inside a selector type is live state, not a timeline point.**
 
@@ -327,6 +338,24 @@ public TreeHelper(double cellSize) { useVirtualization = true; … }  // ON, and
 
 ⚙ **The parameterless `TreeHelper` keeps virtualization off.** The `cellSize` overload turns it on and starts the `"TreeHelper"` loop.
 
+⚙ **An item-template canvas needs a virtualizing helper.** The adaptive surface views bind `Helper.VisibleItems`, which is populated only by the `cellSize` constructor. Declare the tree helper with that constructor and name it in the attribute:
+
+```csharp
+using VeloxDev.WorkflowSystem;
+
+[WorkflowBuilder.Tree<MyTreeHelper>]
+public partial class MyTree
+{
+    public MyTree() => InitializeWorkflow();
+}
+
+public class MyTreeHelper() : ContainerTreeHelper<MyTree>(200) { }
+```
+
+`ContainerTreeHelper<T>(cellSize)` keeps the container-aware forwarding surfaces; `TreeHelper<T>(cellSize)` drops them to plain OOP behaviour (see [dependency injection](dependency-injection.md)). A non-generic `[WorkflowBuilder.Tree]` uses the parameterless `ContainerTreeHelper`, so its `VisibleItems` stays empty. `TreeDefaultViewModel` is built the same way; call `tree.SetHelper(new ContainerTreeHelper(200))` before mounting nodes when you use that class directly.
+
+⚙ **For a helper installed off the UI thread,** `TreeHelper<T>.WithSynchronizationContext(uiContext)` posts the dirty virtualization pass back to that context; passing `null` runs it inline on the tick thread.
+
 `TreeHelper<T>` owns:
 
 | Member | Meaning |
@@ -348,7 +377,7 @@ public TreeHelper(double cellSize) { useVirtualization = true; … }  // ON, and
 public readonly struct ActionPair(Action redo, Action undo)
 ```
 
-⚠ **Redo comes first.** This is the field order; a reversed pair produces an undo stack that does the opposite of what it says.
+⚠ **Redo comes first.** The first constructor argument is the redo action and the second is the undo action.
 
 ```csharp
 tree.SubmitCommand.Execute(pair);       // from a GUI or an agent
@@ -372,6 +401,8 @@ Runtime state with no undo entry: `SetChannel`, `SetAnchor`/`SetSize`/`Move` (th
 It lives in **`VeloxDev.Core`**, namespace `VeloxDev.Serialization` (`ViewModelSerializer`, backed by `VeloxJsonSerializer`). No extra package.
 
 ```csharp
+using VeloxDev.Serialization;
+
 await tree.GetHelper().CloseAsync();                       // flush in-flight work (closes the components too)
 var json = tree.Serialize();
 await writer.WriteAsync(json);
@@ -382,7 +413,7 @@ restored.Layout.UpdateCommand.Execute(null);               // recompute ActualSi
 // On WinForms, also call WorkflowSurfaceBehavior.Refresh(view) after a wholesale change.
 ```
 
-⚙ **The world is closed.** A type takes part in the document when the generator compiled a writer for it: a workflow component, a type carrying `[VeloxProperty]` / `[VeloxCommand]` / `[Archivable]`, or a type reachable from one of those along a member's *declared* type. A plain POCO that nothing declares cannot be written — it throws `MissingWriter`. That closure is what removes reflection, and it is why a type you want in the file either carries `[Archivable]` or is declared from something that is already in. `[Archivable(typeof(A), typeof(B))]` names further types to pull in with the same declaration.
+⚙ **The world is closed.** A type takes part in the document when the generator compiled a writer for it: a workflow component, a type carrying `[VeloxProperty]` / `[VeloxCommand]` / `[Archivable]`, or a type reachable from one of those along a member's *declared* type. A plain POCO that nothing declares cannot be written — it throws `MissingWriter`. A type you want in the file therefore carries `[Archivable]` or is declared from something that is already in. `[Archivable(typeof(A), typeof(B))]` names further types to pull in with the same declaration.
 
 ⚙ **`[Archive]` is the per-member switch.** `[Archive(ArchiveOptions.KeepProperty)]` writes a computed property (it is never read back — there is no setter); `KeepField` writes a field no property corresponds to; `IgnoreField` leaves the member out entirely; `[Archive(ArchiveOptions.ReName, "name")]` writes it under another name; `[Archive(ArchiveOptions.EnumName)]` writes an enum member by name rather than by number.
 
@@ -407,4 +438,4 @@ var json = graph.SerializeCompiledGraph(includeTree: false);
 var restored = json.DeserializeCompiledGraph();
 ```
 
-The default is a **snapshot**: the plan (`GraphPlan`: nodes, node plans, edges, loop regions) plus each node's state. It cannot be fed back into a run as an equivalent live tree because restored nodes have no `Parent`. `includeTree: true` keeps the outward references (including the tree and connected components) and can be loaded back into a runnable tree. `CompiledOutline.Of(graph)` (in `VeloxDev.Core`) flattens the plan for a list view.
+The default is a **snapshot**: the plan (`GraphPlan`: nodes, node plans, edges, loop regions) plus each node's state. It cannot be fed back into a run as an equivalent live tree because restored nodes have no `Parent`. `includeTree: true` keeps the outward references (including the tree and connected components) and restores a fresh tree copy that can be put back on a canvas. `CompiledOutline.Of(graph)` (in `VeloxDev.Core`) flattens the plan for a list view.

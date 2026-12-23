@@ -140,7 +140,7 @@ h.Input.PointerEntered += (_, _) => { _lit = true;  InvalidateVisual(); };
 h.Input.PointerExited  += (_, _) => { _lit = false; InvalidateVisual(); };
 ```
 
-⚙ **Core routes the input, the component hears it, the host draws.** `WorkflowInput.For(tree).Route(...)` is the one input route — one instance per tree. The adapter translates the platform's pointer and keys into the standard arguments and hands them over with the component it hit; the route raises them on that component's helper and then bubbles up its ancestors (`link → tree`, `slot → node → tree`, `node → tree`). Subscribe `((IInputEvents)link.GetHelper()).Input` and you hear your own hover — the route sends `PointerExited` to the one you left before `PointerEntered` to the one you arrived at.
+⚙ **Core routes the input, the component hears it, the host draws.** Subscribe `((IInputEvents)link.GetHelper()).Input` and you hear that link's own hover; the route, its chain and its hover diff are in [input.md](input.md#the-route).
 
 ⚙ **The hit area is the painted stroke, not the view's box.** Publish the curve you actually draw, and keep the view's own hit region on the stroke (a `Path`/geometry with no background, or `pointer-events: stroke`). A link that answers over its whole canvas-sized box swallows every canvas gesture.
 
@@ -217,18 +217,7 @@ Right-pressing a link shows the menu the surface declares: the adapter resolves 
 
 ### Wheel and scrolling
 
-⚙ **A plain wheel routes through `PointerWheelChanged`, and the adapter applies the platform's default scroll.** Set `e.Handle.PreventDefault` on that event to take the notch over: the adapter then does not scroll, and you scroll through `WorkflowInput.For(tree).Scroller?.ScrollBy(deltaX, deltaY)`.
-
-```csharp
-var input = WorkflowInput.For(tree);
-var relay = ((IInputEvents)tree.GetHelper()).Input;
-relay.PointerWheelChanged += (_, e) =>
-{
-    if ((e.Modifiers & InputModifiers.Shift) == 0) return;
-    e.Handle.PreventDefault = true;           // this wheel does not scroll
-    input.Scroller?.ScrollBy(-e.DeltaY, 0d);  // …it scrolls sideways instead; the axes' signs differ
-};
-```
+⚙ **A plain wheel routes through `PointerWheelChanged`, and the adapter applies the platform's default scroll.** Set `e.Handle.PreventDefault` on that event and scroll through `WorkflowInput.For(tree).Scroller?.ScrollBy(deltaX, deltaY)`; the handler is in [input.md](input.md#examples).
 
 ⚙ **`Scroller` is a capability, not route state.** The attached surface registers an `IWorkflowSurfaceScroller` when it binds to a tree and clears it on detach, so a host reads it as nullable. The deltas are **wheel deltas** — the same values as `PointerWheelEventArgs.DeltaX` / `DeltaY`, not scroll offsets: positive X is towards the content on the right, positive Y is away from the user. The adapter converts them to its platform's step (a WPF line count, a DOM scroll, a translated canvas), clamps to the reachable range, and leaves an axis alone when its delta is zero.
 
@@ -264,9 +253,9 @@ A settled link carries a **travelling highlight**, so its direction is read from
 
 ## Virtualization
 
-Handled for you, and you normally never touch it.
+Handled for you once the tree helper is virtualizing.
 
-⚙ `WorkflowSurfaceBehavior` keeps `tree.GetHelper().Viewport` up to date, and the tree realizes and releases views from it. If you host the canvas yourself instead of using the behaviour, write the viewport yourself — in collapsed coordinates — after setting the virtualize inset for your ruler band.
+⚙ `WorkflowSurfaceBehavior` keeps `tree.GetHelper().Viewport` up to date, and the tree realizes and releases views from it. The surface binds `Helper.VisibleItems`, which is populated only when the helper was constructed with a `cellSize` — `ContainerTreeHelper<T>(cellSize)` or `TreeHelper<T>(cellSize)` (see [the tree](model.md#the-tree)). The parameterless `[WorkflowBuilder.Tree]` helper leaves `VisibleItems` empty, so the item-template surface shows nothing. If you host the canvas yourself instead of using the behaviour, write the viewport yourself — in collapsed coordinates — after setting the virtualize inset for your ruler band.
 
 ⚙ **The item templates pool views.** A node's view can be released and reused for a different node, so all state belongs on the ViewModel.
 

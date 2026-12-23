@@ -1,6 +1,6 @@
 # General graphs — PNFJ, SP, DAG, cyclic
 
-`VeloxDev.Core.WorkflowSystem.CompilerEx`. Every graph shape compiles to the same `GraphPlan`: the properly-nested fork-join (PNFJ), series-parallel (SP), arbitrary DAG and cyclic graphs all run through the one plan executor.
+`VeloxDev.Core`. `WorkflowEngine`, `WorkflowCompileRequest`, `WorkflowCompileOptions`, `GraphMode`, `IEngineGraphPlan`, `IGraphAnalyzer` and `IGraphTopology` are in `VeloxDev.WorkflowSystem`; `CompileRole`, `CompiledGraph`, `GraphPlan` and the runtime types are in `VeloxDev.Core.WorkflowSystem.CompilerEx`. Every graph shape compiles to the same `GraphPlan`: the properly-nested fork-join (PNFJ), series-parallel (SP), arbitrary DAG and cyclic graphs all run through the one plan executor.
 
 ## Choosing a mode
 
@@ -12,6 +12,9 @@
 | `Cyclic` | any directed graph; every cycle needs a guard or a finite iteration bound | loops, retries inside a region, token flow |
 
 ```csharp
+using VeloxDev.Core.WorkflowSystem.CompilerEx;
+using VeloxDev.WorkflowSystem;
+
 var graphs = await WorkflowEngine.CompileAsync(new WorkflowCompileRequest
 {
     Tree = tree,                      // or Nodes / Node
@@ -62,7 +65,7 @@ foreach (var edge in plan.Edges)
 
 ### Join and loop policies
 
-Join inference: `WaitAllActive` when any incoming edge is conditional or a source may be inactive; otherwise `WaitAll`. `WaitAny` is never inferred — it must be explicit.
+Join inference: `WaitAllActive` when any incoming edge is conditional or a back edge, a source may be inactive, or a source belongs to a cyclic component; otherwise `WaitAll`. `WaitAny` is never inferred — it must be explicit.
 
 ```csharp
 partial void OnProvideJoinPolicy(EngineSignalContext c, CancellationToken ct,
@@ -82,7 +85,7 @@ partial void OnProvideLoopPolicy(EngineSignalContext c, CancellationToken ct,
 
 ⚙ **`WaitAll` never hangs.** A declared input that can no longer arrive fails the run with `DagDeadlock`; `WaitAllActive` ignores inactive inputs.
 
-⚙ **A cycle needs a stop.** No conditional edge and no finite `MaxIterations` → `UnboundedCycle` at compile time; `WorkflowCompileOptions.MaxLoopIterations` (default **8**) fills regions that declare none. Runtime caps are `MaxIterationsPerNode`, `MaxTotalSteps`, `MaxTokensPerEdge`; exhaustion fails with `GraphIterationLimitExceeded` or `TokenOverflow`.
+⚙ **A cycle needs a stop.** No conditional edge and no finite `MaxIterations` → `UnboundedCycle` at compile time; `WorkflowCompileOptions.MaxLoopIterations` (default **8**) fills regions that declare none. Runtime caps are `MaxIterationsPerNode`, `MaxTotalSteps` and `MaxTokensPerEdge` on `RuntimeContext.TokenOptions` (`TokenGraphOptions`); exhaustion fails with `GraphIterationLimitExceeded` or `TokenOverflow`.
 
 ## Node input at a join
 
@@ -97,16 +100,10 @@ partial void OnProvideLoopPolicy(EngineSignalContext c, CancellationToken ct,
 
 The checkpoint shape, exactly-once resume, redirect target classification and the at-least-once effect contract are in [execution.md — Checkpoint and resume](execution.md#checkpoint-and-resume) and [execution.md — Redirects](execution.md#redirects). Shape-specific rule: a checkpoint is compared to the graph by mode and edge fingerprint; changing edges or mode is refused before the session is touched.
 
+⚙ **A serialized plan snapshot is topology-only.** With `CompiledGraphEx.SerializeCompiledGraph(includeTree: false)` (the default), plan-edge slot references are excluded; restore supplies only what the document carried, and re-wiring `RuntimeValidateEdge` slot pairs needs them back.
+
 ## Replace the engine parts
 
 The seam table, the direct-registration rule and the public `CompiledGraph.Create` factory are in [execution.md — Replace the engine parts](execution.md#replace-the-engine-parts).
 
-⚙ **The analyzer only sees public contracts.** `IGraphAnalyzer.Analyze(IGraphTopology, WorkflowCompileOptions?)` gets a read-only topology; a custom analyzer can return `Pnfj`, `SeriesParallel`, `Dag` or `Cyclic` and the compiler follows it.
-
-## Pitfalls
-
-- **A requested mode is validated, not downgraded.** A non-PNFJ graph requested as `Pnfj` throws `UnsupportedGraphShape`; request `Dag` or `Cyclic` instead of catching it.
-- **`WaitAny` is explicit only.** Inference never produces it.
-- **A plan snapshot is topology-only.** Restored plans lose `RuntimeValidateEdge` slot pairs; re-wire them after restore if the graph needs runtime edge validation.
-- **A plan is compared by mode and edge fingerprint.** Reordering nodes without changing edges is tolerated; changing edges or mode is refused on resume.
-- **Compensate with `ICompensator`, not the host callback.** `IExecutionCompensation` is a whole-run host hook; per-node effects implement `ICompensator` on the component or its helper.
+⚙ **The analyzer only sees public contracts.** `IGraphAnalyzer.Analyze(IGraphTopology, WorkflowCompileOptions?)` gets a read-only topology; a custom analyzer returns a `GraphAnalysis` whose `Mode` is `Pnfj`, `SeriesParallel`, `Dag` or `Cyclic`, and the compiler follows it.

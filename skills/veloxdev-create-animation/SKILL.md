@@ -1,15 +1,15 @@
 ---
 name: veloxdev-create-animation
-description: Write VeloxDev interpolation animations — pick the adapter package for the project's GUI, declare transitions in the layout the shipped demos use, choose static-reuse or create-and-discard, express indices (constant, live, frozen), interpolate a custom type with ISampler / ISampleable, pause / resume / seek / rate a running animation, build chains and flow animations, and build an adapter for a GUI that has no official one. Use when adding, fixing or porting an animation or transition, or when animating a custom view on any supported GUI.
+description: Write VeloxDev interpolation animations — pick the adapter package for the project's GUI, declare transitions in the canonical layout, choose static-reuse or create-and-discard, express indices (constant, live, frozen), interpolate a custom type with ISampler / ISampleable, pause / resume / seek / rate a running animation, build chains and flow animations, and build an adapter for a GUI that has no official one. Use when adding, fixing or porting an animation or transition, or when animating a custom view on any supported GUI.
 ---
 
 ## Responsibility
 
-Produce animation code that is **readable as prose** and **correct on first run**, for whatever GUI the project already uses. Every rule below matches the layout the shipped demos use — follow that layout.
+Write interpolation animations against one VeloxDev adapter package for the project's GUI, using the declaration layout and runtime rules below.
 
 ## Package selection
 
-Identify the project's GUI, then reference **one** package. Take the latest published version.
+Identify the project's GUI, then reference **one** package.
 
 | GUI | Package |
 | --- | --- |
@@ -25,19 +25,19 @@ Identify the project's GUI, then reference **one** package. Take the latest publ
 dotnet add package VeloxDev.WPF   # or the adapter for your GUI; brings Core
 ```
 
-The adapter package brings `VeloxDev.Core` in transitively, so that one reference is enough. Add `VeloxDev.Core` explicitly when you also want its non-UI parts.
+The adapter package brings `VeloxDev.Core` transitively; add `VeloxDev.Core` explicitly for its non-UI parts.
 
 If the project's GUI is not in that table, read [references/practices/adapter.md](references/practices/adapter.md) before writing animation code.
 
-⚙ **WinForms' visual XAML uses Easel's own animation engine, not HWND controls.** The trigger-action, keyframe, composition and interpolation guide is in the companion `easel-build-winforms-xaml-ui` skill's animation reference (distributed with Easel; in a source checkout at `SubRepos/Easel/skills/easel-build-winforms-xaml-ui/references/animation.md`). Easel needs no adapter installation or backend registration. The adapter's `Transition<T>` does not join Easel's animation layer, triggers or binding precedence; XAML-driven animation uses `VisualTransition` and trigger actions. `Transition<VisualElement>` writes the CLR wrapper at local-value precedence, which is not a replacement for trigger animation. See [references/practices/winforms-xaml.md](references/practices/winforms-xaml.md) for the WinForms-XAML specifics. The rest of this page applies to plain WinForms code and the other six adapters.
+⚙ **WinForms' visual XAML uses Easel's own animation engine, not HWND controls.** The trigger-action, keyframe, composition and interpolation guide is in the companion `easel-build-winforms-xaml-ui` skill's animation reference (distributed with Easel; in a source checkout at `SubRepos/Easel/skills/easel-build-winforms-xaml-ui/references/animation.md`). Easel needs no adapter installation or backend registration. The adapter's `Transition<T>` does not join Easel's animation layer, triggers or binding precedence; XAML-driven animation uses `VisualTransition` and trigger actions. See [references/practices/winforms-xaml.md](references/practices/winforms-xaml.md). The rest of this page applies to plain WinForms code and the other six adapters.
 
-`using VeloxDev.TransitionSystem;` covers the everyday API — `Transition<T>`, `TransitionEffect`, `Eases`, `TransitionEffects`, `PathIndex`, the event args and the path exceptions. The support types live one namespace down: `using VeloxDev.TransitionSystem.Abstractions;` is needed when you name `TransitionProperty` (`ReadableMembers` / `Members`), `InterpolatorCore`, or a scheduler / interpreter / host base. Every adapter exposes the same `VeloxDev.TransitionSystem` surface. Six of the seven also declare the generic `Property<TValue>` overload; **Razor offers typed overloads only** (`int`, `string?`, `double`, `float`, `decimal`, the `System.Drawing` structs and the `System.Numerics` types), so generic `Property` code does not compile there unchanged.
+`using VeloxDev.TransitionSystem;` covers the everyday API — `Transition<T>`, `Transition`, `TransitionEffect`, `Eases`, `TransitionEffects`, `PathIndex`, `ISampler`, `ISampleable`, the event args and the path exceptions. The support types live in `VeloxDev.TransitionSystem.Abstractions`: `TransitionProperty` (`ReadableMembers` / `Members`), `InterpolatorCore`, `SamplerSet`, and the scheduler / interpreter / host bases. `using VeloxDev.Timing;` covers `ITimeSourceControl` and `TimerCore`; `using VeloxDev.TimeLine;` covers `TickManager` and `TimeLineEventArgs`. Every adapter exposes the same `VeloxDev.TransitionSystem` surface. Six of the seven also declare the generic `Property<TValue>` overload; **Razor offers typed overloads only** (`int`, `string?`, `double`, `float`, `decimal`, the `System.Drawing` structs and the `System.Numerics` types), so generic `Property` code does not compile there unchanged.
 
-Typed `Property` overloads are per adapter otherwise. Jalium's are generic `TValue`, `Point`, `Rect`, `Thickness`, `CornerRadius`, `Size`, `Color`, `Brush`, `Transform`, `Transform3D`, `int`, `double` and `float`. **`decimal` has no sampler:** Core registers none, so the six adapters that declare a `decimal` overload accept the call and skip the path at run time, and Jalium reaches the same skip through its generic `Property<TValue>`.
+Typed `Property` overloads are per adapter otherwise. Jalium declares the generic `TValue` overload and typed overloads for `Point`, `Rect`, `Thickness`, `CornerRadius`, `Size`, `Color`, `Brush`, `Transform` (an `ICollection<Transform>`), `Transform3D`, `int`, `double` and `float`. **`decimal` has no sampler:** Core registers none; the six adapters that declare a `decimal` overload accept the call and skip the path at run time, and Jalium reaches the same skip through its generic `Property<TValue>`.
 
 ## The canonical layout
 
-The declaration below is WPF's shape; Avalonia, WinUI and Jalium compile the same statement because their elements also expose `Opacity` and a mutable `RenderTransform`.
+The declaration below is WPF's shape (with `using System.Windows.Shapes;`, `using System.Windows.Media;` and `using VeloxDev.TransitionSystem;`); Avalonia, WinUI and Jalium compile the same statement: their elements expose `Opacity` and a mutable `RenderTransform`.
 
 ```csharp
 private static readonly Transition<Rectangle> Shift =
@@ -51,7 +51,20 @@ private static readonly Transition<Rectangle> Shift =
         });
 ```
 
-⚙ `Transition<T>` — `T` is **the object the animation writes into**, and it is a reference type (`where T : class`). It is not necessarily the control: when the index or the value has to be read from somewhere, a small model object holding both the control's data and that somewhere is the normal shape.
+⚙ The target's `RenderTransform` must already be a `TranslateTransform` — the nested path casts it. Create it on the control before the first `Execute`:
+
+```csharp
+var box = new Rectangle
+{
+    Width = 80,
+    Height = 40,
+    Opacity = 1d,
+    RenderTransform = new TranslateTransform(),
+};
+Shift.Execute(box);
+```
+
+⚙ `Transition<T>` — `T` (`where T : class`) is the object the paths read and write. It is not necessarily the control: a small model object holding the control plus any index/value read from elsewhere is the normal target.
 
 ⚙ **`RenderTransform` and layout members are the platform's.** MAUI has no transform object: animate `TranslationX` / `TranslationY`, `WidthRequest` / `HeightRequest`, and `Scale` / `Rotation`. Razor/Blazor animates a plain model and maps the scalars to CSS; WinForms animates CLR wrappers, and its XAML surface uses Easel (above). The builder shape is the same; the path members are the ones the platform exposes.
 
@@ -82,7 +95,7 @@ Transition<Border>.Create()
 
 ⚙ **A declaration is immutable and reusable.** Holding it in a `static readonly` field and calling `Execute` many times — including on different targets at once — is the intended use.
 
-⚙ **A declaration that reads a local is built per caller.** An endpoint local is frozen when the declaration is built; an index local is captured by the closure and read live. Either way one cached declaration would share the first caller's data with every later execution.
+⚙ **A declaration that reads a local is built per caller.** An endpoint local is frozen when the declaration is built; an index local is captured by the closure and read live.
 
 ## Where to read next
 
@@ -98,7 +111,7 @@ Transition<Border>.Create()
 
 ## Pitfalls
 
-Read the symptom first, then the pitfall file. Each entry is a failure the repository has actually hit.
+Each entry is a failure the repository has actually hit.
 
 | Symptom | Read |
 | --- | --- |
@@ -107,7 +120,7 @@ Read the symptom first, then the pitfall file. Each entry is a failure the repos
 | An animation stops early, loops forever, or cannot be stopped | [references/pitfalls/segments.md](references/pitfalls/segments.md) |
 | A custom type never animates, or a sampler is never reached | [references/pitfalls/samplers.md](references/pitfalls/samplers.md) |
 | A flow freezes, stutters, or runs one timer per link | [references/pitfalls/flow.md](references/pitfalls/flow.md) |
-| An adapter drops frames, hangs, or animates at two frames | [references/pitfalls/adapter.md](references/pitfalls/adapter.md) |
+| An adapter hangs, dispatches every frame, or snaps a theme switch | [references/pitfalls/adapter.md](references/pitfalls/adapter.md) |
 
 ## Reference
 

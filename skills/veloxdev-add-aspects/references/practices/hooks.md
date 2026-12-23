@@ -1,10 +1,57 @@
 # The three hooks
 
-The `TeamViewModel` / `MemberViewModel` types in these examples come from the demo; substitute your own.
+The examples use these types:
 
 ```csharp
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using VeloxDev.AspectOriented;
+using VeloxDev.MVVM;
+
+namespace Demo;
+
+public partial class MemberViewModel
+{
+    [VeloxProperty] private string _name = string.Empty;
+}
+
+public partial class TeamViewModel
+{
+    public TeamViewModel()
+    {
+        _members.CollectionChanged += OnMemberAdded;
+    }
+
+    [VeloxProperty][AspectOriented] private string _name = string.Empty;
+    [VeloxProperty][AspectOriented] private ObservableCollection<MemberViewModel> _members = [];
+
+    [AspectOriented]
+    public void Reset()
+    {
+        Name = string.Empty;
+        Members.Clear();
+    }
+
+    private void OnMemberAdded(object? sender, NotifyCollectionChangedEventArgs e)
+        => this.Aop().AOP_OnMemberAdded(sender, e);
+
+    [AspectOriented]
+    public void AOP_OnMemberAdded(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action != NotifyCollectionChangedAction.Add) return;
+    }
+}
+```
+
+Install the hooks after construction:
+
+```csharp
+using System;
+using System.Collections.Specialized;
+using Demo;
 using VeloxDev.AspectOriented;
 
+var data = new TeamViewModel();
 var p = data.Aop();
 
 ProxyHandler logStart = (_, previous) => previous;
@@ -16,7 +63,7 @@ p.SetProxy(ProxyMembers.Setter, nameof(TeamViewModel.Name), logStart, replace, l
 p.SetProxy(ProxyMembers.Method, nameof(TeamViewModel.Reset), logStart, replace, logEnd);
 ```
 
-⚙ A handler is the `ProxyHandler` delegate: `object? ProxyHandler(object?[]? parameters, object? previous)`. `AspectHooks` bundles the three stages, and `ProxyEx.SetProxy` installs them.
+⚙ A handler is the `ProxyHandler` delegate: `object? ProxyHandler(object?[]? parameters, object? previous)`. `AspectHooks` bundles the three stages, and `ProxyEx.SetProxy<T>(this T target, ProxyMembers memberType, string memberName, ProxyHandler? start, ProxyHandler? coverage, ProxyHandler? end)` installs them.
 
 ⚙ **`ProxyMembers.Getter` / `Setter` / `Method` pick the kind, and the name is the plain member name** — `nameof(TeamViewModel.Name)`, not `get_Name`. A property needs its getter and setter hooked separately.
 
@@ -66,6 +113,13 @@ p.SetProxy(ProxyMembers.Method, nameof(TeamViewModel.AOP_OnMemberAdded),
         foreach (MemberViewModel member in e.NewItems) Console.WriteLine($"{member.Name} added");
         return null;
     });
+```
+
+Call the members through the proxy to run the hooks:
+
+```csharp
+p.Name = "New Team Name";   // the setter hook runs
+p.Reset();                  // the coverage hook replaces the body
 ```
 
 ⚙ **A `coverage` hook makes the member's body dead.** If the member had side effects the rest of the class depends on, they stop happening. Use `end` when you only want to react.

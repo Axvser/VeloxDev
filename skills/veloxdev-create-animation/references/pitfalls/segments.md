@@ -1,12 +1,12 @@
 # Pitfalls — segments and loops
 
-Failures the repository has actually hit. Each entry names the symptom, the rule it violates, and the fix. The correct rules are in [segments-and-effects.md](../practices/segments-and-effects.md).
+Symptom → cause → fix. The correct rules are in [segments-and-effects.md](../practices/segments-and-effects.md).
 
 ## A forever loop hangs a core and cannot be stopped
 
 **Symptom:** an animation with `Repeat(int.MaxValue)` or `LoopTime = int.MaxValue` spins at 100% CPU and `Transition.Exit` on the same thread does not stop it.
 
-**Cause:** the looping pass has `Duration = 0`. A zero-duration pass writes its frame and finishes without yielding, so the loop never reaches an await and cannot observe cancellation.
+**Cause:** the looping pass has `Duration = 0`. A zero-duration pass completes its frame without an await, so the loop spins on the calling thread and never returns to it; `Exit` called from that thread never runs, and only a cancellation from another thread ends the loop.
 
 **Fix:** give every looping pass a non-zero duration. A "land here now" effect belongs in a non-looping chain.
 
