@@ -178,13 +178,12 @@ public sealed partial class NodeSelectionViewModel : IDisposable
             if (anchor.Vertical + size.Height > maxY) maxY = anchor.Vertical + size.Height;
         }
 
-        var source = new Viewport(minX, minY, maxX - minX, maxY - minY);
         var destination = new Viewport(
-            source.Horizontal + ForkOffset,
-            source.Vertical + ForkOffset,
-            source.Width,
-            source.Height);
-        var result = _tree.Fork(source, destination);
+            minX + ForkOffset,
+            minY + ForkOffset,
+            maxX - minX,
+            maxY - minY);
+        var result = _tree.Fork(_selected, destination);
         SetSelection(result.Nodes);
         return (result.Nodes.Count, result.Links.Count);
     }
