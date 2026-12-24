@@ -8,7 +8,7 @@
 		<!-- 见 VeloxDev.Core.csproj：net10.0 / net11.0 那几档承载裁剪/AOT 契约，分析器常开。 -->
 		<IsAotCompatible Condition="'$(TargetFramework)' == 'net10.0' Or '$(TargetFramework)' == 'net11.0'">true</IsAotCompatible>
 		<Title>VeloxDev.Extensions.Agent</Title>
-		<Version>16.0.0</Version>
+		<Version>16.0.1</Version>
 		<Authors>Axvser</Authors>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
 		<Description>MAF-based Workflow Agent extensions for VeloxDev: 60+ function-calling tools, MCP, skills, sub-agents, media, safety and agent dashboards for AI-controllable workflow editors.</Description>
@@ -23,8 +23,8 @@
 		<PackageReference Include="ModelContextProtocol" Version="2.4.1" />
 		<ProjectReference Include="../../Core/VeloxDev.Core/VeloxDev.Core.csproj" Condition="'$(Configuration)' == 'Debug' Or '$(VeloxDevLocalCore)' == 'true'" />
 		<ProjectReference Include="../VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj" Condition="'$(Configuration)' == 'Debug' Or '$(VeloxDevLocalCore)' == 'true'" />
-		<PackageReference Include="VeloxDev.Core" Version="16.0.0" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
-		<PackageReference Include="VeloxDev.Extensions.Execution" Version="16.0.0" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
+		<PackageReference Include="VeloxDev.Core" Version="16.0.1" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
+		<PackageReference Include="VeloxDev.Extensions.Execution" Version="16.0.1" Condition="'$(Configuration)' != 'Debug' And '$(VeloxDevLocalCore)' != 'true'" />
 	</ItemGroup>
 
 	<!-- 本项目自己也用生成器特性，而 analyzer 不随 ProjectReference 传递。 -->
