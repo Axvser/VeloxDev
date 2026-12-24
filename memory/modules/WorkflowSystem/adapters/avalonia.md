@@ -17,7 +17,7 @@
 | 节点拖拽 | `WorkflowNodeDragBehavior`（`sealed class : AvaloniaObject`） | 只认左键；位移在坐标宿主空间计算 |
 | 插槽连接 | `WorkflowSlotConnectionBehavior`（`sealed class : AvaloniaObject`） | 按下发送、同元素上松开接收；按下后主动释放指针捕获（§三·3） |
 | 插槽布局 | `WorkflowSlotLayoutBehavior`（`sealed class : AvaloniaObject`） | 三条写回路径，全部交给 Core `SlotLayoutPipelineCore`（§三·4） |
-| 网格装饰器 / 小地图 | `WorkflowMinimapOverlay`（`class Control, IWorkflowMinimapOverlay`）；网格装饰器由 demo/模板提供 | 小地图覆写 `Render(DrawingContext)`，`RulerBand => 0`（`WorkflowMinimapOverlay.cs` 的 `RulerBand`）；装饰器 `Examples/Workflow/Avalonia Trimmed/Demo/Demo/Views/Workflow/WorkflowGridDecorator.cs`（`sealed class : Panel, IWorkflowGridDecorator`，`RulerBand => RulerThickness`）；刻度层 `Name = "PART_RulerOverlay"`，`EnsureRulerOverlayHosted` 按模板 ScrollBar 名插进模板根 Grid，失败时裁剪刻度层；无约定名刻度层时不裁剪装饰器（会连带剪掉内部 ScrollViewer 的滚动条） |
+| 网格装饰器 / 小地图 | `WorkflowMinimapOverlay`（`class Control, IWorkflowMinimapOverlay`）；网格装饰器由 demo/模板提供 | 小地图覆写 `Render(DrawingContext)`，`RulerBand => 0`（`WorkflowMinimapOverlay.cs` 的 `RulerBand`）；装饰器 `Examples/Workflow/Avalonia Trimmed/Demo/Demo/Views/Workflow/WorkflowGridDecorator.cs`（`sealed class : Panel, IWorkflowGridDecorator`，`RulerBand => RulerThickness`）；刻度层 `Name = "PART_RulerOverlay"`，`EnsureRulerOverlayHosted` 按模板 ScrollBar 名插进模板根 Grid，失败时裁剪刻度层；无约定名刻度层时不裁剪装饰器（会连带剪掉内部 ScrollViewer 的滚动条） | net461/netstandard2.0 没有 `Math.Clamp`/`MathF`，刻度层插入索引与兜底裁剪宽度要用 `Math.Min`/`Math.Max`。
 
 ---
 

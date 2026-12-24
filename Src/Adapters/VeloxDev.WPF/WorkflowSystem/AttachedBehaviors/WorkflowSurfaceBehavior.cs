@@ -1655,7 +1655,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         ruler.VerticalAlignment = VerticalAlignment.Stretch;
         ruler.IsHitTestVisible = false;
         Panel.SetZIndex(ruler, 0);
-        panel.Children.Insert(Math.Clamp(firstBarIndex, 0, panel.Children.Count), ruler);
+        panel.Children.Insert(Math.Min(Math.Max(firstBarIndex, 0), panel.Children.Count), ruler);
         return true;
     }
 

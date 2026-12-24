@@ -916,8 +916,8 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         var (vertical, horizontal) = MeasureScrollBars(state);
-        var width = MathF.Max(0f, viewer.Bounds.Width - (float)vertical);
-        var height = MathF.Max(0f, viewer.Bounds.Height - (float)horizontal);
+        var width = Math.Max(0f, viewer.Bounds.Width - (float)vertical);
+        var height = Math.Max(0f, viewer.Bounds.Height - (float)horizontal);
         if (width <= 0f || height <= 0f)
         {
             return;
@@ -990,7 +990,7 @@ public sealed class WorkflowSurfaceBehavior
         ruler.VerticalAlignment = Easel.Controls.VerticalAlignment.Stretch;
         ruler.IsHitTestVisible = false;
         Easel.Visuals.Controls.Panel.SetZIndex(ruler, 0);
-        panel.Children.Insert(Math.Clamp(firstBarIndex, 0, panel.Children.Count), ruler);
+        panel.Children.Insert(Math.Min(Math.Max(firstBarIndex, 0), panel.Children.Count), ruler);
         ruler.RefreshStyle();
         panel.InvalidateMeasure();
         return true;
