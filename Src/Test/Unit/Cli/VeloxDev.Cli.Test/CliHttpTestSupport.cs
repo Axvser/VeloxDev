@@ -60,6 +60,14 @@ internal static class CliTestProcess
         return port;
     }
 
+    // strict-security 在 Unix 上要求密钥文件对组/其他用户不可读；WriteAllText 建出来是 0644。
+    public static void WriteSecretFile(string path, string content)
+    {
+        File.WriteAllText(path, content);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+    }
+
     public static Process Start(string workspace, IEnumerable<string> extraArguments, IDictionary<string, string?>? environment = null)
     {
         var (cli, cliDirectory) = Locate();
@@ -189,6 +197,11 @@ internal sealed class TempCliWorkspace : IDisposable
 // 生成 CA、服务器证书与客户端证书；不依赖外部工具。
 internal static class CliTestCertificates
 {
+    // macOS 不支持 EphemeralKeySet，只能落到临时密钥文件；Windows/Linux 保持内存密钥。
+    private static X509KeyStorageFlags KeyStorageFlags
+        => X509KeyStorageFlags.Exportable
+           | (OperatingSystem.IsMacOS() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet);
+
     public static X509Certificate2 CreateCa(string name = "VeloxDev Test CA")
     {
         using var rsa = RSA.Create(2048);
@@ -223,8 +236,7 @@ internal static class CliTestCertificates
         using var issued = request.Create(ca, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), serial);
         using var withKey = issued.CopyWithPrivateKey(rsa);
         return X509CertificateLoader.LoadPkcs12(
-            withKey.Export(X509ContentType.Pkcs12), null,
-            X509KeyStorageFlags.Exportable | X509KeyStorageFlags.EphemeralKeySet);
+            withKey.Export(X509ContentType.Pkcs12), null, KeyStorageFlags);
     }
 
     public static X509Certificate2 CreateClientCertificate(X509Certificate2 ca, string commonName)
@@ -243,8 +255,7 @@ internal static class CliTestCertificates
         using var issued = request.Create(ca, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), serial);
         using var withKey = issued.CopyWithPrivateKey(rsa);
         return X509CertificateLoader.LoadPkcs12(
-            withKey.Export(X509ContentType.Pkcs12), null,
-            X509KeyStorageFlags.Exportable | X509KeyStorageFlags.EphemeralKeySet);
+            withKey.Export(X509ContentType.Pkcs12), null, KeyStorageFlags);
     }
 
     public static X509Certificate2 CreateIntermediateCa(X509Certificate2 root, string name = "VeloxDev Intermediate CA")
@@ -260,8 +271,7 @@ internal static class CliTestCertificates
         using var issued = request.Create(root, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(50), RandomSerial());
         using var withKey = issued.CopyWithPrivateKey(rsa);
         return X509CertificateLoader.LoadPkcs12(
-            withKey.Export(X509ContentType.Pkcs12), null,
-            X509KeyStorageFlags.Exportable | X509KeyStorageFlags.EphemeralKeySet);
+            withKey.Export(X509ContentType.Pkcs12), null, KeyStorageFlags);
     }
 
     public static void WriteFullchainPem(
