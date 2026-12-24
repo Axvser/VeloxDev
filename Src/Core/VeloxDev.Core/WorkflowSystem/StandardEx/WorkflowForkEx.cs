@@ -306,8 +306,11 @@ public static class WorkflowForkEx
             var descriptor = document.Nodes[nodeIndex];
             var clone = factory.CreateNode(descriptor.TypeKey)
                         ?? throw Unknown(descriptor.TypeKey, nodeIndex, "node");
+            // 构造函数可能已按默认选择器建过一批插槽；Populate 会换掉枚举器里的条目，但旧条目还留在 Slots。
+            var staleProviderSlots = CollectProviderSlots(clone);
 
             ComponentStateCodec.Populate(clone, descriptor.StateJson);
+            DropReplacedProviderSlots(clone, staleProviderSlots);
 
             var mappedSlots = new ISlotComponent[descriptor.Slots.Count];
             var inlineSlots = new List<ISlotComponent>();
@@ -445,6 +448,59 @@ public static class WorkflowForkEx
             }));
 
         return new WorkflowForkResult(nodeArray, linkArray);
+    }
+
+    private static List<ISlotComponent> CollectProviderSlots(INodeComponent node)
+    {
+        var slots = new List<ISlotComponent>();
+        if (node.GetHelper() is not IConditionalSlotRegistry registry) return slots;
+
+        foreach (var provider in registry.Providers)
+        {
+            if (provider is null) continue;
+            foreach (var entry in provider.Slots)
+            {
+                if (entry?.Slot is { } slot) slots.Add(slot);
+            }
+        }
+
+        return slots;
+    }
+
+    // 枚举器条目在 Populate 时整批重建，但构造函数先建的旧插槽还留在 clone.Slots 里；不清掉就会抢在真条目前面被按位置匹配走。
+    private static void DropReplacedProviderSlots(INodeComponent clone, List<ISlotComponent> stale)
+    {
+        if (stale.Count == 0) return;
+
+        var live = CollectProviderSlots(clone);
+        var liveSet = new HashSet<ISlotComponent>(live, WorkflowReferenceEqualityComparer<ISlotComponent>.Instance);
+        var kept = new List<ISlotComponent>();
+        var seen = new HashSet<ISlotComponent>(WorkflowReferenceEqualityComparer<ISlotComponent>.Instance);
+        foreach (var slot in clone.Slots)
+        {
+            if (slot is null || !seen.Add(slot)) continue;
+            if (ContainsReference(stale, slot) && !liveSet.Contains(slot)) continue;
+            kept.Add(slot);
+        }
+
+        foreach (var slot in live)
+        {
+            if (slot is not null && seen.Add(slot)) kept.Add(slot);
+        }
+
+        // Clear 只发 Reset，不逐项触发删除命令；重加已入表的实例命中 CreateSlot 的幂等守卫。
+        clone.Slots.Clear();
+        foreach (var slot in kept) clone.Slots.Add(slot);
+    }
+
+    private static bool ContainsReference(IReadOnlyList<ISlotComponent> slots, ISlotComponent slot)
+    {
+        for (var i = 0; i < slots.Count; i++)
+        {
+            if (ReferenceEquals(slots[i], slot)) return true;
+        }
+
+        return false;
     }
 
     private static int FindInlineSlot(
