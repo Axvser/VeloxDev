@@ -70,7 +70,8 @@ public sealed class TransitionPacerHeadlessTests
                 while (!completed && Stopwatch.GetTimestamp() < deadline)
                 {
                     Dispatcher.UIThread.RunJobs();
-                    Thread.Sleep(1);
+                    // Windows 默认 15.6ms 定时器粒度会把 Sleep(1) 拉长，泵间隔过粗时 p95 越过 20ms；Sleep(0) 只让出时间片。
+                    Thread.Sleep(0);
                 }
             }
             finally
