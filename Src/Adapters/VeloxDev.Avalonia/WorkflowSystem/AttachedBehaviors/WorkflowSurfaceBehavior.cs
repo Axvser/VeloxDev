@@ -1558,7 +1558,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         ruler.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch;
         ruler.IsHitTestVisible = false;
         ruler.ZIndex = 0;
-        panel.Children.Insert(Math.Clamp(firstBarIndex, 0, panel.Children.Count), ruler);
+        panel.Children.Insert(Math.Min(Math.Max(firstBarIndex, 0), panel.Children.Count), ruler);
         return true;
     }
 
