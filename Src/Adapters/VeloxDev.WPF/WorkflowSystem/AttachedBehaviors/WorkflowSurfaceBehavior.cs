@@ -1496,7 +1496,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
         if (ruler is null)
         {
-            ApplyRulerFallbackClip(state, viewer, decorator);
+            // 装饰器包着 ScrollViewer，裁剪它会连带剪掉滚动条；没有约定名刻度层时保持原样。
+            RestoreRulerClip(state);
             return;
         }
 
