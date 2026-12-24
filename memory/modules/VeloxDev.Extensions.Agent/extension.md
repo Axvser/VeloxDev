@@ -170,6 +170,6 @@
 | `AddMcpServer` 的完整路径 | `McpScope` / `McpAgentToolkit` | 只有测试跑完整路径 |
 | `AgentDashboardViewModel` | `Agent/Dashboard/AgentDashboardViewModel.cs` | 有测试、无 UI 消费者；demo 绑的是 `McpScope.Status` |
 | `WorkflowToolCategory.Layout` | `WorkflowToolCategory.cs` | 注册单工具 `ArrangeLayout`，用树 helper 的 solver |
-| 节点组批量工具 | `WorkflowAgentToolkit.GroupOperations.cs` | Mutation 下的 `DeleteNodes`、`ForkNodes`、`MoveNodes`；每次调用在方法体内把解析出的节点建成一次性 `NodeGroup`（`Tree.SelectGroup(nodes)`）再执行 `Delete()` / `Fork(Offset)` / `Move(Offset)`，工具面不持有组对象；索引数组以 JSON 字符串传入 |
+| 节点组批量工具 | `WorkflowAgentToolkit.GroupOperations.cs` | Mutation 下的 `DeleteNodes`、`ForkNodes`、`MoveNodes`；每次调用在方法体内把解析出的节点建成一次性 `NodeGroup`（`Tree.SelectGroup(nodes)`）再执行 `Delete()` / `Fork(Offset)` / `Move(Offset)`，工具面不持有组对象；`nodeIndicesJson` 参数是 `JsonElement`，原生数组与 JSON 文本都接受，逐元素严格解析（非法元素报告后跳过，不回落成下标 0），`DeleteNodes`/`ForkNodes` 在提交后核对节点与连线确实落入树中（Core `Submit` 吞异常） |
 | `WorkflowToolCategory.Composite` | 同上 | 保留位，无工具注册 |
 | `SubAgentScope.SetSubAgentDepth` | `Agent/SubAgents/SubAgentScope.cs` | 生效的深度上限，宿主与 `Config.MaxToolCalls` 一起设（见 §三.E） |
