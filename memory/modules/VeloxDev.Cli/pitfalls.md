@@ -75,3 +75,4 @@ worker 退出时 `TaskWorkerClient` 的读取可能抛 `IOException`；`TaskRegi
 ## 测试密钥文件与证书的平台差异
 
 `SecretFiles.EnsurePrivate`（`HttpSecurity.cs`）在非 Windows 上拒绝组/其他用户可读的 token/credentials 文件：strict 抛 `CliUsageException`（服务起不来），非 strict 只警告。测试写这类文件用 `CliTestProcess.WriteSecretFile` 设成 0600。`CliTestCertificates` 的测试证书在 macOS 不能用 `X509KeyStorageFlags.EphemeralKeySet`（`PlatformNotSupportedException`），按 OS 选标志（macOS 去掉该位）。
+macOS 的 `SslStream` 走 AppleCrypto/SecureTransport，最高 TLS 1.2；`TlsMinimumVersionRejectsOlderProtocols` 在 macOS `Assert.Inconclusive`。
