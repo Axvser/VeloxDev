@@ -21,7 +21,7 @@ public class HttpSecurityEndToEndTests
         var tokenFile = workspace.File("token.txt");
         var oldToken = "first-token-0123456789abcdef";
         var newToken = "second-token-fedcba9876543210-longer-value";
-        File.WriteAllText(tokenFile, oldToken);
+        CliTestProcess.WriteSecretFile(tokenFile, oldToken);
         var auditPath = workspace.File("audit.jsonl");
         var port = CliTestProcess.FreePort();
         var baseUrl = $"http://127.0.0.1:{port}";
@@ -44,7 +44,7 @@ public class HttpSecurityEndToEndTests
                 StringAssert.Contains(info, "\"status\": \"ok\"");
             }
 
-            File.WriteAllText(tokenFile, newToken);
+            CliTestProcess.WriteSecretFile(tokenFile, newToken);
             using var oldRequest = new HttpRequestMessage(HttpMethod.Get, baseUrl + "/metrics");
             oldRequest.Headers.TryAddWithoutValidation("Authorization", "Bearer " + oldToken);
             using var oldResponse = await http.SendAsync(oldRequest);
@@ -78,7 +78,7 @@ public class HttpSecurityEndToEndTests
         const string auditor = "auditor-token-0123456789abcdef";
         const string carol = "carol-token-0123456789abcdef";
         const string admin = "admin-token-0123456789abcdef";
-        File.WriteAllText(credentialsPath, $$"""
+        CliTestProcess.WriteSecretFile(credentialsPath, $$"""
             {
               "tokens": [
                 { "id": "alice", "token": "{{alice}}", "subject": "alice", "scopes": ["read", "write"] },
@@ -193,7 +193,7 @@ public class HttpSecurityEndToEndTests
         using var first = new TempCliWorkspace();
         var tokenFile = first.File("token.txt");
         const string validToken = "valid-token-0123456789abcdef";
-        File.WriteAllText(tokenFile, validToken);
+        CliTestProcess.WriteSecretFile(tokenFile, validToken);
         var port = CliTestProcess.FreePort();
         var baseUrl = $"http://127.0.0.1:{port}";
         using var rateProcess = CliTestProcess.Start(first.Path, [
@@ -221,7 +221,7 @@ public class HttpSecurityEndToEndTests
 
         using var second = new TempCliWorkspace();
         var lockTokenFile = second.File("token.txt");
-        File.WriteAllText(lockTokenFile, validToken);
+        CliTestProcess.WriteSecretFile(lockTokenFile, validToken);
         var lockPort = CliTestProcess.FreePort();
         var lockUrl = $"http://127.0.0.1:{lockPort}";
         using var lockProcess = CliTestProcess.Start(second.Path, [
@@ -262,7 +262,7 @@ public class HttpSecurityEndToEndTests
         CliTestCertificates.WritePemPair(certA, certPath, keyPath);
         var tokenFile = workspace.File("token.txt");
         const string token = "tls-token-0123456789abcdef";
-        File.WriteAllText(tokenFile, token);
+        CliTestProcess.WriteSecretFile(tokenFile, token);
         var port = CliTestProcess.FreePort();
         var baseUrl = $"https://127.0.0.1:{port}";
         using var process = CliTestProcess.Start(workspace.Path, [
@@ -393,7 +393,7 @@ public class HttpSecurityEndToEndTests
         using var oidcServer = new LoopbackJsonServer((_, path) => path == "/jwks" ? jwks : null);
         var issuer = oidcServer.BaseUrl;
         var tokenFile = workspace.File("dummy.txt");
-        File.WriteAllText(tokenFile, "unused-token-0123456789");
+        CliTestProcess.WriteSecretFile(tokenFile, "unused-token-0123456789");
         var auditPath = workspace.File("audit.jsonl");
         var port = CliTestProcess.FreePort();
         var baseUrl = $"http://127.0.0.1:{port}";
@@ -454,7 +454,7 @@ public class HttpSecurityEndToEndTests
         using var workspace = new TempCliWorkspace();
         var tokenFile = workspace.File("token.txt");
         const string token = "proxy-token-0123456789abcdef";
-        File.WriteAllText(tokenFile, token);
+        CliTestProcess.WriteSecretFile(tokenFile, token);
         var port = CliTestProcess.FreePort();
         var baseUrl = $"http://127.0.0.1:{port}";
         using var process = CliTestProcess.Start(workspace.Path, [
@@ -486,7 +486,7 @@ public class HttpSecurityEndToEndTests
 
         using var second = new TempCliWorkspace();
         var secondTokenFile = second.File("token.txt");
-        File.WriteAllText(secondTokenFile, token);
+        CliTestProcess.WriteSecretFile(secondTokenFile, token);
         var secondPort = CliTestProcess.FreePort();
         var secondUrl = $"http://127.0.0.1:{secondPort}";
         using var untrustedProcess = CliTestProcess.Start(second.Path, [
@@ -516,7 +516,7 @@ public class HttpSecurityEndToEndTests
         using var collector = new LoopbackJsonServer((method, path) =>
             method == "POST" && path == "/v1/logs" ? "{}" : null);
         var tokenFile = workspace.File("token.txt");
-        File.WriteAllText(tokenFile, "otlp-token-0123456789abcdef");
+        CliTestProcess.WriteSecretFile(tokenFile, "otlp-token-0123456789abcdef");
         var auditPath = workspace.File("audit.jsonl");
         var port = CliTestProcess.FreePort();
         var baseUrl = $"http://127.0.0.1:{port}";
@@ -554,7 +554,7 @@ public class HttpSecurityEndToEndTests
         using var workspace = new TempCliWorkspace();
         var tokenFile = workspace.File("token.txt");
         const string token = "audit-token-0123456789abcdef";
-        File.WriteAllText(tokenFile, token);
+        CliTestProcess.WriteSecretFile(tokenFile, token);
         var auditPath = workspace.File("audit.jsonl");
         var port = CliTestProcess.FreePort();
         var baseUrl = $"http://127.0.0.1:{port}";
@@ -617,7 +617,7 @@ public class HttpSecurityEndToEndTests
         using var workspace = new TempCliWorkspace();
         var tokenFile = workspace.File("token.txt");
         const string token = "config-token-0123456789abcdef";
-        File.WriteAllText(tokenFile, token);
+        CliTestProcess.WriteSecretFile(tokenFile, token);
         var auditPath = workspace.File("audit/audit.jsonl");
         var port = CliTestProcess.FreePort();
         var baseUrl = $"http://127.0.0.1:{port}";
@@ -670,7 +670,7 @@ public class HttpSecurityEndToEndTests
         CliTestCertificates.WriteCertificatePem(root, rootPath);
         var tokenFile = workspace.File("token.txt");
         const string token = "chain-token-0123456789abcdef";
-        File.WriteAllText(tokenFile, token);
+        CliTestProcess.WriteSecretFile(tokenFile, token);
         var port = CliTestProcess.FreePort();
         var baseUrl = $"https://127.0.0.1:{port}";
         using var process = CliTestProcess.Start(workspace.Path, [
@@ -727,12 +727,12 @@ public class HttpSecurityEndToEndTests
         const string password = "pfx-secret-password";
         CliTestCertificates.ExportPfx(leaf, [intermediate], password, pfxPath);
         var passwordFile = workspace.File("pfx.pass");
-        File.WriteAllText(passwordFile, password + "\n");
+        CliTestProcess.WriteSecretFile(passwordFile, password + "\n");
         var rootPath = workspace.File("root.pem");
         CliTestCertificates.WriteCertificatePem(root, rootPath);
         var tokenFile = workspace.File("token.txt");
         const string token = "pfx-token-0123456789abcdef";
-        File.WriteAllText(tokenFile, token);
+        CliTestProcess.WriteSecretFile(tokenFile, token);
         var port = CliTestProcess.FreePort();
         var baseUrl = $"https://127.0.0.1:{port}";
         using var process = CliTestProcess.Start(workspace.Path, [
@@ -770,7 +770,7 @@ public class HttpSecurityEndToEndTests
         CliTestCertificates.WritePemPair(cert, certPath, keyPath);
         var tokenFile = workspace.File("token.txt");
         const string token = "tls13-token-0123456789abcdef";
-        File.WriteAllText(tokenFile, token);
+        CliTestProcess.WriteSecretFile(tokenFile, token);
         var port = CliTestProcess.FreePort();
         var baseUrl = $"https://127.0.0.1:{port}";
         using var process = CliTestProcess.Start(workspace.Path, [

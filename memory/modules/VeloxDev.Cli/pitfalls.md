@@ -71,3 +71,7 @@ worker 退出时 `TaskWorkerClient` 的读取可能抛 `IOException`；`TaskRegi
 ## PEM 全链与证书热加载
 
 `ReloadingCertificateProvider` 读取 PEM 中所有 `CERTIFICATE` 块，叶证书由 `CreateFromPemFile` 取，其余非自签去重进链；PKCS#12 取带私钥者为叶，其余非自签去重进链。Kestrel 的 `ServerCertificateSelector` 不携带 `ServerCertificateChain`，`TaskMcpHost` 使用静态 `ServerCertificate`/`ServerCertificateChain`，证书文件时间戳变化（`WaitForChangeAsync` 200ms 轮询）时重建 `WebApplication` 重启 HTTPS 监听器；`TaskStore`、`TaskRegistry` 与审计对象在循环外保留，MCP 会话断开重连。测试证书缺 SKI/AKI 时 Windows 的 `SslStream` 不发送中间证书（实测观察，构造测试证书时带上扩展）。
+
+## 测试密钥文件与证书的平台差异
+
+`SecretFiles.EnsurePrivate`（`HttpSecurity.cs`）在非 Windows 上拒绝组/其他用户可读的 token/credentials 文件：strict 抛 `CliUsageException`（服务起不来），非 strict 只警告。测试写这类文件用 `CliTestProcess.WriteSecretFile` 设成 0600。`CliTestCertificates` 的测试证书在 macOS 不能用 `X509KeyStorageFlags.EphemeralKeySet`（`PlatformNotSupportedException`），按 OS 选标志（macOS 去掉该位）。
