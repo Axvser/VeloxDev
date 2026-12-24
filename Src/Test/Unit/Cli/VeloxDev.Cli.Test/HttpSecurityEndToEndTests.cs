@@ -762,6 +762,10 @@ public class HttpSecurityEndToEndTests
     [TestMethod]
     public async Task TlsMinimumVersionRejectsOlderProtocols()
     {
+        // macOS 的 SslStream 走 AppleCrypto/SecureTransport，最高 TLS 1.2，TLS 1.3 握不上手。
+        if (OperatingSystem.IsMacOS())
+            Assert.Inconclusive("The macOS TLS stack does not support TLS 1.3.");
+
         using var workspace = new TempCliWorkspace();
         using var ca = CliTestCertificates.CreateCa();
         using var cert = CliTestCertificates.CreateServerCertificate(ca);
