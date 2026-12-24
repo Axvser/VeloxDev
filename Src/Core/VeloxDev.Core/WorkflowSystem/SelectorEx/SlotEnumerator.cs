@@ -527,6 +527,16 @@ public partial class SlotEnumerator<TSlot> : IConditionalSlotProvider<TSlot>, IC
     private void ApplyDetachedState(SelectorState state)
     {
         FlushDeferredRemovals();
+
+        // 节点还没入树时换选择器，父节点的 Slots 不会自己清掉旧条目的插槽；不摘干净就会在上树后与新插槽并存。
+        var currentSlots = new HashSet<ISlotComponent>(
+            Items.Select(item => (ISlotComponent)item.Slot));
+        foreach (var slot in currentSlots)
+        {
+            Parent?.Slots.Remove(slot);
+            if (ReferenceEquals(slot.Parent, Parent)) slot.Parent = null;
+        }
+
         // Set SelectorType BEFORE SelectorTypeName: consumers that refresh derived values
         // (e.g. EnumType/EnumValues) listen to SelectorTypeName, so the type must already be
         // the new value by the time that notification fires, or they read a stale type.

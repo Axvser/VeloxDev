@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Demo.ViewModels;
 using VeloxDev.WorkflowSystem;
@@ -177,5 +178,68 @@ public class WorkflowForkDemoTests
         Assert.AreEqual(original.InputSlot.Channel, clone.InputSlot.Channel);
         foreach (var item in original.OutputSlots.Items)
             Assert.IsNotNull(clone.GetSlotForValue(item.Value!));
+    }
+
+    [TestMethod]
+    public void Fork_ClonesEnumSelectorLinks_OnTheSlotsTheCopyExposes()
+    {
+        using var session = HeadlessDemo.Create();
+        var tree = session.Tree;
+        var original = tree.Nodes.OfType<EnumSelectorNodeViewModel>().Single(n => n.Title == "Enum Selector");
+        var selected = new List<INodeComponent> { original };
+        foreach (var item in original.OutputSlots.Items)
+        {
+            foreach (var target in item.Slot.Targets)
+                if (target.Parent is { } node && !selected.Contains(node)) selected.Add(node);
+        }
+        foreach (var source in original.InputSlot.Sources)
+            if (source.Parent is { } node && !selected.Contains(node)) selected.Add(node);
+
+        var result = tree.SelectGroup(selected).Fork(new Offset(80, 80));
+
+        var clone = result.Nodes.OfType<EnumSelectorNodeViewModel>().Single(n => n.Title == original.Title && !ReferenceEquals(n, original));
+        Assert.AreEqual(original.OutputSlots.Count, clone.OutputSlots.Count);
+        Assert.AreEqual(original.Slots.Count, clone.Slots.Count);
+        foreach (var item in clone.OutputSlots.Items)
+        {
+            var slot = item.Slot;
+            Assert.IsTrue(clone.Slots.Any(s => ReferenceEquals(s, slot)), "the enumerator slot must be the node's slot");
+            Assert.AreEqual(1, slot.Targets.Count, "the copied link must attach to the enumerator slot");
+            Assert.IsTrue(result.Nodes.Any(n => ReferenceEquals(n, slot.Targets[0].Parent)), "the link must reach a copy");
+        }
+        Assert.AreEqual(original.OutputSlots.Count, result.Links.Count(l => ReferenceEquals(l.Sender?.Parent, clone)));
+        Assert.AreEqual(1, clone.InputSlot.Sources.Count);
+        Assert.IsTrue(result.Nodes.Any(n => ReferenceEquals(n, clone.InputSlot.Sources[0].Parent)));
+    }
+
+    [TestMethod]
+    public void DetachedSelectorSwitch_LeavesNoStaleSlots_AndFullForkStaysInternal()
+    {
+        using var session = HeadlessDemo.Create();
+        var tree = session.Tree;
+        var original = tree.Nodes.OfType<EnumSelectorNodeViewModel>().Single(n => n.Title == "Source Selector");
+        Assert.AreEqual(original.OutputSlots.Count + 1, original.Slots.Count, "detached selector switch must drop the constructor slots");
+
+        var before = tree.Nodes.ToList();
+        var beforeLinks = tree.Links.ToList();
+        var result = tree.SelectGroup(before).Fork(new Offset(80, 80));
+        var clones = new HashSet<INodeComponent>(result.Nodes);
+        var copiedLinks = tree.Links.Where(link => !beforeLinks.Contains(link)).ToList();
+
+        Assert.AreEqual(before.Count, result.Nodes.Count);
+        Assert.AreEqual(beforeLinks.Count, copiedLinks.Count);
+        foreach (var link in copiedLinks)
+        {
+            Assert.IsTrue(clones.Contains(link.Sender!.Parent!), "a copied link's sender must be a copied node");
+            Assert.IsTrue(clones.Contains(link.Receiver!.Parent!), "a copied link's receiver must be a copied node");
+        }
+
+        var clone = result.Nodes.OfType<EnumSelectorNodeViewModel>().Single(n => n.Title == original.Title && !ReferenceEquals(n, original));
+        foreach (var item in clone.OutputSlots.Items)
+        {
+            Assert.IsTrue(clone.Slots.Any(s => ReferenceEquals(s, item.Slot)), "the enumerator slot must be the node's slot");
+            Assert.AreEqual(1, item.Slot.Targets.Count, "each selector branch must reach one copied node");
+            Assert.IsTrue(clones.Contains(item.Slot.Targets[0].Parent!), "the branch target must be a copied node");
+        }
     }
 }
