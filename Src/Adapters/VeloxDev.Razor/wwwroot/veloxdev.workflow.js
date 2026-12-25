@@ -58,7 +58,7 @@ window.veloxdevWorkflow = (() => {
     }
 
     // Converts a viewport (client) point into a surface's canvas-local space — the space the link
-    // views publish their curves in and the slot anchors live in. Mirrors linkEndsFromSlotElements'
+    // views publish their curves in and the slot anchors live in. Mirrors measureSlotCenters's
     // measurement (client − canvas rect − content-wrapper offset); the content wrapper is a plain
     // translate, so no scale factor applies. Returns null when the surface is not in the DOM.
     function toCanvasLocal(scrollerId, clientX, clientY) {
@@ -404,7 +404,6 @@ window.veloxdevWorkflow = (() => {
     // element — the full demo cuts its comet out of the curve by arc length — marks none of them,
     // so this pass can never overwrite a geometry .NET owns.
     const LINK_CURVE_ATTR = 'data-veloxdev-link-curve';
-    const LINK_PULL_MIN = 40;
 
     // The on-screen box to measure for a slot: prefer the actual glyph (<svg.veloxdev-wf-slot-svg>)
     // inside the stamped wrapper, so link endpoints sit on the drawing's center and not on the wrapper
@@ -414,6 +413,32 @@ window.veloxdevWorkflow = (() => {
         if (!el) return null;
         const glyph = el.querySelector('.veloxdev-wf-slot-svg');
         return glyph ? glyph.getBoundingClientRect() : el.getBoundingClientRect();
+    }
+
+    // Measures every stamped slot center inside hostEl as canvas-local coordinates and returns
+    // [[slotId, "x", "y"], ...] (the shape OnSlotLayoutBatch / OnNodeDrag consume). Measurement is
+    // the only slot-geometry work left in JS; anchors and link curves are decided in C# Core.
+    function measureSlotCenters(hostEl) {
+        if (!hostEl) return null;
+        const canvasEl = hostEl.closest('.veloxdev-wf-canvas');
+        if (!canvasEl) return null;
+        const canvasRect = canvasEl.getBoundingClientRect();
+        const contentEl = canvasEl.querySelector('.veloxdev-wf-canvas-content');
+        const contentX = contentEl ? contentEl.offsetLeft : 0;
+        const contentY = contentEl ? contentEl.offsetTop : 0;
+        const seen = Object.create(null);
+        hostEl.querySelectorAll('[data-veloxdev-slot-id]').forEach(function (el) {
+            const id = el.getAttribute('data-veloxdev-slot-id');
+            if (!id) return;
+            const r = glyphRect(el);
+            if (!r || (r.width <= 0 && r.height <= 0)) return;
+            const cx = ((r.left + r.width / 2) - canvasRect.left - contentX).toFixed(2);
+            const cy = ((r.top + r.height / 2) - canvasRect.top - contentY).toFixed(2);
+            seen[id] = [id, cx, cy];
+        });
+        const batch = [];
+        for (const id in seen) batch.push(seen[id]);
+        return batch.length ? batch : null;
     }
 
     // Resolves a link's live curve elements by its stamped data-veloxdev-link-id. Marked views expose
@@ -428,86 +453,20 @@ window.veloxdevWorkflow = (() => {
         return marked.length ? marked : svg.querySelectorAll('path:not(.wf-flow-halo):not(.wf-flow-comet)');
     }
 
-    // Measures one link's endpoints from the LIVE slot elements using the same formula as
-    // initSlotLayout's measure() (element center relative to the canvas, minus the content-wrapper
-    // translate). Returns null when an endpoint has no measurable slot DOM yet (virtual-gesture
-    // receiver, virtualized node, fresh mount) — .NET owns those links until a real measurement lands.
-    function linkEndsFromSlotElements(host, senderSlotId, receiverSlotId) {
-        if (!host || !senderSlotId || !receiverSlotId) return null;
-        const canvasEl = host.querySelector('.veloxdev-wf-canvas');
-        if (!canvasEl) return null;
-        const sEl = canvasEl.querySelector('[data-veloxdev-slot-id="' + senderSlotId + '"]');
-        const rEl = canvasEl.querySelector('[data-veloxdev-slot-id="' + receiverSlotId + '"]');
-        if (!sEl || !rEl) return null;
-        const sr = glyphRect(sEl);
-        const rr = glyphRect(rEl);
-        if (!sr || !rr || sr.width <= 0 || sr.height <= 0 || rr.width <= 0 || rr.height <= 0) return null;
-        const rect = canvasEl.getBoundingClientRect();
-        const contentEl = canvasEl.querySelector('.veloxdev-wf-canvas-content');
-        const contentX = contentEl ? contentEl.offsetLeft : 0;
-        const contentY = contentEl ? contentEl.offsetTop : 0;
-        const sx = (sr.left + sr.width / 2) - rect.left - contentX;
-        const sy = (sr.top + sr.height / 2) - rect.top - contentY;
-        const ex = (rr.left + rr.width / 2) - rect.left - contentX;
-        const ey = (rr.top + rr.height / 2) - rect.top - contentY;
-        if (!isFinite(sx) || !isFinite(sy) || !isFinite(ex) || !isFinite(ey)) return null;
-
-        // LinkCurve.PortOutward: a port leaves along the edge of its own node it sits nearest.
-        // Either end without a node → the house rule (start +x, end −x), same as LinkCurvePoints.
-        const n1 = portNormal(sEl);
-        const n2 = portNormal(rEl);
-        if (!n1 || !n2) {
-            return { sx: sx, sy: sy, ex: ex, ey: ey, n1x: 1, n1y: 0, n2x: -1, n2y: 0 };
-        }
-
-        return { sx: sx, sy: sy, ex: ex, ey: ey, n1x: n1.x, n1y: n1.y, n2x: n2.x, n2y: n2.y };
-    }
-
-    // The outward normal of the node edge the port sits nearest, measured from the LIVE DOM boxes
-    // (node wrapper center vs slot glyph center). Normalised so a wide card does not favour its
-    // horizontal edges — the same rule as LinkCurve.PortOutward. Returns null when the port has no
-    // node wrapper (placeholder ends).
-    function portNormal(slotEl) {
-        const nodeEl = slotEl.closest('.veloxdev-wf-node-drag');
-        if (!nodeEl) return null;
-        const nr = nodeEl.getBoundingClientRect();
-        const sr = glyphRect(slotEl);
-        if (!nr || !sr || nr.width <= 0 || nr.height <= 0) return null;
-        const dx = ((sr.left + sr.width / 2) - (nr.left + nr.width / 2)) / Math.max(1e-6, nr.width * 0.5);
-        const dy = ((sr.top + sr.height / 2) - (nr.top + nr.height / 2)) / Math.max(1e-6, nr.height * 0.5);
-        return Math.abs(dx) >= Math.abs(dy)
-            ? { x: dx >= 0 ? 1 : -1, y: 0 }
-            : { x: 0, y: dy >= 0 ? 1 : -1 };
-    }
-
-    // One control point pulled along its port's outward normal; zero pull for a free end (matches
-    // LinkCurve.CurvePoints / Pull).
-    function pullControl(x, y, ex, ey, nx, ny) {
-        if (nx === 0 && ny === 0) return { x: x, y: y };
-        const gap = Math.abs(nx !== 0 ? ex - x : ey - y);
-        const pull = Math.max(LINK_PULL_MIN, gap * 0.5);
-        return { x: x + nx * pull, y: y + ny * pull };
-    }
-
-    function curveControlPoints(e) {
-        const c1 = pullControl(e.sx, e.sy, e.ex, e.ey, e.n1x, e.n1y);
-        const c2 = pullControl(e.ex, e.ey, e.sx, e.sy, e.n2x, e.n2y);
-        return [e.sx, e.sy, c1.x, c1.y, c2.x, c2.y, e.ex, e.ey];
-    }
-
-    // The trimmed demo's link path: the four control points, F1 like LinkView.BuildCurve.
-    function cubicPathFromEnds(e) {
-        const p = curveControlPoints(e);
+    // Control points -> SVG path strings. Core LinkCurve.LinkCurvePoints owns the control points;
+    // JS only serializes them (cubic for marked views, 128-point polyline for the full demo).
+    function cubicPathFromPoints(p) {
         return 'M ' + p[0].toFixed(1) + ',' + p[1].toFixed(1) +
             ' C ' + p[2].toFixed(1) + ',' + p[3].toFixed(1) +
             ' ' + p[4].toFixed(1) + ',' + p[5].toFixed(1) +
             ' ' + p[6].toFixed(1) + ',' + p[7].toFixed(1);
     }
 
-    // The full demo's body path: LinkCurve.Sample's 128-point polyline, in the same 0.#### form.
     const LINK_SAMPLE_COUNT = 128;
-    function polylinePathFromEnds(e) {
-        const p = curveControlPoints(e);
+    // Newest backend packet per linkId; the drag MutationObserver re-applies this authoritative
+    // geometry after a late Blazor render, instead of a possibly older drag-frame capture.
+    const latestLinkPackets = {};
+    function polylinePathFromPoints(p) {
         const parts = new Array(LINK_SAMPLE_COUNT);
         for (let i = 0; i < LINK_SAMPLE_COUNT; i++) {
             const t = i / (LINK_SAMPLE_COUNT - 1);
@@ -527,80 +486,64 @@ window.veloxdevWorkflow = (() => {
         return String(Math.round(value * 10000) / 10000);
     }
 
-    // Writes one link's curve from its live endpoint boxes: marked paths (trimmed/template views)
-    // take the cubic formula, unmarked views (the full demo) take the 128-point polyline body.
-    // Comet/halo tail paths belong to flow.js and are left untouched. Returns { d, paths } or null.
-    function writeLinkCurve(svg, ends) {
-        const marked = svg.querySelectorAll('[' + LINK_CURVE_ATTR + ']');
-        const paths = marked.length ? marked : svg.querySelectorAll('path:not(.wf-flow-halo):not(.wf-flow-comet)');
-        if (!paths.length) return null;
-        const d = marked.length ? cubicPathFromEnds(ends) : polylinePathFromEnds(ends);
-        for (let k = 0; k < paths.length; k++) {
-            if (paths[k].getAttribute('d') !== d) paths[k].setAttribute('d', d);
-        }
-        // flow.js caches the path length; tell it the geometry moved so its next frame re-measures.
-        svg.dispatchEvent(new CustomEvent('veloxdev-link-geometry'));
-        return { d: d, paths: paths };
-    }
-
-    // Re-derives every link touching one node from the LIVE slot DOM while that node is dragged.
-    // Without this the link waits for the drag delta to travel to .NET and back (node MoveCommand →
-    // slot.Anchor → LinkView render), so the end attached to the moving node visibly trails. The
-    // formula is the same one a .NET render converges on, so the post-drag render is a no-op.
-    function syncLinksForNode(host, nodeEl) {
-        if (!host || !nodeEl) return null;
-        const slots = nodeEl.querySelectorAll('[data-veloxdev-slot-id]');
-        if (!slots.length) return null;
-        const slotIds = new Set();
-        for (let i = 0; i < slots.length; i++) {
-            slotIds.add(slots[i].getAttribute('data-veloxdev-slot-id'));
-        }
-
-        const touched = [];
-        const linkEls = host.querySelectorAll('[data-veloxdev-link-id]');
-        for (let i = 0; i < linkEls.length; i++) {
-            const svg = linkEls[i];
-            const senderId = svg.getAttribute('data-veloxdev-sender-slot');
-            const receiverId = svg.getAttribute('data-veloxdev-receiver-slot');
-            if (!slotIds.has(senderId) && !slotIds.has(receiverId)) continue;
-
-            const ends = linkEndsFromSlotElements(host, senderId, receiverId);
-            if (!ends) continue;
-
-            const written = writeLinkCurve(svg, ends);
-            if (!written) continue;
-            for (let k = 0; k < written.paths.length; k++) touched.push(written.paths[k]);
-        }
-
-        return touched;
-    }
-
-    // Writes every link's curve synchronously from its endpoints' CURRENT slot DOM. Runs inside
-    // applyZoomSurface immediately after applyNodeGeometry collapsed the node wrappers, so a zoom
-    // step paints nodes + links + scroll in ONE browser frame. Reading getBoundingClientRect after
-    // the geometry writes forces a synchronous layout, so the measured centers are exactly the
-    // collapsed values .NET will converge on — never a stale pre-collapse endpoint. Only links whose
-    // endpoints are materialized and measurable are stamped; the rest (.NET-owned until measured)
-    // are skipped. Returns the stamped [{linkId, d}] records for the zoom settle guard to re-assert
-    // against stale async .NET renders.
-    function applyZoomLinkCurves(host) {
-        if (!host) return null;
-        const linkEls = host.querySelectorAll('[data-veloxdev-link-id]');
-        if (!linkEls.length) return null;
+    // Applies backend-computed control-point packets: [linkId, x0,y0,x1,y1,x2,y2,x3,y3], ...
+    // Marked paths take the cubic form; unmarked full-demo paths take the 128-point polyline.
+    // Comet/halo tail paths belong to flow.js and are left untouched. Returns
+    // { stamped: [{linkId, d}], touched: [path...] }.
+    function applyLinkCurvePackets(host, packets) {
         const stamped = [];
-        for (let i = 0; i < linkEls.length; i++) {
-            const svg = linkEls[i];
-            const linkId = svg.getAttribute('data-veloxdev-link-id');
-            const ends = linkEndsFromSlotElements(
-                host,
-                svg.getAttribute('data-veloxdev-sender-slot'),
-                svg.getAttribute('data-veloxdev-receiver-slot'));
-            if (!ends) continue;
-            const written = writeLinkCurve(svg, ends);
-            if (!written) continue;
-            stamped.push({ linkId: linkId, d: written.d });
+        const touched = [];
+        if (!host || !packets || !packets.length) return { stamped: stamped, touched: touched };
+        for (let i = 0; i < packets.length; i++) {
+            const packet = packets[i];
+            if (!packet || packet.length < 9) continue;
+            const linkId = packet[0];
+            const p = new Array(8);
+            let finite = true;
+            for (let k = 0; k < 8; k++) {
+                const value = parseFloat(packet[k + 1]);
+                p[k] = value;
+                if (!isFinite(value)) { finite = false; break; }
+            }
+            if (!finite) continue;
+            latestLinkPackets[linkId] = packet;
+            const svg = host.querySelector('[data-veloxdev-link-id="' + linkId + '"]');
+            if (!svg) continue;
+            const marked = svg.querySelectorAll('[' + LINK_CURVE_ATTR + ']');
+            const paths = marked.length ? marked : svg.querySelectorAll('path:not(.wf-flow-halo):not(.wf-flow-comet)');
+            if (!paths.length) continue;
+            const d = marked.length ? cubicPathFromPoints(p) : polylinePathFromPoints(p);
+            let changed = false;
+            for (let k = 0; k < paths.length; k++) {
+                if (paths[k].getAttribute('d') !== d) {
+                    paths[k].setAttribute('d', d);
+                    changed = true;
+                }
+                touched.push(paths[k]);
+            }
+            if (changed) svg.dispatchEvent(new CustomEvent('veloxdev-link-geometry'));
+            stamped.push({ linkId: linkId, d: d });
         }
-        return stamped.length ? stamped : null;
+        return { stamped: stamped, touched: touched };
+    }
+
+    // Surface-level entry used by C# after slot layout, node drag and connection pointer updates:
+    // apply backend-computed link curves and refresh the live zoom stamp so settle re-asserts them.
+    function applyLinkGeometry(scrollerId, packets) {
+        const el = document.getElementById(scrollerId);
+        if (!el) return;
+        const host = el.querySelector('.veloxdev-wf-canvas-host');
+        if (!host) return;
+        const result = applyLinkCurvePackets(host, packets);
+        const z = surfaceZoomState[scrollerId];
+        if (z && z.links && result.stamped.length) {
+            const byId = {};
+            for (let i = 0; i < z.links.length; i++) byId[z.links[i].linkId] = z.links[i];
+            for (let i = 0; i < result.stamped.length; i++) byId[result.stamped[i].linkId] = result.stamped[i];
+            const merged = [];
+            for (const id in byId) merged.push(byId[id]);
+            z.links = merged;
+        }
     }
 
     // One atomic workspace-zoom step: re-translate content/grid/axis to the NEW layout offset, grow
@@ -616,10 +559,11 @@ window.veloxdevWorkflow = (() => {
     // and the scroll range must reach st.edgeX + contentW − viewport. JS owns the edge reserve, so it
     // adds it here; .NET should never pass a raw host/scroll value built from its own (lagging) edge.
     //
-    // nodeGeometry (optional, last) is a string[][] of [nodeId, collapsedLeft, collapsedTop,
-    // collapsedWidth, collapsedHeight] built by the .NET side AFTER Scale changed, so the values are
-    // already the post-collapse CSS lengths. The wrappers were found by scanning once per surface.
-    function applyZoomSurface(scrollerId, layoutX, layoutY, contentW, contentH, scrollX, scrollY, nodeGeometry) {
+    // nodeGeometry (optional) is a string[][] of [nodeId, collapsedLeft, collapsedTop, collapsedWidth,
+    // collapsedHeight] built by .NET after Scale changed; linkGeometry is a string[][] of
+    // [linkId, x0,y0,x1,y1,x2,y2,x3,y3] control points computed by Core LinkCurvePoints. JS only
+    // applies both packets; it does not derive either.
+    function applyZoomSurface(scrollerId, layoutX, layoutY, contentW, contentH, scrollX, scrollY, nodeGeometry, linkGeometry) {
         const el = document.getElementById(scrollerId);
         if (!el) return;
         const host = el.querySelector('.veloxdev-wf-canvas-host');
@@ -660,13 +604,9 @@ window.veloxdevWorkflow = (() => {
                 surfaceNodeWrappers[scrollerId] = nodeWrappers;
             }
             applyNodeGeometry(nodeWrappers, nodeGeometry);
-            // Collapse the link endpoints in this same block: read each endpoint slot's live center
-            // (getBoundingClientRect after the wrapper writes above forces the new layout) and write
-            // the curve. Without this the links wait for the async measure→.NET anchor→render
-            // round trip and paint one or more frames at the old scale under the new nodes/scroll.
-            const stampedLinks = (nodeGeometry && nodeGeometry.length)
-                ? applyZoomLinkCurves(host)
-                : null;
+            // Apply the backend-computed link curves in the same block as the node geometry/scroll.
+            const linkResult = applyLinkCurvePackets(host, linkGeometry);
+            const stampedLinks = linkResult.stamped.length ? linkResult.stamped : null;
             // Apply the effective scroll (add the edge reserve the effective value already excluded).
             el.scrollLeft = Math.max(0, edgeX + (scrollX || 0));
             el.scrollTop = Math.max(0, edgeY + (scrollY || 0));
@@ -1253,22 +1193,33 @@ window.veloxdevWorkflow = (() => {
         let dragState = null;
         let pendingDelta = null;
         let linkObserver = null;
+        let dragSeq = 0;
+        let appliedDragSeq = 0;
         const observedPaths = new WeakSet();
+        const observedPathList = [];
 
-        // The drag pass rewrites the touched links every frame from the live slot boxes. A .NET
-        // render started from an older delta can still land after such a write and put the stale
-        // path back; watching the paths we own lets us re-derive them before that frame paints.
+        // Backend-computed link packets are applied per drag frame. A .NET render started from an
+        // older delta can still land afterwards and put a stale path back; watching the paths we own
+        // re-applies the newest packet before that frame paints.
         const observeLinkPaths = function (paths) {
             if (!paths || !paths.length || typeof MutationObserver === 'undefined') return;
             if (!linkObserver) {
                 linkObserver = new MutationObserver(function () {
                     const host = nodeEl.closest('.veloxdev-wf-surface');
-                    if (host) syncLinksForNode(host, nodeEl);
+                    if (!host) return;
+                    const packets = [];
+                    for (let i = 0; i < observedPathList.length; i++) {
+                        const svg = observedPathList[i].closest('[data-veloxdev-link-id]');
+                        const id = svg ? svg.getAttribute('data-veloxdev-link-id') : null;
+                        if (id && latestLinkPackets[id]) packets.push(latestLinkPackets[id]);
+                    }
+                    if (packets.length) applyLinkCurvePackets(host, packets);
                 });
             }
             for (let i = 0; i < paths.length; i++) {
                 if (!observedPaths.has(paths[i])) {
                     observedPaths.add(paths[i]);
+                    observedPathList.push(paths[i]);
                     linkObserver.observe(paths[i], { attributes: true, attributeFilter: ['d'] });
                 }
             }
@@ -1277,11 +1228,8 @@ window.veloxdevWorkflow = (() => {
         nodeEl.addEventListener('mousedown', function (e) {
             if (e.button !== 0) return;
             if (e.target.closest('select, option, input, button, textarea, .veloxdev-wf-slot')) return;
-            // preventDefault stops the browser's default text/element selection from starting on
-            // this mousedown, so dragging a node never selects surrounding content.
             e.preventDefault();
             e.stopPropagation();
-            // Dragging is the framework's own hand: route the press first, and a refusal skips the drag.
             pressWhenAllowed(dotnetRef, nodeEl.closest('.veloxdev-wf-canvas'), e, function () {
                 dragState = { startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY };
             });
@@ -1291,15 +1239,20 @@ window.veloxdevWorkflow = (() => {
             if (!pendingDelta || !dotnetRef) return;
             const d = pendingDelta;
             pendingDelta = null;
-            dotnetRef.invokeMethodAsync('OnNodeDrag', d.dx, d.dy);
-            // Let the enclosing slot-layout behavior re-measure slots live while dragging,
-            // so links follow the node in real time (not just after the drop).
-            nodeEl.dispatchEvent(new CustomEvent('veloxdev-node-drag-move', { bubbles: true }));
-            // And redraw the links touching this node from the live slot boxes in the SAME frame:
-            // their .NET render cannot get here before the next round-trip, which is the visible
-            // one-end-trails-the-node lag.
+            const seq = ++dragSeq;
             const host = nodeEl.closest('.veloxdev-wf-surface');
-            if (host) observeLinkPaths(syncLinksForNode(host, nodeEl));
+            const slots = measureSlotCenters(nodeEl);
+            const request = dotnetRef.invokeMethodAsync('OnNodeDrag', d.dx, d.dy, slots);
+            nodeEl.dispatchEvent(new CustomEvent('veloxdev-node-drag-move', { bubbles: true }));
+            if (host) {
+                Promise.resolve(request).then(function (packets) {
+                    if (seq < appliedDragSeq) return;
+                    appliedDragSeq = seq;
+                    if (!packets || !packets.length) return;
+                    const result = applyLinkCurvePackets(host, packets);
+                    observeLinkPaths(result.touched);
+                }).catch(function () { });
+            }
         };
 
         const onMove = function (e) {
@@ -1311,9 +1264,6 @@ window.veloxdevWorkflow = (() => {
             dragState.lastY = e.clientY;
             if (dx === 0 && dy === 0) return;
 
-            // Position the element immediately (compositor-friendly); read the live style each move
-            // so an external re-render mid-drag cannot desync the tracked position. Tell .NET at
-            // most once per frame (accumulated delta).
             const curLeft = parseFloat(nodeEl.style.left) || nodeEl.offsetLeft || 0;
             const curTop = parseFloat(nodeEl.style.top) || nodeEl.offsetTop || 0;
             nodeEl.style.left = (curLeft + dx) + 'px';
@@ -1329,22 +1279,20 @@ window.veloxdevWorkflow = (() => {
         const onUp = function () {
             if (!dragState) return;
             dragState = null;
-            // Flush any not-yet-sent delta before OnNodeDragEnd so .NET's final anchor matches the
-            // DOM position (OnNodeDragEnd then syncs the wrapper to that anchor).
-            if (pendingDelta) {
-                const d = pendingDelta;
-                pendingDelta = null;
-                if (dotnetRef) dotnetRef.invokeMethodAsync('OnNodeDrag', d.dx, d.dy);
-                nodeEl.dispatchEvent(new CustomEvent('veloxdev-node-drag-move', { bubbles: true }));
-            }
+            if (pendingDelta) flushDelta();
             if (dotnetRef) dotnetRef.invokeMethodAsync('OnNodeDragEnd');
-            // Let the enclosing slot-layout behavior re-measure this node's slots now that they moved.
             nodeEl.dispatchEvent(new CustomEvent('veloxdev-node-drag-end', { bubbles: true }));
 
-            // Keep the stale-render guard a little past the drop: the last round-trip is still in
-            // flight and must not paint an older path over the final geometry.
             const host = nodeEl.closest('.veloxdev-wf-surface');
-            if (host) syncLinksForNode(host, nodeEl);
+            if (host && observedPathList.length) {
+                const packets = [];
+                for (let i = 0; i < observedPathList.length; i++) {
+                    const svg = observedPathList[i].closest('[data-veloxdev-link-id]');
+                    const id = svg ? svg.getAttribute('data-veloxdev-link-id') : null;
+                    if (id && latestLinkPackets[id]) packets.push(latestLinkPackets[id]);
+                }
+                if (packets.length) applyLinkCurvePackets(host, packets);
+            }
             if (linkObserver) {
                 setTimeout(function () {
                     if (linkObserver) { linkObserver.disconnect(); linkObserver = null; }
@@ -1460,32 +1408,8 @@ window.veloxdevWorkflow = (() => {
 
         function measure() {
             if (!dotnetRef) return;
-            const canvasEl = hostEl.closest('.veloxdev-wf-canvas');
-            if (!canvasEl) return;
-            const canvasRect = canvasEl.getBoundingClientRect();
-            const contentEl = canvasEl.querySelector('.veloxdev-wf-canvas-content');
-            const contentX = contentEl ? contentEl.offsetLeft : 0;
-            const contentY = contentEl ? contentEl.offsetTop : 0;
-            const batch = [];
-            // Slot wrappers may be double-stamped (a generic host wrapping a SlotView that already
-            // opens the connection behavior). Measure every stamped box but collapse to the LAST
-            // (innermost) one per slot id — one anchor write per slot, no duplicate link redraws.
-            const seen = Object.create(null);
-            hostEl.querySelectorAll('[data-veloxdev-slot-id]').forEach(function (el) {
-                const id = el.getAttribute('data-veloxdev-slot-id');
-                if (!id) return;
-                const r = glyphRect(el);
-                if (!r || (r.width <= 0 && r.height <= 0)) return;
-                // World coordinates relative to the canvas origin; getBoundingClientRect already
-                // accounts for the scroller offset, and we subtract the content translate so slot
-                // anchors match node anchors. Sent as strings so the .NET string[][] parameter
-                // marshals without an exception.
-                const cx = ((r.left + r.width / 2) - canvasRect.left - contentX).toFixed(2);
-                const cy = ((r.top + r.height / 2) - canvasRect.top - contentY).toFixed(2);
-                seen[id] = [id, cx, cy];
-            });
-            for (const id in seen) batch.push(seen[id]);
-            if (!batch.length) return;
+            const batch = measureSlotCenters(hostEl);
+            if (!batch || !batch.length) return;
             const key = batch.map(b => b[0] + ':' + b[1] + ',' + b[2]).join(';');
             if (key === lastKey) return;
             lastKey = key;
@@ -2050,6 +1974,7 @@ window.veloxdevWorkflow = (() => {
         scrollSurfaceBy,
         setSurfaceLayout,
         ensureCanvasSize,
+        applyLinkGeometry,
         applyZoomSurface,
         applySurfaceNavigation,
         initNodeDrag,
@@ -2082,6 +2007,7 @@ export const scrollByDelta = window.veloxdevWorkflow.scrollByDelta;
 export const scrollSurfaceBy = window.veloxdevWorkflow.scrollSurfaceBy;
 export const setSurfaceLayout = window.veloxdevWorkflow.setSurfaceLayout;
 export const ensureCanvasSize = window.veloxdevWorkflow.ensureCanvasSize;
+export const applyLinkGeometry = window.veloxdevWorkflow.applyLinkGeometry;
 export const applySurfaceNavigation = window.veloxdevWorkflow.applySurfaceNavigation;
 export const applyZoomSurface = window.veloxdevWorkflow.applyZoomSurface;
 export const initNodeDrag = window.veloxdevWorkflow.initNodeDrag;

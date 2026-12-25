@@ -47,6 +47,10 @@ public partial class WorkflowSlotLayoutBehavior : ComponentBase, IAsyncDisposabl
     [CascadingParameter]
     private WorkflowJsModuleHandle? SharedModule { get; set; }
 
+    // 表面负责把 Core 算好的连线控制点推给 JS。
+    [CascadingParameter]
+    private WorkflowSurfaceBehavior? Surface { get; set; }
+
     private ElementReference _element;
     private IJSObjectReference? _module;
     private DotNetObjectReference<WorkflowSlotLayoutBehavior>? _dotNetRef;
@@ -138,6 +142,7 @@ public partial class WorkflowSlotLayoutBehavior : ComponentBase, IAsyncDisposabl
         if (_host.Wrote)
         {
             Node.OnPropertyChanged(nameof(INodeComponent.Anchor));
+            Surface?.PushLinkGeometryForNode(Node);
         }
     }
 

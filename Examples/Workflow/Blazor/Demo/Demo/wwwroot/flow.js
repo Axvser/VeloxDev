@@ -114,7 +114,16 @@ export function register(svg, colors, thickness, litThickness) {
         entry.length = 0;
         // While offscreen the loop skips this entry; drop the tail from the old geometry so a zoom
         // that moves the link away cannot leave a frozen streak at its previous coordinates.
-        if (!entry.visible) hideComets(entry);
+        if (!entry.visible || !entry.svg.isConnected) {
+            hideComets(entry);
+            return;
+        }
+        // Redraw the tail synchronously from the new source path: the backend geometry packet has
+        // already moved the body, and waiting for the next 30fps tick would leave last frame's
+        // tail coordinates on screen for a frame.
+        if (entry.source && entry.source.isConnected) {
+            updateEntry(entry, now());
+        }
     });
     applyStyle(entry);
     observe(entry);

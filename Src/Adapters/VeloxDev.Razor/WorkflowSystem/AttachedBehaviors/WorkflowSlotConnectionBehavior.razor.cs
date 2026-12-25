@@ -41,6 +41,10 @@ public partial class WorkflowSlotConnectionBehavior : ComponentBase, IAsyncDispo
     [CascadingParameter]
     private WorkflowJsModuleHandle? SharedModule { get; set; }
 
+    // 表面负责把 Core 算好的虚拟连线控制点推给 JS。
+    [CascadingParameter]
+    private WorkflowSurfaceBehavior? Surface { get; set; }
+
     private ElementReference _element;
     private IJSObjectReference? _module;
     private DotNetObjectReference<WorkflowSlotConnectionBehavior>? _dotNetRef;
@@ -123,6 +127,7 @@ public partial class WorkflowSlotConnectionBehavior : ComponentBase, IAsyncDispo
         {
             Slot.SendConnectionCommand.Execute(null);
         }
+        Surface?.PushLinkGeometry(Tree.VirtualLink);
     }
 
     [JSInvokable]
@@ -148,6 +153,7 @@ public partial class WorkflowSlotConnectionBehavior : ComponentBase, IAsyncDispo
 
         // 拖拽中指针下的候选接收口：JS 只在按下/松手时报目标，拖动路径由锚点几何命中补上。
         Tree.StandardSetPreviewReceiver(SlotHitTestEx.HitTest(Tree, worldX, worldY));
+        Surface?.PushLinkGeometry(Tree.VirtualLink);
     }
 
     [JSInvokable]

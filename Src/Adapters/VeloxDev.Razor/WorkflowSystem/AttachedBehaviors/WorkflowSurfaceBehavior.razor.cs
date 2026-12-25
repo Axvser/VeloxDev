@@ -966,6 +966,7 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         {
             // 一次缩放事务：激活期间所有逐节点几何写入者（包装元素 SyncPosition、尺寸重渲染、树重渲染）让位 —— 下面的原子 applyZoomSurface 是该手势唯一的几何权威，浏览器不会出现中间帧把折叠节点画在旧的平移/滚动上（缩放闪烁）。
             using var _zoomScope = WorkflowGeometryScope.Zoom();
+            var previousScale = layout.Scale.Horizontal;
 
             // 整段连发只捕获一次视口中心下方的世界点 —— 滚动状态在唯一一次最终应用前不变，同一枢轴在每个复合步都成立。
             // scrollX/Y、viewportW/H、reachW/H 由 JS 滚轮处理器在连发开始时从 DOM 实时捕获（eff = DOM 滚动 − JS 边界预留）。
@@ -1006,12 +1007,15 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
             // 等待这一次原子应用，DOM（平移 + 宿主扩展 + 滚动 + 节点/连线几何）在本次连发返回前完全盖好，下一次连发的实时 DOM 读取因此是落定的最终态，绝不是半应用的中间态。
             if (_module is not null && !string.IsNullOrWhiteSpace(ScrollViewerId))
             {
+                // 连线曲线也由后端按新的折叠锚点算好控制点，JS 只负责把控制点写进 SVG。
+                var linkGeometry = BuildZoomLinkGeometry(previousScale, layout.Scale.Horizontal);
                 await _module.InvokeVoidAsync("applyZoomSurface",
                     ScrollViewerId,
                     layout.ActualOffset.Horizontal, layout.ActualOffset.Vertical,
                     contentW, contentH,
                     tx, ty,
-                    NodeZoomGeometry());
+                    NodeZoomGeometry(),
+                    linkGeometry);
             }
         }
         else
@@ -1026,6 +1030,128 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
                 layout.Scale = new Scale(next, next);
             }
         }
+    }
+
+    // 连线视图统一的控制点拉出量（模板与完整 Demo 的 LinkView 都用 40）。
+    private const double LinkPullMinimum = 40d;
+
+    // 把一组连线的几何在后端算成控制点交给 JS：每项 [linkId, x0,y0,x1,y1,x2,y2,x3,y3]。
+    // 端口方向与拉出量都由 Core LinkCurve.LinkCurvePoints 决定，JS 不再自己算曲线。
+    private static string[][]? BuildLinkGeometry(
+        IEnumerable<ILinkComponent>? links,
+        double scaleFactor,
+        IReadOnlyDictionary<ISlotComponent, (double X, double Y)>? overrides)
+    {
+        if (links is null) return null;
+
+        var packets = new List<string[]>();
+        foreach (var link in links)
+        {
+            if (link?.Sender is null || link.Receiver is null) continue;
+            if (!TryLinkEndpoint(link.Sender, scaleFactor, overrides, out var sx, out var sy)) continue;
+            if (!TryLinkEndpoint(link.Receiver, scaleFactor, overrides, out var ex, out var ey)) continue;
+
+            var points = LinkCurve.LinkCurvePoints(link, sx, sy, ex, ey, LinkPullMinimum);
+            if (points.Length < 4) continue;
+            var finite = true;
+            for (var i = 0; i < 4; i++)
+            {
+                if (!double.IsFinite(points[i].X) || !double.IsFinite(points[i].Y))
+                {
+                    finite = false;
+                    break;
+                }
+            }
+            if (!finite) continue;
+
+            packets.Add(
+            [
+                WorkflowRuntimeIds.Get(link),
+                Invariant(points[0].X), Invariant(points[0].Y),
+                Invariant(points[1].X), Invariant(points[1].Y),
+                Invariant(points[2].X), Invariant(points[2].Y),
+                Invariant(points[3].X), Invariant(points[3].Y),
+            ]);
+        }
+
+        return packets.Count == 0 ? null : packets.ToArray();
+    }
+
+    private static bool TryLinkEndpoint(
+        ISlotComponent slot, double scaleFactor,
+        IReadOnlyDictionary<ISlotComponent, (double X, double Y)>? overrides,
+        out double x, out double y)
+    {
+        if (overrides is not null && overrides.TryGetValue(slot, out var overridden))
+        {
+            x = overridden.X;
+            y = overridden.Y;
+            return double.IsFinite(x) && double.IsFinite(y);
+        }
+
+        var anchor = slot.Anchor;
+        x = anchor.Horizontal * scaleFactor;
+        y = anchor.Vertical * scaleFactor;
+        return double.IsFinite(x) && double.IsFinite(y);
+    }
+
+    private static string Invariant(double value)
+        => value.ToString("0.####", CultureInfo.InvariantCulture);
+
+    // 拖拽/插槽测量后，只重算与某个节点相连的连线；measuredSlots 覆盖被测节点的最新插槽中心。
+    internal static string[][]? BuildLinkGeometryForNode(
+        INodeComponent? node,
+        IReadOnlyDictionary<ISlotComponent, (double X, double Y)>? overrides = null)
+    {
+        if (node?.Parent?.Links is not { } links) return null;
+        var touched = new List<ILinkComponent>();
+        foreach (var link in links)
+        {
+            if (link is null) continue;
+            if (ReferenceEquals(link.Sender?.Parent, node) || ReferenceEquals(link.Receiver?.Parent, node))
+            {
+                touched.Add(link);
+            }
+        }
+        return BuildLinkGeometry(touched, 1d, overrides);
+    }
+
+    // 缩放后槽位尚未重测，先用旧画布局部锚点按 scale 比例预测新坐标。
+    private string[][]? BuildZoomLinkGeometry(double previousScale, double nextScale)
+    {
+        if (Tree?.Links is not { } links) return null;
+        var scaleFactor = previousScale > 0d && nextScale > 0d
+                          && double.IsFinite(previousScale) && double.IsFinite(nextScale)
+            ? previousScale / nextScale
+            : 1d;
+        var all = new List<ILinkComponent>();
+        foreach (var link in links)
+        {
+            if (link is not null) all.Add(link);
+        }
+        if (Tree.VirtualLink is { } virtualLink) all.Add(virtualLink);
+        return BuildLinkGeometry(all, scaleFactor, null);
+    }
+
+    internal void PushLinkGeometryForNode(INodeComponent? node)
+        => PushLinkGeometryPackets(BuildLinkGeometryForNode(node));
+
+    internal void PushLinkGeometry(ILinkComponent? link)
+    {
+        if (link is null)
+        {
+            return;
+        }
+        PushLinkGeometryPackets(BuildLinkGeometry(new List<ILinkComponent> { link }, 1d, null));
+    }
+
+    private void PushLinkGeometryPackets(string[][]? packets)
+    {
+        if (packets is null || _module is null || string.IsNullOrWhiteSpace(ScrollViewerId))
+        {
+            return;
+        }
+        _ = _module.InvokeVoidAsync("applyLinkGeometry", ScrollViewerId, packets);
     }
 
     /// <summary>

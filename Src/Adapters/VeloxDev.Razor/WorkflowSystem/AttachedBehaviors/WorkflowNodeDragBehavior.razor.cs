@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
@@ -241,11 +243,11 @@ public partial class WorkflowNodeDragBehavior : ComponentBase, IAsyncDisposable
     }
 
     [JSInvokable]
-    public void OnNodeDrag(double dx, double dy)
+    public string[][]? OnNodeDrag(double dx, double dy, string[][]? measuredSlots)
     {
         if (Node is null || (dx == 0 && dy == 0))
         {
-            return;
+            return null;
         }
 
         _isDragging = true;
@@ -261,6 +263,28 @@ public partial class WorkflowNodeDragBehavior : ComponentBase, IAsyncDisposable
                 Node.MoveCommand.Execute(offset);
             }
         }
+
+        Dictionary<ISlotComponent, (double X, double Y)>? overrides = null;
+        if (measuredSlots is { Length: > 0 })
+        {
+            overrides = new Dictionary<ISlotComponent, (double X, double Y)>();
+            foreach (var entry in measuredSlots)
+            {
+                if (entry.Length < 3) continue;
+                if (!double.TryParse(entry[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var x)
+                    || !double.TryParse(entry[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var y))
+                {
+                    continue;
+                }
+
+                if (WorkflowRuntimeIds.TryFind<ISlotComponent>(entry[0], out var slot) && slot is not null)
+                {
+                    overrides[slot] = (x, y);
+                }
+            }
+        }
+
+        return WorkflowSurfaceBehavior.BuildLinkGeometryForNode(Node, overrides);
     }
 
     [JSInvokable]
