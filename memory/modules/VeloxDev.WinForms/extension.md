@@ -29,9 +29,9 @@
 | 4 | 在 `AttachedBehaviors/` 里直接用 `Transition<T>` | `GlobalUsings.cs` 灌了命名空间，编译能过，但跨轴零引用是七家纪律 | 保持零引用；跨轴的事在宿主侧接 | `GlobalUsings.cs` |
 | 5 | 照 WPF 心智期待名字作用域 / 重名报错 | 视觉部件是递归子树顺序查找 + `Ordinal` 比较，取第一个命中，不抛不报 | 名字不重名，挂在视觉根子树里 | `WorkflowSurfaceBehavior.FindVisualNamed` |
 | 6 | 不写 `CoordinateHostName` 就以为锚点另有默认 | 默认只找最近的视觉 `Canvas`，找不到才退到树根；锚点写在该宿主的局部坐标里 | 节点/插槽显式给 `CoordinateHostName`（模板用 `PART_Canvas`） | `WorkflowSlotLayoutBehavior.ResolveCoordinateHost` |
-| 7 | 在视觉画布里用 `layout.Scale` 模拟缩放 | 视觉树要一条相机矩阵；树的 `Scale` 会被表面复位成 1 | 用 `WorkflowSurfaceBehavior` 的相机 | `ApplyCamera` |
+| 7 | 自己维护相机/平移状态来缩放 | 七家共用 `Layout.Scale` 折叠 + 滚动偏移；自造相机会让 `Anchor`/`Size`、槽锚点、连线与视口帧脱节 | 缩放写 `Layout.Scale`，平移/滚轮走 `ScrollViewer` + Core `SurfaceScrollerCore` | `ApplyLayout` / `ZoomAroundViewportCenter` |
 | 8 | 把弹层/原生控件塞进视觉子树 | 原生 HWND 浮在视觉树之上，不能被变换/裁剪 | 用 `VisualPopup`；原生控件写 `<native:…>`（`NativeElement`，`IsSnapshot` 可变换）或用 `NativeControlHost` | `VisualHost` / `NativeElement` |
-| 9 | 整个工作台都塞进 `Root`，却漏给表面根命名，或把行为挂到表面内部的部件上 | 行为挂在视觉根上，控制器以该根 `Name` 从宿主根定位表面；名字缺失时部件/输入/视口按整棵根树解析，外壳里同名 `PART_Canvas` 会先命中 | 行为挂在表面根上并给它 `x:Name`（`SurfaceName` 留空即取 `root.Name`，也可显式 `SetSurfaceName`）；坐标换算走 `SurfaceToWorld`/`WorldToSurface` | `WorkflowSurfaceBehavior.EnsureParts` / `SurfaceOrigin` |
+| 9 | 整个工作台都塞进 `Root`，却漏给表面根命名，或把行为挂到表面内部的部件上 | 行为挂在视觉根上，控制器以该根 `Name` 从宿主根定位表面；名字缺失时部件/输入/视口按整棵根树解析，外壳里同名 `PART_Canvas` 会先命中 | 行为挂在表面根上并给它 `x:Name`（`SurfaceName` 留空即取 `root.Name`，也可显式 `SetSurfaceName`）；坐标换算走 `SurfaceToWorld`/`WorldToSurface`（内部 `PointFromSurface`/`PointToSurface`） | `WorkflowSurfaceBehavior.EnsureParts` |
 | 10 | 用 `WorkflowSlotLayoutBehavior` 却没在节点视图被池回收后清订阅 | 视图 `Dispose` 不会走 `Ensure(false)`；仅靠 `Ensure` 会泄漏 `LayoutUpdated` 订阅 | 状态实现 `IVisualHostBehavior`，随 `VisualElement.Dispose` 的 `DetachHostBehaviors` 退订 | `WorkflowSlotLayoutBehavior.SlotState` |
 
 ## 三、步骤清单

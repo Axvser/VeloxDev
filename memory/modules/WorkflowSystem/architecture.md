@@ -58,13 +58,14 @@
 
 ### 一个反直觉点：`Anchor` / `Size` 的 getter 返回的是「折叠后的临时对象」
 
-`NodeDefaultViewModel.Anchor` 的 getter 是 `anchor.Collapse(Parent?.Layout?.Scale)`（`Templates/ViewModels/NodeDefaultViewModel.cs` 的 `Anchor` getter），字段里存的是**世界坐标原值**；`StandardSetAnchor` 上方注释明确「in-place mutation of the returned value would write to a discarded copy. All mutations must go through the property setters, which store the ORIGINAL world value.」（`StandardEx/WorkflowNodeEx.cs`）。`node.Anchor.Horizontal = 5;` 对返回值的原地赋值**全部丢失**。`StandardMove` 按同一语义写：`world' = (collapsed + offset) * scale`。读世界值用 `node.GetWorldAnchor()` / `GetWorldSize()`（`Anchor/Size.Expand(scale)`），`Collapse` 与 `Expand` 严格互逆（null/1/0 缩放返回原实例）。
+`NodeDefaultViewModel.Anchor` 的 getter 是 `anchor.Collapse(Parent?.Layout?.Scale)`（`Templates/ViewModels/NodeDefaultViewModel.cs` 的 `Anchor` getter），字段里存的是**世界坐标原值**；`StandardSetAnchor` 上方注释明确「in-place mutation of the returned value would write to a discarded copy. All mutations must go through the property setters, which store the ORIGINAL world value.」（`StandardEx/WorkflowNodeEx.cs`）。`node.Anchor.Horizontal = 5;` 对返回值的原地赋值**全部丢失**。`Size` getter 同形（`size.Collapse(Parent?.Layout?.Scale)`），setter 同样直存世界尺寸。`StandardMove` 按同一语义写：`world' = (collapsed + offset) * scale`。读世界值用 `node.GetWorldAnchor()` / `GetWorldSize()`（`Anchor/Size.Expand(scale)`），`Collapse` 与 `Expand` 严格互逆（null/1/0 缩放返回原实例）。
 
-**写侧两个命令收的不是同一个帧**（`Scale ≠ 1` 时显形）：
+**写侧命令收的不是同一个帧**（`Scale ≠ 1` 时显形）：
 
 | 入口 | 收什么帧 | 依据 |
 |---|---|---|
 | `SetAnchorCommand` | **世界**帧，原样存 | `StandardEx/WorkflowNodeEx.cs` 的 `StandardSetAnchor` |
+| `SetSizeCommand` | **世界**帧，原样存 | `StandardEx/WorkflowNodeEx.cs` 的 `StandardSetSize`（`component.Size = new Size(size.Width, size.Height)`） |
 | `MoveCommand` | **视图**增量，内部乘 `Scale` | `StandardEx/WorkflowNodeEx.cs` 的 `StandardMove`（`Anchor.Expand`） |
 
 ⇒ 把节点的位置**报出去**（Agent 工具面、宿主、外层 API）用 `WorkflowNodeEx.GetWorldAnchor` / `GetWorldSize`（即 `Expand`）回到世界帧；渲染与空间索引留在折叠帧。`WorkflowSurfaceMath` 的 `ToCanvasLocal*` 是 `scroll − ActualOffset` 的画布局部帧，`WorldAtViewportCenter` 返回世界帧。非 1 缩放的读/写往返钉在 `NodeGeometryToolTests`（`MoveNode_LandsWhereADragWould_AtANonUnitScale` 等）与 `AnchorSizeCollapseTests`。
@@ -195,6 +196,9 @@ TreeHelper.MarkDirty() → 10fps Tickable tick（tick 线程只判脏）     Tem
 - `SpatialGridHashMap.CollectInto` 是 `Query` 的非迭代器同序遍历；两者共用 `_queryScratch`，同一次调用内不要交叉再发起查询。
 - **查询之前索引必须补齐**：`SpatialGridHashMap.Query` 先跑 `EnsureIndexed()`：补上重入守卫延后的 `ResyncGrid`，并给边界为空的条目（视图未测量、登记了但不在任何格子里）再读一次 `Bounds`，变成有限值就补进网格。不补的后果是永久性的——那类条目任何查询都碰不到，移动视口救不回来。`WorkflowSpatialManager.CollectAgentBounds` 也在查询前补一次 `RetryPendingLinks()`。
 - 重入守卫、bounds 空/脏态、resync：`GUI/Virtualization/SpatialGridHashMap.cs` 的 `_unindexed` / `_boundsDirty` / `OnItemPropertyChanged` / `EnsureIndexed` / `ResyncGrid`；`WorkflowSpatialEx.cs` 的 `VirtualizeStates` / `Insets` 表。
+- `SpatialGridHashMap.InvalidateBounds` 只置脏位，`Bounds` 读取时才重算并集；连续移动/缩放 N 项只在读取时做一次并集计算。回归：`SpatialGridHashMapTests.Bounds_AfterItemMoves_Updates`。
+- 多选组拖动 `Examples/Workflow/Common/Lib/ViewModels/Workflow/NodeSelectionViewModel.cs` 在按下组框时建一次 `NodeGroup`，拖动期间复用并直接读它的当前边界刷新选择框，松手或选区变化时清空缓存。
+- 热路径几何读写走 `WorkflowNodeEx.ReadWorldAnchor`/`ReadViewGeometry`：`NodeDefaultViewModel` 直接暴露已存世界字段，`NodeBoundsProvider`、`NodeGroup.Bounds/Move`、`StandardMove`/`ComputePlacement` 与 `GetWorldAnchor/GetWorldSize` 在非单位 Scale 下不创建 `Collapse`/`Expand` 临时 `Anchor`/`Size`。回归：`NodeGroupTests.Move_AndBounds_AtNonUnitScale_StayWithinPerNodeAllocationBudget`、`NodeSelection_GroupFrameDrag_ReusesTheGroupAcrossFlushes`。
 - 视口修正 `RulerBand` → `SetVirtualizeInset`（`WorkflowSpatialEx.cs` 的 `SetVirtualizeInset`）：只影响 `Virtualize` 内部的查询膨胀，不动权威的 `Viewport`。
 - **视图系统**：契约在 `Interfaces/WorkflowSystem/ViewHosting/`，通用流程在 `WorkflowSystem/ViewHosting/`（`ViewHostCore` / `ViewPoolCore` / `ViewSourcePipelineCore`）；WPF / Avalonia / WinUI / MAUI / Jalium / WinForms 各自实现各层并由 `ViewSourcePipeline` 闭合，入口是 `ViewPool` 附着属性。Razor 是 renderer-native 例外。见 [view-hosting.md](view-hosting.md)。
 

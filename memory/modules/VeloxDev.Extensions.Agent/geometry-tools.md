@@ -8,12 +8,14 @@
 
 | | 人类拖拽 | Agent 工具 |
 |---|---|---|
-| 派发命令 | `MoveCommand` + `Offset` 增量（七家适配器的 `WorkflowNodeDragBehavior`，如 WPF `WorkflowSystem/AttachedBehaviors/WorkflowNodeDragBehavior.cs` 的 `OnMouseMove`） | `WorkflowAgentToolkit.MoveNode` 同样派发 `MoveCommand`（世界位移），不用 `SetAnchorCommand` + 自算绝对锚点 |
+| 派发命令 | `MoveCommand` + `Offset` 增量（七家适配器的 `WorkflowNodeDragBehavior`，如 WPF `Src/Adapters/VeloxDev.WPF/WorkflowSystem/AttachedBehaviors/WorkflowNodeDragBehavior.cs` 的 `OnMouseMove`） | `WorkflowAgentToolkit.MoveNode` 同样派发 `MoveCommand`（视图空间增量），不用 `SetAnchorCommand` + 自算绝对锚点 |
 | 增量语义 | 视图空间增量，由 `StandardMove` 按 `Scale` 换算 | 同左 |
 
 **`node.Anchor` getter 返回被画布 `Scale` 坍缩过的值**（`NodeDefaultViewModel.Anchor` getter → `Anchor.Collapse`），setter 把入参当世界坐标直接存。`new Anchor(node.Anchor.H + dx, …)` 再交给 `SetAnchorCommand` 是读-改-写陷阱：画布非 1:1 时落点偏移，缩放越小偏差越大。`Anchor.Collapse` 只缩 H/V、保留 `Layer`，读 `Layer` 安全。
 
 ⇒ 相对移动用 `MoveCommand(new Offset(dx,dy))`：与拖拽同一代码路径，缩放换算、`Layer` 保留、`MarkDirty()` 自动继承。回归测试 `NodeGeometryToolTests.MoveNode_LandsWhereADragWould_AtANonUnitScale`（两个节点、`Scale = 0.5`、一个用工具移、一个直接 `MoveCommand`，断言世界位移相等）。
+
+**其余写入口收的都是世界帧**：`SetNodePosition` 的 `left/top` 交给 `SetAnchorCommand`；`ResizeNode` 的 `width/height` 交给 `SetSizeCommand`（新 `Size(width, height)`，先与 `GetWorldSize()` 判等，相同则直接返回）；`CreateNode` 的 `left/top/width/height` 也按世界坐标用，避让重叠时先把候选矩形 `Collapse(scale)` 成折叠帧去 `QueryNodes`，再与命中节点的 `GetWorldAnchor()`/`GetWorldSize()` 在世界帧比较（`WorkflowAgentToolkit.StateAndCommands.cs` 的 `CreateNode`）。
 
 ## 二、`SetNodePosition` 的层：省略 ≠ 置零
 
