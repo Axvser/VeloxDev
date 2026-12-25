@@ -32,14 +32,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Repository variable ALLOW_MACOS_RUNNER gates every macOS leg. The hosted macOS runners sit in
+  # the queue long enough for GitHub to cancel a job after 15 minutes; keeping them out of the
+  # matrix while the flag is unset or false stops a queued macOS job from failing the whole run.
+  platforms:
+    name: Select test platforms
+    runs-on: ubuntu-latest
+    outputs:
+      os: ${{ steps.list.outputs.os }}
+    steps:
+      - id: list
+        shell: bash
+        run: |
+          if [ "${{ vars.ALLOW_MACOS_RUNNER }}" = "true" ]; then
+            echo 'os=["windows-latest","ubuntu-latest","macos-latest"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'os=["windows-latest","ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+          fi
+
   unit:
+    needs: platforms
     name: Core + industrial (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(needs.platforms.outputs.os) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -119,13 +138,14 @@ jobs:
         run: dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory!=Soak"
 
   cli:
+    needs: platforms
     name: CLI (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(needs.platforms.outputs.os) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
