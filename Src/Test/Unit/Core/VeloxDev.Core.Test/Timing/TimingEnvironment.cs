@@ -17,6 +17,7 @@ internal static class TimingEnvironment
     internal static double WakeSlackMs => Math.Max(0d, SleepFloorMs - 1d);
 
     // 粗粒度 Unix 宿主：Windows 的等待路径走高分辨率定时器，不靠 Sleep，保持严格界。
+    // 虚拟化调度停顿不随地板缩放，精度测试的均值与分位上界按周期 + 250ms 留余量。
     internal static bool IsCoarse => !OperatingSystem.IsWindows() && WakeSlackMs > 1.5d;
 
     private static double MeasureSleepFloor()

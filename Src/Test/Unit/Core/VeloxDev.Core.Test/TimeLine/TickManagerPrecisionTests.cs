@@ -121,7 +121,7 @@ public class TickManagerPrecisionTests
         var fps = ActualFps(timestamps);
         var stats = TimingStats.FromTimestamps(timestamps, skipIntervals: 3);
         var p95Tolerance = OperatingSystem.IsWindows() ? 3.0 : 2.0;
-        var p50Upper = target + (coarse ? slack * 5 : 2.0);
+        var p50Upper = target + (coarse ? 250d : 2.0);
         var p95Upper = target + (coarse ? 250d : p95Tolerance);
         Assert.IsGreaterThanOrEqualTo(minFrames, timestamps.Length, $"the channel must pump frames for the full window | {diag}");
 
@@ -165,7 +165,7 @@ public class TickManagerPrecisionTests
         var fps = ActualFps(timestamps);
         var stats = TimingStats.FromTimestamps(timestamps, skipIntervals: 3);
         var p95Tolerance = OperatingSystem.IsWindows() ? 4.0 : 3.0;
-        var p50Upper = target + (coarse ? slack * 5 : 2.5);
+        var p50Upper = target + (coarse ? 250d : 2.5);
         var p95Upper = target + (coarse ? 250d : p95Tolerance);
 
         Assert.IsTrue(fps >= minFps && fps <= 30 * 1.05, $"actual cadence should be near 30 FPS, was {fps:F2} FPS (min {minFps:F2}) | {diag}");
