@@ -46,6 +46,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     private double _marqueeCurrentWorldX;
     private double _marqueeCurrentWorldY;
     private bool _groupDragActive;
+    private NodeGroup? _dragGroup;
     private double _lastDragX;
     private double _lastDragY;
     private bool _suppressFrameRefresh;
@@ -166,8 +167,10 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     {
         _route.ReleasePointerCapture(this);
         IsMarqueeActive = false;
+        _dragGroup = null;
         _tree.Nodes.CollectionChanged -= OnNodesChanged;
         if (_tree.Layout is INotifyPropertyChanged layout) layout.PropertyChanged -= OnLayoutPropertyChanged;
+        _dragGroup = null;
         foreach (var node in _selected) node.PropertyChanged -= OnSelectedNodePropertyChanged;
         _selected.Clear();
 
@@ -188,6 +191,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
         {
             e.Handle.PreventDefault = true;
             _groupDragActive = false;
+            _dragGroup = null;
             ClearSelection();
 
             var world = new Anchor(e.Position.Horizontal, e.Position.Vertical, 0).Expand(_tree.Layout.Scale);
@@ -214,6 +218,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
         {
             e.Handle.PreventDefault = true;
             _groupDragActive = true;
+            _dragGroup = _tree.SelectGroup(_selected, FramePadding);
             _lastDragX = e.Position.Horizontal;
             _lastDragY = e.Position.Vertical;
             _pendingGroupDx = 0d;
@@ -276,6 +281,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
             _lastDragY = e.Position.Vertical;
             FlushGroupMove();
             _groupDragActive = false;
+            _dragGroup = null;
         }
     }
 
@@ -285,6 +291,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
 
         if (_marqueeActive) CancelMarquee();
         _groupDragActive = false;
+        _dragGroup = null;
         _pendingGroupDx = 0d;
         _pendingGroupDy = 0d;
     }
@@ -393,9 +400,10 @@ public sealed partial class NodeSelectionViewModel : IDisposable
 
         _groupClock.Restart();
         _suppressFrameRefresh = true;
+        NodeGroup group;
         try
         {
-            var group = _tree.SelectGroup(_selected, FramePadding);
+            group = _dragGroup ??= _tree.SelectGroup(_selected, FramePadding);
             group.Move(new Offset(dx, dy));
         }
         finally
@@ -403,11 +411,12 @@ public sealed partial class NodeSelectionViewModel : IDisposable
             _suppressFrameRefresh = false;
         }
 
-        RefreshFrame();
+        RefreshFrame(group);
     }
 
     private void SetSelection(IEnumerable<INodeComponent> nodes)
     {
+        _dragGroup = null;
         var next = new List<INodeComponent>();
         foreach (var node in nodes)
         {
@@ -437,7 +446,15 @@ public sealed partial class NodeSelectionViewModel : IDisposable
             return;
         }
 
-        var bounds = _tree.SelectGroup(_selected, FramePadding).Bounds;
+        RefreshFrame(_tree.SelectGroup(_selected, FramePadding));
+    }
+
+    // 组拖动手里已经有刚移动完的 NodeGroup；直接读它的当前边界，不再重建哈希集合并扫描整棵树。
+    private void RefreshFrame(NodeGroup group)
+    {
+        if (_suppressFrameRefresh) return;
+
+        var bounds = group.Bounds;
         if (bounds.IsEmpty)
         {
             IsFrameVisible = false;

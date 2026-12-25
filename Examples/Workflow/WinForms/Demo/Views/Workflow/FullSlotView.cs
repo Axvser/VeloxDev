@@ -25,6 +25,13 @@ namespace Demo.Views.Workflow;
 /// </remarks>
 public sealed class FullSlotView : Easel.Visuals.VisualElement
 {
+    // 端口状态只在少数几档间变化；缓存当前档位的 GDI+ 画笔与画刷，避免缩放/流式重绘时每个端口每帧新建。
+    private DrawingPen? _ringPen;
+    private SolidBrush? _coreBrush;
+    private Color _ringColor;
+    private float _ringThickness;
+    private Color _coreColor;
+
     // 与 WPF Full 的 SlotView 同一组比例：端口再大，字形也不超过 32 设计单位。
     private const double GlyphReference = 32d;
     private const double RingRadiusRatio = 0.205d;
@@ -100,21 +107,50 @@ public sealed class FullSlotView : Easel.Visuals.VisualElement
         var coreRadius = (float)(size * CoreRadiusRatio);
 
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var ringPen = new DrawingPen(AtAlpha(color, lit), thickness);
+        var ringColor = AtAlpha(color, lit);
+        if (_ringPen is null || _ringColor != ringColor || Math.Abs(_ringThickness - thickness) > 0.001f)
+        {
+            _ringPen?.Dispose();
+            _ringPen = new DrawingPen(ringColor, thickness);
+            _ringColor = ringColor;
+            _ringThickness = thickness;
+        }
+
         graphics.DrawEllipse(
-            ringPen,
+            _ringPen,
             centerX - ringRadius,
             centerY - ringRadius,
             ringRadius * 2f,
             ringRadius * 2f);
 
-        using var coreBrush = new SolidBrush(AtAlpha(color, lit + 0.20));
+        var coreColor = AtAlpha(color, lit + 0.20);
+        if (_coreBrush is null || _coreColor != coreColor)
+        {
+            _coreBrush?.Dispose();
+            _coreBrush = new SolidBrush(coreColor);
+            _coreColor = coreColor;
+        }
+
         graphics.FillEllipse(
-            coreBrush,
+            _coreBrush,
             centerX - coreRadius,
             centerY - coreRadius,
             coreRadius * 2f,
             coreRadius * 2f);
+    }
+
+    /// <inheritdoc />
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _ringPen?.Dispose();
+            _ringPen = null;
+            _coreBrush?.Dispose();
+            _coreBrush = null;
+        }
+
+        base.Dispose(disposing);
     }
 
     // 绑定可能先于 DataContext 落值；此时仍按 StandBy 画就错了，读一次模型上的真实状态。

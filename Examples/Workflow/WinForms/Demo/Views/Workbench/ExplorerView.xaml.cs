@@ -76,7 +76,7 @@ public sealed partial class ExplorerView : WorkbenchViewBase
 
     private void BuildToolboxRows()
     {
-        ToolboxStack.Children.Clear();
+        ClearAndDispose(ToolboxStack);
         if (_toolbox is null) return;
 
         foreach (var group in _toolbox.Groups)

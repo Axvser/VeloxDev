@@ -45,7 +45,7 @@ public sealed partial class McpView : WorkbenchViewBase
         }
         else
         {
-            StatusPanel.Children.Clear();
+            ClearAndDispose(StatusPanel);
         }
     }
 
@@ -60,7 +60,7 @@ public sealed partial class McpView : WorkbenchViewBase
         }
 
         var status = helper.Mcp.Status;
-        StatusPanel.Children.Clear();
+        ClearAndDispose(StatusPanel);
         StatusPanel.Add(new TextBlock
         {
             Text = $"MCP: 存活 {status.ConnectedCount} · 错误 {status.ErrorCount} · 安装/连接 {status.WorkingCount}",

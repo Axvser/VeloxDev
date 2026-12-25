@@ -21,9 +21,32 @@ public sealed class NodeSelectionOverlay : VisualElement
     private static readonly Color FrameStroke = Color.FromArgb(0xCC, 0x4F, 0xC1, 0xFF);
     private static readonly Color MarqueeFill = Color.FromArgb(0x26, 0x4F, 0xC1, 0xFF);
 
+    [ThreadStatic] private static GraphicsPath? s_drawPath;
+    private static GraphicsPath DrawPath => s_drawPath ??= new GraphicsPath();
+
+    private readonly DrawingPen _selectedPen = new(Selected, 2f);
+    private readonly DrawingPen _framePen = new(FrameStroke, 1.5f);
+    private readonly DrawingPen _marqueePen = new(FrameStroke, 1f);
+    private readonly SolidBrush _frameFill = new(FrameFill);
+    private readonly SolidBrush _marqueeFill = new(MarqueeFill);
     private NodeSelectionViewModel? _selection;
     private TreeViewModel? _tree;
     private RectangleF _drawnBounds;
+
+    /// <inheritdoc />
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _selectedPen.Dispose();
+            _framePen.Dispose();
+            _marqueePen.Dispose();
+            _frameFill.Dispose();
+            _marqueeFill.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
 
     /// <summary>Creates the overlay.</summary>
     public NodeSelectionOverlay()
@@ -69,7 +92,6 @@ public sealed class NodeSelectionOverlay : VisualElement
 
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-        using var selectedPen = new DrawingPen(Selected, 2f);
         foreach (var node in _selection.SelectedNodes)
         {
             var anchor = node.Anchor;
@@ -79,8 +101,9 @@ public sealed class NodeSelectionOverlay : VisualElement
             var rect = new RectangleF(
                 (float)anchor.Horizontal, (float)anchor.Vertical,
                 (float)size.Width, (float)size.Height);
-            using var path = CardTheme.RoundedPath(rect, 8f);
-            graphics.DrawPath(selectedPen, path);
+            var path = DrawPath;
+            CardTheme.AppendRoundedPath(path, rect, 8f);
+            graphics.DrawPath(_selectedPen, path);
         }
 
         if (_selection.IsFrameVisible && _selection.FrameWidth > 0d && _selection.FrameHeight > 0d)
@@ -88,11 +111,10 @@ public sealed class NodeSelectionOverlay : VisualElement
             var rect = new RectangleF(
                 (float)_selection.FrameLeft, (float)_selection.FrameTop,
                 (float)_selection.FrameWidth, (float)_selection.FrameHeight);
-            using var path = CardTheme.RoundedPath(rect, 8f);
-            using var fill = new SolidBrush(FrameFill);
-            using var pen = new DrawingPen(FrameStroke, 1.5f);
-            graphics.FillPath(fill, path);
-            graphics.DrawPath(pen, path);
+            var path = DrawPath;
+            CardTheme.AppendRoundedPath(path, rect, 8f);
+            graphics.FillPath(_frameFill, path);
+            graphics.DrawPath(_framePen, path);
         }
 
         if (_selection.IsMarqueeVisible && _selection.MarqueeWidth > 0d && _selection.MarqueeHeight > 0d)
@@ -100,11 +122,10 @@ public sealed class NodeSelectionOverlay : VisualElement
             var rect = new RectangleF(
                 (float)_selection.MarqueeLeft, (float)_selection.MarqueeTop,
                 (float)_selection.MarqueeWidth, (float)_selection.MarqueeHeight);
-            using var path = CardTheme.RoundedPath(rect, 2f);
-            using var fill = new SolidBrush(MarqueeFill);
-            using var pen = new DrawingPen(FrameStroke, 1f);
-            graphics.FillPath(fill, path);
-            graphics.DrawPath(pen, path);
+            var path = DrawPath;
+            CardTheme.AppendRoundedPath(path, rect, 2f);
+            graphics.FillPath(_marqueeFill, path);
+            graphics.DrawPath(_marqueePen, path);
         }
     }
 

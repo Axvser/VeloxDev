@@ -36,6 +36,9 @@ public sealed class NodeGroup
     /// <summary>The number of selected nodes.</summary>
     public int Count => _nodes.Length;
 
+    // 组内节点在选择时已去重；移动与边界读取直接遍历快照，不再每帧构造临时集合。
+    internal INodeComponent[] RawNodes => _nodes;
+
     /// <summary>The canvas-local margin expanded around the nodes' content bounds, fixed when the group was created.</summary>
     public double Margin { get; }
 
@@ -98,7 +101,31 @@ public sealed class NodeGroup
     }
 
     internal bool TryGetContentBounds(out double minX, out double minY, out double maxX, out double maxY)
-        => TryGetContentBounds(CollectAttachedWithGeometry(), out minX, out minY, out maxX, out maxY);
+    {
+        minX = double.PositiveInfinity;
+        minY = double.PositiveInfinity;
+        maxX = double.NegativeInfinity;
+        maxY = double.NegativeInfinity;
+        var found = false;
+        foreach (var node in _nodes)
+        {
+            if (node is null || node.Parent != Tree) continue;
+
+            WorkflowNodeEx.ReadViewGeometry(node, out var horizontal, out var vertical, out var width, out var height);
+            if (!IsFinite(horizontal) || !IsFinite(vertical) || !IsFinite(width) || !IsFinite(height))
+            {
+                continue;
+            }
+
+            found = true;
+            minX = Math.Min(minX, horizontal);
+            minY = Math.Min(minY, vertical);
+            maxX = Math.Max(maxX, horizontal + width);
+            maxY = Math.Max(maxY, vertical + height);
+        }
+
+        return found;
+    }
 
     internal static bool TryGetContentBounds(
         IReadOnlyList<INodeComponent> nodes,
@@ -112,21 +139,22 @@ public sealed class NodeGroup
         maxX = double.NegativeInfinity;
         maxY = double.NegativeInfinity;
         var found = false;
-        foreach (var node in nodes)
+        for (var index = 0; index < nodes.Count; index++)
         {
-            var anchor = node.Anchor;
-            var size = node.Size;
-            if (!IsFinite(anchor.Horizontal) || !IsFinite(anchor.Vertical)
-                || !IsFinite(size.Width) || !IsFinite(size.Height))
+            var node = nodes[index];
+            if (node is null) continue;
+
+            WorkflowNodeEx.ReadViewGeometry(node, out var horizontal, out var vertical, out var width, out var height);
+            if (!IsFinite(horizontal) || !IsFinite(vertical) || !IsFinite(width) || !IsFinite(height))
             {
                 continue;
             }
 
             found = true;
-            minX = Math.Min(minX, anchor.Horizontal);
-            minY = Math.Min(minY, anchor.Vertical);
-            maxX = Math.Max(maxX, anchor.Horizontal + size.Width);
-            maxY = Math.Max(maxY, anchor.Vertical + size.Height);
+            minX = Math.Min(minX, horizontal);
+            minY = Math.Min(minY, vertical);
+            maxX = Math.Max(maxX, horizontal + width);
+            maxY = Math.Max(maxY, vertical + height);
         }
 
         return found;

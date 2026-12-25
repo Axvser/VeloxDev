@@ -90,7 +90,7 @@ public sealed partial class RunManagerView : WorkbenchViewBase
         }
 
         _rows.Clear();
-        Rows.Children.Clear();
+        ClearAndDispose(Rows);
 
         if (_catalog is not null)
         {

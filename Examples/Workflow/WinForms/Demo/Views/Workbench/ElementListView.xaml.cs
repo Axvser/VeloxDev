@@ -78,7 +78,7 @@ public sealed partial class ElementListView : WorkbenchViewBase
             _ => _catalog.Nodes,
         };
 
-        RowStack.Children.Clear();
+        ClearAndDispose(RowStack);
         foreach (var entry in entries)
         {
             RowStack.Add(CreateRow(entry));

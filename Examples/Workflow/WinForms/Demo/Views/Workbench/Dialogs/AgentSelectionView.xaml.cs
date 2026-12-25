@@ -44,8 +44,8 @@ public sealed partial class AgentSelectionView : WorkbenchViewBase
         PromptLabel.Text = prompt;
         FreeTextPromptLabel.Text = freeTextPrompt;
 
-        OptionsPanel.Children.Clear();
-        ButtonRow.Children.Clear();
+        ClearAndDispose(OptionsPanel);
+        ClearAndDispose(ButtonRow);
         _checks.Clear();
 
         if (allowMultiSelect)

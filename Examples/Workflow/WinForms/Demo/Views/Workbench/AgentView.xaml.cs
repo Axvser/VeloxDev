@@ -36,7 +36,7 @@ public sealed partial class AgentView : WorkbenchViewBase
     public void SetSession(WorkflowDemoSession? demo)
     {
         _demo = demo;
-        PermissionGroupPanel.Children.Clear();
+        ClearAndDispose(PermissionGroupPanel);
         if (demo?.Tree.GetHelper() is AgentHelper helper)
         {
             foreach (var group in AgentPermissionGroups.All)

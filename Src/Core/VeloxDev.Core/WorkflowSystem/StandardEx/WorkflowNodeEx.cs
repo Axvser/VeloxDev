@@ -66,7 +66,51 @@ public static class WorkflowNodeEx
     public static Anchor GetWorldAnchor(this INodeComponent component)
     {
         if (component is null) throw new ArgumentNullException(nameof(component));
-        return component.Anchor.Expand(component.Parent?.Layout?.Scale);
+        return component is NodeDefaultViewModel node
+            ? node.StoredAnchor
+            : component.Anchor.Expand(component.Parent?.Layout?.Scale);
+    }
+
+    // 直接读默认节点的世界字段，不在非单位 Scale 下为 Collapse/Expand 创建临时 Anchor/Size。
+    internal static void ReadWorldAnchor(
+        INodeComponent component, out double horizontal, out double vertical, out int layer)
+    {
+        if (component is NodeDefaultViewModel node)
+        {
+            horizontal = node.StoredAnchorX;
+            vertical = node.StoredAnchorY;
+            layer = node.StoredAnchorLayer;
+            return;
+        }
+
+        var world = component.GetWorldAnchor();
+        horizontal = world.Horizontal;
+        vertical = world.Vertical;
+        layer = world.Layer;
+    }
+
+    // 读出节点在折叠画布局部帧里的位置与尺寸；默认节点按字段值除以 Scale，不分配几何对象。
+    internal static void ReadViewGeometry(
+        INodeComponent component, out double horizontal, out double vertical, out double width, out double height)
+    {
+        var scale = component.Parent?.Layout?.Scale;
+        var sx = scale is null || scale.Horizontal == 0d ? 1d : 1d / scale.Horizontal;
+        var sy = scale is null || scale.Vertical == 0d ? 1d : 1d / scale.Vertical;
+        if (component is NodeDefaultViewModel node)
+        {
+            horizontal = node.StoredAnchorX * sx;
+            vertical = node.StoredAnchorY * sy;
+            width = node.StoredSizeWidth * sx;
+            height = node.StoredSizeHeight * sy;
+            return;
+        }
+
+        var anchor = component.Anchor;
+        var size = component.Size;
+        horizontal = anchor.Horizontal;
+        vertical = anchor.Vertical;
+        width = size.Width;
+        height = size.Height;
     }
 
     /// <summary>Returns the node's stored world size — the value its setter accepts — undoing the getter's scale collapse.</summary>
@@ -74,7 +118,9 @@ public static class WorkflowNodeEx
     public static Size GetWorldSize(this INodeComponent component)
     {
         if (component is null) throw new ArgumentNullException(nameof(component));
-        return component.Size.Expand(component.Parent?.Layout?.Scale);
+        return component is NodeDefaultViewModel node
+            ? node.StoredSize
+            : component.Size.Expand(component.Parent?.Layout?.Scale);
     }
 
     /// <summary>Sets the node's anchor to <paramref name="anchor"/> and notifies listeners.</summary>
@@ -168,20 +214,45 @@ public static class WorkflowNodeEx
     {
         // `horizontal`/`vertical` are a view-space (drag) delta: the collapsed anchor moves by them, then convert back
         // to world so the node visual follows the pointer exactly (world' = (collapsed + delta) * scale).
+        if (component is NodeDefaultViewModel node)
+        {
+            var scale = component.Parent?.Layout?.Scale;
+            var sx = scale is null || scale.Horizontal == 0d ? 1d : scale.Horizontal;
+            var sy = scale is null || scale.Vertical == 0d ? 1d : scale.Vertical;
+            var worldX = node.StoredAnchorX;
+            var worldY = node.StoredAnchorY;
+            var layer = node.StoredAnchorLayer;
+            return (
+                new Anchor(worldX, worldY, layer),
+                new Anchor(worldX + (horizontal * sx), worldY + (vertical * sy), layer));
+        }
+
         var view = component.Anchor;
-        var scale = component.Parent?.Layout?.Scale;
-        var world = view.Expand(scale);
+        var fallbackScale = component.Parent?.Layout?.Scale;
+        var world = view.Expand(fallbackScale);
         var from = new Anchor(world.Horizontal, world.Vertical, world.Layer);
-        var to = new Anchor(view.Horizontal + horizontal, view.Vertical + vertical, view.Layer).Expand(scale);
+        var to = new Anchor(view.Horizontal + horizontal, view.Vertical + vertical, view.Layer).Expand(fallbackScale);
         return (from, to);
     }
 
     // 没有监听者、Helper 也没有事件能力时只写模型：不造锚点副本、句柄或事件参数。
     private static void MoveModel(INodeComponent component, double horizontal, double vertical)
     {
+        if (component is NodeDefaultViewModel node)
+        {
+            var scale = component.Parent?.Layout?.Scale;
+            var sx = scale is null || scale.Horizontal == 0d ? 1d : scale.Horizontal;
+            var sy = scale is null || scale.Vertical == 0d ? 1d : scale.Vertical;
+            component.Anchor = new Anchor(
+                node.StoredAnchorX + (horizontal * sx),
+                node.StoredAnchorY + (vertical * sy),
+                node.StoredAnchorLayer);
+            return;
+        }
+
         var view = component.Anchor;
-        var scale = component.Parent?.Layout?.Scale;
-        component.Anchor = new Anchor(view.Horizontal + horizontal, view.Vertical + vertical, view.Layer).Expand(scale);
+        var fallbackScale = component.Parent?.Layout?.Scale;
+        component.Anchor = new Anchor(view.Horizontal + horizontal, view.Vertical + vertical, view.Layer).Expand(fallbackScale);
     }
 
     /// <summary>Delivers <paramref name="parameter"/> along every outgoing connection, after access validation.</summary>

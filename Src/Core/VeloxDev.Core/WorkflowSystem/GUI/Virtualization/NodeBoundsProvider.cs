@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.WorkflowSystem;
 
@@ -68,8 +69,7 @@ internal sealed class NodeBoundsProvider : ISpatialBoundsProvider, IDisposable
 
     private Viewport GetCurrentBounds()
     {
-        var h = _node.Anchor.Horizontal;
-        var v = _node.Anchor.Vertical;
+        WorkflowNodeEx.ReadViewGeometry(_node, out var h, out var v, out var width, out var height);
         // A NaN or infinite anchor means the node has no usable position.
         // Return empty bounds so the spatial grid places this in the pending
         // queue rather than indexing at NaN coordinates.
@@ -78,7 +78,7 @@ internal sealed class NodeBoundsProvider : ISpatialBoundsProvider, IDisposable
         {
             return Viewport.Empty;
         }
-        return new Viewport(h, v, _node.Size.Width, _node.Size.Height);
+        return new Viewport(h, v, width, height);
     }
 
     public void Dispose()

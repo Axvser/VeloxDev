@@ -277,14 +277,18 @@ public static class WorkflowNodeGroupEx
         }
 
         var moved = 0;
-        foreach (var node in group.CollectAttached())
+        var nodes = group.RawNodes;
+        for (var index = 0; index < nodes.Length; index++)
         {
+            var node = nodes[index];
+            if (node is null || node.Parent != group.Tree) continue;
+
+            WorkflowNodeEx.ReadWorldAnchor(node, out var beforeX, out var beforeY, out _);
             var helper = node.GetHelper();
-            var before = node.Anchor;
             if (helper is INodeDeltaMove delta) delta.MoveBy(offset.Horizontal, offset.Vertical);
             else helper.Move(offset);
-            var after = node.Anchor;
-            if (before.Horizontal != after.Horizontal || before.Vertical != after.Vertical) moved++;
+            WorkflowNodeEx.ReadWorldAnchor(node, out var afterX, out var afterY, out _);
+            if (beforeX != afterX || beforeY != afterY) moved++;
         }
 
         return moved;

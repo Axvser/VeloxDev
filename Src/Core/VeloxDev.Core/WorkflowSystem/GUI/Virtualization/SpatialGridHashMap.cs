@@ -53,8 +53,8 @@ public class SpatialGridHashMap<T>(double cellSize) : ISpatialMap<T>
 
     private void InvalidateBounds()
     {
+        // 批量移动/缩放会连续改很多项的边界；并集只在真的读 Bounds 时算一次，不随每项变化重算。
         _boundsDirty = true;
-        EnsureBounds();
     }
 
     /// <inheritdoc />

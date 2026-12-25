@@ -13,4 +13,19 @@ public class WorkbenchViewBase : UserControl
     {
         Resources.MergedDictionaries.Add(new WorkbenchTheme());
     }
+
+    /// <summary>Removes and disposes every child of a dynamically rebuilt panel.</summary>
+    protected static void ClearAndDispose(Easel.Visuals.Controls.Panel panel)
+    {
+        var children = panel.Children;
+        for (var index = children.Count - 1; index >= 0; index--)
+        {
+            var child = children[index];
+            children.Remove(child);
+            if (child is Easel.Visuals.VisualElement element)
+            {
+                element.Dispose();
+            }
+        }
+    }
 }

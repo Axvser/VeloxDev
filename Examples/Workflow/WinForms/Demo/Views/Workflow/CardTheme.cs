@@ -155,12 +155,20 @@ internal static class CardTheme
     public static GraphicsPath RoundedPath(RectangleF r, float radius, CardCorners corners = CardCorners.All)
     {
         var path = new GraphicsPath();
+        AppendRoundedPath(path, r, radius, corners);
+        return path;
+    }
 
+    // 向调用方提供的路径重填圆角矩形：逐帧绘制选中节点时复用同一枚 GraphicsPath，避免每帧每节点分配。
+    public static void AppendRoundedPath(
+        GraphicsPath path, RectangleF r, float radius, CardCorners corners = CardCorners.All)
+    {
+        path.Reset();
         var d = Math.Min(radius, Math.Min(r.Width, r.Height) * 0.5f) * 2f;
         if (d <= 0.5f || corners == CardCorners.None)
         {
             path.AddRectangle(r);
-            return path;
+            return;
         }
 
         var m = d / 2f;
@@ -200,7 +208,5 @@ internal static class CardTheme
         Corner(corners.HasFlag(CardCorners.BottomLeft), bottomLeft, leftBottom, cornerBottomLeft, r.X, r.Bottom - d, 90f);
         path.AddLine(leftBottom, leftTop);
         path.CloseFigure();
-
-        return path;
     }
 }

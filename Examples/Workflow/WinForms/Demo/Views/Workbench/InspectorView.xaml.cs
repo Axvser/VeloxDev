@@ -119,7 +119,7 @@ public sealed partial class InspectorView : WorkbenchViewBase
 
     private void RefreshCompiled()
     {
-        CompiledRows.Children.Clear();
+        ClearAndDispose(CompiledRows);
         var rows = _tree?.CompiledStructure;
         var count = rows?.Count ?? 0;
 

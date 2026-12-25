@@ -130,6 +130,58 @@ public class WorkflowForkDemoTests
     }
 
     [TestMethod]
+    public void NodeSelection_GroupFrameDrag_ReusesTheGroupAcrossFlushes()
+    {
+        using var session = HeadlessDemo.Create();
+        var tree = session.Tree;
+        tree.GetHelper().Viewport = new Viewport(0, 0, 1000, 1000);
+        var input = WorkflowInput.For(tree);
+        input.Route(PointerEventPool.RentPressed(
+            50, 50, 0, InputModifiers.Alt, null, null, MouseButton.Left, 1));
+        input.Route(PointerEventPool.RentMoved(
+            600, 300, 0, InputModifiers.Alt, null, null));
+        input.Route(PointerEventPool.RentReleased(
+            600, 300, 0, InputModifiers.None, null, null, MouseButton.Left, 1));
+
+        var selected = tree.NodeSelection.SelectedNodes.ToArray();
+        Assert.AreEqual(2, selected.Length);
+        var before = selected.Select(n => n.GetWorldAnchor()).ToArray();
+
+        void DragFrame(double x, double y)
+        {
+            input.Route(PointerEventPool.RentPressed(
+                x, y, 0, InputModifiers.None, null, null, MouseButton.Left, 1));
+            input.Route(PointerEventPool.RentMoved(
+                x + 15, y + 10, 0, InputModifiers.None, null, null));
+            Thread.Sleep(20);
+            input.Route(PointerEventPool.RentMoved(
+                x + 30, y + 20, 0, InputModifiers.None, null, null));
+            input.Route(PointerEventPool.RentReleased(
+                x + 30, y + 20, 0, InputModifiers.None, null, null, MouseButton.Left, 1));
+        }
+
+        var startX = tree.NodeSelection.FrameLeft + 2;
+        var startY = tree.NodeSelection.FrameTop + 2;
+        DragFrame(startX, startY);
+
+        for (var index = 0; index < selected.Length; index++)
+        {
+            var moved = selected[index].GetWorldAnchor();
+            Assert.AreEqual(before[index].Horizontal + 30, moved.Horizontal, 0.01);
+            Assert.AreEqual(before[index].Vertical + 20, moved.Vertical, 0.01);
+        }
+
+        // 第二次拖动从当前选中集合重新建立 NodeGroup，继续按增量移动。
+        DragFrame(tree.NodeSelection.FrameLeft + 2, tree.NodeSelection.FrameTop + 2);
+        for (var index = 0; index < selected.Length; index++)
+        {
+            var moved = selected[index].GetWorldAnchor();
+            Assert.AreEqual(before[index].Horizontal + 60, moved.Horizontal, 0.01);
+            Assert.AreEqual(before[index].Vertical + 40, moved.Vertical, 0.01);
+        }
+    }
+
+    [TestMethod]
     public void NodeSelection_PublishesFrameGeometryBeforeSelectionChanged()
     {
         using var session = HeadlessDemo.Create();

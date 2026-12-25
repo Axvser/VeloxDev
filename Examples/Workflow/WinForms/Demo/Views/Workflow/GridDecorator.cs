@@ -245,6 +245,43 @@ public sealed class GridDecorator : VisualElement, IWorkflowGridDecorator
         private readonly Color _rulerTick = ParseColor("#555555");
         private readonly Color _rulerDivider = ParseColor("#3A3D40");
         private readonly Color _surfaceBorder = Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF);
+        private SolidBrush? _surfaceBrush;
+        private SolidBrush? _rulerBackgroundBrush;
+        private SolidBrush? _rulerLabelBrush;
+        private DrawingPen? _minorPen;
+        private DrawingPen? _majorPen;
+        private DrawingPen? _axisPen;
+        private DrawingPen? _dividerPen;
+        private DrawingPen? _tickPen;
+        private DrawingPen? _rulerAxisPen;
+
+        /// <inheritdoc />
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _surfaceBrush?.Dispose();
+                _rulerBackgroundBrush?.Dispose();
+                _rulerLabelBrush?.Dispose();
+                _minorPen?.Dispose();
+                _majorPen?.Dispose();
+                _axisPen?.Dispose();
+                _dividerPen?.Dispose();
+                _tickPen?.Dispose();
+                _rulerAxisPen?.Dispose();
+                _surfaceBrush = null;
+                _rulerBackgroundBrush = null;
+                _rulerLabelBrush = null;
+                _minorPen = null;
+                _majorPen = null;
+                _axisPen = null;
+                _dividerPen = null;
+                _tickPen = null;
+                _rulerAxisPen = null;
+            }
+
+            base.Dispose(disposing);
+        }
 
         /// <inheritdoc />
         protected override void OnRender(Graphics graphics)
@@ -270,8 +307,7 @@ public sealed class GridDecorator : VisualElement, IWorkflowGridDecorator
         {
             if (owner.DrawSurface)
             {
-                using var background = new SolidBrush(_surface);
-                graphics.FillRectangle(background, 0f, 0f, width, height);
+                graphics.FillRectangle(_surfaceBrush ??= new SolidBrush(_surface), 0f, 0f, width, height);
             }
 
             var ruler = Math.Max(0d, owner.RulerBand);
@@ -283,9 +319,9 @@ public sealed class GridDecorator : VisualElement, IWorkflowGridDecorator
             var worldBottom = worldTop + height;
 
             graphics.SmoothingMode = SmoothingMode.None;
-            using var minorPen = new DrawingPen(_minor, 1f);
-            using var majorPen = new DrawingPen(_major, 1f);
-            using var axisPen = new DrawingPen(_axis, 1.2f);
+            var minorPen = _minorPen ??= new DrawingPen(_minor, 1f);
+            var majorPen = _majorPen ??= new DrawingPen(_major, 1f);
+            var axisPen = _axisPen ??= new DrawingPen(_axis, 1.2f);
 
             var firstVertical = WorkflowSurfaceMath.GridFirstLine(worldLeft, spacing);
             for (var value = firstVertical; value <= worldRight + spacing; value += spacing)
@@ -313,11 +349,11 @@ public sealed class GridDecorator : VisualElement, IWorkflowGridDecorator
             }
 
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using var rulerBrush = new SolidBrush(_rulerBackground);
-            using var dividerPen = new DrawingPen(_rulerDivider, 1f);
-            using var tickPen = new DrawingPen(_rulerTick, 1f);
-            using var axisPen = new DrawingPen(_axis, 1f);
-            using var labelBrush = new SolidBrush(_rulerLabel);
+            var rulerBrush = _rulerBackgroundBrush ??= new SolidBrush(_rulerBackground);
+            var dividerPen = _dividerPen ??= new DrawingPen(_rulerDivider, 1f);
+            var tickPen = _tickPen ??= new DrawingPen(_rulerTick, 1f);
+            var axisPen = _rulerAxisPen ??= new DrawingPen(_axis, 1f);
+            var labelBrush = _rulerLabelBrush ??= new SolidBrush(_rulerLabel);
 
             graphics.FillRectangle(rulerBrush, 0f, 0f, width, ruler);
             graphics.FillRectangle(rulerBrush, 0f, 0f, ruler, height);

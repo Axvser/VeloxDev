@@ -59,6 +59,16 @@ public sealed partial class NodeDefaultViewModel : INodeComponent, IRuntimeIdent
     [VeloxProperty] private ObservableCollection<ISlotComponent> slots = [];
     private readonly WorkflowNodeScaleTracker _scaleTracker = new();
 
+    // 热路径（空间索引、组边界、移动/缩放碰撞检测、框选）按世界帧读写时绕过 Collapse/Expand 的临时对象；
+    // 这些访问器只给同程序集的几何辅助使用。
+    internal Anchor StoredAnchor => anchor;
+    internal Size StoredSize => size;
+    internal double StoredAnchorX => anchor.Horizontal;
+    internal double StoredAnchorY => anchor.Vertical;
+    internal int StoredAnchorLayer => anchor.Layer;
+    internal double StoredSizeWidth => size.Width;
+    internal double StoredSizeHeight => size.Height;
+
     // Anchor/Size are hand-written (not [VeloxProperty]) so their getters can collapse toward the
     // world origin by the layout scale. The stored fields keep the original world values. The canvas
     // geometry is the same in both zoom modes — ViewportCenter zoom keeps the pivot under the viewport

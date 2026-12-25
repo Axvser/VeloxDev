@@ -129,6 +129,44 @@ public class NodeGroupTests
     }
 
     [TestMethod]
+    public void Move_AndBounds_AtNonUnitScale_StayWithinPerNodeAllocationBudget()
+    {
+        var tree = new TreeDefaultViewModel();
+        tree.Layout.Scale = new Scale(2, 2);
+        var nodes = new List<INodeComponent>();
+        for (var index = 0; index < 32; index++)
+        {
+            var node = new NodeDefaultViewModel
+            {
+                Anchor = new Anchor(200 + (index * 10), 400, 0),
+                Size = new Size(100, 60),
+            };
+            node.Parent = tree;
+            tree.Nodes.Add(node);
+            nodes.Add(node);
+        }
+
+        var group = tree.SelectGroup(nodes);
+        group.Move(new Offset(1, 1));
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var index = 0; index < 10; index++) group.Move(new Offset(1, 1));
+        var moveBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        before = GC.GetAllocatedBytesForCurrentThread();
+        for (var index = 0; index < 100; index++) _ = group.Bounds;
+        var boundsBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.IsTrue(
+            moveBytes / 10 <= nodes.Count * 160L,
+            $"moving 32 nodes allocated {moveBytes / 10} bytes per tick");
+        Assert.IsTrue(
+            boundsBytes <= 256,
+            $"reading group bounds 100 times allocated {boundsBytes} bytes");
+        Assert.AreEqual(111, group.Bounds.Horizontal, 0.001, "collapsed bounds follow the world move");
+    }
+
+    [TestMethod]
     public void Fork_OffsetKeepsMarginCancelled_AndUsesCanvasLocalCoordinates()
     {
         var (tree, a, b, _, _, _, _, _, _, _) = BuildThreeNodeTree();
