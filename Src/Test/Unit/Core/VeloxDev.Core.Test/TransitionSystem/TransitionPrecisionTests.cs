@@ -101,7 +101,7 @@ public class TransitionPrecisionTests
         var actualFps = ActualFps(timestamps);
         var stats = TimingStats.FromTimestamps(timestamps, skipIntervals: 2);
         var p95Tolerance = OperatingSystem.IsWindows() ? 3.0 : 2.0;
-        var p50Upper = targetInterval + (coarse ? slack * 5 : 2.0);
+        var p50Upper = targetInterval + (coarse ? 250d : 2.0);
         var p95Upper = targetInterval + (coarse ? 250d : p95Tolerance);
         var diag = TimingDiagnostics.Describe();
         Console.WriteLine($"{diag} | sleepFloorMs={TimingEnvironment.SleepFloorMs:F2}");

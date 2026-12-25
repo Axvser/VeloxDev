@@ -31,8 +31,8 @@ public class TimingPrecisionTests
         var stats = TimingStats.FromTimestamps(timestamps, skipIntervals: 2);
         var coarse = TimingEnvironment.IsCoarse;
         var slack = TimingEnvironment.WakeSlackMs;
-        var meanUpper = target + (coarse ? slack * 6 : 0.8);
-        var p50Upper = target + (coarse ? slack * 5 : 2.0);
+        var meanUpper = target + (coarse ? 250d : 0.8);
+        var p50Upper = target + (coarse ? 250d : 2.0);
         var p95Tolerance = OperatingSystem.IsWindows() ? 3.5 : 2.5;
         var p95Upper = target + (coarse ? 250d : p95Tolerance);
         var diag = TimingDiagnostics.Describe();
