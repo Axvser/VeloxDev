@@ -28,6 +28,7 @@ const MAX_CHORDS = 4;
 
 const entries = new Map();             // id -> entry
 const byElement = new WeakMap();       // svg Element -> entry
+const byTarget = new WeakMap();        // observed target Element -> entry
 let nextId = 1;
 let rafId = 0;
 let lastFrame = 0;
@@ -85,6 +86,7 @@ export function register(svg, colors, thickness, litThickness) {
         id: nextId++,
         svg,
         source: svg.querySelector('.wf-flow-source'),
+        target: null,
         halo: svg.querySelectorAll('.wf-flow-halo'),
         body: svg.querySelectorAll('.wf-flow-comet'),
         colors: colors || [],
@@ -99,12 +101,20 @@ export function register(svg, colors, thickness, litThickness) {
         py: new Float64Array(SEGMENTS + 1),
     };
 
+    // The SVG box spans only 0..Width/Height; a curve in the negative canvas-local quadrant paints
+    // outside it via overflow:visible, so observing the SVG marks a visible link offscreen.
+    // Observe the source path's actual geometry instead.
+    entry.target = entry.source || svg;
+    byTarget.set(entry.target, entry);
     entries.set(entry.id, entry);
     byElement.set(svg, entry);
     // The surface's drag pass rewrites the source path from the live slot boxes. The cached arc
     // length belongs to the old geometry, so drop it and let the next frame re-measure once.
     svg.addEventListener('veloxdev-link-geometry', function () {
         entry.length = 0;
+        // While offscreen the loop skips this entry; drop the tail from the old geometry so a zoom
+        // that moves the link away cannot leave a frozen streak at its previous coordinates.
+        if (!entry.visible) hideComets(entry);
     });
     applyStyle(entry);
     observe(entry);
@@ -132,7 +142,9 @@ export function update(id, colors, thickness, litThickness) {
     // The body path may have been re-rendered by Blazor; re-measure and repaint every piece.
     entry.length = 0;
     entry.hidden.fill(false);
+    refreshTarget(entry);
     applyStyle(entry);
+    if (!entry.visible) hideComets(entry);
     ensureLoop();
 }
 
@@ -149,9 +161,28 @@ export function unregister(id) {
 
 function remove(entry) {
     byElement.delete(entry.svg);
+    if (entry.target) byTarget.delete(entry.target);
     entries.delete(entry.id);
+    if (observer && entry.target) {
+        try { observer.unobserve(entry.target); } catch { /* already detached */ }
+    }
+}
+
+// Keeps the observed target on the live source path (an element replacement during a Blazor
+// re-render would otherwise leave the observer on a detached node).
+function refreshTarget(entry) {
+    const source = entry.svg.querySelector('.wf-flow-source');
+    if (source) entry.source = source;
+    const target = entry.source || entry.svg;
+    if (entry.target === target) return;
+    if (entry.target) byTarget.delete(entry.target);
+    if (observer && entry.target) {
+        try { observer.unobserve(entry.target); } catch { /* already detached */ }
+    }
+    entry.target = target;
+    byTarget.set(entry.target, entry);
     if (observer) {
-        try { observer.unobserve(entry.svg); } catch { /* already detached */ }
+        try { observer.observe(entry.target); } catch { /* detached before observation */ }
     }
 }
 
@@ -191,6 +222,25 @@ function stopLoop() {
     }
 }
 
+// Clears every comet piece and marks it hidden. Used when a link leaves the viewport: the shared
+// loop stops updating it, and leaving the last zoom/geometry frame drawn would show a frozen tail
+// at coordinates the link no longer occupies.
+function hideComets(entry) {
+    for (let k = 0; k < SEGMENTS; k++) {
+        entry.hidden[k] = true;
+        const halo = entry.halo[k];
+        const body = entry.body[k];
+        if (halo) {
+            halo.setAttribute('d', '');
+            halo.setAttribute('stroke-opacity', '0');
+        }
+        if (body) {
+            body.setAttribute('d', '');
+            body.setAttribute('stroke-opacity', '0');
+        }
+    }
+}
+
 function tick(timestamp) {
     rafId = 0;
     if (entries.size === 0) {
@@ -225,10 +275,13 @@ function updateEntry(entry, timestamp) {
     entry.last = timestamp;
     entry.elapsed = (entry.elapsed + (dt > 0 ? Math.min(dt, MAX_DELTA_MS) : 0)) % CYCLE_MS;
 
-    const source = entry.source;
-    if (!source || !source.isConnected) {
-        return;
+    if (!entry.source || !entry.source.isConnected) {
+        refreshTarget(entry);
+        if (!entry.source || !entry.source.isConnected) {
+            return;
+        }
     }
+    const source = entry.source;
 
     if (entry.length === 0) {
         try {
@@ -310,14 +363,14 @@ function updateEntry(entry, timestamp) {
 }
 
 function observe(entry) {
-    if (typeof IntersectionObserver === 'undefined') {
+    if (typeof IntersectionObserver === 'undefined' || !entry.target) {
         return;
     }
     if (!observer) {
         observer = new IntersectionObserver(onIntersect, { threshold: 0 });
     }
     try {
-        observer.observe(entry.svg);
+        observer.observe(entry.target);
     } catch {
         // detached before observation; C# unregisters it on the next render.
     }
@@ -326,7 +379,7 @@ function observe(entry) {
 function onIntersect(records) {
     let resumed = false;
     for (const record of records) {
-        const entry = byElement.get(record.target);
+        const entry = byTarget.get(record.target);
         if (!entry || entry.visible === record.isIntersecting) {
             continue;
         }
@@ -336,6 +389,8 @@ function onIntersect(records) {
             // Do not advance the phase by the time spent offscreen.
             entry.last = now();
             resumed = true;
+        } else {
+            hideComets(entry);
         }
     }
 

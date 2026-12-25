@@ -58,7 +58,7 @@ window.veloxdevWorkflow = (() => {
     }
 
     // Converts a viewport (client) point into a surface's canvas-local space — the space the link
-    // views publish their curves in and the slot anchors live in. Mirrors linkCurveFromSlotElements'
+    // views publish their curves in and the slot anchors live in. Mirrors linkEndsFromSlotElements'
     // measurement (client − canvas rect − content-wrapper offset); the content wrapper is a plain
     // translate, so no scale factor applies. Returns null when the surface is not in the DOM.
     function toCanvasLocal(scrollerId, clientX, clientY) {
@@ -157,16 +157,28 @@ window.veloxdevWorkflow = (() => {
         nodeEl.style.top = y + 'px';
     }
 
+    // Design width the card was authored at: the stamped data attribute when present, otherwise
+    // its inline width, falling back to the template's 260. Full-demo node types have different
+    // default sizes, so the divisor cannot be a shared constant.
+    function cardDesignWidth(card) {
+        if (!card) return 260;
+        const attr = parseFloat(card.getAttribute('data-veloxdev-node-design-width'));
+        if (isFinite(attr) && attr > 0) return attr;
+        const inline = parseFloat(card.style.width);
+        if (isFinite(inline) && inline > 0) return inline;
+        return 260;
+    }
+
     // Applies one node's size to its wrapper + card in place, without a Blazor re-render. The card is
-    // laid out at the shipped template's DESIGN width (260px) and uniformly scaled by width/260, the
-    // same rule applyNodeGeometry uses inside applyZoomSurface. Used for Size changes outside zoom.
+    // laid out at its DESIGN width and uniformly scaled by width / designWidth, the same rule
+    // applyNodeGeometry uses inside applyZoomSurface. Used for Size changes outside zoom.
     function setNodeSize(nodeEl, width, height) {
         if (!nodeEl) return;
         if (width > 0) nodeEl.style.width = width + 'px';
         if (height > 0) nodeEl.style.height = height + 'px';
         const card = nodeEl.querySelector('.veloxdev-wf-node-card');
         if (card && width > 0) {
-            card.style.transform = 'scale(' + (width / 260).toFixed(4) + ')';
+            card.style.transform = 'scale(' + (width / cardDesignWidth(card)).toFixed(4) + ')';
             card.style.transformOrigin = 'top left';
         }
     }
@@ -332,9 +344,23 @@ window.veloxdevWorkflow = (() => {
         }
     }
 
+    // Rebuilds the node-id -> wrapper map from the live DOM. The map must not outlive a Blazor
+    // re-render that replaces wrappers (workflow load/reset, node insertion): a stale entry points at
+    // a detached element and applyNodeGeometry then leaves the real wrapper at the old scale.
+    function collectNodeWrappers(host) {
+        const map = {};
+        if (!host) return map;
+        const wrappers = host.querySelectorAll('.veloxdev-wf-node-drag');
+        for (let i = 0; i < wrappers.length; i++) {
+            const id = wrappers[i].getAttribute('data-veloxdev-node-id');
+            if (id) map[id] = wrappers[i];
+        }
+        return map;
+    }
+
     // Applies one node's collapsed geometry to its pooled wrapper + card in place. The wrapper is
     // keyed by data-veloxdev-node-id (stable across re-renders); its child .veloxdev-wf-node-card is
-    // laid out at the DESIGN size (260x180 in NodeView) and uniformly scaled by collapsedWidth/260.
+    // laid out at its DESIGN size and uniformly scaled by collapsedWidth / designWidth.
     // This runs synchronously inside applyZoomSurface so node geometry lands in the SAME browser
     // frame as the scroll step — never one async render behind it (the zoom flicker).
     function applyNodeGeometry(nodeWrappers, geometry) {
@@ -351,11 +377,11 @@ window.veloxdevWorkflow = (() => {
             el.style.top = top + 'px';
             el.style.width = width + 'px';
             el.style.height = height + 'px';
-            // Collapse the card to its DESIGN size (width/260 keeps a single source of truth that
-            // matches the NodeView ScaleCss: card scale == collapsed width / design width 260).
+            // Collapse the card by the same ratio as the NodeView ScaleCss (collapsed width /
+            // design width), reading each card's own design width.
             const card = el.querySelector('.veloxdev-wf-node-card');
             if (card) {
-                const s = width / 260;
+                const s = width / cardDesignWidth(card);
                 card.style.transform = 'scale(' + s.toFixed(4) + ')';
                 card.style.transformOrigin = 'top left';
             }
@@ -390,13 +416,16 @@ window.veloxdevWorkflow = (() => {
         return glyph ? glyph.getBoundingClientRect() : el.getBoundingClientRect();
     }
 
-    // Resolves a link's live curve by its stamped data-veloxdev-link-id. Pooled link views are
-    // reused for a different link each time and Blazor re-stamps the attributes in place, so the
-    // element identity survives while the id changes — hence a per-pass re-query rather than a cache.
-    function resolveLinkCurve(host, linkId) {
+    // Resolves a link's live curve elements by its stamped data-veloxdev-link-id. Marked views expose
+    // one opt-in curve; unmarked views (the full demo's polyline body + halo paths) expose every
+    // non-comet path. Pooled link views are reused for a different link and re-stamped in place, so
+    // the element identity survives while the id changes — hence a per-pass re-query rather than a cache.
+    function resolveLinkCurves(host, linkId) {
         if (!host || !linkId) return null;
         const svg = host.querySelector('[data-veloxdev-link-id="' + linkId + '"]');
-        return svg ? svg.querySelector('[' + LINK_CURVE_ATTR + ']') : null;
+        if (!svg) return null;
+        const marked = svg.querySelectorAll('[' + LINK_CURVE_ATTR + ']');
+        return marked.length ? marked : svg.querySelectorAll('path:not(.wf-flow-halo):not(.wf-flow-comet)');
     }
 
     // Measures one link's endpoints from the LIVE slot elements using the same formula as
@@ -498,10 +527,20 @@ window.veloxdevWorkflow = (() => {
         return String(Math.round(value * 10000) / 10000);
     }
 
-    // The zoom pass only needs the cubic form (it never targets the full demo's arc-length paths).
-    function linkCurveFromSlotElements(host, senderSlotId, receiverSlotId) {
-        const ends = linkEndsFromSlotElements(host, senderSlotId, receiverSlotId);
-        return ends ? cubicPathFromEnds(ends) : '';
+    // Writes one link's curve from its live endpoint boxes: marked paths (trimmed/template views)
+    // take the cubic formula, unmarked views (the full demo) take the 128-point polyline body.
+    // Comet/halo tail paths belong to flow.js and are left untouched. Returns { d, paths } or null.
+    function writeLinkCurve(svg, ends) {
+        const marked = svg.querySelectorAll('[' + LINK_CURVE_ATTR + ']');
+        const paths = marked.length ? marked : svg.querySelectorAll('path:not(.wf-flow-halo):not(.wf-flow-comet)');
+        if (!paths.length) return null;
+        const d = marked.length ? cubicPathFromEnds(ends) : polylinePathFromEnds(ends);
+        for (let k = 0; k < paths.length; k++) {
+            if (paths[k].getAttribute('d') !== d) paths[k].setAttribute('d', d);
+        }
+        // flow.js caches the path length; tell it the geometry moved so its next frame re-measures.
+        svg.dispatchEvent(new CustomEvent('veloxdev-link-geometry'));
+        return { d: d, paths: paths };
     }
 
     // Re-derives every link touching one node from the LIVE slot DOM while that node is dragged.
@@ -528,25 +567,9 @@ window.veloxdevWorkflow = (() => {
             const ends = linkEndsFromSlotElements(host, senderId, receiverId);
             if (!ends) continue;
 
-            const marked = svg.querySelectorAll('[' + LINK_CURVE_ATTR + ']');
-            if (marked.length) {
-                const d = cubicPathFromEnds(ends);
-                for (let k = 0; k < marked.length; k++) {
-                    if (marked[k].getAttribute('d') !== d) marked[k].setAttribute('d', d);
-                    touched.push(marked[k]);
-                }
-            } else {
-                const d = polylinePathFromEnds(ends);
-                const paths = svg.querySelectorAll('path:not(.wf-flow-halo):not(.wf-flow-comet)');
-                for (let k = 0; k < paths.length; k++) {
-                    if (paths[k].getAttribute('d') !== d) paths[k].setAttribute('d', d);
-                    touched.push(paths[k]);
-                }
-            }
-
-            // flow.js caches the path length; tell it the geometry moved so its next frame re-measures
-            // instead of following the old total.
-            svg.dispatchEvent(new CustomEvent('veloxdev-link-geometry'));
+            const written = writeLinkCurve(svg, ends);
+            if (!written) continue;
+            for (let k = 0; k < written.paths.length; k++) touched.push(written.paths[k]);
         }
 
         return touched;
@@ -568,16 +591,14 @@ window.veloxdevWorkflow = (() => {
         for (let i = 0; i < linkEls.length; i++) {
             const svg = linkEls[i];
             const linkId = svg.getAttribute('data-veloxdev-link-id');
-            const d = linkCurveFromSlotElements(
+            const ends = linkEndsFromSlotElements(
                 host,
                 svg.getAttribute('data-veloxdev-sender-slot'),
                 svg.getAttribute('data-veloxdev-receiver-slot'));
-            if (!d) continue;
-            const curve = svg.querySelector('[' + LINK_CURVE_ATTR + ']');
-            if (curve && curve.getAttribute('d') !== d) {
-                curve.setAttribute('d', d);
-            }
-            stamped.push({ linkId: linkId, d: d });
+            if (!ends) continue;
+            const written = writeLinkCurve(svg, ends);
+            if (!written) continue;
+            stamped.push({ linkId: linkId, d: written.d });
         }
         return stamped.length ? stamped : null;
     }
@@ -631,18 +652,12 @@ window.veloxdevWorkflow = (() => {
             if (w !== (host.offsetWidth || 0)) host.style.width = w + 'px';
             if (h !== (host.offsetHeight || 0)) host.style.height = h + 'px';
             // Reposition every node's pooled wrapper + card to the collapsed geometry in this same
-            // block (lazy map built once per surface) — the scroll below and these writes share a
-            // frame, so a fast wheel can never paint nodes at the old scale under the new scroll.
+            // block. Rebuild the wrapper map on every zoom: a workflow load/reset or node insertion
+            // replaces wrappers, and a cached map would leave the live wrappers at the old scale.
             let nodeWrappers = surfaceNodeWrappers[scrollerId];
-            if (!nodeWrappers && nodeGeometry && nodeGeometry.length) {
-                const map = {};
-                const wrappers = host.querySelectorAll('.veloxdev-wf-node-drag');
-                for (let i = 0; i < wrappers.length; i++) {
-                    const id = wrappers[i].getAttribute('data-veloxdev-node-id');
-                    if (id) map[id] = wrappers[i];
-                }
-                nodeWrappers = map;
-                surfaceNodeWrappers[scrollerId] = map;
+            if (nodeGeometry && nodeGeometry.length) {
+                nodeWrappers = collectNodeWrappers(host);
+                surfaceNodeWrappers[scrollerId] = nodeWrappers;
             }
             applyNodeGeometry(nodeWrappers, nodeGeometry);
             // Collapse the link endpoints in this same block: read each endpoint slot's live center
@@ -738,14 +753,8 @@ window.veloxdevWorkflow = (() => {
         if (!host) return false;
         let nodeWrappers = surfaceNodeWrappers[scrollerId];
         if (!nodeWrappers) {
-            const map = {};
-            const wrappers = host.querySelectorAll('.veloxdev-wf-node-drag');
-            for (let i = 0; i < wrappers.length; i++) {
-                const id = wrappers[i].getAttribute('data-veloxdev-node-id');
-                if (id) map[id] = wrappers[i];
-            }
-            nodeWrappers = map;
-            surfaceNodeWrappers[scrollerId] = map;
+            nodeWrappers = collectNodeWrappers(host);
+            surfaceNodeWrappers[scrollerId] = nodeWrappers;
         }
         let dirty = false;
         for (let i = 0; i < geometry.length; i++) {
@@ -763,7 +772,7 @@ window.veloxdevWorkflow = (() => {
             if (wEl.style.height !== hStr) { wEl.style.height = hStr; dirty = true; }
             const card = wEl.querySelector('.veloxdev-wf-node-card');
             if (card) {
-                const s = w / 260;
+                const s = w / cardDesignWidth(card);
                 const tf = 'scale(' + s.toFixed(4) + ')';
                 const cur = card.style.transform;
                 if (cur !== tf && cur !== 'none') { card.style.transform = tf; dirty = true; }
@@ -772,9 +781,9 @@ window.veloxdevWorkflow = (() => {
         return dirty;
     }
 
-    // Re-asserts a surface's stamped link curves onto its live marked elements, mirroring
-    // applyZoomGeometrySettle for nodes: a stale async .NET LinkView render (an older zoom step's
-    // anchors landing after the newest step already applied) is overwritten with the stamped
+    // Re-asserts a surface's stamped link curves onto its live curve elements (marked or unmarked),
+    // mirroring applyZoomGeometrySettle for nodes: a stale async .NET LinkView render (an older zoom
+    // step's anchors landing after the newest step already applied) is overwritten with the stamped
     // collapsed curve before it can be painted. Returns true if any write actually changed the DOM.
     function applyZoomLinkSettle(scrollerId) {
         const z = surfaceZoomState[scrollerId];
@@ -787,10 +796,20 @@ window.veloxdevWorkflow = (() => {
         let dirty = false;
         for (let i = 0; i < links.length; i++) {
             const l = links[i];
-            const curve = resolveLinkCurve(host, l.linkId);
-            if (!curve) continue;
-            const cur = curve.getAttribute('d');
-            if (cur !== l.d) { curve.setAttribute('d', l.d); dirty = true; }
+            const curves = resolveLinkCurves(host, l.linkId);
+            if (!curves || !curves.length) continue;
+            let changed = false;
+            for (let k = 0; k < curves.length; k++) {
+                if (curves[k].getAttribute('d') !== l.d) {
+                    curves[k].setAttribute('d', l.d);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                const svg = curves[0].closest('[data-veloxdev-link-id]');
+                if (svg) svg.dispatchEvent(new CustomEvent('veloxdev-link-geometry'));
+                dirty = true;
+            }
         }
         return dirty;
     }
@@ -913,8 +932,13 @@ window.veloxdevWorkflow = (() => {
         // (world-fixed), so it scrolls naturally; it only re-positions when the edge offset or the
         // layout offset changes (rare). background-position = edge offset + layout offset.
         function applyGridPosition() {
-            const gx = offsets.x + layoutOffsets.x;
-            const gy = offsets.y + layoutOffsets.y;
+            // Read the live layout offset from the surface state: setSurfaceLayout / applyZoomSurface /
+            // applySurfaceNavigation update it after init, so the init-time closure copy goes stale.
+            const st = surfaceLayouts[scrollerEl.id];
+            const layX = st ? st.layoutX : layoutOffsets.x;
+            const layY = st ? st.layoutY : layoutOffsets.y;
+            const gx = offsets.x + layX;
+            const gy = offsets.y + layY;
             // Content (nodes/links) stays in lockstep with the grid/axis so world 0 is the shared origin.
             if (contentEl) { contentEl.style.left = gx + 'px'; contentEl.style.top = gy + 'px'; }
             if (gridEl) gridEl.style.backgroundPosition = gx + 'px ' + gy + 'px';
@@ -983,11 +1007,14 @@ window.veloxdevWorkflow = (() => {
         // offset is grow-only afterward, so it never shrinks back when the user pans left/up.
         function ensureRulerReserve() {
             if (!contentEl) return;
-            // The content now sits at edge + layout offset, so back out the layout offset to recover
-            // the ruler edge — otherwise the ActualOffset would be absorbed into the grow-only edge and
-            // double-counted on the next applyGridPosition.
-            const rx = (contentEl.offsetLeft || 0) - layoutOffsets.x;
-            const ry = (contentEl.offsetTop || 0) - layoutOffsets.y;
+            // The content now sits at edge + layout offset, so back out the live layout offset to
+            // recover the ruler edge — otherwise the ActualOffset would be absorbed into the grow-only
+            // edge and double-counted on the next applyGridPosition.
+            const st = surfaceLayouts[scrollerEl.id];
+            const layX = st ? st.layoutX : layoutOffsets.x;
+            const layY = st ? st.layoutY : layoutOffsets.y;
+            const rx = (contentEl.offsetLeft || 0) - layX;
+            const ry = (contentEl.offsetTop || 0) - layY;
             if (offsets.x < rx) offsets.x = rx;
             if (offsets.y < ry) offsets.y = ry;
             applyGridPosition();

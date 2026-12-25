@@ -1039,15 +1039,14 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     /// </summary>
     private string[][]? NodeZoomGeometry()
     {
-        // 只编组 DOM 里真有包装元素的节点（= 可见集）；其余节点的包装元素不存在，JS 也会跳过，编出来纯属浪费
-        // （2000 节点 × 5 个 invariant 字符串 ≈ 0.4 MB/次连发）。可见集经 _visibleNodes 的并发投影读取，
-        // 不直接枚举 VisibleItems —— 虚拟化 tick 可能正在后台线程改它。
+        // 编组树里所有节点：宿主可能把全部 Tree.Nodes 都物化（完整 Demo 的 ViewPool 绑 tree.Nodes，
+        // 不是 VisibleItems），只发可见集会漏掉未进 VisibleItems 的包装元素，缩放帧里它们停在旧
+        // 几何，异步重渲染再移动节点时连线端点就与节点错位。不存在的包装元素由 JS 按 id 跳过。
         if (Tree?.Nodes is null) return null;
 
-        var visible = _visibleNodes.Count;
-        var source = visible > 0 ? (IEnumerable<INodeComponent>)_visibleNodes.Keys : Tree.Nodes;
-        var batch = new List<string[]>(visible > 0 ? visible : Tree.Nodes.Count);
-        foreach (var node in source)
+        var nodes = Tree.Nodes.ToArray();
+        var batch = new List<string[]>(nodes.Length);
+        foreach (var node in nodes)
         {
             if (node is null) continue;
             var id = WorkflowRuntimeIds.Get(node);
