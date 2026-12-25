@@ -1,5 +1,7 @@
 ﻿using System.Drawing;
+using System.Reflection;
 using System.Windows.Forms;
+using Easel.Visuals;
 using Easel.Controls;
 using VeloxDev.AdapterTestKit;
 using VeloxDev.WinForms.Headless.Tests.Infrastructure;
@@ -10,13 +12,14 @@ using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.WinForms.Headless.Tests.Tests;
 
-// The surface is a single VisualHost whose named parts are visual elements. The camera lives on the surface
-// behavior; ViewPool materializes Helper.VisibleItems; input is routed to Core through the visual hit test.
+// The surface is a single VisualHost whose named parts are visual elements. Zoom is the shared collapse factor on
+// the tree's layout; ViewPool materializes Helper.VisibleItems; input is routed to Core in collapsed canvas-local
+// coordinates.
 [STATestClass]
 public sealed class WorkflowSurfaceHeadlessTests
 {
     [TestMethod]
-    public void Attach_PublishesTheCameraAndTheDecoratorOffsets()
+    public void Attach_PublishesTheLayoutAndTheDecoratorOffsets()
     {
         var graph = TestGraph.Create();
         using var surface = new WinFormsHeadlessSurface(graph);
@@ -26,7 +29,7 @@ public sealed class WorkflowSurfaceHeadlessTests
             graph.Tree.Layout.ActualOffset.Horizontal,
             surface.View.GridDecorator.ContentOffsetX,
             1e-9,
-            "the decorator must receive the same content offset the camera uses");
+            "the decorator must receive the canvas content offset");
         Assert.AreEqual(
             graph.Tree.Layout.ActualOffset.Vertical,
             surface.View.GridDecorator.ContentOffsetY,
@@ -34,18 +37,21 @@ public sealed class WorkflowSurfaceHeadlessTests
     }
 
     [TestMethod]
-    public void Zoom_KeepsTheWorldPointUnderThePointer()
+    public void CtrlWheelZoom_KeepsTheWorldPointUnderTheViewportCenter()
     {
         var graph = TestGraph.Create();
         using var surface = new WinFormsHeadlessSurface(graph);
-        var point = new PointF(320f, 240f);
+        var viewer = surface.View.ScrollViewer;
+        var center = new PointF(viewer.ViewportWidth / 2f, viewer.ViewportHeight / 2f);
 
-        var before = WorkflowSurfaceBehavior.SurfaceToWorld(surface.View.SurfaceView, point);
-        WorkflowSurfaceBehavior.ZoomAt(surface.View.SurfaceView, point, 2d);
-        var after = WorkflowSurfaceBehavior.SurfaceToWorld(surface.View.SurfaceView, point);
+        var before = WorkflowSurfaceBehavior.SurfaceToWorld(surface.View.SurfaceView, center);
+        WorkflowSurfaceBehavior.ProcessWheel(surface.View.SurfaceView, center, 120, Keys.Control);
+        surface.Render();
+        var after = WorkflowSurfaceBehavior.SurfaceToWorld(surface.View.SurfaceView, center);
 
-        Assert.AreEqual(2d, WorkflowSurfaceBehavior.GetZoom(surface.View.SurfaceView), 1e-6);
-        Assert.AreEqual(before.X, after.X, 1e-3, "the point under the cursor must stay fixed");
+        Assert.AreEqual(1d / 1.1d, graph.Tree.Layout.Scale.Horizontal, 1e-6, "wheel-up zooms in through Scale");
+        Assert.AreEqual(1.1d, WorkflowSurfaceBehavior.GetZoom(surface.View.SurfaceView), 1e-6);
+        Assert.AreEqual(before.X, after.X, 1e-3, "the point under the viewport center must stay fixed");
         Assert.AreEqual(before.Y, after.Y, 1e-3);
     }
 
@@ -79,34 +85,33 @@ public sealed class WorkflowSurfaceHeadlessTests
     }
 
     [TestMethod]
-    public void FirstCanvasDrag_AppliesTheCameraBeforeTheRelease()
+    public void FirstCanvasDrag_ScrollsBeforeTheRelease()
     {
         var graph = TestGraph.Create();
         using var surface = new WinFormsHeadlessSurface(graph);
-        var before = surface.View.Canvas.Transform?.Elements[4] ?? 0f;
+        var before = surface.View.ScrollViewer.HorizontalOffset;
 
         surface.Press(new PointF(780f, 580f));
         surface.View.RaiseHostMouseMove(700, 580);
 
-        var during = surface.View.Canvas.Transform?.Elements[4] ?? 0f;
+        var during = surface.View.ScrollViewer.HorizontalOffset;
         Assert.AreNotEqual(before, during,
-            "the first canvas drag must apply the camera before the mouse is released");
+            "the first canvas drag must move the scroll offset before the mouse is released");
 
         surface.View.RaiseHostMouseUp(700, 580);
     }
 
     [TestMethod]
-    public void SetPan_IsReportedByTheCamera()
+    public void SetWorldViewport_UpdatesTheScrollOffsetAndWorldViewport()
     {
         var graph = TestGraph.Create();
         using var surface = new WinFormsHeadlessSurface(graph);
 
-        WorkflowSurfaceBehavior.SetPan(surface.View.SurfaceView, new PointF(24f, -36f));
+        WorkflowSurfaceBehavior.SetWorldViewport(surface.View.SurfaceView, new Offset(24d, 36d));
 
-        var pan = WorkflowSurfaceBehavior.GetPan(surface.View.SurfaceView);
-        Assert.AreEqual(24f, pan.X, 1e-3);
-        Assert.AreEqual(-36f, pan.Y, 1e-3);
-        Assert.AreEqual(-24d, WorkflowSurfaceBehavior.GetWorldViewport(surface.View.SurfaceView).Horizontal, 1e-3);
+        Assert.AreEqual(24d, surface.View.ScrollViewer.HorizontalOffset, 1e-3);
+        Assert.AreEqual(36d, surface.View.ScrollViewer.VerticalOffset, 1e-3);
+        Assert.AreEqual(24d, WorkflowSurfaceBehavior.GetWorldViewport(surface.View.SurfaceView).Horizontal, 1e-3);
     }
 
     [TestMethod]
@@ -352,19 +357,21 @@ public sealed class WorkflowSurfaceHeadlessTests
         var graph = TestGraph.Create();
         using var surface = new WinFormsHeadlessSurface(graph);
         var point = new DrawingPointF(400f, 300f);
-        var before = WorkflowSurfaceBehavior.GetPan(surface.View.SurfaceView);
+        var beforeX = surface.View.ScrollViewer.HorizontalOffset;
+        var beforeY = surface.View.ScrollViewer.VerticalOffset;
 
         surface.View.ProcessPointerHWheel(point, -120);
         surface.Render();
-        var afterHorizontal = WorkflowSurfaceBehavior.GetPan(surface.View.SurfaceView);
-        Assert.AreNotEqual(before.X, afterHorizontal.X, "a horizontal wheel moves the camera horizontally");
-        Assert.AreEqual(before.Y, afterHorizontal.Y, 1d, "a horizontal wheel does not move vertically");
+        var afterHorizontalX = surface.View.ScrollViewer.HorizontalOffset;
+        var afterHorizontalY = surface.View.ScrollViewer.VerticalOffset;
+        Assert.AreNotEqual(beforeX, afterHorizontalX, "a horizontal wheel scrolls horizontally");
+        Assert.AreEqual(beforeY, afterHorizontalY, 1d, "a horizontal wheel does not scroll vertically");
 
         WorkflowSurfaceBehavior.ProcessWheel(surface.View.SurfaceView, point, 120, Keys.Shift);
         surface.Render();
-        var afterShift = WorkflowSurfaceBehavior.GetPan(surface.View.SurfaceView);
-        Assert.AreNotEqual(afterHorizontal.X, afterShift.X, "Shift+wheel moves the same horizontal axis");
-        Assert.AreEqual(afterHorizontal.Y, afterShift.Y, 1d);
+        Assert.AreNotEqual(afterHorizontalX, surface.View.ScrollViewer.HorizontalOffset,
+            "Shift+wheel moves the same horizontal axis");
+        Assert.AreEqual(afterHorizontalY, surface.View.ScrollViewer.VerticalOffset, 1d);
     }
 
     [TestMethod]
@@ -391,9 +398,9 @@ public sealed class WorkflowSurfaceHeadlessTests
         using var surface = new WinFormsHeadlessSurface(graph);
 
         var node = graph.Far;
-        var client = surface.View.LogicalClientSize;
-        var expectedX = node.Anchor.Horizontal + (node.Size.Width / 2d) - (client.Width / 2d);
-        var expectedY = node.Anchor.Vertical + (node.Size.Height / 2d) - (client.Height / 2d);
+        var viewer = surface.View.ScrollViewer;
+        var expectedX = node.Anchor.Horizontal + (node.Size.Width / 2d) - (viewer.ViewportWidth / 2d);
+        var expectedY = node.Anchor.Vertical + (node.Size.Height / 2d) - (viewer.ViewportHeight / 2d);
 
         Assert.IsNotNull(WorkflowInput.For(graph.Tree).Navigator, "an attached surface registers a navigator");
         Assert.IsTrue(node.Locate());
@@ -408,30 +415,29 @@ public sealed class WorkflowSurfaceHeadlessTests
     }
 
     [TestMethod]
-    public void ScrollBars_AppearOnlyOnTheAxisWhoseWorldOverflows()
+    public void ScrollBars_AppearOnlyOnTheAxisWhoseCanvasOverflows()
     {
         var graph = TestGraph.CreateLoad(4, 1);
-        graph.Tree.Layout.ActualSize = new VeloxDev.WorkflowSystem.Size(200, 100);
-        graph.Tree.Layout.OriginSize = new VeloxDev.WorkflowSystem.Size(200, 100);
-        graph.Left.Anchor = new Anchor(1000, 40, 0);
+        graph.Tree.Layout.OriginSize = new VeloxDev.WorkflowSystem.Size(1200, 100);
+        graph.Tree.Layout.ActualSize = new VeloxDev.WorkflowSystem.Size(1200, 100);
 
         using var surface = new WinFormsHeadlessSurface(graph);
         surface.Render();
 
         var viewer = surface.View.ScrollViewer;
         Assert.AreEqual(Visibility.Visible, viewer.HorizontalScrollBar!.Visibility,
-            "the world is wider than the viewport");
+            "the canvas is wider than the viewport");
         Assert.AreEqual(Visibility.Collapsed, viewer.VerticalScrollBar!.Visibility,
-            "the world fits vertically; only the horizontal bar takes its 12 px strip");
+            "the canvas fits vertically; only the horizontal bar takes its 12 px strip");
         Assert.AreEqual(0d, viewer.MaxVerticalOffset, 0.5d);
     }
 
     [TestMethod]
-    public void ScrollBars_IncludeTheRulerBandAndStopAtTheContentEdge()
+    public void ScrollBars_FollowTheCanvasExtentAndStopAtTheContentEdge()
     {
         var graph = TestGraph.CreateLoad(4, 1);
-        graph.Tree.Layout.ActualSize = new VeloxDev.WorkflowSystem.Size(1920, 1080);
         graph.Tree.Layout.OriginSize = new VeloxDev.WorkflowSystem.Size(1920, 1080);
+        graph.Tree.Layout.ActualSize = new VeloxDev.WorkflowSystem.Size(1920, 1080);
 
         using var surface = new WinFormsHeadlessSurface(graph);
         surface.View.GridDecorator.RulerBand = 28d;
@@ -441,8 +447,8 @@ public sealed class WorkflowSurfaceHeadlessTests
         var viewer = surface.View.ScrollViewer;
         var vertical = viewer.VerticalScrollBar!;
         var horizontal = viewer.HorizontalScrollBar!;
-        Assert.AreEqual(1920f + 28f, viewer.ExtentWidth, 0.5f, "the ruler band is part of the scrollable extent");
-        Assert.AreEqual(1080f + 28f, viewer.ExtentHeight, 0.5f);
+        Assert.AreEqual(1920f, viewer.ExtentWidth, 0.5f, "the canvas extent is the layout's ActualSize");
+        Assert.AreEqual(1080f, viewer.ExtentHeight, 0.5f);
         Assert.AreEqual(0f, viewer.HorizontalOffset, 0.1f, "the initial offset matches the bar at zero");
         Assert.AreEqual(0f, viewer.VerticalOffset, 0.1f);
         var verticalMaximum = vertical.Maximum;
@@ -600,6 +606,151 @@ public sealed class WorkflowSurfaceHeadlessTests
         // 松开后只剩悬停；值不能再被后续移动事件带着走。
         surface.MoveTo(bar.PointToSurface(new DrawingPointF(bar.Bounds.Width - 5f, 40f)));
         Assert.AreEqual(dragged, bar.Value, 1e-9, "releasing outside the bar must end the drag");
+    }
+
+    [TestMethod]
+    public void CoordinateHelpers_RoundTripAtNonUnitScale()
+    {
+        var graph = TestGraph.Create();
+        graph.Tree.Layout.Scale = new Scale(0.5, 0.5);
+        using var surface = new WinFormsHeadlessSurface(graph);
+        surface.Render();
+
+        var world = new PointF(123.5f, 67.25f);
+        var surfacePoint = WorkflowSurfaceBehavior.WorldToSurface(surface.View.SurfaceView, world);
+        var back = WorkflowSurfaceBehavior.SurfaceToWorld(surface.View.SurfaceView, surfacePoint);
+        Assert.AreEqual(world.X, back.X, 1e-2);
+        Assert.AreEqual(world.Y, back.Y, 1e-2);
+
+        var transform = surface.View.Canvas.Transform!;
+        Assert.AreEqual(1f, transform.Elements[0], 1e-4, "the canvas transform is a pure translation");
+        Assert.AreEqual(0f, transform.Elements[1], 1e-4, "zoom lives in Layout.Scale, not in the canvas matrix");
+    }
+
+    [TestMethod]
+    public void SetWorldViewport_AtNonUnitScale_ScrollsInCollapsedSpace()
+    {
+        var graph = TestGraph.Create();
+        graph.Tree.Layout.Scale = new Scale(2d, 2d);
+        using var surface = new WinFormsHeadlessSurface(graph);
+        surface.Render();
+
+        WorkflowSurfaceBehavior.SetWorldViewport(surface.View.SurfaceView, new Offset(1000d, 500d));
+        surface.Render();
+
+        var layout = graph.Tree.Layout;
+        Assert.AreEqual(500d + layout.ActualOffset.Horizontal, surface.View.ScrollViewer.HorizontalOffset, 1d,
+            "world 1000 at Scale 2 is collapsed 500; scroll = collapsed + ActualOffset");
+        Assert.AreEqual(250d + layout.ActualOffset.Vertical, surface.View.ScrollViewer.VerticalOffset, 1d);
+        var world = WorkflowSurfaceBehavior.GetWorldViewport(surface.View.SurfaceView);
+        Assert.AreEqual(1000d, world.Horizontal, 1d, "reads convert the collapsed viewport back to world");
+        Assert.AreEqual(500d, world.Vertical, 1d);
+        Assert.AreEqual(500d, graph.Tree.Helper.Viewport.Horizontal, 1d,
+            "Core's viewport is the collapsed canvas-local frame");
+    }
+
+    [TestMethod]
+    public void NodeDrag_AtNonUnitScale_ConvertsTheCollapsedDeltaThroughScale()
+    {
+        var graph = TestGraph.Create();
+        graph.Tree.Layout.Scale = new Scale(0.5, 0.5);
+        using var surface = new WinFormsHeadlessSurface(graph);
+        surface.Render();
+
+        var worldBefore = graph.Left.GetWorldAnchor();
+        var collapsed = graph.Left.Anchor;
+        var press = surface.View.Canvas.PointToSurface(new PointF(
+            (float)(collapsed.Horizontal + 20d), (float)(collapsed.Vertical + 8d)));
+        var move = new PointF(press.X + 35f, press.Y + 25f);
+
+        Assert.IsTrue(surface.Press(press), "the press must land on the collapsed node's drag band");
+        Assert.IsTrue(surface.MoveTo(move));
+        Assert.IsTrue(surface.Release(move));
+
+        var worldAfter = graph.Left.GetWorldAnchor();
+        Assert.AreEqual(worldBefore.Horizontal + 17.5d, worldAfter.Horizontal, 1d,
+            "a 35 px collapsed delta moves the world by 35 * Scale");
+        Assert.AreEqual(worldBefore.Vertical + 12.5d, worldAfter.Vertical, 1d);
+    }
+
+    [TestMethod]
+    public void MovingANode_KeepsPaintDamageLocalInsteadOfRepaintingTheCanvas()
+    {
+        var graph = TestGraph.Create(connect: false);
+        using var surface = new WinFormsHeadlessSurface(graph);
+        surface.Render();
+        var canvasWidth = surface.View.Canvas.Bounds.Width;
+        var host = (VisualHost)surface.View;
+        var damageFullField = typeof(VisualHost)
+            .GetField("_damageFull", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var damageField = typeof(VisualHost)
+            .GetField("_damage", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        damageFullField.SetValue(host, false);
+        damageField.SetValue(host, Rectangle.Empty);
+
+        var anchor = graph.Left.Anchor;
+        graph.Left.Anchor = new Anchor(anchor.Horizontal + 30d, anchor.Vertical, anchor.Layer);
+        surface.View.FindElementAt(new PointF(1f, 1f));
+
+        var damageFull = (bool)damageFullField.GetValue(host)!;
+        var damage = (Rectangle)damageField.GetValue(host)!;
+
+        Assert.IsFalse(damageFull, "moving a node must not flag a full-window repaint");
+        Assert.IsTrue(canvasWidth > 800f, "the test canvas is wider than the viewport");
+        Assert.IsTrue(damage.Width < canvasWidth * 0.5f,
+            $"the move damage stays around the moved node, not the whole canvas (damage={damage.Width}, canvas={canvasWidth})");
+    }
+
+    [TestMethod]
+    public void RapidCtrlWheel_CoalescesScaleCommitsWithoutLosingTheTotalZoom()
+    {
+        var graph = TestGraph.Create();
+        using var surface = new WinFormsHeadlessSurface(graph);
+        var viewer = surface.View.ScrollViewer;
+        var center = new PointF(viewer.ViewportWidth / 2f, viewer.ViewportHeight / 2f);
+        var scaleCommits = 0;
+        graph.Tree.Layout.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(CanvasLayout.Scale)) scaleCommits++;
+        };
+
+        for (var index = 0; index < 8; index++)
+        {
+            WorkflowSurfaceBehavior.ProcessWheel(surface.View.SurfaceView, center, 120, Keys.Control);
+        }
+
+        var expected = Math.Pow(1d / 1.1d, 8);
+        var deadline = Environment.TickCount64 + 2000;
+        while (Math.Abs(graph.Tree.Layout.Scale.Horizontal - expected) > 1e-6
+               && Environment.TickCount64 < deadline)
+        {
+            Application.DoEvents();
+            Thread.Sleep(1);
+        }
+
+        Assert.AreEqual(expected, graph.Tree.Layout.Scale.Horizontal, 1e-4,
+            "coalesced wheel factors multiply to the same total zoom");
+        Assert.IsTrue(scaleCommits <= 2, $"rapid wheels must coalesce into at most one deferred commit; got {scaleCommits}");
+    }
+
+    [TestMethod]
+    public void CtrlWheelZoom_AtTheClampLimitDoesNotCommitAnotherScaleChange()
+    {
+        var graph = TestGraph.Create();
+        graph.Tree.Layout.Scale = new Scale(0.1, 0.1);
+        using var surface = new WinFormsHeadlessSurface(graph);
+        var viewer = surface.View.ScrollViewer;
+        var center = new PointF(viewer.ViewportWidth / 2f, viewer.ViewportHeight / 2f);
+        var commits = 0;
+        graph.Tree.Layout.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(CanvasLayout.Scale)) commits++;
+        };
+
+        WorkflowSurfaceBehavior.ProcessWheel(surface.View.SurfaceView, center, 120, Keys.Control);
+
+        Assert.AreEqual(0.1, graph.Tree.Layout.Scale.Horizontal, 1e-9);
+        Assert.AreEqual(0, commits, "a wheel turn that clamps to the current scale must not re-commit");
     }
 
     private static PointF NodeCenter(INodeComponent node)

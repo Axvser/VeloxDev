@@ -14,7 +14,7 @@ namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 /// <remarks>
 /// Attach it to the card's title row. The node is found through the visual ancestors' data context; the drag
 /// delta is measured in the coordinate host's local space (<see cref="CoordinateHostNameProperty"/>, or the
-/// nearest visual canvas), which is the world space the canvas camera maps to.
+/// nearest visual canvas) — the collapsed canvas-local frame the templates bind.
 /// </remarks>
 public sealed class WorkflowNodeDragBehavior
 {

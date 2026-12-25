@@ -10,7 +10,7 @@ using DrawingPen = System.Drawing.Pen;
 namespace Demo.Views.Workflow;
 
 /// <summary>
-/// Cubic Bézier connection that publishes the curve Core hit-tests, paints it in world coordinates and runs the
+/// Cubic Bézier connection that publishes the curve Core hit-tests, paints it in canvas-local coordinates and runs the
 /// travelling light along it by arc length.
 /// </summary>
 /// <remarks>
@@ -39,6 +39,7 @@ public sealed partial class LinkView : Easel.Visuals.Controls.UserControl
     private LinkCurve? _curve;
     private long _paintCountAtTick;
     private bool _disposed;
+    private RectangleF _lastInvalidationBounds;
 
     // 一棵树共用一个时钟；本视图只订它，并在 tick 里把两个标量抄下来。
     private WorkflowFlowClock? _clock;
@@ -73,6 +74,9 @@ public sealed partial class LinkView : Easel.Visuals.Controls.UserControl
         _clockTick = OnClockTick;
         InitializeComponent();
         IsHitTestVisible = false;
+        // Easel 按 Bounds 剔除视觉；视图铺满画布，但曲线可以画到画布局部坐标的负象限。
+        // 置 UnboundedHitTest 让剔除改用显式失效包围盒，同时保持不参与命中。
+        UnboundedHitTest = true;
     }
 
     /// <summary>The horizontal position of the sender end.</summary>
@@ -188,6 +192,15 @@ public sealed partial class LinkView : Easel.Visuals.Controls.UserControl
             return;
         }
 
+        if (ReferenceEquals(e.Property, StartLeftProperty)
+            || ReferenceEquals(e.Property, StartTopProperty)
+            || ReferenceEquals(e.Property, EndLeftProperty)
+            || ReferenceEquals(e.Property, EndTopProperty))
+        {
+            // 先刷新路径再让基类按 GetInvalidationBounds 失效，否则脏区只盖住旧的几何。
+            RefreshGeometry();
+        }
+
         base.OnPropertyChanged(e);
         if (ReferenceEquals(e.Property, DataContextProperty))
         {
@@ -195,14 +208,8 @@ public sealed partial class LinkView : Easel.Visuals.Controls.UserControl
             _publishedLink = null;
             _curve = null;
             ResetFlow();
-            InvalidateVisual();
-        }
-        else if (ReferenceEquals(e.Property, StartLeftProperty)
-                 || ReferenceEquals(e.Property, StartTopProperty)
-                 || ReferenceEquals(e.Property, EndLeftProperty)
-                 || ReferenceEquals(e.Property, EndTopProperty))
-        {
             RefreshGeometry();
+            InvalidateVisual();
         }
         else if (ReferenceEquals(e.Property, CanRenderProperty) || ReferenceEquals(e.Property, IsVirtualProperty))
         {
@@ -214,14 +221,40 @@ public sealed partial class LinkView : Easel.Visuals.Controls.UserControl
     protected override RectangleF GetInvalidationBounds()
     {
         // 视图铺满整个画布，但每帧动的只有这条曲线；按路径包围盒重绘，30fps 的流光才不会每帧刷整面。
-        if (_bodyPath.PointCount == 0)
+        if (_bodyPath.PointCount > 0
+            && CanRender
+            && DataContext is ILinkComponent link
+            && link.IsRenderReady()
+            && double.IsFinite(StartLeft) && double.IsFinite(StartTop)
+            && double.IsFinite(EndLeft) && double.IsFinite(EndTop))
         {
-            return base.GetInvalidationBounds();
+            var bounds = _bodyPath.GetBounds();
+            bounds.Inflate(16f, 16f);
+
+            // 视图盒只有 0..Width（正象限），负象限的曲线与橡胶带要连同路径盒一起覆盖。
+            var isVirtual = IsVirtual || (link.Sender?.Parent is null && link.Receiver?.Parent is null);
+            if (isVirtual)
+            {
+                bounds = RectangleF.Union(bounds, new RectangleF(0f, 0f, Bounds.Width, Bounds.Height));
+            }
+
+            // 局部重画只裁新曲线会留下旧线段，也可能把新线段裁在旧脏区边缘；旧、新包围盒都要覆盖。
+            if (_lastInvalidationBounds.Width > 0f && _lastInvalidationBounds.Height > 0f)
+            {
+                bounds = RectangleF.Union(bounds, _lastInvalidationBounds);
+            }
+
+            return bounds;
         }
 
-        var bounds = _bodyPath.GetBounds();
-        bounds.Inflate(16f, 16f);
-        return bounds;
+        // 隐藏/解绑时要擦掉最后一次画出的曲线：当前几何已清空，基础盒又够不到负象限。
+        var fallback = base.GetInvalidationBounds();
+        if (_lastInvalidationBounds.Width > 0f && _lastInvalidationBounds.Height > 0f)
+        {
+            return RectangleF.Union(fallback, _lastInvalidationBounds);
+        }
+
+        return fallback;
     }
 
     /// <inheritdoc />
@@ -253,6 +286,9 @@ public sealed partial class LinkView : Easel.Visuals.Controls.UserControl
         {
             return;
         }
+
+        _lastInvalidationBounds = _bodyPath.GetBounds();
+        _lastInvalidationBounds.Inflate(16f, 16f);
 
         var isVirtual = IsVirtual || (link.Sender?.Parent is null && link.Receiver?.Parent is null);
         var color = isVirtual ? VirtualColor : IsHighlighted ? HighlightColor : LineColor;

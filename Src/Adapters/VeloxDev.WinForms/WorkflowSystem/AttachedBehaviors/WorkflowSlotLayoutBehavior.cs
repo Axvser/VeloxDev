@@ -10,7 +10,7 @@ namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 
 /// <summary>
 /// WPF-shaped attached behavior that measures the node template's declared slot parts and writes their
-/// world-space anchors back to the model.
+/// collapsed canvas-local anchors back to the model.
 /// </summary>
 /// <remarks>
 /// Attach it to the node view root and name the parts with <see cref="SlotNamesProperty"/> and
@@ -315,7 +315,7 @@ public sealed class WorkflowSlotLayoutBehavior
 
     private sealed class SlotPartLocator(VisualElement owner) : ISlotPartResolver
     {
-        // PointFromSurface 到画布会逆掉相机矩阵，所以量到的中心已是画布局部坐标。
+        // PointFromSurface 到画布得到折叠画布局部坐标。
         public SlotCoordinateSpace CoordinateSpace => SlotCoordinateSpace.CanvasLocal;
 
         public ISlotPart? FindNamedSlot(string name)

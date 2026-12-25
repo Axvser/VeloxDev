@@ -779,8 +779,8 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
 
     private void ShowGroupContextMenu(Wf.Anchor position)
     {
-        var surfacePoint = WorkflowBehaviors.WorkflowSurfaceBehavior.WorldToSurface(
-            WorkflowSurface,
+        // e.Position 是折叠画布局部帧；PointToSurface 把它换成宿主表面坐标。
+        var surfacePoint = WorkflowSurface.Canvas.PointToSurface(
             new PointF((float)position.Horizontal, (float)position.Vertical));
 
         var menu = EnsureGroupMenu();
@@ -823,8 +823,8 @@ public sealed partial class WorkbenchView : WorkbenchViewBase
 
     private bool ShowNodeLayoutMenu(Wf.INodeComponent node, Wf.Anchor position)
     {
-        var surfacePoint = WorkflowBehaviors.WorkflowSurfaceBehavior.WorldToSurface(
-            WorkflowSurface,
+        // e.Position 是折叠画布局部帧；PointToSurface 把它换成宿主表面坐标。
+        var surfacePoint = WorkflowSurface.Canvas.PointToSurface(
             new PointF((float)position.Horizontal, (float)position.Vertical));
 
         var hit = Surface?.FindElementAt(surfacePoint);

@@ -8,14 +8,14 @@ using DrawingPen = System.Drawing.Pen;
 
 namespace TemplateNamespace;
 
-/// <summary>Cubic Bézier connection that publishes the curve Core hit-tests and paints it in world coordinates.</summary>
+/// <summary>Cubic Bézier connection that publishes the curve Core hit-tests and paints it in canvas-local coordinates.</summary>
 public sealed partial class TemplateClass : Easel.Visuals.Controls.UserControl
 {
     private const double MinimumPull = 40d;
     private ILinkComponent? _publishedLink;
     private RectangleF _lastInvalidationBounds;
 
-    // Reuse the draw objects and the curve: a pan only moves the camera, so unchanged endpoints allocate nothing per frame.
+    // Reuse the draw objects and the curve: a pan only scrolls the viewport, so unchanged endpoints allocate nothing per frame.
     private readonly GraphicsPath _path = new();
     private readonly DrawingPen _pen = new(Color.White);
     private static readonly float[] VirtualDashPattern = [4f, 2f];
@@ -76,7 +76,7 @@ public sealed partial class TemplateClass : Easel.Visuals.Controls.UserControl
         InitializeComponent();
         IsHitTestVisible = false;
         // Easel culls a visual by its Bounds; this view spans the canvas but draws into negative
-        // world coordinates outside that box. UnboundedHitTest opts it out of the damage cull
+        // canvas-local coordinates outside that box. UnboundedHitTest opts it out of the damage cull
         // (hit-testing stays off), so links render in every quadrant.
         UnboundedHitTest = true;
     }
@@ -125,7 +125,7 @@ public sealed partial class TemplateClass : Easel.Visuals.Controls.UserControl
     /// <inheritdoc />
     protected override RectangleF GetInvalidationBounds()
     {
-        // The view spans the whole canvas while the curve can reach negative world coordinates: invalidating only
+        // The view spans the whole canvas while the curve can reach negative canvas-local coordinates: invalidating only
         // 0..Bounds leaves those quadrants stale until a full repaint.
         if (CanRender && DataContext is ILinkComponent link && link.IsRenderReady()
             && double.IsFinite(StartLeft) && double.IsFinite(StartTop)
@@ -136,7 +136,7 @@ public sealed partial class TemplateClass : Easel.Visuals.Controls.UserControl
                 (float)_boundsLeft, (float)_boundsTop, (float)_boundsRight, (float)_boundsBottom);
             bounds.Inflate(12f, 12f);
 
-            // The rubber band moves every pointer frame and can run into negative world coordinates:
+            // The rubber band moves every pointer frame and can run into negative canvas-local coordinates:
             // cover the whole view AND the curve's own box. The view box alone is 0..Width (positive
             // only), which is what clipped the rubber band to the positive quadrant.
             if (isVirtual || (link.Sender?.Parent is null && link.Receiver?.Parent is null))

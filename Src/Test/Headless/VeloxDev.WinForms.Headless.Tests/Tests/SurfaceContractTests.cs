@@ -4,8 +4,8 @@ using VeloxDev.WorkflowSystem.AttachedBehaviors;
 namespace VeloxDev.WinForms.Headless.Tests.Tests;
 
 // WinForms has no attached-property system on plain controls; the contract is carried by the static Get/Set
-// methods. This pins the roles the visual backend exposes: the workflow-free pool, the surface camera/parts, and
-// the three per-view behaviors that replace the deleted content monolith.
+// methods. This pins the roles the visual backend exposes: the workflow-free pool, the surface parts, and the
+// three per-view behaviors that replace the deleted content monolith.
 [TestClass]
 public sealed class SurfaceContractTests
 {
@@ -18,8 +18,8 @@ public sealed class SurfaceContractTests
         return type!;
     }
 
-    // Overloads are expected (the camera APIs have both a host and a visual-root form), so name lookup must not
-    // use GetMethod, which throws AmbiguousMatchException when a name has more than one overload.
+    // Overloads are expected, so name lookup must not use GetMethod, which throws AmbiguousMatchException when a
+    // name has more than one overload.
     private static void RequireMethod(Type owner, string method)
         => Assert.IsTrue(
             owner.GetMethods(BindingFlags.Public | BindingFlags.Static).Any(candidate => candidate.Name == method),
@@ -52,7 +52,7 @@ public sealed class SurfaceContractTests
     }
 
     [TestMethod]
-    public void Surface_ExposesPartsCameraAndInputEntryPoints()
+    public void Surface_ExposesTheSharedModelCoordinatesAndInputEntryPoints()
     {
         var surface = typeof(WorkflowSurfaceBehavior);
         foreach (var method in new[]
@@ -65,10 +65,10 @@ public sealed class SurfaceContractTests
                      "GetMinimapOverlayName", "SetMinimapOverlayName",
                      "GetSurfaceName", "SetSurfaceName",
                      "GetVisualTemplateSelector", "SetVisualTemplateSelector",
-                     "GetZoom", "GetPan", "SetPan",
+                     "GetZoom",
                      "SurfaceToWorld", "WorldToSurface",
                      "GetWorldViewport", "SetWorldViewport",
-                     "ZoomAt", "ProcessWheel", "Refresh",
+                     "ProcessWheel", "Refresh",
                  })
         {
             RequireMethod(surface, method);

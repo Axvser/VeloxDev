@@ -45,6 +45,28 @@ public sealed class SlotLayoutHeadlessTests
     }
 
     [TestMethod]
+    public void NamedSlots_AreMeasuredInCollapsedSpaceAtNonUnitScale()
+    {
+        var graph = TestGraph.Create(connect: false);
+        graph.LeftOutput.Channel = SlotChannel.OneTarget;
+        graph.RightInput.Channel = SlotChannel.OneSource;
+        graph.Tree.Layout.Scale = new Scale(0.5, 0.5);
+
+        using var surface = new WinFormsHeadlessSurface(graph);
+        surface.Render();
+
+        Assert.AreEqual(
+            graph.Left.Anchor.Horizontal + graph.Left.Size.Width - SlotRadius,
+            graph.LeftOutput.Anchor.Horizontal,
+            1d,
+            "slot anchors are written in the collapsed canvas-local frame");
+        Assert.AreEqual(
+            graph.Left.Anchor.Vertical + (graph.Left.Size.Height / 2d),
+            graph.LeftOutput.Anchor.Vertical,
+            1d);
+    }
+
+    [TestMethod]
     public void NodeDrag_MovesTheAnchorThroughTheRealBehavior()
     {
         var graph = TestGraph.Create();

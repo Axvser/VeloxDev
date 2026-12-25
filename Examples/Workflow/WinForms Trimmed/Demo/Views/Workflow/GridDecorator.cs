@@ -1,4 +1,4 @@
-﻿// VeloxDev customization: The workflow grid. This visual decorator layers a world grid, the surface content
+// VeloxDev customization: The workflow grid. This visual decorator layers a world grid, the surface content
 // (the scroll viewer and canvas supplied by the tree template) and the viewport-fixed ruler bands.
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -273,6 +273,7 @@ public sealed class GridDecorator : VisualElement, IWorkflowGridDecorator
                 graphics.FillRectangle(background, 0f, 0f, width, height);
             }
 
+            var ruler = Math.Max(0d, owner.RulerBand);
             var spacing = Math.Max(8d, owner.GridSpacing);
             var majorStep = spacing * Math.Max(1, owner.MajorLineEvery);
             var worldLeft = WorkflowSurfaceMath.GridCanvasLeft(owner.ScrollOffsetX, owner.ContentOffsetX);
@@ -288,7 +289,7 @@ public sealed class GridDecorator : VisualElement, IWorkflowGridDecorator
             var firstVertical = WorkflowSurfaceMath.GridFirstLine(worldLeft, spacing);
             for (var value = firstVertical; value <= worldRight + spacing; value += spacing)
             {
-                var x = (float)WorkflowSurfaceMath.GridX(value, worldLeft, 0);
+                var x = (float)WorkflowSurfaceMath.GridX(value, worldLeft, ruler);
                 var pen = IsNearZero(value) ? axisPen : IsMajorLine(value, majorStep) ? majorPen : minorPen;
                 graphics.DrawLine(pen, x, 0f, x, height);
             }
@@ -296,7 +297,7 @@ public sealed class GridDecorator : VisualElement, IWorkflowGridDecorator
             var firstHorizontal = WorkflowSurfaceMath.GridFirstLine(worldTop, spacing);
             for (var value = firstHorizontal; value <= worldBottom + spacing; value += spacing)
             {
-                var y = (float)WorkflowSurfaceMath.GridY(value, worldTop, 0);
+                var y = (float)WorkflowSurfaceMath.GridY(value, worldTop, ruler);
                 var pen = IsNearZero(value) ? axisPen : IsMajorLine(value, majorStep) ? majorPen : minorPen;
                 graphics.DrawLine(pen, 0f, y, width, y);
             }
@@ -332,7 +333,7 @@ public sealed class GridDecorator : VisualElement, IWorkflowGridDecorator
             var firstVertical = WorkflowSurfaceMath.GridFirstLine(worldLeft, spacing);
             for (var value = firstVertical; value <= worldRight + spacing; value += spacing)
             {
-                var x = (float)WorkflowSurfaceMath.GridX(value, worldLeft, 0);
+                var x = (float)WorkflowSurfaceMath.GridX(value, worldLeft, ruler);
                 if (x < ruler)
                 {
                     continue;
@@ -352,7 +353,7 @@ public sealed class GridDecorator : VisualElement, IWorkflowGridDecorator
             var firstHorizontal = WorkflowSurfaceMath.GridFirstLine(worldTop, spacing);
             for (var value = firstHorizontal; value <= worldBottom + spacing; value += spacing)
             {
-                var y = (float)WorkflowSurfaceMath.GridY(value, worldTop, 0);
+                var y = (float)WorkflowSurfaceMath.GridY(value, worldTop, ruler);
                 if (y < ruler)
                 {
                     continue;

@@ -16,7 +16,7 @@ namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 
 /// <summary>Realtime canvas-info HUD drawn by the visual backend inside the workflow tree.</summary>
 /// <remarks>
-/// The surface feeds the scroll/content offsets and the camera zoom; the HUD reads the Core tree for actual size and
+/// The surface feeds the scroll/content offsets and the current visual zoom; the HUD reads the Core tree for actual size and
 /// visible counts. The text area is hit-test transparent so drags fall through; the built-in copy button is the
 /// only interactive region.
 /// </remarks>
@@ -61,7 +61,7 @@ public sealed class WorkflowInfoOverlay : VisualElement
         nameof(ContentOffsetY), typeof(double), typeof(WorkflowInfoOverlay),
         new PropertyMetadata(0d) { AffectsRender = true });
 
-    /// <summary>The camera zoom.</summary>
+    /// <summary>The current visual zoom (1 / Scale).</summary>
     public static readonly DependencyProperty ZoomProperty = DependencyProperty.Register(
         nameof(Zoom), typeof(double), typeof(WorkflowInfoOverlay),
         new PropertyMetadata(1d) { AffectsRender = true });
@@ -154,7 +154,7 @@ public sealed class WorkflowInfoOverlay : VisualElement
         set => SetValue(ContentOffsetYProperty, value);
     }
 
-    /// <summary>The camera zoom.</summary>
+    /// <summary>The current visual zoom (1 / Scale).</summary>
     public double Zoom
     {
         get => (double)GetValue(ZoomProperty)!;

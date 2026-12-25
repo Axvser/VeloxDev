@@ -56,7 +56,7 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
     private SolidBrush? _nodeFill;
     private DrawingPen? _viewportPen;
 
-    // 相机每帧推入这六个值；它们不在 MinimapMetrics 里，Metrics 的相等比较看不出变化，必须显式标脏。
+    // 表面每次刷新推入这六个值；它们不在 MinimapMetrics 里，Metrics 的相等比较看不出变化，必须显式标脏。
     // 六个值只移动/缩放视口块，用 InvalidateViewport 保留已缓存的节点映射（全量 Invalidate 会重走全部节点）。
     private double _scrollOffsetX;
     private double _scrollOffsetY;

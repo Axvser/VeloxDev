@@ -1,6 +1,4 @@
-using System.Collections.Specialized;
 using System.Collections.Concurrent;
-using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq.Expressions;
@@ -11,16 +9,14 @@ using Easel;
 using Easel.Visuals;
 using VeloxDev.WorkflowSystem.Platform;
 using VeloxDev.WorkflowSystem.StandardEx;
-using PlatformInput = System.Windows.Forms;
 using Wf = VeloxDev.WorkflowSystem;
 using WfInput = VeloxDev.WorkflowSystem.Input;
-using VisualCanvas = Easel.Visuals.Controls.Canvas;
 using VisualContextMenu = Easel.Visuals.Controls.VisualContextMenu;
 using VisualScrollViewer = Easel.Visuals.Controls.ScrollViewer;
 using VisualScrollBar = Easel.Visuals.Controls.ScrollBar;
 using VisualScrollContentPresenter = Easel.Visuals.Controls.ScrollContentPresenter;
 using VisualGrid = Easel.Visuals.Controls.Grid;
-using VisualScrollOffsetEventArgs = Easel.Visuals.Controls.ScrollOffsetRequestedEventArgs;
+using VisualScrollChangedEventArgs = Easel.Visuals.Controls.ScrollChangedEventArgs;
 using XamlVisibility = Easel.Controls.Visibility;
 using DrawingPointF = System.Drawing.PointF;
 using DrawingSize = System.Drawing.Size;
@@ -28,13 +24,17 @@ using DrawingSize = System.Drawing.Size;
 namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 
 /// <summary>
-/// The visual WinForms workflow surface: one <see cref="VisualHost"/>, a camera on <c>PART_Canvas</c>, a
-/// workflow-free <see cref="ViewPool"/> that materializes the tree's visible items, and input routing to Core.
+/// The visual WinForms workflow surface: one <see cref="VisualHost"/>, the shared collapse model on
+/// <c>PART_Canvas</c>, a workflow-free <see cref="ViewPool"/> that materializes the tree's visible items, and input
+/// routing to Core.
 /// </summary>
 /// <remarks>
-/// The surface owns no node, link or slot visuals. <see cref="ViewPool"/> creates one view per visible item from
-/// the tree's selector; the templates bind model geometry and paint themselves. Slot measurement, node dragging and
-/// slot connection live in their own attached behaviors.
+/// Zoom is <see cref="CanvasLayout.Scale"/>: the templates bind the collapsed <c>Anchor</c>/<c>Size</c> getters and
+/// the canvas carries only the layout translation. Scroll offsets live on the surface's
+/// <see cref="VisualScrollViewer"/>, exactly as in the framework adapters. The surface owns no node, link or slot
+/// visuals. <see cref="ViewPool"/> creates one view per visible item from the tree's selector; the templates bind
+/// model geometry and paint themselves. Slot measurement, node dragging and slot connection live in their own
+/// attached behaviors.
 /// </remarks>
 public sealed class WorkflowSurfaceBehavior
 {
@@ -47,7 +47,7 @@ public sealed class WorkflowSurfaceBehavior
         "IsEnabled", typeof(bool), typeof(WorkflowSurfaceBehavior),
         new PropertyMetadata(false) { VisualPropertyChangedCallback = OnVisualIsEnabledChanged });
 
-    /// <summary>Whether Ctrl + wheel zooms the camera.</summary>
+    /// <summary>Whether Ctrl + wheel zooms.</summary>
     public static readonly DependencyProperty ZoomEnabledProperty = DependencyProperty.RegisterAttached(
         "ZoomEnabled", typeof(bool), typeof(WorkflowSurfaceBehavior),
         new PropertyMetadata(false) { VisualPropertyChangedCallback = OnVisualConfigurationChanged });
@@ -362,7 +362,7 @@ public sealed class WorkflowSurfaceBehavior
         private VisualHost? _host;
         private bool _dataContextQueued;
 
-        // 根级相机/刷新重载要从视觉根找回宿主上的状态。
+        // 根级刷新重载要从视觉根找回宿主上的状态。
         internal VisualHost? Host => _host;
 
         public void Attach(VisualHost host)
@@ -500,11 +500,14 @@ public sealed class WorkflowSurfaceBehavior
         EnsureParts(host, state);
         EnsureTree(host, state);
         EnsurePool(host, state);
-        ApplyCamera(state);
+        CaptureViewportRestore(state);
+        ApplyLayout(state);
+        UpdateVisibleRegion(state, force: true);
+        QueueViewportRestore(state);
         EnsureAttachedBehaviors(state.Surface ?? state.Root, state);
     }
 
-    /// <summary>Re-reads the parts, tree, selector and camera through the visual root's controller.</summary>
+    /// <summary>Re-reads the parts, tree, selector and surface geometry through the visual root's controller.</summary>
     public static void Refresh(VisualElement root)
     {
         if (ResolveHost(root) is { } host && States.TryGetValue(host, out _))
@@ -513,91 +516,28 @@ public sealed class WorkflowSurfaceBehavior
         }
     }
 
-    private static double GetZoom(Control host)
-        => States.TryGetValue(host, out var state) ? state.Zoom : 1d;
-
-    /// <summary>The camera scale of the surface attached to the visual root, or one when none is attached.</summary>
+    /// <summary>The visual zoom of the surface attached to the visual root, or one when none is attached.</summary>
     public static double GetZoom(VisualElement root)
-        => ResolveState(root)?.Zoom ?? 1d;
-
-    private static DrawingPointF GetPan(Control host)
-        => States.TryGetValue(host, out var state) ? state.Pan : DrawingPointF.Empty;
-
-    /// <summary>The pan of the surface attached to the visual root, or the origin when none is attached.</summary>
-    public static DrawingPointF GetPan(VisualElement root)
-        => ResolveState(root)?.Pan ?? DrawingPointF.Empty;
-
-    private static void SetPan(Control host, DrawingPointF pan)
-    {
-        if (States.TryGetValue(host, out var state))
-        {
-            state.Pan = pan;
-            ApplyCamera(state);
-        }
-    }
-
-    /// <summary>Sets the pan translation of the surface attached to the visual root.</summary>
-    public static void SetPan(VisualElement root, DrawingPointF pan)
-    {
-        if (ResolveState(root) is { } state)
-        {
-            state.Pan = pan;
-            ApplyCamera(state);
-        }
-    }
-
-    private static DrawingPointF SurfaceToWorld(Control host, DrawingPointF surfacePoint)
-        => States.TryGetValue(host, out var state) ? SurfaceToWorld(state, surfacePoint) : surfacePoint;
+        => ResolveState(root) is { } state && state.Tree?.Layout is { } layout ? VisualZoom(layout) : 1d;
 
     /// <summary>Converts a surface point of the visual root's surface into world coordinates.</summary>
     public static DrawingPointF SurfaceToWorld(VisualElement root, DrawingPointF surfacePoint)
         => ResolveState(root) is { } state ? SurfaceToWorld(state, surfacePoint) : surfacePoint;
 
-    private static DrawingPointF WorldToSurface(Control host, DrawingPointF worldPoint)
-        => States.TryGetValue(host, out var state) ? WorldToSurface(state, worldPoint) : worldPoint;
-
     /// <summary>Converts a world point into the visual root's surface coordinates.</summary>
     public static DrawingPointF WorldToSurface(VisualElement root, DrawingPointF worldPoint)
         => ResolveState(root) is { } state ? WorldToSurface(state, worldPoint) : worldPoint;
-
-    private static Wf.Offset GetWorldViewport(Control host)
-        => States.TryGetValue(host, out var state) ? GetWorldViewport(state) : new Wf.Offset();
 
     /// <summary>Returns the visual root's visible region's top-left in world coordinates.</summary>
     public static Wf.Offset GetWorldViewport(VisualElement root)
         => ResolveState(root) is { } state ? GetWorldViewport(state) : new Wf.Offset();
 
-    private static void SetWorldViewport(Control host, Wf.Offset worldOffset)
-    {
-        if (States.TryGetValue(host, out var state))
-        {
-            SetWorldViewport(state, worldOffset);
-        }
-    }
-
-    /// <summary>Moves the visual root's camera so its visible region starts at <paramref name="worldOffset"/>.</summary>
+    /// <summary>Moves the visual root's surface so its visible region starts at <paramref name="worldOffset"/>.</summary>
     public static void SetWorldViewport(VisualElement root, Wf.Offset worldOffset)
     {
         if (ResolveState(root) is { } state)
         {
             SetWorldViewport(state, worldOffset);
-        }
-    }
-
-    private static void ZoomAt(Control host, DrawingPointF surfacePoint, double factor)
-    {
-        if (States.TryGetValue(host, out var state))
-        {
-            ZoomAt(state, surfacePoint, factor);
-        }
-    }
-
-    /// <summary>Zooms the visual root's surface around a point, keeping the world point under it fixed.</summary>
-    public static void ZoomAt(VisualElement root, DrawingPointF surfacePoint, double factor)
-    {
-        if (ResolveState(root) is { } state)
-        {
-            ZoomAt(state, surfacePoint, factor);
         }
     }
 
@@ -612,7 +552,7 @@ public sealed class WorkflowSurfaceBehavior
         return true;
     }
 
-    /// <summary>Routes one wheel turn through the visual root's camera or workflow scroller.</summary>
+    /// <summary>Routes one wheel turn through the visual root's input route and workflow scroller.</summary>
     public static bool ProcessWheel(VisualElement root, DrawingPointF surfacePoint, int delta, Keys modifiers)
     {
         if (ResolveState(root) is not { } state || state.Tree is null)
@@ -670,50 +610,106 @@ public sealed class WorkflowSurfaceBehavior
     private static SurfaceState? ResolveState(VisualElement root)
         => ResolveHost(root) is { } host && States.TryGetValue(host, out var state) ? state : null;
 
+    private static double VisualZoom(Wf.CanvasLayout? layout)
+    {
+        var scale = layout?.Scale.Horizontal ?? 1d;
+        return scale <= 0d ? 1d : 1d / scale;
+    }
+
+    private static (double X, double Y) ScaleAxes(Wf.CanvasLayout layout)
+    {
+        var x = layout.Scale.Horizontal <= 0d ? 1d : layout.Scale.Horizontal;
+        var y = layout.Scale.Vertical <= 0d ? 1d : layout.Scale.Vertical;
+        return (x, y);
+    }
+
     private static DrawingPointF SurfaceToWorld(SurfaceState state, DrawingPointF surfacePoint)
     {
-        var zoom = state.Zoom <= 0d ? 1d : state.Zoom;
-        var origin = SurfaceOrigin(state);
-        return new DrawingPointF(
-            (float)(((surfacePoint.X - origin.X) - state.Pan.X - state.Content.X) / zoom),
-            (float)(((surfacePoint.Y - origin.Y) - state.Pan.Y - state.Content.Y) / zoom));
+        if (state.Canvas is not { } canvas || state.Tree?.Layout is not { } layout)
+        {
+            return surfacePoint;
+        }
+
+        // 画布上的点先经可视树逆回画布局部（折叠帧），再乘回 Scale 得到存储帧。
+        var local = canvas.PointFromSurface(surfacePoint);
+        var (sx, sy) = ScaleAxes(layout);
+        return new DrawingPointF((float)(local.X * sx), (float)(local.Y * sy));
     }
 
     private static DrawingPointF WorldToSurface(SurfaceState state, DrawingPointF worldPoint)
     {
-        var origin = SurfaceOrigin(state);
-        return new DrawingPointF(
-            (float)((worldPoint.X * state.Zoom) + state.Pan.X + state.Content.X) + origin.X,
-            (float)((worldPoint.Y * state.Zoom) + state.Pan.Y + state.Content.Y) + origin.Y);
+        if (state.Canvas is not { } canvas || state.Tree?.Layout is not { } layout)
+        {
+            return worldPoint;
+        }
+
+        var (sx, sy) = ScaleAxes(layout);
+        var local = new DrawingPointF((float)(worldPoint.X / sx), (float)(worldPoint.Y / sy));
+        return canvas.PointToSurface(local);
     }
 
     private static Wf.Offset GetWorldViewport(SurfaceState state)
     {
-        var zoom = state.Zoom <= 0d ? 1d : state.Zoom;
-        return new Wf.Offset(
-            (-state.Pan.X - state.Content.X) / zoom,
-            (-state.Pan.Y - state.Content.Y) / zoom);
+        if (state.Tree?.Layout is not { } layout || state.Scroll is not VisualScrollViewer viewer)
+        {
+            return new Wf.Offset();
+        }
+
+        var localX = Wf.WorkflowSurfaceMath.ToCanvasLocal(viewer.HorizontalOffset, layout.ActualOffset.Horizontal);
+        var localY = Wf.WorkflowSurfaceMath.ToCanvasLocal(viewer.VerticalOffset, layout.ActualOffset.Vertical);
+        var (sx, sy) = ScaleAxes(layout);
+        return new Wf.Offset(localX * sx, localY * sy);
     }
 
     private static void SetWorldViewport(SurfaceState state, Wf.Offset worldOffset)
     {
-        state.Pan = new DrawingPointF(
-            (float)(-(worldOffset.Horizontal * state.Zoom) - state.Content.X),
-            (float)(-(worldOffset.Vertical * state.Zoom) - state.Content.Y));
-        ApplyCamera(state);
+        if (state.Tree is not { } tree || state.Scroll is not VisualScrollViewer viewer || tree.Layout is not { } layout)
+        {
+            return;
+        }
+
+        ApplyLayout(state);
+        SyncLayout(state);
+
+        var (sx, sy) = ScaleAxes(layout);
+        var localX = worldOffset.Horizontal / sx;
+        var localY = worldOffset.Vertical / sy;
+        var desiredX = localX + layout.ActualOffset.Horizontal;
+        var desiredY = localY + layout.ActualOffset.Vertical;
+        var maxX = HorizontalScrollMaximum(viewer);
+        var maxY = VerticalScrollMaximum(viewer);
+        var clampedX = Wf.WorkflowSurfaceMath.ClampScrollOffset(desiredX, maxX, layout, horizontal: true);
+        var clampedY = Wf.WorkflowSurfaceMath.ClampScrollOffset(desiredY, maxY, layout, horizontal: false);
+
+        if (clampedX != desiredX || clampedY != desiredY)
+        {
+            // 越界扩展了画布：ActualOffset / ActualSize 已变，先让平台采纳新范围再按新上限求目标。
+            ApplyLayout(state);
+            SyncLayout(state);
+            maxX = HorizontalScrollMaximum(viewer);
+            maxY = VerticalScrollMaximum(viewer);
+            desiredX = localX + layout.ActualOffset.Horizontal;
+            desiredY = localY + layout.ActualOffset.Vertical;
+            clampedX = Wf.WorkflowSurfaceMath.ClampValue(desiredX, 0d, maxX);
+            clampedY = Wf.WorkflowSurfaceMath.ClampValue(desiredY, 0d, maxY);
+        }
+        else
+        {
+            clampedX = Wf.WorkflowSurfaceMath.ClampValue(clampedX, 0d, maxX);
+            clampedY = Wf.WorkflowSurfaceMath.ClampValue(clampedY, 0d, maxY);
+        }
+
+        ApplyViewerOffsets(state, clampedX, clampedY);
+        UpdateVisibleRegion(state);
     }
 
-    private static void ZoomAt(SurfaceState state, DrawingPointF surfacePoint, double factor)
+    // 显式把宿主排版跑一趟：Easel 的排版是惰性的，而滚动上限与偏移夹取必须读到长大后的范围。
+    private static void SyncLayout(SurfaceState state)
     {
-        var zoom = Math.Max(0.1d, Math.Min(10d, state.Zoom * factor));
-        var world = SurfaceToWorld(state, surfacePoint);
-        var origin = SurfaceOrigin(state);
-        var local = new DrawingPointF(surfacePoint.X - origin.X, surfacePoint.Y - origin.Y);
-        state.Zoom = zoom;
-        state.Pan = new DrawingPointF(
-            (float)(local.X - (world.X * zoom) - state.Content.X),
-            (float)(local.Y - (world.Y * zoom) - state.Content.Y));
-        ApplyCamera(state);
+        if (state.VisualHost is { } host && host.Root is not null)
+        {
+            _ = host.FindElementAt(new DrawingPointF(-1f, -1f));
+        }
     }
 
     internal static Wf.WorkflowEventHandle? GetPressHandle(VisualElement element)
@@ -752,7 +748,10 @@ public sealed class WorkflowSurfaceBehavior
         EnsureParts(host, state);
         EnsureTree(host, state);
         EnsurePool(host, state);
-        ApplyCamera(state);
+        CaptureViewportRestore(state);
+        ApplyLayout(state);
+        UpdateVisibleRegion(state, force: true);
+        QueueViewportRestore(state);
         EnsureAttachedBehaviors(state.Surface ?? state.Root, state);
     }
 
@@ -764,7 +763,8 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         state.Attached = false;
-        state.ResetCameraThrottle();
+        state.ResetPanThrottle();
+        state.ResetZoomThrottle();
         Application.RemoveMessageFilter(state);
         host.HandleCreated -= state.OnHandleCreated;
         host.Disposed -= state.OnDisposed;
@@ -1090,8 +1090,14 @@ public sealed class WorkflowSurfaceBehavior
                     return;
                 }
 
-                viewer.IsExternalScroll = true;
-                viewer.ScrollOffsetRequested += state.OnScrollOffsetRequested;
+                // 滚动容器归原生滚动；滚轮由表面先路由 Core 再转成偏移，所以容器自己的滚轮处理关掉。
+                // 表面里滚动容器由外壳固定尺寸，标记布局边界让画布尺寸/偏移变化只重排滚动容器子树，不拖整页外壳。
+                viewer.IsExternalScroll = false;
+                viewer.IsScrollInputEnabled = false;
+                state.PreviousScrollBoundary = viewer.IsLayoutBoundary;
+                state.ScrollBoundaryOverridden = true;
+                viewer.IsLayoutBoundary = true;
+                viewer.ScrollChanged += state.OnScrollChanged;
             },
             scroll =>
             {
@@ -1100,8 +1106,12 @@ public sealed class WorkflowSurfaceBehavior
                     return;
                 }
 
-                viewer.ScrollOffsetRequested -= state.OnScrollOffsetRequested;
-                viewer.IsExternalScroll = false;
+                viewer.ScrollChanged -= state.OnScrollChanged;
+                if (state.ScrollBoundaryOverridden)
+                {
+                    viewer.IsLayoutBoundary = state.PreviousScrollBoundary;
+                    state.ScrollBoundaryOverridden = false;
+                }
             }));
 
         state.PartBindings.Add(new SurfacePartBinding<VisualElement>(
@@ -1181,14 +1191,6 @@ public sealed class WorkflowSurfaceBehavior
             return;
         }
 
-        // 新树的相机从零开始：无树期间布局推过的 content/pan 不能带进新树，
-        // 否则首次 DataContext 绑定的位置会被上一次空表面状态偏掉。
-        if (resolved is not null)
-        {
-            state.Pan = default;
-            state.Content = default;
-        }
-
         DetachTree(host, state);
         state.Tree = resolved;
         if (resolved is null)
@@ -1196,27 +1198,9 @@ public sealed class WorkflowSurfaceBehavior
             return;
         }
 
-        state.WatchTreeNodes(resolved);
-
-        // The visual surface zooms through its camera, not through the model's collapse factor.
-        if (resolved.Layout is { } layout
-            && (Math.Abs(layout.Scale.Horizontal - 1d) > 0.0001d || Math.Abs(layout.Scale.Vertical - 1d) > 0.0001d))
-        {
-            layout.Scale = new Wf.Scale(1d, 1d);
-        }
-
+        state.ResetMetricsSample();
         HookMenu(state);
         RegisterScroller(state, resolved);
-        if (resolved.Layout is { } treeLayout)
-        {
-            // Keep the pre-attach content offset: a zero ViewportOffset means the negative-offset
-            // layout stays visible (world viewport -ActualOffset); subtracting a freshly computed
-            // content here would center on world 0 and hide the upper/left nodes.
-            state.Pan = new DrawingPointF(
-                (float)(-(treeLayout.ViewportOffset.Horizontal * state.Zoom) - state.Content.X),
-                (float)(-(treeLayout.ViewportOffset.Vertical * state.Zoom) - state.Content.Y));
-        }
-
         EnsurePool(host, state);
     }
 
@@ -1224,15 +1208,10 @@ public sealed class WorkflowSurfaceBehavior
     {
         if (state.Tree is { } tree)
         {
-            state.UnwatchTreeNodes(tree);
-            state.WorldBoundsValid = false;
-            state.WorldBoundsTree = null;
-
-            if (tree.Layout is { } layout)
+            if (tree.Layout is { } layout && state.Scroll is VisualScrollViewer viewer)
             {
-                layout.ViewportOffset = new Wf.Offset(
-                    (-state.Pan.X - state.Content.X) / (state.Zoom <= 0d ? 1d : state.Zoom),
-                    (-state.Pan.Y - state.Content.Y) / (state.Zoom <= 0d ? 1d : state.Zoom));
+                layout.ViewportOffset = Wf.WorkflowSurfaceMath.ViewportOffsetFromScroll(
+                    viewer.HorizontalOffset, viewer.VerticalOffset, layout);
             }
 
             if (state.Canvas is { } canvas)
@@ -1243,6 +1222,8 @@ public sealed class WorkflowSurfaceBehavior
             ClearScroller(state, tree);
             UnhookMenu(state);
         }
+
+        state.ResetMetricsSample();
 
         // 小地图的流水线按树订阅节点属性；离树时先断掉，避免这张表面视图把整棵树钉住。
         if (state.Minimap is IWorkflowMinimapOverlay minimap)
@@ -1347,76 +1328,54 @@ public sealed class WorkflowSurfaceBehavior
         }
     }
 
-    // ── camera / decorations ─────────────────────────────────────────────────
+    // ── layout / decorations ────────────────────────────────────────────────
 
-    private static void ApplyCamera(SurfaceState state)
+    // 画布尺寸 = CanvasLayout.ActualSize；画布只带布局平移（ActualOffset + 标尺带），缩放由折叠后的
+    // Anchor/Size 与模板自身的 Viewbox 承担。
+    private static void ApplyLayout(SurfaceState state)
     {
         if (state.Canvas is not { } canvas)
         {
             return;
         }
 
-        // 画布尺寸就是 ScrollViewer 的内容尺寸：世界范围 × 相机缩放，至少铺满视口。
-        // 滚动条因此由内容自身的测量结果驱动，节点/缩放改变范围时条会跟着变。
-        var cameraZoom = state.Zoom <= 0d ? 1d : state.Zoom;
-        var content = VisualContentOffset(state);
-        state.Content = new DrawingPointF((float)content.Horizontal, (float)content.Vertical);
-        var bounds = ScrollWorldBounds(state);
-        // 下限取 presenter 视口（已扣掉两条滚动条占位），不是整个表面：按整个表面算会让
-        // 另一条滚动条永远多出恰好一条占位宽的滚动范围，两条都停不下来。
-        var contentViewport = SurfaceViewport(state);
-        var extentWidth = (float)Math.Max(contentViewport.Width, (bounds.MaxX - bounds.MinX) * cameraZoom);
-        var extentHeight = (float)Math.Max(contentViewport.Height, (bounds.MaxY - bounds.MinY) * cameraZoom);
-        if (double.IsNaN(canvas.Width) || Math.Abs(canvas.Width - extentWidth) > 0.01)
+        var layout = state.Tree?.Layout;
+        var width = layout?.ActualSize.Width ?? 0d;
+        var height = layout?.ActualSize.Height ?? 0d;
+        if (width > 0d && (double.IsNaN(canvas.Width) || Math.Abs(canvas.Width - width) > 0.01))
         {
-            canvas.Width = extentWidth;
+            canvas.Width = width;
         }
 
-        if (double.IsNaN(canvas.Height) || Math.Abs(canvas.Height - extentHeight) > 0.01)
+        if (height > 0d && (double.IsNaN(canvas.Height) || Math.Abs(canvas.Height - height) > 0.01))
         {
-            canvas.Height = extentHeight;
+            canvas.Height = height;
         }
 
-        state.ExternalOriginX = (float)(bounds.MinX * cameraZoom);
-        state.ExternalOriginY = (float)(bounds.MinY * cameraZoom);
+        var offset = VisualContentOffset(state);
+        var offsetX = (float)offset.Horizontal;
+        var offsetY = (float)offset.Vertical;
+        if (state.HasAppliedCanvasOffset
+            && Math.Abs(state.AppliedCanvasOffsetX - offsetX) <= 0.001f
+            && Math.Abs(state.AppliedCanvasOffsetY - offsetY) <= 0.001f)
+        {
+            return;
+        }
 
-        // 一块画布一个矩阵：原地改元素，不再每次相机调用 new 一个 GDI+ Matrix 丢给终结器。
-        // 旧矩阵已被 Easel 的 Transform setter 丢掉且从不 Dispose（VisualElement.Dispose 也不管它）。
-        var matrix = state.CameraMatrix ??= new Matrix();
+        var matrix = state.CanvasMatrix ??= new Matrix();
         matrix.Reset();
-        matrix.Scale((float)state.Zoom, (float)state.Zoom);
-        matrix.Translate(state.Pan.X + state.Content.X, state.Pan.Y + state.Content.Y, MatrixOrder.Append);
+        matrix.Translate(offsetX, offsetY, MatrixOrder.Append);
         canvas.Transform = matrix;
+        state.HasAppliedCanvasOffset = true;
+        state.AppliedCanvasOffsetX = offsetX;
+        state.AppliedCanvasOffsetY = offsetY;
         canvas.InvalidateVisual();
+    }
 
-        if (state.Scroll is VisualScrollViewer viewer)
-        {
-            viewer.SetExternalOffset(
-                -state.Pan.X - state.Content.X - state.ExternalOriginX,
-                -state.Pan.Y - state.Content.Y - state.ExternalOriginY);
-        }
-
-        // 网格画在相机矩阵之外，偏移仍是表面像素：scroll = -pan、content = 布局内容偏移。
-        if (state.GridDecorator is { } grid)
-        {
-            var gridMetrics = new SurfaceMetrics
-            {
-                ScrollOffsetX = -state.Pan.X,
-                ScrollOffsetY = -state.Pan.Y,
-                ContentOffsetX = state.Content.X,
-                ContentOffsetY = state.Content.Y,
-                RulerBand = state.GridDecorator is IWorkflowGridDecorator gridDecorator ? gridDecorator.RulerBand : 0d,
-            };
-            SurfaceMetricsPush.PushGrid(gridMetrics, grid, state.Tree);
-
-            if (state.Grid is { } gridVisual)
-            {
-                gridVisual.InvalidateVisual();
-            }
-        }
-
-        // 小地图与树视口用世界坐标：可见世界左上角 = -(pan + content)/zoom。
-        var zoom = state.Zoom <= 0d ? 1d : state.Zoom;
+    private static SurfaceMetrics ReadMetrics(SurfaceState state)
+    {
+        var viewer = state.Scroll as VisualScrollViewer;
+        var layout = state.Tree?.Layout;
         var viewport = SurfaceViewport(state);
         var minimap = state.Minimap as IWorkflowMinimapOverlay;
         double overlayWidth = viewport.Width;
@@ -1435,42 +1394,171 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         var (verticalBar, horizontalBar) = MeasureScrollBars(state);
-        var band = state.GridDecorator is IWorkflowGridDecorator decorator ? decorator.RulerBand : 0d;
-        var worldMetrics = SurfaceMetrics.Create(
-            -(state.Pan.X + state.Content.X) / zoom,
-            -(state.Pan.Y + state.Content.Y) / zoom,
-            0d,
-            0d,
-            viewport.Width / zoom,
-            viewport.Height / zoom,
+        var band = state.GridDecorator?.RulerBand ?? 0d;
+        return SurfaceMetrics.Create(
+            viewer?.HorizontalOffset ?? 0d,
+            viewer?.VerticalOffset ?? 0d,
+            layout?.ActualOffset.Horizontal ?? 0d,
+            layout?.ActualOffset.Vertical ?? 0d,
+            viewport.Width,
+            viewport.Height,
             overlayWidth,
             overlayHeight,
             band,
             verticalBar,
             horizontalBar,
             minimap?.MinimapMargin ?? 0d);
+    }
 
-        if (minimap is not null)
+    private static void PushMetrics(SurfaceState state, SurfaceMetrics metrics)
+    {
+        if (state.GridDecorator is { } grid)
         {
-            SurfaceMetricsPush.PushMinimap(worldMetrics, minimap, state.Tree);
-            state.Minimap!.InvalidateVisual();
+            SurfaceMetricsPush.PushGrid(metrics, grid, state.Tree);
+            state.Grid?.InvalidateVisual();
+        }
+
+        if (state.Minimap is IWorkflowMinimapOverlay minimap)
+        {
+            SurfaceMetricsPush.PushMinimap(metrics, minimap, state.Tree);
+            state.Minimap?.InvalidateVisual();
         }
 
         if (state.Info is { } info)
         {
-            info.ScrollOffsetX = -state.Pan.X;
-            info.ScrollOffsetY = -state.Pan.Y;
-            info.ContentOffsetX = state.Content.X;
-            info.ContentOffsetY = state.Content.Y;
-            info.Zoom = state.Zoom;
+            info.ScrollOffsetX = metrics.ScrollOffsetX;
+            info.ScrollOffsetY = metrics.ScrollOffsetY;
+            info.ContentOffsetX = metrics.ContentOffsetX;
+            info.ContentOffsetY = metrics.ContentOffsetY;
+            info.Zoom = VisualZoom(state.Tree?.Layout);
             info.InvalidateVisual();
         }
 
-        if (state.Tree is { } tree && state.VisualHost is not null)
+        if (state.Tree is { } tree)
         {
-            // 视口与持久化位置都在世界坐标里；写入后节点的虚拟化可见集在同一帧刷新。
-            SurfaceMetricsPush.PushViewport(worldMetrics, tree);
+            SurfaceMetricsPush.PushViewport(metrics, tree);
         }
+    }
+
+    private static void UpdateVisibleRegion(SurfaceState state, bool force = false)
+    {
+        var metrics = ReadMetrics(state);
+        var layout = state.Tree?.Layout;
+        var viewer = state.Scroll as VisualScrollViewer;
+        if (!force && state.MetricsSampleMatches(metrics, layout, viewer))
+        {
+            return;
+        }
+
+        state.RememberMetricsSample(metrics, layout, viewer);
+        PushMetrics(state, metrics);
+        QueueViewportRestore(state);
+    }
+
+    // 树刚挂上来时先抓住存档里的视口位置；随后的视口推送会用当前滚动覆盖 ViewportOffset。
+    private static void CaptureViewportRestore(SurfaceState state)
+    {
+        if (state.Tree is { } tree)
+        {
+            state.Restore.Capture(tree);
+        }
+    }
+
+    // 排版还没落定时恢复会保留待办，下一次视口推送再排一次。
+    private static void QueueViewportRestore(SurfaceState state)
+    {
+        if (!state.Restore.HasPendingRestore)
+        {
+            return;
+        }
+
+        state.RestoreHost ??= new WinFormsViewportRestoreHost(state);
+        state.RestoreProxy.Target = state.RestoreHost;
+        state.RestoreAfter ??= () => UpdateVisibleRegion(state, force: true);
+        state.Restore.Schedule(state.RestoreHost, state.RestoreAfter);
+    }
+
+    private static double HorizontalScrollMaximum(VisualScrollViewer viewer)
+        => Wf.WorkflowSurfaceMath.ScrollMax(viewer.ExtentWidth, viewer.ViewportWidth);
+
+    private static double VerticalScrollMaximum(VisualScrollViewer viewer)
+        => Wf.WorkflowSurfaceMath.ScrollMax(viewer.ExtentHeight, viewer.ViewportHeight);
+
+    private static void ApplyViewerOffsets(SurfaceState state, double? horizontalOffset, double? verticalOffset)
+    {
+        if (state.Scroll is not VisualScrollViewer viewer)
+        {
+            return;
+        }
+
+        if (horizontalOffset is { } x)
+        {
+            viewer.HorizontalOffset = (float)x;
+        }
+
+        if (verticalOffset is { } y)
+        {
+            viewer.VerticalOffset = (float)y;
+        }
+
+        UpdateVisibleRegion(state);
+    }
+
+    // Ctrl+滚轮缩放：与其余六家共用同一套五步提交链（绕视口中心折叠，先扩负向覆盖再滚动对齐）。
+    private static bool ZoomAroundViewportCenter(SurfaceState state, double factor)
+    {
+        if (state.Tree is not { } tree || tree.Layout is not { } layout || state.Scroll is not VisualScrollViewer viewer)
+        {
+            return false;
+        }
+
+        var current = layout.Scale.Horizontal <= 0d ? 1d : layout.Scale.Horizontal;
+        var next = Math.Max(0.1d, Math.Min(10d, current * factor));
+
+        // 已到 0.1/10 的夹取边界时，后续滚轮不再触发一次无变化的排版/重画提交。
+        if (Math.Abs(next - current) <= 1e-9)
+        {
+            return true;
+        }
+
+        if (layout.ZoomCenter == Wf.ZoomCenter.ViewportCenter)
+        {
+            var vpW = viewer.ViewportWidth;
+            var vpH = viewer.ViewportHeight;
+            var (wx, wy) = Wf.WorkflowSurfaceMath.WorldAtViewportCenter(
+                viewer.HorizontalOffset, viewer.VerticalOffset, vpW, vpH, layout);
+            layout.CollapsePivot = new Wf.Anchor(wx, wy, 0);
+            layout.Scale = new Wf.Scale(next, next);
+            Wf.WorkflowSurfaceMath.EnsureNegativeCover(tree);
+            ApplyLayout(state);
+            SyncLayout(state);
+
+            var (tx, ty) = Wf.WorkflowSurfaceMath.PivotCenterScroll(wx, wy, layout, vpW, vpH);
+            var maxH = HorizontalScrollMaximum(viewer);
+            var maxV = VerticalScrollMaximum(viewer);
+            var newX = Wf.WorkflowSurfaceMath.ClampScrollOffset(tx, maxH, layout, horizontal: true);
+            var newY = Wf.WorkflowSurfaceMath.ClampScrollOffset(ty, maxV, layout, horizontal: false);
+            if (Math.Abs(newX - tx) > double.Epsilon || Math.Abs(newY - ty) > double.Epsilon)
+            {
+                ApplyLayout(state);
+                SyncLayout(state);
+                maxH = HorizontalScrollMaximum(viewer);
+                maxV = VerticalScrollMaximum(viewer);
+            }
+
+            ApplyViewerOffsets(
+                state,
+                Wf.WorkflowSurfaceMath.ClampValue(tx, 0d, maxH),
+                Wf.WorkflowSurfaceMath.ClampValue(ty, 0d, maxV));
+            return true;
+        }
+
+        layout.Scale = new Wf.Scale(next, next);
+        Wf.WorkflowSurfaceMath.EnsureNegativeCover(tree);
+        ApplyLayout(state);
+        SyncLayout(state);
+        UpdateVisibleRegion(state);
+        return true;
     }
 
     // 滚动条是模板部件：可见时按排版后的条宽让位，部件还没量出宽度时退回系统条宽。
@@ -1511,14 +1599,8 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         var client = SurfaceSize(state);
-        return new DrawingSize(
-            Math.Max(0, client.Width - (int)Math.Ceiling(state.Content.X)),
-            Math.Max(0, client.Height - (int)Math.Ceiling(state.Content.Y)));
+        return new DrawingSize(Math.Max(0, client.Width), Math.Max(0, client.Height));
     }
-
-    // 输入/命中用宿主坐标，相机与平移用表面内坐标；两者差的就是这个原点。
-    private static DrawingPointF SurfaceOrigin(SurfaceState state)
-        => state.Surface?.AbsoluteBounds.Location ?? DrawingPointF.Empty;
 
     // 排版前表面尺寸为零，此时沿用原来的整宿主行为。
     private static bool IsOverSurface(SurfaceState state, DrawingPointF hostPoint)
@@ -1554,75 +1636,6 @@ public sealed class WorkflowSurfaceBehavior
         var content = state.Tree?.Layout?.ActualOffset ?? new Wf.Offset();
         var band = state.GridDecorator?.RulerBand ?? 0d;
         return new Wf.Offset(content.Horizontal + band, content.Vertical + band);
-    }
-
-    // 滚动范围取「原点尺寸 ∪ 所有节点」，节点被拖到原点外或新增在右侧时滚动条自动长出去。
-    private static (double MinX, double MinY, double MaxX, double MaxY) ScrollWorldBounds(SurfaceState state)
-    {
-        var layout = state.Tree?.Layout;
-        var minX = 0d;
-        var minY = 0d;
-        var maxX = Math.Max(0d, layout?.ActualSize.Width ?? 0d);
-        var maxY = Math.Max(0d, layout?.ActualSize.Height ?? 0d);
-
-        // 节点包围盒只在树挂上/重置时整趟量一次；之后靠节点 Anchor/Size 通知 O(1) 扩边，
-        // 相机平移/缩放不再逐帧走全部 tree.Nodes。
-        if (!state.WorldBoundsValid || !ReferenceEquals(state.WorldBoundsTree, state.Tree))
-        {
-            state.WorldBoundsTree = state.Tree;
-            state.WorldBoundsValid = true;
-            state.WorldMinX = minX;
-            state.WorldMinY = minY;
-            state.WorldMaxX = maxX;
-            state.WorldMaxY = maxY;
-
-            if (state.Tree is { } resetTree && resetTree.Nodes is { } resetNodes)
-            {
-                foreach (var node in resetNodes)
-                {
-                    state.ExpandNodeBounds(node);
-                }
-            }
-        }
-        else
-        {
-            // 同一条树里范围只长不回（WPF 的 Negative/PositiveOffset 也是只长不回）。
-            state.WorldMinX = Math.Min(state.WorldMinX, minX);
-            state.WorldMinY = Math.Min(state.WorldMinY, minY);
-            state.WorldMaxX = Math.Max(state.WorldMaxX, maxX);
-            state.WorldMaxY = Math.Max(state.WorldMaxY, maxY);
-        }
-
-        // 相机拖出内容边缘时，把可见的内容区也纳入范围：Canvas/ScrollViewer 的 extent 随拖动长大，
-        // 条不会在内容边缘之外固定住（WPF 的画布也是靠 Negative/PositiveOffset 这样长出去的）。
-        // 左上先扣掉标尺带，初始视口不算作越界；原点处的基准视口也不能写进世界范围，否则视口缩小
-        // （滚动条出现占位）时旧视口高度会留下来，另一条滚动条被凭空撑出来。
-        if (state.VisualHost is not null)
-        {
-            var zoom = state.Zoom <= 0d ? 1d : state.Zoom;
-            var viewport = SurfaceViewport(state);
-            var contentMinX = state.WorldMinX;
-            var contentMinY = state.WorldMinY;
-            // 可见世界区按 Canvas 的相机平移含标尺带（Content）反算；丢掉的标尺带会在每页末尾被当成
-            // 新的越界内容，范围每次长 28 px，按住轨道连发就停不下来。
-            var viewLeft = -(state.Pan.X + state.Content.X) / zoom;
-            var viewTop = -(state.Pan.Y + state.Content.Y) / zoom;
-            var viewRight = viewLeft + (viewport.Width / zoom);
-            var viewBottom = viewTop + (viewport.Height / zoom);
-            state.WorldMinX = Math.Min(contentMinX, viewLeft);
-            state.WorldMinY = Math.Min(contentMinY, viewTop);
-            if (viewLeft > contentMinX + 0.5 && viewRight > state.WorldMaxX + 0.5)
-            {
-                state.WorldMaxX = viewRight;
-            }
-
-            if (viewTop > contentMinY + 0.5 && viewBottom > state.WorldMaxY + 0.5)
-            {
-                state.WorldMaxY = viewBottom;
-            }
-        }
-
-        return (state.WorldMinX, state.WorldMinY, state.WorldMaxX, state.WorldMaxY);
     }
 
     private static void ApplyLinkStyles(SurfaceState state)
@@ -1912,11 +1925,11 @@ public sealed class WorkflowSurfaceBehavior
             return;
         }
 
-        var world = SurfaceToWorld(state.Host!, surfacePoint);
+        var local = ToCanvasLocal(state, surfacePoint);
         var target = ResolveTarget(state, surfacePoint);
         var pressed = WinFormsInputMapper.Pressed(
             Wf.WorkflowInput.For(tree),
-            world.X, world.Y, 0,
+            local.X, local.Y, 0,
             state.VisualHost,
             target,
             args.Button,
@@ -1939,7 +1952,9 @@ public sealed class WorkflowSurfaceBehavior
         {
             state.Panning = true;
             state.PanStart = surfacePoint;
-            state.PanStartPan = state.Pan;
+            var viewer = state.Scroll as VisualScrollViewer;
+            state.PanStartScroll = new DrawingPointF(viewer?.HorizontalOffset ?? 0f, viewer?.VerticalOffset ?? 0f);
+            state.ResetPanThrottle();
             if (state.VisualHost is { } host)
             {
                 host.Capture = true;
@@ -1954,25 +1969,25 @@ public sealed class WorkflowSurfaceBehavior
             return;
         }
 
-        var world = SurfaceToWorld(state.Host!, surfacePoint);
+        var local = ToCanvasLocal(state, surfacePoint);
         if (tree.GetHelper() is WfInput.ITreePointerTarget pointerTarget)
         {
-            pointerTarget.SetPointerPosition(world.X, world.Y);
+            pointerTarget.SetPointerPosition(local.X, local.Y);
         }
         else
         {
-            tree.SetPointerCommand.Execute(new Wf.Anchor(world.X, world.Y, 0));
+            tree.SetPointerCommand.Execute(new Wf.Anchor(local.X, local.Y, 0));
         }
 
         if (tree.VirtualLink is { IsVisible: true })
         {
-            tree.StandardSetPreviewReceiver(Wf.SlotHitTestEx.HitTest(tree, world.X, world.Y));
+            tree.StandardSetPreviewReceiver(Wf.SlotHitTestEx.HitTest(tree, local.X, local.Y));
             return;
         }
 
         WinFormsInputMapper.Moved(
             Wf.WorkflowInput.For(tree),
-            world.X, world.Y, 0,
+            local.X, local.Y, 0,
             state.VisualHost,
             ResolveTarget(state, surfacePoint),
             args.Modifiers);
@@ -1986,11 +2001,11 @@ public sealed class WorkflowSurfaceBehavior
             return;
         }
 
-        var world = SurfaceToWorld(state.Host!, surfacePoint);
+        var local = ToCanvasLocal(state, surfacePoint);
         var target = ResolveTarget(state, surfacePoint);
         WinFormsInputMapper.Released(
             Wf.WorkflowInput.For(tree),
-            world.X, world.Y, 0,
+            local.X, local.Y, 0,
             state.VisualHost,
             target,
             args.Button,
@@ -2000,7 +2015,7 @@ public sealed class WorkflowSurfaceBehavior
         if (tree.VirtualLink is { IsVisible: true })
         {
             // The release may arrive on the captured sender; resolve the receiver from the release point.
-            var receiver = Wf.SlotHitTestEx.HitTest(tree, world.X, world.Y);
+            var receiver = Wf.SlotHitTestEx.HitTest(tree, local.X, local.Y);
             var sender = Wf.WorkflowInput.For(tree).ConnectionSender;
             if (receiver is not null && !ReferenceEquals(receiver, sender))
             {
@@ -2016,6 +2031,10 @@ public sealed class WorkflowSurfaceBehavior
         UpdateHover(state);
     }
 
+    // 指针位置转折叠画布局部（世界 ÷ Scale）：Core 输入、槽命中与指针目标都用这一帧。
+    private static DrawingPointF ToCanvasLocal(SurfaceState state, DrawingPointF hostPoint)
+        => state.Canvas is { } canvas ? canvas.PointFromSurface(hostPoint) : hostPoint;
+
     private static void HandleWheel(
         SurfaceState state,
         DrawingPointF surfacePoint,
@@ -2028,10 +2047,10 @@ public sealed class WorkflowSurfaceBehavior
             return;
         }
 
-        var world = SurfaceToWorld(state.Host!, surfacePoint);
+        var local = ToCanvasLocal(state, surfacePoint);
         var wheel = WinFormsInputMapper.Wheel(
             Wf.WorkflowInput.For(tree),
-            world.X, world.Y, 0,
+            local.X, local.Y, 0,
             state.VisualHost,
             ResolveTarget(state, surfacePoint),
             // Raw wheel delta (one notch = 120), the same scale ScrollBy consumes and the same
@@ -2048,13 +2067,13 @@ public sealed class WorkflowSurfaceBehavior
 
         if (!horizontalWheel && (modifiers & Keys.Control) != 0 && state.Config.ZoomEnabled)
         {
-            ZoomAt(host, surfacePoint, delta > 0 ? 1.1d : 1d / 1.1d);
+            // 滚轮向上放大：Scale 是折叠因子，放大要除以 1.1。
+            state.RequestZoom(delta > 0 ? 1d / 1.1d : 1.1d);
             return;
         }
 
         var input = Wf.WorkflowInput.For(tree);
-        // SurfaceScroller speaks raw wheel delta (one notch = 120). Passing the normalized 1.0 here made the
-        // scroller divide by 120 a second time, so a notch moved less than one pixel.
+        // SurfaceScrollerCore speaks raw wheel delta (one notch = 120).
         if (horizontalWheel || (modifiers & Keys.Shift) != 0)
         {
             var horizontalDelta = horizontalWheel ? delta : -delta;
@@ -2064,8 +2083,7 @@ public sealed class WorkflowSurfaceBehavior
             }
             else
             {
-                state.Pan = new DrawingPointF(
-                    state.Pan.X + (float)((horizontalDelta / 120d) * 60d), state.Pan.Y);
+                new Wf.SurfaceScrollerCore(new WinFormsSurfaceScrollHost(state)).ScrollBy(horizontalDelta, 0d);
             }
         }
         else if (input.Scroller is { } vertical)
@@ -2074,13 +2092,11 @@ public sealed class WorkflowSurfaceBehavior
         }
         else
         {
-            state.Pan = new DrawingPointF(state.Pan.X, state.Pan.Y + (float)((delta / 120d) * 60d));
+            new Wf.SurfaceScrollerCore(new WinFormsSurfaceScrollHost(state)).ScrollBy(0d, delta);
         }
-
-        ApplyCamera(state);
     }
 
-    // 滚动条是画出来的，不参与视觉命中；按在拇指/轨道上时把整笔手势让给 ScrollViewer，别同时平移相机。
+    // 滚动条是画出来的，不参与视觉命中；按在拇指/轨道上时把整笔手势让给 ScrollViewer，别同时平移画布。
     private static bool IsOverScrollBar(SurfaceState state, DrawingPointF surfacePoint)
     {
         if (state.Scroll is not VisualScrollViewer viewer || state.VisualHost is not { } host)
@@ -2151,9 +2167,9 @@ public sealed class WorkflowSurfaceBehavior
 
         if (state.Tree is { } tree)
         {
-            var world = SurfaceToWorld(state.Host!, surfacePoint);
+            var local = ToCanvasLocal(state, surfacePoint);
             var radius = Wf.WorkflowInput.For(tree).HitRadius;
-            return tree.HitTestVisibleLinks(world.X, world.Y, radius);
+            return tree.HitTestVisibleLinks(local.X, local.Y, radius);
         }
 
         return null;
@@ -2228,17 +2244,17 @@ public sealed class WorkflowSurfaceBehavior
     {
         if (e.Button != WfInput.MouseButton.Right
             || e.Target is not Wf.ILinkComponent link
-            || e.Handle.PreventDefault
-            || state.Host is not { } host)
+            || e.Handle.PreventDefault)
         {
             return;
         }
 
         if (ResolveVisualLinkMenu(state) is { } visualMenu)
         {
-            var surfacePoint = WorldToSurface(host, new DrawingPointF((float)e.Position.Horizontal, (float)e.Position.Vertical));
-            var target = state.Canvas is { } canvas
-                ? FindLinkView(canvas, link) ?? state.Surface ?? state.Root
+            var local = new DrawingPointF((float)e.Position.Horizontal, (float)e.Position.Vertical);
+            var surfacePoint = state.Canvas is { } canvas ? canvas.PointToSurface(local) : local;
+            var target = state.Canvas is { } canvas2
+                ? FindLinkView(canvas2, link) ?? state.Surface ?? state.Root
                 : state.Surface ?? state.Root;
             if (target is not null)
             {
@@ -2299,13 +2315,15 @@ public sealed class WorkflowSurfaceBehavior
 
     private static void RegisterScroller(SurfaceState state, Wf.ITreeComponent tree)
     {
-        var scroller = new SurfaceScroller(state);
+        var scroller = new Wf.SurfaceScrollerCore(new WinFormsSurfaceScrollHost(state));
         state.Scroller = scroller;
+        state.RestoreHost ??= new WinFormsViewportRestoreHost(state);
+        state.RestoreProxy.Target = state.RestoreHost;
         state.SurfaceComposition = new Wf.WorkflowSurfaceComposition(
             scroller,
             scroller,
-            new WinFormsSurfaceMetricsSource(state),
-            new WinFormsViewportRestoreHost(state));
+            new Wf.DelegateSurfaceMetricsSource(() => ReadMetrics(state)),
+            state.RestoreProxy);
         var input = Wf.WorkflowInput.For(tree);
         input.Scroller = state.SurfaceComposition;
         input.Navigator = state.SurfaceComposition;
@@ -2327,87 +2345,70 @@ public sealed class WorkflowSurfaceBehavior
         state.SurfaceComposition = null;
     }
 
-    private sealed class WinFormsSurfaceMetricsSource(SurfaceState state) : Wf.ISurfaceMetricsSource
+    // ScrollViewer 的宿主层：只报读数、写偏移、让排版认下长大的画布；换算/夹取/居中全在 Core。
+    private sealed class WinFormsSurfaceScrollHost(SurfaceState state) : Wf.ISurfaceScrollHost
     {
-        public Wf.SurfaceMetrics ReadMetrics()
-        {
-            var viewport = SurfaceViewport(state);
-            var zoom = state.Zoom <= 0d ? 1d : state.Zoom;
-            var minimap = state.Minimap as IWorkflowMinimapOverlay;
-            double overlayWidth = viewport.Width;
-            double overlayHeight = viewport.Height;
-            if (state.Minimap is { } minimapVisual)
-            {
-                if (minimapVisual.Bounds.Width > 0.5f) overlayWidth = minimapVisual.Bounds.Width;
-                if (minimapVisual.Bounds.Height > 0.5f) overlayHeight = minimapVisual.Bounds.Height;
-            }
+        public Wf.CanvasLayout? Layout => state.Tree?.Layout;
 
-            var (verticalBar, horizontalBar) = MeasureScrollBars(state);
-            var band = state.GridDecorator is IWorkflowGridDecorator decorator ? decorator.RulerBand : 0d;
-            return Wf.SurfaceMetrics.Create(
-                -(state.Pan.X + state.Content.X) / zoom,
-                -(state.Pan.Y + state.Content.Y) / zoom,
-                0d,
-                0d,
-                viewport.Width / zoom,
-                viewport.Height / zoom,
-                overlayWidth,
-                overlayHeight,
-                band,
-                verticalBar,
-                horizontalBar,
-                minimap?.MinimapMargin ?? 0d);
+        public double ViewportWidth
+            => state.Scroll is VisualScrollViewer viewer && viewer.ViewportWidth > 1f
+                ? viewer.ViewportWidth
+                : SurfaceViewport(state).Width;
+
+        public double ViewportHeight
+            => state.Scroll is VisualScrollViewer viewer && viewer.ViewportHeight > 1f
+                ? viewer.ViewportHeight
+                : SurfaceViewport(state).Height;
+
+        public double HorizontalOffset => state.Scroll is VisualScrollViewer viewer ? viewer.HorizontalOffset : 0d;
+
+        public double VerticalOffset => state.Scroll is VisualScrollViewer viewer ? viewer.VerticalOffset : 0d;
+
+        public double HorizontalMaximum
+            => state.Scroll is VisualScrollViewer viewer ? HorizontalScrollMaximum(viewer) : 0d;
+
+        public double VerticalMaximum
+            => state.Scroll is VisualScrollViewer viewer ? VerticalScrollMaximum(viewer) : 0d;
+
+        public Wf.SurfaceWheelProfile WheelProfile => Wf.SurfaceWheelProfile.FromLines(
+            Wf.SurfaceScrollerCore.DefaultWheelDelta,
+            SystemInformation.MouseWheelScrollLines,
+            Wf.SurfaceScrollerCore.DefaultLineHeight);
+
+        public void ApplyOffset(double? horizontalOffset, double? verticalOffset)
+            => ApplyViewerOffsets(state, horizontalOffset, verticalOffset);
+
+        public void ExpandCanvas()
+        {
+            ApplyLayout(state);
+            SyncLayout(state);
+            UpdateVisibleRegion(state);
         }
     }
 
     private sealed class WinFormsViewportRestoreHost(SurfaceState state) : Wf.ISurfaceViewportRestoreHost
     {
-        public bool IsRestoreEnabled => state.Attached && state.Canvas is not null;
+        public bool IsRestoreEnabled
+            => state.Attached && state.Canvas is not null && state.Scroll is VisualScrollViewer;
 
         public double HorizontalMaximum
-            => Math.Max(0d, ((state.Canvas?.Width ?? 0d) - SurfaceViewport(state).Width) / Zoom);
+            => state.Scroll is VisualScrollViewer viewer ? HorizontalScrollMaximum(viewer) : 0d;
 
         public double VerticalMaximum
-            => Math.Max(0d, ((state.Canvas?.Height ?? 0d) - SurfaceViewport(state).Height) / Zoom);
+            => state.Scroll is VisualScrollViewer viewer ? VerticalScrollMaximum(viewer) : 0d;
 
         public void ApplyOffset(double horizontalOffset, double verticalOffset)
+            => ApplyViewerOffsets(state, horizontalOffset, verticalOffset);
+
+        public void DeferRestore(Action restore)
         {
-            var zoom = Zoom;
-            state.Pan = new DrawingPointF(
-                (float)(-horizontalOffset * zoom - state.Content.X),
-                (float)(-verticalOffset * zoom - state.Content.Y));
-            state.Host.Invalidate();
-        }
-
-        public void DeferRestore(Action restore) => state.Host.BeginInvoke(restore);
-
-        private double Zoom => state.Zoom <= 0d ? 1d : state.Zoom;
-    }
-
-    private sealed class SurfaceScroller(SurfaceState state) : Wf.IWorkflowSurfaceScroller, Wf.IWorkflowSurfaceNavigator
-    {
-        private const double Notch = 120d;
-        private const double LineHeight = 16d;
-
-        public void ScrollBy(double wheelDeltaX, double wheelDeltaY)
-        {
-            var lines = SystemInformation.MouseWheelScrollLines;
-            var client = SurfaceSize(state);
-            var stepX = lines > 0 ? lines * LineHeight : client.Width;
-            var stepY = lines > 0 ? lines * LineHeight : client.Height;
-            var dx = wheelDeltaX != 0d ? (wheelDeltaX / Notch) * stepX : 0d;
-            var dy = wheelDeltaY != 0d ? (wheelDeltaY / Notch) * stepY : 0d;
-            state.Pan = new DrawingPointF(state.Pan.X - (float)dx, state.Pan.Y + (float)dy);
-            ApplyCamera(state);
-        }
-
-        public void CenterOn(double localX, double localY)
-        {
-            var client = SurfaceSize(state);
-            state.Pan = new DrawingPointF(
-                (float)((client.Width / 2d) - (localX * state.Zoom) - state.Content.X),
-                (float)((client.Height / 2d) - (localY * state.Zoom) - state.Content.Y));
-            ApplyCamera(state);
+            try
+            {
+                state.Host.BeginInvoke(restore);
+            }
+            catch (InvalidOperationException)
+            {
+            }
         }
     }
 
@@ -2469,20 +2470,70 @@ public sealed class WorkflowSurfaceBehavior
 
         public Wf.ITreeComponent? Tree { get; set; }
 
-        public object? WorldBoundsTree { get; set; }
+        // 视口恢复：捕获/排队/只恢复一次在 Core，本状态提供延迟与落点。
+        public Wf.SurfaceViewportRestoreCore Restore { get; } = new();
 
-        public bool WorldBoundsValid { get; set; }
+        public Wf.SurfaceViewportRestoreHostProxy RestoreProxy { get; } = new();
 
-        public double WorldMinX { get; set; }
+        public WinFormsViewportRestoreHost? RestoreHost { get; set; }
 
-        public double WorldMinY { get; set; }
+        public Action? RestoreAfter { get; set; }
 
-        public double WorldMaxX { get; set; }
+        // 画布平移矩阵复用：Visual.Transform 不接管所有权，丢了也不会 Dispose。
+        public Matrix? CanvasMatrix { get; set; }
 
-        public double WorldMaxY { get; set; }
+        // 上一次落地的画布内容偏移：排版/拖动通知反复进来时偏移没变，不重写矩阵也不整张画布失效。
+        public bool HasAppliedCanvasOffset { get; set; }
 
-        // 相机矩阵复用：Visual.Transform 不接管所有权，丢了也不会 Dispose。
-        public Matrix? CameraMatrix { get; set; }
+        public bool PreviousScrollBoundary { get; set; }
+        public bool ScrollBoundaryOverridden { get; set; }
+        public float AppliedCanvasOffsetX { get; set; }
+        public float AppliedCanvasOffsetY { get; set; }
+
+        private bool hasMetricsSample;
+        private double sampleScrollX, sampleScrollY, sampleContentX, sampleContentY;
+        private double sampleViewportW, sampleViewportH, sampleRulerBand, sampleAvailableRight, sampleAvailableTop, sampleAvailableBottom;
+        private double sampleActualW, sampleActualH, sampleScaleH, sampleExtentW, sampleExtentH;
+
+        public void ResetMetricsSample() => hasMetricsSample = false;
+
+        public bool MetricsSampleMatches(Wf.SurfaceMetrics metrics, Wf.CanvasLayout? layout, VisualScrollViewer? viewer)
+            => hasMetricsSample
+               && sampleScrollX == metrics.ScrollOffsetX
+               && sampleScrollY == metrics.ScrollOffsetY
+               && sampleContentX == metrics.ContentOffsetX
+               && sampleContentY == metrics.ContentOffsetY
+               && sampleViewportW == metrics.ViewportWidth
+               && sampleViewportH == metrics.ViewportHeight
+               && sampleRulerBand == metrics.RulerBand
+               && sampleAvailableRight == metrics.Available.Right
+               && sampleAvailableTop == metrics.Available.Top
+               && sampleAvailableBottom == metrics.Available.Bottom
+               && sampleActualW == (layout?.ActualSize.Width ?? 0d)
+               && sampleActualH == (layout?.ActualSize.Height ?? 0d)
+               && sampleScaleH == (layout?.Scale.Horizontal ?? 1d)
+               && sampleExtentW == (viewer?.ExtentWidth ?? 0f)
+               && sampleExtentH == (viewer?.ExtentHeight ?? 0f);
+
+        public void RememberMetricsSample(Wf.SurfaceMetrics metrics, Wf.CanvasLayout? layout, VisualScrollViewer? viewer)
+        {
+            hasMetricsSample = true;
+            sampleScrollX = metrics.ScrollOffsetX;
+            sampleScrollY = metrics.ScrollOffsetY;
+            sampleContentX = metrics.ContentOffsetX;
+            sampleContentY = metrics.ContentOffsetY;
+            sampleViewportW = metrics.ViewportWidth;
+            sampleViewportH = metrics.ViewportHeight;
+            sampleRulerBand = metrics.RulerBand;
+            sampleAvailableRight = metrics.Available.Right;
+            sampleAvailableTop = metrics.Available.Top;
+            sampleAvailableBottom = metrics.Available.Bottom;
+            sampleActualW = layout?.ActualSize.Width ?? 0d;
+            sampleActualH = layout?.ActualSize.Height ?? 0d;
+            sampleScaleH = layout?.Scale.Horizontal ?? 1d;
+            sampleExtentW = viewer?.ExtentWidth ?? 0f;
+            sampleExtentH = viewer?.ExtentHeight ?? 0f;
+        }
 
         // 悬停只需要「带 IsHighlighted 的连线视图」：池每次换视图集时重建一次，指针移动只遍历这份清单。
         private readonly List<VisualElement> linkViews = [];
@@ -2522,136 +2573,6 @@ public sealed class WorkflowSurfaceBehavior
             }
         }
 
-        private readonly HashSet<Wf.INodeComponent> watchedNodes = new(ReferenceComparer.Instance);
-
-        public void WatchTreeNodes(Wf.ITreeComponent tree)
-        {
-            tree.Nodes.CollectionChanged += OnNodesChanged;
-            foreach (var node in tree.Nodes)
-            {
-                WatchNode(node);
-            }
-        }
-
-        public void UnwatchTreeNodes(Wf.ITreeComponent tree)
-        {
-            tree.Nodes.CollectionChanged -= OnNodesChanged;
-            foreach (var node in watchedNodes)
-            {
-                node.PropertyChanged -= OnNodePropertyChanged;
-            }
-
-            watchedNodes.Clear();
-        }
-
-        // O(1) 扩边：节点包围盒只并入缓存，不缩小（与只长不回的滚动范围语义一致）。
-        public void ExpandNodeBounds(Wf.INodeComponent node)
-        {
-            if (!WorldBoundsValid || node.Anchor is not { } anchor || node.Size is not { } size)
-            {
-                return;
-            }
-
-            WorldMinX = Math.Min(WorldMinX, anchor.Horizontal);
-            WorldMinY = Math.Min(WorldMinY, anchor.Vertical);
-            WorldMaxX = Math.Max(WorldMaxX, anchor.Horizontal + size.Width);
-            WorldMaxY = Math.Max(WorldMaxY, anchor.Vertical + size.Height);
-        }
-
-        private void WatchNode(Wf.INodeComponent node)
-        {
-            if (watchedNodes.Add(node))
-            {
-                node.PropertyChanged += OnNodePropertyChanged;
-            }
-        }
-
-        private void UnwatchNode(Wf.INodeComponent node)
-        {
-            if (watchedNodes.Remove(node))
-            {
-                node.PropertyChanged -= OnNodePropertyChanged;
-            }
-        }
-
-        private void OnNodePropertyChanged(object? sender, PropertyChangedEventArgs e)
-        {
-            if (sender is Wf.INodeComponent node
-                && e.PropertyName is nameof(Wf.INodeComponent.Anchor) or nameof(Wf.INodeComponent.Size))
-            {
-                ExpandNodeBounds(node);
-            }
-        }
-
-        private void OnNodesChanged(object? sender, NotifyCollectionChangedEventArgs e)
-        {
-            switch (e.Action)
-            {
-                case NotifyCollectionChangedAction.Add when e.NewItems is not null:
-                    foreach (Wf.INodeComponent node in e.NewItems)
-                    {
-                        WatchNode(node);
-                        ExpandNodeBounds(node);
-                    }
-
-                    break;
-
-                case NotifyCollectionChangedAction.Remove when e.OldItems is not null:
-                    foreach (Wf.INodeComponent node in e.OldItems)
-                    {
-                        UnwatchNode(node);
-                    }
-
-                    break;
-
-                case NotifyCollectionChangedAction.Replace when e.OldItems is not null && e.NewItems is not null:
-                    foreach (Wf.INodeComponent node in e.OldItems)
-                    {
-                        UnwatchNode(node);
-                    }
-
-                    foreach (Wf.INodeComponent node in e.NewItems)
-                    {
-                        WatchNode(node);
-                        ExpandNodeBounds(node);
-                    }
-
-                    break;
-
-                case NotifyCollectionChangedAction.Reset:
-                    // 整表替换（反序列化/重建）：重新订阅，并让下一次相机调用整趟量一遍。
-                    foreach (var node in watchedNodes)
-                    {
-                        node.PropertyChanged -= OnNodePropertyChanged;
-                    }
-
-                    watchedNodes.Clear();
-                    if (Tree is { } tree)
-                    {
-                        foreach (var node in tree.Nodes)
-                        {
-                            WatchNode(node);
-                        }
-                    }
-
-                    WorldBoundsValid = false;
-                    break;
-
-                default:
-                    WorldBoundsValid = false;
-                    break;
-            }
-        }
-
-        private sealed class ReferenceComparer : IEqualityComparer<Wf.INodeComponent>
-        {
-            public static readonly ReferenceComparer Instance = new();
-
-            public bool Equals(Wf.INodeComponent? x, Wf.INodeComponent? y) => ReferenceEquals(x, y);
-
-            public int GetHashCode(Wf.INodeComponent obj) => RuntimeHelpers.GetHashCode(obj);
-        }
-
         public Wf.IWorkflowSurfaceScroller? Scroller { get; set; }
         public Wf.WorkflowSurfaceComposition? SurfaceComposition { get; set; }
 
@@ -2659,22 +2580,11 @@ public sealed class WorkflowSurfaceBehavior
 
         public ContextMenuStrip? LinkMenu { get; set; }
 
-        public double Zoom { get; set; } = 1d;
-
-        public DrawingPointF Pan { get; set; }
-
-        public DrawingPointF Content { get; set; }
-
-        // 滚动范围的世界原点（世界坐标 × 当前缩放），请求偏移时用来还原 pan。
-        public float ExternalOriginX { get; set; }
-
-        public float ExternalOriginY { get; set; }
-
         public bool Panning { get; set; }
 
         public DrawingPointF PanStart { get; set; }
 
-        public DrawingPointF PanStartPan { get; set; }
+        public DrawingPointF PanStartScroll { get; set; }
 
         public DrawingPointF PointerPosition { get; set; }
 
@@ -2725,7 +2635,8 @@ public sealed class WorkflowSurfaceBehavior
         {
             if (Host.Parent is not null)
             {
-                ApplyCamera(this);
+                ApplyLayout(this);
+                UpdateVisibleRegion(this, force: true);
             }
         }
 
@@ -2737,16 +2648,21 @@ public sealed class WorkflowSurfaceBehavior
             }
         }
 
-        public void OnLayout(object? sender, LayoutEventArgs e) => ApplyCamera(this);
+        public void OnLayout(object? sender, LayoutEventArgs e) => RefreshSurfaceGeometry();
 
-        public void OnSizeChanged(object? sender, EventArgs e) => ApplyCamera(this);
+        public void OnSizeChanged(object? sender, EventArgs e) => RefreshSurfaceGeometry();
 
-        public void OnLayoutUpdated(object? sender, EventArgs e)
+        public void OnLayoutUpdated(object? sender, EventArgs e) => RefreshSurfaceGeometry();
+
+        // 排版每趟都会到这里：几何/视口读数没变时 UpdateVisibleRegion 直接跳过，不重复推装饰器与重画。
+        private void RefreshSurfaceGeometry()
         {
-            // 相机每帧都要跟；但整棵树的行为检查与连线样式推送只在池变化/样式变化时做，
-            // 否则一次节点拖动会把每个节点和每条线都重新走一遍并强制重画。
-            ApplyCamera(this);
+            ApplyLayout(this);
+            UpdateVisibleRegion(this);
         }
+
+        public void OnScrollChanged(object? sender, VisualScrollChangedEventArgs e)
+            => UpdateVisibleRegion(this);
 
         // ViewPool materializes a card/slot view after the surface's initial walk; ensure its attached behaviors
         // now, otherwise a pooled title row never subscribes to the drag behavior.
@@ -2805,9 +2721,44 @@ public sealed class WorkflowSurfaceBehavior
 
             var scale = host.DpiScale <= 0f ? 1f : host.DpiScale;
             PointerPosition = new DrawingPointF(e.X / scale, e.Y / scale);
-            var delta = new DrawingPointF(PointerPosition.X - PanStart.X, PointerPosition.Y - PanStart.Y);
-            Pan = new DrawingPointF(PanStartPan.X + delta.X, PanStartPan.Y + delta.Y);
-            ApplyCameraThrottled();
+            ApplyPanThrottled();
+        }
+
+        // 平移 = 滚动偏移增量：拖过内容边缘时经 ClampScrollOffset 扩展画布（与其余六家同一套边界语义）。
+        private void ApplyPan()
+        {
+            if (Scroll is not VisualScrollViewer viewer || Tree?.Layout is not { } layout)
+            {
+                return;
+            }
+
+            var desiredX = PanStartScroll.X + (PanStart.X - PointerPosition.X);
+            var desiredY = PanStartScroll.Y + (PanStart.Y - PointerPosition.Y);
+            var maxH = HorizontalScrollMaximum(viewer);
+            var maxV = VerticalScrollMaximum(viewer);
+            var newX = Wf.WorkflowSurfaceMath.ClampScrollOffset(
+                desiredX, maxH, layout, horizontal: true,
+                extendRatio: Wf.WorkflowSurfaceMath.DefaultPanExtendRatio);
+            var newY = Wf.WorkflowSurfaceMath.ClampScrollOffset(
+                desiredY, maxV, layout, horizontal: false,
+                extendRatio: Wf.WorkflowSurfaceMath.DefaultPanExtendRatio);
+            if (newX != desiredX || newY != desiredY)
+            {
+                ApplyLayout(this);
+                SyncLayout(this);
+                maxH = HorizontalScrollMaximum(viewer);
+                maxV = VerticalScrollMaximum(viewer);
+                newX = Math.Min(newX, maxH);
+                newY = Math.Min(newY, maxV);
+            }
+
+            var appliedX = Wf.WorkflowSurfaceMath.ClampValue(newX, 0d, maxH);
+            var appliedY = Wf.WorkflowSurfaceMath.ClampValue(newY, 0d, maxV);
+            viewer.HorizontalOffset = (float)appliedX;
+            viewer.VerticalOffset = (float)appliedY;
+            PanStart = PointerPosition;
+            PanStartScroll = new DrawingPointF((float)appliedX, (float)appliedY);
+            UpdateVisibleRegion(this);
         }
 
         public void OnHostMouseUp(object? sender, MouseEventArgs e)
@@ -2827,8 +2778,8 @@ public sealed class WorkflowSurfaceBehavior
                 var scale = VisualHost?.DpiScale ?? 1f;
                 var client = VisualHost?.PointToClient(Cursor.Position) ?? System.Drawing.Point.Empty;
                 var surfacePoint = new DrawingPointF(client.X / scale, client.Y / scale);
-                var world = SurfaceToWorld(Host, surfacePoint);
-                var receiver = Wf.SlotHitTestEx.HitTest(tree, world.X, world.Y);
+                var local = ToCanvasLocal(this, surfacePoint);
+                var receiver = Wf.SlotHitTestEx.HitTest(tree, local.X, local.Y);
                 if (receiver is not null)
                 {
                     receiver.ReceiveConnectionCommand.Execute(null);
@@ -2839,7 +2790,7 @@ public sealed class WorkflowSurfaceBehavior
                 }
             }
 
-            FlushCamera();
+            FlushPan();
             UpdateHover(this);
         }
 
@@ -2880,7 +2831,12 @@ public sealed class WorkflowSurfaceBehavior
             }
 
             PointerPosition = args.Position;
-            Panning = false;
+            if (Panning)
+            {
+                Panning = false;
+                FlushPan();
+            }
+
             RouteReleased(this, args.Position, args);
         }
 
@@ -2939,56 +2895,61 @@ public sealed class WorkflowSurfaceBehavior
 
         public void OnMinimapScrollRequested(double scrollX, double scrollY)
         {
-            Pan = new DrawingPointF(
-                (float)(-(scrollX * Zoom) - Content.X),
-                (float)(-(scrollY * Zoom) - Content.Y));
-            ApplyCameraThrottled();
-        }
-
-        // 滚动条偏移是「可见世界左上角 − 世界原点」的表面像素；pan 从它反推。
-        public void OnScrollOffsetRequested(object? sender, VisualScrollOffsetEventArgs e)
-        {
-            Pan = new DrawingPointF(
-                -e.HorizontalOffset - Content.X - ExternalOriginX,
-                -e.VerticalOffset - Content.Y - ExternalOriginY);
-            ApplyCameraThrottled();
-        }
-
-        // 指针拖动可以到 100+Hz；相机每帧重绘整面，按 60Hz 合并位移，松手时再补最后一帧。
-        private const double CameraFrameMilliseconds = 1000d / 60d;
-        private readonly System.Diagnostics.Stopwatch _cameraClock = new();
-        private bool _cameraPending;
-        private System.Threading.Timer? _cameraFlushTimer;
-
-        private void ApplyCameraThrottled()
-        {
-            // 首次拖拽时 Stopwatch 还没启动，Elapsed 恒为 0；若只比较帧间隔，首个手势会一直 pending，
-            // 直到 MouseUp 的 FlushCamera 才跳一下。首次调用必须立即应用并把时钟启动起来。
-            if (!_cameraClock.IsRunning || _cameraClock.Elapsed.TotalMilliseconds >= CameraFrameMilliseconds)
+            if (Scroll is not VisualScrollViewer viewer)
             {
-                StopCameraFlushTimer();
-                _cameraClock.Restart();
-                _cameraPending = false;
-                ApplyCamera(this);
                 return;
             }
 
-            _cameraPending = true;
+            // 小地图给的是滚动坐标；ClampScrollOffset 可能刚撑大过画布，先让排版采纳新范围。
+            if (Tree?.Layout is null)
+            {
+                return;
+            }
+
+            ApplyLayout(this);
+            SyncLayout(this);
+            var maxH = HorizontalScrollMaximum(viewer);
+            var maxV = VerticalScrollMaximum(viewer);
+            ApplyViewerOffsets(
+                this,
+                Wf.WorkflowSurfaceMath.ClampValue(scrollX, 0d, maxH),
+                Wf.WorkflowSurfaceMath.ClampValue(scrollY, 0d, maxV));
+        }
+
+        // 指针拖动可以到 100+Hz；滚动偏移每格都改会让整面重排，按 60Hz 合并位移，松手时再补最后一帧。
+        private const double PanFrameMilliseconds = 1000d / 60d;
+        private readonly System.Diagnostics.Stopwatch _panClock = new();
+        private bool _panPending;
+        private System.Threading.Timer? _panFlushTimer;
+
+        private void ApplyPanThrottled()
+        {
+            // 首次拖动时计时器还没启动，Elapsed 恒为 0；首个位移必须立即应用并把时钟启动起来。
+            if (!_panClock.IsRunning || _panClock.Elapsed.TotalMilliseconds >= PanFrameMilliseconds)
+            {
+                StopPanFlushTimer();
+                _panClock.Restart();
+                _panPending = false;
+                ApplyPan();
+                return;
+            }
+
+            _panPending = true;
             // 指针停在原地时没有人再调进来；补一拍定时器，把最后一格位移按帧间隔送达，不等松手。
-            if (_cameraFlushTimer is not null || VisualHost is not { IsHandleCreated: true, IsDisposed: false } host)
+            if (_panFlushTimer is not null || VisualHost is not { IsHandleCreated: true, IsDisposed: false } host)
             {
                 return;
             }
 
-            var delay = Math.Max(1, (int)Math.Ceiling(CameraFrameMilliseconds - _cameraClock.Elapsed.TotalMilliseconds));
-            _cameraFlushTimer = new System.Threading.Timer(
+            var delay = Math.Max(1, (int)Math.Ceiling(PanFrameMilliseconds - _panClock.Elapsed.TotalMilliseconds));
+            _panFlushTimer = new System.Threading.Timer(
                 _ =>
                 {
                     try
                     {
                         if (!host.IsDisposed && host.IsHandleCreated)
                         {
-                            host.BeginInvoke((Action)FlushCamera);
+                            host.BeginInvoke((Action)FlushPan);
                         }
                     }
                     catch (InvalidOperationException)
@@ -3001,29 +2962,126 @@ public sealed class WorkflowSurfaceBehavior
                 System.Threading.Timeout.Infinite);
         }
 
-        private void FlushCamera()
+        private void FlushPan()
         {
-            StopCameraFlushTimer();
-            if (!_cameraPending)
+            StopPanFlushTimer();
+            if (!_panPending)
             {
                 return;
             }
 
-            _cameraPending = false;
-            _cameraClock.Restart();
-            ApplyCamera(this);
+            _panPending = false;
+            _panClock.Restart();
+            ApplyPan();
         }
 
-        public void ResetCameraThrottle()
+        // 高频滚轮按 60Hz 合并：首个缩放立即生效，间隔内的后续滚轮把倍率乘起来，下一拍一次提交。
+        private const double ZoomFrameMilliseconds = 1000d / 60d;
+        private readonly System.Diagnostics.Stopwatch _zoomClock = new();
+        private System.Threading.Timer? _zoomFlushTimer;
+        private double _pendingZoomFactor = 1d;
+        private bool _zoomPending;
+
+        public void RequestZoom(double factor)
         {
-            StopCameraFlushTimer();
-            _cameraPending = false;
+            if (Math.Abs(factor - 1d) <= 1e-9)
+            {
+                return;
+            }
+
+            if (VisualHost is not { IsHandleCreated: true, IsDisposed: false })
+            {
+                ZoomAroundViewportCenter(this, factor);
+                return;
+            }
+
+            if (_zoomPending)
+            {
+                _pendingZoomFactor *= factor;
+                if (_zoomClock.Elapsed.TotalMilliseconds >= ZoomFrameMilliseconds)
+                {
+                    FlushZoom();
+                }
+
+                return;
+            }
+
+            if (!_zoomClock.IsRunning || _zoomClock.Elapsed.TotalMilliseconds >= ZoomFrameMilliseconds)
+            {
+                StopZoomFlushTimer();
+                _zoomClock.Restart();
+                ZoomAroundViewportCenter(this, factor);
+                return;
+            }
+
+            _pendingZoomFactor = factor;
+            _zoomPending = true;
+            if (_zoomFlushTimer is not null)
+            {
+                return;
+            }
+
+            var host = VisualHost;
+            var delay = Math.Max(1, (int)Math.Ceiling(ZoomFrameMilliseconds - _zoomClock.Elapsed.TotalMilliseconds));
+            _zoomFlushTimer = new System.Threading.Timer(
+                _ =>
+                {
+                    try
+                    {
+                        if (!host.IsDisposed && host.IsHandleCreated)
+                        {
+                            host.BeginInvoke((Action)FlushZoom);
+                        }
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // 窗口在排队的这一拍里关闭。
+                    }
+                },
+                null,
+                delay,
+                System.Threading.Timeout.Infinite);
         }
 
-        private void StopCameraFlushTimer()
+        private void FlushZoom()
         {
-            var timer = _cameraFlushTimer;
-            _cameraFlushTimer = null;
+            StopZoomFlushTimer();
+            if (!_zoomPending)
+            {
+                return;
+            }
+
+            var factor = _pendingZoomFactor;
+            _zoomPending = false;
+            _pendingZoomFactor = 1d;
+            _zoomClock.Restart();
+            ZoomAroundViewportCenter(this, factor);
+        }
+
+        public void ResetZoomThrottle()
+        {
+            StopZoomFlushTimer();
+            _zoomPending = false;
+            _pendingZoomFactor = 1d;
+        }
+
+        private void StopZoomFlushTimer()
+        {
+            var timer = _zoomFlushTimer;
+            _zoomFlushTimer = null;
+            timer?.Dispose();
+        }
+
+        public void ResetPanThrottle()
+        {
+            StopPanFlushTimer();
+            _panPending = false;
+        }
+
+        private void StopPanFlushTimer()
+        {
+            var timer = _panFlushTimer;
+            _panFlushTimer = null;
             timer?.Dispose();
         }
     }

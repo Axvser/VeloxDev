@@ -80,7 +80,7 @@ public sealed partial class ControllerView : Easel.Visuals.Controls.UserControl
     }
 
     // The visual TextBox exposes Text as a dependency property; the native IME island is placed through the
-    // camera transform and only appears while the field is focused.
+    // canvas transform and only appears while the field is focused.
     private void LoadSeed()
     {
         if (DataContext is not ControllerViewModel controller)
