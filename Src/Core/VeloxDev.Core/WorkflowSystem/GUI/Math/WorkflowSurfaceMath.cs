@@ -89,8 +89,7 @@ public static class WorkflowSurfaceMath
     /// the caller should apply to the scroll viewer.
     ///
     /// <paramref name="max"/> is supplied by the caller because each adapter computes the scroll extent
-    /// differently (WPF/WinUI/Avalonia: <c>Extent − Viewport</c>; MAUI: <c>ActualSize − ScrollViewer</c>
-    /// with NaN guards; WinForms reports a sentinel maximum through its viewport host, so no expansion can trigger).
+    /// differently (usually <c>Extent − Viewport</c>; some use <c>ActualSize − ScrollViewer</c> with NaN guards).
     ///
     /// <paramref name="threshold"/> is a dead-band on the overshoot magnitude: the canvas only expands when
     /// the overshoot exceeds it. Every adapter passes <c>0</c> (always expand).
@@ -165,9 +164,7 @@ public static class WorkflowSurfaceMath
 
     /// <summary>
     /// Maximum scroll offset for a ScrollViewer: <c>max = max(0, extent − viewport)</c>.
-    /// Every adapter inlined this (WPF/WinUI/Avalonia <c>Extent − Viewport</c>, MAUI with NaN
-    /// guards, WinForms via AutoScrollPosition, Jalium via ScrollableWidth) with subtle
-    /// platform differences — the caller still resolves its native extent/viewport.
+    /// Each adapter resolves its own native extent and viewport before calling this.
     /// </summary>
     public static double ScrollMax(double extent, double viewport)
         => Math.Max(0, extent - viewport);
@@ -319,13 +316,11 @@ public static class WorkflowSurfaceMath
     /// in a viewport: <c>scroll = local − viewportSize/2 + ActualOffset</c>.
     /// </summary>
     /// <remarks>
-    /// The five callers (WPF / Avalonia / WinUI / MAUI / Razor) resolve the result against their own scrollable
-    /// range by passing it through <see cref="ClampScrollOffset"/> with <c>extendRatio: 0</c> (growing
+    /// Callers resolve the result against their own scrollable range by passing it through
+    /// <see cref="ClampScrollOffset"/> with <c>extendRatio: 0</c> (growing
     /// <see cref="CanvasLayout.NegativeOffset"/> / <see cref="CanvasLayout.PositiveOffset"/> by the exact excess)
     /// and then re-reading the range; a surface that cannot grow clamps with <see cref="ClampValue"/>, so the
-    /// point lands as close to the center as it allows. Jalium computes its own target in
-    /// <c>WorkflowSurfaceBehavior.NavigateToCanvasLocal</c> (and grows there too); WinForms' pan engine accepts signed
-    /// targets and needs no ceiling. This is the absolute counterpart of the wheel scroll:
+    /// point lands as close to the center as it allows. This is the absolute counterpart of the wheel scroll:
     /// <see cref="CanvasLayout.ViewportOffset"/> holds <c>scroll − ActualOffset</c>, so the inverse is exactly the
     /// offset added here.
     /// </remarks>

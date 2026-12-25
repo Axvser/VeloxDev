@@ -12,10 +12,9 @@ namespace VeloxDev.WorkflowSystem;
 /// <para>
 /// Coordinates use the same frame as <see cref="INodeComponent.Anchor"/> and
 /// <see cref="ITreeHelper.Viewport"/>; <see cref="StandardEx.WorkflowNavigationEx"/> produces
-/// them from an element. A target outside the current scrollable extent may grow the surface (the adapter
-/// decides — six of the seven surfaces extend it, the same way their wheel overscroll does; WinForms has no
-/// extent ceiling because its pan engine accepts signed targets). An implementation that cannot grow clamps
-/// instead, so the point lands as close to the center as it allows.
+/// them from an element. A target outside the current scrollable extent grows the surface the same way wheel
+/// overscroll does; an implementation that cannot grow clamps instead, so the point lands as close to the center
+/// as it allows.
 /// </para>
 /// </remarks>
 /// <seealso cref="WorkflowInput.Navigator"/>
