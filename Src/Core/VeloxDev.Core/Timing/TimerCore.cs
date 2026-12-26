@@ -1,4 +1,5 @@
 ﻿using System.Collections.Concurrent;
+using System.Threading;
 
 namespace VeloxDev.Timing;
 
@@ -94,6 +95,36 @@ public static class TimerCore
     /// <summary>Removes a sampler registration, leaving the contract unresolvable again.</summary>
     public static bool UnregisterTimeSampler<TSampler>() where TSampler : class, ITimeSampler
         => SamplerFactories.TryRemove(typeof(TSampler), out _);
+
+    private static ITimerWaitScheduler? _timerWaitScheduler;
+
+    /// <summary>The installed wait backend, or <see langword="null"/> when the timing module's own scheduler is in use.</summary>
+    internal static ITimerWaitScheduler? CurrentTimerWaitScheduler => Volatile.Read(ref _timerWaitScheduler);
+
+    /// <summary>
+    /// Installs <paramref name="scheduler"/> as the wake-up backend for waits created through the default wait path,
+    /// replacing whatever was installed before.
+    /// </summary>
+    /// <param name="scheduler">The backend that owns wait completion from now on.</param>
+    /// <returns>Always <see langword="true"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="scheduler"/> is null.</exception>
+    /// <remarks>
+    /// One slot, last writer wins. Waits already constructed keep the backend they were created with, and waits
+    /// constructed with an explicit scheduler argument are never routed here. Remove the backend with
+    /// <see cref="UnregisterTimerWaitScheduler"/>.
+    /// </remarks>
+    public static bool RegisterTimerWaitScheduler(ITimerWaitScheduler scheduler)
+    {
+        if (scheduler is null) throw new ArgumentNullException(nameof(scheduler));
+
+        Volatile.Write(ref _timerWaitScheduler, scheduler);
+        return true;
+    }
+
+    /// <summary>Removes the installed wait backend; waits fall back to the timing module's own scheduler.</summary>
+    /// <returns><see langword="true"/> when a backend was installed and removed.</returns>
+    public static bool UnregisterTimerWaitScheduler()
+        => Interlocked.Exchange(ref _timerWaitScheduler, null) is not null;
 
     /// <summary>
     /// Creates a source for <typeparamref name="TContract"/>, which is always the Core default unless a platform

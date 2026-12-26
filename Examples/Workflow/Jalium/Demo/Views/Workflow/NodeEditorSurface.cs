@@ -25,7 +25,7 @@ namespace Demo.Views.Workflow;
 /// trimmed demo; the only difference is the data source — generic node/slot enumeration through
 /// <see cref="NodePorts"/> instead of the trimmed demo's reduced view-model shape.
 /// </summary>
-internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
+internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator, ISurfaceScrollHost
 {
     private const double GridStep = 40;
     private const double MajorStep = 200;
@@ -88,6 +88,12 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         Background = new SolidColorBrush(Colors.Transparent),
         IsHitTestVisible = false,
     };
+    private readonly Border _frameBlocker = new()
+    {
+        Background = new SolidColorBrush(Colors.Transparent),
+        IsHitTestVisible = false,
+    };
+    private readonly WorkflowClickTracker _clickTracker = new();
     private readonly HashSet<INodeComponent> _nodeSubs = new();
     private readonly HashSet<ISlotComponent> _slotSubs = new();
     private ScrollViewer? _scrollViewer;
@@ -293,8 +299,9 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
 
         _tree.GetHelper().LinkRemoved += OnLinkRemoved;
         // 完整 Demo 用自己的 NodeEditorSurface（不是适配器的 WorkflowSurfaceBehavior），
-        // 所以 Locate 需要的 Navigator 由这里挂到同一棵树的路由上。
+        // 所以 Locate 的 Navigator 与组选越界管线的 ScrollHost 都由这里挂到同一棵树的路由上。
         input.Navigator = this;
+        input.ScrollHost = this;
         _input = input;
     }
 
@@ -313,6 +320,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         // 换树/解绑时菜单还开着就先收：Closed 会顺手把挂起放开
         _linkMenu?.Close();
         if (ReferenceEquals(input.Navigator, this)) input.Navigator = null;
+        if (ReferenceEquals(input.ScrollHost, this)) input.ScrollHost = null;
         _input = null;
     }
 
@@ -391,6 +399,11 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
     // 菜单指着的那条线已经不在树上：收起这份菜单（树报的是离场的那条，本家只认自己这份）。
     private void OnLinkRemoved(object? sender, ILinkComponent link)
     {
+        if (ReferenceEquals(_selectedLink, link))
+        {
+            _selectedLink = null;
+            InvalidateVisual();
+        }
         if (!ReferenceEquals(_menuLink, link)) return;
         _linkMenu?.Close();
     }
@@ -454,8 +467,45 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
 
     private void OnNodeSelectionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        UpdateSelectionOverlay();
         UpdateMarqueeBlocker();
         InvalidateVisual();
+    }
+
+    private bool IsSelectionFramePoint(Point pos)
+        => _tree is TreeViewModel tree
+           && tree.NodeSelection.IsFrameVisible
+           && tree.NodeSelection.ContainsFramePoint(pos.X, pos.Y);
+
+    private bool IsBlockedBySelectionFrame(INodeComponent node, Point pos)
+        => IsSelectionFramePoint(pos)
+           && _tree is TreeViewModel tree
+           && !tree.NodeSelection.IsSelected(node);
+
+    private void UpdateSelectionOverlay()
+    {
+        if (_tree is not TreeViewModel tree || tree.NodeSelection is not { IsFrameVisible: true } selection)
+        {
+            _frameBlocker.IsHitTestVisible = false;
+            Children.Remove(_frameBlocker);
+            return;
+        }
+
+        Canvas.SetLeft(_frameBlocker, selection.FrameLeft + OriginX);
+        Canvas.SetTop(_frameBlocker, selection.FrameTop + OriginY);
+        _frameBlocker.Width = System.Math.Max(0d, selection.FrameWidth);
+        _frameBlocker.Height = System.Math.Max(0d, selection.FrameHeight);
+        _frameBlocker.IsHitTestVisible = true;
+        Children.Remove(_frameBlocker);
+        foreach (var (node, card) in _cards)
+        {
+            if (tree.NodeSelection.IsSelected(node)) Children.Remove(card);
+        }
+        Children.Add(_frameBlocker);
+        foreach (var (node, card) in _cards)
+        {
+            if (tree.NodeSelection.IsSelected(node)) Children.Add(card);
+        }
     }
 
     private void UpdateMarqueeBlocker()
@@ -759,6 +809,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
                 Canvas.SetTop(card, node.Anchor.Vertical + _tree!.Layout.ActualOffset.Vertical);
             }
 
+            UpdateSelectionOverlay();
             UpdateViewport();
             InvalidateVisual();
             Changed?.Invoke();
@@ -774,6 +825,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
             }
 
             RepositionCards();
+            UpdateSelectionOverlay();
             UpdateViewport();
             InvalidateMeasure();
             InvalidateVisual();
@@ -883,6 +935,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         Children.Add(card);
         Canvas.SetLeft(card, node.Anchor.Horizontal + _tree.Layout.ActualOffset.Horizontal);
         Canvas.SetTop(card, node.Anchor.Vertical + _tree.Layout.ActualOffset.Vertical);
+        UpdateSelectionOverlay();
         SubscribeNode(node);
     }
 
@@ -893,6 +946,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
             Children.Remove(card);
         }
 
+        UpdateSelectionOverlay();
         UnsubscribeNode(node);
     }
 
@@ -1043,6 +1097,41 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
     /// past an edge. Shared by pan and the minimap's drag-to-pan (same as the NodeEditorDemo).</summary>
     /// <inheritdoc />
     public void CenterOn(double localX, double localY) => NavigateToCanvasLocal(localX, localY);
+
+    // 组选越界管线通过 ISurfaceScrollHost 读写同一只 ScrollViewer；布局扩展由 CanvasLayout 的
+    // ActualSize/ActualOffset 变更驱动，ExpandCanvas 只负责让平台采纳新的画布尺寸与范围。
+    CanvasLayout? ISurfaceScrollHost.Layout => _tree?.Layout;
+
+    double ISurfaceScrollHost.ViewportWidth => _scrollViewer?.ViewportWidth ?? 0d;
+
+    double ISurfaceScrollHost.ViewportHeight => _scrollViewer?.ViewportHeight ?? 0d;
+
+    double ISurfaceScrollHost.HorizontalOffset => _scrollViewer?.HorizontalOffset ?? 0d;
+
+    double ISurfaceScrollHost.VerticalOffset => _scrollViewer?.VerticalOffset ?? 0d;
+
+    double ISurfaceScrollHost.HorizontalMaximum => _scrollViewer?.ScrollableWidth ?? 0d;
+
+    double ISurfaceScrollHost.VerticalMaximum => _scrollViewer?.ScrollableHeight ?? 0d;
+
+    SurfaceWheelProfile ISurfaceScrollHost.WheelProfile => SurfaceWheelProfile.FromPixels(1d, 48d);
+
+    void ISurfaceScrollHost.ApplyOffset(double? horizontalOffset, double? verticalOffset)
+    {
+        if (_scrollViewer is not { } viewer) return;
+
+        if (horizontalOffset is { } x) viewer.ScrollToHorizontalOffset(x);
+        if (verticalOffset is { } y) viewer.ScrollToVerticalOffset(y);
+    }
+
+    void ISurfaceScrollHost.ExpandCanvas()
+    {
+        UpdateLayout();
+        _scrollViewer?.UpdateLayout();
+        UpdateViewport();
+        InvalidateVisual();
+        Changed?.Invoke();
+    }
 
     public void NavigateToCanvasLocal(double localX, double localY)
     {
@@ -1844,6 +1933,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         for (int n = _tree.Nodes.Count - 1; n >= 0; n--)
         {
             var node = _tree.Nodes[n];
+            if (IsBlockedBySelectionFrame(node, pos)) continue;
             var outputs = NodePorts.Outputs(node);
             double radius = PortHitRadius(node, 0.75);
             for (int i = 0; i < outputs.Count; i++)
@@ -1866,6 +1956,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         for (int n = _tree.Nodes.Count - 1; n >= 0; n--)
         {
             var node = _tree.Nodes[n];
+            if (IsBlockedBySelectionFrame(node, pos)) continue;
             var inputs = NodePorts.Inputs(node);
             double radius = PortHitRadius(node, 0.9);
             for (int i = 0; i < inputs.Count; i++)
@@ -1888,6 +1979,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         for (int n = _tree.Nodes.Count - 1; n >= 0; n--)
         {
             var node = _tree.Nodes[n];
+            if (IsBlockedBySelectionFrame(node, pos)) continue;
             if (pos.X >= node.Anchor.Horizontal && pos.X <= node.Anchor.Horizontal + node.Size.Width
                 && pos.Y >= node.Anchor.Vertical && pos.Y <= node.Anchor.Vertical + NodePorts.TitleBarH)
             {
@@ -1907,6 +1999,7 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         for (int n = _tree.Nodes.Count - 1; n >= 0; n--)
         {
             var node = _tree.Nodes[n];
+            if (IsBlockedBySelectionFrame(node, pos)) continue;
             if (pos.X >= node.Anchor.Horizontal && pos.X <= node.Anchor.Horizontal + node.Size.Width
                 && pos.Y >= node.Anchor.Vertical && pos.Y <= node.Anchor.Vertical + node.Size.Height)
             {
@@ -1931,17 +2024,17 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         if (e.ChangedButton == PlatformInput.MouseButton.Right)
         {
             var rightPos = e.GetPosition(this);
-            ForwardPointer(rightPos);
-            if (_input?.HoveredLink is not null)
-            {
-                e.Handled = true;
-                return;
-            }
-
             if (_tree is TreeViewModel rightTree
                 && rightTree.NodeSelection.ContainsFramePoint(rightPos.X - OriginX, rightPos.Y - OriginY))
             {
                 ShowGroupContextMenu(new Wf.Anchor(rightPos.X, rightPos.Y, 0));
+                e.Handled = true;
+                return;
+            }
+
+            ForwardPointer(rightPos);
+            if (_input?.HoveredLink is not null)
+            {
                 e.Handled = true;
             }
 
@@ -2254,14 +2347,18 @@ internal sealed class NodeEditorSurface : Canvas, IWorkflowSurfaceNavigator
         else
             target = HitTestNode(world);
 
+        var clickCount = _clickTracker.Next(world.X, world.Y, 0);
         var handle = new WorkflowEventHandle();
         input.Route(new WfInput.PointerPressedEventArgs(
             new Anchor(world.X, world.Y, 0), CurrentModifiers(), this, target,
-            WfInput.MouseButton.Left, 1, handle));
+            WfInput.MouseButton.Left, clickCount, handle));
         if (!handle.PreventDefault) return false;
 
-        _selectionGesture = true;
-        CaptureMouse();
+        if (clickCount < 2)
+        {
+            _selectionGesture = true;
+            CaptureMouse();
+        }
         return true;
     }
 

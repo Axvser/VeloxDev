@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -56,6 +56,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         public WorkflowEventHandle? PressHandle { get; set; }
         public EventHandler<WfInput.PointerPressedEventArgs>? MenuPressed { get; set; }
         public EventHandler<ILinkComponent>? MenuLinkRemoved { get; set; }
+        public EventHandler<INodeComponent>? NodeRemoved { get; set; }
         public RoutedEventHandler? MenuOpened { get; set; }
         public RoutedEventHandler? MenuClosed { get; set; }
 
@@ -302,16 +303,20 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             state.RestoreProxy);
         input.Scroller = state.Surface;
         input.Navigator = state.Surface;
+        input.ScrollHost = scroller.Host;
+        input.EnableEscapePreset();
 
         state.MenuPressed = (_, e) => ShowLinkMenu(host, state, e);
         state.MenuLinkRemoved = (_, link) =>
         {
             // 「菜单不能比它指着的那条线活得久」：Delete、Undo、Agent 改树都走这条路。
-            if (!ReferenceEquals(state.MenuLink, link)) return;
-            if (state.LinkMenu is { } open) open.IsOpen = false;
+            if (ReferenceEquals(state.MenuLink, link) && state.LinkMenu is { } open) open.IsOpen = false;
+            RestoreFocusAfterRemoval(host, link);
         };
+        state.NodeRemoved = (_, node) => RestoreFocusAfterRemoval(host, node);
         ((WfInput.IInputEvents)tree.GetHelper()).Input.PointerPressed += state.MenuPressed;
         tree.GetHelper().LinkRemoved += state.MenuLinkRemoved;
+        tree.GetHelper().NodeRemoved += state.NodeRemoved;
     }
 
     private static void UnwireLinkMenu(SurfaceState state)
@@ -340,6 +345,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             }
 
             if (state.MenuLinkRemoved is not null) helper.LinkRemoved -= state.MenuLinkRemoved;
+            if (state.NodeRemoved is not null) helper.NodeRemoved -= state.NodeRemoved;
         }
 
         // 只在还挂着自己那一个时才摘：同一棵树上两个表面时，摘别人的会把对方的滚动口一起清掉。
@@ -347,6 +353,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         {
             released.Scroller = null;
             released.Navigator = null;
+            released.ScrollHost = null;
         }
 
         state.Scroller = null;
@@ -355,6 +362,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         state.InputTree = null;
         state.MenuPressed = null;
         state.MenuLinkRemoved = null;
+        state.NodeRemoved = null;
         state.MenuLink = null;
     }
 
@@ -841,7 +849,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
-        if (IsMinimapSource(state, e.OriginalSource as DependencyObject))
+        if (IsMinimapSourceWhileIdle(state, e.OriginalSource as DependencyObject))
         {
             return;
         }
@@ -981,7 +989,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         if (!WpfInputMapper.IsSupportedButton(e.ChangedButton)
-            || IsMinimapSource(state, e.OriginalSource as DependencyObject))
+            || IsMinimapSourceWhileIdle(state, e.OriginalSource as DependencyObject))
         {
             return;
         }
@@ -1198,6 +1206,11 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
     }
 
+    private static bool IsMinimapSourceWhileIdle(SurfaceState state, DependencyObject? source)
+        => IsMinimapSource(state, source)
+           && (state.Host?.DataContext is not ITreeComponent tree
+               || !WorkflowInput.For(tree).IsPointerGestureActive);
+
     private static bool IsMinimapSource(SurfaceState state, DependencyObject? source)
     {
         if (source is null || state.MinimapOverlay is not { } minimap) return false;
@@ -1240,6 +1253,26 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
     // 优先交给画出那条线的控件；它不可聚焦时（**模板与 Trimmed 的连线视图默认就是**）退回宿主本身 ——
     // 否则「悬停 + Delete」在生成出来的工程里根本没有路由，而且不报错。
     // 节点卡里的输入框自己处理 Delete 时事件已被标记、冒泡到宿主前就被吃掉，编辑文本不受影响。
+    // 被删对象可能正持有键盘焦点（悬停聚焦的连线、节点卡里的控件）；先收回表面，
+    // 否则焦点掉到 Window/空处，Delete/Ctrl+Z 等表面键要再点一下画布才路由得到。
+    private static void RestoreFocusAfterRemoval(UserControl host, IWorkflowComponent removed)
+    {
+        if (Keyboard.FocusedElement is not DependencyObject focused) return;
+        for (var current = focused; current is not null; current = ParentOf(current))
+        {
+            if (current is FrameworkElement { DataContext: var data } && ReferenceEquals(data, removed))
+            {
+                host.Focus();
+                return;
+            }
+        }
+    }
+
+    private static DependencyObject? ParentOf(DependencyObject element)
+        => element is Visual or System.Windows.Media.Media3D.Visual3D
+            ? VisualTreeHelper.GetParent(element)
+            : LogicalTreeHelper.GetParent(element);
+
     private static void FocusHoveredLink(WorkflowInput input, SurfaceState state)
     {
         var hovered = input.HoveredLink?.HitTarget()?.Visual as UIElement;

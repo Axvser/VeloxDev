@@ -14,6 +14,7 @@ your colors.
 | `VeloxDev.Razor.Templates` | `razor` | `dotnet new razor-v-node -n NodeView -ns MyApp.Views` |
 | `VeloxDev.WinForms.Templates` | `winforms` | `dotnet new winforms-v-node -n NodeView -ns MyApp.Views` |
 | `VeloxDev.Jalium.Templates` | `jalium` | `dotnet new jalium-v-node -n NodeView -ns MyApp.Views` |
+| `VeloxDev.TypeScript.Templates` | `ts` | `dotnet new ts-v-node -n NodeView` |
 
 Install the pack that matches your adapter package, then generate all seven
 roles into one namespace. The node view is elastic: it wraps a fixed design box

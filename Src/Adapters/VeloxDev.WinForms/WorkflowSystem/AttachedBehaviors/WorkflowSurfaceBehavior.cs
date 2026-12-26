@@ -811,6 +811,7 @@ public sealed class WorkflowSurfaceBehavior
             UnhookInput(state);
             state.Root = root;
             state.Surface = surface;
+            if (surface is not null) surface.Focusable = true;
             HookInput(state);
         }
 
@@ -1198,6 +1199,11 @@ public sealed class WorkflowSurfaceBehavior
             return;
         }
 
+        if (resolved.GetHelper() is Wf.ITreeHelper helper)
+        {
+            helper.LinkRemoved += state.OnLinkRemoved;
+            helper.NodeRemoved += state.OnNodeRemoved;
+        }
         state.ResetMetricsSample();
         HookMenu(state);
         RegisterScroller(state, resolved);
@@ -1208,6 +1214,11 @@ public sealed class WorkflowSurfaceBehavior
     {
         if (state.Tree is { } tree)
         {
+            if (tree.GetHelper() is Wf.ITreeHelper helper)
+            {
+                helper.LinkRemoved -= state.OnLinkRemoved;
+                helper.NodeRemoved -= state.OnNodeRemoved;
+            }
             if (tree.Layout is { } layout && state.Scroll is VisualScrollViewer viewer)
             {
                 layout.ViewportOffset = Wf.WorkflowSurfaceMath.ViewportOffsetFromScroll(
@@ -2073,7 +2084,7 @@ public sealed class WorkflowSurfaceBehavior
         }
 
         var input = Wf.WorkflowInput.For(tree);
-        // SurfaceScrollerCore speaks raw wheel delta (one notch = 120).
+        // SurfaceScrollerCore 接收原始滚轮增量（一格 = 120）。
         if (horizontalWheel || (modifiers & Keys.Shift) != 0)
         {
             var horizontalDelta = horizontalWheel ? delta : -delta;
@@ -2327,6 +2338,8 @@ public sealed class WorkflowSurfaceBehavior
         var input = Wf.WorkflowInput.For(tree);
         input.Scroller = state.SurfaceComposition;
         input.Navigator = state.SurfaceComposition;
+        input.ScrollHost = scroller.Host;
+        input.EnableEscapePreset();
     }
 
     private static void ClearScroller(SurfaceState state, Wf.ITreeComponent tree)
@@ -2338,6 +2351,7 @@ public sealed class WorkflowSurfaceBehavior
             {
                 input.Scroller = null;
                 input.Navigator = null;
+                input.ScrollHost = null;
             }
         }
 
@@ -2794,12 +2808,37 @@ public sealed class WorkflowSurfaceBehavior
             UpdateHover(this);
         }
 
+        public void OnLinkRemoved(object? sender, Wf.ILinkComponent link)
+        {
+            UpdateHover(this);
+            RestoreFocusAfterRemoval(link);
+        }
+
+        public void OnNodeRemoved(object? sender, Wf.INodeComponent node) => RestoreFocusAfterRemoval(node);
+
+        private void RestoreFocusAfterRemoval(Wf.IWorkflowComponent removed)
+        {
+            if (VisualHost is not { } host || host.FocusedElement is not { } focused) return;
+            for (var current = focused; current is not null; current = current.ParentElement)
+            {
+                if (current.DataContext is { } data && ReferenceEquals(data, removed))
+                {
+                    if ((Surface ?? Root) is { } target) host.FocusElement(target);
+                    return;
+                }
+            }
+        }
+
         private bool IsMinimapPoint(DrawingPointF point)
         {
             if (Minimap is not { IsVisible: true } minimap) return false;
             return minimap is WorkflowMinimapOverlay overlay
                 && overlay.ContainsSurfacePoint(new PointF(point.X, point.Y));
         }
+
+        private bool IsMinimapPointWhileIdle(DrawingPointF point)
+            => IsMinimapPoint(point)
+               && (Tree is not { } tree || !Wf.WorkflowInput.For(tree).IsPointerGestureActive);
 
         public void OnPreviewPressed(object? sender, VisualPointerEventArgs args)
         {
@@ -2814,7 +2853,7 @@ public sealed class WorkflowSurfaceBehavior
 
         public void OnPointerMoved(object? sender, VisualPointerEventArgs args)
         {
-            if (Panning || IsMinimapPoint(args.Position))
+            if (Panning || IsMinimapPointWhileIdle(args.Position))
             {
                 return;
             }
@@ -2825,7 +2864,7 @@ public sealed class WorkflowSurfaceBehavior
 
         public void OnPointerReleased(object? sender, VisualPointerEventArgs args)
         {
-            if (IsMinimapPoint(args.Position))
+            if (IsMinimapPointWhileIdle(args.Position))
             {
                 return;
             }

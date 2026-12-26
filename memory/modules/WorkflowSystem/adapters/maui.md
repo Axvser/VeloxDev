@@ -1,4 +1,4 @@
-﻿# MAUI — WorkflowSystem 适配器
+# MAUI — WorkflowSystem 适配器
 
 > 契约、七角色与注册位置见 [../extension.md](../extension.md) §3.9 / §4.3；逐角色做法见 `skills/veloxdev-create-workflow/references/practices/view-layer.md` 与本家 `references/practices/gui/maui.md`。连线交互规则见 [../architecture.md](../architecture.md) §3.6。
 > 代码在 `Src/Adapters/VeloxDev.MAUI/WorkflowSystem/AttachedBehaviors/`；裸文件名相对这里。
@@ -145,6 +145,8 @@ MAUI 没有跨平台键盘状态 API：`Microsoft.Maui.Controls.PointerEventArgs
 ---
 
 ## 四、改这里时最容易踩的坑
+
+- **`ViewContainer.SetZOrder` 不能把宿主抬高的 ZIndex 写回基础层**：池化回收把 `ZIndex` 置为 `-100`，重新物化时 Core 会回调 `SetZOrder(view, 0)`；直接赋值会把已物化的选中节点从 `5100+layer`（越过 z=5000 选框 blocker）压回 0，组选后平移虚拟化一次就再也单独拖不动。只在当前层级不高于基础层（如 `-100` 回收态）时恢复，宿主选中视觉负责抬升。
 
 1. **在平移期间抑制 `OnScrolled`** → 装饰器冻在请求值、松手跳（`WorkflowSurfaceBehavior.cs` 的 `OnScrolled`）。
 2. **把 §二·6 与 §二·7 的写法则互相统一** → 一边自锁、一边松手跳。两处方向相反是刻意的。

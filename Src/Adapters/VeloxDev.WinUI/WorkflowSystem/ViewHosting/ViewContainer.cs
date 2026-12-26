@@ -53,8 +53,8 @@ public sealed class ViewContainer : IViewContainer<Panel, FrameworkElement, IWor
     /// <inheritdoc />
     public void SetZOrder(FrameworkElement view, int zIndex)
     {
-        // 节点 z 序由 ViewArranger 按 Anchor.Layer 命令式写入；这里再写一次会把它清成
-        // ViewLayerPolicy 的常量 0。模板自身绑定的 ZIndex 也不该被容器覆盖。
+        // 节点 z 序由模板的 Canvas.ZIndex 绑定或宿主选中视觉负责；这里写入会清成
+        // ViewLayerPolicy 的常量 0，覆盖模板绑定与选中节点的抬升。
     }
 
     /// <inheritdoc />

@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Axvser",
+  "classifications": [
+    "VeloxDev",
+    "Workflow",
+    "TypeScript",
+    "Slot"
+  ],
+  "identity": "VeloxDev.TypeScript.WorkflowSlotView",
+  "name": "VeloxDev TypeScript Workflow Slot View",
+  "description": "A minimal TypeScript view for a VeloxDev workflow slot component.",
+  "shortName": "ts-v-slot",
+  "sourceName": "TemplateClass",
+  "defaultName": "SlotView",
+  "preferNameDirectory": false,
+  "tags": {
+    "language": "TypeScript",
+    "type": "item"
+  },
+  "primaryOutputs": [
+    {
+      "path": "TemplateClass.html"
+    },
+    {
+      "path": "TemplateClass.css"
+    },
+    {
+      "path": "TemplateClass.ts"
+    }
+  ]
+}

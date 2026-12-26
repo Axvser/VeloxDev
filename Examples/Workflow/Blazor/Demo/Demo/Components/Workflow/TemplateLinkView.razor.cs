@@ -21,7 +21,7 @@ namespace Demo.Components.Workflow;
 /// </para>
 /// <para>
 /// The animation itself is not a Blazor render. The markup paints the curve and 16 + 16 comet paths
-/// once; <c>wwwroot/flow.js</c> then owns the per-frame geometry and alpha for every link through one
+/// once; <c>Scripts/flow.ts</c> then owns the per-frame geometry and alpha for every link through one
 /// shared <c>requestAnimationFrame</c> loop. This component only registers the SVG after the first
 /// render and pushes an update when the geometry, selection or colour changes.
 /// </para>
@@ -36,7 +36,7 @@ public partial class TemplateLinkView : ComponentBase, IDisposable, IAsyncDispos
     // 控制点的最小水平拉出量：两个端口靠得很近时，0.5·dx 会让曲线退化成一条直线段。
     private const double PullMinimum = 40;
 
-    // 拖尾分几段画。flow.js 与这里共享同一个元素数：改这个常量必须同时改 JS 的 SEGMENTS。
+    // 拖尾分几段画。flow.ts 与这里共享同一个元素数：改这个常量必须同时改 TS 的 SEGMENTS。
     private const int TailSegments = 16;
 
     /// <summary>Gets or sets the link rendered by this view.</summary>
@@ -80,7 +80,7 @@ public partial class TemplateLinkView : ComponentBase, IDisposable, IAsyncDispos
     [CascadingParameter]
     private WorkflowSurfaceBehavior? Surface { get; set; }
 
-    // flow.js 只有一个模块实例，所有连线共享同一条 rAF 循环
+    // flow.ts 只有一个模块实例，所有连线共享同一条 rAF 循环
     [Inject]
     private IJSRuntime JS { get; set; } = null!;
 
@@ -231,7 +231,7 @@ public partial class TemplateLinkView : ComponentBase, IDisposable, IAsyncDispos
 
     #region Flow effect (JS-owned)
 
-    // 逐帧工作全在 flow.js：这里只在几何、选中态或线色变化时登记 / 更新一次。
+    // 逐帧工作全在 flow.ts：这里只在几何、选中态或线色变化时登记 / 更新一次。
     // Blazor 的渲染频率因此回到「几何变了才画」，与动画时钟彻底脱钩。
     private IJSObjectReference? _flowModule;
     private ElementReference _svgRef;
@@ -365,7 +365,7 @@ public partial class TemplateLinkView : ComponentBase, IDisposable, IAsyncDispos
     private string BodyPath { get; set; } = "";
 
     // 固定样式：随选中状态 / 线宽 / 线色变化，而不是随帧变化。
-    // _mixColors 是彗星 16 段的调色板（尾梢本色 → 头部白热），样式变化时算一次，登记/更新时整组交给 flow.js。
+    // _mixColors 是彗星 16 段的调色板（尾梢本色 → 头部白热），样式变化时算一次，登记/更新时整组交给 flow.ts。
     private readonly string[] _mixColors = new string[TailSegments];
     private bool _styleValid;
     private bool _styleLit;
@@ -440,7 +440,7 @@ public partial class TemplateLinkView : ComponentBase, IDisposable, IAsyncDispos
     }
 
     // 曲线变化时才重建：每个采样点的 "Lx,y" 与整条线体的 d 都只格式化一次。
-    // 彗星切段已交给 flow.js，这里只留下线体与命中用的采样文本。
+    // 彗星切段已交给 flow.ts，这里只留下线体与命中用的采样文本。
     private void CacheCurveText()
     {
         var curve = _curve;
@@ -458,11 +458,12 @@ public partial class TemplateLinkView : ComponentBase, IDisposable, IAsyncDispos
         for (int i = 0; i < curve.Count; i++)
         {
             sb.Clear();
-            sb.Append('L').Append(N(curve.XAt(i))).Append(',').Append(N(curve.YAt(i)));
+            sb.Append('L').Append(WorkflowLinkPathFormatter.Number(curve.XAt(i))).Append(',').Append(WorkflowLinkPathFormatter.Number(curve.YAt(i)));
             _samplePoints[i] = sb.ToString();
         }
 
-        BodyPath = curve.Length > 0 ? SegmentPath(0, curve.Length) : "";
+        // Shared formatter: the body path and a surface frame's polylinePath are byte-identical.
+        BodyPath = WorkflowLinkPathFormatter.PolylinePath(curve);
         _flowVersion++;
     }
 

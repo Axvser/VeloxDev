@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Axvser",
+  "classifications": [
+    "VeloxDev",
+    "Workflow",
+    "TypeScript",
+    "Link"
+  ],
+  "identity": "VeloxDev.TypeScript.WorkflowLinkView",
+  "name": "VeloxDev TypeScript Workflow Link View",
+  "description": "A minimal TypeScript view for a VeloxDev workflow link component.",
+  "shortName": "ts-v-link",
+  "sourceName": "TemplateClass",
+  "defaultName": "LinkView",
+  "preferNameDirectory": false,
+  "tags": {
+    "language": "TypeScript",
+    "type": "item"
+  },
+  "primaryOutputs": [
+    {
+      "path": "TemplateClass.html"
+    },
+    {
+      "path": "TemplateClass.css"
+    },
+    {
+      "path": "TemplateClass.ts"
+    }
+  ]
+}

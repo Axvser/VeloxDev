@@ -1,6 +1,8 @@
 @namespace VeloxDev.WorkflowSystem.AttachedBehaviors
-@* data-veloxdev-node-id lets applyZoomSurface map a per-node geometry array to this exact
+@* data-veloxdev-node-id lets applySurfaceFrame map a typed node geometry entry to this exact
    wrapper element, with no DOM-order coupling. *@
-<div class="veloxdev-wf-node-drag" data-veloxdev-node-id="@NodeId" style="@WrapperStyle" @ref="_element">
+<div class="veloxdev-wf-node-drag" data-veloxdev-node-id="@NodeId"
+     data-veloxdev-group-selected="@(IsGroupSelected ? "true" : null)"
+     data-veloxdev-layer="@NodeLayer" style="@WrapperStyle" @ref="_element">
     @ChildContent
 </div>

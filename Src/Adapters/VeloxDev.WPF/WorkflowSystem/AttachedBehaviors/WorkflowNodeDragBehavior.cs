@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.WorkflowSystem.AttachedBehaviors
 {
@@ -15,6 +16,7 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
         public bool IsDragging { get; set; }
         public Point LastPosition { get; set; }
         public IInputElement? CoordinateHost { get; set; }
+        public NodeMoveGesture? Gesture { get; set; }
     }
 
     public static readonly DependencyProperty IsEnabledProperty = DependencyProperty.RegisterAttached(
@@ -78,6 +80,12 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
 
     private static void Detach(UIElement element)
     {
+        if (element.GetValue(StateProperty) is DragState state)
+        {
+            var gesture = state.Gesture;
+            state.Gesture = null;
+            gesture?.Commit();
+        }
         element.PreviewMouseLeftButtonDown -= OnMouseDown;
         element.PreviewMouseMove -= OnMouseMove;
         element.PreviewMouseLeftButtonUp -= OnMouseUp;
@@ -106,6 +114,7 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
             return;
         }
 
+        state.Gesture = NodeMoveGesture.Begin(ResolveNode(control));
         state.IsDragging = true;
         state.LastPosition = e.GetPosition(state.CoordinateHost);
         Mouse.Capture(control);
@@ -150,7 +159,10 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
 
         state.IsDragging = false;
         state.CoordinateHost = null;
+        var gesture = state.Gesture;
+        state.Gesture = null;
         Mouse.Capture(null);
+        gesture?.Commit();
         e.Handled = true;
     }
 
@@ -163,6 +175,9 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
 
         state.IsDragging = false;
         state.CoordinateHost = null;
+        var gesture = state.Gesture;
+        state.Gesture = null;
+        gesture?.Commit();
     }
 
     private static IInputElement? ResolveCoordinateHost(FrameworkElement control)

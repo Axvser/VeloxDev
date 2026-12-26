@@ -4,8 +4,8 @@
 
 @if (EffectiveCanRender && Link is not null && Prepare())
 {
-    // Stable DOM ids (mirroring the adapter's node/slot data ids) so the zoom JS can re-sync this
-    // link from the live endpoint slots in the same frame the nodes collapse.
+    // Stable DOM ids (mirroring the adapter's node/slot data ids) so a surface frame can map this
+    // link's geometry to it.
     var link = Link;
     var wfLinkId = link is null ? null : WorkflowRuntimeIds.Get(link);
     var wfSenderSlotId = link?.Sender is { } wfSender ? WorkflowRuntimeIds.Get(wfSender) : null;
@@ -19,12 +19,10 @@
        diagonal reads as a kink in the light itself. Cutting by arc length is also what gives each
        tail segment its own colour and opacity, so the tail is drawn as a run of separate elements.
 
-       None of these paths carries data-veloxdev-link-curve on purpose: the adapter's zoom pass
-       re-syncs every MARKED element from the live slot boxes using the template's plain-curve
-       formula, which for the length of the zoom settle would overwrite this geometry — the tail
-       segments are cut by arc length and a bare control-point rewrite cannot reproduce them. The
-       marker is how a view opts in; without it the geometry here stays the only thing that writes
-       these paths. *@
+       None of these paths carries data-veloxdev-link-curve on purpose: the adapter's surface frame
+       writes the shared sampled polyline (built by Core WorkflowLinkPathFormatter, identical to the
+       BodyPath below) only to non-flow paths, while the comet paths belong to flow.ts and are cut
+       by arc length. The marker is how a simple view opts into the cubic form instead. *@
     <svg @ref="_svgRef"
          width="@CanvasWidthCss" height="@CanvasHeightCss"
          data-veloxdev-link-id="@wfLinkId"
@@ -70,7 +68,7 @@
                       stroke-opacity="@BodyOpacity"
                       stroke-width="@LitThicknessCss" />
 
-                @* 32 comet paths with no animated attributes here: flow.js owns d, stroke,
+                @* 32 comet paths with no animated attributes here: flow.ts owns d, stroke,
                    stroke-opacity and stroke-width, so a Blazor render never touches the running
                    light. Blazor still owns the element count and identity, which keeps the DOM
                    stable while the attributes change every JS frame. The comet must not capture

@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Axvser",
+  "classifications": [
+    "VeloxDev",
+    "Workflow",
+    "TypeScript",
+    "Node"
+  ],
+  "identity": "VeloxDev.TypeScript.WorkflowNodeView",
+  "name": "VeloxDev TypeScript Workflow Node View",
+  "description": "A minimal TypeScript view for a VeloxDev workflow node component.",
+  "shortName": "ts-v-node",
+  "sourceName": "TemplateClass",
+  "defaultName": "NodeView",
+  "preferNameDirectory": false,
+  "tags": {
+    "language": "TypeScript",
+    "type": "item"
+  },
+  "primaryOutputs": [
+    {
+      "path": "TemplateClass.html"
+    },
+    {
+      "path": "TemplateClass.css"
+    },
+    {
+      "path": "TemplateClass.ts"
+    }
+  ]
+}

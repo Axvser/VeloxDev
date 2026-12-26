@@ -207,6 +207,7 @@ public sealed partial class LinkView : Easel.Visuals.Controls.UserControl
             _publishedLink?.PublishCurve(null);
             _publishedLink = null;
             _curve = null;
+            IsHighlighted = false;
             ResetFlow();
             RefreshGeometry();
             InvalidateVisual();

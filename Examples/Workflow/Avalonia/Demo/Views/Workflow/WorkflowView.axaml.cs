@@ -1,4 +1,4 @@
-﻿using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem;
 using VeloxDev.WorkflowSystem.Input;
 using System.Collections.Generic;
 using System.Linq;
@@ -58,6 +58,7 @@ public partial class WorkflowView : UserControl
     // 没有它，编辑器整轮都在背靠背地刷新。按视图一次而不是按请求一次，合并正是要点；刷新在调用时才解析树，
     // 所以跨会话切换仍然有效。
     private readonly CoalescedRefresh _surfaceRefresh;
+    private TopLevel? _shortcutScope;
 
     // 面板按增量喂：正文追加尾块，推理与工具调用走按 id 更新的步骤块。
     private readonly ConversationMarkdownStream _conversationStream;
@@ -88,9 +89,10 @@ public partial class WorkflowView : UserControl
         ConversationView.OnReady += OnConversationReady;
         ConversationView.ChoiceSubmitted += OnChoiceSubmitted;
 
-        // The command-center hint is a promise: wire the shortcuts it advertises. Tunnel so a focused
-        // input box cannot swallow them before the shell sees them.
-        AddHandler(PlatformInput.InputElement.KeyDownEvent, OnGlobalKeyDown, RoutingStrategies.Tunnel);
+        // The command-center hint is a promise: wire the shortcuts it advertises. Tunnel at the TopLevel so
+        // focus lost after a deletion still reaches them.
+        AttachedToVisualTree += (_, _) => AttachShortcuts();
+        DetachedFromVisualTree += (_, _) => DetachShortcuts();
 
         SubscribeAutoScroll(_workflowViewModel);
         VetoFrameworkGestures(_workflowViewModel);
@@ -244,6 +246,21 @@ public partial class WorkflowView : UserControl
             "VeloxDev — Workflow Studio",
             "演示宿主：工作流画布、运行门、Agent 与 MCP 面板都在这一套外壳里。",
             NotificationType.Information));
+    }
+
+    private void AttachShortcuts()
+    {
+        var top = TopLevel.GetTopLevel(this);
+        if (ReferenceEquals(_shortcutScope, top)) return;
+        DetachShortcuts();
+        _shortcutScope = top;
+        _shortcutScope?.AddHandler(PlatformInput.InputElement.KeyDownEvent, OnGlobalKeyDown, RoutingStrategies.Tunnel);
+    }
+
+    private void DetachShortcuts()
+    {
+        _shortcutScope?.RemoveHandler(PlatformInput.InputElement.KeyDownEvent, OnGlobalKeyDown);
+        _shortcutScope = null;
     }
 
     private void OnGlobalKeyDown(object? sender, PlatformInput.KeyEventArgs e)

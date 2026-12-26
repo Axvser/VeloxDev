@@ -83,6 +83,7 @@ public partial class WorkflowView : ContentView
         MinimapToggle.IsToggled = PART_MinimapOverlay.IsMinimapVisible;
 
         AbsoluteLayout.SetLayoutFlags(ToolDropGhost, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
+        AbsoluteLayout.SetLayoutFlags(NodeSelectionFrameBlocker, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
         AbsoluteLayout.SetLayoutFlags(NodeSelectionFrame, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
         AbsoluteLayout.SetLayoutFlags(NodeSelectionMarquee, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.None);
 #if WINDOWS
@@ -690,11 +691,16 @@ public partial class WorkflowView : ContentView
     {
         if (_boundNodeSelection is not { } selection)
         {
+            NodeSelectionFrameBlocker.IsVisible = false;
             NodeSelectionFrame.IsVisible = false;
             NodeSelectionMarquee.IsVisible = false;
             return;
         }
 
+        NodeSelectionFrameBlocker.IsVisible = selection.IsFrameVisible;
+        AbsoluteLayout.SetLayoutBounds(NodeSelectionFrameBlocker, new Microsoft.Maui.Graphics.Rect(
+            selection.FrameLeft, selection.FrameTop,
+            Math.Max(0d, selection.FrameWidth), Math.Max(0d, selection.FrameHeight)));
         NodeSelectionFrame.IsVisible = selection.IsFrameVisible;
         AbsoluteLayout.SetLayoutBounds(NodeSelectionFrame, new Microsoft.Maui.Graphics.Rect(
             selection.FrameLeft, selection.FrameTop,

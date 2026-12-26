@@ -101,6 +101,7 @@ public partial class TemplateNodeView : ComponentBase, IDisposable
 
     private INotifyPropertyChanged? _notifier;
     private TreeViewModel? _tree;
+    private string _renderedScaleCss = "";
     private string _title = "";
     private bool _layoutMenuOpen;
     private bool _groupMenuOpen;
@@ -111,8 +112,8 @@ public partial class TemplateNodeView : ComponentBase, IDisposable
 
     private bool IsNodeSelected => (Node?.Parent as TreeViewModel)?.NodeSelection.IsSelected(Node) == true;
 
-    private bool IsNodeSelectionBlocked
-        => !IsNodeSelected && (Node?.Parent as TreeViewModel)?.NodeSelection.IsFrameVisible == true;
+    private bool IsGroupFrameVisible
+        => (Node?.Parent as TreeViewModel)?.NodeSelection.IsFrameVisible == true;
 
     // Execution feedback. The order badge and the status capsule come off the node view-model
     // (looked up reflectively, same as the title); "running" does NOT — it comes off the tree,
@@ -262,6 +263,12 @@ public partial class TemplateNodeView : ComponentBase, IDisposable
     private string FallbackTitle => _title;
 
     /// <inheritdoc />
+    protected override void OnAfterRender(bool firstRender)
+    {
+        _renderedScaleCss = ScaleCss;
+    }
+
+    /// <inheritdoc />
     protected override void OnInitialized()
     {
         SyncTitle();
@@ -304,6 +311,21 @@ public partial class TemplateNodeView : ComponentBase, IDisposable
         if (e.PropertyName is nameof(INodeComponent.Anchor))
         {
             return;
+        }
+
+        if (e.PropertyName is nameof(INodeComponent.Size))
+        {
+            if (VeloxDev.WorkflowSystem.AttachedBehaviors.WorkflowGeometryScope.IsZooming)
+            {
+                // 缩放帧已由 JS 盖章卡片变换；更新基线，虚拟化 tick 随后重发同一尺寸时就不再重渲染。
+                _renderedScaleCss = ScaleCss;
+                return;
+            }
+
+            if (ScaleCss == _renderedScaleCss)
+            {
+                return;
+            }
         }
 
         if (e.PropertyName is "Name" or "Title" or null or "")

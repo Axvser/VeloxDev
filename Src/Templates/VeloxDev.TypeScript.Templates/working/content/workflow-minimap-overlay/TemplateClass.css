@@ -1,0 +1,2 @@
+.veloxdev-ts-minimap { touch-action: none; position: absolute; z-index: 55; top: 40px; right: 12px; width: 180px; height: 120px; border-radius: 6px; overflow: hidden; cursor: crosshair; background: rgba(30,30,30,0.2); border: 1px solid rgba(148,163,184,0.86); box-shadow: 0 2px 12px rgba(0,0,0,0.4); padding: 0; }
+.veloxdev-ts-minimap canvas { display: block; width: 180px; height: 120px; }

@@ -7,6 +7,7 @@ using Avalonia.VisualTree;
 using System;
 using System.Linq;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 
@@ -17,6 +18,7 @@ public sealed class WorkflowNodeDragBehavior : AvaloniaObject
         public bool IsDragging { get; set; }
         public Point LastPosition { get; set; }
         public Control? CoordinateHost { get; set; }
+        public NodeMoveGesture? Gesture { get; set; }
     }
 
     public static readonly AttachedProperty<bool> IsEnabledProperty =
@@ -72,6 +74,12 @@ public sealed class WorkflowNodeDragBehavior : AvaloniaObject
 
     private static void Detach(InputElement element)
     {
+        if (element.GetValue(StateProperty) is DragState state)
+        {
+            var gesture = state.Gesture;
+            state.Gesture = null;
+            gesture?.Commit();
+        }
         element.PointerPressed -= OnPointerPressed;
         element.PointerMoved -= OnPointerMoved;
         element.PointerReleased -= OnPointerReleased;
@@ -100,6 +108,8 @@ public sealed class WorkflowNodeDragBehavior : AvaloniaObject
         if (WorkflowSurfaceBehavior.GetPressHandle(control)?.PreventDefault == true)
             return;
 
+        var node = ResolveNode(control);
+        state.Gesture = NodeMoveGesture.Begin(node);
         state.IsDragging = true;
         state.LastPosition = position;
         e.Pointer.Capture(control);
@@ -138,7 +148,10 @@ public sealed class WorkflowNodeDragBehavior : AvaloniaObject
 
         state.IsDragging = false;
         state.CoordinateHost = null;
+        var gesture = state.Gesture;
+        state.Gesture = null;
         e.Pointer.Capture(null);
+        gesture?.Commit();
         e.Handled = true;
     }
 
@@ -149,6 +162,9 @@ public sealed class WorkflowNodeDragBehavior : AvaloniaObject
 
         state.IsDragging = false;
         state.CoordinateHost = null;
+        var gesture = state.Gesture;
+        state.Gesture = null;
+        gesture?.Commit();
     }
 
     private static Control? ResolveCoordinateHost(Control control)

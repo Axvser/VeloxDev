@@ -168,6 +168,45 @@ public class WorkflowSurfaceMathTests
         Assert.AreEqual(0d, pivot.Vertical);
     }
 
+    // ── Shared zoom-step math ────────────────────────────────────────────────
+
+    [TestMethod]
+    public void ZoomFactor_PositiveDelta_ZoomsInByDividingScale()
+    {
+        Assert.AreEqual(1d / 1.1d, WorkflowSurfaceMath.ZoomFactor(120d), 1e-12);
+        Assert.AreEqual(1.1d, WorkflowSurfaceMath.ZoomFactor(-120d), 1e-12);
+        Assert.AreEqual(1d, WorkflowSurfaceMath.ZoomFactor(0d), 1e-12);
+    }
+
+    [TestMethod]
+    public void NextZoomScale_CompoundsAndClampsBothBounds()
+    {
+        var scale = 1d;
+        for (var i = 0; i < 40; i++) scale = WorkflowSurfaceMath.NextZoomScale(scale, 120d);
+        Assert.AreEqual(WorkflowSurfaceMath.MinZoomScale, scale, 1e-12);
+
+        scale = 1d;
+        for (var i = 0; i < 80; i++) scale = WorkflowSurfaceMath.NextZoomScale(scale, -120d);
+        Assert.AreEqual(WorkflowSurfaceMath.MaxZoomScale, scale, 1e-12);
+    }
+
+    [TestMethod]
+    public void NextZoomScale_MultipleSteps_MatchCompoundingSingleSteps()
+    {
+        var looped = 1d;
+        for (var i = 0; i < 3; i++) looped = WorkflowSurfaceMath.NextZoomScale(looped, 120d);
+        var batched = WorkflowSurfaceMath.NextZoomScale(1d, 120d, 3);
+        Assert.AreEqual(looped, batched, 1e-12);
+    }
+
+    [TestMethod]
+    public void NextZoomScale_InvalidCurrentScale_FallsBackToIdentityAndClamps()
+    {
+        Assert.AreEqual(1d / 1.1d, WorkflowSurfaceMath.NextZoomScale(double.NaN, 120d), 1e-12);
+        Assert.AreEqual(WorkflowSurfaceMath.MaxZoomScale, WorkflowSurfaceMath.NextZoomScale(10d, -120d), 1e-12);
+        Assert.AreEqual(1d, WorkflowSurfaceMath.NextZoomScale(1d, 0d), 1e-12);
+    }
+
     // ── Grid offset helpers ──────────────────────────────────────────────────
 
     [TestMethod]

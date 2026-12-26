@@ -1,0 +1,11 @@
+.veloxdev-ts-node { position: absolute; z-index: 2; transform-origin: top left; overflow: visible; }
+.veloxdev-ts-node-body { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 6px; padding: 9px 12px; min-height: 0; overflow: hidden; cursor: default; user-select: none; }
+.veloxdev-ts-node-desc { font-size: 11.5px; line-height: 1.4; color: var(--wf-text-secondary); }
+.veloxdev-ts-node-endpoint { padding: 4px 7px; border-radius: 5px; background: #0E1218; border: 1px solid var(--wf-border); font: 10.5px var(--wf-mono-font); color: var(--wf-accent-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.veloxdev-ts-node-status { flex: 1; min-height: 0; overflow: hidden; font: 10.5px/1.4 var(--wf-mono-font); color: var(--wf-value); }
+.veloxdev-ts-node-status.ok { color: var(--wf-success); }
+.veloxdev-ts-node-status.error { color: var(--wf-danger); }
+.veloxdev-ts-node-status.running { color: var(--wf-warning); }
+.veloxdev-ts-run { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; height: 25px; padding: 0 10px; border-radius: 5px; border: 1px solid #3b4a5f; background: #1b2634; color: #cfe6ff; font: 11.5px inherit; cursor: pointer; flex: none; }
+.veloxdev-ts-run:hover { background: #243449; border-color: #4d6a8f; }
+.veloxdev-ts-run:active { transform: translateY(1px); }

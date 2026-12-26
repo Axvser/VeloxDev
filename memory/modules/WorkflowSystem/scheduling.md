@@ -1,7 +1,7 @@
 # 插槽同步的共享调度批次
 
 > Core 在 `Src/Core/VeloxDev.Core/WorkflowSystem/GUI/Scheduling/`：`WorkflowLayoutBatch`（合并 + 调度）与 `WorkflowLayoutStamp`（指纹）。
-> 适配器的 `WorkflowSlotLayoutBehavior` 只保留平台信号与坐标换算；合并、去重、指纹比较与写回都在 Core。六家接这条批次；Razor 只复用 `SlotLayoutPipelineCore.Measure()`，调度在 JS 侧（见 §三）。
+> 适配器的 `WorkflowSlotLayoutBehavior` 只保留平台信号与坐标换算；合并、去重、指纹比较与写回都在 Core。六家接这条批次；Razor 经 `SlotMeasurementBatch` 回传带 `epoch/frameId/requestId` 的测量并走 `SlotLayoutPipelineCore.RequestMeasure`/stamp 认证，触发在 JS 的 `initSlotLayout`（见 §三）。
 
 ## 一、它解决的问题
 
@@ -38,7 +38,7 @@
 | MAUI | Windows 原生 `LayoutUpdated`、非 Windows 托管 `SizeChanged` → 指纹 + `Flush` | 其余 → 强制 + `Schedule`，16ms 一次性 `IDispatcherTimer` | 定时器每批次一个 |
 | Jalium | `SizeChanged` → 指纹 + `Flush`（同帧） | 其余触发 → 强制 + `Schedule`，`DispatcherPriority.Render` | 没有整树布局信号，同步只靠 `SizeChanged` |
 | WinForms | 表面的 `LayoutUpdated` → 指纹 + `Flush`（同帧） | DataContext / 部件名 / `ItemsRebuilt` → 强制 + `Schedule`，`surface.BeginInvoke` | 无 surface / 无句柄时 `Post` 返回 `false` |
-| Razor | JS 侧 `initSlotLayout` 按 `requestAnimationFrame` + `lastKey` 合并 | 不适用 | 没有走 Core 批次；它的合并点是 `veloxdev.workflow.js` 的 `measure()` |
+| Razor | 无同帧布局信号（服务端无 DOM） | JS `initSlotLayout` 量 DOM 并回传 `SlotMeasurementBatch`；C# 走 `SlotLayoutPipelineCore.RequestMeasure` + `WorkflowLayoutStamp` 认证 | 触发来自帧确认、`ResizeObserver`、槽位 `childList` `MutationObserver`、窗口 resize |
 
 **`Flush` 放在平台的布局信号里同步执行**（`LayoutUpdated`；Jalium 是 `SizeChanged`、WinForms 是 surface 的 `LayoutUpdated`），保住同帧保证：布局 pass 在渲染循环上，投递到 `Render`/`Low` 的 `Flush` 不保证赶在本帧渲染前（见 [avalonia.md](adapters/avalonia.md) §二.6）。`Schedule` 只服务没有布局信号的触发。
 
@@ -52,6 +52,6 @@
 - **指纹里的插槽数必须和测量同一口径**：枚举项要数**已实例化的容器**（`ContainerFromIndex` 非空），不是 `ItemCount`。数逻辑项会得到一个「看着完整、实际一个容器都没生成」的指纹，那一趟被当成测过就再也不会重试，锚点停在 `NaN`，连线整条不画。七家的具体数法与认证规则见 [pipelines.md](pipelines.md) §槽位测量。
 - **指纹里还要带槽位签名**（`WorkflowLayoutStamp.Capture` 的 `slotSignature`，由两部分组成）：`Node.Slots` 的引用身份哈希，覆盖选择器换一套数量相同的槽位；以及 `ISlotPartIdentityLocator.ComputeSlotIdentity` 的已实现控件身份哈希，覆盖同一模型槽位换一批容器。缺前者，新槽位停在 `NaN`、连线隐藏到下一次拖动（`SlotContainerSwap_WithTheSameCount_ReMeasuresTheNewSlots`）；缺后者，旧锚点有限、连线画在旧位置（`SlotContainerRebuild_ForTheSameSlots_ReMeasuresTheSentinels`）。两者都按引用身份、无分配；未实现可选接口的适配器退回只数数量。
 - **泵的重投失败必须就地兜底**：`ViewBatchPump` 在低优先级让帧的重投被拒（调度器关闭）时同步跑完剩余批再复位，否则 `pending` 让池的 `scheduled` 旗标悬挂，剩余视图永远不物化。`ViewBatchPumpTests` 钉住「拒绝即内联」与复位后可再排。
-- **`ISlotPartVisibility` 是可选能力接口**：七家的 slot part 都实现它（Razor 的 JS 只送已排版部件，`IsVisible` 恒 true）；未实现该接口的部件按可见处理。认证规则见 §二。
+- **`ISlotPartVisibility` 是可选能力接口**：七家的 slot part 都实现它（Razor 的 `buildSlotMeasurementBatch` 按 DOM 计算 `isVisible/isMeasured` 并送入 `SlotMeasurementBatch`）；未实现该接口的部件按可见处理。认证规则见 §二。
 - **`CountSlots` 只数「找没找到」**（命名端口看 `FindName`、枚举项看已实例化的容器），不看 `IsMeasured`；`IsMeasured` 由 `MeasureParts` 单独用于认证。
 - **测试锚点**：`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/WorkflowLayoutBatchTests.cs`（合并、指纹、认证、投递失败、执行中再请求、空趟不锁死）、`SlotLayoutPipelineCoreTests.cs`（未实例化必须重试、稳态不空转）与 `ViewBatchPumpTests.cs`（重投拒绝内联、复位）；七家无头套件的 `SlotLayout*` / `SurfaceContract*` 用例验证锚点能写回。

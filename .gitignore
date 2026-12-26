@@ -459,11 +459,34 @@ $RECYCLE.BIN/
 # Claude Work Path
 .claude/
 
-# Template verify scratch output
-.scratch/
-
-# Local agent scratch logs and probes
+# Template verify and local agent scratch output
 .scratch/
 
 # Redirected stderr from local probes
 *.log.err
+
+# TypeScript build output (compiled from Scripts/**/*.ts during dotnet build)
+Src/Adapters/VeloxDev.Razor/wwwroot/veloxdev.workflow.js
+Src/Core/VeloxDev.Core.WebAssembly/wwwroot/**/*.js
+Src/Core/VeloxDev.Core.WebAssembly/wwwroot/**/*.d.ts
+Src/Core/VeloxDev.Core.WebAssembly/wwwroot/*.js
+Src/Core/VeloxDev.Core.WebAssembly/wwwroot/*.d.ts
+Src/Adapters/VeloxDev.Razor/wwwroot/veloxdev.frames.js
+Examples/Workflow/Blazor/Demo/Demo/wwwroot/flow.js
+Examples/Workflow/Blazor/Demo/Demo/wwwroot/toolbox.js
+Examples/Workflow/Blazor/Demo/Demo/wwwroot/copy.js
+Examples/Workflow/Blazor Trimmed/Demo/wwwroot/copy.js
+
+
+# TypeScript / Vite workspaces (both TS demos, the local npm package and generated template probes)
+node_modules/
+.vite/
+.vite-temp/
+*.tsbuildinfo
+Examples/Workflow/TypeScript/dist/
+Examples/Workflow/TypeScript/public/wasm/
+Examples/Workflow/TypeScript Trimmed/dist/
+Examples/Workflow/TypeScript Trimmed/public/wasm/
+Src/Core/VeloxDev.Core.WebAssembly/wasm/
+Src/Core/VeloxDev.Core.WebAssembly/*.tgz
+

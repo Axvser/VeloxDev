@@ -1,0 +1,93 @@
+/* VeloxDev Workflow Blazor Trimmed Demo — minimal layout that lets the workflow
+   surface (veloxdev-wf-surface is 100%×100%) fill the page. No demo-specific
+   node/badge/toolbar styles: the item templates render their original forms. */
+html, body {
+    margin: 0;
+    padding: 0;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: #0f172a;
+    color: #e0e0e0;
+    height: 100%;
+    overflow: hidden;
+}
+
+/* ── Top bar ──────────────────────────────── */
+.wf-topbar {
+    display: flex;
+    align-items: center;
+    padding: 0 16px;
+    height: 48px;
+    min-height: 48px;
+    background: #1a1a2e;
+    border-bottom: 1px solid #333344;
+}
+.wf-topbar-title {
+    color: #e0e0e0;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+/* ── Body ──────────────────────────────────── */
+.wf-body {
+    height: calc(100vh - 48px);
+    overflow: hidden;
+}
+
+.wf-page {
+    height: 100%;
+    display: flex;
+}
+
+/* Sized flex container so the surface's .veloxdev-wf-scroll (flex:1;min-height:0)
+   has a real viewport to lay out against. */
+.wf-canvas {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    margin: 16px;
+    border: 1px solid #333;
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+/* ── Canvas-info HUD (floating decorator layer, bottom-left) ─────────────── */
+.veloxdev-wf-info {
+    position: absolute;
+    left: 44px;
+    bottom: 12px;
+    z-index: 60;
+    width: max-content;
+    padding: 8px 12px 40px 12px;
+    background: rgba(18, 21, 27, 0.92);
+    border: 1px solid rgba(142, 163, 184, 0.8);
+    border-radius: 6px;
+    color: #DDE4EA;
+    font: 12px "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    white-space: nowrap;
+    pointer-events: none; /* text layer click-through */
+}
+.veloxdev-wf-info div { line-height: 18px; }
+.veloxdev-wf-info-copy {
+    pointer-events: auto; /* only the button is interactive */
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    font-size: 11px;
+    padding: 2px 8px;
+    color: #7EC8FF;
+    background: #1E3A5F;
+    border: 1px solid #7EC8FF;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+/* ── TypeScript Trimmed surface and item-template views ───────────────────── */
+html, body { height: 100%; }
+#velox-demo { width: 100%; height: 100%; }
+.veloxdev-ts-trim-shell { display: flex; flex-direction: column; height: 100%; }
+.veloxdev-ts-trim-shell > .wf-body { flex: 1; min-height: 0; height: auto; }
+.veloxdev-ts-trim-surface { position: absolute; inset: 0; background: #1E1E1E; border: 1px solid rgba(255,255,255,0.2); border-radius: 3px; overflow: hidden; }
+.veloxdev-ts-context-menu { position: fixed; z-index: 200; min-width: 150px; padding: 4px; background: #252526; border: 1px solid #555; border-radius: 4px; box-shadow: 0 6px 20px rgba(0,0,0,0.5); display: flex; flex-direction: column; gap: 2px; }
+.veloxdev-ts-context-menu button { height: 26px; padding: 0 10px; border: 0; border-radius: 3px; background: transparent; color: #E7E7E7; font: 12px 'Segoe UI', system-ui, sans-serif; text-align: left; cursor: pointer; }
+.veloxdev-ts-context-menu button:hover { background: #2A2D2E; }
+.veloxdev-ts-context-menu button.danger { color: #ffb4b4; }

@@ -28,6 +28,8 @@
 
     private string[] _ids = [];
     private bool _rendered;
+    private string _lastFill = string.Empty;
+    private string _lastRadiusCss = string.Empty;
 
     private int Count => Rects?.Count ?? 0;
 
@@ -50,16 +52,18 @@
         }
     }
 
-    // 节点层只在挂载/层重建时渲染一次，之后位置由 JS 直接改属性；父组件的每次重渲染都跳过这里。
+    // 节点层在挂载/层重建时渲染一次，之后几何位置由 JS 直接改属性；填充与圆角参数变化才重渲染整层。
     /// <inheritdoc />
     protected override bool ShouldRender()
     {
-        if (_rendered)
+        if (_rendered && Fill == _lastFill && RadiusCss == _lastRadiusCss)
         {
             return false;
         }
 
         _rendered = true;
+        _lastFill = Fill;
+        _lastRadiusCss = RadiusCss;
         return true;
     }
 

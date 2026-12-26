@@ -22,13 +22,63 @@
 		<None Include="..\..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
 	</ItemGroup>
 
-	<ItemGroup>
+	<!--
+	  net10.0 references the Components package rather than Microsoft.AspNetCore.App: a Blazor WebAssembly
+	  client has no ASP.NET Core runtime pack, and a transitive FrameworkReference to it fails its build
+	  (NETSDK1082). net6.0 keeps the shared framework: its Components package stopped at 6.0.0 and no
+	  WebAssembly app targets it.
+	-->
+	<ItemGroup Condition="'$(TargetFramework)' == 'net6.0'">
 		<FrameworkReference Include="Microsoft.AspNetCore.App" />
+	</ItemGroup>
+
+	<ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+		<PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.16" />
 	</ItemGroup>
 
 	<ItemGroup>
 		<ProjectReference Include="../../Core/VeloxDev.Core/VeloxDev.Core.csproj" Condition="'$(Configuration)' == 'Debug'" />
 		<PackageReference Include="VeloxDev.Core" Version="16.0.1" Condition="'$(Configuration)' != 'Debug'" />
+		<ProjectReference Include="../../Core/VeloxDev.Core.WebAssembly/VeloxDev.Core.WebAssembly.csproj" Condition="'$(Configuration)' == 'Debug'" />
+		<PackageReference Include="VeloxDev.Core.WebAssembly" Version="16.0.1" Condition="'$(Configuration)' != 'Debug'" />
 	</ItemGroup>
+
+	<!-- Microsoft.TypeScript.MSBuild 7 ships the native compiler; drive it once and feed its output to the StaticWebAssets TypeScript targets. -->
+	<PropertyGroup>
+		<TypeScriptCompileBlocked>true</TypeScriptCompileBlocked>
+		<EnableTypeScriptNuGetTarget>true</EnableTypeScriptNuGetTarget>
+		<TypeScriptSourceMap>false</TypeScriptSourceMap>
+		<TypeScriptTsConfig>$(MSBuildProjectDirectory)\tsconfig.json</TypeScriptTsConfig>
+		<TypeScriptTargetFramework Condition="'$(TargetFrameworks)' != '' AND $(TargetFrameworks.Contains(';'))">$(TargetFrameworks.Substring(0, $(TargetFrameworks.IndexOf(';'))).Trim())</TypeScriptTargetFramework>
+		<TypeScriptTargetFramework Condition="'$(TypeScriptTargetFramework)' == ''">$(TargetFrameworks)</TypeScriptTargetFramework>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Microsoft.TypeScript.MSBuild" Version="7.0.1" PrivateAssets="all" />
+		<_TypeScriptSource Include="Scripts\**\*.ts" />
+		<_TypeScriptOutput Include="wwwroot\veloxdev.workflow.js" />
+		<Content Update="tsconfig.json" Pack="false" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
+	</ItemGroup>
+
+	<Target Name="CompileTypeScriptWithTSConfig" DependsOnTargets="_CompileTypeScript">
+		<ItemGroup>
+			<GeneratedJavascript Include="@(_TypeScriptOutput->'%(FullPath)')" />
+			<FileWrites Include="@(_TypeScriptOutput)" />
+		</ItemGroup>
+	</Target>
+
+	<Target Name="_CompileTypeScript" Inputs="@(_TypeScriptSource);$(TypeScriptTsConfig)" Outputs="@(_TypeScriptOutput)">
+		<Exec Command="&quot;$(TscExe)&quot; -p &quot;$(TypeScriptTsConfig)&quot;" />
+	</Target>
+
+	<Target Name="GetTypeScriptOutputForPublishing" />
+
+	<Target Name="CompileTypeScriptBeforeCrossTargetingBuild" BeforeTargets="DispatchToInnerBuilds" Condition="'$(IsCrossTargetingBuild)' == 'true'">
+		<MSBuild Projects="$(MSBuildProjectFullPath)" Targets="CompileTypeScriptWithTSConfig" Properties="TargetFramework=$(TypeScriptTargetFramework)" />
+	</Target>
+
+	<Target Name="CleanTypeScriptGeneratedFiles" BeforeTargets="CoreClean">
+		<Delete Files="@(_TypeScriptOutput)" />
+	</Target>
 
 </Project>

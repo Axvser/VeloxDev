@@ -99,6 +99,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
 
         public EventHandler<WfInput.PointerPressedEventArgs>? MenuPressed { get; set; }
         public EventHandler<ILinkComponent>? MenuLinkRemoved { get; set; }
+        public EventHandler<INodeComponent>? NodeRemoved { get; set; }
         public EventHandler<RoutedEventArgs>? MenuOpened { get; set; }
         public EventHandler<RoutedEventArgs>? MenuClosed { get; set; }
     }
@@ -300,16 +301,20 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             state.RestoreProxy);
         input.Scroller = state.Surface;
         input.Navigator = state.Surface;
+        input.ScrollHost = scroller.Host;
+        input.EnableEscapePreset();
 
         state.MenuPressed = (_, e) => ShowLinkMenu(host, state, e);
         state.MenuLinkRemoved = (_, link) =>
         {
             // 「菜单不能比它指着的那条线活得久」：Delete、Undo、Agent 改树都走这条路。
-            if (!ReferenceEquals(state.MenuLink, link)) return;
-            state.LinkMenu?.Close();
+            if (ReferenceEquals(state.MenuLink, link)) state.LinkMenu?.Close();
+            RestoreFocusAfterRemoval(host, link);
         };
+        state.NodeRemoved = (_, node) => RestoreFocusAfterRemoval(host, node);
         ((WfInput.IInputEvents)bound.GetHelper()).Input.PointerPressed += state.MenuPressed;
         bound.GetHelper().LinkRemoved += state.MenuLinkRemoved;
+        bound.GetHelper().NodeRemoved += state.NodeRemoved;
     }
 
     private static void UnwireLinkMenu(SurfaceState state)
@@ -338,6 +343,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
             }
 
             if (state.MenuLinkRemoved is not null) helper.LinkRemoved -= state.MenuLinkRemoved;
+            if (state.NodeRemoved is not null) helper.NodeRemoved -= state.NodeRemoved;
         }
 
         // 只在还挂着自己那一个时才摘：同一棵树上两个表面时，摘别人的会把对方的滚动口一起清掉。
@@ -345,12 +351,14 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         {
             released.Scroller = null;
             released.Navigator = null;
+            released.ScrollHost = null;
         }
 
         state.Scroller = null;
         state.Input = null;
         state.MenuPressed = null;
         state.MenuLinkRemoved = null;
+        state.NodeRemoved = null;
         state.MenuLink = null;
     }
 
@@ -468,6 +476,21 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
     // 优先交给画出那条线的控件；它不可聚焦时（**模板与 Trimmed 的连线视图默认就是**）退回宿主本身 ——
     // 否则「悬停 + Delete」在生成出来的工程里根本没有路由，而且不报错。
     // 输入框自己处理 Delete 时事件已被标记、冒泡到宿主前被吃掉，所以编辑文本不受影响。
+    // 被删对象可能正持有键盘焦点（悬停聚焦的连线、节点卡里的控件）；先收回表面宿主，
+    // 否则焦点掉到空处，Ctrl+Z 等全局键在旧焦点子树里不再经过全局处理。
+    private static void RestoreFocusAfterRemoval(UserControl host, IWorkflowComponent removed)
+    {
+        if (TopLevel.GetTopLevel(host)?.FocusManager?.GetFocusedElement() is not Visual focused) return;
+        foreach (var current in focused.GetSelfAndVisualAncestors())
+        {
+            if (current is StyledElement { DataContext: var data } && ReferenceEquals(data, removed))
+            {
+                host.Focus();
+                return;
+            }
+        }
+    }
+
     private static void FocusHoveredLink(WorkflowInput input, SurfaceState state)
     {
         var hovered = input.HoveredLink?.HitTarget()?.Visual as IInputElement;
@@ -1141,6 +1164,11 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         return state.Canvas is { } canvas && canvas.GetVisualAncestors().Contains(candidate);
     }
 
+    private static bool IsMinimapSourceWhileIdle(SurfaceState state, object? source)
+        => IsMinimapSource(state, source)
+           && (state.Host?.DataContext is not ITreeComponent tree
+               || !WorkflowInput.For(tree).IsPointerGestureActive);
+
     private static bool IsMinimapSource(SurfaceState state, object? source)
     {
         if (source is not Visual visual || state.MinimapOverlay is not { } minimap)
@@ -1162,7 +1190,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         if (state.IsPanning)
             return;
 
-        if (IsMinimapSource(state, e.Source))
+        if (IsMinimapSourceWhileIdle(state, e.Source))
             return;
 
         if (host.DataContext is not ITreeComponent viewModel || state.Canvas is null)
@@ -1250,7 +1278,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         if (sender is not UserControl host || host.GetValue(StateProperty) is not SurfaceState state)
             return;
 
-        if (IsMinimapSource(state, e.Source))
+        if (IsMinimapSourceWhileIdle(state, e.Source))
             return;
 
         if (state.IsPanning)

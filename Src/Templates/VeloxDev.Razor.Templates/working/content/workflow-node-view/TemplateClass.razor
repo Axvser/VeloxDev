@@ -6,7 +6,7 @@
 @if (Node is not null)
 {
     <WorkflowSlotLayoutBehavior Node="Node" IsEnabled="true">
-        <WorkflowNodeDragBehavior Node="Node" IsEnabled="true"
+        <WorkflowNodeDragBehavior Node="Node" IsEnabled="true" DesignWidth="@DesignWidth"
                                   Style="@($"width:{Node.Size.Width.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}px;height:{Node.Size.Height.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}px;")">
             @* The card is laid out at its DESIGN size (TemplateNodeDesignWidth×TemplateNodeDesignHeight) and uniformly scaled by the zoom
                collapse factor (collapsed width / TemplateNodeDesignWidth) via a CSS transform — matching the other

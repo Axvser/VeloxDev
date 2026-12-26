@@ -109,7 +109,7 @@
 
 ### 8. 节点选中是上下文，外加一个固定的只读查询工具
 
-**官方**：宿主在自己的选中变化处理器里调 `node.SelectForAgent()` 或 `nodes.SelectForAgent()`；scope 的下一次调用自动把选中集渲染进动态指令。工具集不随选中变化；`GetAgentSelection` 是固定注册的只读兜底。
+**官方**：宿主在自己的选中变化处理器里调 `node.SelectForAgent()` 或 `nodes.SelectForAgent()`，或直接读写树唯一的 `WorkflowSelection.For(tree)`（GUI 组选与 Agent 聚焦共用）；scope 的下一次调用自动把选中集渲染进动态指令。工具集不随选中变化；`GetAgentSelection` 是固定注册的只读兜底。
 
 | 捷径 | 为什么错 | 依据 |
 |---|---|---|
@@ -118,12 +118,12 @@
 | 以为 `SelectForAgent` 会替换选中集 | 它是**并集**：已在集合里的节点不重复、不计数；要替换先 `ClearAgentSelection` 再注册 | `WorkflowAgentSelectionExtensions.SelectForAgent` / `WorkflowAgentSelection.Add` |
 | 以为无效输入会抛异常 | 注册/释放全程静默：单节点返回 `bool`、集合返回实际新增/移除数、内部异常返回 `-1`；null / 未挂载 / 不在 `Nodes` / 无 `RuntimeId` 一律跳过 | `WorkflowAgentSelectionExtensions` 的 `try/catch` 与 `IsMounted` / `IRuntimeIdentifiable` 检查 |
 | 只为了移除一个节点就重新注册整个集合 | 并集不会移除已有的；要移除用 `DeselectForAgent`，节点自己释放即可，其余节点与顺序原样保留 | `WorkflowAgentSelectionExtensions.DeselectForAgent` |
-| 以为删除/重父后必须手动 `DeselectForAgent` | 选中时已订阅：`Parent` 的 `PropertyChanged`、父树 `Nodes.CollectionChanged`（Remove/Replace/Reset）、helper 的 `INodeEvents.Deleted`，以及整条 `Nodes` 属性替换；任一命中都会自动移除/清空。显式调用只用于宿主自己的取消选中 | `WorkflowAgentSelection.SyncSubscriptions` / `Observe` / `Unobserve` / `TreeObserver` |
-| 在选中时写工作流上下文（加字段、改状态、改事件） | 选中只**观察**工作流，不写模型，也不改 `I*Component` 或 Core | 同上；`TreeObserver` 只持树的弱引用 |
-| 用 `node.Parent` 找树来移除 | 节点删除后 `Parent` 已经是 null；移除走反向表（节点 → 树的弱引用），删除后仍能自释放 | `WorkflowAgentSelection.Owners` / `Remove` |
-| 渲染时读 `node.Anchor` / 遍历 `tree.Nodes` | 上下文渲染可能跑在 agent 线程；遍历 UI 的 `ObservableCollection` 会与宿主编辑竞争。选中集在调用时取快照 | `WorkflowAgentSelection.cs` 的 `Set` / `Render` |
-| 把选中集做成全局单例 | 每个树一份；`ConditionalWeakTable` 随树释放 | `WorkflowAgentSelection.States` |
-| 以为删除节点后快照会保留它 | 订阅在变更事件到达时自动移除（`DetachingANode_RemovesItFromTheSelection` 等钉住）；`Nodes.Clear()`/替换整条集合直接清空 | `WorkflowAgentSelection.TreeObserver`；`WorkflowAgentSelectionTests` |
+| 以为删除/重父后必须手动 `DeselectForAgent` | 通道已订阅：`Parent`、父树 `Nodes.CollectionChanged`（Remove/Replace/Reset）、`INodeEvents.Deleted` 与整条 `Nodes` 属性替换；任一命中自动移除/清空。显式调用只用于宿主自己的取消选中 | `WorkflowSelection.UpdateNodeSubscriptions` / `OnNodesChanged` / `OnNodePropertyChanged` / `OnNodeDeleted` / `OnTreePropertyChanged` |
+| 在选中时写工作流上下文（加字段、改状态、改事件） | 选中只**观察**工作流，不写模型，也不改 `I*Component` 或 Core | 同上；`WorkflowSelection` 随树 CWT 回收 |
+| 用 `node.Parent` 找树来移除 | 节点删除后 `Parent` 已经是 null；移除走反向表（节点 → 通道弱引用），删除后仍能自释放 | `WorkflowSelection.Owners` / `RemoveFromAny` |
+| 渲染时读 `node.Anchor` / 遍历 `tree.Nodes` | 上下文渲染可能跑在 agent 线程；遍历 UI 的 `ObservableCollection` 会与宿主编辑竞争。通道 `Nodes` 返回数组副本 | `WorkflowSelection.Nodes`；`WorkflowAgentSelection.Render` |
+| 把选中集做成全局单例 | 每树一份；`ConditionalWeakTable` 随树释放 | `WorkflowSelection.Instances` |
+| 以为删除节点后快照会保留它 | 通道在变更事件到达时自动移除；`Nodes.Clear()`/替换整条集合直接清空 | `WorkflowSelection.OnNodesChanged` / `ReconcileWithTree`；`WorkflowAgentSelectionTests` |
 
 ### 9. 资源文件
 

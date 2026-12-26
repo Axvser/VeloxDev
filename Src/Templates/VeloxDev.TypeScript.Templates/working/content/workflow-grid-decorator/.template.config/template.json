@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Axvser",
+  "classifications": [
+    "VeloxDev",
+    "Workflow",
+    "TypeScript",
+    "Decorator"
+  ],
+  "identity": "VeloxDev.TypeScript.WorkflowGridDecorator",
+  "name": "VeloxDev TypeScript Workflow Grid Decorator",
+  "description": "A minimal TypeScript grid decorator for a VeloxDev workflow surface.",
+  "shortName": "ts-v-grid",
+  "sourceName": "TemplateClass",
+  "defaultName": "GridDecorator",
+  "preferNameDirectory": false,
+  "tags": {
+    "language": "TypeScript",
+    "type": "item"
+  },
+  "primaryOutputs": [
+    {
+      "path": "TemplateClass.html"
+    },
+    {
+      "path": "TemplateClass.css"
+    },
+    {
+      "path": "TemplateClass.ts"
+    }
+  ]
+}

@@ -16,6 +16,11 @@ internal static class RazorInputMapper
 
     internal static Wf.WorkflowEventHandle Moved(
         Wf.WorkflowInput input, double horizontal, double vertical, int layer,
+        object? source, Wf.IWorkflowComponent? target, int modifiers)
+        => Moved(input, horizontal, vertical, layer, source, target, (WfInput.InputModifiers)modifiers);
+
+    internal static Wf.WorkflowEventHandle Moved(
+        Wf.WorkflowInput input, double horizontal, double vertical, int layer,
         object? source, Wf.IWorkflowComponent? target, WfInput.InputModifiers modifiers)
     {
         var args = WfInput.PointerEventPool.RentMoved(
@@ -33,6 +38,11 @@ internal static class RazorInputMapper
 
     internal static Wf.WorkflowEventHandle Entered(
         Wf.WorkflowInput input, double horizontal, double vertical, int layer,
+        object? source, Wf.IWorkflowComponent? target, int modifiers)
+        => Entered(input, horizontal, vertical, layer, source, target, (WfInput.InputModifiers)modifiers);
+
+    internal static Wf.WorkflowEventHandle Entered(
+        Wf.WorkflowInput input, double horizontal, double vertical, int layer,
         object? source, Wf.IWorkflowComponent? target, WfInput.InputModifiers modifiers)
     {
         var args = WfInput.PointerEventPool.RentEntered(
@@ -47,6 +57,11 @@ internal static class RazorInputMapper
         bool ctrl, bool shift, bool alt, bool meta)
         => Exited(input, horizontal, vertical, layer, source, target,
             ModifiersOf(ctrl, shift, alt, meta));
+
+    internal static Wf.WorkflowEventHandle Exited(
+        Wf.WorkflowInput input, double horizontal, double vertical, int layer,
+        object? source, Wf.IWorkflowComponent? target, int modifiers)
+        => Exited(input, horizontal, vertical, layer, source, target, (WfInput.InputModifiers)modifiers);
 
     internal static Wf.WorkflowEventHandle Exited(
         Wf.WorkflowInput input, double horizontal, double vertical, int layer,
@@ -113,6 +128,13 @@ internal static class RazorInputMapper
         input.Route(args);
         return args.Handle;
     }
+
+    internal static Wf.WorkflowEventHandle Released(
+        Wf.WorkflowInput input, double horizontal, double vertical, int layer,
+        object? source, Wf.IWorkflowComponent? target,
+        int button, int clickCount, int modifiers)
+        => Released(input, horizontal, vertical, layer, source, target, ToButton(button), clickCount,
+            (WfInput.InputModifiers)modifiers);
 
     internal static Wf.WorkflowEventHandle Released(
         Wf.WorkflowInput input, double horizontal, double vertical, int layer,

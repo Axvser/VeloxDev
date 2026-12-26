@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 
@@ -19,6 +20,7 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
         public FrameworkElement? CoordinateHost { get; set; }
         // 按下时解析一次：每次 PointerMoved 再沿可视树找节点会分配迭代器与 OfType，拖动热路径上没必要。
         public INodeComponent? Node { get; set; }
+        public NodeMoveGesture? Gesture { get; set; }
     }
 
     public static readonly DependencyProperty IsEnabledProperty = DependencyProperty.RegisterAttached(
@@ -85,6 +87,12 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
 
     private static void Detach(UIElement element)
     {
+        if (element.GetValue(StateProperty) is DragState state)
+        {
+            var gesture = state.Gesture;
+            state.Gesture = null;
+            gesture?.Commit();
+        }
         element.PointerPressed -= OnPointerPressed;
         element.PointerMoved -= OnPointerMoved;
         element.PointerReleased -= OnPointerReleased;
@@ -135,6 +143,7 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
 
         state.LastPosition = e.GetCurrentPoint(state.CoordinateHost).Position;
         state.Node = node;
+        state.Gesture = NodeMoveGesture.Begin(node);
         state.IsDragging = true;
         control.CapturePointer(e.Pointer);
         e.Handled = true;
@@ -194,7 +203,10 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
         state.IsDragging = false;
         state.CoordinateHost = null;
         state.Node = null;
+        var gesture = state.Gesture;
+        state.Gesture = null;
         element.ReleasePointerCapture(e.Pointer);
+        gesture?.Commit();
         e.Handled = true;
     }
 
@@ -208,6 +220,9 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
         state.IsDragging = false;
         state.CoordinateHost = null;
         state.Node = null;
+        var gesture = state.Gesture;
+        state.Gesture = null;
+        gesture?.Commit();
     }
 
     private static FrameworkElement? ResolveCoordinateHost(FrameworkElement control)

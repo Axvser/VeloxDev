@@ -1,4 +1,4 @@
-﻿# Timing 架构
+# Timing 架构
 
 > 代码：`Src/Core/VeloxDev.Core/Timing/`，契约在 `Src/Core/VeloxDev.Core/Interfaces/Timing/`。
 > 这是全仓库的时间权威：位置、速度、暂停、速率、seek、等待原语都在这里。
@@ -120,7 +120,7 @@
 
 ## 五、`TimerCore`：按契约注册，按契约查找
 
-`TimerCore` 是静态注册表 + 工厂，私有 `SourceFactories` / `SamplerFactories` 存 `ConcurrentDictionary<Type, Func<…>>`；静态构造装上 `ITimeSourceControl`、`IUncompensatedTimeSampler`、`ICompensatingTimeSampler` 的默认项。
+`TimerCore` 是静态注册表 + 工厂，私有 `SourceFactories` / `SamplerFactories` 存 `ConcurrentDictionary<Type, Func<…>>`；静态构造装上 `ITimeSourceControl`、`IUncompensatedTimeSampler`、`ICompensatingTimeSampler` 的默认项。另有一个单槽等待后端 `_timerWaitScheduler`（`RegisterTimerWaitScheduler` / `UnregisterTimerWaitScheduler`，`CurrentTimerWaitScheduler` 内部读），与字典分开存。
 
 1. **键是契约类型。** 用 `RegisterTimeSource<ITimeSourceControl>(…)`，而非具体源类型；注册到实现类型只会在字典里多一项没人查的键（`RegisterTimeSource` remarks）。
 2. **查找按精确契约，无回退。** `CreateTimeSource<TContract>` / `CreateTimeSampler<TSampler>` 只查同一个 `Type`；找不到抛 `InvalidOperationException`（`CreateTimeSource` remarks）。
@@ -134,9 +134,9 @@
 | `TimerCore.CreateTimeSource<ITimeSourceControl>()` | `TransitionSystem/Effects/Transition.cs`（`timeline ?? CreateTimeSource…`）、`TransitionSystem/Sampling/SamplerSet.cs` 的 `Run`、`DynamicTheme/ThemeManager.cs` 的 `RunSwitch`、`TimeLine/TickManager.cs` 的 channel `_bus` |
 | `TimerCore.CreateTimeSampler<…>` | `TimeLine/TickManager.cs` 的 channel 构造（`_updateSampler` / `_fixedSampler`） |
 
-`Src/Adapters/` 下 GUI 适配器不直接引用 Timing，经 `Transition<T>` / `TransitionHostBase` 间接消费。
+`Src/Adapters/` 下 GUI 适配器不直接引用 Timing，经 `Transition<T>` / `TransitionHostBase` 间接消费；浏览器时钟 `BrowserFrameTimeSource` 与等待后端 `BrowserTimerWait` 位于 `Src/Core/VeloxDev.Core.WebAssembly/Frames/`（见 [TransitionSystem/adapters/razor.md](../TransitionSystem/adapters/razor.md) §二.2）。
 
-`RegisterTimeSource` / `RegisterTimeSampler` 的非测试调用者只有 `TimerCore` 静态构造；测试在 `Src/Test/Unit/Core/VeloxDev.Core.Test/Timing/TimerCoreRegistryTests.cs`。宿主自有钟缝隙（`protected TimeSourceCore(Func<long>, long)` + `SetHostFeeding`）的生产实现为零：`HostTimeSourceTests.cs` 的 `PullHostSource` / `PushHostSource` 走过；`FakeTimeSource` 直接实现 `ITimeSourceControl`，不走这条缝。
+`RegisterTimeSource` / `RegisterTimeSampler` 的非测试调用者：`TimerCore` 静态构造，以及 `VeloxDev.Core.WebAssembly` 的 `WebAssemblyCore.AttachAsync` / `AttachHeadless`（`AttachAsync` 中 `RegisterTimeSource<ITimeSourceControl>` 换为 `BrowserFrameTimeSource`）；测试在 `Src/Test/Unit/Core/VeloxDev.Core.Test/Timing/TimerCoreRegistryTests.cs`。`RegisterTimerWaitScheduler` 的生产调用者同为这两处（`BrowserFrames.AttachAsync` 转调 `AttachAsync`）；测试在 `TimerWaitBackendTests.cs`。宿主自有钟缝隙（`protected TimeSourceCore(Func<long>, long)` + `SetHostFeeding`）的生产实现是 `BrowserFrameTimeSource`（可见性时钟）；`HostTimeSourceTests.cs` 的 `PullHostSource` / `PushHostSource` 也走这条缝；`FakeTimeSource` 直接实现 `ITimeSourceControl`。
 
 ---
 
@@ -207,7 +207,7 @@
 - **`PreciseWaitableTimer`**：`CreateWaitableTimerExW(..., CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)` 的 `WaitHandle` 包装；`TryCreate()` 在非 Windows、浏览器 WASM（`NET5+` 用 `OperatingSystem.IsWindows()/IsBrowser()`；老 TFM 用 `PlatformID.Win32NT`）与旧 Windows 上返回 `null`。不调用 `timeBeginPeriod`；创建失败经 `Debug` / `Console.Error` 警告一次（`UnavailableWarning`），由用户自行决定是否调整系统定时器分辨率。`Arm(TimeSpan)` 负责 `SetWaitableTimer`，`Cancel()` 负责取消。
 - **`PreciseSleep`**（`#if NET5_0_OR_GREATER`）：非 Windows 且非浏览器时 P/Invoke libc `nanosleep`，遇 `EINTR` 用剩余时间续睡；非 OOM 异常或非 EINTR 错误把 native 状态置 -1 并停止重试。回退顺序是线程级 `PreciseWaitableTimer`（`Arm` + `WaitOne`）→ `Thread.Sleep` 整毫秒（向上取整）；不使用自旋。
 - **`PreciseTimerScheduler`**（`#if NET5_0_OR_GREATER`）：进程级单例（`Lazy<PreciseTimerScheduler?>`）。浏览器上 `Create` 返回 `null`（WASM 单线程没有 Thread，`PreciseTimerWait` 退回 `System.Threading.Timer`）。一条后台线程 `VeloxDev.PreciseTimer` + 一个最小堆；Windows 是「高分辨率可等待定时器 + `AutoResetEvent`，`WaitForMultipleObjects`」，其它平台是「`Monitor.Wait` 按整毫秒粗等 + `PreciseSleep` 收尾」。到期 `Entry` 经 `owner.OnSchedulerDue()` 投线程池，调度线程不跑业务回调。`Schedule` / `Cancel` 只在堆顶截止点变化时唤醒。
-- **`PreciseTimerWait`**（`#if NET5_0_OR_GREATER`）：`Schedule` 把截止点插进调度器；`OnSchedulerDue` 用 `ThreadPool.UnsafeQueueUserWorkItem` 投递自身 `IThreadPoolWorkItem`；`Fire` / `Dispose` 取消装表后用 `Interlocked.Exchange` 放行续体一次；`CancelPending` 丢弃续体不放行。分配量测在 `ReusableTimerWaitTests.CostsLessToWaitThanTaskDelay`（100 次 1 ms 等待、两轮取最小；整进程计数噪声下断言 `reusableBest * 8 <= delayBest`；单跑约 0B/wait）。测试与无法建调度器的宿主可传 `internal PreciseTimerWait(PreciseTimerScheduler?)` 的 `null` 强制走 `System.Threading.Timer`。老 TFM 保留逐实例实现：Windows 高分辨率可等待定时器 + `RegisterWaitForSingleObject`，其它平台 `System.Threading.Timer`。
+- **`PreciseTimerWait`**（`#if NET5_0_OR_GREATER`）：默认构造先看 `TimerCore.CurrentTimerWaitScheduler`——注册过就 `CreateWait()` 走宿主的 `ITimerWait` 后端，未注册时解析 `PreciseTimerScheduler.Instance`（后端优先、也不为未使用的后端拉起调度线程）；显式 `internal PreciseTimerWait(PreciseTimerScheduler?)` 构造忽略注册的后端（传 `null` 强制 `System.Threading.Timer` 回退）——`Fire` / `Dispose` 取消装表后用 `Interlocked.Exchange` 放行续体一次；`CancelPending` 丢弃续体不放行；取消走自己的 `CancellationTokenRegistration` → `Fire`，不依赖后端再叫醒。后端路径同样在 `Schedule` 调 `ITimerWait.Schedule`、在 `Fire`/`CancelPending` 调 `Cancel`、在 `Dispose` 调 `Dispose`。调度器路径：`Schedule` 把截止点插进调度器；`OnSchedulerDue` 用 `ThreadPool.UnsafeQueueUserWorkItem` 投递自身 `IThreadPoolWorkItem`。分配量测在 `ReusableTimerWaitTests.CostsLessToWaitThanTaskDelay`（100 次 1 ms 等待、两轮取最小；整进程计数噪声下断言 `reusableBest * 8 <= delayBest`；单跑约 0B/wait）。测试在 `TimingFallbackTests.cs` / `TimerWaitBackendTests.cs`。老 TFM 保留逐实例实现：Windows 高分辨率可等待定时器 + `RegisterWaitForSingleObject`，其它平台 `System.Threading.Timer`。
 - **回退测试**：`Src/Test/Unit/Core/VeloxDev.Core.Test/Timing/TimingFallbackTests.cs` 测 `NET5+` 回退；`Src/Test/Compatibility/Shared/TimingFallbackTests.cs` 链接进 NetStandard/NetCoreApp30/Net5 兼容套件，同一份 `TimingFallbackProbe` 也编进 net461 smoke。
-- **消费者**：`TransitionSystem/Runtime/DispatchedFramePacer.cs` 用 `PreciseTimerWait`（`ReusableTimerWait` 是别名子类）；`TimeLine/TickManager.cs` 的异步循环用 `PreciseTimerWait`，同步循环用 `PreciseWaitableTimer`，Unix 路径用 `PreciseSleep`。
+- **消费者**：`TransitionSystem/Runtime/DispatchedFramePacer.cs` 用 `PreciseTimerWait`（`ReusableTimerWait` 是别名子类）；`TimeLine/TickManager.cs` 的异步循环用 `PreciseTimerWait`，同步循环用 `PreciseWaitableTimer`，Unix 路径用 `PreciseSleep`。浏览器 WASM 上本模块的等待原语全部跳过 `PreciseTimerScheduler`；未附着 `WebAssemblyCore`（`VeloxDev.Core.WebAssembly`）时 `PreciseTimerWait` 回退 `System.Threading.Timer`，附着后由 `WebAssemblyCore.AttachAsync` / `AttachHeadless` 注册的 rAF 等待后端接管（`BrowserTimerWait`，与 pacer 共用 `requestAnimationFrame` 循环），同时经 `TimerCore.RegisterTimeSource<ITimeSourceControl>` 换上 `BrowserFrameTimeSource` 可见性时钟（[TransitionSystem/adapters/razor.md](../TransitionSystem/adapters/razor.md) §二.2）。
 - **精度测试的宿主地板**：`Src/Test/Unit/Core/VeloxDev.Core.Test/Timing/TimingEnvironment.cs` 用 9 次 `Thread.Sleep(1)` 的中位数测 `SleepFloorMs`；`WakeSlackMs = max(0, floor - 1)`；`IsCoarse = !OperatingSystem.IsWindows() && WakeSlackMs > 1.5`。粗粒度宿主上 `TimingPrecisionTests` / `TransitionPrecisionTests` / `TickManagerPrecisionTests` 与 `Src/Test/Compatibility/Shared/TimingFallbackTests.cs` 按地板放宽帧数与频率下限，均值与分位上界按周期 + 250ms 吸收虚拟化调度停顿，Windows 保持严格界。

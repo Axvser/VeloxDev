@@ -1,5 +1,3 @@
-using System.Collections.Specialized;
-using System.ComponentModel;
 using System.Diagnostics;
 using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
@@ -9,15 +7,16 @@ using VeloxDev.WorkflowSystem.StandardEx;
 namespace Demo.ViewModels;
 
 /// <summary>
-/// Host-side node multi-selection: Alt-drag marquee selection and dragging the group frame to move every
-/// selected node together.
+/// Host-side view of the tree's single node-selection channel: Alt-drag marquee selection and dragging the group
+/// frame to move every selected node together.
 /// </summary>
 /// <remarks>
-/// A selection independent from the Agent working set. Every gesture comes from the tree's
-/// <see cref="IInputEvents"/> relay: pointer positions arrive in collapsed canvas-local coordinates and are
-/// expanded to the world frame for hit testing; the frame is rendered back in collapsed coordinates so it
-/// tracks zoom. Pressing a selected node keeps normal single-node drag; pressing the frame body (empty canvas
-/// inside the frame) moves the whole group through each node's delta-move path.
+/// Membership lives in <see cref="WorkflowSelection"/> (shared with the Agent working set), not here. The frame
+/// renders only from two selected nodes onward; a single selected node is still an active group selection. Every
+/// gesture comes from the tree's <see cref="IInputEvents"/> relay: pointer positions arrive in collapsed
+/// canvas-local coordinates and are expanded to the world frame for hit testing. Pressing a selected node keeps
+/// normal single-node drag; pressing the frame body (empty canvas inside the frame) moves the whole group and asks
+/// the surface overflow pipeline to keep the selection frame completely visible.
 /// </remarks>
 public sealed partial class NodeSelectionViewModel : IDisposable
 {
@@ -25,13 +24,16 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     private const double FramePadding = 12d;
     private const double ForkOffset = 80d;
     private const double DragApplyIntervalMs = 1000d / 60d;
+    // 合并后的指针包按帧到达，帧间隔会在 16.7ms 附近波动；严格 60Hz 阈值会漏掉隔帧包，让拖动掉到 30Hz。
+    private const double DragApplyThresholdMs = DragApplyIntervalMs * 0.75d;
 
     private readonly ITreeComponent _tree;
+    private readonly WorkflowSelection _selection;
     private readonly IInputEvents? _input;
     private readonly WorkflowInput _route;
-    private readonly List<INodeComponent> _selected = [];
     private readonly Stopwatch _marqueeClock = new();
     private readonly Stopwatch _groupClock = new();
+    private IDisposable? _gestureScope;
     private bool _hasPendingMarquee;
     private double _pendingMarqueeX;
     private double _pendingMarqueeY;
@@ -47,29 +49,26 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     private double _marqueeCurrentWorldY;
     private bool _groupDragActive;
     private NodeGroup? _dragGroup;
+    private NodeMoveGesture? _groupMoveGesture;
     private double _lastDragX;
     private double _lastDragY;
+    private double _dragViewportX;
+    private double _dragViewportY;
+    private double _lastScreenX;
+    private double _lastScreenY;
     private bool _suppressFrameRefresh;
+    private bool _pointerGestureActive;
 
-    private bool _isMarqueeVisible;
-    private double _marqueeLeft;
-    private double _marqueeTop;
-    private double _marqueeWidth;
-    private double _marqueeHeight;
-    private bool _isFrameVisible;
-    private double _frameLeft;
-    private double _frameTop;
-    private double _frameWidth;
-    private double _frameHeight;
-
-    /// <summary>Creates the selection for <paramref name="tree"/> and subscribes to its input relay.</summary>
+    /// <summary>Creates the selection view for <paramref name="tree"/> and subscribes to its input relay.</summary>
     public NodeSelectionViewModel(ITreeComponent tree)
     {
         _tree = tree ?? throw new ArgumentNullException(nameof(tree));
+        _selection = WorkflowSelection.For(_tree);
+        _selection.Changed += OnSelectionChannelChanged;
+        _selection.BoundsChanged += OnSelectionBoundsChanged;
         _route = WorkflowInput.For(_tree);
         _route.CapturePointer(this, CapturesPointer);
-        _tree.Nodes.CollectionChanged += OnNodesChanged;
-        if (_tree.Layout is INotifyPropertyChanged layout) layout.PropertyChanged += OnLayoutPropertyChanged;
+        _route.OverflowStepped += OnOverflowStepped;
 
         if (tree.GetHelper() is IInputEvents input)
         {
@@ -85,7 +84,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     public event Action? SelectionChanged;
 
     /// <summary>The nodes currently selected on the canvas.</summary>
-    public IReadOnlyList<INodeComponent> SelectedNodes => _selected;
+    public IReadOnlyList<INodeComponent> SelectedNodes => _selection.Nodes;
 
     /// <summary>Whether an Alt-drag marquee gesture is active and capturing pointer input.</summary>
     [VeloxProperty] public partial bool IsMarqueeActive { get; private set; }
@@ -105,7 +104,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     /// <summary>Marquee height in canvas-local (collapsed) coordinates.</summary>
     [VeloxProperty] public partial double MarqueeHeight { get; private set; }
 
-    /// <summary>Whether the persistent group frame is visible.</summary>
+    /// <summary>Whether the persistent group frame is visible (requires at least two selected nodes).</summary>
     [VeloxProperty] public partial bool IsFrameVisible { get; private set; }
 
     /// <summary>Group frame left edge in canvas-local (collapsed) coordinates.</summary>
@@ -121,7 +120,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     [VeloxProperty] public partial double FrameHeight { get; private set; }
 
     /// <summary>Whether <paramref name="node"/> is in the current selection.</summary>
-    public bool IsSelected(INodeComponent? node) => node is not null && ContainsReference(_selected, node);
+    public bool IsSelected(INodeComponent? node) => _selection.IsSelected(node);
 
     /// <summary>Whether the canvas-local point lies inside the persistent group frame.</summary>
     public bool ContainsFramePoint(double x, double y)
@@ -130,20 +129,17 @@ public sealed partial class NodeSelectionViewModel : IDisposable
            && y >= FrameTop && y <= FrameTop + FrameHeight;
 
     /// <summary>Clears the current selection.</summary>
-    public void ClearSelection()
-    {
-        if (_selected.Count == 0) return;
-        SetSelection([]);
-    }
+    public void ClearSelection() => _selection.Clear();
 
     /// <summary>Deletes every selected node as one undoable group step.</summary>
     /// <returns>The number of nodes deleted.</returns>
     public int DeleteSelected()
     {
-        if (_selected.Count == 0) return 0;
+        var nodes = _selection.Nodes;
+        if (nodes.Count == 0) return 0;
 
-        var group = _tree.SelectGroup(_selected, FramePadding);
-        ClearSelection();
+        var group = _tree.SelectGroup(nodes, FramePadding);
+        _selection.Clear();
         return group.Delete();
     }
 
@@ -154,26 +150,34 @@ public sealed partial class NodeSelectionViewModel : IDisposable
     /// <returns>The number of nodes copied and the number of links copied.</returns>
     public (int Nodes, int Links) ForkSelected()
     {
-        if (_selected.Count == 0) return (0, 0);
+        var nodes = _selection.Nodes;
+        if (nodes.Count == 0) return (0, 0);
 
-        var group = _tree.SelectGroup(_selected, FramePadding);
+        var group = _tree.SelectGroup(nodes, FramePadding);
         var result = group.Fork(new Offset(ForkOffset, ForkOffset));
-        SetSelection(result.Nodes);
+        _selection.Set(result.Nodes);
         return (result.Nodes.Count, result.Links.Count);
     }
 
     /// <inheritdoc />
     public void Dispose()
     {
+        _gestureScope?.Dispose();
+        _gestureScope = null;
+        if (_pointerGestureActive)
+        {
+            _route.EndPointerGesture();
+            _pointerGestureActive = false;
+        }
+        _route.OverflowStepped -= OnOverflowStepped;
         _route.ReleasePointerCapture(this);
         IsMarqueeActive = false;
+        var pendingGesture = _groupMoveGesture;
+        _groupMoveGesture = null;
+        pendingGesture?.Commit();
         _dragGroup = null;
-        _tree.Nodes.CollectionChanged -= OnNodesChanged;
-        if (_tree.Layout is INotifyPropertyChanged layout) layout.PropertyChanged -= OnLayoutPropertyChanged;
-        _dragGroup = null;
-        foreach (var node in _selected) node.PropertyChanged -= OnSelectedNodePropertyChanged;
-        _selected.Clear();
-
+        _selection.Changed -= OnSelectionChannelChanged;
+        _selection.BoundsChanged -= OnSelectionBoundsChanged;
         if (_input is null) return;
 
         _input.Input.PointerPressed -= OnPointerPressed;
@@ -184,15 +188,26 @@ public sealed partial class NodeSelectionViewModel : IDisposable
 
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        var overCanvas = IsPointOverCanvas(e.Position.Horizontal, e.Position.Vertical);
+
+        // 空白区域双击：不区分左右键，退出组选态。
+        if (e.Target is null && e.ClickCount >= 2 && overCanvas)
+        {
+            e.Handle.PreventDefault = true;
+            CancelActiveGesture();
+            _selection.Clear();
+            return;
+        }
+
         if (e.Button != MouseButton.Left) return;
-        if (!IsPointOverCanvas(e.Position.Horizontal, e.Position.Vertical)) return;
+        if (!overCanvas) return;
 
         if (e.Modifiers.HasFlag(InputModifiers.Alt))
         {
             e.Handle.PreventDefault = true;
             _groupDragActive = false;
             _dragGroup = null;
-            ClearSelection();
+            _selection.Clear();
 
             var world = new Anchor(e.Position.Horizontal, e.Position.Vertical, 0).Expand(_tree.Layout.Scale);
             _marqueeActive = true;
@@ -207,35 +222,43 @@ public sealed partial class NodeSelectionViewModel : IDisposable
             _hasPendingMarquee = false;
             _marqueeClock.Reset();
             IsMarqueeVisible = false;
+            BeginGestureScope();
             return;
         }
 
         if (_marqueeActive) CancelMarquee();
 
+        var selected = _selection.Nodes;
         if (e.Target is null
-            && _selected.Count > 0
+            && selected.Count > 0
             && ContainsFramePoint(e.Position.Horizontal, e.Position.Vertical))
         {
             e.Handle.PreventDefault = true;
             _groupDragActive = true;
-            _dragGroup = _tree.SelectGroup(_selected, FramePadding);
+            _dragGroup = _tree.SelectGroup(selected, FramePadding);
+            _groupMoveGesture = NodeMoveGesture.Begin(_tree, selected);
             _lastDragX = e.Position.Horizontal;
             _lastDragY = e.Position.Vertical;
+            if (TryGetViewportOrigin(out var viewportX, out var viewportY))
+            {
+                _dragViewportX = viewportX;
+                _dragViewportY = viewportY;
+            }
+            else
+            {
+                _dragViewportX = 0d;
+                _dragViewportY = 0d;
+            }
+            _lastScreenX = e.Position.Horizontal - _dragViewportX;
+            _lastScreenY = e.Position.Vertical - _dragViewportY;
             _pendingGroupDx = 0d;
             _pendingGroupDy = 0d;
             _groupClock.Restart();
+            BeginGestureScope();
             return;
         }
 
-        if (e.Target is INodeComponent node && IsSelected(node)) return;
-        if (e.Target is ISlotComponent slot
-            && slot.Parent is INodeComponent owner
-            && IsSelected(owner))
-        {
-            return;
-        }
-
-        ClearSelection();
+        // 未选中的节点/连线、以及画布空白单击：不进入组选链路，交给节点/连线自身行为。
     }
 
     private void OnPointerMoved(object? sender, PointerMovedEventArgs e)
@@ -256,32 +279,21 @@ public sealed partial class NodeSelectionViewModel : IDisposable
         if (_marqueeActive)
         {
             bool select = _marqueeDragging;
-            _marqueeActive = false;
-            IsMarqueeActive = false;
-            _marqueeDragging = false;
-            _hasPendingMarquee = false;
-            _marqueeClock.Reset();
-            IsMarqueeVisible = false;
-
+            EndMarquee();
             if (select)
             {
                 var world = new Anchor(e.Position.Horizontal, e.Position.Vertical, 0).Expand(_tree.Layout.Scale);
                 _marqueeCurrentWorldX = world.Horizontal;
                 _marqueeCurrentWorldY = world.Vertical;
-                SetSelection(CollectMarqueeSelection());
+                _selection.Set(CollectMarqueeSelection());
             }
-
             return;
         }
 
         if (_groupDragActive)
         {
-            WritePendingGroupDelta(e.Position.Horizontal - _lastDragX, e.Position.Vertical - _lastDragY);
-            _lastDragX = e.Position.Horizontal;
-            _lastDragY = e.Position.Vertical;
-            FlushGroupMove();
-            _groupDragActive = false;
-            _dragGroup = null;
+            AccumulateGroupMove(e.Position.Horizontal, e.Position.Vertical);
+            FinishGroupDrag();
         }
     }
 
@@ -290,10 +302,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
         if (e.Target is not null) return;
 
         if (_marqueeActive) CancelMarquee();
-        _groupDragActive = false;
-        _dragGroup = null;
-        _pendingGroupDx = 0d;
-        _pendingGroupDy = 0d;
+        if (_groupDragActive) FinishGroupDrag();
     }
 
     private void UpdateMarquee(double localX, double localY)
@@ -319,7 +328,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
         _pendingMarqueeX = localX;
         _pendingMarqueeY = localY;
         _hasPendingMarquee = true;
-        if (_marqueeClock.Elapsed.TotalMilliseconds >= DragApplyIntervalMs) FlushMarquee();
+        if (_marqueeClock.Elapsed.TotalMilliseconds >= DragApplyThresholdMs) FlushMarquee();
     }
 
     private void FlushMarquee()
@@ -374,14 +383,31 @@ public sealed partial class NodeSelectionViewModel : IDisposable
 
     private void AccumulateGroupMove(double localX, double localY)
     {
-        var dx = localX - _lastDragX;
-        var dy = localY - _lastDragY;
+        double dx;
+        double dy;
+        if (TryGetViewportOrigin(out var viewportX, out var viewportY))
+        {
+            var screenX = localX - viewportX;
+            var screenY = localY - viewportY;
+            dx = screenX - _lastScreenX;
+            dy = screenY - _lastScreenY;
+            _lastScreenX = screenX;
+            _lastScreenY = screenY;
+            _dragViewportX = viewportX;
+            _dragViewportY = viewportY;
+        }
+        else
+        {
+            dx = localX - _lastDragX;
+            dy = localY - _lastDragY;
+        }
+
         _lastDragX = localX;
         _lastDragY = localY;
         if (dx == 0d && dy == 0d) return;
 
         WritePendingGroupDelta(dx, dy);
-        if (_groupClock.Elapsed.TotalMilliseconds >= DragApplyIntervalMs) FlushGroupMove();
+        if (_groupClock.Elapsed.TotalMilliseconds >= DragApplyThresholdMs) FlushGroupMove();
     }
 
     private void WritePendingGroupDelta(double dx, double dy)
@@ -403,7 +429,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
         NodeGroup group;
         try
         {
-            group = _dragGroup ??= _tree.SelectGroup(_selected, FramePadding);
+            group = _dragGroup ??= _tree.SelectGroup(_selection.Nodes, FramePadding);
             group.Move(new Offset(dx, dy));
         }
         finally
@@ -412,50 +438,178 @@ public sealed partial class NodeSelectionViewModel : IDisposable
         }
 
         RefreshFrame(group);
+        RequestGroupOverflow();
     }
 
-    private void SetSelection(IEnumerable<INodeComponent> nodes)
+    private bool TryGetViewportOrigin(out double horizontal, out double vertical)
+    {
+        if (_route.ScrollHost is { } host && _tree.Layout is { } layout)
+        {
+            horizontal = host.HorizontalOffset - layout.ActualOffset.Horizontal;
+            vertical = host.VerticalOffset - layout.ActualOffset.Vertical;
+            return host.ViewportWidth > 0d && host.ViewportHeight > 0d;
+        }
+
+        var viewport = _tree.GetHelper().Viewport;
+        if (viewport.Width > 0d && viewport.Height > 0d)
+        {
+            horizontal = viewport.Horizontal;
+            vertical = viewport.Vertical;
+            return true;
+        }
+
+        horizontal = vertical = 0d;
+        return false;
+    }
+
+    // 溢出滚动把视口推走时，组跟着同样的画布局部位移留在指针下（即被持续往外带），检测器下一帧仍看到它。
+    private void OnOverflowStepped(object? sender, SurfaceOverflowSteppedEventArgs e)
+    {
+        if (!_groupDragActive || _dragGroup is null) return;
+        var viewport = e.Result.Viewport;
+        if (viewport.Width <= 0d || viewport.Height <= 0d) return;
+
+        var dx = viewport.Horizontal - _dragViewportX;
+        var dy = viewport.Vertical - _dragViewportY;
+        if (Math.Abs(dx) <= 1e-9d && Math.Abs(dy) <= 1e-9d) return;
+
+        _dragViewportX = viewport.Horizontal;
+        _dragViewportY = viewport.Vertical;
+        _suppressFrameRefresh = true;
+        try
+        {
+            _dragGroup.Move(new Offset(dx, dy));
+        }
+        finally
+        {
+            _suppressFrameRefresh = false;
+        }
+
+        RefreshFrame(_dragGroup);
+        _route.UpdateOverflowExpectedViewport(new Viewport(FrameLeft, FrameTop, FrameWidth, FrameHeight));
+    }
+
+    private void RequestGroupOverflow()
+    {
+        var host = _route.ScrollHost;
+        if (host is null || !IsFrameVisible) return;
+        if (host.ViewportWidth <= 0d || host.ViewportHeight <= 0d) return;
+
+        var layout = _tree.Layout;
+        var current = new Viewport(
+            host.HorizontalOffset - layout.ActualOffset.Horizontal,
+            host.VerticalOffset - layout.ActualOffset.Vertical,
+            host.ViewportWidth,
+            host.ViewportHeight);
+        var expected = new Viewport(FrameLeft, FrameTop, FrameWidth, FrameHeight);
+        _route.RequestOverflow(new SurfaceOverflowContext
+        {
+            Context = _dragGroup ?? (object)_selection,
+            CurrentViewport = current,
+            ExpectedViewport = expected,
+            Actions = SurfaceOverflowActions.ExpandCanvas | SurfaceOverflowActions.Scroll,
+        });
+    }
+
+    private void FinishGroupDrag()
+    {
+        if (!_groupDragActive) return;
+        FlushGroupMove();
+        _route.ClearOverflowRequest();
+        _groupDragActive = false;
+        _dragGroup = null;
+        _pendingGroupDx = 0d;
+        _pendingGroupDy = 0d;
+        EndGestureScope();
+        var gesture = _groupMoveGesture;
+        _groupMoveGesture = null;
+        gesture?.Commit();
+    }
+
+    private bool CancelActiveGesture()
+    {
+        if (_marqueeActive)
+        {
+            CancelMarquee();
+            return true;
+        }
+
+        if (_groupDragActive)
+        {
+            // 被取消≠回滚：已产生的位移保留，并在底层作为一步原子入撤销栈。
+            FinishGroupDrag();
+            return true;
+        }
+
+        return false;
+    }
+
+    private void BeginGestureScope()
+    {
+        _gestureScope?.Dispose();
+        _gestureScope = _route.PushCancelScope(CancelActiveGesture);
+        if (!_pointerGestureActive)
+        {
+            _route.BeginPointerGesture();
+            _pointerGestureActive = true;
+        }
+    }
+
+    private void EndGestureScope()
+    {
+        _gestureScope?.Dispose();
+        _gestureScope = null;
+        if (_pointerGestureActive)
+        {
+            _route.EndPointerGesture();
+            _pointerGestureActive = false;
+        }
+    }
+
+    private void OnSelectionChannelChanged(object? sender, EventArgs e)
     {
         _dragGroup = null;
-        var next = new List<INodeComponent>();
-        foreach (var node in nodes)
-        {
-            if (!ContainsReference(next, node)) next.Add(node);
-        }
-
-        foreach (var node in _selected) node.PropertyChanged -= OnSelectedNodePropertyChanged;
-        _selected.Clear();
-        foreach (var node in next)
-        {
-            _selected.Add(node);
-            node.PropertyChanged += OnSelectedNodePropertyChanged;
-        }
-
-        // 先落框体再通知：SelectionChanged 的订阅者（如 Blazor 页面）会在回调里直接渲染 Frame 属性。
         RefreshFrame();
         SelectionChanged?.Invoke();
+    }
+
+    private void OnSelectionBoundsChanged(object? sender, EventArgs e)
+    {
+        if (_marqueeActive && _marqueeDragging) RefreshMarqueeBounds();
+        RefreshFrame();
     }
 
     private void RefreshFrame()
     {
         if (_suppressFrameRefresh) return;
 
-        if (_selected.Count == 0)
+        var nodes = _selection.Nodes;
+        if (nodes.Count < 2)
         {
             IsFrameVisible = false;
             return;
         }
 
-        RefreshFrame(_tree.SelectGroup(_selected, FramePadding));
+        var bounds = _selection.GetBounds(FramePadding);
+        if (bounds.IsEmpty)
+        {
+            IsFrameVisible = false;
+            return;
+        }
+
+        FrameLeft = bounds.Horizontal;
+        FrameTop = bounds.Vertical;
+        FrameWidth = bounds.Width;
+        FrameHeight = bounds.Height;
+        IsFrameVisible = true;
     }
 
-    // 组拖动手里已经有刚移动完的 NodeGroup；直接读它的当前边界，不再重建哈希集合并扫描整棵树。
     private void RefreshFrame(NodeGroup group)
     {
         if (_suppressFrameRefresh) return;
 
         var bounds = group.Bounds;
-        if (bounds.IsEmpty)
+        if (bounds.IsEmpty || group.Nodes.Count < 2)
         {
             IsFrameVisible = false;
             return;
@@ -503,7 +657,7 @@ public sealed partial class NodeSelectionViewModel : IDisposable
                && y <= viewport.Vertical + viewport.Height;
     }
 
-    private void CancelMarquee()
+    private void EndMarquee()
     {
         _marqueeActive = false;
         IsMarqueeActive = false;
@@ -511,57 +665,8 @@ public sealed partial class NodeSelectionViewModel : IDisposable
         _hasPendingMarquee = false;
         _marqueeClock.Reset();
         IsMarqueeVisible = false;
+        EndGestureScope();
     }
 
-    private void OnSelectedNodePropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(INodeComponent.Anchor) or nameof(INodeComponent.Size))
-        {
-            RefreshFrame();
-        }
-    }
-
-    private void OnNodesChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_selected.Count == 0) return;
-
-        var removed = new HashSet<INodeComponent>();
-        if (e.OldItems is not null)
-        {
-            foreach (var item in e.OldItems)
-            {
-                if (item is INodeComponent node) removed.Add(node);
-            }
-        }
-
-        if (removed.Count == 0) return;
-
-        var remaining = new List<INodeComponent>();
-        bool changed = false;
-        foreach (var node in _selected)
-        {
-            if (removed.Contains(node)) changed = true;
-            else remaining.Add(node);
-        }
-
-        if (changed) SetSelection(remaining);
-    }
-
-    private void OnLayoutPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName != nameof(CanvasLayout.Scale)) return;
-
-        if (_marqueeActive && _marqueeDragging) RefreshMarqueeBounds();
-        RefreshFrame();
-    }
-
-    private static bool ContainsReference(List<INodeComponent> nodes, INodeComponent node)
-    {
-        for (var i = 0; i < nodes.Count; i++)
-        {
-            if (ReferenceEquals(nodes[i], node)) return true;
-        }
-
-        return false;
-    }
+    private void CancelMarquee() => EndMarquee();
 }

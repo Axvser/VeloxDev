@@ -221,9 +221,10 @@ public partial class LinkView : ComponentBase, IDisposable
 
     // Extension point: the control points set the curve's shape. Both are pulled horizontally by
     // max(PullMinimum, |dx| / 2), which is what makes the line leave each port horizontally — keep
-    // that property if you replace the formula, and mirror any change in the adapter's zoom JS,
-    // which re-formats this same curve while a wheel zoom collapses the nodes. The same control
-    // points also feed the LinkCurve published for hit testing, so keep the two in step.
+    // that property if you replace the formula. The control points come from Core and the path string
+    // goes through the shared WorkflowLinkPathFormatter, so this render and a surface frame emit the
+    // exact same `d`. The same control points also feed the LinkCurve published for hit testing, so
+    // keep the two in step.
     private string BuildCurve()
     {
         var link = Link;
@@ -260,11 +261,7 @@ public partial class LinkView : ComponentBase, IDisposable
         var points = LinkCurve.LinkCurvePoints(link, sx, sy, ex, ey, PullMinimum);
         _curve = LinkCurve.BuildLinkCubic(link, sx, sy, ex, ey, PullMinimum, LinkCurve.DefaultSampleCount);
         link.PublishCurve(_curve, this);
-
-        // Invariant: the path is SVG, and the adapter's zoom JS rewrites this same attribute with
-        // '.' separators — a culture-dependent format would make the two disagree every frame.
-        return FormattableString.Invariant(
-            $"M {points[0].X:F1},{points[0].Y:F1} C {points[1].X:F1},{points[1].Y:F1} {points[2].X:F1},{points[2].Y:F1} {points[3].X:F1},{points[3].Y:F1}");
+        return WorkflowLinkPathFormatter.CubicPath(points);
     }
 
     // Forwarding the pointer into the shared input route is what makes the link interactive: the surface

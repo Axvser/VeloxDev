@@ -59,6 +59,9 @@ public class WorkflowMinimapOverlay : Grid, IDrawable, IWorkflowMinimapOverlay
     public static readonly BindableProperty ViewportStrokeColorProperty = BindableProperty.Create(nameof(ViewportStrokeColor), typeof(Color), typeof(WorkflowMinimapOverlay), Color.FromRgba(255, 255, 255, 240), propertyChanged: OnVisualProp);
     public static readonly BindableProperty ViewportFillColorProperty = BindableProperty.Create(nameof(ViewportFillColor), typeof(Color), typeof(WorkflowMinimapOverlay), Color.FromRgba(255, 255, 255, 40), propertyChanged: OnVisualProp);
     public static readonly BindableProperty ViewportStrokeThicknessProperty = BindableProperty.Create(nameof(ViewportStrokeThickness), typeof(double), typeof(WorkflowMinimapOverlay), 1.5, propertyChanged: OnVisualProp);
+    public static readonly BindableProperty SelectionFillColorProperty = BindableProperty.Create(nameof(SelectionFillColor), typeof(Color), typeof(WorkflowMinimapOverlay), Color.FromRgba(79, 193, 255, 20), propertyChanged: OnVisualProp);
+    public static readonly BindableProperty SelectionStrokeColorProperty = BindableProperty.Create(nameof(SelectionStrokeColor), typeof(Color), typeof(WorkflowMinimapOverlay), Color.FromRgba(79, 193, 255, 204), propertyChanged: OnVisualProp);
+    public static readonly BindableProperty SelectionStrokeThicknessProperty = BindableProperty.Create(nameof(SelectionStrokeThickness), typeof(double), typeof(WorkflowMinimapOverlay), 1.5, propertyChanged: OnVisualProp);
     public static readonly BindableProperty MinimapCornerRadiusProperty = BindableProperty.Create(nameof(MinimapCornerRadius), typeof(double), typeof(WorkflowMinimapOverlay), 4.0, propertyChanged: OnVisualProp);
     public static readonly BindableProperty MinimapBorderThicknessProperty = BindableProperty.Create(nameof(MinimapBorderThickness), typeof(double), typeof(WorkflowMinimapOverlay), 1.0, propertyChanged: OnVisualProp);
     public static readonly BindableProperty NodeCornerRadiusProperty = BindableProperty.Create(nameof(NodeCornerRadius), typeof(double), typeof(WorkflowMinimapOverlay), 1.0, propertyChanged: OnVisualProp);
@@ -100,6 +103,9 @@ public class WorkflowMinimapOverlay : Grid, IDrawable, IWorkflowMinimapOverlay
     public Color? ViewportStrokeColor { get => (Color?)GetValue(ViewportStrokeColorProperty); set => SetValue(ViewportStrokeColorProperty, value); }
     public Color? ViewportFillColor { get => (Color?)GetValue(ViewportFillColorProperty); set => SetValue(ViewportFillColorProperty, value); }
     public double ViewportStrokeThickness { get => (double)GetValue(ViewportStrokeThicknessProperty); set => SetValue(ViewportStrokeThicknessProperty, value); }
+    public Color? SelectionFillColor { get => (Color?)GetValue(SelectionFillColorProperty); set => SetValue(SelectionFillColorProperty, value); }
+    public Color? SelectionStrokeColor { get => (Color?)GetValue(SelectionStrokeColorProperty); set => SetValue(SelectionStrokeColorProperty, value); }
+    public double SelectionStrokeThickness { get => (double)GetValue(SelectionStrokeThicknessProperty); set => SetValue(SelectionStrokeThicknessProperty, value); }
     public double MinimapCornerRadius { get => (double)GetValue(MinimapCornerRadiusProperty); set => SetValue(MinimapCornerRadiusProperty, value); }
     public double MinimapBorderThickness { get => (double)GetValue(MinimapBorderThicknessProperty); set => SetValue(MinimapBorderThicknessProperty, value); }
     public double NodeCornerRadius { get => (double)GetValue(NodeCornerRadiusProperty); set => SetValue(NodeCornerRadiusProperty, value); }
@@ -818,6 +824,23 @@ public class WorkflowMinimapOverlay : Grid, IDrawable, IWorkflowMinimapOverlay
                     canvas.StrokeColor = ViewportStrokeColor;
                     canvas.StrokeSize = (float)ViewportStrokeThickness;
                     canvas.DrawRoundedRectangle(offsetX + (float)vp.Left, offsetY + (float)vp.Top, (float)vp.Width, (float)vp.Height, ncr);
+                }
+            }
+
+            if (context.HasSelectionFrame && !context.MappedSelection.IsEmpty && IsFinite(context.MappedSelection))
+            {
+                var selection = context.MappedSelection;
+                var ncr = Math.Max(0, (float)context.NodeCornerRadius);
+                if (SelectionFillColor is not null)
+                {
+                    canvas.FillColor = SelectionFillColor;
+                    canvas.FillRoundedRectangle(offsetX + (float)selection.Left, offsetY + (float)selection.Top, (float)selection.Width, (float)selection.Height, ncr);
+                }
+                if (SelectionStrokeColor is not null && SelectionStrokeThickness > 0)
+                {
+                    canvas.StrokeColor = SelectionStrokeColor;
+                    canvas.StrokeSize = (float)SelectionStrokeThickness;
+                    canvas.DrawRoundedRectangle(offsetX + (float)selection.Left, offsetY + (float)selection.Top, (float)selection.Width, (float)selection.Height, ncr);
                 }
             }
         }

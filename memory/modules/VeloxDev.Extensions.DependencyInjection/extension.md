@@ -57,6 +57,7 @@ var outcome = await WorkflowEngine.RunAsync(graphs[0], run.Context, Cancellation
 - `ReceiveAsync` 的 handler 调 `next` 才是装饰；不调就是短路。
 - 事件 handler 只订阅一次/组件；`Close` 时由容器 Helper 解绑。
 - 布局用 `IWorkflowLayoutSolver` 服务，不写 handler；显式 `LayoutSolver` 属性优先。
+- 溢出检测/加工策略用 `GraphServices.AddSingleton<ISurfaceOverflowRegionDetector/ISurfaceOverflowHandler>`；`WorkflowInput` 自动从 graph scope 解析，显式 `OverflowRegionDetector` / `OverflowHandler` 属性覆盖容器注册。不要尝试把 `WorkflowSelection` 或 `WorkflowInput` 注册为服务：它们是每树运行时状态。
 
 ## 错的捷径
 

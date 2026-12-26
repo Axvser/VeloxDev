@@ -1,4 +1,4 @@
-﻿using System.Collections.Specialized;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using VeloxDev.WorkflowSystem.StandardEx;
 
@@ -41,6 +41,8 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
     private List<WorkflowBounds>? nodeBounds;
     private List<WorkflowBounds>? mappedNodeBounds;
     private bool nodesDirty;
+    private bool selectionDirty;
+    private WorkflowSelection? observedSelection;
     private ITreeComponent? tree;
     private MinimapDrawContext? drawContext;
     private MinimapMetrics metrics;
@@ -107,7 +109,7 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
 
     /// <summary>Gets whether the cached mapping is stale and will be recomputed on the next <see cref="Refresh"/>.</summary>
     /// <remarks>A single-node or full invalidation reports <see langword="true"/>; a viewport-only invalidation does not, because the node mapping stays valid.</remarks>
-    public bool IsDirty => dirty || nodesDirty;
+    public bool IsDirty => dirty || nodesDirty || selectionDirty;
 
     /// <summary>Gets whether the viewport block is currently being dragged.</summary>
     public bool IsDragging => dragging;
@@ -208,9 +210,23 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
             dirty = false;
             viewportDirty = false;
             nodesDirty = false;
+            selectionDirty = false;
             dirtyNodeIndices.Clear();
             drawContext = BuildDrawContext();
             return;
+        }
+
+        if (selectionDirty)
+        {
+            selectionDirty = false;
+            if (drawContext is not null)
+            {
+                UpdateSelection(drawContext);
+            }
+            else
+            {
+                dirty = true;
+            }
         }
 
         if (nodesDirty)
@@ -352,6 +368,7 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         {
             ContentBounds = default;
             ViewportBounds = default;
+            selectionDirty = false;
             nodeRects = null;
             nodeIndices = null;
             nodeOrder = null;
@@ -390,6 +407,7 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         // 视口换算与 WPF 旧实现一致：scroll − contentOffset 得到画布局部坐标。
         var (viewportBounds, mappedViewport) = BuildViewport(ox, oy, sc, mmW, mmH);
         ViewportBounds = viewportBounds;
+        var (selectionBounds, mappedSelection) = BuildSelection(ox, oy, sc, mmW, mmH);
 
         var nodes = new List<WorkflowBounds>(count);
         var mapped = new List<WorkflowBounds>(count);
@@ -421,6 +439,8 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
             Tree = tree,
             ContentBounds = ContentBounds,
             ViewportBounds = viewportBounds,
+            SelectionBounds = selectionBounds,
+            MappedSelection = mappedSelection,
             Nodes = nodes,
             MappedNodes = mapped,
             MappedViewport = mappedViewport,
@@ -437,6 +457,29 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
             AvailableBottom = Metrics.Available.Bottom,
             MinimapMargin = Metrics.Available.Margin,
         };
+    }
+
+    private (WorkflowBounds Bounds, WorkflowBounds Mapped) BuildSelection(
+        double ox, double oy, double sc, double mmW, double mmH)
+    {
+        var selection = observedSelection;
+        if (selection is null || selection.Count < 2) return (default, default);
+        var pad = Metrics.SelectionFramePadding > 0d ? Metrics.SelectionFramePadding : 12d;
+        var bounds = selection.GetBounds(pad);
+        if (bounds.IsEmpty) return (default, default);
+        var (mx, my, mw, mh) = WorkflowSurfaceMath.MinimapViewportRect(
+            ox, oy, sc,
+            bounds.Horizontal, bounds.Vertical, bounds.Width, bounds.Height,
+            ContentBounds.Left, ContentBounds.Top, mmW, mmH, minRectSize: 1d);
+        return (WorkflowBounds.FromNode(bounds.Horizontal, bounds.Vertical, bounds.Width, bounds.Height),
+            WorkflowBounds.FromNode(mx, my, mw, mh));
+    }
+
+    private void UpdateSelection(MinimapDrawContext context)
+    {
+        var (bounds, mapped) = BuildSelection(
+            context.OriginX, context.OriginY, context.Scale, context.MinimapWidth, context.MinimapHeight);
+        context.ApplySelection(bounds, mapped);
     }
 
     private (WorkflowBounds Bounds, WorkflowBounds Mapped) BuildViewport(
@@ -603,6 +646,11 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
                 SubscribeLink(link);
             }
         }
+
+        observedSelection = WorkflowSelection.For(tree);
+        observedSelection.Changed += OnSelectionChanged;
+        observedSelection.BoundsChanged += OnSelectionBoundsChanged;
+        selectionDirty = true;
     }
 
     private void UnsubscribeFromTree()
@@ -636,6 +684,29 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         }
 
         subscribedLinks.Clear();
+
+        if (observedSelection is not null)
+        {
+            observedSelection.Changed -= OnSelectionChanged;
+            observedSelection.BoundsChanged -= OnSelectionBoundsChanged;
+            observedSelection = null;
+        }
+
+        selectionDirty = false;
+    }
+
+    private void OnSelectionChanged(object? sender, EventArgs e)
+    {
+        if (disposed) return;
+        selectionDirty = true;
+        RenderRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnSelectionBoundsChanged(object? sender, EventArgs e)
+    {
+        if (disposed) return;
+        selectionDirty = true;
+        RenderRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void SubscribeNode(INodeComponent node)

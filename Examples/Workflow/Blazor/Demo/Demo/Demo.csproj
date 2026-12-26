@@ -17,4 +17,36 @@
 	<ProjectReference Include="..\..\..\..\..\Src\Adapters\VeloxDev.Razor\VeloxDev.Razor.csproj" />
   </ItemGroup>
 
+  <!-- Microsoft.TypeScript.MSBuild 7 ships the native compiler; drive it once and feed its output to the StaticWebAssets TypeScript targets. -->
+  <PropertyGroup>
+	<TypeScriptCompileBlocked>true</TypeScriptCompileBlocked>
+	<EnableTypeScriptNuGetTarget>true</EnableTypeScriptNuGetTarget>
+	<TypeScriptSourceMap>false</TypeScriptSourceMap>
+	<TypeScriptTsConfig>$(MSBuildProjectDirectory)\tsconfig.json</TypeScriptTsConfig>
+  </PropertyGroup>
+
+  <ItemGroup>
+	<PackageReference Include="Microsoft.TypeScript.MSBuild" Version="7.0.1" PrivateAssets="all" />
+	<_TypeScriptSource Include="Scripts\**\*.ts" />
+	<_TypeScriptOutput Include="wwwroot\flow.js;wwwroot\toolbox.js;wwwroot\copy.js" />
+	<Content Update="tsconfig.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
+  <Target Name="CompileTypeScriptWithTSConfig" DependsOnTargets="_CompileTypeScript">
+	<ItemGroup>
+		<GeneratedJavascript Include="@(_TypeScriptOutput->'%(FullPath)')" />
+		<FileWrites Include="@(_TypeScriptOutput)" />
+	</ItemGroup>
+  </Target>
+
+  <Target Name="_CompileTypeScript" Inputs="@(_TypeScriptSource);$(TypeScriptTsConfig)" Outputs="@(_TypeScriptOutput)">
+	<Exec Command="&quot;$(TscExe)&quot; -p &quot;$(TypeScriptTsConfig)&quot;" />
+  </Target>
+
+  <Target Name="GetTypeScriptOutputForPublishing" />
+
+  <Target Name="CleanTypeScriptGeneratedFiles" BeforeTargets="CoreClean">
+	<Delete Files="@(_TypeScriptOutput)" />
+  </Target>
+
 </Project>

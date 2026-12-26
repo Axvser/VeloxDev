@@ -1,5 +1,6 @@
 @namespace VeloxDev.WorkflowSystem.AttachedBehaviors
 
-<div class="veloxdev-wf-slot-layout" @ref="_element">
+@* data-veloxdev-node-id lets frame acknowledgements map a node frame back to this slot host. *@
+<div class="veloxdev-wf-slot-layout" data-veloxdev-node-id="@NodeId" @ref="_element">
     @ChildContent
 </div>

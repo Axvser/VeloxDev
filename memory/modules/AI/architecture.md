@@ -392,18 +392,18 @@ Customer/                           ← 每个消费者程序集一个分片（�
 - `node.SelectForAgent()` / `IReadOnlyCollection<INodeComponent>.SelectForAgent()` **并入**该树的选中集（并集，重复不计）；`tree.ClearAgentSelection()` / `tree.GetAgentSelection()` 清空与读取（返回快照副本，按选择顺序）。
 - `node.DeselectForAgent()` / `IReadOnlyCollection<INodeComponent>.DeselectForAgent()` 只释放指定节点，保留其余节点与顺序；未选中/未挂载的节点忽略，未命中任何快照时不推进 revision。
 - **返回值是 HashSet 风格且全程静默**：单节点注册/释放返回 `bool`；集合注册/释放返回 `int`（实际新增/移除数）；内部异常返回 `-1`。null、未挂载、不在 `tree.Nodes`、没有稳定 `RuntimeId` 的节点跳过，不抛异常。`ClearAgentSelection` 返回释放数（null 树 / 空集为 0，内部异常 -1）；`GetAgentSelection` 对 null 树抛 `ArgumentNullException`。要“替换”选中集，先 `ClearAgentSelection` 再注册。
-- 存储是**每棵树一份**的 `ConditionalWeakTable<ITreeComponent, State>`（`WorkflowAgentSelection.cs`）。选中集在调用时取身份快照（稳定 `RuntimeId` + 类型名），渲染不读活模型。
-- **移除靠反向表**：`ConditionalWeakTable<INodeComponent, NodeOwner>`（值是树的 `WeakReference`）。`ConditionalWeakTable` 在 netstandard2.0 上不可枚举，节点删除后 `Parent` 已为 null 时反向表仍能找到那棵树。`Set`/`UpdateOwners` 负责同步旧/新节点归属，`Remove` 只清归属未变的那一项。
-- **选中即订阅，删除/重父自动移除**：`Observe` 订阅节点的 `PropertyChanged`（`Parent`）、父树的 `Nodes.CollectionChanged`（Remove/Replace/Reset，以及整条 `Nodes` 属性被替换）与 helper 的 `INodeEvents.Deleted`；`Unobserve` 在节点移出选中集时对称摘除。标准删除路径上三条都会触发，`Remove` 幂等；`Nodes.Clear()` 的 Reset 与整条 `Nodes` 属性替换都清空该树选中集。**订阅只观察工作流，不写模型**；`TreeObserver` 只持树的弱引用。
-- `WorkflowAgentScope.ContextKey`（`WorkflowAgentScope.Envelope.cs`）把选中集 revision 与 `Version` 打包（高/低 32 位）；selection 改 → 动态指令重渲染，但 `Version` 不变 → `BuildDynamicTools` 不重建工具。`GetAgentSelection` 是固定的只读工具（`RequiredPermissions=Observe`，默认归入 `BudgetBucket=Read`），存在与否不随选中集变化。
-- `RenderDynamicInstructions` 调用 `WorkflowAgentSelection.Render(Tree)`；标题固定为 `## Current Node Selection`，最多列 64 个身份（`MaxRenderedNodes`），计数仍是全量。
+- 存储是**每树唯一**的 `WorkflowSelection.For(tree)`（Core `WorkflowSystem/Selection/WorkflowSelection.cs`，CWT 运行时状态）；`WorkflowAgentSelection` 只做 Agent 的 id/类型渲染与 `IRuntimeIdentifiable` 过滤，读写全部委托该通道。GUI 组选与 Agent 注意力聚焦因此共用一条通道：一方替换（`Set`/`Clear`）即是另一方的新状态。
+- **移除靠反向表**：`WorkflowSelection.RemoveFromAny` 按节点 → 通道弱引用反向表找到仍持有该节点的树；节点删除后 `Parent` 已为 null 时仍能自释放。
+- **对账归通道**：`WorkflowSelection` 订阅选中节点的 `Parent`、父树 `Nodes.CollectionChanged`（Remove/Replace/Reset 与整条 `Nodes` 属性替换）、helper 的 `INodeEvents.Deleted`；节点删除/重父/离树自动剔除，`Nodes.Clear()`/整条集合替换清空。**只观察工作流，不写模型**；通道随树 CWT 回收。
+- `WorkflowAgentScope.ContextKey`（`WorkflowAgentScope.Envelope.cs`）把通道 revision 与 `Version` 打包（高/低 32 位）；selection 改 → 动态指令重渲染，但 `Version` 不变 → `BuildDynamicTools` 不重建工具。`GetAgentSelection` 是固定的只读工具（`RequiredPermissions=Observe`，默认归入 `BudgetBucket=Read`），存在与否不随选中集变化。
+- `RenderDynamicInstructions` 调用 `WorkflowAgentSelection.Render(Tree)`；标题固定为 `## Current Node Selection`，最多列 64 个身份（`MaxRenderedNodes`），计数仍是全量；渲染时取通道节点副本再读身份。
 - **提示词是主路径，工具是兜底**：模型问「选中了谁」时 `GetAgentSelection` 返回 `{status,count,nodes:[{i,id,t}]}`；空表就是没选中，模型不该从 `ListNodes` 猜。宿主不产生选中集时两处都为空。
 - **demo 的加载路径与库契约不同**：库的 `LoadWorkflow`（`WorkflowAgentScope.Main.cs`）换掉 scope 的 `Tree` 并要求宿主在 `TreeChanged` 上重绑；`Examples/Workflow/Common/Lib/DependencyInjection/DemoWorkflowLoader.cs` 带目标树时改用 `VeloxJsonSerializer.Populate` 原地读入，画布、scope 与选中集因此保持同一棵树。
 - 守卫：`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Workflow/WorkflowAgentSelectionTests.cs`、`.../Functions/AgentSelectionToolTests.cs`。
 
 ### 八点五、Demo 接线：Ctrl+click 与卡片光环
 
-- 共享桥：`Examples/Workflow/Common/Lib/ViewModels/Workflow/AgentSelection.cs`。`Toggle` 调扩展的 `SelectForAgent`/`DeselectForAgent`，再用静态 `Changed` 事件广播；不往节点模型写伪属性，也不触发 `PropertyChanged`。
+- 共享桥：`Examples/Workflow/Common/Lib/ViewModels/Workflow/AgentSelection.cs`。`Toggle` 调扩展的 `SelectForAgent`/`DeselectForAgent`（写入 `WorkflowSelection`），再用静态 `Changed` 事件广播；不往节点模型写伪属性，也不触发 `PropertyChanged`。
 - 输入点：WPF/Avalonia/WinUI/MAUI/Blazor 的 `VetoFrameworkGestures` 在 `InputModifiers.Control` 分支调 `AgentSelection.Toggle(e.Target as INodeComponent)` 并照旧置 `PreventDefault`；WinForms 在 `WorkbenchView.xaml.cs` 的指针处理里同样做；Jalium 在 `NodeEditorSurface.OnLinkPointerPressed` 里处理 Ctrl+左键。Trimmed demo 不接 Agent 选中。
 - 视觉（紫罗兰 `#A78BFA`）：
   - WPF：`AgentSelectionVisual` 在外层 `UserControl` 上写 attached `IsSelected`；`Examples/Workflow/WPF/Demo/Themes/CardTheme.xaml` 的 `CardBorderStyle` 用 DataTrigger 加边框 + `DropShadowEffect`。节点视图构造函数各调一次 `Attach(this)`。

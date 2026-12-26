@@ -170,11 +170,8 @@ public partial class TemplateClass : ComponentBase, IDisposable
     private bool IsVirtualLink(ILinkComponent? link)
         => link is null || (link.Sender?.Parent is null && link.Receiver?.Parent is null);
 
-    // Extension point: the control points set the curve's shape. Both are pulled horizontally by
-    // max(PullMinimum, |dx| / 2), which is what makes the line leave each port horizontally — keep
-    // that property if you replace the formula, and mirror any change in the adapter's zoom JS,
-    // which re-formats this same curve while a wheel zoom collapses the nodes. The same control
-    // points also feed the LinkCurve published for hit testing, so keep the two in step.
+    // Extension point: the control points shape the curve; keep the horizontal pull and keep the
+    // published hit-test LinkCurve in step if you replace the formula.
     private string BuildCurve()
     {
         var link = Link;
@@ -206,11 +203,7 @@ public partial class TemplateClass : ComponentBase, IDisposable
         var points = LinkCurve.LinkCurvePoints(link, sx, sy, ex, ey, PullMinimum);
         _curve = LinkCurve.BuildLinkCubic(link, sx, sy, ex, ey, PullMinimum, LinkCurve.DefaultSampleCount);
         link.PublishCurve(_curve, this);
-
-        // Invariant: the path is SVG, and the adapter's zoom JS rewrites this same attribute with
-        // '.' separators — a culture-dependent format would make the two disagree every frame.
-        return FormattableString.Invariant(
-            $"M {points[0].X:F1},{points[0].Y:F1} C {points[1].X:F1},{points[1].Y:F1} {points[2].X:F1},{points[2].Y:F1} {points[3].X:F1},{points[3].Y:F1}");
+        return WorkflowLinkPathFormatter.CubicPath(points);
     }
 
     // Forwarding the pointer into the shared input router is what makes the link interactive: the router

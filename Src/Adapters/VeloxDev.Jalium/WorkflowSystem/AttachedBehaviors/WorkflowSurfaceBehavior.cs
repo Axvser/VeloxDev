@@ -96,6 +96,9 @@ public static class WorkflowSurfaceBehavior
         // 新实例，所以没有谁需要去清它，也就漏不到下一笔。用 bool 就得有人负责收尾，而收尾的人选不出来。
         public MouseButtonEventArgs? RoutedPress;
 
+        // Jalium 的指针事件不带点击次数；由画布局部坐标与按钮合成双击计数。
+        public WorkflowClickTracker ClickTracker { get; } = new();
+
         public ContextMenu? LinkMenu;
 
         public ILinkComponent? MenuLink;
@@ -1590,6 +1593,8 @@ public static class WorkflowSurfaceBehavior
             state.RestoreProxy);
         input.Scroller = state.Surface;
         input.Navigator = state.Surface;
+        input.ScrollHost = scroller.Host;
+        input.EnableEscapePreset();
 
         if (tree.GetHelper() is WfInput.IInputEvents events)
         {
@@ -1608,6 +1613,7 @@ public static class WorkflowSurfaceBehavior
         {
             released.Scroller = null;
             released.Navigator = null;
+            released.ScrollHost = null;
         }
 
         state.Scroller = null;
@@ -2177,12 +2183,15 @@ public static class WorkflowSurfaceBehavior
             return new WorkflowEventHandle();
         }
 
+        var clickCount = kind == PointerRouteKind.Pressed
+            ? state.ClickTracker.Next(anchorPoint.X, anchorPoint.Y, button is { } b ? (int)b : 0)
+            : 1;
         var handle = kind switch
         {
             PointerRouteKind.Pressed => JaliumInputMapper.Pressed(
-                input, anchorPoint.X, anchorPoint.Y, 0, host, target, button!.Value, 1, modifiers),
+                input, anchorPoint.X, anchorPoint.Y, 0, host, target, button!.Value, clickCount, modifiers),
             PointerRouteKind.Released => JaliumInputMapper.Released(
-                input, anchorPoint.X, anchorPoint.Y, 0, host, target, button!.Value, 1, modifiers),
+                input, anchorPoint.X, anchorPoint.Y, 0, host, target, button!.Value, clickCount, modifiers),
             PointerRouteKind.Wheel => JaliumInputMapper.Wheel(
                 input, anchorPoint.X, anchorPoint.Y, 0, host, target, wheelDelta, modifiers),
             _ => JaliumInputMapper.Moved(

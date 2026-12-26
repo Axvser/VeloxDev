@@ -22,6 +22,7 @@
   </Folder>
   <Folder Name="/Core/">
     <Project Path="Src/Core/VeloxDev.Core/VeloxDev.Core.csproj" />
+    <Project Path="Src/Core/VeloxDev.Core.WebAssembly/VeloxDev.Core.WebAssembly.csproj" />
   </Folder>
   <Folder Name="/Extensions/">
     <Project Path="Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj" />
@@ -98,6 +99,7 @@
     <Project Path="Examples/Workflow/Common/Lib/Lib.csproj" />
     <Project Path="Examples/Workflow/ChaosObservatory/ChaosObservatory.csproj" />
   </Folder>
+
   <Folder Name="/Examples/Workflow/Avalonia Trimmed/">
     <File Path="Examples/Workflow/Avalonia Trimmed/Demo/Directory.Packages.props" />
     <Project Path="Examples/Workflow/Avalonia Trimmed/Demo/Demo.Android/Demo.Android.csproj">
@@ -180,6 +182,7 @@
     <Project Path="Src/Templates/VeloxDev.Jalium.Templates/working/VeloxDev.Jalium.Templates.csproj" />
     <Project Path="Src/Templates/VeloxDev.MAUI.Templates/working/VeloxDev.MAUI.Templates.csproj" />
     <Project Path="Src/Templates/VeloxDev.Razor.Templates/working/VeloxDev.Razor.Templates.csproj" />
+    <Project Path="Src/Templates/VeloxDev.TypeScript.Templates/working/VeloxDev.TypeScript.Templates.csproj" />
     <Project Path="Src/Templates/VeloxDev.WinForms.Templates/working/VeloxDev.WinForms.Templates.csproj" />
     <Project Path="Src/Templates/VeloxDev.WinUI.Templates/working/VeloxDev.WinUI.Templates.csproj" />
     <Project Path="Src/Templates/VeloxDev.WPF.Templates/working/VeloxDev.WPF.Templates.csproj" />
@@ -188,6 +191,7 @@
   <Folder Name="/Test/Unit/" />
   <Folder Name="/Test/Unit/Core/">
     <Project Path="Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj" />
+    <Project Path="Src/Test/Unit/Core/VeloxDev.Core.WebAssembly.Test/VeloxDev.Core.WebAssembly.Test.csproj" />
   </Folder>
   <Folder Name="/Test/Unit/Extensions/">
     <Project Path="Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj" />

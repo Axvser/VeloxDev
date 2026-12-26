@@ -1,0 +1,113 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+	<PropertyGroup>
+		<TargetFrameworks>net6.0;net10.0</TargetFrameworks>
+		<EnableTrimAnalyzer Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))">true</EnableTrimAnalyzer>
+		<EnableAotAnalyzer Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))">true</EnableAotAnalyzer>
+		<Nullable>enable</Nullable>
+		<NoWarn>$(NoWarn);CS0067;IL2026;IL3050</NoWarn>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<LangVersion>15.0</LangVersion>
+		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
+		<IsPackable>true</IsPackable>
+		<Title>VeloxDev.Core.WebAssembly</Title>
+		<Authors>Axvser</Authors>
+		<Description>VeloxDev.Core browser and WebAssembly substrate: TypeScript object model, component base classes, bridge and browser frame clock.</Description>
+		<PackageIcon>veloxdev-logo.png</PackageIcon>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<RootNamespace>VeloxDev.WebAssembly</RootNamespace>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<Compile Remove="Host\**\*.cs" />
+		<None Include="..\..\..\Assets\veloxdev-logo.png" Pack="true" PackagePath="\" Visible="false" />
+		<None Include="..\..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
+		<None Include="Scripts\**\*.ts" Pack="true" PackagePath="contentFiles\any\any\Scripts\" Visible="false" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\VeloxDev.Core\VeloxDev.Core.csproj" Condition="'$(Configuration)' == 'Debug'" />
+		<PackageReference Include="VeloxDev.Core" Version="16.0.1" Condition="'$(Configuration)' != 'Debug'" />
+	</ItemGroup>
+
+	<ItemGroup Condition="'$(TargetFramework)' == 'net6.0'">
+		<PackageReference Include="Microsoft.JSInterop" Version="6.0.36" />
+	</ItemGroup>
+
+	<ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+		<PackageReference Include="Microsoft.JSInterop" Version="10.0.16" />
+	</ItemGroup>
+
+	<!-- Microsoft.TypeScript.MSBuild 7 ships the native compiler; drive it once and feed its output to the StaticWebAssets TypeScript targets. -->
+	<PropertyGroup>
+		<TypeScriptCompileBlocked>true</TypeScriptCompileBlocked>
+		<EnableTypeScriptNuGetTarget>true</EnableTypeScriptNuGetTarget>
+		<TypeScriptSourceMap>false</TypeScriptSourceMap>
+		<TypeScriptTsConfig>$(MSBuildProjectDirectory)\tsconfig.json</TypeScriptTsConfig>
+		<TypeScriptTargetFramework Condition="'$(TargetFrameworks)' != '' AND $(TargetFrameworks.Contains(';'))">$(TargetFrameworks.Substring(0, $(TargetFrameworks.IndexOf(';'))).Trim())</TypeScriptTargetFramework>
+		<TypeScriptTargetFramework Condition="'$(TypeScriptTargetFramework)' == ''">$(TargetFrameworks)</TypeScriptTargetFramework>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Microsoft.TypeScript.MSBuild" Version="7.0.1" PrivateAssets="all" />
+		<_TypeScriptSource Include="Scripts\**\*.ts" />
+		<_TypeScriptOutput Include="wwwroot\veloxdev.webassembly.js" />
+		<_TypeScriptOutput Include="wwwroot\core\geometry.js" />
+		<_TypeScriptOutput Include="wwwroot\core\events.js" />
+		<_TypeScriptOutput Include="wwwroot\core\commands.js" />
+		<_TypeScriptOutput Include="wwwroot\core\workflow.js" />
+		<_TypeScriptOutput Include="wwwroot\core\tick.js" />
+		<_TypeScriptOutput Include="wwwroot\core\bridge.js" />
+		<_TypeScriptOutput Include="wwwroot\core\views.js" />
+		<_TypeScriptOutput Include="wwwroot\core\geometry.d.ts" />
+		<_TypeScriptOutput Include="wwwroot\core\events.d.ts" />
+		<_TypeScriptOutput Include="wwwroot\core\commands.d.ts" />
+		<_TypeScriptOutput Include="wwwroot\core\workflow.d.ts" />
+		<_TypeScriptOutput Include="wwwroot\core\tick.d.ts" />
+		<_TypeScriptOutput Include="wwwroot\core\bridge.d.ts" />
+		<_TypeScriptOutput Include="wwwroot\core\views.d.ts" />
+		<_TypeScriptOutput Include="wwwroot\veloxdev.webassembly.d.ts" />
+		<Content Update="tsconfig.json" Pack="false" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
+	</ItemGroup>
+
+	<Target Name="CompileTypeScriptWithTSConfig" DependsOnTargets="_CompileTypeScript">
+		<ItemGroup>
+			<GeneratedJavascript Include="@(_TypeScriptOutput->'%(FullPath)')" />
+			<FileWrites Include="@(_TypeScriptOutput)" />
+		</ItemGroup>
+	</Target>
+
+	<Target Name="_CompileTypeScript" Inputs="@(_TypeScriptSource);$(TypeScriptTsConfig)" Outputs="@(_TypeScriptOutput)">
+		<Exec Command="&quot;$(TscExe)&quot; -p &quot;$(TypeScriptTsConfig)&quot;" />
+	</Target>
+
+	<Target Name="GetTypeScriptOutputForPublishing" />
+
+	<Target Name="CompileTypeScriptBeforeCrossTargetingBuild" BeforeTargets="DispatchToInnerBuilds" Condition="'$(IsCrossTargetingBuild)' == 'true'">
+		<MSBuild Projects="$(MSBuildProjectFullPath)" Targets="CompileTypeScriptWithTSConfig" Properties="TargetFramework=$(TypeScriptTargetFramework)" />
+	</Target>
+
+	<Target Name="CleanTypeScriptGeneratedFiles" BeforeTargets="CoreClean">
+		<Delete Files="@(_TypeScriptOutput)" />
+	</Target>
+
+
+	<!-- Build the JSExport browser runtime as part of this package: no separate host project. -->
+	<Target Name="BuildBrowserWasmRuntime" AfterTargets="Build" Condition="'$(TargetFramework)' == 'net10.0'">
+		<PropertyGroup>
+			<_WasmHostDir>$(IntermediateOutputPath)wasm-host\</_WasmHostDir>
+			<_WasmHostProject>$(_WasmHostDir)VeloxDev.Core.WebAssembly.WasmHost.csproj</_WasmHostProject>
+			<_WasmHostWwwRoot>$(_WasmHostDir)bin\$(Configuration)\net10.0\wwwroot\</_WasmHostWwwRoot>
+		</PropertyGroup>
+		<MakeDir Directories="$(_WasmHostDir)" />
+		<WriteLinesToFile File="$(_WasmHostProject)" Overwrite="true" Lines="&lt;Project Sdk=&quot;Microsoft.NET.Sdk.WebAssembly&quot;&gt;;&lt;PropertyGroup&gt;;&lt;TargetFramework&gt;net10.0&lt;/TargetFramework&gt;;&lt;OutputType&gt;Exe&lt;/OutputType&gt;;&lt;Nullable&gt;enable&lt;/Nullable&gt;;&lt;ImplicitUsings&gt;enable&lt;/ImplicitUsings&gt;;&lt;LangVersion&gt;15.0&lt;/LangVersion&gt;;&lt;AllowUnsafeBlocks&gt;true&lt;/AllowUnsafeBlocks&gt;;&lt;WasmBuildNative&gt;false&lt;/WasmBuildNative&gt;;&lt;PublishTrimmed&gt;false&lt;/PublishTrimmed&gt;;&lt;JsonSerializerIsReflectionEnabledByDefault&gt;true&lt;/JsonSerializerIsReflectionEnabledByDefault&gt;;&lt;EnableDefaultCompileItems&gt;false&lt;/EnableDefaultCompileItems&gt;;&lt;/PropertyGroup&gt;;&lt;ItemGroup&gt;;&lt;Compile Include=&quot;$(MSBuildProjectDirectory)\Host\Program.cs&quot; /&gt;;&lt;Reference Include=&quot;VeloxDev.Core.WebAssembly&quot;&gt;&lt;HintPath&gt;$(TargetPath)&lt;/HintPath&gt;&lt;/Reference&gt;;&lt;Reference Include=&quot;VeloxDev.Core&quot;&gt;&lt;HintPath&gt;$(TargetDir)VeloxDev.Core.dll&lt;/HintPath&gt;&lt;/Reference&gt;;&lt;PackageReference Include=&quot;Microsoft.JSInterop&quot; Version=&quot;10.0.16&quot; /&gt;;&lt;/ItemGroup&gt;;&lt;/Project&gt;" />
+		<Exec Command="dotnet build &quot;$(_WasmHostProject)&quot; -c $(Configuration) --nologo -v:q" />
+		<ItemGroup>
+			<_WasmHostFiles Include="$(_WasmHostWwwRoot)**\*" />
+		</ItemGroup>
+		<Copy SourceFiles="@(_WasmHostFiles)" DestinationFiles="@(_WasmHostFiles-&gt;'$(MSBuildProjectDirectory)\wasm\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+		<Copy SourceFiles="@(_WasmHostFiles)" DestinationFiles="@(_WasmHostFiles-&gt;'$(MSBuildProjectDirectory)\..\..\..\Examples\Workflow\TypeScript\public\wasm\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+		<Copy SourceFiles="@(_WasmHostFiles)" DestinationFiles="@(_WasmHostFiles-&gt;'$(MSBuildProjectDirectory)\..\..\..\Examples\Workflow\TypeScript Trimmed\public\wasm\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+	</Target>
+
+</Project>

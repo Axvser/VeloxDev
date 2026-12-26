@@ -1,5 +1,4 @@
-﻿using System.Collections.Concurrent;
-using System.Diagnostics;
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using VeloxDev.MVVM;
 
@@ -156,10 +155,7 @@ public static class WorkflowTreeEx
             return;
         }
 
-        // 2. Clean up connections smartly based on the sender's channel type
-        component.StandardSmartCleanupSenderConnections(slot);
-
-        // 3. Set up the virtual link
+        // 2. 设置虚拟连线；连接完成时通道清理与建线作为一个原子步骤提交。
         sender.Anchor = slot.Anchor;
         receiver.Anchor = slot.Anchor;
         component.VirtualLink.IsVisible = true;
@@ -325,14 +321,8 @@ public static class WorkflowTreeEx
             return;
         }
 
-        // Enforce the hard rule: check and clean up same-direction connection conflicts
-        component.StandardCleanupSameDirectionConnections(sender, slot);
-
-        // Clean up connections smartly based on the receiver's channel type
-        component.StandardSmartCleanupReceiverConnections(slot);
-
-        // Create the new connection
-        component.StandardCreateNewConnection(sender, slot);
+        // 清理发送端/同方向/接收端冲突，并把新建连线作为一步可撤销操作提交。
+        StandardCommitConnection(component, sender, slot);
 
         events?.RaiseConnected(sender, slot, handle);
 
@@ -358,53 +348,48 @@ public static class WorkflowTreeEx
 
     #region Redo & Undo Extensions
     /// <summary>Redoes the last undone action.</summary>
+    /// <remarks>
+    /// The top pair is applied only after its redo body succeeds; a failure leaves it on the redo stack and
+    /// propagates to the caller. An empty redo stack is a normal no-op.
+    /// </remarks>
     public static void StandardRedo(this ITreeComponent component)
     {
         var cache = GetCache(component);
-        if (cache.RedoStack.TryPop(out var pair))
+        if (!cache.RedoStack.TryPeek(out var pair)) return;
+        pair.Redo.Invoke();
+        if (cache.RedoStack.TryPop(out _))
         {
-            try
-            {
-                pair.Redo.Invoke();
-                cache.UndoStack.Push(pair);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine(ex);
-            }
+            cache.UndoStack.Push(pair);
         }
     }
 
     /// <summary>Applies <paramref name="actionPair"/> and pushes it onto the undo history.</summary>
+    /// <remarks>
+    /// The redo body runs first. Only when it succeeds is the redo branch discarded and the pair pushed onto
+    /// the undo stack; an exception leaves both history stacks unchanged and propagates to the caller.
+    /// </remarks>
     public static void StandardSubmit(this ITreeComponent component, IActionPair actionPair)
     {
+        if (actionPair is null) throw new ArgumentNullException(nameof(actionPair));
         var cache = GetCache(component);
-        try
-        {
-            actionPair.Redo.Invoke();
-            cache.UndoStack.Push(actionPair);
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine(ex);
-        }
+        actionPair.Redo.Invoke();
+        cache.RedoStack.Clear();
+        cache.UndoStack.Push(actionPair);
     }
 
     /// <summary>Undoes the last action.</summary>
+    /// <remarks>
+    /// The top pair is undone only after its undo body succeeds; a failure leaves it on the undo stack and
+    /// propagates to the caller. An empty undo stack is a normal no-op.
+    /// </remarks>
     public static void StandardUndo(this ITreeComponent component)
     {
         var cache = GetCache(component);
-        if (cache.UndoStack.TryPop(out var pair))
+        if (!cache.UndoStack.TryPeek(out var pair)) return;
+        pair.Undo.Invoke();
+        if (cache.UndoStack.TryPop(out _))
         {
-            try
-            {
-                pair.Undo.Invoke();
-                cache.RedoStack.Push(pair);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine(ex);
-            }
+            cache.RedoStack.Push(pair);
         }
     }
 
@@ -430,94 +415,77 @@ public static class WorkflowTreeEx
         node.Parent = oldParent;
     }
 
-    private static void StandardSmartCleanupSenderConnections(this ITreeComponent component, ISlotComponent sender)
+    private static void CollectSmartCleanupSenderConnections(
+        ITreeComponent component, ISlotComponent sender,
+        List<(ISlotComponent Sender, ISlotComponent Receiver, ILinkComponent Link)> connectionsToRemove)
     {
-        if (component == null) return;
+        var collected = new List<(ISlotComponent Sender, ISlotComponent Receiver, ILinkComponent Link)>();
 
-        // Collect all connections that need to be removed
-        var connectionsToRemove = new List<(ISlotComponent, ISlotComponent, ILinkComponent)>();
-
-        // 1. Remove connections where the sender is the source (connections sent to targets)
         if (component.LinksMap.TryGetValue(sender, out var targetLinks))
         {
             foreach (var kvp in targetLinks)
             {
-                connectionsToRemove.Add((sender, kvp.Key, kvp.Value));
+                collected.Add((sender, kvp.Key, kvp.Value));
             }
         }
 
-        // 2. For OneBoth channels, also remove connections where the sender is the target (connections received from other slots)
         if (sender.Channel.HasFlag(SlotChannel.OneBoth))
         {
-            // Find all connections targeting this slot
             foreach (var sourceDict in component.LinksMap)
             {
                 if (sourceDict.Value.TryGetValue(sender, out var link))
                 {
-                    connectionsToRemove.Add((sourceDict.Key, sender, link));
+                    collected.Add((sourceDict.Key, sender, link));
                 }
             }
         }
 
-        // Decide whether to clean up based on the sender's channel type
-        bool shouldCleanup = ShouldCleanupConnections(sender.Channel, isSender: true, existingConnections: connectionsToRemove.Count);
-
-        if (shouldCleanup && connectionsToRemove.Count > 0)
+        if (ShouldCleanupConnections(sender.Channel, isSender: true, existingConnections: collected.Count))
         {
-            component.StandardRemoveConnections(connectionsToRemove);
+            connectionsToRemove.AddRange(collected);
         }
     }
 
-    private static void StandardSmartCleanupReceiverConnections(this ITreeComponent component, ISlotComponent receiver)
+    private static void CollectSmartCleanupReceiverConnections(
+        ITreeComponent component, ISlotComponent receiver,
+        List<(ISlotComponent Sender, ISlotComponent Receiver, ILinkComponent Link)> connectionsToRemove)
     {
-        if (component == null) return;
+        var collected = new List<(ISlotComponent Sender, ISlotComponent Receiver, ILinkComponent Link)>();
 
-        // Collect all connections that need to be removed
-        var connectionsToRemove = new List<(ISlotComponent, ISlotComponent, ILinkComponent)>();
-
-        // 1. Remove connections where the receiver is the target (connections received from other slots)
         foreach (var senderDict in component.LinksMap)
         {
             if (senderDict.Value.TryGetValue(receiver, out var link))
             {
-                connectionsToRemove.Add((senderDict.Key, receiver, link));
+                collected.Add((senderDict.Key, receiver, link));
             }
         }
 
-        // 2. For OneBoth channels, also remove connections where the receiver is the source (connections sent to other slots)
         if (receiver.Channel.HasFlag(SlotChannel.OneBoth))
         {
-            // Find all connections originating from this slot
             if (component.LinksMap.TryGetValue(receiver, out var targetLinks))
             {
                 foreach (var kvp in targetLinks)
                 {
-                    connectionsToRemove.Add((receiver, kvp.Key, kvp.Value));
+                    collected.Add((receiver, kvp.Key, kvp.Value));
                 }
             }
         }
 
-        // Decide whether to clean up based on the receiver's channel type
-        bool shouldCleanup = ShouldCleanupConnections(receiver.Channel, isSender: false, existingConnections: connectionsToRemove.Count);
-
-        if (shouldCleanup && connectionsToRemove.Count > 0)
+        if (ShouldCleanupConnections(receiver.Channel, isSender: false, existingConnections: collected.Count))
         {
-            component.StandardRemoveConnections(connectionsToRemove);
+            connectionsToRemove.AddRange(collected);
         }
     }
 
-    private static void StandardCleanupSameDirectionConnections(this ITreeComponent component,
-        ISlotComponent newSender, ISlotComponent newReceiver)
+    private static void CollectSameDirectionConnections(
+        ITreeComponent component, ISlotComponent newSender, ISlotComponent newReceiver,
+        List<(ISlotComponent Sender, ISlotComponent Receiver, ILinkComponent Link)> connectionsToRemove)
     {
-        if (component == null || newSender.Parent == null || newReceiver.Parent == null) return;
+        if (newSender.Parent is null || newReceiver.Parent is null) return;
 
         var senderNode = newSender.Parent;
         var receiverNode = newReceiver.Parent;
 
-        // Collect same-direction connections that need to be removed
-        var sameDirectionConnections = new List<(ISlotComponent Sender, ISlotComponent Receiver, ILinkComponent Link)>();
-
-        // Find all connections from senderNode to receiverNode
         foreach (var potentialSender in senderNode.Slots)
         {
             if (component.LinksMap.TryGetValue(potentialSender, out var targetLinks))
@@ -526,58 +494,58 @@ public static class WorkflowTreeEx
                 {
                     if (targetLinks.TryGetValue(potentialReceiver, out var existingLink))
                     {
-                        // Exclude the new connection currently being created
                         if (!(potentialSender == newSender && potentialReceiver == newReceiver))
                         {
-                            sameDirectionConnections.Add((potentialSender, potentialReceiver, existingLink));
+                            connectionsToRemove.Add((potentialSender, potentialReceiver, existingLink));
                         }
                     }
                 }
             }
         }
-
-        // Perform the cleanup (keeping the newest connection)
-        if (sameDirectionConnections.Count > 0)
-        {
-            component.StandardRemoveConnections(sameDirectionConnections);
-        }
     }
 
-    private static void StandardCreateNewConnection(this ITreeComponent component,
-        ISlotComponent sender, ISlotComponent receiver)
+    private static void StandardCommitConnection(
+        ITreeComponent component, ISlotComponent sender, ISlotComponent receiver)
     {
         if (component is null || sender is null || receiver is null) return;
 
-        // Check whether a connection already exists (should not exist after cleanup)
         bool connectionExists = component.LinksMap.TryGetValue(sender, out var existingLinks) &&
                                existingLinks.ContainsKey(receiver);
-
         if (connectionExists) return;
 
-        // Create the new connection
+        var cleanupCandidates = new List<(ISlotComponent Sender, ISlotComponent Receiver, ILinkComponent Link)>();
+        CollectSmartCleanupSenderConnections(component, sender, cleanupCandidates);
+        CollectSameDirectionConnections(component, sender, receiver, cleanupCandidates);
+        CollectSmartCleanupReceiverConnections(component, receiver, cleanupCandidates);
+
+        var linksToRemove = new List<ILinkComponent>();
+        var seen = new HashSet<ILinkComponent>(WorkflowReferenceEqualityComparer<ILinkComponent>.Instance);
+        foreach (var candidate in cleanupCandidates)
+        {
+            if (candidate.Link is not null && seen.Add(candidate.Link))
+            {
+                linksToRemove.Add(candidate.Link);
+            }
+        }
+
         var newLink = component.GetHelper().CreateLink(sender, receiver);
 
         component.StandardSubmit(new ActionPair(
-            () => WorkflowLinkEx.RestoreLinkToTree(component, newLink),
-            () => WorkflowLinkEx.RemoveLinkFromTree(component, newLink)));
-    }
-
-    private static void StandardRemoveConnections(this ITreeComponent component,
-        List<(ISlotComponent Sender, ISlotComponent Receiver, ILinkComponent Link)> connectionsToRemove)
-    {
-        if (component is null || connectionsToRemove.Count == 0)
-            return;
-
-        component.StandardSubmit(new ActionPair(
             () =>
             {
-                foreach (var (_, _, link) in connectionsToRemove)
+                foreach (var link in linksToRemove)
+                {
                     WorkflowLinkEx.RemoveLinkFromTree(component, link);
+                }
+                WorkflowLinkEx.RestoreLinkToTree(component, newLink);
             },
             () =>
             {
-                foreach (var (_, _, link) in connectionsToRemove)
-                    WorkflowLinkEx.RestoreLinkToTree(component, link);
+                WorkflowLinkEx.RemoveLinkFromTree(component, newLink);
+                for (var i = linksToRemove.Count - 1; i >= 0; i--)
+                {
+                    WorkflowLinkEx.RestoreLinkToTree(component, linksToRemove[i]);
+                }
             }));
     }
 

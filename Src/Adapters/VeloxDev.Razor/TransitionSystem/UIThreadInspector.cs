@@ -50,12 +50,21 @@ namespace VeloxDev.TransitionSystem
         /// and pins the answer there (see <c>TransitionRun.Thread</c>), which is what keeps two live circuits from
         /// posting into each other; the fallback serves an animation started from a background thread, where
         /// <c>CaptureUIThread</c> on the circuit thread is what supplies it.
+        /// <para>
+        /// WebAssembly is single-threaded and has no circuit synchronisation context to record: the reference is
+        /// <see cref="ThreadRef.None"/> there, and <see cref="IsCurrentFor"/> treats every caller as the UI thread so
+        /// the animation's Awake and frame writes run inline on the browser's main thread instead of being dropped.
+        /// </para>
         /// </remarks>
         public override ThreadRef ThreadFor(object target)
         {
             EnsureCaptured();
             return ThreadRef.From(SynchronizationContext.Current ?? _uiSyncContext);
         }
+
+        /// <inheritdoc />
+        protected override bool IsCurrentFor(object target, ThreadRef thread)
+            => OperatingSystem.IsBrowser() || IsCurrentThread(thread);
 
         /// <inheritdoc />
         protected override bool IsCurrentThread(ThreadRef thread)

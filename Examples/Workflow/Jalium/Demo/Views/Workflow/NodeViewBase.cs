@@ -223,7 +223,7 @@ internal abstract class NodeViewBase : Canvas
                 : Visibility.Collapsed;
         }
 
-        IsHitTestVisible = !(_nodeSelection?.IsFrameVisible == true && !selected);
+        IsHitTestVisible = true;
     }
 
     // 把整张卡（外壳、字）缩到当前（折叠）尺寸：工作区缩放时把 Viewbox 调小 1/scale，与 WPF 那家的节点 Viewbox 一致。

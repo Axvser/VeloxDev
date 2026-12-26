@@ -1,0 +1,5 @@
+.veloxdev-ts-node { z-index: 2; }
+.veloxdev-wf-node-card { position: absolute; box-sizing: border-box; width: 260px; height: 180px; background: rgba(255,255,255,0.87); border: 1px solid rgba(30,30,30,0.2); border-radius: 6px; overflow: visible; transform-origin: top left; cursor: grab; user-select: none; }
+.veloxdev-wf-node-header { height: 36px; display: flex; align-items: center; padding: 0 12px; color: rgba(30,30,30,0.87); font: 600 13px "Segoe UI", system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.veloxdev-wf-node-output-labels { position: absolute; inset: 0; pointer-events: none; }
+.veloxdev-wf-node-output-label { position: absolute; right: 36px; line-height: 18px; font: 11px "Segoe UI", system-ui, sans-serif; color: rgba(30,30,30,0.87); white-space: nowrap; }

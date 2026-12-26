@@ -13,6 +13,9 @@ public sealed class WorkflowSurfaceBehavior
     {
         public ContentView? Host { get; set; }
 
+        // MAUI 的指针事件不带点击次数；由画布局部坐标与按钮合成双击计数。
+        public WorkflowClickTracker ClickTracker { get; } = new();
+
         // 部件解析与订阅配对都在 Core 的注册表里：同引用不重订，换件先退旧再进新，Detach 时逐条释放。
         public SurfacePartRegistry Parts { get; } = new();
 
@@ -329,6 +332,8 @@ public sealed class WorkflowSurfaceBehavior
             state.RestoreProxy);
         input.Scroller = state.Surface;
         input.Navigator = state.Surface;
+        input.ScrollHost = scroller.Host;
+        input.EnableEscapePreset();
 
         var bound = input.Tree;
         state.MenuPressed = (_, e) => ShowLinkMenu(host, state, e);
@@ -364,6 +369,7 @@ public sealed class WorkflowSurfaceBehavior
         {
             released.Scroller = null;
             released.Navigator = null;
+            released.ScrollHost = null;
         }
 
         state.Scroller = null;
@@ -2253,10 +2259,11 @@ public sealed class WorkflowSurfaceBehavior
         return RoutePressOnce(input.Tree, () =>
         {
             var routed = WorkflowInput.For(input.Tree);
+            var clickCount = state.ClickTracker.Next(input.Point.X, input.Point.Y, 0);
             return MauiInputMapper.Pressed(
                 routed, input.Point.X, input.Point.Y, 0, input.Canvas,
                 ResolveTarget(null, input.Tree, input.Point, routed.HitRadius),
-                PlatformInput.ButtonsMask.Primary, e.KeyModifiers, 1);
+                PlatformInput.ButtonsMask.Primary, e.KeyModifiers, clickCount);
         });
     }
 
@@ -2650,8 +2657,9 @@ public sealed class WorkflowSurfaceBehavior
         var target = ResolveTarget(source, tree, pointerInCanvas, input.HitRadius);
         var (horizontal, vertical, layer) = AnchorFor(target, pointerInCanvas);
 
+        var clickCount = state.ClickTracker.Next(horizontal, vertical, 0);
         var handle = MauiInputMapper.Pressed(
-            input, horizontal, vertical, layer, source, target, PlatformInput.ButtonsMask.Primary, 1);
+            input, horizontal, vertical, layer, source, target, PlatformInput.ButtonsMask.Primary, clickCount);
 
         RoutedPressTree = tree;
         RoutedPressRegistered = true;

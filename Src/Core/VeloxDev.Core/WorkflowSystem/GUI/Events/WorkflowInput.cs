@@ -1,5 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using VeloxDev.TimeLine;
 
 using VeloxDev.WorkflowSystem.Input;
 namespace VeloxDev.WorkflowSystem;
@@ -41,11 +45,38 @@ public sealed class WorkflowInput
     private ISlotComponent? previewReceiver;
     private ConnectionPreviewState previewState;
     private ConnectionCheck? previewCheck;
+    private IDisposable? connectionCancelScope;
+    private const string OverflowTickChannel = "SurfaceOverflow";
+    private const int OverflowTickIntervalMs = 16;
+
+    private double overflowDriveX;
+    private double overflowDriveY;
+    private long overflowLastStepTimestamp;
+    private SurfaceOverflowContext? activeOverflowContext;
+    private ISurfaceOverflowHandler? activeOverflowHandler;
+    private ISurfaceOverflowRegionDetector? explicitOverflowDetector;
+    private ISurfaceOverflowHandler? explicitOverflowHandler;
+    private IWorkflowServiceProvider? overflowScopedFrom;
+    private ISurfaceOverflowRegionDetector? scopedOverflowDetector;
+    private ISurfaceOverflowHandler? scopedOverflowHandler;
+    private SurfaceOverflowTicker? overflowTicker;
+    private bool overflowTickerActive;
+    private int overflowTickQueued;
+    private int pointerGestureDepth;
+    private readonly List<CancelScope> cancelScopes = new();
 
     /// <summary>Creates the input route for one tree.</summary>
     /// <param name="tree">The tree whose components receive input.</param>
     /// <exception cref="ArgumentNullException"><paramref name="tree"/> is <see langword="null"/>.</exception>
-    public WorkflowInput(ITreeComponent tree) => this.tree = tree ?? throw new ArgumentNullException(nameof(tree));
+    public WorkflowInput(ITreeComponent tree)
+    {
+        this.tree = tree ?? throw new ArgumentNullException(nameof(tree));
+        if (tree.GetHelper() is ITreeHelper helper)
+        {
+            helper.LinkRemoved += OnLinkRemoved;
+            helper.NodeRemoved += OnNodeRemoved;
+        }
+    }
 
     /// <summary>
     /// The one input route for this tree, created on first use and kept as long as the tree lives.
@@ -66,6 +97,196 @@ public sealed class WorkflowInput
     /// by <see cref="Route(PointerEventArgs)"/> unless <see cref="IsSuspended"/> is set.
     /// </summary>
     public IWorkflowComponent? PointerTarget => pointerTarget;
+
+    /// <summary>
+    /// The detector that decides whether a dragged element has entered an overflow trigger region.
+    /// An explicit assignment wins; otherwise the tree's graph scope is queried for
+    /// <see cref="ISurfaceOverflowRegionDetector"/>, falling back to
+    /// <see cref="DefaultSurfaceOverflowRegionDetector.Instance"/>.
+    /// </summary>
+    public ISurfaceOverflowRegionDetector OverflowRegionDetector
+    {
+        get => explicitOverflowDetector ?? ResolveScopedOverflowDetector() ?? DefaultSurfaceOverflowRegionDetector.Instance;
+        set => explicitOverflowDetector = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
+    /// <summary>
+    /// The handler that drives each overflow step. An explicit assignment wins; otherwise the tree's graph scope
+    /// is queried for <see cref="ISurfaceOverflowHandler"/>, falling back to
+    /// <see cref="DefaultSurfaceOverflowHandler.Instance"/>.
+    /// </summary>
+    public ISurfaceOverflowHandler OverflowHandler
+    {
+        get => explicitOverflowHandler ?? ResolveScopedOverflowHandler() ?? DefaultSurfaceOverflowHandler.Instance;
+        set => explicitOverflowHandler = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
+    private ISurfaceOverflowRegionDetector? ResolveScopedOverflowDetector()
+    {
+        RefreshOverflowScopeServices();
+        return scopedOverflowDetector;
+    }
+
+    private ISurfaceOverflowHandler? ResolveScopedOverflowHandler()
+    {
+        RefreshOverflowScopeServices();
+        return scopedOverflowHandler;
+    }
+
+    // 图作用域服务按 provider 身份缓存；树重绑到新 root 后 provider 引用变化会重新解析。
+    private void RefreshOverflowScopeServices()
+    {
+        var host = tree as IGraphServiceHost ?? tree.GetHelper() as IGraphServiceHost;
+        var provider = host?.Services;
+        if (ReferenceEquals(provider, overflowScopedFrom)) return;
+
+        overflowScopedFrom = provider;
+        scopedOverflowDetector = null;
+        scopedOverflowHandler = null;
+        if (provider is null) return;
+
+        if (WorkflowBindingLookup.TryGet<ISurfaceOverflowRegionDetector>(provider, out var detector))
+            scopedOverflowDetector = detector;
+        if (WorkflowBindingLookup.TryGet<ISurfaceOverflowHandler>(provider, out var handler))
+            scopedOverflowHandler = handler;
+    }
+
+    /// <summary>Raised after an overflow step (immediate or FixedUpdate-driven) changes the layout or scroll viewport.</summary>
+    public event EventHandler<SurfaceOverflowSteppedEventArgs>? OverflowStepped;
+
+    internal void RemoveCancelScope(CancelScope scope) => cancelScopes.Remove(scope);
+
+    /// <summary>Clears the smoothed auto-scroll drive accumulated by the overflow pipeline.</summary>
+    public void ResetOverflowDrive()
+    {
+        overflowDriveX = 0d;
+        overflowDriveY = 0d;
+    }
+
+    /// <summary>Stops continuous overflow driving and clears the active request and smoothed drive.</summary>
+    public void ClearOverflowRequest()
+    {
+        activeOverflowContext = null;
+        activeOverflowHandler = null;
+        ResetOverflowDrive();
+        StopOverflowTicker();
+    }
+
+    /// <summary>
+    /// Replaces the active overflow context's expected viewport without stepping it, so a caller that follows
+    /// the scroll delta (for example a dragged group pinned to its screen position) keeps the detector seeing
+    /// the element inside the region on the next FixedUpdate.
+    /// </summary>
+    /// <param name="expectedViewport">The new expected viewport in collapsed canvas-local coordinates.</param>
+    public void UpdateOverflowExpectedViewport(Viewport expectedViewport)
+    {
+        if (activeOverflowContext is not null)
+        {
+            activeOverflowContext.ExpectedViewport = expectedViewport;
+        }
+    }
+
+    /// <summary>Runs one overflow detection/scroll step for the active request, if any.</summary>
+    /// <returns>The step result, or <see cref="SurfaceOverflowResult.None"/> when no request is active.</returns>
+    public SurfaceOverflowResult AdvanceOverflow()
+    {
+        if (activeOverflowContext is not { } context) return SurfaceOverflowResult.None;
+        RefreshOverflowViewport(context);
+        var target = new SurfaceOverflowTarget(tree, tree.Layout, Scroller, Surface, ScrollHost, this);
+        var result = (activeOverflowHandler ?? OverflowHandler).Handle(context, target);
+        overflowLastStepTimestamp = Stopwatch.GetTimestamp();
+        if (result.Changed)
+        {
+            OverflowStepped?.Invoke(this, new SurfaceOverflowSteppedEventArgs(result));
+        }
+        return result;
+    }
+
+    // 固定帧驱动：元素仍在检测区域内时持续检测并滚动，直到离开区域或被清除。
+    internal void TickOverflowFromFixedUpdate()
+    {
+        if (activeOverflowContext is null || !IsOverflowTickDue()) return;
+
+        var hostContext = (tree.GetHelper() as IWorkflowHostContext)?.HostContext;
+        if (hostContext is not null && !ReferenceEquals(SynchronizationContext.Current, hostContext))
+        {
+            if (Interlocked.Exchange(ref overflowTickQueued, 1) != 0) return;
+            try
+            {
+                hostContext.Post(_ =>
+                {
+                    Interlocked.Exchange(ref overflowTickQueued, 0);
+                    if (activeOverflowContext is not null && IsOverflowTickDue()) _ = AdvanceOverflow();
+                }, null);
+            }
+            catch
+            {
+                Interlocked.Exchange(ref overflowTickQueued, 0);
+            }
+            return;
+        }
+
+        _ = AdvanceOverflow();
+    }
+
+    private bool IsOverflowTickDue()
+    {
+        var now = Stopwatch.GetTimestamp();
+        var interval = Stopwatch.Frequency * OverflowTickIntervalMs / 1000L;
+        return now - overflowLastStepTimestamp >= interval;
+    }
+
+    private void RefreshOverflowViewport(SurfaceOverflowContext context)
+    {
+        if (ScrollHost is not { } host || tree.Layout is not { } layout) return;
+        context.CurrentViewport = new Viewport(
+            host.HorizontalOffset - layout.ActualOffset.Horizontal,
+            host.VerticalOffset - layout.ActualOffset.Vertical,
+            host.ViewportWidth,
+            host.ViewportHeight);
+    }
+
+    private void EnsureOverflowTicker()
+    {
+        if (overflowTickerActive) return;
+        overflowTicker ??= new SurfaceOverflowTicker(this);
+        if (!TickManager.IsRunning(OverflowTickChannel))
+        {
+            TickManager.SetFixedUpdateInterval(OverflowTickIntervalMs, OverflowTickChannel);
+            TickManager.Start(OverflowTickChannel);
+        }
+        TickManager.RegisterBehaviourWeak(overflowTicker, OverflowTickChannel);
+        overflowTickerActive = true;
+    }
+
+    private void StopOverflowTicker()
+    {
+        if (!overflowTickerActive || overflowTicker is null) return;
+        overflowTickerActive = false;
+        TickManager.UnregisterBehaviour(overflowTicker, OverflowTickChannel);
+    }
+
+    private static SurfaceOverflowContext CloneOverflowContext(SurfaceOverflowContext source) => new()
+    {
+        Context = source.Context,
+        CurrentViewport = source.CurrentViewport,
+        ExpectedViewport = source.ExpectedViewport,
+        Actions = source.Actions,
+    };
+
+    // 按当前检出驱动力做指数平滑，提供加速/减速的顺滑滚动。
+    internal void StepOverflowDrive(double targetX, double targetY, double smoothing)
+    {
+        var factor = Math.Max(0d, Math.Min(1d, smoothing));
+        overflowDriveX = targetX == 0d ? 0d : overflowDriveX + (targetX - overflowDriveX) * factor;
+        overflowDriveY = targetY == 0d ? 0d : overflowDriveY + (targetY - overflowDriveY) * factor;
+        if (Math.Abs(overflowDriveX) < 1e-6d) overflowDriveX = 0d;
+        if (Math.Abs(overflowDriveY) < 1e-6d) overflowDriveY = 0d;
+    }
+
+    internal double OverflowDriveX => overflowDriveX;
+
+    internal double OverflowDriveY => overflowDriveY;
 
     /// <summary>The link the pointer is currently on, or <see langword="null"/> — <see cref="PointerTarget"/> as a link.</summary>
     public ILinkComponent? HoveredLink => pointerTarget as ILinkComponent;
@@ -119,7 +340,16 @@ public sealed class WorkflowInput
         ClearPreviewReceiver();
         previewCheck = null;
         SetPreviewState(ConnectionPreviewState.Started);
+        connectionCancelScope?.Dispose();
+        connectionCancelScope = PushCancelScope(CancelConnectionDrag);
         RaisePreviewChanged();
+    }
+
+    private bool CancelConnectionDrag()
+    {
+        if (connectionSender is null) return false;
+        ClearConnectionPreview();
+        return true;
     }
 
     /// <summary>Records the candidate port under the pointer and the check computed for it.</summary>
@@ -163,6 +393,8 @@ public sealed class WorkflowInput
         if (connectionSender is null && previewReceiver is null && previewState == ConnectionPreviewState.None)
             return;
 
+        connectionCancelScope?.Dispose();
+        connectionCancelScope = null;
         ClearConnectionSender();
         ClearPreviewReceiver();
         previewCheck = null;
@@ -233,6 +465,24 @@ public sealed class WorkflowInput
     public bool IsPointerCaptured => pointerCaptureOwner is not null;
 
     /// <summary>
+    /// Whether a host-owned pointer gesture is currently active.
+    /// </summary>
+    public bool IsPointerGestureActive => pointerGestureDepth > 0;
+
+    /// <summary>
+    /// Marks the start of a host-owned pointer gesture that must keep receiving moves and releases over overlays.
+    /// </summary>
+    public void BeginPointerGesture() => pointerGestureDepth++;
+
+    /// <summary>
+    /// Marks the end of a gesture previously opened by <see cref="BeginPointerGesture"/>.
+    /// </summary>
+    public void EndPointerGesture()
+    {
+        if (pointerGestureDepth > 0) pointerGestureDepth--;
+    }
+
+    /// <summary>
     /// Claims pointer events for a host-owned gesture. While the capture is held and
     /// <paramref name="scope"/> accepts the event, the event reaches only the tree: the component under the
     /// pointer and its ancestors do not receive it, no component enter/leave is synthesized, and
@@ -288,6 +538,15 @@ public sealed class WorkflowInput
     /// <summary>The surface aggregate when the registered scroller is a <see cref="IWorkflowSurface"/>.</summary>
     public IWorkflowSurface? Surface => Scroller as IWorkflowSurface;
 
+    /// <summary>The platform scroll host an adapter registers while attached, or <see langword="null"/>.</summary>
+    public ISurfaceScrollHost? ScrollHost { get; set; }
+
+    /// <summary>Whether the Escape default preset is installed on this route.</summary>
+    public bool IsEscapePresetEnabled { get; private set; }
+
+    /// <summary>Installs the default Escape preset on this route.</summary>
+    public void EnableEscapePreset() => IsEscapePresetEnabled = true;
+
     /// <summary>
     /// How a host centers this surface on a canvas-local point, or <see langword="null"/> until an adapter registers one.
     /// </summary>
@@ -312,6 +571,7 @@ public sealed class WorkflowInput
     public void Route(PointerEventArgs e)
     {
         if (e is null) throw new ArgumentNullException(nameof(e));
+        if (e is PointerPressedEventArgs or PointerReleasedEventArgs) ClearOverflowRequest();
 
         try
         {
@@ -333,6 +593,79 @@ public sealed class WorkflowInput
         }
     }
 
+    /// <summary>Registers a handler for the current transient step (a gesture, menu or popup) that Escape can cancel first.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="cancel"/> is <see langword="null"/>.</exception>
+    /// <param name="cancel">Returns <see langword="true"/> when the step was active and cancelled; <see langword="false"/> when already finished.</param>
+    /// <returns>A scope that removes the handler when disposed.</returns>
+    public IDisposable PushCancelScope(Func<bool> cancel)
+    {
+        if (cancel is null) throw new ArgumentNullException(nameof(cancel));
+        var scope = new CancelScope(this, cancel);
+        cancelScopes.Add(scope);
+        return scope;
+    }
+
+    /// <summary>Applies the Escape default preset: cancel the current transient step first; clear the selection only when no step is active.</summary>
+    /// <returns>What the preset did.</returns>
+    public EscapePresetAction ApplyEscapePreset()
+    {
+        for (var i = cancelScopes.Count - 1; i >= 0; i--)
+        {
+            var scope = cancelScopes[i];
+            if (scope.IsDisposed) { cancelScopes.RemoveAt(i); continue; }
+            if (scope.Invoke())
+            {
+                scope.Dispose();
+                return EscapePresetAction.CancelledStep;
+            }
+            // 底层自检说当前步骤已结束：摘掉，继续找更早的步骤。
+            scope.Dispose();
+        }
+
+        return WorkflowSelection.For(tree).Clear() > 0
+            ? EscapePresetAction.ClearedSelection
+            : EscapePresetAction.None;
+    }
+
+    /// <summary>
+    /// Registers the active overflow context, performs one immediate step and keeps the FixedUpdate ticker
+    /// driving it while the element remains in the detector's overflow region.
+    /// </summary>
+    /// <param name="context">The overflow context.</param>
+    /// <returns>The result of the immediate step.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="context"/> is <see langword="null"/>.</exception>
+    public SurfaceOverflowResult RequestOverflow(SurfaceOverflowContext context)
+    {
+        if (context is null) throw new ArgumentNullException(nameof(context));
+        return StartContinuousOverflow(context, OverflowHandler);
+    }
+
+    private SurfaceOverflowResult StartContinuousOverflow(SurfaceOverflowContext context, ISurfaceOverflowHandler handler)
+    {
+        activeOverflowContext = CloneOverflowContext(context);
+        activeOverflowHandler = handler;
+        EnsureOverflowTicker();
+        return AdvanceOverflow();
+    }
+
+    /// <summary>Handles one surface overflow signal with <paramref name="handler"/>.</summary>
+    /// <param name="context">The overflow context.</param>
+    /// <param name="handler">The handler; receives the context and the core objects.</param>
+    /// <returns>The handler result.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="context"/> or <paramref name="handler"/> is <see langword="null"/>.</exception>
+    public SurfaceOverflowResult RequestOverflow(SurfaceOverflowContext context, ISurfaceOverflowHandler handler)
+    {
+        if (context is null) throw new ArgumentNullException(nameof(context));
+        if (handler is null) throw new ArgumentNullException(nameof(handler));
+        if (ReferenceEquals(handler, DefaultSurfaceOverflowHandler.Instance))
+        {
+            return StartContinuousOverflow(context, DefaultSurfaceOverflowHandler.Instance);
+        }
+
+        var target = new SurfaceOverflowTarget(tree, tree.Layout, Scroller, Surface, ScrollHost, this);
+        return handler.Handle(context, target);
+    }
+
     /// <summary>Routes a key event to the target and its ancestors, then applies the framework's own reaction.</summary>
     /// <param name="e">The event to route.</param>
     /// <exception cref="ArgumentNullException"><paramref name="e"/> is <see langword="null"/>.</exception>
@@ -340,12 +673,14 @@ public sealed class WorkflowInput
     {
         if (e is null) throw new ArgumentNullException(nameof(e));
 
-        // Keys have no default action: Core only routes them. Deleting is the host's — subscribe to KeyDown
-        // and run link.DeleteCommand (the demos and the overlay take the same path: the library reports, the
-        // host decides).
+        // 按键除已安装的 Escape 预设外没有默认动作，其余交给宿主。
         try
         {
-            Bubble(e);
+            var prevented = Bubble(e);
+            if (!prevented && IsEscapePresetEnabled && e is KeyDownEventArgs { Key: InputKey.Escape, IsRepeat: false })
+            {
+                ApplyEscapePreset();
+            }
         }
         finally
         {
@@ -497,5 +832,26 @@ public sealed class WorkflowInput
         if (IsSuspended) return;
 
         pointerTarget = e is PointerExitedEventArgs ? null : e.Target;
+    }
+
+    private void OnLinkRemoved(object? sender, ILinkComponent link) => ReleaseRemovedTarget(link);
+
+    private void OnNodeRemoved(object? sender, INodeComponent node) => ReleaseRemovedTarget(node);
+
+    // 被删对象离场时指针还停在原地，收不到平台 Exited；先清掉指针目标并补发一次 Exited，
+    // 让已经订阅该组件的视图/高亮立即熄灭。Undo/Redo 恢复同一实例时输入路由不再把它当悬停目标。
+    private void ReleaseRemovedTarget(IWorkflowComponent removed)
+    {
+        var target = pointerTarget;
+        if (target is null) return;
+        var matches = ReferenceEquals(target, removed)
+            || (removed is INodeComponent node
+                && target is ISlotComponent slot
+                && ReferenceEquals(slot.Parent, node));
+        if (!matches) return;
+
+        pointerTarget = null;
+        Bubble(new PointerExitedEventArgs(
+            new Anchor(0d, 0d, 0), InputModifiers.None, null, target, new WorkflowEventHandle()));
     }
 }

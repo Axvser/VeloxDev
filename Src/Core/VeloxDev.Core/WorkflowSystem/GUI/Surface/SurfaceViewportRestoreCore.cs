@@ -33,6 +33,21 @@ public sealed class SurfaceViewportRestoreCore
     public bool HasPendingRestore => hasPending;
 
     /// <summary>
+    /// Reads the captured restore target (scroll coordinates, unclamped) without consuming it. An adapter
+    /// that applies an initial frame before <see cref="Schedule"/> runs can use it so the first painted
+    /// frame already sits at the saved position instead of flashing the origin.
+    /// </summary>
+    /// <param name="horizontalOffset">Captured horizontal scroll offset.</param>
+    /// <param name="verticalOffset">Captured vertical scroll offset.</param>
+    /// <returns><see langword="true"/> when a restore is pending.</returns>
+    public bool TryGetPendingOffset(out double horizontalOffset, out double verticalOffset)
+    {
+        horizontalOffset = pendingX;
+        verticalOffset = pendingY;
+        return hasPending;
+    }
+
+    /// <summary>
     /// Captures <paramref name="tree"/>'s saved viewport when it differs from the last captured tree.
     /// </summary>
     /// <param name="tree">The tree the surface is showing, or <see langword="null"/> when none is bound.</param>

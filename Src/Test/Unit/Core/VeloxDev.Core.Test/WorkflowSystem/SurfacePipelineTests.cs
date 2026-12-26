@@ -218,7 +218,121 @@ public class SurfacePipelineTests
         Assert.AreEqual(288d, host.HorizontalOffset, 1e-9);
     }
 
+    // ── Drag pan ───────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public void PanBy_MovesBothAxesByTheOffsetDelta()
+    {
+        var host = new FakeScrollHost { HorizontalMaximum = 2000d, VerticalMaximum = 2000d };
+        host.SetOffsets(100d, 200d);
+        var scroller = new SurfaceScrollerCore(host);
+
+        scroller.PanBy(35d, -20d);
+
+        Assert.AreEqual(135d, host.HorizontalOffset, 1e-9);
+        Assert.AreEqual(180d, host.VerticalOffset, 1e-9);
+        Assert.AreEqual(135d, host.Applied[0].X);
+        Assert.AreEqual(180d, host.Applied[0].Y);
+    }
+
+    [TestMethod]
+    public void PanBy_ZeroDelta_LeavesTheOtherAxisUntouched()
+    {
+        var host = new FakeScrollHost();
+        host.SetOffsets(100d, 200d);
+        var scroller = new SurfaceScrollerCore(host);
+
+        scroller.PanBy(0d, 25d);
+
+        Assert.AreEqual(100d, host.HorizontalOffset, 1e-9);
+        Assert.AreEqual(225d, host.VerticalOffset, 1e-9);
+        Assert.IsNull(host.Applied[0].X, "a zero delta must not write its axis");
+        Assert.AreEqual(225d, host.Applied[0].Y);
+    }
+
+    [TestMethod]
+    public void PanBy_BeforeOrigin_GrowsNegativeOffsetByPanQuantumAndCompensates()
+    {
+        var host = new FakeScrollHost();
+        host.SetOffsets(5d, 0d);
+        var scroller = new SurfaceScrollerCore(host);
+
+        scroller.PanBy(-10d, 0d);
+
+        // default origin width 1920 → pan quantum 0.15 × 1920 = 288; the compensation becomes the new offset.
+        Assert.AreEqual(288d, host.Layout!.NegativeOffset.Horizontal, 1e-9);
+        Assert.AreEqual(1, host.ExpandCalls);
+        Assert.AreEqual(288d, host.HorizontalOffset, 1e-9);
+    }
+
+    [TestMethod]
+    public void PanBy_PastFarEdge_GrowsPositiveOffsetAndStopsAtTheOldMaximum()
+    {
+        var host = new FakeScrollHost { HorizontalMaximum = 1000d };
+        host.SetOffsets(995d, 0d);
+        host.OnExpand = () => host.HorizontalMaximum = 1000d + 288d;
+        var scroller = new SurfaceScrollerCore(host);
+
+        scroller.PanBy(10d, 0d);
+
+        Assert.AreEqual(1, host.ExpandCalls);
+        Assert.AreEqual(288d, host.Layout!.PositiveOffset.Horizontal, 1e-9);
+        Assert.AreEqual(1000d, host.HorizontalOffset, 1e-9);
+    }
+
+    [TestMethod]
+    public void PanBy_WithoutLayout_ClampsAtTheNativeLimits()
+    {
+        var host = new FakeScrollHost { Layout = null };
+        host.SetOffsets(10d, 990d);
+        var scroller = new SurfaceScrollerCore(host);
+
+        scroller.PanBy(-50d, 50d);
+
+        Assert.AreEqual(0d, host.HorizontalOffset, 1e-9);
+        Assert.AreEqual(1000d, host.VerticalOffset, 1e-9);
+        Assert.AreEqual(0, host.ExpandCalls);
+    }
+
     // ── Centering / navigation ─────────────────────────────────────────────
+
+    [TestMethod]
+    public void CenterOn_WithScrollOrigin_AddsTheReserveToTheTarget()
+    {
+        var host = new FakeScrollHost { HorizontalMaximum = 2000d, VerticalMaximum = 2000d };
+        var scroller = new SurfaceScrollerCore(host);
+
+        scroller.CenterOn(1000d, 900d, scrollOriginX: 28d, scrollOriginY: 28d);
+
+        Assert.AreEqual(628d, host.HorizontalOffset, 1e-9); // 28 + 1000 − 400
+        Assert.AreEqual(628d, host.VerticalOffset, 1e-9);   // 28 + 900 − 300
+    }
+
+    [TestMethod]
+    public void CenterOn_WithScrollOriginAndNegativeGrowth_RecomputesAgainstTheGrownLayout()
+    {
+        var host = new FakeScrollHost
+        {
+            HorizontalMaximum = 2000d,
+            VerticalMaximum = 2000d,
+        };
+        host.OnExpand = () =>
+        {
+            host.HorizontalMaximum = 2000d;
+            host.VerticalMaximum = 2000d;
+        };
+        var scroller = new SurfaceScrollerCore(host);
+
+        scroller.CenterOn(0d, 0d, scrollOriginX: 28d, scrollOriginY: 28d);
+
+        // desired = 28 − 400 = −372 (and 28 − 300 = −272); the negative cover absorbs the exact excess.
+        Assert.AreEqual(372d, host.Layout!.NegativeOffset.Horizontal, 1e-9);
+        Assert.AreEqual(272d, host.Layout.NegativeOffset.Vertical, 1e-9);
+        Assert.AreEqual(1, host.ExpandCalls);
+        // grown offset cancels the origin-plus-centering target.
+        Assert.AreEqual(0d, host.HorizontalOffset, 1e-9);
+        Assert.AreEqual(0d, host.VerticalOffset, 1e-9);
+    }
 
     [TestMethod]
     public void CenterOn_PlacesTheLocalPointAtTheViewportCenter()
@@ -371,6 +485,21 @@ public class SurfacePipelineTests
         Assert.AreEqual<(double Horizontal, double Vertical)?>((150d, 100d), host.Applied);
     }
 
+    [TestMethod]
+    public void Restore_TryGetPendingOffset_PeekDoesNotConsumeTheRestore()
+    {
+        var tree = RestorableTree(200d, 120d, 50d, 30d);
+        var restore = new SurfaceViewportRestoreCore();
+
+        Assert.IsFalse(restore.TryGetPendingOffset(out _, out _));
+        restore.Capture(tree);
+
+        Assert.IsTrue(restore.TryGetPendingOffset(out var x, out var y));
+        Assert.AreEqual(250d, x, 1e-9);
+        Assert.AreEqual(150d, y, 1e-9);
+        Assert.IsTrue(restore.HasPendingRestore, "peeking must not consume the restore");
+    }
+
     // ── Metrics / placement push ───────────────────────────────────────────
 
     [TestMethod]
@@ -397,6 +526,28 @@ public class SurfacePipelineTests
         Assert.AreEqual(120d, metrics.ScrollOffsetX, 1e-9);
         Assert.AreEqual(40d, metrics.ContentOffsetX, 1e-9);
         Assert.AreEqual(800d, metrics.ViewportWidth, 1e-9);
+        Assert.AreEqual(1000d, metrics.SurfaceWidth, 1e-9);
+        Assert.AreEqual(700d, metrics.SurfaceHeight, 1e-9);
+    }
+
+    [TestMethod]
+    public void SurfaceViewportFeed_PublishWithMetrics_ExposesBothSnapshots()
+    {
+        var tree = new TreeDefaultViewModel();
+        var viewport = new SurfaceViewport(tree, 120d, 80d, 800d, 600d, 40d, 30d);
+        var metrics = SurfaceMetrics.Create(
+            120d, 80d, 40d, 30d, 800d, 600d, 1000d, 700d, 24d, 17d, 17d, 0d);
+        var feed = new SurfaceViewportFeed();
+        SurfaceViewport? seen = null;
+        feed.Changed += vp => seen = vp;
+
+        feed.Publish(viewport, metrics);
+
+        Assert.AreSame(viewport, seen);
+        Assert.AreSame(viewport, feed.Current);
+        Assert.IsNotNull(feed.CurrentMetrics);
+        Assert.AreEqual(983d, feed.CurrentMetrics!.Value.Available.Right, 1e-9);
+        Assert.AreEqual(1000d, feed.CurrentMetrics.Value.SurfaceWidth, 1e-9);
     }
 
     [TestMethod]

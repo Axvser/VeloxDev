@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
@@ -32,6 +33,12 @@ public partial class InfoOverlay : ComponentBase, IDisposable
     public SurfaceViewportFeed? ViewportFeed { get; set; }
 
     private SurfaceViewport? _liveViewport;
+    private bool _disposed;
+    private bool _renderQueued;
+    private long _lastRenderTimestamp;
+
+    // 每帧滚轮/缩放都会推送视口；把 HUD 的重渲染合并到约 80ms 一次，避免逐笔事件跨服务器往返。
+    private const double RenderIntervalMs = 80d;
 
     private string[] _lines = [];
     private string _copyText = "";
@@ -75,7 +82,40 @@ public partial class InfoOverlay : ComponentBase, IDisposable
     private void OnViewportChanged(SurfaceViewport vp)
     {
         _liveViewport = vp;
-        InvokeAsync(StateHasChanged);
+        QueueRender();
+    }
+
+    private void QueueRender()
+    {
+        if (_disposed || _renderQueued)
+        {
+            return;
+        }
+
+        var now = Stopwatch.GetTimestamp();
+        var sinceMs = _lastRenderTimestamp == 0
+            ? RenderIntervalMs
+            : (now - _lastRenderTimestamp) * 1000d / Stopwatch.Frequency;
+        if (sinceMs >= RenderIntervalMs)
+        {
+            _lastRenderTimestamp = now;
+            _ = InvokeAsync(StateHasChanged);
+            return;
+        }
+
+        _renderQueued = true;
+        _ = InvokeAsync(async () =>
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(RenderIntervalMs - sinceMs));
+            _renderQueued = false;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _lastRenderTimestamp = Stopwatch.GetTimestamp();
+            StateHasChanged();
+        });
     }
 
     private void Recompute()
@@ -180,8 +220,8 @@ public partial class InfoOverlay : ComponentBase, IDisposable
         _subscribedTree = null;
     }
 
-    private void OnModelChanged(object? sender, PropertyChangedEventArgs e) => InvokeAsync(StateHasChanged);
-    private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => InvokeAsync(StateHasChanged);
+    private void OnModelChanged(object? sender, PropertyChangedEventArgs e) => QueueRender();
+    private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => QueueRender();
 
     private async Task CopyInfo()
     {
@@ -209,6 +249,7 @@ public partial class InfoOverlay : ComponentBase, IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
+        _disposed = true;
         if (ViewportFeed is not null)
         {
             ViewportFeed.Changed -= OnViewportChanged;

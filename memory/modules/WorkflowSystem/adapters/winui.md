@@ -167,6 +167,8 @@ XAML 里改 `Shape` 几何（`PathGeometry` 的点）或 `Width/Height`/`StrokeT
 
 通用判据：这一家任何「每帧都在动」的东西，先问它写的是不是布局属性。是 → 按帧重排整个画布，微优化救不了（实测把 24 次恒定 `StrokeThickness` 写入挪出逐帧路径、把每条 `Path` 的 Width/Height 钉死都不减重排 —— `Shape` 只要几何变了就无条件失效测量）。不是 → 可能免费（`SlotView` 改完后如此）。
 
+**P12 · 节点 Z 序只能有一个写入者。** `ViewArranger.ApplyGeometry` 不能在每次 `Anchor`/`Size` 变化时写 `Canvas.SetZIndex(view, layer)`：组选把选中节点抬到 `5100+layer` 以越过 z=5000 的透明选框 blocker，几何更新（节点/组拖动或视图重排）再把层号写回去会把节点压回 blocker 下，表现为组选后拖一次节点/画布就再也点不中内部节点。WinUI 的节点 Z 序由模板的 `Canvas.ZIndex="{Binding Anchor.Layer}"` 与宿主选中视觉（`NodeSelectionVisual` 监听 `Anchor` 重写）负责，`ViewArranger` 只管位置/尺寸。
+
 `PolylineCurveView` 不自己跑周期：WPF/Avalonia/WinUI 共用 `Examples/Workflow/Common/Lib` 的 `WorkflowFlowClock`，每棵树一条 30fps 周期，所有 LinkView 订同一个 `LateUpdate`；视图 tick 只把 `BandHead`/`BandIntensity` 抄进字段并 `RedrawComet()` 一次。一棵树无论多少链接都只有一个帧调度器，两个标量同帧落地。
 
 **P11 · `OnLinkKeyDown` 只吞 `Delete`。** 置位只在 `Windows.System.VirtualKey.Delete` 上（`WorkflowSurfaceBehavior.OnLinkKeyDown`，与 Avalonia 的「非 Delete 直接 return」、Jalium 的「只吞 Delete」同形）。实测悬停连线上按 PageDown：视口从 `0,0` 滚到 `0,437` —— `ScrollViewer` 是宿主下代，冒泡相先处理，宿主再置 `Handled` 追不上它；被吞的只是继续往宿主之上（窗口级处理器）的那一段。这是对齐，不是键盘不可用的修复。

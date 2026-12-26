@@ -37,6 +37,9 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
     private Color _minimapBorderBrush = Color.FromArgb(0xDC, 0x94, 0xA3, 0xB8);
     private Color _nodeBrush = Color.FromArgb(0xDC, 0x38, 0xBD, 0xF8);
     private Color _viewportStroke = Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF);
+    private Color _selectionFill = Color.FromArgb(0x14, 0x4F, 0xC1, 0xFF);
+    private Color _selectionStroke = Color.FromArgb(0xCC, 0x4F, 0xC1, 0xFF);
+    private double _selectionStrokeThickness = 1.5d;
     private double _minimapWidth = DefaultWidth;
     private double _minimapHeight = DefaultHeight;
     private double _minimapMargin = 12d;
@@ -55,6 +58,8 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
     private DrawingPen? _borderPen;
     private SolidBrush? _nodeFill;
     private DrawingPen? _viewportPen;
+    private SolidBrush? _selectionFillBrush;
+    private DrawingPen? _selectionStrokePen;
 
     // 表面每次刷新推入这六个值；它们不在 MinimapMetrics 里，Metrics 的相等比较看不出变化，必须显式标脏。
     // 六个值只移动/缩放视口块，用 InvalidateViewport 保留已缓存的节点映射（全量 Invalidate 会重走全部节点）。
@@ -105,6 +110,27 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
     {
         get => _viewportStroke;
         set { _viewportStroke = value; _viewportPen?.Dispose(); _viewportPen = null; InvalidateVisual(); }
+    }
+
+    /// <summary>Fill for the group selection frame in the minimap.</summary>
+    public Color SelectionFill
+    {
+        get => _selectionFill;
+        set { if (_selectionFill == value) return; _selectionFill = value; _selectionFillBrush?.Dispose(); _selectionFillBrush = null; InvalidateVisual(); }
+    }
+
+    /// <summary>Stroke for the group selection frame in the minimap.</summary>
+    public Color SelectionStroke
+    {
+        get => _selectionStroke;
+        set { if (_selectionStroke == value) return; _selectionStroke = value; _selectionStrokePen?.Dispose(); _selectionStrokePen = null; InvalidateVisual(); }
+    }
+
+    /// <summary>Stroke width for the group selection frame in the minimap.</summary>
+    public double SelectionStrokeThickness
+    {
+        get => _selectionStrokeThickness;
+        set { if (_selectionStrokeThickness == value) return; _selectionStrokeThickness = value; _selectionStrokePen?.Dispose(); _selectionStrokePen = null; InvalidateVisual(); }
     }
 
     /// <inheritdoc />
@@ -297,6 +323,21 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
                     left + (float)vp.Left, top + (float)vp.Top,
                     (float)vp.Width, (float)vp.Height);
             }
+
+            if (context.HasSelectionFrame && !context.MappedSelection.IsEmpty)
+            {
+                var selection = context.MappedSelection;
+                var sr = new RectangleF(
+                    left + (float)selection.Left, top + (float)selection.Top,
+                    (float)selection.Width, (float)selection.Height);
+                var fillBrush = _selectionFillBrush ??= new SolidBrush(_selectionFill);
+                graphics.FillRectangle(fillBrush, sr);
+                if (_selectionStrokeThickness > 0)
+                {
+                    var pen = _selectionStrokePen ??= new DrawingPen(_selectionStroke, (float)_selectionStrokeThickness);
+                    graphics.DrawRectangle(pen, sr.X, sr.Y, sr.Width, sr.Height);
+                }
+            }
         }
         finally
         {
@@ -468,6 +509,10 @@ public class WorkflowMinimapOverlay : VisualElement, IWorkflowMinimapOverlay, IW
             _nodeFill = null;
             _viewportPen?.Dispose();
             _viewportPen = null;
+            _selectionFillBrush?.Dispose();
+            _selectionFillBrush = null;
+            _selectionStrokePen?.Dispose();
+            _selectionStrokePen = null;
         }
 
         base.Dispose(disposing);

@@ -49,7 +49,7 @@
 | `TreeHelper.Viewport` | 适配器（`TreeHelper<T>.OnViewportChanged` 同步虚拟化，`Templates/Helpers/TreeHelper.Generic.cs` 的 `OnViewportChanged`） | 坐标系是**画布局部** |
 | `CanvasLayout.ViewportOffset` | 适配器，两个方向各一处：滚动时写回、挂树时读出来恢复 | 坐标系是**画布局部**（`scroll − ActualOffset`，见 `WorkflowSurfaceMath.ViewportOffsetFromScroll` / `ViewportRestoreScroll`）。成对才有意义，见 [extension.md](extension.md) §3.9 第 10 条 |
 | `TreeHelper.VisibleItems` | `WorkflowSpatialEx.VirtualizeCore`（`GUI/Virtualization/WorkflowSpatialEx.cs` 的 `VirtualizeCore`） | 任何地方直接改它都会让空间索引与可见集脱钩 |
-| `slot.Anchor` | 适配器的 slot-layout 行为，经 `WorkflowLayoutBatch` 合并后测量写入（布局 pass 同帧 `Flush`，其余触发 `Schedule`）；MAUI / Razor 的 `WorkflowSlotConnectionBehavior` 在连线开始与拖动中另写起点 / 候选锚点 | 见 [scheduling.md](scheduling.md) 与 `GUI/Rendering/WorkflowSlotUpdateGate.cs` 的 `WorkflowSlotUpdateGate` 类声明上方的长注释 |
+| `slot.Anchor` | 适配器的 slot-layout 行为，经 `WorkflowLayoutBatch` 合并后测量写入（布局 pass 同帧 `Flush`，其余触发 `Schedule`）；Razor 的 `WorkflowSlotConnectionBehavior` 在起点未测量时经测量流水线补写并记录实测缩放（无流水线时用 `SlotMeasurementAnchor.ApplyMeasuredCanvasCenter`），MAUI 的同一行为在连线开始时用 `WorkflowSurfaceMath.SlotAnchorFromCanvasLocal` 同步起点；两者拖动中只写树指针与候选预览；Razor 的测量批次带 `epoch/frameId/requestId` 走 `SlotLayoutPipelineCore` 认证 | 见 [scheduling.md](scheduling.md) 与 `GUI/Rendering/WorkflowSlotUpdateGate.cs` 的 `WorkflowSlotUpdateGate` 类声明上方的长注释 |
 | `VirtualLink` | `StandardSendConnection` / `StandardResetVirtualLink`（`StandardEx/WorkflowTreeEx.cs` 的同名两个方法） | `VirtualLink.Sender/Receiver` 的 Anchor 被直接赋值，不走 setter |
 | 连线挂上/摘下树（`LinksMap`、`Links`、两端 `Targets`/`Sources`、`IsVisible`、`UpdateState`） | `WorkflowLinkEx.RemoveLinkFromTree` / `RestoreLinkToTree`（`StandardEx/WorkflowLinkEx.cs`） | 新建连线、批量清理、节点删除、槽删除都只调这两个；调用方只负责批次与 undo 包装 |
 | 连接拖拽状态（起点、候选、预览阶段） | `WorkflowInput.For(tree)`（`GUI/Events/WorkflowInput.cs`） | `WorkflowTreeEx.TreeCache` 只留 undo/redo 栈 |
@@ -84,15 +84,14 @@
 
 - 命令是生成器按约定成员名生成的（`NodeDefaultViewModel.cs` 里手写的 `Move` … `Close` 命令成员是手写版，生成版见 `Writers/WorkflowWriter.cs`）。命令体的形状是 `if (parameter is not X) return; Helper.Y(...)`。
 - `IActionPair` 只是 `(Action Redo, Action Undo)`（`ActionPair.cs` 的 `ActionPair`）。
-- 栈在 `TreeCache` 里（`ConditionalWeakTable<ITreeComponent, TreeCache>`，`StandardEx/WorkflowTreeEx.cs` 的 `_cache` 与 `TreeCache`），**按 Tree 实例隔离**。
+- 栈在 `TreeCache` 里（`ConditionalWeakTable<ITreeComponent, TreeCache>`，`StandardEx/WorkflowTreeEx.cs` 的 `_cache` 与 `TreeCache`），**按 Tree 实例隔离**；`StandardSubmit` 在 Redo 成功后清 redo 再入 undo，Undo/Redo 在闭包成功后换栈，失败原栈不动并上抛异常（见 [undo-specifications.md](../../specifications/undo-specifications.md)）。
 
 ### 3.2 连接建立（两阶段协议）
 
 ```
-SendConnection(senderSlot) → 校验 sender 方向 → 按 sender 的 channel 清理旧连接
-                           → 设 VirtualLink 双端 Anchor → ConnectionSender = slot，State = PreviewSender
+SendConnection(senderSlot) → 校验 sender 方向 → 设 VirtualLink 双端 Anchor → ConnectionSender = slot，State = PreviewSender
 ReceiveConnection(receiverSlot) → 校验 receiver 方向 → RaiseConnecting（宿主可逐次否决）→ EvaluateConnection（含 ValidateConnection）
-                                → 拒同节点 → 清同向冲突 → 按 receiver channel 清旧 → StandardCreateNewConnection
+                                → 拒同节点 → 收集 sender 清理/同向冲突/receiver 清理 → 单个 ActionPair 移除旧线并连新线（StandardCommitConnection）
 ```
 
 依据：`StandardEx/WorkflowTreeEx.cs` 的 `StandardSendConnection` / `StandardReceiveConnection`。**注意校验全在 receiver 侧**：`SendConnection` 只查 sender 自己的能力和容量。发送/接收能力、同节点与 `ValidateConnection` 只有一份实现（`EvaluateConnection`），预览与落手共用；`Connecting` 仍只在落手时发。
@@ -116,7 +115,7 @@ ReceiveConnection(receiverSlot) → 校验 receiver 方向 → RaiseConnecting�
 - **`StandardRefreshConnectionPreview()` 是异步校验收尾口**：宿主在 `PreviewValidating` 里先 `Reject("checking")`，异步结果回来后调它重跑当前候选；`StandardSetPreviewReceiver` 在候选未变时不重跑 `ValidateConnection`。
 - **`StandardUpdateState` 必须保留 `PreviewSender | PreviewReceiver` 两位**：它按 Targets/Sources 重算 `State`，不保留就会把刚设上的预览位当场抹掉。
 - **预览不是裁决**：`PreviewState.ValidTarget` 只表示框架规则会接受（且宿主预览检查没拒）；`ITreeEvents.Connecting` 与 `ValidateConnection` 仍是松手时的唯一否决点，拖动期间不抬 `Connecting`。
-- **七家都走几何命中而不是路由 `PointerEntered/Exited`**：WPF / Avalonia / Jalium 在 `VirtualLink.IsVisible` 时整段不转发指针移动，WinUI / WinForms / MAUI / Razor 的目标解析口径不一。`SlotHitTestEx` 用与 `SetPointerCommand` 同一个画布局部（折叠）帧，七家因此同一套。
+- **七家都走几何命中而不是路由 `PointerEntered/Exited`**：WPF / Avalonia / Jalium 在 `VirtualLink.IsVisible` 时整段不转发指针移动；Razor 的预览/落手以 DOM 槽位 id 仅作未测量槽位回退，实测锚点优先。`SlotHitTestEx` 用与 `SetPointerCommand` 同一个画布局部（折叠）帧，七家因此同一套。
 - **橡皮筋在节点卡之下**：连线层 z-index 为负，拖回本节点时红/绿线会被卡片遮住中段，只露出卡外的一截。
 
 ### 3.3 编译 → 运行
@@ -173,7 +172,7 @@ WorkflowEngine.RunAsync(...) → RuntimeEngine.RunAsync        CompilerEx/Facade
 - **同一套 NaN 约定贯穿空间索引**：bounds 为空/NaN 的条目登记但不进网格（`GUI/Virtualization/SpatialGridHashMap.cs` 的 `Insert`），端点未定位时连线对返回 `Empty` bounds（`NodePairBoundsProvider.cs` 的 `CalculateBounds`）。
 - 坐标系：`SlotAnchorFromVisualCenter` = `视觉中心 − ActualOffset`（画布局部），`SlotAnchorFromNode` = 节点锚点 + 局部偏移，`SlotAnchorFromCanvasLocal` 用于已是画布局部坐标的情形（`WorkflowSurfaceMath.cs`）。
 - 渲染变换是 `ScaleCollapse` = `(1/scaleX, 1/scaleY, -anchorX, -anchorY)`（`WorkflowSurfaceMath.cs`）。`CanvasLayout.Update()` 在 `Scale < 1` 时把 `ActualSize` 放大 `1/Scale`（`CanvasLayout.cs` 的 `Update`），让折叠后的内容不越出画布。
-- **流光**：WPF / Avalonia / WinUI / WinForms 每棵树一个 `WorkflowFlowClock`（`Examples/Workflow/Common/Lib/ViewModels/Workflow/WorkflowFlowClock.cs`），所有 LinkView 共订同一个 30fps 周期；Blazor 的逐帧在 `Examples/Workflow/Blazor/Demo/Demo/wwwroot/flow.js` 的共享 `requestAnimationFrame`（30fps、IntersectionObserver 停掉屏外链接）。
+- **流光**：WPF / Avalonia / WinUI / WinForms 每棵树一个 `WorkflowFlowClock`（`Examples/Workflow/Common/Lib/ViewModels/Workflow/WorkflowFlowClock.cs`），所有 LinkView 共订同一个 30fps 周期；Blazor 的逐帧在 `Examples/Workflow/Blazor/Demo/Demo/Scripts/flow.ts` 的共享 `requestAnimationFrame`（30fps、IntersectionObserver 停掉屏外链接；`wwwroot/flow.js` 是构建产物）。
 
 ### 3.5 虚拟化
 
@@ -197,7 +196,7 @@ TreeHelper.MarkDirty() → 10fps Tickable tick（tick 线程只判脏）     Tem
 - **查询之前索引必须补齐**：`SpatialGridHashMap.Query` 先跑 `EnsureIndexed()`：补上重入守卫延后的 `ResyncGrid`，并给边界为空的条目（视图未测量、登记了但不在任何格子里）再读一次 `Bounds`，变成有限值就补进网格。不补的后果是永久性的——那类条目任何查询都碰不到，移动视口救不回来。`WorkflowSpatialManager.CollectAgentBounds` 也在查询前补一次 `RetryPendingLinks()`。
 - 重入守卫、bounds 空/脏态、resync：`GUI/Virtualization/SpatialGridHashMap.cs` 的 `_unindexed` / `_boundsDirty` / `OnItemPropertyChanged` / `EnsureIndexed` / `ResyncGrid`；`WorkflowSpatialEx.cs` 的 `VirtualizeStates` / `Insets` 表。
 - `SpatialGridHashMap.InvalidateBounds` 只置脏位，`Bounds` 读取时才重算并集；连续移动/缩放 N 项只在读取时做一次并集计算。回归：`SpatialGridHashMapTests.Bounds_AfterItemMoves_Updates`。
-- 多选组拖动 `Examples/Workflow/Common/Lib/ViewModels/Workflow/NodeSelectionViewModel.cs` 在按下组框时建一次 `NodeGroup`，拖动期间复用并直接读它的当前边界刷新选择框，松手或选区变化时清空缓存。
+- 多选组拖动 `Examples/Workflow/Common/Lib/ViewModels/Workflow/NodeSelectionViewModel.cs` 从 `WorkflowSelection` 读成员，按下组框时建一次 `NodeGroup`，拖动期间复用并直接读它的当前边界刷新选择框，松手或选区变化时清空缓存；组拖动经 `NodeMoveGesture` 在结束/取消时提交一步，并向 `WorkflowInput.RequestOverflow` 发越界信号。
 - 热路径几何读写走 `WorkflowNodeEx.ReadWorldAnchor`/`ReadViewGeometry`：`NodeDefaultViewModel` 直接暴露已存世界字段，`NodeBoundsProvider`、`NodeGroup.Bounds/Move`、`StandardMove`/`ComputePlacement` 与 `GetWorldAnchor/GetWorldSize` 在非单位 Scale 下不创建 `Collapse`/`Expand` 临时 `Anchor`/`Size`。回归：`NodeGroupTests.Move_AndBounds_AtNonUnitScale_StayWithinPerNodeAllocationBudget`、`NodeSelection_GroupFrameDrag_ReusesTheGroupAcrossFlushes`。
 - 视口修正 `RulerBand` → `SetVirtualizeInset`（`WorkflowSpatialEx.cs` 的 `SetVirtualizeInset`）：只影响 `Virtualize` 内部的查询膨胀，不动权威的 `Viewport`。
 - **视图系统**：契约在 `Interfaces/WorkflowSystem/ViewHosting/`，通用流程在 `WorkflowSystem/ViewHosting/`（`ViewHostCore` / `ViewPoolCore` / `ViewSourcePipelineCore`）；WPF / Avalonia / WinUI / MAUI / Jalium / WinForms 各自实现各层并由 `ViewSourcePipeline` 闭合，入口是 `ViewPool` 附着属性。Razor 是 renderer-native 例外。见 [view-hosting.md](view-hosting.md)。
@@ -214,13 +213,19 @@ TreeHelper.MarkDirty() → 10fps Tickable tick（tick 线程只判脏）     Tem
     → 按 args.Target 展开祖先链（link→tree / slot→node→tree / node→tree / 空白→tree）
     → 每级取 IInputEvents.Input 派发（目标先、祖先后）
     → 指针换了目标时先给留下那个发 Exited、给新那个发 Entered
-    → Core 自己不做任何动作：KeyDown 只路由，删不删由定了 KeyDown 的宿主决定
+    → Core 默认不动模型：KeyDown 只路由（可选 Escape 预设见下），删不删由定了 KeyDown 的宿主决定
 ```
 
 - 输入类型在 `GUI/Events/Input/`（命名空间 `VeloxDev.WorkflowSystem.Input`）：`PointerEventArgs` 子类、`KeyEventArgs`、`MouseButton`、`InputModifiers`、`InputKey`（未知键报 `Unknown` + `RawKeyCode`）。适配器用 `WfInput` / `Wf` / `PlatformInput` 别名（见 [input-alias-specifications.md](../../specifications/input-alias-specifications.md)）；每个适配器的 `WorkflowSystem/Input/<Platform>InputMapper.cs` 是构造 args 并调用 `Route` 的唯一地方。
 - `WorkflowInput.For(tree)`（`GUI/Events/WorkflowInput.cs`）每树一个实例（`ConditionalWeakTable`），持有 `HitRadius` / `IsSuspended` / `PointerTarget` / `HoveredLink` / `Scroller` / `Navigator` / 预览状态与宿主指针捕获。`IInputEvents.Input`（`InputRelay`）由四组 Helper 实现；订阅 `((IInputEvents)link.GetHelper()).Input.PointerEntered += …`。
 - `Position` 是画布局部坐标，`Position.Layer` 取来源视图图层；指针本身没有图层，`SetPointerCommand` / 虚拟连线终点取起点那一端的图层（`StandardSetPointer`）。
-- **命中归适配器判**：从来源视图的 `DataContext`（标记平台）、`ViewModel`/`Tag`（WinForms）或 JS 回的 `data-veloxdev-node-id` / `-slot-id`（Razor）认出节点/插槽，认不到才回退 `LinkHitTestEx.HitTestVisibleLinks`。命中判据是视图**已发布的曲线**（`PublishCurve` 的运行期几何），不是锚点测没测到；`PublishCurve(null)` 撤回。命中面只是画出来的描边，半径 `LinkHitTestEx.DefaultHitRadius`（6）；被卡片遮住的中段不应答，端口例外。曲线不序列化。
+- **命中归适配器判**：从来源视图的 `DataContext`（标记平台）、`ViewModel`/`Tag`（WinForms）或 `PointerInputPacket.TargetId` / `PointerHitResult.TargetId`（Razor 的 `data-veloxdev-node-id` / `-slot-id`）认出节点/插槽，认不到才回退 `LinkHitTestEx.HitTestVisibleLinks`。命中判据是视图**已发布的曲线**（`PublishCurve` 的运行期几何），不是锚点测没测到；`PublishCurve(null)` 撤回。命中面只是画出来的描边，半径 `LinkHitTestEx.DefaultHitRadius`（6）；被卡片遮住的中段不应答，端口例外。曲线不序列化。
+- **悬停目标与离树**：`WorkflowInput` 订阅 `ITreeHelper.LinkRemoved`/`NodeRemoved`，当前 `PointerTarget` 是被删组件（或该节点下的插槽）时清空并补发 `PointerExited`；被删 Link 的视图高亮因立即退出，Undo/Redo 恢复同一实例不会复活悬停/选中高亮。被删组件持有键盘焦点时桌面适配器把焦点收回表面根（WPF/Avalonia/WinUI/WinForms），WPF/Avalonia 全局面板快捷键挂在窗口 / `TopLevel` 而非表面子树，删元素后 Ctrl+Z/Delete 等不再需要先点画布。
+- **组选交互层**：活动手势经 `WorkflowInput.BeginPointerGesture()` / `EndPointerGesture()`（`IsPointerGestureActive`）独占指针，浮层不得在活动手势期间按来源丢弃 move/up；帧矩形用透明 blocker 在非选中内容之上、选中节点/插槽之下，帧边框最上，帧下非选中节点/控件/连线全屏蔽，帧外内容正常命中；帧体拖动整组、右键组菜单、双击等同空白双击清组选。
+- **组选通道**：`WorkflowSelection.For(tree)` 是每树唯一节点选择状态（成员为仍挂树的节点引用，Link 不是成员，1 个节点也是组选态）；通道自己订阅 `Nodes` 集合/属性与节点 `Parent`/`Deleted` 做成员对账，订阅布局 Scale 与选中节点 Anchor/Size 触发 `BoundsChanged`，并抛出 `Changed`/`BoundsChanged`/`MemberRemoved`。Agent 注意力聚焦（`WorkflowAgentSelection`）与 GUI 组选共用这一条；组选框显示门槛 ≥2。
+- **Escape 预设**：`WorkflowInput.EnableEscapePreset()` 由适配器与 `Core.WebAssembly` 接入；键经 `Route` 且未被 `PreventDefault`/非重复时，先调用 `PushCancelScope(Func<bool>)` 栈顶活动步骤的取消闭包（组选 marquee/组拖动、Core 连接拖线、宿主菜单/工具拖拽），无步骤被取消才清空 `WorkflowSelection.For(tree)`。取消不做回滚，底层有净变化时按一步入撤销。
+- **溢出检测区域**：`ISurfaceOverflowRegionDetector.Detect(context, target)` 返回 `SurfaceOverflowRegion`（每轴 `[-1,1]` 有符号驱动）；`WorkflowInput.OverflowRegionDetector` / `OverflowHandler` 未显式赋值时先从树的 graph scope 解析对应服务（provider 变化重解析）；无显式值且 scope 无服务时回退 `DefaultSurfaceOverflowRegionDetector`（检测区域是可见视口之外，元素越出边缘后按越出深度在 `EdgeRatio`=0.1 × 视口跨度内把驱动从 0 渐增到 1）/ `DefaultSurfaceOverflowHandler`；显式属性优先。`WorkflowInput.ResetOverflowDrive` 清平滑状态，`Route(PointerEventArgs)` 在按压/释放时清活动请求。
+- **越界管道**：`WorkflowInput.RequestOverflow(SurfaceOverflowContext[, ISurfaceOverflowHandler])`；上下文含装箱 `Context`、当前/预期视口与 `[Flags] SurfaceOverflowActions`；目标 `SurfaceOverflowTarget` 给 Tree/Layout/Scroller/Surface/ScrollHost/Input；默认处理器用检测器驱动并做 `DriveSmoothing`=0.25 指数平滑，每信号滚动增量 = 驱动 × 视口跨度 × `MaxScrollStepRatio`=0.02，驱动为 0 的轴不滚不扩；`ExpandCanvas` 先于滚动把目标扩到可达（该侧增长 `max(差额, ProportionalExtendStep)`，`DefaultPanExtendRatio`=0.15 × 轴基础范围，循环调用 `ScrollHost.ExpandCanvas()` 重读范围直到两轴可达），然后 `Scroll` 一次写入目标；`RequestOverflow` 默认路径激活 `TickManager` 的 `SurfaceOverflow` FixedUpdate ticker（16ms）持续检测/驱动，直到 `ClearOverflowRequest`（Route 按压/释放自动清，ticker 经捕获的宿主 SynchronizationContext 回投）；`AdvanceOverflow` 手动一步，`Changed` 时抛 `OverflowStepped`；`ResetOverflowDrive` 只清平滑；`UpdateOverflowExpectedViewport` 只替换活动预期视口不推进步进，组选在 `OverflowStepped` 里按视口局部位移同步移动节点并更新预期视口，保持屏幕位置在区域内被持续外拉；自定义处理器走带 handler 重载（同步单次），自定义区域策略走检测器接口。C# 侧当前由组选拖动发起（预期视口取含 padding 的选择框），TS 完整 Demo 的组/节点拖动也经 `surface.overflow` 发同一信号。滚动下界默认 0，坐标可为负的宿主实现可选 `ISurfaceScrollHostRange` 提供最小偏移；默认处理器把所有平台的溢出滚动目标按 1 单位网格对齐（宿主可用可选 `ISurfaceScrollHostOffsetGrid` 覆盖步长，≤0 为连续），并让 `SurfaceOverflowResult.Viewport` 使用同一量化值，避免滚动与节点渲染分别取整造成跟随滚动时亚像素抖动。
 - 一次动作一个 `WorkflowEventHandle` 沿链共用：`PreventDefault` 阻止框架这一手（Delete 即拒绝删除），`StopPropagation` 阻止祖先，二者都不设则照旧。`IsSuspended` 在菜单开合时置位，期间指针跟踪不动（`Exited` 也认）。按键的 target 取路由维护的指针目标，树级快捷键在空白画布或节点上都到得了树。
 
 - 宿主可用 `CapturePointer(owner, scope)` 认领匹配的指针事件：捕获期间 `Route` 跳过目标组件与进入/离开合成，事件以 `Target == null` 只落到树上，原悬停目标补发一次退出并清空 `PointerTarget`；`ReleasePointerCapture(owner)` 归还，归还不匹配时返回 `false`。`TryRouteCaptured` 在 `Route` 开头拦截。
@@ -229,7 +234,7 @@ TreeHelper.MarkDirty() → 10fps Tickable tick（tick 线程只判脏）     Tem
 - **图层**：交给宿主的完整落位（如 `NodeMoveEventArgs.From/To`）必须带来源图层，不用 `new Anchor(x, y, 0)`。
 - **右键菜单**：Core 没有菜单事件；适配器从自己的 `PointerPressed(Right, link)` 弹出并记账 `IsSuspended`，菜单随线的删除关闭靠已有的 `tree.GetHelper().LinkRemoved`（七家各订一次）。
 - **悬停外观**归宿主/demo：订那条线自己的 `Input.PointerEntered` / `PointerExited`；Core 无 `ILinkHighlight`。
-- **滚轮**：平台滚动容器不许滚画布，适配器拦下、路由再裁决；无人 `PreventDefault` 时执行平台同一步长的默认竖滚（WPF 一格 48 = 3 行 × 16；Avalonia 一格 50）。订阅方置 `PreventDefault` 后经 `WorkflowInput.Scroller`（`IWorkflowSurfaceScroller`，收滚轮增量）决定往哪滚；Shift+滚轮横滚是宿主订阅（读事件自带的 `Modifiers`），七家 Trimmed 与 Full Demo 同一段逻辑。`DeltaY` 正 = 远离用户，`DeltaX` 正 = 向右（`ScrollBy` 同号）；demo 的 `Shift+竖滚` 需自行取反。WPF/Jalium 事件无横轴分量，Avalonia 默认滚 `ScrollBy(0, …)`，Razor 有 JS/C# 两处取反。
+- **滚轮**：平台滚动容器不许滚画布，适配器拦下、路由再裁决；无人 `PreventDefault` 时执行平台同一步长的默认竖滚（WPF 一格 48 = 3 行 × 16；Avalonia 一格 50）。订阅方置 `PreventDefault` 后经 `WorkflowInput.Scroller`（`IWorkflowSurfaceScroller`，收滚轮增量）决定往哪滚；Shift+滚轮横滚是宿主订阅（读事件自带的 `Modifiers`），七家 Trimmed 与 Full Demo 同一段逻辑。`DeltaY` 正 = 远离用户，`DeltaX` 正 = 向右（`ScrollBy` 同号）；demo 的 `Shift+竖滚` 需自行取反。WPF/Jalium 事件无横轴分量，Avalonia 默认滚 `ScrollBy(0, …)`；Razor 在 JS 用 `wheelPixels` 归一步长，并在调用 `RequestWheelScroll` 时把 `deltaY` 取反为「远离用户为正」（`deltaX` 不取反）；C# `RequestWheelScroll` 返回 `WorkflowWheelScrollResult`（含默认滚动帧），主机 Shift+滚轮经 `Scroller.ScrollBy` 接管。
 - **绝对定位**：`node/slot/link.Locate()`（`WorkflowNavigationEx`）只按模型换算画布局部点（节点矩形中心 / 父节点矩形中心 / 两端节点矩形中心中点），经 `WorkflowInput.Navigator.CenterOn` 滚动，不改缩放；目标越界时按差额延展画布（`WorkflowSurfaceMath.ClampScrollOffset`）。没有表面时返回 `false`。
 - 节点/Tree/Slot/Link 命令分别在 `INodeComponent` / `ITreeComponent` / `ISlotComponent` / `ILinkComponent`；所有组件都有 `CloseCommand`。
 
@@ -280,7 +285,7 @@ WorkflowLayoutProblemBuilder.Build(tree, options)      ← 唯一读模型的一
 违反下面任何一条，通常**不报错**，只是静默行为错。
 
 1. **一次变更只能入栈一次。** 每个改模型的动作必须恰好经过一个 `Submit`。`SetSelector` 内部自己提交了一个 undo pair（`SelectorEx/SlotEnumerator.cs` 的 `SetSelector` 里那次 `tree.GetHelper().Submit(...)`），再包一层 `Submit` 就是两层栈项、Ctrl+Z 语义崩坏。`SetEnumSlotCollection` 的文档也写明不要外包 `Submit`。
-2. **`Move` / `SetAnchor` / `SetSize` 按设计不入栈**（`StandardEx/WorkflowNodeEx.cs` 的 `StandardSetAnchor` / `StandardSetSize` / `StandardMove`）；需要可撤销就由用户提供 `IActionPair` 走 `tree.GetHelper().Submit(...)`，或订 `INodeEvents` 的 `Moving/Moved` 自己记账。后果：把 Ctrl+Z 接到 `UndoCommand` 后，拖完节点按 Ctrl+Z 撤的是**更早的一次结构改动**，不是那次拖动。
+2. **`Move` / `SetAnchor` / `SetSize` 的直接调用不入栈**（`StandardEx/WorkflowNodeEx.cs` 的 `StandardSetAnchor` / `StandardSetSize` / `StandardMove`）；指针拖动由 `StandardEx/NodeMoveGesture.cs`（单节点：各适配器 `WorkflowNodeDragBehavior`）或共享 `NodeSelectionViewModel`（组拖动）在手势结束/取消/卸载时比较最终世界锚点并提交一个 `ActionPair`，零位移不提交。程序化调用仍需调用方自己 `Submit` 或订 `Moving/Moved`。
 3. **`Anchor` / `Size` 的 getter 是折叠值**（见 §二）。修改走 setter，setter 存世界原值。
    对外的读数也必须是世界值：`ListNodes` / `GetNodeDetail` 等把节点几何报给宿主/模型的地方乘回 `Layout.Scale`（见 [`AI/architecture.md`](../AI/architecture.md) §七·七）。
 4. **`WorkflowGuard.Fail` 在 Release 里是彻底的空操作**。它是 `[Conditional("DEBUG")]`（`WorkflowGuard.cs` 的 `Fail`），连同消息参数一起被编译掉：`StandardSetChannel` 在 slot 没挂到树上时 `return`（`StandardEx/WorkflowSlotEx.cs` 的 `StandardSetChannel` 开头 `if (component.Parent?.Parent is null)` 那一支）——Debug 抛异常，Release 静默不做事。它不是运行时防御。
@@ -327,7 +332,7 @@ Src/Adapters/VeloxDev.*/       七家 GUI 适配器
 | 拖拽中的预览连线用什么类型 | `TreeHelper<T>.CreateVirtualLink`（同文件，默认 `LinkDefaultViewModel` + 两个 `SlotDefaultViewModel`；容器树经 `ITreeScopeHandler.CreateVirtualLink`）；`TreeHelper.Install` 每次安装都重设 `tree.VirtualLink`，容器树在 graph root 变化时重建 |
 | 连接的容量/自动清理规则 | `Interfaces/WorkflowSystem/Enums/SlotChannel.cs` 的 `SlotChannel` + `StandardEx/WorkflowTreeEx.cs` 的 `ShouldCleanupConnections` |
 | slot 的状态位怎么算 | `StandardEx/WorkflowSlotEx.cs` 的 `StandardUpdateState`（由 `Targets.Count`/`Sources.Count` 推导） |
-| 改通道时旧连接怎么清 | `StandardEx/WorkflowSlotEx.cs` 的 `StandardSetChannel`（按**旧**通道的位决定删哪些） |
+| 改通道时旧连接怎么清 | `StandardEx/WorkflowSlotEx.cs` 的 `StandardSetChannel`（按**新**通道缺少的方向位收集旧连接；无断线不入栈，有断线与通道变更合成一个 `ActionPair`） |
 | 图怎么被编成计划 | `CompilerEx/Compile/CompilerViewModel.Plan.cs`（入口与发射）与 `CompilerViewModel.Reverse.cs`（逆向锥） |
 | 运行期怎么走 | `WorkflowEngine.RunAsync`（或 `RuntimeEngine.RunAsync`）→ `IPlanExecutor`（`GeneralGraphExecutor`）→ `DefaultNodeDriver.DriveAsync`；`WorkflowEngine` 持有无状态 `RuntimeEngine`，宿主无需自己 new |
 | 重定向 / 重试语义 | `CompilerEx/Runtime/Plan/GeneralGraphExecutor.cs` 的 `ApplyRedirectAsync`；入口信号 `Interfaces/WorkflowSystem/Signals/Results/ResolveRedirectSignal.cs` |

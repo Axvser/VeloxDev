@@ -60,7 +60,12 @@ public sealed class ViewContainer : IViewContainer<Layout, View, IWorkflowCompon
     }
 
     /// <inheritdoc />
-    public void SetZOrder(View view, int zIndex) => view.ZIndex = zIndex;
+    public void SetZOrder(View view, int zIndex)
+    {
+        // 池化回收把 ZIndex 置为 -100；激活时只在当前层级低于基础层时恢复，
+        // 不覆盖宿主选中视觉已经抬到选框 blocker 之上的层级。
+        if (view.ZIndex <= zIndex) view.ZIndex = zIndex;
+    }
 
     /// <inheritdoc />
     public void Destroy(Layout host, View view)

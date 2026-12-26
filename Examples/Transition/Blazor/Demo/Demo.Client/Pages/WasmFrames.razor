@@ -1,0 +1,252 @@
+@page "/wasm-frames"
+@rendermode InteractiveWebAssembly
+@using System.ComponentModel
+@using System.Diagnostics
+@using System.Globalization
+@using VeloxDev.TimeLine
+@using VeloxDev.TransitionSystem
+@using VeloxDev.WebAssembly
+@implements IDisposable
+
+<PageTitle>WASM frames</PageTitle>
+
+<h1>WASM frames</h1>
+
+<p>WebAssemblyCore attached: @(WebAssemblyCore.IsAttached ? "yes" : "no")</p>
+
+<button class="btn btn-primary" data-at="wasm.frames.start" @onclick="StartAsync" disabled="@_running">Run frame probe</button>
+
+<div data-at="wasm.frames.x">@_target.X.ToString("0.0", CultureInfo.InvariantCulture)</div>
+
+<div data-at="wasm.frames.payload" style="display:none">@_payload</div>
+
+@code {
+    private const double Travel = 200d;
+    private static readonly TimeSpan ProbeDuration = TimeSpan.FromMilliseconds(1500);
+
+    private readonly ProbeBox _target = new();
+    private string _payload = "seq=0;done=0";
+    private bool _running;
+    private long _sequence;
+    private Transition<ProbeBox>? _current;
+    private readonly List<object> _keepAlive = new();
+    private PollingHandler? _handler;
+
+    protected override void OnInitialized()
+    {
+        _target.PropertyChanged += (_, _) => _ = InvokeAsync(StateHasChanged);
+    }
+
+    private async Task StartAsync()
+    {
+        if (_running) return;
+
+        _running = true;
+        var sequence = ++_sequence;
+        _payload = string.Create(
+            CultureInfo.InvariantCulture,
+            $"seq={sequence};done=0;attached={(WebAssemblyCore.IsAttached ? 1 : 0)}");
+        StateHasChanged();
+
+        try
+        {
+            var timers = await ProbeTimerAsync();
+            var tick60 = await ProbeTicksAsync(60);
+            var tick30 = await ProbeTicksAsync(30);
+            var tick10 = await ProbeTicksAsync(10);
+            var at60 = await ProbeTransitionAsync(60);
+            var at30 = await ProbeTransitionAsync(30);
+            _payload = string.Create(
+                CultureInfo.InvariantCulture,
+                $"seq={sequence};done=1;attached={(WebAssemblyCore.IsAttached ? 1 : 0)};" +
+                $"timer=[{timers}];" +
+                $"tick60=[{tick60}];tick30=[{tick30}];tick10=[{tick10}];" +
+                $"fps60=[{at60}];fps30=[{at30}]");
+        }
+        catch (Exception exception)
+        {
+            _payload = string.Create(
+                CultureInfo.InvariantCulture,
+                $"seq={sequence};done=1;error={exception.GetType().Name}:{exception.Message}");
+        }
+        finally
+        {
+            _running = false;
+            _keepAlive.Clear();
+            _handler = null;
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    // 对照组：同样的 16ms 间隔走 System.Threading.Timer（浏览器 WASM 上 PreciseTimerWait 的回退路径）。
+    private static async Task<string> ProbeTimerAsync()
+    {
+        var stamps = new List<long>(256);
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var timer = new System.Threading.Timer(_ =>
+        {
+            stamps.Add(Stopwatch.GetTimestamp());
+            if (stamps.Count >= 1 && Stopwatch.GetElapsedTime(stamps[0]).TotalMilliseconds >= ProbeDuration.TotalMilliseconds)
+            {
+                completion.TrySetResult(true);
+            }
+        }, null, TimeSpan.Zero, TimeSpan.FromMilliseconds(16));
+
+        await completion.Task;
+        timer.Change(Timeout.Infinite, Timeout.Infinite);
+        return Summary(stamps, 16);
+    }
+
+    // TickManager channel 探针：同一 channel 的 Update 与 FixedUpdate 两条异步泵共用 PreciseTimerWait，
+    // 附着 WebAssemblyCore 后两者都应落在 rAF 回调上。
+    private static async Task<string> ProbeTicksAsync(int fps)
+    {
+        var channel = "wasm-frames-" + fps.ToString(CultureInfo.InvariantCulture);
+        var probe = new TickProbe();
+
+        TickManager.SetTargetFPS(fps, channel);
+        TickManager.RegisterBehaviour(probe, channel);
+        TickManager.Start(channel);
+        await Task.Delay(1500);
+        TickManager.UnregisterBehaviour(probe, channel);
+        await Task.Delay(150);
+        await TickManager.StopAsync(channel);
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"update=[{Summary(probe.Updates, fps)}];fixed=[{Summary(probe.FixedUpdates, 16)}]");
+    }
+
+    private async Task<string> ProbeTransitionAsync(int fps)
+    {
+        Transition.Exit(_target, IncludeMutual: true, IncludeNoMutual: true);
+        _target.X = 0d;
+
+        var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stamps = new List<long>(256);
+        var handler = new PollingHandler(fps, stamps, completion);
+        _handler = handler;
+        _keepAlive.Add(handler);
+
+        var effect = new TransitionEffect
+        {
+            Duration = ProbeDuration,
+            FPS = fps,
+        };
+
+        // WeakDelegate 只弱引用委托对象本身：处理器必须由组件字段或列表强引用住。
+        effect.Update += handler.OnUpdate;
+        effect.Finally += handler.OnFinally;
+        effect.Error += handler.OnError;
+
+        _current = Transition<ProbeBox>.Create()
+            .Property(b => b.X, Travel)
+            .Effect(effect);
+
+        _current.Execute(_target);
+        return await completion.Task;
+    }
+
+    private static string Summary(List<long> stamps, int fps)
+    {
+        var count = stamps.Count;
+        if (count < 2)
+        {
+            return string.Create(
+                CultureInfo.InvariantCulture, $"fps={fps};frames={count};error=too_few");
+        }
+
+        var frequency = Stopwatch.Frequency;
+        double sum = 0d, sumSquares = 0d, min = double.MaxValue, max = 0d;
+        for (var i = 1; i < count; i++)
+        {
+            var intervalMs = (stamps[i] - stamps[i - 1]) * 1000.0 / frequency;
+            sum += intervalMs;
+            sumSquares += intervalMs * intervalMs;
+            if (intervalMs < min) min = intervalMs;
+            if (intervalMs > max) max = intervalMs;
+        }
+
+        var intervals = count - 1;
+        var mean = sum / intervals;
+        var sd = Math.Sqrt(Math.Max(0d, sumSquares / intervals - mean * mean));
+        var spanMs = (stamps[count - 1] - stamps[0]) * 1000.0 / frequency;
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"fps={fps};frames={count};spanMs={spanMs:0.0};meanMs={mean:0.00};sdMs={sd:0.00};minMs={min:0.00};maxMs={max:0.00};rate={1000.0 * intervals / spanMs:0.00}");
+    }
+
+    public void Dispose()
+    {
+        Transition.Exit(_target, IncludeMutual: true, IncludeNoMutual: true);
+    }
+
+    private sealed class TickProbe : ITickable
+    {
+        internal readonly List<long> Updates = new(256);
+        internal readonly List<long> FixedUpdates = new(256);
+
+        public void InitializeTickable() { }
+
+        public void CloseTickable() { }
+
+        public void InvokeAwake() { }
+
+        public void InvokeStart() { }
+
+        public void InvokeUpdate(FrameEventArgs e) => Updates.Add(Stopwatch.GetTimestamp());
+
+        public void InvokeLateUpdate(FrameEventArgs e) { }
+
+        public void InvokeFixedUpdate(FrameEventArgs e) => FixedUpdates.Add(Stopwatch.GetTimestamp());
+    }
+
+    private sealed class ProbeBox : INotifyPropertyChanged
+    {
+        private double _x;
+
+        public double X
+        {
+            get => _x;
+            set
+            {
+                _x = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(X)));
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
+
+    private sealed class PollingHandler
+    {
+        private readonly int _fps;
+        private readonly List<long> _stamps;
+        private readonly TaskCompletionSource<string> _completion;
+
+        internal PollingHandler(int fps, List<long> stamps, TaskCompletionSource<string> completion)
+        {
+            _fps = fps;
+            _stamps = stamps;
+            _completion = completion;
+        }
+
+        internal void OnUpdate(object? sender, TransitionEventArgs e)
+        {
+            _stamps.Add(Stopwatch.GetTimestamp());
+        }
+
+        internal void OnFinally(object? sender, TransitionEventArgs e)
+        {
+            _completion.TrySetResult(Summary(_stamps, _fps));
+        }
+
+        internal void OnError(object? sender, TransitionEventArgs<ErrorStage, Exception> e)
+        {
+            _completion.TrySetResult(string.Create(
+                CultureInfo.InvariantCulture, $"fps={_fps};error={e.Stage}:{e.Value?.Message}"));
+        }
+    }
+}

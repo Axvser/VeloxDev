@@ -495,11 +495,11 @@
                                        head of the title row) and, when it has one, the status capsule it reads live. *@
                                     @if (tree.NodeSelection.IsFrameVisible)
                                     {
-                                        <div class="wf-selection-frame"
+                                        <div class="wf-selection-frame" data-veloxdev-selection-frame="true"
                                              style="left:@Num(tree.NodeSelection.FrameLeft)px;top:@Num(tree.NodeSelection.FrameTop)px;width:@Num(tree.NodeSelection.FrameWidth)px;height:@Num(tree.NodeSelection.FrameHeight)px;"></div>
-                                        @* Blocks links and empty canvas under the persistent frame; node cards stay
-                                           above this layer and non-selected ones are pointer-events:none. *@
-                                        <div class="wf-selection-frame-blocker"
+                                        @* Covers the frame rectangle above non-selected content and below selected
+                                           node wrappers (z-index 5000+); the frame border sits at 6000. *@
+                                        <div class="wf-selection-frame-blocker" data-veloxdev-selection-frame="true" data-veloxdev-group-drag="true"
                                              style="left:@Num(tree.NodeSelection.FrameLeft)px;top:@Num(tree.NodeSelection.FrameTop)px;width:@Num(tree.NodeSelection.FrameWidth)px;height:@Num(tree.NodeSelection.FrameHeight)px;"></div>
                                     }
                                     @if (tree.NodeSelection.IsMarqueeVisible)
@@ -817,8 +817,8 @@
         </div>
         <div class="wf-status-spacer"></div>
         <div class="wf-status-right">
-            <span class="wf-status-item">可见 @(tree?.VisibleElementText ?? "0")</span>
-            <span class="wf-status-item">@ZoomText</span>
+            <span class="wf-status-item">可见 <StatusVisibleText Tree="@tree" /></span>
+            <span class="wf-status-item"><StatusZoomText Layout="@(tree?.Layout)" /></span>
             <span class="wf-status-item wf-status-hint">Ctrl+滚轮缩放</span>
         </div>
     </div>

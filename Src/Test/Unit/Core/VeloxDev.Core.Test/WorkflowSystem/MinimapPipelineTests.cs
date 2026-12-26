@@ -142,6 +142,56 @@ public sealed class MinimapPipelineTests
     }
 
     [TestMethod]
+    public void SelectionFrameMapsPaddedGroupBoundsAndTracksSelectionChanges()
+    {
+        var tree = new TreeDefaultViewModel();
+        var first = new NodeDefaultViewModel { Anchor = new Anchor(40, 40, 0), Size = new Size(160, 90) };
+        var second = new NodeDefaultViewModel { Anchor = new Anchor(320, 40, 0), Size = new Size(160, 90) };
+        tree.GetHelper().CreateNode(first);
+        tree.GetHelper().CreateNode(second);
+        var selection = WorkflowSelection.For(tree);
+
+        using var scene = new Scene(tree);
+        scene.Pipeline.Refresh();
+        var initial = scene.Pipeline.DrawContext!;
+        Assert.IsFalse(initial.HasSelectionFrame);
+        Assert.IsTrue(initial.SelectionBounds.IsEmpty);
+
+        selection.Set(new[] { first, second });
+        Assert.IsTrue(scene.Pipeline.IsDirty, "selection membership must invalidate the minimap");
+        scene.Pipeline.Refresh();
+        var context = scene.Pipeline.DrawContext!;
+        Assert.AreSame(initial, context, "a selection-only change keeps the node mapping context");
+        Assert.IsTrue(context.HasSelectionFrame);
+        Assert.AreEqual(28d, context.SelectionBounds.Left, 1e-9);
+        Assert.AreEqual(28d, context.SelectionBounds.Top, 1e-9);
+        Assert.AreEqual(464d, context.SelectionBounds.Width, 1e-9);
+        Assert.AreEqual(114d, context.SelectionBounds.Height, 1e-9);
+        var (mx, my, mw, mh) = WorkflowSurfaceMath.MinimapViewportRect(
+            context.OriginX, context.OriginY, context.Scale,
+            context.SelectionBounds.Left, context.SelectionBounds.Top,
+            context.SelectionBounds.Width, context.SelectionBounds.Height,
+            context.ContentBounds.Left, context.ContentBounds.Top,
+            context.MinimapWidth, context.MinimapHeight, 1d);
+        Assert.AreEqual(mx, context.MappedSelection.Left, 1e-9);
+        Assert.AreEqual(my, context.MappedSelection.Top, 1e-9);
+        Assert.AreEqual(mw, context.MappedSelection.Width, 1e-9);
+        Assert.AreEqual(mh, context.MappedSelection.Height, 1e-9);
+
+        selection.Set(new[] { first });
+        scene.Pipeline.Refresh();
+        Assert.IsFalse(context.HasSelectionFrame, "one node is active selection but hides the group frame");
+
+        selection.Set(new[] { first, second });
+        scene.Pipeline.Refresh();
+        first.Anchor = new Anchor(60, 40, 0);
+        Assert.IsTrue(scene.Pipeline.IsDirty, "moving a selected node refreshes the selection frame");
+        scene.Pipeline.Refresh();
+        Assert.AreEqual(48d, context.SelectionBounds.Left, 1e-9);
+        Assert.IsTrue(context.HasSelectionFrame);
+    }
+
+    [TestMethod]
     public void PlacementClampsToTheAvailableCorner()
     {
         var tree = new StubTree();
@@ -463,7 +513,7 @@ public sealed class MinimapPipelineTests
 
     private sealed class Scene : IDisposable
     {
-        public Scene(StubTree tree)
+        public Scene(ITreeComponent tree)
         {
             Renderer = new FakeRenderer();
             Viewport = new FakeViewport();

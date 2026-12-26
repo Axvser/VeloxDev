@@ -19,15 +19,15 @@
 
 ## 小地图
 
-- 只有节点几何、指标或树变化才 `Invalidate()`；滚动偏移与视口尺寸用 `InvalidateViewport()`，就地改写同一个 `MinimapDrawContext`（每帧零分配；60 帧刷新零分配）。
+- 只有节点几何、指标或树变化才 `Invalidate()`；滚动偏移与视口尺寸用 `InvalidateViewport()`，选区成员或选中节点几何变化用 `selectionDirty` 原地改写同一个 `MinimapDrawContext`（`ApplySelection`），不重建节点缓存；三路径共享上下文，热路径每帧零分配。
 - 单个节点的 `Anchor`/`Size` 变化用 `InvalidateNode(node)`：只重算该节点的缓存项；内容包围盒变了才退化完整重建。回归测试：`MinimapPipelineTests.SingleNodeChangeUpdatesOneEntryWithoutRebuildingTheContext`。
 - 适配器把 `ScrollOffsetX/Y`、`ContentOffsetX/Y`、`ViewportWidth/Height` 路由到 `InvalidateViewport()`；节点属性变化走 `InvalidateNode`，不整张 `Invalidate()`。
 - `InvalidateNode`/`InvalidateViewport` 就地改写映射数组；按 `MappedNodes` 列表引用缓存图层的适配器改用几何指纹（WPF/WinUI 这样做）。
-- Razor 的 `MinimapNodeLayer` 按 node id 一次渲染，位置走 `setMinimapNodeRect`/`applyMinimapNodeRects`；不在 16 ms throttle 里 foreach `MappedNodes`。
+- Razor 的 `MinimapNodeLayer` 按 node id 在挂载/层重建或 `Fill`/`RadiusCss` 变化时渲染，位置走 `setMinimapNodeRect`/`applyMinimapNodeRects`；不在 16 ms throttle 里 foreach `MappedNodes`。
 
 ## 表面刷新
 
-- 各家的 `WorkflowSurfaceBehavior.Refresh` 跑在滚动 tick 上：缓存具名部件、复用 Transform/restore host/回调、偏移未变就早退。
+- 除 Razor 外的六家 `WorkflowSurfaceBehavior.Refresh` 跑在滚动 tick 上：缓存具名部件、复用 Transform/restore host/回调、偏移未变就早退（Razor 见下）。
 - headed pipeline 只驱动 `ViewPool`，不挂 surface / minimap / overlay；这些路径用专门 probe 测，不能拿 pipeline 数字判断。
 
 ## 过渡 / 输入
@@ -44,7 +44,7 @@
 
 - WinForms：`WorkflowSlotLayoutBehavior` 的 `LayoutUpdated` 订阅必须随视图 dispose（`IVisualHostBehavior`）；相机复用 `Matrix`，world bounds 缓存后按 `Anchor`/`Size` O(1) 扩展；hover 用 realized-link registry + 编译属性访问；BrushSampler 用两只 owned brush 交替；`WorkflowEvents` 只挂有 sink 的视图且随 dispose 释放；HUD 用六条固定缓冲，只重写输入变化的行。
 - MAUI：连线 overlay 按 link 端点缓存 `LinkCurve`；`ViewLinkLayer` 实现 `IViewLinkLayerRenderMode`；`UIThreadInspector` 的 `IsAlive` memo 哨兵必须是 `-AliveCacheMilliseconds`（`long.MinValue` 会让首读溢出并永远返回 false，静默丢弃所有过渡帧）；Win2D 侧缓存 `PathF`/`CanvasGeometry` 并把 `StrokeLineCap`/dash 提出 per-link 循环。
-- Razor：`WorkflowSurfaceBehavior.ShouldRender` 只在结构变化时渲染；节点 `Anchor` 由 JS 处理；`Size` 走 `setNodeSize`，不请求 surface 渲染；`NodeZoomGeometry` 用可见节点并发投影，投影为空才回退全树；minimap 节点层由 `MinimapNodeLayer` 一次渲染、JS 更新位置。
+- Razor：`WorkflowSurfaceBehavior.ShouldRender` 只在结构变化时渲染；节点 `Anchor` 由帧/JS 处理，`Size` 走 `setNodeSize`；缩放帧由 `WorkflowSurfaceFrameBuilder` 组全部节点与连线一次下发；minimap 节点层由 `MinimapNodeLayer` 渲染、JS 更新属性，滚动只刷新视口块。
 - Jalium：link view 复用 `Point[]`/`PathGeometry`/brush/pen；`ContextMenu.Closed` 每个菜单只订一次；`s_owners` 在 detach 时移除；pointer 路由复用 handle/anchor 并使用池化 args；`Modifiers()` 用按位测试；zoom 的 `SyncNow` 对跟踪 `Node.Size` 的模板走 stamp 检查。池化回收的 `ItemsSource` 释放与批次宿主的弱引用见 `adapters/jalium.md` 坑 5。
 - WPF：渐变 brush 的 `RenderTargetBitmap`/`ImageBrush` 按 sampler 复用；minimap 节点层用几何指纹而不是 `MappedNodes` 引用。
 - Avalonia：`BoxShadowsSampler` 按属性复用 List；祖先遍历用 `GetVisualParent()` 循环；指针路由用池化 args；`Modifiers()` 用按位测试而不是 `Enum.HasFlag`。

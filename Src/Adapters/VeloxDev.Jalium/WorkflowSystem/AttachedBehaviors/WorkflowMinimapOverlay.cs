@@ -152,6 +152,17 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
     public static readonly DependencyProperty ViewportStrokeThicknessProperty = DependencyProperty.Register(
         nameof(ViewportStrokeThickness), typeof(double), typeof(WorkflowMinimapOverlay), new PropertyMetadata(1d, OnVisualChanged));
 
+    public static readonly DependencyProperty SelectionFillProperty = DependencyProperty.Register(
+        nameof(SelectionFill), typeof(Brush), typeof(WorkflowMinimapOverlay),
+        new PropertyMetadata(new SolidColorBrush(Color.FromArgb(0x14, 0x4F, 0xC1, 0xFF)), OnVisualChanged));
+
+    public static readonly DependencyProperty SelectionStrokeProperty = DependencyProperty.Register(
+        nameof(SelectionStroke), typeof(Brush), typeof(WorkflowMinimapOverlay),
+        new PropertyMetadata(new SolidColorBrush(Color.FromArgb(0xCC, 0x4F, 0xC1, 0xFF)), OnVisualChanged));
+
+    public static readonly DependencyProperty SelectionStrokeThicknessProperty = DependencyProperty.Register(
+        nameof(SelectionStrokeThickness), typeof(double), typeof(WorkflowMinimapOverlay), new PropertyMetadata(1.5, OnVisualChanged));
+
     /// <summary>The minimap's desired width.</summary>
     public double MinimapWidth { get => Read(MinimapWidthProperty, 200d); set => SetValue(MinimapWidthProperty, value); }
 
@@ -190,6 +201,9 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
 
     /// <summary>The viewport rectangle's outline width.</summary>
     public double ViewportStrokeThickness { get => Read(ViewportStrokeThicknessProperty, 1d); set => SetValue(ViewportStrokeThicknessProperty, value); }
+    public Brush? SelectionFill { get => GetValue(SelectionFillProperty) as Brush; set => SetValue(SelectionFillProperty, value); }
+    public Brush? SelectionStroke { get => GetValue(SelectionStrokeProperty) as Brush; set => SetValue(SelectionStrokeProperty, value); }
+    public double SelectionStrokeThickness { get => Read(SelectionStrokeThicknessProperty, 1.5d); set => SetValue(SelectionStrokeThicknessProperty, value); }
 
     /// <summary>
     /// The name of the <see cref="ScrollViewer"/> the minimap pans, resolved in the template's name scope.
@@ -496,11 +510,24 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
                 ViewportStrokeThickness > 0 ? GetPen(ref _viewportPen, ViewportStroke, ViewportStrokeThickness) : null,
                 new Rect(offsetX + vp.Left, offsetY + vp.Top, vp.Width, vp.Height));
         }
+
+        if (context.HasSelectionFrame && !context.MappedSelection.IsEmpty)
+        {
+            var selection = context.MappedSelection;
+            dc.DrawRoundedRectangle(
+                SelectionFill,
+                SelectionStroke is not null && SelectionStrokeThickness > 0
+                    ? GetPen(ref _selectionPen, SelectionStroke, SelectionStrokeThickness)
+                    : null,
+                new Rect(offsetX + selection.Left, offsetY + selection.Top, selection.Width, selection.Height),
+                context.NodeCornerRadius, context.NodeCornerRadius);
+        }
     }
 
     // 描边画笔按画刷引用与线宽缓存：小地图每帧重画，但配色只在属性变化时换，不应每帧新建两支 Pen。
     private Pen? _borderPen;
     private Pen? _viewportPen;
+    private Pen? _selectionPen;
 
     private static Pen GetPen(ref Pen? cache, Brush brush, double thickness)
     {

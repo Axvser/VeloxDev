@@ -117,6 +117,18 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
         DependencyProperty.Register(nameof(ViewportStrokeThickness), typeof(double), typeof(WorkflowMinimapOverlay),
             new PropertyMetadata(1.5, OnPropChanged));
 
+    public static readonly DependencyProperty SelectionFillProperty =
+        DependencyProperty.Register(nameof(SelectionFill), typeof(Brush), typeof(WorkflowMinimapOverlay),
+            new PropertyMetadata(new SolidColorBrush(Color.FromArgb(0x14, 0x4F, 0xC1, 0xFF)), OnPropChanged));
+
+    public static readonly DependencyProperty SelectionStrokeProperty =
+        DependencyProperty.Register(nameof(SelectionStroke), typeof(Brush), typeof(WorkflowMinimapOverlay),
+            new PropertyMetadata(new SolidColorBrush(Color.FromArgb(0xCC, 0x4F, 0xC1, 0xFF)), OnPropChanged));
+
+    public static readonly DependencyProperty SelectionStrokeThicknessProperty =
+        DependencyProperty.Register(nameof(SelectionStrokeThickness), typeof(double), typeof(WorkflowMinimapOverlay),
+            new PropertyMetadata(1.5, OnPropChanged));
+
     public static readonly DependencyProperty MinimapCornerRadiusProperty =
         DependencyProperty.Register(nameof(MinimapCornerRadius), typeof(double), typeof(WorkflowMinimapOverlay),
             new PropertyMetadata(4.0, OnPropChanged));
@@ -170,6 +182,9 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
     public Brush? ViewportStroke { get => (Brush?)GetValue(ViewportStrokeProperty); set => SetValue(ViewportStrokeProperty, value); }
     public Brush? ViewportFill { get => (Brush?)GetValue(ViewportFillProperty); set => SetValue(ViewportFillProperty, value); }
     public double ViewportStrokeThickness { get => (double)GetValue(ViewportStrokeThicknessProperty); set => SetValue(ViewportStrokeThicknessProperty, value); }
+    public Brush? SelectionFill { get => (Brush?)GetValue(SelectionFillProperty); set => SetValue(SelectionFillProperty, value); }
+    public Brush? SelectionStroke { get => (Brush?)GetValue(SelectionStrokeProperty); set => SetValue(SelectionStrokeProperty, value); }
+    public double SelectionStrokeThickness { get => (double)GetValue(SelectionStrokeThicknessProperty); set => SetValue(SelectionStrokeThicknessProperty, value); }
     public double MinimapCornerRadius { get => (double)GetValue(MinimapCornerRadiusProperty); set => SetValue(MinimapCornerRadiusProperty, value); }
     public double MinimapBorderThickness { get => (double)GetValue(MinimapBorderThicknessProperty); set => SetValue(MinimapBorderThicknessProperty, value); }
     public double NodeCornerRadius { get => (double)GetValue(NodeCornerRadiusProperty); set => SetValue(NodeCornerRadiusProperty, value); }
@@ -187,6 +202,7 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
     // 形状池
     private readonly List<Rectangle> _nodeRects = [];
     private Rectangle? _viewportRect;
+    private Rectangle? _selectionRect;
     private Rectangle? _bgRect;
     private Rectangle? _borderRect;
 
@@ -537,6 +553,7 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
         {
             foreach (var r in _nodeRects) r.Visibility = Visibility.Collapsed;
             _viewportRect?.Visibility = Visibility.Collapsed;
+            _selectionRect?.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -598,6 +615,29 @@ public class WorkflowMinimapOverlay : Canvas, IWorkflowMinimapOverlay
         else
         {
             _viewportRect?.Visibility = Visibility.Collapsed;
+        }
+
+        if (context.HasSelectionFrame && !context.MappedSelection.IsEmpty)
+        {
+            if (_selectionRect is null)
+            {
+                _selectionRect = new Rectangle();
+                Children.Add(_selectionRect);
+            }
+            var selection = context.MappedSelection;
+            SetLeft(_selectionRect, offsetX + selection.Left);
+            SetTop(_selectionRect, offsetY + selection.Top);
+            _selectionRect.Width = selection.Width;
+            _selectionRect.Height = selection.Height;
+            _selectionRect.Fill = SelectionFill;
+            _selectionRect.Stroke = SelectionStroke;
+            _selectionRect.StrokeThickness = SelectionStrokeThickness;
+            _selectionRect.RadiusX = _selectionRect.RadiusY = context.NodeCornerRadius;
+            _selectionRect.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _selectionRect?.Visibility = Visibility.Collapsed;
         }
     }
 

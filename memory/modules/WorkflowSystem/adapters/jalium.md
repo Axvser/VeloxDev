@@ -1,4 +1,4 @@
-﻿# WorkflowSystem — Jalium
+# WorkflowSystem — Jalium
 
 > **基准：WPF**：类名、附着属性名、模板形态、装配方式逐项照 WPF；只有实测走不通的地方才不同，且每处带当场量到的依据。
 > 契约、七角色与注册位置见 [../extension.md](../extension.md) §3.9 / §4.3；本家用法见 `skills/veloxdev-create-workflow/references/practices/gui/jalium.md`。
@@ -172,7 +172,7 @@
 
 ## 五、非 Trimmed demo 的落点
 
-**`Examples/Workflow/Jalium/` 与适配器的耦合面只有小地图一个类**：它只派生适配器的一个类型（`Views/Workflow/Minimap.cs` 的 `Minimap : WorkflowMinimapOverlay`）；`NodeEditorSurface`（`Canvas, IWorkflowSurfaceNavigator`）/ `NodeViewBase` / `NodePorts` / `PortGlyph` / `NodeChrome` 都是它自己的自绘代码。
+**`Examples/Workflow/Jalium/` 与适配器的耦合面只有小地图一个类**：它只派生适配器的一个类型（`Views/Workflow/Minimap.cs` 的 `Minimap : WorkflowMinimapOverlay`）；`NodeEditorSurface`（`Canvas, IWorkflowSurfaceNavigator, ISurfaceScrollHost`，`AttachInteraction` 把 `WorkflowInput.ScrollHost` 指向自身供组选越界管线使用）/ `NodeViewBase` / `NodePorts` / `PortGlyph` / `NodeChrome` 都是它自己的自绘代码。
 
 ## 六、这份文件没写的东西
 

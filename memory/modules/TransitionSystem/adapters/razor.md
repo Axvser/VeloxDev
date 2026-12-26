@@ -1,4 +1,4 @@
-﻿# TransitionSystem — Razor (Blazor) 适配器
+# TransitionSystem — Razor (Blazor) 适配器
 
 > 代码：`Src/Adapters/VeloxDev.Razor/TransitionSystem/`（项目名 `VeloxDev.Razor`，demo 目录叫
 > `Examples/Transition/Blazor/`）。
@@ -12,9 +12,9 @@
 | 成员 | 这家的实质内容 | 为什么 |
 |---|---|---|
 | `Interpolator` | 静态构造只注册 `string` 采样器 + `CreateScheduler` 判 `ITransitionEffect<NonPriority>` 后 `FindOrCreate`（`Interpolator.cs`） | 平台上可动画的载体是 CSS/属性字符串 |
-| `UIThreadInspector` | 线程归属 = **circuit 的** `SynchronizationContext`；存活 = 手动 `_isAppRunning`（`UIThreadInspector.cs`） | 一个进程多个 circuit，答案不是进程级的 |
+| `UIThreadInspector` | 线程归属 = **circuit 的** `SynchronizationContext`；WASM 上无上下文，`IsCurrentFor` 恒真；存活 = 手动 `_isAppRunning`（`UIThreadInspector.cs`） | 一个进程多个 circuit，答案不是进程级的；浏览器单线程无上下文 |
 | `Transition<T>` | 逐类型手写的 `Property` 重载表，无泛型 `Property<TValue>`（`Transition.cs`） | 用户能声明什么由这张表决定 |
-| `State` / `TransitionEffect` / `TransitionEffects` / `TransitionScheduler` / `TransitionInterpreter` | 空壳 / 空壳 / 预置三例 / 绑三型参 / **类体为空** | `NonPriority` 无优先级；`TransitionInterpreter` 的空类体就是核心决定（§二.2） |
+| `State` / `TransitionEffect` / `TransitionEffects` / `TransitionScheduler` / `TransitionInterpreter` | 空壳 / 空壳 / 预置三例 / 绑三型参 / `CreateFramePacer` 返回 `BrowserFrames.CreateFramePacer()`（Core.WebAssembly；未附着或非浏览器时 null） | `NonPriority` 无优先级；pacer 有无取决于宿主（§二.2） |
 
 `Transition<T>` 带 `where T : class`（`Transition.cs` 的声明）。`Transition.cs` 的手写重载表含 `int`、`string?`、`double`、`float`、`decimal`、`System.Drawing.*` 与 `System.Numerics.*`，**没有 `long`**，也没有泛型版。
 
@@ -28,13 +28,19 @@ Blazor Server 的 UI 元素是浏览器里的 DOM，服务端没有它的对象�
 
 `CaptureUIThread` 的显式调用只用于「第一次动画从后台线程（无 `SynchronizationContext`）启动」；`ThreadFor` 和它都会调 `EnsureCaptured`，首次在带 `SynchronizationContext` 的线程上触碰时自动记录 context 与线程 id。`NotifyShutdown()` 把 `_isAppRunning` 置 false。
 
-### 2.2 没有「渲染线程上的定时器」→ 全模块里只有这家没有 pacer
+### 2.2 没有「渲染线程上的定时器」：Server 无 pacer，WASM 用 rAF pacer
 
-Blazor 没有在渲染器自己线程上 tick 的定时器：服务端没有渲染器线程，渲染发生在浏览器。`TransitionInterpreter` 的类 XML 写死结论：`Deliberately without a frame pacer: Blazor has no timer that fires on the renderer's own thread.`（`TransitionInterpreter.cs`，类体为空）。其余六家都覆写 `CreateFramePacer`，只有 Razor 不覆写。
+Blazor Server 没有在渲染器自己线程上 tick 的定时器：服务端没有渲染器线程，渲染发生在浏览器。Server 上 `TransitionInterpreter.CreateFramePacer` 的 `BrowserFrames.CreateFramePacer()` 为 null，退回基类默认等待：`ArmNextFrame` → `ReusableTimerWait`（`PreciseTimerWait`）→ 服务端桌面 .NET 的 `Timing` 共享高分辨率调度器。`FrameWait` 刻意不还原 `SynchronizationContext`（`Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionInterpreter.cs` 的 `FrameWait` remarks），第一帧之后 `Update` / `LateUpdate` 在线程池线程上跑；属性写入经 `SamplerSet.Apply` → `UIThreadInspector.PostCore` → circuit 的 `context.Post`，一帧一次 dispatch。
 
-由此得到的链：基类 `CreateFramePacer` 默认返回 `null`（`Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionInterpreter.cs`）→ `ArmNextFrame` 走到 `(_wait ??= new ReusableTimerWait())`（同文件；`ReusableTimerWait : PreciseTimerWait`，实现见 `Timing/PreciseTimerWait.cs`）→ 桌面 .NET 走 `Timing` 的共享高分辨率调度器，WASM 上 `PreciseTimerScheduler.Create` 因 `OperatingSystem.IsBrowser()` 返回 `null`，走 `PreciseTimerWait` 的回退。而 `FrameWait` 刻意**不**还原 `SynchronizationContext`（同文件 `FrameWait` 的 remarks：「a loop started on a UI thread therefore drifts to a pool thread after its first frame unless the host supplied a pacer」）。
-
-结论：**这家第一帧之后 `Update` / `LateUpdate` 在线程池线程上跑。** 在这两个回调里碰渲染必须自己 `InvokeAsync`；属性写入经 `SamplerSet.Apply` → `UIThreadInspector.PostCore` → `context.Post`，一帧一次 dispatch —— 在这家这是默认路径，不是退化。
+WebAssembly（`OperatingSystem.IsBrowser()`）：
+- `BrowserFrames.AttachAsync(IJSRuntime)` 是 `VeloxDev.Core.WebAssembly` 的 `WebAssemblyCore.AttachAsync` 门面（`Src/Core/VeloxDev.Core.WebAssembly/Frames/BrowserFrames.cs`），必须在 `RunAsync` 前调；demo 的 `Examples/Workflow/Blazor/Demo/Demo.Client/Program.cs` 直接调用 `WebAssemblyCore.AttachAsync`。附着内容见 `VeloxDev.Core.WebAssembly/architecture.md`。
+- `BrowserFramePacer`（`Frames/BrowserFramePacer.cs`）：所有 pacer 共用 JS 一个 rAF 循环，循环只在有已武装 pacer 时开；JS 每帧调 `BrowserFrameDriver.OnFrame(timestamp)` 一次，C# 按帧时间戳判到期。等待基准是帧时间戳（画面边沿），`deadline = base + interval`，而 `interval` 是 `RunPassAsync` 传来的距绝对截止网格的剩余量——用回调时刻做基准会因采样/派发耗时系统性错过下一帧 vsync。还没收到过帧时由第一帧锚定。
+- 未附着时仍走 `PreciseTimerWait` 回退（WASM 上是 `System.Threading.Timer`）。
+- `UIThreadInspector` 在 `OperatingSystem.IsBrowser()` 时 `IsCurrentFor` 恒真：WASM 事件回调里 `SynchronizationContext.Current` 为 null、`ThreadFor` 得 `ThreadRef.None`；`IsCurrentFor` 必须返回真，`PostAsync` 才会执行 Awake；返回假时动画静默丢掉。
+- `BrowserFrameTimeSource`（`Src/Core/VeloxDev.Core.WebAssembly/Frames/BrowserFrameTimeSource.cs`）经 `TimerCore.RegisterTimeSource<ITimeSourceControl>` 替换默认源：底层仍是 `Stopwatch`，`visibilitychange` 隐藏时冻结戳并 `SetHostFeeding(false)`，恢复时扣除隐藏时长（`BrowserFrameClock`）；隐藏期间所有 `TimerCore.CreateTimeSource` 消费者（Transition / TickManager channel / DynamicTheme）位置不动、循环 park。
+- `TimerCore.RegisterTimerWaitScheduler(driver)`：附着后每个默认构造的 `PreciseTimerWait` 都换成 `BrowserTimerWait`（`Src/Core/VeloxDev.Core.WebAssembly/Frames/BrowserTimerWait.cs`，实现 `ITimerWait` + `IBrowserFrameWait`），与 `BrowserFramePacer` 共用同一个 rAF 循环和帧时间戳到期判定（首帧锚定、跳帧、续体里重装表）。消费者的异步泵（TickManager 的 Update / FixedUpdate 循环、Transition 的 `ReusableTimerWait` / 段间延时）因此也落在 rAF 回调上；取消由 `PreciseTimerWait` 的令牌注册立即放行，不等帧。`/wasm-frames` 探针的 `tick60/30/10` 段量这两条泵。
+- 浏览器演示页 `/wasm-frames`（`Examples/Transition/Blazor/Demo/Demo.Client/Pages/WasmFrames.razor`，`@rendermode InteractiveWebAssembly`）量 timer 回退与 rAF 60/30 FPS 的帧间隔。
+- `VeloxDev.Razor.csproj` 的 net10.0 档引用 `Microsoft.AspNetCore.Components.Web` 包而不是 `FrameworkReference Microsoft.AspNetCore.App`：后者会流进 `BlazorWebAssembly` 消费方，构建报 NETSDK1082。net6.0 档保留 FrameworkReference。
 
 ### 2.3 只有 `string` 采样器
 
@@ -59,7 +65,7 @@ Blazor 没有在渲染器自己线程上 tick 的定时器：服务端没有渲�
 ## 三、与其它六家的刻意背离
 
 1. **动画目标天然是 POCO，别家天然是 UI 元素。** 别家的 `InvalidateVisual` / `Invalidate()` 能直接挂在 `Transition` 的 `LateUpdate` 上；这家必须由用户代码把 `PropertyChanged` 桥接成重绘（§二.1），适配器给不了这个桥。
-2. **接入契约默认路径而不是覆写它。** 别家覆写 `CreateFramePacer` 把循环钉在 UI 线程；这家不覆写（`TransitionInterpreter.cs` 类体为空），让循环按 Core 默认落到线程池定时器，再靠 `UIThreadInspector` 把每一帧编组回去。理由：Blazor 没有渲染线程定时器可用（§二.2）；每帧一次 dispatch 是设计。
+2. **Server 走契约默认路径，只有 WASM 附着后返回 pacer。** `TransitionInterpreter.CreateFramePacer` 总是调 `BrowserFrames.CreateFramePacer()`，非浏览器或未附着时返回 null，循环按 Core 默认落到线程池定时器，再靠 `UIThreadInspector` 把每一帧编组回去（Blazor Server 没有渲染线程定时器可用）；WASM 附着后返回 rAF pacer（§二.2）。
 3. **`Property` 是手写重载表，别家是泛型。** 后果是「Core 有采样器的类型在这家可能声明不出来」（`long`）；反过来，声明得出来却没有采样器的格子在这家同样存在（`decimal`，六家共有，见 `../extension.md` §二·2b）。
 4. **只有这家必须把 `double` 格式化进 CSS/SVG 属性串。** 别家的动画产物是 CLR 值；完整格式化清单见 `WorkflowSystem/adapters/razor.md`。
 

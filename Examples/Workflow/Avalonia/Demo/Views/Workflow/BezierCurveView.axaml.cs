@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
@@ -255,6 +255,8 @@ public partial class BezierCurveView : Control
                 old.PublishCurve(null);
             }
 
+            // 池化复用后旧链接的高亮会留在本视图上：先熄灭，指针再动时由新链接的 Entered 重新点亮。
+            IsHighlighted = false;
             PublishCurve();
             ResubscribeInput();
             ResubscribePreview();

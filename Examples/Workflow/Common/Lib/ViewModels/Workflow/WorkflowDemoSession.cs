@@ -580,7 +580,7 @@ public sealed class WorkflowDemoSession : IDisposable
     /// <summary>
     /// Configures channels with the generator-preset default slot + SetChannelCommand.
     /// Never replace the default with a new SlotViewModel — that triggers the setter's Remove→DeleteCommand
-    /// and produces ghost undo/redo entries. SetChannelCommand is a standard command path, non-undoable (no undo entry).
+    /// and produces ghost undo/redo entries. SetChannelCommand is a standard command path: a pure channel write has no undo entry; disallowed links are removed together with the channel as one undoable step.
     /// </summary>
     private static void SetChannel(SlotViewModel slot, SlotChannel channel)
     {

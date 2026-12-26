@@ -70,35 +70,40 @@
                             Height="{Binding Size.Height}"
                             Canvas.Left="{Binding Anchor.Horizontal}"
                             Canvas.Top="{Binding Anchor.Vertical}"
-                            Canvas.ZIndex="{Binding Anchor.Layer}"/>
+                            Canvas.ZIndex="{Binding Anchor.Layer}"
+                            />
         </DataTemplate>
         <DataTemplate x:Key="ControllerTemplate">
             <local:ControllerView Width="{Binding Size.Width}"
                                   Height="{Binding Size.Height}"
                                   Canvas.Left="{Binding Anchor.Horizontal}"
                                   Canvas.Top="{Binding Anchor.Vertical}"
-                                  Canvas.ZIndex="{Binding Anchor.Layer}"/>
+                                  Canvas.ZIndex="{Binding Anchor.Layer}"
+                                  />
         </DataTemplate>
         <DataTemplate x:Key="EnumSelectorTemplate">
             <local:EnumSelectorNodeView Width="{Binding Size.Width}"
                                         Height="{Binding Size.Height}"
                                         Canvas.Left="{Binding Anchor.Horizontal}"
                                         Canvas.Top="{Binding Anchor.Vertical}"
-                                        Canvas.ZIndex="{Binding Anchor.Layer}"/>
+                                        Canvas.ZIndex="{Binding Anchor.Layer}"
+                                        />
         </DataTemplate>
         <DataTemplate x:Key="PythonTemplate">
             <local:PythonNodeView Width="{Binding Size.Width}"
                                   Height="{Binding Size.Height}"
                                   Canvas.Left="{Binding Anchor.Horizontal}"
                                   Canvas.Top="{Binding Anchor.Vertical}"
-                                  Canvas.ZIndex="{Binding Anchor.Layer}"/>
+                                  Canvas.ZIndex="{Binding Anchor.Layer}"
+                                  />
         </DataTemplate>
         <DataTemplate x:Key="TimerTemplate">
             <local:TimerNodeView Width="{Binding Size.Width}"
                                  Height="{Binding Size.Height}"
                                  Canvas.Left="{Binding Anchor.Horizontal}"
                                  Canvas.Top="{Binding Anchor.Vertical}"
-                                 Canvas.ZIndex="{Binding Anchor.Layer}"/>
+                                 Canvas.ZIndex="{Binding Anchor.Layer}"
+                                 />
         </DataTemplate>
         <DataTemplate x:Key="LinkTemplate">
             <local:PolylineCurveView StartLeft="{Binding Sender.Anchor.Horizontal}"
@@ -965,7 +970,14 @@
                                                 Canvas.Top="{Binding NodeSelection.FrameTop}"
                                                 Width="{Binding NodeSelection.FrameWidth}"
                                                 Height="{Binding NodeSelection.FrameHeight}"
-                                                Canvas.ZIndex="400"
+                                                Canvas.ZIndex="5000"
+                                                Background="Transparent"
+                                                Visibility="{Binding NodeSelection.IsFrameVisible, Converter={StaticResource BoolToVisibility}}" />
+                                        <Border Canvas.Left="{Binding NodeSelection.FrameLeft}"
+                                                Canvas.Top="{Binding NodeSelection.FrameTop}"
+                                                Width="{Binding NodeSelection.FrameWidth}"
+                                                Height="{Binding NodeSelection.FrameHeight}"
+                                                Canvas.ZIndex="6000"
                                                 IsHitTestVisible="False"
                                                 Background="#144FC1FF"
                                                 BorderBrush="#CC4FC1FF"
@@ -976,7 +988,7 @@
                                                 Canvas.Top="{Binding NodeSelection.MarqueeTop}"
                                                 Width="{Binding NodeSelection.MarqueeWidth}"
                                                 Height="{Binding NodeSelection.MarqueeHeight}"
-                                                Canvas.ZIndex="450"
+                                                Canvas.ZIndex="6500"
                                                 IsHitTestVisible="False"
                                                 Background="#264FC1FF"
                                                 BorderBrush="#CC4FC1FF"
@@ -990,7 +1002,7 @@
                                                 Canvas.Top="0"
                                                 Width="{Binding Layout.ActualSize.Width}"
                                                 Height="{Binding Layout.ActualSize.Height}"
-                                                Canvas.ZIndex="460"
+                                                Canvas.ZIndex="7000"
                                                 Background="Transparent"
                                                 IsHitTestVisible="{Binding NodeSelection.IsMarqueeActive}" />
 

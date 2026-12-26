@@ -21,7 +21,7 @@
 | 模型事件接到宿主 sink | 调 `WorkflowEvents.Attach(node/slot/tree, sink)` 并保管返回的 `IDisposable` | `WorkflowSystem/AttachedBehaviors/WorkflowEvents.cs`（Core `WorkflowEventRelay`） |
 | 画布平移偏移给模板 | 用 `WorkflowCanvasTransformBehavior.GetOffset/ToCss/GetTransformStyle` | `WorkflowSystem/AttachedBehaviors/WorkflowCanvasTransformBehavior.cs` |
 | 平台输入 → Core 输入 | 在 `RazorInputMapper` 加租借/路由方法 | `WorkflowSystem/Input/RazorInputMapper.cs` |
-| JS 侧加一个能被 C# 调的入口 | IIFE 里加函数 + 底部 `export const` 加一行 | `wwwroot/veloxdev.workflow.js`（`window.veloxdevWorkflow` IIFE；`export const` 区） |
+| JS 侧加一个能被 C# 调的入口 | 在 TS 里加函数 + 底部 `export const` 加一行，并在 `globals.d.ts` 声明；构建期 `tsc` 生成 `wwwroot/veloxdev.workflow.js` | `Scripts/veloxdev.workflow.ts`（`window.veloxdevWorkflow` IIFE；`export const` 区）、`Scripts/globals.d.ts` |
 | 加一份静态资源（新的 css/js/字体） | 放进 `wwwroot/`，宿主用 `_content/VeloxDev.Razor/<文件>` 取 | `VeloxDev.Razor.csproj` 的 Razor SDK |
 | 换视图池的实现 | 同名组件（这家没有 `ViewManager` —— `ViewPool` 是 `ComponentBase, IDisposable` 的薄包装，池化交给 Blazor 渲染器） | `WorkflowSystem/AttachedBehaviors/ViewPool.razor(.cs)` |
 
@@ -39,20 +39,25 @@
 
 | # | 错的捷径 | 为什么错 | 官方做法 | 依据 |
 |---|---|---|---|---|
-| 1 | 把工作流那份 JS/CSS 复制到宿主的 `wwwroot/` 里改 | 组件 import 的是包内路径 `./_content/VeloxDev.Razor/veloxdev.workflow.js`（表面导入一次、子孙经共享句柄借用，回退也走同一路径）；宿主那份永远不会被加载，改了没反应也不报错 | 改适配器的 `wwwroot/`，宿主只管 `<link>` 与包引用 | `WorkflowSurfaceBehavior.OnAfterRenderAsync`、`WorkflowJsModuleHandle`、各组件的 `ResolveModuleAsync` |
+| 1 | 把工作流那份 JS/CSS 复制到宿主的 `wwwroot/` 里改 | 组件 import 的是包内路径 `./_content/VeloxDev.Razor/veloxdev.workflow.js`（表面导入一次、子孙经共享句柄借用，回退也走同一路径）；宿主那份不会被加载 | 改适配器的 `Scripts/veloxdev.workflow.ts`（构建输出到 `wwwroot/`）与 `wwwroot/veloxdev.workflow.css`，宿主只管 `<link>` 与包引用 | `WorkflowSurfaceBehavior.OnAfterRenderAsync`、`WorkflowJsModuleHandle`、各组件的 `ResolveModuleAsync`；`VeloxDev.Razor.csproj` 的 TS 构建目标 |
 | 2 | 在 `AttachedBehaviors/` 的组件里直接驱动 `Transition<T>` / `ThemeManager` | 三条轴在程序集内互不引用是既成事实；跨一条就再也拆不开 | 想跨轴在宿主侧接线 | `architecture.md` §一 |
-| 3 | 把 `IsEnabled` / `ZoomEnabled` / `ScrollViewerId` 的变更当成启停或重初始化 | 这些参数只在首帧闸门处被读（`OnAfterRenderAsync(firstRender)`），之后改它们什么都不会发生；XAML 适配器有 `OnIsEnabledChanged`，这家没有 | 启停 = 挂载/卸载组件；要「运行时可变」就在组件内部自己订阅参数变化并自己重初始化 | `WorkflowSurfaceBehavior`、`WorkflowSlotLayoutBehavior`、`WorkflowMinimapOverlay` 的 `OnAfterRenderAsync`；对照 `WorkflowSystem/adapters/razor.md` 的注册差异表 |
-| 4 | 缩放时让节点/插槽/连线各自按模型自己算几何 | 缩放手势期间会与 JS 的原子提交打架 —— 一次 `applyZoomSurface` 才是一个帧的权威，散写的几何会被画成半新半旧 | 在这家让开：几何写手检查 `WorkflowGeometryScope.IsZooming` 后 `return` | `WorkflowNodeDragBehavior.OnNodePropertyChanged`、`WorkflowSurfaceBehavior.OnNodePropertyChanged`、`WorkflowGeometryScope.cs` |
-| 5 | 在跨端参数里传「C# 自己算的」host / scroll / 内容尺寸 | 边缘预留（自动扩建的那部分）只有 JS 知道；.NET 的 `_offsetX/_offsetY` 只是「不小于标尺厚度」的镜像，是滞后的 | 传有效长度（`DOM 值 − 边缘预留`），让 JS 再把自己那份预留加回去 | `veloxdev.workflow.js` 的 `applyZoomSurface` 注释；`WorkflowSurfaceBehavior.OnWheelZoom` 的 `applyZoomSurface` 调用 |
-| 6 | 省掉节点/插槽上的 `data-veloxdev-*` 属性 | JS 靠它们建 `{id → wrapper}` 映射与量插槽；找不到就静默跳过 | 每个 node wrapper 写 `data-veloxdev-node-id`，每个 slot 写 `data-veloxdev-slot-id`（id 来自 `WorkflowRuntimeIds.Get`） | `WorkflowNodeDragBehavior.razor`、`WorkflowSlotConnectionBehavior.razor`；JS 的 `applyZoomSurface` / `applyZoomGeometrySettle`、`initSlotLayout` 的 `measure()` |
-| 7 | 两个 surface 都用默认的 `ScrollViewerId` / `CanvasId` | 那组模块级字典都以滚动器 id 为键，同页第二个 surface 会覆盖第一个的注册项 ⇒ 前者滚动不上报、边缘不扩张，两个小地图一起指向后者。不报错 | 同页多画布必须显式传不同的 `ScrollViewerId` | JS 的 `surfaceRegistry`、`minimapMappings`、`minimapRects`、`minimapLastWorld`、`surfaceLayouts`、`surfaceSizers`、`surfaceNodeWrappers`、`surfaceZoomState`、`surfaceSettleRunning`、`surfaceReporters`；默认值在 `WorkflowSurfaceBehavior.ScrollViewerId` |
-| 8 | 让 surface 自己去「轮询模型」来刷新节点 | 服务端没有元素，模型变化不会自己过桥；适配器只有一个 `SurfaceViewportFeed` 是给装饰器用的廉价通道（`WorkflowSurfaceBehavior._feed`、`WorkflowGridDecorator.razor.cs` 的 `ViewportFeed`），节点位置/尺寸走 `setNodePosition`/`setNodeSize`，节点/连线的视图重渲染归模板 | 模型 → `PropertyChanged` → `StateHasChanged`，由模板组件负责（`memory/modules/Templates/adapters/razor.md` §二·2） | `WorkflowSurfaceBehavior` 的订阅与 `OnNodePropertyChanged`、`WorkflowNodeDragBehavior` |
-| 9 | 给 `WorkflowMinimapOverlay` 不传 `ScrollViewerId`，指望它自己找 | 参数没有默认值（可空），`initMinimap` 被 `!string.IsNullOrWhiteSpace(ScrollViewerId)` 挡住 ⇒ 小地图只画不动；id 与 surface 不一致时表面不会向它推视口块 | surface 与 minimap 各传一次同样的 id | `WorkflowMinimapOverlay.ScrollViewerId`、`OnAfterRenderAsync`；宿主 |
+| 3 | 把 `IsEnabled` / `ZoomEnabled` 的变更当成自动重初始化 | 表面在 `OnParametersSet` 记录变化并在 `OnAfterRenderAsync` 里 `InitializeSurfaceAsync` / `TeardownSurfaceAsync` / `SyncWheelZoomAsync`；其余行为组件仍在首帧读一次，运行时换开关 = 重新挂载 | 表面可直接切这两个参数；节点/插槽/布局行为的启停靠挂载/卸载 | `WorkflowSurfaceBehavior.OnParametersSet` / `InitializeSurfaceAsync`；`WorkflowSlotLayoutBehavior`、`WorkflowMinimapOverlay` 的 `OnAfterRenderAsync` |
+| 4 | 缩放时让节点/插槽/连线各自按模型自己算几何 | 缩放手势期间与后端帧的原子提交冲突；一帧 `applySurfaceFrame` 是唯一几何权威，散写的几何会落后或覆盖 | 在这家让开：几何写手检查 `WorkflowGeometryScope.IsZooming` 后 `return` | `WorkflowNodeDragBehavior.OnNodePropertyChanged`、`WorkflowSurfaceBehavior.OnNodePropertyChanged`、`WorkflowGeometryScope.cs` |
+| 5 | 在 JS 里重算平移/缩放/夹取/小地图映射或滚动范围（节点/组选拖拽的临时预览见 #18/#19） | 表面帧、滚动器、恢复、缩放枢轴、连线控制点与最终 `d`、槽位/连接目标、小地图映射都由 Core/C# 决定；JS 写下的第二份几何会与帧抢 DOM | 几何决策放 C#/Core，JS 只读 DOM 事实、写属性、做 pointer capture 与同步 `preventDefault`；需要新几何就扩帧/契约 | `WorkflowSurfaceBehavior.BuildFrame`、`WorkflowSurfaceFrameBuilder`、`SurfaceScrollerCore`、`MinimapPipelineCore`；`Scripts/veloxdev.workflow.ts` 的 `applySurfaceFrameToState` / `initMinimap` |
+| 6 | 省掉节点/插槽上的 `data-veloxdev-*` 属性 | JS 靠它们找命中目标、量插槽、定位 wrapper、把帧落到节点；找不到就静默跳过 | 每个 node wrapper 写 `data-veloxdev-node-id` + `data-veloxdev-layer`，每个 slot 写 `data-veloxdev-slot-id` + `data-veloxdev-layer`（id 来自 `WorkflowRuntimeIds.Get`） | `WorkflowNodeDragBehavior.razor`、`WorkflowSlotConnectionBehavior.razor`；JS `hitTargetOf` / `applyNodeGeometryEntry` / `buildSlotMeasurementBatch` |
+| 7 | 两个 surface 都用默认的 `ScrollViewerId` / `CanvasId` | 模块级字典以滚动器 id 为键，同页第二个 surface 会覆盖第一个的 `surfaceStates` / `minimapRects` 项 ⇒ 前者不回传/不接帧、小地图指向后者。不报错 | 同页多画布必须显式传不同的 `ScrollViewerId` | JS 的 `surfaceStates`、`slotLayoutEntries`、`minimapRects`；默认值在 `WorkflowSurfaceBehavior.ScrollViewerId` |
+| 8 | 让 surface 自己去「轮询模型」来刷新节点 | 服务端没有元素，模型变化不会自己过桥；`SurfaceViewportFeed` 只广播视口与 `SurfaceMetrics`（装饰器/小地图/InfoOverlay 的廉价通道），节点位置/尺寸走帧与 `setNodePosition`/`setNodeSize`，节点/连线的视图重渲染归模板 | 模型 → `PropertyChanged` → `StateHasChanged`，由模板组件负责（`memory/modules/Templates/adapters/razor.md` §二·2） | `WorkflowSurfaceBehavior` 的订阅与 `OnNodePropertyChanged`、`WorkflowNodeDragBehavior`、`SurfaceViewportFeed` |
+| 9 | 给 `WorkflowMinimapOverlay` 不传 `ScrollViewerId`，指望它自己找 | 参数没有默认值（可空），`initMinimap` 被 `!string.IsNullOrWhiteSpace(ScrollViewerId)` 挡住 ⇒ 小地图只画、指针导航不初始化；id 与 surface 不一致时 `BoundSurface` 为空，导航退回独立 `scrollToPosition` | surface 与 minimap 各传一次同样的 id | `WorkflowMinimapOverlay.ScrollViewerId` / `BoundSurface`、`OnAfterRenderAsync`；宿主 |
 | 10 | 把 `CanvasId` 当有用的参数去配 | 它被渲染成元素 id（`.razor` 的 `id="@CanvasId"`），但 JS 全部用 class 找画布，`initSurface` 的形参里也没有它 | 忽略它（改它没有任何后果） | `WorkflowSurfaceBehavior.CanvasId`；JS 的 `initSurface` |
 | 11 | 在 `TransitionSystem/Samplers/` 加个 `ISampler` 类就以为生效了 | 注册表是开关，不登记 = 永不运行；而这家还多一道：手写 `Property` 表没有对应重载时，用户在 `.Property(...)` 里根本写不出来 | 建文件 → 静态构造登记 → 补 `Transition.cs` 的重载 → 补测试条目 | `Interpolator` 的静态构造 |
 | 12 | 采样器类名与别家重名 | 七家共用同一个命名空间 `VeloxDev.Adapters.NativeSamplers`；同时引用两家的工程会类型歧义 | 类名跨适配器不重名（这家只提供 `StringSampler`） | `Samplers/StringSampler.cs` |
 | 13 | 加新的 CSS 时按「纯外观」对待 | 本家有几处 CSS 是测量契约（宿主尺寸、内容层定位、插槽盒贴字形），改动会改几何行为 | 改前先读 `architecture.md` §2.5 那张表 | `veloxdev.workflow.css` |
-| 14 | 给跨端数字用文化敏感的 `ToString()`/`Parse()` | 服务器区域设置会让小数点变成逗号，写进 CSS/SVG/JS 就崩 | 一律 `"0.###"` + `InvariantCulture`；解析同样 | `WorkflowGridDecorator.Css` / `FormatGridValue`、`WorkflowSlotLayoutBehavior.OnSlotLayoutBatch`、`WorkflowMinimapOverlay` 的 `RectWidthCss` / `RectHeightCss` / `NodeRadiusCss` / `ViewportStrokeWidthCss` |
+| 14 | 给跨端数字用文化敏感的 `ToString()`/`Parse()` | 服务器区域设置会让小数点变成逗号，写进 CSS/SVG/JS 就崩 | 一律 `"0.###"` / `"0.#"` + `InvariantCulture`；解析同样 | `WorkflowGridDecorator.Css` / `FormatGridValue`、`WorkflowSlotLayoutBehavior.OnSlotLayoutBatch` / `ApplyDragSlotMeasurement`、`WorkflowMinimapOverlay` 的 `Css` / `RectWidthCss` / `RectHeightCss` / `NodeRadiusCss` / `ViewportStrokeWidthCss` |
+| 15 | 缩放只在表面帧里按比例预测连线，不更新模型 `slot.Anchor` | 迟到的 Blazor 连线模板重渲染会按旧尺度锚点重算 `d`，在下一帧前把连线拉回错位；后续缩放还会基于旧锚点重复换算 | `OnWheelZoom` 里先 `PredictSlotAnchors` 按各槽位实测缩放折叠模型锚点并 `RecordSlotAnchorScale`，再 `BuildLinks`；`BuildLink` 的 `slotScaleSelector`/`currentScale` 兜底未预测槽位 | `WorkflowSurfaceBehavior.PredictSlotAnchors` / `RecordSlotAnchorScale`、`WorkflowSurfaceFrameBuilder.BuildLink` |
+| 16 | 拖动期间照常生成 `Entered`/`Exited` 悬停包，或不给画布手势设 DOM pointer capture | Core 捕获把显式 `Exited` 以空目标送到树，demo 组选/框选随即取消；指针离开滚动口后收不到 `pointerup` | `initSurface` 在 canvas 内非节点/插槽/控件的按下上设 `scrollerEl.setPointerCapture`，`e.buttons !== 0` 时不发悬停切换；`lostpointercapture`/`pointercancel`/blur 收尾 | `Scripts/veloxdev.workflow.ts` 的 `onUserPointerDown`、`onPointerMove`、`onLostPointerCapture` |
+| 17 | 缩放守卫只在帧应用后才安装，且首帧不带几何时守卫为空 | 缩放引起的 Blazor 重渲染可能先于帧到达：节点先按新尺度缩放、内容平移/滚动还是旧值，整个画布内容跳一次再到帧位置 | `initWheelZoom` 发 `OnWheelZoom` 前调 `armZoomGuard`，由 `captureDomGeometry` 从当前 DOM 的 wrapper/card 与连线路径捕获旧几何预装守卫，帧到达后 `ensureGuard` 换成帧几何 | `Scripts/veloxdev.workflow.ts` 的 `armZoomGuard` / `captureDomGeometry`；`WorkflowSurfaceBehavior` 的 `GUARD_TAIL_MS` |
+| 18 | 节点拖拽或外部移动（组选拖动等）只让节点 wrapper 本地跟随，连线等后端帧回来再更新；或首帧不携带连线控制点 | 节点每帧先走、连线端点落后一帧到整个 RTT；首帧没有控制点时第一次拖动无从预览；组选每节点一次 `setNodePosition` 与槽位重测帧之间还有额外往返 | 初始帧 `BuildContentGeometry` 带全量节点与连线控制点；拖拽中 JS 按最近帧控制点对相连连线做临时端点/控制点预览，`setNodePosition` 按 rAF 合并用插槽 DOM 中心预览；`linkPreviews` 压过守卫，帧节点负载或端点匹配预览时替换/清除，帧几何仍是权威 | `WorkflowSurfaceBehavior.InitializeSurfaceAsync` / `BuildContentGeometry`；`Scripts/veloxdev.workflow.ts` 的 `previewLinkGeometry` / `applyOptimisticLinks` / `scheduleExternalLinkPreviews` / `updateExternalLinkPreviews` / `guardedLinkGeometry` |
+| 19 | 分组拖动只等服务端 `setNodePosition` 回写节点，或每个 pointermove 都发一个指针包 | 高频快速拖动时服务端队列、60Hz 节流与 RTT 叠加让整组节点、选择框与连线一起落后指针；按帧到达的包被严格 16.7ms 阈值隔帧吞掉时掉到 30Hz 一顿一顿 | 宿主在拖动手柄与选中节点/选择框上打 `data-veloxdev-group-drag` / `data-veloxdev-group-selected` / `data-veloxdev-selection-frame`；`initSurface` 按下即在指针任务内同步平移选中 wrapper、选择框/阻断层并同步刷新相连连线预览，`setNodePosition` 只记权威位置、释放后回齐；指针 Moved 包 8ms 前沿 + rAF 尾合并；`NodeSelectionViewModel` 阈值留帧抖动余量 | `Scripts/veloxdev.workflow.ts` 的 `beginGroupDrag` / `updateGroupDragVisual` / `finishGroupDragPointer` / `endGroupDrag` 与 `onPointerMove` 合并；`WorkflowNodeDragBehavior.IsGroupSelected`、`Examples/Workflow/Blazor/Demo/Demo/Components/Pages/Workflow.razor` 的数据属性、`NodeSelectionViewModel.DragApplyThresholdMs` |
 
 ---
 
@@ -74,26 +79,27 @@
 1. **建一对文件** `WorkflowSystem/AttachedBehaviors/Xxx.razor` + `Xxx.razor.cs`；`.razor` **第一行**必须是 `@namespace VeloxDev.WorkflowSystem.AttachedBehaviors`（七家共用的同一份命名空间；换它 = 宿主找不到、且不报错）。
 2. **类声明**：`public partial class Xxx : ComponentBase, IAsyncDisposable`，`[Inject] private IJSRuntime JS { get; set; }`。
 3. **参数**：`[Parameter]`，按七角色的契约成员一一对应（契约清单在 `WorkflowSystem/extension.md` §3.9）。对外参数给默认值 —— 反面案例：`WorkflowMinimapOverlay.ScrollViewerId` 没有默认值，忘了传的表现是「组件还在、只是永远不动」。
-4. **初始化**：`OnAfterRenderAsync(bool firstRender)` 里过闸门 → `await ResolveModuleAsync()`（等表面级共享 `WorkflowJsModuleHandle.Ready`；表面未启用或导入失败时回退自己的导入）→ `InvokeAsync<IJSObjectReference>("init*", element, DotNetObjectReference.Create(this))` → 存句柄。`IsEnabled` 组件用 `firstRender && IsEnabled`，`WorkflowMinimapOverlay` 用 `firstRender && !string.IsNullOrWhiteSpace(ScrollViewerId)`。`firstRender` 是闸门：组件若第一帧被 `@if` 挡住，之后再出现也不会初始化。
+4. **初始化**：`OnAfterRenderAsync(bool firstRender)` 里过闸门 → `await ResolveModuleAsync()`（等表面级共享 `WorkflowJsModuleHandle.Ready`；表面未启用或导入失败时回退自己的导入）→ `InvokeAsync<IJSObjectReference>("init*", element, DotNetObjectReference.Create(this))` → 存句柄。行为组件用 `firstRender && IsEnabled`，`WorkflowMinimapOverlay` 用 `firstRender && !string.IsNullOrWhiteSpace(ScrollViewerId)`；表面另在参数变化后调 `InitializeSurfaceAsync` / `TeardownSurfaceAsync` / `SyncWheelZoomAsync`。`firstRender` 是闸门：组件若第一帧被 `@if` 挡住，之后再出现也不会初始化。
 5. **每元素状态**：放组件实例字段。不要写 `static Dictionary<...>` 存状态 —— Blazor Server 一个进程多个 circuit，static 是跨用户共享的。跨组件共享用 `CascadingValue`（本家的范式是 `SurfaceViewportFeed`、表面自身与 `WorkflowJsModuleHandle`）。
 6. **释放**：`DisposeAsync` 里逐项 `try/catch` + `await _handle.InvokeVoidAsync("dispose")` → `_handle.DisposeAsync()`；只有 fallback 拥有模块的组件才 `_module.DisposeAsync()`（共享模块由 `WorkflowSurfaceBehavior` 释放）。模型/`SurfaceViewportFeed` 的订阅与延时回调按既有形状收尾（见 `architecture.md` §六·7）；不要假设全模块都有统一的 `_disposed` 标记。
-7. **JS 侧**：新的注册表/状态一律以滚动器 id 为键，别用常量键；`init*` 要返回一个带 `dispose` 的句柄对象。
+7. **JS 侧**：新的注册表/状态以滚动器 id 为键加入 `surfaceStates` 或 `minimapRects`，别用常量键；`init*` 要返回一个带 `dispose` 的句柄对象。
 8. **联动**见 §四·2。
 
 ### C. 改 JS 契约（加一个跨端入口或参数）
 
-1. 在 IIFE 里加函数；**要给 C# 用的，在底部 `export const` 区补一行** —— C# 是通过 ES 模块导入的，导出漏了 C# 调不到。给宿主 DOM 用的则挂 `window`（两个 `window.*` 工具函数就是这种）。
-2. **参数形状**：跨端数组用 `string[][]`（既有形状：`OnSlotLayoutBatch` 与 `applyZoomSurface` 的 `nodeGeometry`），数字在 C# 侧用 `"0.###"` + `InvariantCulture` 格式化。写 CSS/SVG 的 `double` 必须不变文化，解析侧同样。
-3. **问一句「这个长度是谁在权威维护」**：涉及边缘预留/宿主尺寸的，按 §二·5 传有效长度。
-4. **若它参与缩放**：必须落在 `applyZoomSurface` 的同一个同步块里，并把结果写进 `surfaceZoomState` 的戳（否则会被 250ms 尾窗之外的一次迟到渲染盖回去）。改完自查 `architecture.md` §2.4 的顺序。
-5. **同步文档**：`architecture.md` §2.3 的四张表（JS→.NET 载荷、.NET→JS 载荷、两侧的 DOM 钩子）—— 那是契约清单。
+1. 改 `Scripts/veloxdev.workflow.ts` 的 IIFE；**要给 C# 用的，在底部 `export const` 区补一行**，并在 `Scripts/globals.d.ts`（适配器与 full demo 各一份）声明。构建时 `VeloxDev.Razor.csproj` 的 `tsc` 把 `Scripts/**/*.ts` 写到忽略的 `wwwroot/veloxdev.workflow.js`；不要手改生成文件。
+2. **参数形状**：跨端结构化载荷用 DTO（`PointerInputPacket` / `PointerHitResult` / `SlotMeasurementBatch` / `WorkflowSurfaceFrame` / `WorkflowWheelScrollResult`），字段与 System.Text.Json camelCase 对齐；槽位既有批量仍用 `string[][]`。数字写 CSS/SVG 用不变文化，JS 侧 `toFixed`/`String` 恒用 `.`。
+3. **先定所有权**：几何/偏移/夹取/命中/映射归 Core/C#；JS 只做 DOM 测量、属性写入、pointer capture、`preventDefault` 与 rAF 合并。新决策先找 Core 契约，不往 JS 里放算术。
+4. **若它参与缩放/拖拽/连接**：返回或应用 `WorkflowSurfaceFrame`（带 `frameId`/`epoch`），由 `applySurfaceFrameToState` 单一写入；`WorkflowGeometryScope` 罩住 C# 缩放事务；不要新增第二个 DOM 几何写手。
+5. **同步文档**：`architecture.md` §2.3 的载荷表、§2.4 的权威表与 §七入口表。
 
 ### D. 加一个网格装饰器 / 小地图实现
 
 在组件里实现 `IWorkflowGridDecorator`（`ScrollOffsetX/Y`、`ContentOffsetX/Y`、只读 `RulerBand`）或 `IWorkflowMinimapOverlay`（额外 `ViewportWidth/Height`、`WorkflowTree`、`IsMinimapVisible`），然后作为片段参数传进 surface（`WorkflowGridDecorator.razor.cs` 的 `ViewportFeed` 是廉价刷新通道）。
-- 标尺避让由表面用自身 `RulerThickness` 调 `Tree.SetVirtualizeInset(left: …, top: …)`（`WorkflowSurfaceBehavior`）；装饰器的 `RulerBand` 返回自己的 `RulerThickness`。改标尺厚度要同时对齐表面的 `RulerThickness` 与装饰器。
-- 小地图数学在 Core 的 `WorkflowSurfaceMath`（`MinimapFit` / `MinimapLocal` …）—— 别自己推。
-- 现成实现的 `RulerBand` 返回 `0`（`WorkflowMinimapOverlay.RulerBand`），是「标尺避让在模板里做」的产物，不是漏写。
+- 标尺避让由表面用自身 `RulerThickness` 调 `Tree.SetVirtualizeInset(left: …, top: …)`，`WorkflowGridDecorator.OnFeedChanged` 也经 `SurfaceMetricsPush.PushGrid` 以装饰器 `RulerBand` 设置同一项；改标尺厚度要同时对齐表面的 `RulerThickness`、装饰器的 `RulerThickness` 与模板/宿主参数。
+- 小地图数学在 Core 的 `MinimapPipelineCore` / `WorkflowSurfaceMath`（`MinimapFit` / `MinimapLocal` / `MinimapViewportRect` / `MinimapToCanvasLocal` / `MinimapToScroll`）—— 别自己推；视口块与节点矩形由 C# 推 `x/y/w/h` 属性。
+- 小地图视口/放置来自 `SurfaceViewportFeed.CurrentMetrics`（Core 构造的 `SurfaceMetrics`）；`WorkflowMinimapOverlay.RulerBand` 报告 feed 里的标尺带厚度（独立小地图为 0）。
+- 自定义装饰器/小地图实现 `IWorkflowGridDecorator` / `IWorkflowMinimapOverlay` 时，视口与指标都经 `SurfaceViewportFeed.Changed` 读 `Current` 与 `CurrentMetrics`；不要另起时钟或用 `@onwheel` 抢表面滚轮。
 
 ### E. 改 TFM / 引用方式
 
@@ -119,9 +125,9 @@
 ### 4.2 加 / 换一个视图组件，或改 JS 契约
 
 - [ ] `Src/Adapters/VeloxDev.Razor/WorkflowSystem/AttachedBehaviors/` 的 `.razor` + `.razor.cs`
-- [ ] `wwwroot/veloxdev.workflow.js`（`init*` / 函数 / 底部 `export const`）与 `wwwroot/veloxdev.workflow.css`
+- [ ] `Scripts/veloxdev.workflow.ts`（`init*` / 函数 / 底部 `export const`）、`Scripts/globals.d.ts`（及 full demo 镜像）与 `wwwroot/veloxdev.workflow.css`；生成文件 `wwwroot/veloxdev.workflow.js` 不提交
 - [ ] `Src/Templates/VeloxDev.Razor.Templates/working/content/` 下各条目里对应的那个（`workflow-tree-view` / `-node-view` / `-slot-view` / `-link-view` / `-grid-decorator` / `-minimap-overlay` / `-template-selector`）
-- [ ] **消费方要写的 DOM 钩子**：`.veloxdev-wf-node-card`、`.veloxdev-wf-slot-svg`、`data-veloxdev-link-id` / `-sender-slot` / `-receiver-slot`、`data-veloxdev-link-curve` 是模板/demo 提供的，适配器保证不了它们（见 `architecture.md` §2.3(c)）—— 模板改了这几处，深缩放的连线/卡片就会静默不跟手
+- [ ] **消费方要写的 DOM 钩子**：`.veloxdev-wf-node-card`、`.veloxdev-wf-slot-svg`、`data-veloxdev-link-id` / `-sender-slot` / `-receiver-slot`、`data-veloxdev-link-curve` 是模板/demo 提供的，适配器保证不了它们（见 `architecture.md` §2.3(c)）—— 模板改了这几处，帧写入的卡片缩放/连线路径会静默找不到元素
 - [ ] 两套 demo 都要过：`Examples/Workflow/Blazor/Demo/` 与 `Examples/Workflow/Blazor Trimmed/Demo/`
 - [ ] `skills/veloxdev-create-workflow/references/practices/gui/razor.md`
 - [ ] `memory/modules/WorkflowSystem/adapters/razor.md`；模板侧形状变了才动 `memory/modules/Templates/adapters/razor.md`
@@ -144,15 +150,15 @@
 
 ## 五、几个「以为能改、其实不该改」的地方
 
-1. **`SETTLE_TAIL_MS = 250`** 是「一轮 SignalR 往返 + 渲染」的量级估计：改小会漏掉迟到的 .NET 渲染（闪烁回来），改大会与用户的真实平移/拖拽抢。配套的 `pointerdown` 删戳（`initSurface` 的 `onUserPointerDown`）保证它不跟手势打架。
-2. **设计宽 `260`**（`applyNodeGeometry` 与 `applyZoomGeometrySettle` 里的 `/ 260`）是「消费方卡片的设计宽」：改它要同时改模板 node-view 的定尺寸卡片，否则缩放因子按错误的分母算（模板侧的另一份 260 见 `memory/modules/Templates/adapters/razor.md` P7）。
+1. **`GUARD_TAIL_MS = 300`** 是迟到 Blazor 渲染的守卫窗口：帧写入节点/连线后，MutationObserver 在窗口内把被改写的包装样式或 `d` 覆盖回最新帧值；真实 `pointerdown` 调 `clearGuard`。帧按 `epoch` + `frameId` 过滤，过期帧不发 DOM 写入。
+2. **节点卡片的设计宽由 `WorkflowNodeDragBehavior.DesignWidth` 登记到表面**（`WorkflowSurfaceBehavior.RegisterDesignWidth`），`WorkflowSurfaceFrameBuilder` 算 `CardScale = width / designWidth` 并随 `WorkflowNodeGeometry` 下发。`cardDesignWidth`（`data-veloxdev-node-design-width` → 内联 `width` → 260）只作未传 `DesignWidth` 的模板兜底；消费方卡片的 `.veloxdev-wf-node-card` 类不能省，漏掉时 JS 不改卡片缩放（模板侧约定见 `memory/modules/Templates/adapters/razor.md` P7）。
 3. **CSS 里那几处承重声明**（`architecture.md` §2.5）：宿主尺寸归 JS、内容层靠 `left/top` 平移、插槽盒贴字形。把 `.veloxdev-wf-canvas-host` 的 `width:0;height:0` 改成初值、或删掉 `line-height:0`，行为都会变。
 4. **`GlobalUsings.cs` 三行与七家逐字相同** —— 它不是这家的差异点，改它等于改七家（且 `global using` 不随包传）。
-5. **那几个零 C# 调用的导出**（`getCanvasTranslate` / `getViewportSize` / `scrollToRatio` / `scrollByDelta` / `ensureCanvasSize` / `measureMinimapArea`）：
-   它们是 `window.veloxdevWorkflow` 的公开面（`scrollByDelta`、`measureMinimapArea` 在 JS 内部也用）；`Examples/` 下零命中，是留给宿主 JS 互操作的。`ensureCanvasSize` 的注释仍写着工作区缩放路径用它，实际缩放路径走 `applyZoomSurface`。
+5. **那几个零 C# 调用的导出**（`getCanvasTranslate` / `scrollToRatio` / `scrollByDelta` / `scrollSurfaceBy`）：
+   它们是 `window.veloxdevWorkflow` 的公开面；`scrollByDelta` / `scrollSurfaceBy` 转发 `panSurfaceBy`。`Examples/` 下零命中，删之前先确认宿主互操作。`getViewportSize` 由表面初始化调用，`measureMinimapArea` 只在 JS 独立小地图回退里用。
 6. **`WorkflowMinimapOverlay.ViewportFill` 的适配器默认值改了不影响生成的项目**：
    模板写死 `transparent`（见 `Templates/adapters/razor.md` P4），要改观感得改模板那一行。
 7. **`Interpolator` 静态构造里加错类型不会报错**，只会让某个类型静默走到「无采样器」路径（`decimal` 在本家有 `Property` 重载但没有采样器）。
-8. **JS 与 .NET 的连线几何共用同一套规则**：`veloxdev.workflow.js` 的 `linkEndsFromSlotElements` / `portNormal` / `pullControl` 与 Core `LinkCurve.PortOutward` / `CurvePoints` / `LinkCurvePoints` 一致（端口沿所在边外法线出发，水平/竖直归一化比较）。改连线几何时两处都要动；Trimmed 走四点三次曲线，完整 demo 走 128 点折线。
-9. **Blazor 的字符串组件参数必须写 `@`。** `Fill="NodeFill"` 传的是字面量 `"NodeFill"`，不是父组件的属性值；SVG 收到无效 fill 会按黑色画。`WorkflowMinimapOverlay.razor` 的 `Fill` / `RadiusCss` 就是这类；改组件参数时先看参数类型，`string` 且要传属性值就写 `@`。
+8. **连线几何只在 C#/Core 算，JS 只写 `d`**：`WorkflowSurfaceFrameBuilder.BuildLink` 调 Core `LinkCurve.LinkCurvePoints` 并经 `WorkflowLinkPathFormatter` 生成最终 `CubicPath` / `PolylinePath`；JS `applyLinkGeometryToSvg` 按标记元素选一种并写 `d`、派发 `veloxdev-link-geometry`。模板连线视图用 `LinkCurve.BuildLinkCubic` 算自己的绘制并 `PublishCurve` 供命中。改连线几何改 Core/C#。
+9. **Blazor 的字符串组件参数必须写 `@`。** `Fill="NodeFill"` 传的是字面量 `"NodeFill"`，不是父组件的属性值；SVG 收到无效 fill 会按黑色画。`WorkflowMinimapOverlay.razor` 的 `<MinimapNodeLayer Fill="@NodeFill" RadiusCss="@NodeRadiusCss" />` 就是这类；改组件参数时先看参数类型，`string` 且要传属性值就写 `@`。
 10. **Razor 适配器的颜色默认值是 CSS，不是 XAML ARGB。** `#DC38BDF8` 在 CSS 里是另一种颜色（或无效）；模板的 `ToCss` 负责把符号的 `#AARRGGBB` 转成 `rgba()`，适配器自身的默认值也必须是 `rgba()`。

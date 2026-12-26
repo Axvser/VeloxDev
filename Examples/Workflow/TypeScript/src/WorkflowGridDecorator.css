@@ -1,0 +1,16 @@
+.veloxdev-ts-grid { position: absolute; inset: 0; pointer-events: none; background: #171717; overflow: hidden; }
+.veloxdev-ts-grid-pattern { position: absolute; inset: 0; }
+.veloxdev-ts-ruler { position: absolute; z-index: 100; pointer-events: none; background: rgba(31,31,31,0.78); }
+.veloxdev-ts-ruler-top { left: 28px; right: 0; top: 0; height: 28px; border-bottom: 1px solid #2E2E2E; }
+.veloxdev-ts-ruler-left { top: 28px; bottom: 0; left: 0; width: 28px; border-right: 1px solid #2E2E2E; }
+.veloxdev-ts-ruler-corner { position: absolute; z-index: 101; left: 0; top: 0; width: 28px; height: 28px; border-right: 1px solid #2E2E2E; border-bottom: 1px solid #2E2E2E; background: rgba(31,31,31,0.78); pointer-events: none; }
+.veloxdev-ts-ruler-tick { position: absolute; background: #4A4A4A; }
+.veloxdev-ts-ruler-label { position: absolute; font: 10px 'Segoe UI', system-ui, sans-serif; color: #6E7681; white-space: nowrap; line-height: 1; }
+.veloxdev-ts-ruler-top .veloxdev-ts-ruler-tick { bottom: 0; width: 1px; height: 6px; transform: translateX(-0.5px); }
+.veloxdev-ts-ruler-top .veloxdev-ts-ruler-tick.major { height: 10px; }
+.veloxdev-ts-ruler-top .veloxdev-ts-ruler-tick.zero { background: #3A3A3A; width: 1.2px; }
+.veloxdev-ts-ruler-top .veloxdev-ts-ruler-label { top: 4px; transform: translateX(3px); }
+.veloxdev-ts-ruler-left .veloxdev-ts-ruler-tick { right: 0; height: 1px; width: 6px; transform: translateY(-0.5px); }
+.veloxdev-ts-ruler-left .veloxdev-ts-ruler-tick.major { width: 10px; }
+.veloxdev-ts-ruler-left .veloxdev-ts-ruler-tick.zero { background: #3A3A3A; height: 1.2px; }
+.veloxdev-ts-ruler-left .veloxdev-ts-ruler-label { left: 4px; transform: translateY(-50%); }

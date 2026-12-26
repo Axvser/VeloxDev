@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Demo.ViewModels;
@@ -27,6 +28,8 @@ public static class NodeSelectionVisual
     {
         private INodeComponent? _node;
         private NodeSelectionViewModel? _selection;
+        private INotifyPropertyChanged? _nodeNotifier;
+        private INotifyPropertyChanged? _selectionNotifier;
 
         internal void Bind()
         {
@@ -37,7 +40,11 @@ public static class NodeSelectionVisual
                 DetachNode();
                 _node = node;
                 _selection = selection;
+                _nodeNotifier = node as INotifyPropertyChanged;
+                _selectionNotifier = selection as INotifyPropertyChanged;
+                if (_nodeNotifier is not null) _nodeNotifier.PropertyChanged += OnNodePropertyChanged;
                 if (_selection is not null) _selection.SelectionChanged += OnSelectionChanged;
+                if (_selectionNotifier is not null) _selectionNotifier.PropertyChanged += OnSelectionPropertyChanged;
             }
 
             Apply();
@@ -51,18 +58,34 @@ public static class NodeSelectionVisual
 
         private void DetachNode()
         {
+            if (_nodeNotifier is not null) _nodeNotifier.PropertyChanged -= OnNodePropertyChanged;
             if (_selection is not null) _selection.SelectionChanged -= OnSelectionChanged;
+            if (_selectionNotifier is not null) _selectionNotifier.PropertyChanged -= OnSelectionPropertyChanged;
+            _nodeNotifier = null;
+            _selectionNotifier = null;
             _selection = null;
             _node = null;
         }
 
         private void OnSelectionChanged() => Apply();
 
+        private void OnSelectionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(NodeSelectionViewModel.IsFrameVisible)) Apply();
+        }
+
+        private void OnNodePropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(INodeComponent.Anchor)) Apply();
+        }
+
         private void Apply()
         {
             var selected = _selection?.IsSelected(_node) == true;
             SetClass(selected);
-            view.IsHitTestVisible = !(_selection?.IsFrameVisible == true && !selected);
+            view.IsHitTestVisible = true;
+            var layer = _node?.Anchor.Layer ?? 0;
+            view.ZIndex = selected && _selection?.IsFrameVisible == true ? 5100 + layer : layer;
         }
 
         private void SetClass(bool selected)

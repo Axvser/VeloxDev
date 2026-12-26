@@ -1,4 +1,4 @@
-﻿# TimeLine 架构
+# TimeLine 架构
 
 > 代码：`Src/Core/VeloxDev.Core/TimeLine/` + 契约 `Src/Core/VeloxDev.Core/Interfaces/Tickable/`。
 > 依赖：`Timing/`（总线与采样器）。反向：`TransitionSystem/` 的 `TransitionEventArgs : TimeLineEventArgs` 继承本模块的基类（见 §二）。
@@ -13,7 +13,7 @@
 | | 是什么 | 谁在用 | 依据 |
 |---|---|---|---|
 | **A. 事件参数族** | 两个 `EventArgs` 类型（抽象基类 `TimeLineEventArgs` + `FrameEventArgs`），跨模块共用的「回调参数」形状 | `TickManager`（`FrameEventArgs`）；`TransitionSystem` 的 `TransitionEventArgs` 继承本模块基类 | `TimeLineEventArgs.cs`、`FrameEventArgs.cs`、`TransitionSystem/Events/TransitionEventArgs.cs` 的 `TransitionEventArgs : TimeLineEventArgs` |
-| **B. Tickable 式帧循环** | 命名 channel、两条后台泵、生命周期钩子 | Unity 式宿主；Core 内消费者是 `WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` | `TickManager.cs`、`TreeHelper.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]` 与 `partial void Update` |
+| **B. Tickable 式帧循环** | 命名 channel、两条后台泵、生命周期钩子 | Unity 式宿主；Core 内消费者是 `WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` 与溢出 ticker `WorkflowInput.EnsureOverflowTicker` | `TickManager.cs`、`TreeHelper.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]` 与 `partial void Update`、`GUI/Surface/Overflow/SurfaceOverflowTicker.cs` |
 
 **不解决什么：**
 
@@ -117,9 +117,9 @@ LoopChannel
 | 参数对象 | 一个 `frameArgs`，Update 与 LateUpdate 共用，用完还池 | 每步一个，`ExecuteBehaviorsFixedUpdateSync` 后**立刻**还池 |
 | 尾睡 | 绝对截止网格 `FrameRateControlSync`（墙钟量）：首拍 `frameStart + target`，之后每拍在上一拍截止点加一个周期；迟到超过一个周期才重锚；暂停/零增量时清网格 | 从 `_fixedSampler.TimeToNextStep` 里扣掉本拍回调耗时后睡到步边界 |
 
-**停摆时 park 而不是轮询**：专用线程不能 `await`，同步版直接 `GetAwaiter().GetResult()` 阻塞一条自有线程，换零唤醒；取消能穿透这个等待，因为总线会观察令牌（`FixedUpdateLoop` 里 `if (!_bus.IsAdvancing)` 上方的注释原文）。`Sleep` 按 `MAX_SLEEP_CHUNK_MS = 50` 分块睡（`TickManager.Sleep` 的分块循环）：一次停止在 50ms 内被察觉，而不是等完整个间隔 —— 最低目标帧率下一帧预算有一秒长。
+**停摆时 park 而不是轮询**：专用线程不能 `await`，同步版直接 `GetAwaiter().GetResult()` 阻塞一条自有线程，换零唤醒；取消能穿透这个等待：总线在等待期间观察令牌（`FixedUpdateLoop` 里 `if (!_bus.IsAdvancing)` 上方的注释原文）。`Sleep` 按 `MAX_SLEEP_CHUNK_MS = 50` 分块睡（`TickManager.Sleep` 的分块循环）：一次停止在 50ms 内被察觉，而不是等完整个间隔 —— 最低目标帧率下一帧预算有一秒长。
 
-**睡眠原语分平台**：Windows 同步循环用 `PreciseWaitableTimer`（每循环一个高分辨率可等待定时器，不调 `timeBeginPeriod`）；Unix 回退 `PreciseSleep.Sleep`（libc `nanosleep`，因为 `Thread.Sleep(TimeSpan)` 会截成整毫秒）；异步循环两边都用 `PreciseTimerWait`（`Timing` 的共享调度器）。精度由 `TickManagerPrecisionTests` 钉住：60/30 FPS 的均值与 p95、16ms 固定步的 p99 不能出现跨两个 OS tick 的尖刺。
+**睡眠原语分平台**：Windows 同步循环用 `PreciseWaitableTimer`（每循环一个高分辨率可等待定时器，不调 `timeBeginPeriod`）；Unix 回退 `PreciseSleep.Sleep`（libc `nanosleep`；`Thread.Sleep(TimeSpan)` 会截成整毫秒）；异步循环两边都用 `PreciseTimerWait`（`Timing` 的共享调度器；宿主注册了 `TimerCore.RegisterTimerWaitScheduler` 后端时按后端完成，如浏览器 WASM 的 `VeloxDev.Core.WebAssembly`（`WebAssemblyCore.AttachAsync` / `AttachHeadless`，`BrowserFrames` 转调）→ `BrowserTimerWait`，见 [VeloxDev.Core.WebAssembly/architecture.md](../VeloxDev.Core.WebAssembly/architecture.md)）。精度由 `TickManagerPrecisionTests` 钉住：60/30 FPS 的均值与 p95、16ms 固定步的 p99 不能出现跨两个 OS tick 的尖刺。
 
 **注册与生命周期全走队列，在更新循环的帧体里结算**（顺序即 `ProcessMainThreadOperations` 的四步）：
 
@@ -169,9 +169,10 @@ ExecuteBehaviorsUpdateSync / LateUpdateSync
 
 它给的是 **Unity 式宿主** —— 游戏循环、Unity 的 MonoBehaviour 集成、或任何想跑一条**独立于 UI 的帧循环**的非 UI 代码：需要「与渲染无关、能自己调速、暂停时不占 CPU 的帧泵」就用它；需要「让动画在 UI 线程上出帧」用 `TransitionSystem` + 适配器。
 
-**Core 内部有一个消费者：**
+**Core 内部有两个消费者：**
 
-`Src/Core/VeloxDev.Core/WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]`（弱注册 → 生成器调 `RegisterBehaviourWeak`），channel 在带 `cellSize` 的构造里 `TickManager.Start`，`Install` 里 `InitializeTickable()`，`Uninstall` 里 `CloseTickable()`，`partial void Update` 判脏后执行 `Virtualize` + `BroadcastVisibleItemLayout`。
+- `Src/Core/VeloxDev.Core/WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]`（弱注册 → 生成器调 `RegisterBehaviourWeak`），channel 在带 `cellSize` 的构造里 `TickManager.Start`，`Install` 里 `InitializeTickable()`，`Uninstall` 里 `CloseTickable()`，`partial void Update` 判脏后执行 `Virtualize` + `BroadcastVisibleItemLayout`。
+- `WorkflowInput.EnsureOverflowTicker`（`GUI/Events/WorkflowInput.cs`）在 channel `"SurfaceOverflow"` 上设置 16ms FixedUpdate 间隔并 `RegisterBehaviourWeak(new SurfaceOverflowTicker(input))`，`InvokeFixedUpdate` 驱动 `TickOverflowFromFixedUpdate`；`ClearOverflowRequest` 注销。
 
 **tick 线程只判脏，不碰可见集。** 装了虚拟化的 helper 在 `Install` 时记下 `SynchronizationContext.Current`（或宿主显式设的上下文），`Update` 把 `Virtualize` + `BroadcastVisibleItemLayout` 整趟 post 回该上下文（`TreeHelper.cs` 的 `partial void Update`），UI 忙时用 `uiPassQueued` 合并，安装版本 `installVersion` 丢弃旧安装的回投；没有上下文时退回同线程执行。编组是消费方自己的责任，本模块不提供（对照：`TransitionSystem` 有一条完整的 `IThreadDispatcher` 通路）；在 `VeloxDev.Update[TreeHelper]` 上改 UI 绑定集合会与 Core 的 `ViewPool` 并发。`[Tickable]` 只装在泛型类 `TreeHelper<T>` 上，`nameof(TreeHelper)` 在泛型内解析为不带参数个数的 `"TreeHelper"`。
 

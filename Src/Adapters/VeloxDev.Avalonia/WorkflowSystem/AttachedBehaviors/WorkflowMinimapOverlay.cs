@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -130,6 +130,17 @@ public class WorkflowMinimapOverlay : Control, IWorkflowMinimapOverlay, ICustomH
     public static readonly StyledProperty<double> ViewportStrokeThicknessProperty =
         AvaloniaProperty.Register<WorkflowMinimapOverlay, double>(nameof(ViewportStrokeThickness), 1.5);
 
+    public static readonly StyledProperty<IBrush?> SelectionFillProperty =
+        AvaloniaProperty.Register<WorkflowMinimapOverlay, IBrush?>(nameof(SelectionFill),
+            new ImmutableSolidColorBrush(Color.FromArgb(0x14, 0x4F, 0xC1, 0xFF)));
+
+    public static readonly StyledProperty<IBrush?> SelectionStrokeProperty =
+        AvaloniaProperty.Register<WorkflowMinimapOverlay, IBrush?>(nameof(SelectionStroke),
+            new ImmutableSolidColorBrush(Color.FromArgb(0xCC, 0x4F, 0xC1, 0xFF)));
+
+    public static readonly StyledProperty<double> SelectionStrokeThicknessProperty =
+        AvaloniaProperty.Register<WorkflowMinimapOverlay, double>(nameof(SelectionStrokeThickness), 1.5);
+
     /// <summary>Corner radius for the minimap background and border rectangles.</summary>
     public static readonly StyledProperty<double> MinimapCornerRadiusProperty =
         AvaloniaProperty.Register<WorkflowMinimapOverlay, double>(nameof(MinimapCornerRadius), 4d);
@@ -198,6 +209,9 @@ public class WorkflowMinimapOverlay : Control, IWorkflowMinimapOverlay, ICustomH
     public IBrush? ViewportStroke { get => GetValue(ViewportStrokeProperty); set => SetValue(ViewportStrokeProperty, value); }
     public IBrush? ViewportFill { get => GetValue(ViewportFillProperty); set => SetValue(ViewportFillProperty, value); }
     public double ViewportStrokeThickness { get => GetValue(ViewportStrokeThicknessProperty); set => SetValue(ViewportStrokeThicknessProperty, value); }
+    public IBrush? SelectionFill { get => GetValue(SelectionFillProperty); set => SetValue(SelectionFillProperty, value); }
+    public IBrush? SelectionStroke { get => GetValue(SelectionStrokeProperty); set => SetValue(SelectionStrokeProperty, value); }
+    public double SelectionStrokeThickness { get => GetValue(SelectionStrokeThicknessProperty); set => SetValue(SelectionStrokeThicknessProperty, value); }
     public double RulerThickness { get => GetValue(RulerThicknessProperty); set => SetValue(RulerThicknessProperty, value); }
     public double MinimapCornerRadius { get => GetValue(MinimapCornerRadiusProperty); set => SetValue(MinimapCornerRadiusProperty, value); }
     public double MinimapBorderThickness { get => GetValue(MinimapBorderThicknessProperty); set => SetValue(MinimapBorderThicknessProperty, value); }
@@ -227,6 +241,7 @@ public class WorkflowMinimapOverlay : Control, IWorkflowMinimapOverlay, ICustomH
             NodeBrushProperty, NodeCornerRadiusProperty,
             LinkBrushProperty, LinkStrokeThicknessProperty,
             ViewportStrokeProperty, ViewportFillProperty, ViewportStrokeThicknessProperty,
+            SelectionFillProperty, SelectionStrokeProperty, SelectionStrokeThicknessProperty,
             ContentPaddingProperty,
             RulerThicknessProperty);
     }
@@ -487,12 +502,24 @@ public class WorkflowMinimapOverlay : Control, IWorkflowMinimapOverlay, ICustomH
                 if (ViewportStroke is not null)
                     drawingContext.DrawRectangle(null, GetPen(ref _viewportPen, ViewportStroke, ViewportStrokeThickness), vr, ncr);
             }
+
+            if (context.HasSelectionFrame && !context.MappedSelection.IsEmpty)
+            {
+                var selection = context.MappedSelection;
+                var sr = new Rect(offsetX + selection.Left, offsetY + selection.Top, selection.Width, selection.Height);
+                var scr = (float)Math.Max(0, context.NodeCornerRadius);
+                if (SelectionFill is not null)
+                    drawingContext.FillRectangle(SelectionFill, sr, scr);
+                if (SelectionStroke is not null && SelectionStrokeThickness > 0)
+                    drawingContext.DrawRectangle(null, GetPen(ref _selectionPen, SelectionStroke, SelectionStrokeThickness), sr, scr);
+            }
         }
     }
 
     // 描边画笔按画刷引用与线宽缓存，避免每帧 Render 分配新 Pen。
     private Pen? _borderPen;
     private Pen? _viewportPen;
+    private Pen? _selectionPen;
 
     private static Pen GetPen(ref Pen? cache, IBrush brush, double thickness)
     {

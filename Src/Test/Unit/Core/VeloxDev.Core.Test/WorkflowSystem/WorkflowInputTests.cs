@@ -25,6 +25,47 @@ public class WorkflowInputTests : WorkflowInputTestBase
     }
 
     [TestMethod]
+    public void LinkRemoved_ClearsHoveredLinkAndRaisesExited()
+    {
+        var tree = DeletableTree(out var link);
+        var input = new WorkflowInput(tree);
+        var exited = new List<ILinkComponent>();
+        if (link.GetHelper() is IInputEvents events)
+        {
+            events.Input.PointerExited += (_, e) =>
+            {
+                if (e.Target is ILinkComponent removed) exited.Add(removed);
+            };
+        }
+
+        input.Route(Move(0, 50, link));
+        Assert.AreSame(link, input.HoveredLink);
+
+        tree.Links.Remove(link);
+
+        Assert.IsNull(input.PointerTarget);
+        Assert.IsNull(input.HoveredLink);
+        CollectionAssert.AreEqual(new[] { link }, exited);
+
+        tree.Links.Add(link);
+        Assert.IsNull(input.HoveredLink);
+    }
+
+    [TestMethod]
+    public void NodeRemoved_ClearsSlotTargetUnderThatNode()
+    {
+        var tree = DeletableTree(out _);
+        var node = tree.Nodes[0];
+        var slot = node.Slots[0];
+        var input = new WorkflowInput(tree);
+        input.Route(Move(0, 0, slot));
+
+        tree.Nodes.Remove(node);
+
+        Assert.IsNull(input.PointerTarget);
+    }
+
+    [TestMethod]
     public void Route_MovingOffEveryLink_ClearsTheTarget()
     {
         var link = ReadyLink(0, 0, 100, 0);

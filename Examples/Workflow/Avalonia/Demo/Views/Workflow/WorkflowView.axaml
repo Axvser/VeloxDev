@@ -1,4 +1,4 @@
-﻿<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns="https://github.com/avaloniaui"
 			 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 			 xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
 			 xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -77,7 +77,6 @@
 								 Height="{Binding Size.Height}"
 								 Canvas.Left="{Binding Anchor.Horizontal}"
 								 Canvas.Top="{Binding Anchor.Vertical}"
-								 ZIndex="{Binding Anchor.Layer}"
 								 RenderTransform="{Binding $parent[local:WorkflowView].(behaviors:WorkflowCanvasTransformBehavior.Transform)}"/>
 		</DataTemplate>
 		<DataTemplate DataType="vm:PythonScriptNodeViewModel">
@@ -85,7 +84,6 @@
 								  Height="{Binding Size.Height}"
 								  Canvas.Left="{Binding Anchor.Horizontal}"
 								  Canvas.Top="{Binding Anchor.Vertical}"
-								  ZIndex="{Binding Anchor.Layer}"
 								  RenderTransform="{Binding $parent[local:WorkflowView].(behaviors:WorkflowCanvasTransformBehavior.Transform)}"/>
 		</DataTemplate>
 		<DataTemplate DataType="vm:ControllerViewModel">
@@ -93,7 +91,6 @@
 								  Height="{Binding Size.Height}"
 								  Canvas.Left="{Binding Anchor.Horizontal}"
 								  Canvas.Top="{Binding Anchor.Vertical}"
-								  ZIndex="{Binding Anchor.Layer}"
 								  RenderTransform="{Binding $parent[local:WorkflowView].(behaviors:WorkflowCanvasTransformBehavior.Transform)}"/>
 		</DataTemplate>
 		<DataTemplate DataType="vm:EnumSelectorNodeViewModel">
@@ -101,7 +98,6 @@
 										Height="{Binding Size.Height}"
 										Canvas.Left="{Binding Anchor.Horizontal}"
 										Canvas.Top="{Binding Anchor.Vertical}"
-										ZIndex="{Binding Anchor.Layer}"
 										RenderTransform="{Binding $parent[local:WorkflowView].(behaviors:WorkflowCanvasTransformBehavior.Transform)}"/>
 		</DataTemplate>
 		<!-- Any remaining workflow node (no dedicated view) falls back to the generic node card. -->
@@ -110,7 +106,6 @@
 							Height="{Binding Size.Height}"
 							Canvas.Left="{Binding Anchor.Horizontal}"
 							Canvas.Top="{Binding Anchor.Vertical}"
-							ZIndex="{Binding Anchor.Layer}"
 							RenderTransform="{Binding $parent[local:WorkflowView].(behaviors:WorkflowCanvasTransformBehavior.Transform)}"/>
 		</DataTemplate>
 		<!-- Link template -->
@@ -598,7 +593,15 @@
 												Canvas.Top="{Binding NodeSelection.FrameTop}"
 												Width="{Binding NodeSelection.FrameWidth}"
 												Height="{Binding NodeSelection.FrameHeight}"
-												ZIndex="400"
+												ZIndex="5000"
+												Background="Transparent"
+												IsVisible="{Binding NodeSelection.IsFrameVisible}"
+												RenderTransform="{Binding $parent[local:WorkflowView].(behaviors:WorkflowCanvasTransformBehavior.Transform)}" />
+										<Border Canvas.Left="{Binding NodeSelection.FrameLeft}"
+												Canvas.Top="{Binding NodeSelection.FrameTop}"
+												Width="{Binding NodeSelection.FrameWidth}"
+												Height="{Binding NodeSelection.FrameHeight}"
+												ZIndex="6000"
 												IsHitTestVisible="False"
 												Background="#144FC1FF"
 												BorderBrush="#CC4FC1FF"
@@ -610,7 +613,7 @@
 												Canvas.Top="{Binding NodeSelection.MarqueeTop}"
 												Width="{Binding NodeSelection.MarqueeWidth}"
 												Height="{Binding NodeSelection.MarqueeHeight}"
-												ZIndex="450"
+												ZIndex="6500"
 												IsHitTestVisible="False"
 												Background="#264FC1FF"
 												BorderBrush="#CC4FC1FF"
@@ -624,7 +627,7 @@
 												Canvas.Top="0"
 												Width="{Binding Layout.ActualSize.Width}"
 												Height="{Binding Layout.ActualSize.Height}"
-												ZIndex="460"
+												ZIndex="7000"
 												Background="Transparent"
 												IsHitTestVisible="{Binding NodeSelection.IsMarqueeActive}" />
 										<Canvas.DataTemplates>

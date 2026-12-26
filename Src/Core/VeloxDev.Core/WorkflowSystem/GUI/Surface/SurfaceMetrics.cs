@@ -41,6 +41,12 @@ public readonly struct SurfaceMetrics
     /// <summary>Height of the visible viewport.</summary>
     public double ViewportHeight { get; init; }
 
+    /// <summary>Width of the surface that hosts the overlays, including its scrollbars.</summary>
+    public double SurfaceWidth { get; init; }
+
+    /// <summary>Height of the surface that hosts the overlays, including its scrollbars.</summary>
+    public double SurfaceHeight { get; init; }
+
     /// <summary>Thickness of the ruler/scale band that overlaps the top and left canvas edges.</summary>
     public double RulerBand { get; init; }
 
@@ -91,6 +97,8 @@ public readonly struct SurfaceMetrics
             ContentOffsetY = contentOffsetY,
             ViewportWidth = viewportWidth,
             ViewportHeight = viewportHeight,
+            SurfaceWidth = surfaceWidth,
+            SurfaceHeight = surfaceHeight,
             RulerBand = rulerBand,
             VerticalScrollBarThickness = verticalScrollBarThickness,
             HorizontalScrollBarThickness = horizontalScrollBarThickness,

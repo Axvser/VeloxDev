@@ -80,11 +80,9 @@ public partial class WorkflowGridDecorator : ComponentBase, IWorkflowGridDecorat
     // 所有进入 style 属性的长度都走这里：固定不变、且总是用 '.' 小数点，否则逗号小数文化会让浏览器整条丢弃该声明。
     private static string Css(double value) => value.ToString("0.#", CultureInfo.InvariantCulture);
 
-    // 带横跨整个表面宽/高（背景总覆盖条纹），只有刻度层平移。视口按规范坐标上报（ScrollOffset = 原始滚动偏移 >= 0，ContentOffset = 有效世界原点 = ActualOffset + 越界量），
-    // 所以世界坐标 v 的物理网格/轴线位于 v + ContentOffset + RulerThickness − ScrollOffset（RulerThickness 预留只是视觉性的画布平移）。
-    // 把刻度层平移这一项、在带局部 v 处画世界刻度，就正好落在物理网格线上。
-    private string TopTransform => $"translateX({Css(ContentOffsetX + RulerThickness - ScrollOffsetX)}px)";
-    private string LeftTransform => $"translateY({Css(ContentOffsetY + RulerThickness - ScrollOffsetY)}px)";
+    // 世界坐标 v 的物理网格/轴线位于 v + ContentOffset + RulerThickness − ScrollOffset（RulerThickness 是固定
+    // 视觉预留，ScrollOffset 是物理滚动偏移）。刻度层按这条公式由 JS applyRulerPosition 平移，本组件不写 transform；
+    // EnsureWindow 用同一公式换算可见世界起点，只负责让刻度窗口足够覆盖。
     private string TickLengthCss(bool isMajor)
         => Css(isMajor ? Math.Max(0, RulerThickness - 6) : Math.Max(6, RulerThickness * 0.35)) + "px";
     private string AxisColorCss => string.IsNullOrEmpty(AxisColor) ? TickColor : AxisColor;
@@ -103,13 +101,17 @@ public partial class WorkflowGridDecorator : ComponentBase, IWorkflowGridDecorat
 
     private void OnFeedChanged(SurfaceViewport vp)
     {
-        ScrollOffsetX = vp.ScrollLeft;
-        ScrollOffsetY = vp.ScrollTop;
-        ContentOffsetX = vp.ContentOffsetX;
-        ContentOffsetY = vp.ContentOffsetY;
+        var feed = ViewportFeed;
+        var metrics = feed?.CurrentMetrics ?? SurfaceMetrics.Create(
+            vp.ScrollLeft, vp.ScrollTop, vp.ContentOffsetX, vp.ContentOffsetY,
+            vp.ViewportWidth, vp.ViewportHeight,
+            vp.ViewportWidth, vp.ViewportHeight,
+            RulerBand, 0d, 0d, 0d);
 
-        // The band itself is moved by the surface's JS in the same frame as the scroll; only the
-        // tick window can require a server render, and that is rare (see EnsureWindow).
+        // Core 推送写入装饰器偏移，并让树的虚拟化 inset 与标尺带保持对齐。
+        SurfaceMetricsPush.PushGrid(metrics, this, vp.Tree);
+
+        // 标尺带本身由表面 JS 在滚动同一帧移动；只有刻度窗口变化才需要服务端重渲染（见 EnsureWindow）。
         if (!EnsureWindow(vp.ViewportWidth, vp.ViewportHeight, force: false))
         {
             return;

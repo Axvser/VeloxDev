@@ -151,17 +151,6 @@ public partial class Workflow : ComponentBase, IDisposable
     private INotifyPropertyChanged? _subAgentNotifier;
     private System.Threading.Timer? _subAgentTick;
 
-    private string ZoomText
-    {
-        get
-        {
-            var scale = _session?.Tree.Layout.Scale.Horizontal ?? 1d;
-            return scale > 0
-                ? $"{Math.Round(100d / scale):0}%"
-                : "—";
-        }
-    }
-
     // ── Agent interaction modals (RequestSelection / RequestConfirmation) ──
     private SelectionRequest? _selection;
     private ConfirmationRequest? _confirmation;
@@ -207,8 +196,6 @@ public partial class Workflow : ComponentBase, IDisposable
         _elements?.SetTree(_session.Tree);
         _session.Tree.Nodes.CollectionChanged += OnNodesOrLinksChanged;
         _session.Tree.Links.CollectionChanged += OnNodesOrLinksChanged;
-        // 可见元素数跟着虚拟化集合走；表面滚动时它才会变，所以侧栏要自己订这一份。
-        _session.Tree.GetHelper().VisibleItems.CollectionChanged += OnVisibleItemsChanged;
         _session.Controller.PropertyChanged += OnControllerPropertyChanged;
         // The workbench status bar reads IsWorkflowRunning, and both panels read SelectedElement.
         _session.Tree.PropertyChanged += OnTreePropertyChanged;
@@ -220,8 +207,6 @@ public partial class Workflow : ComponentBase, IDisposable
         _session.Tree.ExecutionLog.CollectionChanged += OnExecutionLogChanged;
         _session.Tree.AgentLog.CollectionChanged += OnAgentLogChanged;
         _session.Tree.CompiledStructure.CollectionChanged += OnCompiledStructureChanged;
-        if (_session.Tree.Layout is INotifyPropertyChanged lp)
-            lp.PropertyChanged += OnLayoutPropertyChanged;
         if (_session.Tree.GetHelper() is AgentHelper helper)
         {
             helper.Mcp.Status.PropertyChanged += OnMcpStatusChanged;
@@ -247,7 +232,6 @@ public partial class Workflow : ComponentBase, IDisposable
         if (_session is null) return;
         _session.Tree.Nodes.CollectionChanged -= OnNodesOrLinksChanged;
         _session.Tree.Links.CollectionChanged -= OnNodesOrLinksChanged;
-        _session.Tree.GetHelper().VisibleItems.CollectionChanged -= OnVisibleItemsChanged;
         _session.Controller.PropertyChanged -= OnControllerPropertyChanged;
         _session.Tree.PropertyChanged -= OnTreePropertyChanged;
         _session.Tree.NodeSelection.SelectionChanged -= OnNodeSelectionChanged;
@@ -257,8 +241,6 @@ public partial class Workflow : ComponentBase, IDisposable
         _session.Tree.ExecutionLog.CollectionChanged -= OnExecutionLogChanged;
         _session.Tree.AgentLog.CollectionChanged -= OnAgentLogChanged;
         _session.Tree.CompiledStructure.CollectionChanged -= OnCompiledStructureChanged;
-        if (_session.Tree.Layout is INotifyPropertyChanged lp)
-            lp.PropertyChanged -= OnLayoutPropertyChanged;
         if (_session.Tree.GetHelper() is AgentHelper helper)
         {
             helper.SelectionHandler = null;
@@ -368,20 +350,8 @@ public partial class Workflow : ComponentBase, IDisposable
         helper.Config.Permissions = granted;
     }
 
-    private void OnLayoutPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        // ActualSize and Scale drive the status bar (element counts and zoom). ViewportOffset is
-        // written by the surface on every scroll — re-rendering the page for it would re-render
-        // the whole tree each frame.
-        if (e.PropertyName is nameof(CanvasLayout.ActualSize) or nameof(CanvasLayout.Scale))
-            QueueRender();
-    }
-
     // 树/连线的重渲染归表面组件；页面订阅只是为了让状态栏的计数与编译分段跟着变。
     private void OnNodesOrLinksChanged(object? sender, NotifyCollectionChangedEventArgs e)
-        => QueueRender();
-
-    private void OnVisibleItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
         => QueueRender();
 
     private void OnControllerPropertyChanged(object? sender, PropertyChangedEventArgs e)

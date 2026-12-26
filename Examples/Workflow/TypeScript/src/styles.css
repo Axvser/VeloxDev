@@ -1,0 +1,2499 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   Workflow node-card design system.
+
+   Ported from the Avalonia demo (CardTheme.axaml + the five card views). Every value
+   the five cards share lives here exactly once, as a custom property and a class — a
+   card that inlines its own palette drifts away from the other four, and this
+   repository has already paid for that lesson.
+
+     surface #161B22 · border #2A313C (1px, radius 8) · divider #222A34
+     title #E6EAF2 12.5 SemiBold · label #7C8798 10 · value #D6DCE6 11.5
+     field #0E1218 · hover #1E2731 · disabled #5A6474
+   ══════════════════════════════════════════════════════════════════════════════ */
+:root {
+    --wf-surface: #252526;
+    --wf-border: #3C3C3C;
+    --wf-border-hover: #565656;
+    --wf-border-disabled: #2E2E2E;
+    --wf-divider: #262626;
+    --wf-title: #E7E7E7;
+    --wf-label: #6E7681;
+    --wf-value: #A0A0A0;
+    --wf-field: #2A2A2A;
+    --wf-hover: #2A2D2E;
+    --wf-disabled: #585858;
+    --wf-code: #0D1117;
+
+    /* Type accent: the 2px bar at the head of the title row. Controller / worker /
+       enum / no-type-at-all. */
+    --wf-accent-controller: #6E8BFF;
+    --wf-accent-worker: #4FC1FF;
+    --wf-accent-enum: #C99BFF;
+    --wf-accent-fallback: #94A3B8;
+    --wf-accent-script: #00A7A7;
+
+    /* Action semantics. The buttons are all the same ghost shape; the verb is said
+       with the text colour alone, never with a saturated block. */
+    --wf-act-compile: #4FC1FF;
+    --wf-act-run: #7EE787;
+    --wf-act-stop: #F85149;
+    --wf-act-close: #A0A0A0;
+
+    /* ── Workbench shell tokens (Avalonia Tokens.axaml) ─────────────────────
+       The card palette above is the canvas's; these are the shell's. Adding a new
+       shell colour here keeps every panel, tab, row and status item on one source
+       of truth instead of drifting into per-rule literals. */
+    --wf-shell-bg: #141414;
+    --wf-panel-bg: #1F1F1F;
+    --wf-panel-raised: #252526;
+    --wf-activity-bg: #181818;
+    --wf-editor-bg: #141414;
+    --wf-statusbar-bg: #181818;
+    --wf-statusbar-border: #2B2B2B;
+    --wf-statusbar-text: #B8B8B8;
+    --wf-status-hover: #2A2A2A;
+    --wf-canvas-border: #2B2B2B;
+    --wf-text-primary: #E7E7E7;
+    --wf-text-secondary: #A0A0A0;
+    --wf-text-tertiary: #6E7681;
+    --wf-text-disabled: #585858;
+    --wf-border-subtle: #262626;
+    --wf-border-strong: #404040;
+    --wf-accent: #0078D4;
+    --wf-accent-hover: #1184DE;
+    --wf-accent-text: #4FC1FF;
+    --wf-success: #3FB950;
+    --wf-warning: #D29922;
+    --wf-danger: #F85149;
+    --wf-input-bg: #2A2A2A;
+    --wf-row-hover: rgba(255, 255, 255, 0.05);
+    --wf-row-selected: rgba(255, 255, 255, 0.10);
+    --wf-activity-active: rgba(255, 255, 255, 0.08);
+    --wf-overlay: rgba(0, 0, 0, 0.45);
+    --wf-panel-shadow: rgba(0, 0, 0, 0.55);
+    --wf-mono-font: Cascadia Mono, Consolas, 'JetBrains Mono', 'DejaVu Sans Mono', 'Noto Sans Mono CJK SC', monospace;
+}
+
+/* VeloxDev Workflow Blazor Demo — matching WPF full demo styling */
+html, body {
+    margin: 0;
+    padding: 0;
+    font-family: Inter, 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+    background: #141414;
+    color: #E7E7E7;
+    height: 100%;
+    overflow: hidden;
+}
+
+/* ── Top bar ──────────────────────────────── */
+.wf-topbar {
+    display: flex;
+    align-items: center;
+    padding: 0 16px;
+    height: 32px;
+    min-height: 32px;
+    background: #181818;
+    border-bottom: 1px solid #262626;
+    gap: 10px;
+}
+.wf-topbar-title {
+    color: #A0A0A0;
+    font-size: 12px;
+    font-weight: 600;
+    padding-left: 10px;
+    border-left: 1px solid #333333;
+}
+
+/* ── Body ──────────────────────────────────── */
+.wf-body {
+    height: 100vh;
+    overflow: hidden;
+}
+
+/* ── App Layout ───────────────────────────── */
+.wf-app {
+    display: flex;
+    height: 100%;
+    overflow: hidden;
+}
+
+/* ── Sidebar: VS Code-style rail ─────────────────────────────────────────
+   48px activity bar plus one 300px page at a time, matching the WPF complex
+   demo. The activity bar owns the accent: a 2px #007ACC edge on the selected
+   button, #2A2D2E on hover. */
+.wf-sidebar {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: row;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    background: #1F1F1F;
+    border-right: 1px solid #262626;
+}
+.wf-activity-bar {
+    display: flex;
+    flex-direction: column;
+    width: 48px;
+    min-width: 48px;
+    background: #181818;
+}
+.wf-activity-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 46px;
+    padding: 0;
+    box-sizing: border-box;
+    background: transparent;
+    border: none;
+    border-left: 2px solid transparent;
+    color: #6E7681;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+}
+.wf-activity-btn:hover { background: rgba(255,255,255,0.08); color: #E7E7E7; }
+.wf-activity-btn.active { border-left-color: #0078D4; background: rgba(255,255,255,0.08); color: #E7E7E7; }
+.wf-activity-btn svg { width: 20px; height: 20px; }
+.wf-sidebar-panel {
+    display: flex;
+    flex-direction: column;
+    width: 272px;
+    min-width: 272px;
+    min-height: 0;
+    background: #252526;
+}
+.wf-sidebar-header {
+    height: 34px;
+    box-sizing: border-box;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    background: #1F1F1F;
+    border-bottom: 1px solid #262626;
+    color: #A0A0A0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+}
+.wf-sidebar-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+}
+.wf-sidebar-page {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 12px 12px;
+    min-height: 0;
+}
+
+/* Explorer action row: flat ghost icon buttons, same shape as the WPF rail. */
+.wf-sidebar-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 0 0;
+}
+.wf-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: 3px;
+    color: #A0A0A0;
+    cursor: pointer;
+}
+.wf-action-btn:hover:not(:disabled) { background: #2A2D2E; }
+.wf-action-btn:disabled { color: #5A5A5A; cursor: default; }
+.wf-action-btn svg { width: 15px; height: 15px; }
+.wf-section-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: #A0A0A0;
+    letter-spacing: 0.2px;
+}
+
+.sb-btn {
+    display: block;
+    width: 100%;
+    padding: 7px 10px;
+    background: transparent;
+    color: #A0A0A0;
+    border: 1px solid #333333;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 13px;
+    text-align: left;
+    transition: background 0.15s;
+}
+.sb-btn:hover:not(:disabled) { background: #2A2D2E; border-color: #404040; color: #E7E7E7; }
+.sb-btn:disabled { opacity: 0.4; cursor: default; }
+.sb-divider { height: 1px; background: #333344; margin: 6px 0; }
+.sb-info {
+    padding: 4px 0;
+    font-size: 12px;
+    color: #94A3B8;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.sb-panel {
+    background: #252526;
+    border: 1px solid #333333;
+    border-radius: 6px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.sb-panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    font-weight: bold;
+    color: #4FC1FF;
+}
+.sb-toggle { font-size: 11px; color: #A0A0A0; cursor: pointer; }
+.sb-agent-log, .sb-exec-log {
+    max-height: 180px;
+    overflow-y: auto;
+    font-size: 11px;
+    color: #A0A0A0;
+    background: transparent;
+}
+.sb-log-entry { padding: 2px 0; word-wrap: break-word; }
+.sb-agent-input-row {
+    display: flex;
+    gap: 4px;
+}
+.sb-agent-input {
+    flex: 1;
+    padding: 6px;
+    background: #2A2A2A;
+    color: #E7E7E7;
+    border: 1px solid #333333;
+    border-radius: 3px;
+    font-size: 12px;
+}
+.sb-agent-send {
+    padding: 6px 12px;
+    background: #0078D4;
+    color: white;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+/* ── Main Area ────────────────────────────── */
+.wf-main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+/* ── Toolbar ──────────────────────────────── */
+.wf-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    min-height: 32px;
+    box-sizing: border-box;
+    padding: 0 12px;
+    background: #1F1F1F;
+    border-bottom: 1px solid #262626;
+}
+.tb-btn {
+    padding: 4px 10px;
+    border: 1px solid #333333;
+    border-radius: 4px;
+    font-size: 12px;
+    cursor: pointer;
+    color: #A0A0A0;
+    background: transparent;
+}
+.tb-btn:hover:not(:disabled) { background: #2A2D2E; border-color: #404040; color: #E7E7E7; }
+.tb-btn:disabled { opacity: 0.4; cursor: default; }
+.tb-status { margin-left: auto; font-size: 12px; color: #A0A0A0; }
+.tb-layout { font-size: 12px; color: #6E7681; margin-left: 12px; }
+
+/* ── Canvas Wrapper ───────────────────────── */
+.wf-canvas-wrapper {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    margin: 0;
+    border: 1px solid #2B2B2B;
+    border-radius: 3px;
+    background: #171717;
+}
+
+/* ── Grid Decorator ───────────────────────── */
+.wf-decorator {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+}
+.wf-deco-content {
+    position: relative;
+    overflow: auto;
+    width: 100%;
+    height: 100%;
+}
+
+/* Ruler overlays — created by JS inside decorator */
+.wf-ruler-layer {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    pointer-events: none;
+    z-index: 100;
+    overflow: hidden;
+}
+.wf-ruler-corner {
+    position: absolute;
+    z-index: 3;
+}
+.wf-ruler-top {
+    position: absolute;
+    top: 0;
+    z-index: 2;
+    overflow: hidden;
+    background-repeat: no-repeat;
+}
+.wf-ruler-left {
+    position: absolute;
+    left: 0;
+    z-index: 2;
+    overflow: hidden;
+    background-repeat: no-repeat;
+}
+
+/* ── Minimap ──────────────────────────────── */
+.wf-minimap {
+    position: absolute;
+    right: 12px;
+    top: 12px;
+    border-radius: 6px;
+    overflow: hidden;
+    z-index: 10;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+}
+.wf-minimap-svg { display: block; }
+
+/* ── Canvas ───────────────────────────────── */
+.wf-canvas {
+    position: relative;
+}
+.wf-node {
+    position: absolute;
+    z-index: 2;
+}
+
+/* ── The node card (generated TemplateNodeView) ─────────────────────────────
+   One dark surface + a hairline edge. The header is one 32px row: a 2px type
+   accent, a left-aligned title, then the right-hand readouts. Everything below
+   32px is the node's own body, supplied by the type-specific view. */
+.wf-card {
+    background: var(--wf-surface);
+    border: 1px solid var(--wf-border);
+    border-radius: 8px;
+    box-sizing: border-box;
+}
+
+/* Agent 工作集：紫罗兰细环 + 同色辉光。outline 不占布局，卡片内容不会因为选中而位移。 */
+.wf-card.agent-selected {
+    outline: 2px solid #A78BFA;
+    outline-offset: 0;
+    box-shadow: 0 0 20px 3px rgba(167, 139, 250, 0.55);
+}
+
+/* Host-side multi-selection: blue outline + glow, independent from the Agent working set above. */
+.wf-card.node-selected {
+    outline: 2px solid #4FC1FF;
+    outline-offset: 0;
+    box-shadow: 0 0 18px 3px rgba(79, 193, 255, 0.55);
+}
+
+.wf-selection-frame {
+    position: absolute;
+    z-index: 50;
+    box-sizing: border-box;
+    pointer-events: none;
+    background: rgba(79, 193, 255, 0.08);
+    border: 1.5px solid rgba(79, 193, 255, 0.8);
+    border-radius: 8px;
+}
+
+.wf-selection-marquee {
+    position: absolute;
+    z-index: 55;
+    box-sizing: border-box;
+    pointer-events: none;
+    background: rgba(79, 193, 255, 0.15);
+    border: 1px solid rgba(79, 193, 255, 0.8);
+    border-radius: 2px;
+}
+
+.wf-selection-frame-blocker {
+    position: absolute;
+    z-index: 1;
+    background: transparent;
+    pointer-events: auto;
+}
+
+.wf-selection-blocker {
+    position: absolute;
+    z-index: 200;
+    background: transparent;
+    pointer-events: auto;
+}
+
+.wf-card-header {
+    position: relative;
+    display: flex;
+    align-items: center;
+    height: 32px;
+    box-sizing: border-box;
+    border-bottom: 1px solid var(--wf-divider);
+}
+
+/* The type bar. Rounds only its top-left so it meets the card's corner. */
+.wf-card-accent {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    top: 8px;
+    bottom: 8px;
+    border-radius: 2px;
+    background: var(--wf-accent-fallback);
+}
+
+.wf-card-title {
+    flex: 1;
+    min-width: 0;
+    margin-left: 12px;
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--wf-title);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* The execution step number, stated as text — it is a number, not a badge. */
+.wf-card-order {
+    flex: none;
+    margin-right: 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--wf-act-run);
+}
+
+/* A status capsule for readouts that are words ("Idle", "Routed → Left"). Same
+   neutral surface as the card, one step up, so it reads as chrome not as content. */
+.wf-card-pill {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: 12px;
+    padding: 1px 7px;
+    background: var(--wf-hover);
+    border: 1px solid var(--wf-border);
+    border-radius: 9px;
+    font-size: 10.5px;
+    line-height: 15px;
+    color: var(--wf-act-close);
+    white-space: nowrap;
+}
+
+.wf-card-body {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    min-height: 0;
+}
+
+/* The body box. It is NOT a scroller, and that is deliberate: a port hangs half over the
+   card's edge, and a scroller clips at its padding box, so the first body that scrolled
+   would slice that half off. Each card that needs to scroll puts its own scroller inside,
+   widened by the port's half-width so the clip box moves out with the glyph (see the Python
+   strips) or kept clear of the port rows entirely (see the enum's fields / slots split). The
+   edge ports are siblings of this box, not children. */
+.wf-card-scroll {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: visible;
+}
+
+/* Port hosts. Centred on the card's edge with the glyph's own centre on it, so half
+   the port sits on the card and half hangs outside. Kept out of the body box, whose
+   overflow is the one thing here that could cut a port in half. */
+.wf-card-slot-host {
+    position: absolute;
+    top: 50%;
+    z-index: 2;
+    line-height: 0;
+}
+.wf-card-slot-in { left: 0; transform: translate(-50%, -50%); }
+.wf-card-slot-out { right: 0; transform: translate(50%, -50%); }
+
+/* ── The shared typographic atoms the five cards draw from ───────────────── */
+.wf-label {
+    display: block;
+    font-size: 10px;
+    letter-spacing: 0.6px;
+    color: var(--wf-label);
+}
+
+.wf-value {
+    font-size: 11.5px;
+    color: var(--wf-value);
+}
+
+.wf-field {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 4px 7px;
+    background: var(--wf-field);
+    border: 1px solid var(--wf-border);
+    border-radius: 6px;
+    color: var(--wf-value);
+    font-family: inherit;
+    font-size: 11.5px;
+    outline: none;
+}
+.wf-field:focus { border-color: var(--wf-border-hover); }
+
+/* Long-form input (the Python editor) gets its own near-black surface: code wants
+   to read as code, and the field tint vanishes under a mono block. */
+.wf-field-code {
+    width: 100%;
+    box-sizing: border-box;
+    background: var(--wf-code);
+    border: none;
+    color: var(--wf-value);
+    font-family: Consolas, Menlo, monospace;
+    font-size: 12px;
+    line-height: 1.35;
+    padding: 4px 6px;
+    outline: none;
+    resize: none;
+}
+
+/* ── Ghost actions ─────────────────────────────────────────────────────────
+   Four identical shapes; the verb is in the text colour, not in a colour block.
+   Hover lifts the edge and the surface only — the semantics are already written
+   on the label. Disabled presses the edge and the text down and keeps the shape,
+   because a filled grey slab in a row of ghosts reads as a different kind of
+   control than the three next to it. */
+.wf-ghost {
+    min-width: 0;
+    padding: 3px 10px;
+    background: transparent;
+    border: 1px solid var(--wf-border);
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 11px;
+    /* The 66px action row is two rows and a 6px gap: 22.5 each. A line-height of 1.2 keeps the
+       label inside that without trimming the padding. */
+    line-height: 1.2;
+    text-align: center;
+    cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease;
+}
+.wf-ghost:hover:not(:disabled) {
+    background: var(--wf-hover);
+    border-color: var(--wf-border-hover);
+}
+/* (0,2,0) beats the single-class semantic colours below, so this needs no !important. */
+.wf-ghost:disabled {
+    border-color: var(--wf-border-disabled);
+    color: var(--wf-disabled);
+    cursor: default;
+}
+.wf-act-compile { color: var(--wf-act-compile); }
+.wf-act-run     { color: var(--wf-act-run); }
+.wf-act-stop    { color: var(--wf-act-stop); }
+.wf-act-close   { color: var(--wf-act-close); }
+
+/* The 2×2 action block. Height is the design's 66px action row, hairline on top. */
+.wf-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+    gap: 6px;
+    height: 66px;
+    box-sizing: border-box;
+    padding: 7px 12px;
+    border-top: 1px solid var(--wf-divider);
+}
+
+/* A generic drop-in body, for a node view that ships with the template. It draws from the
+   same palette as the five cards, so a dropped-in view does not land on a surface of its own. */
+.node-body {
+    flex: 1;
+    min-height: 0;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+    box-sizing: border-box;
+}
+.node-body .node-label {
+    display: block;
+    font-size: 10px;
+    letter-spacing: 0.6px;
+    color: var(--wf-label);
+    margin-bottom: 2px;
+}
+.node-body .node-input {
+    width: 100%;
+    padding: 4px 7px;
+    background: var(--wf-field);
+    color: var(--wf-value);
+    border: 1px solid var(--wf-border);
+    border-radius: 6px;
+    font-size: 11.5px;
+    box-sizing: border-box;
+}
+.node-body label { font-size: 11.5px; color: var(--wf-value); cursor: pointer; }
+.node-body input[type=checkbox] { margin-right: 4px; }
+
+/* ── Node execution feedback strip (step number, load, status, duration) ── */
+.wf-node-status {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 8px 10px;
+    margin-top: auto;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    background: #1F1F1F;
+    border-radius: 0 0 5px 5px;
+}
+.wf-node-status-chip {
+    display: inline-flex;
+    align-items: center;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+    padding: 3px 7px;
+    border-radius: 9px;
+    white-space: nowrap;
+}
+.wf-node-status-order   { background: rgba(200, 255, 200, 0.12); color: #C8FFC8; border: 1px solid rgba(200, 255, 200, 0.3); }
+.wf-node-status-load    { background: rgba(228, 216, 255, 0.1); color: #E4D8FF; border: 1px solid rgba(228, 216, 255, 0.25); }
+.wf-node-status-state   { background: rgba(126, 200, 255, 0.12); color: #4FC1FF; border: 1px solid rgba(126, 200, 255, 0.3); }
+.wf-node-status-running { background: rgba(255, 213, 74, 0.15); color: #FFD54A; border: 1px solid rgba(255, 213, 74, 0.45); }
+.wf-node-status-duration{ background: rgba(160, 160, 160, 0.12); color: #B9B9B9; border: 1px solid rgba(160, 160, 160, 0.25); }
+.wf-node-status-trace   { background: rgba(214, 160, 255, 0.1); color: #D6A0FF; border: 1px solid rgba(214, 160, 255, 0.25); }
+
+/* ── Node card execution highlight (running pill + running glow). Demo-only: the
+   item templates never emit these classes, so generated node cards stay clean. ── */
+.wf-card-pill-running {
+    background: rgba(255, 213, 74, 0.14);
+    border-color: rgba(255, 213, 74, 0.45);
+    color: #FFD54A;
+}
+
+.veloxdev-wf-node-pulse {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #FFD54A;
+    animation: veloxdev-wf-pulse 1s ease-in-out infinite;
+}
+
+@keyframes veloxdev-wf-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50%      { opacity: 0.35; transform: scale(0.7); }
+}
+
+/* The card itself breathes a yellow glow while its node is executing. The amber surface
+   and edge used to live as string constants in TemplateNodeView; they are palette values,
+   so they belong here with the rest of them. */
+.veloxdev-wf-node-running {
+    animation: veloxdev-wf-card-glow 1.2s ease-in-out infinite;
+}
+.wf-card.veloxdev-wf-node-running {
+    background: #2D2817;
+    border-color: #FFD54A;
+}
+.wf-card.veloxdev-wf-node-running .wf-card-header {
+    border-bottom-color: rgba(255, 213, 74, 0.35);
+}
+
+@keyframes veloxdev-wf-card-glow {
+    0%, 100% { box-shadow: 0 0 0 1px rgba(255, 213, 74, 0.35), 0 0 10px rgba(255, 213, 74, 0.3); }
+    50%      { box-shadow: 0 0 0 1px rgba(255, 213, 74, 0.7), 0 0 22px rgba(255, 213, 74, 0.55); }
+}
+
+/* ── Controller card body (230×170: 32 header / 72 body / 66 actions) ────── */
+.ctrl-root {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+.ctrl-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 9px 12px;
+    box-sizing: border-box;
+    overflow-y: auto;
+}
+
+/* ── Bool Selector View (body-only; card chrome comes from TemplateNodeView) ── */
+.bool-root {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
+    box-sizing: border-box;
+}
+.bool-body {
+    flex: 1;
+    min-height: 0;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.bool-label { font-size: 12px; color: var(--wf-value); cursor: pointer; }
+.bool-label input { margin-right: 4px; }
+
+/* ── Enum Selector card body (280×380) ──────────────────────────────────── */
+.enum-root {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+/* The fields scroll; the port list does NOT. A port straddles the card's right edge, and a
+   scroller clips at its padding box — so the rows live outside the scroller, where nothing can
+   cut the outer half of a glyph. Splitting them means the label has to travel with the rows. */
+.enum-fields {
+    flex: 0 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 14px 4px;
+    box-sizing: border-box;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+.enum-root select.wf-field {
+    appearance: auto;
+    cursor: pointer;
+}
+
+/* ── Selector multi-output slots (SlotEnumerator) ─────────── */
+.enum-slots {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 0 14px 10px;
+    box-sizing: border-box;
+}
+.selector-slot-row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    flex: 0 0 auto;
+    min-width: 0;
+    /* Pulls the row out to the card edge so the glyph straddles it: 14 is the body's own inset
+       and 12 is half of the 24-unit port. Nothing here clips, so the pull needs no widening
+       trick the way the scrolling strips do. */
+    margin-right: -26px;
+}
+.selector-slot-label {
+    min-width: 0;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--wf-accent-enum);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ── Slot View (generated TemplateSlotView SVG rings) ──
+   The ring, its core and the one travelling ripple are drawn in SVG so the halo can
+   scale per frame without a raster step. The ripple is the whole direction language:
+   it spreads outward when the slot can send, gathers inward when it can receive, and
+   does both when its channel declares both — so a port states what it is for with
+   nothing wired to it. */
+.veloxdev-wf-slot-svg {
+    display: block;
+    overflow: visible;
+}
+
+/* ── Timer card body (200×140: 32 header / 108 body) ─────────────────────── */
+.timer-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 9px 12px;
+    box-sizing: border-box;
+    overflow-y: auto;
+}
+.timer-tick {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--wf-accent-worker);
+    word-break: break-all;
+}
+
+/* ── Python card body (280×260: 32 header / description strip / * workspace) ── */
+.py-root {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+.py-desc {
+    flex: none;
+    padding: 5px 12px;
+    border-bottom: 1px solid var(--wf-divider);
+    font-size: 10.5px;
+    line-height: 1.35;
+    color: var(--wf-label);
+}
+/* Three columns: an input strip, the editor, an output strip. The side columns are
+   wide enough for the port glyph plus its label; the editor takes what is left. */
+.py-workspace {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 64px 1fr 64px;
+}
+.py-port-strip {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+/* A port is centred ON the card's edge, so half of its glyph is outside the strip's
+   content box — and a scroller clips at its padding box, which would slice that half
+   off. The strip therefore reaches 12 units past the edge and insets its content by the
+   same 12: the clip box moves out with the port, and the half-glyph survives. (The
+   Avalonia cards solve the same problem the same way, with a negative ScrollViewer
+   margin.) 12 is half of the 24-unit port. */
+.py-port-strip-in {
+    margin-left: -12px;
+    padding-left: 12px;
+    align-items: flex-start;
+}
+.py-port-strip-in .py-port-row { margin-left: -12px; }
+.py-port-strip-out {
+    margin-right: -12px;
+    padding-right: 12px;
+    align-items: flex-end;
+}
+.py-port-strip-out .py-port-row { margin-right: -12px; }
+.py-port-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+    min-width: 0;
+}
+.py-port-row-out { justify-content: flex-end; }
+.py-port-label {
+    min-width: 0;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--wf-accent-worker);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.py-editor {
+    min-width: 0;
+    margin: 6px 4px;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--wf-divider);
+    border-radius: 6px;
+    background: var(--wf-code);
+    overflow: hidden;
+}
+.py-editor-bar {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 4px 8px;
+    background: var(--wf-surface);
+    border-bottom: 1px solid var(--wf-divider);
+}
+.py-editor-file {
+    font-family: Consolas, Menlo, monospace;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--wf-act-run);
+}
+.py-editor-lang {
+    margin-left: auto;
+    font-size: 10px;
+    color: var(--wf-disabled);
+}
+.py-editor textarea {
+    flex: 1;
+    min-height: 0;
+    white-space: pre;
+    overflow: auto;
+}
+
+/* ── Slot Overlays (positioned at node edges) ── */
+.slot-overlay {
+    position: absolute;
+    z-index: 10;
+    pointer-events: none;
+}
+.slot-input-overlay {
+    left: -10px;
+    top: 50%;
+    transform: translateY(-50%);
+}
+.slot-output-overlay {
+    right: -10px;
+    top: 50%;
+    transform: translateY(-50%);
+}
+
+/* ── Agent interaction modals (RequestSelection / RequestConfirmation) ── */
+.wf-modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+}
+.wf-modal {
+    background: #1a1a2e;
+    border: 1px solid #333;
+    border-radius: 10px;
+    width: min(460px, calc(100vw - 48px));
+    max-height: 82vh;
+    overflow: auto;
+    color: #E7E7E7;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.wf-modal-header {
+    background: #16213e;
+    padding: 14px 18px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #7ec8ff;
+    border-bottom: 1px solid #232b45;
+}
+.wf-modal-body { padding: 14px 18px 18px; }
+.wf-modal-prompt {
+    margin: 0 0 12px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: #E7E7E7;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.wf-modal-key {
+    display: inline-block;
+    margin: 0 0 10px;
+    padding: 6px 10px;
+    background: #2a1f00;
+    border: 1px solid #ffd166;
+    border-radius: 5px;
+    font-family: Consolas, Menlo, monospace;
+    font-size: 11px;
+    color: #ffd166;
+}
+.wf-modal-options { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.wf-opt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    background: #0f3460;
+    border: 1px solid #7ec8ff;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    user-select: none;
+}
+.wf-opt input[type="checkbox"] { accent-color: #7ec8ff; }
+.wf-opt-btn {
+    text-align: left;
+    padding: 10px 14px;
+    background: #0f3460;
+    border: 1px solid #7ec8ff;
+    border-radius: 6px;
+    color: #E7E7E7;
+    font-size: 13px;
+    cursor: pointer;
+}
+.wf-opt-btn:hover { background: #12406e; }
+.wf-modal-freetext-label { margin: 10px 0 4px; font-size: 11px; color: #b0b0b0; }
+.wf-modal-freetext {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 8px 10px;
+    background: #2d2d2d;
+    border: 1px solid #555;
+    border-radius: 6px;
+    color: #fff;
+    font-size: 13px;
+    margin-bottom: 12px;
+}
+.wf-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.wf-btn-cancel, .wf-btn-confirm, .wf-btn-deny, .wf-btn-once, .wf-btn-always {
+    padding: 8px 16px;
+    border-radius: 6px;
+    border: 1px solid;
+    font-size: 12px;
+    cursor: pointer;
+}
+.wf-btn-cancel { background: #2a2a3e; border-color: #444; color: #888; }
+.wf-btn-confirm { background: #0f3460; border-color: #7ec8ff; color: #7ec8ff; }
+.wf-btn-deny   { background: #3b0000; border-color: #ff6b6b; color: #ff6b6b; }
+.wf-btn-once   { background: #0f3460; border-color: #7ec8ff; color: #7ec8ff; }
+.wf-btn-always { background: #0d3b1a; border-color: #6bffb8; color: #6bffb8; }
+
+/* ── Link context menu (right-click a connection on the canvas) ──────────── */
+/* Backdrop under the agent modals (z 1000) so a modal still wins if one opens behind the menu. */
+.wf-link-menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 900;
+}
+.wf-link-menu {
+    position: fixed;
+    z-index: 901;
+    min-width: 116px;
+    padding: 4px;
+    background: #1a1a2e;
+    border: 1px solid #333;
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.wf-link-menu-item {
+    display: block;
+    width: 100%;
+    padding: 7px 14px;
+    background: none;
+    border: 0;
+    border-radius: 4px;
+    color: #E7E7E7;
+    font-family: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+}
+.wf-link-menu-item:hover {
+    background: #3b0000;
+    color: #ff6b6b;
+}
+
+/* ── Canvas-info HUD (floating decorator layer, bottom-left) ─────────────── */
+.veloxdev-wf-info {
+    position: absolute;
+    left: 44px;
+    bottom: 12px;
+    z-index: 60;
+    width: max-content;
+    padding: 8px 12px 40px 12px;
+    background: rgba(18, 21, 27, 0.92);
+    border: 1px solid rgba(142, 163, 184, 0.8);
+    border-radius: 6px;
+    color: #DDE4EA;
+    font: 12px "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    white-space: nowrap;
+    pointer-events: none; /* text layer click-through */
+}
+.veloxdev-wf-info div { line-height: 18px; }
+.veloxdev-wf-info-copy {
+    pointer-events: auto; /* only the button is interactive */
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    font-size: 11px;
+    padding: 2px 8px;
+    color: #4FC1FF;
+    background: #1E3A5F;
+    border: 1px solid #7EC8FF;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+/* ── Element list panel (nodes / slots / links loaded from the tree) ─────── */
+/* The sidebar panel is 300px wide, so the row is a flexible label and two small
+   ghost actions; the label ellipsizes rather than pushing the buttons out of reach. */
+.wf-element-tabs { display: flex; gap: 4px; }
+.wf-element-tab {
+    flex: 1;
+    padding: 3px 0;
+    background: transparent;
+    border: 1px solid #4C4C4C;
+    border-radius: 3px;
+    color: #A0A0A0;
+    font-family: inherit;
+    font-size: 11px;
+    cursor: pointer;
+}
+.wf-element-tab:hover { color: #D8D8D8; border-color: #4FC1FF; }
+.wf-element-tab.active {
+    background: #0f3460;
+    border-color: #4FC1FF;
+    color: #4FC1FF;
+}
+.wf-element-list {
+    max-height: 180px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+.wf-element-row { display: flex; align-items: center; gap: 4px; }
+.wf-element-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    color: #D8D8D8;
+}
+.wf-element-action {
+    flex: none;
+    width: auto;
+    padding: 1px 6px;
+    font-size: 10px;
+    line-height: 1.4;
+}
+.wf-element-empty { padding: 4px 0; font-size: 11px; color: #6B7280; }
+.wf-element-status {
+    font-size: 11px;
+    line-height: 1.4;
+    color: #A0A0A0;
+    word-wrap: break-word;
+}
+
+/* Demo-only: the node card's right-click layout menu. */
+.wf-layout-menu-backdrop { position: fixed; inset: 0; z-index: 999; }
+.wf-layout-menu {
+    position: fixed;
+    z-index: 1000;
+    min-width: 220px;
+    padding: 6px;
+    background: var(--wf-surface);
+    border: 1px solid #2D3748;
+    border-radius: 8px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .55);
+}
+.wf-layout-menu button {
+    display: block;
+    width: 100%;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: #E6EDF3;
+    text-align: left;
+    font-size: 12px;
+    cursor: pointer;
+}
+.wf-layout-menu button:hover { background: #21262D; }
+.wf-layout-menu button.selected { color: var(--wf-accent-controller); }
+.wf-layout-menu-sep { height: 1px; margin: 4px 0; background: #2D3748; }
+.wf-layout-menu-title { padding: 4px 10px; font-size: 11px; color: #8B949E; }
+
+/* ── Workbench brand strip & status bar ───────────────────────────── */
+.wf-brand {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+.wf-brand img { border-radius: 4px; }
+.wf-brand-name {
+    color: #E7E7E7;
+    font-size: 12px;
+    font-weight: 600;
+}
+.wf-topbar-meta {
+    margin-left: 0;
+    color: #6E7681;
+    font-size: 11px;
+}
+
+/* ── Title-strip menus and command centre ─────────────────────────── */
+.wf-topbar-menus {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+.wf-topbar-center {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    min-width: 0;
+}
+.wf-menu { position: relative; }
+.wf-menu summary,
+.wf-command summary {
+    list-style: none;
+    cursor: pointer;
+    color: #A0A0A0;
+    font-size: 12px;
+    padding: 4px 9px;
+    border-radius: 3px;
+    user-select: none;
+}
+.wf-menu summary::-webkit-details-marker,
+.wf-command summary::-webkit-details-marker { display: none; }
+.wf-menu summary:hover,
+.wf-menu[open] > summary,
+.wf-command summary:hover,
+.wf-command[open] > summary {
+    background: #2A2D2E;
+    color: #E7E7E7;
+}
+.wf-command summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 330px;
+    box-sizing: border-box;
+    color: #6E7681;
+    background: #2A2A2A;
+    border: 1px solid #333333;
+    padding: 3px 10px;
+}
+.wf-menu-panel {
+    position: absolute;
+    top: calc(100% + 3px);
+    left: 0;
+    min-width: 210px;
+    padding: 4px;
+    background: #1F1F1F;
+    border: 1px solid #333333;
+    border-radius: 4px;
+    box-shadow: 0 8px 24px #66000000;
+    z-index: 600;
+}
+.wf-command-panel {
+    width: 330px;
+    left: 50%;
+    transform: translateX(-50%);
+}
+.wf-menu-panel button {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 24px;
+    width: 100%;
+    padding: 6px 8px;
+    background: transparent;
+    border: 0;
+    border-radius: 3px;
+    color: #E7E7E7;
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+}
+.wf-menu-panel button:hover { background: #2A2D2E; }
+.wf-menu-shortcut { color: #6E7681; font-size: 11px; }
+.wf-menu-sep { height: 1px; background: #333333; margin: 4px 2px; }
+.wf-hidden-shortcut { display: none; }
+.wf-statusbar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    height: 24px;
+    min-height: 24px;
+    padding: 0 12px;
+    background: #181818;
+    border-top: 1px solid #2B2B2B;
+    color: #B8B8B8;
+    font-size: 11px;
+}
+.wf-status-spacer { flex: 1; }
+
+/* ══════════════════════════════════════════════════════════════════════════════
+   Workbench shell — ported from the Avalonia demo's final WorkflowView.
+
+   32px title strip · 48px activity bar · 272px sidebar · main · 348px inspector ·
+   24px status bar. Every colour here comes from the --wf-* shell tokens in :root.
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+.wf-app {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+    background: var(--wf-shell-bg);
+}
+
+/* The row between the title strip and the status bar. position:relative is what the
+   narrow-viewport side panels anchor their overlays to. */
+.wf-workbench {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+    --wf-sidebar-width: 272px;
+    --wf-inspector-width: 348px;
+}
+
+.wf-mobile-backdrop {
+    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    background: var(--wf-overlay);
+}
+
+/* ── Activity bar ─────────────────────────────────────────────────────── */
+.wf-activity-bar {
+    flex: 0 0 48px;
+    width: 48px;
+    min-width: 48px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--wf-activity-bg);
+    border-right: 1px solid var(--wf-border-subtle);
+    box-sizing: border-box;
+}
+.wf-activity-top,
+.wf-activity-bottom {
+    display: flex;
+    flex-direction: column;
+}
+.wf-activity-top { margin-top: 6px; }
+.wf-activity-bottom { margin-bottom: 6px; }
+.wf-activity-spacer { flex: 1; min-height: 0; }
+
+.wf-activity-btn.active {
+    border-left-color: var(--wf-accent);
+    background: var(--wf-activity-active);
+    color: var(--wf-text-primary);
+}
+
+/* ── Sidebar ──────────────────────────────────────────────────────────── */
+.wf-sidebar-panel {
+    flex: 0 0 var(--wf-sidebar-width);
+    width: var(--wf-sidebar-width);
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--wf-panel-bg);
+    border-right: 1px solid var(--wf-border-subtle);
+    box-sizing: border-box;
+}
+.wf-sidebar-header {
+    flex: 0 0 34px;
+    height: 34px;
+    box-sizing: border-box;
+    padding: 0 6px 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    background: var(--wf-panel-bg);
+    border-bottom: 1px solid var(--wf-border-subtle);
+}
+.wf-sidebar-title {
+    color: var(--wf-text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.wf-sidebar-actions {
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    flex: 0 0 auto;
+}
+.wf-sidebar-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.wf-page {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 12px;
+}
+
+/* Section headers and small type, matching the Avalonia text classes. */
+.wf-section-label {
+    margin: 14px 12px 6px;
+    color: var(--wf-text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+}
+.wf-muted { color: var(--wf-text-tertiary); font-size: 11px; }
+.wf-micro { color: var(--wf-text-tertiary); font-size: 10px; }
+.wf-text-primary { color: var(--wf-text-primary); }
+.wf-accent-text { color: var(--wf-accent-text); }
+.wf-success-text { color: var(--wf-success); }
+.wf-warning-text { color: var(--wf-warning); }
+.wf-danger-text { color: var(--wf-danger); }
+.wf-mono { font-family: var(--wf-mono-font); }
+.wf-hint {
+    margin: 0 12px 8px;
+    font-size: 10px;
+    line-height: 1.55;
+    color: var(--wf-text-tertiary);
+    word-break: break-word;
+}
+.wf-empty-hint {
+    margin: 10px 12px 12px;
+    font-size: 10px;
+    line-height: 1.55;
+    color: var(--wf-text-tertiary);
+}
+
+/* The 12px-gutter card used by the explorer, inspector and MCP page. */
+.wf-card-panel {
+    margin: 0 12px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--wf-surface);
+    border: 1px solid var(--wf-border-strong);
+    border-radius: 6px;
+    box-sizing: border-box;
+}
+.wf-row-between {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+}
+.wf-divider-line { height: 1px; background: var(--wf-border-subtle); }
+
+/* The one ghost row action shared by the element list, run rows and inspector. */
+.wf-row-action {
+    flex: none;
+    padding: 3px 7px;
+    background: transparent;
+    border: 0;
+    border-radius: 3px;
+    color: var(--wf-text-tertiary);
+    font: inherit;
+    font-size: 10.5px;
+    line-height: 1.2;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.wf-row-action:hover:not(:disabled) {
+    background: var(--wf-hover);
+    color: var(--wf-text-primary);
+}
+.wf-row-action:disabled { color: var(--wf-text-disabled); cursor: default; }
+
+.wf-tool {
+    padding: 3px 8px;
+    min-height: 26px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: var(--wf-text-secondary);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+.wf-tool:hover:not(:disabled) {
+    background: var(--wf-hover);
+    border-color: var(--wf-border);
+    color: var(--wf-text-primary);
+}
+.wf-tool.accent {
+    background: var(--wf-accent);
+    border-color: var(--wf-accent);
+    color: #FFFFFF;
+    font-weight: 600;
+}
+.wf-tool.accent:hover:not(:disabled) {
+    background: var(--wf-accent-hover);
+    border-color: var(--wf-accent-hover);
+    color: #FFFFFF;
+}
+.wf-tool:disabled { opacity: 0.42; cursor: default; }
+
+/* ── Explorer page ────────────────────────────────────────────────────── */
+.wf-minimap-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 10px 12px 0;
+}
+.wf-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--wf-text-tertiary);
+    font-size: 11px;
+    cursor: pointer;
+    user-select: none;
+}
+.wf-switch input { accent-color: var(--wf-accent); margin: 0; }
+
+.wf-element-tabs { display: flex; gap: 4px; }
+.wf-element-tab {
+    flex: 1;
+    padding: 3px 0;
+    background: transparent;
+    border: 1px solid var(--wf-border-strong);
+    border-radius: 3px;
+    color: var(--wf-text-secondary);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+}
+.wf-element-tab:hover { color: var(--wf-text-primary); border-color: var(--wf-accent-text); }
+.wf-element-tab.active {
+    background: var(--wf-row-selected);
+    border-color: var(--wf-accent-text);
+    color: var(--wf-accent-text);
+}
+.wf-element-list {
+    max-height: 220px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+.wf-element-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 4px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+.wf-element-row:hover { background: var(--wf-row-hover); }
+.wf-element-row.selected { background: var(--wf-row-selected); }
+.wf-element-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    color: var(--wf-text-primary);
+}
+.wf-element-empty { padding: 4px 0; font-size: 11px; color: var(--wf-text-tertiary); }
+.wf-element-status {
+    font-size: 10px;
+    line-height: 1.45;
+    color: var(--wf-text-tertiary);
+    word-break: break-word;
+}
+
+/* ── Run manager ──────────────────────────────────────────────────────── */
+.wf-run-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 12px 12px 6px;
+}
+.wf-run-title-text {
+    color: var(--wf-text-primary);
+    font-size: 12px;
+    font-weight: 600;
+}
+.wf-run-row {
+    margin: 0 8px 6px;
+    padding: 8px;
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    background: var(--wf-surface);
+    border: 1px solid var(--wf-border-subtle);
+    border-radius: 6px;
+    cursor: pointer;
+    box-sizing: border-box;
+}
+.wf-run-row:hover { border-color: var(--wf-border-strong); }
+.wf-run-row.selected {
+    background: var(--wf-row-selected);
+    border-color: var(--wf-accent);
+}
+.wf-run-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.wf-run-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+.wf-run-source {
+    flex: none;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--wf-panel-raised);
+    color: var(--wf-text-secondary);
+    font-size: 10px;
+    line-height: 16px;
+}
+.wf-run-root {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--wf-text-primary);
+    font-size: 12px;
+    font-weight: 600;
+}
+.wf-run-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--wf-text-secondary);
+}
+.wf-run-progress {
+    font-size: 10px;
+    line-height: 1.4;
+    color: var(--wf-text-tertiary);
+    white-space: normal;
+    word-break: break-word;
+}
+.wf-run-actions {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+}
+
+/* ── MCP page ─────────────────────────────────────────────────────────── */
+.wf-mcp-list {
+    max-height: 300px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    font-size: 11px;
+    color: var(--wf-text-secondary);
+}
+.wf-log-entry { padding: 2px 0; word-break: break-word; }
+
+/* ── Main area: editor tabs, canvas and output ────────────────────────── */
+.wf-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--wf-editor-bg);
+}
+.wf-main-tabs {
+    flex: 0 0 32px;
+    height: 32px;
+    box-sizing: border-box;
+    padding: 0 12px 0 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: var(--wf-panel-bg);
+    border-bottom: 1px solid var(--wf-border-subtle);
+}
+.wf-tabs { display: flex; align-items: stretch; height: 32px; }
+.wf-tabs-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.wf-editor-tab {
+    height: 32px;
+    padding: 0 12px;
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    color: var(--wf-text-tertiary);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+.wf-editor-tab:hover {
+    background: var(--wf-hover);
+    color: var(--wf-text-primary);
+}
+.wf-editor-tab.active {
+    background: var(--wf-editor-bg);
+    color: var(--wf-text-primary);
+    border-bottom-color: var(--wf-accent);
+}
+.wf-main-view {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+}
+.wf-view {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+.wf-hidden { display: none !important; }
+
+.wf-canvas-wrapper {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    margin: 0;
+    border: 1px solid var(--wf-canvas-border);
+    border-radius: 3px;
+    background: var(--wf-shell-bg);
+}
+
+.wf-output {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--wf-editor-bg);
+}
+.wf-output-header {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--wf-panel-bg);
+    border-bottom: 1px solid var(--wf-border-subtle);
+}
+.wf-output-title {
+    color: var(--wf-text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+}
+.wf-output-count { margin-left: auto; }
+.wf-output-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 8px 12px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.wf-log-section {
+    color: var(--wf-accent-text);
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 2px;
+}
+.wf-log-line {
+    font-family: var(--wf-mono-font);
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--wf-text-primary);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.wf-chat-line {
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--wf-text-secondary);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* ── Right inspector ──────────────────────────────────────────────────── */
+.wf-inspector {
+    flex: 0 0 var(--wf-inspector-width);
+    width: var(--wf-inspector-width);
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--wf-panel-bg);
+    border-left: 1px solid var(--wf-border-subtle);
+    box-sizing: border-box;
+}
+.wf-inspector-header {
+    flex: 0 0 34px;
+    height: 34px;
+    display: flex;
+    align-items: stretch;
+    padding: 0 6px;
+    background: var(--wf-panel-bg);
+    border-bottom: 1px solid var(--wf-border-subtle);
+}
+.wf-panel-tab {
+    height: 34px;
+    padding: 0 12px;
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    color: var(--wf-text-tertiary);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+}
+.wf-panel-tab:hover { background: var(--wf-hover); color: var(--wf-text-primary); }
+.wf-panel-tab.active {
+    color: var(--wf-text-primary);
+    border-bottom-color: var(--wf-accent);
+}
+.wf-inspector-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+.wf-inspector-page {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-bottom: 12px;
+}
+.wf-prop-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+}
+.wf-prop-actions .wf-row-action {
+    padding: 4px 8px;
+    border: 1px solid var(--wf-border-strong);
+    border-radius: 4px;
+    text-align: center;
+}
+.wf-compiled-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+}
+.wf-compiled-kind {
+    flex: none;
+    width: 58px;
+    font-size: 11px;
+    color: var(--wf-warning);
+}
+.wf-compiled-label {
+    flex: 1;
+    min-width: 0;
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--wf-text-primary);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* ── Agent inspector page ─────────────────────────────────────────────── */
+.wf-agent-page {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+.wf-agent-head {
+    flex: 0 0 auto;
+    margin: 12px 12px 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.wf-agent-title {
+    color: var(--wf-accent-text);
+    font-size: 12px;
+    font-weight: 600;
+}
+.wf-agent-log {
+    flex: 1;
+    min-height: 120px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 4px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.wf-agent-input-row {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+    margin: 6px 12px 8px;
+}
+.wf-agent-input {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 8px;
+    background: var(--wf-input-bg);
+    border: 1px solid var(--wf-border);
+    border-radius: 4px;
+    color: var(--wf-text-primary);
+    font: inherit;
+    font-size: 12px;
+}
+.wf-agent-input:focus { border-color: var(--wf-accent); outline: none; }
+
+.wf-subagent-panel {
+    flex: 0 0 auto;
+    margin: 4px 12px 12px;
+    padding: 10px;
+    background: var(--wf-surface);
+    border: 1px solid var(--wf-border-strong);
+    border-radius: 6px;
+}
+.wf-subagent-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+.wf-subagent-scroll {
+    max-height: 240px;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+.wf-subagent-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding: 2px 0;
+    min-width: 0;
+}
+.wf-subagent-light {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    margin-top: 4px;
+    border-radius: 50%;
+    background: var(--wf-text-disabled);
+}
+.wf-subagent-light.queued { background: var(--wf-text-tertiary); }
+.wf-subagent-light.running { background: var(--wf-warning); animation: wf-subagent-breathe 1.1s ease-in-out infinite; }
+.wf-subagent-light.completed { background: var(--wf-success); }
+.wf-subagent-light.failed { background: var(--wf-danger); }
+.wf-subagent-light.cancelled { background: var(--wf-text-disabled); }
+@keyframes wf-subagent-breathe {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+}
+.wf-subagent-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--wf-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wf-subagent-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    font-size: 10px;
+    color: var(--wf-text-tertiary);
+}
+
+/* ── Status bar ───────────────────────────────────────────────────────── */
+.wf-statusbar {
+    flex: 0 0 24px;
+    height: 24px;
+    min-height: 24px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 8px;
+    background: var(--wf-statusbar-bg);
+    border-top: 1px solid var(--wf-statusbar-border);
+    color: var(--wf-statusbar-text);
+    font-size: 11px;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.wf-status-left,
+.wf-status-right {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+}
+.wf-status-spacer { flex: 1; min-width: 0; }
+.wf-status-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 18px;
+    padding: 0 8px;
+    border-radius: 3px;
+    color: var(--wf-statusbar-text);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.wf-status-item:hover { background: var(--wf-status-hover); }
+.wf-status-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    display: inline-block;
+}
+.wf-status-dot.idle { background: var(--wf-success); }
+.wf-status-dot.running { background: var(--wf-warning); }
+.wf-status-hint { color: var(--wf-text-tertiary); }
+
+/* ── Workbench splitters and canvas scrollbars ────────────────────────── */
+.wf-splitter {
+    flex: 0 0 4px;
+    width: 4px;
+    height: 100%;
+    background: var(--wf-border-subtle);
+    cursor: col-resize;
+    touch-action: none;
+    box-sizing: border-box;
+}
+.wf-splitter:hover,
+.wf-splitter.dragging { background: var(--wf-accent); }
+
+.veloxdev-ts-scrollbar {
+    position: absolute;
+    z-index: 80;
+    display: none;
+    background: transparent;
+    touch-action: none;
+}
+.veloxdev-ts-scrollbar.visible { display: block; }
+.veloxdev-ts-scrollbar-v { top: 0; right: 0; bottom: 12px; width: 12px; }
+.veloxdev-ts-scrollbar-h { left: 0; bottom: 0; right: 12px; height: 12px; }
+.veloxdev-ts-scrollbar-v.no-h { bottom: 0; }
+.veloxdev-ts-scrollbar-h.no-v { right: 0; }
+.veloxdev-ts-scrollbar-thumb {
+    position: absolute;
+    background: rgba(255, 255, 255, 0.25);
+    border-radius: 3px;
+    cursor: default;
+}
+.veloxdev-ts-scrollbar-v .veloxdev-ts-scrollbar-thumb { left: 2px; width: 8px; min-height: 8px; }
+.veloxdev-ts-scrollbar-h .veloxdev-ts-scrollbar-thumb { top: 2px; height: 8px; min-width: 8px; }
+.veloxdev-ts-scrollbar-thumb:hover,
+.veloxdev-ts-scrollbar-thumb.dragging { background: rgba(255, 255, 255, 0.44); }
+.veloxdev-ts-scrollbar-corner {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 12px;
+    height: 12px;
+    z-index: 81;
+    display: none;
+    background: var(--wf-shell-bg);
+}
+
+/* ── Narrow viewport: both side panels become activity-bar overlays ───── */
+@media (max-width: 1100px) {
+    .wf-splitter { display: none; }
+    .wf-sidebar-panel {
+        display: none;
+        position: absolute;
+        left: 48px;
+        top: 0;
+        bottom: 0;
+        width: 272px;
+        min-width: 272px;
+        z-index: 500;
+        box-shadow: 8px 0 24px var(--wf-panel-shadow);
+    }
+    .wf-app.mobile-sidebar-open .wf-sidebar-panel { display: flex; }
+
+    .wf-inspector {
+        display: none;
+        position: absolute;
+        right: 0;
+        top: 0;
+        bottom: 0;
+        width: min(348px, calc(100vw - 56px));
+        min-width: 0;
+        z-index: 500;
+        box-shadow: -8px 0 24px var(--wf-panel-shadow);
+    }
+    .wf-app.mobile-inspector-open .wf-inspector { display: flex; }
+
+    .wf-mobile-backdrop {
+        display: block;
+        z-index: 400;
+    }
+}
+
+@media (max-width: 640px) {
+    .wf-tabs-meta { display: none; }
+    .wf-status-hint { display: none; }
+    .wf-output-header { flex-wrap: wrap; }
+}
+
+/* ── Node tool tree (drag a tool onto the canvas to create a node) ───── */
+.wf-tool-panel {
+    margin: 0 12px;
+    padding: 4px;
+    background: var(--wf-surface);
+    border: 1px solid var(--wf-border-strong);
+    border-radius: 6px;
+    box-sizing: border-box;
+    user-select: none;
+}
+.wf-tool-group-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 6px 2px;
+    color: var(--wf-text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+}
+.wf-tool-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px;
+    margin: 1px 0;
+    border-radius: 5px;
+    cursor: grab;
+    touch-action: none;
+}
+.wf-tool-row:hover { background: var(--wf-row-hover); }
+.wf-tool-row.selected { background: var(--wf-row-selected); }
+.wf-tool-accent {
+    flex: none;
+    width: 3px;
+    align-self: stretch;
+    border-radius: 2px;
+}
+.wf-tool-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+.wf-tool-title {
+    color: var(--wf-text-primary);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wf-tool-desc {
+    color: var(--wf-text-tertiary);
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wf-tool-size {
+    flex: none;
+    color: var(--wf-text-tertiary);
+    font-size: 9.5px;
+    white-space: nowrap;
+}
+.wf-tool-status {
+    margin: 5px 6px 2px;
+    color: var(--wf-text-tertiary);
+    font-size: 10px;
+    line-height: 1.4;
+    word-break: break-word;
+}
+
+/* Drop ghost inside .veloxdev-wf-canvas-content — same collapsed frame as node wrappers. */
+.wf-tool-ghost {
+    position: absolute;
+    z-index: 60;
+    pointer-events: none;
+    border: 1.5px solid var(--wf-accent);
+    border-radius: 8px;
+    box-sizing: border-box;
+    opacity: 0.9;
+}
+.wf-tool-ghost-card {
+    position: relative;
+    display: flex;
+    transform-origin: top left;
+    background: rgba(37, 37, 38, 0.9);
+    border: 1px solid var(--wf-border-strong);
+    border-radius: 8px;
+    box-sizing: border-box;
+    overflow: hidden;
+}
+.wf-tool-ghost-accent {
+    flex: none;
+    width: 3px;
+    margin: 8px 0 8px 6px;
+    border-radius: 2px;
+}
+.wf-tool-ghost-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 10px 12px;
+}
+.wf-tool-ghost-title {
+    color: var(--wf-title);
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
+.wf-tool-ghost-desc {
+    color: var(--wf-value);
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.35;
+    max-width: 100%;
+}
+.wf-tool-ghost-chip {
+    margin-top: 2px;
+    padding: 2px 8px;
+    border: 1px solid var(--wf-accent);
+    border-radius: 9px;
+    background: rgba(0, 120, 212, 0.2);
+    color: var(--wf-text-primary);
+    font-size: 10.5px;
+    white-space: nowrap;
+}
+
+/* ── TypeScript demo surface and templates ─────────────────────────────────── */
+#velox-demo{width:100%;height:100%;}
+.veloxdev-ts-stage{position:absolute;inset:0;overflow:hidden;outline:none;background:#1e1e1e;user-select:none;-webkit-user-select:none;}
+.veloxdev-ts-grid{position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(to right,rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(to bottom,rgba(255,255,255,.035) 1px,transparent 1px);background-size:24px 24px;}
+.veloxdev-ts-layer{position:absolute;left:0;top:0;width:0;height:0;}
+.veloxdev-ts-content{z-index:1;}
+.veloxdev-ts-content{width:auto;height:auto;}
+.veloxdev-ts-link-svg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:0;}
+.veloxdev-ts-link-path{fill:none;stroke:#7E9CC4;stroke-width:2;stroke-linecap:round;transition:stroke .12s,stroke-width .12s;}
+.veloxdev-ts-link-hit{fill:none;stroke:transparent;stroke-width:16;pointer-events:stroke;cursor:pointer;}
+.veloxdev-ts-link-arrow{fill:#7E9CC4;}
+.veloxdev-ts-link-svg.hover .veloxdev-ts-link-path{stroke:#8FB2FF;stroke-width:2.5;}
+.veloxdev-ts-link-svg.hover .veloxdev-ts-link-arrow{fill:#8FB2FF;}
+.veloxdev-ts-link-svg.selected .veloxdev-ts-link-path{stroke:#4FC1FF;stroke-width:3;}
+.veloxdev-ts-link-svg.selected .veloxdev-ts-link-arrow{fill:#4FC1FF;}
+.veloxdev-ts-slot{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:#6E8BFF;border:2px solid #141820;box-shadow:0 0 0 1px rgba(142,163,184,.65) inset,0 0 0 2px rgba(110,139,255,.15);box-sizing:border-box;}
+.veloxdev-ts-slot:hover{background:#A8B8FF;}
+.veloxdev-ts-node-body{position:absolute;inset:0;display:flex;flex-direction:column;gap:6px;padding:9px 12px;min-height:0;overflow:hidden;cursor:grab;user-select:none;}
+.veloxdev-ts-node-desc{font-size:11.5px;line-height:1.4;color:var(--wf-text-secondary);}
+.veloxdev-ts-node-endpoint{padding:4px 7px;border-radius:5px;background:#0E1218;border:1px solid var(--wf-border);font:10.5px var(--wf-mono-font);color:var(--wf-accent-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.veloxdev-ts-node-status{flex:1;min-height:0;overflow:hidden;font:10.5px/1.4 var(--wf-mono-font);color:var(--wf-value);}
+.veloxdev-ts-node-status.ok{color:var(--wf-success);}
+.veloxdev-ts-node-status.error{color:var(--wf-danger);}
+.veloxdev-ts-node-status.running{color:var(--wf-warning);}
+.veloxdev-ts-run{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;height:25px;padding:0 10px;border-radius:5px;border:1px solid #3b4a5f;background:#1b2634;color:#cfe6ff;font:11.5px inherit;cursor:pointer;flex:none;}
+.veloxdev-ts-run:hover{background:#243449;border-color:#4d6a8f;}
+.veloxdev-ts-run:active{transform:translateY(1px);}
+.veloxdev-ts-zoom-hud{position:absolute;right:14px;top:14px;z-index:70;display:flex;align-items:center;gap:2px;padding:3px;border-radius:7px;border:1px solid var(--wf-border-strong);background:rgba(24,24,24,.92);box-shadow:0 4px 16px rgba(0,0,0,.4);}
+.veloxdev-ts-zoom-hud button{width:24px;height:24px;border:0;border-radius:4px;background:transparent;color:var(--wf-text-secondary);cursor:pointer;font:13px var(--wf-mono-font);}
+.veloxdev-ts-zoom-hud button:hover{background:var(--wf-hover);color:var(--wf-text-primary);}
+.veloxdev-ts-zoom-hud span{min-width:42px;text-align:center;font:11px var(--wf-mono-font);color:var(--wf-text-secondary);}
+.veloxdev-ts-minimap{position:absolute;right:14px;bottom:14px;z-index:65;padding:5px;border-radius:7px;border:1px solid var(--wf-border-strong);background:rgba(24,24,24,.92);box-shadow:0 4px 16px rgba(0,0,0,.4);}
+.veloxdev-ts-minimap canvas{display:block;width:180px;height:120px;border-radius:4px;cursor:pointer;}
+.veloxdev-ts-minimap span{position:absolute;left:9px;top:8px;font:9px var(--wf-mono-font);letter-spacing:.8px;color:var(--wf-text-tertiary);pointer-events:none;}
+.veloxdev-ts-hint{position:absolute;left:14px;bottom:14px;z-index:60;padding:4px 8px;border-radius:5px;background:rgba(24,24,24,.85);border:1px solid var(--wf-border);font:10.5px var(--wf-mono-font);color:var(--wf-text-tertiary);pointer-events:none;}
+.veloxdev-ts-selection{padding:0 12px 8px;font-size:11.5px;line-height:1.5;color:var(--wf-text-secondary);}
+.veloxdev-ts-selection.empty{color:var(--wf-text-tertiary);}
+.veloxdev-ts-sel-title{font-weight:600;color:var(--wf-title);margin-bottom:2px;}
+.veloxdev-ts-sel-meta{font:10.5px var(--wf-mono-font);color:var(--wf-text-secondary);}
+.veloxdev-ts-sel-result{margin-top:6px;padding:5px 7px;border-radius:5px;background:#0E1218;border:1px solid var(--wf-border);font:10.5px var(--wf-mono-font);color:var(--wf-accent-text);word-break:break-all;max-height:64px;overflow:auto;}
+.veloxdev-ts-log{display:flex;flex-direction:column;gap:5px;padding:0 12px 10px;}
+.veloxdev-ts-log-entry{padding:6px 8px;border-radius:6px;border:1px solid var(--wf-border);background:#202327;cursor:pointer;font:10.5px/1.4 var(--wf-mono-font);}
+.veloxdev-ts-log-entry:hover{border-color:var(--wf-border-hover);background:#24282d;}
+.veloxdev-ts-log-entry.ok{border-left:2px solid var(--wf-success);}
+.veloxdev-ts-log-entry.error{border-left:2px solid var(--wf-danger);}
+.veloxdev-ts-log-entry.run{border-left:2px solid var(--wf-warning);}
+.veloxdev-ts-log-top{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--wf-text-secondary);margin-bottom:2px;}
+.veloxdev-ts-log-time{color:var(--wf-text-tertiary);}
+.veloxdev-ts-log-msg{color:#c8d2e0;word-break:break-word;}
+.veloxdev-ts-log-entry.error .veloxdev-ts-log-msg{color:#ffb4b4;}
+.veloxdev-ts-log-entry.ok .veloxdev-ts-log-msg{color:#b7e3c0;}
+.veloxdev-ts-side-text{padding:0 12px;font-size:11px;line-height:1.5;color:var(--wf-text-tertiary);}
+.veloxdev-ts-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.veloxdev-ts-link-btn{height:21px;padding:0 7px;border-radius:4px;border:1px solid var(--wf-border-strong);background:var(--wf-panel-raised);color:var(--wf-text-secondary);font:10px inherit;cursor:pointer;}
+.veloxdev-ts-link-btn:hover{background:var(--wf-hover);color:var(--wf-text-primary);}
+#velox-demo .wf-app{height:100%;}
+#velox-demo .wf-workbench{flex:1;min-height:0;}
+#velox-demo .wf-main-view .wf-view{flex:1;}
+#velox-demo .wf-canvas-wrapper{display:flex;flex-direction:column;}
+#velox-demo .wf-stage-wrap{position:relative;flex:1;min-height:0;}
+#velox-demo .veloxdev-ts-stage{position:absolute;inset:0;}
+#velox-demo .wf-statusbar{flex:none;}
+
+.veloxdev-ts-node{position:absolute;transform-origin:top left;overflow:visible;}
+.veloxdev-ts-trim-stage{position:absolute;inset:0;background:#1e1e1e;overflow:hidden;outline:none;}
+.veloxdev-ts-trim-stage .veloxdev-ts-layer{position:absolute;left:0;top:0;}
+
+/* ── TypeScript workbench parity additions ─────────────────────────────────── */
+.veloxdev-ts-slot.input { background:#7EE787; box-shadow:0 0 0 1px rgba(126,231,135,.55) inset; }
+.veloxdev-ts-slot.output { background:#6E8BFF; }
+.veloxdev-ts-slot.drop-target { background:#4FC1FF; transform:scale(1.35); box-shadow:0 0 0 3px rgba(79,193,255,.35); }
+.veloxdev-ts-link-preview-svg { position:absolute;left:0;top:0;z-index:1;pointer-events:none;overflow:visible; }
+.veloxdev-ts-link-preview-path { fill:none;stroke:#4FC1FF;stroke-width:2;stroke-dasharray:6 4;stroke-linecap:round; }
+.veloxdev-ts-marquee { position:absolute;z-index:85;border:1px solid rgba(79,193,255,.85);background:rgba(79,193,255,.12);border-radius:2px;pointer-events:none; }
+.veloxdev-ts-context-menu { position:fixed;z-index:200;min-width:170px;padding:4px;background:#252526;border:1px solid var(--wf-border-strong);border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.55);display:flex;flex-direction:column;gap:2px; }
+.veloxdev-ts-context-menu button { height:26px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:var(--wf-text-primary);font:12px inherit;text-align:left;cursor:pointer; }
+.veloxdev-ts-context-menu button:hover { background:#2A2D2E; }
+.veloxdev-ts-context-menu button.danger { color:#ffb4b4; }
+.veloxdev-ts-context-menu .sep { height:1px;margin:3px 4px;background:#333; }
+.veloxdev-ts-hidden { display:none !important; }
+.veloxdev-ts-element-tabs { display:flex;gap:2px;padding:0 12px 6px; }
+.veloxdev-ts-element-tab { flex:1;height:24px;border:1px solid var(--wf-border);border-radius:4px;background:transparent;color:var(--wf-text-secondary);font:11px inherit;cursor:pointer; }
+.veloxdev-ts-element-tab.active { background:var(--wf-hover);color:var(--wf-text-primary);border-color:var(--wf-border-strong); }
+.veloxdev-ts-element-list { display:flex;flex-direction:column;gap:2px;padding:0 8px 8px; }
+.veloxdev-ts-element-row { display:flex;align-items:center;gap:6px;min-height:26px;padding:2px 6px;border-radius:4px;color:var(--wf-text-secondary);font-size:11.5px;cursor:pointer; }
+.veloxdev-ts-element-row:hover { background:var(--wf-row-hover); }
+.veloxdev-ts-element-row.selected { background:var(--wf-row-selected);color:var(--wf-text-primary); }
+.veloxdev-ts-element-label { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.veloxdev-ts-row-action { width:20px;height:20px;border:0;border-radius:3px;background:transparent;color:var(--wf-text-tertiary);cursor:pointer;font-size:12px; }
+.veloxdev-ts-row-action:hover { background:var(--wf-hover);color:var(--wf-text-primary); }
+.veloxdev-ts-prop-label { display:block;padding:6px 12px 2px;font-size:10px;letter-spacing:.5px;color:var(--wf-label);text-transform:uppercase; }
+.veloxdev-ts-prop-input { display:block;width:calc(100% - 24px);margin:0 12px;padding:4px 7px;border:1px solid var(--wf-border);border-radius:5px;background:var(--wf-field);color:var(--wf-text-primary);font:11.5px inherit;outline:none; }
+.veloxdev-ts-prop-input:focus { border-color:var(--wf-accent-text); }
+.veloxdev-ts-prop-value { padding:2px 12px;font:11px/1.5 var(--wf-mono-font);color:var(--wf-text-secondary);word-break:break-word; }
+.veloxdev-ts-run-row { display:flex;align-items:center;gap:8px;padding:6px 10px;margin:0 8px 4px;border-radius:5px;border:1px solid var(--wf-border);background:#202327;cursor:pointer;font-size:11.5px; }
+.veloxdev-ts-run-row:hover { border-color:var(--wf-border-strong);background:#24282d; }
+.veloxdev-ts-run-status { flex:none;font:10px var(--wf-mono-font);padding:1px 6px;border-radius:8px;background:var(--wf-hover);color:var(--wf-text-secondary); }
+.veloxdev-ts-run-row.ok .veloxdev-ts-run-status { color:var(--wf-success);background:#16351f; }
+.veloxdev-ts-run-row.error .veloxdev-ts-run-status { color:var(--wf-danger);background:#3d1b1b; }
+.veloxdev-ts-run-main { flex:1;min-width:0;display:flex;flex-direction:column;gap:1px; }
+.veloxdev-ts-run-title { color:var(--wf-text-primary);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
+.veloxdev-ts-run-detail { font:10px/1.35 var(--wf-mono-font);color:var(--wf-text-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
+.veloxdev-ts-output { flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--wf-editor-bg); }
+.veloxdev-ts-output-body { flex:1;min-height:0;overflow:auto;padding:8px 12px 12px;display:flex;flex-direction:column;gap:3px;font:11.5px/1.45 var(--wf-mono-font); }
+.veloxdev-ts-output-line { white-space:pre-wrap;word-break:break-word;color:var(--wf-text-secondary); }
+.veloxdev-ts-output-line.ok { color:#b7e3c0; }
+.veloxdev-ts-output-line.error { color:#ffb4b4; }
+.veloxdev-ts-output-line.run { color:var(--wf-warning); }
+
+.veloxdev-ts-slot { z-index: 6; }
+.veloxdev-ts-node { z-index: 2; }
+
+
+/* ── Full demo alignment with the Blazor workbench ────────────────────────── */
+.veloxdev-ts-hidden { display: none !important; }
+.veloxdev-ts-stage { background: #171717; user-select: none; -webkit-user-select: none; }
+.veloxdev-ts-grid { position: absolute; inset: 0; pointer-events: none; background: #171717; overflow: hidden; }
+.veloxdev-ts-grid-pattern { position: absolute; inset: 0; }
+.veloxdev-ts-ruler { position: absolute; z-index: 100; pointer-events: none; background: rgba(31,31,31,0.78); }
+.veloxdev-ts-ruler-top { left: 28px; right: 0; top: 0; height: 28px; border-bottom: 1px solid #2E2E2E; }
+.veloxdev-ts-ruler-left { top: 28px; bottom: 0; left: 0; width: 28px; border-right: 1px solid #2E2E2E; }
+.veloxdev-ts-ruler-corner { position: absolute; z-index: 101; left: 0; top: 0; width: 28px; height: 28px; border-right: 1px solid #2E2E2E; border-bottom: 1px solid #2E2E2E; background: rgba(31,31,31,0.78); pointer-events: none; }
+.veloxdev-ts-ruler-tick { position: absolute; background: #4A4A4A; }
+.veloxdev-ts-ruler-label { position: absolute; font: 10px 'Segoe UI', system-ui, sans-serif; color: #6E7681; white-space: nowrap; line-height: 1; }
+.veloxdev-ts-ruler-top .veloxdev-ts-ruler-tick { bottom: 0; width: 1px; height: 6px; transform: translateX(-0.5px); }
+.veloxdev-ts-ruler-top .veloxdev-ts-ruler-tick.major { height: 10px; }
+.veloxdev-ts-ruler-top .veloxdev-ts-ruler-tick.zero { background: #3A3A3A; width: 1.2px; }
+.veloxdev-ts-ruler-top .veloxdev-ts-ruler-label { top: 4px; transform: translateX(3px); }
+.veloxdev-ts-ruler-left .veloxdev-ts-ruler-tick { right: 0; height: 1px; width: 6px; transform: translateY(-0.5px); }
+.veloxdev-ts-ruler-left .veloxdev-ts-ruler-tick.major { width: 10px; }
+.veloxdev-ts-ruler-left .veloxdev-ts-ruler-tick.zero { background: #3A3A3A; height: 1.2px; }
+.veloxdev-ts-ruler-left .veloxdev-ts-ruler-label { left: 4px; transform: translateY(-50%); }
+.veloxdev-ts-content { z-index: 1; }
+.veloxdev-ts-link-svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 0; }
+.veloxdev-ts-link-halo { fill: none; stroke: #6E8BFF; stroke-opacity: 0.15; stroke-width: 6; stroke-linecap: round; }
+.veloxdev-ts-link-path { fill: none; stroke: #6E8BFF; stroke-opacity: 0.75; stroke-width: 2; stroke-linecap: round; }
+.veloxdev-ts-link-flow { fill: none; stroke: #4FC1FF; stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 4 12; animation: veloxdev-ts-flow 1.2s linear infinite; }
+@keyframes veloxdev-ts-flow { to { stroke-dashoffset: -16; } }
+.veloxdev-ts-link-hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: pointer; }
+.veloxdev-ts-link-svg.hover .veloxdev-ts-link-path { stroke: #4FC1FF; stroke-opacity: 1; }
+.veloxdev-ts-link-svg.selected .veloxdev-ts-link-path { stroke: #4FC1FF; stroke-width: 3; stroke-opacity: 1; }
+.veloxdev-ts-link-preview-svg { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; }
+.veloxdev-ts-link-preview-path { fill: none; stroke: #4FC1FF; stroke-width: 2; stroke-dasharray: 6 4; stroke-linecap: round; }
+.veloxdev-ts-slot { position: absolute; display: inline-flex; line-height: 0; z-index: 6; margin: 0; padding: 0; width: auto; height: auto; background: none !important; border: 0 !important; box-shadow: none !important; border-radius: 0 !important; cursor: crosshair; }
+.veloxdev-ts-slot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.veloxdev-ts-slot.input { width: 18px; height: 18px; }
+.veloxdev-ts-slot.output { width: 14px; height: 14px; }
+.veloxdev-ts-slot:hover { background: none !important; }
+.veloxdev-ts-slot.drop-target { filter: drop-shadow(0 0 5px #4FC1FF); }
+.veloxdev-ts-minimap { position: absolute; z-index: 55; top: 40px; right: 12px; width: 180px; height: 120px; padding: 0; border-radius: 6px; overflow: hidden; background: #1F1F1F; border: 1px solid #404040; box-shadow: 0 2px 12px rgba(0,0,0,0.4); cursor: crosshair; touch-action: none; }
+.veloxdev-ts-minimap canvas { display: block; width: 180px; height: 120px; }
+.veloxdev-ts-minimap span { display: none; }
+.wf-canvas-wrapper { background: #171717; }
+
+.veloxdev-ts-node-body { cursor: default; }
+.wf-card-header[data-veloxdev-drag-handle] { cursor: grab; }
+.wf-card-header[data-veloxdev-drag-handle]:active { cursor: grabbing; }
+
+/* Group selection and toolbox ghost (aligned with the Blazor demo) */
+.veloxdev-ts-group-selected.veloxdev-ts-node { z-index: 45; }
+.veloxdev-ts-group-selected.veloxdev-ts-slot { z-index: 46; }
+.wf-selection-frame { position: absolute; z-index: 50; }
+.wf-selection-frame-blocker { z-index: 40; cursor: grab; }
+.wf-selection-frame-blocker:active { cursor: grabbing; }
+.wf-selection-marquee { position: absolute; z-index: 55; }
+.wf-selection-blocker { position: absolute; z-index: 200; }
+.wf-tool-ghost { position: absolute; z-index: 60; pointer-events: none; }
+.wf-tool-ghost-card { transform-origin: top left; }

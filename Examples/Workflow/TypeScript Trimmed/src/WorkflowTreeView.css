@@ -1,0 +1,4 @@
+.veloxdev-ts-stage { position: absolute; inset: 0; overflow: hidden; outline: none; background: #1E1E1E; user-select: none; -webkit-user-select: none; }
+.veloxdev-ts-stage.panning { cursor: grabbing; }
+.veloxdev-ts-layer { position: absolute; left: 0; top: 0; }
+.veloxdev-ts-content { z-index: 1; width: auto; height: auto; }

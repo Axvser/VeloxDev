@@ -4,7 +4,7 @@
 
 ## 一、范围
 
-**非适配器项目**指 `Src/` 下不隶属某一 GUI 适配器的 VeloxDev 自有项目：`Src/Core/`、`Src/Generators/`、`Src/Extensions/`、`Src/Cli/`、`Src/Templates/` 的共享层，以及 `Examples/Workflow/Common/Lib/` 这类多平台共用的示例库。
+**非适配器项目**指 `Src/` 下不隶属某一 GUI 适配器的 VeloxDev 自有项目：`Src/Core/`、`Src/Generators/`、`Src/Extensions/`、`Src/Cli/`，以及 `Examples/Workflow/Common/Lib/` 这类多平台共用的示例库。
 
 平台专属代码（`Src/Adapters/VeloxDev.*`、各平台 Demo、各平台模板、`Src/Test/` 下按平台命名的测试工程、`SubRepos/` 下的平台运行时）不受本条约束；它们写本平台的实现事实。
 

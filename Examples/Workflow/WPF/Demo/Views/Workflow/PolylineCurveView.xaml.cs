@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
@@ -224,6 +224,8 @@ public partial class PolylineCurveView : UserControl
     // 改绑：几何重发（曲线发布到新链接），本视图订的输入事件也跟着换一条线。悬停焦点由适配器交给画线的那台控件。
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        // 池化复用后旧链接的高亮会留在本视图上：先熄灭，指针再动时由新链接的 Entered 重新点亮。
+        IsHighlighted = false;
         RefreshGeometry();
         ResubscribeInput();
         ResubscribePreview();

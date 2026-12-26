@@ -14,6 +14,9 @@ public sealed class SurfaceViewportFeed
     /// <summary>Gets the last published viewport snapshot (null until the first publish).</summary>
     public SurfaceViewport? Current { get; private set; }
 
+    /// <summary>Gets the overlay measurements that accompany <see cref="Current"/>, when the publisher supplied them.</summary>
+    public SurfaceMetrics? CurrentMetrics { get; private set; }
+
     /// <summary>Raised whenever a new viewport snapshot is published (scroll, pan, or resize).</summary>
     public event Action<SurfaceViewport>? Changed;
 
@@ -24,6 +27,19 @@ public sealed class SurfaceViewportFeed
     public void Publish(SurfaceViewport viewport)
     {
         Current = viewport;
+        Changed?.Invoke(viewport);
+    }
+
+    /// <summary>
+    /// Publishes a viewport snapshot together with its <see cref="SurfaceMetrics"/> snapshot. Subscribers
+    /// to <see cref="Changed"/> read both through <see cref="Current"/> and <see cref="CurrentMetrics"/>.
+    /// </summary>
+    /// <param name="viewport">The new viewport snapshot.</param>
+    /// <param name="metrics">The overlay measurements accompanying the viewport.</param>
+    public void Publish(SurfaceViewport viewport, SurfaceMetrics metrics)
+    {
+        Current = viewport;
+        CurrentMetrics = metrics;
         Changed?.Invoke(viewport);
     }
 }

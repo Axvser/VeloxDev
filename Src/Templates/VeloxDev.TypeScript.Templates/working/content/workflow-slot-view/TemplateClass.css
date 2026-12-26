@@ -1,0 +1,5 @@
+.veloxdev-ts-slot { position: absolute; z-index: 6; display: inline-flex; line-height: 0; cursor: crosshair; transform: translate(-50%, -50%); }
+.veloxdev-ts-slot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.veloxdev-ts-slot.input { width: 18px; height: 18px; }
+.veloxdev-ts-slot.output { width: 14px; height: 14px; }
+.veloxdev-ts-slot.drop-target { filter: drop-shadow(0 0 4px #4FC1FF); }

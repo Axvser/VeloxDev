@@ -16,11 +16,20 @@
                                           Fill="@NodeFill" RadiusCss="@NodeRadiusCss" />
                     }
                 </g>
-                @* Viewport block x/y/width/height are owned entirely by JS (setMinimapViewport),
-                   so a re-render cannot overwrite it with stale coordinates. *@
+                @* Viewport block x/y/w/h are computed in Core and pushed as exact attributes by JS
+                   (setMinimapViewportRect); Blazor renders no coordinates, so a re-render cannot overwrite them. *@
                 <rect class="veloxdev-wf-minimap-viewport"
                       fill="@ViewportFill" stroke="@ViewportStroke"
                       stroke-width="@ViewportStrokeWidthCss" rx="2" />
+                @if (DrawContext.HasSelectionFrame)
+                {
+                    var selection = DrawContext.MappedSelection;
+                    <rect class="veloxdev-wf-minimap-selection"
+                          x="@Css(selection.Left)" y="@Css(selection.Top)"
+                          width="@Css(selection.Width)" height="@Css(selection.Height)"
+                          fill="@SelectionFill" stroke="@SelectionStroke"
+                          stroke-width="@SelectionStrokeWidthCss" rx="2" />
+                }
                 @if (DrawMinimap is not null)
                 {
                     @DrawMinimap(DrawContext)

@@ -39,6 +39,9 @@ public sealed class SurfaceScrollerCore : IWorkflowSurfaceScroller, IWorkflowSur
     public SurfaceScrollerCore(ISurfaceScrollHost host)
         => this.host = host ?? throw new ArgumentNullException(nameof(host));
 
+    /// <summary>The platform scroll host this scroller reads and writes; registered on <see cref="WorkflowInput.ScrollHost"/>.</summary>
+    public ISurfaceScrollHost Host => host;
+
     /// <inheritdoc />
     /// <remarks>
     /// A wheel turn moves the surface by the host's <see cref="SurfaceWheelProfile"/> step. A zero delta on one
@@ -70,6 +73,30 @@ public sealed class SurfaceScrollerCore : IWorkflowSurfaceScroller, IWorkflowSur
         var dx = wheelDeltaX != 0d ? (wheelDeltaX / notch) * stepX : 0d;
         var dy = wheelDeltaY != 0d ? -(wheelDeltaY / notch) * stepY : 0d;
 
+        ApplyDelta(dx, dy);
+    }
+
+    /// <summary>
+    /// Pans the surface by a scroll-offset delta (positive advances the scroll offset, i.e. content moves
+    /// towards the top-left), using the same overscroll and zero-delta semantics as <see cref="ScrollBy"/>
+    /// and drag pan. Drag-pan overscroll grows the canvas by
+    /// <see cref="WorkflowSurfaceMath.DefaultPanExtendRatio"/> of the axis extent instead of pixel-for-pixel.
+    /// </summary>
+    /// <param name="offsetDeltaX">Horizontal scroll-offset delta.</param>
+    /// <param name="offsetDeltaY">Vertical scroll-offset delta.</param>
+    public void PanBy(double offsetDeltaX, double offsetDeltaY)
+    {
+        if (offsetDeltaX == 0d && offsetDeltaY == 0d)
+        {
+            return;
+        }
+
+        ApplyDelta(offsetDeltaX, offsetDeltaY);
+    }
+
+    // 按像素增量平移非零轴，越界经 ClampScrollOffset 撑大画布；零增量轴不写。
+    private void ApplyDelta(double dx, double dy)
+    {
         var offsetX = host.HorizontalOffset;
         var offsetY = host.VerticalOffset;
         var desiredX = dx != 0d ? offsetX + dx : offsetX;
@@ -122,6 +149,19 @@ public sealed class SurfaceScrollerCore : IWorkflowSurfaceScroller, IWorkflowSur
     /// grown layout so the point really lands at the center instead of at an edge.
     /// </remarks>
     public void CenterOn(double localX, double localY)
+        => CenterOn(localX, localY, 0d, 0d);
+
+    /// <summary>
+    /// Centers a canvas-local point with a fixed visual reserve prepended to the scroll origin: the target
+    /// scroll is <c>scrollOrigin + CenterScroll(local)</c>. Callers whose host reserves a ruler band
+    /// before world zero pass that thickness as <paramref name="scrollOriginX"/>/<paramref name="scrollOriginY"/>;
+    /// others leave it at zero.
+    /// </summary>
+    /// <param name="localX">Canvas-local x of the point to center.</param>
+    /// <param name="localY">Canvas-local y of the point to center.</param>
+    /// <param name="scrollOriginX">Fixed horizontal reserve before world zero in scroll coordinates.</param>
+    /// <param name="scrollOriginY">Fixed vertical reserve before world zero in scroll coordinates.</param>
+    public void CenterOn(double localX, double localY, double scrollOriginX, double scrollOriginY)
     {
         var layout = host.Layout;
         if (layout is null)
@@ -134,8 +174,10 @@ public sealed class SurfaceScrollerCore : IWorkflowSurfaceScroller, IWorkflowSur
         var maxX = host.HorizontalMaximum;
         var maxY = host.VerticalMaximum;
 
-        var (desiredX, desiredY) = WorkflowSurfaceMath.CenterScroll(
+        var (baseX, baseY) = WorkflowSurfaceMath.CenterScroll(
             localX, localY, viewportWidth, viewportHeight, layout);
+        var desiredX = scrollOriginX + baseX;
+        var desiredY = scrollOriginY + baseY;
 
         var clampedX = WorkflowSurfaceMath.ClampScrollOffset(desiredX, maxX, layout, horizontal: true);
         var clampedY = WorkflowSurfaceMath.ClampScrollOffset(desiredY, maxY, layout, horizontal: false);
@@ -146,8 +188,10 @@ public sealed class SurfaceScrollerCore : IWorkflowSurfaceScroller, IWorkflowSur
             host.ExpandCanvas();
             maxX = host.HorizontalMaximum;
             maxY = host.VerticalMaximum;
-            (desiredX, desiredY) = WorkflowSurfaceMath.CenterScroll(
+            (baseX, baseY) = WorkflowSurfaceMath.CenterScroll(
                 localX, localY, viewportWidth, viewportHeight, layout);
+            desiredX = scrollOriginX + baseX;
+            desiredY = scrollOriginY + baseY;
         }
 
         host.ApplyOffset(

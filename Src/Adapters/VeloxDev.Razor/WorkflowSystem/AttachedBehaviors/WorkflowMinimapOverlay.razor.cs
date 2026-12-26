@@ -16,17 +16,17 @@ namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 ///
 /// The component renders a full-surface, click-through layer; the inner minimap box is placed at
 /// the content viewport's top-right corner (below the ruler band, left of the vertical scrollbar,
-/// above the horizontal one) using the available area measured by JavaScript.
+/// above the horizontal one) from the <see cref="SurfaceMetrics"/> snapshot published through
+/// <see cref="SurfaceViewportFeed"/>.
 ///
-/// Tree subscription, content/viewport mapping, placement and the render context live in the Core
-/// <see cref="MinimapPipelineCore{TSurface,TRenderer,TViewport,TInput}"/>; this component supplies a
-/// marker renderer that hands the context to markup and the existing <see cref="DrawMinimap"/>
-/// fragment. The viewport-block indicator is moved directly by JavaScript as the surface scrolls, so
-/// scrolling costs one tiny interop instead of a full .NET re-render of every node rect. Drag
-/// navigation also stays in JavaScript: the Core drag math writes overscroll into
-/// <see cref="CanvasLayout.NegativeOffset"/> / <see cref="CanvasLayout.PositiveOffset"/>, while this
-/// adapter keeps overscroll in JS-only edge offsets outside the model, so applying it here would
-/// translate the content twice.
+/// Tree subscription, content/viewport mapping, placement, pointer navigation and the render context
+/// live in the Core <see cref="MinimapPipelineCore{TSurface,TRenderer,TViewport,TInput}"/>; this component
+/// supplies a marker renderer that hands the context to markup and the <see cref="DrawMinimap"/>
+/// fragment. Live viewport changes subscribe to the feed, map the viewport block in Core and push exact
+/// x/y/w/h attributes to JavaScript (which only writes SVG attributes). Pointer input arrives as typed
+/// <see cref="PointerInputPacket"/> packets, drives the Core pipeline, and applies navigation scroll
+/// through the surface's frame path, so overscroll is written into <see cref="CanvasLayout.NegativeOffset"/> /
+/// <see cref="CanvasLayout.PositiveOffset"/> like every other adapter.
 /// </summary>
 public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOverlay, IAsyncDisposable
 {
@@ -78,6 +78,18 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
     [Parameter]
     public double ViewportStrokeWidth { get; set; } = 1.5;
 
+    /// <summary>Gets or sets the group selection frame fill color.</summary>
+    [Parameter]
+    public string SelectionFill { get; set; } = "#144FC1FF";
+
+    /// <summary>Gets or sets the group selection frame stroke color.</summary>
+    [Parameter]
+    public string SelectionStroke { get; set; } = "#CC4FC1FF";
+
+    /// <summary>Gets or sets the group selection frame stroke width.</summary>
+    [Parameter]
+    public double SelectionStrokeThickness { get; set; } = 1.5;
+
     /// <summary>Gets or sets the inner padding around the mapped content in pixels.</summary>
     [Parameter]
     public double Padding { get; set; } = 6;
@@ -96,6 +108,10 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
     [Parameter]
     public RenderFragment<MinimapDrawContext>? DrawMinimap { get; set; }
 
+    /// <summary>Gets the live viewport/metrics feed pushed by the surface.</summary>
+    [CascadingParameter]
+    public SurfaceViewportFeed? ViewportFeed { get; set; }
+
     /// <inheritdoc />
     public double ScrollOffsetX { get; set; }
 
@@ -108,8 +124,10 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
     /// <inheritdoc />
     public double ContentOffsetY { get; set; }
 
+    private double _rulerBand;
+
     /// <inheritdoc />
-    public double RulerBand => 0;
+    public double RulerBand => _rulerBand;
 
     /// <inheritdoc />
     public double ViewportWidth { get; set; }
@@ -135,10 +153,15 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
 
             _isMinimapVisible = value;
             _pipeline.IsVisible = value;
-            // 隐藏/显示会摘掉再插回 <svg> 子树，旧的 JS rect 引用随之失效：换一代图层并重新登记。
+            // 隐藏/显示会摘掉再插回 <svg> 子树，旧的 JS 元素引用随之失效：换一代图层并重新登记注入。
             _jsLayerReady = false;
             _layerDirty = true;
             _layerGeneration++;
+            _viewportRectDirty = true;
+            if (_module is not null)
+            {
+                _reinitMinimap = true;
+            }
         }
     }
 
@@ -188,10 +211,6 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
     private bool _layerDirty = true;
     private bool _jsLayerReady;
 
-    // 上一趟推给 JS 的内容适配映射；只有缩放/原点/包围盒变化才需要再跨一次 interop。
-    private (double Scale, double OriginX, double OriginY, double Left, double Top, double Right, double Bottom) _lastMapping;
-    private bool _hasLastMapping;
-
     private double _rectLeft;
     private double _rectTop;
     private double _rectWidth = 180;
@@ -216,11 +235,16 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
     private bool _suppressRenderRequested;
     private volatile bool _disposed;
 
-    // 本次渲染是否重算过映射：只有那时才需要让 JS 按新映射复位视口块。
-    private bool _refreshViewport;
+    // 视口块矩形是否待推（首次 init、映射重算、显示恢复或元素重登记时置位）。
+    private bool _viewportRectDirty = true;
+    private bool _reinitMinimap;
 
-    // 是否已向表面登记过视口块消费者（只有能成功 initMinimap 时才登记）。
-    private bool _registeredWithSurface;
+    // 无头测试钩子：最近一次推进 JS 的视口块矩形与管线视图。
+    internal WorkflowBounds? LastPushedMinimapViewport { get; private set; }
+
+    internal MinimapDrawContext? DrawContextForTest => _drawContext;
+
+    internal bool IsDraggingForTest => _pipeline.IsDragging;
 
     /// <summary>Creates the overlay and its Core pipeline.</summary>
     public WorkflowMinimapOverlay()
@@ -231,6 +255,17 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
         _pipeline = new MinimapPipelineCore<WorkflowMinimapOverlay, MarkerMinimapRenderer, RazorMinimapViewportHost, RazorMinimapInputHost>(
             _renderer, _viewportHost, _inputHost);
         _pipeline.RenderRequested += OnPipelineRenderRequested;
+    }
+
+    /// <inheritdoc />
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+
+        if (ViewportFeed is not null)
+        {
+            ViewportFeed.Changed += OnFeedChanged;
+        }
     }
 
     // CSS style 属性内无单位长度无效（浏览器会丢弃，元素塌成 0×0）。这些值喂给内联 width/height 样式，下面 SVG 的 width/height 属性也接受 px 后缀。
@@ -248,6 +283,7 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
     private static string Css(double value) => value.ToString("0.#", CultureInfo.InvariantCulture);
     private string NodeRadiusCss => Css(NodeRadius);
     private string ViewportStrokeWidthCss => ViewportStrokeWidth.ToString("0.#", CultureInfo.InvariantCulture);
+    private string SelectionStrokeWidthCss => SelectionStrokeThickness.ToString("0.#", CultureInfo.InvariantCulture);
 
     // 渲染片段拿到的上下文；为空时用放置尺寸拼一个空上下文，与旧实现的 EmptyContext 同形。
     private MinimapDrawContext DrawContext => _drawContext ?? EmptyContext();
@@ -329,39 +365,205 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
     {
         await base.OnAfterRenderAsync(firstRender);
 
-        if (firstRender && !string.IsNullOrWhiteSpace(ScrollViewerId))
+        if (string.IsNullOrWhiteSpace(ScrollViewerId))
+        {
+            return;
+        }
+
+        if (firstRender)
         {
             _module = await ResolveModuleAsync();
-            if (_module is not null)
-            {
-                _dotNetRef = DotNetObjectReference.Create(this);
-                _handle = await _module.InvokeAsync<IJSObjectReference>("initMinimap", _element, ScrollViewerId, _dotNetRef);
-                PushMapping();
+        }
 
-                // 登记之后表面才逐帧推视口块；登记时它补推一次当前视口。
-                if (Surface is { } surface
-                    && string.Equals(surface.ScrollViewerId, ScrollViewerId, StringComparison.Ordinal))
+        if ((firstRender || _reinitMinimap) && _module is not null)
+        {
+            if (IsMinimapVisible && Viewport is not null)
+            {
+                if (_handle is not null)
                 {
-                    surface.RegisterMinimapViewport();
-                    _registeredWithSurface = true;
+                    try
+                    {
+                        await _handle.InvokeVoidAsync("dispose");
+                    }
+                    catch
+                    {
+                    }
+
+                    try
+                    {
+                        await _handle.DisposeAsync();
+                    }
+                    catch
+                    {
+                    }
+
+                    _handle = null;
                 }
+
+                _reinitMinimap = false;
+                _dotNetRef ??= DotNetObjectReference.Create(this);
+                _handle = await _module.InvokeAsync<IJSObjectReference>("initMinimap", _element, ScrollViewerId, _dotNetRef);
+                _jsLayerReady = false;
+                _layerDirty = true;
+                _viewportRectDirty = true;
+            }
+            else
+            {
+                _reinitMinimap = false;
             }
         }
 
-        // 只有本次渲染重算过映射（框尺寸/内容适配可能变了）才让 JS 复位视口块；块 x/y/w/h 归 JS，
-        // 普通重渲染不改它，不必每帧跨一次 interop。
-        if (_refreshViewport && _module is not null && !string.IsNullOrWhiteSpace(ScrollViewerId))
-        {
-            _refreshViewport = false;
-            _ = _module.InvokeVoidAsync("refreshMinimapViewport", ScrollViewerId);
-        }
-
-        // 节点层刚（重）渲染过：按 DOM 顺序把新 rect 交给 JS 登记，之后位置更新只按索引改属性。
-        if (_layerDirty && _module is not null && !string.IsNullOrWhiteSpace(ScrollViewerId))
+        // 节点层刚（重）渲染过：按 DOM 顺序把新 rect / 视口块交给 JS 登记，之后只按索引改属性。
+        if (_layerDirty && _module is not null && IsMinimapVisible)
         {
             _layerDirty = false;
             _jsLayerReady = true;
             _ = _module.InvokeVoidAsync("refreshMinimapNodes", ScrollViewerId);
+            _viewportRectDirty = true;
+        }
+
+        if (_viewportRectDirty && _module is not null && IsMinimapVisible)
+        {
+            PushViewportRect();
+        }
+    }
+
+    // 表面视口/度量实时变化：更新本地视口与可用区；视图只变就只重算视口块，不重建节点映射。
+    private void OnFeedChanged(SurfaceViewport vp)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        ScrollOffsetX = vp.ScrollLeft;
+        ScrollOffsetY = vp.ScrollTop;
+        ContentOffsetX = vp.ContentOffsetX;
+        ContentOffsetY = vp.ContentOffsetY;
+        ViewportWidth = vp.ViewportWidth;
+        ViewportHeight = vp.ViewportHeight;
+        if (ViewportFeed?.CurrentMetrics is { } metrics)
+        {
+            ApplySurfaceMetrics(metrics);
+        }
+
+        ApplyMetrics();
+        if (_pipeline.IsDirty || _drawContext is null)
+        {
+            Recompute();
+            _ = InvokeAsync(StateHasChanged);
+            return;
+        }
+
+        RefreshViewportOnly();
+    }
+
+    // metrics 由表面在 C# 组装（可用区减法在 Core）；PushMinimap 写视口/可用区/树，MinimapMargin 仍是组件参数。
+    private void ApplySurfaceMetrics(SurfaceMetrics metrics)
+    {
+        var margin = MinimapMargin;
+        SurfaceMetricsPush.PushMinimap(metrics, this, Viewport?.Tree ?? WorkflowTree);
+        MinimapMargin = margin;
+
+        _rulerBand = Math.Max(0d, metrics.RulerBand);
+        if (metrics.SurfaceWidth > 0d)
+        {
+            _overlayWidth = metrics.SurfaceWidth;
+        }
+
+        _areaMeasured = true;
+    }
+
+    // 只刷新视口块：Core 的节点映射缓存复用，C# 把新的 MappedViewport 写进上下文并推给 JS。
+    private void RefreshViewportOnly()
+    {
+        _suppressRenderRequested = true;
+        try
+        {
+            _pipeline.InvalidateViewport();
+            _pipeline.Refresh();
+        }
+        finally
+        {
+            _suppressRenderRequested = false;
+        }
+
+        _drawContext = _pipeline.DrawContext;
+        _mappedNodes = _drawContext?.MappedNodes;
+        _viewportRectDirty = true;
+        if (_module is not null && IsMinimapVisible)
+        {
+            PushViewportRect();
+        }
+    }
+
+    // 把小地图管线算出的 MappedViewport 精确 x/y/w/h 推给 JS，JS 只写 SVG 属性。
+    private void PushViewportRect()
+    {
+        var mapped = _pipeline.DrawContext?.MappedViewport ?? default;
+        if (mapped.IsEmpty)
+        {
+            return;
+        }
+
+        LastPushedMinimapViewport = mapped;
+        if (_module is null || string.IsNullOrWhiteSpace(ScrollViewerId))
+        {
+            return;
+        }
+
+        _viewportRectDirty = false;
+        _ = _module.InvokeVoidAsync(
+            "setMinimapViewportRect", ScrollViewerId, mapped.Left, mapped.Top, mapped.Width, mapped.Height);
+    }
+
+    /// <summary>
+    /// Receives one typed minimap pointer packet built by <c>initMinimap</c>: press, drag move, release,
+    /// or capture loss. Drives the Core <see cref="MinimapPipelineCore{TSurface,TRenderer,TViewport,TInput}"/>,
+    /// whose <c>NavigateTo</c> applies scroll through the surface frame path.
+    /// </summary>
+    /// <param name="packet">The pointer packet in overlay-local coordinates.</param>
+    /// <returns>Whether a press started a minimap drag.</returns>
+    [JSInvokable]
+    public bool OnMinimapPointerInput(PointerInputPacket? packet)
+    {
+        if (_disposed || packet is null)
+        {
+            return false;
+        }
+
+        switch (packet.Kind)
+        {
+            case SurfacePointerKind.Pressed:
+                _inputHost.PointerPosition = (packet.LocalX, packet.LocalY);
+                _inputHost.IsPressed = true;
+                var started = _pipeline.PointerPressed();
+                _inputHost.IsPressed = false;
+                return started;
+            case SurfacePointerKind.Moved:
+                if (!_pipeline.IsDragging)
+                {
+                    return false;
+                }
+
+                _inputHost.PointerPosition = (packet.LocalX, packet.LocalY);
+                _pipeline.PointerMoved();
+                return true;
+            case SurfacePointerKind.Released:
+                _inputHost.PointerPosition = (packet.LocalX, packet.LocalY);
+                _inputHost.IsPressed = false;
+                if (_pipeline.IsDragging)
+                {
+                    _pipeline.PointerReleased();
+                }
+
+                return false;
+            case SurfacePointerKind.CaptureLost:
+                _inputHost.IsPressed = false;
+                _pipeline.PointerCaptureLost();
+                return false;
+            default:
+                return false;
         }
     }
 
@@ -448,16 +650,16 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
         _pipeline.IsVisible = IsMinimapVisible;
     }
 
-    // 让 Core 重算映射并把上下文交给标记渲染器；无论有无内容都刷新放置矩形。
+    // 让 Core 重算映射并把上下文交给标记渲染器；无论有无内容都刷新放置矩形与视口块。
     private void Recompute()
     {
         _pipeline.Render(this);
         _drawContext = _pipeline.DrawContext;
         _mappedNodes = _drawContext?.MappedNodes;
         UpdatePlacement();
-        PushMapping();
         UpdateNodeLayer();
-        _refreshViewport = true;
+        _viewportRectDirty = true;
+        PushViewportRect();
     }
 
     // 节点层的三档路径：换树/增删 → 整层重建；同批节点 → 只挑几何变了的项推给 JS；
@@ -615,46 +817,6 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
             MinimapMargin = MinimapMargin,
         };
 
-    /// <summary>
-    /// Pushes the content-fit mapping used to render the minimap to JS, so the JS-driven viewport
-    /// block inverts the SAME scale instead of a raw scroll-extent ratio (which diverges once the
-    /// canvas is edge-extended and overshoots by n×). Called on every content rebuild.
-    /// </summary>
-    private void PushMapping()
-    {
-        if (_module is null || string.IsNullOrWhiteSpace(ScrollViewerId))
-        {
-            return;
-        }
-
-        var context = _pipeline.DrawContext;
-        if (context is null || context.Scale <= 0d)
-        {
-            if (_hasLastMapping)
-            {
-                _hasLastMapping = false;
-                _ = _module.InvokeVoidAsync("setMinimapMapping", ScrollViewerId, 0d, 0d, 0d, 0d, 0d, 0d, 0d);
-            }
-
-            return;
-        }
-
-        var content = context.ContentBounds;
-        var next = (context.Scale, context.OriginX, context.OriginY,
-            content.Left, content.Top, content.Right, content.Bottom);
-        if (_hasLastMapping && next == _lastMapping)
-        {
-            return;
-        }
-
-        _lastMapping = next;
-        _hasLastMapping = true;
-        _ = _module.InvokeVoidAsync("setMinimapMapping",
-            ScrollViewerId,
-            context.Scale, context.OriginX, context.OriginY,
-            content.Left, content.Top, content.Right, content.Bottom);
-    }
-
     // Core 的 RenderRequested 可能从任意线程来；一个待处理标记 + 一次 16ms 延时把连续脏事件
     // 合并成一次重算，不再每个脏事件分配并取消一个 CTS。
     private void OnPipelineRenderRequested(object? sender, EventArgs e)
@@ -702,11 +864,9 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
         _disposed = true;
         _pipeline.RenderRequested -= OnPipelineRenderRequested;
         _pipeline.Dispose();
-
-        if (_registeredWithSurface)
+        if (ViewportFeed is not null)
         {
-            _registeredWithSurface = false;
-            Surface?.UnregisterMinimapViewport();
+            ViewportFeed.Changed -= OnFeedChanged;
         }
 
         if (_handle is not null)
@@ -753,16 +913,26 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
             => owner.OnMinimapRendered(context);
     }
 
-    // Core 的滚动读写口。读值来自表面参数；滚动上限来自 JS 最近一次回报。
+    // 与当前小地图共享同一滚动容器的表面；不匹配时退回独立小地图路径。
+    private WorkflowSurfaceBehavior? BoundSurface
+        => Surface is { } surface
+           && string.Equals(surface.ScrollViewerId, ScrollViewerId, StringComparison.Ordinal)
+            ? surface
+            : null;
+
+    // Core 的滚动读写口。视口在画布局部/逻辑滚动坐标里报告：物理滚动减去固定标尺预留，
+    // 这样 Core 的 scroll − contentOffset 才得到真实世界视口矩形；滚动上限优先取表面模型。
     private sealed class RazorMinimapViewportHost : IMinimapViewportHost
     {
         private readonly WorkflowMinimapOverlay owner;
 
         public RazorMinimapViewportHost(WorkflowMinimapOverlay owner) => this.owner = owner;
 
-        public double ScrollOffsetX => owner.ScrollOffsetX;
+        private double Reserve => owner.BoundSurface?.RulerReserve ?? 0d;
 
-        public double ScrollOffsetY => owner.ScrollOffsetY;
+        public double ScrollOffsetX => owner.ScrollOffsetX - Reserve;
+
+        public double ScrollOffsetY => owner.ScrollOffsetY - Reserve;
 
         public double ContentOffsetX => owner.ContentOffsetX;
 
@@ -772,13 +942,25 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
 
         public double ViewportHeight => owner.ViewportHeight;
 
-        public double ScrollableWidth => owner._scrollableWidth;
+        public double ScrollableWidth
+            => owner.BoundSurface is { } surface
+                ? Math.Max(0d, surface.HorizontalMaximum - surface.RulerReserve)
+                : owner._scrollableWidth;
 
-        public double ScrollableHeight => owner._scrollableHeight;
+        public double ScrollableHeight
+            => owner.BoundSurface is { } surface
+                ? Math.Max(0d, surface.VerticalMaximum - surface.RulerReserve)
+                : owner._scrollableHeight;
 
         public void ApplyScroll(double x, double y)
         {
-            // 管线拖拽路径当前不启用（见类注释的越界模型差异）；保留实现以便 Core 侧启用时可直接接上。
+            // 经表面帧路落地：模型越界偏移、视口记账与 DOM 帧一致。独立小地图才退回直接滚。
+            if (owner.BoundSurface is { } surface && surface.Tree is not null)
+            {
+                surface.ApplyMinimapScroll(x, y);
+                return;
+            }
+
             if (owner._module is null || string.IsNullOrWhiteSpace(owner.ScrollViewerId))
             {
                 return;
@@ -788,7 +970,7 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
         }
     }
 
-    // Core 需要指针层才能构造；拖拽导航仍在 JS（见类注释），所以这里只保留契约形状。
+    // Core 管线读写的指针状态；JS 在浏览器端握有指针捕获，这里同步 IsCaptured。
     private sealed class RazorMinimapInputHost : IMinimapInputHost
     {
         public (double X, double Y) PointerPosition { get; set; }
@@ -801,7 +983,6 @@ public partial class WorkflowMinimapOverlay : ComponentBase, IWorkflowMinimapOve
 
         public bool Capture()
         {
-            // JS 在 document 上跟踪拖拽，不需要额外捕获。
             IsCaptured = true;
             return true;
         }

@@ -1,4 +1,5 @@
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.StandardEx;
 using PlatformInput = Microsoft.Maui.Controls;
 using Wf = VeloxDev.WorkflowSystem;
 
@@ -32,6 +33,7 @@ public sealed class WorkflowNodeDragBehavior
         // 这一笔按下被订阅者否决了（非 Windows 在 Pan 的 Started 上读到）：整笔不拖，Started 之后
         // 的 Running 也不再启用拖拽。
         public bool IsPressPrevented { get; set; }
+        public NodeMoveGesture? Gesture { get; set; }
 #if WINDOWS
         public UIElement? PlatformElement { get; set; }
 #endif
@@ -167,6 +169,9 @@ public sealed class WorkflowNodeDragBehavior
             return;
         }
 
+        var gesture = state.Gesture;
+        state.Gesture = null;
+        gesture?.Commit();
         state.PlatformElement.PointerPressed -= OnPlatformPointerPressed;
         state.PlatformElement.PointerMoved -= OnPlatformPointerMoved;
         state.PlatformElement.PointerReleased -= OnPlatformPointerReleased;
@@ -199,6 +204,7 @@ public sealed class WorkflowNodeDragBehavior
             return;
         }
 
+        state.Gesture = state.OwnerView is { } pressedView ? NodeMoveGesture.Begin(ResolveNode(pressedView)) : null;
         state.LastX = point.Position.X;
         state.LastY = point.Position.Y;
         state.IsDragging = true;
@@ -235,7 +241,10 @@ public sealed class WorkflowNodeDragBehavior
         if (!point.Properties.IsLeftButtonPressed)
         {
             state.IsDragging = false;
+            var gesture = state.Gesture;
+            state.Gesture = null;
             element.ReleasePointerCapture(e.Pointer);
+            gesture?.Commit();
             return;
         }
 
@@ -275,7 +284,10 @@ public sealed class WorkflowNodeDragBehavior
 
         state.IsDragging = false;
         IsDraggingNode = false;
+        var gesture = state.Gesture;
+        state.Gesture = null;
         element.ReleasePointerCapture(e.Pointer);
+        gesture?.Commit();
         e.Handled = true;
     }
 
@@ -285,6 +297,9 @@ public sealed class WorkflowNodeDragBehavior
         {
             state.IsDragging = false;
             IsDraggingNode = false;
+            var gesture = state.Gesture;
+            state.Gesture = null;
+            gesture?.Commit();
         }
     }
 #endif
@@ -325,6 +340,7 @@ public sealed class WorkflowNodeDragBehavior
                     WorkflowSurfaceBehavior.RouteComponentPress(view, null)?.PreventDefault == true;
                 state.IsDragging = !state.IsPressPrevented;
                 IsDraggingNode = state.IsDragging;
+                state.Gesture = state.IsDragging ? NodeMoveGesture.Begin(ResolveNode(view)) : null;
                 break;
             case GestureStatus.Running:
                 if (state.IsPressPrevented)
@@ -338,6 +354,7 @@ public sealed class WorkflowNodeDragBehavior
                     state.CoordinateHost ??= ResolveCoordinateHost(view);
                     state.IsDragging = true;
                     IsDraggingNode = true;
+                    state.Gesture ??= NodeMoveGesture.Begin(ResolveNode(view));
                 }
 
                 if (ResolveNode(view) is not INodeComponent node)
@@ -404,6 +421,9 @@ public sealed class WorkflowNodeDragBehavior
 
     private static void ResetDragState(DragState state)
     {
+        var gesture = state.Gesture;
+        state.Gesture = null;
+        gesture?.Commit();
         state.ActiveButton = default;
         state.IsDragging = false;
         state.IsPressPrevented = false;

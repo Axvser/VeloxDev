@@ -1,4 +1,4 @@
-﻿# VeloxDev.Extensions.DependencyInjection — 架构
+# VeloxDev.Extensions.DependencyInjection — 架构
 
 > 代码：`Src/Extensions/VeloxDev.Extensions.DependencyInjection/` 与 `Src/Core/VeloxDev.Core/WorkflowSystem/Hosting/`。目标 `netstandard2.0;net10.0;net11.0`。
 
@@ -43,6 +43,7 @@
 - **环绕面**：`ITreeScopeHandler` / `INodeScopeHandler` / `ISlotScopeHandler` / `ILinkScopeHandler`。`ReceiveAsync` 用 continuation（`next` 可短路或装饰），其余方法由 `WorkflowScopeChains` 预组合；链在首次调用时构建，handler 集变化时清空，每次调用不做 DI 解析。
 - **生命周期**：`IWorkflowScopeLifecycleHandler` 的 `Installed` / `Uninstalling` / `Closing` / `CloseAsync` / `Closed` 由四类容器 Helper 调用。scope 变化时旧 handler 先 `Uninstalling`，新 handler 再 `Installed`。
 - **布局**：`IWorkflowLayoutSolver` 从 graph scope 解析，显式 `LayoutSolver` 优先。
+- **溢出策略**：`WorkflowInput.OverflowRegionDetector` 与 `OverflowHandler` 在未显式赋值时从树的 graph scope 解析 `ISurfaceOverflowRegionDetector` / `ISurfaceOverflowHandler`（按 provider 身份缓存，树重绑换 root 后重新解析）；未解析到服务时分别退回 `DefaultSurfaceOverflowRegionDetector.Instance` / `DefaultSurfaceOverflowHandler.Instance`；显式属性赋值优先。`WorkflowSelection` / `WorkflowInput` 是每树运行时状态，不是 DI 服务；`ISurfaceScrollHostRange` / `ISurfaceScrollHostOffsetGrid` 是适配器或 WASM 后端能力，不经容器。
 
 执行面的解析顺序：`(context as IRunServiceHost)?.Services` → `(context as ICompileServiceHost)?.Services` → graph scope。事件面固定 graph scope；事件没有 run 上下文。
 

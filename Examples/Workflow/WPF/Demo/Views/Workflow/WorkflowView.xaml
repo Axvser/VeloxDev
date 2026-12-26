@@ -1,4 +1,4 @@
-﻿<UserControl x:Class="Demo.Views.Workflow.WorkflowView"
+<UserControl x:Class="Demo.Views.Workflow.WorkflowView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -16,8 +16,7 @@
              behaviors:WorkflowSurfaceBehavior.GridDecoratorName="PART_GridDecorator"
              behaviors:WorkflowSurfaceBehavior.PointerPressSourceName="PART_SurfaceBorder"
              behaviors:WorkflowSurfaceBehavior.MinimapOverlayName="PART_MinimapOverlay"
-             behaviors:WorkflowSurfaceBehavior.LinkMenuKey="LinkContextMenu"
-             PreviewKeyDown="OnGlobalKeyDown">
+             behaviors:WorkflowSurfaceBehavior.LinkMenuKey="LinkContextMenu">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
         <local:InverseBooleanToVisibilityConverter x:Key="InverseBoolToVisibility"/>
@@ -136,7 +135,6 @@
                             Height="{Binding Size.Height}"
                             Canvas.Left="{Binding Anchor.Horizontal}"
                             Canvas.Top="{Binding Anchor.Vertical}"
-                            Panel.ZIndex="{Binding Anchor.Layer}"
                             RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:WorkflowView}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}"/>
         </DataTemplate>
         <DataTemplate x:Key="ControllerTemplate" DataType="{x:Type vm:ControllerViewModel}">
@@ -144,32 +142,28 @@
                                   Height="{Binding Size.Height}"
                                   Canvas.Left="{Binding Anchor.Horizontal}"
                                   Canvas.Top="{Binding Anchor.Vertical}"
-                                  Panel.ZIndex="{Binding Anchor.Layer}"
-                                  RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:WorkflowView}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}"/>
+                                        RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:WorkflowView}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}"/>
         </DataTemplate>
         <DataTemplate x:Key="EnumSelectorTemplate" DataType="{x:Type vm:EnumSelectorNodeViewModel}">
             <local:EnumSelectorNodeView Width="{Binding Size.Width}"
                                         Height="{Binding Size.Height}"
                                         Canvas.Left="{Binding Anchor.Horizontal}"
                                         Canvas.Top="{Binding Anchor.Vertical}"
-                                        Panel.ZIndex="{Binding Anchor.Layer}"
-                                        RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:WorkflowView}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}"/>
+                                                    RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:WorkflowView}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}"/>
         </DataTemplate>
         <DataTemplate x:Key="TimerTemplate" DataType="{x:Type vm:TimerNodeViewModel}">
             <local:TimerNodeView Width="{Binding Size.Width}"
                                  Height="{Binding Size.Height}"
                                  Canvas.Left="{Binding Anchor.Horizontal}"
                                  Canvas.Top="{Binding Anchor.Vertical}"
-                                 Panel.ZIndex="{Binding Anchor.Layer}"
-                                 RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:WorkflowView}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}"/>
+                                      RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:WorkflowView}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}"/>
         </DataTemplate>
         <DataTemplate x:Key="PythonTemplate" DataType="{x:Type vm:PythonScriptNodeViewModel}">
             <local:PythonNodeView Width="{Binding Size.Width}"
                                   Height="{Binding Size.Height}"
                                   Canvas.Left="{Binding Anchor.Horizontal}"
                                   Canvas.Top="{Binding Anchor.Vertical}"
-                                  Panel.ZIndex="{Binding Anchor.Layer}"
-                                  RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:WorkflowView}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}"/>
+                                        RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:WorkflowView}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}"/>
         </DataTemplate>
         <DataTemplate x:Key="LinkTemplate">
             <local:PolylineCurveView StartLeft="{Binding Sender.Anchor.Horizontal}"
@@ -745,12 +739,21 @@
 
                                         <!-- Group selection frame and Alt marquee: canvas-local (collapsed) bounds,
                                              translated with the same canvas transform as the node views. -->
+                                        <Border x:Name="NodeSelectionFrameBlocker"
+                                                Canvas.Left="{Binding NodeSelection.FrameLeft}"
+                                                Canvas.Top="{Binding NodeSelection.FrameTop}"
+                                                Width="{Binding NodeSelection.FrameWidth}"
+                                                Height="{Binding NodeSelection.FrameHeight}"
+                                                Panel.ZIndex="5000"
+                                                Background="Transparent"
+                                                Visibility="{Binding NodeSelection.IsFrameVisible, Converter={StaticResource BoolToVisibility}}"
+                                                RenderTransform="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:WorkflowView}}, Path=(behaviors:WorkflowCanvasTransformBehavior.Transform)}" />
                                         <Border x:Name="NodeSelectionFrame"
                                                 Canvas.Left="{Binding NodeSelection.FrameLeft}"
                                                 Canvas.Top="{Binding NodeSelection.FrameTop}"
                                                 Width="{Binding NodeSelection.FrameWidth}"
                                                 Height="{Binding NodeSelection.FrameHeight}"
-                                                Panel.ZIndex="400"
+                                                Panel.ZIndex="6000"
                                                 IsHitTestVisible="False"
                                                 Background="#144FC1FF"
                                                 BorderBrush="#CC4FC1FF"
@@ -764,7 +767,7 @@
                                                 Canvas.Top="{Binding NodeSelection.MarqueeTop}"
                                                 Width="{Binding NodeSelection.MarqueeWidth}"
                                                 Height="{Binding NodeSelection.MarqueeHeight}"
-                                                Panel.ZIndex="450"
+                                                Panel.ZIndex="6500"
                                                 IsHitTestVisible="False"
                                                 Background="#264FC1FF"
                                                 BorderBrush="#CC4FC1FF"
@@ -780,7 +783,7 @@
                                                 Canvas.Top="0"
                                                 Width="{Binding Layout.ActualSize.Width}"
                                                 Height="{Binding Layout.ActualSize.Height}"
-                                                Panel.ZIndex="460"
+                                                Panel.ZIndex="7000"
                                                 Background="Transparent"
                                                 IsHitTestVisible="{Binding NodeSelection.IsMarqueeActive}" />
                                     </Canvas>

@@ -5,6 +5,7 @@ using Jalium.UI.Controls;
 using Jalium.UI.Input;
 using Jalium.UI.Media;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.StandardEx;
 using PlatformInput = Jalium.UI.Input;
 using Wf = VeloxDev.WorkflowSystem;
 
@@ -35,6 +36,8 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
         public Point LastPosition { get; set; }
 
         public FrameworkElement? CoordinateHost { get; set; }
+
+        public NodeMoveGesture? Gesture { get; set; }
     }
 
     /// <summary>The attached property that turns node dragging on for an element.</summary>
@@ -112,6 +115,12 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
 
     private static void Detach(UIElement element)
     {
+        if (element.GetValue(StateProperty) is DragState state)
+        {
+            var gesture = state.Gesture;
+            state.Gesture = null;
+            gesture?.Commit();
+        }
         element.PreviewMouseDown -= OnMouseDown;
         element.PreviewMouseMove -= OnMouseMove;
         element.PreviewMouseLeftButtonUp -= OnMouseUp;
@@ -151,6 +160,7 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
             return;
         }
 
+        state.Gesture = NodeMoveGesture.Begin(node);
         state.IsDragging = true;
         state.LastPosition = e.GetPosition(state.CoordinateHost);
         control.CaptureMouse();
@@ -198,7 +208,10 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
 
         state.IsDragging = false;
         state.CoordinateHost = null;
+        var gesture = state.Gesture;
+        state.Gesture = null;
         element.ReleaseMouseCapture();
+        gesture?.Commit();
         e.Handled = true;
     }
 
@@ -211,6 +224,9 @@ public sealed class WorkflowNodeDragBehavior : DependencyObject
 
         state.IsDragging = false;
         state.CoordinateHost = null;
+        var gesture = state.Gesture;
+        state.Gesture = null;
+        gesture?.Commit();
     }
 
     private static FrameworkElement? ResolveCoordinateHost(FrameworkElement control)

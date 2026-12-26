@@ -192,6 +192,7 @@ public sealed class WorkflowLinkOverlay : GraphicsView
 
     // 指针与键盘翻译成 Core 的标准输入事件后交给它裁决；本层只负责「把事件转发进去、把结果画出来」
     private WorkflowInput? _input;
+    private readonly WorkflowClickTracker _clickTracker = new();
 
 #if WINDOWS
     private Microsoft.UI.Xaml.UIElement? _hookElement;
@@ -201,6 +202,12 @@ public sealed class WorkflowLinkOverlay : GraphicsView
     private Microsoft.UI.Xaml.Input.PointerEventHandler? _pressedHandler;
     private Microsoft.UI.Xaml.Input.PointerEventHandler? _releasedHandler;
     private Microsoft.UI.Xaml.Input.PointerEventHandler? _wheelHandler;
+
+    private bool IsMinimapSourceWhileIdle(Microsoft.UI.Xaml.DependencyObject? source)
+    {
+        if (!WorkflowMinimapOverlay.IsMinimapSource(source)) return false;
+        return WorkflowTree is not { } tree || !Wf.WorkflowInput.For(tree).IsPointerGestureActive;
+    }
     private Microsoft.UI.Xaml.Input.KeyEventHandler? _keyHandler;
     private Microsoft.UI.Xaml.Input.KeyEventHandler? _keyUpHandler;
 
@@ -847,12 +854,21 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         // （平台事件从命中元素往上冒泡，越深越早），它们已经转发过的这一笔不再重复发给宿主。
         if (_input is { } input)
         {
+            var ruler = Math.Max(0d, RulerThickness);
+            var localX = onOverlay.X - ruler - ContentOffsetX + ScrollOffsetX;
+            var localY = onOverlay.Y - ruler - ContentOffsetY + ScrollOffsetY;
+#if WINDOWS
+            var buttonCode = properties.IsRightButtonPressed ? 1 : 0;
+#else
+            var buttonCode = button is ButtonsMask.Secondary ? 1 : 0;
+#endif
+            var clickCount = _clickTracker.Next(localX, localY, buttonCode);
             WorkflowSurfaceBehavior.RoutePressOnce(input.Tree, () =>
                 RoutePointer(onOverlay, (inp, x, y, layer, t) =>
 #if WINDOWS
-                    MauiInputMapper.Pressed(inp, x, y, layer, this, t, properties, 1)));
+                    MauiInputMapper.Pressed(inp, x, y, layer, this, t, properties, clickCount)));
 #else
-                    MauiInputMapper.Pressed(inp, x, y, layer, this, t, button, 1)));
+                    MauiInputMapper.Pressed(inp, x, y, layer, this, t, button, clickCount)));
 #endif
         }
     }
@@ -1032,7 +1048,7 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         DetachPlatformHooks();
         _hoverMovedHandler = (_, e) =>
         {
-            if (WorkflowMinimapOverlay.IsMinimapSource(e.OriginalSource as Microsoft.UI.Xaml.DependencyObject))
+            if (IsMinimapSourceWhileIdle(e.OriginalSource as Microsoft.UI.Xaml.DependencyObject))
             {
                 return;
             }
@@ -1097,7 +1113,7 @@ public sealed class WorkflowLinkOverlay : GraphicsView
         };
         _releasedHandler = (_, e) =>
         {
-            if (WorkflowMinimapOverlay.IsMinimapSource(e.OriginalSource as Microsoft.UI.Xaml.DependencyObject))
+            if (IsMinimapSourceWhileIdle(e.OriginalSource as Microsoft.UI.Xaml.DependencyObject))
             {
                 return;
             }

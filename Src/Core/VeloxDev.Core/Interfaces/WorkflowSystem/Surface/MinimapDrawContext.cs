@@ -19,6 +19,8 @@ public sealed class MinimapDrawContext
 {
     private WorkflowBounds viewportBounds;
     private WorkflowBounds mappedViewport;
+    private WorkflowBounds selectionBounds;
+    private WorkflowBounds mappedSelection;
 
     /// <summary>The tree whose nodes the minimap renders.</summary>
     public ITreeComponent? Tree { get; init; }
@@ -45,6 +47,21 @@ public sealed class MinimapDrawContext
         get => mappedViewport;
         init => mappedViewport = value;
     }
+
+    /// <summary>
+    /// Canvas-local bounds of the active group selection expanded by the minimap selection padding;
+    /// empty when fewer than two nodes are selected.
+    /// </summary>
+    public WorkflowBounds SelectionBounds { get => selectionBounds; init => selectionBounds = value; }
+
+    /// <summary>
+    /// The selection frame mapped into minimap-local space and clamped to the minimap bounds; empty when
+    /// no group selection is shown.
+    /// </summary>
+    public WorkflowBounds MappedSelection { get => mappedSelection; init => mappedSelection = value; }
+
+    /// <summary>Whether a group selection frame should be drawn in this pass.</summary>
+    public bool HasSelectionFrame => !selectionBounds.IsEmpty && !mappedSelection.IsEmpty;
 
     /// <summary>The drawable minimap width in device-independent pixels.</summary>
     public double MinimapWidth { get; init; }
@@ -113,5 +130,11 @@ public sealed class MinimapDrawContext
     {
         viewportBounds = bounds;
         mappedViewport = mapped;
+    }
+
+    internal void ApplySelection(WorkflowBounds bounds, WorkflowBounds mapped)
+    {
+        selectionBounds = bounds;
+        mappedSelection = mapped;
     }
 }

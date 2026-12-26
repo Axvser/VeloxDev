@@ -627,12 +627,14 @@
                                                 </Grid>
                                             </Border>
                                             <!-- Group selection frame and Alt marquee: canvas-local collapsed bounds. -->
+                                            <Border x:Name="NodeSelectionFrameBlocker" IsVisible="False"
+                                                    ZIndex="5000" Padding="0" BackgroundColor="Transparent" />
                                             <Border x:Name="NodeSelectionFrame" IsVisible="False" InputTransparent="True"
-                                                    ZIndex="400" Padding="0" StrokeThickness="1.5"
+                                                    ZIndex="6000" Padding="0" StrokeThickness="1.5"
                                                     StrokeShape="RoundRectangle 8" BackgroundColor="#144FC1FF"
                                                     Stroke="#CC4FC1FF" />
                                             <Border x:Name="NodeSelectionMarquee" IsVisible="False" InputTransparent="True"
-                                                    ZIndex="450" Padding="0" StrokeThickness="1"
+                                                    ZIndex="6500" Padding="0" StrokeThickness="1"
                                                     StrokeShape="RoundRectangle 2" BackgroundColor="#264FC1FF"
                                                     Stroke="#CC4FC1FF" />
                                         </AbsoluteLayout>
@@ -655,7 +657,7 @@
                         <!-- While the Alt marquee is active, the whole canvas belongs to the marquee:
                              no node view, link or control underneath receives pointer input. -->
                         <Border x:Name="NodeSelectionMarqueeBlocker"
-                                ZIndex="600"
+                                ZIndex="7000"
                                 BackgroundColor="Transparent"
                                 InputTransparent="{Binding NodeSelection.IsMarqueeActive, Converter={StaticResource InverseBool}}" />
                     </Grid>

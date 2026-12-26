@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -119,6 +119,18 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
         DependencyProperty.Register(nameof(ViewportStrokeThickness), typeof(double), typeof(WorkflowMinimapOverlay),
             new FrameworkPropertyMetadata(1.5, OnPropChanged));
 
+    public static readonly DependencyProperty SelectionFillProperty =
+        DependencyProperty.Register(nameof(SelectionFill), typeof(Brush), typeof(WorkflowMinimapOverlay),
+            new FrameworkPropertyMetadata(FrozenBrush(Color.FromArgb(0x14, 0x4F, 0xC1, 0xFF)), OnPropChanged));
+
+    public static readonly DependencyProperty SelectionStrokeProperty =
+        DependencyProperty.Register(nameof(SelectionStroke), typeof(Brush), typeof(WorkflowMinimapOverlay),
+            new FrameworkPropertyMetadata(FrozenBrush(Color.FromArgb(0xCC, 0x4F, 0xC1, 0xFF)), OnPropChanged));
+
+    public static readonly DependencyProperty SelectionStrokeThicknessProperty =
+        DependencyProperty.Register(nameof(SelectionStrokeThickness), typeof(double), typeof(WorkflowMinimapOverlay),
+            new FrameworkPropertyMetadata(1.5, OnPropChanged));
+
     public static readonly DependencyProperty MinimapCornerRadiusProperty =
         DependencyProperty.Register(nameof(MinimapCornerRadius), typeof(double), typeof(WorkflowMinimapOverlay),
             new FrameworkPropertyMetadata(4.0, OnPropChanged));
@@ -174,6 +186,9 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
     public Brush? ViewportStroke { get => (Brush?)GetValue(ViewportStrokeProperty); set => SetValue(ViewportStrokeProperty, value); }
     public Brush? ViewportFill { get => (Brush?)GetValue(ViewportFillProperty); set => SetValue(ViewportFillProperty, value); }
     public double ViewportStrokeThickness { get => (double)GetValue(ViewportStrokeThicknessProperty); set => SetValue(ViewportStrokeThicknessProperty, value); }
+    public Brush? SelectionFill { get => (Brush?)GetValue(SelectionFillProperty); set => SetValue(SelectionFillProperty, value); }
+    public Brush? SelectionStroke { get => (Brush?)GetValue(SelectionStrokeProperty); set => SetValue(SelectionStrokeProperty, value); }
+    public double SelectionStrokeThickness { get => (double)GetValue(SelectionStrokeThicknessProperty); set => SetValue(SelectionStrokeThicknessProperty, value); }
     public double MinimapCornerRadius { get => (double)GetValue(MinimapCornerRadiusProperty); set => SetValue(MinimapCornerRadiusProperty, value); }
     public double MinimapBorderThickness { get => (double)GetValue(MinimapBorderThicknessProperty); set => SetValue(MinimapBorderThicknessProperty, value); }
     public double NodeCornerRadius { get => (double)GetValue(NodeCornerRadiusProperty); set => SetValue(NodeCornerRadiusProperty, value); }
@@ -396,6 +411,7 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
     // Pen 只持有画刷引用，画刷自身变色仍会生效。
     private Pen? _borderPen;
     private Pen? _viewportPen;
+    private Pen? _selectionPen;
     private RectangleGeometry? _clipGeometry;
 
     // 节点层只在几何换了时重建：视口每滚一步都逐节点重画，会让 WPF 的保留式绘制内容每帧多分配
@@ -558,6 +574,17 @@ public class WorkflowMinimapOverlay : FrameworkElement, IWorkflowMinimapOverlay
                     dc.DrawRoundedRectangle(ViewportFill, null, vr, ncr, ncr);
                 if (ViewportStroke is not null)
                     dc.DrawRoundedRectangle(null, GetPen(ref _viewportPen, ViewportStroke, ViewportStrokeThickness), vr, ncr, ncr);
+            }
+
+            if (context.HasSelectionFrame && !context.MappedSelection.IsEmpty)
+            {
+                var selection = context.MappedSelection;
+                var sr = new Rect(offsetX + selection.Left, offsetY + selection.Top, selection.Width, selection.Height);
+                var scr = Math.Max(0, context.NodeCornerRadius);
+                if (SelectionFill is not null)
+                    dc.DrawRoundedRectangle(SelectionFill, null, sr, scr, scr);
+                if (SelectionStroke is not null && SelectionStrokeThickness > 0)
+                    dc.DrawRoundedRectangle(null, GetPen(ref _selectionPen, SelectionStroke, SelectionStrokeThickness), sr, scr, scr);
             }
         }
         finally

@@ -8,14 +8,14 @@
 
 ## 一、这是什么，不解决什么
 
-`Src/Templates/` 下是七个 NuGet 包项目，每个打包一套 `dotnet new` 的 item template（条目模板）。
+`Src/Templates/` 下是八个 NuGet 包项目：七家平台的条目模板包，加上面向 `VeloxDev.Core.WebAssembly` 的 `VeloxDev.TypeScript.Templates`（见 TypeScript 模板节）。
 
 | 事实 | 依据 |
 |---|---|
-| 是模板包，不是类库 | 七份 csproj 的 `<PackageType>Template</PackageType>` |
+| 是模板包，不是类库 | 八份 csproj 的 `<PackageType>Template</PackageType>` |
 | 不编译 C# | 同文件的 `EnableDefaultCompileItems=false`、`IncludeBuildOutput=false` |
-| 与被模板化的代码没有编译期联系 | 七份 csproj 没有任何 `PackageReference` / `ProjectReference`，只有 `<None Include=… Pack="true">` |
-| 仍在解决方案里 | `VeloxDev.slnx` 的 `/Templates/` 文件夹列出七个项目 |
+| 与被模板化的代码没有编译期联系 | 八份 csproj 没有任何 `PackageReference` / `ProjectReference`，只有 `<None Include=… Pack="true">` |
+| 仍在解决方案里 | `VeloxDev.slnx` 的 `/Templates/` 文件夹列出八个项目 |
 
 模板产物编译不过不会被本仓库任何构建发现。七家共用
 `Src/Test/Harness/verify-workflow-item-templates-all.ps1`
@@ -374,3 +374,13 @@ MAUI 模板没有本地连线视图，用的是适配器的 `WorkflowLinkOverlay
 | 条目对外的 CLI 参数 | 该条目 `Src/Templates/*/working/content/*/.template.config/template.json` 的 `symbols`（没有 `replaces` 就是 §7.1）+ `dotnetcli.host.json` 的 `symbolInfo` |
 | 条目名 / 命令名 / 默认类名 | `.template.config/template.json` 的 `identity` / `shortName` / `defaultName`，并回头查 tree-view 里对它的引用（§五） |
 | 新增一个平台 | `extension.md` §三 |
+
+---
+
+## 十一、TypeScript 条目包（非七家适配器）
+
+`VeloxDev.TypeScript.Templates` 面向 `VeloxDev.Core.WebAssembly`，七个条目同名同短名前缀 `ts-v-`。六个有 DOM 的角色各产出三件套 `TemplateClass.html` + `TemplateClass.css` + `TemplateClass.ts`（`workflow-template-selector` 只有 `TemplateClass.ts`）；`primaryOutputs` 列出全部三件套。
+
+- `.ts` 模块顶层 `await loadViewTemplate(new URL('./TemplateClass.html', import.meta.url), new URL('./TemplateClass.css', import.meta.url))`，`createElement()` 克隆 `template.content.firstElementChild` 再绑定子节点；`TemplateClass`/`TemplateClass.html`/`TemplateClass.css` 都靠 `sourceName` 替换成用户名字；模板 CSS 用 `veloxdev-ts-*` 前缀、数据属性用 `data-veloxdev-*`，子节点查询随同一名前缀。
+- `workflow-tree-view` 的 TS 与 `Examples/Workflow/TypeScript Trimmed/src/WorkflowTreeView.ts` 同构（兄弟类型名换成 `GridDecorator`/`MinimapOverlay`/`TemplateSelector`/`NodeView`/`SlotView`/`LinkView`），节点选择经 `SurfaceViewBase` 的 `selection.*` 写入 Core 通道，Escape 走 `escape()`（`input.escape`）；七个生成文件落同一目录时一起通过 `tsc --noEmit`。
+- 该包不在 `verify-workflow-item-templates-all.ps1` 的 `-Platform` 枚举里（它编译 C# 平台并比对镜像）；TypeScript 侧目前只能手工生成后跑 `tsc --noEmit`。

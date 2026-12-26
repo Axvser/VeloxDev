@@ -1,0 +1,33 @@
+{
+  "name": "@veloxdev/core-webassembly",
+  "version": "17.0.0",
+  "private": true,
+  "description": "VeloxDev Core browser/WebAssembly TypeScript SDK: OOP workflow models, view component base classes, bridge and transport protocol.",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./wwwroot/veloxdev.webassembly.js",
+  "types": "./wwwroot/veloxdev.webassembly.d.ts",
+  "exports": {
+    ".": {
+      "types": "./wwwroot/veloxdev.webassembly.d.ts",
+      "import": "./wwwroot/veloxdev.webassembly.js",
+      "default": "./wwwroot/veloxdev.webassembly.js"
+    },
+    "./wasm/*": "./wasm/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "wwwroot",
+    "wasm",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "dotnet build VeloxDev.Core.WebAssembly.csproj -c Debug --nologo -v:q",
+    "prepack": "npm run build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Axvser/VeloxDev"
+  },
+  "license": "MIT"
+}

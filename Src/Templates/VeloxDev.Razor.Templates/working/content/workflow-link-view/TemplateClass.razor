@@ -5,10 +5,6 @@
 
 @if (EffectiveCanRender && Link is not null)
 {
-    // Stable DOM ids (mirroring the adapter's node/slot data ids) so the zoom JS can re-sync this
-    // link's curve from the live endpoint slots in the same frame the nodes collapse.
-    // data-veloxdev-link-curve is what tells that pass which element to write; it only ever
-    // touches marked elements, so a view that draws more than one element stays .NET-owned.
     var link = Link;
     var wfLinkId = link is null ? null : WorkflowRuntimeIds.Get(link);
     var wfSenderSlotId = link?.Sender is { } wfSender ? WorkflowRuntimeIds.Get(wfSender) : null;

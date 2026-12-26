@@ -468,4 +468,37 @@ public class WorkflowAgentSelectionTests
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
+
+    [TestMethod]
+    public void AgentFocus_AndGuiGroupSelection_ShareOneTreeChannel()
+    {
+        var (tree, first, second) = TreeWithTwoNodes();
+        var channel = WorkflowSelection.For(tree);
+
+        first.SelectForAgent();
+        Assert.AreEqual(1, channel.Count);
+        Assert.IsTrue(channel.IsSelected(first));
+
+        // Replacing the channel from the GUI side replaces the Agent focus too.
+        channel.Set(new[] { second });
+        Assert.IsTrue(channel.IsSelected(second));
+        Assert.IsFalse(channel.IsSelected(first));
+        var agentNodes = tree.GetAgentSelection();
+        Assert.AreEqual(1, agentNodes.Count);
+        Assert.AreSame(second, agentNodes[0]);
+        Assert.IsFalse(new WorkflowAgentScope(tree).BuildDynamicInstructions()!.Contains(first.RuntimeId, StringComparison.Ordinal));
+
+        // Agent operations write the same channel the GUI selection view reads.
+        Assert.AreEqual(1, tree.ClearAgentSelection());
+        Assert.AreEqual(0, channel.Count);
+        Assert.IsFalse(channel.IsActive);
+
+        // GUI group-selection cancellation clears the Agent focus too.
+        first.SelectForAgent();
+        Assert.AreEqual(1, channel.Count);
+        channel.Clear();
+        Assert.AreEqual(0, tree.GetAgentSelection().Count);
+        Assert.IsFalse(new WorkflowAgentScope(tree).BuildDynamicInstructions()!.Contains(first.RuntimeId, StringComparison.Ordinal));
+    }
+
 }

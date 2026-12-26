@@ -430,7 +430,7 @@ html, body {
 
 .wf-selection-frame {
     position: absolute;
-    z-index: 50;
+    z-index: 6000;
     box-sizing: border-box;
     pointer-events: none;
     background: rgba(79, 193, 255, 0.08);
@@ -440,7 +440,7 @@ html, body {
 
 .wf-selection-marquee {
     position: absolute;
-    z-index: 55;
+    z-index: 6500;
     box-sizing: border-box;
     pointer-events: none;
     background: rgba(79, 193, 255, 0.15);
@@ -450,14 +450,14 @@ html, body {
 
 .wf-selection-frame-blocker {
     position: absolute;
-    z-index: 1;
+    z-index: 4000;
     background: transparent;
     pointer-events: auto;
 }
 
 .wf-selection-blocker {
     position: absolute;
-    z-index: 200;
+    z-index: 7000;
     background: transparent;
     pointer-events: auto;
 }

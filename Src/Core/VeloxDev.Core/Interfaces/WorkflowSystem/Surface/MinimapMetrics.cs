@@ -30,6 +30,9 @@ public readonly struct MinimapMetrics : IEquatable<MinimapMetrics>
     /// <summary>The smallest thumbnail width or height, so tiny nodes stay visible.</summary>
     public double MinimumThumbSize { get; init; }
 
+    /// <summary>Padding around the selected node bounds for the minimap selection frame; values at most 0 use 12.</summary>
+    public double SelectionFramePadding { get; init; }
+
     /// <summary>The default metrics: a 200 x 140 minimap, 12 gap, 20 minimum size, 2 padding, and 2 minimum thumb size.</summary>
     public static MinimapMetrics Default => new()
     {
@@ -41,6 +44,7 @@ public readonly struct MinimapMetrics : IEquatable<MinimapMetrics>
         NodeCornerRadius = 1d,
         MinimapCornerRadius = 4d,
         MinimumThumbSize = 2d,
+        SelectionFramePadding = 12d,
     };
 
     /// <summary>Compares every placement input; used to avoid remapping when an adapter pushes unchanged values.</summary>
@@ -54,5 +58,6 @@ public readonly struct MinimapMetrics : IEquatable<MinimapMetrics>
             && Padding.Equals(other.Padding)
             && NodeCornerRadius.Equals(other.NodeCornerRadius)
             && MinimapCornerRadius.Equals(other.MinimapCornerRadius)
-            && MinimumThumbSize.Equals(other.MinimumThumbSize);
+            && MinimumThumbSize.Equals(other.MinimumThumbSize)
+            && SelectionFramePadding.Equals(other.SelectionFramePadding);
 }

@@ -33,7 +33,7 @@ public sealed class ViewArranger : IViewArranger<IWorkflowComponent, FrameworkEl
             case INodeComponent node:
                 Canvas.SetLeft(view, node.Anchor.Horizontal);
                 Canvas.SetTop(view, node.Anchor.Vertical);
-                Canvas.SetZIndex(view, node.Anchor.Layer);
+                // Z 序由模板的 Canvas.ZIndex 绑定或宿主的选中视觉负责；几何更新时回写 Anchor.Layer 会把选中节点压回选框 blocker 之下。
                 // Size 为 (0,0) 说明视图尚未测量；用 NaN 让平台按内容自适应，而不是塌成 0×0。
                 view.Width = node.Size.Width > 0 ? node.Size.Width : double.NaN;
                 view.Height = node.Size.Height > 0 ? node.Size.Height : double.NaN;

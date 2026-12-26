@@ -11,8 +11,8 @@ namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 /// separate message — a wrapper repositioned (<c>setNodePosition</c>) or a re-rendered card while the
 /// canvas translate/scroll/links are still the old values. Those intermediate frames are the zoom
 /// flicker (position jumps to a not-yet-correct spot and back). While this scope is active the node
-/// writers skip, so the single atomic <c>applyZoomSurface</c> (translate + scroll + node geometry +
-/// link points in one browser frame) is the only geometry authority for the gesture.
+/// writers skip, so the single atomic <c>applySurfaceFrame</c> (translate + extent + scroll + node
+/// geometry + final link paths in one browser frame) is the only geometry authority for the gesture.
 ///
 /// Uses <see cref="AsyncLocal{T}"/> (never a plain static flag) so Blazor Server circuits sharing the
 /// process cannot observe each other's zoom; the node PropertyChanged handlers run synchronously inside

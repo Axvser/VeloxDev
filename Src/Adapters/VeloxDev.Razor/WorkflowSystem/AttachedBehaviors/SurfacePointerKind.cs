@@ -33,4 +33,10 @@ public enum SurfacePointerKind
 
     /// <summary>The wheel turned.</summary>
     Wheel = 5,
+
+    /// <summary>A gesture in the browser captured the pointer for the surface.</summary>
+    CaptureGained = 6,
+
+    /// <summary>The gesture released the pointer or lost its capture.</summary>
+    CaptureLost = 7,
 }

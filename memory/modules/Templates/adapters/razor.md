@@ -55,10 +55,8 @@ C# 侧的数值（缩放因子、点串、rgba 串）都在 code-behind 算。
    `<svg>` 上的三个 id 属性（`data-veloxdev-link-id` / `data-veloxdev-sender-slot` / `data-veloxdev-receiver-slot`）来自
    `WorkflowRuntimeIds.Get`（`Src/Adapters/VeloxDev.Razor/WorkflowSystem/AttachedBehaviors/WorkflowRuntimeIds.cs`；
    这个 API 设成 `public` 就是给模板/demo 的 link-view 用）。
-   画曲线的那一个元素必须带 `data-veloxdev-link-curve`（两个 `<path>` 上）：JS 只写带它的元素
-   （`wwwroot/veloxdev.workflow.js` 的 `LINK_CURVE_ATTR`、`resolveLinkCurve`）；少了它，缩放那一帧的曲线停在旧端点。
-   多画几个元素时只标一个是有意的，标记即"这个由 JS 接管"。
-   JS 的 `resolveLinkCurve` 每趟重新 query `[data-veloxdev-link-id]`、不缓存元素引用（池化后元素随可见集进出 DOM）。
+   画曲线的那一个元素必须带 `data-veloxdev-link-curve`（两个 `<path>` 上）：帧只把 C# 算出的 `cubicPath` / `polylinePath` 写到带标记的元素；缺失时该路径不参与帧几何更新。
+   多画几个元素时只标一个是有意的，标记即"这个由帧接管"；JS 每帧重新查询 `[data-veloxdev-link-id]`，不缓存元素引用（池化后元素随可见集进出 DOM）。
 4. **slot-view 必须被 `WorkflowSlotConnectionBehavior` 包住，且只能包一层**
    （`workflow-slot-view/TemplateClass.razor` 文件头注释：`keep the WorkflowSlotConnectionBehavior wrapper`）。
    生成的 slot-view 自己已包好行为；给 `<SlotView>` 再套第二层会重复测量锚点、重复挂连线手势处理器。

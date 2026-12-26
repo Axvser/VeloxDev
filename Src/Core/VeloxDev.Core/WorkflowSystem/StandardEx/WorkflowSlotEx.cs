@@ -15,7 +15,12 @@ public static class WorkflowSlotEx
             component.DeleteCommand
         ];
 
-    /// <summary>Sets the slot's channel to <paramref name="channel"/>, tearing down the connections the new channel disallows.</summary>
+    /// <summary>Sets the slot's channel, tearing down the connections the new channel disallows.</summary>
+    /// <remarks>
+    /// A channel assignment that removes no connection is runtime state and adds no undo entry. When the
+    /// new channel disallows existing connections, the channel write and every removed link are submitted
+    /// together as one undoable step; undo restores both the previous channel and the removed links.
+    /// </remarks>
     public static void StandardSetChannel(this ISlotComponent component, SlotChannel channel)
     {
         if (component.Parent?.Parent is null)
@@ -29,62 +34,63 @@ public static class WorkflowSlotEx
         if (handle.PreventDefault) return;
 
         var tree = component.Parent.Parent;
-        List<ILinkComponent> links_asSource = [];
-        List<ILinkComponent> links_asTarget = [];
-        foreach (var target in component.Targets)
+        var linksToRemove = new List<ILinkComponent>();
+        var seen = new HashSet<ILinkComponent>(WorkflowReferenceEqualityComparer<ILinkComponent>.Instance);
+
+        bool allowsTargets = channel.HasFlag(SlotChannel.OneTarget)
+                             || channel.HasFlag(SlotChannel.OneBoth)
+                             || channel.HasFlag(SlotChannel.MultipleTargets)
+                             || channel.HasFlag(SlotChannel.MultipleBoth);
+        bool allowsSources = channel.HasFlag(SlotChannel.OneSource)
+                             || channel.HasFlag(SlotChannel.OneBoth)
+                             || channel.HasFlag(SlotChannel.MultipleSources)
+                             || channel.HasFlag(SlotChannel.MultipleBoth);
+
+        if (!allowsTargets && tree.LinksMap.TryGetValue(component, out var outgoing))
         {
-            if (tree.LinksMap.TryGetValue(component, out var pair) &&
-               pair.TryGetValue(target, out var link))
-                links_asSource.Add(link);
+            foreach (var link in outgoing.Values)
+            {
+                if (link is not null && seen.Add(link)) linksToRemove.Add(link);
+            }
         }
-        foreach (var source in component.Sources)
+
+        if (!allowsSources)
         {
-            if (tree.LinksMap.TryGetValue(source, out var pair) &&
-               pair.TryGetValue(component, out var link))
-                links_asTarget.Add(link);
+            foreach (var senderEntry in tree.LinksMap)
+            {
+                if (senderEntry.Value.TryGetValue(component, out var link) && link is not null && seen.Add(link))
+                {
+                    linksToRemove.Add(link);
+                }
+            }
         }
-        switch (component.Channel.HasFlag(SlotChannel.None),
-                component.Channel.HasFlag(SlotChannel.OneTarget),
-                component.Channel.HasFlag(SlotChannel.OneSource),
-                component.Channel.HasFlag(SlotChannel.MultipleTargets),
-                component.Channel.HasFlag(SlotChannel.MultipleSources))
+
+        if (linksToRemove.Count == 0)
         {
-            case (true, false, false, false, false):
-                foreach (var link in links_asSource)
-                {
-                    link.GetHelper().Delete();
-                }
-                foreach (var link in links_asTarget)
-                {
-                    link.GetHelper().Delete();
-                }
-                break;
-            case (_, true, false, false, false):
-                foreach (var link in links_asTarget)
-                {
-                    link.GetHelper().Delete();
-                }
-                break;
-            case (_, false, true, false, false):
-                foreach (var link in links_asSource)
-                {
-                    link.GetHelper().Delete();
-                }
-                break;
-            case (_, true, _, false, true):
-                foreach (var link in links_asTarget)
-                {
-                    link.GetHelper().Delete();
-                }
-                break;
-            case (_, _, true, true, false):
-                foreach (var link in links_asSource)
-                {
-                    link.GetHelper().Delete();
-                }
-                break;
+            component.Channel = channel;
+            events?.RaiseChannelChanged(from, channel, handle);
+            return;
         }
-        component.Channel = channel;
+
+        var removal = linksToRemove.ToArray();
+        tree.StandardSubmit(new ActionPair(
+            () =>
+            {
+                component.Channel = channel;
+                foreach (var link in removal)
+                {
+                    WorkflowLinkEx.RemoveLinkFromTree(tree, link);
+                }
+            },
+            () =>
+            {
+                component.Channel = from;
+                for (var i = removal.Length - 1; i >= 0; i--)
+                {
+                    WorkflowLinkEx.RestoreLinkToTree(tree, removal[i]);
+                }
+            }));
+
         events?.RaiseChannelChanged(from, channel, handle);
     }
 

@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Input;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -55,6 +55,9 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         // 于是同一笔会被路由第二遍。这个标记是那一笔「已经路由」的唯一凭据。
         public bool PressRouted { get; set; }
 
+        // WinUI 的指针事件不带点击次数；由 Canvas 本地坐标与按钮合成双击计数。
+        public WorkflowClickTracker ClickTracker { get; } = new();
+
         // 连线右键菜单：菜单由模板声明（条目归用户，见 LinkMenuKeyProperty），订阅、定位、弹出、挂起都在这里。
         public MenuFlyout? LinkMenu { get; set; }
         public ILinkComponent? MenuLink { get; set; }
@@ -67,6 +70,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
 
         public EventHandler<WfInput.PointerPressedEventArgs>? MenuPressed { get; set; }
         public EventHandler<ILinkComponent>? MenuLinkRemoved { get; set; }
+        public EventHandler<INodeComponent>? NodeRemoved { get; set; }
         public EventHandler<object>? MenuOpened { get; set; }
         public EventHandler<object>? MenuClosed { get; set; }
 
@@ -306,16 +310,20 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             state.RestoreProxy);
         input.Scroller = state.Surface;
         input.Navigator = state.Surface;
+        input.ScrollHost = scroller.Host;
+        input.EnableEscapePreset();
 
         state.MenuPressed = (_, e) => ShowLinkMenu(host, state, e);
         state.MenuLinkRemoved = (_, link) =>
         {
             // 「菜单不能比它指着的那条线活得久」：Delete、Undo、Agent 改树都走这条路。
-            if (!ReferenceEquals(state.MenuLink, link)) return;
-            state.LinkMenu?.Hide();
+            if (ReferenceEquals(state.MenuLink, link)) state.LinkMenu?.Hide();
+            RestoreFocusAfterRemoval(state, host, link);
         };
+        state.NodeRemoved = (_, node) => RestoreFocusAfterRemoval(state, host, node);
         ((WfInput.IInputEvents)bound.GetHelper()).Input.PointerPressed += state.MenuPressed;
         bound.GetHelper().LinkRemoved += state.MenuLinkRemoved;
+        bound.GetHelper().NodeRemoved += state.NodeRemoved;
     }
 
     private static void UnwireLinkMenu(SurfaceState state)
@@ -345,6 +353,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             }
 
             if (state.MenuLinkRemoved is not null) helper.LinkRemoved -= state.MenuLinkRemoved;
+            if (state.NodeRemoved is not null) helper.NodeRemoved -= state.NodeRemoved;
         }
 
         // 只在还挂着自己那一个时才摘：同一棵树上两个表面时，摘别人的会把对方的滚动口一起清掉。
@@ -352,12 +361,14 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         {
             released.Scroller = null;
             released.Navigator = null;
+            released.ScrollHost = null;
         }
 
         state.Scroller = null;
         state.Input = null;
         state.MenuPressed = null;
         state.MenuLinkRemoved = null;
+        state.NodeRemoved = null;
         state.MenuLink = null;
     }
 
@@ -1044,6 +1055,11 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             => host.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => restore());
     }
 
+    private static bool IsMinimapSourceWhileIdle(SurfaceState state, object? source)
+        => IsMinimapSource(state, source)
+           && (state.Host?.DataContext is not ITreeComponent tree
+               || !WorkflowInput.For(tree).IsPointerGestureActive);
+
     private static bool IsMinimapSource(SurfaceState state, object? source)
     {
         if (source is not DependencyObject current || state.MinimapOverlay is not { } minimap) return false;
@@ -1124,7 +1140,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
-        if (IsMinimapSource(state, e.OriginalSource))
+        if (IsMinimapSourceWhileIdle(state, e.OriginalSource))
         {
             return;
         }
@@ -1346,6 +1362,8 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         var target = ResolveTarget(hit, tree, x, y, input.HitRadius);
         var keys = e.KeyModifiers;
         var properties = e.GetCurrentPoint(host).Properties;
+        if (kind == PointerRouteKind.Pressed)
+            clickCount = state.ClickTracker.Next(x, y, properties.IsLeftButtonPressed ? 0 : properties.IsRightButtonPressed ? 1 : 2);
 
         var handle = kind switch
         {
@@ -1371,6 +1389,24 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         return handle;
     }
 
+    // 被删对象持有焦点时把焦点收回滚动容器，避免键事件沿已脱离的焦点子树消失。
+    private static void RestoreFocusAfterRemoval(SurfaceState state, UserControl host, IWorkflowComponent removed)
+    {
+        if (host.XamlRoot is null
+            || Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(host.XamlRoot) is not DependencyObject focused)
+        {
+            return;
+        }
+        for (var current = focused; current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is FrameworkElement { DataContext: var data } && ReferenceEquals(data, removed))
+            {
+                state.ScrollViewer?.Focus(FocusState.Pointer);
+                return;
+            }
+        }
+    }
+
     // 组件（节点卡片 / 插槽）把落在自己身上的按下交回来路由：这家没有隧道相，组件在表面的冒泡处理器
     // 之前跑，所以句柄只能由组件自己取。target 就是组件本身，`WorkflowInput.Chain` 里
     // slot → node → tree 那条链才走得通。解析不出宿主/树时返回 null，调用方按「没否决」处理。
@@ -1386,9 +1422,12 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         }
 
         var (x, y) = ToCanvasLocalCoordinates(state, e, tree.Layout);
+        var properties = e.GetCurrentPoint(host).Properties;
+        var clickCount = state.ClickTracker.Next(x, y,
+            properties.IsLeftButtonPressed ? 0 : properties.IsRightButtonPressed ? 1 : 2);
         var handle = WinUiInputMapper.Pressed(
             WorkflowInput.For(tree), x, y, 0, host, component,
-            e.KeyModifiers, e.GetCurrentPoint(host).Properties, 1);
+            e.KeyModifiers, properties, clickCount);
 
         // 标记这一笔已路由：表面那两处（平移、连线）到此为止，不重复路由同一个物理按下。
         state.PressRouted = true;
@@ -1432,7 +1471,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
             return;
         }
 
-        if (IsMinimapSource(state, e.OriginalSource))
+        if (IsMinimapSourceWhileIdle(state, e.OriginalSource))
         {
             return;
         }

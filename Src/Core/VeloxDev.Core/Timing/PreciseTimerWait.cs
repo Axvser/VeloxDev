@@ -5,25 +5,38 @@ using System.Runtime.CompilerServices;
 namespace VeloxDev.Timing;
 
 // 一条采样循环复用一个等待对象和一次取消登记，避免 Task.Delay 每次等待都分配。
-// 优先交给进程级高分辨率调度器 PreciseTimerScheduler；旧 Windows 上它不可用，回退到 System.Threading.Timer。
+// 宿主注册了等待后端就交给它，否则用进程级高分辨率调度器；调度器不可用时回退到 System.Threading.Timer。
 internal class PreciseTimerWait : IDisposable, IThreadPoolWorkItem
 {
     private readonly PreciseTimerScheduler? _scheduler;
     private readonly PreciseTimerScheduler.Entry? _entry;
     private readonly Timer? _timer;
+    private readonly ITimerWait? _backendWait;
+    private readonly Action? _onBackendDue;
     private Action? _continuation;
     private CancellationTokenRegistration _registration;
     private bool _tokenBound;
     private volatile bool _disposed;
 
-    internal PreciseTimerWait() : this(PreciseTimerScheduler.Instance)
+    internal PreciseTimerWait() : this(WaitSource.Resolve())
     {
     }
 
     // 测试与无法建调度器的宿主可以显式传入 null，直接走 System.Threading.Timer 回退路径。
-    internal PreciseTimerWait(PreciseTimerScheduler? scheduler)
+    internal PreciseTimerWait(PreciseTimerScheduler? scheduler) : this(new WaitSource(null, scheduler))
     {
-        _scheduler = scheduler;
+    }
+
+    private PreciseTimerWait(WaitSource source)
+    {
+        if (source.Backend is not null)
+        {
+            _backendWait = source.Backend;
+            _onBackendDue = Fire;
+            return;
+        }
+
+        _scheduler = source.Scheduler;
         if (_scheduler is not null)
         {
             _entry = new PreciseTimerScheduler.Entry { Owner = this };
@@ -35,6 +48,27 @@ internal class PreciseTimerWait : IDisposable, IThreadPoolWorkItem
                 this,
                 Timeout.Infinite,
                 Timeout.Infinite);
+        }
+    }
+
+    // 宿主注册过等待后端时优先走它，否则才解析进程级调度器——只注册后端的宿主不该被拉起调度线程。
+    private readonly struct WaitSource
+    {
+        internal readonly ITimerWait? Backend;
+        internal readonly PreciseTimerScheduler? Scheduler;
+
+        internal WaitSource(ITimerWait? backend, PreciseTimerScheduler? scheduler)
+        {
+            Backend = backend;
+            Scheduler = scheduler;
+        }
+
+        internal static WaitSource Resolve()
+        {
+            var scheduler = TimerCore.CurrentTimerWaitScheduler;
+            return scheduler is not null
+                ? new WaitSource(scheduler.CreateWait(), null)
+                : new WaitSource(null, PreciseTimerScheduler.Instance);
         }
     }
 
@@ -60,7 +94,11 @@ internal class PreciseTimerWait : IDisposable, IThreadPoolWorkItem
             return;
         }
 
-        if (_scheduler is not null)
+        if (_backendWait is not null)
+        {
+            _backendWait.Schedule(interval, _onBackendDue!);
+        }
+        else if (_scheduler is not null)
         {
             var delta = TimeConversion.SpanToTicks(interval, TimeConversion.DefaultTicksPerSecond);
             if (delta <= 0) delta = 1;
@@ -115,6 +153,7 @@ internal class PreciseTimerWait : IDisposable, IThreadPoolWorkItem
         if (_disposed) return;
 
         // 先取消装表，再唤醒：续体可能马上安排下一次等待，那时会被重新插入堆。
+        _backendWait?.Cancel();
         _scheduler?.Cancel(_entry!);
         _timer?.Change(Timeout.Infinite, Timeout.Infinite);
         Interlocked.Exchange(ref _continuation, null)?.Invoke();
@@ -124,6 +163,7 @@ internal class PreciseTimerWait : IDisposable, IThreadPoolWorkItem
     internal void CancelPending()
     {
         if (_disposed) return;
+        _backendWait?.Cancel();
         _scheduler?.Cancel(_entry!);
         _timer?.Change(Timeout.Infinite, Timeout.Infinite);
         Interlocked.Exchange(ref _continuation, null);
@@ -136,6 +176,7 @@ internal class PreciseTimerWait : IDisposable, IThreadPoolWorkItem
         _disposed = true;
 
         _registration.Dispose();
+        _backendWait?.Dispose();
         _scheduler?.Cancel(_entry!);
         _timer?.Dispose();
 

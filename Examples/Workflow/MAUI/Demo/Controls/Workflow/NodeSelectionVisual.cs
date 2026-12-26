@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Demo.ViewModels;
 using Demo.Workflow;
@@ -30,6 +31,8 @@ public static class NodeSelectionVisual
     {
         private INodeComponent? _node;
         private NodeSelectionViewModel? _selection;
+        private INotifyPropertyChanged? _nodeNotifier;
+        private INotifyPropertyChanged? _selectionNotifier;
         private Border? _card;
         private Brush? _originalStroke;
         private double _originalThickness;
@@ -52,7 +55,11 @@ public static class NodeSelectionVisual
                 DetachNode();
                 _node = node;
                 _selection = selection;
+                _nodeNotifier = node as INotifyPropertyChanged;
+                _selectionNotifier = selection as INotifyPropertyChanged;
+                if (_nodeNotifier is not null) _nodeNotifier.PropertyChanged += OnNodePropertyChanged;
                 if (_selection is not null) _selection.SelectionChanged += OnNodeSelectionChanged;
+                if (_selectionNotifier is not null) _selectionNotifier.PropertyChanged += OnSelectionPropertyChanged;
                 AgentSelection.Changed += OnAgentSelectionChanged;
             }
 
@@ -67,13 +74,27 @@ public static class NodeSelectionVisual
 
         private void DetachNode()
         {
+            if (_nodeNotifier is not null) _nodeNotifier.PropertyChanged -= OnNodePropertyChanged;
             if (_selection is not null) _selection.SelectionChanged -= OnNodeSelectionChanged;
+            if (_selectionNotifier is not null) _selectionNotifier.PropertyChanged -= OnSelectionPropertyChanged;
             if (_node is not null) AgentSelection.Changed -= OnAgentSelectionChanged;
+            _nodeNotifier = null;
+            _selectionNotifier = null;
             _selection = null;
             _node = null;
         }
 
         private void OnNodeSelectionChanged() => Apply();
+
+        private void OnSelectionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(NodeSelectionViewModel.IsFrameVisible)) Apply();
+        }
+
+        private void OnNodePropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(INodeComponent.Anchor)) Apply();
+        }
 
         private void OnAgentSelectionChanged(INodeComponent node)
         {
@@ -83,8 +104,10 @@ public static class NodeSelectionVisual
         private void Apply()
         {
             var nodeSelected = _selection?.IsSelected(_node) == true;
-            view.InputTransparent = _selection?.IsFrameVisible == true && !nodeSelected;
+            view.InputTransparent = false;
             view.CascadeInputTransparent = true;
+            var layer = _node?.Anchor.Layer ?? 0;
+            view.ZIndex = nodeSelected && _selection?.IsFrameVisible == true ? 5100 + layer : layer;
 
             var card = _card ??= FindCard(view);
             if (card is null) return;

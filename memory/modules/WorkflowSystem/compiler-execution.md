@@ -82,7 +82,7 @@ Node 侧接口按方向分：
 
 ## 八、编译图作为可序列化文档
 
-`CompiledGraph` 本身就是标准 VM（`[VeloxProperty] GraphPlan` + `Mode` / `Capabilities`，自身不含 slot/link），**列表视图因此可以直接绑计划的节点**。序列化走 Core.Extension 的专用扩展 `CompiledGraphEx`：`SerializeCompiledGraph(graph, includeTree = false, options)` / `DeserializeCompiledGraph(json)`。
+`CompiledGraph` 本身就是标准 VM（`[VeloxProperty] GraphPlan` + `Mode` / `Capabilities`，自身不含 slot/link），**列表视图因此可以直接绑计划的节点**。序列化走 `VeloxDev.Extensions.Execution` 的专用扩展 `CompiledGraphEx`：`SerializeCompiledGraph(graph, includeTree = false, options)` / `DeserializeCompiledGraph(json)`。
 
 **两处实测约束：**
 
@@ -126,7 +126,7 @@ Node 侧接口按方向分：
 
 ## 十一、检查点与恢复
 
-一个契约 + 一个 DTO + 一个默认实现，全在 `CompilerEx/Runtime/`；落盘实现（JSON 与文件）在 `Core.Extension` 的 `CheckpointEx.cs`（与 `CompiledGraphEx` 同一种处境：命名空间属 `VeloxDev.Serialization`，物理在 Extension 项目）。
+一个契约 + 一个 DTO + 一个默认实现，全在 `CompilerEx/Runtime/`；落盘实现（JSON 与文件）在 `VeloxDev.Extensions.Execution` 的 `CheckpointEx.cs`（与 `CompiledGraphEx` 同一种处境：命名空间属 `VeloxDev.Serialization`，物理在 Extension 项目）。
 
 | 件 | 位置 | 说明 |
 |---|---|---|
@@ -208,6 +208,6 @@ Node 侧接口按方向分：
 - 还原经 `IComponentFactory` 按归档类型键创建，默认 `DefaultComponentFactory` 的顺序是：归档登记表 → 容器实例 → 生成 reader 的无参构造。没有 `Type.GetType`、`Activator` 或 JSON 类型名激活；未知键抛 `WorkflowSnapshotException`，可选 `AllowedTypeKeys` 白名单。还原时先建齐再校验，全部通过才返回。
 - helper 不写状态：按类型键重建并在 `Install` 里恢复行为；没有 helper 键时保留组件构造时安装的默认 helper。
 - 检查点经 `ExecutionCheckpoint.Rekey` 按位置换键，`TransactionId` 与 `Published = false` 记录原样保留。
-- 公开入口在 Core.Extension 的 `WorkflowSnapshotEx`（与 `CompiledGraphEx` / `CheckpointEx` 同处）：`CaptureEngine` / `CaptureFull` / `Serialize` / `Deserialize` / `Restore`。schema 与 builder/restorer 在 Core 的 `Interfaces/WorkflowSystem/Snapshots/` 与 `CompilerEx/Snapshots/`；`WorkflowApp.GraphServices` 注册默认工厂。
+- 公开入口在 `VeloxDev.Extensions.Execution` 的 `WorkflowSnapshotEx`（与 `CompiledGraphEx` / `CheckpointEx` 同处）：`CaptureEngine` / `CaptureFull` / `Serialize` / `Deserialize` / `Restore`。schema 与 builder/restorer 在 Core 的 `Interfaces/WorkflowSystem/Snapshots/` 与 `CompilerEx/Snapshots/`；`WorkflowApp.GraphServices` 注册默认工厂。
 - 版本：`WorkflowSnapshot.CurrentVersion = 1`，更高版本在创建任何组件之前拒绝。Engine scope 是 `O(计划)`，Full 是 `O(树)`；`SnapshotCaptureOptions.IncludeState` / `IncludeCheckpoint` 可省内容。
 测试锚点：`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/Snapshots/SnapshotTests.cs`。

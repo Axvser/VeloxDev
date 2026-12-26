@@ -1,4 +1,4 @@
-﻿// VeloxDev customization: customize the curve, colours, thickness and hit-test policy here.
+// VeloxDev customization: customize the curve, colours, thickness and hit-test policy here.
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
@@ -15,7 +15,7 @@ public sealed partial class TemplateClass : Easel.Visuals.Controls.UserControl
     private ILinkComponent? _publishedLink;
     private RectangleF _lastInvalidationBounds;
 
-    // Reuse the draw objects and the curve: a pan only scrolls the viewport, so unchanged endpoints allocate nothing per frame.
+    // Keep drawing objects reused across frames; initialize curve state in EnsureGeometry.
     private readonly GraphicsPath _path = new();
     private readonly DrawingPen _pen = new(Color.White);
     private static readonly float[] VirtualDashPattern = [4f, 2f];
@@ -75,9 +75,7 @@ public sealed partial class TemplateClass : Easel.Visuals.Controls.UserControl
     {
         InitializeComponent();
         IsHitTestVisible = false;
-        // Easel culls a visual by its Bounds; this view spans the canvas but draws into negative
-        // canvas-local coordinates outside that box. UnboundedHitTest opts it out of the damage cull
-        // (hit-testing stays off), so links render in every quadrant.
+        // Keep UnboundedHitTest enabled so the view paints outside its bounds in every canvas quadrant.
         UnboundedHitTest = true;
     }
 
@@ -125,8 +123,7 @@ public sealed partial class TemplateClass : Easel.Visuals.Controls.UserControl
     /// <inheritdoc />
     protected override RectangleF GetInvalidationBounds()
     {
-        // The view spans the whole canvas while the curve can reach negative canvas-local coordinates: invalidating only
-        // 0..Bounds leaves those quadrants stale until a full repaint.
+        // Keep invalidation bounds covering the whole view plus the curve box.
         if (CanRender && DataContext is ILinkComponent link && link.IsRenderReady()
             && double.IsFinite(StartLeft) && double.IsFinite(StartTop)
             && double.IsFinite(EndLeft) && double.IsFinite(EndTop))
@@ -136,9 +133,7 @@ public sealed partial class TemplateClass : Easel.Visuals.Controls.UserControl
                 (float)_boundsLeft, (float)_boundsTop, (float)_boundsRight, (float)_boundsBottom);
             bounds.Inflate(12f, 12f);
 
-            // The rubber band moves every pointer frame and can run into negative canvas-local coordinates:
-            // cover the whole view AND the curve's own box. The view box alone is 0..Width (positive
-            // only), which is what clipped the rubber band to the positive quadrant.
+            // Virtual links can leave the view box; cover the view and the curve box together.
             if (isVirtual || (link.Sender?.Parent is null && link.Receiver?.Parent is null))
             {
                 return RectangleF.Union(new RectangleF(0f, 0f, Bounds.Width, Bounds.Height), bounds);

@@ -1,0 +1,5 @@
+.veloxdev-ts-link-svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 0; }
+.veloxdev-ts-link-path { fill: none; stroke: rgba(255,255,255,0.87); stroke-width: 2; stroke-linecap: round; }
+.veloxdev-ts-link-hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: pointer; }
+.veloxdev-ts-link-preview-svg { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; }
+.veloxdev-ts-link-preview-path { fill: none; stroke: rgba(255,255,255,0.87); stroke-width: 2; stroke-dasharray: 6 4; stroke-linecap: round; }

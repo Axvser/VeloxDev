@@ -31,6 +31,7 @@ public partial class WorkflowView : UserControl
     private WorkflowDemoSession? _session;
     private NodeToolboxViewModel? _hookedToolbox;
     private double _nodeLayoutTolerance = 8d;
+    private Window? _shortcutWindow;
 
     public WorkflowView()
     {
@@ -44,8 +45,25 @@ public partial class WorkflowView : UserControl
 
         DataContext = _workflowViewModel;
         ElementList.Tree = _workflowViewModel;
+        Loaded += OnViewLoaded;
+        Unloaded += OnViewUnloaded;
         InitializeNetworkDemo();
         InitializeMcp();
+    }
+
+    private void OnViewLoaded(object sender, RoutedEventArgs e)
+    {
+        var window = Window.GetWindow(this);
+        if (ReferenceEquals(_shortcutWindow, window)) return;
+        if (_shortcutWindow is not null) _shortcutWindow.PreviewKeyDown -= OnGlobalKeyDown;
+        _shortcutWindow = window;
+        if (_shortcutWindow is not null) _shortcutWindow.PreviewKeyDown += OnGlobalKeyDown;
+    }
+
+    private void OnViewUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_shortcutWindow is not null) _shortcutWindow.PreviewKeyDown -= OnGlobalKeyDown;
+        _shortcutWindow = null;
     }
 
     /// <summary>Switches the left sidebar between the explorer, run controls and MCP views.</summary>

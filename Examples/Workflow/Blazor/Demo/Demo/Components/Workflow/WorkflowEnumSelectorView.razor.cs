@@ -28,6 +28,12 @@ public partial class WorkflowEnumSelectorView : ComponentBase, IDisposable
 
     private void OnSelectorChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(VeloxDev.WorkflowSystem.INodeComponent.Anchor)
+            or nameof(VeloxDev.WorkflowSystem.INodeComponent.Size))
+        {
+            return;
+        }
+
         InvokeAsync(() => { SyncFromViewModel(); StateHasChanged(); });
     }
 

@@ -1,4 +1,4 @@
-﻿# Timing 扩展
+# Timing 扩展
 
 > 契约：`Src/Core/VeloxDev.Core/Interfaces/Timing/`。实现与注册表：`Src/Core/VeloxDev.Core/Timing/`。
 > 架构与不变量见同目录 `architecture.md`。
@@ -21,6 +21,7 @@
 | `protected SetHostFeeding(bool)` | `Timing/TimeSourceCore.cs` 的 `SetHostFeeding` | 宿主位置在回调里到达、喂一段停一段——推模式（与上一条同用） |
 | `TimerCore.RegisterTimeSource<TContract>(Func<TContract>)` | `Timing/TimerCore.cs` 的 `RegisterTimeSource` | 把某契约的时钟换成自己的 |
 | `TimerCore.RegisterTimeSampler<TSampler>(Func<ITimeSource, TSampler>)` | `Timing/TimerCore.cs` 的 `RegisterTimeSampler` | 换「时间怎么被切成帧增量」 |
+| `TimerCore.RegisterTimerWaitScheduler(ITimerWaitScheduler)` | `Timing/TimerCore.cs` 的 `RegisterTimerWaitScheduler`；契约 `Interfaces/Timing/ITimerWaitScheduler.cs` 的 `ITimerWaitScheduler` 与 `Interfaces/Timing/ITimerWait.cs` 的 `ITimerWait` | 宿主自有帧源接管内部 `PreciseTimerWait` 的完成时机（只定何时到期；取消、重装表、放行续体仍归 `PreciseTimerWait`，实现不收 token，`Cancel`/`Dispose` 后不得再调回调） |
 | `TimerCore.UnregisterTimeSource/TimeSampler<T>()` | `Timing/TimerCore.cs` 的 `UnregisterTimeSource` / `UnregisterTimeSampler` | 卸载自己的注册（主要给测试） |
 | `ITimeSampler` 及两个派生契约 | `Interfaces/Timing/ITimeSampler.cs`、`ICompensatingTimeSampler.cs`、`IUncompensatedTimeSampler.cs` | 新采样模式挂哪个名下 |
 | `TimeConversion` | `Timing/TimeSourceCore.cs` 的 `TimeConversion` | tick ↔ TimeSpan 换算；住在 `TimeSourceCore.cs`，没有独立文件 |
@@ -123,7 +124,7 @@
 | 改 `Scale` 或 `DefaultTicksPerSecond` | 消费者侧的 `TimeConversion` 调用会静默改变量纲（`TimeSourceCore.cs` 里 `TimeConversion` 的 remarks）；消费点如 `TimeLine/TickManager.cs` 的 `UpdateLoopAsync` / `GetCachedWrappers` / `FrameRateControlSync` / `IsRecentActivity`、`TransitionSystem/Effects/Transition.cs` 的 `SeekRun` / `PositionOf` / `DelayWhilePausedAsync` |
 | 改 `Advance` 的溢出守卫 | `TimeSourceContractTests.cs` / `HostTimeSourceTests.cs` |
 | 让某契约注册变可选 | `CreateTimeSource` 无回退，去掉默认注册会让所有消费者在运行时抛 |
-| 加/改 `PreciseTimerWait` 或调度器 | `TransitionSystem/Runtime/DispatchedFramePacer.cs`、`TimeLine/TickManager.cs`、`Src/Test/Unit/Core/VeloxDev.Core.Test/Timing/TimingPrecisionTests.cs`、`TimingFallbackTests.cs`、`Src/Test/Compatibility/Shared/TimingFallbackTests.cs` |
+| 加/改 `PreciseTimerWait` 或调度器 | `TransitionSystem/Runtime/DispatchedFramePacer.cs`、`TimeLine/TickManager.cs`、`Src/Test/Unit/Core/VeloxDev.Core.Test/Timing/TimingPrecisionTests.cs`、`TimingFallbackTests.cs`、`TimerWaitBackendTests.cs`、`Src/Test/Compatibility/Shared/TimingFallbackTests.cs`；注册了等待后端的宿主实现（`VeloxDev.Core.WebAssembly` 的 `BrowserFrameDriver` / `BrowserTimerWait`） |
 
 **测试登记契约时用私有标记契约**（`TimerCoreRegistryTests.cs` 的 `IMarkerSource` / `IMarkerSampler`），并在 `finally` 里 `Unregister`；该类已标 `[DoNotParallelize]`。直接 `RegisterTimeSource<ITimeSourceControl>(...)` 会换掉进程级 Core 默认，影响同进程其它测试。
 
@@ -133,9 +134,6 @@
 
 | 扩展点 | 当前状态 | 依据 |
 |---|---|---|
-| `protected TimeSourceCore(Func<long>, long)` | 生产代码零实现 | 只有 `HostTimeSourceTests.cs` 的 `PullHostSource` 与 `PushHostSource` 使用；`FakeTimeSource` 直接实现 `ITimeSourceControl` |
-| `SetHostFeeding` | 生产代码零非测试调用者 | 同上 |
-| `RegisterTimeSource` / `RegisterTimeSampler` | 非测试调用者只有 `TimerCore` 静态构造 | `TimerCore.cs` |
 | `UnregisterTimeSource` / `UnregisterTimeSampler` | 只有测试调用 | `TimerCoreRegistryTests.cs` |
 | `TimeSamplerCore.ToTicks` | 只有 `CompensatingTimeSampler.Step` 用 | `CompensatingTimeSampler.Step` setter |
 | 「定时器」能力（延迟触发、超时） | 不存在公开 API | `TimeSample` 刻意不带绝对位置；`TimerCore` 类注释把时间与循环分开 |

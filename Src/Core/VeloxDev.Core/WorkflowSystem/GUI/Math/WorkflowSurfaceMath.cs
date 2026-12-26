@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 
 namespace VeloxDev.WorkflowSystem;
 
@@ -21,6 +21,15 @@ public static class WorkflowSurfaceMath
     /// zoom-pivot/cover and minimap sites stay exact (ratio 0).
     /// </summary>
     public const double DefaultPanExtendRatio = 0.15;
+
+    /// <summary>Smallest workspace zoom scale (the most collapsed the graph may get).</summary>
+    public const double MinZoomScale = 0.1d;
+
+    /// <summary>Largest workspace zoom scale (the most expanded the graph may get).</summary>
+    public const double MaxZoomScale = 10d;
+
+    /// <summary>Scale multiplier of one wheel notch: <see cref="CanvasLayout.Scale"/> is the collapse factor.</summary>
+    public const double ZoomStepFactor = 1.1d;
 
     // ── ① Viewport / scroll↔canvas-local conversion ──────────────────────────
 
@@ -89,7 +98,7 @@ public static class WorkflowSurfaceMath
     /// the caller should apply to the scroll viewer.
     ///
     /// <paramref name="max"/> is supplied by the caller because each adapter computes the scroll extent
-    /// differently (usually <c>Extent − Viewport</c>; some use <c>ActualSize − ScrollViewer</c> with NaN guards).
+    /// differently (usually <c>Extent − Viewport</c>; other hosts derive their own native extent and guard against NaN).
     ///
     /// <paramref name="threshold"/> is a dead-band on the overshoot magnitude: the canvas only expands when
     /// the overshoot exceeds it. Every adapter passes <c>0</c> (always expand).
@@ -150,7 +159,17 @@ public static class WorkflowSurfaceMath
     /// current axis extent — so a pan past an edge extends by a step relative to the canvas, never just one pixel.
     /// </summary>
     private static double OvershootGrowth(double excess, CanvasLayout layout, bool horizontal, double extendRatio)
-        => extendRatio > 0 ? Math.Max(excess, extendRatio * AxisBaseExtent(layout, horizontal)) : excess;
+        => extendRatio > 0 ? Math.Max(excess, ProportionalExtendStep(layout, horizontal, extendRatio)) : excess;
+
+    /// <summary>
+    /// The one-step canvas growth for <paramref name="extendRatio"/>: that fraction of the axis base extent
+    /// (<c>OriginSize + PositiveOffset + NegativeOffset</c>). Returns 0 when the ratio is not positive.
+    /// </summary>
+    /// <param name="layout">The layout whose current axis extent is read.</param>
+    /// <param name="horizontal">Whether to measure the horizontal axis.</param>
+    /// <param name="extendRatio">Fraction of the axis extent; defaults to <see cref="DefaultPanExtendRatio"/>.</param>
+    public static double ProportionalExtendStep(CanvasLayout layout, bool horizontal, double extendRatio = DefaultPanExtendRatio)
+        => extendRatio > 0d ? extendRatio * AxisBaseExtent(layout, horizontal) : 0d;
 
     /// <summary>
     /// Canvas extent of an axis before any zoom auto-extend: <c>OriginSize + PositiveOffset + NegativeOffset</c>.
@@ -423,6 +442,50 @@ public static class WorkflowSurfaceMath
     }
 
     private static double SafeInverse(double value) => value == 0 ? 1 : 1 / value;
+
+    /// <summary>
+    /// Multiplicative scale change for one wheel notch. Positive <paramref name="wheelDelta"/> (wheel away
+    /// from the user) zooms in, and since <see cref="CanvasLayout.Scale"/> is the collapse factor, zooming in
+    /// divides it by <see cref="ZoomStepFactor"/>; scrolling the other way multiplies it. Zero leaves the
+    /// scale untouched.
+    /// </summary>
+    public static double ZoomFactor(double wheelDelta)
+        => wheelDelta > 0d ? 1d / ZoomStepFactor : wheelDelta < 0d ? ZoomStepFactor : 1d;
+
+    /// <summary>
+    /// Multiplicative scale change for <paramref name="steps"/> compounding notches in one direction.
+    /// A non-positive count is treated as one notch so a caller cannot silently lose the gesture.
+    /// </summary>
+    public static double ZoomFactor(double wheelDelta, int steps)
+    {
+        if (steps <= 0) steps = 1;
+        return wheelDelta > 0d
+            ? Math.Pow(1d / ZoomStepFactor, steps)
+            : wheelDelta < 0d
+                ? Math.Pow(ZoomStepFactor, steps)
+                : 1d;
+    }
+
+    /// <summary>Clamps a zoom scale to <see cref="MinZoomScale"/>..<see cref="MaxZoomScale"/>.</summary>
+    public static double ClampZoomScale(double scale)
+        => Math.Max(MinZoomScale, Math.Min(MaxZoomScale, scale));
+
+    private static bool IsFinite(double value)
+        => !double.IsNaN(value) && !double.IsInfinity(value);
+
+    /// <summary>
+    /// Applies <paramref name="steps"/> wheel notches (default one) to <paramref name="currentScale"/> and
+    /// clamps the result to the shared zoom bounds. A non-finite or non-positive current scale is treated as 1.
+    /// </summary>
+    public static double NextZoomScale(double currentScale, double wheelDelta, int steps = 1)
+    {
+        if (!IsFinite(currentScale) || currentScale <= 0d)
+        {
+            currentScale = 1d;
+        }
+
+        return ClampZoomScale(currentScale * ZoomFactor(wheelDelta, steps));
+    }
 
     // ── ⑦ Negative cover (deep-zoom reachability) ─────────────────────────────
 

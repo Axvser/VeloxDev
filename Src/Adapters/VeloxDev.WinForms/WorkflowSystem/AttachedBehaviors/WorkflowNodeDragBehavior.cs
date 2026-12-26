@@ -5,6 +5,7 @@ using System.Windows.Forms;
 using Easel;
 using Easel.Visuals;
 using VisualCanvas = Easel.Visuals.Controls.Canvas;
+using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.WorkflowSystem.AttachedBehaviors;
 
@@ -87,6 +88,7 @@ public sealed class WorkflowNodeDragBehavior
         private float pendingY;
         private bool dragging;
         private bool subscribed;
+        private NodeMoveGesture? gesture;
 
         public DragState(VisualElement owner)
         {
@@ -115,6 +117,9 @@ public sealed class WorkflowNodeDragBehavior
             }
 
             subscribed = false;
+            var pendingGesture = gesture;
+            gesture = null;
+            pendingGesture?.Commit();
             owner.PointerPressed -= OnPointerPressed;
             owner.PointerMoved -= OnPointerMoved;
             owner.PointerReleased -= OnPointerReleased;
@@ -125,6 +130,9 @@ public sealed class WorkflowNodeDragBehavior
 
         private void OnPointerPressed(object? sender, VisualPointerEventArgs args)
         {
+            var previousGesture = gesture;
+            gesture = null;
+            previousGesture?.Commit();
             dragging = false;
             node = ResolveNode(owner);
             coordinateHost = ResolveCoordinateHost(owner, GetCoordinateHostName(owner));
@@ -139,6 +147,7 @@ public sealed class WorkflowNodeDragBehavior
             }
 
             last = args.GetPosition(coordinateHost);
+            gesture = NodeMoveGesture.Begin(node);
             pendingX = 0f;
             pendingY = 0f;
             applyClock.Restart();
@@ -209,6 +218,9 @@ public sealed class WorkflowNodeDragBehavior
 
         private void Cancel()
         {
+            var pendingGesture = gesture;
+            gesture = null;
+            pendingGesture?.Commit();
             dragging = false;
             node = null;
             coordinateHost = null;
