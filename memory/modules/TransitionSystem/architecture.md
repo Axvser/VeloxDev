@@ -2,7 +2,7 @@
 
 > 代码：`Src/Core/VeloxDev.Core/TransitionSystem/`（按角色分子目录：`Events/`、`Effects/`、`Binding/`、`Sampling/`、`State/`、`Runtime/`、`NativeSamplers/`；命名空间不变）、契约在 `Src/Core/VeloxDev.Core/Interfaces/TransitionSystem/`，枚举在 `Interfaces/TransitionSystem/Enums/`；
 > 七家平台实现在 `Src/Adapters/VeloxDev.<GUI>/TransitionSystem/`。
-> 依赖的子系统：`Timing/`（时钟）、`Threading/`（线程归属与编组）、`TimeLine/`（事件参数）、`WeakTypes/`、`Lifetime/`。
+> 依赖的子系统：`Timing/`（时钟）、`Threading/`（线程归属与编组）、`TimeLine/`（事件参数与 `ITickFrameDriver`）、`WeakTypes/`、`Lifetime/`。
 
 ---
 
@@ -16,7 +16,7 @@
 |---|---|
 | 时间本身（暂停/倍速/锚点/epoch） | `Timing/TimeSourceCore`（`Src/Core/VeloxDev.Core/Timing/TimeSourceCore.cs`）。TransitionSystem 只是**读**它、并在取消时 `Wake()` 它 |
 | 目标是哪个线程、怎么把工作送过去 | `Threading/IThreadDispatcher` + `Threading/ThreadDispatcherBase`；平台侧是各家的 `UIThreadInspector` |
-| 帧何时到来 | `FramePacerCore`（本模块，但只有「等在哪」这一件事）+ 平台定时器；**不是**时间权威（`Runtime/TransitionInterpreter.cs` 的 `ExecuteSamplingLoopAsync` remarks 明说 `Task.Delay` 从不是 timing source） |
+| 帧何时到来 | `FramePacerCore`（本模块，但只有「等在哪」这一件事）+ 平台定时器或宿主渲染帧（`ITickFrameDriver` / `HostFramePacer`）；**不是**时间权威（`Runtime/TransitionInterpreter.cs` 的 `ExecuteSamplingLoopAsync` remarks 明说 `Task.Delay` 从不是 timing source） |
 | 呈现 / 重绘 | 宿主。WPF 不因 gradient stop 写入而重绘，所以 WPF 的声明要自己挂 `LateUpdate += InvalidateVisual`（见 `skills/veloxdev-create-animation/references/practices/segments-and-effects.md` §Frame hooks） |
 | 任何 GUI 类型 | Core 零 GUI 引用。`InterpolatorCore`、`StateCore`、`TransitionHostBase`、`TransitionInterpreterCore` 都是**抽象基类**，平台差异全在适配器 |
 | 反向播放 | 时间只向前。`SetRate` 拒绝负数（`TimeSourceCore.SetRate`），要回退用 `Seek` |
@@ -38,7 +38,7 @@ VeloxDev.Core / TransitionSystem  (Abstractions)
    │  依赖 ↓，不依赖 ↑
    ▼
 Timing (ITimeSource/ITimeSourceControl) · Threading (IThreadDispatcher/ThreadRef)
-TimeLine (TimeLineEventArgs) · WeakTypes (WeakDelegate) · Lifetime (ApplicationState)
+TimeLine (TimeLineEventArgs/ITickFrameDriver) · WeakTypes (WeakDelegate) · Lifetime (ApplicationState)
 ```
 
 **方向不可逆的理由（代码里写明的）：**
@@ -111,7 +111,7 @@ TimeLine (TimeLineEventArgs) · WeakTypes (WeakDelegate) · Lifetime (Applicatio
 - 否则 `elapsedTicks = timeline.Ticks - run.PassAnchor` → `EmitFrame` → 到达末端就 return。
 - `await new FrameWait(this, 剩余到下一截止点, cts.Token)` —— 绝对截止网格：首拍 `frameStart + 1000/FPS ms`，之后每拍在上一拍截止点加一个周期；等待时长是「截止点 − 当前」，迟到时重锚并仍以 1ms 经 `FrameWait` 等（宿主 pacer 与取消照常参与）。**时间轴才是权威**，FPS 是采样率上限不是帧栅格（`RunPassAsync` 里 `sampleIntervalMs` 的注释）。
 - 默认等待用 `ReusableTimerWait`（`Runtime/ReusableTimerWait.cs`，是 `Timing/PreciseTimerWait.cs` 的 `PreciseTimerWait` 空子类）；`DispatchedFramePacer` 直接持 `PreciseTimerWait`。平台适配器提供的 `CreateFramePacer` 收到的也是扣掉本帧耗时后的剩余等待。精度与 120 FPS 不塌缩由 `TransitionPrecisionTests` 钉住。
-- 平台适配器的 pacer 统一继承 `Runtime/DispatchedFramePacer.cs`（公开抽象类）：Core 负责共享高分辨率等待与绝对截止/过期投递过滤（`_deadline` 比较，0.1ms 容差），适配器只实现 `TryPost(Action)` 把续体投回自己的 UI dispatcher（WPF/Avalonia/Jalium `DispatcherPriority.Render`、WinUI `DispatcherQueuePriority.Normal`、MAUI `IDispatcher.Dispatch`、WinForms `Control.BeginInvoke`）。队列拒绝时 `TryPost` 返回 `false`，续体在线程池就地放行；`Dispose` 继承基类并释放等待对象。WPF/Avalonia/WinUI/MAUI/Jalium/WinForms 六家这样实现，Razor 走 Core 默认等待路径（无平台 pacer）。核心契约由 `DispatchedFramePacerTests` 固定；WPF/Avalonia/WinForms/Jalium 各有 `TransitionPacerHeadlessTests` 钉住 60 FPS 的 16.67ms 均值与 p95 ≤ 20ms，WinUI/MAUI 只编译校验。
+- 平台适配器的 pacer 有两条路。有渲染宿主时（WPF：`PresentationSource.CurrentSources` 非空；WinUI：`Application.Current` 非空；Jalium：`Application.Current.Windows.Count > 0`，判断在各家 `*HostFrameDriver.IsRenderHostActive`；Avalonia：`AvaloniaHostFrameDriver.TryCreate` 解析到 `TopLevel`）`CreateFramePacer` 返回 `HostFramePacer(new <平台>HostFrameDriver(...))`：宿主渲染事件在 UI 线程直接驱动采样续体，稳态帧零分配，`HostFramePacer` 按观测到的宿主帧间隔把采样循环的绝对截止网格量化到最近的宿主帧（半帧间隔容差，规则与限制见该类 remarks）。无渲染宿主（含 headless 测试）返回 `DispatchedFramePacer` 子类：Core 负责共享高分辨率等待、绝对截止与过期投递过滤（0.1ms 容差），适配器只实现 `TryPost(Action)` 投回自己的 dispatcher（WPF/Avalonia/Jalium `DispatcherPriority.Render`、WinUI `DispatcherQueuePriority.Normal`、MAUI `IDispatcher.Dispatch`、WinForms `Control.BeginInvoke`）；拒绝时续体就地放行。Avalonia 解析不到 `TopLevel`（普通对象 / 无窗口）时走 `UiThreadFramePacer`（见 `adapters/avalonia.md`）；WinForms/MAUI 无渲染帧事件；Razor 无 pacer，走 Core 默认等待。各平台宿主驱动都实现 `ITickFrameDriver` 且公开，可直接交给 `TickManager.SetFrameDriver`。核心契约由 `DispatchedFramePacerTests` / `HostFramePacerTests` 固定；WPF/Avalonia/WinForms/Jalium 各有 `TransitionPacerHeadlessTests` 钉住 60 FPS 的 16.67ms 均值与 p95 ≤ 20ms，WinUI/MAUI 只编译校验。
 
 `EmitFrame`（`Runtime/TransitionInterpreter.cs`）：
 
@@ -149,6 +149,7 @@ TimeLine (TimeLineEventArgs) · WeakTypes (WeakDelegate) · Lifetime (Applicatio
 | `TransitionSchedulerCore`（`Runtime/TransitionScheduler.cs`） | `_activeRuns`（`ConcurrentDictionary<cts, run>`）、`_gate`、`_generation`、`targetref` | `Track`/`Untrack`/`DrainActive` 是仅有的写者 | 互斥 scheduler 每 target 缓存到 target 被 GC（`MutualSchedulers`）；非互斥每次 `Execute` 新建 |
 | `TransitionRun`（`Runtime/TransitionRun.cs`，internal） | `Cts` + `Timeline` + `PassAnchor` + `Cycle` + `Thread` | anchor/cycle 由 loop 与 Seek 改；Thread 由调度器钉一次 | `IDisposable` 只释放 Cts，**由 `TransitionCore` 在链尾做** |
 | `FramePacerCore`（`Runtime/FramePacerCore.cs`） | `_pending` 一个续体 | `Schedule`/`Fire` | 基类用 `IDisposable` 而非接口，就是为了把「恰好回调一次」的簿记收在一处 |
+| `HostFramePacer`（`Runtime/HostFramePacer.cs`） | 当前截止点、观测宿主帧间隔 | 宿主帧回调与 `Arm`/`Disarm` | 构造时挂接一个 `ITickFrameDriver`、`Dispose` 摘除；回调线程即采样循环线程，`Fire` 同步执行 |
 | `TimeSourceCore`（Timing） | 时钟状态（anchor/speed/rate/paused/parkGate/epoch） | `Pause`/`Resume`/`SetRate`/`Seek`/`Wake` + 宿主的 `SetHostFeeding` | 写者由 `_writeGate` 串行；读者无锁（sequence counter） |
 | `TransitionHostBase`/`ThreadDispatcherBase` | 线程归属 + 编组 + 存活 | 平台 | `Post` 是 inline 还是 queue 由 `IsCurrentFor` 决定，Core 不问 |
 
@@ -179,7 +180,7 @@ TimeLine (TimeLineEventArgs) · WeakTypes (WeakDelegate) · Lifetime (Applicatio
 6. `Track` ↔ `Untrack`：**整条链一对**，不是每段一对。按段 Untrack 会在动画还活在段间 `Await` 间隙时把它从注册表摘掉，`Exit()` 就再也找不到它（`ExecuteCoreAsync` 的 `finally` 里那段注释）。
 7. `AddNoMutual` ↔ `RemoveNoMutual`：同上，只在链结束。
 8. `DrainActive()`（记账并自增 `_generation`）↔ `CancelDrained(...)`（真的 Cancel）。`TransitionCore.Exit` 在 target 锁内做前者、锁外做后者；`TransitionSchedulerCore.Exit()` 直接 `CancelDrained(DrainActive())`（无 target 锁）。不可合并：`CancellationTokenSource.Cancel()` 在调用线程上**同步**跑已注册回调，锁内做会在 UI 线程的 `Exit` 上阻塞 dispatcher，并且会死在「回调重入 `Exit`/`CoreExecute`」上（`SemaphoreSlim` 不可重入，`TransitionSchedulerCore.DrainActive` 的 remarks）。
-9. `FramePacerCore.Schedule` ↔ 恰好一次续体回调。**恰好一次**：多一次则双采样，少一次则 loop 永久停车（无异常、无帧）。`Dispose` 也必须放行挂着的续体（`FramePacerCore.Dispose`）。
+9. `FramePacerCore.Schedule` ↔ 恰好一次续体回调。**恰好一次**：多一次则双采样，少一次则 loop 永久停车（无异常、无帧）。`Dispose` 也必须放行挂着的续体（`FramePacerCore.Dispose`）。`HostFramePacer` 在宿主帧回调里先清截止点再 `Fire`，续体同步重新 `Arm` 不会重复回调。
 10. `_pacer` 的创建 ↔ `ReleaseLoopResources`（loop 结束时）与 `Dispose`（两端都要覆盖）。
 11. 非互斥 scheduler 的注册 ↔ `NoMutualSchedulers` 里那条表项。链尾的 `RemoveNoMutual` 会逐个移走 scheduler，但 target 的那张 `ConcurrentDictionary` 留在弱表里直到 target 被 GC（`TransitionCore.AddNoMutual` 里不整张移除的注释是为不与并发 add 抢），所以 `TryGetNoMutualScheduler` 返回 `true` 但数组为空是正常的 —— 要读**数组长度**，不要读 bool（`Examples/Transition/Avalonia/Demo/Views/MainWindow.axaml.cs` 的 `NoMutualCount()`）。
 
@@ -220,7 +221,7 @@ TimeLine (TimeLineEventArgs) · WeakTypes (WeakDelegate) · Lifetime (Applicatio
 | 一个具体类型的插值数学 | 对应 `ISampler`：Core 的在 `TransitionSystem/NativeSamplers/`，平台的在各家 `TransitionSystem/Samplers/` |
 | 颜色的边界/溢出去哪了 | `TransitionSystem/Sampling/BoundedProgress.cs` |
 | 缓动曲线 | `TransitionSystem/Effects/Eases.cs` |
-| 「下一帧什么时候来」/宿主定时器 | `TransitionSystem/Runtime/FramePacerCore.cs` + 各家的 `TransitionInterpreter.CreateFramePacer` |
+| 「下一帧什么时候来」/宿主定时器或渲染帧 | `TransitionSystem/Runtime/FramePacerCore.cs`、`Runtime/HostFramePacer.cs` + 各家的 `TransitionInterpreter.CreateFramePacer` 与 `<平台>HostFrameDriver` |
 | 时钟（暂停/倍速/锚点/epoch/park 信号） | `Timing/TimeSourceCore.cs` |
 | 线程归属与编组 | `Threading/ThreadDispatcherBase.cs` + 各家的 `UIThreadInspector` |
 | 错误的可见性（哪些 stage、是否已报过） | `TransitionSystem/Runtime/TransitionDiagnostics.cs` |
@@ -243,3 +244,5 @@ TimeLine (TimeLineEventArgs) · WeakTypes (WeakDelegate) · Lifetime (Applicatio
 10. **`Repeat` 的环包到写它的那一段**，且按段嵌套，`RepeatTime` 是**额外**次数（`TransitionCore.RepeatTime` 的 remarks）。只有最后一段上的计数等于「整条链重复」。
 11. **`FramePacerCore` 的时间间隔是要重新读的**（`effect.FPS` 可以在动画中途改，`RunPassAsync` 每帧重算 `1000.0 / Max(1, FPS)`，见 `sampleIntervalMs`）；传给 pacer 的只是绝对截止网格上的剩余等待。
 12. **`StateCore` 的写入是原子 last-writer-wins**：`SetInterpolator`/`SetValue`/`SetOptions` 走 `target[key] = value`，不是 TryGetValue→TryAdd（后者会让并发新增中的后写者静默落败）。`FramePacerCore` 有 `_disposed`：`Schedule` 发布续体后复核释放标志，Dispose 先置标志再交换，续体恰好被一方放行（`StateCoreTests.AConcurrentSetValueIsNotLostWhenItsAddLosesTheRace`、`FramePacerTests.AContinuationPublishedAfterDisposeIsStillReleased`）。
+
+13. **宿主帧 pacer 只在渲染宿主激活时选用。** 判断在各家 `*HostFrameDriver.IsRenderHostActive` 或 `AvaloniaHostFrameDriver.TryCreate` 解析到 `TopLevel`（见 §三·解释器内部）；WPF 的 `PresentationSource.CurrentSources` 是非泛型 `IEnumerable`（无 `Count`）。`HostFramePacer` 的容差是观测宿主帧间隔的一半，目标帧率量化到最近的宿主帧：平均对齐目标，单帧间隔可与目标相差至多一个宿主帧；目标高于宿主刷新率时受宿主上限。驱动在拥有采样循环的线程回调，回调里同步 `Fire`；`Dispose` 先置摘除标志并 `Detach` 再走基类释放，迟到回调被忽略。

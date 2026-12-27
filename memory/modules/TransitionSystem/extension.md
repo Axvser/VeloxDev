@@ -15,7 +15,8 @@
 | 让全员 `double` 的 `ISampleable` 走不装箱通路 | `IDoubleSampleable` | `Interfaces/TransitionSystem/IDoubleSampleable.cs` 的 `IDoubleSampleable`（`DoubleMemberCount` + `WriteDoubleFrame`）；`Sampling/StructAssembler.cs` 的 `StructAssemblerSampler` 在成员全为 `double` 时走 typed lane |
 | 只给某条路径换采样器（不动全局注册表） | `State.SetInterpolator` | `TransitionSystem/State/State.cs` 的 `StateCore.SetInterpolator`；`Prepare` 里 override 优先于注册表（`Sampling/Interpolator.cs` 的 `InterpolatorCore.Prepare`） |
 | 缓动曲线 | `IEaseCalculator` | `Interfaces/TransitionSystem/IEaseCalculator.cs` 的 `IEaseCalculator`（`double Ease(double t)`）+ `TransitionSystem/Effects/Eases.cs` 的静态成员 + `TransitionEffect.Ease` |
-| 帧的等待方式（宿主定时器/中央帧循环） | `TransitionInterpreterCore.CreateFramePacer` | `TransitionSystem/Runtime/TransitionInterpreter.cs` 的 `CreateFramePacer` + `FramePacerCore` 的 `Arm`/`Disarm`（`TransitionSystem/Runtime/FramePacerCore.cs`） |
+| 帧的等待方式（宿主定时器/中央帧循环） | `TransitionInterpreterCore.CreateFramePacer` | `TransitionSystem/Runtime/TransitionInterpreter.cs` 的 `CreateFramePacer` + `FramePacerCore` 的 `Arm`/`Disarm`（`TransitionSystem/Runtime/FramePacerCore.cs`） + `HostFramePacer`（`TransitionSystem/Runtime/HostFramePacer.cs`） |
+| 平台渲染帧源（供动画与 Tickable 共用） | `ITickFrameDriver` + 各家 `*HostFrameDriver` | `Src/Core/VeloxDev.Core/Interfaces/Tickable/ITickFrameDriver.cs`；`Src/Adapters/VeloxDev.<GUI>/TransitionSystem/<平台>HostFrameDriver.cs`；公开驱动可直接交给 `TickManager.SetFrameDriver` |
 | 帧唤醒的兜底路径（不用 pacer） | `TransitionInterpreterCore.ArmNextFrame` | `Runtime/TransitionInterpreter.cs` 的 `ArmNextFrame` |
 | 线程归属 / 编组 / 存活 | `TransitionHostBase<TPriorityCore>` | `TransitionSystem/Runtime/TransitionHostBase.cs`；成员见 §三·C |
 | 平台接缝：给一个只有 `object` 的 target 找到 scheduler | `InterpolatorCore.CreateScheduler` | `Sampling/Interpolator.cs` 的 `InterpolatorCore.CreateScheduler` |
@@ -92,13 +93,20 @@
 
 ### 5. 帧 pacer
 
-**官方**：优先继承 `Runtime/DispatchedFramePacer.cs`，只实现 `TryPost(Action)` 把续体投回 `affinity.ThreadFor(target)` 得到的 dispatcher；共享高分辨率等待、截止点比较与过期投递过滤都在基类里。只有确实需要平台渲染帧源时才直接继承 `FramePacerCore` —— 那时 `Arm` 每次挂上「一枚**可重复**的定时器 + 一个 pending 续体」，定时器 tick → `Disarm()` → `Fire()`；`Dispose` 里 `Disarm` 并**放行**续体。平台 `DispatcherTimer`/`DispatcherQueueTimer`/`IDispatcherTimer` 受 OS 定时器粒度限制（Windows 默认约 15.6ms，会把 60 FPS 量化到约 32/38 FPS），不要用它们当帧源。
+**官方**：按平台可用能力二选一。
+
+- **有渲染/组合帧事件**：写公开的 `<平台>HostFrameDriver : ITickFrameDriver`，`Attach` 缓存帧源处理器或委托并按需订阅或逐帧续订（Avalonia 用 `TopLevel.RequestAnimationFrame`），`Detach` 幂等、先清回调再退订或停止续订，UI 线程亲和与生命周期异常写进 XML 文档；`CreateFramePacer` 只在渲染宿主可用时（WPF/WinUI/Jalium 的 `IsRenderHostActive`；Avalonia 的 `AvaloniaHostFrameDriver.TryCreate` 解析到 `TopLevel`）返回 `new HostFramePacer(driver)`，否则返回 `DispatchedFramePacer`。`HostFramePacer` 在宿主帧线程同步 `Fire`，按观测到的宿主帧间隔把采样循环的绝对截止网格量化到最近的宿主帧，稳态帧零分配。公开驱动可直接交给 `TickManager.SetFrameDriver`。
+- **只有 UI dispatcher 投递**：继承 `Runtime/DispatchedFramePacer.cs`，只实现 `TryPost(Action)` 把续体投回 `affinity.ThreadFor(target)` 得到的 dispatcher；共享高分辨率等待、截止点比较与过期投递过滤都在基类里。队列拒绝时续体就地放行。
+- **两者都不适用**才直接继承 `FramePacerCore`：`Arm` 必须保证恰好一次 `Fire`，`Dispose` 释放宿主资源、`Disarm` 并**放行**续体。平台 `DispatcherTimer`/`DispatcherQueueTimer`/`IDispatcherTimer` 受 OS 定时器粒度限制（Windows 默认约 15.6ms，会把 60 FPS 量化到约 32/38 FPS）。
 
 | 捷径 | 为什么错 | 依据 |
 |---|---|---|
 | 用 `IsRepeating = false` 的定时器 | 只 tick 一次 → **动画恒为两帧**：值冻在起点、闭式解那半仍然通过、不抛任何异常 | `skills/veloxdev-create-animation/references/practices/adapter.md` §1「The frame pacer」 |
 | `Arm` 不挂定时器 / 永不 `Fire` | loop **永久停车**：无异常、无帧，宿主侧看不到任何迹象 | `Runtime/FramePacerCore.cs` 的 `FramePacerCore` remarks（「one that never invoked it would park the loop for good」） |
 | 一次 `Arm` 里 `Fire` 两次 | 双采样（同一帧写两次，FPS 上限失效） | 同上 |
+| 无渲染宿主时也返回 `HostFramePacer` | 驱动等不到宿主帧，loop 永久停车；headless 测试/普通对象必须退回 `DispatchedFramePacer` | 各家 `TransitionInterpreter.CreateFramePacer`、`*HostFrameDriver.IsRenderHostActive` |
+| 每次 `Attach` 新建事件处理器，或 `Detach` 后不清回调 | 前者每帧一次分配，后者迟到帧进入已结束的循环；处理器按 attach 缓存、Detach 先清回调 | 各家 `*HostFrameDriver` |
+| 因平台帧 API 单次请求或内部有共享分配就放弃宿主帧驱动 | Avalonia 11.1 的 `TopLevel.RequestAnimationFrame` 单次请求、每帧由 MediaContext 复用一个共享 `DispatcherOperation`；驱动缓存委托逐帧续订即可做到本方零分配，12.x 的宿主调度不捕获该帧的 `ExecutionContext` | `memory/modules/TransitionSystem/adapters/avalonia.md` §2.3 |
 | 从**平台**而不是 `affinity.ThreadFor(target)` 派生等待线程 | pacer 与写路径不一致 → **每帧一次 dispatch**，正是采样路径要避免的那件事 | `Runtime/TransitionInterpreter.cs` 的 `CreateFramePacer` 里 `affinity` 参数文档 |
 | 覆写 `Dispose` 不调 `base.Dispose()` | 挂着的续体被搁死（loop 停在半路）；宿主定时器资源也不释放 | `Runtime/FramePacerCore.cs` 的 `Dispose` |
 | 覆写 `ArmNextFrame` 时在取消后不调用续体 | loop 永久停车；默认实现特意在已取消时**立即放行**，不等一个间隔 | `Runtime/TransitionInterpreter.cs` 的 `ArmNextFrame` |
@@ -195,7 +203,8 @@
 | 类 | 基类 | 必须提供 |
 |---|---|---|
 | `UIThreadInspector` | `TransitionHostBase<TPriorityCore>` | `ThreadFor(object)`（public abstract）、`IsCurrentThread(ThreadRef)`（protected abstract）、`PostCore(object, ThreadRef, Action, TPriorityCore)`（protected abstract）；有优先级的宿主**必须**覆写 `InternalPriority`，存活用 `Lifetime` 报告或覆写 `IsAlive`（`TransitionSystem/Runtime/TransitionHostBase.cs`、`Threading/ThreadDispatcherBase.cs` 的抽象面） |
-| `TransitionInterpreter` | `TransitionInterpreterCore<TEffect[, TPriorityCore]>` | 无（`CreateFramePacer` 可选覆写） |
+| `TransitionInterpreter` | `TransitionInterpreterCore<TEffect[, TPriorityCore]>` | 覆写 `CreateFramePacer`：有渲染帧事件时在渲染宿主激活时返回 `HostFramePacer(new <平台>HostFrameDriver(...))`，其余情况返回 `DispatchedFramePacer` 子类（`CreateFramePacer` 可选覆写） |
+| `<平台>HostFrameDriver` | 实现 `ITickFrameDriver` | 公开 sealed；缓存平台帧处理器或委托（Avalonia 按驱动缓存 `Action<TimeSpan>` 并用 `TopLevel.RequestAnimationFrame` 逐帧续订）、`Detach` 幂等且先清回调；UI 线程亲和，`Attach` 在非 UI 线程、重复挂接（平台调度器可查到关闭状态时也包括关闭中）抛 `InvalidOperationException`；同时供本家 `TransitionInterpreter` 与 `TickManager.SetFrameDriver` |
 | `TransitionScheduler` | `TransitionSchedulerCore<THost, TInterpreter, TPriorityCore>` | 无（构造即够） |
 | `Transition<T>` / `Transition` | `TransitionCore<T, State, TransitionEffect, Interpolator, UIThreadInspector, TransitionInterpreter, TPriorityCore>`（**七型参**） | `Create()`、`Effect(...)`、逐类型或泛型 `Property(...)` |
 | `TransitionEffect` | `TransitionEffectCore<TPriorityCore>` 或 `TransitionEffectCore` | 有优先级的宿主给 `Priority` 默认值；`NonPriority` 宿主可为空壳 |
@@ -205,7 +214,7 @@
 **必须遵守的契约（违背即静默出问题，见 §二）：**
 
 - `CreateScheduler` 一定要**走 `FindOrCreate`**，不要 `new`；返回 `null` 是合法答案（「这个 effect 不是我的」）。
-- pacer 的等待线程必须与 `affinity.ThreadFor(target)` 一致；推荐继承 `DispatchedFramePacer`（`TryPost` 返回队列是否接受，拒绝时基类会就地放行）；直接继承 `FramePacerCore` 时 `Arm` 的定时器必须**可重复**，`Dispose` 要 `base.Dispose()` 并释放宿主资源。
+- pacer 的等待线程必须与 `affinity.ThreadFor(target)` 一致；有渲染帧事件时优先用公开的 `*HostFrameDriver` + `HostFramePacer` 且只在渲染宿主可用时选它（Avalonia 以 `AvaloniaHostFrameDriver.TryCreate` 解析 `TopLevel`，无则退回 `DispatchedFramePacer`）；其余继承 `DispatchedFramePacer`（`TryPost` 返回队列是否接受，拒绝时基类会就地放行）；直接继承 `FramePacerCore` 时 `Arm` 必须保证恰好一次 `Fire`，`Dispose` 要 `base.Dispose()` 并释放宿主资源。
 - `PostCore` 必须诚实报告是否入队。
 - `ThreadFor` 不能为调用方造 dispatcher。
 - 采样器一律无状态单例，端点不回写。
