@@ -15,7 +15,8 @@
 | `Interpolator` 注册 | `Interpolator.cs` 的静态构造 | 注册**接口** `IBrush` / `ITransform`，能一并接住非 `Brush` 实现（如 `ImageBrush`），走 `TryGetInterpolator` 的接口分支 |
 | `CreateScheduler` | 判 `effect is ITransitionEffect<DispatcherPriority>` 后 `FindOrCreate`（`Interpolator.cs`） | 契约要求的写法 |
 | `UIThreadInspector` | `ThreadFor` 恒返回 `Dispatcher.UIThread`；`IsCurrentThread` 用 `CheckAccess()`；`InternalPriority = Send`；`PostCore` 乐观 `true`；不覆写 `IsAlive`（`UIThreadInspector.cs`） | Avalonia 没有 `DispatcherObject` / 逐对象 `Dispatcher`，见 §二.2；存活见 §三.1 |
-| pacer | `TransitionInterpreter.cs` 的私有 `UiThreadFramePacer : DispatchedFramePacer`，`TryPost` 调 `dispatcher.Post(action, DispatcherPriority.Render)`，抛异常返 `false` | 等待由 Core 共享；见 §二.3 |
+| pacer | `TransitionInterpreter.cs` 的 `CreateFramePacer`：`AvaloniaHostFrameDriver.TryCreate` 解析到 `TopLevel` 时用 `HostFramePacer`，否则私有 `UiThreadFramePacer : DispatchedFramePacer`（`TryPost` 调 `dispatcher.Post(action, DispatcherPriority.Render)`，抛异常返 `false`） | 有 `TopLevel` 走宿主帧，普通对象 / 无窗口退回定时 pacer，见 §二.3 |
+| 宿主帧驱动 | `AvaloniaHostFrameDriver`（公开 sealed `ITickFrameDriver`，`AvaloniaHostFrameDriver.cs`）：`TopLevel.RequestAnimationFrame` 单发逐帧续订，缓存 `Action<TimeSpan>`；`TryCreate` 解析 `Visual` 或应用生命周期的 `TopLevel` | 见 §二.3 |
 | `TransitionEffect.Priority` | `DispatcherPriority.Render`（`TransitionEffect.cs`） | 与 WPF/Jalium 同值；Avalonia 的 `Render` 与 `Normal` 名实见 §二.1 |
 | `Transition<T>` | 泛型 `Property<TValue>` + 显式重载（`Transition.cs`） | 显式重载保留值类型的装箱前形态与 `Expression` 重载解析 |
 | `State` | 空壳（`State.cs`） | 同六家 |
@@ -43,9 +44,13 @@ Input -1 · Default 0 · Loaded 1 · UiThreadRender 2 · AfterRender 3 · Render
 
 11.1.0 实测：`AvaloniaObject` / `Visual` 上没有 `Dispatcher` 属性，`Avalonia.Threading.Dispatcher` 只暴露静态 `UIThread`。因此 `ThreadFor` 只能 `=> ThreadRef.From(Dispatcher.UIThread)`，没有任何 target 侧信息可问；`IsCurrentThread` 只能 `thread.TryGet<Dispatcher>(out var d) && d.CheckAccess()`（`UIThreadInspector.cs`）。推论：这家无法区分「target 属于别的 dispatcher」。
 
-### 2.3 帧源用 `DispatchedFramePacer`
+### 2.3 帧源：能解析 `TopLevel` 时接宿主帧驱动，否则走 `DispatchedFramePacer`
 
-`UiThreadFramePacer` 只实现 `TryPost`，到点等待交给 Core 的 `DispatchedFramePacer`；`CreateFramePacer` 先 `affinity.ThreadFor(target).TryGet<Dispatcher>(out var d)`，所以 pacer 与写路径落在同一个 dispatcher。`Dispose` 由基类释放等待对象。
+`CreateFramePacer` 先 `affinity.ThreadFor(target).TryGet<Dispatcher>(out var dispatcher)`，取不到返回 `null`；再 `AvaloniaHostFrameDriver.TryCreate(target, out var driver)`，成功时返回 `new HostFramePacer(driver)`（构造或挂接抛异常时退回 `UiThreadFramePacer`）；解析不到 `TopLevel`（普通对象、未挂窗口的 `Visual`、无窗口应用、headless pacer 测试）也返回 `UiThreadFramePacer`。`UiThreadFramePacer` 只实现 `TryPost`：`dispatcher.Post(action, DispatcherPriority.Render)`，抛异常返 `false`；等待与过期投递过滤由 Core 的 `DispatchedFramePacer` 负责。
+
+`AvaloniaHostFrameDriver.TryCreate` 解析规则：`target is Visual` 时 `TopLevel.GetTopLevel(visual)`；否则读 `Application.Current?.ApplicationLifetime`：`IClassicDesktopStyleApplicationLifetime.Windows` 的第一个窗口，或 `ISingleViewApplicationLifetime.MainView`（须为 `Visual`）经 `TopLevel.GetTopLevel`；整段 `try/catch`，无结果或任何异常都返回 `false`，不抛。`AvaloniaHostFrameDriver` 构造自 `TopLevel`，只用 11.1 公开 API：`Attach` 要求 `Dispatcher.UIThread.CheckAccess()`（否则抛 `InvalidOperationException`）且未挂接，缓存驱动级 `Action<TimeSpan>` 并经 `TopLevel.RequestAnimationFrame` 请求一帧（同时只有一帧在途）；帧回调调用 `onFrame`，仍在挂接且世代号未变时以同一委托请求下一帧。回调抛异常时在世代号匹配时先摘除再重抛，不会留下持续为坏状态续订的挂接；`Detach` 幂等、清回调并递增世代号，任意线程可调，晚到的一帧直接返回，回调内摘除后重挂也不会被旧回调重复续订。本方的 Attach / 帧回调 / Detach 稳态不分配；Avalonia 的 `MediaContext.ScheduleRender` 在每次 render 内部新建一个共享 `DispatcherOperation`（`_nextRenderOp` 每帧重置），属宿主内部。
+
+`VeloxDev.Avalonia.csproj` 的 `AvaloniaVersion` 保持 11.1.0，不升包；`TopLevel.RequestAnimationFrame(Action<TimeSpan>)` 与 `TopLevel.GetTopLevel(Visual)` 的公开签名在 11.1.0 → 12.1.5 / master 未变。升级 Avalonia 到 12.x 无需改本家代码，且 12.x 的宿主调度不捕获该帧的 `ExecutionContext`。
 
 ### 2.4 同时目标 `netstandard2.0` 与 `net6.0`
 
