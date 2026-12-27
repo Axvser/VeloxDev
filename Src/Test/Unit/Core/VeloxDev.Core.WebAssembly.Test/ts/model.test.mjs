@@ -520,3 +520,367 @@ test('single node/slot/link deletion undo is atomic and keeps preview state bits
     assert.equal(tree.links.count, 1);
     assert.equal(a.slot.parent, a.node);
 });
+
+
+class FakeTickDriver {
+    constructor() { this.current = null; this.last = null; this.attachCount = 0; this.detachCount = 0; }
+    attach(callback) { this.current = callback; this.last = callback; this.attachCount++; }
+    detach() { this.current = null; this.detachCount++; }
+    fire(timestampMs) { if (!this.current) return false; this.current(timestampMs); return true; }
+    fireStale(timestampMs) { if (!this.last) return false; this.last(timestampMs); return true; }
+}
+
+test('TS tick channel uses one host-driven pump with lifecycle and stage ordering', () => {
+    const channel = `ts-tick-order-${Math.random()}`;
+    const driver = new FakeTickDriver();
+    const events = [];
+    const probe = (name, order, handledUpdate = false) => ({
+        order,
+        invokeAwake() { events.push(`awake:${name}`); },
+        invokeStart() { events.push(`start:${name}`); },
+        invokeFixedUpdate() { events.push(`fixed:${name}`); },
+        invokeUpdate(e) { events.push(`update:${name}`); if (handledUpdate) e.handled = true; },
+        invokeLateUpdate() { events.push(`late:${name}`); },
+        invokeExit() { events.push(`exit:${name}`); },
+    });
+    const a = probe('a', 2);
+    const b = probe('b', 1, true);
+    try {
+        sdk.TickManager.setTargetFPS(60, channel);
+        sdk.TickManager.setFixedUpdateInterval(5, channel);
+        sdk.TickManager.setFrameDriver(driver, channel);
+        sdk.TickManager.registerBehaviour(a, channel, { order: 2 });
+        sdk.TickManager.registerBehaviour(b, channel, { order: 1 });
+        sdk.TickManager.start(channel);
+        assert.equal(sdk.TickManager.isRunning(channel), true);
+        assert.equal(driver.attachCount, 1);
+        assert.deepEqual(events, [], 'registration and Start settle on the first host frame');
+
+        // First frame has no fixed step: Awake (registration order), then Start in ordered dispatch order,
+        // then Update; b sets handled so a's late update is skipped.
+        driver.fire(1000);
+        assert.deepEqual(events, [
+            'awake:a', 'awake:b',
+            'start:b', 'start:a',
+            'update:b',
+        ]);
+
+        events.length = 0;
+        driver.fire(1006); // 6 virtual ms: one 5ms fixed step; update deadline (16.7ms) not due yet
+        assert.deepEqual(events, ['fixed:b', 'fixed:a']);
+
+        events.length = 0;
+        driver.fire(1020); // 14ms more; update is due, b still sets handled
+        assert.equal(events[0], 'fixed:b');
+        assert.equal(events[1], 'fixed:a');
+        assert.ok(events.includes('update:b'));
+        assert.ok(!events.includes('late:b'));
+        assert.ok(!events.includes('late:a'));
+
+        events.length = 0;
+        sdk.TickManager.unregisterBehaviour(b, channel);
+        driver.fire(1040);
+        assert.equal(events[0], 'exit:b', 'removal settlement runs Exit before leaving');
+        events.length = 0;
+        driver.fire(1060);
+        assert.ok(!events.includes('update:b'), 'unregistered behaviour is gone');
+
+        sdk.TickManager.setFrameDriver(driver, channel);
+        assert.equal(driver.attachCount, 1, 'setting the same driver is a no-op');
+        sdk.TickManager.setFrameDriver(null, channel);
+        assert.equal(driver.detachCount, 1);
+        assert.equal(sdk.TickManager.getFrameDriver(channel), null);
+    } finally {
+        sdk.TickManager.stop(channel);
+        sdk.TickManager.removeChannel(channel);
+    }
+});
+
+test('TS tick channel supports hot swap, stale driver callbacks, pause, interpolation and statistics', () => {
+    const channel = `ts-tick-driver-${Math.random()}`;
+    const first = new FakeTickDriver();
+    const second = new FakeTickDriver();
+    let updates = 0;
+    let alphas = [];
+    const behaviour = {
+        invokeUpdate(e) { updates++; alphas.push(e.fixedInterpolationAlpha); },
+    };
+    try {
+        sdk.TickManager.setTargetFPS(1000, channel);
+        sdk.TickManager.setFixedUpdateInterval(20, channel);
+        sdk.TickManager.setFrameBudget(10, channel);
+        sdk.TickManager.setFrameDriver(first, channel);
+        sdk.TickManager.registerBehaviour(behaviour, channel);
+        sdk.TickManager.start(channel);
+        first.fire(0);
+        assert.equal(updates, 1);
+        assert.equal(sdk.TickManager.totalFrames(channel), 1);
+        assert.equal(alphas[0], 0);
+
+        first.fire(12);
+        assert.equal(updates, 2);
+        assert.ok(Math.abs(alphas[1] - 0.6) < 1e-9, `expected alpha 0.6, got ${alphas[1]}`);
+        assert.equal(sdk.TickManager.getStatistics(channel).longFrameCount, 1);
+
+        sdk.TickManager.setFrameDriver(second, channel);
+        assert.equal(first.detachCount, 1);
+        assert.equal(second.attachCount, 1);
+        const beforeStale = updates;
+        first.fireStale(30);
+        assert.equal(updates, beforeStale, 'a stale callback from the replaced driver must be ignored');
+        second.fire(30);
+        assert.equal(updates, beforeStale + 1);
+
+        sdk.TickManager.pause(channel);
+        const beforePause = updates;
+        second.fire(50);
+        assert.equal(updates, beforePause, 'paused channel does not run hooks');
+        sdk.TickManager.resume(channel);
+        second.fire(70);
+        assert.equal(updates, beforePause + 1);
+
+        const stats = sdk.TickManager.getStatistics(channel);
+        assert.equal(stats.targetFPS, 1000);
+        assert.equal(stats.totalFrames, 4);
+        assert.ok(stats.averageFrameMilliseconds > 0);
+        assert.ok(stats.maxFrameMilliseconds >= stats.p50FrameMilliseconds);
+        assert.equal(stats.frameBudgetMilliseconds, 10);
+
+        sdk.TickManager.stop(channel);
+        sdk.TickManager.stop(channel);
+        assert.equal(second.detachCount, 1);
+        sdk.TickManager.removeChannel(channel);
+        assert.equal(sdk.TickManager.getStatistics(channel), null);
+    } finally {
+        sdk.TickManager.stop(channel);
+        sdk.TickManager.removeChannel(channel);
+    }
+});
+
+test('TS tickable component hooks use the generated InitializeTickable and CloseTickable path', () => {
+    const channel = `ts-tick-component-${Math.random()}`;
+    const driver = new FakeTickDriver();
+    const log = [];
+    class ProbeNode extends sdk.NodeComponent {
+        get tickChannel() { return channel; }
+        get tickOrder() { return 3; }
+        get tickThreadMode() { return sdk.TickThreadMode.Background; }
+        awake() { log.push('awake'); }
+        start() { log.push('start'); }
+        update(e) { log.push(`update:${e.fixedInterpolationAlpha}`); }
+        lateUpdate() { log.push('late'); }
+        fixedUpdate() { log.push('fixed'); }
+        exit() { log.push('exit'); }
+    }
+    const node = new ProbeNode();
+    try {
+        sdk.TickManager.setTargetFPS(1000, channel);
+        sdk.TickManager.setFixedUpdateInterval(5, channel);
+        sdk.TickManager.setFrameDriver(driver, channel);
+        node.initializeTickable();
+        sdk.TickManager.start(channel);
+        driver.fire(0);
+        assert.deepEqual(log, ['awake', 'start', 'update:0', 'late']);
+        log.length = 0;
+        node.closeTickable();
+        driver.fire(10);
+        assert.equal(log[0], 'exit');
+        assert.ok(!log.includes('update:0.5'));
+    } finally {
+        sdk.TickManager.stop(channel);
+        sdk.TickManager.removeChannel(channel);
+    }
+});
+
+const captureFrame = e => ({
+    fixedStepIndex: e.fixedStepIndex,
+    fixedEarnedSteps: e.fixedEarnedSteps,
+    fixedPendingSteps: e.fixedPendingSteps,
+    fixedStep: e.fixedStep,
+    fixedAccumulatorFraction: e.fixedAccumulatorFraction,
+    fixedEpoch: e.fixedEpoch,
+    fixedSkippedSteps: e.fixedSkippedSteps,
+    deltaTime: e.deltaTime,
+    totalTime: e.totalTime,
+    fixedInterpolationAlpha: e.fixedInterpolationAlpha,
+});
+
+test('TS fixed Step mode retains owed steps, fills metadata and accounts skip requests', () => {
+    const channel = `ts-tick-step-${Math.random()}`;
+    const driver = new FakeTickDriver();
+    const steps = [];
+    const updates = [];
+    const probe = {
+        invokeFixedUpdate(e) { steps.push(captureFrame(e)); },
+        invokeUpdate(e) { updates.push(captureFrame(e)); },
+    };
+    try {
+        sdk.TickManager.setTargetFPS(1000, channel);
+        sdk.TickManager.setFixedUpdateInterval(10, channel);
+        sdk.TickManager.setFixedUpdateMaxSteps(3, channel);
+        sdk.TickManager.setFixedUpdateMode(sdk.TickFixedMode.Step, channel);
+        sdk.TickManager.setFrameDriver(driver, channel);
+        sdk.TickManager.registerBehaviour(probe, channel);
+        sdk.TickManager.start(channel);
+        driver.fire(0);
+        steps.length = 0;
+        updates.length = 0;
+
+        driver.fire(125);
+        assert.equal(steps.length, 3, 'one wake delivers at most maxStepsPerCall steps');
+        assert.deepEqual(steps.map(s => s.fixedStepIndex), [1, 2, 3]);
+        assert.equal(steps[0].fixedEarnedSteps, 12);
+        assert.equal(steps[0].fixedPendingSteps, 11, 'pending reports what is still owed after this step');
+        assert.equal(steps[2].fixedPendingSteps, 9);
+        assert.equal(steps[0].fixedStep, '00:00:00.0100000');
+        assert.equal(steps[0].deltaTime, '00:00:00.0100000');
+        assert.equal(steps[0].fixedAccumulatorFraction, 0.5);
+        assert.equal(steps[0].fixedInterpolationAlpha, 0);
+        assert.equal(steps[0].fixedSkippedSteps, 0);
+        assert.equal(updates[0].fixedStepIndex, 3, 'Update reports the latest delivered step');
+        assert.equal(updates[0].fixedEarnedSteps, 12);
+        assert.equal(updates[0].fixedPendingSteps, 9);
+        assert.equal(updates[0].fixedInterpolationAlpha, 0, 'alpha stays zero while debt is owed');
+        assert.equal(updates[0].fixedEpoch, steps[0].fixedEpoch);
+        assert.equal(sdk.TickManager.getStatistics(channel).fixedPendingSteps, 9);
+        assert.equal(sdk.TickManager.getStatistics(channel).fixedSkippedSteps, 0);
+
+        sdk.TickManager.skipFixedSteps(1_000_000, channel);
+        assert.equal(sdk.TickManager.getStatistics(channel).fixedPendingSteps, 9,
+            'skip requests are consumed by the pump, not by the caller');
+        driver.fire(125);
+        assert.equal(steps.length, 6, 'current per-call slice still delivers');
+        assert.deepEqual(steps.slice(3).map(s => s.fixedStepIndex), [4, 5, 6]);
+        assert.equal(steps[3].fixedSkippedSteps, 6);
+        assert.equal(steps[5].fixedPendingSteps, 0);
+        assert.equal(sdk.TickManager.getStatistics(channel).fixedPendingSteps, 0);
+        assert.equal(sdk.TickManager.getStatistics(channel).fixedSkippedSteps, 6);
+
+        driver.fire(145);
+        assert.equal(steps[6].fixedStepIndex, 13, 'numbering continues after accounted skips');
+        assert.equal(steps[6].fixedEarnedSteps, 14);
+    } finally {
+        sdk.TickManager.stop(channel);
+        sdk.TickManager.removeChannel(channel);
+    }
+});
+
+test('TS fixed Batch mode drains every owed step in one callback and honours Handled', () => {
+    const channel = `ts-tick-batch-${Math.random()}`;
+    const driver = new FakeTickDriver();
+    const events = [];
+    const snapshots = [];
+    const updates = [];
+    let stepCalls = 0;
+    let handledOnce = false;
+    const low = {
+        order: -5,
+        invokeFixedUpdate() { stepCalls++; },
+        invokeFixedBatch(e) {
+            events.push('low');
+            snapshots.push({ ...captureFrame(e), firstStepIndex: e.firstStepIndex, steps: e.steps });
+            if (!handledOnce) {
+                handledOnce = true;
+                e.handled = true;
+            }
+        },
+    };
+    const high = {
+        order: 5,
+        invokeFixedUpdate() { stepCalls++; },
+        invokeFixedBatch() { events.push('high'); },
+    };
+    try {
+        sdk.TickManager.setTargetFPS(1000, channel);
+        sdk.TickManager.setFixedUpdateInterval(10, channel);
+        sdk.TickManager.setFixedUpdateMaxSteps(2, channel);
+        sdk.TickManager.setFixedUpdateMode(sdk.TickFixedMode.Batch, channel);
+        sdk.TickManager.setFrameDriver(driver, channel);
+        sdk.TickManager.registerBehaviour(low, channel);
+        sdk.TickManager.registerBehaviour(high, channel);
+        const probe = { invokeUpdate(e) { updates.push(captureFrame(e)); } };
+        sdk.TickManager.registerBehaviour(probe, channel);
+        sdk.TickManager.start(channel);
+        driver.fire(0);
+        updates.length = 0;
+
+        driver.fire(65);
+        assert.equal(stepCalls, 0);
+        assert.deepEqual(events, ['low'], 'Handled stops the remaining batch behaviours');
+        assert.equal(snapshots.length, 1);
+        const batch = snapshots[0];
+        assert.equal(batch.firstStepIndex, 1);
+        assert.equal(batch.steps, 6, 'batch drains more steps than maxStepsPerCall');
+        assert.equal(batch.fixedStepIndex, 6);
+        assert.equal(batch.fixedEarnedSteps, 6);
+        assert.equal(batch.fixedPendingSteps, 0);
+        assert.equal(batch.fixedStep, '00:00:00.0100000');
+        assert.equal(batch.deltaTime, '00:00:00.0600000');
+        assert.equal(batch.totalTime, '00:00:00.0600000');
+        assert.equal(batch.fixedAccumulatorFraction, 0.5);
+        assert.equal(batch.fixedInterpolationAlpha, 0.5);
+        assert.equal(batch.fixedSkippedSteps, 0);
+        assert.equal(updates[0].fixedStepIndex, 6);
+        assert.equal(updates[0].fixedPendingSteps, 0);
+        assert.equal(updates[0].fixedInterpolationAlpha, 0.5);
+
+        driver.fire(95);
+        assert.deepEqual(events, ['low', 'low', 'high'], 'Handled resets for the next batch');
+    } finally {
+        sdk.TickManager.stop(channel);
+        sdk.TickManager.removeChannel(channel);
+    }
+});
+
+test('TS tickable component binds channel fixed mode and routes to FixedBatch', () => {
+    const channel = `ts-tick-batch-component-${Math.random()}`;
+    const driver = new FakeTickDriver();
+    const log = [];
+    class ProbeNode extends sdk.NodeComponent {
+        get tickChannel() { return channel; }
+        get tickFixedMode() { return sdk.TickFixedMode.Batch; }
+        update() { log.push('update'); }
+        fixedUpdate() { log.push('fixed'); }
+        fixedBatch(e) { log.push(`batch:${e.steps}`); }
+    }
+    const node = new ProbeNode();
+    try {
+        sdk.TickManager.setTargetFPS(1000, channel);
+        sdk.TickManager.setFixedUpdateInterval(10, channel);
+        sdk.TickManager.setFrameDriver(driver, channel);
+        node.initializeTickable();
+        sdk.TickManager.start(channel);
+        driver.fire(0);
+        log.length = 0;
+        driver.fire(35);
+        assert.deepEqual(log, ['batch:3', 'update']);
+    } finally {
+        sdk.TickManager.stop(channel);
+        sdk.TickManager.removeChannel(channel);
+    }
+});
+
+test('TS fixed mode binds once, reports conflicts and skip does not create channels', () => {
+    const channel = `ts-tick-mode-${Math.random()}`;
+    const absent = `ts-tick-absent-${Math.random()}`;
+    const errors = [];
+    const originalError = console.error;
+    console.error = (...args) => { errors.push(args.join(' ')); };
+    try {
+        sdk.TickManager.skipFixedSteps(5, absent);
+        assert.equal(sdk.TickManager.getStatistics(absent), null, 'skip must not create an absent channel');
+
+        sdk.TickManager.setFixedUpdateInterval(10, channel);
+        sdk.TickManager.setFixedUpdateMode(sdk.TickFixedMode.Batch, channel);
+        sdk.TickManager.setFixedUpdateMode(sdk.TickFixedMode.Batch, channel);
+        assert.equal(errors.length, 0, 'binding the same mode again is a no-op');
+        sdk.TickManager.setFixedUpdateMode(sdk.TickFixedMode.Step, channel);
+        assert.equal(errors.length, 1);
+        assert.match(errors[0], /FixedMode/);
+        sdk.TickManager.setFixedUpdateMode(99, channel);
+        assert.equal(errors.length, 2, 'unknown mode normalizes to Step and conflicts with Batch');
+    } finally {
+        console.error = originalError;
+        sdk.TickManager.removeChannel(channel);
+    }
+});

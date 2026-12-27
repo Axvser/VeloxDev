@@ -4,22 +4,33 @@
 import { EventEmitter, ObservableCollection, ObservableObject } from './events.js';
 import { Anchor, CanvasLayout, Offset, Scale, Size, SlotChannel, SlotState, Viewport } from './geometry.js';
 import { CancellationLike, VeloxCommand } from './commands.js';
-import { TickManager } from './tick.js';
+import { TickFixedMode, TickManager, TickThreadMode } from './tick.js';
+import type { FixedBatchEventArgs } from './tick.js';
 
-export interface RunnableModule {
-    invokeAwake?(): void;
-    invokeStart?(): void;
-    invokeUpdate?(e: FrameEventArgs): void;
-    invokeLateUpdate?(e: FrameEventArgs): void;
-    invokeFixedUpdate?(e: FrameEventArgs): void;
-}
+export type { FixedBatchEventArgs } from './tick.js';
 
+/** Frame event args; step counts, step indexes and the epoch are integral JS numbers. */
 export interface FrameEventArgs {
     deltaTime: string;
     totalTime: string;
     currentFps: number;
     targetFps: number;
     handled: boolean;
+    fixedInterpolationAlpha: number;
+    /** 1-based ordinal of the last fixed step delivered, or 0 when none has been delivered. */
+    fixedStepIndex: number;
+    /** Total fixed steps earned from elapsed time since the sampler was reset. */
+    fixedEarnedSteps: number;
+    /** Fixed steps still owed after the work delivered by this callback. */
+    fixedPendingSteps: number;
+    /** Nominal fixed step duration as a TimeSpan string, or zero when unset. */
+    fixedStep: string;
+    /** Sub-step remainder as a fraction of fixedStep, in [0, 1). */
+    fixedAccumulatorFraction: number;
+    /** Time-source epoch the fixed-step sampler is anchored to. */
+    fixedEpoch: number;
+    /** Cumulative fixed steps accounted without callbacks since the sampler was reset. */
+    fixedSkippedSteps: number;
 }
 
 export interface ActionPair {
@@ -52,33 +63,40 @@ export abstract class WorkflowComponent extends ObservableObject {
     abstract setHelper(helper: WorkflowHelper): void;
     protected abstract currentHelper(): WorkflowHelper;
 
-    // Tickable hooks (mirrors [Tickable] generated partials: Awake/Start/Update/LateUpdate/FixedUpdate).
+    // Tickable hooks (mirrors [Tickable] generated partials: Awake/Start/Update/LateUpdate/FixedUpdate/FixedBatch/Exit).
     protected get tickChannel(): string { return 'default'; }
     protected get tickTargetFPS(): number { return -1; }
     protected get tickWeak(): boolean { return false; }
+    protected get tickOrder(): number { return 0; }
+    protected get tickThreadMode(): TickThreadMode { return TickThreadMode.Owner; }
+    protected get tickFixedMode(): TickFixedMode { return TickFixedMode.Step; }
 
     protected awake(): void { }
     protected start(): void { }
     protected update(_e: FrameEventArgs): void { }
     protected lateUpdate(_e: FrameEventArgs): void { }
     protected fixedUpdate(_e: FrameEventArgs): void { }
+    protected fixedBatch(_e: FixedBatchEventArgs): void { }
+    protected exit(): void { }
 
     invokeAwake(): void { this.awake(); }
     invokeStart(): void { this.start(); }
     invokeUpdate(e: FrameEventArgs): void { this.update(e); }
     invokeLateUpdate(e: FrameEventArgs): void { this.lateUpdate(e); }
     invokeFixedUpdate(e: FrameEventArgs): void { this.fixedUpdate(e); }
+    invokeFixedBatch(e: FixedBatchEventArgs): void { this.fixedBatch(e); }
+    invokeExit(): void { this.exit(); }
 
-    /** Mirrors generated InitializeTickable(): applies the optional target FPS and registers this component. */
+    /** Mirrors generated InitializeTickable(): binds the channel fixed mode, applies optional target FPS, and registers. */
     initializeTickable(): void {
-        const channel = this.tickChannel;
-        if (this.tickTargetFPS >= 1) TickManager.setTargetFPS(this.tickTargetFPS, channel);
-        TickManager.registerBehaviour(this, channel);
+        TickManager.initializeTickable(
+            this, this.tickChannel, this.tickTargetFPS, this.tickOrder,
+            this.tickThreadMode, this.tickWeak, this.tickFixedMode);
     }
 
     /** Mirrors generated CloseTickable(). */
     closeTickable(): void {
-        TickManager.unregisterBehaviour(this, this.tickChannel);
+        TickManager.closeTickable(this, this.tickChannel);
     }
 }
 
