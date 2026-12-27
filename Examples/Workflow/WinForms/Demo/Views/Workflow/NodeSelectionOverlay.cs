@@ -52,6 +52,9 @@ public sealed class NodeSelectionOverlay : VisualElement
     public NodeSelectionOverlay()
     {
         IsHitTestVisible = false;
+        // 视图铺在画布 0..Width 的盒子里，但负象限里的节点/组选边框要画到盒外。
+        // 置 UnboundedHitTest 让 Easel 的剔除改用显式失效包围盒，同时保持不参与命中。
+        UnboundedHitTest = true;
     }
 
     /// <inheritdoc />

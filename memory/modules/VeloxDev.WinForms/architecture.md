@@ -101,5 +101,5 @@
 
 - 节点卡与端口经 `DataTemplate` + `CustomTemplateSelector` 物化（`ControllerView` / `TimerNodeView` / `PythonNodeView` / `EnumSelectorNodeView` / `WorkflowNodeCard`、`FullSlotView`、`LinkView`），网格/小地图在 `GridDecorator.cs` / `MinimapOverlay.cs`。节点右键自动布局/布局容差在 `WorkbenchView.OnSurfacePointerPressed` / `EnsureNodeMenu`；元素表是 `ElementListView`。
 - 连线流光在 `LinkView.xaml.cs`：静态构造函数向 `WorkflowFlowClock.RegisterDriver` 注册按树共享的 30fps **线程池 `Timer` + UI 投递**驱动（不是 `Transition`，避免 async 续体投回 WinForms 同步上下文）；时钟按真实时间采样，绘制路径也采样。
-- `LinkView` 构造置 `UnboundedHitTest`，`GetInvalidationBounds` 覆盖当前路径与 `_lastInvalidationBounds`（虚拟连线并上视图盒）：视图铺满画布，但缩放下曲线会落入画布局部坐标的负象限，按 `Bounds`（`0..Width`）剔除或失效会丢线。
+- `LinkView` 与 `NodeSelectionOverlay` 构造都置 `UnboundedHitTest`，`GetInvalidationBounds` 覆盖自身绘制范围（`NodeSelectionOverlay` 的 `_drawnBounds` 含负象限的节点/组选框）：它们按 `Bounds`（`0..Width`）铺在画布上，但缩放下曲线与组选边框会落入画布局部坐标的负象限，Easel 按非无界元素的 `Bounds` 剔除会让负象限脏区整块跳过绘制。
 - 模态对话框是根树里的 `DialogOverlay`（半透明背景 + 内容），不是 `VisualPopup`，因此能盖住画布与全部外壳。
