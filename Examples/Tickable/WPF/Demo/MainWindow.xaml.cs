@@ -112,7 +112,7 @@ public partial class MainWindow : Window
 
     private void RegisterAgain(object sender, RoutedEventArgs e)
     {
-        TickManager.RegisterBehaviour(this, DemoChannel.Name);
+        InitializeTickable();
         _registered = true;
         BtnUnregister.IsEnabled = true;
         BtnRegister.IsEnabled = false;

@@ -64,6 +64,8 @@ public class TickableBusTests
         public void InvokeLateUpdate(FrameEventArgs e) { }
 
         public void InvokeFixedUpdate(FrameEventArgs e) => Interlocked.Increment(ref _fixedUpdates);
+
+        public void InvokeFixedBatch(FixedBatchEventArgs e) => Interlocked.Increment(ref _fixedUpdates);
     }
 
     private sealed class Target

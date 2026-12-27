@@ -54,6 +54,11 @@ public class TickManagerPrecisionTests
             if (fixedUpdate) Record();
         }
 
+        public void InvokeFixedBatch(FixedBatchEventArgs e)
+        {
+            if (fixedUpdate) Record();
+        }
+
         private void Record()
         {
             var timestamp = Stopwatch.GetTimestamp();

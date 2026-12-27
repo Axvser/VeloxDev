@@ -13,7 +13,8 @@ namespace VeloxDev.WorkflowSystem;
 /// [ Component Helper ] Provide standard supports for Tree Component
 /// </summary>
 /// <typeparam name="T">The type of the Tree ViewModel that this helper is designed for.</typeparam>
-[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]
+// 虚拟化趟由 TreeHelper 自己合并后背压投回宿主上下文并保留 tick 线程判脏；显式留在 Background，避免宿主忙时整条 tick 挂起。
+[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true, ThreadMode = TickThreadMode.Background)]
 public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEvents, IInputEvents, ITreePointerTarget, IWorkflowLayoutHost
     where T : class, ITreeComponent
 {

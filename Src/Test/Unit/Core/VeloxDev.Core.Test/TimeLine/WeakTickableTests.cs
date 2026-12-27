@@ -103,5 +103,9 @@ public sealed class WeakTickableTests
         public void InvokeFixedUpdate(FrameEventArgs e)
         {
         }
+
+        public void InvokeFixedBatch(FixedBatchEventArgs e)
+        {
+        }
     }
 }

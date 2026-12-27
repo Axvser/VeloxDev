@@ -87,8 +87,8 @@
 | | `UncompensatedTimeSampler` | `CompensatingTimeSampler` |
 |---|---|---|
 | 输出 | 距上次采样的实测间隔 | 固定步数 + 每步时长 |
-| 状态 | `_lastTicks`、`_originTicks` | `_stepTicks`、`_acc`、`_earned`、`_delivered`、`_dropped`、`_lastTicks`、`_epoch` |
-| 欠账 | 无累积概念 | 有，且可被宽恕（`_dropped`） |
+| 状态 | `_lastTicks`、`_originTicks` | `_stepTicks`、`_acc`、`_earned`、`_delivered`、`_skipped`、`_lastTicks`、`_epoch` |
+| 欠账 | 无累积概念 | 有，无上限；采样器不丢弃，仅 `SkipPendingSteps` 显式跳过并计入 `_skipped` |
 | 暂停后首帧 | 源不前进，下一次采样只覆盖 resume 后（`<remarks>`） | epoch 变化 → 丢弃基准 |
 | 适用 | 帧循环：一帧一个增量 | 固定步物理 / 积分 |
 | 缺省注册为 | `IUncompensatedTimeSampler` | `ICompensatingTimeSampler`，步长 `TimerCore.DefaultFixedStepMilliseconds`（16 ms） |
@@ -96,21 +96,24 @@
 **`CompensatingTimeSampler` 的三个量（`<remarks>`）：**
 
 - `_acc`：不足一整步的时间。永远携带、永不四舍五入。无漂移的全部内容。
-- `_earned`：时间已付账的步数；有上限时跑在交付前。
-- `_delivered`：实际报出的步数。虚拟钟 = `_delivered × Step`，恒为整数计数，不是实测时间（`Advance` 里 `new TimeSample(_step, TimeSpan.FromTicks(_delivered * _step.Ticks), _delivered, epoch)`）。
+- `_earned`：时间已付账的步数；按 `MaxStepsPerCall` 截断时跑在交付前。
+- `_delivered`：实际报出或记账的步数（含 `SkipPendingSteps` 跳过的步）。虚拟钟 = `_delivered × Step`，恒为整数计数，不是实测时间（`CreateSample` 构造 `new TimeSample(_step, TimeSpan.FromTicks(_delivered * _step.Ticks), _delivered, epoch)`）。
+- `_skipped`：`SkipPendingSteps` 累计跳过的步数，直到 `Reset` 才清零；epoch rebase 不清它。
 
 **数值与边界：**
 
 | 项 | 值 / 行为 | 依据 |
 |---|---|---|
 | `DefaultMaxStepsPerCall` | `8` | `CompensatingTimeSampler.DefaultMaxStepsPerCall` |
-| `DefaultMaxPendingSteps` | `64`（16 ms 步长下约一秒） | `CompensatingTimeSampler.DefaultMaxPendingSteps` |
-| 超过 `MaxPendingSteps` | 宽恕超出部分并计入 `_dropped`（`_earned - _delivered` 被压到上限） | `Advance` 的 `pending > _maxPendingSteps` 分支 |
+| `Advance` | 单次最多交付 `Min(PendingSteps, MaxStepsPerCall)` 步，`sample.Step = _delivered`、`Total = _delivered × Step` | `CompensatingTimeSampler.Advance` |
+| `AdvanceAll` | 忽略 `MaxStepsPerCall`，一次交付全部 `PendingSteps` 步（返回 `long` 计数，之后 `PendingSteps == 0`）；无欠步或 epoch rebase 时返回 0 与 `default` | `CompensatingTimeSampler.AdvanceAll` |
+| `SkipPendingSteps(steps)` | `<= 0` 无操作；`Min(steps, PendingSteps)` 推进 `_delivered` 与 `_skipped`，不采样源 | `CompensatingTimeSampler.SkipPendingSteps` |
+| 元数据读 | `EarnedSteps`、`DeliveredSteps`、`AccumulatorFraction`（`_acc / _stepTicks`，`[0,1)`）、`Epoch`、`SkippedSteps` | `CompensatingTimeSampler` 的同名属性 |
 | `Step` 赋值 | `<= 0` 抛 `ArgumentOutOfRangeException`；清空 `_acc`，已交付步数不动 | `Step` setter |
 | `_stepTicks <= 0` | 置 1 | `Step` setter |
-| `Total` | `_delivered * _step.Ticks`，不吃余数 | `Advance` |
-| `Reset` | 读 coherent sample 重置 `_lastTicks`、`_epoch`、`_acc`、`_earned`、`_delivered`、`_dropped` | `Reset` |
-| epoch 变了 | `_epoch = now`、`_lastTicks = now`、`_acc = 0`、`_earned = _delivered`，返回 0 与 `default` | `Advance` |
+| `Total` | `_delivered * _step.Ticks`，不吃余数 | `CompensatingTimeSampler.CreateSample` |
+| `Reset` | 读 coherent sample 重置 `_lastTicks`、`_epoch`、`_acc`、`_earned`、`_delivered`、`_skipped` | `Reset` |
+| epoch 变了 | `_epoch = now`、`_lastTicks = now`、`_acc = 0`、`_earned = _delivered`，返回 0 与 `default`；`_skipped` 保留 | `TryAccumulate` |
 
 `TimeSamplerCore` 只提供 `Source`、`TicksPerSecond`、`ToTimeSpan`、`ToTicks`，不持有采样状态、不声明 `Reset`（`<remarks>`）；每个采样器在自己的构造里 prime 自己。
 
@@ -131,8 +134,8 @@
 
 | 调用 | 位置 |
 |---|---|
-| `TimerCore.CreateTimeSource<ITimeSourceControl>()` | `TransitionSystem/Effects/Transition.cs`（`timeline ?? CreateTimeSource…`）、`TransitionSystem/Sampling/SamplerSet.cs` 的 `Run`、`DynamicTheme/ThemeManager.cs` 的 `RunSwitch`、`TimeLine/TickManager.cs` 的 channel `_bus` |
-| `TimerCore.CreateTimeSampler<…>` | `TimeLine/TickManager.cs` 的 channel 构造（`_updateSampler` / `_fixedSampler`） |
+| `TimerCore.CreateTimeSource<ITimeSourceControl>()` | `TransitionSystem/Effects/Transition.cs`（`timeline ?? CreateTimeSource…`）、`TransitionSystem/Sampling/SamplerSet.cs` 的 `Run`、`DynamicTheme/ThemeManager.cs` 的 `RunSwitch`、`TimeLine/LoopChannel.cs` 的 channel `_bus` |
+| `TimerCore.CreateTimeSampler<…>` | `TimeLine/LoopChannel.cs` 的 channel 构造（`_updateSampler` / `_fixedSampler`） |
 
 `Src/Adapters/` 下 GUI 适配器不直接引用 Timing，经 `Transition<T>` / `TransitionHostBase` 间接消费；浏览器时钟 `BrowserFrameTimeSource` 与等待后端 `BrowserTimerWait` 位于 `Src/Core/VeloxDev.Core.WebAssembly/Frames/`（见 [TransitionSystem/adapters/razor.md](../TransitionSystem/adapters/razor.md) §二.2）。
 
@@ -164,7 +167,7 @@
 15. **`protected TimeSourceCore(Func<long>, long)` 的守卫手写**（`null` 检查与 `ticksPerSecond < 1L`），不用 `ThrowIfNull` / `ThrowIfLessThan`；Core 多目标到 `netstandard2.0` 与 `netframework4.6.1`（`TimeSourceCore` 的 protected 构造）。
 16. **`Ticks` 是绝对虚拟 tick，`Position` 是相对 `_origin` 的 `TimeSpan`**；`_origin` 构造后无写者。
 17. **`Wake`、`Seek`、`Pause` 的区别**：`Seek` 末尾无条件 `Wake()`；`Pause`/`Resume` 只靠 `RefreshParkGate` 返回值。
-18. **`CompensatingTimeSampler` 的 `DroppedSteps > 0` 让虚拟钟落后于真实时间**；`PendingSteps` 上限是宽恕，不是丢弃（`Advance` 的 `pending > _maxPendingSteps` 分支）。
+18. **`CompensatingTimeSampler` 的欠账无上限**：`PendingSteps = _earned - _delivered`，采样器本身不丢弃；跳过只有显式 `SkipPendingSteps`（推进 `_delivered` 并累加 `_skipped`）；epoch rebase 把 `_earned` 拉回 `_delivered`（`TryAccumulate`）。
 19. **`TimerCore` 的字典是私有的、从不交出**（`TimerCore` remarks）。
 
 ---
@@ -178,7 +181,7 @@
 | 停摆时怎么唤醒消费者 | `TimeSourceCore.cs` 的 `RefreshParkGate`、`Wake`、`WaitWhileStalledAsync` |
 | 位置的数学（锚点、speed、溢出） | `TimeSourceCore.cs` 的 `Advance` |
 | 无锁读协议 | `TimeSourceCore.Now`、`ICoherentTimeSource.ReadCoherentSample` |
-| 固定步长积分 / 补帧上限 / 宽恕 | `Timing/CompensatingTimeSampler.cs` |
+| 固定步长积分 / 补帧上限 / 跳过 / 批次交付 | `Timing/CompensatingTimeSampler.cs` |
 | 帧增量（不记账） | `Timing/UncompensatedTimeSampler.cs` |
 | 新增采样模式 | 契约 `Interfaces/Timing/ITimeSampler.cs` + `TimerCore` 静态构造注册 |
 | 换时钟（宿主自有钟） | `TimeSourceCore` 的 protected 构造 + `SetHostFeeding`；注册走 `TimerCore.RegisterTimeSource` |
@@ -192,7 +195,7 @@
 
 1. **`Seek` 会 `Wake()`，`Pause` 不会**（`Seek` 末尾；`Pause`/`Resume` 的 `woken?.TrySetResult`）。暂停中 seek 会顶醒消费者画出新位置再停回去。
 2. **`Resume` 在 rate 为 0 时不前进**：`IsPaused` 变假、`IsAdvancing` 仍假（`Resume` remarks）。
-3. **`CompensatingTimeSampler.PendingSteps` 上限是宽恕**：超出部分进 `DroppedSteps`，`pending` 压回上限；`Total` 按 `_delivered` 算，`DroppedSteps > 0` 时虚拟钟落后于真实时间（`Advance`）。
+3. **`CompensatingTimeSampler` 不丢步**：欠账无上限保留在 `PendingSteps`；`SkipPendingSteps` 只作用于当前已累计的欠账，不采样源（需要先结算新流逝时间就先用 `Advance`/`AdvanceAll`），`AdvanceAll` 忽略 `MaxStepsPerCall`。`SkippedSteps > 0` 时虚拟钟按 `_delivered` 走，跳过步数仍计入虚拟总时间；epoch rebase 清欠账但不清 `SkippedSteps`。
 4. **`UncompensatedTimeSampler.Sample()` 在同一次 tick 内重复调用、暂停中或 rate 为 0 时返回 `default`**（`Sample` 的 `elapsed <= 0` 分支）；返回的 `Total` 也归零，不能当总时长。
 5. **`TimerCore` 的键是私有的、从不交出**（`TimerCore` remarks）；整体替换字典会丢默认项。
 6. **`CreateTimeSource<TContract>` 泛型实参写实现类型**会在运行时抛 `InvalidOperationException`，编译期正常（`CreateTimeSource<TContract>`）。
@@ -209,5 +212,5 @@
 - **`PreciseTimerScheduler`**（`#if NET5_0_OR_GREATER`）：进程级单例（`Lazy<PreciseTimerScheduler?>`）。浏览器上 `Create` 返回 `null`（WASM 单线程没有 Thread，`PreciseTimerWait` 退回 `System.Threading.Timer`）。一条后台线程 `VeloxDev.PreciseTimer` + 一个最小堆；Windows 是「高分辨率可等待定时器 + `AutoResetEvent`，`WaitForMultipleObjects`」，其它平台是「`Monitor.Wait` 按整毫秒粗等 + `PreciseSleep` 收尾」。到期 `Entry` 经 `owner.OnSchedulerDue()` 投线程池，调度线程不跑业务回调。`Schedule` / `Cancel` 只在堆顶截止点变化时唤醒。
 - **`PreciseTimerWait`**（`#if NET5_0_OR_GREATER`）：默认构造先看 `TimerCore.CurrentTimerWaitScheduler`——注册过就 `CreateWait()` 走宿主的 `ITimerWait` 后端，未注册时解析 `PreciseTimerScheduler.Instance`（后端优先、也不为未使用的后端拉起调度线程）；显式 `internal PreciseTimerWait(PreciseTimerScheduler?)` 构造忽略注册的后端（传 `null` 强制 `System.Threading.Timer` 回退）——`Fire` / `Dispose` 取消装表后用 `Interlocked.Exchange` 放行续体一次；`CancelPending` 丢弃续体不放行；取消走自己的 `CancellationTokenRegistration` → `Fire`，不依赖后端再叫醒。后端路径同样在 `Schedule` 调 `ITimerWait.Schedule`、在 `Fire`/`CancelPending` 调 `Cancel`、在 `Dispose` 调 `Dispose`。调度器路径：`Schedule` 把截止点插进调度器；`OnSchedulerDue` 用 `ThreadPool.UnsafeQueueUserWorkItem` 投递自身 `IThreadPoolWorkItem`。分配量测在 `ReusableTimerWaitTests.CostsLessToWaitThanTaskDelay`（100 次 1 ms 等待、两轮取最小；整进程计数噪声下断言 `reusableBest * 8 <= delayBest`；单跑约 0B/wait）。测试在 `TimingFallbackTests.cs` / `TimerWaitBackendTests.cs`。老 TFM 保留逐实例实现：Windows 高分辨率可等待定时器 + `RegisterWaitForSingleObject`，其它平台 `System.Threading.Timer`。
 - **回退测试**：`Src/Test/Unit/Core/VeloxDev.Core.Test/Timing/TimingFallbackTests.cs` 测 `NET5+` 回退；`Src/Test/Compatibility/Shared/TimingFallbackTests.cs` 链接进 NetStandard/NetCoreApp30/Net5 兼容套件，同一份 `TimingFallbackProbe` 也编进 net461 smoke。
-- **消费者**：`TransitionSystem/Runtime/DispatchedFramePacer.cs` 用 `PreciseTimerWait`（`ReusableTimerWait` 是别名子类）；`TimeLine/TickManager.cs` 的异步循环用 `PreciseTimerWait`，同步循环用 `PreciseWaitableTimer`，Unix 路径用 `PreciseSleep`。浏览器 WASM 上本模块的等待原语全部跳过 `PreciseTimerScheduler`；未附着 `WebAssemblyCore`（`VeloxDev.Core.WebAssembly`）时 `PreciseTimerWait` 回退 `System.Threading.Timer`，附着后由 `WebAssemblyCore.AttachAsync` / `AttachHeadless` 注册的 rAF 等待后端接管（`BrowserTimerWait`，与 pacer 共用 `requestAnimationFrame` 循环），同时经 `TimerCore.RegisterTimeSource<ITimeSourceControl>` 换上 `BrowserFrameTimeSource` 可见性时钟（[TransitionSystem/adapters/razor.md](../TransitionSystem/adapters/razor.md) §二.2）。
+- **消费者**：`TransitionSystem/Runtime/DispatchedFramePacer.cs` 用 `PreciseTimerWait`（`ReusableTimerWait` 是别名子类）；`TimeLine/LoopChannel.cs` 的异步循环用 `PreciseTimerWait`，同步循环用 `PreciseWaitableTimer`，Unix 路径用 `PreciseSleep`。浏览器 WASM 上本模块的等待原语全部跳过 `PreciseTimerScheduler`；未附着 `WebAssemblyCore`（`VeloxDev.Core.WebAssembly`）时 `PreciseTimerWait` 回退 `System.Threading.Timer`，附着后由 `WebAssemblyCore.AttachAsync` / `AttachHeadless` 注册的 rAF 等待后端接管（`BrowserTimerWait`，与 pacer 共用 `requestAnimationFrame` 循环），同时经 `TimerCore.RegisterTimeSource<ITimeSourceControl>` 换上 `BrowserFrameTimeSource` 可见性时钟（[TransitionSystem/adapters/razor.md](../TransitionSystem/adapters/razor.md) §二.2）。
 - **精度测试的宿主地板**：`Src/Test/Unit/Core/VeloxDev.Core.Test/Timing/TimingEnvironment.cs` 用 9 次 `Thread.Sleep(1)` 的中位数测 `SleepFloorMs`；`WakeSlackMs = max(0, floor - 1)`；`IsCoarse = !OperatingSystem.IsWindows() && WakeSlackMs > 1.5`。粗粒度宿主上 `TimingPrecisionTests` / `TransitionPrecisionTests` / `TickManagerPrecisionTests` 与 `Src/Test/Compatibility/Shared/TimingFallbackTests.cs` 按地板放宽帧数与频率下限，均值与分位上界按周期 + 250ms 吸收虚拟化调度停顿，Windows 保持严格界。

@@ -146,5 +146,7 @@ public class TickManagerConcurrencyTests
         public void InvokeLateUpdate(FrameEventArgs e) { }
 
         public void InvokeFixedUpdate(FrameEventArgs e) { }
+
+        public void InvokeFixedBatch(FixedBatchEventArgs e) { }
     }
 }

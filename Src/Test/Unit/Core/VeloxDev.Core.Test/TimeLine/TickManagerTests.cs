@@ -209,5 +209,6 @@ public class TickManagerTests
         public void InvokeUpdate(FrameEventArgs e) => throw new InvalidOperationException("boom");
         public void InvokeLateUpdate(FrameEventArgs e) { }
         public void InvokeFixedUpdate(FrameEventArgs e) { }
+        public void InvokeFixedBatch(FixedBatchEventArgs e) { }
     }
 }

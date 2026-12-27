@@ -59,7 +59,7 @@
 
 ## 计时
 
-- `TickManager` 有弱注册路径 `RegisterBehaviourWeak` / `[Tickable(Weak = true)]`：渠道只留弱引用，死条目在下一次缓存重建时清掉。`TreeHelper` 用它；静态渠道不阻止丢弃的树被回收。回归测试：`WeakTickableTests`。
+- `TickManager` 有弱注册路径（`[Tickable(Weak = true)]` 生成入口 / 内部 `RegisterBehaviourWeak`）：渠道只留弱引用，死条目在下一次缓存重建时清掉。`TreeHelper` 用它；静态渠道不阻止丢弃的树被回收。回归测试：`WeakTickableTests`。
 - WinUI 2 000/3 000 全量可见：门控后 16–19 s / ~190 MB；未门控的同一场景 219 s / 2.7 GB。MAUI 2 000/3 000 在 4 GB free 下完成：full 7.24 s / 198.9 MB、Gen2 10、active 2 000 / visible 5 001。
 - WinUI active cap 为 opt-in：cap 1 000 时 4.28–4.90 s / 71.9–72.3 MB；4000/6000 下 cap 2 000 时 11.12 s / 157 MB vs 不限 41.25 s / 415 MB。
 

@@ -10,8 +10,8 @@ namespace VeloxDev.Timing;
 /// <list type="bullet">
 /// <item><c>_acc</c> — time not yet worth a whole step. Carried, never rounded away; this is the no-drift part.</item>
 /// <item><c>_earned</c> — steps time has paid for. Under a cap this runs ahead of what has been handed out.</item>
-/// <item><c>_delivered</c> — steps actually reported. The virtual clock is this times <see cref="Step"/>, so it
-/// stays a function of the integer count and never of a measured interval.</item>
+/// <item><c>_delivered</c> — steps actually reported or accounted for. The virtual clock is this times
+/// <see cref="Step"/>, so it stays a function of the integer count and never of a measured interval.</item>
 /// </list>
 /// <para>
 /// All arithmetic is in the source's integer ticks: no float, so no accumulation error however long it runs, and
@@ -23,24 +23,17 @@ public sealed class CompensatingTimeSampler : TimeSamplerCore, ICompensatingTime
     /// <summary>Catch-up burst allowed per call when nothing else is specified.</summary>
     public const int DefaultMaxStepsPerCall = 8;
 
-    /// <summary>
-    /// Debt allowed to accumulate when nothing else is specified — about a second at a 16 ms step. A hitch, a slow
-    /// frame or a briefly stalled thread stays far inside it; reaching it means the consumer cannot keep up at all.
-    /// </summary>
-    public const int DefaultMaxPendingSteps = 64;
-
     private long _stepTicks;
     private TimeSpan _step;
 
     private int _maxStepsPerCall = DefaultMaxStepsPerCall;
-    private int _maxPendingSteps = DefaultMaxPendingSteps;
 
     private long _lastTicks;
     private long _epoch;
     private long _acc;
     private long _earned;
     private long _delivered;
-    private long _dropped;
+    private long _skipped;
 
     /// <summary>Creates the sampler over <paramref name="source"/> with the fixed <paramref name="step"/>.</summary>
     public CompensatingTimeSampler(ITimeSource source, TimeSpan step) : base(source)
@@ -87,25 +80,22 @@ public sealed class CompensatingTimeSampler : TimeSamplerCore, ICompensatingTime
     }
 
     /// <inheritdoc />
-    public int MaxPendingSteps
-    {
-        get => _maxPendingSteps;
-        set
-        {
-            if (value < 1)
-            {
-                throw new ArgumentOutOfRangeException(nameof(value), value, "At least one step of debt must be allowed.");
-            }
-
-            _maxPendingSteps = value;
-        }
-    }
-
-    /// <inheritdoc />
     public long PendingSteps => _earned - _delivered;
 
     /// <inheritdoc />
-    public long DroppedSteps => _dropped;
+    public long EarnedSteps => _earned;
+
+    /// <inheritdoc />
+    public long DeliveredSteps => _delivered;
+
+    /// <inheritdoc />
+    public double AccumulatorFraction => _stepTicks > 0 ? _acc / (double)_stepTicks : 0d;
+
+    /// <inheritdoc />
+    public long Epoch => _epoch;
+
+    /// <inheritdoc />
+    public long SkippedSteps => _skipped;
 
     /// <inheritdoc />
     public TimeSpan TimeToNextStep
@@ -120,25 +110,78 @@ public sealed class CompensatingTimeSampler : TimeSamplerCore, ICompensatingTime
         _acc = 0;
         _earned = 0;
         _delivered = 0;
-        _dropped = 0;
+        _skipped = 0;
     }
 
     /// <inheritdoc />
     public int Advance(out TimeSample sample)
     {
-        var (epoch, now) = ReadCoherentSample();
+        if (!TryAccumulate(out var epoch))
+        {
+            sample = default;
+            return 0;
+        }
+
+        var pending = _earned - _delivered;
+        var count = (int)Math.Min(pending, _maxStepsPerCall);
+        _delivered += count;
+
+        // Total 由交付步数派生，永远不吃余数——这正是它比「实测累计时间」更适合做积分基准的原因。
+        sample = count > 0 ? CreateSample(_delivered, epoch) : default;
+        return count;
+    }
+
+    /// <inheritdoc />
+    public long AdvanceAll(out TimeSample sample)
+    {
+        if (!TryAccumulate(out var epoch))
+        {
+            sample = default;
+            return 0;
+        }
+
+        var pending = _earned - _delivered;
+        if (pending <= 0)
+        {
+            sample = default;
+            return 0;
+        }
+
+        _delivered += pending;
+        sample = CreateSample(_delivered, epoch);
+        return pending;
+    }
+
+    /// <inheritdoc />
+    public long SkipPendingSteps(long steps)
+    {
+        if (steps <= 0) return 0;
+
+        var pending = _earned - _delivered;
+        if (pending <= 0) return 0;
+
+        var skipped = Math.Min(steps, pending);
+        _delivered += skipped;
+        _skipped += skipped;
+        return skipped;
+    }
+
+    // 取源并推进累加器；返回 false 表示 epoch 已变、基准已重置，本次不交付任何步。
+    private bool TryAccumulate(out long epoch)
+    {
+        var (currentEpoch, now) = ReadCoherentSample();
 
         // 总线 rebase（pause/resume/seek/SetRate）后累计基准失效：欠账按 epoch 丢弃，绝不事后补还。
         // 向后 seek 若照常结算会还出负账，向前 seek 会凭空补出一串从未发生过的步。
         // 暂停也走这条路，于是「暂停期间一步不欠」是构造性的，不需要额外判断。
-        if (epoch != _epoch)
+        if (currentEpoch != _epoch)
         {
-            _epoch = epoch;
+            _epoch = currentEpoch;
             _lastTicks = now;
             _acc = 0;
             _earned = _delivered;
-            sample = default;
-            return 0;
+            epoch = currentEpoch;
+            return false;
         }
 
         var elapsed = now - _lastTicks;
@@ -152,26 +195,13 @@ public sealed class CompensatingTimeSampler : TimeSamplerCore, ICompensatingTime
             _acc %= _stepTicks;
         }
 
-        var pending = _earned - _delivered;
-        if (pending > _maxPendingSteps)
-        {
-            // 顶到上限：宽恕超出部分并计数。不宽恕的话，被挂起过的机器会欠下几百万步，
-            // 而按 MaxStepsPerCall 限速偿还期间消费者要比直接宽恕落后得更久。
-            var forgiven = pending - _maxPendingSteps;
-            _delivered += forgiven;
-            _dropped += forgiven;
-            pending = _maxPendingSteps;
-        }
-
-        var count = (int)Math.Min(pending, _maxStepsPerCall);
-        _delivered += count;
-
-        // Total 由交付步数派生，永远不吃余数——这正是它比「实测累计时间」更适合做积分基准的原因。
-        sample = count > 0
-            ? new TimeSample(_step, TimeSpan.FromTicks(_delivered * _step.Ticks), _delivered, epoch)
-            : default;
-        return count;
+        epoch = currentEpoch;
+        return true;
     }
+
+    // Total 由交付步数派生，永远不吃余数——这正是它比「实测累计时间」更适合做积分基准的原因。
+    private TimeSample CreateSample(long delivered, long epoch)
+        => new(_step, TimeSpan.FromTicks(delivered * _step.Ticks), delivered, epoch);
 
     // epoch 与 ticks 必须来自同一时刻：先读 epoch、再读 ticks、再复核 epoch，两次 epoch 相等才接受。
     // rebase 只让 epoch 变，所以重试到稳定即可；否则夹在两次读之间的 rebase 会把旧 epoch 配上新位置，

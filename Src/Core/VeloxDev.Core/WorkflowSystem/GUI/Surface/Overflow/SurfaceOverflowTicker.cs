@@ -15,4 +15,5 @@ internal sealed class SurfaceOverflowTicker : ITickable
     public void InvokeUpdate(FrameEventArgs e) { }
     public void InvokeLateUpdate(FrameEventArgs e) { }
     public void InvokeFixedUpdate(FrameEventArgs e) => _input.TickOverflowFromFixedUpdate();
+    public void InvokeFixedBatch(FixedBatchEventArgs e) { }
 }

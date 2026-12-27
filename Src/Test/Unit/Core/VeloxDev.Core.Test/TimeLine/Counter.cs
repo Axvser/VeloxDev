@@ -14,4 +14,5 @@ internal sealed class Counter : ITickable
     public void InvokeUpdate(FrameEventArgs e) => Interlocked.Increment(ref Calls);
     public void InvokeLateUpdate(FrameEventArgs e) { }
     public void InvokeFixedUpdate(FrameEventArgs e) => Interlocked.Increment(ref Calls);
+    public void InvokeFixedBatch(FixedBatchEventArgs e) => Interlocked.Increment(ref Calls);
 }

@@ -35,6 +35,11 @@ public class TickManagerBackendTests
             var schedulesBefore = wait.ScheduleCount;
             var callsBefore = Volatile.Read(ref counter.Calls);
 
+            // 手动后端不会自己推进墙钟；睡过已武装的间隔，让下一次唤醒确实到期。
+            var armedInterval = wait.LastInterval;
+            if (armedInterval > TimeSpan.Zero)
+                Thread.Sleep((int)Math.Ceiling(armedInterval.TotalMilliseconds) + 5);
+
             Assert.IsTrue(wait.Fire());
             Assert.IsTrue(
                 WaitUntil(() => Volatile.Read(ref counter.Calls) > callsBefore),

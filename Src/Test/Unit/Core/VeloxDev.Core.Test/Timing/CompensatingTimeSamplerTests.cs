@@ -17,9 +17,9 @@ public class CompensatingTimeSamplerTests
 {
     private static readonly TimeSpan Step = TimeSpan.FromMilliseconds(10);
 
-    /// <summary>A sampler with both bounds lifted, so the pure count invariant is what is being observed.</summary>
+    /// <summary>A sampler with the per-call bound lifted, so the pure count invariant is what is being observed.</summary>
     private static CompensatingTimeSampler Unbounded(FakeTimeSource source)
-        => new(source, Step) { MaxStepsPerCall = int.MaxValue, MaxPendingSteps = int.MaxValue };
+        => new(source, Step) { MaxStepsPerCall = int.MaxValue };
 
     [TestMethod]
     public void DoesNotPushUntilAStepIsOwed()
@@ -115,7 +115,7 @@ public class CompensatingTimeSamplerTests
         Assert.AreEqual(2, sampler.Advance(out _));
         Assert.AreEqual(0, sampler.Advance(out _));
         Assert.AreEqual(0, sampler.PendingSteps);
-        Assert.AreEqual(0, sampler.DroppedSteps, "deferring is not dropping");
+        Assert.AreEqual(0, sampler.SkippedSteps, "deferring is not skipping");
     }
 
     [TestMethod]
@@ -135,25 +135,148 @@ public class CompensatingTimeSamplerTests
     }
 
     [TestMethod]
-    public void PastThePendingBoundTheDebtIsForgivenAndCounted()
+    public void DebtPastTheOldPendingBoundIsRetainedAndRepaid()
     {
         var source = new FakeTimeSource();
-        var sampler = new CompensatingTimeSampler(source, Step) { MaxStepsPerCall = 2, MaxPendingSteps = 10 };
+        var sampler = new CompensatingTimeSampler(source, Step) { MaxStepsPerCall = 2 };
 
-        // 一次欠 50 步，远超上限。不设上限的话：被挂起过的机器会欠下几百万步，而按上限限速偿还期间，
-        // 消费方要比直接宽恕落后得久得多。
+        // 一次欠 50 步：不再有积欠上限，欠账全部保留，按 MaxStepsPerCall 分批偿还。
         source.AdvanceSteps(50, Step);
 
         Assert.AreEqual(2, sampler.Advance(out _));
-        Assert.AreEqual(40, sampler.DroppedSteps, "everything past the bound is forgiven, and counted");
-        Assert.AreEqual(8, sampler.PendingSteps);
+        Assert.AreEqual(48, sampler.PendingSteps, "no step is dropped by the sampler");
+        Assert.AreEqual(50, sampler.EarnedSteps);
+        Assert.AreEqual(2, sampler.DeliveredSteps);
+        Assert.AreEqual(0, sampler.SkippedSteps);
 
         var delivered = 2;
-        while (sampler.Advance(out _) > 0) delivered += 2;
+        int count;
+        while ((count = sampler.Advance(out _)) > 0) delivered += count;
 
-        Assert.AreEqual(10, delivered, "exactly the allowed debt is repaid, and no more");
-        Assert.AreEqual(40, sampler.DroppedSteps);
+        Assert.AreEqual(50, delivered, "every owed step is repaid");
         Assert.AreEqual(0, sampler.PendingSteps);
+        Assert.AreEqual(50, sampler.DeliveredSteps);
+        Assert.AreEqual(0, sampler.SkippedSteps);
+    }
+
+    [TestMethod]
+    public void AdvanceAllDeliversEveryPendingStepInOneCall()
+    {
+        var source = new FakeTimeSource();
+        var sampler = new CompensatingTimeSampler(source, Step) { MaxStepsPerCall = 2 };
+
+        source.AdvanceSteps(75, Step);
+
+        var count = sampler.AdvanceAll(out var sample);
+        Assert.AreEqual(75L, count, "AdvanceAll ignores MaxStepsPerCall and drains all owed steps");
+        Assert.AreEqual(0L, sampler.PendingSteps);
+        Assert.AreEqual(75L, sampler.DeliveredSteps);
+        Assert.AreEqual(75L, sampler.EarnedSteps);
+        Assert.AreEqual(Step, sample.Delta);
+        Assert.AreEqual(TimeSpan.FromTicks(75 * Step.Ticks), sample.Total);
+        Assert.AreEqual(75L, sample.Step);
+        Assert.AreEqual(sampler.Epoch, sample.Epoch);
+
+        Assert.AreEqual(0L, sampler.AdvanceAll(out var empty), "nothing owed delivers nothing");
+        Assert.AreEqual(default(TimeSample), empty);
+    }
+
+    [TestMethod]
+    public void AdvanceAllKeepsTheSubStepRemainder()
+    {
+        var source = new FakeTimeSource();
+        var sampler = new CompensatingTimeSampler(source, Step) { MaxStepsPerCall = 1 };
+
+        source.Advance(TimeSpan.FromMilliseconds(36));
+        Assert.AreEqual(3L, sampler.AdvanceAll(out var sample));
+        Assert.AreEqual(0.6, sampler.AccumulatorFraction, 1e-9, "6 ms of remainder over a 10 ms step");
+        Assert.AreEqual(TimeSpan.FromMilliseconds(30), sample.Total);
+
+        source.Advance(TimeSpan.FromMilliseconds(4));
+        Assert.AreEqual(1L, sampler.AdvanceAll(out var second));
+        Assert.AreEqual(4L, second.Step);
+        Assert.AreEqual(0d, sampler.AccumulatorFraction, 1e-12);
+    }
+
+    [TestMethod]
+    public void AdvanceAllReturnsZeroAfterAnEpochRebase()
+    {
+        var source = new FakeTimeSource();
+        var sampler = new CompensatingTimeSampler(source, Step);
+
+        source.AdvanceSteps(5, Step);
+        sampler.SkipPendingSteps(0);
+        source.Seek(TimeSpan.Zero);
+
+        Assert.AreEqual(0L, sampler.AdvanceAll(out var sample));
+        Assert.AreEqual(default(TimeSample), sample);
+        Assert.AreEqual(0L, sampler.PendingSteps);
+        Assert.AreEqual(0L, sampler.DeliveredSteps);
+    }
+
+    [TestMethod]
+    public void SkipPendingStepsAccountsForDebtWithoutCallbacks()
+    {
+        var source = new FakeTimeSource();
+        var sampler = new CompensatingTimeSampler(source, Step) { MaxStepsPerCall = 2 };
+
+        source.AdvanceSteps(10, Step);
+        Assert.AreEqual(2, sampler.Advance(out var beforeSkip));
+        Assert.AreEqual(8, sampler.PendingSteps);
+        Assert.AreEqual(2, beforeSkip.Step);
+
+        Assert.AreEqual(5L, sampler.SkipPendingSteps(5));
+        Assert.AreEqual(3, sampler.PendingSteps);
+        Assert.AreEqual(7, sampler.DeliveredSteps, "skipped steps advance the delivered count");
+        Assert.AreEqual(5, sampler.SkippedSteps);
+
+        Assert.AreEqual(3L, sampler.SkipPendingSteps(100), "skips clamp to the owed steps");
+        Assert.AreEqual(0, sampler.PendingSteps);
+        Assert.AreEqual(10, sampler.DeliveredSteps);
+        Assert.AreEqual(8, sampler.SkippedSteps);
+
+        Assert.AreEqual(0L, sampler.SkipPendingSteps(5), "nothing left to skip is a no-op");
+        Assert.AreEqual(0L, sampler.SkipPendingSteps(0));
+        Assert.AreEqual(0L, sampler.SkipPendingSteps(-3));
+        Assert.AreEqual(8, sampler.SkippedSteps);
+
+        // 之后交付的步序号接着被跳过的欠账往后走，虚拟总时间按交付计数派生。
+        source.AdvanceSteps(2, Step);
+        Assert.AreEqual(2, sampler.Advance(out var afterSkip));
+        Assert.AreEqual(12, afterSkip.Step);
+        Assert.AreEqual(TimeSpan.FromTicks(12 * Step.Ticks), afterSkip.Total);
+    }
+
+    [TestMethod]
+    public void MetadataReadsExposeTheSamplerAccounting()
+    {
+        var source = new FakeTimeSource();
+        var sampler = new CompensatingTimeSampler(source, Step) { MaxStepsPerCall = 1 };
+
+        var initialEpoch = sampler.Epoch;
+        Assert.AreEqual(0L, sampler.EarnedSteps);
+        Assert.AreEqual(0L, sampler.DeliveredSteps);
+        Assert.AreEqual(0L, sampler.SkippedSteps);
+        Assert.AreEqual(0d, sampler.AccumulatorFraction);
+
+        source.Advance(TimeSpan.FromMilliseconds(26));
+        Assert.AreEqual(1, sampler.Advance(out _));
+        Assert.AreEqual(2L, sampler.EarnedSteps);
+        Assert.AreEqual(1L, sampler.DeliveredSteps);
+        Assert.AreEqual(1L, sampler.PendingSteps);
+        Assert.AreEqual(0.6, sampler.AccumulatorFraction, 1e-9);
+        Assert.AreEqual(initialEpoch, sampler.Epoch);
+
+        source.Pause();
+        source.Resume();
+        Assert.AreEqual(0, sampler.Advance(out _), "a rebase discards the debt instead of paying it");
+        Assert.AreEqual(initialEpoch + 2, sampler.Epoch);
+        Assert.AreEqual(sampler.DeliveredSteps, sampler.EarnedSteps,
+            "the rebase re-anchors earned debt to the delivered count");
+        Assert.AreEqual(0d, sampler.AccumulatorFraction, 1e-12);
+
+        sampler.SkipPendingSteps(1);
+        Assert.AreEqual(0L, sampler.SkippedSteps, "no debt to skip after the rebase reset");
     }
 
     [TestMethod]
@@ -226,7 +349,7 @@ public class CompensatingTimeSamplerTests
         sampler.Reset();
 
         Assert.AreEqual(0, sampler.PendingSteps);
-        Assert.AreEqual(0, sampler.DroppedSteps);
+        Assert.AreEqual(0, sampler.SkippedSteps);
         Assert.AreEqual(0, sampler.Advance(out _), "the step numbering restarts from the new anchor");
         source.AdvanceSteps(1, Step);
         Assert.AreEqual(1, sampler.Advance(out var sample));
@@ -245,13 +368,12 @@ public class CompensatingTimeSamplerTests
     }
 
     [TestMethod]
-    public void BothCapsMustAllowAtLeastOne()
+    public void MaxStepsPerCallMustAllowAtLeastOne()
     {
         var source = new FakeTimeSource();
         var sampler = new CompensatingTimeSampler(source, Step);
 
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => sampler.MaxStepsPerCall = 0);
-        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => sampler.MaxPendingSteps = 0);
     }
 
     [TestMethod]
@@ -266,7 +388,7 @@ public class CompensatingTimeSamplerTests
         // 手驱动的替身证明了算术，这一条证明单位换算没有错：默认源以 Stopwatch 频率计数，而步长是 TimeSpan，
         // 两者一旦弄混就会出现上千倍的偏差，而那在替身上看不出来。
         var source = new TimeSourceCore();
-        var sampler = new CompensatingTimeSampler(source, Step) { MaxStepsPerCall = 1024, MaxPendingSteps = 1024 };
+        var sampler = new CompensatingTimeSampler(source, Step) { MaxStepsPerCall = 1024 };
 
         System.Threading.Thread.Sleep(60);
 
@@ -293,7 +415,6 @@ public class CompensatingTimeSamplerTests
         var sampler = new CompensatingTimeSampler(source, Step)
         {
             MaxStepsPerCall = int.MaxValue,
-            MaxPendingSteps = int.MaxValue,
         };
 
         source.Advance(TimeSpan.FromTicks(Step.Ticks * 3));
