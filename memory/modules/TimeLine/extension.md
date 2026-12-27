@@ -124,7 +124,7 @@
 
 ---
 
-## 三、步骤清单：新增一个 Tick 式行为
+## 三、步骤清单：新增一个 Tick 行为
 
 1. **确认你要的是这条循环**：需要一条与 UI 渲染无关、能独立调速、暂停时不占 CPU 的帧泵。若你要的是「UI 线程上出帧的动画」，用 `TransitionSystem`，别用这里。
 2. **建类，标 `partial`**（不 partial 生成器静默跳过，`Analizer.cs` 的 `IsCandidateClass`）。

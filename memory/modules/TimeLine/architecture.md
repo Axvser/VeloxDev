@@ -13,7 +13,7 @@
 | | 是什么 | 谁在用 | 依据 |
 |---|---|---|---|
 | **A. 事件参数族** | 两个 `EventArgs` 类型（抽象基类 `TimeLineEventArgs` + `FrameEventArgs`），跨模块共用的「回调参数」形状 | `TickManager`（`FrameEventArgs`）；`TransitionSystem` 的 `TransitionEventArgs` 继承本模块基类 | `TimeLineEventArgs.cs`、`FrameEventArgs.cs`、`TransitionSystem/Events/TransitionEventArgs.cs` 的 `TransitionEventArgs : TimeLineEventArgs` |
-| **B. Tick 式帧循环** | 命名 channel、一个活跃帧驱动（内置定时泵或 `ITickFrameDriver`）串行驱动 Update/FixedUpdate/FixedBatch、生命周期钩子、可选排序、统计与帧预算、按 `TickThreadMode` 在宿主上下文或泵线程执行 | Unity 式宿主；Core 内消费者是 `WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` 与溢出 ticker `WorkflowInput.EnsureOverflowTicker` | `TickManager.cs`、`LoopChannel.cs`、`BehaviorWrapper.cs`、`ConfigChangeRequest.cs`、`ObjectPool.cs`、`TickChannelStatistics.cs`、`Interfaces/Tick/ITickFrameDriver.cs`、`Interfaces/Tick/ITickOrder.cs`、`Interfaces/Tick/ITickLifecycle.cs`、`TimeLine/TickThreadMode.cs`、`TimeLine/TickFixedMode.cs`、`TimeLine/FixedBatchEventArgs.cs`、`TreeHelper.cs` 的 `[Tick(channel: nameof(TreeHelper), fps: 10, Weak = true, ThreadMode = TickThreadMode.Background)]` 与 `partial void Update`、`GUI/Surface/Overflow/SurfaceOverflowTicker.cs` |
+| **B. Tick 帧循环** | 命名 channel、一个活跃帧驱动（内置定时泵或 `ITickFrameDriver`）串行驱动 Update/FixedUpdate/FixedBatch、生命周期钩子、可选排序、统计与帧预算、按 `TickThreadMode` 在宿主上下文或泵线程执行 | Unity 式宿主；Core 内消费者是 `WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` 与溢出 ticker `WorkflowInput.EnsureOverflowTicker` | `TickManager.cs`、`LoopChannel.cs`、`BehaviorWrapper.cs`、`ConfigChangeRequest.cs`、`ObjectPool.cs`、`TickChannelStatistics.cs`、`Interfaces/Tick/ITickFrameDriver.cs`、`Interfaces/Tick/ITickOrder.cs`、`Interfaces/Tick/ITickLifecycle.cs`、`TimeLine/TickThreadMode.cs`、`TimeLine/TickFixedMode.cs`、`TimeLine/FixedBatchEventArgs.cs`、`TreeHelper.cs` 的 `[Tick(channel: nameof(TreeHelper), fps: 10, Weak = true, ThreadMode = TickThreadMode.Background)]` 与 `partial void Update`、`GUI/Surface/Overflow/SurfaceOverflowTicker.cs` |
 
 **不解决什么：**
 
@@ -83,7 +83,7 @@
 
 ---
 
-## 四、Tick 式帧循环：一个 channel 是什么
+## 四、Tick 帧循环：一个 channel 是什么
 
 **一个 channel = 一条时间总线 + 一组采样器 + 一个活跃帧驱动（内置泵或宿主驱动）。** 没有全局单例状态，channel 之间完全隔离。
 
