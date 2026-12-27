@@ -85,23 +85,49 @@ export async function start(): Promise<void> {
     };
 
     const refreshAfterStructureChange = async (): Promise<void> => {
+        treeView.reconcileStructure();
         await treeView.sync(treeView.viewW, treeView.viewH);
         await treeView.refresh({ scrollX: treeView.scrollLeft, scrollY: treeView.scrollTop, includeNodes: true, includeLinks: true });
         updateInfo();
     };
 
-    const deleteNode = (node: Any): void => {
-        for (const link of Array.from(tree.links as Iterable<any>)) {
-            if (link.sender?.parent === node || link.receiver?.parent === node) {
-                tree.links.remove(link);
-                treeView.unregisterLink((link as Any).runtimeId);
-            }
+    const deleteLink = async (link: Any): Promise<void> => {
+        if (!link) return;
+        link.getHelper().delete();
+        treeView.clearLinkSelection();
+        await refreshAfterStructureChange();
+    };
+
+    const deleteNode = async (node: Any): Promise<void> => {
+        if (!node) return;
+        node.getHelper().delete();
+        await treeView.clearSelection();
+        await refreshAfterStructureChange();
+    };
+
+    const deleteSelection = async (): Promise<void> => {
+        const hovered = treeView.hoveredLinkId ? treeView.linkModels.get(treeView.hoveredLinkId) : null;
+        if (hovered) { await deleteLink(hovered); return; }
+        const selectedLink = treeView.selectedLinkId ? treeView.linkModels.get(treeView.selectedLinkId) : null;
+        if (selectedLink) { await deleteLink(selectedLink); return; }
+        const nodes = Array.from(treeView.selectedNodeIds)
+            .map(id => treeView.nodeModels.get(id))
+            .filter((node): node is Any => !!node);
+        if (nodes.length === 0) return;
+        const group = tree.selectGroup(nodes);
+        if (group.count === 0) return;
+        group.delete();
+        await treeView.clearSelection();
+        await refreshAfterStructureChange();
+    };
+
+    const historyStep = async (redo: boolean): Promise<void> => {
+        try {
+            await (redo ? tree.redoCommand : tree.undoCommand).execute();
+        } catch {
+            return;
         }
-        for (const slot of node.slots as any[]) treeView.unregisterSlot(slot.runtimeId);
-        tree.nodes.remove(node);
-        treeView.unregisterNode(node.runtimeId);
-        treeView.clearSelection();
-        void refreshAfterStructureChange();
+        await refreshAfterStructureChange();
     };
 
     let infoText = '';
@@ -166,16 +192,11 @@ export async function start(): Promise<void> {
 
     treeView.onLinkContextMenu = (link, event) => {
         treeView.selectLink(link.runtimeId);
-        showMenu(event.clientX, event.clientY, [{ label: 'Delete', danger: true, action: () => {
-            tree.links.remove(link);
-            treeView.unregisterLink(link.runtimeId);
-            treeView.clearLinkSelection();
-            void refreshAfterStructureChange();
-        } }]);
+        showMenu(event.clientX, event.clientY, [{ label: 'Delete', danger: true, action: () => { void deleteLink(link); } }]);
     };
     treeView.onNodeContextMenu = (node, event) => {
         treeView.selectNode(node.runtimeId);
-        showMenu(event.clientX, event.clientY, [{ label: 'Delete', danger: true, action: () => deleteNode(node) }]);
+        showMenu(event.clientX, event.clientY, [{ label: 'Delete', danger: true, action: () => { void deleteNode(node); } }]);
     };
     treeView.onSlotPointerDown = (event, slot) => {
         if (event.button !== 0 || slot.portRole !== 'output') return;
@@ -198,8 +219,9 @@ export async function start(): Promise<void> {
             if (!target || target.portRole !== 'input' || target.parent === source.parent) return;
             const existing = Array.from(tree.links as Iterable<any>).some(l => l.sender === source && l.receiver === target);
             if (existing) return;
-            const link = tree.connect(source, target);
-            treeView.registerLink(link);
+            const helper = tree.getHelper();
+            helper.sendConnection(source);
+            helper.receiveConnection(target);
             void refreshAfterStructureChange();
         };
         window.addEventListener('pointermove', movePreview);
@@ -295,11 +317,16 @@ export async function start(): Promise<void> {
             }).catch(() => undefined);
             return;
         }
-        if ((e.key === 'Delete' || e.key === 'Backspace') && treeView.selectedKind === 'node' && treeView.selectedId) {
-            const target = e.target as HTMLElement | null;
-            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
-            const node = treeView.nodeModels.get(treeView.selectedId);
-            if (node) deleteNode(node);
+        const target = e.target as HTMLElement | null;
+        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+        if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+            const key = e.key.toLowerCase();
+            if (key === 'z') { e.preventDefault(); void historyStep(e.shiftKey); return; }
+            if (key === 'y' && !e.shiftKey) { e.preventDefault(); void historyStep(true); return; }
+        }
+        if (e.key === 'Delete' || e.key === 'Backspace') {
+            e.preventDefault();
+            void deleteSelection();
         }
     };
     const dismissOnClick = (e: MouseEvent): void => {

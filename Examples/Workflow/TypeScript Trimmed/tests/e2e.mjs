@@ -312,6 +312,17 @@ async function runTrimmedTests() {
   check('trimmed link uses white 2px template stroke', linkStyle && linkStyle.width === '2px' && linkStyle.stroke === 'rgba(255, 255, 255, 0.87)', JSON.stringify(linkStyle));
   const layerInfo = await evaluate(`(() => { const content = document.querySelector('.veloxdev-ts-content'); const kids = [...content.children]; const links = document.querySelector('.veloxdev-ts-links-layer'); const nodes = [...content.children].find(el => el !== links && el.classList.contains('veloxdev-ts-layer')); const node = document.querySelector('.veloxdev-ts-node'); const preview = document.querySelector('.veloxdev-ts-link-preview-svg'); return { linksIndex: kids.indexOf(links), nodesIndex: kids.indexOf(nodes), contentZ: getComputedStyle(content).zIndex, linksZ: getComputedStyle(links).zIndex, nodeZ: getComputedStyle(node).zIndex, previewInContent: !!preview }; })()`);
   check('trimmed link layer sits under nodes inside content stacking context', layerInfo.linksIndex < layerInfo.nodesIndex && layerInfo.contentZ === '1' && layerInfo.linksZ === '0' && Number(layerInfo.nodeZ) >= 2, JSON.stringify(layerInfo));
+  const linkMid = await evaluate(`(() => { const el = document.querySelector('.veloxdev-ts-links-layer .veloxdev-ts-link-hit'); const p = el.getPointAtLength(el.getTotalLength() / 2); const m = el.getScreenCTM(); return { x: p.x * m.a + p.y * m.c + m.e, y: p.x * m.b + p.y * m.d + m.f }; })()`);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: linkMid.x, y: linkMid.y, button: 'none', buttons: 0 });
+  await sleep(200);
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 });
+  await sleep(600);
+  check('trimmed hover Delete removes only the link', await evaluate(`document.querySelectorAll('.veloxdev-ts-links-layer .veloxdev-ts-link-hit').length === 0 && document.querySelectorAll('.veloxdev-ts-node').length === 4`));
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: 2 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: 2 });
+  await sleep(600);
+  check('trimmed Ctrl+Z restores deleted link', await evaluate(`document.querySelectorAll('.veloxdev-ts-links-layer .veloxdev-ts-link-hit').length === 1`));
   const linkRect = await evaluate(`(() => { const el = document.querySelector('.veloxdev-ts-links-layer .veloxdev-ts-link-hit'); const r = el.getBoundingClientRect(); return { x: r.left + r.width/2, y: r.top + r.height/2 }; })()`);
   await evaluate(`document.querySelector('.veloxdev-ts-links-layer .veloxdev-ts-link-hit').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: ${linkRect.x}, clientY: ${linkRect.y} }))`);
   await waitFor(`!!document.querySelector('.veloxdev-ts-context-menu')`, 3000, 'trimmed link context menu');

@@ -7,6 +7,7 @@ const template = await loadViewTemplate(
 
 export class WorkflowLinkView extends LinkViewBase {
     onSelect: ((link: any) => void) | null = null;
+    onHover: ((link: any, hovered: boolean) => void) | null = null;
     onContextMenu: ((link: any, event: MouseEvent) => void) | null = null;
     private path: SVGPathElement | null = null;
     private hit: SVGPathElement | null = null;
@@ -26,6 +27,14 @@ export class WorkflowLinkView extends LinkViewBase {
             e.stopPropagation();
             const model = (this as any).model;
             if (model) this.onContextMenu?.(model, e);
+        });
+        this.hit!.addEventListener('pointerenter', () => {
+            const model = (this as any).model;
+            if (model) this.onHover?.(model, true);
+        });
+        this.hit!.addEventListener('pointerleave', () => {
+            const model = (this as any).model;
+            if (model) this.onHover?.(model, false);
         });
         return svg as unknown as HTMLElement;
     }

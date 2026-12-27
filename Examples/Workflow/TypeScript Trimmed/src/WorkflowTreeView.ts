@@ -29,6 +29,7 @@ export class WorkflowTreeView extends SurfaceViewBase {
     readonly linkModels = new Map<string, Any>();
     readonly selectedNodeIds = new Set<string>();
     selectedLinkId: string | null = null;
+    hoveredLinkId: string | null = null;
     readonly nodeGeo = new Map<string, { left: number; top: number; width: number; height: number; color: string }>();
     selectedKind: 'node' | 'link' | null = null;
     selectedId: string | null = null;
@@ -209,6 +210,10 @@ export class WorkflowTreeView extends SurfaceViewBase {
         const view = this.selector.createLinkView();
         (view as Any).setModel(link);
         view.onSelect = target => this.select('link', target.runtimeId);
+        view.onHover = (target, hovered) => {
+            if (hovered) this.hoveredLinkId = target.runtimeId;
+            else if (this.hoveredLinkId === target.runtimeId) this.hoveredLinkId = null;
+        };
         view.onContextMenu = (target, event) => this.onLinkContextMenu?.(target, event);
         (view as Any).mount(this.linksEl);
         this.linkViews.set(link.runtimeId, view);
@@ -221,6 +226,44 @@ export class WorkflowTreeView extends SurfaceViewBase {
         (view as Any).unmount();
         this.linkViews.delete(linkId);
         this.linkModels.delete(linkId);
+        if (this.hoveredLinkId === linkId) this.hoveredLinkId = null;
+        if (this.selectedLinkId === linkId) this.selectedLinkId = null;
+    }
+
+    /** Mirrors helper-driven model changes (create/delete/undo/redo) into the registered DOM views. */
+    reconcileStructure(): void {
+        const tree = (this as Any).tree;
+        if (!tree) return;
+        const liveNodes = new Set<string>();
+        const liveSlots = new Set<string>();
+        for (const node of tree.nodes as Iterable<Any>) {
+            liveNodes.add(node.runtimeId);
+            if (!this.nodeViews.has(node.runtimeId)) this.registerNode(node, null);
+            for (const slot of node.slots as Iterable<Any>) {
+                liveSlots.add(slot.runtimeId);
+                if (!this.slotViews.has(slot.runtimeId)) this.registerSlot(slot);
+            }
+        }
+        for (const id of Array.from(this.nodeViews.keys())) {
+            if (!liveNodes.has(id)) this.unregisterNode(id);
+        }
+        for (const id of Array.from(this.slotViews.keys())) {
+            if (!liveSlots.has(id)) this.unregisterSlot(id);
+        }
+        const liveLinks = new Set<string>();
+        for (const link of tree.links as Iterable<Any>) {
+            liveLinks.add(link.runtimeId);
+            if (!this.linkViews.has(link.runtimeId)) this.registerLink(link);
+        }
+        for (const id of Array.from(this.linkViews.keys())) {
+            if (!liveLinks.has(id)) this.unregisterLink(id);
+        }
+        if (this.hoveredLinkId && !liveLinks.has(this.hoveredLinkId)) this.hoveredLinkId = null;
+        if (this.selectedLinkId && !liveLinks.has(this.selectedLinkId)) this.selectedLinkId = null;
+        for (const id of Array.from(this.selectedNodeIds)) {
+            if (!liveNodes.has(id)) this.selectedNodeIds.delete(id);
+        }
+        this.syncSelection();
     }
 
     select(kind: 'node' | 'link', id: string): void {
@@ -370,7 +413,7 @@ export class WorkflowTreeView extends SurfaceViewBase {
         for (const view of this.linkViews.values()) (view as Any).unmount();
         this.nodeViews.clear(); this.slotViews.clear(); this.linkViews.clear();
         this.nodeModels.clear(); this.slotModels.clear(); this.linkModels.clear();
-        this.nodeGeo.clear(); this.selectedNodeIds.clear(); this.selectedLinkId = null;
+        this.nodeGeo.clear(); this.selectedNodeIds.clear(); this.selectedLinkId = null; this.hoveredLinkId = null;
     }
 
     dispose(): void {
