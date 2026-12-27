@@ -8,9 +8,23 @@ namespace VeloxDev.TransitionSystem
     {
         /// <inheritdoc />
         protected override FramePacerCore? CreateFramePacer(object target, IThreadAffinity affinity)
-            => affinity.ThreadFor(target).TryGet<DispatcherQueue>(out var queue)
-                ? new DispatcherQueueFramePacer(queue)
-                : null;
+        {
+            if (!affinity.ThreadFor(target).TryGet<DispatcherQueue>(out var queue)) return null;
+
+            if (WinUiHostFrameDriver.IsRenderHostActive(queue))
+            {
+                try
+                {
+                    return new HostFramePacer(new WinUiHostFrameDriver(queue));
+                }
+                catch (Exception)
+                {
+                    // 渲染驱动挂接失败时退回定时 pacer，避免循环停在没有帧源的等待上。
+                }
+            }
+
+            return new DispatcherQueueFramePacer(queue);
+        }
 
         // 到点由 Core 的共享高分辨率调度器负责，这里只把续体投回 DispatcherQueue。
         private sealed class DispatcherQueueFramePacer : DispatchedFramePacer

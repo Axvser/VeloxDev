@@ -12,7 +12,8 @@
 |---|---|---|
 | `TPriorityCore` | `DispatcherQueuePriority`（`TransitionScheduler.cs` 的 `TransitionScheduler<TTarget>`、`TransitionEffect.cs`、`Interpolator.cs`、`Transition.cs`） | WinUI 有队列优先级 |
 | `UIThreadInspector` | `ThreadFor` 经 `QueueFor(target)`；`IsCurrentThread` 用 `HasThreadAccess`；`InternalPriority = Normal`；`PostCore` 用 `TryEnqueue` 并把结果写进 `Lifetime`（`UIThreadInspector.cs`） | 没有全局 UI 队列，见 §二.1 |
-| `TransitionInterpreter` | `CreateFramePacer` 建私有 `DispatcherQueueFramePacer : DispatchedFramePacer`（`TransitionInterpreter.cs`） | 把续体投回 `DispatcherQueue`，见 §二.2 |
+| `TransitionInterpreter` | `CreateFramePacer`：`Application.Current` 非空时建 `HostFramePacer(new WinUiHostFrameDriver(queue))`，否则建私有 `DispatcherQueueFramePacer : DispatchedFramePacer`（`TransitionInterpreter.cs`） | 把续体投回 `DispatcherQueue` 或渲染帧，见 §二.2 |
+| `WinUiHostFrameDriver` | 公开 sealed `ITickFrameDriver`，订阅 `CompositionTarget.Rendering`（`EventHandler<object>`）；缓存处理器与退订处理器、`Detach` 幂等（`WinUiHostFrameDriver.cs`） | — |
 | `Interpolator` | 静态构造注册采样器 + `CreateScheduler` 判 `ITransitionEffect<DispatcherQueuePriority>` 后 `FindOrCreate`（`Interpolator.cs`） | 契约要求 |
 | `TransitionEffect` | `Priority = DispatcherQueuePriority.High`（`TransitionEffect.cs`） | 队列优先级没有 `Render` 档，见 §二.3 |
 | `Transition<T>` / `State` | 泛型 `Property<TValue>` + 显式重载 / 空壳 | 同其余家 |
@@ -31,7 +32,9 @@ WinUI 没有「应用的 DispatcherQueue」全局句柄（`UIThreadInspector.cs`
 
 ### 2.2 pacer
 
-`CreateFramePacer` 用 `affinity.ThreadFor(target).TryGet<DispatcherQueue>(out var queue)`，拿到才建 `DispatcherQueueFramePacer`（`TransitionInterpreter.cs`）。`DispatcherQueueFramePacer` 只实现 `TryPost`：缓存一个 `DispatcherQueueHandler`、把动作放进字段，再 `queue.TryEnqueue(DispatcherQueuePriority.Normal, handler)`，返回值即入队是否被接受。等待由 Core 的 `DispatchedFramePacer` 负责，不拥有平台定时器。
+`CreateFramePacer` 用 `affinity.ThreadFor(target).TryGet<DispatcherQueue>(out var queue)`，拿到才继续。`WinUiHostFrameDriver.IsRenderHostActive(queue)` 在队列线程访问且 `Application.Current != null` 时为真，此时返回 `new HostFramePacer(new WinUiHostFrameDriver(queue))`，挂接抛异常时退回定时 pacer；其余情况建 `DispatcherQueueFramePacer`（`TransitionInterpreter.cs`）。`DispatcherQueueFramePacer` 只实现 `TryPost`：缓存一个 `DispatcherQueueHandler`、把动作放进字段，再 `queue.TryEnqueue(DispatcherQueuePriority.Normal, handler)`，返回值即入队是否被接受。等待由 Core 的 `DispatchedFramePacer` 负责，不拥有平台定时器。
+
+`WinUiHostFrameDriver` 订阅 `CompositionTarget.Rendering`（`EventHandler<object>`），每次 `Attach` 缓存一个事件处理器与一个退订处理器；`Attach` 要求队列线程且未挂接，否则抛 `InvalidOperationException`；`Detach` 幂等、先清回调，非队列线程时经 `TryEnqueue` 退订，队列拒绝即按已关闭处理。公开驱动可直接交给 `TickManager.SetFrameDriver(driver)`。WinUI 桌面 `Window.Current` 恒返回 null（`Microsoft.WinUI.xml` 的 `P:Microsoft.UI.Xaml.Window.Current` 注明「Desktop apps always return null」），活动宿主检测只能看 `Application.Current`。
 
 ### 2.3 `DispatcherQueuePriority` 没有 `Render` 档
 
