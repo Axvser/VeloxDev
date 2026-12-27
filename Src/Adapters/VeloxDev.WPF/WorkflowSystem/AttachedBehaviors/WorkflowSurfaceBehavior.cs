@@ -515,7 +515,12 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
     {
         if (sender is UserControl control && control.GetValue(StateProperty) is SurfaceState state)
         {
+            var wasPanning = state.IsPanning;
             state.IsPanning = false;
+            if (wasPanning)
+            {
+                ClearPanPrefetch(control.DataContext as ITreeComponent);
+            }
             // 树 VM 活得比表面久：离树就摘掉挂在树 helper 上、捕获了 host 的菜单订阅；Loaded 时 Refresh 会重新接上。
             UnsubscribeMenu(state);
         }
@@ -1345,6 +1350,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         if (state.IsPanning)
         {
             state.IsPanning = false;
+            ClearPanPrefetch(host.DataContext as ITreeComponent);
             Mouse.Capture(null);
             e.Handled = true;
             return;
@@ -1391,6 +1397,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         if (e.LeftButton != MouseButtonState.Pressed)
         {
             state.IsPanning = false;
+            ClearPanPrefetch(viewModel);
             if (Mouse.Captured is not null)
             {
                 Mouse.Capture(null);
@@ -1435,8 +1442,25 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         state.ScrollViewer.ScrollToVerticalOffset(appliedOffsetY);
         state.PanStart = current;
         state.PanStartOffset = new Vector(appliedOffsetX, appliedOffsetY);
+        viewModel.PrepareVirtualizePanPrefetch(
+            appliedOffsetX, appliedOffsetY,
+            state.ScrollViewer.ViewportWidth, state.ScrollViewer.ViewportHeight);
         UpdateVisibleRegion(host, state);
         e.Handled = true;
+    }
+
+    private static void ClearPanPrefetch(ITreeComponent? viewModel)
+    {
+        if (viewModel is null)
+        {
+            return;
+        }
+
+        var viewport = viewModel.GetHelper().Viewport;
+        if (!viewport.IsEmpty)
+        {
+            viewModel.ClearVirtualizePrefetch(viewport);
+        }
     }
 
     private static void ApplyLayout(UserControl host, SurfaceState state, bool pushSurfaceMetrics = true)

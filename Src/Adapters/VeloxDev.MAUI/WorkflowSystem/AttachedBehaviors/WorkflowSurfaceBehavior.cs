@@ -936,6 +936,7 @@ public sealed class WorkflowSurfaceBehavior
 
         UnhookZoom(state);
         EndPanCancellation(state);
+        ClearPanPrefetch(state);
     }
 
     // 一次平移序列收尾：取消并释放这一个 CTS（不是每帧换一个），并让还在飞的帧失效。
@@ -1949,6 +1950,7 @@ public sealed class WorkflowSurfaceBehavior
                 case GestureStatus.Completed:
                     {
                         EndPanCancellation(state);
+                        ClearPanPrefetch(state);
                         state.PanGestureActive = false;
                         state.PanPrevented = false;
                         state.PanAccumulatedX = state.ScrollViewer.ScrollX;
@@ -2179,6 +2181,7 @@ public sealed class WorkflowSurfaceBehavior
         state.PointerPanActive = false;
         state.PanGestureActive = false;
         EndPanCancellation(state);
+        ClearPanPrefetch(state);
 
         if (state.ScrollViewer is not null)
         {
@@ -2357,7 +2360,28 @@ public sealed class WorkflowSurfaceBehavior
 
         if (frameId == state.PanFrameId && !ct.IsCancellationRequested)
         {
+            var (scrollX, scrollY) = ActualScroll(state);
+            var viewportWidth = state.ScrollViewer.Width;
+            var viewportHeight = state.ScrollViewer.Height;
+            if (IsUsableViewport(scrollX, scrollY, viewportWidth, viewportHeight))
+            {
+                viewModel.PrepareVirtualizePanPrefetch(scrollX, scrollY, viewportWidth, viewportHeight);
+            }
             UpdateVisibleRegion(host, state);
+        }
+    }
+
+    private static void ClearPanPrefetch(SurfaceState state)
+    {
+        if (state.Host is not { } host || ResolveTreeViewModel(host, state) is not { } tree)
+        {
+            return;
+        }
+
+        var viewport = tree.GetHelper().Viewport;
+        if (!viewport.IsEmpty)
+        {
+            tree.ClearVirtualizePrefetch(viewport);
         }
     }
 

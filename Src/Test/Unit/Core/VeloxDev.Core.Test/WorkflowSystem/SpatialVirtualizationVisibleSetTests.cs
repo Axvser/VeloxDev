@@ -121,6 +121,48 @@ public sealed class SpatialVirtualizationVisibleSetTests
     }
 
     [TestMethod]
+    public void PanPrefetchTargetShiftsHalfViewportInMovedDirections()
+    {
+        var current = new Viewport(100d, 50d, 400d, 200d);
+
+        var right = WorkflowSurfaceMath.PanPrefetchViewport(current, new Viewport(80d, 50d, 400d, 200d));
+        Assert.AreEqual(300d, right.Horizontal, 1e-9);
+        Assert.AreEqual(50d, right.Vertical, 1e-9);
+        Assert.AreEqual(400d, right.Width, 1e-9);
+        Assert.AreEqual(200d, right.Height, 1e-9);
+
+        var diagonal = WorkflowSurfaceMath.PanPrefetchViewport(current, new Viewport(120d, 80d, 400d, 200d));
+        Assert.AreEqual(-100d, diagonal.Horizontal, 1e-9);
+        Assert.AreEqual(-50d, diagonal.Vertical, 1e-9);
+
+        var belowThreshold = WorkflowSurfaceMath.PanPrefetchViewport(current, new Viewport(99.8d, 49.8d, 400d, 200d));
+        Assert.AreEqual(current, belowThreshold);
+    }
+
+    [TestMethod]
+    public void PrepareVirtualizePanPrefetchAddsAheadAndClearReleasesIt()
+    {
+        var tree = Isolated(150d, 300d, 430d, 800d);
+        tree.SetVirtualizePrefetch(0d);
+        tree.GetHelper().Viewport = new Viewport(0d, 0d, 250d, 100d);
+
+        tree.PrepareVirtualizePanPrefetch(100d, 0d, 250d, 100d);
+        var current = new Viewport(100d, 0d, 250d, 100d);
+        tree.Virtualize(current);
+        var prefetched = Snapshot(tree);
+        CollectionAssert.Contains(prefetched, tree.Nodes[0]);
+        CollectionAssert.Contains(prefetched, tree.Nodes[1]);
+        CollectionAssert.Contains(prefetched, tree.Nodes[2], "the pan lookahead pulls in the node ahead of the viewport");
+        Assert.IsFalse(prefetched.Contains(tree.Nodes[3]));
+
+        tree.ClearVirtualizePrefetch(current);
+        var cleared = Snapshot(tree);
+        CollectionAssert.Contains(cleared, tree.Nodes[0]);
+        CollectionAssert.Contains(cleared, tree.Nodes[1]);
+        Assert.IsFalse(cleared.Contains(tree.Nodes[2]), "clearing the pan target releases the ahead node");
+    }
+
+    [TestMethod]
     public async Task AConcurrentPrefetchTargetIsAppliedAfterTheActivePass()
     {
         var tree = Isolated(0d, 3000d, 6000d);

@@ -944,7 +944,12 @@ public static class WorkflowSurfaceBehavior
         {
             state.ZoomPin = null;
             state.ZoomPinTimer?.Stop();
+            var wasPanning = state.IsPanning;
             state.IsPanning = false;
+            if (wasPanning)
+            {
+                ClearPanPrefetch(state);
+            }
         }
     }
 
@@ -1787,6 +1792,7 @@ public static class WorkflowSurfaceBehavior
         if (e.LeftButton != MouseButtonState.Pressed)
         {
             state.IsPanning = false;
+            ClearPanPrefetch(state);
             host.ReleaseMouseCapture();
             return;
         }
@@ -1836,6 +1842,8 @@ public static class WorkflowSurfaceBehavior
         state.PanStartHorizontal = appliedHorizontal;
         state.PanStartVertical = appliedVertical;
 
+        tree.PrepareVirtualizePanPrefetch(
+            appliedHorizontal, appliedVertical, viewer.ViewportWidth, viewer.ViewportHeight);
         UpdateViewport(state, appliedHorizontal, appliedVertical);
         UpdateOverlays(state);
         e.Handled = true;
@@ -1857,6 +1865,7 @@ public static class WorkflowSurfaceBehavior
         if (state.IsPanning)
         {
             state.IsPanning = false;
+            ClearPanPrefetch(state);
             host.ReleaseMouseCapture();
             e.Handled = true;
             return;
@@ -1896,12 +1905,32 @@ public static class WorkflowSurfaceBehavior
     {
         if (sender is FrameworkElement host && States.TryGetValue(host, out var state))
         {
+            var wasPanning = state.IsPanning;
             state.IsPanning = false;
+            if (wasPanning)
+            {
+                ClearPanPrefetch(state);
+            }
             if (state.Tree is { } tree && tree.VirtualLink.IsVisible
                 && tree.ResetVirtualLinkCommand.CanExecute(null))
             {
                 tree.ResetVirtualLinkCommand.Execute(null);
             }
+        }
+
+    }
+
+    private static void ClearPanPrefetch(SurfaceState state)
+    {
+        if (state.Tree is not { } tree)
+        {
+            return;
+        }
+
+        var viewport = tree.GetHelper().Viewport;
+        if (!viewport.IsEmpty)
+        {
+            tree.ClearVirtualizePrefetch(viewport);
         }
     }
 

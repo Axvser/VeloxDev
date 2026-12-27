@@ -534,7 +534,12 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
     {
         if (sender is UserControl control && control.GetValue(StateProperty) is SurfaceState state)
         {
+            var wasPanning = state.IsPanning;
             state.IsPanning = false;
+            if (wasPanning)
+            {
+                ClearPanPrefetch(control.DataContext as ITreeComponent);
+            }
         }
     }
 
@@ -1479,6 +1484,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         if (state.IsPanning)
         {
             state.IsPanning = false;
+            ClearPanPrefetch(host.DataContext as ITreeComponent);
             e.Handled = true;
             return;
         }
@@ -1583,6 +1589,7 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         if (!IsPanStillActive(host, e))
         {
             state.IsPanning = false;
+            ClearPanPrefetch(viewModel);
             state.PointerPressSource?.ReleasePointerCaptures();
             return;
         }
@@ -1623,8 +1630,26 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
         RequestScroll(state, appliedOffsetX, appliedOffsetY);
         state.PanStart = current;
         state.PanStartOffset = new Windows.Foundation.Point(appliedOffsetX, appliedOffsetY);
+        var viewportWidth = state.ScrollViewer.ViewportWidth;
+        var viewportHeight = state.ScrollViewer.ViewportHeight;
+        viewModel.PrepareVirtualizePanPrefetch(appliedOffsetX, appliedOffsetY, viewportWidth, viewportHeight);
+        VirtualizeAtScroll(viewModel, appliedOffsetX, appliedOffsetY, viewportWidth, viewportHeight);
         UpdateVisibleRegion(host, state);
         e.Handled = true;
+    }
+
+    private static void ClearPanPrefetch(ITreeComponent? viewModel)
+    {
+        if (viewModel is null)
+        {
+            return;
+        }
+
+        var viewport = viewModel.GetHelper().Viewport;
+        if (!viewport.IsEmpty)
+        {
+            viewModel.ClearVirtualizePrefetch(viewport);
+        }
     }
 
     // 当前逻辑上的滚动位置：有在途请求时取目标，否则取 ScrollViewer 实际值。
@@ -1869,11 +1894,18 @@ public sealed class WorkflowSurfaceBehavior : DependencyObject
     {
         var layout = viewModel.Layout;
         var helper = viewModel.GetHelper();
-        helper.Viewport = new Viewport(
+        var next = new Viewport(
             WorkflowSurfaceMath.ToCanvasLocal(scrollX, layout.ActualOffset.Horizontal),
             WorkflowSurfaceMath.ToCanvasLocal(scrollY, layout.ActualOffset.Vertical),
             viewportW, viewportH);
-        helper.Virtualize(helper.Viewport);
+        if (helper.Viewport.Equals(next))
+        {
+            helper.Virtualize(next);
+        }
+        else
+        {
+            helper.Viewport = next;
+        }
     }
 
     private const string RulerOverlayPartName = "PART_RulerOverlay";

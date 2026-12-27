@@ -1286,12 +1286,20 @@ window.veloxdevWorkflow = ((): VeloxWorkflowApi => {
             state.panState = { lastX: e.clientX, lastY: e.clientY };
             scrollerEl.style.cursor = 'grabbing';
             beginSurfaceCapture(scrollerEl, null);
+            const panRef = state.dotnetRef;
+            if (panRef) {
+                try { panRef.invokeMethodAsync('OnSurfacePanBegin').catch(function () { }); } catch (_) { }
+            }
         }
 
         function endPan(): void {
             if (state.panState) {
                 scrollerEl.style.cursor = '';
                 state.panState = null;
+                const panRef = state.dotnetRef;
+                if (panRef) {
+                    try { panRef.invokeMethodAsync('OnSurfacePanEnd').catch(function () { }); } catch (_) { }
+                }
             }
             endSurfaceCapture(scrollerEl);
         }

@@ -400,6 +400,70 @@ public static class WorkflowSpatialEx
     }
 
     /// <summary>
+    /// Sets a prefetch target without running a pass; the next virtualization pass includes it.
+    /// </summary>
+    /// <remarks>
+    /// Used for continuous canvas pan updates where the caller updates the authoritative viewport immediately
+    /// afterwards. The target stays active until <see cref="ClearVirtualizePrefetch"/> is called.
+    /// </remarks>
+    /// <param name="tree">The tree whose next pass should also cover the target.</param>
+    /// <param name="targetViewport">The viewport to pre-materialize; an empty viewport clears the target.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="tree"/> is <see langword="null"/>.</exception>
+    public static void SetVirtualizePrefetchTarget(this ITreeComponent tree, Viewport targetViewport)
+    {
+        if (tree is null)
+            throw new ArgumentNullException(nameof(tree));
+
+        if (!HasSpatialMap(tree))
+            return;
+
+        var state = PrefetchStates.GetValue(tree, static _ => new VirtualizationPrefetchState());
+        state.SetTarget(targetViewport);
+    }
+
+    /// <summary>
+    /// Updates the prefetch target for a canvas pan from the current scroll position and visible size.
+    /// </summary>
+    /// <remarks>
+    /// The target is the current viewport shifted along the movement direction by
+    /// <see cref="WorkflowSurfaceMath.PanPrefetchAheadFraction"/> of the viewport size. Call this before pushing
+    /// the new viewport so the resulting pass covers both; no pass runs here.
+    /// </remarks>
+    /// <param name="tree">The tree whose pan prefetch target is updated.</param>
+    /// <param name="scrollX">The new horizontal scroll offset.</param>
+    /// <param name="scrollY">The new vertical scroll offset.</param>
+    /// <param name="viewportWidth">The visible viewport width.</param>
+    /// <param name="viewportHeight">The visible viewport height.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="tree"/> is <see langword="null"/>.</exception>
+    public static void PrepareVirtualizePanPrefetch(
+        this ITreeComponent tree,
+        double scrollX,
+        double scrollY,
+        double viewportWidth,
+        double viewportHeight)
+    {
+        if (tree is null)
+            throw new ArgumentNullException(nameof(tree));
+
+        if (!HasSpatialMap(tree)
+            || !IsFinite(scrollX) || !IsFinite(scrollY)
+            || !IsFinite(viewportWidth) || !IsFinite(viewportHeight)
+            || viewportWidth <= 0d || viewportHeight <= 0d)
+        {
+            return;
+        }
+
+        var layout = tree.Layout;
+        var current = new Viewport(
+            WorkflowSurfaceMath.ToCanvasLocal(scrollX, layout.ActualOffset.Horizontal),
+            WorkflowSurfaceMath.ToCanvasLocal(scrollY, layout.ActualOffset.Vertical),
+            viewportWidth,
+            viewportHeight);
+        var state = PrefetchStates.GetValue(tree, static _ => new VirtualizationPrefetchState());
+        state.SetTarget(WorkflowSurfaceMath.PanPrefetchViewport(current, tree.GetHelper().Viewport));
+    }
+
+    /// <summary>
     /// Clears the prefetch target and runs a pass for <paramref name="baseViewport"/> synchronously.
     /// </summary>
     /// <param name="tree">The tree whose prefetch target is cleared.</param>
@@ -419,6 +483,9 @@ public static class WorkflowSpatialEx
 
     private static bool HasSpatialMap(ITreeComponent tree)
         => SpatialManagers.TryGetValue(tree, out _) && Observables.TryGetValue(tree, out _);
+
+    private static bool IsFinite(double value)
+        => !double.IsNaN(value) && !double.IsInfinity(value);
 
     private static Viewport Expand(
         Viewport viewport,

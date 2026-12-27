@@ -54,6 +54,56 @@ public static class WorkflowSurfaceMath
     public static Offset ToScroll(double localX, double localY, CanvasLayout layout)
         => new(localX + layout.ActualOffset.Horizontal, localY + layout.ActualOffset.Vertical);
 
+    /// <summary>Fraction of the viewport size used as directional prefetch lookahead during canvas pan.</summary>
+    public const double PanPrefetchAheadFraction = 0.5d;
+
+    private const double PanPrefetchDirectionEpsilon = 0.5d;
+
+    /// <summary>
+    /// Returns the directional prefetch target for a canvas pan: <paramref name="current"/> shifted by
+    /// <see cref="PanPrefetchAheadFraction"/> of its size along every axis that moved.
+    /// </summary>
+    /// <param name="current">The viewport currently displayed by the surface.</param>
+    /// <param name="deltaX">Horizontal viewport movement since the previous pan step.</param>
+    /// <param name="deltaY">Vertical viewport movement since the previous pan step.</param>
+    /// <returns>
+    /// The viewport to pre-materialize, or <paramref name="current"/> when neither axis moved enough to give a
+    /// direction.
+    /// </returns>
+    public static Viewport PanPrefetchViewport(Viewport current, double deltaX, double deltaY)
+    {
+        if (current.IsEmpty)
+            return default;
+
+        var shiftX = Math.Abs(deltaX) < PanPrefetchDirectionEpsilon
+            ? 0d
+            : Math.Sign(deltaX) * current.Width * PanPrefetchAheadFraction;
+        var shiftY = Math.Abs(deltaY) < PanPrefetchDirectionEpsilon
+            ? 0d
+            : Math.Sign(deltaY) * current.Height * PanPrefetchAheadFraction;
+
+        return shiftX == 0d && shiftY == 0d
+            ? current
+            : new Viewport(current.Horizontal + shiftX, current.Vertical + shiftY, current.Width, current.Height);
+    }
+
+    /// <summary>
+    /// Returns the directional prefetch target for a canvas pan from the previous and current viewports.
+    /// </summary>
+    /// <param name="current">The viewport currently displayed by the surface.</param>
+    /// <param name="previous">The previously displayed viewport, or an empty viewport when unknown.</param>
+    /// <returns>The viewport to pre-materialize in the direction of movement.</returns>
+    public static Viewport PanPrefetchViewport(Viewport current, Viewport previous)
+    {
+        if (current.IsEmpty || previous.IsEmpty)
+            return current;
+
+        return PanPrefetchViewport(
+            current,
+            current.Horizontal - previous.Horizontal,
+            current.Vertical - previous.Vertical);
+    }
+
     /// <summary>Below this, a coordinate is the scroll viewer reporting "has not moved" rather than a position.</summary>
     private const double ViewportRestoreEpsilon = 0.5;
 

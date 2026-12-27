@@ -88,16 +88,19 @@ public class TreeHelperTickTests
     [TestMethod]
     public void VirtualizingHelperInstallsItsPrefetchRangeWithTheMap()
     {
+        Assert.AreEqual(200d, TreeHelper<TreeDefaultViewModel>.DefaultCellSize);
+        Assert.AreEqual(400d, TreeHelper<TreeDefaultViewModel>.DefaultPrefetchRange);
+
         var defaultTree = new TreeDefaultViewModel();
         var defaultNode = new NodeDefaultViewModel
         {
             Parent = defaultTree,
-            Anchor = new Anchor(270d, 0d, 0),
+            Anchor = new Anchor(600d, 0d, 0),
             Size = new Size { Width = 40d, Height = 40d },
         };
         defaultTree.Nodes.Add(defaultNode);
 
-        var defaulted = new TreeHelper<TreeDefaultViewModel>(cellSize: 100d);
+        var defaulted = new TreeHelper<TreeDefaultViewModel>(cellSize: TreeHelper<TreeDefaultViewModel>.DefaultCellSize);
         defaultTree.SetHelper(defaulted);
         try
         {
@@ -114,12 +117,12 @@ public class TreeHelperTickTests
         var exactNode = new NodeDefaultViewModel
         {
             Parent = exactTree,
-            Anchor = new Anchor(270d, 0d, 0),
+            Anchor = new Anchor(600d, 0d, 0),
             Size = new Size { Width = 40d, Height = 40d },
         };
         exactTree.Nodes.Add(exactNode);
 
-        var bounded = new TreeHelper<TreeDefaultViewModel>(cellSize: 100d, prefetchRange: 0d);
+        var bounded = new TreeHelper<TreeDefaultViewModel>(cellSize: TreeHelper<TreeDefaultViewModel>.DefaultCellSize, prefetchRange: 0d);
         exactTree.SetHelper(bounded);
         try
         {

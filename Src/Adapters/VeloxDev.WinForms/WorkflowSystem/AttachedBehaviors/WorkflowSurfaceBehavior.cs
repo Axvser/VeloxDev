@@ -2216,6 +2216,20 @@ public sealed class WorkflowSurfaceBehavior
         state.PressHandle = null;
     }
 
+    private static void ClearPanPrefetch(SurfaceState state)
+    {
+        if (state.Tree is not { } tree)
+        {
+            return;
+        }
+
+        var viewport = tree.GetHelper().Viewport;
+        if (!viewport.IsEmpty)
+        {
+            tree.ClearVirtualizePrefetch(viewport);
+        }
+    }
+
     private static object? GetRequired(VisualElement element, DependencyProperty property)
     {
         if (element is null) throw new ArgumentNullException(nameof(element));
@@ -2772,6 +2786,11 @@ public sealed class WorkflowSurfaceBehavior
             viewer.VerticalOffset = (float)appliedY;
             PanStart = PointerPosition;
             PanStartScroll = new DrawingPointF((float)appliedX, (float)appliedY);
+            if (Tree is { } tree)
+            {
+                tree.PrepareVirtualizePanPrefetch(
+                    appliedX, appliedY, viewer.ViewportWidth, viewer.ViewportHeight);
+            }
             UpdateVisibleRegion(this);
         }
 
@@ -2781,6 +2800,10 @@ public sealed class WorkflowSurfaceBehavior
             // 之前抹掉 _capture，滚动条等拖动控件收不到 Released，拇指停在拖动高亮上。
             var wasPanning = Panning;
             Panning = false;
+            if (wasPanning)
+            {
+                ClearPanPrefetch(this);
+            }
             if (wasPanning && VisualHost is { } host)
             {
                 host.Capture = false;
@@ -2873,6 +2896,7 @@ public sealed class WorkflowSurfaceBehavior
             if (Panning)
             {
                 Panning = false;
+                ClearPanPrefetch(this);
                 FlushPan();
             }
 

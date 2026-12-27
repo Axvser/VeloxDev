@@ -34,6 +34,28 @@ internal sealed class VirtualizationPrefetchState
         }
     }
 
+    internal void SetTarget(Viewport targetViewport)
+    {
+        var hasTarget = !targetViewport.IsEmpty;
+        while (true)
+        {
+            var current = Volatile.Read(ref snapshot);
+            if (current.HasTarget == hasTarget
+                && current.BaseViewport.IsEmpty
+                && current.TargetViewport.Equals(targetViewport))
+            {
+                return;
+            }
+
+            var next = new VirtualizationPrefetchSnapshot(
+                default, targetViewport, hasTarget, current.Range);
+            if (ReferenceEquals(Interlocked.CompareExchange(ref snapshot, next, current), current))
+            {
+                return;
+            }
+        }
+    }
+
     internal void RequestTarget(ITreeComponent tree, Viewport baseViewport, Viewport targetViewport)
     {
         while (true)
@@ -56,6 +78,11 @@ internal sealed class VirtualizationPrefetchState
         while (true)
         {
             var current = Volatile.Read(ref snapshot);
+            if (!current.HasTarget)
+            {
+                return;
+            }
+
             var next = new VirtualizationPrefetchSnapshot(
                 baseViewport, default, false, current.Range);
             if (ReferenceEquals(Interlocked.CompareExchange(ref snapshot, next, current), current))

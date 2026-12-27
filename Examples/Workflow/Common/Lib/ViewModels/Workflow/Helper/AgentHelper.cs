@@ -24,7 +24,7 @@ using VeloxDev.WorkflowSystem;
 
 namespace Demo.ViewModels.Workflow.Helper;
 
-public class AgentHelper() : TreeHelper<TreeViewModel>(100, 36)
+public class AgentHelper() : TreeHelper<TreeViewModel>(200, 400)
 {
     private const string EnvironmentVariableName = "API_KEY_DEEPSEEK";
     private const string Endpoint = "https://api.deepseek.com";

@@ -606,7 +606,14 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
     private static void OnDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
     {
         if (sender is UserControl control && control.GetValue(StateProperty) is SurfaceState state)
+        {
+            var wasPanning = state.IsPanning;
             state.IsPanning = false;
+            if (wasPanning)
+            {
+                ClearPanPrefetch(control.DataContext as ITreeComponent);
+            }
+        }
     }
 
     private static void OnDataContextChanged(object? sender, EventArgs e)
@@ -1284,6 +1291,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         if (state.IsPanning)
         {
             state.IsPanning = false;
+            ClearPanPrefetch(host.DataContext as ITreeComponent);
             e.Pointer.Capture(null);
             e.Handled = true;
             return;
@@ -1304,7 +1312,12 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         if (sender is not UserControl host || host.GetValue(StateProperty) is not SurfaceState state)
             return;
 
+        var wasPanning = state.IsPanning;
         state.IsPanning = false;
+        if (wasPanning)
+        {
+            ClearPanPrefetch(host.DataContext as ITreeComponent);
+        }
     }
 
 #pragma warning disable IL2075 // Avalonia 的 GestureRecognizerCollection 把列表藏在非公开字段里；这里只是尽力移除手势，取不到就跳过
@@ -1351,6 +1364,7 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
         if (!IsPanStillActive(host, e))
         {
             state.IsPanning = false;
+            ClearPanPrefetch(viewModel);
             e.Pointer.Capture(null);
             return;
         }
@@ -1380,12 +1394,29 @@ public sealed class WorkflowSurfaceBehavior : AvaloniaObject
                 WorkflowSurfaceMath.ClampValue(newOffsetY, 0, maxV));
         }
 
-        state.ScrollViewer.Offset = new Vector(
-            WorkflowSurfaceMath.ClampValue(newOffsetX, 0, maxH),
-            WorkflowSurfaceMath.ClampValue(newOffsetY, 0, maxV));
+        var appliedX = WorkflowSurfaceMath.ClampValue(newOffsetX, 0, maxH);
+        var appliedY = WorkflowSurfaceMath.ClampValue(newOffsetY, 0, maxV);
+        state.ScrollViewer.Offset = new Vector(appliedX, appliedY);
 
+        viewModel.PrepareVirtualizePanPrefetch(
+            appliedX, appliedY,
+            state.ScrollViewer.Viewport.Width, state.ScrollViewer.Viewport.Height);
         UpdateVisibleRegion(host, state);
         e.Handled = true;
+    }
+
+    private static void ClearPanPrefetch(ITreeComponent? viewModel)
+    {
+        if (viewModel is null)
+        {
+            return;
+        }
+
+        var viewport = viewModel.GetHelper().Viewport;
+        if (!viewport.IsEmpty)
+        {
+            viewModel.ClearVirtualizePrefetch(viewport);
+        }
     }
 
     private static void ApplyLayout(UserControl host, SurfaceState state)

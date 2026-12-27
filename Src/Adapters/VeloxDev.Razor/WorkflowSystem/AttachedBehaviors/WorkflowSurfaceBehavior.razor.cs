@@ -125,6 +125,7 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     private double _viewportW = 800;
     private double _viewportH = 600;
     private SurfaceViewport _viewport = null!;
+    private bool _surfacePanActive;
 
     // JS 回报的 DOM 事实（窗口/滚动条/标尺带），SurfaceMetrics 只在这里按 Core 公式组装。
     private double _surfaceWidth;
@@ -1984,9 +1985,42 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
         var frame = BuildFrame(
             scrollX: _scrollLeft, scrollY: _scrollTop,
             contentWidth: extent.Width, contentHeight: extent.Height);
+        if (_surfacePanActive && Tree is { } tree)
+        {
+            tree.PrepareVirtualizePanPrefetch(_scrollLeft, _scrollTop, _viewportW, _viewportH);
+        }
         UpdateViewportMetrics(_scrollLeft, _scrollTop, _viewportW, _viewportH);
         RequestRenderIfExtentChanged(extent.Width, extent.Height);
         return frame;
+    }
+
+    /// <summary>Marks the start of a canvas drag-pan sequence reported by JavaScript.</summary>
+    [JSInvokable]
+    public void OnSurfacePanBegin()
+    {
+        _surfacePanActive = true;
+    }
+
+    /// <summary>Marks the end of a canvas drag-pan sequence and releases its prefetch target.</summary>
+    [JSInvokable]
+    public void OnSurfacePanEnd()
+    {
+        _surfacePanActive = false;
+        ClearPanPrefetch();
+    }
+
+    private void ClearPanPrefetch()
+    {
+        if (Tree is not { } tree)
+        {
+            return;
+        }
+
+        var viewport = tree.GetHelper().Viewport;
+        if (!viewport.IsEmpty)
+        {
+            tree.ClearVirtualizePrefetch(viewport);
+        }
     }
 
     // 普通滚轮未被拦截时的默认滚动：经 Core SurfaceScrollerCore（像素口径）算目标、扩展与夹取，
@@ -2279,6 +2313,12 @@ public partial class WorkflowSurfaceBehavior : ComponentBase, IAsyncDisposable
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
+        if (_surfacePanActive)
+        {
+            _surfacePanActive = false;
+            ClearPanPrefetch();
+        }
+
         // 先摘模型订阅，拆 JS 句柄期间不再有回调进来要求重渲染。
         UnsubscribeTree();
 

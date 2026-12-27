@@ -21,10 +21,10 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
     private IWorkflowLayoutSolver? layoutSolver;
 
     /// <summary>The default spatial grid cell size for a virtualizing helper.</summary>
-    public const double DefaultCellSize = 100d;
+    public const double DefaultCellSize = 200d;
 
     /// <summary>The default prefetch range, in canvas units, added around each virtualization query region.</summary>
-    public const double DefaultPrefetchRange = 36d;
+    public const double DefaultPrefetchRange = 400d;
 
     /// <inheritdoc />
     public InputRelay Input { get; } = new();
