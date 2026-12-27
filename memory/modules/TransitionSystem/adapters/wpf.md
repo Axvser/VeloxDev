@@ -13,7 +13,8 @@
 | 类 | 这家的内容 |
 |---|---|
 | `UIThreadInspector` | `ThreadFor`、`IsCurrentThread`、`InternalPriority`、`PostCore`（`UIThreadInspector.cs`）；不覆写 `IsAlive` |
-| `TransitionInterpreter` | `CreateFramePacer` 建私有的 `DispatcherFramePacer : DispatchedFramePacer`（`TransitionInterpreter.cs`） |
+| `TransitionInterpreter` | `CreateFramePacer`：有呈现源时建 `HostFramePacer(new WpfHostFrameDriver(dispatcher))`，否则建私有的 `DispatcherFramePacer : DispatchedFramePacer`（`TransitionInterpreter.cs`） |
+| `WpfHostFrameDriver` | 公开 sealed `ITickFrameDriver`，订阅 `CompositionTarget.Rendering`；缓存 `EventHandler`、`Detach` 幂等（`WpfHostFrameDriver.cs`） |
 | `Interpolator` | 静态构造注册采样器（`Interpolator.cs`） + `CreateScheduler` 走 `FindOrCreate` |
 | `Transition<T>` | 泛型 `Property<TValue>` + 一批逐类型重载（`Transition.cs`） |
 | `TransitionEffect` / `State` / `TransitionScheduler` | `Priority = Render` / 空壳 / 非泛型空壳 |
@@ -32,9 +33,11 @@
 
 `PostCore` 拿不到 `Dispatcher` 或 `dispatcher.HasShutdownStarted` 时返回 `false`，否则 `InvokeAsync(action, priority)` 并返回 `true`（`UIThreadInspector.cs` 的 `PostCore`）。这不是"记一个存活标志"而是问平台；`IsAlive` 保持基类默认（恒真）。`ThreadFor` 依次取 `target is DispatcherObject` 的 `Dispatcher`、`Application.Current?.Dispatcher`、`Dispatcher.FromThread(Thread.CurrentThread)`；整段 `try/catch` 异常时返回 `ThreadRef.None`（`ThreadFor`），`None` 只让这个目标失去 pacer。`IsCurrentThread` 用 `dispatcher.CheckAccess()`。
 
-### 2.2 pacer：继承 `DispatchedFramePacer`，到点投 `Render`
+### 2.2 pacer：有呈现源走渲染帧，无呈现源投 `Render`
 
-`CreateFramePacer` 写成 `affinity.ThreadFor(target).TryGet<Dispatcher>(out var dispatcher) ? new DispatcherFramePacer(dispatcher) : null`（`TransitionInterpreter.cs` 的 `CreateFramePacer`）——等待线程必须来自 `affinity.ThreadFor(target)`，不要用 `Application.Current.Dispatcher` 代替。`DispatcherFramePacer` 只实现 `TryPost`：`HasShutdownStarted || HasShutdownFinished` 时返回 `false`，否则 `dispatcher.InvokeAsync(action, DispatcherPriority.Render)` 后返回 `true`。等待与过期投递过滤在 Core 的 `DispatchedFramePacer` 里，不用 `DispatcherTimer`（受 Windows 约 15.6ms 调度粒度限制）。
+`CreateFramePacer` 先取 `affinity.ThreadFor(target)` 的 `Dispatcher`（不要用 `Application.Current.Dispatcher` 代替）。`WpfHostFrameDriver.IsRenderHostActive(dispatcher)` 在 UI 线程且 `PresentationSource.CurrentSources` 非空时为真，此时构造 `new HostFramePacer(new WpfHostFrameDriver(dispatcher))`，构造抛异常时退回定时 pacer；没有呈现源（含 headless 测试）时返回 `DispatcherFramePacer`：只实现 `TryPost`，`HasShutdownStarted || HasShutdownFinished` 返回 `false`，否则 `dispatcher.InvokeAsync(action, DispatcherPriority.Render)` 后返回 `true`。等待与过期投递过滤在 Core 的 `DispatchedFramePacer` 里，不用 `DispatcherTimer`（受 Windows 约 15.6ms 调度粒度限制）。
+
+`WpfHostFrameDriver` 订阅 `CompositionTarget.Rendering`（`EventHandler`），每次 `Attach` 缓存一个处理器并只订阅一次；`Attach` 要求在其 `Dispatcher` 线程、调度器未关闭且未挂接，否则抛 `InvalidOperationException`；`Detach` 幂等，先清回调再退订，非 UI 线程调用时用 `BeginInvoke` 把退订投回 UI 线程。公开驱动可直接交给 `TickManager.SetFrameDriver(driver)`。`PresentationSource.CurrentSources` 是非泛型 `IEnumerable`（没有 `Count`），检测按项枚举。
 
 ### 2.3 声明面
 
