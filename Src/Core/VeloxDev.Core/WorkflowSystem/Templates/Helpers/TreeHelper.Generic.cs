@@ -14,7 +14,7 @@ namespace VeloxDev.WorkflowSystem;
 /// </summary>
 /// <typeparam name="T">The type of the Tree ViewModel that this helper is designed for.</typeparam>
 // 虚拟化趟由 TreeHelper 自己合并后背压投回宿主上下文并保留 tick 线程判脏；显式留在 Background，避免宿主忙时整条 tick 挂起。
-[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true, ThreadMode = TickThreadMode.Background)]
+[Tick(channel: nameof(TreeHelper), fps: 10, Weak = true, ThreadMode = TickThreadMode.Background)]
 public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEvents, IInputEvents, ITreePointerTarget, IWorkflowLayoutHost
     where T : class, ITreeComponent
 {
@@ -241,7 +241,7 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
         {
             tree.SetVirtualizePrefetch(PrefetchRange);
         }
-        InitializeTickable();
+        InitializeTick();
     }
 
     /// <inheritdoc />
@@ -252,7 +252,7 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
         tree.Nodes.CollectionChanged -= OnNodesChanged;
         tree.Links.CollectionChanged -= OnLinksChanged;
 
-        // 自动捕获的上下文属于这一次安装；卸载后不再持有，免得移除 tickable 生效前还往旧 UI 投递。
+        // 自动捕获的上下文属于这一次安装；卸载后不再持有，免得移除行为生效前还往旧 UI 投递。
         if (!hostContextSet) hostContext = null;
 
         if (!useVirtualization) return;
@@ -265,7 +265,7 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
         // 卸载也是一代结束：没被消费的投递必须在版本检查处被丢掉，不能拿 Component == null 再跑一趟。
         passState = new TreeVirtualizationPassState(Interlocked.Increment(ref installVersion));
         Interlocked.Exchange(ref uiPassQueued, 0);
-        CloseTickable();
+        CloseTick();
     }
 
     /// <inheritdoc />

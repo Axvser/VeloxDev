@@ -1,6 +1,6 @@
 # TimeLine 架构
 
-> 代码：`Src/Core/VeloxDev.Core/TimeLine/` + 契约 `Src/Core/VeloxDev.Core/Interfaces/Tickable/`。
+> 代码：`Src/Core/VeloxDev.Core/TimeLine/` + 契约 `Src/Core/VeloxDev.Core/Interfaces/Tick/`。
 > 依赖：`Timing/`（总线与采样器）。反向：`TransitionSystem/` 的 `TransitionEventArgs : TimeLineEventArgs` 继承本模块的基类（见 §二）。
 > 采样循环与帧节奏归 `TransitionSystem`（`FramePacerCore`）；本文写的是**时间轴与事件参数本身**。
 
@@ -13,7 +13,7 @@
 | | 是什么 | 谁在用 | 依据 |
 |---|---|---|---|
 | **A. 事件参数族** | 两个 `EventArgs` 类型（抽象基类 `TimeLineEventArgs` + `FrameEventArgs`），跨模块共用的「回调参数」形状 | `TickManager`（`FrameEventArgs`）；`TransitionSystem` 的 `TransitionEventArgs` 继承本模块基类 | `TimeLineEventArgs.cs`、`FrameEventArgs.cs`、`TransitionSystem/Events/TransitionEventArgs.cs` 的 `TransitionEventArgs : TimeLineEventArgs` |
-| **B. Tickable 式帧循环** | 命名 channel、一个活跃帧驱动（内置定时泵或 `ITickFrameDriver`）串行驱动 Update/FixedUpdate/FixedBatch、生命周期钩子、可选排序、统计与帧预算、按 `TickThreadMode` 在宿主上下文或泵线程执行 | Unity 式宿主；Core 内消费者是 `WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` 与溢出 ticker `WorkflowInput.EnsureOverflowTicker` | `TickManager.cs`、`LoopChannel.cs`、`BehaviorWrapper.cs`、`ConfigChangeRequest.cs`、`ObjectPool.cs`、`TickChannelStatistics.cs`、`Interfaces/Tickable/ITickFrameDriver.cs`、`Interfaces/Tickable/ITickableOrder.cs`、`Interfaces/Tickable/ITickableLifecycle.cs`、`TimeLine/TickThreadMode.cs`、`TimeLine/TickFixedMode.cs`、`TimeLine/FixedBatchEventArgs.cs`、`TreeHelper.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true, ThreadMode = TickThreadMode.Background)]` 与 `partial void Update`、`GUI/Surface/Overflow/SurfaceOverflowTicker.cs` |
+| **B. Tick 式帧循环** | 命名 channel、一个活跃帧驱动（内置定时泵或 `ITickFrameDriver`）串行驱动 Update/FixedUpdate/FixedBatch、生命周期钩子、可选排序、统计与帧预算、按 `TickThreadMode` 在宿主上下文或泵线程执行 | Unity 式宿主；Core 内消费者是 `WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` 与溢出 ticker `WorkflowInput.EnsureOverflowTicker` | `TickManager.cs`、`LoopChannel.cs`、`BehaviorWrapper.cs`、`ConfigChangeRequest.cs`、`ObjectPool.cs`、`TickChannelStatistics.cs`、`Interfaces/Tick/ITickFrameDriver.cs`、`Interfaces/Tick/ITickOrder.cs`、`Interfaces/Tick/ITickLifecycle.cs`、`TimeLine/TickThreadMode.cs`、`TimeLine/TickFixedMode.cs`、`TimeLine/FixedBatchEventArgs.cs`、`TreeHelper.cs` 的 `[Tick(channel: nameof(TreeHelper), fps: 10, Weak = true, ThreadMode = TickThreadMode.Background)]` 与 `partial void Update`、`GUI/Surface/Overflow/SurfaceOverflowTicker.cs` |
 
 **不解决什么：**
 
@@ -23,7 +23,7 @@
 | 动画的采样节奏 / FPS 上限 | `TransitionSystem/Runtime/FramePacerCore.cs` + `TransitionInterpreter.RunPassAsync` |
 | 时间本身（暂停/倍速/锚点/epoch） | `Timing/TimeSourceCore.cs`。本模块只是**持有**一条总线并用它 |
 | UI 线程编组 | `Threading/IThreadDispatcher` + 各家 `UIThreadInspector`。这里的线程是**自己起的后台线程** |
-| 序列化 / 场景图 | 没有这个概念。行为按引用相等认：强注册在 `_strongBehaviors`（键比较器 `TickableReferenceComparer`），弱注册用 `ConditionalWeakTable` `_weakBehaviors` 查找、用 `HashSet<BehaviorWrapper>` `_weakWrappers` 枚举与清扫（表键与 wrapper 都只弱持有行为）；见 `LoopChannel.cs` 的 `ProcessBehaviorOperations` |
+| 序列化 / 场景图 | 没有这个概念。行为按引用相等认：强注册在 `_strongBehaviors`（键比较器 `TickReferenceComparer`），弱注册用 `ConditionalWeakTable` `_weakBehaviors` 查找、用 `HashSet<BehaviorWrapper>` `_weakWrappers` 枚举与清扫（表键与 wrapper 都只弱持有行为）；见 `LoopChannel.cs` 的 `ProcessBehaviorOperations` |
 
 ---
 
@@ -33,7 +33,7 @@
 |---|---|---|---|
 | `TimeLineEventArgs`（`TimeLineEventArgs.cs`） | 抽象基类 | — | `virtual bool Handled`（**全仓库零 `override`**）+ `DeltaTime`/`TotalTime`（`TimeSpan`，`internal set`）—— 基类给两条链路一份共享的时钟读数 |
 | `FrameEventArgs`（`FrameEventArgs.cs`） | `LoopChannel.CreateFrameEventArgs` | 一组 `partial void` 钩子 | 自有属性 `CurrentFPS`/`TargetFPS`/`FixedInterpolationAlpha` + 固定步元数据 `FixedStepIndex`/`FixedEarnedSteps`/`FixedPendingSteps`/`FixedStep`/`FixedAccumulatorFraction`/`FixedEpoch`/`FixedSkippedSteps`（全 `internal set`，池化复用每帧重写）；两个时钟读数在基类 |
-| `FixedBatchEventArgs : FrameEventArgs`（`FixedBatchEventArgs.cs`） | `LoopChannel.RunFixedBatchStage` | `ITickable.InvokeFixedBatch` | 自有 `FirstStepIndex`/`Steps`（`internal set`）；继承 `FixedStepIndex = FirstStepIndex + Steps - 1`、`FixedPendingSteps == 0`；`DeltaTime = Steps × FixedStep`，`TotalTime = FixedStepIndex × FixedStep`（`MultiplyTicks` 饱和保护），`FixedInterpolationAlpha == FixedAccumulatorFraction` |
+| `FixedBatchEventArgs : FrameEventArgs`（`FixedBatchEventArgs.cs`） | `LoopChannel.RunFixedBatchStage` | `ITick.InvokeFixedBatch` | 自有 `FirstStepIndex`/`Steps`（`internal set`）；继承 `FixedStepIndex = FirstStepIndex + Steps - 1`、`FixedPendingSteps == 0`；`DeltaTime = Steps × FixedStep`，`TotalTime = FixedStepIndex × FixedStep`（`MultiplyTicks` 饱和保护），`FixedInterpolationAlpha == FixedAccumulatorFraction` |
 | `TransitionEventArgs`（`TransitionSystem/Events/TransitionEventArgs.cs` 的 `TransitionEventArgs : TimeLineEventArgs`） | `TransitionInterpreter` 的 `Args`、`TransitionDiagnostics` 的 `Error`/`Warn`（各自 `new` 一份带载荷 args）、`Effects/Transition.cs` 的 `CoreExecute` catch | 用户挂在 effect 上的无载荷事件处理器 | `TransitionEventArgs : TimeLineEventArgs`；自有 `Loop`（int，本段第几趟，0 起）/ `Cycle`（long，这个 target 累计走了几趟），都 `internal set`。带载荷的 `Warn`/`Error` 改用派生泛型，见本节末 |
 
 **五个读数（`FrameEventArgs` 的三个自有属性 + 基类的两个时钟）各有来源，都不是随手填的：**
@@ -77,13 +77,13 @@
 
 ### 两条链路的三条实用结论
 
-1. **`Handled` 在 Update 与 LateUpdate 之间不重置。** 同一个 `frameArgs` 对象先传给 `ExecuteBehaviorsUpdateSync` 再传给 `ExecuteBehaviorsLateUpdateSync`（`TickManager` 的 `PumpOnce` 里连续两次调用），中间没有清位。**在 Update 里置上 `Handled`，本帧的整个 LateUpdate 被跳掉**。WPF demo 把这个做成了一颗按钮并直接计数（`Examples/Tickable/WPF/Demo/MainWindow.Hooks.cs` 的 `Update` 里 `e.Handled = true` 与 `Interlocked.Increment(ref _state.SkippedLateUpdates)`，读数在 `MainWindow.xaml.cs` 的 `Ordering.Text`）。
+1. **`Handled` 在 Update 与 LateUpdate 之间不重置。** 同一个 `frameArgs` 对象先传给 `ExecuteBehaviorsUpdateSync` 再传给 `ExecuteBehaviorsLateUpdateSync`（`TickManager` 的 `PumpOnce` 里连续两次调用），中间没有清位。**在 Update 里置上 `Handled`，本帧的整个 LateUpdate 被跳掉**。WPF demo 把这个做成了一颗按钮并直接计数（`Examples/Tick/WPF/Demo/MainWindow.Hooks.cs` 的 `Update` 里 `e.Handled = true` 与 `Interlocked.Increment(ref _state.SkippedLateUpdates)`，读数在 `MainWindow.xaml.cs` 的 `Ordering.Text`）。
 2. **`FixedUpdate` 每步自建参数**（`LoopChannel.RunFixedStepsStage` 里每步 `CreateFrameEventArgs`，同步/异步泵共用这处），所以 `Handled` **不跨步**，也不与 Update 共享。`FixedBatch` 每次唤醒一个池化 `FixedBatchEventArgs`（全体行为共享，`Handled` 阻止本批剩余行为，下一批重置）。demo 的状态行明说了这条（`MainWindow.xaml.cs` 的 `FixedPump.Text` / `HandledLine.Text`）。
 3. **不是每个 args 都能否决。** `TransitionDiagnostics` 造的那份带 `run`（构造参数，`Runtime/TransitionDiagnostics.cs` 的 `run` 参数），置 `Handled` 才落下去；而 `Effects/Transition.cs` 的 `async void CoreExecute` catch 里直接 new 的 `TransitionEventArgs<ErrorStage, Exception>` **没有 run**——在那个处理器里置 `Handled` 什么都不发生（那时这一趟已经结束了）。
 
 ---
 
-## 四、Tickable 式帧循环：一个 channel 是什么
+## 四、Tick 式帧循环：一个 channel 是什么
 
 **一个 channel = 一条时间总线 + 一组采样器 + 一个活跃帧驱动（内置泵或宿主驱动）。** 没有全局单例状态，channel 之间完全隔离。
 
@@ -95,8 +95,8 @@ LoopChannel
    ├ _bus = TimerCore.CreateTimeSource<ITimeSourceControl>()
    ├ _updateSampler : IUncompensatedTimeSampler
    ├ _fixedSampler  : ICompensatingTimeSampler（步长显式 16ms）
-   ├ _strongBehaviors : Dictionary<ITickable, BehaviorWrapper>（引用相等）
-   ├ _weakBehaviors   : ConditionalWeakTable<ITickable, BehaviorWrapper>
+   ├ _strongBehaviors : Dictionary<ITick, BehaviorWrapper>（引用相等）
+   ├ _weakBehaviors   : ConditionalWeakTable<ITick, BehaviorWrapper>
    ├ _weakWrappers    : HashSet<BehaviorWrapper>（只强持有 wrapper，用于枚举与清扫）
    ├ _behaviorQueue   : ConcurrentQueue<TickBehaviorOperation>（注册/注销 FIFO）
    ├ _hostDriver / _activeHostDriver : 配置与已挂接的 ITickFrameDriver（null = 内置泵）
@@ -149,10 +149,10 @@ LoopChannel
 
 **睡眠原语分平台**：Windows 同步循环用 `PreciseWaitableTimer`（每泵一个高分辨率可等待定时器，不调 `timeBeginPeriod`）；Unix 回退 `PreciseSleep.Sleep`（libc `nanosleep`，因为 `Thread.Sleep(TimeSpan)` 会截成整毫秒）；异步循环两边都用 `PreciseTimerWait`（`Timing` 的共享调度器；宿主注册了 `TimerCore.RegisterTimerWaitScheduler` 后端时按后端完成，如浏览器 WASM 的 `VeloxDev.Core.WebAssembly`（`WebAssemblyCore.AttachAsync` / `AttachHeadless`，`BrowserFrames` 转调）→ `BrowserTimerWait`，见 [VeloxDev.Core.WebAssembly/architecture.md](../VeloxDev.Core.WebAssembly/architecture.md)），等待为零时 `Task.Yield()`。Owner 内置泵同样用 `PreciseTimerWait`。精度由 `TickManagerPrecisionTests` 钉住：60/30 FPS 的均值与 p95、16ms 固定步的 p99 不能出现跨两个 OS tick 的尖刺。
 
-**线程模式（`TickThreadMode`，`[Tickable]` 默认 `Owner`）：**
+**线程模式（`TickThreadMode`，`[Tick]` 默认 `Owner`）：**
 
-- **Owner**：注册入队时捕获 `TickThreadMode` 与非空 `ownerContext`（生成器传 `SynchronizationContext.Current`；手写注册入口已关闭，注册只走生成的 `InitializeTickable()`，`TickManager.RegisterBehaviour(...)` 是 internal 供内部与 `VeloxDev.Core.Test` 调用）。第一条带非空上下文的 Owner 注册把 channel 绑定到该上下文与线程（`BindOwnerContextLocked`）；内置泵切到 `OwnerPumpAsync`，把整次迭代投递到该上下文；宿主驱动回调已在宿主线程（`IsOnOwnerThread`：线程 id 或 `SynchronizationContext.Current` 相等）则内联，否则经 `owner.Post` 投递一次。`ownerContext == null` 时回落 Background，不报错。
-- **Background**：`[Tickable(ThreadMode = TickThreadMode.Background)]`，或内部两参注册入口默认；有绑定上下文时经线程池分派（`RunOnBackgroundThread`）并在调用线程保持顺序等待。
+- **Owner**：注册入队时捕获 `TickThreadMode` 与非空 `ownerContext`（生成器传 `SynchronizationContext.Current`；手写注册入口已关闭，注册只走生成的 `InitializeTick()`，`TickManager.RegisterBehaviour(...)` 是 internal 供内部与 `VeloxDev.Core.Test` 调用）。第一条带非空上下文的 Owner 注册把 channel 绑定到该上下文与线程（`BindOwnerContextLocked`）；内置泵切到 `OwnerPumpAsync`，把整次迭代投递到该上下文；宿主驱动回调已在宿主线程（`IsOnOwnerThread`：线程 id 或 `SynchronizationContext.Current` 相等）则内联，否则经 `owner.Post` 投递一次。`ownerContext == null` 时回落 Background，不报错。
+- **Background**：`[Tick(ThreadMode = TickThreadMode.Background)]`，或内部两参注册入口默认；有绑定上下文时经线程池分派（`RunOnBackgroundThread`）并在调用线程保持顺序等待。
 - **混合模式策略**：channel 只有一个绑定宿主上下文（第一条非空 Owner 决定，直到通道被移除）。Owner 行为要求上下文引用相等；冲突的非空 Owner 注册在结算时通过 `OnBehaviorError` 报 `Stage = "ThreadMode"` 并回退后台路径；Background 在已绑定 channel 上走后台路径。所有行为仍按 `(Order, 注册序号)` 串行分派；未绑定上下文时全部在驱动线程内联。
 - **分派快慢路径**：`_ownerContext == null` 或绑定后全部行为都匹配且迭代在 owner 上下文上时，`ExecuteBehaviors*Sync` 走直通循环；否则逐行为经 `InvokeFrameStage` / `InvokeHook` 路由。生命周期钩子同样按包装的快照路由；`CompleteRemoval` 的 Owner 钩子在调用线程不是宿主线程时同步投递到上下文并等待（200ms 预算，超时兜底当前线程），Background 钩子在宿主线程上走后台路径。
 
@@ -201,7 +201,7 @@ InvokePendingStarts()（新注册攒下的 Start 按派发顺序补跑，先于�
 | `DEFAULT_OBJECT_POOL_SIZE`（三个池共用） | `50` |
 | 每帧主线程动作上限（`ProcessMainThreadOperations`） | `64`（字面量，非具名常量） |
 
-**线程约定：** 内置泵的同步线程名为 `VeloxDev.Tick[{Name}]`，`IsBackground = true`，`Priority = AboveNormal`（`StartSyncPumpLocked`）。**没有任何 Owner 注册/宿主驱动时，它是一条专起的后台线程，不是线程池、不是 UI 线程、也不是 `SynchronizationContext` 上的；Update 与 FixedUpdate 在这条线程上串行执行。** 异步版（`UseAsyncLoop`）把「线程」换成单个 `Task`，其余语义不变（`Pump` / `PumpAsync` 共用 `PumpOnce`）。`IsUpdateThreadAlive` / `IsFixedUpdateThreadAlive` 读的是活跃标志与最近活动时间戳，反映当前驱动会话的存活/停摆规则。默认 `Owner` 模式把整次迭代或逐行为钩子送到注册时捕获的宿主上下文；只有显式 `Background`（`[Tickable(ThreadMode = ...)]`，内部两参注册入口默认）才在泵线程/回调线程上执行。`TreeHelper` 显式标 `ThreadMode = TickThreadMode.Background`，保留自身「tick 线程判脏、虚拟化趟合并后投回宿主上下文」的背压模型，见 [`WorkflowSystem` 记忆 §3.5](../WorkflowSystem/architecture.md) 与 `TreeHelperTickTests`。
+**线程约定：** 内置泵的同步线程名为 `VeloxDev.Tick[{Name}]`，`IsBackground = true`，`Priority = AboveNormal`（`StartSyncPumpLocked`）。**没有任何 Owner 注册/宿主驱动时，它是一条专起的后台线程，不是线程池、不是 UI 线程、也不是 `SynchronizationContext` 上的；Update 与 FixedUpdate 在这条线程上串行执行。** 异步版（`UseAsyncLoop`）把「线程」换成单个 `Task`，其余语义不变（`Pump` / `PumpAsync` 共用 `PumpOnce`）。`IsUpdateThreadAlive` / `IsFixedUpdateThreadAlive` 读的是活跃标志与最近活动时间戳，反映当前驱动会话的存活/停摆规则。默认 `Owner` 模式把整次迭代或逐行为钩子送到注册时捕获的宿主上下文；只有显式 `Background`（`[Tick(ThreadMode = ...)]`，内部两参注册入口默认）才在泵线程/回调线程上执行。`TreeHelper` 显式标 `ThreadMode = TickThreadMode.Background`，保留自身「tick 线程判脏、虚拟化趟合并后投回宿主上下文」的背压模型，见 [`WorkflowSystem` 记忆 §3.5](../WorkflowSystem/architecture.md) 与 `TreeHelperTickTests`。
 
 ---
 
@@ -213,11 +213,11 @@ InvokePendingStarts()（新注册攒下的 Start 按派发顺序补跑，先于�
 
 **Core 内部有一个消费者：**
 
-`Src/Core/VeloxDev.Core/WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` 的 `[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true, ThreadMode = TickThreadMode.Background)]`（弱注册 → 生成器调 `RegisterGeneratedBehaviourWeak(..., ThreadMode.Background, SynchronizationContext.Current)`），channel 在带 `cellSize` 的构造里 `TickManager.Start`，`Install` 里 `InitializeTickable()`，`Uninstall` 里 `CloseTickable()`，`partial void Update` 判脏后执行 `Virtualize` + `BroadcastVisibleItemLayout`。
+`Src/Core/VeloxDev.Core/WorkflowSystem/Templates/Helpers/TreeHelper.Generic.cs` 的 `[Tick(channel: nameof(TreeHelper), fps: 10, Weak = true, ThreadMode = TickThreadMode.Background)]`（弱注册 → 生成器调 `RegisterGeneratedBehaviourWeak(..., ThreadMode.Background, SynchronizationContext.Current)`），channel 在带 `cellSize` 的构造里 `TickManager.Start`，`Install` 里 `InitializeTick()`，`Uninstall` 里 `CloseTick()`，`partial void Update` 判脏后执行 `Virtualize` + `BroadcastVisibleItemLayout`。
 
 - `WorkflowInput.EnsureOverflowTicker`（`GUI/Events/WorkflowInput.cs`）在 channel `"SurfaceOverflow"` 上设置 16ms FixedUpdate 间隔并 `RegisterBehaviourWeak(new SurfaceOverflowTicker(input))`，`InvokeFixedUpdate` 驱动 `TickOverflowFromFixedUpdate`；`ClearOverflowRequest` 注销。
 
-**tick 线程只判脏，不碰可见集。** 装了虚拟化的 helper 在 `Install` 时记下 `SynchronizationContext.Current`（或宿主显式设的上下文），`Update` 把 `Virtualize` + `BroadcastVisibleItemLayout` 整趟 post 回该上下文（`TreeHelper.Generic.cs` 的 `partial void Update`），UI 忙时用 `uiPassQueued` 合并，安装版本 `installVersion` 丢弃非当前安装版本的回投；没有上下文时退回同线程执行。`ThreadMode = Background` 是刻意选择：若改用 Owner，宿主上下文忙时整条 tick 会被背压停住，`TreeHelperTickTests` 的合并语义也会改变。在 `VeloxDev.Tick[TreeHelper]` 上改 UI 绑定集合会与 Core 的 `ViewPool` 并发。`[Tickable]` 只装在泛型类 `TreeHelper<T>` 上，`nameof(TreeHelper)` 在泛型内解析为不带参数个数的 `"TreeHelper"`。
+**tick 线程只判脏，不碰可见集。** 装了虚拟化的 helper 在 `Install` 时记下 `SynchronizationContext.Current`（或宿主显式设的上下文），`Update` 把 `Virtualize` + `BroadcastVisibleItemLayout` 整趟 post 回该上下文（`TreeHelper.Generic.cs` 的 `partial void Update`），UI 忙时用 `uiPassQueued` 合并，安装版本 `installVersion` 丢弃非当前安装版本的回投；没有上下文时退回同线程执行。`ThreadMode = Background` 是刻意选择：若改用 Owner，宿主上下文忙时整条 tick 会被背压停住，`TreeHelperTickTests` 的合并语义也会改变。在 `VeloxDev.Tick[TreeHelper]` 上改 UI 绑定集合会与 Core 的 `ViewPool` 并发。`[Tick]` 只装在泛型类 `TreeHelper<T>` 上，`nameof(TreeHelper)` 在泛型内解析为不带参数个数的 `"TreeHelper"`。
 
 ---
 
@@ -225,7 +225,7 @@ InvokePendingStarts()（新注册攒下的 Start 按派发顺序补跑，先于�
 
 **A. 顺序类**
 
-1. **`InitializeTickable()` 必须由用户代码自己调。** 生成器只**实现**它，不调它（`Src/Generators/VeloxDev.Core.Generator/Writers/TickWriter.cs` 的 `GenerateBody`）。只贴 `[Tickable]` 而不调 = 什么都没发生，且不报错。参照 `TreeHelper` 的 `Install` 与 `Examples/Tickable/WPF/Demo/MainWindow.xaml.cs` 的 `Loaded` 处理器。手写注册入口已关闭：`TickManager.RegisterBehaviour*`/`UnregisterBehaviour` 是 internal，公开的 `RegisterGeneratedBehaviour[Weak]`/`UnregisterGeneratedBehaviour` 带 `[Experimental("VELOXTICK001")]` + `[EditorBrowsable(Never)]`，手写直接调编译失败；生成文件用 `#pragma warning disable VELOXTICK001` 包裹这两个调用。
+1. **`InitializeTick()` 必须由用户代码自己调。** 生成器只**实现**它，不调它（`Src/Generators/VeloxDev.Core.Generator/Writers/TickWriter.cs` 的 `GenerateBody`）。只贴 `[Tick]` 而不调 = 什么都没发生，且不报错。参照 `TreeHelper` 的 `Install` 与 `Examples/Tick/WPF/Demo/MainWindow.xaml.cs` 的 `Loaded` 处理器。手写注册入口已关闭：`TickManager.RegisterBehaviour*`/`UnregisterBehaviour` 是 internal，公开的 `RegisterGeneratedBehaviour[Weak]`/`UnregisterGeneratedBehaviour` 带 `[Experimental("VELOXTICK001")]` + `[EditorBrowsable(Never)]`，手写直接调编译失败；生成文件用 `#pragma warning disable VELOXTICK001` 包裹这两个调用。
 2. **`Awake` → `Start` → 第一帧体**：注册结算（`ProcessBehaviorOperations`）只跑 `Awake`；`InvokePendingStarts` 在首次帧阶段前把本轮攒下的 `Start` 按派发顺序一次性补跑，先于 `FixedUpdate`/`Update`。首次帧前被移除则 `Start` 不跑，`Exit` 仍跑。不需要用户排序。
 3. **`Update` 一定早于 `LateUpdate`**，两者在同一次泵迭代里连续调用（`PumpOnce` 里连续两次 `ExecuteBehaviors*Sync`）。demo 用一个必须为 0 的计数器守这条（`MainWindow.Hooks.cs` 的 `LateUpdate` 里 `OrderViolations` 计数）。
 4. **`SetUseAsyncLoop` / `ClearUseAsyncLoopOverride` 只能在 channel 未运行时调**，运行中抛 `InvalidOperationException`（两者的 `if (_isRunning) throw`）。
@@ -233,15 +233,15 @@ InvokePendingStarts()（新注册攒下的 Start 按派发顺序补跑，先于�
 
 **B. 成对类**
 
-6. `InitializeTickable()` ↔ `CloseTickable()`。`TreeHelper` 在 `Install`/`Uninstall` 里成对调，demo 用一对按钮演示（`MainWindow.xaml.cs` 的重新注册/停止重启一对）。
+6. `InitializeTick()` ↔ `CloseTick()`。`TreeHelper` 在 `Install`/`Uninstall` 里成对调，demo 用一对按钮演示（`MainWindow.xaml.cs` 的重新注册/停止重启一对）。
 7. `_frameEventArgsPool.Get()` ↔ `Return`，**两条路径都要还**：Update 帧一处、FixedUpdate 每一步一处，都在 `PumpOnce` 内（同步/异步泵共用）。`_fixedBatchEventArgsPool.Get()` ↔ `Return` 在 `RunFixedBatchStage` 内成对。漏还只是少一个复用对象，不报错。
 8. `_isUpdateThreadActive` / `_isFixedUpdateThreadActive` 都在泵首行置 true、`Pump`/`PumpAsync` 的 `finally` 里置 false，且只在当前 `_generation` 才清；两个标志成对翻转，分别喂给 `IsUpdateThreadAlive` / `IsFixedUpdateThreadAlive`。
 9. **`Start()` 与 `TryStopAsync()` 各自调 `_bus.Resume()`**（两个方法里的 `_bus.Resume()`）：启动要清掉上一个生命周期留下的暂停，否则「暂停中被停掉的 channel 重启后会立刻 park，再也跑不起来」（`Start` 里的注释）；停止也不把暂停状态留给下一个生命周期（`TryStopAsync` 里的注释）。**注意这不解除 rate 为 0 的冻结**——那不是一个暂停。
 
 **C. 反直觉/生命周期类**
 
-10. **重复注册同一实例是幂等的。** `ProcessBehaviorOperations` 在 `_wrappersGate` 内先查 `_strongBehaviors` / `_weakBehaviors`，已注册（包括先一条仍在队列里的注册已在同轮结算）时不取 wrapper、不重跑 `Awake`/`Start`，也不会重复派发；第一次被接受的注册（强或弱）的强度生效。要改强度或重跑起始钩子，先 `CloseTickable()` 让移除结算完成再注册。`StopAsync`/`RestartAsync` 仍不重跑钩子。
-11. **`ExecutionOrder` 是注册计数器，排在 `Order` 之后。** `ProcessBehaviorOperations` 用 `ReadOrder` 与 `Interlocked.Increment(ref _instanceCounter)` 写 wrapper；`BuildSortedWrappersLocked` 用 `List.Sort`（O(N log N)，`WrapperOrderComparison` = `CompareOrder`）按 `(Order, ExecutionOrder)` 排；注册序号全局唯一，因此排序结果确定。`Order` 取自 `ITickableOrder.Order`，未实现按 0；**用户可经 `[Tickable(Order = N)]` 或实现 `ITickableOrder` 指定顺序**，越负越先。同一实例先注销再注册（即使移除仍在待结算队列）按 FIFO 顺序依次跑 `Exit` 与 `Awake`，新 wrapper 的 `Start` 在首次帧前补跑，最终处于已注册状态。
+10. **重复注册同一实例是幂等的。** `ProcessBehaviorOperations` 在 `_wrappersGate` 内先查 `_strongBehaviors` / `_weakBehaviors`，已注册（包括先一条仍在队列里的注册已在同轮结算）时不取 wrapper、不重跑 `Awake`/`Start`，也不会重复派发；第一次被接受的注册（强或弱）的强度生效。要改强度或重跑起始钩子，先 `CloseTick()` 让移除结算完成再注册。`StopAsync`/`RestartAsync` 仍不重跑钩子。
+11. **`ExecutionOrder` 是注册计数器，排在 `Order` 之后。** `ProcessBehaviorOperations` 用 `ReadOrder` 与 `Interlocked.Increment(ref _instanceCounter)` 写 wrapper；`BuildSortedWrappersLocked` 用 `List.Sort`（O(N log N)，`WrapperOrderComparison` = `CompareOrder`）按 `(Order, ExecutionOrder)` 排；注册序号全局唯一，因此排序结果确定。`Order` 取自 `ITickOrder.Order`，未实现按 0；**用户可经 `[Tick(Order = N)]` 或实现 `ITickOrder` 指定顺序**，越负越先。同一实例先注销再注册（即使移除仍在待结算队列）按 FIFO 顺序依次跑 `Exit` 与 `Awake`，新 wrapper 的 `Start` 在首次帧前补跑，最终处于已注册状态。
 12. **`FrameEventArgs` / `FixedBatchEventArgs` 是池化对象，绝不能缓存跨帧使用。** 下一帧同一个对象会被改写成新值；FixedUpdate 每步的参数当场还池（`RunFixedStepsStage` 里 `_frameEventArgsPool.Return(fixedFrameArgs)`），FixedBatch 每次唤醒的一份在全体批行为之间共享、派发完当场还池（`RunFixedBatchStage` 里 `_fixedBatchEventArgsPool.Return(batchArgs)`）。
 13. **`ExecuteOnMainThread` 的「Main」是 channel 自己的泵线程。** 它入 `_mainThreadQueue`（`LoopChannel.ExecuteOnMainThread`），由 `ProcessMainThreadOperations` 在 `PumpOnce` 里排空。名字容易读成 UI 线程 —— 不是。且仓库内**零调用者**（grep `Src/`+`Examples/` 只有定义与静态转发两处）。
 14. **查询与停止不创建缺失通道。** `Bus(channel)` / `GetStatistics(channel)` 对不存在的通道返回 `null`（`TickManager.Bus` 的注释写死「查询不该有副作用地创建 channel」）；`TryStopAsync`/`StopAsync` 对不存在的通道返回 true 且不创建。`Start`/`Pause`/`Resume`/`RestartAsync`/生成注册入口/`SetTargetFPS` 等命令面走 `GetOrCreateChannel`；`RemoveChannel` 只移除。`Start`/注册/注销入口在并发拆卸时重试到同名新通道。
@@ -254,8 +254,8 @@ InvokePendingStarts()（新注册攒下的 Start 按派发顺序补跑，先于�
 
 **D. 排序、生命周期与固定步配置**
 
-21. **执行顺序 = `(Order, 注册序号)`。** `Order` 来自 `ITickableOrder`（`Interfaces/Tickable/ITickableOrder.cs`）：生成器把 `[Tickable(Order = N)]` 的 `Order` 展开成显式接口实现 `int ITickableOrder.Order => N`（`TickWriter` 的 `ReadTickableConfig` 与 `GenerateBody`）；缺失接口的手写行为按 0；`RebuildCachedWrappers` 的 `CompareOrder` 先比 `Order` 再比 `ExecutionOrder`。
-22. **生命周期钩子只有 `Awake`/`Start`/`Exit`，移除钩子是 `ITickableLifecycle` 的唯一成员 `InvokeExit`**（`Interfaces/Tickable/ITickableLifecycle.cs`）。生成器让 `[Tickable]` 类实现 `ITickable`/`ITickableOrder`/`ITickableLifecycle`：接口成员全是显式实现（公开面只有 `InitializeTickable()`/`CloseTickable()`），转发到 `partial void Awake/Start/Update/LateUpdate/FixedUpdate/FixedBatch/Exit`；`ITickable` 同时声明 `InvokeFixedUpdate` 与 `InvokeFixedBatch`，生成类**总是**实现两者并声明两个 `partial void`，通道模式决定运行哪一个，切换 `FixedMode` 不需要搬钩子代码。注册结算运行 `Awake`；`Start` 由 `InvokePendingStarts` 在首次帧阶段前按派发顺序批量补跑（先于本轮 FixedUpdate/FixedBatch/Update），首次帧前被移除则 `Start` 不跑；移除结算运行 `Exit` 后出存储。钩子经 `InvokeHook`/`ExecuteStage` 隔离，异常报给 `OnBehaviorError`（`Stage` 取 `Awake`/`Start`/`Update`/`LateUpdate`/`FixedUpdate`/`FixedBatch`/`Exit` 等）且不跳过同组后续钩子。**`StopAsync`/`RestartAsync`/`Pause` 不调 `Exit`**：行为跨重启保留；`RemoveChannel` 拆卸时同步补跑 `Exit`（见 §六·27）；弱注册死条目的 `ConditionalWeakTable` 表项随对象回收消失，wrapper 由下一次重建从 `_weakWrappers` 清扫回收，不调钩子。
+21. **执行顺序 = `(Order, 注册序号)`。** `Order` 来自 `ITickOrder`（`Interfaces/Tick/ITickOrder.cs`）：生成器把 `[Tick(Order = N)]` 的 `Order` 展开成显式接口实现 `int ITickOrder.Order => N`（`TickWriter` 的 `ReadTickConfig` 与 `GenerateBody`）；缺失接口的手写行为按 0；`RebuildCachedWrappers` 的 `CompareOrder` 先比 `Order` 再比 `ExecutionOrder`。
+22. **生命周期钩子只有 `Awake`/`Start`/`Exit`，移除钩子是 `ITickLifecycle` 的唯一成员 `InvokeExit`**（`Interfaces/Tick/ITickLifecycle.cs`）。生成器让 `[Tick]` 类实现 `ITick`/`ITickOrder`/`ITickLifecycle`：接口成员全是显式实现（公开面只有 `InitializeTick()`/`CloseTick()`），转发到 `partial void Awake/Start/Update/LateUpdate/FixedUpdate/FixedBatch/Exit`；`ITick` 同时声明 `InvokeFixedUpdate` 与 `InvokeFixedBatch`，生成类**总是**实现两者并声明两个 `partial void`，通道模式决定运行哪一个，切换 `FixedMode` 不需要搬钩子代码。注册结算运行 `Awake`；`Start` 由 `InvokePendingStarts` 在首次帧阶段前按派发顺序批量补跑（先于本轮 FixedUpdate/FixedBatch/Update），首次帧前被移除则 `Start` 不跑；移除结算运行 `Exit` 后出存储。钩子经 `InvokeHook`/`ExecuteStage` 隔离，异常报给 `OnBehaviorError`（`Stage` 取 `Awake`/`Start`/`Update`/`LateUpdate`/`FixedUpdate`/`FixedBatch`/`Exit` 等）且不跳过同组后续钩子。**`StopAsync`/`RestartAsync`/`Pause` 不调 `Exit`**：行为跨重启保留；`RemoveChannel` 拆卸时同步补跑 `Exit`（见 §六·27）；弱注册死条目的 `ConditionalWeakTable` 表项随对象回收消失，wrapper 由下一次重建从 `_weakWrappers` 清扫回收，不调钩子。
 23. **固定步配置走静态 API**：`SetFixedUpdateMaxSteps` 只限制 Step 模式的 `Advance` 切片（默认 `CompensatingTimeSampler.DefaultMaxStepsPerCall = 8`），小于 1 静默忽略（与 `SetFixedUpdateInterval` 一致），合法值经 `_pendingFixedMaxSteps` 在泵线程 `Advance` 前落下；Batch 模式忽略该上限。`SetFixedUpdateMode(mode, channel)` 创建通道并把首次显式设置绑定为通道模式（未知枚举归一为 `Step`）；绑定后不同值的调用通过 `OnBehaviorError` 报 `Stage = "FixedMode"` 并保留原模式（同值为空操作，运行中与已绑定都拒绝改值）；泵在每次 `PumpOnce` 读 `Volatile.Read(ref _fixedMode)`，运行中首次绑定下一迭代生效。`SkipFixedSteps(steps, channel)` 对缺失通道不创建、`<= 0` 忽略，请求原子累加到 `_pendingSkipFixedSteps`，由泵在 `Advance` 后与 Step 每步之后消费；Step 模式当前 `MaxStepsPerCall` 切片内的步已交付、跳过只作用于切片之后的欠账，Batch 模式整批交付后通常无可跳过；停止/重启清空未消费请求。统计面是 `FixedSkippedSteps`（`_fixedSkippedSteps` 由采样器 `SkippedSteps` 发布），没有丢弃计数。
 24. **`FixedInterpolationAlpha` 与固定步元数据的契约**：`FixedInterpolationAlpha` 在 `[0,1)`，表示当前固定步已经走过的比例（余数 / `Step`），供在上一与最新固定态之间插值。本次唤醒的固定步之后由 `ComputeFixedInterpolationAlpha` 从 `_fixedSampler.Step` 与 `TimeToNextStep` 计算；`PendingSteps > 0` 时取 0；FixedUpdate 参数固定 0；FixedBatch 取 `FixedAccumulatorFraction`。固定步元数据由 `FillFixedMetadata` 写入（`FixedStepIndex`/`FixedEarnedSteps`/`FixedPendingSteps`/`FixedStep`/`FixedAccumulatorFraction`/`FixedEpoch`/`FixedSkippedSteps`）：Step 每步 `FixedStepIndex = currentStep`、`FixedPendingSteps = earned - currentStep - 本轮已跳过`；Batch `FixedStepIndex` = 批末步、`FixedPendingSteps = 0`；Update/LateUpdate 取 `DeliveredSteps` 与 `PendingSteps`。`CreateFrameEventArgs` 每帧重写（池化安全），Update/LateUpdate 共享同一份参数与系数。
 
@@ -273,7 +273,7 @@ InvokePendingStarts()（新注册攒下的 Start 按派发顺序补跑，先于�
 31. **Owner 绑定与回落。** 第一条带非空上下文的 Owner 注册在 `BindOwnerContextLocked` 绑定 `_ownerContext`/`_ownerThreadId` 并置脏缓存；此后该 channel 的 Owner 行为只在 `ReferenceEquals(wrapper.OwnerContext, _ownerContext)` 时算匹配。匹配的 Owner 在绑定上下文线程执行（内置 Owner 泵每次投递迭代、宿主回调同线程内联否则 `Post` 一次、同一时刻只允许一个待执行迭代）；`OwnerContext == null` 无报错回落 Background；冲突的非空 Owner 在结算时通过 `OnBehaviorError` 报 `Stage = "ThreadMode"` 并回落后台路径；内部两参注册入口保持 Background。
 32. **混合模式顺序不变。** 绑定上下文后，匹配 Owner 在当前上下文内联，其余（Background、无上下文 Owner、冲突 Owner）经 `RunOnBackgroundThread` 在线程池执行并由调用方等待完成，因此仍严格按 `(Order, ExecutionOrder)` 串行；完整匹配且无后台行为的迭代走直通派发循环。`_cachedHasBackgroundBehaviors` 在 `RebuildCachedWrappers` 按绑定上下文计算。
 33. **稳态帧全路径零逐帧分配。** 同步 `Pump`、异步 `PumpAsync`、Owner 内置泵、宿主驱动内联与 off-owner 投递、混合模式 `RunOnBackgroundThread` / `RunOnOwnerContextSync` 的稳态迭代都不在帧内分配。复用件与锚点：`PostedIterationState`（owner 泵每泵一个、宿主驱动每次挂接一个；带代数、令牌和可重复 await 的完成信号，续体经线程池工作项恢复）；`ReusableYield`（每泵一个，零等待/竞争时让出）；投递统一用缓存的 `_postedIterationCallback`（`PostHostFrameToOwner`、`RunPostedIteration`）；`RunOnBackgroundThread` 把 `LoopChannel` 自身作为 `IThreadPoolWorkItem` 入队（NET5+ 目标；旧 TFM 用缓存的 `WaitCallback`）并用 `Monitor` 完成信号；`RunOnOwnerContextSync` 在 `_ownerSyncCallGate` 下复用 `OwnerSyncDispatchSlot`，超时或 Post 抛异常时弃旧槽换新槽，晚到回调只碰旧槽；`PreciseTimerWait` 逐次等待只登记续体；`ObjectPool<T>` 用锁保护的预分配 `Stack<T>`。分配只出现在 `Start`、驱动挂接/热插拔、槽位弃用等非逐帧路径。池上限 `DEFAULT_OBJECT_POOL_SIZE = 50`。
-34. **`TreeHelper` 显式 `ThreadMode = Background`。** 它自己合并虚拟化趟并背压投回宿主上下文（`uiPassQueued`/`installVersion`），保持 tick 线程判脏；若走 Owner，宿主上下文忙时整条 tick 会挂起，破坏既有合并语义。`[Tickable]` 的默认仍是 Owner。
+34. **`TreeHelper` 显式 `ThreadMode = Background`。** 它自己合并虚拟化趟并背压投回宿主上下文（`uiPassQueued`/`installVersion`），保持 tick 线程判脏；若走 Owner，宿主上下文忙时整条 tick 会挂起，破坏既有合并语义。`[Tick]` 的默认仍是 Owner。
 
 ---
 
@@ -284,23 +284,23 @@ InvokePendingStarts()（新注册攒下的 Start 按派发顺序补跑，先于�
 | 帧体顺序 / 生命周期落点 | `TimeLine/LoopChannel.cs` 的 `ProcessMainThreadOperations` 与 `PumpOnce` |
 | Update 与 LateUpdate 的调用点、`Handled` 的检查 | `LoopChannel.cs` 的三个 `ExecuteBehaviors*Sync` |
 | 「本帧传出去什么」 | `LoopChannel.cs` 的 `CreateFrameEventArgs` + `ComputeFixedInterpolationAlpha` |
-| 行为执行顺序 | `LoopChannel.cs` 的 `ReadOrder`、`CompareOrder`、`RebuildCachedWrappers`；契约 `Interfaces/Tickable/ITickableOrder.cs` |
-| 注册/移除钩子与 Start 首帧补跑 | `LoopChannel.cs` 的 `ProcessBehaviorOperations`、`InvokePendingStarts`、`CompleteRemoval`、`InvokeHook`、`ExecuteStage`；契约 `Interfaces/Tickable/ITickableLifecycle.cs` |
+| 行为执行顺序 | `LoopChannel.cs` 的 `ReadOrder`、`CompareOrder`、`RebuildCachedWrappers`；契约 `Interfaces/Tick/ITickOrder.cs` |
+| 注册/移除钩子与 Start 首帧补跑 | `LoopChannel.cs` 的 `ProcessBehaviorOperations`、`InvokePendingStarts`、`CompleteRemoval`、`InvokeHook`、`ExecuteStage`；契约 `Interfaces/Tick/ITickLifecycle.cs` |
 | 目标帧率怎么生效 | `LoopChannel.cs` 的 `ProcessConfigChanges` + `AdvanceFrameDeadline`（墙钟 + 绝对截止网格） |
 | 等待原语与精度（Windows / Unix） | `Timing/PreciseWaitableTimer.cs`、`Timing/PreciseSleep.cs`、`Timing/PreciseTimerWait.cs`；测试 `TickManagerPrecisionTests` |
 | FixedUpdate 的步长、补步、上限、模式、跳过与插值 | `LoopChannel.cs` 的 `PumpOnce`、`RunFixedStepsStage`、`RunFixedBatchStage`、`ConsumePendingSkip`、`PublishFixedStatistics`、`ComputeFixedWait`、`ComputeFixedInterpolationAlpha`、`SetFixedUpdateMode`、`SkipFixedSteps` + `Timing/CompensatingTimeSampler.cs` |
-| 批量固定步钩子与参数 | `Interfaces/Tickable/ITickable.cs` 的 `InvokeFixedBatch`、`TimeLine/FixedBatchEventArgs.cs`、`TimeLine/FrameEventArgs.cs` 的固定步元数据、`LoopChannel.cs` 的 `ExecuteBehaviorsFixedBatchSync` / `FillFixedMetadata` / `MultiplyTicks` |
+| 批量固定步钩子与参数 | `Interfaces/Tick/ITick.cs` 的 `InvokeFixedBatch`、`TimeLine/FixedBatchEventArgs.cs`、`TimeLine/FrameEventArgs.cs` 的固定步元数据、`LoopChannel.cs` 的 `ExecuteBehaviorsFixedBatchSync` / `FillFixedMetadata` / `MultiplyTicks` |
 | 暂停/倍速（channel 级） | `LoopChannel.cs` 的 `Pause`/`Resume`/`SetTimeScale`，实现全在 `Timing/TimeSourceCore.cs` |
 | 线程名字/优先级/是否用线程 | `LoopChannel.cs` 的 `Start`、`StartSyncPumpLocked`、`StartOwnerPumpLocked`、`TickManager.UseAsyncLoop` |
 | 启动/停止/重启语义 | `LoopChannel.cs` 的 `Start`、`TryStopAsync`、`RestartAsync`、`TryBeginRemoval`/`CompleteRemoval` |
-| 宿主帧驱动 / 热插拔 | `Interfaces/Tickable/ITickFrameDriver.cs`；`TickManager.cs` 的 `TickManager.SetFrameDriver`/`GetFrameDriver`、`LoopChannel.cs` 的 `SetFrameDriver`、`StartHostDriverLocked`、`CreateHostFrameCallback`、`OnHostFrame`、`PostHostFrameToOwner`、`RunPostedIteration`、`InvalidatePendingIteration` |
-| Owner 线程模式 / 混合分派 | `TimeLine/TickThreadMode.cs`、`TickableAttribute.ThreadMode`；`LoopChannel.cs` 的 `BindOwnerContextLocked`、`OwnerPumpAsync`、`PostedIterationState`、`IsOnOwnerThread`、`InvokeFrameStage`、`InvokeHook`、`RunOnBackgroundThread`、`RunOnOwnerContextSync` |
+| 宿主帧驱动 / 热插拔 | `Interfaces/Tick/ITickFrameDriver.cs`；`TickManager.cs` 的 `TickManager.SetFrameDriver`/`GetFrameDriver`、`LoopChannel.cs` 的 `SetFrameDriver`、`StartHostDriverLocked`、`CreateHostFrameCallback`、`OnHostFrame`、`PostHostFrameToOwner`、`RunPostedIteration`、`InvalidatePendingIteration` |
+| Owner 线程模式 / 混合分派 | `TimeLine/TickThreadMode.cs`、`TickAttribute.ThreadMode`；`LoopChannel.cs` 的 `BindOwnerContextLocked`、`OwnerPumpAsync`、`PostedIterationState`、`IsOnOwnerThread`、`InvokeFrameStage`、`InvokeHook`、`RunOnBackgroundThread`、`RunOnOwnerContextSync` |
 | 稳态帧零分配机制 / 哪里不能加闭包或 TCS | `LoopChannel.cs` 的 `OwnerPumpAsync`、`PostHostFrameToOwner`、`RunPostedIteration`、`RunOnBackgroundThread`、`RunOnOwnerContextSync`；`TimeLine/PostedIterationState.cs`、`TimeLine/ReusableYield.cs`、`TimeLine/OwnerSyncDispatchSlot.cs` |
 | 注册为什么没生效 / 为什么没重复 | `TickManager.cs` 的生成入口 `RegisterGeneratedBehaviour[Weak]` / `UnregisterGeneratedBehaviour`（转发到 internal 的 `RegisterBehaviour*` / `UnregisterBehaviour`，只入队）→ `LoopChannel.cs` 的 `ProcessBehaviorOperations`（泵迭代里按 FIFO 结算，重复注册忽略）；`Start` 由 `InvokePendingStarts` 补跑 |
 | 统计快照与帧预算 | `LoopChannel.cs` 的 `UpdatePerformanceStats`、`GetStatistics`、`SetFrameBudget`、`TickChannelStatistics` |
 | 派发数组结构 | `LoopChannel.cs` 的 `RebuildCachedWrappers`、`BuildSortedWrappersLocked`、`ExecuteBehaviors*Sync`、`_cachedStrongTargets`、`_cachedHasBackgroundBehaviors` |
 | 通道从注册表移除并收尾 | `TickManager.RemoveChannel` + `LoopChannel.TryBeginRemoval`/`CompleteRemoval`、`TickManager._channelRegistryGate` |
-| 钩子怎么被声明出来 | 契约 `Interfaces/Tickable/ITickable.cs`、`ITickableOrder.cs`、`ITickableLifecycle.cs` + 生成器 `Src/Generators/VeloxDev.Core.Generator/Writers/TickWriter.cs`（接口成员全显式实现，含 `InvokeFixedBatch` 与 `partial void FixedBatch`；`ThreadMode`/`FixedMode` 展开到注册前调用） |
+| 钩子怎么被声明出来 | 契约 `Interfaces/Tick/ITick.cs`、`ITickOrder.cs`、`ITickLifecycle.cs` + 生成器 `Src/Generators/VeloxDev.Core.Generator/Writers/TickWriter.cs`（接口成员全显式实现，含 `InvokeFixedBatch` 与 `partial void FixedBatch`；`ThreadMode`/`FixedMode` 展开到注册前调用） |
 | `Handled` 在动画一侧的含义 | `TransitionSystem/Runtime/TransitionDiagnostics.cs` 的 `Raise` + `TransitionSystem/Runtime/TransitionInterpreter.cs` 三处 `Args.Handled` 检查 |
 | 跨模块共用的参数形状 | `TimeLine/TimeLineEventArgs.cs`、`TimeLine/FrameEventArgs.cs`；`TransitionSystem/Events/TransitionEventArgs.cs`、`Events/TransitionEventArgs{TStage,TValue}.cs`、`Interfaces/TransitionSystem/Enums/{Warn,Error}Stage.cs` |
 
@@ -308,15 +308,15 @@ InvokePendingStarts()（新注册攒下的 Start 按派发顺序补跑，先于�
 
 ## 八、陷阱（带依据）
 
-1. **改 `ITickable` 这类名字时当心不可见字符** —— 成因与后果见 `memory/modules/Interfaces/architecture.md` §六·9。
-2. **只贴 `[Tickable]` 什么都不会发生。** 特性只被**生成器**读（`TickWriter.ReadTickableConfig`），运行时的 `TickManager` 从不反射这个特性。要跑起来必须调生成的 `InitializeTickable()`。仓库内没有运行期读法——`Analizer.cs` 的 `TriggerAttributes` 里 `"VeloxDev.TimeLine.TickableAttribute"` 那一项只决定生成器是否介入。
-3. **`[Tickable]` 上的 `fps` 在每次 `InitializeTickable()` 时都会再入队一次。** 生成器把它展开成 `TickManager.SetTargetFPS({fps}, "{Channel}")` **放在注册调用之前**（`TickWriter.GenerateBody` 的 `setFpsLine`；注册调用统一展开为 `RegisterGeneratedBehaviour[Weak](this, "{Channel}", TickThreadMode.X, SynchronizationContext.Current)`，调用处用 `#pragma warning disable VELOXTICK001` 包裹），`fps >= 1` 时才发这句；`fps = -1`（默认）时**整句不生成**。特性里写了 fps 却没生效时先看这个值是不是 `-1`；`TreeHelper` 用的是 `fps: 10`。`Order`、`ThreadMode`、`FixedMode` 同理只被生成器读：`Order` 进显式 `ITickableOrder.Order`；`ThreadMode` 解析未知整数回落 `Owner` 后展开到注册参数；`FixedMode` 解析未知整数回落 `Step` 并**总是**展开为注册前的 `TickManager.SetFixedUpdateMode(TickFixedMode.<Step|Batch>, "{Channel}")`（首次绑定通道模式，同一通道第二个不同模式的生成类会触发 `FixedMode` 冲突错误）。运行期读注册参数与显式设置、不反射特性。
-4. **对一条从未被创建（或从未被启动）的 channel 调 `SetTargetFPS` 是静默无效的**：它会**创建** channel（`GetOrCreateChannel`）并把请求**入队**，但队列只有泵会排空，没启动就没有读者。（例子见 `Examples/Tickable/WPF/Demo/SimState.cs` 里那段注释：三个组件注册在 default channel，却调 `SetTargetFPS(30, "game")`。）
+1. **改 `ITick` 这类名字时当心不可见字符** —— 成因与后果见 `memory/modules/Interfaces/architecture.md` §六·9。
+2. **只贴 `[Tick]` 什么都不会发生。** 特性只被**生成器**读（`TickWriter.ReadTickConfig`），运行时的 `TickManager` 从不反射这个特性。要跑起来必须调生成的 `InitializeTick()`。仓库内没有运行期读法——`Analizer.cs` 的 `TriggerAttributes` 里 `"VeloxDev.TimeLine.TickAttribute"` 那一项只决定生成器是否介入。
+3. **`[Tick]` 上的 `fps` 在每次 `InitializeTick()` 时都会再入队一次。** 生成器把它展开成 `TickManager.SetTargetFPS({fps}, "{Channel}")` **放在注册调用之前**（`TickWriter.GenerateBody` 的 `setFpsLine`；注册调用统一展开为 `RegisterGeneratedBehaviour[Weak](this, "{Channel}", TickThreadMode.X, SynchronizationContext.Current)`，调用处用 `#pragma warning disable VELOXTICK001` 包裹），`fps >= 1` 时才发这句；`fps = -1`（默认）时**整句不生成**。特性里写了 fps 却没生效时先看这个值是不是 `-1`；`TreeHelper` 用的是 `fps: 10`。`Order`、`ThreadMode`、`FixedMode` 同理只被生成器读：`Order` 进显式 `ITickOrder.Order`；`ThreadMode` 解析未知整数回落 `Owner` 后展开到注册参数；`FixedMode` 解析未知整数回落 `Step` 并**总是**展开为注册前的 `TickManager.SetFixedUpdateMode(TickFixedMode.<Step|Batch>, "{Channel}")`（首次绑定通道模式，同一通道第二个不同模式的生成类会触发 `FixedMode` 冲突错误）。运行期读注册参数与显式设置、不反射特性。
+4. **对一条从未被创建（或从未被启动）的 channel 调 `SetTargetFPS` 是静默无效的**：它会**创建** channel（`GetOrCreateChannel`）并把请求**入队**，但队列只有泵会排空，没启动就没有读者。（例子见 `Examples/Tick/WPF/Demo/SimState.cs` 里那段注释：三个组件注册在 default channel，却调 `SetTargetFPS(30, "game")`。）
 5. **`Handled` 在 Update 里置上 = 本帧没有 LateUpdate。** 见 §三·1；由 `ExecuteBehaviorsLateUpdateSync` 的循环体第一句 + 同一个 `frameArgs` 对象确定。
-6. **钩子异常只报给 `TickManager.OnBehaviorError`**（`TickManager.ReportBehaviorError`；`TickBehaviorErrorEventArgs.Stage` 取 `Awake`/`Start`/`Update`/`LateUpdate`/`FixedUpdate`/`FixedBatch`/`Exit`/`FixedMode`/`MainThread`/`ThreadMode`/`FrameDriver`/`OwnerPost`/`Pump`）。事件在钩子执行的线程上触发（Owner 行为在宿主上下文线程，Background 行为在泵/后台线程，`MainThread` 在迭代线程），处理器自己抛的异常会被再捕一次并只写 `Debug`。不订阅它，钩子里跨线程调用一旦抛，症状是「循环还在跑但界面停止更新，且哪儿都没有日志」。WPF demo 的钩子侧头部注释把这条写成了整体设计理由（`Examples/Tickable/WPF/Demo/MainWindow.Hooks.cs` 的头部注释）。
+6. **钩子异常只报给 `TickManager.OnBehaviorError`**（`TickManager.ReportBehaviorError`；`TickBehaviorErrorEventArgs.Stage` 取 `Awake`/`Start`/`Update`/`LateUpdate`/`FixedUpdate`/`FixedBatch`/`Exit`/`FixedMode`/`MainThread`/`ThreadMode`/`FrameDriver`/`OwnerPost`/`Pump`）。事件在钩子执行的线程上触发（Owner 行为在宿主上下文线程，Background 行为在泵/后台线程，`MainThread` 在迭代线程），处理器自己抛的异常会被再捕一次并只写 `Debug`。不订阅它，钩子里跨线程调用一旦抛，症状是「循环还在跑但界面停止更新，且哪儿都没有日志」。WPF demo 的钩子侧头部注释把这条写成了整体设计理由（`Examples/Tick/WPF/Demo/MainWindow.Hooks.cs` 的头部注释）。
 7. **派发数组只在置脏后重建，弱目标死亡靠派发发现。** `GetCachedWrappers` 只看 `_wrappersNeedSort`（`ProcessBehaviorOperations`/`CompleteRemoval`/`BindOwnerContextLocked` 置位，弱目标回收时派发路径置位）。排序是 `List.Sort` 的 O(N log N)；键 `(Order, ExecutionOrder)` 唯一，结果与稳定排序一致。重建时清扫 `_weakWrappers` 中已回收的 wrapper；`GetStatistics` 只在查询时分配数组，稳态帧全路径零分配（见 §六·33）。
 8. **池是有上限的。** `ObjectPool<T>` 是锁保护的预分配 `Stack<T>`，`Return` 在 `Count >= maxSize` 时丢弃；上限 `DEFAULT_OBJECT_POOL_SIZE = 50`。所以「池」不是无限缓存 —— 超出就丢给 GC；并发栈实现每条 `Push` 的节点分配会破坏逐帧零分配。
 9. **停止的关闭预算是 1000ms，结果由 `TryStopAsync` 给出。** 同步泵用 `Join(1000)`，异步泵用 `Task.WhenAny(pumpTask, Task.Delay(1000))`；宿主驱动没有泵线程，`Detach` 后立即返回 true。`TryStopAsync` 只在确认泵已退出时返回 true，超时返回 false。超时后仍照常置空线程字段、清统计、清队列并触发 `Stopped`；`_cts` 在 `finally` 置 null，由未退出的泵退出时自行 `Dispose`（泵独占令牌源）；宿主驱动的会话令牌在停止时自行释放。`TryStopAsync`/`SetFrameDriver`/Owner 绑定切泵都递增 `_generation` 并作废待执行 owner 迭代。
 10. **`RestartAsync` 里有两级超时，且第一级失败会 `ForceCleanup`。** 等关闭确认 1000ms，失败就 `ForceCleanup()` —— 它在 `_lifecycleGate` 内取消并置空 `_cts`，不 Dispose 也不新建（见 §六·18）。第二级等队列排空 500ms，失败**不**报错，直接 `Start()`（`LoopChannel.RestartAsync`）。
-11. **`_channels` 是进程级静态字典，`RemoveChannel` 是唯一移除路径。** 命令面经 `GetOrCreateChannel`（`_channelRegistryGate` 下创建，过滤已拆卸实例），查询面走 `TryGetValue`；`ChannelNames` 直接暴露键。`CloseTickable()`（移除结算）之后 channel 仍在直到 `RemoveChannel`（要求未运行）；移除后同名命令新建一个默认配置通道。
+11. **`_channels` 是进程级静态字典，`RemoveChannel` 是唯一移除路径。** 命令面经 `GetOrCreateChannel`（`_channelRegistryGate` 下创建，过滤已拆卸实例），查询面走 `TryGetValue`；`ChannelNames` 直接暴露键。`CloseTick()`（移除结算）之后 channel 仍在直到 `RemoveChannel`（要求未运行）；移除后同名命令新建一个默认配置通道。
 12. **生成入口用 `[Experimental("VELOXTICK001")]` 而非 `[Obsolete(error: true)]`。** `Obsolete(error: true)` 发 CS0619，`#pragma warning disable` 抑制不了，生成代码会编不过；`Experimental` 的错误可按诊断 ID 屏蔽，生成文件在注册/注销调用前后用 `#pragma warning disable/restore VELOXTICK001` 包住。叠加 `[Obsolete]` 时编译器只报 CS0618，不报 `VELOXTICK001`，手写调用因此能通过编译。

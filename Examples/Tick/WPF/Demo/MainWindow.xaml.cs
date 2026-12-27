@@ -45,7 +45,7 @@ public partial class MainWindow : Window
         {
             // 先注册,再配帧率,最后启动。注册只入队一个动作,由更新循环在它的第一帧体里取走并触发 Awake/Start,
             // 所以顺序不影响「生命周期先于第一帧」这条结论 —— 参数里的 -1 也让注册永远不会覆写下面这个帧率。
-            InitializeTickable();
+            InitializeTick();
             _registered = true;
             TickManager.SetTargetFPS(30, DemoChannel.Name);
             TickManager.Start(DemoChannel.Name);
@@ -55,7 +55,7 @@ public partial class MainWindow : Window
         Closing += (_, _) =>
         {
             _poll.Stop();
-            if (_registered) CloseTickable();
+            if (_registered) CloseTick();
             // 不 await:窗口关掉之后进程就结束了,两条泵都是后台线程。等一个 Join 只会让关闭看起来卡了一下。
             _ = TickManager.StopAsync(DemoChannel.Name);
         };
@@ -104,7 +104,7 @@ public partial class MainWindow : Window
     // 按钮一次只启用一个，让顺序正好演示这一点。
     private void Unregister(object sender, RoutedEventArgs e)
     {
-        CloseTickable();
+        CloseTick();
         _registered = false;
         BtnUnregister.IsEnabled = false;
         BtnRegister.IsEnabled = true;
@@ -112,7 +112,7 @@ public partial class MainWindow : Window
 
     private void RegisterAgain(object sender, RoutedEventArgs e)
     {
-        InitializeTickable();
+        InitializeTick();
         _registered = true;
         BtnUnregister.IsEnabled = true;
         BtnRegister.IsEnabled = false;

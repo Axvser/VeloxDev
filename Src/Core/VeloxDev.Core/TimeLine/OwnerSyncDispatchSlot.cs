@@ -4,7 +4,7 @@ namespace VeloxDev.TimeLine;
 // 未执行完的槽会被调用方弃用（换新槽），晚到的旧回调仍只引用旧槽，不会与下一次调用串台。
 internal sealed class OwnerSyncDispatchSlot
 {
-    internal ITickable? Behavior;
+    internal ITick? Behavior;
     internal FrameEventArgs? Args;
     internal string? Stage;
     // 0 待认领 / 1 回调已认领 / 2 调用方兜底已认领。

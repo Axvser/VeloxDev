@@ -4,10 +4,10 @@ namespace VeloxDev.TimeLine;
 
 internal sealed class BehaviorWrapper
 {
-    public ITickable? Behavior;
+    public ITick? Behavior;
     // 弱注册：只留弱引用。字段本身不能缓存解析结果，否则又变回强引用，对象永远死不掉。
-    private WeakReference<ITickable>? weakBehavior;
-    // 显式排序值（来自 ITickableOrder，缺省 0）；ExecutionOrder 是注册序号，作为同序时的稳定次序。
+    private WeakReference<ITick>? weakBehavior;
+    // 显式排序值（来自 ITickOrder，缺省 0）；ExecutionOrder 是注册序号，作为同序时的稳定次序。
     public int Order;
     public int ExecutionOrder;
     // 入队时捕获的线程模式与宿主上下文；OwnerThreadId 只在 Owner 且上下文非空时有效。
@@ -19,7 +19,7 @@ internal sealed class BehaviorWrapper
     public bool StartPending;
 
     public void Reset(
-        ITickable behavior,
+        ITick behavior,
         int order,
         int executionOrder,
         TickThreadMode threadMode,
@@ -38,7 +38,7 @@ internal sealed class BehaviorWrapper
     }
 
     public void ResetWeak(
-        ITickable behavior,
+        ITick behavior,
         int order,
         int executionOrder,
         TickThreadMode threadMode,
@@ -46,7 +46,7 @@ internal sealed class BehaviorWrapper
         int ownerThreadId)
     {
         Behavior = null;
-        weakBehavior = new WeakReference<ITickable>(behavior);
+        weakBehavior = new WeakReference<ITick>(behavior);
         Order = order;
         ExecutionOrder = executionOrder;
         ThreadMode = threadMode;
@@ -57,7 +57,7 @@ internal sealed class BehaviorWrapper
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ITickable? Resolve()
+    public ITick? Resolve()
     {
         var strong = Behavior;
         if (strong is not null) return strong;
@@ -65,7 +65,7 @@ internal sealed class BehaviorWrapper
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ITickable? ResolveWeak()
+    public ITick? ResolveWeak()
         => weakBehavior is not null && weakBehavior.TryGetTarget(out var target) ? target : null;
 
     public void Clear()

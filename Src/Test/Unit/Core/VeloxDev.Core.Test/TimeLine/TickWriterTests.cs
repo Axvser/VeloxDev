@@ -14,28 +14,28 @@ public class TickWriterTests
     [TestMethod]
     public void EmitsExplicitInterfaceImplementationsAndExitHook()
     {
-        var (diagnostics, generated) = GeneratorProbe.Run(new Tickable(), """
+        var (diagnostics, generated) = GeneratorProbe.Run(new Tick(), """
             using VeloxDev.TimeLine;
             namespace Probe;
-            [Tickable("probe", fps: 30, Order = 7)]
+            [Tick("probe", fps: 30, Order = 7)]
             public partial class OrderedProbe
             {
             }
             """, "ProbeOrder");
 
         Assert.IsEmpty(diagnostics, GeneratorProbe.Describe(diagnostics));
-        StringAssert.Contains(generated, "public void InitializeTickable()");
-        StringAssert.Contains(generated, "public void CloseTickable()");
-        StringAssert.Contains(generated, "global::VeloxDev.TimeLine.ITickableOrder");
-        StringAssert.Contains(generated, "global::VeloxDev.TimeLine.ITickableOrder.Order => 7;");
-        StringAssert.Contains(generated, "global::VeloxDev.TimeLine.ITickableLifecycle");
-        StringAssert.Contains(generated, "void global::VeloxDev.TimeLine.ITickable.InvokeAwake()");
-        StringAssert.Contains(generated, "void global::VeloxDev.TimeLine.ITickable.InvokeStart()");
-        StringAssert.Contains(generated, "void global::VeloxDev.TimeLine.ITickable.InvokeUpdate(global::VeloxDev.TimeLine.FrameEventArgs e)");
-        StringAssert.Contains(generated, "void global::VeloxDev.TimeLine.ITickable.InvokeLateUpdate(global::VeloxDev.TimeLine.FrameEventArgs e)");
-        StringAssert.Contains(generated, "void global::VeloxDev.TimeLine.ITickable.InvokeFixedUpdate(global::VeloxDev.TimeLine.FrameEventArgs e)");
-        StringAssert.Contains(generated, "void global::VeloxDev.TimeLine.ITickable.InvokeFixedBatch(global::VeloxDev.TimeLine.FixedBatchEventArgs e)");
-        StringAssert.Contains(generated, "void global::VeloxDev.TimeLine.ITickableLifecycle.InvokeExit()");
+        StringAssert.Contains(generated, "public void InitializeTick()");
+        StringAssert.Contains(generated, "public void CloseTick()");
+        StringAssert.Contains(generated, "global::VeloxDev.TimeLine.ITickOrder");
+        StringAssert.Contains(generated, "global::VeloxDev.TimeLine.ITickOrder.Order => 7;");
+        StringAssert.Contains(generated, "global::VeloxDev.TimeLine.ITickLifecycle");
+        StringAssert.Contains(generated, "void global::VeloxDev.TimeLine.ITick.InvokeAwake()");
+        StringAssert.Contains(generated, "void global::VeloxDev.TimeLine.ITick.InvokeStart()");
+        StringAssert.Contains(generated, "void global::VeloxDev.TimeLine.ITick.InvokeUpdate(global::VeloxDev.TimeLine.FrameEventArgs e)");
+        StringAssert.Contains(generated, "void global::VeloxDev.TimeLine.ITick.InvokeLateUpdate(global::VeloxDev.TimeLine.FrameEventArgs e)");
+        StringAssert.Contains(generated, "void global::VeloxDev.TimeLine.ITick.InvokeFixedUpdate(global::VeloxDev.TimeLine.FrameEventArgs e)");
+        StringAssert.Contains(generated, "void global::VeloxDev.TimeLine.ITick.InvokeFixedBatch(global::VeloxDev.TimeLine.FixedBatchEventArgs e)");
+        StringAssert.Contains(generated, "void global::VeloxDev.TimeLine.ITickLifecycle.InvokeExit()");
         StringAssert.Contains(generated, "partial void FixedUpdate(global::VeloxDev.TimeLine.FrameEventArgs e);");
         StringAssert.Contains(generated, "partial void FixedBatch(global::VeloxDev.TimeLine.FixedBatchEventArgs e);");
         StringAssert.Contains(generated, "partial void Exit();");
@@ -44,8 +44,8 @@ public class TickWriterTests
             "TickManager.SetFixedUpdateMode(global::VeloxDev.TimeLine.TickFixedMode.Step, \"probe\");");
         Assert.IsFalse(generated.Contains("public void Invoke", StringComparison.Ordinal),
             "generated Invoke* members must be explicit interface implementations, not public members");
-        Assert.IsFalse(generated.Contains("ITickableFixedBatch", StringComparison.Ordinal),
-            "the batch hook belongs to ITickable; no separate batch interface is generated");
+        Assert.IsFalse(generated.Contains("ITickFixedBatch", StringComparison.Ordinal),
+            "the batch hook belongs to ITick; no separate batch interface is generated");
         Assert.IsFalse(generated.Contains("OnEnable", StringComparison.Ordinal));
         Assert.IsFalse(generated.Contains("OnDisable", StringComparison.Ordinal));
         Assert.IsFalse(generated.Contains("OnDestroy", StringComparison.Ordinal));
@@ -58,10 +58,10 @@ public class TickWriterTests
     [TestMethod]
     public void EmitsBatchFixedModeBeforeRegistration()
     {
-        var (diagnostics, generated) = GeneratorProbe.Run(new Tickable(), """
+        var (diagnostics, generated) = GeneratorProbe.Run(new Tick(), """
             using VeloxDev.TimeLine;
             namespace Probe;
-            [Tickable("probe", FixedMode = TickFixedMode.Batch)]
+            [Tick("probe", FixedMode = TickFixedMode.Batch)]
             public partial class BatchProbe
             {
             }
@@ -82,10 +82,10 @@ public class TickWriterTests
     [TestMethod]
     public void UnknownFixedModeValueFallsBackToStep()
     {
-        var (diagnostics, generated) = GeneratorProbe.Run(new Tickable(), """
+        var (diagnostics, generated) = GeneratorProbe.Run(new Tick(), """
             using VeloxDev.TimeLine;
             namespace Probe;
-            [Tickable("probe", FixedMode = (TickFixedMode)99)]
+            [Tick("probe", FixedMode = (TickFixedMode)99)]
             public partial class UnknownFixedModeProbe
             {
             }
@@ -100,17 +100,17 @@ public class TickWriterTests
     [TestMethod]
     public void DefaultsOrderToZeroAndKeepsConstructorArguments()
     {
-        var (diagnostics, generated) = GeneratorProbe.Run(new Tickable(), """
+        var (diagnostics, generated) = GeneratorProbe.Run(new Tick(), """
             using VeloxDev.TimeLine;
             namespace Probe;
-            [Tickable("probe", 25, Weak = true)]
+            [Tick("probe", 25, Weak = true)]
             public partial class DefaultProbe
             {
             }
             """, "ProbeDefault");
 
         Assert.IsEmpty(diagnostics, GeneratorProbe.Describe(diagnostics));
-        StringAssert.Contains(generated, "global::VeloxDev.TimeLine.ITickableOrder.Order => 0;");
+        StringAssert.Contains(generated, "global::VeloxDev.TimeLine.ITickOrder.Order => 0;");
         StringAssert.Contains(generated, "TickManager.SetTargetFPS(25, \"probe\");");
         StringAssert.Contains(
             generated,
@@ -120,10 +120,10 @@ public class TickWriterTests
     [TestMethod]
     public void DefaultsThreadModeToOwnerAndPassesCurrentContext()
     {
-        var (diagnostics, generated) = GeneratorProbe.Run(new Tickable(), """
+        var (diagnostics, generated) = GeneratorProbe.Run(new Tick(), """
             using VeloxDev.TimeLine;
             namespace Probe;
-            [Tickable("probe")]
+            [Tick("probe")]
             public partial class OwnerProbe
             {
             }
@@ -138,17 +138,17 @@ public class TickWriterTests
     [TestMethod]
     public void EmitsExplicitBackgroundThreadModeWithOrderFpsAndWeak()
     {
-        var (diagnostics, generated) = GeneratorProbe.Run(new Tickable(), """
+        var (diagnostics, generated) = GeneratorProbe.Run(new Tick(), """
             using VeloxDev.TimeLine;
             namespace Probe;
-            [Tickable("probe", fps: 20, Weak = true, Order = 3, ThreadMode = TickThreadMode.Background)]
+            [Tick("probe", fps: 20, Weak = true, Order = 3, ThreadMode = TickThreadMode.Background)]
             public partial class BackgroundProbe
             {
             }
             """, "ProbeBackground");
 
         Assert.IsEmpty(diagnostics, GeneratorProbe.Describe(diagnostics));
-        StringAssert.Contains(generated, "global::VeloxDev.TimeLine.ITickableOrder.Order => 3;");
+        StringAssert.Contains(generated, "global::VeloxDev.TimeLine.ITickOrder.Order => 3;");
         StringAssert.Contains(generated, "TickManager.SetTargetFPS(20, \"probe\");");
         StringAssert.Contains(
             generated,
@@ -158,10 +158,10 @@ public class TickWriterTests
     [TestMethod]
     public void UnknownThreadModeValueFallsBackToOwner()
     {
-        var (diagnostics, generated) = GeneratorProbe.Run(new Tickable(), """
+        var (diagnostics, generated) = GeneratorProbe.Run(new Tick(), """
             using VeloxDev.TimeLine;
             namespace Probe;
-            [Tickable("probe", ThreadMode = (TickThreadMode)99)]
+            [Tick("probe", ThreadMode = (TickThreadMode)99)]
             public partial class UnknownModeProbe
             {
             }
@@ -179,7 +179,7 @@ public class TickWriterTests
         const string source = """
             using VeloxDev.TimeLine;
             namespace Probe;
-            [Tickable("probe", fps: 30, Weak = true, Order = 2, ThreadMode = TickThreadMode.Background, FixedMode = TickFixedMode.Batch)]
+            [Tick("probe", fps: 30, Weak = true, Order = 2, ThreadMode = TickThreadMode.Background, FixedMode = TickFixedMode.Batch)]
             public partial class CompiledProbe
             {
                 partial void Awake() { }
@@ -192,7 +192,7 @@ public class TickWriterTests
             }
             """;
 
-        var (diagnostics, generated) = GeneratorProbe.Run(new Tickable(), source, "ProbeCompile");
+        var (diagnostics, generated) = GeneratorProbe.Run(new Tick(), source, "ProbeCompile");
         Assert.IsEmpty(diagnostics, GeneratorProbe.Describe(diagnostics));
 
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest);
@@ -241,7 +241,7 @@ public class TickWriterTests
             using VeloxDev.TimeLine;
             public static class HandCaller
             {
-                public static void Call(ITickable behavior)
+                public static void Call(ITick behavior)
                     => TickManager.RegisterBehaviour(behavior, "c");
             }
             """;

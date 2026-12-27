@@ -180,7 +180,7 @@ WorkflowEngine.RunAsync(...) → RuntimeEngine.RunAsync        CompilerEx/Facade
 TreeHelper.Install → tree.EnableMap(CellSize, VisibleItems)       Templates/Helpers/TreeHelper.Generic.cs 的 Install
                    → SetVirtualizePrefetch(PrefetchRange) → 空间网格建立 + 预取范围
 TreeHelper.Viewport 写入 / 小地图拖拽 RequestVirtualizePrefetch → Virtualize(Viewport)，调用线程同步执行   GUI/Virtualization/WorkflowSpatialEx.cs 的 Virtualize
-TreeHelper.MarkDirty() → 10fps Tickable tick（tick 线程只判脏）     Templates/Helpers/TreeHelper.Generic.cs 的 MarkDirty / Update
+TreeHelper.MarkDirty() → 10fps Tick tick（tick 线程只判脏）     Templates/Helpers/TreeHelper.Generic.cs 的 MarkDirty / Update
                    → 送宿主上下文 → Virtualize(Viewport) → VisibleItems 更新
                    → BroadcastVisibleItemLayout()（对每个可见节点重发 Anchor/Size）
 ```

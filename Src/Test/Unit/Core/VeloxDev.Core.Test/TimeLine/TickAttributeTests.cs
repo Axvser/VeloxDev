@@ -3,13 +3,13 @@
 namespace VeloxDev.Core.Test.TimeLine;
 
 [TestClass]
-public class TickableAttributeTests
+public class TickAttributeTests
 {
     [TestMethod]
     public void AttributeUsage_ClassOnly()
     {
         var usage = (AttributeUsageAttribute?)Attribute.GetCustomAttribute(
-            typeof(TickableAttribute), typeof(AttributeUsageAttribute));
+            typeof(TickAttribute), typeof(AttributeUsageAttribute));
         Assert.IsNotNull(usage);
         Assert.AreEqual(AttributeTargets.Class, usage.ValidOn);
         Assert.IsFalse(usage.AllowMultiple);
@@ -19,7 +19,7 @@ public class TickableAttributeTests
     [TestMethod]
     public void CanInstantiate()
     {
-        var attr = new TickableAttribute();
+        var attr = new TickAttribute();
         Assert.IsNotNull(attr);
         Assert.AreEqual(0, attr.Order);
     }
@@ -27,7 +27,7 @@ public class TickableAttributeTests
     [TestMethod]
     public void OrderIsSettableWhileConstructorArgumentsStayCompatible()
     {
-        var attr = new TickableAttribute("channel", 30) { Order = -3 };
+        var attr = new TickAttribute("channel", 30) { Order = -3 };
         Assert.AreEqual("channel", attr.Channel);
         Assert.AreEqual(30, attr.TargetFPS);
         Assert.AreEqual(-3, attr.Order);
@@ -36,7 +36,7 @@ public class TickableAttributeTests
     [TestMethod]
     public void ThreadModeDefaultsToOwnerAndIsSettable()
     {
-        var attr = new TickableAttribute();
+        var attr = new TickAttribute();
         Assert.AreEqual(TickThreadMode.Owner, attr.ThreadMode);
         Assert.AreEqual(0, (int)TickThreadMode.Owner);
         Assert.AreEqual(1, (int)TickThreadMode.Background);
@@ -48,7 +48,7 @@ public class TickableAttributeTests
     [TestMethod]
     public void FixedModeDefaultsToStepAndIsSettable()
     {
-        var attr = new TickableAttribute();
+        var attr = new TickAttribute();
         Assert.AreEqual(TickFixedMode.Step, attr.FixedMode);
         Assert.AreEqual(0, (int)TickFixedMode.Step);
         Assert.AreEqual(1, (int)TickFixedMode.Batch);

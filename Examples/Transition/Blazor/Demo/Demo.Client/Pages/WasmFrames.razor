@@ -183,14 +183,14 @@
         Transition.Exit(_target, IncludeMutual: true, IncludeNoMutual: true);
     }
 
-    private sealed class TickProbe : ITickable
+    private sealed class TickProbe : ITick
     {
         internal readonly List<long> Updates = new(256);
         internal readonly List<long> FixedUpdates = new(256);
 
-        public void InitializeTickable() { }
+        public void InitializeTick() { }
 
-        public void CloseTickable() { }
+        public void CloseTick() { }
 
         public void InvokeAwake() { }
 

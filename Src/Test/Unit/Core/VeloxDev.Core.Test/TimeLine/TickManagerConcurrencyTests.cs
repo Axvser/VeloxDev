@@ -26,8 +26,8 @@ public class TickManagerConcurrencyTests
         for (var attempt = 0; attempt < 20; attempt++)
         {
             var channel = $"conc-start-{attempt}-{Guid.NewGuid():N}";
-            var tickable = new RecordingTickable();
-            TickManager.RegisterBehaviour(tickable, channel);
+            var tick = new RecordingTick();
+            TickManager.RegisterBehaviour(tick, channel);
 
             using (var barrier = new Barrier(2))
             {
@@ -46,7 +46,7 @@ public class TickManagerConcurrencyTests
             }
 
             var deadline = Stopwatch.StartNew();
-            while (tickable.Ticks < 2 && deadline.ElapsedMilliseconds < 500)
+            while (tick.Ticks < 2 && deadline.ElapsedMilliseconds < 500)
             {
                 await Task.Delay(10);
             }
@@ -55,9 +55,9 @@ public class TickManagerConcurrencyTests
 
             Assert.AreEqual(
                 1,
-                tickable.ThreadIds.Count,
+                tick.ThreadIds.Count,
                 $"attempt {attempt}: Start() raced into a second update loop on channel '{channel}'");
-            Assert.IsTrue(tickable.Ticks > 0, $"attempt {attempt}: the loop never ticked");
+            Assert.IsTrue(tick.Ticks > 0, $"attempt {attempt}: the loop never ticked");
         }
     }
 
@@ -120,7 +120,7 @@ public class TickManagerConcurrencyTests
         return sampler.Step.TotalMilliseconds;
     }
 
-    private sealed class RecordingTickable : ITickable
+    private sealed class RecordingTick : ITick
     {
         private readonly ConcurrentDictionary<int, byte> _threads = new();
         private int _ticks;
@@ -129,9 +129,9 @@ public class TickManagerConcurrencyTests
 
         public int Ticks => Volatile.Read(ref _ticks);
 
-        public void InitializeTickable() { }
+        public void InitializeTick() { }
 
-        public void CloseTickable() { }
+        public void CloseTick() { }
 
         public void InvokeAwake() { }
 

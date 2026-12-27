@@ -1,5 +1,5 @@
 ﻿// ---------------------------------------------------------------------------------------------------------------------
-// Tickable 部分 ↓
+// Tick 部分 ↓
 //
 // 演示：一个类、一个通道、生成器声明的五个钩子。
 //
@@ -20,7 +20,7 @@ using VeloxDev.TimeLine;
 
 namespace Demo;
 
-[Tickable(DemoChannel.Name)]
+[Tick(DemoChannel.Name)]
 public partial class MainWindow
 {
     private readonly DemoState _state = new();

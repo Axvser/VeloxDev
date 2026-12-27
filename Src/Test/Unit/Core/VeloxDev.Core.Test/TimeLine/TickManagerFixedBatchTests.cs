@@ -444,7 +444,7 @@ public class TickManagerFixedBatchTests
         }
     }
 
-    private static void RegisterWithContext(string channel, ITickable behavior, SynchronizationContext context, TickThreadMode mode)
+    private static void RegisterWithContext(string channel, ITick behavior, SynchronizationContext context, TickThreadMode mode)
     {
         var previous = SynchronizationContext.Current;
         try

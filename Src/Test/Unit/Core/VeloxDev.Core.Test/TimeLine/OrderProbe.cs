@@ -2,18 +2,18 @@ using VeloxDev.TimeLine;
 
 namespace VeloxDev.Core.Test.TimeLine;
 
-// 手动实现 ITickableOrder 的行为：在第一次 Update 时把名字写进共享记录。
-internal sealed class OrderProbe(int order, string name, Action<string> record) : ITickable, ITickableOrder
+// 手动实现 ITickOrder 的行为：在第一次 Update 时把名字写进共享记录。
+internal sealed class OrderProbe(int order, string name, Action<string> record) : ITick, ITickOrder
 {
     private int _recorded;
 
     public int Order => order;
 
-    public void InitializeTickable()
+    public void InitializeTick()
     {
     }
 
-    public void CloseTickable()
+    public void CloseTick()
     {
     }
 

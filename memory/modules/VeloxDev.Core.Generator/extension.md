@@ -94,7 +94,7 @@
 | 11 | `Examples/MVVM/WPF/Demo/Demo.csproj` | 双轨 |
 | 12 | `Examples/MVVM/Avalonia/Demo/Demo.csproj` | 双轨 |
 | 13 | `Examples/MVVM/Common/Lib/Lib.csproj` | 双轨 |
-| 14 | `Examples/Tickable/WPF/Demo/Demo.csproj` | 双轨 |
+| 14 | `Examples/Tick/WPF/Demo/Demo.csproj` | 双轨 |
 
 `Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj` 不在这张表里：它**不分 Debug/Release**，无条件走 `ProjectReference`（保留程序集引用，供 `CommandSignatureDiagnosticsTests` 直接驱动 `Command` 生成器），另钉 `Microsoft.CodeAnalysis.CSharp` 与 `Microsoft.CodeAnalysis.CSharp.Workspaces` 4.8.0 —— 见 [architecture.md](architecture.md) §五。
 

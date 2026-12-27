@@ -18,8 +18,8 @@ internal sealed class LoopChannel
 
     // 强注册按引用相等键存放；弱注册用 CWT 查找（表键不 root 行为）并用集合枚举与清扫。
     // 集合只强持有 wrapper，wrapper 内只有 WeakReference，因此不会 root 行为。
-    private readonly Dictionary<ITickable, BehaviorWrapper> _strongBehaviors = new(TickableReferenceComparer.Instance);
-    private ConditionalWeakTable<ITickable, BehaviorWrapper> _weakBehaviors = new();
+    private readonly Dictionary<ITick, BehaviorWrapper> _strongBehaviors = new(TickReferenceComparer.Instance);
+    private ConditionalWeakTable<ITick, BehaviorWrapper> _weakBehaviors = new();
     private readonly HashSet<BehaviorWrapper> _weakWrappers = new();
     // 注册与注销共用一条 FIFO 队列，结算顺序与调用顺序一致。
     private readonly ConcurrentQueue<TickBehaviorOperation> _behaviorQueue = new();
@@ -79,7 +79,7 @@ internal sealed class LoopChannel
     private double _cachedTargetFrameDurationTicks = (double)Stopwatch.Frequency / TickManager.DEFAULT_TARGET_FPS;
     private volatile BehaviorWrapper[] _cachedWrappers = [];
     // 与 _cachedWrappers 同序对齐：强行为缓存解析后的直接引用，弱行为位置为 null（不能强持有弱目标）。
-    private volatile ITickable?[] _cachedStrongTargets = [];
+    private volatile ITick?[] _cachedStrongTargets = [];
     // 仅在增删结算、拆卸或派发发现弱目标已回收时置位；没有周期性重建。
     private volatile bool _wrappersNeedSort;
     // 有新注册等待首次帧前补跑 Start；稳态为 false，帧路径不扫描。
@@ -131,7 +131,7 @@ internal sealed class LoopChannel
     private readonly object _backgroundCallGate = new();
     private readonly object _backgroundDispatchGate = new();
     private bool _backgroundCompleted;
-    private ITickable? _backgroundBehavior;
+    private ITick? _backgroundBehavior;
     private FrameEventArgs? _backgroundArgs;
     private string? _backgroundStage;
 #if !NET5_0_OR_GREATER
@@ -730,14 +730,14 @@ internal sealed class LoopChannel
     }
 
     // 入队统一走 _lifecycleGate：与拆卸互斥，拆卸之后不再收新操作；返回 false 表示通道已拆卸。
-    public bool RegisterBehaviour(ITickable behavior)
+    public bool RegisterBehaviour(ITick behavior)
         => EnqueueBehavior(TickBehaviorOperation.Add(behavior, TickThreadMode.Background, null, 0));
 
     // 弱注册：渠道只在 owner 还持有它时驱动它；死条目的表项随行为回收自动消失，不再永久 root。
-    public bool RegisterBehaviourWeak(ITickable behavior)
+    public bool RegisterBehaviourWeak(ITick behavior)
         => EnqueueBehavior(TickBehaviorOperation.AddWeak(behavior, TickThreadMode.Background, null, 0));
 
-    public bool RegisterBehaviour(ITickable behavior, TickThreadMode threadMode, SynchronizationContext? ownerContext)
+    public bool RegisterBehaviour(ITick behavior, TickThreadMode threadMode, SynchronizationContext? ownerContext)
     {
         var ownerThreadId = threadMode == TickThreadMode.Owner && ownerContext is not null
             ? Environment.CurrentManagedThreadId
@@ -745,7 +745,7 @@ internal sealed class LoopChannel
         return EnqueueBehavior(TickBehaviorOperation.Add(behavior, threadMode, ownerContext, ownerThreadId));
     }
 
-    public bool RegisterBehaviourWeak(ITickable behavior, TickThreadMode threadMode, SynchronizationContext? ownerContext)
+    public bool RegisterBehaviourWeak(ITick behavior, TickThreadMode threadMode, SynchronizationContext? ownerContext)
     {
         var ownerThreadId = threadMode == TickThreadMode.Owner && ownerContext is not null
             ? Environment.CurrentManagedThreadId
@@ -753,7 +753,7 @@ internal sealed class LoopChannel
         return EnqueueBehavior(TickBehaviorOperation.AddWeak(behavior, threadMode, ownerContext, ownerThreadId));
     }
 
-    public bool UnregisterBehaviour(ITickable behavior) => EnqueueBehavior(TickBehaviorOperation.Remove(behavior));
+    public bool UnregisterBehaviour(ITick behavior) => EnqueueBehavior(TickBehaviorOperation.Remove(behavior));
 
     private bool EnqueueBehavior(TickBehaviorOperation operation)
     {
@@ -829,7 +829,7 @@ internal sealed class LoopChannel
             {
                 snapshot = BuildSortedWrappersLocked();
                 _strongBehaviors.Clear();
-                _weakBehaviors = new ConditionalWeakTable<ITickable, BehaviorWrapper>();
+                _weakBehaviors = new ConditionalWeakTable<ITick, BehaviorWrapper>();
                 _weakWrappers.Clear();
                 _cachedWrappers = [];
                 _cachedStrongTargets = [];
@@ -1665,7 +1665,7 @@ internal sealed class LoopChannel
     // 混合模式下的单行为分派：匹配绑定上下文的 Owner 行为留当前上下文；
     // 其余行为（Background、无上下文 Owner、冲突 Owner）回退到后台路径，顺序由调用方串行保证。
     private void InvokeFrameStage(
-        ITickable behavior,
+        ITick behavior,
         BehaviorWrapper wrapper,
         FrameEventArgs args,
         string stage,
@@ -1705,7 +1705,7 @@ internal sealed class LoopChannel
         }
     }
 
-    private void InvokeHook(ITickable behavior, BehaviorWrapper wrapper, string stage, bool onOwnerContext)
+    private void InvokeHook(ITick behavior, BehaviorWrapper wrapper, string stage, bool onOwnerContext)
     {
         if (IsOwnerRequirement(wrapper))
         {
@@ -1722,7 +1722,7 @@ internal sealed class LoopChannel
             ExecuteStage(behavior, null, stage);
     }
 
-    private void ExecuteStage(ITickable behavior, FrameEventArgs? args, string stage)
+    private void ExecuteStage(ITick behavior, FrameEventArgs? args, string stage)
     {
         try
         {
@@ -1747,7 +1747,7 @@ internal sealed class LoopChannel
                     behavior.InvokeFixedBatch((FixedBatchEventArgs)args!);
                     break;
                 case "Exit":
-                    if (behavior is ITickableLifecycle exit) exit.InvokeExit();
+                    if (behavior is ITickLifecycle exit) exit.InvokeExit();
                     break;
             }
         }
@@ -1757,7 +1757,7 @@ internal sealed class LoopChannel
         }
     }
 
-    private void RunOnBackgroundThread(ITickable behavior, FrameEventArgs? args, string stage)
+    private void RunOnBackgroundThread(ITick behavior, FrameEventArgs? args, string stage)
     {
         lock (_backgroundCallGate)
         {
@@ -1786,7 +1786,7 @@ internal sealed class LoopChannel
 
     private void RunBackgroundDispatch(object? state)
     {
-        ITickable? behavior;
+        ITick? behavior;
         FrameEventArgs? args;
         string? stage;
         lock (_backgroundDispatchGate)
@@ -1818,7 +1818,7 @@ internal sealed class LoopChannel
     // 同步编组到 Owner 上下文：只在迭代之外（例如 RemoveChannel 拆卸钩子）且调用线程不是宿主线程时使用。
     // 宿主上下文迟迟不消费时兜底在当前调用线程执行，避免拆卸路径永久挂住（例如宿主已停摆或应用退出）；
     // 槽位 State 保证钩子只执行一次，超时后晚到的回调直接跳过。
-    private void RunOnOwnerContextSync(ITickable behavior, FrameEventArgs? args, string stage)
+    private void RunOnOwnerContextSync(ITick behavior, FrameEventArgs? args, string stage)
     {
         var context = _ownerContext;
         if (context is null || IsOnOwnerThread())
@@ -1881,7 +1881,7 @@ internal sealed class LoopChannel
         if (state is not OwnerSyncDispatchSlot slot) return;
         if (Interlocked.CompareExchange(ref slot.State, 1, 0) != 0) return;
 
-        ITickable? behavior;
+        ITick? behavior;
         FrameEventArgs? args;
         string? stage;
         lock (slot)
@@ -2055,13 +2055,13 @@ internal sealed class LoopChannel
         if (changed) _wrappersNeedSort = true;
     }
 
-    private static int ReadOrder(ITickable behavior)
-        => behavior is ITickableOrder ordered ? ordered.Order : 0;
+    private static int ReadOrder(ITick behavior)
+        => behavior is ITickOrder ordered ? ordered.Order : 0;
 
-    private bool IsRegisteredLocked(ITickable behavior)
+    private bool IsRegisteredLocked(ITick behavior)
         => _strongBehaviors.ContainsKey(behavior) || _weakBehaviors.TryGetValue(behavior, out _);
 
-    private bool TryGetWrapperLocked(ITickable behavior, out BehaviorWrapper? wrapper)
+    private bool TryGetWrapperLocked(ITick behavior, out BehaviorWrapper? wrapper)
     {
         if (_strongBehaviors.TryGetValue(behavior, out var strong))
         {
@@ -2164,7 +2164,7 @@ internal sealed class LoopChannel
         lock (_wrappersGate)
         {
             var arr = BuildSortedWrappersLocked();
-            var strongTargets = new ITickable?[arr.Length];
+            var strongTargets = new ITick?[arr.Length];
             var ownerContext = _ownerContext;
             var hasBackground = false;
             for (var i = 0; i < arr.Length; i++)

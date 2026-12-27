@@ -63,7 +63,7 @@ export abstract class WorkflowComponent extends ObservableObject {
     abstract setHelper(helper: WorkflowHelper): void;
     protected abstract currentHelper(): WorkflowHelper;
 
-    // Tickable hooks (mirrors [Tickable] generated partials: Awake/Start/Update/LateUpdate/FixedUpdate/FixedBatch/Exit).
+    // Tick hooks (mirrors [Tick] generated partials: Awake/Start/Update/LateUpdate/FixedUpdate/FixedBatch/Exit).
     protected get tickChannel(): string { return 'default'; }
     protected get tickTargetFPS(): number { return -1; }
     protected get tickWeak(): boolean { return false; }
@@ -87,16 +87,16 @@ export abstract class WorkflowComponent extends ObservableObject {
     invokeFixedBatch(e: FixedBatchEventArgs): void { this.fixedBatch(e); }
     invokeExit(): void { this.exit(); }
 
-    /** Mirrors generated InitializeTickable(): binds the channel fixed mode, applies optional target FPS, and registers. */
-    initializeTickable(): void {
-        TickManager.initializeTickable(
+    /** Mirrors generated InitializeTick(): binds the channel fixed mode, applies optional target FPS, and registers. */
+    initializeTick(): void {
+        TickManager.initializeTick(
             this, this.tickChannel, this.tickTargetFPS, this.tickOrder,
             this.tickThreadMode, this.tickWeak, this.tickFixedMode);
     }
 
-    /** Mirrors generated CloseTickable(). */
-    closeTickable(): void {
-        TickManager.closeTickable(this, this.tickChannel);
+    /** Mirrors generated CloseTick(). */
+    closeTick(): void {
+        TickManager.closeTick(this, this.tickChannel);
     }
 }
 

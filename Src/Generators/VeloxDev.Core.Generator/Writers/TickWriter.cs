@@ -19,7 +19,7 @@ namespace VeloxDev.Generators.Writers
         // 与 TickManager 的 GENERATED_ONLY_DIAGNOSTIC_ID 保持一致。
         private const string GeneratedOnlyDiagnosticId = "VELOXTICK001";
 
-        private bool IsTickable { get; set; } = false;
+        private bool HasTickAttribute { get; set; } = false;
         private string Channel { get; set; } = "default";
         private int TargetFPS { get; set; } = -1;
         private bool IsWeak { get; set; } = false;
@@ -31,21 +31,21 @@ namespace VeloxDev.Generators.Writers
         public override void Initialize(ClassDeclarationSyntax classDeclaration, INamedTypeSymbol namedTypeSymbol)
         {
             base.Initialize(classDeclaration, namedTypeSymbol);
-            ReadTickableConfig(namedTypeSymbol);
+            ReadTickConfig(namedTypeSymbol);
         }
 
-        private void ReadTickableConfig(INamedTypeSymbol symbol)
+        private void ReadTickConfig(INamedTypeSymbol symbol)
         {
             var attributeData = symbol.GetAttributes()
                 .FirstOrDefault(ad =>
                     ad.AttributeClass?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) ==
-                    NAMESPACE_VELOX_TIMELINE + ".TickableAttribute" &&
+                    NAMESPACE_VELOX_TIMELINE + ".TickAttribute" &&
                     ad.ApplicationSyntaxReference?.GetSyntax() is AttributeSyntax attrSyntax &&
                     attrSyntax.Parent?.Parent is ClassDeclarationSyntax
                 );
-            IsTickable = attributeData != null;
+            HasTickAttribute = attributeData != null;
 
-            if (IsTickable && attributeData != null)
+            if (HasTickAttribute && attributeData != null)
             {
                 // 读构造位置参数：(string channel, int fps)
                 var ctorArgs = attributeData.ConstructorArguments;
@@ -159,7 +159,7 @@ namespace VeloxDev.Generators.Writers
         }
 
         /// <inheritdoc />
-        public override bool CanWrite() => IsTickable;
+        public override bool CanWrite() => HasTickAttribute;
 
         /// <inheritdoc />
         public override string GetFileName()
@@ -175,12 +175,12 @@ namespace VeloxDev.Generators.Writers
         /// <inheritdoc />
         public override string[] GenerateBaseInterfaces()
         {
-            return IsTickable
+            return HasTickAttribute
                 ?
                 [
-                    "global::VeloxDev.TimeLine.ITickable",
-                    "global::VeloxDev.TimeLine.ITickableOrder",
-                    "global::VeloxDev.TimeLine.ITickableLifecycle"
+                    "global::VeloxDev.TimeLine.ITick",
+                    "global::VeloxDev.TimeLine.ITickOrder",
+                    "global::VeloxDev.TimeLine.ITickLifecycle"
                 ]
                 : [];
         }
@@ -188,7 +188,7 @@ namespace VeloxDev.Generators.Writers
         /// <inheritdoc />
         public override string GenerateBody()
         {
-            if (Syntax == null || Symbol == null || !IsTickable)
+            if (Syntax == null || Symbol == null || !HasTickAttribute)
             {
                 return string.Empty;
             }
@@ -201,51 +201,51 @@ namespace VeloxDev.Generators.Writers
 
             return $$"""
                 #pragma warning disable {{GeneratedOnlyDiagnosticId}}
-                public void InitializeTickable()
+                public void InitializeTick()
                 {
                     {{fixedModeLine}}{{setFpsLine}}{{NAMESPACE_VELOX_TIMELINE}}.TickManager.{{registerMethod}}(this, "{{Channel}}", {{ThreadMode}}, global::System.Threading.SynchronizationContext.Current);
                 }
 
-                public void CloseTickable()
+                public void CloseTick()
                 {
                     {{NAMESPACE_VELOX_TIMELINE}}.TickManager.UnregisterGeneratedBehaviour(this, "{{Channel}}");
                 }
 
                 #pragma warning restore {{GeneratedOnlyDiagnosticId}}
 
-                int {{NAMESPACE_VELOX_TIMELINE}}.ITickableOrder.Order => {{Order}};
+                int {{NAMESPACE_VELOX_TIMELINE}}.ITickOrder.Order => {{Order}};
 
-                void {{NAMESPACE_VELOX_TIMELINE}}.ITickable.InvokeAwake()
+                void {{NAMESPACE_VELOX_TIMELINE}}.ITick.InvokeAwake()
                 {
                     Awake();
                 }
 
-                void {{NAMESPACE_VELOX_TIMELINE}}.ITickable.InvokeStart()
+                void {{NAMESPACE_VELOX_TIMELINE}}.ITick.InvokeStart()
                 {
                     Start();
                 }
 
-                void {{NAMESPACE_VELOX_TIMELINE}}.ITickable.InvokeUpdate({{NAMESPACE_VELOX_TIMELINE}}.FrameEventArgs e)
+                void {{NAMESPACE_VELOX_TIMELINE}}.ITick.InvokeUpdate({{NAMESPACE_VELOX_TIMELINE}}.FrameEventArgs e)
                 {
                     Update(e);
                 }
 
-                void {{NAMESPACE_VELOX_TIMELINE}}.ITickable.InvokeLateUpdate({{NAMESPACE_VELOX_TIMELINE}}.FrameEventArgs e)
+                void {{NAMESPACE_VELOX_TIMELINE}}.ITick.InvokeLateUpdate({{NAMESPACE_VELOX_TIMELINE}}.FrameEventArgs e)
                 {
                     LateUpdate(e);
                 }
 
-                void {{NAMESPACE_VELOX_TIMELINE}}.ITickable.InvokeFixedUpdate({{NAMESPACE_VELOX_TIMELINE}}.FrameEventArgs e)
+                void {{NAMESPACE_VELOX_TIMELINE}}.ITick.InvokeFixedUpdate({{NAMESPACE_VELOX_TIMELINE}}.FrameEventArgs e)
                 {
                     FixedUpdate(e);
                 }
 
-                void {{NAMESPACE_VELOX_TIMELINE}}.ITickable.InvokeFixedBatch({{NAMESPACE_VELOX_TIMELINE}}.FixedBatchEventArgs e)
+                void {{NAMESPACE_VELOX_TIMELINE}}.ITick.InvokeFixedBatch({{NAMESPACE_VELOX_TIMELINE}}.FixedBatchEventArgs e)
                 {
                     FixedBatch(e);
                 }
 
-                void {{NAMESPACE_VELOX_TIMELINE}}.ITickableLifecycle.InvokeExit()
+                void {{NAMESPACE_VELOX_TIMELINE}}.ITickLifecycle.InvokeExit()
                 {
                     Exit();
                 }

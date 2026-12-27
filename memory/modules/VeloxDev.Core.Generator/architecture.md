@@ -15,7 +15,7 @@
 |---|---|---|
 | WorkflowSystem | `WorkflowBuilder+TreeAttribute` / `+NodeAttribute` / `+SlotAttribute` / `+LinkAttribute` / `DefaultAnchorAttribute` / `DefaultSizeAttribute` | `Workflow.cs`（`Writers/WorkflowWriter.cs` + `Writers/SignalHandlerWriter.cs`） |
 | MVVM | `VeloxPropertyAttribute` / `VeloxCommandAttribute` | `MVVM.cs` + `Command.cs` |
-| TimeLine | `TickableAttribute` | `Tickable.cs` |
+| TimeLine | `TickAttribute` | `Tick.cs` |
 | AspectOriented | `AspectOrientedAttribute` | `AopSurface.cs`（接口 + 代理实现）+ `AopProxy.cs`（扩展方法） |
 | AI（AIContextTree） | `AgentContextAttribute` 等 Agent 特性 | `AIContextTree.cs` —— **全程序集遍历，一次 `AddSource`**，不被任何特性触发，见 §二「三·四」 |
 | DynamicTheme | `ThemeConfigAttribute\`3..\`7` | `Theme.cs` |
@@ -41,7 +41,7 @@
 
 ## 二、三个阶段的边界：筛选 → 解析 → 写
 
-除 `Theme.cs`、`AIContextTree.cs`、`VeloxJson.cs`、`LanguageVersionCheck.cs` 外，其余生成器的 `Initialize` 是同一行形状（`MVVM.cs`、`AopProxy.cs`、`AopSurface.cs`、`Command.cs`、`Tickable.cs`、`Workflow.cs`）：
+除 `Theme.cs`、`AIContextTree.cs`、`VeloxJson.cs`、`LanguageVersionCheck.cs` 外，其余生成器的 `Initialize` 是同一行形状（`MVVM.cs`、`AopProxy.cs`、`AopSurface.cs`、`Command.cs`、`Tick.cs`、`Workflow.cs`）：
 
 ```csharp
 context.RegisterSourceOutput(
@@ -128,7 +128,7 @@ context.RegisterSourceOutput(
 | `Writers/WorkflowWriter.cs` | `TreeAttribute/NodeAttribute/SlotAttribute/LinkAttribute` 四种模型；`WorkflowType` 1..4 分派；另支持**没贴特性、只重声明节点默认值**与**只实现 `ICompileEntryPoint`** 两条子类路径（都要求基链上有生成的 workflow 基类） | 四个特性（均无构造参数）；`[DefaultAnchor]`/`[DefaultSize]` | 节点布局/尺寸/`RuntimeId` 初始化代码都在这里；`ICompileEntryPoint` 在 `InitializeWorkflowCore` 发 `CompileEntryPointRegistry.Register(this)`；节点（含派生）的 `IEngineSignalHandler` 实现由 `Writers/SignalHandlerWriter.cs` 发射（根写 `virtual`、派生写 `override`，partial 钩子为私有可选实现） |
 | `Writers/MVVMWriter.cs` | 属性的 setter 体、通知事件、集合订阅、Workflow 槽位生命周期 | `VeloxPropertyAttribute` + `DetectSetterMode()` 探测基类 | 见下 |
 | `Writers/CommandWriter.cs` | 懒建 `IVeloxCommand` 属性/访问器 + 可选 `CanExecute{名}Command` partial 钩子 | `VeloxCommandAttribute`，**位置参数先读、具名参数覆盖**；名字为 `"Auto"` 时取方法名去掉 `Async` | 构造选择 `BuildSpec` + `CommandConstruction` 枚举，结果通道与无 token 入口都并入其中 |
-| `Writers/TickWriter.cs` | `InitializeTickable` / `CloseTickable`、显式 `ITickable`/`ITickableOrder`/`ITickableLifecycle` 成员、多个 `partial void` 钩子（`Awake`/`Start`/`Update`/`LateUpdate`/`FixedUpdate`/`FixedBatch`/`Exit`） | `TickableAttribute` 的 `(channel, fps, weak, order, threadMode, fixedMode)` | `InitializeTickable` 总是先发 `TickManager.SetFixedUpdateMode(TickFixedMode.<Step\|Batch>, "{Channel}")`（`ParseFixedMode` 读命名参数 `FixedMode`，未知值回落 `Step`），再发可选的 `SetTargetFPS`，最后调 `RegisterGeneratedBehaviour[Weak]`；`CloseTickable` 调 `UnregisterGeneratedBehaviour`（`[Experimental("VELOXTICK001")]`，生成文件用 `#pragma warning disable VELOXTICK001` 包裹）。`InvokeFixedUpdate` 与 `InvokeFixedBatch` 都经 `ITickable` 显式实现并各自转发到同名 `partial void`，生成类同时声明两者；**只实现、不调用** —— 只贴特性而不调 `InitializeTickable()` 等于什么都没发生 |
+| `Writers/TickWriter.cs` | `InitializeTick` / `CloseTick`、显式 `ITick`/`ITickOrder`/`ITickLifecycle` 成员、多个 `partial void` 钩子（`Awake`/`Start`/`Update`/`LateUpdate`/`FixedUpdate`/`FixedBatch`/`Exit`） | `TickAttribute` 的 `(channel, fps, weak, order, threadMode, fixedMode)` | `InitializeTick` 总是先发 `TickManager.SetFixedUpdateMode(TickFixedMode.<Step\|Batch>, "{Channel}")`（`ParseFixedMode` 读命名参数 `FixedMode`，未知值回落 `Step`），再发可选的 `SetTargetFPS`，最后调 `RegisterGeneratedBehaviour[Weak]`；`CloseTick` 调 `UnregisterGeneratedBehaviour`（`[Experimental("VELOXTICK001")]`，生成文件用 `#pragma warning disable VELOXTICK001` 包裹）。`InvokeFixedUpdate` 与 `InvokeFixedBatch` 都经 `ITick` 显式实现并各自转发到同名 `partial void`，生成类同时声明两者；**只实现、不调用** —— 只贴特性而不调 `InitializeTick()` 等于什么都没发生 |
 | `Writers/AopWriter.cs` | 只出 `Aop()` 扩展方法（接口与代理在 `AopSurface.cs`） | — | 见 §三 |
 | `AopSurface.cs` | AOP 接口**与代理实现**（`VeloxDev.AopInterfaces` 命名空间） | — | 不在 `Writers/` 下（`Theme.cs`、`AIContextTree.cs`、`VeloxJson.cs` 也把生成逻辑写在生成器类里）；两个产物从同一次遍历渲染 |
 | `Theme.cs` | `IThemeObject` 实现、主题缓存、`SetThemeValue<T>` 一族 | 各个 `ThemeConfigAttribute` 元数 | 只对 `partial` 类发 |

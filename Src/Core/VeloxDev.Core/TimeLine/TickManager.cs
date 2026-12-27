@@ -7,7 +7,7 @@ using VeloxDev.Timing;
 
 namespace VeloxDev.TimeLine
 {
-    /// <summary>The tick loop: fixed-rate channels that drive <c>ITickable</c> objects.</summary>
+    /// <summary>The tick loop: fixed-rate channels that drive <c>ITick</c> objects.</summary>
     public static class TickManager
     {
         #region Constants
@@ -112,7 +112,7 @@ namespace VeloxDev.TimeLine
         /// </para>
         /// <para>
         /// Behaviours still registered are torn down synchronously in dispatch order: each receives
-        /// <see cref="ITickableLifecycle.InvokeExit"/>, with every hook's exception isolated and reported through
+        /// <see cref="ITickLifecycle.InvokeExit"/>, with every hook's exception isolated and reported through
         /// <see cref="OnBehaviorError"/> (stage <c>Exit</c>) before it is released. On a channel with a bound owner
         /// context, an owner behaviour's hook is marshaled to that context when the caller is not on it (falling back
         /// to the calling thread if the context does not dispatch within the wait budget), and background behaviours
@@ -121,7 +121,7 @@ namespace VeloxDev.TimeLine
         /// hooks. No <see cref="OnChannelStopped"/> event is raised.
         /// </para>
         /// <para>
-        /// A later <see cref="Start"/>, generated <see cref="ITickable.InitializeTickable"/>, or other command with the
+        /// A later <see cref="Start"/>, generated <see cref="ITick.InitializeTick"/>, or other command with the
         /// same name creates a fresh channel with default configuration and no behaviours.
         /// </para>
         /// </remarks>
@@ -225,71 +225,71 @@ namespace VeloxDev.TimeLine
             => GetOrCreateChannel(channel).TogglePause();
 
         /// <summary>
-        /// Registers a behaviour for generated <see cref="ITickable.InitializeTickable"/> code.
+        /// Registers a behaviour for generated <see cref="ITick.InitializeTick"/> code.
         /// </summary>
         /// <param name="behavior">The behaviour to register.</param>
         /// <param name="channel">The channel to register on, creating it when it does not exist.</param>
         /// <param name="threadMode">The thread the hooks run on.</param>
         /// <param name="ownerContext">The synchronization context captured by the generated entry point.</param>
         /// <remarks>
-        /// Generated code only. Call the generated <see cref="ITickable.InitializeTickable"/> instead of calling this
+        /// Generated code only. Call the generated <see cref="ITick.InitializeTick"/> instead of calling this
         /// method directly.
         /// </remarks>
         // Obsolete(error: true) 发 CS0619 且无法被 pragma 抑制；Experimental 的诊断可按 ID 在生成文件里屏蔽。
         [Experimental(GENERATED_ONLY_DIAGNOSTIC_ID)]
         [EditorBrowsable(EditorBrowsableState.Never)]
         public static void RegisterGeneratedBehaviour(
-            ITickable behavior,
+            ITick behavior,
             string channel,
             TickThreadMode threadMode,
             SynchronizationContext? ownerContext)
             => RegisterBehaviour(behavior, channel, threadMode, ownerContext);
 
         /// <summary>
-        /// Registers a behaviour weakly for generated <see cref="ITickable.InitializeTickable"/> code.
+        /// Registers a behaviour weakly for generated <see cref="ITick.InitializeTick"/> code.
         /// </summary>
         /// <param name="behavior">The behaviour to register without rooting it.</param>
         /// <param name="channel">The channel to register on, creating it when it does not exist.</param>
         /// <param name="threadMode">The thread the hooks run on.</param>
         /// <param name="ownerContext">The synchronization context captured by the generated entry point.</param>
         /// <remarks>
-        /// Generated code only. Call the generated <see cref="ITickable.InitializeTickable"/> instead of calling this
+        /// Generated code only. Call the generated <see cref="ITick.InitializeTick"/> instead of calling this
         /// method directly.
         /// </remarks>
         [Experimental(GENERATED_ONLY_DIAGNOSTIC_ID)]
         [EditorBrowsable(EditorBrowsableState.Never)]
         public static void RegisterGeneratedBehaviourWeak(
-            ITickable behavior,
+            ITick behavior,
             string channel,
             TickThreadMode threadMode,
             SynchronizationContext? ownerContext)
             => RegisterBehaviourWeak(behavior, channel, threadMode, ownerContext);
 
         /// <summary>
-        /// Unregisters a behaviour for generated <see cref="ITickable.CloseTickable"/> code.
+        /// Unregisters a behaviour for generated <see cref="ITick.CloseTick"/> code.
         /// </summary>
         /// <param name="behavior">The behaviour to unregister.</param>
         /// <param name="channel">The channel to unregister from.</param>
         /// <remarks>
-        /// Generated code only. Call the generated <see cref="ITickable.CloseTickable"/> instead of calling this method
+        /// Generated code only. Call the generated <see cref="ITick.CloseTick"/> instead of calling this method
         /// directly.
         /// </remarks>
         [Experimental(GENERATED_ONLY_DIAGNOSTIC_ID)]
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public static void UnregisterGeneratedBehaviour(ITickable behavior, string channel = DEFAULT_CHANNEL)
+        public static void UnregisterGeneratedBehaviour(ITick behavior, string channel = DEFAULT_CHANNEL)
         {
             UnregisterBehaviour(behavior, channel);
         }
 
         // 强注册入队：由泵迭代按 FIFO 结算，注册只跑 Awake，Start 延后到首次帧阶段前。
-        internal static void RegisterBehaviour(ITickable behavior, string channel = DEFAULT_CHANNEL)
+        internal static void RegisterBehaviour(ITick behavior, string channel = DEFAULT_CHANNEL)
         {
             while (!GetOrCreateChannel(channel).RegisterBehaviour(behavior)) { }
         }
 
         // 带线程模式与宿主上下文的强注册；未绑定上下文（含 null）回落后台路径。
         internal static void RegisterBehaviour(
-            ITickable behavior,
+            ITick behavior,
             string channel,
             TickThreadMode threadMode,
             SynchronizationContext? ownerContext)
@@ -298,18 +298,18 @@ namespace VeloxDev.TimeLine
         }
 
         // 带线程模式的强注册，取调用线程当前的 SynchronizationContext。
-        internal static void RegisterBehaviour(ITickable behavior, string channel, TickThreadMode threadMode)
+        internal static void RegisterBehaviour(ITick behavior, string channel, TickThreadMode threadMode)
             => RegisterBehaviour(behavior, channel, threadMode, SynchronizationContext.Current);
 
         // 弱注册入队：通道只弱持有行为，所有者释放后条目随对象回收消失。
-        internal static void RegisterBehaviourWeak(ITickable behavior, string channel = DEFAULT_CHANNEL)
+        internal static void RegisterBehaviourWeak(ITick behavior, string channel = DEFAULT_CHANNEL)
         {
             while (!GetOrCreateChannel(channel).RegisterBehaviourWeak(behavior)) { }
         }
 
         // 带线程模式与宿主上下文的弱注册。
         internal static void RegisterBehaviourWeak(
-            ITickable behavior,
+            ITick behavior,
             string channel,
             TickThreadMode threadMode,
             SynchronizationContext? ownerContext)
@@ -318,11 +318,11 @@ namespace VeloxDev.TimeLine
         }
 
         // 带线程模式的弱注册，取调用线程当前的 SynchronizationContext。
-        internal static void RegisterBehaviourWeak(ITickable behavior, string channel, TickThreadMode threadMode)
+        internal static void RegisterBehaviourWeak(ITick behavior, string channel, TickThreadMode threadMode)
             => RegisterBehaviourWeak(behavior, channel, threadMode, SynchronizationContext.Current);
 
         // 注销入队：结算时跑 Exit 后移出存储；未注册实例的空操作。
-        internal static void UnregisterBehaviour(ITickable behavior, string channel = DEFAULT_CHANNEL)
+        internal static void UnregisterBehaviour(ITick behavior, string channel = DEFAULT_CHANNEL)
         {
             while (!GetOrCreateChannel(channel).UnregisterBehaviour(behavior)) { }
         }
@@ -413,8 +413,8 @@ namespace VeloxDev.TimeLine
         /// without a restart.
         /// </para>
         /// <para>
-        /// Generated <see cref="ITickable.InitializeTickable"/> code always calls this method with its
-        /// <see cref="TickableAttribute.FixedMode"/> value before registration, so two behaviours declaring different
+        /// Generated <see cref="ITick.InitializeTick"/> code always calls this method with its
+        /// <see cref="TickAttribute.FixedMode"/> value before registration, so two behaviours declaring different
         /// modes for the same channel conflict at the second binding.
         /// </para>
         /// </remarks>

@@ -185,7 +185,7 @@ public class TickManagerTests
         TickManager.OnBehaviorError += handler;
         try
         {
-            TickManager.RegisterBehaviour(new ThrowingTickable(), ch);
+            TickManager.RegisterBehaviour(new ThrowingTick(), ch);
             TickManager.Start(ch);
 
             var finished = await Task.WhenAny(reported.Task, Task.Delay(TimeSpan.FromSeconds(5)));
@@ -200,10 +200,10 @@ public class TickManagerTests
         }
     }
 
-    private sealed class ThrowingTickable : ITickable
+    private sealed class ThrowingTick : ITick
     {
-        public void InitializeTickable() { }
-        public void CloseTickable() { }
+        public void InitializeTick() { }
+        public void CloseTick() { }
         public void InvokeAwake() { }
         public void InvokeStart() { }
         public void InvokeUpdate(FrameEventArgs e) => throw new InvalidOperationException("boom");

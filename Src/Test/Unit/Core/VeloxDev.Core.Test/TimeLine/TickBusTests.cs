@@ -21,7 +21,7 @@ namespace VeloxDev.Core.Test.TimeLine;
 /// </remarks>
 [TestClass]
 [DoNotParallelize]
-public class TickableBusTests
+public class TickBusTests
 {
     private readonly List<string> _channels = [];
 
@@ -42,7 +42,7 @@ public class TickableBusTests
     }
 
     /// <summary>Counts the callbacks it receives. The smallest thing a channel can drive.</summary>
-    private sealed class PushCounter : ITickable
+    private sealed class PushCounter : ITick
     {
         private int _updates;
         private int _fixedUpdates;
@@ -51,9 +51,9 @@ public class TickableBusTests
 
         public int FixedUpdates => Volatile.Read(ref _fixedUpdates);
 
-        public void InitializeTickable() { }
+        public void InitializeTick() { }
 
-        public void CloseTickable() { }
+        public void CloseTick() { }
 
         public void InvokeAwake() { }
 

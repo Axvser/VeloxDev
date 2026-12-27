@@ -38,9 +38,9 @@
   <Folder Name="/Examples/AOP/WPF/">
     <Project Path="Examples/AOP/WPF/Demo/Demo.csproj" />
   </Folder>
-  <Folder Name="/Examples/Tickable/" />
-  <Folder Name="/Examples/Tickable/WPF/">
-    <Project Path="Examples/Tickable/WPF/Demo/Demo.csproj" />
+  <Folder Name="/Examples/Tick/" />
+  <Folder Name="/Examples/Tick/WPF/">
+    <Project Path="Examples/Tick/WPF/Demo/Demo.csproj" />
   </Folder>
   <Folder Name="/Examples/MVVM/">
     <Project Path="Examples/MVVM/Common/Lib/Lib.csproj" />

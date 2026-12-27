@@ -657,7 +657,7 @@ test('TS tick channel supports hot swap, stale driver callbacks, pause, interpol
     }
 });
 
-test('TS tickable component hooks use the generated InitializeTickable and CloseTickable path', () => {
+test('TS tick component hooks use the generated InitializeTick and CloseTick path', () => {
     const channel = `ts-tick-component-${Math.random()}`;
     const driver = new FakeTickDriver();
     const log = [];
@@ -677,12 +677,12 @@ test('TS tickable component hooks use the generated InitializeTickable and Close
         sdk.TickManager.setTargetFPS(1000, channel);
         sdk.TickManager.setFixedUpdateInterval(5, channel);
         sdk.TickManager.setFrameDriver(driver, channel);
-        node.initializeTickable();
+        node.initializeTick();
         sdk.TickManager.start(channel);
         driver.fire(0);
         assert.deepEqual(log, ['awake', 'start', 'update:0', 'late']);
         log.length = 0;
-        node.closeTickable();
+        node.closeTick();
         driver.fire(10);
         assert.equal(log[0], 'exit');
         assert.ok(!log.includes('update:0.5'));
@@ -832,7 +832,7 @@ test('TS fixed Batch mode drains every owed step in one callback and honours Han
     }
 });
 
-test('TS tickable component binds channel fixed mode and routes to FixedBatch', () => {
+test('TS tick component binds channel fixed mode and routes to FixedBatch', () => {
     const channel = `ts-tick-batch-component-${Math.random()}`;
     const driver = new FakeTickDriver();
     const log = [];
@@ -848,7 +848,7 @@ test('TS tickable component binds channel fixed mode and routes to FixedBatch', 
         sdk.TickManager.setTargetFPS(1000, channel);
         sdk.TickManager.setFixedUpdateInterval(10, channel);
         sdk.TickManager.setFrameDriver(driver, channel);
-        node.initializeTickable();
+        node.initializeTick();
         sdk.TickManager.start(channel);
         driver.fire(0);
         log.length = 0;

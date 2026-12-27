@@ -1,15 +1,15 @@
 namespace VeloxDev.TimeLine;
 
 /// <summary>An object the tick loop drives through the awake, start and update stages.</summary>
-/// <seealso cref="ITickableOrder"/>
-/// <seealso cref="ITickableLifecycle"/>
-public interface ITickable
+/// <seealso cref="ITickOrder"/>
+/// <seealso cref="ITickLifecycle"/>
+public interface ITick
 {
     /// <summary>Registers this object with the tick loop.</summary>
-    void InitializeTickable();
+    void InitializeTick();
 
     /// <summary>Unregisters this object from the tick loop.</summary>
-    void CloseTickable();
+    void CloseTick();
 
     /// <summary>Runs the awake stage.</summary>
     void InvokeAwake();

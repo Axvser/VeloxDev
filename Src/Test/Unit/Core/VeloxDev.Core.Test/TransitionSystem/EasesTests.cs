@@ -53,7 +53,7 @@ public class EasesTests
     }
 
     [TestMethod]
-    public void QuadIn_IsTickabletonicallyIncreasing()
+    public void QuadIn_IsTicktonicallyIncreasing()
     {
         var ease = Eases.Quad.In;
         double prev = 0;

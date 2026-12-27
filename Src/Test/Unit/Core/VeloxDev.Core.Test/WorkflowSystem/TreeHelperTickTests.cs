@@ -524,14 +524,14 @@ public class TreeHelperTickTests
             }
 
             var frameArgs = new FrameEventArgs();
-            var tickable = (ITickable)helper;
+            var tick = (ITick)helper;
             const int warmup = 64;
             const int measurements = 200;
 
             for (var i = 0; i < warmup; i++)
             {
                 helper.MarkDirty();
-                tickable.InvokeUpdate(frameArgs);
+                tick.InvokeUpdate(frameArgs);
                 context.RunPending();
             }
 
@@ -546,7 +546,7 @@ public class TreeHelperTickTests
             {
                 helper.MarkDirty();
                 var before = GC.GetAllocatedBytesForCurrentThread();
-                tickable.InvokeUpdate(frameArgs);
+                tick.InvokeUpdate(frameArgs);
                 var delta = GC.GetAllocatedBytesForCurrentThread() - before;
                 allocated += delta;
                 if (delta != 0) noisyPasses++;

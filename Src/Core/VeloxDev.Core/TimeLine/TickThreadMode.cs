@@ -1,7 +1,7 @@
 namespace VeloxDev.TimeLine;
 
 /// <summary>
-/// The thread a tickable behaviour's hooks run on.
+/// The thread a tick behaviour's hooks run on.
 /// </summary>
 /// <remarks>
 /// The default is <see cref="Owner"/>, which keeps hook code on the thread that owns the behaviour so it can touch

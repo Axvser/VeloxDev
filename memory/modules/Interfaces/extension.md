@@ -13,7 +13,7 @@
 | 2. 它是不是某份 EventArgs / 某具体类型的附属？ | 否，可独立命名 | 是 → 与宿主同文件（如 `Src/Core/VeloxDev.Core/AI/AgentConfirmationEventArgs.cs` 的 `IAgentConfirmationNotifier`） |
 | 3. 生成器会按**字符串全名**引用它吗？ | 会 → 必须放稳定路径 | 否 → 按 1、2 判断 |
 
-三问都过再选子目录：**子目录 = 它服务的模块**（`AspectOriented`/`DynamicTheme`/`MVVM`/`Tickable`/`Timing`/`TransitionSystem`/`WorkflowSystem`），不按契约种类分。新模块的契约新开子目录。
+三问都过再选子目录：**子目录 = 它服务的模块**（`AspectOriented`/`DynamicTheme`/`MVVM`/`Tick`/`Timing`/`TransitionSystem`/`WorkflowSystem`），不按契约种类分。新模块的契约新开子目录。
 
 **自检**：`grep -rn "public interface" Src/Core/VeloxDev.Core/Interfaces/` 列出的契约，每条都应能指出 ≥2 个实现方家族或 ≥2 个依赖它的子系统；做不到的应在 `Interfaces/` 外（清单见 architecture.md §二）。
 
@@ -119,6 +119,6 @@
 | 3 | Core 默认实现：`Src/Core/VeloxDev.Core/WorkflowSystem/Templates/ViewModels/*DefaultViewModel.cs`、`Src/Core/VeloxDev.Core/TransitionSystem/{Runtime/TransitionInterpreter,Runtime/TransitionScheduler,Effects/TransitionEffect,Binding/TransitionProperty}.cs` | 编译失败 |
 | 4 | `Src/Templates/*/working/content/<契约名>/` 与 `Examples/`（`IWorkflowGridDecorator` 在六家模板/demo 里实现） | 该平台示例/模板缺能力 |
 | 5 | 注册表键：`Src/Core/VeloxDev.Core/Timing/TimerCore.cs` 的 `RegisterTimeSource<…>` 调用点；`TransitionSystem/Sampling/SamplerSet.cs` 的 `Run`、`TransitionSystem/Effects/Transition.cs` 的 `TimerCore.CreateTimeSource<ITimeSourceControl>()` | 运行期抛「未注册」，编译期无感 |
-| 6 | `Src/Test/Unit/Core/VeloxDev.Core.Test/` 的手写实现（`DynamicTheme/ThemeTransitionTests.cs` 的 `Subject`、`TimeLine/TickableBusTests.cs` 的 `PushCounter`） | 测试编译失败 |
+| 6 | `Src/Test/Unit/Core/VeloxDev.Core.Test/` 的手写实现（`DynamicTheme/ThemeTransitionTests.cs` 的 `Subject`、`TimeLine/TickBusTests.cs` 的 `PushCounter`） | 测试编译失败 |
 | 7 | `Src/Core/VeloxDev.Core/Assets/VeloxDev.Core.agentcontext.xml` 与命令上的 `[AgentCommandParameter]` | Agent 查不到类型/说明或参数类型错 |
 | 8 | 在 `Interfaces/` 内挪目录只改路径，不改命名空间与 `using`；改命名空间则等同改名（走 #1、#2、#6） | 按 #1 的静默症状出现 |

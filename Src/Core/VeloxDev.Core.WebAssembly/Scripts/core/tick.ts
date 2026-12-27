@@ -1,4 +1,4 @@
-// Tickable channels mirroring VeloxDev.Core.TimeLine.TickManager: one active frame driver per channel,
+// Tick channels mirroring VeloxDev.Core.TimeLine.TickManager: one active frame driver per channel,
 // single pump, Awake/Start/Update/LateUpdate/FixedUpdate/FixedBatch/Exit lifecycle, order, statistics,
 // frame budget and zero steady-state per-frame allocation. JavaScript is single-threaded, so Owner and
 // Background dispatch synchronously on the same host frame callback; ThreadMode is carried for API parity.
@@ -868,7 +868,7 @@ export class TickManager {
         this.channel(name).unregister(behaviour);
     }
 
-    static initializeTickable(
+    static initializeTick(
         behaviour: RunnableModule,
         channel = DEFAULT_TICK_CHANNEL,
         fps = -1,
@@ -882,7 +882,7 @@ export class TickManager {
         else this.registerGeneratedBehaviour(behaviour, channel, threadMode, order);
     }
 
-    static closeTickable(behaviour: RunnableModule, channel = DEFAULT_TICK_CHANNEL): void {
+    static closeTick(behaviour: RunnableModule, channel = DEFAULT_TICK_CHANNEL): void {
         this.unregisterGeneratedBehaviour(behaviour, channel);
     }
 

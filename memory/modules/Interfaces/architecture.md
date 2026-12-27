@@ -7,7 +7,7 @@
 
 ## 一、`Interfaces/` 是**目录**，不是**命名空间**
 
-目录按模块分：`AspectOriented/`、`DynamicTheme/`、`MVVM/`、`Tickable/`、`Timing/`、`TransitionSystem/`（含 `Enums/`）、`WorkflowSystem/`。
+目录按模块分：`AspectOriented/`、`DynamicTheme/`、`MVVM/`、`Tick/`、`Timing/`、`TransitionSystem/`（含 `Enums/`）、`WorkflowSystem/`。
 
 `WorkflowSystem/` 内部再分层：
 
@@ -71,7 +71,7 @@
 |---|---|---|
 | `IAspectOriented` | 只有生成器：为带切面特性的类生成 `VeloxDev.AopInterfaces.*` 接口及 `<接口>Proxy : <接口>`；手写实现被运行期拒绝 | `Src/Generators/VeloxDev.Core.Generator/AopSurface.cs` 的 `interfaceDeclaration`、`WriteProxy`；`Src/Generators/VeloxDev.Core.Generator/Base/AopNames.cs` 的 `InterfaceNamespace`；`Src/Test/Unit/Core/VeloxDev.Core.Test/AspectOriented/AopProxyTests.cs` 的 `HandWrittenAspectTarget` |
 | `IThemeObject` | 生成器按类补齐（基类已有时只发 `base.` 调用）；手写实现只有测试替身 | `Src/Generators/VeloxDev.Core.Generator/Theme.cs` 的 `GenerateThemeConfigClass`（`baseHasIThemeObject` / `addInterface`）；`Src/Test/Unit/Core/VeloxDev.Core.Test/DynamicTheme/ThemeTransitionTests.cs` 的 `Subject : IThemeObject` |
-| `ITickable` | 生成器给带 `[Tickable]` 的类型补接口与成员；手写实现只有测试 | `Src/Generators/VeloxDev.Core.Generator/Writers/TickWriter.cs` 的 `GenerateBaseInterfaces`；`Src/Test/Unit/Core/VeloxDev.Core.Test/TimeLine/TickableBusTests.cs` 的 `PushCounter : ITickable` |
+| `ITick` | 生成器给带 `[Tick]` 的类型补接口与成员；手写实现只有测试 | `Src/Generators/VeloxDev.Core.Generator/Writers/TickWriter.cs` 的 `GenerateBaseInterfaces`；`Src/Test/Unit/Core/VeloxDev.Core.Test/TimeLine/TickBusTests.cs` 的 `PushCounter : ITick` |
 | `IVeloxCommand` 及 `IVeloxCommand<TParam,TResult>` / `I*Completion` / `I*Result` / `I*Status` | Core 的 `VeloxCommand` 实现；生成器把命令属性声明为这些接口类型 | `Src/Core/VeloxDev.Core/MVVM/VeloxCommand.cs`；`Src/Generators/VeloxDev.Core.Generator/Writers/CommandWriter.cs` 的 `CanUpcastTo` |
 | `I*Component` 四族 | Core 的 `*DefaultViewModel` 是默认实现；应用侧用 `[WorkflowBuilder.Tree/Node/Slot/Link]` partial 类，生成器补 `IWorkflowBindingHost`、`IRuntimeIdentifiable`，节点另补 `IEngineSignalHandler` | `Src/Core/VeloxDev.Core/WorkflowSystem/Templates/ViewModels/{Tree,Node,Slot}DefaultViewModel.cs`、`LinkDefaultViewModel.cs`；`Src/Generators/VeloxDev.Core.Generator/Writers/WorkflowWriter.cs` 的 `GetWorkflowInterfaceName` 与接口列表；测试桩 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/Support/WorkflowTestKit.cs` 的 `StubTree` |
 | `IActionPair` / `ITheme` / `ISlotProvider` | 前两者 Core 有默认实现、应用可另给；`ISlotProvider` 由应用实现 | `Src/Core/VeloxDev.Core/WorkflowSystem/ActionPair.cs`；`Src/Core/VeloxDev.Core/DynamicTheme/{Light,Dark}.cs`；`Examples/Workflow/Common/Lib/ViewModels/Workflow/PythonPortProvider.cs` |
@@ -123,7 +123,7 @@
 |---|---|
 | `VeloxDev.AI` | `[AgentCommandParameter]` 标在 WorkflowSystem 的命令属性上（`IWorkflowComponent`、`I{Tree,Node,Slot,Link}Component`）；`INodeHelper` / `ITreeHelper` / `ISlotHelper` / `INodeFreeMode` 等 helper 契约 |
 | `VeloxDev.MVVM` | `IVeloxCommand` 作为命令属性类型（`IWorkflowComponent.CloseCommand`、`ITreeComponent.CreateNodeCommand` 等） |
-| `VeloxDev.TimeLine` | `ITickable.cs` 的 `FrameEventArgs`；`TransitionEventArgs` 在 `VeloxDev.TransitionSystem` |
+| `VeloxDev.TimeLine` | `ITick.cs` 的 `FrameEventArgs`；`TransitionEventArgs` 在 `VeloxDev.TransitionSystem` |
 | `VeloxDev.Threading` / `VeloxDev.Lifetime` | `ITransitionHost<TPriorityCore> : IThreadDispatcher<TPriorityCore>, IApplicationState` |
 | `VeloxDev.TransitionSystem.Abstractions` | `ITransitionScheduler.cs`（`InterpolatorCore`）与 `ITransitionInterpreter.cs`（`SamplerSet<TPriorityCore>`）—— 契约引用具体类 |
 | `VeloxDev.Serialization` | `Execution/Transactions/TransactionRecord.cs`、`Snapshots/WorkflowSnapshot.cs` |

@@ -153,7 +153,7 @@
 
 `Base/Analizer.cs` 的 `TriggerAttributes` 是硬编码清单（其中包含 `VeloxPropertyAttribute` 与 `VeloxCommandAttribute`）。不进去 ⇒ `Filters.Targets` 从不命中 ⇒ 走这条管线的生成器全程不跑。
 
-**同一张表被六个 `Targets` 生成器共用**：`MVVM.cs`、`Command.cs`、`Workflow.cs`、`Tickable.cs`、`AopProxy.cs`、`AopSurface.cs` 都调用 `Analizer.Filters.Targets(context)`，各自再靠 `CanWrite()` 过滤（`MVVMWriter.CanWrite` 含 `IsWorkflowComponent`，这些生成器对同一个类**都可能**产出）。加一个特性进清单会**同时**喂给这些 writer。`Theme.cs`、`AIContextTree.cs`、`VeloxJson.cs`、`LanguageVersionCheck.cs` 不走这张表。
+**同一张表被六个 `Targets` 生成器共用**：`MVVM.cs`、`Command.cs`、`Workflow.cs`、`Tick.cs`、`AopProxy.cs`、`AopSurface.cs` 都调用 `Analizer.Filters.Targets(context)`，各自再靠 `CanWrite()` 过滤（`MVVMWriter.CanWrite` 含 `IsWorkflowComponent`，这些生成器对同一个类**都可能**产出）。加一个特性进清单会**同时**喂给这些 writer。`Theme.cs`、`AIContextTree.cs`、`VeloxJson.cs`、`LanguageVersionCheck.cs` 不走这张表。
 
 ### 改 `_stateLock` 的持锁范围
 

@@ -76,7 +76,7 @@ public class EnsureNegativeCoverTests
     }
 
     [TestMethod]
-    public void EnsureNegativeCover_DeepZoomGrowth_IsTickabletonicAndTracksNewMin()
+    public void EnsureNegativeCover_DeepZoomGrowth_IsTicktonicAndTracksNewMin()
     {
         var tree = new StubTree();
         // Scale 0.5: world −140 collapses to −280.

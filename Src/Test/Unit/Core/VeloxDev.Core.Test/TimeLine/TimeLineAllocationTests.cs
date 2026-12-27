@@ -244,8 +244,8 @@ public class TimeLineAllocationTests
                 "RunOnOwnerContextSync",
                 BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.IsNotNull(method, "RunOnOwnerContextSync must exist on LoopChannel");
-            var dispatch = (Action<ITickable, FrameEventArgs?, string>)Delegate.CreateDelegate(
-                typeof(Action<ITickable, FrameEventArgs?, string>),
+            var dispatch = (Action<ITick, FrameEventArgs?, string>)Delegate.CreateDelegate(
+                typeof(Action<ITick, FrameEventArgs?, string>),
                 loop,
                 method!);
 
@@ -499,7 +499,7 @@ public class TimeLineAllocationTests
         return arguments[1]!;
     }
 
-    private static void RegisterWithContext(string channel, ITickable behavior, SynchronizationContext context, TickThreadMode mode)
+    private static void RegisterWithContext(string channel, ITick behavior, SynchronizationContext context, TickThreadMode mode)
     {
         var previous = SynchronizationContext.Current;
         try

@@ -71,7 +71,7 @@ Core 是六目标项目，测试项目单目标 `net10.0`；ProjectReference 从
 | `WorkflowSystem/` | 树/节点/slot 枚举/虚拟化/输入模型/布局/信号/编译运行/快照；`CompilerEx/` 与 `Support/` 另有蓝图与共享桩 |
 | `AI/` | 工具调用、上下文拼装、AIContextTree 生成与锁定 |
 | `Timing/` | 时钟、两类采样器、回退 |
-| `TimeLine/` | Tickable 总线、TickManager |
+| `TimeLine/` | Tick 总线、TickManager |
 | `WeakTypes/` | WeakCache/Delegate/Queue/Stack |
 | `DynamicTheme/` | 主题切换与缓存隔离 |
 | `AspectOriented/` | AOP 代理与钩子 |

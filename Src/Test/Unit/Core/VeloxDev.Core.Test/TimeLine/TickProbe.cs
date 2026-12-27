@@ -3,8 +3,8 @@ using VeloxDev.TimeLine;
 
 namespace VeloxDev.Core.Test.TimeLine;
 
-// 可编排的手写 Tickable：记录生命周期阶段、可让指定钩子抛异常，并转发帧钩子给测试用的回调。
-internal sealed class TickProbe(ConcurrentQueue<string>? stages = null, string? label = null) : ITickable, ITickableLifecycle, ITickableOrder
+// 可编排的手写 Tick：记录生命周期阶段、可让指定钩子抛异常，并转发帧钩子给测试用的回调。
+internal sealed class TickProbe(ConcurrentQueue<string>? stages = null, string? label = null) : ITick, ITickLifecycle, ITickOrder
 {
     private int _updates;
     private int _fixedUpdates;
@@ -34,11 +34,11 @@ internal sealed class TickProbe(ConcurrentQueue<string>? stages = null, string? 
 
     public bool ThrowOnExit { get; set; }
 
-    public void InitializeTickable()
+    public void InitializeTick()
     {
     }
 
-    public void CloseTickable()
+    public void CloseTick()
     {
     }
 

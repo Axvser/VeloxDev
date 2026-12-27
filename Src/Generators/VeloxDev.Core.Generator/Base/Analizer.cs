@@ -162,7 +162,7 @@ namespace VeloxDev.Generators.Base
                 "VeloxDev.WorkflowSystem.WorkflowBuilder+LinkAttribute",
                 "VeloxDev.WorkflowSystem.DefaultAnchorAttribute",
                 "VeloxDev.WorkflowSystem.DefaultSizeAttribute",
-                "VeloxDev.TimeLine.TickableAttribute",
+                "VeloxDev.TimeLine.TickAttribute",
                 "VeloxDev.MVVM.VeloxPropertyAttribute",
                 "VeloxDev.MVVM.VeloxCommandAttribute",
                 "VeloxDev.AspectOriented.AspectOrientedAttribute",

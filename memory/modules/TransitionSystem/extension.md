@@ -16,7 +16,7 @@
 | 只给某条路径换采样器（不动全局注册表） | `State.SetInterpolator` | `TransitionSystem/State/State.cs` 的 `StateCore.SetInterpolator`；`Prepare` 里 override 优先于注册表（`Sampling/Interpolator.cs` 的 `InterpolatorCore.Prepare`） |
 | 缓动曲线 | `IEaseCalculator` | `Interfaces/TransitionSystem/IEaseCalculator.cs` 的 `IEaseCalculator`（`double Ease(double t)`）+ `TransitionSystem/Effects/Eases.cs` 的静态成员 + `TransitionEffect.Ease` |
 | 帧的等待方式（宿主定时器/中央帧循环） | `TransitionInterpreterCore.CreateFramePacer` | `TransitionSystem/Runtime/TransitionInterpreter.cs` 的 `CreateFramePacer` + `FramePacerCore` 的 `Arm`/`Disarm`（`TransitionSystem/Runtime/FramePacerCore.cs`） + `HostFramePacer`（`TransitionSystem/Runtime/HostFramePacer.cs`） |
-| 平台渲染帧源（供动画与 Tickable 共用） | `ITickFrameDriver` + 各家 `*HostFrameDriver` | `Src/Core/VeloxDev.Core/Interfaces/Tickable/ITickFrameDriver.cs`；`Src/Adapters/VeloxDev.<GUI>/TransitionSystem/<平台>HostFrameDriver.cs`；公开驱动可直接交给 `TickManager.SetFrameDriver` |
+| 平台渲染帧源（供动画与 Tick 共用） | `ITickFrameDriver` + 各家 `*HostFrameDriver` | `Src/Core/VeloxDev.Core/Interfaces/Tick/ITickFrameDriver.cs`；`Src/Adapters/VeloxDev.<GUI>/TransitionSystem/<平台>HostFrameDriver.cs`；公开驱动可直接交给 `TickManager.SetFrameDriver` |
 | 帧唤醒的兜底路径（不用 pacer） | `TransitionInterpreterCore.ArmNextFrame` | `Runtime/TransitionInterpreter.cs` 的 `ArmNextFrame` |
 | 线程归属 / 编组 / 存活 | `TransitionHostBase<TPriorityCore>` | `TransitionSystem/Runtime/TransitionHostBase.cs`；成员见 §三·C |
 | 平台接缝：给一个只有 `object` 的 target 找到 scheduler | `InterpolatorCore.CreateScheduler` | `Sampling/Interpolator.cs` 的 `InterpolatorCore.CreateScheduler` |

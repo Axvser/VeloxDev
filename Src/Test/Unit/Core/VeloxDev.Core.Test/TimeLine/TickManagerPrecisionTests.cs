@@ -32,13 +32,13 @@ public class TickManagerPrecisionTests
         return channel;
     }
 
-    private sealed class Recorder(bool fixedUpdate) : ITickable
+    private sealed class Recorder(bool fixedUpdate) : ITick
     {
         private readonly object _gate = new();
         private readonly List<long> _timestamps = [];
 
-        public void InitializeTickable() { }
-        public void CloseTickable() { }
+        public void InitializeTick() { }
+        public void CloseTick() { }
         public void InvokeAwake() { }
         public void InvokeStart() { }
 

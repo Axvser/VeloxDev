@@ -10,7 +10,7 @@ using VeloxDev.Generators.Writers;
 namespace VeloxDev.Generators
 {
     [Generator(LanguageNames.CSharp)]
-    public class Tickable : IIncrementalGenerator
+    public class Tick : IIncrementalGenerator
     {
         /// <inheritdoc />
         public void Initialize(IncrementalGeneratorInitializationContext context)

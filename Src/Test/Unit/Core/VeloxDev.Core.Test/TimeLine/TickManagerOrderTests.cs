@@ -14,7 +14,7 @@ public class TickManagerOrderTests
         var seen = new ConcurrentQueue<string>();
 
         TickManager.RegisterBehaviour(new OrderProbe(10, "high-first", seen.Enqueue), channel);
-        // 未实现 ITickableOrder 的手写行为按 0 排，同序时按注册先后。
+        // 未实现 ITickOrder 的手写行为按 0 排，同序时按注册先后。
         TickManager.RegisterBehaviour(new TickProbe { UpdateCallback = _ => seen.Enqueue("default-probe") }, channel);
         TickManager.RegisterBehaviour(new OrderProbe(-5, "low", seen.Enqueue), channel);
         TickManager.RegisterBehaviour(new OrderProbe(10, "high-second", seen.Enqueue), channel);

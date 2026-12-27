@@ -1,7 +1,7 @@
 namespace VeloxDev.TimeLine;
 
 /// <summary>
-/// The event args a tick pump hands to a behaviour's <see cref="ITickable.InvokeFixedBatch"/> hook when the channel
+/// The event args a tick pump hands to a behaviour's <see cref="ITick.InvokeFixedBatch"/> hook when the channel
 /// runs in <see cref="TickFixedMode.Batch"/> mode. One pooled instance covers every fixed step of one pump wake and
 /// is shared across all behaviours of that wake, so a hook must not hold on to it.
 /// </summary>

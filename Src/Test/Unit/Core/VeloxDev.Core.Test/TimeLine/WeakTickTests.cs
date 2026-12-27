@@ -10,7 +10,7 @@ namespace VeloxDev.Core.Test.TimeLine;
 /// </summary>
 [TestClass]
 [DoNotParallelize]
-public sealed class WeakTickableTests
+public sealed class WeakTickTests
 {
     [TestMethod]
     public async Task WeakRegistrationLetsTheBehaviorBeCollected()
@@ -44,8 +44,8 @@ public sealed class WeakTickableTests
     {
         var channel = $"MBBTest_WeakUpdate_{Guid.NewGuid():N}";
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var tickable = new ProbeTickable(started);
-        TickManager.RegisterBehaviourWeak(tickable, channel);
+        var tick = new ProbeTick(started);
+        TickManager.RegisterBehaviourWeak(tick, channel);
 
         TickManager.Start(channel);
         try
@@ -54,12 +54,12 @@ public sealed class WeakTickableTests
             Assert.AreSame(started.Task, finished);
 
             var stopwatch = Stopwatch.StartNew();
-            while (Volatile.Read(ref tickable.Updates) == 0 && stopwatch.Elapsed < TimeSpan.FromSeconds(5))
+            while (Volatile.Read(ref tick.Updates) == 0 && stopwatch.Elapsed < TimeSpan.FromSeconds(5))
             {
                 await Task.Delay(20);
             }
 
-            Assert.IsTrue(Volatile.Read(ref tickable.Updates) > 0, "a weak behavior must still receive updates");
+            Assert.IsTrue(Volatile.Read(ref tick.Updates) > 0, "a weak behavior must still receive updates");
             Assert.AreEqual(1, TickManager.ActiveBehaviorCount(channel));
         }
         finally
@@ -71,20 +71,20 @@ public sealed class WeakTickableTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference CreateRegisteredWeak(string channel, TaskCompletionSource started)
     {
-        var tickable = new ProbeTickable(started);
-        TickManager.RegisterBehaviourWeak(tickable, channel);
-        return new WeakReference(tickable);
+        var tick = new ProbeTick(started);
+        TickManager.RegisterBehaviourWeak(tick, channel);
+        return new WeakReference(tick);
     }
 
-    private sealed class ProbeTickable(TaskCompletionSource started) : ITickable
+    private sealed class ProbeTick(TaskCompletionSource started) : ITick
     {
         public long Updates;
 
-        public void InitializeTickable()
+        public void InitializeTick()
         {
         }
 
-        public void CloseTickable()
+        public void CloseTick()
         {
         }
 
