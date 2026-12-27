@@ -27,6 +27,7 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
     public TreeHelper()
     {
         useVirtualization = false;
+        queuedPassCallback = RunQueuedVirtualizationPass;
     }
 
     /// <summary>Creates a helper with virtualization on.</summary>
@@ -34,6 +35,7 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
     public TreeHelper(double cellSize)
     {
         useVirtualization = true;
+        queuedPassCallback = RunQueuedVirtualizationPass;
         CellSize = cellSize;
         if (!TickManager.IsRunning(nameof(TreeHelper)))
         {
@@ -60,6 +62,9 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
     private int uiPassQueued;
     // 每次 Install 递增；投递时把版本一并带走，卸载/换线程重装后旧上下文里的回投才会被丢掉。
     private int installVersion;
+    // 安装代际状态与缓存回调：脏趟投递不建闭包，每代一个状态对象，旧回调靠版本检查丢弃。
+    private TreeVirtualizationPassState? passState;
+    private readonly SendOrPostCallback queuedPassCallback;
 
     // 可观测计数：只记事实，不参与调度。全部走 Interlocked，tick 线程与 UI 线程同时写也不会丢。
     private long dirtyRequestCount;
@@ -86,9 +91,8 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
 
         try
         {
-            var version = Volatile.Read(ref installVersion);
             Interlocked.Increment(ref passPostCount);
-            context.Post(_ => RunQueuedVirtualizationPass(version), null);
+            context.Post(queuedPassCallback, passState);
         }
         catch (Exception ex)
         {
@@ -107,10 +111,10 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
         Debug.WriteLine($"TreeHelper[{typeof(T).Name}]: no SynchronizationContext was captured on Install; the virtualization pass runs on the tick thread.");
     }
 
-    private void RunQueuedVirtualizationPass(int version)
+    private void RunQueuedVirtualizationPass(object? state)
     {
         // 旧安装留下的回投：它盯的那一树已经换掉了，别拿新组件在旧线程上跑。
-        if (version != Volatile.Read(ref installVersion)) return;
+        if (state is not TreeVirtualizationPassState pass || pass.InstallVersion != Volatile.Read(ref installVersion)) return;
 
         Interlocked.Exchange(ref uiPassQueued, 0);
         RunVirtualizationPass();
@@ -210,7 +214,7 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
         if (!useVirtualization) return;
 
         warnedMissingHostContext = false;
-        Interlocked.Increment(ref installVersion);
+        passState = new TreeVirtualizationPassState(Interlocked.Increment(ref installVersion));
         // 上一次安装可能留下没被消费的投递；新安装必须能重新排队，否则这一树永远等不到虚拟化。
         Interlocked.Exchange(ref uiPassQueued, 0);
 
@@ -240,7 +244,7 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
         }
         VisibleItems.Clear();
         // 卸载也是一代结束：没被消费的投递必须在版本检查处被丢掉，不能拿 Component == null 再跑一趟。
-        Interlocked.Increment(ref installVersion);
+        passState = new TreeVirtualizationPassState(Interlocked.Increment(ref installVersion));
         Interlocked.Exchange(ref uiPassQueued, 0);
         CloseTickable();
     }

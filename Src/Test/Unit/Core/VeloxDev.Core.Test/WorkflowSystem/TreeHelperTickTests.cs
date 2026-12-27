@@ -13,6 +13,7 @@ namespace VeloxDev.Core.Test.WorkflowSystem;
 /// installed on.
 /// </summary>
 [TestClass]
+[DoNotParallelize]
 public class TreeHelperTickTests
 {
     /// <summary>A thread with a <see cref="SynchronizationContext"/> and a message loop, so work posted to it
@@ -419,6 +420,113 @@ public class TreeHelperTickTests
         {
             Assert.AreEqual(ui.ThreadId, threadId,
                 "a collection change made off the host thread must not touch the bound visible set on the mutating thread");
+        }
+    }
+
+    /// <summary>A context that records the posted callback and state in fixed fields without allocating.</summary>
+    private sealed class RecordingContext : SynchronizationContext
+    {
+        public SendOrPostCallback? Callback;
+        public object? State;
+        public int Posts;
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            Callback = d;
+            State = state;
+            Posts++;
+        }
+
+        public void RunPending()
+        {
+            var callback = Callback;
+            var state = State;
+            Callback = null;
+            State = null;
+            callback?.Invoke(state);
+        }
+    }
+
+    [TestMethod]
+    public void DirtyPassPostingAllocatesNothingPerPass()
+    {
+        var previous = SynchronizationContext.Current;
+        var context = new RecordingContext();
+        TreeDefaultViewModel? tree = null;
+        TreeHelper<TreeDefaultViewModel>? helper = null;
+
+        try
+        {
+            // 停掉共享通道，避免后台 tick 与手动调用争 uiPassQueued，投递路径才可确定性测量。
+            helper = new TreeHelper<TreeDefaultViewModel>(cellSize: 100);
+            TickManager.StopAsync(nameof(TreeHelper)).GetAwaiter().GetResult();
+
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(context);
+                tree = new TreeDefaultViewModel();
+                tree.SetHelper(helper);
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(previous);
+            }
+
+            var frameArgs = new FrameEventArgs();
+            var tickable = (ITickable)helper;
+            const int warmup = 64;
+            const int measurements = 200;
+
+            for (var i = 0; i < warmup; i++)
+            {
+                helper.MarkDirty();
+                tickable.InvokeUpdate(frameArgs);
+                context.RunPending();
+            }
+
+            Assert.AreEqual(warmup, context.Posts, "precondition: every warmup tick posted a pass");
+
+            SendOrPostCallback? firstCallback = null;
+            object? firstState = null;
+            var allocated = 0L;
+            var noisyPasses = 0;
+            var postsBefore = context.Posts;
+            for (var i = 0; i < measurements; i++)
+            {
+                helper.MarkDirty();
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                tickable.InvokeUpdate(frameArgs);
+                var delta = GC.GetAllocatedBytesForCurrentThread() - before;
+                allocated += delta;
+                if (delta != 0) noisyPasses++;
+
+                if (i == 0)
+                {
+                    firstCallback = context.Callback;
+                    firstState = context.State;
+                }
+                else
+                {
+                    Assert.AreSame(firstCallback, context.Callback,
+                        "the posting callback delegate must be cached once per helper");
+                    Assert.AreSame(firstState, context.State,
+                        "dirty passes within one install generation must reuse its state object");
+                }
+
+                context.RunPending();
+            }
+
+            Assert.AreEqual(postsBefore + measurements, context.Posts,
+                "every dirty tick must post a pass once the previous pass has run");
+            Assert.IsTrue(
+                noisyPasses <= 1,
+                $"posting the dirty pass must not allocate; observed {allocated} bytes on {noisyPasses} of {measurements} passes");
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+            if (helper is not null && tree is not null) helper.Uninstall(tree);
+            TickManager.RemoveChannel(nameof(TreeHelper));
         }
     }
 
