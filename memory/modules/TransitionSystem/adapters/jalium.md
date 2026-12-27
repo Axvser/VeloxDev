@@ -13,7 +13,8 @@
 | 类 | 这家的内容 |
 |---|---|
 | `UIThreadInspector` | `ThreadFor` 四级链、`IsCurrentThread`、`InternalPriority`、`PostCore`（`UIThreadInspector.cs`） |
-| `TransitionInterpreter` | `CreateFramePacer` 建私有 `DispatcherFramePacer`（`TransitionInterpreter.cs`） |
+| `TransitionInterpreter` | `CreateFramePacer`：有窗口时建 `HostFramePacer(new JaliumHostFrameDriver(dispatcher))`，否则建私有 `DispatcherFramePacer`（`TransitionInterpreter.cs`） |
+| `JaliumHostFrameDriver` | 公开 sealed `ITickFrameDriver`，订阅 `CompositionTarget.Rendering`；缓存 `EventHandler`、`Detach` 幂等（`JaliumHostFrameDriver.cs`） |
 | `Interpolator` | 静态构造注册采样器 + `CreateScheduler`（`Interpolator.cs`） |
 | `State` / `TransitionEffect` / `TransitionEffects` / `TransitionScheduler` | 与 WPF 同形的薄壳；差异集中在采样器面与 `Property` 重载面 |
 
@@ -56,7 +57,11 @@
 - `PostCore` 先看 `dispatcher.HasShutdownStarted` 再 `dispatcher.BeginInvoke(priority, action)`（`UIThreadInspector.cs` 的 `PostCore`），与 WPF 同一份守卫；不接线 `Lifetime`、不覆写 `IsAlive`，所以 `CanSetValue()` 恒真，存活判据是 `HasShutdownStarted`。入队用 `BeginInvoke(priority, action)`（WPF/Avalonia 用 `InvokeAsync(action, priority)`；Jalium 的 `Dispatcher` 两套都有，反射 `Jalium.UI.Managed` 可证，语义相同）。
 - `TransitionInterpreter.cs` 的 `DispatcherFramePacer` 只实现 `TryPost`：`HasShutdownStarted` 返回 false，否则 `dispatcher.BeginInvoke(DispatcherPriority.Render, action)` 并返回 true；等待由 Core 的 `DispatchedFramePacer` 负责。
 
-### 2.5 单目标 `net10.0`
+### 2.5 pacer：有窗口走渲染帧，无窗口走 `DispatchedFramePacer`
+
+`CreateFramePacer` 取 `affinity.ThreadFor(target)` 的 `Dispatcher`；`JaliumHostFrameDriver.IsRenderHostActive(dispatcher)` 在 UI 线程且 `Jalium.UI.Application.Current.Windows.Count > 0` 时为真，此时返回 `new HostFramePacer(new JaliumHostFrameDriver(dispatcher))`（挂接失败退回定时 pacer）；没有窗口时（含 headless pacer 测试）返回 `DispatcherFramePacer`。`JaliumHostFrameDriver` 订阅 `Jalium.UI.Media.CompositionTarget.Rendering`（`System.EventHandler`，订阅即激活 Jalium 的帧定时器），每次 `Attach` 缓存一个处理器并只订阅一次；`Attach` 要求在其 `Dispatcher` 线程、调度器未关闭且未挂接，否则抛 `InvalidOperationException`；`Detach` 幂等、先清回调，非 UI 线程时用 `BeginInvoke(DispatcherPriority.Send, ...)` 退订。公开驱动可直接交给 `TickManager.SetFrameDriver(driver)`。
+
+### 2.6 单目标 `net10.0`
 
 `VeloxDev.Jalium.csproj` 的 `TargetFramework` 是 `net10.0`，没有 `-windows` / `-android` 后缀，所以引用跨平台最低包 `Jalium.UI.Controls`（`Jalium.UI.Desktop` 是 Windows 专用），这家同时服务 Windows / Linux / Android 消费者（注释写在 csproj 与那条 `PackageReference` 处）。
 
