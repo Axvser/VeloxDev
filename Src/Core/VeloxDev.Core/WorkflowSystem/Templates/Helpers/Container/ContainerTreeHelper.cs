@@ -23,4 +23,11 @@ public class ContainerTreeHelper : ContainerTreeHelper<ITreeComponent>
     public ContainerTreeHelper(double cellSize) : base(cellSize)
     {
     }
+
+    /// <summary>Creates a helper with virtualization on and an explicit prefetch range.</summary>
+    /// <param name="cellSize">The cell size of the spatial grid.</param>
+    /// <param name="prefetchRange">The prefetch range, in canvas units, added around each virtualization query region.</param>
+    public ContainerTreeHelper(double cellSize, double prefetchRange) : base(cellSize, prefetchRange)
+    {
+    }
 }

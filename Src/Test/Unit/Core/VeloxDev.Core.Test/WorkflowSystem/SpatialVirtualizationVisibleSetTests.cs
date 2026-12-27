@@ -70,6 +70,100 @@ public sealed class SpatialVirtualizationVisibleSetTests
         Assert.IsFalse(after.Contains(tree.Nodes[2]), "the inset is 100 px, not unbounded");
     }
 
+    [TestMethod]
+    public void PrefetchRangeWidensEverySideOfTheQuery()
+    {
+        var tree = Grid((0d, 0d), (270d, 0d), (0d, 120d), (400d, 400d));
+        var viewport = new Viewport(0d, 0d, 250d, 100d);
+
+        tree.Virtualize(viewport);
+        var before = Snapshot(tree);
+        CollectionAssert.Contains(before, tree.Nodes[0]);
+        Assert.IsFalse(before.Contains(tree.Nodes[1]), "precondition: the right-hand node is just past the viewport");
+        Assert.IsFalse(before.Contains(tree.Nodes[2]), "precondition: the lower node is just past the viewport");
+        Assert.IsFalse(before.Contains(tree.Nodes[3]));
+
+        tree.SetVirtualizePrefetch(36d);
+        tree.Virtualize(viewport);
+        var after = Snapshot(tree);
+        CollectionAssert.Contains(after, tree.Nodes[0]);
+        CollectionAssert.Contains(after, tree.Nodes[1], "the right prefetch margin pulls in the node just past the edge");
+        CollectionAssert.Contains(after, tree.Nodes[2], "the bottom prefetch margin pulls in the node just past the edge");
+        Assert.IsFalse(after.Contains(tree.Nodes[3]), "the prefetch range is 36, not unbounded");
+    }
+
+    [TestMethod]
+    public void PrefetchTargetAddsDestinationWithoutDroppingCurrentViewport()
+    {
+        var tree = Isolated(0d, 1500d, 3000d, 6000d);
+        tree.SetVirtualizePrefetch(0d);
+        var current = new Viewport(0d, 0d, 250d, 100d);
+        tree.Virtualize(current);
+        Assert.IsFalse(Snapshot(tree).Contains(tree.Nodes[2]));
+
+        tree.RequestVirtualizePrefetch(current, new Viewport(3000d, 0d, 250d, 100d));
+        var prefetched = Snapshot(tree);
+        CollectionAssert.Contains(prefetched, tree.Nodes[0], "the current viewport stays materialized");
+        CollectionAssert.Contains(prefetched, tree.Nodes[2], "the minimap landing viewport is prefetched");
+        Assert.IsFalse(prefetched.Contains(tree.Nodes[1]), "the gap between current and target is not queried");
+        Assert.IsFalse(prefetched.Contains(tree.Nodes[3]));
+
+        tree.RequestVirtualizePrefetch(current, new Viewport(6000d, 0d, 250d, 100d));
+        var moved = Snapshot(tree);
+        CollectionAssert.Contains(moved, tree.Nodes[0]);
+        CollectionAssert.Contains(moved, tree.Nodes[3]);
+        Assert.IsFalse(moved.Contains(tree.Nodes[2]), "the previous target is released when the pointer moves");
+
+        tree.ClearVirtualizePrefetch(current);
+        var cleared = Snapshot(tree);
+        CollectionAssert.Contains(cleared, tree.Nodes[0]);
+        Assert.IsFalse(cleared.Contains(tree.Nodes[3]), "the prefetch target is removed on release");
+    }
+
+    [TestMethod]
+    public async Task AConcurrentPrefetchTargetIsAppliedAfterTheActivePass()
+    {
+        var tree = Isolated(0d, 3000d, 6000d);
+        var visible = tree.GetHelper().VisibleItems;
+        var current = new Viewport(0d, 0d, 250d, 100d);
+        tree.Virtualize(current);
+
+        using var firstPassEntered = new ManualResetEventSlim();
+        using var releaseFirstPass = new ManualResetEventSlim();
+        var armed = 1;
+
+        void BlockFirstPass(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+        {
+            if (Interlocked.Exchange(ref armed, 0) != 1) return;
+            firstPassEntered.Set();
+            releaseFirstPass.Wait();
+        }
+
+        visible.CollectionChanged += BlockFirstPass;
+        try
+        {
+            var first = Task.Run(() => tree.RequestVirtualizePrefetch(
+                current, new Viewport(3000d, 0d, 250d, 100d)));
+            Assert.IsTrue(firstPassEntered.Wait(30_000), "the first prefetch pass never reached the visible set");
+
+            var second = Task.Run(() => tree.RequestVirtualizePrefetch(
+                current, new Viewport(6000d, 0d, 250d, 100d)));
+            Assert.IsTrue(second.Wait(30_000), "a prefetch request during an active pass must return instead of blocking");
+
+            releaseFirstPass.Set();
+            await Task.WhenAll(first, second);
+
+            Assert.IsTrue(await WaitUntilAsync(() => Snapshot(tree).Contains(tree.Nodes[2]), 30_000),
+                "the latest prefetch target must be applied after the active pass finishes");
+            Assert.IsFalse(Snapshot(tree).Contains(tree.Nodes[1]), "the superseded target must not linger");
+        }
+        finally
+        {
+            visible.CollectionChanged -= BlockFirstPass;
+            releaseFirstPass.Set();
+        }
+    }
+
     /// <summary>
     /// A viewport that arrives while another thread is mid-pass must not be dropped: the holder runs the latest one
     /// after it finishes, so the visible set ends on the newer viewport.
@@ -179,13 +273,21 @@ public sealed class SpatialVirtualizationVisibleSetTests
     // 没有连线的一组节点，用来单独钉查询边界。
     private static TreeDefaultViewModel Isolated(params double[] columns)
     {
+        var positions = new (double X, double Y)[columns.Length];
+        for (var index = 0; index < columns.Length; index++)
+            positions[index] = (columns[index], 0d);
+        return Grid(positions);
+    }
+
+    private static TreeDefaultViewModel Grid(params (double X, double Y)[] positions)
+    {
         var tree = new TreeDefaultViewModel();
-        foreach (var column in columns)
+        foreach (var (x, y) in positions)
         {
             tree.Nodes.Add(new NodeDefaultViewModel
             {
                 Parent = tree,
-                Anchor = new Anchor(column, 0d, 0),
+                Anchor = new Anchor(x, y, 0),
                 Size = new Size { Width = NodeSize, Height = NodeSize },
             });
         }

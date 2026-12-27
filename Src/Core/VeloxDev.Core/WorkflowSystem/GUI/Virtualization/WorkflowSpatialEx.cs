@@ -19,6 +19,7 @@ public static class WorkflowSpatialEx
     // (never to the authoritative Viewport property or to rendering), so nodes near the ruler's
     // inner-facing edge are not culled a ruler-thickness too early.
     private static readonly ConditionalWeakTable<object, VirtualizeInsets> Insets = new();
+    private static readonly ConditionalWeakTable<object, VirtualizationPrefetchState> PrefetchStates = new();
     // 两张 CWT 的首次启用是 check-then-act；inset 的四个 double 是一组状态。各用一把门串起来。
     private static readonly object MapGate = new();
     private static readonly object InsetGate = new();
@@ -180,12 +181,10 @@ public static class WorkflowSpatialEx
         // once they leave the (corrected) visible region, not a ruler-thickness earlier.
         // 四个 double 是一组状态：SetVirtualizeInset 可能正在改另一组，锁内拷成局部量再算。
         double insetLeft = 0d, insetTop = 0d, insetRight = 0d, insetBottom = 0d;
-        var hasInset = false;
         lock (InsetGate)
         {
             if (Insets.TryGetValue(tree, out var inset) && inset is not null)
             {
-                hasInset = true;
                 insetLeft = inset.Left;
                 insetTop = inset.Top;
                 insetRight = inset.Right;
@@ -193,40 +192,44 @@ public static class WorkflowSpatialEx
             }
         }
 
-        var query = viewport;
-        if (hasInset && (insetLeft > 0d || insetTop > 0d || insetRight > 0d || insetBottom > 0d))
-        {
-            query = new Viewport(
-                viewport.Horizontal - insetLeft,
-                viewport.Vertical - insetTop,
-                viewport.Width + insetLeft + insetRight,
-                viewport.Height + insetTop + insetBottom);
-            if (query.Width <= 0 || query.Height <= 0)
-                return;
-        }
+        var prefetch = PrefetchStates.TryGetValue(tree, out var prefetchState)
+            ? prefetchState.Current
+            : VirtualizationPrefetchSnapshot.Empty;
+        var range = prefetch.Range;
+        var expandLeft = Math.Max(0d, insetLeft) + range;
+        var expandTop = Math.Max(0d, insetTop) + range;
+        var expandRight = Math.Max(0d, insetRight) + range;
+        var expandBottom = Math.Max(0d, insetBottom) + range;
 
         // 每趟都发生，缓冲按树复用：重建集合/迭代器的分配比可见集本身还贵。
         var scratch = manager.Scratch;
 
-        // 1. Query AgentBounds
-        //    E.g. A visible → A↔B brought in → B↔C, B↔D, B↔E also included
-        //    so that when B becomes fully visible, all its connections are ready
-        //    without flicker.
-        var agentBounds = manager.CollectAgentBounds(query, expansionDepth: 1);
-
-        // 2. Collect unique nodes from both ends of each AgentBounds
-        //    （Clear 后按同样插入序重填，HashSet 的枚举顺序与每趟新建时一致）
+        // 1-3. Query each region separately and merge the results. Prefetch regions can be far apart
+        // (current viewport vs. a minimap landing target), so they must not be unioned into one giant
+        // bounding rectangle; only the items they actually contain are merged.
         var visibleNodes = scratch.VisibleNodes;
+        var allAgentBounds = scratch.AllAgentBounds;
+        var allPairs = scratch.AllPairs;
         visibleNodes.Clear();
-        foreach (var pair in agentBounds)
-        {
-            visibleNodes.Add(pair.NodeA);
-            visibleNodes.Add(pair.NodeB);
-        }
+        allAgentBounds.Clear();
+        allPairs.Clear();
 
-        // 3. Also collect individually visible nodes (isolated nodes with no links)
-        foreach (var provider in manager.CollectNodeProviders(query))
-            visibleNodes.Add(provider.Node);
+        CollectRegion(manager, scratch, Expand(viewport, expandLeft, expandTop, expandRight, expandBottom));
+
+        if (prefetch.HasTarget)
+        {
+            if (!prefetch.BaseViewport.IsEmpty && !prefetch.BaseViewport.Equals(viewport))
+            {
+                CollectRegion(manager, scratch, Expand(
+                    prefetch.BaseViewport, expandLeft, expandTop, expandRight, expandBottom));
+            }
+
+            if (!prefetch.TargetViewport.IsEmpty && !prefetch.TargetViewport.Equals(viewport))
+            {
+                CollectRegion(manager, scratch, Expand(
+                    prefetch.TargetViewport, expandLeft, expandTop, expandRight, expandBottom));
+            }
+        }
 
         // 4. Build desired items: VirtualLink + all nodes + all links, in one pass
         var desiredItems = scratch.DesiredItems;
@@ -239,7 +242,7 @@ public static class WorkflowSpatialEx
         foreach (var node in visibleNodes)
             AddDesiredItem(desiredItems, desiredSet, node);
 
-        foreach (var pair in agentBounds)
+        foreach (var pair in allAgentBounds)
         {
             if (manager.TryGetLink(pair, out var link))
                 AddDesiredItem(desiredItems, desiredSet, link);
@@ -300,6 +303,7 @@ public static class WorkflowSpatialEx
             // 外挂状态跟着树一起清：否则重新 EnableMap 的树会继承旧的 inset 与重入状态。
             lock (InsetGate) Insets.Remove(tree);
             VirtualizeStates.Remove(tree);
+            PrefetchStates.Remove(tree);
         }
 
         return r1 | r2;
@@ -345,6 +349,123 @@ public static class WorkflowSpatialEx
             inset.Right = right;
             inset.Bottom = bottom;
         }
+    }
+
+    /// <summary>
+    /// Sets the natural prefetch range, in canvas units, added around every virtualization query region.
+    /// </summary>
+    /// <param name="tree">The tree whose virtualization query is widened.</param>
+    /// <param name="range">The distance added on each side; values below zero are treated as zero.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="tree"/> is <see langword="null"/>.</exception>
+    public static void SetVirtualizePrefetch(this ITreeComponent tree, double range)
+    {
+        if (tree is null)
+            throw new ArgumentNullException(nameof(tree));
+
+        var state = PrefetchStates.GetValue(tree, static _ => new VirtualizationPrefetchState());
+        state.SetRange(range);
+    }
+
+    /// <summary>
+    /// Marks a future viewport as a prefetch target and runs the prefetch pass synchronously.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The visible set covers both <paramref name="baseViewport"/> and <paramref name="targetViewport"/> so the
+    /// currently displayed content stays materialized while the destination is prepared. The target stays active
+    /// until <see cref="ClearVirtualizePrefetch"/> is called.
+    /// </para>
+    /// <para>
+    /// Requests may arrive concurrently with frame-loop metadata updates; the latest metadata snapshot wins and a
+    /// request made during an active pass runs one follow-up pass after the current one finishes.
+    /// </para>
+    /// </remarks>
+    /// <param name="tree">The tree to virtualize.</param>
+    /// <param name="baseViewport">The viewport currently displayed by the surface.</param>
+    /// <param name="targetViewport">The viewport to pre-materialize.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="tree"/> is <see langword="null"/>.</exception>
+    public static void RequestVirtualizePrefetch(
+        this ITreeComponent tree,
+        Viewport baseViewport,
+        Viewport targetViewport)
+    {
+        if (tree is null)
+            throw new ArgumentNullException(nameof(tree));
+
+        if (!HasSpatialMap(tree))
+            return;
+
+        var state = PrefetchStates.GetValue(tree, static _ => new VirtualizationPrefetchState());
+        state.RequestTarget(tree, baseViewport, targetViewport);
+    }
+
+    /// <summary>
+    /// Clears the prefetch target and runs a pass for <paramref name="baseViewport"/> synchronously.
+    /// </summary>
+    /// <param name="tree">The tree whose prefetch target is cleared.</param>
+    /// <param name="baseViewport">The viewport to keep materialized after the target is released.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="tree"/> is <see langword="null"/>.</exception>
+    public static void ClearVirtualizePrefetch(this ITreeComponent tree, Viewport baseViewport)
+    {
+        if (tree is null)
+            throw new ArgumentNullException(nameof(tree));
+
+        if (!HasSpatialMap(tree))
+            return;
+
+        var state = PrefetchStates.GetValue(tree, static _ => new VirtualizationPrefetchState());
+        state.ClearTarget(tree, baseViewport);
+    }
+
+    private static bool HasSpatialMap(ITreeComponent tree)
+        => SpatialManagers.TryGetValue(tree, out _) && Observables.TryGetValue(tree, out _);
+
+    private static Viewport Expand(
+        Viewport viewport,
+        double left,
+        double top,
+        double right,
+        double bottom)
+    {
+        if (viewport.IsEmpty)
+            return default;
+
+        if (left <= 0d && top <= 0d && right <= 0d && bottom <= 0d)
+            return viewport;
+
+        return new Viewport(
+            viewport.Horizontal - left,
+            viewport.Vertical - top,
+            viewport.Width + left + right,
+            viewport.Height + top + bottom);
+    }
+
+    private static void CollectRegion(
+        WorkflowSpatialManager manager,
+        VirtualizationScratch scratch,
+        Viewport query)
+    {
+        if (query.Width <= 0d || query.Height <= 0d)
+            return;
+
+        // Query AgentBounds
+        // E.g. A visible → A↔B brought in → B↔C, B↔D, B↔E also included
+        // so that when B becomes fully visible, all its connections are ready
+        // without flicker.
+        var agentBounds = manager.CollectAgentBounds(query, expansionDepth: 1);
+        for (var index = 0; index < agentBounds.Count; index++)
+        {
+            var pair = agentBounds[index];
+            scratch.VisibleNodes.Add(pair.NodeA);
+            scratch.VisibleNodes.Add(pair.NodeB);
+            if (scratch.AllPairs.Add(pair))
+                scratch.AllAgentBounds.Add(pair);
+        }
+
+        // Also collect individually visible nodes (isolated nodes with no links)
+        var providers = manager.CollectNodeProviders(query);
+        for (var index = 0; index < providers.Count; index++)
+            scratch.VisibleNodes.Add(providers[index].Node);
     }
 
     /// <summary>

@@ -86,6 +86,54 @@ public class TreeHelperTickTests
     }
 
     [TestMethod]
+    public void VirtualizingHelperInstallsItsPrefetchRangeWithTheMap()
+    {
+        var defaultTree = new TreeDefaultViewModel();
+        var defaultNode = new NodeDefaultViewModel
+        {
+            Parent = defaultTree,
+            Anchor = new Anchor(270d, 0d, 0),
+            Size = new Size { Width = 40d, Height = 40d },
+        };
+        defaultTree.Nodes.Add(defaultNode);
+
+        var defaulted = new TreeHelper<TreeDefaultViewModel>(cellSize: 100d);
+        defaultTree.SetHelper(defaulted);
+        try
+        {
+            defaulted.Viewport = new Viewport(0d, 0d, 250d, 100d);
+            Assert.IsTrue(defaulted.VisibleItems.Contains(defaultNode),
+                "the default prefetch range pulls in a node just past the viewport edge");
+        }
+        finally
+        {
+            defaulted.Uninstall(defaultTree);
+        }
+
+        var exactTree = new TreeDefaultViewModel();
+        var exactNode = new NodeDefaultViewModel
+        {
+            Parent = exactTree,
+            Anchor = new Anchor(270d, 0d, 0),
+            Size = new Size { Width = 40d, Height = 40d },
+        };
+        exactTree.Nodes.Add(exactNode);
+
+        var bounded = new TreeHelper<TreeDefaultViewModel>(cellSize: 100d, prefetchRange: 0d);
+        exactTree.SetHelper(bounded);
+        try
+        {
+            bounded.Viewport = new Viewport(0d, 0d, 250d, 100d);
+            Assert.IsFalse(bounded.VisibleItems.Contains(exactNode),
+                "an explicit zero prefetch range keeps the query exact");
+        }
+        finally
+        {
+            bounded.Uninstall(exactTree);
+        }
+    }
+
+    [TestMethod]
     public void WhileTheHostContextIsBusyOnlyOnePassIsQueued()
     {
         var previous = SynchronizationContext.Current;

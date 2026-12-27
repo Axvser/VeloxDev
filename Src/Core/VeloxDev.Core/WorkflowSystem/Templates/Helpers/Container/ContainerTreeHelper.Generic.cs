@@ -60,6 +60,13 @@ public class ContainerTreeHelper<T> : TreeHelper<T>, IWorkflowContainerHelper, I
     {
     }
 
+    /// <summary>Creates a helper with virtualization on and an explicit prefetch range.</summary>
+    /// <param name="cellSize">The cell size of the spatial grid.</param>
+    /// <param name="prefetchRange">The prefetch range, in canvas units, added around each virtualization query region.</param>
+    public ContainerTreeHelper(double cellSize, double prefetchRange) : base(cellSize, prefetchRange)
+    {
+    }
+
     /// <summary>Raised after the effective graph scope changed.</summary>
     public event EventHandler? Changed;
 

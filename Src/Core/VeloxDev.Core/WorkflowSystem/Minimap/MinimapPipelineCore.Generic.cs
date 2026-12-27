@@ -49,6 +49,10 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
     private bool dirty = true;
     private bool viewportDirty;
     private bool dragging;
+    // 小地图拖拽期间把落点视口作为预取目标：每次指针移动更新目标并同步重算可见集，释放时清掉。
+    private ITreeComponent? prefetchTree;
+    private Viewport prefetchBaseViewport;
+    private bool hasPrefetchTarget;
     private bool disposed;
 
     /// <summary>Composes the pipeline from its platform layers.</summary>
@@ -100,6 +104,7 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
                 return;
             }
 
+            EndPrefetch();
             UnsubscribeFromTree();
             tree = value;
             SubscribeToTree();
@@ -317,6 +322,7 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         }
 
         dragging = false;
+        EndPrefetch();
         Input.Release();
     }
 
@@ -329,6 +335,7 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         }
 
         dragging = false;
+        EndPrefetch();
         Input.Release();
     }
 
@@ -341,6 +348,7 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         }
 
         disposed = true;
+        EndPrefetch();
         UnsubscribeFromTree();
         tree = null;
         drawContext = null;
@@ -615,9 +623,79 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         scrollX = WorkflowSurfaceMath.ClampScrollOffset(scrollX, maxH, layout, horizontal: true);
         scrollY = WorkflowSurfaceMath.ClampScrollOffset(scrollY, maxV, layout, horizontal: false);
 
-        Viewport.ApplyScroll(
-            WorkflowSurfaceMath.ClampValue(scrollX, 0, maxH),
-            WorkflowSurfaceMath.ClampValue(scrollY, 0, maxV));
+        var appliedX = WorkflowSurfaceMath.ClampValue(scrollX, 0, maxH);
+        var appliedY = WorkflowSurfaceMath.ClampValue(scrollY, 0, maxV);
+
+        var baseViewport = CurrentPrefetchViewport();
+        var targetX = WorkflowSurfaceMath.ToCanvasLocal(appliedX, Viewport.ContentOffsetX);
+        var targetY = WorkflowSurfaceMath.ToCanvasLocal(appliedY, Viewport.ContentOffsetY);
+        if (IsFinite(targetX) && IsFinite(targetY))
+        {
+            var targetViewport = new Viewport(targetX, targetY, baseViewport.Width, baseViewport.Height);
+            tree.RequestVirtualizePrefetch(baseViewport, targetViewport);
+            prefetchTree = tree;
+            prefetchBaseViewport = baseViewport;
+            hasPrefetchTarget = true;
+        }
+
+        Viewport.ApplyScroll(appliedX, appliedY);
+    }
+
+    private Viewport CurrentPrefetchViewport()
+    {
+        var width = Viewport.ViewportWidth;
+        var height = Viewport.ViewportHeight;
+        if (!IsFinite(width) || width <= 0d)
+        {
+            width = prefetchBaseViewport.Width;
+        }
+
+        if (!IsFinite(height) || height <= 0d)
+        {
+            height = prefetchBaseViewport.Height;
+        }
+
+        width = Math.Max(1d, width);
+        height = Math.Max(1d, height);
+
+        var scrollX = Viewport.ScrollOffsetX;
+        var scrollY = Viewport.ScrollOffsetY;
+        if (!IsFinite(scrollX) || !IsFinite(scrollY))
+        {
+            return prefetchBaseViewport.IsEmpty
+                ? new Viewport(0d, 0d, width, height)
+                : prefetchBaseViewport;
+        }
+
+        var localX = WorkflowSurfaceMath.ToCanvasLocal(scrollX, Viewport.ContentOffsetX);
+        var localY = WorkflowSurfaceMath.ToCanvasLocal(scrollY, Viewport.ContentOffsetY);
+        if (!IsFinite(localX) || !IsFinite(localY))
+        {
+            return prefetchBaseViewport.IsEmpty
+                ? new Viewport(0d, 0d, width, height)
+                : prefetchBaseViewport;
+        }
+
+        return new Viewport(localX, localY, width, height);
+    }
+
+    private static bool IsFinite(double value)
+        => !double.IsNaN(value) && !double.IsInfinity(value);
+
+    private void EndPrefetch()
+    {
+        if (!hasPrefetchTarget)
+        {
+            return;
+        }
+
+        hasPrefetchTarget = false;
+        var activeTree = prefetchTree;
+        prefetchTree = null;
+        if (activeTree is not null)
+        {
+            activeTree.ClearVirtualizePrefetch(CurrentPrefetchViewport());
+        }
     }
 
     // ── 树订阅 ────────────────────────────────────────────────────────────────

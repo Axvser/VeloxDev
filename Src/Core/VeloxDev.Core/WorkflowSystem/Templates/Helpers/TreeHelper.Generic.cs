@@ -20,6 +20,12 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
 {
     private IWorkflowLayoutSolver? layoutSolver;
 
+    /// <summary>The default spatial grid cell size for a virtualizing helper.</summary>
+    public const double DefaultCellSize = 100d;
+
+    /// <summary>The default prefetch range, in canvas units, added around each virtualization query region.</summary>
+    public const double DefaultPrefetchRange = 36d;
+
     /// <inheritdoc />
     public InputRelay Input { get; } = new();
 
@@ -32,11 +38,19 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
 
     /// <summary>Creates a helper with virtualization on.</summary>
     /// <param name="cellSize">The cell size of the spatial grid.</param>
-    public TreeHelper(double cellSize)
+    public TreeHelper(double cellSize) : this(cellSize, DefaultPrefetchRange)
+    {
+    }
+
+    /// <summary>Creates a helper with virtualization on and an explicit prefetch range.</summary>
+    /// <param name="cellSize">The cell size of the spatial grid.</param>
+    /// <param name="prefetchRange">The prefetch range, in canvas units, added around each virtualization query region.</param>
+    public TreeHelper(double cellSize, double prefetchRange)
     {
         useVirtualization = true;
         queuedPassCallback = RunQueuedVirtualizationPass;
         CellSize = cellSize;
+        PrefetchRange = Math.Max(0d, prefetchRange);
         if (!TickManager.IsRunning(nameof(TreeHelper)))
         {
             TickManager.Start(nameof(TreeHelper));
@@ -49,7 +63,8 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
     /// <inheritdoc />
     public SynchronizationContext? HostContext => hostContext;
     private IReadOnlyCollection<IVeloxCommand> commands = [];
-    private double CellSize { get; } = 200;
+    private double CellSize { get; } = DefaultCellSize;
+    private double PrefetchRange { get; } = DefaultPrefetchRange;
 
     private readonly bool useVirtualization = false;
     private int isDirty;
@@ -221,6 +236,10 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
         if (Component is null || tree.EnableMap(CellSize, VisibleItems) < 0)
         {
             Debug.Fail("EnableMap did not return a non-negative value as expected. Please check the implementation of EnableMap in the ITreeComponent.");
+        }
+        else
+        {
+            tree.SetVirtualizePrefetch(PrefetchRange);
         }
         InitializeTickable();
     }

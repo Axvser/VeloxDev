@@ -178,15 +178,16 @@ WorkflowEngine.RunAsync(...) → RuntimeEngine.RunAsync        CompilerEx/Facade
 
 ```
 TreeHelper.Install → tree.EnableMap(CellSize, VisibleItems)       Templates/Helpers/TreeHelper.Generic.cs 的 Install
-                   → WorkflowSpatialManager 建立空间网格            GUI/Virtualization/WorkflowSpatialManager.cs
-TreeHelper.Viewport 写入 → Virtualize(Viewport)，调用线程同步执行   GUI/Virtualization/WorkflowSpatialEx.cs 的 Virtualize
+                   → SetVirtualizePrefetch(PrefetchRange) → 空间网格建立 + 预取范围
+TreeHelper.Viewport 写入 / 小地图拖拽 RequestVirtualizePrefetch → Virtualize(Viewport)，调用线程同步执行   GUI/Virtualization/WorkflowSpatialEx.cs 的 Virtualize
 TreeHelper.MarkDirty() → 10fps Tickable tick（tick 线程只判脏）     Templates/Helpers/TreeHelper.Generic.cs 的 MarkDirty / Update
                    → 送宿主上下文 → Virtualize(Viewport) → VisibleItems 更新
                    → BroadcastVisibleItemLayout()（对每个可见节点重发 Anchor/Size）
 ```
 
 - **标脏来自命令行**：`NodeHelper<T>` 的 `SetAnchor` / `SetSize` / `Move` 改完模型就调 `Component?.Parent?.GetHelper().MarkDirty()`（生成的 `MoveCommand` / `SetAnchorCommand` / `SetSizeCommand` 走这三个）；直接写 `node.Anchor` 不标脏。
-- **只有 `TreeHelper(double cellSize)` 这个构造开虚拟化**；无参构造 `useVirtualization = false`（`Templates/Helpers/TreeHelper.Generic.cs` 的 `TreeHelper()` 与 `TreeHelper(double cellSize)`）。「图每次都全渲染」十有八九是用了无参构造。
+- **只有带参数构造开虚拟化**：`TreeHelper(cellSize)`（默认预取 36）与 `TreeHelper(cellSize, prefetchRange)`；默认网格 `DefaultCellSize = 100`、`DefaultPrefetchRange = 36`，无参构造仍 `useVirtualization = false`（`Templates/Helpers/TreeHelper.Generic.cs` 的 `TreeHelper()` 与带参构造）。「图每次都全渲染」十有八九是用了无参构造。
+- **预取是虚拟化查询的一部分**：`VirtualizeCore` 查询 = 每个区域先加 `SetVirtualizeInset`（标尺带）再加预取范围（四边）；`RequestVirtualizePrefetch(tree, base, target)` 把当前视口与预取目标作为**分开**的查询区域合并（不相隔整个包围盒），小地图拖拽每次指针移动调用、释放时 `ClearVirtualizePrefetch` 清目标。元数据是不可变 `VirtualizationPrefetchSnapshot`；`VirtualizationPrefetchState` 用 `Volatile`/`Interlocked` 的 dirty 与 processing 旗标合并请求，处理中到达的最新元数据在当前趟后补一趟；`PrefetchStates` 随 `ClearMap` 清理。
 - **跨线程 `Virtualize` 保留最新值**：同一线程嵌套直接返回（外层趟赢）；别的线程只写 `VirtualizeState.Pending`，持有者跑完当前趟后补一趟；`ClearMap` 移除该状态。
 - **tick 线程不碰可见集**：helper 在 `Install` 时记下 `SynchronizationContext.Current`，脏了就把 `Virtualize + BroadcastVisibleItemLayout` 整趟 post 回该上下文，用 `uiPassQueued` 合并背压。每次 `Install` 递增 `installVersion` 并重置 `uiPassQueued`，`Uninstall` 清掉自动捕获的上下文；旧线程里迟到的回投因版本不符被丢掉。每代安装状态 `TreeVirtualizationPassState` 与构造函数缓存的 `SendOrPostCallback` 让脏趟投递不建闭包、逐趟零分配（`TreeHelperTickTests`）。无上下文宿主在 tick 线程内联执行（Debug 下提示一次 `WarnMissingHostContextOnce`）；宿主在非 UI 线程装 helper 时用 `new TreeHelper<T>(cellSize).SetSynchronizationContext(ctx)`，显式值（含 null）跨安装保留。
 - **两张索引**：节点网格 `_nodeMap` 与节点对（连线）网格 `_nodePairMap`（`WorkflowSpatialManager.cs`）。连线在两端未索引时进 `_pendingLinks`，节点插入后 `RetryPendingLinks()` 补挂。
@@ -194,7 +195,7 @@ TreeHelper.MarkDirty() → 10fps Tickable tick（tick 线程只判脏）     Tem
 - **可见集顺序与缓冲复用无关**：`VirtualizationScratch` 的 `VisibleNodes` / `DesiredSet` 用引用比较器，`Clear` 后按同样插入序重填。
 - `SpatialGridHashMap.CollectInto` 是 `Query` 的非迭代器同序遍历；两者共用 `_queryScratch`，同一次调用内不要交叉再发起查询。
 - **查询之前索引必须补齐**：`SpatialGridHashMap.Query` 先跑 `EnsureIndexed()`：补上重入守卫延后的 `ResyncGrid`，并给边界为空的条目（视图未测量、登记了但不在任何格子里）再读一次 `Bounds`，变成有限值就补进网格。不补的后果是永久性的——那类条目任何查询都碰不到，移动视口救不回来。`WorkflowSpatialManager.CollectAgentBounds` 也在查询前补一次 `RetryPendingLinks()`。
-- 重入守卫、bounds 空/脏态、resync：`GUI/Virtualization/SpatialGridHashMap.cs` 的 `_unindexed` / `_boundsDirty` / `OnItemPropertyChanged` / `EnsureIndexed` / `ResyncGrid`；`WorkflowSpatialEx.cs` 的 `VirtualizeStates` / `Insets` 表。
+- 重入守卫、bounds 空/脏态、resync：`GUI/Virtualization/SpatialGridHashMap.cs` 的 `_unindexed` / `_boundsDirty` / `OnItemPropertyChanged` / `EnsureIndexed` / `ResyncGrid`；`WorkflowSpatialEx.cs` 的 `VirtualizeStates` / `Insets` / `PrefetchStates` 表。
 - `SpatialGridHashMap.InvalidateBounds` 只置脏位，`Bounds` 读取时才重算并集；连续移动/缩放 N 项只在读取时做一次并集计算。回归：`SpatialGridHashMapTests.Bounds_AfterItemMoves_Updates`。
 - 多选组拖动 `Examples/Workflow/Common/Lib/ViewModels/Workflow/NodeSelectionViewModel.cs` 从 `WorkflowSelection` 读成员，按下组框时建一次 `NodeGroup`，拖动期间复用并直接读它的当前边界刷新选择框，松手或选区变化时清空缓存；组拖动经 `NodeMoveGesture` 在结束/取消时提交一步，并向 `WorkflowInput.RequestOverflow` 发越界信号。
 - 热路径几何读写走 `WorkflowNodeEx.ReadWorldAnchor`/`ReadViewGeometry`：`NodeDefaultViewModel` 直接暴露已存世界字段，`NodeBoundsProvider`、`NodeGroup.Bounds/Move`、`StandardMove`/`ComputePlacement` 与 `GetWorldAnchor/GetWorldSize` 在非单位 Scale 下不创建 `Collapse`/`Expand` 临时 `Anchor`/`Size`。回归：`NodeGroupTests.Move_AndBounds_AtNonUnitScale_StayWithinPerNodeAllocationBudget`、`NodeSelection_GroupFrameDrag_ReusesTheGroupAcrossFlushes`。

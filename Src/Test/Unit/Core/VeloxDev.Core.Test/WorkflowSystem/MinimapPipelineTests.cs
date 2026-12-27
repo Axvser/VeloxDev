@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using VeloxDev.MVVM;
 using VeloxDev.WorkflowSystem;
+using VeloxDev.WorkflowSystem.StandardEx;
 
 namespace VeloxDev.Core.Test.WorkflowSystem;
 
@@ -330,6 +331,67 @@ public sealed class MinimapPipelineTests
 
         scene.Pipeline.PointerReleased();
         Assert.AreEqual(1, scene.Input.ReleaseCount, "releasing twice must not release the pointer twice");
+    }
+
+    [TestMethod]
+    public void PointerDragPrefetchesTheLandingViewportAndReleasesIt()
+    {
+        var tree = new TreeDefaultViewModel();
+        foreach (var x in new[] { 0d, 3000d, 6000d })
+        {
+            tree.Nodes.Add(new NodeDefaultViewModel
+            {
+                Parent = tree,
+                Anchor = new Anchor(x, 0d, 0),
+                Size = new Size(40d, 40d),
+            });
+        }
+
+        tree.EnableMap(100d, tree.GetHelper().VisibleItems);
+        tree.SetVirtualizePrefetch(0d);
+        tree.Virtualize(new Viewport(0d, 0d, 800d, 600d));
+
+        using var scene = new Scene(tree);
+        scene.Pipeline.Refresh();
+        var context = scene.Pipeline.DrawContext!;
+        var rect = scene.Pipeline.MinimapRect;
+
+        Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[0]));
+        Assert.IsFalse(tree.GetHelper().VisibleItems.Contains(tree.Nodes[1]));
+
+        PointOnMinimap(tree.Nodes[1], context, rect, scene.Input);
+        scene.Input.IsPressed = true;
+        Assert.IsTrue(scene.Pipeline.PointerPressed());
+        Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[0]),
+            "the current viewport stays materialized while the destination is prefetched");
+        Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[1]),
+            "pressing the minimap prefetches the landing viewport");
+
+        PointOnMinimap(tree.Nodes[2], context, rect, scene.Input);
+        scene.Pipeline.PointerMoved();
+        Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[0]));
+        Assert.IsFalse(tree.GetHelper().VisibleItems.Contains(tree.Nodes[1]),
+            "the previous landing target is replaced by the new pointer position");
+        Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[2]));
+
+        scene.Pipeline.PointerReleased();
+        Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[0]));
+        Assert.IsFalse(tree.GetHelper().VisibleItems.Contains(tree.Nodes[2]),
+            "releasing the pointer clears the prefetch target");
+    }
+
+    private static void PointOnMinimap(
+        INodeComponent node,
+        MinimapDrawContext context,
+        WorkflowBounds rect,
+        FakeInput input)
+    {
+        var (x, y) = WorkflowSurfaceMath.MinimapLocal(
+            node.Anchor.Horizontal + node.Size.Width / 2d,
+            node.Anchor.Vertical + node.Size.Height / 2d,
+            context.ContentBounds.Left, context.ContentBounds.Top,
+            context.OriginX, context.OriginY, context.Scale);
+        input.PointerPosition = (rect.Left + x, rect.Top + y);
     }
 
     [TestMethod]

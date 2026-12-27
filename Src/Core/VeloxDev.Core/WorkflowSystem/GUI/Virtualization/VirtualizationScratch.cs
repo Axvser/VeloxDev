@@ -9,6 +9,9 @@ internal sealed class VirtualizationScratch
 {
     internal readonly List<NodeBoundsProvider> NodeProviders = [];
     internal readonly List<NodePairBoundsProvider> AgentBounds = [];
+    // 多个查询区（当前视口、预取基准、预取目标）合并后的节点对；各区共享一部分节点对时只保留首次出现。
+    internal readonly List<NodePairBoundsProvider> AllAgentBounds = [];
+    internal readonly HashSet<NodePairBoundsProvider> AllPairs = [];
     internal readonly List<NodePairBoundsProvider> DirectPairs = [];
     internal readonly HashSet<NodePairBoundsProvider> SeenPairs = [];
     internal readonly HashSet<INodeComponent> SeenNodes = [];
