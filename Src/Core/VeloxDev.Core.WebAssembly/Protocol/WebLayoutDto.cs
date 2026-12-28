@@ -23,10 +23,23 @@ namespace VeloxDev.WebAssembly
 
         internal void ApplyTo(CanvasLayout layout)
         {
+            var zoomCenter = ZoomCenter == 0 ? VeloxDev.WorkflowSystem.ZoomCenter.WorldOrigin : VeloxDev.WorkflowSystem.ZoomCenter.ViewportCenter;
+            if (layout.OriginSize.Width == OriginWidth && layout.OriginSize.Height == OriginHeight
+                && layout.PositiveOffset.Horizontal == PositiveX && layout.PositiveOffset.Vertical == PositiveY
+                && layout.NegativeOffset.Horizontal == NegativeX && layout.NegativeOffset.Vertical == NegativeY
+                && layout.Scale.Horizontal == ScaleX && layout.Scale.Vertical == ScaleY
+                && layout.ViewportOffset.Horizontal == ViewportOffsetX && layout.ViewportOffset.Vertical == ViewportOffsetY
+                && layout.ZoomCenter == zoomCenter
+                && layout.CollapsePivot.Horizontal == CollapsePivotX && layout.CollapsePivot.Vertical == CollapsePivotY
+                && layout.CollapsePivot.Layer == CollapsePivotLayer)
+            {
+                return;
+            }
+
             layout.OriginSize = new Size(OriginWidth, OriginHeight);
             layout.PositiveOffset = new Offset(PositiveX, PositiveY);
             layout.NegativeOffset = new Offset(NegativeX, NegativeY);
-            layout.ZoomCenter = ZoomCenter == 0 ? VeloxDev.WorkflowSystem.ZoomCenter.WorldOrigin : VeloxDev.WorkflowSystem.ZoomCenter.ViewportCenter;
+            layout.ZoomCenter = zoomCenter;
             layout.CollapsePivot = new Anchor(CollapsePivotX, CollapsePivotY, CollapsePivotLayer);
             layout.Scale = new Scale(ScaleX, ScaleY);
             layout.ViewportOffset = new Offset(ViewportOffsetX, ViewportOffsetY);

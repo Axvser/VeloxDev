@@ -28,6 +28,12 @@ namespace VeloxDev.WebAssembly
         internal double LastContentHeight { get; set; } = 1080d;
         internal int LastEpoch { get; set; } = 1;
         private long _frameId;
+        private readonly List<WebNode> _desiredNodes = new();
+        private readonly List<WebSlot> _desiredSlots = new();
+        private readonly List<WebLink> _desiredVisibleLinks = new();
+        private readonly HashSet<string> _seenLinks = new(StringComparer.Ordinal);
+        private readonly List<string> _deadLinks = new();
+        private readonly List<IWorkflowComponent> _desiredVisibleItems = new();
 
         internal long NextFrameId() => ++_frameId;
 
@@ -75,7 +81,7 @@ namespace VeloxDev.WebAssembly
                 layoutDto.ApplyTo(layout);
             }
 
-            var desiredNodes = new List<WebNode>();
+            _desiredNodes.Clear();
             foreach (var nodeDto in request.Nodes ?? Array.Empty<WebNodeDto>())
             {
                 if (nodeDto is null || string.IsNullOrEmpty(nodeDto.Id)) continue;
@@ -86,12 +92,12 @@ namespace VeloxDev.WebAssembly
                 }
 
                 node.SetStoredGeometry(
-                    new Anchor(nodeDto.AnchorX, nodeDto.AnchorY, nodeDto.Layer),
-                    new Size(nodeDto.Width, nodeDto.Height));
+                    nodeDto.AnchorX, nodeDto.AnchorY, nodeDto.Layer,
+                    nodeDto.Width, nodeDto.Height);
                 node.DesignWidth = nodeDto.DesignWidth;
                 node.Parent = Tree;
 
-                node.Slots.Clear();
+                _desiredSlots.Clear();
                 foreach (var slotDto in nodeDto.Slots ?? Array.Empty<WebSlotDto>())
                 {
                     if (slotDto is null || string.IsNullOrEmpty(slotDto.Id)) continue;
@@ -103,28 +109,42 @@ namespace VeloxDev.WebAssembly
 
                     slot.Parent = node;
                     slot.MeasuredScale = slotDto.MeasuredScale;
-                    slot.Channel = Enum.IsDefined(typeof(SlotChannel), slotDto.Channel)
-                        ? (SlotChannel)slotDto.Channel
-                        : SlotChannel.MultipleBoth;
-                    slot.Anchor = new Anchor(slotDto.AnchorX, slotDto.AnchorY, slotDto.Layer);
-                    node.Slots.Add(slot);
+                    slot.Channel = slotDto.Channel switch
+                    {
+                        0 => SlotChannel.None,
+                        1 => SlotChannel.OneTarget,
+                        2 => SlotChannel.OneSource,
+                        3 => SlotChannel.OneBoth,
+                        4 => SlotChannel.MultipleTargets,
+                        8 => SlotChannel.MultipleSources,
+                        12 => SlotChannel.MultipleBoth,
+                        _ => SlotChannel.MultipleBoth,
+                    };
+                    slot.SetStoredAnchor(slotDto.AnchorX, slotDto.AnchorY, slotDto.Layer);
+                    _desiredSlots.Add(slot);
                 }
 
-                desiredNodes.Add(node);
+                if (!SameSequence(node.Slots, _desiredSlots))
+                {
+                    node.Slots.Clear();
+                    foreach (var slot in _desiredSlots) node.Slots.Add(slot);
+                }
+
+                _desiredNodes.Add(node);
             }
 
             // 增量对齐代理节点：先移除离树节点，再移动/追加，避免 Clear 触发选择通道的 Reset 对账。
             for (var i = Tree.Nodes.Count - 1; i >= 0; i--)
             {
-                if (Tree.Nodes[i] is not WebNode existing || !desiredNodes.Contains(existing))
+                if (Tree.Nodes[i] is not WebNode existing || !_desiredNodes.Contains(existing))
                 {
                     Tree.Nodes.RemoveAt(i);
                 }
             }
 
-            for (var i = 0; i < desiredNodes.Count; i++)
+            for (var i = 0; i < _desiredNodes.Count; i++)
             {
-                var node = desiredNodes[i];
+                var node = _desiredNodes[i];
                 if (i < Tree.Nodes.Count && ReferenceEquals(Tree.Nodes[i], node)) continue;
                 var currentIndex = Tree.Nodes.IndexOf(node);
                 if (currentIndex >= 0)
@@ -137,13 +157,13 @@ namespace VeloxDev.WebAssembly
                 }
             }
 
-            Tree.Links.Clear();
-            Tree.LinksMap.Clear();
-            var seenLinks = new HashSet<string>(StringComparer.Ordinal);
+            _desiredVisibleLinks.Clear();
+            _seenLinks.Clear();
+            var linksMapDirty = false;
             foreach (var linkDto in request.Links ?? Array.Empty<WebLinkDto>())
             {
                 if (linkDto is null || string.IsNullOrEmpty(linkDto.Id)) continue;
-                seenLinks.Add(linkDto.Id);
+                _seenLinks.Add(linkDto.Id);
                 if (!_links.TryGetValue(linkDto.Id, out var link))
                 {
                     link = new WebLink { Id = linkDto.Id };
@@ -156,23 +176,48 @@ namespace VeloxDev.WebAssembly
                     continue;
                 }
 
-                link.Sender = sender;
-                link.Receiver = receiver;
-                link.IsVisible = linkDto.IsVisible;
+                if (!ReferenceEquals(link.Sender, sender) || !ReferenceEquals(link.Receiver, receiver))
+                {
+                    linksMapDirty = true;
+                    link.Sender = sender;
+                    link.Receiver = receiver;
+                }
+
+                if (link.IsVisible != linkDto.IsVisible)
+                {
+                    link.IsVisible = linkDto.IsVisible;
+                    linksMapDirty = true;
+                }
+
                 if (link.IsVisible)
                 {
-                    Tree.Links.Add(link);
-                    if (!Tree.LinksMap.TryGetValue(sender, out var map))
-                    {
-                        map = new Dictionary<ISlotComponent, ILinkComponent>();
-                        Tree.LinksMap[sender] = map;
-                    }
-
-                    map[receiver] = link;
+                    _desiredVisibleLinks.Add(link);
                 }
             }
 
-            foreach (var dead in _links.Keys.Where(id => !seenLinks.Contains(id)).ToArray())
+            if (linksMapDirty || !SameSequence(Tree.Links, _desiredVisibleLinks))
+            {
+                Tree.Links.Clear();
+                Tree.LinksMap.Clear();
+                foreach (var link in _desiredVisibleLinks)
+                {
+                    Tree.Links.Add(link);
+                    if (!Tree.LinksMap.TryGetValue(link.Sender, out var map))
+                    {
+                        map = new Dictionary<ISlotComponent, ILinkComponent>();
+                        Tree.LinksMap[link.Sender] = map;
+                    }
+
+                    map[link.Receiver] = link;
+                }
+            }
+
+            _deadLinks.Clear();
+            foreach (var pair in _links)
+            {
+                if (!_seenLinks.Contains(pair.Key)) _deadLinks.Add(pair.Key);
+            }
+            foreach (var dead in _deadLinks)
             {
                 _links.Remove(dead);
             }
@@ -182,40 +227,25 @@ namespace VeloxDev.WebAssembly
             // yet, so the synced tree is the visible set; publish each drawn link's curve once here
             // so hit tests and frame geometry use the same LinkCurve computation.
             var visible = Tree.GetHelper().VisibleItems;
-            visible.Clear();
-            foreach (var node in Tree.Nodes) visible.Add(node);
-            foreach (var link in Tree.Links) visible.Add(link);
-
-            var drawn = new HashSet<ILinkComponent>();
-            foreach (var link in Tree.Links)
+            _desiredVisibleItems.Clear();
+            for (var i = 0; i < Tree.Nodes.Count; i++) _desiredVisibleItems.Add(Tree.Nodes[i]);
+            for (var i = 0; i < Tree.Links.Count; i++) _desiredVisibleItems.Add(Tree.Links[i]);
+            if (!SameSequence(visible, _desiredVisibleItems))
             {
-                if (link is not WebLink webLink
-                    || webLink.Sender is not WebSlot sender
-                    || webLink.Receiver is not WebSlot receiver)
-                {
-                    continue;
-                }
-
-                drawn.Add(webLink);
-                webLink.PublishCurve(LinkCurve.BuildLinkCubic(
-                    webLink,
-                    sender.Anchor.Horizontal, sender.Anchor.Vertical,
-                    receiver.Anchor.Horizontal, receiver.Anchor.Vertical,
-                    WorkflowLinkPathFormatter.DefaultPullMinimum));
+                visible.Clear();
+                foreach (var item in _desiredVisibleItems) visible.Add(item);
             }
 
-            foreach (var link in _links.Values)
-            {
-                if (!drawn.Contains(link)) link.PublishCurve(null);
-            }
+            // 曲线由 WebLinkHelper.Curve 在命中测试时按当前端点惰性计算并缓存；同步本身不再为每条线
+            // 重建一份 3 个采样数组，拖动节点时每帧的分配只剩代理模型本身。
         }
 
         internal (double Width, double Height) ComputeContentExtent()
         {
             double maxX = 0d, maxY = 0d;
-            foreach (var node in Tree.Nodes)
+            for (var i = 0; i < Tree.Nodes.Count; i++)
             {
-                if (node is not INodeComponent component) continue;
+                if (Tree.Nodes[i] is not INodeComponent component) continue;
                 var anchor = component.Anchor;
                 var size = component.Size;
                 maxX = Math.Max(maxX, anchor.Horizontal + size.Width);
@@ -265,26 +295,50 @@ namespace VeloxDev.WebAssembly
             IReadOnlyList<WorkflowLinkGeometry>? links = null;
             if (includeNodes)
             {
-                nodes = WorkflowSurfaceFrameBuilder.BuildNodes(
-                    Tree.Nodes,
-                    static obj => ((WebNode)obj).Id,
-                    static node => ((WebNode)node).DesignWidth);
+                var nodeList = new List<WorkflowNodeGeometry>(Tree.Nodes.Count);
+                for (var i = 0; i < Tree.Nodes.Count; i++)
+                {
+                    if (Tree.Nodes[i] is not WebNode webNode) continue;
+                    var geometry = webNode.GetOrBuildGeometry();
+                    if (geometry is not null) nodeList.Add(geometry);
+                }
+                nodes = nodeList;
             }
 
             if (includeLinks)
             {
-                links = WorkflowSurfaceFrameBuilder.BuildLinks(
-                    Tree.Links,
-                    static obj => ((WebLink)obj).Id,
-                    scaleFactor: 1d,
-                    slotOverrides: null,
-                    pullMinimum: WorkflowSurfaceFrameBuilder.DefaultPullMinimum,
-                    slotScaleSelector: static slot => ((WebSlot)slot).MeasuredScale,
-                    currentScale: Math.Max(1e-12d, Tree.Layout.Scale.Horizontal));
+                var linkList = new List<WorkflowLinkGeometry>(Tree.Links.Count);
+                var scaleX = Tree.Layout.Scale.Horizontal;
+                var scaleY = Tree.Layout.Scale.Vertical;
+                for (var i = 0; i < Tree.Links.Count; i++)
+                {
+                    if (Tree.Links[i] is not WebLink webLink
+                        || webLink.Sender is not WebSlot sender
+                        || webLink.Receiver is not WebSlot receiver)
+                    {
+                        continue;
+                    }
+
+                    var geometry = ((WebLinkHelper)webLink.GetHelper())
+                        .GetOrBuildFrameGeometry(webLink, scaleX, scaleY);
+                    if (geometry is not null) linkList.Add(geometry);
+                }
+                links = linkList;
             }
 
             return WorkflowSurfaceFrameBuilder.BuildFrame(
                 Tree, vw, vh, RulerReserve, width, height, scrollX, scrollY, frameId, epoch, nodes, links, drag);
+        }
+
+        private static bool SameSequence<TSource, TItem>(IList<TSource> list, List<TItem> desired)
+            where TItem : class, TSource
+        {
+            if (list.Count != desired.Count) return false;
+            for (var i = 0; i < desired.Count; i++)
+            {
+                if (!EqualityComparer<TSource>.Default.Equals(list[i], desired[i])) return false;
+            }
+            return true;
         }
 
         private static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);

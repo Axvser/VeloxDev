@@ -68,6 +68,9 @@ namespace VeloxDev.WebAssembly
         public ISlotHelper GetHelper() => _helper;
         public void SetHelper(ISlotHelper helper) { }
 
+        internal void SetStoredAnchor(double horizontal, double vertical, int layer)
+            => _anchor.SetPooledPosition(horizontal, vertical, layer);
+
         // 记录槽位锚点最近一次测量时的折叠缩放。
         internal double MeasuredScale { get; set; }
         internal string Id { get; set; } = string.Empty;

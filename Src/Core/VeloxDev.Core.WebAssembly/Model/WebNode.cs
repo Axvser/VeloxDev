@@ -92,10 +92,31 @@ namespace VeloxDev.WebAssembly
         internal string Id { get; set; } = string.Empty;
         internal double DesignWidth { get; set; }
 
-        internal void SetStoredGeometry(Anchor anchor, Size size)
+        private (double H, double V, double Layer, double W, double Ht, double Design, double Sx, double Sy) _geometryKey;
+        private bool _hasGeometryKey;
+        private WorkflowNodeGeometry? _cachedGeometry;
+
+        internal void SetStoredGeometry(double horizontal, double vertical, int layer, double width, double height)
         {
-            _anchor = anchor;
-            _size = size;
+            _anchor.SetPooledPosition(horizontal, vertical, layer);
+            _size.SetPooledSize(width, height);
+        }
+
+        internal WorkflowNodeGeometry? GetOrBuildGeometry()
+        {
+            var scale = Parent?.Layout?.Scale;
+            var sx = scale?.Horizontal ?? 1d;
+            var sy = scale?.Vertical ?? 1d;
+            var key = (_anchor.Horizontal, _anchor.Vertical, (double)_anchor.Layer, _size.Width, _size.Height, DesignWidth, sx, sy);
+            if (_hasGeometryKey && key.Equals(_geometryKey))
+            {
+                return _cachedGeometry;
+            }
+
+            _geometryKey = key;
+            _hasGeometryKey = true;
+            _cachedGeometry = WorkflowSurfaceFrameBuilder.BuildNode(this, Id, DesignWidth);
+            return _cachedGeometry;
         }
     }
 }
