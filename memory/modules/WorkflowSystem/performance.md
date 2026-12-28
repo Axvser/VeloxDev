@@ -24,6 +24,7 @@
 - 适配器把 `ScrollOffsetX/Y`、`ContentOffsetX/Y`、`ViewportWidth/Height` 路由到 `InvalidateViewport()`；节点属性变化走 `InvalidateNode`，不整张 `Invalidate()`。
 - `InvalidateNode`/`InvalidateViewport` 就地改写映射数组；按 `MappedNodes` 列表引用缓存图层的适配器改用几何指纹（WPF/WinUI 这样做）。
 - Razor 的 `MinimapNodeLayer` 按 node id 在挂载/层重建或 `Fill`/`RadiusCss` 变化时渲染，位置走 `setMinimapNodeRect`/`applyMinimapNodeRects`；不在 16 ms throttle 里 foreach `MappedNodes`。
+- 小地图拖拽的预取并集在按下时建立，松手/捕获丢失/换树/释放时清除；`PointerPressed` 捕获失败立即 `EndPrefetch` 且不进入 `dragging`，`EndPrefetch` 以最后一次落点视口为清除基准（不依赖可能延迟提交的滚动偏移），落点等于当前视口不建立并集预取。回归：`MinimapPipelineTests.PointerPressCaptureFailureClearsPrefetchTargetAndDoesNotStartDrag`、`PointerReleaseClearsPrefetchAgainstTheAppliedTargetWhenScrollOffsetLags`。
 
 ## 表面刷新
 
