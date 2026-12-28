@@ -58,4 +58,4 @@ dotnet add package VeloxDev.Core
 
 ⚙ `Src/Generators/VeloxDev.Core.Generator/` — `AopSurface.cs` (interface + proxy), `AopProxy.cs` and `Writers/AopWriter.cs` (the `Aop()` extension), `Base/AopNames.cs` (naming).
 
-⚙ `Src/Test/Unit/Core/VeloxDev.Core.Test/AspectOriented/` — `AopFixture.cs` and `AopProxyTests.cs` cover stage order, replacement, caching/collectability and the error paths.
+⚙ `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/AspectOriented/` — `AopFixture.cs` and `AopProxyTests.cs` cover stage order, replacement, caching/collectability and the error paths.

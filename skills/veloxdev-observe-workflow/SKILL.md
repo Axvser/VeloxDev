@@ -91,4 +91,4 @@ await WorkflowEngine.RunAsync(graph, context, ct);
 
 ⚙ `Src/Extensions/VeloxDev.Extensions.Telemetry/` — `VeloxTelemetry.Attach`, `TelemetryOptions`, `TelemetryObserver`, `TelemetryErrorSink`, `TelemetryCheckpointStore`, `TelemetryHealthSnapshot`, `TelemetryNames`, `TelemetryLogWriter`, `CompositeExecutionObserver`, `CompositeExecutionErrorSink` and `CompositeLogWriter`. The observer, error sink and checkpoint store constructors are internal; create them through `Attach` or DI.
 
-⚙ `Src/Test/Harness/observability/` — the reference Collector, Prometheus, Alertmanager, Tempo, Grafana and Compose stack. Startup, endpoints and rules are in [alerts.md](references/practices/alerts.md).
+⚙ `Src/Test/Functional/Harness/observability/` — the reference Collector, Prometheus, Alertmanager, Tempo, Grafana and Compose stack. Startup, endpoints and rules are in [alerts.md](references/practices/alerts.md).

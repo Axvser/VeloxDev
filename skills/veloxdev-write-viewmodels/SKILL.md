@@ -83,4 +83,4 @@ A complete ViewModel puts all three in one `partial class`; [properties.md](refe
 
 ⚙ `Src/Core/VeloxDev.Core/MVVM/` and `Src/Core/VeloxDev.Core/Interfaces/MVVM/` — the runtime types, including `CommandArities.cs` and `ObservableCollectionTracker.cs`.
 
-⚙ `Src/Test/Unit/Core/VeloxDev.Core.Test/MVVM/` — the behavioural contract for properties, collections and commands.
+⚙ `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/MVVM/` — the behavioural contract for properties, collections and commands.

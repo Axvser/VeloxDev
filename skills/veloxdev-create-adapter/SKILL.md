@@ -79,7 +79,7 @@ Start with `UIThreadInspector`, samplers, `Interpolator` and `CreateScheduler`, 
 
 ⚙ Build a runnable demo before packaging any templates. The minimum end-to-end proof and the deep-zoom check are in [build-and-package.md](references/practices/build-and-package.md#validation).
 
-⚙ In a source checkout, the headless suites pin the surface contract (named parts, viewport writes, restore, `VisibleItems`, `ViewPool`), and the acceptance suite drives the real demos. Run them with `Src/Test/Headless/run-headless-tests.ps1` and `Src/Test/AutoTest/run-autotest.ps1`; see [references/practices/build-and-package.md](references/practices/build-and-package.md#validation).
+⚙ In a source checkout, the headless suites pin the surface contract (named parts, viewport writes, restore, `VisibleItems`, `ViewPool`), and the acceptance suite drives the real demos. Run them with `Src/Test/Functional/Headless/run-headless-tests.ps1` and `Src/Test/Functional/AutoTest/run-autotest.ps1`; see [references/practices/build-and-package.md](references/practices/build-and-package.md#validation).
 
 ## When something goes wrong
 

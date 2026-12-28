@@ -38,4 +38,4 @@
 
 **Cause.** The rule uses the raw OTel metric name instead of the Prometheus-sanitized name, or the `run_outcome` label spelling, or the alert is routed to an empty receiver.
 
-**Fix.** Use the exporter names in `Src/Test/Harness/observability/prometheus/rules/veloxdev.rules.yml` (`veloxdev_runs_completed_total`, `run_outcome`, etc.), run `promtool test rules` from the rules directory, and wire the receiver in `alertmanager.yml`. The checkpoint gauge is an **age in seconds**, so its rule compares `max(...)` to 300; do not subtract it from `time()`.
+**Fix.** Use the exporter names in `Src/Test/Functional/Harness/observability/prometheus/rules/veloxdev.rules.yml` (`veloxdev_runs_completed_total`, `run_outcome`, etc.), run `promtool test rules` from the rules directory, and wire the receiver in `alertmanager.yml`. The checkpoint gauge is an **age in seconds**, so its rule compares `max(...)` to 300; do not subtract it from `time()`.

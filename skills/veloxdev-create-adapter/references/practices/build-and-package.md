@@ -202,24 +202,24 @@ Minimum end-to-end proof:
 
 ⚙ **Test at 40%, not 100%.** Vanished links, detached ports and drifting cameras are invisible at 100%.
 
-⚙ **Run the headless surface contract.** The adapters with no-window suites (see `Src/Test/Headless/`) assert named-part resolution, viewport writes, restore, `VisibleItems`, `ViewPool`, and detach behavior over one shared `TestGraph`. Each also carries an `AdapterLoadBudgetTests` path with a 400-node graph, an allocation budget and a machine-calibrated time budget; give a new adapter the same two checks.
+⚙ **Run the headless surface contract.** The adapters with no-window suites (see `Src/Test/Functional/Headless/`) assert named-part resolution, viewport writes, restore, `VisibleItems`, `ViewPool`, and detach behavior over one shared `TestGraph`. Each also carries an `AdapterLoadBudgetTests` path with a 400-node graph, an allocation budget and a machine-calibrated time budget; give a new adapter the same two checks.
 
 ```powershell
-./Src/Test/Headless/run-headless-tests.ps1
+./Src/Test/Functional/Headless/run-headless-tests.ps1
 # one adapter, while iterating
-dotnet test Src/Test/Headless/VeloxDev.WPF.Headless.Tests/VeloxDev.WPF.Headless.Tests.csproj
+dotnet test Src/Test/Functional/Headless/VeloxDev.WPF.Headless.Tests/VeloxDev.WPF.Headless.Tests.csproj
 ```
 
 ⚙ **Run the real-window acceptance suite when the adapter is visual.** It drives the demos over UI Automation/Playwright, seven platforms, one window at a time:
 
 ```powershell
-./Src/Test/AutoTest/run-autotest.ps1
+./Src/Test/Functional/AutoTest/run-autotest.ps1
 # one platform, fast
 VELOXDEV_AT=1 VELOXDEV_AT_PLATFORMS=WPF VELOXDEV_AT_PACE=0 VELOXDEV_AT_OBSERVE=0 VELOXDEV_BENCH_MS=200 `
-  dotnet test Src/Test/AutoTest/VeloxDev.AT.csproj --nologo --filter "TestCategory=AT.WPF"
+  dotnet test Src/Test/Functional/AutoTest/VeloxDev.AT.csproj --nologo --filter "TestCategory=AT.WPF"
 ```
 
-Adding a platform to the acceptance suite is one class in `Suites/PlatformSuites.cs` plus one line in `Drivers/DemoCatalog.cs`; `Src/Test/AutoTest/AGENTS.md` is the operating guide. A headless adapter can add a sibling suite under `Src/Test/Headless/` and keep the surface contract tests green.
+Adding a platform to the acceptance suite is one class in `Suites/PlatformSuites.cs` plus one line in `Drivers/DemoCatalog.cs`; `Src/Test/Functional/AutoTest/AGENTS.md` is the operating guide. A headless adapter can add a sibling suite under `Src/Test/Functional/Headless/` and keep the surface contract tests green.
 
 ## Package checklist
 

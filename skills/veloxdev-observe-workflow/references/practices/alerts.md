@@ -5,7 +5,7 @@
 The Compose stack and the rule files below live in the VeloxDev source checkout; the package ships the signals, not the stack. Any OTLP-compatible Collector plus Prometheus can evaluate the same rules.
 
 ```bash
-docker compose -f Src/Test/Harness/observability/docker-compose.observability.yml up -d
+docker compose -f Src/Test/Functional/Harness/observability/docker-compose.observability.yml up -d
 ```
 
 | Endpoint | Address | Notes |
@@ -34,7 +34,7 @@ Set `TraceSampleRatio = 1` for this check: the default `0.1` head-samples at the
 
 ## Rules
 
-`Src/Test/Harness/observability/prometheus/rules/veloxdev.rules.yml` ships symptom rules:
+`Src/Test/Functional/Harness/observability/prometheus/rules/veloxdev.rules.yml` ships symptom rules:
 
 | Alert | Rule | For | Severity |
 |---|---|---|---|
@@ -49,7 +49,7 @@ The rules use the OTel Prometheus exporter names (`veloxdev_runs_completed_total
 The rule test uses relative paths; run it from the rules directory:
 
 ```bash
-cd Src/Test/Harness/observability/prometheus/rules
+cd Src/Test/Functional/Harness/observability/prometheus/rules
 promtool test rules veloxdev.rules.test.yml
 ```
 
