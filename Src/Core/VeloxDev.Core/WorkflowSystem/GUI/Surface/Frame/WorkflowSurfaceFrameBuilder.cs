@@ -111,38 +111,28 @@ public static class WorkflowSurfaceFrameBuilder
             return null;
         }
 
-        var points = LinkCurve.LinkCurvePoints(link, sx, sy, ex, ey, pullMinimum);
-        if (points.Length < 4)
+        LinkCurve.ComputeLinkCurvePoints(link, sx, sy, ex, ey, pullMinimum,
+            out var x0, out var y0, out var x1, out var y1, out var x2, out var y2, out var x3, out var y3);
+        if (!IsFinite(x0) || !IsFinite(y0) || !IsFinite(x1) || !IsFinite(y1)
+            || !IsFinite(x2) || !IsFinite(y2) || !IsFinite(x3) || !IsFinite(y3))
         {
             return null;
         }
 
-        for (var i = 0; i < 4; i++)
-        {
-            if (!IsFinite(points[i].X) || !IsFinite(points[i].Y))
-            {
-                return null;
-            }
-        }
-
-        var cubic = WorkflowLinkPathFormatter.CubicPath(points);
-        var polyline = WorkflowLinkPathFormatter.PolylinePath(
-            points[0].X, points[0].Y, points[1].X, points[1].Y,
-            points[2].X, points[2].Y, points[3].X, points[3].Y, LinkCurve.DefaultSampleCount);
-
         return new WorkflowLinkGeometry
         {
             LinkId = id,
-            X0 = points[0].X,
-            Y0 = points[0].Y,
-            X1 = points[1].X,
-            Y1 = points[1].Y,
-            X2 = points[2].X,
-            Y2 = points[2].Y,
-            X3 = points[3].X,
-            Y3 = points[3].Y,
-            CubicPath = cubic,
-            PolylinePath = polyline,
+            X0 = x0,
+            Y0 = y0,
+            X1 = x1,
+            Y1 = y1,
+            X2 = x2,
+            Y2 = y2,
+            X3 = x3,
+            Y3 = y3,
+            CubicPath = WorkflowLinkPathFormatter.CubicPath(x0, y0, x1, y1, x2, y2, x3, y3),
+            PolylinePath = WorkflowLinkPathFormatter.PolylinePath(
+                x0, y0, x1, y1, x2, y2, x3, y3, LinkCurve.DefaultSampleCount),
         };
     }
 
@@ -162,7 +152,9 @@ public static class WorkflowSurfaceFrameBuilder
         if (nodes is null) throw new ArgumentNullException(nameof(nodes));
         if (idSelector is null) throw new ArgumentNullException(nameof(idSelector));
 
-        var result = new List<WorkflowNodeGeometry>();
+        var result = nodes is ICollection<INodeComponent> nodeCollection
+            ? new List<WorkflowNodeGeometry>(nodeCollection.Count)
+            : new List<WorkflowNodeGeometry>();
         foreach (var node in nodes)
         {
             if (node is null)
@@ -207,7 +199,9 @@ public static class WorkflowSurfaceFrameBuilder
         if (links is null) throw new ArgumentNullException(nameof(links));
         if (idSelector is null) throw new ArgumentNullException(nameof(idSelector));
 
-        var result = new List<WorkflowLinkGeometry>();
+        var result = links is ICollection<ILinkComponent> linkCollection
+            ? new List<WorkflowLinkGeometry>(linkCollection.Count)
+            : new List<WorkflowLinkGeometry>();
         foreach (var link in links)
         {
             if (link is null)

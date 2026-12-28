@@ -1,7 +1,7 @@
 namespace VeloxDev.WorkflowSystem;
 
-// 一次虚拟化读取到的预取元数据快照。写入方整对象替换，读侧不会看到被撕裂的两组视口坐标。
-internal sealed class VirtualizationPrefetchSnapshot
+// 一次虚拟化读取到的预取元数据快照。按值复制，读取时不会看到被撕裂的两组视口坐标。
+internal readonly struct VirtualizationPrefetchSnapshot
 {
     internal static readonly VirtualizationPrefetchSnapshot Empty =
         new(default, default, false, 0d);

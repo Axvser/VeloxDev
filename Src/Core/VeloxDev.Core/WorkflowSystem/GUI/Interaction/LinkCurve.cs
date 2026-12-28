@@ -162,6 +162,17 @@ public sealed class LinkCurve
     public static (double X, double Y)[] LinkCurvePoints(
         ILinkComponent? link, double startX, double startY, double endX, double endY, double pullMinimum)
     {
+        ComputeLinkCurvePoints(link, startX, startY, endX, endY, pullMinimum,
+            out var x0, out var y0, out var x1, out var y1, out var x2, out var y2, out var x3, out var y3);
+        return [(x0, y0), (x1, y1), (x2, y2), (x3, y3)];
+    }
+
+    // 几何管线只要四个控制点，不经过公开数组的重载，省掉每根线一次的数组分配。
+    internal static void ComputeLinkCurvePoints(
+        ILinkComponent? link, double startX, double startY, double endX, double endY, double pullMinimum,
+        out double x0, out double y0, out double x1, out double y1,
+        out double x2, out double y2, out double x3, out double y3)
+    {
         var senderNode = link?.Sender?.Parent;
         var receiverNode = link?.Receiver?.Parent;
 
@@ -171,11 +182,14 @@ public sealed class LinkCurve
         {
             var (nx1, ny1) = PortOutward(startX, startY, senderNode);
             var (nx2, ny2) = PortOutward(endX, endY, receiverNode);
-            return CurvePoints(startX, startY, endX, endY, nx1, ny1, nx2, ny2, pullMinimum);
+            ComputeCurvePoints(startX, startY, endX, endY, nx1, ny1, nx2, ny2, pullMinimum,
+                out x0, out y0, out x1, out y1, out x2, out y2, out x3, out y3);
+            return;
         }
 
         // 房规：起点 +x、终点 −x。与 BuildCubic 逐字相同。
-        return CurvePoints(startX, startY, endX, endY, 1, 0, -1, 0, pullMinimum);
+        ComputeCurvePoints(startX, startY, endX, endY, 1, 0, -1, 0, pullMinimum,
+            out x0, out y0, out x1, out y1, out x2, out y2, out x3, out y3);
     }
 
     /// <summary>
@@ -193,26 +207,29 @@ public sealed class LinkCurve
         ILinkComponent? link, double startX, double startY, double endX, double endY,
         double pullMinimum, int sampleCount = DefaultSampleCount)
     {
-        var points = LinkCurvePoints(link, startX, startY, endX, endY, pullMinimum);
-        return Sample(
-            points[0].X, points[0].Y, points[1].X, points[1].Y, points[2].X, points[2].Y, points[3].X, points[3].Y, sampleCount);
+        ComputeLinkCurvePoints(link, startX, startY, endX, endY, pullMinimum,
+            out var x0, out var y0, out var x1, out var y1, out var x2, out var y2, out var x3, out var y3);
+        return Sample(x0, y0, x1, y1, x2, y2, x3, y3, sampleCount);
     }
 
     // 两个控制点各沿给点的法线拉：距离按该法线轴上的间距算，所以两端互相独立、交换不变。
-    private static (double X, double Y)[] CurvePoints(
+    private static void ComputeCurvePoints(
         double sx, double sy, double ex, double ey,
-        double nx1, double ny1, double nx2, double ny2, double pullMinimum)
+        double nx1, double ny1, double nx2, double ny2, double pullMinimum,
+        out double x0, out double y0, out double x1, out double y1,
+        out double x2, out double y2, out double x3, out double y3)
     {
         var pull1 = Pull(sx, sy, ex, ey, nx1, ny1, pullMinimum);
         var pull2 = Pull(sx, sy, ex, ey, nx2, ny2, pullMinimum);
 
-        return
-        [
-            (sx, sy),
-            (sx + (nx1 * pull1), sy + (ny1 * pull1)),
-            (ex + (nx2 * pull2), ey + (ny2 * pull2)),
-            (ex, ey),
-        ];
+        x0 = sx;
+        y0 = sy;
+        x1 = sx + (nx1 * pull1);
+        y1 = sy + (ny1 * pull1);
+        x2 = ex + (nx2 * pull2);
+        y2 = ey + (ny2 * pull2);
+        x3 = ex;
+        y3 = ey;
     }
 
     /// <summary>

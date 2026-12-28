@@ -38,6 +38,13 @@ public sealed partial class Size(double width = 0d, double height = 0d)
     /// <inheritdoc />
     public object Clone() => new Size(Width, Height);
 
+    // 代理模型同步时原地复用尺寸对象，免掉每次同步一对象与属性通知。
+    internal void SetPooledSize(double width, double height)
+    {
+        _width = width;
+        _height = height;
+    }
+
     /// <summary>Returns whether <paramref name="other"/> has the same dimensions.</summary>
     public bool Equals(Size? other) => other is not null && Width == other.Width && Height == other.Height;
 

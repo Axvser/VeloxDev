@@ -4,69 +4,64 @@ using VeloxDev.WorkflowSystem.StandardEx;
 namespace VeloxDev.WorkflowSystem;
 
 // 预取元数据与同步处理状态：自然预取范围、小地图落点目标视口。
-// 元数据用不可变快照引用替换；dirty / processing 旗标把同一时刻的预取请求合并成一趟，
+// 元数据快照按值保存并由同一把门保护；dirty / processing 旗标把同一时刻的预取请求合并成一趟，
 // 处理中到来的新元数据只标脏，当前趟结束后按最新快照补一趟，不会与正在读的快照相撞。
 internal sealed class VirtualizationPrefetchState
 {
+    private readonly object snapshotGate = new();
     private VirtualizationPrefetchSnapshot snapshot = VirtualizationPrefetchSnapshot.Empty;
     private int dirty;
     private int processing;
 
-    internal VirtualizationPrefetchSnapshot Current => Volatile.Read(ref snapshot);
+    internal VirtualizationPrefetchSnapshot Current
+    {
+        get
+        {
+            lock (snapshotGate)
+            {
+                return snapshot;
+            }
+        }
+    }
 
     internal void SetRange(double range)
     {
         range = Math.Max(0d, range);
-        while (true)
+        lock (snapshotGate)
         {
-            var current = Volatile.Read(ref snapshot);
-            if (current.Range == range)
+            if (snapshot.Range == range)
             {
                 return;
             }
 
-            var next = new VirtualizationPrefetchSnapshot(
-                current.BaseViewport, current.TargetViewport, current.HasTarget, range);
-            if (ReferenceEquals(Interlocked.CompareExchange(ref snapshot, next, current), current))
-            {
-                return;
-            }
+            snapshot = new VirtualizationPrefetchSnapshot(
+                snapshot.BaseViewport, snapshot.TargetViewport, snapshot.HasTarget, range);
         }
     }
 
     internal void SetTarget(Viewport targetViewport)
     {
         var hasTarget = !targetViewport.IsEmpty;
-        while (true)
+        lock (snapshotGate)
         {
-            var current = Volatile.Read(ref snapshot);
-            if (current.HasTarget == hasTarget
-                && current.BaseViewport.IsEmpty
-                && current.TargetViewport.Equals(targetViewport))
+            if (snapshot.HasTarget == hasTarget
+                && snapshot.BaseViewport.IsEmpty
+                && snapshot.TargetViewport.Equals(targetViewport))
             {
                 return;
             }
 
-            var next = new VirtualizationPrefetchSnapshot(
-                default, targetViewport, hasTarget, current.Range);
-            if (ReferenceEquals(Interlocked.CompareExchange(ref snapshot, next, current), current))
-            {
-                return;
-            }
+            snapshot = new VirtualizationPrefetchSnapshot(
+                default, targetViewport, hasTarget, snapshot.Range);
         }
     }
 
     internal void RequestTarget(ITreeComponent tree, Viewport baseViewport, Viewport targetViewport)
     {
-        while (true)
+        lock (snapshotGate)
         {
-            var current = Volatile.Read(ref snapshot);
-            var next = new VirtualizationPrefetchSnapshot(
-                baseViewport, targetViewport, true, current.Range);
-            if (ReferenceEquals(Interlocked.CompareExchange(ref snapshot, next, current), current))
-            {
-                break;
-            }
+            snapshot = new VirtualizationPrefetchSnapshot(
+                baseViewport, targetViewport, true, snapshot.Range);
         }
 
         Volatile.Write(ref dirty, 1);
@@ -75,20 +70,15 @@ internal sealed class VirtualizationPrefetchState
 
     internal void ClearTarget(ITreeComponent tree, Viewport baseViewport)
     {
-        while (true)
+        lock (snapshotGate)
         {
-            var current = Volatile.Read(ref snapshot);
-            if (!current.HasTarget)
+            if (!snapshot.HasTarget)
             {
                 return;
             }
 
-            var next = new VirtualizationPrefetchSnapshot(
-                baseViewport, default, false, current.Range);
-            if (ReferenceEquals(Interlocked.CompareExchange(ref snapshot, next, current), current))
-            {
-                break;
-            }
+            snapshot = new VirtualizationPrefetchSnapshot(
+                baseViewport, default, false, snapshot.Range);
         }
 
         Volatile.Write(ref dirty, 1);
@@ -108,7 +98,7 @@ internal sealed class VirtualizationPrefetchState
             {
                 while (Interlocked.Exchange(ref dirty, 0) != 0)
                 {
-                    var current = Volatile.Read(ref snapshot);
+                    var current = Current;
                     tree.Virtualize(current.BaseViewport);
                 }
             }
