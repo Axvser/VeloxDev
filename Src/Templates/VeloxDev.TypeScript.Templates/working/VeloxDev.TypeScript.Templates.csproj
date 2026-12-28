@@ -1,9 +1,10 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
     <LangVersion>15.0</LangVersion>
     <PackageId>VeloxDev.TypeScript.Templates</PackageId>
+    <Version>17.0.0</Version>
     <Authors>Axvser</Authors>
     <Title>VeloxDev TypeScript templates</Title>
     <Description>Item templates for building VeloxDev workflow views with TypeScript and VeloxDev.Core.WebAssembly.</Description>

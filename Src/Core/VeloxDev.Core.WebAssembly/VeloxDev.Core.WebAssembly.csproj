@@ -11,6 +11,7 @@
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
 		<IsPackable>true</IsPackable>
 		<Title>VeloxDev.Core.WebAssembly</Title>
+		<Version>17.0.0</Version>
 		<Authors>Axvser</Authors>
 		<Description>VeloxDev.Core browser and WebAssembly substrate: TypeScript object model, component base classes, bridge and browser frame clock.</Description>
 		<PackageIcon>veloxdev-logo.png</PackageIcon>
@@ -27,7 +28,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\VeloxDev.Core\VeloxDev.Core.csproj" Condition="'$(Configuration)' == 'Debug'" />
-		<PackageReference Include="VeloxDev.Core" Version="16.0.1" Condition="'$(Configuration)' != 'Debug'" />
+		<PackageReference Include="VeloxDev.Core" Version="17.0.0" Condition="'$(Configuration)' != 'Debug'" />
 	</ItemGroup>
 
 	<ItemGroup Condition="'$(TargetFramework)' == 'net6.0'">
