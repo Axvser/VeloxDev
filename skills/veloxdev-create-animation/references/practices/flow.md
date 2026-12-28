@@ -93,9 +93,9 @@ private sealed class FlowDriver : IWorkflowFlowDriver
 | WPF / Avalonia / WinUI | the tree's `WorkflowFlowClock`, driven by one `Transition<WorkflowFlowClock>` | subscribes when attached and on rebind (`Loaded` / `Unloaded` on WPF and WinUI, `OnAttachedToVisualTree` / `OnDetachedFromVisualTree` on Avalonia), copies `BandHead` / `BandIntensity`, repaints; unsubscribes on detach/rebind |
 | WinForms | the tree's `WorkflowFlowClock`, driven by one shared `System.Threading.Timer` (`BeginSampling` / `Sample`) | subscribes on first draw (the visual tree has no `Loaded` event), copies `BandHead` / `BandIntensity`, invalidates the comet's bounds; unsubscribes on detach/rebind |
 | Jalium | the surface (`NodeEditorSurface`) — one `Transition<NodeEditorSurface>` | the surface draws every link itself and derives each one's arc-length position and intensity from a single `FlowPhase` |
-| Blazor | `flow.js` — one `requestAnimationFrame` loop for every link | the component registers/updates geometry only when it changes; the JS owns per-frame geometry and alpha |
+| Blazor | `flow.ts` — one `requestAnimationFrame` loop for every link | the component registers/updates geometry only when it changes; the JS owns per-frame geometry and alpha |
 
-⚙ **The Blazor link has no `Phase` property.** Its per-frame work is in `flow.js` (30fps throttle, `IntersectionObserver` pause for off-screen links). The `Phase` scalar in the Blazor demo belongs to `TemplateSlotView`, where it drives the port ripple.
+⚙ **The Blazor link has no `Phase` property.** Its per-frame work is in `flow.ts` (30fps throttle, `IntersectionObserver` pause for off-screen links). The `Phase` scalar in the Blazor demo belongs to `TemplateSlotView`, where it drives the port ripple.
 
 ## The shape of the phase
 

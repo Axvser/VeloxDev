@@ -26,9 +26,9 @@ Answer these before writing code. Each one has a right answer determined by the 
 
 ### 1. Coordinate host
 
-If the host gives you a scroll viewer and a canvas, take them: the surface behaviour resolves them by name, writes `Viewport` from the scroll offsets, and everything downstream is automatic. This is what WPF, Avalonia, WinUI and Blazor do.
+If the host gives you a scroll viewer and a canvas, take them: the surface behaviour resolves them by name, writes `Viewport` from the scroll offsets, and everything downstream is automatic. This is what WPF, Avalonia, WinUI, WinForms and Blazor do.
 
-If it does not — a surface that places its own children, or a framework with no scroll viewer — **you** own the scroll: compute `scroll − ActualOffset`, write `Viewport` yourself, and clamp with `ClampScrollOffset`. WinForms is the worked example: its `WorkflowSurfaceBehavior` drives its own XAML `ScrollViewer` under one camera matrix, the item templates bind model geometry and each link view publishes its own curve; it is also the only adapter that synthesizes its scroll from `ViewportOffset`.
+If it does not — a surface that places its own children, or a framework with no scroll viewer — **you** own the scroll: compute `scroll − ActualOffset`, write `Viewport` yourself, and clamp with `ClampScrollOffset`. WinForms is the closest worked example of a stand-in XAML scroll host: its `WorkflowSurfaceBehavior` sizes `PART_Canvas` to `Layout.ActualSize`, feeds the `ScrollViewer` offsets through Core `SurfaceScrollerCore`, and each link view publishes its own curve.
 
 ⚙ Whichever you choose, `Viewport` is written **only by the adapter**, and always in canvas-local coordinates.
 
@@ -94,7 +94,7 @@ Take whatever the framework actually provides, and expect it to be different fro
 
 ⚙ **Clamp `Scale` to `[0.1, 10]`** in the gesture, as every shipped adapter does.
 
-⚙ Then follow the commit chain in [canvas-math.md](canvas-math.md#zoom--the-commit-chain) exactly: pivot, scale, cover, relayout, `PivotCenterScroll`, clamp. WinForms is the exception: it scales with a camera matrix and pins `Layout.Scale` to `1,1`. If your host is a plain scroll viewer, use the canonical order and **clamp the final scroll to the reachable range**; the drift symptom is in [geometry-and-viewport](../pitfalls/geometry-and-viewport.md).
+⚙ Then follow the commit chain in [canvas-math.md](canvas-math.md#zoom--the-commit-chain) exactly: pivot, scale, cover, relayout, `PivotCenterScroll`, clamp. If your host is a plain scroll viewer, use the canonical order and **clamp the final scroll to the reachable range**; the drift symptom is in [geometry-and-viewport](../pitfalls/geometry-and-viewport.md).
 
 ### 6. Priority
 

@@ -1,6 +1,6 @@
 # Input — one route, one handle, one argument per action
 
-Adapters translate their platform's pointer and keys into Core's standard arguments; `WorkflowInput` decides who hears them. It owns the pointer target and the connection-preview state, and performs no action of its own. Selecting, dragging, deleting and opening a menu belong to the adapter's gesture logic or to the host.
+Adapters translate their platform's pointer and keys into Core's standard arguments; `WorkflowInput` decides who hears them. It owns the pointer target, connection-preview state, optional Escape preset and overflow dispatch; selecting, dragging, deleting and opening a menu belong to the adapter's gesture logic or to the host.
 
 ## The interfaces
 
@@ -8,7 +8,7 @@ Adapters translate their platform's pointer and keys into Core's standard argume
 |---|---|
 | `IInputEvents` | A helper's input surface: `InputRelay Input { get; }`. `TreeHelper`, `NodeHelper`, `SlotHelper` and `LinkHelper` implement it, so a component's own events are reached through `((IInputEvents)component.GetHelper()).Input`. |
 | `InputRelay` | The per-component event hub. It exposes the pointer and key events for that one component; subscribing here hears the events the route delivers to this component and no others. |
-| `WorkflowInput` | The per-tree route and drag state: `For(tree)`, `Route(...)`, `PointerTarget`, the connection-preview fields, `Scroller` / `Navigator`, `HitRadius`, `IsSuspended`, `IsPointerCaptured`, `CapturePointer`, `ReleasePointerCapture`. |
+| `WorkflowInput` | The per-tree route and drag state: `For(tree)`, `Route(...)`, `PointerTarget`, the connection-preview fields, `Scroller` / `Navigator` / `ScrollHost`, `HitRadius`, `IsSuspended`, `IsPointerCaptured`, `CapturePointer`, `ReleasePointerCapture`, `EnableEscapePreset` / `PushCancelScope` / `ApplyEscapePreset`, `RequestOverflow`. |
 | `WorkflowEventHandle` | The per-action decision pair: `PreventDefault` and `StopPropagation`. One handle is shared by every subscriber of the same routed action. |
 
 ⚙ **Namespace.** The input family (`IInputEvents`, `InputRelay`, the pointer/key arguments, `InputKey`, `InputModifiers`, `MouseButton`) lives in `VeloxDev.WorkflowSystem.Input`; `WorkflowInput` and `WorkflowEventHandle` stay in `VeloxDev.WorkflowSystem`. Add `using VeloxDev.WorkflowSystem.Input;` in a file that subscribes or writes a handler signature.
@@ -30,7 +30,7 @@ input.Route(args);                     // the adapter calls this once per action
 
 ⚙ **Hover is diffed for you.** When the target changes, the route raises `PointerExited` on the one left and `PointerEntered` on the one arrived at — each as its own action with its own handle — before the event itself. A component subscribes its own helper alone and hears its whole hover.
 
-⚙ **The route's only default action is remembering the pointer target.** `PointerTarget` is updated after the route unless `IsSuspended`, or a handler sets `PreventDefault` or `StopPropagation` (either decision suppresses the route's default reaction); nothing is deleted, highlighted or opened. **Keys bubble without a default action** — `Route(KeyEventArgs)` only bubbles. A host that deletes on `Delete` subscribes `KeyDown` and runs `link.DeleteCommand` itself.
+⚙ **The route's default pointer action is remembering the pointer target.** `PointerTarget` is updated after the route unless `IsSuspended`, or a handler sets `PreventDefault` or `StopPropagation` (either decision suppresses the route's default reaction); nothing is deleted, highlighted or opened. **Keys bubble without a default action except the installed Escape preset** — a host that deletes on `Delete` subscribes `KeyDown` and runs `link.DeleteCommand` itself.
 
 ## The handle
 
@@ -108,6 +108,27 @@ route.ReleasePointerCapture(this);
 | Adapter | translating platform input; resolving `Target`; applying the default scroll; pan, drag, connect and zoom gestures; registering `Scroller` and `Navigator` |
 | Core | routing and bubbling; the hover diff; `PointerTarget`; connection-preview state |
 | Host / view | subscribing `IInputEvents.Input`; deciding Delete, highlight and menu actions |
+
+## Escape preset and overflow pipeline
+
+```csharp
+var input = WorkflowInput.For(tree);
+input.EnableEscapePreset();                 // adapters and Core.WebAssembly register this
+using var step = input.PushCancelScope(() => CancelCurrentStep()); // true = cancelled an active step
+var action = input.ApplyEscapePreset();     // CancelledStep / ClearedSelection / None
+
+var result = input.RequestOverflow(new SurfaceOverflowContext
+{
+    Context = callerContext,                // boxed pass-through
+    CurrentViewport = current,
+    ExpectedViewport = selection.GetBounds(12d),
+    Actions = SurfaceOverflowActions.ExpandCanvas | SurfaceOverflowActions.Scroll,
+});
+```
+
+⚙ **Escape is a preset over cancel scopes.** Only an unrouted Escape key-down (`!IsRepeat`, not `PreventDefault`) triggers it. Active steps register `PushCancelScope(Func<bool>)`: the topmost one returning `true` is cancelled first; a `false` scope is considered finished and removed; only when no scope cancels does the preset clear `WorkflowSelection.For(tree)`. Cancellation is not rollback: a cancelled group drag commits its net movement as one undo step; marquee/menu/tool-drag cancellation changes no model. Returning an `IDisposable` scope cleans up when a step ends normally.
+
+⚙ **Overflow is one signal with composable actions.** `SurfaceOverflowActions` is a `[Flags]` enum (`None`, `ExpandCanvas`, `Scroll`). `SurfaceOverflowTarget` exposes the core objects (`Tree`, `Layout`, `Scroller`, `Surface`, `ScrollHost`, `Input`). `WorkflowInput.OverflowRegionDetector` (`ISurfaceOverflowRegionDetector`) decides whether the element entered an overflow region and returns a signed per-axis drive in `[-1, 1]`. The default `DefaultSurfaceOverflowRegionDetector` treats the area **outside** the visible viewport as the overflow region: an element that extends past an edge returns a drive ramped from 0 at the edge to 1 at `EdgeRatio` (0.1) of the viewport span beyond (deeper overflow wins when both sides overlap). The default handler smooths the drive with `DriveSmoothing` (0.25 per step; a zero target resets that axis) and turns it into a scroll delta of `drive × viewportSpan × MaxScrollStepRatio` (0.02), so elements in the region accelerate smoothly; an axis with no drive keeps its offset and is not expanded. `RequestOverflow(context)` activates a FixedUpdate ticker on `TickManager` channel `SurfaceOverflow` (16ms; posted to the tree's captured `SynchronizationContext` when present) that keeps detecting and driving while the request is active; the route clears the request on pointer press/release, `ClearOverflowRequest()` stops it explicitly, `ResetOverflowDrive()` only clears the smoothed drive, and `AdvanceOverflow()` runs one manual step and raises `OverflowStepped` when the result changed; `UpdateOverflowExpectedViewport(expected)` replaces the active context's expected viewport without stepping (used when the dragged group follows a scroll step so the detector keeps seeing it in the region). `ExpandCanvas` completes before any scroll write: each unreachable axis target grows its side by `max(excess, WorkflowSurfaceMath.ProportionalExtendStep)` (`DefaultPanExtendRatio` = 0.15 × axis base extent), `ScrollHost.ExpandCanvas()` runs and the range is re-read until both targets are reachable (negative growth re-derives targets from the new `ActualOffset`); then `Scroll` writes the clamped target once. A host whose scroll offsets can start below zero implements the optional `ISurfaceScrollHostRange`; the handler snaps overflow targets to a default 1-unit grid on every host (a host can override the grid with `ISurfaceScrollHostOffsetGrid`, or opt out with a zero step) before reachability and application so `SurfaceOverflowResult.Viewport` deltas match the displayed scroll and followers do not jitter. Assign a custom `ISurfaceOverflowRegionDetector` to `WorkflowInput.OverflowRegionDetector` or a custom `ISurfaceOverflowHandler` to `WorkflowInput.OverflowHandler` to change the regions/drive or scrolling policy; with `VeloxDev.Extensions.DependencyInjection`, register either contract in `configuration.GraphServices` and the tree's `WorkflowInput` resolves it automatically (explicit properties win). A handler assigned through `WorkflowInput.OverflowHandler` (or resolved from the graph scope) runs continuously on the ticker through `RequestOverflow(context)`; passing a handler to the `RequestOverflow(context, handler)` overload runs it once synchronously. Callers build `ExpectedViewport` from actual component geometry (a padded selection frame), not the pointer.
 
 ## Examples
 
@@ -209,13 +230,15 @@ private void OnKeyDown(object? sender, KeyDownEventArgs e)
 
 ⚙ **Text editors and native controls inside a node keep their own input.** The adapter routes what reaches the surface; a surface must not steal focus or capture the pointer on a press that lands inside a button, text editor, combo box/picker, toggle or range control. WPF's surface does not steal focus from a `TextBoxBase` on press, and a key the editor already handled never reaches the surface handler. For a locally owned chord, set `StopPropagation` in a subscriber nearer the target.
 
-⚙ **Dragging is runtime state.** `Move` / `SetAnchor` / `SetSize` are high-frequency geometry and do not push. `Ctrl+Z` undoes the last structural change (create, connect, delete, `SetSelector`); to make a drag undoable, submit your own `ActionPair` through `tree.GetHelper().Submit`.
+⚙ **Direct geometry writes are runtime state.** `Move` / `SetAnchor` / `SetSize` called by a loop do not push. The shipped `WorkflowNodeDragBehavior` and shared group drag wrap one pointer gesture with `NodeMoveGesture` and submit one `ActionPair` on release/capture loss only when the net displacement is non-zero; a programmatic drag loop should do the same.
 
 ⚙ **Unwire when the surface is handed another tree.** The subscription belongs to the tree instance, not to the view.
 
 ## Reference
 
-⚙ `Src/Core/VeloxDev.Core/WorkflowSystem/GUI/Events/WorkflowInput.cs` — the route, the state and the preview events.
+⚙ `Src/Core/VeloxDev.Core/WorkflowSystem/GUI/Events/WorkflowInput.cs` — the route, the state, the preview events, Escape preset and overflow drive state.  
+⚙ `Src/Core/VeloxDev.Core/WorkflowSystem/GUI/Surface/Overflow/` — one file per type: overflow context/actions/target/result, handler interface + default handler, region detector interface + default outside-viewport detector, stepped event args and ticker.
+⚙ `Src/Core/VeloxDev.Core/WorkflowSystem/Selection/WorkflowSelection.cs` — the per-tree selection channel.
 
 ⚙ `Src/Core/VeloxDev.Core/WorkflowSystem/GUI/Events/Input/` — the argument family: `IInputEvents`, `InputRelay`, the pointer event args, `KeyEventArgs` / `KeyDownEventArgs` / `KeyUpEventArgs`, `InputKey`, `InputModifiers`, `MouseButton`.
 

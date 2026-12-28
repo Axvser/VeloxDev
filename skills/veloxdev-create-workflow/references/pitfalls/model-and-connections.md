@@ -22,9 +22,9 @@ These are failures the repository has actually hit. Each entry names the symptom
 
 **Symptom:** the change is visible in the canvas, but `UndoCommand` skips it.
 
-**Cause:** the mutation was a direct collection edit (`tree.Nodes.Add(...)`, `slot.Targets.Add(...)`) or a direct property write. Only `Submit` records history. Position, size, `SetAnchor`, `SetPointer`, `ResetVirtualLink` and `SetChannel` are runtime state and intentionally have no undo entry.
+**Cause:** the mutation was a direct collection edit (`tree.Nodes.Add(...)`, `slot.Targets.Add(...)`) or a direct property write. Only `Submit` records history. Position, size, `SetAnchor`, `SetPointer`, `ResetVirtualLink` and a `SetChannel` that removes no links are runtime state and intentionally have no undo entry; pointer drags submit one gesture-level step through `NodeMoveGesture` (single node) or the shared selection drag (group).
 
-**Fix:** perform structural changes through the generated commands or `tree.GetHelper().Submit(new ActionPair(redo, undo))`. Undo a slot-channel change by writing the previous channel yourself.
+**Fix:** perform structural changes through the generated commands or `tree.GetHelper().Submit(new ActionPair(redo, undo))`. `SetChannel` that tears down disallowed links is already one atomic pair; a channel-only change is undone by writing the previous channel yourself.
 
 ## Ghost undo entries after assigning a slot
 

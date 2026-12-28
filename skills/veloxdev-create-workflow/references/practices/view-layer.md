@@ -10,7 +10,7 @@ Open your GUI's reference alongside this one — it carries that framework's att
 
 | Role | Class | Job |
 |---|---|---|
-| Surface host | `WorkflowSurfaceBehavior` | resolves the named child controls, feeds scroll and viewport, starts panning, hooks zoom, forwards link interaction and shows the link menu, and registers `WorkflowInput.Scroller`. On WinForms `WorkflowSurfaceBehavior` sits on the surface's visual root inside a `VisualHost`; the surface owns the camera matrix on `PART_Canvas` and `ViewPool` materializes the items |
+| Surface host | `WorkflowSurfaceBehavior` | resolves the named child controls, feeds scroll and viewport, starts panning, hooks zoom, forwards link interaction and shows the link menu, and registers `WorkflowInput.Scroller`. On WinForms `WorkflowSurfaceBehavior` sits on the surface's visual root inside a `VisualHost`; the surface sizes and translates `PART_Canvas` and `ViewPool` materializes the items |
 | Canvas transform | `WorkflowCanvasTransformBehavior` — **Jalium spells it `WorkflowSurfaceBehavior.CanvasTransform`**; MAUI has no carrier; **WinForms has no separate carrier — `WorkflowSurfaceBehavior`'s camera owns pan and zoom** | owns the pan offset your node and link views bind to |
 | View pool | `ViewPool` — **WinForms' visual backend uses a generic visual `ViewPool` attached to `PART_Canvas`; it is not the Core pool** | object-pooled views over the visible-items collection |
 | Node drag | `WorkflowNodeDragBehavior` | a drag on a node executes `MoveCommand` |
@@ -55,7 +55,7 @@ The surface is the control that owns the scroll viewer and the canvas. It resolv
 
 ⚙ **Use the attached-property API the platform gives you.** WinForms attaches `WorkflowSurfaceBehavior` to the surface's visual root and uses `SetIsEnabled(treeView, true)` and friends (Easel injects the `VisualHost`); Blazor uses component parameters. Your GUI's reference has the exact spelling.
 
-⚙ **On WinForms the item views do not bind a transform.** The camera matrix lives on `PART_Canvas` and is applied to the whole visual tree, so there is no per-item `RenderTransform` binding; the "binding rule" below is for the markup adapters.
+⚙ **On WinForms the item views do not bind a transform.** `PART_Canvas`'s transform carries the canvas translation to the whole visual tree while nodes and links bind collapsed `Anchor`/`Size`, so there is still no per-item `RenderTransform` binding; the "binding rule" below is for the markup adapters.
 
 ### The binding rule
 
@@ -243,7 +243,7 @@ link.Locate();   // the midpoint of its two endpoint nodes' centers
 
 A settled link carries a **travelling highlight**, so its direction is read from motion rather than from a mark a few pixels wide. Every full demo does this; the Trimmed suites leave it out because it is decoration rather than part of the editor.
 
-⚙ **The flow's phase and drawing rules live in the animation skill.** The WPF/Avalonia/WinUI/WinForms link views read `BandHead` / `BandIntensity` from the tree's shared `WorkflowFlowClock`; the Jalium surface owns `FlowPhase`; the Blazor link is drawn by `flow.js`. See [the animation skill's flow reference](../../../veloxdev-create-animation/references/practices/flow.md) for the phase and colour rules.
+⚙ **The flow's phase and drawing rules live in the animation skill.** The WPF/Avalonia/WinUI/WinForms link views read `BandHead` / `BandIntensity` from the tree's shared `WorkflowFlowClock`; the Jalium surface owns `FlowPhase`; the Blazor link is drawn by `Demo/Scripts/flow.ts`. See [the animation skill's flow reference](../../../veloxdev-create-animation/references/practices/flow.md) for the phase and colour rules.
 
 ⚙ **A virtual link (the rubber band under the pointer) keeps a flat pen.** It is not a settled connection.
 
@@ -255,7 +255,7 @@ A settled link carries a **travelling highlight**, so its direction is read from
 
 Handled for you once the tree helper is virtualizing.
 
-⚙ `WorkflowSurfaceBehavior` keeps `tree.GetHelper().Viewport` up to date, and the tree realizes and releases views from it. The surface binds `Helper.VisibleItems`, which is populated only when the helper was constructed with a `cellSize` — `ContainerTreeHelper<T>(cellSize)` or `TreeHelper<T>(cellSize)` (see [the tree](model.md#the-tree)). The parameterless `[WorkflowBuilder.Tree]` helper leaves `VisibleItems` empty, so the item-template surface shows nothing. If you host the canvas yourself instead of using the behaviour, write the viewport yourself — in collapsed coordinates — after setting the virtualize inset for your ruler band.
+⚙ `WorkflowSurfaceBehavior` keeps `tree.GetHelper().Viewport` up to date, and the tree realizes and releases views from it. The surface binds `Helper.VisibleItems`, which is populated only when the helper was constructed with a `cellSize` — `ContainerTreeHelper<T>(cellSize)` or `TreeHelper<T>(cellSize)` (see [the tree](model.md#the-tree)). `VisibleItems` also includes prefetched off-screen items: a fixed margin around the viewport, a half-viewport strip ahead during canvas pan, and the landing viewport while dragging the minimap. The parameterless `[WorkflowBuilder.Tree]` helper leaves `VisibleItems` empty, so the item-template surface shows nothing. If you host the canvas yourself instead of using the behaviour, write the viewport yourself — in collapsed coordinates — after setting the virtualize inset for your ruler band.
 
 ⚙ **The item templates pool views.** A node's view can be released and reused for a different node, so all state belongs on the ViewModel.
 
@@ -269,7 +269,7 @@ The shipped adapters are all notification-driven. A custom surface can be pull-d
 | Node position | bound to the collapsed `Anchor`, or arranged from it in the visual tree | repositioned in code, every pass |
 | After a mutation | automatic | you must call `Refresh(host)` |
 
-⚙ **WinForms' visual backend is notification-driven.** `ViewPool` subscribes `VisibleItems`; each template binds model geometry under one camera matrix, and each `LinkView` republishes on render. `Refresh(surfaceRoot)` remains the entry to re-push viewport offsets and relayout after a wholesale change (new tree, host resize); it takes the visual root, not the `VisualHost`. There is no `SyncNow` and no per-card `Location` write.
+⚙ **WinForms' visual backend is notification-driven.** `ViewPool` subscribes `VisibleItems`; each template binds the collapsed model geometry under the canvas translation, and each `LinkView` republishes on render. `Refresh(surfaceRoot)` remains the entry to re-push viewport offsets and relayout after a wholesale change (new tree, host resize); it takes the visual root, not the `VisualHost`. There is no `SyncNow` and no per-card `Location` write.
 
 ## Checking your views
 

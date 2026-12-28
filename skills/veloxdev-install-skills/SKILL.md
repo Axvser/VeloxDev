@@ -47,10 +47,12 @@ root your agent reads; the script creates it when missing.
 
 ## When the CLI is installed
 
-`veloxdev skills install --dest <dir>` performs the same discovery, manifest and atomic-write flow without
-Python and reads the same `.veloxdev-skills.json`; `veloxdev skills update --dest <dir>` is the same command,
-and `veloxdev skills check --dest <dir>` exits `1` when changes are pending. Use the CLI when it is installed,
-and this script for bootstrapping a machine with no CLI or for another repository.
+`veloxdev skills install --dest <dir>` writes the skills bundled in the CLI package without Python and without
+network access, and reads the same `.veloxdev-skills.json`; `veloxdev skills update --dest <dir>` is the same
+command, and `veloxdev skills check --dest <dir>` exits `1` when changes are pending. Pass `--repo`, `--ref` or
+`--subdir` to fetch another repository, branch or subdirectory from GitHub instead. New skills arrive with
+`dotnet tool update --global VeloxDev.Cli`. Use the CLI when it is installed, and this script for bootstrapping
+a machine with no CLI or for another repository.
 
 ## Fetching a companion skills tree
 

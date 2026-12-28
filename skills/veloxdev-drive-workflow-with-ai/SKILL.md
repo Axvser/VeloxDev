@@ -122,7 +122,7 @@ The permission bit table, rule syntax and `ToolInvocation` shape are in [referen
 
 ⚙ **Indices are unstable; ids are not.** Creating or deleting shifts node indices, and a selector change rebuilds a slot enumerator's slots. The built-in prompt states this architecture rule; prefer `GetFullTopology`, `ResolveSlotId` and `ConnectByProperty` across mutations.
 
-⚙ **Some mutations are runtime state, not history entries**: `MoveNode` / `SetNodePosition` / `ResizeNode` (they mirror the GUI drag, which writes continuously), `PatchNodeProperties` / `PatchComponentById` (direct property writes) and `SetSlotChannel` / `SetEnumSlotChannel` (channel assignment). Everything structural — create, delete, connect, disconnect, `SetEnumSlotCollection` — is undoable.
+⚙ **Some mutations are runtime state, not history entries**: `MoveNode` / `SetNodePosition` / `ResizeNode` (programmatic geometry writes), `PatchNodeProperties` / `PatchComponentById` (direct property writes) and a pure `SetSlotChannel` / `SetEnumSlotChannel` (a channel change that disallows existing links is one atomic undoable step with those link removals). Everything structural — create, delete, connect, disconnect, `SetEnumSlotCollection` — is undoable; GUI drags commit one step per gesture.
 
 ⚙ **A mutation on a component that is not in a tree is a silent no-op on the command path; the patch path (`PatchNodeProperties` / `PatchComponentById`, `AgentPropertyPatcher`) rejects with `not_mounted` instead.** A node must be in a tree before a tool can reach it.
 

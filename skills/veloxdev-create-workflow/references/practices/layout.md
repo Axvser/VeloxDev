@@ -46,7 +46,7 @@ The default solver is a fixed composition:
 4. **Measure.** An `IWorkflowLayoutCost` scores the solved arrays.
 5. **Apply.** `WorkflowLayoutApplier` writes the changed anchors through `StandardSetAnchor` as one `ActionPair`. One Undo restores every original position.
 
-`DryRun` stops after measurement: no anchor changes. Hosts can set it on direct solver calls; the Agent's `ArrangeLayout` runs with defaults (apply).
+`DryRun` stops after measurement: no anchor changes. Hosts can set it on direct solver calls; the Agent's `ArrangeLayout` runs with defaults (apply). The TypeScript host calls `SurfaceViewBase.arrange(options)`; the backend solves only, the TS surface writes the moved anchors back and the demo records one history step only when `movedCount > 0`.
 
 ## The problem and the state
 

@@ -132,6 +132,8 @@ Method surfaces use a continuation; event surfaces use a dispatcher subscription
 
 ⚙ **`IWorkflowLayoutSolver` is resolved from the graph scope.** An explicitly assigned `LayoutSolver` wins over it.
 
+⚙ **Overflow policies (`ISurfaceOverflowRegionDetector`, `ISurfaceOverflowHandler`) resolve from the graph scope through `WorkflowInput.OverflowRegionDetector` / `WorkflowInput.OverflowHandler`.** Register them with `configuration.GraphServices.AddSingleton<ISurfaceOverflowRegionDetector, ...>()` / `AddSingleton<ISurfaceOverflowHandler, ...>()`; an explicitly assigned property wins and missing registrations fall back to the default detector/handler. `WorkflowSelection` and `WorkflowInput` are per-tree runtime state and are not registered as DI services.
+
 ⚙ **Capabilities are not forwarding surfaces.** `INodeMoveEvents`, `INodeDeltaMove` and `ITreePointerTarget` stay on the helper; they exist to avoid allocations, not to customize. `IConditionalSlotRegistry` also stays on the helper; its `Register` / `Unregister` are virtual so a derived helper can change how providers are stored.
 
 ## Compile and run

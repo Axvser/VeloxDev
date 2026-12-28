@@ -15,7 +15,7 @@ Write **application code** against VeloxDev — from the NuGet packages, or agai
 
 ⚙ **Start every canvas from the adapter's item-template pack and generate all seven roles: tree, node, slot, link, selector, decorator and minimap.** The decorator draws the grid and, on the attached-property packs, marks its floating top/left ruler layer `PART_RulerOverlay`; the adapter hosts the ruler below the scroll bars. The minimap is the canvas's thumbnail and navigation. The commands are in [references/practices/templates.md](references/practices/templates.md); all seven items go into one namespace. Most packs emit markup plus a thin code-behind, while Jalium emits one C# view class per item.
 
-⚙ **The generated node view is elastic.** It is a `<Viewbox Stretch="Uniform">` over a grid pinned to the node's design size (260 × 180) on WPF, Avalonia, WinUI, WinForms and Jalium; MAUI resizes its content in code and Razor applies a CSS transform. On WPF, Avalonia, WinUI and Jalium the outer view is sized to the node's collapsed `Size` and the inner design scales by `1/Scale`; WinForms scales the whole graph with a camera matrix instead. Put added content on the design-size grid and let the container handle zoom. Each [gui reference](references/practices/gui/) carries the exact code for its framework.
+⚙ **The generated node view is elastic.** It is a `<Viewbox Stretch="Uniform">` over a grid pinned to the node's design size (260 × 180) on WPF, Avalonia, WinUI, WinForms and Jalium; MAUI resizes its content in code and Razor applies a CSS transform. On WPF, Avalonia, WinUI, WinForms and Jalium the outer view is sized to the node's collapsed `Size` and the inner design scales by `1/Scale`. Put added content on the design-size grid and let the container handle zoom. Each [gui reference](references/practices/gui/) carries the exact code for its framework.
 
 ⚙ **The item-template views bind `Helper.VisibleItems`, which is populated only when the tree helper was constructed with a `cellSize`.** Declare the tree with a virtualizing helper — `ContainerTreeHelper<MyTree>(200)` keeps the container seams; `TreeHelper<MyTree>(200)` replaces them — and see [the tree](references/practices/model.md#the-tree). A parameterless `[WorkflowBuilder.Tree]` helper renders an empty surface.
 
@@ -81,7 +81,7 @@ Install the same version of an adapter and its template pack; they are released 
 - Every component is a `partial` class split in two: a **ViewModel** holding identity, state and geometry, and a **Helper** holding behaviour. `[WorkflowBuilder.Node<MyNodeHelper>]` generates the ViewModel half; you write the helper.
 - **A slot channel says how many connections it accepts** — `OneTarget` / `OneSource` / `MultipleBoth` / … The sender is checked when the drag starts; receiver capability and `ValidateConnection` are checked when the pointer is released, and `StandardCheckConnection` checks both ends.
 - **A connection drag has a live preview.** `WorkflowInput.For(tree)` carries `ConnectionSender`, `PreviewReceiver`, `PreviewState` and `PreviewCheck`; the adapters feed the candidate slot on every pointer move, and the tree's `VirtualLink` (as `IConnectionPreviewLink`) publishes the stage a link view paints. `StandardCheckConnection(sender, receiver)` is the pure rule set behind it.
-- **Every structural mutation is an undoable command** — create, connect, disconnect, delete and `SetSelector` build an `ActionPair` and go through `Submit`.
+- **Every structural mutation is an undoable command** — create, connect (with any channel cleanup), disconnect, delete and `SetSelector` build one `ActionPair` and go through `Submit`; a pointer drag commits one step per gesture, and `SetChannel` joins its link removals into one atomic pair.
 - **Anchor and Size getters return `Scale`-collapsed coordinates.** The fields store world coordinates; the getters return `world ÷ Scale`.
 - **A compiled fan-out runs concurrently.** One ready batch drives its branches with interleaved async operations, each with its own `BranchRuntimeContext`; [execution.md](references/practices/execution.md#fan-out) carries the branch-isolation rule and the `MaxParallelBranches` cap.
 
@@ -128,7 +128,7 @@ Open your GUI's reference alongside whichever of the above you are reading — i
 
 ## The rules that decide whether your code works
 
-⚙ **Mark every component class `partial`.** Every generator — `[VeloxProperty]`, `[VeloxCommand]`, `[WorkflowBuilder.*]`, `[Tickable]` — matches on the `partial` modifier. `[VeloxProperty]` members also have their own diagnostics (`VELOX_MVVM_PROP*`); the other generators report nothing at the class level, so a missing `partial` produces no file and no warning.
+⚙ **Mark every component class `partial`.** Every generator — `[VeloxProperty]`, `[VeloxCommand]`, `[WorkflowBuilder.*]`, `[Tick]` — matches on the `partial` modifier. `[VeloxProperty]` members also have their own diagnostics (`VELOX_MVVM_PROP*`); the other generators report nothing at the class level, so a missing `partial` produces no file and no warning.
 
 ⚙ **Call `InitializeWorkflow()` from your own constructor.** The generator emits the method but no constructor.
 
@@ -142,7 +142,7 @@ Open your GUI's reference alongside whichever of the above you are reading — i
 
 ⚙ **Treat `PreviewValidating` as advisory.** It runs for candidates the framework already accepts; `e.Reject(message)` reddens that candidate for this drag. The release-time `ITreeEvents.Connecting` veto and `ValidateConnection` are the final decision.
 
-⚙ **Turn virtualization on with a `cellSize` constructor** — `TreeHelper<T>(cellSize)` or `ContainerTreeHelper<T>(cellSize)`. The parameterless helper keeps virtualization off (`VisibleItems` stays empty); the `cellSize` overload enables the spatial map and starts the `"TreeHelper"` tick loop.
+⚙ **Turn virtualization on with a `cellSize` constructor** — `TreeHelper<T>(cellSize)` or `ContainerTreeHelper<T>(cellSize)`. The parameterless helper keeps virtualization off (`VisibleItems` stays empty); the `cellSize` overload enables the spatial map and starts the `"TreeHelper"` tick loop. Defaults: grid cell `200`, static prefetch range `0` (disabled); `TreeHelper<T>(cellSize, prefetchRange)` / `ContainerTreeHelper<T>(cellSize, prefetchRange)` set both explicitly. Pan and minimap prefetch targets still widen their query regions when the static range is `0`.
 
 ⚙ **A compiled fan-out is concurrent and branch-isolated.** Each branch receives its own `BranchRuntimeContext`: `Input`, `Result`, `Seed`, redirect state and report level are branch-private; identity, logs, the blackboard and the output table are shared. Branches interleave at await points; in the default `Inline` threading they do not run in parallel on pool threads. Use `RuntimeContext.MaxParallelBranches` or `WorkflowRunOptions.MaxParallelBranches` to cap a batch; `ExecutionThreading.ThreadPool` opts node bodies onto the thread pool ([execution.md](references/practices/execution.md#fan-out)).
 
@@ -162,7 +162,7 @@ VeloxDev is meant to be extended, and each of these is the seam the library expe
 | Add a property that changes with the theme | `[ThemeConfig]` — see the theme skill |
 | Animate a value VeloxDev cannot interpolate | `ISampler` for a type, or `ISampleable` on your own type — see the animation skill |
 | Intercept a member without editing it | `[AspectOriented]` plus `Aop()` — see the aspects skill |
-| Put a periodic view concern on a timer | `[Tickable]` on your helper, the way `TreeHelper` does |
+| Put a periodic view concern on a timer | `[Tick]` on your helper, the way `TreeHelper` does |
 | Supply helpers, behaviours or bindings from a container | `IHelperLocator` / behaviour contracts / `IBindingLocator` — [references/practices/dependency-injection.md](references/practices/dependency-injection.md) |
 | Run on a GUI that has no adapter | write one — [references/practices/new-adapter.md](references/practices/new-adapter.md) |
 | Let an LLM operate the graph | a `WorkflowAgentScope` on the tree |

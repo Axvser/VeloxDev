@@ -31,10 +31,11 @@ The adapter's `Transition<T>` builder does **not** join Easel's animation layer,
 ## Workflow-view specifics
 
 - Animate node/link view DP-backed properties (`Opacity`, `BorderBrush`, `Margin`, `Width`/`Height` on a card).
-- `WorkflowSurfaceBehavior` writes the camera matrix to `PART_Canvas.Transform`; do not animate that matrix
-  concurrently with a pan/zoom gesture. Animate a card, not the camera, unless you own the gesture lifecycle.
-- The parent `Viewbox`/camera scales a node's design grid; an animation inside the node template runs in design
-  coordinates and is scaled with the card.
+- `WorkflowSurfaceBehavior` writes the canvas translation (`ActualOffset` + ruler band) to `PART_Canvas.Transform`;
+  do not animate that matrix concurrently with a pan/zoom gesture. Zoom is `Layout.Scale`; animate a card, not the
+  canvas transform, unless you own the gesture lifecycle.
+- The parent `Viewbox` scales a node's design grid to the collapsed size (`1 / Scale`); an animation inside the
+  node template runs in design coordinates and is scaled with the card.
 - Native islands (the focused text editor's IME window) and OS file dialogs are outside the visual animation;
   the workflow minimap, HUD and slot views are `VisualElement`s in the same tree.
 - Stop/dispose animations when a pooled view is recycled; a reused view must not keep an animation writing its

@@ -216,7 +216,7 @@ tree.GetHelper().ReceiveConnection(receiverSlot);
 
 The drag is two phases: the sender is checked when the drag starts, the receiver when the pointer is released. The new link is one undoable action; a `One*` channel's cleanup of the replaced links is a separate one.
 
-⚙ **Validation is split.** `SendConnection` checks that the slot may send and cleans up its own capacity. `ReceiveConnection` runs, in order: can this slot receive → `ITreeEvents.Connecting` (the per-drag host veto) → reject same-node → `tree.GetHelper().ValidateConnection(sender, receiver)` → clean up same-direction duplicates → clean up receiver capacity → create the link.
+⚙ **Validation is split.** `SendConnection` checks that the slot may send and arms the preview without touching links. `ReceiveConnection` runs, in order: can this slot receive → `ITreeEvents.Connecting` (the per-drag host veto) → reject same-node → `tree.GetHelper().ValidateConnection(sender, receiver)` → collect sender, same-direction and receiver capacity cleanup → create the link; the cleanups and the new link are submitted as one `ActionPair`.
 
 ⚙ **`TreeHelper.ValidateConnection` is virtual and returns `true`.** It is the single user-supplied connection predicate — override it for connection rules. `tree.StandardCheckConnection(sender, receiver)` is the pure form of the whole rule set (direction, same-node, then this predicate); use it to ask "would this connect?" before a drag starts.
 
@@ -332,11 +332,14 @@ public virtual ILinkComponent CreateLink(ISlotComponent sender, ISlotComponent r
 ## The tree
 
 ```csharp
-public TreeHelper()                { useVirtualization = false; }   // virtualization OFF
-public TreeHelper(double cellSize) { useVirtualization = true; … }  // ON, and starts the 10 fps tick
+public TreeHelper()                                      { useVirtualization = false; }   // virtualization OFF
+public TreeHelper(double cellSize)                       { useVirtualization = true; … }  // ON; static prefetch 0 (disabled)
+public TreeHelper(double cellSize, double prefetchRange) { useVirtualization = true; … }  // ON; explicit range
 ```
 
-⚙ **The parameterless `TreeHelper` keeps virtualization off.** The `cellSize` overload turns it on and starts the `"TreeHelper"` loop.
+⚙ **The parameterless `TreeHelper` keeps virtualization off.** The `cellSize` overload turns it on and starts the `"TreeHelper"` loop; the defaults are `DefaultCellSize = 200` and `DefaultPrefetchRange = 0` (a single-argument constructor leaves the static prefetch range disabled).
+
+⚙ **Virtualization prefetches outside the viewport.** A non-zero `prefetchRange` widens every query region by that fixed margin on all four sides; during a canvas pan the surfaces keep a half-viewport strip ahead in the movement direction (`PrepareVirtualizePanPrefetch`) and during minimap drag they add the landing viewport (`RequestVirtualizePrefetch`) until release (`ClearVirtualizePrefetch`). The default static range is `0` (disabled); `SetVirtualizePrefetch(range)` enables a fixed margin. Pan/minimap targets still widen their specific regions when the static range is `0`. `VisibleItems` can therefore contain off-screen items; use `QueryNodes` for an exact geometric selection.
 
 ⚙ **An item-template canvas needs a virtualizing helper.** The adaptive surface views bind `Helper.VisibleItems`, which is populated only by the `cellSize` constructor. Declare the tree helper with that constructor and name it in the attribute:
 
@@ -367,7 +370,7 @@ public class MyTreeHelper() : ContainerTreeHelper<MyTree>(200) { }
 | `Submit` / `Undo` / `Redo` / `ClearHistory` | thin forwards to the `StandardEx` layer |
 | `LayoutSolver` | the tree's auto-layout solution (see [layout.md](layout.md)) |
 
-⚙ The deferred loop runs at **10 fps** (`[Tickable(channel: nameof(TreeHelper), fps: 10, Weak = true)]`) and only when dirty. `SetAnchor`/`SetSize`/`Move`, the scale tracker and node/link collection changes call `MarkDirty` for you.
+⚙ The deferred loop runs at **10 fps** (`[Tick(channel: nameof(TreeHelper), fps: 10, Weak = true, ThreadMode = TickThreadMode.Background)]`) and only when dirty. `SetAnchor`/`SetSize`/`Move`, the scale tracker and node/link collection changes call `MarkDirty` for you.
 
 ⚙ `BroadcastVisibleItemLayout()` re-raises `Anchor` and `Size` on every visible node. The getters are computed, so views re-read them after a re-virtualization.
 
@@ -387,14 +390,14 @@ tree.RedoCommand.Execute(null);
 tree.GetHelper().ClearHistory();
 ```
 
-`Submit` runs `Redo` **immediately** and pushes the pair onto the undo stack.
+`Submit` runs `Redo` **immediately**; only on success does it discard the redo branch and push the pair onto the undo stack. `Undo` / `Redo` move the top pair only after its body succeeds; an empty stack is a no-op.
 
 ⚙ **Each tree has its own history**, kept in a static `ConditionalWeakTable` keyed by the tree object. It is runtime state: **never serialized**, so a tree restored from JSON starts with an empty timeline.
 
-⚙ **Exceptions inside a pair body go to `Debug.WriteLine`.** They do not escape `Submit`.
+⚙ **A body exception propagates to the caller and leaves both stacks unchanged.** Through `SubmitCommand` / `UndoCommand` / `RedoCommand` it becomes the command's `Failed` event / `CommandOutcome.Failed`. Never call a submitting operation from inside an `ActionPair` body.
 
-Undoable: create node, create/delete slot, connect, delete node, delete link, `SetSelector`.
-Runtime state with no undo entry: `SetChannel`, `SetAnchor`/`SetSize`/`Move` (the GUI drag writes these continuously), `SetPointer`, `ResetVirtualLink`, `Submit`/`Undo`/`Redo` themselves.
+Undoable (one step each): create node, create/delete slot, connect (same-direction + sender/receiver cleanup + new link together), delete node, delete link, `SetSelector`, Fork, group delete, layout apply, pointer drags (single node and group, committed at gesture end by `NodeMoveGesture` / the shared selection drag), and `SetChannel` only when it disconnects links (channel write + removals together).
+Runtime state with no undo entry: pure `SetChannel`, `SetAnchor`/`SetSize`/`Move`/`MoveBy`/`NodeGroup.Move` called directly, `SetPointer`, `ResetVirtualLink`, property edits, `Submit`/`Undo`/`Redo` themselves.
 
 ## Serialization
 

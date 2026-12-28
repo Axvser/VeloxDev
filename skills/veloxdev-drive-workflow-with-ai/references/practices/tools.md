@@ -39,9 +39,11 @@ The **built-in tools** are the members of the `WorkflowToolCategory` groups desc
 | `InspectEngineGraph(summaryOnly?)` | the executor-facing engine graph: dense engine nodes (order, join, incoming/outgoing, slots, loop path), slots, edges and regions. `summaryOnly: true` returns only counts |
 | `GetCompileStatus` | the current compile identity (`Order` per node) without recompiling |
 
+⚙ **Geometry reads are world coordinates.** `ListNodes` `x`/`y`/`w`/`h`, node details and state snapshots report the stored world frame — the same frame `CreateNode`, `SetNodePosition` and `ResizeNode` accept. Only `MoveNode` / `MoveNodes` / `ForkNodes` offsets are view-space deltas.
+
 ## Selection from code
 
-`GetAgentSelection` reads the tree's Agent selection. The host populates it with the extension methods in `VeloxDev.AI.Workflow`:
+`GetAgentSelection` reads the tree's `WorkflowSelection` channel — the same selection the GUI group selection uses. The host can populate it with the extension methods in `VeloxDev.AI.Workflow` or write the channel directly:
 
 ```csharp
 using VeloxDev.AI.Workflow;
@@ -55,7 +57,7 @@ tree.GetAgentSelection();         // snapshot copy of the current selection
 tree.ClearAgentSelection();       // int: nodes released; -1 on internal error
 ```
 
-The selection is an identity snapshot (`RuntimeId` + type name) and a node deleted, reparented or removed from its tree drops out immediately. The dynamic prompt lists at most 64 identities; `GetAgentSelection` returns the full selection. Bind Ctrl+click or another gesture to `SelectForAgent` / `DeselectForAgent` to feed it.
+The channel stores attached node references; a node deleted, reparented or removed from its tree drops out immediately. Rendering takes an identity snapshot at call time (`RuntimeId` + type name); the dynamic prompt lists at most 64 identities and `GetAgentSelection` returns the full selection. GUI group selection (`WorkflowSelection.For(tree)`) and Agent focus share one channel: `SelectForAgent` adds (union), `DeselectForAgent` removes, and `Set`/`Clear` on the channel update both GUI and Agent views.
 
 ## Analytics
 
@@ -79,7 +81,7 @@ A category of its own with exactly one member — its flag is neither `Query` no
 
 | Tool | Effect |
 |---|---|
-| `CreateNode(fullTypeName, left?, top?, width?, height?)` | creates a node of a discovered type; lands exactly at `(left, top)` when there is no overlap, otherwise shifts right past each overlapping node with a 30 px gap in a retry loop. `width`/`height` 0 uses the type's default, else 300 × 260 |
+| `CreateNode(fullTypeName, left?, top?, width?, height?)` | creates a node of a discovered type; `left`/`top`/`width`/`height` are world coordinates; lands exactly at `(left, top)` when there is no overlap, otherwise shifts right past each overlapping node with a 30 px gap in a retry loop. `width`/`height` 0 uses the type's default, else 300 × 260 |
 | `DeleteNode(nodeIndex)` | an atomic four-phase cascade — connections, slots, node, then the affected components' state |
 | `DeleteNodes(nodeIndicesJson)` | deletes every indexed node and all connections touching them as **one undoable step**; undo restores the set in its original order. `nodeIndicesJson` takes the JSON array or its JSON text. Malformed elements, duplicates and out-of-range indices are skipped and reported; a node whose `Deleting` hook vetoes deletion stays. Reply: `{status, requested, deleted, skipped, remaining, errors?}` |
 | `ForkNodes(nodeIndicesJson, offsetX?, offsetY?)` | copies the indexed nodes and only the links whose both endpoints are in the set, as one undoable step; offset defaults to 80/80 in view space; `nodeIndicesJson` takes the JSON array or its JSON text. Reply: `{status, nodes, links, created:[{i,id,t}], errors?}`. Use `GetAgentSelection` + these indices for the user's current selection |
@@ -88,12 +90,12 @@ A category of its own with exactly one member — its flag is neither `Query` no
 | `ConnectSlots(senderNodeIndex, senderSlotIndex, receiverNodeIndex, receiverSlotIndex)` / `ConnectSlotsById(senderSlotId, receiverSlotId)` | connect two slots by index or runtime id |
 | `ConnectByProperty(senderNodeIndex, senderProperty, receiverNodeIndex, receiverProperty, senderCollectionIndex?, receiverCollectionIndex?)` | connect by node + property name — the preferred form; collection indices default to 0 |
 | `DisconnectSlots(senderNodeIndex, senderSlotIndex, receiverNodeIndex, receiverSlotIndex)` / `DisconnectSlotsById(senderSlotId, receiverSlotId)` | remove a connection |
-| `SetSlotChannel(nodeIndex, slotIndex, channel)`† | change a slot's `SlotChannel` — a direct channel write, no undo entry |
+| `SetSlotChannel(nodeIndex, slotIndex, channel)`† | change a slot's `SlotChannel` — a pure channel write adds no undo entry; when the new channel disallows existing links, the channel write and link removal are one undoable step |
 | `SetEnumSlotCollection(nodeIndex, propertyName, selectorTypeOrJson, nonEnumTypeName?, channel?)` | replace a slot enumerator's selector set. The only way to change a `[SlotSelectors]` property. For enum/bool pass the type name in `selectorTypeOrJson`; for a non-enum `ISlotProvider` pass JSON in `selectorTypeOrJson` and its type name in `nonEnumTypeName` (the type needs `[Archivable]`). Optional `channel` applies one `SlotChannel` to every generated slot. |
 | `ConnectEnumSlot(senderNodeIndex, senderProperty, senderCondition, receiverNodeIndex, receiverSlot, receiverCondition?)` | connect one slot of a sender `SlotEnumerator` to a receiver; name `receiverCondition` when `receiverSlot` itself names a receiver `SlotEnumerator` |
-| `SetEnumSlotChannel(nodeIndex, propertyName, conditionValue, channel)`† | change one enumerator slot's `SlotChannel` — a direct write, no undo entry |
+| `SetEnumSlotChannel(nodeIndex, propertyName, conditionValue, channel)`† | change one enumerator slot's `SlotChannel` — pure channel write adds no undo entry; disallowed links are removed in the same atomic step as the channel |
 | `Undo` / `Redo` / `ClearHistory` | history. `ClearHistory` drops the trail; the canvas is untouched. |
-| `MoveNode(nodeIndex, offsetX, offsetY)`† / `MoveNodes(nodeIndicesJson, offsetX, offsetY)`† / `SetNodePosition(nodeIndex, left, top, layer?)`† / `ResizeNode(nodeIndex, width, height)`† | mirror the GUI drag: direct writes, **no undo entry** (`MoveNodes` applies one view-space delta to every indexed node; `nodeIndicesJson` takes the array or its JSON text) |
+| `MoveNode(nodeIndex, offsetX, offsetY)`† / `MoveNodes(nodeIndicesJson, offsetX, offsetY)`† / `SetNodePosition(nodeIndex, left, top, layer?)`† / `ResizeNode(nodeIndex, width, height)`† | mirror the GUI drag: direct writes, **no undo entry**. `MoveNode` / `MoveNodes` take a view-space delta; `SetNodePosition` `left`/`top` and `ResizeNode` `width`/`height` are world coordinates (`nodeIndicesJson` takes the array or its JSON text) |
 | `PatchNodeProperties(nodeIndex, jsonPatch)`† / `PatchComponentById(runtimeId, jsonPatch)`† | direct property writes, **not undoable by design** |
 | `LoadWorkflow(json)`† | replaces the scope's tree with the graph a `SerializeWorkflow` document restores. The document is capped by `WorkflowFileMaxBytes`. The host must rebind its canvas (`SetWorkflowLoader` / `TreeChanged`); the previous tree is left for the host |
 | `SaveWorkflowToFile(path, format?, backup?)` | **only when the host called `SetWorkflowDirectory`.** Writes the tree under that directory; `format` is `compact` (default) or `indented`; the path is relative, file I/O is off the UI thread, a `<path>.lock` serialises writers, the write is atomic, and `<path>.bak` is kept by default. Use it for documents over the result cap |

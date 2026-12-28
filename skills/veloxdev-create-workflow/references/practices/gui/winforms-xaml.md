@@ -77,9 +77,9 @@ Changing `DataContext` after attach rebinds the surface;
 
 When the root also carries a visual workbench shell, attach the behavior to the surface subtree itself; the
 connected controller derives the part scope from that element, and that view sets its own `DataContext` to the
-tree. Parts, input and the viewport are resolved inside that subtree. Camera calls take the surface's visual
-root (`GetZoom(treeView)`, `SetPan(treeView, …)`, `SurfaceToWorld(treeView, …)`, `GetWorldViewport`,
-`SetWorldViewport`, `ZoomAt`, `ProcessWheel`, `Refresh`); they take the visual root.
+tree. Parts, input and the viewport are resolved inside that subtree. Surface API calls take the surface's visual
+root (`GetZoom(treeView)`, `SurfaceToWorld(treeView, …)`, `GetWorldViewport`, `SetWorldViewport`,
+`ProcessWheel`, `Refresh`).
 
 ⚙ **Writing an attached behavior property installs it.** The `WorkflowSurfaceBehavior` configuration setters go
 through `SetRequired`, a dependency-property write; the property-changed callbacks attach or update the surface
@@ -88,8 +88,9 @@ controller, and `EnsureAttachedBehaviors` then installs the child behaviors (`Wo
 behaviors expose `Ensure` directly. The scan covers elements written before they enter the tree or recreated by a
 pool, so markup order does not decide whether a behavior runs.
 
-`WorkflowSurfaceBehavior` owns the camera (one matrix on `PART_Canvas`), routes input into Core's
-`WorkflowInput`, materializes items through `ViewPool`, and resolves the template selector. `PART_*` are
+`WorkflowSurfaceBehavior` owns zoom and scroll (shared `Layout.Scale` plus the `ScrollViewer` offsets),
+routes input into Core's `WorkflowInput`, materializes items through `ViewPool`, and resolves the template
+selector. `PART_*` are
 visual element names; `x:Name` writes `VisualElement.Name`.
 
 The tree template is the WPF-shaped surface:
@@ -108,9 +109,10 @@ The tree template is the WPF-shaped surface:
 </local:TreeView>
 ```
 
-The surface writes the camera matrix to `PART_Canvas.Transform`; the canvas is sized to the world extent (at
-least the viewport) and hit-tests unbounded, so children may live at any world coordinate while the
-`ScrollViewer` supplies the clip.
+The surface sizes `PART_Canvas` to `Layout.ActualSize` and writes a pure translation (`ActualOffset` + ruler
+band) to `PART_Canvas.Transform`; zoom is `Layout.Scale` and the templates bind collapsed `Anchor` / `Size`.
+The canvas hit-tests unbounded, so instances may live at any canvas coordinate while the `ScrollViewer`
+supplies the clip.
 
 ## Selector and resources
 
@@ -188,9 +190,8 @@ The link view is one visual per link. The template binds `StartLeft` / `StartTop
 `LineThickness` / `IsVirtual` and, on the view bound to `WorkflowInput.HoveredLink`, `HighlightColor` /
 `HighlightThickness` / `IsHighlighted` when that view declares them; the view draws the cubic and calls
 `PublishCurve` in `OnRender`. Curves
-are world-space; the camera transforms only while painting. The hit radius is 6 world units, so the camera makes
-its on-screen reach scale with zoom;
-the link view sets `IsHitTestVisible = false` so it does not swallow canvas gestures.
+are in collapsed canvas-local coordinates; the hit radius is 6 collapsed units, so its on-screen reach is
+constant at any zoom; the link view sets `IsHitTestVisible = false` so it does not swallow canvas gestures.
 
 ⚙ **The tree's inline `LinkTemplate` hardcodes `LineColor="#DDFFFFFF"`** — in both the template and the
 Trimmed demo. The `linkColor` symbol reaches the generated `LinkView`, but not the tree's inline template, so
@@ -212,9 +213,10 @@ candidate red for one drag; the release-time decision is unchanged. Structural c
 
 All input goes through Core's route: `((IInputEvents)vm.GetHelper()).Input.*` (`IInputEvents` and the argument types live in `VeloxDev.WorkflowSystem.Input`; `WorkflowInput` stays in `VeloxDev.WorkflowSystem`). Do not subscribe per-control
 mouse handlers for workflow gestures. `VisualHost` routes pointer/wheel/key to the visual root;
-`WorkflowSurfaceBehavior` converts through the camera inverse, divides drag deltas by zoom, and routes to
-`WorkflowInput`. Ctrl+wheel zooms around the pointer; a plain wheel goes through `WorkflowInput.Scroller`
-unless a subscriber sets `PreventDefault`. Keys route with `PointerTarget` as their target; the visual root is
+`WorkflowSurfaceBehavior` converts a view point with `canvas.PointFromSurface` to collapsed canvas-local
+coordinates and routes to `WorkflowInput`; drag deltas are collapsed units that `StandardMove` scales back to
+world. Ctrl+wheel zooms around the viewport centre via the shared commit chain; a plain wheel goes through
+`WorkflowInput.Scroller` unless a subscriber sets `PreventDefault`. Keys route with `PointerTarget` as their target; the visual root is
 focusable and receives keyboard input after a press.
 
 Target resolution walks the hit visual up to a node/slot view, then falls back to Core's link hit-test.
@@ -222,14 +224,16 @@ Enter/leave are synthesized by Core from target changes; the root raises exit wh
 
 ## Node content, zoom and DPI
 
-- Add content inside the node template's fixed design grid; the template `Viewbox` fits it into the card box.
-- The visual path zooms one camera matrix: wheel-up `×1.1`, down `/1.1`, clamped `0.1..10`, keeping the world
-  point under the pointer fixed. There is no per-card collapse.
+- Add content inside the node template's fixed design grid; the template `Viewbox` scales that grid to the
+  node's collapsed size (`1 / Scale` of the world size).
+- Zoom is `Layout.Scale`: Ctrl+wheel is `Scale /= 1.1` in, `× 1.1` out, clamped `0.1..10`, keeping the world
+  point under the viewport centre fixed.
 - The visual path lays out in logical DIPs and paints at `DeviceDpi/96`; the 260-unit card is 260 DIPs at any
   monitor scale. Grid/ruler/minimap metrics scale with the same DpiScale.
-- The camera reports its world viewport to the tree so Core's visible set follows pan/zoom. With the named
-  `PART_GridDecorator`, the surface forwards its `RulerBand` to `SetVirtualizeInset`; a host that writes
-  `Viewport` itself passes that reserve, or it culls nodes still visible under the ruler.
+- The surface reports a collapsed viewport (`scroll − ActualOffset`) to the tree so Core's visible set follows
+  pan/zoom. With the named `PART_GridDecorator`, `SurfaceMetricsPush.PushGrid` forwards its `RulerBand` to
+  `SetVirtualizeInset`; a host that writes `Viewport` itself passes that reserve, or it culls nodes still
+  visible under the ruler.
 
 ## Link context menu
 

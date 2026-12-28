@@ -22,7 +22,7 @@ Everything in Core's `WorkflowSystem/GUI/`, reachable through `tree.Layout` and 
 collapsed = world / Scale          (per axis)
 ```
 
-⚙ **Read through the getter, write through the setter.** `node.Anchor` gives you the collapsed value; assigning `node.Anchor = new Anchor(x, y, layer)` stores a world value. At any zoom other than 1 the getter returns a copy; at exactly 1 it returns the live object, so write through the property setter rather than mutating that object.
+⚙ **Read through the getter, write through the setter.** `node.Anchor` and `node.Size` give you collapsed values; assigning `node.Anchor = new Anchor(x, y, layer)` or `node.Size = new Size(w, h)` stores a world value. At any zoom other than 1 the getters return copies; at exactly 1 they return the live object, so write through the property setters rather than mutating that object.
 
 ⚙ **Anything you position yourself is in collapsed space**, because that is the frame the canvas lays out in. Place a custom element at the node's `Anchor` (collapsed) plus your offset in design pixels.
 
@@ -114,7 +114,7 @@ private void Update()
 
 ### Zoom — the commit chain
 
-The six adapters that zoom by writing `Layout.Scale` follow these five steps in this order; WinForms scales with a camera matrix and pins `Layout.Scale` to `1,1`. The order is what keeps the camera still.
+All seven adapters zoom by writing `Layout.Scale` and follow these five steps in this order. The order is what keeps the pivot still.
 
 ```csharp
 // 1. which world point is under the viewport centre right now?
@@ -190,7 +190,7 @@ var curve = LinkCurve.BuildLinkCubic(link, s.X, s.Y, e.X, e.Y, pullMinimum);
 
 ⚙ **The horizontal rule is the fallback for an end with no node** — the drag preview, whose ends are placeholder slots, and an unbound pooled view. It equals the outward-normal result whenever the sender is on its node's right edge and the receiver on the other's left. `LinkCurve.BuildCubic` exposes that horizontal house curve for a caller with no link.
 
-⚙ **The fallback formula is mirrored wherever a platform needs the geometry outside its render pass.** Razor's adapter mirrors `LinkCurve.PortOutward` in `wwwroot/veloxdev.workflow.js` (it only touches elements marked `data-veloxdev-link-curve`) so a wheel zoom can rewrite link curves in the same frame; its .NET link view uses `LinkCurve.LinkCurvePoints`. WinForms' visual `LinkView` calls `LinkCurve.LinkCurvePoints` in `OnRender` and publishes that curve. Change the shape in every copy.
+⚙ **The fallback formula is mirrored wherever a platform needs the geometry outside its render pass.** Razor receives link geometry from the C# `WorkflowSurfaceFrame` (formatted by `WorkflowLinkPathFormatter`) and JS only applies it to elements marked `data-veloxdev-link-curve`; WinForms' visual `LinkView` calls `LinkCurve.LinkCurvePoints` in `OnRender` and publishes that curve. Change the formula in every consumer.
 
 ⚙ **Keep every coordinate bounded and local.** A host with a size or coordinate limit needs one of: a viewport-sized overlay outside the growing canvas (MAUI), an offset frame that bakes the pan into the geometry (WinUI), or self-bounding geometry (Jalium).
 
@@ -233,7 +233,7 @@ Plus `WorkflowBounds` — a struct with `FromNode`, `FromNodes`, `Union`, `IsEmp
 
 ⚙ Everything in this table that deals with content coordinates uses **canvas-local** (`scroll − ActualOffset`). Only `WorldAtViewportCenter`, `Anchor.Expand` / `Size.Expand`, and `WorkflowNodeEx.GetWorldAnchor` / `GetWorldSize` produce the stored **world** value.
 
-⚙ **`WorldAtViewportCenter` is one collapsed→world conversion; the node helpers have another.** `WorkflowNodeEx.StandardMove` and `StandardSetLayer` use `Anchor.Expand`; read a node's stored value with `node.GetWorldAnchor()` / `GetWorldSize()`. A custom drag uses `StandardSetAnchor` for an anchor already in world space, `StandardMove` for a view-space delta.
+⚙ **`WorldAtViewportCenter` is one collapsed→world conversion; the node helpers have another.** `WorkflowNodeEx.StandardMove` and `StandardSetLayer` use `Anchor.Expand`; read a node's stored value with `node.GetWorldAnchor()` / `GetWorldSize()`. A custom drag uses `StandardSetAnchor` for an anchor already in world space, `StandardMove` for a view-space delta; `StandardSetSize` (or the `Size` setter) takes a world size.
 
 ⚙ `ClampScrollOffset` and `EnsureNegativeCover` are the two members of this class that write to `CanvasLayout`; everything else is pure.
 
@@ -241,7 +241,7 @@ Plus `WorkflowBounds` — a struct with `FromNode`, `FromNodes`, `Union`, `IsEmp
 
 ⚙ The layout math is not thread-safe; zoom and pan run on the UI thread. `Viewport` writes from another thread are retained: the pass already running finishes, then the latest viewport is applied, and a dirty tick posts back to the `SynchronizationContext` captured at `Install` (or runs on the tick thread when there is none).
 
-⚙ **`ViewportOffset` and `ActualOffset` are different numbers.** `ViewportOffset` is the canvas-local position of the visible region (used to restore scroll); `ActualOffset` is the canvas translation. WinForms falls back to `ViewportOffset` when it cannot read a pan translate because it has no scroll host — the only place the two are conflated.
+⚙ **`ViewportOffset` and `ActualOffset` are different numbers.** `ViewportOffset` is the canvas-local position of the visible region (used to restore scroll); `ActualOffset` is the canvas translation.
 
 ⚙ **Both ends of the round trip belong to the surface.** The adapter persists `ViewportOffset` on every measured scroll and puts the host back on it when a tree arrives, so a load path scrolls nothing. The conversions are `ViewportOffsetFromScroll` (canvas-local) and `ViewportRestoreScroll` (scroll) — the pair exists to make the direction impossible to get wrong at a call site.
 

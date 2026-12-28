@@ -1,8 +1,8 @@
 # Windows Forms — workflow surface
 
 ⚙ **Reference implementation:** `Examples/Workflow/WinForms Trimmed/Demo/Views/Workflow/` — the tree, node, slot
-and link views are markup; the tree is a whole visual tree hosted in a `VisualHost`, and one camera matrix
-scales the graph. `GridDecorator`, `MinimapOverlay` and `CustomTemplateSelector` are code-only. The Full demo at
+and link views are markup; the tree is a whole visual tree hosted in a `VisualHost`, and zoom is the shared
+`Layout.Scale` collapse applied through the templates' `Viewbox`. `GridDecorator`, `MinimapOverlay` and `CustomTemplateSelector` are code-only. The Full demo at
 `Examples/Workflow/WinForms/Demo/` keeps the same surface subtree inside a visual workbench shell: one
 `VisualHost`, the surface view sets its own `DataContext` to the tree, and the title strip, sidebar, inspector,
 dialogs and status bar are all Easel XAML too.
@@ -23,7 +23,7 @@ Project setup (the Easel generator, `AdditionalFiles`, the markup namespace and 
 
 ## Links — one LinkView per link
 
-⚙ `LinkTemplate` builds one `LinkView` per link; the view sets `UnboundedHitTest = true` so Easel's `Bounds`-based damage cull does not drop it in the negative-world quadrants (the box is canvas-sized and starts at 0,0), while hit-testing stays off. The Trimmed demo's `LinkView` also declares and paints the hover properties; the generated template ships the passive view only. The link markup contract — endpoint bindings, `LineColor` / `LineThickness`, `PublishCurve`, world-space curves and the 6-unit hit radius — is in [winforms-xaml.md](winforms-xaml.md#node-slot-and-link).
+⚙ `LinkTemplate` builds one `LinkView` per link; the view sets `UnboundedHitTest = true` so Easel's `Bounds`-based damage cull does not drop it in the negative-world quadrants (the box is canvas-sized and starts at 0,0), while hit-testing stays off. The Trimmed demo's `LinkView` also declares and paints the hover properties; the generated template ships the passive view only. The link markup contract — endpoint bindings, `LineColor` / `LineThickness`, `PublishCurve`, canvas-local curves and the 6-unit hit radius — is in [winforms-xaml.md](winforms-xaml.md#node-slot-and-link).
 
 ⚙ **`-lc` changes the generated `LinkView`, not the tree's inline `LinkTemplate`.** The tree hardcodes `LineColor="#DDFFFFFF"`; see [winforms-xaml.md](winforms-xaml.md#node-slot-and-link). The Full demo writes the colours at the adapter layer instead, through `WorkflowSurfaceBehavior.VisualLinkColor` / `VisualLinkThickness` / `VisualLinkHoverColor` / `VisualLinkGlow`.
 
@@ -33,31 +33,43 @@ All workflow input goes through Core's route, `WorkflowInput.For(tree)`; subscri
 
 ## Adding your own content to a node
 
-Put content inside the node card's visual tree and let the camera matrix scale it; the template's `Viewbox` only fits the design size into the card frame. See [winforms-xaml.md](winforms-xaml.md#node-content-zoom-and-dpi).
+Put content inside the node card's visual tree; the template's `Viewbox` scales the fixed design grid to the node's collapsed size (`1 / Scale` of the world size). See [winforms-xaml.md](winforms-xaml.md#node-content-zoom-and-dpi).
 
 ## Zoom and pan
 
-⚙ **The visual path zooms one matrix.** Wheel-up is `zoom *= 1.1`, zoom-out is `/ 1.1`, clamped to `0.1..10`;
-the world point under the pointer stays fixed. At 68% the entire graph — cards, text, glyphs and links — is
-68%. The camera matrix is the only zoom transform; there is no per-card `Collapse`. (The node template's
-`Viewbox` only fits the design size into the card frame; the camera matrix applies the zoom uniformly to the
-whole scene.)
+⚙ **Zoom is the shared collapse factor.** Ctrl+wheel writes `Layout.Scale` (zoom-in is `Scale /= 1.1`,
+zoom-out `×= 1.1`, clamped `0.1..10`) through the same five-step commit chain as the other adapters, keeping
+the world point under the viewport centre fixed. Node and link views bind the collapsed `Anchor` / `Size`, and
+each node template's `Viewbox` scales its design grid by `1 / Scale`; `PART_Canvas.Transform` carries only the
+translation `ActualOffset + ruler band`, no scale matrix.
+
+⚙ **`Anchor` / `Size` follow the shared two-frame model.** Their getters return collapsed values; setters and
+`SetAnchorCommand` / `SetSizeCommand` store world values; `GetWorldAnchor()` / `GetWorldSize()` read the stored
+values. `SurfaceToWorld` / `WorldToSurface` convert a host point through `canvas.PointFromSurface` /
+`PointToSurface` and the live `Scale`.
+
+⚙ **Scroll offsets live on `PART_ScrollViewer`.** `PART_Canvas` is sized to `Layout.ActualSize`; the surface
+uses native scrolling with the viewer's own wheel handling off (`IsScrollInputEnabled=false`,
+`IsExternalScroll=false`) and routes wheel and pan through `SurfaceScrollerCore`. Dragging or scrolling past an
+edge grows the canvas through `ClampScrollOffset`, and `EnsureNegativeCover` keeps negative world content
+reachable. After changing the canvas size or `Scale`, the surface runs Easel's lazy layout before reading the
+scroll limits.
 
 ⚙ **The visual path runs per-monitor DPI.** `VisualHost` lays the tree out in logical DIPs and paints at
 `DeviceDpi/96`; the surface converts physical client sizes and decoration offsets through `DpiScale`, so a
 260-unit card is 260 DIPs (390 physical at 150%) like WPF. Grid/ruler/minimap/scroll-bar metrics scale by the
 same factor.
 
-⚙ **Camera calls take the surface's visual root.** `GetZoom(treeView)`, `SetPan(treeView, …)`,
-`SurfaceToWorld` / `WorldToSurface(treeView, …)`, `GetWorldViewport` / `SetWorldViewport`, `ZoomAt`,
-`ProcessWheel` and `Refresh` all take a `VisualElement` root; there are no `VisualHost` overloads.
+⚙ **Surface API calls take the surface's visual root.** `GetZoom(treeView)`, `SurfaceToWorld` /
+`WorldToSurface(treeView, …)`, `GetWorldViewport` / `SetWorldViewport`, `ProcessWheel` and `Refresh` all take a
+`VisualElement` root; there are no `VisualHost` overloads.
 
-⚙ **The camera reports its world viewport to the tree**, so Core's visible set follows pan/zoom:
-`Viewport = (-(pan+content)/zoom, size/zoom)`.
+⚙ **The surface reports a collapsed viewport to the tree** through `SurfaceMetricsPush.PushViewport`:
+`Viewport = scroll − ActualOffset` (canvas-local), and `ViewportOffset` persists the same value.
 
-⚙ **The virtualize inset follows the ruler band.** The surface forwards the decorator's `RulerBand` to
-`tree.SetVirtualizeInset(left: band, top: band)`; a self-hosted surface that writes `Viewport` itself passes the
-reserve explicitly, or it culls nodes still visible under the ruler.
+⚙ **The virtualize inset follows the ruler band.** `SurfaceMetricsPush.PushGrid` forwards the decorator's
+`RulerBand` to `tree.SetVirtualizeInset(left: band, top: band)`; a self-hosted surface that writes `Viewport`
+itself passes the reserve explicitly, or it culls nodes still visible under the ruler.
 
 ## The link context menu
 

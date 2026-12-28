@@ -22,9 +22,9 @@ Symptom → cause → fix. The correct rules are in [flow.md](../practices/flow.
 
 **Symptom:** the Blazor canvas draws links, but no travelling highlight.
 
-**Cause:** the per-frame work was looked for in a per-link `Transition` or a `Phase` property. The Blazor link is drawn by `flow.js`, which owns a single `requestAnimationFrame` loop for every link; the `Phase` property in the demo belongs to the **slot** view's ripple.
+**Cause:** the per-frame work was looked for in a per-link `Transition` or a `Phase` property. The Blazor link is drawn by `flow.ts`, which owns a single `requestAnimationFrame` loop for every link; the `Phase` property in the demo belongs to the **slot** view's ripple.
 
-**Fix:** register the link with `flow.js` when its geometry or style changes; the JS does the frames. Do not add a per-link `Transition` to the Blazor link.
+**Fix:** register the link with `flow.ts` when its geometry or style changes; the JS does the frames. Do not add a per-link `Transition` to the Blazor link.
 
 ## A recycled link animates the previous link
 

@@ -2,7 +2,7 @@
 
 Skills this repository ships. The nine developer skills are for developers using the
 library; `veloxdev-use-workflow-cli/` is an operator skill for the shipped terminal CLI/MCP server;
-`veloxdev-install-skills/` installs or refreshes the skills themselves from GitHub on any machine.
+`veloxdev-install-skills/` installs or refreshes the skills themselves on any machine — from the CLI package or from GitHub.
 
 ## What these skills are for
 
@@ -77,7 +77,7 @@ A skill may ship a `references/` directory beside its `SKILL.md`. Those files ar
 | `veloxdev-switch-themes` | Runtime themes that can animate when they change — declaring a theme, `[ThemeConfig]`, `InitializeTheme()`, and switching with `SetCurrent` / `Jump` / `Transition` |
 | `veloxdev-add-aspects` | Wrapping behaviour around an existing member without editing it — `[AspectOriented]`, `Aop()`, and the before / instead-of / after hooks |
 | `veloxdev-write-viewmodels` | Writing ViewModels with the source generators — `[VeloxProperty]`, `[VeloxCommand]`, collection hooks, and interop with CommunityToolkit / Prism / ReactiveUI / Caliburn |
-| `veloxdev-tick-loop` | Putting a frame loop on any class — `[Tickable]`, `InitializeTickable()`, the `Awake` / `Start` / `Update` / `LateUpdate` / `FixedUpdate` hooks, channels, and `TickManager` |
+| `veloxdev-tick-loop` | Putting a frame loop on any class — `[Tick]`, `InitializeTick()`, the `Awake` / `Start` / `Update` / `LateUpdate` / `FixedUpdate` hooks, channels, and `TickManager` |
 | `veloxdev-observe-workflow` | Monitoring compiled workflow runs with `VeloxDev.Extensions.Telemetry` — OTLP metrics and traces, observer/error-sink/checkpoint composition, health snapshots, and the Collector/Prometheus/Alertmanager/Grafana reference stack |
 | `veloxdev-use-workflow-cli` | Operating a VeloxDev task workspace through the one static MCP server — installing/configuring the tool, creating and importing tasks, the required `taskId` routing, inspection/editing/compile/run tools, save/close/delete lifecycle, isolated per-task workers, sandbox limits, and the `ICliPlugin` host-service contract inside a worker |
 | `veloxdev-install-skills` | Installing or updating every skill in this directory from the public GitHub repository without cloning it — dynamic skill discovery, manifest-based update and stale-file cleanup, dry-run/check/JSON output, and tarball fallback when the GitHub tree API is unavailable |

@@ -98,18 +98,18 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Fix:** forward `RulerBand` to `SetVirtualizeInset` before writing `Viewport`; on a self-hosted surface pass the reserve explicitly. A decorator that covers a band must report its thickness.
 
-## A WinForms visual card stays at the origin or the camera does not follow
+## A WinForms visual card stays at the origin or the viewport does not follow
 
 **Symptom:** the tree loads but every card is drawn at the top-left, or pan/zoom moves the grid but not the cards.
 
-**Cause:** `ViewPool` creates a card view per item and the `DataTemplate` binds `Canvas.Left`/`Canvas.Top` to `node.Anchor` and `Width`/`Height` to `node.Size`; the surface applies one camera matrix on `PART_Canvas`. A card that is not a `VisualElement`, or a `PART_Canvas` named on the wrong element, is outside the camera subtree.
+**Cause:** `ViewPool` creates a card view per item and the `DataTemplate` binds `Canvas.Left`/`Canvas.Top` to `node.Anchor` and `Width`/`Height` to `node.Size` (collapsed values); the surface sizes `PART_Canvas` to `Layout.ActualSize` and translates it by `ActualOffset` plus the ruler band. A card that is not a `VisualElement`, or a `PART_Canvas` named on the wrong element, is outside that coordinate space.
 
-**Fix:** the template must be a visual `UserControl` with `Viewbox > Grid` content, and `PART_Canvas` must be a visual `Canvas` under the tree root. The surface also resets `Layout.Scale` to 1; zoom is the camera matrix, so do not write `Layout.Scale` for zoom. Call `WorkflowSurfaceBehavior.Refresh(treeView)` after replacing the whole tree. See [winforms.md](../practices/gui/winforms.md#writing-the-surface).
+**Fix:** the template must be a visual `UserControl` with `Viewbox > Grid` content, and `PART_Canvas` must be a visual `Canvas` under the tree root. Zoom is `Layout.Scale`; do not add a second scale transform on the canvas. Call `WorkflowSurfaceBehavior.Refresh(treeView)` after replacing the whole tree. See [winforms.md](../practices/gui/winforms.md#writing-the-surface).
 
 ## A WinForms link draws to the wrong point or double-applies zoom
 
 **Symptom:** the link is offset from its ports, or scales twice as the graph zooms.
 
-**Cause:** the link view transformed its endpoints by the camera, or published screen coordinates instead of world coordinates.
+**Cause:** the link view transformed its endpoints itself, or published screen or world coordinates instead of collapsed canvas-local ones.
 
-**Fix:** the `LinkTemplate` binds `StartLeft` / `StartTop` / `EndLeft` / `EndTop` to `Sender.Anchor.*` / `Receiver.Anchor.*` in world coordinates; `OnRender` draws them as-is and the camera transform applies to the whole canvas only. Publish the same world curve you draw (`PublishCurve`). See [winforms.md](../practices/gui/winforms.md#links--one-linkview-per-link).
+**Fix:** the `LinkTemplate` binds `StartLeft` / `StartTop` / `EndLeft` / `EndTop` to `Sender.Anchor.*` / `Receiver.Anchor.*` (collapsed canvas-local); `OnRender` draws them as-is and the canvas translation applies to nodes and links together. Publish the same curve you draw (`PublishCurve`). See [winforms.md](../practices/gui/winforms.md#links--one-linkview-per-link).

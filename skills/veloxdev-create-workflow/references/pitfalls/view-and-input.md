@@ -104,7 +104,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** host surface input that forwards every press from the whole workbench (needed for sidebar/toolbox input) also forwards presses on overlays and scroll bars into the tree's selection handler, where they look like blank-canvas presses.
 
-**Fix:** adapters exclude pointer events whose source is inside the resolved `MinimapOverlay` part (`WorkflowSurfaceBehavior` on WPF/Avalonia/WinUI/WinForms, `WorkflowMinimapOverlay.IsMinimapSource` on MAUI) before routing; a host that forwards overlay presses must do the same before clearing the selection or starting a marquee or group drag. The minimap layer fills the whole surface, so test its real drawn hit area (`HitTestContent` / `MinimapPipeline.HitTest`), not the element's `Bounds`; comparing `Bounds` treats every canvas press as a minimap press and kills panning and marquee selection too. See [node-selection.md](../practices/node-selection.md#when-the-selection-clears).
+**Fix:** adapters exclude pointer events whose source is inside the resolved `MinimapOverlay` part (`WorkflowSurfaceBehavior` on WPF/Avalonia/WinUI/WinForms, `WorkflowMinimapOverlay.IsMinimapSource` on MAUI) before routing; a host that forwards overlay presses must do the same before clearing the selection or starting a marquee or group drag. The minimap layer fills the whole surface, so test its real drawn hit area (`HitTestContent` / `MinimapPipeline.HitTest`), not the element's `Bounds`; comparing `Bounds` treats every canvas press as a minimap press and kills panning and marquee selection too. See [node-selection.md](../practices/node-selection.md#wiring-the-view).
 
 ## Picker / ComboBox never opens inside a MAUI node card
 
@@ -120,7 +120,7 @@ Failures the repository has actually hit. Each entry names the symptom, the rule
 
 **Cause:** the pointer route still targets the component under the pointer while the gesture is active, and an adapter exit reported for a child boundary looks like the pointer leaving the surface.
 
-**Fix:** claim the route with `WorkflowInput.CapturePointer(owner, scope)` on the Alt press (including the press itself while it lands in the viewport), add a host hit-test blocker while `IsMarqueeActive`, release the capture on release/cancel/exit, and make adapter pointer-exit checks ignore transitions that remain inside the host bounds. See [node-selection.md](../practices/node-selection.md#gestures).
+**Fix:** claim the route with `WorkflowInput.CapturePointer(owner, scope)` on the Alt press (including the press itself while it lands in the viewport), add a host hit-test blocker while `IsMarqueeActive`, release the capture on release/cancel/exit, and make adapter pointer-exit checks ignore transitions that remain inside the host bounds. See [node-selection.md](../practices/node-selection.md#host-view-model-and-gestures).
 
 ## The group menu does not open over negative canvas coordinates on MAUI
 

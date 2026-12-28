@@ -176,7 +176,7 @@ Namespace `VeloxDev.DynamicTheme`.
 
 ## Tick
 
-`VeloxDev.TimeLine` provides `[Tickable]`, `InitializeTickable()`, the `Awake` / `Start` / `Update` / `LateUpdate` / `FixedUpdate` hooks, channels and `TickManager`. It is the general per-frame loop for a view concern, **not** the transition frame clock: animations are paced by the interpreter's `FramePacerCore`; do not drive both from one timer.
+`VeloxDev.TimeLine` provides `[Tick]`, `InitializeTick()`, the `Awake` / `Start` / `Update` / `LateUpdate` / `FixedUpdate` hooks, channels and `TickManager`. It is the general per-frame loop for a view concern, **not** the transition frame clock: animations are paced by the interpreter's `FramePacerCore`; do not drive both from one timer.
 
 ## Helper resolution
 
