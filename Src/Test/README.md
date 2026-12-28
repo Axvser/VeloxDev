@@ -122,6 +122,25 @@ dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Indu
 
 ---
 
+## 跑 Core 管线基准
+
+`VeloxDev.Core.Pipeline.Benchmarks` 直接量 Core 与 Core.WebAssembly 的热路径：时间、每次操作分配字节与 Gen0/1/2 收集次数，同时输出 Markdown 表与原始 JSON。它不依赖窗口，也不需要 BenchmarkDotNet 子构建。
+
+```bash
+# 以 Debug + 优化 IL 构建：BenchmarkDotNet 的校验器不参与，直接运行产物
+dotnet build Src/Test/Benchmarks/VeloxDev.Core.Pipeline.Benchmarks/VeloxDev.Core.Pipeline.Benchmarks.csproj \
+             -c Debug -p:Optimize=true
+
+./Src/Test/Benchmarks/VeloxDev.Core.Pipeline.Benchmarks/bin/Debug/net10.0/VeloxDev.Core.Pipeline.Benchmarks.exe \
+  --tag current --warmup 3 --iterations 5
+```
+
+- `--list` 列出场景；`--filter <子串>` 只跑匹配场景（按场景名或说明匹配）。
+- 场景覆盖：`Virtualize.*`（2400 节点 / 4680 连线网格的稳态、平移、画布预取、小地图请求）、`Frame.*` / `Formatter.*` / `Curve.*`（节点几何、连线几何与 SVG 路径格式化、LinkCurve 采样）、`LinkHitTest.Visible`（发布曲线后的空间索引命中）、`Wasm32.*`（`WebSurfaceSession` 同步不变/拖动单节点/建帧/拖动同步加建帧）。
+- 列含义：`Time ns/op` 越小越好；`Alloc B/op` 是稳态每操作分配；`Gen0/1/2 /1k` 是每千次操作触发的 GC 次数。分配列不受 JIT 预热影响，适合做前后对比；时间列只在同一台机器同一次会话内比较。
+- 测量前强制 GC 并预热，每次操作在单线程同步执行；报告写到 benchmark 程序集旁的 `benchmark-output/pipeline-<tag>.md` 与 `.json`，不落在源码树中。
+- 理论零分配场景（`Virtualize.Steady`、`LinkHitTest.Visible`、`Surface.ScrollerWheel`、`Wasm32.SyncUnchanged/SyncDragNode`）的 `Alloc B/op` 应保持在个位数到百字节量级；剩余分配按输出对象（`WorkflowSurfaceFrame` 的几何对象与最终 SVG 字符串）解释，改动时用 `--tag before/after` 对比。
+
 ## 跑有头视图管线基准
 
 `VeloxDev.Adapters.Benchmarks` 另外带一个**有头**（真实窗口）的视图管线基准，不走 BenchmarkDotNet。宿主无关的选项、合成场景、报告和运行循环在 `VeloxDev.Adapters.Benchmarks.Headed`；各平台只实现 `IHeadedBenchmarkHost`。

@@ -221,6 +221,7 @@
     <Project Path="Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.MAUI/VeloxDev.Adapters.Benchmarks.MAUI.csproj" />
     <Project Path="Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.Razor/VeloxDev.Adapters.Benchmarks.Razor.csproj" />
     <Project Path="Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.WinUI/VeloxDev.Adapters.Benchmarks.WinUI.csproj" />
+    <Project Path="Src/Test/Benchmarks/VeloxDev.Core.Pipeline.Benchmarks/VeloxDev.Core.Pipeline.Benchmarks.csproj" />
     <Project Path="Src/Test/Benchmarks/VeloxDev.Maui.Benchmarks/VeloxDev.Maui.Benchmarks.csproj" />
     <Project Path="Src/Test/Benchmarks/VeloxDev.Serialization.Benchmarks/VeloxDev.Serialization.Benchmarks.csproj" />
   </Folder>

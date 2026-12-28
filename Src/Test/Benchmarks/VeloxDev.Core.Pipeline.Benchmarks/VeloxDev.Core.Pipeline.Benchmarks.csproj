@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<OutputType>Exe</OutputType>
+		<TargetFramework>net10.0</TargetFramework>
+		<LangVersion>latest</LangVersion>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<!-- 不进任何包，也不该被 dotnet test 发现：这个项目的产物是时间、分配与 GC 报表。 -->
+		<IsPackable>false</IsPackable>
+		<NoWarn>$(NoWarn);CS1591</NoWarn>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\..\..\Core\VeloxDev.Core\VeloxDev.Core.csproj" />
+		<ProjectReference Include="..\..\..\Core\VeloxDev.Core.WebAssembly\VeloxDev.Core.WebAssembly.csproj" />
+	</ItemGroup>
+
+</Project>
