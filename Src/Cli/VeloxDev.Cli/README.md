@@ -20,7 +20,7 @@ dotnet tool update --global VeloxDev.Cli
 veloxdev --version
 ```
 
-Installation requires the .NET 10+ SDK. The CLI is a framework-dependent `net10.0` tool and rolls forward to newer runtimes. On Unix, add `~/.dotnet/tools` to `PATH` if it is not already there.
+Installation requires the .NET 10+ SDK. The CLI is a framework-dependent `net10.0` tool and rolls forward to newer runtimes.
 
 ## Version check
 
@@ -49,13 +49,13 @@ veloxdev skills install --dest ~/.claude/skills
 veloxdev skills check   --dest ~/.claude/skills
 ```
 
-`skills` discovers the skills tree from the GitHub API, downloads each `<skill>/SKILL.md` directory, and keeps a
-`.veloxdev-skills.json` manifest so a later run updates, adds and removes only files it manages. `--dry-run`
-compares without writing; `--check` exits `1` when changes are pending; `--json` returns the same report as
-`fetch_skills.py`; `--no-clean` keeps stale managed files. The default destination is
-`~/.veloxdev/skills`; `--repo`, `--ref` and `--subdir` select another tree. Set `GITHUB_TOKEN` for a private
-repository or a higher GitHub API rate limit. Writes are atomic and path-checked; skills are never embedded in
-the CLI package.
+`skills` installs the skills bundled in this CLI package without touching the network, and keeps a
+`.veloxdev-skills.json` manifest so a later run updates, adds and removes only files it manages. `--repo`,
+`--ref` or `--subdir` fetch from GitHub instead; set `GITHUB_TOKEN` for a private repository or a higher GitHub
+API rate limit. `--dry-run` compares without writing; `--check` exits `1` when changes are pending; `--json`
+returns the same report as `fetch_skills.py`; `--no-clean` keeps stale managed files. The default destination
+is `~/.veloxdev/skills`. Writes are atomic and path-checked. New skills arrive with
+`dotnet tool update --global VeloxDev.Cli`.
 
 ## Templates
 

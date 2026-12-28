@@ -57,6 +57,11 @@
 		<InternalsVisibleTo Include="VeloxDev.Cli.Test" />
 	</ItemGroup>
 
+	<!-- skills 随工具包一起由 NuGet 分发；`veloxdev skills install` 默认读这些嵌入资源，不访问 GitHub。 -->
+	<ItemGroup>
+		<EmbeddedResource Include="..\..\..\skills\**\*" LogicalName="VeloxDev.Cli.Skills/%(RecursiveDir)%(Filename)%(Extension)" Visible="false" />
+	</ItemGroup>
+
 	<ItemGroup>
 		<None Include="README.md" Pack="true" PackagePath="\" />
 		<None Include="..\..\..\Assets\veloxdev-logo.png" Pack="true" PackagePath="\" Visible="false" />

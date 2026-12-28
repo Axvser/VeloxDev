@@ -42,7 +42,7 @@ veloxdev mcp --workspace C:/work
 5. **`source/` 永不加载。** 打开任务复制到 `runtime/<openId>/`；worker 只从快照加载。关闭/崩溃后快照可删。
 6. **持久化只走 `SaveArchive(taskId)`。** 编辑在 worker 内存里；关闭、淘汰、崩溃的保存语义由 `CloseTask(save)` 决定。
 7. **任务 manifest 的 `allowExecution` / `allowedCommands` 会合入 worker 会话，但不能越过 host 工具面。** `WorkflowSession` 计算 `execution = executionEnabled ?? (options.AllowExecution || archive.ManifestAllowsExecution)`，`allowedCommands = options.AllowedCommands ∪ archive.ManifestAllowedCommands`。路由器模板会话建在空任务/无 manifest 上，只带 `WorkerHostArguments`；manifest 声明更多能力时 worker 的工具面哈希与路由器不一致，`TaskRegistry.EnsureClientAsync` 按 `surfaceHash` 拒绝该任务。
-8. **`update`、`skills` 与 `templates` 不在 MCP 工具面。** 三者只由终端命令触发：`update`/`templates` 读 NuGet V3，`skills` 读 GitHub；它们都不经过路由器，也不改变 surface hash。
+8. **`update`、`skills` 与 `templates` 不在 MCP 工具面。** 三者只由终端命令触发：`update`/`templates` 读 NuGet V3，`skills` 默认读随 CLI 程序集嵌入的资源、显式 `--repo`/`--ref`/`--subdir` 才读 GitHub；它们都不经过路由器，也不改变 surface hash。
 9. **模板由 `dotnet new` 安装。** `templates` 只负责查 NuGet、扫描 hive、识别本地挂载并拼装 `dotnet new install/uninstall`；不直接下载或解包 nupkg。
 10. **鉴权主体只经 `CliPrincipalContext` 传递。** HTTP 认证中间件写入 `AsyncLocal` 与 `HttpContext.Items[HttpHosting.PrincipalItemKey]`；stdio 与离线 CLI 回落为 `CliPrincipal.Local`（全部作用域）。工具包装在转发前同时检查作用域与任务属主。
 11. **任务属主是软边界。** `TaskMetadata.Owner` 记录创建者主体；无 `admin` 的主体只能看到和修改自己的任务（`TaskSummary.Owner` 与 `TaskResources` 同步过滤）。workspace 文件系统仍是单一信任域。
@@ -64,5 +64,5 @@ veloxdev mcp --workspace C:/work
 | 参数解析 | `TaskRuntimeOptions.cs`、`HostConfig.cs`、`TaskCli.cs` |
 | 一次性执行/预检 | `TaskCli.RunTaskAsync`、`TaskDoctor.cs` |
 | 版本列表/更新检查 | `UpdateCommand.cs`、`CliVersion.cs` |
-| skills 安装/更新 | `SkillsCommand.cs`、`GitHubSkillsClient.cs`、`SkillsInstaller.cs` |
+| skills 安装/更新 | `SkillsCommand.cs`、`SkillsInstaller.cs`、`BundledSkills.cs`、`GitHubSkillsClient.cs` |
 | 模板列表/安装/清理 | `TemplatesCommand.cs`、`TemplateHive.cs`、`DotnetNewRunner.cs`、`TemplatePackages.cs`、`NuGetPackageClient.cs` |

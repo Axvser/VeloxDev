@@ -4,21 +4,21 @@ using System.Text.RegularExpressions;
 
 namespace VeloxDev.Cli;
 
-// GitHub 只负责取字节；这里负责 manifest、计划、原子落盘与清理。
+// 字节来源是内嵌资源或 GitHub；这里负责 manifest、计划、原子落盘与清理。
 internal sealed class SkillsInstaller
 {
     internal const string ManifestName = ".veloxdev-skills.json";
     private const int ManifestSchema = 1;
     private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
 
-    private readonly GitHubSkillsClient _client;
+    private readonly GitHubSkillsClient? _client;
     private readonly SkillsOptions _options;
     private readonly string _repo;
     private readonly string _subdir;
     private readonly string _destination;
     private readonly List<string> _warnings = [];
 
-    public SkillsInstaller(GitHubSkillsClient client, SkillsOptions options)
+    public SkillsInstaller(GitHubSkillsClient? client, SkillsOptions options)
     {
         _client = client;
         _options = options;
@@ -35,46 +35,29 @@ internal sealed class SkillsInstaller
             throw new SkillsException("usage", "--timeout must be positive");
 
         var old = LoadManifest(_destination);
-        var (reference, isPrivate, warning) = await _client
-            .ResolveRefAsync(_repo, _options.Ref, cancellationToken).ConfigureAwait(false);
-        if (warning is not null) _warnings.Add(warning);
 
-        string source = "tree";
+        string reference;
+        string source;
         string? tree = null;
         string? commit = null;
         Dictionary<string, byte[]> files;
         List<string> skills;
-        try
+        if (_options.UsesGitHub)
         {
-            var listing = await _client.ListTreeAsync(_repo, reference, _subdir, cancellationToken)
+            var client = _client ?? throw new SkillsException("usage", "GitHub source requires an HTTP client");
+            (reference, source, tree, commit, files, skills) = await FetchGitHubAsync(client, cancellationToken)
                 .ConfigureAwait(false);
-            tree = listing.TreeSha;
-            var selected = SelectSkillFiles(listing.Paths);
-            skills = selected.Skills;
-            files = await _client.DownloadFilesAsync(
-                _repo, reference, _subdir, selected.Files, isPrivate, cancellationToken).ConfigureAwait(false);
         }
-        catch (SkillsException ex) when (ex.Kind != "validation")
+        else
         {
-            _warnings.Add($"github tree unavailable ({ex.Message}); using the repository tarball");
-            source = "tarball";
-            try
-            {
-                var fallback = await _client.FetchViaTarballAsync(_repo, reference, _subdir, cancellationToken)
-                    .ConfigureAwait(false);
-                files = fallback.Files;
-                commit = fallback.Commit ?? await _client.ResolveCommitAsync(_repo, reference, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (SkillsException fallbackEx)
-            {
-                var hint = _client.Token is null ? " (private repositories need GITHUB_TOKEN)" : string.Empty;
-                throw new SkillsException(fallbackEx.Kind, fallbackEx.Message + hint);
-            }
-
-            var selected = SelectSkillFiles(files.Keys.OrderBy(path => path, StringComparer.Ordinal).ToList());
+            // 内嵌来源以 CLI 包版本作为 ref；tree/commit 留空，manifest 首跑会改写一次。
+            reference = CliVersion.Numeric;
+            source = "embedded";
+            var bundled = BundledSkills.Load();
+            var selected = SelectSkillFiles(bundled.Keys
+                .OrderBy(path => path, StringComparer.Ordinal).ToList());
             skills = selected.Skills;
-            files = selected.Files.ToDictionary(path => path, path => files[path], StringComparer.Ordinal);
+            files = selected.Files.ToDictionary(path => path, path => bundled[path], StringComparer.Ordinal);
         }
 
         var plan = BuildPlan(_destination, files, old, reference, tree, commit);
@@ -98,6 +81,55 @@ internal sealed class SkillsInstaller
             plan.ManifestChanged,
             !plan.HasPending,
             _warnings);
+    }
+
+    private async Task<(string Reference, string Source, string? Tree, string? Commit,
+        Dictionary<string, byte[]> Files, List<string> Skills)> FetchGitHubAsync(
+        GitHubSkillsClient client, CancellationToken cancellationToken)
+    {
+        var (reference, isPrivate, warning) = await client
+            .ResolveRefAsync(_repo, _options.Ref, cancellationToken).ConfigureAwait(false);
+        if (warning is not null) _warnings.Add(warning);
+
+        var source = "tree";
+        string? tree = null;
+        string? commit = null;
+        Dictionary<string, byte[]> files;
+        List<string> skills;
+        try
+        {
+            var listing = await client.ListTreeAsync(_repo, reference, _subdir, cancellationToken)
+                .ConfigureAwait(false);
+            tree = listing.TreeSha;
+            var selected = SelectSkillFiles(listing.Paths);
+            skills = selected.Skills;
+            files = await client.DownloadFilesAsync(
+                _repo, reference, _subdir, selected.Files, isPrivate, cancellationToken).ConfigureAwait(false);
+        }
+        catch (SkillsException ex) when (ex.Kind != "validation")
+        {
+            _warnings.Add($"github tree unavailable ({ex.Message}); using the repository tarball");
+            source = "tarball";
+            try
+            {
+                var fallback = await client.FetchViaTarballAsync(_repo, reference, _subdir, cancellationToken)
+                    .ConfigureAwait(false);
+                files = fallback.Files;
+                commit = fallback.Commit ?? await client.ResolveCommitAsync(_repo, reference, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (SkillsException fallbackEx)
+            {
+                var hint = client.Token is null ? " (private repositories need GITHUB_TOKEN)" : string.Empty;
+                throw new SkillsException(fallbackEx.Kind, fallbackEx.Message + hint);
+            }
+
+            var selected = SelectSkillFiles(files.Keys.OrderBy(path => path, StringComparer.Ordinal).ToList());
+            skills = selected.Skills;
+            files = selected.Files.ToDictionary(path => path, path => files[path], StringComparer.Ordinal);
+        }
+
+        return (reference, source, tree, commit, files, skills);
     }
 
     // 只认 <skill>/SKILL.md 这一层；更深或更浅的 SKILL.md 都不算独立技能。

@@ -31,12 +31,12 @@ internal static class SkillsCommand
 
         try
         {
-            using var handler = new SocketsHttpHandler();
-            using var http = new HttpClient(handler);
-            var client = new GitHubSkillsClient(
-                http,
-                Environment.GetEnvironmentVariable("GITHUB_TOKEN"),
-                options.Timeout);
+            // 内嵌安装不碰网络，因此只有显式指定 GitHub 来源时才建 HttpClient。
+            using var handler = options.UsesGitHub ? new SocketsHttpHandler() : null;
+            using var http = handler is null ? null : new HttpClient(handler);
+            var client = http is null
+                ? null
+                : new GitHubSkillsClient(http, Environment.GetEnvironmentVariable("GITHUB_TOKEN"), options.Timeout);
             var installer = new SkillsInstaller(client, options);
             var result = await installer.RunAsync(cancellationToken).ConfigureAwait(false);
 
@@ -150,7 +150,7 @@ internal static class SkillsCommand
 internal sealed class SkillsOptions
 {
     public const string Usage = """
-        VeloxDev.Cli — install or update VeloxDev skills from GitHub without cloning.
+        VeloxDev.Cli — install or update the VeloxDev skills bundled with this CLI.
 
         Usage:
           veloxdev skills install --dest <dir> [options]
@@ -159,9 +159,9 @@ internal sealed class SkillsOptions
 
         Options:
           --dest <dir>         Skills root (default ~/.veloxdev/skills).
-          --repo <owner/name>  Repository (default Axvser/VeloxDev).
-          --ref <ref>          Branch, tag or commit (default: the repository's default branch).
-          --subdir <name>      Repository subdirectory (default: skills).
+          --repo <owner/name>  Fetch from GitHub instead of the bundled skills (default Axvser/VeloxDev).
+          --ref <ref>          Fetch a branch, tag or commit from GitHub instead of the bundled skills.
+          --subdir <name>      Fetch a repository subdirectory from GitHub instead of the bundled skills (default skills).
           --dry-run            Fetch and compare without writing.
           --check              Fetch and compare without writing; exit 1 when changes are pending.
           --json               Print one JSON object.
@@ -186,6 +186,9 @@ internal sealed class SkillsOptions
     public bool Help { get; private set; }
     public double Timeout { get; private set; } = 30;
 
+    // 显式给出仓库、分支或子目录才走 GitHub；否则读随 CLI 嵌入的 skills。
+    public bool UsesGitHub { get; private set; }
+
     public static SkillsOptions Parse(string[] args)
     {
         var options = new SkillsOptions();
@@ -205,12 +208,19 @@ internal sealed class SkillsOptions
             switch (args[index])
             {
                 case "--dest": options.Dest = Value(args, ref index); break;
-                case "--repo": options.Repo = Value(args, ref index); break;
+                case "--repo":
+                    options.Repo = Value(args, ref index);
+                    options.UsesGitHub = true;
+                    break;
                 case "--ref":
                     options.Ref = Value(args, ref index);
                     if (options.Ref.Length == 0) throw new CliUsageException("--ref cannot be empty.");
+                    options.UsesGitHub = true;
                     break;
-                case "--subdir": options.Subdir = Value(args, ref index); break;
+                case "--subdir":
+                    options.Subdir = Value(args, ref index);
+                    options.UsesGitHub = true;
+                    break;
                 case "--dry-run": options.DryRun = true; break;
                 case "--check": options.Check = true; break;
                 case "--json": options.Json = true; break;

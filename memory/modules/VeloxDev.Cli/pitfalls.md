@@ -76,3 +76,7 @@ worker 退出时 `TaskWorkerClient` 的读取可能抛 `IOException`；`TaskRegi
 
 `SecretFiles.EnsurePrivate`（`HttpSecurity.cs`）在非 Windows 上拒绝组/其他用户可读的 token/credentials 文件：strict 抛 `CliUsageException`（服务起不来），非 strict 只警告。测试写这类文件用 `CliTestProcess.WriteSecretFile` 设成 0600。`CliTestCertificates` 的测试证书在 macOS 不能用 `X509KeyStorageFlags.EphemeralKeySet`（`PlatformNotSupportedException`），按 OS 选标志（macOS 去掉该位）。
 macOS 的 `SslStream` 走 AppleCrypto/SecureTransport，最高 TLS 1.2；`TlsMinimumVersionRejectsOlderProtocols` 在 macOS `Assert.Inconclusive`。
+
+## 内嵌 skills 的换行要归一
+
+Windows 检出把 `skills/**` 写成 CRLF；`BundledSkills.NormalizeLineEndings` 在读取时归一为 LF。不归一的话，内嵌来源与 GitHub raw 来源逐字节不同，切换来源后 `skills check` 会把所有文件都判为已改。

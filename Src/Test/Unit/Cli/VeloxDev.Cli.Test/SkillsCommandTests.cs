@@ -126,6 +126,43 @@ public class SkillsCommandTests
     }
 
     [TestMethod]
+    public async Task BundledInstallRunsWithoutAnHttpClient()
+    {
+        var destination = NewDestination();
+        try
+        {
+            var options = SkillsOptions.Parse(["install", "--dest", destination]);
+            Assert.IsFalse(options.UsesGitHub);
+
+            var result = await new SkillsInstaller(null, options).RunAsync(CancellationToken.None);
+
+            Assert.AreEqual("embedded", result.Source);
+            Assert.IsTrue(result.Skills.Count > 0);
+            Assert.IsTrue(result.Files.Written.Count > 0);
+            foreach (var skill in result.Skills)
+                Assert.IsTrue(File.Exists(Path.Combine(destination, skill, "SKILL.md")));
+
+            var check = await new SkillsInstaller(
+                null, SkillsOptions.Parse(["check", "--dest", destination])).RunAsync(CancellationToken.None);
+            Assert.IsTrue(check.UpToDate);
+            Assert.AreEqual(0, check.Files.Written.Count);
+        }
+        finally
+        {
+            Delete(destination);
+        }
+    }
+
+    [TestMethod]
+    public void ExplicitRepositorySelectsGitHub()
+    {
+        Assert.IsTrue(SkillsOptions.Parse(["install", "--dest", "x", "--repo", "owner/repo"]).UsesGitHub);
+        Assert.IsTrue(SkillsOptions.Parse(["install", "--dest", "x", "--ref", "main"]).UsesGitHub);
+        Assert.IsTrue(SkillsOptions.Parse(["install", "--dest", "x", "--subdir", "skills"]).UsesGitHub);
+        Assert.IsFalse(SkillsOptions.Parse(["install", "--dest", "x"]).UsesGitHub);
+    }
+
+    [TestMethod]
     public void RejectsUnsafeRemotePaths()
     {
         var exception = Assert.ThrowsExactly<SkillsException>(() =>
