@@ -40,6 +40,19 @@
 - 共享 Demo 的 `NodeToolboxViewModel`（拖入预览）与 `NodeSelectionViewModel`（Alt 框选、选择组拖动）按约 60Hz 合并指针更新，松手刷新最后位置；逐 `PointerMoved` 改模型会每帧触发整体布局与整面重绘（WinForms Full Demo 单次约 35ms），高频指针下积压卡顿。
 - WinForms Demo 的 `NodeSelectionOverlay` 把选框/分组框画在 `PART_Canvas` 局部坐标里，缩放小于 100% 时坐标可落到 overlay `Bounds` 之外；必须用 `_drawnBounds` 记录已画矩形并 `InvalidateVisual(old ∪ new)`，否则旧选框笔画不会被清掉，显示成叠在一起的「异形」。
 
+## Core 管线基准与分配边界
+
+- 基准入口：`Src/Test/Benchmarks/VeloxDev.Core.Pipeline.Benchmarks`（Debug + `-p:Optimize=true` 直接跑 exe，输出时间/`B/op`/Gen0-2 的 `pipeline-<tag>.md|json`）；场景覆盖虚拟化、面帧与路径格式化、LinkCurve、链接命中、WASM 同步与建帧。
+- `WorkflowLinkPathFormatter` 用每线程字符缓冲 + `TryFormat`（旧 TFM 走 `ToString`），每条路径只分配最终字符串；`WorkflowSurfaceFrameBuilder.BuildLink` 不经 `LinkCurvePoints` 数组、不为 polyline 建临时 `LinkCurve`；`BuildNodes/BuildLinks` 预分配结果容量。
+- `VirtualizationPrefetchState` 的快照是值类型 + 锁，不分配对象；`Virtualize.Steady`、`LinkHitTest.Visible`、`Surface.ScrollerWheel` 稳态 `0 B/op`。平移/小地图请求的剩余分配来自 BCL `ObservableCollection` 变更事件参数（可见集每个进出项一份），不在 Core 查询路径上。
+- `WebSurfaceSession.Apply` 复用列表/集合、跳过未变布局与槽位/链接/可见集重建，节点/槽位几何原地写回；`WebLinkHelper.Curve` 在命中时按端点/节点几何/缩放惰性计算并缓存；`BuildFrame` 的节点与连线几何按同一键缓存，未变项复用对象与字符串。32 节点 / 31 连线同步（含单节点拖动）`0 B/op`，未变整帧 `800 B/op`（列表 + `WorkflowSurfaceFrame`），单节点拖动建帧 `9,908 B/op`（两条受影响连线的新几何与 SVG 字符串）。
+- 实测（16 逻辑核，Debug+Optimize）：`Frame.BuildLinks`（64 线）1,575,704 → 246,520 B/op、2.67 ms/call；`Frame.BuildLink` 23,216 → 3,272 B/op；`Formatter.PolylinePath`（128 点）25,736 → 4,144 B/op；`Frame.BuildNodes`（65 节点）6,904 → 5,288 B/op。余下的大头是输出对象与每条线的两条最终 SVG 路径字符串（128 点 polyline 本身约 4 KB），属于 API 返回值的理论底线；`Curve.BuildCubic` 仍为 3,224 B/op（三个采样数组 + `LinkCurve`）。
+
+## Full Demo soak 观测
+
+- 桌面 Full Demo 45s 真实输入 + `dotnet-counters`：GC 堆峰值 4.7–25.9 MB，GC 暂停 0.04–1.25 s/45s；WPF/Avalonia/WinForms/Jalium 私有字节在预热后持平或回落，MAUI 约 +20 MB 后趋平，无持续泄漏。空闲分配约 WPF 6.7 / Avalonia 3.0 / Jalium 5.0 / WinForms 0.2 MB/s；操作期约 WPF 20 / Avalonia 10 / Jalium 12 / WinForms 2.9 / WinUI 0.2 / MAUI 6.5 MB/s。WPF/Avalonia/Jalium 的主要空闲分配来自平台保留绘制 30fps 连线流光（关闭流光绘制后 WPF 约减半），不是 Core/虚拟化路径。
+- TS Full / Blazor Full CDP 60s 约 650 次真实输入：真实 DOM 节点分别稳定在 ~557 / ~1750；TS JS heap 2.6–4.9 MB、私有字节 326–405 MB；Blazor JS heap 3–16 MB 锯齿、堆总量 ~33 MB、私有字节 300–386 MB；无持续泄漏。
+
 ## 适配器特有点
 
 - WinForms：`WorkflowSlotLayoutBehavior` 的 `LayoutUpdated` 订阅必须随视图 dispose（`IVisualHostBehavior`）；相机复用 `Matrix`，world bounds 缓存后按 `Anchor`/`Size` O(1) 扩展；hover 用 realized-link registry + 编译属性访问；BrushSampler 用两只 owned brush 交替；`WorkflowEvents` 只挂有 sink 的视图且随 dispose 释放；HUD 用六条固定缓冲，只重写输入变化的行。
