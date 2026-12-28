@@ -369,15 +369,86 @@ public sealed class MinimapPipelineTests
 
         PointOnMinimap(tree.Nodes[2], context, rect, scene.Input);
         scene.Pipeline.PointerMoved();
-        Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[0]));
-        Assert.IsFalse(tree.GetHelper().VisibleItems.Contains(tree.Nodes[1]),
-            "the previous landing target is replaced by the new pointer position");
+        Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[1]),
+            "the current viewport after the first jump stays materialized while the next target is prefetched");
+        Assert.IsFalse(tree.GetHelper().VisibleItems.Contains(tree.Nodes[0]),
+            "the viewport before the previous jump is no longer a prefetch region");
         Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[2]));
 
         scene.Pipeline.PointerReleased();
+        Assert.IsFalse(tree.GetHelper().VisibleItems.Contains(tree.Nodes[0]));
+        Assert.IsFalse(tree.GetHelper().VisibleItems.Contains(tree.Nodes[1]));
+        Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[2]),
+            "releasing the pointer keeps the landing viewport and clears the union");
+    }
+
+    [TestMethod]
+    public void PointerPressCaptureFailureClearsPrefetchTargetAndDoesNotStartDrag()
+    {
+        var tree = CreateSparseTree();
+        tree.EnableMap(100d, tree.GetHelper().VisibleItems);
+        tree.SetVirtualizePrefetch(0d);
+        tree.Virtualize(new Viewport(0d, 0d, 800d, 600d));
+
+        using var scene = new Scene(tree);
+        scene.Input.CaptureSucceeds = false;
+        scene.Pipeline.Refresh();
+        PointOnMinimap(tree.Nodes[1], scene.Pipeline.DrawContext!, scene.Pipeline.MinimapRect, scene.Input);
+        scene.Input.IsPressed = true;
+
+        Assert.IsTrue(scene.Pipeline.PointerPressed());
+        Assert.IsFalse(scene.Pipeline.IsDragging);
+        Assert.AreEqual(1, scene.Input.CaptureCount);
+        Assert.AreEqual(0, scene.Input.ReleaseCount);
+        Assert.IsFalse(tree.GetHelper().VisibleItems.Contains(tree.Nodes[0]),
+            "the pre-press viewport is released immediately when capture fails");
+        Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[1]),
+            "the landing viewport stays materialized after the failed-capture jump");
+
+        scene.Pipeline.PointerMoved();
+        scene.Pipeline.PointerReleased();
+        Assert.AreEqual(0, scene.Input.ReleaseCount, "a press that never captured must not release a pointer later");
+        Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[1]));
+    }
+
+    [TestMethod]
+    public void PointerReleaseClearsPrefetchAgainstTheAppliedTargetWhenScrollOffsetLags()
+    {
+        var tree = CreateSparseTree();
+        tree.EnableMap(100d, tree.GetHelper().VisibleItems);
+        tree.SetVirtualizePrefetch(0d);
+        tree.Virtualize(new Viewport(0d, 0d, 800d, 600d));
+
+        using var scene = new Scene(tree);
+        scene.Viewport.MirrorAppliedOffset = false;
+        scene.Pipeline.Refresh();
+        PointOnMinimap(tree.Nodes[1], scene.Pipeline.DrawContext!, scene.Pipeline.MinimapRect, scene.Input);
+        scene.Input.IsPressed = true;
+
+        Assert.IsTrue(scene.Pipeline.PointerPressed());
         Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[0]));
-        Assert.IsFalse(tree.GetHelper().VisibleItems.Contains(tree.Nodes[2]),
-            "releasing the pointer clears the prefetch target");
+        Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[1]));
+
+        scene.Pipeline.PointerReleased();
+        Assert.IsFalse(tree.GetHelper().VisibleItems.Contains(tree.Nodes[0]),
+            "release must clear against the landing target even before the scroll host reports the new offset");
+        Assert.IsTrue(tree.GetHelper().VisibleItems.Contains(tree.Nodes[1]));
+    }
+
+    private static TreeDefaultViewModel CreateSparseTree()
+    {
+        var tree = new TreeDefaultViewModel();
+        foreach (var x in new[] { 0d, 3000d, 6000d })
+        {
+            tree.Nodes.Add(new NodeDefaultViewModel
+            {
+                Parent = tree,
+                Anchor = new Anchor(x, 0d, 0),
+                Size = new Size(40d, 40d),
+            });
+        }
+
+        return tree;
     }
 
     private static void PointOnMinimap(
@@ -546,8 +617,17 @@ public sealed class MinimapPipelineTests
         public double ScrollableWidth { get; set; } = 7200d;
         public double ScrollableHeight { get; set; } = 5400d;
         public List<(double X, double Y)> Applied { get; } = [];
+        public bool MirrorAppliedOffset { get; set; } = true;
 
-        public void ApplyScroll(double x, double y) => Applied.Add((x, y));
+        public void ApplyScroll(double x, double y)
+        {
+            Applied.Add((x, y));
+            if (MirrorAppliedOffset)
+            {
+                ScrollOffsetX = x;
+                ScrollOffsetY = y;
+            }
+        }
     }
 
     private sealed class FakeInput : IMinimapInputHost
@@ -558,12 +638,13 @@ public sealed class MinimapPipelineTests
         public WorkflowBounds ClampRect { get; set; }
         public int CaptureCount { get; private set; }
         public int ReleaseCount { get; private set; }
+        public bool CaptureSucceeds { get; set; } = true;
 
         public bool Capture()
         {
             CaptureCount++;
-            IsCaptured = true;
-            return true;
+            IsCaptured = CaptureSucceeds;
+            return CaptureSucceeds;
         }
 
         public void Release()

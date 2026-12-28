@@ -52,6 +52,7 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
     // 小地图拖拽期间把落点视口作为预取目标：每次指针移动更新目标并同步重算可见集，释放时清掉。
     private ITreeComponent? prefetchTree;
     private Viewport prefetchBaseViewport;
+    private Viewport prefetchTargetViewport;
     private bool hasPrefetchTarget;
     private bool disposed;
 
@@ -296,8 +297,14 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
 
         Refresh();
         NavigateTo(x, y);
+        if (!Input.Capture())
+        {
+            // 捕获失败仍已完成这次跳转，但不能把预取目标留给一个收不到释放事件的拖拽。
+            EndPrefetch();
+            return true;
+        }
+
         dragging = true;
-        Input.Capture();
         return true;
     }
 
@@ -632,10 +639,23 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         if (IsFinite(targetX) && IsFinite(targetY))
         {
             var targetViewport = new Viewport(targetX, targetY, baseViewport.Width, baseViewport.Height);
-            tree.RequestVirtualizePrefetch(baseViewport, targetViewport);
-            prefetchTree = tree;
-            prefetchBaseViewport = baseViewport;
-            hasPrefetchTarget = true;
+            if (targetViewport.Equals(baseViewport))
+            {
+                // 点在当前视口上不产生预取并集；同时清掉上一次遗留的落点目标。
+                if (hasPrefetchTarget)
+                {
+                    prefetchTargetViewport = baseViewport;
+                    EndPrefetch();
+                }
+            }
+            else
+            {
+                tree.RequestVirtualizePrefetch(baseViewport, targetViewport);
+                prefetchTree = tree;
+                prefetchBaseViewport = baseViewport;
+                prefetchTargetViewport = targetViewport;
+                hasPrefetchTarget = true;
+            }
         }
 
         Viewport.ApplyScroll(appliedX, appliedY);
@@ -692,9 +712,14 @@ public class MinimapPipelineCore<TSurface, TRenderer, TViewport, TInput>
         hasPrefetchTarget = false;
         var activeTree = prefetchTree;
         prefetchTree = null;
+        var landingViewport = prefetchTargetViewport.IsEmpty
+            ? CurrentPrefetchViewport()
+            : prefetchTargetViewport;
+        prefetchTargetViewport = default;
         if (activeTree is not null)
         {
-            activeTree.ClearVirtualizePrefetch(CurrentPrefetchViewport());
+            // 用最后一次写入的落点做清除基准：平台滚动偏移可能下一帧才提交，读 CurrentPrefetchViewport 会拿到旧值。
+            activeTree.ClearVirtualizePrefetch(landingViewport);
         }
     }
 
