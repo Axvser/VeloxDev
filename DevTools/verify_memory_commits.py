@@ -5,7 +5,8 @@ verify_memory_commits.py
 Gate memory edits before a push. Check every unpushed commit that touches
 memory/modules/ (and note changes under memory/specifications/):
 
-  - required files per module: architecture.md and extension.md;
+  - required files per module: architecture.md and extension.md, or a single
+    test-cases.md table for test modules (code under Src/Test/);
   - adapters/ carries the seven platform files;
   - no module index files, date-named files or non-markdown files;
   - density errors: explicit history, mechanical counts, CI artifacts;
@@ -521,6 +522,61 @@ def added_line_findings(
     return findings
 
 
+def discover_test_modules() -> set[str]:
+    """Module names whose code lives under Src/Test."""
+    assert REPO_ROOT is not None
+    names: set[str] = set()
+    test_root = REPO_ROOT / "Src" / "Test"
+    if not test_root.is_dir():
+        return names
+    for csproj in test_root.rglob("*.csproj"):
+        if "bin" in csproj.parts or "obj" in csproj.parts:
+            continue
+        names.add(csproj.stem)
+    for base in (test_root / "Functional", test_root / "Performance"):
+        if base.is_dir():
+            names.update(child.name for child in base.iterdir() if child.is_dir())
+    names.update(
+        child.name
+        for child in test_root.iterdir()
+        if child.is_dir() and child.name not in ("Functional", "Performance")
+    )
+    return names
+
+
+def check_test_case_table(path: str, findings: list[Finding], sha: str, subject: str) -> None:
+    """Validate the test-cases.md table on disk against the standard categories."""
+    assert REPO_ROOT is not None
+    try:
+        from find_test import CATEGORIES
+    except Exception:
+        return
+    file_path = REPO_ROOT / path
+    if not file_path.is_file():
+        return
+    lines = file_path.read_text(encoding="utf-8-sig").splitlines()
+    for number, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if not (stripped.startswith("|") and stripped.endswith("|")):
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if cells and cells[0] == "测试类别":
+            continue
+        if cells and set(cells) <= {"---", ":---", "---:", ":---:"}:
+            continue
+        if cells and cells[0] not in CATEGORIES:
+            findings.append(
+                Finding(
+                    sha,
+                    subject,
+                    path,
+                    number,
+                    "error",
+                    f"unknown test category {cells[0]!r}",
+                )
+            )
+
+
 def structural_findings(
     commits: list[MemoryCommit], all_tip_files: set[str]
 ) -> list[Finding]:
@@ -534,17 +590,19 @@ def structural_findings(
             module = path[len(MODULES_PREFIX):].split("/", 1)[0]
             module_commits.setdefault(module, []).append(commit)
 
+    test_modules = discover_test_modules()
     for module, touched in sorted(module_commits.items()):
         prefix = f"{MODULES_PREFIX}{module}/"
         module_files = [path for path in all_tip_files if path.startswith(prefix)]
         oldest = touched[0]
+        is_test_module = module in test_modules
 
         if not module_files:
             findings.append(
                 Finding(
                     oldest.sha,
                     oldest.subject,
-                    f"{prefix}architecture.md",
+                    f"{prefix}{'test-cases.md' if is_test_module else 'architecture.md'}",
                     None,
                     "review",
                     "module memory is empty or was deleted; confirm the module is gone",
@@ -552,7 +610,8 @@ def structural_findings(
             )
             continue
 
-        for required in ("architecture.md", "extension.md"):
+        required_files = ("test-cases.md",) if is_test_module else ("architecture.md", "extension.md")
+        for required in required_files:
             path = f"{prefix}{required}"
             if path not in module_files:
                 findings.append(
@@ -565,6 +624,21 @@ def structural_findings(
                         f"missing required file {path}",
                     )
                 )
+
+        if is_test_module:
+            for path in module_files:
+                if path != f"{prefix}test-cases.md":
+                    findings.append(
+                        Finding(
+                            oldest.sha,
+                            oldest.subject,
+                            path,
+                            None,
+                            "error",
+                            "test module memory holds only test-cases.md",
+                        )
+                    )
+            check_test_case_table(f"{prefix}test-cases.md", findings, oldest.sha, oldest.subject)
 
         adapter_prefix = f"{prefix}adapters/"
         adapter_files = [

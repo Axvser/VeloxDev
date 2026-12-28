@@ -1,7 +1,7 @@
 # VeloxDev.Extensions.Agent — Dashboard（宿主面板投影）
 
 > 代码：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Dashboard/`。
-> 测试：`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Dashboard/`。
+> 测试：`Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Dashboard/`。
 
 ---
 

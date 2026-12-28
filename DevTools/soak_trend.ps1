@@ -19,7 +19,7 @@ $env:VELOXDEV_SOAK_SAMPLE_SECONDS = $SampleSeconds.ToString([Globalization.Cultu
 $env:VELOXDEV_SOAK_SAMPLES = $samples
 
 Write-Host "==> soak ${DurationSeconds}s, sample every ${SampleSeconds}s"
-dotnet run --project (Join-Path $root 'Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj') `
+dotnet run --project (Join-Path $root 'Src/Test/Performance/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj') `
     -c Debug -- --filter "TestCategory=Soak"
 $testExit = $LASTEXITCODE
 

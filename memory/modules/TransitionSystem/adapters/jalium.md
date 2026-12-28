@@ -18,7 +18,7 @@
 | `Interpolator` | 静态构造注册采样器 + `CreateScheduler`（`Interpolator.cs`） |
 | `State` / `TransitionEffect` / `TransitionEffects` / `TransitionScheduler` | 与 WPF 同形的薄壳；差异集中在采样器面与 `Property` 重载面 |
 
-采样面（`Interpolator.cs` 的静态构造）：`Point`、`Rect`、`Thickness`、`CornerRadius`、`Size`、`Color`、`Brush`、`SolidColorBrush`、`Transform`、`Jalium.UI.Media.Media3D.Transform3D`。`Jalium.UI.Vector` 与 `Jalium.UI.Media.Media3D.Vector3D` 反射存在（后者在 `Src/Test/AutoTest/Samplers/JaliumEntries.cs` 顶部有 `using` 别名）但没有注册采样器，也没有对应文件 —— 这些类型的属性不可动画，是缺口而非平台限制。`Jalium.UI.Media.Media3D.Transform3D` 是一个聚合类型（WPF 的 `Point3D` + `Vector3D` 在这里合成一个），`Transform3DSampler.cs` 的 `RotateTransform3D` 轴守卫 + `Matrix3D` 回退为它服务。
+采样面（`Interpolator.cs` 的静态构造）：`Point`、`Rect`、`Thickness`、`CornerRadius`、`Size`、`Color`、`Brush`、`SolidColorBrush`、`Transform`、`Jalium.UI.Media.Media3D.Transform3D`。`Jalium.UI.Vector` 与 `Jalium.UI.Media.Media3D.Vector3D` 反射存在（后者在 `Src/Test/Functional/AutoTest/Samplers/JaliumEntries.cs` 顶部有 `using` 别名）但没有注册采样器，也没有对应文件 —— 这些类型的属性不可动画，是缺口而非平台限制。`Jalium.UI.Media.Media3D.Transform3D` 是一个聚合类型（WPF 的 `Point3D` + `Vector3D` 在这里合成一个），`Transform3DSampler.cs` 的 `RotateTransform3D` 轴守卫 + `Matrix3D` 回退为它服务。
 
 `Transition.cs` 有泛型 `Property<TValue>` 与一批手写重载（`Brush`、`Transform` 的 `ICollection`、`Transform3D`、`Point`、`Rect`、`Thickness`、`CornerRadius`、`Size`、`Color`、`int`、`double`、`float`）。手写重载里只有 `Property(Expression<Func<T, Transform?>>, ICollection<Transform>)` 有泛型表达不了的语义：单个 transform 直接赋值、不包 `TransformGroup`（理由见 `wpf.md`）。`decimal` 没有重载（泛型 `Property<TValue>` 仍能写，运行时静默跳过采样，见 `../extension.md` §二·2b）。
 
@@ -36,7 +36,7 @@
 - `Rect` 的位置（`x`/`y`）仍按原始 `t` 外推（`r1.X + (r2.X - r1.X) * t`），因为 `x`/`y` 可为负；`Size` 没有位置。
 - 缓动时间越界时如果不夹，整帧会抛 —— 这是过冲里唯一会抛的一格。
 
-**同族里只有这两个有这条限制**（同一轮 IL 检查）：`CornerRadius`、`Thickness`、`Point`、`Color` 的构造器都不抛 ⇒ 它们的采样器逐分量按原始 `t` 线性外推，没有 `BoundedProgress`（`Samplers/CornerRadiusSampler.cs`、`ThicknessSampler.cs`、`PointSampler.cs`）。`Src/Test/AutoTest/Samplers/JaliumEntries.cs` 里 `Rect`/`Size`/`Brush`/`Color` 判 `Saturate`，`CornerRadius`/`Point` 判 `Extrapolate`，与各文件注释一致。
+**同族里只有这两个有这条限制**（同一轮 IL 检查）：`CornerRadius`、`Thickness`、`Point`、`Color` 的构造器都不抛 ⇒ 它们的采样器逐分量按原始 `t` 线性外推，没有 `BoundedProgress`（`Samplers/CornerRadiusSampler.cs`、`ThicknessSampler.cs`、`PointSampler.cs`）。`Src/Test/Functional/AutoTest/Samplers/JaliumEntries.cs` 里 `Rect`/`Size`/`Brush`/`Color` 判 `Saturate`，`CornerRadius`/`Point` 判 `Extrapolate`，与各文件注释一致。
 
 ### 2.2 `Color` 的三通道在 0..255 停住，Alpha 自成一界
 
@@ -82,5 +82,5 @@
 3. **`BrushSampler` 的第三条路（复用 scratch `SolidColorBrush` 写 `Color`/`Opacity`）是兜底，不要优化回交叉淡出** —— 见 §二.3 的实测数字；`InterpolateColor` 同样用 `BoundedProgress(t, 0, 255)` + 饱和 `Channel()`。
 4. **`ColorSampler` 的 `BoundedProgress(t, 0, 255)` 与饱和 `Channel()` 成对出现**，删一个另一个就不够；`BrushSampler` 同款。
 5. **`TransformSampler` 有 `IsKnownTransform` 门禁**：只有名单上的变换走快路径，`CloneTransform` 对未知类型抛 `InvalidOperationException`（`Samplers/TransformSampler.cs`）；自定义 `Transform` 子类走矩阵路径（端点两帧仍写回调用方实例）。把类型加进名单必须同时补 `CloneTransform` 与 `MutateInPlace`。
-6. **测试表没有逃逸口。** Jalium 采样器全部能在纯数据进程造出端点（`Src/Test/AutoTest/Samplers/JaliumEntries.cs`），没有一条在 `Src/Test/AutoTest/Samplers/UnreachableSamplers.cs`；漏一行 `JaliumEntries.cs` 就是 `SamplerCoverageTests.EveryShippedSampler_IsAccountedFor` 红。`JaliumEntries.cs` 顶部用一长串 `using X = Jalium.UI...` 别名把类型钉死，因为七个适配器共享 `VeloxDev.Adapters.NativeSamplers` 命名空间与类名，而桌面 SDK 隐式 `using` 的 `System.Drawing`/`System.Windows.Media*` 在 `Point`/`Rect`/`Size`/`Thickness`/`CornerRadius`/`Color`/`Brush`/`Transform` 上大量同名；同时引用 Jalium 与别家的项目都要付这份成本。
+6. **测试表没有逃逸口。** Jalium 采样器全部能在纯数据进程造出端点（`Src/Test/Functional/AutoTest/Samplers/JaliumEntries.cs`），没有一条在 `Src/Test/Functional/AutoTest/Samplers/UnreachableSamplers.cs`；漏一行 `JaliumEntries.cs` 就是 `SamplerCoverageTests.EveryShippedSampler_IsAccountedFor` 红。`JaliumEntries.cs` 顶部用一长串 `using X = Jalium.UI...` 别名把类型钉死，因为七个适配器共享 `VeloxDev.Adapters.NativeSamplers` 命名空间与类名，而桌面 SDK 隐式 `using` 的 `System.Drawing`/`System.Windows.Media*` 在 `Point`/`Rect`/`Size`/`Thickness`/`CornerRadius`/`Color`/`Brush`/`Transform` 上大量同名；同时引用 Jalium 与别家的项目都要付这份成本。
 7. **`Transform3DSampler` 的 `RotateTransform3D` 分支有轴守卫 + `Matrix3D` 回退**（`Samplers/Transform3DSampler.cs`）。聚合类型的轴/角度形状与 WPF 不同，改三维插值时不要照搬 WPF 的 `LerpAngle` 形状。

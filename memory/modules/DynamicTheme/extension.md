@@ -28,7 +28,7 @@
 
 ### 1. 忘记调 `InitializeTheme()` ⇒ 对象对切换完全免疫
 
-`ThemeManager.Register` 的生产调用者是生成的 `InitializeTheme()`（字符串在 `Theme.cs` 生成体里；测试 `Src/Test/Unit/Core/VeloxDev.Core.Test/DynamicTheme/ThemeTransitionTests.cs` 的手写 `Subject` 直接调它）。`ThemeCache.RegisterType` 在生产路径同样只由生成的 `InitializeTheme` 懒注册调用（测试 `ThemeCacheIsolationTests` 直接调）。
+`ThemeManager.Register` 的生产调用者是生成的 `InitializeTheme()`（字符串在 `Theme.cs` 生成体里；测试 `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/DynamicTheme/ThemeTransitionTests.cs` 的手写 `Subject` 直接调它）。`ThemeCache.RegisterType` 在生产路径同样只由生成的 `InitializeTheme` 懒注册调用（测试 `ThemeCacheIsolationTests` 直接调）。
 
 **错的做法**：写了 `[ThemeConfig<...>]`、编译通过、属性也有值，但切换主题时 `activeThemes` 里没有它。
 

@@ -52,7 +52,7 @@
 
 **这张表的代价**：`Low` 只在 Normal 队列空的时候才跑；持续每帧干活的动画会把仍排 `Low` 的那些饿住（TransitionSystem 对可见性一无所知；每个动画还各占一个自己重装填的 `DispatcherQueueTimer`）。症状不是画错，而是延迟：节点/连线物化慢一拍、可见区域重算落后、新连线不出现 —— 「迟迟不出现」和「一直看不到」是同一个开关。**这条是推断，不是实测。**
 
-**L7 · WinRT 控件只能在有 XAML 运行时、且在 UI 线程上构造。** 小地图 ctor 里 `DispatcherQueue.GetForCurrentThread()?.CreateTimer()` 用 `?.` + `catch (COMException)` 兜住；在非 UI 线程构造就是永不重绘且不报错；在纯数据进程里构造则是类激活失败（同 TransitionSystem，见 `Src/Test/AutoTest/Samplers/UnreachableSamplers.cs` 里 MAUI `BindableObject` 那几条：`BrushSampler` / `ShadowSampler` / `TransformSampler`）。
+**L7 · WinRT 控件只能在有 XAML 运行时、且在 UI 线程上构造。** 小地图 ctor 里 `DispatcherQueue.GetForCurrentThread()?.CreateTimer()` 用 `?.` + `catch (COMException)` 兜住；在非 UI 线程构造就是永不重绘且不报错；在纯数据进程里构造则是类激活失败（同 TransitionSystem，见 `Src/Test/Functional/AutoTest/Samplers/UnreachableSamplers.cs` 里 MAUI `BindableObject` 那几条：`BrushSampler` / `ShadowSampler` / `TransformSampler`）。
 
 **L8 · 命中测试全走 `DataContext` 契约类型，只剩一个 WinUI 内部类型靠比名字符串。** `IsSurfaceBlankInteraction` 对节点/插槽用 `DataContext is INodeComponent or ISlotComponent`（`IsWorkflowNodeOrSlotVisual`），对连线视图用 `DataContext is ILinkComponent`（`IsWorkflowLinkVisual`）—— 都是契约类型，重命名演示视图类型不影响判定。唯一的字符串比较留给 `ScrollContentPresenter`（WinUI 内部类型，适配器引不到）：`string.Equals(x.GetType().Name, "ScrollContentPresenter", StringComparison.Ordinal)`。没有 `BezierCurveView`/`PolylineCurveView` 的类名兜底。路由 `Target` 也用同一套 DataContext 判定（`ResolveTarget`，见 L9）。
 

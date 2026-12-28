@@ -1,6 +1,6 @@
 # WorkflowSystem 自动布局（扇出规范化 + 分离投影）
 
-> 负责「节点自动布局」的管道：契约在 `Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Layout/`，实现在 `Src/Core/VeloxDev.Core/WorkflowSystem/Layout/`，测试在 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/Layout/`。
+> 负责「节点自动布局」的管道：契约在 `Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Layout/`，实现在 `Src/Core/VeloxDev.Core/WorkflowSystem/Layout/`，测试在 `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/Layout/`。
 > 实现两件事：**层级对齐**（`HierarchyAlignmentStage`：按最深父节点定层、扇出组、扇入合流点、单子边）与**坐标后的分离约束投影**（`TileSeparationStage`）。没有 Sugiyama 分层、没有层内排序、没有正交走线；管道与数据模型按可替换阶段立起来。
 
 ## 一、命名空间必须是 `VeloxDev.WorkflowSystem`，不能是 `.Layout`
@@ -134,4 +134,4 @@ WorkflowLayoutEx.Arrange(node, options)                 ← 从 Parent 找 tree 
 
 ## 九、测试锚点
 
-测试在 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/Layout/`；建树用 `TreeDefaultViewModel` + 三个默认 ViewModel（`LayoutTestKit`），不依赖适配器。布局回归的判别用例集中在 `LayoutPipelineTests`、`SeparationProjectionTests`、`RankedFanOutTests`、`LongEdgeLaneTests`、`ScopedLayoutTests`。
+测试在 `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/Layout/`；建树用 `TreeDefaultViewModel` + 三个默认 ViewModel（`LayoutTestKit`），不依赖适配器。布局回归的判别用例集中在 `LayoutPipelineTests`、`SeparationProjectionTests`、`RankedFanOutTests`、`LongEdgeLaneTests`、`ScopedLayoutTests`。

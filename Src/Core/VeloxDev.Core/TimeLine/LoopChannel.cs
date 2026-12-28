@@ -1510,11 +1510,12 @@ internal sealed class LoopChannel
         if (step <= TimeSpan.Zero) return 0d;
         if (_fixedSampler.PendingSteps > 0) return 0d;
 
+        // 与 FixedAccumulatorFraction 同源：都直接取采样器余数比例，避免经 TimeSpan 截断后两边出现 1e-8 级偏差。
+        var fraction = _fixedSampler.AccumulatorFraction;
+        if (fraction <= 0d) return 0d;
         var stepTicks = step.Ticks;
-        var elapsedTicks = stepTicks - _fixedSampler.TimeToNextStep.Ticks;
-        if (elapsedTicks <= 0) return 0d;
-        if (elapsedTicks >= stepTicks) return (stepTicks - 1) / (double)stepTicks;
-        return elapsedTicks / (double)stepTicks;
+        if (fraction >= 1d) return (stepTicks - 1) / (double)stepTicks;
+        return fraction;
     }
 
     #endregion

@@ -54,4 +54,4 @@
 - **泵的重投失败必须就地兜底**：`ViewBatchPump` 在低优先级让帧的重投被拒（调度器关闭）时同步跑完剩余批再复位，否则 `pending` 让池的 `scheduled` 旗标悬挂，剩余视图永远不物化。`ViewBatchPumpTests` 钉住「拒绝即内联」与复位后可再排。
 - **`ISlotPartVisibility` 是可选能力接口**：七家的 slot part 都实现它（Razor 的 `buildSlotMeasurementBatch` 按 DOM 计算 `isVisible/isMeasured` 并送入 `SlotMeasurementBatch`）；未实现该接口的部件按可见处理。认证规则见 §二。
 - **`CountSlots` 只数「找没找到」**（命名端口看 `FindName`、枚举项看已实例化的容器），不看 `IsMeasured`；`IsMeasured` 由 `MeasureParts` 单独用于认证。
-- **测试锚点**：`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/WorkflowLayoutBatchTests.cs`（合并、指纹、认证、投递失败、执行中再请求、空趟不锁死）、`SlotLayoutPipelineCoreTests.cs`（未实例化必须重试、稳态不空转）与 `ViewBatchPumpTests.cs`（重投拒绝内联、复位）；七家无头套件的 `SlotLayout*` / `SurfaceContract*` 用例验证锚点能写回。
+- **测试锚点**：`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/WorkflowLayoutBatchTests.cs`（合并、指纹、认证、投递失败、执行中再请求、空趟不锁死）、`SlotLayoutPipelineCoreTests.cs`（未实例化必须重试、稳态不空转）与 `ViewBatchPumpTests.cs`（重投拒绝内联、复位）；七家无头套件的 `SlotLayout*` / `SurfaceContract*` 用例验证锚点能写回。

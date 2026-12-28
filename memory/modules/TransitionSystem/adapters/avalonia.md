@@ -84,6 +84,6 @@ Input -1 · Default 0 · Loaded 1 · UiThreadRender 2 · AfterRender 3 · Render
 
 4. **`netstandard2.0` 的 `#if` 决定声明面。** `Transition.cs` 里 `System.Numerics` 那几个重载在 `#if !NETSTANDARD2_0` 区（§二.4）；调试「某个重载找不到」先确认 TFM。
 
-5. **测试用程序集限定反射取采样器。** `Src/Test/AutoTest/Samplers/AvaloniaEntries.cs` 用 `SamplerAssembly.GetType("VeloxDev.Adapters.NativeSamplers." + name)`，因为 WPF/WinUI/Jalium 把同名采样器放在 `VeloxDev.Adapters.NativeSamplers`，直接写类型名会 CS0433。Avalonia 没有任何采样器在 `UnreachableSamplers.cs`（该表只有 WinUI 与 MAUI 条目），全部能在纯数据进程里构造。
+5. **测试用程序集限定反射取采样器。** `Src/Test/Functional/AutoTest/Samplers/AvaloniaEntries.cs` 用 `SamplerAssembly.GetType("VeloxDev.Adapters.NativeSamplers." + name)`，因为 WPF/WinUI/Jalium 把同名采样器放在 `VeloxDev.Adapters.NativeSamplers`，直接写类型名会 CS0433。Avalonia 没有任何采样器在 `UnreachableSamplers.cs`（该表只有 WinUI 与 MAUI 条目），全部能在纯数据进程里构造。
 
 6. **采样器里只有 `TransformSampler` 有类型名单硬编码，也只有它会抛**（§四.2）。`decimal` 的静默跳过是六家共有的缺口，见 `../extension.md` §二·2b。

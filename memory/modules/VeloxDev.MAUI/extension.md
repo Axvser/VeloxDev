@@ -45,7 +45,7 @@
 
 **为什么不能反过来改键**：`RegisterInterpolator` 是 `AddOrUpdate`、last-writer-wins（Core `InterpolatorCore.RegisterInterpolator`），把键写成 `typeof(System.Drawing.RectangleF)` 会顶掉 Core 的 `RectangleFSampler` —— 一个适配器版本静默替换 Core 的实现。同名不冲突（注册键就是 `Type`），同一个 `Type` 才冲突。
 
-**同形状的错**（注册键的 `Type` 与采样器解箱的类型不是同一个）：`dotnet build` 不报错，但 `Src/Test/AutoTest/Samplers/SamplerKeyTests.cs` 会把本家 `Interpolator` 的静态构造真跑起来，再拿真实注册表问「条目声明的类型解析到谁」，与条目写的采样器逐字比（`EveryEntry_ValueTypeResolvesToTheSamplerItNames`）。依据是条目里的 `ValueType` 字段（= 属性的声明类型，也就是注册键），由 `EntryFactory.Create` / 各家 `Entry(...)` 从 `property.PropertyType` 自动填。
+**同形状的错**（注册键的 `Type` 与采样器解箱的类型不是同一个）：`dotnet build` 不报错，但 `Src/Test/Functional/AutoTest/Samplers/SamplerKeyTests.cs` 会把本家 `Interpolator` 的静态构造真跑起来，再拿真实注册表问「条目声明的类型解析到谁」，与条目写的采样器逐字比（`EveryEntry_ValueTypeResolvesToTheSamplerItNames`）。依据是条目里的 `ValueType` 字段（= 属性的声明类型，也就是注册键），由 `EntryFactory.Create` / 各家 `Entry(...)` 从 `property.PropertyType` 自动填。
 
 完整后果链在 `architecture.md` §五·1。
 
@@ -72,7 +72,7 @@
 1. 那些文件靠命名空间嵌套白拿 Core 类型（`architecture.md` §1.1）。挪走会一次性打断对 `ITreeComponent`、`Viewport`、`WorkflowSurfaceMath` 的全部引用，报错是一整串「找不到类型」。
 2. 宿主的 XAML `assembly=VeloxDev.MAUI` 与这个命名空间是一对约定，七家共享。只改一家 = 七家不同形。
 
-**官方做法**：CS0433 是已知代价，用别名/反射绕（`Src/Test/AutoTest/Samplers/MauiEntries.cs` 的 `Entry<TValue>`）。
+**官方做法**：CS0433 是已知代价，用别名/反射绕（`Src/Test/Functional/AutoTest/Samplers/MauiEntries.cs` 的 `Entry<TValue>`）。
 
 ### 2.7 「给 `WorkflowNodeDragBehavior` 补一个 `PointerGestureRecognizer`」
 
@@ -95,8 +95,8 @@
 1. **写采样器**：`TransitionSystem/Samplers/XxxSampler.cs`，照 `PointFSampler.cs` 的形状 —— `NormalizeStart`/`NormalizeEnd` 原样返回，`InsertFrame` 里解**MAUI**的类型。值类型是引用型或带内部结构时，草稿放 `ref object? working`（`ShadowSampler.cs` 的复用形状），不要把状态挂到采样器字段上（注册表是进程级的）。
 2. **注册**：`TransitionSystem/Interpolator.cs` 的静态构造加一行。**这一步只核「键的类型 == 采样器里解的类型」** —— 本文件没有 `using System.Drawing`，短名取 MAUI 那一侧；要用 `System.Drawing` 的类型就逐字全限定（见 §2.1、`architecture.md` §五·1）。
 3. **（可选）表达式重载**：需要 `anim.Property(x => x.Xxx, value)` 有编译期类型约束时，在 `TransitionSystem/Transition.cs` 加一段；不需要就靠泛型 `Property<TValue>` 兜底。除 `Transform` 外，体都是「`state.SetValue` + 可选 `state.SetOptions`」两行。
-4. **验收登记**：`Src/Test/AutoTest/Samplers/MauiEntries.cs` 里按 `Entry<TValue>(...)` 形状补一条闭式解，并在私有 `Target` 类上补一条同类型属性。不登记会红：`SamplerCoverageTests.EveryShippedSampler_IsAccountedFor` 反射产品程序集里所有 `ISampler` 类，要求每个都在 `SamplerRegistry.Entries` 或 `UnreachableSamplers.All` 里。
-5. **驱动不起来的**（端点值要真 MAUI 运行时）：登记到 `Samplers/UnreachableSamplers.cs`（`SamplerType` + `RepresentativeValue` + `Reason` 的形状），再到 `Src/Test/AutoTest/Conformance/MauiConformance.cs` 补一条。这条名册是可证伪的：`EveryUnreachableSampler_NeedsAValueThatCannotBeBuiltHere` 会真去造那个值，造得出来测试就失败。
+4. **验收登记**：`Src/Test/Functional/AutoTest/Samplers/MauiEntries.cs` 里按 `Entry<TValue>(...)` 形状补一条闭式解，并在私有 `Target` 类上补一条同类型属性。不登记会红：`SamplerCoverageTests.EveryShippedSampler_IsAccountedFor` 反射产品程序集里所有 `ISampler` 类，要求每个都在 `SamplerRegistry.Entries` 或 `UnreachableSamplers.All` 里。
+5. **驱动不起来的**（端点值要真 MAUI 运行时）：登记到 `Samplers/UnreachableSamplers.cs`（`SamplerType` + `RepresentativeValue` + `Reason` 的形状），再到 `Src/Test/Functional/AutoTest/Conformance/MauiConformance.cs` 补一条。这条名册是可证伪的：`EveryUnreachableSampler_NeedsAValueThatCannotBeBuiltHere` 会真去造那个值，造得出来测试就失败。
 6. **只在 MAUI 有的类型**（`PointF`/`SizeF`/`RectF`/`Shadow` 这一族）：只有本家要加这几步，别家不动。判据是键的类型，不是类名。
 
 ### 3.2 新增一个附着行为
@@ -129,7 +129,7 @@
 
 1. **改任何一个公开类型名**（`ViewPool`、`ViewSourcePipeline`、`ViewFactory`、`ViewContainer`、`WorkflowSurfaceBehavior`、`WorkflowMinimapOverlay`、`WorkflowLinkOverlay`、`WorkflowSlotLayoutBehavior`、`WorkflowNodeDragBehavior`、`WorkflowSlotConnectionBehavior`、`WorkflowEvents`）→ 七家各有一份同名类型，同在一个命名空间（`architecture.md` §1.2）。漏改的症状只在「同时引用两家」的项目里出现（CS0433）。至少检查：`Src/Templates/VeloxDev.MAUI.Templates/working/content/` 下带 `assembly=VeloxDev.MAUI` 的 XAML、`Examples/Workflow/MAUI*/` 的 XAML、`skills/veloxdev-create-workflow/references/practices/gui/maui.md`。
 2. **改公开附着属性名** → 同上：模板包（各模板）、MAUI workflow demo 的 XAML、`ViewPool` 的 `ItemsSource`/`TemplateSelector` 用法，以及其它六家的同名属性。
-3. **加/删一个采样器类** → `Src/Test/AutoTest/Samplers/MauiEntries.cs`（闭式解）或 `UnreachableSamplers.cs`（造不出端点值）+ `Conformance/MauiConformance.cs`（真 app 侧）。覆盖率测试读产品程序集里的 `ISampler` 类型集合，新类不被登记就一定红；登记表按类名取类型（`MauiEntries.Entry<TValue>` 的程序集限定反射）。
+3. **加/删一个采样器类** → `Src/Test/Functional/AutoTest/Samplers/MauiEntries.cs`（闭式解）或 `UnreachableSamplers.cs`（造不出端点值）+ `Conformance/MauiConformance.cs`（真 app 侧）。覆盖率测试读产品程序集里的 `ISampler` 类型集合，新类不被登记就一定红；登记表按类名取类型（`MauiEntries.Entry<TValue>` 的程序集限定反射）。
 4. **动 `#if WINDOWS`** → 本家有两个 TFM（中立 + windows），多处分支会编出两份不同的实现；而 Trimmed demo 的 Windows TFM 是条件的（`Examples/Workflow/MAUI Trimmed/Demo/Demo.csproj` 的 `IsOSPlatform('windows')`），非 Windows 机器上这些分支根本不参与编译。改完至少在一台 Windows 上编一次。
 5. **动 `MauiVersion` 或 Windows TFM 的下限** → 决定「`#if WINDOWS` 的代码能不能编进库」，且必须等于工作负载的 `$(MauiVersion)`：低于它时消费 app 的 `pri.resfiles` 同时列出两个版本的 `Microsoft.Maui.pri`，报 `PRI175` / `PRI277`。`Microsoft.WindowsAppSDK` 要取消费 app 里 MAUI 要求的那个版本，低于它报 NU1605。
 6. **不需要联动的**：生成器/分析器（本项目不引用它，`VeloxDev.MAUI.csproj` 的引用项）；`Docs/`（那套文档站点不在本仓库）。

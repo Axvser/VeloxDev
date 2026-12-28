@@ -166,7 +166,7 @@ context.RegisterSourceOutput(
 
 **多形参走 arity 族**（`Src/Core/VeloxDev.Core/MVVM/CommandArities.cs`）：调用方传实参，打包成元组藏在 facade 之后，公开面保持无元组。多形参、无返回值时只能包一层 `async` lambda 从结果入口走（arity 族没有无返回体的公开入口）。
 
-**强转是运行期的**：传错类型变成一次 `Failed` 执行，`Exception` 是 `InvalidCastException`。强类型属性派生自非强类型 `IVeloxCommand`，基接口的 `object?` 重载始终可达。`ATypedParameterOfTheWrongType_FailsTheExecutionInsteadOfSilentlyDoingNothing`（`Src/Test/Unit/Core/VeloxDev.Core.Test/MVVM/CommandSignatureTests.cs`）钉住这个代价。
+**强转是运行期的**：传错类型变成一次 `Failed` 执行，`Exception` 是 `InvalidCastException`。强类型属性派生自非强类型 `IVeloxCommand`，基接口的 `object?` 重载始终可达。`ATypedParameterOfTheWrongType_FailsTheExecutionInsteadOfSilentlyDoingNothing`（`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/MVVM/CommandSignatureTests.cs`）钉住这个代价。
 
 **thunk 的形参个数同时决定绑到哪个构造入口**（下表是非强类型那一路的 ValueTask thunk；强类型那一路走 `Typed*` / `TypedResult*` 构造）：
 
@@ -192,7 +192,7 @@ context.RegisterSourceOutput(
 
 AOP 还有第三处：接口与代理实现的**类型名**里也拼命名空间片段 —— 走 `Base/AopNames.cs` 的 `Segment()`（算法等价，同样把全局命名空间写成 `"Global"`）。代理类必须与接口**同名同命名空间**，AOP 这套名字只能有一个算法。
 
-回归守卫：`Src/Test/Unit/Core/VeloxDev.Core.Test/MVVM/GlobalNamespaceCommandViewModel.cs` 故意不写命名空间，它一存在，上面两处任何一处回退都会让构建失败。
+回归守卫：`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/MVVM/GlobalNamespaceCommandViewModel.cs` 故意不写命名空间，它一存在，上面两处任何一处回退都会让构建失败。
 
 ### 外层类必须原样带上类型形参
 
@@ -210,7 +210,7 @@ AOP 还有第三处：接口与代理实现的**类型名**里也拼命名空间
 
 配对形状（`Debug` 走 `ProjectReference` + `OutputItemType="Analyzer" ReferenceOutputAssembly="false"`，非 Debug 走 `PackageReference`）。`Src/Directory.Build.targets` 与 `Examples/Directory.Build.targets` 在 `VeloxDevLocalCore=true` 时把 Release 的 `PackageReference` 换回 `ProjectReference`（发布前本地验证用）；`VeloxDev.Extensions.Agent.csproj` 在自己的条件里也直接认 `VeloxDevLocalCore`。**哪些项目要维护这对引用见 `extension.md` §四。**
 
-`Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj` 不分 Debug/Release：它测的是生成器源码本身，无条件走 `ProjectReference`；它要直接驱动 `Command` 生成器断言诊断（`CommandSignatureDiagnosticsTests`），**保留程序集引用**（`OutputItemType="Analyzer"`，`ReferenceOutputAssembly` 默认 true）；它另钉 `Microsoft.CodeAnalysis.CSharp` 与 `Microsoft.CodeAnalysis.CSharp.Workspaces` 4.8.0。
+`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj` 不分 Debug/Release：它测的是生成器源码本身，无条件走 `ProjectReference`；它要直接驱动 `Command` 生成器断言诊断（`CommandSignatureDiagnosticsTests`），**保留程序集引用**（`OutputItemType="Analyzer"`，`ReferenceOutputAssembly` 默认 true）；它另钉 `Microsoft.CodeAnalysis.CSharp` 与 `Microsoft.CodeAnalysis.CSharp.Workspaces` 4.8.0。
 
 **「两者必须互斥」是注释写下的硬约束**（`Examples/Workflow/Directory.Build.props`）：同时生效会**生成器执行两次、报重复成员**。路径基准是导入方项目目录，必须走 `MSBuildThisFileDirectory`。
 

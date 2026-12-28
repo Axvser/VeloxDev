@@ -105,7 +105,7 @@ Attach 后 DataContext 变化经 `VisualHost.Post` 合并重绑；没有 `_apply
 - **语言/运行时基线**：Easel 运行时资产含 `net45` / `net5.0-windows` / `netcoreapp3.0` / `net8.0-windows`；
   VeloxDev.WinForms 适配器含 `netframework4.6.1` / `net5.0-windows` / `netcoreapp3.0` / `net10.0-windows`；
   生成代码使用 file-scoped namespace 与 collection expression，要求至少 C# 12，默认 C# 7.3 的 .NET Framework 项目不能编译。
-  net48 运行 smoke 在 `Src/Test/Compatibility/VeloxDev.WinForms.Net48.Smoke`；.NET Framework 的实时 per-monitor DPI 弱于现代 TFM。
+  net48 运行 smoke 在 `Src/Test/Functional/Compatibility/VeloxDev.WinForms.Net48.Smoke`；.NET Framework 的实时 per-monitor DPI 弱于现代 TFM。
 
 ---
 

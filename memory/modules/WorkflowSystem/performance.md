@@ -43,7 +43,7 @@
 
 ## Core 管线基准与分配边界
 
-- 基准入口：`Src/Test/Benchmarks/VeloxDev.Core.Pipeline.Benchmarks`（Debug + `-p:Optimize=true` 直接跑 exe，输出时间/`B/op`/Gen0-2 的 `pipeline-<tag>.md|json`）；场景覆盖虚拟化、面帧与路径格式化、LinkCurve、链接命中、WASM 同步与建帧。
+- 基准入口：`Src/Test/Performance/Benchmarks/VeloxDev.Core.Pipeline.Benchmarks`（Debug + `-p:Optimize=true` 直接跑 exe，输出时间/`B/op`/Gen0-2 的 `pipeline-<tag>.md|json`）；场景覆盖虚拟化、面帧与路径格式化、LinkCurve、链接命中、WASM 同步与建帧。
 - `WorkflowLinkPathFormatter` 用每线程字符缓冲 + `TryFormat`（旧 TFM 走 `ToString`），每条路径只分配最终字符串；`WorkflowSurfaceFrameBuilder.BuildLink` 不经 `LinkCurvePoints` 数组、不为 polyline 建临时 `LinkCurve`；`BuildNodes/BuildLinks` 预分配结果容量。
 - `VirtualizationPrefetchState` 的快照是值类型 + 锁，不分配对象；`Virtualize.Steady`、`LinkHitTest.Visible`、`Surface.ScrollerWheel` 稳态 `0 B/op`。平移/小地图请求的剩余分配来自 BCL `ObservableCollection` 变更事件参数（可见集每个进出项一份），不在 Core 查询路径上。
 - `WebSurfaceSession.Apply` 复用列表/集合、跳过未变布局与槽位/链接/可见集重建，节点/槽位几何原地写回；`WebLinkHelper.Curve` 在命中时按端点/节点几何/缩放惰性计算并缓存；`BuildFrame` 的节点与连线几何按同一键缓存，未变项复用对象与字符串。32 节点 / 31 连线同步（含单节点拖动）`0 B/op`，未变整帧 `800 B/op`（列表 + `WorkflowSurfaceFrame`），单节点拖动建帧 `9,908 B/op`（两条受影响连线的新几何与 SVG 字符串）。

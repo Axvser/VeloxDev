@@ -101,7 +101,7 @@
 
 **写入口默认 compact**：`VeloxJsonSerializer.Serialize` / `WriteTo*` 与 `ViewModelSerializer.Serialize*` 的 `indented` 默认是 `false`；`SerializationOptions.Create().WithIndented()` / `indented: true` 才排版。`CheckpointEx.SerializeCheckpoint` 固定 `indented: true`。黄金文件仍是排版版，逐字节测试显式请求排版输出。
 
-冻结文档在 `Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Serialization/Golden/*.json`。**任何改动都不得让它们差一个字节。**
+冻结文档在 `Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/Serialization/Golden/*.json`。**任何改动都不得让它们差一个字节。**
 
 | 闸 | 位置 | 比法 |
 | --- | --- | --- |
@@ -122,7 +122,7 @@
 
 ## 四、性能基准
 
-基准在 `Src/Test/Benchmarks/VeloxDev.Serialization.Benchmarks/`（跑法见 `Src/Test/README.md`）。
+基准在 `Src/Test/Performance/Benchmarks/VeloxDev.Serialization.Benchmarks/`（跑法见 `Src/Test/README.md`）。
 
 **工具的形状**：两个基准类共享 `Scales.cs` 的四档当量 —— 小 100 / 中 1 000 / 大 10 000 / 超大 30 000 个节点；默认四档全跑，`--scale N` 收窄到一档。档位走 `[ParamsSource]`，不用 `[Params]`。`SerializationBenchmarks` 只量归档自己（回归用），`ComparisonBenchmarks` 让同一个对象图过归档 / System.Text.Json / Newtonsoft（三家都开引用保留）。一条命令跑完并留 Markdown 报告到 `%TEMP%/VeloxDev.Benchmarks/serialization/serialization-performance.md`。报告由 `PerformanceReport.cs` 从 BenchmarkDotNet 的结构化结果生成，不解析控制台输出；分配指标键是 `Allocated Memory`。
 

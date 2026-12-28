@@ -64,7 +64,7 @@
 
 七家适配器把同名类型放在相同的 Core 命名空间（`VeloxDev.TransitionSystem.*`、`VeloxDev.WorkflowSystem.AttachedBehaviors.*`、`VeloxDev.Adapters.NativeSamplers.*`），同时引用两家时直接写类型名会 CS0433。
 
-- 本家采样器中与别家撞名的（Brush / Color / CornerRadius / GridLength / Point / Size / Thickness / Transform）在测试里走 `Src/Test/AutoTest/Samplers/AvaloniaEntries.cs` 的 `CrossAdapter("XxxSampler")`（按程序集反射），本家独有的（BoxShadows / PixelPoint / PixelRect / PixelSize / RelativePoint / RelativeRect）直接写类型名。
+- 本家采样器中与别家撞名的（Brush / Color / CornerRadius / GridLength / Point / Size / Thickness / Transform）在测试里走 `Src/Test/Functional/AutoTest/Samplers/AvaloniaEntries.cs` 的 `CrossAdapter("XxxSampler")`（按程序集反射），本家独有的（BoxShadows / PixelPoint / PixelRect / PixelSize / RelativePoint / RelativeRect）直接写类型名。
 
 ---
 

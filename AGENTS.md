@@ -40,6 +40,7 @@
 | Skills 维护 | [memory/specifications/skill-maintenance-specifications.md](memory/specifications/skill-maintenance-specifications.md) | 修改 `skills/` 下任何文件之前；新增 / 删除 / 改名一个技能之前；**每次 `git push` 之前** —— `skills/**` 改动单独成一笔 `[doc][skills]`；同批有版本提交时它紧邻版本之前，否则它是待推送范围的最后一笔，`verify_pushes.py` 的 skill gate 必须通过 |
 | 模块记忆维护 | [memory/specifications/memory-maintenance-specifications.md](memory/specifications/memory-maintenance-specifications.md) | **每次任务收尾时** —— 把这一轮学到的东西落进对应模块；以及开始任务、需要先理解某个模块之前；**每次 `git push` 之前** —— 运行 `python DevTools/verify_pushes.py`（父仓库与 `SubRepos/` 下各子仓库），记忆部分报错或待复核项不合规时改完并 amend / autosquash 进原修改提交，重跑通过再推送 |
 | 非适配器项目的注释不得携带平台知识 | [memory/specifications/platform-neutral-comment-specifications.md](memory/specifications/platform-neutral-comment-specifications.md) | 新增或修改非适配器项目（`Src/Core/` / `Src/Generators/` / `Src/Extensions/` / `Src/Cli/` / `Examples/Workflow/Common/Lib/`）下任何源码或标记注释之前 —— 注释只写平台无关的契约，不写具体平台如何实现或有何特例 |
+| 测试用例记忆与查询 | [memory/specifications/test-case-specifications.md](memory/specifications/test-case-specifications.md) | 新增、修改、改名或删除 `Src/Test/` 下任何测试之前；读写测试模块记忆之前；按测试类别或符号查询测试用例之前 |
 | 记忆写作密度 | [memory/specifications/memory-density-specifications.md](memory/specifications/memory-density-specifications.md) | **写或改 `memory/` 下任何文字之前** —— 赘叙类型（因果解释 / 历史叙述 / 副本 / 同义反复 / 说教铺垫 / 修辞强化 / 计数播报 / 跨文件重复 / 过期断言 / 未来推测 / 维护建议）；如无必要，宁缺毋滥 |
 | 可撤销性标准 | [memory/specifications/undo-specifications.md](memory/specifications/undo-specifications.md) | 新增或修改会改工作流模型的操作（Core / 适配器 / 模板 / demo / Agent 工具）之前；修改 `StandardSubmit` / `StandardUndo` / `StandardRedo` 或任何 `ActionPair` 之前；实现指针手势、布局求解或通道修改之前 |
 | 组选、Escape 与越界管道标准 | [memory/specifications/selection-specifications.md](memory/specifications/selection-specifications.md) | 新增或修改节点/连线选择、Agent 注意力聚焦、Escape 预设、菜单/手势取消、组选越界、自动扩展画布/自动滚动之前；向 TS 暴露选择/输入/溢出通道之前 |
@@ -54,7 +55,7 @@
 
 ## 模块记忆在哪
 
-`memory/modules/<模块名>/`，每个模块至少一份 `architecture.md`（服务于快速理解代码）与一份 `extension.md`（服务于走对扩展路径）。
+`memory/modules/<模块名>/`，每个模块至少一份 `architecture.md`（服务于快速理解代码）与一份 `extension.md`（服务于走对扩展路径）。代码位于 `Src/Test/` 下的测试模块例外：只放一份 `test-cases.md` 测试用例表，见[测试用例记忆规范](memory/specifications/test-case-specifications.md)。
 
 **找模块直接 `ls memory/modules/`** —— 模块名原样沿用 `Src/` 里的目录名或项目名，不需要索引。**不要新增模块索引文件**：那只会多一处会过期的地方。
 

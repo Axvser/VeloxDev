@@ -20,7 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\..\Src\Test\Unit\Core\VeloxDev.Core.Test\WorkflowSystem\CompilerEx\ProbeNodes.cs" Link="ProbeNodes.cs" />
+    <Compile Include="..\..\..\Src\Test\Functional\Unit\Core\VeloxDev.Core.Test\WorkflowSystem\CompilerEx\ProbeNodes.cs" Link="ProbeNodes.cs" />
   </ItemGroup>
 
 </Project>

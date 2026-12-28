@@ -18,7 +18,7 @@
 | 仍在解决方案里 | `VeloxDev.slnx` 的 `/Templates/` 文件夹列出八个项目 |
 
 模板产物编译不过不会被本仓库任何构建发现。七家共用
-`Src/Test/Harness/verify-workflow-item-templates-all.ps1`
+`Src/Test/Functional/Harness/verify-workflow-item-templates-all.ps1`
 （装包 → 生成七个条目 → 一起编译 → 与镜像比对，并对残留的 `replaces` 占位符报错）；
 `verify-workflow-item-templates.ps1` / `verify-jalium-item-templates.ps1` 分别转发到它的
 `-Platform WinForms` / `-Platform Jalium`。见 `extension.md` §一。
@@ -217,7 +217,7 @@ grid / selector 是纯 `.cs`，minimap 是适配器 `WorkflowMinimapOverlay` 的
 **Jalium 是代码优先（单文件 C# 视图类）**：适配器不提供可继承基类（minimap 除外），角色落成附着行为
 （见 `memory/modules/WorkflowSystem/adapters/jalium.md` §一），模板是四个 `.cs` 视图类（tree / node / slot / link）
 + 三个纯 `.cs`（grid-decorator / minimap-overlay / template-selector）。
-校验：`Src/Test/Harness/verify-workflow-item-templates-all.ps1 -Platform Jalium -Strict`。见 `extension.md` §4.1。
+校验：`Src/Test/Functional/Harness/verify-workflow-item-templates-all.ps1 -Platform Jalium -Strict`。见 `extension.md` §4.1。
 
 ---
 

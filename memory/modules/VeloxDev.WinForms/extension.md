@@ -15,7 +15,7 @@
 | 一个新的附着行为 | `public sealed class` + `DependencyProperty.RegisterAttached` + `ConditionalWeakTable<VisualElement, State>` + 静态 `Get`/`Set` + 幂等 `Ensure(VisualElement)`；需要随视图 `Dispose` 自动退订的注册为 `IVisualHostBehavior`（`AddHostBehavior`） | `WorkflowSystem/AttachedBehaviors/`（`WorkflowSlotLayoutBehavior` 的 `SlotState : IVisualHostBehavior` 是范式）；若每次刷新要推值，改 `WorkflowSurfaceBehavior.Refresh` |
 | 一个新的「名字」通道 | 状态里加 `string? XxxName`，用 `FindVisualNamed` 解析；表面部件同时进 Core `WorkflowSurfacePart` 与 `SurfacePartRegistry`（`EnsureParts` 的 `Parts.Set`） | `WorkflowSurfaceBehavior.FindVisualNamed` / `EnsureParts` |
 | 一个新的 Win32 补偿 | `NativeWindowStyleHelper` 加常量 + 方法 | `WorkflowSystem/Platform/NativeWindowStyleHelper.cs`；必须同时加调用点 |
-| 一个采样器 | `TransitionSystem/Samplers/XxxSampler.cs`，命名空间 `VeloxDev.Adapters.NativeSamplers` | 登记在 `TransitionSystem/Interpolator.cs` 静态构造；且必须给 `Src/Test/AutoTest/Samplers/WinFormsEntries.cs` 加表项（§三.3 / §四.3） |
+| 一个采样器 | `TransitionSystem/Samplers/XxxSampler.cs`，命名空间 `VeloxDev.Adapters.NativeSamplers` | 登记在 `TransitionSystem/Interpolator.cs` 静态构造；且必须给 `Src/Test/Functional/AutoTest/Samplers/WinFormsEntries.cs` 加表项（§三.3 / §四.3） |
 | 一个主题转换器 | `DynamicTheme/ThemeValueConverters.cs` 加 `IThemeValueConverter` | 无注册（按目标类型键）；headless `ThemeValueConverterTests` 覆盖，`Examples/Theme/` 无本家 demo |
 | 一个自绘小地图 | 派生 `WorkflowMinimapOverlay`（已实现 `IWorkflowMinimapOverlay` / `IWorkflowMinimapScrollSource`） | `WorkflowSystem/AttachedBehaviors/WorkflowMinimapOverlay.cs` |
 
@@ -49,7 +49,7 @@
 1. `TransitionSystem/Samplers/XxxSampler.cs`，`namespace VeloxDev.Adapters.NativeSamplers`，实现 `ISampler`（现有先例：`BrushSampler`/`MatrixSampler`/`NullableRectangleFSampler`/`PaddingSampler`/`ThicknessSampler`/`Transform3DSampler`）。
 2. 在 `TransitionSystem/Interpolator.cs` 静态构造里 `RegisterInterpolator(typeof(T), new XxxSampler());`。
 3. 要能被 `Transition` 面用上，可能需要在 `TransitionSystem/Transition.cs` 加 `Property` 重载。
-4. **必须**给 `Src/Test/AutoTest/Samplers/WinFormsEntries.cs` 的 `All` 加条目（`EntryFactory.Create<...>`）：`SamplerCoverageTests` 反射比对，漏了失败。
+4. **必须**给 `Src/Test/Functional/AutoTest/Samplers/WinFormsEntries.cs` 的 `All` 加条目（`EntryFactory.Create<...>`）：`SamplerCoverageTests` 反射比对，漏了失败。
 
 ### 3.3 加一个主题转换器
 
@@ -90,8 +90,8 @@
 ### 4.3 加一个采样器
 
 - [ ] `TransitionSystem/Samplers/` 新文件 + `Interpolator` 静态构造注册
-- [ ] **`Src/Test/AutoTest/Samplers/WinFormsEntries.cs` 的 `All`** —— 漏了被 `SamplerCoverageTests.EveryShippedSampler_IsAccountedFor` 判失败
-- [ ] 端点值造不出来 → 进 `UnreachableSamplers.All` 并在 `Src/Test/AutoTest/Conformance/WinFormsConformance.cs` 加表
+- [ ] **`Src/Test/Functional/AutoTest/Samplers/WinFormsEntries.cs` 的 `All`** —— 漏了被 `SamplerCoverageTests.EveryShippedSampler_IsAccountedFor` 判失败
+- [ ] 端点值造不出来 → 进 `UnreachableSamplers.All` 并在 `Src/Test/Functional/AutoTest/Conformance/WinFormsConformance.cs` 加表
 - [ ] `memory/modules/TransitionSystem/adapters/winforms.md` + 本文
 
 ### 4.4 改 TFM / 包结构

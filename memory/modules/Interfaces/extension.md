@@ -119,6 +119,6 @@
 | 3 | Core 默认实现：`Src/Core/VeloxDev.Core/WorkflowSystem/Templates/ViewModels/*DefaultViewModel.cs`、`Src/Core/VeloxDev.Core/TransitionSystem/{Runtime/TransitionInterpreter,Runtime/TransitionScheduler,Effects/TransitionEffect,Binding/TransitionProperty}.cs` | 编译失败 |
 | 4 | `Src/Templates/*/working/content/<契约名>/` 与 `Examples/`（`IWorkflowGridDecorator` 在六家模板/demo 里实现） | 该平台示例/模板缺能力 |
 | 5 | 注册表键：`Src/Core/VeloxDev.Core/Timing/TimerCore.cs` 的 `RegisterTimeSource<…>` 调用点；`TransitionSystem/Sampling/SamplerSet.cs` 的 `Run`、`TransitionSystem/Effects/Transition.cs` 的 `TimerCore.CreateTimeSource<ITimeSourceControl>()` | 运行期抛「未注册」，编译期无感 |
-| 6 | `Src/Test/Unit/Core/VeloxDev.Core.Test/` 的手写实现（`DynamicTheme/ThemeTransitionTests.cs` 的 `Subject`、`TimeLine/TickBusTests.cs` 的 `PushCounter`） | 测试编译失败 |
+| 6 | `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/` 的手写实现（`DynamicTheme/ThemeTransitionTests.cs` 的 `Subject`、`TimeLine/TickBusTests.cs` 的 `PushCounter`） | 测试编译失败 |
 | 7 | `Src/Core/VeloxDev.Core/Assets/VeloxDev.Core.agentcontext.xml` 与命令上的 `[AgentCommandParameter]` | Agent 查不到类型/说明或参数类型错 |
 | 8 | 在 `Interfaces/` 内挪目录只改路径，不改命名空间与 `using`；改命名空间则等同改名（走 #1、#2、#6） | 按 #1 的静默症状出现 |

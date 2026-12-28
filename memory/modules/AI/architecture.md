@@ -53,7 +53,7 @@
 ### `[AgentContext]` 的四条硬规则
 
 1. **说明不沿继承链或接口下沉。** 类型/成员上的 `[AgentContext]` 在编译期落到它自己那个目录节点上，运行期没有「继承」这一步：`AgentContextReader.EntryFor(member)` 按 `member.DeclaringType` 查节点，继承来的成员读的是**基类**那条说明，派生类型不会多出一份；普通属性/方法也不扫接口。**例外只有 `ICommand` 属性**：生成期按同名属性回查接口补齐（见下）。
-2. **有语言回退，且是「整目标、全有或全无」。** 规则集中在 `AgentTextSelection.Select`（`AgentText.cs`）：先取 `Language == language` 的；若**一条都没有**且请求的不是 `English`，则整体改取 `English` 的那些；`English` 自身无处可退。测试 `Src/Test/Unit/Core/VeloxDev.Core.Test/AI/AgentContextReaderTests.cs`：`..._FallsBackToEnglish`、`..._FallbackIsAllOrNothing`、`..._EnglishRequestNeverFallsBack`、`..._NoEnglishEither_ReturnsEmpty`。各助手走 `AIContextMembers.DescriptionsFor(node, language)`（`AIContextMembers.cs`），按 `MemberInfo`/`Type` 进来的走 `AgentContextReader`，两条都只转调 `Select`。
+2. **有语言回退，且是「整目标、全有或全无」。** 规则集中在 `AgentTextSelection.Select`（`AgentText.cs`）：先取 `Language == language` 的；若**一条都没有**且请求的不是 `English`，则整体改取 `English` 的那些；`English` 自身无处可退。测试 `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/AI/AgentContextReaderTests.cs`：`..._FallsBackToEnglish`、`..._FallbackIsAllOrNothing`、`..._EnglishRequestNeverFallsBack`、`..._NoEnglishEither_ReturnsEmpty`。各助手走 `AIContextMembers.DescriptionsFor(node, language)`（`AIContextMembers.cs`），按 `MemberInfo`/`Type` 进来的走 `AgentContextReader`，两条都只转调 `Select`。
 3. **`HasAgentContext` 不看语言**（`AgentContextReader.HasAgentContext`）：只要有任何语言的标注就为 true，与 `GetContexts` 的选取无关。
 4. **一个语言可写多条，全部返回且保序**（`AllowMultiple = true`，`AgentContextAttribute.cs` 的 `AttributeUsage`）；`Context` 默认空串：`[AgentContext(AgentLanguages.English)]` 合法但什么都不说明。
 
@@ -98,7 +98,7 @@ SetProperty(obj, "Name", v)      → AgentPropertyAccessor.SetPropertyValue → 
 
 ## 四、不变量
 
-1. **`CanExecute` 只被报告，从不拦截。** `AgentCommandDiscoverer.Execute`、`AgentCommandExecutor` 与消费方工具都不查 `CanExecute` —— `AgentObjectToolkit.ListCommands` 把 `CanExecute` 放进输出，`ExecuteCommand` 经 `AgentCommandExecutor` 直接执行。要拦只能由工具层自己拦。**生成器那条闸不存在**：`WriteTryExecuteCommand` **不**发 `if (!c.CanExecute(parameter)) return false;`。守卫：`Src/Test/Unit/Core/VeloxDev.Core.Test/AI/AgentCommandDiscovererTests.cs` 的 `CanExecute_IsReportedAndNeverEnforced`。
+1. **`CanExecute` 只被报告，从不拦截。** `AgentCommandDiscoverer.Execute`、`AgentCommandExecutor` 与消费方工具都不查 `CanExecute` —— `AgentObjectToolkit.ListCommands` 把 `CanExecute` 放进输出，`ExecuteCommand` 经 `AgentCommandExecutor` 直接执行。要拦只能由工具层自己拦。**生成器那条闸不存在**：`WriteTryExecuteCommand` **不**发 `if (!c.CanExecute(parameter)) return false;`。守卫：`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/AI/AgentCommandDiscovererTests.cs` 的 `CanExecute_IsReportedAndNeverEnforced`。
 2. **`AgentCommandDescriptor.CanExecute` 的实参恒为 `null`**（`AgentCommandDiscoverer.DiscoverCommands` 传 `null`），命令的 `ParameterType` 不参与 —— 需要非空参数才返回 `true` 的命令被报成 `canExecute: false`。`AgentCommandDiscoverer.CanExecuteCommand` 转发调用方给的 `parameter`（默认 `null`）。
 3. **命令名规范化单向且大小写敏感**：`name.EndsWith("Command") ? name : name + "Command"`（`AgentCommandExecutor.NormalizeCommandName`）。发现时给的是**原始属性名**（`"SaveCommand"`），执行时 `"Save"` 与 `"SaveCommand"` 都行，但 `"savecommand"` 会被拼成 `"savecommandCommand"` 然后找不到。
 4. **`[AgentContext]` 的语言参数占了位置参数第一位**（`AgentContextAttribute.cs` 的 `AgentContextAttribute` 构造），写不出 `[AgentContext("说明")]`。官方写法是 `[AgentContext(AgentLanguages.Chinese, "说明")]`，例 `Src/Core/VeloxDev.Core/Interfaces/WorkflowSystem/Common/IWorkflowComponent.cs` 的接口级 `[AgentContext]`。
@@ -194,9 +194,9 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 ### 验证在哪
 
-- `Src/Test/Unit/Core/VeloxDev.Core.Test/AI/AIContextTreeTests.cs` —— 注册、目录列举、条目查找、访问器读写与执行，含反向对照（未标注类型查不到路径也没有访问器）。
-- `Src/Test/Unit/Core/VeloxDev.Core.Test/AI/AIContextTreeGeneratorTests.cs` —— 用 `GeneratorProbe` 驱动生成器，断言提升名、命令名、重载诊断、无 Agent 面时不产出。
-- `Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Workflow/AgentContextTreeParityTests.cs` —— 遍历 `Framework/` 下每个类型条目 × English/ChineseSimplified，目录渲染与 `ReflectionContextOracle` 逐字对比。它只验 Framework 根，oracle 自身不在 parity 校验范围内。
+- `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/AI/AIContextTreeTests.cs` —— 注册、目录列举、条目查找、访问器读写与执行，含反向对照（未标注类型查不到路径也没有访问器）。
+- `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/AI/AIContextTreeGeneratorTests.cs` —— 用 `GeneratorProbe` 驱动生成器，断言提升名、命令名、重载诊断、无 Agent 面时不产出。
+- `Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Workflow/AgentContextTreeParityTests.cs` —— 遍历 `Framework/` 下每个类型条目 × English/ChineseSimplified，目录渲染与 `ReflectionContextOracle` 逐字对比。它只验 Framework 根，oracle 自身不在 parity 校验范围内。
 
 裁剪/AOT 的验证方式见 [`VeloxDev.Core.Generator/extension.md`](../VeloxDev.Core.Generator/extension.md) §六。
 
@@ -338,9 +338,9 @@ Customer/                           ← 每个消费者程序集一个分片（�
 
 **规则**：注册表可以持 `_lock` 做**快照**，凡是会碰到分片自身静态状态的动作都在**锁外**做 —— `List` 锁内取快照、`fragment.ChildrenOf` 锁外；`PathFor` 是「锁内快照 + 锁外建索引 + 按 `_fragmentVersion` 校验后发布」，版本在构建期间变了时，这份索引对快照里的分片仍完整：先查它，命中即返回，未命中才在剩余尝试里重试。
 
-**症状**：宿主**挂起**，只在并发下出现。实测复现、挂起转储与定位手法记在 [`VeloxDev.Extensions.Test/architecture.md`](../VeloxDev.Extensions.Test/architecture.md) §五。
+**症状**：宿主**挂起**，只在并发下出现；用探针把环直接摆出来才能稳定复现，见下一条守卫。
 
-**守卫**：`Src/Test/Unit/Core/VeloxDev.Core.Test/AI/AIContextTreeLockingTests.cs`（`[DoNotParallelize]`）。它不去赛两个 `PathFor`（那个窗口在索引建好后就永久关闭，是空验证），而是把环直接摆出来：探针分片的 `TypeNames` 被读到时放行另一个线程做一次普通 `PathFor`（正是要拿这把锁的操作），看那次查找能否在本次读取返回之前完成；持锁写法下 5 秒超时后断言失败。只有发起线程才拦探针（比 `Environment.CurrentManagedThreadId`），另一个线程若也被拦，会等一个只有它自己能置位的信号 —— 自锁。用例结束时用 `internal static AIContextTreeRegistry.UnregisterFragment(string)`（`AssemblyInfo.cs` 的 `InternalsVisibleTo` 只给 `Core.Test`）把注册表原样还回去。
+**守卫**：`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/AI/AIContextTreeLockingTests.cs`（`[DoNotParallelize]`）。它不去赛两个 `PathFor`（那个窗口在索引建好后就永久关闭，是空验证），而是把环直接摆出来：探针分片的 `TypeNames` 被读到时放行另一个线程做一次普通 `PathFor`（正是要拿这把锁的操作），看那次查找能否在本次读取返回之前完成；持锁写法下 5 秒超时后断言失败。只有发起线程才拦探针（比 `Environment.CurrentManagedThreadId`），另一个线程若也被拦，会等一个只有它自己能置位的信号 —— 自锁。用例结束时用 `internal static AIContextTreeRegistry.UnregisterFragment(string)`（`AssemblyInfo.cs` 的 `InternalsVisibleTo` 只给 `Core.Test`）把注册表原样还回去。
 
 ### 七·十三、提升条目属于字段，不属于生成出来的属性
 
@@ -399,7 +399,7 @@ Customer/                           ← 每个消费者程序集一个分片（�
 - `RenderDynamicInstructions` 调用 `WorkflowAgentSelection.Render(Tree)`；标题固定为 `## Current Node Selection`，最多列 64 个身份（`MaxRenderedNodes`），计数仍是全量；渲染时取通道节点副本再读身份。
 - **提示词是主路径，工具是兜底**：模型问「选中了谁」时 `GetAgentSelection` 返回 `{status,count,nodes:[{i,id,t}]}`；空表就是没选中，模型不该从 `ListNodes` 猜。宿主不产生选中集时两处都为空。
 - **demo 的加载路径与库契约不同**：库的 `LoadWorkflow`（`WorkflowAgentScope.Main.cs`）换掉 scope 的 `Tree` 并要求宿主在 `TreeChanged` 上重绑；`Examples/Workflow/Common/Lib/DependencyInjection/DemoWorkflowLoader.cs` 带目标树时改用 `VeloxJsonSerializer.Populate` 原地读入，画布、scope 与选中集因此保持同一棵树。
-- 守卫：`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Workflow/WorkflowAgentSelectionTests.cs`、`.../Functions/AgentSelectionToolTests.cs`。
+- 守卫：`Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Workflow/WorkflowAgentSelectionTests.cs`、`.../Functions/AgentSelectionToolTests.cs`。
 
 ### 八点五、Demo 接线：Ctrl+click 与卡片光环
 

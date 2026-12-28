@@ -2,30 +2,66 @@
 
 本目录放的是**测试与验证**，不是产品代码：不打包、不进任何 `PackageReference`。
 
+测试项目按两类组织：`Functional/` 功能测试、`Performance/` 性能测试。公共文件 `Directory.Build.props`、`TestPaths.cs` 与本文留在根目录。
+
+测试模块记忆只写测试用例表（`memory/modules/<模块名>/test-cases.md`），列与标准类别见 [`test-case-specifications.md`](../../memory/specifications/test-case-specifications.md)；按类别或符号定位测试：
+
+```bash
+python3.11 DevTools/find_test.py --category 基础功能
+python3.11 DevTools/find_test.py --symbol ArrangeLayout_AppliesTheRegisteredSolution
+python3.11 DevTools/find_test.py --check
+```
+
 | 子目录 | 放什么 | 怎么跑 |
 | --- | --- | --- |
-| `Unit/` | 产品自身的 MSTest 套件（`Core/`、`Cli/`）；CLI 的 `Test.Copy` / `Test.Plugin` 两个夹具工程也在里面 | `dotnet test <csproj>` |
-| `Harness/observability/` | 可观测性集成测试夹具：OTLP Collector、Prometheus、Alertmanager、Tempo、Grafana 与 Compose；`docker compose -f Src/Test/Harness/observability/docker-compose.observability.yml up -d` |
-| `Headless/` | 适配器的无头回归（WPF/Avalonia/WinForms/Razor/Jalium）与共享夹具 `VeloxDev.AdapterTestKit`：不显示窗口，普通 CI runner 可跑 | `Headless/run-headless-tests.ps1` |
-| `Industrial/` | 串行压力套件：执行引擎规模/延迟/GC、故障注入、checkpoint 耐久性、长稳；预算按机器校准 | `dotnet run --project Industrial/... -c Debug -- --filter "TestCategory!=Soak"` |
-| `Benchmarks/` | BenchmarkDotNet 基准与有头视图管线基准（含 WinUI/MAUI/Razor 独立宿主） | 见下文各节 |
-| `AutoTest/` | 维护中的真实窗口验收套件：七家 demo 的端到端行为（UI Automation / Playwright），刻意不在 `VeloxDev.slnx` 里 | `AutoTest/run-autotest.ps1`（一键构建 demo + 跑验收） |
-| `Harness/` | 一次性验证脚本：UI 探针、CDP 浏览器探针、模板项校验 | `Harness/agent-ui-probe.ps1` 等 |
+| `Functional/Unit/` | 产品自身的 MSTest 套件（`Core/`、`Extensions/`、`Cli/`）；CLI 的 `Test.Copy` / `Test.Plugin` 两个夹具工程也在里面 | `dotnet test <csproj>` |
+| `Functional/Harness/observability/` | 可观测性集成测试夹具：OTLP Collector、Prometheus、Alertmanager、Tempo、Grafana 与 Compose；`docker compose -f Src/Test/Functional/Harness/observability/docker-compose.observability.yml up -d` |
+| `Functional/Headless/` | 适配器的无头回归（WPF/Avalonia/WinForms/Razor/Jalium）与共享夹具 `VeloxDev.AdapterTestKit`：不显示窗口，普通 CI runner 可跑 | `Functional/Headless/run-headless-tests.ps1` |
+| `Functional/Compatibility/` | 各 TFM 资产兼容测试（netstandard2.0 / net5.0 / netcoreapp3.0 / net461 / net48） | 见各工程说明 |
+| `Functional/AutoTest/` | 维护中的真实窗口验收套件：七家 demo 的端到端行为（UI Automation / Playwright），刻意不在 `VeloxDev.slnx` 里；`Samplers/` 是采样器一致性套件 | `Functional/AutoTest/run-autotest.ps1`（一键构建 demo + 跑验收） |
+| `Functional/Harness/` | 一次性验证脚本：UI 探针、CDP 浏览器探针、模板项校验 | `Functional/Harness/agent-ui-probe.ps1` 等 |
+| `Performance/Industrial/` | 串行压力套件：执行引擎规模/延迟/GC、故障注入、checkpoint 耐久性、长稳；预算按机器校准 | `dotnet run --project Performance/Industrial/... -c Debug -- --filter "TestCategory!=Soak"` |
+| `Performance/Benchmarks/` | BenchmarkDotNet 基准与有头视图管线基准（含 WinUI/MAUI/Razor 独立宿主） | 见下文各节 |
 
-归属判据：**能在普通测试进程里断言** → `Unit/`；**不打开窗口、但要拉 UI 框架** → `Headless/`；**要量性能** → `Benchmarks/`；**要维护的端到端验收** → `AutoTest/`；**一次性的桌面/浏览器探针** → `Harness/`。
+归属判据：**能在普通测试进程里断言** → `Functional/Unit/`；**不打开窗口、但要拉 UI 框架** → `Functional/Headless/`；**要量性能** → `Performance/Benchmarks/` 或 `Performance/Industrial/`；**要维护的端到端验收** → `Functional/AutoTest/`；**一次性的桌面/浏览器探针** → `Functional/Harness/`。
 
 | 脚本 | 干什么 |
 | --- | --- |
-| `Harness/agent-ui-harness.ps1` / `Harness/agent-web-harness.ps1` | 用真实输入驱动 demo 并截图（前者桌面、后者 CDP 驱动浏览器） |
-| `Harness/agent-ui-probe.ps1` | 包一层：构建 → 杀残留 → 跑 harness → **校验窗口标题** → 裁 HUD → 与基线差分 |
-| `Harness/verify-*-item-templates*.ps1` | 打包/编译模板项，检查镜像漂移；`verify-workflow-item-templates-all.ps1` 还统计**生成集的构建警告**（`warnings` 列），`-Strict` 时警告与漂移都会失败 |
+| `Functional/Harness/agent-ui-harness.ps1` / `Functional/Harness/agent-web-harness.ps1` | 用真实输入驱动 demo 并截图（前者桌面、后者 CDP 驱动浏览器） |
+| `Functional/Harness/agent-ui-probe.ps1` | 包一层：构建 → 杀残留 → 跑 harness → **校验窗口标题** → 裁 HUD → 与基线差分 |
+| `Functional/Harness/verify-*-item-templates*.ps1` | 打包/编译模板项，检查镜像漂移；`verify-workflow-item-templates-all.ps1` 还统计**生成集的构建警告**（`warnings` 列），`-Strict` 时警告与漂移都会失败 |
+
+---
+
+## 在 Windows 与 Unix 上跑测试
+
+Windows 宿主直接按路径跑全套（含只在 Windows 可跑的无头套件与 net461/net48 兼容测试）；Unix 用 [`DevTools/docker/test-unix.Dockerfile`](../../DevTools/docker/test-unix.Dockerfile) 起容器，并在容器内从 git 对象做一次 LF 检出再跑跨平台套件（黄金文件按字节比较，直接挂载 Windows 工作区会带上 CRLF）。
+
+```bash
+docker build -f DevTools/docker/test-unix.Dockerfile -t veloxdev-test-unix .
+docker run --rm -v "$PWD:/src" -w / veloxdev-test-unix bash -lc '
+  git clone -q /src /work && cd /work &&
+  dotnet test Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj -c Debug &&
+  dotnet test Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj -c Debug &&
+  dotnet run --project Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Telemetry.Test/VeloxDev.Extensions.Telemetry.Test.csproj -c Debug &&
+  dotnet run --project Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.DependencyInjection.Test/VeloxDev.Extensions.DependencyInjection.Test.csproj -c Debug &&
+  dotnet test Src/Test/Functional/Unit/Core/VeloxDev.Core.WebAssembly.Test/VeloxDev.Core.WebAssembly.Test.csproj -c Debug &&
+  dotnet run --project Src/Test/Functional/Compatibility/VeloxDev.Core.NetStandard.Tests/VeloxDev.Core.NetStandard.Tests.csproj -c Debug &&
+  dotnet run --project Src/Test/Functional/Compatibility/VeloxDev.Core.Net5.Tests/VeloxDev.Core.Net5.Tests.csproj -c Debug &&
+  dotnet run --project Src/Test/Functional/Compatibility/VeloxDev.Core.NetCoreApp30.Tests/VeloxDev.Core.NetCoreApp30.Tests.csproj -c Debug &&
+  dotnet test Src/Test/Functional/Unit/Cli/VeloxDev.Cli.Test/VeloxDev.Cli.Test.csproj -c Debug &&
+  dotnet run --project Src/Test/Performance/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory!=Soak" &&
+  dotnet test Src/Test/Functional/Headless/VeloxDev.Avalonia.Headless.Tests/VeloxDev.Avalonia.Headless.Tests.csproj -c Debug &&
+  dotnet test Src/Test/Functional/Headless/VeloxDev.Razor.Headless.Tests/VeloxDev.Razor.Headless.Tests.csproj -c Debug
+'
+```
 
 ---
 
 ## 跑一次 UI 探针：用 `agent-ui-probe.ps1`
 
 ```
-./Src/Test/Harness/agent-ui-probe.ps1 `
+./Src/Test/Functional/Harness/agent-ui-probe.ps1 `
   -Project "Examples/Workflow/WPF Trimmed/Demo/Demo.csproj" `
   -Exe     "Examples/Workflow/WPF Trimmed/Demo/bin/Debug/net10.0-windows/Demo.exe" `
   -ExpectTitle "WPF Trimmed" -Crop "60,560,340,120" `
@@ -58,14 +94,14 @@
 ## 跑适配器无头测试
 
 ```powershell
-./Src/Test/Headless/run-headless-tests.ps1
-./Src/Test/Headless/check-coverage.ps1
+./Src/Test/Functional/Headless/run-headless-tests.ps1
+./Src/Test/Functional/Headless/check-coverage.ps1
 ```
 
 与上面的 UI 探针相反：这些套件**不打开窗口**，验证的是适配器把平台事件/布局翻译成模型状态的那一层。
 今天覆盖 WPF / Avalonia / WinForms / Razor / Jalium；WinUI 与 MAUI 没有真正的无头宿主，
-仍由 [`AUTO TEST`](AutoTest/AGENTS.md) 覆盖真实窗口那一条路；下一节就是它的一键入口。
-细节与可行性见 [`Headless/README.md`](Headless/README.md)。
+仍由 [`AUTO TEST`](Functional/AutoTest/AGENTS.md) 覆盖真实窗口那一条路；下一节就是它的一键入口。
+细节与可行性见 [`Headless/README.md`](Functional/Headless/README.md)。
 
 **还有一类「不在默认测试里跑」的验证：真模型测试。** 它们在 `VeloxDev.Extensions.Test` 里，由
 `VELOXDEV_LIVE` 开关控制（`Agent/LiveModelGate.cs`）—— **不设就是 `Inconclusive`**，默认套件因此确定、免费、
@@ -73,10 +109,10 @@
 
 ```bash
 # 默认：真模型用例全部跳过
-dotnet test Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj -c Debug
+dotnet test Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj -c Debug
 
 # 只跑真模型那批（花模型调用；也要 key 在环境里）
-VELOXDEV_LIVE=1 dotnet test Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj -c Debug \
+VELOXDEV_LIVE=1 dotnet test Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj -c Debug \
   --filter "FullyQualifiedName~LiveTests"
 ```
 
@@ -89,11 +125,11 @@ VELOXDEV_LIVE=1 dotnet test Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Ve
 
 ```powershell
 # 快速档：引擎规模/延迟/GC、故障注入、checkpoint 耐久性；不含长稳
-dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory!=Soak"
+dotnet run --project Src/Test/Performance/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory!=Soak"
 
 # 长稳：默认 15 秒；夜间 CI 用 1800
 $env:VELOXDEV_SOAK_SECONDS = 1800
-dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory=Soak"
+dotnet run --project Src/Test/Performance/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory=Soak"
 ```
 
 - 套件整体 `[assembly: DoNotParallelize]`：压力预算按本机 CPU 校准，方法并行会让两个工作负载互相抢 CPU/GC。
@@ -106,17 +142,17 @@ dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Indu
 
 ```powershell
 # 全部七家，快速判定（脚本自动构建对应 demo）
-./Src/Test/AutoTest/run-autotest.ps1
+./Src/Test/Functional/AutoTest/run-autotest.ps1
 
 # 单家迭代、或想看窗口
-./Src/Test/AutoTest/run-autotest.ps1 -Platform WPF
-./Src/Test/AutoTest/run-autotest.ps1 -Watch
+./Src/Test/Functional/AutoTest/run-autotest.ps1 -Platform WPF
+./Src/Test/Functional/AutoTest/run-autotest.ps1 -Watch
 
 # 刚构建过 demo，跳过构建
-./Src/Test/AutoTest/run-autotest.ps1 -NoBuild
+./Src/Test/Functional/AutoTest/run-autotest.ps1 -NoBuild
 ```
 
-脚本把 [AutoTest/AGENTS.md](AutoTest/AGENTS.md) §1 原先手写的步骤合成一条命令：按平台构建 `Examples/Transition/<平台>/Demo`（Blazor 用它的 `Demo/Demo`）、设置 `VELOXDEV_AT=1` 与快速档节奏、按路径跑 `VeloxDev.AT.csproj`。双击 `run-autotest.cmd` 等价于从仓库根执行同一脚本，结束时停住窗口便于读结论。
+脚本把 [AutoTest/AGENTS.md](Functional/AutoTest/AGENTS.md) §1 原先手写的步骤合成一条命令：按平台构建 `Examples/Transition/<平台>/Demo`（Blazor 用它的 `Demo/Demo`）、设置 `VELOXDEV_AT=1` 与快速档节奏、按路径跑 `VeloxDev.AT.csproj`。双击 `run-autotest.cmd` 等价于从仓库根执行同一脚本，结束时停住窗口便于读结论。
 
 验收套件**不在 `VeloxDev.slnx`**：根 `dotnet test` 不会拉起真实窗口。直接 `dotnet test` 该工程而不设 `VELOXDEV_AT=1` 时所有用例都会跳过并退 0 —— 一键脚本替你设好这个门。
 
@@ -128,10 +164,10 @@ dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Indu
 
 ```bash
 # 以 Debug + 优化 IL 构建：BenchmarkDotNet 的校验器不参与，直接运行产物
-dotnet build Src/Test/Benchmarks/VeloxDev.Core.Pipeline.Benchmarks/VeloxDev.Core.Pipeline.Benchmarks.csproj \
+dotnet build Src/Test/Performance/Benchmarks/VeloxDev.Core.Pipeline.Benchmarks/VeloxDev.Core.Pipeline.Benchmarks.csproj \
              -c Debug -p:Optimize=true
 
-./Src/Test/Benchmarks/VeloxDev.Core.Pipeline.Benchmarks/bin/Debug/net10.0/VeloxDev.Core.Pipeline.Benchmarks.exe \
+./Src/Test/Performance/Benchmarks/VeloxDev.Core.Pipeline.Benchmarks/bin/Debug/net10.0/VeloxDev.Core.Pipeline.Benchmarks.exe \
   --tag current --warmup 3 --iterations 5
 ```
 
@@ -147,11 +183,11 @@ dotnet build Src/Test/Benchmarks/VeloxDev.Core.Pipeline.Benchmarks/VeloxDev.Core
 
 ```bash
 # 1) 用优化过的 Debug 产物构建（理由与序列化基准相同：非 Debug 会去拿未发布的生成器包）
-dotnet build Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks/VeloxDev.Adapters.Benchmarks.csproj \
+dotnet build Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks/VeloxDev.Adapters.Benchmarks.csproj \
              -c Debug -p:Optimize=true -t:Rebuild
 
 # 2) 直接运行产物；不要用 dotnet run，它会再构建一次
-./Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks/bin/Debug/net10.0-windows/VeloxDev.Adapters.Benchmarks.exe \
+./Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks/bin/Debug/net10.0-windows/VeloxDev.Adapters.Benchmarks.exe \
   headed --adapter avalonia --policy adaptive \
          --nodes 2000 --links 3000 --iterations 5 --steps 20
 
@@ -165,15 +201,15 @@ WinUI 与 MAUI 是独立可执行宿主（各自真实窗口，输出同一份 J
 
 ```bash
 # WinUI 3（unpackaged；宿主运行时用 Windows App SDK 1.8，适配器自身仍编译在 1.6）
-dotnet build Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.WinUI/VeloxDev.Adapters.Benchmarks.WinUI.csproj \
+dotnet build Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks.WinUI/VeloxDev.Adapters.Benchmarks.WinUI.csproj \
              -c Debug -p:BuildProjectReferences=false
-./Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.WinUI/bin/Debug/net10.0-windows10.0.19041.0/win-x64/VeloxDev.Adapters.Benchmarks.WinUI.exe \
+./Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks.WinUI/bin/Debug/net10.0-windows10.0.19041.0/win-x64/VeloxDev.Adapters.Benchmarks.WinUI.exe \
   --adapter winui --policy adaptive --nodes 2000 --links 3000 --iterations 5 --steps 20
 
 # MAUI（Windows 目标）
-dotnet build Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.MAUI/VeloxDev.Adapters.Benchmarks.MAUI.csproj \
+dotnet build Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks.MAUI/VeloxDev.Adapters.Benchmarks.MAUI.csproj \
              -c Debug -p:BuildProjectReferences=false
-./Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.MAUI/bin/Debug/net10.0-windows10.0.19041.0/win-x64/VeloxDev.Adapters.Benchmarks.MAUI.exe \
+./Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks.MAUI/bin/Debug/net10.0-windows10.0.19041.0/win-x64/VeloxDev.Adapters.Benchmarks.MAUI.exe \
   --adapter maui --policy adaptive --nodes 2000 --links 3000 --iterations 5 --steps 20
 ```
 
@@ -182,10 +218,10 @@ dotnet build Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.MAUI/VeloxDev.Adap
 Razor 的 `ViewPool` 是 renderer-native 的，没有可驱动的 `ViewSourcePipeline`；它单独跑 `HtmlRenderer` 的**无头渲染基准**，不能与上面的窗口数字直接横比：
 
 ```bash
-dotnet build Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.Razor/VeloxDev.Adapters.Benchmarks.Razor.csproj \
+dotnet build Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks.Razor/VeloxDev.Adapters.Benchmarks.Razor.csproj \
              -c Debug -p:BuildProjectReferences=false
-./Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.Razor/bin/Debug/net10.0/VeloxDev.Adapters.Benchmarks.Razor.exe --probe
-./Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.Razor/bin/Debug/net10.0/VeloxDev.Adapters.Benchmarks.Razor.exe
+./Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks.Razor/bin/Debug/net10.0/VeloxDev.Adapters.Benchmarks.Razor.exe --probe
+./Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks.Razor/bin/Debug/net10.0/VeloxDev.Adapters.Benchmarks.Razor.exe
 ```
 
 默认 `--policy adaptive`：初始 64/8ms，按每批实测吞吐收敛，pending 大于 1024/256 时目标预算 16/12ms，否则 8ms。需要固定参数对照时用 `--policy fixed --batch 1024 --budget 16`。
@@ -211,13 +247,13 @@ dotnet build Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.Razor/VeloxDev.Ada
 #    于是产物里留下上一次 dotnet test 构建的未优化 DLL，BenchmarkDotNet 会直接拒绝运行。
 #    症状很安静：它只在 BenchmarkRun-*.log 里写两行 Validating benchmarks，
 #    报告照样生成、但「结果」那一节是「本次运行没有产出可用的数据。」—— 不是崩，是空。
-dotnet build Src/Test/Benchmarks/VeloxDev.Serialization.Benchmarks/VeloxDev.Serialization.Benchmarks.csproj \
+dotnet build Src/Test/Performance/Benchmarks/VeloxDev.Serialization.Benchmarks/VeloxDev.Serialization.Benchmarks.csproj \
              -c Debug -p:Optimize=true -t:Rebuild
 
 # 2) 直接运行产物（不要用 dotnet run，它会再构建一次）
 #    跑完之前不要再跑 dotnet test —— 它会把 Core 重新构回未优化版本。
 #    不带参数 = 四档当量全跑 + 出一份 Markdown 报告
-./Src/Test/Benchmarks/VeloxDev.Serialization.Benchmarks/bin/Debug/net10.0/VeloxDev.Serialization.Benchmarks.exe
+./Src/Test/Performance/Benchmarks/VeloxDev.Serialization.Benchmarks/bin/Debug/net10.0/VeloxDev.Serialization.Benchmarks.exe
 ```
 
 **四档当量**（`Scales.cs` 一处定义，两个基准类共用）：小 `100` / 中 `1 000` / 大 `10 000` / 超大 `30 000`
@@ -284,7 +320,7 @@ BenchmarkDotNet 默认会为每个基准新建工程并以 Release 重编译整�
 ### 与 System.Text.Json / Newtonsoft 比
 
 ```bash
-./Src/Test/Benchmarks/VeloxDev.Serialization.Benchmarks/bin/Debug/net10.0/VeloxDev.Serialization.Benchmarks.exe \
+./Src/Test/Performance/Benchmarks/VeloxDev.Serialization.Benchmarks/bin/Debug/net10.0/VeloxDev.Serialization.Benchmarks.exe \
              --filter "*ComparisonBenchmarks*"
 ```
 

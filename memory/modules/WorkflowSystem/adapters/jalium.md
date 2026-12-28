@@ -107,7 +107,7 @@
 
 ### 2.5.1 视口写回与恢复
 
-- **无头夹具**必须像 Avalonia/WPF 那样显式把 `CanvasLayout.OriginSize` 设成场景尺寸（三家都测 8000×6000）；默认 1920×1080 会被表面撑成 2000×2000，远节点在 6000 处，小地图拖拽与 `Locate` 断言对不上（`Src/Test/Headless/VeloxDev.Jalium.Headless.Tests/Infrastructure/JaliumHeadlessSurface.cs`）。
+- **无头夹具**必须像 Avalonia/WPF 那样显式把 `CanvasLayout.OriginSize` 设成场景尺寸（三家都测 8000×6000）；默认 1920×1080 会被表面撑成 2000×2000，远节点在 6000 处，小地图拖拽与 `Locate` 断言对不上（`Src/Test/Functional/Headless/VeloxDev.Jalium.Headless.Tests/Infrastructure/JaliumHeadlessSurface.cs`）。
 - **写回**：`ScrollChanged` → `Refresh` → `UpdateViewport(state, h, v)`，其中 `SetVirtualizeInset`、`helper.Viewport`、`layout.ViewportOffset` 三者同源于一次 `WorkflowSurfaceMath.ViewportOffsetFromScroll(h, v, layout)`（世界坐标，单一换算点）。视口未测量（`<= 0`）时刻意不写回（写进去是假的 `(0,0)`，会被当成存档），只做 `SetVirtualizeInset` 与整块画布的 `Helper.Viewport`。
 - **恢复**：`SurfaceViewportRestoreCore`（`state.Restore`，`JaliumViewportRestoreHost` 实现 `ISurfaceViewportRestoreHost`：`HorizontalMaximum/VerticalMaximum` 取 `ScrollableWidth/Height`，`ApplyOffset` 调 `ScrollToHorizontalOffset/ScrollToVerticalOffset`，`DeferRestore` 用 `Dispatcher.BeginInvoke(DispatcherPriority.Loaded, …)`）。`Refresh` 与 `BindTree` 两处都先 `CaptureViewportRestore`（`state.Restore.Capture(viewModel)`，按树去重与 `HasViewportRestore` 判据在 Core），再 `UpdateViewport`，最后 `QueueViewportRestore`；`BindTree` 在 `OnLoaded` 里比 `Refresh` 先跑，漏掉它会先写回把存档冲掉。恢复落地后再补一次 `UpdateViewport` + `UpdateOverlays`。
 - **与 `ZoomPin` 不打架**：单参数 `UpdateViewport(state)` 在 pin 守卫处处理（陈旧 `ScrollChanged` 到不了会写回的重载），pin 期间走 `UpdateViewport(state, pin.X, pin.Y)`。

@@ -2,7 +2,7 @@
 
 > 代码：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/SubAgents/`（命名空间 `VeloxDev.AI.SubAgents`）。
 > 账本：`Agent/Workflow/Functions/ToolCallLedger.cs`（`internal`）。
-> 测试：`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Agent/SubAgents/`。
+> 测试：`Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/Agent/SubAgents/`。
 > 不依赖 MAF 的 `BackgroundAgentsProvider`：它吃死的 `IEnumerable<AIAgent>`，没有每次派发配置子能力的概念，整体带 `[Experimental("MAAI001")]`。
 
 ---

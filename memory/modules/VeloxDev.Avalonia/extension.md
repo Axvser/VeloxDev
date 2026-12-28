@@ -13,9 +13,9 @@
 1. `TransitionSystem/Samplers/XxxSampler.cs`：`public class XxxSampler : ISampler`，命名空间必须写 `VeloxDev.Adapters.NativeSamplers`（`Interpolator.cs` 的 `using VeloxDev.Adapters.NativeSamplers;`）；必须是 `public` 且有无参构造（测试与注册都靠它）。
 2. `TransitionSystem/Interpolator.cs` 静态 ctor 加 `RegisterInterpolator(typeof(你的类型), new XxxSampler());`。接口类型（`IBrush`/`ITransform` 那种）也可注册，覆盖面大于基类。
 3. **可选**：要在 `Transition<T>` 有强类型 `Property(...)` 重载就加在 `TransitionSystem/Transition.cs`；泛型 `Property<TValue>(…)` 已能覆盖，不加不算遗漏。
-4. **测试联动（硬闸）**：`Src/Test/AutoTest/Samplers/AvaloniaEntries.cs` 在 `All` 加一条 `Entry(...)`。与别家撞名的类型用 `CrossAdapter("XxxSampler")` 反射取（`SamplerAssembly.GetType("VeloxDev.Adapters.NativeSamplers." + name)`），本家独有的类型直接 `typeof(XxxSampler)`；判别见 architecture.md §五。
-5. 漏第 4 步是测试期失败而不是编译错：`SamplerCoverageTests.EveryShippedSampler_IsAccountedFor`（`Src/Test/AutoTest/Samplers/SamplerCoverageTests.cs`）反射所有已加载 `VeloxDev.*` 程序集里的 `ISampler`，与 `SamplerRegistry.Entries`（由 `AdapterSamplerEntries.All` 聚合）+ `UnreachableSamplers.All` 对账。
-6. 只有纯数据进程里造不出端点值时才进 `UnreachableSamplers`；`SamplerCoverageTests` 会实际构造该值证伪「造不出」的理由，且条目须在 `Src/Test/AutoTest/Conformance/*Conformance.cs` 有对应表。本家采样器全部可在纯数据进程构造，没有 Avalonia 条目。
+4. **测试联动（硬闸）**：`Src/Test/Functional/AutoTest/Samplers/AvaloniaEntries.cs` 在 `All` 加一条 `Entry(...)`。与别家撞名的类型用 `CrossAdapter("XxxSampler")` 反射取（`SamplerAssembly.GetType("VeloxDev.Adapters.NativeSamplers." + name)`），本家独有的类型直接 `typeof(XxxSampler)`；判别见 architecture.md §五。
+5. 漏第 4 步是测试期失败而不是编译错：`SamplerCoverageTests.EveryShippedSampler_IsAccountedFor`（`Src/Test/Functional/AutoTest/Samplers/SamplerCoverageTests.cs`）反射所有已加载 `VeloxDev.*` 程序集里的 `ISampler`，与 `SamplerRegistry.Entries`（由 `AdapterSamplerEntries.All` 聚合）+ `UnreachableSamplers.All` 对账。
+6. 只有纯数据进程里造不出端点值时才进 `UnreachableSamplers`；`SamplerCoverageTests` 会实际构造该值证伪「造不出」的理由，且条目须在 `Src/Test/Functional/AutoTest/Conformance/*Conformance.cs` 有对应表。本家采样器全部可在纯数据进程构造，没有 Avalonia 条目。
 7. 接新平台时的额外联动：新 `<家>Entries.cs` → 挂进 `AdapterSamplerEntries.All` → 程序集名加进 `SamplerCoverageTests.ExpectedAdapterAssemblies`。`ExpectedAdapterAssemblies` 只在引用被摘掉（程序集未加载，反射看不见采样器）时把「静默全绿」变红；`ProductAssemblies` 反射的是已加载的 `VeloxDev.*`。
 8. **不要改 Core 注册表**补本家缺口。`Avalonia.Rect` / `Avalonia.Vector` 的缺口只能在本家补（Core 不注册 Avalonia 类型）；补不补见 `TransitionSystem/adapters/avalonia.md` §二.7。
 
@@ -64,11 +64,11 @@
 
 | 你加/改什么 | 必须同步的位置 |
 |---|---|
-| 一个采样器 | `TransitionSystem/Samplers/XxxSampler.cs` + `TransitionSystem/Interpolator.cs` 静态 ctor +（可选）`TransitionSystem/Transition.cs` 的 `Property(...)` 重载 + `Src/Test/AutoTest/Samplers/AvaloniaEntries.cs`（以及 `AdapterSamplerEntries.All` 若新增聚合） |
+| 一个采样器 | `TransitionSystem/Samplers/XxxSampler.cs` + `TransitionSystem/Interpolator.cs` 静态 ctor +（可选）`TransitionSystem/Transition.cs` 的 `Property(...)` 重载 + `Src/Test/Functional/AutoTest/Samplers/AvaloniaEntries.cs`（以及 `AdapterSamplerEntries.All` 若新增聚合） |
 | 一个主题转换器 | `DynamicTheme/ThemeValueConverters.cs` + 消费方的 `[ThemeConfig<>]`（适配器侧无需登记） |
 | 一个附着行为 | 本模块新类 + demo XAML + `Src/Templates/VeloxDev.Avalonia.Templates/` 的 item 模板 |
 | 一个被解析的具名控件 | §三.3 的 Core 部件枚举/解析/绑定 + 附着属性 + demo 与模板 XAML |
-| 接一家新平台 | `Src/Adapters/VeloxDev.<家>/` + `VeloxDev.slnx` + `Src/Test/AutoTest/Samplers/<家>Entries.cs` + `AdapterSamplerEntries.All` + `SamplerCoverageTests` 的 `ExpectedAdapterAssemblies` |
+| 接一家新平台 | `Src/Adapters/VeloxDev.<家>/` + `VeloxDev.slnx` + `Src/Test/Functional/AutoTest/Samplers/<家>Entries.cs` + `AdapterSamplerEntries.All` + `SamplerCoverageTests` 的 `ExpectedAdapterAssemblies` |
 | Avalonia 版本升级 | `VeloxDev.Avalonia.csproj` 的 `AvaloniaVersion` 一处（三条 `PackageReference` 共用）；同时看 demo 自己的 `PackageReference Avalonia`（architecture/pitfalls 的版本差）并重判两篇 `adapters/avalonia.md` 里标了实测版本的结论 |
 
 ---

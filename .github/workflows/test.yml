@@ -63,7 +63,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          # net10.0 tests need the 10.0 runtime; the net11.0 target needs the 11.0 SDK.
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       # DemoScriptTests starts `python`; Unix images may expose only `python3`.
       - name: Provide the python entry point
@@ -92,7 +95,7 @@ jobs:
 
       - name: Core tests
         timeout-minutes: 20
-        run: dotnet test Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj -c Debug --nologo --logger "trx;LogFileName=core-test.trx" --results-directory "${{ runner.temp }}/test-results"
+        run: dotnet test Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj -c Debug --nologo --logger "trx;LogFileName=core-test.trx" --results-directory "${{ runner.temp }}/test-results"
 
       - name: Upload core test results
         if: failure()
@@ -102,40 +105,40 @@ jobs:
           path: ${{ runner.temp }}/test-results
 
       - name: Extensions tests
-        run: dotnet test Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj -c Debug --nologo
+        run: dotnet test Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj -c Debug --nologo
 
       - name: Telemetry tests
-        run: dotnet run --project Src/Test/Unit/Extensions/VeloxDev.Extensions.Telemetry.Test/VeloxDev.Extensions.Telemetry.Test.csproj -c Debug
+        run: dotnet run --project Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Telemetry.Test/VeloxDev.Extensions.Telemetry.Test.csproj -c Debug
 
       - name: Dependency injection tests
-        run: dotnet run --project Src/Test/Unit/Extensions/VeloxDev.Extensions.DependencyInjection.Test/VeloxDev.Extensions.DependencyInjection.Test.csproj -c Debug
+        run: dotnet run --project Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.DependencyInjection.Test/VeloxDev.Extensions.DependencyInjection.Test.csproj -c Debug
 
       # MTP projects; kept out of VeloxDev.slnx so root `dotnet test` stays on VSTest.
       - name: NetStandard Core behavior tests
-        run: dotnet run --project Src/Test/Compatibility/VeloxDev.Core.NetStandard.Tests/VeloxDev.Core.NetStandard.Tests.csproj -c Debug
+        run: dotnet run --project Src/Test/Functional/Compatibility/VeloxDev.Core.NetStandard.Tests/VeloxDev.Core.NetStandard.Tests.csproj -c Debug
 
       - name: Net5 Core behavior tests
-        run: dotnet run --project Src/Test/Compatibility/VeloxDev.Core.Net5.Tests/VeloxDev.Core.Net5.Tests.csproj -c Debug
+        run: dotnet run --project Src/Test/Functional/Compatibility/VeloxDev.Core.Net5.Tests/VeloxDev.Core.Net5.Tests.csproj -c Debug
 
       - name: NetCoreApp3.0 Core behavior tests
-        run: dotnet run --project Src/Test/Compatibility/VeloxDev.Core.NetCoreApp30.Tests/VeloxDev.Core.NetCoreApp30.Tests.csproj -c Debug
+        run: dotnet run --project Src/Test/Functional/Compatibility/VeloxDev.Core.NetCoreApp30.Tests/VeloxDev.Core.NetCoreApp30.Tests.csproj -c Debug
 
       # .NET Framework runner: Windows-only, and it must load the net461 asset.
       - name: Core net461 smoke
         if: runner.os == 'Windows'
-        run: dotnet run --project Src/Test/Compatibility/VeloxDev.Core.Net461.Smoke/VeloxDev.Core.Net461.Smoke.csproj -c Debug
+        run: dotnet run --project Src/Test/Functional/Compatibility/VeloxDev.Core.Net461.Smoke/VeloxDev.Core.Net461.Smoke.csproj -c Debug
 
       # The industrial project runs on Microsoft.Testing.Platform; on .NET 10 SDK `dotnet test` requires a
       # solution-wide opt-in, so the project is executed directly. The soak is excluded; the nightly job owns it.
       - name: Industrial stress tests
-        run: dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory!=Soak"
+        run: dotnet run --project Src/Test/Performance/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory!=Soak"
 
       # Server GC changes collection behaviour; the absolute budgets must still hold.
       - name: Industrial stress tests (server GC)
         if: runner.os == 'Windows'
         env:
           DOTNET_gcServer: '1'
-        run: dotnet run --project Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory!=Soak"
+        run: dotnet run --project Src/Test/Performance/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj -c Debug -- --filter "TestCategory!=Soak"
 
   cli:
     needs: platforms
@@ -150,10 +153,13 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          # net10.0 tests need the 10.0 runtime; the net11.0 target needs the 11.0 SDK.
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - name: Run the CLI test suite
-        run: dotnet test Src/Test/Unit/Cli/VeloxDev.Cli.Test/VeloxDev.Cli.Test.csproj -c Debug --nologo
+        run: dotnet test Src/Test/Functional/Unit/Cli/VeloxDev.Cli.Test/VeloxDev.Cli.Test.csproj -c Debug --nologo
 
       # Packaging is part of the contract: a tool package that installs on Windows may still have a
       # bad DotnetToolSettings or a missing dependency. Build and install it on both hosts.
@@ -213,10 +219,13 @@ jobs:
           submodules: recursive
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          # net10.0 tests need the 10.0 runtime; the net11.0 target needs the 11.0 SDK.
+          dotnet-version: |
+            10.0.x
+            11.0.x
       - name: Run the headless adapter suites
         shell: pwsh
-        run: ./Src/Test/Headless/run-headless-tests.ps1
+        run: ./Src/Test/Functional/Headless/run-headless-tests.ps1
 
   coverage:
     name: Core coverage gate
@@ -226,7 +235,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          # net10.0 tests need the 10.0 runtime; the net11.0 target needs the 11.0 SDK.
+          dotnet-version: |
+            10.0.x
+            11.0.x
       # Core.Extension's DemoScriptTests starts `python`; Ubuntu ships `python3` only.
       - name: Provide the python entry point
         run: sudo ln -sf "$(command -v python3)" /usr/local/bin/python
@@ -242,7 +254,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          # net10.0 tests need the 10.0 runtime; the net11.0 target needs the 11.0 SDK.
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - uses: github/codeql-action/init@v4
         with:
@@ -279,7 +294,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          # net10.0 tests need the 10.0 runtime; the net11.0 target needs the 11.0 SDK.
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       # The CLI has no solution-level restore of its own; its project graph is
       # what ships in the tool package, so that is the graph checked here.
@@ -324,7 +342,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          # net10.0 tests need the 10.0 runtime; the net11.0 target needs the 11.0 SDK.
+          dotnet-version: |
+            10.0.x
+            11.0.x
       - name: Soak with resource samples
         shell: pwsh
         run: ./DevTools/soak_trend.ps1 -DurationSeconds 1800 -OutputDirectory "$env:RUNNER_TEMP/soak"
@@ -345,9 +366,12 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          # net10.0 tests need the 10.0 runtime; the net11.0 target needs the 11.0 SDK.
+          dotnet-version: |
+            10.0.x
+            11.0.x
       - name: Build optimized benchmark
-        run: dotnet build Src/Test/Benchmarks/VeloxDev.Serialization.Benchmarks/VeloxDev.Serialization.Benchmarks.csproj -c Debug -p:Optimize=true -t:Rebuild --nologo
+        run: dotnet build Src/Test/Performance/Benchmarks/VeloxDev.Serialization.Benchmarks/VeloxDev.Serialization.Benchmarks.csproj -c Debug -p:Optimize=true -t:Rebuild --nologo
       - name: Run scale-100 smoke
         shell: pwsh
         env:
@@ -355,7 +379,7 @@ jobs:
           TMP: ${{ runner.temp }}/bench
         run: |
           New-Item -ItemType Directory -Force "$env:TEMP" | Out-Null
-          dotnet Src/Test/Benchmarks/VeloxDev.Serialization.Benchmarks/bin/Debug/net10.0/VeloxDev.Serialization.Benchmarks.dll --scale 100 --filter "*SerializationBenchmarks*"
+          dotnet Src/Test/Performance/Benchmarks/VeloxDev.Serialization.Benchmarks/bin/Debug/net10.0/VeloxDev.Serialization.Benchmarks.dll --scale 100 --filter "*SerializationBenchmarks*"
       - name: Upload benchmark report
         if: always()
         uses: actions/upload-artifact@v7
@@ -373,10 +397,10 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           # 8.0.x is the runtime Microsoft.Sbom.DotNetTool (a net8.0 tool)
-          # needs; the 10.0.x SDK is the newest installed and is used for the pack.
+          # needs; the 11.0.x SDK is the newest installed and is used for the pack (Core targets net11.0).
           dotnet-version: |
             8.0.x
-            10.0.x
+            11.0.x
 
       - name: Pack the CLI
         run: dotnet pack Src/Cli/VeloxDev.Cli/VeloxDev.Cli.csproj -c Debug -o "${{ runner.temp }}/pack" --nologo

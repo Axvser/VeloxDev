@@ -226,7 +226,7 @@ return accepted;
 - 采样器逐项分析、`DispatcherQueueTimer` 帧 pacer、`Lifetime.SetAlive` 取舍：`memory/modules/TransitionSystem/adapters/winui.md`。
 - 主题切换完整流向、两级缓存、生成器激活：`memory/modules/DynamicTheme/architecture.md`。
 - 工作流宿主写法（`using:` 命名空间、`Clip="{x:Null}"`、offset frame 模板、`NodeView` 的 Viewbox 与 `PART_*` 摆位）：`skills/veloxdev-create-workflow/references/practices/gui/winui.md`。
-- 验证线入口：`Src/Test/AutoTest/Samplers/VeloxDev.SamplerTest.csproj`、`Conformance/WinUiConformance.cs`、`LoadMode/WinUiLoadMode.cs`、`Drivers/WinUIDemoDriver.cs`。
+- 验证线入口：`Src/Test/Functional/AutoTest/Samplers/VeloxDev.SamplerTest.csproj`、`Conformance/WinUiConformance.cs`、`LoadMode/WinUiLoadMode.cs`、`Drivers/WinUIDemoDriver.cs`。
 
 ---
 

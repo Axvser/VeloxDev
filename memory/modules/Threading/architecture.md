@@ -124,6 +124,6 @@ Post(target, thread, action, priority)
 
 - `Src/Core/VeloxDev.Core/TransitionSystem/Effects/TransitionEffect.cs`：非泛型基类 `TransitionEffectCore` 显式实现 `ITransitionEffect<NonPriority>`（同文件 `NonPriority ITransitionEffect<NonPriority>.Priority`）。
 - `Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionInterpreter.cs`：`TransitionInterpreterCore<TTransitionEffectCore>`（单型参版）实现 `ITransitionInterpreter<NonPriority>`，其注释写明它走 `frameSet.Apply(target, easedT)`，「`NonPriority` 每帧不花任何代价」。
-- MAUI / WinForms / Razor 适配器的第七型参、`SamplerSet<NonPriority>`、`Src/Test/Unit/Core/VeloxDev.Core.Test/` 里几乎所有宿主都是它；`Src/Test/Compatibility/Shared/TimingFallbackProbe.cs` 的 `ImmediateHost` 也是。
+- MAUI / WinForms / Razor 适配器的第七型参、`SamplerSet<NonPriority>`、`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/` 里几乎所有宿主都是它；`Src/Test/Functional/Compatibility/Shared/TimingFallbackProbe.cs` 的 `ImmediateHost` 也是。
 - 它是 `readonly struct` 且从不被实例化（全树没有 `new NonPriority`），实际流动的值是 `default(NonPriority)`（如 `SamplerSet.Apply` 默认参 `priority = default!`）。空 struct：`default` 是真值，`is TPriorityCore` 这类检查（`Src/Adapters/VeloxDev.MAUI/TransitionSystem/Interpolator.cs` 的 `is ITransitionEffect<NonPriority>`）不用开特例（`NonPriority.cs` 的类注释）。
 - 型参无约束：`default!` 与「传一个装箱的类」都能编译。

@@ -5,6 +5,8 @@
 
 **与 [`memory/specifications/`](.) 的分工**：`specifications/` 下的规范手册由用户口述、agent 落笔，效力来自用户认可 —— agent **不自行新增或改动**它们。模块记忆相反：agent 是它的唯一作者与责任人。自己定的规范没有约束力，自己写的记忆才有。
 
+**测试模块例外**：代码位于 `Src/Test/` 下的测试模块不写 `architecture.md` / `extension.md`，只在 `memory/modules/<模块名>/test-cases.md` 写测试用例表，格式、标准类别与查询方式见 [test-case-specifications.md](test-case-specifications.md)。
+
 **写作密度（宁缺毋滥、赘叙类型）见 [memory-density-specifications.md](memory-density-specifications.md)。**
 
 ---
@@ -98,7 +100,7 @@ memory/
     └─ jalium.md
 ```
 
-**文件名**：小写平台名，对齐 [`skills/veloxdev-create-workflow/references/gui/`](..\..\skills\veloxdev-create-workflow\references\gui\) 的既有命名。**一家平台一份，不管这家多简单** —— 缺文件与「这家没有差异」是两件事，前者让下一个 agent 以为没人写过。
+**文件名**：小写平台名，对齐 [`skills/veloxdev-create-workflow/references/practices/gui/`](..\..\skills\veloxdev-create-workflow\references\practices\gui\) 的既有命名。**一家平台一份，不管这家多简单** —— 缺文件与「这家没有差异」是两件事，前者让下一个 agent 以为没人写过。
 
 **契约本身不进 `adapters/`**：所有平台共同的部分（要实现的接口、注册方式、生命周期钩子）写在模块的 `extension.md` 里，在 `adapters/` 里重复七遍是浪费且必然走样。
 
@@ -136,7 +138,7 @@ memory/
 
 ## 六、自查
 
-1. 动过的模块，`architecture.md` 和 `extension.md` 都在吗？
+1. 动过的模块，`architecture.md` 和 `extension.md` 都在吗？（测试模块只放 `test-cases.md`，类别必须是标准类别且符号能在 `Src/Test/` 定位。）
 2. `architecture.md` 里有没有「读一眼代码就知道」的内容？有就删。
 3. `extension.md` 里写了「官方做法 vs 错的捷径」吗？只有扩展点清单是不够的。
 4. 模块有平台差异轴吗？有的话 `adapters/` 下七家的文件齐吗（缺文件 ≠ 无差异）？契约有没有被重复七遍？
@@ -153,7 +155,7 @@ memory/
 
 **机械检查（退出码 1）**：
 
-- 动过的模块缺 `architecture.md` / `extension.md`；
+- 动过的模块缺 `architecture.md` / `extension.md`；测试模块（代码在 `Src/Test/` 下）缺 `test-cases.md`、混入其他记忆文件、或表格类别不在标准集合；
 - 有 `adapters/` 却缺七家平台文件；
 - 模块索引文件、日期文件名；
 - 明确的历史叙述：`已删除` / `曾经` / `旧版` / `旧实现` / `原先` / `自 20xx…起`；

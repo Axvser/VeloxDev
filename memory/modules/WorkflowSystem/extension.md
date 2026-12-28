@@ -61,7 +61,7 @@
 > `SetHelper` 只重挂生成出来的 `[VeloxProperty]` 枚举器；手写 `Install` 的枚举器要自己重新 `Install` 到新 helper 上。
 > ⚠ **Delete 需要一条「焦点路由」，而它和命中是两件事**：Delete 沿焦点元素冒泡，适配器必须①能持有焦点、②悬停在连线上时把焦点收到自己/那个可视对象上；缺②时「悬停后按 Delete」没有任何路由且不报错。完整 demo 有窗口级预览兜底（`MainWindow.OnPreviewWindowKeyDown`），生成工程没有。
 > 各家形态：WPF/Avalonia 焦点给画线控件、不可聚焦时退回宿主；WinUI/WinForms 给宿主/画布；Razor 表面根 `tabindex` + 悬停 `FocusAsync(preventScroll: true)`；MAUI 给交互源；Jalium `Focusable` + 悬停收焦点并用 `RequestBringIntoView` 吃掉卷动。取焦点会带来平台把画布卷进视口的连带效应：WPF/Avalonia/Jalium 吃掉 `RequestBringIntoView`，Razor 用 `preventScroll`。⚠ `UserControl` / `Control` 的 `Focusable` 默认 `false`（WPF、Avalonia）：「退回宿主」不生效，WPF/Avalonia 适配器在 Attach 里自己开 `control.Focusable = true`；WinUI 用 `Focus(FocusState)`。
-> 🧪 **验证 UI 行为**：桌面用 `Src/Test/Harness/agent-ui-harness.ps1`（真实输入 + 截图/像素 probe），Razor 用 `Src/Test/Harness/agent-web-harness.ps1`（CDP，`eval:` 读回数字）；动作、DPI、40 字节 `INPUT`、进程名冲突、窗口标题核对、时序假阴性等纪律见 `Src/Test/README.md` 与脚本头部。`hwheel:` 动词发 `WM_MOUSEHWHEEL` 用于横向滚轮探针（WinUI 把 `DeltaX` 硬报 0；Razor 经 `wheelPixels` 保留 `deltaX` 并传 `RequestWheelScroll`）。Shift+滚轮不需要先 `click:`：七个 Trimmed demo 读轮事件自带的 `Modifiers`。
+> 🧪 **验证 UI 行为**：桌面用 `Src/Test/Functional/Harness/agent-ui-harness.ps1`（真实输入 + 截图/像素 probe），Razor 用 `Src/Test/Functional/Harness/agent-web-harness.ps1`（CDP，`eval:` 读回数字）；动作、DPI、40 字节 `INPUT`、进程名冲突、窗口标题核对、时序假阴性等纪律见 `Src/Test/README.md` 与脚本头部。`hwheel:` 动词发 `WM_MOUSEHWHEEL` 用于横向滚轮探针（WinUI 把 `DeltaX` 硬报 0；Razor 经 `wheelPixels` 保留 `deltaX` 并传 `RequestWheelScroll`）。Shift+滚轮不需要先 `click:`：七个 Trimmed demo 读轮事件自带的 `Modifiers`。
 
 > `[SlotSelectors]` **不在** `WorkflowSystem` 命名空间下，它在 `Src/Core/VeloxDev.Core/AI/SlotSelectorsAttribute.cs` 的 `SlotSelectorsAttribute`（`VeloxDev.AI`）。
 > `AgentContext` / `AgentCommandParameter` 同样在 `Src/Core/VeloxDev.Core/AI/`（`AgentContextAttribute.cs`、`AgentCommandParameterAttribute.cs`），是 AI 工具面的注释面：不加不报错，只是 Agent 读不到参数说明。
@@ -231,7 +231,7 @@
 3. 只写自己负责的数组：位置是 `X`/`Y`，分层/排序/走线用预留的 `Rank`/`Order`/`RouteX`/`RouteY`。pinned 节点一律不写。
 4. **不读模型**：`Problem.Nodes`/`Edges` 是快照，`Problem.Sources` 只给 applier；cost 也只读 solved 数组（不读视图已发布曲线）。
 5. 并行只能按不相交的 band 分；跨 band 的只读值（如水平软目标）要在并行循环**之前**算好。
-6. 测试放 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/Layout/`，用 `LayoutTestKit` 建树，不碰适配器。
+6. 测试放 `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/Layout/`，用 `LayoutTestKit` 建树，不碰适配器。
 
 ---
 

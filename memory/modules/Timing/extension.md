@@ -124,7 +124,7 @@
 | 改 `Scale` 或 `DefaultTicksPerSecond` | 消费者侧的 `TimeConversion` 调用会静默改变量纲（`TimeSourceCore.cs` 里 `TimeConversion` 的 remarks）；消费点如 `TimeLine/LoopChannel.cs` 的 `PumpOnce` / `GetCachedWrappers` / `ComputeFixedWait` / `IsRecentActivity`、`TransitionSystem/Effects/Transition.cs` 的 `SeekRun` / `PositionOf` / `DelayWhilePausedAsync` |
 | 改 `Advance` 的溢出守卫 | `TimeSourceContractTests.cs` / `HostTimeSourceTests.cs` |
 | 让某契约注册变可选 | `CreateTimeSource` 无回退，去掉默认注册会让所有消费者在运行时抛 |
-| 加/改 `PreciseTimerWait` 或调度器 | `TransitionSystem/Runtime/DispatchedFramePacer.cs`、`TimeLine/LoopChannel.cs`、`Src/Test/Unit/Core/VeloxDev.Core.Test/Timing/TimingPrecisionTests.cs`、`TimingFallbackTests.cs`、`TimerWaitBackendTests.cs`、`Src/Test/Compatibility/Shared/TimingFallbackTests.cs`；注册了等待后端的宿主实现（`VeloxDev.Core.WebAssembly` 的 `BrowserFrameDriver` / `BrowserTimerWait`） |
+| 加/改 `PreciseTimerWait` 或调度器 | `TransitionSystem/Runtime/DispatchedFramePacer.cs`、`TimeLine/LoopChannel.cs`、`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/Timing/TimingPrecisionTests.cs`、`TimingFallbackTests.cs`、`TimerWaitBackendTests.cs`、`Src/Test/Functional/Compatibility/Shared/TimingFallbackTests.cs`；注册了等待后端的宿主实现（`VeloxDev.Core.WebAssembly` 的 `BrowserFrameDriver` / `BrowserTimerWait`） |
 
 **测试登记契约时用私有标记契约**（`TimerCoreRegistryTests.cs` 的 `IMarkerSource` / `IMarkerSampler`），并在 `finally` 里 `Unregister`；该类已标 `[DoNotParallelize]`。直接 `RegisterTimeSource<ITimeSourceControl>(...)` 会换掉进程级 Core 默认，影响同进程其它测试。
 

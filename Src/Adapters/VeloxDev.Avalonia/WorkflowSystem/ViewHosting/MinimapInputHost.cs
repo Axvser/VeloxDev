@@ -42,7 +42,14 @@ public sealed class MinimapInputHost : IMinimapInputHost
     /// <inheritdoc />
     public bool Capture()
     {
-        if (pointer is null || owner is null)
+        if (owner is null)
+        {
+            // 无浮层的测试/自定义表面没有平台指针可捕获，与 WPF/Jalium 的宿主一样视为捕获成功。
+            IsCaptured = true;
+            return true;
+        }
+
+        if (pointer is null)
         {
             IsCaptured = false;
             return false;

@@ -65,4 +65,4 @@ Open → Preparing → Prepared → Committing → Committed
 
 ## 测试
 
-`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/Plan/Transactions/`。
+`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/Plan/Transactions/`。

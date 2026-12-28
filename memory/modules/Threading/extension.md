@@ -31,7 +31,7 @@
 | 往 `ThreadFor` 加 `catch { return null; }` 之外的语义 | 「没有线程拥有它」已是 `ThreadRef.None` 这个答案，不是异常；返 None 的后果确定：pacer 得到 `null`、`PostCore` 该丢帧 | `ThreadRef.cs` 的 `None`；各家 `TransitionInterpreter.CreateFramePacer` 的 `TryGet<T>` 失败返回 `null` |
 | 用三参 `Post(target, action, priority)` 做写路径 | 它每次自己解析线程（`ThreadDispatcherBase.Post` 的 `Post(target, ThreadFor(target), ...)`），在「答案随调用者变化」的宿主上必然解析错；写路径必须用钉好的那条 | `SamplerSet.Apply`、`TransitionScheduler.cs` 的 `host.ThreadFor(target)` |
 | 以为 `Post` 的 `true` 意味着「跑完了」 | 它只意味着「入队了」。要等就得用 `PostAsync`，而 `PostAsync` 也只在真入队时才等 | `IThreadDispatcher.cs` 中 `Post` 与 `PostAsync` 的注释 |
-| 把 `ThreadRef` 存起来当「UI 线程身份」跨进程/跨 circuit 复用 | 它是不透明句柄、相等即引用相等；Razor 上句柄随 circuit 变，缓存第一个就会把所有 circuit 的帧投进第一个 | `ThreadRef.cs` 的 `TryGet` 与 `Equals`；`Src/Test/Unit/Core/VeloxDev.Core.Test/TransitionSystem/TransitionRunThreadAffinityTests.cs` 的 `EachRunPostsToTheCircuitItWasStartedOn` |
+| 把 `ThreadRef` 存起来当「UI 线程身份」跨进程/跨 circuit 复用 | 它是不透明句柄、相等即引用相等；Razor 上句柄随 circuit 变，缓存第一个就会把所有 circuit 的帧投进第一个 | `ThreadRef.cs` 的 `TryGet` 与 `Equals`；`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/TransitionSystem/TransitionRunThreadAffinityTests.cs` 的 `EachRunPostsToTheCircuitItWasStartedOn` |
 
 `Post`/`PostAsync`/`Run` 三条路径对异常处理不同 —— `Run`/`PostAsync` 把动作异常装进完成源（`Run` 在 `GetResult` 重抛，`PostAsync` 由 `await` 重抛），`Post` 让异常落在泵它的线程上。写路径的异常已被 `SamplerSet.ApplyCore` 收口（`Src/Core/VeloxDev.Core/TransitionSystem/Sampling/SamplerSet.cs` 的 `catch (Exception)`），不要在适配器里再加一层 catch。
 
@@ -46,7 +46,7 @@
 5. **有优先级就覆写 `InternalPriority`**；没有优先级就把第七型参填 `NonPriority`（`NonPriority.cs`），不需要碰它。
 6. **存活**：见 `memory/modules/Lifetime/extension.md`，可以先不做。
 7. **pacer 必须用 `affinity.ThreadFor(target)`**，不能用平台侧等价调用另推一次 —— 两者不一致 = 每帧一次 dispatch（`Src/Core/VeloxDev.Core/TransitionSystem/Runtime/TransitionInterpreter.cs` 的 `CreateFramePacer` 注释「host should derive the pacer from `affinity.ThreadFor(target)`」）。`CreateFramePacer` 只拿到 `IThreadAffinity`，让这家无法悄悄拿到投递/存活。
-8. 跑 `Src/Test/Unit/Core/VeloxDev.Core.Test/` 里已有的宿主形状（`TestHosts.cs` 的 `ImmediateHost` 全 inline、`InlinePostHost` 永不在线程上、`DeferredHost` 入队后手动 `Pump()`）—— 覆盖「真投递」「优先级参数」「fire-and-forget 落地」。
+8. 跑 `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/` 里已有的宿主形状（`TestHosts.cs` 的 `ImmediateHost` 全 inline、`InlinePostHost` 永不在线程上、`DeferredHost` 入队后手动 `Pump()`）—— 覆盖「真投递」「优先级参数」「fire-and-forget 落地」。
 
 ---
 
@@ -58,12 +58,12 @@
 | 2 | 有优先级时覆写 `InternalPriority` | 编译过、跑得像好的 —— 只在拿不到 target 那条线程时，`Run<T>` 那次读的排队档位不对 |
 | 3 | **第七型参 `TPriorityCore` 各处必须一致**：该家 `UIThreadInspector` 的基类型参、`TransitionScheduler`、`Transition`、`Interpolator.CreateScheduler` 里的 `is ITransitionEffect<TPriorityCore>` | `CreateScheduler` 那处写错 ⇒ 主题切换静默降级为瞬切（`Src/Adapters/VeloxDev.MAUI/TransitionSystem/Interpolator.cs` 的 `is ITransitionEffect<NonPriority>` 是正确形状） |
 | 4 | `memory/modules/TransitionSystem/adapters/<平台>.md` 记一条本家在存活/线程归属上的差异 | 下一家接平台的人照抄错的默认（`adapters/avalonia.md` §三.1 的比对本就是为这个存在的） |
-| 5 | 若该家 `IsAlive`/`PostCore` 是「乐观恒真」：`Src/Test/Unit/Core/VeloxDev.Core.Test/` 里补一条宿主形状，覆盖「关停后投递会怎样」 | 该类缺陷验收套件看不见（单 circuit/单线程跑不出来） |
+| 5 | 若该家 `IsAlive`/`PostCore` 是「乐观恒真」：`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/` 里补一条宿主形状，覆盖「关停后投递会怎样」 | 该类缺陷验收套件看不见（单 circuit/单线程跑不出来） |
 
 ---
 
 ## 五、树内没有验证过的路径
 
-- **三参 `Post(target, action, priority)` 零调用者**（`Src/`、`Examples/`、`Src/Test/Unit/Core/VeloxDev.Core.Test/`）。它是接口上的便利面，没有测试或 demo 走过它。
+- **三参 `Post(target, action, priority)` 零调用者**（`Src/`、`Examples/`、`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/`）。它是接口上的便利面，没有测试或 demo 走过它。
 - **`IThreadAffinity.IsCurrent` 只有一个消费者**：WinForms 的 `Src/Adapters/VeloxDev.WinForms/TransitionSystem/TransitionInterpreter.cs` 的 `CreateFramePacer`。其余各家里「`IsCurrent` 的实现对不对」没有测试压力。
 - **`IThreadDispatcher` 在树内只有 `ThreadDispatcherBase` 实现**；测试宿主全部派生自它（`TestHosts.cs` 的 `ImmediateHost` / `InlinePostHost` / `DeferredHost`，以及 `DeferredInspector`、`OffThreadInspector`、`CircuitHost`、`RefusingHost` 等）。覆写 `Run<T>` 把读改 inline 的有 `DeferredHost`、`DeferredInspector`、`OffThreadInspector` 与 `TransitionSchedulerPrepareTests` 的宿主。

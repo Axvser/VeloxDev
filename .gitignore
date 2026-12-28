@@ -490,3 +490,5 @@ Examples/Workflow/TypeScript Trimmed/public/wasm/
 Src/Core/VeloxDev.Core.WebAssembly/wasm/
 Src/Core/VeloxDev.Core.WebAssembly/*.tgz
 
+# Avalonia build task ids written beside projects by the build
+.avalonia-build-tasks/

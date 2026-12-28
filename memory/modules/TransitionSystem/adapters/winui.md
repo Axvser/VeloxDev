@@ -20,7 +20,7 @@
 
 `UIThreadInspector` 暴露契约外的 `CaptureUIThread()`（`UIThreadInspector.cs`）：非 `DependencyObject` 的目标从后台线程首次启动时用它显式捕获，见 §二.1。
 
-采样面（`Interpolator.cs` 的静态构造）：`Brush`、`Thickness`、`Point`、`CornerRadius`、`Transform`、`Projection`、`Size`、`Rect`、`GridLength`、`Color`。`Brush`、`Projection`、`Transform` 的端点值在纯数据进程里激活不了（§二.4），因此这三条在 `Src/Test/AutoTest/Samplers/UnreachableSamplers.cs`，其余在 `WinUiEntries.cs`。
+采样面（`Interpolator.cs` 的静态构造）：`Brush`、`Thickness`、`Point`、`CornerRadius`、`Transform`、`Projection`、`Size`、`Rect`、`GridLength`、`Color`。`Brush`、`Projection`、`Transform` 的端点值在纯数据进程里激活不了（§二.4），因此这三条在 `Src/Test/Functional/AutoTest/Samplers/UnreachableSamplers.cs`，其余在 `WinUiEntries.cs`。
 
 ---
 

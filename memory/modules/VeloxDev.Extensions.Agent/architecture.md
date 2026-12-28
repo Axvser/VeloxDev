@@ -2,7 +2,7 @@
 
 > 代码：`Src/Extensions/VeloxDev.Extensions.Agent/`（`AgentEx.cs`；`Agent/` 下 `Workflow/`、`Sessions/`、`Pipelines/`、`Tools/`、`Safety/`、`Skills/`、`MCP/`、`SubAgents/`、`Media/`、`Dashboard/`、`Configuration/`；`Compat/`）。
 > 依赖：`Src/Core/VeloxDev.Core/AI/`（命名空间 `VeloxDev.AI`）。本模块是它的调用方，Core 不引用本模块。外部包版本以 `VeloxDev.Extensions.Agent.csproj` 为准；`Microsoft.Agents.AI.Compaction` 命名空间带 `[Experimental("MAAI001")]`，见 [native-capabilities.md](native-capabilities.md)。
-> 宿主样例：`Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs`。测试：`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/`。
+> 宿主样例：`Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs`。测试：`Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/`。
 
 ---
 

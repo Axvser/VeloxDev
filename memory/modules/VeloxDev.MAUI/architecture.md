@@ -35,7 +35,7 @@
 `ViewPool` / `WorkflowSurfaceBehavior` / `WorkflowMinimapOverlay` 这些类型名在七家适配器里逐家各有一份，且都在 `VeloxDev.WorkflowSystem.AttachedBehaviors` 这一个命名空间下（Core 没有）。视图池的新分层（`ViewFactory`、`ViewContainer`、`ViewArranger`、`ViewSourcePipeline` 等）同名地住在 `VeloxDev.WorkflowSystem.ViewHosting`，同样是每家一份。后果：
 
 1. **宿主 XAML 必须写 `assembly=`**：`xmlns:behaviors="clr-namespace:VeloxDev.WorkflowSystem.AttachedBehaviors;assembly=VeloxDev.MAUI"`（`Examples/Workflow/MAUI Trimmed/Demo/Controls/Workflow/TreeView.xaml`）。写成 `assembly=VeloxDev.Core` 一个行为类型都找不到。
-2. **同时引用两家适配器的 C# 项目会 CS0433**。代价的真实样貌见 `Src/Test/AutoTest/Samplers/MauiEntries.cs` 的 `Entry<TValue>`：它按程序集 `GetType($"VeloxDev.Adapters.NativeSamplers.{samplerName}", throwOnError: true)` 反射取类型。
+2. **同时引用两家适配器的 C# 项目会 CS0433**。代价的真实样貌见 `Src/Test/Functional/AutoTest/Samplers/MauiEntries.cs` 的 `Entry<TValue>`：它按程序集 `GetType($"VeloxDev.Adapters.NativeSamplers.{samplerName}", throwOnError: true)` 反射取类型。
 3. **给某个公开类型改名 = 跨七家的决定**，且漏改的项目只在「同时引两家」时才炸 —— 见 `extension.md` §四。
 
 ### 1.3 不解决什么（常被误以为在这里）
@@ -164,7 +164,7 @@ Core 的 `TransitionCore` 不提供 `Property(...)`。本家的是 `TransitionSy
    - **后果**：声明为 `Microsoft.Maui.Graphics.RectF` 的属性走注册表解析（精确类型命中，Core `InterpolatorCore.TryGetInterpolator`；`RectF` 是 struct，基类链走到 `ValueType`/`object` 就没了，没有别的回退），**第一帧抛 `InvalidCastException`**；`SamplerSet.ApplyCore` 的 `catch` 接住，报一条 `ErrorStage.Sampling` 诊断，`CancelQuietly()`，返回 —— 整条 run 被取消，不是静默降级。
    - **不受这条键影响的**：`System.Drawing.RectangleF` 由 Core 注册（`InterpolatorCore` 静态构造里的 `RectangleFSampler`）；`Microsoft.Maui.Graphics.Rect` 走同一个静态构造里的 `RectSampler`。
    - **对齐方式**：名字 / 键 / 实现三处都解 `Microsoft.Maui.Graphics.RectF`（改采样器体，不留 `System.Drawing` 的 using）。不能把键改成 `typeof(System.Drawing.RectangleF)`：那会经 `AddOrUpdate` 顶掉 Core 的 `RectangleFSampler`（last-writer-wins，`InterpolatorCore.RegisterInterpolator`）。同名从来不是问题（键是 `Type`），同一个 `Type` 才是。
-   - 测试：`SamplerCoverageTests` 对的是采样器类型集合，不是 `(键, 采样器)` 配对；`Src/Test/AutoTest/Samplers/SamplerKeyTests.cs` 拿真实注册表问「条目声明的类型解析到谁」，`EveryEntry_ValueTypeResolvesToTheSamplerItNames` 比采样器类型、`EveryEntry_SamplerTheRegistryResolves_AcceptsAValueOfThatKey` 跑一帧看接不接得住。
+   - 测试：`SamplerCoverageTests` 对的是采样器类型集合，不是 `(键, 采样器)` 配对；`Src/Test/Functional/AutoTest/Samplers/SamplerKeyTests.cs` 拿真实注册表问「条目声明的类型解析到谁」，`EveryEntry_ValueTypeResolvesToTheSamplerItNames` 比采样器类型、`EveryEntry_SamplerTheRegistryResolves_AcceptsAValueOfThatKey` 跑一帧看接不接得住。
 
 2. **模板查找只有「`TemplateSelector` 选中」这一条路**：`ViewFactory.SelectTemplate` 只问 `DataTemplateSelector`，没有从 resources 按 key 找模板的第二条路 —— 与 `ViewPool.Ensure` 要求 `GetTemplateSelector(layout) is not null` 正好印证。`Resources` 里放 `DataTemplate` 不会被选中。
 
@@ -172,7 +172,7 @@ Core 的 `TransitionCore` 不提供 `Property(...)`。本家的是 `TransitionSy
 
 4. **`#if WINDOWS` 在本家会编出两个不同的程序集**。csproj 的 TFM 是 `net10.0;net10.0-windows10.0.19041.0`，七家里只有本家是「平台中立 + windows」一对。**多处 `#if WINDOWS`**（Surface、Minimap、LinkOverlay、NodeDrag、SlotLayout、SlotConnection 各有多处）在两个 TFM 下是两份不同的实现，而它们在 `TransitionSystem/` 里一处也没有（Transition 轴只有与 TFM 无关的 `#if !NETSTANDARD2_0`）。
 
-   MAUI demo 的 Windows TFM 是条件的 —— `Examples/Workflow/MAUI Trimmed/Demo/Demo.csproj` 用 `Condition="$([MSBuild]::IsOSPlatform('windows'))"` 才追加 `net10.0-windows10.0.19041.0`（`Examples/Workflow/MAUI/Demo/Demo.csproj` 是固定 TFM 列表）。在非 Windows 机器上这些分支不参与编译。Windows 上跑起来的 exe 路径在 `Src/Test/AutoTest/Drivers/MauiDemoDriver.cs`。
+   MAUI demo 的 Windows TFM 是条件的 —— `Examples/Workflow/MAUI Trimmed/Demo/Demo.csproj` 用 `Condition="$([MSBuild]::IsOSPlatform('windows'))"` 才追加 `net10.0-windows10.0.19041.0`（`Examples/Workflow/MAUI/Demo/Demo.csproj` 是固定 TFM 列表）。在非 Windows 机器上这些分支不参与编译。Windows 上跑起来的 exe 路径在 `Src/Test/Functional/AutoTest/Drivers/MauiDemoDriver.cs`。
 
 5. **`Microsoft.Maui.Graphics.RectF` 与 `System.Drawing.RectangleF` 在本模块里共存**，凡是新写采样器都要先问「键是哪一侧」。反面教材是坑 1；正面做法是 `PointFSampler.cs`（不 import `System.Drawing`），而 `Transition.cs` 里那组 `System.Drawing.*` 重载是逐字全限定写的。**绝不要在 `Interpolator.cs` 顶部加 `using System.Drawing;`**：`RegisterInterpolator(typeof(PointF), ...)` 与 `RegisterInterpolator(typeof(SizeF), ...)` 会静默改指 `System.Drawing`，变成注册 Core 的类型。
 
@@ -235,7 +235,7 @@ csproj 里影响代码本身的非显然条件（`VeloxDev.MAUI.csproj`）：
 - TransitionSystem 侧采样器逐条分析、`IsRepeating` 与 WinUI 的对立、`IsAlive` 用窗口数 —— `memory/modules/TransitionSystem/adapters/maui.md`。
 - **`ThemeValueConverters.cs` 在本仓库没有消费者**：全仓没有任何 `.cs` / `.xaml` 引用它，`Examples/Theme/` 也没有 MAUI 主题 demo。改它跑不出症状；它不属于 Transition/Workflow 契约（`TransitionSystem/adapters/maui.md` §四·4 同结论）。
 - 人面向的「怎么用模板搭 MAUI 工作流视图」—— `skills/veloxdev-create-workflow/references/practices/gui/maui.md`。
-- **验证线**：Transition 轴有自动验收（`Src/Test/AutoTest/` 的 `Drivers/MauiDemoDriver.cs`、`Conformance/MauiConformance.cs`、`Samplers/MauiEntries.cs`）；Workflow 轴没有自动验收 —— `Examples/Workflow/` 下没有 `AUTO TEST` 目录，执行样本是 `Examples/Workflow/MAUI Trimmed/Demo/`。
+- **验证线**：Transition 轴有自动验收（`Src/Test/Functional/AutoTest/` 的 `Drivers/MauiDemoDriver.cs`、`Conformance/MauiConformance.cs`、`Samplers/MauiEntries.cs`）；Workflow 轴没有自动验收 —— `Examples/Workflow/` 下没有 `AUTO TEST` 目录，执行样本是 `Examples/Workflow/MAUI Trimmed/Demo/`。
 
 ## Demo 工作台外壳（示例侧）
 

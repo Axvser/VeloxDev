@@ -130,10 +130,10 @@ Scheduler.Schedule(batch, BatchPriority)     ← 必须排队，不能 inline
 
 ## 六、有头性能基准
 
-- 共享核心：`Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.Headed`（`HeadedOptions` / `SyntheticWorkflow` / `HeadedReport` / `HeadedBenchmarkCore`），宿主工程只实现 `IHeadedBenchmarkHost`。
-- 同进程控制台宿主：`Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks` 的 `headed` 模式（**不是 BenchmarkDotNet**），`--adapter avalonia|wpf|winforms|jalium`，入口 `Headed/HeadedBenchmarkRunner.cs`。
-- 独立宿主：`Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.WinUI`（unpackaged WinUI 3，`--adapter winui`）与 `.MAUI`（Windows 目标，`--adapter maui`）。WinUI 宿主运行时用 Windows App SDK **1.8.251003001**：适配器编译在 1.6 上，但 1.6 运行时无法启动 .NET 10 进程（`0xC000027B`），不要把宿主降回 1.6。
-- Razor 例外：`Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.Razor` 是 **headless renderer benchmark**（`HtmlRenderer` 驱动真实 `ViewPool`），不是 `IHeadedBenchmarkHost`，不能与有头窗口数字直接横比。
+- 共享核心：`Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks.Headed`（`HeadedOptions` / `SyntheticWorkflow` / `HeadedReport` / `HeadedBenchmarkCore`），宿主工程只实现 `IHeadedBenchmarkHost`。
+- 同进程控制台宿主：`Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks` 的 `headed` 模式（**不是 BenchmarkDotNet**），`--adapter avalonia|wpf|winforms|jalium`，入口 `Headed/HeadedBenchmarkRunner.cs`。
+- 独立宿主：`Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks.WinUI`（unpackaged WinUI 3，`--adapter winui`）与 `.MAUI`（Windows 目标，`--adapter maui`）。WinUI 宿主运行时用 Windows App SDK **1.8.251003001**：适配器编译在 1.6 上，但 1.6 运行时无法启动 .NET 10 进程（`0xC000027B`），不要把宿主降回 1.6。
+- Razor 例外：`Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks.Razor` 是 **headless renderer benchmark**（`HtmlRenderer` 驱动真实 `ViewPool`），不是 `IHeadedBenchmarkHost`，不能与有头窗口数字直接横比。
 - **WinUI 宿主的 node 视图是发布模板**：基准 csproj 链接 Trimmed demo 的 `NodeView` / `SlotView` 源文件（模板包 `workflow-node-view` / `workflow-slot-view` 的镜像）编译进来，`SyntheticWorkflow` 的 `SyntheticNode` 提供 `Name` / `InputSlot` / `OutputSlots`，绑定会实例化标题、端口与输出槽行；连线仍 1×1 占位。
 - 每适配器接缝：`IHeadedBenchmarkHost`（`ResetScenarioAsync` / `MeasureInitialAsync` / `MeasureScrollAsync` / `MeasureFullAsync`）。
 - 指标：墙钟（包含 Pool 批次排空 + 一次真实布局/渲染回合，不是 GPU 帧时）、`GC.GetTotalAllocatedBytes`、Gen0/1/2、池的 `Active/Pending/Recycled/Created/Reused/Destroyed`、`VisibleItems`；`ViewPoolCore` 为此公开了 `CreatedViewCount` / `ReusedViewCount` / `DestroyedViewCount`。
@@ -157,4 +157,4 @@ Razor 的 `ViewPool` 组件**不接** `ViewSourcePipelineCore`：
 
 ## 八、测试锚点
 
-`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/ViewPoolTests.cs`（用 `FakeScene` 组合全部层）、`Src/Test/Headless/VeloxDev.Avalonia.Headless.Tests/Tests/ViewPoolHeadlessTests.cs`（Avalonia `ViewPool`）。
+`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/ViewPoolTests.cs`（用 `FakeScene` 组合全部层）、`Src/Test/Functional/Headless/VeloxDev.Avalonia.Headless.Tests/Tests/ViewPoolHeadlessTests.cs`（Avalonia `ViewPool`）。

@@ -54,7 +54,7 @@
 - TFM：`netframework4.6.1;net5.0-windows;netcoreapp3.0;net10.0-windows`（与 WPF 同四元组）；`net10.0` 档开裁剪/AOT 分析器。四档一起编，新 BCL 调用须在 net461 与 netcoreapp3.0 存在；`Compat.cs` 在 `NETFRAMEWORK || NETCOREAPP3_0` 补 `IsExternalInit` 与 `UnconditionalSuppressMessageAttribute`。
 - `Debug` 走 `ProjectReference`、非 Debug 走 `PackageReference`：Core 为 `VeloxDev.Core`；Easel 为 `PackageReference WinForms.Easel`（`Debug` 引 `SubRepos/Easel/Src/Easel/Easel.csproj`；nuget.org 上 `Easel` 这个 ID 被保留，包名是 `WinForms.Easel`）。发布顺序：Easel 的 `WinForms.Easel` / `WinForms.Easel.Generator` 先于 `VeloxDev.WinForms`，父仓 `publish.yml` 打包前等待 Easel 版本可下载。
 
-**验证**：`dotnet test Src/Test/Headless/VeloxDev.WinForms.Headless.Tests/VeloxDev.WinForms.Headless.Tests.csproj`；`powershell -NoProfile -ExecutionPolicy Bypass -File Src/Test/Harness/verify-workflow-item-templates-all.ps1 -Strict`；构建 `Examples/Workflow/WinForms/Demo/Demo.csproj` 与 `Examples/Workflow/WinForms Trimmed/Demo/Demo.csproj`。headless 套件含 `WorkflowSurfaceHeadlessTests`、`SlotLayoutHeadlessTests`、`RenderingHeadlessTests`、`MinimapHeadlessTests`、`InfoOverlay*`、`EmbeddedSurfaceHeadlessTests`；模板 harness 证明七家生成/构建/无漂移，不证明绘制。
+**验证**：`dotnet test Src/Test/Functional/Headless/VeloxDev.WinForms.Headless.Tests/VeloxDev.WinForms.Headless.Tests.csproj`；`powershell -NoProfile -ExecutionPolicy Bypass -File Src/Test/Functional/Harness/verify-workflow-item-templates-all.ps1 -Strict`；构建 `Examples/Workflow/WinForms/Demo/Demo.csproj` 与 `Examples/Workflow/WinForms Trimmed/Demo/Demo.csproj`。headless 套件含 `WorkflowSurfaceHeadlessTests`、`SlotLayoutHeadlessTests`、`RenderingHeadlessTests`、`MinimapHeadlessTests`、`InfoOverlay*`、`EmbeddedSurfaceHeadlessTests`；模板 harness 证明七家生成/构建/无漂移，不证明绘制。
 
 ## 五、陷阱（带依据）
 

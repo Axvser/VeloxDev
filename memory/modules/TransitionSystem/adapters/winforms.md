@@ -80,7 +80,7 @@
 
 ### 4.3 `PaddingSampler` 用截断，Core 的同族用舍入
 
-`(int)(t * delta)`（`Samplers/PaddingSampler.cs` 的 `InsertFrame`）是截断；Core 的 `SizeSampler`/`PointSampler`/`RectangleSampler` 用 `(int)Math.Round(...)`（`Src/Core/VeloxDev.Core/TransitionSystem/NativeSamplers/SizeSampler.cs` 等）。每帧像素落点最多差 1px，且不累积（每帧从 `start` 重算）。`PaddingSampler` 忽略 `options`，`interpolationOptions` 对 `Padding` 无效；`Padding` 四条边各算各的（四个 int 接受负值），而 Core `SizeSampler` 让宽高共享 `BoundedProgress` 并在 0 处停住 —— 所以验收表把 `Padding` 判成 `SamplerRule.Extrapolate` 而不是饱和（`Src/Test/AutoTest/Samplers/WinFormsEntries.cs` 的 `Expected` 上方注释）。`ThicknessSampler` 与 `PaddingSampler` 同形；`BrushSampler` 在验收表里按 `Saturate` 校验（`WinFormsEntries.cs` 的 `BrushExpected` 每通道 `Math.Clamp(Math.Round(...), 0, 255)`）。
+`(int)(t * delta)`（`Samplers/PaddingSampler.cs` 的 `InsertFrame`）是截断；Core 的 `SizeSampler`/`PointSampler`/`RectangleSampler` 用 `(int)Math.Round(...)`（`Src/Core/VeloxDev.Core/TransitionSystem/NativeSamplers/SizeSampler.cs` 等）。每帧像素落点最多差 1px，且不累积（每帧从 `start` 重算）。`PaddingSampler` 忽略 `options`，`interpolationOptions` 对 `Padding` 无效；`Padding` 四条边各算各的（四个 int 接受负值），而 Core `SizeSampler` 让宽高共享 `BoundedProgress` 并在 0 处停住 —— 所以验收表把 `Padding` 判成 `SamplerRule.Extrapolate` 而不是饱和（`Src/Test/Functional/AutoTest/Samplers/WinFormsEntries.cs` 的 `Expected` 上方注释）。`ThicknessSampler` 与 `PaddingSampler` 同形；`BrushSampler` 在验收表里按 `Saturate` 校验（`WinFormsEntries.cs` 的 `BrushExpected` 每通道 `Math.Clamp(Math.Round(...), 0, 255)`）。
 
 ### 4.4 静态构造的触发时机
 
@@ -88,7 +88,7 @@
 
 ### 4.5 失效的 `WindowsFormsSynchronizationContext` 能把进程打死
 
-直接把帧投回一个编组窗口已经没有句柄的 `WindowsFormsSynchronizationContext` 时，`Control.MarshaledInvoke` 抛 `InvalidOperationException`（「在创建窗口句柄之前，不能在控件上调用 Invoke 或 BeginInvoke」）；`AwaitTaskContinuation` 若在线程池上 `Task.ThrowAsync` 再投一次同一死上下文，第二次异常到达 `ThreadPoolWorkQueue.Dispatch` 会终止进程（Windows 事件日志 .NET Runtime 1026 的栈）。当前约束：`PostCore`/`PostToContext` 对三类失效异常返回 false 且只在动作未启动时（`PostState.Invoked`）；`ControlDispatcher` 优先目标活 `Control`/`VisualElement.Surface`，非控件目标退到 `Application.OpenForms` 的活窗体；`EnsureCaptured` 跳过线程池线程、同一 UI 线程换上下文时改绑、退出后允许复活、投递失败时 `InvalidateCapture`；`IsCurrentThread` 额外比托管线程 id；`CreateFramePacer` 对非控件目标用 `DispatcherFor` 借活窗体。pacer 节奏由 `Src/Test/Headless/VeloxDev.WinForms.Headless.Tests/Tests/TransitionPacerHeadlessTests.cs` 钉住。
+直接把帧投回一个编组窗口已经没有句柄的 `WindowsFormsSynchronizationContext` 时，`Control.MarshaledInvoke` 抛 `InvalidOperationException`（「在创建窗口句柄之前，不能在控件上调用 Invoke 或 BeginInvoke」）；`AwaitTaskContinuation` 若在线程池上 `Task.ThrowAsync` 再投一次同一死上下文，第二次异常到达 `ThreadPoolWorkQueue.Dispatch` 会终止进程（Windows 事件日志 .NET Runtime 1026 的栈）。当前约束：`PostCore`/`PostToContext` 对三类失效异常返回 false 且只在动作未启动时（`PostState.Invoked`）；`ControlDispatcher` 优先目标活 `Control`/`VisualElement.Surface`，非控件目标退到 `Application.OpenForms` 的活窗体；`EnsureCaptured` 跳过线程池线程、同一 UI 线程换上下文时改绑、退出后允许复活、投递失败时 `InvalidateCapture`；`IsCurrentThread` 额外比托管线程 id；`CreateFramePacer` 对非控件目标用 `DispatcherFor` 借活窗体。pacer 节奏由 `Src/Test/Functional/Headless/VeloxDev.WinForms.Headless.Tests/Tests/TransitionPacerHeadlessTests.cs` 钉住。
 
 ### 4.6 新采样器的实现约束
 
@@ -100,6 +100,6 @@
 
 ## 五、验收覆盖面
 
-`Src/Test/AutoTest/Samplers/WinFormsEntries.cs` 的 `All` 覆盖六个采样器：`PaddingSampler`、`BrushSampler`、`ThicknessSampler`、`MatrixSampler`、`NullableRectangleFSampler`、`Transform3DSampler`。除 `PaddingSampler` 外同名采样器（`BrushSampler`/`ThicknessSampler`/`MatrixSampler`/`Transform3DSampler` 等，与 Jalium 同名）均从 WinForms 程序集反射取类型；`NullableRectangleFSampler` 也是反射取。没有任何 WinForms 条目在 `UnreachableSamplers.cs`。`SamplerCoverageTests.ExpectedAdapterAssemblies` 里的 `"VeloxDev.WinForms"` 是「这家还在名单上」的依据。
+`Src/Test/Functional/AutoTest/Samplers/WinFormsEntries.cs` 的 `All` 覆盖六个采样器：`PaddingSampler`、`BrushSampler`、`ThicknessSampler`、`MatrixSampler`、`NullableRectangleFSampler`、`Transform3DSampler`。除 `PaddingSampler` 外同名采样器（`BrushSampler`/`ThicknessSampler`/`MatrixSampler`/`Transform3DSampler` 等，与 Jalium 同名）均从 WinForms 程序集反射取类型；`NullableRectangleFSampler` 也是反射取。没有任何 WinForms 条目在 `UnreachableSamplers.cs`。`SamplerCoverageTests.ExpectedAdapterAssemblies` 里的 `"VeloxDev.WinForms"` 是「这家还在名单上」的依据。
 
 `Examples/Transition/WinForms/Demo/SamplerProbe.cs` 当前只列了 `PaddingSampler` 与两条索引器 `Color` 用例；其余采样器的 demo 行缺失。

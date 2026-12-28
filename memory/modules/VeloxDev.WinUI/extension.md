@@ -11,9 +11,9 @@
 
 1. **写类**：`TransitionSystem/Samplers/<名字>Sampler.cs`，命名空间 `VeloxDev.Adapters.NativeSamplers`（见 `Samplers/PointSampler.cs`）。形状照 `PointSampler.cs`：实现 `ISampler` 的 `NormalizeStart` / `NormalizeEnd` / `InsertFrame`；相关 `using` 由 `GlobalUsings.cs` 的 `global using VeloxDev.TransitionSystem.Abstractions;` 提供。
 2. **注册**：在 `TransitionSystem/Interpolator.cs` 静态构造函数加 `RegisterInterpolator(typeof(你要动画的类型), new <名字>Sampler());`。这张表是注册点；`RegisterInterpolator` 后写覆盖同名键。
-3. **登记到闭式解套件**（产出值是普通值的采样器）：`Src/Test/AutoTest/Samplers/WinUiEntries.cs` 加一条 `SamplerEntry`，并在同文件私有 `Target` 类上补属性让 `Write` 有真实目标。
-4. **登记到验收表**（产出值是 WinRT `DependencyObject` 的采样器）：`Src/Test/AutoTest/Conformance/WinUiConformance.cs` 的 `All` 加一条，由真实 demo 的驱动验证（`Samplers/UnreachableSamplers.cs` 的 `Entry` 名单配合）。
-5. **跑验证线**：`Src/Test/AutoTest/Samplers/VeloxDev.SamplerTest.csproj`（`SamplerCoverageTests` + `SamplerConformanceTests`）与 `Src/Test/AutoTest/` 的 `Conformance/WinUiConformance.cs`、`LoadMode/WinUiLoadMode.cs`、`Drivers/WinUIDemoDriver.cs`。
+3. **登记到闭式解套件**（产出值是普通值的采样器）：`Src/Test/Functional/AutoTest/Samplers/WinUiEntries.cs` 加一条 `SamplerEntry`，并在同文件私有 `Target` 类上补属性让 `Write` 有真实目标。
+4. **登记到验收表**（产出值是 WinRT `DependencyObject` 的采样器）：`Src/Test/Functional/AutoTest/Conformance/WinUiConformance.cs` 的 `All` 加一条，由真实 demo 的驱动验证（`Samplers/UnreachableSamplers.cs` 的 `Entry` 名单配合）。
+5. **跑验证线**：`Src/Test/Functional/AutoTest/Samplers/VeloxDev.SamplerTest.csproj`（`SamplerCoverageTests` + `SamplerConformanceTests`）与 `Src/Test/Functional/AutoTest/` 的 `Conformance/WinUiConformance.cs`、`LoadMode/WinUiLoadMode.cs`、`Drivers/WinUIDemoDriver.cs`。
 
 ### 联动清单（漏一处的后果）
 
@@ -110,11 +110,11 @@
 
 | 改这里 | 必须同步 |
 |---|---|
-| `VeloxDev.WinUI.csproj` 的 `TargetFrameworks` | 各 WinUI demo 的 `SetTargetFramework`（`Examples/Workflow/WinUI Trimmed/Demo/Demo.csproj`、`Examples/Transition/WinUI/Demo/Demo.csproj`、`Examples/Workflow/WinUI/Demo/Demo.csproj`）与 `Src/Test/AutoTest/Drivers/WinUIDemoDriver.cs` 的启动路径（经 `AtConfig.DemoExecutable` 写死 `Examples\Transition\WinUI\Demo\bin\Debug\net10.0-windows10.0.19041.0\win-x64\Demo.exe`） |
+| `VeloxDev.WinUI.csproj` 的 `TargetFrameworks` | 各 WinUI demo 的 `SetTargetFramework`（`Examples/Workflow/WinUI Trimmed/Demo/Demo.csproj`、`Examples/Transition/WinUI/Demo/Demo.csproj`、`Examples/Workflow/WinUI/Demo/Demo.csproj`）与 `Src/Test/Functional/AutoTest/Drivers/WinUIDemoDriver.cs` 的启动路径（经 `AtConfig.DemoExecutable` 写死 `Examples\Transition\WinUI\Demo\bin\Debug\net10.0-windows10.0.19041.0\win-x64\Demo.exe`） |
 | `RuntimeIdentifier`（默认 `win-x64`）/ `RuntimeIdentifiers` | 产物路径带 rid；`WinUIDemoDriver` 的启动路径整条含配置/TFM/RID，改任一段都会指向不存在的 exe |
 | `PackageReference Microsoft.WindowsAppSDK` | demo 侧的 WindowsAppSDK 比适配器新，两者同进程并存；升级前核对两侧 csproj 版本 |
 | `VeloxDev.Core` 的 Debug/Release 双轨（`ProjectReference` / `PackageReference`） | 两条互斥；Release 用 csproj 中的包版本 |
-| 采样器引用（`Src/Test/AutoTest/Samplers/VeloxDev.SamplerTest.csproj` 里指向 `VeloxDev.WinUI` 的 `ProjectReference`） | 摘掉会让 `EveryAdapterAssembly_IsLoadedSoItsSamplersAreCounted` 失败（消息直接指过来） |
+| 采样器引用（`Src/Test/Functional/AutoTest/Samplers/VeloxDev.SamplerTest.csproj` 里指向 `VeloxDev.WinUI` 的 `ProjectReference`） | 摘掉会让 `EveryAdapterAssembly_IsLoadedSoItsSamplersAreCounted` 失败（消息直接指过来） |
 | 新类型出现在模板里 | `Src/Templates/VeloxDev.WinUI.Templates/` 是纯内容包；改模板不产生依赖；面向用户一侧在 `skills/veloxdev-create-workflow/references/practices/gui/winui.md` |
 
 条件编译只有 `TransitionSystem/Transition.cs` 的 `#if !NETSTANDARD2_0`（`System.Numerics` 重载）。当前单 TFM 不带 netstandard，守卫恒为真；加 `netstandard2.0` 会让那组重载消失（Avalonia 的 `netstandard2.0` 让同款守卫有实际作用）。`RectangleF` 重载用 `System.Drawing.RectangleF`，无守卫。

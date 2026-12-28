@@ -103,7 +103,7 @@ ProxyEx.SetProxy<T>                                            ProxyEx.SetProxy
 | `AopCache.Entry<TClass,TInterface>.Instances` | `ConditionalWeakTable<TClass,TInterface>` | 真身 → 代理 | `AopCache.Resolve` 的 `GetValue` |
 | 每个成员的 `AspectHooks?` 字段 | 代理实例字段 | 成员键 → 三元组 | 生成的 `SetHooks`（`AopSurface.WriteProxy`） |
 
-代理与真身一起被回收：没有静态强引用表。回归钉在 `Src/Test/Unit/Core/VeloxDev.Core.Test/AspectOriented/AopProxyTests.cs` 的 `AProxyIsCollectableOnceItsTargetIs`。
+代理与真身一起被回收：没有静态强引用表。回归钉在 `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/AspectOriented/AopProxyTests.cs` 的 `AProxyIsCollectableOnceItsTargetIs`。
 
 ---
 

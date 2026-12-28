@@ -78,7 +78,7 @@ Node 侧接口按方向分：
 
 ## 七、测试面
 
-引擎子集在 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/`，全部用手写探针（`ProbeNodeBase` 实现 `IEngineSignalHandler`；`ProbeNode` 记录 `NodeCompiled` 副本，`PlainNode` 不记录，`RedirectableNode : ProbeNode` 重写 `ResolveRedirect`），不针对真实的 `NodeDefaultViewModel`/`TreeDefaultViewModel`。并发契约由 `ParallelExecutionTests` 钉住，日志 sink 与上限由 `CompilerLogWriterTests` 钉住，上限 50 次由 `RuntimeRedirectTests` 钉住。`ControllerViewModel` 与 Agent 侧 `CompileWorkflow` / `InspectPlan` / `InspectEngineGraph` / `GetExecutionLog` 的输出形状没有测试。
+引擎子集在 `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/`，全部用手写探针（`ProbeNodeBase` 实现 `IEngineSignalHandler`；`ProbeNode` 记录 `NodeCompiled` 副本，`PlainNode` 不记录，`RedirectableNode : ProbeNode` 重写 `ResolveRedirect`），不针对真实的 `NodeDefaultViewModel`/`TreeDefaultViewModel`。并发契约由 `ParallelExecutionTests` 钉住，日志 sink 与上限由 `CompilerLogWriterTests` 钉住，上限 50 次由 `RuntimeRedirectTests` 钉住。`ControllerViewModel` 与 Agent 侧 `CompileWorkflow` / `InspectPlan` / `InspectEngineGraph` / `GetExecutionLog` 的输出形状没有测试。
 
 ## 八、编译图作为可序列化文档
 
@@ -149,12 +149,12 @@ Node 侧接口按方向分：
 - **恢复按执行记录跳过已完成的驱动，不按 Order**：`NodeExecutions` 以 `(NodeKey, RegionPath, Iteration, PassEpoch)` 为键；用 Order 阈值在扇出里会连带跳过没跑过的兄弟。该集合只作用于恢复的那一轮，一旦发生重定向就按新的 epoch 重置。
 - **恢复的那一轮原样沿用检查点里的 `Attempt`，不是加一**：产物表按 `Attempt` 盖戳，加一等于把铺回去的产物降级成陈旧产物，汇合点立刻读不到它们（`Resuming_SkipsWhatTheCheckpointRecords_...` 钉住）。此后的重定向照旧一轮加一。
 - **形状不符直接拒**，而且在动会话之前抛 `InvalidOperationException`（`Status` 仍停在 `Idle`，不是谎称在跑）—— `RequireSameShape`。
-- **节点键**是 `RuntimeId`（节点实现 `IRuntimeIdentifiable` 时）；没有时用 `类型名#序号`，测试探针也能用。**序列化往返过的图**（还原节点的 `RuntimeId` 全是新的）默认被拒 —— 那些确实是不同的节点对象，把旧产物喂给它们就是猜；**要接上就显式迁移**：`ExecutionCheckpoint.Rekey(place, graph)` 按**位置**重新归档（先核结构：节点数与**节点类型**的驱动序都要一致，`Types` 是为此新加的成员），返回一份新的检查点（保留 `RunId`），引擎的形状核对随之通过。这就是崩溃恢复的形状（存盘 → 重载图 → 接着跑），`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Serialization/ExecutionCheckpointMigrationTests.cs` 钉住：原样传被拒、re-key 后通过且已完成节点被跳过。
+- **节点键**是 `RuntimeId`（节点实现 `IRuntimeIdentifiable` 时）；没有时用 `类型名#序号`，测试探针也能用。**序列化往返过的图**（还原节点的 `RuntimeId` 全是新的）默认被拒 —— 那些确实是不同的节点对象，把旧产物喂给它们就是猜；**要接上就显式迁移**：`ExecutionCheckpoint.Rekey(place, graph)` 按**位置**重新归档（先核结构：节点数与**节点类型**的驱动序都要一致，`Types` 是为此新加的成员），返回一份新的检查点（保留 `RunId`），引擎的形状核对随之通过。这就是崩溃恢复的形状（存盘 → 重载图 → 接着跑），`Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/Serialization/ExecutionCheckpointMigrationTests.cs` 钉住：原样传被拒、re-key 后通过且已完成节点被跳过。
 - **`NodeInput` 归一化**：`Snapshot()` 把 `Result` 与产物里的 `NodeInput` 换成**以节点键为键的普通字典**（`isJoin` / `declaredCount` / `arrivals`，每个到达含来源键、`edgeId`、`edgeKey`、值、token 字段、`iteration`、`isBackEdge`）。节点引用写不进文件，而且序列化会顺着它把整棵树拖进去（与 `CompiledGraphEx` 排除 `Parent` 同一个坑）。运行中的对象不动，只换快照里那一份。
 - **数字不保类型（实测）**：载荷是 `object`，归档格式按设计把 primitive 写成裸 JSON 值、把 enum 写成底层整数 ⇒ `int` 回来是 `long`、`float` 是 `double`，没有设置能救（`CheckpointEx` 的 remarks 写明这是格式的形状，不是缺陷）。引擎自己的字段精确；`InMemoryCheckpointStore` 没有这个缺口。
 - DTO 是**纯数据**，不走 `ViewModelSerializer` 的公开序列化面（那一面约束在 `INotifyPropertyChanged`）：用 `[Archivable]` 加入归档格式，由 `VeloxJsonSerializer` 直接读写（`CheckpointEx.cs` 的 `SerializeCheckpoint` / `DeserializeCheckpoint`）。
 
-测试锚点：`ExecutionCheckpointTests.cs`、`ExecutionCheckpointSerializationTests.cs` 与 `Src/Test/Industrial/VeloxDev.Industrial.Tests/Persistence/` 的 `CheckpointDurabilityTests` / `CheckpointRecoveryTests` / `CheckpointCrashRecoveryTests`。
+测试锚点：`ExecutionCheckpointTests.cs`、`ExecutionCheckpointSerializationTests.cs` 与 `Src/Test/Performance/Industrial/VeloxDev.Industrial.Tests/Persistence/` 的 `CheckpointDurabilityTests` / `CheckpointRecoveryTests` / `CheckpointCrashRecoveryTests`。
 
 **demo 侧**：`WorkflowDemoSession.ConfigureSession` 给每一轮配 `LogWriter`、`RetryPolicy`、`Observer`、`ErrorSink`、`Compensation`、`Checkpoints` 与**新的** `ManualExecutionGate`（从松开状态起步，运行前无法先暂停）；`ControllerViewModel.ResumeCommand` 经 `CheckpointSource`（`internal`，不进序列化）读回检查点后走同一个 `DriveAsync`。`WorkflowRunCatalog` / `WorkflowRunTaskViewModel` 持有运行行，七家 demo 在各自的行上呈现 Pause / Resume（Avalonia、WPF、WinUI、MAUI、Blazor、Jalium 在画布外壳的运行列表，WinForms 在 `RunManagerView`）。会话的暂存目录可指定（`Create(scratchDirectory)`）；日志与检查点是固定文件名，并行测试各给一个目录。
 
@@ -187,7 +187,7 @@ Node 侧接口按方向分：
 - **DI 接缝**：`WorkflowRunContext.Create`（树侧扩展 `tree.CreateRunContext()`，StandardEx）从 run scope 填 `NodeDriver` / `PlanExecutor` / `JoinPolicy` / `LoopPolicy`；执行器通过 `IRuntimeExecutionHost` 读取 `NodeDriver` / `PlanExecutor` / `TokenOptions` / signal port / observation sinks，不转型具体 `RuntimeContext`。`WorkflowEngine.CompileAsync` 从 compile scope 取 `IPlanCompiler`（优先）或 `IPlanCompilerFactory`，`CompilerViewModel` 从同一 scope 取 `IGraphAnalyzer` 与 `IGraphTopologyBuilder`。`WorkflowApp` / `AddVeloxDev` 先登记 `GraphTopologyBuilder`、`GraphAnalyzer`、`DefaultPlanCompilerFactory`（Compile）、`DefaultNodeDriver` 与 `DefaultPlanExecutorFactory`（Runtime），宿主在 configure 里注册同名契约即覆盖（直接注册胜过工厂）。分析器只依赖公开的 `IGraphTopology`，Core 外的实现不接触可变内部类型。
 - **SP 归约**：`SeriesParallelReducer.Reduce(topology, options)` 加虚拟源/汇，用稳定列表折叠并联、用工作队列收缩入度=出度=1 的内部节点，返回 `SeriesParallelReduction`（`Root` 树、`UnreducedNodeIndices`、`LimitExceeded`）。`GraphAnalysis.SeriesParallelReduction` 在无环图上总是填充（PNFJ 图也带树），检测顺序仍是 Cyclic → PNFJ → SP → Dag。F3 `NestedBypass` 与 `Wheatstone` 是桥式非 SP，`SpNestedBypass` 是 SP；`WorkflowCompileOptions.MaxAnalyzedNodes` 超限时以 `SeriesParallelLimitExceeded` 判否。
 - **公开拓扑构建器**：`IGraphTopologyBuilder` / `GraphTopologyRequest` / `GraphTopologyOptions` 是公开 seam，`GraphTopologyBuilder.Instance` 是内置单例；`GraphTopology` 仍 internal，`Nodes` / `Edges` / 邻接字典全部经 `ReadOnlyCollection` / `ReadOnlyDictionary` 包装。`CompilerViewModel.ResolveTopologyBuilder` 先查 compile scope 再回落单例；Root、Terminal（祖先锥作为 `RestrictTo`）与 PNFJ 校验都走同一条请求重载。`GraphTopologyOptions.ThrowOnUnreachableStart` 让被 `RestrictTo` 排除的起点显式失败，默认把孤立起点当作单节点拓扑。
-测试锚点在 `Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/Plan/` 与 `VeloxDev.Extensions.DependencyInjection.Test/GeneralGraphCustomizationTests.cs`。
+测试锚点在 `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/Plan/` 与 `VeloxDev.Extensions.DependencyInjection.Test/GeneralGraphCustomizationTests.cs`。
 
 ## 十四、运行期扩展：线程池、2PC、组件集快照
 
@@ -210,4 +210,4 @@ Node 侧接口按方向分：
 - 检查点经 `ExecutionCheckpoint.Rekey` 按位置换键，`TransactionId` 与 `Published = false` 记录原样保留。
 - 公开入口在 `VeloxDev.Extensions.Execution` 的 `WorkflowSnapshotEx`（与 `CompiledGraphEx` / `CheckpointEx` 同处）：`CaptureEngine` / `CaptureFull` / `Serialize` / `Deserialize` / `Restore`。schema 与 builder/restorer 在 Core 的 `Interfaces/WorkflowSystem/Snapshots/` 与 `CompilerEx/Snapshots/`；`WorkflowApp.GraphServices` 注册默认工厂。
 - 版本：`WorkflowSnapshot.CurrentVersion = 1`，更高版本在创建任何组件之前拒绝。Engine scope 是 `O(计划)`，Full 是 `O(树)`；`SnapshotCaptureOptions.IncludeState` / `IncludeCheckpoint` 可省内容。
-测试锚点：`Src/Test/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/Snapshots/SnapshotTests.cs`。
+测试锚点：`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/WorkflowSystem/CompilerEx/Snapshots/SnapshotTests.cs`。

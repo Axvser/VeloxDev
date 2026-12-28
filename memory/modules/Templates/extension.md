@@ -12,7 +12,7 @@
 | 探针 | 结果 |
 |---|---|
 | `Src/Generators/VeloxDev.Core.Generator` 里搜 `Templates` | 零命中 |
-| 脚本里的 `Src/Templates/` 引用 | `Src/Test/Harness/verify-workflow-item-templates-all.ps1` 与 `.github/workflows/publish.yml` 的打包清单；其余脚本零命中 |
+| 脚本里的 `Src/Templates/` 引用 | `Src/Test/Functional/Harness/verify-workflow-item-templates-all.ps1` 与 `.github/workflows/publish.yml` 的打包清单；其余脚本零命中 |
 | `Src/Templates/` 下的 `.sln` / 测试 | 无；只有一份 `Src/Templates/README.md`（随包发布） |
 
 全部条目靠手写维护。
@@ -31,7 +31,7 @@
 **改动怎么验证**：模板项目不编译 C#（`EnableDefaultCompileItems=false` + `IncludeBuildOutput=false`），
 生成的代码编译不过不会被任何构建发现。
 
-**七家共用一条自动化**：入口 `Src/Test/Harness/verify-workflow-item-templates-all.ps1`
+**七家共用一条自动化**：入口 `Src/Test/Functional/Harness/verify-workflow-item-templates-all.ps1`
 （`-Platform <name…>` 默认七家全跑，另有 `-Strict`、`-KeepProbe`）；
 `verify-workflow-item-templates.ps1` / `verify-jalium-item-templates.ps1` 分别转发到 `-Platform WinForms` / `-Platform Jalium`。
 对每家它证明：七个 CLI 短名能解析、没有任何 `replaces` 占位符漏进生成文件、`primaryOutputs` 完整、

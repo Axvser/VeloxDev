@@ -134,7 +134,7 @@ RegisterInterpolator(typeof(SolidColorBrush), new BrushSampler());  // 同一个
 
 ## 五、仓库里到底被消费了什么
 
-引用 `VeloxDev.Jalium` 工程的宿主只有 `Examples/Transition/Jalium/Demo/`、`Src/Test/AutoTest/Samplers/VeloxDev.SamplerTest.csproj`（只反射）、`Examples/Workflow/Jalium Trimmed/Demo/`（代码优先视图 + 附着行为 + 池化）与 `Examples/Workflow/Jalium/Demo/`（只派生 `WorkflowMinimapOverlay`，不接池化）。过渡轴真被跑；Workflow 基类被 Trimmed demo 与模板真派生。
+引用 `VeloxDev.Jalium` 工程的宿主只有 `Examples/Transition/Jalium/Demo/`、`Src/Test/Functional/AutoTest/Samplers/VeloxDev.SamplerTest.csproj`（只反射）、`Examples/Workflow/Jalium Trimmed/Demo/`（代码优先视图 + 附着行为 + 池化）与 `Examples/Workflow/Jalium/Demo/`（只派生 `WorkflowMinimapOverlay`，不接池化）。过渡轴真被跑；Workflow 基类被 Trimmed demo 与模板真派生。
 
 **`SlotTemplate` 只在模板参数 `includeSlotTemplate` 打开时才被 `workflow-tree-view` 设到选择器上**；仓库内两套 demo 只设 `NodeTemplate` 与 `LinkTemplate`（插槽不进池，端口由量测写回）。`workflow-template-selector/TemplateClass.cs` 的 `ISlotComponent` 分支在 `SlotTemplate` 未设时抛 `InvalidOperationException`。
 

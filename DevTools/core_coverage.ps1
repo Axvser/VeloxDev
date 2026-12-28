@@ -63,8 +63,8 @@ $failed = @()
 $coreHits = @{}
 $extensionHits = @{}
 
-$coreProject = Join-Path $root 'Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj'
-$extensionProject = Join-Path $root 'Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj'
+$coreProject = Join-Path $root 'Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj'
+$extensionProject = Join-Path $root 'Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj'
 $coreResults = Join-Path $out 'core'
 $extensionResults = Join-Path $out 'extension'
 

@@ -98,4 +98,4 @@
 
 ### 4. 回归位置
 
-`Src/Adapters/` 没有 AOP 使用者，回归依靠 `Src/Test/Unit/Core/VeloxDev.Core.Test/AspectOriented/` 与 `Examples/AOP/` 目录下的两个 demo。
+`Src/Adapters/` 没有 AOP 使用者，回归依靠 `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/AspectOriented/` 与 `Examples/AOP/` 目录下的两个 demo。

@@ -1,7 +1,7 @@
 # WeakTypes — 架构
 
 > 代码：`Src/Core/VeloxDev.Core/WeakTypes/`（命名空间 `VeloxDev.WeakTypes`）。
-> 测试：`Src/Test/Unit/Core/VeloxDev.Core.Test/WeakTypes/`。
+> 测试：`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/WeakTypes/`。
 > 无平台轴：这些文件只 `using System.*`，不引用 GUI，没有 `adapters/`。
 > 公开文档站点不在本仓库（`Docs/` 被 `.gitignore` 排除）。
 

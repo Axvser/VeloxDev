@@ -1,6 +1,6 @@
 # WeakTypes — 扩展
 
-> 契约/行为的代码事实在 `architecture.md`。代码：`Src/Core/VeloxDev.Core/WeakTypes/`，测试 `Src/Test/Unit/Core/VeloxDev.Core.Test/WeakTypes/`。
+> 契约/行为的代码事实在 `architecture.md`。代码：`Src/Core/VeloxDev.Core/WeakTypes/`，测试 `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/WeakTypes/`。
 
 ---
 
@@ -60,7 +60,7 @@
 
 **联动清单（漏一处通常不报错，只是少一个能力）**：
 
-1. `Src/Test/Unit/Core/VeloxDev.Core.Test/WeakTypes/` 加 `WeakXTests.cs` —— 别在测试里断言回收（字符串会被驻留），要断言就自己在 helper 方法里造对象 + `Release` 且不挂调试器（见 `architecture.md` §二）。
+1. `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/WeakTypes/` 加 `WeakXTests.cs` —— 别在测试里断言回收（字符串会被驻留），要断言就自己在 helper 方法里造对象 + `Release` 且不挂调试器（见 `architecture.md` §二）。
 2. 本模块记忆：`architecture.md` §一/§二的表。
 3. 不必动各适配器、`Src/Generators/`、`Src/Templates/` —— 本模块是纯 `System.*` 的。
 

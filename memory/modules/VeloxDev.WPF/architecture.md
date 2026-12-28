@@ -17,7 +17,7 @@
 
 **三条轴的命名空间寄生在 Core 上**：`VeloxDev.TransitionSystem`、`VeloxDev.WorkflowSystem.AttachedBehaviors`、`VeloxDev.DynamicTheme`。采样器例外：在 `VeloxDev.Adapters.NativeSamplers`。`System.Windows.Point/Size/Color` 与 Core 用 `System.Drawing` 注册的同名不同类型，见 `memory/modules/TransitionSystem/adapters/wpf.md` §一。
 
-**`VeloxDev.WorkflowSystem.AttachedBehaviors` 在 Core 里不存在**：七家适配器各声明一份。宿主 XAML 写 `clr-namespace:…;assembly=VeloxDev.WPF`（`Examples/Workflow/WPF Trimmed/Demo/Views/Workflow/TreeView.xaml` 的 `xmlns:behaviors`）；写 `assembly=VeloxDev.Core` 找不到行为类型（完整版 `Examples/Workflow/WPF/Demo/Views/Workflow/WorkflowView.xaml` 的 `xmlns:workflow` 指向 VM 契约）。同时引用两家的项目里有同名类型歧义（`ViewPool`、`WorkflowSurfaceBehavior`、`ViewSourcePipeline` 等），`Src/Test/AutoTest/Samplers/WpfEntries.cs` 顶部用显式类型别名处理这一情况。
+**`VeloxDev.WorkflowSystem.AttachedBehaviors` 在 Core 里不存在**：七家适配器各声明一份。宿主 XAML 写 `clr-namespace:…;assembly=VeloxDev.WPF`（`Examples/Workflow/WPF Trimmed/Demo/Views/Workflow/TreeView.xaml` 的 `xmlns:behaviors`）；写 `assembly=VeloxDev.Core` 找不到行为类型（完整版 `Examples/Workflow/WPF/Demo/Views/Workflow/WorkflowView.xaml` 的 `xmlns:workflow` 指向 VM 契约）。同时引用两家的项目里有同名类型歧义（`ViewPool`、`WorkflowSurfaceBehavior`、`ViewSourcePipeline` 等），`Src/Test/Functional/AutoTest/Samplers/WpfEntries.cs` 顶部用显式类型别名处理这一情况。
 
 **不解决什么：**
 

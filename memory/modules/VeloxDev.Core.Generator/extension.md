@@ -83,9 +83,9 @@
 |---|---|---|
 | 1 | `Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` | Debug ProjectReference / 非 Debug PackageReference |
 | 2 | `Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj` | 同上（条件另含 `VeloxDevLocalCore`） |
-| 3 | `Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj` | Debug ProjectReference / 非 Debug PackageReference |
-| 4 | `Src/Test/Unit/Extensions/VeloxDev.Extensions.DependencyInjection.Test/VeloxDev.Extensions.DependencyInjection.Test.csproj` | 同上 |
-| 5 | `Src/Test/Unit/Cli/VeloxDev.Cli.Test.Plugin/VeloxDev.Cli.Test.Plugin.csproj` | 同上 |
+| 3 | `Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj` | Debug ProjectReference / 非 Debug PackageReference |
+| 4 | `Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.DependencyInjection.Test/VeloxDev.Extensions.DependencyInjection.Test.csproj` | 同上 |
+| 5 | `Src/Test/Functional/Unit/Cli/VeloxDev.Cli.Test.Plugin/VeloxDev.Cli.Test.Plugin.csproj` | 同上 |
 | 6 | `Examples/Workflow/Directory.Build.props` | 整棵树一次（含各 demo 与 Lib；Avalonia Trimmed 继承它） |
 | 7 | `Examples/Workflow/Avalonia Trimmed/Demo/Directory.Packages.props` | CPM 的 `PackageVersion`；`Avalonia Trimmed/Directory.Build.props` 在非 Debug 去掉带版本号的父级 PackageReference 以交由 CPM 管 |
 | 8 | `Examples/Theme/Directory.Build.props` | 整棵树一次 |
@@ -96,7 +96,7 @@
 | 13 | `Examples/MVVM/Common/Lib/Lib.csproj` | 双轨 |
 | 14 | `Examples/Tick/WPF/Demo/Demo.csproj` | 双轨 |
 
-`Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj` 不在这张表里：它**不分 Debug/Release**，无条件走 `ProjectReference`（保留程序集引用，供 `CommandSignatureDiagnosticsTests` 直接驱动 `Command` 生成器），另钉 `Microsoft.CodeAnalysis.CSharp` 与 `Microsoft.CodeAnalysis.CSharp.Workspaces` 4.8.0 —— 见 [architecture.md](architecture.md) §五。
+`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj` 不在这张表里：它**不分 Debug/Release**，无条件走 `ProjectReference`（保留程序集引用，供 `CommandSignatureDiagnosticsTests` 直接驱动 `Command` 生成器），另钉 `Microsoft.CodeAnalysis.CSharp` 与 `Microsoft.CodeAnalysis.CSharp.Workspaces` 4.8.0 —— 见 [architecture.md](architecture.md) §五。
 
 **为什么每处都要重复写**：Debug 走 `ProjectReference`、Release 走包，而**分析器不随 `ProjectReference` 传递**（`Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的注释：Debug 用本地生成器源码，Release 用包；analyzer 不随 ProjectReference 传递，用到生成器特性的项目都要各自重复这一对）。
 

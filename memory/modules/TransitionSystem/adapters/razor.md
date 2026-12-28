@@ -86,4 +86,4 @@ WebAssembly（`OperatingSystem.IsBrowser()`）：
 
 ### 加一个类型的动作（Razor 特有）
 
-写采样器 → 在该家 `Interpolator` 静态构造里注册 → **在这张手写表里补一个重载**（`Transition.cs`）→ 在 `Src/Test/AutoTest/Samplers/RazorEntries.cs` 补一行（现有条目按 `SamplerRule.Saturate`）→ 跑 `SamplerCoverageTests`。漏第三步的后果与其他家不同：别家漏了是运行期静默，这里是声明期写不出来。
+写采样器 → 在该家 `Interpolator` 静态构造里注册 → **在这张手写表里补一个重载**（`Transition.cs`）→ 在 `Src/Test/Functional/AutoTest/Samplers/RazorEntries.cs` 补一行（现有条目按 `SamplerRule.Saturate`）→ 跑 `SamplerCoverageTests`。漏第三步的后果与其他家不同：别家漏了是运行期静默，这里是声明期写不出来。

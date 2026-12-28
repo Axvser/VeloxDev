@@ -1,7 +1,7 @@
 ﻿# VeloxDev.Extensions.Agent — 多模态输入
 
 > 代码：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Media/`（入口 `AgentMedia.cs`、`AgentMessage.cs`、`AgentMediaOptions.cs`；其余为识别、附件、转码契约与异常）。
-> 测试：`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Media/`。
+> 测试：`Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Media/`。
 
 ---
 

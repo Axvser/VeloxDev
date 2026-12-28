@@ -53,9 +53,9 @@ stage 内再 `PublishAsync` 是独立整链遍历；要改写给下游传就调 
 - `Settle()` 的依据是 `WorkflowView.OnSendToAgent` 用 `AskCommand.ExecuteAndWaitAsync` 等这一轮结束；`AgentTranscript.CloseOpen` 没有通知，以推理块结尾的回合要由发起方给信号。
 - 工具载荷按 4000 字符截断、按正文最长反引号串加长围栏，与 `AgentTranscript` 的 chat 面板同口径。
 
-**`AgentLog` 只有一个写者：转录投影。** 错误走转录：`TreeViewModel.AppendAgentError(message)` → `AgentTranscript.AddError`，两条渲染路径各加前缀（行内 `[Error] …`、markdown `**错误：**`），传裸消息。`AppendAgentLog` 不碰 `AgentLog`，只喂 `AgentMessages`；`AgentMessages` 是按角色渲染的宿主可绑定列表（`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Examples/AgentTranscriptTests.cs`）。MAUI 的发送失败提示调 `AppendAgentError`。
+**`AgentLog` 只有一个写者：转录投影。** 错误走转录：`TreeViewModel.AppendAgentError(message)` → `AgentTranscript.AddError`，两条渲染路径各加前缀（行内 `[Error] …`、markdown `**错误：**`），传裸消息。`AppendAgentLog` 不碰 `AgentLog`，只喂 `AgentMessages`；`AgentMessages` 是按角色渲染的宿主可绑定列表（`Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/Examples/AgentTranscriptTests.cs`）。MAUI 的发送失败提示调 `AppendAgentError`。
 
-**`AgentMessages` 走默认值激活**：`AgentMessageViewModel` 没有无参构造，归档按构造参数默认值构造并回填 `Text` / `IsExpanded`；get-only 的 `Role` / `ToolName` / `ToolStatus` / `Detail` 不写也不回填，加载后是默认值。`AgentLog` 与 `ConversationMarkdown` 仍完整；守卫 `Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Serialization/DemoTreeRoundTripTests.cs` 的 `AgentMessages_LoadWithWritableValuesAndKeepConstructorDefaults`。
+**`AgentMessages` 走默认值激活**：`AgentMessageViewModel` 没有无参构造，归档按构造参数默认值构造并回填 `Text` / `IsExpanded`；get-only 的 `Role` / `ToolName` / `ToolStatus` / `Detail` 不写也不回填，加载后是默认值。`AgentLog` 与 `ConversationMarkdown` 仍完整；守卫 `Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/Serialization/DemoTreeRoundTripTests.cs` 的 `AgentMessages_LoadWithWritableValuesAndKeepConstructorDefaults`。
 
 **它不是会话状态**：只是有序的角色 + 文本记录。会话是 MAF 的 `AgentSession`。宿主样例读它做三件事 —— `ToMarkdown(AgentMarkdownOptions?)`、`ToPlainTextLines()`、从 `Entries` 拿结构化条目（`Examples/Workflow/Common/Lib/ViewModels/Workflow/TreeViewModel.cs` 的 `ToMarkdown` / `ToPlainTextLines`）。`ToJson()` / `Restore()` 持久化的是显示记录（角色 / 文本 / 时间戳 / 工具名 / 详情 / 结局），恢复它不恢复模型记忆。
 
@@ -116,5 +116,5 @@ stage 内再 `PublishAsync` 是独立整链遍历；要改写给下游传就调 
 ## 七、调用面
 
 - `Agent/Pipelines/` 的文件由 `WorkflowAgentScope.Pipeline` 与 demo 的 `TreeViewModel` 使用：`TextPipeline`、`ToolPipeline`、`AgentPipelineAgent`、`TokenUsageStage` 由 `Pipeline` 组装；`AgentTranscript` 由 demo `TreeViewModel` 消费。
-- `AgentMarkdownOptions` 与 `AgentTranscript` 分属 `Transcript/AgentMarkdownOptions.cs` 与 `Transcript/AgentTranscript.cs`。生产消费者是 `Examples/Workflow/Common/Lib/ViewModels/Workflow/TreeViewModel.cs` 的 `ConversationMarkdownOptions`（`ChatFences = true`），其字符串进 `ConversationMarkdown` 标量；Avalonia 面板读 `Entries`，不读该标量。形状回归在 `Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Pipelines/AgentTranscriptTests.cs`。
+- `AgentMarkdownOptions` 与 `AgentTranscript` 分属 `Transcript/AgentMarkdownOptions.cs` 与 `Transcript/AgentTranscript.cs`。生产消费者是 `Examples/Workflow/Common/Lib/ViewModels/Workflow/TreeViewModel.cs` 的 `ConversationMarkdownOptions`（`ChatFences = true`），其字符串进 `ConversationMarkdown` 标量；Avalonia 面板读 `Entries`，不读该标量。形状回归在 `Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Pipelines/AgentTranscriptTests.cs`。
 - **事件种类里没有交互事件**：`RequestSelection` / `RequestConfirmation` 走工具返回 + 宿主 handler，不走事件管线；UI 订阅 `WorkflowAgentScope.ToolCalled` 或工具自身回调。

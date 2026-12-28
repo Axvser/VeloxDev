@@ -135,7 +135,7 @@ Transition(themeType, effect)          async void
 | 生成的 `IThemeObject` 实现 | `Src/Generators/VeloxDev.Core.Generator/Theme.cs`（`InitializeTheme`、`SetThemeValue`、`UpdatePropertyToCurrentTheme`、`GetStaticThemeCache`） |
 | 字符串/画刷解析 | 各家的 `ThemeValueConverters.cs` |
 | 平台画不画得出来 | 该家 `Interpolator.CreateScheduler`；契约与各家差异见 `memory/modules/TransitionSystem/architecture.md` 与 `memory/modules/TransitionSystem/adapters/` 下对应平台文件 |
-| 谁调了 `SetPlatformInterpolator` | Examples 的主题 demo 与 `Src/Test/Unit/Core/VeloxDev.Core.Test/DynamicTheme/ThemeTransitionTests.cs` |
+| 谁调了 `SetPlatformInterpolator` | Examples 的主题 demo 与 `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/DynamicTheme/ThemeTransitionTests.cs` |
 | 缓存的两级与键形状 | `ThemeCache.cs`（`_staticCache`、`_activeCache`、`CollectStaticForType`） |
 
 ---

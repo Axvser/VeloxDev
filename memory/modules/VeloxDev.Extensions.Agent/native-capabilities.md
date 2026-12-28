@@ -2,7 +2,7 @@
 
 > 代码：`Src/Extensions/VeloxDev.Extensions.Agent/Agent/Workflow/Scope/WorkflowAgentScope.DynamicAndProviders.cs` 的「框架自带的能力 provider」区；包装在 `Agent/Workflow/PermissionGatedContextProvider.cs` 与 `PermissionGatedAIFunction.cs`。
 > 宿主接线：`Examples/Workflow/Common/Lib/ViewModels/Workflow/Helper/AgentHelper.cs`（`SetTodoTracking` / `SetAgentModes`）。
-> 测试：`Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Workflow/AgentCapabilityProvidersTests.cs`。
+> 测试：`Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/Agent/Workflow/AgentCapabilityProvidersTests.cs`。
 
 **这三条不是本仓库实现的**。它们是 `Microsoft.Agents.AI` 自带的 `AIContextProvider`，本模块只负责挂上去；本文件记挂载时的行为约束。
 

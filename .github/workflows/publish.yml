@@ -208,10 +208,10 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           # 8.0.x supplies the runtime Microsoft.Sbom.DotNetTool (a net8.0 tool)
-          # needs; the 10.0.x SDK is the newest installed and is used for the build.
+          # needs; the 11.0.x SDK is the newest installed and is used for the build (Core and Extensions also target net11.0).
           dotnet-version: |
             8.0.x
-            10.0.x
+            11.0.x
 
       - name: Ensure the .NET Framework 4.6.1 targeting pack
         # Core and the WPF / WinForms adapters target netframework4.6.1; skip the install when

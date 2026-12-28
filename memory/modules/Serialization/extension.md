@@ -37,7 +37,7 @@
 - 生成器的 `<Version>`（`VeloxDev.Core.Generator.csproj`）
 - 每一处 `PackageReference Include="VeloxDev.Core.Generator"` —— `Examples/Workflow/Directory.Build.props`、`Examples/Theme/Directory.Build.props`、`Examples/Workflow/Avalonia Trimmed/Directory.Build.props` 与各测试工程
 - 每一处配套的 `ProjectReference`（`Condition="'$(Configuration)' == 'Debug'"`）
-- `Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj` 是不分 Debug/Release 的那一处，动机写在它的注释里
+- `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj` 是不分 Debug/Release 的那一处，动机写在它的注释里
 
 > ⚠ 非 Debug 走生成器包；包缺席时仓库只有 Debug 可构建，证据见 [architecture.md](architecture.md) §五。改了生成器只在 Debug 生效；升版本号是单独一步。
 
@@ -48,7 +48,7 @@
 1. `Base/VeloxJsonModel.cs` 的 `Classify` 决定成员算标量、集合还是字典 —— 新形状先在这里加。它的返回值是四元组 `(Kind, Element, Key, InterfaceKeyed)`：**`Key` 是字典的键类型，也是 `Reachable` 的入口之一**，新形状要么给它一个键，要么显式给 `null`。
 2. 若它需要读回来，还要 `CollectNestedContainers` 与 `IsContainerReadable` 认它。只加写侧会让嵌套容器写得出去、读不回来，见 `VeloxJsonRegistry.Register` 的容器注册说明。
 3. `Writers/VeloxJsonCodeWriter.cs` 的 `ReadMember` 发对应的读法。
-4. 跑 `Src/Test/Unit/Extensions/VeloxDev.Extensions.Test` —— 逐字节黄金与幂等测试会当场告诉你产物变了没有。
+4. 跑 `Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test` —— 逐字节黄金与幂等测试会当场告诉你产物变了没有。
 
 **成员收录顺序是契约的一部分**：手写可写属性（声明顺序）在前，`[VeloxProperty]` 提升出来的字段（字段顺序）在后，接口/继承来的再往后。规则在 `Base/VeloxJsonModel.cs` 的 `ReadMembers`。改它会直接打翻黄金文件，改之前先看 `SerializationOrderTests`。
 

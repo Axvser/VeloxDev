@@ -69,7 +69,7 @@
    端点约定：`t == 0` / `t == 1` 原样交出调用方给的起点/终点**实例**（本家范式 `StringSampler.cs`，字符串有损，端点不能归一化）。
 2. **登记**：`TransitionSystem/Interpolator.cs` 的静态构造里加一行 `RegisterInterpolator(typeof(X), new XxxSampler());`。**不登记 = 永不运行**。
 3. **补手写重载**（这家独有的一步）：若新类型要能被用户声明出来，在 `TransitionSystem/Transition.cs` 的 `Property` 重载表里加一个 —— 这张表是手写的，没有泛型兜底。只加采样器不加重载的后果是「写不出来」。已知缺口见 `memory/modules/TransitionSystem/adapters/razor.md` §二·3。
-4. **补验证条目**：`Src/Test/AutoTest/Samplers/RazorEntries.cs` 里加一个带目标属性的私有 `Target` 类、一条 `EntryFactory.Create<XxxSampler, Target, T>(...)`、放进 `All`。判定是反射所有 `VeloxDev.*` 程序集里的 `ISampler` 再与 `SamplerRegistry.Entries` 求差（`Samplers/SamplerCoverageTests.cs` 的 `EveryShippedSampler_IsAccountedFor`），而 `VeloxDev.Razor` 必须在 `ExpectedAdapterAssemblies` 名单里且被实际加载（`EveryAdapterAssembly_IsLoadedSoItsSamplersAreCounted`）。
+4. **补验证条目**：`Src/Test/Functional/AutoTest/Samplers/RazorEntries.cs` 里加一个带目标属性的私有 `Target` 类、一条 `EntryFactory.Create<XxxSampler, Target, T>(...)`、放进 `All`。判定是反射所有 `VeloxDev.*` 程序集里的 `ISampler` 再与 `SamplerRegistry.Entries` 求差（`Samplers/SamplerCoverageTests.cs` 的 `EveryShippedSampler_IsAccountedFor`），而 `VeloxDev.Razor` 必须在 `ExpectedAdapterAssemblies` 名单里且被实际加载（`EveryAdapterAssembly_IsLoadedSoItsSamplersAreCounted`）。
 5. **同步** `memory/modules/TransitionSystem/adapters/razor.md` 的清单。
 
 > 判断「我登记对了没」：`RegisterInterpolator` 什么也不告诉你，`TryGetInterpolator` 才告诉你。没有「列出全部登记项」的公开 API。
@@ -118,7 +118,7 @@
 - [ ] `TransitionSystem/Samplers/XxxSampler.cs`（命名空间 `VeloxDev.Adapters.NativeSamplers`，类名跨适配器不重名）
 - [ ] `TransitionSystem/Interpolator.cs` 的静态构造登记（不登记 = 永不运行）
 - [ ] `TransitionSystem/Transition.cs` 补手写 `Property` 重载（这家独有；缺了是「声明不出来」）
-- [ ] `Src/Test/AutoTest/Samplers/RazorEntries.cs`：`Target` 属性 + 一条 `Entry` + 放进 `All`（漏了直接红）
+- [ ] `Src/Test/Functional/AutoTest/Samplers/RazorEntries.cs`：`Target` 属性 + 一条 `Entry` + 放进 `All`（漏了直接红）
 - [ ] `memory/modules/TransitionSystem/adapters/razor.md`
 - [ ] 这条类型在别家也该有时：各家 `Interpolator.cs` 各加一份 —— 各家清单不同，别按这家猜
 

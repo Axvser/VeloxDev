@@ -188,44 +188,46 @@
     <Project Path="Src/Templates/VeloxDev.WPF.Templates/working/VeloxDev.WPF.Templates.csproj" />
   </Folder>
   <Folder Name="/Test/" />
-  <Folder Name="/Test/Unit/" />
-  <Folder Name="/Test/Unit/Core/">
-    <Project Path="Src/Test/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj" />
-    <Project Path="Src/Test/Unit/Core/VeloxDev.Core.WebAssembly.Test/VeloxDev.Core.WebAssembly.Test.csproj" />
+  <Folder Name="/Test/Functional/" />
+  <Folder Name="/Test/Functional/Unit/" />
+  <Folder Name="/Test/Functional/Unit/Core/">
+    <Project Path="Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/VeloxDev.Core.Test.csproj" />
+    <Project Path="Src/Test/Functional/Unit/Core/VeloxDev.Core.WebAssembly.Test/VeloxDev.Core.WebAssembly.Test.csproj" />
   </Folder>
-  <Folder Name="/Test/Unit/Extensions/">
-    <Project Path="Src/Test/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj" />
-    <Project Path="Src/Test/Unit/Extensions/VeloxDev.Extensions.DependencyInjection.Test/VeloxDev.Extensions.DependencyInjection.Test.csproj" />
-    <Project Path="Src/Test/Unit/Extensions/VeloxDev.Extensions.Telemetry.Test/VeloxDev.Extensions.Telemetry.Test.csproj" />
+  <Folder Name="/Test/Functional/Unit/Extensions/">
+    <Project Path="Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Test/VeloxDev.Extensions.Test.csproj" />
+    <Project Path="Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.DependencyInjection.Test/VeloxDev.Extensions.DependencyInjection.Test.csproj" />
+    <Project Path="Src/Test/Functional/Unit/Extensions/VeloxDev.Extensions.Telemetry.Test/VeloxDev.Extensions.Telemetry.Test.csproj" />
   </Folder>
-  <Folder Name="/Test/Unit/Cli/">
-    <Project Path="Src/Test/Unit/Cli/VeloxDev.Cli.Test.Copy/VeloxDev.Cli.Test.Copy.csproj" />
-    <Project Path="Src/Test/Unit/Cli/VeloxDev.Cli.Test.Plugin/VeloxDev.Cli.Test.Plugin.csproj" />
-    <Project Path="Src/Test/Unit/Cli/VeloxDev.Cli.Test/VeloxDev.Cli.Test.csproj" />
+  <Folder Name="/Test/Functional/Unit/Cli/">
+    <Project Path="Src/Test/Functional/Unit/Cli/VeloxDev.Cli.Test.Copy/VeloxDev.Cli.Test.Copy.csproj" />
+    <Project Path="Src/Test/Functional/Unit/Cli/VeloxDev.Cli.Test.Plugin/VeloxDev.Cli.Test.Plugin.csproj" />
+    <Project Path="Src/Test/Functional/Unit/Cli/VeloxDev.Cli.Test/VeloxDev.Cli.Test.csproj" />
   </Folder>
-  <Folder Name="/Test/Headless/">
-    <Project Path="Src/Test/Headless/VeloxDev.AdapterTestKit/VeloxDev.AdapterTestKit.csproj" />
-    <Project Path="Src/Test/Headless/VeloxDev.WPF.Headless.Tests/VeloxDev.WPF.Headless.Tests.csproj" />
-    <Project Path="Src/Test/Headless/VeloxDev.Avalonia.Headless.Tests/VeloxDev.Avalonia.Headless.Tests.csproj" />
-    <Project Path="Src/Test/Headless/VeloxDev.WinForms.Headless.Tests/VeloxDev.WinForms.Headless.Tests.csproj" />
-    <Project Path="Src/Test/Headless/VeloxDev.Razor.Headless.Tests/VeloxDev.Razor.Headless.Tests.csproj" />
-    <Project Path="Src/Test/Headless/VeloxDev.Jalium.Headless.Tests/VeloxDev.Jalium.Headless.Tests.csproj" />
+  <Folder Name="/Test/Functional/Headless/">
+    <Project Path="Src/Test/Functional/Headless/VeloxDev.AdapterTestKit/VeloxDev.AdapterTestKit.csproj" />
+    <Project Path="Src/Test/Functional/Headless/VeloxDev.WPF.Headless.Tests/VeloxDev.WPF.Headless.Tests.csproj" />
+    <Project Path="Src/Test/Functional/Headless/VeloxDev.Avalonia.Headless.Tests/VeloxDev.Avalonia.Headless.Tests.csproj" />
+    <Project Path="Src/Test/Functional/Headless/VeloxDev.WinForms.Headless.Tests/VeloxDev.WinForms.Headless.Tests.csproj" />
+    <Project Path="Src/Test/Functional/Headless/VeloxDev.Razor.Headless.Tests/VeloxDev.Razor.Headless.Tests.csproj" />
+    <Project Path="Src/Test/Functional/Headless/VeloxDev.Jalium.Headless.Tests/VeloxDev.Jalium.Headless.Tests.csproj" />
   </Folder>
-  <Folder Name="/Test/Industrial/">
-    <Project Path="Src/Test/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj" />
-    <Project Path="Src/Test/Industrial/VeloxDev.Industrial.CrashHost/VeloxDev.Industrial.CrashHost.csproj" />
+  <Folder Name="/Test/Performance/" />
+  <Folder Name="/Test/Performance/Industrial/">
+    <Project Path="Src/Test/Performance/Industrial/VeloxDev.Industrial.Tests/VeloxDev.Industrial.Tests.csproj" />
+    <Project Path="Src/Test/Performance/Industrial/VeloxDev.Industrial.CrashHost/VeloxDev.Industrial.CrashHost.csproj" />
   </Folder>
-  <Folder Name="/Test/Benchmarks/">
-    <Project Path="Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks/VeloxDev.Adapters.Benchmarks.csproj" />
-    <Project Path="Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.Headed/VeloxDev.Adapters.Benchmarks.Headed.csproj" />
-    <Project Path="Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.MAUI/VeloxDev.Adapters.Benchmarks.MAUI.csproj" />
-    <Project Path="Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.Razor/VeloxDev.Adapters.Benchmarks.Razor.csproj" />
-    <Project Path="Src/Test/Benchmarks/VeloxDev.Adapters.Benchmarks.WinUI/VeloxDev.Adapters.Benchmarks.WinUI.csproj" />
-    <Project Path="Src/Test/Benchmarks/VeloxDev.Core.Pipeline.Benchmarks/VeloxDev.Core.Pipeline.Benchmarks.csproj" />
-    <Project Path="Src/Test/Benchmarks/VeloxDev.Maui.Benchmarks/VeloxDev.Maui.Benchmarks.csproj" />
-    <Project Path="Src/Test/Benchmarks/VeloxDev.Serialization.Benchmarks/VeloxDev.Serialization.Benchmarks.csproj" />
+  <Folder Name="/Test/Performance/Benchmarks/">
+    <Project Path="Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks/VeloxDev.Adapters.Benchmarks.csproj" />
+    <Project Path="Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks.Headed/VeloxDev.Adapters.Benchmarks.Headed.csproj" />
+    <Project Path="Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks.MAUI/VeloxDev.Adapters.Benchmarks.MAUI.csproj" />
+    <Project Path="Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks.Razor/VeloxDev.Adapters.Benchmarks.Razor.csproj" />
+    <Project Path="Src/Test/Performance/Benchmarks/VeloxDev.Adapters.Benchmarks.WinUI/VeloxDev.Adapters.Benchmarks.WinUI.csproj" />
+    <Project Path="Src/Test/Performance/Benchmarks/VeloxDev.Core.Pipeline.Benchmarks/VeloxDev.Core.Pipeline.Benchmarks.csproj" />
+    <Project Path="Src/Test/Performance/Benchmarks/VeloxDev.Maui.Benchmarks/VeloxDev.Maui.Benchmarks.csproj" />
+    <Project Path="Src/Test/Performance/Benchmarks/VeloxDev.Serialization.Benchmarks/VeloxDev.Serialization.Benchmarks.csproj" />
   </Folder>
-  <Folder Name="/Test/Compatibility/">
-    <Project Path="Src/Test/Compatibility/VeloxDev.WinForms.Net48.Smoke/VeloxDev.WinForms.Net48.Smoke.csproj" />
+  <Folder Name="/Test/Functional/Compatibility/">
+    <Project Path="Src/Test/Functional/Compatibility/VeloxDev.WinForms.Net48.Smoke/VeloxDev.WinForms.Net48.Smoke.csproj" />
   </Folder>
 </Solution>

@@ -49,7 +49,7 @@
 1. **`CanSetValue()` 恒 `true`** ⇒ 关停之后帧照旧入队。后果由另一条轴（Threading）决定：
    - `PostCore` 乐观恒 true（Avalonia 形状）：`PostAsync` 的消费者等一个永不完成的 TCS；`Awake` 持 scheduler `_gate` 等待 ⇒ 该 target 之后每次动画永久排队。机制与依据见 `Threading/extension.md` §二与 `Threading/architecture.md` §六.2。
    - `PostCore` 诚实拒绝（WPF/Jalium 形状）：帧被丢，`SamplerSet.Apply` 报一次 `Warn(WarnStage.Dropped, …)`。
-2. **没有任何检查会变红**：没有任何测试、断言或日志检查「声明了 `IApplicationState` 却从不写」。树内仅有的存活相关用例是反向的 —— `Src/Test/Unit/Core/VeloxDev.Core.Test/TransitionSystem/SamplerSetTests.cs` 的 `Apply_WhenAppDead_SkipsWrites`（把宿主的 `Alive` 设成 `false`，断言 `InvokeCount == 0` 且 target 没被写）。
+2. **没有任何检查会变红**：没有任何测试、断言或日志检查「声明了 `IApplicationState` 却从不写」。树内仅有的存活相关用例是反向的 —— `Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/TransitionSystem/SamplerSetTests.cs` 的 `Apply_WhenAppDead_SkipsWrites`（把宿主的 `Alive` 设成 `false`，断言 `InvokeCount == 0` 且 target 没被写）。
 3. **另一条轴的替代品只能顶一部分**：`Post` 返回 false 也会让帧不落地。区别是 `IsAlive` 的判断发生在入队之前（`SamplerSet.Apply`），`Post` 的 false 发生在投递那一刻；前者省一次投递、后者只省一次写入。⇒ 「有 `HasShutdownStarted` 就不必接线 `Lifetime`」在不挂起任何等待者的前提下成立（WPF/Jalium 就是这样）；一旦该家 `PostCore` 开始乐观返回 true，这个前提就没了。
 
 ---
@@ -70,4 +70,4 @@
 
 - `IApplicationState` 全树只有一个实现：`ApplicationState`（`sealed`）。没有哪家适配器自己实现接口。
 - `ApplicationState.SetAlive` 全树只有一个调用点：WinUI 的 `PostCore`。
-- `CanSetValue()` 虽然是 `public`，树内（`Src/`、`Examples/`、`Src/Test/Unit/Core/VeloxDev.Core.Test/`）只在 `Src/Core/VeloxDev.Core/TransitionSystem/Sampling/SamplerSet.cs` 内部被读（`CanSetValue` 定义，`Apply`/`ApplyCore` 两处判断），没有外部调用者。
+- `CanSetValue()` 虽然是 `public`，树内（`Src/`、`Examples/`、`Src/Test/Functional/Unit/Core/VeloxDev.Core.Test/`）只在 `Src/Core/VeloxDev.Core/TransitionSystem/Sampling/SamplerSet.cs` 内部被读（`CanSetValue` 定义，`Apply`/`ApplyCore` 两处判断），没有外部调用者。

@@ -43,7 +43,7 @@
 | 8 | 用静态 `Dictionary<element, state>` 存每元素状态 | 会漏 `Detach` 清理，多个同类型元素互相串 | 私有附着 DP `"State"`（三个有状态行为） | `WorkflowSurfaceBehavior` / `WorkflowSlotLayoutBehavior` / `WorkflowNodeDragBehavior` 的 `StateProperty` |
 | 9 | 以为重复置 `IsEnabled="True"` 会叠加订阅 | `Attach` 一律先 `Detach`，并 `ClearValue(StateProperty)` | 直接依赖幂等性 | `WorkflowSurfaceBehavior.OnIsEnabledChanged` / `Attach` / `Detach` |
 | 10 | 把 `Refresh(host)` 当「总会重算」 | 第一行被 `IsEnabled` 挡掉，没开时什么也不做、不抛 | 先确认开关，再调 | `WorkflowSurfaceBehavior.Refresh` 首行 `if (!GetIsEnabled(host)) return;` |
-| 11 | 改采样器类名只改文件 | `WpfEntries` 按程序集 + 类型名反射取类型（`CrossAdapter` / `GetType($"VeloxDev.Adapters.NativeSamplers.{samplerName}", throwOnError: true)`），编译不报错、测试运行时才炸 | 改名同步 `WpfEntries.cs` 的字符串 | `Src/Test/AutoTest/Samplers/WpfEntries.cs` 的 `CrossAdapter` |
+| 11 | 改采样器类名只改文件 | `WpfEntries` 按程序集 + 类型名反射取类型（`CrossAdapter` / `GetType($"VeloxDev.Adapters.NativeSamplers.{samplerName}", throwOnError: true)`），编译不报错、测试运行时才炸 | 改名同步 `WpfEntries.cs` 的字符串 | `Src/Test/Functional/AutoTest/Samplers/WpfEntries.cs` 的 `CrossAdapter` |
 | 12 | 随手登记一个具体类型或按顺序猜结果 | 登记基类型会接住整族；WPF `UIElement.Effect` DP 声明为 `Effect`，只注册 `DropShadowEffect` 会让它静默 `Unsampled`。`Brush` / `Transform` / `Effect` 要基类登记，子类型差异在采样器内部解决 | 登记基类时把子类型差异写完；`DropShadowEffect` 以外的 `Effect` 对在 `t >= 0.5` 切到终点，不造替身 | `TransitionSystem/Interpolator.cs` 的 `typeof(Brush)` / `typeof(Transform)` / `typeof(Effect)`；`Samplers/DropShadowEffectSampler.cs` |
 | 13 | 想合并两条 `NoWarn` 于是只改一行或拆成两行 | 同名 MSBuild 属性按序求值、后写覆盖前写；拆成 `1573` 与 `1591` 时只剩后者 | 写成一条分号分隔列表（`VeloxDev.WPF.csproj` 的 `NoWarn`） | `VeloxDev.WPF.csproj`；正确形见 `Src/Core/VeloxDev.Core/VeloxDev.Core.csproj` 的 `NoWarn` |
 
@@ -55,7 +55,7 @@
 
 1. **建文件** `TransitionSystem/Samplers/<类型>Sampler.cs`，命名空间 `VeloxDev.Adapters.NativeSamplers`，实现 `ISampler`。端点约定：`NormalizeStart` / `NormalizeEnd` 原样交出调用方给的起点/终点（范式见 `Samplers/TransformSampler.cs`）。
 2. **登记**：`TransitionSystem/Interpolator.cs` 静态构造加 `RegisterInterpolator(typeof(X), new XxxSampler());`。
-3. **补验证表**：`Src/Test/AutoTest/Samplers/WpfEntries.cs` 加 ① 私有 `Target` 类上的一条属性，② 一条 `Entry(CrossAdapter("XxxSampler"), SamplerRule.Xxx, start, end, selector, t => …)`，③ 放进 `All`。漏了不会在库里报错，但 `SamplerCoverageTests.EveryShippedSampler_IsAccountedFor` 会红：它反射所有 `VeloxDev.*` 产品程序集里的 `ISampler`，再与 `SamplerRegistry.Entries`（`AdapterSamplerEntries.All` → `WpfEntries.All`）求差。
+3. **补验证表**：`Src/Test/Functional/AutoTest/Samplers/WpfEntries.cs` 加 ① 私有 `Target` 类上的一条属性，② 一条 `Entry(CrossAdapter("XxxSampler"), SamplerRule.Xxx, start, end, selector, t => …)`，③ 放进 `All`。漏了不会在库里报错，但 `SamplerCoverageTests.EveryShippedSampler_IsAccountedFor` 会红：它反射所有 `VeloxDev.*` 产品程序集里的 `ISampler`，再与 `SamplerRegistry.Entries`（`AdapterSamplerEntries.All` → `WpfEntries.All`）求差。
 4. **命名空间固定**：新类型与 Core 或别家适配器撞名时，`VeloxDev.Adapters.NativeSamplers` 是七家共用的位置；同时引用两家的工程用 `WpfEntries.CrossAdapter` 的显式类型限定。
 5. **同步记忆**：`memory/modules/TransitionSystem/adapters/wpf.md` 的采样器清单。
 
@@ -96,7 +96,7 @@
 
 - [ ] `Src/Adapters/VeloxDev.WPF/TransitionSystem/Samplers/` 下的 `<类型>Sampler.cs`
 - [ ] `Src/Adapters/VeloxDev.WPF/TransitionSystem/Interpolator.cs` 静态构造登记（不登记 = 永不运行）
-- [ ] `Src/Test/AutoTest/Samplers/WpfEntries.cs`：`Target` 属性 + 一条 `Entry` + 放进 `All`
+- [ ] `Src/Test/Functional/AutoTest/Samplers/WpfEntries.cs`：`Target` 属性 + 一条 `Entry` + 放进 `All`
 - [ ] 与 Core / 别家撞名时，命名空间留在 `VeloxDev.Adapters.NativeSamplers`
 - [ ] `memory/modules/TransitionSystem/adapters/wpf.md` 的采样器清单（同时引用两家的探针工程是否要别名）
 - [ ] 该类型在别家也该有时，各家的 `Interpolator.cs` 各加一份；各家采样器数量与覆盖不等，见 `memory/modules/TransitionSystem/adapters/` 下对应平台文件
