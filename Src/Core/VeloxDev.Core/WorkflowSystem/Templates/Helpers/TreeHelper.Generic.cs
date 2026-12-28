@@ -23,8 +23,8 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
     /// <summary>The default spatial grid cell size for a virtualizing helper.</summary>
     public const double DefaultCellSize = 200d;
 
-    /// <summary>The default prefetch range, in canvas units, added around each virtualization query region.</summary>
-    public const double DefaultPrefetchRange = 400d;
+    /// <summary>The default static prefetch range, in canvas units; zero disables the static range expansion.</summary>
+    public const double DefaultPrefetchRange = 0d;
 
     /// <inheritdoc />
     public InputRelay Input { get; } = new();
@@ -36,7 +36,7 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
         queuedPassCallback = RunQueuedVirtualizationPass;
     }
 
-    /// <summary>Creates a helper with virtualization on.</summary>
+    /// <summary>Creates a helper with virtualization on and the default static prefetch range disabled.</summary>
     /// <param name="cellSize">The cell size of the spatial grid.</param>
     public TreeHelper(double cellSize) : this(cellSize, DefaultPrefetchRange)
     {
@@ -44,7 +44,7 @@ public partial class TreeHelper<T> : ITreeHelper, IWorkflowHostContext, ITreeEve
 
     /// <summary>Creates a helper with virtualization on and an explicit prefetch range.</summary>
     /// <param name="cellSize">The cell size of the spatial grid.</param>
-    /// <param name="prefetchRange">The prefetch range, in canvas units, added around each virtualization query region.</param>
+    /// <param name="prefetchRange">The static prefetch range, in canvas units, added around each virtualization query region; zero disables it.</param>
     public TreeHelper(double cellSize, double prefetchRange)
     {
         useVirtualization = true;

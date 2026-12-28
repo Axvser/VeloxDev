@@ -2,7 +2,7 @@
 
 namespace Demo.ViewModels.Workflow.Helper
 {
-    internal class VirtualizeHelper() : TreeHelper(200, 400)
+    internal class VirtualizeHelper() : TreeHelper(200)
     {
 
     }

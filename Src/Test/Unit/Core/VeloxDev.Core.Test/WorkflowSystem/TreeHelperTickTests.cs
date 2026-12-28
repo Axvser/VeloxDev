@@ -89,51 +89,64 @@ public class TreeHelperTickTests
     public void VirtualizingHelperInstallsItsPrefetchRangeWithTheMap()
     {
         Assert.AreEqual(200d, TreeHelper<TreeDefaultViewModel>.DefaultCellSize);
-        Assert.AreEqual(400d, TreeHelper<TreeDefaultViewModel>.DefaultPrefetchRange);
+        Assert.AreEqual(0d, TreeHelper<TreeDefaultViewModel>.DefaultPrefetchRange);
 
-        var defaultTree = new TreeDefaultViewModel();
-        var defaultNode = new NodeDefaultViewModel
-        {
-            Parent = defaultTree,
-            Anchor = new Anchor(600d, 0d, 0),
-            Size = new Size { Width = 40d, Height = 40d },
-        };
-        defaultTree.Nodes.Add(defaultNode);
-
+        var defaultTree = CreateSingleNodeTree(600d);
+        var defaultNode = defaultTree.Nodes[0];
         var defaulted = new TreeHelper<TreeDefaultViewModel>(cellSize: TreeHelper<TreeDefaultViewModel>.DefaultCellSize);
         defaultTree.SetHelper(defaulted);
         try
         {
             defaulted.Viewport = new Viewport(0d, 0d, 250d, 100d);
-            Assert.IsTrue(defaulted.VisibleItems.Contains(defaultNode),
-                "the default prefetch range pulls in a node just past the viewport edge");
+            Assert.IsFalse(defaulted.VisibleItems.Contains(defaultNode),
+                "the default static prefetch range is disabled");
         }
         finally
         {
             defaulted.Uninstall(defaultTree);
         }
 
-        var exactTree = new TreeDefaultViewModel();
-        var exactNode = new NodeDefaultViewModel
-        {
-            Parent = exactTree,
-            Anchor = new Anchor(600d, 0d, 0),
-            Size = new Size { Width = 40d, Height = 40d },
-        };
-        exactTree.Nodes.Add(exactNode);
-
+        var boundedTree = CreateSingleNodeTree(600d);
+        var boundedNode = boundedTree.Nodes[0];
         var bounded = new TreeHelper<TreeDefaultViewModel>(cellSize: TreeHelper<TreeDefaultViewModel>.DefaultCellSize, prefetchRange: 0d);
-        exactTree.SetHelper(bounded);
+        boundedTree.SetHelper(bounded);
         try
         {
             bounded.Viewport = new Viewport(0d, 0d, 250d, 100d);
-            Assert.IsFalse(bounded.VisibleItems.Contains(exactNode),
+            Assert.IsFalse(bounded.VisibleItems.Contains(boundedNode),
                 "an explicit zero prefetch range keeps the query exact");
         }
         finally
         {
-            bounded.Uninstall(exactTree);
+            bounded.Uninstall(boundedTree);
         }
+
+        var expandedTree = CreateSingleNodeTree(600d);
+        var expandedNode = expandedTree.Nodes[0];
+        var expanded = new TreeHelper<TreeDefaultViewModel>(cellSize: TreeHelper<TreeDefaultViewModel>.DefaultCellSize, prefetchRange: 400d);
+        expandedTree.SetHelper(expanded);
+        try
+        {
+            expanded.Viewport = new Viewport(0d, 0d, 250d, 100d);
+            Assert.IsTrue(expanded.VisibleItems.Contains(expandedNode),
+                "an explicit prefetch range still pulls in a node just past the viewport edge");
+        }
+        finally
+        {
+            expanded.Uninstall(expandedTree);
+        }
+    }
+
+    private static TreeDefaultViewModel CreateSingleNodeTree(double x)
+    {
+        var tree = new TreeDefaultViewModel();
+        tree.Nodes.Add(new NodeDefaultViewModel
+        {
+            Parent = tree,
+            Anchor = new Anchor(x, 0d, 0),
+            Size = new Size { Width = 40d, Height = 40d },
+        });
+        return tree;
     }
 
     [TestMethod]

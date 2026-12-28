@@ -352,10 +352,15 @@ public static class WorkflowSpatialEx
     }
 
     /// <summary>
-    /// Sets the natural prefetch range, in canvas units, added around every virtualization query region.
+    /// Sets the static prefetch range, in canvas units, added around every virtualization query region.
     /// </summary>
+    /// <remarks>
+    /// A range of zero disables the static expansion. Explicit pan/minimap prefetch targets still widen the
+    /// specific regions requested through <see cref="RequestVirtualizePrefetch"/> and
+    /// <see cref="PrepareVirtualizePanPrefetch"/>.
+    /// </remarks>
     /// <param name="tree">The tree whose virtualization query is widened.</param>
-    /// <param name="range">The distance added on each side; values below zero are treated as zero.</param>
+    /// <param name="range">The distance added on each side; values below zero are treated as zero; zero disables it.</param>
     /// <exception cref="ArgumentNullException"><paramref name="tree"/> is <see langword="null"/>.</exception>
     public static void SetVirtualizePrefetch(this ITreeComponent tree, double range)
     {
