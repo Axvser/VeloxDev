@@ -159,7 +159,7 @@
 
 ### 3.5 加一个自定义 Tree
 
-`[WorkflowBuilder.TreeAttribute<MyTreeHelper>]`，Helper 继承 `TreeHelper<MyTreeViewModel>`。**注意选哪个构造**（`Templates/Helpers/TreeHelper.Generic.cs`）：`TreeHelper()` 关虚拟化也不起 10fps tick；`TreeHelper(cellSize)` / `TreeHelper(cellSize, prefetchRange)` 开虚拟化并启动 Tick `"TreeHelper"`（单参默认预取 400，默认网格 200）。自定义 Helper 要虚拟化就必须 `useVirtualization = true`、调 `tree.EnableMap(CellSize, VisibleItems)` 并 `tree.SetVirtualizePrefetch(PrefetchRange)`（参考 `Install`），未启用时直接调 `Virtualize` 抛 `ArgumentNullException`（`GUI/Virtualization/WorkflowSpatialEx.cs` 的 `VirtualizeCore`）；画布平移预取由 `PrepareVirtualizePanPrefetch` 读取 `helper.Viewport` 作为上一视口，所以自定义 Helper 的 `Viewport` 要与 `Virtualize` 同步更新。每次 `Install` 取当时的 `SynchronizationContext.Current` 作为 tick 送回目标（`Uninstall` 清掉）；在非 UI 线程装时用 `new TreeHelper<T>(cellSize).SetSynchronizationContext(ctx)`，显式值（含 null）跨安装保留。
+`[WorkflowBuilder.TreeAttribute<MyTreeHelper>]`，Helper 继承 `TreeHelper<MyTreeViewModel>`。**注意选哪个构造**（`Templates/Helpers/TreeHelper.Generic.cs`）：`TreeHelper()` 关虚拟化也不起 10fps tick；`TreeHelper(cellSize)` / `TreeHelper(cellSize, prefetchRange)` 开虚拟化并启动 Tick `"TreeHelper"`（单参静态预取范围默认 0（关闭静态范围扩展），默认网格 200）。自定义 Helper 要虚拟化就必须 `useVirtualization = true`、调 `tree.EnableMap(CellSize, VisibleItems)` 并 `tree.SetVirtualizePrefetch(PrefetchRange)`（参考 `Install`），未启用时直接调 `Virtualize` 抛 `ArgumentNullException`（`GUI/Virtualization/WorkflowSpatialEx.cs` 的 `VirtualizeCore`）；画布平移预取由 `PrepareVirtualizePanPrefetch` 读取 `helper.Viewport` 作为上一视口，所以自定义 Helper 的 `Viewport` 要与 `Virtualize` 同步更新。每次 `Install` 取当时的 `SynchronizationContext.Current` 作为 tick 送回目标（`Uninstall` 清掉）；在非 UI 线程装时用 `new TreeHelper<T>(cellSize).SetSynchronizationContext(ctx)`，显式值（含 null）跨安装保留。
 
 ### 3.6 加一个分支路由节点
 
