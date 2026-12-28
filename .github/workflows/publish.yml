@@ -92,6 +92,8 @@ jobs:
       generator_version: ${{ steps.read.outputs.generator_version }}
       core_missing: ${{ steps.read.outputs.core_missing }}
       core_version: ${{ steps.read.outputs.core_version }}
+      webassembly_missing: ${{ steps.read.outputs.webassembly_missing }}
+      webassembly_version: ${{ steps.read.outputs.webassembly_version }}
       cli_missing: ${{ steps.read.outputs.cli_missing }}
       cli_version: ${{ steps.read.outputs.cli_version }}
       rest_missing: ${{ steps.read.outputs.rest_missing }}
@@ -106,6 +108,7 @@ jobs:
           $projects = @(
             @{ Id = "VeloxDev.Core.Generator"; Kind = "generator"; Path = "Src/Generators/VeloxDev.Core.Generator/VeloxDev.Core.Generator.csproj" },
             @{ Id = "VeloxDev.Core"; Kind = "core"; Path = "Src/Core/VeloxDev.Core/VeloxDev.Core.csproj" },
+            @{ Id = "VeloxDev.Core.WebAssembly"; Kind = "webassembly"; Path = "Src/Core/VeloxDev.Core.WebAssembly/VeloxDev.Core.WebAssembly.csproj" },
             @{ Id = "VeloxDev.Extensions.Execution"; Kind = "dependent"; Path = "Src/Extensions/VeloxDev.Extensions.Execution/VeloxDev.Extensions.Execution.csproj" },
             @{ Id = "VeloxDev.Extensions.Agent"; Kind = "dependent"; Path = "Src/Extensions/VeloxDev.Extensions.Agent/VeloxDev.Extensions.Agent.csproj" },
             @{ Id = "VeloxDev.Extensions.Telemetry"; Kind = "dependent"; Path = "Src/Extensions/VeloxDev.Extensions.Telemetry/VeloxDev.Extensions.Telemetry.csproj" },
@@ -175,6 +178,8 @@ jobs:
           "generator_version=$(Get-Version 'generator')" >> $env:GITHUB_OUTPUT
           "core_missing=$(To-Bool (Is-Missing 'core'))" >> $env:GITHUB_OUTPUT
           "core_version=$(Get-Version 'core')" >> $env:GITHUB_OUTPUT
+          "webassembly_missing=$(To-Bool (Is-Missing 'webassembly'))" >> $env:GITHUB_OUTPUT
+          "webassembly_version=$(Get-Version 'webassembly')" >> $env:GITHUB_OUTPUT
           "cli_missing=$(To-Bool (@($missing | Where-Object { $_.Id -eq 'VeloxDev.Cli' }).Count -gt 0))" >> $env:GITHUB_OUTPUT
           "cli_version=$((($projects | Where-Object { $_.Id -eq 'VeloxDev.Cli' } | Select-Object -First 1).Version))" >> $env:GITHUB_OUTPUT
           "rest_missing=$restJson" >> $env:GITHUB_OUTPUT
@@ -271,7 +276,7 @@ jobs:
 
       - name: NuGet login (OIDC -> temporary key)
         id: login
-        if: needs.version.outputs.generator_missing == 'true' || needs.version.outputs.core_missing == 'true'
+        if: needs.version.outputs.generator_missing == 'true' || needs.version.outputs.core_missing == 'true' || needs.version.outputs.webassembly_missing == 'true'
         uses: NuGet/login@v1
         with:
           user: Axvser
@@ -421,6 +426,64 @@ jobs:
           }
           Push-One "VeloxDev.Core"
           Wait-One "VeloxDev.Core"
+
+      - name: Pack and push Core.WebAssembly and wait until NuGet can serve it
+        # The satellite pack restores VeloxDev.Core from NuGet in Release, so it is packed only after
+        # Core is downloadable.
+        if: needs.version.outputs.webassembly_missing == 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.webassembly_version }}
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          function Invoke-WithRetry([string]$what, [scriptblock]$action, [int]$attempts = 3) {
+            for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+              & $action
+              if ($LASTEXITCODE -eq 0) { return }
+              if ($attempt -eq $attempts) { throw "$what failed after $attempts attempts" }
+              Write-Host "$what failed (attempt $attempt/$attempts); retrying"
+              Start-Sleep -Seconds (30 * $attempt)
+            }
+          }
+          function Push-One([string]$id) {
+            $file = Join-Path "artifacts" "$id.${env:VERSION}.nupkg"
+            if (-not (Test-Path $file)) { throw "missing $file" }
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              dotnet nuget push $file --api-key $env:NUGET_API_KEY `
+                --source https://api.nuget.org/v3/index.json --skip-duplicate
+              if ($LASTEXITCODE -eq 0) { return }
+              if ($attempt -eq 3) { throw "push failed: $id after 3 attempts" }
+              Write-Host "push failed: $id (attempt $attempt/3); retrying"
+              Start-Sleep -Seconds (30 * $attempt)
+            }
+          }
+          function Wait-One([string]$id) {
+            $lower = $id.ToLowerInvariant()
+            $url = "https://api.nuget.org/v3-flatcontainer/$lower/${env:VERSION}/$lower.${env:VERSION}.nupkg"
+            # Ingestion time varies too much to cap the wait: sleep 5 minutes, then poll every minute.
+            $delay = 300
+            while ($true) {
+              try {
+                Invoke-WebRequest $url -Method Head -UseBasicParsing -TimeoutSec 30 | Out-Null
+                return
+              } catch {
+                Start-Sleep -Seconds $delay
+                $delay = 60
+              }
+            }
+          }
+
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          $project = "Src/Core/VeloxDev.Core.WebAssembly/VeloxDev.Core.WebAssembly.csproj"
+          # flatcontainer serving Core does not mean restore's version discovery sees it yet.
+          Invoke-WithRetry "restore failed: Core.WebAssembly" {
+            dotnet restore $project -p:Configuration=Release
+          }
+          Invoke-WithRetry "pack failed: Core.WebAssembly" {
+            dotnet pack $project -c Release -o artifacts -p:GeneratePackageOnBuild=false
+          }
+          Push-One "VeloxDev.Core.WebAssembly"
+          Wait-One "VeloxDev.Core.WebAssembly"
 
       - name: NuGet login (fresh key for the remaining pushes)
         id: login2
@@ -632,12 +695,14 @@ jobs:
         env:
           GENERATOR_VERSION: ${{ needs.version.outputs.generator_version }}
           CORE_VERSION: ${{ needs.version.outputs.core_version }}
+          WEBASSEMBLY_VERSION: ${{ needs.version.outputs.webassembly_version }}
           CLI_VERSION: ${{ needs.version.outputs.cli_version }}
           NUGET_API_KEY: ${{ steps.login2.outputs.NUGET_API_KEY }}
         run: |
           $skip = @(
             "VeloxDev.Core.Generator.${env:GENERATOR_VERSION}.nupkg",
             "VeloxDev.Core.${env:CORE_VERSION}.nupkg",
+            "VeloxDev.Core.WebAssembly.${env:WEBASSEMBLY_VERSION}.nupkg",
             "VeloxDev.Cli.${env:CLI_VERSION}.nupkg"
           )
           function Push-File([string]$file) {
